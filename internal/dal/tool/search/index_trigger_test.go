@@ -232,10 +232,7 @@ func exitCodeArgv(code int) []string {
 }
 
 func sleepArgv() []string {
-	if runtime.GOOS == "windows" {
-		return runner.WindowsShellArgv("powershell -NoProfile -Command Start-Sleep 30")
-	}
-	return []string{"sh", "-c", "sleep 30"}
+	return []string{"@self", "__sleep"}
 }
 
 func TestRunBuildPublishesOnlyAfterExitZero(t *testing.T) {

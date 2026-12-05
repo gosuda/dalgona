@@ -127,6 +127,7 @@ func (s *Service) begin(ctx context.Context) (context.Context, bool, error) {
 	s.publishing = !s.store.ShutdownHeld()
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	s.runCancel = cancel
+	s.workers.Add(1)
 	return runCtx, true, nil
 }
 
@@ -135,13 +136,10 @@ func (s *Service) Run(ctx context.Context) error {
 	if !started {
 		return err
 	}
-	if err := s.start(runCtx); err != nil {
-		s.mu.Lock()
-		s.runCancel()
-		s.running = false
-		s.startupErr = err
-		s.mu.Unlock()
-		return err
+	err = s.start(runCtx)
+	s.workers.Done()
+	if err != nil {
+		return s.failStart(err)
 	}
 	select {
 	case <-ctx.Done():
@@ -159,6 +157,18 @@ func (s *Service) Run(ctx context.Context) error {
 		return nil
 	}
 	return ctx.Err()
+}
+
+func (s *Service) failStart(err error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.runCancel()
+	s.running = false
+	if s.closed {
+		return nil
+	}
+	s.startupErr = err
+	return err
 }
 
 func (s *Service) start(ctx context.Context) error {

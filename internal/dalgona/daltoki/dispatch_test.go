@@ -674,6 +674,58 @@ func TestCloseSettlesRunningJobBeforeReturning(t *testing.T) {
 	requireRestartRecoversSettledJobs(t, cfg, deps)
 }
 
+type gatedReclaimer struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (g gatedReclaimer) ReclaimThread(context.Context, string) (Usage, error) {
+	close(g.entered)
+	<-g.release
+	return Usage{}, nil
+}
+
+func TestCloseDuringStartupKeepsJournalUntilStartupEnds(t *testing.T) {
+	home := t.TempDir()
+	deps := fakeDeps(t, home)
+	svc := newService(t, enabledConfig(), deps)
+	startRunningJobWithThreads(t, svc, "triage")
+	gate := gatedReclaimer{entered: make(chan struct{}), release: make(chan struct{})}
+	release := sync.OnceFunc(func() { close(gate.release) })
+	t.Cleanup(release)
+	svc.reclaimer = gate
+	runErr := make(chan error, 1)
+	go func() { runErr <- svc.Run(context.Background()) }()
+	select {
+	case <-gate.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("startup recovery never reclaimed the interrupted thread")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	closeErr := svc.Close(ctx)
+	if replacement, err := New(context.Background(), enabledConfig(), deps); err == nil {
+		_ = replacement.Close(context.Background())
+		t.Fatal("a replacement service opened the journal while startup recovery still ran")
+	}
+	if closeErr == nil {
+		t.Fatal("Close reported success while startup recovery still ran")
+	}
+	release()
+	select {
+	case err := <-runErr:
+		if err != nil {
+			t.Fatalf("Run ended by Close during startup = %v, want nil", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return after startup recovery ended")
+	}
+	waitFor(t, "journal release after startup", func() bool {
+		replacement, err := New(context.Background(), enabledConfig(), deps)
+		return err == nil && replacement.Close(context.Background()) == nil
+	})
+}
+
 func requireBarrierSettlesRunning(t *testing.T, home, running string) {
 	t.Helper()
 	records := recordsOfKind(t, home, "")

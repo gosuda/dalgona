@@ -33,7 +33,7 @@ Secret references MUST name existing secret-store entries. Literal webhook or re
 
 The service owns concrete `Service`, `New`, `Attach`, `Run`, and `Close` behavior. Battery load constructs the service. `Attach` records the host and starts no worker. The daemon starts Daltoki from a battery callback after `Host.Recover` completes. Recovery failure MUST disable dispatch with `daltoki: host recovery failed`.
 
-`Close` MUST stop intake and dispatch, cancel graphs, and wait up to 10 seconds for owned workers. It MUST preserve service records and unresolved worktrees. Retire and SIGTERM use this same path.
+`Close` MUST stop intake and dispatch, cancel graphs, and wait up to 10 seconds for owned workers. It MUST preserve service records and unresolved worktrees. Retire and SIGTERM use this same path. A `Run` startup counts as an owned worker until its recovery ends and its workers start. `Close` MUST NOT close the service journal during a startup. `Run` MUST return nil when `Close` stops it, also during startup.
 
 Before cancelling contexts, the service MUST stop publication admission and durably record the shutdown barrier. Queued jobs stay queued. Running graphs settle to their durable terminal or uncertain state. Waiting-approval stays held. Blocked, completed, and failed stay unchanged. Pending and approved drafts keep their decisions but dispatch only after explicit service resume. Sending becomes uncertain and reconciles without resend. Posted and rejected remain terminal. The barrier MUST preserve push intents and poll and relay cursors. At the 10-second timeout the service MUST return an error and keep the service journal lock until workers stop or the process exits. It MUST never allow a replacement worker to dispatch concurrently.
 
