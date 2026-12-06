@@ -59,9 +59,7 @@ async function rewind(): Promise<void> {
 		<p class="confirm">
 			Rewind to before this turn? Later turns leave the active path. Files changed by later turns are not reverted.
 		</p>
-		{#if error !== ""}
-			<p class="error" role="alert">{error}</p>
-		{/if}
+		<p class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
 		<button type="button" class="point" disabled={selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void rewind()}>Rewind</button>
@@ -78,5 +76,9 @@ async function rewind(): Promise<void> {
 	.error {
 		color: var(--failed-text);
 		font-weight: var(--weight-strong);
+	}
+
+	.error:empty {
+		position: absolute;
 	}
 </style>

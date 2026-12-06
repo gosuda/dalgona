@@ -82,6 +82,7 @@ class FakeRpc implements RpcPort {
 const baseAnswers: Record<string, Answer> = {
 	initialize: () => ({
 		userAgent: "dalgona/0.1.0",
+		codexHome: "/home/dev/.codex",
 		platformFamily: "unix",
 		platformOs: "linux",
 	}),
@@ -169,6 +170,45 @@ describe("login panel", () => {
 		);
 	});
 
+	test("an API key with a lone surrogate or NUL starts no login and alerts on its field", async () => {
+		const { session, rpc } = await connected({
+			"dalgona/account/providers/list": providers([
+				{ id: "openai", login: "apiKey", signedIn: false },
+			]),
+			"account/login/start": () => ({ type: "apiKey" }),
+		});
+		session.openPanel("login");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		await fireEvent.click(await screen.findByLabelText(/openai/));
+		const field = screen.getByLabelText(
+			"API key for openai",
+		) as HTMLInputElement;
+		const cases = [
+			[
+				"sk-bad\ud800",
+				"This text has an incomplete character. Retype the last character.",
+			],
+			["sk-\u0000nul", "This text has a NUL character. Remove it to continue."],
+		] as const;
+		for (const [value, message] of cases) {
+			const region = document.getElementById(
+				field.getAttribute("aria-describedby") ?? "",
+			);
+			await fireEvent.input(field, { target: { value } });
+			expect(region?.getAttribute("role")).toBe("alert");
+			expect(region?.textContent).toBe("");
+			await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+			expect(screen.getByRole("alert")).toBe(region);
+			expect(region?.textContent).toBe(message);
+			expect(field.value).toBe(value);
+		}
+		expect(
+			rpc.calls.filter((call) => call.method === "account/login/start"),
+		).toEqual([]);
+	});
+
 	test("an API key paste with a line break inserts nothing and says why", async () => {
 		const { session } = await connected({
 			"dalgona/account/providers/list": providers([
@@ -187,11 +227,39 @@ describe("login panel", () => {
 		const clipboardData = {
 			getData: (type: string) => (type === "text/plain" ? "sk-test\n" : ""),
 		};
+		expect(await fireEvent.drop(field, { dataTransfer: clipboardData })).toBe(
+			false,
+		);
+		expect(field.value).toBe("sk-");
+		expect(
+			screen.getByText("This field takes one line. Nothing was pasted."),
+		).toBeTruthy();
+		await fireEvent.input(field, { target: { value: "sk-" } });
 		expect(await fireEvent.paste(field, { clipboardData })).toBe(false);
 		expect(field.value).toBe("sk-");
 		expect(
 			screen.getByText("This field takes one line. Nothing was pasted."),
 		).toBeTruthy();
+	});
+
+	test("Backspace in the API key field selects the whole conjoining Hangul cluster", async () => {
+		const { session } = await connected({
+			"dalgona/account/providers/list": providers([
+				{ id: "openai", login: "apiKey", signedIn: false },
+			]),
+		});
+		session.openPanel("login");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		await fireEvent.click(await screen.findByLabelText(/openai/));
+		const field = screen.getByLabelText(
+			"API key for openai",
+		) as HTMLInputElement;
+		await fireEvent.input(field, { target: { value: "a\u1100\u1161\u11a8" } });
+		field.setSelectionRange(4, 4);
+		await fireEvent.keyDown(field, { key: "Backspace" });
+		expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4]);
 	});
 
 	test("a browser login waits for account/login/completed and reloads models", async () => {
@@ -290,7 +358,7 @@ describe("login panel", () => {
 		await vi.waitFor(() =>
 			expect(
 				session.notices.find((notice) => notice.tone === "error")?.text,
-			).toBe("Login failed: chatgpt login is not available; run /login again"),
+			).toBe("Login failed: chatgpt login is not available"),
 		);
 		const failure = session.notices.find((notice) => notice.tone === "error");
 		expect(failure?.actions.map((action) => action.label)).toEqual([
@@ -378,6 +446,7 @@ describe("login panel", () => {
 		expect(document.getElementById(errorId)?.textContent).toBe(
 			"openai did not accept the API key",
 		);
+		expect(screen.getByRole("alert").id).toBe(errorId);
 		await fireEvent.input(field, { target: { value: "sk-good" } });
 		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 		await vi.waitFor(() =>
@@ -652,9 +721,11 @@ describe("login panel", () => {
 		});
 		expect(modelCalls(rpc)).toHaveLength(1);
 		expect(session.login).toBeNull();
-		expect(
-			session.notices.some((notice) => notice.text.includes("denied")),
-		).toBe(true);
+		const failure = session.notices.find((notice) => notice.tone === "error");
+		expect(failure?.text).toBe("Login failed: denied");
+		expect(failure?.actions.map((action) => action.label)).toEqual([
+			"Try again",
+		]);
 	});
 
 	test("another flow's completion does not reload models or end this flow", async () => {

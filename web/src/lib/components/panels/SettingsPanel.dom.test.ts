@@ -83,11 +83,17 @@ function savedSettings(
 	return {
 		initialize: () => ({
 			userAgent: "dalgona/0.1.0",
+			codexHome: "/home/dev/.codex",
 			platformFamily: "linux",
 			platformOs: "linux",
 		}),
 		"dalgona/settings/read": () => ({
-			settings: Object.entries(reads).map(([key, value]) => ({ key, value })),
+			settings: Object.entries(reads).map(([key, value]) => ({
+				key,
+				value,
+				defaultValue: value,
+				options: [],
+			})),
 		}),
 		"config/batchWrite": (params) => {
 			for (const edit of editsOf(params)) saved[edit.keyPath] = edit.value;

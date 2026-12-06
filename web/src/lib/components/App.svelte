@@ -144,7 +144,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 					startedAtMs={session.transcript.turnStartedAtMs}
 					retryRemainingMs={session.retryRemainingMs}
 					tick={session.transcriptRevision}
-					point={session.running && session.currentRequest === null}
+					point={session.running && session.currentRequest === null && session.panel === null}
 				/>
 			</div>
 			<StatusBand
@@ -183,6 +183,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			retryRemainingMs={session.retryRemainingMs}
 			reviewNote={session.reviewNote}
 			onAnnounce={(text) => (announcement = text)}
+			panelOpen={session.panel !== null}
 		/>
 
 		<div class="dock" class:deciding={session.currentRequest !== null} bind:clientHeight={dockHeight}>
@@ -203,6 +204,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 					submission={session.questionSubmissions.get(session.currentRequest.id) ?? null}
 					onSubmit={(request, selections) => session.answerQuestion(request, selections)}
 					onDismiss={(request) => session.cancelQuestion(request)}
+					onAnnounce={(text) => (announcement = text)}
 				/>
 			{:else if session.currentRequest !== null && !isQuestionRequest(session.currentRequest)}
 				<ApprovalCard
@@ -218,6 +220,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			<Composer
 				threadOpen={session.activeThreadId !== null}
 				deciding={session.currentRequest !== null}
+				panelOpen={session.panel !== null}
 				disabled={session.connection !== "connected" || session.activeThreadId === null || session.loadingTranscript}
 				running={session.running}
 				followups={session.queuedFollowups}

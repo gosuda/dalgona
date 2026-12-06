@@ -27,7 +27,6 @@ export interface ThreadSummary {
 }
 
 export interface RetryWait {
-	readonly threadId: string;
 	readonly turnId: string;
 	readonly remainingMs: number;
 }

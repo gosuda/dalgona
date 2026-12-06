@@ -10,12 +10,16 @@ function fnv1a32Oracle(text: string): number {
 }
 
 describe("threadHue", () => {
-	test("the empty id hashes to the FNV offset basis", () => {
-		expect(threadHue("")).toBe(1);
-	});
-
-	test("the known FNV-1a value of a single letter gives hue 0", () => {
-		expect(threadHue("a")).toBe(0);
+	test.each([
+		["", 0x811c9dc5, 1],
+		["a", 0xe40c292c, 0],
+		["foobar", 0xbf9cf968, 0],
+		["t1", 0x0844ecd6, 2],
+		["thread-42", 0x1d0bf7d6, 2],
+		["스레드", 0x6e70fd8c, 0],
+	] as const)("the id %j with FNV-1a hash %i has hue %i", (id, hash, hue) => {
+		expect(hash % 4).toBe(hue);
+		expect(threadHue(id)).toBe(hue);
 	});
 
 	test("matches an independent BigInt FNV-1a for each id", () => {

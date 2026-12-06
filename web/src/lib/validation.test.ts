@@ -599,6 +599,7 @@ describe("edit review validation", () => {
 					verdict: "flagged",
 					summary: "Flagged: removed code",
 					paths: ["internal/dal/model/retry.go"],
+					by: "gpt-test",
 				},
 			}),
 		).toEqual({
@@ -606,7 +607,11 @@ describe("edit review validation", () => {
 			threadId: "thread-1",
 			turnId: "turn-3",
 			itemId: "call-7",
-			review: { verdict: "flagged", summary: "Flagged: removed code" },
+			review: {
+				verdict: "flagged",
+				summary: "Flagged: removed code",
+				by: "gpt-test",
+			},
 		});
 	});
 
@@ -620,13 +625,18 @@ describe("edit review validation", () => {
 					verdict: "uncertain",
 					summary: "Uncertain: incomplete",
 					paths: [],
+					by: "gpt-test",
 				},
 			}),
 		).toEqual({
 			type: "turnJudged",
 			threadId: "thread-1",
 			turnId: "turn-3",
-			review: { verdict: "uncertain", summary: "Uncertain: incomplete" },
+			review: {
+				verdict: "uncertain",
+				summary: "Uncertain: incomplete",
+				by: "gpt-test",
+			},
 		});
 	});
 
@@ -641,6 +651,7 @@ describe("edit review validation", () => {
 					verdict: "ok",
 					summary: "ok",
 					paths: [],
+					by: "gpt-test",
 				},
 			}),
 		).toBeNull();
@@ -653,6 +664,7 @@ describe("edit review validation", () => {
 					verdict: "ok",
 					summary: "ok",
 					paths: [],
+					by: "gpt-test",
 				},
 			}),
 		).toBeNull();

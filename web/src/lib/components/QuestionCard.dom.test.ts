@@ -23,6 +23,14 @@ import { parseNotification } from "#lib/validation.ts";
 
 afterEach(cleanup);
 
+function shownAlert(): HTMLElement | null {
+	const shown = screen
+		.queryAllByRole("alert")
+		.filter((node) => node.textContent !== "");
+	expect(shown.length).toBeLessThanOrEqual(1);
+	return shown[0] ?? null;
+}
+
 const databaseRequest: QuestionRequest = {
 	id: "req-1",
 	method: "item/tool/requestUserInput",
@@ -351,13 +359,19 @@ describe("question display", () => {
 			],
 		};
 		render(QuestionCard, { props: props(request, onSubmit, vi.fn()) });
-		expect(screen.getByText("Pick<U+202E>")).toBeTruthy();
+		const legend = document.querySelector("legend");
+		expect(legend?.textContent).toBe("Pick\u202e");
+		expect(legend?.querySelector(".escape")?.getAttribute("data-escape")).toBe(
+			"U+202E",
+		);
 		expect(screen.getByText("Which one?")).toBeTruthy();
 		expect(screen.getByText("a b")).toBeTruthy();
 		expect(screen.getByText("Yes")).toBeTruthy();
 		await fireEvent.click(screen.getByRole("radio", { name: /Yes<U\+200B>/ }));
-		expect(document.querySelector(".preview")?.textContent).toBe(
-			"    code<U+0000>",
+		const preview = document.querySelector(".preview");
+		expect(preview?.textContent).toBe("    code\u0000");
+		expect(preview?.querySelector(".escape")?.getAttribute("data-escape")).toBe(
+			"U+0000",
 		);
 		await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 		expect(onSubmit).toHaveBeenCalledWith(request, [
@@ -367,6 +381,33 @@ describe("question display", () => {
 });
 
 describe("question answer text", () => {
+	test("keeps the answer alert mounted and announces the sent status once through onAnnounce", async () => {
+		const onAnnounce = vi.fn();
+		const { rerender } = render(QuestionCard, {
+			props: { ...props(otherRequest, vi.fn(), vi.fn()), onAnnounce },
+		});
+		const fieldAlert = document.querySelector(".field-error");
+		expect(fieldAlert?.getAttribute("role")).toBe("alert");
+		expect(fieldAlert?.textContent).toBe("");
+		expect(screen.queryByRole("status")).toBeNull();
+		await fireEvent.input(otherField(), { target: { value: "a\u0000b" } });
+		expect(shownAlert()).toBe(fieldAlert);
+		expect(onAnnounce).not.toHaveBeenCalled();
+		await rerender({
+			submission: {
+				selections: [{ picked: [], other: "sent" }],
+				correction: null,
+			},
+		});
+		expect(document.querySelector(".sent")?.textContent).toBe(
+			"Answer sent. Waiting for the question to close.",
+		);
+		expect(screen.queryByRole("status")).toBeNull();
+		expect(onAnnounce).toHaveBeenCalledExactlyOnceWith(
+			"Answer sent. Waiting for the question to close.",
+		);
+	});
+
 	test("keeps an over-limit answer in the field with an error and does not submit it", async () => {
 		const onSubmit = vi.fn();
 		render(QuestionCard, { props: props(otherRequest, onSubmit, vi.fn()) });
@@ -374,16 +415,16 @@ describe("question answer text", () => {
 		const full = "\u{1F600}".repeat(2000);
 		await fireEvent.input(otherField(), { target: { value: `${full}x` } });
 		expect(otherField().value).toBe(`${full}x`);
-		const alert = screen.getByRole("alert");
-		expect(alert.textContent).toBe(
+		const alert = shownAlert();
+		expect(alert?.textContent).toBe(
 			"Shorten this answer to 2000 characters or fewer.",
 		);
-		expect(otherField().getAttribute("aria-describedby")).toBe(alert.id);
+		expect(otherField().getAttribute("aria-describedby")).toBe(alert?.id);
 		expect(otherField().getAttribute("aria-invalid")).toBe("true");
 		await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 		expect(onSubmit).not.toHaveBeenCalled();
 		await fireEvent.input(otherField(), { target: { value: full } });
-		expect(screen.queryByRole("alert")).toBeNull();
+		expect(shownAlert()).toBeNull();
 		await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 		expect(onSubmit).toHaveBeenCalledWith(otherRequest, [
 			{ picked: [], other: full },
@@ -394,12 +435,21 @@ describe("question answer text", () => {
 		render(QuestionCard, { props: props(otherRequest, vi.fn(), vi.fn()) });
 		await fireEvent.input(otherField(), { target: { value: "keep" } });
 		expect(
+			await fireEvent.drop(otherField(), { dataTransfer: pasted("a\nb") }),
+		).toBe(false);
+		expect(otherField().value).toBe("keep");
+		expect(shownAlert()?.textContent).toBe(
+			"This field takes one line. Nothing was pasted.",
+		);
+		await fireEvent.input(otherField(), { target: { value: "keep" } });
+		expect(shownAlert()).toBeNull();
+		expect(
 			await fireEvent.paste(otherField(), {
 				clipboardData: pasted("a\u2028b"),
 			}),
 		).toBe(false);
 		expect(otherField().value).toBe("keep");
-		expect(screen.getByRole("alert").textContent).toBe(
+		expect(shownAlert()?.textContent).toBe(
 			"This field takes one line. Nothing was pasted.",
 		);
 		expect(
@@ -408,14 +458,23 @@ describe("question answer text", () => {
 			}),
 		).toBe(true);
 		await fireEvent.input(otherField(), { target: { value: "keep it" } });
-		expect(screen.queryByRole("alert")).toBeNull();
+		expect(shownAlert()).toBeNull();
+	});
+
+	test("Backspace in the Other answer selects the whole conjoining Hangul cluster", async () => {
+		render(QuestionCard, { props: props(otherRequest, vi.fn(), vi.fn()) });
+		const field = otherField();
+		await fireEvent.input(field, { target: { value: "a\u1100\u1161\u11a8" } });
+		field.setSelectionRange(4, 4);
+		await fireEvent.keyDown(field, { key: "Backspace" });
+		expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4]);
 	});
 
 	test("refuses a NUL answer and submits whitespace as typed", async () => {
 		const onSubmit = vi.fn();
 		render(QuestionCard, { props: props(otherRequest, onSubmit, vi.fn()) });
 		await fireEvent.input(otherField(), { target: { value: "a\u0000b" } });
-		expect(screen.getByRole("alert").textContent).toBe(
+		expect(shownAlert()?.textContent).toBe(
 			"Remove the NUL character from this answer.",
 		);
 		await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
@@ -448,7 +507,7 @@ describe("question answer text", () => {
 		await fireEvent.keyDown(screen.getByRole("heading"), { key: "Escape" });
 		expect(onSubmit).not.toHaveBeenCalled();
 		expect(onDismiss).not.toHaveBeenCalled();
-		expect(screen.getByRole("status").textContent).toBe(
+		expect(document.querySelector(".sent")?.textContent).toBe(
 			"Answer sent. Waiting for the question to close.",
 		);
 	});
@@ -472,13 +531,13 @@ describe("question answer text", () => {
 			(screen.getByRole("radio", { name: /Postgres/ }) as HTMLInputElement)
 				.checked,
 		).toBe(true);
-		expect(screen.getByRole("alert").textContent).toBe(
+		expect(shownAlert()?.textContent).toBe(
 			"Shorten this answer to 2000 characters or fewer.",
 		);
 		await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 		expect(onSubmit).not.toHaveBeenCalled();
 		await fireEvent.click(screen.getByRole("radio", { name: /SQLite/ }));
-		expect(screen.queryByRole("alert")).toBeNull();
+		expect(shownAlert()).toBeNull();
 		await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
 		expect(onSubmit).toHaveBeenCalledWith(databaseRequest, [
 			{ picked: ["SQLite"], other: "" },
@@ -502,7 +561,7 @@ describe("question answer text", () => {
 			answers: { q1: { answers: [" two words "] } },
 		});
 		expect(
-			screen.getByText("Answer sent. Waiting for the question to close."),
+			card.getByText("Answer sent. Waiting for the question to close."),
 		).toBeTruthy();
 		expect(submit.getAttribute("aria-disabled")).toBe("true");
 		await fireEvent.click(submit);

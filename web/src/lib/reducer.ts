@@ -93,6 +93,10 @@ function sameThread(state: TranscriptState, threadId: string): boolean {
 	return state.threadId !== null && state.threadId === threadId;
 }
 
+function turnStart(state: TranscriptState, turnId: string): number | null {
+	return state.turnId === turnId ? state.turnStartedAtMs : null;
+}
+
 function withItems(
 	state: TranscriptState,
 	items: readonly TranscriptItem[],
@@ -303,9 +307,7 @@ export function reduceNotification(
 				plan: state.plan?.turnId === notification.turn.id ? state.plan : null,
 				turnStartedAtMs:
 					notification.turn.startedAtMs ??
-					(state.turnId === notification.turn.id
-						? state.turnStartedAtMs
-						: null),
+					turnStart(state, notification.turn.id),
 				turnReview:
 					state.turnId === notification.turn.id ? state.turnReview : null,
 			};
@@ -320,7 +322,9 @@ export function reduceNotification(
 				turnStatus: notification.turn.status,
 				error: notification.turn.error,
 				plan: state.plan?.turnId === notification.turn.id ? state.plan : null,
-				turnStartedAtMs: notification.turn.startedAtMs ?? state.turnStartedAtMs,
+				turnStartedAtMs:
+					notification.turn.startedAtMs ??
+					turnStart(state, notification.turn.id),
 			};
 		}
 		case "itemStarted": {
@@ -336,6 +340,7 @@ export function reduceNotification(
 					),
 				),
 				turnId: notification.turnId,
+				turnStartedAtMs: turnStart(state, notification.turnId),
 			};
 		}
 		case "itemCompleted": {
@@ -351,6 +356,7 @@ export function reduceNotification(
 					),
 				),
 				turnId: notification.turnId,
+				turnStartedAtMs: turnStart(state, notification.turnId),
 			};
 		}
 		case "delta": {
@@ -360,6 +366,7 @@ export function reduceNotification(
 			return {
 				...applyDelta(state, notification),
 				turnId: notification.turnId,
+				turnStartedAtMs: turnStart(state, notification.turnId),
 			};
 		}
 		case "error": {
@@ -369,6 +376,7 @@ export function reduceNotification(
 			return {
 				...state,
 				turnId: notification.turnId,
+				turnStartedAtMs: turnStart(state, notification.turnId),
 				turnStatus: notification.willRetry ? state.turnStatus : "failed",
 				error: notification.message,
 			};
@@ -428,6 +436,10 @@ export function applyOpenThreadNotification(
 		notification.threadId === state.activeThreadId &&
 		notification.turn.status === "completed";
 	return { transcript, knownChildren, sendFollowup };
+}
+
+export function itemKey(turnId: string | undefined, itemId: string): string {
+	return JSON.stringify([turnId ?? null, itemId]);
 }
 
 export function trackRequest(

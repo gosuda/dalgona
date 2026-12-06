@@ -147,6 +147,7 @@ describe("file completion across threads", () => {
 					case "initialize":
 						return parse({
 							userAgent: "dalgona/test",
+							codexHome: "/home/dev/.codex",
 							platformFamily: "unix",
 							platformOs: "linux",
 						});
@@ -154,8 +155,9 @@ describe("file completion across threads", () => {
 						return parse({ data: [] });
 					case "config/read":
 						return parse({ config: { model: "gpt-test" }, origins: {} });
-					case "dalgona/keywords/list":
 					case "dalgona/keywords/match":
+						return parse({ matches: [] });
+					case "dalgona/keywords/list":
 					case "dalgona/advisor/status":
 						return parse([]);
 					case "dalgona/settings/read":
@@ -1163,6 +1165,31 @@ describe("point of regard and tab stops", () => {
 		).toBe(false);
 	});
 
+	test.each(["empty", "idle", "running"] as const)(
+		"an open panel holds the only point in the %s view",
+		async (view) => {
+			const made =
+				view === "empty"
+					? sessionWithHandler()
+					: view === "idle"
+						? connectedSession()
+						: runningSession();
+			made.session.connection = "connected";
+			render(App, { props: { session: made.session } });
+			made.session.openPanel("model");
+			await tick();
+			const points = shownPoints(document.body);
+			expect(points).toHaveLength(1);
+			expect(points[0]?.closest("dialog[open]")).not.toBeNull();
+			made.session.closePanel();
+			await tick();
+			const after = shownPoints(document.body);
+			expect(after).toHaveLength(1);
+			expect(after[0]?.closest("dialog")).toBeNull();
+			made.session.stop();
+		},
+	);
+
 	test("no scroll box takes a tab stop", async () => {
 		const { session, handlers } = runningSession();
 		session.threads = Array.from({ length: 40 }, (_, index) => ({
@@ -1334,10 +1361,23 @@ describe("page live regions", () => {
 		);
 	}
 
+	function spokenPanelNodes(): HTMLElement[] {
+		return liveNodes().filter(
+			(node) => node.closest("dialog") !== null && node.textContent !== "",
+		);
+	}
+
 	function panelRegions(): (string | null)[][] {
-		return liveNodes()
-			.filter((node) => node.closest("dialog") !== null)
-			.map((node) => [node.getAttribute("role"), node.textContent]);
+		return spokenPanelNodes().map((node) => [
+			node.getAttribute("role"),
+			node.textContent,
+		]);
+	}
+
+	function requireMountedBefore(mounted: ReadonlySet<HTMLElement>): void {
+		const spoken = spokenPanelNodes();
+		expect(spoken.length).toBeGreaterThan(0);
+		for (const node of spoken) expect(mounted.has(node)).toBe(true);
 	}
 
 	function requireNoticeRegionsOnly(): HTMLElement[] {
@@ -1357,6 +1397,7 @@ describe("page live regions", () => {
 		);
 		render(App, { props: { session } });
 		await tick();
+		const mounted = new Set(liveNodes());
 		fireEvent.keyDown(promptField(), { key: "Enter" });
 		await tick();
 		session.openPanel("compact");
@@ -1369,6 +1410,7 @@ describe("page live regions", () => {
 		expect(page[0]?.querySelectorAll(".notice")).toHaveLength(0);
 		expect(session.notices).toHaveLength(0);
 		expect(panelRegions()).toEqual([["alert", "compact refused"]]);
+		requireMountedBefore(mounted);
 
 		const composer = liveNodes().filter(
 			(node) => node.closest(composerSelector) !== null,
@@ -1383,6 +1425,37 @@ describe("page live regions", () => {
 		expect(transcript).not.toBeNull();
 		expect(transcript?.matches(liveSelector)).toBe(false);
 		expect(transcript?.querySelector(liveSelector)).toBeNull();
+		session.stop();
+	});
+
+	test("a question card speaks its sent status through the notice status region and keeps only its field alerts", async () => {
+		const { session, handlers } = connectedSession();
+		handlers.onQuestion(sandboxQuestion("req-q", "sandbox-1"));
+		render(App, { props: { session } });
+		await tick();
+		fireEvent.click(screen.getByRole("radio", { name: /^Accept/ }));
+		fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+		await tick();
+
+		const card = document.querySelector(".question-card");
+		expect(card).not.toBeNull();
+		expect(card?.querySelector(".sent")?.textContent).toBe(
+			"Answer sent. Waiting for the question to close.",
+		);
+		const inCard = liveNodes().filter((node) => card?.contains(node));
+		expect(inCard.length).toBeGreaterThan(0);
+		expect(inCard.every((node) => node.getAttribute("role") === "alert")).toBe(
+			true,
+		);
+		const page = pageRegions().filter((node) => !card?.contains(node));
+		expect(page.map((node) => node.getAttribute("role"))).toEqual([
+			"alert",
+			"status",
+		]);
+		expect(page.every((node) => node.classList.contains("notices"))).toBe(true);
+		expect(page[1]?.textContent).toContain(
+			"Answer sent. Waiting for the question to close.",
+		);
 		session.stop();
 	});
 
@@ -1432,6 +1505,7 @@ describe("page live regions", () => {
 			const { session } = connectedSession();
 			render(App, { props: { session } });
 			await tick();
+			const mounted = new Set(liveNodes());
 			session.openPanel(kind, turnId);
 			await tick();
 			if (button !== null) {
@@ -1440,6 +1514,7 @@ describe("page live regions", () => {
 			await screen.findByText(shown);
 
 			expect(panelRegions()).toEqual([["alert", shown]]);
+			requireMountedBefore(mounted);
 			expect(session.notices).toHaveLength(0);
 			const page = requireNoticeRegionsOnly();
 			expect(
@@ -1462,12 +1537,14 @@ describe("page live regions", () => {
 		await tick();
 		session.openPanel("resume");
 		await tick();
+		const mounted = new Set(liveNodes());
 		fireEvent.input(screen.getByLabelText("Filter threads"), {
 			target: { value: "needle" },
 		});
 		await screen.findByText("Searching conversations…");
 
 		expect(panelRegions()).toEqual([["status", "Searching conversations…"]]);
+		requireMountedBefore(mounted);
 		expect(session.notices).toHaveLength(0);
 		requireNoticeRegionsOnly();
 		session.stop();

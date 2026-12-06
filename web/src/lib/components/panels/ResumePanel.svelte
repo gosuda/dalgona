@@ -5,7 +5,12 @@ import { threadTitle } from "#lib/labels.ts";
 import { oneLine } from "#lib/oneLine.ts";
 import { appendThreadPage } from "#lib/reducer.ts";
 import type { Session } from "#lib/session.svelte.ts";
-import { searchEligible } from "#lib/text/validate.ts";
+import { clusterDeletion } from "#lib/text/editing.ts";
+import {
+	faultNotices,
+	searchEligibleChecked,
+	textFault,
+} from "#lib/text/fields.ts";
 import type { ThreadSummary } from "#lib/types.ts";
 import type { ThreadSearchHit } from "#lib/validation.ts";
 
@@ -15,12 +20,17 @@ interface Props {
 }
 
 let { session, open }: Props = $props();
+const uid = $props.id();
 let threads = $state<readonly ThreadSummary[]>([]);
 let nextCursor = $state<string | null>(null);
 let loading = $state(false);
 let listRequest = 0;
 let filter = $state("");
-let filterError = $state("");
+let pasteError = $state("");
+const filterError = $derived.by(() => {
+	const fault = textFault(filter);
+	return fault === null ? pasteError : faultNotices[fault];
+});
 let filterField: HTMLInputElement;
 let error = $state("");
 let hits = $state<readonly ThreadSearchHit[]>([]);
@@ -32,6 +42,7 @@ let attempt = 0;
 const canLoadPage = $derived(
 	!loading && (error !== "" || session.connection === "connected"),
 );
+const searchable = $derived(searchEligibleChecked(filter));
 const needle = $derived(filter.trim().toLowerCase());
 const shown = $derived(
 	threads.filter(
@@ -62,7 +73,7 @@ $effect(() => {
 	hits = [];
 	searchError = "";
 	searching = false;
-	if (!open || !searchEligible(query)) return;
+	if (!open || !searchEligibleChecked(query)) return;
 	const controller = new AbortController();
 	searching = true;
 	const timer = setTimeout(() => {
@@ -130,18 +141,14 @@ async function choose(threadId: string): Promise<void> {
 		<input
 			type="search" bind:this={filterField} bind:value={filter} placeholder="Filter threads" aria-label="Filter threads"
 			aria-invalid={filterError === "" ? undefined : "true"}
-			oninput={() => (filterError = "")}
-			{@attach oneLine((message) => (filterError = message))}
+			aria-describedby="{uid}-error"
+			oninput={() => (pasteError = "")}
+			{@attach oneLine((message) => (pasteError = message))}
+			{@attach clusterDeletion}
 		/>
-		{#if filterError !== ""}
-			<p class="error" role="alert">{filterError}</p>
-		{/if}
-		{#if opening}
-			<p role="status">Opening thread…</p>
-		{/if}
-		{#if error !== ""}
-			<p class="error" role="alert">Unable to list threads: {error}</p>
-		{/if}
+		<p id="{uid}-error" class="error" role="alert">{filterError}</p>
+		<p role="status">{opening ? "Opening thread…" : ""}</p>
+		<p class="error" role="alert">{error === "" ? "" : `Unable to list threads: ${error}`}</p>
 		{#if shown.length === 0 && !loading && error === ""}
 			<p class="empty">{threads.length === 0 ? "No threads yet." : "No threads match this filter."}</p>
 		{:else if shown.length > 0}
@@ -163,13 +170,14 @@ async function choose(threadId: string): Promise<void> {
 				{@attach handoffFocus(() => filterField)}
 			>{error === "" ? "Load more threads" : "Try again"}</button>
 		{/if}
-		{#if searchEligible(filter)}
-			<section aria-label="Matches in conversations" aria-busy={searching}>
+		<section aria-label={searchable ? "Matches in conversations" : undefined} aria-busy={searching}>
+			{#if searchable}
 				<h3>Matches in conversations</h3>
-				{#if searching}
-					<p role="status">Searching conversations…</p>
-				{:else if searchError !== ""}
-					<p class="error" role="alert">Search failed: {searchError}.</p>
+			{/if}
+			<p role="status">{searching ? "Searching conversations…" : ""}</p>
+			<p class="error" role="alert">{searchError === "" ? "" : `Search failed: ${searchError}.`}</p>
+			{#if searchable && !searching}
+				{#if searchError !== ""}
 					<button type="button" class="quiet" onclick={() => retry += 1}>Try again</button>
 				{:else if hits.length === 0}
 					<p class="empty">No conversation mentions this text.</p>
@@ -183,8 +191,8 @@ async function choose(threadId: string): Promise<void> {
 						{/each}
 					</ul>
 				{/if}
-			</section>
-		{/if}
+			{/if}
+		</section>
 	{/snippet}
 </Panel>
 
@@ -214,5 +222,9 @@ async function choose(threadId: string): Promise<void> {
 
 	.empty {
 		color: var(--dim);
+	}
+
+	p:empty {
+		position: absolute;
 	}
 </style>

@@ -9,6 +9,7 @@ import {
 	MAX_IMAGES,
 	MAX_MESSAGE_BYTES,
 	messageBytes,
+	NO_ATTACHMENTS,
 	PASTE_CHIP_LINES,
 	readDataUrl,
 	type ShellRun,
@@ -24,6 +25,7 @@ import CompletionList from "#lib/components/CompletionList.svelte";
 import FollowupQueue from "#lib/components/FollowupQueue.svelte";
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
+import { clusterDeletion } from "#lib/text/editing.ts";
 import { checkText, isBlank, newlinesToLF } from "#lib/text/validate.ts";
 import type { FileMatch, KeywordMatch } from "#lib/types.ts";
 
@@ -64,6 +66,7 @@ interface Props {
 	threadOpen?: boolean;
 	retrying?: boolean;
 	deciding?: boolean;
+	panelOpen?: boolean;
 	onOpenPanel?: (kind: PanelKind) => void;
 	acceptsImages?: boolean;
 	cwd?: string;
@@ -87,6 +90,7 @@ let {
 	threadOpen = true,
 	retrying = false,
 	deciding = false,
+	panelOpen = false,
 	onOpenPanel,
 	acceptsImages = true,
 	cwd = "",
@@ -221,7 +225,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 $effect(() => {
 	const draft = text;
 	const seq = ++matchSeq;
-	if (!onMatch || isBlank(draft)) {
+	if (!onMatch || isBlank(draft) || checkText(draft) !== undefined) {
 		matches = [];
 		return;
 	}
@@ -249,6 +253,10 @@ $effect(() => {
 	fileActive = 0;
 	const search = untrack(() => onFileSearch);
 	if (!root || !search || !query) return;
+	if (checkText(query) !== undefined) {
+		fileResult = { root, query, matches: [] };
+		return;
+	}
 	const isCurrent = () =>
 		seq === fileSeq && root === searchRoot && query === mentionQuery;
 	const receive = (matches: readonly FileMatch[]): void => {
@@ -290,12 +298,20 @@ function onFileKey(event: KeyboardEvent): boolean {
 
 function insertFile(match: FileMatch | undefined): void {
 	const current = mention;
-	if (match === undefined || current === null) return;
+	const field = textarea;
+	if (match === undefined || current === null || field === undefined) return;
 	const insert = `@${match.path} `;
-	text = text.slice(0, current.start) + insert + text.slice(current.end);
-	const position = current.start + insert.length;
-	caret = position;
-	void tick().then(() => textarea?.setSelectionRange(position, position));
+	field.focus();
+	field.setSelectionRange(current.start, current.end);
+	if (document.execCommand("insertText", false, insert)) return;
+	field.setRangeText(insert, current.start, current.end, "end");
+	field.dispatchEvent(
+		new InputEvent("input", {
+			bubbles: true,
+			inputType: "insertReplacementText",
+			data: insert,
+		}),
+	);
 }
 
 function messageText(): string | null {
@@ -311,8 +327,19 @@ function validText(): string | null {
 		return null;
 	}
 	if (refused([value])) return null;
+	if (oversized(value, NO_ATTACHMENTS)) return null;
 	error = "";
 	return value;
+}
+
+function oversized(typed: string, attachments: Attachments): boolean {
+	if (messageBytes(typed, attachments) <= MAX_MESSAGE_BYTES) return false;
+	error =
+		attachments.images.length > 0
+			? "The message and images are too large to send together. Remove an image."
+			: "The message is too large to send. Shorten it.";
+	textarea?.focus();
+	return true;
 }
 
 function refused(parts: readonly string[]): boolean {
@@ -412,11 +439,7 @@ function sendDraft(): void {
 		return;
 	}
 	if (refused([typed, ...attachments.texts])) return;
-	if (messageBytes(typed, attachments) > MAX_MESSAGE_BYTES) {
-		error =
-			"The message and images are too large to send together. Remove an image.";
-		return;
-	}
+	if (oversized(typed, attachments)) return;
 	error = "";
 	onSend(typed, attachments);
 	clearDraft();
@@ -565,6 +588,7 @@ function onKeydown(event: KeyboardEvent): void {
 			aria-activedescendant={completionId === undefined ? undefined : `${completionId}-${activeCompletion}`}
 			onkeydown={onKeydown}
 			onpaste={onPaste}
+			{@attach clusterDeletion}
 			oninput={(event) => {
 				syncCaret(event.currentTarget);
 				browsing = null;
@@ -605,7 +629,7 @@ function onKeydown(event: KeyboardEvent): void {
 		<p id="composer-error" class="error" role="alert">{error}</p>
 
 		<div class="actions">
-			<button class={running || deciding || !threadOpen ? "quiet" : "point"} type="submit" disabled={disabled}>{running ? "Steer" : "Send"}</button>
+			<button class={running || deciding || panelOpen || !threadOpen ? "quiet" : "point"} type="submit" disabled={disabled}>{running ? "Steer" : "Send"}</button>
 			{#if running}
 				<button type="button" disabled={disabled} onclick={queueFollowup} {@attach handoffFocus(() => textarea)}>Queue follow-up</button>
 				<button class="quiet danger" type="button" disabled={disabled} onclick={onInterrupt} {@attach handoffFocus(() => textarea)}>Interrupt</button>

@@ -59,6 +59,7 @@ interface Props {
 	retryRemainingMs?: number | null;
 	reviewNote?: string | null;
 	onAnnounce?: (text: string) => void;
+	panelOpen?: boolean;
 }
 
 const rowComponents: Record<TranscriptItem["kind"], Component<RowProps>> = {
@@ -97,6 +98,7 @@ let {
 	retryRemainingMs = null,
 	reviewNote = null,
 	onAnnounce,
+	panelOpen = false,
 }: Props = $props();
 let viewport = $state<HTMLElement>();
 let running = $derived(turnStatus === "inProgress");
@@ -254,7 +256,7 @@ function jumpToLatest(): void {
 				<p class="kicker">No thread open</p>
 				<h2 id="empty-title">Pick a thread or start a new one</h2>
 				<p>{connected ? "Start a thread or pick one from the list." : "Connect to dalgona to see your threads."}</p>
-				<button class="point" type="button" aria-disabled={!connected || starting ? "true" : undefined} onclick={() => { if (connected && !starting) onStart(); }}>Start thread</button>
+				<button class={panelOpen ? "quiet" : "point"} type="button" aria-disabled={!connected || starting ? "true" : undefined} onclick={() => { if (connected && !starting) onStart(); }}>Start thread</button>
 				{#if userAgent}
 					<p class="version">{userAgent}</p>
 				{/if}

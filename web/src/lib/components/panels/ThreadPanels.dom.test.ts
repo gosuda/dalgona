@@ -20,6 +20,17 @@ afterEach(() => {
 	document.body.replaceChildren();
 });
 
+function spoken(
+	role: "alert" | "status",
+	root: HTMLElement = document.body,
+): HTMLElement | null {
+	const shown = within(root)
+		.queryAllByRole(role)
+		.filter((node) => node.textContent !== "");
+	expect(shown.length).toBeLessThanOrEqual(1);
+	return shown[0] ?? null;
+}
+
 type Answer = (params: JsonValue) => JsonValue;
 type Call = { readonly method: string; readonly params: JsonValue };
 
@@ -251,36 +262,77 @@ describe("thread command panels", () => {
 		});
 	});
 
-	test("compact is blocked mid-turn with an Interrupt action", async () => {
-		const { session, calls } = activeSession({
-			"turn/interrupt": () => ({}),
-		});
+	test("Rewind to here on a user message opens the rewind panel on its turn", async () => {
+		const { session } = activeSession({ "dalgona/thread/tree": tree });
 		render(App, { props: { session } });
 		session.transcript = {
 			...session.transcript,
-			turnStatus: "inProgress",
-			turnId: "turn-1",
+			turnStatus: "completed",
+			turnId: "turn-2",
+			items: [
+				{
+					id: "u1",
+					kind: "userMessage",
+					text: "first prompt",
+					turnId: "turn-1",
+					keywords: [],
+				},
+				{
+					id: "u2",
+					kind: "userMessage",
+					text: "second prompt",
+					turnId: "turn-2",
+					keywords: [],
+				},
+			],
 		};
-		session.openPanel("compact");
 		await tick();
-
-		expect(session.panel).toBeNull();
-		const notice = screen.getByText(
-			"/compact is unavailable while a turn is working; wait for it to finish or interrupt it first",
-		);
-
-		const user = userEvent.setup();
-		await user.click(
-			within(notice.parentElement as HTMLElement).getByRole("button", {
-				name: "Interrupt",
-			}),
-		);
-		await tick();
-		expect(calls).toContainEqual({
-			method: "turn/interrupt",
-			params: { threadId: "thread-1", turnId: "turn-1" },
-		});
+		const rewinds = screen.getAllByRole("button", { name: "Rewind to here" });
+		expect(rewinds).toHaveLength(2);
+		await userEvent.setup().click(rewinds[1] as HTMLElement);
+		expect(session.panel).toBe("rewind");
+		expect(session.panelTurnId).toBe("turn-2");
 	});
+
+	test.each([
+		{ panel: "new", command: "new" },
+		{ panel: "compact", command: "compact" },
+		{ panel: "fork", command: "fork" },
+		{ panel: "tree", command: "tree" },
+		{ panel: "rewind", command: "revert" },
+	] as const)(
+		"/$command is blocked mid-turn with an Interrupt action",
+		async ({ panel, command }) => {
+			const { session, calls } = activeSession({
+				"turn/interrupt": () => ({}),
+			});
+			render(App, { props: { session } });
+			session.transcript = {
+				...session.transcript,
+				turnStatus: "inProgress",
+				turnId: "turn-1",
+			};
+			session.openPanel(panel, panel === "rewind" ? "turn-1" : null);
+			await tick();
+
+			expect(session.panel).toBeNull();
+			const notice = screen.getByText(
+				`/${command} is unavailable while a turn is working; wait for it to finish or interrupt it first`,
+			);
+
+			const user = userEvent.setup();
+			await user.click(
+				within(notice.parentElement as HTMLElement).getByRole("button", {
+					name: "Interrupt",
+				}),
+			);
+			await tick();
+			expect(calls).toContainEqual({
+				method: "turn/interrupt",
+				params: { threadId: "thread-1", turnId: "turn-1" },
+			});
+		},
+	);
 
 	test("review/start sends the chosen target", async () => {
 		const { session, calls } = activeSession({
@@ -321,11 +373,92 @@ describe("thread command panels", () => {
 		const clipboardData = {
 			getData: (type: string) => (type === "text/plain" ? "def\r\n" : ""),
 		};
-		expect(await fireEvent.paste(field, { clipboardData })).toBe(false);
+		expect(await fireEvent.drop(field, { dataTransfer: clipboardData })).toBe(
+			false,
+		);
 		expect(field.value).toBe("abc");
-		expect(screen.getByRole("alert").textContent).toBe(
+		expect(spoken("alert")?.textContent).toBe(
 			"This field takes one line. Nothing was pasted.",
 		);
+		await fireEvent.input(field, { target: { value: "abc" } });
+		expect(spoken("alert")).toBeNull();
+		expect(await fireEvent.paste(field, { clipboardData })).toBe(false);
+		expect(field.value).toBe("abc");
+		expect(spoken("alert")?.textContent).toBe(
+			"This field takes one line. Nothing was pasted.",
+		);
+	});
+
+	test("Delete in each review target field selects the whole conjoining Hangul cluster", async () => {
+		const { session } = activeSession({});
+		render(ThreadPanels, { props: { session } });
+		session.openPanel("review");
+		await tick();
+
+		const targets = [
+			["Base branch", "Base branch name"],
+			["Commit", "Commit id"],
+			["Custom", "Review instructions"],
+		] as const;
+		for (const [radio, name] of targets) {
+			await fireEvent.click(screen.getByRole("radio", { name: radio }));
+			const field = screen.getByRole("textbox", { name }) as
+				| HTMLInputElement
+				| HTMLTextAreaElement;
+			await fireEvent.input(field, {
+				target: { value: "a\u1100\u1161\u11a8" },
+			});
+			field.setSelectionRange(1, 1);
+			await fireEvent.keyDown(field, { key: "Delete" });
+			expect([field.selectionStart, field.selectionEnd], name).toEqual([1, 4]);
+		}
+	});
+
+	test("a review target with a lone surrogate or NUL starts no review and names the fault on its field", async () => {
+		const { session, calls } = activeSession({
+			"review/start": () => ({ reviewThreadId: "thread-1", turn: {} }),
+		});
+		render(ThreadPanels, { props: { session } });
+		session.openPanel("review");
+		await tick();
+
+		const cases = [
+			[
+				"Base branch",
+				"Base branch name",
+				"bad\ud800",
+				"This text has an incomplete character. Retype the last character.",
+			],
+			[
+				"Commit",
+				"Commit id",
+				"\udc00abc",
+				"This text has an incomplete character. Retype the last character.",
+			],
+			[
+				"Custom",
+				"Review instructions",
+				"check\u0000this",
+				"This text has a NUL character. Remove it to continue.",
+			],
+		] as const;
+		for (const [radio, name, value, message] of cases) {
+			await fireEvent.click(screen.getByRole("radio", { name: radio }));
+			const field = screen.getByRole("textbox", { name });
+			expect(field.getAttribute("aria-invalid"), name).toBeNull();
+			await fireEvent.input(field, { target: { value } });
+			await fireEvent.click(
+				screen.getByRole("button", { name: "Start review" }),
+			);
+			await tick();
+			const alert = spoken("alert");
+			expect(alert?.textContent, name).toBe(message);
+			expect(alert?.id, name).not.toBe("");
+			expect(field.getAttribute("aria-describedby"), name).toBe(alert?.id);
+			expect(field.getAttribute("aria-invalid"), name).toBe("true");
+			expect((field as HTMLInputElement).value, name).toBe(value);
+		}
+		expect(calls.map((call) => call.method)).not.toContain("review/start");
 	});
 
 	test("review/start sends typed instructions exactly and refuses blank ones", async () => {
@@ -341,9 +474,7 @@ describe("thread command panels", () => {
 		await fireEvent.input(field, { target: { value: " \u3000\n" } });
 		await fireEvent.click(screen.getByRole("button", { name: "Start review" }));
 		await tick();
-		expect(screen.getByRole("alert").textContent).toBe(
-			"Enter review instructions.",
-		);
+		expect(spoken("alert")?.textContent).toBe("Enter review instructions.");
 		expect(calls.map((call) => call.method)).not.toContain("review/start");
 
 		await fireEvent.input(field, { target: { value: "  check the parser\n" } });
@@ -357,6 +488,38 @@ describe("thread command panels", () => {
 			},
 		});
 	});
+
+	test.each([
+		{
+			radio: "Base branch",
+			field: "Base branch name",
+			message: "Enter a base branch.",
+		},
+		{ radio: "Commit", field: "Commit id", message: "Enter a commit id." },
+	])(
+		"review/start refuses a blank $field",
+		async ({ radio, field, message }) => {
+			const { session, calls } = activeSession({
+				"review/start": () => ({ reviewThreadId: "thread-1", turn: {} }),
+			});
+			render(ThreadPanels, { props: { session } });
+			session.openPanel("review");
+			await tick();
+			await fireEvent.click(screen.getByRole("radio", { name: radio }));
+			const start = screen.getByRole("button", { name: "Start review" });
+			await fireEvent.click(start);
+			await tick();
+			expect(spoken("alert")?.textContent).toBe(message);
+			await fireEvent.input(screen.getByRole("textbox", { name: field }), {
+				target: { value: "\t \u{3000}" },
+			});
+			await fireEvent.click(start);
+			await tick();
+			expect(spoken("alert")?.textContent).toBe(message);
+			expect(calls.map((call) => call.method)).not.toContain("review/start");
+			expect(session.panel).toBe("review");
+		},
+	);
 
 	test("review/start keeps a typed branch and commit id exactly", async () => {
 		const answers: Record<string, Answer> = {
@@ -553,13 +716,79 @@ test("a filter paste with a line break inserts nothing", async () => {
 	const clipboardData = {
 		getData: (type: string) => (type === "text/plain" ? "x\u0085y" : ""),
 	};
-	expect(await fireEvent.paste(input, { clipboardData })).toBe(false);
+	expect(await fireEvent.drop(input, { dataTransfer: clipboardData })).toBe(
+		false,
+	);
 	expect(input.value).toBe("abc");
-	expect(screen.getByRole("alert").textContent).toBe(
+	expect(spoken("alert")?.textContent).toBe(
 		"This field takes one line. Nothing was pasted.",
 	);
+	await fireEvent.input(input, { target: { value: "abc" } });
+	expect(spoken("alert")).toBeNull();
+	expect(await fireEvent.paste(input, { clipboardData })).toBe(false);
+	expect(input.value).toBe("abc");
+	expect(spoken("alert")?.textContent).toBe(
+		"This field takes one line. Nothing was pasted.",
+	);
+	expect(input.getAttribute("aria-describedby")).toBe(spoken("alert")?.id);
+	expect(input.getAttribute("aria-invalid")).toBe("true");
 	await fireEvent.input(input, { target: { value: "abcd" } });
-	expect(screen.queryByRole("alert")).toBeNull();
+	expect(spoken("alert")).toBeNull();
+});
+
+test("Backspace in the thread filter selects the whole conjoining Hangul cluster", async () => {
+	const session = {
+		listThreads: vi.fn().mockResolvedValue({ threads: [], nextCursor: null }),
+		searchThreads: vi.fn().mockResolvedValue([]),
+		closePanel: vi.fn(),
+		openedPanel: 1,
+		closePanelIf: vi.fn(),
+	} as unknown as Session;
+	render(ResumePanel, { session, open: true });
+	const input = screen.getByRole("searchbox", {
+		name: "Filter threads",
+	}) as HTMLInputElement;
+	await fireEvent.input(input, { target: { value: "a\u1100\u1161\u11a8" } });
+	input.setSelectionRange(4, 4);
+	await fireEvent.keyDown(input, { key: "Backspace" });
+	expect([input.selectionStart, input.selectionEnd]).toEqual([1, 4]);
+});
+
+test("a filter with a lone surrogate or NUL starts no conversation search and names the fault on the field", async () => {
+	vi.useFakeTimers();
+	const search = vi.fn().mockResolvedValue([]);
+	render(ResumePanel, { session: searchSession(search), open: true });
+	const input = screen.getByRole("searchbox", { name: "Filter threads" });
+	expect(input.getAttribute("aria-invalid")).toBeNull();
+	const cases = [
+		[
+			"abc\ud800",
+			"This text has an incomplete character. Retype the last character.",
+		],
+		[
+			"\udc00abc def",
+			"This text has an incomplete character. Retype the last character.",
+		],
+		["abc\u0000 def", "This text has a NUL character. Remove it to continue."],
+	] as const;
+	for (const [value, message] of cases) {
+		await fireEvent.input(input, { target: { value } });
+		await vi.advanceTimersByTimeAsync(300);
+		expect(search, JSON.stringify(value)).not.toHaveBeenCalled();
+		expect(
+			screen.queryByRole("region", { name: "Matches in conversations" }),
+		).toBeNull();
+		const alert = spoken("alert");
+		expect(alert?.textContent).toBe(message);
+		expect(alert?.id).not.toBe("");
+		expect(input.getAttribute("aria-describedby")).toBe(alert?.id);
+		expect(input.getAttribute("aria-invalid")).toBe("true");
+	}
+	await fireEvent.input(input, { target: { value: "abcd" } });
+	await vi.advanceTimersByTimeAsync(300);
+	expect(search).toHaveBeenCalledExactlyOnceWith("abcd", expect.anything());
+	expect(spoken("alert")).toBeNull();
+	expect(input.getAttribute("aria-invalid")).toBeNull();
 });
 
 test("conversation search offers retry and distinguishes no matches", async () => {
@@ -581,7 +810,7 @@ test("conversation search offers retry and distinguishes no matches", async () =
 	});
 	await vi.advanceTimersByTimeAsync(300);
 	await tick();
-	expect(screen.getByRole("alert").textContent).toBe("Search failed: offline.");
+	expect(spoken("alert")?.textContent).toBe("Search failed: offline.");
 	await fireEvent.click(screen.getByRole("button", { name: "Try again" }));
 	await vi.advanceTimersByTimeAsync(300);
 	await tick();
@@ -716,11 +945,13 @@ test("resume keeps focus on the chosen thread, shows one status line and takes n
 	const choice = (await screen.findByRole("button", {
 		name: "hello",
 	})) as HTMLButtonElement;
-	expect(screen.queryByRole("status")).toBeNull();
+	expect(spoken("status")).toBeNull();
+	const statuses = screen.getAllByRole("status");
 	const user = userEvent.setup();
 	choice.focus();
 	await user.keyboard("{Enter}");
-	expect(screen.getByRole("status").textContent).toBe("Opening thread…");
+	expect(spoken("status")?.textContent).toBe("Opening thread…");
+	expect(statuses).toContain(spoken("status"));
 	expect(document.activeElement).toBe(choice);
 	expect(choice.getAttribute("aria-disabled")).toBe("true");
 	expect(choice.disabled).toBe(false);
@@ -732,7 +963,7 @@ test("resume keeps focus on the chosen thread, shows one status line and takes n
 	await tick();
 	await view.rerender({ session, open: true });
 	await tick();
-	expect(screen.queryByRole("status")).toBeNull();
+	expect(spoken("status")).toBeNull();
 	const again = (await screen.findByRole("button", {
 		name: "hello",
 	})) as HTMLButtonElement;
@@ -864,9 +1095,7 @@ test("a resume panel reopened during an earlier attempt starts enabled and keeps
 	await fireEvent.click(
 		await within(dialog).findByRole("button", { name: "hello" }),
 	);
-	expect(within(dialog).getByRole("status").textContent).toBe(
-		"Opening thread…",
-	);
+	expect(spoken("status", dialog)?.textContent).toBe("Opening thread…");
 	await fireEvent.keyDown(dialog, { key: "Escape" });
 	expect(session.panel).toBeNull();
 	session.openPanel("resume");
@@ -877,20 +1106,16 @@ test("a resume panel reopened during an earlier attempt starts enabled and keeps
 	const choice = (await within(reopened).findByRole("button", {
 		name: "hello",
 	})) as HTMLButtonElement;
-	expect(within(reopened).queryByRole("status")).toBeNull();
+	expect(spoken("status", reopened)).toBeNull();
 	expect(choice.getAttribute("aria-disabled")).toBeNull();
 	await fireEvent.click(choice);
-	expect(within(reopened).getByRole("status").textContent).toBe(
-		"Opening thread…",
-	);
+	expect(spoken("status", reopened)?.textContent).toBe("Opening thread…");
 	earlier.resolve();
 	await earlier.promise;
 	await tick();
 	await tick();
 	expect(session.panel).toBe("resume");
-	expect(within(reopened).getByRole("status").textContent).toBe(
-		"Opening thread…",
-	);
+	expect(spoken("status", reopened)?.textContent).toBe("Opening thread…");
 	expect(choice.getAttribute("aria-disabled")).toBe("true");
 	expect(choice.disabled).toBe(false);
 	later.resolve();

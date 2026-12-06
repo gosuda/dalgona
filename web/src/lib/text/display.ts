@@ -1,3 +1,4 @@
+import { escapeEnd } from "#lib/text/segments.ts";
 import {
 	isDefaultIgnorable,
 	isLineBreak,
@@ -25,12 +26,18 @@ export function visible(cp: number): string {
 function project(text: string, block: boolean): string {
 	let out = "";
 	const source = text.replace(/\r\n/g, "\n");
-	for (const char of source) {
-		const cp = char.codePointAt(0) ?? 0;
+	for (let index = 0; index < source.length; ) {
+		const end = escapeEnd(source, index);
+		if (end !== null) {
+			index = end;
+			continue;
+		}
+		const cp = source.codePointAt(index) ?? 0;
+		const char = String.fromCodePoint(cp);
 		if (isLineBreak(cp)) out += block ? "\n" : " ";
 		else if (cp === 0x09) out += block ? "    " : " ";
-		else if (isControl(cp) || isBidiControl(cp)) out += visible(cp);
 		else out += char;
+		index += char.length;
 	}
 	return out;
 }
@@ -44,11 +51,11 @@ function trimWhiteSpace(text: string): string {
 	return chars.slice(start, chars.findLastIndex(kept) + 1).join("");
 }
 
-export function displayLine(text: string): string {
+export function projectLine(text: string): string {
 	return trimWhiteSpace(project(text, false));
 }
 
-export function displayBlock(text: string): string {
+export function projectBlock(text: string): string {
 	const lines = project(text, true).split("\n");
 	const first = lines.findIndex((line) => trimWhiteSpace(line) !== "");
 	if (first < 0) return "";
@@ -102,7 +109,7 @@ export function escaped(text: string): string {
 }
 
 export function distinctLines(sources: readonly string[]): string[] {
-	const lines = sources.map(displayLine);
+	const lines = sources.map(projectLine);
 	const firstSource = new Map<string, string>();
 	const collides = new Set<string>();
 	sources.forEach((source, index) => {

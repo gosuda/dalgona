@@ -113,6 +113,7 @@ The relay MUST NOT decode, re-encode, or change message bytes.
 Failure behavior:
 
 - A binary message MUST close the websocket with status 1003 (`rpc message is not text`). The daemon MUST receive no bytes from it.
+- A text message that contains a NUL byte MUST close the websocket with status 1003 (`rpc message is not text`). The daemon MUST receive no bytes from it.
 - A text message that contains `\n` MUST close the websocket with status 1007 (`rpc message contains a newline`). The daemon MUST receive no bytes from it.
 - When the daemon closes, the server MUST drop an unterminated last line and close the websocket with status 1001.
 - When the browser closes, the server MUST close the daemon connection.
@@ -252,7 +253,7 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - At `medium`, an `eval` row MUST show one line, such as `Eval · 2 lines of code · Done`.
 - At `medium`, a reasoning row MUST show one line, such as `Thinking · 3 lines · ctrl+o`. While the text streams, it MUST show its last line only.
 - At `medium`, a command row MUST show its last 10 lines and the total line count, such as `Showing the last 10 of 40 lines`.
-- At `medium`, a diff card MUST show at most 60 lines of each file.
+- At `medium`, a diff card MUST show at most 60 lines of each file, then a line `… N more lines`.
 - At `low`, consecutive tool rows MUST join one tool group, which MUST show one summary line, such as `Ran 2 commands · called 3 tools`.
 - A failed tool row MUST show its last 10 lines at every level, and it MUST end its tool group.
 - The `Open full text` control of a row MUST open the review, which MUST show the full text of the row or group.
@@ -260,7 +261,7 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - The review MUST close on Escape and MUST return focus to the control that opened it.
 - The review MUST load spilled command output one page at a time from `dalgona/item/output/read`.
 - A spill descriptor with the wrong JSON type for path, bytes, or sha256 MUST fail validation without counting as no spill.
-- The rules and the summary text MUST match the Verbosity section of `docs/dal/spec/tui.md`.
+- The levels, the default, the 10 and 60 line limits, the tool group line, and the `Thinking` line MUST match the Verbosity section of `docs/dal/spec/tui.md`. The command note, the diff note, and the end of a tool group follow this section.
 
 ### Markdown
 
@@ -652,6 +653,7 @@ Under `prefers-reduced-motion: reduce`, animations MUST stop, and the elapsed te
 Under forced colours, each state tag and the point button MUST keep a visible border. `web/checks/forced-colors.js` checks this rule.
 
 The page MUST have one status region and one alert region. They MUST be the notice regions.
+The question card MUST show each field error and its card error as an alert inside the card. It MUST send its sent status to the notice status region.
 The transcript MUST NOT be a live region.
 The compact, fork, tree, rewind, advisor, review, and resume panels MUST show their own error as an alert inside their dialog. They MUST NOT add a notice for it.
 The resume panel MUST show its search progress as status text inside its dialog. It MUST NOT add a notice for it.
@@ -659,3 +661,5 @@ A failed save in the model or settings panel MUST show a notice.
 The composer MUST show its error as an alert beside the message field. The message field MUST name that alert in `aria-describedby`. The composer MUST NOT add a notice for its error.
 The `page live regions` tests in `web/src/lib/components/App.dom.test.ts` check these rules.
 `web/checks/approval-actions.js` checks the approval card at 320x568, 375x812 and 667x375. It checks that the card holds its actions and that they do not cover the composer, at both ends of the dock's scroll. It checks that the composer shows its label and one field row, and that it is no taller than that while the dock scrolls. `web/checks/dock.js` checks the composer dock at the start, the middle and the end of the document. `web/checks/sidebar-cap.js` checks the thread list cap and its scroll. `web/checks/status-band.js` checks the band drops and keeps items at narrow widths. `web/checks/band-rows.js` checks, in a window wider than 640 px, that no band item drops and every row ends at the band's right edge. `web/checks/forced-colors-selection.js` checks the selected thread border under forced colours. `web/checks/skip-link.js` checks the skip link to the transcript at 1280x800, on a thread whose transcript holds more than its column shows.
+
+No `just` recipe runs the scripts in `web/checks`. Each script measures layout in a real browser, and the component tests cannot measure layout. Run each script in the page that `just live-up-dalgona` serves, at the viewports that this document names for it. A script passes when it returns `ok: true`. A rule that only these scripts check has no automated test.

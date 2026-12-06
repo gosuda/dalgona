@@ -210,6 +210,17 @@ describe("approval card", () => {
 		expect(cards[0]?.querySelector("del")?.textContent).toBe("-beta");
 		expect(cards[0]?.querySelector("ins")?.textContent).toBe("+gamma");
 	});
+
+	test("shows two identical changes as two diffs", () => {
+		const { container } = render(ApprovalCard, {
+			props: props(fileRequest, [rewrite, rewrite]),
+		});
+		const cards = container.querySelectorAll("details.file-change");
+		expect(cards).toHaveLength(2);
+		for (const card of cards) {
+			expect(card.querySelector("ins")?.textContent).toBe("+gamma");
+		}
+	});
 });
 
 describe("approval card in the dock", () => {

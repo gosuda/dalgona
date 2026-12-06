@@ -5,6 +5,8 @@ const nodeNames: Readonly<Record<number, string>> = {
 	11: "#document-fragment",
 };
 
+document.execCommand = () => false;
+
 Object.defineProperty(Node.prototype, "nodeName", {
 	configurable: true,
 	get(this: Node) {

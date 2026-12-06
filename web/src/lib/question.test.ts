@@ -175,6 +175,7 @@ describe("question request", () => {
 
 	test("does not name a window after this window submitted", () => {
 		expect(resolutionNotice("answered", true)).toBe("Question answered");
+		expect(resolutionNotice("cancelled", true)).toBe("Question dismissed");
 		expect(resolutionNotice("timedOut", true)).toBe("Question timed out");
 	});
 });

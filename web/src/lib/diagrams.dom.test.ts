@@ -20,4 +20,62 @@ describe("renderDiagram svg sanitization", () => {
 		expect(svg.toLowerCase().includes("<feimage")).toBe(false);
 		expect(svg.includes("<rect")).toBe(true);
 	});
+
+	test.each([
+		[
+			"a style element before the root",
+			`x<style>body{display:none}</style><svg><rect></rect></svg>`,
+		],
+		[
+			"a style element after the root",
+			`<svg><rect></rect></svg><style>body{display:none}</style>`,
+		],
+		[
+			"an img element and text before the root",
+			`x<img src="https://evil.test/x.png"><svg><rect></rect></svg>`,
+		],
+		[
+			"an entity that XML does not define",
+			`<svg><rect></rect><style>body{display:none}</style><image href="https://evil.test/x.png"></image><text>a&nbsp;b</text></svg>`,
+		],
+		[
+			"two roots",
+			`<svg><rect></rect></svg><svg><filter><feImage href="https://evil.test/y.png"></feImage></filter></svg>`,
+		],
+	])("drops style and resource elements with %s", async (_name, source) => {
+		const svg = (await renderDiagram("svg", source)).toLowerCase();
+		expect(svg.includes("<style")).toBe(false);
+		expect(svg.includes("display:none")).toBe(false);
+		expect(svg.includes("<img")).toBe(false);
+		expect(svg.includes("<image")).toBe(false);
+		expect(svg.includes("<feimage")).toBe(false);
+		expect(svg.includes("evil.test")).toBe(false);
+		expect(svg.includes("<rect")).toBe(true);
+	});
+
+	test.each([
+		"iframe",
+		"object",
+		"embed",
+		"audio",
+		"video",
+		"link",
+		"base",
+		"meta",
+		"form",
+		"input",
+		"img",
+		"picture",
+		"source",
+		"track",
+	])("drops the %s element", async (tag) => {
+		const svg = (
+			await renderDiagram(
+				"svg",
+				`x<svg><rect></rect></svg><${tag} href="https://evil.test/y"></${tag}>`,
+			)
+		).toLowerCase();
+		expect(svg.includes(`<${tag}`)).toBe(false);
+		expect(svg.includes("<rect")).toBe(true);
+	});
 });
