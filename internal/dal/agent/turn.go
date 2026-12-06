@@ -402,7 +402,7 @@ func (a *actor) settle(status string) {
 		events = append(events, event.ToolCompleted{CallID: id, Output: skippedOutput, Recovered: "skipped"})
 	}
 	for run := range a.state.Scripts {
-		events = append(events, event.ScriptCompleted{RunID: run, Error: "cancelled: " + reason})
+		events = append(events, event.ScriptCompleted{RunID: run, Error: event.CutText("cancelled: "+reason, event.MaxInlineBytes)})
 	}
 	if _, err := a.append(context.Background(), events...); err != nil {
 		a.t.host.log.Error("agent: settle unfinished calls", "thread", a.t.id, "error", err)

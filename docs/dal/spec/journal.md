@@ -15,6 +15,16 @@ Each thread uses `sessions/<id>/journal.jsonl`. Each line MUST contain one objec
 
 A payload larger than 64 KiB MUST be stored under `blobs/<sha256>`. The event MUST contain the SHA-256 name and byte count. Blob writes MUST use a temporary file, file `fsync`, rename, and directory `fsync`.
 
+### Command fields
+
+The agent MUST write `command` and `cwd` on each `tool.started` record of class `exec`. They hold the `command` and `cwd` arguments of the call. The agent MUST omit an empty field. The agent MUST cut each field to 4 KiB on a rune boundary. A cut field MUST end with `[truncated]`, and the marker counts inside the bound.
+
+Native history MUST show the command and the working directory of a command item from these fields. It MUST NOT load `args_blob` for them. The arguments MUST stay a blob reference. A record without `command` is an older record. Only for an older record, native history MUST read the command and the working directory from the arguments. When the record has no working directory, native history MUST show the `cwd` of `session.created`. A `thread/read` reply MUST read the full command from the arguments.
+
+### Script errors
+
+The `error` field of `script.effect` and `script.completed` MUST hold at most 64 KiB. The producer MUST cut a longer error to 64 KiB on a rune boundary, so that a long error never makes an append fail. The cut error MUST end with `[truncated]`, and the marker counts inside the bound. The decoder MUST cut an older error that exceeds the bound in the same way.
+
 ## Append
 
 `Append` MUST validate every event before writing. It MUST encode all events for one call and write them with one append write. It MUST `fsync` the journal before it returns. It MUST write the same records and thread head in one synced mirror batch. JSONL remains authoritative when the mirror write fails. The store MUST retain the new JSONL head and report the mirror error.

@@ -485,6 +485,12 @@ func (w *worker) started(p *prepared, files []tool.FileChange) (event.ToolStarte
 	if err != nil {
 		return event.ToolStarted{}, err
 	}
+	var fields argFields
+	if p.class == tool.ClassExec {
+		if fields, err = readArgFields(args); err != nil {
+			return event.ToolStarted{}, fmt.Errorf("invalid arguments for %s: %w", p.call.Name, err)
+		}
+	}
 	args, blob, err := w.t.host.rawPayload(args)
 	if err != nil {
 		return event.ToolStarted{}, err
@@ -492,6 +498,7 @@ func (w *worker) started(p *prepared, files []tool.FileChange) (event.ToolStarte
 	started := event.ToolStarted{
 		CallID: p.call.ID, TurnID: w.turnID, Tool: p.call.Name, Args: args, ArgsBlob: blob,
 		Class: classString(p.class), Repairs: p.repairs,
+		Command: event.CutText(fields.command, event.MaxCommandBytes), Cwd: event.CutText(fields.cwd, event.MaxCommandBytes),
 	}
 	for _, file := range files {
 		change, err := w.startedFileChange(file)
@@ -1030,6 +1037,7 @@ func callKey(name string, args jsontext.Value) string {
 
 type argFields struct {
 	command       string
+	cwd           string
 	justification string
 	path          string
 	escalate      bool
@@ -1043,6 +1051,8 @@ func readArgFields(args jsontext.Value) (argFields, error) {
 		switch name {
 		case "command":
 			out.command, err = model.ReadString(decoder)
+		case "cwd":
+			out.cwd, err = model.ReadString(decoder)
 		case "justification":
 			out.justification, err = model.ReadString(decoder)
 		case "path":

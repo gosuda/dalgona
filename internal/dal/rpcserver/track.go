@@ -30,6 +30,11 @@ const (
 
 type fieldBlobs map[string]*event.BlobRef
 
+type commandLine struct {
+	command string
+	cwd     string
+}
+
 type sink interface {
 	turn(method string, turn rpc.Turn)
 	item(method, turnID string, it *rpc.Item)
@@ -426,21 +431,29 @@ func (t *tracker) sandboxChosen(_ uint64, ev event.Event) {
 	})
 }
 
-func (t *tracker) toolItem(call event.ToolCall, class string, files []event.FileChange) *rpc.Item {
+func (t *tracker) toolItem(call event.ToolCall, class string, files []event.FileChange, line commandLine) *rpc.Item {
 	it := &rpc.Item{Type: toolKind(call.Name, class), ID: call.ID, Tool: call.Name, Status: rpc.StatusInProgress}
+	it.Arguments = t.itemArgs(call)
 	switch it.Type {
 	case rpc.KindCommand:
-		it.Arguments = t.args(call.Args, call.ArgsBlob)
-		it.Command = argString(it.Arguments, "command")
-		it.Cwd = cmp.Or(argString(it.Arguments, "cwd"), t.created.Cwd)
-		return it
+		line = t.commandLine(call, it.Arguments, line)
+		it.Command, it.Cwd = line.command, cmp.Or(line.cwd, t.created.Cwd)
 	case rpc.KindFileChange:
 		it.Changes = t.fileChanges(files)
 	case rpc.KindMCP:
 		it.Server, it.Tool, _ = strings.Cut(call.Name, "__")
 	}
-	it.Arguments = t.itemArgs(call)
 	return it
+}
+
+func (t *tracker) commandLine(call event.ToolCall, shown jsontext.Value, line commandLine) commandLine {
+	if t.deferred && line.command != "" {
+		return line
+	}
+	if t.deferred {
+		shown = t.args(call.Args, call.ArgsBlob)
+	}
+	return commandLine{command: argString(shown, "command"), cwd: argString(shown, "cwd")}
 }
 
 func (t *tracker) fileChanges(files []event.FileChange) []rpc.FileChange {
@@ -488,7 +501,7 @@ func (t *tracker) openCall(callID string) *rpc.Item {
 	}
 	call := t.calls[callID]
 	call.ID = callID
-	it := t.toolItem(call, t.classes[callID], nil)
+	it := t.toolItem(call, t.classes[callID], nil, commandLine{})
 	if call.Name == "" {
 		return it
 	}
@@ -500,7 +513,7 @@ func (t *tracker) openCall(callID string) *rpc.Item {
 func (t *tracker) toolStarted(_ uint64, ev event.Event) {
 	e, _ := ev.(event.ToolStarted)
 	call := event.ToolCall{ID: e.CallID, Name: e.Tool, Args: e.Args, ArgsBlob: e.ArgsBlob}
-	fresh := t.toolItem(call, e.Class, e.Files)
+	fresh := t.toolItem(call, e.Class, e.Files, commandLine{command: e.Command, cwd: e.Cwd})
 	if !e.StartedAt.IsZero() {
 		t.callAt[e.CallID] = e.StartedAt
 	}

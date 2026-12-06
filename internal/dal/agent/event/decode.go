@@ -270,7 +270,7 @@ func decodeToolStarted(r *objectReader) ToolStarted {
 	return ToolStarted{
 		CallID: r.str("call_id"), TurnID: r.str("turn_id"), Tool: r.str("tool"), Args: args, ArgsBlob: argsBlob,
 		Class: r.str("class"), Repairs: r.number("repairs"), Files: files,
-		StartedAt: r.timestamp("started_at"),
+		Command: r.str("command"), Cwd: r.str("cwd"), StartedAt: r.timestamp("started_at"),
 	}
 }
 
@@ -345,13 +345,13 @@ func decodeScriptEvent(kind string, r *objectReader) (Event, error) {
 		result, resultBlob := r.rawPayload("result")
 		return ScriptEffect{
 			RunID: r.str("run_id"), N: r.uint64("n"), Op: r.str("op"),
-			ArgsSHA: r.str("args_sha"), Result: result, ResultBlob: resultBlob, Error: r.str("error"),
+			ArgsSHA: r.str("args_sha"), Result: result, ResultBlob: resultBlob, Error: CutText(r.str("error"), MaxInlineBytes),
 			Denied: r.boolean("denied"),
 		}, nil
 	case TypeScriptCompleted:
 		value, valueBlob := r.rawPayload("value")
 		return ScriptCompleted{
-			RunID: r.str("run_id"), OK: r.boolean("ok"), Value: value, ValueBlob: valueBlob, Error: r.str("error"),
+			RunID: r.str("run_id"), OK: r.boolean("ok"), Value: value, ValueBlob: valueBlob, Error: CutText(r.str("error"), MaxInlineBytes),
 			Status: r.str("status"), Code: r.str("code"), Stage: r.str("stage"),
 		}, nil
 	default:
