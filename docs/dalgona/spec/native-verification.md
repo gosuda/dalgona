@@ -197,6 +197,8 @@ Copy, save, zoom, and accessible descriptions MUST work for each supported image
 ## Workspace and terminal authority
 
 T13. File operations MUST run against local, thread-box, and daemon-in-box fixtures.
+The daemon-in-box fixture MUST connect to the daemon in the box through the box bridge endpoint `sandboxsvc.Bridge`.
+When the host cannot make the box, the fixture MUST skip and MUST name the missing capability.
 The same textual path on two endpoints MUST never identify the same resource implicitly.
 An offline remote fixture MUST refuse local-filesystem fallback while another endpoint remains operational.
 Tests MUST cover symlink escape, traversal, stale revisions, concurrent writes, removed roots, cancellation, and disconnected runners.

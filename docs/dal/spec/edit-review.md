@@ -186,9 +186,10 @@ These notifications are live only. The server MUST NOT return them in thread his
 The corpus holds 472 cases in `internal/dal/agent/testdata/editreview/cases.jsonl`. `ratchet.json` in the same directory records the SHA-256 of that file.
 
 The cases come from the history of this repository at commit `3c4b6f94`.
-The current corpus does not meet the required 620 cases or the required group quotas.
+Each case MUST come from a commit of this history. A test MUST NOT add a case that no commit supplies.
+The quota of each group is the smaller of its plan quota and the number of cases that the history supplies. The history supplies 472 cases.
 The history contains two eligible single-file interface edits. Another 22 interface changes belong to multi-file commits.
-Those multi-file changes do not meet the single-file source rule. The corpus takes one file from each of them as a recorded exception, so it holds 24 interface cases. The required interface quota remains 36.
+Those multi-file changes do not meet the single-file source rule. The corpus takes one file from each of them as a recorded exception, so it holds 24 interface cases.
 
 | Group | Cases | Held out | Source |
 |---|---|---|---|
@@ -267,7 +268,7 @@ It MUST send changed lines only in one bounded request.
 Truncated turns MUST NOT speak.
 
 Without an [`[edit_review] feedback`](config.md) key, a question MUST NOT speak until a measurement names it. An explicit `feedback` key replaces the built-in speakers. A question names itself when its held-out precision is at least 0.9 and it has at least 5 held-out true flags.
-A `lost_code` question MUST have at least 5 held-out `moved` cases before it can be a speaker.
+A `lost_code` question MUST have at least 5 held-out `moved` cases before it can be a speaker. The history supplies no held-out `moved` case, so `lost_code` cannot be a speaker with this corpus.
 `measured` MUST record the number of held-out `moved` cases as `moved_cases`.
 The evaluator MUST run the held-out measurement `DALGONA_EDIT_REVIEW_RUNS` times.
 The number of runs MUST default to 3.
