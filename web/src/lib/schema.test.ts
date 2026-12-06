@@ -13,6 +13,7 @@ import {
 	parseKeywordsResponse,
 	parseLoginProvidersResponse,
 	parseLoginStartResponse,
+	parseMailStatusResponse,
 	parseModelListResponse,
 	parseNotification,
 	parseOutputReadResponse,
@@ -719,6 +720,13 @@ const advisorStatus: JsonValue = [
 
 const keywords: JsonValue = [{ hue: [0, 330], word: "ultrathink" }];
 
+const mailStatus = {
+	autoTurns: 1,
+	heldReason: "Mail held: turn interrupted; send a message to continue",
+	pending: 2,
+	runOnMail: true,
+};
+
 describe("dalgona schema conformance", () => {
 	const dalgonaFixtures: readonly {
 		readonly title: string;
@@ -741,6 +749,16 @@ describe("dalgona schema conformance", () => {
 		},
 		{ fixture: advisorStatus, title: "dalgona/advisor/status result" },
 		{ fixture: {}, title: "dalgona/keywords/list params" },
+		{
+			fixture: { runOnMail: true, threadId: "thread-1" },
+			title: "dalgona/mail/set params",
+		},
+		{ fixture: mailStatus, title: "dalgona/mail/set result" },
+		{
+			fixture: { threadId: "thread-1" },
+			title: "dalgona/mail/status params",
+		},
+		{ fixture: mailStatus, title: "dalgona/mail/status result" },
 		{ fixture: keywords, title: "dalgona/keywords/list result" },
 		{
 			fixture: { remainingMs: 1000, threadId: "thread-1", turnId: "turn-1" },
@@ -869,6 +887,13 @@ describe("dalgona schema conformance", () => {
 			parsed: [
 				{ name: "advisor", model: "gpt-test", status: "idle", notes: 0 },
 			],
+		},
+		{
+			title: "dalgona/mail/status result",
+			rows: null,
+			fixture: mailStatus,
+			parse: parseMailStatusResponse,
+			parsed: mailStatus,
 		},
 		{
 			title: "dalgona/keywords/list result",

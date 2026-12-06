@@ -44,6 +44,7 @@ The native client MUST preserve their semantics rather than infer behavior from 
 | Keywords | `dalgona/keywords/list`, `dalgona/keywords/match` | Match input is limited to 64 KiB. |
 | Search threads | `dalgona/thread/search` | Uses the repairable journal mirror. |
 | Advisors | `dalgona/advisor/status`, `dalgona/advisor/set`, `dalgona/advisor/reset` | Retains backend review and enablement rules. |
+| Mail | `dalgona/mail/status`, `dalgona/mail/set` | Reads and sets run-on-mail through the postbox. `set` returns the new status. |
 | Legacy spilled output | `dalgona/item/output/read` | Reads the journal and resolves by item ID without a turn-scoped snapshot. Native readers use R05. |
 | Host files | `fs/readFile`, `fs/writeFile`, `fs/createDirectory` | Operates on daemon-host absolute paths. |
 | Host metadata | `fs/getMetadata`, `fs/readDirectory` | Does not route through a thread runner. |
@@ -515,7 +516,7 @@ Negotiated existing mutations accept `dalgonaOperationId`.
 This member is legal only after `mutationReceipts:1` and exact method membership in `receiptMethods`.
 
 Covered existing methods are `thread/start`, `thread/name/set`, `thread/archive`, `thread/unarchive`, `thread/compact/start`, `thread/revert`, and `thread/fork`.
-They also include `turn/start`, `turn/steer`, `turn/interrupt`, `review/start`, `dalgona/thread/leaf/set`, and the advisor mutations.
+They also include `turn/start`, `turn/steer`, `turn/interrupt`, `review/start`, `dalgona/thread/leaf/set`, the advisor mutations, and `dalgona/mail/set`.
 Both config write methods and both remote management mutations are covered.
 Native clients MUST NOT assume older backends honor an ignored operation identifier.
 
@@ -577,6 +578,9 @@ A crash before the interrupted turn journals `turn.completed` settles the receip
 A daemon restart rebuilds that runtime from configuration, so the journal cannot show whether either change ran.
 Their reserved or running receipts become `unknown`.
 The client reads `dalgona/advisor/status` and sends a new operation identifier when the advisor state differs from its intent.
+`dalgona/mail/set` journals `mail.run_set` only when the value changes, so the journal cannot show whether a repeated value ran.
+Its reserved or running receipts become `unknown`.
+The client reads `dalgona/mail/status` and sends a new operation identifier when run-on-mail differs from its intent.
 Every other reserved or running receipt becomes `unknown`.
 Receipt failures MUST fail the operation before dispatch or preserve unknown outcome after dispatch.
 No exactly-once claim extends beyond a known committed outcome.

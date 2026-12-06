@@ -32,6 +32,7 @@ var Commands = [...]Command{
 	{Name: "tree", Label: "Branches", Summary: "Move to another branch of this thread", Needs: NeedsThread | NeedsIdle},
 	{Name: "revert", Label: "Rewind", Summary: "Rewind to before a turn", Needs: NeedsThread | NeedsIdle},
 	{Name: "advisor", Label: "Advisor", Summary: "Show or change the advisor", Needs: NeedsThread},
+	{Name: "mail", Label: "Mail", Summary: "Show mail and turn run-on-mail on or off", Needs: NeedsThread},
 	{Name: "review", Label: "Review changes", Summary: "Review changes", Needs: NeedsThread},
 	{Name: helpRoute, Label: "Keyboard shortcuts", Summary: "Show keys"},
 	{Name: "remote", Label: "Endpoints", Summary: "Manage daemon endpoints"},

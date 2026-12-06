@@ -139,7 +139,7 @@ func panelRoutes(p *panel.Panels, m *manage.Panels) map[string]shell.Panel {
 		"remote": m.Endpoints, "runner": m.Runner, "mcp": m.Servers, "files": m.Files, "terminal": m.Terminal,
 		"doctor": m.Diagnostics, "failures": m.Failures, "rename": m.Rename, "archive": m.Archive, "archived": m.Archived,
 	}
-	for _, name := range []string{"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "review"} {
+	for _, name := range []string{"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review"} {
 		routes[name] = p
 	}
 	return routes

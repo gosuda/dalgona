@@ -204,6 +204,10 @@ func (d *Daemon) attachPostbox(h *agent.Host) {
 	d.postboxSvc.Store(service)
 }
 
+func (d *Daemon) Postbox() *postbox.Service {
+	return d.postboxSvc.Load()
+}
+
 func (d *Daemon) closeWithPostbox(next func() error) func() error {
 	return func() error {
 		d.postboxMu.Lock()

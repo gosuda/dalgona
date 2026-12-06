@@ -281,6 +281,55 @@ func (s *Service) Transition(ctx context.Context, threadID, state string) error 
 	return nil
 }
 
+var ErrNoMailbox = errors.New("post: no mailbox")
+
+type Status struct {
+	RunOnMail  bool
+	Pending    int
+	AutoTurns  int
+	HeldReason string
+}
+
+func (s *Service) SetRunOnMail(ctx context.Context, threadID string, enabled bool) error {
+	thread, err := s.mailbox(ctx, threadID)
+	if err != nil {
+		return err
+	}
+	if err := thread.SetRunOnMail(ctx, enabled); err != nil {
+		return err
+	}
+	if !enabled || s.continueForMail == nil {
+		return nil
+	}
+	if err := s.continueForMail(ctx, threadID); err != nil {
+		return fmt.Errorf("post: run-on-mail is on, but the held mail turn did not start: %w", err)
+	}
+	return nil
+}
+
+func (s *Service) Status(ctx context.Context, threadID string) (Status, error) {
+	thread, err := s.mailbox(ctx, threadID)
+	if err != nil {
+		return Status{}, err
+	}
+	snapshot, err := thread.MailSnapshot(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	return Status{
+		RunOnMail: snapshot.RunOnMail, Pending: len(snapshot.Pending),
+		AutoTurns: int(snapshot.AutoTurns), HeldReason: snapshot.HeldReason,
+	}, nil
+}
+
+func (s *Service) mailbox(ctx context.Context, threadID string) (*agent.Thread, error) {
+	thread, state, err := s.threadStateContext(ctx, threadID)
+	if err != nil || state.Advisor != "" {
+		return nil, fmt.Errorf("%w for thread %q", ErrNoMailbox, threadID)
+	}
+	return thread, nil
+}
+
 type Sender struct {
 	service  *Service
 	thread   *agent.Thread

@@ -565,6 +565,7 @@ That submit MUST show `No command named /<name>. Start with // to send a message
 | `/tree` | tree | Move to another branch of this thread |
 | `/revert` | rewind | Rewind to before a turn |
 | `/advisor` | advisor | Show or change the advisor |
+| `/mail` | mail | Show mail and turn run-on-mail on or off |
 | `/review` | review | Review changes |
 | `/help` | keys | Show keys |
 
@@ -627,6 +628,8 @@ The fork panel MUST list the turns of the open thread and MUST send `thread/fork
 The tree panel MUST list the turns with their preview and an Active mark, and MUST send `dalgona/thread/leaf/set` for the chosen turn.
 The rewind panel MUST ask for confirmation before it sends `thread/revert`.
 The advisor panel MUST show each advisor and MUST offer turning the advisor on or off and resetting it.
+The mail panel MUST show run-on-mail, the pending mail count, the automatic-turn count, and the held reason.
+It MUST offer turning run-on-mail on or off with `dalgona/mail/set` and MUST show the returned status.
 The review panel MUST send `review/start` with the chosen target and MUST NOT send it with an empty branch, commit, or instructions.
 Each user message MUST show a Rewind to here control that opens the rewind panel on that turn.
 While a turn runs, `/new`, `/compact`, `/fork`, `/tree`, and `/revert` MUST NOT open a panel.
@@ -655,7 +658,7 @@ Under forced colours, each state tag and the point button MUST keep a visible bo
 The page MUST have one status region and one alert region. They MUST be the notice regions.
 The question card MUST show each field error and its card error as an alert inside the card. It MUST send its sent status to the notice status region.
 The transcript MUST NOT be a live region.
-The compact, fork, tree, rewind, advisor, review, and resume panels MUST show their own error as an alert inside their dialog. They MUST NOT add a notice for it.
+The compact, fork, tree, rewind, advisor, mail, review, and resume panels MUST show their own error as an alert inside their dialog. They MUST NOT add a notice for it.
 The resume panel MUST show its search progress as status text inside its dialog. It MUST NOT add a notice for it.
 A failed save in the model or settings panel MUST show a notice.
 The composer MUST show its error as an alert beside the message field. The message field MUST name that alert in `aria-describedby`. The composer MUST NOT add a notice for its error.

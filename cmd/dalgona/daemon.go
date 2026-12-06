@@ -129,6 +129,7 @@ func runDaemon(ctx context.Context, args []string, std stdio) int {
 		maps.Copy(extensions, reportingExtensions())
 		maps.Copy(extensions, logins.extensions(host))
 		maps.Copy(extensions, mcpConfig.extensions(host))
+		maps.Copy(extensions, mailExtensions(batteries.Postbox))
 		operations := maps.Clone(reporting)
 		maps.Copy(operations, logins.operations(host))
 		maps.Copy(operations, mcpConfig.operations(host))

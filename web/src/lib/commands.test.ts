@@ -67,7 +67,7 @@ describe("composer text", () => {
 });
 
 describe("slash commands", () => {
-	test("lists the twelve commands in order, each with its panel", () => {
+	test("lists the thirteen commands in order, each with its panel", () => {
 		expect(
 			slashCommands.map((command) => [command.name, command.panel]),
 		).toEqual([
@@ -81,6 +81,7 @@ describe("slash commands", () => {
 			["tree", "tree"],
 			["revert", "rewind"],
 			["advisor", "advisor"],
+			["mail", "mail"],
 			["review", "review"],
 			["help", "keys"],
 		]);

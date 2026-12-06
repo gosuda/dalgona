@@ -16,7 +16,7 @@ import (
 const (
 	componentSpec    = "../../../docs/dalgona/spec/native-components.md"
 	sourceComponents = 43
-	allComponents    = 51
+	allComponents    = 52
 )
 
 type proof struct {
@@ -80,6 +80,7 @@ var inventory = []proof{
 	{"C49", "manage", []string{"TestTerminalOpensOnTheThreadsEndpointAndRestoresTheChunkedCheckpoint"}},
 	{"C50", "manage", []string{"TestDiagnosticsWaitForAnExplicitRunAndKeepTheirTarget"}},
 	{"C51", "manage", []string{"TestReportingEnableRequiresTypedYesAndSendsTheShownHash", "TestFailureRecordOpensOnItsEndpointAndShowsTheMaskedFields"}},
+	{"C52", "panel", []string{"TestMailPanelShowsStatusAndTogglesRunOnMail", "TestMailPanelReportsUnavailableAndUnreadableStatus"}},
 }
 
 var (
@@ -139,8 +140,8 @@ func TestSpecificationNumbersEveryComponent(t *testing.T) {
 	if got := identifiers(sectionHeading, string(raw)); !slices.Equal(got, numbered(allComponents)) {
 		t.Fatalf("component sections %v, want C01 through C%02d in order", got, allComponents)
 	}
-	if got := identifiers(sourceRow, string(raw)); !slices.Equal(got, numbered(sourceComponents)) {
-		t.Fatalf("source inventory rows %v, want C01 through C%02d in order", got, sourceComponents)
+	if got := identifiers(sourceRow, string(raw)); !slices.Equal(got, append(numbered(sourceComponents), "C52")) {
+		t.Fatalf("source inventory rows %v, want C01 through C%02d and C52 in order", got, sourceComponents)
 	}
 }
 

@@ -13,6 +13,7 @@ import type {
 	KeywordMatch,
 	LoginProvider,
 	LoginStart,
+	MailStatus,
 	ModelOption,
 	ModelPreset,
 	PlanStep,
@@ -918,6 +919,20 @@ export function parseAdvisorStatusResponse(
 			notes: requiredNumber(row, "notes", "advisor status"),
 		};
 	});
+}
+
+export function parseMailStatusResponse(value: unknown): MailStatus {
+	const row = object(value, "mail status");
+	const runOnMail = row["runOnMail"];
+	if (typeof runOnMail !== "boolean") {
+		fail("mail status");
+	}
+	return {
+		runOnMail,
+		pending: requiredNumber(row, "pending", "mail status"),
+		autoTurns: requiredNumber(row, "autoTurns", "mail status"),
+		heldReason: requiredString(row, "heldReason", "mail status"),
+	};
 }
 
 export function parseVoidResponse(value: unknown): null {

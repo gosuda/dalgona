@@ -123,7 +123,7 @@ type harness struct {
 }
 
 var panelNames = []string{
-	"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "review", "help",
+	"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review", "help",
 	"remote", "runner", "mcp", "files", "terminal", "doctor", "failures", "rename", "archive", "archived",
 }
 

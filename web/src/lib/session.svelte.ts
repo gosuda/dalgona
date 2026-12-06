@@ -66,6 +66,7 @@ import type {
 	LoginFlow,
 	LoginMethod,
 	LoginProvider,
+	MailStatus,
 	ModelOption,
 	Notice,
 	NoticeAction,
@@ -99,6 +100,7 @@ import {
 	parseKeywordsResponse,
 	parseLoginProvidersResponse,
 	parseLoginStartResponse,
+	parseMailStatusResponse,
 	parseModelListResponse,
 	parseOutputReadResponse,
 	parseSettingsReadResponse,
@@ -720,6 +722,24 @@ export class Session {
 			parseVoidResponse,
 		);
 		await this.loadAdvisor(threadId);
+	}
+
+	async readMail(): Promise<MailStatus> {
+		const threadId = this.requireThread();
+		return await this.requireClient().call(
+			"dalgona/mail/status",
+			{ threadId },
+			parseMailStatusResponse,
+		);
+	}
+
+	async setRunOnMail(runOnMail: boolean): Promise<MailStatus> {
+		const threadId = this.requireThread();
+		return await this.requireClient().call(
+			"dalgona/mail/set",
+			{ threadId, runOnMail },
+			parseMailStatusResponse,
+		);
 	}
 
 	async startReview(target: ReviewTarget): Promise<void> {

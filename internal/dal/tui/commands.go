@@ -443,6 +443,8 @@ func (m *model) applyPreludeResult(msg resultMsg) (tea.Cmd, bool) {
 		return nil, true
 	case strings.HasPrefix(msg.op, "advisor"):
 		return m.applyAdvisorResult(msg), true
+	case msg.op == "mailStatus" || msg.op == "mailSet":
+		return m.applyMailResult(msg), true
 	case m.stalePreludeThread(msg):
 		return nil, true
 	}

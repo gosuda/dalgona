@@ -179,6 +179,13 @@ export interface AdvisorState {
 	readonly notes: number;
 }
 
+export interface MailStatus {
+	readonly runOnMail: boolean;
+	readonly pending: number;
+	readonly autoTurns: number;
+	readonly heldReason: string;
+}
+
 export type AdvisorSummary =
 	| { readonly kind: "loaded"; readonly advisors: readonly AdvisorState[] }
 	| { readonly kind: "off" | "unavailable" | "unknown" };

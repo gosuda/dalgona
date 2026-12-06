@@ -161,6 +161,8 @@ The primary is running when `Status.Busy` is true and auto-continue is on. It is
 
 An idle primary MUST start at most one continuation per batch of notes. After that continuation starts, more notes from the batch MUST be `aside`. A continuation MUST NOT schedule another review. A user interrupt (Esc, `turn/interrupt`) MUST put the primary in the interrupted state until the next user input. In that state, auto-continue MUST be off.
 
+The interrupted state also holds automatic mail turns. `dalgona/mail/status` MUST report it as `Mail held: turn interrupted; send a message to continue` when run-on-mail is on. See [Postbox mail events](events.md#postbox-mail-events).
+
 `Thread.Deliver` MUST check the primary state again when it journals the note. A note MUST become `aside` when auto-continue is off. A `continue` that finds a turn running MUST become `steer` for a `concern` or `blocker`, and `aside` for a `nit`. A `steer` that finds the primary idle MUST become `aside`, not `continue`.
 
 ### Sync

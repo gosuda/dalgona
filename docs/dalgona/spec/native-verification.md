@@ -31,7 +31,7 @@ Every component in [native-components.md](native-components.md) MUST appear in t
 |A, architecture|Race tests, lifecycle faults, bounded queues, reconnect, stale results, and import checks.|
 |R, protocol|Schema validation, server and client conformance, old-client compatibility, resource limits, and authorization failures.|
 |V, design|Token conformance, measured geometry, keyboard behavior, font fallback, and native visual inspection.|
-|C01-C43, web component mapping|Behavior tests for each mapped component and its loading, empty, failure, cancellation, and success states.|
+|C01-C43 and C52, web component mapping|Behavior tests for each mapped component and its loading, empty, failure, cancellation, and success states.|
 |C44-C51, native additions|Thread management, endpoints, runners, MCP, files, terminal, diagnostics, and consented reporting.|
 |D, documents|Selection, copy, layout, renderer limits, diagram and math fixtures, image bounds, and terminal behavior.|
 |P, platforms|OS dialogs, menus, notifications, IME, accessibility, installation, updates, and uninstall.|

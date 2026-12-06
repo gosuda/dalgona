@@ -61,6 +61,8 @@ func (m *model) slashPanelCommand(name, argument string) (tea.Cmd, bool) {
 		return m.openLogin(argument), true
 	case "advisor":
 		return m.advisorCommand(argument), true
+	case "mail":
+		return m.mailCommand(argument), true
 	case "settings":
 		m.openSettings()
 		return nil, true
@@ -279,6 +281,7 @@ var commands = []command{
 	{name: "revert", summary: "Revert this thread to before a turn"},
 	{name: "fork", summary: "Fork this thread at a turn you pick"},
 	{name: "advisor", args: "[status|reset]", summary: "Turn the advisor on or off, show its status, or reset it"},
+	{name: "mail", args: "[on|off]", summary: "Show the mail status, or turn run-on-mail on or off"},
 	{name: "review", summary: "Review uncommitted changes, a branch, or a commit"},
 	{name: "copy", args: "[code|cmd]", summary: "Copy an answer, a code block, or a command"},
 	{name: "settings", summary: "Show settings"},

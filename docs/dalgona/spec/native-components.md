@@ -18,7 +18,7 @@ It MUST NOT count as feature completion.
 
 ## Source inventory
 
-The following table maps all 43 existing browser components.
+The following table maps all 44 existing browser components.
 Each requirement preserves the user task rather than the Svelte implementation.
 Source paths identify the audited reference, not reusable Gio widgets.
 
@@ -67,6 +67,7 @@ Source paths identify the audited reference, not reusable Gio widgets.
 | C41 | [AdvisorNote](../../../web/src/lib/components/rows/AdvisorNote.svelte) | Advisor severity and note. |
 | C42 | [PlanPanel](../../../web/src/lib/components/rows/PlanPanel.svelte) | Current-turn plan. |
 | C43 | [SubagentBlock](../../../web/src/lib/components/rows/SubagentBlock.svelte) | Child-thread state and navigation. |
+| C52 | [MailPanel](../../../web/src/lib/components/panels/MailPanel.svelte) | Run-on-mail state and control. |
 
 C44 through C51 define required native additions.
 They MUST reuse the existing shell, common panel, notices, and field treatments.
@@ -402,6 +403,7 @@ The palette MUST retain these existing commands.
 | `/tree` | C31 branch navigation. |
 | `/revert` | C32 rewind. |
 | `/advisor` | C33 advisor controls. |
+| `/mail` | C52 run-on-mail control. |
 | `/review` | C34 change review. |
 | `/help` | C23 keyboard reference. |
 
@@ -734,7 +736,7 @@ The refusal MUST explain the running turn and offer Interrupt and Close.
 Interrupt MUST target that exact turn.
 The requested action MUST require a new explicit invocation after interruption completes.
 
-Compact, fork, tree, rewind, advisor, review, and resume errors MUST appear inside their panels.
+Compact, fork, tree, rewind, advisor, mail, review, and resume errors MUST appear inside their panels.
 They MUST NOT duplicate the error in the global notice stack.
 The application menu and slash commands MUST share these guards.
 
@@ -1326,9 +1328,19 @@ Failures MUST remain visible and MUST NOT be presented as successful disabling.
 This native consent flow explicitly replaces the existing terminal-only enablement gate for this client.
 No unrelated setting, login, diagnostic, or startup action MAY enable reporting.
 
+## C52: Mail
+
+Status: `internal/dalgona/gui/panel` implements this panel.
+
+The panel MUST show run-on-mail, the pending mail count, the automatic-turn count, and the held reason.
+Loading, unavailable, and unreadable states MUST remain distinct.
+It MUST offer turning run-on-mail on or off through `dalgona/mail/set`.
+The action MUST preserve its target thread and MUST show the status that the method returns.
+Failures MUST remain in the panel.
+
 ## Completion
 
-All C01 through C51 requirements MUST pass [native verification](native-verification.md).
-The 43-source inventory MUST remain complete when implementation begins.
+All C01 through C52 requirements MUST pass [native verification](native-verification.md).
+The 44-source inventory MUST remain complete when implementation begins.
 An implementation change to a source behavior MUST update this mapping and its verification case.
 Documentation approval alone MUST NOT be presented as runtime feature completion.

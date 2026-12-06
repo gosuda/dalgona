@@ -20,7 +20,8 @@ type callRecord struct {
 }
 
 type fakeCaller struct {
-	calls []callRecord
+	calls    []callRecord
+	mailHeld string
 }
 
 func (f *fakeCaller) Call(_ context.Context, method string, params, result any) error {
@@ -35,6 +36,9 @@ func (f *fakeCaller) Call(_ context.Context, method string, params, result any) 
 		out.Thread = rpc.Thread{ID: "t1", Name: "resumed"}
 	case *[]rpc.AdvisorState:
 		*out = []rpc.AdvisorState{{Name: "advisor", Model: "gpt-test", Status: "idle", Notes: 2}}
+	case *rpc.MailStatus:
+		set, isSet := params.(rpc.DalgonaMailSetParams)
+		*out = rpc.MailStatus{RunOnMail: isSet && set.RunOnMail, Pending: 1, HeldReason: f.mailHeld}
 	}
 	return nil
 }

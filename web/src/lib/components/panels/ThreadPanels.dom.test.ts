@@ -235,6 +235,62 @@ describe("thread command panels", () => {
 		},
 	);
 
+	test("mail shows the status and toggles run-on-mail with the returned status", async () => {
+		const held = "Mail held: turn interrupted; send a message to continue";
+		const { session, calls } = activeSession({
+			"dalgona/mail/status": () => ({
+				runOnMail: false,
+				pending: 2,
+				autoTurns: 0,
+				heldReason: "",
+			}),
+			"dalgona/mail/set": () => ({
+				runOnMail: true,
+				pending: 2,
+				autoTurns: 0,
+				heldReason: held,
+			}),
+		});
+		render(ThreadPanels, { props: { session } });
+		session.openPanel("mail");
+		expect(await screen.findByText("Run-on-mail is off")).toBeTruthy();
+		expect(
+			screen.getByText("2 messages pending · 0 automatic turns"),
+		).toBeTruthy();
+		const user = userEvent.setup();
+		await user.click(
+			screen.getByRole("button", { name: "Turn run-on-mail on" }),
+		);
+		expect(await screen.findByText("Run-on-mail is on")).toBeTruthy();
+		expect(screen.getByText(held)).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "Turn run-on-mail off" }),
+		).toBeTruthy();
+		const sets = calls.filter((call) => call.method === "dalgona/mail/set");
+		expect(sets).toEqual([
+			{
+				method: "dalgona/mail/set",
+				params: { threadId: "thread-1", runOnMail: true },
+			},
+		]);
+	});
+
+	test("mail reports a failed status read and keeps the toggle unavailable", async () => {
+		const { session, calls } = activeSession({});
+		render(ThreadPanels, { props: { session } });
+		session.openPanel("mail");
+		const alert = await screen.findByRole("alert");
+		await vi.waitFor(() =>
+			expect(alert.textContent).toBe("no answer for dalgona/mail/status"),
+		);
+		const button = screen.getByRole("button", { name: "Turn run-on-mail on" });
+		expect(button.getAttribute("aria-disabled")).toBe("true");
+		await userEvent.setup().click(button);
+		expect(calls.some((call) => call.method === "dalgona/mail/set")).toBe(
+			false,
+		);
+	});
+
 	test("rewind asks before calling thread/revert", async () => {
 		const { session, calls } = activeSession({
 			"dalgona/thread/tree": tree,
