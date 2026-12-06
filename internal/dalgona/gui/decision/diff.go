@@ -83,8 +83,10 @@ func (d *Dock) fileItems(ps paints, f frame) []layout.Widget {
 func (d *Dock) diffItems(ps paints, fd *fileDiff) []layout.Widget {
 	items := []layout.Widget{d.changeMeta(ps, fd.change)}
 	switch {
+	case fd.change.DiffOmitted:
+		return append(items, d.note(ps, "Diff not shown."))
 	case fd.change.Diff == "":
-		return append(items, d.note(ps, "No diff was supplied for this file: it is over the diff limit or not text."))
+		return append(items, d.note(ps, "No line changes reported."))
 	case fd.err != nil:
 		n := platform.SemanticNode{ID: platform.NodeID(access.Path("diff", fd.change.Path)), Name: "Diff for " + fd.change.Path, Value: fd.change.Diff, Role: platform.RoleCode}
 		return append(items, d.note(ps, fmt.Sprintf("This diff could not be parsed (%v), so it is shown exactly as sent.", fd.err)), codeText(ps, n, theme.SizeCaption))
@@ -102,7 +104,7 @@ func (d *Dock) changeMeta(ps paints, change rpc.FileChange) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(theme.Space3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return d.editTag(gtx, ps, change.Kind) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return d.editTag(gtx, ps, changeWord(change.Kind)) }),
 				layout.Rigid(layout.Spacer{Width: unit.Dp(theme.OptionGap)}.Layout),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = 0
@@ -113,6 +115,18 @@ func (d *Dock) changeMeta(ps paints, change rpc.FileChange) layout.Widget {
 			)
 		})
 	}
+}
+
+func changeWord(kind string) string {
+	switch kind {
+	case rpc.KindAdd:
+		return "Added"
+	case rpc.KindUpdate:
+		return "Changed"
+	case rpc.KindDelete:
+		return "Deleted"
+	}
+	return kind
 }
 
 func (d *Dock) editTag(gtx layout.Context, ps paints, kindName string) layout.Dimensions {

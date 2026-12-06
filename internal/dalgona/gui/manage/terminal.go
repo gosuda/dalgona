@@ -798,8 +798,8 @@ func terminalPalette(p theme.Palette) terminal.Palette {
 	return terminal.Palette{
 		Foreground: p.Text, Background: p.Canvas, Cursor: p.Text, Selection: p.Tone, Boundary: p.Line,
 		ANSI: [16]color.NRGBA{
-			p.Canvas, p.FailedText, p.AddedText, p.WarningText, p.Strong, p.AccentText, p.Dim, p.Text,
-			p.Faint, p.FailedText, p.AddedText, p.WarningText, p.Strong, p.AccentText, p.Dim, p.Text,
+			p.Canvas, p.FailedText, p.AddedText, p.WarningText, p.Dim, p.AccentText, p.Dim, p.Text,
+			p.Dim, p.FailedText, p.AddedText, p.WarningText, p.Dim, p.AccentText, p.Dim, p.Text,
 		},
 	}
 }

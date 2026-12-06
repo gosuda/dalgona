@@ -92,7 +92,9 @@ func (win *window) build() error {
 	if err != nil {
 		return err
 	}
-	dock, err := composer.New(composer.Host{PickImages: win.dialogs.images, Wake: win.w.Invalidate, Figures: win.app.figures})
+	dock, err := composer.New(composer.Host{
+		PickImages: win.dialogs.images, Generation: win.native.Generation, Wake: win.w.Invalidate, Figures: win.app.figures,
+	})
 	if err != nil {
 		return fmt.Errorf("create the composer: %w", err)
 	}
@@ -225,12 +227,28 @@ func (win *window) drainActivations() {
 	}
 }
 
+func (win *window) drainDrops() {
+	for {
+		select {
+		case drop := <-win.native.Drops():
+			win.composer.Drop(drop.Window, drop.Files, drop.Err)
+		default:
+			return
+		}
+	}
+}
+
+func (win *window) shellFrame(v *state.View, l look) shell.Frame {
+	return shell.Frame{Theme: win.app.themeFor(v, win, l), View: v, Still: l.still, Inactive: !win.focused}
+}
+
 func (win *window) draw(e app.FrameEvent) {
 	win.drainActivations()
 	win.dialogs.drain(win.panels)
+	win.drainDrops()
 	v := win.app.view()
 	l := win.app.look()
-	fr := shell.Frame{Theme: win.app.themeFor(v, win, l), View: v, Still: l.still}
+	fr := win.shellFrame(v, l)
 	gtx := app.NewContext(&win.ops, e)
 	gtx = win.semantics.Begin(gtx, win.tree, image.Rectangle{Max: e.Size})
 	confirmed := win.frame.Layout(gtx, fr)
@@ -311,7 +329,9 @@ func (d *dialogRouter) drain(panels *panel.Panels) {
 	for {
 		select {
 		case out := <-d.native.DialogOutcomes():
-			d.deliver(out, panels)
+			if out.Window == d.native.Generation() {
+				d.deliver(out, panels)
+			}
 		default:
 			return
 		}

@@ -72,6 +72,7 @@ type authFlow struct {
 	name       string
 	desc       *authDescriptor
 	loading    bool
+	loaded     bool
 	loadErr    error
 	epoch      uint64
 	status     *authStatus
@@ -102,7 +103,7 @@ func newAuthFlow() *authFlow {
 func (a *authFlow) bind(target authTarget, name string) {
 	a.target, a.name = target, name
 	a.epoch++
-	a.desc, a.loading, a.loadErr, a.status, a.flow, a.polling = nil, false, nil, nil, "", false
+	a.desc, a.loading, a.loaded, a.loadErr, a.status, a.flow, a.polling = nil, false, false, nil, nil, "", false
 	a.browsedTx, a.browsedURL = "", ""
 	a.start.state, a.submitOp.state, a.logoutOp.state = outcomeIdle, outcomeIdle, outcomeIdle
 	a.input.set("")
@@ -119,7 +120,7 @@ func (a *authFlow) load(h *Hub, work *tasks, b binding, thread string) {
 			if a.epoch != epoch {
 				return
 			}
-			a.loading, a.loadErr, a.desc = false, err, nil
+			a.loading, a.loaded, a.loadErr, a.desc = false, err == nil, err, nil
 			for i := range res.Targets {
 				if sameTarget(res.Targets[i].Target, a.target) {
 					a.desc = &res.Targets[i]
@@ -491,7 +492,7 @@ func (a *authFlow) inputWidgets(env scene) []layout.Widget {
 	}
 	return []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions { return f.layout(gtx, env, label, a.submitOp.running()) },
-		buttons(env, action{click: &a.submit, label: "Submit " + label, variant: pointed, off: a.submitOp.running()}),
+		buttons(env, action{click: &a.submit, label: "Submit " + label, variant: secondary, off: a.submitOp.running()}),
 	}
 }
 

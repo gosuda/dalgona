@@ -71,6 +71,21 @@ func TestEachRegisteredWeightSelectsItsOwnHeavierFace(t *testing.T) {
 	}
 }
 
+func TestProseFaceNumeralsHaveTabularAdvances(t *testing.T) {
+	s := bundledShaper(t)
+	for _, w := range []theme.Weight{theme.WeightText, theme.WeightTitle, theme.WeightStrong} {
+		zero := advance(shapeGlyphs(s, ProseFace, w, "0"))
+		if zero <= 0 {
+			t.Fatalf("weight %d shapes 0 with advance %v", w, zero)
+		}
+		for _, digit := range "123456789" {
+			if got := advance(shapeGlyphs(s, ProseFace, w, string(digit))); got != zero {
+				t.Errorf("weight %d: digit %c advances %v, digit 0 advances %v; elapsed values, counts, and percentages need equal advances", w, digit, got, zero)
+			}
+		}
+	}
+}
+
 func decoyShaper(t *testing.T) *text.Shaper {
 	t.Helper()
 	faces, err := FontCollection()

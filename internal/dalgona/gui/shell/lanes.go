@@ -31,6 +31,8 @@ const (
 	connectLabel    = "Connect"
 	unavailableText = "Threads unavailable"
 	newRoute        = "new"
+	navBlock        = theme.Space6
+	navInline       = theme.Space4
 )
 
 type laneRow struct {
@@ -154,7 +156,7 @@ func (n *navigator) controls(id client.EndpointID) *laneControls {
 func (s *Shell) updateLanes(gtx layout.Context, lanes []lane) {
 	n := &s.nav
 	if pressed(gtx, &n.start, false) {
-		s.openPanel(Route{Panel: newRoute, Thread: state.ThreadKey{Endpoint: s.open.Endpoint}}, &n.start)
+		s.openPanel(s.startRoute(s.open.Endpoint), &n.start)
 	}
 	for _, l := range lanes {
 		s.updateLane(gtx, l)
@@ -184,7 +186,7 @@ func (s *Shell) pollLaneButtons(gtx layout.Context, c *laneControls, l lane) {
 		s.submit(state.Connect{Endpoint: l.endpoint.ID})
 	}
 	if pressed(gtx, &c.start, false) {
-		s.openPanel(Route{Panel: newRoute, Thread: state.ThreadKey{Endpoint: l.endpoint.ID}}, &c.start)
+		s.openPanel(s.startRoute(l.endpoint.ID), &c.start)
 	}
 }
 
@@ -221,7 +223,7 @@ func (s *Shell) navigationList(gtx layout.Context, f frame, listCap int) layout.
 	return landmark(gtx, navigationLabel, p.Tone, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, listCap)
-		inset := layout.Inset{Top: logical(theme.Space6), Bottom: logical(theme.Space6), Left: logical(theme.Space4), Right: logical(theme.Space4)}
+		inset := layout.Inset{Top: logical(navBlock), Bottom: logical(navBlock), Left: logical(navInline), Right: logical(navInline)}
 		dims := inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			entries := s.sidebarEntries(f)
 			return s.nav.list.Layout(gtx, len(entries), func(gtx layout.Context, i int) layout.Dimensions {
@@ -252,7 +254,8 @@ func (s *Shell) brand(f frame) layout.Widget {
 		eyebrow := textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: theme.SizeCaption, leading: theme.LeadingLabel, color: p.Dim}
 		title := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeTitle, leading: theme.LeadingCardTitle, color: p.Text, maxLines: 1}
 		return layout.Inset{Bottom: logical(theme.Space8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.End}.Layout(gtx,
+			trailing := 0
+			dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.End}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, eyebrow, "AGENT WORKBENCH") }),
@@ -260,12 +263,18 @@ func (s *Shell) brand(f frame) layout.Widget {
 					)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.appMenuButton(gtx, f)
+					dims := s.appMenuButton(gtx, f)
+					trailing += dims.Size.X
+					return dims
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return s.control(gtx, p, button{click: &s.nav.start, label: startLabel})
+					dims := s.control(gtx, p, button{click: &s.nav.start, label: startLabel})
+					trailing += dims.Size.X
+					return dims
 				}),
 			)
+			s.anchorAppMenu(gtx, dims.Size, trailing)
+			return dims
 		})
 	}
 }
@@ -463,7 +472,7 @@ func (s *Shell) rowContent(gtx layout.Context, f frame, r laneRow, selected bool
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return row(gtx, theme.Space2,
 			func(gtx layout.Context) layout.Dimensions {
-				return drawTag(gtx, tagDraw{shaper: s.shaper, name: f.theme, hue: theme.Hue{}, tag: r.tag, still: f.still})
+				return drawTag(gtx, tagDraw{shaper: s.shaper, name: f.theme, hue: theme.Hue{}, tag: r.tag, still: f.still, inactive: f.inactive})
 			},
 			func(gtx layout.Context) layout.Dimensions { return paintText(gtx, s.shaper, meta, rowMeta(r)) },
 		)

@@ -8,8 +8,10 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"os"
+	"io"
+	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +20,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	guidocument "github.com/gosuda/dalgona/internal/dalgona/gui/document"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -46,6 +49,8 @@ type Lifecycle interface {
 	Remote(name string) (client.RemoteSpec, error)
 	SaveRemote(name string, spec client.RemoteSpec) error
 	Disconnect(id client.EndpointID) error
+	Daemon(ctx context.Context, id client.EndpointID) (client.Info, error)
+	Restart(ctx context.Context, id client.EndpointID, running client.Info) error
 	CloudUp(ctx context.Context, req client.CloudUpRequest) (client.CloudBox, error)
 	CloudPull(ctx context.Context, req client.CloudPullRequest) (bool, error)
 	CloudDown(ctx context.Context, req client.CloudDownRequest) error
@@ -436,17 +441,38 @@ func (h *Hub) export(name string, data []byte) error {
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, decisionDeadline)
 	defer cancel()
-	res, err := h.deps.Choose(ctx, platform.DialogRequest{Kind: platform.DialogSaveFile, Title: "Export " + name, SuggestedName: name})
+	res, err := h.deps.Choose(ctx, platform.DialogRequest{Kind: platform.DialogSaveFile, Title: "Export " + name, SuggestedName: name, Filters: exportFilters(name)})
 	switch {
 	case err != nil:
 		return err
 	case res.Cancelled || len(res.Files) == 0:
 		return errExportCancelled
 	}
-	return os.WriteFile(res.Files[0], data, 0o600)
+	return guidocument.SaveFile(ctx, res.Files[0], func(w io.Writer) error {
+		_, err := w.Write(data)
+		return err
+	})
 }
 
 var errExportCancelled = errors.New("export cancelled; nothing was written")
+
+func exportFilters(name string) []platform.FileFilter {
+	ext := strings.TrimPrefix(filepath.Ext(name), ".")
+	if ext == "" || strings.ContainsAny(ext, "/\\*\x00") {
+		return nil
+	}
+	return []platform.FileFilter{{Name: strings.ToUpper(ext) + " files", Extensions: []string{ext}}}
+}
+
+func exportResult(err error, saved string) (string, error) {
+	switch {
+	case errors.Is(err, errExportCancelled):
+		return "", nil
+	case err != nil:
+		return "", err
+	}
+	return saved, nil
+}
 
 func (h *Hub) chooseFolder(title string) (string, error) {
 	if h.deps.Choose == nil {

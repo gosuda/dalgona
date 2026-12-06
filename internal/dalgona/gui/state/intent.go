@@ -23,9 +23,13 @@ type (
 		Thread ThreadKey
 	}
 	CloseWindow struct{ Window WindowID }
-	LoadOlder   struct{ Thread ThreadKey }
-	Refresh     struct{ Thread ThreadKey }
-	PutDraft    struct {
+	PlaceWindow struct {
+		Window WindowID
+		Frame  WindowFrame
+	}
+	LoadOlder struct{ Thread ThreadKey }
+	Refresh   struct{ Thread ThreadKey }
+	PutDraft  struct {
 		Key   DraftKey
 		Draft Draft
 	}
@@ -157,6 +161,15 @@ func (i CloseWindow) apply(m *machine) {
 	m.reapWindowCalls(i.Window)
 	delete(m.windows, i.Window)
 	delete(m.started, i.Window)
+	delete(m.frames, i.Window)
+	m.dirty = true
+}
+
+func (i PlaceWindow) apply(m *machine) {
+	if !i.Frame.valid() || m.frames[i.Window] == i.Frame {
+		return
+	}
+	m.frames[i.Window] = i.Frame
 	m.dirty = true
 }
 
@@ -225,6 +238,7 @@ func (i Steer) apply(m *machine) {
 	turn := m.activeTurn(i.Key.thread())
 	if turn == "" {
 		m.notify(Notice{Endpoint: i.Key.Endpoint, Thread: i.Key.Thread, Text: "No turn is running to steer; send the message instead"})
+		m.keep(i.Key, i.Draft)
 		return
 	}
 	params := rpc.TurnSteerParams{ThreadID: i.Key.Thread, ExpectedTurnID: turn, Input: i.Draft.input()}
@@ -313,7 +327,7 @@ func (m *machine) responded(msg respondedMsg) {
 
 func (i RetryDetails) apply(m *machine) {
 	ep, ts, rq := m.pendingRequest(i.Request)
-	if rq != nil && !rq.loading {
+	if rq != nil && rq.read == 0 {
 		rq.err = nil
 		m.loadDetails(ep, ts)
 	}

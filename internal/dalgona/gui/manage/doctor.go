@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"gioui.org/io/clipboard"
@@ -24,6 +25,7 @@ type diagnosticRun struct {
 	online   bool
 	local    bool
 	rows     []DiagnosticRow
+	exit     int
 	err      error
 	running  bool
 	stop     context.CancelFunc
@@ -120,30 +122,38 @@ func (d *Diagnostics) start(env scene, b binding, online bool) {
 	serial, endpoint := d.serial, d.endpoint
 	d.work.spawn(func() func() {
 		defer stop()
-		rows, err := d.diagnose(ctx, b, endpoint, online)
+		rows, exit, err := d.diagnose(ctx, b, endpoint, online)
 		return func() {
 			if d.run.serial != serial {
 				return
 			}
-			d.run.running, d.run.rows, d.run.err = false, rows, err
+			d.run.running, d.run.rows, d.run.exit, d.run.err = false, rows, exit, err
 			d.announce(platform.AnnounceCompletion, "Diagnostics finished for "+string(endpoint))
 		}
 	})
 }
 
-func (d *Diagnostics) diagnose(ctx context.Context, b binding, endpoint client.EndpointID, online bool) ([]DiagnosticRow, error) {
+func (d *Diagnostics) diagnose(ctx context.Context, b binding, endpoint client.EndpointID, online bool) ([]DiagnosticRow, int, error) {
 	if !b.live {
-		return d.hub.deps.Lifecycle.Diagnose(ctx, endpoint, online)
+		rows, err := d.hub.deps.Lifecycle.Diagnose(ctx, endpoint, online)
+		return rows, localExitCode(rows), err
 	}
 	var res diagnosticsResult
 	if err := d.hub.callContext(ctx, operationRequest{binding: b, deadline: pageDeadline, method: methodDiagnosticsRun, params: diagnosticsParams{Online: online}, result: &res}); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	rows := make([]DiagnosticRow, len(res.Rows))
 	for i, r := range res.Rows {
 		rows[i] = DiagnosticRow(r)
 	}
-	return rows, nil
+	return rows, res.ExitCode, nil
+}
+
+func localExitCode(rows []DiagnosticRow) int {
+	if slices.ContainsFunc(rows, func(r DiagnosticRow) bool { return r.Status == "fail" }) {
+		return 1
+	}
+	return 0
 }
 
 func (d *Diagnostics) footer(env scene, b binding) []action {
@@ -197,6 +207,7 @@ func (d *Diagnostics) results(env scene) []layout.Widget {
 	for _, row := range r.rows {
 		out = append(out, sayer(env, rowTone(row.Status), fmt.Sprintf("%s · %s · %s", statusLabel(row.Status), row.Check, row.Detail)))
 	}
+	out = append(out, sayer(env, exitTone(r.exit), fmt.Sprintf("Exit code %d", r.exit)))
 	out = append(out, buttons(env,
 		action{click: &d.copyBtn, label: "Copy diagnostics", variant: quiet},
 		action{click: &d.export, label: "Export diagnostics", variant: quiet}))
@@ -233,6 +244,13 @@ func rowTone(status string) tone {
 	return toneBody
 }
 
+func exitTone(code int) tone {
+	if code != 0 {
+		return toneFailed
+	}
+	return toneDim
+}
+
 func statusLabel(status string) string {
 	switch status {
 	case "ok":
@@ -251,6 +269,7 @@ func (d *Diagnostics) report() string {
 	for _, row := range d.run.rows {
 		fmt.Fprintf(&b, "%s\t%s\t%s\n", row.Status, row.Check, row.Detail)
 	}
+	fmt.Fprintf(&b, "exit code %d\n", d.run.exit)
 	return b.String()
 }
 
@@ -260,10 +279,7 @@ func (d *Diagnostics) exportReport() {
 	d.work.spawn(func() func() {
 		err := d.hub.export("dalgona-diagnostics.txt", []byte(text))
 		return func() {
-			d.expErr = err
-			if err == nil {
-				d.exported = "Exported the masked diagnostics."
-			}
+			d.exported, d.expErr = exportResult(err, "Exported the masked diagnostics.")
 		}
 	})
 }

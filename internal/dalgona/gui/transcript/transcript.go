@@ -170,6 +170,12 @@ func (t *Transcript) paneFor(key state.ThreadKey) *pane {
 	return p
 }
 
+func (p *pane) followEnd() {
+	p.vp.JumpToLatest()
+	p.sel.Anchored = false
+	p.scrolled, p.pinTop = 0, false
+}
+
 func (t *Transcript) factsOf(it state.ItemView) facts {
 	key := factKey{item: it.Key.Item, revision: it.Header.ItemRevision, kind: it.Header.Type}
 	if f, ok := t.facts[key]; ok && key.revision != "" {
@@ -198,6 +204,9 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 		if previous := t.panes[t.env.Thread]; previous != nil {
 			previous.accessNavigation = accessNavigation{}
 			previous.press = pressState{}
+		}
+		if opened := t.panes[env.Thread]; opened != nil {
+			opened.followEnd()
 		}
 	}
 	defer func() { t.env.View = nil }()
@@ -525,8 +534,7 @@ func (t *Transcript) layoutJump(gtx layout.Context, p *pane) {
 		return
 	}
 	if t.jump.Clicked(gtx) {
-		p.vp.JumpToLatest()
-		p.sel.Anchored = false
+		p.followEnd()
 		p.focusLast = true
 		return
 	}
@@ -645,7 +653,7 @@ func (t *Transcript) handleKeys(gtx layout.Context, env shell.Env, p *pane) {
 		key.Filter{Focus: &t.focus, Name: key.NameEscape},
 	}
 	if !env.Modal && !t.review.active() {
-		filters = append(filters, key.Filter{Name: "O", Required: key.ModShortcut})
+		filters = append(filters, key.Filter{Name: "O", Required: key.ModCtrl})
 	}
 	for {
 		ev, ok := gtx.Event(filters...)

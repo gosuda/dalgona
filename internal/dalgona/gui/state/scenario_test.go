@@ -1,9 +1,13 @@
 package state
 
 import (
+	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -284,4 +288,127 @@ func checkExactPageRelease(t *testing.T, w *modelWorld, key ThreadKey, page Cont
 	if other, exists := tv.Content(outstanding); !exists || string(other.Data) != "나다 body" {
 		t.Fatalf("the other read did not complete: %+v", other)
 	}
+}
+
+func fieldRef(item ItemView, field string) (rpc.ContentReference, bool) {
+	at := slices.IndexFunc(item.Header.Contents, func(ref rpc.ContentReference) bool { return ref.Field == field })
+	if at < 0 {
+		return rpc.ContentReference{}, false
+	}
+	return item.Header.Contents[at], true
+}
+
+func onlyItem(t *testing.T, w *modelWorld, key ThreadKey) ItemView {
+	t.Helper()
+	tv, _ := w.m.view().Thread(key)
+	if len(tv.Turns) != 1 || len(tv.Turns[0].Items) != 1 {
+		t.Fatalf("%v shows turns %+v, want one turn with one item", key, tv.Turns)
+	}
+	return tv.Turns[0].Items[0]
+}
+
+func (w *modelWorld) spillPatch(d *fakeDaemon, key ThreadKey, turn, item string, changes []byte) rpc.ContentReference {
+	ref := w.contentRef(rpc.ContentSource{Kind: "live", StreamID: d.stream}, "changes", "json", changes)
+	body := fmt.Sprintf(`{"metadata":{"threadId":%q,"turnId":%q,"itemId":%q},"contents":[%s]}`, key.Thread, turn, item, mustJSON(w.t, ref))
+	w.emitSpilled(d, key.Thread, "item/fileChange/patchUpdated", jsontext.Value(body))
+	w.settle()
+	return ref
+}
+
+func expectPagedDiff(t *testing.T, w *modelWorld, key ThreadKey, page ContentKey, changes []byte) {
+	t.Helper()
+	w.handle(ReadContent{Thread: key, Item: page.Item, ContentID: page.ContentID})
+	w.settle()
+	tv, _ := w.m.view().Thread(key)
+	if loaded, ok := tv.Content(page); !ok || loaded.Err != nil || string(loaded.Data) != string(changes) {
+		t.Fatalf("the spilled diff read %d bytes (%v, %v), want %d", len(loaded.Data), ok, loaded.Err, len(changes))
+	}
+}
+
+func expectInlinePatch(t *testing.T, got ItemView) {
+	t.Helper()
+	if _, stale := fieldRef(got, "changes"); stale || len(got.Changes) != 1 || got.Changes[0].Path != "a.go" {
+		t.Fatalf("a later inline patch left reference=%v and changes %+v", stale, got.Changes)
+	}
+}
+
+func TestSpilledPatchKeepsItsDiffAsAPageableReferenceOnItsItem(t *testing.T) {
+	w, d, key := openedSubscribed(t, 29)
+	w.settle()
+	th := d.threads[key.Thread]
+	w.startTurn(d, th)
+	w.startItem(d, th)
+	turn, open := th.active.id, th.active.open
+	changes := []byte(`[{"path":"big.go","kind":"update","diff":"` + strings.Repeat("+x", 150<<10) + `","additions":1,"deletions":0}]`)
+	ref := w.spillPatch(d, key, turn, open.id, changes)
+	w.verify()
+	got := onlyItem(t, w, key)
+	if paged, ok := fieldRef(got, "changes"); !ok || paged != ref || len(got.Changes) != 0 {
+		t.Fatalf("the item carries changes reference %+v (%v) and %d inline changes, want %+v and none", paged, ok, len(got.Changes), ref)
+	}
+	expectPagedDiff(t, w, key, ContentKey{Item: got.Key, ContentID: ref.ContentID}, changes)
+
+	inline := patchNote{TurnID: turn, ItemID: open.id, Changes: []rpc.FileChange{{Path: "a.go", Kind: "update", Diff: "+y", Additions: 1}}}
+	w.emit(d, key.Thread, "item/fileChange/patchUpdated", inline)
+	w.settle()
+	expectInlinePatch(t, onlyItem(t, w, key))
+
+	again := w.spillPatch(d, key, turn, open.id, append(changes, ' '))
+	if paged, _ := fieldRef(onlyItem(t, w, key), "changes"); paged != again || len(onlyItem(t, w, key).Changes) != 0 {
+		t.Fatalf("a later spilled patch shows %+v, want %+v and no inline changes", paged, again)
+	}
+
+	open.done, th.active.open = true, nil
+	final := w.header(rpc.ContentSource{Kind: "live", StreamID: d.stream}, open)
+	authoritative := w.contentRef(rpc.ContentSource{Kind: "live", StreamID: d.stream}, "changes", "json", []byte(`[]`))
+	final.Contents = append(final.Contents, authoritative)
+	w.emit(d, key.Thread, "item/completed", itemNote{TurnID: turn, Item: final})
+	w.settle()
+	if paged, _ := fieldRef(onlyItem(t, w, key), "changes"); paged != authoritative {
+		t.Fatalf("after completion the item pages %+v, want the authoritative %+v", paged, authoritative)
+	}
+}
+
+func TestSpilledParamsWithoutMetadataBreakTheStreamInsteadOfApplying(t *testing.T) {
+	w, d, key := openedSubscribed(t, 31)
+	w.settle()
+	th := d.threads[key.Thread]
+	w.startTurn(d, th)
+	w.startItem(d, th)
+	w.deliverOutbox(d)
+	raw := mustJSON(t, patchNote{TurnID: th.active.id, ItemID: th.active.open.id, Changes: []rpc.FileChange{{Path: "a.go"}}})
+	w.emitSpilled(d, key.Thread, "item/fileChange/patchUpdated", raw)
+	w.deliverOutbox(d)
+	w.pumpCalls()
+	tv, _ := w.m.view().Thread(key)
+	if w.resyncs != 1 || len(tv.Turns) != 1 || len(tv.Turns[0].Items) != 1 || len(tv.Turns[0].Items[0].Changes) != 0 {
+		t.Fatalf("a body that is not {metadata, contents} caused %d resyncs and turns %+v", w.resyncs, tv.Turns)
+	}
+}
+
+func TestRetryWaitShowsItsRemainingTimeUntilAZeroWaitClearsIt(t *testing.T) {
+	withOwner(t, func(t *testing.T, p *fakePort) {
+		openStreaming(p, localThread, "busy")
+		link := p.link("local")
+		wait := func(remaining string) TurnView {
+			t.Helper()
+			p.event(link, "t1", methodRetryWait, jsontext.Value(`{"threadId":"t1","turnId":"turn-1","remainingMs":`+remaining+`}`))
+			tv := threadView(t, p, localThread)
+			if len(tv.Turns) != 1 || tv.Turns[0].ID != "turn-1" {
+				t.Fatalf("after remainingMs %s the thread shows turns %+v, want only turn-1", remaining, tv.Turns)
+			}
+			return tv.Turns[0]
+		}
+		time.Sleep(3 * time.Second)
+		sent := time.Now()
+		if turn := wait("90500"); turn.RetryWait != 90*time.Second+500*time.Millisecond || !turn.RetryWaitAt.Equal(sent) {
+			t.Fatalf("a 90500 ms wait reads %v from %v, want 1m30.5s from %v", turn.RetryWait, turn.RetryWaitAt, sent)
+		}
+		if turn := wait("0"); turn.RetryWait != 0 || !turn.RetryWaitAt.IsZero() {
+			t.Fatalf("a zero wait left %v from %v, want no wait", turn.RetryWait, turn.RetryWaitAt)
+		}
+		expectResyncs(t, p, "well-formed waits", 0, 0)
+		p.event(link, "t1", methodRetryWait, jsontext.Value(`{"threadId":"t1","turnId":"turn-1","remainingMs":"soon"}`))
+		expectResyncs(t, p, "a wait that is not a number", 1, 0)
+	})
 }

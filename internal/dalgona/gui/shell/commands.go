@@ -1,0 +1,54 @@
+//go:build gui
+
+package shell
+
+type Needs uint8
+
+const (
+	NeedsThread Needs = 1 << iota
+	NeedsIdle
+)
+
+const (
+	ReasonNeedsThread = "Open a thread first"
+	ReasonNeedsIdle   = "Wait for the turn to finish or interrupt it first"
+)
+
+type Command struct {
+	Name    string
+	Label   string
+	Summary string
+	Needs   Needs
+}
+
+var Commands = [...]Command{
+	{Name: "model", Label: "Model", Summary: "Choose a model or preset"},
+	{Name: settingsRoute, Label: "Settings", Summary: "Change theme, verbosity, approval, status items, edit review, and notifications"},
+	{Name: "login", Label: "Log in", Summary: "Log in to a provider"},
+	{Name: "resume", Label: "Earlier threads", Summary: "Open an earlier thread"},
+	{Name: newRoute, Label: "New thread", Summary: "Start a new thread", Needs: NeedsIdle},
+	{Name: "compact", Label: "Compact context", Summary: "Compact this thread", Needs: NeedsThread | NeedsIdle},
+	{Name: "fork", Label: "Fork at a turn", Summary: "Fork this thread at a turn", Needs: NeedsThread | NeedsIdle},
+	{Name: "tree", Label: "Branches", Summary: "Move to another branch of this thread", Needs: NeedsThread | NeedsIdle},
+	{Name: "revert", Label: "Rewind", Summary: "Rewind to before a turn", Needs: NeedsThread | NeedsIdle},
+	{Name: "advisor", Label: "Advisor", Summary: "Show or change the advisor", Needs: NeedsThread},
+	{Name: "review", Label: "Review changes", Summary: "Review changes", Needs: NeedsThread},
+	{Name: helpRoute, Label: "Keyboard shortcuts", Summary: "Show keys"},
+	{Name: "remote", Label: "Endpoints", Summary: "Manage daemon endpoints"},
+	{Name: "runner", Label: "Runner", Summary: "Inspect the runner and transfer files", Needs: NeedsThread},
+	{Name: "mcp", Label: "MCP servers", Summary: "Configure and authenticate MCP servers"},
+	{Name: "files", Label: "Files", Summary: "Browse and edit workspace files", Needs: NeedsThread},
+	{Name: "terminal", Label: "Terminal", Summary: "Open or attach a terminal", Needs: NeedsThread},
+	{Name: diagnosticsRoute, Label: "Diagnostics", Summary: "Run diagnostics"},
+	{Name: "failures", Label: "Failures", Summary: "Inspect failure records and reporting consent"},
+}
+
+func (n Needs) Unmet(open, running bool) string {
+	switch {
+	case n&NeedsThread != 0 && !open:
+		return ReasonNeedsThread
+	case n&NeedsIdle != 0 && running:
+		return ReasonNeedsIdle
+	}
+	return ""
+}

@@ -42,6 +42,8 @@ const (
 	destructive
 )
 
+var pointShown func(gtx layout.Context, a action)
+
 type action struct {
 	click   *widget.Clickable
 	label   string
@@ -132,6 +134,9 @@ func button(gtx layout.Context, env scene, a action) layout.Dimensions {
 	gtx.Constraints.Min = image.Point{}
 	if !a.off {
 		env.owner.frame.Focusable(a.click)
+	}
+	if pointShown != nil && a.variant == pointed && !a.off {
+		pointShown(gtx, a)
 	}
 	return a.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)

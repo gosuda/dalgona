@@ -206,7 +206,7 @@ func (t *Transcript) paintText(f *frame, b document.Block, diff diffLine, line i
 	t.rowSemantics(gtx, r, line, role)
 	area.Pop()
 	ink := roleColor(t.palette, role)
-	rl.SetTokens(t.codeTokens(r, b))
+	rl.SetTokens(t.codeTokens(f, b))
 	rl.Paint(cgtx, f.env.Shaper, documentPalette(t.palette, ink), f.pane.selectedSpan(r, ref.Block, b.Rows[ref.Row]))
 	t.paintFormulas(cgtx, b, rl, ink)
 	t.underline(gtx, r, b, ref.Row, rl)
@@ -257,14 +257,20 @@ func (t *Transcript) foldNote(f *frame) {
 	})
 }
 
+func geometryKey(d *document.Document, block, row int) document.GeometryKey {
+	key := document.NewGeometryKey(d, block, row)
+	key.Fonts = platform.FacesDigest()
+	return key
+}
+
 func (t *Transcript) shape(gtx layout.Context, f *frame, b document.Block, role lineRole) *document.RowLayout {
 	ref := f.ref
-	key := document.NewGeometryKey(f.row.doc, ref.Block, ref.Row)
-	key.Width, key.Scale, key.Roles = gtx.Constraints.Max.X, gtx.Metric.PxPerDp, uint32(role)
+	key := geometryKey(f.row.doc, ref.Block, ref.Row)
+	key.Width, key.Scale, key.TextScale, key.Roles = gtx.Constraints.Max.X, gtx.Metric.PxPerDp, gtx.Metric.PxPerSp, uint32(role)
 	typo := typography(1)
 	if t.mathReady() {
 		typo.Inline = t.inlineBox(gtx)
-		key.Fonts = formulaBoxes(typo.Inline, b, b.Rows[ref.Row])
+		key.Inline = formulaBoxes(typo.Inline, b, b.Rows[ref.Row])
 	}
 	if rl, ok := t.geometry.Get(key); ok {
 		return rl
@@ -388,8 +394,8 @@ func (p *pane) resolve(pos document.Position) (spot, bool) {
 func (t *Transcript) underline(gtx layout.Context, r *row, b document.Block, rowIndex int, rl *document.RowLayout) {
 	rowSpan := b.Rows[rowIndex]
 	thick := max(dp(gtx, theme.BorderWidth), 1)
-	for _, k := range r.sheet.keywords {
-		span := document.Span{Start: max(k.Start-b.Span.Start, rowSpan.Start), End: min(k.End-b.Span.Start, rowSpan.End)}
+	for _, mark := range r.sheet.keywordMarks {
+		span := document.Span{Start: max(mark.Start-b.Span.Start, rowSpan.Start), End: min(mark.End-b.Span.Start, rowSpan.End)}
 		if span.Start >= span.End {
 			continue
 		}
@@ -731,8 +737,8 @@ func (t *Transcript) splitGeometry(f *frame, b document.Block, d diffLine) *spli
 		if number == 0 || sub.Len() <= 0 {
 			continue
 		}
-		key := document.NewGeometryKey(r.doc, ref.Block, ref.Row)
-		key.Width, key.Scale, key.Roles = infinite, f.gtx.Metric.PxPerDp, uint32(1<<20+i) //nolint:gosec // i is a cell index (0 or 1).
+		key := geometryKey(r.doc, ref.Block, ref.Row)
+		key.Width, key.Scale, key.TextScale, key.Roles = infinite, f.gtx.Metric.PxPerDp, f.gtx.Metric.PxPerSp, uint32(1<<20+i) //nolint:gosec // i is a cell index (0 or 1).
 		rl, ok := t.geometry.Get(key)
 		if !ok {
 			part := b

@@ -178,6 +178,7 @@ func (d *Document) literalBlock(section literalSection, end int) Block {
 	if text != "" {
 		block.Projection.Runs = []Run{{Text: block.Body, Source: block.Span, Kind: Verbatim}}
 	}
+	block.Fingerprint = projectionFingerprint(block.Projection)
 	if section.wrapped && !d.hasDiagnostic(LimitRow) {
 		d.diagnostics = append(append([]Diagnostic(nil), d.diagnostics...), rowDiagnostic(Span{Start: section.start, End: section.start}))
 	}

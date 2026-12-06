@@ -359,3 +359,121 @@ func TestRequestCardReadsKeysBeforeTheComposer(t *testing.T) {
 		t.Error("Env.Deciding is false while the request card holds the point")
 	}
 }
+
+func failedView(key0 state.ThreadKey, phase client.Phase, failed *state.ThreadView) *state.View {
+	snap := connectedView(manyRows(2)...)
+	snap.Endpoints = []state.EndpointView{endpoint(local, "local", phase)}
+	snap.Threads = []*state.ThreadView{failed}
+	return snap.View()
+}
+
+func TestAMissingOpenThreadIsClearedWithItsCauseAndOnlyItsViewCloses(t *testing.T) {
+	h := newHarness(t)
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	snap := connectedView(manyRows(2)...)
+	snap.Threads = []*state.ThreadView{openThread(key0, "Thread 0")}
+	v := snap.View()
+	h.settle(v)
+	h.click(v, "Thread 0")
+	h.take()
+	gone := failedView(key0, client.PhaseConnected, &state.ThreadView{Key: key0, Missing: true, Err: errors.New("thread not found")})
+	h.settle(gone)
+	if h.shell.Open() != (state.ThreadKey{}) {
+		t.Fatalf("open thread = %v, want none after the daemon reported it unknown", h.shell.Open())
+	}
+	got := h.take()
+	if closes := submitted[state.CloseView](got); len(closes) != 1 || closes[0] != (state.CloseView{Window: testWindow, Thread: key0}) {
+		t.Fatalf("closed %v, want exactly the view of %v", closes, key0)
+	}
+	if want := "Could not open Thread 0 on local: thread not found. This window closed it."; !h.has(want) {
+		t.Errorf("no notice %q in %v", want, h.labels())
+	}
+	if !h.has("Pick a thread or start a new one") || h.has("fake transcript") {
+		t.Errorf("the transcript stayed after the clear: %v", h.labels())
+	}
+}
+
+func TestAFailedOpenShowsItsCauseInPlaceOfTheTranscriptAndRetriesTheSameThread(t *testing.T) {
+	h := newHarness(t)
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	v := failedView(key0, client.PhaseConnected, &state.ThreadView{Key: key0, Err: errors.New("history store is busy")})
+	h.settle(v)
+	h.click(v, "Thread 0")
+	h.settle(v)
+	h.take()
+	if h.shell.Open() != key0 {
+		t.Fatalf("a failed open that may succeed later closed the thread: open = %v", h.shell.Open())
+	}
+	if want := "Could not open Thread 0 on local: history store is busy"; !h.has(want) {
+		t.Fatalf("no notice %q in %v", want, h.labels())
+	}
+	if h.has("fake transcript") {
+		t.Errorf("the transcript drew for a thread with no history: %v", h.labels())
+	}
+	if got, want := h.shell.WindowTitle(Frame{Theme: theme.Night, View: v}), "dalgona · Thread 0 · Failed"; got != want {
+		t.Errorf("title = %q, want %q", got, want)
+	}
+	h.click(v, retryLabel)
+	if got := h.take(); len(got) != 1 || got[0] != (state.Refresh{Thread: key0}) {
+		t.Fatalf("Retry submitted %v, want one refresh of %v", got, key0)
+	}
+}
+
+func TestAFailedOpenOffersReconnectWhileItsEndpointIsNotConnected(t *testing.T) {
+	h := newHarness(t)
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	live := failedView(key0, client.PhaseConnected, &state.ThreadView{Key: key0, Opening: true})
+	h.settle(live)
+	h.click(live, "Thread 0")
+	h.shell.notices.dismissed["connection:"+string(local)+":0:"+strconv.Itoa(int(client.PhaseFailed))] = true
+	down := failedView(key0, client.PhaseFailed, &state.ThreadView{Key: key0, Err: errors.New("connection reset")})
+	h.settle(down)
+	h.take()
+	if _, ok := h.button(retryLabel); ok {
+		t.Fatalf("Retry is offered with no connection: %v", h.labels())
+	}
+	h.click(down, "Reconnect")
+	if got := submitted[state.Connect](h.take()); len(got) != 1 || got[0].Endpoint != local {
+		t.Fatalf("Reconnect submitted %v, want one for %q", got, local)
+	}
+}
+
+func TestAFailedRefreshKeepsTheLoadedTranscriptAndShowsItsCause(t *testing.T) {
+	h := newHarness(t)
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	stale := openThread(key0, "Thread 0")
+	stale.Err = errors.New("history store is busy")
+	v := failedView(key0, client.PhaseConnected, stale)
+	h.settle(v)
+	h.click(v, "Thread 0")
+	h.settle(v)
+	if !h.has("fake transcript") || !h.has("Could not open Thread 0 on local: history store is busy") {
+		t.Fatalf("want the loaded transcript and the cause together: %v", h.labels())
+	}
+}
+
+func TestAFailedOlderPageKeepsTheOpenThreadLiveAndRetriesThePage(t *testing.T) {
+	h := newHarness(t)
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	open := openThread(key0, "Thread 0", state.TurnView{ID: "t1", Status: "inProgress"})
+	open.ActiveTurn = "t1"
+	open.OlderErr = errors.New("history read timed out")
+	v := failedView(key0, client.PhaseConnected, open)
+	h.settle(v)
+	h.click(v, "Thread 0")
+	h.settle(v)
+	h.take()
+	if got, want := h.shell.WindowTitle(Frame{Theme: theme.Night, View: v}), "dalgona · Thread 0 · Working"; got != want {
+		t.Errorf("title = %q, want %q", got, want)
+	}
+	if !h.has("fake transcript") || h.has("Could not open Thread 0 on local: history read timed out") {
+		t.Errorf("a failed older page reported a failed open: %v", h.labels())
+	}
+	if want := "Could not load older history of Thread 0 on local: history read timed out"; !h.has(want) {
+		t.Fatalf("no notice %q in %v", want, h.labels())
+	}
+	h.click(v, retryLabel)
+	if got := h.take(); len(got) != 1 || got[0] != (state.LoadOlder{Thread: key0}) {
+		t.Fatalf("Retry submitted %v, want one older page of %v", got, key0)
+	}
+}

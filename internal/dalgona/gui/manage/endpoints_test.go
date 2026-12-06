@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
@@ -20,6 +21,7 @@ func endpointsRig(t *testing.T, service string) *rig {
 	r.daemon.statuses = append(r.daemon.statuses, client.EndpointStatus{ID: boxEndpoint, Label: "boxy", Kind: client.EndpointBox})
 	r.daemon.mu.Unlock()
 	r.life.specs[string(boxEndpoint)] = client.RemoteSpec{Kind: client.RemoteBox, Service: service, BoxID: "box-1"}
+	watchPoint(t)
 	r.connect(localEndpoint, remoteEndpoint)
 	r.panels.Endpoints.Opened(shell.Route{Panel: "remote"})
 	r.frame(r.panels.Endpoints)
@@ -107,6 +109,22 @@ func TestCloudUpLeavesCredentialsUncopiedAndOffersLogin(t *testing.T) {
 	}
 }
 
+func TestEndpointsPointOneActionWithTheFormAndACloudConfirmationOpen(t *testing.T) {
+	r := endpointsRig(t, "e2b")
+	p := r.panels.Endpoints
+	r.chosen = "/work/seed"
+	r.click(p, "Add remote")
+	for _, kind := range []struct{ open, confirm string }{{"Cloud up boxy", "Start box"}, {"Cloud pull boxy", "Pull into folder"}} {
+		r.click(p, kind.open)
+		r.click(p, "Choose folder")
+		r.settle(p, &p.work)
+		if r.button(kind.confirm).Desc.Disabled || r.button("Save remote").Desc.Disabled {
+			t.Fatalf("%s and Save remote must both be enabled", kind.confirm)
+		}
+		r.click(p, "Back")
+	}
+}
+
 func TestCloudUpShowsProgressAndCancelsOnlyOnRequest(t *testing.T) {
 	r := endpointsRig(t, "e2b")
 	p := r.panels.Endpoints
@@ -151,4 +169,81 @@ func TestCloudflareBoxesRefuseCloudOperations(t *testing.T) {
 	if _, ok := r.find("Start box"); ok {
 		t.Fatal("a cloudflare box must not offer Cloud up")
 	}
+}
+
+var runningDaemon = client.Info{Build: "build-old", PID: 4242, Version: "1.2.3", StartedAt: time.Unix(1_799_000_000, 0)}
+
+const (
+	restartLocal   = "Restart local"
+	confirmRestart = "Stop turns and restart local"
+	restartWarning = "Restart the daemon at /home/test/.dalgona? It runs build build-old as process 4242. Running turns on local stop and recover when the daemon starts again. Every window and client of this daemon reconnects."
+)
+
+func TestRestartIsOfferedOnlyForTheLocalDaemonAndWaitsForConfirmation(t *testing.T) {
+	r := endpointsRig(t, "e2b")
+	p := r.panels.Endpoints
+	r.life.identity = runningDaemon
+	for _, absent := range []string{"Restart builder", "Restart boxy", confirmRestart} {
+		r.mustHide(absent)
+	}
+	r.click(p, restartLocal)
+	r.settle(p, &p.work)
+	r.mustShow(restartWarning)
+	if !slices.Equal(r.life.probes, []client.EndpointID{localEndpoint}) || len(r.life.restarts) != 0 {
+		t.Fatalf("before confirmation the lifecycle saw probes %v and restarts %v", r.life.probes, r.life.restarts)
+	}
+	r.click(p, "Keep the daemon running")
+	r.settle(p, &p.work)
+	r.mustHide(restartWarning)
+	if len(r.life.restarts) != 0 || len(r.submitted) != 0 {
+		t.Fatalf("declining restarted %v or submitted %v", r.life.restarts, r.submitted)
+	}
+}
+
+func TestConfirmedRestartReplacesTheShownIdentityThenReconnects(t *testing.T) {
+	r := endpointsRig(t, "e2b")
+	p := r.panels.Endpoints
+	r.life.identity = runningDaemon
+	r.click(p, restartLocal)
+	r.settle(p, &p.work)
+	r.life.mu.Lock()
+	r.life.identity = client.Info{Build: "build-other", PID: 7}
+	r.life.mu.Unlock()
+	r.click(p, confirmRestart)
+	r.settle(p, &p.work)
+	r.frame(p)
+	if want := []restartCall{{endpoint: localEndpoint, running: runningDaemon}}; !slices.Equal(r.life.restarts, want) {
+		t.Fatalf("restart calls %+v, want the identity the user confirmed: %+v", r.life.restarts, want)
+	}
+	if want := state.Intent(state.Connect{Endpoint: localEndpoint}); !slices.Equal(r.submitted, []state.Intent{want}) {
+		t.Fatalf("after the restart the panel submitted %v, want only %v", r.submitted, want)
+	}
+	r.mustShow("The daemon at /home/test/.dalgona restarted. local reconnects now.")
+	r.mustHide(restartWarning)
+}
+
+func TestRefusedRestartStaysVisibleAndDoesNotReconnect(t *testing.T) {
+	r := endpointsRig(t, "e2b")
+	p := r.panels.Endpoints
+	r.life.identity = runningDaemon
+	r.life.restartErr = &client.ReplacedError{Seen: runningDaemon, Running: client.Info{Build: "build-new", PID: 4300}}
+	r.click(p, restartLocal)
+	r.settle(p, &p.work)
+	r.click(p, confirmRestart)
+	r.settle(p, &p.work)
+	r.frame(p)
+	r.mustShow("Restart failed: daemon changed before restart: saw pid 4242 build build-old, now pid 4300 build build-new; reconnect and retry")
+	r.mustHide("restarted.")
+	if len(r.submitted) != 0 {
+		t.Fatalf("a refused restart submitted %v", r.submitted)
+	}
+}
+
+func TestRestartOfAnAbsentDaemonSaysThatItStartsOne(t *testing.T) {
+	r := endpointsRig(t, "e2b")
+	p := r.panels.Endpoints
+	r.click(p, restartLocal)
+	r.settle(p, &p.work)
+	r.mustShow("No daemon answers at /home/test/.dalgona. Restart starts the selected backend there.")
+	r.mustHide("Running turns")
 }

@@ -60,7 +60,7 @@ func TestDropSendAbortedOnClose(t *testing.T) {
 	if err := os.WriteFile(path, []byte("hello"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.dock.Drop([]string{path})
+	h.dock.Drop(0, []string{path}, nil)
 	for range 200 {
 		if runtime.NumGoroutine() > base {
 			break
@@ -76,6 +76,132 @@ func TestDropSendAbortedOnClose(t *testing.T) {
 	}
 	for range arrivalQueue {
 		<-h.dock.attach.arrivals
+	}
+}
+
+func TestDropAttachesImageFilesInTheDroppedOrder(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.images[testThreadKey] = true
+	dir := t.TempDir()
+	names := []string{"second shot.png", "한글.png", "a%b.png"}
+	var paths []string
+	for _, name := range names {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, pngBytes(t, 2, 2), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, path)
+	}
+	note := filepath.Join(dir, "note.txt")
+	if err := os.WriteFile(note, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.dock.Drop(0, append(paths, dir, note), nil)
+	h.awaitWake()
+	var got []string
+	for _, chip := range lastPut(h).Attachments {
+		if chip.Kind != state.AttachmentImage {
+			t.Fatalf("dropped file became %+v, want an image attachment", chip)
+		}
+		got = append(got, chip.Name)
+	}
+	if !slices.Equal(got, names) {
+		t.Fatalf("dropped images %q, want %q in the dropped order", got, names)
+	}
+	if !h.showsPrefix(filepath.Base(dir) + ": " + errNotRegularFile.Error() + "\nnote.txt: ") {
+		t.Fatal("the dropped directory and the dropped text file must each be refused in the notice")
+	}
+}
+
+func TestDropFailureShowsItsReasonAndAttachesNothing(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.images[testThreadKey] = true
+	h.dock.Drop(0, nil, platform.ErrNotLocalFile)
+	h.awaitWake()
+	if len(h.dock.draft.chips) != 0 || !h.shows(platform.ErrNotLocalFile.Error()) {
+		t.Fatalf("a failed drop left chips %+v and no notice", h.dock.draft.chips)
+	}
+}
+
+func TestAsyncAttachmentIsDiscardedWhenTheWindowGenerationChanges(t *testing.T) {
+	generation := platform.Generation(4)
+	h := idleHarness(t, Host{Generation: func() platform.Generation { return generation }})
+	h.view.images[testThreadKey] = true
+	path := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(path, pngBytes(t, 2, 2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.dock.Drop(generation, []string{path}, nil)
+	generation = 5
+	h.awaitWake()
+	if len(h.dock.draft.chips) != 0 || !h.shows(platform.ErrPasteStale.Error()) {
+		t.Fatalf("a drop from window generation 4 reached generation 5: chips %+v", h.dock.draft.chips)
+	}
+	h.dock.Drop(generation, []string{path}, nil)
+	h.awaitWake()
+	if len(h.dock.draft.chips) != 1 {
+		t.Fatalf("a drop inside one window generation left chips %+v, want one image", h.dock.draft.chips)
+	}
+}
+
+func TestDropQueuedBeforeANewViewIsDiscardedWhenTheWindowDrainsIt(t *testing.T) {
+	h := idleHarness(t, Host{Generation: func() platform.Generation { return 5 }})
+	h.view.images[testThreadKey] = true
+	path := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(path, pngBytes(t, 2, 2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.dock.Drop(4, []string{path}, nil)
+	h.awaitWake()
+	if len(h.dock.draft.chips) != 0 || !h.shows(platform.ErrPasteStale.Error()) {
+		t.Fatalf("a drop from window generation 4 attached in generation 5: chips %+v", h.dock.draft.chips)
+	}
+}
+
+func TestAsyncAttachmentIsDiscardedAfterACancelledComposition(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.images[testThreadKey] = true
+	path := filepath.Join(t.TempDir(), "shot.png")
+	if err := os.WriteFile(path, pngBytes(t, 2, 2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bound := h.dock.pasteTarget()
+	h.router.Queue(
+		key.EditEvent{Range: key.Range{}, Text: "か"},
+		key.CompositionEvent{Start: 0, End: 1},
+		key.SelectionEvent{Start: 1, End: 1},
+	)
+	h.frame()
+	h.router.Queue(key.EditEvent{Range: key.Range{Start: 0, End: 1}, Text: ""}, key.CompositionEvent{Start: -1, End: -1}, key.SelectionEvent{})
+	h.frame()
+	h.frame()
+	after := h.dock.pasteTarget()
+	if h.dock.editor.Composing() || h.text() != "" || after.Revision != bound.Revision {
+		t.Fatalf("the cancelled composition left composing %v, text %q, revision %d (was %d)", h.dock.editor.Composing(), h.text(), after.Revision, bound.Revision)
+	}
+	if after.Composition != bound.Composition+1 {
+		t.Fatalf("composition transaction %d after one composition, want %d", after.Composition, bound.Composition+1)
+	}
+	h.dock.attach.deliver(arrival{target: bound, text: "late"}, h.dock.host.wake)
+	h.awaitWake()
+	if h.text() != "" || !h.shows(platform.ErrPasteStale.Error()) {
+		t.Fatalf("a paste bound before the composition was applied: field %q", h.text())
+	}
+}
+
+func TestPasteImageWithoutAnOwnedReaderDoesNotFallBackToText(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.images[testThreadKey] = true
+	h.press("V", key.ModShortcut|key.ModShift)
+	if h.router.ClipboardRequested() {
+		t.Fatal("Paste image asked Gio for the clipboard text although no reader can give an image")
+	}
+	if !h.shows(errNoImageClipboard.Error()) {
+		t.Fatal("Paste image without an owned reader must show why it cannot read an image")
+	}
+	h.press("V", key.ModShortcut)
+	if !h.router.ClipboardRequested() {
+		t.Fatal("ordinary Paste without an owned reader must still ask Gio for the text")
 	}
 }
 

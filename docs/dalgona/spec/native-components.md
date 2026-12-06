@@ -1,6 +1,6 @@
 # Native components
 
-Status: Required design. `internal/dalgona/gui/shell` implements C01, C02, and C04 through C08 against headless tests. C01 covers regions with one active thread per window, request and composer dock, and panel host. It covers `?` key list routing, follow-up discard decision, and close confirmation by endpoint. C02 covers endpoint lanes with per-lane paging, retry, and offline retention. `internal/dalgona/gui/decision` implements C15 and C16 against headless tests. Its answer field uses the platform composition editor with scripted composition tests. Native input-method checks remain open. Notification activation opens the named thread through `platform.Notifier` on Linux. The Windows and macOS notifiers are pending. `internal/dalgona/gui/manage` implements the C44 through C51 panels over an injected endpoint session and lifecycle. Headless tests cover C44, C45, C50, and C51. C46 through C49 have no tests yet. They still draw their own card instead of the C20 `panel.Frame`. This document certifies no desktop client.
+Status: Required design. `internal/dalgona/gui/shell` implements C01, C02, and C04 through C08 against headless tests. C01 covers regions with one active thread per window, request and composer dock, and panel host. It covers `?` key list routing, follow-up discard decision, and close confirmation by endpoint. C02 covers endpoint lanes with per-lane paging, retry, and offline retention. `internal/dalgona/gui/decision` implements C15 and C16 against headless tests. Its answer field uses the platform composition editor with scripted composition tests. Native input-method checks remain open. Notification activation opens the named thread through `platform.Notifier`, which has Linux, Windows, and macOS implementations. A Linux host does not run the Windows and macOS system calls. `internal/dalgona/gui/manage` implements the C44 through C51 panels over an injected endpoint session and lifecycle. Headless tests cover C44 through C51. Each panel draws through the C20 `panel.Frame`. This document certifies no desktop client.
 The source baseline is `2c036c60b379e7718255a23ebd2c5079d76ec50c`.
 
 The [native decision](../decisions/native-client.md) selects Gio.
@@ -299,7 +299,7 @@ The [platform contract](native-platform.md) defines platform delivery and activa
 
 ## C09: Composer
 
-Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue, interrupt guard, recall, and `!` shell entry. Shell execution waits for the state owner's `RunShell` and `ShellRuns` support.
+Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue, interrupt guard, recall, and `!` shell entry. The state owner runs each command from a `RunShell` intent and reports it in `ShellRuns`.
 
 The composer MUST retain its visible label, editable field, help line, and action area.
 Its primary control MUST retain focus identity while its label changes.
@@ -423,7 +423,7 @@ Commands MUST NOT bypass the corresponding panel's validation or confirmation.
 
 ## C11: File completion
 
-Status: `internal/dalgona/gui/composer` implements the debounced, ticket-bound completion. Searching waits for the state owner's `SearchFiles` and `FileSearch` support.
+Status: `internal/dalgona/gui/composer` implements the debounced, ticket-bound completion. The state owner searches from a `SearchFiles` intent and reports the result in `FileSearch`.
 
 An `@` at a word boundary MUST start file completion for the following non-whitespace text.
 The trigger MUST be ASCII `@`. Unicode lookalikes MUST remain ordinary text.
@@ -455,12 +455,15 @@ The client MUST NOT substitute host `fuzzyFileSearch` for runner-aware completio
 
 ## C12: Attachment chips
 
-Status: `internal/dalgona/gui/composer` implements text, image, and shell-output chips with their limits. Image thumbnails wait for the renderer child's image decoder.
+Status: `internal/dalgona/gui/composer` implements text, image, and shell-output chips with their limits. The renderer child decodes the image thumbnails and previews.
 
 Pastes containing at least ten lines MUST become text chips.
 Line counting MUST follow the shared line-ending conversion. Chip text MUST preserve every accepted scalar, including the final LF.
 Chip identities MUST remain separate from Unicode text and MUST NOT reserve private-use scalars or noncharacters.
 Each chip MUST expose its kind, useful size or line count, Show, and Remove actions.
+An image chip MUST also show its name, format, and thumbnail.
+Show on an image chip MUST open a preview that fits the column width.
+Hide and Remove MUST release the pixels of that preview.
 Image input MUST support file selection, clipboard paste, and drag-and-drop through [native platform](native-platform.md).
 Each image MUST be PNG, JPEG, or GIF and at most 5 MiB.
 The draft MUST contain at most ten images.
@@ -717,7 +720,8 @@ Each operation MUST declare whether closing cancels work or merely stops observi
 A closed panel's result MUST NOT mutate a newly opened panel.
 Completed daemon work MUST remain discoverable after the panel closes.
 Field values MUST survive recoverable validation errors.
-Secret fields MUST clear when their authentication flow ends.
+Secret fields MUST clear on success, cancellation, and expiry of their authentication flow, and on panel close.
+A failed flow MUST keep the protected field for an explicit fresh start.
 
 ## C21: Thread panel routing
 

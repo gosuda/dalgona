@@ -54,7 +54,7 @@ type outEnvelope struct {
 	thread      string
 	method      string
 	params      jsontext.Value
-	spill       bool
+	body        jsontext.Value
 	turn, item  string
 	text        []byte
 	request     *rpc.RequestParams
@@ -99,6 +99,7 @@ type modelWorld struct {
 	m       *machine
 	daemons []*fakeDaemon
 	store   map[string][]byte
+	expired map[string]bool
 	calls   []effect
 	results []resultMsg
 	targets map[chan<- reply]answerTarget
@@ -113,7 +114,7 @@ var modelWindows = []WindowID{"w1", "w2"}
 func newModelWorld(t *testing.T, seed uint64, seen *modelCoverage) *modelWorld {
 	w := &modelWorld{
 		t: t, rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), m: newMachine(),
-		store: map[string][]byte{}, targets: map[chan<- reply]answerTarget{}, opens: map[uint64]ThreadKey{}, seen: seen,
+		store: map[string][]byte{}, expired: map[string]bool{}, targets: map[chan<- reply]answerTarget{}, opens: map[uint64]ThreadKey{}, seen: seen,
 	}
 	for _, id := range []client.EndpointID{"local", "box"} {
 		d := &fakeDaemon{id: id, threads: map[string]*truthThread{}, details: map[string][]byte{}, ops: map[string]rpc.OperationRecord{}}
@@ -194,8 +195,19 @@ func (w *modelWorld) emit(d *fakeDaemon, thread, method string, params any) {
 	}
 	d.ordinal++
 	out := &outEnvelope{first: d.ordinal, last: d.ordinal, thread: thread, method: method, params: mustJSON(w.t, params)}
-	out.spill = method == "item/completed" && w.rng.IntN(3) == 0
+	if method == "item/completed" && w.rng.IntN(3) == 0 {
+		out.body = spilledBody(w.t, out.params)
+	}
 	d.outbox = append(d.outbox, out)
+}
+
+func spilledBody(t *testing.T, metadata jsontext.Value, contents ...rpc.ContentReference) jsontext.Value {
+	return mustJSON(t, map[string]any{"metadata": metadata, "contents": append([]rpc.ContentReference{}, contents...)})
+}
+
+func (w *modelWorld) emitSpilled(d *fakeDaemon, thread, method string, body jsontext.Value) {
+	d.ordinal++
+	d.outbox = append(d.outbox, &outEnvelope{first: d.ordinal, last: d.ordinal, thread: thread, method: method, body: body})
 }
 
 func (w *modelWorld) emitDelta(d *fakeDaemon, thread, turn, item string, text []byte) {
@@ -325,8 +337,8 @@ func (w *modelWorld) eventParams(d *fakeDaemon, out *outEnvelope) jsontext.Value
 		params = mustJSON(w.t, deltaNote{TurnID: out.turn, ItemID: out.item, Delta: string(out.text)})
 	}
 	event := rpc.EventParams{StreamID: d.stream, FirstOrdinal: rpc.FormatDecimal(out.first), LastOrdinal: rpc.FormatDecimal(out.last), ThreadID: out.thread, Method: out.method, Params: params}
-	if out.spill {
-		ref := w.contentRef(rpc.ContentSource{Kind: "live", StreamID: d.stream}, "params", "json", params)
+	if out.body != nil {
+		ref := w.contentRef(rpc.ContentSource{Kind: "live", StreamID: d.stream}, "params", "json", out.body)
 		event.Params, event.ParamsContent = nil, &ref
 	}
 	return mustJSON(w.t, event)
@@ -355,7 +367,7 @@ func (w *modelWorld) observe(d *fakeDaemon, out *outEnvelope) {
 	switch {
 	case out.last > out.first:
 		w.seen.coalesced++
-	case out.spill:
+	case out.body != nil:
 		w.seen.spilled++
 	case opened && out.last <= cut:
 		w.seen.discardedLate++
@@ -443,6 +455,9 @@ func (w *modelWorld) call(d *fakeDaemon, e callEffect) (jsontext.Value, error) {
 	switch params := e.params.(type) {
 	case openParams:
 		w.opens[e.ticket] = ThreadKey{Endpoint: d.id, Thread: params.ThreadID}
+		if _, held := d.snapshots[params.ReplaceHistoryID]; params.ReplaceHistoryID != "" && !held {
+			return nil, rpc.NativeKind(rpc.ErrorExpired)
+		}
 		return mustJSON(w.t, w.open(d, params)), nil
 	case pageParams:
 		turns, ok := d.snapshots[params.HistoryID]
@@ -454,20 +469,27 @@ func (w *modelWorld) call(d *fakeDaemon, e callEffect) (jsontext.Value, error) {
 		delete(d.snapshots, params.HistoryID)
 		return mustJSON(w.t, map[string]bool{"closed": true}), nil
 	case contentParams:
-		data := w.store[params.ContentID]
-		at, err := rpc.ParseDecimal(params.Offset)
-		if err != nil {
-			return nil, err
-		}
-		end := uint64(len(data))
-		sum := sha256.Sum256(data)
-		chunk := rpc.ContentChunk{DataBase64: base64.StdEncoding.EncodeToString(data[at:end]), Offset: params.Offset, Next: rpc.FormatDecimal(end), Total: rpc.FormatDecimal(uint64(len(data))), Digest: hex.EncodeToString(sum[:])}
-		return mustJSON(w.t, chunk), nil
+		return w.chunk(params)
 	case threadParams:
 		delete(d.subs, params.ThreadID)
 		return mustJSON(w.t, map[string]string{"status": "unsubscribed"}), nil
 	}
 	return w.callMore(d, e)
+}
+
+func (w *modelWorld) chunk(params contentParams) (jsontext.Value, error) {
+	if w.expired[params.ContentID] {
+		return nil, rpc.NativeKind(rpc.ErrorExpired)
+	}
+	data := w.store[params.ContentID]
+	at, err := rpc.ParseDecimal(params.Offset)
+	if err != nil {
+		return nil, err
+	}
+	end := uint64(len(data))
+	sum := sha256.Sum256(data)
+	chunk := rpc.ContentChunk{DataBase64: base64.StdEncoding.EncodeToString(data[at:end]), Offset: params.Offset, Next: rpc.FormatDecimal(end), Total: rpc.FormatDecimal(uint64(len(data))), Digest: hex.EncodeToString(sum[:])}
+	return mustJSON(w.t, chunk), nil
 }
 
 var endpointReads = map[string]string{

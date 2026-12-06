@@ -76,9 +76,10 @@ type Config struct {
 }
 
 type Frame struct {
-	Theme theme.Name
-	View  *state.View
-	Still bool
+	Theme    theme.Name
+	View     *state.View
+	Still    bool
+	Inactive bool
 }
 
 type frame struct {
@@ -86,6 +87,7 @@ type frame struct {
 	palette  theme.Palette
 	view     *state.View
 	still    bool
+	inactive bool
 	lanes    []lane
 	open     *state.ThreadView
 	endpoint state.EndpointView
@@ -177,7 +179,8 @@ func (s *Shell) draftKey(k state.ThreadKey) state.DraftKey {
 func (s *Shell) prepare(fr Frame) frame {
 	s.view = fr.View
 	s.settleSwitch()
-	f := frame{theme: fr.Theme, palette: fr.Theme.Palette(), view: fr.View, still: fr.Still, lanes: projectLanes(fr.View)}
+	f := frame{theme: fr.Theme, palette: fr.Theme.Palette(), view: fr.View, still: fr.Still, inactive: fr.Inactive, lanes: projectLanes(fr.View)}
+	s.clearMissing(f)
 	if s.open.Thread != "" {
 		f.open, _ = fr.View.Thread(s.open)
 		f.endpoint, _ = endpointOf(fr.View, s.open.Endpoint)
@@ -191,6 +194,7 @@ func (s *Shell) prepare(fr Frame) frame {
 		Clipboard: s.clipboard,
 		Wake:      s.wake,
 		Still:     fr.Still,
+		Inactive:  fr.Inactive,
 		Deciding:  s.requestShowing(),
 	}
 	s.composerUsable = usableComposer(f)
@@ -315,6 +319,7 @@ func (s *Shell) updateWorkspace(gtx layout.Context, f frame) {
 func (s *Shell) layoutColumns(gtx layout.Context, f frame) {
 	size := gtx.Constraints.Max
 	sidebar := min(dp(gtx, theme.SidebarMaxWidth), size.X)
+	s.apps.ground, s.apps.window = 0, size
 	layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints = layout.Exact(image.Pt(sidebar, size.Y))
@@ -349,6 +354,7 @@ func (s *Shell) workspaceColumn(gtx layout.Context, f frame) layout.Dimensions {
 
 func (s *Shell) layoutStacked(gtx layout.Context, f frame) {
 	size := gtx.Constraints.Max
+	s.apps.ground, s.apps.window = -s.surface.Position.Offset, size
 	dockGtx := gtx
 	dockGtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-dp(gtx, theme.IdleDockClearance)))}
 	m := op.Record(gtx.Ops)
@@ -378,12 +384,17 @@ func (s *Shell) transcript(gtx layout.Context, f frame) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
 	call, _ := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return s.skipLink(gtx, f) })
 	defer call.Add(gtx.Ops)
+	if stalled(f.open) && f.open.HistoryID == "" {
+		dims := s.workspaceText(gtx, f, workspaceNote{kicker: "THREAD NOT OPEN", title: s.openTitle(f) + " did not open"})
+		dims.Size = gtx.Constraints.Constrain(dims.Size)
+		return dims
+	}
 	if s.open.Thread != "" && s.parts.Transcript != nil {
 		dims := s.parts.Transcript.Layout(gtx, f.env)
 		dims.Size = gtx.Constraints.Constrain(dims.Size)
 		return dims
 	}
-	dims := s.emptyWorkspace(gtx, f)
+	dims := s.workspaceText(gtx, f, workspaceNote{kicker: "NO THREAD OPEN", title: "Pick a thread or start a new one", explanation: emptyExplanation(f), actions: func(gtx layout.Context) layout.Dimensions { return s.emptyActions(gtx, f) }})
 	dims.Size = gtx.Constraints.Constrain(dims.Size)
 	return dims
 }
@@ -406,7 +417,12 @@ func (s *Shell) skipLink(gtx layout.Context, f frame) layout.Dimensions {
 	return dims
 }
 
-func (s *Shell) emptyWorkspace(gtx layout.Context, f frame) layout.Dimensions {
+type workspaceNote struct {
+	kicker, title, explanation string
+	actions                    layout.Widget
+}
+
+func (s *Shell) workspaceText(gtx layout.Context, f frame, n workspaceNote) layout.Dimensions {
 	p := f.palette
 	kicker := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeCaption, leading: theme.LeadingLabel, color: p.AccentText}
 	heading := textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: theme.SizeTitle, leading: theme.LeadingCardTitle, color: p.Text}
@@ -415,17 +431,20 @@ func (s *Shell) emptyWorkspace(gtx layout.Context, f frame) layout.Dimensions {
 	return layout.Inset{Top: logical(theme.Space8), Left: inline, Right: inline}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, dp(gtx, theme.TranscriptMaxWidth))
 		gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, kicker, "NO THREAD OPEN") }),
+		children := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, kicker, n.kicker) }),
 			layout.Rigid(layout.Spacer{Height: logical(theme.Space3)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return drawText(gtx, s.shaper, heading, "Pick a thread or start a new one")
-			}),
-			layout.Rigid(layout.Spacer{Height: logical(theme.Space4)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, note, emptyExplanation(f)) }),
-			layout.Rigid(layout.Spacer{Height: logical(theme.Space6)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.emptyActions(gtx, f) }),
-		)
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, heading, n.title) }),
+		}
+		if n.actions != nil {
+			children = append(children,
+				layout.Rigid(layout.Spacer{Height: logical(theme.Space4)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, note, n.explanation) }),
+				layout.Rigid(layout.Spacer{Height: logical(theme.Space6)}.Layout),
+				layout.Rigid(n.actions),
+			)
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 	})
 }
 

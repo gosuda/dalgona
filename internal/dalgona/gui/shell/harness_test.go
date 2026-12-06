@@ -113,10 +113,19 @@ type harness struct {
 	nodes      []input.SemanticNode
 	ax         *accesstest.Frame
 	size       image.Point
+	theme      theme.Name
+	metric     unit.Metric
+	moving     bool
+	inactive   bool
+	wake       time.Time
+	woke       bool
 	windows    struct{ opened, closed int }
 }
 
-var panelNames = []string{"help", "model", "new", "rename", "archive", "archived", "revert", "settings", "doctor"}
+var panelNames = []string{
+	"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "review", "help",
+	"remote", "runner", "mcp", "files", "terminal", "doctor", "failures", "rename", "archive", "archived",
+}
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
@@ -131,6 +140,7 @@ func newHarness(t *testing.T) *harness {
 		request:    &requestPart{},
 		panels:     map[string]*panelPart{},
 		size:       image.Pt(1280, 800),
+		metric:     unit.Metric{PxPerDp: 1, PxPerSp: 1},
 	}
 	h.request.composer = h.composer
 	h.settler = &settlerPart{}
@@ -157,13 +167,14 @@ func (h *harness) frame(v *state.View) bool {
 	gtx := layout.Context{
 		Ops:         ops,
 		Now:         h.now,
-		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Metric:      h.metric,
 		Constraints: layout.Exact(h.size),
 		Source:      h.router.Source(),
 	}
 	gtx = h.ax.Begin(gtx)
-	confirmed := h.shell.Layout(gtx, Frame{Theme: theme.Night, View: v, Still: true})
+	confirmed := h.shell.Layout(gtx, Frame{Theme: h.theme, View: v, Still: !h.moving, Inactive: h.inactive})
 	h.router.Frame(ops)
+	h.wake, h.woke = h.router.WakeupTime()
 	h.ax.End(h.t, gtx)
 	h.nodes = h.router.AppendSemantics(nil)
 	return confirmed
@@ -212,6 +223,23 @@ func (h *harness) press(v *state.View, name key.Name, mods key.Modifiers) {
 	h.router.Queue(key.Event{Name: name, Modifiers: mods, State: key.Press}, key.Event{Name: name, Modifiers: mods, State: key.Release})
 	h.frame(v)
 }
+
+func (h *harness) tab(v *state.View, mods key.Modifiers) {
+	h.t.Helper()
+	h.router.Queue(input.SystemEvent{Event: key.Event{Name: key.NameTab, Modifiers: mods, State: key.Press}})
+	if _, handled := h.router.WakeupTime(); !handled {
+		dir := key.FocusForward
+		if mods == key.ModShift {
+			dir = key.FocusBackward
+		}
+		h.router.MoveFocus(dir)
+	}
+	h.frame(v)
+}
+
+func (h *harness) animating() bool { return h.woke && !h.wake.After(h.now) }
+
+func (h *harness) focused(tag event.Tag) bool { return h.router.Source().Focused(tag) }
 
 func (h *harness) focus(v *state.View, tag event.Tag) {
 	h.router.Queue()

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"testing"
 
+	"gioui.org/io/event"
+
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -183,6 +185,37 @@ func TestRowStateWordsFollowThreadStatus(t *testing.T) {
 	for _, want := range []string{"Waiting · needs an answer", "Failed", "Ready"} {
 		if !h.has(want) {
 			t.Errorf("no row state %q in %v", want, h.labels())
+		}
+	}
+}
+
+func TestADisappearingFocusedRowReturnsFocusToTheComposerOrTheTranscript(t *testing.T) {
+	for phase, want := range map[client.Phase]string{client.PhaseConnected: "composer", client.PhaseOffline: "transcript"} {
+		h := newHarness(t)
+		open := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+		gone := state.ThreadKey{Endpoint: local, Thread: "thread-1"}
+		before := connectedView(manyRows(2)...)
+		before.Threads = []*state.ThreadView{openThread(open, "Thread 0")}
+		v := before.View()
+		h.settle(v)
+		h.click(v, "Thread 0")
+		row := h.shell.nav.rows[gone]
+		h.focus(v, row)
+		h.frame(v)
+		if !h.focused(row) {
+			t.Fatal("the Thread 1 row did not take focus")
+		}
+		after := connectedView(manyRows(1)...)
+		after.Threads = []*state.ThreadView{openThread(open, "Thread 0")}
+		after.Endpoints[0].Phase, after.Endpoints[0].Live = phase, phase == client.PhaseConnected
+		av := after.View()
+		h.settle(av)
+		if _, ok := h.button("Thread 1"); ok {
+			t.Fatal("the archived Thread 1 row stayed in the lane")
+		}
+		target := map[string]event.Tag{"composer": h.composer.FocusTag(), "transcript": h.transcript.FocusTag()}[want]
+		if !h.focused(target) {
+			t.Errorf("with the focused row gone and the endpoint in phase %v, focus did not move to the %s", phase, want)
 		}
 	}
 }

@@ -94,12 +94,13 @@ func CheckCopy(text string) error {
 }
 
 type PasteTarget struct {
-	Window    Generation
-	Endpoint  string
-	Thread    string
-	Field     string
-	Revision  uint64
-	Selection textinput.Range
+	Window      Generation
+	Endpoint    string
+	Thread      string
+	Field       string
+	Revision    uint64
+	Composition uint64
+	Selection   textinput.Range
 }
 
 func (t PasteTarget) Check(current PasteTarget) error {

@@ -57,6 +57,7 @@ type harness struct {
 	intents   []state.Intent
 	closed    int
 	navigated []state.ThreadKey
+	asking    bool
 	opened    []shell.Route
 	announced []platform.Announcement
 	nodes     []input.SemanticNode
@@ -125,10 +126,17 @@ func (h *harness) env() shell.Env {
 	return shell.Env{
 		Theme: theme.Night, Shaper: sharedShaper, View: h.view(), Window: window, Thread: h.thread, Modal: true,
 		Submit:   func(i state.Intent) { h.intents = append(h.intents, i) },
-		Navigate: func(k state.ThreadKey) { h.navigated = append(h.navigated, k) },
+		Navigate: h.navigate,
 		Open:     func(r shell.Route) { h.opened = append(h.opened, r) },
 		Close:    func() { h.closed++ },
 		Announce: func(a platform.Announcement) { h.announced = append(h.announced, a) },
+	}
+}
+
+func (h *harness) navigate(k state.ThreadKey) {
+	h.navigated = append(h.navigated, k)
+	if !h.asking {
+		h.thread = k
 	}
 }
 

@@ -7,6 +7,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -16,6 +18,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
 const chunkSize = 4
@@ -548,5 +551,77 @@ func TestFilesHoldTheWorkspaceWhileAMutationOutcomeIsUnknown(t *testing.T) {
 	}
 	if n := len(r.daemon.sent(methodWorkspaceClose)); n != 0 {
 		t.Fatalf("workspace/close sent %d times before the mutation was reconciled", n)
+	}
+}
+
+func TestCopyPathKeepsTheEndpointLabelAndTheWorkspacePathSyntax(t *testing.T) {
+	for _, c := range []struct {
+		thread            state.ThreadKey
+		root, style, want string
+	}{
+		{localThread, "/work/local", "posix", "local: /work/local/src/app"},
+		{remoteThread, `C:\work\remote`, "windows", `builder: C:\work\remote\src\app`},
+	} {
+		r := newRig(t)
+		r.daemon.thread(c.thread, "Thread name", "", c.root)
+		r.connect(localEndpoint, remoteEndpoint)
+		r.open(c.thread)
+		r.thread = c.thread
+		newWorkspaceServer().installAt(r.daemon, c.thread.Endpoint)
+		r.daemon.onAt(c.thread.Endpoint, methodWorkspaceOpen, func(call) (any, error) {
+			return workspaceGrant{WorkspaceID: "w-1", ThreadID: c.thread.Thread, RunnerID: "local", Root: c.root, PathStyle: c.style, Rights: []string{"read", "write"}}, nil
+		})
+		p := r.panels.Files
+		p.Opened(shell.Route{Panel: "files", Thread: c.thread})
+		r.frame(p)
+		r.openWorkspace(p, &p.work, "Open workspace", func() bool { return p.phase == grantOpen })
+		p.dir = "src/app"
+		r.frame(p)
+		r.click(p, "Copy path")
+		r.frame(p)
+		mime, data, ok := r.router.WriteClipboard()
+		if !ok || mime != "application/text" || string(data) != c.want {
+			t.Errorf("Copy path on %s wrote %q (%s, written=%v), want %q", c.thread.Endpoint, data, mime, ok, c.want)
+		}
+	}
+}
+
+func TestFilesReadFailsWhenItsEndpointGoesOfflineAndNeverReadsTheLocalDisk(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("local disk bytes"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(t)
+	r.daemon.thread(remoteThread, "Remote name", "", root)
+	r.connect(localEndpoint, remoteEndpoint)
+	r.open(remoteThread)
+	r.thread = remoteThread
+	newWorkspaceServer().install(r.daemon)
+	r.daemon.onAt(remoteEndpoint, methodWorkspaceOpen, func(call) (any, error) {
+		return workspaceGrant{WorkspaceID: "w-1", ThreadID: remoteThread.Thread, RunnerID: "local", Root: root, PathStyle: "posix", Rights: []string{"read", "write"}}, nil
+	})
+	r.daemon.onAt(remoteEndpoint, methodWorkspaceRead, func(call) (any, error) {
+		if err := r.daemon.Disconnect(remoteEndpoint); err != nil {
+			return nil, err
+		}
+		return nil, errTransportLost
+	})
+	p := r.panels.Files
+	p.Opened(shell.Route{Panel: "files", Thread: remoteThread})
+	r.frame(p)
+	r.openWorkspace(p, &p.work, "Open workspace", func() bool { return p.phase == grantOpen })
+	r.click(p, "File a.txt")
+	r.settle(p, &p.work)
+	r.await(func(v *state.View) bool { return !bind(v, remoteEndpoint).live && bind(v, localEndpoint).live })
+	r.settle(p, &p.work)
+	if p.doc.loading || p.doc.err == nil || p.doc.text.text() != "" {
+		t.Fatalf("after the endpoint went offline the read left loading=%v err=%v text=%q; want a failed read with no bytes", p.doc.loading, p.doc.err, p.doc.text.text())
+	}
+	r.mustShow("builder is Offline")
+	r.mustHide("local disk bytes")
+	for _, c := range r.daemon.sent(methodWorkspaceRead) {
+		if c.link.Endpoint != remoteEndpoint {
+			t.Fatalf("workspace/read went to %s, want only builder", c.link.Endpoint)
+		}
 	}
 }

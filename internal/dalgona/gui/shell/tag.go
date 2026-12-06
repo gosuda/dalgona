@@ -18,15 +18,16 @@ import (
 )
 
 func (t Tag) Layout(gtx layout.Context, env Env) layout.Dimensions {
-	return drawTag(gtx, tagDraw{shaper: env.Shaper, name: env.Theme, hue: env.Theme.Point(env.Thread.Thread), tag: t, still: env.Still})
+	return drawTag(gtx, tagDraw{shaper: env.Shaper, name: env.Theme, hue: env.Theme.Point(env.Thread.Thread), tag: t, still: env.Still, inactive: env.Inactive})
 }
 
 type tagDraw struct {
-	shaper *text.Shaper
-	name   theme.Name
-	hue    theme.Hue
-	tag    Tag
-	still  bool
+	shaper   *text.Shaper
+	name     theme.Name
+	hue      theme.Hue
+	tag      Tag
+	still    bool
+	inactive bool
 }
 
 func drawTag(gtx layout.Context, a tagDraw) layout.Dimensions {
@@ -48,7 +49,7 @@ func drawTag(gtx layout.Context, a tagDraw) layout.Dimensions {
 			if a.tag.Word != Working {
 				return paintText(gtx, a.shaper, st, a.tag.Label())
 			}
-			return liveContent(gtx, a.shaper, st, a.tag, a.still)
+			return liveContent(gtx, st, a)
 		})
 	})
 }
@@ -67,19 +68,22 @@ func tagBox(gtx layout.Context, fill color.NRGBA, content layout.Widget) layout.
 	return layout.Dimensions{Size: size}
 }
 
-func liveContent(gtx layout.Context, shaper *text.Shaper, st textStyle, t Tag, still bool) layout.Dimensions {
+func liveContent(gtx layout.Context, st textStyle, a tagDraw) layout.Dimensions {
+	t := a.tag
 	clock := liveClock(gtx.Now, t)
-	if !still {
-		gtx.Execute(op.InvalidateCmd{})
-	}
 	alpha := float32(1)
-	if !still {
+	switch {
+	case a.still:
+	case a.inactive:
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
+	default:
+		gtx.Execute(op.InvalidateCmd{})
 		alpha = breath(gtx.Now)
 	}
 	return row(gtx, theme.Space2,
 		func(gtx layout.Context) layout.Dimensions { return dot(gtx, st.color, alpha) },
-		func(gtx layout.Context) layout.Dimensions { return paintText(gtx, shaper, st, t.Label()) },
-		func(gtx layout.Context) layout.Dimensions { return elapsedField(gtx, shaper, st, clock) },
+		func(gtx layout.Context) layout.Dimensions { return paintText(gtx, a.shaper, st, t.Label()) },
+		func(gtx layout.Context) layout.Dimensions { return elapsedField(gtx, a.shaper, st, clock) },
 	)
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"reflect"
@@ -229,6 +230,39 @@ func TestCollectorCommitsOnlyVerifiedResults(t *testing.T) {
 	}
 	for name, frames := range bad {
 		requireRejected(t, name, frames)
+	}
+}
+
+func TestCollectorKeepsLabelsBeyondTheEnvelopeLimit(t *testing.T) {
+	var want []string
+	size := 0
+	for i := 0; size <= 4*4096; i++ {
+		label := fmt.Sprintf("노드 %04d — a semantic label long enough to need many of them", i)
+		want = append(want, label)
+		size += len(label)
+	}
+	l := &List{Width: 40, Height: 30, Labels: slices.Clone(want)}
+	result := &jobResult{kind: resultDisplayList, bounds: []float64{40, 30}, labels: len(want), chunks: splitPayload(EncodeList(l))}
+	request := envelope{Type: messageRender, Job: 3, Key: "key"}
+	var wire bytes.Buffer
+	if err := result.send(&wire, request); err != nil {
+		t.Fatal(err)
+	}
+	c := newCollector(testJob(messageRender))
+	for {
+		env, payload, err := readFrame(&wire, ReplyFrameLimit)
+		if err != nil {
+			t.Fatalf("reply stream ended before completion: %v", err)
+		}
+		if finished, healthy := c.accept(frame{env: env, payload: payload}); finished {
+			if !healthy || c.outcome().List == nil {
+				t.Fatalf("result with %d label bytes was refused: %v", size, c.outcome().Err)
+			}
+			break
+		}
+	}
+	if got := c.outcome().List.Labels; !slices.Equal(got, want) {
+		t.Fatalf("collector kept %d of %d labels", len(got), len(want))
 	}
 }
 

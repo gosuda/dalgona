@@ -23,12 +23,15 @@ import (
 
 const thumbnailHeight = 240
 
+const zoomSideLimit = 2048
+
 const preparingImageCopy = "Preparing the image for the clipboard."
 
 var (
 	errImageDigest       = errors.New("the image bytes do not match their recorded digest; choose Retry")
 	errImageSize         = errors.New("the stored image is larger than the 5 MiB attachment limit")
 	errImageSourceBudget = errors.New("the window source budget cannot hold another image transfer; finish other transfers and try again")
+	errFigureCopySize    = errors.New("the figure image is larger than the 5 MiB clipboard limit; choose Save PNG")
 )
 
 type userImage struct {
@@ -55,13 +58,35 @@ type userImage struct {
 	fullJob     uint64
 	fullPreview figure.PreviewKey
 	fullPicture *figure.ImagePaint
+	fullLevel   int
+	zoom        zoomView
 }
 
 type pendingImageCopy struct {
-	row   *row
-	image *userImage
-	meta  attachment
-	job   uint64
+	row    *row
+	image  *userImage
+	meta   attachment
+	figure *figureState
+	list   *figure.List
+	raster chan figureRaster
+	job    uint64
+}
+
+type figureRaster struct {
+	png []byte
+	err error
+}
+
+type figureCopyWriter struct {
+	png []byte
+}
+
+func (w *figureCopyWriter) Write(p []byte) (int, error) {
+	if len(w.png)+len(p) > figure.ImageEncodedLimit {
+		return 0, errFigureCopySize
+	}
+	w.png = append(w.png, p...)
+	return len(p), nil
 }
 
 func (t *Transcript) imagesOf(r *row) []*userImage {
@@ -186,15 +211,33 @@ func (t *Transcript) render(img *userImage, gtx layout.Context, column int) {
 }
 
 func (t *Transcript) updateFullImage(img *userImage, gtx layout.Context, column int) {
-	if img.fullPicture != nil && (!img.full || !img.fullPicture.Live()) {
-		t.deps.Figures.Supervisor.ReleaseImage(img.fullJob)
-		img.fullPicture.Release()
-		img.fullJob, img.fullPicture = 0, nil
-		img.fullPreview = figure.PreviewKey{}
+	stale := img.fullPicture != nil && (!img.full || !img.fullPicture.Live())
+	if stale || img.fullJob != 0 && img.fullLevel != img.zoom.level {
+		t.releaseFull(img)
 	}
 	if img.full {
 		t.renderFull(img, gtx, column)
 	}
+}
+
+func (t *Transcript) releaseFull(img *userImage) {
+	t.deps.Figures.Supervisor.ReleaseImage(img.fullJob)
+	if img.fullPicture != nil {
+		img.fullPicture.Release()
+	}
+	img.fullJob, img.fullPicture, img.fullPreview = 0, nil, figure.PreviewKey{}
+}
+
+func fullSide(column, level int) int {
+	if level == 0 {
+		return column
+	}
+	return min(column<<level, zoomSideLimit)
+}
+
+func (img *userImage) zoomsFurther(column int) bool {
+	pic := img.fullPicture
+	return pic != nil && pic.Size() != pic.SourceSize() && fullSide(column, img.zoom.level) < zoomSideLimit
 }
 
 func (t *Transcript) submitImage(img *userImage, gtx layout.Context, column int) {
@@ -220,7 +263,8 @@ func (t *Transcript) renderFull(img *userImage, gtx layout.Context, column int) 
 	switch {
 	case img.fullJob == 0:
 		scale := float64(gtx.Metric.PxPerDp)
-		width := float64(column) / scale
+		width := float64(fullSide(column, img.zoom.level)) / scale
+		img.fullLevel = img.zoom.level
 		img.fullJob, img.err = t.requestImagePreview(img, [2]float64{width, width}, scale)
 		if img.err != nil {
 			img.full = false
@@ -238,17 +282,12 @@ func (t *Transcript) renderFull(img *userImage, gtx layout.Context, column int) 
 		img.fullPreview = o.Preview
 		pic, ok := hub.Supervisor.Pixels().Paint(img.fullPreview)
 		if !ok {
-			hub.Supervisor.ReleaseImage(img.fullJob)
-			img.fullJob = 0
+			t.releaseFull(img)
 			return
 		}
 		img.fullPicture = pic
 	case !hub.Supervisor.Pixels().HasPreview(img.fullPreview):
-		hub.Supervisor.ReleaseImage(img.fullJob)
-		if img.fullPicture != nil {
-			img.fullPicture.Release()
-		}
-		img.fullJob, img.fullPicture = 0, nil
+		t.releaseFull(img)
 	}
 }
 
@@ -310,6 +349,11 @@ func (t *Transcript) loadedImageActions(out []layout.FlexChild, r *row, img *use
 	meta := r.sheet.images[img.index]
 	if img.err == nil {
 		out = append(out, layout.Rigid(t.fullToggle(meta, img)))
+	}
+	if img.err == nil && img.full {
+		out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return t.zoomControls(gtx, &img.zoom, " image "+strconv.Itoa(img.index+1), img.zoomsFurther(gtx.Constraints.Max.X))
+		}))
 	}
 	if t.deps.Save != nil {
 		out = append(out, layout.Rigid(t.imageSave(meta, img)))
@@ -411,6 +455,57 @@ func (t *Transcript) startImageCopy(r *row, meta attachment, img *userImage) {
 	t.notice = preparingImageCopy
 }
 
+func (t *Transcript) startFigureCopy(s *figureState, scale float32) {
+	faces, mono := t.deps.MathText, t.deps.MathMono
+	if faces == nil {
+		t.notice = "Copy image failed: " + errNoFaces.Error()
+		return
+	}
+	list, wake := s.canvas.List, t.deps.Wake
+	raster := make(chan figureRaster, 1)
+	go func() {
+		var out figureCopyWriter
+		err := figure.WritePNGWithFaces(&out, list, faces, mono, max(scale, 1))
+		raster <- figureRaster{png: out.png, err: err}
+		if wake != nil {
+			wake()
+		}
+	}()
+	t.pendingImageCopy = &pendingImageCopy{figure: s, list: list, raster: raster}
+	t.notice = preparingImageCopy
+}
+
+func (t *Transcript) submitFigureCopy(pending *pendingImageCopy) bool {
+	var done figureRaster
+	select {
+	case done = <-pending.raster:
+	default:
+		return false
+	}
+	err := done.err
+	if err == nil {
+		err = t.exportFigureCopy(pending, done.png)
+	}
+	if err != nil {
+		t.pendingImageCopy = nil
+		t.notice = "Copy image failed: " + err.Error()
+		return false
+	}
+	return true
+}
+
+func (t *Transcript) exportFigureCopy(pending *pendingImageCopy, data []byte) error {
+	offer, err := t.deps.CopyImage()
+	if err != nil {
+		return err
+	}
+	pending.job, err = t.deps.Figures.Supervisor.ExportClipboardImage(figure.ImagePNG, data, offer, nil)
+	if err != nil {
+		offer.Close()
+	}
+	return err
+}
+
 func (t *Transcript) cancelImageCopy() {
 	if pending := t.pendingImageCopy; pending != nil {
 		t.pendingImageCopy = nil
@@ -430,6 +525,9 @@ func (t *Transcript) finishImageCopy(p *pane) {
 		t.cancelImageCopy()
 		return
 	}
+	if pending.job == 0 && !t.submitFigureCopy(pending) {
+		return
+	}
 	offer, err, ready := t.deps.Figures.Supervisor.TakeClipboardImage(pending.job)
 	if !ready {
 		return
@@ -443,10 +541,20 @@ func (t *Transcript) finishImageCopy(p *pane) {
 		t.notice = "Copy image failed: " + err.Error()
 		return
 	}
-	t.notice = "Copied image " + strconv.Itoa(pending.image.index+1) + "."
+	t.notice = "Copied " + pending.name() + "."
+}
+
+func (c *pendingImageCopy) name() string {
+	if c.figure != nil {
+		return "the figure image"
+	}
+	return "image " + strconv.Itoa(c.image.index+1)
 }
 
 func (c *pendingImageCopy) matches(p *pane) bool {
+	if c.figure != nil {
+		return c.figure.canvas != nil && c.figure.canvas.List == c.list
+	}
 	r, i := c.row, c.image.index
 	return p.rows[r.id] == r && i < len(r.sheet.images) && r.sheet.images[i] == c.meta && i < len(r.images) && r.images[i] == c.image && c.image.loaded
 }
@@ -483,8 +591,10 @@ func (t *Transcript) thumbnail(gtx layout.Context, img *userImage) layout.Dimens
 		if img.fullPicture == nil {
 			return layout.Dimensions{}
 		}
-		limit := image.Pt(gtx.Constraints.Max.X, 3*dp(gtx, thumbnailHeight))
-		dims := img.fullPicture.Layout(gtx, limit, "Image "+strconv.Itoa(img.index+1)+" full size")
+		limit := image.Pt(gtx.Constraints.Max.X, 3*dp(gtx, thumbnailHeight)).Mul(img.zoom.factor())
+		dims := img.zoom.clipped(gtx, gtx.Constraints.Max.X, func(gtx layout.Context) layout.Dimensions {
+			return img.fullPicture.Layout(gtx, limit, "Image "+strconv.Itoa(img.index+1)+" full size")
+		})
 		dims.Size.Y += dp(gtx, theme.Space1)
 		return dims
 	}

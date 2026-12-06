@@ -60,9 +60,24 @@ type EndpointView struct {
 	SettingsErr  error
 }
 
+type WindowFrame struct {
+	Width     int  `json:"width"`
+	Height    int  `json:"height"`
+	X         int  `json:"x,omitzero"`
+	Y         int  `json:"y,omitzero"`
+	Placed    bool `json:"placed,omitzero"`
+	Maximized bool `json:"maximized,omitzero"`
+}
+
 type WindowView struct {
 	ID      WindowID
 	Threads []ThreadKey
+	Frame   WindowFrame
+}
+
+func (f WindowFrame) valid() bool {
+	inside := func(n int) bool { return -frameExtent <= n && n <= frameExtent }
+	return f.Width > 0 && f.Height > 0 && inside(f.Width) && inside(f.Height) && inside(f.X) && inside(f.Y)
 }
 
 type Cost struct {
@@ -78,6 +93,7 @@ type ThreadView struct {
 	Opening         bool
 	Missing         bool
 	Err             error
+	OlderErr        error
 	Link            client.Link
 	HistoryID       string
 	Thread          rpc.Thread
@@ -325,7 +341,7 @@ func (m *machine) view() *View {
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(m.windows)) {
-		v.windows = append(v.windows, WindowView{ID: id, Threads: slices.Clone(m.windows[id])})
+		v.windows = append(v.windows, WindowView{ID: id, Threads: slices.Clone(m.windows[id]), Frame: m.frames[id]})
 	}
 	for _, mu := range m.mutations {
 		v.mutations = append(v.mutations, MutationView{
@@ -371,7 +387,7 @@ func (m *machine) threadView(ep *endpointState, ts *threadState) *ThreadView {
 	live := ep.live && ts.cut.phase == cutKnown && ts.proj != nil && ts.proj.stream == ep.stream
 	t := &ThreadView{
 		Key: ts.key, Phase: ep.phase, Live: live, Offline: ep.lost, Opening: ts.opening != 0,
-		Missing: ts.missing, Err: ts.err, LoadingOlder: ts.paging != 0,
+		Missing: ts.missing, Err: ts.err, OlderErr: ts.pageErr, LoadingOlder: ts.paging != 0,
 	}
 	t.contents, t.images = ts.pages.views()
 	m.describe(ep, ts, t)
@@ -442,7 +458,7 @@ func requestViews(ep *endpointState, ts *threadState, live bool) []RequestView {
 		answered := (r.answered || waiting && to.answered) && r.warning == nil
 		out = append(out, RequestView{
 			Key: RequestKey{Thread: ThreadKey{Endpoint: ep.id, Thread: r.owner(ts.key.Thread)}, Request: r.id}, Method: r.method, Details: r.details,
-			Params: r.params, Loading: r.loading, Err: r.err, Answered: answered,
+			Params: r.params, Loading: r.read != 0, Err: r.err, Answered: answered,
 			Actionable: live && waiting && !answered && r.params != nil, Warning: r.warning, Arrival: r.arrival,
 		})
 	}

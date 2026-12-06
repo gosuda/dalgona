@@ -26,33 +26,52 @@ type native struct {
 	origin     image.Point
 	originGen  platform.Generation
 	originBusy bool
+	dropped    func(g platform.Generation, files []string, err error)
 }
 
-func newNative(_ *app.Window, tree *platform.AccessibilityTree) *native {
-	return &native{tree: tree}
+func newNative(_ *app.Window, tree *platform.AccessibilityTree, dropped func(g platform.Generation, files []string, err error)) *native {
+	return &native{tree: tree, dropped: dropped}
 }
 
 func (n *native) attach(l *platform.Lifetime, g platform.Generation, e app.ViewEvent) error {
 	parent, origin := "", func() image.Point { return image.Point{} }
+	var transferErr error
 	if x11, ok := e.(app.X11ViewEvent); ok {
 		window := uint64(x11.Window)
 		if window > math.MaxUint32 {
 			return fmt.Errorf("unexpected X11 window %#x: window identifiers fit in 32 bits", x11.Window)
 		}
 		parent, origin = fmt.Sprintf("x11:%x", x11.Window), n.windowOrigin(uint32(window), g)
+		transferErr = n.openDrops(l, g, uint32(window))
 	}
 	n.mu.Lock()
 	n.parent = parent
 	n.mu.Unlock()
-	clipboardErr := n.openClipboard(l, g, e)
+	transferErr = errors.Join(transferErr, n.openClipboard(l, g, e))
 	detach, err := platform.AttachATSPI(n.tree, "dalgona", origin)
 	if err != nil {
-		return errors.Join(clipboardErr, fmt.Errorf("attach the AT-SPI accessibility bridge: %w", err))
+		return errors.Join(transferErr, fmt.Errorf("attach the AT-SPI accessibility bridge: %w", err))
 	}
 	if !l.Attach(g, detach) {
 		detach()
 	}
-	return clipboardErr
+	return transferErr
+}
+
+func (n *native) openDrops(l *platform.Lifetime, g platform.Generation, window uint32) error {
+	display := os.Getenv("DISPLAY")
+	if display == "" {
+		return nil
+	}
+	target, err := platform.OpenX11DropTarget(display, window, func(files []string, err error) { n.dropped(g, files, err) })
+	if err != nil {
+		return fmt.Errorf("open the X11 drop target on %s: %w", display, err)
+	}
+	release := func() { _ = target.Close() }
+	if !l.Attach(g, release) {
+		release()
+	}
+	return nil
 }
 
 func (n *native) openClipboard(l *platform.Lifetime, g platform.Generation, e app.ViewEvent) error {

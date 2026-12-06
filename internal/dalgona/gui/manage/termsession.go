@@ -77,6 +77,7 @@ type termSession struct {
 	readerDone chan struct{}
 	writerDone chan struct{}
 	reading    bool
+	released   bool
 }
 
 func checkpointInfo(c terminalCheckpoint) (terminal.CheckpointInfo, error) {
@@ -295,9 +296,19 @@ func (s *termSession) finish(end termEnd, err error) bool {
 	s.mu.Unlock()
 	s.stopReading()
 	if end == endExpired {
-		s.hub.workspaces.release(s.lease)
+		s.releaseWorkspace()
 	}
 	return true
+}
+
+func (s *termSession) releaseWorkspace() {
+	s.mu.Lock()
+	released := s.released
+	s.released = true
+	s.mu.Unlock()
+	if !released {
+		s.hub.workspaces.release(s.lease)
+	}
 }
 
 func (s *termSession) send(data []byte) error {
@@ -420,7 +431,7 @@ func (s *termSession) detach() error {
 	s.mu.Lock()
 	s.end = endReleased
 	s.mu.Unlock()
-	s.hub.workspaces.release(s.lease)
+	s.releaseWorkspace()
 	return err
 }
 

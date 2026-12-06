@@ -5,11 +5,13 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"modernc.org/quickjs"
 	"oss.terrastruct.com/d2/d2compiler"
 )
 
@@ -114,6 +116,43 @@ func TestEngineFilesMatchPinnedDigests(t *testing.T) {
 	}
 }
 
+func noticePins(notice string) map[string]string {
+	pins := map[string]string{}
+	var pin string
+	for line := range strings.Lines(notice) {
+		if integrity, ok := strings.CutPrefix(strings.TrimSpace(line), "integrity: "); ok && pin != "" {
+			pins[pin] = integrity
+		} else if fields := strings.Fields(line); len(fields) == 2 && !strings.HasPrefix(line, " ") {
+			pin = fields[0] + "@" + fields[1]
+		}
+	}
+	return pins
+}
+
+func TestEngineNoticePinsMatchTheWebLockfile(t *testing.T) {
+	notice, err := os.ReadFile(filepath.Join("js", "NOTICE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "web", "pnpm-lock.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := noticePins(string(notice))
+	names := make([]string, 0, len(pins))
+	for pin, integrity := range pins {
+		name, _, _ := strings.Cut(pin, "@")
+		names = append(names, name)
+		if entry := "\n  " + pin + ":\n    resolution: {integrity: " + integrity + "}\n"; !strings.Contains(string(lock), entry) {
+			t.Errorf("web/pnpm-lock.yaml has no entry %s with the integrity %s that js/NOTICE records", pin, integrity)
+		}
+	}
+	slices.Sort(names)
+	if want := []string{"beautiful-mermaid", "elkjs", "entities", "graphre", "nomnoml"}; !slices.Equal(names, want) {
+		t.Fatalf("js/NOTICE pins %v, want the vendored engines %v", names, want)
+	}
+}
+
 func TestScriptRuntimeExposesOnlyVendoredModules(t *testing.T) {
 	for _, name := range []string{"fs", "node:fs", "std", "os", "https://example.com/x.js"} {
 		if _, err := normalizeModule(nil, "beautiful-mermaid/index.js", name); err == nil {
@@ -136,6 +175,46 @@ func TestScriptRuntimeExposesOnlyVendoredModules(t *testing.T) {
 	}
 	if out != strings.TrimSuffix(strings.Repeat("undefined,", 7), ",") {
 		t.Fatalf("host globals = %v, want every host API undefined", out)
+	}
+}
+
+const limitProbes = `
+globalThis.depth = 0;
+globalThis.megabytes = 0;
+globalThis.recurse = function (n) { globalThis.depth = n; return recurse(n + 1) + 1; };
+globalThis.hoard = function () {
+	var held = [];
+	for (var i = 0; i < 512; i++) { held.push("x".repeat((1 << 20) + i)); globalThis.megabytes = i + 1; }
+	return held.length;
+};
+`
+
+func TestScriptVMStopsAtCallDepthAndHeapLimits(t *testing.T) {
+	vm, err := newScriptVM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vm.Close()
+	if _, err := vm.Eval(limitProbes, quickjs.EvalGlobal); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, probe := range []struct {
+		function, counter string
+		floor, ceiling    int
+	}{{"recurse", "depth", 512, 2048}, {"hoard", "megabytes", 32, 128}} {
+		_, err := callScript(ctx, vm, probe.function, 0)
+		if codeOf(err) != FailureLimit {
+			t.Fatalf("%s = %v, want a limit failure", probe.function, err)
+		}
+		got, err := vm.Eval(probe.counter, quickjs.EvalGlobal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, ok := got.(int); !ok || n < probe.floor || n > probe.ceiling {
+			t.Fatalf("%s stopped at %s %v, want between %d and %d", probe.function, probe.counter, got, probe.floor, probe.ceiling)
+		}
 	}
 }
 

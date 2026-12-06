@@ -81,6 +81,7 @@ type Editor struct {
 	ime           imeMirror
 	published     textinput.Draft
 	revision      uint64
+	compositions  uint64
 	rejected      string
 	history       []transaction
 	applied       int
@@ -108,15 +109,20 @@ type transaction struct {
 	after    textinput.Range
 }
 
+type pasteBinding struct {
+	revision    uint64
+	composition uint64
+}
+
 type pasteRequest struct {
-	revision uint64
-	waiting  bool
+	bound   pasteBinding
+	waiting bool
 }
 
 type clipboardRead struct {
-	revision uint64
-	result   chan clipboardResult
-	cancel   context.CancelFunc
+	bound  pasteBinding
+	result chan clipboardResult
+	cancel context.CancelFunc
 }
 
 type clipboardResult struct {
@@ -148,6 +154,8 @@ func (e *Editor) Composing() bool { return e.composer.Composing() }
 func (e *Editor) Draft() textinput.Draft { return e.composer.Draft() }
 
 func (e *Editor) Revision() uint64 { return e.revision }
+
+func (e *Editor) Composition() uint64 { return e.compositions }
 
 func (e *Editor) TakeRejected() string {
 	candidate := e.rejected
@@ -478,6 +486,9 @@ func (e *Editor) adoptMirror(at int) {
 		e.showCanonical()
 		return
 	}
+	if e.composition == noRuneRange {
+		e.compositions++
+	}
 	e.composer.Compose(m.slice(m.region))
 	e.composition = m.region
 	e.showView(m.text, m.selection)
@@ -676,7 +687,7 @@ func (e *Editor) requestPaste(gtx layout.Context) {
 		e.startClipboardRead(reader)
 		return
 	}
-	e.paste = pasteRequest{revision: e.revision, waiting: true}
+	e.paste = pasteRequest{bound: e.pasteBinding(), waiting: true}
 	gtx.Execute(clipboard.ReadCmd{Tag: e.Tag()})
 }
 
@@ -687,13 +698,13 @@ func (e *Editor) receivePaste(ev transfer.DataEvent) {
 	e.paste.waiting = false
 	text, err := ReadPaste(ev)
 	e.settle()
-	e.applyPaste(e.paste.revision, text, err)
+	e.applyPaste(e.paste.bound, text, err)
 }
 
 func (e *Editor) startClipboardRead(reader ClipboardReader) {
 	e.stopClipboardRead()
 	ctx, cancel := context.WithCancel(context.Background())
-	read := &clipboardRead{revision: e.revision, result: make(chan clipboardResult, 1), cancel: cancel}
+	read := &clipboardRead{bound: e.pasteBinding(), result: make(chan clipboardResult, 1), cancel: cancel}
 	e.read = read
 	go readNativeClipboard(ctx, reader, e.Wake, read.result)
 }
@@ -719,10 +730,10 @@ func (e *Editor) receiveClipboard() {
 	}
 	select {
 	case res := <-e.read.result:
-		revision := e.read.revision
+		bound := e.read.bound
 		e.stopClipboardRead()
 		text, err := nativePasteText(res)
-		e.applyPaste(revision, text, err)
+		e.applyPaste(bound, text, err)
 	default:
 	}
 }
@@ -737,11 +748,15 @@ func nativePasteText(res clipboardResult) (string, error) {
 	return res.content.Text, nil
 }
 
-func (e *Editor) applyPaste(revision uint64, text string, err error) {
+func (e *Editor) pasteBinding() pasteBinding {
+	return pasteBinding{revision: e.revision, composition: e.compositions}
+}
+
+func (e *Editor) applyPaste(bound pasteBinding, text string, err error) {
 	switch {
 	case err != nil:
 		e.emit(EditorEvent{Kind: EditorRejected, Err: err})
-	case e.composer.Composing() || revision != e.revision:
+	case e.composer.Composing() || bound != e.pasteBinding():
 		e.emit(EditorEvent{Kind: EditorRejected, Err: ErrPasteStale})
 	default:
 		e.insert(text)

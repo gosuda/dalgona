@@ -98,6 +98,21 @@ func TestEvidenceRecordRequiresTheSpecifiedFacts(t *testing.T) {
 		"requirement zero":           func(r *EvidenceRecord) { r.Missing[0].Requirement = "P00" },
 		"package outside the module": func(r *EvidenceRecord) { r.Missing[0].Package = "gioui.org/x/explorer" },
 		"missing behavior text":      func(r *EvidenceRecord) { r.Missing[0].Behavior = "" },
+		"verification zero":          func(r *EvidenceRecord) { r.Missing[0].Requirement = "T00" },
+		"unknown verification":       func(r *EvidenceRecord) { r.Missing[0].Requirement = "T27" },
+		"short verification":         func(r *EvidenceRecord) { r.Missing[0].Requirement = "T7" },
+		"unknown identifier series":  func(r *EvidenceRecord) { r.Missing[0].Requirement = "Q07" },
+		"simulated login pass":       func(r *EvidenceRecord) { r.Checks[0].Gate = GateAuthentication },
+		"manual login pass":          func(r *EvidenceRecord) { r.Checks[1].Gate = GateAuthentication },
+		"skipped login not missing": func(r *EvidenceRecord) {
+			r.Checks[2].Gate, r.Checks[2].Kind = GateAuthentication, CheckLiveService
+		},
+		"failed login not missing": func(r *EvidenceRecord) {
+			r.Checks[0].Gate, r.Checks[0].Kind, r.Checks[0].Outcome = GateAuthentication, CheckLiveService, OutcomeFailed
+		},
+		"login pass without service": func(r *EvidenceRecord) {
+			r.Checks[1].Gate, r.Checks[1].Kind, r.Checks[1].Software = GateAuthentication, CheckLiveService, ""
+		},
 	}
 	for name, breakRecord := range cases {
 		rec := linuxRecord()
@@ -107,6 +122,52 @@ func TestEvidenceRecordRequiresTheSpecifiedFacts(t *testing.T) {
 		}
 		if err := EncodeEvidence(new(bytes.Buffer), rec); err == nil {
 			t.Errorf("%s: the record was written", name)
+		}
+	}
+}
+
+func TestEvidenceRecordHoldsLiveLoginEvidence(t *testing.T) {
+	rec := linuxRecord()
+	rec.Checks = append(rec.Checks,
+		Check{
+			Gate: GateAuthentication, Kind: CheckLiveService, Software: "OpenAI ChatGPT sign-in, browser flow",
+			Procedure: "sign in through the system browser with the release test account", Expected: "the endpoint reports a signed-in account",
+			Actual: "the endpoint reported the test account", Outcome: OutcomePassed, Artifact: "evidence/login-browser.log",
+		},
+		Check{
+			Gate: GateAuthentication, Kind: CheckLiveService,
+			Procedure: "sign in with the device code of the release test account", Expected: "the endpoint reports a signed-in account",
+			Actual: "not run: the provider test account is unavailable", Outcome: OutcomeSkipped,
+		},
+	)
+	rec.Missing = append(rec.Missing, MissingBehavior{
+		Requirement: "T07", Package: "internal/dalgona/gui/panel", Behavior: "no device flow passed against its real service: the provider test account is unavailable",
+	})
+	var buf bytes.Buffer
+	if err := EncodeEvidence(&buf, rec); err != nil {
+		t.Fatalf("a record with live login evidence was refused: %v", err)
+	}
+	wantWrittenMembers(t, buf.String(), `"gate": "authentication"`, `"kind": "live-service"`, `"requirement": "T07"`)
+	got, err := DecodeEvidence(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Checks) != 5 || got.Checks[4].Outcome != OutcomeSkipped || got.Missing[1].Requirement != "T07" {
+		t.Fatalf("the decoded record lost the login evidence: %+v", got)
+	}
+	for _, last := range []string{"T01", "T26", "P01", "P15"} {
+		rec.Missing[0].Requirement = last
+		if err := rec.Validate(); err != nil {
+			t.Errorf("requirement %s was refused: %v", last, err)
+		}
+	}
+}
+
+func wantWrittenMembers(t *testing.T, written string, members ...string) {
+	t.Helper()
+	for _, member := range members {
+		if !strings.Contains(written, member) {
+			t.Errorf("the written record lacks %s", member)
 		}
 	}
 }

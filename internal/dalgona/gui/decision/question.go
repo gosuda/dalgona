@@ -33,6 +33,27 @@ type answer struct {
 	copy     widget.Clickable
 	fault    string
 	rejected string
+	shown    shownQuestion
+}
+
+type shownQuestion struct {
+	header, question               string
+	labels, descriptions, previews []string
+}
+
+func projectQuestion(q rpc.ToolRequestUserInputQuestion) shownQuestion {
+	shown := shownQuestion{
+		header: textinput.DisplayLine(q.Header), question: textinput.DisplayLine(q.Question),
+		descriptions: make([]string, len(q.Options)), previews: make([]string, len(q.Options)),
+	}
+	labels := make([]string, len(q.Options))
+	for j, o := range q.Options {
+		labels[j] = o.Label
+		shown.descriptions[j] = textinput.DisplayLine(o.Description)
+		shown.previews[j] = textinput.DisplayBlock(o.Preview)
+	}
+	shown.labels = textinput.DistinctLines(labels)
+	return shown
 }
 
 func (c *card) prepareAnswers() {
@@ -55,6 +76,7 @@ func (c *card) prepareAnswers() {
 func (a *answer) prepare(q rpc.ToolRequestUserInputQuestion) {
 	a.picks = make([]widget.Clickable, len(q.Options))
 	a.picked = make([]bool, len(q.Options))
+	a.shown = projectQuestion(q)
 	field, err := platform.NewEditor(textinput.Answer, textinput.Draft{})
 	if err != nil {
 		a.fault = err.Error()
@@ -219,10 +241,10 @@ func (a *answer) problem(q rpc.ToolRequestUserInputQuestion, w *warningNote) str
 	return ""
 }
 
-func preview(q rpc.ToolRequestUserInputQuestion, a *answer) string {
-	for j := len(q.Options) - 1; j >= 0; j-- {
-		if a.picked[j] && q.Options[j].Preview != "" {
-			return q.Options[j].Preview
+func (a *answer) preview() string {
+	for j := len(a.picked) - 1; j >= 0; j-- {
+		if a.picked[j] && a.shown.previews[j] != "" {
+			return a.shown.previews[j]
 		}
 	}
 	return ""
@@ -260,21 +282,23 @@ func (d *Dock) questionBody(gtx layout.Context, ps paints, q rpc.ToolRequestUser
 	return layout.Inset{Top: unit.Dp(opts.top)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return column(gtx, theme.Space2,
 			func(gtx layout.Context) layout.Dimensions {
-				return drawText(gtx, ps.shaper, label(ps.palette.Dim), q.Header)
+				return drawText(gtx, ps.shaper, label(ps.palette.Dim), a.shown.header)
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return drawText(gtx, ps.shaper, prose(ps.palette.Text), q.Question)
+				return drawText(gtx, ps.shaper, prose(ps.palette.Text), a.shown.question)
 			},
 			d.optionList(ps, q, a, opts.editable),
 			d.answerField(ps, q, a, opts.editable, opts.problem),
 			d.problemLine(ps, a, q.IsSecret, opts.problem),
-			d.previewBlock(ps, preview(q, a)),
+			d.previewBlock(ps, a.preview()),
 		)
 	})
 }
 
 type choiceRow struct {
-	option   rpc.ToolRequestUserInputOption
+	source   string
+	label    string
+	about    string
 	click    *widget.Clickable
 	role     platform.Role
 	first    bool
@@ -293,7 +317,7 @@ func (d *Dock) optionList(ps paints, q rpc.ToolRequestUserInputQuestion, a *answ
 	return func(gtx layout.Context) layout.Dimensions {
 		rows := make([]layout.Widget, len(q.Options))
 		for j, o := range q.Options {
-			row := choiceRow{option: o, click: &a.picks[j], role: role, first: j == 0, picked: a.picked[j], editable: editable}
+			row := choiceRow{source: o.Label, label: a.shown.labels[j], about: a.shown.descriptions[j], click: &a.picks[j], role: role, first: j == 0, picked: a.picked[j], editable: editable}
 			rows[j] = func(gtx layout.Context) layout.Dimensions { return d.option(gtx, ps, row) }
 		}
 		return column(gtx, theme.Space2, rows...)
@@ -304,12 +328,12 @@ func (d *Dock) option(gtx layout.Context, ps paints, row choiceRow) layout.Dimen
 	if !row.editable {
 		gtx = gtx.Disabled()
 	}
-	about := row.option.Description
+	about := row.about
 	if row.first {
 		about = "Recommended. " + about
 	}
 	return row.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		n := platform.SemanticNode{ID: platform.NodeID(access.Path("option", row.option.Label)), Role: row.role, Name: row.option.Label, Description: about, Checked: row.picked, Disabled: !row.editable, Action: "select"}
+		n := platform.SemanticNode{ID: platform.NodeID(access.Path("option", row.source)), Role: row.role, Name: row.label, Description: about, Checked: row.picked, Disabled: !row.editable, Action: "select"}
 		n.Add(gtx.Ops)
 		dims := d.optionFace(gtx, ps, row)
 		access.Add(gtx, image.Rectangle{Max: dims.Size}, n, access.Actions{Click: row.click})
@@ -326,9 +350,9 @@ func (d *Dock) optionFace(gtx layout.Context, ps paints, row choiceRow) layout.D
 	inner.Constraints.Max.X = max(0, width-2*padI-markColumn-gap)
 	textCall, textDims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
 		return column(gtx, 0,
-			func(gtx layout.Context) layout.Dimensions { return d.choiceLine(gtx, ps, row.option.Label, row.first) },
+			func(gtx layout.Context) layout.Dimensions { return d.choiceLine(gtx, ps, row.label, row.first) },
 			func(gtx layout.Context) layout.Dimensions {
-				return drawText(gtx, ps.shaper, small(p.Dim), row.option.Description)
+				return drawText(gtx, ps.shaper, small(p.Dim), row.about)
 			})
 	})
 	size := image.Pt(width, max(dp(gtx, theme.OptionHeight), textDims.Size.Y+2*padB))
@@ -386,10 +410,10 @@ type fieldLook struct {
 	role       platform.Role
 }
 
-func fieldLookOf(q rpc.ToolRequestUserInputQuestion) fieldLook {
-	look := fieldLook{hint: "Answer", name: "Answer for " + q.Header, role: platform.RoleTextField}
+func fieldLookOf(q rpc.ToolRequestUserInputQuestion, header string) fieldLook {
+	look := fieldLook{hint: "Answer", name: "Answer for " + header, role: platform.RoleTextField}
 	if len(q.Options) > 0 {
-		look.hint, look.name = "Other answer", "Other answer for "+q.Header
+		look.hint, look.name = "Other answer", "Other answer for "+header
 	}
 	if q.IsSecret {
 		look.role = platform.RoleSecureField
@@ -401,7 +425,7 @@ func (d *Dock) answerField(ps paints, q rpc.ToolRequestUserInputQuestion, a *ans
 	if !fieldShown(q) || a.field == nil {
 		return nil
 	}
-	look := fieldLookOf(q)
+	look := fieldLookOf(q, a.shown.header)
 	return func(gtx layout.Context) layout.Dimensions {
 		p := ps.palette
 		padI, padB := dp(gtx, theme.OptionPaddingInline), dp(gtx, theme.Space2)

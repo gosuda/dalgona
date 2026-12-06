@@ -33,10 +33,20 @@ var errPasteTimedOut = errors.New("the clipboard did not answer in time; paste a
 
 var errNoPastedImage = errors.New("the clipboard holds no image; copy an image and use Paste image")
 
+var errNoImageClipboard = errors.New("this desktop session gives no image clipboard; attach the image with Attach image or drop the file")
+
 type Host struct {
 	PickImages func(ctx context.Context) ([]string, error)
+	Generation func() platform.Generation
 	Wake       func()
 	Figures    *figure.Hub
+}
+
+func (h Host) generation() platform.Generation {
+	if h.Generation == nil {
+		return 0
+	}
+	return h.Generation()
 }
 
 func (h Host) wake() {
@@ -76,17 +86,23 @@ type attachments struct {
 func (d *Dock) pasteTarget() platform.PasteTarget {
 	current := d.editor.Draft()
 	return platform.PasteTarget{
-		Endpoint:  string(d.key.Endpoint),
-		Thread:    d.key.Thread,
-		Field:     composerField + "/" + string(d.key.Window),
-		Revision:  d.editor.Revision(),
-		Selection: current.Selection,
+		Window:      d.host.generation(),
+		Endpoint:    string(d.key.Endpoint),
+		Thread:      d.key.Thread,
+		Field:       composerField + "/" + string(d.key.Window),
+		Revision:    d.editor.Revision(),
+		Composition: d.editor.Composition(),
+		Selection:   current.Selection,
 	}
 }
 
 func (a *attachments) paste(gtx layout.Context, d *Dock, env frame, kind platform.PasteKind) {
 	target, reader := d.pasteTarget(), env.clipboard()
 	if reader == nil {
+		if kind == platform.PasteImage {
+			d.notice.fail(errNoImageClipboard.Error())
+			return
+		}
 		a.pasting, a.target = true, target
 		gtx.Execute(clipboard.ReadCmd{Tag: &a.pasteTag})
 		return
@@ -138,11 +154,13 @@ func (a *attachments) pick(d *Dock) {
 	}()
 }
 
-func (d *Dock) Drop(paths []string) {
+func (d *Dock) Drop(window platform.Generation, paths []string, err error) {
 	target, attach, wake := d.pasteTarget(), &d.attach, d.host.wake
+	target.Window = window
 	go func() {
-		images, failed := readImages(paths)
-		attach.deliver(arrival{target: target, images: images, failed: failed}, wake)
+		next := arrival{target: target, err: err}
+		next.images, next.failed = readImages(paths)
+		attach.deliver(next, wake)
 	}()
 }
 

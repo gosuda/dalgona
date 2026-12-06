@@ -28,24 +28,23 @@ var deltaFields = map[string]string{
 }
 
 var appliers = map[string]func(*projection, jsontext.Value) error{
-	"turn/started":                 func(p *projection, raw jsontext.Value) error { return p.applyTurn(raw, false) },
-	"turn/completed":               func(p *projection, raw jsontext.Value) error { return p.applyTurn(raw, true) },
-	"item/started":                 func(p *projection, raw jsontext.Value) error { return p.applyItem(raw, false) },
-	"item/completed":               func(p *projection, raw jsontext.Value) error { return p.applyItem(raw, true) },
-	"serverRequest/resolved":       (*projection).applyResolved,
-	"thread/status/changed":        (*projection).applyStatus,
-	"thread/name/updated":          (*projection).applyName,
-	"thread/tokenUsage/updated":    (*projection).applyUsage,
-	"error":                        (*projection).applyRetry,
-	"turn/plan/updated":            (*projection).applyPlan,
-	"dalgona/turn/effort":          (*projection).applyEffort,
-	"dalgona/advisor/note":         (*projection).applyNote,
-	"dalgona/thread/childSpawned":  (*projection).applyChild,
-	"item/fileChange/patchUpdated": (*projection).applyPatch,
-	"dalgona/sandbox/chosen":       (*projection).applySandbox,
-	"warning":                      (*projection).applyWarning,
-	"dalgona/tool/judged":          (*projection).applyToolReview,
-	"dalgona/turn/judged":          (*projection).applyTurnReview,
+	"turn/started":                func(p *projection, raw jsontext.Value) error { return p.applyTurn(raw, false) },
+	"turn/completed":              func(p *projection, raw jsontext.Value) error { return p.applyTurn(raw, true) },
+	"item/started":                func(p *projection, raw jsontext.Value) error { return p.applyItem(raw, false) },
+	"item/completed":              func(p *projection, raw jsontext.Value) error { return p.applyItem(raw, true) },
+	"serverRequest/resolved":      (*projection).applyResolved,
+	methodStatus:                  (*projection).applyStatus,
+	"thread/name/updated":         (*projection).applyName,
+	"thread/tokenUsage/updated":   (*projection).applyUsage,
+	"error":                       (*projection).applyRetry,
+	"turn/plan/updated":           (*projection).applyPlan,
+	"dalgona/turn/effort":         (*projection).applyEffort,
+	"dalgona/advisor/note":        (*projection).applyNote,
+	"dalgona/thread/childSpawned": (*projection).applyChild,
+	"dalgona/sandbox/chosen":      (*projection).applySandbox,
+	"warning":                     (*projection).applyWarning,
+	"dalgona/tool/judged":         (*projection).applyToolReview,
+	"dalgona/turn/judged":         (*projection).applyTurnReview,
 }
 
 type (
@@ -73,6 +72,7 @@ type (
 
 type projection struct {
 	historyID    string
+	retired      bool
 	pathRevision string
 	stream       string
 	cut          uint64
@@ -119,6 +119,7 @@ type itemState struct {
 	field     string
 	tail      []byte
 	changes   []rpc.FileChange
+	spilled   []rpc.ContentReference
 	review    *Review
 	started   bool
 	born      bool
@@ -131,7 +132,7 @@ type request struct {
 	method   string
 	details  rpc.ContentSummary
 	params   jsontext.Value
-	loading  bool
+	read     uint64
 	err      error
 	answered bool
 	warning  *AnswerWarning
@@ -174,6 +175,9 @@ func (p *projection) apply(e envelope) error {
 	}
 	if e.method == methodRetryWait {
 		return p.applyRetryWait(e.params, e.at)
+	}
+	if e.method == methodPatch {
+		return p.applyPatch(e.params, e.spilled)
 	}
 	if field, ok := deltaFields[e.method]; ok {
 		return p.applyDelta(field, e.params)
@@ -409,16 +413,30 @@ func (p *projection) settle() {
 		return
 	}
 	for _, r := range p.requests {
-		r.loading = false
+		r.read = 0
 	}
 }
 
 func (it *itemState) header() rpc.ItemHeader {
+	h := rpc.ItemHeader{ID: it.id}
 	switch {
 	case it.live != nil:
-		return *it.live
+		h = *it.live
 	case it.base != nil:
-		return *it.base
+		h = *it.base
 	}
-	return rpc.ItemHeader{ID: it.id}
+	if len(it.spilled) == 0 {
+		return h
+	}
+	first, rest := it.spilled, h.Contents
+	if it.completed {
+		first, rest = rest, first
+	}
+	h.Contents = slices.Clone(first)
+	for _, ref := range rest {
+		if !slices.ContainsFunc(first, func(kept rpc.ContentReference) bool { return kept.Field == ref.Field }) {
+			h.Contents = append(h.Contents, ref)
+		}
+	}
+	return h
 }

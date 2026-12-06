@@ -3,27 +3,21 @@
 package composer
 
 import (
-	"bytes"
 	"encoding/base64"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"strings"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
 const (
 	pasteChipLines   = 10
-	imageLimit       = 10
-	imageBytes       = 5 << 20
-	imageTotalBytes  = 10 << 20
+	imageLimit       = figure.ImageCountLimit
+	imageBytes       = figure.ImageEncodedLimit
+	imageTotalBytes  = figure.ImageAggregateLimit
 	inputBudgetBytes = 15 << 20
-	imageSideLimit   = 16384
-	imagePixelLimit  = 32_000_000
 )
 
 var messagePolicy = textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: inputBudgetBytes}}
@@ -34,36 +28,11 @@ func (r refusal) Error() string { return string(r) }
 
 const (
 	errImagesRefused refusal = "this model does not accept images"
-	errImageType     refusal = "unsupported image type; send PNG, JPEG or GIF"
 	errImageTooLarge refusal = "Image is larger than 5 MiB."
 	errImageCount    refusal = "At most 10 images per message."
 	errImageTotal    refusal = "The images together exceed 10 MiB; remove an image."
-	errImageSize     refusal = "The image is larger than 16384 pixels on a side or 32 million pixels; send a smaller image."
 	errInputBudget   refusal = "The message and attachments exceed 15 MiB; remove an attachment or shorten the text."
 )
-
-type imageFormat struct {
-	mime  string
-	name  string
-	magic []string
-}
-
-var imageFormats = [...]imageFormat{
-	{mime: "image/png", name: "PNG", magic: []string{"\x89PNG\r\n\x1a\n"}},
-	{mime: "image/jpeg", name: "JPEG", magic: []string{"\xff\xd8\xff"}},
-	{mime: "image/gif", name: "GIF", magic: []string{"GIF87a", "GIF89a"}},
-}
-
-func sniffImage(data []byte) (imageFormat, bool) {
-	for _, f := range imageFormats {
-		for _, m := range f.magic {
-			if bytes.HasPrefix(data, []byte(m)) {
-				return f, true
-			}
-		}
-	}
-	return imageFormat{}, false
-}
 
 type pastedText struct {
 	text  string
@@ -95,21 +64,11 @@ type imageFile struct {
 }
 
 func imageChip(id string, f imageFile) (state.Attachment, error) {
-	format, ok := sniffImage(f.data)
-	if !ok {
-		return state.Attachment{}, errImageType
-	}
-	if len(f.data) > imageBytes {
-		return state.Attachment{}, errImageTooLarge
-	}
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(f.data))
+	header, err := figure.InspectImage(f.data)
 	if err != nil {
-		return state.Attachment{}, fmt.Errorf("the %s image cannot be read: %w", format.name, err)
+		return state.Attachment{}, err
 	}
-	if cfg.Width > imageSideLimit || cfg.Height > imageSideLimit || cfg.Width*cfg.Height > imagePixelLimit {
-		return state.Attachment{}, errImageSize
-	}
-	url := "data:" + format.mime + ";base64," + base64.StdEncoding.EncodeToString(f.data)
+	url := "data:" + header.Format.MediaType() + ";base64," + base64.StdEncoding.EncodeToString(f.data)
 	return state.Attachment{ID: id, Kind: state.AttachmentImage, Name: f.name, URL: url}, nil
 }
 

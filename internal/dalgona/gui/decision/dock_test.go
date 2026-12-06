@@ -97,6 +97,36 @@ func TestResolutionAnnouncesItsOutcomeAndReleasesFocus(t *testing.T) {
 	}
 }
 
+func resolvedPermission(t *testing.T, resolution string) (*harness, bool) {
+	t.Helper()
+	h := newHarness(t)
+	rv := request("w", methodPermission, 1, permissionParams)
+	h.frame(sceneWith(thread(rv)))
+	h.frame(sceneWith(thread(rv)))
+	h.must("Allow workspace access?", semantic.Unknown)
+	gone := thread()
+	gone.Resolved = []state.ResolvedRequest{{Key: rv.Key, Method: methodPermission, Resolution: resolution}}
+	dims := h.frame(sceneWith(gone))
+	_, shown := h.node("Allow workspace access?", semantic.Unknown)
+	_, kept := h.dock.cards[rv.Key]
+	return h, !shown && !kept && dims.Size.Y == 0 && !h.dock.Showing()
+}
+
+func TestPermissionCardClosesWhenTheServerResolvesIt(t *testing.T) {
+	for resolution, want := range map[string]string{"timedOut": "Request timed out on box", "cancelled": "Request cancelled in another window on box"} {
+		h, closed := resolvedPermission(t, resolution)
+		if !closed || len(h.submitted) != 0 {
+			t.Fatalf("%s left the permission card open or answered it: %v", resolution, h.submitted)
+		}
+		if last := h.announced[len(h.announced)-1]; last != (platform.Announcement{Kind: platform.AnnounceCompletion, Text: want}) {
+			t.Fatalf("%s announced %v", resolution, h.announced)
+		}
+		if !h.dock.FocusReleased() || h.dock.FocusReleased() {
+			t.Fatalf("%s must release focus exactly once", resolution)
+		}
+	}
+}
+
 func numberedDiff(lines int) string {
 	var diff strings.Builder
 	diff.WriteString("--- a/big.txt\n+++ b/big.txt\n")

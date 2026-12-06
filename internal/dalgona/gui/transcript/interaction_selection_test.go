@@ -3,17 +3,21 @@
 package transcript
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gioui.org/f32"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 func TestTranscriptEnterActivatesOnlyTheAllowedCaretLink(t *testing.T) {
@@ -141,5 +145,78 @@ func assertDragStopped(t *testing.T, h *harness, outside f32.Point) {
 	}
 	if p.vp.Offset() != stopped || p.sel.Selection.Focus != focus {
 		t.Fatal("drag kept scrolling or selecting after release")
+	}
+}
+
+func rendererHub(t *testing.T) *figure.Hub {
+	t.Helper()
+	sup, err := figure.NewSupervisor(figure.SupervisorConfig{Fonts: figureFonts()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sup.Close)
+	return figure.NewHub(sup, nil)
+}
+
+func (h *harness) frameUntil(what string, done func() bool) {
+	h.t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for !done() {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("%s did not reach the transcript", what)
+		}
+		h.frame()
+	}
+	h.frame()
+}
+
+func TestSelectionSurvivesThemeChangeResizeAndHighlight(t *testing.T) {
+	hub := rendererHub(t)
+	const source = "Intro words here\n\n```go\nvar greeting = \"hello\"\n```\n\nAfter text"
+	withTranscriptLive(t, Deps{}, assistantTurn(source), func(t *testing.T, h *harness) {
+		p := h.tr.panes[h.key]
+		r := p.rows[identity(h.key, "u1", "a1")]
+		anchor, err := r.doc.Position(strings.Index(source, "words"), document.After)
+		if err != nil {
+			t.Fatal(err)
+		}
+		focus, err := r.doc.Position(strings.Index(source, "greeting")+len("greeting"), document.Before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := document.Selection{Anchor: anchor, Focus: focus}
+		p.sel.Selection, p.sel.Selected = want, true
+		h.frame()
+		assertSelectionKept(t, h, want, "setup")
+		h.theme = theme.Day
+		h.frame()
+		assertSelectionKept(t, h, want, "theme change")
+		h.size = image.Pt(240, 600)
+		h.frame()
+		assertSelectionKept(t, h, want, "window resize")
+		h.tr.deps.Figures = hub
+		h.frameUntil("the highlight result", func() bool { return highlighted(r) })
+		assertSelectionKept(t, h, want, "highlight result")
+	})
+}
+
+func highlighted(r *row) bool {
+	for _, st := range r.highlights {
+		if st.ready && len(st.spans) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func assertSelectionKept(t *testing.T, h *harness, want document.Selection, step string) {
+	t.Helper()
+	p := h.tr.panes[h.key]
+	if !p.sel.Selected || p.sel.Selection != want {
+		t.Fatalf("after %s the selection is %+v (selected %t), want %+v", step, p.sel.Selection, p.sel.Selected, want)
+	}
+	text, err := p.scope.Copy(context.Background(), p.sel.Selection, residentPager{})
+	if err != nil || text != "words here\n\nvar greeting" {
+		t.Fatalf("after %s the selection copies %q (%v)", step, text, err)
 	}
 }

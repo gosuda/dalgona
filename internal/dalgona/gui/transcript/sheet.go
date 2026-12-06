@@ -9,6 +9,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/keyword"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
@@ -94,7 +95,8 @@ type sheet struct {
 	failed          *body
 	projectionErr   error
 	images          []attachment
-	keywords        []keyword
+	keywordMarks    []document.Span
+	keywordWords    string
 	advisor         string
 	severity        string
 	files           int
@@ -186,7 +188,7 @@ func userSheet(in sheetInput) sheet {
 	s := sheet{format: document.FormatNotice, source: ft.text, images: userImages(in.entry.Item.Header)}
 	s.need(ft)
 	if ft.ready {
-		s.keywords = validKeywords(s.source, in.entry.Facts.keywords)
+		s.keywordMarks, s.keywordWords = keywordMarks(s.source, in.entry.Facts.keywords)
 	}
 	return s
 }
@@ -205,19 +207,18 @@ func userImages(h rpc.ItemHeader) []attachment {
 	return out
 }
 
-func validKeywords(text string, matches []keyword) []keyword {
-	out := make([]keyword, 0, len(matches))
-	for _, m := range matches {
-		if m.Start < 0 || m.End > len(text) || m.Start >= m.End || !boundary(text, m.Start) || !boundary(text, m.End) {
-			continue
-		}
-		out = append(out, m)
+func keywordMarks(text string, matches []rpc.KeywordMatch) ([]document.Span, string) {
+	spans, ok := keyword.Spans(text, matches)
+	if !ok || len(spans) == 0 {
+		return nil, ""
 	}
-	return out
-}
-
-func boundary(text string, at int) bool {
-	return at == len(text) || text[at]&0xC0 != 0x80
+	marks := make([]document.Span, len(spans))
+	words := make([]string, len(spans))
+	for i, s := range spans {
+		marks[i] = document.Span{Start: s.Paint.Start, End: s.Paint.End}
+		words[i] = s.Word
+	}
+	return marks, keyword.Label(words)
 }
 
 func thinkingSheet(in sheetInput) sheet {

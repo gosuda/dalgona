@@ -56,7 +56,7 @@ func checkPatchExport(t *testing.T, source, output, wantStatus string) {
 		)}
 	}
 	withTranscriptDeps(t, "", deps, turn, func(t *testing.T, h *harness) {
-		h.keyPress("O", key.ModShortcut)
+		h.keyPress("O", key.ModCtrl)
 		h.frame()
 		h.click("Export")
 		waitReviewWork(h)

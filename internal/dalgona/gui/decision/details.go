@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -116,9 +117,9 @@ func (d *Dock) permissionItems(ps paints, f frame) []layout.Widget {
 func (d *Dock) sandboxItems(ps paints, f frame) []layout.Widget {
 	q := f.card.details.questions.Questions[0]
 	return compact(
-		d.reason(ps, q.Question),
-		d.consequence(ps, q.Options[0].Label, q.Options[0].Description, sandboxAcceptNote),
-		d.consequence(ps, q.Options[1].Label, q.Options[1].Description, sandboxDangerousNote),
+		d.reason(ps, textinput.DisplayLine(q.Question)),
+		d.consequence(ps, q.Options[0].Label, textinput.DisplayLine(q.Options[0].Description), sandboxAcceptNote),
+		d.consequence(ps, q.Options[1].Label, textinput.DisplayLine(q.Options[1].Description), sandboxDangerousNote),
 		d.childItem(ps, f),
 		d.note(ps, sandboxHoldNote),
 	)

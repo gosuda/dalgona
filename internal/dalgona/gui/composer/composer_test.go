@@ -149,11 +149,22 @@ func TestEscapeArmsGuardThenInterrupts(t *testing.T) {
 func TestEscapeDuringRateLimitWaitInterruptsAtOnce(t *testing.T) {
 	h := newHarness(t, Host{})
 	tv := h.view.openThread("turn-1")
-	tv.Turns = []state.TurnView{{ID: "turn-1", RetryError: &rpc.TurnError{Message: "rate limited"}}}
+	tv.Turns = []state.TurnView{{ID: "turn-1", RetryWait: 30 * time.Second, RetryWaitAt: h.now}}
 	h.focus()
 	h.press(key.NameEscape, 0)
 	if len(intentsOf[state.Interrupt](h)) != 1 {
 		t.Fatal("Escape in a rate-limit wait must interrupt immediately")
+	}
+}
+
+func TestEscapeAfterAModelRetryStillArmsTheGuard(t *testing.T) {
+	h := newHarness(t, Host{})
+	tv := h.view.openThread("turn-1")
+	tv.Turns = []state.TurnView{{ID: "turn-1", RetryError: &rpc.TurnError{Message: "overloaded"}}}
+	h.focus()
+	h.press(key.NameEscape, 0)
+	if len(intentsOf[state.Interrupt](h)) != 0 || !h.showsPrefix(helpArmed) {
+		t.Fatal("a retried model error is not a rate-limit wait: the first Escape must only arm the guard")
 	}
 }
 
@@ -303,7 +314,7 @@ func TestDisabledCommandStatesItsPrerequisite(t *testing.T) {
 	h.view.threads[testThreadKey].ActiveTurn = "turn-1"
 	h.typeText("/compact")
 	h.press(key.NameReturn, 0)
-	if len(h.routes) != 0 || !h.shows(reasonNeedsIdle) || h.text() != "/compact" {
+	if len(h.routes) != 0 || !h.shows(shell.ReasonNeedsIdle) || h.text() != "/compact" {
 		t.Fatalf("a refused command must state its prerequisite and keep the field: routes %+v", h.routes)
 	}
 }
@@ -338,6 +349,97 @@ func TestFileCompletionWaitsThenInsertsPath(t *testing.T) {
 	h.press(key.NameReturn, 0)
 	if h.text() != "see @src/main.go " || len(intentsOf[state.Send](h)) != 0 {
 		t.Fatalf("field %q sends %d", h.text(), len(intentsOf[state.Send](h)))
+	}
+}
+
+func TestFileCompletionRefusesAChoiceAfterAnotherEdit(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		edit  key.EditEvent
+		caret int
+		text  string
+	}{
+		{name: "before the mention", edit: key.EditEvent{Range: key.Range{Start: 0, End: 0}, Text: "x "}, caret: 9, text: "x see @ma"},
+		{name: "same span and query", edit: key.EditEvent{Range: key.Range{Start: 0, End: 3}, Text: "SEE"}, caret: 7, text: "SEE @ma"},
+	} {
+		h := idleHarness(t, Host{})
+		h.typeText("see @ma")
+		searchReady(h, "src/main.go")
+		h.router.Queue(c.edit, key.SelectionEvent{Start: c.caret, End: c.caret}, key.Event{Name: key.NameReturn, State: key.Press})
+		h.frame()
+		h.frame()
+		if h.text() != c.text || len(intentsOf[state.Send](h)) != 0 {
+			t.Fatalf("%s: a stale choice changed the field to %q or sent it", c.name, h.text())
+		}
+		if !h.shows("The text changed before the file was chosen; choose it again.") {
+			t.Fatalf("%s: the refused choice gave no reason", c.name)
+		}
+	}
+}
+
+func TestFileCompletionLeavesActivePreedit(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.typeText("see @ma")
+	searchReady(h, "src/main.go")
+	h.router.Queue(
+		key.EditEvent{Range: key.Range{Start: 7, End: 7}, Text: "한"},
+		key.CompositionEvent(key.Range{Start: 7, End: 8}),
+		key.SelectionEvent{Start: 8, End: 8},
+		key.Event{Name: key.NameReturn, State: key.Press},
+	)
+	h.frame()
+	h.frame()
+	if !h.dock.editor.Composing() || h.text() != "see @ma" || len(intentsOf[state.Send](h)) != 0 {
+		t.Fatalf("a choice during composition changed the field to %q, ended the composition or sent", h.text())
+	}
+	h.router.Queue(
+		key.EditEvent{Range: key.Range{Start: 7, End: 8}, Text: "한"},
+		key.CompositionEvent(key.Range{Start: -1, End: -1}),
+		key.SelectionEvent{Start: 8, End: 8},
+	)
+	h.frame()
+	h.frame()
+	if h.text() != "see @ma한" {
+		t.Fatalf("the committed syllable did not reach the field intact: %q", h.text())
+	}
+}
+
+func TestFileCompletionEscapeClosesTheListAndKeepsTheField(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.typeText("see @ma")
+	searchReady(h, "src/main.go")
+	h.press(key.NameEscape, 0)
+	if h.shows("Files") || h.shows("main.go") || h.text() != "see @ma" {
+		t.Fatalf("Escape must close the file list and keep %q", h.text())
+	}
+	if n := len(intentsOf[state.SearchFiles](h)); n != 1 {
+		t.Fatalf("a dismissed list searched again: %d requests", n)
+	}
+}
+
+func TestOversizedInputIsRefusedAndStaysEditable(t *testing.T) {
+	h := idleHarness(t, Host{})
+	half := strings.Repeat("a", 8<<20)
+	h.dock.draft.chips = []state.Attachment{
+		{ID: "paste-1", Kind: state.AttachmentText, Name: "Pasted text · 1 lines", Text: half},
+		{ID: "paste-2", Kind: state.AttachmentText, Name: "Pasted text · 1 lines", Text: half},
+	}
+	h.typeText("summarize")
+	h.press(key.NameReturn, 0)
+	if len(intentsOf[state.Send](h)) != 0 {
+		t.Fatal("16 MiB of input was sent")
+	}
+	if !h.shows("The message and attachments exceed 15 MiB; remove an attachment or shorten the text.") {
+		t.Fatal("the refusal does not say how to recover")
+	}
+	if h.text() != "summarize" || len(h.dock.draft.chips) != 2 || h.dock.draft.chips[1].Text != half {
+		t.Fatalf("the refused input changed: field %q, %d chips", h.text(), len(h.dock.draft.chips))
+	}
+	h.click("Remove")
+	h.press(key.NameReturn, 0)
+	sends := intentsOf[state.Send](h)
+	if len(sends) != 1 || sends[0].Draft.Text != "summarize" || len(sends[0].Draft.Attachments) != 1 {
+		t.Fatalf("the input did not send after an attachment was removed: %d sends", len(sends))
 	}
 }
 

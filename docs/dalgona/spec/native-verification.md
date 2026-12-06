@@ -131,6 +131,10 @@ T08. The test inventory MUST enumerate the 43 source components from the [compon
 Each mapping MUST name a native behavior test or a documented native manual test.
 Grouping several components in one test is valid only when each behavior has an independent assertion.
 
+The inventory is the `componentInventory` table in `internal/dalgona/gui/inventory_test.go`.
+Its tests fail when the table and the component mapping list different components.
+They also fail when the table names a test function that does not exist.
+
 Required component scenarios include the following cases.
 
 - Open each panel from its documented command and keyboard route.
@@ -306,6 +310,13 @@ Each result MUST include cold and warm runs where caching changes the operation.
 |Cancel a figure|A renderer input that exceeds its declared deadline.|The process exits within the worker termination grace period. The editor remains usable.|
 |Repeat navigation|Open and close 1,000 distinct thread views.|Subscriptions, goroutines, native objects, and caches return to their declared bounds.|
 
+`BenchmarkScrollTranscript` and `BenchmarkInspectDiff` in `internal/dalgona/gui/document` drive the scroll and diff workloads without a display.
+Each benchmark reports p95 and p99 frame time, allocations, and the retained Go heap.
+`BenchmarkOpenHistory` in `internal/dalgona/gui/state` drives the history workload for the first page and for all pages.
+These benchmarks measure the document owner and the state owner only.
+They do not measure Gio frames, process memory, worker memory, or GPU memory.
+The other fixtures have no benchmark.
+
 T22. CPU time, wall time, Go heap, process memory, worker memory, and GPU memory MUST be reported separately.
 The measurement MUST include the renderer workers when reporting total application memory.
 No fixed memory figure may exclude growing caches or retained transcript text without naming that exclusion.
@@ -329,6 +340,9 @@ They MUST verify asset and license inclusion, package signatures, and the declar
 The headless release and remote box artifacts MUST pass their existing build checks.
 
 `just desktop-package` assembles the `.deb` on Linux, the universal `.dmg` on macOS, and the x64 or Arm64 `.msi` on matching Windows hardware.
+The Linux recipe extracts the built `.deb` and checks its files.
+It checks that both executables record the `HEAD` commit as their build revision.
+It fails when the linked libraries of an executable name a web engine.
 The macOS recipe requires Xcode, `DALGONA_MACOS_SIGN_IDENTITY` for a Developer ID Application identity, and `DALGONA_MACOS_NOTARY_PROFILE` for an existing `notarytool` keychain profile.
 It checks both Mach-O slices, app and image signatures and notarization tickets, and resources in the mounted image.
 The Windows recipe requires WiX 5 or later and Windows SDK SignTool.

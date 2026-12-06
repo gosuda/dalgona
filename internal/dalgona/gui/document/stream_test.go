@@ -111,6 +111,49 @@ func TestAppendKeepsClosedPositionsAndRepairsTheTail(t *testing.T) {
 	checkStablePositionSurvivesAppend(t, next, change, stable)
 	mappedEnd := checkTailEndRepaired(t, next, change, end)
 	checkRepairedSelection(t, next, change, start, mappedEnd)
+	for _, tc := range []struct{ name, source, grow, cluster string }{
+		{"joiner", "Hi \U0001F468", "\u200D\U0001F469 there", "\U0001F468\u200D\U0001F469"},
+		{"regional indicator", "Flag \U0001F1F0", "\U0001F1F7 ok", "\U0001F1F0\U0001F1F7"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			checkTailClusterRepair(t, tc.source, tc.grow, tc.cluster)
+		})
+	}
+}
+
+func checkTailClusterRepair(t *testing.T, source, grow, cluster string) {
+	t.Helper()
+	d := openMarkdown(t, "cluster", source)
+	before, after := tailPositions(t, d, len(source))
+	next, change, err := d.Append(grow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := strings.Index(next.Source(), cluster)
+	mappedBefore, err := next.Remap(change, before)
+	if err != nil || mappedBefore.Offset != start+len(cluster) {
+		t.Fatalf("before-affinity tail moved to %d (%v), want %d after the grown cluster", mappedBefore.Offset, err, start+len(cluster))
+	}
+	mappedAfter, err := next.Remap(change, after)
+	if err != nil || mappedAfter.Offset != start {
+		t.Fatalf("after-affinity tail moved to %d (%v), want %d before the grown cluster", mappedAfter.Offset, err, start)
+	}
+	if text, err := next.Text(mappedAfter, mappedBefore); err != nil || text != cluster {
+		t.Fatalf("repaired tail selects %q (%v), want %q", text, err, cluster)
+	}
+}
+
+func tailPositions(t *testing.T, d *Document, offset int) (before, after Position) {
+	t.Helper()
+	before, err := d.Position(offset, Before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err = d.Position(offset, After)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return before, after
 }
 
 func checkStablePositionSurvivesAppend(t *testing.T, next *Document, change Change, stable Position) {

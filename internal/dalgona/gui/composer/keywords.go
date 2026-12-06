@@ -3,12 +3,11 @@
 package composer
 
 import (
-	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/keyword"
 )
 
 const keywordMatchLimit = 64 << 10
@@ -21,30 +20,21 @@ type KeywordSpan struct {
 }
 
 func KeywordSpans(text string, matches []rpc.KeywordMatch) ([]KeywordSpan, bool) {
-	if !utf8.ValidString(text) {
+	valid, ok := keyword.Spans(text, matches)
+	if !ok {
 		return nil, false
 	}
-	spans := make([]KeywordSpan, 0, len(matches))
+	spans := make([]KeywordSpan, len(valid))
 	runes := runeCounter{text: text}
-	previous := 0
-	for _, m := range matches {
-		r := textinput.Range{Start: m.ByteRange.Start, End: m.ByteRange.End}
-		if r.Start < previous || r.End <= r.Start {
-			return nil, false
-		}
-		paint, err := textinput.PaintRange(text, r)
-		if err != nil {
-			return nil, false
-		}
-		paintStart := runes.at(paint.Start)
-		start, end := runes.at(r.Start), runes.at(r.End)
-		spans = append(spans, KeywordSpan{
-			Word:  m.Word,
-			Bytes: r,
+	for i, s := range valid {
+		paintStart := runes.at(s.Paint.Start)
+		start, end := runes.at(s.Bytes.Start), runes.at(s.Bytes.End)
+		spans[i] = KeywordSpan{
+			Word:  s.Word,
+			Bytes: s.Bytes,
 			Runes: textinput.Range{Start: start, End: end},
-			Paint: textinput.Range{Start: paintStart, End: runes.at(paint.End)},
-		})
-		previous = r.End
+			Paint: textinput.Range{Start: paintStart, End: runes.at(s.Paint.End)},
+		}
 	}
 	return spans, true
 }
@@ -65,14 +55,9 @@ func (c *runeCounter) at(offset int) int {
 }
 
 func KeywordWords(spans []KeywordSpan) string {
-	words := make([]string, 0, len(spans))
-	for _, s := range spans {
-		if !slices.Contains(words, s.Word) {
-			words = append(words, s.Word)
-		}
+	words := make([]string, len(spans))
+	for i, s := range spans {
+		words[i] = s.Word
 	}
-	if len(words) == 0 {
-		return ""
-	}
-	return "Keywords: " + strings.Join(words, ", ")
+	return keyword.Label(words)
 }

@@ -15,6 +15,8 @@ type focusTrack struct {
 	focusedNow  event.Tag
 	focusedLast event.Tag
 	pending     event.Tag
+	opener      event.Tag
+	restoring   bool
 }
 
 func newFocusTrack() focusTrack {
@@ -38,7 +40,11 @@ func (t *focusTrack) drawn(gtx layout.Context, tag event.Tag) {
 }
 
 func (t *focusTrack) request(tag event.Tag) {
-	t.pending = tag
+	t.pending, t.opener, t.restoring = tag, nil, false
+}
+
+func (t *focusTrack) restore(opener event.Tag) {
+	t.pending, t.opener, t.restoring = nil, opener, true
 }
 
 func (t *focusTrack) usable(tag event.Tag) bool {
@@ -51,6 +57,13 @@ func (t *focusTrack) end(gtx layout.Context, fallback event.Tag) {
 		gtx.Execute(key.FocusCmd{Tag: fallback})
 	}
 	t.focusedLast = t.focusedNow
+	if t.restoring {
+		target := fallback
+		if t.usable(t.opener) {
+			target = t.opener
+		}
+		t.request(target)
+	}
 }
 
 type channels struct {

@@ -70,11 +70,6 @@ var itemKinds = map[string]Kind{
 	rpc.KindCompaction: KindCompaction,
 }
 
-type keyword struct {
-	Word       string
-	Start, End int
-}
-
 type facts struct {
 	kind     Kind
 	status   string
@@ -83,7 +78,7 @@ type facts struct {
 	tool     string
 	errText  string
 	summary  string
-	keywords []keyword
+	keywords []rpc.KeywordMatch
 }
 
 func readFacts(h rpc.ItemHeader) facts {
@@ -132,7 +127,7 @@ func metaInt(h rpc.ItemHeader, name string) *int64 {
 	return nil
 }
 
-func metaKeywords(h rpc.ItemHeader) []keyword {
+func metaKeywords(h rpc.ItemHeader) []rpc.KeywordMatch {
 	raw, ok := h.Metadata["keywords"]
 	if !ok {
 		return nil
@@ -147,9 +142,9 @@ func metaKeywords(h rpc.ItemHeader) []keyword {
 	if json.Unmarshal(raw, &matches) != nil {
 		return nil
 	}
-	out := make([]keyword, 0, len(matches))
+	out := make([]rpc.KeywordMatch, 0, len(matches))
 	for _, m := range matches {
-		out = append(out, keyword{Word: m.Word, Start: m.ByteRange.Start, End: m.ByteRange.End})
+		out = append(out, rpc.KeywordMatch{Word: m.Word, ByteRange: rpc.ByteRange{Start: m.ByteRange.Start, End: m.ByteRange.End}})
 	}
 	return out
 }

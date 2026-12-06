@@ -5,6 +5,7 @@ package shell
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
@@ -40,6 +41,35 @@ func TestStackHoldsFiveAndDropsTheOldest(t *testing.T) {
 		if want := i >= 2; shown != want {
 			t.Errorf("notice %d shown=%v, want %v", i, shown, want)
 		}
+	}
+}
+
+func TestOverflowDropsTheOldestNoticeWhateverItsSource(t *testing.T) {
+	h := newHarness(t)
+	var notices []state.Notice
+	for i := range 5 {
+		notices = append(notices, state.Notice{ID: uint64(i + 1), Endpoint: local, Text: fmt.Sprintf("notice %d", i), Tone: state.NoticeStatus})
+	}
+	snap := noticesView(notices...)
+	snap.Endpoints = append(snap.Endpoints, endpoint(remote, "lab", client.PhaseConnected))
+	h.settle(snap.View())
+	snap.Endpoints[1] = endpoint(remote, "lab", client.PhaseOffline)
+	v := snap.View()
+	h.settle(v)
+	if !h.has("lab is offline after its reconnect attempts") {
+		t.Fatalf("the newest notice, with the only Reconnect action, is hidden: %v", h.labels())
+	}
+	for i := range 5 {
+		if shown, want := slices.Contains(h.labels(), fmt.Sprintf("notice %d", i)), i >= 1; shown != want {
+			t.Errorf("notice %d shown=%v, want %v", i, shown, want)
+		}
+	}
+	snap.Notices = notices[1:]
+	h.settle(snap.View())
+	snap.Notices = append(snap.Notices, state.Notice{ID: 9, Endpoint: local, Text: "notice 9", Tone: state.NoticeStatus}, state.Notice{ID: 10, Endpoint: local, Text: "notice 10", Tone: state.NoticeStatus})
+	h.settle(snap.View())
+	if slices.Contains(h.labels(), "notice 1") || !h.has("lab is offline") || !slices.Contains(h.labels(), "notice 10") {
+		t.Errorf("after two newer notices the oldest state notice must leave and the offline notice must stay: %v", h.labels())
 	}
 }
 

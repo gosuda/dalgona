@@ -6,24 +6,25 @@ import (
 	"hash/fnv"
 )
 
+const shapingVersion = "gio-uax14-1"
+
 type GeometryKey struct {
 	Block      Key
 	Row        int
 	Revision   Revision
 	Width      int
 	Scale      float32
+	TextScale  float32
 	Fonts      string
 	Shaping    string
+	Inline     string
 	Roles      uint32
 	Projection uint64
 }
 
 func NewGeometryKey(d *Document, block, row int) GeometryKey {
 	b := d.blocks[block]
-	key := GeometryKey{Block: b.Key, Row: row, Projection: b.Fingerprint}
-	if key.Projection == 0 {
-		key.Projection = projectionFingerprint(b.Projection)
-	}
+	key := GeometryKey{Block: b.Key, Row: row, Projection: b.Fingerprint, Shaping: shapingVersion}
 	if b.Key.Provisional {
 		key.Revision = d.revision
 	}

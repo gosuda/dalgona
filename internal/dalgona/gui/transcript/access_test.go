@@ -19,7 +19,7 @@ func TestAccessibilityTranscriptReadsHeadingsLinksAndCode(t *testing.T) {
 		h.ax = accesstest.New()
 		h.frame()
 		head := h.ax.Find(t, "Unicode 😀", platform.RoleHeading)
-		if head.Level != 2 || len(head.Lines) != 1 || head.Lines[0].Bounds.Intersect(head.Bounds).Empty() {
+		if head.Level != 4 || len(head.Lines) != 1 || head.Lines[0].Bounds.Intersect(head.Bounds).Empty() {
 			t.Fatalf("heading lacks level or shaped line geometry: %+v", head)
 		}
 		code := h.ax.Find(t, "Code", platform.RoleCode)
@@ -32,6 +32,23 @@ func TestAccessibilityTranscriptReadsHeadingsLinksAndCode(t *testing.T) {
 		h.frame()
 		if len(opened) != 1 || opened[0] != url {
 			t.Fatalf("open link received %v", opened)
+		}
+	})
+}
+
+func TestAccessibilityHeadingsSitTwoLevelsBelowTheirSourceLevel(t *testing.T) {
+	const text = "# One\n\n## Two\n\n### Three\n\n#### Four\n\n##### Five\n\n###### Six"
+	want := []struct {
+		name  string
+		level int
+	}{{"One", 3}, {"Two", 4}, {"Three", 5}, {"Four", 6}, {"Five", 6}, {"Six", 6}}
+	withTranscript(t, assistantTurn(text), func(t *testing.T, h *harness) {
+		h.ax = accesstest.New()
+		h.frame()
+		for _, w := range want {
+			if head := h.ax.Find(t, w.name, platform.RoleHeading); head.Level != w.level {
+				t.Errorf("heading %q is published at level %d, want %d", w.name, head.Level, w.level)
+			}
 		}
 	})
 }

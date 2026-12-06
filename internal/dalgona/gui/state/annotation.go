@@ -11,6 +11,7 @@ import (
 const (
 	methodRetryWait = "dalgona/retry/wait"
 	methodQuestion  = "item/tool/requestUserInput"
+	methodPatch     = "item/fileChange/patchUpdated"
 	resolvedLimit   = 32
 )
 
@@ -63,6 +64,7 @@ type (
 		item         string
 		resolution   string
 		answeredHere bool
+		read         uint64
 	}
 	itemParams struct {
 		ItemID string `json:"itemId"`
@@ -99,12 +101,13 @@ func (p *projection) applyChild(raw jsontext.Value) error {
 	return err
 }
 
-func (p *projection) applyPatch(raw jsontext.Value) error {
+func (p *projection) applyPatch(raw jsontext.Value, spilled []rpc.ContentReference) error {
 	note, err := decode[patchNote](raw)
 	if err != nil {
 		return err
 	}
-	p.turn(note.TurnID).item(note.ItemID).changes = note.Changes
+	it := p.turn(note.TurnID).item(note.ItemID)
+	it.changes, it.spilled = note.Changes, spilled
 	return nil
 }
 
@@ -143,7 +146,7 @@ func (p *projection) applyRetryWait(raw jsontext.Value, at time.Time) error {
 }
 
 func (p *projection) resolve(r *request, resolution string) {
-	note := resolvedNote{id: r.id, thread: r.owner(p.thread.ID), method: r.method, item: requestItem(r.params), resolution: resolution, answeredHere: r.answered}
+	note := resolvedNote{id: r.id, thread: r.owner(p.thread.ID), method: r.method, item: requestItem(r.params), resolution: resolution, answeredHere: r.answered, read: r.read}
 	p.resolved = append(p.resolved, note)
 	if over := len(p.resolved) - resolvedLimit; over > 0 {
 		p.resolved = slices.Delete(p.resolved, 0, over)

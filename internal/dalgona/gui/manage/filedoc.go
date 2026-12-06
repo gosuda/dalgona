@@ -575,7 +575,7 @@ func (d *document) widgets(env scene, f *Files, b binding) []layout.Widget {
 	case d.err != nil:
 		return append(out, sayer(env, toneFailed, "The file did not load: "+explain(d.err)))
 	}
-	out = append(out, d.content(env, b)...)
+	out = append(out, d.content(env, f, b)...)
 	if d.exportErr != nil {
 		out = append(out, sayer(env, toneFailed, "Export failed: "+d.exportErr.Error()))
 	}
@@ -585,7 +585,7 @@ func (d *document) widgets(env scene, f *Files, b binding) []layout.Widget {
 	return out
 }
 
-func (d *document) content(env scene, b binding) []layout.Widget {
+func (d *document) content(env scene, f *Files, b binding) []layout.Widget {
 	export := buttons(env, action{click: &d.exportBtn, label: "Export file", variant: secondary})
 	switch d.kind {
 	case docTooLarge:
@@ -597,7 +597,7 @@ func (d *document) content(env scene, b binding) []layout.Widget {
 	case docImage:
 		return []layout.Widget{d.imageView(env), sayer(env, toneDim, fmt.Sprintf("Image %d × %d pixels", d.imgSize.X, d.imgSize.Y)), export}
 	case docText:
-		return d.editorWidgets(env, b, export)
+		return d.editorWidgets(env, b, f.saveVariant(), export)
 	case docNone:
 	}
 	return nil
@@ -610,7 +610,14 @@ func (d *document) imageView(env scene) layout.Widget {
 	}
 }
 
-func (d *document) editorWidgets(env scene, b binding, export layout.Widget) []layout.Widget {
+func (f *Files) saveVariant() variant {
+	if f.doc.conflict != nil || f.moving != moveNone {
+		return secondary
+	}
+	return pointed
+}
+
+func (d *document) editorWidgets(env scene, b binding, save variant, export layout.Widget) []layout.Widget {
 	readOnly := !b.live || d.meta != nil && !d.meta.Writable && !d.creating
 	out := d.editorBanners(env, b, readOnly)
 	out = append(out, d.conflictWidgets(env)...)
@@ -621,7 +628,7 @@ func (d *document) editorWidgets(env scene, b binding, export layout.Widget) []l
 		func(gtx layout.Context) layout.Dimensions { return d.search.layout(gtx, env, "Find in file", false) },
 		buttons(env, action{click: &d.findNext, label: fmt.Sprintf("Find next (%d matches)", d.matches()), variant: quiet, off: d.search.text() == ""}),
 		buttons(env,
-			action{click: &d.saveBtn, label: "Save", variant: pointed, off: readOnly || d.op.running() || !d.dirty()},
+			action{click: &d.saveBtn, label: "Save", variant: save, off: readOnly || d.op.running() || !d.dirty()},
 			action{click: &d.saveAsBtn, label: "Save as", variant: secondary, off: !b.live || d.op.running() || textinput.VisuallyBlank(d.saveAsPath.text())}),
 		func(gtx layout.Context) layout.Dimensions {
 			return d.saveAsPath.layout(gtx, env, "Save as path", d.op.running())

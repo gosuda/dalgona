@@ -156,7 +156,7 @@ func (f *field) box(gtx layout.Context, s *scene, e *platform.Editor) layout.Dim
 		semantic.LabelOp(f.label).Add(gtx.Ops)
 		return e.Layout(gtx, platform.EditorStyle{
 			Shaper: s.env.Shaper, Font: giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
-			Size: unit.Sp(theme.SizeBody), Text: giodraw.Material(gtx, p.Text), Selection: giodraw.Material(gtx, selectionTint(p)),
+			Size: unit.Sp(theme.InputTextSize), Text: giodraw.Material(gtx, p.Text), Selection: giodraw.Material(gtx, selectionTint(p)),
 		})
 	})
 	size := image.Pt(gtx.Constraints.Max.X, max(dims.Size.Y+2*padY, dp(gtx, theme.ControlHeight)))
