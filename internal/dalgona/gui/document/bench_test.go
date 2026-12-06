@@ -147,6 +147,64 @@ func BenchmarkMarkdownFrameAtBound(b *testing.B) {
 	})
 }
 
+func holdParseWorkers(b *testing.B) {
+	b.Helper()
+	for range parseWorkers {
+		parseSlots <- struct{}{}
+	}
+	b.Cleanup(func() {
+		for range parseWorkers {
+			<-parseSlots
+		}
+	})
+}
+
+func BenchmarkMarkdownFrameWithWorker(b *testing.B) {
+	source := markdownMessage(MaxMarkdownBytes - 64)
+	id, err := Committed("local", "thread-1", "turn-1", "bound")
+	if err != nil {
+		b.Fatal(err)
+	}
+	header := Header{Identity: id, Format: FormatMarkdown, Open: true}
+	open, err := New(header, source)
+	if err != nil {
+		b.Fatal(err)
+	}
+	empty, err := New(header, "")
+	if err != nil {
+		b.Fatal(err)
+	}
+	appended := source + "and the stream continues "
+	revised := "# Revised\n\n" + source[:len(source)-64]
+	holdParseWorkers(b)
+	steps := []struct {
+		name  string
+		frame func() (Parsed, *Job)
+		shown bool
+	}{
+		{"open", func() (Parsed, *Job) {
+			d, job, err := Build(header, source, nil)
+			return Parsed{Doc: d, Err: err}, job
+		}, true},
+		{"fill", func() (Parsed, *Job) { return empty.Advance(source, true, nil) }, true},
+		{"append", func() (Parsed, *Job) { return open.Advance(appended, true, nil) }, false},
+		{"replace", func() (Parsed, *Job) { return open.Advance(revised, true, nil) }, false},
+		{"close", func() (Parsed, *Job) { return open.Advance(source, false, nil) }, false},
+	}
+	for _, step := range steps {
+		b.Run(step.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				now, job := step.frame()
+				if now.Err != nil || job == nil || (now.Doc != nil) != step.shown {
+					b.Fatalf("%s at the bound: err %v, job %v, placeholder %v", step.name, now.Err, job, now.Doc != nil)
+				}
+				job.Stop()
+			}
+		})
+	}
+}
+
 func BenchmarkInspectDiff(b *testing.B) {
 	scope := NewScope("local", "thread-1")
 	d := benchDocument(b, "patch", FormatPatch, stressPatch(50_000))

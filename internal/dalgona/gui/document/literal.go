@@ -119,6 +119,8 @@ func (d *Document) literalBlocks(kept []Block, resume *Block, patch patchScan) [
 	lineStart := 0
 	if resume != nil {
 		s.section, lineStart = resumeSection(d.source, *resume)
+	} else if d.header.Format != FormatPatch {
+		s.section.rows = make([]Span, 0, strings.Count(d.source, "\n")+1)
 	}
 	for {
 		lineEnd := len(d.source)

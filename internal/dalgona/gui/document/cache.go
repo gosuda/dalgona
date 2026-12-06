@@ -2,8 +2,8 @@ package document
 
 import (
 	"container/list"
-	"fmt"
-	"hash/fnv"
+	"encoding/binary"
+	"hash/maphash"
 )
 
 const shapingVersion = "gio-uax14-1"
@@ -32,11 +32,19 @@ func NewGeometryKey(d *Document, block, row int) GeometryKey {
 }
 
 func projectionFingerprint(p Projection) uint64 {
-	h := fnv.New64a()
-	_, _ = fmt.Fprintf(h, "%s\x00%d\x00", p.Text, len(p.Runs))
+	var h maphash.Hash
+	h.SetSeed(hashSeed)
+	_, _ = h.WriteString(p.Text)
+	word := make([]byte, 0, 7*binary.MaxVarintLen64)
+	word = binary.AppendVarint(word, int64(len(p.Text)))
+	word = binary.AppendVarint(word, int64(len(p.Runs)))
+	_, _ = h.Write(word)
 	for _, r := range p.Runs {
-		_, _ = fmt.Fprintf(h, "%d/%d/%d/%d/%d/%d/%d\x00",
-			r.Text.Start, r.Text.End, r.Source.Start, r.Source.End, r.Kind, r.Style, r.Link)
+		word = word[:0]
+		for _, v := range [...]int{r.Text.Start, r.Text.End, r.Source.Start, r.Source.End, int(r.Kind), int(r.Style), r.Link} {
+			word = binary.AppendVarint(word, int64(v))
+		}
+		_, _ = h.Write(word)
 	}
 	return h.Sum64()
 }

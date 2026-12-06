@@ -92,6 +92,7 @@ func (t *Transcript) Close() {
 	for _, p := range t.panes {
 		for _, r := range p.rows {
 			t.releaseImages(r)
+			r.stopParse()
 		}
 	}
 	clear(t.panes)
@@ -151,6 +152,7 @@ type pane struct {
 	pxPerDp          float32
 	scrolled         float64
 	pinTop           bool
+	wake             func()
 }
 
 func newPane(key state.ThreadKey) *pane {
@@ -166,6 +168,7 @@ func (t *Transcript) paneFor(key state.ThreadKey) *pane {
 	p, ok := t.panes[key]
 	if !ok {
 		p = newPane(key)
+		p.wake = t.deps.Wake
 		t.panes[key] = p
 	}
 	return p
@@ -299,7 +302,7 @@ func (p *pane) reconcile(rows []*row) bool {
 	}
 	changed := rebuild
 	for _, r := range rows {
-		fresh, updated := r.refresh(p.sel)
+		fresh, updated := r.refresh(p.sel, p.wake)
 		rebuild = rebuild || fresh
 		changed = changed || updated
 	}

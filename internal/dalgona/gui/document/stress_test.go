@@ -139,7 +139,7 @@ func checkStressFixture(t *testing.T, f stressFixture) {
 
 func TestStressHundredThousandLineCodeBlock(t *testing.T) {
 	checkStressFixture(t, stressFixture{
-		doc:    markdown(t, "code", codeLines(100_000)),
+		doc:    workerParsed(t, "code", codeLines(100_000)),
 		rows:   100_000,
 		cached: 65_536,
 		texts:  map[int]string{0: "line 0\n", 50_002: "line 50002\n", 99_999: "line 99999\n"},
@@ -158,7 +158,7 @@ func stressTable(rows int) string {
 
 func TestStressTwentyThousandRowTable(t *testing.T) {
 	checkStressFixture(t, stressFixture{
-		doc:    markdown(t, "table", stressTable(20_000)),
+		doc:    workerParsed(t, "table", stressTable(20_000)),
 		rows:   20_001,
 		cached: 20_001,
 		texts:  map[int]string{0: "n\tv\n", 1: "0\tv0\n", 10_001: "10000\tv10000\n", 20_000: "19999\tv19999"},

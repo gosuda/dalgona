@@ -2,7 +2,7 @@ package document
 
 import (
 	"fmt"
-	"hash/fnv"
+	"hash/maphash"
 	"sort"
 	"strings"
 	"sync"
@@ -38,6 +38,7 @@ type Document struct {
 	definitions []definition
 	diagnostics []Diagnostic
 	patch       patchScan
+	placeholder bool
 }
 
 type sourceLog struct {
@@ -62,7 +63,18 @@ func (l *sourceLog) extend(prefix, suffix string) (string, int, bool) {
 	return l.builder.String(), l.builder.Cap(), true
 }
 
+var hashSeed = maphash.MakeSeed()
+
 func New(header Header, source string) (*Document, error) {
+	d, err := newDocument(header, source)
+	if err != nil {
+		return nil, err
+	}
+	d.build()
+	return d, nil
+}
+
+func newDocument(header Header, source string) (*Document, error) {
 	if !header.Identity.valid() {
 		return nil, fmt.Errorf("%w: %+v", ErrIdentity, header.Identity)
 	}
@@ -76,9 +88,7 @@ func New(header Header, source string) (*Document, error) {
 		return nil, err
 	}
 	log := newSourceLog(source)
-	d := &Document{header: header, revision: 1, source: log.builder.String(), sourceBytes: log.builder.Cap(), log: log}
-	d.build()
-	return d, nil
+	return &Document{header: header, revision: 1, source: log.builder.String(), sourceBytes: log.builder.Cap(), log: log}, nil
 }
 
 func checkEncoding(text string, base int) error {
@@ -116,7 +126,7 @@ func (d *Document) Diagnostics() []Diagnostic {
 
 func (d *Document) build() {
 	d.blocks, d.regions, d.definitions, d.diagnostics = nil, nil, nil, nil
-	d.literal = false
+	d.literal, d.placeholder = false, false
 	if d.header.Format == FormatMarkdown {
 		if diagnostic, over := markdownOverLimit(d.source, 0); over {
 			d.literal = true
@@ -257,9 +267,8 @@ func (d *Document) key(b Block, provisional bool) Key {
 	if provisional {
 		return Key{Document: d.header.Identity, Span: Span{Start: b.Span.Start, End: b.Span.Start}, Provisional: true}
 	}
-	hash := fnv.New64a()
-	_, _ = hash.Write([]byte(d.source[b.Span.Start:b.Span.End]))
-	return Key{Document: d.header.Identity, Span: b.Span, Kind: b.Kind, Hash: hash.Sum64()}
+	hash := maphash.String(hashSeed, d.source[b.Span.Start:b.Span.End])
+	return Key{Document: d.header.Identity, Span: b.Span, Kind: b.Kind, Hash: hash}
 }
 
 func (d *Document) successor() *Document {
@@ -335,13 +344,17 @@ func (d *Document) Close() (*Document, Change, error) {
 }
 
 func (d *Document) Replace(source string) (*Document, Change, error) {
+	return d.replace(source, (*Document).build)
+}
+
+func (d *Document) replace(source string, fill func(*Document)) (*Document, Change, error) {
 	if err := checkEncoding(source, 0); err != nil {
 		return d, Change{}, err
 	}
 	next := d.successor()
 	next.log = newSourceLog(source)
 	next.source, next.sourceBytes = next.log.builder.String(), next.log.builder.Cap()
-	next.build()
+	fill(next)
 	edits := diffEdits(d.source, source)
 	if edits == nil {
 		edits = []Edit{}

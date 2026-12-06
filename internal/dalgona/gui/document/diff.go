@@ -54,6 +54,12 @@ func splitLines(text string) []Span {
 }
 
 func diffEdits(before, after string) []Edit {
+	if before == "" || after == "" {
+		if before == after {
+			return nil
+		}
+		return []Edit{{OldEnd: len(before), NewEnd: len(after)}}
+	}
 	var edits []Edit
 	diffSides(lineSide{text: before, lines: splitLines(before)}, lineSide{text: after, lines: splitLines(after)}, &edits)
 	return edits

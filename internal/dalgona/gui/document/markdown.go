@@ -182,7 +182,6 @@ func (b *builder) emit(block Block, start int) {
 		}
 	}
 	block.Span = Span{Start: lineStart, End: lineStart}
-	block.Fingerprint = projectionFingerprint(block.Projection)
 	b.out.blocks = append(b.out.blocks, block)
 }
 

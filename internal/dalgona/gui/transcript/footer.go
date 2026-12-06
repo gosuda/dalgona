@@ -105,7 +105,7 @@ func (t *Transcript) footer(gtx layout.Context, f *frame) layout.Dimensions {
 	env, r := f.env, f.row
 	var lines []layout.FlexChild
 	add := func(w layout.Widget) { lines = append(lines, layout.Rigid(w)) }
-	lines = t.contentStatus(env, r.sheet, lines)
+	lines = t.contentStatus(env, r, lines)
 	lines = append(lines, t.userImages(gtx, env, r)...)
 	if words := r.sheet.keywordWords; words != "" {
 		add(t.caption(env, words, t.palette.Dim))
@@ -135,7 +135,11 @@ func (t *Transcript) footer(gtx layout.Context, f *frame) layout.Dimensions {
 	})
 }
 
-func (t *Transcript) contentStatus(env shell.Env, s sheet, lines []layout.FlexChild) []layout.FlexChild {
+func (t *Transcript) contentStatus(env shell.Env, r *row, lines []layout.FlexChild) []layout.FlexChild {
+	s := r.sheet
+	if r.doc.Placeholder() {
+		lines = append(lines, layout.Rigid(t.caption(env, "Formatting…", t.palette.Dim)))
+	}
 	if s.wait {
 		lines = append(lines, layout.Rigid(t.caption(env, "Loading content", t.palette.Dim)))
 	}

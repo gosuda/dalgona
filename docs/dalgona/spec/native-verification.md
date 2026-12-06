@@ -317,6 +317,7 @@ Each result MUST include cold and warm runs where caching changes the operation.
 Each benchmark reports p95 and p99 frame time, allocations, and the retained Go heap.
 `BenchmarkOpenHistory` in `internal/dalgona/gui/state` drives the history workload for the first page and for all pages.
 `BenchmarkMarkdownFrameAtBound` in `internal/dalgona/gui/document` parses and appends one Markdown message at the byte bound of D04 in [documents](native-documents.md).
+`BenchmarkMarkdownFrameWithWorker` measures the frame part of each Markdown step at the same bound when the step goes to the parse worker.
 These benchmarks measure the document owner and the state owner only.
 They do not measure Gio frames, process memory, worker memory, or GPU memory.
 The other fixtures have no benchmark.

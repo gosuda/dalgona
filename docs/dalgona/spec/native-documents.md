@@ -139,21 +139,39 @@ An open code or diagram fence MUST show its growing source immediately.
 Closing a valid diagram fence MUST replace that presentation with its figure when compilation completes.
 An incomplete fragment MUST not erase the last valid rendered revision.
 
+A Markdown step is a first parse, an append, a replacement, or a close.
+A step MUST run in the frame only when the parser reads 16 KiB or less and the step copies 16,384 blocks or less.
+All other Markdown steps MUST run on a parse worker.
+Two parse workers MUST be the limit for the application.
+Each request MUST carry a generation, which is the identity and the content revision of the document that the step starts from.
+The frame MUST install a result only when its generation is the installed revision.
+The frame MUST drop a result that has a different generation.
+Each document MUST have one parse or less at a time.
+Source that arrives during a parse MUST wait, and newer source MUST replace the source that waits.
+When the step to the newest source fits the frame, the frame MUST stop the parse and run that step at once.
+The next step MUST start from the installed result.
+A result from the worker MUST request a redraw.
+When a document closes or its source goes out of the window, the transcript MUST stop its parse.
+A stopped parse MUST NOT request a redraw, and its goroutine MUST end.
+During a parse, the transcript MUST show the last parsed revision.
+If that revision has no text, the transcript MUST show the source as plain rows with the status "Formatting…".
+When the result replaces these rows, the selection and the scroll anchor MUST stay on the same source bytes.
+
 Status: `internal/dalgona/gui/document` builds typed blocks from the goldmark GFM tree without the HTML renderer.
 A stream parses only its tail region again.
 A changed link definition parses the earlier regions that mention its label.
 The package also scans math delimiters, and each formula projects as one atomic run whose source span includes its delimiters.
 Markdown is limited to 4 MiB per message, 64 KiB per line, and 32 nesting levels.
 Content above a limit shows as literal source with a diagnostic.
-The transcript parses Markdown in the frame, and no worker parses it.
-`BenchmarkMarkdownFrameAtBound` in `internal/dalgona/gui/document` measures one message at the 4 MiB bound.
+`Build` and `Advance` in `internal/dalgona/gui/document` apply the frame rules above, and the transcript installs their results.
+`BenchmarkMarkdownFrameAtBound` measures one message at the 4 MiB bound without the worker.
 The measurement used an Intel Xeon Gold 6138 at 2.0 GHz under shared load.
-A full parse took 2.0 s to 2.3 s, and a streamed append took 32 ms to 67 ms.
-Both are more than the 16.7 ms frame budget.
-A full parse is in this budget only for a message of less than about 24 KiB.
-A streamed append is in this budget only for a message of less than about 1 MiB.
-The stress fixtures in D14 need a bound of more than 1 MiB.
-Thus the frame misses its budget at the bound, and this item stays open.
+A full parse took about 1.1 s, and an append to one revision took 38 ms to 56 ms.
+`BenchmarkMarkdownFrameWithWorker` measures the frame part of each step at the same bound.
+The plain rows of a new message took 12 ms to 15 ms.
+An append, a replacement, or a close that goes to the worker took less than 1.4 ms in the frame.
+Thus the frame part of each step is in the 16.7 ms frame budget at the bound.
+The stress fixtures in D14 parse on the worker and keep their structure.
 
 ## D05. Implement real text selection
 
