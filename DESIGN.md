@@ -46,7 +46,7 @@ The two night themes take their grounds from Radix Colors 3.0.0 slate dark. Ever
 |`text`|#CECDC3|#CECDC3|#100F0F|#100F0F|Body text and the focus ring. In the terminal, the default foreground.|
 |`dim`|#9F9D96|#9F9D96|#403E3C|#403E3C|Secondary text: notes, captions, descriptions, key hints. The words Done and Waiting, and the item status word Declined.|
 |`faint`|#6F6E69|#6F6E69|#6F6E69|#6F6E69|Decoration only: tree rails. Never body text.|
-|`accent-text`|#DA702C|#EC8B49|#71320D|#71320D|Links, the keyword mark, the terminal product name and selection markers.|
+|`accent-text`|#DA702C|#EC8B49|#71320D|#71320D|Links, the keyword mark and selection markers.|
 |`failed-text`|#E8705F|#F89A8A|#6C201C|#6C201C|The word Failed and error text. Bold when it marks a failed state or an error. Never a fill.|
 |`added-text`|#879A39|#A0AF54|#3D4C07|#3D4C07|Added lines and success text.|
 |`warning-text`|#D0A215|#D0A215|#664D01|#664D01|Warnings.|
@@ -312,7 +312,7 @@ The live tag and the Working rows each carry one breathing dot. The elapsed time
 
 In the browser, reduced motion stops the dot and the elapsed time. In the terminal, `DAL_NO_MOTION` stops only the dot, and the elapsed time still updates once a second. The elapsed time keeps its tabular figures so that digits do not change width.
 
-A duration has one form. Under one second in a finished row: `<n> ms`. Under one minute: `<s>s`. Under one hour: `<m>m <ss>s`. From one hour: `<h>h <mm>m`. A ticking duration sits in a field of 7 cells, right-aligned. Token counts are not shown. The one exception is the refusal text of a rate-limit wait, which reads `rate limited for <s> s, over the <limit> s wait limit`.
+A duration has one form. Under one second in a finished row: `<n> ms`. Under one minute: `<s>s`. Under one hour: `<m>m <ss>s`. From one hour: `<h>h <mm>m`. A ticking duration sits in a field of 7 cells, right-aligned. Token counts are not shown. There are two exceptions. The refusal text of a rate-limit wait reads `rate limited for <s> s, over the <limit> s wait limit`. The retry countdown of a rate-limit wait always shows minutes and seconds, also under one minute: `rate limited · retrying in <m>m <ss>s · esc stops`.
 
 The state words are written in sentence case. The terminal's state-word field MUST be at least 8 cells wide. It MUST fit the word and a trailing space. Both clients use the same words.
 

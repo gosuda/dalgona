@@ -50,7 +50,7 @@ Fault injection MUST act at the stream or operation boundary, not bypass product
 |Exceed the wire limit|The connection fails with a bounded diagnostic and no partial mutation.|
 |Reuse an item ID in another turn|Both rows remain distinct, and each delta reaches its own row.|
 |Reuse a thread ID on another endpoint|Each lane keeps a distinct thread. Drafts, credentials, history, requests, and paths remain separated.|
-|Reuse an operation ID on another endpoint|Each receipt remains keyed by its EndpointID. Reconciliation reads only the owning endpoint's receipt.|
+|Send mutations on two endpoints|The client mints a new UUIDv7 operation ID for each mutation. Retry, Check, Dismiss, and Restore find the mutation by its operation ID. Reconciliation and Check read only the owning endpoint's receipt.|
 |Stream turns on two endpoints, then lose one|Its projections become read-only. After its retry ladder it is Offline. The other endpoint continues streaming and sending.|
 |Connect a ninth endpoint with an eligible connected session|The least-recently-used session without attachments or calls in flight enters Idle. Live transports never exceed eight.|
 |Connect a ninth endpoint when every session has attachments|Admission reports capacity without closing a session or exceeding eight live transports.|

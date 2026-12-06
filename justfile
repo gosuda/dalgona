@@ -186,6 +186,7 @@ desktop-build:
     set -euo pipefail
     tags=$("{{just_executable()}}" --justfile "{{justfile()}}" desktop-tags)
     mkdir -p bin
+    if [ "$(go env GOOS)" = windows ]; then go generate -tags "$tags" ./cmd/dalgona-gui; fi
     go build -tags "$tags" -trimpath -o bin/ ./cmd/dalgona-gui
     echo "desktop-build: bin/dalgona-gui built with tags $tags"
 

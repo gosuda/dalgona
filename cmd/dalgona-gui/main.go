@@ -2,6 +2,9 @@
 
 package main
 
+//go:generate go run github.com/gosuda/dalgona/internal/dalgona/gui/cmd/winicon -out dalgona.ico
+//go:generate go tool go-winres simply --icon dalgona.ico --manifest none --arch amd64,arm64 --out rsrc
+
 import (
 	"context"
 	"errors"

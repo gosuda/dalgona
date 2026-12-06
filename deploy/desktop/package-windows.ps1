@@ -124,10 +124,16 @@ try {
     $gui = Join-Path $payload 'dalgona-gui.exe'
     $daemon = Join-Path $payload 'dalgona.exe'
     $env:CGO_ENABLED = '0'
+    Invoke-Checked go generate -tags gui ./cmd/dalgona-gui
     Invoke-Checked go build -tags gui -trimpath '-ldflags=-H=windowsgui' -o $gui ./cmd/dalgona-gui
     Invoke-Checked go build -trimpath -o $daemon ./cmd/dalgona
     Assert-PeMachine $gui $machine
     Assert-PeMachine $daemon $machine
+    $resources = Join-Path $work 'resources'
+    Invoke-Checked go tool go-winres extract --dir $resources $gui
+    if (-not (Get-ChildItem -LiteralPath $resources -Filter '*.ico')) {
+        throw 'desktop-package: dalgona-gui.exe has no icon resource'
+    }
     Invoke-Checked $signTool sign /sha1 $thumbprint /fd SHA256 /tr $timestamp.AbsoluteUri /td SHA256 $gui $daemon
 
     Copy-Item -LiteralPath LICENSE.md, THIRD_PARTY_NOTICES.md, assets/brand/dalgona.svg -Destination $payload

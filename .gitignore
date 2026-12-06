@@ -204,3 +204,5 @@ XTerm*
 /internal/dalgona/webui/dist/*
 !/internal/dalgona/webui/dist/.gitkeep
 /deploy/cloudflare/node_modules/
+/cmd/dalgona-gui/dalgona.ico
+/cmd/dalgona-gui/rsrc_windows_*.syso

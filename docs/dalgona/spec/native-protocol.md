@@ -526,8 +526,9 @@ Native clients MUST NOT assume older backends honor an ignored operation identif
 
 The server reserves an operation identifier and canonical parameter digest durably before dispatching its external effect.
 The server receipt key remains scoped to the authenticated product home.
-Every client receipt and unknown-outcome index MUST use the `(EndpointID, operationId)` pair.
-Equal operation identifiers on different endpoints MUST remain distinct.
+The client MUST mint each operation identifier as a new UUIDv7.
+Thus a client receipt and unknown-outcome index MAY use the operation identifier alone.
+Each entry in that index MUST keep the `EndpointID` that sent the operation.
 Receipt inspection MUST use the connection owned by the same `EndpointID`.
 The method and parameter digest of a reservation cannot change.
 Reuse with another digest returns `operation_conflict`.
