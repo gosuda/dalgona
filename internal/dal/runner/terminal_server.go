@@ -68,6 +68,11 @@ func rpcTerminalOpen(ctx context.Context, local *Local, params jsontext.Value) (
 	if err != nil {
 		return nil, errors.Join(err, term.Signal(SignalKill), term.Close())
 	}
+	serveTerminal(id, term)
+	return encodeTerminalID(id)
+}
+
+func serveTerminal(id string, term Terminal) {
 	served := &servedTerminal{term: term, writes: make(chan writeRequest, 1), stop: make(chan struct{})}
 	served.space = sync.NewCond(&served.mu)
 	served.idle = time.AfterFunc(servedTerminalIdle, func() { releaseServedTerminal(id) })
@@ -76,7 +81,6 @@ func rpcTerminalOpen(ctx context.Context, local *Local, params jsontext.Value) (
 	servedTerminals.mu.Unlock()
 	go served.pump()
 	go served.serveWrites()
-	return encodeTerminalID(id)
 }
 
 func servedTerminalID() (string, error) {

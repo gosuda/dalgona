@@ -42,10 +42,10 @@ func TestRunnerEnvironment_keepsHomeWhenUnsandboxed(t *testing.T) {
 	}
 }
 
-func TestStripDeniedEnvironment_hidesSocketFromCommand(t *testing.T) {
+func TestCommandEnvironment_hidesSocketFromCommand(t *testing.T) {
 	base := []string{"PATH=/usr/bin", "DALGONA_HOME=/secret/home", "HOME=/root"}
 	env := runnerEnvironment(base, "/tmp/work", Sandbox{Mode: SandboxWorkspaceWrite, WritableRoots: []string{"/tmp/work"}, DeniedSockets: []string{"/secret/home/dalgona.sock"}})
-	child := childEnvironment(t, stripDeniedEnvironment(env))
+	child := childEnvironment(t, commandEnvironment(env))
 	for _, want := range []string{"PATH=/usr/bin", "HOME=/root"} {
 		if !slices.Contains(child, want) {
 			t.Fatalf("child lost %q: %q", want, child)

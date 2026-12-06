@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -97,6 +98,109 @@ func TestLocal_spawnFailureKillsCommand(t *testing.T) {
 	writeSpawnPIDFunc = oldWriteSpawnPID
 	counter := filepath.Join(dir, "count")
 	rerunOnce(t, local, dir, id, counter)
+}
+
+func TestLocal_unconfirmedStopKeepsRunDirectory(t *testing.T) {
+	dir := t.TempDir()
+	local := newTestLocal(t, filepath.Join(dir, "runs"))
+	id := "kept-run"
+	runDir := filepath.Join(dir, "runs", id)
+	gate := newShimGate(t, "group")
+	counter := filepath.Join(dir, "count")
+	spec := ProcessSpec{ID: id, Argv: []string{"sh", "-c", "printf x >> \"$1\"; sleep 30", "_", counter}, Dir: dir, Env: gate.env(nil), Sandbox: Sandbox{Mode: SandboxOff}}
+	startWithUnreadableGroup(t, local, spec, gate)
+	if _, err := os.Stat(filepath.Join(runDir, "aborted")); err != nil {
+		t.Fatalf("abort marker: %v", err)
+	}
+	_ = os.Remove(counter)
+	retryErr := local.Start(t.Context(), spec)
+	wantRetry := "runner: start kept-run: run directory kept after unconfirmed stop: " + runDir
+	if retryErr == nil || retryErr.Error() != wantRetry {
+		t.Fatalf("retry Start error = %v, want %q", retryErr, wantRetry)
+	}
+	if _, statErr := os.Stat(counter); !errors.Is(statErr, fs.ErrNotExist) {
+		t.Fatalf("retry Start ran the command again: %v", statErr)
+	}
+	state, err := local.Read(t.Context(), id, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Exit != nil || state.Alive {
+		t.Fatalf("kept run state = %+v, want no exit and not alive", state)
+	}
+}
+
+func startWithUnreadableGroup(t *testing.T, local *Local, spec ProcessSpec, gate *shimGate) {
+	t.Helper()
+	var target int
+	oldWriteSpawnPID := writeSpawnPIDFunc
+	writeSpawnPIDFunc = func(d string, _ int) error {
+		gate.await(t)
+		group, err := readProcessGroup(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target = group
+		writeRunFile(t, filepath.Join(d, "pgid"), "unreadable\n")
+		gate.release()
+		return errTestSpawnFailure
+	}
+	defer func() { writeSpawnPIDFunc = oldWriteSpawnPID }()
+	t.Cleanup(func() {
+		if target > 0 {
+			_ = signalProcess(0, target, SignalKill)
+		}
+	})
+	if err := local.Start(t.Context(), spec); !errors.Is(err, errTestSpawnFailure) {
+		t.Fatalf("Start error = %v, want test spawn failure", err)
+	}
+}
+
+func requireKeptRead(t *testing.T, local *Local, id string) {
+	t.Helper()
+	state, err := local.Read(t.Context(), id, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(state.Data) != "ored" || state.Next != 6 {
+		t.Fatalf("%s: data = %q next = %d, want %q and 6", id, state.Data, state.Next, "ored")
+	}
+	if state.Exit != nil || state.Alive {
+		t.Fatalf("%s: state = %+v, want no exit and not alive", id, state)
+	}
+	if want := filepath.Join(local.dir, id, "out"); state.Path != want {
+		t.Fatalf("%s: path = %q, want %q", id, state.Path, want)
+	}
+}
+
+func TestLocal_readKeptRunReportsStoredBytesOnly(t *testing.T) {
+	local := newTestLocal(t, filepath.Join(t.TempDir(), "runs"))
+	self := os.Getpid()
+	livePID := strconv.Itoa(self) + " " + processStartTime(self) + "\n"
+	keptRun := func(id string) string {
+		t.Helper()
+		runDir := filepath.Join(local.dir, id)
+		if err := os.Mkdir(runDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeRunFile(t, filepath.Join(runDir, "out"), "stored")
+		writeRunFile(t, filepath.Join(runDir, "pid"), livePID)
+		return runDir
+	}
+	live := keptRun("live")
+	before, err := local.Read(t.Context(), "live", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !before.Alive {
+		t.Fatalf("fixture pid is not alive before the abort marker: %+v", before)
+	}
+	writeRunFile(t, filepath.Join(live, "aborted"), "unconfirmed stop\n")
+	exited := keptRun("exited")
+	writeRunExit(t, exited)
+	writeRunFile(t, filepath.Join(exited, "aborted"), "unconfirmed stop\n")
+	requireKeptRead(t, local, "live")
+	requireKeptRead(t, local, "exited")
 }
 
 func TestSpawnNeverStarted(t *testing.T) {

@@ -11,8 +11,11 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,9 +44,43 @@ func TestRunnerContract(t *testing.T) {
 				if !errors.Is(err, ErrProcessNotFound) {
 					t.Fatalf("Read error = %v, want ErrProcessNotFound", err)
 				}
+				for _, signal := range []Signal{SignalTerm, SignalKill} {
+					if err := r.Signal(t.Context(), "missing", signal); !errors.Is(err, ErrProcessNotFound) {
+						t.Fatalf("Signal(%v) error = %v, want ErrProcessNotFound", signal, err)
+					}
+				}
 			})
 		})
 	}
+}
+
+func TestLocalSignalGoneProcess(t *testing.T) {
+	local := newTestLocal(t, filepath.Join(t.TempDir(), "runs"))
+	runDir := filepath.Join(local.dir, "gone")
+	if err := os.Mkdir(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	reaped := exec.Command("true")
+	if err := reaped.Run(); err != nil {
+		t.Fatal(err)
+	}
+	writeRunFile(t, filepath.Join(runDir, "pid"), strconv.Itoa(reaped.Process.Pid)+" 1\n")
+	requireCancel := func(want string) {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(runDir, "cancel"))
+		if err != nil || string(data) != want {
+			t.Fatalf("cancel = %q, %v; want %q", data, err, want)
+		}
+	}
+	if err := local.Signal(t.Context(), "gone", SignalKill); !errors.Is(err, ErrProcessNotFound) {
+		t.Fatalf("Signal of a gone process with no exit = %v, want ErrProcessNotFound", err)
+	}
+	requireCancel("KILL\n")
+	writeRunExit(t, runDir)
+	if err := local.Signal(t.Context(), "gone", SignalTerm); err != nil {
+		t.Fatalf("Signal of an exited process = %v, want nil", err)
+	}
+	requireCancel("KILL\n")
 }
 
 func newLocalContractRunner(t *testing.T) Runner {

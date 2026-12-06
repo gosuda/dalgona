@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -35,4 +36,12 @@ func nonFileIdentity(info fs.FileInfo) []byte {
 	_ = binary.Write(&raw, binary.BigEndian, st.Ino)
 	_ = binary.Write(&raw, binary.BigEndian, st.Ctimespec)
 	return raw.Bytes()
+}
+
+func changeTime(info fs.FileInfo) (time.Time, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || st == nil {
+		return time.Time{}, false
+	}
+	return time.Unix(st.Ctimespec.Unix()), true
 }

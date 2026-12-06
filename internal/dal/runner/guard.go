@@ -36,6 +36,7 @@ type patternArgs struct {
 	listing  bool
 	inverse  bool
 	regex    bool
+	fold     bool
 }
 
 func CheckProcessKillGuard(argv []string, daemonPID int, parentPID int) error {
@@ -58,7 +59,7 @@ func (g killGuard) inspect(tokens []string, depth int, fed bool) bool {
 	if depth > guardMaxDepth {
 		return true
 	}
-	tokens = shellargs.StripWrappers(tokens)
+	tokens = commandWords(tokens)
 	if len(tokens) == 0 {
 		return false
 	}
@@ -73,6 +74,35 @@ func (g killGuard) inspect(tokens []string, depth int, fed bool) bool {
 		return fed || g.refusesPatternKill(name, args)
 	}
 	return g.refusesNested(name, args, depth)
+}
+
+func commandWords(tokens []string) []string {
+	for {
+		tokens = shellargs.StripWrappers(tokens)
+		rest, ok := skipRedirection(tokens)
+		if !ok {
+			return tokens
+		}
+		tokens = rest
+	}
+}
+
+func skipRedirection(tokens []string) ([]string, bool) {
+	if len(tokens) == 0 {
+		return tokens, false
+	}
+	operator := strings.TrimLeft(tokens[0], "0123456789")
+	if operator == "" || operator[0] != '<' && operator[0] != '>' {
+		return tokens, false
+	}
+	if target := strings.TrimLeft(operator, "<>"); target != "" && target != "-" {
+		return tokens[1:], true
+	}
+	return tokens[min(2, len(tokens)):], true
+}
+
+func endsWithRedirection(part string) bool {
+	return strings.HasSuffix(part, ">") || strings.HasSuffix(part, "<")
 }
 
 func (g killGuard) refusesNested(name string, args []string, depth int) bool {
@@ -97,20 +127,25 @@ func (g killGuard) refusesCommand(command string, depth int) bool {
 			return true
 		}
 	}
+	redirected := false
 	for _, part := range shellargs.Split(command) {
-		if g.refusesPart(part, depth) {
+		if g.refusesPart(part, depth, redirected) {
 			return true
 		}
+		redirected = endsWithRedirection(part)
 	}
 	return false
 }
 
-func (g killGuard) refusesPart(part string, depth int) bool {
+func (g killGuard) refusesPart(part string, depth int, redirected bool) bool {
 	tokens, ok := shellargs.Tokens(part)
 	if !ok {
 		return containsKill(part)
 	}
-	return g.refusesTokens(tokens, depth)
+	if g.refusesTokens(tokens, depth) {
+		return true
+	}
+	return redirected && len(tokens) > 0 && g.refusesTokens(tokens[1:], depth)
 }
 
 func (g killGuard) refusesFindActions(args []string, depth int) bool {
@@ -147,14 +182,19 @@ func (g killGuard) refusesPatternKill(name string, args []string) bool {
 	if name == "pkill" || parsed.regex {
 		selects = g.selectsRegexp
 	}
-	return slices.ContainsFunc(parsed.patterns, selects)
+	return slices.ContainsFunc(parsed.patterns, func(pattern string) bool { return selects(pattern, parsed.fold) })
 }
 
-func (g killGuard) selectsName(name string) bool {
-	return slices.Contains(g.protectedLabels(), name)
+func (g killGuard) selectsName(name string, fold bool) bool {
+	return slices.ContainsFunc(g.protectedLabels(), func(label string) bool {
+		return label == name || fold && strings.EqualFold(label, name)
+	})
 }
 
-func (g killGuard) selectsRegexp(pattern string) bool {
+func (g killGuard) selectsRegexp(pattern string, fold bool) bool {
+	if fold {
+		pattern = "(?i)" + pattern
+	}
 	matcher, err := regexp.Compile(pattern)
 	if err != nil {
 		return true
@@ -189,7 +229,8 @@ func parseKillArgs(args []string) killArgs {
 		case !parsed.signalled && isSignalSpec(arg):
 			parsed.signalled = true
 		default:
-			parsed.operands = append(parsed.operands, arg)
+			parsed.operands = append(parsed.operands, args[i:]...)
+			return parsed
 		}
 	}
 	return parsed
@@ -238,14 +279,10 @@ func parsePatternArgs(name string, args []string) patternArgs {
 }
 
 func (p *patternArgs) note(name, arg string) {
-	switch {
-	case isInfoOption(name, arg):
-		p.listing = true
-	case isInverseOption(name, arg):
-		p.inverse = true
-	case isRegexOption(name, arg):
-		p.regex = true
-	}
+	p.listing = p.listing || isInfoOption(name, arg)
+	p.inverse = p.inverse || isInverseOption(name, arg)
+	p.regex = p.regex || isRegexOption(name, arg)
+	p.fold = p.fold || isFoldOption(name, arg)
 }
 
 func isPatternValued(name, arg string) bool {
@@ -266,6 +303,14 @@ func isInverseOption(name, arg string) bool {
 
 func isRegexOption(name, arg string) bool {
 	return name == "killall" && (arg == "--regexp" || isShortCluster(arg) && strings.Contains(arg, "r"))
+}
+
+func isFoldOption(name, arg string) bool {
+	flag := "i"
+	if name == "killall" {
+		flag = "I"
+	}
+	return arg == "--ignore-case" || isShortCluster(arg) && strings.Contains(arg, flag)
 }
 
 func isShortCluster(arg string) bool {

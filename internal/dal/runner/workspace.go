@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -29,6 +30,8 @@ const (
 	workspaceDirMode       = 0o755
 	workspaceStagingMode   = 0o600
 	syncsDirectories       = runtime.GOOS != "windows"
+	workspaceDigestSettle  = 2 * time.Second
+	workspaceDigestLimit   = 4 * WorkspaceListLimit
 )
 
 type WorkspaceOp string
@@ -145,22 +148,42 @@ var workspaceOps = map[WorkspaceOp]func(*os.Root, WorkspaceRequest) (WorkspaceRe
 	WorkspaceList:    workspaceList,
 	WorkspaceRead:    workspaceRead,
 	WorkspaceStage:   workspaceStage,
-	WorkspacePublish: workspacePublish,
+	WorkspacePublish: serialized(workspacePublish),
 	WorkspaceDiscard: workspaceDiscard,
 	WorkspaceMkdir:   workspaceMkdir,
-	WorkspaceRename:  workspaceRename,
-	WorkspaceRemove:  workspaceRemove,
+	WorkspaceRename:  serialized(workspaceRename),
+	WorkspaceRemove:  serialized(workspaceRemove),
+}
+
+var workspaceRevisionGate sync.Mutex
+
+func serialized(op func(*os.Root, WorkspaceRequest) (WorkspaceResult, error)) func(*os.Root, WorkspaceRequest) (WorkspaceResult, error) {
+	return func(root *os.Root, req WorkspaceRequest) (WorkspaceResult, error) {
+		workspaceRevisionGate.Lock()
+		defer workspaceRevisionGate.Unlock()
+		return op(root, req)
+	}
 }
 
 func workspaceError(err error) error {
-	pathErr, ok := errors.AsType[*fs.PathError](err)
-	if ok && pathErr.Err.Error() == "path escapes from parent" {
-		return fmt.Errorf("%w: %s", ErrWorkspaceEscape, pathErr.Path)
+	if name, ok := escapingPath(err); ok {
+		return fmt.Errorf("%w: %s", ErrWorkspaceEscape, name)
 	}
 	if errors.Is(err, fs.ErrExist) && !errors.Is(err, ErrWorkspaceExists) {
 		return fmt.Errorf("%w: %w", ErrWorkspaceExists, err)
 	}
 	return err
+}
+
+func escapingPath(err error) (string, bool) {
+	const escapes = "path escapes from parent"
+	if pathErr, ok := errors.AsType[*fs.PathError](err); ok {
+		return pathErr.Path, pathErr.Err.Error() == escapes
+	}
+	if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
+		return linkErr.Old + " to " + linkErr.New, linkErr.Err.Error() == escapes
+	}
+	return "", false
 }
 
 func localName(rel string) string {
@@ -214,29 +237,78 @@ func entryKind(mode fs.FileMode) string {
 
 func revisionOf(info fs.FileInfo, content func() (io.ReadCloser, error)) string {
 	digest := sha256.New()
-	var fixed [32]byte
+	var fixed [24]byte
 	binary.BigEndian.PutUint64(fixed[0:], uint64(info.Mode()))
 	binary.BigEndian.PutUint64(fixed[8:], uint64(info.Size()))                //nolint:gosec // the size bits feed a digest
 	binary.BigEndian.PutUint64(fixed[16:], uint64(info.ModTime().UnixNano())) //nolint:gosec // the time bits feed a digest
-	digest.Write(fixed[:24])
-	digest.Write(fileIdentity(info, content))
+	digest.Write(fixed[:])
+	digest.Write(fileIdentity(info, fixed, content))
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
-func fileIdentity(info fs.FileInfo, content func() (io.ReadCloser, error)) []byte {
+func fileIdentity(info fs.FileInfo, fixed [24]byte, content func() (io.ReadCloser, error)) []byte {
+	identity := nonFileIdentity(info)
 	if !info.Mode().IsRegular() {
-		return nonFileIdentity(info)
+		return identity
 	}
+	key := string(fixed[:]) + string(identity)
+	settled := digestSettled(info)
+	if settled {
+		if sum, ok := workspaceDigests.load(key); ok {
+			return sum[:]
+		}
+	}
+	sum, ok := contentDigest(content)
+	if !ok {
+		return nil
+	}
+	if settled {
+		workspaceDigests.store(key, sum)
+	}
+	return sum[:]
+}
+
+func digestSettled(info fs.FileInfo) bool {
+	changed, ok := changeTime(info)
+	return ok && time.Since(changed) >= workspaceDigestSettle
+}
+
+func contentDigest(content func() (io.ReadCloser, error)) ([sha256.Size]byte, bool) {
+	var sum [sha256.Size]byte
 	reader, err := content()
 	if err != nil {
-		return nil
+		return sum, false
 	}
 	defer func() { _ = reader.Close() }()
 	digest := sha256.New()
 	if _, err := io.Copy(digest, reader); err != nil {
-		return nil
+		return sum, false
 	}
-	return digest.Sum(nil)
+	digest.Sum(sum[:0])
+	return sum, true
+}
+
+type digestCache struct {
+	mu   sync.Mutex
+	sums map[string][sha256.Size]byte
+}
+
+var workspaceDigests = digestCache{sums: map[string][sha256.Size]byte{}}
+
+func (c *digestCache) load(key string) ([sha256.Size]byte, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sum, ok := c.sums[key]
+	return sum, ok
+}
+
+func (c *digestCache) store(key string, sum [sha256.Size]byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.sums) >= workspaceDigestLimit {
+		clear(c.sums)
+	}
+	c.sums[key] = sum
 }
 
 func workspaceList(root *os.Root, req WorkspaceRequest) (WorkspaceResult, error) {
