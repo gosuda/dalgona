@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -352,5 +353,68 @@ func TestMCPWriteRejectsSettingsChangedAfterInventoryCheck(t *testing.T) {
 	}
 	if data, _ := rpc.ErrorDataOf(coded); data.Kind != rpc.ErrorStaleRevision || string(r.settings()) != outside {
 		t.Fatalf("settings race: got error %s and settings %q, want stale_revision and newer settings", data.Kind, r.settings())
+	}
+}
+
+func mcpRefusedWrites() []struct {
+	name  string
+	edits []any
+	kind  rpc.ErrorKind
+} {
+	put := func(name string, cfg map[string]any) map[string]any {
+		return map[string]any{"name": name, "action": "put", "config": cfg}
+	}
+	http := map[string]any{"kind": "http", "url": "https://mcp.example.test/mcp"}
+	many := func(count int, last map[string]any) []any {
+		edits := make([]any, 0, count)
+		for i := range count - 1 {
+			edits = append(edits, put("bulk"+strconv.Itoa(i), http))
+		}
+		return append(edits, last)
+	}
+	env := func(entry map[string]any) map[string]any {
+		return put("docs", map[string]any{"kind": "stdio", "command": "/bin/docs", "env": map[string]any{"DOCS_TOKEN": entry}})
+	}
+	return []struct {
+		name  string
+		edits []any
+		kind  rpc.ErrorKind
+	}{
+		{"33 edits", many(33, put("last", http)), rpc.ErrorLimitExceeded},
+		{"32 edits pass the edit limit and reach validation", many(32, put("last", map[string]any{"kind": "sse"})), rpc.ErrorInvalidParams},
+		{"parameters above 256 KiB", []any{put("big", map[string]any{"kind": "stdio", "command": "/bin/big", "args": []string{strings.Repeat("a", 256<<10)}})}, rpc.ErrorLimitExceeded},
+		{"an env entry with value and preserve", []any{env(map[string]any{"value": "new-secret", "preserve": true})}, rpc.ErrorInvalidParams},
+		{"an env entry with neither value nor preserve", []any{env(map[string]any{})}, rpc.ErrorInvalidParams},
+		{"a stdio config with a url", []any{put("mixed", map[string]any{"kind": "stdio", "command": "/bin/mixed", "url": "https://mcp.example.test/mcp"})}, rpc.ErrorInvalidParams},
+		{"an http config with a command", []any{put("mixed", map[string]any{"kind": "http", "url": "https://mcp.example.test/mcp", "command": "/bin/mixed"})}, rpc.ErrorInvalidParams},
+		{"an http config with env", []any{put("mixed", map[string]any{"kind": "http", "url": "https://mcp.example.test/mcp", "env": map[string]any{"K": map[string]any{"value": "v"}}})}, rpc.ErrorInvalidParams},
+		{"remove of a config.toml server", []any{map[string]any{"name": "docs", "action": "remove"}}, rpc.ErrorInvalidParams},
+		{"remove with a config", []any{map[string]any{"name": "search", "action": "remove", "config": http}}, rpc.ErrorInvalidParams},
+		{"remove of an unknown server", []any{map[string]any{"name": "ghost", "action": "remove"}}, rpc.ErrorInvalidParams},
+		{"a valid edit beside a refused edit", []any{put("extra", http), map[string]any{"name": "docs", "action": "remove"}}, rpc.ErrorInvalidParams},
+	}
+}
+
+func TestNativeMCPConfigWriteRefusalsLeaveSettingsUnchanged(t *testing.T) {
+	r := newMCPRig(t, sameNameConfig, sameNameFiles())
+	peer := r.connect(true)
+	var first wireMCPConfig
+	authOK(t, peer, "dalgona/mcp/config/read", map[string]any{}, &first)
+	search := map[string]any{"name": "search", "action": "put", "config": map[string]any{"kind": "http", "url": "https://mcp.example.test/mcp", "oauth": false}}
+	version, before := requireSearchServerWrite(t, peer, r, first, search)
+	for _, c := range mcpRefusedWrites() {
+		t.Run(c.name, func(t *testing.T) {
+			_ = authRefused(t, peer, "dalgona/mcp/config/write", map[string]any{"expectedVersion": version, "edits": c.edits}, c.kind)
+			if after := r.settings(); !bytes.Equal(after, before) {
+				t.Fatalf("settings.toml = %s after a refused write, want %s", after, before)
+			}
+		})
+	}
+	var written struct {
+		Version string `json:"version"`
+	}
+	authOK(t, peer, "dalgona/mcp/config/write", map[string]any{"expectedVersion": version, "edits": []any{map[string]any{"name": "search", "action": "remove"}}}, &written)
+	if after := r.settings(); bytes.Contains(after, []byte("mcp.example.test")) || written.Version == version {
+		t.Fatalf("settings.toml = %s at version %s, want the search server removed at a new version", after, written.Version)
 	}
 }

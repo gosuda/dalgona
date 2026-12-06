@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -105,14 +106,19 @@ type RelayIntake struct {
 	Store     IntakeStore
 	Clock     func() time.Time
 	Limit     int
+	Period    time.Duration
+	Logger    *slog.Logger
 	SaveAfter func(ctx context.Context, after string) error
 }
 
-func NewRelayIntake(client *RelayClient, secret string, store IntakeStore, clock func() time.Time) *RelayIntake {
+func NewRelayIntake(client *RelayClient, secret string, store IntakeStore, clock func() time.Time, logger *slog.Logger) *RelayIntake {
 	if clock == nil {
 		clock = time.Now
 	}
-	return &RelayIntake{Client: client, Secret: secret, Store: store, Clock: clock, Limit: relayPullLimit}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &RelayIntake{Client: client, Secret: secret, Store: store, Clock: clock, Limit: relayPullLimit, Period: relayPollPeriod, Logger: logger}
 }
 
 func (r *RelayIntake) PollOnce(ctx context.Context, after string) (string, error) {
@@ -178,7 +184,7 @@ func (r *RelayIntake) handleOne(ctx context.Context, envelope Envelope, now time
 
 func (r *RelayIntake) Run(ctx context.Context, after string) error {
 	cursor := after
-	ticker := time.NewTicker(relayPollPeriod)
+	ticker := time.NewTicker(r.Period)
 	defer ticker.Stop()
 	for {
 		select {
@@ -189,8 +195,8 @@ func (r *RelayIntake) Run(ctx context.Context, after string) error {
 			if next != "" {
 				cursor = next
 			}
-			if err != nil {
-				return err
+			if err != nil && ctx.Err() == nil {
+				r.Logger.Error("daltoki: relay poll failed", "error", err)
 			}
 		}
 	}

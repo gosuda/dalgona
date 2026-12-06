@@ -28,12 +28,14 @@ import (
 )
 
 const (
-	appServerPrefix       = "dalgona app-server: "
-	webSocketMessageLimit = 64 << 20
-	daemonLineBuffer      = 64 << 10
-	webSocketTokenBytes   = 32
-	wsTokenFileName       = "app-server-token"
+	appServerPrefix     = "dalgona app-server: "
+	daemonLineLimit     = 16 << 20
+	daemonLineBuffer    = 64 << 10
+	webSocketTokenBytes = 32
+	wsTokenFileName     = "app-server-token"
 )
+
+var errLineTooLong = errors.New("message exceeds the 16 MiB daemon line limit")
 
 type sessionField int
 
@@ -369,14 +371,7 @@ func serveWebSocket(ctx context.Context, cfg wsServerConfig) error {
 		return err
 	}
 	relay := &webSocketRelay{dial: cfg.dial, defaults: cfg.defaults, stderr: cfg.stderr, tokenDigest: digest}
-	server := &http.Server{
-		Handler:           relay,
-		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       120 * time.Second,
-		BaseContext:       func(net.Listener) context.Context { return ctx },
-	}
+	server := newWebSocketServer(ctx, relay)
 	stop := context.AfterFunc(ctx, func() { _ = server.Close() })
 	defer stop()
 	err = server.Serve(listener)
@@ -385,6 +380,17 @@ func serveWebSocket(ctx context.Context, cfg wsServerConfig) error {
 		return nil
 	}
 	return fmt.Errorf("serve ws://%s: %w", cfg.addr, err)
+}
+
+func newWebSocketServer(ctx context.Context, handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
 }
 
 func resolveWSTokenDigest(stderr io.Writer, home string, auth wsAuthArgs) ([sha256.Size]byte, error) {
@@ -487,7 +493,7 @@ func (r *webSocketRelay) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		return
 	}
-	ws.SetReadLimit(webSocketMessageLimit)
+	ws.SetReadLimit(daemonLineLimit - 1)
 	spliceWebSocket(req.Context(), ws, conn, newParamInjector(r.defaults))
 }
 
@@ -525,6 +531,9 @@ func relayWebSocketToLines(ctx context.Context, ws *websocket.Conn, conn net.Con
 			continue
 		}
 		if err := writeMessageLine(conn, &message, injector); err != nil {
+			if errors.Is(err, errLineTooLong) {
+				_ = ws.Close(websocket.StatusMessageTooBig, errLineTooLong.Error())
+			}
 			return
 		}
 	}
@@ -539,12 +548,15 @@ func writeMessageLine(conn net.Conn, message *bytes.Buffer, injector *paramInjec
 		message.Reset()
 		message.Write(value)
 	}
-	if rewritten, ok := injector.rewrite(message.Bytes()); ok {
-		_, err := conn.Write(rewritten)
-		return err
+	line, ok := injector.rewrite(message.Bytes())
+	if !ok {
+		message.WriteByte('\n')
+		line = message.Bytes()
 	}
-	message.WriteByte('\n')
-	_, err := conn.Write(message.Bytes())
+	if len(line) > daemonLineLimit {
+		return errLineTooLong
+	}
+	_, err := conn.Write(line)
 	return err
 }
 

@@ -87,6 +87,13 @@ func runDaemon(ctx context.Context, args []string, std stdio) int {
 		return usage(std, "daemon")
 	}
 	build := config.Build()
+	home := config.ProductDalgona.Home()
+	if err := client.CheckSocketPathLimit(home); err != nil {
+		return fail(std, 1, err)
+	}
+	if err := client.TightenHome(home); err != nil {
+		return fail(std, 1, err)
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return fail(std, 1, err)

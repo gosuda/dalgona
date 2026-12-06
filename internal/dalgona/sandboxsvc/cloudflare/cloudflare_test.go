@@ -3,11 +3,13 @@ package cloudflare
 import (
 	"context"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/coder/websocket"
@@ -205,5 +207,33 @@ func TestCreateRejectsInvalidBoxName(t *testing.T) {
 	service := New(server.URL, "token")
 	if _, err := service.Create(t.Context(), sandboxsvc.Spec{Name: "dalgona-remote-" + strings.Repeat("a", 49)}); err != nil {
 		t.Fatalf("Create with 49-char remote name = %v, want success", err)
+	}
+}
+
+func TestServiceKeepsItsOwnConnectionPool(t *testing.T) {
+	var opened atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	service := New(server.URL, "token")
+	if _, err := service.Attach(t.Context(), "box-1"); err != nil {
+		t.Fatalf("first attach: %v", err)
+	}
+	http.DefaultClient.CloseIdleConnections()
+	if _, err := service.Attach(t.Context(), "box-1"); err != nil {
+		t.Fatalf("second attach: %v", err)
+	}
+	if err := service.Destroy(t.Context(), "box-1"); err != nil {
+		t.Fatalf("destroy: %v", err)
+	}
+	if got := opened.Load(); got != 1 {
+		t.Fatalf("server connections = %d, want 1: a shared pool closed the idle connection", got)
 	}
 }

@@ -2,8 +2,11 @@ package daltoki
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"maps"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -38,6 +41,8 @@ type scriptedNodes struct {
 	block   bool
 	order   []string
 	prompts map[string]string
+	texts   map[string]string
+	effect  func()
 }
 
 func (n *scriptedNodes) RunNode(ctx context.Context, _ *agent.Host, run NodeRun) (NodeResult, error) {
@@ -51,9 +56,15 @@ func (n *scriptedNodes) RunNode(ctx context.Context, _ *agent.Host, run NodeRun)
 	for _, path := range n.writes[run.Node.ID] {
 		n.space.write(path, run.Node.ID)
 	}
+	if n.effect != nil {
+		n.effect()
+	}
 	if n.block {
 		<-ctx.Done()
 		return NodeResult{}, ctx.Err()
+	}
+	if text, scripted := n.texts[run.Node.ID]; scripted {
+		return NodeResult{Text: text, Usage: n.usage}, nil
 	}
 	return NodeResult{Text: "out-" + run.Node.ID, Usage: n.usage}, nil
 }
@@ -114,13 +125,128 @@ func TestSchedulerRefusesWritesOutsideClaims(t *testing.T) {
 			nodes.writes["work"] = tc.writes
 			var threads []string
 			value := graph.Graph{Nodes: []graph.Node{{ID: "work", Prompt: "Work.", Writes: tc.claims}}}
-			_, err := NewScheduler(nodes).Run(context.Background(), graphRun(nodes, value, &threads))
+			run := graphRun(nodes, value, &threads)
+			run.Workspace = t.TempDir()
+			_, err := NewScheduler(nodes).Run(context.Background(), run)
 			got := ""
 			if err != nil {
 				got = err.Error()
 			}
 			if got != tc.want {
 				t.Fatalf("err = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func linkedWorkspace(t *testing.T) string {
+	t.Helper()
+	workspace, outside := t.TempDir(), t.TempDir()
+	if err := os.Mkdir(filepath.Join(workspace, "inner"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "file"), []byte("x"), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	links := map[string]string{"out": outside, "in": "inner", "dangling": filepath.Join(outside, "missing")}
+	for name, target := range links {
+		if err := os.Symlink(target, filepath.Join(workspace, name)); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
+	}
+	return workspace
+}
+
+func TestSchedulerRefusesClaimThroughEscapingSymlink(t *testing.T) {
+	workspace := linkedWorkspace(t)
+	cases := []struct {
+		claim string
+		want  string
+	}{
+		{"out", `graph: node "work" has invalid write path "out"`},
+		{"out/a.go", `graph: node "work" has invalid write path "out/a.go"`},
+		{"dangling/a.go", `graph: node "work" has invalid write path "dangling/a.go"`},
+		{"in/a.go", ""},
+		{"inner/new/leaf.go", ""},
+		{"missing/leaf.go", ""},
+		{"file/below.go", ""},
+		{".", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.claim, func(t *testing.T) {
+			nodes := newScriptedNodes()
+			var threads []string
+			value := graph.Graph{Nodes: []graph.Node{{ID: "work", Prompt: "Work.", Writes: []string{tc.claim}}}}
+			run := graphRun(nodes, value, &threads)
+			run.Workspace = workspace
+			_, err := NewScheduler(nodes).Run(context.Background(), run)
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Fatalf("err = %q, want %q", got, tc.want)
+			}
+			if ran := len(nodes.order) == 1; ran != (tc.want == "") {
+				t.Fatalf("node ran = %v for claim %q", ran, tc.claim)
+			}
+		})
+	}
+}
+
+func TestSchedulerRefusesClaimTurnedIntoEscapingSymlink(t *testing.T) {
+	workspace, outside := t.TempDir(), t.TempDir()
+	nodes := newScriptedNodes()
+	nodes.effect = func() {
+		if err := os.Symlink(outside, filepath.Join(workspace, "src")); err != nil {
+			t.Skipf("symlinks are unavailable: %v", err)
+		}
+	}
+	var threads []string
+	value := graph.Graph{Nodes: []graph.Node{{ID: "work", Prompt: "Work.", Writes: []string{"src"}}}}
+	run := graphRun(nodes, value, &threads)
+	run.Workspace = workspace
+	result, err := NewScheduler(nodes).Run(context.Background(), run)
+	if want := `graph: node "work" has invalid write path "src"`; err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	if _, accepted := result.Outputs["work"]; accepted || len(nodes.order) != 1 {
+		t.Fatalf("outputs = %v, order = %v", result.Outputs, nodes.order)
+	}
+}
+
+func TestSchedulerChecksOutputAgainstSchema(t *testing.T) {
+	const schema = `{"type":"object","properties":{"verdict":{"type":"string","enum":["ok","bad"]}},"required":["verdict"],"additionalProperties":false}`
+	const mismatch = `graph: node "work" output does not match its schema`
+	cases := []struct {
+		name   string
+		schema string
+		output string
+		want   string
+	}{
+		{"matching output", schema, `{"verdict":"ok"}`, ""},
+		{"value outside enum", schema, `{"verdict":"maybe"}`, mismatch},
+		{"missing required member", schema, `{}`, mismatch},
+		{"additional member", schema, `{"verdict":"ok","extra":1}`, mismatch},
+		{"prose output", schema, "The verdict is ok.", mismatch},
+		{"no schema accepts prose", "", "The verdict is ok.", ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			nodes := newScriptedNodes()
+			nodes.texts = map[string]string{"work": tc.output}
+			var threads []string
+			value := graph.Graph{Nodes: []graph.Node{{ID: "work", Prompt: "Work.", Schema: jsontext.Value(tc.schema)}}}
+			result, err := NewScheduler(nodes).Run(context.Background(), graphRun(nodes, value, &threads))
+			got := ""
+			if err != nil {
+				got = err.Error()
+			}
+			if got != tc.want {
+				t.Fatalf("err = %q, want %q", got, tc.want)
+			}
+			if output, accepted := result.Outputs["work"]; accepted != (tc.want == "") || (accepted && output != tc.output) {
+				t.Fatalf("outputs = %v", result.Outputs)
 			}
 		})
 	}

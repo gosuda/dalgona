@@ -82,6 +82,9 @@ func CheckBuild(ctx context.Context, home, own string) (Info, error) {
 	if err != nil {
 		return info, err
 	}
+	if probe == ProbeAbsent {
+		return info, fmt.Errorf("daemon socket %s did not answer the build identity check; retry", SocketPath(home))
+	}
 	if probe == ProbePreIdentity {
 		return info, &BuildMismatchError{Running: UnknownPreIdentityBuild, Own: own, Daemon: info}
 	}

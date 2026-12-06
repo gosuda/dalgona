@@ -12,7 +12,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 )
 
-type Progress func(phase client.ProgressPhase, completed, total uint64)
+type Progress func(phase client.ProgressPhase, completed uint64, total *uint64)
 
 type PullResult struct {
 	ChangedPaths    []string
@@ -45,7 +45,7 @@ type Outcome struct {
 
 func (b *Binder) PullReport(ctx context.Context, threadID string, progress Progress) (PullResult, error) {
 	if progress == nil {
-		progress = func(client.ProgressPhase, uint64, uint64) {}
+		progress = func(client.ProgressPhase, uint64, *uint64) {}
 	}
 	info, err := b.threadInfo(threadID)
 	if err != nil {
@@ -55,7 +55,7 @@ func (b *Binder) PullReport(ctx context.Context, threadID string, progress Progr
 		return PullResult{}, fmt.Errorf("remote: thread %s has no box", threadID)
 	}
 	result := PullResult{BindingRevision: agent.BindingRevision(info.created.Runner, info.bound)}
-	progress(client.ProgressConnecting, 0, 1)
+	progress(client.ProgressConnecting, 0, nil)
 	svc, err := b.services.Service(ctx, b.runnerSpec(*info.bound))
 	if err != nil {
 		return result, err
@@ -65,7 +65,7 @@ func (b *Binder) PullReport(ctx context.Context, threadID string, progress Progr
 		return result, err
 	}
 	defer l.close()
-	progress(client.ProgressReading, 0, 1)
+	progress(client.ProgressReading, 0, nil)
 	diff, err := client.BoxDiff(ctx, l.remote, info.bound.Baseline)
 	if err != nil {
 		return result, err
@@ -76,7 +76,7 @@ func (b *Binder) PullReport(ctx context.Context, threadID string, progress Progr
 func (b *Binder) merge(ctx context.Context, cwd string, diff []byte, result *PullResult, progress Progress) error {
 	if len(diff) == 0 {
 		b.note("nothing to pull")
-		progress(client.ProgressFinished, 0, 0)
+		progress(client.ProgressFinished, 0, new(uint64))
 		return nil
 	}
 	paths, err := diffPaths(ctx, cwd, diff)
@@ -84,7 +84,7 @@ func (b *Binder) merge(ctx context.Context, cwd string, diff []byte, result *Pul
 		return err
 	}
 	total := uint64(len(paths))
-	progress(client.ProgressMerging, 0, total)
+	progress(client.ProgressMerging, 0, &total)
 	err = client.ApplyDiff(ctx, cwd, diff)
 	if conflict, ok := errors.AsType[*client.ConflictError](err); ok {
 		result.ConflictPaths = conflict.Files
@@ -93,8 +93,8 @@ func (b *Binder) merge(ctx context.Context, cwd string, diff []byte, result *Pul
 		return err
 	}
 	result.ChangedPaths = paths
-	progress(client.ProgressPublishing, total, total)
-	progress(client.ProgressFinished, total, total)
+	progress(client.ProgressPublishing, total, &total)
+	progress(client.ProgressFinished, total, &total)
 	return err
 }
 

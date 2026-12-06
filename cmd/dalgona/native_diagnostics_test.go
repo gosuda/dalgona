@@ -32,6 +32,11 @@ func newNativeRig(t *testing.T, before func(home string), options func(home stri
 	home := t.TempDir()
 	t.Setenv("DALGONA_HOME", home)
 	before(home)
+	return serveNativeRig(t, home, quietClient{}, options)
+}
+
+func serveNativeRig(t *testing.T, home string, handler rpc.ClientHandler, options func(home string) rpcserver.ServeOptions) *nativeRig {
+	t.Helper()
 	host, closeHost, err := app.NewHost(t.Context(), app.Options{Product: config.ProductDalgona})
 	if err != nil {
 		t.Fatalf("app host: %v", err)
@@ -43,7 +48,7 @@ func newNativeRig(t *testing.T, before func(home string), options func(home stri
 		_ = rpcserver.ServeWith(t.Context(), serverConn, host, options(home))
 		_ = closeHost()
 	}()
-	peer := rpc.Dial(t.Context(), clientConn, quietClient{})
+	peer := rpc.Dial(t.Context(), clientConn, handler)
 	t.Cleanup(func() {
 		_ = peer.Close()
 		_ = clientConn.Close()

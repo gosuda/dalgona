@@ -79,6 +79,7 @@ type fakeModel struct {
 	queue  []reply
 	routes map[string][]reply
 	seen   map[string]int
+	bodies []string
 	server *httptest.Server
 }
 
@@ -86,6 +87,15 @@ func (f *fakeModel) push(replies ...reply) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.queue = append(f.queue, replies...)
+}
+
+func (f *fakeModel) body(i int) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if i >= len(f.bodies) {
+		return ""
+	}
+	return f.bodies[i]
 }
 
 func (f *fakeModel) requests(prompt string) int {
@@ -98,6 +108,7 @@ func (f *fakeModel) next(body []byte) reply {
 	prompt := firstPrompt(body)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.bodies = append(f.bodies, string(body))
 	if routed, ok := f.routes[prompt]; ok {
 		index := min(f.seen[prompt], len(routed)-1)
 		f.seen[prompt]++

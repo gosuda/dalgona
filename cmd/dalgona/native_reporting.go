@@ -56,12 +56,8 @@ func reportingOperations(reloadReporter func()) map[string]rpcserver.Extension {
 		}
 	}
 	return map[string]rpcserver.Extension{
-		methodReportingEnable: serialize(func(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
-			result, err := enableReporting(ctx, params)
-			if err == nil {
-				reloadReporter()
-			}
-			return result, err
+		methodReportingEnable: serialize(func(_ context.Context, params jsontext.Value) (jsontext.Value, error) {
+			return enableReporting(params, reloadReporter)
 		}),
 		methodReportingDisable: serialize(func(context.Context, jsontext.Value) (jsontext.Value, error) {
 			return disableReporting(reloadReporter)
@@ -116,7 +112,7 @@ func readReporting(_ context.Context, params jsontext.Value) (jsontext.Value, er
 	})
 }
 
-func enableReporting(_ context.Context, params jsontext.Value) (jsontext.Value, error) {
+func enableReporting(params jsontext.Value, reloadReporter func()) (jsontext.Value, error) {
 	request, err := decodeEnable(params)
 	if err != nil {
 		return nil, err
@@ -131,6 +127,7 @@ func enableReporting(_ context.Context, params jsontext.Value) (jsontext.Value, 
 	if err != nil {
 		return nil, err
 	}
+	defer reloadReporter()
 	if err := report.WriteConsent(cfg.Home, request.method, time.Now()); err != nil {
 		return nil, rpc.NativeError(rpc.ErrorData{Kind: rpc.ErrorUnavailable, Stage: stageConsent})
 	}

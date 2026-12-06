@@ -47,6 +47,21 @@ func requireNativeRemoteSchema(t *testing.T) {
 	}
 }
 
+func TestNativeGCWithYesAndNoPreviewRevisionKeepsTheLegacyResult(t *testing.T) {
+	peer := remoteSchemaPeer(t, true)
+	var got map[string]jsontext.Value
+	if err := peer.Call(t.Context(), methodRemoteGC, remoteCall{Yes: true}, &got); err != nil {
+		t.Fatalf("gc yes:true without previewRevision: %v, want the legacy result", err)
+	}
+	if len(got) != 2 || string(got["exitCode"]) != "0" || got["output"] == nil {
+		t.Fatalf("gc yes:true without previewRevision returned %v, want exactly exitCode 0 and output", got)
+	}
+	refused := peer.Call(t.Context(), methodRemoteGC, remoteCall{Yes: true, PreviewRevision: "0000"}, nil)
+	if data, native := rpc.ErrorDataOf(refused); !native || data.Kind != rpc.ErrorStaleRevision || data.CurrentRevision == "" {
+		t.Fatalf("gc yes:true with a stale previewRevision returned %v, want stale_revision with the current revision", refused)
+	}
+}
+
 func remoteSchemaPeer(t *testing.T, native bool) *rpc.Conn {
 	t.Helper()
 	store, err := journal.Open(t.TempDir())

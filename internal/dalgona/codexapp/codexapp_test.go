@@ -267,3 +267,41 @@ func TestReinstallRecordsNewlyActiveMechanism(t *testing.T) {
 	assertMissing(t, fixture.environmentPath)
 	assertMissing(t, fixture.vscode)
 }
+
+func TestInstallPrefixesOnlyFirstExecLine(t *testing.T) {
+	t.Parallel()
+	fixture := newLinuxFixture(t)
+	fixture.exe = "/opt/dalgona/bin/dalgona"
+	source := "[Desktop Entry]\nName=ChatGPT\nExec=chatgpt --open\nActions=new;\n\n[Desktop Action new]\nName=New\nExec=chatgpt --new\n"
+	writeTestFile(t, fixture.source, []byte(source))
+
+	if err := Install(fixture.env, fixture.exe); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+
+	want := "[Desktop Entry]\nName=ChatGPT\nExec=env CODEX_CLI_PATH=/opt/dalgona/bin/dalgona chatgpt --open\nActions=new;\n\n[Desktop Action new]\nName=New\nExec=chatgpt --new\n"
+	assertFileBytes(t, fixture.userDesktop, []byte(want))
+}
+
+func TestUninstallUndecodableRecordChangesNothing(t *testing.T) {
+	t.Parallel()
+	fixture := newLinuxFixture(t)
+	fixture.exe = "/opt/dalgona/bin/dalgona"
+	writeTestFile(t, fixture.source, []byte(desktopSourceText))
+	if err := Install(fixture.env, fixture.exe); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	corrupt := []byte("{\"files\":[")
+	writeTestFile(t, recordPath(fixture.env.DalgonaHome), corrupt)
+
+	err := Uninstall(fixture.env)
+	if err == nil || !strings.HasPrefix(err.Error(), "codexapp: decode install record") {
+		t.Fatalf("Uninstall error = %v, want prefix %q", err, "codexapp: decode install record")
+	}
+
+	assertFileBytes(t, fixture.environmentPath, []byte("CODEX_CLI_PATH=/opt/dalgona/bin/dalgona\n"))
+	assertFileBytes(t, fixture.userDesktop, []byte("[Desktop Entry]\nName=ChatGPT\nExec=env CODEX_CLI_PATH=/opt/dalgona/bin/dalgona chatgpt --open\n"))
+	assertFileBytes(t, fixture.vscode, []byte("{\n  \"chatgpt.cliExecutable\": \"/opt/dalgona/bin/dalgona\"}\n"))
+	assertFileBytes(t, fixture.source, []byte(desktopSourceText))
+	assertFileBytes(t, recordPath(fixture.env.DalgonaHome), corrupt)
+}

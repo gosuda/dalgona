@@ -170,6 +170,33 @@ func TestRPCAcceptsTheTokenAsABearerHeader(t *testing.T) {
 	}
 }
 
+func TestRPCRefusesAForeignOriginWithARightToken(t *testing.T) {
+	daemons := make(chan net.Conn, 2)
+	r := start(t, Config{Listen: "127.0.0.1:0"}, builtSite(), pipeDial(daemons))
+	ctx, cancel := context.WithTimeout(t.Context(), failureDeadline)
+	defer cancel()
+	foreign := &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"https://attacker.example"}}}
+	conn, resp, err := websocket.Dial(ctx, r.rpcURL(r.token), foreign)
+	if err == nil {
+		_ = conn.CloseNow()
+		t.Fatal("a websocket upgrade from a foreign origin was accepted")
+	}
+	if resp == nil || resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("response %v, want 403", resp)
+	}
+	daemon := <-daemons
+	_ = daemon.SetReadDeadline(time.Now().Add(failureDeadline))
+	if n, readErr := daemon.Read(make([]byte, 1)); n != 0 || !errors.Is(readErr, io.EOF) {
+		t.Fatalf("daemon connection read %d bytes, %v; want it closed with no relayed byte", n, readErr)
+	}
+	same := &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {r.base}}}
+	browser, _, err := websocket.Dial(ctx, r.rpcURL(r.token), same)
+	if err != nil {
+		t.Fatalf("dial rpc from the server's own origin: %v", err)
+	}
+	_ = browser.CloseNow()
+}
+
 func TestRPCRejectsAWrongBearerHeaderWithoutEchoingIt(t *testing.T) {
 	var dialed atomic.Int32
 	dial := func(context.Context) (net.Conn, error) {

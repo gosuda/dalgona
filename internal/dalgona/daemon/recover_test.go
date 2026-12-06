@@ -141,23 +141,40 @@ func startExecTurn(t *testing.T, home, exe, work string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := rpc.Dial(t.Context(), conn, ignoreServer{})
-	defer func() { _ = client.Close() }()
+	peer := initializeOn(t, conn)
+	defer func() { _ = peer.Close() }()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	threadID := startThread(t, peer, work)
+	turn := rpc.TurnStartParams{ThreadID: threadID, Input: []rpc.InputItem{{Type: "text", Text: "run it"}}}
+	if err := peer.TurnStart(ctx, turn, nil); err != nil {
+		t.Fatalf("turn/start: %v", err)
+	}
+	return threadID
+}
+
+func initializeOn(t *testing.T, conn io.ReadWriteCloser) *rpc.Conn {
+	t.Helper()
+	peer := rpc.Dial(t.Context(), conn, ignoreServer{})
+	t.Cleanup(func() { _ = peer.Close() })
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	var initialized rpc.InitializeResult
-	if err := client.Initialize(ctx, rpc.InitializeParams{ClientInfo: rpc.ClientInfo{Name: "daemon-test", Version: "0"}}, &initialized); err != nil {
+	if err := peer.Initialize(ctx, rpc.InitializeParams{ClientInfo: rpc.ClientInfo{Name: "daemon-test", Version: "0"}}, &initialized); err != nil {
 		t.Fatalf("initialize: %v", err)
 	}
+	return peer
+}
+
+func startThread(t *testing.T, peer *rpc.Conn, work string) string {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
 	var started struct {
 		Thread rpc.ThreadID `json:"thread"`
 	}
-	if err := client.ThreadStart(ctx, rpc.ThreadStartParams{Cwd: work}, &started); err != nil {
+	if err := peer.ThreadStart(ctx, rpc.ThreadStartParams{Cwd: work}, &started); err != nil {
 		t.Fatalf("thread/start: %v", err)
-	}
-	turn := rpc.TurnStartParams{ThreadID: started.Thread.ID, Input: []rpc.InputItem{{Type: "text", Text: "run it"}}}
-	if err := client.TurnStart(ctx, turn, nil); err != nil {
-		t.Fatalf("turn/start: %v", err)
 	}
 	return started.Thread.ID
 }

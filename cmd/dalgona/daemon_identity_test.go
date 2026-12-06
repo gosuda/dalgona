@@ -322,6 +322,45 @@ func TestRestartRefusesPreIdentityDaemon(t *testing.T) {
 	}
 }
 
+func TestRestartRetiresTheRunningDaemon(t *testing.T) {
+	home := shortDaemonHome(t)
+	retired := make(chan struct{})
+	var cancel context.CancelFunc
+	var done <-chan error
+	cancel, done = startFakeDaemon(t, home, otherBuild, os.Getpid(), func() {
+		close(retired)
+		cancel()
+	})
+	t.Setenv("DALGONA_TEST_BACKEND", "1")
+	t.Cleanup(func() { retireSpawnedDaemon(t, home) })
+	var out strings.Builder
+	code := restartDaemon(t.Context(), home, stdio{in: strings.NewReader(""), out: &out, errOut: io.Discard})
+	if want := "daemon restarted (build " + config.Build() + ")\n"; code != 0 || out.String() != want {
+		t.Fatalf("restart exit %d output %q, want 0 and %q", code, out.String(), want)
+	}
+	select {
+	case <-retired:
+	case <-time.After(5 * time.Second):
+		t.Fatal("restart did not retire the running daemon")
+	}
+	stopFakeDaemon(t, cancel, done)
+}
+
+func TestRestartWithoutADaemonStartsOne(t *testing.T) {
+	home := shortDaemonHome(t)
+	t.Setenv("DALGONA_HOME", home)
+	t.Setenv("DALGONA_TEST_BACKEND", "1")
+	t.Cleanup(func() { retireSpawnedDaemon(t, home) })
+	var out strings.Builder
+	code := restartDaemon(t.Context(), home, stdio{in: strings.NewReader(""), out: &out, errOut: io.Discard})
+	if want := "daemon started (build " + config.Build() + ")\n"; code != 0 || out.String() != want {
+		t.Fatalf("restart exit %d output %q, want 0 and %q", code, out.String(), want)
+	}
+	if _, probe, err := client.ProbeDaemon(t.Context(), home); err != nil || probe != client.ProbeReady {
+		t.Fatalf("probe after restart = %v, %v; want a ready daemon", probe, err)
+	}
+}
+
 func deadPID(t *testing.T) int {
 	t.Helper()
 	proc, err := os.StartProcess("/bin/true", []string{"/bin/true"}, &os.ProcAttr{})

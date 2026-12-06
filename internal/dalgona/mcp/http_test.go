@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -369,4 +370,71 @@ func encodeResponse(t *testing.T, id jsontext.Value, result string) []byte {
 	}
 	write(jsontext.EndObject)
 	return out.Bytes()
+}
+
+func countConnections(t *testing.T, handler http.Handler) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	opened := &atomic.Int32{}
+	server := httptest.NewUnstartedServer(handler)
+	server.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			opened.Add(1)
+		}
+	}
+	server.Start()
+	t.Cleanup(server.Close)
+	return server, opened
+}
+
+func TestHTTPClientKeepsItsOwnConnectionPool(t *testing.T) {
+	fixture := &jsonServer{t: t, listBody: echoListResult}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /", fixture.handle)
+	mux.HandleFunc("DELETE /", fixture.handleDelete)
+	server, opened := countConnections(t, mux)
+	client, err := mcp.New(t.Context(), mcp.Config{Name: "web", URL: server.URL})
+	if err != nil {
+		t.Fatalf("connect HTTP client: %v", err)
+	}
+	t.Cleanup(func() { _ = client.Close() })
+	http.DefaultClient.CloseIdleConnections()
+	if _, listErr := client.Tools(t.Context()); listErr != nil {
+		t.Fatalf("list tools: %v", listErr)
+	}
+	if got := opened.Load(); got != 1 {
+		t.Fatalf("server connections = %d, want 1: a shared pool closed the idle connection", got)
+	}
+}
+
+func TestHTTPCloseLeavesSharedConnectionsOpen(t *testing.T) {
+	shared, opened := countConnections(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	get := func() {
+		t.Helper()
+		request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, shared.URL, http.NoBody)
+		if err != nil {
+			t.Fatalf("build shared request: %v", err)
+		}
+		response, err := http.DefaultTransport.RoundTrip(request)
+		if err != nil {
+			t.Fatalf("shared request: %v", err)
+		}
+		if closeErr := response.Body.Close(); closeErr != nil {
+			t.Fatalf("close shared response: %v", closeErr)
+		}
+	}
+	get()
+	server := newJSONServer(t, &jsonServer{listBody: echoListResult})
+	client, err := mcp.New(t.Context(), mcp.Config{Name: "web", URL: server.URL})
+	if err != nil {
+		t.Fatalf("connect HTTP client: %v", err)
+	}
+	if closeErr := client.Close(); closeErr != nil {
+		t.Fatalf("close client: %v", closeErr)
+	}
+	get()
+	if got := opened.Load(); got != 1 {
+		t.Fatalf("shared server connections = %d, want 1: closing the MCP client closed a shared idle connection", got)
+	}
 }

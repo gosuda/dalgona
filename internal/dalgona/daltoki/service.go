@@ -246,19 +246,27 @@ func (s *Service) Status() Status {
 	return status
 }
 
-func (s *Service) startIntake(ctx context.Context) error {
-	poller := NewPoller(s.deps.Client, pollAdmission{s: s}, PollerConfig{
+func (s *Service) pollerConfig() PollerConfig {
+	interval := s.cfg.PollInterval
+	if s.cfg.RelayURL != "" {
+		interval = reconciliationWait
+	}
+	return PollerConfig{
 		BaseURL:      s.deps.Client.APIBase(),
 		Repositories: s.cfg.Repositories,
-		Interval:     s.cfg.PollInterval,
-	}, s.deps.Clock, s.deps.Logger)
+		Interval:     interval,
+	}
+}
+
+func (s *Service) startIntake(ctx context.Context) error {
+	poller := NewPoller(s.deps.Client, pollAdmission{s: s}, s.pollerConfig(), s.deps.Clock, s.deps.Logger)
 	var intake *RelayIntake
 	if s.cfg.RelayURL != "" {
 		relay, err := NewRelayClient(s.cfg.RelayURL, s.cfg.RelayToken, nil)
 		if err != nil {
 			return err
 		}
-		intake = NewRelayIntake(relay, s.cfg.WebhookSecret, envelopeStore{s: s}, s.deps.Clock)
+		intake = NewRelayIntake(relay, s.cfg.WebhookSecret, envelopeStore{s: s}, s.deps.Clock, s.deps.Logger)
 		intake.SaveAfter = s.store.SaveRelayAfter
 	}
 	s.workers.Add(1)
@@ -275,9 +283,7 @@ func (s *Service) startIntake(ctx context.Context) error {
 	s.workers.Add(1)
 	go func() {
 		defer s.workers.Done()
-		if err := intake.Run(ctx, after); err != nil && ctx.Err() == nil {
-			s.deps.Logger.Error("daltoki: relay intake stopped", "error", err)
-		}
+		_ = intake.Run(ctx, after)
 	}()
 	return nil
 }

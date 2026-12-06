@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -199,6 +200,81 @@ func TestRelayRefusesTLSBelow13AndUntrustedCertificates(t *testing.T) {
 	if reached.Load() != 0 {
 		t.Fatalf("the relay handler ran %d times without a trusted TLS 1.3 session", reached.Load())
 	}
+}
+
+func TestDaemonRemoteConfigurationFaultsFailAfterOneDial(t *testing.T) {
+	files := writeRelayFiles(t)
+	srv, _ := startRelayServer(t, files, tls.VersionTLS13, refuseEveryToken)
+	for _, test := range []struct {
+		name, url, token, ca string
+	}{
+		{"missing token_file", srv.URL, filepath.Join(files.dir, "missing.token"), files.cert},
+		{"http url", "http://" + srv.Listener.Addr().String(), files.token, files.cert},
+		{"unreadable tls_ca_file", srv.URL, files.token, filepath.Join(files.dir, "missing.pem")},
+		{"untrusted certificate", srv.URL, files.token, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			cfg := config.Config{Home: files.dir, TLSCAFile: test.ca, Remotes: map[string]config.RemoteSpec{
+				"work": {Kind: config.RemoteDaemon, URL: test.url, TokenFile: test.token},
+			}}
+			specs := ConfiguredEndpoints(cfg, Backend{}, NewRemotes(cfg, nil))
+			var dials atomic.Int32
+			dial := specs[1].Dial
+			specs[1].Dial = func(ctx context.Context) (io.ReadWriteCloser, error) {
+				dials.Add(1)
+				return dial(ctx)
+			}
+			rec := newRecorder()
+			set := openSet(t, rec, specs...)
+			if err := set.Connect("work"); err != nil {
+				t.Fatal(err)
+			}
+			awaitPhase(t, rec, "work", PhaseFailed)
+			time.Sleep(1500 * time.Millisecond)
+			var phases []Phase
+			for _, s := range rec.stampsOf("work") {
+				phases = append(phases, s.Phase)
+			}
+			if !slices.Equal(phases, []Phase{PhaseConnecting, PhaseFailed}) || dials.Load() != 1 {
+				t.Fatalf("phases %v after %d dials, want [connecting failed] after 1 dial", phases, dials.Load())
+			}
+		})
+	}
+}
+
+func TestRelayDoesNotFollowARedirect(t *testing.T) {
+	files := writeRelayFiles(t)
+	srv, requests := startRelayServer(t, files, tls.VersionTLS13, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/rpc" {
+			w.Header().Set("Location", "/elsewhere")
+			w.WriteHeader(http.StatusFound)
+			return
+		}
+		refuseEveryToken(w, r)
+	})
+	if _, err := files.remotes(srv.URL, files.cert).Relay(t.Context(), "work"); err == nil {
+		t.Fatal("a redirected relay connected")
+	}
+	requireRelayTraffic(t, requests, relayRequest{uri: "/rpc", authorization: "Bearer " + files.bearer})
+}
+
+func TestRelayRereadsTheTokenFileAtEveryDial(t *testing.T) {
+	files := writeRelayFiles(t)
+	srv, requests := startRelayServer(t, files, tls.VersionTLS13, refuseEveryToken)
+	remotes := files.remotes(srv.URL, files.cert)
+	if _, err := remotes.Relay(t.Context(), "work"); err == nil {
+		t.Fatal("a refused token connected")
+	}
+	if err := os.WriteFile(files.token, []byte("rotated-relay-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remotes.Relay(t.Context(), "work"); err == nil {
+		t.Fatal("a refused token connected")
+	}
+	requireRelayTraffic(t, requests,
+		relayRequest{uri: "/rpc", authorization: "Bearer " + files.bearer},
+		relayRequest{uri: "/rpc", authorization: "Bearer rotated-relay-token"})
 }
 
 func TestBoxOperationsRefuseADaemonRemote(t *testing.T) {

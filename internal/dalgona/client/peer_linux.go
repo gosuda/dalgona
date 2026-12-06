@@ -69,18 +69,24 @@ func peerSelfNoNewPrivs() (bool, error) {
 
 func peerNoNewPrivs(fd int, pid int) (bool, error) {
 	pidfd, err := unix.GetsockoptInt(fd, unix.SOL_SOCKET, unix.SO_PEERPIDFD)
-	if err != nil {
-		if errors.Is(err, unix.ENOPROTOOPT) {
-			return noNewPrivsPid(pid)
-		}
-		return false, fmt.Errorf("daemon: read peer pidfd: %w", err)
+	if err == nil {
+		defer func() { _ = unix.Close(pidfd) }()
 	}
-	defer func() { _ = unix.Close(pidfd) }()
-	set, readErr := noNewPrivsPid(pid)
+	return heldPeerMark(err, func() (bool, error) { return noNewPrivsPid(pid) }, func() error { return unix.PidfdSendSignal(pidfd, 0, nil, 0) })
+}
+
+func heldPeerMark(pidfdErr error, read func() (bool, error), alive func() error) (bool, error) {
+	if pidfdErr != nil && !errors.Is(pidfdErr, unix.ENOPROTOOPT) {
+		return false, fmt.Errorf("daemon: read peer pidfd: %w", pidfdErr)
+	}
+	set, readErr := read()
 	if readErr != nil {
 		return false, readErr
 	}
-	if sigErr := unix.PidfdSendSignal(pidfd, 0, nil, 0); sigErr != nil {
+	if pidfdErr != nil {
+		return set, nil
+	}
+	if sigErr := alive(); sigErr != nil {
 		return false, fmt.Errorf("daemon: peer changed during check: %w", sigErr)
 	}
 	return set, nil

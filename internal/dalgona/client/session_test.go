@@ -7,10 +7,16 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
 func listenHome(t *testing.T, home string) {
@@ -133,4 +139,58 @@ func TestSessionConnectAfterAReconnectOnlyDials(t *testing.T) {
 		t.Fatalf("connect after a successful reconnect probed or launched: %v", err)
 	}
 	_ = second.Close()
+}
+
+func TestRemoteSessionRefusesDaemonAndDeviceRemotesBeforeDialing(t *testing.T) {
+	var dials atomic.Int32
+	srv := httptest.NewUnstartedServer(http.NotFoundHandler())
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			dials.Add(1)
+		}
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	home := t.TempDir()
+	token := filepath.Join(home, "remote.token")
+	if err := os.WriteFile(token, []byte("token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	machine := strings.Repeat("a", 64)
+	remotes := NewRemotes(config.Config{Home: home, Remotes: map[string]config.RemoteSpec{
+		"work":  {Kind: config.RemoteDaemon, URL: srv.URL, TokenFile: token},
+		"phone": {Kind: config.RemoteDevice, URL: srv.URL, TokenFile: token, MachineID: machine, PublicKeyPin: machine},
+	}}, nil)
+	work, phone := Remote(remotes, "work"), Remote(remotes, "phone")
+	t.Cleanup(func() { _ = errors.Join(work.Close(), phone.Close()) })
+	daemonRefusal := "remote: work is a daemon remote and has no box; connect to it from the desktop client"
+	deviceRefusal := "remote: phone is paired; connect with the terminal machine selector"
+	for _, test := range []struct {
+		name    string
+		connect func(context.Context) (net.Conn, error)
+		want    string
+	}{
+		{"connect work", work.Connect, daemonRefusal},
+		{"reconnect work", work.Reconnect, daemonRefusal},
+		{"connect phone", phone.Connect, deviceRefusal},
+		{"reconnect phone", phone.Reconnect, deviceRefusal},
+	} {
+		conn, err := test.connect(t.Context())
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if err == nil || err.Error() != test.want {
+			t.Errorf("%s = %v, want %q", test.name, err, test.want)
+		}
+	}
+	if got := dials.Load(); got != 0 {
+		t.Fatalf("refused remote sessions reached the server %d times, want 0", got)
+	}
+}
+
+func TestCheckBuildFailsWithoutADaemonToAsk(t *testing.T) {
+	home := shortHome(t)
+	if _, err := CheckBuild(t.Context(), home, "aaaaaaaaaaaaaaaa"); err == nil {
+		t.Fatal("CheckBuild passed a build it could not read")
+	}
 }

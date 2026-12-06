@@ -10,9 +10,11 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -715,4 +717,130 @@ func TestAppServerWebSocketCapabilityTokenSHA256(t *testing.T) {
 			}
 		})
 	}
+}
+
+func refusedUpgradeStatus(t *testing.T, relay *webSocketRelay) int {
+	t.Helper()
+	server := httptest.NewServer(relay)
+	defer server.Close()
+	options := &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": {"Bearer relay-token"}}}
+	ws, response, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), options)
+	if err == nil {
+		_ = ws.CloseNow()
+		t.Fatal("websocket upgrade succeeded")
+	}
+	if response == nil {
+		t.Fatalf("no HTTP response: %v", err)
+	}
+	_ = response.Body.Close()
+	return response.StatusCode
+}
+
+func TestAppServerWebSocketAnswers503WhileShuttingDown(t *testing.T) {
+	t.Parallel()
+	var dialed atomic.Bool
+	relay := &webSocketRelay{
+		dial: func(context.Context) (net.Conn, error) {
+			dialed.Store(true)
+			return nil, errors.New("unexpected dial")
+		},
+		stderr:      io.Discard,
+		tokenDigest: sha256.Sum256([]byte("relay-token")),
+	}
+	relay.shutdown()
+	if status := refusedUpgradeStatus(t, relay); status != 503 {
+		t.Fatalf("status = %d, want 503", status)
+	}
+	if dialed.Load() {
+		t.Fatal("request during shutdown dialed the daemon")
+	}
+}
+
+func TestAppServerWebSocketAnswers503WhenDaemonDialFails(t *testing.T) {
+	t.Parallel()
+	var notes bytes.Buffer
+	relay := &webSocketRelay{
+		dial:        func(context.Context) (net.Conn, error) { return nil, errors.New("dial refused") },
+		stderr:      &notes,
+		tokenDigest: sha256.Sum256([]byte("relay-token")),
+	}
+	if status := refusedUpgradeStatus(t, relay); status != 503 {
+		t.Fatalf("status = %d, want 503 and no upgrade", status)
+	}
+	if !strings.Contains(notes.String(), "dial refused") {
+		t.Fatalf("stderr = %q, want the dial failure", notes.String())
+	}
+}
+
+func TestAppServerWebSocketServerTimeouts(t *testing.T) {
+	t.Parallel()
+	server := newWebSocketServer(t.Context(), http.NotFoundHandler())
+	for _, tc := range []struct {
+		name string
+		got  time.Duration
+		want time.Duration
+	}{
+		{name: "header read", got: server.ReadHeaderTimeout, want: 10 * time.Second},
+		{name: "read", got: server.ReadTimeout, want: 30 * time.Second},
+		{name: "write", got: server.WriteTimeout, want: 60 * time.Second},
+		{name: "idle", got: server.IdleTimeout, want: 120 * time.Second},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s timeout = %v, want %v", tc.name, tc.got, tc.want)
+		}
+	}
+}
+
+func sizedRequest(t *testing.T, method string, size int) string {
+	t.Helper()
+	head := `{"id":1,"method":"` + method + `","params":{"text":"`
+	tail := `"}}`
+	message := head + strings.Repeat("z", size-len(head)-len(tail)) + tail
+	if len(message) != size {
+		t.Fatalf("request is %d bytes, want %d", len(message), size)
+	}
+	return message
+}
+
+func expectNoDaemonBytes(t *testing.T, daemon net.Conn) {
+	t.Helper()
+	n, err := daemon.Read(make([]byte, 1))
+	if n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("daemon read = %d bytes, %v; want no byte and EOF", n, err)
+	}
+}
+
+func TestAppServerWebSocketEnforcesDaemonLineLimit(t *testing.T) {
+	const lineLimit = 16 << 20
+	t.Run("a message of 16 MiB minus 1 byte reaches the daemon", func(t *testing.T) {
+		h, stop := startWebSocketAppServer(t)
+		defer stop()
+		ws, daemon, _ := h.connect()
+		message := sizedRequest(t, "turn/start", lineLimit-1)
+		h.send(ws, websocket.MessageText, message)
+		got, err := daemon.ReadString('\n')
+		if err != nil || got != message+"\n" {
+			t.Fatalf("daemon line = %d bytes, %v; want the %d byte message and one newline", len(got), err, len(message))
+		}
+	})
+	t.Run("a message of 16 MiB is refused", func(t *testing.T) {
+		h, stop := startWebSocketAppServer(t)
+		defer stop()
+		ws, _, daemon := h.connect()
+		_ = ws.Write(t.Context(), websocket.MessageText, []byte(sizedRequest(t, "turn/start", lineLimit)))
+		expectNoDaemonBytes(t, daemon)
+		if _, _, err := ws.Read(t.Context()); err == nil {
+			t.Fatal("websocket stayed open after an over-size message")
+		}
+	})
+	t.Run("a message that injection grows past 16 MiB is refused", func(t *testing.T) {
+		h, stop := startWebSocketAppServer(t, "-c", "model=m")
+		defer stop()
+		ws, _, daemon := h.connect()
+		h.send(ws, websocket.MessageText, sizedRequest(t, "thread/start", lineLimit-1))
+		expectNoDaemonBytes(t, daemon)
+		if _, _, err := ws.Read(t.Context()); websocket.CloseStatus(err) != websocket.StatusMessageTooBig {
+			t.Fatalf("websocket read = %v, want close status 1009", err)
+		}
+	})
 }

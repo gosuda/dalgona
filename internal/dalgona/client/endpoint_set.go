@@ -51,6 +51,7 @@ type (
 		ID    EndpointID
 		Label string
 		Kind  EndpointKind
+		Build string
 		Dial  func(context.Context) (io.ReadWriteCloser, error)
 	}
 
@@ -123,11 +124,22 @@ type phaseNotice struct {
 }
 
 func ConfiguredEndpoints(cfg config.Config, backend Backend, remotes *Remotes) []EndpointSpec {
-	specs := []EndpointSpec{{ID: EndpointID(filepath.Clean(cfg.Home)), Label: "local", Kind: EndpointLocal, Dial: sessionDial(Local(cfg.Home, backend))}}
+	specs := []EndpointSpec{{ID: EndpointID(canonicalHome(filepath.Clean(cfg.Home))), Label: "local", Kind: EndpointLocal, Build: backend.Build, Dial: sessionDial(Local(cfg.Home, backend))}}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Remotes)) {
 		specs = append(specs, remoteEndpoint(name, cfg.Remotes[name], remotes))
 	}
 	return specs
+}
+
+func canonicalHome(home string) string {
+	if resolved, err := filepath.EvalSymlinks(home); err == nil {
+		return resolved
+	}
+	parent := filepath.Dir(home)
+	if parent == home {
+		return home
+	}
+	return filepath.Join(canonicalHome(parent), filepath.Base(home))
 }
 
 func remoteEndpoint(name string, spec config.RemoteSpec, remotes *Remotes) EndpointSpec {
@@ -225,9 +237,15 @@ func (s *EndpointSet) admit(id EndpointID) error {
 func (s *EndpointSet) Connect(id EndpointID) error {
 	s.mu.Lock()
 	e, err := s.lookupLocked(id)
-	if err != nil || e.phase.live() {
+	if err != nil || e.phase == PhaseConnecting || e.phase == PhaseConnected {
 		s.mu.Unlock()
 		return err
+	}
+	if e.phase == PhaseReconnecting {
+		e.stop()
+		s.launchLocked(e, 0, retryLadder[:])
+		s.mu.Unlock()
+		return nil
 	}
 	evicted, err := s.reserveLocked()
 	if err == nil {
@@ -404,9 +422,13 @@ func (s *EndpointSet) leastRecentIdleLocked() *endpoint {
 }
 
 func (s *EndpointSet) startLocked(e *endpoint, phase Phase, cause error, delay time.Duration, ladder []time.Duration) {
+	s.setPhaseLocked(e, phase, cause)
+	s.launchLocked(e, delay, ladder)
+}
+
+func (s *EndpointSet) launchLocked(e *endpoint, delay time.Duration, ladder []time.Duration) {
 	ctx, stop := context.WithCancel(s.ctx)
 	e.stop = stop
-	s.setPhaseLocked(e, phase, cause)
 	s.tasks.Add(1)
 	go s.campaign(ctx, stop, e, delay, ladder)
 }
@@ -424,7 +446,7 @@ func (s *EndpointSet) attempt(ctx context.Context, e *endpoint, retriesLeft int)
 	if !ok {
 		return false
 	}
-	err := l.open(ctx, e.spec.Dial, s.protocol)
+	err := l.open(ctx, e.spec.Dial, e.spec.Build, s.protocol)
 	retry, discard := s.settle(ctx, e, l, err, retriesLeft)
 	if discard {
 		_ = l.close()
@@ -543,7 +565,7 @@ type link struct {
 	caps        rpc.Capabilities
 }
 
-func (l *link) open(ctx context.Context, dial func(context.Context) (io.ReadWriteCloser, error), protocol EndpointProtocol) error {
+func (l *link) open(ctx context.Context, dial func(context.Context) (io.ReadWriteCloser, error), build string, protocol EndpointProtocol) error {
 	ctx, cancel := context.WithTimeout(ctx, attemptDeadline)
 	defer cancel()
 	rwc, err := dial(ctx)
@@ -552,14 +574,14 @@ func (l *link) open(ctx context.Context, dial func(context.Context) (io.ReadWrit
 		return err
 	}
 	l.conn = rpc.Dial(l.route.ctx, rwc, l.route)
-	if err = l.initialize(ctx, protocol); err != nil {
+	if err = l.initialize(ctx, build, protocol); err != nil {
 		_ = l.close()
 		return err
 	}
 	return nil
 }
 
-func (l *link) initialize(ctx context.Context, protocol EndpointProtocol) error {
+func (l *link) initialize(ctx context.Context, build string, protocol EndpointProtocol) error {
 	if protocol == ProtocolTUI {
 		params := rpc.InitializeParams{ClientInfo: rpc.ClientInfo{Name: "dalgona", Title: "dalgona TUI", Version: config.Version()}}
 		if err := l.conn.Initialize(ctx, params, &l.initialized); err != nil {
@@ -569,10 +591,14 @@ func (l *link) initialize(ctx context.Context, protocol EndpointProtocol) error 
 	}
 	var err error
 	l.native, l.caps, err = handshake(ctx, l.conn)
-	if err == nil {
-		l.conn.EnableRequestCancellation()
+	if err != nil {
+		return err
 	}
-	return err
+	if running := l.caps.BackendBuild; running != "" && build != "" && running != build {
+		return &BuildMismatchError{Running: running, Own: build}
+	}
+	l.conn.EnableRequestCancellation()
+	return nil
 }
 
 func (l *link) close() error {

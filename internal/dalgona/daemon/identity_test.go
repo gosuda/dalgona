@@ -27,16 +27,14 @@ func identityServe(build string, pid int, retireCancel func()) func(context.Cont
 	startedAt := time.Now().Format(time.RFC3339Nano)
 	return func(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host) error {
 		extensions := map[string]rpcserver.Extension{}
-		if build != "" {
-			extensions[client.MethodIdentity] = func(context.Context, jsontext.Value) (jsontext.Value, error) {
-				reply, err := json.Marshal(identityReply{
-					Build: build, PID: pid, Version: "test", StartedAt: startedAt,
-				})
-				if err != nil {
-					return nil, err
-				}
-				return jsontext.Value(reply), nil
+		extensions[client.MethodIdentity] = func(context.Context, jsontext.Value) (jsontext.Value, error) {
+			reply, err := json.Marshal(identityReply{
+				Build: build, PID: pid, Version: "test", StartedAt: startedAt,
+			})
+			if err != nil {
+				return nil, err
 			}
+			return jsontext.Value(reply), nil
 		}
 		extensions[client.MethodRetire] = func(context.Context, jsontext.Value) (jsontext.Value, error) {
 			retireCancel()
@@ -46,13 +44,13 @@ func identityServe(build string, pid int, retireCancel func()) func(context.Cont
 	}
 }
 
-func startServe(t *testing.T, parent context.Context, home string, serve func(context.Context, io.ReadWriteCloser, *agent.Host) error) (context.CancelFunc, <-chan error) {
+func startServe(t *testing.T, parent context.Context, home string, serve ServeFunc, after ...RecoveredFunc) (context.CancelFunc, <-chan error) {
 	t.Helper()
 	t.Setenv("DALGONA_HOME", home)
 	listening := observeListen(t)
 	ctx, cancel := context.WithCancel(parent)
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, home, appHost, serve) }()
+	go func() { done <- Run(ctx, home, appHost, serve, after...) }()
 	select {
 	case err := <-done:
 		t.Fatalf("Run returned before it listened: %v", err)
@@ -74,6 +72,19 @@ func TestCheckBuildTreatsMethodNotFoundAsUnknownBuild(t *testing.T) {
 	}
 	if mismatch.Running != client.UnknownPreIdentityBuild {
 		t.Fatalf("mismatch running = %q, want %q", mismatch.Running, client.UnknownPreIdentityBuild)
+	}
+}
+
+func TestCheckBuildAcceptsAnEmptyDaemonIdentity(t *testing.T) {
+	home := shortHome(t)
+	cancel, done := startServe(t, t.Context(), home, identityServe("", os.Getpid(), func() {}))
+	defer stopRun(t, cancel, done)
+	info, err := client.CheckBuild(t.Context(), home, "0123456789abcdef")
+	if err != nil {
+		t.Fatalf("client.CheckBuild with an empty daemon identity = %v, want no error", err)
+	}
+	if info.Build != "" || info.PID != os.Getpid() {
+		t.Fatalf("client.CheckBuild info = %+v, want the empty build of pid %d", info, os.Getpid())
 	}
 }
 

@@ -176,10 +176,10 @@ func runUntilClosed(t *testing.T, svc *Service) {
 	t.Helper()
 	runErr := make(chan error, 1)
 	go func() { runErr <- svc.Run(context.Background()) }()
-	time.Sleep(50 * time.Millisecond)
-	if got := svc.Status(); !got.Enabled || !got.Running {
-		t.Fatalf("status = %+v", got)
-	}
+	waitFor(t, "service start", func() bool {
+		got := svc.Status()
+		return got.Enabled && got.Running
+	})
 	if closeErr := svc.Close(context.Background()); closeErr != nil {
 		t.Fatalf("Close: %v", closeErr)
 	}
@@ -190,6 +190,32 @@ func runUntilClosed(t *testing.T, svc *Service) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not return after Close")
+	}
+}
+
+func TestPollIntervalFollowsIntakeMode(t *testing.T) {
+	cases := []struct {
+		name     string
+		relayURL string
+		want     time.Duration
+	}{
+		{"nonrelay mode polls at the configured interval", "", 120 * time.Second},
+		{"webhook mode reconciles every 900 seconds", "https://relay.example.test", 900 * time.Second},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := enabledConfig()
+			cfg.PollInterval = 120 * time.Second
+			cfg.RelayURL = tc.relayURL
+			svc, err := New(context.Background(), cfg, fakeDeps(t, t.TempDir()))
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			defer func() { _ = svc.Close(context.Background()) }()
+			if got := svc.pollerConfig().Interval; got != tc.want {
+				t.Fatalf("poll interval = %v, want %v", got, tc.want)
+			}
+		})
 	}
 }
 

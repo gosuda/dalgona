@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
@@ -174,6 +178,9 @@ func (s *Scheduler) runNode(ctx context.Context, host *agent.Host, run GraphRun,
 	if remaining.Tokens <= 0 || remaining.CostUSDMicros <= 0 {
 		return errJobBudget
 	}
+	if err := checkClaims(run.Workspace, node); err != nil {
+		return err
+	}
 	before, err := run.Changes(ctx, run.Workspace)
 	if err != nil {
 		return err
@@ -190,6 +197,14 @@ func (s *Scheduler) runNode(ctx context.Context, host *agent.Host, run GraphRun,
 	if !result.Usage.within(run.Limit) {
 		return errJobBudget
 	}
+	if err := acceptNode(ctx, run, node, before, out.Text); err != nil {
+		return err
+	}
+	result.Outputs[node.ID], result.Final = out.Text, out.Text
+	return nil
+}
+
+func acceptNode(ctx context.Context, run GraphRun, node graph.Node, before map[string]string, output string) error {
 	after, err := run.Changes(ctx, run.Workspace)
 	if err != nil {
 		return err
@@ -197,7 +212,12 @@ func (s *Scheduler) runNode(ctx context.Context, host *agent.Host, run GraphRun,
 	if path, outside := outsideClaims(node.Writes, before, after); outside {
 		return fmt.Errorf("graph: node %q wrote outside its claims at %q", node.ID, path)
 	}
-	result.Outputs[node.ID], result.Final = out.Text, out.Text
+	if err := checkClaims(run.Workspace, node); err != nil {
+		return err
+	}
+	if len(node.Schema) > 0 && !graph.OutputMatches(node.Schema, output) {
+		return fmt.Errorf("graph: node %q output does not match its schema", node.ID)
+	}
 	return nil
 }
 
@@ -228,6 +248,41 @@ func claimed(writes []string, path string) bool {
 		}
 	}
 	return false
+}
+
+func checkClaims(workspace string, node graph.Node) error {
+	root := ""
+	for _, claim := range node.Writes {
+		if claim == "." {
+			continue
+		}
+		if root == "" {
+			canonical, err := filepath.EvalSymlinks(workspace)
+			if err != nil {
+				return fmt.Errorf("daltoki: resolve workspace: %w", err)
+			}
+			root = canonical
+		}
+		if !staysInside(root, claim) {
+			return fmt.Errorf("graph: node %q has invalid write path %q", node.ID, claim)
+		}
+	}
+	return nil
+}
+
+func staysInside(root, claim string) bool {
+	for path := filepath.Join(root, filepath.FromSlash(claim)); path != root; path = filepath.Dir(path) {
+		_, err := os.Lstat(path)
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
+			continue
+		}
+		if err != nil {
+			return false
+		}
+		resolved, err := filepath.EvalSymlinks(path)
+		return err == nil && strings.HasPrefix(resolved, root+string(filepath.Separator))
+	}
+	return true
 }
 
 type HostNodes struct{}

@@ -1,10 +1,14 @@
 package acp
 
 import (
+	"bufio"
+	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"io"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,8 +38,8 @@ func TestInitializeMissingProtocolVersion(t *testing.T) {
 	id := jsontext.Value("1")
 	f.ed.raw(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientCapabilities":{}}}`)
 	err := f.ed.failure(id)
-	if err.Code != codeInvalidParams {
-		t.Fatalf("code = %d, want %d", err.Code, codeInvalidParams)
+	if err.Code != codeInvalidParams || err.Message != "missing protocolVersion" {
+		t.Fatalf("error = %+v, want code %d message %q", err, codeInvalidParams, "missing protocolVersion")
 	}
 	if f.d.count("initialize") != 0 {
 		t.Fatal("a rejected initialize must not reach the daemon")
@@ -89,11 +93,57 @@ func TestMalformedLineRejected(t *testing.T) {
 	f := newFixture(t)
 	f.ed.raw("{not json")
 	m := f.ed.next()
-	if m.Method != "" || m.Error == nil {
-		t.Fatalf("expected an error response, got %+v", m)
+	if m.Method != "" || m.Error == nil || m.Error.Code != -32700 || string(m.ID) != "null" {
+		t.Fatalf("reply to a non-JSON line = %+v, want code -32700 with id null", m)
 	}
-	if m.Error.Code != codeParse && m.Error.Code != codeInvalidRequest {
-		t.Fatalf("error code = %d", m.Error.Code)
+}
+
+func TestSessionRequestsNeedTheirKeyParameter(t *testing.T) {
+	f := newFixture(t)
+	f.initialize()
+	f.ed.raw(`{"jsonrpc":"2.0","id":101,"method":"session/new","params":{"mcpServers":[]}}`)
+	if err := f.ed.failure(jsontext.Value("101")); err.Code != -32602 || err.Message != "missing cwd" {
+		t.Fatalf("session/new without cwd: %+v, want -32602 missing cwd", err)
+	}
+	f.ed.raw(`{"jsonrpc":"2.0","id":102,"method":"session/load","params":{"cwd":"/work","mcpServers":[]}}`)
+	if err := f.ed.failure(jsontext.Value("102")); err.Code != -32602 || err.Message != "missing sessionId" {
+		t.Fatalf("session/load without sessionId: %+v, want -32602 missing sessionId", err)
+	}
+	if f.d.count("thread/start") != 0 || f.d.count("thread/resume") != 0 {
+		t.Fatal("a request without its key parameter reached the daemon")
+	}
+}
+
+func TestNotificationGetsNoReply(t *testing.T) {
+	f := newFixture(t)
+	f.ed.raw(`{"jsonrpc":"2.0","method":"session/unknown","params":{}}`)
+	f.ed.raw(`{"jsonrpc":"2.0","method":"session/new","params":{"cwd":"/work","mcpServers":[]}}`)
+	id := f.ed.request("session/mode", map[string]any{"sessionId": "s"})
+	if err := f.ed.failure(id); err.Code != -32601 {
+		t.Fatalf("unknown method request: %+v, want -32601", err)
+	}
+	_ = f.ed.in.Close()
+	if err := f.finish(); err != nil {
+		t.Fatalf("Serve returned %v", err)
+	}
+	for line := range f.ed.lines {
+		t.Fatalf("the adapter answered a notification: %s", line)
+	}
+}
+
+func TestLineLimitIsSixteenMebibytes(t *testing.T) {
+	const limit = 16 << 20
+	prefix, suffix := `{"jsonrpc":"2.0","id":1,"method":"x/pad","params":{"pad":"`, `"}}`
+	fill := limit - 1 - len(prefix) - len(suffix)
+	f := newFixture(t)
+	go func() { _, _ = io.WriteString(f.ed.in, prefix+strings.Repeat("a", fill)+suffix+"\n") }()
+	if err := f.ed.failure(jsontext.Value("1")); err.Code != -32601 {
+		t.Fatalf("a %d byte line: %+v, want -32601 for its unknown method", limit-1, err)
+	}
+	over := prefix + strings.Repeat("a", fill+1) + suffix + "\n"
+	dial := func(context.Context) (io.ReadWriteCloser, error) { return nil, errors.New("no daemon") }
+	if err := Serve(t.Context(), strings.NewReader(over), io.Discard, Options{Dial: dial}); !errors.Is(err, bufio.ErrTooLong) {
+		t.Fatalf("Serve with a %d byte line returned %v, want bufio.ErrTooLong", limit, err)
 	}
 }
 
@@ -105,15 +155,15 @@ func TestNonRequestRejected(t *testing.T) {
 	if m.Method != "" || m.Error == nil {
 		t.Fatalf("expected an error response, got %+v", m)
 	}
-	if m.Error.Code != codeInvalidRequest {
-		t.Fatalf("error code = %d, want %d", m.Error.Code, codeInvalidRequest)
+	if m.Error.Code != codeInvalidRequest || string(m.ID) != "null" {
+		t.Fatalf("reply to null = %+v, want code %d with id null", m, codeInvalidRequest)
 	}
 	m = f.ed.next()
 	if m.Method != "" || m.Error == nil {
 		t.Fatalf("expected an error response, got %+v", m)
 	}
-	if m.Error.Code != codeInvalidRequest {
-		t.Fatalf("error code = %d, want %d", m.Error.Code, codeInvalidRequest)
+	if m.Error.Code != codeInvalidRequest || string(m.ID) != "null" {
+		t.Fatalf("reply to {} = %+v, want code %d with id null", m, codeInvalidRequest)
 	}
 }
 

@@ -149,6 +149,39 @@ func writeFile(t *testing.T, path, content string) {
 	}
 }
 
+func TestCommitKeepsHeadWhenNodeCommittedItsWork(t *testing.T) {
+	ctx := context.Background()
+	remoteBase := t.TempDir() + string(filepath.Separator)
+	seedRemote(t, remoteBase)
+	repo := github.Repository{Owner: "octo", Name: "repo"}
+	trees := NewWorktrees(t.TempDir(), remoteBase, nil)
+	tree, err := trees.Prepare(ctx, WorktreeRequest{JobID: "j-1", Repository: repo, Base: "main", Branch: "daltoki/j-1"})
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	writeFile(t, filepath.Join(tree.Dir, "fix.go"), "package fix\n")
+	if _, addErr := runGit(ctx, tree.Dir, nil, "add", "--all"); addErr != nil {
+		t.Fatalf("node add: %v", addErr)
+	}
+	if _, nodeErr := runGit(ctx, tree.Dir, nil, "-c", "user.name=node", "-c", "user.email=node@example.test", "commit", "--quiet", "--message", "node work"); nodeErr != nil {
+		t.Fatalf("node commit: %v", nodeErr)
+	}
+	head, err := runGit(ctx, tree.Dir, nil, "rev-parse", "HEAD")
+	if err != nil {
+		t.Fatalf("rev-parse: %v", err)
+	}
+	if changes, changesErr := trees.Changes(ctx, tree.Dir); changesErr != nil || len(changes) != 1 {
+		t.Fatalf("changes = %v, %v", changes, changesErr)
+	}
+	commit, err := trees.Commit(ctx, tree.Dir, "Fix #7: crash")
+	if err != nil {
+		t.Fatalf("Commit after node commit: %v", err)
+	}
+	if commit != strings.TrimSpace(head) {
+		t.Fatalf("commit = %q, want node head %q", commit, strings.TrimSpace(head))
+	}
+}
+
 func TestChangesSeesCommittedWork(t *testing.T) {
 	ctx := context.Background()
 	remoteBase := t.TempDir() + string(filepath.Separator)

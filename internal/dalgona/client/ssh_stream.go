@@ -111,7 +111,7 @@ func sshIdentify(ctx context.Context, stream *sshStream, expected string) (strin
 		return "", fmt.Errorf("SSH bridge did not report its daemon identity: %w", err)
 	}
 	if reply.Version != rpc.MachineVersion {
-		return "", refusal{errors.New("SSH bridge did not report a compatible daemon identity; update the remote CLI")}
+		return "", refusal{errMachineProtocol}
 	}
 	if err := machineReplyError(expected, reply); err != nil {
 		return "", refusal{err}

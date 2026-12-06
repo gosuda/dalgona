@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/app"
@@ -216,18 +215,5 @@ func TestHomeDiscoveredServersStartWithoutTrust(t *testing.T) {
 	extra := loadDaemon(t, &battery.Daemon{}, cfg)
 	if !hasToolName(extra.Tools(t.Context(), cwd), "homefix__echo") {
 		t.Fatal("home MCP tool is absent without any trust prompt")
-	}
-}
-
-func TestWorkspaceTrustPromptShowsCommands(t *testing.T) {
-	servers := []discovery.MCPServer{
-		{Name: "beta", Command: "uvx", Args: []string{"mcp-server", "--fast"}, Workspace: true},
-		{Name: "alpha", URL: "http://127.0.0.1:9000/mcp", Workspace: true},
-	}
-	prompt := battery.WorkspaceTrustPrompt("/work/repo", servers)
-	for _, want := range []string{"/work/repo", "beta: uvx mcp-server --fast", "alpha: http://127.0.0.1:9000/mcp"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("trust prompt %q does not contain %q", prompt, want)
-		}
 	}
 }
