@@ -439,16 +439,39 @@ desktop-package:
     mkdir -p dist
     out="dist/dalgona-gui_${version}_${arch}.deb"
     dpkg-deb --root-owner-group -Zxz --build "$root" "$out"
-    contents=$(dpkg-deb --contents "$out")
-    for path in ./usr/bin/dalgona-gui ./usr/lib/dalgona-gui/dalgona ./usr/share/applications/dalgona.desktop ./usr/share/icons/hicolor/scalable/apps/dalgona.svg ./usr/share/doc/dalgona-gui/copyright; do
-        grep -q " $path\$" <<<"$contents" || { echo "desktop-package: $out lacks $path" >&2; exit 1; }
-    done
+    "{{just_executable()}}" --justfile "{{justfile()}}" desktop-deb-check "$out"
     if command -v desktop-file-validate >/dev/null; then
         desktop-file-validate "$root/usr/share/applications/dalgona.desktop"
     else
         echo "desktop-package: desktop-file-validate is not installed; the desktop entry is not validated" >&2
     fi
     echo "desktop-package: $out assembled; install, upgrade, launch and uninstall tests need a clean Ubuntu 24.04 system and did not run"
+
+[private]
+desktop-deb-check deb:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    deb={{quote(deb)}}
+    dir=$(mktemp -d)
+    trap 'rm -rf "$dir"' EXIT
+    dpkg-deb --extract "$deb" "$dir"
+    for path in usr/bin/dalgona-gui usr/lib/dalgona-gui/dalgona usr/share/applications/dalgona.desktop usr/share/icons/hicolor/scalable/apps/dalgona.svg usr/share/doc/dalgona-gui/copyright; do
+        test -f "$dir/$path" || { echo "desktop-package: $deb lacks $path" >&2; exit 1; }
+    done
+    head=$(git rev-parse HEAD)
+    for path in usr/bin/dalgona-gui usr/lib/dalgona-gui/dalgona; do
+        revision=$(go version -m "$dir/$path" | awk '$1 == "build" && index($2, "vcs.revision=") == 1 { print substr($2, 14) }')
+        [ "$revision" = "$head" ] || { echo "desktop-package: $path in $deb is built from revision '$revision', not from HEAD $head" >&2; exit 1; }
+        if libs=$(ldd "$dir/$path" 2>&1); then
+            if grep -Ei 'webkit|webview|chromium|libcef|electron|qtwebengine' <<<"$libs" >&2; then
+                echo "desktop-package: $path in $deb links a web engine" >&2
+                exit 1
+            fi
+        elif ! grep -q 'not a dynamic executable' <<<"$libs"; then
+            echo "desktop-package: cannot list the libraries of $path in $deb: $libs" >&2
+            exit 1
+        fi
+    done
 
 verify-go: fmt-check vet lint test vuln
 
@@ -552,18 +575,8 @@ live-up-dalgona:
 live-down-dal:
     #!/usr/bin/env bash
     set -uo pipefail
-    w={{quote(live_root_dal)}}
     source internal/llmstub/live-workspace.sh
-    status=0
-    for name in llmstub; do
-        f="$w/$name.pid"; [ -e "$f" ] || continue
-        pid=$(cat "$f")
-        cmd=$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" || true)
-        case "$cmd" in "$w/bin/"*) kill -TERM "$pid" ;; *) rm -f "$f"; continue ;; esac
-        for _ in $(seq 60); do live_pid_running "$pid" || break; sleep 0.1; done
-        if live_pid_running "$pid"; then echo "live-down-dal: $name pid $pid still running after 6 s" >&2; status=1; else rm -f "$f"; fi
-    done
-    exit $status
+    stop_live_pids dal {{quote(live_root_dal)}} llmstub
 
 live-down-dalgona:
     #!/usr/bin/env bash
@@ -571,14 +584,7 @@ live-down-dalgona:
     w={{quote(live_root_dalgona)}}
     source internal/llmstub/live-workspace.sh
     status=0
-    for name in web daemon llmstub; do
-        f="$w/$name.pid"; [ -e "$f" ] || continue
-        pid=$(cat "$f")
-        cmd=$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" || true)
-        case "$cmd" in "$w/bin/"*) kill -TERM "$pid" ;; *) rm -f "$f"; continue ;; esac
-        for _ in $(seq 60); do live_pid_running "$pid" || break; sleep 0.1; done
-        if live_pid_running "$pid"; then echo "live-down-dalgona: $name pid $pid still running after 6 s" >&2; status=1; else rm -f "$f"; fi
-    done
+    stop_live_pids dalgona "$w" web daemon llmstub || status=1
     pkill -TERM -x -f "$w/bin/dalgona daemon" || true
     tmux -L dglive kill-server 2>/dev/null || true
     for _ in $(seq 50); do test -S "$w/dalgona/dalgona.sock" || break; sleep 0.1; done
