@@ -6,9 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"oss.terrastruct.com/d2/d2renderers/d2fonts"
 	"oss.terrastruct.com/d2/lib/svg"
-	"oss.terrastruct.com/d2/lib/textmeasure"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 )
@@ -36,7 +34,7 @@ type markdownLayout struct {
 }
 
 type markdownPen struct {
-	ruler  *textmeasure.Ruler
+	faces  *TextFaces
 	base   int
 	layout *markdownLayout
 	y      float64
@@ -53,7 +51,7 @@ const (
 	shadeAlpha       = 0.1
 )
 
-func layoutMarkdown(source string, size int, ruler *textmeasure.Ruler) (*markdownLayout, error) {
+func layoutMarkdown(source string, size int, faces *TextFaces) (*markdownLayout, error) {
 	identity, err := document.LocalDraft("figure", "", "d2-label")
 	if err != nil {
 		return nil, err
@@ -62,7 +60,7 @@ func layoutMarkdown(source string, size int, ruler *textmeasure.Ruler) (*markdow
 	if err != nil {
 		return nil, err
 	}
-	p := &markdownPen{ruler: ruler, base: size, layout: &markdownLayout{}}
+	p := &markdownPen{faces: faces, base: size, layout: &markdownLayout{}}
 	for i := range doc.Len() {
 		if i > 0 {
 			p.y += p.em(1)
@@ -214,19 +212,7 @@ func (p *markdownPen) place(run markdownRun) {
 }
 
 func (p *markdownPen) measure(run markdownRun) float64 {
-	family := d2fonts.SourceSansPro
-	if run.mono {
-		family = d2fonts.SourceCodePro
-	}
-	style := d2fonts.FONT_STYLE_REGULAR
-	switch {
-	case run.weight >= 600:
-		style = d2fonts.FONT_STYLE_BOLD
-	case run.italic:
-		style = d2fonts.FONT_STYLE_ITALIC
-	}
-	width, _ := p.ruler.MeasurePrecise(family.Font(run.size, style), run.text)
-	return width
+	return float64(p.faces.Face(run.weight, run.mono).MeasureText(run.text, float32(run.size)).Width)
 }
 
 func (p *markdownPen) code(b document.Block, indent float64) {

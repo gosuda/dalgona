@@ -58,7 +58,7 @@ func drawMark(gtx layout.Context, shaper *text.Shaper, name theme.Name, m Mark) 
 		if m.Size < markSmallBelow {
 			list = marks.small
 		}
-		canvas := figure.NewCanvas(list, shaper, figure.Faces{Sans: platform.ProseFace, Mono: platform.CodeFace})
+		canvas := figure.NewCanvas(list, shaper, figure.Faces{Sans: platform.ProseFace, Mono: platform.FigureCodeFace})
 		canvas.Zoom = float32(m.Size) / list.Width
 		return canvas.Layout(gtx)
 	})

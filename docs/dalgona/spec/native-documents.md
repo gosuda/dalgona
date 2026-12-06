@@ -364,6 +364,9 @@ Authored SVG gradients are document content and MAY retain their colors.
 The interface chrome MUST continue to obey the design system's prohibition on gradients.
 
 Diagram label measurement MUST use the same bundled fonts as figure rendering.
+Each figure engine MUST measure a label with the face that draws it.
+Prose uses Hanken Grotesk, code uses Source Code Pro, and Hangul in both uses Pretendard.
+The measured width of a label MUST equal its drawn width within 0.5 px.
 The adapter MUST replace byte-count approximations that clip Hangul or mixed-script labels.
 All supported diagrams MUST fit their declared bounds without losing labels, edges, or arrowheads.
 
@@ -373,9 +376,9 @@ Retry MUST follow the worker restart policy in D11.
 
 Status: `internal/dalgona/gui/figure` compiles D2 with the bundled dagre layout.
 It refuses D2 imports, icons, and image shapes, sketch mode, fill patterns, and other layout engines at their source spans.
-D2 Markdown labels are parsed by the `internal/dalgona/gui/document` model and laid out as native text runs measured with the D2 Source Sans Pro faces.
+D2 Markdown labels are parsed by the `internal/dalgona/gui/document` model and laid out as native text runs measured with the bundled figure faces.
 `internal/dalgona/gui/figure/math` parses and lays out D2 LaTeX labels. It draws them as glyph outlines. The formula source is the semantic label.
-It runs the vendored Mermaid, elkjs, entities, nomnoml, and graphre bundles in QuickJS without a host API.
+It runs the vendored Mermaid, elkjs, entities, nomnoml, and graphre bundles in QuickJS. The only host API is the text measure function `__measureText`.
 The files `js/SHA256SUMS` and `js/NOTICE` pin the bytes, versions, and licenses of these bundles.
 A test compares each version and integrity string in `js/NOTICE` with `web/pnpm-lock.yaml`.
 The owned decoder changes raw SVG and engine SVG into a validated display list.
@@ -384,9 +387,17 @@ Thus even-odd fills and radial gradients become raster tiles.
 Masks and clips are decomposed into exact trapezoid regions, so overlapping mask shapes, partial luminance or alpha, and `evenodd` clip children keep their meaning.
 A gradient inside a mask is drawn in bands of 1/64 of its offset. At most one mask gradient may shade one area.
 D2 sequence-diagram groups use multiply blending. The decoder draws the group under its backdrop. It replays the backdrop inside the group tinted by the multiply factor.
-Nomnoml and D2 measure labels with the D2 Source Sans Pro faces.
-`Canvas` shapes labels with the prose face and the code face of the interface. Thus the measured width and the drawn width of a label can be different.
-The Mermaid bundle keeps its own width estimate.
+`figure.TextFaces` measures all figure text.
+For each weight, it selects the primary face and the Pretendard face with the CSS weight rules of the Gio shaper.
+Gio v0.10.3 draws a weight that is not a multiple of 100 from 100 to 900 at 400, so `TextFaces` measures it at 400 too.
+D2 measures each text of the graph with these faces and gives the sizes to its layout without the D2 ruler.
+The nomnoml canvas and the Mermaid bundle call the host function `__measureText`.
+After the loader checks the pinned bytes, it replaces the Mermaid width estimates `measureTextWidth` and `estimateMonoTextWidth` with this call.
+`Canvas` draws labels with `platform.ProseFace` and `platform.FigureCodeFace`. These faces use only bundled fonts, so the drawn face is the measured face.
+Figure export draws text with the same `TextFaces`.
+`mermaid_fonts_test.go` holds the Hangul fit fixtures for Mermaid node and edge labels. Each measured width equals the drawn width within 0.5 px.
+A `gui` test compares `TextFaces` with the Gio shaper at seven weights within 0.5 px.
+The renderer font manifest hashes the math face and each weight of the prose, code, and Hangul faces.
 `mermaid_conformance_test.go` holds the Mermaid conformance fixtures. Each family has one nested or composite fixture and one fixture for each direction that the pinned engine supports.
 Each fixture checks the labels, the edge counts, the bounds, and the paint of two themes.
 `testdata/engine-inventory.txt` lists each element, attribute, style property, at-rule, and filter primitive that the engines emit for the fixture corpus.

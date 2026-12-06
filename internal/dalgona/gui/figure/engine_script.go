@@ -16,7 +16,6 @@ import (
 	"unicode/utf8"
 
 	"modernc.org/quickjs"
-	"oss.terrastruct.com/d2/d2renderers/d2fonts"
 )
 
 //go:embed js
@@ -100,7 +99,92 @@ func loadModule(_ *quickjs.VM, name string) (string, error) {
 	if name == commonJSModules {
 		return "const module = { exports: {} }; const exports = module.exports;\n" + string(data) + "\nexport default module.exports;", nil
 	}
+	if name == scriptModules["beautiful-mermaid"] {
+		return measuredMermaid(string(data))
+	}
 	return string(data), nil
+}
+
+const measureFunction = "__measureText"
+
+var mermaidMeasures = [...]struct{ estimate, measured string }{
+	{
+		estimate: `function measureTextWidth(text, fontSize, fontWeight) {
+  const baseRatio = fontWeight >= 600 ? 0.6 : fontWeight >= 500 ? 0.57 : 0.54;
+  let totalWidth = 0;
+  for (const char of text) {
+    totalWidth += getCharWidth(char);
+  }
+  const minPadding = fontSize * 0.15;
+  return totalWidth * fontSize * baseRatio + minPadding;
+}`,
+		measured: `function measureTextWidth(text, fontSize, fontWeight) {
+  return __measureText(String(text), fontSize, fontWeight, false);
+}`,
+	},
+	{
+		estimate: `function estimateMonoTextWidth(text, fontSize) {
+  return text.length * fontSize * 0.6;
+}`,
+		measured: `function estimateMonoTextWidth(text, fontSize) {
+  return __measureText(String(text), fontSize, 400, true);
+}`,
+	},
+}
+
+func measuredMermaid(source string) (string, error) {
+	for _, m := range mermaidMeasures {
+		if strings.Count(source, m.estimate) != 1 {
+			return "", fmt.Errorf("the Mermaid bundle lacks the width estimate %q that the bundled faces replace", firstLine(m.estimate))
+		}
+		source = strings.Replace(source, m.estimate, m.measured, 1)
+	}
+	return source, nil
+}
+
+func registerMeasure(vm *quickjs.VM, faces *TextFaces) error {
+	return vm.RegisterHostFunc(measureFunction, func(args []any) (any, error) {
+		m, err := parseMeasure(args)
+		if err != nil {
+			return nil, err
+		}
+		if !(m.size > 0 && m.size <= CoordinateLimit) {
+			return nil, fmt.Errorf("figure text size %v is outside 0 to %d px", m.size, CoordinateLimit)
+		}
+		return float64(faces.Face(int(m.weight), m.mono).MeasureText(m.text, float32(m.size)).Width), nil
+	})
+}
+
+type measureCall struct {
+	text         string
+	size, weight float64
+	mono         bool
+}
+
+func parseMeasure(args []any) (measureCall, error) {
+	if len(args) != 4 {
+		return measureCall{}, fmt.Errorf("%s takes text, size, weight, and mono; it got %d arguments", measureFunction, len(args))
+	}
+	text, isText := args[0].(string)
+	size, isSize := scriptNumber(args[1])
+	weight, isWeight := scriptNumber(args[2])
+	mono, isMono := args[3].(bool)
+	if !isText || !isSize || !isWeight || !isMono {
+		return measureCall{}, fmt.Errorf("%s takes a string, two numbers, and a boolean", measureFunction)
+	}
+	return measureCall{text: text, size: size, weight: weight, mono: mono}, nil
+}
+
+func scriptNumber(v any) (float64, bool) {
+	switch n := v.(type) {
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case float64:
+		return n, true
+	}
+	return 0, false
 }
 
 func newScriptVM() (*quickjs.VM, error) {
@@ -138,8 +222,19 @@ globalThis.__graph = function (text) {
 };
 `
 
-func newMermaidVM() (*quickjs.VM, error) {
+func newMeasuringVM(faces *TextFaces) (*quickjs.VM, error) {
 	vm, err := newScriptVM()
+	if err != nil {
+		return nil, err
+	}
+	if err := registerMeasure(vm, faces); err != nil {
+		return nil, closeOnFailure(vm, fail(FailureEngine, "figure text measurement failed to start: %v", err))
+	}
+	return vm, nil
+}
+
+func newMermaidVM(faces *TextFaces) (*quickjs.VM, error) {
+	vm, err := newMeasuringVM(faces)
 	if err != nil {
 		return nil, err
 	}
@@ -153,8 +248,8 @@ func newMermaidVM() (*quickjs.VM, error) {
 	return vm, nil
 }
 
-func newNomnomlVM() (*quickjs.VM, error) {
-	vm, err := newScriptVM()
+func newNomnomlVM(faces *TextFaces) (*quickjs.VM, error) {
+	vm, err := newMeasuringVM(faces)
 	if err != nil {
 		return nil, err
 	}
@@ -192,20 +287,15 @@ globalThis.__graph = function (text) {
 	walk(__nomnoml.parse(text).root);
 	return nodes + " " + edges;
 };
-globalThis.__render = function (text, table) {
-	var advances = JSON.parse(table);
+globalThis.__render = function (text) {
 	var context = {
 		font: "",
 		measureText: function (s) {
 			var size = /([0-9.]+)(pt|px)/.exec(this.font);
 			var px = size ? parseFloat(size[1]) * (size[2] === "pt" ? 4 / 3 : 1) : 16;
-			var bold = /bold|[6-9]00/.test(this.font) ? 1 : 0;
-			var width = 0;
-			for (var ch of String(s)) {
-				var a = advances[ch] || advances[""];
-				width += a[bold] * px / 100;
-			}
-			return { width: width };
+			var weight = /bold|[6-9]00/.test(this.font) ? 700 : 400;
+			var mono = /mono|code|courier|consolas|menlo/i.test(this.font);
+			return { width: __measureText(String(s), px, weight, mono) };
 		}
 	};
 	var measuring = { createElement: function () { return { getContext: function () { return context; } }; } };
@@ -280,7 +370,7 @@ func mermaidOptions(t Theme) string {
 		b = append(b, ':')
 		b, _ = jsontext.AppendQuote(b, f.color.hex())
 	}
-	return string(b) + `,"font":"Source Sans Pro","transparent":false}`
+	return string(b) + `,"font":"Hanken Grotesk","transparent":false}`
 }
 
 func renderMermaid(ctx context.Context, vm *quickjs.VM, source string, theme Theme) ([]byte, error) {
@@ -327,11 +417,7 @@ func renderNomnoml(ctx context.Context, vm *quickjs.VM, source string, theme The
 	if err := graphSize(ctx, vm, themed); err != nil {
 		return nil, shiftFailure(err)
 	}
-	table, err := advanceTable(themed)
-	if err != nil {
-		return nil, err
-	}
-	out, err := callScript(ctx, vm, "__render", themed, table)
+	out, err := callScript(ctx, vm, "__render", themed)
 	if err != nil {
 		return nil, shiftFailure(err)
 	}
@@ -350,41 +436,4 @@ func shiftFailure(err error) error {
 		f.Message = strings.Replace(f.Message, fmt.Sprintf("line %d", line), fmt.Sprintf("line %d", line-nomnomlThemeLines), 1)
 	}
 	return f
-}
-
-const advanceSize = 100
-
-func advanceTable(source string) (string, error) {
-	ruler, err := d2Ruler()
-	if err != nil {
-		return "", fail(FailureEngine, "label measurement failed to load its fonts: %v", err)
-	}
-	regular := d2fonts.SourceSansPro.Font(advanceSize, d2fonts.FONT_STYLE_REGULAR)
-	bold := d2fonts.SourceSansPro.Font(advanceSize, d2fonts.FONT_STYLE_BOLD)
-	seen := map[rune]bool{}
-	b := []byte(`{"":[`)
-	b = appendAdvance(b, ruler.Measure, regular, bold, "M")
-	b = append(b, ']')
-	for _, r := range source {
-		if seen[r] || r == '\n' || r == utf8.RuneError {
-			continue
-		}
-		seen[r] = true
-		b = append(b, ',')
-		b, _ = jsontext.AppendQuote(b, string(r))
-		b = append(b, ":["...)
-		b = appendAdvance(b, ruler.Measure, regular, bold, string(r))
-		b = append(b, ']')
-	}
-	return string(append(b, '}')), nil
-}
-
-func appendAdvance(b []byte, measure func(d2fonts.Font, string) (int, int), regular, bold d2fonts.Font, s string) []byte {
-	return fmt.Appendf(b, "%d,%d", advance(measure, regular, s), advance(measure, bold, s))
-}
-
-func advance(measure func(d2fonts.Font, string) (int, int), font d2fonts.Font, s string) int {
-	with, _ := measure(font, "x"+s+"x")
-	without, _ := measure(font, "xx")
-	return max(with-without, 0)
 }

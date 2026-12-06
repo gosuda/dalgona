@@ -21,8 +21,25 @@ var testFonts = sync.OnceValue(func() Fonts {
 		}
 		return data
 	}
-	return Fonts{Math: read("STIXTwoMath-Regular.otf"), Text: [][]byte{read("HankenGrotesk-400.ttf"), read("Pretendard-400.otf")}}
+	return Fonts{
+		Math:   read("STIXTwoMath-Regular.otf"),
+		Sans:   map[int][]byte{400: read("HankenGrotesk-400.ttf"), 600: read("HankenGrotesk-600.ttf"), 700: read("HankenGrotesk-700.ttf")},
+		Mono:   map[int][]byte{400: read("SourceCodePro-400.ttf"), 700: read("SourceCodePro-700.ttf")},
+		Hangul: map[int][]byte{400: read("Pretendard-400.otf"), 600: read("Pretendard-600.otf"), 700: read("Pretendard-700.otf")},
+	}
 })
+
+var testSources = sync.OnceValues(func() (faceSource, formulaSource) { return testFonts().sources() })
+
+func testFaces(t *testing.T) *TextFaces {
+	t.Helper()
+	source, _ := testSources()
+	faces, err := source()
+	if err != nil {
+		t.Fatalf("load the bundled figure faces: %v", err)
+	}
+	return faces
+}
 
 const (
 	testChildWrongNonce = "--test-figure-child-wrong-nonce"

@@ -33,7 +33,7 @@ var fallbackCorpus = map[string][]corpusCluster{
 		{"\u845B\U000E0100", 2, drawnAsFallbackBox}, {"x", 1, drawnByCatalog},
 	},
 	"emoji variation sequence": {
-		{"\u2764\uFE0F", 2, drawnAsFallbackBox}, {"x", 1, drawnByCatalog},
+		{"\u2764\uFE0F", 2, drawnByCatalog}, {"x", 1, drawnByCatalog},
 	},
 	"private-use scalars": {
 		{"a", 1, drawnByCatalog}, {"\uE000", 1, drawnEitherWay}, {"\U0010FFFD", 1, drawnAsFallbackBox}, {"b", 1, drawnByCatalog},

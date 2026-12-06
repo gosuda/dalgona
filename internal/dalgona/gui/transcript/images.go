@@ -456,7 +456,7 @@ func (t *Transcript) startImageCopy(r *row, meta attachment, img *userImage) {
 }
 
 func (t *Transcript) startFigureCopy(s *figureState, scale float32) {
-	faces, mono := t.deps.MathText, t.deps.MathMono
+	faces := t.deps.FigureText
 	if faces == nil {
 		t.notice = "Copy image failed: " + errNoFaces.Error()
 		return
@@ -465,7 +465,7 @@ func (t *Transcript) startFigureCopy(s *figureState, scale float32) {
 	raster := make(chan figureRaster, 1)
 	go func() {
 		var out figureCopyWriter
-		err := figure.WritePNGWithFaces(&out, list, faces, mono, max(scale, 1))
+		err := figure.WritePNG(&out, list, faces, max(scale, 1))
 		raster <- figureRaster{png: out.png, err: err}
 		if wake != nil {
 			wake()

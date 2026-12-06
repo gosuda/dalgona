@@ -37,14 +37,14 @@ const figureTextureLimit = 64 << 20
 const zoomLevelLimit = 3
 
 type Deps struct {
-	Figures   *figure.Hub
-	Math      *gmath.Font
-	MathText  gmath.TextFace
-	MathMono  gmath.TextFace
-	Save      func(context.Context, platform.DialogRequest) (platform.DialogResult, error)
-	CopyImage func() (clipboardimage.Offer, error)
-	OpenLink  func(string) error
-	Wake      func()
+	Figures    *figure.Hub
+	Math       *gmath.Font
+	MathText   gmath.TextFace
+	FigureText *figure.TextFaces
+	Save       func(context.Context, platform.DialogRequest) (platform.DialogResult, error)
+	CopyImage  func() (clipboardimage.Offer, error)
+	OpenLink   func(string) error
+	Wake       func()
 }
 
 type figureState struct {
@@ -183,7 +183,7 @@ func (s *figureState) accept(o figure.Outcome, f *frame) {
 		return
 	}
 	if o.List != nil {
-		s.canvas = figure.NewCanvas(o.List, f.env.Shaper, figure.Faces{Sans: platform.ProseFace, Mono: platform.CodeFace})
+		s.canvas = figure.NewCanvas(o.List, f.env.Shaper, figure.Faces{Sans: platform.ProseFace, Mono: platform.FigureCodeFace})
 	}
 }
 

@@ -17,7 +17,7 @@ func figureDeps(t *testing.T, write func([]byte) error) Deps {
 	t.Helper()
 	deps, _ := imageClipboardDeps(t, write)
 	faces := mathDeps(t)
-	deps.Math, deps.MathText = faces.Math, faces.MathText
+	deps.Math, deps.MathText, deps.FigureText = faces.Math, faces.MathText, faces.FigureText
 	return deps
 }
 

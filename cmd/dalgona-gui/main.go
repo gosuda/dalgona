@@ -47,7 +47,8 @@ func bundledFigureFonts() (figure.Fonts, error) {
 	if err != nil {
 		return figure.Fonts{}, fmt.Errorf("load the bundled math font: %w", err)
 	}
-	return figure.Fonts{Math: mathData, Text: platform.MathTextFaceData()}, nil
+	sans, mono, hangul := platform.FigureFaces()
+	return figure.Fonts{Math: mathData, Sans: sans, Mono: mono, Hangul: hangul}, nil
 }
 
 func newFigureSupervisor(exe string) (*figure.Supervisor, error) {

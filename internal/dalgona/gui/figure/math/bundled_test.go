@@ -76,6 +76,16 @@ func TestBundledSTIXTwoMathAppliesItsTables(t *testing.T) {
 	near(t, "STIX fraction rule thickness", rule.Height, 68)
 }
 
+func TestTextFontMeasuresEmptyTextAsNothing(t *testing.T) {
+	text := documentText(t)
+	if got := text.MeasureText("", 1000); got != (TextMetrics{}) {
+		t.Fatalf("empty text measures %+v, want zero metrics", got)
+	}
+	if path := text.AppendOutline(nil, "", 1000); len(path) != 0 {
+		t.Fatalf("empty text draws %d outline segments, want none", len(path))
+	}
+}
+
 func TestTextFontFallsBackToTheHangulFace(t *testing.T) {
 	text := documentText(t)
 	metrics := text.MeasureText("a가", 1000)

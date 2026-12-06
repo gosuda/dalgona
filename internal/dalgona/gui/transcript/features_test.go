@@ -26,6 +26,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	gmath "github.com/gosuda/dalgona/internal/dalgona/gui/figure/math"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -194,11 +195,15 @@ func mathDeps(t *testing.T) Deps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := gmath.NewTextFont(fonts.Text...)
+	text, err := gmath.NewTextFont(platform.MathTextFaceData()...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Deps{Math: font, MathText: text}
+	figureText, err := figure.NewTextFaces(fonts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Deps{Math: font, MathText: text, FigureText: figureText}
 }
 
 func near(a, b float32) bool {

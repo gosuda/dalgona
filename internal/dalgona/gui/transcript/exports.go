@@ -139,16 +139,14 @@ func (t *Transcript) saveFormula(source, ext string, scale float32) {
 }
 
 func (t *Transcript) saveDiagram(list *figure.List, ext string, scale float32) {
-	faces := t.deps.MathText
+	faces := t.deps.FigureText
 	if faces == nil {
 		t.notice = "Export failed: " + errNoFaces.Error()
 		return
 	}
-	write := func(w io.Writer) error { return figure.WriteSVGWithFaces(w, list, faces, t.deps.MathMono) }
+	write := func(w io.Writer) error { return figure.WriteSVG(w, list, faces) }
 	if ext == ".png" {
-		write = func(w io.Writer) error {
-			return figure.WritePNGWithFaces(w, list, faces, t.deps.MathMono, max(scale, 1))
-		}
+		write = func(w io.Writer) error { return figure.WritePNG(w, list, faces, max(scale, 1)) }
 	}
 	t.startSave("figure as "+ext[1:], "figure"+ext, write)
 }

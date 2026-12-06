@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"strings"
-	"sync"
 
 	"oss.terrastruct.com/d2/d2ast"
 	"oss.terrastruct.com/d2/d2compiler"
@@ -20,7 +19,6 @@ import (
 	"oss.terrastruct.com/d2/d2target"
 	"oss.terrastruct.com/d2/d2themes/d2themescatalog"
 	"oss.terrastruct.com/d2/lib/log"
-	"oss.terrastruct.com/d2/lib/textmeasure"
 )
 
 type Theme struct {
@@ -35,8 +33,6 @@ type Theme struct {
 }
 
 func (c Color) hex() string { return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B) }
-
-var d2Ruler = sync.OnceValues(textmeasure.NewRuler)
 
 type refusedFS struct{}
 
@@ -63,6 +59,7 @@ const d2ThemeID int64 = 0
 type d2Request struct {
 	source   string
 	theme    Theme
+	faces    faceSource
 	formulas formulaSource
 }
 
@@ -83,11 +80,11 @@ func renderD2(ctx context.Context, r d2Request) (engineOutput, error) {
 	if len(graph.Objects) > GraphNodeLimit || len(graph.Edges) > GraphEdgeLimit {
 		return engineOutput{}, fail(FailureLimit, "D2 figure has %d nodes and %d edges; the limit is %d nodes and %d edges", len(graph.Objects), len(graph.Edges), GraphNodeLimit, GraphEdgeLimit)
 	}
-	ruler, err := d2Ruler()
+	faces, err := r.faces.load()
 	if err != nil {
-		return engineOutput{}, fail(FailureEngine, "D2 text measurement failed to load its fonts: %v", err)
+		return engineOutput{}, err
 	}
-	labels := newRichLabels(ruler, spans, r.formulas)
+	labels := newRichLabels(faces, spans, r.formulas)
 	diagram, err := layoutD2(log.With(ctx, slog.New(slog.DiscardHandler)), graph, labels)
 	if err != nil {
 		return engineOutput{}, err
@@ -112,7 +109,7 @@ func layoutD2(ctx context.Context, graph *d2graph.Graph, labels *richLabels) (*d
 		return nil, err
 	}
 	if len(graph.Objects) > 0 {
-		if err := graph.SetDimensions(labels.measured, labels.ruler, nil, nil); err != nil {
+		if err := graph.SetDimensions(labels.measured, nil, nil, nil); err != nil {
 			return nil, d2Failure(err)
 		}
 		if err := d2layouts.LayoutNested(ctx, graph, d2layouts.NestedGraphInfo(graph.Root), d2dagrelayout.DefaultLayout, d2layouts.DefaultRouter); err != nil {

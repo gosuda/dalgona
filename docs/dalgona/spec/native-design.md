@@ -88,7 +88,8 @@ The GUI MUST preserve this registered palette rather than introducing an unrelat
 | Titles and control labels | Bricolage Grotesque, then Pretendard. |
 | Prose | Hanken Grotesk, then Pretendard. |
 | Hangul | Pretendard through the registered fallback chain. |
-| Code and terminal | The user's configured system monospace face. |
+| Code and terminal | The user's configured system monospace face, then the bundled Source Code Pro. |
+| Figure text | Hanken Grotesk, then Pretendard. Code text in a figure uses Source Code Pro, then Pretendard. |
 | Registered icons | Symbols Nerd Font Mono 3.5.1 subset. |
 
 The [platform contract](native-platform.md) defines font packaging and fallback discovery.

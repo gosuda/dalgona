@@ -12,8 +12,6 @@ import (
 	"math"
 	"strings"
 	"testing"
-
-	figmath "github.com/gosuda/dalgona/internal/dalgona/gui/figure/math"
 )
 
 func exportRect(x0, y0, x1, y1 float32) Path {
@@ -23,19 +21,10 @@ func exportRect(x0, y0, x1, y1 float32) Path {
 	}
 }
 
-func exportTextFace(t *testing.T) figmath.TextFace {
-	t.Helper()
-	face, err := figmath.NewTextFont(testFonts().Text...)
-	if err != nil {
-		t.Fatalf("load text faces: %v", err)
-	}
-	return face
-}
-
-func exportSVG(t *testing.T, l *List, face figmath.TextFace) []byte {
+func exportSVG(t *testing.T, l *List, faces *TextFaces) []byte {
 	t.Helper()
 	var out bytes.Buffer
-	if err := WriteSVG(&out, l, face); err != nil {
+	if err := WriteSVG(&out, l, faces); err != nil {
 		t.Fatalf("WriteSVG: %v", err)
 	}
 	return out.Bytes()
@@ -222,7 +211,7 @@ func TestExportSVGWritesTextAsOutlines(t *testing.T) {
 		}}},
 		Ops: []Op{{Kind: OpText, Index: 0}},
 	}
-	src := exportSVG(t, l, exportTextFace(t))
+	src := exportSVG(t, l, testFaces(t))
 	if bytes.Contains(src, []byte("<text")) {
 		t.Fatalf("exported SVG keeps a text element:\n%s", src)
 	}
@@ -319,10 +308,10 @@ func exportImageAttrs(t *testing.T, src []byte) map[string]string {
 	return attrs
 }
 
-func exportPNG(t *testing.T, l *List, face figmath.TextFace, scale float32) image.Image {
+func exportPNG(t *testing.T, l *List, faces *TextFaces, scale float32) image.Image {
 	t.Helper()
 	var out bytes.Buffer
-	if err := WritePNG(&out, l, face, scale); err != nil {
+	if err := WritePNG(&out, l, faces, scale); err != nil {
 		t.Fatalf("WritePNG: %v", err)
 	}
 	img, err := png.Decode(&out)
@@ -393,7 +382,7 @@ func TestExportPNGPaintsGradientsTilesAndText(t *testing.T) {
 		Chunks:    []TextChunk{{Origin: Point{5, 34}, Label: -1, Runs: []TextRun{{Text: "H", Size: 20, Weight: 400, Fill: SolidPaint(Color{0, 90, 0, 255})}}}},
 		Ops:       []Op{{Kind: OpFill, Index: 0, Paint: Paint{Gradient: 0}}, {Kind: OpImage, Index: 0}, {Kind: OpText, Index: 0}},
 	}
-	img := exportPNG(t, l, exportTextFace(t), 2)
+	img := exportPNG(t, l, testFaces(t), 2)
 	checkExportGradientRow(t, img)
 	checkExportTilePixels(t, img)
 	checkExportGlyph(t, img, image.Rect(10, 30, 80, 68))
@@ -488,7 +477,7 @@ func TestExportPNGRefusesOversizedOutput(t *testing.T) {
 	large := &List{Width: 1000, Height: 1000}
 	expectExportRefusal(t, "36 million pixel export", WritePNG(&out, large, nil, 6), &out, "6000 by 6000", "choose a scale")
 	expectExportRefusal(t, "zero scale export", WritePNG(&out, large, nil, 0), &out, "choose a scale")
-	img, err := newListImage(exportFixture(), nil, nil, 1)
+	img, err := newListImage(exportFixture(), nil, 1)
 	if err != nil {
 		t.Fatalf("prepare fixture raster: %v", err)
 	}
@@ -508,38 +497,18 @@ func TestExportRefusesInvalidLists(t *testing.T) {
 	expectExportRefusal(t, "PNG export of text without a face", WritePNG(&out, text, nil, 1), &out, "text face")
 }
 
-type widthFace struct {
-	width float32
-	marks *[]string
-	name  string
-}
-
-func (f widthFace) MeasureText(text string, size float32) figmath.TextMetrics {
-	return figmath.TextMetrics{Width: float32(len(text)) * f.width * size, Ascent: size}
-}
-
-func (f widthFace) AppendOutline(path []figmath.Segment, text string, size float32) []figmath.Segment {
-	if f.marks != nil {
-		*f.marks = append(*f.marks, f.name)
+func TestExportDrawsRunsWithTheirWeightAndCodeFaces(t *testing.T) {
+	faces := testFaces(t)
+	runs := []TextRun{{Text: "Dalgona 달고나", Size: 20, Weight: 400, Face: FaceSans}, {Text: "Dalgona 달고나", Size: 20, Weight: 700, Face: FaceSans}, {Text: "Dalgona 달고나", Size: 20, Weight: 400, Face: FaceMono}}
+	p := textPlacer{faces: faces}
+	p.measure(runs)
+	for i, r := range runs {
+		want := faces.Face(int(r.Weight), r.Face == FaceMono).MeasureText(r.Text, r.Size).Width
+		if got := p.metrics[i].Width; got != want {
+			t.Errorf("run %d is %v wide in the export, want the figure face width %v", i, got, want)
+		}
 	}
-	return path
-}
-
-func TestExportMeasuresMonoRunsWithMonoFace(t *testing.T) {
-	runs := []TextRun{{Text: "aaa", Size: 1, Face: FaceSans}, {Text: "bb", Size: 1, Face: FaceMono}}
-	single := textPlacer{face: widthFace{width: 1}, mono: widthFace{width: 1}}
-	if got := single.measure(runs); got != 5 {
-		t.Fatalf("single-face width = %v, want 5", got)
-	}
-	var marks []string
-	p := textPlacer{face: widthFace{width: 1, marks: &marks, name: "sans"}, mono: widthFace{width: 10, marks: &marks, name: "mono"}}
-	if got := p.measure(runs); got != 23 {
-		t.Fatalf("split-face width = %v, want 3 sans plus 20 mono units", got)
-	}
-	if err := p.place(TextChunk{Origin: Point{}, Runs: runs}, func(Color, Path) error { return nil }); err != nil {
-		t.Fatal(err)
-	}
-	if len(marks) != 2 || marks[0] != "sans" || marks[1] != "mono" {
-		t.Fatalf("outlines used faces %q, want one sans and one mono run in order", marks)
+	if p.metrics[0].Width == p.metrics[1].Width || p.metrics[0].Width == p.metrics[2].Width {
+		t.Fatalf("export widths %v do not separate the regular, bold, and code faces", p.metrics)
 	}
 }

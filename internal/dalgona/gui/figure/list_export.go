@@ -27,42 +27,28 @@ const (
 
 var (
 	errFigureTooLarge = fmt.Errorf("figure PNG exceeds %d MiB; choose a smaller scale", figmath.MaxExportBytes>>20)
-	errNoTextFace     = errors.New("figure text needs a text face; pass the document text font to the export")
+	errNoTextFace     = errors.New("figure text needs the figure text faces; pass them to the export")
 	spreadMethods     = [...]string{SpreadPad: "pad", SpreadReflect: "reflect", SpreadRepeat: "repeat"}
 	pathCommands      = [...]byte{VerbMove: 'M', VerbLine: 'L', VerbQuad: 'Q', VerbCube: 'C', VerbClose: 'Z'}
 	rectVerbs         = []Verb{VerbMove, VerbLine, VerbLine, VerbLine, VerbClose}
 	clipInk           = rasterPaint(func(vec) rgba { return rgba{r: 1, g: 1, b: 1, a: 1} })
 )
 
-func checkExport(l *List, text figmath.TextFace) error {
+func checkExport(l *List, faces *TextFaces) error {
 	if err := l.Validate(); err != nil {
 		return err
 	}
-	if text == nil && len(l.Chunks) > 0 {
+	if faces == nil && len(l.Chunks) > 0 {
 		return errNoTextFace
 	}
 	return nil
 }
 
-func WriteSVG(w io.Writer, l *List, text figmath.TextFace) error {
-	if err := checkExport(l, text); err != nil {
+func WriteSVG(w io.Writer, l *List, faces *TextFaces) error {
+	if err := checkExport(l, faces); err != nil {
 		return err
 	}
-	e := &svgExport{out: bufio.NewWriterSize(w, exportChunk), list: l, text: textPlacer{face: text, mono: text}}
-	if err := e.document(); err != nil {
-		return err
-	}
-	return e.out.Flush()
-}
-
-func WriteSVGWithFaces(w io.Writer, l *List, text, mono figmath.TextFace) error {
-	if mono == nil {
-		mono = text
-	}
-	if err := checkExport(l, text); err != nil {
-		return err
-	}
-	e := &svgExport{out: bufio.NewWriterSize(w, exportChunk), list: l, text: textPlacer{face: text, mono: mono}}
+	e := &svgExport{out: bufio.NewWriterSize(w, exportChunk), list: l, text: textPlacer{faces: faces}}
 	if err := e.document(); err != nil {
 		return err
 	}
@@ -317,18 +303,14 @@ func svgPaint(b []byte, p Paint) []byte {
 }
 
 type textPlacer struct {
-	face    figmath.TextFace
-	mono    figmath.TextFace
+	faces   *TextFaces
 	metrics []figmath.TextMetrics
 	outline []figmath.Segment
 	path    Path
 }
 
-func (p *textPlacer) faceFor(r TextRun) figmath.TextFace {
-	if r.Face == FaceMono && p.mono != nil {
-		return p.mono
-	}
-	return p.face
+func (p *textPlacer) faceFor(r TextRun) *figmath.TextFont {
+	return p.faces.Face(int(r.Weight), r.Face == FaceMono)
 }
 
 func (p *textPlacer) place(c TextChunk, visit func(Color, Path) error) error {
@@ -413,15 +395,8 @@ func runDrop(b Baseline, m figmath.TextMetrics) float32 {
 	return m.Ascent
 }
 
-func WritePNG(w io.Writer, l *List, text figmath.TextFace, scale float32) error {
-	return WritePNGWithFaces(w, l, text, nil, scale)
-}
-
-func WritePNGWithFaces(w io.Writer, l *List, text, mono figmath.TextFace, scale float32) error {
-	if mono == nil {
-		mono = text
-	}
-	img, err := newListImage(l, text, mono, scale)
+func WritePNG(w io.Writer, l *List, faces *TextFaces, scale float32) error {
+	img, err := newListImage(l, faces, scale)
 	if err != nil {
 		return err
 	}
@@ -463,8 +438,8 @@ type listImage struct {
 	tile     compositor
 }
 
-func newListImage(l *List, text, mono figmath.TextFace, scale float32) (*listImage, error) {
-	if err := checkExport(l, text); err != nil {
+func newListImage(l *List, faces *TextFaces, scale float32) (*listImage, error) {
+	if err := checkExport(l, faces); err != nil {
 		return nil, err
 	}
 	bounds, err := pngBounds(l.Width*scale, l.Height*scale)
@@ -473,7 +448,7 @@ func newListImage(l *List, text, mono figmath.TextFace, scale float32) (*listIma
 	}
 	return &listImage{
 		list:     l,
-		text:     textPlacer{face: text, mono: mono},
+		text:     textPlacer{faces: faces},
 		device:   matrix{a: float64(scale), d: float64(scale)},
 		viewport: Path{Verbs: rectVerbs, Points: []Point{{0, 0}, {l.Width, 0}, {l.Width, l.Height}, {0, l.Height}}},
 		bounds:   bounds,

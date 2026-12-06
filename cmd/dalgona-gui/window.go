@@ -19,6 +19,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/composer"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/decision"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	gmath "github.com/gosuda/dalgona/internal/dalgona/gui/figure/math"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/manage"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
@@ -92,6 +93,14 @@ func (win *window) build() error {
 	if err != nil {
 		return err
 	}
+	fonts, err := bundledFigureFonts()
+	if err != nil {
+		return err
+	}
+	figureText, err := figure.NewTextFaces(fonts)
+	if err != nil {
+		return fmt.Errorf("parse the bundled figure faces: %w", err)
+	}
 	dock, err := composer.New(composer.Host{
 		PickImages: win.dialogs.images, Generation: win.native.Generation, Wake: win.w.Invalidate, Figures: win.app.figures,
 	})
@@ -101,7 +110,7 @@ func (win *window) build() error {
 	win.composer = dock
 	win.panels = panel.New(win.app.attention.Row(), win.dialogs)
 	views := transcript.New(transcript.Deps{
-		Figures: win.app.figures, Math: mathFont, MathText: mathText,
+		Figures: win.app.figures, Math: mathFont, MathText: mathText, FigureText: figureText,
 		Save: win.dialogs.choose, OpenLink: win.openLink, Wake: win.w.Invalidate, CopyImage: win.native.ImageClipboard,
 	})
 	win.transcript = views

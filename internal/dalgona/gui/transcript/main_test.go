@@ -15,7 +15,8 @@ func figureFonts() figure.Fonts {
 	if err != nil {
 		panic(err)
 	}
-	return figure.Fonts{Math: data, Text: platform.MathTextFaceData()}
+	sans, mono, hangul := platform.FigureFaces()
+	return figure.Fonts{Math: data, Sans: sans, Mono: mono, Hangul: hangul}
 }
 
 func TestMain(m *testing.M) {
