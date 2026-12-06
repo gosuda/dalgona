@@ -81,6 +81,7 @@ type fakeFileChooser struct {
 	conn    *dbus.Conn
 	code    uint32
 	uris    []string
+	choices []portalChosen
 	silent  bool
 	mu      sync.Mutex
 	calls   []portalCallRecord
@@ -118,7 +119,11 @@ func (f *fakeFileChooser) answer(method string, sender dbus.Sender, call portalC
 	_ = f.conn.Export(fakePortalRequest{path: path, closed: f.closed}, path, portalRequest)
 	if !f.silent {
 		go func() {
-			_ = f.conn.Emit(path, portalRequest+".Response", f.code, map[string]dbus.Variant{"uris": dbus.MakeVariant(f.uris)})
+			results := map[string]dbus.Variant{"uris": dbus.MakeVariant(f.uris)}
+			if f.choices != nil {
+				results["choices"] = dbus.MakeVariant(f.choices)
+			}
+			_ = f.conn.Emit(path, portalRequest+".Response", f.code, results)
 		}()
 	}
 	return path, nil
@@ -224,6 +229,57 @@ func TestPortalSaveFileSuggestsTheName(t *testing.T) {
 	}
 }
 
+var scaleRequest = DialogRequest{
+	Kind: DialogSaveFile, Title: "Save figure as png", SuggestedName: "figure.png",
+	Choice: DialogChoice{Label: "Scale", Options: []string{"1×", "2× (this display)", "3×"}, Default: 1},
+}
+
+func TestPortalSaveFileOffersOneChoice(t *testing.T) {
+	chooser := &fakeFileChooser{uris: []string{"file:///home/u/figure.png"}, choices: []portalChosen{{ID: portalChoiceID, Value: "2"}}}
+	got, err := portalDialog(t, chooser, scaleRequest)
+	if err != nil || got.Choice != 2 || !slices.Equal(got.Files, []string{"/home/u/figure.png"}) {
+		t.Fatalf("result %+v, error %v; want the third option", got, err)
+	}
+	offered := optionValue[[]portalChoice](t, chooser.lastCall(t).options, "choices")
+	want := portalChoice{ID: portalChoiceID, Label: "Scale", Default: "1", Options: []portalChoiceOption{{"0", "1×"}, {"1", "2× (this display)"}, {"2", "3×"}}}
+	if len(offered) != 1 || !slices.Equal(offered[0].Options, want.Options) {
+		t.Fatalf("offered choices %+v, want %+v", offered, want)
+	}
+	if offered[0].ID != want.ID || offered[0].Label != want.Label || offered[0].Default != want.Default {
+		t.Fatalf("offered choice %+v, want %+v", offered[0], want)
+	}
+}
+
+func TestPortalSaveFileChoiceFallsBackToTheDefaultAndRefusesUnknownAnswers(t *testing.T) {
+	req := scaleRequest
+	silent := &fakeFileChooser{uris: []string{"file:///home/u/figure.png"}}
+	if got, err := portalDialog(t, silent, req); err != nil || got.Choice != 1 {
+		t.Fatalf("a portal without choice support: result %+v, error %v; want the default", got, err)
+	}
+	wrong := &fakeFileChooser{uris: []string{"file:///home/u/figure.png"}, choices: []portalChosen{{ID: portalChoiceID, Value: "7"}}}
+	if _, err := portalDialog(t, wrong, req); err == nil {
+		t.Fatal("an answer outside the offered options was accepted")
+	}
+}
+
+func TestDialogChoiceBelongsToASaveDialogWithValidOptions(t *testing.T) {
+	scale := DialogChoice{Label: "Scale", Options: []string{"1×", "2×"}}
+	for name, req := range map[string]DialogRequest{
+		"open with a choice":    {Kind: DialogOpenFiles, Title: "Attach", Choice: scale},
+		"default past the end":  {Kind: DialogSaveFile, Title: "Save", SuggestedName: "a.png", Choice: DialogChoice{Label: "Scale", Options: []string{"1×"}, Default: 1}},
+		"empty option":          {Kind: DialogSaveFile, Title: "Save", SuggestedName: "a.png", Choice: DialogChoice{Label: "Scale", Options: []string{""}}},
+		"unlabelled choice":     {Kind: DialogSaveFile, Title: "Save", SuggestedName: "a.png", Choice: DialogChoice{Options: []string{"1×"}}},
+		"label without options": {Kind: DialogSaveFile, Title: "Save", SuggestedName: "a.png", Choice: DialogChoice{Label: "Scale"}},
+	} {
+		if err := req.Check(); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if err := (DialogRequest{Kind: DialogSaveFile, Title: "Save", SuggestedName: "a.png", Choice: scale}).Check(); err != nil {
+		t.Fatalf("a valid save choice was refused: %v", err)
+	}
+}
+
 func TestPortalCancellationIsADistinctResult(t *testing.T) {
 	got, err := portalDialog(t, &fakeFileChooser{code: 1}, DialogRequest{Kind: DialogOpenFiles, Title: "Attach files"})
 	if err != nil || !got.Cancelled || got.Files != nil {
@@ -302,7 +358,7 @@ func TestPortalDisconnectEndsThePendingDialog(t *testing.T) {
 }
 
 func TestPortalSuccessWithoutURIsEndsTheDialog(t *testing.T) {
-	if _, err := dialogResult(portalAnswer{code: portalResponseSuccess}); !errors.Is(err, errPortalEnded) {
+	if _, err := dialogResult(portalAnswer{code: portalResponseSuccess}, DialogChoice{}); !errors.Is(err, errPortalEnded) {
 		t.Fatalf("a successful reply without a URI list ended with %v, want the portal-ended refusal", err)
 	}
 }

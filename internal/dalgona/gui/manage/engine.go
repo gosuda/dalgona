@@ -21,6 +21,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	guidocument "github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -62,6 +63,7 @@ type Deps struct {
 	Lifecycle  Lifecycle
 	Choose     func(ctx context.Context, req platform.DialogRequest) (platform.DialogResult, error)
 	Browse     func(url string) error
+	Figures    *figure.Hub
 	Invalidate func()
 	Now        func() time.Time
 }

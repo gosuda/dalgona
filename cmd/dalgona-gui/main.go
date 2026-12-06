@@ -134,7 +134,7 @@ func run() error {
 	defer func() { _ = set.Close() }()
 	a.attachHub(manage.NewHub(ctx, manage.Deps{
 		Session: set, Lifecycle: lifecycle{set: set, remotes: remotes, backend: backend},
-		Choose: a.choose, Browse: a.browse, Invalidate: a.invalidate, Now: time.Now,
+		Choose: a.choose, Browse: a.browse, Figures: a.figures, Invalidate: a.invalidate, Now: time.Now,
 	}))
 	stopped := a.runOwner(ctx, set, logger)
 	err = a.serve(ctx, stopped)

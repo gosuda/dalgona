@@ -80,6 +80,9 @@ func keyGroups(m modifiers) []keyGroup {
 		}},
 		{title: "Transcript", contexts: []string{contextTranscript}, rows: []keyRow{
 			{m.shortcut + "+O", "Open the latest finished row"},
+			{m.shortcut + "+F", "Find in the transcript"},
+			{"Enter", "Go to the next match while the find field has focus"},
+			{"Escape", "Close find and return focus to the transcript"},
 		}},
 		{title: "Terminal", contexts: []string{contextTerminal}, rows: []keyRow{
 			{"Ctrl+Tab, Ctrl+Shift+Tab", "Move focus out of the terminal"},

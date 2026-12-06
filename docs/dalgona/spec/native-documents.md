@@ -145,6 +145,15 @@ A changed link definition parses the earlier regions that mention its label.
 The package also scans math delimiters, and each formula projects as one atomic run whose source span includes its delimiters.
 Markdown is limited to 4 MiB per message, 64 KiB per line, and 32 nesting levels.
 Content above a limit shows as literal source with a diagnostic.
+The transcript parses Markdown in the frame, and no worker parses it.
+`BenchmarkMarkdownFrameAtBound` in `internal/dalgona/gui/document` measures one message at the 4 MiB bound.
+The measurement used an Intel Xeon Gold 6138 at 2.0 GHz under shared load.
+A full parse took 2.0 s to 2.3 s, and a streamed append took 32 ms to 67 ms.
+Both are more than the 16.7 ms frame budget.
+A full parse is in this budget only for a message of less than about 24 KiB.
+A streamed append is in this budget only for a message of less than about 1 MiB.
+The stress fixtures in D14 need a bound of more than 1 MiB.
+Thus the frame misses its budget at the bound, and this item stays open.
 
 ## D05. Implement real text selection
 
@@ -189,9 +198,15 @@ It MUST identify the scope and result count before moving focus to a match.
 Status: `internal/dalgona/gui/document` implements one selection across blocks and documents with grapheme, word, and block movement.
 Copy uses the plain text projection, and `Markdown` returns the exact source slice.
 Copy and Find page unloaded documents and return an error instead of partial text.
-`internal/dalgona/gui/transcript` binds Find in the Full text viewer only.
+`internal/dalgona/gui/transcript` binds Find in the Full text viewer and in the thread transcript.
 The viewer shows the match count and the section count.
-The thread transcript has no Find command, and this requirement remains open for the thread transcript.
+In the thread transcript, Ctrl+F opens a find field. `Scope.Find` searches every document of the thread scope.
+Enter in the field selects the next match after the selection and wraps to the first match.
+A match in a folded block opens the fold. The transcript scrolls to show the match.
+The status line and an announcement give the match number, the match count, and the item count before the selection moves.
+The status line also gives the count of items that the transcript holds only in part.
+It tells the user to open Full text to search those items.
+Escape closes the field and returns the focus to the transcript.
 Copy is limited to 32 MiB.
 A `gui` build shapes rows with Gio. It breaks lines only where the Gio shaper's UAX 14 line breaking allows. It uses each style's own glyph advances.
 Run direction comes from one shaper pass over the whole row, so the visual order follows the shaper's bidirectional runs across style boundaries.
@@ -536,6 +551,10 @@ It applies the size, side, pixel, and pixel-byte limits before a decoder allocat
 The renderer child decodes the first frame, applies the EXIF orientation, and returns preview tiles.
 The `Supervisor` admits every received preview tile into its `PixelCache`. The `PixelCache` is a 64 MiB least-recently-used cache. It is keyed by the image SHA-256 digest, the preview side, and the tile origin.
 An image outcome carries only that key. `Release` drops the tiles of an image when its viewer closes.
+The Files panel in `internal/dalgona/gui/manage` reads only the header of an image file in the GUI process.
+It sends the file bytes to the renderer child, as the attachment previews do, and it draws the returned tiles.
+The panel reads at most 5 MiB of an image file.
+An image above a pixel limit shows the limit and the Export file action, and the panel does not start a decode.
 The full-size view in `internal/dalgona/gui/transcript` has the Zoom in, Zoom out, Fit, Pan left, and Pan right buttons.
 Each Zoom in step doubles the preview side, to at most 2,048 pixels and the source size.
 A zoom change releases the tiles of the old preview before it requests the new preview.
@@ -649,6 +668,8 @@ Save Markdown MUST export the selected document scope with original fences and a
 Save source MUST export the exact selected code, diagram, or formula source.
 Save SVG MUST export a normalized static figure with embedded font outlines or complete portable glyph definitions.
 Save PNG MUST use the same figure geometry at the user-selected scale within D11 bounds.
+The save dialog MUST offer one scale choice for Save PNG, and the choice MUST default to the display density.
+The figure action row MUST NOT get a scale control.
 Image export MUST stream encoded bytes or tile rows through bounded buffers.
 It MUST not stitch a full 128 MiB image inside the GUI process.
 Supported full-size images MUST remain exportable despite the smaller presentation cache.
@@ -668,6 +689,8 @@ It keeps the old destination when an export fails or stops before the replacemen
 A failed folder sync after the replacement returns an error that says the destination already holds the new content.
 `WriteSource` writes the exact code, diagram, or formula source.
 Save SVG and Save PNG belong to the figure package, and `internal/dalgona/gui/figure/math` writes both for a laid-out formula.
+Save PNG sends a Scale choice with the save dialog request. The options are 1×, 2×, 3×, 4×, and the display density, and the display density is the default.
+The status line gives the scale of the saved file.
 The Save source button of a figure or a display formula in `internal/dalgona/gui/transcript` saves the `WriteSource` bytes through the save dialog.
 Each code block has a Save source button beside Copy code.
 That button saves the same source that Copy code copies, without the clipboard size limit.

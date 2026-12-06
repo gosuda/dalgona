@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -102,7 +103,7 @@ func (w *workspaceServer) list(c call) (any, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	out := listing{DirectoryRevision: "d1", Entries: []fileMetadata{{Name: "src", Kind: "directory", Revision: "ds", Readable: true, Writable: true}}}
-	for _, name := range []string{"a.txt", "c.txt"} {
+	for _, name := range slices.Sorted(maps.Keys(w.files)) {
 		out.Entries = append(out.Entries, w.meta(name))
 	}
 	return out, nil

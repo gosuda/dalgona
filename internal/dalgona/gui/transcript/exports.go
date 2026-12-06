@@ -6,6 +6,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
@@ -63,20 +67,54 @@ func (e *exporter) take() (string, bool) {
 }
 
 func (t *Transcript) startSave(title, name string, write func(io.Writer) error) {
-	t.beginSave(saveRequest{title: title, filename: name, write: write})
+	t.beginSave(saveRequest{title: title, filename: name, write: plain(write)})
 }
 
 func (t *Transcript) startImageSave(title, name string, data []byte, release func()) {
-	t.beginSave(saveRequest{title: title, filename: name, release: release, write: func(w io.Writer) error {
+	t.beginSave(saveRequest{title: title, filename: name, release: release, write: plain(func(w io.Writer) error {
 		_, err := w.Write(data)
 		return err
+	})})
+}
+
+func plain(write func(io.Writer) error) func(io.Writer, int) error {
+	return func(w io.Writer, _ int) error { return write(w) }
+}
+
+func (t *Transcript) startPNGSave(title, name string, density float32, raster func(io.Writer, float32) error) {
+	choice, scales := pngScales(density)
+	t.beginSave(saveRequest{title: title, filename: name, choice: choice, write: func(w io.Writer, picked int) error {
+		return raster(w, scales[picked])
 	}})
+}
+
+const maxPNGScale = 4
+
+func pngScales(density float32) (platform.DialogChoice, []float32) {
+	density = max(density, 1)
+	scales := []float32{density}
+	for s := float32(1); s <= maxPNGScale; s++ {
+		if math.Abs(float64(s-density)) >= 0.005 {
+			scales = append(scales, s)
+		}
+	}
+	slices.Sort(scales)
+	choice := platform.DialogChoice{Label: "Scale", Options: make([]string, len(scales))}
+	for i, s := range scales {
+		choice.Options[i] = strconv.FormatFloat(math.Round(float64(s)*100)/100, 'f', -1, 64) + "×"
+		if s == density {
+			choice.Options[i] += " (this display)"
+			choice.Default = i
+		}
+	}
+	return choice, scales
 }
 
 type saveRequest struct {
 	title, filename string
+	choice          platform.DialogChoice
 	release         func()
-	write           func(io.Writer) error
+	write           func(io.Writer, int) error
 }
 
 func (r *saveRequest) releaseSource() {
@@ -102,7 +140,7 @@ func (t *Transcript) beginSave(req saveRequest) {
 	t.notice = "Choose where to save the " + req.title + "."
 	save, wake := saver(t.deps.Save), t.deps.Wake
 	go func() {
-		status := saveTo(ctx, save, req.title, req.filename, req.write)
+		status := saveTo(ctx, save, req)
 		req.releaseSource()
 		t.exports.finish(status)
 		if wake != nil {
@@ -111,18 +149,26 @@ func (t *Transcript) beginSave(req saveRequest) {
 	}()
 }
 
-func saveTo(ctx context.Context, save saver, title, name string, write func(io.Writer) error) string {
-	choice, err := save(ctx, platform.DialogRequest{Kind: platform.DialogSaveFile, Title: "Save " + title, SuggestedName: name})
-	if err != nil || choice.Cancelled || len(choice.Files) != 1 {
-		return exportOutcome(err, choice)
+func saveTo(ctx context.Context, save saver, req saveRequest) string {
+	answer, err := save(ctx, platform.DialogRequest{Kind: platform.DialogSaveFile, Title: "Save " + req.title, SuggestedName: req.filename, Choice: req.choice})
+	if err != nil || answer.Cancelled || len(answer.Files) != 1 {
+		return exportOutcome(err, answer)
 	}
-	if err := ctx.Err(); err != nil {
+	picked, err := req.choice.Chosen(answer.Choice)
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
 		return exportOutcome(err, platform.DialogResult{})
 	}
-	if err := document.SaveFile(ctx, choice.Files[0], write); err != nil {
+	if err := document.SaveFile(ctx, answer.Files[0], func(w io.Writer) error { return req.write(w, picked) }); err != nil {
 		return "Export failed; the destination was not replaced: " + err.Error()
 	}
-	return "Saved the " + title + " to " + choice.Files[0]
+	saved := "Saved the " + req.title
+	if len(req.choice.Options) > 0 {
+		saved += " at " + strings.TrimSuffix(req.choice.Options[picked], " (this display)")
+	}
+	return saved + " to " + answer.Files[0]
 }
 
 func (t *Transcript) saveFormula(source, ext string, scale float32) {
@@ -131,11 +177,11 @@ func (t *Transcript) saveFormula(source, ext string, scale float32) {
 		t.notice = "Export failed: " + err.Error()
 		return
 	}
-	write := l.WriteSVG
 	if ext == ".png" {
-		write = func(w io.Writer) error { return l.WritePNG(w, max(scale, 1)) }
+		t.startPNGSave("formula as png", "formula.png", scale, l.WritePNG)
+		return
 	}
-	t.startSave("formula as "+ext[1:], "formula"+ext, write)
+	t.startSave("formula as "+ext[1:], "formula"+ext, l.WriteSVG)
 }
 
 func (t *Transcript) saveDiagram(list *figure.List, ext string, scale float32) {
@@ -144,9 +190,11 @@ func (t *Transcript) saveDiagram(list *figure.List, ext string, scale float32) {
 		t.notice = "Export failed: " + errNoFaces.Error()
 		return
 	}
-	write := func(w io.Writer) error { return figure.WriteSVG(w, list, faces) }
 	if ext == ".png" {
-		write = func(w io.Writer) error { return figure.WritePNG(w, list, faces, max(scale, 1)) }
+		t.startPNGSave("figure as png", "figure.png", scale, func(w io.Writer, s float32) error {
+			return figure.WritePNG(w, list, faces, s)
+		})
+		return
 	}
-	t.startSave("figure as "+ext[1:], "figure"+ext, write)
+	t.startSave("figure as "+ext[1:], "figure"+ext, func(w io.Writer) error { return figure.WriteSVG(w, list, faces) })
 }

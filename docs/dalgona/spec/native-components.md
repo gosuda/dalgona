@@ -774,6 +774,8 @@ The documented control shortcuts below MUST remain available on every supported 
 | Question | Escape | Dismiss with an empty answers object. |
 | Request title or actions | Arrows, PageUp, PageDown, Home, End | Scroll request details. |
 | Transcript or composer | Ctrl+O | Open the latest finished row. |
+| Transcript | Ctrl+F | Open the find field. |
+| Transcript find field | Enter, Escape | Go to the next match, or close the field. |
 | Modal or full viewer | Escape | Close and restore focus. |
 | All dialogs | Tab, Shift+Tab | Traverse contained controls. |
 
@@ -1214,6 +1216,7 @@ The panel MUST support parent navigation, path entry, refresh, and filename filt
 
 Text files MUST support bounded loading, selection, search, editing, Save, and Save as.
 Images MUST use the native image viewer.
+The renderer child MUST decode the image bytes of a file. The GUI process MUST NOT decode them.
 Binary files MUST show metadata and offer explicit export without guessed text decoding.
 Encoding failures MUST preserve the original bytes and explain why editing is unavailable.
 Saving MUST use the loaded revision and detect concurrent changes on the same endpoint.

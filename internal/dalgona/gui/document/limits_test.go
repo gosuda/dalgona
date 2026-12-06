@@ -219,6 +219,29 @@ func checkLongLineDiagnostic(t *testing.T) {
 	}
 }
 
+func boundFence() string {
+	const fence = "```\n"
+	body := MaxMarkdownBytes - 2*len(fence)
+	line := strings.Repeat("x", 63) + "\n"
+	return fence + strings.Repeat(line, body/len(line)) + strings.Repeat("y", body%len(line)) + "\n" + fence[:len(fence)-1]
+}
+
+func TestMarkdownAtTheByteBoundParsesAndOneMoreByteIsLiteral(t *testing.T) {
+	source := boundFence()
+	at := markdown(t, "at", source)
+	if _, over := diagnosticFor(at, LimitMarkdownBytes); over || len(source) != MaxMarkdownBytes || at.Block(0).Kind != KindCode {
+		t.Fatalf("a %d byte message: first block %v, diagnostics %+v; want a parsed code block", len(source), at.Block(0).Kind, at.Diagnostics())
+	}
+	past := markdown(t, "past", source+"x")
+	diagnostic, over := diagnosticFor(past, LimitMarkdownBytes)
+	if !over || !strings.Contains(diagnostic.Message, "above the 4194304 byte Markdown limit") {
+		t.Fatalf("a message one byte past the bound has diagnostics %+v", past.Diagnostics())
+	}
+	if got := wholeText(t, past); got != past.Source() {
+		t.Fatal("the literal form changed the source text")
+	}
+}
+
 func TestStreamingPastTheLimitSwitchesToLiteralSource(t *testing.T) {
 	d := openMarkdown(t, "grow", "# Title\n\n")
 	d = appendAll(t, d, strings.Repeat("y", MaxMarkdownLineBytes), "z\n")

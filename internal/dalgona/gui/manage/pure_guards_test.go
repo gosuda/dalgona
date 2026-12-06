@@ -18,32 +18,35 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/terminal"
 )
 
-func TestDecodeImageDataRejectsOversizedHeaders(t *testing.T) {
-	big := image.NewRGBA(image.Rect(0, 0, 20000, 10))
+func TestInspectPictureReadsOnlyTheHeaderAndKeepsLimitsVisible(t *testing.T) {
+	small := image.NewRGBA(image.Rect(0, 0, 8, 4))
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, big); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := decodeImageData(buf.Bytes()); !errors.Is(err, errImageTooLarge) {
-		t.Fatalf("20000-pixel-wide image decoded with %v; want the viewer limit", err)
-	}
-	if _, err := decodeImageData(pngHeader(9000, 9000)); !errors.Is(err, errImageTooLarge) {
-		t.Fatalf("81-megapixel image decoded with %v; want the viewer limit", err)
-	}
-	small := image.NewRGBA(image.Rect(0, 0, 8, 8))
-	buf.Reset()
 	if err := png.Encode(&buf, small); err != nil {
 		t.Fatal(err)
 	}
-	img, err := decodeImageData(buf.Bytes())
-	if err != nil || img.Bounds().Dx() != 8 {
-		t.Fatalf("valid 8x8 image failed with %v", err)
+	for _, tc := range []struct {
+		name  string
+		data  []byte
+		kind  docKind
+		limit bool
+	}{
+		{name: "valid", data: buf.Bytes(), kind: docImage},
+		{name: "81 megapixels", data: pngHeader(9000, 9000), kind: docImage, limit: true},
+		{name: "too wide", data: pngHeader(20000, 10), kind: docImage, limit: true},
+		{name: "not an image", data: []byte("not an image"), kind: docBinary},
+	} {
+		kind, pic := inspectPicture(tc.data)
+		limited := errors.Is(pic.err, figure.ErrImageLimit)
+		if kind != tc.kind || limited != tc.limit || pic.job != 0 {
+			t.Errorf("%s: kind %d, picture %+v; want kind %d with limit error %v and no render job", tc.name, kind, pic, tc.kind, tc.limit)
+		}
 	}
-	if _, err := decodeImageData([]byte("not an image")); err == nil {
-		t.Fatal("garbage bytes decoded without an error")
+	if _, pic := inspectPicture(buf.Bytes()); pic.header.Width != 8 || pic.header.Height != 4 || pic.header.Format != figure.ImagePNG {
+		t.Fatalf("header %+v, want an 8 × 4 PNG", pic.header)
 	}
 }
 

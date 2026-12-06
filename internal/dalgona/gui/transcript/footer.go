@@ -285,7 +285,7 @@ func (t *Transcript) markdownActions(gtx layout.Context, f *frame) layout.Dimens
 						t.notice = "Export failed: the complete Markdown source could not be held."
 						return
 					}
-					t.beginSave(saveRequest{title: "Markdown", filename: "document.md", write: write, release: release})
+					t.beginSave(saveRequest{title: "Markdown", filename: "document.md", write: plain(write), release: release})
 				})
 			}
 			return t.ctrl.button(gtx, &r.sourceActions.saveMarkdown, "Save Markdown", false)

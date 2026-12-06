@@ -29,6 +29,14 @@ const (
 	fileDialogGetResult       = 20
 	fileDialogSetDefaultExt   = 22
 	fileOpenDialogGetResults  = 27
+	customizeAddComboBox      = 6
+	customizeAddControlItem   = 19
+	customizeGetSelectedItem  = 24
+	customizeSetSelectedItem  = 25
+	customizeStartGroup       = 26
+	customizeEndGroup         = 27
+	choiceGroupID             = 1
+	choiceControlID           = 2
 	oleWindowGetWindow        = 3
 	shellItemGetDisplayName   = 5
 	shellItemArrayGetCount    = 7
@@ -55,6 +63,7 @@ var (
 	clsidFileSaveDialog = windows.GUID{Data1: 0xc0b4e2f3, Data2: 0xba21, Data3: 0x4773, Data4: [8]byte{0x8d, 0xba, 0x33, 0x5e, 0xc9, 0x46, 0xeb, 0x8b}}
 	iidFileSaveDialog   = windows.GUID{Data1: 0x84bccd23, Data2: 0x5fde, Data3: 0x4cdb, Data4: [8]byte{0xae, 0xa4, 0xaf, 0x64, 0xb8, 0x3d, 0x78, 0xab}}
 	iidOleWindow        = windows.GUID{Data1: 0x00000114, Data4: [8]byte{0xc0, 0, 0, 0, 0, 0, 0, 0x46}}
+	iidCustomize        = windows.GUID{Data1: 0xe6fdd21a, Data2: 0x163f, Data3: 0x4975, Data4: [8]byte{0x9c, 0x8c, 0xa6, 0x9f, 0x1b, 0xa3, 0x70, 0x34}}
 
 	dialogOle32          = windows.NewLazySystemDLL("ole32.dll")
 	dialogUser32         = windows.NewLazySystemDLL("user32.dll")
@@ -102,7 +111,9 @@ type wakeClass struct {
 
 type fileDialog struct {
 	com    *comObject
+	custom *comObject
 	kind   platform.DialogKind
+	choice platform.DialogChoice
 	pinner runtime.Pinner
 }
 
@@ -145,7 +156,11 @@ func runFileDialog(ctx context.Context, owner uintptr, req platform.DialogReques
 	if err != nil {
 		return platform.DialogResult{}, err
 	}
-	return platform.DialogResult{Files: files}, nil
+	choice, err := dialog.chosen()
+	if err != nil {
+		return platform.DialogResult{}, err
+	}
+	return platform.DialogResult{Files: files, Choice: choice}, nil
 }
 
 func newFileDialog(req platform.DialogRequest) (*fileDialog, error) {
@@ -153,7 +168,7 @@ func newFileDialog(req platform.DialogRequest) (*fileDialog, error) {
 	if req.Kind == platform.DialogSaveFile {
 		class, iid = &clsidFileSaveDialog, &iidFileSaveDialog
 	}
-	d := &fileDialog{kind: req.Kind}
+	d := &fileDialog{kind: req.Kind, choice: req.Choice}
 	if hr, _, _ := procCoCreateInstance.Call(uintptr(unsafe.Pointer(class)), 0, clsctxInprocServer, uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&d.com))); failed(hr) { //nolint:gosec // CoCreateInstance reads the class and interface IDs and writes the dialog pointer
 		return nil, hresultError("create the Windows file dialog; update Windows", hr)
 	}
@@ -165,8 +180,8 @@ func newFileDialog(req platform.DialogRequest) (*fileDialog, error) {
 }
 
 func (d *fileDialog) configure(req platform.DialogRequest) error {
-	var options uint32
-	if hr, _, _ := syscall.SyscallN(d.com.vtbl[fileDialogGetOptions], d.com.this(), uintptr(unsafe.Pointer(&options))); failed(hr) { //nolint:gosec // GetOptions writes one FILEOPENDIALOGOPTIONS value
+	options, hr := d.com.readDWORD(fileDialogGetOptions)
+	if failed(hr) {
 		return hresultError("read the file dialog options", hr)
 	}
 	if hr, _, _ := syscall.SyscallN(d.com.vtbl[fileDialogSetOptions], d.com.this(), uintptr(options)|fileDialogOptions(req)); failed(hr) {
@@ -184,10 +199,68 @@ func (d *fileDialog) configure(req platform.DialogRequest) error {
 	if err := d.setText(fileDialogSetFileName, req.SuggestedName); err != nil {
 		return err
 	}
+	if err := d.addChoice(req.Choice); err != nil {
+		return err
+	}
 	if len(req.Filters) == 0 {
 		return nil
 	}
 	return d.setText(fileDialogSetDefaultExt, req.Filters[0].Extensions[0])
+}
+
+func (d *fileDialog) addChoice(c platform.DialogChoice) error {
+	if len(c.Options) == 0 {
+		return nil
+	}
+	custom, hr := d.com.query(&iidCustomize)
+	if failed(hr) || custom == nil {
+		return hresultError("add the save choice to the file dialog; update Windows", hr)
+	}
+	d.custom = custom
+	if err := d.addChoiceGroup(c); err != nil {
+		return err
+	}
+	if hr := d.custom.call(customizeSetSelectedItem, choiceControlID, uintptr(c.Default)); failed(hr) {
+		return hresultError("select the default save choice", hr)
+	}
+	return nil
+}
+
+func (d *fileDialog) addChoiceGroup(c platform.DialogChoice) error {
+	label, err := d.wide(c.Label)
+	if err != nil {
+		return err
+	}
+	if hr := d.custom.callText(customizeStartGroup, label, choiceGroupID); failed(hr) {
+		return hresultError("add the save choice label to the file dialog", hr)
+	}
+	if hr := d.custom.call(customizeAddComboBox, choiceControlID); failed(hr) {
+		return hresultError("add the save choice to the file dialog", hr)
+	}
+	for i, option := range c.Options {
+		text, err := d.wide(option)
+		if err != nil {
+			return err
+		}
+		if hr := d.custom.callText(customizeAddControlItem, text, choiceControlID, uintptr(i)); failed(hr) {
+			return hresultError("add a save choice option to the file dialog", hr)
+		}
+	}
+	if hr := d.custom.call(customizeEndGroup); failed(hr) {
+		return hresultError("close the save choice group of the file dialog", hr)
+	}
+	return nil
+}
+
+func (d *fileDialog) chosen() (int, error) {
+	if d.custom == nil {
+		return d.choice.Default, nil
+	}
+	item, hr := d.custom.readDWORD(customizeGetSelectedItem, choiceControlID)
+	if failed(hr) {
+		return 0, hresultError("read the save choice from the file dialog", hr)
+	}
+	return d.choice.Chosen(int(item))
 }
 
 func (d *fileDialog) setText(slot int, text string) error {
@@ -195,7 +268,7 @@ func (d *fileDialog) setText(slot int, text string) error {
 	if err != nil {
 		return err
 	}
-	if hr, _, _ := syscall.SyscallN(d.com.vtbl[slot], d.com.this(), uintptr(unsafe.Pointer(wide))); failed(hr) { //nolint:gosec // the dialog reads the pinned NUL-terminated text
+	if hr := d.com.callText(slot, wide); failed(hr) {
 		return hresultError("prepare the file dialog text", hr)
 	}
 	return nil
@@ -293,6 +366,7 @@ func (d *fileDialog) selection() ([]string, error) {
 
 func (d *fileDialog) release() {
 	d.pinner.Unpin()
+	d.custom.release()
 	d.com.release()
 }
 
@@ -378,8 +452,8 @@ func dialogWakeProc(hwnd, message, wParam, lParam uintptr) uintptr {
 }
 
 func closeDialogWindow(dialog *comObject) {
-	var window *comObject
-	if hr, _, _ := syscall.SyscallN(dialog.vtbl[comQueryInterface], dialog.this(), uintptr(unsafe.Pointer(&iidOleWindow)), uintptr(unsafe.Pointer(&window))); failed(hr) || window == nil { //nolint:gosec // QueryInterface reads the IID and writes the IOleWindow pointer
+	window, hr := dialog.query(&iidOleWindow)
+	if failed(hr) || window == nil {
 		return
 	}
 	defer window.release()
@@ -392,6 +466,26 @@ func closeDialogWindow(dialog *comObject) {
 
 func (o *comObject) this() uintptr {
 	return uintptr(unsafe.Pointer(o)) //nolint:gosec // the interface pointer is the COM this argument
+}
+
+func (o *comObject) query(iid *windows.GUID) (*comObject, uintptr) {
+	var out *comObject
+	hr, _, _ := syscall.SyscallN(o.vtbl[comQueryInterface], o.this(), uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&out))) //nolint:gosec // QueryInterface reads the IID and writes one interface pointer
+	return out, hr
+}
+
+func (o *comObject) call(slot int, args ...uintptr) uintptr {
+	hr, _, _ := syscall.SyscallN(o.vtbl[slot], append([]uintptr{o.this()}, args...)...)
+	return hr
+}
+
+func (o *comObject) callText(slot int, text *uint16, args ...uintptr) uintptr {
+	return o.call(slot, append(args, uintptr(unsafe.Pointer(text)))...) //nolint:gosec // the dialog reads the pinned NUL-terminated text
+}
+
+func (o *comObject) readDWORD(slot int, args ...uintptr) (uint32, uintptr) {
+	var out uint32
+	return out, o.call(slot, append(args, uintptr(unsafe.Pointer(&out)))...) //nolint:gosec // the method writes one DWORD
 }
 
 func (o *comObject) release() {
