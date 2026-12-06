@@ -241,12 +241,14 @@ func (m *model) approvalChangeLines(change rpc.FileChange) []string {
 		return []string{header, "diff omitted, larger than 1 MiB"}
 	}
 	lines := []string{fmt.Sprintf("%s +%d −%d", header, change.Additions, change.Deletions)}
-	hunk := false
-	for _, line := range textLines(change.Diff) {
-		hunk = hunk || strings.HasPrefix(line, "@@")
-		if hunk {
-			lines = append(lines, m.diffLine(line))
-		}
+	rows := parseDiff(change.Diff)
+	width := numberWidth(rows)
+	first := slices.IndexFunc(rows, func(r diffRow) bool { return r.kind == diffHunk })
+	if first < 0 {
+		return lines
+	}
+	for _, r := range rows[first:] {
+		lines = append(lines, m.diffRowText(r, width))
 	}
 	return lines
 }

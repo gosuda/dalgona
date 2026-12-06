@@ -678,6 +678,7 @@ Full rendering support MUST be verified before the feature counts as complete.
 Every file change MUST show its path and Added, Changed, or Deleted.
 Reported addition and deletion counts MUST appear as text.
 Each added and removed line MUST retain its prefix and separate visual role.
+Each line of a hunk MUST show its old and new line numbers before its sign, in the diff line columns of [DESIGN.md](../../../DESIGN.md).
 Color MUST supplement those textual distinctions.
 Inline diff lines MUST NOT create an inner scroll container.
 Long content MUST follow the document wrapping and full-view rules.

@@ -385,9 +385,10 @@ describe("transcript rows", () => {
 				},
 			]),
 		});
-		const text =
-			container.querySelector(".file-change pre.diff")?.textContent ?? "";
-		const rows = text.split("\n");
+		const rows = Array.from(
+			container.querySelectorAll(".file-change pre.diff > .line"),
+			(line) => line.textContent ?? "",
+		);
 		expect(rows).toHaveLength(11);
 		expect(rows[0]).toBe("… 16 more lines");
 		expect(rows[1]).toBe("+line 16");

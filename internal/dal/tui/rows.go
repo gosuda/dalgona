@@ -691,41 +691,21 @@ func (m *model) changeRow(change rpc.FileChange, state, level string) row {
 }
 
 func (m *model) diffBody(diff, level string) []string {
-	lines := textLines(diff)
+	rows := parseDiff(diff)
+	width := numberWidth(rows)
 	cut := 0
-	if level != verbosityHigh && len(lines) > diffPreviewLines {
-		cut = len(lines) - diffPreviewLines
-		lines = lines[:diffPreviewLines]
+	if level != verbosityHigh && len(rows) > diffPreviewLines {
+		cut = len(rows) - diffPreviewLines
+		rows = rows[:diffPreviewLines]
 	}
-	index := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "@@") })
-	if index < 0 {
-		index = len(lines)
-	}
-	t := m.screen.theme
-	out := make([]string, 0, len(lines)+1)
-	for _, line := range lines[:index] {
-		out = append(out, t.paint(roleDim, line))
-	}
-	for _, line := range lines[index:] {
-		out = append(out, m.diffLine(line))
+	out := make([]string, 0, len(rows)+1)
+	for _, r := range rows {
+		out = append(out, m.diffRowText(r, width))
 	}
 	if cut > 0 {
-		out = append(out, t.paint(roleDim, fmt.Sprintf("… %d more lines · ctrl+o", cut)))
+		out = append(out, m.screen.theme.paint(roleDim, fmt.Sprintf("… %d more lines · ctrl+o", cut)))
 	}
 	return out
-}
-
-func (m *model) diffLine(line string) string {
-	t := m.screen.theme
-	switch {
-	case strings.HasPrefix(line, "@@"):
-		return t.paint(roleDim, line)
-	case strings.HasPrefix(line, "+"):
-		return t.paint(roleAddedText, line)
-	case strings.HasPrefix(line, "-"):
-		return t.paint(roleFailedText, line)
-	}
-	return line
 }
 
 func (m *model) renderFileChange(item rpc.Item, level string) []string {

@@ -255,7 +255,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |File path|Flex 1.|Monospace, 12 px|`text`|
 |Count|n/a|Monospace, weight 600, 13 px|Added count `added-text`, bold. Removed count `failed-text`, normal weight|
 |Diff block|Top margin 12 px.|n/a|n/a|
-|Diff line|Height 24 px. Columns 29 px, 17 px and `minmax(0,1fr)`. Padding 0 5 px. Radius 3 px. Centred.|n/a|Ground `surface`|
+|Diff line|Height 24 px. Columns: old line number, new line number, sign, and `minmax(0,1fr)`. Each number column is 29 px, or wider to fit the largest line number of the file. The sign column is 17 px. A diff without line numbers has no number columns. Padding 0 5 px. Radius 3 px. Centred.|n/a|Ground `surface`|
 |Line number|n/a|Monospace, 12 px|`dim`|
 |Sign|n/a|Monospace, 12 px, normal style|Takes the line colour|
 |Code|Whitespace kept.|Monospace, 12 px|Takes the line colour|
@@ -276,7 +276,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Failed word|In the state-word field.|Bold|`failed-text`. No fill|
 |Live tag|Width 10 cells: the dot, one space, and the state word in 8 cells. Height 1 row.|Bold|Point fill while a turn runs and no decision is open. Dot and label point ink. No fill in every other state|
 |Live dot|The first cell of the live tag. Alternates between U+25AA and U+25AB every 500 ms. Under `DAL_NO_MOTION` it stays on U+25AA.|n/a|Point ink|
-|Diff line|Columns: the line number, then the code in the free column.|Monospace|Line number `dim`. Added `added-text`. Removed `failed-text`, normal weight|
+|Diff line|Columns: the old line number, the new line number, the sign, then the code in the free column. Each number column is as wide as the largest line number of the file, with one space after it. A diff without line numbers has no number columns.|Monospace|Line numbers `dim`. Added `added-text`. Removed `failed-text`, normal weight|
 |Hint line|Shown in the live row when no turn runs.|n/a|`dim`|
 |Dock|The last rows of the screen, from the top: the composer, the open panel when there is one, the live row, and the status band. The dock changes height only on a key press, a paste, or the open or close of a panel.|n/a|No background|
 |Composer|One row per line of input. The composer grows only as the user adds lines, up to a fixed limit, and scrolls inside itself beyond it. Columns: the prompt mark, then the text in the free column. The terminal's cursor marks the insertion point, and the client draws no cursor glyph.|n/a|Prompt mark point colour. Text `text`|

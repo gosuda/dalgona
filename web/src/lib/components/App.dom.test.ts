@@ -714,7 +714,12 @@ describe("file-change approval diff", () => {
 		});
 		render(App, { props: { session } });
 		await tick();
-		expect(screen.getByText("+gamma")).toBeTruthy();
+		expect(
+			screen.getByText(
+				(_, element) =>
+					element?.tagName === "INS" && element.textContent === "+gamma",
+			),
+		).toBeTruthy();
 		expect(screen.getByText("b.txt")).toBeTruthy();
 		session.stop();
 	});
@@ -766,7 +771,12 @@ describe("file-change approval diff", () => {
 		);
 		render(App, { props: { session } });
 		await tick();
-		expect(screen.getByText("+gamma")).toBeTruthy();
+		expect(
+			screen.getByText(
+				(_, element) =>
+					element?.tagName === "INS" && element.textContent === "+gamma",
+			),
+		).toBeTruthy();
 		expect(screen.queryByText("+delta")).toBeNull();
 		session.stop();
 	});

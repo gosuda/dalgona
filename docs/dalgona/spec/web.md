@@ -240,6 +240,9 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - A diff card MUST show its line counts as text when the server sends `additions`.
 - The kind word MUST read `Added`, `Changed`, or `Deleted`.
 - A diff card MUST mark each added line and each removed line with its own element, and MUST keep the prefix character.
+- A diff card MUST show the old line number, the new line number, and the sign before each line of a hunk. The numbers, the end of a hunk, and an unreadable hunk header MUST follow the diff line rules in Transcript rows of `docs/dal/spec/tui.md`.
+- Each number column of a diff card MUST be at least `diffNumberWidth` wide and MUST fit the largest line number of the file. A diff card without line numbers MUST show no number columns.
+- The line numbers MUST NOT be part of the text of a line.
 - A diff card MUST follow the line limit and hidden-line note of its verbosity level, as Verbosity states.
 - A diff card MUST show `Diff not shown.` when the server omits the diff.
 - Rows and diffs MUST be chosen by item kind, not by tool name.

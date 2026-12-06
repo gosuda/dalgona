@@ -180,6 +180,18 @@ func TestFileApprovalShowsTheSuppliedDiff(t *testing.T) {
 	}
 }
 
+func TestFileApprovalShowsOldAndNewLineNumbers(t *testing.T) {
+	h := newHarness(t)
+	diff := "--- a/hello.txt\n+++ b/hello.txt\n@@ -15,2 +27,2 @@\n keep this line\n-old greeting\n+new  greeting\n"
+	sc := sceneWith(fileThread([]rpc.FileChange{{Path: "hello.txt", Kind: "update", Diff: diff, Additions: 1, Deletions: 1}}))
+	h.frame(sc)
+	for _, want := range []string{"15", "27", "16", "28"} {
+		if !h.showsExactly(want) {
+			t.Fatalf("the diff omits line number %q; labels %q", want, h.labels())
+		}
+	}
+}
+
 func TestFileApprovalNamesEachChangeAndAnOmittedDiff(t *testing.T) {
 	h := newHarness(t)
 	sc := sceneWith(fileThread([]rpc.FileChange{

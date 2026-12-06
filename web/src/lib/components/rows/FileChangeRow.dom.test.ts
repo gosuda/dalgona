@@ -32,8 +32,11 @@ describe("file change row", () => {
 				presentation: presentRow(item, "medium", false),
 			},
 		});
-		const text = container.querySelector("pre.diff")?.textContent ?? "";
-		const rows = text.split("\n");
+		const rows = Array.from(
+			container.querySelectorAll("pre.diff > .line"),
+			(line) => line.textContent ?? "",
+		);
+		const text = rows.join("\n");
 		expect(rows).toHaveLength(61);
 		expect(rows[0]).toBe("@@ -0,0 +1,80 @@");
 		expect(rows[60]).toBe("… 21 more lines");

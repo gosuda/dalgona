@@ -567,7 +567,7 @@ The body holds at most six rows and scrolls with `up` and `down`. `up` and `down
 - `From thread <id>` when the request comes from another thread.
 - `$ <command>` when the request has a command, and `cwd <cwd>` when it names a working directory.
 - `reason: <reason>` when the request has a reason.
-- For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
+- For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. Its diff lines use the columns of Transcript rows. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
 
 The two action rows are `[y] accept  [a] accept for session` and `[n] decline  [esc] cancel and interrupt`. `[y] accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, `[y] accept` MUST be bold reverse video with no colour.
 
@@ -765,6 +765,15 @@ At `medium`, an `eval` item MUST print one line with its code line count and its
 At `high`, an `eval` item MUST print its first code line as its subject and its output as body lines.
 A file change MUST print one row for each file, with its added and removed counts.
 A file change whose diff the server omitted MUST show no counts. Its body MUST be the line `diff omitted, larger than 1 MiB`.
+A diff line in a hunk MUST show the old line number, the new line number, and the sign, then its text.
+The client MUST count these numbers from the `@@ -a,b +c,d @@` header of the hunk. A count that the header does not show is 1.
+A hunk ends when its lines use the counts of its header.
+An added line MUST show no old number, and a removed line MUST show no new number.
+A `\ No newline at end of file` line MUST show no numbers.
+Each number column MUST be as wide as the largest line number of the file, and one space MUST follow it.
+Lines before the first hunk and after the end of a hunk MUST show dim, with no number columns.
+A hunk header that the client cannot read MUST NOT stop the diff. The lines of that hunk MUST show their signs and no numbers.
+A diff with no readable hunk header MUST show no number columns.
 
 ## Diagrams
 

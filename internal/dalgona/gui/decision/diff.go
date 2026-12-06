@@ -63,9 +63,16 @@ func changesOf(owner *state.ThreadView, params rpc.FileChangeRequestApprovalPara
 func lineDigits(file code.File) int {
 	top := 0
 	for _, h := range file.Hunks {
-		top = max(top, h.OldStart+h.OldCount, h.NewStart+h.NewCount)
+		top = max(top, h.OldStart+h.OldCount-1, h.NewStart+h.NewCount-1)
 	}
 	return len(strconv.Itoa(top))
+}
+
+func lineNumber(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return strconv.Itoa(n)
 }
 
 func (d *Dock) fileItems(ps paints, f frame) []layout.Widget {
@@ -165,34 +172,40 @@ func (d *Dock) hunkHeader(ps paints, h code.Hunk) layout.Widget {
 }
 
 func (d *Dock) diffLine(ps paints, line code.Line, digits int) layout.Widget {
-	sign, ink, number := " ", ps.palette.Text, line.New
+	sign, ink := " ", ps.palette.Text
 	switch line.Op {
 	case code.AddOp:
 		sign, ink = "+", ps.palette.AddedText
 	case code.DeleteOp:
-		sign, ink, number = "−", ps.palette.FailedText, line.Old
+		sign, ink = "−", ps.palette.FailedText
 	case code.ContextOp:
 	}
-	numberText := strconv.Itoa(number)
+	numbers := [2]string{lineNumber(line.Old), lineNumber(line.New)}
 	return func(gtx layout.Context) layout.Dimensions {
 		pad, signWidth := dp(gtx, theme.DiffPadding), dp(gtx, theme.DiffSignWidth)
 		numberWidth := max(dp(gtx, theme.DiffNumberWidth), d.advance(gtx, ps, digits))
+		gutter := 2 * numberWidth
 		width := gtx.Constraints.Max.X
 		codeGtx := sized(gtx)
-		codeGtx.Constraints.Max.X = max(0, width-2*pad-numberWidth-signWidth)
+		codeGtx.Constraints.Max.X = max(0, width-2*pad-gutter-signWidth)
 		codeCall, codeDims := giodraw.Record(codeGtx, func(gtx layout.Context) layout.Dimensions {
 			return drawText(gtx, ps.shaper, mono(ink, theme.SizeCaption), line.Text)
 		})
 		height := max(dp(gtx, theme.DiffLineHeight), codeDims.Size.Y)
-		numberCall, numberDims := giodraw.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, mono(ps.palette.Dim, theme.SizeCaption), numberText)
-		})
+		for i, number := range numbers {
+			if number == "" {
+				continue
+			}
+			numberCall, numberDims := giodraw.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
+				return drawText(gtx, ps.shaper, mono(ps.palette.Dim, theme.SizeCaption), number)
+			})
+			giodraw.Place(gtx, image.Pt(pad+(i+1)*numberWidth-numberDims.Size.X, (height-numberDims.Size.Y)/2), numberCall)
+		}
 		signCall, signDims := giodraw.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
 			return drawText(gtx, ps.shaper, mono(ink, theme.SizeCaption), sign)
 		})
-		giodraw.Place(gtx, image.Pt(pad+numberWidth-numberDims.Size.X, (height-numberDims.Size.Y)/2), numberCall)
-		giodraw.Place(gtx, image.Pt(pad+numberWidth+(signWidth-signDims.Size.X)/2, (height-signDims.Size.Y)/2), signCall)
-		giodraw.Place(gtx, image.Pt(pad+numberWidth+signWidth, (height-codeDims.Size.Y)/2), codeCall)
+		giodraw.Place(gtx, image.Pt(pad+gutter+(signWidth-signDims.Size.X)/2, (height-signDims.Size.Y)/2), signCall)
+		giodraw.Place(gtx, image.Pt(pad+gutter+signWidth, (height-codeDims.Size.Y)/2), codeCall)
 		return layout.Dimensions{Size: image.Pt(width, height)}
 	}
 }

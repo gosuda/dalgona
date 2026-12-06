@@ -1,5 +1,5 @@
 <script lang="ts">
-import { type DiffLine, parseDiff } from "#lib/diff.ts";
+import { type DiffLine, numberDigits, parseDiff } from "#lib/diff.ts";
 import type { FileChange } from "#lib/types.ts";
 
 interface Props {
@@ -12,6 +12,8 @@ interface Props {
 interface DiffRow {
 	readonly kind: DiffLine["kind"] | "more";
 	readonly text: string;
+	readonly old: number | null;
+	readonly new: number | null;
 }
 
 let { change, open, limit = 60, tail = false }: Props = $props();
@@ -21,8 +23,10 @@ const kindWords: Readonly<Record<string, string>> = {
 	update: "Changed",
 	delete: "Deleted",
 };
+const tags: Readonly<Record<string, string>> = { add: "ins", del: "del" };
 const kindWord = $derived(kindWords[change.kind] ?? change.kind);
 const lines = $derived(parseDiff(change.diff));
+const digits = $derived(numberDigits(lines));
 const kept = $derived(
 	tail ? lines.slice(Math.max(0, lines.length - limit)) : lines.slice(0, limit),
 );
@@ -30,7 +34,7 @@ const hidden = $derived(lines.length - kept.length);
 const note = $derived(`… ${hidden} more ${hidden === 1 ? "line" : "lines"}`);
 const rows = $derived.by((): readonly DiffRow[] => {
 	if (hidden === 0) return kept;
-	const more: DiffRow = { kind: "more", text: note };
+	const more: DiffRow = { kind: "more", text: note, old: null, new: null };
 	return tail ? [more, ...kept] : [...kept, more];
 });
 const counted = $derived(change.additions !== undefined);
@@ -47,7 +51,7 @@ const counted = $derived(change.additions !== undefined);
 	{#if change.diffOmitted}
 		<p class="omitted">Diff not shown.</p>
 	{:else}
-		<pre class="diff">{#each rows as row, index (index)}{#if index > 0}{"\n"}{/if}{#if row.kind === "add"}<ins>{row.text}</ins>{:else if row.kind === "del"}<del>{row.text}</del>{:else if row.kind === "hunk"}<span class="hunk">{row.text}</span>{:else if row.kind === "more"}<span class="more">{row.text}</span>{:else}{row.text}{/if}{/each}</pre>
+		<pre class="diff" class:numbered={digits > 0} style:--diff-digits={digits}>{#each rows as row, index (index)}{#if row.kind === "hunk" || row.kind === "meta" || row.kind === "more"}<span class="line wide {row.kind}">{row.text}</span>{:else}<span class="line {row.kind}">{#if digits > 0}<span class="number" data-number={row.old ?? ""}></span><span class="number" data-number={row.new ?? ""}></span>{/if}<svelte:element this={tags[row.kind] ?? "span"} class="body"><span class="sign">{row.text.slice(0, 1)}</span><span class="code">{row.text.slice(1)}</span></svelte:element></span>{/if}{/each}</pre>
 	{/if}
 </details>
 
@@ -117,8 +121,39 @@ const counted = $derived(change.additions !== undefined);
 		line-height: 1.55;
 	}
 
-	.diff ins,
-	.diff del {
+	.line {
+		display: grid;
+		grid-template-columns: var(--diff-sign-width) minmax(0, 1fr);
+	}
+
+	.numbered .line {
+		grid-template-columns:
+			repeat(2, max(var(--diff-number-width), calc(var(--diff-digits) * 1ch + var(--diff-padding))))
+			var(--diff-sign-width) minmax(0, 1fr);
+	}
+
+	.line.wide {
+		display: block;
+	}
+
+	.number {
+		padding-inline-end: var(--diff-padding);
+		color: var(--dim);
+		text-align: end;
+		font-variant-numeric: tabular-nums;
+		user-select: none;
+	}
+
+	.number::before {
+		content: attr(data-number);
+	}
+
+	.sign {
+		text-align: center;
+	}
+
+	.body {
+		display: contents;
 		text-decoration: none;
 	}
 
