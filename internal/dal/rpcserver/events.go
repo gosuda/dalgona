@@ -120,7 +120,10 @@ func splitMembers(kind string, raw jsontext.Value, skip map[string]bool) (map[st
 		if kind == rpc.KindUser && name == fieldContent {
 			text, rest, splitErr := userContent(value)
 			fields = append(fields, itemField{name: fieldText, encoding: encodingUTF8, data: text})
-			if len(rest) > 0 {
+			switch {
+			case len(rest) > metadataStringLimit:
+				fields = append(fields, itemField{name: name, encoding: encodingJSON, data: rest})
+			case len(rest) > 0:
 				metadata[name] = rest
 			}
 			return splitErr

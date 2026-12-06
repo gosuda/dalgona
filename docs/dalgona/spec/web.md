@@ -230,6 +230,7 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - The browser MUST identify each transcript item by its turn id and item id together.
 - Repeated item ids in different turns MUST keep distinct rows. Notifications MUST update only the item in their named turn.
 - A user message MUST underline each keyword that the server reports, and MUST list those keywords on a `Keywords:` line.
+- A user message MUST show its text when its image entries hold more than 4096 bytes. The `userMessage` item carries these entries inline, so the browser reads no content reference for them.
 - The composer MUST list the keywords of the draft as words on a `Keywords:` line.
 - A subagent of the open thread MUST appear in a subagent block with an `Open` button.
 - A failed turn ends with `The turn failed: <message>. Send your message again to retry, or start a new thread.`

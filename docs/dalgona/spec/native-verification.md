@@ -63,6 +63,7 @@ Fault injection MUST act at the stream or operation boundary, not bypass product
 |Buffer deltas while two thread snapshots are pending|The client preserves envelope boundaries and filters each thread by its own cut after validating global continuity.|
 |Receive an invalid envelope spanning a snapshot cut|The client resynchronizes without applying a guessed suffix or duplicating snapshot text.|
 |Resume or fork a large conversation|Bootstrap responses and notifications remain bounded. Existing content arrives only through paged history.|
+|Send ten images with long names and alternative text|The user item carries its image entries as a `content` reference. The native stream stays open, and the GUI shows each image.|
 |Complete a message larger than the mailbox|Live delivery carries bounded headers and immutable content references without hydrating the full message or reconnecting repeatedly.|
 |Split one turn across history pages|Merging pages preserves every item and distinguishes partial from complete turns.|
 |Expire a history token during paging|The client reports expiry and reopens an authoritative snapshot without mixing page generations.|

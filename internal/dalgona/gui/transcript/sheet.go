@@ -185,17 +185,29 @@ type userPart struct {
 
 func userSheet(in sheetInput) sheet {
 	ft := in.read.text("text")
-	s := sheet{format: document.FormatNotice, source: ft.text, images: userImages(in.entry.Item.Header)}
+	s := sheet{format: document.FormatNotice, source: ft.text}
 	s.need(ft)
+	s.images = userImages(in, &s)
 	if ft.ready {
 		s.keywordMarks, s.keywordWords = keywordMarks(s.source, in.entry.Facts.keywords)
 	}
 	return s
 }
 
-func userImages(h rpc.ItemHeader) []attachment {
+func userImages(in sheetInput, s *sheet) []attachment {
+	raw, ok := in.entry.Item.Header.Metadata["content"]
+	if !ok {
+		entries := in.read.fullText("content")
+		if entries.failed != nil {
+			s.failed = entries.failed
+		}
+		if !entries.ready {
+			return nil
+		}
+		raw = jsontext.Value(entries.text)
+	}
 	var parts []userPart
-	if raw, ok := h.Metadata["content"]; !ok || json.Unmarshal(raw, &parts) != nil {
+	if json.Unmarshal(raw, &parts) != nil {
 		return nil
 	}
 	out := make([]attachment, 0, len(parts))

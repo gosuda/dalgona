@@ -61,6 +61,7 @@ Each image MUST name a blob of PNG, JPEG, or GIF data.
 An image MUST NOT use an inline payload.
 An image path MUST be masked before the event is journaled.
 A `verbatim` message carries its images like any other message.
+The 4096-byte limits on `name` and `alt_text` apply to each image, not to all images of a message. A native client reads image entries of more than 4096 bytes through a content reference. See [Native protocol](../../dalgona/spec/native-protocol.md#r05-bounded-history-and-atomic-subscription).
 
 ## Fold state
 

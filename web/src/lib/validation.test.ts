@@ -54,6 +54,45 @@ describe("notification validation", () => {
 		});
 	});
 
+	it("reads a user item whose image entries pass 4096 bytes inline", () => {
+		const label = "n".repeat(4096);
+		const images = Array.from({ length: 10 }, (_, index) => ({
+			type: "image",
+			url: `dalgona-blob:${index}`,
+			mime: "image/png",
+			bytes: 2048,
+			name: label,
+			altText: label,
+		}));
+		expect(JSON.stringify(images).length).toBeGreaterThan(4096);
+		expect(
+			parseNotification({
+				method: "item/completed",
+				params: {
+					completedAtMs: 2,
+					threadId: "thread-1",
+					turnId: "turn-1",
+					item: {
+						type: "userMessage",
+						id: "item-1",
+						content: [{ type: "text", text: "look" }, ...images],
+					},
+				},
+			}),
+		).toEqual({
+			type: "itemCompleted",
+			threadId: "thread-1",
+			turnId: "turn-1",
+			item: {
+				kind: "userMessage",
+				id: "item-1",
+				text: "look",
+				turnId: "",
+				keywords: [],
+			},
+		});
+	});
+
 	it("keeps only a warning that names a request", () => {
 		expect(
 			parseNotification({

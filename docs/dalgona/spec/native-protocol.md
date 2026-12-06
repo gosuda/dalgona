@@ -366,7 +366,11 @@ Bulk text, reasoning, command arguments, patches, and outputs move into content 
 Each reference is `{source, contentId, field, encoding, total, digest}`.
 `field` is the original item field name. `encoding` is `utf8`, `json`, or `binary`.
 Images retain their indexed image metadata and use R08 for bytes.
-A user message carries its text as the `text` reference and keeps its image entries in its `content` metadata.
+A user message carries its text as the `text` reference.
+The header keeps image entries of at most 4096 bytes of encoded JSON in its `content` metadata.
+The header carries image entries of more than 4096 bytes as the `content` reference with `json` encoding.
+A client MUST read that reference through the content-read method, as it reads other content references.
+Large image entries MUST NOT close the native stream.
 
 `source` is the discriminated union `ContentSource`:
 

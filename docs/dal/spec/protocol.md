@@ -355,7 +355,7 @@ Turn objects carry `startedAt` and `completedAt` as Unix seconds, and `durationM
 | `turn.completed` | `error` when the turn failed, `turn/completed`, `thread/status/changed` idle |
 | `turn.judged` | `dalgona/turn/judged {threadId, turnId, verdict, summary, paths, by, fallback?, judges?}`, live only. `by` names the answering model. `fallback` names the primary model and its failure. |
 | `turn.effort` | `dalgona/turn/effort {threadId, turnId, effort}`, live only. All three members MUST be present. Empty `effort` is authoritative. |
-| `user.message` | `item/started` and `item/completed` with a `userMessage`. The server MUST echo each image of a user message as an `image` input item. The echoed image item MUST NOT carry image bytes. The echoed image item MUST name the blob with the `dalgona-blob:` prefix. |
+| `user.message` | `item/started` and `item/completed` with a `userMessage`. The server MUST echo each image of a user message as an `image` input item. The echoed image item MUST NOT carry image bytes. The echoed image item MUST name the blob with the `dalgona-blob:` prefix. A native item header carries image entries of more than 4096 bytes as a `content` reference. See [Native protocol](../../dalgona/spec/native-protocol.md#r05-bounded-history-and-atomic-subscription). |
 | text delta | `item/started` once, then `item/agentMessage/delta` |
 | reasoning delta | `item/started` once, then `item/reasoning/textDelta` for item `<item>-reasoning` |
 | `assistant.message` | `item/completed` for the `agentMessage` and the `reasoning` item, `thread/tokenUsage/updated` |

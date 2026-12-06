@@ -475,6 +475,44 @@ func TestTranscriptRendersEachRowKindFromPagedContent(t *testing.T) {
 	})
 }
 
+func largeImageEntriesTurn(failFirst bool) func(d *daemon) []rpc.HistoryTurn {
+	return func(d *daemon) []rpc.HistoryTurn {
+		entries, err := json.Marshal([]map[string]any{{"type": "image", "url": "dalgona-blob:x", "mime": "image/png", "bytes": 2048, "altText": strings.Repeat("a", 4096)}})
+		if err != nil {
+			d.t.Fatal(err)
+		}
+		user := d.header("i1", rpc.KindUser, nil, fieldData{name: "text", data: "look"}, fieldData{name: "content", data: string(entries), json: true})
+		if failFirst {
+			d.failing[readCall{content: user.Contents[1].ContentID}] = true
+		}
+		return []rpc.HistoryTurn{frozenTurn("u1", rpc.StatusCompleted, user)}
+	}
+}
+
+func TestUserImageEntriesLoadFromTheirContentReference(t *testing.T) {
+	withTranscript(t, largeImageEntriesTurn(false), func(t *testing.T, h *harness) {
+		h.expect("look", "Image 1 · image/png · 2.0 KiB")
+		if reads := h.d.readsOf("i1.content"); !slices.Equal(reads, []uint64{0}) {
+			t.Fatalf("image entries read at offsets %v, want one page from 0", reads)
+		}
+	})
+}
+
+func TestUserImageEntriesReadFailureOffersRetry(t *testing.T) {
+	withTranscript(t, largeImageEntriesTurn(true), func(t *testing.T, h *harness) {
+		h.expect("look")
+		if h.has("Image 1 · image/png · 2.0 KiB") {
+			t.Fatal("a failed image entries read still shows the image")
+		}
+		h.click("Retry")
+		h.settle()
+		h.expect("Image 1 · image/png · 2.0 KiB")
+		if reads := h.d.readsOf("i1.content"); !slices.Equal(reads, []uint64{0, 0}) {
+			t.Fatalf("image entries read at offsets %v, want the failed page and its retry from 0", reads)
+		}
+	})
+}
+
 func TestEqualItemIdentifiersInDifferentTurnsStayDistinctRows(t *testing.T) {
 	withTranscript(t, commandTurn, func(t *testing.T, h *harness) {
 		p := h.tr.panes[h.key]

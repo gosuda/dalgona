@@ -2,6 +2,7 @@ package rpcserver
 
 import (
 	json "encoding/json/v2"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -52,13 +53,51 @@ func TestHeaderWithMembersAtTheStringLimitStaysInside64KiB(t *testing.T) {
 	}
 }
 
-func TestHeaderAbove64KiBFailsWithoutTruncation(t *testing.T) {
+func userImageHeader(t *testing.T, images ...rpc.ItemImage) rpc.ItemHeader {
+	t.Helper()
+	header, err := testHeader(rpc.Item{Type: rpc.KindUser, ID: "u1", Text: "look", Images: images})
+	if err != nil {
+		t.Fatalf("user header with %d images: %v", len(images), err)
+	}
+	return header
+}
+
+func TestUserImageEntriesAbove4096BytesBecomeAJSONReference(t *testing.T) {
+	overhead := len(userImageHeader(t, rpc.ItemImage{Type: "localImage", Path: "p"}).Metadata["content"]) - 1
+	at := userImageHeader(t, rpc.ItemImage{Type: "localImage", Path: strings.Repeat("p", 4096-overhead)})
+	if len(at.Metadata["content"]) != 4096 {
+		t.Fatalf("image entries of %d bytes, want 4096 bytes in the metadata", len(at.Metadata["content"]))
+	}
+	if ref, ok := contentField(at, "content"); ok {
+		t.Fatalf("image entries of 4096 bytes became the reference %+v", ref)
+	}
+	over := userImageHeader(t, rpc.ItemImage{Type: "localImage", Path: strings.Repeat("p", 4097-overhead)})
+	if _, ok := over.Metadata["content"]; ok {
+		t.Fatal("image entries of 4097 bytes stayed in the metadata")
+	}
+	if ref, ok := contentField(over, "content"); !ok || ref.Total != "4097" || ref.Encoding != "json" {
+		t.Fatalf("image entries reference = %+v, want a json reference of 4097 bytes", ref)
+	}
+	if ref, ok := contentField(over, "text"); !ok || ref.Total != "4" {
+		t.Fatalf("text reference = %+v, want the 4-byte text", ref)
+	}
+}
+
+func TestUserHeaderWithLargeImageEntriesStaysInside64KiB(t *testing.T) {
 	images := make([]rpc.ItemImage, 0, 20)
 	for range 20 {
 		images = append(images, rpc.ItemImage{Type: "localImage", Path: strings.Repeat("p", 4000)})
 	}
-	header, err := testHeader(rpc.Item{Type: rpc.KindUser, ID: "u1", Text: "look", Images: images})
-	if data, ok := rpc.ErrorDataOf(err); !ok || data.Kind != rpc.ErrorLimitExceeded {
-		t.Fatalf("user header with 80000 bytes of image paths: %d metadata members, error %v, want limit_exceeded", len(header.Metadata), err)
+	header := userImageHeader(t, images...)
+	ref, ok := contentField(header, "content")
+	if !ok {
+		t.Fatalf("user header with 80000 bytes of image paths has no content reference: %v", header.Contents)
+	}
+	if total, err := strconv.Atoi(ref.Total); err != nil || total < 80000 {
+		t.Fatalf("image entries reference total %q, want at least 80000 bytes", ref.Total)
+	}
+	encoded, err := json.Marshal(header)
+	if err != nil || len(encoded) > 64<<10 {
+		t.Fatalf("header encodes to %d bytes (%v), want at most 65536", len(encoded), err)
 	}
 }
