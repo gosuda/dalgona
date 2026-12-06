@@ -99,6 +99,30 @@ func TestUsageCostAbsentUntilAMessageIsPriced(t *testing.T) {
 	}
 }
 
+func TestUsageCostExcludesCompactionChildAndAdvisorSpend(t *testing.T) {
+	prices := map[string]model.Price{"openai/a": {InputMicros: 1_000_000, OutputMicros: 2_000_000}}
+	tr, sink := costTracker(prices, "openai/a")
+	tr.childCwd = func(string) string { return "" }
+	costMessage(tr, "", event.Usage{Input: 1000, Output: 500})
+	tr.apply(tr.seq+1, event.ChildSpawned{CallID: "spawn", ChildID: "child", Runner: "subagent"})
+	tr.apply(tr.seq+1, event.AdvisorNote{Advisor: "openai/a", Severity: "info", Note: "looks fine"})
+	tr.apply(tr.seq+1, event.Compaction{FirstKeptSeq: 1, Summary: "s", TokensBefore: 90_000, TokensAfter: 4_000})
+	if len(sink.usages) != 2 {
+		t.Fatalf("usage notifications = %d, want the message and the compaction", len(sink.usages))
+	}
+	for i, usage := range sink.usages {
+		requireCost(t, "parent spend only", usage, 2000, false)
+		if usage.Total.InputTokens != 1000 || usage.Total.OutputTokens != 500 {
+			t.Fatalf("usage %d totals = %+v, want the parent message only", i, usage.Total)
+		}
+	}
+	snapshot := tr.usageSnapshot()
+	if snapshot == nil {
+		t.Fatal("no usage snapshot")
+	}
+	requireCost(t, "snapshot", *snapshot, 2000, false)
+}
+
 func TestUsageCostCountsCacheTokensAtTheirOwnRates(t *testing.T) {
 	prices := map[string]model.Price{"openai/a": {InputMicros: 3_000_000, OutputMicros: 15_000_000, CacheReadMicros: 300_000, CacheWriteMicros: 3_750_000}}
 	tr, sink := costTracker(prices, "openai/a")

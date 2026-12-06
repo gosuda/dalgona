@@ -19,6 +19,7 @@ type approvalAsk struct {
 	requestID string
 	method    string
 	params    rpc.Encoder
+	note      *rpc.FileChangePatchUpdatedNotification
 	watch     *watch
 }
 
@@ -38,14 +39,18 @@ func (s *server) ask(ctx context.Context, w *watch, ch <-chan agent.Update, upda
 		turnID = ""
 	}
 	method, params := approvalParams(prompt, threadID, turnID, approvalCwd(prompt, w))
-	a := approvalAsk{thread: w.thread, requestID: prompt.RequestID, method: method, params: params, watch: w}
 	note := approvalNotice(prompt, threadID, turnID)
+	a := approvalAsk{thread: w.thread, requestID: prompt.RequestID, method: method, params: params, note: note, watch: w}
 	askCtx, cancel := context.WithCancel(ctx)
-	started, dup := s.spawnRequest(prompt.RequestID, threadID, cancel, func() {
-		defer s.settle(prompt.RequestID)
-		if note != nil {
-			s.send("item/fileChange/patchUpdated", *note)
-		}
+	sent := make(chan struct{})
+	withdraw := func() {
+		cancel()
+		<-sent
+	}
+	started, dup := s.spawnRequest(prompt.RequestID, threadID, withdraw, func() {
+		defer close(sent)
+		defer cancel()
+		defer s.forgetRequest(prompt.RequestID)
 		s.request(ctx, askCtx, a)
 	})
 	if dup || !started {
@@ -125,6 +130,7 @@ func (s *server) settle(requestID string) {
 	s.mu.Lock()
 	cancel := s.takeRequestLocked(requestID)
 	s.mu.Unlock()
+	s.conn.ReleaseRequest(requestID)
 	if cancel != nil {
 		cancel()
 	}
@@ -144,6 +150,12 @@ func (s *server) resolved(threadID, requestID, resolution string) {
 }
 
 func (s *server) request(serveCtx, askCtx context.Context, a approvalAsk) {
+	if askCtx.Err() != nil {
+		return
+	}
+	if a.note != nil {
+		s.send("item/fileChange/patchUpdated", *a.note)
+	}
 	params, err := rpc.Marshal(a.params)
 	if err != nil {
 		s.log.Warn("rpc: encode approval request", "request", a.requestID, "error", err)

@@ -359,6 +359,86 @@ func TestWrappedServerRequestKeepsDetailsUntilResolved(t *testing.T) {
 	}
 }
 
+func TestReleasedServerRequestDropsItsDetailsBeforeTheCallReturns(t *testing.T) {
+	left, right := net.Pipe()
+	server := NewConn(t.Context(), left, nil)
+	closeRPCPair(t, server, right)
+	server.OpenStream("s1", nil)
+	raw := marshalApprovalCommand(t)
+	answered := make(chan error, 1)
+	go func() {
+		answered <- server.CallID(t.Context(), "req-1", "item/commandExecution/requestApproval", jsontext.Value(raw), nil)
+	}()
+	readRequestEnvelope(t, right)
+	checkPendingDetail(t, server, raw)
+	server.ReleaseRequest("req-1")
+	if _, ok := server.PendingRequest("req-1"); ok {
+		t.Fatal("a released request still exposes its details while its call waits")
+	}
+	if pending := server.PendingRequests("t1"); len(pending) != 0 {
+		t.Fatalf("pending requests after the release = %+v, want none", pending)
+	}
+	answerRequest(t, right)
+	if err := <-answered; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requestParamsOfSize(t *testing.T, size int) jsontext.Value {
+	t.Helper()
+	const head, tail = `{"threadId":"t1","command":"`, `"}`
+	raw := head + strings.Repeat("a", size-len(head)-len(tail)) + tail
+	if len(raw) != size {
+		t.Fatalf("built parameters of %d bytes, want %d", len(raw), size)
+	}
+	return jsontext.Value(raw)
+}
+
+func TestWrappedServerRequestRefusesParamsOverSixteenMebibytes(t *testing.T) {
+	left, right := net.Pipe()
+	server := NewConn(t.Context(), left, nil)
+	closeRPCPair(t, server, right)
+	server.OpenStream("s1", nil)
+	if err := right.SetDeadline(time.Now().Add(waitLimit)); err != nil {
+		t.Fatal(err)
+	}
+	refusal, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	err := server.CallID(refusal, "req-1", "item/commandExecution/requestApproval", requestParamsOfSize(t, 16777217), nil)
+	if data, ok := ErrorDataOf(err); !ok || data.Kind != ErrorLimitExceeded {
+		t.Fatalf("parameters one byte over 16 MiB returned %v, want limit_exceeded", err)
+	}
+	if _, ok := server.PendingRequest("req-1"); ok {
+		t.Fatal("a refused request holds its parameters")
+	}
+	checkRequestAtParamsLimit(t, server, right)
+}
+
+func checkRequestAtParamsLimit(t *testing.T, server *Conn, right net.Conn) {
+	t.Helper()
+	answered := make(chan error, 1)
+	go func() {
+		answered <- server.CallID(t.Context(), "req-2", "item/commandExecution/requestApproval", requestParamsOfSize(t, 16777216), nil)
+	}()
+	request := readRequestEnvelope(t, right)
+	var header RequestParams
+	if err := json.Unmarshal(request.Params, &header); err != nil {
+		t.Fatal(err)
+	}
+	if string(request.ID) != `"req-2"` || header.Details.Total != "16777216" || header.DalgonaEvent.Ordinal != "1" {
+		t.Fatalf("first request on the wire = %s %s, want req-2 with total 16777216 at ordinal 1", request.ID, request.Params)
+	}
+	if detail, ok := server.PendingRequest("req-2"); !ok || len(detail.Params) != 16777216 {
+		t.Fatalf("pending detail of the request at the limit = %d bytes, %v", len(detail.Params), ok)
+	}
+	if _, err := fmt.Fprintf(right, "{\"id\":\"req-2\",\"result\":{\"decision\":\"accept\"}}\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-answered; err != nil {
+		t.Fatal(err)
+	}
+}
+
 func marshalApprovalCommand(t *testing.T) []byte {
 	t.Helper()
 	params := map[string]string{"threadId": "t1", "itemId": "call", "command": strings.Repeat("rm -rf x\n", 1000)}

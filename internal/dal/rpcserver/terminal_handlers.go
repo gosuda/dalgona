@@ -15,7 +15,7 @@ import (
 
 func terminalMethods() map[string]method {
 	return map[string]method{
-		"dalgona/terminal/open":            deadline(PageDeadline, withOperation("dalgona/terminal/open", (*server).terminalOpen)),
+		"dalgona/terminal/open":            deadline(PageDeadline, terminalGated(withOperation("dalgona/terminal/open", (*server).terminalOpen))),
 		"dalgona/terminal/list":            deadline(MetadataDeadline, (*server).terminalList),
 		"dalgona/terminal/attach":          deadline(PageDeadline, (*server).terminalAttach),
 		"dalgona/terminal/checkpoint/open": deadline(PageDeadline, (*server).terminalCheckpointOpen),
@@ -23,8 +23,17 @@ func terminalMethods() map[string]method {
 		"dalgona/terminal/read":            deadline(PageDeadline, (*server).terminalRead),
 		"dalgona/terminal/write":           deadline(PageDeadline, (*server).terminalWrite),
 		"dalgona/terminal/resize":          deadline(PageDeadline, (*server).terminalResize),
-		"dalgona/terminal/close":           deadline(PageDeadline, withOperation("dalgona/terminal/close", (*server).terminalClose)),
+		"dalgona/terminal/close":           deadline(PageDeadline, terminalGated(withOperation("dalgona/terminal/close", (*server).terminalClose))),
 		"dalgona/terminal/detach":          deadline(MetadataDeadline, (*server).terminalDetach),
+	}
+}
+
+func terminalGated(m method) method {
+	return func(s *server, ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
+		if _, err := s.terminalHost(); err != nil {
+			return nil, err
+		}
+		return m(s, ctx, params)
 	}
 }
 

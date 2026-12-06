@@ -93,6 +93,18 @@ func (s *server) fsReadFile(_ context.Context, params jsontext.Value) (jsontext.
 	if err != nil {
 		return nil, err
 	}
+	data, err := readBoundedFile(path)
+	if err != nil {
+		return nil, err
+	}
+	o := rpc.NewWriter()
+	o.Open()
+	o.Str("dataBase64", base64.StdEncoding.EncodeToString(data))
+	o.Close()
+	return o.Bytes()
+}
+
+func readBoundedFile(path string) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, fsError(path, err)
@@ -103,15 +115,19 @@ func (s *server) fsReadFile(_ context.Context, params jsontext.Value) (jsontext.
 	if info.Size() > fsFileLimit {
 		return nil, invalidParams("file larger than 16 MiB")
 	}
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		return nil, fsError(path, err)
 	}
-	o := rpc.NewWriter()
-	o.Open()
-	o.Str("dataBase64", base64.StdEncoding.EncodeToString(data))
-	o.Close()
-	return o.Bytes()
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, fsFileLimit+1))
+	if err != nil {
+		return nil, fsError(path, err)
+	}
+	if len(data) > fsFileLimit {
+		return nil, invalidParams("file larger than 16 MiB")
+	}
+	return data, nil
 }
 
 func (s *server) fsWriteFile(_ context.Context, params jsontext.Value) (jsontext.Value, error) {

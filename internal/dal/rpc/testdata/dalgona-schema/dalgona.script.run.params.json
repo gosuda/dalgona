@@ -1,0 +1,25 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/script/run params",
+  "type": "object",
+  "required": [
+    "entry",
+    "source",
+    "cwd"
+  ],
+  "properties": {
+    "entry": {
+      "type": "string",
+      "minLength": 1
+    },
+    "source": {
+      "type": "string"
+    },
+    "args": {
+      "type": "object"
+    },
+    "cwd": {
+      "type": "string"
+    }
+  }
+}

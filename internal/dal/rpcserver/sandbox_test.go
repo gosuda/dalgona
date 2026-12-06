@@ -1,6 +1,7 @@
 package rpcserver
 
 import (
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"os"
 	"slices"
@@ -140,4 +141,26 @@ func TestCommandExecNeverAsksForSandbox(t *testing.T) {
 	c.mu.Unlock()
 	expect(t, !slices.Contains(methods, methodRequestUserInput), "command/exec asked the user", methods)
 	expect(t, !slices.Contains(methods, "dalgona/sandbox/chosen"), "command/exec journaled a sandbox choice", methods)
+}
+
+func TestCommandExecKeepsTheHostSandboxForEveryClientPolicy(t *testing.T) {
+	for _, host := range []config.SandboxMode{config.SandboxWorkspaceWrite, config.SandboxOff} {
+		for _, policy := range []string{"dangerFullAccess", "readOnly", "workspaceWrite", "unknown"} {
+			p, err := decodeExec(jsontext.Value(`{"command":["true"],"sandboxPolicy":{"type":"` + policy + `","networkAccess":true}}`))
+			if err != nil {
+				t.Fatalf("sandboxPolicy %s refused: %v", policy, err)
+			}
+			if got := p.spec(config.Config{Sandbox: host}).Sandbox; got != host {
+				t.Errorf("sandboxPolicy %s on a %s host runs under %q, want the host setting", policy, host, got)
+			}
+		}
+	}
+	r := newSandboxRig(t)
+	c := r.connect()
+	var response rpc.CommandExecResponse
+	c.ok("command/exec", map[string]any{
+		"command": []string{os.Args[0]}, "env": map[string]any{"RPC_TEST_PRINT": "hello"},
+		"sandboxPolicy": map[string]any{"type": "dangerFullAccess"},
+	}, &response)
+	expect(t, response.ExitCode == 3 && response.Stdout == "hello", "command/exec with a client sandboxPolicy", response)
 }

@@ -1,0 +1,88 @@
+package rpcserver
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/gosuda/dalgona/internal/dal/agent"
+)
+
+const methodCommandApproval = "item/commandExecution/requestApproval"
+
+func awaitApprovalOffer(t *testing.T, updates <-chan agent.Update) string {
+	t.Helper()
+	deadline := time.After(waitLimit)
+	for {
+		select {
+		case update := <-updates:
+			if update.Kind == agent.UpdateApproval && !update.Approval.Resolved {
+				return update.Approval.RequestID
+			}
+		case <-deadline:
+			t.Fatal("no approval offer")
+			return ""
+		}
+	}
+}
+
+func trustInBackground(ctx context.Context, thread *agent.Thread) <-chan error {
+	done := make(chan error, 1)
+	go func() {
+		_, err := thread.RequestWorkspaceApproval(ctx, agent.WorkspaceApprovalRequest{Cwd: "/work/repo"})
+		done <- err
+	}()
+	return done
+}
+
+func approvalAfterResolution(t *testing.T, c *wireClient) (string, bool) {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	resolved := map[string]bool{}
+	for _, m := range c.arrivals {
+		switch m.Method {
+		case "serverRequest/resolved":
+			resolved[fieldOf(t, m.Params, "requestId")] = true
+		case methodCommandApproval:
+			if id := string(m.ID[1 : len(m.ID)-1]); resolved[id] {
+				return id, true
+			}
+		}
+	}
+	return "", false
+}
+
+func TestServeChildApprovalWithdrawnAtOfferGetsNoRequestAfterItsResolution(t *testing.T) {
+	r := newDalgonaRig(t)
+	c := r.connect()
+	parent := startQuestionThread(t, r, c)
+	child, err := r.host.Start(t.Context(), agent.ThreadSpec{Cwd: r.cwd, Parent: parent.ID()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	observer := parent.Subscribe()
+	defer parent.Unsubscribe(observer)
+	for range 40 {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := trustInBackground(ctx, child)
+		requestID := awaitApprovalOffer(t, observer)
+		cancel()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("RequestWorkspaceApproval returned no error after its context ended")
+			}
+		case <-time.After(waitLimit):
+			t.Fatal("RequestWorkspaceApproval did not return")
+		}
+		c.await("serverRequest/resolved", func(m message) bool {
+			return fieldOf(t, m.Params, "requestId") == requestID
+		})
+		drainRequests(c)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if id, late := approvalAfterResolution(t, c); late {
+		t.Fatalf("%s for %s arrived after its serverRequest/resolved", methodCommandApproval, id)
+	}
+}

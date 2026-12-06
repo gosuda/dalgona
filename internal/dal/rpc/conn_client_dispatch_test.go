@@ -99,3 +99,45 @@ func TestClientServerRequestsDoNotBlockNotifications(t *testing.T) {
 	}
 	close(h.release)
 }
+
+func TestResolvedInsideNativeEnvelopeCancelsOnlyTheMatchingRequest(t *testing.T) {
+	left, right := net.Pipe()
+	h := &dispatchProbe{entered: make(chan struct{}), release: make(chan struct{})}
+	client := Dial(t.Context(), right, h)
+	t.Cleanup(func() { _ = client.Close() })
+	header := `{"method":"item/commandExecution/requestApproval","details":{"requestId":"req-1","total":"16","digest":"d"},"dalgonaEvent":{"streamId":"s1","ordinal":"1","threadId":"t"}}`
+	writeLine(t, left, envelope{JSONRPC: "2.0", ID: jsontext.Value(`"req-1"`), Method: "dalgona/request", Params: jsontext.Value(header)})
+	select {
+	case <-h.entered:
+	case <-time.After(waitLimit):
+		t.Fatal("server request never reached the handler")
+	}
+	for _, params := range []string{
+		`{"streamId":"s1","firstOrdinal":"2","lastOrdinal":"2","threadId":"t","method":"serverRequest/resolved","params":{"threadId":"t","requestId":"req-2"}}`,
+		`{"streamId":"s1","firstOrdinal":"3","lastOrdinal":"3","threadId":"t","method":"item/started","params":{"threadId":"t","requestId":"req-1"}}`,
+		`{"streamId":"s1","firstOrdinal":"4","lastOrdinal":"4","threadId":"t","method":"serverRequest/resolved"}`,
+	} {
+		writeLine(t, left, envelope{JSONRPC: "2.0", Method: "dalgona/event", Params: jsontext.Value(params)})
+	}
+	writeLine(t, left, envelope{JSONRPC: "2.0", Method: "turn/started", Params: jsontext.Value(`{}`)})
+	deadline := time.Now().Add(waitLimit)
+	for !h.saw("turn/started") {
+		if time.Now().After(deadline) {
+			t.Fatal("the notification after the unrelated envelopes never arrived")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := h.ctxErr(); err != nil {
+		t.Fatalf("an envelope that does not resolve req-1 cancelled its context: %v", err)
+	}
+	resolved := `{"streamId":"s1","firstOrdinal":"5","lastOrdinal":"5","threadId":"t","method":"serverRequest/resolved","params":{"threadId":"t","requestId":"req-1"}}`
+	writeLine(t, left, envelope{JSONRPC: "2.0", Method: "dalgona/event", Params: jsontext.Value(resolved)})
+	deadline = time.Now().Add(waitLimit)
+	for h.ctxErr() == nil {
+		if time.Now().After(deadline) {
+			t.Fatal("server request context survived its resolved notification inside a native envelope")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(h.release)
+}

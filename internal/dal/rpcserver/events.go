@@ -285,6 +285,7 @@ type liveRef struct {
 	digest   string
 	used     time.Time
 	cost     int
+	reads    int
 	element  *list.Element
 }
 
@@ -307,7 +308,9 @@ func (c *liveContents) register(ref *liveRef) (string, error) {
 	if c.closed || ref.cost > liveMetadataLimit {
 		return "", rpc.NativeKind(rpc.ErrorLimitExceeded)
 	}
-	c.makeRoomLocked(1, ref.cost)
+	if err := c.makeRoomLocked(1, ref.cost); err != nil {
+		return "", err
+	}
 	c.insertLocked(ref)
 	return ref.key, nil
 }
@@ -318,10 +321,20 @@ func (r *liveRef) prepare() {
 	r.cost = len(r.key) + len(r.threadID) + len(r.turnID) + len(r.itemID) + len(r.field) + len(r.digest) + 128
 }
 
-func (c *liveContents) makeRoomLocked(count, cost int) {
+func (c *liveContents) makeRoomLocked(count, cost int) error {
+	victim := c.order.Front()
 	for len(c.refs)+count > liveReferenceLimit || c.bytes+cost > liveMetadataLimit {
-		c.dropLocked(c.order.Front().Value.(*liveRef))
+		for victim != nil && victim.Value.(*liveRef).reads > 0 {
+			victim = victim.Next()
+		}
+		if victim == nil {
+			return rpc.NativeKind(rpc.ErrorLimitExceeded)
+		}
+		next := victim.Next()
+		c.dropLocked(victim.Value.(*liveRef))
+		victim = next
 	}
+	return nil
 }
 
 func (c *liveContents) insertLocked(ref *liveRef) {
@@ -340,7 +353,9 @@ func (c *liveContents) registerSpilled(refs []*liveRef) error {
 	if c.closed || len(refs) > liveReferenceLimit || cost > liveMetadataLimit {
 		return rpc.NativeKind(rpc.ErrorLimitExceeded)
 	}
-	c.makeRoomLocked(len(refs), cost)
+	if err := c.makeRoomLocked(len(refs), cost); err != nil {
+		return err
+	}
 	for _, ref := range refs {
 		c.insertLocked(ref)
 	}
@@ -384,6 +399,7 @@ func (c *liveContents) lookup(key string, now time.Time) (liveRef, error) {
 		return liveRef{}, rpc.NativeKind(rpc.ErrorExpired)
 	}
 	ref.used = now
+	ref.reads++
 	c.order.MoveToBack(ref.element)
 	if ref.content.acc != nil {
 		ref.content.acc.mu.Lock()
@@ -391,6 +407,13 @@ func (c *liveContents) lookup(key string, now time.Time) (liveRef, error) {
 		ref.content.acc.mu.Unlock()
 	}
 	return *ref, nil
+}
+
+func (c *liveContents) release(ref liveRef) {
+	c.mu.Lock()
+	ref.element.Value.(*liveRef).reads--
+	c.mu.Unlock()
+	ref.releaseContent()
 }
 
 func (r *liveRef) releaseContent() {

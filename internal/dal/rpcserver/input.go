@@ -44,13 +44,26 @@ func (s *server) question(ctx context.Context, w *watch, ch <-chan agent.Update,
 		params:    userInputParams(update.Thread, w.tracker.currentTurn(), prompt),
 	}
 	askCtx, cancel := context.WithCancel(ctx)
-	started, dup := s.spawnRequest(prompt.RequestID, update.Thread, cancel, func() {
-		defer s.settle(prompt.RequestID)
+	sent := make(chan struct{})
+	withdraw := func() {
+		cancel()
+		<-sent
+	}
+	started, dup := s.spawnRequest(prompt.RequestID, update.Thread, withdraw, func() {
+		defer close(sent)
+		defer cancel()
+		defer s.forgetRequest(prompt.RequestID)
 		s.requestInput(ctx, askCtx, q)
 	})
 	if dup || !started {
 		cancel()
 	}
+}
+
+func (s *server) forgetRequest(requestID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.takeRequestLocked(requestID)
 }
 
 func (s *server) questionResolved(w *watch, prompt agent.QuestionPrompt) {

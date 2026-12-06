@@ -81,3 +81,52 @@ type terminalPageWire struct {
 	ResizeOrdinal string               `json:"resizeOrdinal"`
 	Status        terminalStatusWire   `json:"status"`
 }
+
+type terminalCheckpointWire struct {
+	CheckpointID  string `json:"checkpointId"`
+	Version       int    `json:"version"`
+	EngineVersion string `json:"engineVersion"`
+	NextOffset    string `json:"nextOffset"`
+	ResizeOrdinal string `json:"resizeOrdinal"`
+	Columns       int    `json:"columns"`
+	Rows          int    `json:"rows"`
+	Total         string `json:"total"`
+	Digest        string `json:"digest"`
+}
+
+type terminalAttachedWire struct {
+	Identity struct {
+		TerminalID       string `json:"terminalId"`
+		DaemonInstanceID string `json:"daemonInstanceId"`
+		ThreadID         string `json:"threadId"`
+	} `json:"identity"`
+	Attachment struct {
+		AttachmentID      string `json:"attachmentId"`
+		WriterLease       string `json:"writerLease"`
+		AcceptedInputSeq  string `json:"acceptedInputSeq"`
+		AcceptedResizeSeq string `json:"acceptedResizeSeq"`
+	} `json:"attachment"`
+	Checkpoint terminalCheckpointWire `json:"checkpoint"`
+	Status     terminalStatusWire     `json:"status"`
+}
+
+type terminalResizedWire struct {
+	AcceptedSeq string `json:"acceptedSeq"`
+	Ordinal     string `json:"ordinal"`
+	Offset      string `json:"offset"`
+	Columns     int    `json:"columns"`
+	Rows        int    `json:"rows"`
+}
+
+type terminalListEntryWire struct {
+	Identity struct {
+		TerminalID string `json:"terminalId"`
+		ThreadID   string `json:"threadId"`
+	} `json:"identity"`
+	Status        terminalStatusWire `json:"status"`
+	WriterPresent bool               `json:"writerPresent"`
+}
+
+type terminalListWire struct {
+	Terminals []terminalListEntryWire `json:"terminals"`
+}

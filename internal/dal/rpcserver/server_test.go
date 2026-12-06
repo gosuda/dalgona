@@ -2,6 +2,7 @@ package rpcserver
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"io"
@@ -12,8 +13,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -197,6 +200,7 @@ func TestServeRunningThreadErrors(t *testing.T) {
 	c.fails("thread/revert", map[string]any{"threadId": threadID, "beforeTurnId": turnID}, rpc.CodeInvalidRequest, running)
 	c.fails("thread/fork", map[string]any{"threadId": threadID}, rpc.CodeInvalidRequest, running)
 	c.fails("turn/start", prompt(threadID, "again"), rpc.CodeInvalidRequest, running)
+	c.fails("dalgona/thread/leaf/set", map[string]any{"threadId": threadID, "turnId": turnID}, rpc.CodeInvalidRequest, running)
 	c.fails("turn/steer", map[string]any{"threadId": threadID, "expectedTurnId": "other", "input": []textInput{{Type: "text", Text: "x"}}}, rpc.CodeInvalidRequest, "turn other is not running")
 	var steer rpc.TurnSteerResponse
 	c.ok("turn/steer", map[string]any{"threadId": threadID, "expectedTurnId": turnID, "input": []textInput{{Type: "text", Text: "also"}}}, &steer)
@@ -520,5 +524,71 @@ func TestPlatformOSTypeClampsToSpec(t *testing.T) {
 	}
 	if got := platformOSType("linux"); got != "linux" {
 		t.Fatalf("linux=%q, want linux", got)
+	}
+}
+
+func TestBuiltInMethodTakesPrecedenceOverExtension(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	var calls atomic.Int32
+	c := r.connectWith(ServeOptions{Extensions: map[string]Extension{
+		"thread/list": func(context.Context, jsontext.Value) (jsontext.Value, error) {
+			calls.Add(1)
+			return jsontext.Value(`{"shadowed":true}`), nil
+		},
+	}})
+	threadID := startThread(t, r, c, nil)
+	reply := c.call("thread/list", map[string]any{})
+	var listed map[string]any
+	if reply.Error != nil || json.Unmarshal(reply.Result, &listed) != nil {
+		t.Fatalf("thread/list reply %+v", reply)
+	}
+	data, ok := listed["data"].([]any)
+	if _, shadowed := listed["shadowed"]; shadowed || !ok || len(data) != 1 || calls.Load() != 0 {
+		t.Fatalf("thread/list result %s after %d extension calls, want the built-in list with thread %s", reply.Result, calls.Load(), threadID)
+	}
+}
+
+func TestLogoutWithoutProviderNeedsExactlyOneCredential(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	c := r.connect()
+	c.fails("account/logout", map[string]any{}, rpc.CodeInvalidParams, "account/logout needs a provider")
+	if err := r.cfg.Auth.SetAPIKey("openai", "sk-one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.cfg.Auth.SetAPIKey("anthropic", "sk-two"); err != nil {
+		t.Fatal(err)
+	}
+	c.fails("account/logout", map[string]any{}, rpc.CodeInvalidParams, "account/logout needs a provider")
+	var ids []string
+	for _, entry := range r.cfg.Auth.Entries() {
+		ids = append(ids, entry.ID)
+	}
+	if !reflect.DeepEqual(ids, []string{"anthropic", "openai"}) {
+		t.Fatalf("credentials after a refused logout %v, want [anthropic openai]", ids)
+	}
+}
+
+func TestInitializeIgnoresClientHomeAndInitializedIsSilent(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	c := r.connect()
+	var hello rpc.InitializeResult
+	c.ok("initialize", map[string]any{
+		"clientInfo": map[string]string{"name": "test", "version": "0"},
+		"codexHome":  t.TempDir(),
+		"env":        map[string]string{"CODEX_HOME": t.TempDir()},
+	}, &hello)
+	if hello.CodexHome != r.home {
+		t.Fatalf("initialize codexHome %q, want the host home %q", hello.CodexHome, r.home)
+	}
+	c.mu.Lock()
+	before := len(c.arrivals)
+	c.mu.Unlock()
+	c.send(message{Method: "initialized"})
+	c.ok("account/read", map[string]any{}, nil)
+	c.mu.Lock()
+	after := slices.Clone(c.arrivals[before:])
+	c.mu.Unlock()
+	if len(after) != 1 || after[0].Method != "" || after[0].Error != nil {
+		t.Fatalf("messages after initialized %+v, want only the account/read response", after)
 	}
 }

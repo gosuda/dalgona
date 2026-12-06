@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
@@ -227,12 +226,11 @@ func (s *server) configValueWrite(ctx context.Context, params jsontext.Value) (j
 	if err != nil {
 		return nil, err
 	}
-	if key == "reasoning" {
-		if err = s.refuseUnsupportedEffort(ctx, s.host.Config().Model, setting.(string)); err != nil {
-			return nil, err
-		}
+	edit := config.SettingEdit{Key: key, Value: setting}
+	if err = s.refuseUnsupportedEfforts(ctx, []config.SettingEdit{edit}); err != nil {
+		return nil, err
 	}
-	version, err := s.writeEdits("", config.SettingEdit{Key: key, Value: setting})
+	version, err := s.writeEdits("", edit)
 	if err != nil {
 		return nil, err
 	}
@@ -333,12 +331,12 @@ func loginFlow(p rpc.AccountLoginStartParams) string {
 
 func (s *server) loginKey(ctx context.Context, p rpc.AccountLoginStartParams) (jsontext.Value, error) {
 	name := cmp.Or(p.Provider, "openai")
-	key := strings.TrimSpace(p.APIKey)
-	if key == "" {
+	key := p.APIKey
+	if textinput.Blank(key) {
 		return nil, invalidParams("provider " + name + " needs an apiKey")
 	}
-	if strings.IndexFunc(key, unicode.IsSpace) >= 0 {
-		return nil, invalidParams("the API key must be one line")
+	if strings.ContainsFunc(key, textinput.IsWhiteSpace) {
+		return nil, invalidParams("the API key must not contain white space")
 	}
 	if !slices.Contains(auth.APIKeyProviders(), name) && !slices.Contains(auth.RunnerServices(), name) {
 		return nil, invalidParams("provider " + name + " does not take an API key")

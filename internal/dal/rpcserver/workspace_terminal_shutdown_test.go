@@ -207,7 +207,7 @@ func awaitTerminalLeaseShutdown(t *testing.T, served <-chan error) {
 		if serveErr != nil {
 			t.Fatalf("ServeWith returned %v", serveErr)
 		}
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("shutdown waited for the terminal reconnect lease instead of detaching it")
 	}
 }

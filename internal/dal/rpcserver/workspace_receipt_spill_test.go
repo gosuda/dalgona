@@ -311,7 +311,7 @@ func TestLiveEventSpillRemainsChargedWhileAdmittedReadRuns(t *testing.T) {
 		t.Error("retirement refunded an admitted spill")
 	}
 	got, err := admitted.content.read(0, admitted.total)
-	admitted.releaseContent()
+	native.contents.release(admitted)
 	if err != nil || !bytes.Contains(got, []byte(`"status":"finished"`)) {
 		t.Fatalf("reading retired spill: %q (%v)", got, err)
 	}

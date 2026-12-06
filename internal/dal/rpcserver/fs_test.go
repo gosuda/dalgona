@@ -2,6 +2,7 @@ package rpcserver
 
 import (
 	"encoding/base64"
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -60,4 +61,27 @@ func TestFsMethodsRoundTrip(t *testing.T) {
 	c.ok("fs/remove", map[string]any{"path": file}, nil)
 	c.fails("fs/readFile", map[string]any{"path": file}, -32602, "no such file: "+file)
 	c.fails("fs/readFile", map[string]any{"path": "relative.txt"}, -32602, "path must be absolute")
+}
+
+func TestFsCopyRecursiveCopiesTheTree(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	c := r.connect()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	if err := os.MkdirAll(filepath.Join(src, "deep"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"top.txt": "top", "deep/leaf.txt": "leaf"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dst := filepath.Join(dir, "dst")
+	c.ok("fs/copy", map[string]any{"sourcePath": src, "destinationPath": dst, "recursive": true}, nil)
+	for name, want := range map[string]string{"top.txt": "top", "deep/leaf.txt": "leaf"} {
+		got, err := os.ReadFile(filepath.Join(dst, name))
+		if err != nil || string(got) != want {
+			t.Fatalf("copied %s = %q (%v), want %q", name, got, err, want)
+		}
+	}
 }

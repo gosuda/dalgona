@@ -111,6 +111,9 @@ func (s *server) pollWatch(ctx context.Context, id string, h *workspaceHandle, r
 			return
 		case <-ticker.C:
 		}
+		if !s.workspace.holds(h) {
+			return
+		}
 		if s.workspaceBound(ctx, h) != nil {
 			continue
 		}

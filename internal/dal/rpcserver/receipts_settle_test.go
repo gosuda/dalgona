@@ -147,10 +147,14 @@ func TestInterruptedTurnControlReceiptsSettleFromTheJournal(t *testing.T) {
 	r.llm.push(llmReply{body: sseText("slow"), gate: gate})
 	var started rpc.TurnStartResponse
 	c.ok("turn/start", prompt(threadID, "slow"), &started)
+	steered := c.effect("turn/steer", threadID, map[string]any{"expectedTurnId": started.Turn.ID, "input": []textInput{{Type: "text", Text: "also"}}})
+	if want := `{"turnId":"` + started.Turn.ID + `"}`; canonicalJSON(t, steered.result) != want {
+		t.Fatalf("turn/steer result = %s, want %s", steered.result, want)
+	}
 	interrupted := c.effect("turn/interrupt", threadID, map[string]any{"turnId": started.Turn.ID})
 	c.awaitEvent("turn/completed", nil)
-	requireSettledFromJournal(t, r, c, reviewed, interrupted,
-		lostEffect(reviewed.method, threadID), lostEffect(interrupted.method, threadID))
+	requireSettledFromJournal(t, r, c, reviewed, steered, interrupted,
+		lostEffect(reviewed.method, threadID), lostEffect(steered.method, threadID), lostEffect(interrupted.method, threadID))
 }
 
 func TestInterruptedAdvisorReceiptsStayUnknown(t *testing.T) {

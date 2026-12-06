@@ -18,6 +18,7 @@ const (
 	EventEnvelopeLimit  = 256 << 10
 	TextDeltaLimit      = 64 << 10
 	RequestHeaderLimit  = 4096
+	RequestParamsLimit  = 16 << 20
 	NativeQueueBytes    = 16 << 20
 	IDLimit             = 128
 )

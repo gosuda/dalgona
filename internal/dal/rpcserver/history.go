@@ -292,6 +292,7 @@ func (s *server) capture(ctx context.Context, w *watch) (*historySnapshot, rpc.C
 		return nil, rpc.Cut{}, rpc.NativeKind(rpc.ErrorUnavailable)
 	}
 	cut, _ := s.conn.Cut(threadID)
+	cut.Requests = s.unsettledRequests(cut.Requests)
 	head := w.head
 	active, err := w.live.freeze()
 	w.apply.Unlock()
@@ -690,7 +691,7 @@ func (s *server) liveContent(ctx context.Context, native *nativeSession, q conte
 	if err != nil {
 		return rpc.ContentChunk{}, err
 	}
-	defer ref.releaseContent()
+	defer native.contents.release(ref)
 	if checkErr := q.window.check(ref.total); checkErr != nil {
 		return rpc.ContentChunk{}, checkErr
 	}
@@ -795,4 +796,13 @@ func (s *server) historyClose(_ context.Context, params jsontext.Value) (jsontex
 	o.Bool("closed", true)
 	o.Close()
 	return o.Bytes()
+}
+
+func (s *server) unsettledRequests(requests []rpc.PendingRequest) []rpc.PendingRequest {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.DeleteFunc(requests, func(request rpc.PendingRequest) bool {
+		_, pending := s.pending[request.RequestID]
+		return !pending
+	})
 }
