@@ -53,7 +53,7 @@ func TestReviewInput_randomHistoriesMatchIndependentRenderOfActivePath(t *testin
 
 func (m *history) apply(step int) {
 	m.t.Helper()
-	switch m.rng.IntN(6) {
+	switch m.rng.IntN(7) {
 	case 0, 1:
 		m.prompt(step)
 	case 2:
@@ -65,7 +65,32 @@ func (m *history) apply(step int) {
 		m.record()
 	case 4, 5:
 		m.revert()
+	case 6:
+		m.moveLeaf()
 	}
+}
+
+func (m *history) moveLeaf() {
+	turns := m.turnBlocks()
+	if len(turns) == 0 {
+		return
+	}
+	target := turns[m.rng.IntN(len(turns))]
+	if err := m.thread.SetLeaf(m.t.Context(), m.path[target].turn); err != nil {
+		m.t.Fatal(err)
+	}
+	m.path = m.path[:target+1]
+	m.record()
+}
+
+func (m *history) turnBlocks() []int {
+	var turns []int
+	for i, block := range m.path {
+		if block.turn != "" {
+			turns = append(turns, i)
+		}
+	}
+	return turns
 }
 
 func (m *history) prompt(step int) {
@@ -96,12 +121,7 @@ func (m *history) token(step int) string {
 }
 
 func (m *history) revert() {
-	var turns []int
-	for i, block := range m.path {
-		if block.turn != "" {
-			turns = append(turns, i)
-		}
-	}
+	turns := m.turnBlocks()
 	if len(turns) == 0 {
 		return
 	}
@@ -214,4 +234,82 @@ func oracleUser(text string) string {
 		return ""
 	}
 	return "<user>\n" + strings.Join(kept, "\n") + "\n</user>\n"
+}
+
+func lastReviewInput(h *harness, i int) string {
+	h.t.Helper()
+	texts := userTexts(h.model.request(roleAdvisor, i))
+	return texts[len(texts)-1]
+}
+
+func TestReviewCursor_forkStartsAtZero(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) { cfg.Advisor.Review = config.AdvisorReviewAgentEnd })
+	thread, rt := h.start()
+	h.submit(thread, "first prompt reviewed")
+	h.model.waitRequests(roleAdvisor, 1)
+	waitReviewSettled(h, rt)
+	h.waitIdle(thread)
+	fork, err := thread.Fork(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.host.AdvisorChild(fork.ID(), config.DefaultAdvisorName); ok {
+		t.Fatal("the fork already has an advisor thread")
+	}
+	h.attach(h.host, fork)
+	h.submit(fork, "prompt on the fork")
+	h.model.waitRequests(roleAdvisor, 2)
+	input := lastReviewInput(h, 1)
+	if !strings.Contains(input, "first prompt reviewed") || !strings.Contains(input, "prompt on the fork") {
+		t.Fatalf("first review of the fork did not replay from 0:\n%s", input)
+	}
+}
+
+func TestReviewCursor_attachWithoutCompletedReviewStartsAtHead(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) { cfg.Advisor.Review = config.AdvisorReviewAgentEnd })
+	thread := startThread(t, h, agent.ThreadSpec{})
+	h.submit(thread, "old prompt before attach")
+	h.waitIdle(thread)
+	h.attach(h.host, thread)
+	h.submit(thread, "new prompt after attach")
+	h.model.waitRequests(roleAdvisor, 1)
+	input := lastReviewInput(h, 0)
+	if strings.Contains(input, "old prompt before attach") || !strings.Contains(input, "new prompt after attach") {
+		t.Fatalf("first review after attach:\n%s", input)
+	}
+}
+
+func TestReviewCursor_compactionResetsTheDuplicateHistory(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) {
+		cfg.Advisor.Review, cfg.CompactionKeepTokens = config.AdvisorReviewAgentEnd, 1
+	})
+	thread, rt := h.start()
+	reviews := 0
+	review := func(prompt, id string) {
+		t.Helper()
+		reviews++
+		h.model.push(roleAdvisor, calls(advise(id, "check the error path", "nit")), text("done"))
+		h.model.push(rolePrimary, heavy("done", 5000))
+		h.submit(thread, prompt)
+		h.waitFor("the review to end", func() bool {
+			child, ok := h.host.AdvisorChild(thread.ID(), config.DefaultAdvisorName)
+			return ok && len(turnEnds(journalEvents(t, h.store, child))) == reviews
+		})
+		waitReviewSettled(h, rt)
+		h.waitIdle(thread)
+	}
+	padding := strings.Repeat(" filler", 400)
+	review("first task"+padding, "n1")
+	review("second task"+padding, "n2")
+	if err := thread.Compact(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	review("third task"+padding, "n3")
+	verdicts := toolOutputs(journalEvents(t, h.store, childOf(t, h.host, thread.ID())))
+	want := map[string]string{"n1": string(VerdictAccepted), "n2": string(VerdictDuplicate), "n3": string(VerdictAccepted)}
+	for id, verdict := range want {
+		if verdicts[id] != verdict {
+			t.Fatalf("verdicts = %v, want %v", verdicts, want)
+		}
+	}
 }

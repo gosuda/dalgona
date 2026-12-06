@@ -31,8 +31,9 @@ func requireCoverageRefusal(t *testing.T, env tool.Env, cwd, ref, source string)
 
 func TestRemIsEligibleWithPartialShownRanges(t *testing.T) {
 	const source = "one\ntwo\nthree\nfour\nfive\n"
+	rows := map[Style]string{HashlineLight: "FILE-02/", HashlineEnhanced: "FILE-02 E-11/"}
 	for _, style := range []Style{HashlineLight, HashlineEnhanced} {
-		t.Run(string(style), func(t *testing.T) {
+		t.Run(rows[style]+string(style), func(t *testing.T) {
 			env, cwd := editTestEnv(t)
 			writeFixture(t, cwd, "f.txt", source)
 			ref := env.Snapshots.Put("f.txt", []byte(source), []snapshot.Range{{Start: 1, End: 2}})

@@ -191,6 +191,10 @@ func checkOracleCase(t *testing.T, c oracleCase, counts *oracleCounts) {
 }
 
 func TestHashlineSingleSpliceOracle(t *testing.T) {
+	t.Run("MAP-01 MAP-02 MAP-03 MAP-04 GAP-02", hashlineSingleSpliceOracle)
+}
+
+func hashlineSingleSpliceOracle(t *testing.T) {
 	var counts oracleCounts
 	for length := range 9 {
 		original := oracleFile(length)
@@ -206,6 +210,10 @@ func TestHashlineSingleSpliceOracle(t *testing.T) {
 }
 
 func TestHashlineTwoSpliceOracle(t *testing.T) {
+	t.Run("MAP-05 MAP-06 MAP-12", hashlineTwoSpliceOracle)
+}
+
+func hashlineTwoSpliceOracle(t *testing.T) {
 	var counts oracleCounts
 	for length := range 6 {
 		original := oracleFile(length)
@@ -232,6 +240,10 @@ func TestHashlineEqualTextIsNotIdentity(t *testing.T) {
 }
 
 func TestHashlineRangeBoundaryInsertions(t *testing.T) {
+	t.Run("MAP-02 MAP-03", hashlineRangeBoundaryInsertions)
+}
+
+func hashlineRangeBoundaryInsertions(t *testing.T) {
 	target := snapshot.Span{Start: 1, End: 3}
 	cases := []struct {
 		edit snapshot.Splice

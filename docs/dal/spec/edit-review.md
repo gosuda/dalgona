@@ -31,11 +31,11 @@ The edit unit MUST pass 3 for `context`. The turn unit of the edit review MUST p
 
 ## Judging the edit unit
 
-The judge MUST NOT run for an edit call that has no added line. The judge MUST NOT run during recovery.
+The judge MUST NOT run for an edit call that has no added line. The host MUST NOT write a `tool.judged` event for that call. A file above `textdiff.Limit` adds no line. So when every changed file of an edit call is above `textdiff.Limit`, the call gets no `tool.judged` event. The judge MUST NOT run during recovery.
 
 A unit MUST send its requests to the judge as parts. Each request MUST encode to at most 30000 bytes. A unit MUST send at most 8 parts, and at most 4 requests run at once.
 
-The unit MUST pack whole hunks in call order. A hunk that does not fit an empty part MUST be cut at a blank line, and the pieces MUST recompute their headers. Hunks that do not fit in 8 parts MUST be omitted. A truncated unit MUST NOT be clean, so a clean result MUST be recorded as uncertain. A flagged result MUST stay flagged.
+The unit MUST pack whole hunks in call order. A hunk that does not fit an empty part MUST be cut at a blank line, and the pieces MUST recompute their headers. Hunks that do not fit in 8 parts MUST be omitted. A hunk that does not fit an empty part, even after a cut, MUST be omitted. The unit MUST still pack the hunks after it. A truncated unit MUST NOT be clean, so a clean result MUST be recorded as uncertain. A flagged result MUST stay flagged.
 
 A binary file MUST be one unit. A file with no hunk MUST be one unit with an empty `diff`.
 
@@ -99,7 +99,7 @@ The `parts` member MUST count the requests of the unit. It MUST be absent when t
 
 The `truncated` member MUST be true when the unit omits hunks, leaves out a large file, or stops loading. It MUST be true when a part fails.
 
-A `tool.judged` or `turn.judged` event MUST carry `by`. `by` names the answering model as `judge:<model>`. It is `judge` when no request was sent. When the parts have different answering models, `by` MUST be `judge:mixed`.
+A `tool.judged` or `turn.judged` event MUST carry `by`. `by` names the answering model as `judge:<model>`. It is `judge` when the unit fails before it has a judge. This occurs when the host cannot build the request or the judge factory fails. A part that fails before an answer names the requested judge as `judge:<model>`. When the parts have different answering models, `by` MUST be `judge:mixed`.
 
 The `fallback` member MUST be present when the fallback model answered. It MUST name the primary model and its failure. The host MUST mask that text and MUST cut it at 1 KiB.
 
@@ -113,7 +113,9 @@ An event without `fallback` and `judges` MUST decode and fold unchanged. The [re
 
 A judge error, a timeout, a missing answer, or an out-of-range answer MUST fail its part. A failed part MUST NOT fail the edit call, and the call MUST keep its `ok` result.
 
-A factory error MUST give an error verdict for the unit.
+The judge factory call MUST end within 8 seconds. A factory error or a factory timeout MUST give an error verdict for the unit. The error of a factory timeout MUST name the wait.
+
+The host counts the error verdicts of a turn in journal order when each round ends. A verdict other than `error` MUST reset the count. After 2 error verdicts in a row, the host MUST NOT judge a later edit call of that turn. The turn review of that turn MUST NOT run.
 
 ## Feedback
 
@@ -141,6 +143,8 @@ The `paths` attribute MUST list the masked paths of the call, joined with `, `. 
 
 A review that covered part of the edit MUST add the line `This review covered part of the edit.` after its bullets. A review that covered the whole edit MUST NOT add that line.
 
+A turn MUST give at most 3 edit feedback blocks. A later flagged edit of that turn MUST be journaled with no `spoken` ids and MUST add no block.
+
 A clean verdict MUST add no block. Each earlier message MUST keep its bytes in the next request, so the provider prompt cache still matches.
 
 A rebuilt request MUST read the `spoken` ids from the journal, not from the current [`[edit_review] feedback`](config.md) setting.
@@ -153,7 +157,7 @@ The turn unit MUST ask `sound` and `incomplete`.
 
 A continuation turn MUST be judged as its own unit, with only the edits that it made. A turn id MUST have at most one turn review.
 
-The turn review MUST send the cumulative change of each path, with 0 context lines, so the request holds changed lines only. A diff over the request limit MUST be cut with a truncation marker. Each file MUST take the room left divided by the number of files not yet decided. A file whose diff fits its share MUST keep all of it. The unused share MUST pass to the files after it.
+The turn review MUST send the cumulative change of each path, with 0 context lines, so the request holds changed lines only. A diff over the request limit MUST be cut with a truncation marker. Each file MUST take the room left divided by the number of files not yet decided. A file whose diff fits its share MUST keep all of it. The unused share MUST pass to the files after it. A file share can be too small for the truncation marker. Then the diff of that file MUST be empty, and the file MUST be marked truncated.
 
 The turn request MUST NOT list a file that has no changed line.
 
@@ -161,7 +165,7 @@ The turn review MUST size its base request with the longest boolean metadata enc
 
 A path whose last change has a post-image digest but no post-image blob MUST be listed in `skipped`. That path MUST NOT be judged. A deletion has no post-image by nature, so its last change MUST be judged. The path of a deletion MUST NOT be listed in `skipped`.
 
-The one turn request MUST allow at most two attempts of 8 seconds each. The caller's cancellation MUST bound them. The turn review MUST wait at most 8 seconds for a review slot. The turn review MUST NOT speak when it is truncated, but it MUST still journal its verdict. A turn that the user interrupts MUST journal an error verdict and MUST NOT add a message.
+The one turn request MUST allow at most two attempts of 8 seconds each. The caller's cancellation MUST bound them. The turn review MUST wait at most 8 seconds for a review slot. The turn review MUST NOT speak when it is truncated, but it MUST still journal its verdict. A turn review that the user interrupts MUST journal an error verdict and MUST NOT add a message. A turn that the user interrupts before its review starts MUST NOT write `turn.judged`.
 
 ## Clients
 
@@ -184,11 +188,11 @@ The corpus holds 472 cases in `internal/dal/agent/testdata/editreview/cases.json
 The cases come from the history of this repository at commit `3c4b6f94`.
 The current corpus does not meet the required 620 cases or the required group quotas.
 The history contains two eligible single-file interface edits. Another 22 interface changes belong to multi-file commits.
-Those multi-file changes do not meet the single-file source rule. The required interface quota remains 36.
+Those multi-file changes do not meet the single-file source rule. The corpus takes one file from each of them as a recorded exception, so it holds 24 interface cases. The required interface quota remains 36.
 
 | Group | Cases | Held out | Source |
 |---|---|---|---|
-| sound-edit | 108 | 54 | single-file edits that add lines: 60 code, 24 interface, 12 config, 12 text. Multi-file commits fill the interface quota |
+| sound-edit | 108 | 54 | one-file edits that add lines: 60 code, 24 interface, 12 config, 12 text. Each case comes from a single-file commit, except 22 interface cases that are one file each from a multi-file commit |
 | sound-turn | 30 | 15 | turns whose subject names a changed file |
 | multipart | 40 | 20 | edits that need two or more parts |
 | moved | 1 | 0 | the one history commit that meets the different-part packing rule for one top-level Go function |
@@ -219,7 +223,7 @@ The defect pools were counted in one pass over the 1,640 non-merge commits of th
 
 The incomplete rule MUST retain every file and its pre-image in the original order. It MUST set the named file's post-image to its pre-image.
 The rule MUST recompute that file's change kind and MUST NOT mutate the original inputs. Remaining files MUST still add work for the case to qualify.
-The recorded pool counts await a census with this corrected rule.
+A census with this corrected rule found 321 commits in the `incomplete` pool.
 
 | Question | Plan quota | Pool | Used |
 |---|---|---|---|
@@ -236,7 +240,7 @@ The recorded pool counts await a census with this corrected rule.
 | `unclear_contract` | 30 | 19 | 19 |
 | `off_token` | 30 | 0 | 0 |
 | `layout_motion` | 30 | 2 | 2 |
-| `incomplete` | 30 | Not measured with the corrected rule | 30 |
+| `incomplete` | 30 | 321 | 30 |
 
 `off_token` yields no case under this rule, because the history has no single-file interface edit that adds a `var(--...)` line. The held-out split holds 25 cases of the six short groups: 3 `needless_layer`, 1 `unguarded_state`, 11 `wasted_work`, 9 `unclear_contract` and 1 `layout_motion`.
 
@@ -262,7 +266,7 @@ The held-out evaluator MUST send turn cases through the production turn request.
 It MUST send changed lines only in one bounded request.
 Truncated turns MUST NOT speak.
 
-A question MUST NOT speak until a measurement names it. A question names itself when its held-out precision is at least 0.9 and it has at least 5 held-out true flags.
+Without an [`[edit_review] feedback`](config.md) key, a question MUST NOT speak until a measurement names it. An explicit `feedback` key replaces the built-in speakers. A question names itself when its held-out precision is at least 0.9 and it has at least 5 held-out true flags.
 A `lost_code` question MUST have at least 5 held-out `moved` cases before it can be a speaker.
 `measured` MUST record the number of held-out `moved` cases as `moved_cases`.
 The evaluator MUST run the held-out measurement `DALGONA_EDIT_REVIEW_RUNS` times.

@@ -309,3 +309,12 @@ func assertFallbackDecision(t *testing.T, j *judges, threadID string, tc judgeFa
 		}
 	}
 }
+
+func TestNewJudgesNamesTheDeciderKey(t *testing.T) {
+	var cfg config.Config
+	cfg.ApprovalDecider.Decider = "llm:"
+	_, err := newJudges(t.Context(), cfg, nil, nil)
+	if want := "config: [approval_decider] decider: decide: spec must be decisions:<id> or llm:<role or id>"; err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+}

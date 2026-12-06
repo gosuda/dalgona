@@ -404,3 +404,59 @@ func TestEvidenceCutoffHeaderScan(t *testing.T) {
 		})
 	}
 }
+
+func soleDeliveredRef(t *testing.T, events []event.Seqd, callID string) string {
+	t.Helper()
+	refs := deliveredRefs(completedOutputs(events)[callID].Output)
+	if len(refs) != 1 {
+		t.Fatalf("agent: call %s delivered references %v, want one; output %q", callID, refs, completedOutputs(events)[callID].Output)
+	}
+	return refs[0]
+}
+
+func TestRestoredReferenceIsNotBoundByEcho(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, withApproval(config.ApprovalYolo))
+	h.write("f.txt", "one\ntwo\n")
+	h.model.push(calls(call{id: "r1", name: "read", args: `{"path":"f.txt"}`}), text("read"))
+	thread := h.start()
+	h.submit(thread, "read the file")
+	h.waitIdle(thread)
+	events := h.events(thread.ID())
+	old := soleDeliveredRef(t, events, "r1")
+	if err := thread.snapshots.Eligible(old, modelEvidence(uint64(len(events)))); err != nil {
+		t.Fatalf("agent: precondition failed: the delivered reference is not eligible: %v", err)
+	}
+	if err := h.host.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.host = h.newHost()
+	reopened, err := h.host.Resume(t.Context(), thread.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reopened.snapshots.Get(old); err != nil {
+		t.Fatalf("agent: precondition failed: the reopened thread did not restore the snapshot: %v", err)
+	}
+	requireUnknownReference(t, reopened.snapshots.Eligible(old, modelEvidence(uint64(len(events)))), "old-boot reference after reopen")
+	h.model.push(
+		calls(call{id: "e1", name: "exec", args: `{"command":"echo '[f.txt@` + old + `]'"}`}),
+		calls(call{id: "r2", name: "read", args: `{"path":"f.txt"}`}),
+		text("done"),
+	)
+	h.submit(reopened, "echo the header and read again")
+	h.waitIdle(reopened)
+	events = h.events(thread.ID())
+	horizon := modelEvidence(uint64(len(events)))
+	if echoed := completedOutputs(events)["e1"].Output; !slices.Contains(deliveredRefs(echoed), old) {
+		t.Fatalf("agent: precondition failed: the exec output holds no header for the old reference: %q", echoed)
+	}
+	requireUnknownReference(t, reopened.snapshots.Eligible(old, horizon), "old-boot reference after an exec echo of its header")
+	fresh := soleDeliveredRef(t, events, "r2")
+	if fresh == old {
+		t.Fatalf("agent: the read after reopen reused the old-boot reference %s", old)
+	}
+	if err = reopened.snapshots.Eligible(fresh, horizon); err != nil {
+		t.Fatalf("agent: the reference of the read after reopen is not eligible: %v", err)
+	}
+}

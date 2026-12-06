@@ -212,3 +212,42 @@ func TestSourceSaveFailureKeepsRotatedTokenAndRetriesSave(t *testing.T) {
 		t.Fatalf("token = %+v, err = %v, refresh calls = %d, saves = %d", token, err, calls.Load(), saves.Load())
 	}
 }
+
+func TestSourceNeverRefreshesTokenWithoutExpiry(t *testing.T) {
+	var calls, saves atomic.Int32
+	server := refreshServer(t, &calls, statusOf(http.StatusOK))
+	unbounded := oauth.Token{Access: "old-access", Refresh: "old-refresh", Account: "acct-1"}
+	source := oauth.NewSource(oauth.Provider{ID: "test", TokenURL: server.URL},
+		func(context.Context) (oauth.Token, error) { return unbounded, nil },
+		func(context.Context, oauth.Token) error { saves.Add(1); return nil })
+	for range 2 {
+		token, err := source.Token(t.Context())
+		if err != nil || token != unbounded {
+			t.Fatalf("token = %+v, err = %v, want the loaded token", token, err)
+		}
+	}
+	if calls.Load() != 0 || saves.Load() != 0 {
+		t.Fatalf("refresh calls = %d, saves = %d, want none", calls.Load(), saves.Load())
+	}
+}
+
+func TestSourceExpiredTokenWithoutRefreshTokenAsksForLogin(t *testing.T) {
+	var calls, saves atomic.Int32
+	server := refreshServer(t, &calls, statusOf(http.StatusOK))
+	expired := oauth.Token{Access: "old-access", Expires: time.Now().Add(-time.Minute), Account: "acct-1"}
+	source := oauth.NewSource(oauth.Provider{ID: "test", TokenURL: server.URL},
+		func(context.Context) (oauth.Token, error) { return expired, nil },
+		func(context.Context, oauth.Token) error { saves.Add(1); return nil })
+	for range 2 {
+		token, err := source.Token(t.Context())
+		if want := "test token expired and has no refresh token; log in again"; err == nil || err.Error() != want {
+			t.Fatalf("error = %v, want %q", err, want)
+		}
+		if token != (oauth.Token{}) {
+			t.Fatalf("token = %+v, want the zero token", token)
+		}
+	}
+	if calls.Load() != 0 || saves.Load() != 0 {
+		t.Fatalf("refresh calls = %d, saves = %d, want none", calls.Load(), saves.Load())
+	}
+}

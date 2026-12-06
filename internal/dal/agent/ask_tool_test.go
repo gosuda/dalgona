@@ -7,7 +7,9 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/tool"
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
+	"github.com/gosuda/dalgona/internal/dal/tool/read"
 )
 
 const askFeatureArgs = `{"questions":[{"header":"Database","question":"Which database should the service use?","options":[{"label":"SQLite","description":"One file, no server to run."},{"label":"Postgres","description":"A server with replication.","preview":"services:\n  db:\n    image: postgres:17"}]},{"header":"Features","question":"Which features ship first?","multi_select":true,"options":[{"label":"Search","description":"Full-text search."},{"label":"Export","description":"CSV export."},{"label":"Sync","description":"Two-way sync."}]},{"header":"Name","question":"What should the service be called?"}]}`
@@ -40,6 +42,36 @@ func TestAskToolAnswerReachesModel(t *testing.T) {
 	want := "User answers:\n- Database (Which database should the service use?): Postgres\n- Features (Which features ship first?): Search; Export\n- Name (What should the service be called?): \"ledger-svc\""
 	if got := callOutputs(h.model.request(1))["q1"]; got != want {
 		t.Fatalf("ask output = %q, want %q", got, want)
+	}
+}
+
+func TestAskToolArgumentsReachTheToolUnrepaired(t *testing.T) {
+	t.Parallel()
+	const question = `{"header":"Name","question":"What should the service be called?"}`
+	cases := []struct {
+		name, args, want string
+		prefix           bool
+	}{
+		{name: "unknown top-level member", args: `{"questions":[` + question + `],"extra":1}`, want: `ask: unknown field "extra"`},
+		{name: "unknown question member", args: `{"questions":[{"header":"Name","question":"What?","extra":1}]}`, want: `ask: unknown field "extra"`},
+		{name: "array arguments", args: `[` + question + `]`, want: "ask: arguments do not match the schema: ", prefix: true},
+		{name: "questions of the wrong type", args: `{"questions":"one"}`, want: "ask: arguments do not match the schema: ", prefix: true},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			h.model.push(calls(call{id: "q1", name: "ask", args: test.args}), text("done"))
+			thread := h.start()
+			updates := thread.Subscribe()
+			h.submit(thread, "ask me")
+			h.waitIdle(thread)
+			got := callOutputs(h.model.request(1))["q1"]
+			if got != test.want && (!test.prefix || !strings.HasPrefix(got, test.want)) {
+				t.Fatalf("ask output = %q, want %q", got, test.want)
+			}
+			requireNoQuestionUpdate(t, updates)
+		})
 	}
 }
 
@@ -90,6 +122,24 @@ func TestAskToolOnlyOnTopLevelThreads(t *testing.T) {
 	}
 }
 
+func TestAskToolAbsentFromAdvisorThread(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	parent := h.start()
+	advisor, err := h.host.Start(t.Context(), ThreadSpec{
+		Parent: parent.ID(), Advisor: "advisor", Tools: []tool.Tool{read.New()}, System: "advisor prompt",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.submit(advisor, "review")
+	h.waitIdle(advisor)
+	tools := requestToolNames(h.model.request(0))
+	if !slices.Contains(tools, "read") || slices.Contains(tools, asktool.Name) {
+		t.Fatalf("advisor tools = %v, want read and no ask", tools)
+	}
+}
+
 func TestAskToolInDal(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(h *harness) { h.cfg.Config.Product = config.ProductDal })
@@ -111,19 +161,26 @@ func TestAskQuestionTextIsMasked(t *testing.T) {
 	updates := thread.Subscribe()
 	questions := []asktool.Question{{
 		Header: secret,
-		Text:   "Which key?",
+		Text:   "Which key? " + secret,
 		Options: []asktool.Option{
-			{Label: secret, Description: "the key"},
+			{Label: secret, Description: "the key " + secret, Preview: "key = " + secret},
 			{Label: "none", Description: "no key"},
 		},
 	}}
 	results := askAsync(t.Context(), thread, questions)
 	prompt := nextQuestionUpdate(t, updates, false)
-	if strings.Contains(prompt.Questions[0].Header, secret) || !strings.Contains(prompt.Questions[0].Header, "{{secret:") {
-		t.Fatalf("header = %q, want only a placeholder", prompt.Questions[0].Header)
+	offered := prompt.Questions[0]
+	fields := map[string]string{
+		"header":      offered.Header,
+		"question":    offered.Text,
+		"label":       offered.Options[0].Label,
+		"description": offered.Options[0].Description,
+		"preview":     offered.Options[0].Preview,
 	}
-	if label := prompt.Questions[0].Options[0].Label; strings.Contains(label, secret) || !strings.Contains(label, "{{secret:") {
-		t.Fatalf("label = %q, want only a placeholder", label)
+	for name, value := range fields {
+		if strings.Contains(value, secret) || !strings.Contains(value, "{{secret:") {
+			t.Errorf("%s = %q, want only a placeholder", name, value)
+		}
 	}
 	if err := thread.AnswerQuestion(prompt.RequestID, asktool.Reply{Outcome: asktool.OutcomeCancelled}); err != nil {
 		t.Fatalf("AnswerQuestion: %v", err)

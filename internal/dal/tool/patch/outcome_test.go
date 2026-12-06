@@ -391,6 +391,11 @@ func TestOutcomeStatusAndCommitState(t *testing.T) {
 			want:     rejected(tool.ReasonMixedReferences, tool.ErrClassResolve),
 		},
 		{
+			name: "BATCH-02/two spellings of one file", input: "[f.txt@{ref}]\nPUT 1:\n+x\n[./f.txt@{ref2}]\nPUT 3:\n+y\n",
+			contains: "patch: mixed_references for ./f.txt",
+			want:     rejected(tool.ReasonMixedReferences, tool.ErrClassResolve),
+		},
+		{
 			name: "FILE-05/another section", input: "[f.txt@{ref}]\nMV g.txt\n[f.txt@{ref}]\nPUT 1:\n+x\n",
 			contains: "patch: rename must be the last operation for f.txt",
 			want:     rejected(tool.ReasonInvalidShape, tool.ErrClassFile),
@@ -548,7 +553,7 @@ func shapeCases() []outcomeCase {
 		{name: "C15/empty path", direct: true, run: emptyPath, want: shape},
 		{name: "C15/binary target", input: "[b.bin@{ref}]\nPUT 1:\n+x\n", steps: []fixtureStep{overwrite("b.bin", "a\x00b\n")}, contains: "is not a text file", want: shape},
 		{name: "C15/directory target", input: "[d@{ref}]\nPUT 1:\n+x\n", steps: []fixtureStep{makeDir("d")}, contains: "is not a regular file", want: shape},
-		{name: "C15/symbolic link in the path", input: "[l.txt@{ref}]\nPUT 1:\n+x\n", steps: []fixtureStep{symlink("l.txt", "f.txt")}, contains: "contains a symbolic link", want: shape},
+		{name: "FILE-06 C15/symbolic link in the path", input: "[l.txt@{ref}]\nPUT 1:\n+x\n", steps: []fixtureStep{symlink("l.txt", "f.txt")}, contains: "contains a symbolic link", want: shape},
 	}
 }
 
@@ -647,7 +652,9 @@ func proofCases() []outcomeCase {
 	needsRead := "need prior observation. Read them, then resend"
 	return []outcomeCase{
 		{name: "C15/binding mismatch", input: "[f.txt@{ref}]\nPUT 1:\n+x\n", steps: []fixtureStep{bindElsewhere}, contains: "snapshot: reference binding mismatch", want: rejected(tool.ReasonBindingMismatch, tool.ErrClassProof)},
-		{name: "C15/unknown reference", input: "[f.txt@{foreign}]\nPUT 1:\n+x\n", contains: "snapshot: unknown reference", want: withRecovery(unknownReference, readUnknown("f.txt"))},
+		{name: "C15/REM with the reference of another path", input: "[f.txt@{refH}]\nREM\n", contains: "snapshot: reference binding mismatch", want: rejected(tool.ReasonBindingMismatch, tool.ErrClassProof)},
+		{name: "C15/MV with the reference of another path", input: "[f.txt@{refH}]\nMV g.txt\n", contains: "snapshot: reference binding mismatch", want: rejected(tool.ReasonBindingMismatch, tool.ErrClassProof)},
+		{name: "REF-03 C15/unknown reference", input: "[f.txt@{foreign}]\nPUT 1:\n+x\n", contains: "snapshot: unknown reference", want: withRecovery(unknownReference, readUnknown("f.txt"))},
 		{name: "C15/REM with an unknown reference", input: "[f.txt@{foreign}]\nREM\n", contains: "snapshot: unknown reference", want: withRecovery(unknownReference, readUnknown("f.txt"))},
 		{name: "C15/MV with an unknown reference", input: "[f.txt@{foreign}]\nMV g.txt\n", contains: "snapshot: unknown reference", want: withRecovery(unknownReference, readUnknown("f.txt"))},
 		{name: "C15/expired reference", input: "[f.txt@{ref}]\nPUT 1:\n+x\n", steps: []fixtureStep{expireReferences}, contains: "snapshot: expired reference", want: withRecovery(expiredReference, readUnknown("f.txt"))},
@@ -833,5 +840,155 @@ func requireRewriteCarriesNoOutcome(t *testing.T) {
 	}
 	if result, applyErr := plan.Apply(t.Context()); applyErr != nil || len(result.Meta) != 0 {
 		t.Fatalf("apply = %+v, %v", result, applyErr)
+	}
+}
+
+func editSecondLine(t *testing.T, f *outcomeFixture) {
+	t.Helper()
+	if err := f.run(t, HashlineLight, "[f.txt@{ref}]\nPUT 2:\n+changed\n"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func identityCases() []outcomeCase {
+	unknown := refused(tool.StatusNeedsContext, tool.ReasonReferenceUnknown, tool.ErrClassProof)
+	expired := refused(tool.StatusNeedsContext, tool.ReasonReferenceExpired, tool.ErrClassProof)
+	gap := refused(tool.StatusNeedsContext, tool.ReasonHistoryGap, tool.ErrClassStale)
+	changed := refused(tool.StatusConflict, tool.ReasonTargetChanged, tool.ErrClassStale)
+	removed := refused(tool.StatusConflict, tool.ReasonPathChanged, tool.ErrClassStale)
+	firstLine := "[f.txt@{ref}]\nPUT 1:\n+one\n"
+	read := readUnknown("f.txt")
+	return []outcomeCase{
+		{name: "C11/identity body under an unknown reference", input: "[f.txt@{foreign}]\nPUT 1:\n+one\n", contains: "snapshot: unknown reference", want: withRecovery(unknown, read)},
+		{name: "C11/identity body under an expired reference", input: firstLine, steps: []fixtureStep{expireReferences}, contains: "snapshot: expired reference", want: withRecovery(expired, read)},
+		{name: "C11/identity body under a stale reference", input: firstLine, steps: []fixtureStep{overwrite("f.txt", "one\ntwo\nTHREE\n")}, suffix: "is stale: snapshot: stale reference. Read again", want: withRecovery(gap, read)},
+		{name: "C11/identity body over a changed target", input: "[f.txt@{ref}]\nPUT 2:\n+changed\n", steps: []fixtureStep{editSecondLine}, suffix: "is stale: snapshot: target changed. Read again", want: withRecovery(changed, read)},
+		{name: "C11/identity body after the path was removed", input: firstLine, steps: []fixtureStep{forgetPath}, suffix: "is stale: snapshot: path changed. Read again", want: withRecovery(removed, read)},
+		{name: "C11/identity body under the reference of another path", input: "[f.txt@{refH}]\nPUT 1:\n+one\n", contains: "snapshot: reference binding mismatch", want: rejected(tool.ReasonBindingMismatch, tool.ErrClassProof)},
+	}
+}
+
+func TestIdentityBodyUnderAnInvalidReferenceIsRefused(t *testing.T) {
+	for _, item := range identityCases() {
+		for _, style := range profileStyles {
+			t.Run(item.name+"/"+string(style), func(t *testing.T) {
+				f := newOutcomeFixture(t)
+				for _, step := range item.steps {
+					step(t, f)
+				}
+				before := readFixture(t, f.cwd, "f.txt")
+				requireCase(t, item, style, f.run(t, style, item.input))
+				if actual := readFixture(t, f.cwd, "f.txt"); actual != before {
+					t.Fatalf("refused identity edit changed f.txt to %q", actual)
+				}
+			})
+		}
+	}
+}
+
+func TestInputCeilingIs8MiB(t *testing.T) {
+	const ceiling = 8 << 20
+	limit := outcomeCase{contains: "patch: input is over 8 MiB", want: rejected(tool.ReasonResourceLimit, tool.ErrClassLimit)}
+	sized := func(f *outcomeFixture, size int) string {
+		head := f.input("[f.txt@{ref}]\nPUT 1:\n+")
+		return head + strings.Repeat("x", size-len(head))
+	}
+	for _, style := range profileStyles {
+		t.Run("C14/over/"+string(style), func(t *testing.T) {
+			f := newOutcomeFixture(t)
+			_, err := runPatch(t, f.env, style, sized(f, ceiling+1))
+			requireCase(t, limit, style, err)
+			if actual := readFixture(t, f.cwd, "f.txt"); actual != outcomeSource {
+				t.Fatalf("refused call changed f.txt: %d bytes", len(actual))
+			}
+		})
+	}
+	t.Run("C14/exact", func(t *testing.T) {
+		f := newOutcomeFixture(t)
+		input := sized(f, ceiling)
+		if _, err := runPatch(t, f.env, HashlineLight, input); err != nil {
+			t.Fatal(err)
+		}
+		row := input[strings.LastIndex(input, "+")+1:]
+		if actual := readFixture(t, f.cwd, "f.txt"); actual != row+"\ntwo\nthree\n" {
+			t.Fatalf("an input of 8 MiB wrote %d bytes, want %d", len(actual), len(row)+len("\ntwo\nthree\n"))
+		}
+	})
+}
+
+func TestFileCeilingIs16MiB(t *testing.T) {
+	const ceiling = 16 << 20
+	line := strings.Repeat("a", 1<<20-1) + "\n"
+	exact := strings.Repeat(line, 16)
+	limit := outcomeCase{contains: "patch: big.txt is over 16 MiB", want: rejected(tool.ReasonResourceLimit, tool.ErrClassLimit)}
+	seed := func(t *testing.T, body string) (*outcomeFixture, string) {
+		t.Helper()
+		f := newOutcomeFixture(t)
+		writeFixture(t, f.cwd, "big.txt", body)
+		return f, profileInput("big.txt", f.env.Snapshots.Put("big.txt", []byte(body), []snapshot.Range{{Start: 1, End: 1}}), "PUT 1:\n+x\n")
+	}
+	for _, style := range profileStyles {
+		t.Run("C14/over/"+string(style), func(t *testing.T) {
+			f, input := seed(t, exact+"b")
+			_, err := runPatch(t, f.env, style, input)
+			requireCase(t, limit, style, err)
+			if actual := readFixture(t, f.cwd, "big.txt"); actual != exact+"b" {
+				t.Fatalf("refused call changed big.txt: %d bytes, want %d", len(actual), ceiling+1)
+			}
+		})
+	}
+	t.Run("C14/exact", func(t *testing.T) {
+		f, input := seed(t, exact)
+		if _, err := runPatch(t, f.env, HashlineEnhanced, input); err != nil {
+			t.Fatal(err)
+		}
+		if actual := readFixture(t, f.cwd, "big.txt"); actual != "x\n"+strings.Repeat(line, 15) {
+			t.Fatalf("a file of 16 MiB became %d bytes, want %d", len(actual), 15<<20+2)
+		}
+	})
+}
+
+func requireLeaf(t *testing.T, f *outcomeFixture, name string, mode fs.FileMode) {
+	t.Helper()
+	info, err := os.Lstat(filepath.Join(f.cwd, name))
+	if err != nil || info.Mode().Type() != mode {
+		t.Fatalf("%s: mode %v, %v, want %v", name, info, err, mode)
+	}
+}
+
+func requireNothingCreated(t *testing.T, f *outcomeFixture) {
+	t.Helper()
+	if actual := readFixture(t, f.cwd, "f.txt"); actual != outcomeSource {
+		t.Fatalf("refused NEW changed f.txt to %q", actual)
+	}
+	if _, err := os.Lstat(filepath.Join(f.cwd, "absent.txt")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("refused NEW wrote through the link: %v", err)
+	}
+}
+
+func TestNewOverAnExistingPathWritesNothing(t *testing.T) {
+	shape := rejected(tool.ReasonInvalidShape, tool.ErrClassFile)
+	exists := withRecovery(refused(tool.StatusConflict, tool.ReasonPathChanged, tool.ErrClassStale), readUnknown("d"))
+	cases := []struct {
+		item outcomeCase
+		leaf string
+		mode fs.FileMode
+	}{
+		{outcomeCase{name: "C10/NEW over a symbolic link", input: "[l.txt#NEW]\nPUT >$:\n+x\n", steps: []fixtureStep{symlink("l.txt", "f.txt")}, contains: "contains a symbolic link", want: shape}, "l.txt", fs.ModeSymlink},
+		{outcomeCase{name: "C10/NEW over a symbolic link to no file", input: "[l.txt#NEW]\nPUT >$:\n+x\n", steps: []fixtureStep{symlink("l.txt", "absent.txt")}, contains: "contains a symbolic link", want: shape}, "l.txt", fs.ModeSymlink},
+		{outcomeCase{name: "C10/NEW over a directory", input: "[d#NEW]\nPUT >$:\n+x\n", steps: []fixtureStep{makeDir("d")}, contains: "patch: d already exists", want: exists}, "d", fs.ModeDir},
+	}
+	for _, test := range cases {
+		for _, style := range profileStyles {
+			t.Run(test.item.name+"/"+string(style), func(t *testing.T) {
+				f := newOutcomeFixture(t)
+				for _, step := range test.item.steps {
+					step(t, f)
+				}
+				requireCase(t, test.item, style, f.run(t, style, test.item.input))
+				requireLeaf(t, f, test.leaf, test.mode)
+				requireNothingCreated(t, f)
+			})
+		}
 	}
 }

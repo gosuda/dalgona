@@ -58,6 +58,7 @@ type advisor struct {
 	child     *agent.Thread
 	cwd       string
 	on        bool
+	applies   bool
 	halted    bool
 	reviewing bool
 	failures  int
@@ -94,6 +95,10 @@ func (a *advisor) attach(ctx context.Context, info agent.ThreadInfo) error {
 		return fmt.Errorf("advisor: read %s: %w", a.name, err)
 	}
 	a.restore(past.Events)
+	if a.recovered != nil && !a.activeLocked() {
+		a.recovered, a.reviewing = nil, false
+		child.Interrupt()
+	}
 	return nil
 }
 
@@ -547,6 +552,7 @@ func (a *advisor) waitSettled(ctx context.Context, target uint64) error {
 
 func (a *advisor) setEnabled(enabled bool, head uint64) {
 	a.mu.Lock()
+	enabled = enabled && a.applies
 	if enabled && !a.on {
 		a.cursor, a.settled = head, a.requested
 	}
@@ -610,7 +616,25 @@ func (a *advisor) stateLocked() State {
 }
 
 func boundedRender(events []event.Seqd) string {
-	budget := inputBudget
+	first, parts := newestThatFit(events, inputBudget)
+	if first > 0 {
+		first, parts = newestThatFit(events, inputBudget-len(omittedPrefix(len(events))))
+	}
+	var out strings.Builder
+	if first > 0 {
+		out.WriteString(omittedPrefix(first))
+	}
+	for _, part := range slices.Backward(parts) {
+		out.WriteString(part)
+	}
+	return out.String()
+}
+
+func omittedPrefix(n int) string {
+	return "[" + strconv.Itoa(n) + " earlier events omitted]\n"
+}
+
+func newestThatFit(events []event.Seqd, budget int) (int, []string) {
 	parts := make([]string, 0, min(len(events), 64))
 	remaining, first := budget, len(events)
 	for first > 0 {
@@ -626,15 +650,7 @@ func boundedRender(events []event.Seqd) string {
 		remaining -= len(part)
 		first--
 	}
-	var out strings.Builder
-	out.Grow(budget - remaining + 48)
-	if first > 0 {
-		out.WriteString("[" + strconv.Itoa(first) + " earlier events omitted]\n")
-	}
-	for _, part := range slices.Backward(parts) {
-		out.WriteString(part)
-	}
-	return out.String()
+	return first, parts
 }
 
 func clip(text string, size int) string {

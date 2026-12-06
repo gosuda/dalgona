@@ -19,7 +19,7 @@ func TestTailGapUnderReferenceMapsToTheSnapshotEnd(t *testing.T) {
 		{"GAP-03 GAP-04", "CUT 1", "one\ntwo\nthree\n", "CUT 1\n", "two\nthree\nfour\n"},
 		{"GAP-03 GAP-04", "PUT <1", "one\ntwo\nthree\n", "PUT <1:\n+zero\n", "zero\none\ntwo\nthree\nfour\n"},
 		{"GAP-01 GAP-04", "BOM only", bom, "", bom + "four\n"},
-		{"GAP-04", "BOM and one unterminated line", bom + "one", "", bom + "onefour\n"},
+		{"GAP-04", "BOM and one unterminated line", bom + "one", "", bom + "one\nfour\n"},
 		{"GAP-04", "BOM and an empty line", bom + "\n", "", bom + "\nfour\n"},
 		{"GAP-04", "BOM and CRLF", bom + "\r\n", "", bom + "\r\nfour\r\n"},
 		{"GAP-04", "BOM and a CRLF line", bom + "one\r\n", "", bom + "one\r\nfour\r\n"},
@@ -188,7 +188,7 @@ func TestFinalRowCoverageAfterPrefixInsertion(t *testing.T) {
 			if _, err := runPatch(t, env, HashlineEnhanced, profileInput("f.txt", ref, tail)); err != nil {
 				t.Fatal(err)
 			}
-			if actual := readFixture(t, cwd, "f.txt"); actual != "zero\none\ntwo\nthreefour\n" {
+			if actual := readFixture(t, cwd, "f.txt"); actual != "zero\none\ntwo\nthree\nfour\n" {
 				t.Fatalf("append after prefix insertion %q", actual)
 			}
 		})

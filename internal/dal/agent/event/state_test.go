@@ -207,6 +207,31 @@ func TestFoldTracksUserSessionGrants(t *testing.T) {
 	}
 }
 
+func TestFoldGrantResolutionCreatesNoGrant(t *testing.T) {
+	t.Parallel()
+	first := jsontext.Value(`{"command":"go test ./..."}`)
+	second := jsontext.Value(`{"command":"go vet ./..."}`)
+	state, err := foldEvents(t,
+		event.TurnStarted{TurnID: "t"},
+		event.AssistantMessage{
+			ItemID: "a", TurnID: "t", StopReason: "tool_calls",
+			ToolCalls: []event.ToolCall{{ID: "c1", Name: "exec", Args: first}, {ID: "c2", Name: "exec", Args: second}},
+		},
+		event.ApprovalRequested{RequestID: "r1", CallID: "c1", Summary: "go test ./..."},
+		event.ApprovalResolved{RequestID: "r1", Decision: "accept_session", By: "user"},
+		event.ToolStarted{CallID: "c1", TurnID: "t", Tool: "exec", Class: "exec", Args: first},
+		event.ApprovalRequested{RequestID: "r2", CallID: "c2", Summary: "go vet ./..."},
+		event.ApprovalResolved{RequestID: "r2", Decision: "accept_session", By: "grant:go test"},
+		event.ToolStarted{CallID: "c2", TurnID: "t", Tool: "exec", Class: "exec", Args: second},
+	)
+	if err != nil {
+		t.Fatalf("Fold: %v", err)
+	}
+	if want := map[string]string{"go test": "exec"}; !maps.Equal(state.Grants, want) {
+		t.Fatalf("grants = %#v, want %#v", state.Grants, want)
+	}
+}
+
 func TestFoldGrantSurvivesCallSkippedAfterCrash(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

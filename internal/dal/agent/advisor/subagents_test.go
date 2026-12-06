@@ -103,6 +103,23 @@ func TestAttach_perAdvisorSubagentsOverride(t *testing.T) {
 		})
 	})
 
+	t.Run("set enabled keeps excluded entries disabled", func(t *testing.T) {
+		t.Parallel()
+		h := setup(t, false)
+		rt := h.attach(h.host, startChild(t, h))
+		want := map[string]State{"force": StateIdle, "off": StateDisabled, "inherit": StateDisabled}
+		for _, enabled := range []bool{true, false, true} {
+			if err := rt.SetEnabled(enabled); err != nil {
+				t.Fatal(err)
+			}
+			if !enabled {
+				requireAdvisorStates(t, rt, map[string]State{"force": StateDisabled, "off": StateDisabled, "inherit": StateDisabled})
+				continue
+			}
+			requireAdvisorStates(t, rt, want)
+		}
+	})
+
 	t.Run("top level unaffected", func(t *testing.T) {
 		t.Parallel()
 		h := setup(t, false)

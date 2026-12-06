@@ -49,8 +49,9 @@ type ScriptState struct {
 }
 
 type ChildState struct {
-	CallID string
-	Runner string
+	CallID  string
+	Runner  string
+	MailHop uint8
 }
 
 type InvocationState struct {
@@ -745,7 +746,7 @@ func foldChild(s *State, e ChildSpawned) error {
 	if s.Children == nil {
 		s.Children = make(map[string]ChildState)
 	}
-	s.Children[e.ChildID] = ChildState{CallID: e.CallID, Runner: e.Runner}
+	s.Children[e.ChildID] = ChildState{CallID: e.CallID, Runner: e.Runner, MailHop: e.MailHop}
 	return nil
 }
 

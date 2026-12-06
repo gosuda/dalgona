@@ -21,6 +21,7 @@ import (
 	"github.com/pelletier/go-toml/v2/unstable"
 
 	"github.com/gosuda/dalgona/internal/dal/auth"
+	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/keywords"
 )
 
@@ -570,8 +571,10 @@ func (c *Config) validateStatusHideList() []error {
 
 func (c *Config) validateApprovalDecider() []error {
 	var errs []error
-	if c.ApprovalDecider.Decider != "" && !strings.HasPrefix(c.ApprovalDecider.Decider, "decisions:") && !strings.HasPrefix(c.ApprovalDecider.Decider, "llm:") {
-		errs = append(errs, c.valueError("approval_decider.decider", "[approval_decider] decider must start with decisions: or llm:"))
+	if c.ApprovalDecider.Decider != "" {
+		if _, err := decide.Parse(c.ApprovalDecider.Decider); err != nil {
+			errs = append(errs, c.valueError("approval_decider.decider", "[approval_decider] decider must be decisions:<id> or llm:<role or id>"))
+		}
 	}
 	if c.ApprovalDecider.Threshold <= 0 || c.ApprovalDecider.Threshold > 1 {
 		errs = append(errs, c.valueError("approval_decider.threshold", "[approval_decider] threshold must be in (0, 1]"))

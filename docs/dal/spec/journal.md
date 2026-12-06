@@ -92,6 +92,8 @@ A compaction marker MUST keep each tool result with the assistant message that i
 
 The agent MUST NOT append a compaction whose `tokens_after` is not smaller than `tokens_before`. An automatic compaction that does not shrink MUST leave the turn running without a marker. After an automatic compaction that does not shrink, the agent MUST NOT run another automatic compaction until a compaction marker is appended. A manual or overflow compaction MUST fail with `compaction: the summary is not smaller than the context it replaces (<before> tokens before, <after> after)`.
 
+A compaction whose summary is larger than 64 KiB MUST fail with `compaction: the summary exceeds 64 KiB (<n> bytes)`. `<n>` is the byte count of the summary. This rule applies to automatic, manual, and overflow compaction. An automatic compaction that fails this way MUST fail the turn.
+
 ## Blobs
 
 Blob names MUST contain exactly 64 lowercase SHA-256 hexadecimal characters. `Blob` MUST reject malformed names and report missing blobs.

@@ -8,7 +8,7 @@ The modes are ordered `yolo` < `auto` < `ask`. A protocol client MAY raise the m
 
 Before a call runs, the gate MUST journal `approval.requested` with `request_id`, `call_id`, `summary`, and the call `class`. The gate MUST then journal `approval.resolved` with `decision`, `by`, `reason`, and, for decider verdicts, `scores`. A call MUST NOT reach `tool.started` without an `accept` or `accept_session` resolution.
 
-`by` MUST be one of `mode:<mode>`, `rule:<name>`, `decider:<model>`, `decider`, `user`, `grant:<prefix>`, or the `By` value of a hook. The bare `decider` MUST be used when no decider or no model name exists.
+`by` MUST be one of `mode:<mode>`, `rule:<name>`, `decider:<model>`, `decider`, `user`, `grant:<prefix>`, `read-only`, `sandbox`, or the `By` value of a hook. The bare `decider` MUST be used when no decider or no model name exists.
 
 A declined call MUST complete with `tool.completed`, `ok=false`, and the decline reason as its output. It MUST NOT be marked `skipped`. Later calls in the same assistant message MUST still run. After a cancel decision on an in-band call, every later call in that turn MUST complete as declined and MUST NOT run.
 
@@ -30,11 +30,13 @@ The gate MUST run these stages in order. A decline is final. A positive candidat
 6. `GateDecider` selects automated approval or the human path described below.
 7. `GateCommit` journals the resolution before dispatch.
 
+A read-only thread is a thread whose `session.created` sets `read_only` to `true`. Between `GatePrepare` and `GateMandatory`, a read-only thread MUST decline each call whose class is not `read`. The decline is by `read-only` with reason `read-only thread refused <name>`. Rules, hooks, yolo, grants, and human replies MUST NOT override this decline. The decider MUST NOT see the call.
+
 Static rules match wrapped command parts, as [approval-rules.md](approval-rules.md) defines. For `remote` calls, semantic deny rules check each decoded JSON string value. Shell-syntax rules never see raw JSON. A match declines by `rule:<name>` with reason `declined by rule <name>: <command part>`. The part keeps its original wrappers. Hooks, yolo, grants, and human replies MUST NOT override this decline. The decider MUST NOT see the call.
 
 Every plugin `tool_call` hook runs as a durable script run `<call_id>/hook:<file>:<fn>`. Every hook MUST run. The first `deny` declines by `hook:<file>:<fn>`. Otherwise, the first `allow` supplies a candidate with that `by` value. A hook allow MUST NOT bypass sandbox choice. A hook failure MUST be logged and counts as no opinion. Later hooks MUST still run. A `turn_end` hook run `<turn_id>/turn_end/hook:<file>:<fn>` MUST run before `turn.completed`, within 30 s.
 
-Sandbox choice applies to local non-advisor `exec` calls with `workspace-write` when the harness sandbox is missing. It applies before yolo acceptance. The thread asks once, and a recorded choice holds for the thread. `Accept` sends the call to the user without thread grants. `Dangerously accept` permits unconfined execution under the thread's approval mode. Without a client, the call declines with `declined: no client could choose how to run without a sandbox (<cause>); set sandbox = "off" to run without one`.
+Sandbox choice applies to local non-advisor `exec` calls with `workspace-write` when the harness sandbox is missing. It applies before yolo acceptance. The thread asks once, and a recorded choice holds for the thread. `Accept` sends the call to the user without thread grants. `Dangerously accept` permits unconfined execution under the thread's approval mode. Without a client, the call declines with `declined: no client could choose how to run without a sandbox (<cause>); set sandbox = "off" to run without one`. A reply without a choice, or a choice that the thread cannot journal, declines with `declined: no sandbox choice was made`. Each sandbox choice decline is by `sandbox`.
 
 After sandbox choice, mode `yolo` accepts by `mode:yolo` and runs `exec` without the harness sandbox. Mechanical acceptance covers classes `read`, `agent`, and `script`, by `mode:<mode>`. In `auto`, class `edit` accepts when every planned path is inside writable roots. In `ask`, class `edit` follows the human path unless a hook candidate accepts it.
 

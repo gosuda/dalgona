@@ -86,7 +86,7 @@ func isRepositoryRoot(dir string) bool {
 		return false
 	}
 	line, _, _ := strings.Cut(string(data), "\n")
-	rest, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
+	rest, ok := strings.CutPrefix(line, "gitdir:")
 	if !ok {
 		return false
 	}

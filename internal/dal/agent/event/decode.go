@@ -107,10 +107,6 @@ func decodeImage(raw jsontext.Value) (Image, error) {
 }
 
 func decodeTurnJudged(r *objectReader) TurnJudged {
-	r.require("turn_id")
-	r.require("by")
-	r.require("verdict")
-	r.require("elapsed_ms")
 	return TurnJudged{
 		TurnID: r.str("turn_id"), By: r.str("by"), Fallback: r.str("fallback"), Judges: r.judges("judges"),
 		Verdict: r.str("verdict"), Paths: r.stringList("paths"),
@@ -121,11 +117,6 @@ func decodeTurnJudged(r *objectReader) TurnJudged {
 }
 
 func decodeToolJudged(r *objectReader) ToolJudged {
-	r.require("call_id")
-	r.require("turn_id")
-	r.require("by")
-	r.require("verdict")
-	r.require("elapsed_ms")
 	return ToolJudged{
 		CallID: r.str("call_id"), TurnID: r.str("turn_id"), By: r.str("by"), Fallback: r.str("fallback"),
 		Judges: r.judges("judges"), Verdict: r.str("verdict"),
@@ -189,7 +180,6 @@ func decodeToolEvent(kind string, r *objectReader) (Event, error) {
 	case TypeToolJudged:
 		return decodeToolJudged(r), nil
 	case TypeModelRetry:
-		r.require("status")
 		return ModelRetry{
 			TurnID: r.str("turn_id"), Attempt: r.number("attempt"), Verdict: r.str("verdict"),
 			Status: r.number("status"), DelayMS: r.int64("delay_ms"),
@@ -200,7 +190,6 @@ func decodeToolEvent(kind string, r *objectReader) (Event, error) {
 			GrantPrefix: r.str("grant_prefix"),
 		}, nil
 	case TypeApprovalResolved:
-		r.require("reason")
 		return ApprovalResolved{
 			RequestID: r.str("request_id"), Decision: r.str("decision"), By: r.str("by"),
 			Reason: r.str("reason"), Scores: r.scores("scores"),
@@ -217,7 +206,6 @@ func decodeAssistantMessage(r *objectReader) AssistantMessage {
 		calls = append(calls, value)
 		return err
 	})
-	r.require("usage")
 	usage, err := decodeUsage(r.raw("usage"))
 	if r.err == nil {
 		r.err = err
@@ -238,6 +226,9 @@ func decodeToolCall(raw jsontext.Value) (ToolCall, error) {
 		return ToolCall{}, err
 	}
 	r := objectReader{fields: fields}
+	for _, name := range []string{"id", "name", "freeform", "resolved"} {
+		r.require(name)
+	}
 	args, argsBlob := r.rawPayload("args")
 	var redacted []string
 	r.array("redacted_thinking", func(raw jsontext.Value) error {
@@ -296,19 +287,13 @@ func decodeFileChange(raw jsontext.Value) (FileChange, error) {
 }
 
 func decodeToolCompleted(r *objectReader) ToolCompleted {
-	var spill *Spill
-	if raw, ok := r.fields["spill"]; ok {
-		value, err := decodeSpill(raw)
-		spill = &value
-		r.err = err
-	}
 	var exitCode *int
 	if _, ok := r.fields["exit_code"]; ok {
 		value := r.number("exit_code")
 		exitCode = &value
 	}
 	return ToolCompleted{
-		CallID: r.str("call_id"), OK: r.boolean("ok"), Output: r.str("output"), Spill: spill,
+		CallID: r.str("call_id"), OK: r.boolean("ok"), Output: r.str("output"), Spill: r.spill(),
 		ExitCode: exitCode, Recovered: r.str("recovered"), Failure: r.str("failure"), Meta: r.raw("meta"),
 		CompletedAt: r.timestamp("completed_at"),
 	}
@@ -327,8 +312,6 @@ func decodeSpill(raw jsontext.Value) (Spill, error) {
 func decodeStateEvent(kind string, r *objectReader) (Event, error) {
 	switch kind {
 	case TypeCompaction:
-		r.require("tokens_before")
-		r.require("tokens_after")
 		return Compaction{
 			FirstKeptSeq: r.uint64("first_kept_seq"), Summary: r.str("summary"), Method: r.str("method"),
 			TokensBefore: r.number("tokens_before"), TokensAfter: r.number("tokens_after"), Operation: r.str("operation_id"),

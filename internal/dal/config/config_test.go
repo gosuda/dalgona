@@ -242,7 +242,11 @@ func TestLoad_approvalDecider(t *testing.T) {
 	}
 
 	_, err = loadConfig(t, config.ProductDalgona, "[approval_decider]\ndecider = \"model:smol\"\n", "", config.Flags{})
-	requireConfigError(t, err, "config.toml:2: [approval_decider] decider must start with decisions: or llm:")
+	requireConfigError(t, err, "config.toml:2: [approval_decider] decider must be decisions:<id> or llm:<role or id>")
+	for _, value := range []string{"llm:", "decisions:", "llm", ":smol"} {
+		_, err = loadConfig(t, config.ProductDalgona, "approval = \"ask\"\n\n[approval_decider]\ndecider = \""+value+"\"\n", "", config.Flags{})
+		requireConfigError(t, err, "config.toml:4: [approval_decider] decider must be decisions:<id> or llm:<role or id>")
+	}
 	_, err = loadConfig(t, config.ProductDalgona, "[approval_decider]\nthreshold = 0\n", "", config.Flags{})
 	requireConfigError(t, err, "config.toml:2: [approval_decider] threshold must be in (0, 1]")
 }
@@ -312,6 +316,10 @@ func TestLoad_dalRejectsDalgonaSettings(t *testing.T) {
 		{key: "herdr", body: "[herdr]\nsubagent_panes = false\n"},
 		{key: "edit_review", body: "[edit_review]\nenabled = false\n"},
 		{key: "web", body: "[web]\nlisten = \"127.0.0.1:7437\"\n"},
+		{key: "mcp_trusted_workspaces", body: "mcp_trusted_workspaces = []\n"},
+		{key: "failure_reports", body: "[failure_reports]\nenabled = false\n"},
+		{key: "daltoki", body: "[daltoki]\n"},
+		{key: "daltoki", body: "[daltoki]\nenabled = false\n"},
 	}
 	for _, test := range tests {
 		t.Run(test.key, func(t *testing.T) {

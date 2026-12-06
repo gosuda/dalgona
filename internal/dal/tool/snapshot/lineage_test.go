@@ -9,6 +9,10 @@ import (
 )
 
 func TestBuffersStayImmutable(t *testing.T) {
+	t.Run("REF-01", buffersStayImmutable)
+}
+
+func buffersStayImmutable(t *testing.T) {
 	store := New()
 	body := []byte("alpha\n")
 	ref := store.Put("f.txt", body, []Range{{Start: 1, End: 1}})
@@ -150,6 +154,10 @@ func TestRestoreRejectsHostileMetadata(t *testing.T) {
 }
 
 func TestSpanLineageShiftsOnlyAtStart(t *testing.T) {
+	t.Run("MAP-01 MAP-02", spanLineageShiftsOnlyAtStart)
+}
+
+func spanLineageShiftsOnlyAtStart(t *testing.T) {
 	store := New()
 	before := []byte("a\nb\n")
 	ref := store.Put("f.txt", before, nil)
@@ -176,6 +184,10 @@ func TestSpanLineageShiftsOnlyAtStart(t *testing.T) {
 }
 
 func TestSpanAndGapConflicts(t *testing.T) {
+	t.Run("MAP-03 MAP-04 GAP-01 GAP-02", spanAndGapConflicts)
+}
+
+func spanAndGapConflicts(t *testing.T) {
 	before := []byte("a\nb\n")
 	inserted := []byte("a\nZ\nb\n")
 	store := New()
@@ -204,6 +216,10 @@ func TestSpanAndGapConflicts(t *testing.T) {
 }
 
 func TestUndoDoesNotReviveConflict(t *testing.T) {
+	t.Run("MAP-05 MAP-12 REF-06", undoDoesNotReviveConflict)
+}
+
+func undoDoesNotReviveConflict(t *testing.T) {
 	store := New()
 	before := []byte("a\nb\nc\n")
 	ref := store.Put("f.txt", before, nil)
@@ -217,6 +233,10 @@ func TestUndoDoesNotReviveConflict(t *testing.T) {
 }
 
 func TestMissingHistoryEndsLineage(t *testing.T) {
+	t.Run("MAP-09", missingHistoryEndsLineage)
+}
+
+func missingHistoryEndsLineage(t *testing.T) {
 	store := New()
 	before := []byte("a\n")
 	ref := store.Put("f.txt", before, nil)
@@ -239,6 +259,10 @@ func TestMissingHistoryEndsLineage(t *testing.T) {
 }
 
 func TestUnsoundSpliceEndsLineage(t *testing.T) {
+	t.Run("RAW-05", unsoundSpliceEndsLineage)
+}
+
+func unsoundSpliceEndsLineage(t *testing.T) {
 	store := New()
 	before := []byte("a\nb\n")
 	ref := store.Put("f.txt", before, nil)

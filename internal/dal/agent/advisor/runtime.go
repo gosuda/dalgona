@@ -89,7 +89,8 @@ func (r *Runtime) addAdvisors(ctx context.Context, host *agent.Host, info agent.
 		if err != nil {
 			return err
 		}
-		a.on = advisorOn(cfg, a.spec, info)
+		a.applies = appliesTo(cfg, a.spec, info)
+		a.on = cfg.Advisor.Enabled && a.applies
 		r.advisors = append(r.advisors, a)
 	}
 	for _, a := range r.advisors {
@@ -102,10 +103,7 @@ func (r *Runtime) addAdvisors(ctx context.Context, host *agent.Host, info agent.
 	return nil
 }
 
-func advisorOn(cfg config.Config, spec config.AdvisorSpec, info agent.ThreadInfo) bool {
-	if !cfg.Advisor.Enabled {
-		return false
-	}
+func appliesTo(cfg config.Config, spec config.AdvisorSpec, info agent.ThreadInfo) bool {
 	if info.Parent == "" {
 		return true
 	}

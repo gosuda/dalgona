@@ -29,9 +29,7 @@ const (
 	MailOutcomeRefused   = "refused"
 )
 
-const (
-	MailHeldTurnFailed = "turn_failed_or_interrupted"
-)
+const MailHeldAutoTurnLimit = "Mail held: 4 automatic mail turns reached; send a message to continue"
 
 const (
 	MaxMailTextBytes  = 16 << 10
@@ -163,7 +161,7 @@ func (e MailHopAdvanced) Validate() error {
 }
 
 func (e MailHeld) Validate() error {
-	return oneOf("reason", e.Reason, MailHeldTurnFailed)
+	return oneOf("reason", e.Reason, MailHeldAutoTurnLimit)
 }
 
 func (m MailMessage) Validate() error {

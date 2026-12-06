@@ -455,7 +455,7 @@ func reviewChange(change event.FileChange) string {
 }
 
 func (w *worker) judgeParts(ctx context.Context, parts []judgeInput) (judgment, int) {
-	client, name, err := w.t.host.cfg.EditJudge(ctx, w.t.id)
+	client, name, err := w.editJudge(ctx)
 	if err != nil {
 		return judgment{by: "judge", err: reviewFailure(ctx, err)}, 0
 	}
@@ -470,6 +470,17 @@ func (w *worker) judgeParts(ctx context.Context, parts []judgeInput) (judgment, 
 	}
 	_ = group.Wait()
 	return combineParts(results), len(parts)
+}
+
+func (w *worker) editJudge(ctx context.Context) (decide.Client, string, error) {
+	limit := w.t.host.reviewTimeout
+	bounded, cancel := context.WithTimeoutCause(ctx, limit, fmt.Errorf("review waited %s for the judge factory", limit))
+	defer cancel()
+	client, name, err := w.t.host.cfg.EditJudge(bounded, w.t.id)
+	if err != nil && bounded.Err() != nil {
+		err = context.Cause(bounded)
+	}
+	return client, name, err
 }
 
 func (w *worker) askPart(ctx context.Context, client decide.Client, name string, part judgeInput) judgment {
@@ -672,9 +683,9 @@ func capPaths(paths []string) []string {
 }
 
 func (w *worker) reviewErrorText(err error) string {
-	text, maskErr := w.t.host.maskReview(truncate(err.Error(), event.MaxJudgeErrorBytes))
+	text, maskErr := w.t.host.maskReview(err.Error())
 	if maskErr != nil {
 		return "review: the error text could not be masked"
 	}
-	return text
+	return truncate(text, event.MaxJudgeErrorBytes)
 }

@@ -71,6 +71,29 @@ func TestWatchdog_gitFileMarksWorktreeRoot(t *testing.T) {
 	}
 }
 
+func TestWatchdog_invalidGitFileIsNoRepositoryRoot(t *testing.T) {
+	t.Parallel()
+	for name, marker := range map[string]string{
+		"no gitdir prefix":       "/elsewhere\n",
+		"gitdir without a path":  "gitdir:  \n",
+		"indented gitdir prefix": "  gitdir: /elsewhere\n",
+		"empty file":             "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := filepath.Join(t.TempDir(), "worktree")
+			cwd := filepath.Join(root, "pkg")
+			writeWatchdogFile(t, filepath.Join(root, ".git"), marker)
+			writeWatchdogFile(t, filepath.Join(root, "WATCHDOG.md"), "root")
+			writeWatchdogFile(t, filepath.Join(cwd, "WATCHDOG.md"), "pkg")
+			want := block(filepath.Join(cwd, "WATCHDOG.md"), "pkg")
+			if got := advisor.Watchdog(filepath.Join(root, "no-home"), cwd); got != want {
+				t.Fatalf("Watchdog = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestWatchdog_withoutRepositoryReadsOnlyCwd(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()

@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -76,14 +77,18 @@ func (p *hashParser) section(cursor int) (int, error) {
 }
 
 func (p *hashParser) claim(section *hashSection, line int) error {
-	previous, ok := p.seen[section.path]
+	key := section.path
+	if p.style.profile() {
+		key = filepath.ToSlash(filepath.Clean(key))
+	}
+	previous, ok := p.seen[key]
 	if ok && !p.style.profile() {
 		return fmt.Errorf("patch: line %d: duplicate file section for %s", line, section.path)
 	}
 	if ok && previous != section.reference {
 		return reasoned(tool.ReasonMixedReferences, fmt.Errorf("patch: mixed_references for %s", section.path))
 	}
-	p.seen[section.path] = section.reference
+	p.seen[key] = section.reference
 	return nil
 }
 
@@ -135,11 +140,15 @@ func (p *hashParser) put(section *hashSection, rest string, cursor int) (int, er
 	if err != nil {
 		return 0, err
 	}
-	body := rows.body()
-	if section.isNew && p.style.profile() {
+	body, openEnd := rows.body(), false
+	switch {
+	case !p.style.profile():
+	case section.isNew:
 		body = rows.newFileBody()
+	default:
+		body, openEnd = joinBody(rows.rows, true), !rows.terminated
 	}
-	section.change(loc, act, body)
+	section.change(loc, act, body, openEnd)
 	return next, nil
 }
 
@@ -151,7 +160,7 @@ func cut(section *hashSection, rest string, line int) error {
 	if !valid {
 		return rangeError(line, "a valid line range", rest)
 	}
-	section.change(locator{kind: locatorLines, first: first, last: last}, actionReplace, "")
+	section.change(locator{kind: locatorLines, first: first, last: last}, actionReplace, "", false)
 	return nil
 }
 
@@ -196,7 +205,7 @@ func (s *hashSection) next() int {
 	return s.base + len(s.edits)
 }
 
-func (s *hashSection) change(loc locator, act action, body string) {
+func (s *hashSection) change(loc locator, act action, body string, openEnd bool) {
 	if s.isNew {
 		s.edits = append(s.edits, edit{kind: editCreate, index: s.next(), path: s.path, body: body})
 		return
@@ -207,7 +216,7 @@ func (s *hashSection) change(loc locator, act action, body string) {
 	}
 	s.edits = append(s.edits, edit{
 		kind: editChange, index: s.next(), path: s.path, locator: loc,
-		action: act, guard: proof, body: body,
+		action: act, guard: proof, body: body, openEnd: openEnd,
 	})
 }
 

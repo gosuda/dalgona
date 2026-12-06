@@ -131,7 +131,7 @@ func (t *Thread) journalChild(ctx context.Context, callID, id string, spec Threa
 		if budgetErr := a.checkSubagentBudget(); budgetErr != nil {
 			return childAdmission{err: budgetErr}
 		}
-		_, appendErr := a.append(ctx, event.ChildSpawned{CallID: callID, ChildID: id, Runner: spec.Runner, Tools: tools})
+		_, appendErr := a.append(ctx, event.ChildSpawned{CallID: callID, ChildID: id, Runner: spec.Runner, Tools: tools, MailHop: a.turnMailHop(a.state.TurnID)})
 		return childAdmission{id: id, err: appendErr}
 	})
 	return result.id, errors.Join(err, result.err)
@@ -219,6 +219,11 @@ func (h *Host) openChild(ctx context.Context, spec ThreadSpec, id string) (*Thre
 }
 
 func (t *Thread) supervise(ctx context.Context, child *Thread, prompt string) (tool.Result, error) {
+	v, err := t.view(ctx)
+	if err != nil {
+		return tool.Result{}, err
+	}
+	hop := v.state.Children[child.id].MailHop
 	for {
 		report, err := ask(ctx, child, func(a *actor) childReport { return a.childReport() })
 		if err != nil {
@@ -228,9 +233,9 @@ func (t *Thread) supervise(ctx context.Context, child *Thread, prompt string) (t
 		case stageYielded, stageGaveUp:
 			return report.result, report.damage
 		case stageNeedsPrompt:
-			err = child.Submit(ctx, Input{Kind: InputPrompt, Text: prompt})
+			err = child.submitAt(ctx, Input{Kind: InputPrompt, Text: prompt}, hop)
 		case stageNeedsNudge:
-			err = child.Submit(ctx, Input{Kind: InputFollowup, Text: yieldNudge})
+			err = child.submitAt(ctx, Input{Kind: InputFollowup, Text: yieldNudge}, hop)
 		case stageRunning:
 			err = waitTurnEnd(ctx, child)
 		}

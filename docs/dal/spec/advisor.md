@@ -161,6 +161,8 @@ The primary is running when `Status.Busy` is true and auto-continue is on. It is
 
 An idle primary MUST start at most one continuation per batch of notes. After that continuation starts, more notes from the batch MUST be `aside`. A continuation MUST NOT schedule another review. A user interrupt (Esc, `turn/interrupt`) MUST put the primary in the interrupted state until the next user input. In that state, auto-continue MUST be off.
 
+`Thread.Deliver` MUST check the primary state again when it journals the note. A note MUST become `aside` when auto-continue is off. A `continue` that finds a turn running MUST become `steer` for a `concern` or `blocker`, and `aside` for a `nit`. A `steer` that finds the primary idle MUST become `aside`, not `continue`.
+
 ### Sync
 
 `sync = "off"` MUST NOT make the primary wait. `sync = "final"` MUST make the primary wait at each `agent-end` boundary until every review requested so far has ended, before it reports the turn completed. `sync = "strict"` MUST also make the primary wait at every boundary that requested a review. No sync mode waits at the `agent-end` boundary of a failed or interrupted turn. A wait MUST end when the review ends with any outcome. A wait MUST also end when the advisor halts or is disabled. A wait MUST also end when the primary turn is interrupted or the runtime closes.
@@ -179,11 +181,11 @@ The server MUST send the notification `dalgona/advisor/note {threadId, advisor, 
 - `dalgona/advisor/set {threadId, enabled}` MUST turn the advisor on or off for the thread.
 - `dalgona/advisor/reset {threadId}` MUST clear the halted state and the failure count of the thread's advisors. The `status`, `set`, and `reset` methods MUST attach the thread's advisor runtime when it is not attached.
 
-The server MUST serve these methods from the thread runtime. `Runtime.Status()` MUST return one entry per roster entry, sorted by name. `notes` MUST count the `advisor.note` events of the advisor on the primary active path after its last compaction. `usage` MUST sum the usage of the assistant messages on the advisor thread active path after its last compaction. `Runtime.SetEnabled(enabled)` MUST turn every roster entry on or off. An entry with `enabled = false` MUST stay `disabled`. Turning an advisor off MUST interrupt its running review, and that review MUST deliver no more notes and MUST NOT count as a failure. Turning it on MUST start the cursor at the current head.
+The server MUST serve these methods from the thread runtime. `Runtime.Status()` MUST return one entry per roster entry, sorted by name. `notes` MUST count the `advisor.note` events of the advisor on the primary active path. `usage` MUST sum the usage of the assistant messages on the advisor thread active path. When the path holds a compaction, each count MUST start at the `FirstKeptSeq` of the last compaction on that path. `Runtime.SetEnabled(enabled)` MUST turn every roster entry on or off. An entry with `enabled = false` MUST stay `disabled`. An entry that the subagent rule excludes on a subagent thread MUST also stay `disabled`. Turning an advisor off MUST interrupt its running review, and that review MUST deliver no more notes and MUST NOT count as a failure. Turning it on MUST start the cursor at the current head.
 
 The `usage` object MUST contain exactly `inputTokens` and `outputTokens`.
 
-The TUI MUST render a note as a dim card. For the advisor named `advisor`, the card reads `advisor · <severity>: <note>`. For any other advisor, the card reads `advisor <name> · <severity>: <note>`. `/advisor` MUST open a panel that lists the advisors. Enter in that panel MUST toggle the highlighted advisor. `/advisor status` MUST list the advisors.
+The TUI MUST render a note as a dim card. For the advisor named `advisor`, the card reads `advisor · <severity>: <note>`. For any other advisor, the card reads `advisor <name> · <severity>: <note>`. `/advisor` MUST open a panel that lists the advisors. Enter in that panel MUST turn every advisor of the thread on or off. It MUST turn them on when the highlighted advisor is `disabled`, and off otherwise. `/advisor status` MUST list the advisors.
 
 ### Subagents
 

@@ -16,6 +16,9 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/tool"
+	"github.com/gosuda/dalgona/internal/dal/tool/patch"
+	"github.com/gosuda/dalgona/internal/dal/tool/read"
+	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )
 
 const (
@@ -290,6 +293,41 @@ func TestRecoverReplaysSettledInvocation(t *testing.T) {
 	})
 }
 
+func TestRecoverReplayDoesNotBindEchoedReference(t *testing.T) {
+	t.Parallel()
+	h := newProfileHarness(t, "hashline-light")
+	h.write("a.txt", "old\n")
+	seen, ok := snapshot.New().Capture("a.txt", []byte("old\n"), []snapshot.Range{{Start: 1, End: 1}})
+	if !ok {
+		t.Fatal("capture refused")
+	}
+	if _, err := h.journal.PutBlob([]byte("old\n")); err != nil {
+		t.Fatal(err)
+	}
+	header := "[a.txt@" + seen.Ref + "]\n"
+	read := event.ToolCompleted{CallID: "r0", OK: true, Output: "1:old\n" + header, Recovered: "none", Meta: seen.Meta()}
+	settled := event.HashlineInvocationSettled{Identity: seededIdentity, OK: true, Output: header, Meta: jsontext.Value(appliedLightMeta)}
+	h.seed(prefix(openTurn("edit"),
+		[]event.Event{assistantCall("r0", "read", `{"path":"a.txt"}`)}, approved("r0", "read"),
+		[]event.Event{startedCall("r0", "read", "read", `{"path":"a.txt"}`), read},
+		[]event.Event{assistantCall("c1", "patch", unknownRefEdit)}, approved("c1", "edit"),
+		[]event.Event{startedCall("c1", "patch", "edit", unknownRefEdit, h.fileChange("a.txt", "old\n", "new\n")), seededInvocationStarted(seededIdentity, "a.txt"), settled},
+	)...)
+	host := h.newHost()
+	events := recoverThread(t, h, host, crashSession)
+	thread, err := host.Resume(t.Context(), crashSession)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := completedOutputs(events)["c1"]; got.Recovered != recoveredReplay || got.Output != header {
+		t.Fatalf("precondition failed: completion = %+v, want a replay that echoes %q", got, header)
+	}
+	if _, err = thread.snapshots.Get(seen.Ref); err != nil {
+		t.Fatalf("precondition failed: the recovered thread did not restore the snapshot: %v", err)
+	}
+	requireUnknownReference(t, thread.snapshots.Eligible(seen.Ref, modelEvidence(uint64(len(events)))), "reference in replayed output")
+}
+
 func TestRecoverUnsettledInvocationIsIndeterminate(t *testing.T) {
 	cases := []struct{ name, current, state string }{
 		{"before", "old\n", tool.PathBefore},
@@ -311,6 +349,84 @@ func TestRecoverUnsettledInvocationIsIndeterminate(t *testing.T) {
 				t.Fatalf("file = %q, want %q untouched", h.read("a.txt"), test.current)
 			}
 		})
+	}
+}
+
+type journalCutEditor struct {
+	patch.Editor
+	cut func()
+}
+
+func (e journalCutEditor) Plan(ctx context.Context, call tool.Call, env tool.Env) (tool.Plan, error) {
+	plan, err := e.Editor.Plan(ctx, call, env)
+	if err != nil || plan.Apply == nil {
+		return plan, err
+	}
+	apply := plan.Apply
+	plan.Apply = func(ctx context.Context) (tool.Result, error) {
+		result, applyErr := apply(ctx)
+		e.cut()
+		return result, applyErr
+	}
+	return plan, nil
+}
+
+func journalCutHarness(t *testing.T) *harness {
+	t.Helper()
+	editor, ok := patch.New("hashline-light").(patch.Editor)
+	if !ok {
+		t.Fatal("patch.New did not return a patch.Editor")
+	}
+	return newHarness(t, func(h *harness) {
+		cut := journalCutEditor{Editor: editor, cut: func() { _ = h.journal.Close() }}
+		h.cfg.Tools = func(context.Context, string, string) ([]tool.Tool, error) {
+			return []tool.Tool{read.New(), cut}, nil
+		}
+	})
+}
+
+func recoverThread(t *testing.T, h *harness, host *Host, id string) []event.Seqd {
+	t.Helper()
+	if err := host.Recover(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := host.Resume(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.waitIdle(reopened)
+	return h.events(id)
+}
+
+func TestResultJournalFailureAfterWriteIsIndeterminate(t *testing.T) {
+	t.Parallel()
+	h := journalCutHarness(t)
+	h.model.push(calls(call{id: "c1", name: "patch", args: createCall}), text("no effect"))
+	thread := h.start()
+	h.submit(thread, "create the file")
+	h.waitIdle(thread)
+	if h.read("n.txt") != "body" || h.model.count() != 1 {
+		t.Fatalf("file %q after %d requests, want the write and no request that reports its result", h.read("n.txt"), h.model.count())
+	}
+	_ = h.host.Close()
+	host := h.reopen(h.home)
+	before := invocationLogOf(h.events(thread.ID()))
+	if _, finished := before.toolFinish["c1"]; finished || len(before.started) != 1 || len(before.settled) != 0 {
+		t.Fatalf("journal after the failure = %v, want an invocation start without a settlement or a completion", h.types(thread.ID()))
+	}
+	events := recoverThread(t, h, host, thread.ID())
+	requireIndeterminateAfter(t, completedOutputs(events)["c1"], "n.txt")
+	if completions := countType(events, event.TypeToolCompleted); completions != 1 || h.read("n.txt") != "body" {
+		t.Fatalf("%d completions and file %q, want one completion and the written file", completions, h.read("n.txt"))
+	}
+}
+
+func requireIndeterminateAfter(t *testing.T, got event.ToolCompleted, path string) {
+	t.Helper()
+	meta := decodeHashline(t, got.Meta)
+	requireHashlineHead(t, got.Meta, meta, hashlineWant{"hashline-light", "indeterminate", "unknown", "commit_unknown", "io"})
+	if got.OK || got.Recovered != recoveredStopped || len(meta.PathStates) != 1 || meta.PathStates[0].Path != path || meta.PathStates[0].State != tool.PathAfter {
+		t.Fatalf("completion ok=%v recovered=%q meta %s, want indeterminate with %s after", got.OK, got.Recovered, got.Meta, path)
 	}
 }
 

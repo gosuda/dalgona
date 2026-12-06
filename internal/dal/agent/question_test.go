@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -155,6 +156,32 @@ func TestAskReplaysOpenQuestionToNewSubscriber(t *testing.T) {
 	waitQuestionResult(t, results)
 }
 
+func TestAskReplaysOpenQuestionsOldestFirst(t *testing.T) {
+	t.Parallel()
+	thread := newHarness(t).start()
+	first := thread.Subscribe()
+	var offered []string
+	var results []<-chan questionResult
+	for range 5 {
+		results = append(results, askAsync(t.Context(), thread, testQuestions()))
+		offered = append(offered, nextQuestionUpdate(t, first, false).RequestID)
+	}
+	second := thread.Subscribe()
+	var replayed []string
+	for range offered {
+		replayed = append(replayed, nextQuestionUpdate(t, second, false).RequestID)
+	}
+	if !slices.Equal(replayed, offered) {
+		t.Fatalf("replay order = %v, want offer order %v", replayed, offered)
+	}
+	for i, requestID := range offered {
+		if err := thread.AnswerQuestion(requestID, asktool.Reply{Outcome: asktool.OutcomeAnswered}); err != nil {
+			t.Fatalf("AnswerQuestion: %v", err)
+		}
+		waitQuestionResult(t, results[i])
+	}
+}
+
 func TestAskInterruptResolvesInterrupted(t *testing.T) {
 	t.Parallel()
 	thread := newHarness(t).start()
@@ -170,6 +197,74 @@ func TestAskInterruptResolvesInterrupted(t *testing.T) {
 	if resolved := nextQuestionUpdate(t, updates, true); resolved.Resolution != asktool.OutcomeInterrupted {
 		t.Fatalf("resolution = %v, want interrupted", resolved.Resolution)
 	}
+}
+
+func TestAskWithCancelledContextOffersNoQuestion(t *testing.T) {
+	t.Parallel()
+	thread := newHarness(t).start()
+	updates := thread.Subscribe()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	reply, err := thread.Ask(ctx, "call-1", testQuestions())
+	if err != nil {
+		t.Fatalf("Ask: %v", err)
+	}
+	if reply.Outcome != asktool.OutcomeInterrupted {
+		t.Fatalf("outcome = %v, want interrupted", reply.Outcome)
+	}
+	if count := questionCount(t, thread); count != 0 {
+		t.Fatalf("open questions = %d, want 0", count)
+	}
+	requireNoQuestionUpdate(t, updates)
+}
+
+func requireNoQuestionUpdate(t *testing.T, updates <-chan Update) {
+	t.Helper()
+	for {
+		update, ok := drainOneUpdate(updates)
+		if !ok {
+			return
+		}
+		if update.Kind == UpdateQuestion {
+			t.Fatalf("the call published the question update %+v", update.Question)
+		}
+	}
+}
+
+func TestAskCancelDuringQueuedOfferResolvesInterrupted(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		thread := newHarness(t).start()
+		updates := thread.Subscribe()
+		release := make(chan struct{})
+		if err := thread.do(t.Context(), func(*actor) { <-release }); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		results := askAsync(ctx, thread, testQuestions())
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		select {
+		case result := <-results:
+			t.Fatalf("Ask returned %+v before the actor took the offer", result)
+		default:
+		}
+		close(release)
+		if reply := waitQuestionResult(t, results); reply.Outcome != asktool.OutcomeInterrupted {
+			t.Fatalf("outcome = %v, want interrupted", reply.Outcome)
+		}
+		offered := nextQuestionUpdate(t, updates, false)
+		resolved := nextQuestionUpdate(t, updates, true)
+		if resolved.RequestID != offered.RequestID || resolved.Resolution != asktool.OutcomeInterrupted {
+			t.Fatalf("resolved update = %+v, want request %s interrupted", resolved, offered.RequestID)
+		}
+		synctest.Wait()
+		if count := questionCount(t, thread); count != 0 {
+			t.Fatalf("open questions = %d, want 0", count)
+		}
+	})
 }
 
 func TestAnswerQuestionFirstAnswerWins(t *testing.T) {

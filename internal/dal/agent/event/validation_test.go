@@ -49,6 +49,22 @@ func TestValidateRejectsInvalidEvents(t *testing.T) {
 		changed(user, func(e *event.UserMessage) { e.TurnID = "" }),
 		changed(user, func(e *event.UserMessage) { e.Kind = "interrupt" }),
 		changed(user, func(e *event.UserMessage) {
+			e.Verbatim, e.Mentions = true, nil
+			e.Notices = []event.Notice{{Word: "w", Text: "notice"}}
+		}),
+		changed(user, func(e *event.UserMessage) {
+			e.Verbatim, e.Notices = true, nil
+			e.Mentions = []event.Mention{{Path: "a.go", Text: "mention"}}
+		}),
+		changed(user, func(e *event.UserMessage) {
+			e.Text = "inline"
+			e.TextBlob = &event.BlobRef{Blob: strings.Repeat("a", 64), Bytes: 6}
+		}),
+		changed(toolStarted, func(e *event.ToolStarted) {
+			e.Args = jsontext.Value(`{}`)
+			e.ArgsBlob = &event.BlobRef{Blob: strings.Repeat("a", 64), Bytes: 2}
+		}),
+		changed(user, func(e *event.UserMessage) {
 			e.Notices = slices.Clone(e.Notices)
 			e.Notices[0].Word = ""
 		}),

@@ -221,6 +221,15 @@ func (s *Store) Seen(path string, data []byte, first, last int) bool {
 	return false
 }
 
+func (s *Store) Bound(ref, path string) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if entry, ok := s.entries[ref]; ok && entry.Path != path {
+		return ErrBindingMismatch
+	}
+	return nil
+}
+
 func (s *Store) Unchanged(ref, path string, current []byte) bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -265,15 +274,15 @@ func (s *Store) appendEdge(path string, current head, after []byte, splices []Sp
 	}
 	digest := Digest(after)
 	revision := current.Revision + 1
-	s.insertLocked(Entry{
-		Ref: ref, Path: path, Data: bytes.Clone(after), Blob: digest,
-		Revision: revision, Epoch: current.Epoch,
-	})
 	ordered := slices.Clone(splices)
 	slices.SortStableFunc(ordered, func(a, b Splice) int { return b.Start - a.Start })
 	s.edges[path] = append(s.edges[path], Edge{
 		FromRevision: current.Revision, ToRevision: revision, Epoch: current.Epoch,
 		Before: current.Digest, After: digest, Splices: ordered,
+	})
+	s.insertLocked(Entry{
+		Ref: ref, Path: path, Data: bytes.Clone(after), Blob: digest,
+		Revision: revision, Epoch: current.Epoch,
 	})
 	s.heads[path] = head{Ref: ref, Digest: digest, Revision: revision, Epoch: current.Epoch}
 	return ref
@@ -418,11 +427,30 @@ func (s *Store) insertLocked(entry Entry) {
 		if ok {
 			s.bytes -= len(removed.Data)
 			delete(s.entries, oldest)
+			s.pruneEdges(removed.Path)
 		}
 	}
 	s.entries[entry.Ref] = entry
 	s.order = append(s.order, entry.Ref)
 	s.bytes += len(entry.Data)
+}
+
+func (s *Store) pruneEdges(path string) {
+	kept := slices.DeleteFunc(s.edges[path], func(edge Edge) bool { return !s.reaches(path, edge) })
+	if len(kept) == 0 {
+		delete(s.edges, path)
+		return
+	}
+	s.edges[path] = kept
+}
+
+func (s *Store) reaches(path string, edge Edge) bool {
+	for _, entry := range s.entries {
+		if entry.Path == path && entry.Epoch == edge.Epoch && entry.Revision <= edge.FromRevision {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Store) mintLocked() string {

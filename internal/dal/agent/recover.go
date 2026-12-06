@@ -40,7 +40,7 @@ func (w *worker) recoverTurn(ctx context.Context) {
 		return
 	}
 	if err := w.containedPrime(ctx); err != nil {
-		w.end(ctx, outcome{status: statusFailed, failure: err.Error()})
+		w.end(ctx, failedOutcome(ctx, err))
 		return
 	}
 	if err := w.recoverCalls(ctx); err != nil {

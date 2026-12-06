@@ -254,6 +254,23 @@ func TestManualCompactionThatDoesNotShrinkAppendsNoMarker(t *testing.T) {
 	}
 }
 
+func TestCompactionWithSummaryOverInlineLimitAppendsNoMarker(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) { h.cfg.Config.CompactionKeepTokens = 1 })
+	h.model.push(text("first"), textWithInput("second", 1_000_000), text(strings.Repeat("s", 64<<10+1)))
+	thread := h.start()
+	h.submit(thread, "one")
+	h.waitIdle(thread)
+	h.submit(thread, "two")
+	h.waitIdle(thread)
+	if err := thread.Compact(t.Context()); !errors.Is(err, ErrCompactionSummaryTooLarge) {
+		t.Fatalf("manual compaction err = %v, want %v", err, ErrCompactionSummaryTooLarge)
+	}
+	if markers := compactionMarkers(h.events(thread.ID())); markers != 0 {
+		t.Fatalf("compaction markers = %d, want 0", markers)
+	}
+}
+
 func TestAutoCompactionThatDoesNotShrinkKeepsTheTurn(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(h *harness) {
