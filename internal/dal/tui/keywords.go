@@ -115,6 +115,22 @@ func spansOf(matches []rpc.KeywordMatch) []keywordSpan {
 	return spans
 }
 
+func sanitizedSpans(raw, shown string, spans []keywordSpan) []keywordSpan {
+	out := make([]keywordSpan, 0, len(spans))
+	for _, span := range spans {
+		if span.start < 0 || span.start >= span.end || span.end > len(raw) {
+			continue
+		}
+		word := raw[span.start:span.end]
+		start := len(sanitizeText(raw[:span.start]))
+		if start > len(shown) || sanitizeText(word) != word || !strings.HasPrefix(shown[start:], word) {
+			continue
+		}
+		out = append(out, keywordSpan{start: start, end: start + len(word)})
+	}
+	return out
+}
+
 func markKeywords(text string, spans []keywordSpan, t theme) string {
 	var out strings.Builder
 	last := 0

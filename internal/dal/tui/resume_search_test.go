@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -278,6 +280,68 @@ func TestResumeSearchSendsTheExactQuery(t *testing.T) {
 		runResumeInput(t, m, tea.PasteMsg{Content: " disk\u3000logs "})
 		if !slices.Equal(queries, []string{" disk\u3000logs "}) {
 			t.Fatalf("searches = %q, want the filter with its spaces", queries)
+		}
+	})
+}
+
+type serialSearch struct {
+	inFlight, most atomic.Int32
+	started        chan string
+	release        chan struct{}
+}
+
+func (s *serialSearch) search(_ context.Context, query, _ string) (string, error) {
+	now := s.inFlight.Add(1)
+	defer s.inFlight.Add(-1)
+	if now > s.most.Load() {
+		s.most.Store(now)
+	}
+	s.started <- query
+	if query == "alpha" {
+		<-s.release
+	}
+	return `{"data":[]}`, nil
+}
+
+func pasteResumeQueries(t *testing.T, m model, queries ...string) (model, []<-chan []tea.Msg) {
+	t.Helper()
+	var replies []<-chan []tea.Msg
+	for i, query := range queries {
+		if i > 0 {
+			m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
+		}
+		var search tea.Cmd
+		m, search = drive(t, m, tea.PasteMsg{Content: query})
+		replies = append(replies, asyncResumeMsgs(search))
+		synctest.Wait()
+		pause(300 * time.Millisecond)
+	}
+	return m, replies
+}
+
+func TestResumeSearchSendsOneCallAtATimeAndOnlyTheLatestQuery(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := &serialSearch{started: make(chan string, 4), release: make(chan struct{})}
+		stop := sync.OnceFunc(func() { close(s.release) })
+		defer stop()
+		m, replies := pasteResumeQueries(t, recentResumeList(t, &resumeSearchCaller{search: s.search}), "alpha", "bravo", "charlie")
+		if len(s.started) != 1 || <-s.started != "alpha" {
+			t.Fatal("a search other than alpha reached the daemon while alpha was in flight")
+		}
+		stop()
+		for _, reply := range replies {
+			for _, msg := range <-reply {
+				m, _ = drive(t, m, msg)
+			}
+		}
+		close(s.started)
+		var sent []string
+		for query := range s.started {
+			sent = append(sent, query)
+		}
+		if !slices.Equal(sent, []string{"charlie"}) || s.most.Load() != 1 {
+			t.Fatalf("searches after alpha = %q with %d calls at once, want only charlie with one call at once", sent, s.most.Load())
 		}
 	})
 }

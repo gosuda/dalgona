@@ -28,11 +28,11 @@ func (m *model) applyNotification(msg notificationMsg) tea.Cmd {
 
 func (m *model) holdPendingResume(msg notificationMsg) bool {
 	p := m.pending
-	if p == nil || p.target == "" || p.failed {
+	if p == nil || p.target == "" || notifyThreadID(msg.params) != p.target {
 		return false
 	}
-	if notifyThreadID(msg.params) != p.target {
-		return false
+	if p.failed {
+		return true
 	}
 	if len(p.held) >= pendingResumeLimit {
 		p.failed = true
@@ -116,7 +116,7 @@ func (m *model) applyEventNotification(msg notificationMsg) (tea.Cmd, error) {
 	case "dalgona/turn/effort":
 		return nil, m.applyTurnEffort(msg.params)
 	case "account/login/completed":
-		return nil, m.applyLoginCompleted(msg.params)
+		return m.applyLoginCompleted(msg.params)
 	case "warning":
 		return nil, m.applyAnswerWarning(msg.params)
 	default:
@@ -287,18 +287,18 @@ func (m *model) applyTurnJudged(params jsontext.Value) error {
 	return nil
 }
 
-func (m *model) applyLoginCompleted(params jsontext.Value) error {
+func (m *model) applyLoginCompleted(params jsontext.Value) (tea.Cmd, error) {
 	event, err := decodeParams[rpc.AccountLoginCompletedNotification](params)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	m.closeWaitingLogin()
 	if !event.Success {
 		m.loginFailed(cmp.Or(event.Error, "unknown error"))
-		return nil
+		return nil, nil
 	}
 	m.noticef("Signed in to %s. Run /model to choose a model", event.Provider)
-	return nil
+	return m.loadLevels(), nil
 }
 
 func (m *model) applyTurnEffort(params jsontext.Value) error {
@@ -347,26 +347,41 @@ func (m *model) applyTurnCompleted(params jsontext.Value) (tea.Cmd, error) {
 		return nil, nil
 	}
 	m.flushGroup()
+	m.endLiveItems(event.ThreadID)
 	m.thread.turnID = ""
 	m.thread.turnEffort = nil
 	m.thread.turnRevision++
-	if m.thread.completedTurns == nil {
-		m.thread.completedTurns = map[string]struct{}{}
-	}
-	m.thread.completedTurns[event.Turn.ID] = struct{}{}
-	m.thread.lastTurn = time.Duration(event.Turn.DurationMs) * time.Millisecond
-	if m.thread.lastTurn == 0 && !m.thread.turnStartedAt.IsZero() {
-		m.thread.lastTurn = m.now().Sub(m.thread.turnStartedAt)
-	}
-	m.thread.turnStartedAt = time.Time{}
+	m.recordCompletedTurn(event.Turn)
 	m.live.plan = nil
 	m.live.retryUntil = time.Time{}
 	m.setState(turnState(event.Turn.Status))
 	notify := m.notify(m.notifyLine(turnWord(event.Turn.Status)))
-	if m.thread.state == stateInterrupted {
+	if m.thread.state == stateInterrupted || m.noticeRetry {
 		m.noticef("")
 	}
 	return m.turnDoneCmd(notify), nil
+}
+
+func (m *model) endLiveItems(threadID string) {
+	for i := range m.live.items {
+		if item := &m.live.items[i]; item.Type == "agentMessage" {
+			m.finishAnswer(threadID, item, string(item.text))
+		}
+	}
+	m.live.items = slices.DeleteFunc(m.live.items, func(item liveItem) bool { return !isAdvisorItem(item.Item) })
+	m.rebuildLiveIndex()
+}
+
+func (m *model) recordCompletedTurn(turn rpc.Turn) {
+	if m.thread.completedTurns == nil {
+		m.thread.completedTurns = map[string]struct{}{}
+	}
+	m.thread.completedTurns[turn.ID] = struct{}{}
+	m.thread.lastTurn = time.Duration(turn.DurationMs) * time.Millisecond
+	if m.thread.lastTurn == 0 && !m.thread.turnStartedAt.IsZero() {
+		m.thread.lastTurn = m.now().Sub(m.thread.turnStartedAt)
+	}
+	m.thread.turnStartedAt = time.Time{}
 }
 
 func (m *model) turnDoneCmd(notify tea.Cmd) tea.Cmd {
@@ -406,7 +421,7 @@ func (m *model) applyItemCompleted(params jsontext.Value) error {
 	}
 	final := sanitizeItem(event.Item)
 	if final.Type == "userMessage" {
-		m.input.history.add(final.Text, m.thread.turnID)
+		m.input.history.add(event.Item.Text, m.thread.turnID)
 	}
 	live := m.liveItem(event.Item.ID)
 	answer := cmp.Or(final.Type, live.Type) == "agentMessage"
@@ -562,6 +577,7 @@ func (m *model) applyError(params jsontext.Value) error {
 	}
 	if event.WillRetry {
 		m.noticef("error: %s; retrying the turn, no action needed", event.Error.Message)
+		m.noticeRetry = true
 		return nil
 	}
 	m.setState(stateFailed)

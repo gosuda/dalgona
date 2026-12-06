@@ -182,6 +182,20 @@ func TestFileChangeRowShowsPathsAndDiff(t *testing.T) {
 	assertContains(t, stripANSI(settledText(&m, item)), "Edited a.go", "+1 −1", "-old", "+new")
 }
 
+func TestFileChangeRowWithOmittedDiffShowsNoCutMeta(t *testing.T) {
+	t.Parallel()
+	m := newModel(nil, Options{}, nil)
+	m.screen.width = 100
+	item := rpc.Item{Type: "fileChange", Status: "completed", Changes: []rpc.FileChange{{Path: "big.sql", Kind: "update", Additions: 3, Deletions: 2, DiffOmitted: true}}}
+	text := stripANSI(settledText(&m, item))
+	assertContains(t, text, "Edited big.sql", "diff omitted, larger than 1 MiB")
+	for _, cut := range []string{"...", "+3", "−2"} {
+		if strings.Contains(text, cut) {
+			t.Fatalf("omitted-diff row holds %q: %q", cut, text)
+		}
+	}
+}
+
 func TestFailedRowIsBoldTextNotFill(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
@@ -224,6 +238,20 @@ func TestNestedReadRowKeepsSlashID(t *testing.T) {
 	m = notifyItem(t, m, "item/started", `{"type":"dynamicToolCall","id":"e1/1","tool":"read","arguments":{"path":"a.go"},"status":"inProgress"}`)
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1/1","tool":"read","arguments":{"path":"a.go"},"status":"completed"}`)
 	assertContains(t, entryText(t, m, fixtureItemKey("e1/1")), "Read a.go")
+}
+
+func TestNestedRowPrintsBeforeItsEvalRow(t *testing.T) {
+	t.Parallel()
+	m := holdPrints(rowModel(t, 100))
+	m = notifyItem(t, m, "item/started", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"tools.read(path = 'a.go')"},"status":"inProgress"}`)
+	m = notifyItem(t, m, "item/started", `{"type":"dynamicToolCall","id":"e1/1","tool":"read","arguments":{"path":"a.go"},"status":"inProgress"}`)
+	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1/1","tool":"read","arguments":{"path":"a.go"},"status":"completed"}`)
+	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"tools.read(path = 'a.go')"},"status":"completed"}`)
+	printed := stripANSI(strings.Join(m.out.pending, "\n"))
+	nested, eval := strings.Index(printed, "Read a.go"), strings.Index(printed, "Eval")
+	if nested < 0 || eval < 0 || nested > eval {
+		t.Fatalf("nested row at %d, eval row at %d; want the nested row first:\n%s", nested, eval, printed)
+	}
 }
 
 func TestNestedWebFetchRowShowsURL(t *testing.T) {

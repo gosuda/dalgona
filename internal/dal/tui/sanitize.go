@@ -82,46 +82,21 @@ func appendSanitized(dst, src []byte) []byte {
 			i = skipEscapeSequence(src, i)
 			continue
 		}
+		if src[i] == '\r' && i+1 < len(src) && src[i+1] == '\n' {
+			i++
+			continue
+		}
 		r, size := utf8.DecodeRune(src[i:])
-		switch {
-		case r == utf8.RuneError && size == 1:
+		if r == utf8.RuneError && size == 1 {
 			dst = utf8.AppendRune(dst, utf8.RuneError)
-		case keepRune(r):
+		} else if esc, ok := controlEscape(r); ok {
+			dst = append(dst, esc...)
+		} else {
 			dst = append(dst, src[i:i+size]...)
 		}
 		i += size
 	}
 	return dst
-}
-
-var formatRanges = [...][2]rune{
-	{0x061c, 0x061c},
-	{0x200e, 0x200f},
-	{0x202a, 0x202e},
-	{0x2066, 0x2069},
-	{0xf0000, 0xffffd},
-	{0x100000, 0x10fffd},
-}
-
-func keepRune(r rune) bool {
-	return !isControl(r) && !isFormatControl(r) && !isNoncharacter(r)
-}
-
-func isNoncharacter(r rune) bool {
-	return r >= 0xfdd0 && r <= 0xfdef || r&0xfffe == 0xfffe
-}
-
-func isControl(r rune) bool {
-	return r < 0x20 && r != '\n' && r != '\t' || r == 0x7f || r >= 0x80 && r <= 0x9f
-}
-
-func isFormatControl(r rune) bool {
-	for _, span := range formatRanges {
-		if r >= span[0] && r <= span[1] {
-			return true
-		}
-	}
-	return false
 }
 
 func skipEscapeSequence(text []byte, i int) int {

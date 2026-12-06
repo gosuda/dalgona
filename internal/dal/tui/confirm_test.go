@@ -108,7 +108,7 @@ func TestConfirmPanelShowsItsBody(t *testing.T) {
 	t.Parallel()
 	cases := []confirmCase{
 		{"revert", "Revert to before this turn?", []string{"`work`"}, revertNotice, func(m *model) { m.openRevert("turn-9", "work") }},
-		{"rewind", "Rewind to before this turn?", nil, rewindNotice, func(m *model) { m.openRewind("turn-9", "work") }},
+		{"rewind", "Rewind to before this turn?", nil, rewindNotice, func(m *model) { m.openRewind("turn-9") }},
 	}
 	for _, size := range [][2]int{{100, 30}, {40, 30}, {24, 30}, {100, 8}, {24, 8}} {
 		for _, tc := range cases {
@@ -203,7 +203,7 @@ func TestConfirmPanelCountsTheRowsBelow(t *testing.T) {
 	m := newTestModel(new(fakeCaller), Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 24, Height: 30})
 	m.thread.id = "t1"
-	m.openRewind("turn-9", "work")
+	m.openRewind("turn-9")
 	tc := confirmCase{name: "rewind", title: "Rewind to before this turn?"}
 	body, content := confirmBodyRows(t, m, tc)
 	const want = "↓ 2 more lines"

@@ -1,10 +1,13 @@
 package llmstub
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
+	"strings"
 
 	json "encoding/json/v2"
 )
@@ -36,7 +39,6 @@ type Model struct {
 
 type turnHead struct {
 	ID         string         `json:"id"`
-	When       When           `json:"when"`
 	Once       bool           `json:"once,omitzero"`
 	Status     int            `json:"status,omitzero"`
 	RetryAfter string         `json:"retry_after,omitzero"`
@@ -45,14 +47,22 @@ type turnHead struct {
 
 type Turn struct {
 	turnHead
+	When  When
 	Steps []Step
 }
 
 type When struct {
-	User       string `json:"user,omitzero"`
-	UserExact  string `json:"user_exact,omitzero"`
-	ToolResult string `json:"tool_result,omitzero"`
-	AnyText    string `json:"any_text,omitzero"`
+	User       string
+	UserExact  string
+	ToolResult string
+	AnyText    string
+}
+
+type whenFile struct {
+	User       *string `json:"user,omitzero"`
+	UserExact  *string `json:"user_exact,omitzero"`
+	ToolResult *string `json:"tool_result,omitzero"`
+	AnyText    *string `json:"any_text,omitzero"`
 }
 
 type Step struct {
@@ -105,6 +115,7 @@ type modelFile struct {
 
 type turnFile struct {
 	turnHead
+	When  whenFile   `json:"when"`
 	Steps []stepFile `json:"steps,omitzero"`
 }
 
@@ -122,12 +133,42 @@ type stepFile struct {
 func Parse(name string, raw []byte) (Script, error) {
 	var file scriptFile
 	if err := json.Unmarshal(raw, &file, json.RejectUnknownMembers(true)); err != nil {
-		return Script{}, fmt.Errorf("llmstub: %s: %w", name, err)
+		return Script{}, fmt.Errorf("llmstub: %s: %w", name, placeDecodeError(err))
 	}
 	if err := validateFile(file); err != nil {
 		return Script{}, fmt.Errorf("llmstub: %s: %w", name, err)
 	}
 	return convert(file), nil
+}
+
+func placeDecodeError(err error) error {
+	var pointer jsontext.Pointer
+	var semantic *json.SemanticError
+	var syntactic *jsontext.SyntacticError
+	switch {
+	case errors.As(err, &semantic):
+		pointer = semantic.JSONPointer
+	case errors.As(err, &syntactic):
+		pointer = syntactic.JSONPointer
+	}
+	tokens := strings.Split(string(pointer), "/")
+	turn, ok := pointerNumber(tokens, 1, "turns")
+	if !ok {
+		return err
+	}
+	step, ok := pointerNumber(tokens, 3, "steps")
+	if !ok {
+		return turnError(turn, err.Error())
+	}
+	return stepError(turn, step, err.Error())
+}
+
+func pointerNumber(tokens []string, at int, name string) (int, bool) {
+	if len(tokens) < at+2 || tokens[at] != name {
+		return 0, false
+	}
+	index, err := strconv.Atoi(tokens[at+1])
+	return index + 1, err == nil
 }
 
 func validateFile(file scriptFile) error {
@@ -210,20 +251,17 @@ func stepError(turn, step int, reason string) error {
 	return fmt.Errorf("turn %d: step %d: %s", turn, step, reason)
 }
 
-func validateWhen(when When) error {
-	values := []string{when.User, when.UserExact, when.ToolResult, when.AnyText}
-	count := 0
-	value := ""
-	for _, candidate := range values {
-		if candidate != "" {
-			count++
-			value = candidate
+func validateWhen(when whenFile) error {
+	var set []string
+	for _, value := range []*string{when.User, when.UserExact, when.ToolResult, when.AnyText} {
+		if value != nil {
+			set = append(set, *value)
 		}
 	}
-	if count != 1 {
+	if len(set) != 1 {
 		return errors.New("when needs exactly one of user, user_exact, tool_result, any_text")
 	}
-	if len(value) > maxWhen {
+	if n := len(set[0]); n < 1 || n > maxWhen {
 		return errors.New("when value must be 1 to 200 bytes")
 	}
 	return nil
@@ -326,6 +364,8 @@ func stepKind(s stepFile) (string, error) {
 
 func validateKind(kind string, s stepFile) error {
 	switch kind {
+	case "text", "reasoning":
+		return validateContent(kind, *cmp.Or(s.Text, s.Reasoning))
 	case "tool_call":
 		return validateToolCall(*s.ToolCall)
 	case "delay_ms":
@@ -340,6 +380,13 @@ func validateKind(kind string, s stepFile) error {
 		if !*s.Drop {
 			return errors.New("drop must be true")
 		}
+	}
+	return nil
+}
+
+func validateContent(kind, value string) error {
+	if value == "" {
+		return errors.New(kind + " must not be empty")
 	}
 	return nil
 }
@@ -396,11 +443,21 @@ func convertModel(m modelFile) Model {
 }
 
 func convertTurn(t turnFile) Turn {
-	turn := Turn{turnHead: t.turnHead, Steps: make([]Step, 0, len(t.Steps))}
+	turn := Turn{turnHead: t.turnHead, When: convertWhen(t.When), Steps: make([]Step, 0, len(t.Steps))}
 	for _, step := range t.Steps {
 		turn.Steps = append(turn.Steps, convertStep(step))
 	}
 	return turn
+}
+
+func convertWhen(w whenFile) When {
+	text := func(value *string) string {
+		if value == nil {
+			return ""
+		}
+		return *value
+	}
+	return When{User: text(w.User), UserExact: text(w.UserExact), ToolResult: text(w.ToolResult), AnyText: text(w.AnyText)}
 }
 
 func convertStep(s stepFile) Step {

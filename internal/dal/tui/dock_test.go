@@ -669,7 +669,7 @@ func TestStatusRowPlanStepSelection(t *testing.T) {
 		{"tool without activity text keeps the plan step", []rpc.TurnPlanStep{{Step: "B", Status: "inProgress"}}, []liveItem{silentTool}, "B"},
 		{"leading numbering stays", []rpc.TurnPlanStep{{Step: "2. Fix the decoder", Status: "inProgress"}}, nil, "2. Fix the decoder"},
 		{"first line only", []rpc.TurnPlanStep{{Step: "Fix the decoder\nthen run the tests", Status: "inProgress"}}, nil, "Fix the decoder"},
-		{"control text removed", []rpc.TurnPlanStep{{Step: "\x1b[31mFix\x1b[0m the \u202edecoder\x1b]0;pwn\x07", Status: "inProgress"}}, nil, "Fix the decoder"},
+		{"escape sequences suppressed and a directional control shown", []rpc.TurnPlanStep{{Step: "\x1b[31mFix\x1b[0m the \u202edecoder\x1b]0;pwn\x07", Status: "inProgress"}}, nil, "Fix the <U+202E>decoder"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -731,5 +731,26 @@ func TestStatusRowPlanStepFollowsPlanNotifications(t *testing.T) {
 	m = notifyTurn(t, m, "turn/completed", "completed")
 	if got := liveFreeText(m); got != "" {
 		t.Fatalf("free text after the turn ended = %q, want none", got)
+	}
+}
+
+func TestShortDockDropsBandBeforeLiveRowForEveryProduct(t *testing.T) {
+	t.Parallel()
+	for _, machine := range []string{"", "Proof machine"} {
+		m := newTestModel(nil, Options{})
+		m.conn.machine, m.conn.machinePhase = machine, "connected"
+		m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 3})
+		lines := m.dockLines()
+		if len(lines) != 2 {
+			t.Fatalf("machine %q: height 3 dock has %d rows, want 2: %q", machine, len(lines), lines)
+		}
+		if got, want := stripANSI(lines[1]), stripANSI(m.liveRow()); got != want {
+			t.Fatalf("machine %q: height 3 dock ends with %q, want the live row %q", machine, got, want)
+		}
+		m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 4})
+		lines = m.dockLines()
+		if len(lines) != 3 || stripANSI(lines[1]) != stripANSI(m.liveRow()) || stripANSI(lines[2]) != stripANSI(m.screen.fit(m.bandRow(), 80)) {
+			t.Fatalf("machine %q: height 4 dock = %q, want composer, live row and band", machine, lines)
+		}
 	}
 }

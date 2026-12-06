@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -345,6 +346,25 @@ func TestAtFileCompletionInsertsPath(t *testing.T) {
 	}
 }
 
+func TestFilePaletteDropsStaleTokenAfterRestore(t *testing.T) {
+	t.Parallel()
+	caller := &fileSearchCaller{hits: []fileHit{{Path: "pkg/model.go"}}}
+	m := newTestModel(caller, Options{Cwd: "/work"})
+	m, _ = typeCommand(t, m, " tail")
+	m.input.composer.cursor = 0
+	m, command := typeCommand(t, m, "@modl")
+	m = runFileSearch(t, m, command)
+	assertContains(t, dockText(m), "pkg/model.go")
+	m.restorePrompt(resultMsg{op: "send", text: "fix it", err: &rpc.RPCError{Code: -32600, Message: "rejected"}})
+	m.updateKey(tea.KeyPressMsg{Code: tea.KeyTab})
+	if got, want := m.input.composer.Value(), "fix it\n@modl tail"; got != want {
+		t.Fatalf("tab after a restore gave %q, want %q", got, want)
+	}
+	if m.input.popup != nil {
+		t.Fatalf("the stale file palette stays open: %+v", m.input.popup)
+	}
+}
+
 func TestFileSearchStaleResultIgnored(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(&fileSearchCaller{}, Options{Cwd: "/work"})
@@ -580,5 +600,42 @@ func TestSubmittedPromptTouchingAChipKeepsItsText(t *testing.T) {
 			runCommand(t, m, command, "enter did not send the prompt; notice: "+m.notice)
 			assertTurnStartText(t, caller, test.want)
 		})
+	}
+}
+
+func TestCommandPaletteOffersMachinesOnlyWithMachineManagement(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		machine string
+		want    bool
+	}{{"", false}, {"Proof machine", true}} {
+		m := paletteModel(t)
+		m.conn.machine = tc.machine
+		for _, query := range []string{"/mach", "/machines"} {
+			popup := typeKeys(t, m, query).input.popup
+			listed := popup != nil && slices.ContainsFunc(popup.items, func(item listItem) bool { return item.id == "machines" })
+			if listed != tc.want {
+				t.Fatalf("machine %q query %q lists machines = %v, want %v", tc.machine, query, listed, tc.want)
+			}
+		}
+	}
+}
+
+func TestFileCompletionInsertsThePathScalarsUnchanged(t *testing.T) {
+	t.Parallel()
+	const path = "dir/\u202eevil\u0007.txt"
+	caller := &fileSearchCaller{hits: []fileHit{{Path: "bad\xff.go"}, {Path: "nul\x00.go"}, {Path: path}}}
+	m := newTestModel(caller, Options{Cwd: "/work"})
+	m, command := typeCommand(t, m, "@evil")
+	m = runFileSearch(t, m, command)
+	if items := m.input.popup.items; len(items) != 1 || items[0].id != path {
+		t.Fatalf("palette rows = %+v, want only the valid path", items)
+	}
+	if dock := dockText(m); strings.Contains(dock, "\u202e") || strings.Contains(dock, "\u0007") {
+		t.Fatalf("palette row shows raw controls:\n%q", dock)
+	}
+	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if got := m.input.composer.Value(); got != "@"+path+" " {
+		t.Fatalf("enter gave %q, want %q", got, "@"+path+" ")
 	}
 }

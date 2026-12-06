@@ -1703,3 +1703,18 @@ func TestDeleteStillEditsFilterOutsideHistory(t *testing.T) {
 		t.Fatalf("filter %q list %v history %d, want an empty filter, the list open and the history kept", got, m.list, len(m.input.history.entries))
 	}
 }
+
+func TestCompletedUserMessageEntersHistoryWithItsExactText(t *testing.T) {
+	t.Parallel()
+	const sent = "A\u202eB\u202c \x1b[2J \U000f0001\ufdd0 e\u0301"
+	m := newModel(new(fakeCaller), Options{}, nil)
+	m.thread.id = "t1"
+	m, _ = drive(t, m, userMessageCompleted(t, sent))
+	if got := historyTexts(m); !slices.Equal(got, []string{sent}) {
+		t.Fatalf("history = %q, want the prompt of the other client unchanged %q", got, sent)
+	}
+	m, _ = drive(t, m, userMessageCompleted(t, sent))
+	if got := historyTexts(m); !slices.Equal(got, []string{sent}) {
+		t.Fatalf("history = %q after the same prompt completed twice, want one entry", got)
+	}
+}

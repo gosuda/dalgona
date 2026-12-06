@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -28,6 +29,10 @@ func (f *lateCaller) Call(ctx context.Context, method string, params, result any
 	case *rpc.ThreadTreeResponse:
 		f.calls = append(f.calls, callRecord{method: method, params: params})
 		*out = rewindTree()
+		return nil
+	case *rpc.ThreadReadResponse:
+		f.calls = append(f.calls, callRecord{method: method, params: params})
+		out.Thread = rpc.Thread{ID: "t1", Turns: []rpc.Turn{promptTurn("turn-1", "first prompt"), promptTurn("turn-2", "second prompt")}}
 		return nil
 	case *rpc.ThreadStartResponse:
 		f.calls = append(f.calls, callRecord{method: method, params: params})
@@ -352,5 +357,41 @@ func TestResumeResultAfterForkRequestIsDropped(t *testing.T) {
 	m = runResults(t, m, forked)
 	if m.thread.id != "forked" {
 		t.Fatalf("thread after /resume t2 then /fork = %q, want forked", m.thread.id)
+	}
+}
+
+func failedSeqResult(t *testing.T, command tea.Cmd, op string) resultMsg {
+	t.Helper()
+	for _, msg := range commandMsgs(command) {
+		if result, ok := msg.(resultMsg); ok && result.op == op {
+			result.value, result.err = nil, errors.New(op+" exploded")
+			return result
+		}
+	}
+	t.Fatalf("command produced no %s result", op)
+	return resultMsg{}
+}
+
+func TestSupersededStartAndForkErrorsDoNotChangeTheClient(t *testing.T) {
+	t.Parallel()
+	for _, op := range []string{"new", "fork"} {
+		t.Run(op, func(t *testing.T) {
+			t.Parallel()
+			m, _ := lateModel(t)
+			var superseded tea.Cmd
+			if op == "new" {
+				m, superseded = confirmNewThread(t, m)
+			} else {
+				m, superseded = confirmFork(t, m)
+			}
+			failed := failedSeqResult(t, superseded, op)
+			m = runResults(t, m, m.executeSlash("resume", "t2"))
+			state, notice, entries := m.thread.state, m.notice, len(m.out.entries)
+			m, _ = drive(t, m, failed)
+			if m.thread.id != "t2" || m.thread.state != state || m.notice != notice || len(m.out.entries) != entries {
+				t.Fatalf("superseded %s error changed the client: thread %q state %q notice %q", op, m.thread.id, m.thread.state, m.notice)
+			}
+			assertNoEntry(t, m, "exploded")
+		})
 	}
 }

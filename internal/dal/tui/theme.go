@@ -156,6 +156,13 @@ func (t theme) liveTag(hue int, s string) string {
 	return sgr(codes) + s + reset
 }
 
+func (t theme) promptMark(hue int) string {
+	if !t.known || !t.color {
+		return sgr([]string{"1"}) + "›" + reset
+	}
+	return sgr(append([]string{"1"}, rgbCodes("38", hues[t.name][hue][0])...)) + "›" + reset
+}
+
 func (t theme) hueText(hue int, s string) string {
 	if !t.known || !t.color {
 		return s
@@ -201,22 +208,28 @@ func asciiRenderer() tea.Msg {
 	return tea.ColorProfileMsg{Profile: colorprofile.ASCII}
 }
 
+func (s *screenState) settleColour() {
+	few := s.reported == colorprofile.ASCII || s.reported == colorprofile.ANSI || s.reported == colorprofile.ANSI256
+	s.color = s.env.Getenv("NO_COLOR") == "" && !few
+	switch {
+	case !s.color:
+		s.profile = colorprofile.ASCII
+	case s.reported != colorprofile.Unknown:
+		s.profile = s.reported
+	}
+	s.setTheme()
+}
+
 func (m *model) applyEnv(msg tea.EnvMsg) {
 	m.screen.env = msg
-	m.screen.color = msg.Getenv("NO_COLOR") == ""
-	if !m.screen.color {
-		m.screen.profile = colorprofile.ASCII
-	}
 	m.applyMotion(msg)
-	m.screen.setTheme()
+	m.screen.settleColour()
 }
 
 func (m *model) applyColorProfile(msg tea.ColorProfileMsg) tea.Cmd {
-	if m.screen.color {
-		m.screen.profile = msg.Profile
-		return nil
-	}
-	if msg.Profile != colorprofile.ASCII {
+	m.screen.reported = msg.Profile
+	m.screen.settleColour()
+	if !m.screen.color && msg.Profile != colorprofile.ASCII {
 		return asciiRenderer
 	}
 	return nil

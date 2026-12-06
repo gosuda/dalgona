@@ -113,6 +113,9 @@ func (m *model) listLine(item listItem, selected bool, titleCells int) string {
 		label = rowTheme.paintBold(roleText, item.label)
 	}
 	line := label
+	if item.lead != "" && m.listQuery() == "" {
+		line = rowTheme.paint(roleDim, item.lead) + label
+	}
 	if item.active {
 		line += rowTheme.paint(roleDim, " (active)")
 	}
@@ -323,6 +326,8 @@ func (m *model) activateChoice() tea.Cmd {
 		return m.chooseReview(item)
 	case historyKind:
 		return m.loadHistory(item)
+	case copyKind:
+		return m.copyChosen(item)
 	}
 	m.closeList()
 	return m.activateClosed(kind, item)
@@ -341,7 +346,7 @@ func (m *model) activateClosed(kind string, item listItem) tea.Cmd {
 	case "revert":
 		m.openRevert(item.id, cmp.Or(item.preview, item.label))
 	case "rewind":
-		m.openRewind(item.id, cmp.Or(item.preview, item.label))
+		m.openRewind(item.id)
 	case "fork":
 		params := rpc.ThreadForkParams{ThreadID: m.thread.id, LastTurnID: item.id}
 		return m.callSeq(m.resetPendingResume(""), "fork", "thread/fork", params, new(rpc.ThreadForkResponse))
@@ -396,7 +401,7 @@ func (m *model) openThreadList(response *rpc.ThreadListResponse) {
 	now := m.now()
 	items := make([]listItem, 0, len(response.Data))
 	for _, item := range response.Data {
-		items = append(items, listItem{id: sanitizeText(item.ID), label: threadTitle(item), date: threadDate(item, now), detail: threadState(item.Status), active: item.ID == m.thread.id})
+		items = append(items, listItem{id: sanitizeText(item.ID), label: resumeText(cmp.Or(item.Name, item.Preview, item.ID)), date: threadDate(item, now), detail: threadState(item.Status), active: item.ID == m.thread.id})
 	}
 	m.openList(&listPanel{kind: "resume", title: "resume a thread", items: items, openedAt: now})
 }
@@ -466,12 +471,11 @@ func (m *model) applyTree(op string, value any) tea.Cmd {
 		return m.unexpectedResult("thread tree")
 	}
 	kind, title := treeKind(op)
-	items := make([]listItem, 0, len(response.Turns))
-	for _, turn := range response.Turns {
-		if op != "tree" && !turn.Active {
-			continue
-		}
-		items = append(items, listItem{id: sanitizeText(turn.TurnID), label: singleLine(turn.Preview), preview: sanitizeText(turn.Preview), detail: sanitizeText(turn.TurnID), active: turn.Active})
+	var items []listItem
+	if op == "tree" {
+		items = branchItems(response.Turns)
+	} else {
+		items = activeTurnItems(response.Turns)
 	}
 	if op == "forkTree" || op == "rewindTree" {
 		slices.Reverse(items)
@@ -482,6 +486,111 @@ func (m *model) applyTree(op string, value any) tea.Cmd {
 	}
 	m.openList(&listPanel{kind: kind, title: title, items: items, efforts: map[string]effortPick{}})
 	return nil
+}
+
+func treeRow(turn rpc.TreeTurn, lead string) listItem {
+	return listItem{id: sanitizeText(turn.TurnID), lead: lead, label: singleLine(turn.Preview), preview: sanitizeText(turn.Preview), detail: sanitizeText(turn.TurnID), active: turn.Active}
+}
+
+func activeTurnItems(turns []rpc.TreeTurn) []listItem {
+	items := make([]listItem, 0, len(turns))
+	for _, turn := range turns {
+		if turn.Active {
+			items = append(items, treeRow(turn, ""))
+		}
+	}
+	return items
+}
+
+const (
+	branchNext = "├─ "
+	branchLast = "└─ "
+	branchPass = "│  "
+	branchGap  = "   "
+)
+
+type branchWalk struct {
+	turns    []rpc.TreeTurn
+	children map[int][]int
+	items    []listItem
+}
+
+func branchItems(turns []rpc.TreeTurn) []listItem {
+	walk := branchWalk{turns: turns, children: map[int][]int{}, items: make([]listItem, 0, len(turns))}
+	for i, parent := range turnParents(turns) {
+		walk.children[parent] = append(walk.children[parent], i)
+	}
+	for _, siblings := range walk.children {
+		slices.SortStableFunc(siblings, func(a, b int) int { return activeFirst(turns[a].Active, turns[b].Active) })
+	}
+	walk.siblings(walk.children[-1], "")
+	return walk.items
+}
+
+func activeFirst(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case a:
+		return -1
+	}
+	return 1
+}
+
+func turnParents(turns []rpc.TreeTurn) []int {
+	first := make(map[string]int, len(turns))
+	for i, turn := range slices.Backward(turns) {
+		first[turn.TurnID] = i
+	}
+	parents := make([]int, len(turns))
+	for i, turn := range turns {
+		parents[i] = -1
+		if at, ok := first[turn.ParentTurnID]; ok {
+			parents[i] = at
+		}
+	}
+	rooted := slices.Clone(parents)
+	for i := range turns {
+		at, steps := i, 0
+		for at >= 0 && steps <= len(turns) {
+			at, steps = parents[at], steps+1
+		}
+		if at >= 0 {
+			rooted[i] = -1
+		}
+	}
+	return rooted
+}
+
+func (w *branchWalk) siblings(turns []int, lead string) {
+	if len(turns) == 1 {
+		w.chain(turns[0], lead, "")
+		return
+	}
+	for n, turn := range turns {
+		connector := branchNext
+		if n == len(turns)-1 {
+			connector = branchLast
+		}
+		w.chain(turn, lead, connector)
+	}
+}
+
+func (w *branchWalk) chain(turn int, lead, connector string) {
+	w.items = append(w.items, treeRow(w.turns[turn], lead+connector))
+	switch connector {
+	case branchNext:
+		lead += branchPass
+	case branchLast:
+		lead += branchGap
+	}
+	for len(w.children[turn]) == 1 {
+		turn = w.children[turn][0]
+		w.items = append(w.items, treeRow(w.turns[turn], lead))
+	}
+	if len(w.children[turn]) > 1 {
+		w.siblings(w.children[turn], lead)
+	}
 }
 
 func treeKind(op string) (kind, title string) {

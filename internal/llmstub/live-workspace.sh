@@ -47,3 +47,27 @@ start_live_check() {
     trap 'exit 143' TERM
     if (( interrupted )); then exit "$interrupted"; fi
 }
+
+stop_live_pids() {
+    local product=$1 root=$2 status=0 name file pid cmd
+    shift 2
+    for name in "$@"; do
+        file="$root/$name.pid"
+        [[ -e "$file" ]] || continue
+        pid=$(cat "$file")
+        cmd=$(tr '\0' ' ' 2>/dev/null < "/proc/$pid/cmdline" || true)
+        if [[ "$cmd" != "$root/bin/"* ]]; then
+            rm -f -- "$file"
+            continue
+        fi
+        kill -TERM "$pid" || true
+        for _ in {1..60}; do live_pid_running "$pid" || break; sleep 0.1; done
+        if live_pid_running "$pid"; then
+            printf 'live-down-%s: %s pid %s still running after 6 s\n' "$product" "$name" "$pid" >&2
+            status=1
+        else
+            rm -f -- "$file"
+        fi
+    done
+    return "$status"
+}

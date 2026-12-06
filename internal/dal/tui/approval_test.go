@@ -124,30 +124,39 @@ func TestApprovalCardSteady(t *testing.T) {
 
 func TestApprovalResolvedByAnotherWindowCloses(t *testing.T) {
 	t.Parallel()
-	m := newTestModel(nil, Options{})
-	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	m, _ = drive(t, m, serverRequestMsg{
-		method:    "item/commandExecution/requestApproval",
-		requestID: "req-1",
-		params:    []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"cmd1","startedAtMs":1,"command":"go test ./..."}`),
-		answer:    make(chan requestAnswer, 1),
-	})
-	m, _ = drive(t, m, notificationMsg{
-		method: "serverRequest/resolved",
-		params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`),
-	})
-	if len(m.approvals) != 0 {
-		t.Fatal("approval still open after another window answered it")
-	}
-	const notice = "Approval answered in another window"
-	var notices int
-	for _, entry := range m.out.entries {
-		if stripANSI(entry.text) == notice {
-			notices++
-		}
-	}
-	if notices != 1 {
-		t.Fatalf("full resolution notice committed %d times, want once: %+v", notices, m.out.entries)
+	for resolution, notice := range map[string]string{
+		"answered":    "Approval answered in another window",
+		"cancelled":   "Approval dismissed in another window",
+		"interrupted": "Approval closed: the turn was interrupted",
+		"timedOut":    "Approval closed: the agent continues without an answer",
+	} {
+		t.Run(resolution, func(t *testing.T) {
+			t.Parallel()
+			m := newTestModel(nil, Options{})
+			m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+			m, _ = drive(t, m, serverRequestMsg{
+				method:    "item/commandExecution/requestApproval",
+				requestID: "req-1",
+				params:    []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"cmd1","startedAtMs":1,"command":"go test ./..."}`),
+				answer:    make(chan requestAnswer, 1),
+			})
+			m, _ = drive(t, m, notificationMsg{
+				method: "serverRequest/resolved",
+				params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"` + resolution + `"}`),
+			})
+			if len(m.approvals) != 0 {
+				t.Fatalf("approval still open after resolution %q", resolution)
+			}
+			var notices int
+			for _, entry := range m.out.entries {
+				if stripANSI(entry.text) == notice {
+					notices++
+				}
+			}
+			if notices != 1 {
+				t.Fatalf("notice %q committed %d times, want once: %+v", notice, notices, m.out.entries)
+			}
+		})
 	}
 }
 
@@ -247,5 +256,52 @@ func TestApprovalScrollClampsAfterResize(t *testing.T) {
 	m = pressTimes(t, m, tea.KeyUp, 1)
 	if rows := approvalBodyRows(m); rows[0] != "row3" {
 		t.Fatalf("after one up the body starts at %q, want row3", rows[0])
+	}
+}
+
+func requireUnusableRequestRefused(t *testing.T, method, params, wantCause string) {
+	t.Helper()
+	answer := make(chan requestAnswer, 1)
+	m := newTestModel(nil, Options{})
+	m.thread.id = "t1"
+	m.thread.state = stateRunning
+	m, _ = drive(t, m, serverRequestMsg{method: method, requestID: "r1", params: []byte(params), answer: answer})
+	var got requestAnswer
+	select {
+	case got = <-answer:
+	default:
+	}
+	if got.err == nil {
+		t.Fatalf("answer = %#v, want an error answer", got)
+	}
+	if len(m.approvals) != 0 || m.thread.state != stateRunning {
+		t.Fatalf("approvals = %d and state = %q, want no card and the running state", len(m.approvals), m.thread.state)
+	}
+	requireRequestFailedNotice(t, m, wantCause)
+}
+
+func requireRequestFailedNotice(t *testing.T, m model, wantCause string) {
+	t.Helper()
+	const head, tail = "approval request failed: ", "; reconnect and retry the turn"
+	cause, found := strings.CutPrefix(m.notice, head)
+	cause, ended := strings.CutSuffix(cause, tail)
+	if !found || !ended || cause == "" || !m.noticeError || (wantCause != "" && cause != wantCause) {
+		t.Fatalf("notice = %q (error %t), want %q, the cause %q, then %q", m.notice, m.noticeError, head, wantCause, tail)
+	}
+}
+
+func TestUnusableServerRequestGetsErrorAnswerAndNotice(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, method, params, cause string
+	}{
+		{"parameters do not decode", "item/commandExecution/requestApproval", `{"threadId":7}`, ""},
+		{"unsupported method", "item/unknown/request", `{}`, "unsupported server request item/unknown/request"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			requireUnusableRequestRefused(t, tt.method, tt.params, tt.cause)
+		})
 	}
 }

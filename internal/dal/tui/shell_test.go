@@ -206,3 +206,45 @@ func TestShellFailedCommandShowsFailedRowAndChipOutput(t *testing.T) {
 		t.Fatalf("expanded chip = %q, want %q", got, want)
 	}
 }
+
+func shellArgv(t *testing.T, call string) []string {
+	t.Helper()
+	var params struct {
+		Command []string `json:"command"`
+	}
+	if err := json.Unmarshal([]byte(call), &params); err != nil {
+		t.Fatalf("decode command/exec params: %v", err)
+	}
+	return params.Command
+}
+
+func TestShellSecondRunSendsOnlyTheTypedLineAndKeepsBothChips(t *testing.T) {
+	t.Parallel()
+	m, caller := shellAfterRun(t)
+	m = shellSubmit(t, shellType(t, m, "echo two"))
+	calls := shellCalls(caller)
+	if len(calls) != 2 {
+		t.Fatalf("command/exec calls = %d, want 2: %v", len(calls), calls)
+	}
+	if argv := shellArgv(t, calls[1]); len(argv) != 3 || argv[2] != "echo two" {
+		t.Fatalf("second command/exec argv = %q, want sh -c with only the typed line echo two", argv)
+	}
+	if got := m.input.composer.firstLine(); got != "[Shell #1 exit 0, 1 line][Shell #2 exit 0, 1 line]" {
+		t.Fatalf("prompt = %q, want both shell chips in run order", got)
+	}
+	if m.input.mode != inputShell || m.input.composer.Value() != "" {
+		t.Fatalf("mode = %v and typed text = %q after the second run, want shell mode and no typed text", m.input.mode, m.input.composer.Value())
+	}
+}
+
+func TestShellEnterOnChipOnlyLineRunsNothing(t *testing.T) {
+	t.Parallel()
+	m, caller := shellAfterRun(t)
+	m = shellSubmit(t, m)
+	if calls := shellCalls(caller); len(calls) != 1 {
+		t.Fatalf("command/exec calls = %d, want 1: Enter ran the chip text of a line with no typed text", len(calls))
+	}
+	if got := m.input.composer.firstLine(); got != "[Shell #1 exit 0, 1 line]" {
+		t.Fatalf("prompt = %q, want the shell chip kept", got)
+	}
+}

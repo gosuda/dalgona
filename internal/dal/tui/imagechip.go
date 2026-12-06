@@ -39,6 +39,8 @@ func (c editor) holds(run []rune, at int) bool {
 }
 
 func (c *editor) attach(pasted string, at int, ch chip) {
+	before := c.state()
+	defer func() { c.commit(before, false) }()
 	run := []rune(pasted)
 	if !c.holds(run, at) {
 		c.addChip(ch)

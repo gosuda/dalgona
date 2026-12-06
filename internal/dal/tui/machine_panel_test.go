@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -124,4 +126,223 @@ func (s *lateSetupCatalog) Connect(id string) error {
 func (s *lateSetupCatalog) Disconnect(id string) error {
 	s.actions = append(s.actions, "disconnect "+id)
 	return errors.New("unexpected disconnection during the cancellation scenario")
+}
+
+type labeledCatalog struct {
+	Machines
+	MachineOnboarding
+	actions []string
+	pairErr func(code string) error
+}
+
+func (*labeledCatalog) Endpoints() []Machine {
+	return []Machine{
+		{ID: "/home/u/.dalgona", Label: "local", Kind: "local", Phase: "connected"},
+		{ID: "proof", Label: "proof", Kind: "SSH daemon", Phase: "idle"},
+	}
+}
+
+func (*labeledCatalog) Attach(string) (func(), error) { return nil, nil }
+
+func (s *labeledCatalog) Connect(id string) error {
+	s.actions = append(s.actions, "connect "+id)
+	return nil
+}
+
+func (s *labeledCatalog) Disconnect(id string) error {
+	s.actions = append(s.actions, "disconnect "+id)
+	return nil
+}
+
+func (s *labeledCatalog) PairDevice(_ context.Context, _ string, _ rpc.PairingCard, code, _ string) error {
+	return s.pairErr(code)
+}
+
+func labeledModel(t *testing.T, set *labeledCatalog, initial string) *machineModel {
+	t.Helper()
+	m, err := newMachineModel(set, Options{InitialMachine: initial}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.active.model.screen.width, m.active.model.screen.height = 104, 30
+	return m
+}
+
+func slashMachines(t *testing.T, m *machineModel, argument string) {
+	t.Helper()
+	command, handled := m.active.model.machineSlashCommand("machines", argument)
+	if !handled || command == nil {
+		t.Fatalf("/machines %s produced no action", argument)
+	}
+	_, follow := m.Update(command())
+	for _, msg := range commandMsgs(follow) {
+		if result, ok := msg.(machineActionResult); ok {
+			m.Update(result)
+		}
+	}
+}
+
+func TestMachinesSlashFormAcceptsTheDisplayLabel(t *testing.T) {
+	t.Parallel()
+	set := new(labeledCatalog)
+	m := labeledModel(t, set, "proof")
+	slashMachines(t, m, "connect local")
+	slashMachines(t, m, "disconnect local")
+	slashMachines(t, m, "connect")
+	slashMachines(t, m, "select local")
+	want := []string{"connect /home/u/.dalgona", "disconnect /home/u/.dalgona", "connect proof"}
+	if !slices.Equal(set.actions, want) {
+		t.Fatalf("lifecycle actions = %q, want %q", set.actions, want)
+	}
+	if got := m.active.model.conn.link.Endpoint; got != "/home/u/.dalgona" {
+		t.Fatalf("selected endpoint = %q, want the local machine that the label local names", got)
+	}
+	if notice := m.active.model.notice; strings.Contains(notice, "not configured") {
+		t.Fatalf("notice = %q, want the label accepted", notice)
+	}
+}
+
+func TestMachinesSlashFormRefusesAnUnknownName(t *testing.T) {
+	t.Parallel()
+	set := new(labeledCatalog)
+	m := labeledModel(t, set, "proof")
+	slashMachines(t, m, "connect elsewhere")
+	if len(set.actions) != 0 {
+		t.Fatalf("lifecycle actions = %q, want none for an unknown name", set.actions)
+	}
+	assertContains(t, m.active.model.notice, `Machine "elsewhere" is not configured`)
+}
+
+func TestPairingFailureNeverShowsTheCode(t *testing.T) {
+	t.Parallel()
+	const code = "one-use-pairing-code-0123456789"
+	set := &labeledCatalog{pairErr: func(got string) error {
+		return errors.New("pair https://loopback.invalid?code=" + got + ": the server refused " + got)
+	}}
+	m := labeledModel(t, set, "proof")
+	m.openMachineForm("pair")
+	m.panel.form.values = [len(pairingFields)]string{"paired", "https://loopback.invalid", strings.Repeat("1", 64), strings.Repeat("2", 64), code, "test device"}
+	m.panel.form.step = len(pairingFields)
+	form := m.panel.form
+	start := m.machineFormKey(tea.KeyPressMsg{Code: tea.KeyEnter})
+	if start == nil {
+		t.Fatal("consent did not start pairing")
+	}
+	if form.values != [len(pairingFields)]string{} {
+		t.Fatalf("form values after submit = %q, want every field cleared", form.values)
+	}
+	m.Update(start())
+	shown := []string{strings.Join(m.active.model.panelLines(), "\n"), m.active.model.notice, stripANSI(m.View().Content)}
+	for _, entry := range m.active.model.out.entries {
+		shown = append(shown, entry.text)
+	}
+	for _, text := range shown {
+		if strings.Contains(text, code) {
+			t.Fatalf("the pairing code is shown after a failed pairing:\n%s", text)
+		}
+	}
+	assertContains(t, shown[0], "Could not add machine: pair https://loopback.invalid?code=[redacted]: the server refused [redacted]")
+}
+
+func TestDalgonaMachineGoingOfflineNamesTheMachineAndTheCause(t *testing.T) {
+	t.Parallel()
+	m := labeledModel(t, new(labeledCatalog), "proof")
+	m.Update(MachinePhase{Link: Link{Endpoint: "proof", Generation: 1}, Phase: "connected", Initialized: rpc.InitializeResult{UserAgent: "dalgona/test"}})
+	m.active.model.input.composer.SetValue("draft stays")
+	m.Update(MachinePhase{Link: Link{Endpoint: "proof", Generation: 1}, Phase: "offline", Err: errors.New("EOF")})
+	view := m.active.model
+	if view.thread.state != stateDisconnected || view.input.composer.Value() != "draft stays" {
+		t.Fatalf("state = %q and draft = %q, want disconnected with the draft kept", view.thread.state, view.input.composer.Value())
+	}
+	if want := "Machine proof: offline: EOF; use /machines to connect"; view.notice != want {
+		t.Fatalf("notice = %q, want %q", view.notice, want)
+	}
+}
+
+func filteredResumeMachines(t *testing.T) *machineModel {
+	t.Helper()
+	m := labeledModel(t, &labeledCatalog{}, "")
+	var recent rpc.ThreadListResponse
+	for i := range 3 {
+		recent.Data = append(recent.Data, rpc.Thread{ID: fmt.Sprintf("recent-%d", i), Name: fmt.Sprintf("Deploy %d", i)})
+	}
+	m.Update(resultMsg{op: "threads", value: &recent})
+	m.active.model.conn.lost = ""
+	for _, r := range "deploy" {
+		m.Update(press(r, 0, string(r)))
+	}
+	list := m.active.model.list
+	if list == nil || m.active.model.input.field.value() != "deploy" || list.search == nil {
+		t.Fatalf("setup: list %v, filter %q", list, m.active.model.input.field.value())
+	}
+	return m
+}
+
+func TestMachinesPanelClearsTheListFilterBelowIt(t *testing.T) {
+	t.Parallel()
+	m := filteredResumeMachines(t)
+	list := m.active.model.list
+	m.Update(press('g', tea.ModCtrl, ""))
+	if m.panel == nil {
+		t.Fatal("ctrl+g did not open the Machines panel")
+	}
+	if got := m.active.model.input.field.value(); got != "" {
+		t.Fatalf("list filter %q survived the Machines panel opening above it", got)
+	}
+	if list.search != nil || m.active.model.resumeQuery() != "" {
+		t.Fatalf("resume search still runs under the Machines panel: %+v", list.search)
+	}
+}
+
+func TestSelectingAnIdleMachineConnectsAndDisconnectsNothing(t *testing.T) {
+	t.Parallel()
+	set := new(labeledCatalog)
+	m := labeledModel(t, set, "/home/u/.dalgona")
+	for _, key := range []tea.KeyPressMsg{press('g', tea.ModCtrl, ""), press(tea.KeyDown, 0, ""), press(tea.KeyEnter, 0, "")} {
+		_, follow := m.Update(key)
+		for _, msg := range commandMsgs(follow) {
+			m.Update(msg)
+		}
+	}
+	if got := m.active.model.conn.link.Endpoint; got != "proof" {
+		t.Fatalf("selected endpoint = %q, want proof", got)
+	}
+	if len(set.actions) != 0 {
+		t.Fatalf("selecting a machine performed lifecycle actions: %q", set.actions)
+	}
+}
+
+func TestThreadStartSendsTheClientDirectoryOnlyWhereItMeansSomething(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		initial  string
+		explicit bool
+		machine  string
+		want     string
+	}{
+		{"local machine", "proof", false, "local", "/work"},
+		{"initial remote without -C", "proof", false, "proof", ""},
+		{"initial remote with -C", "proof", true, "proof", "/work"},
+		{"other remote with -C", "local", true, "proof", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m, err := newMachineModel(machineViewCatalog{}, Options{InitialMachine: tc.initial, Cwd: "/work", ExplicitCwd: tc.explicit}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			machine, _ := m.machine(tc.machine)
+			view := &m.session(machine).model
+			caller := new(fakeCaller)
+			view.conn.client = caller
+			commandMsgs(view.newThread())
+			if len(caller.calls) != 1 {
+				t.Fatalf("calls = %+v, want one thread/start", caller.calls)
+			}
+			if params := caller.calls[0].params.(rpc.ThreadStartParams); params.Cwd != tc.want {
+				t.Fatalf("thread/start cwd = %q, want %q", params.Cwd, tc.want)
+			}
+		})
+	}
 }

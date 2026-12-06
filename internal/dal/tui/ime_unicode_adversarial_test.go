@@ -232,7 +232,7 @@ func TestPasteAtByteLimitRefusesMalformedUTF8Whole(t *testing.T) {
 		{"limit exact CJK plus ascii", cjk + "a", cjk + "a", ""},
 		{"limit exact emoji", emoji, emoji, ""},
 		{"limit plus one refused", cjk + "ab", "", "1 MiB"},
-		{"truncated sequence at limit", truncated, "", "Paste holds invalid UTF-8. Nothing was pasted."},
+		{"truncated sequence at limit", truncated, "", "Prompt needs valid UTF-8; nothing was inserted"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -287,7 +287,7 @@ func TestPasteChipLineBoundary(t *testing.T) {
 	}
 }
 
-func TestSanitizeTextPreservesUnicodeStripsHostile(t *testing.T) {
+func TestSanitizeTextPreservesUnicodeShowsDirectionalControls(t *testing.T) {
 	t.Parallel()
 	preserved := []string{
 		"中文한국어日本語",
@@ -311,23 +311,25 @@ func TestSanitizeTextPreservesUnicodeStripsHostile(t *testing.T) {
 			t.Errorf("sanitizeText(%q) = %q, want unchanged", text, got)
 		}
 	}
-	stripped := []struct {
+	projected := []struct {
 		name string
 		in   string
 		want string
 	}{
-		{"rlo", "a\u202eb", "ab"},
-		{"isolates", "a\u2066b\u2069c", "abc"},
-		{"lrm", "a\u200eb", "ab"},
+		{"rlo", "a\u202eb", "a<U+202E>b"},
+		{"isolates", "a\u2066b\u2069c", "a<U+2066>b<U+2069>c"},
+		{"lrm", "a\u200eb", "a<U+200E>b"},
+		{"alm", "a\u061cb", "a<U+061C>b"},
 		{"csi", "\x1b[31mred\x1b[0m", "red"},
 		{"osc", "x\x1b]0;title\x07y", "xy"},
-		{"pua-b", "a\U000f0001b", "ab"},
-		{"pua-b high", "a\U0010fffdb", "ab"},
-		{"noncharacter bmp", "a￾b", "ab"},
-		{"noncharacter plane", "a\U0001fffeb", "ab"},
-		{"noncharacter range", "a\ufdd0b", "ab"},
+		{"pua bmp", "a\ue000b", "a\ue000b"},
+		{"pua-a", "a\U000f0001b", "a\U000f0001b"},
+		{"pua-b high", "a\U0010fffdb", "a\U0010fffdb"},
+		{"noncharacter bmp", "a\ufffeb", "a\ufffeb"},
+		{"noncharacter plane", "a\U0001fffeb", "a\U0001fffeb"},
+		{"noncharacter range", "a\ufdd0b", "a\ufdd0b"},
 	}
-	for _, tc := range stripped {
+	for _, tc := range projected {
 		if got := sanitizeText(tc.in); got != tc.want {
 			t.Errorf("%s: sanitizeText(%q) = %q, want %q", tc.name, tc.in, got, tc.want)
 		}
@@ -481,7 +483,7 @@ func checkFitCut(t *testing.T, screen screenState, text string, n int) {
 	if cells := rendererCells(screen.method, got); cells > n {
 		t.Fatalf("method %v fit(%q, %d) = %q holds %d cells", screen.method, text, n, got, cells)
 	}
-	whole := screen.nfc(text)
+	whole := text
 	if rendererCells(screen.method, whole) <= n {
 		if got != whole {
 			t.Fatalf("method %v fit(%q, %d) = %q, want the text unchanged", screen.method, text, n, got)
@@ -526,7 +528,7 @@ func TestFitCutsAtTheByteBoundOfALongCombiningRun(t *testing.T) {
 		if got := screen.fit(text, 3); got != "..." {
 			t.Errorf("method %v fit of abc, a combining run and d in 3 cells = %q, want ...", method, got)
 		}
-		if got, want := screen.fit(text, 4), screen.nfc(text); got != want {
+		if got, want := screen.fit(text, 4), text; got != want {
 			t.Errorf("method %v fit of the same text in 4 cells = %d bytes, want the whole %d bytes", method, len(got), len(want))
 		}
 	}
@@ -606,7 +608,7 @@ func TestFitMatchesTheRendererTruncateWhereItMeasuresRight(t *testing.T) {
 	}
 	for _, text := range texts {
 		for n := 3; n <= screen.cells(text)+1; n++ {
-			want := ansi.Truncate(screen.nfc(text), n, "...")
+			want := ansi.Truncate(text, n, "...")
 			if got := screen.fit(text, n); got != want {
 				t.Errorf("fit(%q, %d) = %q, want %q", text, n, got, want)
 			}
@@ -620,12 +622,12 @@ func TestFitKeepsTextThatFitsAfterALongCombiningRun(t *testing.T) {
 	for _, method := range fitMethods {
 		screen := screenState{method: method}
 		fits := "e" + marks + "xyz"
-		if got, want := screen.fit(fits, 5), screen.nfc(fits); got != want {
+		if got, want := screen.fit(fits, 5), fits; got != want {
 			t.Errorf("method %v fit of a combining run and xyz = %d bytes, want the %d bytes of the whole text", method, len(got), len(want))
 		}
 		over := "e" + marks + "xyzabcdef"
 		got := screen.fit(over, 5)
-		if want := screen.nfc("e"+marks+"x") + "..."; got != want {
+		if want := "e" + marks + "x..."; got != want {
 			t.Errorf("method %v fit of a combining run and xyzabcdef = %d bytes ending %q, want %d bytes ending %q", method, len(got), got[max(0, len(got)-8):], len(want), want[len(want)-8:])
 		}
 		if cells := screen.cells(got); cells > 5 {

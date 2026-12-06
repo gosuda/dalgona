@@ -153,8 +153,8 @@ func TestComposerWrapsEveryRowAtWindowWidthMinusThree(t *testing.T) {
 			x:    promptCells + 5, y: 1,
 		},
 		{
-			name: "decomposed words wrap like composed words", width: 20, height: 12, text: strings.TrimSpace(strings.Repeat("cafe\u0301 ", 7)), caret: -1,
-			rows: []string{"café café café", "café café café", "café"},
+			name: "decomposed words wrap by their cells and stay decomposed", width: 20, height: 12, text: strings.TrimSpace(strings.Repeat("cafe\u0301 ", 7)), caret: -1,
+			rows: []string{"cafe\u0301 cafe\u0301 cafe\u0301", "cafe\u0301 cafe\u0301 cafe\u0301", "cafe\u0301"},
 			x:    promptCells + 4, y: 2,
 		},
 		{

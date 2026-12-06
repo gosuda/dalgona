@@ -133,6 +133,34 @@ func TestReviewHoldsRowsUntilClose(t *testing.T) {
 	}
 }
 
+func TestQuitKeysCloseTheReviewFirst(t *testing.T) {
+	t.Parallel()
+	m := reviewModel(t, 80, 3)
+	m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
+	m = rawUpdate(t, m, press('c', tea.ModCtrl, ""))
+	if m.review != nil || m.View().AltScreen {
+		t.Fatal("the first ctrl+c left the review open")
+	}
+	if m.hint.text != "Ctrl+C again to exit" || m.quitting {
+		t.Fatalf("the first ctrl+c gave hint %q, quitting %v; want the exit hint and no quit", m.hint.text, m.quitting)
+	}
+	m = rawUpdate(t, m, press('c', tea.ModCtrl, ""))
+	if m.review != nil || !m.quitting {
+		t.Fatalf("the second ctrl+c gave review %v, quitting %v; want no review and a quit", m.review != nil, m.quitting)
+	}
+}
+
+func TestSuspendKeyClosesTheReviewFirst(t *testing.T) {
+	t.Parallel()
+	m := reviewModel(t, 80, 3)
+	m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
+	updated, command := m.Update(press('z', tea.ModCtrl, ""))
+	m = updated.(model)
+	if m.review != nil || !hasMsg[tea.SuspendMsg](commandMsgs(command)) {
+		t.Fatalf("ctrl+z gave review %v and no suspend; want no review and a suspend", m.review != nil)
+	}
+}
+
 func TestReviewOpensAndClosesOnlyByKey(t *testing.T) {
 	t.Parallel()
 	m := reviewModel(t, 80, 3)

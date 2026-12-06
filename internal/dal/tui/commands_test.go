@@ -3,6 +3,8 @@ package tui
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -192,5 +194,23 @@ func testBeforeThreadUsesLaunchDirectory(t *testing.T) {
 	}
 	if welcome := strings.Join(m.welcomeLines(), "\n"); !strings.Contains(welcome, "/work") {
 		t.Fatalf("welcome lacks the launch directory: %q", welcome)
+	}
+}
+
+func TestLongResumedThreadPrintsItsCutNote(t *testing.T) {
+	t.Parallel()
+	turn := rpc.Turn{ID: "turn-1", Status: "completed"}
+	for i := range 201 {
+		turn.Items = append(turn.Items, rpc.Item{Type: "agentMessage", ID: fmt.Sprintf("a%03d", i), Text: fmt.Sprintf("answer-%03d", i)})
+	}
+	m := newTestModel(nil, Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = loadThread(t, m, turn)
+	notes := slices.DeleteFunc(slices.Clone(m.out.entries), func(e entry) bool { return !strings.HasPrefix(e.key, "earlier:") })
+	if len(notes) != 1 || notes[0].key != "earlier:t1:1" || stripANSI(notes[0].text) != "1 earlier items are not shown" {
+		t.Fatalf("cut notes = %+v, want one earlier:t1:1 reading 1 earlier items are not shown", notes)
+	}
+	if entriesHolding(m, "answer-000") != 0 || entriesHolding(m, "answer-001") != 1 || entriesHolding(m, "answer-200") != 1 {
+		t.Fatal("the resume did not keep exactly the newest 200 items")
 	}
 }

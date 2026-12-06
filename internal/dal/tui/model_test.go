@@ -57,9 +57,9 @@ func TestModelUsesConnectionOwnerInitialization(t *testing.T) {
 
 func TestModelShowsConnectionLoss(t *testing.T) {
 	t.Parallel()
-	m := newModel(nil, Options{}, nil)
+	m := newModel(new(fakeCaller), Options{}, nil)
 	m.thread.id = "t1"
-	m, _ = drive(t, m, disconnectedMsg{err: errors.New("EOF")})
+	m = loseLink(t, m, errors.New("EOF"))
 	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"x","items":[],"status":"completed"}}`)})
 	assertContains(t, strings.Join(strings.Fields(m.View().Content), " "), "Offline")
 	assertShown(t, m, "connection lost: EOF; restart the TUI, then /resume t1")
@@ -349,7 +349,7 @@ func TestModelTreeSelectionSetsLeaf(t *testing.T) {
 	caller := new(fakeCaller)
 	m := newModel(caller, Options{}, nil)
 	m.thread.id = "t1"
-	m, _ = drive(t, m, resultMsg{op: "tree", value: &rpc.ThreadTreeResponse{Turns: []rpc.TreeTurn{{TurnID: "turn-8", Preview: "old"}, {TurnID: "turn-9", Preview: "work", Active: true}}}})
+	m, _ = drive(t, m, resultMsg{op: "tree", value: &rpc.ThreadTreeResponse{Turns: []rpc.TreeTurn{{TurnID: "turn-8", Preview: "old"}, {TurnID: "turn-9", ParentTurnID: "turn-8", Preview: "work", Active: true}}}})
 	assertContains(t, ansi.Strip(m.View().Content), "choose the active branch", "old", "work (active)")
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "tree selection produced no command")
@@ -495,7 +495,7 @@ func TestModelIgnoresStaleStatusAndInterruptAcknowledgement(t *testing.T) {
 	if m.thread.state != stateRunning || m.thread.seq != 4 {
 		t.Fatalf("stale status changed state to %q seq %d", m.thread.state, m.thread.seq)
 	}
-	m, _ = drive(t, m, resultMsg{op: "interrupt", turnID: "turn-old"})
+	m, _ = drive(t, m, resultMsg{op: "interrupt", text: "t1", turnID: "turn-old"})
 	if m.thread.state != stateRunning {
 		t.Fatalf("stale interrupt changed state to %q", m.thread.state)
 	}
@@ -611,5 +611,23 @@ func TestResumedThreadShowsServerModel(t *testing.T) {
 	m, _ = drive(t, m, m.resumeThread("t1")())
 	if m.thread.modelName != "local/qwen-test" {
 		t.Fatalf("model = %q, want the model the server reports", m.thread.modelName)
+	}
+}
+
+func TestPromptBeforeThreadStaysInComposer(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := newModel(caller, Options{}, nil)
+	m = typeText(t, m, "hello")
+	before := len(caller.calls)
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	if got := m.input.composer.Value(); got != "hello" {
+		t.Fatalf("composer after Enter with no thread = %q, want the draft kept", got)
+	}
+	if want := "thread is not ready; wait for startup or use /new to retry"; m.notice != want {
+		t.Fatalf("notice = %q, want %q", m.notice, want)
+	}
+	if len(caller.calls) != before {
+		t.Fatalf("Enter with no thread sent %#v", caller.calls[before:])
 	}
 }

@@ -130,6 +130,43 @@ func TestQuestionCorrectionWarningRestoresDraftUnderSameRequest(t *testing.T) {
 	assertSentCard(t, m, "after the corrected submit")
 }
 
+func TestQuestionRequestReplayKeepsCardAndPermitsANewResponse(t *testing.T) {
+	t.Parallel()
+	m, first := openQuestionWith(t, new(fakeCaller), questionParamsJSON)
+	for _, key := range []tea.KeyPressMsg{press('1', 0, "1"), press('1', 0, "1"), press('4', 0, "4")} {
+		m, _ = drive(t, m, key)
+	}
+	m = submitTyped(t, typeText(t, m, "Mongo"))
+	const sent = `"q2":{"answers":["Search","Mongo"]}`
+	assertContains(t, answerJSON(t, first), sent)
+	card := m.approvals[0].card
+	picked := [][]bool{slices.Clone(card.picked[0]), slices.Clone(card.picked[1])}
+	replay := make(chan requestAnswer, 1)
+	m, _ = drive(t, m, serverRequestMsg{method: "item/tool/requestUserInput", requestID: "req-1", params: []byte(questionParamsJSON), answer: replay})
+	if len(m.approvals) != 1 || m.approvals[0].card != card {
+		t.Fatalf("replay opened %d cards, want the one open card kept: %#v", len(m.approvals), m.approvals)
+	}
+	assertReplayKeptCard(t, card, picked)
+	assertQuestionUnsent(t, first)
+	m, _ = drive(t, m, press('s', 0, "s"))
+	assertContains(t, answerJSON(t, replay), sent)
+	if card.attempts != 2 || !card.sent {
+		t.Fatalf("second submit: attempts %d, sent %v, want 2 and sent", card.attempts, card.sent)
+	}
+	want := `question-submission:"t1":"turn-1":"call-q":"req-1":2`
+	if !slices.Contains(entryKeys(m), want) {
+		t.Fatalf("entries %q hold no second submission %q", entryKeys(m), want)
+	}
+}
+
+func assertReplayKeptCard(t *testing.T, card *questionCard, picked [][]bool) {
+	t.Helper()
+	kept := slices.EqualFunc(card.picked, picked, slices.Equal[[]bool])
+	if card.sent || card.attempts != 1 || card.typed[1] != "Mongo" || !kept {
+		t.Fatalf("replay changed the card: sent %v, attempts %d, typed %q, picked %v want %v", card.sent, card.attempts, card.typed, card.picked, picked)
+	}
+}
+
 func TestQuestionCorrectionWarningOpensTheNamedAnswer(t *testing.T) {
 	t.Parallel()
 	m, answer := openQuestionWith(t, new(fakeCaller), questionParamsJSON)

@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
 func planUpdate(t *testing.T, m model, plan string) model {
@@ -89,6 +91,19 @@ func TestSubagentRowAtEnd(t *testing.T) {
 	text := wrappedText(entryText(t, m, fixtureItemKey("task-1")))
 	assertContains(t, text, "Subagent", "child child-1 · /resume child-1", "5 files")
 	assertFrame(t, m.dockLines(), 40, 24)
+}
+
+func TestResumedSubagentRowListsNoChild(t *testing.T) {
+	t.Parallel()
+	m := rowModel(t, 80)
+	task := rpc.Item{ID: "task-1", Type: "dynamicToolCall", Tool: "task", Status: "completed", Arguments: []byte(`{"prompt":"count the files"}`), Output: `{"data":"5 files"}`}
+	thread := rpc.Thread{ID: "t1", Turns: []rpc.Turn{{ID: "turn-1", Status: "completed", Items: []rpc.Item{{ID: "u1", Type: "userMessage", Text: "count"}, task}}}}
+	m, _ = drive(t, m, resultMsg{op: "resumed", value: &resumedThread{Thread: thread}})
+	text := wrappedText(entryText(t, m, fixtureItemKey("task-1")))
+	assertContains(t, text, "Subagent", "5 files")
+	if strings.Contains(text, "child ") {
+		t.Fatalf("resumed subagent row lists a child: %q", text)
+	}
 }
 
 func TestSubagentErrorRowShowsError(t *testing.T) {

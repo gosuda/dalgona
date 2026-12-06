@@ -24,7 +24,7 @@ func TestCellsAndFitTable(t *testing.T) {
 		{"한글", 4, "한글"},
 		{"한글한글", 8, "한..."},
 		{"α", 1, "α"},
-		{"e\u0301", 1, "é"},
+		{"e\u0301", 1, "e\u0301"},
 	}
 	for _, tc := range cases {
 		if got := screen.cells(tc.in); got != tc.cells {

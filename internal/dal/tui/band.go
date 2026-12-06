@@ -134,11 +134,10 @@ func queueText(icons iconSet, n int) string {
 	if n == 0 {
 		return ""
 	}
-	field := fmt.Sprintf("+%3d", n)
 	if icons.nerd {
-		return icons.queue + " " + field
+		return fmt.Sprintf("%s %3d", icons.queue, n)
 	}
-	return field
+	return fmt.Sprintf("+%3d", n)
 }
 
 func (m *model) costText() string {

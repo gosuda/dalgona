@@ -30,6 +30,7 @@ var keyTable = []keyHelp{
 	{"Compose", "alt+up", "moves the newest queued text back into an empty editor"},
 	{"Compose", "alt+left, alt+right", "move by word"},
 	{"Compose", "ctrl+w, ctrl+k, ctrl+u", "delete a word back, kill to line end, kill to line start"},
+	{"Compose", "ctrl+-, ctrl+^", "undo and redo an edit of the draft"},
 	{"Compose", "home, end", "move to the line start or end"},
 	{"Compose", "tab", "completes the slash command or @file"},
 	{"Compose", "backspace, delete", "remove a whole paste or shell chip"},

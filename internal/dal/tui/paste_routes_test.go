@@ -287,3 +287,39 @@ func TestRecalledDraftDropsItsMarkWhenAnImageIsAttachedAndRemoved(t *testing.T) 
 		})
 	}
 }
+
+func TestPromptAndShellPasteRefusalsNameTheField(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		shell  bool
+		paste  string
+		notice string
+	}{
+		{"prompt NUL", false, "one\x00two", "Prompt cannot hold NUL; nothing was inserted"},
+		{"prompt malformed UTF-8", false, "one\xfftwo", "Prompt needs valid UTF-8; nothing was inserted"},
+		{"shell NUL", true, "one\x00two", "Shell command cannot hold NUL; nothing was inserted"},
+		{"shell malformed UTF-8", true, "one\xfftwo", "Shell command needs valid UTF-8; nothing was inserted"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			m := newTestModel(nil, Options{})
+			m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+			if tc.shell {
+				m, _ = drive(t, m, press('!', 0, "!"))
+			}
+			m = typeKeys(t, m, "ke")
+			m, _ = drive(t, m, tea.PasteMsg{Content: tc.paste})
+			if got := m.input.composer.Value(); got != "ke" {
+				t.Fatalf("draft after the refused paste = %q, want the earlier text only", got)
+			}
+			if m.input.composer.cursor != 2 {
+				t.Fatalf("caret after the refused paste = %d, want 2", m.input.composer.cursor)
+			}
+			if m.notice != tc.notice {
+				t.Fatalf("notice = %q, want %q", m.notice, tc.notice)
+			}
+		})
+	}
+}

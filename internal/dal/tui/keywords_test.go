@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,25 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
+
+func TestFailedKeywordListLeavesPromptingReady(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := newTestModel(caller, Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.thread.id = "t1"
+	m, _ = drive(t, m, resultMsg{op: "keywords", err: errors.New("method not found")})
+	if want := "keyword highlighting unavailable: method not found; prompting is ready, restart to retry"; m.notice != want {
+		t.Fatalf("notice = %q, want %q", m.notice, want)
+	}
+	if m.thread.state != stateIdle {
+		t.Fatalf("state = %q after the keyword failure, want %q", m.thread.state, stateIdle)
+	}
+	m = typeText(t, m, "hello")
+	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
+	runCommand(t, m, command, "Enter did not send after the keyword failure; notice: "+m.notice)
+	assertTurnStartText(t, caller, "hello")
+}
 
 type failingKeywordCaller struct {
 	fakeCaller
@@ -81,6 +101,38 @@ func TestKeywordMarkUnderlinedUnderNoColor(t *testing.T) {
 		if got := stripANSI(out); got != text {
 			t.Fatalf("mark changed visible text to %q", got)
 		}
+	}
+}
+
+func TestSentMessageKeywordMarkSurvivesSanitizing(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(nil, Options{})
+	m.screen.theme = newTheme(themeNight, false)
+	m.screen.width = 40
+	settled := settledText(&m, rpc.Item{
+		Type:     "userMessage",
+		Text:     "\x1b[31mgo\x1b[0m ultrathink",
+		Keywords: []rpc.KeywordMatch{{ByteRange: rpc.ByteRange{Start: 12, End: 22}}},
+	})
+	if got := underlinedRunes(settled); got != "ultrathink" {
+		t.Fatalf("a mark after an escape sequence marks %q, want ultrathink: %q", got, settled)
+	}
+	settled = settledText(&m, rpc.Item{
+		Type:     "userMessage",
+		Text:     "go \x1b[31multrathink",
+		Keywords: []rpc.KeywordMatch{{ByteRange: rpc.ByteRange{Start: 3, End: 18}}},
+	})
+	if got := underlinedRunes(settled); got != "" {
+		t.Fatalf("a mark over an escape sequence marks %q, want no mark: %q", got, settled)
+	}
+	assertContains(t, stripANSI(settled), "go ultrathink")
+	settled = settledText(&m, rpc.Item{
+		Type:     "userMessage",
+		Text:     "é",
+		Keywords: []rpc.KeywordMatch{{ByteRange: rpc.ByteRange{Start: 1, End: 2}}},
+	})
+	if got := underlinedRunes(settled); got != "" {
+		t.Fatalf("a mark inside a rune marks %q, want no mark: %q", got, settled)
 	}
 }
 

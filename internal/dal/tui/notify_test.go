@@ -246,3 +246,38 @@ func envOf(values map[string]string) tea.EnvMsg {
 	}
 	return env
 }
+
+func TestWindowTitleForm(t *testing.T) {
+	t.Parallel()
+	cases := []struct{ machine, want string }{
+		{"", "dalgona · Plan · Ready"},
+		{"Proof machine", "dalgona · Proof machine · Plan · Ready"},
+	}
+	for _, c := range cases {
+		m := playTerminal(newModel(nil, Options{}, nil))
+		m.conn.product, m.conn.machine = "dalgona", c.machine
+		m.thread.id, m.thread.title, m.thread.state = "t1", "Plan", stateIdle
+		if got := m.View().WindowTitle; got != c.want {
+			t.Errorf("machine %q: window title = %q, want %q", c.machine, got, c.want)
+		}
+	}
+}
+
+func TestNotificationNamesTheMachine(t *testing.T) {
+	t.Parallel()
+	m := kittyBlurred(t)
+	m.conn.machine = "Proof machine"
+	command := m.applyNotification(notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)})
+	want := tea.RawMsg{Msg: "\x1b]99;;Proof machine: Done · Plan\x07"}
+	if !containsMsg(flatten(command), want) {
+		t.Fatalf("notification = %#v, want %#v", flatten(command), want)
+	}
+	command = m.applyRequest(serverRequestMsg{
+		method: "item/commandExecution/requestApproval", answer: make(chan requestAnswer, 1),
+		params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","startedAtMs":1,"command":"go test ./...","reason":"verify"}`),
+	})
+	want = tea.RawMsg{Msg: "\x1b]99;;Proof machine: Waiting for approval · Plan\x07"}
+	if !containsMsg(flatten(command), want) {
+		t.Fatalf("approval notification = %#v, want %#v", flatten(command), want)
+	}
+}

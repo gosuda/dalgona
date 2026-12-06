@@ -139,7 +139,7 @@ func TestRunPreservesAndValidatesRawBracketedPaste(t *testing.T) {
 		want   string
 	}{
 		{"literal replacement character", []string{"\x1b[2", "00~paste:\xef", "\xbf\xbd\xc3", "\xa9\x1b[20", "1~"}, "paste:\ufffdé"},
-		{"malformed transaction", []string{"\x1b[200~discard:\xff", "rest\x1b[201", "~"}, "Paste holds invalid UTF-8"},
+		{"malformed transaction", []string{"\x1b[200~discard:\xff", "rest\x1b[201", "~"}, "Prompt needs valid UTF-8; nothing was inserted"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

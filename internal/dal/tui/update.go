@@ -20,7 +20,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.KeyPressMsg:
 		return m.updateKey(msg)
-	case notificationMsg, serverRequestMsg, resultMsg, disconnectedMsg, debounceMsg, searchResultMsg, shellResultMsg, imageMsg:
+	case notificationMsg, serverRequestMsg, resultMsg, debounceMsg, searchResultMsg, shellResultMsg, imageMsg:
 		return m.updateAsync(msg)
 	case spinner.TickMsg:
 		return m.updateTick(msg)
@@ -199,8 +199,6 @@ func (m *model) updateAsync(msg tea.Msg) tea.Cmd {
 		return m.applyResultMessage(msg)
 	case shellResultMsg:
 		m.applyShell(msg)
-	case disconnectedMsg:
-		m.loseConnection(msg.err)
 	case imageMsg:
 		m.applyImage(msg)
 	}
@@ -267,6 +265,10 @@ func (m *model) composerKey(msg tea.KeyPressMsg, key string) tea.Cmd {
 }
 
 func (m *model) keyCommand(msg tea.KeyPressMsg) tea.Cmd {
+	if msg.String() == "alt+esc" {
+		esc := tea.KeyPressMsg{Code: tea.KeyEscape}
+		return tea.Batch(m.keyCommand(esc), m.keyCommand(esc))
+	}
 	m.noticef("")
 	key := msg.String()
 	if command, handled := m.guardKey(key); handled {
@@ -341,6 +343,7 @@ func (m *model) guardKey(key string) (tea.Cmd, bool) {
 }
 
 func (m *model) exitKey() tea.Cmd {
+	m.closeReview()
 	if m.hint.pending == "exit" {
 		m.quit()
 		return nil
@@ -487,10 +490,6 @@ func (m *model) updateComposer(msg tea.Msg) tea.Cmd {
 		if m.pasteField(paste.Content) {
 			return nil
 		}
-		if notice := composerPasteRefusal(paste.Content); notice != "" {
-			m.errorf("%s", notice)
-			return nil
-		}
 		if m.textMode() == inputPrompt {
 			imageCmd = m.imagePasteCmd(paste.Content, m.input.composer.cursor)
 		}
@@ -501,10 +500,6 @@ func (m *model) updateComposer(msg tea.Msg) tea.Cmd {
 }
 
 func (m *model) pasteField(text string) bool {
-	mode := m.textMode()
-	if mode == inputPrompt || mode == inputShell {
-		return false
-	}
 	switch m.textMode() {
 	case inputFilter:
 		if m.typeIntoField(text) {
@@ -607,6 +602,7 @@ func (m model) frame() tea.View {
 func (m *model) noticef(format string, args ...any) {
 	m.notice = sanitizeText(fmt.Sprintf(format, args...))
 	m.noticeError = false
+	m.noticeRetry = false
 }
 
 func (m *model) errorf(format string, args ...any) {

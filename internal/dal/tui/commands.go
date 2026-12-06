@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -26,6 +25,7 @@ const (
 	requestTimeout   = 30 * time.Second
 	maxFollowups     = 32
 	promptInputLimit = 15 << 20
+	interruptNotice  = "interrupt requested; wait for turn completion before sending"
 )
 
 func requestContext(done <-chan struct{}) (context.Context, context.CancelFunc) {
@@ -286,7 +286,7 @@ func (m *model) promptStart(items []rpc.InputItem) rpc.TurnStartParams {
 func (m *model) promptFits(method string, params any, items []rpc.InputItem) bool {
 	data, err := json.Marshal(items)
 	if err != nil {
-		m.errorf("Cannot encode prompt input: %v", err)
+		m.errorf("Cannot encode prompt input: %v; shorten the draft or remove an attachment", err)
 		return false
 	}
 	if len(data) > promptInputLimit {
@@ -318,11 +318,16 @@ func promptInput(text string, images []chip) []rpc.InputItem {
 func (m *model) queueFollowup() tea.Cmd {
 	composer := m.input.composer
 	text := composer.Expanded()
-	if textinput.Blank(text) {
+	held := len(composer.images()) != 0
+	if textinput.Blank(text) && !held {
 		return nil
 	}
 	if busyWord(m.thread.state) == "" && composer.readsSlash() {
 		return m.slashEnter()
+	}
+	if held {
+		m.noticef("a follow-up cannot hold an image; press Enter to send the draft or remove the image")
+		return nil
 	}
 	if len(m.queue) >= maxFollowups {
 		m.noticef("follow-up queue is full (%d); wait for the active turn or press Esc", maxFollowups)
@@ -394,16 +399,17 @@ func (m *model) startQueuedFollowup() tea.Cmd {
 }
 
 func (m *model) interrupt() tea.Cmd {
-	if m.list != nil {
-		m.closeList()
-		return nil
-	}
 	if busyWord(m.thread.state) == "" {
 		m.quietNotice(quietWord(m.thread.state))
 		return nil
 	}
-	params := rpc.TurnInterruptParams{ThreadID: m.thread.id, TurnID: m.thread.turnID}
-	return m.call("interrupt", "turn/interrupt", params, nil, "")
+	m.noticef(interruptNotice)
+	return m.interruptTurn(m.thread.id, m.thread.turnID)
+}
+
+func (m *model) interruptTurn(threadID, turnID string) tea.Cmd {
+	params := rpc.TurnInterruptParams{ThreadID: threadID, TurnID: turnID}
+	return m.call("interrupt", "turn/interrupt", params, nil, threadID)
 }
 
 func (m *model) quietNotice(word string) {
@@ -476,6 +482,8 @@ func (m *model) applySuccessResult(msg resultMsg) tea.Cmd {
 	case "rewind":
 		m.applyRewind(msg.text)
 		return nil
+	case copyKind, "copyLatest":
+		return m.applyCopy(msg)
 	default:
 		return m.applyConfirmation(msg)
 	}
@@ -551,6 +559,7 @@ type resumedThread struct {
 	turnEffort   *string
 	turnRevision *uint64
 	approval     string
+	sandbox      string
 	model        string
 	cwd          string
 	resumeSeq    int
@@ -663,28 +672,27 @@ func (m *model) applyConfirmation(msg resultMsg) tea.Cmd {
 		return m.applyModelResult(msg)
 	case "steer":
 		m.noticef("steering message accepted")
+	case "rename":
+		m.noticef("thread renamed to %s", msg.text)
 	}
 	return nil
 }
 
 func (m *model) applyInterrupt(msg resultMsg) tea.Cmd {
-	if msg.turnID != m.thread.turnID {
+	if msg.text != m.thread.id || msg.turnID != m.thread.turnID {
 		return nil
 	}
 	m.setState(stateInterrupted)
-	m.noticef("interrupt requested; wait for turn completion before sending")
+	m.noticef(interruptNotice)
 	return nil
 }
 
-func (m *model) applyRewind(label string) {
+func (m *model) applyRewind(prompt string) {
 	if !m.input.composer.empty() {
 		m.noticef("Rewound; the editor holds a draft, so the prompt was not restored")
 		return
 	}
-	m.input.composer.SetValue(label)
-	if utf8.RuneCountInString(label) == 80 {
-		m.noticef("Draft holds the first 80 characters of that prompt")
-	}
+	m.input.composer.recall(prompt, slashStart([]rune(prompt)) >= 0)
 }
 
 func (m *model) panelFailed(msg resultMsg) bool {
@@ -693,6 +701,12 @@ func (m *model) panelFailed(msg resultMsg) bool {
 
 func (m *model) applyResultError(msg resultMsg) tea.Cmd {
 	if msg.op == "resumed" && m.concludePendingResume(msg.seq) {
+		return nil
+	}
+	if msg.op == "interrupt" {
+		if msg.turnID == "" || msg.turnID == m.thread.turnID {
+			m.errorf("interrupt failed: %v; press Esc twice to try again", msg.err)
+		}
 		return nil
 	}
 	if m.panelFailed(msg) {
@@ -813,6 +827,7 @@ func (m *model) adoptResumed(response *resumedThread) {
 	m.conn.threadOpen = true
 	m.thread.cwd = response.cwd
 	m.thread.approvalMode = approvalFromPolicy(response.approval)
+	m.thread.sandbox = serverSandbox(response.sandbox, m.thread.sandbox)
 	m.thread.effort = response.effort
 	m.thread.modelName = response.model
 	m.thread.title = threadTitle(response.Thread)
@@ -857,6 +872,10 @@ func (m *model) settleResumedItems(items []turnItem) {
 			m.flushGroup()
 			turn = entry.turn
 			m.thread.turnID = turn
+		}
+		if entry.item.Type == "agentMessage" {
+			m.settleAnswer(entry.item)
+			continue
 		}
 		m.settleItem(itemKey(m.thread.id, entry.turn, entry.item.ID), entry.item, nil)
 	}
@@ -991,7 +1010,7 @@ const (
 )
 
 func (m *model) runShell() tea.Cmd {
-	command := m.input.composer.Expanded()
+	command := m.input.composer.shellLine()
 	if textinput.Blank(command) {
 		return nil
 	}
@@ -1001,9 +1020,25 @@ func (m *model) runShell() tea.Cmd {
 	if m.conn.link.Endpoint != "" && m.thread.id != "" && !m.threadReady() {
 		return nil
 	}
-	m.input.composer.SetValue("")
+	m.input.composer.keepShellChips()
 	m.input.shells++
 	return m.shellCommand(m.input.shells, command)
+}
+
+func (c editor) shellLine() string {
+	return c.joined(0, len(c.text), func(ch chip) string {
+		if ch.shell {
+			return ""
+		}
+		return ch.text
+	})
+}
+
+func (c *editor) keepShellChips() {
+	kept := slices.DeleteFunc(c.chips, func(ch chip) bool { return !ch.shell })
+	c.SetValue("")
+	c.chips, c.lead = kept, len(kept)
+	c.prune()
 }
 
 func (m *model) shellCommand(n int, command string) tea.Cmd {

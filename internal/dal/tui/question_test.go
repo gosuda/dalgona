@@ -3,9 +3,12 @@ package tui
 import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -80,6 +83,25 @@ func TestQuestionCardMultiSelectKeepsOptionOrder(t *testing.T) {
 	got := answerJSON(t, answer)
 	if !strings.Contains(got, `"q2":{"answers":["Search","Sync"]}`) {
 		t.Fatalf("answer = %s", got)
+	}
+}
+
+func TestQuestionAnswerRefusesTheScalarPastTheLimit(t *testing.T) {
+	t.Parallel()
+	m, _ := openQuestion(t, questionParamsJSON)
+	m, _ = drive(t, m, press('3', 0, "3"))
+	full := strings.Repeat("é", 2000)
+	m, _ = drive(t, m, tea.PasteMsg{Content: full})
+	if got := string(m.input.field.text); got != full {
+		t.Fatalf("answer holds %d scalars after a 2000-scalar paste, want 2000", len(m.input.field.text))
+	}
+	m, _ = drive(t, m, press('x', 0, "x"))
+	if got := string(m.input.field.text); got != full {
+		t.Fatalf("answer changed to %d scalars past the limit, want 2000", len(m.input.field.text))
+	}
+	const notice = "Answer holds at most 2000 characters; nothing was inserted"
+	if !slices.ContainsFunc(m.out.entries, func(e entry) bool { return stripANSI(e.text) == notice }) {
+		t.Fatalf("no refusal notice %q: %+v", notice, m.out.entries)
 	}
 }
 
@@ -238,7 +260,7 @@ func TestQuestionCardScrollKeepsCursorRow(t *testing.T) {
 	m, _ = drive(t, m, press('j', 0, "j"))
 	lines := m.questionLines(40, 4)
 	for _, line := range lines {
-		if strings.Contains(line, "┃ ›") && strings.Contains(line, "3. Lc") {
+		if plain := ansi.Strip(line); strings.Contains(plain, "┃ ●") && strings.Contains(plain, "3. Lc") {
 			return
 		}
 	}
@@ -431,7 +453,11 @@ func TestQuestionEntryKeysKeepEveryFieldApart(t *testing.T) {
 }
 
 func previewQuestion() string {
-	options := `{"label":"SQLite","description":"One file.","preview":"l1\nl2\nl3\nl4\nl5\nl6"},{"label":"Postgres","description":"A server."}`
+	return previewQuestionOf("l1")
+}
+
+func previewQuestionOf(first string) string {
+	options := `{"label":"SQLite","description":"One file.","preview":"` + first + `\nl2\nl3\nl4\nl5\nl6"},{"label":"Postgres","description":"A server."}`
 	return `{"threadId":"t1","turnId":"turn-1","itemId":"call-q","isBlocking":true,"questions":[` +
 		`{"id":"q1","header":"Database","question":"Which database?","isOther":false,"isSecret":false,"multiSelect":false,"options":[` + options + `]}]}`
 }
@@ -722,5 +748,161 @@ func TestQuestionOptionLabelSentByteExact(t *testing.T) {
 	}
 	if !reflect.DeepEqual(decoded.Answers["q1"].Answers, []string{label}) {
 		t.Fatalf("answer = %s, want the exact server label %q", got, label)
+	}
+}
+
+func TestQuestionPreviewRowKeepsReviewEndingForWideText(t *testing.T) {
+	t.Parallel()
+	const family = "👨\u200d👩\u200d👧\u200d👦"
+	const ending = " … 5 more lines · ctrl+o"
+	tests := []struct {
+		name, first, cluster string
+		most                 int
+	}{
+		{"hangul", strings.Repeat("가", 20), "가", 5},
+		{"zwj emoji", strings.Repeat(family, 12), family, 5},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m, _ := openQuestion(t, previewQuestionOf(tt.first))
+			lines := strings.Split(stripANSI(strings.Join(m.questionLines(40, 20), "\n")), "\n")
+			i := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, "more lines") })
+			if i < 0 {
+				t.Fatalf("no preview row names the hidden lines:\n%s", strings.Join(lines, "\n"))
+			}
+			row := strings.TrimRight(lines[i], " ")
+			kept, railed := strings.CutPrefix(row, "│ ")
+			kept, ended := strings.CutSuffix(kept, "..."+ending)
+			count := strings.Count(kept, tt.cluster)
+			if !railed || !ended || count < 1 || count > tt.most || kept != strings.Repeat(tt.cluster, count) {
+				t.Fatalf("preview row = %q, want the rail, 1 to %d whole %q, then %q", row, tt.most, tt.cluster, "..."+ending)
+			}
+			if cells := ansi.StringWidth(row); cells > 40 {
+				t.Fatalf("preview row %q takes %d cells, want at most 40", row, cells)
+			}
+		})
+	}
+}
+
+func TestQuestionCardPaintsPanelRows(t *testing.T) {
+	t.Parallel()
+	const (
+		faint      = "\x1b[38;2;111;110;105m"
+		textBold   = "\x1b[1;38;2;206;205;195m"
+		accentBold = "\x1b[1;38;2;218;112;44m"
+		dim        = "\x1b[38;2;159;157;150m"
+		end        = "\x1b[0m"
+	)
+	m, _ := openQuestion(t, questionParamsJSON)
+	m.screen.theme = newTheme(themeNight, true)
+	lines := m.questionLines(80, 12)
+	find := func(text string) string {
+		t.Helper()
+		for _, line := range lines {
+			if strings.Contains(ansi.Strip(line), text) {
+				return line
+			}
+		}
+		t.Fatalf("no row holds %q:\n%q", text, lines)
+		return ""
+	}
+	for _, want := range []struct{ text, prefix, what string }{
+		{"Question 1 of 2", faint + "┌ " + end + textBold + "Question 1 of 2 · Database", "a faint rail and a bold title"},
+		{"Which database?", faint + "│ " + end, "a faint rail"},
+		{"SQLite", textBold + "┃ " + end + accentBold + "● " + end, "a bold ┃ and a bold accent ●"},
+		{"Postgres", faint + "│ " + end, "a faint rail"},
+		{"One file.", faint + "│ " + end + dim + "One file.", "a faint rail and dim text"},
+	} {
+		if row := find(want.text); !strings.HasPrefix(row, want.prefix) {
+			t.Fatalf("row %q, want %s", row, want.what)
+		}
+	}
+	if selected := find("SQLite"); !strings.Contains(selected, accentBold+"Recommended"+end) {
+		t.Fatalf("selected row %q has no bold accent Recommended label", selected)
+	}
+	if plain := ansi.Strip(strings.Join(lines, "\n")); strings.Contains(plain, "›") {
+		t.Fatalf("question card still marks the cursor with ›:\n%s", plain)
+	}
+}
+
+func requireAnswerField(t *testing.T, m model, step, text string, caret int) {
+	t.Helper()
+	if got := m.input.field.value(); got != text {
+		t.Fatalf("%s: answer holds %d scalars, want the %d scalars unchanged", step, utf8.RuneCountInString(got), utf8.RuneCountInString(text))
+	}
+	if got := m.input.field.cursor; got != caret {
+		t.Fatalf("%s: caret at %d, want %d", step, got, caret)
+	}
+}
+
+func refuseOverLimit(t *testing.T, m model, msg tea.Msg, text string, caret int) model {
+	t.Helper()
+	m.notice = ""
+	m, _ = drive(t, m, msg)
+	requireAnswerField(t, m, fmt.Sprintf("%v", msg), text, caret)
+	if want := "Answer holds at most 2000 characters; nothing was inserted"; m.notice != want {
+		t.Fatalf("%v: notice = %q, want %q", msg, m.notice, want)
+	}
+	return m
+}
+
+func TestQuestionAnswerStopsAtTwoThousandScalars(t *testing.T) {
+	t.Parallel()
+	m, answer := openQuestion(t, freeTextQuestion("call-q"))
+	m, _ = drive(t, m, tea.PasteMsg{Content: strings.Repeat("\U0001F600", 1999)})
+	m = typeText(t, m, "b")
+	full := strings.Repeat("\U0001F600", 1999) + "b"
+	requireAnswerField(t, m, "the 2000th scalar", full, 2000)
+	if m.notice != "" {
+		t.Fatalf("the 2000th scalar gave the notice %q, want none", m.notice)
+	}
+	for _, over := range []tea.Msg{press('c', 0, "c"), tea.PasteMsg{Content: "de"}, tea.PasteMsg{Content: "\u0301"}} {
+		m = refuseOverLimit(t, m, over, full, 2000)
+	}
+	m, _ = drive(t, m, press(tea.KeyLeft, 0, ""))
+	m = refuseOverLimit(t, m, press('c', 0, "c"), full, 1999)
+	card := m.approvals[0].card
+	if !card.typing || card.index != 0 || card.sent {
+		t.Fatalf("the refused insertion moved the card: typing %v index %d sent %v", card.typing, card.index, card.sent)
+	}
+	assertQuestionUnsent(t, answer)
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	assertQuestionUnsent(t, answer)
+	_, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	want, err := json.Marshal(full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := answerJSON(t, answer); !strings.Contains(got, `"q1":{"answers":[`+string(want)+`]}`) {
+		t.Fatalf("answer of 2000 scalars was not sent whole: %d bytes", len(got))
+	}
+}
+
+func TestQuestionOverLimitAnswerIsNotSubmitted(t *testing.T) {
+	t.Parallel()
+	m, answer := openQuestion(t, freeTextQuestion("call-q"))
+	m = typeText(t, m, "ok")
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	over := strings.Repeat("a", 2001)
+	m.approvals[0].card.typed[0] = over
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	assertQuestionUnsent(t, answer)
+	if len(m.approvals) != 1 || m.approvals[0].card.sent {
+		t.Fatal("an answer of 2001 scalars closed or sent the card")
+	}
+	if got := m.approvals[0].card.typed[0]; got != over {
+		t.Fatalf("the over-limit answer was cut to %d scalars, want it kept for a correction", utf8.RuneCountInString(got))
+	}
+	if !strings.HasPrefix(m.notice, "Answer not sent: ") || !m.noticeError {
+		t.Fatalf("notice = %q (error %v), want an Answer not sent error", m.notice, m.noticeError)
+	}
+	for _, entry := range m.out.entries {
+		if strings.HasPrefix(entry.key, "question-submission") {
+			t.Fatalf("a refused submission wrote the entry %q", entry.key)
+		}
+	}
+	if got := m.approvals[0].card.attempts; got != 0 {
+		t.Fatalf("a refused submission used %d attempt ordinals, want 0", got)
 	}
 }

@@ -23,13 +23,24 @@ func (m *model) executeSlash(name, argument string) tea.Cmd {
 	if cmd, handled := m.slashPanelCommand(name, argument); handled {
 		return cmd
 	}
+	if cmd, handled := m.slashArgumentCommand(name, argument); handled {
+		return cmd
+	}
+	return m.executeThreadCommand(name)
+}
+
+func (m *model) slashArgumentCommand(name, argument string) (tea.Cmd, bool) {
 	switch name {
 	case "model":
-		return m.modelCommand(argument)
+		return m.modelCommand(argument), true
 	case "resume":
-		return m.resumeCommand(argument)
+		return m.resumeCommand(argument), true
+	case "rename":
+		return m.renameCommand(argument), true
+	case copyKind:
+		return m.copyCommand(argument), true
 	default:
-		return m.executeThreadCommand(name)
+		return nil, false
 	}
 }
 
@@ -160,6 +171,18 @@ func (m *model) setModel(id string) tea.Cmd {
 	return m.call("modelSet", "config/value/write", params, nil, id)
 }
 
+func (m *model) renameCommand(title string) tea.Cmd {
+	if title == "" {
+		m.noticef("usage: /rename <title>")
+		return nil
+	}
+	if !m.threadReady() {
+		return nil
+	}
+	params := rpc.ThreadNameSetParams{ThreadID: m.thread.id, Name: title}
+	return m.call("rename", "thread/name/set", params, nil, title)
+}
+
 func (m *model) resumeCommand(argument string) tea.Cmd {
 	if m.busyRefusal("resume") {
 		return nil
@@ -192,7 +215,7 @@ func (m *model) resumeThread(id string) tea.Cmd {
 		return resultMsg{op: "resumed", seq: seq, value: &resumedThread{
 			ThreadReadResponse: rpc.ThreadReadResponse{Thread: resumed.Thread},
 			effort:             resumed.ReasoningEffort, turnEffort: resumed.TurnEffort, turnRevision: &revision,
-			approval: resumed.ApprovalPolicy, model: resumed.Model, cwd: resumed.Cwd, resumeSeq: seq,
+			approval: resumed.ApprovalPolicy, sandbox: resumed.Sandbox.Type, model: resumed.Model, cwd: resumed.Cwd, resumeSeq: seq,
 		}}
 	})
 }
@@ -248,6 +271,7 @@ var commands = []command{
 	{name: "model", args: "[id]", summary: "Choose a model, or set one by id"},
 	{name: "resume", args: "[id]", summary: "Search earlier conversations, or open a thread by id"},
 	{name: "machines", args: "[action]", summary: "Browse, connect, select, or add machines"},
+	{name: "rename", args: "<title>", summary: "Name this thread"},
 	{name: "new", summary: "Start a new thread"},
 	{name: "compact", summary: "Compact the context of this thread"},
 	{name: "login", args: "[provider]", summary: "Sign in to a provider"},
@@ -256,6 +280,7 @@ var commands = []command{
 	{name: "fork", summary: "Fork this thread at a turn you pick"},
 	{name: "advisor", args: "[status|reset]", summary: "Turn the advisor on or off, show its status, or reset it"},
 	{name: "review", summary: "Review uncommitted changes, a branch, or a commit"},
+	{name: "copy", args: "[code|cmd]", summary: "Copy an answer, a code block, or a command"},
 	{name: "settings", summary: "Show settings"},
 	{name: "help", summary: "Show keys"},
 }
