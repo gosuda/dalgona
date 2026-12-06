@@ -614,6 +614,8 @@ func (t *Terminal) sessionWidgets(env scene, b binding) []layout.Widget {
 	snap := s.snapshot()
 	out := []layout.Widget{
 		sayer(env, toneCode, fmt.Sprintf("Terminal %s · runner %s · %s", snap.identity.TerminalID, cmpOr(snap.identity.RunnerID, "local"), snap.identity.Root)),
+		sayer(env, toneCode, "Shell: "+snap.launch.Shell),
+		appliedSandbox(env, snap.launch.Sandbox),
 	}
 	out = append(out, t.statusLines(env, b, snap)...)
 	if t.startErr != nil {
@@ -627,6 +629,13 @@ func (t *Terminal) sessionWidgets(env scene, b binding) []layout.Widget {
 		out = append(out, sayer(env, toneFailed, "Detach failed: "+explain(t.detachErr)))
 	}
 	return out
+}
+
+func appliedSandbox(env scene, mode string) layout.Widget {
+	if mode == sandboxOff {
+		return sayer(env, toneWarning, "Sandbox: off. Commands in this terminal can change files outside the workspace.")
+	}
+	return sayer(env, toneBody, "Sandbox: workspace-write. Commands in this terminal can write only inside the workspace and the sandbox's writable roots.")
 }
 
 func (t *Terminal) sessionActions(snap termSnapshot) []action {

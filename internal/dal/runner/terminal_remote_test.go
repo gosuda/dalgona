@@ -38,7 +38,7 @@ func serveStallMessage(writer rpcWriter, msg rpcMessage, failing func() bool, de
 		result, _ := encodeInitialize()
 		_ = writeRPCResult(writer, msg.id, result)
 	case msg.method == "terminal/open":
-		result, _ := encodeTerminalID("stalling")
+		result, _ := encodeTerminalOpened("stalling", TerminalLaunch{Shell: "/bin/sh", Sandbox: SandboxOff})
 		_ = writeRPCResult(writer, msg.id, result)
 	case msg.method == "terminal/read" && failing():
 		_ = writeRPCError(writer, msg.id, rpcInternal, "exec server stalled")
@@ -173,5 +173,39 @@ func checkTerminalLostAtOnce(t *testing.T, lose func(conn net.Conn, writer rpcWr
 	case <-got.term.Done():
 	default:
 		t.Fatal("a lost terminal did not report its end")
+	}
+}
+
+func TestRemoteTerminalRefusesAnOpenWithoutTheAppliedSandbox(t *testing.T) {
+	client, server := net.Pipe()
+	closed := make(chan string, 1)
+	go serveFakeTerminal(server, func(writer rpcWriter, msg rpcMessage) {
+		switch msg.method {
+		case "initialize":
+			result, _ := encodeInitialize()
+			_ = writeRPCResult(writer, msg.id, result)
+		case "terminal/open":
+			result, _ := encodeTerminalID("unreported")
+			_ = writeRPCResult(writer, msg.id, result)
+		case "terminal/close":
+			closed <- msg.method
+			_ = writeRPCResult(writer, msg.id, emptyObject())
+		default:
+			_ = writeRPCResult(writer, msg.id, emptyObject())
+		}
+	})
+	t.Cleanup(func() { _ = server.Close() })
+	remote, err := NewRemote(t.Context(), "unreported-test", client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = remote.Close() })
+	if term, err := remote.OpenTerminal(t.Context(), TerminalSpec{Dir: "/work", Columns: 80, Rows: 24}); err == nil {
+		t.Fatalf("open without shell and sandbox returned %v, want an error", term)
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the refused remote terminal was not closed on the exec server")
 	}
 }

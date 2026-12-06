@@ -108,6 +108,10 @@ type terminalAttachedWire struct {
 	} `json:"attachment"`
 	Checkpoint terminalCheckpointWire `json:"checkpoint"`
 	Status     terminalStatusWire     `json:"status"`
+	Launch     struct {
+		Shell   string `json:"shell"`
+		Sandbox string `json:"sandbox"`
+	} `json:"launch"`
 }
 
 type terminalResizedWire struct {

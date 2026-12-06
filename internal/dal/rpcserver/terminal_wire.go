@@ -3,12 +3,8 @@ package rpcserver
 import (
 	"encoding/base64"
 	"encoding/json/jsontext"
-	"path/filepath"
-	"runtime"
 
-	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
-	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
 type terminalParams struct {
@@ -141,17 +137,6 @@ func (p terminalParams) checkpointOffset() (int64, error) {
 	return int64(offset), nil
 }
 
-func terminalSandbox(cfg config.Config, root string) runner.Sandbox {
-	if cfg.Sandbox == config.SandboxOff {
-		return runner.Sandbox{Mode: runner.SandboxOff}
-	}
-	sandbox := runner.Sandbox{Mode: runner.SandboxWorkspaceWrite, WritableRoots: []string{root}}
-	if runtime.GOOS != "windows" && cfg.Home != "" {
-		sandbox.DeniedSockets = []string{filepath.Join(cfg.Home, "dalgona.sock")}
-	}
-	return sandbox
-}
-
 type attachmentView struct {
 	id             string
 	workspaceID    string
@@ -193,6 +178,11 @@ func encodeAttached(t *terminal, att *attachment) (jsontext.Value, error) {
 	att.checkpoint.encode(o, t.host.engine)
 	o.Key("status")
 	t.statusLocked().Encode(o)
+	o.Key("launch")
+	o.Open()
+	o.Str("shell", t.launch.Shell)
+	o.Str("sandbox", string(t.launch.Sandbox))
+	o.Close()
 	o.Close()
 	return o.Bytes()
 }

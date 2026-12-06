@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"runtime"
 	"slices"
 )
 
@@ -18,8 +19,14 @@ type TerminalSpec struct {
 	Rows    int
 }
 
+type TerminalLaunch struct {
+	Shell   string
+	Sandbox SandboxMode
+}
+
 type Terminal interface {
 	io.ReadWriter
+	Launch() TerminalLaunch
 	Resize(columns, rows int) error
 	Signal(signal Signal) error
 	Done() <-chan struct{}
@@ -43,27 +50,34 @@ func (l *Local) OpenTerminal(ctx context.Context, spec TerminalSpec) (Terminal, 
 	if spec.Columns < 1 || spec.Rows < 1 {
 		return nil, errTerminalSize
 	}
-	cmd, err := terminalCommand(spec, l.startEnvironment(ctx, ProcessSpec{Env: spec.Env}))
+	cmd, launch, err := terminalCommand(spec, l.startEnvironment(ctx, ProcessSpec{Env: spec.Env}))
 	if err != nil {
 		return nil, err
 	}
 	defer releaseCommandToken(cmd)
-	return startTerminal(cmd, spec.Columns, spec.Rows)
+	return startTerminal(cmd, launch, spec.Columns, spec.Rows)
 }
 
-func terminalCommand(spec TerminalSpec, env []string) (*exec.Cmd, error) {
+func terminalCommand(spec TerminalSpec, env []string) (*exec.Cmd, TerminalLaunch, error) {
 	sandbox := Sandbox{
 		Mode:          cmp.Or(spec.Sandbox.Mode, SandboxWorkspaceWrite),
 		WritableRoots: slices.Clone(spec.Sandbox.WritableRoots),
 		DeniedSockets: slices.Clone(spec.Sandbox.DeniedSockets),
 	}
 	env = overlayEnvironment(runnerEnvironment(env, spec.Dir, sandbox), []string{"TERM=xterm-256color"})
-	shell := interactiveShell(environmentValue(env, shellVariable))
-	cmd := exec.Command(shell)
+	launch := TerminalLaunch{Shell: interactiveShell(environmentValue(env, shellVariable)), Sandbox: appliedSandbox(sandbox.Mode)}
+	cmd := exec.Command(launch.Shell)
 	cmd.Dir = spec.Dir
 	cmd.Env = env
 	if err := configureSandbox(cmd, spec.Dir, sandbox); err != nil {
-		return nil, fmt.Errorf("runner: terminal sandbox: %w", err)
+		return nil, TerminalLaunch{}, fmt.Errorf("runner: terminal sandbox: %w", err)
 	}
-	return cmd, nil
+	return cmd, launch, nil
+}
+
+func appliedSandbox(mode SandboxMode) SandboxMode {
+	if mode != SandboxWorkspaceWrite || (runtime.GOOS != "windows" && UnavailableCause() != "") {
+		return SandboxOff
+	}
+	return SandboxWorkspaceWrite
 }

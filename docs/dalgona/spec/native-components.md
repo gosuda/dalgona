@@ -1236,6 +1236,8 @@ The terminal panel MUST bind `(EndpointID, threadId)` for its invoking thread.
 It MUST provide a real terminal attached to that thread's runner through the owning endpoint session.
 It MUST use `dalgona/terminal/open`, `attach`, `read`, `write`, `resize`, `close`, and `detach` on that connection.
 The panel MUST show the endpoint, target shell, workspace root, and sandbox state before launch.
+After open or attach, the panel MUST show the applied shell and the applied sandbox mode from the `launch` result.
+The panel MUST refuse a result that does not report both values.
 Panel, attachment, writer-lease, and checkpoint keys MUST include `EndpointID`.
 Equal terminal identifiers on another endpoint MUST remain distinct.
 The protocol MUST carry the authoritative terminal identifier and stream position.

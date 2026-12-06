@@ -42,15 +42,11 @@ func BindingRevision(runnerName string, bound *event.RunnerBound) string {
 }
 
 func (t *Thread) Exec(ctx context.Context, id string, spec ExecSpec) (ExecResult, error) {
-	mode, err := t.EffectiveSandbox()
+	sandbox, err := t.ExecSandbox()
 	if err != nil {
 		return ExecResult{}, fmt.Errorf("%w: %w", ErrExecNotStarted, err)
 	}
-	roots := append([]string{t.created.Cwd}, t.host.roots...)
-	process := runner.ProcessSpec{
-		ID: id, Argv: spec.Argv, Dir: t.created.Cwd,
-		Sandbox: deniedSocketSandbox(execSandboxMode(mode), roots, t.host.Config().Home),
-	}
+	process := runner.ProcessSpec{ID: id, Argv: spec.Argv, Dir: t.created.Cwd, Sandbox: sandbox}
 	if err := t.runner.Start(ctx, process); err != nil {
 		return ExecResult{}, fmt.Errorf("%w: %w", ErrExecNotStarted, err)
 	}

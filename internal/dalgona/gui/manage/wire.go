@@ -436,11 +436,16 @@ type (
 		OutputTruncated    bool   `json:"outputTruncated,omitzero"`
 		OutputExpiresAt    string `json:"outputExpiresAt,omitzero"`
 	}
+	terminalLaunch struct {
+		Shell   string `json:"shell"`
+		Sandbox string `json:"sandbox"`
+	}
 	terminalOpened struct {
 		Identity   terminalIdentity   `json:"identity"`
 		Attachment terminalAttachment `json:"attachment"`
 		Checkpoint terminalCheckpoint `json:"checkpoint"`
 		Status     terminalStatus     `json:"status"`
+		Launch     terminalLaunch     `json:"launch"`
 	}
 	terminalOpenParams struct {
 		WorkspaceID string `json:"workspaceId"`

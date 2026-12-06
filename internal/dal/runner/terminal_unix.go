@@ -26,6 +26,7 @@ func interactiveShell(configured string) string {
 }
 
 type ptyTerminal struct {
+	launch TerminalLaunch
 	master *os.File
 	cmd    *exec.Cmd
 	done   chan struct{}
@@ -33,7 +34,7 @@ type ptyTerminal struct {
 	close  sync.Once
 }
 
-func startTerminal(cmd *exec.Cmd, columns, rows int) (Terminal, error) {
+func startTerminal(cmd *exec.Cmd, launch TerminalLaunch, columns, rows int) (Terminal, error) {
 	master, slave, err := openPTY(columns, rows)
 	if err != nil {
 		return nil, err
@@ -48,7 +49,7 @@ func startTerminal(cmd *exec.Cmd, columns, rows int) (Terminal, error) {
 	if closeErr != nil {
 		return nil, errors.Join(fmt.Errorf("runner: release pty slave: %w", closeErr), cmd.Process.Kill(), master.Close())
 	}
-	t := &ptyTerminal{master: master, cmd: cmd, done: make(chan struct{})}
+	t := &ptyTerminal{launch: launch, master: master, cmd: cmd, done: make(chan struct{})}
 	go t.wait()
 	return t, nil
 }
@@ -107,6 +108,8 @@ func (t *ptyTerminal) Read(p []byte) (int, error) {
 }
 
 func (t *ptyTerminal) Write(p []byte) (int, error) { return t.master.Write(p) }
+
+func (t *ptyTerminal) Launch() TerminalLaunch { return t.launch }
 
 func (t *ptyTerminal) Resize(columns, rows int) error { return setWindowSize(t.master, columns, rows) }
 

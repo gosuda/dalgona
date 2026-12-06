@@ -27,6 +27,7 @@ func interactiveShell(configured string) string {
 }
 
 type conTerminal struct {
+	launch  TerminalLaunch
 	console *conpty.ConPty
 	output  *os.File
 	process windows.Handle
@@ -37,7 +38,7 @@ type conTerminal struct {
 	close   sync.Once
 }
 
-func startTerminal(cmd *exec.Cmd, columns, rows int) (Terminal, error) {
+func startTerminal(cmd *exec.Cmd, launch TerminalLaunch, columns, rows int) (Terminal, error) {
 	console, err := conpty.New(columns, rows, 0)
 	if err != nil {
 		return nil, fmt.Errorf("runner: open pseudo console: %w", err)
@@ -54,7 +55,7 @@ func startTerminal(cmd *exec.Cmd, columns, rows int) (Terminal, error) {
 	if err != nil {
 		return nil, errors.Join(err, windows.CloseHandle(job), output.Close(), console.Close())
 	}
-	t := &conTerminal{console: console, output: output, process: process, job: job, done: make(chan struct{})}
+	t := &conTerminal{launch: launch, console: console, output: output, process: process, job: job, done: make(chan struct{})}
 	go t.wait()
 	return t, nil
 }
@@ -131,6 +132,8 @@ func (t *conTerminal) Read(p []byte) (int, error) {
 }
 
 func (t *conTerminal) Write(p []byte) (int, error) { return t.console.Write(p) }
+
+func (t *conTerminal) Launch() TerminalLaunch { return t.launch }
 
 func (t *conTerminal) Resize(columns, rows int) error {
 	if columns < 1 || rows < 1 {

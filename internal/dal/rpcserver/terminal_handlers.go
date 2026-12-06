@@ -74,6 +74,18 @@ func (s *server) terminalOpen(ctx context.Context, params jsontext.Value) (jsont
 	return encodeAttached(t, att)
 }
 
+func (s *server) threadSandbox(ctx context.Context, threadID string) (runner.Sandbox, error) {
+	thread, err := s.host.Resume(ctx, threadID)
+	if err != nil {
+		return runner.Sandbox{}, rpc.NativeKind(rpc.ErrorUnavailable)
+	}
+	sandbox, err := thread.ExecSandbox()
+	if err != nil {
+		return runner.Sandbox{}, rpc.NativeKind(rpc.ErrorUnavailable)
+	}
+	return sandbox, nil
+}
+
 type terminalLaunch struct {
 	workspaceID string
 	release     func()
@@ -91,15 +103,19 @@ func (s *server) launchTerminal(ctx context.Context, host *TerminalHost, grant w
 			return nil, nil, err
 		}
 	}
+	sandbox, err := s.threadSandbox(ctx, grant.threadID)
+	if err != nil {
+		return nil, nil, err
+	}
 	s.terminalMu.Lock()
 	defer s.terminalMu.Unlock()
 	if host.connectionTerminals(s) >= connectionTerminals {
 		return nil, nil, rpc.NativeKind(rpc.ErrorLimitExceeded)
 	}
-	if err := host.reserve(); err != nil {
+	if err = host.reserve(); err != nil {
 		return nil, nil, err
 	}
-	spec := runner.TerminalSpec{Dir: grant.root, Sandbox: terminalSandbox(s.host.Config(), grant.root), Columns: launch.columns, Rows: launch.rows}
+	spec := runner.TerminalSpec{Dir: grant.root, Sandbox: sandbox, Columns: launch.columns, Rows: launch.rows}
 	proc, err := opener.OpenTerminal(ctx, spec)
 	if err != nil {
 		host.unreserve()

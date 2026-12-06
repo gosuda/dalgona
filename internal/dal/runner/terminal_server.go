@@ -69,7 +69,7 @@ func rpcTerminalOpen(ctx context.Context, local *Local, params jsontext.Value) (
 		return nil, errors.Join(err, term.Signal(SignalKill), term.Close())
 	}
 	serveTerminal(id, term)
-	return encodeTerminalID(id)
+	return encodeTerminalOpened(id, term.Launch())
 }
 
 func serveTerminal(id string, term Terminal) {
@@ -339,6 +339,18 @@ func encodeTerminalSpec(spec TerminalSpec) (jsontext.Value, error) {
 			return err
 		}
 		return writeSandbox(enc, spec.Sandbox)
+	})
+}
+
+func encodeTerminalOpened(id string, launch TerminalLaunch) (jsontext.Value, error) {
+	return encodeObject(func(enc *jsontext.Encoder) error {
+		if err := writeString(enc, "terminalId", id); err != nil {
+			return err
+		}
+		if err := writeString(enc, "shell", launch.Shell); err != nil {
+			return err
+		}
+		return writeString(enc, "sandbox", string(launch.Sandbox))
 	})
 }
 

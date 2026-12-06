@@ -34,6 +34,10 @@ func (f *releaseSignalFakeTerminal) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+func (f *releaseSignalFakeTerminal) Launch() TerminalLaunch {
+	return TerminalLaunch{Shell: "/bin/sh", Sandbox: SandboxOff}
+}
+
 func (f *releaseSignalFakeTerminal) Resize(columns, rows int) error {
 	return nil
 }

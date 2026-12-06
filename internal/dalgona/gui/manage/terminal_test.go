@@ -51,12 +51,14 @@ type ptyServer struct {
 	bodies     map[string][]byte
 	listing    []terminalListing
 	problems   []string
+	launch     terminalLaunch
 }
 
 func newPTY() *ptyServer {
 	return &ptyServer{
 		done: make(chan struct{}), workspaces: newWorkspaceServer(), lease: "lease-1",
 		status: terminalStatus{State: "running", InputState: "ready"}, bodies: map[string][]byte{},
+		launch: terminalLaunch{Shell: "/bin/zsh", Sandbox: sandboxWorkspaceWrite},
 	}
 }
 
@@ -108,7 +110,7 @@ func (p *ptyServer) opened(writer bool) terminalOpened {
 	if writer {
 		att.WriterLease = p.lease
 	}
-	return terminalOpened{Identity: p.identity(), Attachment: att, Checkpoint: p.checkpointLocked(), Status: p.status}
+	return terminalOpened{Identity: p.identity(), Attachment: att, Checkpoint: p.checkpointLocked(), Status: p.status, Launch: p.launch}
 }
 
 func (p *ptyServer) attach(c call) (any, error) {
@@ -392,6 +394,41 @@ func TestTerminalOpensOnTheThreadsEndpointAndRestoresTheChunkedCheckpoint(t *tes
 	checkReplicaCursor(t, s, uint64(len("motd\r\n$ ")))
 	r.mustShow("Running · keys go to the terminal while it has focus")
 	pty.check(t)
+}
+
+func TestTerminalCardShowsTheAppliedShellAndSandbox(t *testing.T) {
+	for _, tc := range []struct {
+		launch terminalLaunch
+		want   string
+	}{
+		{terminalLaunch{Shell: "/bin/zsh", Sandbox: sandboxWorkspaceWrite}, "Sandbox: workspace-write."},
+		{terminalLaunch{Shell: "/usr/bin/fish", Sandbox: sandboxOff}, "Sandbox: off."},
+	} {
+		t.Run(tc.launch.Sandbox, func(t *testing.T) {
+			r, p, pty := terminalRig(t)
+			pty.mu.Lock()
+			pty.launch = tc.launch
+			pty.mu.Unlock()
+			r.startTerminal(p)
+			r.mustShow("Shell: " + tc.launch.Shell)
+			r.mustShow(tc.want)
+			pty.check(t)
+		})
+	}
+}
+
+func TestTerminalRefusesAnOpenWithoutTheAppliedSandbox(t *testing.T) {
+	r, p, pty := terminalRig(t)
+	pty.mu.Lock()
+	pty.launch = terminalLaunch{Shell: "/bin/zsh"}
+	pty.mu.Unlock()
+	r.click(p, "Start terminal")
+	r.settle(p, &p.work)
+	if p.session != nil || p.startErr == nil {
+		t.Fatalf("a terminal without a reported sandbox started (session %v, error %v)", p.session, p.startErr)
+	}
+	r.frame(p)
+	r.mustShow("did not report the applied shell and sandbox")
 }
 
 func TestTerminalWritesFocusedKeysInSequenceWithItsLeaseAndKeepsTab(t *testing.T) {

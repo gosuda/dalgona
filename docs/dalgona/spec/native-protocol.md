@@ -1030,13 +1030,14 @@ Terminal types are:
 | `TerminalAttachment` | `{attachmentId, workspaceId, writerLease?, acceptedInputSeq, acceptedResizeSeq, leaseExpiresAt}`. |
 | `TerminalCheckpoint` | `{checkpointId, version, engineVersion, nextOffset, resizeOrdinal, columns, rows, total, digest, expiresAt}`. |
 | `TerminalResize` | `{ordinal, offset, columns, rows}`. Ordinals increase across the terminal's lifetime, including writer replacement. |
+| `TerminalLaunch` | `{shell, sandbox:"workspace-write"|"off"}`. The shell and the sandbox mode that the execution target applied. |
 | `TerminalStatus` | `{state:"running"|"exited"|"closed", inputState:"ready"|"uncertain"|"closed", exitCode?, signal?, finalOffset?, finalResizeOrdinal?, outputTruncated?, outputExpiresAt?}`. |
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `dalgona/terminal/open` | `{workspaceId, columns, rows, operationId}` | `{identity, attachment, checkpoint, status}`. |
+| `dalgona/terminal/open` | `{workspaceId, columns, rows, operationId}` | `{identity, attachment, checkpoint, status, launch}`. |
 | `dalgona/terminal/list` | `{workspaceId}` | `{terminals:[{identity, status, writerPresent, leaseExpiresAt}]}`. |
-| `dalgona/terminal/attach` | `{workspaceId, terminalId, access:"read"|"write", resumeLease?}` | `{identity, attachment, checkpoint, status}`. |
+| `dalgona/terminal/attach` | `{workspaceId, terminalId, access:"read"|"write", resumeLease?}` | `{identity, attachment, checkpoint, status, launch}`. |
 | `dalgona/terminal/checkpoint/open` | `{terminalId, attachmentId}` | `{checkpoint, status}`. |
 | `dalgona/terminal/checkpoint/read` | `{terminalId, attachmentId, checkpointId, offset?, limit?}` | `{offset, next, total, digest, dataBase64}`. |
 | `dalgona/terminal/read` | `{terminalId, attachmentId, offset, afterResizeOrdinal, limit?, waitMs?}` | `{offset, next, dataBase64, resizes, resizeOrdinal, status, leaseExpiresAt}`. |
@@ -1047,8 +1048,12 @@ Terminal types are:
 
 Open requires the workspace's `terminal` right and an explicit launch action.
 The backend selects the configured interactive shell for the execution target.
-It starts in the granted workspace root under the existing sandbox policy.
+It starts in the granted workspace root under the effective sandbox of the thread.
+That sandbox is the same policy that the agent's exec uses, with the same writable roots and denied sockets.
+Yolo approval, or a host that cannot sandbox, gives mode `off`, as it does for exec.
 The GUI MUST show the target shell and sandbox state before the launch action.
+Open and attach report the applied shell and the applied sandbox mode in `launch`.
+The daemon takes these values from the execution target, not from the requested policy.
 Shell input is user-authored raw input, not an agent tool request.
 
 One terminal permits at most four attachments, with at most one writer lease among them.
@@ -1267,6 +1272,7 @@ The runner owns the process with `runner.TerminalOpener`.
 Unix uses a PTY with a new session and a controlling terminal. Windows uses ConPTY inside a kill-on-close job object.
 The shell is `SHELL` or `/bin/sh` on Unix and `ComSpec` on Windows, taken from the target environment.
 A box runner opens the terminal through the exec-server methods `terminal/open`, `terminal/read`, `terminal/write`, `terminal/resize`, `terminal/signal`, and `terminal/close`.
+The exec-server `terminal/open` result is `{terminalId, shell, sandbox}`. The runner refuses and closes a terminal whose result does not report both values.
 The exec server holds at most 1 MiB of unread output per terminal and stops reading the PTY when that buffer is full.
 It closes a terminal after two minutes without a call.
 The daemon retries a failed or timed-out `terminal/read` at the same offset with backoff of at most one second.

@@ -34,11 +34,17 @@ type scriptedTerminal struct {
 	onWrite  func([]byte) (int, error)
 	resizing error
 	failure  error
+	launch   runner.TerminalLaunch
 }
 
 func newScriptedTerminal() *scriptedTerminal {
-	return &scriptedTerminal{output: make(chan []byte), done: make(chan struct{}), closed: make(chan struct{})}
+	return &scriptedTerminal{
+		output: make(chan []byte), done: make(chan struct{}), closed: make(chan struct{}),
+		launch: runner.TerminalLaunch{Shell: "/bin/sh", Sandbox: runner.SandboxOff},
+	}
 }
+
+func (p *scriptedTerminal) Launch() runner.TerminalLaunch { return p.launch }
 
 func (p *scriptedTerminal) Read(b []byte) (int, error) {
 	select {
