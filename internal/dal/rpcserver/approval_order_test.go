@@ -53,6 +53,31 @@ func approvalAfterResolution(t *testing.T, c *wireClient) (string, bool) {
 	return "", false
 }
 
+func TestServeOwnApprovalInterruptedAtOfferGetsNoRequestAfterItsResolution(t *testing.T) {
+	r := newDalgonaRig(t)
+	c := r.connect()
+	thread := startQuestionThread(t, r, c)
+	observer := thread.Subscribe()
+	defer thread.Unsubscribe(observer)
+	for range 100 {
+		r.llm.push(llmReply{body: sseCall("call-own", "exec", `{"command":"echo own"}`)})
+		turnID := startTurn(t, c, thread.ID(), "run it")
+		requestID := awaitApprovalOffer(t, observer)
+		thread.Interrupt()
+		c.await("serverRequest/resolved", func(m message) bool {
+			return fieldOf(t, m.Params, "requestId") == requestID
+		})
+		c.await("turn/completed", func(m message) bool {
+			return fieldOf(t, m.Params, "turn", "id") == turnID
+		})
+		drainRequests(c)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if id, late := approvalAfterResolution(t, c); late {
+		t.Fatalf("%s for %s arrived after its serverRequest/resolved", methodCommandApproval, id)
+	}
+}
+
 func TestServeChildApprovalWithdrawnAtOfferGetsNoRequestAfterItsResolution(t *testing.T) {
 	r := newDalgonaRig(t)
 	c := r.connect()
