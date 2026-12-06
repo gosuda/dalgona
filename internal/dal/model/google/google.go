@@ -531,5 +531,5 @@ func (p *Provider) appendModels(models []model.Model, page modelListPage) []mode
 }
 
 func supportsGenerateContent(methods []string) bool {
-	return len(methods) == 0 || slices.Contains(methods, "generateContent")
+	return slices.Contains(methods, "generateContent")
 }

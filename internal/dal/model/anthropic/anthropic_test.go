@@ -184,6 +184,25 @@ func TestMalformedEventRetainsBody(t *testing.T) {
 	}
 }
 
+func TestInvalidToolArgumentsFailTheStream(t *testing.T) {
+	t.Parallel()
+	const event = `{"type":"content_block_stop","index":0}`
+	var requests atomic.Int32
+	server := newStreamServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"read\",\"input\":{}}}\n\n" +
+			"data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"path\\\":\"}}\n\n" +
+			"data: " + event + "\n\n" +
+			"data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\"}}\n\ndata: {\"type\":\"message_stop\"}\n\n"))
+	})
+	provider := New(Config{BaseURL: server.URL, APIKey: testKey, Retry: fastRetry()})
+	summary := collectStream(t, provider, model.Request{Model: "claude-test"})
+	if summary.failure == nil || string(summary.failure.Body) != event || len(summary.calls) != 0 || summary.stop != "" || requests.Load() != 1 {
+		t.Fatalf("summary = %+v, requests = %d", summary, requests.Load())
+	}
+}
+
 type retryScenario struct {
 	name         string
 	handler      func() http.HandlerFunc

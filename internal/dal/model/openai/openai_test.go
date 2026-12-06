@@ -294,22 +294,61 @@ func TestStartTimeout(t *testing.T) {
 
 func TestRefusalFailsWithoutRetry(t *testing.T) {
 	t.Parallel()
+	for _, delta := range []string{"no request timeout", "upstream status: 503", "prompt is too long"} {
+		t.Run(delta, func(t *testing.T) {
+			t.Parallel()
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte("data: {\"type\":\"response.refusal.delta\",\"delta\":\"" + delta + "\"}\n\n"))
+			}))
+			t.Cleanup(server.Close)
+			provider := New(Config{BaseURL: server.URL, APIKey: testKey, Retry: fastRetry(nil)})
+			var retries int
+			provider.cfg.Retry.OnRetry = func(int, model.Verdict, int, time.Duration) { retries++ }
+			stream, err := provider.Stream(t.Context(), model.Request{Model: "gpt-test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			event := lastEvent(t, stream)
+			failure, ok := event.(model.Error)
+			if !ok || failure.Err.Error() != "openai: refusal" || !bytes.Contains(failure.Body, []byte(delta)) || retries != 0 {
+				t.Fatalf("event = %#v, retries = %d", event, retries)
+			}
+			if verdict := model.Classify(failure.Status, failure.Body); verdict != model.Terminal {
+				t.Fatalf("verdict = %v, want Terminal", verdict)
+			}
+		})
+	}
+}
+
+func TestInvalidToolArgumentsFailTheStream(t *testing.T) {
+	t.Parallel()
+	const event = `{"type":"response.output_item.done","output_index":0,"item":{"type":"function_call","call_id":"c1","name":"read","arguments":"{\"path\":"}}`
+	var requests atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
 		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = w.Write([]byte("data: {\"type\":\"response.refusal.delta\",\"delta\":\"no request timeout\"}\n\n"))
+		_, _ = w.Write([]byte("data: " + event + "\n\n" + string(successFixture())))
 	}))
 	t.Cleanup(server.Close)
 	provider := New(Config{BaseURL: server.URL, APIKey: testKey, Retry: fastRetry(nil)})
-	var retries int
-	provider.cfg.Retry.OnRetry = func(int, model.Verdict, int, time.Duration) { retries++ }
 	stream, err := provider.Stream(t.Context(), model.Request{Model: "gpt-test"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	event := lastEvent(t, stream)
-	failure, ok := event.(model.Error)
-	if !ok || failure.Err.Error() != "openai: refusal" || !bytes.Contains(failure.Body, []byte("refusal")) || retries != 0 {
-		t.Fatalf("event = %#v, retries = %d", event, retries)
+	var failure *model.Error
+	for item := range stream.Events() {
+		switch value := item.(type) {
+		case model.ToolCall:
+			t.Fatalf("tool call emitted: %+v", value)
+		case model.Done:
+			t.Fatalf("stream completed: %+v", value)
+		case model.Error:
+			failure = &value
+		}
+	}
+	if failure == nil || string(failure.Body) != event || requests.Load() != 1 {
+		t.Fatalf("failure = %+v, requests = %d", failure, requests.Load())
 	}
 }
 

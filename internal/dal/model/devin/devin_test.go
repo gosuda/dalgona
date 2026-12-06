@@ -82,6 +82,9 @@ func (f *fakeDevin) serveJWT(w http.ResponseWriter, body []byte) {
 
 func testJWT(serial int, expiresIn time.Duration) string {
 	claims := `{"sub":"jwt-` + strconv.Itoa(serial) + `","exp":` + strconv.FormatInt(time.Now().Add(expiresIn).Unix(), 10) + `}`
+	if expiresIn == 0 {
+		claims = `{"sub":"jwt-` + strconv.Itoa(serial) + `"}`
+	}
 	return "e30." + base64.RawURLEncoding.EncodeToString([]byte(claims)) + ".sig"
 }
 
@@ -202,11 +205,7 @@ func frame(message *wire.GetChatMessageResponse) []byte {
 }
 
 func gzipFrame(message *wire.GetChatMessageResponse) []byte {
-	var buffer bytes.Buffer
-	writer := gzip.NewWriter(&buffer)
-	_, _ = writer.Write(wire.AppendGetChatMessageResponse(nil, message))
-	_ = writer.Close()
-	return connectwire.AppendFrame(nil, connectwire.Compressed, buffer.Bytes())
+	return gzipPayload(wire.AppendGetChatMessageResponse(nil, message))
 }
 
 func endFrame(trailer string) []byte {
@@ -456,6 +455,269 @@ func TestFailedTurnNeverLeaksItsToolCall(t *testing.T) {
 	out := drain(t, newProvider(server, &retries), historyRequest())
 	if out.failure != nil || retries.Load() != 1 || len(out.calls) != 1 || out.calls[0].ID != "call_9" {
 		t.Fatalf("failure = %+v, retries = %d, calls = %+v", out.failure, retries.Load(), out.calls)
+	}
+}
+
+func TestInvalidToolArgumentsFailTheStream(t *testing.T) {
+	invalidCall := func(w http.ResponseWriter) {
+		out := frame(&wire.GetChatMessageResponse{ToolCalls: []wire.ChatToolCall{{IDView: []byte("c1"), NameView: []byte("read"), ArgumentsView: []byte(`{"path":`)}}, StopReason: 10})
+		_, _ = w.Write(append(out, endFrame(`{}`)...))
+	}
+	var retries atomic.Int32
+	fake, server := newFake(t, invalidCall, toolTurn)
+	out := drain(t, newProvider(server, &retries), historyRequest())
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if out.failure == nil || len(out.calls) != 0 || out.stop != "" || retries.Load() != 0 || len(fake.chats) != 1 {
+		t.Fatalf("summary = %+v, retries = %d, chats = %d", out, retries.Load(), len(fake.chats))
+	}
+}
+
+func TestUnauthenticatedTrailerAfterTextDoesNotRepeatChat(t *testing.T) {
+	textThenExpired := func(w http.ResponseWriter) {
+		out := frame(&wire.GetChatMessageResponse{DeltaTextView: []byte("partial")})
+		_, _ = w.Write(append(out, endFrame(`{"error":{"code":"unauthenticated","message":"expired jwt"}}`)...))
+	}
+	var retries atomic.Int32
+	fake, server := newFake(t, textTurn)
+	provider := newProvider(server, &retries)
+	request := model.Request{Model: "swe-1-6", Messages: []model.Message{{Role: "user", Text: "hi"}}}
+	if out := drain(t, provider, request); out.text != "ok" {
+		t.Fatalf("summary = %+v", out)
+	}
+	fake.mu.Lock()
+	fake.chatReplies = []func(http.ResponseWriter){textThenExpired, textTurn}
+	fake.mu.Unlock()
+	out := drain(t, provider, request)
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	if out.failure == nil || out.failure.Status != http.StatusUnauthorized || out.text != "partial" || len(fake.chats) != 2 || fake.exchanges != 1 || retries.Load() != 0 {
+		t.Fatalf("summary = %+v, chats = %d, exchanges = %d, retries = %d; want one failed chat after the cached one", out, len(fake.chats), fake.exchanges, retries.Load())
+	}
+}
+
+func TestExchangeFailureKeepsBodyAndIgnoresItsTransientText(t *testing.T) {
+	const body = `{"code":"invalid_argument","message":"request timeout"}`
+	var exchanges, retries atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		exchanges.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, body)
+	}))
+	t.Cleanup(server.Close)
+	out := drain(t, newProvider(server, &retries), model.Request{Model: "swe-1-6", Messages: []model.Message{{Role: "user", Text: "hi"}}})
+	if out.failure == nil || out.failure.Status != http.StatusBadRequest || string(out.failure.Body) != body || retries.Load() != 0 || exchanges.Load() != 1 {
+		t.Fatalf("failure = %+v, retries = %d, exchanges = %d", out.failure, retries.Load(), exchanges.Load())
+	}
+}
+
+func gzipPayload(payload []byte) []byte {
+	var buffer bytes.Buffer
+	writer, _ := gzip.NewWriterLevel(&buffer, gzip.BestSpeed)
+	_, _ = writer.Write(payload)
+	_ = writer.Close()
+	return connectwire.AppendFrame(nil, connectwire.Compressed, buffer.Bytes())
+}
+
+func failureMessage(out summary) string {
+	if out.failure == nil {
+		return ""
+	}
+	return out.failure.Message
+}
+
+func TestGunzippedFrameLimitIs16MiB(t *testing.T) {
+	const limit = 16 * 1024 * 1024
+	const textFieldHeader = 5
+	atLimit := wire.AppendGetChatMessageResponse(nil, &wire.GetChatMessageResponse{DeltaTextView: bytes.Repeat([]byte("a"), limit-textFieldHeader)})
+	if len(atLimit) != limit {
+		t.Fatalf("message = %d bytes, want 16 MiB", len(atLimit))
+	}
+	cases := []struct {
+		name     string
+		payload  []byte
+		wantText int
+		wantStop string
+		wantFail string
+	}{
+		{name: "16 MiB passes", payload: atLimit, wantText: limit - textFieldHeader, wantStop: "stop"},
+		{name: "one byte more fails", payload: bytes.Repeat([]byte{0}, limit+1), wantFail: "devin: gunzipped frame exceeds 16 MiB"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			body := append(gzipPayload(test.payload), frame(&wire.GetChatMessageResponse{StopReason: 2})...)
+			body = append(body, endFrame(`{}`)...)
+			var retries atomic.Int32
+			fake, server := newFake(t, func(w http.ResponseWriter) { _, _ = w.Write(body) })
+			provider := devin.New(devin.Config{
+				BaseURL: server.URL,
+				APIKey:  func(context.Context) (string, error) { return "user-key", nil },
+				Retry: model.RetryOptions{
+					StartTimeout: time.Minute,
+					IdleTimeout:  time.Minute,
+					Sleep:        func(context.Context, time.Duration) error { return nil },
+					OnRetry:      func(int, model.Verdict, int, time.Duration) { retries.Add(1) },
+				},
+			})
+			out := drain(t, provider, model.Request{Model: "swe-1-6", Messages: []model.Message{{Role: "user", Text: "hi"}}})
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			got := [...]any{len(out.text), out.stop, failureMessage(out), len(out.calls), int(retries.Load()), len(fake.chats)}
+			if got != [...]any{test.wantText, test.wantStop, test.wantFail, 0, 0, 1} {
+				t.Fatalf("text bytes, stop, failure, calls, retries, chats = %v; want %d, %q, %q, 0, 0, 1", got, test.wantText, test.wantStop, test.wantFail)
+			}
+		})
+	}
+}
+
+func TestCollidingToolCallIDsGetDistinctWireIDs(t *testing.T) {
+	prefix := strings.Repeat("a", 40)
+	first, second, third := prefix+"X", prefix+"Y", prefix+"Z"
+	request := model.Request{
+		Model: "swe-1-6",
+		Messages: []model.Message{
+			{Role: "user", Text: "go"},
+			{Role: "assistant", ToolCalls: []model.ToolCall{
+				{ID: first, Name: "read", Args: []byte(`{"n":1}`)},
+				{ID: second, Name: "read", Args: []byte(`{"n":2}`)},
+				{ID: third, Name: "read", Args: []byte(`{"n":3}`)},
+			}},
+			{Role: "user", ToolResults: []model.ToolResult{
+				{ID: third, Output: []byte(`"three"`)},
+				{ID: first, Output: []byte(`"one"`)},
+				{ID: second, Output: []byte(`"two"`)},
+			}},
+		},
+	}
+	var retries atomic.Int32
+	fake, server := newFake(t, textTurn)
+	if out := drain(t, newProvider(server, &retries), request); out.text != "ok" {
+		t.Fatalf("summary = %+v", out)
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	short := strings.Repeat("a", 35)
+	var got []string
+	for _, prompt := range fake.chats[0].prompts {
+		for _, call := range prompt.ToolCalls {
+			got = append(got, "call "+string(call.IDView)+" "+string(call.ArgumentsView))
+		}
+		if len(prompt.ToolCallIDView) != 0 {
+			got = append(got, "result "+string(prompt.ToolCallIDView)+" "+string(prompt.PromptView))
+		}
+	}
+	want := []string{
+		"call " + prefix + ` {"n":1}`, "call " + short + `_dup2 {"n":2}`, "call " + short + `_dup3 {"n":3}`,
+		"result " + short + "_dup3 three", "result " + prefix + " one", "result " + short + "_dup2 two",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("wire ids = %q\nwant       %q", got, want)
+	}
+}
+
+func TestStreamEndRules(t *testing.T) {
+	message := func(text string, stop int32) []byte {
+		return frame(&wire.GetChatMessageResponse{DeltaTextView: []byte(text), StopReason: stop})
+	}
+	cases := []struct {
+		name     string
+		body     []byte
+		wantStop string
+		wantFail string
+	}{
+		{name: "reason 3 is length", body: append(message("cut", 3), endFrame(`{}`)...), wantStop: "length"},
+		{name: "reason 0 is stop", body: append(message("cut", 0), endFrame(`{}`)...), wantStop: "stop"},
+		{name: "reason 10 without a call is stop", body: append(message("cut", 10), endFrame(`{}`)...), wantStop: "stop"},
+		{name: "unknown reason fails", body: append(message("cut", 7), endFrame(`{}`)...), wantFail: "devin: provider stopped with reason 7"},
+		{name: "no end frame and no stop reason fails", body: message("cut", 0), wantFail: "devin: stream ended without a stop reason"},
+		{name: "no end frame after a stop reason ends", body: message("cut", 2), wantStop: "stop"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			var retries atomic.Int32
+			fake, server := newFake(t, func(w http.ResponseWriter) { _, _ = w.Write(test.body) })
+			out := drain(t, newProvider(server, &retries), model.Request{Model: "swe-1-6", Messages: []model.Message{{Role: "user", Text: "hi"}}})
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			got := [...]any{out.text, out.stop, failureMessage(out), len(fake.chats), int(retries.Load())}
+			if got != [...]any{"cut", test.wantStop, test.wantFail, 1, 0} {
+				t.Fatalf("text, stop, failure, chats, retries = %v; want cut, %q, %q, 1, 0", got, test.wantStop, test.wantFail)
+			}
+		})
+	}
+}
+
+func TestToolArgumentDeltasReplaceOrExtend(t *testing.T) {
+	call := func(id, args string) []byte {
+		return frame(&wire.GetChatMessageResponse{ToolCalls: []wire.ChatToolCall{{IDView: []byte(id), NameView: []byte("read"), ArgumentsView: []byte(args)}}})
+	}
+	cases := []struct {
+		name   string
+		deltas []string
+		want   string
+	}{
+		{name: "cumulative deltas replace", deltas: []string{`{"p`, `{"path":`, `{"path":"a.go"}`}, want: `{"path":"a.go"}`},
+		{name: "plain deltas extend", deltas: []string{`{"path":`, `"a.go"`, `}`}, want: `{"path":"a.go"}`},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			var body []byte
+			for index, delta := range test.deltas {
+				id := ""
+				if index == 0 {
+					id = "c1"
+				}
+				body = append(body, call(id, delta)...)
+			}
+			body = append(body, frame(&wire.GetChatMessageResponse{StopReason: 10})...)
+			body = append(body, endFrame(`{}`)...)
+			var retries atomic.Int32
+			_, server := newFake(t, func(w http.ResponseWriter) { _, _ = w.Write(body) })
+			out := drain(t, newProvider(server, &retries), historyRequest())
+			if out.failure != nil || out.stop != "toolUse" || len(out.calls) != 1 || out.calls[0].ID != "c1" || string(out.calls[0].Args) != test.want {
+				t.Fatalf("summary = %+v, want one call c1 with arguments %s", out, test.want)
+			}
+		})
+	}
+}
+
+func chatJWTs(chats []chatSeen) []string {
+	jwts := make([]string, len(chats))
+	for index, chat := range chats {
+		jwts[index] = chat.jwt
+	}
+	return jwts
+}
+
+func TestJWTWithoutExpStaysCachedUntilUnauthorized(t *testing.T) {
+	var retries atomic.Int32
+	fake, server := newFake(t, textTurn)
+	fake.expiresIn = 0
+	provider := newProvider(server, &retries)
+	request := model.Request{Model: "swe-1-6", Messages: []model.Message{{Role: "user", Text: "hi"}}}
+	for range 3 {
+		if out := drain(t, provider, request); out.text != "ok" {
+			t.Fatalf("summary = %+v", out)
+		}
+	}
+	fake.mu.Lock()
+	if fake.exchanges != 1 || len(fake.chats) != 3 {
+		t.Fatalf("exchanges = %d, chats = %d; want 1 exchange for 3 chats with a jwt that has no exp", fake.exchanges, len(fake.chats))
+	}
+	fake.chatReplies = []func(http.ResponseWriter){unauthorizedTurn, textTurn}
+	fake.mu.Unlock()
+	for range 2 {
+		if out := drain(t, provider, request); out.text != "ok" {
+			t.Fatalf("after rejection = %+v", out)
+		}
+	}
+	fake.mu.Lock()
+	defer fake.mu.Unlock()
+	jwts := chatJWTs(fake.chats)
+	first, second := testJWT(1, 0), testJWT(2, 0)
+	want := []string{first, first, first, first, second, second}
+	if fake.exchanges != 2 || strings.Join(jwts, " ") != strings.Join(want, " ") {
+		t.Fatalf("exchanges = %d, chat jwts = %q; want 2 exchanges and %q", fake.exchanges, jwts, want)
 	}
 }
 

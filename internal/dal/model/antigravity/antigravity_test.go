@@ -43,6 +43,7 @@ type cloudCode struct {
 	loads      int
 	onboarded  bool
 	polls      int
+	pollReply  string
 	streams    []envelope
 	auth       []string
 	agents     []string
@@ -64,7 +65,7 @@ func (c *cloudCode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/v1internal/operations/op-1":
 		c.polls++
 		c.onboarded = true
-		_, _ = io.WriteString(w, `{"name":"operations/op-1","done":true,"response":{"@type":"t","cloudaicompanionProject":"proj-new"}}`)
+		_, _ = io.WriteString(w, c.pollReply)
 	case "/v1internal:streamGenerateContent":
 		c.serveStream(w, r)
 	default:
@@ -92,7 +93,7 @@ func paidProject(bool) string {
 
 func newCloudCode(t *testing.T, reply func(bool) string) (*cloudCode, *httptest.Server) {
 	t.Helper()
-	backend := &cloudCode{t: t, loadReply: reply}
+	backend := &cloudCode{t: t, loadReply: reply, pollReply: `{"name":"operations/op-1","done":true,"response":{"@type":"t","cloudaicompanionProject":"proj-new"}}`}
 	server := httptest.NewServer(backend)
 	t.Cleanup(server.Close)
 	return backend, server
@@ -202,6 +203,49 @@ func TestProjectOnboardsFreeTierAfterOnePoll(t *testing.T) {
 	defer backend.mu.Unlock()
 	if backend.polls != 1 {
 		t.Fatalf("operation polls = %d, want 1", backend.polls)
+	}
+}
+
+func TestProjectOnboardingFailuresLeaveNoCachedProject(t *testing.T) {
+	t.Parallel()
+	const doneOperation = `{"name":"operations/op-1","done":true,"response":{"@type":"t","cloudaicompanionProject":"proj-new"}}`
+	const onboardedLoad = `{"currentTier":{"id":"free-tier"},"cloudaicompanionProject":"proj-new"}`
+	cases := []struct {
+		name      string
+		pollReply string
+		loadAfter string
+		want      string
+	}{
+		{name: "operation error", pollReply: `{"name":"operations/op-1","done":true,"error":{"code":7,"message":"tier denied"},"response":{"@type":"t"}}`, loadAfter: onboardedLoad, want: "antigravity: onboardUser operation failed: 7: tier denied"},
+		{name: "operation without response", pollReply: `{"name":"operations/op-1","done":true}`, loadAfter: onboardedLoad, want: "antigravity: onboardUser operation returned no response"},
+		{name: "no project after onboarding", pollReply: doneOperation, loadAfter: `{"currentTier":{"id":"free-tier"}}`, want: "antigravity: loadCodeAssist did not return a cloudaicompanionProject"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			loadAfter := test.loadAfter
+			backend, server := newCloudCode(t, func(onboarded bool) string {
+				if !onboarded {
+					return `{"allowedTiers":[{"id":"free-tier"}]}`
+				}
+				return loadAfter
+			})
+			backend.pollReply = test.pollReply
+			adapter := antigravity.New(antigravity.Config{BaseURL: server.URL, Token: func(context.Context) (string, error) { return "access", nil }})
+			project, err := adapter.Project(t.Context())
+			if err == nil || err.Error() != test.want || project != "" {
+				t.Fatalf("project = %q, err = %v; want no project and %q", project, err, test.want)
+			}
+			backend.mu.Lock()
+			backend.pollReply, loadAfter, backend.onboarded = doneOperation, onboardedLoad, false
+			backend.mu.Unlock()
+			project, err = adapter.Project(t.Context())
+			backend.mu.Lock()
+			defer backend.mu.Unlock()
+			if err != nil || project != "proj-new" || backend.polls != 2 {
+				t.Fatalf("second discovery: project = %q, err = %v, polls = %d; want proj-new after a second onboarding", project, err, backend.polls)
+			}
+		})
 	}
 }
 

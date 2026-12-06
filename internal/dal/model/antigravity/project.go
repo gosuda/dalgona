@@ -217,16 +217,17 @@ type controlCall struct {
 
 type controlError struct {
 	status int
+	body   []byte
 	err    error
 }
 
 func (e *controlError) Error() string { return e.err.Error() }
 
-func controlStatus(err error) int {
+func controlFailure(err error) model.AttemptResult {
 	if failure, ok := errors.AsType[*controlError](err); ok {
-		return failure.status
+		return model.AttemptResult{Status: failure.status, Body: failure.body, Err: err}
 	}
-	return 0
+	return model.AttemptResult{Err: err}
 }
 
 func (p *Provider) control(ctx context.Context, call controlCall, out any) error {
@@ -243,6 +244,7 @@ func (p *Provider) control(ctx context.Context, call controlCall, out any) error
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return &controlError{
 			status: resp.StatusCode,
+			body:   raw,
 			err:    fmt.Errorf("antigravity: %s: http %d: %s", call.path, resp.StatusCode, bytes.TrimSpace(raw)),
 		}
 	}
