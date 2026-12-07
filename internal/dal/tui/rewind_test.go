@@ -83,12 +83,12 @@ func TestEscEscRewindRestoresPrompt(t *testing.T) {
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	m, command := drive(t, m, press(tea.KeyEscape, 0, ""))
 	m = runCommand(t, m, command, "second esc produced no command")
-	assertContains(t, m.View().Content, "rewind to before a turn", "second prompt")
+	assertContains(t, m.View().Content, "Rewind to before a turn", "second prompt")
 	if strings.Contains(m.View().Content, "branch prompt") {
 		t.Fatalf("the rewind list shows an inactive turn:\n%s", m.View().Content)
 	}
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	assertContains(t, m.View().Content, "Rewind to before this turn?", "[enter] rewind  [esc] keep")
+	assertContains(t, m.View().Content, "Rewind to before this turn?", "Enter rewind · Esc keep")
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "confirm produced no command")
 	if got, want := callMethods(caller.calls), []string{"dalgona/thread/tree", "thread/read", "thread/revert"}; !slices.Equal(got, want) {

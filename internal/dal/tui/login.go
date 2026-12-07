@@ -143,8 +143,14 @@ func (m *model) loginProvidersView() panelView {
 		view.body = []string{"Loading providers…"}
 		view.cursor = -1
 	}
+	idCells, stateCells := 0, 0
 	for _, p := range panel.providers {
-		view.body = append(view.body, sanitizeText(p.ID)+"  "+signedInText(p.SignedIn)+"  "+loginModeText(p.Login))
+		idCells = max(idCells, m.screen.cells(sanitizeText(p.ID)))
+		stateCells = max(stateCells, m.screen.cells(signedInText(p.SignedIn)))
+	}
+	for _, p := range panel.providers {
+		row := m.screen.pad(sanitizeText(p.ID), idCells) + "  " + m.screen.pad(signedInText(p.SignedIn), stateCells) + "  " + loginModeText(p.Login)
+		view.body = append(view.body, row)
 	}
 	view.actions = loginActions(panel.err, loginProvidersHint)
 	return view
@@ -160,15 +166,21 @@ func (m *model) loginMethodsView() panelView {
 	for _, method := range panel.methods {
 		view.body = append(view.body, method.label)
 	}
-	hint := loginMethodsHint
-	shell := "`" + cmp.Or(m.conn.product, "dalgona") + " login " + sanitizeText(panel.provider.ID) + "` · " + loginMethodsHint
+	shell := "`" + cmp.Or(m.conn.product, "dalgona") + " login " + sanitizeText(panel.provider.ID) + "`"
+	note := ""
 	switch {
 	case panel.provider.Login == "hybrid":
-		hint = "OAuth sign-in runs in a shell: " + shell
+		note = "OAuth sign-in runs in a shell: " + shell
 	case len(panel.methods) == 1 && panel.methods[0].kind == signOutKind:
-		hint = "Sign-in runs in a shell: " + shell
+		note = "Sign-in runs in a shell: " + shell
 	}
-	view.actions = loginActions(panel.err, hint)
+	if note != "" {
+		view.body = append(view.body, "")
+		for _, line := range m.screen.wrap(note, m.loginBodyWidth()) {
+			view.body = append(view.body, m.screen.dockTheme().paint(roleDim, line))
+		}
+	}
+	view.actions = loginActions(panel.err, loginMethodsHint)
 	return view
 }
 

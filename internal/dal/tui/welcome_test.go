@@ -45,7 +45,7 @@ func TestWelcomeLinesNameProductModelAndDirectory(t *testing.T) {
 		t.Fatalf("welcome rows = %d, want 1", len(welcome))
 	}
 	lines := strings.Split(ansi.Strip(welcome[0].text), "\n")
-	want := []string{"dalgona 1.2.3 · default · /work", "Type a prompt · / commands · ? keys"}
+	want := []string{"dalgona 1.2.3 · default · /work"}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("welcome lines = %q, want %q", lines, want)
 	}

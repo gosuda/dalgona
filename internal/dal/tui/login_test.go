@@ -360,7 +360,7 @@ func TestLoginPanelSignsOut(t *testing.T) {
 	if m.login == nil || m.login.phase != loginProviders {
 		t.Fatalf("panel after the sign-out = %#v, want the provider list", m.login)
 	}
-	assertContains(t, stripANSI(m.View().Content), "openai  Not signed in")
+	assertContains(t, stripANSI(m.View().Content), "openai     Not signed in")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	if strings.Contains(stripANSI(m.View().Content), "Sign out") {
 		t.Fatalf("a signed-out provider offers Sign out:\n%s", m.View().Content)
@@ -402,7 +402,7 @@ func TestLoginPanelSignOutFailure(t *testing.T) {
 	}
 	assertContains(t, stripANSI(m.View().Content), "Sign out failed: boom", "Sign out")
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-	assertContains(t, stripANSI(m.View().Content), "openai  Signed in")
+	assertContains(t, stripANSI(m.View().Content), "openai     Signed in")
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	m, _ = drive(t, m, resultMsg{op: "logout", text: "openai", err: errors.New("boom")})
 	if want := "Sign out failed: boom; run /login to retry"; m.notice != want || !m.noticeError {

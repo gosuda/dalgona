@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -181,9 +180,7 @@ func TestHelpListsUndoAndRedo(t *testing.T) {
 	t.Parallel()
 	m, _ := corpusModel(t)
 	body := stripANSI(strings.Join(m.helpBody(), "\n"))
-	if !slices.ContainsFunc(strings.Split(body, "\n"), func(line string) bool {
-		return strings.HasPrefix(strings.TrimSpace(line), "ctrl+-, ctrl+^") && strings.HasSuffix(line, "undo and redo an edit of the draft")
-	}) {
+	if !strings.Contains(strings.Join(strings.Fields(body), " "), "Ctrl+-, Ctrl+^ undo and redo an edit of the draft") {
 		t.Fatalf("help lacks the undo and redo row:\n%s", body)
 	}
 }

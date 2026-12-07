@@ -188,6 +188,8 @@ func reviewBodyRows(height int) int {
 	return max(1, height-3)
 }
 
+const reviewFooter = "↑/↓ scroll · [/] entries · Esc close"
+
 func (m *model) reviewView() string {
 	r := m.review
 	entries := m.reviewEntries()
@@ -197,13 +199,12 @@ func (m *model) reviewView() string {
 	if n := len(m.out.pending) + m.heldLines(); n > 0 {
 		head += fmt.Sprintf(" · %d waiting", n)
 	}
-	foot := "↑↓ scroll · [ ] items · Esc close"
 	rows := []string{r.view(&m.screen)}
 	if m.screen.height >= reviewHeadMinHeight {
 		rows = slices.Insert(rows, 0, m.screen.theme.paint(roleText, m.screen.fit(head, width)))
 	}
 	if m.screen.height >= reviewFootMinHeight {
-		rows = append(rows, m.screen.theme.paint(roleDim, m.screen.fit(foot, width)))
+		rows = append(rows, m.screen.theme.paint(roleDim, m.screen.fit(reviewFooter, width)))
 	}
 	return strings.Join(rows, "\n")
 }

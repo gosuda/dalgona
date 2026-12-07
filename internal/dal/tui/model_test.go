@@ -330,7 +330,7 @@ func TestModelSelectorActions(t *testing.T) {
 		t.Fatalf("selected model = %q, calls %#v", m.thread.modelName, caller.calls)
 	}
 	m, _ = drive(t, m, resultMsg{op: "revertTree", value: &rpc.ThreadTreeResponse{Turns: []rpc.TreeTurn{{TurnID: "turn-8", Preview: "old"}, {TurnID: "turn-9", Preview: "work", Active: true}}}})
-	assertContains(t, m.View().Content, "revert before a turn", "work")
+	assertContains(t, m.View().Content, "Revert before a turn", "work")
 	before := len(caller.calls)
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	if len(caller.calls) != before {
@@ -354,7 +354,7 @@ func TestModelTreeSelectionSetsLeaf(t *testing.T) {
 	m := newModel(caller, Options{}, nil)
 	m.thread.id = "t1"
 	m, _ = drive(t, m, resultMsg{op: "tree", value: &rpc.ThreadTreeResponse{Turns: []rpc.TreeTurn{{TurnID: "turn-8", Preview: "old"}, {TurnID: "turn-9", ParentTurnID: "turn-8", Preview: "work", Active: true}}}})
-	assertContains(t, ansi.Strip(m.View().Content), "choose the active branch", "old", "work (active)")
+	assertContains(t, ansi.Strip(m.View().Content), "Choose the active branch", "old", "work (active)")
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "tree selection produced no command")
 	last := caller.calls[len(caller.calls)-1]

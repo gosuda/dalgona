@@ -468,7 +468,7 @@ func TestQuestionPreviewRowPointsToReview(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, previewQuestion())
 	card := strings.Join(m.questionLines(60, 20), "\n")
-	assertContains(t, stripANSI(card), "l1", "5 more lines · ctrl+o")
+	assertContains(t, stripANSI(card), "l1", "5 more lines · Ctrl+O")
 	for _, hidden := range []string{"l2", "l3", "l4", "l5", "l6"} {
 		if strings.Contains(stripANSI(card), hidden) {
 			t.Fatalf("preview line %q is on the card:\n%s", hidden, card)
@@ -756,7 +756,7 @@ func TestQuestionOptionLabelSentByteExact(t *testing.T) {
 func TestQuestionPreviewRowKeepsReviewEndingForWideText(t *testing.T) {
 	t.Parallel()
 	const family = "👨\u200d👩\u200d👧\u200d👦"
-	const ending = " … 5 more lines · ctrl+o"
+	const ending = " … 5 more lines · Ctrl+O"
 	tests := []struct {
 		name, first, cluster string
 		most                 int

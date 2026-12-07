@@ -19,6 +19,7 @@ const (
 	popupFile       = "file"
 	fileDebounce    = 120 * time.Millisecond
 	fileSearchGone  = "File search is unavailable on this server"
+	noCommand       = "No matching command"
 	fileRPCNotFound = -32601
 )
 
@@ -57,6 +58,13 @@ func (c *completion) refilter(query string, machines bool) {
 	c.query = query
 	c.items = commandItems(query, machines)
 	c.cursor = min(c.cursor, max(0, len(c.items)-1))
+}
+
+func (c *completion) emptyText() string {
+	if c.kind == popupCommand && len(c.items) == 0 {
+		return noCommand
+	}
+	return c.notice
 }
 
 func (c *completion) move(delta int) {
@@ -387,12 +395,17 @@ func (m *model) popupLines() []string {
 	rows := panelRows(panelPopup, m.screen.height)
 	th := m.screen.dockTheme()
 	width := panelRowWidth(&m.screen)
+	labelCells := 0
+	for _, item := range popup.items {
+		labelCells = max(labelCells, m.screen.cells(item.label))
+	}
+	labelCells = min(labelCells, (width-panelRailCells-panelMarkerCells)/2)
 	lines := make([]string, 0, rows)
 	for i := range rows {
 		if i >= len(popup.items) {
 			line := ""
-			if i == 0 && popup.notice != "" {
-				line = th.paint(roleDim, m.screen.fit(popup.notice, max(1, width-panelRailCells-2)))
+			if i == 0 {
+				line = th.paint(roleDim, m.screen.fit(popup.emptyText(), max(1, width-panelRailCells-panelMarkerCells)))
 			}
 			lines = append(lines, m.screen.fit(th.paint(roleFaint, "│ ")+"  "+line, width))
 			continue
@@ -409,6 +422,7 @@ func (m *model) popupLines() []string {
 		}
 		detail := ""
 		if item.detail != "" {
+			label = m.screen.pad(m.screen.fit(label, labelCells), labelCells)
 			detail = "  " + th.paint(roleDim, item.detail)
 		}
 		lines = append(lines, m.screen.fit(rail+marker+label+detail, width))

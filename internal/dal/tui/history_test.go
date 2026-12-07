@@ -1322,8 +1322,8 @@ func userMessageNotification(text string) notificationMsg {
 func TestPromptHistorySearch(t *testing.T) {
 	t.Parallel()
 	m := historyPanel(t, "add the parser", "fix the decoder", "write docs", "refactor loader", "fix flaky test")
-	if m.list.title != "history" {
-		t.Fatalf("panel title = %q, want history", m.list.title)
+	if m.list.title != "History" {
+		t.Fatalf("panel title = %q, want History", m.list.title)
 	}
 	newest := []string{"fix flaky test", "refactor loader", "write docs", "fix the decoder", "add the parser"}
 	if got := historyBody(m); !slices.Equal(got, newest) {
@@ -1332,7 +1332,7 @@ func TestPromptHistorySearch(t *testing.T) {
 	if got := len(m.panelLines()); got != 12 {
 		t.Fatalf("history panel has %d rows, want 12", got)
 	}
-	assertContains(t, dockText(m), "┌ history", "type to filter · Enter load · Delete remove · Esc close", "filter:")
+	assertContains(t, dockText(m), "┌ History", "type to filter · Enter load · Delete remove · Esc close", "filter:")
 	m = typeText(t, m, "fix")
 	if got, want := historyBody(m), []string{"fix flaky test", "fix the decoder"}; !slices.Equal(got, want) {
 		t.Fatalf("rows after filter fix = %q, want %q", got, want)
@@ -1451,7 +1451,7 @@ func TestPromptHistoryEmptyHasNoSelectableRow(t *testing.T) {
 	if got := historyBody(m); !slices.Equal(got, []string{"No prompt history yet."}) {
 		t.Fatalf("rows = %q, want only the empty message", got)
 	}
-	assertContains(t, dockText(m), "┌ history", "No prompt history yet.")
+	assertContains(t, dockText(m), "┌ History", "No prompt history yet.")
 	if _, ok := m.highlighted(); ok {
 		t.Fatal("the empty message is selectable")
 	}
@@ -1604,11 +1604,11 @@ func TestHelpListsHistorySearchUnderCompose(t *testing.T) {
 	m := helpModel(t)
 	body := plainBody(m.helpBody())
 	compose, turn := slices.Index(body, "Compose"), slices.Index(body, "Turn")
-	at := slices.IndexFunc(body, func(line string) bool { return strings.HasPrefix(line, "  ctrl+r") })
+	at := slices.IndexFunc(body, func(line string) bool { return strings.HasPrefix(line, "  Ctrl+R") })
 	if compose < 0 || turn < 0 || at < compose || at > turn {
 		t.Fatalf("ctrl+r row at %d, want it between Compose %d and Turn %d", at, compose, turn)
 	}
-	if !strings.Contains(body[at], "opens the prompt history search") {
+	if !strings.Contains(body[at]+" "+strings.TrimSpace(body[at+1]), "opens the prompt history search") {
 		t.Fatalf("ctrl+r row = %q, want the history search action", body[at])
 	}
 	for _, line := range body {

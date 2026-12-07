@@ -13,8 +13,9 @@ import (
 )
 
 const (
-	settingsHint = "↑/↓ row · ←/→ value · Space toggle · Enter save · Esc close"
-	detailRows   = 7
+	settingsLabelCells = 15
+	settingsHint       = "↑/↓ row · ←/→ value · Space toggle · Enter save · Esc close"
+	detailRows         = 7
 
 	statusColumnCells = 16
 )
@@ -319,8 +320,7 @@ func (m *model) settingValue(row settingRow) string {
 func (m *model) settingLine(row settingRow, focused, changed bool) string {
 	value := m.settingValue(row)
 	rowTheme := m.screen.dockTheme()
-	label := row.label
-	head := fmt.Sprintf("%-14s", label)
+	head := m.screen.pad(row.label, settingsLabelCells)
 	if focused {
 		head = rowTheme.paintBold(roleText, head)
 	}
@@ -352,14 +352,14 @@ func (m *model) settingsDetail() []string {
 }
 
 func iconDetail() []string {
-	rows := []string{fmt.Sprintf("%-14s%-18s%s", "", "Unicode", "Nerd")}
+	rows := []string{fmt.Sprintf("%-15s%-18s%s", "", "Unicode", "Nerd")}
 	rows = append(rows,
-		fmt.Sprintf("%-14s%-18s%s", "Effort", strings.Join(unicodeIcons.effort[:], " "), strings.Join(nerdIcons.effort[:], " ")),
-		fmt.Sprintf("%-14s%-18s%s", "Approval", unicodeIcons.approval["ask"]+" "+unicodeIcons.approval["auto"]+" "+unicodeIcons.approval["yolo"], nerdIcons.approval["ask"]+" "+nerdIcons.approval["auto"]+" "+nerdIcons.approval["yolo"]),
-		fmt.Sprintf("%-14s%-18s%s", "Sandbox", unicodeIcons.sandbox["workspace-write"]+" "+unicodeIcons.sandbox["off"], nerdIcons.sandbox["workspace-write"]+" "+nerdIcons.sandbox["off"]),
-		fmt.Sprintf("%-14s%-18s%s", "Folder", unicodeIcons.folder, nerdIcons.folder),
-		fmt.Sprintf("%-14s%-18s%s", "Queue", unicodeIcons.queue+"N", nerdIcons.queue+" N"),
-		fmt.Sprintf("%-14s%-18s%s", "Context", "25%", string(moonGlyphs[int(0.25*moonSteps+0.5)])+" 25%"),
+		fmt.Sprintf("%-15s%-18s%s", "Effort", strings.Join(unicodeIcons.effort[:], " "), strings.Join(nerdIcons.effort[:], " ")),
+		fmt.Sprintf("%-15s%-18s%s", "Approval", unicodeIcons.approval["ask"]+" "+unicodeIcons.approval["auto"]+" "+unicodeIcons.approval["yolo"], nerdIcons.approval["ask"]+" "+nerdIcons.approval["auto"]+" "+nerdIcons.approval["yolo"]),
+		fmt.Sprintf("%-15s%-18s%s", "Sandbox", unicodeIcons.sandbox["workspace-write"]+" "+unicodeIcons.sandbox["off"], nerdIcons.sandbox["workspace-write"]+" "+nerdIcons.sandbox["off"]),
+		fmt.Sprintf("%-15s%-18s%s", "Folder", unicodeIcons.folder, nerdIcons.folder),
+		fmt.Sprintf("%-15s%-18s%s", "Queue", unicodeIcons.queue+"N", nerdIcons.queue+" N"),
+		fmt.Sprintf("%-15s%-18s%s", "Context", "25%", string(moonGlyphs[int(0.25*moonSteps+0.5)])+" 25%"),
 	)
 	return rows
 }

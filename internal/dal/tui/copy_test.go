@@ -84,7 +84,7 @@ func TestCopyPickerListsTargetsNewestFirst(t *testing.T) {
 	if !slices.Equal(rows, want) {
 		t.Fatalf("copy rows =\n%q\nwant\n%q", rows, want)
 	}
-	assertContains(t, stripANSI(m.View().Content), "copy to the clipboard", "Code sh · go test ./...")
+	assertContains(t, stripANSI(m.View().Content), "Copy to the clipboard", "Code sh · go test ./...")
 	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	if got := clipboardText(t, command); got != copyCommand {

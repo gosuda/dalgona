@@ -319,7 +319,7 @@ func TestSettingsRowPaintsFocusAndChange(t *testing.T) {
 	}
 	rowTheme := m.screen.dockTheme()
 	value := m.settingValue(row)
-	plainHead := fmt.Sprintf("%-14s", row.label)
+	plainHead := fmt.Sprintf("%-15s", row.label)
 
 	got := m.settingLine(row, true, false)
 	want := rowTheme.paintBold(roleText, plainHead) + rowTheme.paintBold(roleText, value)

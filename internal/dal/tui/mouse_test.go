@@ -16,7 +16,7 @@ func longList(n int) *listPanel {
 	for i := range items {
 		items[i] = listItem{id: fmt.Sprint(i), label: fmt.Sprintf("item %03d", i)}
 	}
-	return &listPanel{kind: "resume", title: "resume a thread", items: items, efforts: map[string]effortPick{}}
+	return &listPanel{kind: "resume", title: "Resume a thread", items: items, efforts: map[string]effortPick{}}
 }
 
 func assertMouseMode(t *testing.T, m model, want tea.MouseMode, when string) {

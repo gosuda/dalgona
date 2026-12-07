@@ -127,6 +127,7 @@ Each decision file states its Invariant, Scope, and Enforcement. It MAY end with
 - [Shell argument parser](dal/decisions/shell-argument-parser.md): one neutral command splitter and token reader for core packages.
 - [Text input package](dal/decisions/text-input.md): one pinned Unicode 18 segmenter and field check for Go and the web client.
 - [Windows icon](dal/decisions/windows-icon.md): the mark rendered in the module and embedded by a pinned resource tool.
+- [Terminal chrome](dal/decisions/tui-chrome.md): one panel frame, one hint format, and one selection treatment.
 
 ### Batteries (dalgona)
 

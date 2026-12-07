@@ -13,6 +13,7 @@ import (
 
 const (
 	copyKind  = "copy"
+	copyTitle = "Copy to the clipboard"
 	copyLimit = 1 << 20
 )
 
@@ -67,7 +68,7 @@ func (m *model) applyCopy(msg resultMsg) tea.Cmd {
 		m.noticef("nothing to copy yet; send a prompt first")
 		return nil
 	}
-	list := &listPanel{kind: copyKind, title: "copy to the clipboard", copies: targets}
+	list := &listPanel{kind: copyKind, title: copyTitle, copies: targets}
 	for i, target := range targets {
 		list.items = append(list.items, listItem{id: strconv.Itoa(i), label: target.label, detail: pluralText(len(textLines(target.text)), "line")})
 	}

@@ -1,0 +1,201 @@
+package tui
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
+)
+
+func labelColumn(t *testing.T, lines []string, label string) int {
+	t.Helper()
+	for _, line := range lines {
+		plain := stripANSI(line)
+		if at := strings.Index(plain, label); at >= 0 {
+			return len([]rune(plain[:at]))
+		}
+	}
+	t.Fatalf("no row holds %q:\n%s", label, stripANSI(strings.Join(lines, "\n")))
+	return -1
+}
+
+func TestQuestionOptionsKeepOneLabelColumn(t *testing.T) {
+	t.Parallel()
+	m, _ := openQuestion(t, lettersQuestion(3, "Pick one.", "image: a"))
+	for range 2 {
+		lines := m.questionLines(80, 13)
+		want := labelColumn(t, lines, "Pick one.")
+		for _, label := range []string{"1. La", "2. Lb", "3. Lc", "image: a"} {
+			if got := labelColumn(t, lines, label); got-len("( ) ") != want && got != want {
+				t.Fatalf("%q starts at column %d, want the body column %d:\n%s", label, got, want, stripANSI(strings.Join(lines, "\n")))
+			}
+		}
+		m, _ = drive(t, m, press('j', 0, "j"))
+	}
+}
+
+func TestListDetailsShareOneColumn(t *testing.T) {
+	t.Parallel()
+	tree := &rpc.ThreadTreeResponse{Turns: []rpc.TreeTurn{
+		{TurnID: "turn-1", Preview: "a", Active: true},
+		{TurnID: "turn-2", Preview: "a much longer preview", Active: true},
+	}}
+	m := openTreeList(t, "forkTree", tree)
+	lines := strings.Split(m.View().Content, "\n")
+	if first, second := labelColumn(t, lines, "turn-1"), labelColumn(t, lines, "turn-2"); first != second {
+		t.Fatalf("turn ids start at columns %d and %d, want one column:\n%s", first, second, stripANSI(m.View().Content))
+	}
+	if strings.Contains(stripANSI(m.View().Content), " — ") {
+		t.Fatalf("a list row joins its detail with a dash, want a column:\n%s", stripANSI(m.View().Content))
+	}
+}
+
+func TestModelRowDoesNotRepeatItsName(t *testing.T) {
+	t.Parallel()
+	list := newModelList([]rpc.Model{{ID: "local/qwen", DisplayName: "local/qwen"}, {ID: "openai/gpt", DisplayName: "GPT"}}, "local/qwen", "")
+	m := newTestModel(nil, Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.list = list
+	content := stripANSI(strings.Join(m.dockLines(), "\n"))
+	if strings.Count(content, "local/qwen") != 1 {
+		t.Fatalf("the model row repeats a display name equal to its id:\n%s", content)
+	}
+	assertContains(t, content, "GPT")
+}
+
+func TestLoginProviderColumnsAlign(t *testing.T) {
+	t.Parallel()
+	m := openLoginPanel(t, new(fakeCaller), "")
+	lines := strings.Split(m.View().Content, "\n")
+	if cursor, chatgpt := labelColumn(t, lines, "cursor"), labelColumn(t, lines, "chatgpt"); cursor != chatgpt {
+		t.Fatalf("provider names start at %d and %d", cursor, chatgpt)
+	}
+	signedIn, notSignedIn := labelColumn(t, lines, "Signed in"), labelColumn(t, lines, "Not signed in")
+	browser, apiKey := labelColumn(t, lines, "browser"), labelColumn(t, lines, "API key")
+	if signedIn != notSignedIn || browser != apiKey {
+		t.Fatalf("the sign-in state or the method moves between rows:\n%s", stripANSI(m.View().Content))
+	}
+}
+
+func TestLoginKeyRowHoldsOnlyKeys(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(new(fakeCaller), Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	m.executeSlash("login", "anthropic")
+	m, _ = drive(t, m, resultMsg{op: "providers", value: &rpc.AccountProvidersResponse{Providers: []rpc.AccountProvider{{ID: "anthropic", Login: "hybrid"}}}})
+	lines := strings.Split(stripANSI(m.View().Content), "\n")
+	at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "└─ ") })
+	if at < 0 {
+		t.Fatalf("no key row:\n%s", strings.Join(lines, "\n"))
+	}
+	if strings.Contains(lines[at], "login anthropic") {
+		t.Fatalf("the key row holds the shell command: %q", lines[at])
+	}
+	body := strings.Join(strings.Fields(strings.ReplaceAll(strings.Join(lines[:at], " "), "│", " ")), " ")
+	assertContains(t, body, "OAuth sign-in runs in a shell: `dalgona login anthropic`")
+}
+
+var lowerKeyName = regexp.MustCompile(`(^|[\s/])(esc|enter|tab|space|pgup|pgdown|ctrl\+\w)\b|↑↓|\[[a-z]+\]`)
+
+func TestKeyHintsUseOneFormat(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(nil, Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
+	hints := []string{listHint, modelHint, queueHint, historyHint, helpHint, settingsHint, loginProvidersHint, loginMethodsHint, loginKeyHint, loginWaitingHint}
+	m.executeSlash("new", "")
+	hints = append(hints, m.confirmPanel().actions...)
+	m.confirm = nil
+	m.executeSlash("compact", "")
+	hints = append(hints, m.confirmPanel().actions...)
+	m.openRewind("turn-1")
+	hints = append(hints, m.confirmPanel().actions...)
+	m.openRevert("turn-1", "x")
+	hints = append(hints, m.confirmPanel().actions...)
+	_, shown := bodyWindow(panelView{body: make([]string, 20), cursor: -1}, 4)
+	hints = append(hints, shown[len(shown)-1], reviewFooter)
+	for _, hint := range hints {
+		if lowerKeyName.MatchString(hint) {
+			t.Errorf("hint %q does not name its keys as the Keys list does", hint)
+		}
+	}
+}
+
+func TestHelpPanelShowsWholeActions(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{100, 60, 40} {
+		m := newTestModel(nil, Options{})
+		m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: 30})
+		m.openHelp()
+		assertHelpFits(t, m, width)
+		flat := strings.Join(strings.Fields(stripANSI(strings.Join(m.helpBody(), "\n"))), "")
+		for _, row := range keyTable {
+			if !strings.Contains(flat, strings.Join(strings.Fields(row.action), "")) {
+				t.Fatalf("width %d: the help panel does not show %q", width, row.action)
+			}
+		}
+	}
+}
+
+func assertHelpFits(t *testing.T, m model, width int) {
+	t.Helper()
+	room := panelRowWidth(&m.screen) - panelRailCells - panelMarkerCells
+	for _, line := range m.helpBody() {
+		if cells := m.screen.cells(line); cells > room {
+			t.Fatalf("width %d: help line %q has %d cells, over the body width %d", width, stripANSI(line), cells, room)
+		}
+	}
+	for _, line := range m.dockLines() {
+		if cells := m.screen.cells(line); cells > width-1 {
+			t.Fatalf("width %d: a help row has %d cells", width, cells)
+		}
+	}
+}
+
+func TestCommandPaletteWithoutMatchSaysSo(t *testing.T) {
+	t.Parallel()
+	m := typeKeys(t, paletteModel(t), "/m")
+	rows := len(m.dockLines())
+	m = typeKeys(t, m, "zzq")
+	if got := len(m.dockLines()); got != rows {
+		t.Fatalf("the palette changed from %d to %d rows when no command matched", rows, got)
+	}
+	lines := strings.Split(dockText(m), "\n")
+	if !strings.HasPrefix(lines[1], "│   "+noCommand) {
+		t.Fatalf("a palette with no match does not say so:\n%s", dockText(m))
+	}
+}
+
+func TestPanelTitlesUseSentenceCase(t *testing.T) {
+	t.Parallel()
+	titles := []string{newModelList(nil, "", "").title}
+	for _, op := range []string{"tree", "revertTree", "forkTree", "rewindTree"} {
+		_, title := treeKind(op)
+		titles = append(titles, title)
+	}
+	m := newTestModel(nil, Options{})
+	m.openAdvisorList(nil)
+	titles = append(titles, m.list.title)
+	m.openThreadList(&rpc.ThreadListResponse{})
+	titles = append(titles, m.list.title)
+	m.openHistorySearch()
+	titles = append(titles, m.list.title)
+	titles = append(titles, copyTitle)
+	for _, title := range titles {
+		if first := []rune(title)[0]; first < 'A' || first > 'Z' {
+			t.Errorf("panel title %q does not start with a capital letter", title)
+		}
+	}
+}
+
+func TestWelcomeIsOneRow(t *testing.T) {
+	t.Parallel()
+	m := initializedModel(t, "/work")
+	welcome := entriesWithKey(m, "welcome")
+	if len(welcome) != 1 || strings.Contains(welcome[0].text, "\n") {
+		t.Fatalf("welcome = %+v, want one row; the placeholder carries the key hint", welcome)
+	}
+}

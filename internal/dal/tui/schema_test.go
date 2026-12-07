@@ -174,5 +174,5 @@ func TestModelRendersSchemaExactResponses(t *testing.T) {
 	}
 	m.conn.clock = func() time.Time { return time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC) }
 	m, _ = drive(t, m, resultMsg{op: "threads", value: &list})
-	assertContains(t, stripANSI(m.View().Content), "resume a thread", "demo (active)  1970-01  idle")
+	assertContains(t, stripANSI(m.View().Content), "Resume a thread", "demo (active)  1970-01  idle")
 }

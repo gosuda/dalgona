@@ -28,7 +28,7 @@ The `dal` and `dalgona` commands MUST NOT start the interface when stdout is not
 
 Startup runs these requests in order: `initialize` with client name `dalgona`, the `initialized` notification, `dalgona/settings/read`, `dalgona/keywords/list` (once per connection), `model/list`, then the thread open call. When `icons` is `auto` under kitty, the client also sends the terminal query named in Icons. `Run` returns nil when the user quits or `ctx` ends. On return, `Run` MUST close the set of machines, and the set closes each RPC connection.
 
-After `initialize` succeeds, the client MUST print one welcome entry of two rows. The first row MUST show the product, version, model, and working directory. The second row MUST read `Type a prompt · / commands · ? keys`. A home directory MUST show as `~`. The welcome rows MUST use only bold and dim text. When `initialize` fails, the client MUST print the welcome entry as one row with the error. Quit MUST print one exit row. The exit row MUST name the thread and the `--resume` command, or say that no thread was started. The client MUST print the exit row before it returns `tea.Quit`, unless the window height is 0. While the client leaves, the view MUST be one blank row.
+After `initialize` succeeds, the client MUST print one welcome row. It MUST show the product, version, model, and working directory. The welcome row does not repeat the key hint, because the composer placeholder shows it. A home directory MUST show as `~`. The welcome row MUST use only bold and dim text. When `initialize` fails, the client MUST print the welcome entry as one row with the error. Quit MUST print one exit row. The exit row MUST name the thread and the `--resume` command, or say that no thread was started. The client MUST print the exit row before it returns `tea.Quit`, unless the window height is 0. While the client leaves, the view MUST be one blank row.
 
 The client MUST paint the product mark at the lower right of the screen when the terminal can show images. Detection MUST read only the terminal environment. `TMUX` or `STY` set selects no mark. An empty or `dumb` `TERM` selects no mark. A `TERM` that names kitty or ghostty, a set `KITTY_WINDOW_ID`, or a set `WEZTERM_PANE` selects the kitty graphics protocol. A `TERM_PROGRAM` of `iTerm.app`, or a set `ITERM_SESSION_ID`, selects inline images. When both apply, the kitty graphics protocol wins. Every other environment MUST show no mark and MUST emit zero control bytes for it. The mark MUST come from the rasterized brand assets embedded in the binary, at 8 rows with aspect preserved. An unknown product MUST show no mark. A terminal without image support shows only the product wordmark in the band.
 
@@ -60,7 +60,7 @@ The plan step text MUST be the first line of the step after the sanitizer runs.
 The client MUST NOT remove leading numbering from the step text.
 With no step to show, the activity MUST be the tail of the streaming item, else `Thinking` or `Writing`.
 
-The composer shows `› ` in the thread hue, then the typed text. The terminal cursor marks the insertion point. When the composer is empty, the placeholder follows the prompt in dim text. The placeholder never shows a keyword mark.
+The composer shows `› ` in the thread hue, then the typed text. The terminal cursor marks the insertion point. When the composer is empty, the placeholder `Send a prompt · / commands · ? keys` follows the prompt in dim text. The placeholder never shows a keyword mark.
 
 States are `idle`, `running`, `awaiting approval`, `awaiting input`, `interrupted`, `failed`, and `disconnected`. Each state MUST appear as text. Color MUST NOT be the only signal. Live text MUST be cut to one row, and a cut text MUST end with `...`, except where fewer than 3 cells remain. At 40 columns no line may exceed 39 cells.
 
@@ -229,6 +229,14 @@ On a terminal that does not answer, input and output remain available, but physi
 ## Panels
 
 A list panel MUST show its title in the first row and its hint in the last row.
+A panel title MUST use sentence case.
+Every panel body row MUST start after the rail and a two-cell marker slot.
+A selected row MUST put `● ` in that slot, so its label keeps its column.
+A list with details MUST show them in one column, two cells after the widest label.
+A label column that is cut for room MUST keep at least half the body width.
+A model row MUST NOT repeat a display name that is equal to the model id.
+A hint row MUST write each hint as the key and then the action, and MUST join the hints with ` · `.
+It MUST name each key as the Keys table does, such as `Enter`, `Esc`, `Ctrl+O`, and `↑/↓`.
 A list panel MUST show at most its panel height minus two item rows.
 The list MUST filter its items by the text of the input line.
 The list MUST order matching items by match: a prefix, then a substring, then a subsequence.
@@ -257,9 +265,9 @@ A list panel MUST lose its filter when another panel opens above it.
 A reply that opens a list panel MUST be dropped when another panel or the review is open. It MUST be dropped when a newer list request was sent.
 The input line MUST show the filter while a list panel is open.
 The input line MUST show the first line of the draft while another panel is open, with the caret at its end.
-A confirm panel MUST show its title, its body, and its action row. It MUST NOT send a request before Enter.
+A confirm panel MUST show its title, its body, and its action row. The action row is a hint row, such as `Enter compact · Esc cancel`. It MUST NOT send a request before Enter.
 The revert and rewind confirm panels MUST wrap their notice at the panel body width. Up and Down MUST scroll a confirm body that does not fit by one row.
-A panel body that does not fit MUST end with the row `↓ <n> more lines · ctrl+o full view · ↑↓ scroll`, where `<n>` counts the body rows below the window. A panel with one body row MUST show that row and no such row.
+A panel body that does not fit MUST end with the row `↓ <n> more lines · Ctrl+O full view · ↑/↓ scroll`, where `<n>` counts the body rows below the window. A panel with one body row MUST show that row and no such row.
 The review target input MUST show `branch:`, `commit:`, or `instructions:` as its label, and MUST hide the filter while it waits for text.
 
 The input line MUST show the mode of the top panel, as the table below gives.
@@ -308,6 +316,8 @@ Esc MUST restore the saved values and MUST close the settings panel.
 The login panel MUST list the providers from `dalgona/account/providers/list`. `/login <provider>` MUST open it at that provider's methods.
 A provider with the `apiKey` method MUST offer an `API key` method. ChatGPT MUST offer `Browser` and `Device code` methods.
 A provider that signs in from a shell MUST show the command to run there, and MUST offer no sign-in method.
+The provider rows MUST show the provider, the sign-in state, and the methods in three columns.
+A provider that also signs in from a shell MUST show that command in the panel body under its methods, not in the hint row.
 A provider that is signed in MUST offer a `Sign out` method after its sign-in methods. Enter on `Sign out` MUST send `account/logout` with the provider. On success, the notice MUST read `Signed out of <provider>. Run /login to sign in again`, and the panel MUST return to the provider list with that provider as `Not signed in`. A failed sign-out MUST keep the methods open with `Sign out failed: <cause>` in the panel. After the panel closed, it MUST show `Sign out failed: <cause>; run /login to retry`.
 The API key field MUST show one `*` for each rune. The key MUST NOT appear in a row, notice, history, or review.
 Enter on the API key field MUST send `account/login/start` with `type` `apiKey`. The panel MUST close when the provider accepts the key.
@@ -400,7 +410,7 @@ A new edit MUST discard the redo steps.
 The draft MUST keep its 100 newest undo steps.
 A send, a history recall, the return of the draft past the newest entry, and a cleared draft replace the whole draft. Each replacement of the whole draft MUST discard the undo steps.
 The history MUST hold the 200 newest prompts. It MUST skip a prompt equal to the one before it, and it MUST NOT hold a `/login` line.
-Ctrl+R MUST open a list panel titled `history` that lists the sent prompts, newest first.
+Ctrl+R MUST open a list panel titled `History` that lists the sent prompts, newest first.
 Ctrl+R MUST open no panel in shell mode.
 Each row MUST show its prompt on one line, with each run of whitespace collapsed to one space.
 A history row MUST use a prefix of at most 1024 UTF-8 bytes, cut only at an extended grapheme boundary.
@@ -476,6 +486,8 @@ The composer MUST show a command palette when the caret is in a first token that
 Command triggers MUST use literal ASCII `/`, `!`, and `@` under the shared input grammar.
 Unicode lookalikes MUST remain text. Parsing MUST NOT normalize the draft or trim argument payloads.
 The palette MUST list at most 8 matching commands and MUST NOT open for `//`.
+With no matching command, the palette MUST keep its rows and MUST show `No matching command` in its first row.
+The palette MUST show the command descriptions in one column.
 Up and Down MUST move the highlight. With no matching command, Up and Down MUST act on the composer. Tab MUST complete the highlighted command to `/name `, and it MUST keep the text after the token. It MUST keep each chip of the draft. The palette MUST end the first token at a chip.
 Enter on a draft whose first token touches a chip MUST read the token as the command and the chip as its argument.
 Enter MUST run a highlighted command only when the draft is only its first token and the command takes no argument. Otherwise, Enter MUST complete the command and keep the rest of the draft.
@@ -526,7 +538,7 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | Alt+Enter | Queues a follow-up, at most 32. While no turn runs, a draft that the slash rule reads runs as Enter runs it. A draft that holds an image chip stays in the composer |
 | Alt+Q | Opens the queue panel, which lists each queued follow-up as `<i>. <first line>` |
 | Alt+Up, empty composer | Moves the newest queued follow-up back into the composer |
-| `?`, empty composer | Opens the help panel. It lists each key with its action, then one status line for each shown status item. `?` or Esc closes it. Up and Down scroll one line, and PgUp and PgDn scroll a page |
+| `?`, empty composer | Opens the help panel. It lists each key with its action, then one status line for each shown status item. Each action wraps at the body width. Keys wider than the key column take their own row. `?` or Esc closes it. Up and Down scroll one line, and PgUp and PgDn scroll a page |
 | `/help` | Opens the help panel |
 | Esc | Closes an open command palette first and keeps the draft. Otherwise clears a non-empty list filter first. With an empty filter, closes the list panel. While a turn runs or waits, the first Esc shows `Esc again to interrupt` in the live row. A second Esc within 2000 ms sends `turn/interrupt` on the active turn. That Esc MUST show `interrupt requested; wait for turn completion before sending` before the reply arrives. One Esc interrupts during a rate-limit wait. Alt+Esc, which a terminal sends for two Esc bytes that arrive together, MUST act as two Esc presses. Any other key clears the pending hint |
 | Esc on an empty prompt, while idle | The first Esc shows `Esc again to rewind` in the live row. A second Esc within 2000 ms opens the rewind list of active turns, newest first. |
@@ -548,7 +560,7 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | `/mail` | `dalgona/mail/status`. The notice reads `<n> mail pending · <k> automatic mail turns · run-on-mail on`, then ` · <held reason>` when a hold applies. With run-on-mail off, the last part reads `run-on-mail off; run /mail on to answer mail without a prompt` |
 | `/mail on`, `/mail off` | `dalgona/mail/set` with `runOnMail`. The notice shows the returned status as `/mail` does. Any other argument MUST send nothing and MUST show `usage: /mail, /mail on, or /mail off` |
 | `/review` | `review/start`. The list `Review changes` offers `Uncommitted changes`, which starts at once. `Base branch`, `Commit`, and `Custom` take the text of the input line before Enter sends it. The review runs as a turn on the thread |
-| `/copy [code\|cmd]` | `thread/read` with turns included. `/copy` opens the list `copy to the clipboard`. Enter sends the highlighted text to the clipboard. `/copy code` sends the newest code block and `/copy cmd` sends the newest command, with no list |
+| `/copy [code\|cmd]` | `thread/read` with turns included. `/copy` opens the list `Copy to the clipboard`. Enter sends the highlighted text to the clipboard. `/copy code` sends the newest code block and `/copy cmd` sends the newest command, with no list |
 | `//text` | Sends `/text` as a prompt. A first token that holds a second `/`, such as a path, sends the whole text as a prompt |
 
 Each item of the `/tree`, `/revert`, `/fork`, and rewind lists MUST take one row. It MUST show the turn preview after the sanitizer runs, with each run of whitespace collapsed to one space.
@@ -919,7 +931,7 @@ Review shows each question header in bold and its answers in option order, joine
 
 An empty question request returns an empty answer map without opening a card.
 
-Every body row of the card MUST start after the rail and a marker column of two cells. Each option label then starts in one column.
+The marker slot of [Panels](#panels) also applies to each body row of the question card.
 The Other row MUST show the option mark of its question. The mark is set while the row holds typed text.
 The Other row opens typing. Typing uses the input line with the label `answer: `. `enter` stores the typed text and advances. `esc` leaves typing, or dismisses a free-text question. An `s` entered while typing remains answer text and does not submit.
 A question card that becomes the oldest request MUST show only its own typed text on the input line.

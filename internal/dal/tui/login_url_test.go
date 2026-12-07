@@ -227,7 +227,7 @@ func assertLoginURLScrolls(t *testing.T, width, height int, url string) {
 		t.Fatalf("panel shows no link row at %dx%d", width, height)
 	}
 	if rows := loginPanelText(t, m); width >= 40 && isMoreRow(rows[len(rows)-1]) {
-		assertContains(t, rows[len(rows)-1], "ctrl+o")
+		assertContains(t, rows[len(rows)-1], "Ctrl+O")
 	}
 	got, scrolled := readLinkByScrolling(t, m, width, height)
 	if got != url {
@@ -265,7 +265,7 @@ func TestLoginURLStaysInReviewWhenNoBodyRowFits(t *testing.T) {
 	for range 400 {
 		for _, line := range strings.Split(ansi.Strip(m.View().Content), "\n") {
 			line = strings.TrimRight(line, " ")
-			if !strings.HasPrefix(line, "Review ·") && !strings.HasPrefix(line, "↑↓ scroll") && !slices.Contains(seen, line) {
+			if !strings.HasPrefix(line, "Review ·") && !strings.HasPrefix(line, "↑/↓ scroll") && !slices.Contains(seen, line) {
 				seen = append(seen, line)
 			}
 		}
@@ -286,7 +286,7 @@ func reviewRowsJoined(t *testing.T, m model, presses int) string {
 	for range presses {
 		for _, line := range strings.Split(ansi.Strip(m.View().Content), "\n") {
 			line = strings.TrimRight(line, " ")
-			if !strings.HasPrefix(line, "Review ·") && !strings.HasPrefix(line, "↑↓ scroll") && !slices.Contains(seen, line) {
+			if !strings.HasPrefix(line, "Review ·") && !strings.HasPrefix(line, "↑/↓ scroll") && !slices.Contains(seen, line) {
 				seen = append(seen, line)
 			}
 		}

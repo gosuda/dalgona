@@ -360,7 +360,7 @@ func (c *questionCard) view(s *screenState, hue, rows, width int) []string {
 		return []string{title, footer[0]}
 	}
 	avail := rows - 1 - len(footer)
-	questionLines := rail(s.wrap(c.text[q].question, max(width-cardBodyCells, 1)), cardRail(s), width, s)
+	questionLines := rail(s.wrap(c.text[q].question, max(width-panelRailCells-panelMarkerCells, 1)), cardRail(s), width, s)
 	options := c.optionLines(s, width)
 	preview := c.previewLines(s, width)
 	var body []string
@@ -388,8 +388,6 @@ func cardTitle(s *screenState, text string, width int) string {
 	t := s.dockTheme()
 	return s.fit(t.paint(roleFaint, "┌ ")+t.paintBold(roleText, s.fit(text, max(width-2, 1))), width)
 }
-
-const cardBodyCells = 4
 
 func cardRail(s *screenState) string {
 	return s.dockTheme().paint(roleFaint, "│ ") + "  "
@@ -652,7 +650,7 @@ func (c *questionCard) previewLines(s *screenState, width int) []string {
 	first, _, _ := strings.Cut(preview, "\n")
 	suffix := ""
 	if more := strings.Count(preview, "\n"); more > 0 {
-		suffix = fmt.Sprintf(" … %d more lines · ctrl+o", more)
+		suffix = fmt.Sprintf(" … %d more lines · Ctrl+O", more)
 	}
 	rail := cardRail(s)
 	room := max(width-s.cells(rail)-s.cells(suffix), 1)
