@@ -98,7 +98,7 @@ The band MUST show these items in this order: `model`, `effort`, `approval`, `sa
 
 During an active turn, the effort glyph MUST use `dalgona/turn/effort` for that thread and turn. The client MUST ignore a different thread or turn id. Before resolution, the client MUST hide the glyph. A resolved empty effort MUST hide the glyph, not use the thread default. Active resume MUST restore the optional `turnEffort`, including an empty string. Completion, interruption, failure, and thread switch MUST clear this value. When idle, the band MUST use the unchanged thread default. A model without declared effort levels MUST keep the effort item hidden.
 
-Resume MUST take the active turn id and `turnEffort` from the same `thread/resume` response. It MUST NOT read a second snapshot to obtain the turns. A resume result MUST NOT replace newer turn or effort notifications that the client has already applied.
+Resume MUST take the active turn id and `turnEffort` from the same `thread/resume` response. It MUST NOT read a second snapshot to obtain the turns. A resume result MUST NOT replace newer turn or effort notifications that the client has already applied. A `turn/start` result that changes the tracked turn and a `turn/completed` for any turn of the thread are newer turn information. Each turn that the snapshot does not show in progress MUST count as ended. When the snapshot has no turn in progress, the client MUST clear the plan field, the rate-limit wait, the retry notice, and the interrupt notice.
 
 During a resume request for another thread, the client MUST buffer that thread's notifications.
 After it applies the snapshot, the client MUST replay those notifications in receive order.
@@ -554,7 +554,7 @@ When the queue holds 32 follow-ups, Alt+Enter MUST show `follow-up queue is full
 
 A follow-up starts after `turn/completed` only when the turn ends idle. After an interrupted or failed turn, the queue MUST stay held and the notice MUST say how to release it. After a revert, a leaf change, or `thread/reverted`, the TUI MUST show `files changed by later turns are not reverted`.
 
-The interrupt notice MUST end when an interrupted turn ends.
+The interrupt notice MUST end when the turn ends, also when the turn completes or fails before the interrupt takes effect.
 
 A confirmed rewind MUST call `thread/read` with `includeTurns` before it calls `thread/revert`. The turn's prompt is the full text of the first user message of that turn. The sanitizer MUST NOT change it. When the read fails or does not hold the turn, the TUI MUST NOT call `thread/revert` and MUST show `rewind failed: <cause>` with a recovery action. A confirmed rewind MUST return the turn's prompt to the composer only while the composer is empty. A returned prompt that starts with `/` is sent unchanged until the user edits it. A draft that is not empty MUST stay as it is. The notice MUST then read `Rewound; the editor holds a draft, so the prompt was not restored`.
 
@@ -577,7 +577,7 @@ Ctrl+O opens the full review of the card, with the same lines and the full diff.
 
 When another window settles a request, the TUI MUST remove the card. It MUST show `Approval answered in another window` for `answered`, `Approval dismissed in another window` for `cancelled`, and `Approval closed: the turn was interrupted` for `interrupted`. Any other resolution MUST show `Approval closed: the agent continues without an answer`.
 
-The keys answer `accept`, `acceptForSession`, and `decline`. `n` declines at once, and the response carries no reason. Esc answers `cancel` and MUST send `turn/interrupt` for the thread and the turn of the request. An open list under the card MUST stay open. Each request MUST block until a key answers it, the TUI exits, the connection is lost, or the RPC context ends. A new request MUST NOT replace one that waits. Other server requests MUST fail with an error.
+The keys answer `accept`, `acceptForSession`, and `decline`. `n` declines at once, and the response carries no reason. Esc answers `cancel` and MUST send `turn/interrupt` for the thread and the turn of the request. An open list under the card MUST stay open. Each request MUST block until a key answers it, the TUI exits, the connection is lost, or the RPC context ends. A new request MUST NOT replace one that waits. A replay of an open request MUST keep its card and MUST send the next answer to the replayed request. A request that arrives after its `serverRequest/resolved` MUST receive an error answer and MUST NOT open a card. An approval or question request for an ended turn MUST NOT change the state. The result of the `turn/interrupt` that Esc sends MUST change the state only while the TUI tracks the turn of the request. Other server requests MUST fail with an error.
 
 A server request whose parameters do not decode MUST receive an error answer. The TUI MUST show `approval request failed: <cause>; reconnect and retry the turn`.
 
@@ -585,12 +585,21 @@ A server request whose parameters do not decode MUST receive an error answer. Th
 
 The TUI applies these notifications: `thread/started`, `thread/status/changed`, `thread/tokenUsage/updated`, `thread/name/updated` (`threadName`), `thread/reverted`, `turn/started`, `turn/completed`, `turn/plan/updated`, and `dalgona/retry/wait`. It also applies `item/started`, `item/completed`, the three delta notifications, `item/fileChange/patchUpdated`, `serverRequest/resolved`, `error`, `dalgona/thread/childSpawned`, and `dalgona/advisor/note`. The TUI also applies `dalgona/tool/judged`, `dalgona/turn/judged`, and `account/login/completed`. `account/login/completed` shows `Signed in to <provider>. Run /model to choose a model` on success, and `Login failed: <error>; run /login again` on failure. It ignores unknown methods. The TUI MUST ignore a `thread/status/changed` whose `seq` is lower than the last seen `seq`. `turn/started` clears the notice line. A retry notice MUST end when its `turn/completed` arrives.
 
-While the TUI tracks a turn, it MUST ignore a `turn/completed`, a `dalgona/retry/wait`, or an item delta that names a different turn.
+While the TUI tracks a turn, it MUST ignore a `turn/completed` or a `dalgona/retry/wait` that names a different turn.
+It MUST also ignore an `item/started`, an `item/completed`, or an item delta that names a different turn.
+A `turn/completed` that names a different turn MUST NOT change the state, but that turn MUST count as ended.
+A turn that ended stays ended for the thread.
+The TUI MUST ignore a `turn/started`, a `turn/completed`, a `turn/plan/updated`, a `dalgona/retry/wait`, or an `error` that names an ended turn.
+It MUST also ignore an `item/started`, an `item/completed`, or an item delta that names an ended turn.
+When a `turn/started` or a `turn/start` result names another turn, the TUI MUST end the tracked turn first.
+Ending that turn MUST end its live items, its plan field, and its rate-limit wait.
+An `item/started` or an item delta for an item that completed MUST NOT open that item again.
 
 A `/login` response without a URL or a code MUST NOT change the notice line. Its outcome arrives in `account/login/completed`.
 A failed login without error text MUST show `Login failed: unknown error; run /login again`.
 
 `turn/plan/updated` MUST print one plan row for each change. The row key MUST be `plan:<turnId>:<n>`, where `n` counts the plan rows of the turn from zero.
+A repeated `turn/started` for the tracked turn MUST NOT reset this count.
 The row MUST start with `Plan`, then one line for each step: `Done <step>`, `Working <step>`, or `Pending <step>`.
 The row MUST show at most five steps, followed by `+N more` when more steps exist.
 The live row MUST show the plan progress as a field, and `turn/completed` MUST clear that field. `turn/completed` MUST also end each item of the turn that did not complete, except an advisor item. The live row MUST NOT show the activity, text, or running calls of an ended item.
@@ -743,6 +752,7 @@ A theme change MUST NOT rewrite a written row.
 
 A finished item MUST print once as a row.
 The client MUST identify an item by its thread, turn, and item ID.
+The turn of a streamed item MUST come from the notifications of that item, not from the tracked turn.
 The same item ID in a later turn MUST print as a new row.
 A replay of a printed turn and item MUST NOT print again.
 An agent message MUST print as Markdown, with no row.

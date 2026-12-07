@@ -718,6 +718,9 @@ func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
 		msg.answer <- requestAnswer{value: cancelledResponse()}
 		return nil
 	}
+	if m.requestClosed(params.ThreadID, msg) {
+		return nil
+	}
 	if open := m.openQuestion(params.ThreadID, msg.requestID); open != nil {
 		open.answer, open.sent = msg.answer, false
 		return nil
@@ -729,18 +732,12 @@ func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
 		m.input.field = textField{}
 	}
 	m.approvals = append(m.approvals, approval{method: msg.method, requestID: msg.requestID, threadID: card.threadID, itemID: params.ItemID, card: card})
-	if !m.acceptThread(card.threadID) {
-		return nil
-	}
-	m.setState(stateAwaitingInput)
-	return m.notify(m.notifyLine("Waiting for your answer"))
+	return m.awaitDecision(card.threadID, params.TurnID, stateAwaitingInput, "Waiting for your answer")
 }
 
 func (m *model) openQuestion(threadID, requestID string) *questionCard {
-	for _, open := range m.approvals {
-		if open.card != nil && open.threadID == threadID && open.requestID == requestID {
-			return open.card
-		}
+	if open := m.openRequest(threadID, requestID); open != nil {
+		return open.card
 	}
 	return nil
 }

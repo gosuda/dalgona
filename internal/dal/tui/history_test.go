@@ -537,7 +537,7 @@ func TestFailedTypedFollowupReturnsToTheQueueAsTypedText(t *testing.T) {
 	m.thread.state = stateRunning
 	m = typeText(t, m, "/new now")
 	m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
-	m = completeTurn(t, m)
+	m = completeTurn(t, m, "turn-1")
 	if m.thread.state != stateFailed {
 		t.Fatalf("state = %q after the refused follow-up, want failed", m.thread.state)
 	}
@@ -601,8 +601,6 @@ func TestHistoryEntryPasteIntentUpgradesAnEarlierTypedEntry(t *testing.T) {
 	}
 }
 
-const completedTurn = `{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`
-
 func runningChipDraftModel(t *testing.T, caller caller, pasted string) model {
 	t.Helper()
 	m := pastedDraftModel(t, caller, pasted)
@@ -611,9 +609,9 @@ func runningChipDraftModel(t *testing.T, caller caller, pasted string) model {
 	return m
 }
 
-func completeTurn(t *testing.T, m model) model {
+func completeTurn(t *testing.T, m model, turnID string) model {
 	t.Helper()
-	m, command := drive(t, m, notificationMsg{method: "turn/completed", params: []byte(completedTurn)})
+	m, command := drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"` + turnID + `","items":[],"status":"completed"}}`)})
 	if command != nil {
 		m, _ = drive(t, m, command())
 	}
@@ -652,9 +650,9 @@ func TestQueuedChipFollowupRecalledIsSentAsPastedTextNotCommand(t *testing.T) {
 				caller := new(fakeCaller)
 				m := runningChipDraftModel(t, caller, paste.text)
 				m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
-				m = completeTurn(t, m)
+				m = completeTurn(t, m, "turn-1")
 				assertLastCallText(t, caller, 1, "turn/start", paste.text)
-				m = completeTurn(t, m)
+				m = completeTurn(t, m, "turn-2")
 				m = recall.run(t, m)
 				m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 				m = runCommand(t, m, command, "Enter did not send the recalled follow-up")
@@ -729,11 +727,11 @@ func TestQueuedTypedFollowupIsRecordedAsSentBeforeTheEcho(t *testing.T) {
 			m.thread.state = stateRunning
 			m = typeText(t, m, test.typed)
 			m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
-			m = completeTurn(t, m)
+			m = completeTurn(t, m, "turn-1")
 			if entries := m.input.history.entries; len(entries) != 1 || entries[0].text != test.typed || entries[0].verbatim != test.verbatim {
 				t.Fatalf("history = %#v, want one entry for the follow-up with verbatim %v", entries, test.verbatim)
 			}
-			m = completeTurn(t, m)
+			m = completeTurn(t, m, "turn-2")
 			m, _ = drive(t, m, press(tea.KeyUp, 0, ""))
 			assertComposer(t, m.input.composer, test.typed, test.verbatim)
 			m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
@@ -803,7 +801,7 @@ func TestFailedChipFollowupReturnsToTheQueueWithItsPasteIntent(t *testing.T) {
 			caller := new(refusedStarts)
 			m := runningChipDraftModel(t, caller, paste.text)
 			m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
-			m = completeTurn(t, m)
+			m = completeTurn(t, m, "turn-1")
 			if m.thread.state != stateFailed {
 				t.Fatalf("state = %q after the refused follow-up, want failed", m.thread.state)
 			}

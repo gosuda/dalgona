@@ -15,6 +15,8 @@ import (
 
 type patchKey struct{ threadID, itemID string }
 
+type requestKey struct{ threadID, requestID string }
+
 type approval struct {
 	method    string
 	requestID string
@@ -39,17 +41,47 @@ func (m *model) applyRequest(msg serverRequestMsg) tea.Cmd {
 		m.errorf("approval request failed: %v; reconnect and retry the turn", err)
 		return nil
 	}
+	if m.requestClosed(request.threadID, msg) {
+		return nil
+	}
+	if open := m.openRequest(request.threadID, msg.requestID); open != nil {
+		open.answer = msg.answer
+		return nil
+	}
 	request.requestID = msg.requestID
 	request.answer = msg.answer
 	if len(m.approvals) == 0 && !m.loginTyping() {
 		m.input.field = textField{}
 	}
 	m.approvals = append(m.approvals, request)
-	if !m.acceptThread(request.threadID) {
+	return m.awaitDecision(request.threadID, request.turnID, stateAwaitingApproval, "Waiting for approval")
+}
+
+func (m *model) awaitDecision(threadID, turnID, state, line string) tea.Cmd {
+	if !m.acceptThread(threadID) {
 		return nil
 	}
-	m.setState(stateAwaitingApproval)
-	return m.notify(m.notifyLine("Waiting for approval"))
+	if !m.turnEnded(turnID) {
+		m.setState(state)
+	}
+	return m.notify(m.notifyLine(line))
+}
+
+func (m *model) requestClosed(threadID string, msg serverRequestMsg) bool {
+	if _, resolved := m.live.resolved[requestKey{threadID, msg.requestID}]; !resolved {
+		return false
+	}
+	msg.answer <- requestAnswer{err: fmt.Errorf("request %s is already resolved", msg.requestID)}
+	return true
+}
+
+func (m *model) openRequest(threadID, requestID string) *approval {
+	for i := range m.approvals {
+		if open := &m.approvals[i]; open.threadID == threadID && open.requestID == requestID {
+			return open
+		}
+	}
+	return nil
 }
 
 func (m *model) applyPatchUpdated(params jsontext.Value) error {
@@ -85,6 +117,10 @@ func (m *model) applyRequestResolved(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
+	if m.live.resolved == nil {
+		m.live.resolved = make(map[requestKey]struct{})
+	}
+	m.live.resolved[requestKey{event.ThreadID, event.RequestID}] = struct{}{}
 	index := slices.IndexFunc(m.approvals, func(open approval) bool {
 		return open.threadID == event.ThreadID && open.requestID == event.RequestID
 	})

@@ -55,6 +55,7 @@ type entry struct {
 
 type liveItem struct {
 	rpc.Item
+	turnID     string
 	pending    []byte
 	pendingCtl byte
 	text       []byte

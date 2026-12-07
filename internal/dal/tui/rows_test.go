@@ -443,7 +443,7 @@ func TestStatusCommandTailKeepsNewestBeyondCap(t *testing.T) {
 		m = rawUpdate(t, m, delta(strings.Repeat("x", 1024)+"\n"))
 	}
 	m = rawUpdate(t, m, delta("TAIL-END-9ZQ\n"))
-	if got := m.liveItem("c1").tail(); got != "TAIL-END-9ZQ" {
+	if got := m.liveItem("t1", "turn-1", "c1").tail(); got != "TAIL-END-9ZQ" {
 		t.Fatalf("command live tail = %q, want the newest line", got)
 	}
 	if got := stripANSI(m.liveRow()); !strings.Contains(got, "TAIL-END-9ZQ") {

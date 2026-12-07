@@ -443,10 +443,12 @@ func TestQuestionEntryKeysKeepEveryFieldApart(t *testing.T) {
 	m, _ = drive(t, m, press('s', 0, "s"))
 	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(answerResolved)})
 	second := strings.Replace(questionParamsJSON, `"turnId":"turn-1"`, `"turnId":"turn-2"`, 1)
-	m, _ = drive(t, m, questionRequest(make(chan requestAnswer, 1), second))
+	request := questionRequest(make(chan requestAnswer, 1), second)
+	request.requestID = "req-2"
+	m, _ = drive(t, m, request)
 	m, _ = drive(t, m, press('s', 0, "s"))
 	got := submissions(m)
-	want := []string{`question-submission:"t1":"turn-1":"call-q":"req-1":1`, `question-submission:"t1":"turn-2":"call-q":"req-1":1`}
+	want := []string{`question-submission:"t1":"turn-1":"call-q":"req-1":1`, `question-submission:"t1":"turn-2":"call-q":"req-2":1`}
 	if len(got) != 2*len(want) || got[0] != want[0] || got[2] != want[1] {
 		t.Fatalf("two turns printed %q, want keys %q", got, want)
 	}

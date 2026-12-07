@@ -509,7 +509,7 @@ func (m *model) finishAnswer(threadID string, item *liveItem, final string) {
 	}
 	blocks = append(blocks, item.split.Close()...)
 	m.commitBlocks(threadID, item, blocks)
-	m.out.printed[itemKey(threadID, m.thread.turnID, item.ID)] = struct{}{}
+	m.out.printed[itemKey(threadID, item.turnID, item.ID)] = struct{}{}
 	item.pending = nil
 	item.pendingCtl = controlNone
 	item.streamTail = ""
@@ -520,14 +520,14 @@ func (m *model) settleAnswer(item rpc.Item) {
 		return
 	}
 	m.flushGroup()
-	var settled liveItem
+	settled := liveItem{turnID: m.thread.turnID}
 	settled.ID = item.ID
 	m.finishAnswer(m.thread.id, &settled, sanitizeItem(item).Text)
 }
 
 func (m *model) commitBlocks(threadID string, item *liveItem, blocks []block) {
 	for _, b := range blocks {
-		key := "block:" + threadID + ":" + m.thread.turnID + ":" + item.ID + ":" + strconv.Itoa(item.blocks)
+		key := "block:" + threadID + ":" + item.turnID + ":" + item.ID + ":" + strconv.Itoa(item.blocks)
 		if b.diagram != "" {
 			m.commitDiagram(key, b)
 		} else {

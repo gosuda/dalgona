@@ -116,7 +116,7 @@ func TestModelStreamsItemsAndShowsStates(t *testing.T) {
 		t.Fatalf("interrupted state is not visible:\n%s", m.View().Content)
 	}
 	m.thread.sandbox = "off"
-	m, _ = drive(t, m, notificationMsg{method: "error", params: []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":false,"error":{"message":"provider unavailable"}}`)})
+	m, _ = drive(t, m, notificationMsg{method: "error", params: []byte(`{"threadId":"t1","turnId":"turn-2","willRetry":false,"error":{"message":"provider unavailable"}}`)})
 	view = strings.Join(strings.Fields(m.View().Content), " ")
 	for _, want := range []string{"Failed", "⊘"} {
 		if !strings.Contains(view, want) {

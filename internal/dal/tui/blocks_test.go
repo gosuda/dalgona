@@ -210,7 +210,7 @@ func TestAnswerTailKeepsNewestCharsOfOversizedUTF8Line(t *testing.T) {
 	m := answerThread(t)
 	line := "HEADMARKER-" + strings.Repeat("é", 40000) + "TAILMARKER-☃"
 	m = rawUpdate(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, line))})
-	tail := m.liveItem("a1").tail()
+	tail := m.liveItem("t1", "turn-1", "a1").tail()
 	if !strings.HasSuffix(tail, "TAILMARKER-☃") {
 		t.Fatalf("oversized line tail is %d bytes, want the newest chars ending in the tail marker", len(tail))
 	}
@@ -237,17 +237,17 @@ func TestAnswerDropsUnterminatedControlWithBoundedState(t *testing.T) {
 	}
 	assertPending := func(label string) {
 		t.Helper()
-		if got := len(m.liveItem("a1").pending); got > pendingLimit {
+		if got := len(m.liveItem("t1", "turn-1", "a1").pending); got > pendingLimit {
 			t.Fatalf("pending %s is %d bytes, want at most %d", label, got, pendingLimit)
 		}
 	}
 	assertVisibleSuffix := func(want string, absent string) {
 		t.Helper()
-		got := string(m.liveItem("a1").text)
+		got := string(m.liveItem("t1", "turn-1", "a1").text)
 		if !strings.Contains(got, want) || strings.Contains(got, absent) {
 			t.Fatalf("text after terminator = %q, want the suffix without the payload", got)
 		}
-		if tail := m.liveItem("a1").tail(); !strings.Contains(tail, want) {
+		if tail := m.liveItem("t1", "turn-1", "a1").tail(); !strings.Contains(tail, want) {
 			t.Fatalf("live tail after terminator = %q, want the suffix", tail)
 		}
 	}
@@ -256,7 +256,7 @@ func TestAnswerDropsUnterminatedControlWithBoundedState(t *testing.T) {
 	assertPending("below the limit")
 	send(strings.Repeat("Q", 100) + `\u001b`)
 	assertPending("after unterminated control")
-	if strings.Contains(string(m.liveItem("a1").text), "Q") {
+	if strings.Contains(string(m.liveItem("t1", "turn-1", "a1").text), "Q") {
 		t.Fatalf("unterminated control payload reached visible text")
 	}
 	send(`\\VISIBLE-SUFFIX-7K2`)
@@ -267,7 +267,7 @@ func TestAnswerDropsUnterminatedControlWithBoundedState(t *testing.T) {
 	assertVisibleSuffix("BEL-SUFFIX-3Q9", "W")
 	send(`BEGIN-\u001b[31`)
 	send(`mRED-TEXT-9D4`)
-	if got := string(m.liveItem("a1").text); !strings.Contains(got, "RED-TEXT-9D4") || strings.Contains(got, "[31m") {
+	if got := string(m.liveItem("t1", "turn-1", "a1").text); !strings.Contains(got, "RED-TEXT-9D4") || strings.Contains(got, "[31m") {
 		t.Fatalf("fragmented CSI text = %q, want the visible text without controls", got)
 	}
 }
@@ -288,7 +288,7 @@ func TestAnswerDropsTerminatorAtFragmentEnd(t *testing.T) {
 			for _, delta := range tc.fragments {
 				m = rawUpdate(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"` + delta + `"}`)})
 			}
-			item := m.liveItem("a1")
+			item := m.liveItem("t1", "turn-1", "a1")
 			suffix := tc.fragments[len(tc.fragments)-1]
 			if got := string(item.text); !strings.Contains(got, suffix) || strings.Contains(got, "ZZZZ") {
 				t.Fatalf("text after fragment-end terminator = %q, want the suffix without the payload", got)
@@ -305,7 +305,7 @@ func TestAnswerPendingStaysBoundedAfterHugeCompleteFragment(t *testing.T) {
 	m := answerThread(t)
 	visible := strings.Repeat("complete line of text\n", 10000)
 	m = rawUpdate(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, visible))})
-	item := m.liveItem("a1")
+	item := m.liveItem("t1", "turn-1", "a1")
 	if got := len(item.pending); got > pendingLimit {
 		t.Fatalf("pending after huge visible fragment is %d bytes, want at most %d", got, pendingLimit)
 	}
@@ -317,7 +317,7 @@ func TestAnswerPendingStaysBoundedAfterHugeCompleteFragment(t *testing.T) {
 	}
 	controls := strings.Repeat(`\u001b[31mX\u001b[0m\n`, 20000)
 	m = rawUpdate(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"` + controls + `"}`)})
-	item = m.liveItem("a1")
+	item = m.liveItem("t1", "turn-1", "a1")
 	if got := len(item.pending); got > pendingLimit {
 		t.Fatalf("pending after huge control fragment is %d bytes, want at most %d", got, pendingLimit)
 	}
@@ -328,7 +328,7 @@ func TestAnswerPendingStaysBoundedAfterHugeCompleteFragment(t *testing.T) {
 	if got := string(item.text); got != want {
 		t.Fatalf("text after huge control fragment is %d bytes, want %d", len(got), len(want))
 	}
-	if got := m.liveItem("a1").tail(); !strings.Contains(got, "X") {
+	if got := m.liveItem("t1", "turn-1", "a1").tail(); !strings.Contains(got, "X") {
 		t.Fatalf("live tail after huge control fragment = %q, want visible text", got)
 	}
 }
