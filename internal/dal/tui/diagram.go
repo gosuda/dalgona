@@ -53,7 +53,7 @@ func isDiagramLang(lang string) bool {
 
 type drawFunc func(ctx context.Context, kind, source string) (string, error)
 
-type diagramMsg struct {
+type renderedMsg struct {
 	key   string
 	lines []string
 }
@@ -280,7 +280,7 @@ func (m *model) renderDiagramBlock(key string, b block) tea.Cmd {
 	}
 	slots, layouts := m.out.renders, m.out.layouts
 	return m.conn.link.scope(func() tea.Msg {
-		return diagramMsg{key: key, lines: diagramLines(gatedDraw(slots, layouts, draw), b)}
+		return renderedMsg{key: key, lines: diagramLines(gatedDraw(slots, layouts, draw), b)}
 	})
 }
 
@@ -322,7 +322,7 @@ func diagramSourceCard(head string, b block) []string {
 	return append([]string{head}, strings.Split(b.text, "\n")...)
 }
 
-func (m *model) takeDiagramCommands() tea.Cmd {
+func (m *model) takeRenderCommands() tea.Cmd {
 	if len(m.out.launch) == 0 {
 		return nil
 	}
@@ -331,7 +331,7 @@ func (m *model) takeDiagramCommands() tea.Cmd {
 	return command
 }
 
-func (m *model) applyDiagram(msg diagramMsg) {
+func (m *model) applyRendered(msg renderedMsg) {
 	i := slices.IndexFunc(m.out.held, func(h heldCommit) bool { return h.waiting && h.key == msg.key })
 	if i < 0 {
 		return

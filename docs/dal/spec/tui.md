@@ -349,6 +349,9 @@ In a window of three rows or more, the review header MUST show the count of wait
 The review MUST have at most the larger of one row and the window height minus one rows. The review MUST keep one body row.
 A window of fewer than four rows MUST drop the review footer. A window of fewer than three rows MUST drop the review header.
 The client MUST keep the last 1000 committed rows for the review and MUST drop the oldest first.
+A resize MUST keep the source line at the top of the review.
+While a Markdown block renders outside the update loop, the review MUST show the source of the block.
+The review of a live answer of more than 2 KiB MUST show the source text of the answer.
 
 ## Mouse
 
@@ -684,6 +687,7 @@ U+2028 and U+2029 MUST also use visible escapes, because the TUI starts a new ro
 Private-use scalars, noncharacters, combining marks, variation selectors, joiners, and emoji sequences MUST remain in canonical text.
 Missing glyphs MUST use the shared display fallback without deleting or replacing the source scalars.
 The presentation layer MUST suppress terminal escape sequences in streamed command and model output.
+It MUST remove only the escape sequence, and the text after the sequence MUST show.
 A carriage return directly before a line feed MUST show as that one line break.
 This MUST also apply when the two characters arrive in different deltas.
 It MUST NOT normalize rendered text after the editor has measured source positions.
@@ -849,6 +853,29 @@ The countdown MUST clamp at `0m 00s`. Only the matching zero report, the end of 
 Elapsed text MUST keep its cells, so a change of value moves no other field.
 
 The elapsed time MUST show `<n> ms` under one second, `<s>s` under one minute, `<m>m <ss>s` under one hour, and `<h>h <mm>m` from one hour. Above 99 hours and 59 minutes it MUST show `99h 59m`.
+
+## Frame budget
+
+A frame is one update and the view after it.
+At 100 columns and 36 rows, on a session of 1000 turns, a frame MUST take 16.7 ms or less.
+The work of a frame MUST NOT grow with the length of the session or with the length of a review entry.
+The review MUST wrap only the source lines of the rows that it shows.
+A Markdown block of more than 2 KiB MUST render outside the update loop.
+Rows committed after that block MUST wait for it, and they MUST print once, in the order of their commit.
+With a window height above 0, quit and suspend MUST wait for that render and for the rows behind it.
+
+Status: `BenchmarkFrame` benchmarks in `internal/dal/tui/frame_budget_test.go` measure frames at 100 columns and 36 rows.
+The measurement used an Intel Xeon Gold 6138 at 2.0 GHz under shared load.
+A key on a session of 1000 turns took about 0.1 ms.
+A delta of a 4 MiB answer took about 0.2 ms, for Markdown blocks and for one long line of wide characters.
+A delta that closes a 64 KiB table took about 0.7 ms.
+With the render in the update loop, it took about 430 ms.
+On a review entry of 50000 lines, a scroll took about 1.9 ms and a resize about 3.5 ms.
+A change to that entry took about 2.4 ms.
+When the review wrapped the full entry, a resize took about 530 ms.
+The completion of an item still decodes and sanitizes the item text in the update loop.
+The completion of a 4 MiB answer took about 70 ms.
+Thus a completion is in the frame budget only for an answer of less than about 1 MiB.
 
 ## Keyword mark
 

@@ -847,6 +847,9 @@ func (m *model) renderItem(item rpc.Item, level string) []string {
 		if strings.TrimSpace(item.Text) == "" {
 			return nil
 		}
+		if len(item.Text) > markdownFrameBytes {
+			return append(strings.Split(item.Text, "\n"), "")
+		}
 		return append(textLines(m.renderMarkdown(item.Text)), "")
 	case "commandExecution":
 		return m.renderRow(commandRow(item, level))

@@ -204,7 +204,7 @@ func TestSuspendWaitsForALoneDiagram(t *testing.T) {
 			release()
 			time.Sleep(time.Minute)
 		}()
-		results := make(chan diagramMsg, 8)
+		results := make(chan renderedMsg, 8)
 		m := suspendModel(t, gate)
 		var command tea.Cmd
 		m, command = updateUnblocked(t, m, agentDelta("a1", diagramFence))
@@ -259,7 +259,7 @@ func updateUnblocked(t *testing.T, m model, msg tea.Msg) (model, tea.Cmd) {
 	}
 }
 
-func runDiagramCommands(command tea.Cmd, results chan<- diagramMsg) {
+func runDiagramCommands(command tea.Cmd, results chan<- renderedMsg) {
 	if command == nil {
 		return
 	}
@@ -271,20 +271,20 @@ func runDiagramCommands(command tea.Cmd, results chan<- diagramMsg) {
 			}
 			return
 		}
-		if result, ok := msg.(diagramMsg); ok {
+		if result, ok := msg.(renderedMsg); ok {
 			results <- result
 		}
 	}()
 }
 
-func takeDiagramResult(t *testing.T, results <-chan diagramMsg) diagramMsg {
+func takeDiagramResult(t *testing.T, results <-chan renderedMsg) renderedMsg {
 	t.Helper()
 	select {
 	case result := <-results:
 		return result
 	default:
 		t.Fatal("the diagram command returned no result")
-		return diagramMsg{}
+		return renderedMsg{}
 	}
 }
 
@@ -317,7 +317,7 @@ func TestSuspendFlushesRowsHeldBehindDiagram(t *testing.T) {
 			release()
 			time.Sleep(time.Minute)
 		}()
-		results := make(chan diagramMsg, 8)
+		results := make(chan renderedMsg, 8)
 		m := suspendModel(t, gate)
 		var command tea.Cmd
 		m, command = updateUnblocked(t, m, agentDelta("a1", diagramFence))
@@ -365,7 +365,7 @@ func TestReviewCountsRowsHeldBehindDiagram(t *testing.T) {
 			release()
 			time.Sleep(time.Minute)
 		}()
-		results := make(chan diagramMsg, 8)
+		results := make(chan renderedMsg, 8)
 		m := suspendModel(t, gate)
 		var command tea.Cmd
 		m, command = updateUnblocked(t, m, agentDelta("a1", diagramFence))
@@ -412,7 +412,7 @@ func TestDiagramResultAfterThreadSwitchPrintsOnce(t *testing.T) {
 		run.waitFor(t, "the card and the other thread printed", func(h, s string) bool {
 			return strings.Contains(h+s, "ART-TWO") && strings.Contains(h+s, "other-output")
 		})
-		run.send(diagramMsg{key: "block:t1:a1:0", lines: []string{"STALE-DUPLICATE"}})
+		run.send(renderedMsg{key: "block:t1:a1:0", lines: []string{"STALE-DUPLICATE"}})
 		run.quiet()
 		time.Sleep(time.Second)
 		run.quiet()

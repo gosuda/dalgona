@@ -26,7 +26,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		return m.updateTick(msg)
 	case keywordTickMsg:
 		return m.sendKeywordMatch(msg)
-	case machineRefresh, hintExpiredMsg, diagramMsg:
+	case machineRefresh, hintExpiredMsg, renderedMsg:
 		return m.handlePassiveMsg(msg)
 	default:
 		return m.handleTerminalMsg(msg)
@@ -40,8 +40,8 @@ func (m *model) handlePassiveMsg(msg tea.Msg) tea.Cmd {
 	case hintExpiredMsg:
 		m.expireHint(msg)
 		return nil
-	case diagramMsg:
-		m.applyDiagram(msg)
+	case renderedMsg:
+		m.applyRendered(msg)
 		return nil
 	default:
 		return nil
@@ -69,8 +69,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	anchor := m.anchorDock()
 	quit := m.finishQuit()
 	suspend := m.finishSuspend()
-	diagrams := m.takeDiagramCommands()
-	return m, tea.Batch(command, tick, settle, printCommand, anchor, quit, suspend, diagrams)
+	renders := m.takeRenderCommands()
+	return m, tea.Batch(command, tick, settle, printCommand, anchor, quit, suspend, renders)
 }
 
 func (m *model) reduce(msg tea.Msg) tea.Cmd {
@@ -639,5 +639,6 @@ func (m *model) applyModeReport(msg tea.ModeReportMsg) {
 	}
 	if msg.Value == ansi.ModeReset || msg.Value == ansi.ModeSet || msg.Value == ansi.ModePermanentlySet {
 		m.screen.method = ansi.GraphemeWidth
+		m.fitReview()
 	}
 }

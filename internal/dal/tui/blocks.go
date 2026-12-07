@@ -533,9 +533,12 @@ func (m *model) settleAnswer(item rpc.Item) {
 func (m *model) commitBlocks(threadID string, item *liveItem, blocks []block) {
 	for _, b := range blocks {
 		key := "block:" + threadID + ":" + item.turnID + ":" + item.ID + ":" + strconv.Itoa(item.blocks)
-		if b.diagram != "" {
+		switch {
+		case b.diagram != "":
 			m.commitDiagram(key, b)
-		} else {
+		case !b.code && len(b.text) > markdownFrameBytes:
+			m.commitMarkdown(key, b)
+		default:
 			m.commit(key, m.renderBlock(b))
 		}
 		item.blocks++

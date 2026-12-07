@@ -65,7 +65,7 @@ func (m *model) openConfirmReview() {
 	}
 	c := *m.confirm
 	snapshot := newEntry("confirm:"+c.id, m.confirmReviewLines(&c))
-	m.review = &reviewState{live: &snapshot, view: newReviewView()}
+	m.review = &reviewState{live: &snapshot}
 	m.setReviewEntry(len(m.reviewEntries()) - 1)
 }
 

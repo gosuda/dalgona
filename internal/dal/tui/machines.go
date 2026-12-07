@@ -203,8 +203,8 @@ type machineRefresh struct{}
 
 func (m *machineModel) applyMachineMsg(msg machineMsg) tea.Cmd {
 	s := m.sessions[msg.link.Endpoint]
-	_, settledDiagram := msg.body.(diagramMsg)
-	if s == nil || (!settledDiagram && s.model.conn.link != msg.link) {
+	_, settledRender := msg.body.(renderedMsg)
+	if s == nil || (!settledRender && s.model.conn.link != msg.link) {
 		if request, ok := msg.body.(serverRequestMsg); ok {
 			request.answer <- requestAnswer{err: errors.New("the machine connection has ended")}
 		}
@@ -221,7 +221,7 @@ func (m *machineModel) applyMachineMsg(msg machineMsg) tea.Cmd {
 	command := s.model.reduce(msg.body)
 	m.syncPin(s)
 	m.updateMachineRows()
-	return tea.Batch(command, s.model.takeDiagramCommands())
+	return tea.Batch(command, s.model.takeRenderCommands())
 }
 
 func (m *machineModel) syncPin(s *machineSession) {

@@ -86,7 +86,7 @@ func TestHistoryAnswerPrintsDiagramFenceAsCard(t *testing.T) {
 	m, command := drive(t, m, resultMsg{op: "resumed", value: &resumedThread{Thread: rpc.Thread{ID: "t1", Name: "Plan", Turns: []rpc.Turn{answerTurn("turn-1", "a1", text)}}}})
 	requireCopies(t, m, "while the diagram renders", map[string]int{"intro line": 1, "outro line": 1, "diagram mermaid · drawing": 1, "```": 0})
 	for _, msg := range flatten(command) {
-		if drawn, ok := msg.(diagramMsg); ok {
+		if drawn, ok := msg.(renderedMsg); ok {
 			m, _ = drive(t, m, drawn)
 		}
 	}

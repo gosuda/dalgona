@@ -416,3 +416,32 @@ func TestWrapGivesAWideClusterItsOwnRow(t *testing.T) {
 		}
 	}
 }
+
+func fullWrapLine(s *screenState, line string, n int) []string {
+	rows := strings.Split(s.method.Wrap(line, n, ""), "\n")
+	if s.rowsFit(rows, n) && s.rowsKeep(line, rows) {
+		return rows
+	}
+	return s.greedyRows(line, n)
+}
+
+func FuzzWrapLineMatchesFullWrap(f *testing.F) {
+	for _, seed := range []string{"", " ", "abc", "trailing  ", "  lead", "한글 텍스트", "e\xcc\x81", "👩‍💻 ☺️ 🇰🇷", "\x1b[1mbold\x1b[0m text", "a\xc2\xa0b", "x\xe2\x80\x8by", "-- -- --", "00000\r000", "\xe2\x80\x88\xe2\x80\x8c", "\x930 ", "a-b c--d", "ends with space ", "12345678", "\x7f"} {
+		for _, n := range []int{1, 2, 5, 8, 12, 80} {
+			f.Add(seed, n, false)
+			f.Add(seed, n, true)
+		}
+	}
+	f.Fuzz(func(t *testing.T, line string, n int, cluster bool) {
+		if n < 1 || n > 200 || strings.ContainsAny(line, "\n\t") {
+			t.Skip()
+		}
+		s := screenState{method: ansi.WcWidth}
+		if cluster {
+			s.method = ansi.GraphemeWidth
+		}
+		if got, want := s.wrapLine(line, n), fullWrapLine(&s, line, n); !slices.Equal(got, want) {
+			t.Fatalf("wrapLine(%q, %d) = %q, want %q", line, n, got, want)
+		}
+	})
+}
