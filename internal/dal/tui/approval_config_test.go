@@ -9,13 +9,15 @@ import (
 
 type policyCaller struct {
 	fakeCaller
-	policy string
+	policy  string
+	sandbox string
 }
 
 func (f *policyCaller) Call(ctx context.Context, method string, params, result any) error {
 	if out, ok := result.(*rpc.ThreadResumeResponse); ok {
 		f.calls = append(f.calls, callRecord{method: method, params: params})
 		out.ApprovalPolicy = f.policy
+		out.Sandbox.Type = f.sandbox
 		out.Thread = rpc.Thread{ID: "t1", Name: "resumed"}
 		return nil
 	}
@@ -68,5 +70,20 @@ func TestResumedThreadShowsServerApproval(t *testing.T) {
 	m, _ = drive(t, m, m.resumeThread("t1")())
 	if got := bandItem(m, "approval"); got != "!" {
 		t.Fatalf("approval item = %q, want ! for the configured yolo mode", got)
+	}
+}
+
+func TestResumedThreadShowsServerSandbox(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ option, server, want string }{
+		{"workspace-write", "dangerFullAccess", "\u2298"},
+		{"off", "workspaceWrite", "\u22a1"},
+		{"off", "", "\u2298"},
+	} {
+		m := newTestModel(&policyCaller{sandbox: tc.server}, Options{Sandbox: tc.option})
+		m, _ = drive(t, m, m.resumeThread("t1")())
+		if got := bandItem(m, "sandbox"); got != tc.want {
+			t.Fatalf("sandbox item = %q after a resume that reports %q over option %q, want %q", got, tc.server, tc.option, tc.want)
+		}
 	}
 }

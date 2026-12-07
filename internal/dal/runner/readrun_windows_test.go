@@ -19,6 +19,39 @@ func useRunFileRead(t *testing.T, read func(name string) ([]byte, error)) {
 	t.Cleanup(func() { runFileRead = os.ReadFile })
 }
 
+func TestReadCancelRetriesSharingViolation(t *testing.T) {
+	held := &fs.PathError{Op: "open", Path: "cancel", Err: windows.ERROR_SHARING_VIOLATION}
+	rows := []struct {
+		name     string
+		heldFor  int
+		content  string
+		want     Signal
+		attempts int
+	}{
+		{"kill request behind one sharing violation", 1, "KILL\n", SignalKill, 2},
+		{"term request behind one sharing violation", 1, "TERM\n", SignalTerm, 2},
+		{"kill request with no violation", 0, "KILL\n", SignalKill, 1},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				attempts := 0
+				useRunFileRead(t, func(string) ([]byte, error) {
+					attempts++
+					if attempts <= row.heldFor {
+						return nil, held
+					}
+					return []byte(row.content), nil
+				})
+				signal, canceled := readCancel("run")
+				if !canceled || signal != row.want || attempts != row.attempts {
+					t.Fatalf("readCancel = %v, %v after %d reads; want %v, true after %d reads", signal, canceled, attempts, row.want, row.attempts)
+				}
+			})
+		})
+	}
+}
+
 func TestReadRunFileStopsAtDeadline(t *testing.T) {
 	const specRetryWindow = time.Second
 	cases := []struct {

@@ -289,3 +289,42 @@ func TestSaveRemoteAddsThenEditsAnEndpoint(t *testing.T) {
 		t.Fatalf("editing work into a box remote = %v, endpoints %+v", err, set.Endpoints())
 	}
 }
+
+func TestSaveRemoteRefusesToReplaceAMachineBoundRemote(t *testing.T) {
+	home := t.TempDir()
+	machine := strings.Repeat("1", 64)
+	bound := map[string]config.RemoteSpec{
+		"build": {Kind: config.RemoteSSH, MachineID: machine, SSHDestination: "dev@build.example"},
+		"phone": {Kind: config.RemoteDevice, MachineID: machine, PublicKeyPin: strings.Repeat("2", 64), URL: "https://relay.example", TokenFile: filepath.Join(home, "devices", "phone.json")},
+	}
+	cfg := config.Config{Home: home, Remotes: bound}
+	remotes := NewRemotes(cfg, nil)
+	set, err := NewEndpointSet(remotes, ConfiguredEndpoints(cfg, Backend{}, remotes), newRecorder(), ProtocolNative)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = set.Close() })
+	before := set.Endpoints()
+	for name, spec := range bound {
+		requireBoundRemoteKept(t, set, name, spec)
+	}
+	if _, statErr := os.Stat(filepath.Join(home, "settings.toml")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("refused saves wrote settings.toml: %v", statErr)
+	}
+	if got := set.Endpoints(); !slices.Equal(got, before) {
+		t.Fatalf("refused saves changed the endpoints from %+v to %+v", before, got)
+	}
+}
+
+func requireBoundRemoteKept(t *testing.T, set *EndpointSet, name string, spec config.RemoteSpec) {
+	t.Helper()
+	want := "remote: " + name + " is bound to a machine identity; add the machine as a new endpoint to change it"
+	for _, replacement := range []config.RemoteSpec{{Service: "docker"}, {Kind: config.RemoteBox, URL: "https://other.example"}, spec} {
+		if err := set.SaveRemote(name, replacement); err == nil || err.Error() != want {
+			t.Fatalf("saving %+v over %s = %v, want %q", replacement, name, err, want)
+		}
+	}
+	if got, err := set.remotes.Spec(name); err != nil || got != spec {
+		t.Fatalf("refused save changed %s to %+v, %v", name, got, err)
+	}
+}

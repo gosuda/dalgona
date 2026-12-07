@@ -297,6 +297,97 @@ describe("KeywordText byte ranges", () => {
 		expect(container.textContent).toBe(text);
 		expect(loneSurrogates(container.textContent ?? "")).toBe(false);
 	});
+
+	test.each<[string, string, readonly KeywordMatch[], string]>([
+		[
+			"a combining mark after the end",
+			"cafe\u0301 now",
+			[{ word: "cafe", byteRange: { start: 0, end: 4 } }],
+			"cafe\u0301",
+		],
+		[
+			"a prepended mark before the start",
+			"a \u0600ultrathink",
+			[{ word: "ultrathink", byteRange: { start: 4, end: 14 } }],
+			"\u0600ultrathink",
+		],
+	])(
+		"paints the whole grapheme cluster for %s",
+		(_name, text, matches, painted) => {
+			const { container } = render(KeywordText, { props: { text, matches } });
+			expect(container.querySelector("mark.keyword")?.textContent).toBe(
+				painted,
+			);
+			expect(container.textContent).toBe(text);
+		},
+	);
+
+	test("paints each of several spans to whole grapheme clusters", () => {
+		const text = "cafe\u0301 cafe\u0301!";
+		const { container } = render(KeywordText, {
+			props: {
+				text,
+				matches: [
+					{ word: "cafe", byteRange: { start: 0, end: 4 } },
+					{ word: "cafe", byteRange: { start: 7, end: 11 } },
+				],
+			},
+		});
+		const marks = [...container.querySelectorAll("mark.keyword")];
+		expect(marks.map((mark) => mark.textContent)).toEqual([
+			"cafe\u0301",
+			"cafe\u0301",
+		]);
+		expect(container.textContent).toBe(text);
+	});
+
+	test.each<[string, string, readonly KeywordMatch[]]>([
+		[
+			"a span that starts inside a scalar",
+			"前缀 ultrathink",
+			[{ word: "x", byteRange: { start: 1, end: 6 } }],
+		],
+		[
+			"a span that ends inside a scalar",
+			"前缀 ultrathink",
+			[{ word: "x", byteRange: { start: 0, end: 4 } }],
+		],
+		[
+			"a span past the end beside a valid span",
+			"前缀 ultrathink",
+			[
+				{ word: "ultrathink", byteRange: { start: 7, end: 17 } },
+				{ word: "stale", byteRange: { start: 17, end: 22 } },
+			],
+		],
+		[
+			"spans out of order",
+			"ab ultrathink",
+			[
+				{ word: "ultrathink", byteRange: { start: 3, end: 13 } },
+				{ word: "ab", byteRange: { start: 0, end: 2 } },
+			],
+		],
+		[
+			"a fractional offset",
+			"ab ultrathink",
+			[{ word: "ultrathink", byteRange: { start: 2.5, end: 13 } }],
+		],
+		[
+			"a negative offset",
+			"ab ultrathink",
+			[{ word: "ab", byteRange: { start: -1, end: 2 } }],
+		],
+		[
+			"a lone surrogate in the text",
+			"a\ud800 ultrathink",
+			[{ word: "a", byteRange: { start: 0, end: 1 } }],
+		],
+	])("leaves the text unmarked for %s", (_name, text, matches) => {
+		const { container } = render(KeywordText, { props: { text, matches } });
+		expect(container.querySelector("mark")).toBeNull();
+		expect(container.textContent).toBe(text);
+	});
 });
 
 describe("IME composition Escape", () => {
@@ -494,6 +585,46 @@ describe("IME composition Escape", () => {
 		}) as HTMLInputElement;
 		await fireEvent.keyDown(field, { key: "Escape" });
 		expect(onDismiss).toHaveBeenCalledWith(cjkRequest);
+	});
+
+	test("an oversized composition commit stays whole in the answer and unsent", async () => {
+		const onSubmit = vi.fn();
+		render(QuestionCard, {
+			props: {
+				request: cjkRequest,
+				position: 1,
+				total: 1,
+				subagent: null,
+				submission: null,
+				onSubmit,
+				onDismiss: vi.fn(),
+			},
+		});
+		const field = screen.getByRole("textbox", {
+			name: "自由記述",
+		}) as HTMLInputElement;
+		const limit = "回".repeat(2000);
+		const committed = `${limit}答`;
+		await fireEvent.compositionStart(field);
+		await fireEvent.input(field, {
+			target: { value: committed },
+			isComposing: true,
+		});
+		await fireEvent.compositionEnd(field, { data: committed });
+		expect(field.value).toBe(committed);
+		expect(
+			screen
+				.getAllByRole("alert")
+				.map((node) => node.textContent)
+				.filter((text) => text !== ""),
+		).toEqual(["Shorten this answer to 2000 characters or fewer."]);
+		await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+		expect(onSubmit).not.toHaveBeenCalled();
+		await fireEvent.input(field, { target: { value: limit } });
+		await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+		expect(onSubmit).toHaveBeenCalledExactlyOnceWith(cjkRequest, [
+			{ picked: [], other: limit },
+		]);
 	});
 
 	test("approval card ignores candidate keys during composition", async () => {

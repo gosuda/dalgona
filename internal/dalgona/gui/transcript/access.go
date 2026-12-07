@@ -261,7 +261,7 @@ func textNode(b document.Block, id, value string) platform.SemanticNode {
 	n := platform.SemanticNode{ID: platform.NodeID(id), Role: platform.RoleDocument, Value: value}
 	switch b.Kind {
 	case document.KindHeading:
-		n.Role, n.Level, n.Name = platform.RoleHeading, b.Level, strings.TrimSpace(value)
+		n.Role, n.Level, n.Name = platform.RoleHeading, min(b.Level+2, 6), strings.TrimSpace(value)
 	case document.KindCode, document.KindDiff:
 		n.Role, n.Name, n.Description = platform.RoleCode, "Code", b.Language
 	case document.KindMath, document.KindFigure:

@@ -56,7 +56,7 @@ func installFigureOutcome(t *testing.T, h *harness) {
 				t.Fatal("the visible diagram did not establish its render request key")
 			}
 			s.err = nil
-			s.canvas = figure.NewCanvas(data, h.shaper, figure.Faces{Sans: platform.ProseFace, Mono: platform.CodeFace})
+			s.canvas = figure.NewCanvas(data, h.shaper, figure.Faces{Sans: platform.ProseFace, Mono: platform.FigureCodeFace})
 			h.frame()
 			return
 		}

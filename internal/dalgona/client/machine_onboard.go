@@ -18,6 +18,8 @@ func (e *MachineMismatchError) Error() string {
 	return fmt.Sprintf("machine identity changed (expected %s, received %s); verify the host and add it as a new endpoint", e.Expected, e.Actual)
 }
 
+var errMachineProtocol = errors.New("unsupported daemon machine protocol; update the daemon")
+
 func machineReplyError(expected string, reply rpc.MachineReply) error {
 	switch reply.Status {
 	case "":

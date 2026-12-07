@@ -10,7 +10,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
-func TestSanitizeTextStripsControlsAndEscapes(t *testing.T) {
+func TestSanitizeTextSuppressesEscapesAndShowsControls(t *testing.T) {
 	t.Parallel()
 	cases := []struct{ in, want string }{
 		{"plain", "plain"},
@@ -19,10 +19,13 @@ func TestSanitizeTextStripsControlsAndEscapes(t *testing.T) {
 		{"\x1b]0;title\x07after", "after"},
 		{"\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\", "link"},
 		{"naïve", "naïve"},
-		{"bad\x00null\x1b[2Jok", "badnullok"},
+		{"bad\x00null\x1b[2Jok", "bad<U+0000>nullok"},
 		{"\x1b(Bcharset", "charset"},
 		{"trunc\x1b[3", "trunc"},
-		{"x\x9b31my\x9d52;c\x07", "x\uFFFD31my\uFFFD52;c"},
+		{"x\x9b31my\x9d52;c\x07", "x\uFFFD31my\uFFFD52;c<U+0007>"},
+		{"dos\r\nline", "dos\nline"},
+		{"bar\rbar", "bar<U+000D>bar"},
+		{"c1\u0085next", "c1<U+0085>next"},
 	}
 	for _, tc := range cases {
 		if got := sanitizeText(tc.in); got != tc.want {
@@ -46,6 +49,28 @@ func TestRenderSettledItemStripsEscapes(t *testing.T) {
 	agent := settledText(&m, rpc.Item{Type: "agentMessage", Text: "\x1b[8mconcealed\x1b[0m visible"})
 	if !strings.Contains(sanitizeText(agent), "concealed visible") {
 		t.Fatalf("agent message text lost after sanitize: %q", agent)
+	}
+}
+
+func TestRenderedItemsKeepExoticScalarsAndShowDirectionalControls(t *testing.T) {
+	t.Parallel()
+	const source = "pua \U000f0001\ue000 non \ufdd0\U0001fffe rlo \u202eend"
+	const shown = "pua \U000f0001\ue000 non \ufdd0\U0001fffe rlo <U+202E>end"
+	items := []rpc.Item{
+		{Type: "agentMessage", Text: source},
+		{Type: "userMessage", Text: source},
+		{Type: "commandExecution", Command: "true", Output: source},
+	}
+	for _, item := range items {
+		m := newModel(nil, Options{}, nil)
+		m.screen.width = 80
+		rendered := stripANSI(settledText(&m, item))
+		if !strings.Contains(rendered, shown) {
+			t.Errorf("%s renders %q, want it to hold %q", item.Type, rendered, shown)
+		}
+		if strings.Contains(rendered, "\u202e") {
+			t.Errorf("%s emits the raw directional control: %q", item.Type, rendered)
+		}
 	}
 }
 

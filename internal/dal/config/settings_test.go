@@ -99,7 +99,7 @@ func TestConfigWithAppliesAndRejectsSettings(t *testing.T) {
 }
 
 func TestConfigWithRejectsDalgonaRootsForDal(t *testing.T) {
-	for _, root := range []string{"runner", "remote", "runners", "remotes", "mcp_servers", "mcp_trusted_workspaces", "discovery", "herdr", "web", "edit_review"} {
+	for _, root := range []string{"runner", "remote", "runners", "remotes", "mcp_servers", "mcp_trusted_workspaces", "discovery", "herdr", "web", "edit_review", "daltoki", "failure_reports"} {
 		t.Run(root, func(t *testing.T) {
 			for _, edit := range []config.SettingEdit{
 				{Key: root, Value: true},

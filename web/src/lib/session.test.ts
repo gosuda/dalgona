@@ -93,6 +93,7 @@ function answers(runningThread: string): Record<string, Answer> {
 	return {
 		initialize: () => ({
 			userAgent: "dalgona/0.1.0",
+			codexHome: "/home/dev/.codex",
 			platformFamily: "linux",
 			platformOs: "linux",
 		}),
@@ -424,6 +425,47 @@ describe("session", () => {
 		session.stop();
 	});
 
+	test("discards search results from a connection that changed while the search ran", async () => {
+		let dropDuringSearch = false;
+		const hit = {
+			threadId: "t2",
+			name: "Two",
+			preview: "two",
+			snippet: "two",
+			matches: 1,
+			seq: 0,
+			cwd: "/work",
+			kind: "thread",
+			updatedAt: 1,
+		};
+		const { dial, ports } = fakeDial("none", {
+			"dalgona/thread/search": () => {
+				if (dropDuringSearch) ports[0]?.drop();
+				return { data: [hit] };
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await vi.waitFor(() => {
+			expect(session.connection).toBe("connected");
+		});
+		const signal = new AbortController().signal;
+		expect(await session.searchThreads("two", signal)).toEqual([
+			{
+				threadId: "t2",
+				name: "Two",
+				preview: "two",
+				snippet: "two",
+				matches: 1,
+			},
+		]);
+		dropDuringSearch = true;
+		await expect(session.searchThreads("two", signal)).rejects.toThrow(
+			"Connection changed",
+		);
+		session.stop();
+	});
+
 	test("loads the list and opens no thread", async () => {
 		const { dial, ports } = fakeDial("t1");
 		const session = new Session(dial);
@@ -607,6 +649,78 @@ describe("session", () => {
 		session.stop();
 	});
 
+	test.each(["resolves", "fails"])(
+		"a new connection discards a thread resume that %s after it",
+		async (outcome) => {
+			const { dial, ports } = fakeDial("t2");
+			const session = new Session(dial);
+			session.start(location);
+			await vi.waitFor(() => {
+				expect(session.loadingThreads).toBe(false);
+				expect(session.threads.map((entry) => entry.id)).toEqual(["t1", "t2"]);
+			});
+			const port = ports[0];
+			if (port === undefined) throw new Error("no port");
+			const held = Promise.withResolvers<JsonValue>();
+			const answer = port.call.bind(port);
+			vi.spyOn(port, "call").mockImplementation((method, params, parse) =>
+				method === "thread/resume"
+					? held.promise.then(parse)
+					: answer(method, params, parse),
+			);
+			const resuming = session.selectThread("t2");
+			await session.connect();
+			await vi.waitFor(() => {
+				expect(ports).toHaveLength(2);
+				expect(ports[1]?.calls).toContain("dalgona/settings/read");
+				expect(session.loadingThreads).toBe(false);
+			});
+			const transcript = session.transcript;
+			const notices = session.notices;
+			const threads = session.threads;
+			if (outcome === "resolves") {
+				held.resolve(resumeAnswer("t2")({ threadId: "t2" }));
+			} else {
+				held.reject(new RpcError(-32602, "unknown thread"));
+			}
+			await resuming;
+			expect(session.activeThreadId).toBeNull();
+			expect(session.transcript).toBe(transcript);
+			expect(session.notices).toBe(notices);
+			expect(session.threads).toBe(threads);
+			expect(ports[1]?.calls).not.toContain("thread/resume");
+			session.stop();
+		},
+	);
+
+	test("a model accepts images only when its input modalities list image", async () => {
+		const { dial } = fakeDial("none", {
+			"model/list": () => ({
+				data: [
+					{ id: "text-only", model: "text-only", inputModalities: ["text"] },
+					{
+						id: "vision",
+						model: "vision",
+						inputModalities: ["text", "image"],
+					},
+					{ id: "undeclared", model: "undeclared" },
+				],
+			}),
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await vi.waitFor(() => expect(session.models).toHaveLength(3));
+		const accepts = (model: string): boolean => {
+			session.selectedModel = model;
+			return session.modelAcceptsImages;
+		};
+		expect(accepts("text-only")).toBe(false);
+		expect(accepts("vision")).toBe(true);
+		expect(accepts("undeclared")).toBe(false);
+		expect(accepts("not-listed")).toBe(true);
+		session.stop();
+	});
+
 	test("reconnect keeps queued follow-ups", async () => {
 		const { dial, ports } = fakeDial("t1");
 		const session = new Session(dial);
@@ -735,6 +849,39 @@ describe("session", () => {
 		session.stop();
 	});
 
+	test("shows the file change of the approval's turn when item ids repeat", async () => {
+		const { dial, ports } = fakeDial("t1");
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const port = ports[0];
+		if (port === undefined) throw new Error("no port");
+		for (const [turnId, path] of [
+			["turn-1", "old.txt"],
+			["turn-2", "new.txt"],
+		]) {
+			const parsed = parseNotification({
+				method: "item/completed",
+				params: {
+					completedAtMs: 1,
+					item: {
+						id: "fc-9",
+						type: "fileChange",
+						status: "inProgress",
+						changes: [{ path, kind: { type: "update" }, diff: "@@\n+x\n" }],
+					},
+					threadId: "t1",
+					turnId,
+				},
+			});
+			if (parsed === null) throw new Error("file change did not parse");
+			port.deliver(parsed);
+		}
+		port.request({ ...fileApproval("req-1", "t1", "fc-9"), turnId: "turn-2" });
+		expect(paths(session.approvalChanges)).toEqual(["new.txt"]);
+		session.stop();
+	});
+
 	test("marks the transcript row Timed out when the question times out", async () => {
 		const { dial, ports } = fakeDial("t1");
 		const session = new Session(dial);
@@ -746,11 +893,11 @@ describe("session", () => {
 		expect(session.requests).toHaveLength(1);
 		port.deliver(resolvedNotice("t1", "req-1", "timedOut"));
 		expect(session.requests).toHaveLength(0);
-		expect([...session.timedOutQuestions]).toEqual(["call-1"]);
+		expect([...session.timedOutQuestions]).toEqual(['["turn-1","call-1"]']);
 		expect(session.notices.at(-1)?.text).toBe("Question timed out");
 		port.question(question("req-2"));
 		port.deliver(resolvedNotice("t1", "req-2", "answered"));
-		expect([...session.timedOutQuestions]).toEqual(["call-1"]);
+		expect([...session.timedOutQuestions]).toEqual(['["turn-1","call-1"]']);
 		session.stop();
 	});
 
@@ -808,6 +955,33 @@ describe("session", () => {
 			"Question answered in another window",
 		);
 		expect(port.responses).toHaveLength(2);
+		session.stop();
+	});
+
+	test("keeps a dismissed question until it resolves and reports the outcome", async () => {
+		const { dial, ports } = fakeDial("t1");
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const port = ports[0];
+		if (port === undefined) throw new Error("no port");
+		const request = question("req-1");
+		port.question(request);
+		session.cancelQuestion(request);
+		session.cancelQuestion(request);
+		session.answerQuestion(request, [{ picked: ["Postgres"], other: "" }]);
+		expect(port.responses).toEqual([["req-1", { answers: {} }]]);
+		expect(session.requests.map((entry) => entry.id)).toEqual(["req-1"]);
+		expect(session.questionSubmissions.get("req-1")).toEqual({
+			selections: [],
+			correction: null,
+		});
+		const before = session.notices.length;
+		port.deliver(resolvedNotice("t1", "req-1", "answered"));
+		expect(session.requests).toHaveLength(0);
+		expect(session.questionSubmissions.size).toBe(0);
+		expect(session.notices).toHaveLength(before + 1);
+		expect(session.notices.at(-1)?.text).toBe("Question answered");
 		session.stop();
 	});
 
@@ -912,6 +1086,35 @@ describe("session", () => {
 		ports[0]?.deliver(wait(90000));
 		expect(session.retryRemainingMs).toBe(90000);
 		ports[0]?.deliver(wait(0));
+		expect(session.retryRemainingMs).toBeNull();
+		session.stop();
+	});
+
+	test("keeps the rate-limit wait of the open thread while another thread waits and stops", async () => {
+		const { dial, ports } = fakeDial("t1");
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const wait = (
+			threadId: string,
+			turnId: string,
+			remainingMs: number,
+		): AppNotification => {
+			const parsed = parseNotification({
+				method: "dalgona/retry/wait",
+				params: { threadId, turnId, remainingMs },
+			});
+			if (parsed === null) throw new Error("retry wait did not parse");
+			return parsed;
+		};
+		ports[0]?.deliver(wait("t1", "turn-1", 90000));
+		ports[0]?.deliver(wait("t2", "turn-9", 30000));
+		expect(session.retryRemainingMs).toBe(90000);
+		ports[0]?.deliver(wait("t2", "turn-9", 0));
+		expect(session.retryRemainingMs).toBe(90000);
+		ports[0]?.deliver(wait("t1", "turn-1", 89000));
+		expect(session.retryRemainingMs).toBe(89000);
+		ports[0]?.deliver(wait("t1", "turn-1", 0));
 		expect(session.retryRemainingMs).toBeNull();
 		session.stop();
 	});
@@ -1289,6 +1492,45 @@ describe("automatic reconnect", () => {
 
 		await vi.advanceTimersByTimeAsync(10000);
 		expect(ports).toHaveLength(2);
+		session.stop();
+	});
+
+	test("a failed manual reconnect starts no attempts", async () => {
+		const { dial, ports } = fakeDial("none", {}, (index) =>
+			index === 0 ? "open" : "refuse",
+		);
+		const session = new Session(dial);
+		await startConnected(session);
+		portAt(ports, 0).drop();
+		const notice = session.notices.find(
+			(entry) => entry.text === reconnecting(1),
+		);
+		const action = notice?.actions.find((entry) => entry.label === "Reconnect");
+		expect(action).toBeDefined();
+		action?.run();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(ports).toHaveLength(2);
+		expect(session.connection).toBe("disconnected");
+		expect(noticeTexts(session)).toContain(
+			"Unable to connect to dalgona: connection closed. Check that dalgona web is still running.",
+		);
+		await vi.advanceTimersByTimeAsync(60000);
+		expect(ports).toHaveLength(2);
+		expect(
+			noticeTexts(session).some((text) => text.startsWith("Reconnecting")),
+		).toBe(false);
+		session.stop();
+	});
+
+	test("ignores approvals and questions from a dropped connection", async () => {
+		const { dial, ports } = fakeDial("none");
+		const session = new Session(dial);
+		await startConnected(session);
+		const port = portAt(ports, 0);
+		port.drop();
+		port.request(approval("req-late"));
+		port.question(question("req-late-q"));
+		expect(session.requests).toEqual([]);
 		session.stop();
 	});
 
@@ -1726,6 +1968,7 @@ function toolJudged(verdict: string, summary: string): AppNotification {
 			verdict,
 			summary,
 			paths: ["a.go"],
+			by: "gpt-test",
 		},
 	});
 	if (parsed === null) throw new Error("tool judged did not parse");
@@ -1741,6 +1984,7 @@ function turnJudged(verdict: string, summary: string): AppNotification {
 			verdict,
 			summary,
 			paths: [],
+			by: "gpt-test",
 		},
 	});
 	if (parsed === null) throw new Error("turn judged did not parse");
@@ -1929,6 +2173,7 @@ describe("shell mode", () => {
 		const { dial } = fakeDial("none", {
 			initialize: () => ({
 				userAgent: "dalgona/0.1.0",
+				codexHome: "/home/dev/.codex",
 				platformFamily: "windows",
 				platformOs: "windows",
 			}),

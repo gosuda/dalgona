@@ -38,6 +38,7 @@ type terminal struct {
 	id       string
 	identity terminalIdentity
 	proc     runner.Terminal
+	launch   runner.TerminalLaunch
 	screen   TerminalScreen
 	input    sync.Mutex
 	pumped   chan struct{}
@@ -67,7 +68,7 @@ type terminal struct {
 
 func newTerminal(host *TerminalHost, identity terminalIdentity, proc runner.Terminal, columns, rows int) *terminal {
 	t := &terminal{
-		host: host, id: newHandle(), identity: identity, proc: proc, screen: host.engine.New(columns, rows),
+		host: host, id: newHandle(), identity: identity, proc: proc, launch: proc.Launch(), screen: host.engine.New(columns, rows),
 		pumped: make(chan struct{}), finished: make(chan struct{}), stopped: make(chan struct{}),
 		columns: columns, rows: rows, attachments: map[string]*attachment{},
 		inputState: inputReady, state: terminalRunning, changed: make(chan struct{}),

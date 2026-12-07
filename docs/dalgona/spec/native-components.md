@@ -1,6 +1,6 @@
 # Native components
 
-Status: Required design. `internal/dalgona/gui/shell` implements C01, C02, and C04 through C08 against headless tests. C01 covers regions with one active thread per window, request and composer dock, and panel host. It covers `?` key list routing, follow-up discard decision, and close confirmation by endpoint. C02 covers endpoint lanes with per-lane paging, retry, and offline retention. `internal/dalgona/gui/decision` implements C15 and C16 against headless tests. Its answer field uses the platform composition editor with scripted composition tests. Native input-method checks remain open. Notification activation opens the named thread through `platform.Notifier` on Linux. The Windows and macOS notifiers are pending. `internal/dalgona/gui/manage` implements the C44 through C51 panels over an injected endpoint session and lifecycle. Headless tests cover C44, C45, C50, and C51. C46 through C49 have no tests yet. They still draw their own card instead of the C20 `panel.Frame`. This document certifies no desktop client.
+Status: Required design. `internal/dalgona/gui/shell` implements C01, C02, and C04 through C08 against headless tests. C01 covers regions with one active thread per window, request and composer dock, and panel host. It covers `?` key list routing, follow-up discard decision, and close confirmation by endpoint. C02 covers endpoint lanes with per-lane paging, retry, and offline retention. `internal/dalgona/gui/decision` implements C15 and C16 against headless tests. Its answer field uses the platform composition editor with scripted composition tests. Native input-method checks remain open. Notification activation opens the named thread through `platform.Notifier`, which has Linux, Windows, and macOS implementations. A Linux host does not run the Windows and macOS system calls. `internal/dalgona/gui/manage` implements the C44 through C51 panels over an injected endpoint session and lifecycle. Headless tests cover C44 through C51. Each panel draws through the C20 `panel.Frame`. This document certifies no desktop client.
 The source baseline is `2c036c60b379e7718255a23ebd2c5079d76ec50c`.
 
 The [native decision](../decisions/native-client.md) selects Gio.
@@ -18,7 +18,7 @@ It MUST NOT count as feature completion.
 
 ## Source inventory
 
-The following table maps all 43 existing browser components.
+The following table maps all 44 existing browser components.
 Each requirement preserves the user task rather than the Svelte implementation.
 Source paths identify the audited reference, not reusable Gio widgets.
 
@@ -67,6 +67,7 @@ Source paths identify the audited reference, not reusable Gio widgets.
 | C41 | [AdvisorNote](../../../web/src/lib/components/rows/AdvisorNote.svelte) | Advisor severity and note. |
 | C42 | [PlanPanel](../../../web/src/lib/components/rows/PlanPanel.svelte) | Current-turn plan. |
 | C43 | [SubagentBlock](../../../web/src/lib/components/rows/SubagentBlock.svelte) | Child-thread state and navigation. |
+| C52 | [MailPanel](../../../web/src/lib/components/panels/MailPanel.svelte) | Run-on-mail state and control. |
 
 C44 through C51 define required native additions.
 They MUST reuse the existing shell, common panel, notices, and field treatments.
@@ -299,7 +300,7 @@ The [platform contract](native-platform.md) defines platform delivery and activa
 
 ## C09: Composer
 
-Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue, interrupt guard, recall, and `!` shell entry. Shell execution waits for the state owner's `RunShell` and `ShellRuns` support.
+Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue, interrupt guard, recall, and `!` shell entry. The state owner runs each command from a `RunShell` intent and reports it in `ShellRuns`.
 
 The composer MUST retain its visible label, editable field, help line, and action area.
 Its primary control MUST retain focus identity while its label changes.
@@ -402,6 +403,7 @@ The palette MUST retain these existing commands.
 | `/tree` | C31 branch navigation. |
 | `/revert` | C32 rewind. |
 | `/advisor` | C33 advisor controls. |
+| `/mail` | C52 run-on-mail control. |
 | `/review` | C34 change review. |
 | `/help` | C23 keyboard reference. |
 
@@ -423,7 +425,7 @@ Commands MUST NOT bypass the corresponding panel's validation or confirmation.
 
 ## C11: File completion
 
-Status: `internal/dalgona/gui/composer` implements the debounced, ticket-bound completion. Searching waits for the state owner's `SearchFiles` and `FileSearch` support.
+Status: `internal/dalgona/gui/composer` implements the debounced, ticket-bound completion. The state owner searches from a `SearchFiles` intent and reports the result in `FileSearch`.
 
 An `@` at a word boundary MUST start file completion for the following non-whitespace text.
 The trigger MUST be ASCII `@`. Unicode lookalikes MUST remain ordinary text.
@@ -455,12 +457,15 @@ The client MUST NOT substitute host `fuzzyFileSearch` for runner-aware completio
 
 ## C12: Attachment chips
 
-Status: `internal/dalgona/gui/composer` implements text, image, and shell-output chips with their limits. Image thumbnails wait for the renderer child's image decoder.
+Status: `internal/dalgona/gui/composer` implements text, image, and shell-output chips with their limits. The renderer child decodes the image thumbnails and previews.
 
 Pastes containing at least ten lines MUST become text chips.
 Line counting MUST follow the shared line-ending conversion. Chip text MUST preserve every accepted scalar, including the final LF.
 Chip identities MUST remain separate from Unicode text and MUST NOT reserve private-use scalars or noncharacters.
 Each chip MUST expose its kind, useful size or line count, Show, and Remove actions.
+An image chip MUST also show its name, format, and thumbnail.
+Show on an image chip MUST open a preview that fits the column width.
+Hide and Remove MUST release the pixels of that preview.
 Image input MUST support file selection, clipboard paste, and drag-and-drop through [native platform](native-platform.md).
 Each image MUST be PNG, JPEG, or GIF and at most 5 MiB.
 The draft MUST contain at most ten images.
@@ -673,6 +678,7 @@ Full rendering support MUST be verified before the feature counts as complete.
 Every file change MUST show its path and Added, Changed, or Deleted.
 Reported addition and deletion counts MUST appear as text.
 Each added and removed line MUST retain its prefix and separate visual role.
+Each line of a hunk MUST show its old and new line numbers before its sign, in the diff line columns of [DESIGN.md](../../../DESIGN.md).
 Color MUST supplement those textual distinctions.
 Inline diff lines MUST NOT create an inner scroll container.
 Long content MUST follow the document wrapping and full-view rules.
@@ -717,7 +723,8 @@ Each operation MUST declare whether closing cancels work or merely stops observi
 A closed panel's result MUST NOT mutate a newly opened panel.
 Completed daemon work MUST remain discoverable after the panel closes.
 Field values MUST survive recoverable validation errors.
-Secret fields MUST clear when their authentication flow ends.
+Secret fields MUST clear on success, cancellation, and expiry of their authentication flow, and on panel close.
+A failed flow MUST keep the protected field for an explicit fresh start.
 
 ## C21: Thread panel routing
 
@@ -730,7 +737,7 @@ The refusal MUST explain the running turn and offer Interrupt and Close.
 Interrupt MUST target that exact turn.
 The requested action MUST require a new explicit invocation after interruption completes.
 
-Compact, fork, tree, rewind, advisor, review, and resume errors MUST appear inside their panels.
+Compact, fork, tree, rewind, advisor, mail, review, and resume errors MUST appear inside their panels.
 They MUST NOT duplicate the error in the global notice stack.
 The application menu and slash commands MUST share these guards.
 
@@ -767,6 +774,8 @@ The documented control shortcuts below MUST remain available on every supported 
 | Question | Escape | Dismiss with an empty answers object. |
 | Request title or actions | Arrows, PageUp, PageDown, Home, End | Scroll request details. |
 | Transcript or composer | Ctrl+O | Open the latest finished row. |
+| Transcript | Ctrl+F | Open the find field. |
+| Transcript find field | Enter, Escape | Go to the next match, or close the field. |
 | Modal or full viewer | Escape | Close and restore focus. |
 | All dialogs | Tab, Shift+Tab | Traverse contained controls. |
 
@@ -1207,6 +1216,7 @@ The panel MUST support parent navigation, path entry, refresh, and filename filt
 
 Text files MUST support bounded loading, selection, search, editing, Save, and Save as.
 Images MUST use the native image viewer.
+The renderer child MUST decode the image bytes of a file. The GUI process MUST NOT decode them.
 Binary files MUST show metadata and offer explicit export without guessed text decoding.
 Encoding failures MUST preserve the original bytes and explain why editing is unavailable.
 Saving MUST use the loaded revision and detect concurrent changes on the same endpoint.
@@ -1232,6 +1242,8 @@ The terminal panel MUST bind `(EndpointID, threadId)` for its invoking thread.
 It MUST provide a real terminal attached to that thread's runner through the owning endpoint session.
 It MUST use `dalgona/terminal/open`, `attach`, `read`, `write`, `resize`, `close`, and `detach` on that connection.
 The panel MUST show the endpoint, target shell, workspace root, and sandbox state before launch.
+After open or attach, the panel MUST show the applied shell and the applied sandbox mode from the `launch` result.
+The panel MUST refuse a result that does not report both values.
 Panel, attachment, writer-lease, and checkpoint keys MUST include `EndpointID`.
 Equal terminal identifiers on another endpoint MUST remain distinct.
 The protocol MUST carry the authoritative terminal identifier and stream position.
@@ -1320,9 +1332,19 @@ Failures MUST remain visible and MUST NOT be presented as successful disabling.
 This native consent flow explicitly replaces the existing terminal-only enablement gate for this client.
 No unrelated setting, login, diagnostic, or startup action MAY enable reporting.
 
+## C52: Mail
+
+Status: `internal/dalgona/gui/panel` implements this panel.
+
+The panel MUST show run-on-mail, the pending mail count, the automatic-turn count, and the held reason.
+Loading, unavailable, and unreadable states MUST remain distinct.
+It MUST offer turning run-on-mail on or off through `dalgona/mail/set`.
+The action MUST preserve its target thread and MUST show the status that the method returns.
+Failures MUST remain in the panel.
+
 ## Completion
 
-All C01 through C51 requirements MUST pass [native verification](native-verification.md).
-The 43-source inventory MUST remain complete when implementation begins.
+All C01 through C52 requirements MUST pass [native verification](native-verification.md).
+The 44-source inventory MUST remain complete when implementation begins.
 An implementation change to a source behavior MUST update this mapping and its verification case.
 Documentation approval alone MUST NOT be presented as runtime feature completion.

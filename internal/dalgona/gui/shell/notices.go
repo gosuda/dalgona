@@ -3,8 +3,10 @@
 package shell
 
 import (
+	"cmp"
 	"fmt"
 	"image"
+	"maps"
 	"slices"
 
 	"gioui.org/layout"
@@ -32,6 +34,7 @@ const (
 	actCheck
 	actRestore
 	actOpen
+	actReread
 	actionCount
 )
 
@@ -42,6 +45,7 @@ var actionLabels = [actionCount]string{
 	actCheck:     "Check",
 	actRestore:   "Restore message",
 	actOpen:      openThreadAct,
+	actReread:    retryLabel,
 }
 
 type noticeEntry struct {
@@ -53,6 +57,7 @@ type noticeEntry struct {
 	op       string
 	endpoint client.EndpointID
 	thread   state.ThreadKey
+	reread   state.Intent
 	local    uint64
 }
 
@@ -68,6 +73,7 @@ type noticeStack struct {
 	dismissed map[string]bool
 	clicks    map[string]*[actionCount]widget.Clickable
 	announced map[string]bool
+	arrived   map[string]uint64
 	entries   []noticeEntry
 }
 
@@ -76,6 +82,7 @@ func newNoticeStack() noticeStack {
 		dismissed: map[string]bool{},
 		clicks:    map[string]*[actionCount]widget.Clickable{},
 		announced: map[string]bool{},
+		arrived:   map[string]uint64{},
 	}
 }
 
@@ -91,6 +98,8 @@ func (n *noticeStack) local(text string, tone state.NoticeTone) {
 func (s *Shell) buildNotices(f frame) []noticeEntry {
 	var out []noticeEntry
 	out = append(out, waitingEntry(s, f)...)
+	out = append(out, s.openFailureEntry(f)...)
+	out = append(out, s.olderFailureEntry(f)...)
 	out = append(out, connectionEntries(f.view, s.notices.dismissed)...)
 	out = append(out, mutationEntries(f.view, s.window)...)
 	for _, n := range f.view.Notices() {
@@ -99,7 +108,21 @@ func (s *Shell) buildNotices(f frame) []noticeEntry {
 	for _, l := range s.notices.locals {
 		out = append(out, noticeEntry{id: fmt.Sprintf("local:%d", l.id), text: l.text, failure: l.failure, actions: []noticeAction{actDismiss}, local: l.id})
 	}
-	return boundNotices(out)
+	return boundNotices(s.notices.byArrival(out))
+}
+
+func (n *noticeStack) byArrival(entries []noticeEntry) []noticeEntry {
+	present := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		present[e.id] = true
+		if _, ok := n.arrived[e.id]; !ok {
+			n.serial++
+			n.arrived[e.id] = n.serial
+		}
+	}
+	maps.DeleteFunc(n.arrived, func(id string, _ uint64) bool { return !present[id] })
+	slices.SortStableFunc(entries, func(a, b noticeEntry) int { return cmp.Compare(n.arrived[a.id], n.arrived[b.id]) })
+	return entries
 }
 
 func boundNotices(entries []noticeEntry) []noticeEntry {
@@ -139,6 +162,23 @@ func waitingEntry(s *Shell, f frame) []noticeEntry {
 	where := threadTitle(tv.Thread) + " on " + cmpOr(ep.Label, string(ep.ID))
 	text := fmt.Sprintf("%s waiting on another thread: %s.", requestPhrase(count), where)
 	return []noticeEntry{{id: "waiting", text: text, actions: []noticeAction{actOpen}, thread: first}}
+}
+
+func (s *Shell) openFailureEntry(f frame) []noticeEntry {
+	if !stalled(f.open) {
+		return nil
+	}
+	retry := choose(f.endpoint.Phase == client.PhaseConnected, actReread, actReconnect)
+	return []noticeEntry{{id: "open:" + string(s.open.Endpoint) + ":" + s.open.Thread, text: s.openFailure(f, f.open), failure: true, actions: []noticeAction{retry}, endpoint: s.open.Endpoint, thread: s.open, reread: state.Refresh{Thread: s.open}}}
+}
+
+func (s *Shell) olderFailureEntry(f frame) []noticeEntry {
+	if f.open == nil || f.open.OlderErr == nil || stalled(f.open) {
+		return nil
+	}
+	retry := choose(f.endpoint.Phase == client.PhaseConnected, actReread, actReconnect)
+	text := fmt.Sprintf("Could not load older history of %s on %s: %v", s.openTitle(f), cmpOr(f.endpoint.Label, string(s.open.Endpoint)), f.open.OlderErr)
+	return []noticeEntry{{id: "older:" + string(s.open.Endpoint) + ":" + s.open.Thread, text: text, failure: true, actions: []noticeAction{retry}, endpoint: s.open.Endpoint, thread: s.open, reread: state.LoadOlder{Thread: s.open}}}
 }
 
 func cmpKey(current, next state.ThreadKey) state.ThreadKey {
@@ -319,6 +359,8 @@ func (s *Shell) act(e noticeEntry, a noticeAction) {
 	switch a {
 	case actRetry:
 		s.submit(state.Retry{OperationID: e.op})
+	case actReread:
+		s.submit(e.reread)
 	case actReconnect:
 		s.submit(state.Connect{Endpoint: e.endpoint})
 	case actCheck:

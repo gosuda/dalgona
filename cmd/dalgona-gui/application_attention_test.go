@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 type attentionRecorder struct {
@@ -147,17 +150,6 @@ func themeSnapshot() *state.View {
 	}}.View()
 }
 
-func readTheme(t *testing.T, dir string) string {
-	t.Helper()
-	for range 200 {
-		if got := readPreference(dir, themeFile); got != "" {
-			return got
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	return ""
-}
-
 func TestThemePersistsOnlyRecentWindowSetting(t *testing.T) {
 	dir := t.TempDir()
 	a := &application{theme: loadPreference(dir, themeFile), recent: "window-1"}
@@ -165,12 +157,74 @@ func TestThemePersistsOnlyRecentWindowSetting(t *testing.T) {
 	other := &window{app: a, id: "window-2", frame: shell.New(shell.Config{Window: "window-2"})}
 	self := &window{app: a, id: "window-1", frame: shell.New(shell.Config{Window: "window-1"})}
 	a.themeFor(v, other, look{})
-	time.Sleep(200 * time.Millisecond)
+	a.theme.writes.Wait()
 	if got := readPreference(dir, themeFile); got != "" {
 		t.Fatalf("a background window persisted theme %q", got)
 	}
 	a.themeFor(v, self, look{})
-	if got := readTheme(t, dir); got != "night" {
+	a.theme.writes.Wait()
+	if got := readPreference(dir, themeFile); got != "night" {
 		t.Fatalf("the recent window persisted theme %q, want night", got)
+	}
+}
+
+func cachedThemeApp(t *testing.T, cached string) (*application, *window, string) {
+	t.Helper()
+	dir := t.TempDir()
+	if cached != "" {
+		if err := os.WriteFile(filepath.Join(dir, themeFile), []byte(cached+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	a := &application{theme: loadPreference(dir, themeFile), recent: "window-1"}
+	return a, &window{app: a, id: "window-1", frame: shell.New(shell.Config{Window: "window-1"})}, dir
+}
+
+func TestV02CachedThemeAppliesUntilADaemonReportsOne(t *testing.T) {
+	silent := state.Snapshot{Endpoints: []state.EndpointView{{ID: "a", Label: "A"}}}.View()
+	a, win, dir := cachedThemeApp(t, "soft-day")
+	if got := a.themeFor(silent, win, look{dark: true}); got != theme.SoftDay {
+		t.Fatalf("the cached soft-day theme resolved to %v on a dark system", got)
+	}
+	if got := a.themeFor(silent, win, look{dark: true, contrast: true}); got != theme.SoftDay.WithHighContrast() {
+		t.Fatalf("the cached theme with high contrast resolved to %v", got)
+	}
+	a.theme.writes.Wait()
+	if got := readPreference(dir, themeFile); got != "soft-day" {
+		t.Fatalf("reading the cache rewrote it as %q", got)
+	}
+	if got := a.themeFor(themeSnapshot(), win, look{dark: false}); got != theme.Night {
+		t.Fatalf("the daemon night theme resolved to %v", got)
+	}
+	a.theme.writes.Wait()
+	if got := readPreference(dir, themeFile); got != "night" {
+		t.Fatalf("the daemon setting left the cache at %q, want night", got)
+	}
+}
+
+func TestV02UnknownCachedThemeDisplaysAsAutoAndIsNotWrittenBack(t *testing.T) {
+	silent := state.Snapshot{Endpoints: []state.EndpointView{{ID: "a", Label: "A"}}}.View()
+	a, win, dir := cachedThemeApp(t, "sepia")
+	if got := a.themeFor(silent, win, look{dark: true}); got != theme.Night {
+		t.Fatalf("an unknown cached theme resolved to %v on a dark system, want night", got)
+	}
+	if got := a.themeFor(silent, win, look{dark: false}); got != theme.Day {
+		t.Fatalf("an unknown cached theme resolved to %v on a light system, want day", got)
+	}
+	a.theme.writes.Wait()
+	if got := readPreference(dir, themeFile); got != "sepia" {
+		t.Fatalf("the unknown cached theme was rewritten as %q without a user action", got)
+	}
+}
+
+func TestV02UnknownDaemonThemeCachesOnlyARegisteredSetting(t *testing.T) {
+	a, win, dir := cachedThemeApp(t, "")
+	v := state.Snapshot{Endpoints: []state.EndpointView{{ID: "a", Label: "A", Settings: []rpc.Setting{{Key: "theme", Value: "/home/test/project"}}}}}.View()
+	if got := a.themeFor(v, win, look{dark: true}); got != theme.Night {
+		t.Fatalf("an unknown daemon theme resolved to %v, want night", got)
+	}
+	a.theme.writes.Wait()
+	if got := readPreference(dir, themeFile); got != "auto" {
+		t.Fatalf("the cache holds %q, want the registered word auto and no daemon text", got)
 	}
 }

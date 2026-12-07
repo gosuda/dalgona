@@ -3,12 +3,16 @@ package daemon
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,10 +66,15 @@ func observeListen(t *testing.T) <-chan struct{} {
 
 func startRun(t *testing.T, home string) (context.CancelFunc, <-chan error) {
 	t.Helper()
+	return startGreeter(t, home, appHost)
+}
+
+func startGreeter(t *testing.T, home string, newHost HostFactory, after ...RecoveredFunc) (context.CancelFunc, <-chan error) {
+	t.Helper()
 	listening := observeListen(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
-	go func() { done <- Run(ctx, home, appHost, greet) }()
+	go func() { done <- Run(ctx, home, newHost, greet, after...) }()
 	select {
 	case err := <-done:
 		t.Fatalf("Run returned before it listened: %v", err)
@@ -158,5 +167,138 @@ func TestRunRejectsHostFailureBeforeTouchingSocket(t *testing.T) {
 	}
 	if data, err := os.ReadFile(marker); err != nil || string(data) != "held by another daemon" {
 		t.Fatalf("Run touched the socket path before holding the lock: %q, %v", data, err)
+	}
+}
+
+func TestRunCallsAfterRecoveryCallbacksInOrderBesideAcceptAndWaitsForThem(t *testing.T) {
+	home := shortHome(t)
+	t.Setenv("DALGONA_HOME", home)
+	var built *agent.Host
+	var returned, closedEarly atomic.Bool
+	newHost := func(ctx context.Context) (*agent.Host, func() error, error) {
+		host, closeHost, err := appHost(ctx)
+		built = host
+		return host, func() error {
+			closedEarly.Store(!returned.Load())
+			return closeHost()
+		}, err
+	}
+	calls, release := make(chan string, 2), make(chan struct{})
+	first := func(_ context.Context, host *agent.Host, err error) {
+		calls <- fmt.Sprintf("first, built host %t, recovery %v", host == built, err)
+		<-release
+	}
+	second := func(ctx context.Context, host *agent.Host, err error) {
+		calls <- fmt.Sprintf("second, built host %t, recovery %v", host == built, err)
+		<-ctx.Done()
+		time.Sleep(200 * time.Millisecond)
+		returned.Store(true)
+	}
+	cancel, done := startGreeter(t, home, newHost, first, second)
+	if got := awaitCall(t, calls); got != "first, built host true, recovery <nil>" {
+		t.Fatalf("first callback = %q", got)
+	}
+	if got := greeting(t, home); got != "ok" {
+		t.Fatalf("greeting while a callback blocks = %q, want ok", got)
+	}
+	select {
+	case got := <-calls:
+		t.Fatalf("%q ran before the first callback returned", got)
+	default:
+	}
+	close(release)
+	if got := awaitCall(t, calls); got != "second, built host true, recovery <nil>" {
+		t.Fatalf("second callback = %q", got)
+	}
+	stopRun(t, cancel, done)
+	if closedEarly.Load() || !returned.Load() {
+		t.Fatalf("Run closed the host before the callbacks returned: closed early %t, callbacks returned %t", closedEarly.Load(), returned.Load())
+	}
+}
+
+func awaitCall(t *testing.T, calls <-chan string) string {
+	t.Helper()
+	select {
+	case got := <-calls:
+		return got
+	case <-time.After(10 * time.Second):
+		t.Fatal("no after-recovery callback ran")
+		return ""
+	}
+}
+
+type brokenListener struct {
+	net.Listener
+	err error
+}
+
+func (l brokenListener) Accept() (net.Conn, error) { return nil, l.err }
+
+func TestRunStopsWithAnErrorWhenAcceptFails(t *testing.T) {
+	home := shortHome(t)
+	t.Setenv("DALGONA_HOME", home)
+	broken := errors.New("too many open files")
+	inner := listenFunc
+	listenFunc = func(home string) (net.Listener, error) {
+		listener, err := inner(home)
+		if err != nil {
+			return nil, err
+		}
+		return brokenListener{Listener: listener, err: broken}, nil
+	}
+	t.Cleanup(func() { listenFunc = inner })
+	err := Run(t.Context(), home, appHost, greet)
+	if err == nil || err.Error() != "daemon accept: too many open files" || !errors.Is(err, broken) {
+		t.Fatalf("Run with a failing accept = %v, want daemon accept: too many open files", err)
+	}
+	if _, statErr := os.Lstat(client.SocketPath(home)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("socket remains after Run stopped: %v", statErr)
+	}
+}
+
+func TestRunRemovesTheSocketOnlyAfterTheHostIsClosed(t *testing.T) {
+	home := shortHome(t)
+	t.Setenv("DALGONA_HOME", home)
+	var seen []string
+	observe := func(moment string) {
+		_, err := os.Lstat(client.SocketPath(home))
+		seen = append(seen, fmt.Sprintf("%s: socket present %t", moment, err == nil))
+	}
+	newHost := func(ctx context.Context) (*agent.Host, func() error, error) {
+		host, closeHost, err := appHost(ctx)
+		return host, func() error {
+			observe("before close")
+			defer observe("after close")
+			return closeHost()
+		}, err
+	}
+	cancel, done := startGreeter(t, home, newHost)
+	stopRun(t, cancel, done)
+	observe("after Run")
+	want := []string{"before close: socket present true", "after close: socket present true", "after Run: socket present false"}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("socket lifetime = %q, want %q", seen, want)
+	}
+}
+
+func TestRunRejectsALongSocketPathBeforeItTouchesTheHome(t *testing.T) {
+	limit := 108
+	if slices.Contains([]string{"darwin", "freebsd", "netbsd", "openbsd", "dragonfly"}, runtime.GOOS) {
+		limit = 104
+	}
+	home := filepath.Join(t.TempDir(), strings.Repeat("h", limit))
+	socket := home + string(filepath.Separator) + "dalgona.sock"
+	built := false
+	newHost := func(context.Context) (*agent.Host, func() error, error) {
+		built = true
+		return nil, nil, errors.New("host built")
+	}
+	err := Run(t.Context(), home, newHost, greet)
+	want := fmt.Sprintf("daemon socket path %s is %d bytes; the limit is %d; use a shorter home directory", socket, len(socket), limit)
+	if err == nil || err.Error() != want {
+		t.Fatalf("Run with a long home = %v, want %q", err, want)
+	}
+	if _, statErr := os.Lstat(home); built || !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("Run built the host (%t) or created the home (%v) before it checked the socket path", built, statErr)
 	}
 }

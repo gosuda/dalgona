@@ -14,6 +14,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -36,7 +37,14 @@ var menuEntries = [...]struct{ label, route string }{
 type threadMenu struct {
 	toggle widget.Clickable
 	items  [len(menuEntries)]widget.Clickable
+	list   layout.List
 	open   bool
+}
+
+type menu struct {
+	items  []button
+	list   *layout.List
+	bounds image.Rectangle
 }
 
 func (s *Shell) openTitle(f frame) string {
@@ -56,6 +64,9 @@ func (s *Shell) openTitle(f frame) string {
 func (s *Shell) headerTag(f frame) (Tag, bool) {
 	if f.open == nil || f.open.Opening {
 		return Tag{}, false
+	}
+	if stalled(f.open) {
+		return Tag{Word: Failed}, true
 	}
 	t := threadTag(f.open, f.endpoint.Phase)
 	t.Point = t.Word == Working && !s.modal() && !s.requestShowing()
@@ -168,7 +179,7 @@ func (s *Shell) statusBand(gtx layout.Context, f frame, compact bool) layout.Dim
 	}
 	queued := len(f.view.FollowUps(s.draftKey(s.open)))
 	gtx.Constraints.Min.X = 0
-	return s.band.layout(gtx, s.shaper, f.theme, statusValues(f.view, f.open, queued), compact)
+	return s.band.layout(gtx, s, f.theme, statusValues(f.view, f.open, queued), compact)
 }
 
 func (s *Shell) titleColumn(gtx layout.Context, f frame) layout.Dimensions {
@@ -216,7 +227,7 @@ func (s *Shell) stateLine(gtx layout.Context, f frame) layout.Dimensions {
 	items := []layout.Widget{}
 	if t, ok := s.headerTag(f); ok {
 		items = append(items, func(gtx layout.Context) layout.Dimensions {
-			return drawTag(gtx, tagDraw{shaper: s.shaper, name: f.theme, hue: f.theme.Point(s.open.Thread), tag: t, still: f.still})
+			return drawTag(gtx, tagDraw{shaper: s.shaper, name: f.theme, hue: f.theme.Point(s.open.Thread), tag: t, still: f.still, inactive: f.inactive})
 		})
 	}
 	if line := endpointLine(f); line != "" {
@@ -241,44 +252,53 @@ func endpointLine(f frame) string {
 func (s *Shell) menuButton(gtx layout.Context, f frame) layout.Dimensions {
 	toggle := button{click: &s.menu.toggle, label: menuLabel, id: "thread-commands", expandable: true, expanded: s.menu.open}
 	if !s.menu.open {
-		return s.dropdown(gtx, f, toggle, nil)
+		return s.dropdown(gtx, f, toggle, menu{})
 	}
 	items := make([]button, len(menuEntries))
 	for i, e := range menuEntries {
 		items[i] = button{click: &s.menu.items[i], label: e.label, role: platform.RoleMenuItem}
 	}
-	return s.dropdown(gtx, f, toggle, items)
+	return s.dropdown(gtx, f, toggle, menu{items: items, list: &s.menu.list})
 }
 
-func (s *Shell) dropdown(gtx layout.Context, f frame, toggle button, items []button) layout.Dimensions {
+func (s *Shell) dropdown(gtx layout.Context, f frame, toggle button, m menu) layout.Dimensions {
 	dims := s.control(gtx, f.palette, toggle)
-	if len(items) == 0 {
+	if len(m.items) == 0 {
 		return dims
 	}
-	m := op.Record(gtx.Ops)
+	card := op.Record(gtx.Ops)
 	func() {
 		defer op.Offset(image.Pt(0, dims.Size.Y+dp(gtx, theme.Space1))).Push(gtx.Ops).Pop()
-		s.menuCard(gtx, f, items)
+		s.menuCard(gtx, f, m)
 	}()
-	op.Defer(gtx.Ops, m.Stop())
+	op.Defer(gtx.Ops, card.Stop())
 	return dims
 }
 
-func (s *Shell) menuCard(gtx layout.Context, f frame, items []button) layout.Dimensions {
+func (s *Shell) menuCard(gtx layout.Context, f frame, m menu) layout.Dimensions {
 	p := f.palette
 	pad := dp(gtx, theme.Space2)
 	inner := gtx
 	inner.Constraints.Min = image.Point{}
+	if !m.bounds.Empty() {
+		inner.Constraints.Max = image.Pt(max(0, m.bounds.Dx()-2*pad), max(dp(gtx, theme.ControlHeight), m.bounds.Max.Y-2*pad))
+	}
+	wide := 0
+	for _, b := range m.items {
+		wide = max(wide, b.width(inner, s.shaper, p))
+	}
+	m.list.Axis = layout.Vertical
 	call, dims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
-		children := make([]layout.FlexChild, len(items))
-		for i, b := range items {
-			children[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.control(gtx, p, b)
-			})
-		}
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		return m.list.Layout(gtx, len(m.items), func(gtx layout.Context, i int) layout.Dimensions {
+			b := m.items[i]
+			b.wide = wide
+			return access.Scrollable(gtx, m.list, i, func(gtx layout.Context) layout.Dimensions { return s.control(gtx, p, b) })
+		})
 	})
 	size := dims.Size.Add(image.Pt(2*pad, 2*pad))
+	if !m.bounds.Empty() {
+		defer op.Offset(image.Pt(max(m.bounds.Min.X, min(0, m.bounds.Max.X-size.X)), 0)).Push(gtx.Ops).Pop()
+	}
 	card := image.Rectangle{Max: size}
 	giodraw.FillRRect(gtx, p.Surface, card, dp(gtx, theme.RadiusCard))
 	giodraw.StrokeRRect(gtx, p.Line, card, dp(gtx, theme.RadiusCard), dp(gtx, theme.BorderWidth))

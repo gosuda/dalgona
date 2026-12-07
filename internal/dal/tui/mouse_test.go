@@ -1,6 +1,7 @@
 package tui
 
 import (
+	json "encoding/json/v2"
 	"fmt"
 	"strings"
 	"testing"
@@ -73,5 +74,95 @@ func TestClickSelectsNothing(t *testing.T) {
 	}
 	if !strings.Contains(m.View().Content, "item 000") {
 		t.Fatal("click moved the window")
+	}
+}
+
+func TestWheelScrollsReview(t *testing.T) {
+	t.Parallel()
+	m := reviewModel(t, 80, 300)
+	m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
+	m = rawUpdate(t, m, press('g', 0, "g"))
+	if got := m.review.view.YOffset(); got != 0 {
+		t.Fatalf("review offset after g = %d, want 0", got)
+	}
+	top := m.View().Content
+	m = rawUpdate(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
+	down := m.review.view.YOffset()
+	if down <= 0 {
+		t.Fatalf("review offset after wheel down = %d, want it below the first row", down)
+	}
+	if m.View().Content == top {
+		t.Fatal("wheel down left the review rows unchanged")
+	}
+	m = rawUpdate(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
+	if got := m.review.view.YOffset(); got != 0 {
+		t.Fatalf("review offset after wheel up = %d, want 0", got)
+	}
+	if m.View().Content != top {
+		t.Fatal("wheel up did not return the review to its first rows")
+	}
+}
+
+func TestOtherPanelsIgnoreWheel(t *testing.T) {
+	t.Parallel()
+	sized := func() model {
+		m := newTestModel(&fakeCaller{}, Options{})
+		m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+		return m
+	}
+	command := strings.TrimSuffix(strings.Repeat("echo a long line of the command\n", 12), "\n")
+	request, err := json.Marshal(map[string]any{"threadId": "t1", "turnId": "turn-1", "itemId": "c1", "startedAtMs": 1, "command": command, "reason": "verify"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name  string
+		open  func() model
+		check func(*testing.T, model)
+	}{
+		{"settings", func() model { return openSettingsPanel(t, sized(), "on-request") }, func(t *testing.T, m model) {
+			if m.settings == nil || m.settings.focus != 0 {
+				t.Fatalf("settings after the wheel = %#v, want the panel open on its first row", m.settings)
+			}
+		}},
+		{"approval", func() model {
+			m, _ := drive(t, sized(), serverRequestMsg{method: "item/commandExecution/requestApproval", answer: make(chan requestAnswer, 1), params: request})
+			return m
+		}, func(t *testing.T, m model) {
+			if len(m.approvals) != 1 || m.approvals[0].scroll != 0 {
+				t.Fatalf("approvals after the wheel = %#v, want one card at its first row", m.approvals)
+			}
+		}},
+		{"confirm", func() model {
+			m := sized()
+			m.thread.id = "t1"
+			m.openRevert("turn-9", "work")
+			return m
+		}, func(t *testing.T, m model) {
+			if m.confirm == nil || m.confirm.scroll != 0 {
+				t.Fatalf("confirm after the wheel = %#v, want it open at its first row", m.confirm)
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertWheelIgnored(t, tc.open(), tc.check)
+		})
+	}
+}
+
+func assertWheelIgnored(t *testing.T, m model, check func(*testing.T, model)) {
+	t.Helper()
+	before := m.View().Content
+	for _, button := range []tea.MouseButton{tea.MouseWheelDown, tea.MouseWheelDown, tea.MouseWheelUp} {
+		var command tea.Cmd
+		m, command = drive(t, m, tea.MouseWheelMsg{Button: button})
+		if command != nil {
+			t.Fatal("the wheel produced a command")
+		}
+		check(t, m)
+		if got := m.View().Content; got != before {
+			t.Fatalf("the wheel changed the panel:\nbefore:\n%s\nafter:\n%s", before, got)
+		}
 	}
 }

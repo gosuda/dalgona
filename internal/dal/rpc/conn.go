@@ -501,13 +501,24 @@ func (c *Conn) dispatchClientRequest(e envelope) {
 }
 
 func (c *Conn) cancelClientRequest(e envelope) {
-	if e.Method != "serverRequest/resolved" {
+	method, params := e.Method, e.Params
+	if method == MethodEvent {
+		var event struct {
+			Method string         `json:"method"`
+			Params jsontext.Value `json:"params"`
+		}
+		if err := json.Unmarshal(params, &event); err != nil {
+			return
+		}
+		method, params = event.Method, event.Params
+	}
+	if method != "serverRequest/resolved" {
 		return
 	}
 	var n struct {
 		RequestID string `json:"requestId"`
 	}
-	if err := json.Unmarshal(e.Params, &n); err != nil || n.RequestID == "" {
+	if err := json.Unmarshal(params, &n); err != nil || n.RequestID == "" {
 		return
 	}
 	idv, err := json.Marshal(n.RequestID)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -97,22 +98,32 @@ func (w *workerProcess) read(stdout *os.File) {
 	var scratch []byte
 	for {
 		env, payload, err := readFrameInto(stdout, ReplyFrameLimit, &scratch)
-		borrowed := err == nil && clipboardChunk(env)
-		select {
-		case w.frames <- frame{env: env, payload: payload, err: err, borrowed: borrowed}:
-		case <-w.stop:
+		if errors.Is(err, io.EOF) {
 			return
 		}
-		if err != nil {
+		if !w.deliver(frame{env: env, payload: payload, err: err, borrowed: err == nil && clipboardChunk(env)}) {
 			return
 		}
-		if borrowed {
-			select {
-			case <-w.drained:
-			case <-w.stop:
-				return
-			}
-		}
+	}
+}
+
+func (w *workerProcess) deliver(f frame) bool {
+	select {
+	case w.frames <- f:
+	case <-w.stop:
+		return false
+	}
+	if f.err != nil {
+		return false
+	}
+	if !f.borrowed {
+		return true
+	}
+	select {
+	case <-w.drained:
+		return true
+	case <-w.stop:
+		return false
 	}
 }
 

@@ -25,16 +25,24 @@ type FileFilter struct {
 	Extensions []string
 }
 
+type DialogChoice struct {
+	Label   string
+	Options []string
+	Default int
+}
+
 type DialogRequest struct {
 	Kind          DialogKind
 	Title         string
 	Filters       []FileFilter
 	SuggestedName string
+	Choice        DialogChoice
 }
 
 type DialogResult struct {
 	Cancelled bool
 	Files     []string
+	Choice    int
 }
 
 func (r DialogRequest) Check() error {
@@ -50,7 +58,46 @@ func (r DialogRequest) Check() error {
 	case strings.ContainsAny(r.SuggestedName, `/\`+"\x00"):
 		return errors.New("dialog: the suggested name contains a path separator or NUL")
 	}
-	return checkFilters(r.Filters)
+	if err := checkFilters(r.Filters); err != nil {
+		return err
+	}
+	return r.Choice.check(r.Kind)
+}
+
+func (c DialogChoice) check(kind DialogKind) error {
+	if len(c.Options) > 0 && kind != DialogSaveFile {
+		return errors.New("dialog: only a save dialog offers a choice")
+	}
+	if len(c.Options) == 0 {
+		if c.Label != "" || c.Default != 0 {
+			return errors.New("dialog: a choice without options takes no label or default")
+		}
+		return nil
+	}
+	if err := c.checkLabels(); err != nil {
+		return err
+	}
+	_, err := c.Chosen(c.Default)
+	return err
+}
+
+func (c DialogChoice) checkLabels() error {
+	if c.Label == "" || strings.ContainsRune(c.Label, 0) {
+		return errors.New("dialog: name the choice with a label that has no NUL")
+	}
+	for _, option := range c.Options {
+		if option == "" || strings.ContainsRune(option, 0) {
+			return errors.New("dialog: each choice option needs a label that has no NUL")
+		}
+	}
+	return nil
+}
+
+func (c DialogChoice) Chosen(index int) (int, error) {
+	if index < 0 || index >= max(len(c.Options), 1) {
+		return 0, fmt.Errorf("dialog: choice %d is not one of the %d options", index, len(c.Options))
+	}
+	return index, nil
 }
 
 func checkFilters(filters []FileFilter) error {

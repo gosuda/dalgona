@@ -2,7 +2,10 @@ package snapshot
 
 import "errors"
 
-const ConsumerModel = "model"
+const (
+	ConsumerModel     = "model"
+	ConsumerEvaluator = "evaluator"
+)
 
 var ErrNoBoundary = errors.New("snapshot: no delivery boundary")
 

@@ -29,6 +29,11 @@ func TestModelPrintsAdvisorNoteOnce(t *testing.T) {
 	if strings.Contains(m.View().Content, "advisor") {
 		t.Fatalf("live advisor item rendered in the live view:\n%s", m.View().Content)
 	}
+	m, _ = drive(t, m, press('o', tea.ModCtrl, ""))
+	if m.review == nil || m.review.live != nil {
+		t.Fatalf("review opened on the running advisor item as its live entry: %#v", m.review)
+	}
+	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	m, command = drive(t, m, notificationMsg{method: "item/completed", params: schemaValue(t, "ItemCompletedNotification",
 		`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":`+advisorItem+`}`)})
 	if command != nil || len(m.live.items) != 0 {

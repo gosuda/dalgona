@@ -82,6 +82,14 @@ func TestPriceForPrefersConfiguredPrice(t *testing.T) {
 	}
 }
 
+func TestPresetPriceFollowsTheDatedArgonChange(t *testing.T) {
+	t.Parallel()
+	want := Price{InputMicros: 4_000_000, OutputMicros: 20_000_000, CacheReadMicros: 200_000, CacheWriteMicros: 4_000_000}
+	if got, ok := PriceFor("google/gemini-4-argon", nil); !ok || got != want {
+		t.Fatalf("PriceFor(google/gemini-4-argon) = %+v, %v, want %+v", got, ok, want)
+	}
+}
+
 func TestPriceForUnknownModel(t *testing.T) {
 	t.Parallel()
 	if price, ok := PriceFor("openai/not-a-model", nil); ok || price != (Price{}) {

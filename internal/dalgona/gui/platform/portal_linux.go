@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -38,6 +39,25 @@ type portalFilter struct {
 	Patterns []portalPattern
 }
 
+type portalChoiceOption struct {
+	ID    string
+	Label string
+}
+
+type portalChoice struct {
+	ID      string
+	Label   string
+	Options []portalChoiceOption
+	Default string
+}
+
+type portalChosen struct {
+	ID    string
+	Value string
+}
+
+const portalChoiceID = "choice"
+
 type portalCall struct {
 	method  string
 	args    []any
@@ -57,7 +77,7 @@ func PortalDialog(ctx context.Context, conn *dbus.Conn, parent string, req Dialo
 	if err != nil {
 		return DialogResult{}, err
 	}
-	return dialogResult(answer)
+	return dialogResult(answer, req.Choice)
 }
 
 func askPortal(ctx context.Context, conn *dbus.Conn, call portalCall) (portalAnswer, error) {
@@ -151,7 +171,40 @@ func fileChooserCall(parent string, req DialogRequest) portalCall {
 		call.options["current_name"] = dbus.MakeVariant(req.SuggestedName)
 		call.method = portalFileChooser + ".SaveFile"
 	}
+	if len(req.Choice.Options) > 0 {
+		call.options["choices"] = dbus.MakeVariant([]portalChoice{portalChoiceOf(req.Choice)})
+	}
 	return call
+}
+
+func portalChoiceOf(c DialogChoice) portalChoice {
+	options := make([]portalChoiceOption, len(c.Options))
+	for i, label := range c.Options {
+		options[i] = portalChoiceOption{ID: strconv.Itoa(i), Label: label}
+	}
+	return portalChoice{ID: portalChoiceID, Label: c.Label, Options: options, Default: strconv.Itoa(c.Default)}
+}
+
+func portalChoiceResult(results map[string]dbus.Variant, c DialogChoice) (int, error) {
+	raw, ok := results["choices"]
+	if !ok || len(c.Options) == 0 {
+		return c.Default, nil
+	}
+	var chosen []portalChosen
+	if err := raw.Store(&chosen); err != nil {
+		return 0, fmt.Errorf("read the portal choice: %w", err)
+	}
+	for _, answer := range chosen {
+		if answer.ID != portalChoiceID {
+			continue
+		}
+		index, err := strconv.Atoi(answer.Value)
+		if err != nil {
+			return 0, fmt.Errorf("the portal returned the unknown choice %q", answer.Value)
+		}
+		return c.Chosen(index)
+	}
+	return c.Default, nil
 }
 
 func portalFilters(filters []FileFilter) []portalFilter {
@@ -201,7 +254,7 @@ func awaitPortalResponse(ctx context.Context, conn *dbus.Conn, handle dbus.Objec
 	}
 }
 
-func dialogResult(answer portalAnswer) (DialogResult, error) {
+func dialogResult(answer portalAnswer, choice DialogChoice) (DialogResult, error) {
 	switch answer.code {
 	case portalResponseSuccess:
 	case portalResponseCancelled:
@@ -209,21 +262,33 @@ func dialogResult(answer portalAnswer) (DialogResult, error) {
 	default:
 		return DialogResult{}, errPortalEnded
 	}
-	raw, ok := answer.results["uris"]
+	files, err := portalFiles(answer.results)
+	if err != nil {
+		return DialogResult{}, err
+	}
+	picked, err := portalChoiceResult(answer.results, choice)
+	if err != nil {
+		return DialogResult{}, err
+	}
+	return DialogResult{Files: files, Choice: picked}, nil
+}
+
+func portalFiles(results map[string]dbus.Variant) ([]string, error) {
+	raw, ok := results["uris"]
 	if !ok {
-		return DialogResult{}, errPortalEnded
+		return nil, errPortalEnded
 	}
 	var uris []string
 	if err := raw.Store(&uris); err != nil || len(uris) == 0 {
-		return DialogResult{}, errPortalEnded
+		return nil, errPortalEnded
 	}
 	files := make([]string, 0, len(uris))
 	for _, uri := range uris {
 		path, err := LocalFile(uri)
 		if err != nil {
-			return DialogResult{}, err
+			return nil, err
 		}
 		files = append(files, path)
 	}
-	return DialogResult{Files: files}, nil
+	return files, nil
 }

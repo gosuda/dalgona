@@ -308,12 +308,17 @@ func entryTitle(text string) string {
 }
 
 func (m *model) settle() tea.Cmd {
+	anchor := m.anchorState()
+	if anchor.yielded && !m.turnLive() {
+		anchor.yielded, anchor.needed = false, true
+	}
 	geometry := m.currentGeometry()
 	if geometry == m.out.geometry {
 		return nil
 	}
+	anchor.yielded = m.yieldsDock(geometry)
+	anchor.needed = anchor.needed || !anchor.yielded
 	m.out.geometry = geometry
-	m.anchorState().needed = true
 	m.out.settling = true
 	m.out.settleN++
 	n := m.out.settleN
@@ -559,6 +564,24 @@ func (m *model) renderRow(r row) []string {
 	return append(out, "")
 }
 
+func (m *model) renderPrompt(text string) []string {
+	s := &m.screen
+	bold := sgr(append([]string{"1"}, s.theme.codes(roleText)...))
+	lead := s.theme.promptMark(threadHue(m.thread.id)) + " "
+	var out []string
+	for _, line := range textLines(text) {
+		for _, part := range s.wrap(line, max(1, terminalWidth(s.width)-rowLeadCells)) {
+			if part == "" {
+				out = append(out, strings.TrimRight(lead, " "))
+			} else {
+				out = append(out, lead+bold+strings.ReplaceAll(part, reset, reset+bold)+reset)
+			}
+			lead = strings.Repeat(" ", rowLeadCells)
+		}
+	}
+	return append(out, "")
+}
+
 func (m *model) rowBody(text string, indent, width int) []string {
 	var out []string
 	for _, part := range m.screen.wrap(text, width) {
@@ -587,14 +610,10 @@ func (m *model) rowState(word string) string {
 }
 
 func (m *model) stateText(word string) string {
-	t := m.screen.theme
-	switch word {
-	case "Failed":
-		return t.paintBold(roleFailedText, word)
-	case "Working":
-		return t.paint(roleText, word)
+	if word == "Failed" {
+		return m.screen.theme.paintBold(roleFailedText, word)
 	}
-	return t.paint(roleDim, word)
+	return m.screen.theme.paint(roleDim, word)
 }
 
 func statusWord(status string) string {
@@ -663,7 +682,6 @@ func changeLabel(kind string) string {
 func (m *model) changeRow(change rpc.FileChange, state, level string) row {
 	r := row{label: changeLabel(change.Kind), subject: change.Path, state: state}
 	if change.DiffOmitted {
-		r.meta = "diff omitted"
 		r.body = []string{"diff omitted, larger than 1 MiB"}
 		return r
 	}
@@ -673,41 +691,21 @@ func (m *model) changeRow(change rpc.FileChange, state, level string) row {
 }
 
 func (m *model) diffBody(diff, level string) []string {
-	lines := textLines(diff)
+	rows := parseDiff(diff)
+	width := numberWidth(rows)
 	cut := 0
-	if level != verbosityHigh && len(lines) > diffPreviewLines {
-		cut = len(lines) - diffPreviewLines
-		lines = lines[:diffPreviewLines]
+	if level != verbosityHigh && len(rows) > diffPreviewLines {
+		cut = len(rows) - diffPreviewLines
+		rows = rows[:diffPreviewLines]
 	}
-	index := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "@@") })
-	if index < 0 {
-		index = len(lines)
-	}
-	t := m.screen.theme
-	out := make([]string, 0, len(lines)+1)
-	for _, line := range lines[:index] {
-		out = append(out, t.paint(roleDim, line))
-	}
-	for _, line := range lines[index:] {
-		out = append(out, m.diffLine(line))
+	out := make([]string, 0, len(rows)+1)
+	for _, r := range rows {
+		out = append(out, m.diffRowText(r, width))
 	}
 	if cut > 0 {
-		out = append(out, t.paint(roleDim, fmt.Sprintf("… %d more lines · ctrl+o", cut)))
+		out = append(out, m.screen.theme.paint(roleDim, fmt.Sprintf("… %d more lines · ctrl+o", cut)))
 	}
 	return out
-}
-
-func (m *model) diffLine(line string) string {
-	t := m.screen.theme
-	switch {
-	case strings.HasPrefix(line, "@@"):
-		return t.paint(roleDim, line)
-	case strings.HasPrefix(line, "+"):
-		return t.paint(roleAddedText, line)
-	case strings.HasPrefix(line, "-"):
-		return t.paint(roleFailedText, line)
-	}
-	return line
 }
 
 func (m *model) renderFileChange(item rpc.Item, level string) []string {
@@ -838,11 +836,11 @@ func (m *model) renderDynamic(item rpc.Item, level string) []string {
 }
 
 func (m *model) renderItem(item rpc.Item, level string) []string {
+	raw := item.Text
 	item = sanitizeItem(item)
 	switch item.Type {
 	case "userMessage":
-		mark := m.screen.theme.hueText(threadHue(m.thread.id), "›")
-		return m.renderRow(row{mark: mark, body: textLines(markKeywords(item.Text, spansOf(item.Keywords), m.screen.theme))})
+		return m.renderPrompt(markKeywords(item.Text, sanitizedSpans(raw, item.Text, spansOf(item.Keywords)), m.screen.theme))
 	case "agentMessage":
 		if strings.TrimSpace(item.Text) == "" {
 			return nil

@@ -457,12 +457,7 @@ func (h *Host) contextOverrides() map[string]int {
 }
 
 func (h *Host) ResolveRole(ctx context.Context, role, threadModel string) (string, error) {
-	switch role {
-	case "smol":
-		role = cmp.Or(h.Config().Roles.Smol, role)
-	case "slow":
-		role = cmp.Or(h.Config().Roles.Slow, role)
-	}
+	role = cmp.Or(h.Config().Roles.Configured(role), role)
 	provider, _, err := model.ParseModelID(threadModel)
 	if err != nil {
 		return "", err

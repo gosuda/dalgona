@@ -26,6 +26,37 @@ const choiceParams = `{"threadId":"t1","turnId":"u1","itemId":"a1","isBlocking":
 
 const freeParams = `{"threadId":"t1","turnId":"u1","itemId":"a1","isBlocking":true,"questions":[{"id":"q1","header":"Name","question":"What should the release be called?","isOther":false,"isSecret":false,"multiSelect":false,"options":null}]}`
 
+const lookAlikeParams = `{"threadId":"t1","turnId":"u1","itemId":"a1","isBlocking":true,"questions":[{"id":"q1","header":"Pick\u202eone","question":"Go\u0007on?","isOther":false,"isSecret":false,"multiSelect":false,"options":[` +
+	`{"label":"Yes","description":"Plain\u2066."},` +
+	`{"label":"Yes\u200b","description":"Hidden.","preview":"a\tb\u001b[31mc\u202e"}]}]}`
+
+func TestQuestionCardEscapesHiddenScalarsAndSubmitsTheExactLabel(t *testing.T) {
+	h := newHarness(t)
+	sc, _ := questionScene(lookAlikeParams)
+	h.frame(sc)
+	for _, want := range []string{"Pick<U+202E>one", "Go<U+0007>on?", "Plain<U+2066>.", "Yes", "Yes<U+200B>"} {
+		if !h.showsExactly(want) {
+			t.Fatalf("the card omits %q; labels %q", want, h.labels())
+		}
+	}
+	h.must("Yes", semantic.RadioButton)
+	h.click("Yes<U+200B>", semantic.RadioButton)
+	h.frame(sc)
+	if !h.showsExactly("a    bc<U+202E>") {
+		t.Fatalf("the preview is not projected as a block; labels %q", h.labels())
+	}
+	for _, n := range h.nodes {
+		if shown := n.Desc.Label + n.Desc.Description; strings.ContainsAny(shown, "\u202e\u2066\u200b\x07\x1b\t") {
+			t.Fatalf("a raw control, bidi or zero-width scalar reached the display: %q", shown)
+		}
+	}
+	h.click("Submit", semantic.Button)
+	h.frame(sc)
+	if got := answersOf(t, h.onlyAnswer().Result)["q1"]; !slices.Equal(got, []string{"Yes\u200b"}) {
+		t.Fatalf("submitted %q, want the exact offered label", got)
+	}
+}
+
 func questionScene(params string) (scene, state.RequestView) {
 	rv := request("ask", methodQuestion, 1, params)
 	return sceneWith(thread(rv)), rv

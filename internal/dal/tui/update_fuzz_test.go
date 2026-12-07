@@ -464,7 +464,8 @@ func fuzzResult(s *fuzzSession, r *fuzzReader, settle bool) {
 }
 
 func fuzzDisconnect(s *fuzzSession, _ *fuzzReader, settle bool) {
-	s.send(disconnectedMsg{err: errFuzz}, settle)
+	s.m = loseLink(s.t, s.m, errFuzz)
+	s.send(flushMsg{}, settle)
 }
 
 func fuzzTick(s *fuzzSession, _ *fuzzReader, settle bool) {

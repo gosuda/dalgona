@@ -9,23 +9,26 @@ These requirements do not assert that the existing TUI already conforms.
 
 ## Entry point
 
-`Run(ctx, conn, opts)` dials `conn` with `rpc.Dial(ctx, conn, handler)`. `rpc.Dial` takes a context as its first argument. Cancelling it ends the handler and request contexts that the client derives from it. The RPC client delivers notifications and server requests in arrival order. Its dispatch queue holds 256 messages. Each message goes to the Bubble Tea program as one message.
+`Run(ctx, open, opts)` calls `open` with the handlers for phase changes, notifications, and server requests. `open` returns the set of machines. `Run` dials no connection. The TUI connects the initial machine when the program starts. For `dal`, `Local(dial)` gives a set that holds one machine, `local`. To connect that machine, the set calls `dial` and gives the result to `rpc.Dial(ctx, conn, handler)`. `rpc.Dial` takes a context as its first argument. Cancelling it ends the handler and request contexts that the client derives from it. The RPC client delivers notifications and server requests in arrival order. Its dispatch queue holds 256 messages. Each message goes to the Bubble Tea program as one message.
 
 `Options` fields:
 
-- `OnStatus func(Status)`: called after each state change and each applied notification. `Status` holds `State`, `Seq`, and `ThreadID`. `Seq` is the highest `seq` seen in `thread/status/changed` for the current thread. That `seq` is the journal sequence of the event that changed the status. `Seq` resets to 0 when the TUI's thread changes, because each thread has its own journal.
+- `OnStatus func(Status)`: called after each state change and each applied notification. `Status` holds `Endpoint`, `Remote`, `State`, `Seq`, and `ThreadID`. `Endpoint` is the identifier of the machine. `Remote` is the name of a remote machine, and it is empty for a local machine. `Seq` is the highest `seq` seen in `thread/status/changed` for the current thread. That `seq` is the journal sequence of the event that changed the status. `Seq` resets to 0 when the TUI's thread changes, because each thread has its own journal.
 - `OnChildSpawned func(childID, cwd string)`: called once for each `dalgona/thread/childSpawned {threadId, childId, cwd}` whose `threadId` is the TUI's thread.
 - `Input` and `Output` are terminal streams. Empty fields use the process terminal.
 - `ThreadID`: when set, startup calls `thread/resume` with turns included. When empty, startup calls `thread/start`.
+- `Latest`: when set, startup calls `thread/list` with limit 1 and resumes that thread. With no earlier thread, the TUI MUST show `No earlier thread on this machine; use /new to start one` and MUST start no thread.
+- `InitialMachine`: the identifier of the machine that the TUI selects when it starts. When empty, the TUI selects the first machine of the set. `ThreadID`, `Latest`, `Model`, `Approval`, and `Sandbox` apply only to this machine.
 - `Model`, `Approval`, `Sandbox`: option values for `thread/start`, `turn/start`, and the status band. An empty model omits `model` from `thread/start`, and the band then shows the model that the server reports. A model chosen with `/model` is sent as `model` on the next `turn/start`, and it applies to that turn and later turns of the thread. Without `--approval`, the TUI MUST omit `approvalPolicy` from `thread/start`, so the configured approval applies. The status band MUST show the approval that the server reports for the thread. The sandbox default is `workspace-write`. Approval `yolo` MUST force sandbox `off`. `thread/start` maps approval `yolo` to `never`, `ask` to `untrusted`, and `auto` to `on-request`. It maps sandbox `off` to `danger-full-access` and other values to `workspace-write`.
-- `Cwd`: the client working directory. Every `thread/start` MUST send it as `cwd`.
+- `Cwd`: the client working directory. Every `thread/start` on a local machine MUST send it as `cwd`.
+- `ExplicitCwd`: set when the user gave `-C`. A `thread/start` on a remote machine MUST send `Cwd` only when `ExplicitCwd` is set on the initial machine.
 - `Width`, `Height`: the terminal size when the output is not a terminal. Both MUST be positive to apply.
 
-The `dal` and `dalgona` commands MUST NOT start the interface when stdout is not a terminal. They MUST print `<product>: the interactive interface needs a terminal on stdout; use -p <prompt> for one turn` as one line on stderr, and MUST exit with status 1. The refusal MUST write nothing to stdout and MUST send no request on `conn`. The commands MUST close `conn` after the refusal. The check runs after the commands dial and resolve `-c`, so an error from either replaces the refusal.
+The `dal` and `dalgona` commands MUST NOT start the interface when stdout is not a terminal. They MUST print `<product>: the interactive interface needs a terminal on stdout; use -p <prompt> for one turn` as one line on stderr, and MUST exit with status 1. The refusal MUST write nothing to stdout. The check MUST run before the commands call `open`. The commands MUST NOT dial a connection before the refusal. They MUST NOT send a request before the refusal. A dial error or a `-c` error MUST NOT replace the refusal.
 
-Startup runs these requests in order: `initialize` with client name `dalgona`, the `initialized` notification, `dalgona/settings/read`, `dalgona/keywords/list` (once per connection), `model/list`, then the thread open call. When `icons` is `auto` under kitty, the client also sends the terminal query named in Icons. `Run` returns nil when the user quits or `ctx` ends. On return, `Run` MUST close the RPC connection.
+Startup runs these requests in order: `initialize` with client name `dalgona`, the `initialized` notification, `dalgona/settings/read`, `dalgona/keywords/list` (once per connection), `model/list`, then the thread open call. When `icons` is `auto` under kitty, the client also sends the terminal query named in Icons. `Run` returns nil when the user quits or `ctx` ends. On return, `Run` MUST close the set of machines, and the set closes each RPC connection.
 
-After `initialize` succeeds, the client MUST print one welcome row with the product, version, model, and working directory. A home directory MUST show as `~`. The welcome row MUST use only bold and dim text. When `initialize` fails, the client MUST print the welcome row with the error on one line. Quit MUST print one exit row. The exit row MUST name the thread and the `--resume` command, or say that no thread was started. The client MUST print the exit row before it returns `tea.Quit`, unless the window height is 0. While the client leaves, the view MUST be one blank row.
+After `initialize` succeeds, the client MUST print one welcome entry of two rows. The first row MUST show the product, version, model, and working directory. The second row MUST read `Type a prompt · / commands · ? keys`. A home directory MUST show as `~`. The welcome rows MUST use only bold and dim text. When `initialize` fails, the client MUST print the welcome entry as one row with the error. Quit MUST print one exit row. The exit row MUST name the thread and the `--resume` command, or say that no thread was started. The client MUST print the exit row before it returns `tea.Quit`, unless the window height is 0. While the client leaves, the view MUST be one blank row.
 
 The client MUST paint the product mark at the lower right of the screen when the terminal can show images. Detection MUST read only the terminal environment. `TMUX` or `STY` set selects no mark. An empty or `dumb` `TERM` selects no mark. A `TERM` that names kitty or ghostty, a set `KITTY_WINDOW_ID`, or a set `WEZTERM_PANE` selects the kitty graphics protocol. A `TERM_PROGRAM` of `iTerm.app`, or a set `ITERM_SESSION_ID`, selects inline images. When both apply, the kitty graphics protocol wins. Every other environment MUST show no mark and MUST emit zero control bytes for it. The mark MUST come from the rasterized brand assets embedded in the binary, at 8 rows with aspect preserved. An unknown product MUST show no mark. A terminal without image support shows only the product wordmark in the band.
 
@@ -67,7 +70,7 @@ A notice or a settings error cut in the live row MUST also print once as a row w
 
 A thread status object maps to a state. `active` with the flag `waitingOnApproval` gives `awaiting approval`. `active` with the flag `waitingOnUserInput` gives `awaiting input`. Any other `active` gives `running`. `systemError` gives `failed`. `idle` and `notLoaded` give `idle`. A turn status maps as follows: `inProgress` gives `running`, `interrupted` gives `interrupted`, `failed` gives `failed`, and `completed` gives `idle`. The `/resume` list panel shows each thread's mapped state.
 
-Each `/resume` list row shows a date between the title and the state. The date field is 7 cells wide and right aligned in dim text. A timestamp in the current year shows `MM-DD`. A timestamp in any other year shows `YYYY-MM`. The client captures the clock once for the whole list and converts each timestamp to that clock's location. The row reads `updatedAt` first, then `createdAt`. A missing or invalid timestamp leaves the field blank, and the state keeps its column.
+The title of a `/resume` list row MUST be the thread name. For a thread with no name, the title MUST be the thread preview. For a thread with no name and no preview, the title MUST be the thread id. The row MUST show the title after the sanitizer runs, with each run of whitespace collapsed to one space. Each `/resume` list row shows a date between the title and the state. The date field is 7 cells wide and right aligned in dim text. A timestamp in the current year shows `MM-DD`. A timestamp in any other year shows `YYYY-MM`. The client captures the clock once for the whole list and converts each timestamp to that clock's location. The row reads `updatedAt` first, then `createdAt`. A missing or invalid timestamp leaves the field blank, and the state keeps its column.
 
 An idle status that follows an interrupted or failed turn MUST keep that state until the next turn starts.
 
@@ -75,7 +78,7 @@ The TUI follows one thread. The first thread it sees, from a response or a notif
 
 A `/resume` or `/fork` load of another thread MUST print a separator row, `── <title> ──`, under the key `thread:<threadId>:<n>`. A `/new` load MUST print the row `started <title>` under the same key form. Earlier items of a long thread MUST print their cut note under the key `earlier:<threadId>:<n>`.
 
-When a read from `conn` fails, the TUI MUST enter `disconnected` and show `connection lost: <cause>; restart the TUI, then /resume <thread>`. A later notification MUST NOT leave `disconnected`.
+When the connection of `dal` ends, the TUI MUST enter `disconnected` and show `connection lost: <cause>; restart the TUI, then /resume <thread>`. When a read from the connection failed, `<cause>` MUST be that read error. In Dalgona, a machine that goes offline MUST enter `disconnected` and show `Machine <name>: offline: <cause>; use /machines to connect`. A later notification MUST NOT leave `disconnected`.
 
 ## Status band
 
@@ -117,7 +120,7 @@ The next provider usage report MUST replace the estimate.
 
 The client MUST round the cost to whole cents, half up, before it picks the form of the text. Below 100 dollars, the text MUST read `$<d>.<cc>`. From 100 dollars to below 10000 dollars, it MUST read `$<whole>`. From 10000 dollars, it MUST read `$9999+`. A partial cost MUST add `+` to the first two forms.
 
-When the row is too narrow, the client MUST drop whole items in this order: `folder`, `queue`, `cost`, `effort`, and `mark`. It MUST NOT drop `model`, `context`, `approval`, or `sandbox`. When those still do not fit, it MUST cut the `model` text with `...`.
+When the row is too narrow, the client MUST drop whole items in this order: `folder`, `queue`, `cost`, `effort`, and `mark`. It MUST NOT drop `model`, `context`, `approval`, or `sandbox`, except as the `machine` rule below states. When those still do not fit, it MUST cut the `model` text with `...`. The `machine` item of [Machines](#machines) outranks every other item. When the row still does not fit after that cut, the client MUST show the `machine` item alone, cut to the row.
 
 ## Machines
 
@@ -127,6 +130,7 @@ Dal MUST retain its local-only client without importing Dalgona packages.
 The local-only client MUST NOT offer remote onboarding controls.
 The `/machines` panel MUST list configured machines and their connection states.
 It MUST offer add, connect, select, disconnect, and status actions.
+The `/machines` command MUST accept the display label of a machine as its name.
 Machine selection MUST NOT reconnect or disconnect another machine.
 An explicit remote flag MUST select the initial machine, not limit the catalog to that machine.
 The Dalgona status band MUST show the local display label or `@<name>` and the connection phase, even when a thread cannot start.
@@ -188,6 +192,14 @@ A valid reply MUST place the dock at the physical bottom with relative cursor mo
 That placement MUST erase each dock row before it repaints that row.
 The client MUST NOT print blank history rows to place the dock.
 A stale reply or a changed frame MUST NOT move the dock.
+While a turn is live, a dock that shrinks MUST stay where it stands.
+This rule is the one exception to the rule that the dock is the last rows of the screen.
+A turn is live in `running`, `awaiting approval`, and `awaiting input`, and during a rate-limit wait.
+The client MUST NOT request the cursor position for that change.
+Committed rows then fill the rows that the dock freed, so no blank row separates them from the earlier rows.
+A later growth or shrink of the dock in that turn MUST NOT move it.
+When the turn ends, the client MUST place the dock at the physical bottom.
+A change of the window size MUST end the stay at once.
 The client MUST request plain cursor-position reports (`ESC[6n`).
 After a committed print, the client MUST reject row-one reports and request the position again.
 After the client rejects a reply that is not a row-one report, it MUST wait one second before it requests the position again.
@@ -272,7 +284,9 @@ A failed write MUST keep the model picker open and MUST show `Could not save` in
 
 The dalgona settings panel MUST list seven rows in this order: Approval, Verbosity, Theme, Icons, Status, Edit review, and Notifications.
 The dal settings panel MUST omit Edit review from display, navigation, and saves. It MUST keep the other rows in that order.
-While the Edit review row has focus, the detail area MUST show `Sends each edit's masked diff to the decider model.`. It MUST show no detail on any other row.
+While the Edit review row has focus, the detail area MUST show `Sends each edit's masked diff to the decider model.`.
+While the Icons row has focus, the detail area MUST show a glyph table. Its first row MUST name the columns `Unicode` and `Nerd`. The next rows MUST name Effort, Approval, Sandbox, Folder, Queue, and Context. Each of these rows MUST show the glyphs of its item in the two icon sets. The Context row MUST show the glyphs for 25 percent.
+The detail area MUST show no text on the Approval, Verbosity, Theme, and Notifications rows.
 Both products MUST keep the settings panel at 17 rows.
 Each settings row MUST show its label in the first column and its value after it. The focused row MUST show its label and its value in bold. A value that differs from the saved value MUST use the accent colour. The Status row MUST show `all shown` or `<n> hidden` for its value. Detail lines MUST use dim text.
 Up and Down MUST move between rows. Left and Right MUST change the value of a row. On Status, they MUST move between the status items.
@@ -286,7 +300,8 @@ A successful save that changes approval MUST show `saved; open threads keep thei
 Esc MUST restore the saved values and MUST close the settings panel.
 The login panel MUST list the providers from `dalgona/account/providers/list`. `/login <provider>` MUST open it at that provider's methods.
 A provider with the `apiKey` method MUST offer an `API key` method. ChatGPT MUST offer `Browser` and `Device code` methods.
-A provider that signs in from a shell MUST show the command to run there, and MUST offer no method.
+A provider that signs in from a shell MUST show the command to run there, and MUST offer no sign-in method.
+A provider that is signed in MUST offer a `Sign out` method after its sign-in methods. Enter on `Sign out` MUST send `account/logout` with the provider. On success, the notice MUST read `Signed out of <provider>. Run /login to sign in again`, and the panel MUST return to the provider list with that provider as `Not signed in`. A failed sign-out MUST keep the methods open with `Sign out failed: <cause>` in the panel. After the panel closed, it MUST show `Sign out failed: <cause>; run /login to retry`.
 The API key field MUST show one `*` for each rune. The key MUST NOT appear in a row, notice, history, or review.
 Enter on the API key field MUST send `account/login/start` with `type` `apiKey`. The panel MUST close when the provider accepts the key.
 A refused key MUST keep the field open with the error in the panel. Esc on the field MUST clear it and return to the methods.
@@ -322,7 +337,7 @@ The client cannot see a failed write to the terminal. A write that fails is ther
 ## Review
 
 `ctrl+o` MUST open the review on the newest entry. The review MUST show the full text of an entry, not its cut form. When a confirm panel is open and no decision card waits, `ctrl+o` MUST show the full confirm body in the review instead of the transcript.
-The review MUST close only on `esc`, `q`, or `ctrl+o`. A quit or suspend key MUST close the review first.
+The review MUST close only on `esc`, `q`, `ctrl+o`, a quit key, or a suspend key. The first Ctrl+C MUST close the review and then act as Ctrl+C at the prompt. Ctrl+Z MUST close the review before it suspends.
 Rows that finish while the review is open MUST wait, and they MUST print after the review closes.
 In a window of three rows or more, the review header MUST show the count of waiting rows. In a window of four rows or more, the footer MUST name the scroll keys and the entry keys.
 The review MUST have at most the larger of one row and the window height minus one rows. The review MUST keep one body row.
@@ -356,7 +371,7 @@ With no panel open, the composer MUST show the caret row. When the caret row is 
 Enter MUST send the prompt, except after a backslash and while the command palette lists a command.
 Enter after a backslash MUST replace the backslash with a newline.
 Shift+Enter and Ctrl+J MUST insert a newline.
-Alt+Enter MUST queue the draft as a follow-up, but while no turn runs, a draft the slash rule reads MUST run as Enter runs it.
+Alt+Enter MUST queue the draft as a follow-up, but while no turn runs, a draft the slash rule reads MUST run as Enter runs it. A follow-up MUST NOT hold an image chip. Alt+Enter on a draft that holds an image chip MUST keep the draft and MUST show `a follow-up cannot hold an image; press Enter to send the draft or remove the image`.
 Up MUST move the caret between wrapped rows. On the first row, Up MUST recall the previous history entry.
 Down MUST move the caret between wrapped rows. On the last row, Down MUST recall the next entry, and past the newest entry it MUST restore the draft with its chips.
 Home and End MUST move the caret to the start or end of its line.
@@ -364,6 +379,13 @@ Alt+Left and Alt+Right MUST move the caret by word.
 Ctrl+W MUST delete the word before the caret.
 Ctrl+U MUST delete from the start of the line to the caret.
 Ctrl+K MUST delete from the caret to the end of the line.
+Ctrl+- and Ctrl+_ MUST undo the last edit of the draft. Ctrl+^ and Ctrl+Shift+6 MUST redo the edit that the last undo took back.
+Each paste, each completion, each deletion, and each committed text of more than one grapheme cluster MUST be one undo step.
+Typed clusters that follow each other with no caret move between them MUST be one undo step.
+Undo and redo MUST restore the exact text, chips, and caret of that step. They MUST NOT normalize the text.
+A new edit MUST discard the redo steps.
+The draft MUST keep its 100 newest undo steps.
+A send, a history recall, and a cleared draft replace the whole draft. Each replacement of the whole draft MUST discard the undo steps.
 The history MUST hold the 200 newest prompts. It MUST skip a prompt equal to the one before it, and it MUST NOT hold a `/login` line.
 Ctrl+R MUST open a list panel titled `history` that lists the sent prompts, newest first.
 Ctrl+R MUST open no panel in shell mode.
@@ -420,6 +442,7 @@ A draft that Ctrl+C saves MUST decide whether the history sends the entry it rep
 A user message that starts with `/` MUST be sent unchanged from the history until the user edits its text, live or resumed.
 An image chip that enters a draft sent unchanged MUST count as an edit of its text.
 The slash rule MUST read only the typed text. A pasted line that starts with `/` or `//` MUST be sent unchanged.
+A paste of fewer than 10 lines that starts the draft with `/` MUST be sent unchanged until the user edits the draft.
 A paste over 1 MiB of UTF-8 MUST fail atomically with a notice that names the limit.
 This limit counts the incoming paste. Send limits MUST count the complete serialized candidate, including expanded text chips.
 Rejection MUST preserve the draft, selection, chips, and recoverable pasted text.
@@ -447,6 +470,7 @@ Esc MUST close the palette and keep the draft. Typing a character MUST reopen it
 
 The composer MUST show a file palette when the caret is in a token that starts with `@`, with no panel or review open.
 The file palette MUST search for the text after `@` 120 ms after the last keystroke, and it MUST list at most 8 paths.
+The file palette MUST NOT list a path that is not valid UTF-8 or that holds NUL. A row MUST show the path after the sanitizer runs.
 The file palette MUST end its token at a chip. Tab and Enter MUST replace the token with `@<path> ` and keep each chip of the draft. Esc MUST close the file palette and keep the draft.
 A change of the file query MUST clear the rows of the previous query. The palette MUST NOT insert a path from an older query.
 Completion MUST match the draft revision, field, caret range, and original query before replacing text.
@@ -457,6 +481,7 @@ When the file search is missing on the server, the first such palette MUST show 
 The file search MUST use the open thread's directory as its only root.
 Before a thread opens, the file search MUST use the launch directory.
 Enter in shell mode MUST run the line with `command/exec`, MUST add its output to the prompt as a chip, and MUST keep shell mode.
+The command MUST be the typed text and MUST NOT include the text of a shell chip. Enter MUST keep the shell chips of earlier commands in the prompt. Enter on a shell line with no typed text MUST NOT run a command.
 The client MUST allow a shell command its 120 second timeout before it reports a failure.
 The chip MUST quote the output in a fence longer than any run of backticks in the output.
 Esc on a shell line with no typed text MUST leave shell mode.
@@ -485,31 +510,39 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | Enter, idle | `turn/start` with the composer text, unless the command palette lists a command. The palette then runs or completes that command |
 | Enter, running or awaiting approval | `turn/steer` with the composer text |
 | Enter, empty composer | Starts the oldest held follow-up when no turn runs |
-| Alt+Enter | Queues a follow-up, at most 32. While no turn runs, a draft that the slash rule reads runs as Enter runs it |
+| Alt+Enter | Queues a follow-up, at most 32. While no turn runs, a draft that the slash rule reads runs as Enter runs it. A draft that holds an image chip stays in the composer |
 | Alt+Q | Opens the queue panel, which lists each queued follow-up as `<i>. <first line>` |
 | Alt+Up, empty composer | Moves the newest queued follow-up back into the composer |
 | `?`, empty composer | Opens the help panel. It lists each key with its action, then one status line for each shown status item. `?` or Esc closes it. Up and Down scroll one line, and PgUp and PgDn scroll a page |
 | `/help` | Opens the help panel |
-| Esc | Closes an open command palette first and keeps the draft. Otherwise clears a non-empty list filter first. With an empty filter, closes the list panel. While a turn runs or waits, the first Esc shows `Esc again to interrupt` in the live row. A second Esc within 2000 ms sends `turn/interrupt` on the active turn. One Esc interrupts during a rate-limit wait. Any other key clears the pending hint |
+| Esc | Closes an open command palette first and keeps the draft. Otherwise clears a non-empty list filter first. With an empty filter, closes the list panel. While a turn runs or waits, the first Esc shows `Esc again to interrupt` in the live row. A second Esc within 2000 ms sends `turn/interrupt` on the active turn. That Esc MUST show `interrupt requested; wait for turn completion before sending` before the reply arrives. One Esc interrupts during a rate-limit wait. Alt+Esc, which a terminal sends for two Esc bytes that arrive together, MUST act as two Esc presses. Any other key clears the pending hint |
 | Esc on an empty prompt, while idle | The first Esc shows `Esc again to rewind` in the live row. A second Esc within 2000 ms opens the rewind list of active turns, newest first. |
 | Esc, with no turn to interrupt | After a stopped turn the notice reads `stopped; nothing to interrupt`. After a failed turn it reads `failed; nothing to interrupt`. After a lost connection Esc shows the `connection lost` notice again. In an idle prompt with a draft it reads `idle, draft kept; nothing to interrupt`, the draft stays, and no rewind hint shows. In these states Esc sends no `turn/interrupt`, also during a rate-limit wait |
 | Ctrl+C twice | Quits. With a draft that holds no text, the first press keeps the draft and shows `Ctrl+C again to exit` in the live row. With a draft that holds text, the first press moves the draft into history and shows `Draft saved to history · Ctrl+C again to exit`. When that draft holds an image, the live row shows `Draft saved to history, images dropped · Ctrl+C again to exit`. A second press within 2000 ms quits |
 | Ctrl+R | Opens the history panel of sent prompts. Enter loads the highlighted prompt into the editor. Delete removes it. Shell mode ignores Ctrl+R |
 | `/model [id]` | `model/list` list panel, or `config/value/write` key `model` |
 | `/resume [id]` | `thread/list` list panel, or `thread/resume` with turns included |
+| `/rename <title>` | `thread/name/set` with the title as `name`. The notice reads `thread renamed to <title>`. Without a title, the TUI MUST send nothing and MUST show `usage: /rename <title>` |
 | `/new` | Opens a confirm panel titled `Start a new thread?`. Its body reads `<n> follow-ups move to it` when the queue holds follow-ups. Enter calls `thread/start`. Esc cancels |
 | `/compact` | Opens a confirm panel titled `Compact the context?`. Its body reads `ctx <pct>% of <window> tokens` when the window is known. Enter calls `thread/compact/start`. Esc cancels |
 | `/login [provider]` | Login panel. `dalgona/account/providers/list` loads the providers. Its methods call `account/login/start` |
-| `/tree` | `dalgona/thread/tree` list panel. Enter calls `dalgona/thread/leaf/set` |
+| `/tree` | `dalgona/thread/tree` list panel that shows the branch structure. Enter calls `dalgona/thread/leaf/set` |
 | `/revert` | Active-path turns from `dalgona/thread/tree`. Enter opens a confirm panel, and its Enter calls `thread/revert`. Esc keeps the turn |
 | `/fork` | `dalgona/thread/tree` lists the active-path turns, newest first. Enter calls `thread/fork` with the highlighted turn as `lastTurnId`, then resumes the new thread |
-| `/advisor` | `dalgona/advisor/status` opens an advisor list. Enter calls `dalgona/advisor/set` for the highlighted advisor, enabling it when disabled and disabling it otherwise. The notice says `advisor on` or `advisor off`. The list closes after a toggle |
+| `/advisor` | `dalgona/advisor/status` opens an advisor list. Enter calls `dalgona/advisor/set` for the whole thread. It turns every advisor on when the highlighted advisor is disabled, and off otherwise. The notice says `advisor on` or `advisor off`. The list closes after a toggle |
 | `/advisor status` | `dalgona/advisor/status`. It writes one notice line per advisor with its name, status, model, notes, and token usage |
 | `/advisor reset` | `dalgona/advisor/reset`. This command is the only way to reset the advisor. Ctrl+R does not reset it |
+| `/mail` | `dalgona/mail/status`. The notice reads `<n> mail pending · <k> automatic mail turns · run-on-mail on`, then ` · <held reason>` when a hold applies. With run-on-mail off, the last part reads `run-on-mail off; run /mail on to answer mail without a prompt` |
+| `/mail on`, `/mail off` | `dalgona/mail/set` with `runOnMail`. The notice shows the returned status as `/mail` does. Any other argument MUST send nothing and MUST show `usage: /mail, /mail on, or /mail off` |
 | `/review` | `review/start`. The list `Review changes` offers `Uncommitted changes`, which starts at once. `Base branch`, `Commit`, and `Custom` take the text of the input line before Enter sends it. The review runs as a turn on the thread |
+| `/copy [code\|cmd]` | `thread/read` with turns included. `/copy` opens the list `copy to the clipboard`. Enter sends the highlighted text to the clipboard. `/copy code` sends the newest code block and `/copy cmd` sends the newest command, with no list |
 | `//text` | Sends `/text` as a prompt. A first token that holds a second `/`, such as a path, sends the whole text as a prompt |
 
 Each item of the `/tree`, `/revert`, `/fork`, and rewind lists MUST take one row. It MUST show the turn preview after the sanitizer runs, with each run of whitespace collapsed to one space.
+
+The `/tree` list MUST show each turn one time and MUST build its order from `parentTurnId`. A turn with one child MUST have that child on the next row with the same indent. A turn with two or more children is a branch point. The children of a branch point MUST show the child on the active path first, then the other children in the order of the response. Each child of a branch point MUST start with `├─ `, and the last child MUST start with `└─ `. The rows below a child, to its next branch point, MUST start with `│  ` under `├─ ` and with three spaces under `└─ `. When the thread has two or more first turns, the list MUST show them as the children of a branch point. A turn whose parent is not in the response, or whose parents make a loop, MUST show as a first turn. While the filter holds text, the rows MUST NOT show these prefixes.
+
+The `/copy` list MUST hold one row for each agent message and one row for each fenced code block of an agent message. It MUST also hold one row for the command of each command item. The newest row MUST be first. A row MUST read `Answer · <line>`, `Code <language> · <line>`, or `Command · <line>`, then the count of lines. `<line>` is the first line that is not blank, after the sanitizer runs. A fenced code block starts at a line of three or more backticks or tildes, indented at most three spaces. It ends at a line that holds only the same character, at least as many times, or at the end of the message. An empty code block MUST NOT make a row. The text that the TUI sends MUST be the text of the item as `thread/read` returns it. The sanitizer MUST NOT change it. The TUI MUST send the text with OSC 52 and MUST show `Sent <kind> to the terminal clipboard · <n> lines`, where `<kind>` is `answer`, `code block`, or `command`. A text of more than 1 MiB MUST NOT go to the terminal. The TUI MUST then show `<kind> is <n> bytes, over the 1 MiB clipboard limit; ask the agent to write it to a file`. With no row, `/copy` MUST show `nothing to copy yet; send a prompt first`. `/copy code` with no code block MUST show `no code block to copy yet`, and `/copy cmd` with no command MUST show `no command to copy yet`. Any other argument MUST send nothing and MUST show `usage: /copy, /copy code, or /copy cmd`. A reply for a thread that the TUI no longer follows MUST change nothing.
 
 While a turn is working or waiting, `/new`, `/resume`, `/fork`, `/compact`, `/tree`, `/revert`, and `/review` MUST NOT send a request. The TUI MUST show `/<name> is unavailable while a turn is <word>; wait for it to finish or interrupt it first`, where `<word>` is `working`, `waiting for approval`, or `waiting for an answer`.
 
@@ -523,7 +556,7 @@ A follow-up starts after `turn/completed` only when the turn ends idle. After an
 
 The interrupt notice MUST end when an interrupted turn ends.
 
-A confirmed rewind MUST return the turn's prompt to the composer only while the composer is empty. A draft that is not empty MUST stay as it is. The notice MUST then read `Rewound; the editor holds a draft, so the prompt was not restored`.
+A confirmed rewind MUST call `thread/read` with `includeTurns` before it calls `thread/revert`. The turn's prompt is the full text of the first user message of that turn. The sanitizer MUST NOT change it. When the read fails or does not hold the turn, the TUI MUST NOT call `thread/revert` and MUST show `rewind failed: <cause>` with a recovery action. A confirmed rewind MUST return the turn's prompt to the composer only while the composer is empty. A returned prompt that starts with `/` is sent unchanged until the user edits it. A draft that is not empty MUST stay as it is. The notice MUST then read `Rewound; the editor holds a draft, so the prompt was not restored`.
 
 ## Approvals
 
@@ -534,7 +567,7 @@ The body holds at most six rows and scrolls with `up` and `down`. `up` and `down
 - `From thread <id>` when the request comes from another thread.
 - `$ <command>` when the request has a command, and `cwd <cwd>` when it names a working directory.
 - `reason: <reason>` when the request has a reason.
-- For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
+- For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. Its diff lines use the columns of Transcript rows. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
 
 The two action rows are `[y] accept  [a] accept for session` and `[n] decline  [esc] cancel and interrupt`. `[y] accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, `[y] accept` MUST be bold reverse video with no colour.
 
@@ -544,13 +577,13 @@ Ctrl+O opens the full review of the card, with the same lines and the full diff.
 
 When another window settles a request, the TUI MUST remove the card. It MUST show `Approval answered in another window` for `answered`, `Approval dismissed in another window` for `cancelled`, and `Approval closed: the turn was interrupted` for `interrupted`. Any other resolution MUST show `Approval closed: the agent continues without an answer`.
 
-The keys answer `accept`, `acceptForSession`, and `decline`. `n` declines at once, and the response carries no reason. Esc answers `cancel` and interrupts the turn. Each request MUST block until a key answers it, the TUI exits, the connection is lost, or the RPC context ends. A new request MUST NOT replace one that waits. Other server requests MUST fail with an error.
+The keys answer `accept`, `acceptForSession`, and `decline`. `n` declines at once, and the response carries no reason. Esc answers `cancel` and MUST send `turn/interrupt` for the thread and the turn of the request. An open list under the card MUST stay open. Each request MUST block until a key answers it, the TUI exits, the connection is lost, or the RPC context ends. A new request MUST NOT replace one that waits. Other server requests MUST fail with an error.
 
 A server request whose parameters do not decode MUST receive an error answer. The TUI MUST show `approval request failed: <cause>; reconnect and retry the turn`.
 
 ## Notifications
 
-The TUI applies these notifications: `thread/started`, `thread/status/changed`, `thread/tokenUsage/updated`, `thread/name/updated` (`threadName`), `thread/reverted`, `turn/started`, `turn/completed`, `turn/plan/updated`, and `dalgona/retry/wait`. It also applies `item/started`, `item/completed`, the three delta notifications, `item/fileChange/patchUpdated`, `serverRequest/resolved`, `error`, `dalgona/thread/childSpawned`, and `dalgona/advisor/note`. The TUI also applies `dalgona/tool/judged`, `dalgona/turn/judged`, and `account/login/completed`. `account/login/completed` shows `Signed in to <provider>. Run /model to choose a model` on success, and `Login failed: <error>; run /login again` on failure. It ignores unknown methods. The TUI MUST ignore a `thread/status/changed` whose `seq` is lower than the last seen `seq`. `turn/started` clears the notice line.
+The TUI applies these notifications: `thread/started`, `thread/status/changed`, `thread/tokenUsage/updated`, `thread/name/updated` (`threadName`), `thread/reverted`, `turn/started`, `turn/completed`, `turn/plan/updated`, and `dalgona/retry/wait`. It also applies `item/started`, `item/completed`, the three delta notifications, `item/fileChange/patchUpdated`, `serverRequest/resolved`, `error`, `dalgona/thread/childSpawned`, and `dalgona/advisor/note`. The TUI also applies `dalgona/tool/judged`, `dalgona/turn/judged`, and `account/login/completed`. `account/login/completed` shows `Signed in to <provider>. Run /model to choose a model` on success, and `Login failed: <error>; run /login again` on failure. It ignores unknown methods. The TUI MUST ignore a `thread/status/changed` whose `seq` is lower than the last seen `seq`. `turn/started` clears the notice line. A retry notice MUST end when its `turn/completed` arrives.
 
 While the TUI tracks a turn, it MUST ignore a `turn/completed`, a `dalgona/retry/wait`, or an item delta that names a different turn.
 
@@ -560,7 +593,8 @@ A failed login without error text MUST show `Login failed: unknown error; run /l
 `turn/plan/updated` MUST print one plan row for each change. The row key MUST be `plan:<turnId>:<n>`, where `n` counts the plan rows of the turn from zero.
 The row MUST start with `Plan`, then one line for each step: `Done <step>`, `Working <step>`, or `Pending <step>`.
 The row MUST show at most five steps, followed by `+N more` when more steps exist.
-The live row MUST show the plan progress as a field, and `turn/completed` MUST clear that field.
+The live row MUST show the plan progress as a field, and `turn/completed` MUST clear that field. `turn/completed` MUST also end each item of the turn that did not complete, except an advisor item. The live row MUST NOT show the activity, text, or running calls of an ended item.
+An ended agent message MUST print the text that it streamed as transcript rows.
 
 Deltas append to the live item with the same id. `item/started` and `item/completed` MUST keep text and output already streamed.
 
@@ -579,7 +613,7 @@ Decoding works as follows:
 - Other notifications and responses decode through the `internal/dal/rpc` types with `encoding/json/v2`.
 - Unknown fields MUST be ignored.
 
-Settled status labels show `inProgress` as `Working`. Other statuses show as sent.
+Settled status labels show `completed`, `failed`, `declined`, and `inProgress` as the state words in [Transcript rows](#transcript-rows). Any other status shows as sent.
 
 The TUI also applies `dalgona/tool/judged` and `dalgona/turn/judged`. A judged notification MUST print at most one row. Its key MUST be `review:<threadId>:<turnId>:<itemId>` for a tool verdict, and `review:<threadId>:<turnId>` for a turn verdict. The row MUST read `review`, two spaces, the summary, two spaces, and the paths joined with `, `. The row MUST show at most three paths. More paths MUST end the row with `+<n> more`. A `flagged` row MUST use the warning text role. An `error` row MUST use bold failed text. An `uncertain` row MUST use dim text, and it MUST print only at verbosity `high`. A `clean` verdict MUST print no row. These notifications are live only, so `thread/read` history MUST NOT show a review row.
 
@@ -587,11 +621,13 @@ A judged row MUST add attribution lines when the notification names an answering
 
 ## Title and notifications
 
-The window title MUST read `<product> · <title> · <state word>`. The TUI MUST request focus reports.
+The window title MUST read `<product> · <title> · <state word>`. When the client shows a machine label, the window title MUST read `<product> · <machine> · <title> · <state word>`. The TUI MUST request focus reports.
 
 A desktop notification MUST be sent only while the window is blurred and the `notifications` setting is true. The TUI MUST send a bell when `TMUX` is set. Otherwise it MUST send OSC 99 when `TERM` is `xterm-kitty`, OSC 9 when `TERM_PROGRAM` is `iTerm.app`, `WezTerm`, or `ghostty`, and a bell.
 
 A turn end MUST notify with `<product>: <word> · <title>`, where the word is `Done`, `Failed`, or `Stopped`.
+
+When the client shows a machine label, each desktop notification MUST start with `<machine>:` in place of `<product>:`.
 
 An approval request for the followed thread MUST notify with `<product>: Waiting for approval · <title>`.
 
@@ -607,15 +643,18 @@ Every error notice MUST name a recovery action.
 
 - A malformed notification shows `protocol error in <method>: <cause>; reconnect with /resume <thread> or use /new`.
 - A held notification that does not decode when the resume replays it shows the same notice.
-- An `error` notification with `willRetry: false` sets `failed` and shows `error: <message>; retry the turn, /resume <thread>, or /new`. With `willRetry: true`, the state is unchanged and the notice is `error: <message>; retrying the turn, no action needed`.
+- An `error` notification with `willRetry: false` sets `failed` and shows `error: <message>; retry the turn, /resume <thread>, or /new`. With `willRetry: true`, the state is unchanged and the notice is `error: <message>; retrying the turn, no action needed`. That notice MUST end when the turn completes, and a failure notice of the same turn MUST stay.
 - With no thread yet, `/resume <thread>` in these notices reads `/resume`.
 - An advisor command that fails with `-32001` shows `advisor unavailable: <message>; set [advisor] enabled = true in config.toml, then restart dalgona`. Any other advisor failure shows `advisor request failed: <cause>; retry the /advisor command`.
+- A mail command that fails with `-32601` shows `mail unavailable: this server has no postbox; open the thread in dalgona`. Any other mail failure shows `mail request failed: <cause>; retry the /mail command`.
 - A failed settings save shows `Could not save settings: <cause>; press Enter to try again` in the open panel. After the panel closed, it shows `Could not save settings: <cause>; run /settings and save again`.
 - A failed `account/login/cancel` shows `cancel sign-in failed: <cause>; run /login again`. A start call that fails after Esc shows `Login failed: <cause>; run /login again`.
-- A failed `turn/start` or `turn/steer` returns its text to the composer ahead of any newer draft. A returned text that starts with `/` is sent unchanged until the user edits it. A failed follow-up returns to the head of the queue. A failed `turn/start` sets `failed`. A failed steer keeps the turn state.
+- A failed `turn/start` or `turn/steer` returns its text to the composer ahead of any newer draft. A returned text that starts with `/` is sent unchanged until the user edits it. A failed follow-up returns to the head of the queue. A failed `turn/start` sets `failed`. A failed steer keeps the turn state. The next item gives the one exception.
+- On a remote machine, a `turn/start`, `turn/steer` or follow-up call that fails with no JSON-RPC error reply has an unknown outcome. The TUI MUST NOT return its text to the composer or to the queue, because the server can have applied it. The TUI MUST set `failed` for all three. The notice MUST read `<op> outcome unknown; inspect the thread before sending again. The text is in history.`, where `<op>` is `send`, `steer` or `followup`.
 - A prompt sent before a thread exists stays in the composer with `thread is not ready; wait for startup or use /new to retry`.
 - A failed keyword list MUST NOT block prompting.
-- An interrupt result for an earlier turn MUST NOT change the current state.
+- An interrupt result for an earlier turn MUST NOT change the current state, and it MUST show no notice.
+- A failed `turn/interrupt` shows `interrupt failed: <cause>; press Esc twice to try again`. The state stays as it was.
 - A lost connection MUST end a rate-limit wait and MUST clear a pending key hint. It MUST keep the follow-up queue and the composer draft.
 - A lost connection MUST close every open approval and question card. It MUST answer each open request with an error.
 - Esc in `disconnected` MUST show the `connection lost` notice again. It MUST NOT send `turn/interrupt`.
@@ -628,6 +667,8 @@ Accepted terminal controls and directional controls MUST use visible escapes und
 Private-use scalars, noncharacters, combining marks, variation selectors, joiners, and emoji sequences MUST remain in canonical text.
 Missing glyphs MUST use the shared display fallback without deleting or replacing the source scalars.
 The presentation layer MUST suppress terminal escape sequences in streamed command and model output.
+A carriage return directly before a line feed MUST show as that one line break.
+This MUST also apply when the two characters arrive in different deltas.
 It MUST NOT normalize rendered text after the editor has measured source positions.
 
 Input decoding MUST retain incomplete UTF-8 sequences across read chunks. A malformed committed input MUST fail before it changes the draft.
@@ -655,6 +696,13 @@ The client MUST measure text with the width method of its renderer.
 Wrapping, clipping, selection, caret placement, and hit testing MUST share one terminal width profile and one source-to-display position map.
 Rune counts, UTF-8 lengths, and grapheme counts MUST NOT substitute for terminal cell widths.
 The profile MUST cover ambiguous width, joined emoji, combining sequences, tabs, and visible control escapes.
+The profile has two width methods, the scalar method and the cluster method.
+The scalar method MUST add the `wcwidth` cells of each Unicode scalar. In this method, a joined emoji takes the cells of all its parts.
+The cluster method MUST divide text into extended grapheme clusters under Unicode Standard Annex 29 and MUST give each cluster one width. In this method, a joined emoji takes two cells.
+The client MUST start with the scalar method and MUST query terminal mode 2027.
+When the terminal reports mode 2027 as set, reset, or permanently set, the client MUST change to the cluster method.
+Any other report MUST keep the scalar method.
+In the two methods, an East Asian Ambiguous character MUST take one cell by default.
 A tab MUST count as the cells to the next 8-cell stop, counted from the first cell of the text that holds it.
 A newline MUST restart the count of stops.
 A row that the client prints or draws MUST hold spaces in place of each tab.
@@ -666,6 +714,7 @@ The composer MUST count its stops from its first text cell after the prompt.
 A wrapped row MUST continue the count of stops from the row before it.
 The cursor MUST sit after the spaces of a tab that precedes the caret.
 A user whose terminal draws East Asian Ambiguous characters two cells wide MUST set `RUNEWIDTH_EASTASIAN=1`.
+The client MUST read `RUNEWIDTH_EASTASIAN` one time, when it starts. With a true value, an East Asian Ambiguous character MUST take two cells in the two methods.
 Changing that profile MUST rebuild layout without changing canonical input.
 Supported terminal profiles MUST pass the shared cell-geometry checks. A missing glyph or width mismatch MUST NOT corrupt the input buffer.
 
@@ -677,6 +726,7 @@ The `theme` setting MUST be `auto`, `auto-soft`, `day`, `soft-day`, `night`, or 
 The client MUST learn the background from the terminal's reply to a background colour request.
 Until that reply arrives, `auto` and `auto-soft` MUST show the night theme.
 `NO_COLOR` with any non-empty value MUST turn colour off.
+A terminal that reports the `ANSI256`, `ANSI`, or `ASCII` colour profile MUST also turn colour off.
 With colour off, the client MUST keep bold, dim, and reverse video, and MUST NOT emit colour.
 Without colour, Markdown MUST use the no-TTY style.
 Emphasis MUST keep its `*` markers, strong text its `**` markers, and inline code no marker.
@@ -714,7 +764,16 @@ At `medium` and `high`, a nested tool call MUST print its own row under its `<ru
 At `medium`, an `eval` item MUST print one line with its code line count and its state word.
 At `high`, an `eval` item MUST print its first code line as its subject and its output as body lines.
 A file change MUST print one row for each file, with its added and removed counts.
-A file change whose diff the server omitted MUST show `diff omitted` in place of its counts.
+A file change whose diff the server omitted MUST show no counts. Its body MUST be the line `diff omitted, larger than 1 MiB`.
+A diff line in a hunk MUST show the old line number, the new line number, and the sign, then its text.
+The client MUST count these numbers from the `@@ -a,b +c,d @@` header of the hunk. A count that the header does not show is 1.
+A hunk ends when its lines use the counts of its header.
+An added line MUST show no old number, and a removed line MUST show no new number.
+A `\ No newline at end of file` line MUST show no numbers.
+Each number column MUST be as wide as the largest line number of the file, and one space MUST follow it.
+Lines before the first hunk and after the end of a hunk MUST show dim, with no number columns.
+A hunk header that the client cannot read MUST NOT stop the diff. The lines of that hunk MUST show their signs and no numbers.
+A diff with no readable hunk header MUST show no number columns.
 
 ## Diagrams
 
@@ -752,7 +811,7 @@ At `low`, a successful file change MUST print no diff. It counts only in the ope
 At `low`, the client MUST write reasoning as one line, as at `medium`.
 At `low`, the client MUST hold each successful tool item of a turn in an open group, except failed items.
 At `low`, the client MUST write the open group as one line.
-The line MUST read `Ran N commands · edited M files · called K tools`.
+The line MUST read `Ran N commands · edited M files · called K tools`. The line MUST omit a part whose count is 0. A count of 1 MUST use the singular noun: `command`, `file`, or `tool`.
 The open group MUST print when an agent message starts or the turn completes.
 A failed item MUST keep its last 10 lines at every level.
 A failed item MUST write the open group before its own row.

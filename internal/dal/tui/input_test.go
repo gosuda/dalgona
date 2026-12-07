@@ -134,38 +134,39 @@ func TestEditorUpAndDownMoveBetweenWrappedRows(t *testing.T) {
 	}
 }
 
-func TestEditorDecomposedTextWrapsAsComposed(t *testing.T) {
+func TestEditorPaintsDecomposedTextDecomposed(t *testing.T) {
 	t.Parallel()
-	const units = 30
+	const unit = "ae\u0301"
+	rows := "› " + strings.Repeat(unit, 18) + "a\n  e\u0301" + strings.Repeat(unit, 11) + "\n"
 	tests := []struct {
-		name      string
-		caret     int
-		caretComp int
+		name  string
+		caret int
+		x, y  int
 	}{
-		{name: "caret at the end", caret: 3 * units, caretComp: 2 * units},
-		{name: "caret after the 40th character", caret: 60, caretComp: 40},
+		{name: "caret at the end", caret: 90, x: 25, y: 1},
+		{name: "caret after the 20th cluster pair", caret: 60, x: 5, y: 1},
+		{name: "caret before the cluster that opens the second row", caret: 55, x: 39, y: 0},
+		{name: "caret after the cluster that opens the second row", caret: 57, x: 3, y: 1},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			render := func(text string, caret int) (string, *tea.Cursor) {
-				m := newTestModel(nil, Options{})
-				m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: 12})
-				m.input.composer.SetValue(text)
-				m.input.composer.cursor = caret
-				view := m.View()
-				return stripANSI(view.Content), view.Cursor
+			m := newTestModel(nil, Options{})
+			m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: 12})
+			m.input.composer.SetValue(strings.Repeat(unit, 30))
+			m.input.composer.cursor = test.caret
+			view := m.View()
+			if got := stripANSI(view.Content); !strings.HasPrefix(got, rows) {
+				t.Fatalf("composer paints %q, want the decomposed rows %q", got, rows)
 			}
-			wantText, wantCursor := render(strings.Repeat("aé", units), test.caretComp)
-			gotText, gotCursor := render(strings.Repeat("aé", units), test.caret)
-			if gotText != wantText {
-				t.Fatalf("decomposed text renders differently:\n%s\nwant:\n%s", gotText, wantText)
+			if strings.Contains(view.Content, "é") {
+				t.Fatalf("composer painted a precomposed character: %q", view.Content)
 			}
-			if gotCursor == nil || wantCursor == nil {
-				t.Fatalf("cursor unset: decomposed %v, composed %v", gotCursor, wantCursor)
+			if view.Cursor == nil || view.Cursor.X != test.x || view.Cursor.Y != test.y {
+				t.Fatalf("caret at %v, want (%d, %d)", view.Cursor, test.x, test.y)
 			}
-			if gotCursor.X != wantCursor.X || gotCursor.Y != wantCursor.Y {
-				t.Fatalf("decomposed caret at (%d, %d), composed at (%d, %d)", gotCursor.X, gotCursor.Y, wantCursor.X, wantCursor.Y)
+			if got := m.input.composer.Value(); got != strings.Repeat(unit, 30) {
+				t.Fatalf("draft = %q, want the decomposed source", got)
 			}
 		})
 	}
@@ -702,5 +703,71 @@ func TestEditorPasteKeepsCaretAfterPastedCluster(t *testing.T) {
 	}
 	if c.cursor != 3 {
 		t.Fatalf("caret after the paste sits at %d, want 3", c.cursor)
+	}
+}
+
+func TestShortPasteThatStartsWithSlashIsSentUnchanged(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct{ typed, pasted string }{
+		{"", "/new"}, {"", "/model foo"}, {"", "// x"}, {"", "/nosuch"}, {"", "/new\nsecond line"}, {"  ", "/new"},
+	} {
+		caller := new(fakeCaller)
+		m := newModel(caller, Options{}, nil)
+		m.thread.id = "t1"
+		m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+		m = typeText(t, m, tt.typed)
+		m, _ = drive(t, m, tea.PasteMsg{Content: tt.pasted})
+		if m.input.popup != nil {
+			t.Fatalf("%q: the command palette opened for a pasted line", tt.pasted)
+		}
+		m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
+		m = runCommand(t, m, command, "Enter did not send the pasted line "+tt.pasted)
+		if len(caller.calls) != 1 || caller.calls[0].method != "turn/start" {
+			t.Fatalf("%q: calls = %#v, want turn/start only", tt.pasted, caller.calls)
+		}
+		input := caller.calls[0].params.(rpc.TurnStartParams).Input
+		if want := tt.typed + tt.pasted; len(input) != 1 || input[0].Text != want {
+			t.Fatalf("%q: sent %#v, want %q unchanged", tt.pasted, input, want)
+		}
+		if m.list != nil {
+			t.Fatalf("%q: the pasted line opened a panel", tt.pasted)
+		}
+	}
+}
+
+func TestEditedSlashPasteIsReadByTheSlashRule(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := newModel(caller, Options{}, nil)
+	m.thread.id = "t1"
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m, _ = drive(t, m, tea.PasteMsg{Content: "/nosuch"})
+	m = typeText(t, m, "x")
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	if want := "unknown command /nosuchx; start with // to send it as a prompt"; m.notice != want {
+		t.Fatalf("notice = %q, want %q", m.notice, want)
+	}
+	if len(caller.calls) != 0 {
+		t.Fatalf("calls = %#v, want none for an edited slash line", caller.calls)
+	}
+	if got := m.input.composer.Value(); got != "/nosuchx" {
+		t.Fatalf("draft = %q, want the unknown command kept", got)
+	}
+}
+
+func TestSlashPasteAfterTypedTextStaysAPrompt(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := newModel(caller, Options{}, nil)
+	m.thread.id = "t1"
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = typeText(t, m, "/nosuch ")
+	m, _ = drive(t, m, tea.PasteMsg{Content: "/new"})
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	if want := "unknown command /nosuch; start with // to send it as a prompt"; m.notice != want {
+		t.Fatalf("notice = %q, want %q: a paste after a typed slash line leaves the typed line to the slash rule", m.notice, want)
+	}
+	if len(caller.calls) != 0 {
+		t.Fatalf("calls = %#v, want none", caller.calls)
 	}
 }

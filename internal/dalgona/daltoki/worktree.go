@@ -283,8 +283,14 @@ func (w *Worktrees) Commit(ctx context.Context, dir, message string) (string, er
 	if _, err := runGit(ctx, dir, nil, "add", "--all"); err != nil {
 		return "", err
 	}
-	if _, err := runGit(ctx, dir, nil, "commit", "--quiet", "--no-verify", "--message", message); err != nil {
+	staged, err := runGit(ctx, dir, nil, "status", "--porcelain=v1", "--untracked-files=no")
+	if err != nil {
 		return "", err
+	}
+	if staged != "" {
+		if _, commitErr := runGit(ctx, dir, nil, "commit", "--quiet", "--no-verify", "--message", message); commitErr != nil {
+			return "", commitErr
+		}
 	}
 	out, err := runGit(ctx, dir, nil, "rev-parse", "HEAD")
 	return strings.TrimSpace(out), err

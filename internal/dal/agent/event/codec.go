@@ -68,6 +68,12 @@ func Decode(raw []byte) (Event, error) {
 		return nil, fmt.Errorf("event: decode type: %w", err)
 	}
 	reader := objectReader{fields: fields}
+	for _, name := range requiredMembers[kind] {
+		reader.require(name)
+	}
+	if reader.err != nil {
+		return nil, fmt.Errorf("event: decode %s: %w", kind, reader.err)
+	}
 	decoded, err := decodeByType(kind, &reader)
 	if err != nil {
 		return nil, fmt.Errorf("event: decode %s: %w", kind, err)
@@ -79,6 +85,51 @@ func Decode(raw []byte) (Event, error) {
 		return nil, fmt.Errorf("event: validate %s: %w", kind, err)
 	}
 	return decoded, nil
+}
+
+var mailMessageMembersRequired = []string{"id", "from", "to", "pair_seq", "text", "hop", "accepted_ms"}
+
+var requiredMembers = map[string][]string{
+	TypeSessionCreated:            {"id", "cwd", "model", "approval", "sandbox", "runner"},
+	TypeRunnerBound:               {"runner", "service", "box_id", "baseline"},
+	TypeSandboxChosen:             {"request_id", "choice", "cause"},
+	TypePromptBase:                {"generation", "content"},
+	TypeMemoryUpdated:             {"generation", "content"},
+	TypePromptBound:               {"turn_id", "base_generation", "memory_generation"},
+	TypeTurnStarted:               {"turn_id"},
+	TypeTurnEffort:                {"turn_id"},
+	TypeTurnCompleted:             {"turn_id", "status"},
+	TypeTurnRecovery:              {"turn_id", "attempt"},
+	TypeTurnJudged:                {"turn_id", "by", "verdict", "paths", "elapsed_ms"},
+	TypeUserMessage:               {"item_id", "turn_id", "text", "kind"},
+	TypeAssistantMessage:          {"item_id", "turn_id", "text", "reasoning", "tool_calls", "usage", "stop_reason"},
+	TypeToolStarted:               {"call_id", "turn_id", "tool", "class", "repairs"},
+	TypeToolCompleted:             {"call_id", "ok", "output", "recovered"},
+	TypeToolJudged:                {"call_id", "turn_id", "by", "verdict", "paths", "elapsed_ms"},
+	TypeModelRetry:                {"turn_id", "attempt", "verdict", "status", "delay_ms"},
+	TypeApprovalRequested:         {"request_id", "call_id", "summary"},
+	TypeApprovalResolved:          {"request_id", "decision", "by", "reason"},
+	TypeCompaction:                {"first_kept_seq", "summary", "method", "tokens_before", "tokens_after"},
+	TypeContextPruned:             {"turn_id", "call_ids"},
+	TypeChildSpawned:              {"call_id", "child_id", "runner"},
+	TypeBranch:                    {"parent_seq"},
+	TypeScriptStarted:             {"run_id", "source_blob", "entry", "seed"},
+	TypeScriptEffect:              {"run_id", "n", "op", "args_sha"},
+	TypeScriptCompleted:           {"run_id", "ok"},
+	TypeAdvisorNote:               {"advisor", "severity", "note", "review_seq", "delivery"},
+	TypeThreadNamed:               {"name"},
+	TypeThreadArchived:            {"archived"},
+	TypeHashlineInvocationStarted: {"call_id", "turn_id", "identity", "fingerprint", "style", "contract_version", "paths"},
+	TypeHashlineInvocationSettled: {"identity", "ok", "output"},
+	TypeMailOutgoing:              mailMessageMembersRequired,
+	TypeMailReceived:              mailMessageMembersRequired,
+	TypeMailConsumed:              {"ids", "turn_id", "hop"},
+	TypeMailSettled:               {"id", "outcome"},
+	TypeMailRunSet:                {"enabled"},
+	TypeMailAutoStarted:           {"turn_id"},
+	TypeMailHumanReset:            {"turn_id"},
+	TypeMailHopAdvanced:           {"turn_id", "hop"},
+	TypeMailHeld:                  {"reason"},
 }
 
 func decodeObject(raw []byte) (map[string]jsontext.Value, error) {
@@ -179,8 +230,6 @@ func decodeInvocationEvent(kind string, reader *objectReader) Event {
 			ContractVersion: reader.number("contract_version"), Paths: reader.stringList("paths"),
 		}
 	default:
-		reader.require("ok")
-		reader.require("output")
 		return HashlineInvocationSettled{
 			Identity: reader.str("identity"), OK: reader.boolean("ok"), Output: reader.str("output"),
 			Spill: reader.spill(), Meta: reader.raw("meta"),
@@ -442,6 +491,9 @@ func decodeScores(raw jsontext.Value) (map[string]float64, error) {
 		token, err := scalarToken(value)
 		if err != nil {
 			return nil, err
+		}
+		if token.Kind() != jsontext.KindNumber {
+			return nil, fmt.Errorf("score %s must be a number", name)
 		}
 		score, err := strconv.ParseFloat(token.String(), 64)
 		if err != nil {

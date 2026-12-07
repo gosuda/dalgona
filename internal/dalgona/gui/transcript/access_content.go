@@ -567,6 +567,7 @@ func (p *pane) discardSource(r *row, l *loader) {
 	if i, ok := p.scope.Index(r.id); ok {
 		p.scope.Unload(i)
 	}
+	r.stopParse()
 	r.doc, r.folds.doc = nil, nil
 	r.sheet.source, r.sourceEvicted = "", true
 	r.sheet.diffLines, r.sheet.diffPaths, r.sheet.diffFiles, r.sheet.diffHunks = nil, nil, nil, nil

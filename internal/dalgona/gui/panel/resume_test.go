@@ -134,6 +134,35 @@ func TestSearchOutcomesNameEndpointsAndKeepFailuresDistinct(t *testing.T) {
 	h.want(noMentions)
 }
 
+func TestEndpointConnectingAfterTheDelayIsSearchedOnce(t *testing.T) {
+	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected), endpointOf(box, "box", client.PhaseConnecting))
+	h.open(shell.Route{Panel: "resume"})
+	h.typeInto(&h.panels.resume.filter, "parser")
+	h.wait(searchDelay)
+	first := searchCalls(h)
+	if _, early := first[box]; early || len(first) != 1 {
+		t.Fatalf("searched %v while box was connecting, want local only", first)
+	}
+	h.answer(first[local], rpc.ThreadSearchResponse{})
+	h.want("its conversations are not searched.")
+	h.take()
+	h.snap.Endpoints[1] = endpointOf(box, "box", client.PhaseConnected)
+	h.settle()
+	h.settle()
+	var late []state.Call
+	for _, c := range submitted[state.Call](h.intents) {
+		if c.Method == "dalgona/thread/search" {
+			late = append(late, c)
+		}
+	}
+	if len(late) != 1 || late[0].Endpoint != box || params[rpc.ThreadSearchParams](t, late[0]).Query != "parser" {
+		t.Fatalf("after box connected the panel searched %v, want one search for parser on box", late)
+	}
+	h.reject(noMentions)
+	h.answer(late[0], rpc.ThreadSearchResponse{})
+	h.want(noMentions)
+}
+
 func TestMatchesShowEndpointTitleAndSnippet(t *testing.T) {
 	h := resumeHarness(t)
 	h.typeInto(&h.panels.resume.filter, "parser")
@@ -175,6 +204,98 @@ func TestOpeningFailureKeepsFilterAndResults(t *testing.T) {
 	h.want("Unable to open the thread on local: the thread no longer exists")
 	if h.panels.resume.filter.text() != "par" || !slices.Contains(h.items(), "Parser @ local") {
 		t.Fatal("failure lost the filter or results")
+	}
+}
+
+func offlineResumeHarness(t *testing.T, phase client.Phase) *harness {
+	t.Helper()
+	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected), endpointOf(box, "box", phase))
+	h.snap.Lanes[box] = state.LaneView{Loaded: true, Rows: []rpc.Thread{{ID: "t1", Name: "Deploy"}, {ID: "t2", Name: "Infra"}}}
+	h.open(shell.Route{Panel: "resume"})
+	return h
+}
+
+func (h *harness) wantRecoverable(label string) {
+	h.t.Helper()
+	if h.closed != 0 {
+		h.t.Fatal("the panel closed although no thread opened")
+	}
+	h.reject(openingText)
+	if n, ok := h.button(label); !ok || n.Desc.Disabled {
+		h.t.Fatalf("choice %q is missing or disabled after the open ended", label)
+	}
+}
+
+func TestRetainedRowOfAnOfflineEndpointFailsInsideThePanel(t *testing.T) {
+	h := offlineResumeHarness(t, client.PhaseOffline)
+	h.click("Deploy")
+	h.snap.Threads = []*state.ThreadView{{Key: state.ThreadKey{Endpoint: box, Thread: "t1"}, Phase: client.PhaseOffline}}
+	h.settle()
+	h.want("Unable to open the thread on box: box is offline. Connect it in Endpoints, then open the thread again.")
+	h.wantRecoverable("Infra")
+}
+
+func TestRetainedRowOfAConnectingEndpointWaitsForTheConnection(t *testing.T) {
+	h := offlineResumeHarness(t, client.PhaseIdle)
+	key := state.ThreadKey{Endpoint: box, Thread: "t1"}
+	h.click("Deploy")
+	h.snap.Threads = []*state.ThreadView{{Key: key, Phase: client.PhaseIdle}}
+	h.settle()
+	h.want("box · Opening thread")
+	if h.closed != 0 {
+		t.Fatal("the panel closed before the endpoint connected")
+	}
+	h.snap.Endpoints[1] = endpointOf(box, "box", client.PhaseConnected)
+	h.snap.Threads = []*state.ThreadView{idleThread(key, "Deploy")}
+	h.settle()
+	if h.closed != 1 {
+		t.Fatal("the panel stayed open after the thread opened")
+	}
+}
+
+func TestOpenLimitsAppearInsideThePanelAndLeaveTheNoticeStack(t *testing.T) {
+	key := state.ThreadKey{Endpoint: local, Thread: "t1"}
+	cases := map[string]struct {
+		threads []*state.ThreadView
+		text    string
+	}{
+		"history slot": {threads: []*state.ThreadView{{Key: key, Phase: client.PhaseConnected}}, text: "/home/test/.dalgona has no free history slot; close another thread view and try again"},
+		"subscription": {text: "local already shows 64 threads; close one before opening another"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := resumeHarness(t)
+			h.snap.Notices = []state.Notice{{ID: 3, Endpoint: local, Thread: "t1", Text: "an older refusal"}}
+			h.click("Parser")
+			h.want("local · Opening thread")
+			h.snap.Threads = c.threads
+			h.snap.Notices = append(h.snap.Notices, state.Notice{ID: 4, Endpoint: local, Thread: "t1", Text: c.text})
+			h.take()
+			h.settle()
+			h.want("Unable to open the thread on local: " + c.text)
+			h.reject("an older refusal")
+			h.wantRecoverable("fix the lexer")
+			if got := submitted[state.DismissNotice](h.intents); !slices.Equal(got, []state.DismissNotice{{ID: 4}}) {
+				t.Fatalf("dismissed %v, want only the refusal of this open", got)
+			}
+		})
+	}
+}
+
+func TestCancelledDiscardPromptReleasesTheChoices(t *testing.T) {
+	h := resumeHarness(t)
+	h.thread = threadA
+	h.asking = true
+	h.click("Parser")
+	h.settle()
+	h.wantRecoverable("fix the lexer")
+	h.thread = state.ThreadKey{Endpoint: local, Thread: "t1"}
+	h.settle()
+	h.want("local · Opening thread")
+	h.snap.Threads = []*state.ThreadView{idleThread(h.thread, "Parser")}
+	h.settle()
+	if h.closed != 1 {
+		t.Fatal("the panel stayed open after the confirmed switch opened the thread")
 	}
 }
 

@@ -28,6 +28,7 @@ type dockAnchor struct {
 	moveRevision uint64
 	moving       bool
 	held         bool
+	yielded      bool
 	position     dockPosition
 }
 
@@ -85,6 +86,12 @@ func (m *model) caretLanded(msg dockLandedMsg) tea.Cmd {
 	return nil
 }
 
+func (m *model) yieldsDock(next frameGeometry) bool {
+	previous := m.out.geometry
+	sameFrame := previous.width == next.width && previous.height == next.height && previous.altScreen == next.altScreen
+	return m.turnLive() && sameFrame && (next.rows < previous.rows || m.anchorState().yielded)
+}
+
 func (m *model) anchorState() *dockAnchor {
 	if m.out.anchor == nil {
 		m.out.anchor = new(dockAnchor)
@@ -126,7 +133,7 @@ func (m *model) dockBusy() bool {
 }
 
 func (m *model) dockBlocked(anchor *dockAnchor) bool {
-	return !anchor.needed || anchor.querying || anchor.moving || !m.out.started || m.dockBusy() || m.dockHeld(anchor)
+	return !anchor.needed || anchor.querying || anchor.moving || anchor.yielded || !m.out.started || m.dockBusy() || m.dockHeld(anchor)
 }
 
 func (m *model) dockHeld(anchor *dockAnchor) bool {

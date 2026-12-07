@@ -183,3 +183,75 @@ func TestOfflineEndpointFailsAPanelCallAtOnce(t *testing.T) {
 		})
 	})
 }
+
+func TestThreadStatusWithALowerSeqIsDroppedPerConnectionAndThread(t *testing.T) {
+	withOwner(t, func(t *testing.T, p *fakePort) {
+		p.handle(methodThreadList, func(context.Context, portCall) (any, error) {
+			return rpc.ThreadListResponse{Data: []rpc.Thread{row("t1", 20), row("t2", 10)}}, nil
+		})
+		p.owner.Submit(LoadThreads{Endpoint: "local"})
+		p.owner.Submit(OpenView{Window: "w1", Thread: localThread})
+		synctest.Wait()
+		status := func(thread string, seq uint64, kind string) {
+			note := rpc.ThreadStatusChangedNotification{ThreadID: thread, Status: rpc.ThreadStatus{Type: kind}, Seq: seq}
+			p.event(p.link("local"), thread, "thread/status/changed", note)
+		}
+		expect := func(step, open, first, second string, applied uint64) {
+			t.Helper()
+			tv := threadView(t, p, localThread)
+			rows := settled(p).Lane("local").Rows
+			if got := [3]string{tv.Thread.Status.Type, rows[0].Status.Type, rows[1].Status.Type}; got != [3]string{open, first, second} || tv.Applied != applied {
+				t.Fatalf("%s: view, t1 row, t2 row read %q at ordinal %d, want %q at %d", step, got, tv.Applied, [3]string{open, first, second}, applied)
+			}
+		}
+		status("t1", 4, "active")
+		status("t1", 3, "idle")
+		expect("a lower seq", "active", "active", "", 2)
+		status("t2", 1, "active")
+		expect("another thread's seq", "active", "active", "active", 2)
+		status("t1", 5, "idle")
+		expect("a higher seq", "idle", "idle", "active", 4)
+		p.lose("local", client.PhaseReconnecting)
+		if err := p.Connect("local"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		status("t1", 1, "active")
+		expect("a new connection", "active", "active", "", 1)
+	})
+}
+
+func expectSwappedIn(t *testing.T, p *fakePort, closed, kept, opened ThreadKey) {
+	t.Helper()
+	v := settled(p)
+	_, first := v.Thread(closed)
+	second, other := v.Thread(kept)
+	third, shown := v.Thread(opened)
+	if first || !other || !shown || !second.Live || !third.Live || len(p.calls(methodUnsubscribe)) != 1 {
+		t.Fatalf("after closing t1: t1=%v t2=%v t3=%v with %d unsubscribes", first, other, shown, len(p.calls(methodUnsubscribe)))
+	}
+}
+
+func TestSubscriptionLimitRefusesANewViewAndLeavesOpenViewsAlone(t *testing.T) {
+	withOwner(t, func(t *testing.T, p *fakePort) {
+		p.caps.Limits.Subscriptions = 2
+		t1, t2, t3 := localThread, ThreadKey{Endpoint: "local", Thread: "t2"}, ThreadKey{Endpoint: "local", Thread: "t3"}
+		p.owner.Submit(OpenView{Window: "w1", Thread: t1})
+		synctest.Wait()
+		p.owner.Submit(OpenView{Window: "w2", Thread: t2})
+		p.owner.Submit(OpenView{Window: "w1", Thread: t3})
+		v := settled(p)
+		_, shown := v.Thread(t3)
+		kept := sameWindows(v.Windows(), []WindowView{{ID: "w1", Threads: []ThreadKey{t1}}, {ID: "w2", Threads: []ThreadKey{t2}}})
+		if shown || !kept || len(p.calls(methodOpen)) != 2 || len(p.calls(methodUnsubscribe)) != 0 {
+			t.Fatalf("at the limit: t3 shown=%v, windows %+v, %d opens, %d unsubscribes", shown, v.Windows(), len(p.calls(methodOpen)), len(p.calls(methodUnsubscribe)))
+		}
+		want := []string{"local already shows 2 threads; close one before opening another"}
+		if got := noticeTexts(v); !slices.Equal(got, want) || v.Notices()[0].Thread != "t3" {
+			t.Fatalf("the refusal showed %q for %+v, want %q for t3", got, v.Notices(), want)
+		}
+		p.owner.Submit(CloseView{Window: "w1", Thread: t1})
+		p.owner.Submit(OpenView{Window: "w1", Thread: t3})
+		expectSwappedIn(t, p, t1, t2, t3)
+	})
+}

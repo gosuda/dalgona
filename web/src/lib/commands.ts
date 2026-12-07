@@ -9,6 +9,7 @@ export type PanelKind =
 	| "tree"
 	| "rewind"
 	| "advisor"
+	| "mail"
 	| "review"
 	| "keys";
 
@@ -38,6 +39,11 @@ export const slashCommands: readonly SlashCommand[] = [
 	},
 	{ name: "revert", summary: "Rewind to before a turn", panel: "rewind" },
 	{ name: "advisor", summary: "Show or change the advisor", panel: "advisor" },
+	{
+		name: "mail",
+		summary: "Show mail and turn run-on-mail on or off",
+		panel: "mail",
+	},
 	{ name: "review", summary: "Review changes", panel: "review" },
 	{ name: "help", summary: "Show keys", panel: "keys" },
 ];

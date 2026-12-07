@@ -110,11 +110,15 @@ func TestAPIKeyLoginRejectsMalformedInput(t *testing.T) {
 	r := newRig(t, config.ApprovalAuto)
 	c := r.connect()
 	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": "   "}, -32602, "provider openai needs an apiKey")
-	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": "sk a b"}, -32602, "the API key must be one line")
+	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": "\u3000"}, -32602, "provider openai needs an apiKey")
+	for _, key := range []string{"sk a b", " " + loginKeyText, loginKeyText + " ", loginKeyText + "\t", "\u3000" + loginKeyText} {
+		c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": key}, -32602, "the API key must not contain white space")
+	}
+	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "cloudflare", "apiKey": loginKeyText + " "}, -32602, "the API key must not contain white space")
 	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "cursor", "apiKey": "sk-x"}, -32602, "provider cursor does not take an API key")
 	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "cloudflare", "apiKey": "sk-\x00x"}, -32602, "invalid text: apiKey: disallowed_control")
-	if bytes.Contains(readAuthFile(t, r.home), []byte("sk-")) {
-		t.Fatal("a refused key reached the credential store")
+	if stored := readAuthFile(t, r.home); bytes.Contains(stored, []byte("sk-")) {
+		t.Fatalf("a refused key reached the credential store: %s", stored)
 	}
 }
 

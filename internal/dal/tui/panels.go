@@ -65,6 +65,7 @@ type panelView struct {
 
 type listItem struct {
 	id      string
+	lead    string
 	label   string
 	preview string
 	date    string
@@ -92,6 +93,7 @@ type listPanel struct {
 	empty         string
 	revision      uint64
 	search        *resumeSearch
+	copies        []copyTarget
 	openedAt      time.Time
 }
 

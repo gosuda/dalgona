@@ -4,6 +4,7 @@ package decision
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"gioui.org/io/key"
@@ -164,15 +165,47 @@ func TestFileApprovalShowsTheSuppliedDiff(t *testing.T) {
 	sc := sceneWith(fileThread([]rpc.FileChange{{Path: "hello.txt", Kind: "update", Diff: greetingDiff, Additions: 1, Deletions: 1}}))
 	h.frame(sc)
 	h.must("Apply these changes?", semantic.Unknown)
-	for _, want := range []string{"hello.txt", "old greeting", "new  greeting", "keep this line", "+1", "−1"} {
+	for _, want := range []string{"hello.txt", "Changed", "old greeting", "new  greeting", "keep this line", "+1", "−1"} {
 		if !h.showsExactly(want) {
 			t.Fatalf("the diff omits %q; labels %q", want, h.labels())
 		}
+	}
+	if h.showsExactly("update") {
+		t.Fatal("the card shows the wire kind instead of its word")
 	}
 	h.click("Accept", semantic.Button)
 	h.frame(sc)
 	if decisionOf(t, h.onlyAnswer().Result) != "accept" {
 		t.Fatal("Accept did not accept a file change with its diff shown")
+	}
+}
+
+func TestFileApprovalShowsOldAndNewLineNumbers(t *testing.T) {
+	h := newHarness(t)
+	diff := "--- a/hello.txt\n+++ b/hello.txt\n@@ -15,2 +27,2 @@\n keep this line\n-old greeting\n+new  greeting\n"
+	sc := sceneWith(fileThread([]rpc.FileChange{{Path: "hello.txt", Kind: "update", Diff: diff, Additions: 1, Deletions: 1}}))
+	h.frame(sc)
+	for _, want := range []string{"15", "27", "16", "28"} {
+		if !h.showsExactly(want) {
+			t.Fatalf("the diff omits line number %q; labels %q", want, h.labels())
+		}
+	}
+}
+
+func TestFileApprovalNamesEachChangeAndAnOmittedDiff(t *testing.T) {
+	h := newHarness(t)
+	sc := sceneWith(fileThread([]rpc.FileChange{
+		{Path: "big.bin", Kind: "add", DiffOmitted: true},
+		{Path: "gone.txt", Kind: "delete"},
+	}))
+	h.frame(sc)
+	for _, want := range []string{"big.bin", "Added", "Diff not shown.", "gone.txt", "Deleted", "No line changes reported."} {
+		if !h.showsExactly(want) {
+			t.Fatalf("the card omits %q; labels %q", want, h.labels())
+		}
+	}
+	if h.showsExactly("add") || h.showsExactly("delete") {
+		t.Fatalf("the card shows a wire kind; labels %q", h.labels())
 	}
 }
 
@@ -222,6 +255,16 @@ func TestEscapeCancelsTheSandboxChoiceWithoutChoosing(t *testing.T) {
 	h.frame(sc)
 	if got := answersOf(t, h.onlyAnswer().Result); len(got) != 0 {
 		t.Fatalf("Escape sent %v, want an empty answers object", got)
+	}
+}
+
+func TestSandboxCardEscapesHiddenScalarsInItsCause(t *testing.T) {
+	h := newHarness(t)
+	params := strings.Replace(sandboxParams, "Landlock is not available", "Landlock\u202e is not available", 1)
+	h.frame(sceneWith(thread(request("q", methodQuestion, 1, params))))
+	h.must("Run commands without a sandbox?", semantic.Unknown)
+	if !h.shows("Landlock<U+202E> is not available") {
+		t.Fatalf("the sandbox cause shows a raw bidirectional control; labels %q", h.labels())
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -76,6 +77,11 @@ func newAuthRig(t *testing.T, loopback bool, providers map[string]oauth.Provider
 
 func (r *authRig) connect() *rpc.Conn {
 	r.t.Helper()
+	return r.connectWith(quietClient{})
+}
+
+func (r *authRig) connectWith(handler rpc.ClientHandler) *rpc.Conn {
+	r.t.Helper()
 	serverConn, clientConn := net.Pipe()
 	done := make(chan struct{})
 	options := rpcserver.ServeOptions{
@@ -86,13 +92,91 @@ func (r *authRig) connect() *rpc.Conn {
 		defer close(done)
 		_ = rpcserver.ServeWith(r.t.Context(), serverConn, r.host, options)
 	}()
-	peer := rpc.Dial(r.t.Context(), clientConn, quietClient{})
+	peer := rpc.Dial(r.t.Context(), clientConn, handler)
 	r.t.Cleanup(func() {
 		_ = peer.Close()
 		_ = clientConn.Close()
 		<-done
 	})
 	return peer
+}
+
+type shiftedClock struct{ ahead atomic.Int64 }
+
+func (c *shiftedClock) now() time.Time { return time.Now().Add(time.Duration(c.ahead.Load())) }
+
+func (r *authRig) shiftClock() *shiftedClock {
+	clock := &shiftedClock{}
+	r.service.now = clock.now
+	return clock
+}
+
+type scriptedToken struct {
+	reply atomic.Value
+	codes chan string
+}
+
+const (
+	tokenPending   = "pending"
+	tokenDenied    = "denied"
+	tokenExpired   = "expired"
+	tokenDropped   = "dropped"
+	tokenGranted   = "granted"
+	scriptedAccess = "scripted-access-41c7"
+)
+
+func newScriptedToken(reply string) *scriptedToken {
+	s := &scriptedToken{codes: make(chan string, 8)}
+	s.reply.Store(reply)
+	return s
+}
+
+var scriptedReplies = map[string]struct {
+	status int
+	body   string
+}{
+	tokenGranted: {http.StatusOK, `{"access_token":"` + scriptedAccess + `","refresh_token":"scripted-refresh","expires_in":3600}`},
+	tokenDenied:  {http.StatusBadRequest, `{"error":"access_denied"}`},
+	tokenExpired: {http.StatusBadRequest, `{"error":"expired_token"}`},
+	tokenPending: {http.StatusBadRequest, `{"error":"authorization_pending"}`},
+}
+
+func (s *scriptedToken) serve(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseForm(); err == nil {
+		select {
+		case s.codes <- r.Form.Get("code"):
+		default:
+		}
+	}
+	reply, scripted := scriptedReplies[s.reply.Load().(string)]
+	if !scripted {
+		if conn, _, err := http.NewResponseController(w).Hijack(); err == nil {
+			_ = conn.Close()
+		}
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(reply.status)
+	_, _ = io.WriteString(w, reply.body)
+}
+
+func requireNoCredential(t *testing.T, home, id string) {
+	t.Helper()
+	if credential, saved := storedCredential(t, home, id); saved {
+		t.Fatalf("a login that did not succeed stored a %s credential of type %s", id, credential.Type)
+	}
+}
+
+func requireFinalState(t *testing.T, peer *rpc.Conn, transactionID, want string) wireAuthStatus {
+	t.Helper()
+	final := awaitAuthState(t, peer, transactionID, want)
+	if final.Challenge != nil || (want != "succeeded" && want != "cancelled" && final.Error == "") {
+		t.Fatalf("final status = %+v, want %s without a challenge and with a reason", final, want)
+	}
+	if strings.Contains(final.Error, scriptedAccess) {
+		t.Fatalf("final status error %q holds the access token", final.Error)
+	}
+	return final
 }
 
 func authOK(t *testing.T, peer *rpc.Conn, method string, params map[string]any, out any) {

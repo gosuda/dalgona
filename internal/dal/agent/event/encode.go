@@ -345,6 +345,8 @@ func toolStartedMembers(e ToolStarted) []member {
 	if len(e.Files) > 0 {
 		fields = append(fields, field("files", arrayValue(e.Files, fileChangeValue)))
 	}
+	fields = optionalString(fields, "command", e.Command)
+	fields = optionalString(fields, "cwd", e.Cwd)
 	return timeField(fields, "started_at", e.StartedAt)
 }
 

@@ -280,10 +280,34 @@ func TestToolOutputDropsOnlyMarkerLines(t *testing.T) {
 	}
 }
 
-func TestKeywordRangesOutsideTheTextOrMidCharacterAreDropped(t *testing.T) {
-	text := "한글 test"
-	got := validKeywords(text, []keyword{{Word: "한글", Start: 0, End: 6}, {Word: "bad", Start: 1, End: 4}, {Word: "far", Start: 5, End: 99}, {Word: "test", Start: 7, End: 11}})
-	if len(got) != 2 || got[0].Word != "한글" || got[1].Word != "test" {
-		t.Fatalf("kept %+v", got)
+func TestKeywordMarksPaintWholeGraphemesAndRejectMalformedMetadata(t *testing.T) {
+	const text = "한글 e\u0301 test test"
+	match := func(word string, start, end int) rpc.KeywordMatch {
+		return rpc.KeywordMatch{Word: word, ByteRange: rpc.ByteRange{Start: start, End: end}}
+	}
+	cases := []struct {
+		name    string
+		matches []rpc.KeywordMatch
+		marks   []document.Span
+		words   string
+	}{
+		{"ordered ranges", []rpc.KeywordMatch{match("한글", 0, 6), match("test", 11, 15)}, []document.Span{{Start: 0, End: 6}, {Start: 11, End: 15}}, "Keywords: 한글, test"},
+		{"an end inside a grapheme", []rpc.KeywordMatch{match("e", 7, 8)}, []document.Span{{Start: 7, End: 10}}, "Keywords: e"},
+		{"a start inside a grapheme", []rpc.KeywordMatch{match("accent", 8, 10)}, []document.Span{{Start: 7, End: 10}}, "Keywords: accent"},
+		{"a repeated word", []rpc.KeywordMatch{match("test", 11, 15), match("test", 16, 20)}, []document.Span{{Start: 11, End: 15}, {Start: 16, End: 20}}, "Keywords: test"},
+		{"overlapping ranges", []rpc.KeywordMatch{match("한글", 0, 6), match("글 e", 3, 8)}, nil, ""},
+		{"unordered ranges", []rpc.KeywordMatch{match("test", 11, 15), match("한글", 0, 6)}, nil, ""},
+		{"a range inside a scalar", []rpc.KeywordMatch{match("한글", 0, 6), match("bad", 1, 4)}, nil, ""},
+		{"a range past the text", []rpc.KeywordMatch{match("한글", 0, 6), match("far", 16, 99)}, nil, ""},
+		{"an empty range", []rpc.KeywordMatch{match("none", 6, 6)}, nil, ""},
+	}
+	if marks, words := keywordMarks("ab\xffcd", []rpc.KeywordMatch{match("ab", 0, 2)}); marks != nil || words != "" {
+		t.Errorf("text with an invalid byte kept marks %v and words %q", marks, words)
+	}
+	for _, c := range cases {
+		marks, words := keywordMarks(text, c.matches)
+		if !slices.Equal(marks, c.marks) || words != c.words {
+			t.Errorf("%s: marks %v words %q, want %v %q", c.name, marks, words, c.marks, c.words)
+		}
 	}
 }

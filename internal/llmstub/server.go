@@ -88,7 +88,14 @@ func NewHandler(script Script, opts Options) http.Handler {
 	h := &handler{script: script, opts: opts, spent: make(map[string]bool)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+chatPath, func(w http.ResponseWriter, r *http.Request) { h.authorized(w, r, h.chat) })
-	mux.HandleFunc("GET "+modelsPath, func(w http.ResponseWriter, r *http.Request) { h.authorized(w, r, h.models) })
+	mux.HandleFunc("GET "+modelsPath, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			return
+		}
+		h.authorized(w, r, h.models)
+	})
 	return mux
 }
 

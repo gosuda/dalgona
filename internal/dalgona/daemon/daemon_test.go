@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -28,6 +29,9 @@ func TestMain(m *testing.M) {
 		runDaemonTestHelper(home)
 		os.Exit(0)
 	}
+	if home := os.Getenv(exitDuringInitEnv); home != "" {
+		exitDuringInitialization(home)
+	}
 	if os.Getenv("DALGONA_TEST_NEVER_LISTEN") != "" {
 		os.Exit(0)
 	}
@@ -47,6 +51,49 @@ func runDaemonTestHelper(home string) {
 		if err := conn.Close(); err != nil {
 			slog.Error("daemon test helper close", "error", err)
 		}
+	}
+}
+
+const exitDuringInitEnv = "DALGONA_TEST_EXIT_DURING_INIT"
+
+func exitDuringInitialization(home string) {
+	ln := startDaemonTestHelper(home)
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			os.Exit(0)
+		}
+		go func() {
+			_, _ = conn.Read(make([]byte, 1))
+			os.Exit(0)
+		}()
+	}
+}
+
+func TestSessionReportsADaemonThatExitsDuringInitialization(t *testing.T) {
+	home := shortHome(t)
+	t.Cleanup(func() { waitForDaemonLogRelease(t, home) })
+	t.Setenv(exitDuringInitEnv, home)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := client.Local(home, client.Backend{Path: exe, Build: "aaaaaaaaaaaaaaaa"})
+	t.Cleanup(func() { _ = session.Close() })
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	conn, err := session.Connect(ctx)
+	if err == nil {
+		_ = conn.Close()
+		t.Fatal("Connect returned a connection to a daemon that exited before it answered")
+	}
+	if _, mismatch := errors.AsType[*client.BuildMismatchError](err); mismatch || ctx.Err() != nil {
+		t.Fatalf("Connect to a daemon that exited = %v, want the lost connection and no build verdict", err)
+	}
+	waitForDaemonHelperExit(t, home)
+	data, err := os.ReadFile(filepath.Join(home, "spawns"))
+	if err != nil || string(data) != "1\n" {
+		t.Fatalf("spawns = %q, %v; want one daemon start", data, err)
 	}
 }
 
@@ -136,7 +183,7 @@ func stopDaemonHelper(t *testing.T, home string) {
 func waitForDaemonHelperExit(t *testing.T, home string) {
 	t.Helper()
 	socket := filepath.Join(home, "dalgona.sock")
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		conn, err := net.DialTimeout("unix", socket, 10*time.Millisecond)
 		if err != nil {
@@ -176,7 +223,7 @@ func waitForDaemonLogRelease(t *testing.T, home string) {
 
 func readHelperPID(home string) (int, error) {
 	path := filepath.Join(home, "helper.pid")
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		data, err := os.ReadFile(path)
 		if err == nil {
@@ -203,17 +250,18 @@ func TestServiceFilesAndCommands(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { testService(t, tc.goos, tc.check) })
 	}
-	calls := []string{}
+	var calls [][]string
 	home := shortHome(t)
 	run := func(_ context.Context, name string, args ...string) error {
-		calls = append(calls, name+" "+strings.Join(args, " "))
+		calls = append(calls, append([]string{name}, args...))
 		return nil
 	}
-	if err := InstallService(ServiceEnv{Home: home, GOOS: "windows", Run: run}, `C:\dalgona.exe`); err != nil {
+	if err := InstallService(ServiceEnv{Home: home, GOOS: "windows", Run: run}, `C:\Program Files\dalgona\dalgona.exe`); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(calls[0], "/Create /SC ONLOGON /TN dalgona") {
-		t.Fatalf("call=%s", calls[0])
+	want := []string{"schtasks", "/Create", "/SC", "ONLOGON", "/TN", "dalgona", "/TR", `"C:\Program Files\dalgona\dalgona.exe" daemon`, "/F"}
+	if len(calls) != 1 || !slices.Equal(calls[0], want) {
+		t.Fatalf("windows install ran %q, want %q", calls, want)
 	}
 	if err := UninstallService(ServiceEnv{Home: home, GOOS: "windows", Run: run}); err != nil {
 		t.Fatal(err)

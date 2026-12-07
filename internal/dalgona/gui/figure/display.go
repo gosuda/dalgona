@@ -168,6 +168,17 @@ type List struct {
 	Ops       []Op
 }
 
+func (l *List) TileBytes() int {
+	if l == nil {
+		return 0
+	}
+	total := 0
+	for i := range l.Tiles {
+		total += len(l.Tiles[i].Pix)
+	}
+	return total
+}
+
 func (l *List) Operations() int {
 	total := len(l.Ops)
 	for i := range l.Paths {

@@ -41,7 +41,7 @@ const (
 
 var coveredMutations = []string{
 	"thread/start", "thread/name/set", "thread/archive", "thread/unarchive", "thread/compact/start", "thread/revert", "thread/fork",
-	"turn/start", "turn/steer", "turn/interrupt", "review/start", "dalgona/thread/leaf/set", "dalgona/advisor/set", "dalgona/advisor/reset",
+	"turn/start", "turn/steer", "turn/interrupt", "review/start", "dalgona/thread/leaf/set", "dalgona/advisor/set", "dalgona/advisor/reset", "dalgona/mail/set",
 	"config/value/write", "config/batchWrite", "dalgona/remote/pull", "dalgona/remote/gc",
 }
 

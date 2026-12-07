@@ -60,15 +60,21 @@ func TestEligibleFollowsDeliveryAndCutoff(t *testing.T) {
 		{"one record past the cutoff", 2, 1, ErrUnknownReference},
 	}
 	for _, item := range cases {
-		ref := evidenceRef(store, Range{Start: 1, End: 3})
-		if item.delivery != 0 {
-			store.Bind(ref, ConsumerModel, item.delivery)
-		}
-		requireVerdict(t, item.name, store.Eligible(ref, modelAt(item.cutoff)), item.want)
+		t.Run("OBS-05 OBS-06/"+item.name, func(t *testing.T) {
+			ref := evidenceRef(store, Range{Start: 1, End: 3})
+			if item.delivery != 0 {
+				store.Bind(ref, ConsumerModel, item.delivery)
+			}
+			requireVerdict(t, item.name, store.Eligible(ref, modelAt(item.cutoff)), item.want)
+		})
 	}
 }
 
 func TestEligibleRejectsAnotherConsumer(t *testing.T) {
+	t.Run("REF-02", eligibleRejectsAnotherConsumer)
+}
+
+func eligibleRejectsAnotherConsumer(t *testing.T) {
 	store := New()
 	ref := evidenceRef(store, Range{Start: 1, End: 3})
 	store.Bind(ref, ConsumerModel, 4)
@@ -86,6 +92,37 @@ func TestEligibleRejectsAnotherConsumer(t *testing.T) {
 	}
 	requireVerdict(t, "evaluator observed", observedErr, ErrBindingMismatch)
 	requireVerdict(t, "owner", store.Eligible(ref, modelAt(9)), nil)
+}
+
+func TestEvaluatorEvidenceStaysWithTheEvaluator(t *testing.T) {
+	if ConsumerEvaluator != "evaluator" || ConsumerModel != "model" {
+		t.Fatalf("consumer identities %q and %q, want evaluator and model", ConsumerEvaluator, ConsumerModel)
+	}
+	store := New()
+	ref := evidenceRef(store, Range{Start: 1, End: 3})
+	store.Bind(ref, ConsumerEvaluator, 12)
+	store.Bind(ref, ConsumerModel, 20)
+	cases := []struct {
+		name     string
+		evidence Evidence
+		covered  bool
+		want     error
+	}{
+		{"nested call dispatched before the read returned", Evidence{Consumer: "evaluator", Cutoff: 11}, false, ErrUnknownReference},
+		{"next nested call", Evidence{Consumer: "evaluator", Cutoff: 12}, true, nil},
+		{"later nested call", Evidence{Consumer: "evaluator", Cutoff: 30}, true, nil},
+		{"model request after the cell returned the header", Evidence{Consumer: "model", Cutoff: 40}, false, ErrBindingMismatch},
+	}
+	for _, item := range cases {
+		t.Run("OBS-09/"+item.name, func(t *testing.T) {
+			requireVerdict(t, item.name, store.Eligible(ref, item.evidence), item.want)
+			covered, err := store.Observed(ref, item.evidence, 1, 3)
+			requireVerdict(t, item.name+" observed", err, item.want)
+			if covered != item.covered {
+				t.Fatalf("covered %v, want %v", covered, item.covered)
+			}
+		})
+	}
 }
 
 func TestBindKeepsFirstDeliveryAndConsumer(t *testing.T) {
@@ -237,6 +274,10 @@ func TestEvidenceObservedLines(t *testing.T) {
 }
 
 func TestBindRestoredReferenceNeedsJournalDelivery(t *testing.T) {
+	t.Run("REF-03", bindRestoredReferenceNeedsJournalDelivery)
+}
+
+func bindRestoredReferenceNeedsJournalDelivery(t *testing.T) {
 	data := []byte(evidenceBody)
 	store := New()
 	ref := store.Put("f.txt", data, []Range{{Start: 2, End: 2}})
@@ -268,6 +309,10 @@ func TestBindRestoredReferenceNeedsJournalDelivery(t *testing.T) {
 }
 
 func TestEvidenceParallelCallsShareOneCutoff(t *testing.T) {
+	t.Run("OBS-05", evidenceParallelCallsShareOneCutoff)
+}
+
+func evidenceParallelCallsShareOneCutoff(t *testing.T) {
 	store := New()
 	early := evidenceRef(store, Range{Start: 1, End: 3})
 	preview := evidenceRef(store, Range{Start: 1, End: 3})

@@ -322,7 +322,7 @@ func TestSaturatedHighlightStaysWaitingInsteadOfFailing(t *testing.T) {
 	tr := &Transcript{deps: Deps{Figures: hub}}
 	r := testFigureRow(t)
 	b := document.Block{Kind: document.KindCode, Language: "go", Fingerprint: 7, Projection: document.Projection{Text: "package main\n"}}
-	if spans := tr.codeTokens(r, b); spans != nil {
+	if spans := tr.codeTokens(&frame{row: r}, b); spans != nil {
 		t.Fatalf("saturated highlight returned %d spans, want none while waiting", len(spans))
 	}
 	st := r.highlights[b.Key]

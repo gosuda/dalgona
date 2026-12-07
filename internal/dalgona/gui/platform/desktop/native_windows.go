@@ -20,7 +20,7 @@ type native struct {
 	owner  atomic.Uintptr
 }
 
-func newNative(w *app.Window, tree *platform.AccessibilityTree) *native {
+func newNative(w *app.Window, tree *platform.AccessibilityTree, _ func(platform.Generation, []string, error)) *native {
 	return &native{window: w, tree: tree, reader: platform.NewWindowsClipboard()}
 }
 

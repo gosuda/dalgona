@@ -2,6 +2,8 @@
 import Panel from "#lib/components/panels/Panel.svelte";
 import { oneLine } from "#lib/oneLine.ts";
 import type { Session } from "#lib/session.svelte.ts";
+import { clusterDeletion } from "#lib/text/editing.ts";
+import { faultNotices, textFault } from "#lib/text/fields.ts";
 import { isBlank } from "#lib/text/validate.ts";
 import type { ReviewTarget } from "#lib/types.ts";
 
@@ -11,6 +13,7 @@ interface Props {
 }
 
 let { session, open }: Props = $props();
+const uid = $props.id();
 let kind = $state<ReviewTarget["type"]>("uncommittedChanges");
 let branch = $state("");
 let sha = $state("");
@@ -18,17 +21,26 @@ let instructions = $state("");
 let error = $state("");
 let busy = $state(false);
 
+function typed(text: string, blank: string): string | null {
+	if (isBlank(text)) return blank;
+	const fault = textFault(text);
+	return fault === null ? null : faultNotices[fault];
+}
+
 function target(): ReviewTarget | string {
 	if (kind === "baseBranch") {
-		return isBlank(branch) ? "Enter a base branch." : { type: kind, branch };
+		return typed(branch, "Enter a base branch.") ?? { type: kind, branch };
 	}
 	if (kind === "commit") {
-		return isBlank(sha) ? "Enter a commit id." : { type: kind, sha };
+		return typed(sha, "Enter a commit id.") ?? { type: kind, sha };
 	}
 	if (kind === "custom") {
-		return isBlank(instructions)
-			? "Enter review instructions."
-			: { type: kind, instructions };
+		return (
+			typed(instructions, "Enter review instructions.") ?? {
+				type: kind,
+				instructions,
+			}
+		);
 	}
 	return { type: kind };
 }
@@ -56,25 +68,27 @@ async function start(): Promise<void> {
 
 <Panel title="Review changes" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<fieldset>
+		<fieldset
+			onchange={(event) => {
+				if (event.target instanceof HTMLInputElement && event.target.type === "radio") error = "";
+			}}
+		>
 			<legend>Review target</legend>
 			<label><input type="radio" name="review-target" value="uncommittedChanges" bind:group={kind} /> Uncommitted changes</label>
 			<label><input type="radio" name="review-target" value="baseBranch" bind:group={kind} /> Base branch</label>
 			{#if kind === "baseBranch"}
-				<input type="text" bind:value={branch} aria-label="Base branch name" oninput={() => (error = "")} {@attach oneLine((message) => (error = message))} />
+				<input type="text" bind:value={branch} aria-label="Base branch name" aria-invalid={error === "" ? undefined : "true"} aria-describedby="{uid}-error" oninput={() => (error = "")} {@attach oneLine((message) => (error = message))} {@attach clusterDeletion} />
 			{/if}
 			<label><input type="radio" name="review-target" value="commit" bind:group={kind} /> Commit</label>
 			{#if kind === "commit"}
-				<input type="text" bind:value={sha} aria-label="Commit id" oninput={() => (error = "")} {@attach oneLine((message) => (error = message))} />
+				<input type="text" bind:value={sha} aria-label="Commit id" aria-invalid={error === "" ? undefined : "true"} aria-describedby="{uid}-error" oninput={() => (error = "")} {@attach oneLine((message) => (error = message))} {@attach clusterDeletion} />
 			{/if}
 			<label><input type="radio" name="review-target" value="custom" bind:group={kind} /> Custom</label>
 			{#if kind === "custom"}
-				<textarea bind:value={instructions} aria-label="Review instructions"></textarea>
+				<textarea bind:value={instructions} aria-label="Review instructions" aria-invalid={error === "" ? undefined : "true"} aria-describedby="{uid}-error" oninput={() => (error = "")} {@attach clusterDeletion}></textarea>
 			{/if}
 		</fieldset>
-		{#if error !== ""}
-			<p class="error" role="alert">{error}</p>
-		{/if}
+		<p id="{uid}-error" class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
 		<button type="button" class="point" aria-disabled={busy ? "true" : undefined} onclick={() => void start()}>Start review</button>
@@ -100,5 +114,9 @@ async function start(): Promise<void> {
 	.error {
 		color: var(--failed-text);
 		font-weight: var(--weight-strong);
+	}
+
+	.error:empty {
+		position: absolute;
 	}
 </style>

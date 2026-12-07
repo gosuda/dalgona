@@ -192,7 +192,7 @@ func (w *worker) closeReply(ctx context.Context, v view) bool {
 }
 
 func (w *worker) context(ctx context.Context) (view, []model.Message, error) {
-	v, err := w.t.view(ctx)
+	v, err := w.mailBoundView(ctx)
 	if err != nil {
 		return v, nil, err
 	}
@@ -326,7 +326,7 @@ func (a *actor) settleTurn(turnID string, o outcome, head uint64) bool {
 	a.idle()
 	if o.status == statusCompleted && a.autoContinue && a.newInputSince(head) {
 		next := newID("turn-")
-		if _, err := a.append(context.Background(), event.TurnStarted{TurnID: next}); err != nil {
+		if _, err := a.append(context.Background(), event.TurnStarted{TurnID: next, MailHop: a.turnMailHop(turnID)}); err != nil {
 			a.t.host.log.Error("agent: journal turn.started", "thread", a.t.id, "turn", next, "error", err)
 		} else {
 			a.spawnTurn(next)
@@ -402,7 +402,7 @@ func (a *actor) settle(status string) {
 		events = append(events, event.ToolCompleted{CallID: id, Output: skippedOutput, Recovered: "skipped"})
 	}
 	for run := range a.state.Scripts {
-		events = append(events, event.ScriptCompleted{RunID: run, Error: "cancelled: " + reason})
+		events = append(events, event.ScriptCompleted{RunID: run, Error: event.CutText("cancelled: "+reason, event.MaxInlineBytes)})
 	}
 	if _, err := a.append(context.Background(), events...); err != nil {
 		a.t.host.log.Error("agent: settle unfinished calls", "thread", a.t.id, "error", err)

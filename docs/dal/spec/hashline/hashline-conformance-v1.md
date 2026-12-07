@@ -88,7 +88,7 @@ Run all L-series and E-series cases in their profile specifications, plus:
 |---|---|---|
 | RAW-01 | Identity edit across BOM/mixed-EOL/final-newline corpus | Exact equality and no target writes. |
 | RAW-02 | Real mixed-EOL edit | Untouched raw bytes preserved. |
-| RAW-03 | Append after unterminated final line | Include changed separator in actual footprint. |
+| RAW-03 | Append after unterminated final line | Add a terminator to that line. Do not join the first body row to it. Include changed separator in actual footprint. |
 | RAW-04 | Delete final unterminated line | Include any preceding terminator change. |
 | RAW-05 | No sound line-cell footprint representation | End the lineage. Do not create a false narrow mapping. |
 | FILE-01 | NEW races with another creator | No clobbering of an existing destination. |

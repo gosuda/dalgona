@@ -20,7 +20,7 @@ import (
 
 func TestSSHLinkOutlivesCanceledSetupAndReapsChild(t *testing.T) {
 	machine := strings.Repeat("a", 64)
-	fixture := writeSSHIdentity(t, machine)
+	fixture := writeSSHIdentity(t, rpc.MachineReply{Version: 1, MachineID: machine})
 	cmd := exec.Command("sh", "-c", `cat "$1"; exec sleep 60`, "ssh-fixture", fixture)
 	stream, err := startSSH(cmd)
 	if err != nil {
@@ -44,10 +44,49 @@ func TestSSHLinkOutlivesCanceledSetupAndReapsChild(t *testing.T) {
 	}
 }
 
-func writeSSHIdentity(t *testing.T, machine string) string {
+func TestSSHRefusesAnotherMachineProtocolVersion(t *testing.T) {
+	machine := strings.Repeat("a", 64)
+	for _, version := range []int{0, 2} {
+		fixture := writeSSHIdentity(t, rpc.MachineReply{Version: version, MachineID: machine})
+		stream, err := startSSH(exec.Command("sh", "-c", `cat "$1"; exec sleep 60`, "ssh-fixture", fixture))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = stream.Close() })
+		_, err = sshIdentify(t.Context(), stream, machine)
+		if err == nil || err.Error() != "unsupported daemon machine protocol; update the daemon" {
+			t.Fatalf("machine frame version %d = %v, want the unsupported protocol error", version, err)
+		}
+		if got := failurePhase(err); got != PhaseFailed {
+			t.Fatalf("machine frame version %d enters %s, want failed without a retry", version, got)
+		}
+	}
+}
+
+func TestSSHInstallRefusesAMismatchedArtifactBeforeRunningSSH(t *testing.T) {
+	bin := t.TempDir()
+	marker := filepath.Join(bin, "ran")
+	if err := os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\n: > \""+marker+"\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	artifact := filepath.Join(t.TempDir(), "dalgona")
+	if err := os.WriteFile(artifact, []byte("#!/bin/sh\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, err := installSSH(t.Context(), SSHTarget{Destination: "work", Artifact: artifact}, sshPlatform{os: "darwin", arch: "arm64"})
+	if want := `local SSH artifact "` + artifact + `" is not a Dalgona CLI for darwin/arm64`; err == nil || err.Error() != want {
+		t.Fatalf("install of a shell script = %v, want %q", err, want)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a mismatched artifact reached ssh: %v", err)
+	}
+}
+
+func writeSSHIdentity(t *testing.T, reply rpc.MachineReply) string {
 	t.Helper()
 	var data bytes.Buffer
-	if err := rpc.WriteMachineFrame(&data, rpc.MachineReply{Version: rpc.MachineVersion, MachineID: machine}); err != nil {
+	if err := rpc.WriteMachineFrame(&data, reply); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "identity")

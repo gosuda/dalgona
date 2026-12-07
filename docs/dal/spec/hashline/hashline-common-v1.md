@@ -1,6 +1,6 @@
 # Hashline v1: shared specification
 
-Status: implemented in `internal/dal/tool/patch` as the `hashline-light` and `hashline-enhanced` edit styles. The invocation records and replay of C16 are implemented in `internal/dal/agent`. Neither style is a product default.
+Status: partly implemented in `internal/dal/tool/patch` as the `hashline-light` and `hashline-enhanced` edit styles. Each open statement in C12, C14, and C17 carries the words `not implemented yet`. The invocation records and replay of C16 are implemented in `internal/dal/agent`. Neither style is a product default.
 Date: 2026-09-28.
 Applies to: `hashline-light` and `hashline-enhanced`, contract version 1.
 Companions: [Light](hashline-light-v1.md), [Enhanced](hashline-enhanced-v1.md),
@@ -121,7 +121,12 @@ Use CUT. NEW permits exactly one `PUT >$:`.
 A PUT body ends at the first line that does not start with `+`.
 
 Accept LF/CRLF framing and an omitted final framing line break. Framing omission
-MUST NOT alter source newline intent. One outer Markdown fence and one matched
+MUST NOT alter source newline intent. When the payload omits its final framing line break,
+the last body row is a complete line with a terminator. One exception applies. The last body row
+has no terminator when the body replaces or follows a final source line without a terminator.
+A body that follows a final source line without a terminator does not join that line.
+The patch adds a terminator to that line before the first body row.
+The same rule applies to an empty file. One outer Markdown fence and one matched
 Begin/End Patch envelope MAY be removed under the source plan's unwrapping rule.
 Unpaired envelopes are invalid in these new profiles. Never strip inner fences,
 rewrite body text, or reinterpret another dialect.
@@ -146,7 +151,7 @@ immutable captured buffer. Never pair cached rows with a new digest. Capture a
 full-file digest and source coordinates even when only part is shown. The capture
 is not an atomic OS snapshot against concurrent external writes.
 
-When the store issues a reference, the last line of the `read` result is its `[path@reference]` header.
+When the store issues a reference, the output of the `read` tool ends with its `[path@reference]` header. The host can add nested instructions to the `read` result after that header.
 
 Bind a reference immutably to:
 
@@ -171,7 +176,12 @@ call MUST NOT authorize another already-issued call. Only a later decision
 request can use the new delivery. Historical thread delivery is the coverage
 contract, not proof the model understood or still remembers it.
 
-The evaluator consumer identity is not implemented yet. A sequential evaluator has a distinct consumer identity. A read returned to it
+A sequential evaluator has a distinct consumer identity. Its name is `evaluator`.
+The host binds each reference that a nested script call returns to the `evaluator` consumer.
+The delivery is the journal sequence of that nested result. A model request MUST NOT use that reference,
+even when the script prints the header to the model.
+A nested script call claims its evidence as the `evaluator` consumer. Its evidence cutoff is the journal head when the call starts.
+A read returned to the evaluator
 can precede its next nested evidence cutoff. An internal filesystem lookup by
 the patch planner is not such a delivery. Evaluator data does not silently become
 model-context evidence. An embedder unable to establish a reliable delivery
@@ -264,7 +274,7 @@ Symbol locators are outside this contract. A profile MUST reject an operation wh
 ## C10. Create, delete, and rename
 
 NEW requires absence at preparation and commit. Existing symlinks/directories
-count as existing paths. It cannot mix with operations on the same destination.
+count as existing paths. An existing directory returns `path_changed`. A path that contains a symbolic link returns `invalid_shape` before the absence check. It cannot mix with operations on the same destination.
 It needs no prior file reference because it removes nothing.
 
 NEW and the MV destination MUST use no-replace publication, not an existence
@@ -337,6 +347,8 @@ failure prevents all target writes. No valid prefix is applied. All-no-op return
 Reserve the full evidence set and staging capacity as one admission unit. Evidence set reservation is not implemented yet.
 Never hold partial pins or path locks while waiting for missing resources. Acquire path
 locks in the existing total canonical order, including rename endpoints.
+One process has one path lock set for all its threads.
+The writer holds the path locks of a call from the source recheck until it records the commit outcome.
 
 Only the verified planner can construct the private `stagedBatch`.
 The struct holds staged files, a summary, profile/version, an immutable evidence cutoff, and observer findings.
@@ -351,15 +363,17 @@ retained evidence/staging lease charge is not implemented yet. Retained
 immutable evidence/staging leases remain charged and release on timeout/cancellation.
 
 After approval, the writer rechecks every source digest and every required
-absence. A mismatch fails the call with `patch: <path> changed while you were
-approving. Nothing was written. Try again` and writes no target. Never rebase or rebuild under old approval. No-ask policies
+absence. A source mismatch fails the call with `patch: <path> changed while you were
+approving. Nothing was written. Try again`. A changed source reports `target_changed`, and a removed source reports `path_changed`.
+A required absence that no longer holds fails the call with `patch: <path> already exists` and reports `path_changed`.
+Each failure writes no target. Never rebase or rebuild under old approval. No-ask policies
 still produce an internal authorization decision bound to the prepared plan.
 Light never relaxes grants or approval (S-WRITE).
 
 ## C13. Commit and truthful outcomes
 
-Reuse the staged writer. Create and sync complete temps, and dirty affected search
-indexes before target mutation. Execute ordered target operations, then clean up
+Reuse the staged writer. Create and sync complete temps before target mutation.
+The writer does not mark search indexes. A search reads each file whose size or times differ from its index record. Execute ordered target operations, then clean up
 and sync under existing POSIX/Windows rules. A local pin syncs its directory after
 the last target operation. Windows skips that sync. A sync failure leaves the files
 installed and reports `write_error` with `complete`. After the first target
@@ -400,19 +414,21 @@ Proposed initial budgets, not measured RSS claims:
 
 | Budget | Ceiling | Charged allocations |
 |---|---:|---|
-| Retained evidence, per thread | 64 MiB of entry data and 512 entries | Snapshots, line indexes, references, coverage, retained Chain metadata |
+| Retained evidence, per thread | 64 MiB of entry data and 512 entries | Snapshot bytes. The entry ceiling bounds line indexes, references, coverage, and retained Chain edges. |
 | In-flight staging, per call | 64 MiB | All prepared before/after buffers and staging-owned metadata |
 
 Share immutable buffers where possible. Never share observation authority. Charge
 conservatively even when this double-counts shared data. Other runtime allocations
 are outside these budgets. Total RSS is not promised to fit in 96 MiB.
 
-Retain source ceilings: input 8 MiB, 1-64 edits, 64 canonical paths, 16 MiB per file,
-64 MiB staged before-plus-after bytes per call. The canonical paths of a call total at most 16 KiB. Check before allocation.
+Retain source ceilings: input 8 MiB, 1-64 edits, 64 source files, 16 MiB per file,
+64 MiB staged before-plus-after bytes per call. A rename destination is not a source file. The path-text ceilings bound the rename destinations. The canonical paths of a call total at most 16 KiB. Check before allocation.
 Admission also bounds the encoded size. The JSON-encoded paths (quotes included) plus 28 bytes per path entry total at most 20 KiB.
 These are individual ceilings, not a promise every combination can fit concurrently.
 Metadata can reduce usable capacity. The store has no limit per path or per consumer.
 Each thread store keeps at most 512 entries.
+The store keeps a Chain edge only while it keeps an entry that can use the edge. Such an entry has the path and the epoch of the edge. Its revision is not later than the start revision of the edge.
+The store keeps one head record for each path. The head records are outside the budget.
 
 The store evicts the oldest inserted entry first. Issuance counters are independent of retention.
 Eviction never reuses tokens. The evidence/staging lease set is not implemented yet. Acquire a call's entire evidence/staging lease set

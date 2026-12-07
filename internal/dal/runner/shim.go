@@ -96,7 +96,7 @@ func startCommand(dir string, argv []string, out *os.File) (*exec.Cmd, func(), e
 	if err != nil {
 		return nil, nil, err
 	}
-	cmd.Env = stripDeniedEnvironment(cmd.Env)
+	cmd.Env = commandEnvironment(cmd.Env)
 	if sandboxErr := configureSandbox(cmd, dir, currentSandbox()); sandboxErr != nil {
 		return nil, nil, fmt.Errorf("sandbox: %w", sandboxErr)
 	}
@@ -313,16 +313,25 @@ func splitRoots(value string) []string {
 	return roots
 }
 
-func stripDeniedEnvironment(env []string) []string {
+func commandEnvironment(env []string) []string {
 	result := make([]string, 0, len(env))
 	for _, item := range env {
 		key, _, ok := strings.Cut(item, "=")
-		if ok && key == sandboxDeniedEnvironment {
+		if ok && (key == shimPauseEnvironment || isShimEnvironment(key)) {
 			continue
 		}
 		result = append(result, item)
 	}
 	return result
+}
+
+func isShimEnvironment(key string) bool {
+	switch key {
+	case "DALGONA_RUN_CWD", "DALGONA_SANDBOX_MODE", "DALGONA_SANDBOX_ROOTS", shimExecEnvironment, sandboxDeniedEnvironment:
+		return true
+	default:
+		return false
+	}
 }
 
 var syncFS = syncConfiguredFilesystem

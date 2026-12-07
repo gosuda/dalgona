@@ -33,11 +33,24 @@ const labelXHeight = 0.486
 type engines struct {
 	mermaid  *quickjs.VM
 	nomnoml  *quickjs.VM
+	faces    faceSource
 	formulas formulaSource
 }
 
 func newEngines(fonts Fonts) *engines {
-	return &engines{formulas: fonts.formulas()}
+	faces, formulas := fonts.sources()
+	return &engines{faces: faces, formulas: formulas}
+}
+
+func (s faceSource) load() (*TextFaces, error) {
+	if s == nil {
+		return nil, fail(FailureEngine, "figure text measurement received no fonts; start the renderer with the bundled fonts")
+	}
+	faces, err := s()
+	if err != nil {
+		return nil, fail(FailureEngine, "figure text measurement failed to load its fonts: %v", err)
+	}
+	return faces, nil
 }
 
 func (e *engines) script(kind Kind) (*quickjs.VM, error) {
@@ -48,7 +61,11 @@ func (e *engines) script(kind Kind) (*quickjs.VM, error) {
 	if *slot != nil {
 		return *slot, nil
 	}
-	vm, err := load()
+	faces, err := e.faces.load()
+	if err != nil {
+		return nil, err
+	}
+	vm, err := load(faces)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +107,7 @@ func (e *engines) engineSVG(ctx context.Context, r figureRequest) (engineOutput,
 	case KindSVG:
 		return engineOutput{svg: []byte(r.source)}, ProfileSVG, nil
 	case KindD2:
-		out, err := renderD2(ctx, d2Request{source: r.source, theme: r.theme, formulas: e.formulas})
+		out, err := renderD2(ctx, d2Request{source: r.source, theme: r.theme, faces: e.faces, formulas: e.formulas})
 		return out, ProfileD2, err
 	case KindMermaid, KindNomnoml:
 		return e.scriptSVG(ctx, r)

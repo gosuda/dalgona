@@ -49,9 +49,6 @@ func dockLineTotal(rowCount, panelCount int, showBand, showLive bool) int {
 
 func (m *model) planDockBands(rowCount, panelCount, budget int) (bool, bool) {
 	showBand, showLive := true, true
-	if dockLineTotal(rowCount, panelCount, showBand, showLive) > budget && m.conn.machine != "" && !m.panelOpen() {
-		showLive = false
-	}
 	if dockLineTotal(rowCount, panelCount, showBand, showLive) > budget {
 		showBand = false
 	}

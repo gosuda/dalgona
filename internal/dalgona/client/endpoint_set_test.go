@@ -8,9 +8,12 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -332,6 +335,81 @@ func TestConnectFailuresFollowTheRetryLadderThenWaitForAnExplicitConnect(t *test
 	})
 }
 
+func TestEachAttemptEndsAtItsThirtySecondDeadline(t *testing.T) {
+	for name, hang := range map[string]func(context.Context) (io.ReadWriteCloser, error){
+		"hung dial": func(ctx context.Context) (io.ReadWriteCloser, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+		"hung initialize": func(context.Context) (io.ReadWriteCloser, error) {
+			near, far := net.Pipe()
+			go func() { _, _ = io.Copy(io.Discard, far) }()
+			return near, nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				rec := newRecorder()
+				clock := &dialClock{start: time.Now()}
+				dial := func(ctx context.Context) (io.ReadWriteCloser, error) {
+					clock.record()
+					return hang(ctx)
+				}
+				set := openSet(t, rec, EndpointSpec{ID: "work", Label: "work", Kind: EndpointDaemon, Dial: dial})
+				if err := set.Connect("work"); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(5 * time.Minute)
+				synctest.Wait()
+				requireDialTimes(t, clock.times(), 0, 31*time.Second, 63*time.Second, 97*time.Second)
+				requireStamps(t, "work", rec.stampsOf("work"), []stamp{
+					{0, PhaseConnecting},
+					{30 * time.Second, PhaseReconnecting},
+					{61 * time.Second, PhaseReconnecting},
+					{93 * time.Second, PhaseReconnecting},
+					{127 * time.Second, PhaseOffline},
+				})
+			})
+		})
+	}
+}
+
+func TestManualConnectDuringTheLadderDialsAtOnceAndLeavesOtherEndpointsAlone(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rec := newRecorder()
+		work, other := &dialClock{start: time.Now()}, &dialClock{start: time.Now()}
+		set := openSet(t, rec,
+			EndpointSpec{ID: "work", Label: "work", Kind: EndpointDaemon, Dial: failingDial(work, errors.New("connection refused"))},
+			EndpointSpec{ID: "other", Label: "other", Kind: EndpointDaemon, Dial: failingDial(other, errors.New("connection refused"))},
+		)
+		connectEach(t, set, "work", "other")
+		time.Sleep(500 * time.Millisecond)
+		synctest.Wait()
+		if err := set.Connect("work"); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		requireDialTimes(t, work.times(), 0, 500*time.Millisecond, 1500*time.Millisecond, 3500*time.Millisecond, 7500*time.Millisecond)
+		requireDialTimes(t, other.times(), 0, time.Second, 3*time.Second, 7*time.Second)
+		requireStamps(t, "work", rec.stampsOf("work"), []stamp{
+			{0, PhaseConnecting},
+			{0, PhaseReconnecting},
+			{500 * time.Millisecond, PhaseReconnecting},
+			{1500 * time.Millisecond, PhaseReconnecting},
+			{3500 * time.Millisecond, PhaseReconnecting},
+			{7500 * time.Millisecond, PhaseOffline},
+		})
+		requireStamps(t, "other", rec.stampsOf("other"), []stamp{
+			{0, PhaseConnecting},
+			{0, PhaseReconnecting},
+			{time.Second, PhaseReconnecting},
+			{3 * time.Second, PhaseReconnecting},
+			{7 * time.Second, PhaseOffline},
+		})
+	})
+}
+
 func TestLosingOneEndpointFreezesOnlyThatEndpoint(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const local = EndpointID("/home/alpha/.dalgona")
@@ -479,6 +557,40 @@ func TestConnectedPhaseReachesTheObserverBeforeTheLinkNotifies(t *testing.T) {
 	})
 }
 
+func TestLocalEndpointRefusesADaemonOfAnotherBuildAfterTransportLoss(t *testing.T) {
+	cfg := config.Config{Home: t.TempDir()}
+	if got := ConfiguredEndpoints(cfg, Backend{Build: "aaaaaaaaaaaaaaaa"}, NewRemotes(cfg, nil))[0]; got.Kind != EndpointLocal || got.Build != "aaaaaaaaaaaaaaaa" {
+		t.Fatalf("local endpoint expects build %q, want the backend build", got.Build)
+	}
+	started, replacement := newFakeDaemon(), newFakeDaemon()
+	defer close(started.hold)
+	defer close(replacement.hold)
+	started.capabilities.BackendBuild = "aaaaaaaaaaaaaaaa"
+	replacement.capabilities.BackendBuild = "bbbbbbbbbbbbbbbb"
+	var dials atomic.Int32
+	dial := func(ctx context.Context) (io.ReadWriteCloser, error) {
+		if dials.Add(1) == 1 {
+			return started.Dial(ctx)
+		}
+		return replacement.Dial(ctx)
+	}
+	rec := newRecorder()
+	set := openSet(t, rec, EndpointSpec{ID: "local", Label: "local", Kind: EndpointLocal, Build: "aaaaaaaaaaaaaaaa", Dial: dial})
+	if err := set.Connect("local"); err != nil {
+		t.Fatal(err)
+	}
+	awaitPhase(t, rec, "local", PhaseConnected)
+	started.kill()
+	refused := awaitPhase(t, rec, "local", PhaseIncompatible)
+	mismatch, ok := errors.AsType[*BuildMismatchError](refused.Err)
+	if !ok || mismatch.Running != "bbbbbbbbbbbbbbbb" || mismatch.Own != "aaaaaaaaaaaaaaaa" {
+		t.Fatalf("reconnect to a replaced daemon = %v, want a build mismatch from bbbbbbbbbbbbbbbb to aaaaaaaaaaaaaaaa", refused.Err)
+	}
+	if got := dials.Load(); got != 2 {
+		t.Fatalf("%d dials, want 2 and no retry after the mismatch", got)
+	}
+}
+
 func TestFailuresThatRetryingCannotFixStopTheLadder(t *testing.T) {
 	for _, test := range []struct {
 		name  string
@@ -570,6 +682,30 @@ func TestConfiguredEndpointsKeyLocalByHomeAndRemotesByName(t *testing.T) {
 	}
 	if !slices.EqualFunc(got, want, func(a, b EndpointSpec) bool { return a.ID == b.ID && a.Label == b.Label && a.Kind == b.Kind }) {
 		t.Fatalf("endpoints = %+v, want %+v", got, want)
+	}
+}
+
+func TestLocalEndpointIDIsTheHomeWithoutSymlinks(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "real"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", filepath.Join(root, "link")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	for home, want := range map[string]string{
+		filepath.Join(root, "real"):                 filepath.Join(root, "real"),
+		filepath.Join(root, "link"):                 filepath.Join(root, "real"),
+		filepath.Join(root, "link") + "/":           filepath.Join(root, "real"),
+		filepath.Join(root, "link", "not", "there"): filepath.Join(root, "real", "not", "there"),
+	} {
+		cfg := config.Config{Home: home}
+		if got := ConfiguredEndpoints(cfg, Backend{}, NewRemotes(cfg, nil))[0].ID; got != EndpointID(want) {
+			t.Errorf("home %s has endpoint id %s, want %s", home, got, want)
+		}
 	}
 }
 

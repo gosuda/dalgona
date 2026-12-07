@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/text"
 	"gioui.org/widget"
 
@@ -37,6 +38,30 @@ type button struct {
 	role       platform.Role
 	expandable bool
 	expanded   bool
+	reason     string
+	wide       int
+}
+
+func (b button) off() bool { return b.busy || b.reason != "" }
+
+func (b button) text() string {
+	if b.reason == "" {
+		return b.label
+	}
+	return b.label + " · " + b.reason
+}
+
+func (b button) paint(gtx layout.Context, shaper *text.Shaper, look buttonLook) (op.CallOp, layout.Dimensions) {
+	st := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeLabel, leading: theme.LeadingTight, color: look.ink, maxLines: 1}
+	gtx.Constraints.Min = image.Point{}
+	gtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-2*dp(gtx, look.inline))
+	return giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return paintText(gtx, shaper, st, b.text()) })
+}
+
+func (b button) width(gtx layout.Context, shaper *text.Shaper, p theme.Palette) int {
+	look := b.look(p)
+	_, dims := b.paint(gtx, shaper, look)
+	return dims.Size.X + 2*dp(gtx, look.inline)
 }
 
 type buttonLook struct {
@@ -48,7 +73,7 @@ type buttonLook struct {
 
 func (b button) look(p theme.Palette) buttonLook {
 	switch {
-	case b.busy:
+	case b.off():
 		return buttonLook{fill: p.Tone, edge: p.Line, ink: p.Dim, inline: theme.Space5}
 	case b.variant == pointed:
 		return buttonLook{fill: b.hue.Fill, edge: b.hue.Fill, ink: b.hue.Ink, inline: theme.Space5}
@@ -65,17 +90,13 @@ func drawButton(gtx layout.Context, shaper *text.Shaper, p theme.Palette, b butt
 	dims := b.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(b.label).Add(gtx.Ops)
-		semantic.EnabledOp(!b.busy).Add(gtx.Ops)
-		if b.note != "" {
-			semantic.DescriptionOp(b.note).Add(gtx.Ops)
+		semantic.EnabledOp(!b.off()).Add(gtx.Ops)
+		if note := cmpOr(b.note, b.reason); note != "" {
+			semantic.DescriptionOp(note).Add(gtx.Ops)
 		}
-		st := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeLabel, leading: theme.LeadingTight, color: look.ink, maxLines: 1}
 		inline := dp(gtx, look.inline)
-		textGtx := gtx
-		textGtx.Constraints.Min = image.Point{}
-		textGtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-2*inline)
-		call, dims := giodraw.Record(textGtx, func(gtx layout.Context) layout.Dimensions { return paintText(gtx, shaper, st, b.label) })
-		size := image.Pt(dims.Size.X+2*inline, max(dp(gtx, theme.ControlHeight), dims.Size.Y))
+		call, dims := b.paint(gtx, shaper, look)
+		size := image.Pt(max(b.wide, dims.Size.X+2*inline), max(dp(gtx, theme.ControlHeight), dims.Size.Y))
 		radius := dp(gtx, theme.RadiusControl)
 		bounds := image.Rectangle{Max: size}
 		if look.fill.A > 0 {
@@ -99,7 +120,7 @@ func (b button) semantic() platform.SemanticNode {
 	if role == 0 {
 		role = platform.RoleButton
 	}
-	return platform.SemanticNode{ID: b.id, Role: role, Name: b.label, Description: b.note, Disabled: b.busy, Action: "activate", Expandable: b.expandable, Expanded: b.expanded}
+	return platform.SemanticNode{ID: b.id, Role: role, Name: b.label, Description: b.note, Reason: b.reason, Disabled: b.off(), Action: "activate", Expandable: b.expandable, Expanded: b.expanded}
 }
 
 func pressed(gtx layout.Context, c *widget.Clickable, busy bool) bool {

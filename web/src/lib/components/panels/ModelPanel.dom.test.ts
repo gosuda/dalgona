@@ -89,6 +89,7 @@ const models: JsonValue = {
 interface Setup {
 	readonly modelList: JsonValue;
 	readonly effort: string | null;
+	readonly model?: string;
 }
 
 async function openModels(setup: Setup): Promise<{
@@ -96,7 +97,7 @@ async function openModels(setup: Setup): Promise<{
 	readonly ports: RecordingPort[];
 }> {
 	const saved: Record<string, JsonValue> = {
-		model: "gpt-a",
+		model: setup.model ?? "gpt-a",
 		model_reasoning_effort: setup.effort,
 	};
 	const ports: RecordingPort[] = [];
@@ -104,6 +105,7 @@ async function openModels(setup: Setup): Promise<{
 		const port = new RecordingPort(handlers, {
 			initialize: () => ({
 				userAgent: "dalgona/0.1.0",
+				codexHome: "/home/dev/.codex",
 				platformFamily: "unix",
 				platformOs: "linux",
 			}),
@@ -130,7 +132,7 @@ async function openModels(setup: Setup): Promise<{
 		search: "",
 	});
 	await vi.waitFor(() => {
-		expect(session.selectedModel).toBe("gpt-a");
+		expect(session.selectedModel).toBe(setup.model ?? "gpt-a");
 	});
 	session.openPanel("model");
 	render(ModelPanel, {
@@ -259,6 +261,26 @@ describe("model panel", () => {
 		).toBeTruthy();
 		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 		expect(session.panel).toBe("login");
+	});
+
+	test("keeps the panel open and saves nothing for a model the list lacks", async () => {
+		const { session, ports } = await openModels({
+			modelList: models,
+			effort: "medium",
+			model: "gpt-gone",
+		});
+		await vi.waitFor(() => {
+			expect(screen.getByLabelText("GPT A")).toBeTruthy();
+		});
+		await fireEvent.click(screen.getByRole("button", { name: "Use model" }));
+		expect(await screen.findByText("Choose a model.")).toBeTruthy();
+		expect(batchCalls(ports[0])).toEqual([]);
+		expect(session.panel).toBe("model");
+		await fireEvent.click(screen.getByLabelText("GPT A"));
+		await fireEvent.click(screen.getByRole("button", { name: "Use model" }));
+		await vi.waitFor(() => {
+			expect(batchCalls(ports[0])).toHaveLength(1);
+		});
 	});
 
 	test("keeps the panel open with a message for an effort the model does not offer", async () => {

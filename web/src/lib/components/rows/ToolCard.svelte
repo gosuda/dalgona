@@ -3,7 +3,7 @@ import type { RowProps } from "#lib/components/rows/types.ts";
 import StateTag from "#lib/components/StateTag.svelte";
 import { formatDuration } from "#lib/format.ts";
 import { stateKey } from "#lib/labels.ts";
-import { itemDisplayStatus } from "#lib/reducer.ts";
+import { itemDisplayStatus, itemKey } from "#lib/reducer.ts";
 import type { JsonValue } from "#lib/types.ts";
 import {
 	fullPresentation,
@@ -26,7 +26,7 @@ function argumentsText(value: JsonValue): string {
 </script>
 
 {#if item.kind === "toolCall"}
-	{@const state = timedOutQuestions.has(item.id)
+	{@const state = timedOutQuestions.has(itemKey(item.turnId, item.id))
 		? "timedOut"
 		: stateKey(itemDisplayStatus(item.status, item.id, awaiting))}
 	<article class="tool-item">

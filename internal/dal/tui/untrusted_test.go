@@ -10,11 +10,12 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
-func TestAppendSanitizedDropsBidiAndPrivateUse(t *testing.T) {
+func TestAppendSanitizedShowsBidiAndKeepsPrivateUse(t *testing.T) {
 	t.Parallel()
 	got := appendSanitized([]byte("x"), []byte("a\u061cb\u200ec\u202ad\u2069e\U000f0000f\x1b[1mg"))
-	if string(got) != "xabcdefg" {
-		t.Fatalf("appendSanitized = %q, want %q", got, "xabcdefg")
+	const want = "xa<U+061C>b<U+200E>c<U+202A>d<U+2069>e\U000f0000fg"
+	if string(got) != want {
+		t.Fatalf("appendSanitized = %q, want %q", got, want)
 	}
 }
 
@@ -155,8 +156,8 @@ func TestUntrustedThreadNameIsSanitizedInState(t *testing.T) {
 	m := newTestModel(nil, Options{})
 	m.thread.id = "t1"
 	m, _ = drive(t, m, notificationMsg{method: "thread/name/updated", params: []byte(`{"threadId":"t1","threadName":"x\u001b]0;pwn\u0007y\u202e"}`)})
-	if m.thread.title != "xy" {
-		t.Fatalf("thread title = %q, want the visible text xy", m.thread.title)
+	if want := "xy<U+202E>"; m.thread.title != want {
+		t.Fatalf("thread title = %q, want %q", m.thread.title, want)
 	}
 }
 

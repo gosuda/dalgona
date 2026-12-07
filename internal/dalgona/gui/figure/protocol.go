@@ -63,7 +63,6 @@ type envelope struct {
 	PNGBytes   int       `json:"pngBytes,omitzero"`
 	DIBBytes   int       `json:"dibBytes,omitzero"`
 	Bounds     []float64 `json:"bounds,omitzero"`
-	Baseline   float64   `json:"baseline,omitzero"`
 	Labels     int       `json:"labels,omitzero"`
 	Operations int       `json:"operations,omitzero"`
 	Index      int       `json:"index,omitzero"`

@@ -53,6 +53,7 @@ type row struct {
 	pres           Presentation
 	sheet          sheet
 	doc            *document.Document
+	parse          *document.Job
 	sourceEvicted  bool
 	patchProjected bool
 	turn           state.TurnView
@@ -119,6 +120,7 @@ func (t *Transcript) desired(tv *state.ThreadView, p *pane, v *state.View) []*ro
 	for id, r := range p.rows {
 		if r.used != p.frame {
 			t.releaseImages(r)
+			r.stopParse()
 			delete(p.rows, id)
 		}
 	}
@@ -345,53 +347,61 @@ func clean(s string) string {
 	return strings.ToValidUTF8(s, "\uFFFD")
 }
 
-func (r *row) refresh(st *document.State) (fresh bool, changed bool) {
+func (r *row) refresh(st *document.State, wake func()) (fresh bool, changed bool) {
 	s := r.sheet
 	s.source = clean(s.source)
 	if r.doc == nil || r.doc.Format() != s.format || r.patchProjected != s.patchProjection || (!r.doc.Open() && s.open) {
-		doc, err := document.New(document.Header{Identity: r.id, Format: s.format, Open: s.open, PatchProjection: s.patchProjection}, s.source)
+		r.stopParse()
+		doc, job, err := document.Build(document.Header{Identity: r.id, Format: s.format, Open: s.open, PatchProjection: s.patchProjection}, s.source, wake)
 		if err != nil {
 			return false, false
 		}
-		r.doc = doc
+		r.doc, r.parse = doc, job
 		r.patchProjected = s.patchProjection
 		return true, true
 	}
-	return r.refreshSheet(st, s)
+	return r.refreshSheet(st, s, wake)
 }
 
-func (r *row) refreshSheet(st *document.State, s sheet) (fresh bool, changed bool) {
-	if r.doc.Source() == s.source && r.doc.Open() == s.open {
-		return false, false
-	}
-	if r.doc.Source() != s.source {
-		next, change, err := r.advance(s)
-		if err != nil {
-			return false, false
+func (r *row) refreshSheet(st *document.State, s sheet, wake func()) (fresh bool, changed bool) {
+	for {
+		res, pending := r.next(s, wake)
+		if pending || res.Err != nil || res.Doc == nil {
+			return false, changed
 		}
-		r.doc = next
-		if st.Publish(change, next) != nil {
+		if r.install(st, res) {
 			return true, true
 		}
+		changed = true
 	}
-	if r.doc.Open() && !s.open {
-		return r.finish(st), true
-	}
-	return false, true
 }
 
-func (r *row) finish(st *document.State) bool {
-	closed, change, err := r.doc.Close()
-	if err != nil {
-		return false
+func (r *row) next(s sheet, wake func()) (document.Parsed, bool) {
+	if r.parse == nil {
+		now, job := r.doc.Advance(s.source, s.open, wake)
+		r.parse = job
+		return now, false
 	}
-	r.doc = closed
-	return st.Publish(change, closed) != nil
+	res, done := r.parse.Result()
+	if !done && !r.doc.InFrame(s.source, s.open) {
+		return document.Parsed{}, true
+	}
+	current := r.parse.Base() == r.doc
+	r.stopParse()
+	if !done || !current {
+		return r.next(s, wake)
+	}
+	return res, false
 }
 
-func (r *row) advance(s sheet) (*document.Document, document.Change, error) {
-	if r.doc.Open() && strings.HasPrefix(s.source, r.doc.Source()) {
-		return r.doc.Append(s.source[len(r.doc.Source()):])
+func (r *row) install(st *document.State, res document.Parsed) bool {
+	r.doc = res.Doc
+	return st.Publish(res.Change, res.Doc) != nil
+}
+
+func (r *row) stopParse() {
+	if r.parse != nil {
+		r.parse.Stop()
+		r.parse = nil
 	}
-	return r.doc.Replace(s.source)
 }

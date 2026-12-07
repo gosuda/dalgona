@@ -144,6 +144,7 @@ type editor struct {
 	placeholder  string
 	chips        []chip
 	verbatimText []rune
+	undo         undoLog
 }
 
 func newEditor() editor {
@@ -170,6 +171,7 @@ func (c *editor) SetValue(value string) {
 	c.lead, c.rowAffinity = 0, 0
 	c.chips = nil
 	c.verbatimText = nil
+	c.undo = undoLog{}
 }
 
 func (c *editor) recall(text string, verbatim bool) {
@@ -358,7 +360,7 @@ func (c editor) layout(s *screenState, width int, spans []keywordSpan, t theme) 
 			lines[i] = t.paint(roleText, s.fit(ch.label, editorCells(width)))
 			continue
 		}
-		lines[i] = s.expandFrom(s.nfc(c.markedRow(s, r.text, localSpans(spans, r), t)), r.col)
+		lines[i] = s.expandFrom(c.markedRow(s, r.text, localSpans(spans, r), t), r.col)
 	}
 	if c.Value() == "" && len(c.chips) == 0 {
 		lines[0] = t.paint(roleDim, s.fit(c.placeholder, editorCells(width)))
@@ -385,28 +387,35 @@ func (c *editor) continueLine() bool {
 }
 
 func (c editor) Update(s *screenState, msg tea.Msg) (editor, tea.Cmd) {
+	before := c.state()
+	typed := false
 	switch msg := msg.(type) {
 	case tea.PasteMsg:
 		c.paste(msg.Content)
 	case tea.KeyPressMsg:
-		c.updateKey(s, msg)
+		if c.undoKey(msg.String()) {
+			return c, nil
+		}
+		typed = c.updateKey(s, msg)
 	}
 	c.prune()
 	c.settleVerbatim()
+	c.commit(before, typed)
 	return c, nil
 }
 
-func (c *editor) updateKey(s *screenState, msg tea.KeyPressMsg) {
+func (c *editor) updateKey(s *screenState, msg tea.KeyPressMsg) bool {
 	key := msg.String()
 	if key != "up" && key != "down" {
 		c.rowAffinity = 0
 	}
-	if c.editKey(key) || c.navigate(s, key) {
-		return
+	if c.editKey(key) || c.navigate(s, key) || msg.Text == "" {
+		return false
 	}
-	if msg.Text != "" {
-		c.insert([]rune(textinput.NewlinesToLF(msg.Text)))
-	}
+	text := textinput.NewlinesToLF(msg.Text)
+	c.insert([]rune(text))
+	end, _ := textinput.NextClusterBoundary(text, 0)
+	return end == len(text) && text != "\n"
 }
 
 func (c *editor) editKey(key string) bool {
@@ -805,7 +814,11 @@ func (c *editor) paste(text string) {
 		return
 	}
 	if strings.Count(folded, "\n")+1 < pasteChipLines {
+		leads := strings.HasPrefix(folded, "/") && c.cursor <= c.slashStart()
 		c.insert([]rune(folded))
+		if leads {
+			c.verbatimText = slices.Clone(c.text)
+		}
 		return
 	}
 	c.addChip(chip{label: chipLabel(len(c.chips)+1, folded), text: folded})

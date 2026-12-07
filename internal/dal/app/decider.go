@@ -78,7 +78,7 @@ func newJudges(ctx context.Context, cfg config.Config, creds *credentials, roles
 	}
 	spec, err := decide.Parse(value)
 	if err != nil {
-		return nil, fmt.Errorf("config: [approval] decider: %w", err)
+		return nil, fmt.Errorf("config: [approval_decider] decider: %w", err)
 	}
 	return &judges{cfg: cfg, creds: creds, roles: roles, spec: spec, cooldowns: decide.NewCooldowns(nil)}, nil
 }

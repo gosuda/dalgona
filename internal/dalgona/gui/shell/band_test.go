@@ -101,6 +101,39 @@ func TestNarrowBandDropsFolderAndQueueButKeepsTheRest(t *testing.T) {
 	}
 }
 
+func TestWideBandAtTheDefaultWindowKeepsFolderAndQueue(t *testing.T) {
+	usage := &rpc.ThreadTokenUsage{ModelContextWindow: 1000, Last: rpc.TokenUsageBreakdown{InputTokens: 500}}
+	snap, _ := bandSnapshot(nil, []string{"low", "medium"}, usage)
+	size := image.Pt(1280, 800)
+	h, _ := openBand(t, snap, size)
+	workspace := image.Rect(304, 0, size.X, size.Y)
+	for _, want := range []string{"gpt-test", "Effort medium", "Approval ask", "Sandbox off", "dalgona", "2 follow-ups queued", "Context 50% used", markDescription} {
+		n, ok := h.button(want)
+		if !ok {
+			t.Errorf("the three-row band at %v lacks %q: %v", size, want, h.labels())
+			continue
+		}
+		if !n.Desc.Bounds.In(workspace) {
+			t.Errorf("%q at %v leaves the workspace column %v", want, n.Desc.Bounds, workspace)
+		}
+	}
+}
+
+func TestBandLayoutFollowsTheWorkspaceColumnWidth(t *testing.T) {
+	snap, _ := bandSnapshot(nil, []string{"low", "medium"}, nil)
+	for width, oneRow := range map[int]bool{304 + 640: true, 304 + 641: false} {
+		h, _ := openBand(t, snap, image.Pt(width, 800))
+		model, ok := h.button("gpt-test")
+		if !ok {
+			t.Fatalf("no model button at %d dp: %v", width, h.labels())
+		}
+		state := h.region("Ready")
+		if below := model.Desc.Bounds.Min.Y >= state.Max.Y; below != oneRow {
+			t.Errorf("at %d dp the model sits at %v and the state line at %v; one row below the title = %v, want %v", width, model.Desc.Bounds, state, below, oneRow)
+		}
+	}
+}
+
 func TestBandActivationOpensModelPanelOrDetails(t *testing.T) {
 	snap, key := bandSnapshot(nil, []string{"low", "medium"}, nil)
 	h, v := openBand(t, snap, image.Pt(1600, 800))

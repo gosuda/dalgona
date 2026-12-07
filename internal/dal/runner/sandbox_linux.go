@@ -34,7 +34,11 @@ func configureSandbox(cmd *exec.Cmd, dir string, sandbox Sandbox) error {
 	args = append(args, cmd.Args...)
 	cmd.Path = self
 	cmd.Args = args
-	cmd.Env = setEnvironment(cmd.Env, shimExecEnvironment, "1")
+	cmd.Env = append(cmd.Env,
+		"DALGONA_SANDBOX_MODE="+string(sandbox.Mode),
+		"DALGONA_SANDBOX_ROOTS="+encodeRoots(sandbox.WritableRoots),
+		shimExecEnvironment+"=1",
+	)
 	return nil
 }
 
@@ -42,7 +46,7 @@ func execSandboxed(dir string, argv []string) error {
 	if err := applySandbox(currentSandbox()); err != nil {
 		return fmt.Errorf("apply sandbox: %w", err)
 	}
-	env := stripDeniedEnvironment(removeEnvironment(os.Environ(), shimExecEnvironment))
+	env := commandEnvironment(os.Environ())
 	if err := unix.Exec(argv[0], argv, env); err != nil {
 		return fmt.Errorf("exec command: %w", err)
 	}

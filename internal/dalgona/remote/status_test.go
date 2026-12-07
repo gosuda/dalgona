@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
@@ -129,10 +130,10 @@ func TestPullProgressPhasesArriveInOrder(t *testing.T) {
 	b := NewBinder(Options{})
 	var phases []client.ProgressPhase
 	var result PullResult
-	err = b.merge(t.Context(), local, diff, &result, func(phase client.ProgressPhase, completed, total uint64) {
+	err = b.merge(t.Context(), local, diff, &result, func(phase client.ProgressPhase, _ uint64, total *uint64) {
 		phases = append(phases, phase)
-		if total != 1 {
-			t.Errorf("%s total %d, want one changed file", phase, total)
+		if total == nil || *total != 1 {
+			t.Errorf("%s total %v, want one changed file", phase, total)
 		}
 	})
 	must(t, err)
@@ -143,4 +144,31 @@ func TestPullProgressPhasesArriveInOrder(t *testing.T) {
 		t.Fatalf("changed paths %v, want hello.txt", result.ChangedPaths)
 	}
 	requireFiles(t, local, map[string]string{"hello.txt": "two from box\n"})
+}
+
+type progressStep struct {
+	phase     client.ProgressPhase
+	completed uint64
+	total     string
+}
+
+func TestEmptyDiffMergeReportsOnlyFinishedWithAKnownZeroTotal(t *testing.T) {
+	var out bytes.Buffer
+	b := NewBinder(Options{Out: &out})
+	var steps []progressStep
+	var result PullResult
+	err := b.merge(t.Context(), t.TempDir(), nil, &result, func(phase client.ProgressPhase, completed uint64, total *uint64) {
+		step := progressStep{phase: phase, completed: completed, total: "unknown"}
+		if total != nil {
+			step.total = strconv.FormatUint(*total, 10)
+		}
+		steps = append(steps, step)
+	})
+	must(t, err)
+	if want := []progressStep{{phase: client.ProgressFinished, total: "0"}}; !slices.Equal(steps, want) {
+		t.Fatalf("progress steps = %+v, want %+v", steps, want)
+	}
+	if out.String() != "nothing to pull\n" || result.ChangedPaths != nil || result.ConflictPaths != nil {
+		t.Fatalf("empty pull wrote %q with result %+v, want only the nothing-to-pull line", out.String(), result)
+	}
 }

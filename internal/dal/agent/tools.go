@@ -25,6 +25,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool"
+	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )
 
@@ -111,7 +112,7 @@ func (w *worker) agentRun(calls []event.ToolCall) int {
 	count := 0
 	for _, call := range calls {
 		item, ok := w.tools.byName[call.Name]
-		if !ok || item.Class() != tool.ClassAgent {
+		if !ok || item.Class() != tool.ClassAgent || item.Spec().Serial {
 			break
 		}
 		count++
@@ -140,14 +141,23 @@ func (w *worker) runCall(ctx context.Context, call event.ToolCall, requestID str
 	completed, err := w.execute(ctx, p)
 	if err != nil {
 		p.discardPlan()
+		w.invalidateFiles(p)
 		return err
 	}
 	head, err := w.t.appendEvents(context.WithoutCancel(ctx), completed)
-	if err == nil {
-		w.deliver(completed, head)
-		w.startReview(ctx, p, completed)
+	if err != nil {
+		w.invalidateFiles(p)
+		return err
 	}
-	return err
+	w.deliver(completed, head)
+	w.startReview(ctx, p, completed)
+	return nil
+}
+
+func (w *worker) invalidateFiles(p *prepared) {
+	for _, file := range p.files {
+		w.t.snapshots.Invalidate(file.Path)
+	}
 }
 
 func (w *worker) runAgentBatch(ctx context.Context, calls []event.ToolCall) error {
@@ -163,8 +173,14 @@ func (w *worker) runAgentBatch(ctx context.Context, calls []event.ToolCall) erro
 	}
 	group.Wait()
 	discardFailed(ready, errs)
-	if err := w.appendResults(ctx, results); err != nil {
-		return err
+	appendErr := w.appendResults(ctx, results)
+	for i, p := range ready {
+		if appendErr != nil || errs[i] != nil {
+			w.invalidateFiles(p)
+		}
+	}
+	if appendErr != nil {
+		return appendErr
 	}
 	return errors.Join(errs...)
 }
@@ -469,6 +485,12 @@ func (w *worker) started(p *prepared, files []tool.FileChange) (event.ToolStarte
 	if err != nil {
 		return event.ToolStarted{}, err
 	}
+	var fields argFields
+	if p.class == tool.ClassExec {
+		if fields, err = readArgFields(args); err != nil {
+			return event.ToolStarted{}, fmt.Errorf("invalid arguments for %s: %w", p.call.Name, err)
+		}
+	}
 	args, blob, err := w.t.host.rawPayload(args)
 	if err != nil {
 		return event.ToolStarted{}, err
@@ -476,6 +498,7 @@ func (w *worker) started(p *prepared, files []tool.FileChange) (event.ToolStarte
 	started := event.ToolStarted{
 		CallID: p.call.ID, TurnID: w.turnID, Tool: p.call.Name, Args: args, ArgsBlob: blob,
 		Class: classString(p.class), Repairs: p.repairs,
+		Command: event.CutText(fields.command, event.MaxCommandBytes), Cwd: event.CutText(fields.cwd, event.MaxCommandBytes),
 	}
 	for _, file := range files {
 		change, err := w.startedFileChange(file)
@@ -488,7 +511,7 @@ func (w *worker) started(p *prepared, files []tool.FileChange) (event.ToolStarte
 }
 
 func repairArgs(spec tool.Spec, raw jsontext.Value) (jsontext.Value, int, string) {
-	if spec.Freeform || len(spec.Schema) == 0 {
+	if spec.Freeform || len(spec.Schema) == 0 || spec.Name == asktool.Name {
 		return raw, 0, ""
 	}
 	repaired, count, err := tool.Repair(spec.Schema, raw)
@@ -573,8 +596,12 @@ func maskPostText(args jsontext.Value, mask func(string) (string, error)) (jsont
 func (w *worker) execute(ctx context.Context, p *prepared) (event.ToolCompleted, error) {
 	result, err := w.invoke(ctx, p)
 	completed, err := w.completion(ctx, p, result, err)
-	if err != nil || p.invocation == "" {
+	if err != nil {
 		return completed, err
+	}
+	w.notifyToolResult(ctx, p, completed)
+	if p.invocation == "" {
+		return completed, nil
 	}
 	settled := event.HashlineInvocationSettled{
 		Identity: p.invocation, OK: completed.OK, Output: completed.Output, Spill: completed.Spill, Meta: completed.Meta,
@@ -670,7 +697,9 @@ func cutoffOf(v view, callID string) uint64 {
 
 func (w *worker) deliver(completed event.ToolCompleted, seq uint64) {
 	for _, ref := range deliveredRefs(completed.Output) {
-		w.t.snapshots.Bind(ref, snapshot.ConsumerModel, seq)
+		if _, restored := w.t.restoredRefs[ref]; !restored {
+			w.t.snapshots.Bind(ref, snapshot.ConsumerModel, seq)
+		}
 	}
 }
 
@@ -1008,6 +1037,7 @@ func callKey(name string, args jsontext.Value) string {
 
 type argFields struct {
 	command       string
+	cwd           string
 	justification string
 	path          string
 	escalate      bool
@@ -1021,6 +1051,8 @@ func readArgFields(args jsontext.Value) (argFields, error) {
 		switch name {
 		case "command":
 			out.command, err = model.ReadString(decoder)
+		case "cwd":
+			out.cwd, err = model.ReadString(decoder)
 		case "justification":
 			out.justification, err = model.ReadString(decoder)
 		case "path":

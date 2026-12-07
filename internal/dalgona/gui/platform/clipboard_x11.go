@@ -30,18 +30,22 @@ var x11Targets = [...]x11Target{
 	{name: "image/jpeg", format: ClipboardImage, decode: decodeX11Image},
 }
 
+type x11Transfer struct {
+	conn     *x11Conn
+	atom     uint32
+	incr     uint32
+	property uint32
+}
+
 type X11Clipboard struct {
 	pasting    sync.Mutex
-	selection  *x11Conn
+	selection  x11Transfer
 	measuring  sync.Mutex
 	geometry   *x11Conn
 	owning     sync.Mutex
 	owner      *x11ImageOwner
 	display    string
-	clipboard  uint32
 	targetList uint32
-	incr       uint32
-	property   uint32
 	targets    [len(x11Targets)]uint32
 }
 
@@ -54,7 +58,7 @@ func OpenX11Clipboard(display string) (*X11Clipboard, error) {
 	if err != nil {
 		return nil, errors.Join(err, selection.close())
 	}
-	c := &X11Clipboard{selection: selection, geometry: geometry, display: display}
+	c := &X11Clipboard{selection: x11Transfer{conn: selection}, geometry: geometry, display: display}
 	names := []string{"CLIPBOARD", "TARGETS", "INCR", "DALGONA_PASTE"}
 	for _, target := range x11Targets {
 		names = append(names, target.name)
@@ -63,13 +67,13 @@ func OpenX11Clipboard(display string) (*X11Clipboard, error) {
 	if err != nil {
 		return nil, errors.Join(err, c.Close())
 	}
-	c.clipboard, c.targetList, c.incr, c.property = atoms[0], atoms[1], atoms[2], atoms[3]
+	c.selection.atom, c.targetList, c.selection.incr, c.selection.property = atoms[0], atoms[1], atoms[2], atoms[3]
 	copy(c.targets[:], atoms[4:])
 	return c, nil
 }
 
 func (c *X11Clipboard) Close() error {
-	return errors.Join(c.selection.close(), c.geometry.close(), c.retireOwner())
+	return errors.Join(c.selection.conn.close(), c.geometry.close(), c.retireOwner())
 }
 
 func (c *X11Clipboard) retireOwner() error {
@@ -92,18 +96,19 @@ func (c *X11Clipboard) WindowOrigin(window uint32) (image.Point, error) {
 func (c *X11Clipboard) ReadClipboard(ctx context.Context, kind PasteKind) (ClipboardContent, error) {
 	c.pasting.Lock()
 	defer c.pasting.Unlock()
-	c.selection.mark()
-	window, err := c.selection.createInputWindow(x11PropertyChangeMask)
+	conn := c.selection.conn
+	conn.mark()
+	window, err := conn.createInputWindow(x11PropertyChangeMask)
 	if err != nil {
 		return ClipboardContent{}, err
 	}
-	stop := c.selection.interruptOn(ctx)
+	stop := conn.interruptOn(ctx)
 	content, err := c.paste(window, kind)
 	stop()
 	if ctx.Err() != nil && errors.Is(err, os.ErrDeadlineExceeded) {
 		err = fmt.Errorf("the clipboard owner did not answer before the paste ended; paste again, or copy the content again if its application is busy: %w", ctx.Err())
 	}
-	if destroyed := c.selection.destroyWindow(window); err == nil {
+	if destroyed := conn.destroyWindow(window); err == nil {
 		err = destroyed
 	}
 	if err != nil {
@@ -117,7 +122,7 @@ func (c *X11Clipboard) paste(window uint32, kind PasteKind) (ClipboardContent, e
 	if err != nil {
 		return ClipboardContent{}, err
 	}
-	offered, err := c.convert(window, c.targetList, when)
+	offered, err := c.selection.convert(window, c.targetList, when)
 	if err != nil {
 		return ClipboardContent{}, err
 	}
@@ -125,7 +130,7 @@ func (c *X11Clipboard) paste(window uint32, kind PasteKind) (ClipboardContent, e
 	if err != nil {
 		return ClipboardContent{}, err
 	}
-	data, err := c.convert(window, c.targets[chosen], when)
+	data, err := c.selection.convert(window, c.targets[chosen], when)
 	if err != nil {
 		return ClipboardContent{}, err
 	}
@@ -137,20 +142,21 @@ func (c *X11Clipboard) paste(window uint32, kind PasteKind) (ClipboardContent, e
 }
 
 func (c *X11Clipboard) timestamp(window uint32) (uint32, error) {
-	err := c.selection.changeProperty(x11PropertyWrite{window: window, property: c.property, kind: x11AtomString, mode: x11ModeAppend, format: 8})
+	s := c.selection
+	err := s.conn.changeProperty(x11PropertyWrite{window: window, property: s.property, kind: x11AtomString, mode: x11ModeAppend, format: 8})
 	if err != nil {
 		return 0, err
 	}
-	when, err := c.awaitNewValue(window, c.property)
+	when, err := s.awaitNewValue(window, s.property)
 	if err != nil {
 		return 0, err
 	}
-	return when, c.selection.deleteProperty(window, c.property)
+	return when, s.conn.deleteProperty(window, s.property)
 }
 
-func (c *X11Clipboard) awaitNewValue(window, property uint32) (uint32, error) {
+func (s x11Transfer) awaitNewValue(window, property uint32) (uint32, error) {
 	for {
-		event, err := c.selection.nextEvent()
+		event, err := s.conn.nextEvent()
 		if err != nil {
 			return 0, err
 		}
@@ -161,50 +167,50 @@ func (c *X11Clipboard) awaitNewValue(window, property uint32) (uint32, error) {
 	}
 }
 
-func (c *X11Clipboard) awaitSelection(window, target uint32) (uint32, error) {
+func (s x11Transfer) awaitSelection(window, target uint32) (uint32, error) {
 	for {
-		event, err := c.selection.nextEvent()
+		event, err := s.conn.nextEvent()
 		if err != nil {
 			return 0, err
 		}
 		notify := event[0]&x11EventCodeMask == x11EventSelectionNotify && binary.LittleEndian.Uint32(event[8:]) == window
-		if notify && binary.LittleEndian.Uint32(event[12:]) == c.clipboard && binary.LittleEndian.Uint32(event[16:]) == target {
+		if notify && binary.LittleEndian.Uint32(event[12:]) == s.atom && binary.LittleEndian.Uint32(event[16:]) == target {
 			return binary.LittleEndian.Uint32(event[20:]), nil
 		}
 	}
 }
 
-func (c *X11Clipboard) convert(window, target, when uint32) (x11Property, error) {
-	if err := c.selection.convertSelection(window, c.clipboard, target, c.property, when); err != nil {
+func (s x11Transfer) convert(window, target, when uint32) (x11Property, error) {
+	if err := s.conn.convertSelection(window, s.atom, target, s.property, when); err != nil {
 		return x11Property{}, err
 	}
-	property, err := c.awaitSelection(window, target)
+	property, err := s.awaitSelection(window, target)
 	if err != nil {
 		return x11Property{}, err
 	}
 	if property == 0 {
 		return x11Property{}, ErrUnsupportedPaste
 	}
-	reply, err := c.selection.readProperty(window, property, nil)
+	reply, err := s.conn.readProperty(window, property, nil)
 	if err != nil {
 		return x11Property{}, err
 	}
-	if reply.kind == c.incr {
-		return c.readIncremental(window, property, reply)
+	if reply.kind == s.incr {
+		return s.readIncremental(window, property, reply)
 	}
-	return reply, c.selection.deleteProperty(window, property)
+	return reply, s.conn.deleteProperty(window, property)
 }
 
-func (c *X11Clipboard) readIncremental(window, property uint32, announced x11Property) (x11Property, error) {
+func (s x11Transfer) readIncremental(window, property uint32, announced x11Property) (x11Property, error) {
 	if len(announced.value) == 4 && binary.LittleEndian.Uint32(announced.value) > transferLimit {
 		return x11Property{}, ErrTransferTooLarge
 	}
-	if err := c.selection.deleteProperty(window, property); err != nil {
+	if err := s.conn.deleteProperty(window, property); err != nil {
 		return x11Property{}, err
 	}
 	var data x11Property
 	for {
-		chunk, err := c.readIncrement(window, property, data.value)
+		chunk, err := s.readIncrement(window, property, data.value)
 		if err != nil {
 			return x11Property{}, err
 		}
@@ -229,15 +235,15 @@ func (p *x11Property) observe(chunk x11Property) error {
 	return nil
 }
 
-func (c *X11Clipboard) readIncrement(window, property uint32, prior []byte) (x11Property, error) {
-	if _, err := c.awaitNewValue(window, property); err != nil {
+func (s x11Transfer) readIncrement(window, property uint32, prior []byte) (x11Property, error) {
+	if _, err := s.awaitNewValue(window, property); err != nil {
 		return x11Property{}, err
 	}
-	chunk, err := c.selection.readProperty(window, property, prior)
+	chunk, err := s.conn.readProperty(window, property, prior)
 	if err != nil {
 		return x11Property{}, err
 	}
-	return chunk, c.selection.deleteProperty(window, property)
+	return chunk, s.conn.deleteProperty(window, property)
 }
 
 func (c *X11Clipboard) choose(offered x11Property, kind PasteKind) (int, error) {

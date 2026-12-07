@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -125,27 +126,31 @@ func TestLimitedWriter_exactCap(t *testing.T) {
 }
 
 func TestLocal_environmentDefaults(t *testing.T) {
-	dir := t.TempDir()
-	local := newTestLocal(t, filepath.Join(dir, "runs"))
-	env := []string{"PATH=" + os.Getenv("PATH"), "CI=custom", "PAGER=less"}
-	startTestProcess(t, local, ProcessSpec{ID: "env", Argv: []string{"sh", "-c", "env"}, Dir: dir, Env: env, Sandbox: Sandbox{Mode: SandboxOff}})
-	state := waitForExit(t, local, "env")
-	values := map[string]string{}
-	for line := range strings.SplitSeq(string(state.Data), "\n") {
-		key, value, ok := strings.Cut(line, "=")
-		if ok {
-			values[key] = value
-		}
-	}
-	want := map[string]string{
-		"AI_AGENT": "dalgona", "CI": "custom", "DEBIAN_FRONTEND": "noninteractive", "GIT_TERMINAL_PROMPT": "0",
-		"GIT_EDITOR": ":", "GIT_SEQUENCE_EDITOR": ":", "GIT_MERGE_AUTOEDIT": "no",
-		"GIT_PAGER": "cat", "PAGER": "less", "EDITOR": ":", "npm_config_yes": "true", "PIP_NO_INPUT": "1",
-	}
-	for key, value := range want {
-		if values[key] != value {
-			t.Errorf("%s = %q, want %q", key, values[key], value)
-		}
+	for _, mode := range []SandboxMode{SandboxOff, SandboxWorkspaceWrite} {
+		t.Run(string(mode), func(t *testing.T) {
+			dir := t.TempDir()
+			local := newTestLocal(t, filepath.Join(dir, "runs"))
+			path := os.Getenv("PATH")
+			env := []string{"PATH=" + path, "HOME=" + dir, "CI=custom", "PAGER=less", "DALGONA_SHIM_TEST_PAUSE=never:" + filepath.Join(dir, "gate")}
+			startTestProcess(t, local, ProcessSpec{ID: "env", Argv: []string{"env"}, Dir: dir, Env: env, Sandbox: Sandbox{Mode: mode, WritableRoots: []string{dir}}})
+			state := waitForExit(t, local, "env")
+			got := map[string]string{}
+			for line := range strings.SplitSeq(string(state.Data), "\n") {
+				key, value, ok := strings.Cut(line, "=")
+				if ok {
+					got[key] = value
+				}
+			}
+			want := map[string]string{
+				"PATH": path, "HOME": dir, "CI": "custom", "PAGER": "less",
+				"AI_AGENT": "dalgona", "DEBIAN_FRONTEND": "noninteractive", "GIT_TERMINAL_PROMPT": "0",
+				"GIT_EDITOR": ":", "GIT_SEQUENCE_EDITOR": ":", "GIT_MERGE_AUTOEDIT": "no",
+				"GIT_PAGER": "cat", "EDITOR": ":", "npm_config_yes": "true", "PIP_NO_INPUT": "1",
+			}
+			if !maps.Equal(got, want) {
+				t.Fatalf("command environment = %v, want %v", got, want)
+			}
+		})
 	}
 }
 

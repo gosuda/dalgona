@@ -52,6 +52,9 @@ func commitBatch(ctx context.Context, env tool.Env, batch stagedBatch) (tool.Res
 		return tool.Result{Output: []byte("no_change\n"), OK: true}, noChangeOutcome, nil
 	}
 	defer batch.closePins()
+	locked := lockPaths(batch.files)
+	pathLocks.acquire(locked)
+	defer pathLocks.release(locked)
 	if err := verifyBatch(ctx, env, batch.files); err != nil {
 		return failedBatch(ctx, err)
 	}
@@ -72,7 +75,7 @@ func commitBatch(ctx context.Context, env tool.Env, batch stagedBatch) (tool.Res
 		return tool.Result{Failure: commitFailure(ctx, outcome, err)}, outcome, err
 	}
 	refs := recordSnapshots(env, batch.files)
-	return tool.Result{Output: appliedOutput(batch.summary, batch.files, refs), OK: true}, appliedOutcome, nil
+	return tool.Result{Output: appliedOutput(batch, refs), OK: true}, appliedOutcome, nil
 }
 
 func failedBatch(ctx context.Context, err error) (tool.Result, tool.Outcome, error) {
@@ -714,14 +717,14 @@ func recordSnapshots(env tool.Env, files []*stagedFile) map[string]string {
 	return refs
 }
 
-func appliedOutput(summary string, files []*stagedFile, refs map[string]string) []byte {
+func appliedOutput(batch stagedBatch, refs map[string]string) []byte {
 	var out strings.Builder
-	if summary == "" {
-		fmt.Fprintf(&out, "patch: applied %d file(s)\n", len(files))
+	if batch.summary == "" {
+		fmt.Fprintf(&out, "patch: applied %d file(s)\n", len(batch.files))
 	} else {
-		out.WriteString(summary)
+		out.WriteString(batch.summary)
 	}
-	for _, file := range files {
+	for _, file := range batch.files {
 		path := file.path
 		if file.renameTo != "" {
 			path = file.renameTo
@@ -734,6 +737,10 @@ func appliedOutput(summary string, files []*stagedFile, refs map[string]string) 
 		writeAppliedLines(&out, file)
 		if ref := refs[path]; ref != "" {
 			fmt.Fprintf(&out, "[%s@%s]\n", snapshot.HeaderPath(path), ref)
+			continue
+		}
+		if batch.style.profile() {
+			fmt.Fprintf(&out, "patch: %s has no new reference. Read it again before the next edit\n", path)
 		}
 	}
 	return []byte(out.String())

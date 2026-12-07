@@ -78,10 +78,15 @@ func removeRunDir(dir string) {
 }
 
 func checkKeptRun(runDir string, id string) error {
-	if _, err := os.Stat(filepath.Join(runDir, "aborted")); err == nil {
+	if runKept(runDir) {
 		return fmt.Errorf("runner: start %s: run directory kept after unconfirmed stop: %s", id, runDir)
 	}
 	return nil
+}
+
+func runKept(runDir string) bool {
+	_, err := os.Stat(filepath.Join(runDir, "aborted"))
+	return err == nil
 }
 
 func validateProcessID(id string) error {
@@ -279,15 +284,7 @@ func withoutRunnerEnvironment(env []string) []string {
 }
 
 func isRunnerEnvironment(key string) bool {
-	if key == boxEnvironmentKey {
-		return true
-	}
-	switch key {
-	case "DALGONA_RUN_CWD", "DALGONA_SANDBOX_MODE", "DALGONA_SANDBOX_ROOTS", "DALGONA_SHIM_EXEC", sandboxDeniedEnvironment:
-		return true
-	default:
-		return false
-	}
+	return key == boxEnvironmentKey || isShimEnvironment(key)
 }
 
 func (l *Local) Read(ctx context.Context, id string, offset int64) (Output, error) {
@@ -335,7 +332,17 @@ func (l *Local) ReadPage(ctx context.Context, id string, offset, limit int64) (O
 		}
 		return Output{}, fmt.Errorf("runner: stat process: %w", err)
 	}
-	limit = clampPage(limit)
+	return l.readRun(runDir, offset, clampPage(limit))
+}
+
+func (l *Local) readRun(runDir string, offset, limit int64) (Output, error) {
+	if runKept(runDir) {
+		data, err := readAt(runDir, offset, limit)
+		if err != nil {
+			return Output{}, err
+		}
+		return Output{Data: data, Next: offset + int64(len(data)), Path: filepath.Join(runDir, "out")}, nil
+	}
 	exit, data, err := l.snapshot(runDir, offset, limit)
 	if err != nil {
 		return Output{}, err
@@ -461,7 +468,7 @@ func readProcessGroup(runDir string) (int, error) {
 }
 
 func readCancel(runDir string) (Signal, bool) {
-	data, err := os.ReadFile(filepath.Join(runDir, "cancel")) //nolint:gosec // cancel path is inside the managed run directory
+	data, err := readRunFile(filepath.Join(runDir, "cancel"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, false
 	}

@@ -2,6 +2,7 @@ package rpcserver
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -85,6 +86,11 @@ func TestThreadSearchValidation(t *testing.T) {
 	if len(result.Data) != 1 {
 		t.Fatalf("zero-limit result = %+v, want the default limit", result)
 	}
+	var capped searchResult
+	c.ok("dalgona/thread/search", map[string]any{"query": "needle", "limit": 101}, &capped)
+	if len(capped.Data) != 1 || capped.NextCursor != "" {
+		t.Fatalf("limit 101 result = %+v, want the one row under the 100 cap", capped)
+	}
 }
 
 func TestThreadSearchPages(t *testing.T) {
@@ -134,5 +140,18 @@ func TestThreadSearchFiltersArchivedAndCwd(t *testing.T) {
 	c.ok("dalgona/thread/search", map[string]any{"query": "needle", "cwd": other}, &scoped)
 	if len(scoped.Data) != 1 || scoped.Data[0].ThreadID != elsewhere {
 		t.Fatalf("scoped result = %+v, want only %s", scoped, elsewhere)
+	}
+}
+
+func TestThreadSearchMirrorErrorIsInternal(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	c := r.connect()
+	searchTurn(t, r, c, nil, "needle prose here")
+	if err := r.cfg.Journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reply := c.call("dalgona/thread/search", map[string]any{"query": "needle"})
+	if reply.Error == nil || reply.Error.Code != rpc.CodeInternal || !strings.Contains(reply.Error.Message, "journal: state.db is closed") {
+		t.Fatalf("search on a closed mirror: error %+v result %s, want -32603 with the mirror cause", reply.Error, reply.Result)
 	}
 }

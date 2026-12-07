@@ -2,7 +2,6 @@ package tui
 
 import (
 	"cmp"
-	"hash/fnv"
 	"image/color"
 	"reflect"
 	"regexp"
@@ -71,6 +70,56 @@ func TestNoColorFrameHasNoColourSequences(t *testing.T) {
 		t.Fatalf("NO_COLOR markdown keeps colour, italic or underline: %q", rendered)
 	}
 	assertContains(t, rendered, "Title", "docs")
+}
+
+func TestFewColourProfileDropsToDefaultForeground(t *testing.T) {
+	t.Parallel()
+	for _, profile := range []colorprofile.Profile{colorprofile.ANSI256, colorprofile.ANSI, colorprofile.ASCII} {
+		for _, profileFirst := range []bool{true, false} {
+			t.Run(profile.String()+"/"+strconv.FormatBool(profileFirst), func(t *testing.T) {
+				t.Parallel()
+				requireFewColourFrame(t, profile, profileFirst)
+			})
+		}
+	}
+}
+
+func requireFewColourFrame(t *testing.T, profile colorprofile.Profile, profileFirst bool) {
+	t.Helper()
+	m := newTestModel(nil, Options{})
+	m.screen.width = 60
+	env := tea.EnvMsg([]string{"TERM=xterm-256color"})
+	if profileFirst {
+		m, _ = drive(t, m, tea.ColorProfileMsg{Profile: profile})
+		m, _ = drive(t, m, env)
+	} else {
+		m, _ = drive(t, m, env)
+		m, _ = drive(t, m, tea.ColorProfileMsg{Profile: profile})
+	}
+	m, _ = drive(t, m, tea.BackgroundColorMsg{Color: color.Black})
+	m, _ = drive(t, m, approvalRequest("make test"))
+	if m.screen.profile != colorprofile.ASCII {
+		t.Fatalf("profile %s writes as %s, want ASCII", profile, m.screen.profile)
+	}
+	if view := m.dockView().Content; colourSGR(t, view) {
+		t.Fatalf("%s frame holds a colour sequence:\n%q", profile, view)
+	}
+	if rendered := m.screen.emit("\x1b[1;38;2;218;112;44mbold\x1b[0m"); colourSGR(t, rendered) || !strings.Contains(rendered, "\x1b[1m") {
+		t.Fatalf("%s output %q keeps colour or loses bold", profile, rendered)
+	}
+}
+
+func TestTrueColourProfileKeepsColour(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(nil, Options{})
+	m.screen.width = 60
+	m, _ = drive(t, m, tea.EnvMsg([]string{"TERM=xterm-256color"}))
+	m, _ = drive(t, m, tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+	m, _ = drive(t, m, tea.BackgroundColorMsg{Color: color.Black})
+	m, _ = drive(t, m, approvalRequest("make test"))
+	if view := m.dockView().Content; !colourSGR(t, view) {
+		t.Fatalf("TrueColor frame lost its colour:\n%q", view)
+	}
 }
 
 func TestThemeAutoFollowsBackground(t *testing.T) {
@@ -253,11 +302,23 @@ func TestDockUsesNightUntilBackgroundReply(t *testing.T) {
 
 func TestThreadHueMatchesFNV(t *testing.T) {
 	t.Parallel()
-	for _, id := range []string{"", "t1", "thread-42", "스레드"} {
-		h := fnv.New32a()
-		_, _ = h.Write([]byte(id))
-		if got, want := threadHue(id), int(h.Sum32()%4); got != want {
-			t.Fatalf("threadHue(%q) = %d, want %d", id, got, want)
+	for _, c := range []struct {
+		id   string
+		hash uint32
+		hue  int
+	}{
+		{"", 0x811c9dc5, 1},
+		{"a", 0xe40c292c, 0},
+		{"foobar", 0xbf9cf968, 0},
+		{"t1", 0x0844ecd6, 2},
+		{"thread-42", 0x1d0bf7d6, 2},
+		{"스레드", 0x6e70fd8c, 0},
+	} {
+		if int(c.hash%4) != c.hue {
+			t.Fatalf("vector %q: hash %#08x does not give hue %d", c.id, c.hash, c.hue)
+		}
+		if got := threadHue(c.id); got != c.hue {
+			t.Fatalf("threadHue(%q) = %d, want %d", c.id, got, c.hue)
 		}
 	}
 }

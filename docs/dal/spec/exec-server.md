@@ -46,7 +46,11 @@ An unstamped binary MUST use `(devel)` as its version.
 - `fs/getMetadata` takes `path` and returns `name`, `size`, `mode`, `modTimeMs`, `isDirectory`, and `isFile`.
 - `fs/readDirectory` takes `path` and returns `entries`. Each entry uses the metadata fields above.
 - `fs/remove` takes `path`.
-- `workspace/call` takes one runner `WorkspaceRequest` object and returns its `WorkspaceResult`. Byte fields use standard base64. The server MUST run the request through `Local.Workspace`.
+- `workspace/call` takes one runner `WorkspaceRequest` object and returns its `WorkspaceResult`. Byte fields use standard base64. A request without `token` MUST run through `Local.Workspace` on the request `root`. A request with `token` MUST run on the root that `workspace/open` pinned for that token, and the server MUST ignore `root`. An unknown `token` MUST fail with `-32012`.
+- `workspace/open` takes `root` and returns `token` and `root`. The server MUST open the directory once as a Go `os.Root` and keep it open for the token. The token is 32 lowercase hex digits from a cryptographic random source. The result `root` is the name of the opened directory. An empty `root` MUST produce `-32602`. The token is valid only on the connection that opened it. The server MUST close each open root when the connection ends.
+- `workspace/check` takes `token`. It MUST succeed only when the path that `workspace/open` received still names the pinned directory. Otherwise it MUST fail with `-32012`. An empty `token` MUST produce `-32602`.
+- `workspace/close` takes `token` and closes its pinned root. An unknown `token` MUST succeed. An empty `token` MUST produce `-32602`.
+  `Remote.OpenWorkspace` MUST return `ErrWorkspaceUnsupported` when the server answers `workspace/open` with `-32601`, with `-32013`, or with an empty token. The handle that `Remote.OpenWorkspace` returns MUST send its token with each `workspace/call`. Its `VerifyExec` MUST return `ErrWorkspaceChanged` when `workspace/check` fails.
   Workspace errors use these codes:
   - `-32003`: escaping path.
   - `-32004`: wrong file kind.
@@ -57,6 +61,8 @@ An unstamped binary MUST use `(devel)` as its version.
   - `-32009`: staging offset.
   - `-32010`: nonempty directory.
   - `-32011`: malformed request.
+  - `-32012`: changed workspace root or unknown token.
+  - `-32013`: workspace pinning not supported.
 
   The client MUST preserve each runner error through `errors.Is` or `errors.As`.
 

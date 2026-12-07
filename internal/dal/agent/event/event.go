@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"html"
 	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -43,7 +45,24 @@ const (
 	TypeHashlineInvocationSettled = "hashline.invocation_settled"
 )
 
-const MaxInlineBytes = 64 << 10
+const (
+	MaxInlineBytes  = 64 << 10
+	MaxCommandBytes = 4 << 10
+)
+
+const cutMarker = "[truncated]"
+
+func CutText(text string, limit int) string {
+	text = strings.ToValidUTF8(text, string(utf8.RuneError))
+	if len(text) <= limit {
+		return text
+	}
+	cut := max(limit-len(cutMarker), 0)
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut] + cutMarker
+}
 
 const (
 	MaxImages         = 10
@@ -434,6 +453,8 @@ type ToolStarted struct {
 	Class     string
 	Repairs   int
 	Files     []FileChange
+	Command   string
+	Cwd       string
 	StartedAt time.Time
 }
 
@@ -453,7 +474,25 @@ func (e ToolStarted) Validate() error {
 	if err := requiredRawPayload("args", e.Args, e.ArgsBlob); err != nil {
 		return err
 	}
+	if err := e.validateCommandLine(); err != nil {
+		return err
+	}
 	return validateFileChanges(e.Files)
+}
+
+func (e ToolStarted) validateCommandLine() error {
+	if e.Command == "" && e.Cwd == "" {
+		return nil
+	}
+	if e.Class != "exec" {
+		return errors.New("command and cwd need class exec")
+	}
+	for name, value := range map[string]string{"command": e.Command, "cwd": e.Cwd} {
+		if len(value) > MaxCommandBytes || !utf8.ValidString(value) {
+			return fmt.Errorf("%s must be valid UTF-8 of at most 4 KiB", name)
+		}
+	}
+	return nil
 }
 
 func validateFileChanges(files []FileChange) error {
@@ -696,6 +735,9 @@ func (e ScriptEffect) Validate() error {
 	if e.Denied && e.Error == "" {
 		return errors.New("a denied script effect must have an error")
 	}
+	if len(e.Error) > MaxInlineBytes {
+		return errors.New("error exceeds 64 KiB")
+	}
 	if e.Error == "" {
 		return requiredRawPayload("result", e.Result, e.ResultBlob)
 	}
@@ -721,14 +763,17 @@ func (e ScriptCompleted) Validate() error {
 	if e.RunID == "" {
 		return errors.New("run_id must not be empty")
 	}
-	if e.OK && e.Error != "" {
-		return errors.New("a successful script must not have an error")
-	}
-	if !e.OK && e.Error == "" {
-		return errors.New("a failed script needs an error")
+	if len(e.Error) > MaxInlineBytes {
+		return errors.New("error exceeds 64 KiB")
 	}
 	if e.OK {
+		if e.Error != "" {
+			return errors.New("a successful script must not have an error")
+		}
 		return requiredRawPayload("value", e.Value, e.ValueBlob)
+	}
+	if e.Error == "" {
+		return errors.New("a failed script needs an error")
 	}
 	if len(e.Value) != 0 || e.ValueBlob != nil {
 		return errors.New("a failed script must not have a value")

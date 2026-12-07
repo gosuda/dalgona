@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/daltoki/draft/edit params",
+  "type": "object",
+  "required": [
+    "draftId",
+    "expectedRevision",
+    "body",
+    "operationId"
+  ],
+  "properties": {
+    "draftId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "expectedRevision": {
+      "type": "string",
+      "minLength": 1
+    },
+    "title": {
+      "type": "string"
+    },
+    "body": {
+      "type": "string",
+      "minLength": 1
+    },
+    "operationId": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

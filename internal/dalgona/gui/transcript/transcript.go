@@ -71,6 +71,7 @@ type Transcript struct {
 	linkPending      *linkResult
 	figureClock      uint64
 	pendingCopy      *pendingCopy
+	find             finder
 }
 
 func New(deps Deps) *Transcript {
@@ -91,6 +92,7 @@ func (t *Transcript) Close() {
 	for _, p := range t.panes {
 		for _, r := range p.rows {
 			t.releaseImages(r)
+			r.stopParse()
 		}
 	}
 	clear(t.panes)
@@ -150,6 +152,7 @@ type pane struct {
 	pxPerDp          float32
 	scrolled         float64
 	pinTop           bool
+	wake             func()
 }
 
 func newPane(key state.ThreadKey) *pane {
@@ -165,9 +168,16 @@ func (t *Transcript) paneFor(key state.ThreadKey) *pane {
 	p, ok := t.panes[key]
 	if !ok {
 		p = newPane(key)
+		p.wake = t.deps.Wake
 		t.panes[key] = p
 	}
 	return p
+}
+
+func (p *pane) followEnd() {
+	p.vp.JumpToLatest()
+	p.sel.Anchored = false
+	p.scrolled, p.pinTop = 0, false
 }
 
 func (t *Transcript) factsOf(it state.ItemView) facts {
@@ -194,10 +204,14 @@ func (t *Transcript) verbosity(env shell.Env) Level {
 
 func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions {
 	if env.Thread != t.env.Thread {
+		t.find.open, t.find.status = false, ""
 		t.cancelImageCopy()
 		if previous := t.panes[t.env.Thread]; previous != nil {
 			previous.accessNavigation = accessNavigation{}
 			previous.press = pressState{}
+		}
+		if opened := t.panes[env.Thread]; opened != nil {
+			opened.followEnd()
 		}
 	}
 	defer func() { t.env.View = nil }()
@@ -266,6 +280,9 @@ func (t *Transcript) layoutTranscript(gtx layout.Context, env shell.Env, tv *sta
 		t.layoutEmpty(gtx, tv)
 	}
 	t.layoutJump(gtx, p)
+	if !covered {
+		t.layoutFind(gtx, env, p)
+	}
 	t.finishImageCopy(p)
 	t.layoutNotice(gtx)
 }
@@ -285,7 +302,7 @@ func (p *pane) reconcile(rows []*row) bool {
 	}
 	changed := rebuild
 	for _, r := range rows {
-		fresh, updated := r.refresh(p.sel)
+		fresh, updated := r.refresh(p.sel, p.wake)
 		rebuild = rebuild || fresh
 		changed = changed || updated
 	}
@@ -525,8 +542,7 @@ func (t *Transcript) layoutJump(gtx layout.Context, p *pane) {
 		return
 	}
 	if t.jump.Clicked(gtx) {
-		p.vp.JumpToLatest()
-		p.sel.Anchored = false
+		p.followEnd()
 		p.focusLast = true
 		return
 	}
@@ -626,6 +642,7 @@ func (t *Transcript) handleKeys(gtx layout.Context, env shell.Env, p *pane) {
 		key.FocusFilter{Target: &t.focus},
 		key.Filter{Focus: &t.focus, Name: "C", Required: key.ModShortcut},
 		key.Filter{Focus: &t.focus, Name: "A", Required: key.ModShortcut},
+		key.Filter{Focus: &t.focus, Name: "F", Required: key.ModShortcut},
 		key.Filter{Focus: &t.focus, Name: key.NamePageUp},
 		key.Filter{Focus: &t.focus, Name: key.NamePageDown},
 		key.Filter{Focus: &t.focus, Name: key.NameLeftArrow, Optional: key.ModShortcut},
@@ -645,7 +662,7 @@ func (t *Transcript) handleKeys(gtx layout.Context, env shell.Env, p *pane) {
 		key.Filter{Focus: &t.focus, Name: key.NameEscape},
 	}
 	if !env.Modal && !t.review.active() {
-		filters = append(filters, key.Filter{Name: "O", Required: key.ModShortcut})
+		filters = append(filters, key.Filter{Name: "O", Required: key.ModCtrl})
 	}
 	for {
 		ev, ok := gtx.Event(filters...)
@@ -664,12 +681,8 @@ func (t *Transcript) key(gtx layout.Context, env shell.Env, p *pane, e key.Event
 		return
 	}
 	switch e.Name { //nolint:exhaustive // key.Name includes arbitrary printable key names.
-	case "O":
-		t.openLatest(gtx, p)
-	case "C":
-		t.copySelection(gtx, p)
-	case "A":
-		p.selectAll()
+	case "O", "C", "A", "F":
+		shortcuts[e.Name](t, gtx, p)
 	case key.NameReturn, key.NameEnter:
 		t.openCaretLink(p)
 	case key.NameEscape:
@@ -680,6 +693,13 @@ func (t *Transcript) key(gtx layout.Context, env shell.Env, p *pane, e key.Event
 		page := float64(gtx.Constraints.Max.Y) / float64(p.pxPerDp) * 0.9
 		p.scrolled += scrollFor(e.Name, page, p.vp.Total())
 	}
+}
+
+var shortcuts = map[key.Name]func(*Transcript, layout.Context, *pane){
+	"O": (*Transcript).openLatest,
+	"C": (*Transcript).copySelection,
+	"A": func(_ *Transcript, _ layout.Context, p *pane) { p.selectAll() },
+	"F": func(t *Transcript, _ layout.Context, _ *pane) { t.openFind() },
 }
 
 func (p *pane) selectAll() {
@@ -1299,7 +1319,7 @@ func (p *pane) seekDiff() {
 		return
 	}
 	if point.hunk != 0 {
-		p.unfoldDiff(r, pos)
+		p.unfold(r, pos)
 	}
 	if row, ok := p.vp.Locate(p.scope, pos); ok {
 		p.vp.ScrollBy(p.vp.RowTop(row) - p.vp.Offset())
@@ -1321,7 +1341,7 @@ func (r *row) diffOffset(point diffPoint) int {
 	return -1
 }
 
-func (p *pane) unfoldDiff(r *row, pos document.Position) {
+func (p *pane) unfold(r *row, pos document.Position) {
 	s, ok := p.resolve(pos)
 	if !ok {
 		return

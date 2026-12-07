@@ -114,7 +114,7 @@ function invisibleEnd(text: string, index: number): number | null {
 	return isInvisibleScalar(scalar) ? index + scalarWidth(scalar) : null;
 }
 
-function escapeEnd(text: string, index: number): number | null {
+export function escapeEnd(text: string, index: number): number | null {
 	if (text.charCodeAt(index) !== ESC) return null;
 	const introducer = text.charCodeAt(index + 1);
 	const body = index + 2;
@@ -187,7 +187,9 @@ function payloadEnd(
 		const end = terminatorEnd(text, next, bellEnds);
 		if (end !== null) return end;
 		const unit = text.charCodeAt(next);
-		if (unit === ESC || unit === CAN || unit === SUB) return null;
+		if (unit === ESC || unit === BEL || unit === CAN || unit === SUB) {
+			return null;
+		}
 	}
 	return null;
 }

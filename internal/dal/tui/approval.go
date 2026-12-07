@@ -19,6 +19,7 @@ type approval struct {
 	method    string
 	requestID string
 	threadID  string
+	turnID    string
 	itemID    string
 	command   string
 	cwd       string
@@ -166,10 +167,11 @@ func (m *model) answerApprovalKey(key string) tea.Cmd {
 	if !ok {
 		return nil
 	}
-	m.approvals[0].answer <- requestAnswer{value: rpc.CommandExecutionRequestApprovalResponse{Decision: decision}}
+	open := m.approvals[0]
+	open.answer <- requestAnswer{value: rpc.CommandExecutionRequestApprovalResponse{Decision: decision}}
 	m.dropApproval(0)
 	if key == "esc" {
-		return m.interrupt()
+		return m.interruptTurn(open.threadID, open.turnID)
 	}
 	return nil
 }
@@ -180,7 +182,7 @@ func (m *model) approvalPanel() panelView {
 	if len(m.approvals) > 1 {
 		title += fmt.Sprintf(" (1 of %d)", len(m.approvals))
 	}
-	title += " · " + m.screen.theme.paint(roleWarningText, "Waiting")
+	title += " · " + m.screen.theme.paint(roleDim, "Waiting")
 	return panelView{kind: "approval", id: current.itemID, layout: panelApproval, decision: true, title: title, body: m.approvalLines(current), actions: approvalChoices(&m.screen, threadHue(m.thread.id)), cursor: -1, scroll: current.scroll}
 }
 
@@ -239,12 +241,14 @@ func (m *model) approvalChangeLines(change rpc.FileChange) []string {
 		return []string{header, "diff omitted, larger than 1 MiB"}
 	}
 	lines := []string{fmt.Sprintf("%s +%d −%d", header, change.Additions, change.Deletions)}
-	hunk := false
-	for _, line := range textLines(change.Diff) {
-		hunk = hunk || strings.HasPrefix(line, "@@")
-		if hunk {
-			lines = append(lines, m.diffLine(line))
-		}
+	rows := parseDiff(change.Diff)
+	width := numberWidth(rows)
+	first := slices.IndexFunc(rows, func(r diffRow) bool { return r.kind == diffHunk })
+	if first < 0 {
+		return lines
+	}
+	for _, r := range rows[first:] {
+		lines = append(lines, m.diffRowText(r, width))
 	}
 	return lines
 }

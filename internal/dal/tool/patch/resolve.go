@@ -69,6 +69,9 @@ func (r fileResolver) applySimultaneous(doc document, edits []edit) error {
 		}
 		replacements = append(replacements, resolved...)
 	}
+	if r.style.profile() {
+		replacements = slices.DeleteFunc(replacements, func(item replacement) bool { return item.noop(r.file.before) })
+	}
 	if err := checkOverlaps(r.style, r.group.display, replacements); err != nil {
 		return err
 	}
@@ -209,7 +212,7 @@ func (r fileResolver) resolveLines(doc document, item edit) ([]replacement, erro
 		return nil, quoteErr
 	}
 	start, end := doc.lineRange(first, last)
-	body := doc.render(item.body)
+	body := doc.render(framedBody(item, doc.terminatesAt(last)))
 	if r.needsCoverage(item, r.file.before[start:end], body) {
 		if coverErr := proveCoverage(r.env.Snapshots, item, r.file, item.locator.first, item.locator.last); coverErr != nil {
 			return nil, coverErr
@@ -239,6 +242,13 @@ func (r fileResolver) needsCoverage(item edit, current, body []byte) bool {
 	return r.style == HashlineEnhanced && item.guard.kind == guardReference && item.action == actionReplace && !bytes.Equal(current, body)
 }
 
+func framedBody(item edit, terminated bool) string {
+	if item.openEnd && !terminated {
+		return strings.TrimSuffix(item.body, "\n")
+	}
+	return item.body
+}
+
 func placeLines(doc document, item edit, first, last int, body []byte) replacement {
 	start, end := doc.lineRange(first, last)
 	inserted := countBodyLines(body)
@@ -260,14 +270,16 @@ func (r fileResolver) resolveGap(doc document, item edit) ([]replacement, error)
 	if gap < 0 || gap > doc.lines() {
 		return nil, reasoned(tool.ReasonInvalidRange, fmt.Errorf("patch: line %d does not exist (file has %d lines)", item.locator.before, doc.lines()))
 	}
-	body := doc.render(item.body)
-	splice := snapshot.Splice{Start: gap, End: gap, Inserted: countBodyLines(body)}
-	if gap == doc.lines() && !doc.finalNewline && doc.lines() > 0 && source > 0 {
+	body := doc.render(framedBody(item, doc.terminatesAt(gap)))
+	splice := snapshot.Splice{Start: gap, End: gap}
+	if gap > 0 && !doc.terminatesAt(gap) {
 		if err := r.proveFinalRowCoverage(item, source); err != nil {
 			return nil, err
 		}
+		body = append(doc.render("\n"), body...)
 		splice.Start = gap - 1
 	}
+	splice.Inserted = countBodyLines(body)
 	offset := doc.gapOffset(gap)
 	return []replacement{{index: item.index, start: offset, end: offset, body: body, splice: splice}}, nil
 }
@@ -290,7 +302,7 @@ func (r fileResolver) targetGap(doc document, item edit) (mapped, source int, er
 }
 
 func (r fileResolver) proveFinalRowCoverage(item edit, row int) error {
-	if r.style != HashlineEnhanced {
+	if r.style != HashlineEnhanced || row < 1 {
 		return nil
 	}
 	return proveCoverage(r.env.Snapshots, item, r.file, row, row)
@@ -400,7 +412,10 @@ func proveUnchanged(env tool.Env, ref, path string, before []byte) error {
 	if err := env.Snapshots.Eligible(ref, env.Evidence); err != nil {
 		return atPath(path, fmt.Errorf("patch: reference is not eligible: %w. Read and copy an eligible new header", err))
 	}
-	if env.Snapshots == nil || !env.Snapshots.Unchanged(ref, path, before) {
+	if err := env.Snapshots.Bound(ref, path); err != nil {
+		return atPath(path, fmt.Errorf("patch: reference %s is not a reference for %s: %w. Read and copy its header", ref, path, err))
+	}
+	if !env.Snapshots.Unchanged(ref, path, before) {
 		return atPath(path, reasoned(tool.ReasonTargetChanged, fmt.Errorf("patch: reference %s for %s is expired or the file changed. Read again", ref, path)))
 	}
 	return nil

@@ -27,6 +27,7 @@ type envelope struct {
 	method      string
 	params      jsontext.Value
 	content     *rpc.ContentReference
+	spilled     []rpc.ContentReference
 	request     *arrival
 	at          time.Time
 }

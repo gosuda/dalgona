@@ -158,6 +158,90 @@ func TestWindowDialogFollowsTheViewGeneration(t *testing.T) {
 	}
 }
 
+func TestWindowDeliversDropsOnlyToTheirViewGeneration(t *testing.T) {
+	address := startDesktopTestBus(t)
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
+	t.Setenv("AT_SPI_BUS_ADDRESS", address)
+	t.Setenv("DISPLAY", "")
+	w := New(new(app.Window), platform.NewAccessibilityTree(4, nil))
+	w.dropped(1, []string{"/before/any/view.png"}, nil)
+	_ = w.HandleEvent(t.Context(), x11View())
+	generation, _ := w.snapshot()
+	w.dropped(generation, []string{"/tmp/a b.png", "/tmp/한글.png"}, nil)
+	wantDeliveredDrop(t, w, []string{"/tmp/a b.png", "/tmp/한글.png"})
+	w.dropped(generation, nil, platform.ErrNotLocalFile)
+	pending := make(chan struct{})
+	go func() {
+		defer close(pending)
+		w.dropped(generation, []string{"/tmp/pending.png"}, nil)
+	}()
+	_ = w.HandleEvent(t.Context(), app.X11ViewEvent{})
+	select {
+	case <-pending:
+	case <-time.After(10 * time.Second):
+		t.Fatal("ending the view did not release the drop that waited for a frame")
+	}
+	w.dropped(generation, []string{"/tmp/late.png"}, nil)
+	if got := <-w.Drops(); !errors.Is(got.Err, platform.ErrNotLocalFile) || got.Files != nil {
+		t.Fatalf("queued drop %+v, want the failed drop that was queued first", got)
+	}
+	select {
+	case got := <-w.Drops():
+		t.Fatalf("a drop reached an ended view: %+v", got)
+	default:
+	}
+}
+
+func TestWindowQueuedDropKeepsTheGenerationOfItsView(t *testing.T) {
+	address := startDesktopTestBus(t)
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
+	t.Setenv("AT_SPI_BUS_ADDRESS", address)
+	t.Setenv("DISPLAY", "")
+	w := New(new(app.Window), platform.NewAccessibilityTree(4, nil))
+	_ = w.HandleEvent(t.Context(), x11View())
+	first := w.Generation()
+	w.dropped(first, []string{"/tmp/old view.png"}, nil)
+	_ = w.HandleEvent(t.Context(), x11View())
+	select {
+	case got := <-w.Drops():
+		if got.Window != first || w.Generation() == first {
+			t.Fatalf("drop %+v read in generation %d, want the generation %d that queued it", got, w.Generation(), first)
+		}
+	default:
+		t.Fatal("the drop queued before the new view was lost")
+	}
+}
+
+func wantDeliveredDrop(t *testing.T, w *Window, files []string) {
+	t.Helper()
+	select {
+	case got := <-w.Drops():
+		if got.Err != nil || !slices.Equal(got.Files, files) {
+			t.Fatalf("drop %+v, want the two files in order", got)
+		}
+	default:
+		t.Fatal("a drop on the current view was not delivered")
+	}
+}
+
+func TestWindowGenerationAdvancesWithEachValidView(t *testing.T) {
+	address := startDesktopTestBus(t)
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
+	t.Setenv("AT_SPI_BUS_ADDRESS", address)
+	t.Setenv("DISPLAY", "")
+	w := New(new(app.Window), platform.NewAccessibilityTree(4, nil))
+	var got []platform.Generation
+	for _, view := range []app.ViewEvent{nil, x11View(), app.X11ViewEvent{}, x11View()} {
+		if view != nil {
+			_ = w.HandleEvent(t.Context(), view)
+		}
+		got = append(got, w.Generation())
+	}
+	if want := []platform.Generation{0, 1, 1, 2}; !slices.Equal(got, want) {
+		t.Fatalf("generations %v, want %v: only a valid view starts a new generation", got, want)
+	}
+}
+
 func TestWindowCloseCancelsItsDialog(t *testing.T) {
 	address := startDesktopTestBus(t)
 	t.Setenv("DBUS_SESSION_BUS_ADDRESS", address)
@@ -370,7 +454,7 @@ func stalledX11Setup() []byte {
 func TestWindowOriginServesCachedGeometry(t *testing.T) {
 	server := startStalledX11(t)
 	t.Setenv("DISPLAY", server.display)
-	native := newNative(nil, platform.NewAccessibilityTree(4, nil))
+	native := newNative(nil, platform.NewAccessibilityTree(4, nil), nil)
 	t.Cleanup(func() {
 		select {
 		case <-server.release:

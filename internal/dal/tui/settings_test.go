@@ -522,3 +522,28 @@ func TestSettingsSaveErrorsWithDistinctCausesEachPrintWhole(t *testing.T) {
 		t.Fatalf("printed rows = %q, want %q", printed, want)
 	}
 }
+
+func TestSettingsDetailShowsTheIconLegendOnlyOnIcons(t *testing.T) {
+	t.Parallel()
+	m := openSettingsPanel(t, newTestModel(new(fakeCaller), Options{}), "auto")
+	for _, key := range []string{"approval", "verbosity", "theme", "icons"} {
+		if m.focusedRow().key != key {
+			t.Fatalf("focused row = %q, want %q", m.focusedRow().key, key)
+		}
+		if key != "icons" && strings.TrimSpace(strings.Join(m.settingsDetail(), "")) != "" {
+			t.Fatalf("row %s shows detail %q, want none", key, m.settingsDetail())
+		}
+		if key != "icons" {
+			m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+		}
+	}
+	legend := strings.Join(m.settingsDetail(), "\n")
+	assertContains(t, legend, "Unicode", "Nerd", "⣀ ⣤ ⣶ ⣿", "? ✓ !", "⊡ ⊘", "▸", "+N", "\ue391 25%")
+	assertContains(t, dockText(m), "⣀ ⣤ ⣶ ⣿")
+	for range 3 {
+		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	if m.focusedRow().key != "notifications" || strings.TrimSpace(strings.Join(m.settingsDetail(), "")) != "" {
+		t.Fatalf("row %s shows detail %q, want none", m.focusedRow().key, m.settingsDetail())
+	}
+}

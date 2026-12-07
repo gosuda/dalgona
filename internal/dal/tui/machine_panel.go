@@ -70,7 +70,7 @@ func (m *machineModel) machineAction(action machineAction) tea.Cmd {
 			return m.openMachineForm(action.id)
 		}
 	case "select", "connect", "disconnect":
-		return m.targetMachine(action)
+		return m.targetMachine(action, m.namedMachine)
 	}
 	m.active.model.errorf("Usage: %s", machineUsage)
 	return m.refreshDock()
@@ -84,8 +84,17 @@ func isMachineFormTarget(id string) bool {
 	return id == "" || id == "ssh" || id == "pair"
 }
 
-func (m *machineModel) targetMachine(action machineAction) tea.Cmd {
-	machine, ok := m.machine(action.id)
+func (m *machineModel) namedMachine(name string) (Machine, bool) {
+	machines := m.set.Endpoints()
+	i := slices.IndexFunc(machines, func(machine Machine) bool { return machine.Label == name })
+	if i == -1 {
+		return m.machine(name)
+	}
+	return machines[i], true
+}
+
+func (m *machineModel) targetMachine(action machineAction, find func(string) (Machine, bool)) tea.Cmd {
+	machine, ok := find(action.id)
 	if !ok {
 		m.active.model.errorf("Machine %q is not configured; use /machines to browse", sanitizeText(action.id))
 		return m.refreshDock()
@@ -138,6 +147,7 @@ func (m *machineModel) reportMachineActionError(result machineActionResult) {
 
 func (m *machineModel) openMachinePanel() tea.Cmd {
 	if m.panel == nil {
+		m.active.model.dropListFilter()
 		m.panel = &machinePanel{}
 		m.active.model.machines = m.panel
 		m.updateMachineRows()
@@ -145,6 +155,13 @@ func (m *machineModel) openMachinePanel() tea.Cmd {
 		m.active.model.out.started = true
 	}
 	return m.refreshDock()
+}
+
+func (m *model) dropListFilter() {
+	if m.list != nil {
+		m.input.field = textField{}
+		m.list.stopResumeSearch()
+	}
 }
 
 func (m *machineModel) closeMachinePanel() {
@@ -272,7 +289,7 @@ func (m *machineModel) machineBrowseKey(key string) tea.Cmd {
 			return nil
 		}
 		verb := machineBrowseVerb[key]
-		return m.targetMachine(machineAction{verb: verb, id: p.machines[p.cursor].ID})
+		return m.targetMachine(machineAction{verb: verb, id: p.machines[p.cursor].ID}, m.machine)
 	}
 	return nil
 }
@@ -284,6 +301,7 @@ func (m *machineModel) openMachineForm(kind string) tea.Cmd {
 		return m.openMachinePanel()
 	}
 	if m.panel == nil {
+		m.active.model.dropListFilter()
 		m.panel = &machinePanel{}
 		m.active.model.machines = m.panel
 		m.active.model.out.started = true
@@ -490,7 +508,7 @@ func (m *model) threadReady() bool {
 	if m.thread.id != "" && (m.conn.link.Endpoint == "" || m.conn.threadOpen) {
 		return true
 	}
-	m.noticef("Thread is not ready; wait for startup or use /resume or /new")
+	m.noticef("thread is not ready; wait for startup or use /new to retry")
 	return false
 }
 

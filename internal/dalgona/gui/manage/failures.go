@@ -176,10 +176,7 @@ func (f *Failures) exportRecord() {
 	f.work.spawn(func() func() {
 		err := f.hub.export("dalgona-failure-"+id+".json", raw)
 		return func() {
-			f.expErr = err
-			if err == nil {
-				f.exported = "Exported the masked record. Exporting never enables reporting."
-			}
+			f.exported, f.expErr = exportResult(err, "Exported the masked record. Exporting never enables reporting.")
 		}
 	})
 }
@@ -345,7 +342,7 @@ func (f *Failures) updateReportAuth(gtx layout.Context, env scene, b binding, r 
 	}
 	ep, _ := endpointView(env.View, f.endpoint)
 	r.auth.update(gtx, authWork{hub: f.hub, work: &f.work, view: env.View, bind: b}, ep.Kind)
-	if r.auth.reloadClicked(gtx) || r.auth.desc == nil && !r.auth.loading && r.auth.loadErr == nil {
+	if r.auth.reloadClicked(gtx) || !r.auth.loaded && !r.auth.loading && r.auth.loadErr == nil {
 		r.auth.load(f.hub, &f.work, b, "")
 	}
 }

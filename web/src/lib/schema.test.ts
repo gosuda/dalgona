@@ -1,5 +1,6 @@
 import Ajv, { type ValidateFunction } from "ajv";
 import { describe, expect, it } from "vitest";
+import { parseQuestionRequest } from "./question.js";
 import type { JsonValue } from "./types.js";
 import {
 	parseAdvisorStatusResponse,
@@ -7,20 +8,35 @@ import {
 	parseCommandExecResponse,
 	parseConfigReadResponse,
 	parseFuzzyFileSearchResponse,
+	parseInitializeResponse,
+	parseKeywordMatches,
 	parseKeywordsResponse,
+	parseLoginProvidersResponse,
+	parseLoginStartResponse,
+	parseMailStatusResponse,
 	parseModelListResponse,
 	parseNotification,
+	parseOutputReadResponse,
+	parseSettingsReadResponse,
 	parseThreadListResponse,
 	parseThreadReadResponse,
+	parseThreadSearchResponse,
 	parseThreadStartResponse,
+	parseThreadTreeResponse,
 	parseTurnStartResponse,
 	parseTurnSteerResponse,
 } from "./validation.js";
 
+interface Rows {
+	readonly required?: readonly string[];
+}
+
 interface Schema {
 	readonly title?: string;
 	readonly required?: readonly string[];
-	readonly items?: { readonly required?: readonly string[] };
+	readonly items?: Rows;
+	readonly properties?: Readonly<Record<string, { readonly items?: Rows }>>;
+	readonly oneOf?: readonly Rows[];
 }
 
 type JsonObject = { readonly [key: string]: JsonValue };
@@ -134,7 +150,7 @@ const threadResponse = {
 	thread,
 };
 
-type Kind = "notification" | "request" | "response";
+type Kind = "notification" | "question" | "request" | "response";
 
 interface CodexCase {
 	readonly kind: Kind;
@@ -308,6 +324,36 @@ const codexCases: readonly CodexCase[] = [
 			threadId: "thread-1",
 			turnId: "turn-1",
 		},
+	),
+	{
+		kind: "question",
+		title: "ToolRequestUserInputParams",
+		fixture: {
+			isBlocking: true,
+			itemId: "item-6",
+			questions: [
+				{
+					header: "Database",
+					id: "q1",
+					isOther: false,
+					options: [{ description: "Relational", label: "Postgres" }],
+					question: "Which database?",
+				},
+			],
+			threadId: "thread-1",
+			turnId: "turn-1",
+		},
+		parse: (params) => parseQuestionRequest("req-1", params),
+	},
+	response(
+		"InitializeResponse",
+		{
+			codexHome: "/home/dev/.codex",
+			platformFamily: "unix",
+			platformOs: "linux",
+			userAgent: "dalgona/0.1.0",
+		},
+		parseInitializeResponse,
 	),
 	response(
 		"ThreadListResponse",
@@ -502,6 +548,30 @@ const expectedParsed: Readonly<Record<string, JsonValue>> = {
 		detail: "",
 		reason: null,
 	},
+	ToolRequestUserInputParams: {
+		id: "req-1",
+		method: "item/tool/requestUserInput",
+		threadId: "thread-1",
+		turnId: "turn-1",
+		itemId: "item-6",
+		questions: [
+			{
+				id: "q1",
+				header: "Database",
+				question: "Which database?",
+				options: [
+					{ label: "Postgres", description: "Relational", preview: null },
+				],
+				multiSelect: false,
+				isOther: false,
+			},
+		],
+	},
+	InitializeResponse: {
+		userAgent: "dalgona/0.1.0",
+		platformFamily: "unix",
+		platformOs: "linux",
+	},
 	ThreadListResponse: { threads: [], nextCursor: null },
 	ThreadStartResponse: threadStartValue,
 	ThreadResumeResponse: threadStartValue,
@@ -579,11 +649,12 @@ describe("codex schema conformance", () => {
 			const validate = validatorFor(codexSchemas, testCase.title);
 			const required =
 				schemaTitled(codexSchemas, testCase.title).required ?? [];
+			expect(required.length, testCase.title).toBeGreaterThan(0);
 			for (const key of required) {
 				const payload = without(testCase.fixture, key);
 				const label = `${testCase.title} without ${key}`;
 				expect(validate(payload), label).toBe(false);
-				if (testCase.kind === "notification") {
+				if (testCase.kind === "notification" || testCase.kind === "question") {
 					expect(testCase.parse(payload), label).toBeNull();
 				} else {
 					expect(
@@ -593,6 +664,35 @@ describe("codex schema conformance", () => {
 						name: "InvalidPayload",
 					});
 				}
+			}
+		}
+	});
+
+	it("the login start parser rejects a variant missing a required member", () => {
+		const fixtures: readonly JsonObject[] = [
+			{ type: "apiKey" },
+			{ type: "chatgpt", loginId: "login-1", authUrl: "https://auth.test/a" },
+			{
+				type: "chatgptDeviceCode",
+				loginId: "login-1",
+				verificationUrl: "https://auth.test/d",
+				userCode: "ABCD-1234",
+			},
+		];
+		const validate = validatorFor(codexSchemas, "LoginAccountResponse");
+		const variants = schemaTitled(codexSchemas, "LoginAccountResponse").oneOf;
+		const sizes = new Set((variants ?? []).map((v) => v.required?.length));
+		for (const fixture of fixtures) {
+			expect(validate(fixture), String(fixture["type"])).toBe(true);
+			expect(parseLoginStartResponse(fixture)).toEqual(fixture);
+			const keys = Object.keys(fixture);
+			expect(sizes.has(keys.length), String(fixture["type"])).toBe(true);
+			for (const key of keys) {
+				const label = `${String(fixture["type"])} without ${key}`;
+				expect(
+					thrownBy(() => parseLoginStartResponse(without(fixture, key))),
+					label,
+				).toMatchObject({ name: "InvalidPayload" });
 			}
 		}
 	});
@@ -620,6 +720,13 @@ const advisorStatus: JsonValue = [
 
 const keywords: JsonValue = [{ hue: [0, 330], word: "ultrathink" }];
 
+const mailStatus = {
+	autoTurns: 1,
+	heldReason: "Mail held: turn interrupted; send a message to continue",
+	pending: 2,
+	runOnMail: true,
+};
+
 describe("dalgona schema conformance", () => {
 	const dalgonaFixtures: readonly {
 		readonly title: string;
@@ -642,6 +749,16 @@ describe("dalgona schema conformance", () => {
 		},
 		{ fixture: advisorStatus, title: "dalgona/advisor/status result" },
 		{ fixture: {}, title: "dalgona/keywords/list params" },
+		{
+			fixture: { runOnMail: true, threadId: "thread-1" },
+			title: "dalgona/mail/set params",
+		},
+		{ fixture: mailStatus, title: "dalgona/mail/set result" },
+		{
+			fixture: { threadId: "thread-1" },
+			title: "dalgona/mail/status params",
+		},
+		{ fixture: mailStatus, title: "dalgona/mail/status result" },
 		{ fixture: keywords, title: "dalgona/keywords/list result" },
 		{
 			fixture: { remainingMs: 1000, threadId: "thread-1", turnId: "turn-1" },
@@ -676,55 +793,260 @@ describe("dalgona schema conformance", () => {
 		}
 	});
 
-	it("rejects a dalgona notification missing a required member", () => {
-		const advisorRequired =
-			schemaTitled(dalgonaSchemas, "dalgona/advisor/note").required ?? [];
-		for (const key of advisorRequired) {
+	const judged = {
+		by: "gpt-test",
+		paths: ["a.go"],
+		summary: "ok",
+		threadId: "thread-1",
+		turnId: "turn-1",
+		verdict: "clean",
+	};
+
+	const notices: readonly {
+		readonly title: string;
+		readonly fixture: JsonObject;
+		readonly parsed: JsonValue;
+	}[] = [
+		{
+			title: "dalgona/advisor/note",
+			fixture: advisorNote,
+			parsed: { type: "advisorNote", threadId: "thread-1" },
+		},
+		{
+			title: "dalgona/thread/childSpawned",
+			fixture: childSpawned,
+			parsed: {
+				type: "childSpawned",
+				threadId: "thread-1",
+				childId: "child-1",
+			},
+		},
+		{
+			title: "dalgona/retry/wait",
+			fixture: { remainingMs: 1000, threadId: "thread-1", turnId: "turn-1" },
+			parsed: {
+				type: "retryWait",
+				threadId: "thread-1",
+				turnId: "turn-1",
+				remainingMs: 1000,
+			},
+		},
+		{
+			title: "dalgona/tool/judged",
+			fixture: { ...judged, itemId: "item-1" },
+			parsed: {
+				type: "toolJudged",
+				threadId: "thread-1",
+				turnId: "turn-1",
+				itemId: "item-1",
+				review: { verdict: "clean", summary: "ok", by: "gpt-test" },
+			},
+		},
+		{
+			title: "dalgona/turn/judged",
+			fixture: judged,
+			parsed: {
+				type: "turnJudged",
+				threadId: "thread-1",
+				turnId: "turn-1",
+				review: { verdict: "clean", summary: "ok", by: "gpt-test" },
+			},
+		},
+	];
+
+	it("parses each dalgona notification and rejects one missing a required member", () => {
+		for (const { title, fixture, parsed } of notices) {
+			expect(validatorFor(dalgonaSchemas, title)(fixture), title).toBe(true);
 			expect(
-				parseNotification({
-					method: "dalgona/advisor/note",
-					params: without(advisorNote, key),
-				}),
-				key,
-			).toBeNull();
+				parseNotification({ method: title, params: fixture }),
+				title,
+			).toEqual(parsed);
+			const required = schemaTitled(dalgonaSchemas, title).required ?? [];
+			expect(required.length, title).toBeGreaterThan(0);
+			for (const key of required) {
+				expect(
+					parseNotification({ method: title, params: without(fixture, key) }),
+					`${title} without ${key}`,
+				).toBeNull();
+			}
 		}
-		const childRequired =
-			schemaTitled(dalgonaSchemas, "dalgona/thread/childSpawned").required ??
-			[];
-		for (const key of childRequired) {
-			expect(
-				parseNotification({
-					method: "dalgona/thread/childSpawned",
-					params: without(childSpawned, key),
-				}),
-				key,
-			).toBeNull();
+	});
+
+	const results: readonly {
+		readonly title: string;
+		readonly rows: string | null;
+		readonly fixture: JsonValue;
+		readonly parse: (value: JsonValue) => object;
+		readonly parsed: JsonValue;
+	}[] = [
+		{
+			title: "dalgona/advisor/status result",
+			rows: null,
+			fixture: advisorStatus,
+			parse: parseAdvisorStatusResponse,
+			parsed: [
+				{ name: "advisor", model: "gpt-test", status: "idle", notes: 0 },
+			],
+		},
+		{
+			title: "dalgona/mail/status result",
+			rows: null,
+			fixture: mailStatus,
+			parse: parseMailStatusResponse,
+			parsed: mailStatus,
+		},
+		{
+			title: "dalgona/keywords/list result",
+			rows: null,
+			fixture: keywords,
+			parse: parseKeywordsResponse,
+			parsed: [{ word: "ultrathink" }],
+		},
+		{
+			title: "dalgona/keywords/match result",
+			rows: "matches",
+			fixture: {
+				matches: [
+					{
+						word: "ultrathink",
+						byteRange: { start: 0, end: 10 },
+						hue: [0, 330],
+						summary: "think harder",
+					},
+				],
+			},
+			parse: parseKeywordMatches,
+			parsed: [{ word: "ultrathink", byteRange: { start: 0, end: 10 } }],
+		},
+		{
+			title: "dalgona/settings/read result",
+			rows: "settings",
+			fixture: {
+				settings: [
+					{
+						key: "theme",
+						value: "dark",
+						defaultValue: "light",
+						options: ["light", "dark"],
+					},
+				],
+			},
+			parse: parseSettingsReadResponse,
+			parsed: [{ key: "theme", value: "dark" }],
+		},
+		{
+			title: "dalgona/item/output/read result",
+			rows: null,
+			fixture: { text: "ok", offset: 0, next: 2, total: 2 },
+			parse: parseOutputReadResponse,
+			parsed: { text: "ok", offset: 0, next: 2, total: 2 },
+		},
+		{
+			title: "dalgona/thread/search result",
+			rows: "data",
+			fixture: {
+				data: [
+					{
+						threadId: "thread-1",
+						name: "Plan",
+						preview: "hello",
+						cwd: "/work",
+						updatedAt: 2,
+						seq: 1,
+						kind: "user",
+						snippet: "hello",
+						matches: 1,
+					},
+				],
+			},
+			parse: parseThreadSearchResponse,
+			parsed: [
+				{
+					threadId: "thread-1",
+					name: "Plan",
+					preview: "hello",
+					snippet: "hello",
+					matches: 1,
+				},
+			],
+		},
+		{
+			title: "dalgona/thread/tree result",
+			rows: "turns",
+			fixture: {
+				turns: [
+					{
+						turnId: "turn-1",
+						parentTurnId: null,
+						preview: "first prompt",
+						active: true,
+					},
+				],
+			},
+			parse: parseThreadTreeResponse,
+			parsed: [
+				{
+					turnId: "turn-1",
+					parentTurnId: null,
+					preview: "first prompt",
+					active: true,
+				},
+			],
+		},
+		{
+			title: "dalgona/account/providers/list result",
+			rows: "providers",
+			fixture: {
+				providers: [{ id: "openai", login: "apiKey", signedIn: false }],
+			},
+			parse: parseLoginProvidersResponse,
+			parsed: [{ id: "openai", login: "apiKey", signedIn: false }],
+		},
+	];
+
+	function firstRow(list: JsonValue | undefined, title: string): JsonObject {
+		const row = Array.isArray(list) ? list[0] : undefined;
+		if (row === undefined || row === null || typeof row !== "object") {
+			throw new Error(`${title} fixture holds no row`);
 		}
-	});
+		return row as JsonObject;
+	}
 
-	it("reads the word of a keyword row and ignores its hue", () => {
-		expect(parseKeywordsResponse([{ hue: [0, 330], word: "x" }])).toEqual([
-			{ word: "x" },
-		]);
-	});
-
-	it("rejects a keyword row without a word", () => {
-		expect(() => parseKeywordsResponse([{ hue: [0, 330] }])).toThrow(
-			"invalid keyword",
-		);
-	});
-
-	it("rejects an advisor status row missing any required member", () => {
-		const row = advisorStatus[0] as JsonObject;
-		const required =
-			schemaTitled(dalgonaSchemas, "dalgona/advisor/status result").items
-				?.required ?? [];
-		expect(required.length).toBeGreaterThan(0);
-		for (const key of required) {
-			expect(
-				() => parseAdvisorStatusResponse([without(row, key)]),
-				key,
-			).toThrow("invalid advisor status");
+	it("each dalgona result parser returns the stated value and rejects a missing required member", () => {
+		for (const { title, rows, fixture, parse, parsed } of results) {
+			expect(validatorFor(dalgonaSchemas, title)(fixture), title).toBe(true);
+			expect(parse(fixture), title).toEqual(parsed);
+			const schema = schemaTitled(dalgonaSchemas, title);
+			const body = Array.isArray(fixture) ? null : (fixture as JsonObject);
+			const outer = schema.required ?? [];
+			const inner =
+				(rows === null ? schema.items : schema.properties?.[rows]?.items)
+					?.required ?? [];
+			expect(outer.length + inner.length, title).toBeGreaterThan(0);
+			expect(outer.length > 0, title).toBe(body !== null);
+			expect(inner.length > 0, title).toBe(rows !== null || body === null);
+			for (const key of outer) {
+				if (body === null) throw new Error(`${title} fixture is a list`);
+				expect(
+					thrownBy(() => parse(without(body, key))),
+					`${title} without ${key}`,
+				).toMatchObject({ name: "InvalidPayload" });
+			}
+			for (const key of inner) {
+				const row = without(
+					firstRow(
+						body === null || rows === null ? fixture : body[rows],
+						title,
+					),
+					key,
+				);
+				const payload =
+					body === null || rows === null ? [row] : { ...body, [rows]: [row] };
+				expect(
+					thrownBy(() => parse(payload)),
+					`${title} row without ${key}`,
+				).toMatchObject({ name: "InvalidPayload" });
+			}
 		}
 	});
 });

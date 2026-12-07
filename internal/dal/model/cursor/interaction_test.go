@@ -122,6 +122,21 @@ func TestSetupVMQueryFailsTurn(t *testing.T) {
 	}
 }
 
+func TestUnknownQueryFailsTurn(t *testing.T) {
+	fake, server := newServer(t, func(c *fakeConn) {
+		sendQuery(c, 41, 20)
+		c.expectClosed()
+	})
+	stream, err := newProvider(server, time.Second).Stream(t.Context(), userRequest("hi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := drain(t, stream)
+	if out.failure == nil || !strings.Contains(out.failure.Err.Error(), "interaction query 20") || out.stop != "" || fake.runs.Load() != 1 {
+		t.Fatalf("result = %+v, runs = %d; want one failed attempt that names query 20", out, fake.runs.Load())
+	}
+}
+
 func execAbort(id uint32) *wire.AgentServerMessage {
 	abort := protowire.AppendTag(nil, 1, protowire.VarintType)
 	abort = protowire.AppendVarint(abort, uint64(id))

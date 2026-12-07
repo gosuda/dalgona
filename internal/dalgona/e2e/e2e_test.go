@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -177,18 +176,6 @@ func TestLiveSubagentTurnYields(t *testing.T) {
 	t.Fatalf("subagent turn %s never calls yield, so the child ends as subagent ended without yield", child.ID)
 }
 
-var turnReference = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(t-[a-z0-9-]+(?:-[a-z0-9]+)*)`)
-
-func namedTurns(text string) []string {
-	var ids []string
-	for _, match := range turnReference.FindAllStringSubmatch(text, -1) {
-		if !slices.Contains(ids, match[1]) {
-			ids = append(ids, match[1])
-		}
-	}
-	return ids
-}
-
 func docSections(t *testing.T, titles ...string) string {
 	t.Helper()
 	raw, err := os.ReadFile(liveDoc)
@@ -210,23 +197,12 @@ func docSections(t *testing.T, titles ...string) string {
 
 func checkDrift(t *testing.T, script llmstub.Script, tables string) {
 	t.Helper()
-	named := namedTurns(tables)
-	for _, id := range named {
-		if !slices.ContainsFunc(script.Turns, func(turn llmstub.Turn) bool { return turn.ID == id }) {
-			t.Errorf("turn %s is named in %s but is not in %s", id, liveDoc, fixtureScript)
-		}
+	missing, orphans := llmstub.SessionDrift(script, tables)
+	for _, id := range missing {
+		t.Errorf("turn %s is named in %s but is not in %s", id, liveDoc, fixtureScript)
 	}
-	for _, turn := range script.Turns {
-		if turn.When.ToolResult != "" || slices.Contains(named, turn.ID) {
-			continue
-		}
-		prompt := turn.When.User
-		if prompt == "" {
-			prompt = turn.When.AnyText
-		}
-		if !strings.Contains(tables, prompt) {
-			t.Errorf("turn %s in %s is driven by no session row in %s", turn.ID, fixtureScript, liveDoc)
-		}
+	for _, id := range orphans {
+		t.Errorf("turn %s in %s is driven by no session row in %s", id, fixtureScript, liveDoc)
 	}
 }
 

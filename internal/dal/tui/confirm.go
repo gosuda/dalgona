@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -39,8 +42,8 @@ func (m *model) openRevert(turnID, preview string) {
 	m.openConfirm(confirmation{kind: confirmRevert, id: turnID, title: "Revert to before this turn?", preview: preview, action: "[enter] revert  [esc] keep"})
 }
 
-func (m *model) openRewind(turnID, preview string) {
-	m.openConfirm(confirmation{kind: confirmRewind, id: turnID, title: "Rewind to before this turn?", preview: preview, action: "[enter] rewind  [esc] keep"})
+func (m *model) openRewind(turnID string) {
+	m.openConfirm(confirmation{kind: confirmRewind, id: turnID, title: "Rewind to before this turn?", action: "[enter] rewind  [esc] keep"})
 }
 
 func (m *model) confirmReviewLines(c *confirmation) []string {
@@ -125,8 +128,7 @@ func (m *model) confirmed(c confirmation) tea.Cmd {
 		params := rpc.ThreadRevertParams{ThreadID: m.thread.id, BeforeTurnID: c.id}
 		return m.call("revert", "thread/revert", params, nil, "")
 	case confirmRewind:
-		params := rpc.ThreadRevertParams{ThreadID: m.thread.id, BeforeTurnID: c.id}
-		return m.call("rewind", "thread/revert", params, nil, c.preview)
+		return m.rewind(c.id)
 	case confirmNew:
 		return m.newThread()
 	case confirmCompact:
@@ -134,6 +136,41 @@ func (m *model) confirmed(c confirmation) tea.Cmd {
 		return m.call("compact", "thread/compact/start", params, nil, "")
 	}
 	return nil
+}
+
+func (m *model) rewind(turnID string) tea.Cmd {
+	threadID := m.thread.id
+	client, done := m.conn.client, m.conn.done
+	reply := resultMsg{op: "rewind", turnID: m.thread.turnID}
+	return m.conn.link.scope(func() tea.Msg {
+		if client == nil {
+			reply.err = errors.New("rpc client is not connected")
+			return reply
+		}
+		ctx, cancel := requestContext(done)
+		defer cancel()
+		var read rpc.ThreadReadResponse
+		if reply.err = client.Call(ctx, "thread/read", rpc.ThreadReadParams{ThreadID: threadID, IncludeTurns: true}, &read); reply.err != nil {
+			return reply
+		}
+		at := slices.IndexFunc(read.Thread.Turns, func(turn rpc.Turn) bool { return turn.ID == turnID })
+		if at < 0 {
+			reply.err = fmt.Errorf("turn %s is not on the active path", turnID)
+			return reply
+		}
+		reply.text = turnPrompt(read.Thread.Turns[at])
+		reply.err = client.Call(ctx, "thread/revert", rpc.ThreadRevertParams{ThreadID: threadID, BeforeTurnID: turnID}, nil)
+		return reply
+	})
+}
+
+func turnPrompt(turn rpc.Turn) string {
+	for _, item := range turn.Items {
+		if item.Type == rpc.KindUser {
+			return item.Text
+		}
+	}
+	return ""
 }
 
 func contextFraction(usage rpc.ThreadTokenUsage) (float64, bool) {

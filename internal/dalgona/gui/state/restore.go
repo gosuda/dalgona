@@ -28,12 +28,14 @@ const (
 	draftRefLimit    = 64
 	draftFileLimit   = 1 << 20
 	draftBudget      = 16 << 20
+	frameExtent      = 1 << 15
 )
 
 type (
 	draftDigest  [sha256.Size]byte
 	restoreImage struct {
 		windows map[WindowID][]ThreadKey
+		frames  map[WindowID]WindowFrame
 		drafts  map[DraftKey]Draft
 	}
 	restoredMsg struct {
@@ -54,6 +56,7 @@ type (
 	manifestWindow struct {
 		ID      string         `json:"id"`
 		Threads []manifestView `json:"threads"`
+		Frame   WindowFrame    `json:"frame,omitzero"`
 	}
 	manifestView struct {
 		Endpoint string `json:"endpoint"`
@@ -85,6 +88,9 @@ var errRestoreFormat = errors.New("the saved windows use an unknown format")
 
 func (msg restoredMsg) apply(m *machine) {
 	for _, w := range msg.windows {
+		if w.Frame.valid() {
+			m.frames[WindowID(w.ID)] = w.Frame
+		}
 		for _, v := range w.Threads {
 			m.watch(m.endpoint(client.EndpointID(v.Endpoint)), WindowID(w.ID), ThreadKey{Endpoint: client.EndpointID(v.Endpoint), Thread: v.Thread})
 		}
@@ -112,7 +118,7 @@ func (m *machine) restoreImage() restoreImage {
 	}
 	drafts := maps.Clone(m.drafts)
 	maps.DeleteFunc(drafts, func(_ DraftKey, d Draft) bool { return d.empty() })
-	return restoreImage{windows: windows, drafts: drafts}
+	return restoreImage{windows: windows, frames: maps.Clone(m.frames), drafts: drafts}
 }
 
 func draftFile(key DraftKey) string {
@@ -142,7 +148,7 @@ func loadRestore(dir string) (restoredMsg, map[string]draftDigest) {
 			err = fmt.Errorf("the saved drafts exceed %d MiB", draftBudget>>20)
 		}
 		if err != nil {
-			msg.problems = append(msg.problems, fmt.Sprintf("Could not restore a saved draft: %v", err))
+			msg.problems = append(msg.problems, fmt.Sprintf("Could not restore a saved draft for thread %s on %s (%s): %v", ref.Thread, ref.Endpoint, ref.File, err))
 			continue
 		}
 		budget -= len(data)
@@ -220,7 +226,7 @@ func writeRestore(dir string, img restoreImage, written map[string]draftDigest) 
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	saved := manifest{Version: restoreVersion, Windows: manifestWindows(img.windows)}
+	saved := manifest{Version: restoreVersion, Windows: manifestWindows(img.windows, img.frames)}
 	unsaved, err := writeDrafts(dir, img.drafts, written, &saved)
 	if err != nil {
 		return unsaved, err
@@ -236,11 +242,11 @@ func writeRestore(dir string, img restoreImage, written map[string]draftDigest) 
 	return unsaved, removeOrphans(dir, saved, written)
 }
 
-func manifestWindows(windows map[WindowID][]ThreadKey) []manifestWindow {
+func manifestWindows(windows map[WindowID][]ThreadKey, frames map[WindowID]WindowFrame) []manifestWindow {
 	out := []manifestWindow{}
 	views := 0
 	for _, id := range slices.Sorted(maps.Keys(windows)) {
-		w := manifestWindow{ID: string(id)}
+		w := manifestWindow{ID: string(id), Frame: frames[id]}
 		for _, key := range windows[id] {
 			if views == threadRefLimit {
 				break

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -352,7 +351,7 @@ func (c *questionCard) view(s *screenState, hue, rows, width int) []string {
 		return c.reviewView(s, hue, rows, width)
 	}
 	q := c.index
-	title := s.fit("┌ "+fmt.Sprintf("Question %d of %d · %s", q+1, len(c.params.Questions), c.text[q].header), width)
+	title := cardTitle(s, fmt.Sprintf("Question %d of %d · %s", q+1, len(c.params.Questions), c.text[q].header), width)
 	if rows == 1 {
 		return []string{title}
 	}
@@ -361,7 +360,7 @@ func (c *questionCard) view(s *screenState, hue, rows, width int) []string {
 		return []string{title, footer[0]}
 	}
 	avail := rows - 1 - len(footer)
-	questionLines := rail(s.wrap(c.text[q].question, max(width-2, 1)), "│ ", width, s)
+	questionLines := rail(s.wrap(c.text[q].question, max(width-2, 1)), cardRail(s), width, s)
 	options := c.optionLines(s, width)
 	preview := c.previewLines(s, width)
 	var body []string
@@ -380,9 +379,23 @@ func (c *questionCard) view(s *screenState, hue, rows, width int) []string {
 
 func (s *screenState) padCard(lines, footer []string, rows, width int) []string {
 	for len(lines) < rows-len(footer) {
-		lines = append(lines, s.fit("│", width))
+		lines = append(lines, s.fit(s.dockTheme().paint(roleFaint, "│"), width))
 	}
 	return append(lines, footer...)
+}
+
+func cardTitle(s *screenState, text string, width int) string {
+	t := s.dockTheme()
+	return s.fit(t.paint(roleFaint, "┌ ")+t.paintBold(roleText, s.fit(text, max(width-2, 1))), width)
+}
+
+func cardRail(s *screenState) string {
+	return s.dockTheme().paint(roleFaint, "│ ")
+}
+
+func cursorRail(s *screenState) string {
+	t := s.dockTheme()
+	return t.paintBold(roleText, "┃ ") + t.paintBold(roleAccentText, "● ")
 }
 
 func (c *questionCard) reviewTitle() string {
@@ -396,12 +409,12 @@ func (c *questionCard) reviewBody(s *screenState, width int) []string {
 	t := s.dockTheme()
 	lines := make([]string, 0, 2*len(c.params.Questions))
 	for i := range c.params.Questions {
-		lines = append(lines, s.fit("│ "+t.paintBold(roleText, c.text[i].header), width))
+		lines = append(lines, s.fit(cardRail(s)+t.paintBold(roleText, c.text[i].header), width))
 		answer := t.paint(roleDim, "(no answer)")
 		if answers := c.shownAnswers(i); len(answers) > 0 {
 			answer = t.paint(roleText, strings.Join(answers, "; "))
 		}
-		lines = append(lines, s.fit("│   "+answer, width))
+		lines = append(lines, s.fit(cardRail(s)+"  "+answer, width))
 	}
 	return lines
 }
@@ -422,7 +435,7 @@ func (c *questionCard) reviewFrame(s *screenState, hue, rows, width int) (body, 
 }
 
 func (c *questionCard) reviewView(s *screenState, hue, rows, width int) []string {
-	title := s.fit("┌ "+c.reviewTitle(), width)
+	title := cardTitle(s, c.reviewTitle(), width)
 	if rows == 1 {
 		return []string{title}
 	}
@@ -596,11 +609,11 @@ func (c *questionCard) optionLine(s *screenState, width, j int) string {
 	}
 	text := fmt.Sprintf("%d. %s", j+1, c.text[q].labels[j])
 	if j == 0 {
-		text += "  Recommended"
+		text += "  " + s.dockTheme().paintBold(roleAccentText, "Recommended")
 	}
-	prefix := "│ "
+	prefix := cardRail(s)
 	if c.cursor[q] == j {
-		prefix = "┃ › "
+		prefix = cursorRail(s)
 	}
 	return s.fit(prefix+mark+" "+text, width)
 }
@@ -613,9 +626,9 @@ func (c *questionCard) optionLines(s *screenState, width int) []string {
 		lines = append(lines, c.optionLine(s, width, j))
 	}
 	if question.IsOther {
-		prefix := "│ "
+		prefix := cardRail(s)
 		if c.cursor[q] == len(question.Options) {
-			prefix = "┃ › "
+			prefix = cursorRail(s)
 		}
 		text := fmt.Sprintf("%d. Other", len(question.Options)+1)
 		if typed := c.typed[q]; typed != "" {
@@ -638,8 +651,9 @@ func (c *questionCard) previewLines(s *screenState, width int) []string {
 	if more := strings.Count(preview, "\n"); more > 0 {
 		suffix = fmt.Sprintf(" … %d more lines · ctrl+o", more)
 	}
-	room := max(width-utf8.RuneCountInString(suffix)-3, 1)
-	return []string{s.fit("│ "+description, width), s.fit("│ "+cutRunes(first, room)+suffix, width)}
+	rail := cardRail(s)
+	room := max(width-s.cells(rail)-s.cells(suffix), 1)
+	return []string{s.fit(rail+s.dockTheme().paint(roleDim, description), width), s.fit(rail+s.fit(first, room)+suffix, width)}
 }
 
 func (c *questionCard) reviewLines() []string {
@@ -664,13 +678,6 @@ func (c *questionCard) reviewLines() []string {
 	return lines
 }
 
-func cutRunes(text string, n int) string {
-	if n <= 0 || utf8.RuneCountInString(text) <= n {
-		return text
-	}
-	return string([]rune(text)[:n-1]) + "…"
-}
-
 func scrollOptions(options []string, cursor, avail int, s *screenState, width int) []string {
 	if avail <= 1 {
 		return []string{options[min(cursor, len(options)-1)]}
@@ -679,10 +686,10 @@ func scrollOptions(options []string, cursor, avail int, s *screenState, width in
 	body := slices.Clone(options[start : start+avail])
 	row := cursor - start
 	if start > 0 && row != 0 {
-		body[0] = s.fit("│ ↑ more", width)
+		body[0] = s.fit(cardRail(s)+"↑ more", width)
 	}
 	if start+avail < len(options) && row != avail-1 {
-		body[avail-1] = s.fit("│ ↓ more", width)
+		body[avail-1] = s.fit(cardRail(s)+"↓ more", width)
 	}
 	return body
 }
@@ -716,7 +723,9 @@ func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
 		return nil
 	}
 	card := newQuestionCard(params, msg.requestID, msg.answer)
-	if len(m.approvals) == 0 && (card.typing || !m.loginTyping()) {
+	if len(m.approvals) == 0 && card.typing {
+		m.input.field = typedField("")
+	} else if len(m.approvals) == 0 && !m.loginTyping() {
 		m.input.field = textField{}
 	}
 	m.approvals = append(m.approvals, approval{method: msg.method, requestID: msg.requestID, threadID: card.threadID, itemID: params.ItemID, card: card})
@@ -871,7 +880,7 @@ func (m *model) finishQuestion(dismissed bool) {
 	value := cancelledResponse()
 	if !dismissed {
 		if err := card.checkAnswers(); err != nil {
-			m.errorf("Answer not sent: %v", err)
+			m.errorf("Answer not sent: %v; edit the answer and submit again", err)
 			return
 		}
 		value = card.response()
@@ -879,7 +888,7 @@ func (m *model) finishQuestion(dismissed bool) {
 	select {
 	case card.answer <- requestAnswer{value: value}:
 	default:
-		m.errorf("Answer not sent: the previous answer is still being sent")
+		m.errorf("Answer not sent: the previous answer is still being sent; wait for it, then submit again")
 		return
 	}
 	card.attempts++

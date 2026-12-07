@@ -346,6 +346,138 @@ func checkShellReply(t *testing.T, reply *wire.ExecClientMessage) {
 	}
 }
 
+func sentAction(t *testing.T, messages []model.Message) wire.ConversationAction {
+	t.Helper()
+	actions := make(chan wire.ConversationAction, 1)
+	_, server := newServer(t, func(c *fakeConn) {
+		if c.run.Action == nil {
+			abortf(t, "run request = %#v, want an action", c.run)
+		}
+		actions <- *c.run.Action
+		c.endTurn()
+	})
+	stream, err := newProvider(server, time.Second).Stream(t.Context(), model.Request{Model: "gpt-5.5", System: "be terse", Messages: messages})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := drain(t, stream); out.failure != nil || out.stop != "stop" {
+		t.Fatalf("result = %+v", out)
+	}
+	return <-actions
+}
+
+func actionUserText(action wire.ConversationAction) string {
+	if action.User == nil || action.User.UserMessage == nil {
+		return ""
+	}
+	return string(action.User.UserMessage.TextView)
+}
+
+func TestRunActionIsUserMessageOrResume(t *testing.T) {
+	call := model.Message{Role: "assistant", ToolCalls: []model.ToolCall{{ID: "call-1", Name: "read", Args: []byte(`{"path":"x"}`)}}}
+	results := []model.ToolResult{{ID: "call-1", Name: "read", Output: []byte(`"contents"`)}}
+	cases := []struct {
+		name       string
+		messages   []model.Message
+		wantUser   string
+		wantNumber int32
+	}{
+		{name: "user text", messages: []model.Message{{Role: "user", Text: "hi"}}, wantUser: "hi"},
+		{name: "user text after tool results", messages: []model.Message{{Role: "user", Text: "read it"}, call, {Role: "user", Text: "now summarize", ToolResults: results}}, wantUser: "now summarize"},
+		{name: "tool results", messages: []model.Message{{Role: "user", Text: "read it"}, call, {Role: "user", ToolResults: results}}, wantNumber: 2},
+		{name: "assistant text", messages: []model.Message{{Role: "user", Text: "read it"}, {Role: "assistant", Text: "partial"}}, wantNumber: 2},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			action := sentAction(t, test.messages)
+			if actionUserText(action) != test.wantUser || action.ActionNumber != test.wantNumber || len(action.ActionView) != 0 {
+				t.Fatalf("action = %+v, want user text %q and action field %d without a body", action, test.wantUser, test.wantNumber)
+			}
+		})
+	}
+}
+
+func sendText(text string, end bool) func(*fakeConn) {
+	return func(c *fakeConn) {
+		c.send(&wire.AgentServerMessage{Interaction: &wire.InteractionUpdate{Text: &wire.TextDelta{TextView: []byte(text)}}})
+		if end {
+			c.endTurn()
+		}
+	}
+}
+
+func sendEmptyTrailer(c *fakeConn) {
+	if _, err := c.writer.Write(connectwire.AppendFrame(nil, connectwire.EndStream, []byte(`{}`))); err != nil {
+		c.t.Errorf("write trailer: %v", err)
+	}
+}
+
+func failureStatus(out result) int {
+	if out.failure == nil {
+		return 0
+	}
+	return out.failure.Status
+}
+
+func TestStreamCutBeforeTurnEndFailsWith503(t *testing.T) {
+	cut := func(*fakeConn) {}
+	cases := []struct {
+		name       string
+		scripts    []func(*fakeConn)
+		wantRuns   int32
+		wantText   string
+		wantStop   string
+		wantStatus int
+	}{
+		{name: "every attempt cut", scripts: []func(*fakeConn){cut}, wantRuns: 4, wantStatus: 503},
+		{name: "clean trailer without turn end", scripts: []func(*fakeConn){sendEmptyTrailer}, wantRuns: 4, wantStatus: 503},
+		{name: "cut once then a full turn", scripts: []func(*fakeConn){cut, sendText("hello", true)}, wantRuns: 2, wantText: "hello", wantStop: "stop"},
+		{name: "cut after text", scripts: []func(*fakeConn){sendText("partial", false), sendText("hello", true)}, wantRuns: 1, wantText: "partial", wantStatus: 503},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			fake, server := newServer(t, test.scripts...)
+			stream, err := newProvider(server, time.Second).Stream(t.Context(), userRequest("hi"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := drain(t, stream)
+			got := [...]any{out.text, out.stop, failureStatus(out), fake.runs.Load()}
+			if got != [...]any{test.wantText, test.wantStop, test.wantStatus, test.wantRuns} {
+				t.Fatalf("result = %+v, runs = %d; want text %q, stop %q, status %d, %d runs", out, fake.runs.Load(), test.wantText, test.wantStop, test.wantStatus, test.wantRuns)
+			}
+		})
+	}
+}
+
+func (c *fakeConn) expectThrow(id uint32) {
+	c.t.Helper()
+	message := c.next()
+	var control wire.ExecClientControl
+	if message.MessageNumber != wire.ClientExecControlNumber || wire.ConsumeExecClientControl(message.MessageView, &control) != nil ||
+		control.Kind != 2 || control.ID != id || len(control.ErrorView) == 0 {
+		abortf(c.t, "message = %#v, control = %+v; want an exec throw for %d with an error text", message, control, id)
+	}
+}
+
+func TestUnknownExecFrameIsAnsweredWithThrowThenClose(t *testing.T) {
+	counter := &inBandCounter{}
+	_, server := newServer(t, func(c *fakeConn) {
+		c.sendExec(&wire.ExecServerMessage{ID: 5, ExecIDView: []byte("exec-5"), MessageNumber: 30, MessageView: []byte{}})
+		c.expectThrow(5)
+		c.expectStreamClose(5)
+		c.endTurn()
+	})
+	stream, err := newProvider(server, time.Second).StreamWith(t.Context(), userRequest("hi"), cursor.StreamOptions{InBand: counter.run})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := drain(t, stream)
+	if out.failure != nil || out.stop != "stop" || len(out.calls) != 0 || counter.calls.Load() != 0 {
+		t.Fatalf("result = %+v, in-band calls = %d; want a clean turn without a tool call", out, counter.calls.Load())
+	}
+}
+
 func TestDropAfterInBandFailsWithoutSecondRun(t *testing.T) {
 	counter := &inBandCounter{}
 	fake, server := newServer(t, func(c *fakeConn) {

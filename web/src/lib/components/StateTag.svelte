@@ -121,11 +121,11 @@ let retry = $derived(retryUntil === null ? "" : formatRetryWait(retryLeft));
 
 	@media (prefers-reduced-motion: no-preference) {
 		.tag.live .dot {
-			animation: breath var(--motion-breath) ease-in-out infinite;
+			animation: breathe var(--motion-breath) ease-in-out infinite;
 		}
 	}
 
-	@keyframes breath {
+	@keyframes breathe {
 		50% {
 			opacity: 0.4;
 		}

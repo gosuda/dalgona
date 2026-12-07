@@ -132,7 +132,7 @@ func exchangeMachine(conn net.Conn, req MachineRequest) (reply MachineReply, err
 		return reply, err
 	}
 	if err = ReadMachineFrame(conn, MachineFrameLimit, &reply); err != nil {
-		return reply, err
+		return MachineReply{}, err
 	}
 	if reply.Version != MachineVersion {
 		return MachineReply{}, errors.New("unsupported daemon machine protocol; update the daemon")

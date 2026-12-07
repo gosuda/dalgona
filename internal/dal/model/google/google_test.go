@@ -139,6 +139,17 @@ func TestSchemaConstRewrite(t *testing.T) {
 	if got := strings.TrimSpace(buffer.String()); got != want {
 		t.Fatalf("schema = %s\nwant     %s", got, want)
 	}
+	for _, keyword := range []string{"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"} {
+		var named bytes.Buffer
+		input := `{"` + keyword + `":{"const":{"const":"x"},"enum":{"const":{"a":1}}},"const":2}`
+		if err := encodeSchema(model.NewJSONEncoder(&named), jsontext.Value(input)); err != nil {
+			t.Fatal(err)
+		}
+		wantNamed := `{"` + keyword + `":{"const":{"enum":["x"]},"enum":{"const":{"a":1}}},"enum":[2]}`
+		if got := strings.TrimSpace(named.String()); got != wantNamed {
+			t.Fatalf("schema = %s\nwant     %s", got, wantNamed)
+		}
+	}
 }
 
 func TestPromptBlockFails(t *testing.T) {
@@ -178,7 +189,7 @@ func TestModels(t *testing.T) {
 			_, _ = w.Write([]byte(`{"models":[{"name":"models/configured","supportedGenerationMethods":["generateContent"]}]}`))
 			return
 		}
-		_, _ = w.Write([]byte(`{"models":[{"name":"models/large","inputTokenLimit":1000000,"outputTokenLimit":65536,"supportedGenerationMethods":["generateContent"]},{"name":"models/embed","supportedGenerationMethods":["embedContent"]}],"nextPageToken":"next"}`))
+		_, _ = w.Write([]byte(`{"models":[{"name":"models/large","inputTokenLimit":1000000,"outputTokenLimit":65536,"supportedGenerationMethods":["generateContent"]},{"name":"models/embed","supportedGenerationMethods":["embedContent"]},{"name":"models/bare","inputTokenLimit":4096},{"name":"models/empty","supportedGenerationMethods":[]}],"nextPageToken":"next"}`))
 	})
 	server := newProviderOnlyServer(t, http.MethodGet, "/v1beta/models", mux)
 	provider := New(Config{BaseURL: server.URL, APIKey: testKey, ContextWindows: map[string]int{"configured": 64000}})

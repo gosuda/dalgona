@@ -17,10 +17,9 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc/registry"
 )
 
-const (
-	herdrQueueSize   = 64
-	herdrCallTimeout = 5 * time.Second
-)
+const herdrQueueSize = 64
+
+var herdrCallTimeout = 5 * time.Second
 
 func runClient(ctx context.Context, args []string, std stdio) int {
 	cfg, err := loadConfig()

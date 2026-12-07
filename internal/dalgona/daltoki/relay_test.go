@@ -3,6 +3,7 @@ package daltoki
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,6 +41,7 @@ func (f *fakeIntakeStore) admitted() []Envelope {
 
 type relayHarness struct {
 	server *httptest.Server
+	failed int
 	pulls  int
 	acks   []string
 	mu     sync.Mutex
@@ -53,7 +55,12 @@ func newRelayHarness(t *testing.T, items []Envelope) *relayHarness {
 		case "/daltoki/relay/pull":
 			h.mu.Lock()
 			h.pulls++
+			fail := h.pulls <= h.failed
 			h.mu.Unlock()
+			if fail {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			body, _ := json.Marshal(RelayPage{Items: items, Next: lastDelivery(items)})
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write(body)
@@ -100,7 +107,7 @@ func testRelayIntake(t *testing.T, server *httptest.Server, store IntakeStore, s
 	if err != nil {
 		t.Fatalf("NewRelayClient: %v", err)
 	}
-	return NewRelayIntake(client, secret, store, time.Now)
+	return NewRelayIntake(client, secret, store, time.Now, nil)
 }
 
 func TestRelayAckAfterDurability(t *testing.T) {
@@ -198,6 +205,52 @@ func TestRelayPollAdmitsMaximumSizeWebhook(t *testing.T) {
 	admitted := store.admitted()
 	if len(admitted) != 1 || len(admitted[0].Body) != maxWebhookBody {
 		t.Fatalf("admitted = %d envelopes, want one carrying %d bytes", len(admitted), maxWebhookBody)
+	}
+}
+
+func awaitAckWhileRunning(t *testing.T, harness *relayHarness, stopped <-chan error) {
+	t.Helper()
+	deadline := time.After(10 * time.Second)
+	for acked := false; !acked; {
+		select {
+		case err := <-stopped:
+			t.Fatalf("Run stopped after a failed poll: %v", err)
+		case <-deadline:
+			t.Fatal("no acknowledgement after the failed poll")
+		case <-time.After(5 * time.Millisecond):
+		}
+		harness.mu.Lock()
+		acked = len(harness.acks) > 0
+		harness.mu.Unlock()
+	}
+}
+
+func TestRelayRunSurvivesFailedPoll(t *testing.T) {
+	secret := "relay-secret"
+	envelope := signedEnvelope(secret, "delivery-1", "issues", []byte(`{"action":"opened"}`), time.Now())
+	harness := newRelayHarness(t, []Envelope{envelope})
+	harness.failed = 1
+	store := &fakeIntakeStore{failAfter: -1}
+	intake := testRelayIntake(t, harness.server, store, secret)
+	intake.Period = 5 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopped := make(chan error, 1)
+	go func() { stopped <- intake.Run(ctx, "") }()
+
+	awaitAckWhileRunning(t, harness, stopped)
+	cancel()
+	if err := <-stopped; !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run after cancel = %v", err)
+	}
+	harness.mu.Lock()
+	pulls, first := harness.pulls, harness.acks[0]
+	harness.mu.Unlock()
+	if pulls < 2 || first != "delivery-1" {
+		t.Fatalf("pulls = %d, first ack = %q", pulls, first)
+	}
+	if admitted := store.admitted(); len(admitted) == 0 || admitted[0].DeliveryID != "delivery-1" {
+		t.Fatalf("admitted = %+v", admitted)
 	}
 }
 

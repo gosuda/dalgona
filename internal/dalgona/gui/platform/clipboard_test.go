@@ -140,7 +140,7 @@ func TestPastedLineEndingsFollowTheFieldPolicy(t *testing.T) {
 }
 
 func TestPasteTargetRefusesAChangedBinding(t *testing.T) {
-	bound := PasteTarget{Window: 3, Endpoint: "local", Thread: "t1", Field: "composer", Revision: 7, Selection: textinput.Range{Start: 2, End: 4}}
+	bound := PasteTarget{Window: 3, Endpoint: "local", Thread: "t1", Field: "composer", Revision: 7, Composition: 2, Selection: textinput.Range{Start: 2, End: 4}}
 	if err := bound.Check(bound); err != nil {
 		t.Fatalf("an unchanged target refused the paste: %v", err)
 	}
@@ -151,6 +151,7 @@ func TestPasteTargetRefusesAChangedBinding(t *testing.T) {
 		"field":             func(p *PasteTarget) { p.Field = "search" },
 		"draft revision":    func(p *PasteTarget) { p.Revision++ },
 		"selection":         func(p *PasteTarget) { p.Selection.End++ },
+		"composition":       func(p *PasteTarget) { p.Composition++ },
 		"removed target":    func(p *PasteTarget) { *p = PasteTarget{} },
 	}
 	for name, change := range changes {

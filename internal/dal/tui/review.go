@@ -61,12 +61,15 @@ func (m *model) liveEntry() *entry {
 		snapshot := newEntry("approval:"+open.itemID, m.approvalLines(open))
 		return &snapshot
 	}
-	if len(m.live.items) == 0 {
-		return nil
+	for i := len(m.live.items) - 1; i >= 0; i-- {
+		if isAdvisorItem(m.live.items[i].Item) {
+			continue
+		}
+		item := m.live.items[i].snapshot()
+		snapshot := newEntry("live:"+item.ID, m.renderItem(item, verbosityHigh))
+		return &snapshot
 	}
-	item := m.live.items[len(m.live.items)-1].snapshot()
-	snapshot := newEntry("live:"+item.ID, m.renderItem(item, verbosityHigh))
-	return &snapshot
+	return nil
 }
 
 func (m *model) reviewEntries() []entry {

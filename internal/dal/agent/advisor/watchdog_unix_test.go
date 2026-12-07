@@ -12,6 +12,21 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/advisor"
 )
 
+func TestWatchdog_fifoGitMarkerIsNoRepositoryRoot(t *testing.T) {
+	t.Parallel()
+	root := filepath.Join(t.TempDir(), "worktree")
+	cwd := filepath.Join(root, "pkg")
+	writeWatchdogFile(t, filepath.Join(root, "WATCHDOG.md"), "root")
+	writeWatchdogFile(t, filepath.Join(cwd, "WATCHDOG.md"), "pkg")
+	if err := unix.Mkfifo(filepath.Join(root, ".git"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	want := block(filepath.Join(cwd, "WATCHDOG.md"), "pkg")
+	if got := advisor.Watchdog(filepath.Join(root, "no-home"), cwd); got != want {
+		t.Fatalf("Watchdog = %q, want %q", got, want)
+	}
+}
+
 func TestWatchdog_skipsFifoAndDirectory(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()

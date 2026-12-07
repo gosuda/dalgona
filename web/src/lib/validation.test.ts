@@ -54,6 +54,45 @@ describe("notification validation", () => {
 		});
 	});
 
+	it("reads a user item whose image entries pass 4096 bytes inline", () => {
+		const label = "n".repeat(4096);
+		const images = Array.from({ length: 10 }, (_, index) => ({
+			type: "image",
+			url: `dalgona-blob:${index}`,
+			mime: "image/png",
+			bytes: 2048,
+			name: label,
+			altText: label,
+		}));
+		expect(JSON.stringify(images).length).toBeGreaterThan(4096);
+		expect(
+			parseNotification({
+				method: "item/completed",
+				params: {
+					completedAtMs: 2,
+					threadId: "thread-1",
+					turnId: "turn-1",
+					item: {
+						type: "userMessage",
+						id: "item-1",
+						content: [{ type: "text", text: "look" }, ...images],
+					},
+				},
+			}),
+		).toEqual({
+			type: "itemCompleted",
+			threadId: "thread-1",
+			turnId: "turn-1",
+			item: {
+				kind: "userMessage",
+				id: "item-1",
+				text: "look",
+				turnId: "",
+				keywords: [],
+			},
+		});
+	});
+
 	it("keeps only a warning that names a request", () => {
 		expect(
 			parseNotification({
@@ -599,6 +638,7 @@ describe("edit review validation", () => {
 					verdict: "flagged",
 					summary: "Flagged: removed code",
 					paths: ["internal/dal/model/retry.go"],
+					by: "gpt-test",
 				},
 			}),
 		).toEqual({
@@ -606,7 +646,11 @@ describe("edit review validation", () => {
 			threadId: "thread-1",
 			turnId: "turn-3",
 			itemId: "call-7",
-			review: { verdict: "flagged", summary: "Flagged: removed code" },
+			review: {
+				verdict: "flagged",
+				summary: "Flagged: removed code",
+				by: "gpt-test",
+			},
 		});
 	});
 
@@ -620,13 +664,18 @@ describe("edit review validation", () => {
 					verdict: "uncertain",
 					summary: "Uncertain: incomplete",
 					paths: [],
+					by: "gpt-test",
 				},
 			}),
 		).toEqual({
 			type: "turnJudged",
 			threadId: "thread-1",
 			turnId: "turn-3",
-			review: { verdict: "uncertain", summary: "Uncertain: incomplete" },
+			review: {
+				verdict: "uncertain",
+				summary: "Uncertain: incomplete",
+				by: "gpt-test",
+			},
 		});
 	});
 
@@ -641,6 +690,7 @@ describe("edit review validation", () => {
 					verdict: "ok",
 					summary: "ok",
 					paths: [],
+					by: "gpt-test",
 				},
 			}),
 		).toBeNull();
@@ -653,6 +703,7 @@ describe("edit review validation", () => {
 					verdict: "ok",
 					summary: "ok",
 					paths: [],
+					by: "gpt-test",
 				},
 			}),
 		).toBeNull();

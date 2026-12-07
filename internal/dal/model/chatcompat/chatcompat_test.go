@@ -245,6 +245,22 @@ func TestMalformedEventRetainsBody(t *testing.T) {
 	}
 }
 
+func TestInvalidToolArgumentsFailTheStream(t *testing.T) {
+	t.Parallel()
+	const event = `{"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"r","function":{"name":"read","arguments":"{\"path\":"}}]},"finish_reason":"tool_calls"}]}`
+	var requests atomic.Int32
+	server := newStreamServer(t, func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: " + event + "\n\ndata: [DONE]\n\n"))
+	})
+	provider := New(Config{BaseURL: server.URL, APIKey: testKey, Retry: fastRetry()})
+	summary := collectStream(t, provider, model.Request{Model: "test-model"})
+	if summary.failure == nil || string(summary.failure.Body) != event || len(summary.calls) != 0 || summary.stop != "" || requests.Load() != 1 {
+		t.Fatalf("summary = %+v, requests = %d", summary, requests.Load())
+	}
+}
+
 type retryScenario struct {
 	name         string
 	handler      http.HandlerFunc

@@ -3,6 +3,7 @@
 package platform
 
 import (
+	"bytes"
 	"slices"
 	"testing"
 
@@ -10,6 +11,7 @@ import (
 	"gioui.org/font/opentype"
 	"gioui.org/text"
 	"golang.org/x/image/math/fixed"
+	"oss.terrastruct.com/d2/d2renderers/d2fonts"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -71,6 +73,21 @@ func TestEachRegisteredWeightSelectsItsOwnHeavierFace(t *testing.T) {
 	}
 }
 
+func TestProseFaceNumeralsHaveTabularAdvances(t *testing.T) {
+	s := bundledShaper(t)
+	for _, w := range []theme.Weight{theme.WeightText, theme.WeightTitle, theme.WeightStrong} {
+		zero := advance(shapeGlyphs(s, ProseFace, w, "0"))
+		if zero <= 0 {
+			t.Fatalf("weight %d shapes 0 with advance %v", w, zero)
+		}
+		for _, digit := range "123456789" {
+			if got := advance(shapeGlyphs(s, ProseFace, w, string(digit))); got != zero {
+				t.Errorf("weight %d: digit %c advances %v, digit 0 advances %v; elapsed values, counts, and percentages need equal advances", w, digit, got, zero)
+			}
+		}
+	}
+}
+
 func decoyShaper(t *testing.T) *text.Shaper {
 	t.Helper()
 	faces, err := FontCollection()
@@ -127,5 +144,33 @@ func TestIconFaceDrawsRegisteredGlyphs(t *testing.T) {
 	}
 	if len(distinct) != 3 {
 		t.Fatalf("icon face draws %d distinct shapes for three registered glyphs, want 3", len(distinct))
+	}
+}
+
+func TestSourceCodeProIsTheD2FaceByteForByte(t *testing.T) {
+	for _, face := range []struct {
+		style d2fonts.FontStyle
+		data  []byte
+	}{{d2fonts.FONT_STYLE_REGULAR, sourceCode400}, {d2fonts.FONT_STYLE_BOLD, sourceCode700}} {
+		want, ok := d2fonts.FontFaces.Lookup(d2fonts.SourceCodePro.Font(0, face.style))
+		if !ok || !bytes.Equal(face.data, want) {
+			t.Errorf("bundled Source Code Pro %s differs from the face that D2 ships", face.style)
+		}
+	}
+}
+
+func TestCodeFaceEndsWithTheBundledSourceCodePro(t *testing.T) {
+	s := bundledShaper(t)
+	for _, w := range []theme.Weight{theme.WeightText, theme.WeightStrong} {
+		want := glyphIDs(shapeGlyphs(s, "Source Code Pro", w, "func main() {}"))
+		if got := glyphIDs(shapeGlyphs(s, CodeFace, w, "func main() {}")); !slices.Equal(got, want) {
+			t.Errorf("weight %d: code text without a system monospace face draws %v, want the Source Code Pro glyphs %v", w, got, want)
+		}
+		if narrow, wide := advance(shapeGlyphs(s, CodeFace, w, "i")), advance(shapeGlyphs(s, CodeFace, w, "m")); narrow != wide {
+			t.Errorf("weight %d: code text advances i by %v and m by %v; a code face keeps one advance", w, narrow, wide)
+		}
+	}
+	if regular, bold := glyphIDs(shapeGlyphs(s, CodeFace, theme.WeightText, "a")), glyphIDs(shapeGlyphs(s, CodeFace, theme.WeightStrong, "a")); slices.Equal(regular, bold) {
+		t.Error("bold code text reuses the regular Source Code Pro face")
 	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/tool"
+	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )
 
 var ErrNoTurn = errors.New("agent: a nested call ran outside a turn")
@@ -25,6 +26,21 @@ func (baseExtension) ToolCall(context.Context, tool.Call) (HookVerdict, error) {
 }
 
 func (baseExtension) TurnEnd(context.Context, string, string) error { return nil }
+
+type ToolResultHook interface {
+	ToolResult(ctx context.Context, call tool.Call, completed event.ToolCompleted) error
+}
+
+func (w *worker) notifyToolResult(ctx context.Context, p *prepared, completed event.ToolCompleted) {
+	hook, ok := w.t.ext.(ToolResultHook)
+	if !ok {
+		return
+	}
+	call := tool.Call{ID: p.call.ID, Name: p.call.Name, Args: p.args}
+	if err := hook.ToolResult(withWorker(ctx, w), call, completed); err != nil {
+		w.t.host.log.Warn("agent: tool_result hook", "thread", w.t.id, "tool", p.call.Name, "error", err)
+	}
+}
 
 type workerKey struct{}
 
@@ -99,15 +115,16 @@ func (t *Thread) RunNestedCall(ctx context.Context, call event.ToolCall) error {
 	if pending.resolved {
 		pending.requestID = ""
 	}
-	return w.runNestedCall(ctx, call, pending.requestID)
+	evidence := snapshot.Evidence{Consumer: snapshot.ConsumerEvaluator, Cutoff: v.head()}
+	return w.runNestedCall(ctx, call, pending.requestID, evidence)
 }
 
-func (w *worker) runNestedCall(ctx context.Context, call event.ToolCall, requestID string) error {
+func (w *worker) runNestedCall(ctx context.Context, call event.ToolCall, requestID string, evidence snapshot.Evidence) error {
 	item, ok := w.tools.lookup(call.Name)
 	if !ok {
 		return w.declineCall(ctx, call, requestID, decline("mode:"+string(w.settings.Approval), "Tool "+call.Name+" not found"))
 	}
-	p, err := w.admit(ctx, &prepared{call: call, tool: item, class: item.Class(), args: call.Args}, requestID)
+	p, err := w.admit(ctx, &prepared{call: call, tool: item, class: item.Class(), args: call.Args, evidence: evidence}, requestID)
 	if err != nil || p == nil {
 		return err
 	}
@@ -115,8 +132,13 @@ func (w *worker) runNestedCall(ctx context.Context, call event.ToolCall, request
 	if err != nil {
 		return err
 	}
-	_, err = w.t.appendEvents(ctx, completed)
+	head, err := w.t.appendEvents(ctx, completed)
 	if err == nil {
+		for _, ref := range deliveredRefs(completed.Output) {
+			if _, restored := w.t.restoredRefs[ref]; !restored {
+				w.t.snapshots.Bind(ref, evidence.Consumer, head)
+			}
+		}
 		w.startReview(w.turnCtx, p, completed)
 	}
 	return err

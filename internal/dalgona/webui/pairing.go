@@ -65,8 +65,8 @@ func readPairingRequest(w http.ResponseWriter, r *http.Request) (rpc.MachineRequ
 		return req, err
 	}
 	var trailing [1]byte
-	_, err := body.Read(trailing[:])
-	if !errors.Is(err, io.EOF) || req.Version != rpc.MachineVersion || req.Action != rpc.MachineExchange {
+	n, err := io.ReadFull(body, trailing[:])
+	if n != 0 || !errors.Is(err, io.EOF) || req.Version != rpc.MachineVersion || req.Action != rpc.MachineExchange {
 		return req, errors.New("invalid pairing exchange frame")
 	}
 	return req, nil

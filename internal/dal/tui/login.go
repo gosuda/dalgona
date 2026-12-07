@@ -76,14 +76,20 @@ func (m *model) closeWaitingLogin() {
 	}
 }
 
-func loginMethodsFor(mode string) []loginMethod {
-	switch mode {
+const signOutKind = "logout"
+
+func loginMethodsFor(provider rpc.AccountProvider) []loginMethod {
+	var methods []loginMethod
+	switch provider.Login {
 	case "apiKey", "hybrid":
-		return []loginMethod{{label: "API key", kind: "apiKey"}}
+		methods = []loginMethod{{label: "API key", kind: "apiKey"}}
 	case "browser":
-		return []loginMethod{{label: "Browser", kind: "chatgpt"}, {label: "Device code", kind: "chatgptDeviceCode"}}
+		methods = []loginMethod{{label: "Browser", kind: "chatgpt"}, {label: "Device code", kind: "chatgptDeviceCode"}}
 	}
-	return nil
+	if provider.SignedIn {
+		methods = append(methods, loginMethod{label: "Sign out", kind: signOutKind})
+	}
+	return methods
 }
 
 func loginModeText(mode string) string {
@@ -155,8 +161,12 @@ func (m *model) loginMethodsView() panelView {
 		view.body = append(view.body, method.label)
 	}
 	hint := loginMethodsHint
-	if panel.provider.Login == "hybrid" {
-		hint = "OAuth sign-in runs in a shell: `" + cmp.Or(m.conn.product, "dalgona") + " login " + sanitizeText(panel.provider.ID) + "` · " + loginMethodsHint
+	shell := "`" + cmp.Or(m.conn.product, "dalgona") + " login " + sanitizeText(panel.provider.ID) + "` · " + loginMethodsHint
+	switch {
+	case panel.provider.Login == "hybrid":
+		hint = "OAuth sign-in runs in a shell: " + shell
+	case len(panel.methods) == 1 && panel.methods[0].kind == signOutKind:
+		hint = "Sign-in runs in a shell: " + shell
 	}
 	view.actions = loginActions(panel.err, hint)
 	return view
@@ -289,7 +299,7 @@ func (m *model) apiKeyKey(msg tea.KeyPressMsg) tea.Cmd {
 func (m *model) openMethods() {
 	panel := m.login
 	panel.provider = panel.providers[panel.cursor]
-	panel.methods = loginMethodsFor(panel.provider.Login)
+	panel.methods = loginMethodsFor(panel.provider)
 	panel.phase = loginMethods
 	panel.cursor = 0
 	panel.err = ""
@@ -307,10 +317,14 @@ func (m *model) backToProviders() {
 func (m *model) startLogin(method loginMethod) tea.Cmd {
 	panel := m.login
 	panel.err = ""
-	if method.kind == "apiKey" {
+	switch method.kind {
+	case "apiKey":
 		panel.phase = loginAPIKey
 		m.input.field = textField{}
 		return nil
+	case signOutKind:
+		params := rpc.AccountLogoutParams{Provider: panel.provider.ID}
+		return m.call("logout", "account/logout", params, nil, panel.provider.ID)
 	}
 	panel.phase = loginWaiting
 	panel.loginID, panel.url, panel.code, panel.scroll = "", "", "", 0
@@ -352,10 +366,36 @@ func (m *model) applyLoginResult(msg resultMsg) (tea.Cmd, bool) {
 		if msg.err != nil {
 			m.errorf("cancel sign-in failed: %v; run /login again", msg.err)
 		}
+	case "logout":
+		m.applyLogout(msg)
 	default:
 		return nil, false
 	}
 	return nil, true
+}
+
+func (m *model) applyLogout(msg resultMsg) {
+	panel := m.login
+	if msg.err != nil {
+		if panel == nil {
+			m.errorf("Sign out failed: %v; run /login to retry", msg.err)
+			return
+		}
+		panel.err = "Sign out failed: " + loginError(msg.err)
+		return
+	}
+	m.noticef("Signed out of %s. Run /login to sign in again", msg.text)
+	if panel == nil {
+		return
+	}
+	for i := range panel.providers {
+		if panel.providers[i].ID == msg.text {
+			panel.providers[i].SignedIn = false
+		}
+	}
+	if panel.phase == loginMethods && panel.provider.ID == msg.text {
+		m.backToProviders()
+	}
 }
 
 func (p *loginPanel) setProviders(response *rpc.AccountProvidersResponse) bool {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -274,6 +275,79 @@ func TestRecoverExecNeverSpawnedIsNotRerun(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h.cwd, "ran-marker")); !os.IsNotExist(err) {
 		t.Fatalf("recovery ran the command again: %v", err)
+	}
+}
+
+func (h *harness) shimPID(id string) int {
+	h.t.Helper()
+	identity, err := os.ReadFile(filepath.Join(h.home, "sessions", crashSession, "runs", id, "pid"))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	fields := strings.Fields(string(identity))
+	if len(fields) == 0 {
+		h.t.Fatalf("pid file = %q", identity)
+	}
+	pid, err := strconv.Atoi(fields[0])
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return pid
+}
+
+func (h *harness) killShim(id string) {
+	h.t.Helper()
+	shim, err := os.FindProcess(h.shimPID(id))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if err = shim.Kill(); err != nil {
+		h.t.Fatal(err)
+	}
+	local, err := runner.NewLocal(filepath.Join(h.home, "sessions", crashSession, "runs"))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer func() { _ = local.Close() }()
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		out, err := local.Read(h.t.Context(), id, 0)
+		if err != nil || out.Exit != nil {
+			h.t.Fatalf("read after the shim kill = %+v, %v, want no exit", out, err)
+		}
+		if !out.Alive {
+			return
+		}
+	}
+	h.t.Fatal("the killed shim stayed alive")
+}
+
+func TestRecoverExecGoneWithoutExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fixture command needs a POSIX shell")
+	}
+	t.Parallel()
+	h := newHarness(t)
+	command := "echo ran >> runs.log; echo partial; while [ -e hold ]; do sleep 0.05; done"
+	h.write("hold", "")
+	t.Cleanup(func() {
+		_ = os.Remove(filepath.Join(h.cwd, "hold"))
+		_ = os.RemoveAll(filepath.Join(h.home, "sessions", crashSession, "runs", "c1"))
+	})
+	h.startProcessUntil("c1", command, func(out runner.Output) bool {
+		return out.Alive && strings.Contains(string(out.Data), "partial")
+	})
+	h.killShim("c1")
+	h.seed(execPrefix("c1", command)...)
+	got := completedOutputs(h.recoverSession())["c1"]
+	if got.OK || got.Recovered != "interrupted" || got.ExitCode != nil {
+		t.Fatalf("completion = %+v", got)
+	}
+	before, found := strings.CutSuffix(got.Output, "\ninterrupted: the host restarted while this command ran; it may have partly run")
+	if !found || strings.TrimSpace(before) != "partial" {
+		t.Fatalf("output = %q, want the output read so far and then the interrupted line", got.Output)
+	}
+	if runs := h.read("runs.log"); runs != "ran\n" {
+		t.Fatalf("runs.log = %q, want one run", runs)
 	}
 }
 

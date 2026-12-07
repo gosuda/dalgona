@@ -9,7 +9,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -203,6 +202,10 @@ func (d *Daemon) attachPostbox(h *agent.Host) {
 	}
 	d.postboxCancel = cancel
 	d.postboxSvc.Store(service)
+}
+
+func (d *Daemon) Postbox() *postbox.Service {
+	return d.postboxSvc.Load()
 }
 
 func (d *Daemon) closeWithPostbox(next func() error) func() error {
@@ -458,44 +461,6 @@ func splitWorkspace(found []discovery.MCPServer) (home, workspace []discovery.MC
 		}
 	}
 	return home, workspace
-}
-
-func WorkspaceTrustPrompt(cwd string, servers []discovery.MCPServer) string {
-	ordered := slices.Clone(servers)
-	slices.SortFunc(ordered, func(a, b discovery.MCPServer) int { return strings.Compare(a.Name, b.Name) })
-	lines := make([]string, 0, len(servers)+1)
-	lines = append(lines, "Trust MCP servers for workspace "+cwd+"?")
-	for _, server := range ordered {
-		lines = append(lines, describeWorkspaceServer(server))
-	}
-	return strings.Join(lines, "\n")
-}
-
-func describeWorkspaceServer(server discovery.MCPServer) string {
-	if server.URL != "" {
-		base := server.Name + ": " + server.URL
-		if len(server.Env) > 0 {
-			env := slices.Clone(server.Env)
-			slices.Sort(env)
-			base += " env " + strings.Join(env, " ")
-		}
-		return base
-	}
-	detail := strings.TrimSpace(server.Command + " " + strings.Join(server.Args, " "))
-	if len(server.Env) > 0 {
-		env := slices.Clone(server.Env)
-		slices.Sort(env)
-		envText := "env " + strings.Join(env, " ")
-		if detail == "" {
-			detail = envText
-		} else {
-			detail += " " + envText
-		}
-	}
-	if detail == "" {
-		return server.Name
-	}
-	return server.Name + ": " + detail
 }
 
 func (p *projects) close() error {

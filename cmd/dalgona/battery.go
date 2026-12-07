@@ -69,17 +69,27 @@ func runWeb(ctx context.Context, args []string, std stdio) int {
 	defer func() { _ = session.Close() }()
 	web := webui.Config{Listen: cfg.Web.Listen, Token: cfg.Web.Token, CertFile: cfg.Web.CertFile, KeyFile: cfg.Web.KeyFile}
 	if cfg.Web.CertFile != "" && cfg.Web.KeyFile != "" {
-		local, _, err := localSession(cfg.Home)
+		pairing, err := pairingSession(session, cfg.Home)
 		if err != nil {
 			return fail(std, 1, err)
 		}
-		defer func() { _ = local.Close() }()
-		web.PairingDial = local.Connect
+		if pairing != session {
+			defer func() { _ = pairing.Close() }()
+		}
+		web.PairingDial = pairing.Connect
 	}
 	if err := webui.Serve(ctx, web, sessionDialer(session), std.errOut); err != nil {
 		return fail(std, 1, err)
 	}
 	return 0
+}
+
+func pairingSession(session *client.Session, home string) (*client.Session, error) {
+	if session.Endpoint().Remote == "" {
+		return session, nil
+	}
+	local, _, err := localSession(home)
+	return local, err
 }
 
 func runCodex(ctx context.Context, args []string, std stdio) int {

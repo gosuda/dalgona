@@ -72,6 +72,29 @@ func TestExecWS_rejectsWrongToken(t *testing.T) {
 	}
 }
 
+func TestExecWS_refusesAuthorizedRequestOffItsRoutes(t *testing.T) {
+	local := newLocalContractRunner(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := strings.Repeat("right-", 8)
+	done := make(chan error, 1)
+	go func() { done <- serveExecWS(t.Context(), listener, local.(*Local), token, nil) }()
+	t.Cleanup(func() { stopContractServer(t, listener, done) })
+	header := http.Header{"Authorization": []string{"Bearer " + token}}
+	for path, want := range map[string]int{"/other": 404, "/bridge": 503} {
+		ws, response, dialErr := websocket.Dial(t.Context(), "ws://"+listener.Addr().String()+path, &websocket.DialOptions{HTTPHeader: header})
+		if dialErr == nil {
+			_ = ws.CloseNow()
+			t.Fatalf("websocket Dial %s succeeded", path)
+		}
+		if response == nil || response.StatusCode != want {
+			t.Fatalf("%s: response = %+v, error = %v, want status %d", path, response, dialErr, want)
+		}
+	}
+}
+
 func TestExecWS_bridge(t *testing.T) {
 	local := newLocalContractRunner(t)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")

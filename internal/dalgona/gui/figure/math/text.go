@@ -56,6 +56,9 @@ func NewTextFont(faces ...[]byte) (*TextFont, error) {
 }
 
 func (t *TextFont) shape(text string, size float32, visit func(run shaping.Output, x float32)) {
+	if text == "" {
+		return
+	}
 	t.runes = t.runes[:0]
 	for _, r := range text {
 		t.runes = append(t.runes, r)

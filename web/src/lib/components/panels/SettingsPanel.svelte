@@ -129,9 +129,7 @@ async function save(): Promise<void> {
 				value={session.desktopNotifications}
 				onAllow={() => void session.requestDesktopNotifications()}
 			/>
-			{#if problem !== null}
-				<p class="problem" role="alert">{problem}</p>
-			{/if}
+			<p class="problem" role="alert">{problem ?? ""}</p>
 			<div class="actions">
 				<button type="button" class="quiet" onclick={() => onClose()}>
 					Cancel
@@ -181,6 +179,10 @@ async function save(): Promise<void> {
 		margin: 0;
 		color: var(--failed-text);
 		font-weight: var(--weight-strong);
+	}
+
+	.problem:empty {
+		position: absolute;
 	}
 
 	.actions {

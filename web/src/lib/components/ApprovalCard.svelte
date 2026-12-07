@@ -118,7 +118,7 @@ function onKeydown(event: KeyboardEvent): void {
 		{#if subagent !== null}
 			<p class="subagent">From subagent {subagent}</p>
 		{/if}
-		{#each changes as change (`${change.path}:${change.kind}`)}
+		{#each changes as change, index (`${index}:${change.path}`)}
 			<DiffCard {change} open={true} />
 		{/each}
 	</div>

@@ -59,6 +59,38 @@ func newForbiddenDiscoveryServer(t *testing.T, attempts *atomic.Int32) *httptest
 	})
 }
 
+func TestDiscoveryFailureKeepsBodyAndIgnoresItsTransientText(t *testing.T) {
+	const body = `{"error":{"code":400,"message":"request timeout"}}`
+	var loads, onRetry atomic.Int32
+	server := newSingleReplyServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1internal:loadCodeAssist" {
+			http.NotFound(w, r)
+			return
+		}
+		loads.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, body)
+	})
+	adapter := antigravity.New(antigravity.Config{
+		BaseURL: server.URL,
+		Token:   func(context.Context) (string, error) { return "access", nil },
+		Retry: model.RetryOptions{
+			StartTimeout: time.Second,
+			Sleep:        func(context.Context, time.Duration) error { return nil },
+			OnRetry:      func(int, model.Verdict, int, time.Duration) { onRetry.Add(1) },
+		},
+	})
+	stream, err := adapter.Stream(t.Context(), model.Request{Model: "gemini-3.8-flash", Messages: []model.Message{{Role: "user", Text: "hi"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, events := collect(t, stream)
+	failure := collectFailure(events)
+	if failure.Status != http.StatusBadRequest || string(failure.Body) != body || onRetry.Load() != 0 || loads.Load() != 1 {
+		t.Fatalf("failure = %+v, retries = %d, loads = %d", failure, onRetry.Load(), loads.Load())
+	}
+}
+
 func collectFailure(events []model.Event) model.Error {
 	var failure model.Error
 	for _, event := range events {

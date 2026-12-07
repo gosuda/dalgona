@@ -146,6 +146,8 @@ describe("branch visually blank", () => {
 			`${ESC}P${ESC}${BACKSLASH}`,
 			`${ESC}Pqa${BEL}`,
 			`${ESC}Xabc${BEL}`,
+			`${ESC}Pq${BEL}${ESC}${BACKSLASH}`,
+			`${ESC}_a${BEL}b${ESC}${BACKSLASH}`,
 			`${ESC}(`,
 			`${ESC}${E_ACUTE}`,
 		];

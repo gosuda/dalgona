@@ -233,3 +233,26 @@ func TestSearchThreadsExcludesEphemeralThreads(t *testing.T) {
 		t.Fatalf("hits = %+v more = %v, want only plain-thread", hits, more)
 	}
 }
+
+func TestSnippetCutsAroundFirstTerm(t *testing.T) {
+	t.Parallel()
+	rows := []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "term at start", body: "needle " + strings.Repeat("a", 300), want: "needle " + strings.Repeat("a", 153) + "…"},
+		{name: "term in middle", body: strings.Repeat("b", 200) + "needle" + strings.Repeat("c", 200), want: "…" + strings.Repeat("b", 40) + "needle" + strings.Repeat("c", 114) + "…"},
+		{name: "term at end", body: strings.Repeat("b", 300) + "needle", want: "…" + strings.Repeat("b", 40) + "needle"},
+		{name: "newlines become spaces", body: "one\ntwo needle\nthree", want: "one two needle three"},
+		{name: "multi-byte runes", body: strings.Repeat("가", 100) + "NEEDLE" + strings.Repeat("나", 200), want: "…" + strings.Repeat("가", 40) + "NEEDLE" + strings.Repeat("나", 114) + "…"},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			if got := snippetOf(row.body, []string{"needle"}); got != row.want {
+				t.Fatalf("snippet = %q, want %q", got, row.want)
+			}
+		})
+	}
+}

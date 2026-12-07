@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"testing"
@@ -13,6 +15,11 @@ import (
 func TestErrorNoticesNameRecovery(t *testing.T) {
 	t.Parallel()
 	bad := notificationMsg{method: "item/started", params: []byte(`[]`)}
+	_, encodeErr := json.Marshal([]rpc.InputItem{{Type: "image", Data: jsontext.Value("{")}})
+	if encodeErr == nil {
+		t.Fatal("malformed image data encoded")
+	}
+	encodeCause := encodeErr.Error()
 	probe := newModel(nil, Options{}, nil)
 	_, cause := probe.applyDecodedNotification(bad)
 	if cause == nil {
@@ -64,6 +71,39 @@ func TestErrorNoticesNameRecovery(t *testing.T) {
 			want: "Login failed: provider unreachable; run /login again",
 		},
 		{
+			name: "answer that fails the text check",
+			run: func(t *testing.T) model {
+				m, _ := openQuestion(t, pickQuestion(`a\u0000b`))
+				m, _ = drive(t, m, press('1', 0, "1"))
+				m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+				return m
+			},
+			want: "Answer not sent: invalid text: answer: disallowed_control; edit the answer and submit again",
+		},
+		{
+			name: "answer while the previous answer is still being sent",
+			run: func(t *testing.T) model {
+				m, answer := openQuestion(t, pickQuestion("Yes"))
+				answer <- requestAnswer{}
+				m, _ = drive(t, m, press('1', 0, "1"))
+				m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+				return m
+			},
+			want: "Answer not sent: the previous answer is still being sent; wait for it, then submit again",
+		},
+		{
+			name: "prompt input that does not encode",
+			run: func(t *testing.T) model {
+				m := newTestModel(new(fakeCaller), Options{})
+				items := []rpc.InputItem{{Type: "image", Data: jsontext.Value("{")}}
+				if m.promptFits("turn/start", m.promptStart(items), items) {
+					t.Fatal("prompt input with malformed data fits")
+				}
+				return m
+			},
+			want: "Cannot encode prompt input: " + encodeCause + "; shorten the draft or remove an attachment",
+		},
+		{
 			name: "settings save fails after the panel closed",
 			run: func(t *testing.T) model {
 				m := openSettingsPanel(t, newTestModel(new(fakeCaller), Options{}), "ask")
@@ -87,6 +127,12 @@ func TestErrorNoticesNameRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+func pickQuestion(label string) string {
+	return `{"threadId":"t1","turnId":"turn-1","itemId":"call-q","isBlocking":true,"questions":[` +
+		`{"id":"q1","header":"Pick","question":"Which?","isOther":false,"isSecret":false,"multiSelect":false,` +
+		`"options":[{"label":"` + label + `","description":""},{"label":"No","description":""}]}]}`
 }
 
 func startedLoginPanel(t *testing.T) model {

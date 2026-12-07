@@ -28,8 +28,16 @@ type httpTransport struct {
 }
 
 func newHTTPTransport(name, url string, auth TokenSource) *httpTransport {
-	client := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: dropForeignAuthorization}
+	client := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: dropForeignAuthorization, Transport: ownTransport()}
 	return &httpTransport{name: name, url: url, client: client, auth: auth}
+}
+
+func ownTransport() http.RoundTripper {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil
+	}
+	return base.Clone()
 }
 
 func dropForeignAuthorization(request *http.Request, via []*http.Request) error {

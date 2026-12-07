@@ -23,7 +23,7 @@ func killShimAndCommand(t *testing.T, runDir string) {
 	waitForPath(t, filepath.Join(runDir, "pgid"))
 	shim := readFirstInt(t, filepath.Join(runDir, "pid"))
 	group := readFirstInt(t, filepath.Join(runDir, "pgid"))
-	for _, target := range []int{-group, shim} {
+	for _, target := range []int{shim, -group} {
 		if err := syscall.Kill(target, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			t.Fatalf("kill %d: %v", target, err)
 		}

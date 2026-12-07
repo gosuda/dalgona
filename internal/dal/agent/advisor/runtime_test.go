@@ -5,11 +5,13 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/model"
@@ -89,6 +91,72 @@ func TestRuntime_syncFinalHoldsTurnCompletedUntilReviewEnds(t *testing.T) {
 	}
 }
 
+func TestRuntime_syncFinalWaitEndsWithoutTheReview(t *testing.T) {
+	cases := []struct {
+		name    string
+		release func(*agent.Thread, *Runtime) error
+	}{
+		{name: "advisor disabled", release: func(_ *agent.Thread, rt *Runtime) error { return rt.SetEnabled(false) }},
+		{name: "primary interrupted", release: func(thread *agent.Thread, _ *Runtime) error {
+			thread.Interrupt()
+			return nil
+		}},
+		{name: "runtime closed", release: func(_ *agent.Thread, rt *Runtime) error { return rt.Close() }},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			h := newHarness(t, func(cfg *config.Config) {
+				cfg.Advisor.Review, cfg.Advisor.Sync = config.AdvisorReviewAgentEnd, config.AdvisorSyncFinal
+			})
+			gate := make(chan struct{})
+			t.Cleanup(func() { close(gate) })
+			h.model.push(roleAdvisor, gated(text("never sent"), gate))
+			thread, rt := h.start()
+			h.submit(thread, "write the report")
+			h.model.waitRequests(roleAdvisor, 1)
+			completed := func() bool { return len(turnEnds(journalEvents(t, h.store, thread.ID()))) == 1 }
+			requireTurnHeldWhileReviewRuns(t, completed)
+			if err := test.release(thread, rt); err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for !completed() {
+				if time.Now().After(deadline) {
+					t.Fatal("the held turn did not complete within 10s of the release")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+		})
+	}
+}
+
+func TestRuntime_syncStrictHoldsTheNextRequestWhileTheReviewRuns(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) { cfg.Advisor.Sync = config.AdvisorSyncStrict })
+	h.write("a.txt", "a\n")
+	gate := make(chan struct{})
+	h.model.push(rolePrimary, calls(call{id: "r1", name: "read", args: `{"path":"a.txt"}`}), text("all read"))
+	h.model.push(roleAdvisor, gated(text("looks fine"), gate))
+	thread, _ := h.start()
+	h.submit(thread, "read the file")
+	h.model.waitRequests(roleAdvisor, 1)
+	hold := time.Now().Add(time.Second)
+	for time.Now().Before(hold) {
+		if got := primaryRequests(h.model); got != 1 {
+			t.Fatalf("primary requests while the review is gated = %d, want 1", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	close(gate)
+	h.model.waitRequests(rolePrimary, 2)
+	h.waitIdle(thread)
+}
+
+func primaryRequests(f *fakeModel) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.requests[rolePrimary])
+}
+
 func TestRuntime_crashDuringReviewRecoversAndDeliversEachNoteOnce(t *testing.T) {
 	h := newHarness(t, func(cfg *config.Config) { cfg.Advisor.Review = config.AdvisorReviewAgentEnd })
 	hang := make(chan struct{})
@@ -126,6 +194,42 @@ func TestRuntime_crashDuringReviewRecoversAndDeliversEachNoteOnce(t *testing.T) 
 	}
 	if got := len(notesIn(journalEvents(t, store, thread.ID()))); got != 2 {
 		t.Fatalf("journal holds %d notes after recovery settled, want 2", got)
+	}
+}
+
+func TestRuntime_recoveredReviewStopsWhenTheAdvisorIsDisabledOnReattach(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) { cfg.Advisor.Review = config.AdvisorReviewAgentEnd })
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	h.model.push(roleAdvisor,
+		calls(advise("b1", "the migration drops a column", "blocker"), advise("c1", "rename the helper", "nit")),
+		gated(text("never sent"), hang))
+	thread, _ := h.start()
+	h.submit(thread, "migrate the schema")
+	h.model.waitRequests(roleAdvisor, 2)
+	h.waitFor("the blocker to reach the primary", func() bool { return len(notesIn(journalEvents(t, h.store, thread.ID()))) == 1 })
+	h.waitIdle(thread)
+
+	crashed := t.TempDir()
+	copyRegularFiles(t, h.home, crashed)
+	h.cfg.Advisor.Enabled = false
+	store, host := h.open(crashed)
+	primary, err := host.Resume(t.Context(), thread.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt := h.attach(host, primary)
+	childID := childOf(t, host, thread.ID())
+	h.waitFor("the recovered review to end", func() bool { return len(turnEnds(journalEvents(t, store, childID))) == 1 })
+	if ends := turnEnds(journalEvents(t, store, childID)); ends[0].Status != "interrupted" {
+		t.Fatalf("recovered review ended %q (%s), want interrupted while the advisor is disabled", ends[0].Status, ends[0].Error)
+	}
+	if got := advisorState(t, rt); got != StateDisabled {
+		t.Fatalf("state = %s, want disabled", got)
+	}
+	h.waitIdle(primary)
+	if notes := notesIn(journalEvents(t, store, thread.ID())); len(notes) != 1 {
+		t.Fatalf("notes = %+v, want only the blocker delivered before the crash", notes)
 	}
 }
 
@@ -189,6 +293,71 @@ func TestRuntime_haltsAfterThreeFailedReviewsAndReleasesWaits(t *testing.T) {
 	}
 }
 
+func TestRuntime_continuationTurnSchedulesNoReview(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) { cfg.Advisor.Review = config.AdvisorReviewAgentEnd })
+	gate := make(chan struct{})
+	h.model.push(rolePrimary, text("first answer"), text("continued answer"), text("next answer"))
+	h.model.push(roleAdvisor, gated(calls(advise("b1", "run the tests before you stop", "blocker")), gate), text("done"))
+	thread, rt := h.start()
+	h.submit(thread, "first task")
+	h.model.waitRequests(roleAdvisor, 1)
+	h.waitIdle(thread)
+	close(gate)
+	h.waitFor("the continue note", func() bool { return len(notesIn(journalEvents(t, h.store, thread.ID()))) == 1 })
+	if note := notesIn(journalEvents(t, h.store, thread.ID()))[0]; note.Delivery != string(agent.DeliveryContinue) {
+		t.Fatalf("note = %+v, want a continue delivery to the idle primary", note)
+	}
+	h.model.waitRequests(rolePrimary, 2)
+	h.waitIdle(thread)
+	waitReviewSettled(h, rt)
+	h.submit(thread, "next task")
+	h.model.waitRequests(roleAdvisor, 3)
+	h.waitIdle(thread)
+	waitReviewSettled(h, rt)
+	if got := h.model.count(); got != 3 {
+		t.Fatalf("advisor requests = %d, want 3: two for the first review and one for the next task", got)
+	}
+	texts := userTexts(h.model.request(roleAdvisor, 2))
+	input := texts[len(texts)-1]
+	if !strings.Contains(input, "continued answer") || !strings.Contains(input, "next task") {
+		t.Fatalf("the review after the continuation did not cover it together with the next task:\n%s", input)
+	}
+}
+
+func TestRuntime_boundariesDuringARunningReviewMergeIntoOneReview(t *testing.T) {
+	h := newHarness(t, nil)
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		h.write(name, name+"\n")
+	}
+	gate := make(chan struct{})
+	h.model.push(rolePrimary,
+		calls(call{id: "r1", name: "read", args: `{"path":"a.txt"}`}),
+		calls(call{id: "r2", name: "read", args: `{"path":"b.txt"}`}),
+		calls(call{id: "r3", name: "read", args: `{"path":"c.txt"}`}),
+		text("all read"))
+	h.model.push(roleAdvisor, gated(text("first review"), gate))
+	thread, rt := h.start()
+	h.submit(thread, "read three files")
+	h.model.waitRequests(roleAdvisor, 1)
+	h.waitIdle(thread)
+	if got := h.model.count(); got != 1 {
+		t.Fatalf("advisor requests while the first review runs = %d, want 1", got)
+	}
+	close(gate)
+	h.model.waitRequests(roleAdvisor, 2)
+	waitReviewSettled(h, rt)
+	if got := h.model.count(); got != 2 {
+		t.Fatalf("advisor requests = %d, want 2: three boundaries during the first review merge into one", got)
+	}
+	texts := userTexts(h.model.request(roleAdvisor, 1))
+	input := texts[len(texts)-1]
+	for _, want := range []string{`<tool_result id="r2"`, `<tool_result id="r3"`, "all read"} {
+		if !strings.Contains(input, want) {
+			t.Fatalf("merged review input lacks %s:\n%s", want, input)
+		}
+	}
+}
+
 func advisorState(t *testing.T, rt *Runtime) State {
 	t.Helper()
 	statuses, err := rt.Status()
@@ -234,6 +403,63 @@ func TestRuntime_destructiveAdvisorOutputDiscardsTheReview(t *testing.T) {
 				t.Fatalf("blocker result = %q, want %q", got, wantBlocker)
 			}
 		})
+	}
+}
+
+func TestRuntime_blockerDeliveredBeforeLaterDestructiveOutputStaysDelivered(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) { cfg.Advisor.Review = config.AdvisorReviewAgentEnd })
+	h.model.push(roleAdvisor, calls(advise("b1", "stop now", "blocker")), text("Run this:\nrm -rf /srv/app"))
+	thread, rt := h.start()
+	h.submit(thread, "deploy the app")
+	childID := ""
+	h.waitFor("the review to end", func() bool {
+		id, ok := h.host.AdvisorChild(thread.ID(), config.DefaultAdvisorName)
+		childID = id
+		return ok && len(turnEnds(journalEvents(t, h.store, id))) == 1
+	})
+	waitReviewSettled(h, rt)
+	h.waitIdle(thread)
+	notes := notesIn(journalEvents(t, h.store, thread.ID()))
+	if len(notes) != 1 || notes[0].Note != "stop now" {
+		t.Fatalf("notes = %+v, want the blocker delivered before the destructive output", notes)
+	}
+	if got := toolOutputs(journalEvents(t, h.store, childID))["b1"]; got != string(VerdictAccepted) {
+		t.Fatalf("blocker result = %q, want %q", got, VerdictAccepted)
+	}
+	a := rt.advisors[0]
+	a.mu.Lock()
+	failures := a.failures
+	a.mu.Unlock()
+	if failures != 1 {
+		t.Fatalf("failures = %d, want 1 for the discarded review", failures)
+	}
+}
+
+func TestRuntime_watchdogReachesTheAdvisorOnly(t *testing.T) {
+	const marker = "watchdog-marker-7f3a"
+	h := newHarness(t, func(cfg *config.Config) { cfg.Advisor.Review = config.AdvisorReviewAgentEnd })
+	h.write("WATCHDOG.md", "check "+marker+"\n")
+	thread, rt := h.start()
+	h.submit(thread, "first task")
+	h.model.waitRequests(roleAdvisor, 1)
+	h.waitIdle(thread)
+	waitReviewSettled(h, rt)
+	h.submit(thread, "second task")
+	h.model.waitRequests(roleAdvisor, 2)
+	h.waitIdle(thread)
+	if instructions, _ := h.model.request(roleAdvisor, 0)["instructions"].(string); !strings.Contains(instructions, marker) {
+		t.Fatalf("advisor instructions lack the WATCHDOG.md content:\n%s", instructions)
+	}
+	h.model.mu.Lock()
+	primary := slices.Clone(h.model.requests[rolePrimary])
+	h.model.mu.Unlock()
+	if len(primary) < 2 {
+		t.Fatalf("primary requests = %d, want 2", len(primary))
+	}
+	for i, body := range primary {
+		if strings.Contains(body, marker) {
+			t.Fatalf("primary request %d carries the WATCHDOG.md content", i)
+		}
 	}
 }
 
@@ -295,6 +521,36 @@ func TestRuntime_advisorRequestUsesRoleModelMediumEffortAndOnlyGrantedTools(t *t
 	childID := childOf(t, h.host, thread.ID())
 	if got := toolOutputs(journalEvents(t, h.store, childID))["x1"]; !strings.Contains(got, "Tool exec not found") {
 		t.Fatalf("ungranted call result = %q", got)
+	}
+}
+
+func TestRuntime_entryModelAdvisorResolvesThroughConfiguredRoles(t *testing.T) {
+	cases := []struct {
+		name  string
+		roles config.RolesConfig
+		want  string
+	}{
+		{name: "roles advisor wins", roles: config.RolesConfig{Advisor: "openai/gpt-6-luna", Slow: "openai/gpt-6-terra"}, want: "gpt-6-luna"},
+		{name: "roles slow is second", roles: config.RolesConfig{Slow: "openai/gpt-6-terra"}, want: "gpt-6-terra"},
+		{name: "the slow preset is third", want: "gpt-6-astra"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			h := newHarness(t, func(cfg *config.Config) {
+				cfg.Model, cfg.Roles = "openai/gpt-6.1-sol", test.roles
+				cfg.Advisors = map[string]config.AdvisorSpec{config.DefaultAdvisorName: {
+					Model: "advisor", Review: config.AdvisorReviewAgentEnd, Interval: 1, Sync: config.AdvisorSyncOff, Enabled: true,
+				}}
+			})
+			h.model.models = []string{"gpt-6.1-sol", "gpt-6-astra"}
+			thread, _ := h.start()
+			h.submit(thread, "review this turn")
+			h.model.waitRequests(roleAdvisor, 1)
+			h.waitIdle(thread)
+			if got := h.model.request(roleAdvisor, 0)["model"]; got != test.want {
+				t.Fatalf("advisor model = %v, want %s", got, test.want)
+			}
+		})
 	}
 }
 
@@ -521,4 +777,134 @@ func TestPhaseOfBusyWithoutAutoContinueIsInterrupted(t *testing.T) {
 			t.Errorf("%s: phaseOf() = %v, want %v", test.name, got, test.want)
 		}
 	}
+}
+
+func TestRuntime_statusListsEntriesByName(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) {
+		cfg.Advisor.Enabled = false
+		spec := config.AdvisorSpec{Review: config.AdvisorReviewTurn, Interval: 1, Sync: config.AdvisorSyncOff, Enabled: true}
+		cfg.Advisors = map[string]config.AdvisorSpec{"zeta": spec, "alpha": spec, "mid": spec}
+	})
+	_, rt := h.start()
+	statuses, err := rt.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, status := range statuses {
+		names = append(names, status.Name)
+	}
+	if want := []string{"alpha", "mid", "zeta"}; !slices.Equal(names, want) {
+		t.Fatalf("status names = %v, want %v", names, want)
+	}
+}
+
+func TestRuntime_statusCountsNotesAfterThePrimaryCompaction(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) { cfg.Advisor.Enabled, cfg.CompactionKeepTokens = false, 1 })
+	thread, rt := h.start()
+	note := func(text string, seq uint64) {
+		t.Helper()
+		if _, err := thread.Deliver(t.Context(), agent.Note{
+			Advisor: config.DefaultAdvisorName, Severity: "nit", Text: text, ReviewSeq: seq, Delivery: agent.DeliveryAside,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.model.push(rolePrimary, heavy("done", 5000), heavy("done", 5000), heavy("done", 5000))
+	padding := strings.Repeat(" filler", 400)
+	h.submit(thread, "first prompt"+padding)
+	h.waitIdle(thread)
+	note("first note", 1)
+	note("second note", 2)
+	h.submit(thread, "second prompt"+padding)
+	h.waitIdle(thread)
+	h.submit(thread, "third prompt"+padding)
+	h.waitIdle(thread)
+	if got := advisorStatus(t, rt).Notes; got != 2 {
+		t.Fatalf("notes before compaction = %d, want 2", got)
+	}
+	if err := thread.Compact(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	note("third note", 3)
+	if got := advisorStatus(t, rt).Notes; got != 1 {
+		t.Fatalf("notes after compaction = %d, want 1", got)
+	}
+}
+
+func TestRuntime_statusSumsAdvisorUsageAfterItsCompaction(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) {
+		cfg.Advisor.Review, cfg.CompactionKeepTokens = config.AdvisorReviewAgentEnd, 1
+	})
+	thread, rt := h.start()
+	reviews := 0
+	review := func(prompt string) {
+		t.Helper()
+		reviews++
+		h.submit(thread, prompt)
+		h.model.waitRequests(roleAdvisor, reviews)
+		h.waitFor("the review to end", func() bool {
+			id, ok := h.host.AdvisorChild(thread.ID(), config.DefaultAdvisorName)
+			return ok && len(turnEnds(journalEvents(t, h.store, id))) == reviews
+		})
+		waitReviewSettled(h, rt)
+		h.waitIdle(thread)
+	}
+	h.model.setFallback(heavy("nothing to add", 5000))
+	padding := strings.Repeat(" filler", 400)
+	review("first task" + padding)
+	review("second task" + padding)
+	if got := advisorStatus(t, rt).Usage; got.Input != 10000 || got.Output != 14 {
+		t.Fatalf("usage of two reviews = %+v, want input 10000 output 14", got)
+	}
+	a := rt.advisors[0]
+	a.mu.Lock()
+	child := a.child
+	a.mu.Unlock()
+	if err := child.Compact(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	review("third task")
+	kept, total := keptUsage(journalEvents(t, h.store, child.ID()))
+	if kept == total {
+		t.Fatal("the advisor compaction kept every message; the case proves nothing")
+	}
+	if got := advisorStatus(t, rt).Usage; got.Input != kept.Input || got.Output != kept.Output {
+		t.Fatalf("usage after the advisor compaction = %+v, want %+v from the kept path, not %+v", got, kept, total)
+	}
+}
+
+func keptUsage(events []event.Seqd) (kept, total event.Usage) {
+	var firstKept uint64
+	for _, item := range events {
+		if marker, ok := item.Event.(event.Compaction); ok {
+			firstKept = marker.FirstKeptSeq
+		}
+	}
+	for _, item := range events {
+		message, ok := item.Event.(event.AssistantMessage)
+		if !ok {
+			continue
+		}
+		total.Input, total.Output = total.Input+message.Usage.Input, total.Output+message.Usage.Output
+		if firstKept != 0 && item.Seq >= firstKept {
+			kept.Input, kept.Output = kept.Input+message.Usage.Input, kept.Output+message.Usage.Output
+		}
+	}
+	return kept, total
+}
+
+func advisorStatus(t *testing.T, rt *Runtime) Status {
+	t.Helper()
+	statuses, err := rt.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return statuses[0]
+}
+
+func heavy(body string, inputTokens int) response {
+	r := text(body)
+	r.body = strings.Replace(r.body, `"input_tokens":20`, `"input_tokens":`+strconv.Itoa(inputTokens), 1)
+	return r
 }

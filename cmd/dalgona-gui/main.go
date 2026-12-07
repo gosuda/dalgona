@@ -2,6 +2,9 @@
 
 package main
 
+//go:generate go run github.com/gosuda/dalgona/internal/dalgona/gui/cmd/winicon -out dalgona.ico
+//go:generate go tool go-winres simply --icon dalgona.ico --manifest none --arch amd64,arm64 --out rsrc
+
 import (
 	"context"
 	"errors"
@@ -47,7 +50,8 @@ func bundledFigureFonts() (figure.Fonts, error) {
 	if err != nil {
 		return figure.Fonts{}, fmt.Errorf("load the bundled math font: %w", err)
 	}
-	return figure.Fonts{Math: mathData, Text: platform.MathTextFaceData()}, nil
+	sans, mono, hangul := platform.FigureFaces()
+	return figure.Fonts{Math: mathData, Sans: sans, Mono: mono, Hangul: hangul}, nil
 }
 
 func newFigureSupervisor(exe string) (*figure.Supervisor, error) {
@@ -133,7 +137,7 @@ func run() error {
 	defer func() { _ = set.Close() }()
 	a.attachHub(manage.NewHub(ctx, manage.Deps{
 		Session: set, Lifecycle: lifecycle{set: set, remotes: remotes, backend: backend},
-		Choose: a.choose, Browse: a.browse, Invalidate: a.invalidate, Now: time.Now,
+		Choose: a.choose, Browse: a.browse, Figures: a.figures, Invalidate: a.invalidate, Now: time.Now,
 	}))
 	stopped := a.runOwner(ctx, set, logger)
 	err = a.serve(ctx, stopped)
@@ -157,6 +161,38 @@ func (l lifecycle) SaveRemote(name string, spec client.RemoteSpec) error {
 }
 
 func (l lifecycle) Disconnect(id client.EndpointID) error { return l.set.Disconnect(id) }
+
+func (l lifecycle) localHome(id client.EndpointID) (string, error) {
+	for _, s := range l.set.Endpoints() {
+		switch {
+		case s.ID != id:
+		case s.Kind != client.EndpointLocal:
+			return "", fmt.Errorf("%s is a remote endpoint; this application restarts only the local daemon", s.Label)
+		default:
+			return string(id), nil
+		}
+	}
+	return "", fmt.Errorf("endpoint %q is not configured", id)
+}
+
+func (l lifecycle) Daemon(ctx context.Context, id client.EndpointID) (client.Info, error) {
+	home, err := l.localHome(id)
+	if err != nil {
+		return client.Info{}, err
+	}
+	info, _, err := client.ProbeDaemon(ctx, home)
+	return info, err
+}
+
+func (l lifecycle) Restart(ctx context.Context, id client.EndpointID, running client.Info) error {
+	home, err := l.localHome(id)
+	if err != nil {
+		return err
+	}
+	session := client.Local(home, l.backend)
+	_, err = session.Restart(ctx, running)
+	return errors.Join(err, session.Close())
+}
 
 func (l lifecycle) CloudUp(ctx context.Context, req client.CloudUpRequest) (client.CloudBox, error) {
 	return l.remotes.CloudUp(ctx, req)
@@ -212,6 +248,7 @@ type preference struct {
 	mu      sync.Mutex
 	value   string
 	writing sync.Mutex
+	writes  sync.WaitGroup
 }
 
 func loadPreference(dir, name string) *preference {
@@ -230,7 +267,7 @@ func (p *preference) set(value string) {
 	p.value = value
 	p.mu.Unlock()
 	if changed {
-		go p.write()
+		p.writes.Go(p.write)
 	}
 }
 

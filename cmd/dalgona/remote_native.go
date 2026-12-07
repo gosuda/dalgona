@@ -83,7 +83,7 @@ type remoteProgress struct {
 	OperationID string `json:"operationId"`
 	Phase       string `json:"phase"`
 	Completed   string `json:"completed"`
-	Total       string `json:"total"`
+	Total       string `json:"total,omitzero"`
 }
 
 func boundedOutput(output string) string {
@@ -105,7 +105,7 @@ func progressSink(ctx context.Context, operationID string) remote.Progress {
 		return nil
 	}
 	var last time.Time
-	return func(phase client.ProgressPhase, completed, total uint64) {
+	return func(phase client.ProgressPhase, completed uint64, total *uint64) {
 		if wait := remoteProgressGap - time.Since(last); !last.IsZero() && wait > 0 {
 			select {
 			case <-time.After(wait):
@@ -114,7 +114,11 @@ func progressSink(ctx context.Context, operationID string) remote.Progress {
 			}
 		}
 		last = time.Now()
-		params, err := json.Marshal(remoteProgress{OperationID: operationID, Phase: string(phase), Completed: rpc.FormatDecimal(completed), Total: rpc.FormatDecimal(total)})
+		step := remoteProgress{OperationID: operationID, Phase: string(phase), Completed: rpc.FormatDecimal(completed)}
+		if total != nil {
+			step.Total = rpc.FormatDecimal(*total)
+		}
+		params, err := json.Marshal(step)
 		if err == nil {
 			_ = rpcserver.Notify(ctx, methodRemoteProgress, params)
 		}

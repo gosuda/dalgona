@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -30,6 +31,7 @@ var (
 	ErrMailRateLimited = errors.New("post: recipient rate limit is 40 messages per 60 seconds")
 	ErrMailSenderRate  = errors.New("post: sender rate limit is 20 messages per 60 seconds")
 	ErrMailPeerRate    = errors.New("post: recipient rate limit is 3 messages burst and 1 message per second")
+	ErrMailTurnChanged = errors.New("post: recipient turn changed")
 )
 
 type MailEndpoint struct {
@@ -505,19 +507,36 @@ func (t *Thread) MailSettle(ctx context.Context, result event.MailSettled) error
 	return nil
 }
 
-func (t *Thread) MailSnapshot(ctx context.Context) (MailSnapshot, error) {
-	var snapshot MailSnapshot
-	v, err := t.view(ctx)
-	if err != nil {
-		return MailSnapshot{}, err
+func (t *Thread) MailAdvanceHop(ctx context.Context, turnID string, hop uint8) error {
+	if hop > event.MaxMailHop {
+		return fmt.Errorf("post: hop limit is %d", event.MaxMailHop)
 	}
-	mail := v.state.Mail
+	return askErr(ctx, t, func(a *actor) error {
+		if turnID == "" || a.state.TurnID != turnID {
+			return ErrMailTurnChanged
+		}
+		if hop <= a.turnMailHop(turnID) {
+			return nil
+		}
+		if _, err := a.append(ctx, event.MailHopAdvanced{TurnID: turnID, Hop: hop}); err != nil {
+			return fmt.Errorf("post: persist mail: %w", err)
+		}
+		return nil
+	})
+}
+
+func (t *Thread) MailSnapshot(ctx context.Context) (MailSnapshot, error) {
+	return ask(ctx, t, func(a *actor) MailSnapshot { return mailSnapshot(a.state.Mail, a.autoContinue) })
+}
+
+func mailSnapshot(mail *event.MailState, autoContinue bool) MailSnapshot {
+	var snapshot MailSnapshot
 	if mail == nil {
-		return snapshot, nil
+		return snapshot
 	}
 	snapshot.RunOnMail = mail.RunOnMail
 	snapshot.AutoTurns = mail.AutoTurns
-	snapshot.HeldReason = mail.HeldReason
+	snapshot.HeldReason = mailHeldReason(mail, autoContinue)
 	ids := make([]string, 0, len(mail.Messages))
 	for id := range mail.Messages {
 		ids = append(ids, id)
@@ -539,7 +558,18 @@ func (t *Thread) MailSnapshot(ctx context.Context) (MailSnapshot, error) {
 			})
 		}
 	}
-	return snapshot, nil
+	return snapshot
+}
+
+func mailHeldReason(mail *event.MailState, autoContinue bool) string {
+	switch {
+	case mail.Held:
+		return mail.HeldReason
+	case mail.RunOnMail && !autoContinue:
+		return MailHeldInterrupted
+	default:
+		return ""
+	}
 }
 
 func (t *Thread) SetRunOnMail(ctx context.Context, enabled bool) error {
@@ -566,6 +596,53 @@ func (t *Thread) mailState(ctx context.Context) (event.State, error) {
 	return v.state, nil
 }
 
+func (a *actor) turnMailHop(turnID string) uint8 {
+	if a.state.Mail == nil {
+		return 0
+	}
+	return a.state.Mail.TurnHops[turnID]
+}
+
+func (a *actor) lastTurnMailHop() uint8 {
+	for _, item := range slices.Backward(event.ActivePath(a.records)) {
+		if started, ok := item.Event.(event.TurnStarted); ok {
+			return a.turnMailHop(started.TurnID)
+		}
+	}
+	return 0
+}
+
+func renderedMailHop(v view) uint8 {
+	if len(pendingMail(v.state.Mail)) == 0 {
+		return 0
+	}
+	kept, _ := afterCompaction(event.ActivePath(v.records))
+	var hop uint8
+	for _, item := range kept {
+		received, ok := item.Event.(event.MailReceived)
+		if ok && v.state.Mail.Messages[received.Message.ID].ConsumedTurn == "" {
+			hop = max(hop, received.Message.Hop)
+		}
+	}
+	return hop
+}
+
+func (w *worker) mailBoundView(ctx context.Context) (view, error) {
+	for {
+		v, err := w.t.view(ctx)
+		if err != nil {
+			return v, err
+		}
+		hop := renderedMailHop(v)
+		if hop == 0 || hop <= v.state.Mail.TurnHops[w.turnID] {
+			return v, nil
+		}
+		if err = w.t.MailAdvanceHop(ctx, w.turnID, hop); err != nil {
+			return v, err
+		}
+	}
+}
+
 func MailBinding(ctx context.Context) (*Thread, string, bool) {
 	w, err := turnWorker(ctx)
 	if err != nil {
@@ -575,8 +652,8 @@ func MailBinding(ctx context.Context) (*Thread, string, bool) {
 }
 
 const (
-	mailAutoTurnLimit = 4
-	mailHeldReason    = "Mail held: 4 automatic mail turns reached; send a message to continue"
+	mailAutoTurnLimit   = 4
+	MailHeldInterrupted = "Mail held: turn interrupted; send a message to continue"
 )
 
 func pendingMail(mail *event.MailState) []event.MailMessage {
@@ -616,12 +693,51 @@ func pendingMailIDs(pending []event.MailMessage) []string {
 	return ids
 }
 
-func renderMailPrompt(pending []event.MailMessage) string {
+func (a *actor) mailPrompt(pending []event.MailMessage) string {
+	kept, _ := afterCompaction(event.ActivePath(a.records))
+	rendered := make(map[string]bool, len(pending))
+	for _, item := range kept {
+		if received, ok := item.Event.(event.MailReceived); ok {
+			rendered[received.Message.ID] = true
+		}
+	}
+	return renderMailPrompt(pending, rendered)
+}
+
+func (a *actor) forkMailPrompts(path []event.Seqd) map[string]string {
+	items := make(map[string]string)
+	prompts := make(map[string]string)
+	for _, record := range path {
+		switch value := record.Event.(type) {
+		case event.MailAutoStarted:
+			items[value.TurnID] = ""
+		case event.UserMessage:
+			if item, ok := items[value.TurnID]; ok && item == "" {
+				items[value.TurnID] = value.ItemID
+			}
+		case event.MailConsumed:
+			if item := items[value.TurnID]; item != "" {
+				messages := make([]event.MailMessage, 0, len(value.IDs))
+				for _, id := range value.IDs {
+					messages = append(messages, a.state.Mail.Messages[id].Message)
+				}
+				prompts[item] = renderMailPrompt(messages, nil)
+			}
+		}
+	}
+	return prompts
+}
+
+func renderMailPrompt(pending []event.MailMessage, rendered map[string]bool) string {
 	var out strings.Builder
 	out.WriteString("mail from session peers:")
 	for _, message := range pending {
-		from := message.From.AgentID + "@" + message.From.SessionID
-		out.WriteString("\n\n<mail id=\"" + message.ID + "\" from=\"" + from + "\">\n" + message.Text + "\n</mail>")
+		out.WriteString("\n\n<mail id=\"" + message.ID + "\" from=\"" + message.From.AgentID + "@" + message.From.SessionID + "\"")
+		if rendered[message.ID] {
+			out.WriteString("/>")
+			continue
+		}
+		out.WriteString(">\n" + message.Text + "\n</mail>")
 	}
 	return out.String()
 }
@@ -649,21 +765,29 @@ func (a *actor) settleMailSenders(ctx context.Context, pending []event.MailMessa
 	}
 }
 
-func (a *actor) mailAutoTurn(ctx context.Context) {
+func (a *actor) startableMail(ctx context.Context) []event.MailMessage {
 	mail := a.state.Mail
-	if mail == nil || !mail.RunOnMail {
-		return
+	if mail == nil || !mail.RunOnMail || !a.autoContinue {
+		return nil
 	}
 	pending := pendingMail(mail)
 	if len(pending) == 0 {
-		return
+		return nil
 	}
 	if mail.Held || mail.AutoTurns >= mailAutoTurnLimit {
 		if !mail.Held {
-			if _, err := a.append(ctx, event.MailHeld{Reason: mailHeldReason}); err != nil {
+			if _, err := a.append(ctx, event.MailHeld{Reason: event.MailHeldAutoTurnLimit}); err != nil {
 				a.t.host.log.Error("agent: journal mail.held", "thread", a.t.id, "error", err)
 			}
 		}
+		return nil
+	}
+	return pending
+}
+
+func (a *actor) mailAutoTurn(ctx context.Context) {
+	pending := a.startableMail(ctx)
+	if len(pending) == 0 {
 		return
 	}
 	hop := pendingMailHop(pending)
@@ -671,7 +795,7 @@ func (a *actor) mailAutoTurn(ctx context.Context) {
 	batch := []event.Event{
 		event.TurnStarted{TurnID: turnID, MailHop: hop},
 		event.MailAutoStarted{TurnID: turnID},
-		event.UserMessage{ItemID: newID("item-"), TurnID: turnID, Kind: string(InputPrompt), Text: renderMailPrompt(pending)},
+		event.UserMessage{ItemID: newID("item-"), TurnID: turnID, Kind: string(InputPrompt), Text: a.mailPrompt(pending)},
 		event.MailConsumed{IDs: pendingMailIDs(pending), TurnID: turnID, Hop: hop},
 	}
 	if _, err := a.append(ctx, batch...); err != nil {
@@ -679,7 +803,6 @@ func (a *actor) mailAutoTurn(ctx context.Context) {
 		return
 	}
 	a.settleMailSenders(ctx, pending, turnID)
-	a.autoContinue = true
 	a.spawnTurn(turnID)
 }
 

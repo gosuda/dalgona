@@ -60,6 +60,7 @@ const (
 type Files struct {
 	base
 	target        state.ThreadKey
+	view          *state.View
 	phase         grantPhase
 	lease         lease
 	openErr       error
@@ -228,6 +229,7 @@ func (f *Files) release() {
 
 func (f *Files) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	env := f.scene(host)
+	f.view = env.View
 	f.work.settle()
 	f.releaseSettled(env.View)
 	b := bind(env.View, f.target.Endpoint)
@@ -742,7 +744,11 @@ func (f *Files) displayPath(rel string) string {
 	if rel != "" {
 		full += sep + rel
 	}
-	return fmt.Sprintf("%s: %s", f.target.Endpoint, full)
+	place := string(f.target.Endpoint)
+	if ep, ok := endpointView(f.view, f.target.Endpoint); ok && ep.Label != "" {
+		place = ep.Label
+	}
+	return fmt.Sprintf("%s: %s", place, full)
 }
 
 func (f *Files) updateMutations(gtx layout.Context, b binding) {

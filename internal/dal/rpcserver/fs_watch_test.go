@@ -150,6 +150,53 @@ func TestFsWatchRefusals(t *testing.T) {
 	c.fails("fs/watch", map[string]any{"watchId": "w66", "path": crowded}, -32602, "directory has more than 10000 entries")
 }
 
+func TestFsChangedSplitsAt1000Paths(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	c := r.connect()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "root")
+	if err = os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want := make([]string, 0, 2001)
+	for i := range 2001 {
+		name := filepath.Join(root, "f"+strconv.Itoa(i))
+		if err = os.WriteFile(name, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, name)
+	}
+	slices.Sort(want)
+	c.ok("fs/watch", map[string]any{"watchId": "w1", "path": root}, nil)
+	if err = os.Rename(root, filepath.Join(dir, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	got, sizes := changedBatches(t, c, 3)
+	if !slices.Equal(sizes, []int{1000, 1000, 1}) || !slices.Equal(got, want) {
+		t.Fatalf("fs/changed sizes = %v, want [1000 1000 1] covering all 2001 paths in order", sizes)
+	}
+}
+
+func changedBatches(t *testing.T, c *wireClient, n int) ([]string, []int) {
+	t.Helper()
+	var got []string
+	var sizes []int
+	for range n {
+		var note struct {
+			ChangedPaths []string `json:"changedPaths"`
+		}
+		if err := json.Unmarshal(c.await("fs/changed", nil).Params, &note); err != nil {
+			t.Fatal(err)
+		}
+		sizes = append(sizes, len(note.ChangedPaths))
+		got = append(got, note.ChangedPaths...)
+	}
+	return got, sizes
+}
+
 func reportsChange(t *testing.T, m message, watchID, path string) bool {
 	t.Helper()
 	var note struct {

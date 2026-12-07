@@ -118,3 +118,16 @@ func TestRunnerGarbageCollectionStopsWhenTheLedgerChangedSinceThePreview(t *test
 		t.Fatal("a stale preview must not stay confirmable")
 	}
 }
+
+func TestRunnerKeepsTheFrameCloseActionAndClosesOnce(t *testing.T) {
+	r := runnerRig(t)
+	p := r.panels.Runner
+	r.daemon.on(methodRemoteStatus, func(call) (any, error) { return remoteStatus{}, nil })
+	p.Opened(shell.Route{Panel: "runner", Thread: localThread})
+	r.settle(p, &p.work)
+	r.mustShow("Runner")
+	r.click(p, "Close")
+	if r.closed != 1 {
+		t.Fatalf("Close closed the runner panel %d times, want once", r.closed)
+	}
+}

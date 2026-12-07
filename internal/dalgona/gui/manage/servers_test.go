@@ -44,6 +44,7 @@ func (m *mcpFixture) status(c call) (any, error) {
 
 func serversRig(t *testing.T, fixture *mcpFixture) (*rig, *Servers) {
 	r := newRig(t)
+	watchPoint(t)
 	r.daemon.thread(remoteThread, "Remote name", "", "/work/remote")
 	r.connect(localEndpoint, remoteEndpoint)
 	r.open(remoteThread)
@@ -345,5 +346,30 @@ func TestServerSignInCancelSendsTheTransaction(t *testing.T) {
 	r.mustShow("Sign-in cancelled; no credential changed.")
 	if n := len(r.daemon.sent(methodAuthSubmit)); n != 0 {
 		t.Fatalf("a cancelled sign-in submitted %d responses", n)
+	}
+}
+
+func TestServersPointOneActionWithTheEditorAndASignInOpen(t *testing.T) {
+	r, p := serversRig(t, signInFixture())
+	r.mcpProviders(func() bool { return false })
+	r.daemon.onAt(remoteEndpoint, methodAuthStart, func(call) (any, error) {
+		return authStatus{TransactionID: "tx-7", Target: zetaTarget(), State: "awaitingInput", Challenge: &authChallenge{Kind: "manual"}}, nil
+	})
+	r.click(p, "Add user server")
+	r.click(p, "Sign-in for zeta")
+	r.settle(p, &p.work)
+	r.click(p, "Sign in with Paste the redirect or code")
+	r.settle(p, &p.work)
+	if r.button("Save server").Desc.Disabled || r.button("Submit Redirect URL or authorization code").Desc.Disabled {
+		t.Fatal("Save server and Submit must both be enabled")
+	}
+}
+
+func TestServersKeepTheFrameCloseActionAndCloseOnce(t *testing.T) {
+	r, p := serversRig(t, &mcpFixture{versions: []mcpInventory{alphaInventory("v1")}, statuses: map[string]mcpStatusPage{"v1": {ConfigVersion: "v1"}}})
+	r.mustShow("MCP servers")
+	r.click(p, "Close")
+	if r.closed != 1 {
+		t.Fatalf("Close closed the MCP server panel %d times, want once", r.closed)
 	}
 }

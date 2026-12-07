@@ -153,9 +153,7 @@ async function save(): Promise<void> {
 						{/each}
 					</fieldset>
 				{/if}
-				{#if problem !== null}
-					<p class="problem" role="alert">{problem}</p>
-				{/if}
+				<p class="problem" role="alert">{problem ?? ""}</p>
 				<div class="actions">
 					<button type="button" class="quiet" onclick={() => onClose()}>Cancel</button>
 					<button type="submit" class="point" aria-disabled={saving ? "true" : undefined}>Use model</button>
@@ -204,6 +202,10 @@ async function save(): Promise<void> {
 		margin: 0;
 		color: var(--failed-text);
 		font-weight: var(--weight-strong);
+	}
+
+	.problem:empty {
+		position: absolute;
 	}
 
 	.actions {

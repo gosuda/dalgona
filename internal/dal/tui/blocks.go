@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
 type block struct {
@@ -134,8 +136,7 @@ func (s *blockSplitter) line(text string) []block {
 }
 
 func (s *blockSplitter) fenceLine(text string) []block {
-	trimmed := strings.TrimSpace(text)
-	closing := trimmed != "" && strings.Trim(trimmed, s.fence[:1]) == "" && len(trimmed) >= len(s.fence)
+	closing := closesFence(text, s.fence)
 	if s.fenceBuf != nil {
 		s.fenceBuf = append(s.fenceBuf, text)
 		if !closing {
@@ -391,6 +392,9 @@ func controlStringEnd(raw []byte) int {
 
 func streamSafeLen(buf []byte) int {
 	safe := len(buf) - utf8Holdback(buf)
+	if safe > 0 && buf[safe-1] == '\r' {
+		safe--
+	}
 	for i := 0; i < safe; {
 		if buf[i] != 0x1b {
 			_, size := utf8.DecodeRune(buf[i:safe])
@@ -505,14 +509,25 @@ func (m *model) finishAnswer(threadID string, item *liveItem, final string) {
 	}
 	blocks = append(blocks, item.split.Close()...)
 	m.commitBlocks(threadID, item, blocks)
+	m.out.printed[itemKey(threadID, m.thread.turnID, item.ID)] = struct{}{}
 	item.pending = nil
 	item.pendingCtl = controlNone
 	item.streamTail = ""
 }
 
+func (m *model) settleAnswer(item rpc.Item) {
+	if _, seen := m.out.printed[itemKey(m.thread.id, m.thread.turnID, item.ID)]; seen {
+		return
+	}
+	m.flushGroup()
+	var settled liveItem
+	settled.ID = item.ID
+	m.finishAnswer(m.thread.id, &settled, sanitizeItem(item).Text)
+}
+
 func (m *model) commitBlocks(threadID string, item *liveItem, blocks []block) {
 	for _, b := range blocks {
-		key := "block:" + threadID + ":" + item.ID + ":" + strconv.Itoa(item.blocks)
+		key := "block:" + threadID + ":" + m.thread.turnID + ":" + item.ID + ":" + strconv.Itoa(item.blocks)
 		if b.diagram != "" {
 			m.commitDiagram(key, b)
 		} else {

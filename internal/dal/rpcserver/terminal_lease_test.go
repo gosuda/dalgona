@@ -6,7 +6,10 @@ import (
 	"encoding/base64"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"fmt"
 	"io"
+	"slices"
+	"strconv"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -26,17 +29,28 @@ type scriptedTerminal struct {
 	mu       sync.Mutex
 	signals  []runner.Signal
 	onSignal func(runner.Signal)
+	written  []string
+	sized    [][2]int
+	onWrite  func([]byte) (int, error)
+	resizing error
+	failure  error
+	launch   runner.TerminalLaunch
 }
 
 func newScriptedTerminal() *scriptedTerminal {
-	return &scriptedTerminal{output: make(chan []byte), done: make(chan struct{}), closed: make(chan struct{})}
+	return &scriptedTerminal{
+		output: make(chan []byte), done: make(chan struct{}), closed: make(chan struct{}),
+		launch: runner.TerminalLaunch{Shell: "/bin/sh", Sandbox: runner.SandboxOff},
+	}
 }
+
+func (p *scriptedTerminal) Launch() runner.TerminalLaunch { return p.launch }
 
 func (p *scriptedTerminal) Read(b []byte) (int, error) {
 	select {
 	case chunk, ok := <-p.output:
 		if !ok {
-			return 0, io.EOF
+			return 0, p.readFailure()
 		}
 		return copy(b, chunk), nil
 	case <-p.closed:
@@ -44,9 +58,41 @@ func (p *scriptedTerminal) Read(b []byte) (int, error) {
 	}
 }
 
-func (p *scriptedTerminal) Write(b []byte) (int, error) { return len(b), nil }
+func (p *scriptedTerminal) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	p.written = append(p.written, string(b))
+	write := p.onWrite
+	p.mu.Unlock()
+	if write != nil {
+		return write(b)
+	}
+	return len(b), nil
+}
 
-func (p *scriptedTerminal) Resize(int, int) error { return nil }
+func (p *scriptedTerminal) Resize(columns, rows int) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.sized = append(p.sized, [2]int{columns, rows})
+	return p.resizing
+}
+
+func (p *scriptedTerminal) script(write func([]byte) (int, error), resizing error) {
+	p.mu.Lock()
+	p.onWrite, p.resizing = write, resizing
+	p.mu.Unlock()
+}
+
+func (p *scriptedTerminal) writes() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]string(nil), p.written...)
+}
+
+func (p *scriptedTerminal) resizes() [][2]int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([][2]int(nil), p.sized...)
+}
 
 func (p *scriptedTerminal) Signal(signal runner.Signal) error {
 	p.mu.Lock()
@@ -76,6 +122,23 @@ func (p *scriptedTerminal) Close() error {
 	return nil
 }
 
+func (p *scriptedTerminal) readFailure() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.failure != nil {
+		return p.failure
+	}
+	return io.EOF
+}
+
+func (p *scriptedTerminal) lose(err error) {
+	p.mu.Lock()
+	p.failure = err
+	p.mu.Unlock()
+	p.end(-1)
+	close(p.output)
+}
+
 func (p *scriptedTerminal) end(code int) {
 	p.ended.Do(func() {
 		p.exit = runner.Exit{Code: code, EndedAt: time.Now()}
@@ -84,23 +147,31 @@ func (p *scriptedTerminal) end(code int) {
 }
 
 type leaseHarness struct {
-	t    *testing.T
-	host *TerminalHost
-	s    *server
-	term *terminal
-	proc *scriptedTerminal
-	att  string
+	t     *testing.T
+	host  *TerminalHost
+	s     *server
+	term  *terminal
+	proc  *scriptedTerminal
+	att   string
+	lease string
+}
+
+var leaseIdentity = terminalIdentity{threadID: "thread", runnerID: "local", bindingRevision: "1", root: "/work"}
+
+func nativeServer(host *TerminalHost) *server {
+	s := &server{opts: ServeOptions{Terminals: host}}
+	s.native.Store(&nativeSession{})
+	return s
 }
 
 func newLeaseHarness(t *testing.T, proc *scriptedTerminal) *leaseHarness {
 	t.Helper()
 	host := NewTerminalHost(transcriptEngine)
-	s := &server{opts: ServeOptions{Terminals: host}}
-	s.native.Store(&nativeSession{})
+	s := nativeServer(host)
 	if err := host.reserve(); err != nil {
 		t.Fatal(err)
 	}
-	term := newTerminal(host, terminalIdentity{threadID: "thread", runnerID: "local", bindingRevision: "1", root: "/work"}, proc, 80, 24)
+	term := newTerminal(host, leaseIdentity, proc, 80, 24)
 	term.mu.Lock()
 	att, _, err := term.attachLocked(attachRequest{owner: s, workspaceID: "workspace", validate: permitTestTerminal, access: accessWrite}, time.Now())
 	term.mu.Unlock()
@@ -109,28 +180,83 @@ func newLeaseHarness(t *testing.T, proc *scriptedTerminal) *leaseHarness {
 	}
 	host.insert(term)
 	term.start()
-	return &leaseHarness{t: t, host: host, s: s, term: term, proc: proc, att: att.id}
+	return &leaseHarness{t: t, host: host, s: s, term: term, proc: proc, att: att.id, lease: att.writer.secret}
 }
 
 func permitTestTerminal() error { return nil }
 
 func (h *leaseHarness) call(handler method, params map[string]any) (jsontext.Value, error) {
 	h.t.Helper()
+	return h.callAs(h.s, handler, params)
+}
+
+func (h *leaseHarness) callAs(s *server, handler method, params map[string]any) (jsontext.Value, error) {
+	h.t.Helper()
 	raw, err := json.Marshal(params)
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return handler(h.s, context.Background(), raw)
+	return handler(s, context.Background(), raw)
+}
+
+func decodeResult[T any](result jsontext.Value, err error) (T, error) {
+	var out T
+	if err == nil {
+		err = json.Unmarshal(result, &out)
+	}
+	return out, err
 }
 
 func (h *leaseHarness) read(offset, ordinal string) (terminalPageWire, error) {
 	h.t.Helper()
-	result, err := h.call((*server).terminalRead, map[string]any{"terminalId": h.term.id, "attachmentId": h.att, "offset": offset, "afterResizeOrdinal": ordinal})
-	var page terminalPageWire
-	if err == nil {
-		err = json.Unmarshal(result, &page)
+	return h.readAs(h.s, h.att, offset, ordinal)
+}
+
+func (h *leaseHarness) readAs(s *server, attachmentID, offset, ordinal string) (terminalPageWire, error) {
+	h.t.Helper()
+	params := map[string]any{"terminalId": h.term.id, "attachmentId": attachmentID, "offset": offset, "afterResizeOrdinal": ordinal}
+	return decodeResult[terminalPageWire](h.callAs(s, (*server).terminalRead, params))
+}
+
+type leaseWriter struct {
+	h     *leaseHarness
+	s     *server
+	lease string
+}
+
+func (h *leaseHarness) writer() leaseWriter { return leaseWriter{h: h, s: h.s, lease: h.lease} }
+
+func (w leaseWriter) write(seq int, data string) (string, error) {
+	w.h.t.Helper()
+	params := map[string]any{
+		"terminalId": w.h.term.id, "writerLease": w.lease, "inputSeq": strconv.Itoa(seq),
+		"dataBase64": base64.StdEncoding.EncodeToString([]byte(data)),
 	}
-	return page, err
+	acked, err := decodeResult[struct {
+		AcceptedSeq string `json:"acceptedSeq"`
+	}](w.h.callAs(w.s, (*server).terminalWrite, params))
+	return acked.AcceptedSeq, err
+}
+
+func (w leaseWriter) resize(seq, columns, rows int) (terminalResizedWire, error) {
+	w.h.t.Helper()
+	params := map[string]any{"terminalId": w.h.term.id, "writerLease": w.lease, "resizeSeq": strconv.Itoa(seq), "columns": columns, "rows": rows}
+	return decodeResult[terminalResizedWire](w.h.callAs(w.s, (*server).terminalResize, params))
+}
+
+func grantFor(identity terminalIdentity) workspaceGrant {
+	return workspaceGrant{threadID: identity.threadID, runnerID: identity.runnerID, bindingRevision: identity.bindingRevision, root: identity.root}
+}
+
+func (h *leaseHarness) attach(s *server, identity terminalIdentity, access, resumeLease string) (terminalAttachedWire, error) {
+	h.t.Helper()
+	req := attachRequest{owner: s, workspaceID: "workspace", validate: permitTestTerminal, access: access, resumeLease: resumeLease}
+	return decodeResult[terminalAttachedWire](s.attachTerminal(h.host, grantFor(identity), req, h.term.id))
+}
+
+func (h *leaseHarness) finish() {
+	h.proc.end(0)
+	time.Sleep(terminalRetention + terminalDrain)
 }
 
 func TestTerminalFinalOutputCollectionEndsAtTheFixedRetentionDeadline(t *testing.T) {
@@ -348,5 +474,49 @@ func TestCheckpointCapacityIsReservedBeforeEncoding(t *testing.T) {
 		}
 		h.proc.end(0)
 		time.Sleep(terminalRetention + terminalDrain)
+	})
+}
+
+func TestTerminalCloseWithoutConfirmedExitReturnsUnknownOutcome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newLeaseHarness(t, newScriptedTerminal())
+		started := time.Now()
+		_, err := h.call((*server).terminalClose, map[string]any{"terminalId": h.term.id})
+		refusedWith(t, err, rpc.ErrorUnknownOutcome)
+		if elapsed := time.Since(started); elapsed != 5*time.Second {
+			t.Fatalf("close gave up after %v, want 2s graceful plus 3s forced", elapsed)
+		}
+		if signals := h.proc.signalled(); !slices.Equal(signals, []runner.Signal{runner.SignalTerm, runner.SignalKill}) {
+			t.Fatalf("terminal received %v, want TERM then KILL", signals)
+		}
+		requireNoClaimedExit(t, h)
+		h.finish()
+	})
+}
+
+func requireNoClaimedExit(t *testing.T, h *leaseHarness) {
+	t.Helper()
+	page, err := h.read("0", "0")
+	status := page.Status
+	if err != nil || status.State == terminalExited || status.ExitCode != nil || status.FinalOffset != "" || status.OutputTruncated != nil {
+		t.Fatalf("status after unconfirmed close %+v, %v; want no exit, exit code or final output fields", status, err)
+	}
+}
+
+func TestTerminalLostRunnerReportsExitedWithoutExitCodeAndTruncatedOutput(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newLeaseHarness(t, newScriptedTerminal())
+		h.proc.output <- []byte("partial;")
+		h.proc.lose(fmt.Errorf("%w: exec connection closed", runner.ErrTerminalLost))
+		<-h.term.finished
+		page, err := h.read("0", "0")
+		status := page.Status
+		if err != nil || status.State != "exited" || status.ExitCode != nil || status.FinalOffset != "8" || status.OutputTruncated == nil || !*status.OutputTruncated {
+			t.Fatalf("lost terminal status %+v, %v; want exited, no exitCode, final offset 8, outputTruncated true", status, err)
+		}
+		if data, _ := base64.StdEncoding.DecodeString(page.DataBase64); string(data) != "partial;" {
+			t.Fatalf("lost terminal output %q, want the bytes read before the loss", data)
+		}
+		time.Sleep(terminalRetention)
 	})
 }

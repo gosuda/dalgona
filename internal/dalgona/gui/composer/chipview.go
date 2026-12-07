@@ -35,7 +35,8 @@ func byteSize(n int) string {
 
 func chipLabel(c state.Attachment) string {
 	if c.Kind == state.AttachmentImage {
-		return "Image · " + c.Name + " · " + byteSize(imageSize(c))
+		media, _, _ := strings.Cut(strings.TrimPrefix(c.URL, "data:image/"), ";")
+		return "Image · " + c.Name + " · " + strings.ToUpper(media) + " · " + byteSize(imageSize(c))
 	}
 	return c.Name
 }
@@ -102,8 +103,8 @@ func (r *chipRows) layout(gtx layout.Context, d *Dock, env frame, look dockLook)
 
 func (r *chipRows) chip(gtx layout.Context, d *Dock, env frame, look dockLook, c state.Attachment) layout.Dimensions {
 	label := chipLabel(c)
-	img := d.chipImage(gtx, c)
 	open := d.attach.shown[c.ID]
+	img := d.chipImage(gtx, c, open)
 	toggle := "Show"
 	if open {
 		toggle = "Hide"
@@ -129,7 +130,11 @@ func (r *chipRows) chip(gtx layout.Context, d *Dock, env frame, look dockLook, c
 		)
 	}
 	if img != nil {
-		return img.row(gtx, env, look, head, open)
+		note, preview := img.below(env, look, c.Name, open)
+		if note == nil {
+			return head(gtx)
+		}
+		return column(gtx, theme.Space1, head, note, preview)
 	}
 	if !open {
 		return head(gtx)
@@ -141,17 +146,20 @@ func (r *chipRows) chip(gtx layout.Context, d *Dock, env frame, look dockLook, c
 	})
 }
 
-func (img *chipImage) row(gtx layout.Context, env frame, look dockLook, head layout.Widget, open bool) layout.Dimensions {
+func (img *chipImage) below(env frame, look dockLook, name string, open bool) (note, preview layout.Widget) {
 	switch {
 	case img.err != nil:
-		return column(gtx, theme.Space1, head, func(gtx layout.Context) layout.Dimensions {
+		return func(gtx layout.Context) layout.Dimensions {
 			return drawText(gtx, env.Shaper, small(look.palette.FailedText), "This image cannot be shown: "+img.err.Error())
-		})
-	case open || img.picture == nil:
-		return column(gtx, theme.Space1, head, func(gtx layout.Context) layout.Dimensions {
+		}, nil
+	case open || img.thumb.paint == nil:
+		if open && img.full.paint != nil {
+			preview = func(gtx layout.Context) layout.Dimensions { return img.preview(gtx, name) }
+		}
+		return func(gtx layout.Context) layout.Dimensions {
 			return drawText(gtx, env.Shaper, small(look.palette.Dim), img.details)
-		})
+		}, preview
 	default:
-		return head(gtx)
+		return nil, nil
 	}
 }

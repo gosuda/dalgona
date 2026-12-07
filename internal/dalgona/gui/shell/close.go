@@ -184,13 +184,13 @@ func (c closeFlow) unsentExplanation() string {
 	return windowExplanation
 }
 
-func (s *Shell) closeCard(gtx layout.Context, f frame) {
-	s.card(gtx, f, cardSpec{
+func (s *Shell) closeSpec(f frame) cardSpec {
+	return cardSpec{
 		title: s.close.title(),
 		lines: s.close.lines(),
 		buttons: []button{
 			{click: &s.closeAnyway, label: closeAnywayLabel, variant: destructive},
 			{click: &s.keepOpen, label: keepOpenLabel, variant: pointed, hue: f.theme.Point(s.open.Thread)},
 		},
-	})
+	}
 }

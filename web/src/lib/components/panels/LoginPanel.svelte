@@ -2,6 +2,8 @@
 import Panel from "#lib/components/panels/Panel.svelte";
 import { oneLine } from "#lib/oneLine.ts";
 import type { Session } from "#lib/session.svelte.ts";
+import { clusterDeletion } from "#lib/text/editing.ts";
+import { faultNotices, textFault } from "#lib/text/fields.ts";
 import { isBlank } from "#lib/text/validate.ts";
 import type { LoginMethod } from "#lib/types.ts";
 
@@ -56,6 +58,11 @@ function submitKey(event: SubmitEvent): void {
 	if (provider === null) return;
 	if (isBlank(apiKey)) {
 		formError = "Enter the API key.";
+		return;
+	}
+	const fault = textFault(apiKey);
+	if (fault !== null) {
+		formError = faultNotices[fault];
 		return;
 	}
 	formError = null;
@@ -128,10 +135,9 @@ function close(): void {
 						aria-describedby="{uid}-error"
 						oninput={() => (formError = null)}
 						{@attach oneLine((message) => (formError = message))}
+						{@attach clusterDeletion}
 					/>
-					{#if formError !== null || keyError !== null}
-						<p id="{uid}-error" class="field-error">{formError ?? keyError}</p>
-					{/if}
+					<p id="{uid}-error" class="field-error" role="alert">{formError ?? keyError ?? ""}</p>
 					<button type="submit" class="point" aria-disabled={keyBusy ? "true" : undefined}>Log in</button>
 				</form>
 			{:else if chosen !== null && chosen.login === "browser"}

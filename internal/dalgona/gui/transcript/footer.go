@@ -30,7 +30,11 @@ const (
 type sourceActions struct {
 	menu, copyMarkdown, saveMarkdown, rawCode widget.Clickable
 	show                                      bool
-	code                                      map[int]*widget.Clickable
+	code                                      map[int]*codeButtons
+}
+
+type codeButtons struct {
+	copy, save widget.Clickable
 }
 
 type diffActions struct {
@@ -101,9 +105,9 @@ func (t *Transcript) footer(gtx layout.Context, f *frame) layout.Dimensions {
 	env, r := f.env, f.row
 	var lines []layout.FlexChild
 	add := func(w layout.Widget) { lines = append(lines, layout.Rigid(w)) }
-	lines = t.contentStatus(env, r.sheet, lines)
+	lines = t.contentStatus(env, r, lines)
 	lines = append(lines, t.userImages(gtx, env, r)...)
-	if words := keywordLine(r.sheet.keywords); words != "" {
+	if words := r.sheet.keywordWords; words != "" {
 		add(t.caption(env, words, t.palette.Dim))
 	}
 	if note := t.fieldStatus(env, r.field); note != nil {
@@ -131,7 +135,11 @@ func (t *Transcript) footer(gtx layout.Context, f *frame) layout.Dimensions {
 	})
 }
 
-func (t *Transcript) contentStatus(env shell.Env, s sheet, lines []layout.FlexChild) []layout.FlexChild {
+func (t *Transcript) contentStatus(env shell.Env, r *row, lines []layout.FlexChild) []layout.FlexChild {
+	s := r.sheet
+	if r.doc.Placeholder() {
+		lines = append(lines, layout.Rigid(t.caption(env, "Formatting…", t.palette.Dim)))
+	}
 	if s.wait {
 		lines = append(lines, layout.Rigid(t.caption(env, "Loading content", t.palette.Dim)))
 	}
@@ -180,17 +188,6 @@ func (t *Transcript) reviewLine(env shell.Env, review *state.Review) layout.Widg
 	return func(gtx layout.Context) layout.Dimensions {
 		return label(gtx, env.Shaper, st, review.Summary)
 	}
-}
-
-func keywordLine(keywords []keyword) string {
-	if len(keywords) == 0 {
-		return ""
-	}
-	words := make([]string, 0, len(keywords))
-	for _, k := range keywords {
-		words = append(words, k.Word)
-	}
-	return "Keywords: " + strings.Join(words, ", ")
 }
 
 func (t *Transcript) actions(gtx layout.Context, frame *frame) []layout.FlexChild {
@@ -292,7 +289,7 @@ func (t *Transcript) markdownActions(gtx layout.Context, f *frame) layout.Dimens
 						t.notice = "Export failed: the complete Markdown source could not be held."
 						return
 					}
-					t.beginSave(saveRequest{title: "Markdown", filename: "document.md", write: write, release: release})
+					t.beginSave(saveRequest{title: "Markdown", filename: "document.md", write: plain(write), release: release})
 				})
 			}
 			return t.ctrl.button(gtx, &r.sourceActions.saveMarkdown, "Save Markdown", false)
@@ -345,69 +342,127 @@ func sourceReady(r *row) bool {
 
 func (t *Transcript) codeAction(f *frame, b document.Block) {
 	r := f.row
-	button := r.sourceActions.code[f.ref.Block]
-	if button == nil {
+	buttons := r.sourceActions.code[f.ref.Block]
+	if buttons == nil {
 		if r.sourceActions.code == nil {
-			r.sourceActions.code = make(map[int]*widget.Clickable)
+			r.sourceActions.code = make(map[int]*codeButtons)
 		}
-		button = new(widget.Clickable)
-		r.sourceActions.code[f.ref.Block] = button
+		buttons = new(codeButtons)
+		r.sourceActions.code[f.ref.Block] = buttons
 	}
-	f.addFocus(button)
+	f.addFocus(&buttons.copy)
+	f.addFocus(&buttons.save)
 	f.stack(func(gtx layout.Context) layout.Dimensions {
-		if button.Clicked(gtx) {
+		if buttons.copy.Clicked(gtx) {
 			t.copyCode(gtx, r, f.ref.Block, b)
 		}
-		return t.ctrl.button(gtx, button, "Copy code", false)
+		if buttons.save.Clicked(gtx) {
+			t.saveCode(r, f.ref.Block, b)
+		}
+		children := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return t.ctrl.button(gtx, &buttons.copy, "Copy code", false)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space2)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return t.ctrl.button(gtx, &buttons.save, "Save source", false)
+			}),
+		}
+		if b.Language != "" {
+			children = append(children,
+				layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space2)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					st := caption(t.palette.Dim)
+					st.lines = 1
+					return label(gtx, f.env.Shaper, st, b.Language)
+				}),
+			)
+		}
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
 	})
 }
 
 func (t *Transcript) copyCode(gtx layout.Context, r *row, block int, b document.Block) {
+	text, ok := t.codeSource(r, block, b, "Copy code")
+	if !ok {
+		return
+	}
+	if len(text) > document.MaxCopyBytes {
+		t.notice = "Copy failed: the code is too large for the clipboard."
+		return
+	}
+	t.copyExact(gtx, text, "code")
+}
+
+func (t *Transcript) saveCode(r *row, block int, b document.Block) {
+	text, ok := t.codeSource(r, block, b, "Save source")
+	if !ok {
+		return
+	}
+	t.startSave("code source", "code.txt", func(w io.Writer) error {
+		_, err := io.WriteString(w, text)
+		return err
+	})
+}
+
+func (t *Transcript) codeSource(r *row, block int, b document.Block, action string) (string, bool) {
+	if r.doc.Format() == document.FormatCode && r.synth == synthNone {
+		text, ok := t.outputSource(r)
+		if !ok {
+			t.notice = action + " needs the complete source; open Full text for this output."
+		}
+		return text, ok
+	}
+	text, ok, err := loadedCode(r, block, b)
 	switch {
-	case r.doc.Format() == document.FormatCode && r.synth == synthNone:
-		t.copyOutput(gtx, r)
-	case r.field != nil && r.doc.Format() == document.FormatCode:
-		t.copyReviewCode(gtx, r.field)
-	case !sourceReady(r) || b.Key.Provisional:
-		t.notice = "Copy code needs the complete source; wait for it to finish loading."
-	case b.Body.Len() > document.MaxCopyBytes:
-		t.notice = "Copy failed: the code is too large for the clipboard."
-	default:
-		t.copySourceCode(gtx, r.doc, block)
+	case err != nil:
+		t.notice = action + " failed: " + err.Error()
+	case !ok:
+		t.notice = action + " needs the complete source; wait for it to finish loading."
 	}
+	return text, ok && err == nil
 }
 
-func (t *Transcript) copyReviewCode(gtx layout.Context, f *viewField) {
-	if !f.complete() || f.base != 0 || uint64(len(f.data)) != f.total {
-		t.notice = "Copy code needs the complete source; wait for it to finish loading."
-		return
-	}
-	if len(f.suffix) > document.MaxCopyBytes-len(f.data) {
-		t.notice = "Copy failed: the code is too large for the clipboard."
-		return
-	}
-	t.copyExact(gtx, string(f.data)+f.suffix, "code")
-}
-
-func (t *Transcript) copySourceCode(gtx layout.Context, doc *document.Document, block int) {
-	if err := doc.CopySource(gtx.Source, block); err != nil {
-		t.notice = "Copy failed: " + err.Error()
-		return
-	}
-	t.notice = "Copied the code."
-}
-
-func (t *Transcript) copyOutput(gtx layout.Context, r *row) {
+func (t *Transcript) outputSource(r *row) (string, bool) {
 	read := reader{loader: t.loader, thread: r.entry.Thread, item: r.entry.Item}
 	ft := read.output("aggregatedOutput")
 	if r.entry.Kind == KindTool {
 		ft = toolOutput(sheetInput{entry: r.entry, read: read})
 	}
-	if completeField(ft) && !r.entry.Live() {
-		t.copyExact(gtx, ft.text, "code")
+	return ft.text, completeField(ft) && !r.entry.Live()
+}
+
+func loadedCode(r *row, block int, b document.Block) (string, bool, error) {
+	if r.field != nil && r.doc.Format() == document.FormatCode {
+		text, ok := reviewSource(r.field)
+		return text, ok, nil
+	}
+	if !sourceReady(r) || b.Key.Provisional {
+		return "", false, nil
+	}
+	var source strings.Builder
+	err := r.doc.WriteSource(block, &source)
+	return source.String(), true, err
+}
+
+func reviewSource(f *viewField) (string, bool) {
+	if !f.complete() || f.base != 0 || uint64(len(f.data)) != f.total {
+		return "", false
+	}
+	return string(f.data) + f.suffix, true
+}
+
+func (t *Transcript) copyReviewCode(gtx layout.Context, f *viewField) {
+	text, ok := reviewSource(f)
+	if !ok {
+		t.notice = "Copy code needs the complete source; wait for it to finish loading."
 		return
 	}
-	t.notice = "Copy code needs the complete source; open Full text for this output."
+	if len(text) > document.MaxCopyBytes {
+		t.notice = "Copy failed: the code is too large for the clipboard."
+		return
+	}
+	t.copyExact(gtx, text, "code")
 }
 
 func (t *Transcript) copyExact(gtx layout.Context, source, kind string) {

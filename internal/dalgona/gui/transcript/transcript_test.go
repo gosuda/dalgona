@@ -284,9 +284,13 @@ type harness struct {
 	navigated []state.ThreadKey
 	announced []platform.Announcement
 	nodes     []input.SemanticNode
+	intents   []state.Intent
 	ax        *accesstest.Frame
 	modal     bool
 	wait      func()
+	after     func(layout.Context)
+	metric    unit.Metric
+	theme     theme.Name
 }
 
 func withTranscript(t *testing.T, turns func(d *daemon) []rpc.HistoryTurn, body func(t *testing.T, h *harness)) {
@@ -324,7 +328,7 @@ func runTranscript(t *testing.T, s setup, turns func(d *daemon) []rpc.HistoryTur
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() { done <- d.owner.Run(ctx, d) }()
-	h := &harness{t: t, d: d, tr: New(s.deps), router: new(input.Router), shaper: shaper, now: time.Unix(1_800_000_000, 0), key: state.ThreadKey{Endpoint: "local", Thread: "t1"}, size: image.Pt(800, 600), wait: s.wait}
+	h := &harness{t: t, d: d, tr: New(s.deps), router: new(input.Router), shaper: shaper, now: time.Unix(1_800_000_000, 0), key: state.ThreadKey{Endpoint: "local", Thread: "t1"}, size: image.Pt(800, 600), wait: s.wait, metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, theme: theme.Night}
 	d.owner.Submit(state.Connect{Endpoint: "local"})
 	h.wait()
 	d.owner.Submit(state.OpenView{Window: "w1", Thread: h.key})
@@ -341,19 +345,27 @@ func (h *harness) frame() {
 	h.wait()
 	h.now = h.now.Add(16 * time.Millisecond)
 	ops := new(op.Ops)
-	gtx := layout.Context{Ops: ops, Now: h.now, Metric: unit.Metric{PxPerDp: 1, PxPerSp: 1}, Constraints: layout.Exact(h.size), Source: h.router.Source()}
+	gtx := layout.Context{Ops: ops, Now: h.now, Metric: h.metric, Constraints: layout.Exact(h.size), Source: h.router.Source()}
 	gtx = h.ax.Begin(gtx)
 	env := shell.Env{
-		Theme: theme.Night, Shaper: h.shaper, View: h.d.owner.View(), Submit: h.d.owner.Submit, Window: "w1", Thread: h.key, Modal: h.modal,
+		Theme: h.theme, Shaper: h.shaper, View: h.d.owner.View(), Submit: h.submit, Window: "w1", Thread: h.key, Modal: h.modal,
 		Navigate: func(k state.ThreadKey) { h.navigated = append(h.navigated, k) },
 		Open:     func(r shell.Route) { h.routes = append(h.routes, r) },
 		Close:    func() {},
 		Announce: func(a platform.Announcement) { h.announced = append(h.announced, a) },
 	}
 	h.tr.Layout(gtx, env)
+	if h.after != nil {
+		h.after(gtx)
+	}
 	h.router.Frame(ops)
 	h.ax.End(h.t, gtx)
 	h.nodes = h.router.AppendSemantics(nil)
+}
+
+func (h *harness) submit(i state.Intent) {
+	h.intents = append(h.intents, i)
+	h.d.owner.Submit(i)
 }
 
 func (h *harness) settle() {
@@ -459,6 +471,44 @@ func TestTranscriptRendersEachRowKindFromPagedContent(t *testing.T) {
 		}
 		if reads := h.d.readsOf("i3.aggregatedOutput"); len(reads) != 1 || reads[0] != 0 {
 			t.Fatalf("command output read at offsets %v, want one page from 0", reads)
+		}
+	})
+}
+
+func largeImageEntriesTurn(failFirst bool) func(d *daemon) []rpc.HistoryTurn {
+	return func(d *daemon) []rpc.HistoryTurn {
+		entries, err := json.Marshal([]map[string]any{{"type": "image", "url": "dalgona-blob:x", "mime": "image/png", "bytes": 2048, "altText": strings.Repeat("a", 4096)}})
+		if err != nil {
+			d.t.Fatal(err)
+		}
+		user := d.header("i1", rpc.KindUser, nil, fieldData{name: "text", data: "look"}, fieldData{name: "content", data: string(entries), json: true})
+		if failFirst {
+			d.failing[readCall{content: user.Contents[1].ContentID}] = true
+		}
+		return []rpc.HistoryTurn{frozenTurn("u1", rpc.StatusCompleted, user)}
+	}
+}
+
+func TestUserImageEntriesLoadFromTheirContentReference(t *testing.T) {
+	withTranscript(t, largeImageEntriesTurn(false), func(t *testing.T, h *harness) {
+		h.expect("look", "Image 1 · image/png · 2.0 KiB")
+		if reads := h.d.readsOf("i1.content"); !slices.Equal(reads, []uint64{0}) {
+			t.Fatalf("image entries read at offsets %v, want one page from 0", reads)
+		}
+	})
+}
+
+func TestUserImageEntriesReadFailureOffersRetry(t *testing.T) {
+	withTranscript(t, largeImageEntriesTurn(true), func(t *testing.T, h *harness) {
+		h.expect("look")
+		if h.has("Image 1 · image/png · 2.0 KiB") {
+			t.Fatal("a failed image entries read still shows the image")
+		}
+		h.click("Retry")
+		h.settle()
+		h.expect("Image 1 · image/png · 2.0 KiB")
+		if reads := h.d.readsOf("i1.content"); !slices.Equal(reads, []uint64{0, 0}) {
+			t.Fatalf("image entries read at offsets %v, want the failed page and its retry from 0", reads)
 		}
 	})
 }
@@ -587,7 +637,7 @@ func TestViewerPagesSpilledOutputAndRetriesTheFailedCursor(t *testing.T) {
 		h.d.reads = nil
 		h.d.failing[readCall{content: h.d.turns[0].Items[0].Contents[1].ContentID, offset: 256 << 10}] = true
 		h.d.mu.Unlock()
-		h.keyPress("O", key.ModShortcut)
+		h.keyPress("O", key.ModCtrl)
 		h.settle()
 		h.expect("Full text", "Close", "Copy all", "Export")
 		output := h.tr.review.fields[1]
@@ -635,7 +685,7 @@ func TestViewerDistinguishesMissingFromEmptyOutput(t *testing.T) {
 		)}
 	}
 	withTranscript(t, empty, func(t *testing.T, h *harness) {
-		h.keyPress("O", key.ModShortcut)
+		h.keyPress("O", key.ModCtrl)
 		h.settle()
 		h.expect("No content was recorded for this item.")
 		h.keyPress(key.NameEscape, 0)

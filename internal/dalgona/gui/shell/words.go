@@ -120,7 +120,7 @@ func flagReason(flags []string) (string, bool) {
 
 func threadTag(tv *state.ThreadView, phase client.Phase) Tag {
 	if phase == client.PhaseOffline || tv.Offline {
-		return Tag{Word: Offline}
+		return Tag{Word: recordedOutcome(tv)}
 	}
 	if reason, ok := pendingReason(tv); ok {
 		return Tag{Word: Waiting, Reason: reason}
@@ -136,6 +136,16 @@ func threadTag(tv *state.ThreadView, phase client.Phase) Tag {
 		return Tag{Word: w}
 	}
 	return Tag{Text: last.Status}
+}
+
+func recordedOutcome(tv *state.ThreadView) Word {
+	if _, pending := pendingReason(tv); pending || tv.ActiveTurn != "" || len(tv.Turns) == 0 {
+		return Offline
+	}
+	if w := turnWords[tv.Turns[len(tv.Turns)-1].Status]; w == Done || w == Failed || w == Stopped {
+		return w
+	}
+	return Offline
 }
 
 func workingTag(tv *state.ThreadView, last state.TurnView) Tag {

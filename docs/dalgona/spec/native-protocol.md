@@ -44,6 +44,7 @@ The native client MUST preserve their semantics rather than infer behavior from 
 | Keywords | `dalgona/keywords/list`, `dalgona/keywords/match` | Match input is limited to 64 KiB. |
 | Search threads | `dalgona/thread/search` | Uses the repairable journal mirror. |
 | Advisors | `dalgona/advisor/status`, `dalgona/advisor/set`, `dalgona/advisor/reset` | Retains backend review and enablement rules. |
+| Mail | `dalgona/mail/status`, `dalgona/mail/set` | Reads and sets run-on-mail through the postbox. `set` returns the new status. |
 | Legacy spilled output | `dalgona/item/output/read` | Reads the journal and resolves by item ID without a turn-scoped snapshot. Native readers use R05. |
 | Host files | `fs/readFile`, `fs/writeFile`, `fs/createDirectory` | Operates on daemon-host absolute paths. |
 | Host metadata | `fs/getMetadata`, `fs/readDirectory` | Does not route through a thread runner. |
@@ -330,6 +331,8 @@ Changing branches opens a new snapshot and releases the previous handle.
 The server validates that the old handle belongs to this connection and thread.
 It captures and validates the replacement before publishing the new handle and retiring the old handle.
 Failure leaves the old snapshot and subscription intact.
+If the old handle is expired, the replacement fails with `expired`.
+The client MUST then open a new snapshot without `replaceHistoryId`.
 Successful replacement changes no subscription count and requires no ninth snapshot slot when eight slots are occupied.
 Both preparation and publication remain within the snapshot storage budgets.
 
@@ -363,7 +366,11 @@ Bulk text, reasoning, command arguments, patches, and outputs move into content 
 Each reference is `{source, contentId, field, encoding, total, digest}`.
 `field` is the original item field name. `encoding` is `utf8`, `json`, or `binary`.
 Images retain their indexed image metadata and use R08 for bytes.
-A user message carries its text as the `text` reference and keeps its image entries in its `content` metadata.
+A user message carries its text as the `text` reference.
+The header keeps image entries of at most 4096 bytes of encoded JSON in its `content` metadata.
+The header carries image entries of more than 4096 bytes as the `content` reference with `json` encoding.
+A client MUST read that reference through the content-read method, as it reads other content references.
+Large image entries MUST NOT close the native stream.
 
 `source` is the discriminated union `ContentSource`:
 
@@ -419,6 +426,7 @@ Live references expire after five idle minutes, unsubscribe, or connection closu
 A successful live content read renews that reference's idle lease.
 Their metadata obeys the reference count and byte limits in R02.
 Capacity pressure may expire the least recently used live reference when no read currently pins it.
+When a read pins every live reference, a new live reference fails with `limit_exceeded`.
 It MUST NOT discard the underlying journal content or invalidate a snapshot reference to that content.
 An expired live reference returns `expired` without closing the healthy connection.
 The client obtains a fresh snapshot containing the item and retries through its frozen source.
@@ -512,14 +520,15 @@ Negotiated existing mutations accept `dalgonaOperationId`.
 This member is legal only after `mutationReceipts:1` and exact method membership in `receiptMethods`.
 
 Covered existing methods are `thread/start`, `thread/name/set`, `thread/archive`, `thread/unarchive`, `thread/compact/start`, `thread/revert`, and `thread/fork`.
-They also include `turn/start`, `turn/steer`, `turn/interrupt`, `review/start`, `dalgona/thread/leaf/set`, and the advisor mutations.
+They also include `turn/start`, `turn/steer`, `turn/interrupt`, `review/start`, `dalgona/thread/leaf/set`, the advisor mutations, and `dalgona/mail/set`.
 Both config write methods and both remote management mutations are covered.
 Native clients MUST NOT assume older backends honor an ignored operation identifier.
 
 The server reserves an operation identifier and canonical parameter digest durably before dispatching its external effect.
 The server receipt key remains scoped to the authenticated product home.
-Every client receipt and unknown-outcome index MUST use the `(EndpointID, operationId)` pair.
-Equal operation identifiers on different endpoints MUST remain distinct.
+The client MUST mint each operation identifier as a new UUIDv7.
+Thus a client receipt and unknown-outcome index MAY use the operation identifier alone.
+Each entry in that index MUST keep the `EndpointID` that sent the operation.
 Receipt inspection MUST use the connection owned by the same `EndpointID`.
 The method and parameter digest of a reservation cannot change.
 Reuse with another digest returns `operation_conflict`.
@@ -574,6 +583,9 @@ A crash before the interrupted turn journals `turn.completed` settles the receip
 A daemon restart rebuilds that runtime from configuration, so the journal cannot show whether either change ran.
 Their reserved or running receipts become `unknown`.
 The client reads `dalgona/advisor/status` and sends a new operation identifier when the advisor state differs from its intent.
+`dalgona/mail/set` journals `mail.run_set` only when the value changes, so the journal cannot show whether a repeated value ran.
+Its reserved or running receipts become `unknown`.
+The client reads `dalgona/mail/status` and sends a new operation identifier when run-on-mail differs from its intent.
 Every other reserved or running receipt becomes `unknown`.
 Receipt failures MUST fail the operation before dispatch or preserve unknown outcome after dispatch.
 No exactly-once claim extends beyond a known committed outcome.
@@ -627,7 +639,9 @@ The read has the 30-second page deadline.
 
 The server resolves an image only through the authorized thread, turn, and item tuple.
 An item identifier may repeat in different turns.
-The image cache key includes endpoint, thread, turn, item, image index, and digest.
+The image cache key includes endpoint, thread, turn, item, image index, and page offset.
+Each page reports the digest of the complete image.
+The client MUST reject the image when its assembled bytes do not match the digest of the last page.
 The method MUST NOT accept a raw blob hash, path, or arbitrary URL.
 A valid `dalgona-blob:` reference does not itself grant access.
 The client verifies the final digest and MIME signature before rendering.
@@ -966,13 +980,21 @@ Existing host filesystem handlers MUST NOT serve as a hidden fallback.
 
 An entry revision is the SHA-256 digest of the mode, size, modification time, and entry identity.
 For a regular file the identity is the content digest on every system.
+On Linux and macOS, the runner MAY keep the content digest of a regular file. It MAY use that digest again without a new read.
+The runner MUST read the file again when its device, inode, mode, size, modification time, or change time is different.
+The runner MUST NOT keep a digest of a file whose change time is less than 2 s old.
+On other systems, the runner MUST read the file for each revision.
 For any other entry the identity is the device, inode, and change time on Linux and macOS, and empty on other systems.
-Stat, list, read, rename, and remove compare entry revisions the same way, so a rewritten file or a replaced directory has a new revision.
+Stat, list, read, rename, and remove compare entry revisions the same way, so a rewritten file has a new revision on every system.
+A replaced directory has a new revision on Linux and macOS.
+On other systems, a replaced directory with the same mode, size, and modification time keeps its revision. There, a recursive remove at the old revision is not refused.
 A directory revision is the digest of the sorted entry names and entry revisions.
 A listing holds at most 10000 entries. A larger directory returns `limit_exceeded`. Names that are not valid UTF-8 are not listed.
 Search walks the runner root through the same list operation. It applies `.git/info/exclude` and every `.gitignore`, skips `.git` and symbolic links, and keeps the best 500 matches for its cursor.
 Watches poll the runner every 250 ms. A directory that cannot be listed sends `rescanRequired:true` with directory revision `absent`.
-Upload chunks stay in daemon memory until commit. Commit stages the bytes in `.dalgona-upload-*` beside the target and publishes them with one rename inside the root.
+Each poll MUST check the handle expiry first. When the handle is expired, the daemon MUST release it and MUST stop its watches. An expired handle sends no more `dalgona/workspace/changed` notifications.
+Upload chunks stay in daemon memory until commit. Commit stages the bytes in `.dalgona-upload-*` beside the target and publishes them inside the root. One rename replaces an existing target. A target expected `absent` is created by a hard link, which fails if the name exists, and the staging name is then removed.
+The runner MUST do the revision check and the change of each publish, rename, and remove as one step. When two writers send the same expected revision, one writer succeeds and the other gets `stale_revision`.
 Runner errors map to `not_found`, `permission_denied` for an escaping path, `stale_revision` for a changed or existing target, `limit_exceeded`, and `invalid_params`. Other transport failures return `unknown_outcome` for a mutation and `unavailable` for a read.
 
 ### Runner-scoped one-shot shell commands
@@ -1017,13 +1039,14 @@ Terminal types are:
 | `TerminalAttachment` | `{attachmentId, workspaceId, writerLease?, acceptedInputSeq, acceptedResizeSeq, leaseExpiresAt}`. |
 | `TerminalCheckpoint` | `{checkpointId, version, engineVersion, nextOffset, resizeOrdinal, columns, rows, total, digest, expiresAt}`. |
 | `TerminalResize` | `{ordinal, offset, columns, rows}`. Ordinals increase across the terminal's lifetime, including writer replacement. |
+| `TerminalLaunch` | `{shell, sandbox:"workspace-write"|"off"}`. The shell and the sandbox mode that the execution target applied. |
 | `TerminalStatus` | `{state:"running"|"exited"|"closed", inputState:"ready"|"uncertain"|"closed", exitCode?, signal?, finalOffset?, finalResizeOrdinal?, outputTruncated?, outputExpiresAt?}`. |
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `dalgona/terminal/open` | `{workspaceId, columns, rows, operationId}` | `{identity, attachment, checkpoint, status}`. |
+| `dalgona/terminal/open` | `{workspaceId, columns, rows, operationId}` | `{identity, attachment, checkpoint, status, launch}`. |
 | `dalgona/terminal/list` | `{workspaceId}` | `{terminals:[{identity, status, writerPresent, leaseExpiresAt}]}`. |
-| `dalgona/terminal/attach` | `{workspaceId, terminalId, access:"read"|"write", resumeLease?}` | `{identity, attachment, checkpoint, status}`. |
+| `dalgona/terminal/attach` | `{workspaceId, terminalId, access:"read"|"write", resumeLease?}` | `{identity, attachment, checkpoint, status, launch}`. |
 | `dalgona/terminal/checkpoint/open` | `{terminalId, attachmentId}` | `{checkpoint, status}`. |
 | `dalgona/terminal/checkpoint/read` | `{terminalId, attachmentId, checkpointId, offset?, limit?}` | `{offset, next, total, digest, dataBase64}`. |
 | `dalgona/terminal/read` | `{terminalId, attachmentId, offset, afterResizeOrdinal, limit?, waitMs?}` | `{offset, next, dataBase64, resizes, resizeOrdinal, status, leaseExpiresAt}`. |
@@ -1034,8 +1057,12 @@ Terminal types are:
 
 Open requires the workspace's `terminal` right and an explicit launch action.
 The backend selects the configured interactive shell for the execution target.
-It starts in the granted workspace root under the existing sandbox policy.
+It starts in the granted workspace root under the effective sandbox of the thread.
+That sandbox is the same policy that the agent's exec uses, with the same writable roots and denied sockets.
+Yolo approval, or a host that cannot sandbox, gives mode `off`, as it does for exec.
 The GUI MUST show the target shell and sandbox state before the launch action.
+Open and attach report the applied shell and the applied sandbox mode in `launch`.
+The daemon takes these values from the execution target, not from the requested policy.
 Shell input is user-authored raw input, not an agent tool request.
 
 One terminal permits at most four attachments, with at most one writer lease among them.
@@ -1254,6 +1281,7 @@ The runner owns the process with `runner.TerminalOpener`.
 Unix uses a PTY with a new session and a controlling terminal. Windows uses ConPTY inside a kill-on-close job object.
 The shell is `SHELL` or `/bin/sh` on Unix and `ComSpec` on Windows, taken from the target environment.
 A box runner opens the terminal through the exec-server methods `terminal/open`, `terminal/read`, `terminal/write`, `terminal/resize`, `terminal/signal`, and `terminal/close`.
+The exec-server `terminal/open` result is `{terminalId, shell, sandbox}`. The runner refuses and closes a terminal whose result does not report both values.
 The exec server holds at most 1 MiB of unread output per terminal and stops reading the PTY when that buffer is full.
 It closes a terminal after two minutes without a call.
 The daemon retries a failed or timed-out `terminal/read` at the same offset with backoff of at most one second.
@@ -1351,7 +1379,7 @@ Each probe has a five-second deadline, no retry, no account rotation, and no tok
 Offline mode makes no provider request.
 Neither mode starts MCP, runs sandbox commands, repairs files, or starts a daemon.
 
-The local disconnected panel uses `client.Diagnose` with the same row engine.
+The local disconnected panel uses `doctor.Diagnose` with the same row engine.
 It MUST remain usable when startup itself fails.
 Connected remote diagnostics describe the remote endpoint, never the GUI host.
 Unavailable remote diagnostics cannot be replaced silently by local results.
@@ -1436,7 +1464,8 @@ The panel MUST show uncertain reports without offering an automatic duplicate su
 
 Ordinary metadata reads have a ten-second deadline.
 History and workspace pages have a thirty-second deadline.
-PTY reads use their one-second maximum wait within a five-second request deadline.
+A PTY read waits at most one second within the thirty-second page deadline.
+The GUI applies a five-second request deadline to each PTY read.
 Authentication uses its flow-specific limits.
 Long runner operations report bounded progress and accept cancellation without inventing a successful rollback.
 

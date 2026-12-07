@@ -23,11 +23,12 @@ const (
 	GateTextAccessibility Gate = "text-accessibility"
 	GateTerminal          Gate = "terminal"
 	GatePackaging         Gate = "packaging"
+	GateAuthentication    Gate = "authentication"
 )
 
 var evidenceGates = []Gate{
 	GateHandleLifecycle, GateRendering, GateIME, GateClipboard, GateDialogs,
-	GateMenus, GateAccessibility, GateTextAccessibility, GateTerminal, GatePackaging,
+	GateMenus, GateAccessibility, GateTextAccessibility, GateTerminal, GatePackaging, GateAuthentication,
 }
 
 type CheckKind string
@@ -122,6 +123,8 @@ var releaseBackends = map[string][]string{
 	"windows/arm64": {"win32"},
 }
 
+const liveLoginRequirement = "T07"
+
 var requiredPins = []string{"go", "gioui.org"}
 
 func DecodeEvidence(r io.Reader) (EvidenceRecord, error) {
@@ -161,6 +164,14 @@ func (rec EvidenceRecord) Validate() error {
 		if err := m.validate(); err != nil {
 			return fmt.Errorf("evidence missing behavior %d: %w", i, err)
 		}
+	}
+	return rec.checkLogins()
+}
+
+func (rec EvidenceRecord) checkLogins() error {
+	open := slices.ContainsFunc(rec.Checks, func(c Check) bool { return c.Gate == GateAuthentication && c.Outcome != OutcomePassed })
+	if open && !slices.ContainsFunc(rec.Missing, func(m MissingBehavior) bool { return m.Requirement == liveLoginRequirement }) {
+		return fmt.Errorf("evidence checks: an authentication check did not pass against its real service; record it as missing %s evidence", liveLoginRequirement)
 	}
 	return nil
 }
@@ -242,7 +253,7 @@ func (h Host) validateLinux() error {
 func (c Check) validate(execution Execution) error {
 	switch {
 	case !slices.Contains(evidenceGates, c.Gate):
-		return errors.New("the gate is not a P15 gate")
+		return errors.New("the gate is not a P15 gate or the authentication gate")
 	case !slices.Contains([]CheckKind{CheckAutomated, CheckInspection, CheckManualNative, CheckLiveService}, c.Kind):
 		return fmt.Errorf("kind %q is not automated, inspection, manual-native, or live-service", c.Kind)
 	case !slices.Contains([]Outcome{OutcomePassed, OutcomeFailed, OutcomeSkipped}, c.Outcome):
@@ -263,8 +274,16 @@ func (c Check) validateProof(execution Execution) error {
 		return nil
 	case execution != ExecutionNative:
 		return fmt.Errorf("a %s run cannot pass a native gate", execution)
+	}
+	return c.validatePassWitness()
+}
+
+func (c Check) validatePassWitness() error {
+	switch {
 	case c.needsRealSoftware() && (c.Kind != CheckManualNative || c.Software == ""):
 		return errors.New("a pass needs a manual native check that names the real input engine or assistive software and its version")
+	case c.Gate == GateAuthentication && (c.Kind != CheckLiveService || c.Software == ""):
+		return errors.New("a pass needs a live-service check that names the real provider service and the flow")
 	}
 	return nil
 }
@@ -275,7 +294,7 @@ func (c Check) needsRealSoftware() bool {
 
 func (m MissingBehavior) validate() error {
 	if !isRequirement(m.Requirement) {
-		return fmt.Errorf("requirement %q is not P01 to P15", m.Requirement)
+		return fmt.Errorf("requirement %q is not P01 to P15 or T01 to T26", m.Requirement)
 	}
 	if !strings.HasPrefix(m.Package, "internal/") && !strings.HasPrefix(m.Package, "cmd/") {
 		return fmt.Errorf("package %q is not an owning module package path", m.Package)
@@ -287,11 +306,17 @@ func (m MissingBehavior) validate() error {
 }
 
 func isRequirement(id string) bool {
-	if len(id) != 3 || id[0] != 'P' || strings.Trim(id[1:], "0123456789") != "" {
+	if len(id) != 3 || strings.Trim(id[1:], "0123456789") != "" {
 		return false
 	}
 	n := int(id[1]-'0')*10 + int(id[2]-'0')
-	return n >= 1 && n <= 15
+	switch id[0] {
+	case 'P':
+		return n >= 1 && n <= 15
+	case 'T':
+		return n >= 1 && n <= 26
+	}
+	return false
 }
 
 func isHex(s string, n int) bool {

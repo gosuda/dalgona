@@ -230,7 +230,11 @@ func (p *pairingPeer) exchangeReply(res *http.Response) (rpc.MachineReply, error
 		return rpc.MachineReply{}, pairingStatusError(res)
 	}
 	var reply rpc.MachineReply
-	if err := rpc.ReadMachineFrame(res.Body, rpc.MachinePrefaceLimit, &reply); err != nil || reply.Device == nil || !validDeviceCredential(reply.Credential) || reply.Version != rpc.MachineVersion || reply.Status != "" {
+	readErr := rpc.ReadMachineFrame(res.Body, rpc.MachinePrefaceLimit, &reply)
+	if readErr == nil && reply.Version != rpc.MachineVersion {
+		return rpc.MachineReply{}, errMachineProtocol
+	}
+	if readErr != nil || reply.Device == nil || !validDeviceCredential(reply.Credential) || reply.Status != "" {
 		return rpc.MachineReply{}, errors.New("pairing result is invalid; list devices on the daemon and issue a new grant")
 	}
 	return reply, p.checkIdentity(reply.MachineID)

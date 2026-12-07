@@ -3,13 +3,18 @@ package figure
 import (
 	"context"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"modernc.org/quickjs"
 	"oss.terrastruct.com/d2/d2compiler"
 )
 
@@ -69,7 +74,8 @@ func TestD2RefusesResourcesAndPlugins(t *testing.T) {
 		"a.style.fill-pattern: dots":                 "fill patterns",
 	}
 	for source, word := range cases {
-		_, err := renderD2(context.Background(), d2Request{source: source, theme: testTheme, formulas: testFonts().formulas()})
+		faces, formulas := testSources()
+		_, err := renderD2(context.Background(), d2Request{source: source, theme: testTheme, faces: faces, formulas: formulas})
 		if f := FailureOf(err); err == nil || !strings.Contains(f.Message, word) || !f.Span.Known() {
 			t.Errorf("%q: error = %v, want a located refusal naming %q", source, err, word)
 		}
@@ -77,7 +83,7 @@ func TestD2RefusesResourcesAndPlugins(t *testing.T) {
 }
 
 func TestD2RendersGrammarWithinBounds(t *testing.T) {
-	e := &engines{}
+	e := newEngines(testFonts())
 	l, err := renderWith(t, e, KindD2, "direction: right\ngroup: 그룹 {\n  a: 시작 Start {shape: cylinder}\n  b: {shape: diamond; style.stroke-dash: 3}\n}\ngroup.a -> group.b: 연결 {style.stroke: red}\nc: {shape: person}\ngroup.b <-> c\nt: {shape: sql_table; id: int}\n", testTheme)
 	if err != nil {
 		t.Fatal(err)
@@ -114,6 +120,43 @@ func TestEngineFilesMatchPinnedDigests(t *testing.T) {
 	}
 }
 
+func noticePins(notice string) map[string]string {
+	pins := map[string]string{}
+	var pin string
+	for line := range strings.Lines(notice) {
+		if integrity, ok := strings.CutPrefix(strings.TrimSpace(line), "integrity: "); ok && pin != "" {
+			pins[pin] = integrity
+		} else if fields := strings.Fields(line); len(fields) == 2 && !strings.HasPrefix(line, " ") {
+			pin = fields[0] + "@" + fields[1]
+		}
+	}
+	return pins
+}
+
+func TestEngineNoticePinsMatchTheWebLockfile(t *testing.T) {
+	notice, err := os.ReadFile(filepath.Join("js", "NOTICE"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lock, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "web", "pnpm-lock.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pins := noticePins(string(notice))
+	names := make([]string, 0, len(pins))
+	for pin, integrity := range pins {
+		name, _, _ := strings.Cut(pin, "@")
+		names = append(names, name)
+		if entry := "\n  " + pin + ":\n    resolution: {integrity: " + integrity + "}\n"; !strings.Contains(string(lock), entry) {
+			t.Errorf("web/pnpm-lock.yaml has no entry %s with the integrity %s that js/NOTICE records", pin, integrity)
+		}
+	}
+	slices.Sort(names)
+	if want := []string{"beautiful-mermaid", "elkjs", "entities", "graphre", "nomnoml"}; !slices.Equal(names, want) {
+		t.Fatalf("js/NOTICE pins %v, want the vendored engines %v", names, want)
+	}
+}
+
 func TestScriptRuntimeExposesOnlyVendoredModules(t *testing.T) {
 	for _, name := range []string{"fs", "node:fs", "std", "os", "https://example.com/x.js"} {
 		if _, err := normalizeModule(nil, "beautiful-mermaid/index.js", name); err == nil {
@@ -125,7 +168,7 @@ func TestScriptRuntimeExposesOnlyVendoredModules(t *testing.T) {
 			t.Errorf("module file %q loaded", name)
 		}
 	}
-	vm, err := newNomnomlVM()
+	vm, err := newNomnomlVM(testFaces(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +182,48 @@ func TestScriptRuntimeExposesOnlyVendoredModules(t *testing.T) {
 	}
 }
 
+const limitProbes = `
+globalThis.depth = 0;
+globalThis.megabytes = 0;
+globalThis.recurse = function (n) { globalThis.depth = n; return recurse(n + 1) + 1; };
+globalThis.hoard = function () {
+	var held = [];
+	for (var i = 0; i < 512; i++) { held.push("x".repeat((1 << 20) + i)); globalThis.megabytes = i + 1; }
+	return held.length;
+};
+`
+
+func TestScriptVMStopsAtCallDepthAndHeapLimits(t *testing.T) {
+	vm, err := newScriptVM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer vm.Close()
+	if _, err := vm.Eval(limitProbes, quickjs.EvalGlobal); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, probe := range []struct {
+		function, counter string
+		floor, ceiling    int
+	}{{"recurse", "depth", 512, 2048}, {"hoard", "megabytes", 32, 128}} {
+		_, err := callScript(ctx, vm, probe.function, 0)
+		if codeOf(err) != FailureLimit {
+			t.Fatalf("%s = %v, want a limit failure", probe.function, err)
+		}
+		got, err := vm.Eval(probe.counter, quickjs.EvalGlobal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, ok := got.(int); !ok || n < probe.floor || n > probe.ceiling {
+			t.Fatalf("%s stopped at %s %v, want between %d and %d", probe.function, probe.counter, got, probe.floor, probe.ceiling)
+		}
+	}
+}
+
 func TestNomnomlRendersWithMeasuredLabels(t *testing.T) {
-	e := &engines{}
+	e := newEngines(testFonts())
 	defer e.close()
 	l, err := renderWith(t, e, KindNomnoml, "#direction: right\n[<frame>Frame|[A]->[B]]\n[Shop|name: string|buy()]-:>[<abstract>가나다라마바사]\n[<database>DB]<->[<actor>User]\n#.box: fill=#ff0000\n[<box>Styled]", testTheme)
 	if err != nil {
@@ -157,18 +240,30 @@ func TestNomnomlRendersWithMeasuredLabels(t *testing.T) {
 	}
 }
 
-func TestAdvanceTableMeasuresHangulAndSpaces(t *testing.T) {
-	table, err := advanceTable("가i ")
+func TestNomnomlMeasuresHangulWithTheBundledFaces(t *testing.T) {
+	faces := testFaces(t)
+	vm, err := newNomnomlVM(faces)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(table, `"가":[`) || strings.Contains(table, `" ":[0,`) {
-		t.Fatalf("advance table %s lacks Hangul or measures spaces as zero", table)
+	defer vm.Close()
+	svg, err := renderNomnoml(context.Background(), vm, "[가나다라마바사 상자 Box]", testTheme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	box := regexp.MustCompile(`<rect x="0.0" y="0.0" height="[0-9.]+" width="([0-9.]+)" data-name=`).FindSubmatch(svg)
+	if box == nil {
+		t.Fatalf("nomnoml drew no classifier box: %s", svg)
+	}
+	width, _ := strconv.ParseFloat(string(box[1]), 64)
+	drawn := float64(faces.Face(700, false).MeasureText("가나다라마바사 상자 Box", 16).Width)
+	if measured := width - 16; math.Abs(measured-drawn) > 1 {
+		t.Fatalf("nomnoml sized the bold 12pt title %.3f px wide, the bundled faces draw it %.3f px wide", measured, drawn)
 	}
 }
 
 var mermaidEngines = sync.OnceValues(func() (*engines, error) {
-	e := &engines{}
+	e := newEngines(testFonts())
 	_, err := e.script(KindMermaid)
 	return e, err
 })

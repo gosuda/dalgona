@@ -8,6 +8,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"image/color"
+	"math"
 	"slices"
 	"strconv"
 	"sync"
@@ -20,6 +22,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 	"github.com/gosuda/dalgona/internal/dalgona/vtstate"
 )
 
@@ -48,12 +51,14 @@ type ptyServer struct {
 	bodies     map[string][]byte
 	listing    []terminalListing
 	problems   []string
+	launch     terminalLaunch
 }
 
 func newPTY() *ptyServer {
 	return &ptyServer{
 		done: make(chan struct{}), workspaces: newWorkspaceServer(), lease: "lease-1",
 		status: terminalStatus{State: "running", InputState: "ready"}, bodies: map[string][]byte{},
+		launch: terminalLaunch{Shell: "/bin/zsh", Sandbox: sandboxWorkspaceWrite},
 	}
 }
 
@@ -105,7 +110,7 @@ func (p *ptyServer) opened(writer bool) terminalOpened {
 	if writer {
 		att.WriterLease = p.lease
 	}
-	return terminalOpened{Identity: p.identity(), Attachment: att, Checkpoint: p.checkpointLocked(), Status: p.status}
+	return terminalOpened{Identity: p.identity(), Attachment: att, Checkpoint: p.checkpointLocked(), Status: p.status, Launch: p.launch}
 }
 
 func (p *ptyServer) attach(c call) (any, error) {
@@ -389,6 +394,41 @@ func TestTerminalOpensOnTheThreadsEndpointAndRestoresTheChunkedCheckpoint(t *tes
 	checkReplicaCursor(t, s, uint64(len("motd\r\n$ ")))
 	r.mustShow("Running · keys go to the terminal while it has focus")
 	pty.check(t)
+}
+
+func TestTerminalCardShowsTheAppliedShellAndSandbox(t *testing.T) {
+	for _, tc := range []struct {
+		launch terminalLaunch
+		want   string
+	}{
+		{terminalLaunch{Shell: "/bin/zsh", Sandbox: sandboxWorkspaceWrite}, "Sandbox: workspace-write."},
+		{terminalLaunch{Shell: "/usr/bin/fish", Sandbox: sandboxOff}, "Sandbox: off."},
+	} {
+		t.Run(tc.launch.Sandbox, func(t *testing.T) {
+			r, p, pty := terminalRig(t)
+			pty.mu.Lock()
+			pty.launch = tc.launch
+			pty.mu.Unlock()
+			r.startTerminal(p)
+			r.mustShow("Shell: " + tc.launch.Shell)
+			r.mustShow(tc.want)
+			pty.check(t)
+		})
+	}
+}
+
+func TestTerminalRefusesAnOpenWithoutTheAppliedSandbox(t *testing.T) {
+	r, p, pty := terminalRig(t)
+	pty.mu.Lock()
+	pty.launch = terminalLaunch{Shell: "/bin/zsh"}
+	pty.mu.Unlock()
+	r.click(p, "Start terminal")
+	r.settle(p, &p.work)
+	if p.session != nil || p.startErr == nil {
+		t.Fatalf("a terminal without a reported sandbox started (session %v, error %v)", p.session, p.startErr)
+	}
+	r.frame(p)
+	r.mustShow("did not report the applied shell and sandbox")
 }
 
 func TestTerminalWritesFocusedKeysInSequenceWithItsLeaseAndKeepsTab(t *testing.T) {
@@ -707,4 +747,56 @@ func TestTerminalPasteReadsTheNativeClipboardAndWritesItOnce(t *testing.T) {
 		t.Fatalf("one paste wrote %q", got)
 	}
 	pty.check(t)
+}
+
+func TestTerminalEscapeReachesTheProgramAndKeepsThePanelOpen(t *testing.T) {
+	r, p, pty := terminalRig(t)
+	r.startTerminal(p)
+	r.focus(p, &p.viewport)
+	r.key(p, key.NameEscape, 0)
+	r.frame(p)
+	r.awaitWrites(pty, "\x1b")
+	time.Sleep(20 * time.Millisecond)
+	r.frame(p)
+	if n := len(r.daemon.sent(methodTerminalDetach)); n != 0 {
+		t.Fatalf("Escape inside the terminal detached it %d times", n)
+	}
+	if r.closed != 0 || p.session == nil {
+		t.Fatalf("Escape inside the terminal dismissed the panel: closed=%d session=%v", r.closed, p.session != nil)
+	}
+	if !r.focused(&p.viewport) {
+		t.Fatal("Escape inside the terminal moved focus away from the viewport")
+	}
+	if got := pty.written(); !slices.Equal(got, []string{"\x1b"}) {
+		t.Fatalf("the program received %q, want one ESC", got)
+	}
+	pty.check(t)
+}
+
+func relativeLuminance(c color.NRGBA) float64 {
+	channel := func(v uint8) float64 {
+		s := float64(v) / 255
+		if s <= 0.04045 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
+}
+
+func TestTerminalANSIForegroundsReachTextContrastOnTheCanvas(t *testing.T) {
+	for _, name := range []theme.Name{theme.Night, theme.SoftNight, theme.Day, theme.SoftDay} {
+		p := name.Palette()
+		tp := terminalPalette(p)
+		if tp.Background != p.Canvas || tp.ANSI[0] != p.Canvas {
+			t.Fatalf("theme %v: the terminal ground and ANSI black must be the canvas", name)
+		}
+		ground := relativeLuminance(p.Canvas)
+		for i, c := range append(tp.ANSI[1:], tp.Foreground) {
+			hi, lo := max(relativeLuminance(c), ground), min(relativeLuminance(c), ground)
+			if ratio := (hi + 0.05) / (lo + 0.05); c.A != 0xff || ratio < 4.5 {
+				t.Errorf("theme %v: ANSI color %d %v has contrast %.2f on the canvas, want at least 4.5", name, i+1, c, ratio)
+			}
+		}
+	}
 }

@@ -152,6 +152,78 @@ func waitForCalls(t *testing.T, log string, want int) {
 	t.Fatalf("herdr never received %d calls", want)
 }
 
+func hangingHerdr(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	log := filepath.Join(dir, "argv.log")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + log + "\n" +
+		"if [ \"$2\" = report-agent ]; then exec sleep 30; fi\n" +
+		"if [ \"$2\" = split ]; then printf '{\"result\":{\"pane\":{\"pane_id\":\"pane-child\"}}}'; fi\n"
+	if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return log
+}
+
+func shortenHerdrTimeout(t *testing.T, limit time.Duration) {
+	t.Helper()
+	saved := herdrCallTimeout
+	herdrCallTimeout = limit
+	t.Cleanup(func() { herdrCallTimeout = saved })
+}
+
+func TestHerdrCommandTimesOut(t *testing.T) {
+	log := hangingHerdr(t)
+	shortenHerdrTimeout(t, 300*time.Millisecond)
+	var env app.CLIEnv
+	release := attachHerdr(t.Context(), &env, config.HerdrConfig{SubagentPanes: true}, herdrEnv)
+	defer release()
+	env.OnStatus(app.Status{State: "running", Seq: 1, ThreadID: "thread-a"})
+	waitForCalls(t, log, 1)
+	env.OnChildSpawned("thread-child", "/work")
+	waitForCalls(t, log, 3)
+}
+
+func TestHerdrExitWaitsThenCancelsThenReleases(t *testing.T) {
+	log := hangingHerdr(t)
+	limit := 300 * time.Millisecond
+	shortenHerdrTimeout(t, limit)
+	var env app.CLIEnv
+	release := attachHerdr(t.Context(), &env, config.HerdrConfig{}, herdrEnv)
+	const threads = 20
+	for i := range threads {
+		env.OnStatus(app.Status{State: "running", Seq: 1, ThreadID: "thread-" + strconv.Itoa(i)})
+	}
+	waitForCalls(t, log, 1)
+	begin := time.Now()
+	release()
+	waited := time.Since(begin)
+	if waited < limit || waited >= threads*limit/2 {
+		t.Fatalf("release took %v, want at least the %v wait and far less than %v of queued reports", waited, limit, threads*limit)
+	}
+	data, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if last := lines[len(lines)-1]; last != "pane release-agent pane-main --source dalgona --agent dalgona" {
+		t.Fatalf("last herdr call = %q, want the release:\n%s", last, data)
+	}
+}
+
+func TestHerdrDropsPaneRequestsBeyondSixtyFour(t *testing.T) {
+	t.Parallel()
+	worker := &herdrWorker{wake: make(chan struct{}, 1), pending: make(map[[2]string]app.Status)}
+	for i := range 65 {
+		worker.childSpawned("child-"+strconv.Itoa(i), "/work")
+	}
+	_, panes := worker.take()
+	if len(panes) != 64 || panes[0] != [2]string{"child-0", "/work"} || panes[63] != [2]string{"child-63", "/work"} {
+		t.Fatalf("queued %d panes (first %v, last %v), want child-0 through child-63", len(panes), panes[:min(1, len(panes))], panes[max(0, len(panes)-1):])
+	}
+}
+
 func TestHerdrSubagentPanesOffSkipsSplit(t *testing.T) {
 	fakeHerdr(t)
 	var env app.CLIEnv

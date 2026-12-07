@@ -26,6 +26,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	gmath "github.com/gosuda/dalgona/internal/dalgona/gui/figure/math"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -194,11 +195,15 @@ func mathDeps(t *testing.T) Deps {
 	if err != nil {
 		t.Fatal(err)
 	}
-	text, err := gmath.NewTextFont(fonts.Text...)
+	text, err := gmath.NewTextFont(platform.MathTextFaceData()...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Deps{Math: font, MathText: text}
+	figureText, err := figure.NewTextFaces(fonts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Deps{Math: font, MathText: text, FigureText: figureText}
 }
 
 func near(a, b float32) bool {
@@ -262,7 +267,7 @@ func TestSpilledOutputReadsItsReferenceAndCountsAllLines(t *testing.T) {
 				t.Fatalf("the row exposes the raw spill path in %q", l)
 			}
 		}
-		h.keyPress("O", key.ModShortcut)
+		h.keyPress("O", key.ModCtrl)
 		h.settle()
 		if f := h.tr.review.fields[1]; f.ref.Field != fieldSpill || f.total != 300000 {
 			t.Fatalf("the viewer pages field %q of %d bytes, want the whole spill", f.ref.Field, f.total)
@@ -400,4 +405,56 @@ func TestTimedOutRequestLabelsItsItemFromTheResolutions(t *testing.T) {
 		h.settle()
 		h.expect("Timed out")
 	})
+}
+
+func figureAboveTheReader() string {
+	var source strings.Builder
+	source.WriteString("Intro\n\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"240\" height=\"160\">\n<rect width=\"240\" height=\"160\" fill=\"#3366aa\"/>\n</svg>\n```\n\n")
+	for i := range 60 {
+		fmt.Fprintf(&source, "para %02d\n\n", i)
+	}
+	return source.String()
+}
+
+func (h *harness) firstVisibleText() (string, int) {
+	h.t.Helper()
+	best, text := -1, ""
+	for _, pl := range h.tr.panes[h.key].placed {
+		if pl.layout == nil || pl.y < 0 || (best >= 0 && pl.y >= best) {
+			continue
+		}
+		best, text = pl.y, pl.layout.Text[pl.layout.Row.Start:pl.layout.Row.End]
+	}
+	if best < 0 {
+		h.t.Fatal("no text row is visible")
+	}
+	return text, best
+}
+
+func TestFigureResultAboveTheReaderKeepsTheAnchorWithinOnePixel(t *testing.T) {
+	hub := rendererHub(t)
+	withTranscriptLive(t, Deps{}, assistantTurn(figureAboveTheReader()), func(t *testing.T, h *harness) {
+		p := h.tr.panes[h.key]
+		h.scroll(-1e6)
+		h.scroll(260)
+		text, before := h.firstVisibleText()
+		if p.vp.Following() || !strings.HasPrefix(text, "para") {
+			t.Fatalf("setup: reader at %q, following %t", text, p.vp.Following())
+		}
+		h.tr.deps.Figures = hub
+		h.frameUntil("the figure result", func() bool { return figureDrawn(h.tr) })
+		after := h.placedText(text).y
+		if d := after - before; d > 1 || d < -1 {
+			t.Fatalf("the figure result above moved %q from y=%d to y=%d", text, before, after)
+		}
+	})
+}
+
+func figureDrawn(tr *Transcript) bool {
+	for _, s := range tr.figures {
+		if s.canvas != nil {
+			return true
+		}
+	}
+	return false
 }

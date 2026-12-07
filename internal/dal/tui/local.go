@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -20,6 +21,7 @@ type localMachine struct {
 	dial      func(context.Context) (io.ReadWriteCloser, error)
 	events    MachineEvents
 	conn      *rpc.Conn
+	read      *readWatch
 	phase     string
 	announced chan struct{}
 }
@@ -74,7 +76,8 @@ func (s *localMachine) connect() (rpc.InitializeResult, error) {
 		s.mu.Unlock()
 		return initialized, errors.Join(s.ctx.Err(), raw.Close())
 	}
-	conn := rpc.Dial(s.ctx, raw, s)
+	s.read = &readWatch{ReadWriteCloser: raw}
+	conn := rpc.Dial(s.ctx, s.read, s)
 	s.conn = conn
 	s.mu.Unlock()
 	params := rpc.InitializeParams{ClientInfo: rpc.ClientInfo{Name: "dalgona", Title: "dalgona TUI", Version: clientVersion()}}
@@ -98,7 +101,24 @@ func (s *localMachine) change(phase string, initialized rpc.InitializeResult, er
 
 func (s *localMachine) watch() {
 	<-s.conn.Done()
-	s.change("offline", rpc.InitializeResult{}, io.ErrClosedPipe)
+	cause := io.ErrClosedPipe
+	if failed := s.read.failed.Load(); failed != nil {
+		cause = *failed
+	}
+	s.change("offline", rpc.InitializeResult{}, cause)
+}
+
+type readWatch struct {
+	io.ReadWriteCloser
+	failed atomic.Pointer[error]
+}
+
+func (w *readWatch) Read(p []byte) (int, error) {
+	n, err := w.ReadWriteCloser.Read(p)
+	if err != nil {
+		w.failed.CompareAndSwap(nil, &err)
+	}
+	return n, err
 }
 
 func (s *localMachine) Disconnect(id string) error {

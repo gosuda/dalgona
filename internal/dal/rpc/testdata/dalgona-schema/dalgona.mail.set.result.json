@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/mail/set result",
+  "type": "object",
+  "required": ["runOnMail", "pending", "autoTurns", "heldReason"],
+  "properties": {
+    "runOnMail": {"type": "boolean"},
+    "pending": {"type": "integer", "minimum": 0},
+    "autoTurns": {"type": "integer", "minimum": 0, "maximum": 4},
+    "heldReason": {"type": "string"}
+  }
+}

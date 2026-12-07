@@ -243,7 +243,8 @@ A text-validation failure MUST NOT become a declined, cancelled, skipped, or ans
 It MUST NOT change the question's request id, original deadline, or other subscribers.
 The transport MUST keep the response waiter pending and send the correction warning defined in [Protocol](protocol.md#server-requests).
 The user MAY correct the draft and answer the same pending request.
-First-party clients MUST retain their question card until `serverRequest/resolved`, including after they send an answer.
+After a first-party client sends a response that carries answers, it MUST retain its question card until `serverRequest/resolved`.
+A dismissal sends empty answers. A client MAY close the card when it sends a dismissal, before `serverRequest/resolved`.
 Their typed question lifecycle MUST retain the ability to send a corrected response after that first send.
 Each correction MUST use the original request id and follow a matching correction warning.
 Sending a response MUST NOT release the draft, card, or response sender while the question remains pending.
@@ -287,7 +288,9 @@ A call to `ask` in a subagent MUST complete with the error `Tool ask not found`.
 
 Recovery MUST NOT ask an open question again. It MUST complete the call as interrupted, as the recovery table of [recovery.md](recovery.md) states.
 
-The rule MUST be enforced by `withThreadTools` in `internal/dal/agent/spawn.go`. `TestAskToolOnlyOnTopLevelThreads` and `TestAskToolInDal` in `internal/dal/agent/ask_tool_test.go` check it.
+The subagent rule MUST be enforced by `withThreadTools` in `internal/dal/agent/spawn.go`. `TestAskToolOnlyOnTopLevelThreads` and `TestAskToolInDal` in `internal/dal/agent/ask_tool_test.go` check it.
+
+An advisor thread MUST run only on its fixed tool set. `Host.Start` MUST reject an advisor thread without `Tools` with `ErrNeedsOverrides`. `Thread.buildTools` MUST NOT call `withThreadTools` for a fixed tool set. `TestAskToolAbsentFromAdvisorThread` in `internal/dal/agent/ask_tool_test.go` checks this rule.
 
 ## Input acceptance cases
 

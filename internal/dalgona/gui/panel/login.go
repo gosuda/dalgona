@@ -33,6 +33,7 @@ type loginPanel struct {
 	loaded      bool
 	listErr     string
 	recheck     bool
+	rechecked   bool
 	retry       Button
 	choices     []Choice
 	picked      string
@@ -162,8 +163,8 @@ func (l *loginPanel) update(gtx layout.Context, s *scene) {
 }
 
 func (l *loginPanel) finish(s *scene) {
-	if l.flow.uncertain && !l.recheck {
-		l.recheck = true
+	if l.flow.uncertain && !l.rechecked {
+		l.recheck, l.rechecked = true, true
 		l.reload(s)
 	}
 	if !l.flow.ended || l.handled {
@@ -285,7 +286,7 @@ func keyProblem(key string) string {
 }
 
 func (l *loginPanel) start(s *scene, d authDescriptor, flow string) {
-	l.done, l.handled, l.openErr = "", false, ""
+	l.done, l.handled, l.openErr, l.rechecked = "", false, "", false
 	l.flow.begin(s, l.endpoint, d.Target, flow)
 }
 

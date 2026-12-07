@@ -17,6 +17,23 @@ type openWork struct {
 	asked    chan requestAnswer
 }
 
+type localCatalog struct{ Machines }
+
+func (localCatalog) Endpoints() []Machine {
+	return []Machine{{ID: localMachineID, Label: localMachineID, Kind: localMachineID, Phase: "connected"}}
+}
+
+func loseLink(t *testing.T, m model, cause error) model {
+	t.Helper()
+	root, err := newMachineModel(localCatalog{}, Options{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root.active.model = m
+	root.Update(MachinePhase{Link: localLink(), Phase: "offline", Err: cause})
+	return root.active.model
+}
+
 func liveRowText(m model) string {
 	return strings.Join(strings.Fields(stripANSI(m.liveRow())), " ")
 }
@@ -79,7 +96,7 @@ func TestDisconnectClearsRetryWaitAndCards(t *testing.T) {
 	t.Parallel()
 	m, work := waitingModel(t)
 
-	m, _ = drive(t, m, disconnectedMsg{err: errors.New("EOF")})
+	m = loseLink(t, m, errors.New("EOF"))
 
 	if m.thread.state != stateDisconnected {
 		t.Fatalf("state = %q, want %q", m.thread.state, stateDisconnected)
@@ -107,7 +124,7 @@ func TestDisconnectKeepsQueueAndDraft(t *testing.T) {
 	t.Parallel()
 	m, _ := waitingModel(t)
 
-	m, _ = drive(t, m, disconnectedMsg{err: errors.New("EOF")})
+	m = loseLink(t, m, errors.New("EOF"))
 
 	if len(m.queue) != 1 || m.input.composer.Value() != "half a sentence" {
 		t.Fatalf("follow-up queue %q and draft %q, want both kept", queuedTexts(m.queue), m.input.composer.Value())
@@ -117,7 +134,7 @@ func TestDisconnectKeepsQueueAndDraft(t *testing.T) {
 func TestEscAfterDisconnectShowsNoticeAndSendsNoInterrupt(t *testing.T) {
 	t.Parallel()
 	m, work := waitingModel(t)
-	m, _ = drive(t, m, disconnectedMsg{err: errors.New("EOF")})
+	m = loseLink(t, m, errors.New("EOF"))
 
 	m, command := drive(t, m, press(tea.KeyEscape, 0, ""))
 	if command != nil {
@@ -140,7 +157,7 @@ func TestDisconnectReplacesPendingKeyHint(t *testing.T) {
 		t.Fatalf("setup: hint %q, want the interrupt hint", m.hint.pending)
 	}
 
-	m, _ = drive(t, m, disconnectedMsg{err: errors.New("EOF")})
+	m = loseLink(t, m, errors.New("EOF"))
 
 	row := liveRowText(m)
 	if strings.Contains(row, "Esc again to interrupt") || !strings.Contains(row, connectionLostRow) {

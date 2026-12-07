@@ -23,9 +23,14 @@ type preparedInput struct {
 	settings       Settings
 	verbatim       bool
 	expectedTurnID string
+	mailHop        uint8
 }
 
 func (t *Thread) Submit(ctx context.Context, in Input) error {
+	return t.submitAt(ctx, in, 0)
+}
+
+func (t *Thread) submitAt(ctx context.Context, in Input, mailHop uint8) error {
 	if err := (textinput.Field{Name: "input"}).Check(in.Text); err != nil {
 		return err
 	}
@@ -42,6 +47,7 @@ func (t *Thread) Submit(ctx context.Context, in Input) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	prepared.mailHop = mailHop
 	return askErr(ctx, t, func(a *actor) error { return a.submit(ctx, prepared) })
 }
 
@@ -143,14 +149,14 @@ func (a *actor) submit(ctx context.Context, in preparedInput) error {
 		a.autoContinue = a.autoContinue || err == nil
 		return err
 	}
-	return a.submitTurn(ctx, message)
+	return a.submitTurn(ctx, message, in.mailHop)
 }
 
-func (a *actor) submitTurn(ctx context.Context, message event.UserMessage) error {
+func (a *actor) submitTurn(ctx context.Context, message event.UserMessage, inherited uint8) error {
 	turnID := newID("turn-")
 	message.TurnID, message.Kind = turnID, string(InputPrompt)
 	pending := pendingMail(a.state.Mail)
-	batch := []event.Event{event.TurnStarted{TurnID: turnID, MailHop: pendingMailHop(pending)}, message}
+	batch := []event.Event{event.TurnStarted{TurnID: turnID, MailHop: max(inherited, pendingMailHop(pending))}, message}
 	if a.state.Mail != nil && (a.state.Mail.AutoTurns > 0 || a.state.Mail.Held) {
 		batch = append(batch, event.MailHumanReset{TurnID: turnID})
 	}
@@ -296,7 +302,30 @@ func (a *actor) forkSource(lastTurn string) forkSource {
 			return forkSource{err: notOnPathError(lastTurn)}
 		}
 	}
-	return forkSource{created: a.t.created, bound: a.state.Runner, events: path[:end]}
+	events := forkEvents(a.records, path[:end], a.forkMailPrompts(path[:end]))
+	return forkSource{created: a.t.created, bound: a.state.Runner, events: events}
+}
+
+func forkEvents(records, path []event.Seqd, mailPrompts map[string]string) []event.Seqd {
+	events := make([]event.Seqd, 0, len(path))
+	for _, item := range records {
+		if len(path) == 0 {
+			break
+		}
+		if item.Seq == path[0].Seq {
+			if message, ok := item.Event.(event.UserMessage); ok {
+				message.Text = cmp.Or(mailPrompts[message.ItemID], message.Text)
+				item.Event = message
+			}
+			events, path = append(events, item), path[1:]
+			continue
+		}
+		switch item.Event.(type) {
+		case event.PromptBase, event.MemoryUpdated:
+			events = append(events, item)
+		}
+	}
+	return events
 }
 
 func forkEnd(path []event.Seqd, completedSeq uint64) int {
@@ -317,8 +346,16 @@ func forkBatch(created event.SessionCreated, source forkSource) []event.Event {
 	renumbered := make(map[uint64]uint64, len(source.events))
 	for _, item := range source.events {
 		switch value := item.Event.(type) {
-		case event.SessionCreated, event.RunnerBound:
+		case event.SessionCreated, event.RunnerBound,
+			event.MailOutgoing, event.MailReceived, event.MailConsumed, event.MailSettled, event.MailRunSet,
+			event.MailAutoStarted, event.MailHumanReset, event.MailHopAdvanced, event.MailHeld:
 			continue
+		case event.TurnStarted:
+			value.MailHop = 0
+			batch = append(batch, value)
+		case event.ChildSpawned:
+			value.MailHop = 0
+			batch = append(batch, value)
 		case event.Compaction:
 			value.FirstKeptSeq = firstKeptAfter(renumbered, value.FirstKeptSeq, uint64(len(batch))+1)
 			batch = append(batch, value)

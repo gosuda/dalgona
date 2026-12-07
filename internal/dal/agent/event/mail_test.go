@@ -41,7 +41,7 @@ func TestMailCodecRoundTrip(t *testing.T) {
 		event.MailAutoStarted{TurnID: "t2"},
 		event.MailHumanReset{TurnID: "t3"},
 		event.MailHopAdvanced{TurnID: "t4", Hop: 5},
-		event.MailHeld{Reason: "turn_failed_or_interrupted"},
+		event.MailHeld{Reason: "Mail held: 4 automatic mail turns reached; send a message to continue"},
 		event.TurnStarted{TurnID: "t5", MailHop: 3},
 		event.ChildSpawned{CallID: "c", ChildID: "ch", Runner: "local", MailHop: 4},
 	}
@@ -118,6 +118,7 @@ func TestMailValidateRejectsMalformed(t *testing.T) {
 		{"hop advanced zero", event.MailHopAdvanced{TurnID: "t", Hop: 0}},
 		{"hop advanced over", event.MailHopAdvanced{TurnID: "t", Hop: 9}},
 		{"held bad reason", event.MailHeld{Reason: "other"}},
+		{"held retired reason", event.MailHeld{Reason: "turn_failed_or_interrupted"}},
 		{"auto started no turn", event.MailAutoStarted{}},
 		{"human reset no turn", event.MailHumanReset{}},
 		{"turn mail_hop over", event.TurnStarted{TurnID: "t", MailHop: 9}},
@@ -212,7 +213,7 @@ func foldMailLifecycleState(t *testing.T, inbox, sent event.MailMessage) event.S
 		event.MailRunSet{Enabled: true},
 		event.MailAutoStarted{TurnID: "t2"},
 		event.MailAutoStarted{TurnID: "t3"},
-		event.MailHeld{Reason: "turn_failed_or_interrupted"},
+		event.MailHeld{Reason: "Mail held: 4 automatic mail turns reached; send a message to continue"},
 	)
 	if err != nil {
 		t.Fatalf("Fold mail lifecycle: %v", err)
@@ -226,7 +227,7 @@ func assertMailLifecycleFlags(t *testing.T, state event.State, inbox event.MailM
 	if mail == nil {
 		t.Fatal("state.Mail is nil")
 	}
-	if !mail.RunOnMail || mail.AutoTurns != 2 || !mail.Held || mail.HeldReason != "turn_failed_or_interrupted" {
+	if !mail.RunOnMail || mail.AutoTurns != 2 || !mail.Held || mail.HeldReason != "Mail held: 4 automatic mail turns reached; send a message to continue" {
 		t.Fatalf("mail flags = %#v", mail)
 	}
 	if mail.TurnHops["t1"] != 3 {

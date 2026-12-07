@@ -53,5 +53,5 @@ var presetPrices = map[string]Price{
 	"anthropic/claude-fable-5-1":   {InputMicros: 10_000_000, OutputMicros: 50_000_000, CacheReadMicros: 250_000, CacheWriteMicros: 12_500_000},
 	"google/gemini-3.8-flash":      {InputMicros: 750_000, OutputMicros: 3_750_000, CacheReadMicros: 75_000, CacheWriteMicros: 750_000},
 	"google/gemini-3.5-flash-lite": {InputMicros: 300_000, OutputMicros: 2_500_000, CacheReadMicros: 30_000, CacheWriteMicros: 300_000},
-	"google/gemini-4-argon":        {InputMicros: 2_000_000, OutputMicros: 10_000_000, CacheReadMicros: 100_000, CacheWriteMicros: 2_000_000},
+	"google/gemini-4-argon":        {InputMicros: 4_000_000, OutputMicros: 20_000_000, CacheReadMicros: 200_000, CacheWriteMicros: 4_000_000},
 }

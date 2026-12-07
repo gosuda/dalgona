@@ -55,6 +55,36 @@ func TestSteerNoteReachesNextRequest(t *testing.T) {
 	}
 }
 
+func TestContinueReachingBusyPrimaryFollowsRunningRow(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		severity string
+		want     Delivery
+	}{
+		{severity: "nit", want: DeliveryAside},
+		{severity: "concern", want: DeliverySteer},
+		{severity: "blocker", want: DeliverySteer},
+	}
+	for _, test := range cases {
+		t.Run(test.severity, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			gate := make(chan struct{})
+			h.model.push(response{body: sseText("working"), gate: gate}, text("done"))
+			thread := h.start()
+			h.submit(thread, "do it")
+			h.waitRequests(1)
+			note := Note{Advisor: "advisor", Severity: test.severity, Text: "look again", ReviewSeq: 1, Delivery: DeliveryContinue}
+			delivery, err := thread.Deliver(t.Context(), note)
+			close(gate)
+			if err != nil || delivery != test.want {
+				t.Fatalf("delivery = %q, %v, want %q", delivery, err, test.want)
+			}
+			h.waitIdle(thread)
+		})
+	}
+}
+
 type boundaryLog struct {
 	mu    sync.Mutex
 	items []Boundary

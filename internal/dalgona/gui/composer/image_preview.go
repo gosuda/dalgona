@@ -20,23 +20,32 @@ import (
 
 const chipThumbnailSize = theme.Space8
 
+type chipPicture struct {
+	job   uint64
+	key   figure.PreviewKey
+	paint *figure.ImagePaint
+}
+
 type chipImage struct {
 	data    []byte
 	format  figure.ImageFormat
 	details string
 	err     error
-	job     uint64
-	key     figure.PreviewKey
-	picture *figure.ImagePaint
+	thumb   chipPicture
+	full    chipPicture
 }
 
-func (img *chipImage) inspect(c state.Attachment) {
+func (img *chipImage) load(c state.Attachment) bool {
 	if img.data == nil {
 		_, payload, _ := strings.Cut(c.URL, ";base64,")
 		img.data, img.err = base64.StdEncoding.DecodeString(payload)
-		if img.err != nil {
-			return
-		}
+	}
+	return img.err == nil
+}
+
+func (img *chipImage) inspect(c state.Attachment) {
+	if !img.load(c) {
+		return
 	}
 	header, err := figure.InspectImage(img.data)
 	if err != nil {
@@ -47,7 +56,7 @@ func (img *chipImage) inspect(c state.Attachment) {
 	img.details = fmt.Sprintf("%s · %s · %d × %d pixels · %s", c.Name, strings.ToUpper(header.Format.String()), header.Width, header.Height, byteSize(len(img.data)))
 }
 
-func (d *Dock) chipImage(gtx layout.Context, c state.Attachment) *chipImage {
+func (d *Dock) chipImage(gtx layout.Context, c state.Attachment, open bool) *chipImage {
 	if c.Kind != state.AttachmentImage {
 		return nil
 	}
@@ -59,36 +68,53 @@ func (d *Dock) chipImage(gtx layout.Context, c state.Attachment) *chipImage {
 	if img.format == 0 && img.err == nil {
 		img.inspect(c)
 	}
-	if hub := d.host.Figures; hub != nil && img.err == nil {
-		img.advance(gtx, hub.Supervisor, c)
+	if hub := d.host.Figures; hub != nil {
+		img.refresh(gtx, hub.Supervisor, c, open)
 	}
 	return img
 }
 
-func (img *chipImage) advance(gtx layout.Context, sup *figure.Supervisor, c state.Attachment) {
+func (img *chipImage) refresh(gtx layout.Context, sup *figure.Supervisor, c state.Attachment, open bool) {
+	if !open {
+		img.full.drop(sup)
+	}
+	if img.err == nil {
+		img.advance(gtx, sup, c, &img.thumb, float64(chipThumbnailSize))
+	}
+	if img.err == nil && open {
+		img.advance(gtx, sup, c, &img.full, float64(gtx.Constraints.Max.X)/float64(gtx.Metric.PxPerDp))
+	}
+	if img.thumb.job != 0 && (!open || img.full.job != 0) {
+		img.data = nil
+	}
+}
+
+func (img *chipImage) advance(gtx layout.Context, sup *figure.Supervisor, c state.Attachment, p *chipPicture, side float64) {
 	switch {
-	case img.job == 0:
-		img.submit(gtx, sup)
-	case img.picture == nil:
-		img.collect(gtx, sup, c)
-	case !sup.Pixels().HasPreview(img.key):
-		img.reload(sup, c)
+	case p.job == 0:
+		img.submit(gtx, sup, c, p, side)
+	case p.paint == nil:
+		img.collect(gtx, sup, p)
+	case !sup.Pixels().HasPreview(p.key):
+		p.drop(sup)
 		gtx.Execute(op.InvalidateCmd{})
 	}
 }
 
-func (img *chipImage) submit(gtx layout.Context, sup *figure.Supervisor) {
-	side := float64(chipThumbnailSize)
+func (img *chipImage) submit(gtx layout.Context, sup *figure.Supervisor, c state.Attachment, p *chipPicture, side float64) {
+	if !img.load(c) {
+		return
+	}
 	job, _, err := sup.Image(figure.ImageRequest{Format: img.format, Data: img.data, Scale: float64(gtx.Metric.PxPerDp), Viewport: [2]float64{side, side}, Visible: true})
 	if errors.Is(err, figure.ErrWaiting) {
 		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(theme.MotionQuick)})
 		return
 	}
-	img.job, img.err, img.data = job, err, nil
+	p.job, img.err = job, err
 }
 
-func (img *chipImage) collect(gtx layout.Context, sup *figure.Supervisor, c state.Attachment) {
-	o, ok := sup.ImageResult(img.job)
+func (img *chipImage) collect(gtx layout.Context, sup *figure.Supervisor, p *chipPicture) {
+	o, ok := sup.ImageResult(p.job)
 	if !ok {
 		return
 	}
@@ -96,37 +122,44 @@ func (img *chipImage) collect(gtx layout.Context, sup *figure.Supervisor, c stat
 		img.err = o.Err
 		return
 	}
-	p, ok := sup.Pixels().Preview(o.Preview)
+	preview, ok := sup.Pixels().Preview(o.Preview)
 	if !ok {
-		img.reload(sup, c)
+		p.drop(sup)
 		gtx.Execute(op.InvalidateCmd{})
 		return
 	}
-	img.key, img.picture = o.Preview, figure.NewImagePaint(p)
+	p.key, p.paint = o.Preview, figure.NewImagePaint(preview)
 }
 
-func (img *chipImage) reload(sup *figure.Supervisor, c state.Attachment) {
-	sup.ReleaseImage(img.job)
-	*img = chipImage{}
-	img.inspect(c)
+func (p *chipPicture) drop(sup *figure.Supervisor) {
+	if p.job != 0 {
+		sup.ReleaseImage(p.job)
+	}
+	*p = chipPicture{}
 }
 
 func (img *chipImage) thumbnail(gtx layout.Context, palette theme.Palette, name string) layout.Dimensions {
 	side := dp(gtx, chipThumbnailSize)
 	box := gtx.Constraints.Constrain(image.Pt(side, side))
 	gtx.Constraints = layout.Exact(box)
-	if img.picture == nil {
+	if img.thumb.paint == nil {
 		giodraw.FillRRect(gtx, palette.Tone, image.Rectangle{Max: box}, dp(gtx, theme.RadiusTag))
 		return layout.Dimensions{Size: box}
 	}
 	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return img.picture.Layout(gtx, box, "Thumbnail of "+name)
+		return img.thumb.paint.Layout(gtx, box, "Thumbnail of "+name)
 	})
 }
 
+func (img *chipImage) preview(gtx layout.Context, name string) layout.Dimensions {
+	side := gtx.Constraints.Max.X
+	return img.full.paint.Layout(gtx, image.Pt(side, side), "Preview of "+name)
+}
+
 func (d *Dock) releaseChip(id string) {
-	if img := d.attach.images[id]; img != nil && img.job != 0 {
-		d.host.Figures.Supervisor.ReleaseImage(img.job)
+	if img, hub := d.attach.images[id], d.host.Figures; img != nil && hub != nil {
+		img.thumb.drop(hub.Supervisor)
+		img.full.drop(hub.Supervisor)
 	}
 	delete(d.attach.images, id)
 	delete(d.attach.shown, id)

@@ -31,7 +31,7 @@ Every component in [native-components.md](native-components.md) MUST appear in t
 |A, architecture|Race tests, lifecycle faults, bounded queues, reconnect, stale results, and import checks.|
 |R, protocol|Schema validation, server and client conformance, old-client compatibility, resource limits, and authorization failures.|
 |V, design|Token conformance, measured geometry, keyboard behavior, font fallback, and native visual inspection.|
-|C01-C43, web component mapping|Behavior tests for each mapped component and its loading, empty, failure, cancellation, and success states.|
+|C01-C43 and C52, web component mapping|Behavior tests for each mapped component and its loading, empty, failure, cancellation, and success states.|
 |C44-C51, native additions|Thread management, endpoints, runners, MCP, files, terminal, diagnostics, and consented reporting.|
 |D, documents|Selection, copy, layout, renderer limits, diagram and math fixtures, image bounds, and terminal behavior.|
 |P, platforms|OS dialogs, menus, notifications, IME, accessibility, installation, updates, and uninstall.|
@@ -50,7 +50,7 @@ Fault injection MUST act at the stream or operation boundary, not bypass product
 |Exceed the wire limit|The connection fails with a bounded diagnostic and no partial mutation.|
 |Reuse an item ID in another turn|Both rows remain distinct, and each delta reaches its own row.|
 |Reuse a thread ID on another endpoint|Each lane keeps a distinct thread. Drafts, credentials, history, requests, and paths remain separated.|
-|Reuse an operation ID on another endpoint|Each receipt remains keyed by its EndpointID. Reconciliation reads only the owning endpoint's receipt.|
+|Send mutations on two endpoints|The client mints a new UUIDv7 operation ID for each mutation. Retry, Check, Dismiss, and Restore find the mutation by its operation ID. Reconciliation and Check read only the owning endpoint's receipt.|
 |Stream turns on two endpoints, then lose one|Its projections become read-only. After its retry ladder it is Offline. The other endpoint continues streaming and sending.|
 |Connect a ninth endpoint with an eligible connected session|The least-recently-used session without attachments or calls in flight enters Idle. Live transports never exceed eight.|
 |Connect a ninth endpoint when every session has attachments|Admission reports capacity without closing a session or exceeding eight live transports.|
@@ -63,6 +63,7 @@ Fault injection MUST act at the stream or operation boundary, not bypass product
 |Buffer deltas while two thread snapshots are pending|The client preserves envelope boundaries and filters each thread by its own cut after validating global continuity.|
 |Receive an invalid envelope spanning a snapshot cut|The client resynchronizes without applying a guessed suffix or duplicating snapshot text.|
 |Resume or fork a large conversation|Bootstrap responses and notifications remain bounded. Existing content arrives only through paged history.|
+|Send ten images with long names and alternative text|The user item carries its image entries as a `content` reference. The native stream stays open, and the GUI shows each image.|
 |Complete a message larger than the mailbox|Live delivery carries bounded headers and immutable content references without hydrating the full message or reconnecting repeatedly.|
 |Split one turn across history pages|Merging pages preserves every item and distinguishes partial from complete turns.|
 |Expire a history token during paging|The client reports expiry and reopens an authoritative snapshot without mixing page generations.|
@@ -131,6 +132,10 @@ T08. The test inventory MUST enumerate the 43 source components from the [compon
 Each mapping MUST name a native behavior test or a documented native manual test.
 Grouping several components in one test is valid only when each behavior has an independent assertion.
 
+The inventory is the `componentInventory` table in `internal/dalgona/gui/inventory_test.go`.
+Its tests fail when the table and the component mapping list different components.
+They also fail when the table names a test function that does not exist.
+
 Required component scenarios include the following cases.
 
 - Open each panel from its documented command and keyboard route.
@@ -192,6 +197,8 @@ Copy, save, zoom, and accessible descriptions MUST work for each supported image
 ## Workspace and terminal authority
 
 T13. File operations MUST run against local, thread-box, and daemon-in-box fixtures.
+The daemon-in-box fixture MUST connect to the daemon in the box through the box bridge endpoint `sandboxsvc.Bridge`.
+When the host cannot make the box, the fixture MUST skip and MUST name the missing capability.
 The same textual path on two endpoints MUST never identify the same resource implicitly.
 An offline remote fixture MUST refuse local-filesystem fallback while another endpoint remains operational.
 Tests MUST cover symlink escape, traversal, stale revisions, concurrent writes, removed roots, cancellation, and disconnected runners.
@@ -306,6 +313,15 @@ Each result MUST include cold and warm runs where caching changes the operation.
 |Cancel a figure|A renderer input that exceeds its declared deadline.|The process exits within the worker termination grace period. The editor remains usable.|
 |Repeat navigation|Open and close 1,000 distinct thread views.|Subscriptions, goroutines, native objects, and caches return to their declared bounds.|
 
+`BenchmarkScrollTranscript` and `BenchmarkInspectDiff` in `internal/dalgona/gui/document` drive the scroll and diff workloads without a display.
+Each benchmark reports p95 and p99 frame time, allocations, and the retained Go heap.
+`BenchmarkOpenHistory` in `internal/dalgona/gui/state` drives the history workload for the first page and for all pages.
+`BenchmarkMarkdownFrameAtBound` in `internal/dalgona/gui/document` parses and appends one Markdown message at the byte bound of D04 in [documents](native-documents.md).
+`BenchmarkMarkdownFrameWithWorker` measures the frame part of each Markdown step at the same bound when the step goes to the parse worker.
+These benchmarks measure the document owner and the state owner only.
+They do not measure Gio frames, process memory, worker memory, or GPU memory.
+The other fixtures have no benchmark.
+
 T22. CPU time, wall time, Go heap, process memory, worker memory, and GPU memory MUST be reported separately.
 The measurement MUST include the renderer workers when reporting total application memory.
 No fixed memory figure may exclude growing caches or retained transcript text without naming that exclusion.
@@ -329,6 +345,9 @@ They MUST verify asset and license inclusion, package signatures, and the declar
 The headless release and remote box artifacts MUST pass their existing build checks.
 
 `just desktop-package` assembles the `.deb` on Linux, the universal `.dmg` on macOS, and the x64 or Arm64 `.msi` on matching Windows hardware.
+The Linux recipe extracts the built `.deb` and checks its files.
+It checks that both executables record the `HEAD` commit as their build revision.
+It fails when the linked libraries of an executable name a web engine.
 The macOS recipe requires Xcode, `DALGONA_MACOS_SIGN_IDENTITY` for a Developer ID Application identity, and `DALGONA_MACOS_NOTARY_PROFILE` for an existing `notarytool` keychain profile.
 It checks both Mach-O slices, app and image signatures and notarization tickets, and resources in the mounted image.
 The Windows recipe requires WiX 5 or later and Windows SDK SignTool.

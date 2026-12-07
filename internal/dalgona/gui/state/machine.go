@@ -14,6 +14,7 @@ import (
 const (
 	defaultSubscriptions = 8
 	methodResolved       = "serverRequest/resolved"
+	methodStatus         = "thread/status/changed"
 	resolutionTimedOut   = "timedOut"
 	resolutionAnswered   = "answered"
 )
@@ -33,6 +34,7 @@ type machine struct {
 	slots      map[CallID]*callSlot
 	keywords   map[DraftKey]*keywordState
 	started    map[WindowID]ThreadKey
+	frames     map[WindowID]WindowFrame
 	meta       map[ThreadKey]threadMeta
 	unsaved    map[DraftKey]bool
 	workspaces map[workspaceKey]*workspace
@@ -54,6 +56,7 @@ type endpointState struct {
 	live       bool
 	connecting bool
 	seq        sequencer
+	statuses   map[string]uint64
 	threads    map[string]*threadState
 	responders map[string]*responder
 	workers    int
@@ -81,6 +84,7 @@ type threadState struct {
 	queue    []envelope
 	fetching uint64
 	err      error
+	pageErr  error
 	missing  bool
 	starting string
 	pages    pageStore
@@ -99,6 +103,7 @@ func newMachine() *machine {
 		slots:      map[CallID]*callSlot{},
 		keywords:   map[DraftKey]*keywordState{},
 		started:    map[WindowID]ThreadKey{},
+		frames:     map[WindowID]WindowFrame{},
 		meta:       map[ThreadKey]threadMeta{},
 		unsaved:    map[DraftKey]bool{},
 		workspaces: map[workspaceKey]*workspace{},
@@ -185,7 +190,7 @@ func (m *machine) connected(ep *endpointState, c client.PhaseChange) {
 	m.retire(ep)
 	ep.phase, ep.link, ep.stream, ep.caps = client.PhaseConnected, c.Link, c.Native.StreamID, c.Capabilities
 	ep.err, ep.lost, ep.live = nil, false, true
-	ep.seq = newSequencer()
+	ep.seq, ep.statuses = newSequencer(), map[string]uint64{}
 	for _, ts := range m.sortedThreads(ep) {
 		m.open(ep, ts)
 	}
@@ -226,6 +231,7 @@ func (m *machine) retire(ep *endpointState) {
 func (m *machine) resync(ep *endpointState, cause error) {
 	m.retire(ep)
 	ep.err, ep.lost = cause, true
+	m.notify(Notice{Endpoint: ep.id, Text: fmt.Sprintf("%s restarted its event stream: %v", m.label(ep.id), cause)})
 	m.emit(resyncEffect{endpoint: ep.id})
 }
 
@@ -299,6 +305,9 @@ func (m *machine) intake(ep *endpointState, e envelope) {
 }
 
 func (m *machine) deliver(ep *endpointState, e envelope) error {
+	if ep.superseded(e) {
+		e.method, e.params = "", nil
+	}
 	m.track(ep, e)
 	m.updateLane(ep, e)
 	ts := m.route(ep, e)
@@ -310,6 +319,18 @@ func (m *machine) deliver(ep *endpointState, e envelope) error {
 		return err
 	}
 	return m.applyLive(ep, ts, e)
+}
+
+func (ep *endpointState) superseded(e envelope) bool {
+	if e.method != methodStatus || e.params == nil {
+		return false
+	}
+	note, err := decode[rpc.ThreadStatusChangedNotification](e.params)
+	if err != nil || note.Seq < ep.statuses[e.thread] {
+		return err == nil
+	}
+	ep.statuses[e.thread] = note.Seq
+	return false
 }
 
 func (m *machine) route(ep *endpointState, e envelope) *threadState {
@@ -354,11 +375,19 @@ func (m *machine) applyLive(ep *endpointState, ts *threadState, e envelope) erro
 	if ts.fetching == 0 && len(ts.queue) == 0 && e.content == nil {
 		return m.applyProjection(ep, ts, e)
 	}
-	if len(ts.queue) >= mailboxEvents {
+	if len(ts.queue) >= mailboxEvents || queuedBytes(ts.queue)+e.size() > mailboxBytes {
 		return errMailbox
 	}
 	ts.queue = append(ts.queue, e)
 	return m.drainQueue(ep, ts)
+}
+
+func queuedBytes(queue []envelope) int {
+	n := 0
+	for _, e := range queue {
+		n += e.size()
+	}
+	return n
 }
 
 func (m *machine) drainQueue(ep *endpointState, ts *threadState) error {
@@ -414,14 +443,21 @@ func (m *machine) announceResolution(ep *endpointState, ts *threadState) {
 	}
 	ts.proj.lastResolved = nil
 	delete(m.arrivals, RequestKey{Thread: ThreadKey{Endpoint: ep.id, Thread: r.thread}, Request: r.id})
+	m.cancelCall(r.read)
 	switch {
 	case r.resolution == resolutionTimedOut && r.method == methodQuestion:
 		m.notify(Notice{Endpoint: ep.id, Thread: r.thread, Text: "Question timed out", Tone: NoticeStatus})
 	case r.resolution == resolutionTimedOut:
 		m.notify(Notice{Endpoint: ep.id, Thread: r.thread, Text: "Request timed out", Tone: NoticeStatus})
-	case r.resolution == resolutionAnswered && !r.answeredHere:
-		m.notify(Notice{Endpoint: ep.id, Thread: r.thread, Text: fmt.Sprintf("Another client answered a request on %s", m.label(ep.id)), Tone: NoticeStatus})
+	case !r.answeredHere:
+		closed := cmp.Or(closedElsewhere[r.resolution], "Another client closed")
+		m.notify(Notice{Endpoint: ep.id, Thread: r.thread, Text: fmt.Sprintf("%s a request on %s", closed, m.label(ep.id)), Tone: NoticeStatus})
 	}
+}
+
+var closedElsewhere = map[string]string{
+	resolutionAnswered: "Another client answered", "declined": "Another client declined",
+	"cancelled": "Another client cancelled", "interrupted": "An interrupt closed",
 }
 
 func (m *machine) wantAttach(ep *endpointState) {

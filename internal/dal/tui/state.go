@@ -59,6 +59,7 @@ type model struct {
 	out           outState
 	notice        string
 	noticeError   bool
+	noticeRetry   bool
 	noticePrinted bool
 	noticeN       int
 	hint          hintState
@@ -166,6 +167,7 @@ type screenState struct {
 	theme         theme
 	color         bool
 	profile       colorprofile.Profile
+	reported      colorprofile.Profile
 	dark          bool
 	hasDark       bool
 	motion        bool
@@ -243,10 +245,6 @@ type resultMsg struct {
 type followup struct {
 	text     string
 	verbatim bool
-}
-
-type disconnectedMsg struct {
-	err error
 }
 
 type shellResultMsg struct {

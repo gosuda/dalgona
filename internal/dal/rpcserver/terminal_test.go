@@ -11,6 +11,7 @@ import (
 	json "encoding/json/v2"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"testing"
@@ -20,33 +21,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
-
-type terminalCheckpointWire struct {
-	CheckpointID  string `json:"checkpointId"`
-	Version       int    `json:"version"`
-	EngineVersion string `json:"engineVersion"`
-	NextOffset    string `json:"nextOffset"`
-	ResizeOrdinal string `json:"resizeOrdinal"`
-	Columns       int    `json:"columns"`
-	Rows          int    `json:"rows"`
-	Total         string `json:"total"`
-	Digest        string `json:"digest"`
-}
-
-type terminalAttachedWire struct {
-	Identity struct {
-		TerminalID       string `json:"terminalId"`
-		DaemonInstanceID string `json:"daemonInstanceId"`
-		ThreadID         string `json:"threadId"`
-	} `json:"identity"`
-	Attachment struct {
-		AttachmentID     string `json:"attachmentId"`
-		WriterLease      string `json:"writerLease"`
-		AcceptedInputSeq string `json:"acceptedInputSeq"`
-	} `json:"attachment"`
-	Checkpoint terminalCheckpointWire `json:"checkpoint"`
-	Status     terminalStatusWire     `json:"status"`
-}
 
 type terminalRig struct {
 	t           *testing.T
@@ -81,6 +55,11 @@ func newTerminalRig(t *testing.T, script string) *terminalRig {
 
 func (tr *terminalRig) openWorkspace(c *nativeClient) string {
 	tr.t.Helper()
+	return tr.openWorkspaceOn(c, tr.threadID)
+}
+
+func (tr *terminalRig) openWorkspaceOn(c *nativeClient, threadID string) string {
+	tr.t.Helper()
 	go func() {
 		select {
 		case request := <-c.requests:
@@ -91,7 +70,7 @@ func (tr *terminalRig) openWorkspace(c *nativeClient) string {
 	var opened struct {
 		WorkspaceID string `json:"workspaceId"`
 	}
-	params := map[string]any{"threadId": tr.threadID, "root": "cwd", "rights": []string{"terminal"}, "operationId": rpc.NewOperationID()}
+	params := map[string]any{"threadId": threadID, "root": "cwd", "rights": []string{"terminal"}, "operationId": rpc.NewOperationID()}
 	c.ok("dalgona/workspace/open", params, &opened)
 	return opened.WorkspaceID
 }
@@ -504,4 +483,101 @@ func TestTerminalOperationsRejectChangedWorkspaceBinding(t *testing.T) {
 			refusedWith(t, response.Error, rpc.ErrorExpired)
 		})
 	}
+}
+
+func terminalWrite(id, lease string, seq int, data string) map[string]any {
+	return map[string]any{"terminalId": id, "writerLease": lease, "inputSeq": strconv.Itoa(seq), "dataBase64": base64.StdEncoding.EncodeToString([]byte(data))}
+}
+
+func TestTerminalWriterLeaseResumesOnAnotherConnection(t *testing.T) {
+	tr := newTerminalRig(t, "while read -r line; do printf 'got:%s;' \"$line\"; done\n")
+	opened := tr.open(80, 24)
+	id, lease := opened.Identity.TerminalID, opened.Attachment.WriterLease
+	tr.writeTo(id, lease, 1, "one\r")
+	resize := map[string]any{"terminalId": id, "writerLease": lease, "resizeSeq": "1", "columns": 100, "rows": 30}
+	tr.c.ok("dalgona/terminal/resize", resize, nil)
+	other := tr.r.connectNative(ServeOptions{Terminals: tr.host})
+	workspace := tr.openWorkspace(other)
+	_ = other.failsWith("dalgona/terminal/write", terminalWrite(id, lease, 2, "two\r"), rpc.ErrorPermissionDenied)
+	_ = other.failsWith("dalgona/terminal/resize", resize, rpc.ErrorPermissionDenied)
+	_ = tr.c.conn.Close()
+	attach := map[string]any{"workspaceId": workspace, "terminalId": id, "access": accessWrite, "resumeLease": lease}
+	var resumed terminalAttachedWire
+	other.ok("dalgona/terminal/attach", attach, &resumed)
+	got := resumed.Attachment
+	if got.WriterLease != lease || got.AcceptedInputSeq != "1" || got.AcceptedResizeSeq != "1" || got.AttachmentID == opened.Attachment.AttachmentID {
+		t.Fatalf("resumed attachment %+v, want lease %s with sequence counters 1 and 1 on a new attachment", got, lease)
+	}
+	other.ok("dalgona/terminal/write", terminalWrite(id, lease, 1, "one\r"), nil)
+	_ = other.failsWith("dalgona/terminal/write", terminalWrite(id, lease, 3, "three\r"), rpc.ErrorOperationConflict)
+	other.ok("dalgona/terminal/write", terminalWrite(id, lease, 2, "two\r"), nil)
+	rd := tr.reader(other, id, got.AttachmentID, "0", "0")
+	rd.until(containing("got:two;"))
+	if bytes.Count(rd.data, []byte("got:one;")) != 1 {
+		t.Fatalf("shell output %q, want the duplicate of sequence 1 written once", rd.data)
+	}
+	checkReadResumeReleasesTheWriter(t, tr, other, attach, got.AttachmentID)
+}
+
+func checkReadResumeReleasesTheWriter(t *testing.T, tr *terminalRig, c *nativeClient, attach map[string]any, writerAtt string) {
+	t.Helper()
+	id, lease := attach["terminalId"].(string), attach["resumeLease"].(string)
+	attach["access"] = accessRead
+	var viewer terminalAttachedWire
+	c.ok("dalgona/terminal/attach", attach, &viewer)
+	if viewer.Attachment.WriterLease != "" || viewer.Attachment.AttachmentID == writerAtt {
+		t.Fatalf("read resume returned %+v, want a new reader attachment without a writer lease", viewer.Attachment)
+	}
+	_ = c.failsWith("dalgona/terminal/read", map[string]any{"terminalId": id, "attachmentId": writerAtt, "offset": "0", "afterResizeOrdinal": "0"}, rpc.ErrorExpired)
+	_ = c.failsWith("dalgona/terminal/write", terminalWrite(id, lease, 3, "three\r"), rpc.ErrorPermissionDenied)
+	successor := tr.attach(c, attach["workspaceId"].(string), id, accessWrite)
+	if successor.Attachment.WriterLease == "" || successor.Attachment.WriterLease == lease || successor.Attachment.AcceptedInputSeq != "0" {
+		t.Fatalf("successor writer %+v, want a fresh lease that starts at sequence 0", successor.Attachment)
+	}
+}
+
+func TestTerminalListAndAttachRequireTheTerminalThread(t *testing.T) {
+	tr := newTerminalRig(t, "exec sleep 60\n")
+	opened := tr.open(80, 24)
+	id, lease := opened.Identity.TerminalID, opened.Attachment.WriterLease
+	foreign := tr.openWorkspaceOn(tr.c, tr.c.startThread(tr.r))
+	for _, access := range []string{accessRead, accessWrite} {
+		attach := map[string]any{"workspaceId": foreign, "terminalId": id, "access": access}
+		_ = tr.c.failsWith("dalgona/terminal/attach", attach, rpc.ErrorNotFound)
+		attach["resumeLease"] = lease
+		_ = tr.c.failsWith("dalgona/terminal/attach", attach, rpc.ErrorNotFound)
+	}
+	if list, raw := listTerminals(t, tr.c, foreign); len(list.Terminals) != 0 {
+		t.Fatalf("list on another thread's workspace returned %s, want no terminal", raw)
+	}
+	other := tr.r.connectNative(ServeOptions{Terminals: tr.host})
+	for _, view := range []struct {
+		c         *nativeClient
+		workspace string
+	}{{tr.c, tr.workspaceID}, {other, tr.openWorkspace(other)}} {
+		list, raw := listTerminals(t, view.c, view.workspace)
+		want := terminalListWire{Terminals: make([]terminalListEntryWire, 1)}
+		want.Terminals[0].Identity.TerminalID, want.Terminals[0].Identity.ThreadID = id, tr.threadID
+		want.Terminals[0].Status = terminalStatusWire{State: terminalRunning, InputState: inputReady}
+		want.Terminals[0].WriterPresent = true
+		if !reflect.DeepEqual(list, want) {
+			t.Fatalf("list on the terminal's thread returned %s, want running terminal %s with a writer present", raw, id)
+		}
+		for _, secret := range []string{lease, "writerLease", opened.Attachment.AttachmentID} {
+			if bytes.Contains(raw, []byte(secret)) {
+				t.Fatalf("list %s exposes %q", raw, secret)
+			}
+		}
+	}
+}
+
+func listTerminals(t *testing.T, c *nativeClient, workspace string) (terminalListWire, jsontext.Value) {
+	t.Helper()
+	var raw jsontext.Value
+	c.ok("dalgona/terminal/list", map[string]any{"workspaceId": workspace}, &raw)
+	var list terminalListWire
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	return list, raw
 }

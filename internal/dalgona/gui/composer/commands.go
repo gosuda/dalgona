@@ -5,47 +5,25 @@ package composer
 import (
 	"cmp"
 	"slices"
-)
 
-type prerequisite uint8
-
-const (
-	needsThread prerequisite = 1 << iota
-	needsIdle
+	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 )
 
 type command struct {
 	name    string
 	summary string
-	needs   prerequisite
+	needs   shell.Needs
 }
 
-var commands = [...]command{
-	{name: "model", summary: "Choose a model or preset"},
-	{name: "settings", summary: "Change theme, verbosity, approval, status items, edit review, and notifications"},
-	{name: "login", summary: "Log in to a provider"},
-	{name: "resume", summary: "Open an earlier thread"},
-	{name: "new", summary: "Start a new thread", needs: needsIdle},
-	{name: "compact", summary: "Compact this thread", needs: needsThread | needsIdle},
-	{name: "fork", summary: "Fork this thread at a turn", needs: needsThread | needsIdle},
-	{name: "tree", summary: "Move to another branch of this thread", needs: needsThread | needsIdle},
-	{name: "revert", summary: "Rewind to before a turn", needs: needsThread | needsIdle},
-	{name: "advisor", summary: "Show or change the advisor", needs: needsThread},
-	{name: "review", summary: "Review changes", needs: needsThread},
-	{name: "help", summary: "Show keys"},
-	{name: "remote", summary: "Manage daemon endpoints"},
-	{name: "runner", summary: "Inspect the runner and transfer files", needs: needsThread},
-	{name: "mcp", summary: "Configure and authenticate MCP servers"},
-	{name: "files", summary: "Browse and edit workspace files", needs: needsThread},
-	{name: "terminal", summary: "Open or attach a terminal", needs: needsThread},
-	{name: "doctor", summary: "Run diagnostics"},
-	{name: "failures", summary: "Inspect failure records and reporting consent"},
-}
+var commands = paletteCommands()
 
-const (
-	reasonNeedsThread = "Open a thread first"
-	reasonNeedsIdle   = "Wait for the turn to finish or interrupt it first"
-)
+func paletteCommands() []command {
+	out := make([]command, len(shell.Commands))
+	for i, c := range shell.Commands {
+		out[i] = command{name: c.Name, summary: c.Summary, needs: c.Needs}
+	}
+	return out
+}
 
 type threadContext struct {
 	open    bool
@@ -53,17 +31,11 @@ type threadContext struct {
 }
 
 func (c command) unmet(ctx threadContext) string {
-	switch {
-	case c.needs&needsThread != 0 && !ctx.open:
-		return reasonNeedsThread
-	case c.needs&needsIdle != 0 && ctx.running:
-		return reasonNeedsIdle
-	}
-	return ""
+	return c.needs.Unmet(ctx.open, ctx.running)
 }
 
 func lookupCommand(name string) (command, bool) {
-	at := slices.IndexFunc(commands[:], func(c command) bool { return c.name == name })
+	at := slices.IndexFunc(commands, func(c command) bool { return c.name == name })
 	if at < 0 {
 		return command{}, false
 	}

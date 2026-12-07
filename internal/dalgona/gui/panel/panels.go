@@ -40,6 +40,7 @@ type Panels struct {
 	tree     treePanel
 	rewind   rewindPanel
 	advisor  advisorPanel
+	mail     mailPanel
 	review   reviewPanel
 }
 
@@ -54,7 +55,7 @@ func (p *Panels) lookup(name string) panel {
 	routes := map[string]panel{
 		"help": &p.help, "model": &p.model, "settings": &p.settings, "login": &p.login, "resume": &p.resume,
 		"new": &p.start, "compact": &p.compact, "fork": &p.fork, "tree": &p.tree, "revert": &p.rewind,
-		"advisor": &p.advisor, "review": &p.review,
+		"advisor": &p.advisor, "mail": &p.mail, "review": &p.review,
 	}
 	return routes[name]
 }

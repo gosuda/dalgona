@@ -17,6 +17,19 @@ type (
 		ThreadID string `json:"threadId"`
 		Enabled  bool   `json:"enabled"`
 	}
+	DalgonaMailStatusParams struct {
+		ThreadID string `json:"threadId"`
+	}
+	DalgonaMailSetParams struct {
+		ThreadID  string `json:"threadId"`
+		RunOnMail bool   `json:"runOnMail"`
+	}
+	MailStatus struct {
+		RunOnMail  bool   `json:"runOnMail"`
+		Pending    int    `json:"pending"`
+		AutoTurns  int    `json:"autoTurns"`
+		HeldReason string `json:"heldReason"`
+	}
 	ReviewStartParams struct {
 		ThreadID string       `json:"threadId"`
 		Target   ReviewTarget `json:"target"`

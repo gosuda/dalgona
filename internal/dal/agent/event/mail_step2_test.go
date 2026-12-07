@@ -46,7 +46,7 @@ func foldMailLifecycle(t *testing.T, outgoing, received event.MailMessage) event
 		event.MailRunSet{Enabled: true},
 		event.MailAutoStarted{TurnID: "turn-2"},
 		event.MailHopAdvanced{TurnID: "turn-1", Hop: 4},
-		event.MailHeld{Reason: "turn_failed_or_interrupted"},
+		event.MailHeld{Reason: "Mail held: 4 automatic mail turns reached; send a message to continue"},
 		event.MailHumanReset{TurnID: "turn-3"},
 	)
 }
@@ -98,7 +98,7 @@ func TestMailCodecAndFold(t *testing.T) {
 		event.MailRunSet{Enabled: true},
 		event.MailAutoStarted{TurnID: "turn-2"},
 		event.MailHopAdvanced{TurnID: "turn-1", Hop: 4},
-		event.MailHeld{Reason: "turn_failed_or_interrupted"},
+		event.MailHeld{Reason: "Mail held: 4 automatic mail turns reached; send a message to continue"},
 		event.MailHumanReset{TurnID: "turn-3"},
 	} {
 		roundTripMailEvent(t, original)

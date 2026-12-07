@@ -111,6 +111,7 @@ func TestStreamingMarkdownRendersClosedBlocks(t *testing.T) {
 	m, _ = drive(t, m, tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
 	m, _ = drive(t, m, tea.BackgroundColorMsg{Color: color.Black})
 	m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
+	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
 	m, _ = drive(t, m, notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)})
 	m, _ = drive(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"# Title\n\nsome text\n\npartial **bo"}`)})
 	var rows []string
@@ -128,9 +129,9 @@ func TestStreamingMarkdownRendersClosedBlocks(t *testing.T) {
 		t.Fatalf("unfinished tail printed before its block closed: %q", printed)
 	}
 	keys := entryKeys(m)
-	first, second := slices.Index(keys, "block:t1:a1:0"), slices.Index(keys, "block:t1:a1:1")
+	first, second := slices.Index(keys, "block:t1:turn-1:a1:0"), slices.Index(keys, "block:t1:turn-1:a1:1")
 	if first < 0 || second <= first {
-		t.Fatalf("answer blocks keyed %q, want block:t1:a1:0 before block:t1:a1:1", keys)
+		t.Fatalf("answer blocks keyed %q, want block:t1:turn-1:a1:0 before block:t1:turn-1:a1:1", keys)
 	}
 	if !strings.Contains(ansi.Strip(m.View().Content), "partial **bo") {
 		t.Fatalf("live row lacks the unfinished tail:\n%s", m.View().Content)

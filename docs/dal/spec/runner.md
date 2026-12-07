@@ -16,7 +16,7 @@ The parent MUST start the shim detached. The invocation MUST be `<self> __shim -
 
 `CheckProcessKillGuard(argv, daemonPID, parentPID)` MUST return nil for empty `argv`. It MUST return nil for a command that signals no protected process. When it refuses a command, it MUST return an error that wraps `ErrProcessKillGuard`.
 
-The guard MUST read the command in `argv`. For a shell call with `-c`, it MUST read the command string after the `-c` flag. It MUST cut the string with `shellargs.Split` and cut each part with `shellargs.Tokens`. It MUST remove leading assignments and wrappers with `shellargs.StripWrappers`. The runner MUST NOT import `internal/dal/agent/rules`.
+The guard MUST read the command in `argv`. For a shell call with `-c`, it MUST read the command string after the `-c` flag. It MUST cut the string with `shellargs.Split` and cut each part with `shellargs.Tokens`. It MUST remove leading assignments and wrappers with `shellargs.StripWrappers`. It MUST also skip each leading redirection word, such as `2>/dev/null`, with its target. `shellargs.Split` cuts a redirection such as `2>&1` at `&`. The guard MUST also read the part after that cut without its first word. The runner MUST NOT import `internal/dal/agent/rules`.
 
 The guard MUST also read these forms inside a command string:
 
@@ -35,12 +35,13 @@ The guard MUST refuse a `kill` command in each of these cases:
 - A PID operand is zero, negative, or above 2147483647.
 - A PID operand names the daemon or its parent.
 
-The guard MUST read signal options separately from operands. The options are `-s SIG`, `-n NUM`, `-SIG`, `--signal=SIG`, and `--`. The guard MUST allow `kill -l` and `kill --help`. It MUST allow other positive PIDs, including `kill -0 <pid>`.
+The guard MUST read signal options separately from operands. The options are `-s SIG`, `-n NUM`, `-SIG`, `--signal=SIG`, and `--`. The guard MUST read each word after the first PID operand as a PID operand. So `kill 4242 -l` is a kill of process 4242. The guard MUST allow `kill -l` and `kill --help`. It MUST allow other positive PIDs, including `kill -0 <pid>`.
 
 The guard MUST refuse a `pkill` or `killall` command in each of these cases:
 
 - A pattern or name matches `dal`, `dalgona`, or the running binary name.
 - A pattern or name matches the process name or command line of the daemon or its parent. The guard reads them from `/proc` on Linux only.
+- The command ignores letter case with `pkill -i` or `killall -I`, and a pattern or name matches one of those names in a different letter case.
 - A pattern is not a valid regular expression.
 - The command has no pattern, so it selects processes by attribute only.
 - The command inverts the match with `-v`.
@@ -114,6 +115,8 @@ The command environment MUST be the caller environment plus these defaults. Each
 - `npm_config_yes=true`
 - `PIP_NO_INPUT=1`
 
+The parent and the shim use `DALGONA_RUN_CWD`, `DALGONA_SANDBOX_MODE`, `DALGONA_SANDBOX_ROOTS`, `DALGONA_SANDBOX_DENIED`, `DALGONA_SHIM_EXEC`, and `DALGONA_SHIM_TEST_PAUSE`. The shim MUST remove these variables before it starts the command. The command environment MUST NOT contain them. In a sandboxed mode the runner also removes `DALGONA_HOME` and `DAL_HOME`, as [sandbox.md](sandbox.md) specifies.
+
 ### Login-shell environment
 
 Each host shares one login-shell snapshot across session runners and host commands.
@@ -146,7 +149,7 @@ The shim MUST write `exit` by a temporary file and rename. `exit` MUST be JSON `
 
 On Linux, if `DALGONA_SYNCFS` is set, the shim MUST call `syncfs` on that path after the `exit` rename. It MUST NOT call `syncfs` before the rename completes. On other systems the variable MUST have no effect.
 
-Crash recovery for class `Exec` MUST follow these rules. A recorded `exit` MUST complete the call with that output. A live shim MUST stay running until exit. A gone process with no `exit` MUST complete with the output so far and error `interrupted: the host restarted while this command ran; it may have partly run`. Recovery MUST set `recovered=interrupted`. Recovery MUST NOT start the command again.
+Crash recovery for class `Exec` MUST follow these rules. A recorded `exit` MUST complete the call with that output. A live shim MUST stay running until exit. A gone process with no `exit` MUST complete with the output so far and error `interrupted: the host restarted while this command ran; it may have partly run`. A recorded `exit` or a live shim MUST journal `recovered=replayed`. A gone process with no `exit` MUST journal `recovered=interrupted`. Recovery MUST NOT start the command again.
 
 File methods MUST be `ReadFile`, `WriteFile`, `Stat`, `ReadDir`, and `Remove`. `WriteFile` MUST write a temporary file and rename it. The write MUST keep the requested permission mode. On Windows `WriteFile` MUST replace a read-only destination file. The replaced file MUST keep the read-only attribute. Each method MUST stop when the context is cancelled before the operation. `ReadFile` and `Stat` MUST NOT follow a symbolic link in the final path component. The call MUST fail instead. On Windows, `ReadFile` MUST also refuse a junction or another reparse point that redirects the open. On a Unix host, `ReadFile` MUST open the file without blocking. On a Unix host, `ReadFile` MUST fail for a path that is not a regular file.
 
@@ -155,11 +158,12 @@ File methods MUST be `ReadFile`, `WriteFile`, `Stat`, `ReadDir`, and `Remove`. `
 `Local`, `Remote`, and the dalgona box runner implement `Workspace(ctx, WorkspaceRequest)`.
 The request names an operation, an absolute root, and slash-separated relative paths.
 The operations are `stat`, `list`, `read`, `stage`, `publish`, `discard`, `mkdir`, `rename`, and `remove`.
-`Local` opens the root once as a Go `os.Root`. It reuses that pinned root for each request, and a symlink leaving the root fails with `ErrWorkspaceEscape`.
+`Local.Workspace` opens the request root as a Go `os.Root` for each request and closes it after the operation. `Local.OpenWorkspace` opens the root once, and its handle reuses that pinned root for each request. In both paths, a symlink leaving the root fails with `ErrWorkspaceEscape`.
 `read` opens without blocking, requires a regular file, returns at most 1 MiB, and fails with `StaleRevisionError` when the expected or post-read revision differs.
-`stage` writes a `.dalgona-upload-*` file with mode 0600 beside the target. `publish` checks the target revision and keeps the mode of an existing regular file, or uses 0644. It then renames the staging file over the target and syncs the parent directory.
+`stage` writes a `.dalgona-upload-*` file with mode 0600 beside the target. `publish` checks the target revision and keeps the mode of an existing regular file, or uses 0644. For an existing target, it then renames the staging file over the target. For a target expected `absent`, it creates the target as a hard link to the staging file. The link fails if the name exists. It then removes the staging name. It then syncs the parent directory.
+The runner MUST do the revision check and the change of each `publish`, `rename`, and `remove` as one step. When two writers send the same expected revision, one writer succeeds and the other fails with `StaleRevisionError`.
 A failed `publish` removes its staging file. `rename` without `replace` refuses an existing destination. `remove` without `recursive` refuses a nonempty directory. `mkdir`, `rename`, and `remove` refuse the root itself.
-`list` returns at most 10000 entries sorted by name and skips names that are not valid UTF-8.
+`list` returns the entries sorted by name and skips names that are not valid UTF-8. `list` fails with `ErrWorkspaceLimit` when the directory holds more than 10000 entries.
 The box runner retries a read operation once on a dead connection and never retries a mutation.
 
 An `exec` projection MUST keep the tail, retaining masked output of 64 KiB or less whole.

@@ -3,7 +3,14 @@
 package panel
 
 import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
@@ -169,5 +176,182 @@ func TestProviderDetailsShowAccountAndLogout(t *testing.T) {
 	h.want("Logged out of ChatGPT. Models from it are no longer available; your drafts are kept.")
 	if refresh := submitted[state.RefreshEndpoint](h.intents); len(refresh) != 1 {
 		t.Fatal("logout did not refresh models")
+	}
+}
+
+type openedLink struct {
+	link    string
+	schemes []string
+}
+
+func TestCursorFlowOmitsTheCallbackModeAndHandsOffToTheApplicationOnce(t *testing.T) {
+	const link = "cursor://anysphere.cursor-deeplink/login?challenge=c-7"
+	cursorTarget := authTarget{Kind: "provider", ID: "cursor"}
+	launches := make(chan openedLink, 4)
+	real := openURL
+	openURL = func(_ context.Context, target string, schemes ...string) error {
+		launches <- openedLink{link: target, schemes: schemes}
+		return nil
+	}
+	t.Cleanup(func() { openURL = real })
+	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected))
+	h.open(shell.Route{Panel: "login", Thread: state.ThreadKey{Endpoint: local}})
+	h.answer(h.call("dalgona/auth/providers"), providersReply{Targets: []authDescriptor{{Target: cursorTarget, DisplayName: "Cursor", Flows: []string{"cursorDeepLink"}}}})
+	h.take()
+	h.choose("Cursor Not signed in")
+	h.click("Continue")
+	start := h.call("dalgona/auth/start")
+	checkCursorStart(t, start, cursorTarget)
+	h.answer(start, authStatus{TransactionID: "tx-7", Target: cursorTarget, State: "waiting", Challenge: &authChallenge{Kind: "cursorDeepLink", AuthorizationURL: link, Prompt: "Approve the sign-in in the Cursor application."}})
+	h.want("Approve the sign-in in the Cursor application.", link, "Copy link", "Waiting for the sign-in to finish")
+	h.reject("Open in browser")
+	h.take()
+	h.click("Open Cursor")
+	if got := awaitLaunch(t, launches); got.link != link || !slices.Equal(got.schemes, []string{"https", "cursor"}) {
+		t.Fatalf("Open Cursor launched %q with schemes %v, want the challenge link with https and cursor", got.link, got.schemes)
+	}
+	for range 200 {
+		if h.settle(); !h.panels.login.opening {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if len(launches) != 0 || h.panels.login.opening {
+		t.Fatalf("one click launched the link %d more times (still opening: %v)", len(launches), h.panels.login.opening)
+	}
+	h.reject("Unable to open the link")
+	if got := h.methods(); len(got) != 0 {
+		t.Fatalf("the handoff sent %v, want no daemon call", got)
+	}
+}
+
+func checkCursorStart(t *testing.T, start state.Call, target authTarget) {
+	t.Helper()
+	raw := rawParams(t, start)
+	if _, has := raw["callbackMode"]; has || raw["flow"] != "cursorDeepLink" || !start.Operation || start.Endpoint != local {
+		t.Fatalf("Cursor start params %v on %s, want flow cursorDeepLink without callbackMode", raw, start.Endpoint)
+	}
+	if got := params[authStartParams](t, start).Target; got != target {
+		t.Fatalf("Cursor start target %+v, want the listed identifier", got)
+	}
+}
+
+func awaitLaunch(t *testing.T, launches <-chan openedLink) openedLink {
+	t.Helper()
+	select {
+	case got := <-launches:
+		return got
+	case <-time.After(5 * time.Second):
+		t.Fatal("Open Cursor never reached the link opener")
+		return openedLink{}
+	}
+}
+
+func manualFlow(t *testing.T) *harness {
+	t.Helper()
+	h := loginOn(t, endpointOf(box, "box", client.PhaseConnected))
+	h.choose("ChatGPT Signed in")
+	h.choose(flowLabels[flowManual])
+	h.click("Continue")
+	h.answer(h.call("dalgona/auth/start"), authStatus{TransactionID: "tx-3", State: "waiting", Challenge: &authChallenge{Kind: flowManual, AuthorizationURL: "https://auth.example.com/a"}})
+	h.take()
+	return h
+}
+
+func TestManualFlowSubmitsThePastedTextWithItsWireKind(t *testing.T) {
+	cases := map[string]string{
+		" https://app.example.com/cb?code=4/0Ab&state=s1 ": "redirectUrl",
+		" 4/0Ab-Cd_ef#  ": "authorizationCode",
+	}
+	for value, kind := range cases {
+		t.Run(kind, func(t *testing.T) {
+			h := manualFlow(t)
+			h.typeInto(&h.panels.login.paste, value)
+			h.click("Submit code")
+			call := h.call("dalgona/auth/submit")
+			got := params[authSubmitParams](t, call)
+			if got.TransactionID != "tx-3" || got.Response != (authResponse{Kind: kind, Value: value}) || call.Endpoint != box || !call.Operation {
+				t.Fatalf("submitted %+v on %s (operation %v), want kind %s with the text unchanged", got, call.Endpoint, call.Operation, kind)
+			}
+		})
+	}
+}
+
+func TestManualFlowRefusesBlankAndOversizedPastes(t *testing.T) {
+	h := manualFlow(t)
+	h.typeInto(&h.panels.login.paste, " \t")
+	h.click("Submit code")
+	h.want("Paste the redirect URL or the authorization code.")
+	h.panels.login.paste.clear()
+	h.typeInto(&h.panels.login.paste, strings.Repeat("a", pastedLimit+1))
+	h.want("This text is over the 16384 byte limit. Shorten it to continue.")
+	h.click("Submit code")
+	if got := h.methods(); len(got) != 0 {
+		t.Fatalf("a blank or oversized paste sent %v", got)
+	}
+}
+
+func TestManualFlowRejectionKeepsThePastedText(t *testing.T) {
+	h := manualFlow(t)
+	h.typeInto(&h.panels.login.paste, "4/0Ab-wrong")
+	h.click("Submit code")
+	first := h.call("dalgona/auth/submit")
+	h.calls[first.ID] = state.CallView{ID: first.ID, Endpoint: box, Generation: 1, State: state.CallFailed, Err: rpc.NativeKind(rpc.ErrorInvalidParams)}
+	h.settle()
+	if h.closed != 0 || h.panels.login.paste.text() != "4/0Ab-wrong" {
+		t.Fatalf("an invalid_params reply closed the panel or lost the field %q", h.panels.login.paste.text())
+	}
+	h.take()
+	h.click("Submit code")
+	if got := params[authSubmitParams](t, h.call("dalgona/auth/submit")); got.Response != (authResponse{Kind: "authorizationCode", Value: "4/0Ab-wrong"}) {
+		t.Fatalf("the retry submitted %+v", got)
+	}
+}
+
+func count(methods []string, method string) int {
+	n := 0
+	for _, m := range methods {
+		if m == method {
+			n++
+		}
+	}
+	return n
+}
+
+func loseCall(t *testing.T, stage string) *harness {
+	t.Helper()
+	h := loginOn(t, endpointOf(local, "local", client.PhaseConnected))
+	h.choose("OpenAI Not signed in")
+	h.typeInto(&h.panels.login.key, "sk-test")
+	h.click("Log in")
+	if stage == "dalgona/auth/submit" {
+		h.answer(h.call("dalgona/auth/start"), authStatus{TransactionID: "tx-1", Target: openaiTarget, State: authAwaiting})
+	}
+	lost := h.call(stage)
+	h.take()
+	h.calls[lost.ID] = state.CallView{ID: lost.ID, Endpoint: local, Generation: 1, State: state.CallUnknown, Err: errors.New("the connection ended")}
+	h.settle()
+	return h
+}
+
+func TestUncertainCompletionRefreshesProvidersBeforeAnotherSubmission(t *testing.T) {
+	for _, stage := range []string{"dalgona/auth/start", "dalgona/auth/submit"} {
+		t.Run(stage, func(t *testing.T) {
+			h := loseCall(t, stage)
+			if n := count(h.methods(), "dalgona/auth/providers"); n != 1 {
+				t.Fatalf("an uncertain %s reloaded the providers %d times, want 1", stage, n)
+			}
+			h.want("Checking whether the sign-in finished before offering another attempt.")
+			if n, ok := h.button("Logging in"); !ok || !n.Desc.Disabled {
+				t.Fatal("Log in is offered before the provider descriptor is refreshed")
+			}
+			h.click("Logging in")
+			h.answer(h.call("dalgona/auth/providers"), providers())
+			h.click("Logging in")
+			got := h.methods()
+			if count(got, "dalgona/auth/providers") != 1 || count(got, "dalgona/auth/start")+count(got, "dalgona/auth/submit") != 0 {
+				t.Fatalf("an unsettled %s sent %v, want one provider reload and no credential", stage, got)
+			}
+		})
 	}
 }

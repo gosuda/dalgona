@@ -38,12 +38,13 @@ type resumePanel struct {
 	filter   field
 	query    string
 	changed  time.Time
-	armed    bool
 	searches map[client.EndpointID]*laneSearch
 	rows     map[client.EndpointID][]Choice
 	more     map[client.EndpointID]*Button
 	asked    map[client.EndpointID]bool
 	opening  state.ThreadKey
+	deferred state.ThreadKey
+	seen     uint64
 	openErr  string
 }
 
@@ -87,16 +88,16 @@ func (r *resumePanel) update(gtx layout.Context, s *scene) {
 		return
 	}
 	if text := r.filter.text(); text != r.query {
-		r.query, r.changed, r.armed = text, gtx.Now, textinput.Searchable(text)
+		r.query, r.changed = text, gtx.Now
 		r.restart(s.out)
 	}
 	r.page(gtx, s)
-	if r.armed {
+	if textinput.Searchable(r.query) {
 		r.fire(gtx, s)
 	}
 	r.settleSearches(gtx, s)
-	r.choose(gtx, s)
 	r.watchOpening(s)
+	r.choose(gtx, s)
 }
 
 func (r *resumePanel) fire(gtx layout.Context, s *scene) {
@@ -105,9 +106,8 @@ func (r *resumePanel) fire(gtx layout.Context, s *scene) {
 		gtx.Execute(op.InvalidateCmd{At: due})
 		return
 	}
-	r.armed = false
 	for _, ep := range s.env.View.Endpoints() {
-		if connected(ep) {
+		if connected(ep) && r.searches[ep.ID] == nil {
 			r.search(s, ep.ID)
 		}
 	}
@@ -168,27 +168,82 @@ func (r *resumePanel) choose(gtx layout.Context, s *scene) {
 }
 
 func (r *resumePanel) pick(s *scene, key state.ThreadKey) {
-	r.opening, r.openErr = key, ""
+	r.opening, r.deferred, r.openErr, r.seen = key, state.ThreadKey{}, "", newestNotice(s.env.View)
 	s.announce(platform.AnnounceProgress, openingText)
 	if s.env.Navigate != nil {
 		s.env.Navigate(key)
 	}
 }
 
+func newestNotice(v *state.View) uint64 {
+	var id uint64
+	for _, n := range v.Notices() {
+		id = max(id, n.ID)
+	}
+	return id
+}
+
+func (r *resumePanel) refusal(v *state.View) (state.Notice, bool) {
+	for _, n := range v.Notices() {
+		if n.ID > r.seen && n.Endpoint == r.opening.Endpoint && n.Thread == r.opening.Thread {
+			return n, true
+		}
+	}
+	return state.Notice{}, false
+}
+
+func unreachable(p client.Phase) bool {
+	return p == client.PhaseOffline || p == client.PhaseFailed || p == client.PhaseIncompatible
+}
+
+func (r *resumePanel) followShell(open state.ThreadKey) bool {
+	if r.deferred.Thread != "" && open == r.deferred {
+		r.opening, r.deferred = r.deferred, state.ThreadKey{}
+	}
+	if r.opening.Thread != "" && open != r.opening {
+		r.deferred, r.opening = r.opening, state.ThreadKey{}
+	}
+	return r.opening.Thread != ""
+}
+
 func (r *resumePanel) watchOpening(s *scene) {
-	if r.opening.Thread == "" {
+	if !r.followShell(s.env.Thread) {
+		return
+	}
+	name := endpointName(s.env.View, r.opening.Endpoint)
+	if n, refused := r.refusal(s.env.View); refused {
+		s.env.Submit(state.DismissNotice{ID: n.ID})
+		r.failOpen(name, n.Text)
 		return
 	}
 	t, ok := s.env.View.Thread(r.opening)
+	if !ok || t.Opening {
+		return
+	}
 	switch {
-	case !ok || t.Opening:
-	case t.Err != nil || t.Missing:
-		r.openErr = "Unable to open the thread on " + endpointName(s.env.View, r.opening.Endpoint) + ": " + openFailure(t)
-		r.opening = state.ThreadKey{}
-	default:
+	case failedOpen(t):
+		r.failOpen(name, openFailure(t))
+	case opened(t):
 		r.opening = state.ThreadKey{}
 		s.close()
+	default:
+		r.failUnreachable(s.env.View, name)
 	}
+}
+
+func failedOpen(t *state.ThreadView) bool { return t.Err != nil || t.Missing }
+
+func opened(t *state.ThreadView) bool { return t.HistoryID != "" || t.Thread.ID != "" }
+
+func (r *resumePanel) failUnreachable(v *state.View, name string) {
+	if ep, _ := endpointView(v, r.opening.Endpoint); unreachable(ep.Phase) {
+		r.failOpen(name, name+" is "+strings.ToLower(phaseWord(ep.Phase))+". Connect it in Endpoints, then open the thread again.")
+	}
+}
+
+func (r *resumePanel) failOpen(name, cause string) {
+	r.openErr = "Unable to open the thread on " + name + ": " + cause
+	r.opening = state.ThreadKey{}
 }
 
 func openFailure(t *state.ThreadView) string {

@@ -94,10 +94,13 @@ type (
 		right  string
 	}
 	workspace struct {
-		link   client.Link
-		id     string
-		root   string
-		ticket uint64
+		link     client.Link
+		id       string
+		root     string
+		ticket   uint64
+		busy     int
+		released bool
+		closing  bool
 	}
 	searchState struct {
 		view     FileSearch
@@ -107,18 +110,25 @@ type (
 	shellState struct {
 		view ShellRun
 		call uint64
+		held *workspace
 	}
 	workspaceOpenCall struct {
 		key  workspaceKey
 		link client.Link
 	}
+	workspaceCloseCall struct {
+		key workspaceKey
+		ws  *workspace
+	}
 	searchCall struct {
 		key    DraftKey
 		ticket uint64
+		ws     *workspace
 	}
 	shellCall struct {
 		key    DraftKey
 		ticket uint64
+		ws     *workspace
 	}
 	workspaceOpenParams struct {
 		ThreadID    string   `json:"threadId"`
@@ -170,7 +180,11 @@ func (i RunShell) apply(m *machine) {
 	if len(runs) > 0 {
 		run.view.N = runs[len(runs)-1].view.N + 1
 	}
-	m.shells[i.Key] = append(runs[max(0, len(runs)-shellRunLimit+1):], run)
+	cut := max(0, len(runs)-shellRunLimit+1)
+	for _, gone := range runs[:cut] {
+		m.releaseRun(i.Key, gone)
+	}
+	m.shells[i.Key] = append(runs[cut:], run)
 	m.acquire(workspaceKey{thread: i.Key.thread(), right: rightTerminal})
 }
 
@@ -195,15 +209,16 @@ func (m *machine) acquire(key workspaceKey) {
 		return
 	}
 	ws := m.workspaces[key]
-	switch {
-	case ws != nil && ws.link == ep.link && ws.id != "":
-		m.workspaceReady(ep, key, ws)
-	case ws != nil && ws.link == ep.link:
-	default:
+	if ws == nil || ws.link != ep.link {
 		ws = &workspace{link: ep.link}
 		m.workspaces[key] = ws
 		params := workspaceOpenParams{ThreadID: key.thread.Thread, Root: "cwd", Rights: []string{key.right}, OperationID: rpc.NewOperationID()}
 		ws.ticket = m.call(ep, workspaceOpenCall{key: key, link: ep.link}, methodWorkspaceOpen, params)
+		return
+	}
+	ws.released = false
+	if ws.id != "" && !ws.closing {
+		m.workspaceReady(ep, key, ws)
 	}
 }
 
@@ -224,7 +239,38 @@ func (c workspaceOpenCall) resume(m *machine, r resultMsg) {
 		return
 	}
 	ws.id, ws.root = note.WorkspaceID, note.Root
+	if ws.released {
+		m.closeIdle(c.key, ws)
+		return
+	}
 	m.workspaceReady(ep, c.key, ws)
+}
+
+func (m *machine) closeIdle(key workspaceKey, ws *workspace) {
+	ep := m.endpoint(key.thread.Endpoint)
+	if !ws.released || ws.busy > 0 || ws.closing || ws.id == "" || m.workspaces[key] != ws || !ep.live || ep.link != ws.link {
+		return
+	}
+	ws.closing = true
+	m.call(ep, workspaceCloseCall{key: key, ws: ws}, methodWorkspaceClose, workspaceParams{WorkspaceID: ws.id})
+}
+
+func (c workspaceCloseCall) resume(m *machine, r resultMsg) {
+	if m.workspaces[c.key] != c.ws {
+		return
+	}
+	c.ws.closing = false
+	if data, _ := rpc.ErrorDataOf(r.err); data.Kind != rpc.ErrorBusy {
+		delete(m.workspaces, c.key)
+	}
+	if !c.ws.released {
+		m.acquire(c.key)
+	}
+}
+
+func (m *machine) workspaceDone(key workspaceKey, ws *workspace) {
+	ws.busy--
+	m.closeIdle(key, ws)
 }
 
 func (m *machine) waiters(key workspaceKey) []DraftKey {
@@ -247,7 +293,8 @@ func (m *machine) workspaceReady(ep *endpointState, key workspaceKey, ws *worksp
 	for _, draft := range m.waiters(key) {
 		if s := m.searches[draft]; key.right == rightRead && s.view.Phase == SearchAuthorizing {
 			s.view.Phase, s.view.Root = SearchSearching, ws.root
-			s.call = m.call(ep, searchCall{key: draft, ticket: s.view.Ticket}, methodWorkspaceSearch, searchParams{WorkspaceID: ws.id, Query: s.view.Query, Limit: searchLimit})
+			ws.busy++
+			s.call = m.call(ep, searchCall{key: draft, ticket: s.view.Ticket, ws: ws}, methodWorkspaceSearch, searchParams{WorkspaceID: ws.id, Query: s.view.Query, Limit: searchLimit})
 		}
 		for _, run := range m.shells[draft] {
 			if key.right == rightTerminal && run.view.Phase == ShellAuthorizing {
@@ -260,7 +307,8 @@ func (m *machine) workspaceReady(ep *endpointState, key workspaceKey, ws *worksp
 func (m *machine) dispatchShell(ep *endpointState, key DraftKey, run *shellState, ws *workspace) {
 	run.view.Phase, run.view.Root, run.view.OperationID = ShellRunning, ws.root, rpc.NewOperationID()
 	link, params := ep.link, execParams{WorkspaceID: ws.id, Text: run.view.Command, OperationID: run.view.OperationID}
-	run.call = m.spawn(ep, shellCall{key: key, ticket: run.view.Ticket}, func(ticket uint64) effect {
+	ws.busy++
+	run.call = m.spawn(ep, shellCall{key: key, ticket: run.view.Ticket, ws: ws}, func(ticket uint64) effect {
 		return callEffect{ticket: ticket, link: link, method: methodWorkspaceExec, params: params, deadline: execDeadline}
 	})
 }
@@ -292,6 +340,7 @@ func (m *machine) workspaceFailed(key workspaceKey, err error) {
 }
 
 func (c searchCall) resume(m *machine, r resultMsg) {
+	m.workspaceDone(workspaceKey{thread: c.key.thread(), right: rightRead}, c.ws)
 	s := m.searches[c.key]
 	if s == nil || s.view.Ticket != c.ticket || s.call != r.ticket {
 		return
@@ -320,9 +369,10 @@ func (c searchCall) resume(m *machine, r resultMsg) {
 func (c shellCall) resume(m *machine, r resultMsg) {
 	run := m.shellRun(c.key, c.ticket)
 	if run == nil || run.call != r.ticket {
+		m.workspaceDone(workspaceKey{thread: c.key.thread(), right: rightTerminal}, c.ws)
 		return
 	}
-	run.call = 0
+	run.call, run.held = 0, c.ws
 	switch outcome(run.view.OperationID, r.err) {
 	case outcomeSucceeded:
 		run.settle(r.raw)
@@ -330,7 +380,18 @@ func (c shellCall) resume(m *machine, r resultMsg) {
 		run.view.Phase, run.view.Err = ShellFailed, r.err
 	case outcomeRunning, outcomeUnknown:
 		run.view.Phase, run.view.Err = ShellUnknown, r.err
+		return
 	}
+	m.releaseRun(c.key, run)
+}
+
+func (m *machine) releaseRun(key DraftKey, run *shellState) {
+	if run.held == nil {
+		return
+	}
+	ws := run.held
+	run.held = nil
+	m.workspaceDone(workspaceKey{thread: key.thread(), right: rightTerminal}, ws)
 }
 
 func (run *shellState) settle(raw []byte) {
@@ -383,6 +444,13 @@ func (c shellReceiptCall) resume(m *machine, r resultMsg) {
 		return
 	}
 	run.call = 0
+	run.readReceipt(r)
+	if run.view.Phase != ShellUnknown {
+		m.releaseRun(c.key, run)
+	}
+}
+
+func (run *shellState) readReceipt(r resultMsg) {
 	if data, coded := rpc.ErrorDataOf(r.err); coded && data.Kind == rpc.ErrorNotFound {
 		run.view.Phase, run.view.Err = ShellFailed, errNeverStarted
 		return
@@ -403,10 +471,12 @@ func (m *machine) releaseWorkspaces(ep *endpointState, thread ThreadKey) {
 		if key.thread != thread {
 			continue
 		}
-		delete(m.workspaces, key)
-		if ep.live && ws.link == ep.link && ws.id != "" {
-			m.call(ep, releaseCall{}, methodWorkspaceClose, workspaceParams{WorkspaceID: ws.id})
+		if !ep.live || ws.link != ep.link {
+			delete(m.workspaces, key)
+			continue
 		}
+		ws.released = true
+		m.closeIdle(key, ws)
 	}
 }
 

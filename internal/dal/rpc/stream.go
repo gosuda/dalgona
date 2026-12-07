@@ -118,6 +118,16 @@ func (c *Conn) PendingRequest(requestID string) (RequestDetail, bool) {
 	return *detail, true
 }
 
+func (c *Conn) ReleaseRequest(requestID string) {
+	stream := c.stream.Load()
+	if stream == nil {
+		return
+	}
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	delete(stream.requests, requestID)
+}
+
 func (d *RequestDetail) pending(requestID string) PendingRequest {
 	return PendingRequest{RequestID: requestID, Method: d.Method, Details: ContentSummary{Total: FormatDecimal(uint64(len(d.Params))), Digest: d.Digest}}
 }
@@ -193,6 +203,9 @@ func (s *orderedStream) request(c *Conn, idv jsontext.Value, threadID, method st
 	requestID := requestIDText(idv)
 	if requestID == "" || len(requestID) > IDLimit {
 		return nil, fmt.Errorf("rpc: request id %q cannot be wrapped", requestID)
+	}
+	if len(params) > RequestParamsLimit {
+		return nil, NativeKind(ErrorLimitExceeded)
 	}
 	sum := sha256.Sum256(params)
 	detail := &RequestDetail{ThreadID: threadID, Method: method, Params: bytes.Clone(params), Digest: hex.EncodeToString(sum[:])}

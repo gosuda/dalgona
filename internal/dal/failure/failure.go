@@ -706,45 +706,59 @@ func normalizeFrames(frames []Frame) []Frame {
 	return out
 }
 
+const (
+	modulePathPrefix = "github.com/gosuda/dalgona/"
+	externalPrefix   = "[external]/"
+	stdPrefix        = "std/"
+)
+
+var moduleDirs = [...]string{"internal/dal/", "internal/dalgona/", "internal/llmstub/", "internal/commentgate/", "internal/pingate/", "cmd/", "assets/"}
+
 func mapFailureFile(path string) string {
-	if mapped, ok := mapFailurePkgPath(path); ok {
-		return mapped
+	if path == "" || strings.HasPrefix(path, stdPrefix) || strings.HasPrefix(path, externalPrefix) {
+		return path
 	}
-	if mapped, ok := mapFailureMarkerPath(path); ok {
-		return mapped
+	if index := strings.Index(path, modulePathPrefix); index >= 0 {
+		return path[index+len(modulePathPrefix):]
 	}
-	return mapFailureStdPath(path)
+	if at := strings.Index(path, "@v"); at >= 0 && strings.Contains(path[at:], "/") {
+		return externalFile(path)
+	}
+	if filepath.IsAbs(path) || isAbsolutePath(path) {
+		return mapAbsoluteFile(path)
+	}
+	return mapRelativeFile(path)
 }
 
-func mapFailurePkgPath(path string) (string, bool) {
-	if strings.HasPrefix(path, "std/") || strings.HasPrefix(path, "[external]/") {
-		return path, true
-	}
-	if index := strings.Index(path, "github.com/gosuda/dalgona/"); index >= 0 {
-		return path[index+len("github.com/gosuda/dalgona/"):], true
-	}
-	return "", false
+func externalFile(path string) string {
+	return externalPrefix + filepath.ToSlash(filepath.Base(path))
 }
 
-func mapFailureMarkerPath(path string) (string, bool) {
-	if !filepath.IsAbs(path) && !isAbsolutePath(path) {
-		return path, true
-	}
-	for _, marker := range []string{"/internal/dal/", "/internal/dalgona/", "/internal/llmstub/", "/internal/commentgate/", "/internal/pingate/", "/cmd/"} {
-		if index := strings.Index(path, marker); index >= 0 {
-			return strings.TrimPrefix(path[index+1:], "/"), true
+func mapAbsoluteFile(path string) string {
+	for _, dir := range moduleDirs {
+		if index := strings.Index(path, "/"+dir); index >= 0 {
+			return path[index+1:]
 		}
 	}
-	return "", false
-}
-
-func mapFailureStdPath(path string) string {
 	if goroot := runtime.GOROOT(); goroot != "" { //nolint:staticcheck // build-time GOROOT matches embedded stack paths
 		if rel, err := filepath.Rel(filepath.Join(goroot, "src"), path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return "std/" + filepath.ToSlash(rel)
+			return stdPrefix + filepath.ToSlash(rel)
 		}
 	}
-	return "[external]/" + filepath.ToSlash(filepath.Base(path))
+	return externalFile(path)
+}
+
+func mapRelativeFile(path string) string {
+	for _, dir := range moduleDirs {
+		if strings.HasPrefix(path, dir) {
+			return path
+		}
+	}
+	first, _, nested := strings.Cut(path, "/")
+	if nested && !strings.Contains(first, ".") && (strings.HasSuffix(path, ".go") || strings.HasSuffix(path, ".s")) {
+		return stdPrefix + path
+	}
+	return externalFile(path)
 }
 
 func CaptureFrames(skip int) []Frame {

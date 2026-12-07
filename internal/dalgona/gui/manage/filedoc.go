@@ -9,10 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"path"
 	"slices"
 	"strconv"
@@ -20,30 +16,26 @@ import (
 	"unicode/utf8"
 
 	"gioui.org/layout"
-	"gioui.org/op/paint"
-	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 )
 
 const (
-	editLimit         = 1 << 20
-	imageLimit        = 8 << 20
-	transferLimit     = 64 << 20
-	chunkLimit        = 1 << 20
-	absent            = "absent"
-	maxImageDimension = 16384
-	maxImagePixels    = 32 << 20
+	editLimit     = 1 << 20
+	imageLimit    = figure.ImageEncodedLimit
+	transferLimit = 64 << 20
+	chunkLimit    = 1 << 20
+	absent        = "absent"
 )
 
 var (
-	documentPolicy   = textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: editLimit}}
-	errTooLarge      = errors.New("the file exceeds the 64 MiB transfer limit")
-	errReadRevision  = errors.New("the daemon changed the file revision during the read")
-	errImageTooLarge = errors.New("the image exceeds the 32-megapixel viewer limit")
+	documentPolicy  = textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: editLimit}}
+	errTooLarge     = errors.New("the file exceeds the 64 MiB transfer limit")
+	errReadRevision = errors.New("the daemon changed the file revision during the read")
 )
 
 type docKind uint8
@@ -75,12 +67,12 @@ type document struct {
 	path       string
 	meta       *fileMetadata
 	loaded     loadedFile
+	limit      uint64
 	kind       docKind
 	loading    bool
 	err        error
 	text       *field
-	img        paint.ImageOp
-	imgSize    image.Point
+	picture    filePicture
 	search     *field
 	findNext   widget.Clickable
 	saveBtn    widget.Clickable
@@ -105,9 +97,9 @@ func newDocument() document {
 
 func (d *document) reset() {
 	d.epoch++
-	d.path, d.meta, d.loaded, d.kind, d.loading, d.err = "", nil, loadedFile{}, docNone, false, nil
+	d.path, d.meta, d.loaded, d.limit, d.kind, d.loading, d.err = "", nil, loadedFile{}, 0, docNone, false, nil
 	d.conflict, d.onDisk, d.after, d.exportErr, d.exported, d.creating = nil, false, moveNone, nil, "", false
-	d.img, d.imgSize = paint.ImageOp{}, image.Point{}
+	d.picture.release()
 	d.op.state, d.op.err = outcomeIdle, nil
 	d.text.set("")
 }
@@ -211,19 +203,13 @@ func (d *document) load(f *Files, b binding, p string, m fileMetadata) {
 	ws, h := f.lease.grant.WorkspaceID, f.hub
 	f.work.spawn(func() func() {
 		file, err := readAll(h, b, ws, pageRequest{path: p}, limit)
-		var img image.Image
-		if err == nil && isImage(p) && file.Total <= limit {
-			if decoded, derr := decodeImageData(file.Data); derr == nil {
-				img = decoded
-			}
-		}
 		return func() {
 			if d.epoch != epoch {
 				return
 			}
 			d.loading, d.err = false, err
 			if err == nil {
-				d.accept(file, limit, img)
+				d.accept(file, limit)
 			}
 		}
 	})
@@ -237,15 +223,14 @@ func isImage(p string) bool {
 	return false
 }
 
-func (d *document) accept(file loadedFile, limit uint64, img image.Image) {
-	d.loaded, d.onDisk = file, false
+func (d *document) accept(file loadedFile, limit uint64) {
+	d.loaded, d.limit, d.onDisk = file, limit, false
+	d.picture.release()
 	switch {
 	case file.Total > limit:
 		d.kind = docTooLarge
-	case isImage(d.path) && img != nil:
-		d.kind, d.img, d.imgSize = docImage, paint.NewImageOp(img), img.Bounds().Size()
 	case isImage(d.path):
-		d.kind = docBinary
+		d.kind, d.picture = inspectPicture(file.Data)
 	case bytes.IndexByte(file.Data, 0) >= 0:
 		d.kind = docBinary
 	case !utf8.Valid(file.Data):
@@ -254,21 +239,6 @@ func (d *document) accept(file loadedFile, limit uint64, img image.Image) {
 		d.kind = docText
 		d.text.set(string(file.Data))
 	}
-}
-
-func decodeImageData(data []byte) (image.Image, error) {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxImageDimension || cfg.Height > maxImageDimension {
-		return nil, errImageTooLarge
-	}
-	if uint64(cfg.Width)*uint64(cfg.Height) > maxImagePixels {
-		return nil, errImageTooLarge
-	}
-	img, _, err := image.Decode(bytes.NewReader(data))
-	return img, err
 }
 
 func (d *document) create(f *Files, b binding, p string) {
@@ -470,28 +440,9 @@ func (d *document) updateConflict(gtx layout.Context, f *Files, b binding) {
 }
 
 func (d *document) adoptTheirs(f *Files, b binding, c *conflict) {
-	path, theirs, meta := c.path, *c.theirs, c.meta
-	epoch := d.epoch
 	d.conflict, d.creating = nil, false
-	d.path, d.meta = path, meta
-	if !isImage(path) {
-		d.accept(theirs, editLimit, nil)
-		return
-	}
-	d.loading = true
-	f.work.spawn(func() func() {
-		var img image.Image
-		if decoded, derr := decodeImageData(theirs.Data); derr == nil {
-			img = decoded
-		}
-		return func() {
-			if d.epoch != epoch {
-				return
-			}
-			d.loading = false
-			d.accept(theirs, editLimit, img)
-		}
-	})
+	d.path, d.meta = c.path, c.meta
+	d.accept(*c.theirs, editLimit)
 }
 
 func (d *document) watched(f *Files, b binding, change workspaceChange) {
@@ -575,7 +526,7 @@ func (d *document) widgets(env scene, f *Files, b binding) []layout.Widget {
 	case d.err != nil:
 		return append(out, sayer(env, toneFailed, "The file did not load: "+explain(d.err)))
 	}
-	out = append(out, d.content(env, b)...)
+	out = append(out, d.content(env, f, b)...)
 	if d.exportErr != nil {
 		out = append(out, sayer(env, toneFailed, "Export failed: "+d.exportErr.Error()))
 	}
@@ -585,32 +536,32 @@ func (d *document) widgets(env scene, f *Files, b binding) []layout.Widget {
 	return out
 }
 
-func (d *document) content(env scene, b binding) []layout.Widget {
+func (d *document) content(env scene, f *Files, b binding) []layout.Widget {
 	export := buttons(env, action{click: &d.exportBtn, label: "Export file", variant: secondary})
 	switch d.kind {
 	case docTooLarge:
-		return []layout.Widget{sayer(env, toneBody, fmt.Sprintf("This file is %s; the viewer loads at most %s. Export it to open it elsewhere.", byteSize(d.loaded.Total), byteSize(editLimit))), export}
+		return []layout.Widget{sayer(env, toneBody, fmt.Sprintf("This file is %s; the viewer loads at most %s. Export it to open it elsewhere.", byteSize(d.loaded.Total), byteSize(d.limit))), export}
 	case docBinary:
 		return []layout.Widget{sayer(env, toneBody, "Binary file; it is not shown as text."), export}
 	case docUndecodable:
 		return []layout.Widget{sayer(env, toneWarning, "This file is not valid UTF-8, so editing is unavailable; its bytes stay exactly as they are. Export it to work with it elsewhere."), export}
 	case docImage:
-		return []layout.Widget{d.imageView(env), sayer(env, toneDim, fmt.Sprintf("Image %d × %d pixels", d.imgSize.X, d.imgSize.Y)), export}
+		return []layout.Widget{d.imageView(f.hub.deps.Figures), d.imageCaption(env, f.hub.deps.Figures), export}
 	case docText:
-		return d.editorWidgets(env, b, export)
+		return d.editorWidgets(env, b, f.saveVariant(), export)
 	case docNone:
 	}
 	return nil
 }
 
-func (d *document) imageView(env scene) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, gtx.Dp(unit.Dp(480)))
-		return widget.Image{Src: d.img, Fit: widget.ScaleDown, Position: layout.NW}.Layout(gtx)
+func (f *Files) saveVariant() variant {
+	if f.doc.conflict != nil || f.moving != moveNone {
+		return secondary
 	}
+	return pointed
 }
 
-func (d *document) editorWidgets(env scene, b binding, export layout.Widget) []layout.Widget {
+func (d *document) editorWidgets(env scene, b binding, save variant, export layout.Widget) []layout.Widget {
 	readOnly := !b.live || d.meta != nil && !d.meta.Writable && !d.creating
 	out := d.editorBanners(env, b, readOnly)
 	out = append(out, d.conflictWidgets(env)...)
@@ -621,7 +572,7 @@ func (d *document) editorWidgets(env scene, b binding, export layout.Widget) []l
 		func(gtx layout.Context) layout.Dimensions { return d.search.layout(gtx, env, "Find in file", false) },
 		buttons(env, action{click: &d.findNext, label: fmt.Sprintf("Find next (%d matches)", d.matches()), variant: quiet, off: d.search.text() == ""}),
 		buttons(env,
-			action{click: &d.saveBtn, label: "Save", variant: pointed, off: readOnly || d.op.running() || !d.dirty()},
+			action{click: &d.saveBtn, label: "Save", variant: save, off: readOnly || d.op.running() || !d.dirty()},
 			action{click: &d.saveAsBtn, label: "Save as", variant: secondary, off: !b.live || d.op.running() || textinput.VisuallyBlank(d.saveAsPath.text())}),
 		func(gtx layout.Context) layout.Dimensions {
 			return d.saveAsPath.layout(gtx, env, "Save as path", d.op.running())

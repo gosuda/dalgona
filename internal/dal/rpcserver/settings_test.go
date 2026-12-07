@@ -120,6 +120,20 @@ func TestBatchWriteIsAllOrNothing(t *testing.T) {
 		"edits":           []any{batchEdit("verbosity", "high")},
 		"expectedVersion": "stale",
 	}, rpc.CodeInvalidRequest, "settings.toml changed; expected version stale")
+	c.fails("config/batchWrite", map[string]any{
+		"edits":    []any{batchEdit("verbosity", "high")},
+		"filePath": filepath.Join(r.home, "other.toml"),
+	}, rpc.CodeInvalidParams, "filePath must be "+path)
+	c.fails("config/batchWrite", map[string]any{"edits": []any{
+		batchEdit("verbosity", "high"),
+		map[string]any{"keyPath": "theme", "value": "night", "mergeStrategy": "merge"},
+	}}, rpc.CodeInvalidParams, "unsupported mergeStrategy merge")
+	c.fails("config/batchWrite", map[string]any{"edits": []any{
+		map[string]any{"keyPath": "verbosity", "value": "high"},
+	}}, rpc.CodeInvalidParams, "unsupported mergeStrategy ")
+	if version := fileVersion(t, path); version != written.Version {
+		t.Fatalf("a refused batch changed %s: version %s, want %s", path, version, written.Version)
+	}
 	expectVerbosityAndTheme(t, c, "low", "night")
 }
 

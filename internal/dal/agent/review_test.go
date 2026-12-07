@@ -237,6 +237,7 @@ type failOpenRow struct {
 	timeout   time.Duration
 	fillSlots bool
 	want      string
+	by        string
 }
 
 func TestEditReviewFailsOpen(t *testing.T) {
@@ -244,9 +245,9 @@ func TestEditReviewFailsOpen(t *testing.T) {
 	rows := []failOpenRow{
 		{name: "factory error", factory: func(context.Context, string) (decide.Client, string, error) {
 			return nil, "", errors.New("no credentials")
-		}, want: "no credentials"},
-		{name: "ask error", factory: judgeFor(&judgeStub{err: errors.New("boom")}), want: "part 1 of 1: boom"},
-		{name: "slot wait times out", factory: judgeFor(&judgeStub{}), timeout: 50 * time.Millisecond, fillSlots: true, want: "part 1 of 1: review waited 50ms for a judge slot"},
+		}, want: "no credentials", by: "judge"},
+		{name: "ask error", factory: judgeFor(&judgeStub{err: errors.New("boom")}), want: "part 1 of 1: boom", by: "judge:stub-judge"},
+		{name: "slot wait times out", factory: judgeFor(&judgeStub{}), timeout: 50 * time.Millisecond, fillSlots: true, want: "part 1 of 1: review waited 50ms for a judge slot", by: "judge:stub-judge"},
 	}
 	for _, row := range rows {
 		runFailOpenRow(t, row)
@@ -263,6 +264,9 @@ func runFailOpenRow(t *testing.T, row failOpenRow) {
 			h.write("a.txt", "one\ntwo\n")
 			thread := runRounds(t, h, []call{{id: "e1", name: "patch", args: patchArgs("a.txt", [2]string{"one", "uno"})}})
 			requireFailOpenVerdict(t, h, thread, row.want)
+			if judged := judgedOf(h.events(thread.ID())); judged[0].By != row.by {
+				t.Fatalf("judged by = %q, want %q", judged[0].By, row.by)
+			}
 		})
 	})
 }
@@ -303,6 +307,39 @@ func requireFailOpenVerdict(t *testing.T, h *harness, thread *Thread, want strin
 	}
 	if done := events[completedIndex(events, "e1")].Event.(event.ToolCompleted); !done.OK {
 		t.Fatalf("tool.completed.OK = false, want the edit to stand")
+	}
+}
+
+func TestEditReviewMasksErrorBeforeCut(t *testing.T) {
+	t.Parallel()
+	rows := []struct {
+		name string
+		err  string
+	}{
+		{name: "a secret across the cut leaves no prefix", err: strings.Repeat("x", 1005) + "SECRETVALUE" + strings.Repeat("y", 40)},
+		{name: "a secret that grows when masked keeps the cut", err: "SECRETVALUE" + strings.Repeat("x", 1010)},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
+				h.cfg.EditJudge = judgeFor(&judgeStub{err: errors.New(row.err)})
+				h.cfg.Config.EditReview.Enabled = true
+			})
+			h.host.reviewMask = func(text string) (string, error) {
+				return strings.ReplaceAll(text, "SECRETVALUE", "{{secret:TOKEN}}"), nil
+			}
+			h.write("a.txt", "one\ntwo\n")
+			thread := runRounds(t, h, []call{{id: "e1", name: "patch", args: patchArgs("a.txt", [2]string{"one", "uno"})}})
+			judged := judgedOf(h.events(thread.ID()))
+			if len(judged) != 1 || judged[0].Verdict != reviewError {
+				t.Fatalf("judged = %+v, want one error verdict", judged)
+			}
+			text := judged[0].Error
+			if len(text) != event.MaxJudgeErrorBytes || strings.Contains(text, "SECRET") || !strings.HasPrefix(text, "part 1 of 1: ") {
+				t.Fatalf("error = %q (%d bytes), want %d bytes, masked before the cut", text, len(text), event.MaxJudgeErrorBytes)
+			}
+		})
 	}
 }
 
@@ -409,6 +446,51 @@ func TestEditReviewSkipsChangeWithoutAddedLines(t *testing.T) {
 	h.submit(thread, "fix it again")
 	h.waitIdle(thread)
 	requireReviewCounts(t, h.events(thread.ID()), judge, 1, 1)
+}
+
+type unjudgedRow struct {
+	call call
+	ok   bool
+	file string
+}
+
+func TestEditReviewSkipsFailedAndNonEditCalls(t *testing.T) {
+	t.Parallel()
+	for name, row := range map[string]unjudgedRow{
+		"failed patch": {call{id: "e1", name: "patch", args: patchArgs("a.txt", [2]string{"absent", "added"})}, false, "one\ntwo\n"},
+		"read":         {call{id: "r1", name: "read", args: `{"path":"a.txt"}`}, true, "one\ntwo\n"},
+		"exec write":   {call{id: "x1", name: "exec", args: `{"command":"printf 'added\\n' >> a.txt"}`}, true, "one\ntwo\nadded\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			requireUnjudgedCall(t, row)
+		})
+	}
+}
+
+func requireUnjudgedCall(t *testing.T, row unjudgedRow) {
+	t.Helper()
+	judge := &judgeStub{}
+	h := judgedHarness(t, judge, nil)
+	h.write("a.txt", "one\ntwo\n")
+	thread := runRounds(t, h, []call{row.call})
+	events := h.events(thread.ID())
+	index := completedIndex(events, row.call.id)
+	if index < 0 || events[index].Event.(event.ToolCompleted).OK != row.ok {
+		t.Fatalf("tool.completed for %s missing or ok differs from %t", row.call.id, row.ok)
+	}
+	if data, err := os.ReadFile(filepath.Join(h.cwd, "a.txt")); err != nil || string(data) != row.file {
+		t.Fatalf("a.txt = %q, %v, want %q", data, err, row.file)
+	}
+	if got := judgedOf(events); len(got) != 0 {
+		t.Fatalf("tool.judged = %+v, want none", got)
+	}
+	if ended, ok := events[len(events)-1].Event.(event.TurnCompleted); !ok || ended.Status != statusCompleted {
+		t.Fatalf("last event = %+v, want a completed turn", events[len(events)-1].Event)
+	}
+	if got := editStatesOf(judge); len(got) != 0 {
+		t.Fatalf("edit judge requests = %d, want none", len(got))
+	}
 }
 
 func TestEditReviewStateNeverHoldsRawSecret(t *testing.T) {
@@ -615,6 +697,54 @@ func TestPackPartsKeepsHunkOrder(t *testing.T) {
 	}
 }
 
+func TestPackPartsOmitsUnsplittableHunkAndPacksLaterHunks(t *testing.T) {
+	t.Parallel()
+	a := fileDiff{path: "a.go", change: "update", kind: "code", added: 2, header: "--- a/a.go\n+++ b/a.go\n", hunks: []hunk{
+		{oldStart: 1, newStart: 1, lines: []string{"+" + strings.Repeat("x", 40000) + "\n"}},
+		{oldStart: 100, newStart: 100, lines: []string{"+small\n"}},
+	}}
+	inputs, omitted, err := packParts("t", "apply_patch", []fileDiff{a})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if omitted != 1 || len(inputs) != 1 {
+		t.Fatalf("parts = %d omitted = %d, want 1 part and 1 omitted hunk", len(inputs), omitted)
+	}
+	var state judgeState
+	if err := json.Unmarshal(inputs[0].state, &state); err != nil {
+		t.Fatal(err)
+	}
+	if len(state.Files) != 1 || !state.Files[0].Truncated || state.OmittedHunks != 1 || !onlySmallHunk(state.Files[0].Diff) {
+		t.Fatalf("state = %+v, want one truncated file holding only the small hunk and omitted_hunks 1", state)
+	}
+}
+
+func onlySmallHunk(diff string) bool {
+	return strings.Count(diff, "@@ ") == 1 && strings.HasSuffix(diff, "+small\n")
+}
+
+func TestEditReviewJudgesHunksAfterUnsplittableLine(t *testing.T) {
+	t.Parallel()
+	judge := &judgeStub{}
+	h := judgedHarness(t, judge, nil)
+	var file strings.Builder
+	file.WriteString("head\n")
+	for i := range 20 {
+		fmt.Fprintf(&file, "gap %02d\n", i)
+	}
+	file.WriteString("tail\n")
+	h.write("a.txt", file.String())
+	thread := runRounds(t, h, []call{{id: "e1", name: "patch", args: patchArgs("a.txt", [2]string{"head", strings.Repeat("x", 40000)}, [2]string{"tail", "tale"})}})
+	judged := judgedOf(h.events(thread.ID()))
+	if len(judged) != 1 || judged[0].Verdict != reviewUncertain || !judged[0].Truncated || judged[0].Parts != 1 {
+		t.Fatalf("judged = %+v, want one truncated uncertain verdict from one part", judged)
+	}
+	states := editStatesOf(judge)
+	if len(states) != 1 || !strings.Contains(states[0], "+tale") || strings.Contains(states[0], strings.Repeat("x", 100)) {
+		t.Fatalf("edit requests = %d, want one request with the small hunk and without the long line", len(states))
+	}
+}
+
 func partDiffs(t *testing.T, input judgeInput) map[string]string {
 	t.Helper()
 	var state struct {
@@ -659,6 +789,61 @@ func TestPackPartsKeepsFileWithoutHunkAsOneUnit(t *testing.T) {
 		t.Fatalf("parts = %d omitted = %d, want 1 part and no omission", len(inputs), omitted)
 	}
 	requireHunklessEntry(t, partDiffs(t, inputs[0]))
+}
+
+func binaryFixture(t *testing.T) []fileDiff {
+	t.Helper()
+	pre := strings.Repeat("line\n", 40)
+	post := "edit\n" + pre[5:100] + "\x00" + pre[100:len(pre)-5] + "edit\n"
+	files, err := diffFiles([]reviewFile{
+		classifyReviewFile("nul.dat", "update", []byte(pre), []byte(post)),
+		classifyReviewFile("latin.txt", "update", []byte(pre), append([]byte(pre), 0xff, '\n')),
+	}, reviewContextLines)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+func TestPackPartsKeepsBinaryFileAsOneUnit(t *testing.T) {
+	t.Parallel()
+	files := binaryFixture(t)
+	if units := unitsOf(files); len(units) != 2 || units[0].file != 0 || units[1].file != 1 {
+		t.Fatalf("units = %+v, want one unit for each binary file", units)
+	}
+	inputs, omitted, err := packParts("t", "apply_patch", files)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if omitted != 0 || len(inputs) != 1 {
+		t.Fatalf("parts = %d omitted = %d, want 1 part and no omission", len(inputs), omitted)
+	}
+	diffs := partDiffs(t, inputs[0])
+	for _, path := range []string{"nul.dat", "latin.txt"} {
+		if diffs[path] != "[binary file]\n" {
+			t.Fatalf("%s diff = %q, want the binary marker alone", path, diffs[path])
+		}
+	}
+}
+
+func TestEditReviewJudgesEditOfBinaryFile(t *testing.T) {
+	t.Parallel()
+	judge := &judgeStub{}
+	h := judgedHarness(t, judge, nil)
+	h.write("a.txt", "one\ntwo\n")
+	h.write("a.dat", "one\ntwo\n")
+	args := `{"changes":[{"path":"a.txt","old":"one","new":"uno"},{"path":"a.dat","old":"two","new":"thr\u0000ee"}]}`
+	thread := runRounds(t, h, []call{{id: "e1", name: "patch", args: args}})
+	events := h.events(thread.ID())
+	requireCompletedOK(t, events, "e1")
+	judged := judgedOf(events)
+	if len(judged) != 1 || !slices.Equal(judged[0].Paths, []string{"a.dat", "a.txt"}) {
+		t.Fatalf("judged = %+v, want one verdict for a.dat and a.txt", judged)
+	}
+	states := editStatesOf(judge)
+	if len(states) != 1 || !strings.Contains(states[0], `"diff":"[binary file]\n"`) || strings.Contains(states[0], "thr") {
+		t.Fatalf("judge states = %q, want one request with the binary marker and no binary text", states)
+	}
 }
 
 func requireHunklessEntry(t *testing.T, diffs map[string]string) {
@@ -1091,11 +1276,9 @@ func TestRecoveryNeverJudgesCompletedEdit(t *testing.T) {
 func TestEditReviewFactoryHangFailsOpen(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		entered := make(chan struct{})
 		h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
 			h.cfg.Config.EditReview.Enabled = true
 			h.cfg.EditJudge = func(ctx context.Context, _ string) (decide.Client, string, error) {
-				close(entered)
 				<-ctx.Done()
 				return nil, "", ctx.Err()
 			}
@@ -1103,14 +1286,16 @@ func TestEditReviewFactoryHangFailsOpen(t *testing.T) {
 		h.write("a.txt", "one\ntwo\n")
 		h.model.push(calls(call{id: "e1", name: "patch", args: patchArgs("a.txt", [2]string{"one", "uno"})}), text("done"))
 		thread := h.start()
+		start := time.Now()
 		h.submit(thread, "fix it")
-		<-entered
-		thread.Interrupt()
 		h.waitIdle(thread)
 		events := h.events(thread.ID())
 		judged := judgedOf(events)
-		if len(judged) != 1 || judged[0].Verdict != reviewError || !strings.Contains(judged[0].Error, "review: the turn was interrupted") {
-			t.Fatalf("judged = %+v, want one error verdict naming the interrupt", judged)
+		if len(judged) != 1 || judged[0].Verdict != reviewError || judged[0].By != "judge" || !strings.Contains(judged[0].Error, "review waited 8s for the judge factory") {
+			t.Fatalf("judged = %+v, want one error verdict by judge naming the factory wait", judged)
+		}
+		if elapsed := time.Since(start); elapsed < 8*time.Second {
+			t.Fatalf("turn ended after %s, want the factory bounded at 8s", elapsed)
 		}
 		requireCompletedOK(t, events, "e1")
 	})
@@ -1564,5 +1749,58 @@ func requireInterruptedCellReview(t *testing.T, events []event.Seqd) {
 		if entry.Verdict != reviewError || !strings.Contains(entry.Error, "part 1 of 1: review: the turn was interrupted") {
 			t.Fatalf("verdict = %+v, want the interrupt error", entry)
 		}
+	}
+}
+
+func multiPatchArgs(edits ...[3]string) string {
+	changes := make([]string, 0, len(edits))
+	for _, e := range edits {
+		changes = append(changes, fmt.Sprintf(`{"path":%q,"old":%q,"new":%q}`, e[0], e[1], e[2]))
+	}
+	return `{"changes":[` + strings.Join(changes, ",") + `]}`
+}
+
+func filler(head string, size int) string {
+	return head + "\n" + strings.Repeat("filler line\n", (size-len(head)-1)/len("filler line\n"))
+}
+
+func TestEditReviewSkipsLargeFileAndMarksTruncated(t *testing.T) {
+	t.Parallel()
+	judge := &judgeStub{}
+	h := judgedHarness(t, judge, nil)
+	h.write("small.txt", "one\ntwo\n")
+	h.write("big.txt", filler("BIGHEAD", textdiff.Limit+4096))
+	thread := runRounds(t, h, []call{{id: "e1", name: "patch", args: multiPatchArgs([3]string{"small.txt", "one", "uno"}, [3]string{"big.txt", "BIGHEAD", "BIGEDIT"})}})
+	judged := judgedOf(h.events(thread.ID()))
+	if len(judged) != 1 || !judged[0].Truncated || judged[0].Verdict != reviewUncertain {
+		t.Fatalf("judged = %+v, want one uncertain verdict with truncated true", judged)
+	}
+	for _, state := range editStatesOf(judge) {
+		if strings.Contains(state, "BIGEDIT") || strings.Contains(state, "BIGHEAD") {
+			t.Fatal("judge state holds the large file, want it left out")
+		}
+	}
+}
+
+func TestEditReviewStopsLoadingPastLimit(t *testing.T) {
+	t.Parallel()
+	judge := &judgeStub{}
+	h := judgedHarness(t, judge, nil)
+	size := 1000 * 1024
+	heads := []string{"FIRSTHEAD", "SECONDHEAD", "THIRDHEAD", "FOURTHHEAD"}
+	edits := make([][3]string, len(heads))
+	for i, head := range heads {
+		name := fmt.Sprintf("f%d.txt", i)
+		h.write(name, filler(head, size))
+		edits[i] = [3]string{name, head, head + "EDIT"}
+	}
+	thread := runRounds(t, h, []call{{id: "e1", name: "patch", args: multiPatchArgs(edits...)}})
+	judged := judgedOf(h.events(thread.ID()))
+	if len(judged) != 1 || !judged[0].Truncated || judged[0].Verdict != reviewUncertain {
+		t.Fatalf("judged = %+v, want one uncertain verdict with truncated true", judged)
+	}
+	joined := strings.Join(editStatesOf(judge), "")
+	if !strings.Contains(joined, "FIRSTHEADEDIT") || strings.Contains(joined, "FOURTHHEADEDIT") {
+		t.Fatal("judge states, want the first file and not the file after the 4 MiB stop")
 	}
 }

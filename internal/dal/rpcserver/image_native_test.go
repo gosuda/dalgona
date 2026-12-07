@@ -5,9 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	json "encoding/json/v2"
 	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
+
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
@@ -129,4 +134,53 @@ func checkRefusedImageReads(t *testing.T, c *wireClient, item imageItem, size in
 	for _, params := range refused {
 		c.fails("dalgona/item/image/read", params, -32602, "invalid_params")
 	}
+}
+
+func TestNativeStreamCarriesLargeUserImageEntriesAsAReference(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	c := r.connectNative(ServeOptions{})
+	threadID := c.startThread(r)
+	label := strings.Repeat("n", event.MaxImageNameBytes)
+	input := []map[string]string{{"type": "text", "text": "look"}}
+	for i := range 10 {
+		path := writeImage(t, "shot"+strconv.Itoa(i)+".png", pngSample)
+		input = append(input, map[string]string{"type": "localImage", "path": path, "name": label, "altText": label})
+	}
+	r.llm.push(llmReply{body: sseText("seen")})
+	c.ok("turn/start", map[string]any{"threadId": threadID, "input": input}, nil)
+	user := c.awaitEvent("item/completed", func(event rpc.Event) bool { return eventItem(t, event).Type == rpc.KindUser })
+	live := checkImageEntriesReference(t, c, eventItem(t, user), label)
+	agent := c.awaitEvent("item/completed", func(event rpc.Event) bool { return eventItem(t, event).Type == rpc.KindAgent })
+	if ref, ok := contentField(eventItem(t, agent), "text"); !ok || string(c.readContent(ref)) != "seen" {
+		t.Fatalf("the stream after the user item carries agent text %+v, want the reply", ref)
+	}
+	c.awaitEvent("turn/completed", nil)
+	snapshot := checkImageEntriesReference(t, c, pageItemHeader(t, c, threadID, rpc.KindUser), label)
+	if snapshot.Total != live.Total || snapshot.Digest != live.Digest {
+		t.Fatalf("snapshot reference %s/%s, want the live %s/%s", snapshot.Total, snapshot.Digest, live.Total, live.Digest)
+	}
+}
+
+func checkImageEntriesReference(t *testing.T, c *nativeClient, header rpc.ItemHeader, label string) rpc.ContentReference {
+	t.Helper()
+	if _, ok := header.Metadata["content"]; ok {
+		t.Fatal("image entries above 4096 bytes stayed in the user metadata")
+	}
+	ref, ok := contentField(header, "content")
+	if !ok || ref.Encoding != "json" {
+		t.Fatalf("user header contents %+v, want a json content reference", header.Contents)
+	}
+	var entries []struct {
+		Name    string `json:"name"`
+		AltText string `json:"altText"`
+	}
+	if err := json.Unmarshal(c.readContent(ref), &entries); err != nil || len(entries) != 10 {
+		t.Fatalf("image entries read %d entries (%v), want 10", len(entries), err)
+	}
+	for i, entry := range entries {
+		if entry.Name != label || entry.AltText != label {
+			t.Fatalf("image entry %d has a %d-byte name and %d-byte alt text, want %d bytes each", i, len(entry.Name), len(entry.AltText), len(label))
+		}
+	}
+	return ref
 }

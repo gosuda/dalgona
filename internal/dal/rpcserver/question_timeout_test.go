@@ -149,12 +149,17 @@ func (h windowHandler) Request(ctx context.Context, method string, _ jsontext.Va
 func openBubbleWindow(t *testing.T, ctx context.Context, r *rig, thread *agent.Thread) *bubbleWindow {
 	t.Helper()
 	serverEnd, clientEnd := memPipe()
+	w := serveBubbleWindow(t, ctx, r, thread, serverEnd)
+	w.client = rpc.Dial(ctx, clientEnd, windowHandler{t: t, w: w})
+	return w
+}
+
+func serveBubbleWindow(t *testing.T, ctx context.Context, r *rig, thread *agent.Thread, serverEnd *memLink) *bubbleWindow {
+	t.Helper()
 	w := &bubbleWindow{
 		conn: rpc.NewConn(ctx, serverEnd, nil), requests: make(chan struct{}, 1),
 		answers: make(chan any, 1), resolved: make(chan string, 4), thread: thread,
 	}
-	client := rpc.Dial(ctx, clientEnd, windowHandler{t: t, w: w})
-	w.client = client
 	w.server = &server{
 		host: r.host, log: slog.New(slog.DiscardHandler), conn: w.conn,
 		watches: map[string]*watch{}, pending: map[string]context.CancelFunc{}, threads: map[string]string{}, refused: map[string]struct{}{},

@@ -1,9 +1,14 @@
 package figure
 
 import (
+	"context"
+	"log/slog"
 	"math"
 	"strings"
 	"testing"
+
+	"oss.terrastruct.com/d2/d2compiler"
+	"oss.terrastruct.com/d2/lib/log"
 )
 
 func runsWith(l *List, keep func(TextRun) bool) []TextRun {
@@ -43,7 +48,7 @@ var markdownRunChecks = []struct {
 
 func TestD2RendersMarkdownLabelsNatively(t *testing.T) {
 	source := "doc: |md\n# Title 제목\nSome **bold** and *slanted* words with `code`\n\n- one\n- two\n|\ndoc -> end: |md *edge*|\nend\n"
-	l, err := renderWith(t, &engines{}, KindD2, source, testTheme)
+	l, err := renderWith(t, newEngines(testFonts()), KindD2, source, testTheme)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +143,7 @@ func sampleMatches(s sample, want [3]float64) bool {
 func TestD2SequenceGroupMultipliesItsBackdrop(t *testing.T) {
 	theme := testTheme
 	theme.Canvas, theme.Tone, theme.Surface = Color{0xC0, 0xC0, 0xC0, 0xFF}, Color{0x80, 0x40, 0xC0, 0xFF}, Color{0x40, 0xC0, 0x40, 0xFF}
-	l, err := renderWith(t, &engines{}, KindD2, "shape: sequence_diagram\nalice -> bob: hi\ng: grp {\n  alice -> bob: inside\n}\n", theme)
+	l, err := renderWith(t, newEngines(testFonts()), KindD2, "shape: sequence_diagram\nalice -> bob: hi\ng: grp {\n  alice -> bob: inside\n}\n", theme)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,5 +166,39 @@ func TestD2SequenceGroupMultipliesItsBackdrop(t *testing.T) {
 	}
 	if multiplied == 0 || blended != 0 {
 		t.Fatalf("group samples: %d multiplied, %d normally blended; want only multiplied", multiplied, blended)
+	}
+}
+
+func TestD2MeasuresHangulLabelsWithTheFacesThatDrawThem(t *testing.T) {
+	const source = "a: 가나다라마바사 한글 label\nb: 받는 상자\na -> b: 연결 라벨 edge\nt: 결제 Settlement Ledger Records {shape: sql_table; id: int}\nc: 클래스 Class {shape: class; +field: int}\n"
+	faces := testFaces(t)
+	l, err := renderWith(t, newEngines(testFonts()), KindD2, source, testTheme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	graph, _, err := d2compiler.Compile("figure.d2", strings.NewReader(source), &d2compiler.CompileOptions{FS: refusedFS{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := layoutD2(log.With(context.Background(), slog.New(slog.DiscardHandler)), graph, newRichLabels(faces, nil, nil)); err != nil {
+		t.Fatal(err)
+	}
+	measured := map[string]int{}
+	for _, obj := range graph.Objects {
+		measured[obj.Label.Value] = obj.LabelDimensions.Width
+	}
+	for _, edge := range graph.Edges {
+		measured[edge.Label.Value] = edge.LabelDimensions.Width
+	}
+	for text, width := range measured {
+		runs := runsWith(l, func(r TextRun) bool { return r.Text == text })
+		if len(runs) != 1 {
+			t.Fatalf("D2 drew %d runs of %q, want 1", len(runs), text)
+		}
+		r := runs[0]
+		drawn := faces.Face(int(r.Weight), r.Face == FaceMono).MeasureText(r.Text, r.Size).Width
+		if want := int(math.Ceil(float64(drawn))); width != want {
+			t.Errorf("D2 measured %q %d px wide; the weight %d face that draws it is %d px wide", text, width, r.Weight, want)
+		}
 	}
 }

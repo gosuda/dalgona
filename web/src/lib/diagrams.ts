@@ -10,6 +10,10 @@ const forbidElements = new Set([
 	"style",
 	"image",
 	"feimage",
+	"img",
+	"picture",
+	"source",
+	"track",
 	"iframe",
 	"object",
 	"embed",
@@ -22,21 +26,18 @@ const forbidElements = new Set([
 	"input",
 ]);
 
-const sanitizeConfig = {
-	USE_PROFILES: { svg: true, svgFilters: true, html: true },
-	FORBID_ATTR: ["style"],
-};
-
 function sanitizeSvg(svg: string): string {
-	const clean = DOMPurify.sanitize(svg, sanitizeConfig);
-	const doc = new DOMParser().parseFromString(clean, "image/svg+xml");
-	if (doc.querySelector("parsererror")) return clean;
-	for (const node of doc.querySelectorAll("*")) {
-		if (forbidElements.has(node.nodeName.toLowerCase())) {
-			node.remove();
-		}
+	const fragment = DOMPurify.sanitize(svg, {
+		USE_PROFILES: { svg: true, svgFilters: true, html: true },
+		FORBID_ATTR: ["style"],
+		RETURN_DOM_FRAGMENT: true,
+	});
+	for (const node of fragment.querySelectorAll("*")) {
+		if (forbidElements.has(node.localName.toLowerCase())) node.remove();
 	}
-	return new XMLSerializer().serializeToString(doc.documentElement);
+	const host = document.createElement("div");
+	host.append(fragment);
+	return host.innerHTML;
 }
 
 async function renderMermaid(source: string): Promise<string> {

@@ -282,6 +282,72 @@ describe("transcript reducer", () => {
 		expect(otherTurn.turnStartedAtMs).toBeNull();
 	});
 
+	test("a notification that names another turn drops the earlier turn start", () => {
+		const first = reduceNotification(emptyTranscript("thread-1"), {
+			type: "turnStarted",
+			threadId: "thread-1",
+			turn: {
+				id: "turn-1",
+				status: "inProgress",
+				items: [],
+				error: null,
+				startedAtMs: 5000,
+			},
+		});
+		const sameTurn = reduceNotification(first, {
+			type: "itemStarted",
+			threadId: "thread-1",
+			turnId: "turn-1",
+			item: agent("item-1", "one", false),
+		});
+		expect(sameTurn.turnStartedAtMs).toBe(5000);
+		const later: readonly AppNotification[] = [
+			{
+				type: "itemStarted",
+				threadId: "thread-1",
+				turnId: "turn-2",
+				item: agent("item-2", "two", false),
+			},
+			{
+				type: "itemCompleted",
+				threadId: "thread-1",
+				turnId: "turn-2",
+				item: agent("item-2", "two", true),
+			},
+			{
+				type: "delta",
+				channel: "agent",
+				threadId: "thread-1",
+				turnId: "turn-2",
+				itemId: "item-2",
+				delta: "!",
+			},
+			{
+				type: "error",
+				threadId: "thread-1",
+				turnId: "turn-2",
+				message: "rate limited",
+				willRetry: true,
+			},
+			{
+				type: "turnCompleted",
+				threadId: "thread-1",
+				turn: { id: "turn-2", status: "completed", items: [], error: null },
+			},
+		];
+		for (const notification of later) {
+			const moved = reduceNotification(sameTurn, notification);
+			expect(moved.turnId, notification.type).toBe("turn-2");
+			expect(moved.turnStartedAtMs, notification.type).toBeNull();
+			const started = reduceNotification(moved, {
+				type: "turnStarted",
+				threadId: "thread-1",
+				turn: { id: "turn-2", status: "inProgress", items: [], error: null },
+			});
+			expect(started.turnStartedAtMs, notification.type).toBeNull();
+		}
+	});
+
 	test("keeps the turn start when the turn/start response follows the turn/started notification", () => {
 		const notified = reduceNotification(emptyTranscript("thread-1"), {
 			type: "turnStarted",

@@ -46,7 +46,7 @@ The two night themes take their grounds from Radix Colors 3.0.0 slate dark. Ever
 |`text`|#CECDC3|#CECDC3|#100F0F|#100F0F|Body text and the focus ring. In the terminal, the default foreground.|
 |`dim`|#9F9D96|#9F9D96|#403E3C|#403E3C|Secondary text: notes, captions, descriptions, key hints. The words Done and Waiting, and the item status word Declined.|
 |`faint`|#6F6E69|#6F6E69|#6F6E69|#6F6E69|Decoration only: tree rails. Never body text.|
-|`accent-text`|#DA702C|#EC8B49|#71320D|#71320D|Links, the keyword mark, the terminal product name and selection markers.|
+|`accent-text`|#DA702C|#EC8B49|#71320D|#71320D|Links, the keyword mark and selection markers.|
 |`failed-text`|#E8705F|#F89A8A|#6C201C|#6C201C|The word Failed and error text. Bold when it marks a failed state or an error. Never a fill.|
 |`added-text`|#879A39|#A0AF54|#3D4C07|#3D4C07|Added lines and success text.|
 |`warning-text`|#D0A215|#D0A215|#664D01|#664D01|Warnings.|
@@ -255,7 +255,7 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |File path|Flex 1.|Monospace, 12 px|`text`|
 |Count|n/a|Monospace, weight 600, 13 px|Added count `added-text`, bold. Removed count `failed-text`, normal weight|
 |Diff block|Top margin 12 px.|n/a|n/a|
-|Diff line|Height 24 px. Columns 29 px, 17 px and `minmax(0,1fr)`. Padding 0 5 px. Radius 3 px. Centred.|n/a|Ground `surface`|
+|Diff line|Height 24 px. Columns: old line number, new line number, sign, and `minmax(0,1fr)`. Each number column is 29 px, or wider to fit the largest line number of the file. The sign column is 17 px. A diff without line numbers has no number columns. Padding 0 5 px. Radius 3 px. Centred.|n/a|Ground `surface`|
 |Line number|n/a|Monospace, 12 px|`dim`|
 |Sign|n/a|Monospace, 12 px, normal style|Takes the line colour|
 |Code|Whitespace kept.|Monospace, 12 px|Takes the line colour|
@@ -276,12 +276,12 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Failed word|In the state-word field.|Bold|`failed-text`. No fill|
 |Live tag|Width 10 cells: the dot, one space, and the state word in 8 cells. Height 1 row.|Bold|Point fill while a turn runs and no decision is open. Dot and label point ink. No fill in every other state|
 |Live dot|The first cell of the live tag. Alternates between U+25AA and U+25AB every 500 ms. Under `DAL_NO_MOTION` it stays on U+25AA.|n/a|Point ink|
-|Diff line|Columns: the line number, then the code in the free column.|Monospace|Line number `dim`. Added `added-text`. Removed `failed-text`, normal weight|
+|Diff line|Columns: the old line number, the new line number, the sign, then the code in the free column. Each number column is as wide as the largest line number of the file, with one space after it. A diff without line numbers has no number columns.|Monospace|Line numbers `dim`. Added `added-text`. Removed `failed-text`, normal weight|
 |Hint line|Shown in the live row when no turn runs.|n/a|`dim`|
 |Dock|The last rows of the screen, from the top: the composer, the open panel when there is one, the live row, and the status band. The dock changes height only on a key press, a paste, or the open or close of a panel.|n/a|No background|
 |Composer|One row per line of input. The composer grows only as the user adds lines, up to a fixed limit, and scrolls inside itself beyond it. Columns: the prompt mark, then the text in the free column. The terminal's cursor marks the insertion point, and the client draws no cursor glyph.|n/a|Prompt mark point colour. Text `text`|
 |Live row|One row, below the open panel and above the status band. Fields from the left: the live tag in 10 cells (the dot, one space, the state word in 8 cells), the elapsed time in 7 cells, the progress fields, then free text. Nothing is right-anchored. A message (a key hint, the retry countdown, a notice, or a wait for an approval or an answer) covers the progress fields until the free text has 22 cells, and a key hint also covers the tag and the elapsed time below 40 columns. One space separates the free text from the field before it when the text still fits.|As tool row|As tool row|
-|Status band|One row of fixed fields. The left group holds `model` and the icons. The right group holds `cost`, `context` and `mark`.|n/a|`dim`|
+|Status band|One row of fixed fields. The left group holds `machine`, `model` and the icons. The right group holds `cost`, `context` and `mark`.|n/a|`dim`|
 
 ### Terminal panels
 
@@ -312,7 +312,7 @@ The live tag and the Working rows each carry one breathing dot. The elapsed time
 
 In the browser, reduced motion stops the dot and the elapsed time. In the terminal, `DAL_NO_MOTION` stops only the dot, and the elapsed time still updates once a second. The elapsed time keeps its tabular figures so that digits do not change width.
 
-A duration has one form. Under one second in a finished row: `<n> ms`. Under one minute: `<s>s`. Under one hour: `<m>m <ss>s`. From one hour: `<h>h <mm>m`. A ticking duration sits in a field of 7 cells, right-aligned. Token counts are not shown. The one exception is the refusal text of a rate-limit wait, which reads `rate limited for <s> s, over the <limit> s wait limit`.
+A duration has one form. Under one second in a finished row: `<n> ms`. Under one minute: `<s>s`. Under one hour: `<m>m <ss>s`. From one hour: `<h>h <mm>m`. A ticking duration sits in a field of 7 cells, right-aligned. Token counts are not shown. There are two exceptions. The refusal text of a rate-limit wait reads `rate limited for <s> s, over the <limit> s wait limit`. The retry countdown of a rate-limit wait always shows minutes and seconds, also under one minute: `rate limited · retrying in <m>m <ss>s · esc stops`.
 
 The state words are written in sentence case. The terminal's state-word field MUST be at least 8 cells wide. It MUST fit the word and a trailing space. Both clients use the same words.
 
@@ -333,21 +333,22 @@ The status band shows these items, in this order.
 
 |Order|Id|Shows|Hideable|
 |---|---|---|---|
-|1|`model`|The model name as text|No|
-|2|`effort`|One icon|Yes|
-|3|`approval`|One icon|Yes|
-|4|`sandbox`|One icon|Yes|
-|5|`folder`|Browser: one icon, with the folder name as its `title` and `aria-label`. Terminal: the glyph and the folder name, cut to 16 cells.|Yes|
-|6|`queue`|One icon and the count. Shown only when a follow-up is queued.|Yes|
-|7|`cost`|Browser: not shown. Terminal: the thread cost in US dollars, with no glyph. Shown only when the server reports a cost.|Yes|
-|8|`context`|A moon gauge and the percent of the context window in use|Yes|
-|9|`mark`|Browser: the small product mark. Terminal: the product name.|Yes|
+|1|`machine`|Terminal `dalgona` only: the machine label and the connection phase, as `<label> [<phase>]`. Shown only when a machine is set.|No|
+|2|`model`|The model name as text|No|
+|3|`effort`|One icon|Yes|
+|4|`approval`|One icon|Yes|
+|5|`sandbox`|One icon|Yes|
+|6|`folder`|Browser: one icon, with the folder name as its `title` and `aria-label`. Terminal: the glyph and the folder name, cut to 16 cells.|Yes|
+|7|`queue`|One icon and the count. Shown only when a follow-up is queued.|Yes|
+|8|`cost`|Browser: not shown. Terminal: the thread cost in US dollars, with no glyph. Shown only when the server reports a cost.|Yes|
+|9|`context`|A moon gauge and the percent of the context window in use|Yes|
+|10|`mark`|Browser: the small product mark. Terminal: the product name.|Yes|
 
 The setting `status_hide` lists item ids to hide. Its default is empty. Its wire name is `statusHide`. Setting `model` fails with `status_hide: model cannot be hidden`.
 
-When the row does not fit, whole items drop in this order: `folder`, `queue`, `cost`, `effort`, `mark`. The items `model`, `context`, `approval` and `sandbox` never drop. If they still do not fit, `model` is cut from the right with `…` in the browser and with `...` in the terminal.
+When the row does not fit, whole items drop in this order: `folder`, `queue`, `cost`, `effort`, `mark`. The items `model`, `context`, `approval` and `sandbox` never drop. If they still do not fit, `model` is cut from the right with `…` in the browser and with `...` in the terminal. The `machine` item outranks all of them: if the row still does not fit after that cut, the terminal shows `machine` alone, cut to the row.
 
-Terminal layout: one row of fixed fields. `model` and the icons sit in the left group. `cost`, `context` and `mark` sit in the right group. Items are separated by spacing, not by a glyph. The status text, the moon gauge and the percent use `dim`. Free text in the band (the model name and the folder name) is cut to a fixed number of cells, so the right group keeps its place.
+Terminal layout: one row of fixed fields. `machine`, `model` and the icons sit in the left group. `cost`, `context` and `mark` sit in the right group. Items are separated by spacing, not by a glyph. The status text, the moon gauge and the percent use `dim`. Free text in the band (the model name and the folder name) is cut to a fixed number of cells, so the right group keeps its place.
 
 Browser layout: the thread header has the title at the left. A right-aligned margin column holds three rows: `model`; then `effort approval sandbox folder queue`; then `context mark`. Below 640 px, the margin column becomes one row under the title. The same drop order applies. Every icon has an `aria-label` that states its value in words.
 
@@ -387,9 +388,9 @@ The mark is a crescent moon with a small smiling rabbit. The rabbit rests its ch
 |`assets/brand/dalgona.svg`|`dalgona` at 24 px and above. App icon and start screen.|
 |`assets/brand/dalgona-small.svg`|`dalgona` below 24 px. Favicon and status band.|
 |`assets/brand/dal.svg`|`dal` at 24 px and above.|
-|`assets/brand/dal-small.svg`|`dal` below 24 px. Favicon and status band.|
+|`assets/brand/dal-small.svg`|`dal` below 24 px.|
 
-The candy uses fixed brand colours in every theme. Face #DA702C. Rim #9D4310. Highlight #FFFCF0 at 45 % opacity. The `dal` mark uses `currentColor`, which takes the `text` role. `dalgona` always shows the candy mark. `dal` always shows its one-colour mark. The `dal` favicon carries its own `prefers-color-scheme` rule: #100F0F on light, #CECDC3 on dark.
+The candy uses fixed brand colours in every theme. Face #DA702C. Rim #9D4310. Highlight #FFFCF0 at 45 % opacity. The `dal` SVG files use `currentColor`. `dalgona` always shows the candy mark. `dal` always shows its one-colour mark. `dal` has no browser surface, so it has no favicon. The terminal shows the `dal` mark tinted to `accent-text`.
 
 The SVG files hold the geometry. The construction values are:
 
@@ -410,7 +411,6 @@ The name 고나 appears only in this file and in image alternative text. The int
 |Mark|Alternative text|
 |---|---|
 |`dalgona`|a caramel candy stamped with a crescent moon and the rabbit Gona|
-|`dal`|a crescent moon with the rabbit Gona|
 
 ## Accessibility
 

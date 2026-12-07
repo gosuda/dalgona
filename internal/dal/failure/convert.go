@@ -26,7 +26,7 @@ const (
 	ReasonPreimage           = "failure case unavailable: masked pre-image cannot seed the recorded state"
 	ReasonTiming             = "failure case unavailable: timing and concurrency are not recorded"
 	ReasonSandbox            = "failure case unavailable: sandbox and process state are not recorded"
-	ReasonNetwork            = "failure case unavailable: network and remote service are not recorded"
+	ReasonNetwork            = "failure case unavailable: network and remote state are not recorded"
 	ReasonEnv                = "failure case unavailable: environment and external state are not recorded"
 	ReasonProviderState      = "failure case unavailable: provider-specific call state is not supported"
 	ReasonInlineContent      = "failure case unavailable: inline file content is not included in cases"

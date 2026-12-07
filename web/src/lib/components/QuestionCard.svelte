@@ -1,5 +1,6 @@
 <script lang="ts">
 import { untrack } from "svelte";
+import EscapedText from "#lib/components/EscapedText.svelte";
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import { oneLine } from "#lib/oneLine.ts";
@@ -8,7 +9,8 @@ import {
 	correctedQuestion,
 	correctionText,
 } from "#lib/question.ts";
-import { displayBlock, displayLine, distinctLines } from "#lib/text/display.ts";
+import { distinctLines, projectBlock, projectLine } from "#lib/text/display.ts";
+import { clusterDeletion } from "#lib/text/editing.ts";
 import type {
 	QuestionItem,
 	QuestionRequest,
@@ -27,6 +29,7 @@ interface Props {
 		selections: readonly QuestionSelection[],
 	) => void;
 	onDismiss: (request: QuestionRequest) => void;
+	onAnnounce?: (text: string) => void;
 }
 
 let {
@@ -37,6 +40,7 @@ let {
 	submission,
 	onSubmit,
 	onDismiss,
+	onAnnounce,
 }: Props = $props();
 let card = $state<HTMLElement>();
 let heading = $state<HTMLElement>();
@@ -53,6 +57,7 @@ const title = $derived(
 		: "Answer this question",
 );
 const awaiting = $derived(submission?.correction === null);
+const sentText = "Answer sent. Waiting for the question to close.";
 const correction = $derived(submission?.correction ?? null);
 const corrected = $derived(
 	correction === null ? null : correctedQuestion(correction.field),
@@ -81,6 +86,10 @@ const scrolls: Readonly<Record<string, (body: HTMLElement) => void>> = {
 	Home: (body) => body.scrollTo({ top: 0, behavior: "auto" }),
 	End: (body) => body.scrollTo({ top: body.scrollHeight, behavior: "auto" }),
 };
+
+$effect(() => {
+	if (awaiting) untrack(() => onAnnounce?.(sentText));
+});
 
 $effect(() => {
 	void request.id;
@@ -222,8 +231,8 @@ function onKeydown(event: KeyboardEvent): void {
 			{@const error = refusal?.id === question.id ? refusal.message : errorFor(index, question)}
 			{@const labels = distinctLines(question.options.map((option) => option.label))}
 			<fieldset class="question" disabled={awaiting} aria-describedby={`question-prompt-${question.id}`}>
-				<legend>{displayLine(question.header)}</legend>
-				<p class="prompt" id={`question-prompt-${question.id}`}>{displayLine(question.question)}</p>
+				<legend><EscapedText text={projectLine(question.header)} /></legend>
+				<p class="prompt" id={`question-prompt-${question.id}`}><EscapedText text={projectLine(question.question)} /></p>
 				{#each question.options as option, optionIndex (option.label)}
 					<div class="option" class:selected={selection.picked.includes(option.label)}>
 						<label>
@@ -241,12 +250,12 @@ function onKeydown(event: KeyboardEvent): void {
 									onchange={() => choose(index, question, option.label)}
 								/>
 							{/if}
-							<span class="choice">{labels[optionIndex]}</span>
+							<span class="choice"><EscapedText text={labels[optionIndex] ?? ""} /></span>
 							{#if optionIndex === 0}
 								<span class="recommended">Recommended</span>
 							{/if}
 						</label>
-						<p class="description">{displayLine(option.description)}</p>
+						<p class="description"><EscapedText text={projectLine(option.description)} /></p>
 					</div>
 				{/each}
 				{#if hasField(question)}
@@ -260,22 +269,18 @@ function onKeydown(event: KeyboardEvent): void {
 						value={selection.other}
 						oninput={(event) => typeOther(index, question, event.currentTarget.value)}
 						{@attach oneLine((message) => (refusal = { id: question.id, message }))}
+						{@attach clusterDeletion}
 					/>
 				{/if}
-				{#if error !== null}
-					<p class="field-error" id={`question-error-${question.id}`} role="alert">{error}</p>
-				{/if}
+				<p class="field-error" id={`question-error-${question.id}`} role="alert">{error ?? ""}</p>
 				{#if previewOf(question, selection) !== null}
-					<pre class="preview">{displayBlock(previewOf(question, selection) ?? "")}</pre>
+					<pre class="preview"><EscapedText text={projectBlock(previewOf(question, selection) ?? "")} /></pre>
 				{/if}
 			</fieldset>
 		{/each}
 	</div>
-	{#if awaiting}
-		<p class="sent" role="status">Answer sent. Waiting for the question to close.</p>
-	{:else if cardError !== null}
-		<p class="field-error" role="alert">{cardError}</p>
-	{/if}
+	<p class="sent">{awaiting ? sentText : ""}</p>
+	<p class="field-error" role="alert">{cardError ?? ""}</p>
 	<div class="request-actions">
 		<button class="point" aria-disabled={awaiting ? "true" : undefined} onclick={submit}>Submit</button>
 		<button class="quiet" aria-disabled={awaiting ? "true" : undefined} onclick={skip}>Skip</button>
@@ -410,6 +415,11 @@ function onKeydown(event: KeyboardEvent): void {
 		margin: var(--space-3) 0 0;
 		color: var(--dim);
 		font-size: var(--size-caption);
+	}
+
+	.field-error:empty,
+	.sent:empty {
+		position: absolute;
 	}
 
 	.preview {

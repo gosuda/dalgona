@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -184,6 +185,43 @@ func TestLoginAPIKeyIsSentWithItsExactText(t *testing.T) {
 	}
 }
 
+func TestLoginPanelDeviceCodeMethod(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := openLoginPanel(t, caller, "chatgpt")
+	view := m.View().Content
+	assertContains(t, view, "Browser")
+	assertContains(t, view, "Device code")
+	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
+	runPickCommand(t, m, command)
+	last := caller.calls[len(caller.calls)-1]
+	params, ok := last.params.(rpc.AccountLoginStartParams)
+	want := rpc.AccountLoginStartParams{Type: "chatgptDeviceCode", Provider: "chatgpt"}
+	if last.method != "account/login/start" || !ok || params != want {
+		t.Fatalf("last call = %s %#v, want account/login/start %#v", last.method, last.params, want)
+	}
+}
+
+func TestLoginPanelShellProviderOffersNoMethod(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := openLoginPanel(t, caller, "cursor")
+	view := m.View().Content
+	assertContains(t, view, "Run `dalgona login cursor` in a shell to sign in.")
+	for _, method := range []string{"Browser", "Device code", "API key", "Sign out"} {
+		if strings.Contains(view, method) {
+			t.Fatalf("a shell provider offers %q:\n%s", method, view)
+		}
+	}
+	before := len(caller.calls)
+	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
+	runPickCommand(t, m, command)
+	if len(caller.calls) != before {
+		t.Fatalf("enter on a shell provider sent %d requests, want none: %+v", len(caller.calls)-before, caller.calls[before:])
+	}
+}
+
 func TestLoginPanelOAuthCompletes(t *testing.T) {
 	t.Parallel()
 	m := openLoginPanel(t, new(fakeCaller), "chatgpt")
@@ -280,4 +318,122 @@ func TestLoginPanelSteady(t *testing.T) {
 		typed[i] = press('k', 0, "k")
 	}
 	assertSteadyDock(t, m, typed)
+}
+
+func TestLoginCompletedReloadsTheModelList(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := newModel(caller, Options{}, nil)
+	m, command := drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(`{"success":true,"provider":"openai"}`)})
+	m = runCommand(t, m, command, "a completed sign-in requested nothing")
+	if len(caller.calls) != 1 || caller.calls[0].method != "model/list" {
+		t.Fatalf("calls = %#v, want one model/list", caller.calls)
+	}
+	m, command = drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(`{"success":false,"error":"bad token","provider":"openai"}`)})
+	if command != nil {
+		drive(t, m, command())
+	}
+	if len(caller.calls) != 1 {
+		t.Fatalf("calls = %#v, want no request after a failed sign-in", caller.calls)
+	}
+}
+
+func TestLoginPanelSignsOut(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := openLoginPanel(t, caller, "openai")
+	assertContains(t, stripANSI(m.View().Content), "Log in to openai", "API key", "Sign out")
+	before := len(caller.calls)
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
+	m = runCommand(t, m, command, "Enter on Sign out produced no command")
+	if len(caller.calls) != before+1 {
+		t.Fatalf("calls after Sign out = %#v, want one more", caller.calls[before:])
+	}
+	last := caller.calls[len(caller.calls)-1]
+	if params, ok := last.params.(rpc.AccountLogoutParams); !ok || last.method != "account/logout" || params.Provider != "openai" {
+		t.Fatalf("sign-out call = %#v, want account/logout for openai", last)
+	}
+	if want := "Signed out of openai. Run /login to sign in again"; m.notice != want {
+		t.Fatalf("notice = %q, want %q", m.notice, want)
+	}
+	if m.login == nil || m.login.phase != loginProviders {
+		t.Fatalf("panel after the sign-out = %#v, want the provider list", m.login)
+	}
+	assertContains(t, stripANSI(m.View().Content), "openai  Not signed in")
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	if strings.Contains(stripANSI(m.View().Content), "Sign out") {
+		t.Fatalf("a signed-out provider offers Sign out:\n%s", m.View().Content)
+	}
+}
+
+func TestLoginPanelOffersSignOutOnlyWhenSignedIn(t *testing.T) {
+	t.Parallel()
+	m := openLoginPanel(t, new(fakeCaller), "anthropic")
+	content := stripANSI(m.View().Content)
+	assertContains(t, content, "Log in to anthropic", "API key")
+	if strings.Contains(content, "Sign out") {
+		t.Fatalf("a provider that is not signed in offers Sign out:\n%s", content)
+	}
+}
+
+func TestLoginPanelSignsOutOfShellProvider(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := newTestModel(caller, Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 24})
+	m.executeSlash("login", "cursor")
+	m, _ = drive(t, m, resultMsg{op: "providers", value: &rpc.AccountProvidersResponse{Providers: []rpc.AccountProvider{{ID: "cursor", Login: "terminal", SignedIn: true}}}})
+	assertContains(t, stripANSI(m.View().Content), "Sign out", "dalgona login cursor")
+	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
+	runCommand(t, m, command, "Enter on Sign out produced no command")
+	last := caller.calls[len(caller.calls)-1]
+	if params, ok := last.params.(rpc.AccountLogoutParams); !ok || last.method != "account/logout" || params.Provider != "cursor" {
+		t.Fatalf("sign-out call = %#v, want account/logout for cursor", last)
+	}
+}
+
+func TestLoginPanelSignOutFailure(t *testing.T) {
+	t.Parallel()
+	m := openLoginPanel(t, new(fakeCaller), "openai")
+	m, _ = drive(t, m, resultMsg{op: "logout", text: "openai", err: errors.New("boom")})
+	if m.login == nil || m.login.phase != loginMethods {
+		t.Fatalf("panel after the failed sign-out = %#v, want the methods kept open", m.login)
+	}
+	assertContains(t, stripANSI(m.View().Content), "Sign out failed: boom", "Sign out")
+	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+	assertContains(t, stripANSI(m.View().Content), "openai  Signed in")
+	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+	m, _ = drive(t, m, resultMsg{op: "logout", text: "openai", err: errors.New("boom")})
+	if want := "Sign out failed: boom; run /login to retry"; m.notice != want || !m.noticeError {
+		t.Fatalf("notice after a failure with the panel closed = %q, want the error %q", m.notice, want)
+	}
+}
+
+func requireLoginField(t *testing.T, m model, step string, phase loginPhase, key string) {
+	t.Helper()
+	if m.login == nil || m.login.phase != phase || m.input.field.value() != key {
+		t.Fatalf("after %s: panel %#v with key %q, want phase %d with key %q", step, m.login, m.input.field.value(), phase, key)
+	}
+}
+
+func TestLoginRefusedKeyKeepsFieldAndEscClearsIt(t *testing.T) {
+	t.Parallel()
+	m := openLoginPanel(t, new(fakeCaller), "anthropic")
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m = typeText(t, m, "sk-bad")
+	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
+	if command == nil {
+		t.Fatal("Enter on the key field sent no request")
+	}
+	m, _ = drive(t, m, resultMsg{op: "loginKey", err: errors.New("401 invalid key")})
+	requireLoginField(t, m, "a refused key", loginAPIKey, "sk-bad")
+	assertContains(t, stripANSI(m.View().Content), "API key for anthropic", "401 invalid key")
+	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+	requireLoginField(t, m, "Esc on the key field", loginMethods, "")
+	content := stripANSI(m.View().Content)
+	assertContains(t, content, "Log in to anthropic", "API key")
+	if strings.Contains(content, "401 invalid key") || strings.Contains(content, "sk-bad") {
+		t.Fatalf("the methods view still shows the refused key or its error:\n%s", content)
+	}
 }

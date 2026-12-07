@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"io"
 	"sync"
 	"time"
 
@@ -330,6 +331,9 @@ func (a *adapter) prompt(ctx context.Context, params jsontext.Value) (reply, err
 func (a *adapter) runTurn(ctx context.Context, d *daemonConn, s *session, t *activeTurn, input []rpc.InputItem) (rpc.Turn, error) {
 	var started rpc.TurnStartResponse
 	if err := d.client.TurnStart(ctx, rpc.TurnStartParams{ThreadID: s.id, Input: input}, &started); err != nil {
+		if errors.Is(err, io.ErrClosedPipe) {
+			return rpc.Turn{}, errDaemonLost
+		}
 		return rpc.Turn{}, err
 	}
 	if s.adopt(started.Turn.ID) {

@@ -327,7 +327,7 @@ func (fx effects) Record(slot script.Slot, result jsontext.Value) error {
 func (fx effects) recordDenial(slot script.Slot, reason string) error {
 	return fx.t.Append(context.Background(), event.ScriptEffect{
 		RunID: slot.Run, N: effectIndex(slot.N), Op: slot.Op, ArgsSHA: slot.ArgsSHA,
-		Error: reason, Denied: true,
+		Error: event.CutText(reason, event.MaxInlineBytes), Denied: true,
 	})
 }
 
@@ -346,7 +346,7 @@ func (fx effects) Completed(run string, outcome script.Outcome) error {
 			return err
 		}
 	} else {
-		done.Error = cmp.Or(outcome.Error.Message, string(outcome.Status))
+		done.Error = event.CutText(cmp.Or(outcome.Error.Message, string(outcome.Status)), event.MaxInlineBytes)
 	}
 	return fx.t.Append(context.Background(), done)
 }

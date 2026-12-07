@@ -98,6 +98,8 @@ A crash recovery MUST preserve drafts through the client-state contract.
 
 The client MUST respect fractional scale, per-monitor scale changes, work areas, native decorations, and system text preferences.
 Pointer coordinates, selection geometry, IME rectangles, and accessibility bounds MUST use explicit coordinate conversions.
+Wayland does not give a client its screen position.
+On a Wayland view, an accessibility query in screen coordinates MUST return window coordinates.
 Moving between displays MUST not reuse cached pixels or coordinates from the old scale.
 
 The default window MUST retain native title-bar controls and ordinary system move and resize behavior.
@@ -128,7 +130,7 @@ The implementation MUST verify them against its pinned Gio version.
 | `Regions(start, end, ...)` | Half-open rune range. |
 | `MoveCaret(startDelta, endDelta)` | Grapheme-cluster deltas. |
 | `Delete(graphemeClusters)` argument | Grapheme count with direction. A selected range counts as one requested cluster. |
-| `Delete` result | Number of runes removed. |
+| `Delete` result | Number of runes removed. The number is negative for a backward deletion. |
 | `Insert` result | Number of runes inserted. |
 
 Byte offsets, UTF-16 units, runes, grapheme counts, and glyph positions MUST have explicit conversions at adapter boundaries.
@@ -181,7 +183,7 @@ It MUST not bypass draft limits or corrupt an active composition.
 The client MUST use the faces and role assignments from [native design](native-design.md) and [DESIGN.md](../../../DESIGN.md).
 Titles and labels use Bricolage Grotesque.
 Body text uses Hanken Grotesk with Pretendard for Hangul.
-Code and terminals use the user's system monospace family with a deterministic fallback order.
+Code and terminals use the user's system monospace family. The bundled Source Code Pro is the last face in this fallback order.
 
 The distribution MUST bundle the required text faces and the licensed icon subset for offline operation.
 It MUST not download a font when opening a conversation.
@@ -195,6 +197,7 @@ Gio v0.10.3 selects no variable font axis.
 `just desktop-fonts` therefore makes static Bricolage Grotesque instances at 600, 650, and 700 and Hanken Grotesk instances at 400, 600, and 700.
 The Bricolage Grotesque instances use optical size 14 and width 100.
 Pretendard ships unmodified static faces at 400, 600, and 700, so a 650 request uses the nearest Pretendard face.
+Source Code Pro ships the unmodified D2 faces at 400 and 700. Its OFL text is in `fontfaces/SourceCodePro-OFL.txt`.
 `internal/dalgona/gui/platform/fontfaces/SHA256SUMS` records the digest of each bundled face, and `THIRD_PARTY_NOTICES.md` records each source, license, and version.
 Changing the font catalog MUST invalidate shaped geometry without moving the document's logical anchor.
 
@@ -214,6 +217,7 @@ The resolver MUST not repeatedly scan every system font during a frame.
 Elapsed time, counts, and percentages MUST use tabular figures.
 Math MUST use the separately pinned math face from [native documents](native-documents.md#d09-render-mathematical-notation).
 Figure measurement and figure drawing MUST use the same font digest.
+Figures MUST draw code text with Source Code Pro and Pretendard only, so that the renderer can measure it.
 
 ## P07. Implement clipboard and drag-and-drop formats
 
@@ -268,6 +272,7 @@ Unsupported platform formats MUST produce a clear paste error without modifying 
 
 The implementation MUST provide Open files, Choose workspace folder, and Save file on every supported desktop.
 Dialogs MUST be parented to the initiating window and cancelled when that window generation ends.
+On Wayland, a dialog has no parent window, because the client has no xdg-foreign bridge.
 They MUST not block the Gio frame owner.
 
 | Platform | Selected API |
@@ -282,6 +287,9 @@ The adapter MUST not convert an arbitrary remote URL into a local pathname.
 It MUST not discard portal access rights before the selected operation finishes.
 
 Save MUST preserve extension filters, suggested names, overwrite confirmation, and atomic-write behavior.
+A save request MAY carry one choice with a label, its options, and a default option.
+The dialog MUST show the choice and return the selected option. Without platform support, the result MUST be the default option.
+An open or folder dialog MUST NOT carry a choice.
 The client MUST validate the selected content after the dialog returns.
 An extension filter is a user aid and MUST not replace format validation.
 
@@ -489,7 +497,7 @@ The client MUST not download executable components after installation.
 | Platform | Required artifacts and integration |
 |---|---|
 | macOS | A signed and notarized universal `.app` distributed in a signed `.dmg`, with bundle identity, icon, and native menus. |
-| Windows | Separate signed `.msi` packages and executables for x64 and Arm64, with application identity, Start menu entry, and uninstall support. |
+| Windows | Separate signed `.msi` packages and executables for x64 and Arm64, with application identity, icon, Start menu entry, and uninstall support. |
 | Linux | Ubuntu 24.04 LTS `.deb` packages for amd64 and arm64, with desktop entry, icon, MIME-independent launch, and declared portal dependencies. |
 
 The following table fixes the initial operating-system acceptance baseline.
@@ -568,6 +576,10 @@ The macOS recipe builds a universal app and DMG, signs both with `DALGONA_MACOS_
 The Windows recipe builds natively on matching x64 or Arm64 hardware.
 It signs binaries and the per-machine MSI with `DALGONA_WINDOWS_SIGN_SHA1` plus `DALGONA_WINDOWS_TIMESTAMP_URL`.
 It refuses when either input is absent.
+Before it builds `dalgona-gui.exe`, it runs `go generate -tags gui ./cmd/dalgona-gui`.
+That step renders the dalgona mark to an ICO file with the figure rasterizer.
+Then the pinned `go-winres` tool writes the icon into a resource object for x64 and Arm64.
+The recipe MUST fail when the built `dalgona-gui.exe` has no icon resource.
 The Linux `.deb` is unsigned and its install, upgrade, launch, and uninstall tests need a clean Ubuntu 24.04 system and did not run.
 CI `desktop-macos` and `desktop-windows` jobs validate manifests without signing or publishing and run `desktop-check` plus `desktop-build`.
 Installation MUST not overwrite another running daemon's data or change its credentials.
@@ -640,12 +652,18 @@ The encoder and the decoder refuse a record that breaks one of these rules.
 | `host.gpu`, `host.driver`, `host.locale`, and `host.input_method` | Each value is required. |
 | `host.linux` | The kernel, compositor, desktop packages, and portal backend. It is required on Linux and absent on other systems. |
 | `checks` | The gate, kind, exact procedure, expected result, actual result, and outcome. A pass or a failure also names its artifact. |
-| `missing` | A P01 to P15 identifier, the owning package path, and the missing behavior. |
+| `missing` | A requirement identifier, the owning package path, and the missing behavior. The identifier is P01 to P15 of this topic or T01 to T26 of the [verification specification](native-verification.md). |
 
 The check kinds are `automated`, `inspection`, `manual-native`, and `live-service`.
 The outcomes are `passed`, `failed`, and `skipped`.
 An IME, accessibility, or text accessibility pass MUST be a `manual-native` check.
 Its `software` member MUST name the real input engine or assistive software and its version.
+
+A check MAY also use the `authentication` gate.
+This gate holds the logins that T07 requires against a real provider service.
+An `authentication` pass MUST be a `live-service` check.
+Its `software` member MUST name the provider service and the flow.
+A record with an `authentication` check that did not pass MUST have a T07 entry in `missing`.
 
 The `gui,guiintegration` tests in `internal/dalgona/gui/platform` write this record when `DALGONA_EVIDENCE_RECORD` names an output file.
 They read the host facts from the record that `DALGONA_EVIDENCE_HOST` names and add one automated check for each smoke test.
@@ -664,20 +682,22 @@ The record is `dist/desktop-smoke-<os>-<arch>-<backend>.json`.
 This section records the owned work in `internal/dalgona/gui/platform` and `internal/dalgona/gui/platform/desktop`, and each missing behavior.
 It records no passed release gate.
 Nothing in this table has run on Windows, macOS, or a Linux desktop session with real assistive software or input methods.
-It does not report P01, P02, P04, P06, P09, or P13.
+It does not report P01, P02, P04, P09, or P13.
 
 | Requirement | Implemented | Missing behavior and owner |
 |---|---|---|
-| P03 | `Lifetime` starts a new generation for each valid view event. Ending it cancels pending work, then releases each attached adapter once. `desktop.Window` attaches the accessibility bridge and the clipboard reader to that generation. Each window loop in `cmd/dalgona-gui` sends every event to `desktop.Window.HandleEvent`. A new view generation ends the open dialog of the earlier generation with an error. | Wayland exposes no screen origin to the accessibility bridge. |
-| P05 | `platform.Editor` wraps `widget.Editor`. It takes the IME events before the widget and reports `Composing()`. Preedit stays out of `Draft()`. Each commit passes the field policy once and is one undo step. The editor keeps the newest 1000 undo steps within 32 MiB. Outside composition, it replaces the Gio widget after 1000 widget edits or 32 MiB, and it keeps the text, selection, and focus. It asks its `Clipboard` function for a reader at each paste. | A widget replacement scrolls to the caret, so a field scrolled away from the caret moves once. The composer and panel fields do not use `platform.Editor` yet. |
+| P03 | `Lifetime` starts a new generation for each valid view event. Ending it cancels pending work, then releases each attached adapter once. `desktop.Window` attaches the accessibility bridge and the clipboard reader to that generation. Each window loop in `cmd/dalgona-gui` sends every event to `desktop.Window.HandleEvent`. A new view generation ends the open dialog of the earlier generation with an error. The window loop discards a dialog outcome from an earlier generation. | Wayland gives a client no screen position. On a Wayland view, the accessibility bridge therefore answers a screen-coordinate query with window coordinates. |
+| P06 | The catalog bundles Bricolage Grotesque, Hanken Grotesk, Pretendard, Source Code Pro, and the icon subset. The code face is the Gio `monospace` family, then Source Code Pro. A `gui` test shapes a fallback corpus with this catalog and no system font. The corpus contains rare supplementary CJK, variation sequences, private-use scalars, noncharacters, combining sequences, emoji sequences, and mixed text. Each grapheme cluster stays one shaping cluster that contains all its source scalars. Each unsupported cluster draws one fallback box, and adjacent text keeps its glyphs. | No color emoji path exists. Without a system emoji font, an emoji draws the fallback box, or the text glyph of Source Code Pro when that face has one. The catalog does not draw the Han ideographs of the corpus. No owned font resolver exists. Gio v0.10.3 writes an unreadable font file only to its log, so diagnostics do not report it. |
+| P05 | `platform.Editor` wraps `widget.Editor`. It takes the IME events before the widget and reports `Composing()`. Preedit stays out of `Draft()`. Each commit passes the field policy once and is one undo step. The editor keeps the newest 1000 undo steps within 32 MiB. Outside composition, it replaces the Gio widget after 1000 widget edits or 32 MiB, and it keeps the text, selection, and focus. It asks its `Clipboard` function for a reader at each paste. A `gui` test sends each vector of the shared input corpus through the editor. A second test checks the API units in this topic against Gio v0.10.3. | A widget replacement scrolls to the caret, so a field scrolled away from the caret moves once. The composer and panel fields do not use `platform.Editor` yet. |
 | P05 | Every key belongs to the IME during composition. A Return, Enter, or Escape in the same frame as the end of a composition also belongs to it. A rejected commit restores the text and keeps the candidate. | No real IME matrix result exists. Windows may deliver the Return that ends a Korean composition in a later frame. |
-| P07 | Owned readers replace the Gio text read. Windows reads `CF_UNICODETEXT` strictly, the registered `PNG` format, `CF_DIBV5` and `CF_DIB` as PNG, and `CF_HDROP`. A pure Go X11 client reads text, PNG, JPEG, and URI lists with incremental transfer. macOS reads text, PNG, TIFF as PNG, and file URLs. On a Wayland view, a pure Go client on its own connection reads text, PNG, JPEG, and URI lists through `ext-data-control-v1`, else `wlr-data-control`. It binds the first announced seat and negotiates the offered MIME spelling. Data control needs no input serial, and the reader runs only for a paste in the focused window. | Mutter offers neither data-control protocol, so GNOME without XWayland falls back to the unbounded Gio text read. The data-control reader has not run against a real compositor. Gio v0.10.3 has no external drops. The macOS reader has not compiled against the Apple SDK. |
-| P07 | Each reader bounds a transfer at 32 MiB before decoding. `ChoosePaste` prefers files, then text, then an image for Paste, and an image first for Paste image. `PasteTarget` and the editor discard a paste when the target changed. | The X11 path through XWayland on GNOME has not run. |
-| P08 | Linux uses the XDG FileChooser portal directly. It supports several files, folders, save names, filters, cancellation, and the X11 parent window. It closes the request when the window generation ends. Windows uses its own COM thread, and the Gio window owns its dialogs. `IFileOpenDialog` uses `FOS_ALLOWMULTISELECT` or `FOS_PICKFOLDERS`. `IFileSaveDialog` uses `FOS_OVERWRITEPROMPT`, `FOS_STRICTFILETYPES`, and `FOS_NOTESTFILECREATE`. macOS runs `NSOpenPanel` and `NSSavePanel` as sheets on the Gio window. Both return paths without creating the file. Both accept only file-system paths and close the dialog when the window generation ends. | The Windows and macOS dialogs have not run on their release targets. The macOS bridge has not compiled against the Apple SDK. Wayland has no parent handle. |
+| P07 | Owned readers replace the Gio text read. Windows reads `CF_UNICODETEXT` strictly, the registered `PNG` format, `CF_DIBV5` and `CF_DIB` as PNG, and `CF_HDROP`. A pure Go X11 client reads text, PNG, JPEG, and URI lists with incremental transfer. macOS reads text, PNG, TIFF as PNG, and file URLs. On a Wayland view, a pure Go client on its own connection reads text, PNG, JPEG, and URI lists through `ext-data-control-v1`, else `wlr-data-control`. It binds the first announced seat and negotiates the offered MIME spelling. Data control needs no input serial, and the reader runs only for a paste in the focused window. Without an owned reader, Paste image reads nothing and shows an error. | No reader uses the data device of the active seat. Mutter offers neither data-control protocol, so an ordinary Paste on GNOME without XWayland falls back to the Gio text read. Gio v0.10.3 reads that text completely before the 32 MiB bound applies. The data-control reader has not run against a real compositor. The macOS reader has not compiled against the Apple SDK. |
+| P07 | On an X11 view, a pure Go client on its own connection is the XDND version 5 drop target. It sets `XdndAware` and `XdndProxy` on the Gio window, because Gio v0.10.3 ignores external drops. It accepts only an offer that contains `text/uri-list`. It reads the list with the 32 MiB bound and refuses a list that contains a remote file. `desktop.Window` sends each drop to the window loop with the view generation that received it. The composer attaches the files in the dropped order and shows a notice for each refused file. | Windows, macOS, and Wayland views have no drop target. No view accepts a text drop. The X11 drop target has not run against a real drag source. |
+| P07 | Each reader bounds a transfer at 32 MiB before decoding. `ChoosePaste` prefers files, then text, then an image for Paste, and an image first for Paste image. `PasteTarget` binds the window generation, endpoint, thread, field, draft revision, composition transaction, and selection. The composer checks this binding for each paste, picked file, and drop, and it shows a notice when the binding changed. The editor discards its own paste when the draft revision or the composition transaction changed. | The X11 path through XWayland on GNOME has not run. |
+| P08 | Linux uses the XDG FileChooser portal directly. It supports several files, folders, save names, filters, cancellation, and the X11 parent window. It closes the request when the window generation ends. Windows uses its own COM thread, and the Gio window owns its dialogs. `IFileOpenDialog` uses `FOS_ALLOWMULTISELECT` or `FOS_PICKFOLDERS`. `IFileSaveDialog` uses `FOS_OVERWRITEPROMPT`, `FOS_STRICTFILETYPES`, and `FOS_NOTESTFILECREATE`. macOS runs `NSOpenPanel` and `NSSavePanel` as sheets on the Gio window. On Linux, a save choice uses the portal `choices` option. On Windows, it uses an `IFileDialogCustomize` combo box. On macOS, it uses a pop-up button in the `NSSavePanel` accessory view. Each adapter refuses a returned option that is not in the request. Both return paths without creating the file. Both accept only file-system paths and close the dialog when the window generation ends. | The Windows and macOS dialogs have not run on their release targets. The macOS bridge has not compiled against the Apple SDK. A Wayland dialog has no parent window, because no xdg-foreign bridge exports the Gio toplevel. |
 | P11 | `AttachATSPI` exports a frame and the semantic tree on the accessibility bus. It exports Accessible, Application, Component, Action, Text, EditableText, Selection, Table, TableCell, and Cache. Its Text interface reads character, word, sentence, line, and paragraph segments from the shared semantic text model. `GetCharacterExtents`, `GetRangeExtents`, and `GetOffsetAtPoint` use line geometry. `AttachUIA` registers UI Automation providers on the Gio window. Its word unit follows Unicode word boundaries. `GetBoundingRectangles` and `RangeFromPoint` use line geometry. `AttachAppKitAccessibility` adds elements to the Gio view. It answers line, frame, and position queries from the same lines. A `SemanticNode` carries `Lines`. Each line has a byte range, a line box, and one horizontal span for each grapheme cluster. Visible transcript rows supply these lines. If text has no lines, a range reports the node box. Characters and points report no geometry in this case. Table cells carry row and column spans. Row headers expose their cells on all three bridges. The frame dispatches accepted accessibility intents on the next frame after publication, not in the frame that queued them. | UI Automation has no sentence unit. Its line unit still breaks only at hard line breaks. The AppKit bridge has not compiled against the Apple SDK. |
 | P12 | The window publishes semantic snapshots and Gio key focus to the native bridges. The composer exposes canonical text and selection. Protected fields do not expose their values. Decision cards expose each action and its details. The transcript exposes nested lists, tables with column headers, figure captions and labels, and math expressions. Figure source and image preview controls report their visible bounds. Native ranges span ordered text objects. Native selection uses the same document positions and copy rules as keyboard selection. Native queries report missing text as unavailable and share one read per missing object. The client publishes the result before it resumes navigation for the same revision. Failed reads expose an error and a retry action. The terminal exposes separate screen and scrollback regions. The daemon sends attachment names and caller-provided alternative text on image entries as name and altText, with Path-basename then Image-N fallback when empty. | Full-source pages are outside the keyboard selection scope and support reading only. The AppKit bridge has not compiled against the Apple SDK. All three release targets still need live screen-reader checks. |
 | P12 | `ReducedMotion`, `HighContrast`, and `PrefersDark` read the settings portal on Linux, `SystemParametersInfoW` and the `AppsUseLightTheme` value on Windows, and `NSWorkspace` and the global `AppleInterfaceStyle` on macOS. `WatchAppearance` reports changes through the portal `SettingChanged` signal, `WM_SETTINGCHANGE` on a hidden window, and appearance observation on macOS. The application rereads all three after each change and when a window gains focus. | The Windows and macOS watchers have not compiled against their SDKs. |
-| P15 | `EvidenceRecord` defines and validates the record format. `desktop-smoke` writes it. The `guiintegration` tests check the handle lifecycle and an exact clipboard round trip on a real display. | No other gate has a check. The smoke tests have not run on a release target. |
+| P15 | `EvidenceRecord` defines and validates the record format. It accepts the `authentication` gate and T01 to T26 identifiers. `desktop-smoke` writes it. The `guiintegration` tests check the handle lifecycle and an exact clipboard round trip on a real display. | No other gate has a check. The smoke tests have not run on a release target. |
 | P10 | `Notifier` uses the freedesktop notification service on Linux, WinRT toasts with the `Gosuda.Dalgona` application identity on Windows, and UserNotifications on macOS. A notice with the same tag replaces the older one, and each click reports its tag. On Windows, each toast carries its tag as the `launch` argument. The notification thread registers the COM activator `{4C824C81-04CD-4609-A755-D11526E6CDFE}`, and a click that reaches both the activator and the toast event reports once. `OpenLink` opens only `https`, `http`, and `mailto`. `OpenURL`, `OpenPath`, and `RevealPath` use the OpenURI portal, `ShellExecuteW`, and `NSWorkspace`. | No Windows click has run, with or without a running dalgona. The macOS notifier has not compiled against the Apple SDK. |
 | P14 | `just desktop-package` dispatches per host OS. On macOS, `deploy/desktop/package-macos.sh` and `Info.plist` assemble a signed and notarized universal app and DMG. On Windows, `deploy/desktop/package-windows.ps1` and `dalgona.wxs` assemble signed native x64 and Arm64 per-machine MSIs. They include the Start menu AUMID and quoted `HKLM` toast activator registration. The Linux `.deb` recipe is unchanged. | Native DMG/MSI assembly, signing, and notarization did not run. The T24 install, upgrade, launch, uninstall, and retention matrix did not run. Neither native package assembly nor that matrix is proven. Only Linux static checks ran: `bash -n`, `xmllint`, `actionlint`, `just --show desktop-package`, and missing-input refusal. No artifact was signed or published. Owner: NativePackaging recipes. This table records status only. |
 Each missing behavior in this table belongs to `internal/dalgona/gui/platform` unless the row names another owner.

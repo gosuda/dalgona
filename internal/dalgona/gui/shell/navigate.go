@@ -94,6 +94,25 @@ func failedOpen(tv *state.ThreadView) bool {
 	return !tv.Opening && (tv.Err != nil || tv.Missing)
 }
 
+func stalled(tv *state.ThreadView) bool {
+	return tv != nil && !tv.Opening && tv.Err != nil
+}
+
+func (s *Shell) openFailure(f frame, tv *state.ThreadView) string {
+	return fmt.Sprintf("Could not open %s on %s: %v", s.openTitle(f), cmpOr(f.endpoint.Label, string(s.open.Endpoint)), tv.Err)
+}
+
+func (s *Shell) clearMissing(f frame) {
+	tv, ok := f.view.Thread(s.open)
+	if !ok || tv.Opening || !tv.Missing {
+		return
+	}
+	f.endpoint, _ = endpointOf(f.view, s.open.Endpoint)
+	s.notices.local(s.openFailure(f, tv)+". This window closed it.", state.NoticeError)
+	s.submit(state.CloseView{Window: s.window, Thread: s.open})
+	s.open, s.back, s.menu.open = state.ThreadKey{}, state.ThreadKey{}, false
+}
+
 func refused(v *state.View, p *pendingSwitch) bool {
 	for _, n := range v.Notices() {
 		if n.ID > p.notice && n.Endpoint == p.to.Endpoint && n.Thread == p.to.Thread {
@@ -149,7 +168,7 @@ func (s *Shell) updateSwitch(gtx layout.Context, escape bool) {
 	}
 }
 
-func (s *Shell) switchCard(gtx layout.Context, f frame) {
+func (s *Shell) switchSpec(f frame) cardSpec {
 	ask := s.switching.ask
 	target := ask.to.Thread
 	if tv, ok := f.view.Thread(ask.to); ok && tv.Thread.ID != "" {
@@ -163,14 +182,14 @@ func (s *Shell) switchCard(gtx layout.Context, f frame) {
 		}
 	}
 	body := fmt.Sprintf("%s has %s. Opening %s discards them after it opens; Cancel keeps this thread and its queue.", s.openTitle(f), queuedPhrase(ask.count), target)
-	s.card(gtx, f, cardSpec{
+	return cardSpec{
 		title: "Discard queued follow-ups?",
 		lines: []string{body},
 		buttons: []button{
 			{click: &s.switching.discard, label: discardLabel, variant: destructive},
-			{click: &s.switching.cancel, label: cancelLabel, variant: pointed},
+			{click: &s.switching.cancel, label: cancelLabel, variant: pointed, hue: f.theme.Point(s.open.Thread)},
 		},
-	})
+	}
 }
 
 func queuedPhrase(n int) string {

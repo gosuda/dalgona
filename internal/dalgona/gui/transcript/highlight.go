@@ -20,7 +20,8 @@ type codeHighlight struct {
 	failed      bool
 }
 
-func (t *Transcript) codeTokens(r *row, b document.Block) []code.Span {
+func (t *Transcript) codeTokens(f *frame, b document.Block) []code.Span {
+	r := f.row
 	if b.Kind != document.KindCode || t.deps.Figures == nil {
 		return nil
 	}
@@ -35,7 +36,7 @@ func (t *Transcript) codeTokens(r *row, b document.Block) []code.Span {
 	if st.job != 0 {
 		t.pollHighlight(st)
 	} else if !b.Key.Provisional {
-		t.submitHighlight(r, b, st, language, b.Projection.Text)
+		t.submitHighlight(r, st, language, b.Projection.Text, f.visible())
 	}
 	return st.spans
 }
@@ -55,7 +56,7 @@ func (t *Transcript) codeState(r *row, b document.Block, language string) *codeH
 	return st
 }
 
-func (t *Transcript) submitHighlight(r *row, b document.Block, st *codeHighlight, language, source string) {
+func (t *Transcript) submitHighlight(r *row, st *codeHighlight, language, source string, visible bool) {
 	if len(source) > figure.HighlightSourceLimit {
 		st.failed = true
 		t.notice = "Code highlighting needs a smaller block; showing plain code."
@@ -66,7 +67,7 @@ func (t *Transcript) submitHighlight(r *row, b document.Block, st *codeHighlight
 		Revision: uint64(r.doc.Revision()),
 		Language: language,
 		Source:   []byte(source),
-		Visible:  true,
+		Visible:  visible,
 	})
 	if err != nil {
 		if errors.Is(err, figure.ErrWaiting) || errors.Is(err, figure.ErrPaused) {

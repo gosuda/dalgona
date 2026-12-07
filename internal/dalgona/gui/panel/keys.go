@@ -55,7 +55,7 @@ func keyGroups(m modifiers) []keyGroup {
 			{"ArrowUp, ArrowDown", "Recall sent messages from the first or last line"},
 			{"Escape twice", "Interrupt the running turn within two seconds"},
 			{"Escape", "Interrupt a rate-limit wait at once"},
-			{"Ctrl+O", "Open the latest finished row"},
+			{m.shortcut + "+O", "Open the latest finished row"},
 		}},
 		{title: "Editing", contexts: []string{contextComposer}, rows: []keyRow{
 			{m.shortcut + "+Z", "Undo"},
@@ -79,7 +79,10 @@ func keyGroups(m modifiers) []keyGroup {
 			{"Arrows, PageUp, PageDown, Home, End", "Scroll the request details"},
 		}},
 		{title: "Transcript", contexts: []string{contextTranscript}, rows: []keyRow{
-			{"Ctrl+O", "Open the latest finished row"},
+			{m.shortcut + "+O", "Open the latest finished row"},
+			{m.shortcut + "+F", "Find in the transcript"},
+			{"Enter", "Go to the next match while the find field has focus"},
+			{"Escape", "Close find and return focus to the transcript"},
 		}},
 		{title: "Terminal", contexts: []string{contextTerminal}, rows: []keyRow{
 			{"Ctrl+Tab, Ctrl+Shift+Tab", "Move focus out of the terminal"},

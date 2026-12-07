@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"go.starlark.net/starlark"
@@ -22,6 +23,7 @@ const (
 	kindHook          = "on"
 	EventSessionStart = "session_start"
 	EventToolCall     = "tool_call"
+	EventToolResult   = "tool_result"
 	EventTurnEnd      = "turn_end"
 	DecisionAllow     = "allow"
 	DecisionDeny      = "deny"
@@ -65,6 +67,17 @@ type HookDecision struct {
 	Decision string
 	Reason   string
 	By       string
+}
+
+type CompletedCall struct {
+	Call    tool.Call
+	Output  string
+	IsError bool
+}
+
+type HookContext struct {
+	By   string
+	Text string
 }
 
 type invocation struct {
@@ -193,8 +206,8 @@ func registerHook(add func(registration)) builtinFunc {
 		if err := starlark.UnpackArgs(b.Name(), args, kwargs, "event", &event, "impl", &impl); err != nil {
 			return nil, err
 		}
-		if event != EventSessionStart && event != EventToolCall && event != EventTurnEnd {
-			return nil, fmt.Errorf("on: event must be %q, %q, or %q, got %q", EventSessionStart, EventToolCall, EventTurnEnd, event)
+		if event != EventSessionStart && event != EventToolCall && event != EventToolResult && event != EventTurnEnd {
+			return nil, fmt.Errorf("on: event must be %q, %q, %q, or %q, got %q", EventSessionStart, EventToolCall, EventToolResult, EventTurnEnd, event)
 		}
 		add(registration{kind: kindHook, name: event, fn: impl.Name(), impl: impl})
 		return starlark.None, nil
@@ -413,29 +426,95 @@ func (p *Plugins) ToolCall(ctx context.Context, fx corescript.Effects, runID str
 }
 
 func (p *Plugins) toolCallDecision(ctx context.Context, fx corescript.Effects, runID string, target hookTarget, payload jsontext.Value) (HookDecision, error) {
-	limit := p.timeout()
-	hookCtx, cancel := context.WithTimeoutCause(ctx, limit, errHookTimeout)
-	defer cancel()
-	decision, err := target.decision(p.hook(hookCtx, fx, runID, target, payload))
-	if err != nil && errors.Is(context.Cause(hookCtx), errHookTimeout) {
-		return HookDecision{}, fmt.Errorf("plugin %s hook timed out after %s", target.file.name, limit)
-	}
+	var decision HookDecision
+	err := p.withinDeadline(ctx, target, func(hookCtx context.Context) (err error) {
+		decision, err = target.decision(p.hook(hookCtx, fx, runID, target, payload))
+		return err
+	})
 	return decision, err
 }
 
+func (p *Plugins) withinDeadline(ctx context.Context, target hookTarget, run func(context.Context) error) error {
+	limit := p.timeout()
+	hookCtx, cancel := context.WithTimeoutCause(ctx, limit, errHookTimeout)
+	defer cancel()
+	err := run(hookCtx)
+	if err != nil && errors.Is(context.Cause(hookCtx), errHookTimeout) {
+		return fmt.Errorf("plugin %s hook timed out after %s", target.file.name, limit)
+	}
+	return err
+}
+
+func (p *Plugins) ToolResult(ctx context.Context, fx corescript.Effects, done CompletedCall) ([]HookContext, error) {
+	payload := toolResultPayload(done)
+	runID := done.Call.ID + "/" + EventToolResult
+	var added []HookContext
+	var errs []error
+	for _, target := range p.hooks(EventToolResult) {
+		var text string
+		err := p.withinDeadline(ctx, target, func(hookCtx context.Context) (err error) {
+			text, err = target.context(p.hook(hookCtx, fx, runID, target, payload))
+			return err
+		})
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if text != "" {
+			added = append(added, HookContext{By: target.by(), Text: text})
+		}
+	}
+	return added, errors.Join(errs...)
+}
+
+func (h hookTarget) context(outcome corescript.Outcome, err error) (string, error) {
+	if failure := h.failure(outcome, err); failure != nil {
+		return "", failure
+	}
+	text, err := parseContext(outcome.Value)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", h.by(), err)
+	}
+	return text, nil
+}
+
 func toolCallPayload(call tool.Call) jsontext.Value {
+	return append(appendCall(nil, call), '}')
+}
+
+func toolResultPayload(done CompletedCall) jsontext.Value {
+	out := appendCall(nil, done.Call)
+	out = append(out, `,"output":`...)
+	out, _ = jsontext.AppendQuote(out, done.Output)
+	out = append(out, `,"is_error":`...)
+	out = strconv.AppendBool(out, done.IsError)
+	return append(out, '}')
+}
+
+func appendCall(out []byte, call tool.Call) []byte {
 	args := call.Args
 	if len(args) == 0 {
 		args = jsontext.Value("null")
 	}
-	out := make([]byte, 0, len(call.ID)+len(call.Name)+len(args)+32)
 	out = append(out, `{"call_id":`...)
 	out, _ = jsontext.AppendQuote(out, call.ID)
 	out = append(out, `,"tool":`...)
 	out, _ = jsontext.AppendQuote(out, call.Name)
 	out = append(out, `,"args":`...)
-	out = append(out, args...)
-	return append(out, '}')
+	return append(out, args...)
+}
+
+func parseContext(value jsontext.Value) (string, error) {
+	decoded, err := corescript.FromJSON(value)
+	if err != nil || decoded == starlark.None {
+		return "", err
+	}
+	if dict, ok := decoded.(*starlark.Dict); ok && dict.Len() == 1 {
+		if text, ok := dictString(dict, "context"); ok {
+			return text, nil
+		}
+	}
+	return "", errors.New(`hook result must be None or {"context": str}`)
 }
 
 func parseDecision(value jsontext.Value) (HookDecision, error) {

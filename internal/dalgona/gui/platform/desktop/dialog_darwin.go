@@ -23,6 +23,7 @@ type sheetParent struct {
 
 type sheet struct {
 	handle C.uintptr_t
+	choice platform.DialogChoice
 }
 
 func newSheetParent(view uintptr) sheetParent {
@@ -44,7 +45,10 @@ func beginSheet(parent sheetParent, req platform.DialogRequest) (sheet, error) {
 	title, titleLength := cBytes(req.Title)
 	name, nameLength := cBytes(req.SuggestedName)
 	types, typesLength := cBytes(strings.Join(extensions, "\x00"))
-	return sheet{C.dalgona_dialog_begin(parent.handle, sheetKind(req.Kind), title, titleLength, name, nameLength, types, typesLength)}, nil
+	label, labelLength := cBytes(req.Choice.Label)
+	choices, choicesLength := cBytes(strings.Join(req.Choice.Options, "\x00"))
+	handle := C.dalgona_dialog_begin(parent.handle, sheetKind(req.Kind), title, titleLength, name, nameLength, types, typesLength, label, labelLength, choices, choicesLength, C.int32_t(req.Choice.Default))
+	return sheet{handle: handle, choice: req.Choice}, nil
 }
 
 func sheetKind(kind platform.DialogKind) C.uint8_t {
@@ -71,17 +75,18 @@ func (s sheet) await(ctx context.Context) (platform.DialogResult, error) {
 	})
 	var paths *C.uint8_t
 	var length C.size_t
-	status := C.dalgona_dialog_wait(s.handle, &paths, &length) //nolint:gocritic // cgo writes the pointer check of this call as a comparison of two equal constants
+	var choice C.int32_t
+	status := C.dalgona_dialog_wait(s.handle, &paths, &length, &choice) //nolint:gocritic // cgo writes the pointer check of this call as a comparison of two equal constants
 	if !stop() {
 		<-cancelled
 	}
 	if err := ctx.Err(); err != nil {
 		return platform.DialogResult{}, err
 	}
-	return sheetResult(status, paths, length)
+	return s.result(status, paths, length, int(choice))
 }
 
-func sheetResult(status C.int, paths *C.uint8_t, length C.size_t) (platform.DialogResult, error) {
+func (s sheet) result(status C.int, paths *C.uint8_t, length C.size_t, choice int) (platform.DialogResult, error) {
 	switch status {
 	case C.DalgonaDialogChosen:
 		if length == 0 || length > math.MaxInt32 {
@@ -91,7 +96,11 @@ func sheetResult(status C.int, paths *C.uint8_t, length C.size_t) (platform.Dial
 		if err != nil {
 			return platform.DialogResult{}, err
 		}
-		return platform.DialogResult{Files: files}, nil
+		picked, err := s.choice.Chosen(choice)
+		if err != nil {
+			return platform.DialogResult{}, err
+		}
+		return platform.DialogResult{Files: files, Choice: picked}, nil
 	case C.DalgonaDialogCancelled:
 		return platform.DialogResult{Cancelled: true}, nil
 	case C.DalgonaDialogNoWindow:

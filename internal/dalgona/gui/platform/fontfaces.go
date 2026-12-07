@@ -11,6 +11,8 @@ import (
 const stixTwoMathDigest = "3a5f3f26f40d5698b3c62dd085d48d6663696a3f80825aab8b553d5097518e8c"
 
 var (
+	//go:embed fontfaces/SHA256SUMS
+	faceSums []byte
 	//go:embed fontfaces/HankenGrotesk-400.ttf
 	hanken400 []byte
 	//go:embed fontfaces/Pretendard-400.otf
@@ -21,6 +23,11 @@ var (
 
 var MathFontData = sync.OnceValues(func() ([]byte, error) {
 	return verifiedFace("STIX Two Math", stixTwoMath, stixTwoMathDigest)
+})
+
+var FacesDigest = sync.OnceValue(func() string {
+	sum := sha256.Sum256(faceSums)
+	return hex.EncodeToString(sum[:])
 })
 
 func MathTextFaceData() [][]byte {

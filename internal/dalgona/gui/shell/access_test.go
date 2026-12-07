@@ -4,6 +4,7 @@ package shell
 
 import (
 	"errors"
+	"image"
 	"testing"
 
 	"gioui.org/io/key"
@@ -16,6 +17,7 @@ import (
 
 func TestAccessibleWindowCommandRunsOnceInNextFrame(t *testing.T) {
 	h := newHarness(t)
+	h.size = image.Pt(1280, 1200)
 	h.ax = accesstest.New()
 	v := state.Snapshot{}.View()
 	h.settle(v)

@@ -36,6 +36,8 @@ const notSmallerText = "compaction: the summary is not smaller than the context 
 
 var ErrCompactionNotSmaller = errors.New(notSmallerText)
 
+var ErrCompactionSummaryTooLarge = errors.New("compaction: the summary exceeds 64 KiB")
+
 type compactionView struct {
 	path       []event.Seqd
 	entries    []compact.Entry
@@ -188,6 +190,9 @@ func (w *worker) compact(ctx context.Context, method string) error {
 	summary, err := w.summarize(ctx, cv, cut, v.state)
 	if err != nil {
 		return fmt.Errorf("compaction failed: %w", err)
+	}
+	if len(summary) > event.MaxInlineBytes {
+		return fmt.Errorf("%w (%d bytes)", ErrCompactionSummaryTooLarge, len(summary))
 	}
 	after := len(summary) / 4
 	for _, entry := range cv.entries[cut:] {

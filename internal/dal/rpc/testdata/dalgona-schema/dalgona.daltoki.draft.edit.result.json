@@ -1,0 +1,65 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/daltoki/draft/edit result",
+  "type": "object",
+  "required": [
+    "id",
+    "jobId",
+    "kind",
+    "repository",
+    "issue",
+    "title",
+    "body",
+    "state",
+    "revision"
+  ],
+  "properties": {
+    "id": {
+      "type": "string"
+    },
+    "jobId": {
+      "type": "string"
+    },
+    "kind": {
+      "type": "string"
+    },
+    "repository": {
+      "type": "string"
+    },
+    "issue": {
+      "type": "integer"
+    },
+    "title": {
+      "type": "string"
+    },
+    "body": {
+      "type": "string"
+    },
+    "head": {
+      "type": "string"
+    },
+    "base": {
+      "type": "string"
+    },
+    "state": {
+      "enum": [
+        "pending",
+        "approved",
+        "rejected",
+        "sending",
+        "uncertain",
+        "posted"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "url": {
+      "type": "string"
+    },
+    "revision": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}

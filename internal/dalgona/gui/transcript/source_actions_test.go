@@ -23,6 +23,20 @@ func TestTranscriptCopiesExactFenceSource(t *testing.T) {
 	})
 }
 
+func TestTranscriptSavesExactFenceSource(t *testing.T) {
+	const code = "\tvar name = \"exact\"  \r\n\r\n\t// keep indentation\r\n"
+	const source = "# Heading\r\n\r\n```go\r\n" + code + "```\r\n"
+	dest := filepath.Join(t.TempDir(), "code.txt")
+	withTranscriptDeps(t, "", savingDeps(Deps{}, dest), assistantTurn(source), func(t *testing.T, h *harness) {
+		h.click("Save source")
+		h.settleUntil("Saved the code source to " + dest)
+	})
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != code {
+		t.Fatalf("saved code source %q, err %v; want the fence body %q", got, err, code)
+	}
+}
+
 func TestTranscriptDocumentActionsCopyAndSaveOriginalMarkdown(t *testing.T) {
 	const source = "# Heading\r\n\r\n[plot](dalgona-blob:figure)\r\n\r\n```text\r\n  exact \t\r\n```\r\n"
 	dest := filepath.Join(t.TempDir(), "source.md")

@@ -146,6 +146,18 @@ Use `dalgona codex status` to inspect the override and `dalgona codex uninstall`
 
 `dalgona app-server` bridges the desktop protocol. It uses standard input and output by default and connects through the same daemon protocol as the terminal client.
 
+### Build the desktop client
+
+```sh
+just build
+just desktop-build
+bin/dalgona-gui
+```
+
+`dalgona-gui` is a native desktop client built with Gio. It uses the `dalgona` executable beside it as its backend; set `DALGONA_GUI_BACKEND` to use another one. On Linux, the build leaves out a window backend or the Vulkan renderer when its development packages are missing, and says so.
+
+The client is not a finished release. The [native client specification](docs/dalgona/spec/native.md) defines it, and [native platform integration](docs/dalgona/spec/native-platform.md#implementation-status) records what each platform still lacks.
+
 ### Keep the orchestrator local
 
 Add a named runner to dalgona's configuration:
@@ -221,7 +233,7 @@ Prefix these commands and flags with `dal` or `dalgona`.
 | `logout <provider>` | Remove a stored credential. |
 | `models` | List offered models. |
 | `-p <prompt>` | Run one turn and exit. |
-| `--json` | With `-p`, print one JSON status line. |
+| `--json` | With `-p`, print one JSON line for each completed item and one result line. |
 | `--resume <thread-id>` | Resume a recorded thread. |
 | `-c` | Continue the latest thread. |
 | `-m <model-id>` | Select the model for a new thread. |
@@ -230,7 +242,9 @@ Prefix these commands and flags with `dal` or `dalgona`.
 | `-C <directory>` | Change the working directory. |
 | `--help`, `--version` | Print client flag help or the build version. |
 
-Dalgona also accepts `--remote <name>` to select a configured remote instead of the local daemon.
+Dalgona also accepts `--remote <name>` to select a configured remote instead of the local daemon. A leading `--local` selects the local daemon when the configuration names a default `remote`. The two flags cannot be combined.
+
+`dal failures` lists the failures that `dal` recorded. `dal failures <id>` prints one as a report you can file by hand.
 
 ### Dalgona commands
 
@@ -254,6 +268,11 @@ Dalgona also accepts `--remote <name>` to select a configured remote instead of 
 | `dalgona bridge` | Connect standard input and output to the local daemon, starting it if needed. |
 | `dalgona mcp login <name>` | Sign in to an OAuth MCP server and store its token. |
 | `dalgona failures reporting on\|off\|login` | Consent to, disable, or authorize automatic failure reports. |
+| `dalgona onboard ssh <name> <host> [--artifact <path>]` | Add an SSH machine as the remote `<name>`. `<host>` is an OpenSSH host alias or `user@host`. `--artifact` installs the named local `dalgona` binary on the machine. |
+| `dalgona pair issue <https-origin> --trust-account` | Print a pairing card and a separate one-use code for another device. It needs `[web]` `cert_file` and `key_file`. |
+| `dalgona pair join <name> <device-label> --trust-account` | Read a pairing card and its code from standard input, and add that machine as the remote `<name>`. |
+| `dalgona pair list` | List the paired devices of the local daemon. |
+| `dalgona pair revoke <device-id>` | Reject a paired device's credential and close its connections. |
 | `dalgona doctor [--online]` | Print one `ok`, `warn` or `fail` row for each setup check. `--online` adds one model-list request for each provider with a credential that has a model list to read. |
 
 Workflow arguments use JSON when the value is valid JSON. Other values become strings.
@@ -263,6 +282,8 @@ Workflow arguments use JSON when the value is valid JSON. Other values become st
 `exec-server` defaults to `--listen stdio:// --root /workspace`. Its WebSocket listener accepts `ws://IP:PORT` and requires `DALGONA_BOX_TOKEN` with at least 32 characters. `--data` selects a persistent data directory.
 
 `bridge` and `exec-server` run where you invoke them. `--remote` does not redirect them.
+
+A paired device gets full access to the daemon account, so `pair issue` and `pair join` require `--trust-account`. `pair` uses the local home and refuses `--remote`. Revoking a device does not undo what it did.
 
 `codex record` forwards `app-server` when you omit forwarded arguments. It writes protocol metadata to `<home>/census/<unix-seconds>.jsonl`.
 
@@ -358,7 +379,7 @@ just verify
 
 [CI](docs/dal/spec/ci.md) runs the Go checks and the shared checks as four Linux jobs on Depot runners.
 
-Without `uv`, `hashline-model` and `spec-style` skip locally and fail when `CI=true`. A skipped check is not a pass.
+Without `uv`, `hashline-model` and `spec-style` fail.
 
 | Command | Purpose |
 | --- | --- |
@@ -367,6 +388,7 @@ Without `uv`, `hashline-model` and `spec-style` skip locally and fail when `CI=t
 | `just dalgona [args...]` | Rebuild `dalgona` and run it with the given arguments. |
 | `just dalgona --version` | Rebuild `dalgona` and print its version. |
 | `just web` | Install locked web dependencies and build the web assets. |
+| `just desktop-build` | Build the desktop client `bin/dalgona-gui` with the `gui` build tag. |
 | `just dist` | Build release binaries for Linux, macOS, and Windows on amd64 and arm64. |
 | `just box-dist` | Build the Linux amd64 and arm64 binaries for the remote box image. |
 | `just box-image` | Build the box binaries and remote box image with Docker Buildx. |

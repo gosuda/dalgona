@@ -44,15 +44,15 @@ type richLabel struct {
 }
 
 type richLabels struct {
-	ruler    *textmeasure.Ruler
+	faces    *TextFaces
 	spans    map[string]d2ast.Range
 	formulas formulaSource
 	byID     map[string]*richLabel
 	measured []*d2target.MText
 }
 
-func newRichLabels(ruler *textmeasure.Ruler, spans map[string]d2ast.Range, formulas formulaSource) *richLabels {
-	return &richLabels{ruler: ruler, spans: spans, formulas: formulas, byID: map[string]*richLabel{}}
+func newRichLabels(faces *TextFaces, spans map[string]d2ast.Range, formulas formulaSource) *richLabels {
+	return &richLabels{faces: faces, spans: spans, formulas: formulas, byID: map[string]*richLabel{}}
 }
 
 func (r *richLabels) measure(g *d2graph.Graph) error {
@@ -66,7 +66,33 @@ func (r *richLabels) measure(g *d2graph.Graph) error {
 			return err
 		}
 	}
+	for _, t := range g.Texts() {
+		if t.Language != languageMarkdown {
+			r.measured = append(r.measured, measureD2Text(r.faces, t))
+		}
+	}
 	return nil
+}
+
+func measureD2Text(faces *TextFaces, t *d2target.MText) *d2target.MText {
+	weight := 400
+	if t.IsBold && t.Language == "" && t.Shape != d2target.ShapeSQLTable {
+		weight = 700
+	}
+	face := faces.Face(weight, t.Language != "" || t.Shape == d2target.ShapeClass)
+	lines := strings.Split(t.Text, "\n")
+	width, lineHeight := float32(0), float32(0)
+	for _, line := range lines {
+		m := face.MeasureText(line, float32(t.FontSize))
+		width, lineHeight = max(width, m.Width), max(lineHeight, m.Ascent+m.Descent)
+	}
+	height := float64(len(lines)) * float64(lineHeight)
+	if t.Language != "" {
+		height = float64(len(lines)) * textmeasure.CODE_LINE_HEIGHT * float64(t.FontSize)
+	}
+	measured := *t
+	measured.Dimensions = *d2target.NewTextDimensions(int(math.Ceil(float64(width))), int(math.Ceil(height)))
+	return &measured
 }
 
 func (r *richLabels) measureAttributes(id string, attrs *d2graph.Attributes, text func() *d2target.MText) error {
@@ -98,7 +124,7 @@ func (r *richLabels) layout(latex bool, t *d2target.MText) (*richLabel, error) {
 		l.formula, l.width, l.height = formula, float64(formula.Width), float64(formula.Ascent+formula.Descent)
 		return l, nil
 	}
-	md, err := layoutMarkdown(t.Text, t.FontSize, r.ruler)
+	md, err := layoutMarkdown(t.Text, t.FontSize, r.faces)
 	if err != nil {
 		return nil, failAt(FailureInvalid, d2Span(r.spans[t.Text]), "D2 Markdown label: %v", err)
 	}

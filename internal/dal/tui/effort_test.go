@@ -242,3 +242,38 @@ func TestResumePendingOverflowPreservesThread(t *testing.T) {
 		t.Fatalf("failed resume did not clear pending: %+v", m.pending)
 	}
 }
+
+func requireFailedResumeRefused(t *testing.T, m *model, current string) {
+	t.Helper()
+	m.applyResumed(&resumedThread{ThreadReadResponse: rpc.ThreadReadResponse{Thread: rpc.Thread{ID: "b"}}, resumeSeq: 1})
+	if m.thread.id != current || m.conn.threadOpen {
+		t.Fatalf("failed resume installed the snapshot: thread %q open %v", m.thread.id, m.conn.threadOpen)
+	}
+	if m.pending.target != "" || m.pending.failed {
+		t.Fatalf("failed resume did not clear pending: %+v", m.pending)
+	}
+}
+
+func TestResumePendingOverflowWithNoThreadAdoptsNoThread(t *testing.T) {
+	m := bandModel("/work")
+	m.thread.id = ""
+	m.resumeThread("b")
+	effort := []byte(`{"threadId":"b","turnId":"t1","effort":"high"}`)
+	for range pendingResumeLimit + 1 {
+		m.applyNotification(notificationMsg{method: "dalgona/turn/effort", params: effort})
+	}
+	if m.pending == nil || !m.pending.failed || !strings.Contains(m.notice, "resume to b aborted") {
+		t.Fatalf("overflow did not fail the pending resume: %+v, notice %q", m.pending, m.notice)
+	}
+	for _, late := range []notificationMsg{
+		{method: "thread/name/updated", params: []byte(`{"threadId":"b","threadName":"late"}`)},
+		{method: "turn/started", params: []byte(`{"threadId":"b","turn":{"id":"t2","status":"inProgress"}}`)},
+		{method: "item/agentMessage/delta", params: []byte(`{"threadId":"b","turnId":"t2","itemId":"i1","delta":"late"}`)},
+	} {
+		m.applyNotification(late)
+		if m.thread.id != "" || m.thread.state == stateRunning || len(m.live.items) != 0 {
+			t.Fatalf("%s after the overflow reached the view: thread %q state %q, %d live items", late.method, m.thread.id, m.thread.state, len(m.live.items))
+		}
+	}
+	requireFailedResumeRefused(t, &m, "")
+}

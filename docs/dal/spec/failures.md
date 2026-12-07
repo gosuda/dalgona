@@ -87,7 +87,7 @@ Frames normalize by removing headers, arguments, offsets, receiver addresses, an
 
 The converter belongs to the package that owns the record. Conversion needs no battery imports and is available in `dal`. No second converter or second failure package may exist. The typed contracts are `Correlation`, `FileRequirement`, `RecordedCall`, `ScriptToolCall`, `ScriptStep`, `FailureStep`, and `LocalRecord`, with `BuildFailureStep`, `ValidateFailureStep`, and a local store reader.
 
-Correlation holds session, turn, and call id. It is local-only, stored in a 0600 sidecar under the 0700 failure directory, at most 4096 bytes. Public call ids remap to the synthetic constant `failure-call`. Session and turn ids and timestamps MUST never enter attachments. A missing sidecar MUST fail with `failure case unavailable: local correlation is missing`.
+Correlation holds session, turn, and call id. It is local-only, stored in a 0600 sidecar under the 0700 failure directory, at most 4096 bytes. Public call ids remap to the synthetic constant `failure-call`. Session and turn ids and timestamps MUST never enter attachments. A missing sidecar MUST fail with `failure case unavailable: local correlation is missing`. A sidecar that is not valid JSON, has a different schema version, or names a different failure MUST fail with `failure case unavailable: local metadata is invalid`.
 
 The public attachment is an allowlisted failing step only. It holds one recorded call plus the script step that re-emits that same call. It holds one finish step with tool calls and at most 32 file requirements. Arguments are masked, valid object JSON, at most 8192 encoded bytes. File paths are at most 256 bytes and the attachment JSON is at most 16384 bytes. No file contents, earlier prompts, session events, output blobs, raw errors, or original correlation ids enter it. Inline file-content payloads select `unavailable` rather than publish content.
 
@@ -111,3 +111,4 @@ Every automatic issue contains an attachment envelope, including unavailable cas
 | Signature or redacted thinking | `failure case unavailable: provider-specific call state is not supported` |
 | Inline file-content payload | `failure case unavailable: inline file content is not included in cases` |
 | Bound exceeded | `failure case unavailable: replay data exceeds its limit` |
+| Arguments with private content | `failure case unavailable: public arguments contain private content` |

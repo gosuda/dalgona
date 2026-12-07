@@ -3,11 +3,15 @@
 package shell
 
 import (
+	"image"
+
 	"gioui.org/layout"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const (
@@ -20,27 +24,43 @@ const (
 )
 
 const (
-	appNewThread = iota
-	appNewWindow
-	appKeys
-	appSettings
-	appDiagnostics
+	appNewWindow = len(Commands) + iota
 	appCloseWindow
+	appEntries
 )
-
-var appEntries = [...]string{
-	appNewThread:   "New thread",
-	appNewWindow:   "New window",
-	appKeys:        "Keyboard shortcuts",
-	appSettings:    "Settings",
-	appDiagnostics: "Diagnostics",
-	appCloseWindow: "Close window",
-}
 
 type appMenu struct {
 	toggle widget.Clickable
-	items  [len(appEntries)]widget.Clickable
+	items  [appEntries]widget.Clickable
+	list   layout.List
+	ground int
+	window image.Point
+	at     image.Point
 	open   bool
+}
+
+func appLabel(entry int) string {
+	switch entry {
+	case appNewWindow:
+		return "New window"
+	case appCloseWindow:
+		return "Close window"
+	}
+	return Commands[entry].Label
+}
+
+func (s *Shell) appReason(entry int) string {
+	if entry >= len(Commands) {
+		return ""
+	}
+	return Commands[entry].Needs.Unmet(s.open != (state.ThreadKey{}), false)
+}
+
+func (s *Shell) startRoute(endpoint client.EndpointID) Route {
+	if tv, ok := s.view.Thread(s.open); ok && tv.ActiveTurn != "" {
+		return Route{Panel: newRoute, Thread: s.open}
+	}
+	return Route{Panel: newRoute, Thread: state.ThreadKey{Endpoint: endpoint}}
 }
 
 func (s *Shell) updateAppMenu(gtx layout.Context) {
@@ -48,11 +68,12 @@ func (s *Shell) updateAppMenu(gtx layout.Context) {
 		s.apps.open = !s.apps.open
 		s.menu.open = false
 		if s.apps.open {
+			s.apps.list.Position = layout.Position{}
 			s.focus.request(&s.apps.items[0])
 		}
 	}
 	for i := range s.apps.items {
-		if s.apps.items[i].Clicked(gtx) {
+		if s.apps.items[i].Clicked(gtx) && s.appReason(i) == "" {
 			s.apps.open = false
 			s.runApp(i)
 		}
@@ -60,21 +81,31 @@ func (s *Shell) updateAppMenu(gtx layout.Context) {
 }
 
 func (s *Shell) runApp(entry int) {
-	opener := &s.apps.toggle
 	switch entry {
-	case appNewThread:
-		s.openPanel(Route{Panel: newRoute, Thread: state.ThreadKey{Endpoint: s.open.Endpoint}}, opener)
 	case appNewWindow:
 		run(s.newWindow)
-	case appKeys:
-		s.openPanel(Route{Panel: helpRoute, Thread: s.open, Context: s.appContext()}, opener)
-	case appSettings:
-		s.openPanel(Route{Panel: settingsRoute, Thread: s.open}, opener)
-	case appDiagnostics:
-		s.openPanel(Route{Panel: diagnosticsRoute, Thread: s.open}, opener)
 	case appCloseWindow:
 		run(s.closeWindow)
+	default:
+		r := Route{Panel: Commands[entry].Name, Thread: s.open}
+		if r.Panel == helpRoute {
+			r.Context = s.appContext()
+		}
+		s.openPanel(r, &s.apps.toggle)
 	}
+}
+
+func (s *Shell) anchorAppMenu(gtx layout.Context, row image.Point, trailing int) {
+	scrolled := 0
+	if s.nav.list.Position.First == 0 {
+		scrolled = s.nav.list.Position.Offset
+	}
+	s.apps.at = image.Pt(dp(gtx, navInline)+row.X-trailing, s.apps.ground+dp(gtx, navBlock)-scrolled+row.Y+dp(gtx, theme.Space1))
+}
+
+func (s *Shell) appMenuBounds(gtx layout.Context) image.Rectangle {
+	margin := dp(gtx, theme.Space2)
+	return image.Rect(margin-s.apps.at.X, 0, s.apps.window.X-margin-s.apps.at.X, s.apps.window.Y-margin-s.apps.at.Y)
 }
 
 func run(action func()) {
@@ -118,11 +149,11 @@ func (s *Shell) dismissMenus() {
 func (s *Shell) appMenuButton(gtx layout.Context, f frame) layout.Dimensions {
 	toggle := button{click: &s.apps.toggle, label: appMenuLabel, id: "window-commands", expandable: true, expanded: s.apps.open}
 	if !s.apps.open {
-		return s.dropdown(gtx, f, toggle, nil)
+		return s.dropdown(gtx, f, toggle, menu{})
 	}
-	items := make([]button, len(appEntries))
-	for i, label := range appEntries {
-		items[i] = button{click: &s.apps.items[i], label: label, role: platform.RoleMenuItem}
+	items := make([]button, len(s.apps.items))
+	for i := range items {
+		items[i] = button{click: &s.apps.items[i], label: appLabel(i), reason: s.appReason(i), role: platform.RoleMenuItem}
 	}
-	return s.dropdown(gtx, f, toggle, items)
+	return s.dropdown(gtx, f, toggle, menu{items: items, list: &s.apps.list, bounds: s.appMenuBounds(gtx)})
 }

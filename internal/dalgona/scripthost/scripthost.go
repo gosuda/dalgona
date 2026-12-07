@@ -3,10 +3,12 @@ package scripthost
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/model"
 	corescript "github.com/gosuda/dalgona/internal/dal/script"
@@ -67,6 +69,26 @@ func (e extension) ToolCall(ctx context.Context, call tool.Call) (agent.HookVerd
 	}
 	decision, err := e.plugins.ToolCall(ctx, e.fx, call.ID, call)
 	return agent.HookVerdict{Decision: decision.Decision, Reason: decision.Reason, By: decision.By}, err
+}
+
+func (e extension) ToolResult(ctx context.Context, call tool.Call, completed event.ToolCompleted) error {
+	if e.plugins == nil {
+		return nil
+	}
+	added, err := e.plugins.ToolResult(ctx, e.fx, script.CompletedCall{Call: call, Output: completed.Output, IsError: !completed.OK})
+	if len(added) == 0 {
+		return err
+	}
+	status, statusErr := e.thread.Status()
+	if statusErr != nil {
+		return errors.Join(err, statusErr)
+	}
+	for _, hook := range added {
+		note := agent.Note{Advisor: hook.By, Severity: "concern", Text: hook.Text, ReviewSeq: status.Head, Delivery: agent.DeliverySteer}
+		_, deliverErr := e.thread.Deliver(ctx, note)
+		err = errors.Join(err, deliverErr)
+	}
+	return err
 }
 
 func (e extension) TurnEnd(ctx context.Context, turnID, status string) error {

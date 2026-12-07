@@ -27,6 +27,7 @@ type completion struct {
 	items  []listItem
 	cursor int
 	query  string
+	span   [2]int
 	seq    int
 	notice string
 }
@@ -44,16 +45,17 @@ type fileSearchReply struct {
 	Files []fileHit `json:"files"`
 }
 
-func newCompletion(query string) *completion {
-	return &completion{kind: popupCommand, items: commandItems(query)}
+func newCompletion(query string, machines bool) *completion {
+	return &completion{kind: popupCommand, query: query, items: commandItems(query, machines)}
 }
 
 func newFileCompletion(query string, seq int) *completion {
 	return &completion{kind: popupFile, query: query, seq: seq}
 }
 
-func (c *completion) refilter(query string) {
-	c.items = commandItems(query)
+func (c *completion) refilter(query string, machines bool) {
+	c.query = query
+	c.items = commandItems(query, machines)
 	c.cursor = min(c.cursor, max(0, len(c.items)-1))
 }
 
@@ -65,13 +67,16 @@ func (c *completion) selected() string {
 	return c.items[c.cursor].id
 }
 
-func commandItems(query string) []listItem {
+func commandItems(query string, machines bool) []listItem {
 	type ranked struct {
 		item  listItem
 		score int
 	}
 	var found []ranked
 	for _, c := range commands {
+		if c.name == "machines" && !machines {
+			continue
+		}
 		if score := fuzzyScore(query, c.name); score > 0 {
 			found = append(found, ranked{item: listItem{id: c.name, label: commandLabel(c), detail: c.summary}, score: score})
 		}
@@ -145,13 +150,39 @@ func (m *model) fileQuery() (string, bool) {
 	return string(m.input.composer.text[start+1 : end]), true
 }
 
+func (m *model) popupToken(kind string) (string, [2]int, bool) {
+	e := &m.input.composer
+	if kind == popupCommand {
+		query, ok := m.commandQuery()
+		start := e.slashStart()
+		return query, [2]int{start, e.slashEnd(start)}, ok
+	}
+	query, ok := m.fileQuery()
+	start, end := e.tokenAt()
+	return query, [2]int{start, end}, ok
+}
+
+func (m *model) popupFresh() bool {
+	popup := m.input.popup
+	query, span, ok := m.popupToken(popup.kind)
+	return ok && query == popup.query && span == popup.span
+}
+
 func (m *model) syncPopup(typed bool) tea.Cmd {
+	command := m.matchPopup(typed)
+	if popup := m.input.popup; popup != nil {
+		_, popup.span, _ = m.popupToken(popup.kind)
+	}
+	return command
+}
+
+func (m *model) matchPopup(typed bool) tea.Cmd {
 	if query, ok := m.commandQuery(); ok {
 		switch {
 		case m.input.popup != nil && m.input.popup.kind == popupCommand:
-			m.input.popup.refilter(query)
+			m.input.popup.refilter(query, m.conn.machine != "")
 		case typed:
-			m.input.popup = newCompletion(query)
+			m.input.popup = newCompletion(query, m.conn.machine != "")
 		default:
 			m.input.popup = nil
 		}
@@ -226,8 +257,10 @@ func (m *model) applySearch(msg searchResultMsg) {
 		return
 	}
 	for _, hit := range msg.files[:min(len(msg.files), popupItems)] {
-		path := sanitizeText(hit.Path)
-		popup.items = append(popup.items, listItem{id: path, label: path})
+		if (textinput.Field{Name: "path"}).Check(hit.Path) != nil {
+			continue
+		}
+		popup.items = append(popup.items, listItem{id: hit.Path, label: sanitizeText(hit.Path)})
 	}
 	popup.cursor = min(popup.cursor, max(0, len(popup.items)-1))
 }
@@ -250,7 +283,8 @@ func (m *model) popupKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		return nil, false
 	}
 	popup := m.input.popup
-	switch msg.String() {
+	key := msg.String()
+	switch key {
 	case "esc":
 		m.input.popup = nil
 		return nil, true
@@ -258,18 +292,27 @@ func (m *model) popupKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		if len(popup.items) == 0 {
 			return nil, false
 		}
-		popup.move(map[string]int{"up": -1, "down": 1}[msg.String()])
+		popup.move(map[string]int{"up": -1, "down": 1}[key])
 		return nil, true
-	case "tab":
-		if len(popup.items) == 0 {
-			return nil, false
-		}
-		m.completePopup()
-		return nil, true
-	case "enter":
-		return m.popupEnter(popup)
+	case "tab", "enter":
+		return m.popupAccept(key, popup)
 	}
 	return nil, false
+}
+
+func (m *model) popupAccept(key string, popup *completion) (tea.Cmd, bool) {
+	if !m.popupFresh() {
+		m.input.popup = nil
+		return nil, false
+	}
+	if key == "enter" {
+		return m.popupEnter(popup)
+	}
+	if len(popup.items) == 0 {
+		return nil, false
+	}
+	m.completePopup()
+	return nil, true
 }
 
 func (m *model) popupEnter(popup *completion) (tea.Cmd, bool) {
@@ -287,6 +330,8 @@ func (m *model) completePopup() {
 	name := m.input.popup.selected()
 	m.input.popup = nil
 	e := &m.input.composer
+	before := e.state()
+	defer func() { e.commit(before, false) }()
 	end := e.slashEnd(e.slashStart())
 	head := []rune("/" + name + " ")
 	tail := e.text[end:]
@@ -308,6 +353,8 @@ func (m *model) completeFile() {
 	popup := m.input.popup
 	m.input.popup = nil
 	e := &m.input.composer
+	before := e.state()
+	defer func() { e.commit(before, false) }()
 	start, end := e.tokenAt()
 	insert := []rune("@" + popup.selected() + " ")
 	first := e.chipIndex(end)

@@ -156,6 +156,7 @@ function baseAnswers(): Record<string, (params: JsonValue) => JsonValue> {
 	return {
 		initialize: () => ({
 			userAgent: "dalgona/0.1.0",
+			codexHome: "/home/dev/.codex",
 			platformFamily: "linux",
 			platformOs: "linux",
 		}),

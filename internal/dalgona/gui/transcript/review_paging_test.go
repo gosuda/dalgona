@@ -217,7 +217,7 @@ func checkSpillPageRelease(t *testing.T, h *harness, cancel bool) {
 		t.Error("select-all copy promoted the displayed tail to whole-source residency")
 	}
 	if cancel {
-		h.keyPress("O", key.ModShortcut)
+		h.keyPress("O", key.ModCtrl)
 		if !h.tr.review.active() {
 			t.Fatal("opening the modal did not replace the pending copy")
 		}

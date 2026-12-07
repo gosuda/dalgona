@@ -78,6 +78,7 @@ type edit struct {
 	action    action
 	guard     guard
 	body      string
+	openEnd   bool
 	reference string
 }
 

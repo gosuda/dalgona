@@ -47,7 +47,7 @@ func TestX11ClipboardWritesLargeImageExactly(t *testing.T) {
 	display := startX11Server(t, withoutTCP)
 	clipboard := openX11ClipboardForTest(t, display)
 	png := noisyTestPNG(t, 1024, 1024)
-	if len(png) <= 4*clipboard.selection.maxRequestUnits {
+	if len(png) <= 4*clipboard.selection.conn.maxRequestUnits {
 		t.Skipf("the %d-byte PNG fits one request on this server; start a server with a smaller maximum request", len(png))
 	}
 	publishTestPNG(t, clipboard.ImageClipboard(t.Context()), image.Pt(1024, 1024), png)

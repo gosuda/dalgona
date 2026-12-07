@@ -19,6 +19,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/composer"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/decision"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	gmath "github.com/gosuda/dalgona/internal/dalgona/gui/figure/math"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/manage"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
@@ -92,14 +93,24 @@ func (win *window) build() error {
 	if err != nil {
 		return err
 	}
-	dock, err := composer.New(composer.Host{PickImages: win.dialogs.images, Wake: win.w.Invalidate, Figures: win.app.figures})
+	fonts, err := bundledFigureFonts()
+	if err != nil {
+		return err
+	}
+	figureText, err := figure.NewTextFaces(fonts)
+	if err != nil {
+		return fmt.Errorf("parse the bundled figure faces: %w", err)
+	}
+	dock, err := composer.New(composer.Host{
+		PickImages: win.dialogs.images, Generation: win.native.Generation, Wake: win.w.Invalidate, Figures: win.app.figures,
+	})
 	if err != nil {
 		return fmt.Errorf("create the composer: %w", err)
 	}
 	win.composer = dock
 	win.panels = panel.New(win.app.attention.Row(), win.dialogs)
 	views := transcript.New(transcript.Deps{
-		Figures: win.app.figures, Math: mathFont, MathText: mathText,
+		Figures: win.app.figures, Math: mathFont, MathText: mathText, FigureText: figureText,
 		Save: win.dialogs.choose, OpenLink: win.openLink, Wake: win.w.Invalidate, CopyImage: win.native.ImageClipboard,
 	})
 	win.transcript = views
@@ -137,7 +148,7 @@ func panelRoutes(p *panel.Panels, m *manage.Panels) map[string]shell.Panel {
 		"remote": m.Endpoints, "runner": m.Runner, "mcp": m.Servers, "files": m.Files, "terminal": m.Terminal,
 		"doctor": m.Diagnostics, "failures": m.Failures, "rename": m.Rename, "archive": m.Archive, "archived": m.Archived,
 	}
-	for _, name := range []string{"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "review"} {
+	for _, name := range []string{"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review"} {
 		routes[name] = p
 	}
 	return routes
@@ -225,12 +236,28 @@ func (win *window) drainActivations() {
 	}
 }
 
+func (win *window) drainDrops() {
+	for {
+		select {
+		case drop := <-win.native.Drops():
+			win.composer.Drop(drop.Window, drop.Files, drop.Err)
+		default:
+			return
+		}
+	}
+}
+
+func (win *window) shellFrame(v *state.View, l look) shell.Frame {
+	return shell.Frame{Theme: win.app.themeFor(v, win, l), View: v, Still: l.still, Inactive: !win.focused}
+}
+
 func (win *window) draw(e app.FrameEvent) {
 	win.drainActivations()
 	win.dialogs.drain(win.panels)
+	win.drainDrops()
 	v := win.app.view()
 	l := win.app.look()
-	fr := shell.Frame{Theme: win.app.themeFor(v, win, l), View: v, Still: l.still}
+	fr := win.shellFrame(v, l)
 	gtx := app.NewContext(&win.ops, e)
 	gtx = win.semantics.Begin(gtx, win.tree, image.Rectangle{Max: e.Size})
 	confirmed := win.frame.Layout(gtx, fr)
@@ -311,7 +338,9 @@ func (d *dialogRouter) drain(panels *panel.Panels) {
 	for {
 		select {
 		case out := <-d.native.DialogOutcomes():
-			d.deliver(out, panels)
+			if out.Window == d.native.Generation() {
+				d.deliver(out, panels)
+			}
 		default:
 			return
 		}

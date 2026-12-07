@@ -30,9 +30,7 @@ async function compact(): Promise<void> {
 <Panel title="Compact the context" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
 		<p>Compact this thread? Earlier turns stay in the journal.</p>
-		{#if error !== ""}
-			<p class="error" role="alert">{error}</p>
-		{/if}
+		<p class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
 		<button type="button" class="point" aria-disabled={busy ? "true" : undefined} onclick={() => void compact()}>Compact</button>
@@ -44,5 +42,9 @@ async function compact(): Promise<void> {
 	.error {
 		color: var(--failed-text);
 		font-weight: var(--weight-strong);
+	}
+
+	.error:empty {
+		position: absolute;
 	}
 </style>

@@ -6,6 +6,20 @@ import type { FileChange } from "#lib/types.ts";
 
 afterEach(cleanup);
 
+function lineTexts(container: HTMLElement): readonly string[] {
+	return Array.from(
+		container.querySelectorAll("pre.diff > .line"),
+		(line) => line.textContent ?? "",
+	);
+}
+
+function numbers(line: Element | undefined): readonly string[] {
+	return Array.from(
+		line?.querySelectorAll(".number") ?? [],
+		(cell) => cell.getAttribute("data-number") ?? "",
+	);
+}
+
 describe("diff card", () => {
 	test("shows counts as text and marks lines with ins and del", () => {
 		const change: FileChange = {
@@ -60,11 +74,61 @@ describe("diff card", () => {
 			diffOmitted: false,
 		};
 		const { container } = render(DiffCard, { props: { change, open: true } });
-		const text = container.querySelector("pre.diff")?.textContent ?? "";
-		const rows = text.split("\n");
+		const rows = lineTexts(container);
 		expect(rows).toHaveLength(61);
 		expect(rows[0]).toBe("@@ -0,0 +1,60 @@");
 		expect(rows[60]).toBe("… 1 more line");
+	});
+
+	test("shows old and new numbers from the hunk header beside each sign", () => {
+		const change: FileChange = {
+			path: "a.go",
+			kind: "update",
+			diff: "--- a/a.go\n+++ b/a.go\n@@ -8,3 +8,3 @@\n keep\n-old\n+new\n tail\n\\ No newline at end of file\n",
+			additions: 1,
+			deletions: 1,
+			diffOmitted: false,
+		};
+		const { container } = render(DiffCard, { props: { change, open: true } });
+		const lines = Array.from(container.querySelectorAll("pre.diff > .line"));
+		expect(lineTexts(container)).toEqual([
+			"--- a/a.go",
+			"+++ b/a.go",
+			"@@ -8,3 +8,3 @@",
+			" keep",
+			"-old",
+			"+new",
+			" tail",
+			"\\ No newline at end of file",
+		]);
+		expect(lines.map(numbers)).toEqual([
+			[],
+			[],
+			[],
+			["8", "8"],
+			["9", ""],
+			["", "9"],
+			["10", "10"],
+			["", ""],
+		]);
+		expect(lines[4]?.querySelector(".sign")?.textContent).toBe("-");
+		expect(lines[5]?.querySelector("ins .code")?.textContent).toBe("new");
+		const diff = container.querySelector("pre.diff") as HTMLElement;
+		expect(diff.classList.contains("numbered")).toBe(true);
+		expect(diff.style.getPropertyValue("--diff-digits")).toBe("2");
+	});
+
+	test("shows no number columns when no hunk header can be read", () => {
+		const change: FileChange = {
+			path: "a.txt",
+			kind: "update",
+			diff: "@@\n-old\n+new\n",
+			diffOmitted: false,
+		};
+		const { container } = render(DiffCard, { props: { change, open: true } });
+		expect(container.querySelector("pre.diff.numbered")).toBeNull();
+		expect(container.querySelectorAll(".number")).toHaveLength(0);
+		expect(lineTexts(container)).toEqual(["@@", "-old", "+new"]);
 	});
 
 	test("shows its lines without an inner scroll container", () => {

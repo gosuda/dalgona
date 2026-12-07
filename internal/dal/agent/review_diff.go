@@ -447,7 +447,7 @@ func packParts(task, name string, files []fileDiff) ([]judgeInput, int, error) {
 		}
 		if !ok {
 			pk.restore(snap)
-			break
+			continue
 		}
 		sent++
 	}

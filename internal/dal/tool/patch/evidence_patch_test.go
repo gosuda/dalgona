@@ -11,9 +11,10 @@ import (
 )
 
 func TestProfileEvidenceCutoff(t *testing.T) {
+	rows := map[Style]string{HashlineLight: "OBS-05 OBS-06/", HashlineEnhanced: "OBS-05 OBS-06 E-03 E-04/"}
 	for _, style := range []Style{HashlineLight, HashlineEnhanced} {
 		for _, operation := range []string{"PUT 1:\n+changed", "PUT >1:\n+added", "REM", "MV moved.txt"} {
-			t.Run(string(style)+"/"+operation, func(t *testing.T) {
+			t.Run(rows[style]+string(style)+"/"+operation, func(t *testing.T) {
 				testProfileEvidenceCutoff(t, style, operation)
 			})
 		}

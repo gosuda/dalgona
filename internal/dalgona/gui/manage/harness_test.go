@@ -249,6 +249,8 @@ type rig struct {
 	nodes     []input.SemanticNode
 	life      *fakeLifecycle
 	chosen    string
+	dialogMu  sync.Mutex
+	dialogs   []platform.DialogRequest
 	clipboard platform.ClipboardReader
 }
 
@@ -278,6 +280,9 @@ func newRig(t *testing.T) *rig {
 }
 
 func (r *rig) choose(_ context.Context, req platform.DialogRequest) (platform.DialogResult, error) {
+	r.dialogMu.Lock()
+	r.dialogs = append(r.dialogs, req)
+	r.dialogMu.Unlock()
 	if r.chosen == "" {
 		return platform.DialogResult{Cancelled: true}, nil
 	}
@@ -482,18 +487,27 @@ func eventually(t *testing.T, what string, ok func() bool) {
 var errTransportLost = errors.New("transport closed after dispatch")
 
 type fakeLifecycle struct {
-	daemon *fakeDaemon
-	mu     sync.Mutex
-	specs  map[string]client.RemoteSpec
-	saved  []string
-	saveFn func(name string, spec client.RemoteSpec) error
-	disc   []client.EndpointID
-	ups    []client.CloudUpRequest
-	pulls  []client.CloudPullRequest
-	downs  []client.CloudDownRequest
-	upGate chan struct{}
-	diag   []DiagnosticRow
-	diags  []bool
+	daemon     *fakeDaemon
+	mu         sync.Mutex
+	specs      map[string]client.RemoteSpec
+	saved      []string
+	saveFn     func(name string, spec client.RemoteSpec) error
+	disc       []client.EndpointID
+	ups        []client.CloudUpRequest
+	pulls      []client.CloudPullRequest
+	downs      []client.CloudDownRequest
+	upGate     chan struct{}
+	diag       []DiagnosticRow
+	diags      []bool
+	identity   client.Info
+	probes     []client.EndpointID
+	restarts   []restartCall
+	restartErr error
+}
+
+type restartCall struct {
+	endpoint client.EndpointID
+	running  client.Info
 }
 
 func newFakeLifecycle(d *fakeDaemon) *fakeLifecycle {
@@ -586,6 +600,20 @@ func (l *fakeLifecycle) Diagnose(_ context.Context, endpoint client.EndpointID, 
 		return nil, fmt.Errorf("local diagnostics describe only %s", localEndpoint)
 	}
 	return l.diag, nil
+}
+
+func (l *fakeLifecycle) Daemon(_ context.Context, id client.EndpointID) (client.Info, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.probes = append(l.probes, id)
+	return l.identity, nil
+}
+
+func (l *fakeLifecycle) Restart(_ context.Context, id client.EndpointID, running client.Info) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.restarts = append(l.restarts, restartCall{endpoint: id, running: running})
+	return l.restartErr
 }
 
 func sleepBriefly() { time.Sleep(time.Millisecond) }

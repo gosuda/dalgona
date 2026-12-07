@@ -38,7 +38,26 @@ func (s *server) writeEdits(expectedVersion string, edits ...config.SettingEdit)
 	return version, nil
 }
 
-func (s *server) configBatchWrite(_ context.Context, params jsontext.Value) (jsontext.Value, error) {
+func (s *server) refuseUnsupportedEfforts(ctx context.Context, edits []config.SettingEdit) error {
+	modelID := s.host.Config().Model
+	for _, edit := range edits {
+		if id, ok := edit.Value.(string); ok && edit.Key == "model" {
+			modelID = id
+		}
+	}
+	for _, edit := range edits {
+		effort, ok := edit.Value.(string)
+		if !ok || edit.Key != "reasoning" {
+			continue
+		}
+		if err := s.refuseUnsupportedEffort(ctx, modelID, effort); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *server) configBatchWrite(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
 	request, err := decodeBatchWrite(params)
 	if err != nil {
 		return nil, err
@@ -54,6 +73,9 @@ func (s *server) configBatchWrite(_ context.Context, params jsontext.Value) (jso
 	path := cfg.SettingsPath()
 	if request.filePath != "" && request.filePath != path {
 		return nil, invalidParams("filePath must be " + path)
+	}
+	if err = s.refuseUnsupportedEfforts(ctx, edits); err != nil {
+		return nil, err
 	}
 	version, err := s.writeEdits(request.expectedVersion, edits...)
 	if err != nil {

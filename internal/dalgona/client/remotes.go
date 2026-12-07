@@ -115,11 +115,14 @@ func (r *Remotes) SaveRemote(name string, spec config.RemoteSpec) error {
 	if spec.TokenFile != "" && !filepath.IsAbs(spec.TokenFile) {
 		spec.TokenFile = filepath.Join(r.home, spec.TokenFile)
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if bound := r.remotes[name].Kind; bound == config.RemoteSSH || bound == config.RemoteDevice {
+		return fmt.Errorf("remote: %s is bound to a machine identity; add the machine as a new endpoint to change it", name)
+	}
 	if err := config.CheckRemote(name, spec); err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	if err := config.WriteSettings(r.home, config.SettingEdit{Key: "remotes." + name, Value: remoteTable(spec)}); err != nil {
 		return fmt.Errorf("remote: record [remotes.%s]: %w", name, err)
 	}

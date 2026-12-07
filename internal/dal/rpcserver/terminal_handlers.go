@@ -15,7 +15,7 @@ import (
 
 func terminalMethods() map[string]method {
 	return map[string]method{
-		"dalgona/terminal/open":            deadline(PageDeadline, withOperation("dalgona/terminal/open", (*server).terminalOpen)),
+		"dalgona/terminal/open":            deadline(PageDeadline, terminalGated(withOperation("dalgona/terminal/open", (*server).terminalOpen))),
 		"dalgona/terminal/list":            deadline(MetadataDeadline, (*server).terminalList),
 		"dalgona/terminal/attach":          deadline(PageDeadline, (*server).terminalAttach),
 		"dalgona/terminal/checkpoint/open": deadline(PageDeadline, (*server).terminalCheckpointOpen),
@@ -23,8 +23,17 @@ func terminalMethods() map[string]method {
 		"dalgona/terminal/read":            deadline(PageDeadline, (*server).terminalRead),
 		"dalgona/terminal/write":           deadline(PageDeadline, (*server).terminalWrite),
 		"dalgona/terminal/resize":          deadline(PageDeadline, (*server).terminalResize),
-		"dalgona/terminal/close":           deadline(PageDeadline, withOperation("dalgona/terminal/close", (*server).terminalClose)),
+		"dalgona/terminal/close":           deadline(PageDeadline, terminalGated(withOperation("dalgona/terminal/close", (*server).terminalClose))),
 		"dalgona/terminal/detach":          deadline(MetadataDeadline, (*server).terminalDetach),
+	}
+}
+
+func terminalGated(m method) method {
+	return func(s *server, ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
+		if _, err := s.terminalHost(); err != nil {
+			return nil, err
+		}
+		return m(s, ctx, params)
 	}
 }
 
@@ -65,6 +74,18 @@ func (s *server) terminalOpen(ctx context.Context, params jsontext.Value) (jsont
 	return encodeAttached(t, att)
 }
 
+func (s *server) threadSandbox(ctx context.Context, threadID string) (runner.Sandbox, error) {
+	thread, err := s.host.Resume(ctx, threadID)
+	if err != nil {
+		return runner.Sandbox{}, rpc.NativeKind(rpc.ErrorUnavailable)
+	}
+	sandbox, err := thread.ExecSandbox()
+	if err != nil {
+		return runner.Sandbox{}, rpc.NativeKind(rpc.ErrorUnavailable)
+	}
+	return sandbox, nil
+}
+
 type terminalLaunch struct {
 	workspaceID string
 	release     func()
@@ -82,15 +103,19 @@ func (s *server) launchTerminal(ctx context.Context, host *TerminalHost, grant w
 			return nil, nil, err
 		}
 	}
+	sandbox, err := s.threadSandbox(ctx, grant.threadID)
+	if err != nil {
+		return nil, nil, err
+	}
 	s.terminalMu.Lock()
 	defer s.terminalMu.Unlock()
 	if host.connectionTerminals(s) >= connectionTerminals {
 		return nil, nil, rpc.NativeKind(rpc.ErrorLimitExceeded)
 	}
-	if err := host.reserve(); err != nil {
+	if err = host.reserve(); err != nil {
 		return nil, nil, err
 	}
-	spec := runner.TerminalSpec{Dir: grant.root, Sandbox: terminalSandbox(s.host.Config(), grant.root), Columns: launch.columns, Rows: launch.rows}
+	spec := runner.TerminalSpec{Dir: grant.root, Sandbox: sandbox, Columns: launch.columns, Rows: launch.rows}
 	proc, err := opener.OpenTerminal(ctx, spec)
 	if err != nil {
 		host.unreserve()

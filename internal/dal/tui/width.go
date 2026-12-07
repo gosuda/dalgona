@@ -6,17 +6,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/charmbracelet/x/ansi"
-	"golang.org/x/text/unicode/norm"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
-
-func (s *screenState) nfc(text string) string {
-	if norm.NFC.IsNormalString(text) {
-		return text
-	}
-	return norm.NFC.String(text)
-}
 
 const (
 	tabStop = 8
@@ -43,7 +35,7 @@ func (s *screenState) expandFrom(text string, col int) string {
 			out.WriteString(text)
 			break
 		}
-		col += s.method.StringWidth(s.nfc(text[:i]))
+		col += s.method.StringWidth(text[:i])
 		out.WriteString(text[:i])
 		if text[i] == '\n' {
 			out.WriteByte('\n')
@@ -63,18 +55,18 @@ func (s *screenState) cells(text string) int {
 }
 
 func (s *screenState) cellsFrom(text string, col int) int {
-	return s.method.StringWidth(s.nfc(s.expandFrom(text, col)))
+	return s.method.StringWidth(s.expandFrom(text, col))
 }
 
 func (s *screenState) fit(text string, n int) string {
-	nfc := s.nfc(s.expand(s.head(text, n)))
-	if len(nfc) <= n {
-		return nfc
+	head := s.expand(s.head(text, n))
+	if len(head) <= n {
+		return head
 	}
 	if n < 3 {
-		return s.truncate(nfc, n, "")
+		return s.truncate(head, n, "")
 	}
-	return s.truncate(nfc, n, "...")
+	return s.truncate(head, n, "...")
 }
 
 func (s *screenState) head(text string, n int) string {
@@ -139,7 +131,7 @@ func plainPrefix(text string, bound int) string {
 }
 
 func (s *screenState) wrap(text string, n int) []string {
-	text = s.nfc(s.expand(text))
+	text = s.expand(text)
 	if strings.Contains(text, "<U+") {
 		return s.greedyWrap(text, n)
 	}
@@ -310,7 +302,7 @@ type byteRange struct {
 }
 
 func (s *screenState) wrapRanges(text string, n int) []byteRange {
-	flat := s.nfc(s.expandDisplay(text))
+	flat := s.expandDisplay(text)
 	parts := s.wrap(flat, n)
 	ranges := make([]byteRange, len(parts))
 	walk := sourceWalk{screen: s, text: text}
@@ -383,7 +375,7 @@ func (w *sourceWalk) advance(flat int) int {
 			w.at++
 			continue
 		}
-		shown := w.screen.nfc(controlDisplay(cluster))
+		shown := controlDisplay(cluster)
 		w.flat += len(shown)
 		w.col += w.screen.method.StringWidth(shown)
 		w.at += len(cluster)

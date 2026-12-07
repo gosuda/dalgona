@@ -7,6 +7,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"io"
 	"strconv"
 	"strings"
 
@@ -31,15 +32,19 @@ const formulaCacheLimit = 1024
 
 const figureStateLimit = 64
 
+const figureTextureLimit = 64 << 20
+
+const zoomLevelLimit = 3
+
 type Deps struct {
-	Figures   *figure.Hub
-	Math      *gmath.Font
-	MathText  gmath.TextFace
-	MathMono  gmath.TextFace
-	Save      func(context.Context, platform.DialogRequest) (platform.DialogResult, error)
-	CopyImage func() (clipboardimage.Offer, error)
-	OpenLink  func(string) error
-	Wake      func()
+	Figures    *figure.Hub
+	Math       *gmath.Font
+	MathText   gmath.TextFace
+	FigureText *figure.TextFaces
+	Save       func(context.Context, platform.DialogRequest) (platform.DialogResult, error)
+	CopyImage  func() (clipboardimage.Offer, error)
+	OpenLink   func(string) error
+	Wake       func()
 }
 
 type figureState struct {
@@ -48,14 +53,29 @@ type figureState struct {
 	err     error
 	canvas  *figure.Canvas
 	source  bool
+	waiting bool
 	seen    uint64
 	toggle  widget.Clickable
 	copy    widget.Clickable
 	svg     widget.Clickable
 	png     widget.Clickable
+	save    widget.Clickable
 	retry   widget.Clickable
 	resume  widget.Clickable
+	image   widget.Clickable
+	zoom    zoomView
 	formula *gmath.Layout
+}
+
+type zoomView struct {
+	level int
+	pan   int
+	over  int
+	in    widget.Clickable
+	out   widget.Clickable
+	fit   widget.Clickable
+	left  widget.Clickable
+	right widget.Clickable
 }
 
 type formulaKey struct {
@@ -115,12 +135,9 @@ func (t *Transcript) renderFigure(f *frame, s *figureState, kind figure.Kind, so
 	width := float64(f.column) / float64(f.gtx.Metric.PxPerDp)
 	req := figure.Request{
 		Document: f.row.id.Item, Revision: uint64(f.row.doc.Revision()), Kind: kind, Source: []byte(source),
-		Theme: figureTheme(t.palette), Scale: float64(f.gtx.Metric.PxPerDp), Viewport: [2]float64{width, width}, Visible: f.ref.Row == 0, Retry: retry,
+		Theme: figureTheme(t.palette), Scale: float64(f.gtx.Metric.PxPerDp), Viewport: [2]float64{width, width}, Visible: f.visible(), Retry: retry,
 	}
-	if key := hub.Supervisor.ContentKey(req); key != s.key {
-		hub.Supervisor.Cancel(s.job)
-		s.key, s.job, s.canvas, s.err = key, 0, nil, nil
-	}
+	t.rekeyFigure(s, req)
 	if s.canvas != nil || s.err != nil {
 		return
 	}
@@ -132,10 +149,21 @@ func (t *Transcript) renderFigure(f *frame, s *figureState, kind figure.Kind, so
 		s.job = 0
 	}
 	id, _, err := hub.Supervisor.Render(req)
-	if errors.Is(err, figure.ErrWaiting) {
+	if s.waiting = errors.Is(err, figure.ErrWaiting); s.waiting {
 		return
 	}
 	s.job, s.err = id, err
+}
+
+func (t *Transcript) rekeyFigure(s *figureState, req figure.Request) {
+	hub := t.deps.Figures
+	if key := hub.Supervisor.ContentKey(req); key != s.key {
+		hub.Supervisor.Cancel(s.job)
+		s.key, s.job, s.canvas, s.err, s.waiting = key, 0, nil, nil, false
+	}
+	if s.textureBytes() > 0 && !hub.Holds(s.key) {
+		s.drop()
+	}
 }
 
 func (t *Transcript) loadFigureOutcome(f *frame, s *figureState) bool {
@@ -155,7 +183,7 @@ func (s *figureState) accept(o figure.Outcome, f *frame) {
 		return
 	}
 	if o.List != nil {
-		s.canvas = figure.NewCanvas(o.List, f.env.Shaper, figure.Faces{Sans: platform.ProseFace, Mono: platform.CodeFace})
+		s.canvas = figure.NewCanvas(o.List, f.env.Shaper, figure.Faces{Sans: platform.ProseFace, Mono: platform.FigureCodeFace})
 	}
 }
 
@@ -164,17 +192,56 @@ func (t *Transcript) sweepFigures() {
 		return
 	}
 	for _, s := range t.figures {
-		if s.seen != t.figureClock && s.job != 0 && s.canvas == nil && s.err == nil {
-			t.deps.Figures.Supervisor.Cancel(s.job)
-			s.job = 0
-		}
+		t.sweepFigure(s)
 	}
+	t.trimTextures(figureTextureLimit)
 	for len(t.figures) > figureStateLimit {
 		oldest, s := t.oldestFigure()
 		if s.job != 0 {
 			t.deps.Figures.Supervisor.Cancel(s.job)
 		}
 		delete(t.figures, oldest)
+	}
+}
+
+func (t *Transcript) sweepFigure(s *figureState) {
+	if s.seen == t.figureClock {
+		return
+	}
+	if s.job != 0 && s.canvas == nil && s.err == nil {
+		t.deps.Figures.Supervisor.Cancel(s.job)
+		s.job = 0
+	}
+	if s.textureBytes() > 0 {
+		if _, held := t.deps.Figures.Result(s.key); !held {
+			s.drop()
+		}
+	}
+}
+
+func (s *figureState) textureBytes() int {
+	if s.canvas == nil {
+		return 0
+	}
+	return s.canvas.List.TileBytes()
+}
+
+func (s *figureState) drop() { s.canvas, s.job = nil, 0 }
+
+func (t *Transcript) trimTextures(limit int) {
+	total := 0
+	for _, s := range t.figures {
+		total += s.textureBytes()
+	}
+	for total > limit {
+		var oldest *figureState
+		for _, s := range t.figures {
+			if s.textureBytes() > 0 && (oldest == nil || s.seen < oldest.seen) {
+				oldest = s
+			}
+		}
+		total -= oldest.textureBytes()
+		oldest.drop()
 	}
 }
 
@@ -192,18 +259,13 @@ func (t *Transcript) oldestFigure() (document.Key, *figureState) {
 func (t *Transcript) figureStatus(f *frame, s *figureState, kind figure.Kind, source string) layout.Dimensions {
 	text := "Rendering the " + kind.String() + " figure"
 	failed := s.err != nil
-	if failed {
+	switch {
+	case failed:
 		text = "The " + kind.String() + " figure did not render: " + s.err.Error()
+	case s.waiting && s.canvas == nil:
+		text = "Waiting to render"
 	}
-	if s.retry.Clicked(f.gtx) {
-		s.err, s.canvas = nil, nil
-		t.renderFigure(f, s, kind, source, true)
-	}
-	if s.resume.Clicked(f.gtx) {
-		t.deps.Figures.Supervisor.Resume()
-		s.err = nil
-		t.renderFigure(f, s, kind, source, true)
-	}
+	t.figureStatusClicks(f, s, kind, source)
 	return f.stack(func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			c := t.palette.Dim
@@ -229,6 +291,18 @@ func (t *Transcript) figureStatus(f *frame, s *figureState, kind figure.Kind, so
 	})
 }
 
+func (t *Transcript) figureStatusClicks(f *frame, s *figureState, kind figure.Kind, source string) {
+	if s.retry.Clicked(f.gtx) {
+		s.err, s.canvas = nil, nil
+		t.renderFigure(f, s, kind, source, true)
+	}
+	if s.resume.Clicked(f.gtx) {
+		t.deps.Figures.Supervisor.Resume()
+		s.err = nil
+		t.renderFigure(f, s, kind, source, true)
+	}
+}
+
 func (t *Transcript) figureButton(gtx layout.Context, s *figureState, click *widget.Clickable, name string, act func()) layout.Dimensions {
 	if click.Clicked(gtx) {
 		act()
@@ -246,22 +320,23 @@ func (t *Transcript) figureButton(gtx layout.Context, s *figureState, click *wid
 func (t *Transcript) drawFigure(f *frame, s *figureState, kind figure.Kind, source string) layout.Dimensions {
 	gtx := f.gtx
 	natural := s.canvas.List.Width * gtx.Metric.PxPerDp
-	s.canvas.Zoom = 1
+	fit := float32(1)
 	if natural > float32(f.column) && natural > 0 {
-		s.canvas.Zoom = float32(f.column) / natural
+		fit = float32(f.column) / natural
 	}
+	s.canvas.Zoom = fit * float32(s.zoom.factor())
 	stack := op.Offset(image.Pt(0, f.y)).Push(gtx.Ops)
-	macro := op.Record(gtx.Ops)
-	dims := s.canvas.Layout(gtx)
-	call := macro.Stop()
-	area := clipArea(gtx, dims.Size)
-	semantic.LabelOp(kind.String() + " figure").Add(gtx.Ops)
-	semantic.DescriptionOp(firstLine(source)).Add(gtx.Ops)
-	call.Add(gtx.Ops)
-	area.Pop()
+	dims := s.zoom.clipped(gtx, f.column, func(gtx layout.Context) layout.Dimensions {
+		semantic.LabelOp(kind.String() + " figure").Add(gtx.Ops)
+		semantic.DescriptionOp(firstLine(source)).Add(gtx.Ops)
+		return s.canvas.Layout(gtx)
+	})
 	stack.Pop()
 	actions := f.stackAt(dims.Size.Y, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{}.Layout(gtx,
+		children := []layout.FlexChild{
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return label(gtx, f.env.Shaper, caption(t.palette.Dim), kind.String())
+			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return t.figureButton(gtx, s, &s.toggle, "Show source", func() { s.source = true })
 			}),
@@ -269,14 +344,85 @@ func (t *Transcript) drawFigure(f *frame, s *figureState, kind figure.Kind, sour
 				return t.figureButton(gtx, s, &s.copy, "Copy source", func() { t.copySource(gtx, f, kind.String()+" source") })
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return t.figureButton(gtx, s, &s.save, "Save source", func() { t.saveSource(f, kind.String()+" source", "figure."+kind.String()) })
+			}),
+		}
+		if t.deps.CopyImage != nil {
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				if s.image.Clicked(gtx) && t.pendingImageCopy == nil {
+					t.startFigureCopy(s, gtx.Metric.PxPerDp)
+				}
+				return layout.Inset{Left: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return t.ctrl.button(gtx, &s.image, "Copy image", t.pendingImageCopy != nil)
+				})
+			}))
+		}
+		children = append(children,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return t.figureButton(gtx, s, &s.svg, "Save SVG", func() { t.saveDiagram(s.canvas.List, ".svg", 0) })
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return t.figureButton(gtx, s, &s.png, "Save PNG", func() { t.saveDiagram(s.canvas.List, ".png", gtx.Metric.PxPerDp) })
 			}),
 		)
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return t.zoomControls(gtx, &s.zoom, "", true) }),
+		)
 	})
 	return layout.Dimensions{Size: image.Pt(f.column, dims.Size.Y+actions)}
+}
+
+func (z *zoomView) factor() int { return 1 << z.level }
+
+func (z *zoomView) clipped(gtx layout.Context, column int, w layout.Widget) layout.Dimensions {
+	macro := op.Record(gtx.Ops)
+	dims := w(gtx)
+	call := macro.Stop()
+	z.over = max(dims.Size.X-column, 0)
+	z.pan = min(max(z.pan, 0), z.over)
+	dims.Size.X = min(dims.Size.X, column)
+	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	defer op.Offset(image.Pt(-z.pan, 0)).Push(gtx.Ops).Pop()
+	call.Add(gtx.Ops)
+	return dims
+}
+
+func (t *Transcript) zoomControls(gtx layout.Context, z *zoomView, what string, more bool) layout.Dimensions {
+	children := []layout.FlexChild{
+		t.zoomButton(&z.in, "Zoom in"+what, !more || z.level >= zoomLevelLimit, func() { z.level++ }),
+		t.zoomButton(&z.out, "Zoom out"+what, z.level == 0, func() { z.level-- }),
+		t.zoomButton(&z.fit, "Fit"+what, z.level == 0, func() { z.level, z.pan = 0, 0 }),
+	}
+	return layout.Flex{}.Layout(gtx, append(children, t.panButtons(gtx, z, what)...)...)
+}
+
+func (t *Transcript) panButtons(gtx layout.Context, z *zoomView, what string) []layout.FlexChild {
+	if z.over == 0 {
+		return nil
+	}
+	step := max(gtx.Constraints.Max.X*3/4, 1)
+	return []layout.FlexChild{
+		t.zoomButton(&z.left, "Pan left"+what, z.pan <= 0, func() { z.pan = max(z.pan-step, 0) }),
+		t.zoomButton(&z.right, "Pan right"+what, z.pan >= z.over, func() { z.pan = min(z.pan+step, z.over) }),
+	}
+}
+
+func (t *Transcript) zoomButton(click *widget.Clickable, name string, disabled bool, act func()) layout.FlexChild {
+	return layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		if click.Clicked(gtx) && !disabled {
+			act()
+			gtx.Execute(op.InvalidateCmd{})
+		}
+		if disabled {
+			gtx = gtx.Disabled()
+		}
+		return layout.Inset{Left: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return t.ctrl.button(gtx, click, name, disabled)
+		})
+	})
 }
 
 func (t *Transcript) copySource(gtx layout.Context, f *frame, what string) {
@@ -285,6 +431,34 @@ func (t *Transcript) copySource(gtx layout.Context, f *frame, what string) {
 		return
 	}
 	t.notice = "Copied the " + what + "."
+}
+
+func (t *Transcript) saveSource(f *frame, what, name string) {
+	var source strings.Builder
+	if err := f.row.doc.WriteSource(f.ref.Block, &source); err != nil {
+		t.notice = "Export failed: " + err.Error()
+		return
+	}
+	text := source.String()
+	t.startSave(what, name, func(w io.Writer) error {
+		_, err := io.WriteString(w, text)
+		return err
+	})
+}
+
+func (f *frame) visible() bool {
+	if f.pane == nil {
+		return true
+	}
+	vp := f.pane.vp
+	top := vp.Offset()
+	bottom := top + float64(f.gtx.Constraints.Max.Y)/float64(f.pane.pxPerDp)
+	for i := vp.RowAt(top); i < vp.Rows() && vp.RowTop(i) < bottom; i++ {
+		if vp.Row(i) == f.ref {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *frame) stackAt(top int, w layout.Widget) int {
@@ -322,15 +496,19 @@ func (t *Transcript) formula(f *frame, b document.Block) (layout.Dimensions, boo
 	gtx := f.gtx
 	size := image.Pt(int(s.formula.Width+0.5), int(s.formula.Ascent+s.formula.Descent+0.5))
 	stack := op.Offset(image.Pt(0, f.y)).Push(gtx.Ops)
-	area := clipArea(gtx, size)
-	semantic.LabelOp("formula: " + source).Add(gtx.Ops)
-	s.formula.Draw(gtx.Ops, t.palette.Text)
-	area.Pop()
+	s.zoom.clipped(gtx, f.column, func(gtx layout.Context) layout.Dimensions {
+		semantic.LabelOp("formula: " + source).Add(gtx.Ops)
+		s.formula.Draw(gtx.Ops, t.palette.Text)
+		return layout.Dimensions{Size: size}
+	})
 	stack.Pop()
 	actions := f.stackAt(size.Y, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{}.Layout(gtx,
+		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return t.figureButton(gtx, s, &s.copy, "Copy TeX", func() { t.copySource(gtx, f, "TeX source") })
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return t.figureButton(gtx, s, &s.save, "Save source", func() { t.saveSource(f, "TeX source", "formula.tex") })
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return t.figureButton(gtx, s, &s.svg, "Save SVG", func() { t.saveFormula(source, ".svg", 0) })
@@ -338,13 +516,15 @@ func (t *Transcript) formula(f *frame, b document.Block) (layout.Dimensions, boo
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return t.figureButton(gtx, s, &s.png, "Save PNG", func() { t.saveFormula(source, ".png", gtx.Metric.PxPerDp) })
 			}),
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return layout.Flex{}.Layout(gtx, children...) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{}.Layout(gtx, t.panButtons(gtx, &s.zoom, " formula")...)
+			}),
 		)
 	})
 	return layout.Dimensions{Size: image.Pt(f.column, size.Y+actions)}, true
-}
-
-func clipArea(gtx layout.Context, size image.Point) clip.Stack {
-	return clip.Rect{Max: size}.Push(gtx.Ops)
 }
 
 func (t *Transcript) mathReady() bool {

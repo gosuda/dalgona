@@ -619,7 +619,11 @@ func (r *reviewer) findBar(gtx layout.Context, env shell.Env) layout.Dimensions 
 }
 
 func (r *reviewer) editor(gtx layout.Context, env shell.Env) layout.Dimensions {
-	p := r.t.palette
+	return r.t.ctrl.findEditor(gtx, r.find, "query", "Find in full text")
+}
+
+func (c control) findEditor(gtx layout.Context, ed *platform.Editor, id platform.NodeID, name string) layout.Dimensions {
+	p := c.palette
 	textColor := op.Record(gtx.Ops)
 	paint.ColorOp{Color: p.Text}.Add(gtx.Ops)
 	textMaterial := textColor.Stop()
@@ -630,9 +634,9 @@ func (r *reviewer) editor(gtx layout.Context, env shell.Env) layout.Dimensions {
 	selectMaterial := selectColor.Stop()
 	macro := op.Record(gtx.Ops)
 	dims := layout.UniformInset(unit.Dp(theme.Space2)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		semantic.LabelOp("Find in full text").Add(gtx.Ops)
-		return r.find.Layout(gtx, platform.EditorStyle{
-			Shaper: env.Shaper, Font: giofont.Font{Typeface: platform.ProseFace}, Size: unit.Sp(theme.SizeSmall),
+		semantic.LabelOp(name).Add(gtx.Ops)
+		return ed.Layout(gtx, platform.EditorStyle{
+			Shaper: c.shaper, Font: giofont.Font{Typeface: platform.ProseFace}, Size: unit.Sp(theme.SizeSmall),
 			Text: textMaterial, Selection: selectMaterial,
 		})
 	})
@@ -642,9 +646,9 @@ func (r *reviewer) editor(gtx layout.Context, env shell.Env) layout.Dimensions {
 	giodraw.StrokeRRect(gtx, p.Strong, image.Rectangle{Max: dims.Size}, radius, dp(gtx, theme.BorderWidth))
 	call.Add(gtx.Ops)
 	access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{
-		ID: "query", Role: platform.RoleTextField, Name: "Find in full text", Action: "edit",
-	}, access.Actions{Editor: r.find})
-	if gtx.Focused(r.find.Tag()) {
+		ID: id, Role: platform.RoleTextField, Name: name, Action: "edit",
+	}, access.Actions{Editor: ed})
+	if gtx.Focused(ed.Tag()) {
 		focusRing(gtx, p.Text, dims.Size, radius)
 	}
 	return dims

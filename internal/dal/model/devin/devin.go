@@ -92,10 +92,10 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	}
 	creds, cached, err := p.credentials(ctx, key)
 	if err != nil {
-		return model.AttemptResult{Status: unaryStatus(err), Err: err}
+		return unaryFailure(err)
 	}
 	result := p.chat(ctx, stream, req, chatInput{credentials: creds, cascade: cascade})
-	if result.Status != http.StatusUnauthorized || result.SawTool || !cached {
+	if result.Status != http.StatusUnauthorized || result.SawTool || result.SawContent || !cached {
 		return result
 	}
 	if forgetErr := p.forget(ctx, key); forgetErr != nil {
@@ -103,7 +103,7 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	}
 	creds, _, err = p.credentials(ctx, key)
 	if err != nil {
-		return model.AttemptResult{Status: unaryStatus(err), Err: err}
+		return unaryFailure(err)
 	}
 	return p.chat(ctx, stream, req, chatInput{credentials: creds, cascade: cascade})
 }
@@ -197,11 +197,11 @@ func (p *Provider) unary(ctx context.Context, path string, body []byte) ([]byte,
 	return payload, nil
 }
 
-func unaryStatus(err error) int {
+func unaryFailure(err error) model.AttemptResult {
 	if failure, ok := errors.AsType[*unaryError](err); ok {
-		return failure.status
+		return model.AttemptResult{Status: failure.status, Body: failure.body, Err: err}
 	}
-	return 0
+	return model.AttemptResult{Err: err}
 }
 
 func (p *Provider) credentials(ctx context.Context, key string) (credentials, bool, error) {
@@ -238,7 +238,7 @@ func (p *Provider) forget(ctx context.Context, key string) error {
 func (p *Provider) exchange(ctx context.Context, key string) (credentials, error) {
 	wireKey := sessionToken(key)
 	jwt, err := p.requestJWT(ctx, wireKey)
-	if unaryStatus(err) == http.StatusUnauthorized {
+	if unaryFailure(err).Status == http.StatusUnauthorized {
 		wireKey = key
 		jwt, err = p.requestJWT(ctx, wireKey)
 	}

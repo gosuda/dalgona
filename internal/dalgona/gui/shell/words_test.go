@@ -9,6 +9,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 func TestHeaderStateWords(t *testing.T) {
@@ -27,7 +28,10 @@ func TestHeaderStateWords(t *testing.T) {
 		{"done", state.ThreadView{Turns: []state.TurnView{{ID: "t1", Status: "completed"}}}, client.PhaseConnected, "Done"},
 		{"failed", state.ThreadView{Turns: []state.TurnView{{ID: "t1", Status: "failed"}}}, client.PhaseConnected, "Failed"},
 		{"interrupted", state.ThreadView{Turns: []state.TurnView{{ID: "t1", Status: "interrupted"}}}, client.PhaseConnected, "Stopped"},
-		{"offline keeps nothing else", state.ThreadView{Turns: []state.TurnView{{ID: "t1", Status: "completed"}}}, client.PhaseOffline, "Offline"},
+		{"offline keeps a recorded outcome", state.ThreadView{Turns: []state.TurnView{{ID: "t1", Status: "completed"}}}, client.PhaseOffline, "Done"},
+		{"offline without an outcome", state.ThreadView{Thread: rpc.Thread{Status: rpc.ThreadStatus{Type: "idle"}}}, client.PhaseOffline, "Offline"},
+		{"offline during a turn", state.ThreadView{ActiveTurn: "t1", Turns: []state.TurnView{{ID: "t1", Status: "inProgress"}}}, client.PhaseOffline, "Offline"},
+		{"offline with a pending request", state.ThreadView{Turns: []state.TurnView{{ID: "t1", Status: "completed"}}, Requests: []state.RequestView{approval}}, client.PhaseOffline, "Offline"},
 		{"unknown turn status", state.ThreadView{Turns: []state.TurnView{{ID: "t1", Status: "paused"}}}, client.PhaseConnected, "paused"},
 	}
 	for _, c := range cases {
@@ -38,12 +42,42 @@ func TestHeaderStateWords(t *testing.T) {
 }
 
 func TestOfflineKeepsTheRecordedOutcome(t *testing.T) {
-	tv := &state.ThreadView{Turns: []state.TurnView{{ID: "t1", Status: "failed"}}}
-	if got := threadTag(tv, client.PhaseOffline).Name(); got != "Offline" {
-		t.Fatalf("offline header = %q", got)
+	for status, want := range map[string]string{"completed": "Done", "failed": "Failed", "interrupted": "Stopped"} {
+		tv := &state.ThreadView{Turns: []state.TurnView{{ID: "t1", Status: status}}}
+		if got := threadTag(tv, client.PhaseOffline).Name(); got != want {
+			t.Errorf("a %s turn on an offline endpoint reads %q, want %q", status, got, want)
+		}
+		lost := &state.ThreadView{Offline: true, Turns: []state.TurnView{{ID: "t1", Status: status}}}
+		if got := rowTag(rpc.Thread{}, lost, client.PhaseReconnecting).Name(); got != want {
+			t.Errorf("the row of a %s turn on a lost endpoint reads %q, want %q", status, got, want)
+		}
+		if got := threadTag(tv, client.PhaseConnected).Name(); got != want {
+			t.Errorf("after reconnect the outcome reads %q, want %q", got, want)
+		}
 	}
-	if got := threadTag(tv, client.PhaseConnected).Name(); got != "Failed" {
-		t.Fatalf("after reconnect the outcome reads %q, want Failed", got)
+}
+
+func TestOfflineHeaderShowsTheOutcomeAndTheEndpointPhaseSeparately(t *testing.T) {
+	h := newHarness(t)
+	key := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	snap := connectedView(summary("thread-0", "Fix the parser", ""))
+	snap.Endpoints = []state.EndpointView{endpoint(local, "local", client.PhaseOffline)}
+	snap.Threads = []*state.ThreadView{openThread(key, "Fix the parser", state.TurnView{ID: "t1", Status: "failed"})}
+	v := snap.View()
+	h.settle(v)
+	h.click(v, "Fix the parser")
+	h.settle(v)
+	for _, want := range []string{"Failed", "local · Offline", "local, Offline"} {
+		found := false
+		for _, l := range h.labels() {
+			found = found || l == want
+		}
+		if !found {
+			t.Errorf("no label %q beside the others: %v", want, h.labels())
+		}
+	}
+	if got, want := h.shell.WindowTitle(Frame{Theme: theme.Night, View: v}), "dalgona · Fix the parser · Failed"; got != want {
+		t.Errorf("title = %q, want %q", got, want)
 	}
 }
 

@@ -27,7 +27,6 @@ export interface ThreadSummary {
 }
 
 export interface RetryWait {
-	readonly threadId: string;
 	readonly turnId: string;
 	readonly remainingMs: number;
 }
@@ -178,6 +177,13 @@ export interface AdvisorState {
 	readonly model: string;
 	readonly status: AdvisorStatus;
 	readonly notes: number;
+}
+
+export interface MailStatus {
+	readonly runOnMail: boolean;
+	readonly pending: number;
+	readonly autoTurns: number;
+	readonly heldReason: string;
 }
 
 export type AdvisorSummary =

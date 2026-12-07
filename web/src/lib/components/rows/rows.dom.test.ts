@@ -248,6 +248,7 @@ describe("transcript rows", () => {
 				[
 					{
 						id: "q1",
+						turnId: "turn-1",
 						kind: "toolCall",
 						name: "ask",
 						arguments: {},
@@ -257,6 +258,17 @@ describe("transcript rows", () => {
 					},
 					{
 						id: "q2",
+						turnId: "turn-1",
+						kind: "toolCall",
+						name: "ask",
+						arguments: {},
+						output: "",
+						status: "inProgress",
+						durationMs: null,
+					},
+					{
+						id: "q1",
+						turnId: "turn-2",
 						kind: "toolCall",
 						name: "ask",
 						arguments: {},
@@ -265,14 +277,14 @@ describe("transcript rows", () => {
 						durationMs: null,
 					},
 				],
-				{ timedOutQuestions: new Set(["q1"]) },
+				{ timedOutQuestions: new Set(['["turn-2","q1"]']) },
 			),
 		});
 		const rows = container.querySelectorAll(".items > li");
-		expect(rows).toHaveLength(2);
-		expect(rows[0]?.textContent).toContain("Timed out");
+		expect(rows).toHaveLength(3);
+		expect(rows[0]?.textContent).not.toContain("Timed out");
 		expect(rows[1]?.textContent).not.toContain("Timed out");
-		expect(rows[0]?.querySelector(".tag")?.textContent).toBe("Timed out");
+		expect(rows[2]?.querySelector(".tag")?.textContent).toBe("Timed out");
 	});
 
 	test("renders a rewrite change as a file-change row", () => {
@@ -373,9 +385,10 @@ describe("transcript rows", () => {
 				},
 			]),
 		});
-		const text =
-			container.querySelector(".file-change pre.diff")?.textContent ?? "";
-		const rows = text.split("\n");
+		const rows = Array.from(
+			container.querySelectorAll(".file-change pre.diff > .line"),
+			(line) => line.textContent ?? "",
+		);
 		expect(rows).toHaveLength(11);
 		expect(rows[0]).toBe("… 16 more lines");
 		expect(rows[1]).toBe("+line 16");

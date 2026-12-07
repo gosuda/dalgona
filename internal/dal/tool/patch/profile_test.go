@@ -9,7 +9,9 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -22,6 +24,12 @@ func profileInput(path, ref, operations string) string {
 }
 
 func TestHashlineLineageMapsOriginalTargets(t *testing.T) {
+	t.Run("L-03 MAP-01/"+string(HashlineLight), func(t *testing.T) { requireMappedAfterPrefixInsertion(t, HashlineLight) })
+	t.Run("E-06 MAP-01/"+string(HashlineEnhanced), func(t *testing.T) { requireMappedAfterPrefixInsertion(t, HashlineEnhanced) })
+}
+
+func requireMappedAfterPrefixInsertion(t *testing.T, style Style) {
+	t.Helper()
 	env, cwd := editTestEnv(t)
 	source := "one\ntwo\nthree\nfour\n"
 	writeFixture(t, cwd, "f.txt", source)
@@ -31,7 +39,7 @@ func TestHashlineLineageMapsOriginalTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := profileInput("f.txt", ref, "PUT 4:\n+FOUR\n")
-	if _, err := runPatch(t, env, HashlineEnhanced, second); err != nil {
+	if _, err := runPatch(t, env, style, second); err != nil {
 		t.Fatal(err)
 	}
 	expected := "one\ninserted\ntwo\nthree\nFOUR\n"
@@ -58,6 +66,10 @@ func TestHashlineGapLineage(t *testing.T) {
 }
 
 func TestHashlineConflictIsSticky(t *testing.T) {
+	t.Run("MAP-03", hashlineConflictIsSticky)
+}
+
+func hashlineConflictIsSticky(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	source := "one\ntwo\nthree\n"
 	writeFixture(t, cwd, "f.txt", source)
@@ -75,6 +87,12 @@ func TestHashlineConflictIsSticky(t *testing.T) {
 }
 
 func TestHashlineABAChangeDoesNotReviveTarget(t *testing.T) {
+	t.Run("L-09 MAP-05/"+string(HashlineLight), func(t *testing.T) { requireNoRevivalAfterUndo(t, HashlineLight) })
+	t.Run("E-08 MAP-05/"+string(HashlineEnhanced), func(t *testing.T) { requireNoRevivalAfterUndo(t, HashlineEnhanced) })
+}
+
+func requireNoRevivalAfterUndo(t *testing.T, style Style) {
+	t.Helper()
 	env, cwd := editTestEnv(t)
 	source := "one\ntwo\nthree\n"
 	writeFixture(t, cwd, "f.txt", source)
@@ -90,17 +108,18 @@ func TestHashlineABAChangeDoesNotReviveTarget(t *testing.T) {
 	if actual := readFixture(t, cwd, "f.txt"); actual != source {
 		t.Fatalf("fixture did not restore source: %q", actual)
 	}
-	if _, err := runPatch(t, env, HashlineLight, profileInput("f.txt", oldRef, "PUT 2:\n+again\n")); err == nil {
-		t.Fatal("ABA restoration revived old target")
+	_, err := runPatch(t, env, style, profileInput("f.txt", oldRef, "PUT 2:\n+again\n"))
+	if err == nil || !strings.HasSuffix(err.Error(), "is stale: snapshot: target changed. Read again") {
+		t.Fatalf("ABA restoration revived old target: %v", err)
+	}
+	if actual := readFixture(t, cwd, "f.txt"); actual != source {
+		t.Fatalf("refused edit wrote %q", actual)
 	}
 }
 
 func TestEnhancedCoverageAndValidNoop(t *testing.T) {
-	for _, style := range []Style{HashlineLight, HashlineEnhanced} {
-		t.Run(string(style), func(t *testing.T) {
-			runStyleCoverageCase(t, style)
-		})
-	}
+	t.Run("OBS-01 OBS-11 L-01 L-10/"+string(HashlineLight), func(t *testing.T) { runStyleCoverageCase(t, HashlineLight) })
+	t.Run("OBS-01 OBS-11 E-12 L-10/"+string(HashlineEnhanced), func(t *testing.T) { runStyleCoverageCase(t, HashlineEnhanced) })
 }
 
 func runStyleCoverageCase(t *testing.T, style Style) {
@@ -123,6 +142,12 @@ func runStyleCoverageCase(t *testing.T, style Style) {
 	if actual := readFixture(t, cwd, "f.txt"); actual != want {
 		t.Fatalf("%s after coverage edit: fixture %q, want %q", style, actual, want)
 	}
+	requireValidNoop(t, style)
+}
+
+func requireValidNoop(t *testing.T, style Style) {
+	t.Helper()
+	const source = "one\ntwo\n"
 	noopEnv, noopCwd := editTestEnv(t)
 	writeFixture(t, noopCwd, "f.txt", source)
 	noopRef := seedReference(noopEnv, "f.txt", source, false)
@@ -130,9 +155,20 @@ func runStyleCoverageCase(t *testing.T, style Style) {
 	if err != nil || string(result.Output) != "no_change\n" {
 		t.Fatalf("valid no-op: %+v %v", result, err)
 	}
+	if shown, shownErr := noopEnv.Snapshots.Shown(noopRef); shownErr != nil || len(shown) != 0 {
+		t.Fatalf("valid no-op changed the coverage of its reference: %v %v", shown, shownErr)
+	}
+	if actual := readFixture(t, noopCwd, "f.txt"); actual != source {
+		t.Fatalf("valid no-op wrote %q", actual)
+	}
 }
 
 func TestEnhancedObservedEditAndDeleteException(t *testing.T) {
+	t.Run("E-01", requireObservedEditApplies)
+	t.Run("E-11 FILE-02", requireUnseenFileDeletes)
+}
+
+func requireObservedEditApplies(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	source := "one\ntwo\n"
 	writeFixture(t, cwd, "f.txt", source)
@@ -140,6 +176,13 @@ func TestEnhancedObservedEditAndDeleteException(t *testing.T) {
 	if _, err := runPatch(t, env, HashlineEnhanced, profileInput("f.txt", ref, "PUT 2:\n+TWO\n")); err != nil {
 		t.Fatal(err)
 	}
+	if actual := readFixture(t, cwd, "f.txt"); actual != "one\nTWO\n" {
+		t.Fatalf("observed edit wrote %q", actual)
+	}
+}
+
+func requireUnseenFileDeletes(t *testing.T) {
+	const source = "one\ntwo\n"
 	deleteEnv, deleteCwd := editTestEnv(t)
 	writeFixture(t, deleteCwd, "f.txt", source)
 	deleteRef := seedReference(deleteEnv, "f.txt", source, false)
@@ -158,7 +201,7 @@ func TestProfileNewFileCreationBytes(t *testing.T) {
 		want string
 	}{{"blank", "+\n", ""}, {"no_final_lf", "+body", "body"}, {"trailing_blank", "+body\n+\n", "body\n"}, {"lf_and_crlf", "+first\r\n+second\r\n", "first\nsecond"}}
 	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
+		t.Run("SYN-07/"+test.name, func(t *testing.T) {
 			env, cwd := editTestEnv(t)
 			input := "[f.txt#NEW]\nPUT >$:\n" + test.body
 			if _, err := runPatch(t, env, HashlineLight, input); err != nil {
@@ -172,6 +215,10 @@ func TestProfileNewFileCreationBytes(t *testing.T) {
 }
 
 func TestProfileQuotedPathAndBodyRows(t *testing.T) {
+	t.Run("SYN-02 SYN-04", profileQuotedPathAndBodyRows)
+}
+
+func profileQuotedPathAndBodyRows(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	path := "odd @#].txt"
 	quoted := snapshot.JSONString(path)
@@ -201,6 +248,10 @@ func TestProfileQuotedPathAndBodyRows(t *testing.T) {
 }
 
 func TestProfileGrammarRejections(t *testing.T) {
+	t.Run("SYN-03 SYN-05", profileGrammarRejections)
+}
+
+func profileGrammarRejections(t *testing.T) {
 	validRef := "r0123456789abcdef0123456789abcdef.1"
 	inputs := []string{
 		"[f.txt]\nPUT 1:\n+x\n",
@@ -218,20 +269,43 @@ func TestProfileGrammarRejections(t *testing.T) {
 }
 
 func TestHashlineRangeAliasEquivalence(t *testing.T) {
-	ref := "r0123456789abcdef0123456789abcdef.1"
-	base := "[f.txt@" + ref + "]\n"
-	for _, input := range []string{"PUT 2:\n+x\n", "PUT 2-2:\n+x\n", "PUT 2.=2:\n+x\n"} {
-		edits, err := parseHashline(base+input, HashlineLight)
+	t.Run("SYN-01/one line", func(t *testing.T) {
+		requireOneLocator(t, 2, 2, "PUT 2:\n+x\n", "PUT 2-2:\n+x\n", "PUT 2.=2:\n+x\n")
+	})
+	t.Run("SYN-01/endpoint is not a count", func(t *testing.T) {
+		requireOneLocator(t, 2, 3, "PUT 2-3:\n+x\n", "PUT 2.=3:\n+x\n")
+	})
+	t.Run("SYN-01/CUT", func(t *testing.T) {
+		requireOneLocator(t, 2, 3, "CUT 2-3\n", "CUT 2.=3\n")
+	})
+}
+
+func requireOneLocator(t *testing.T, first, last int, forms ...string) {
+	t.Helper()
+	base := "[f.txt@r0123456789abcdef0123456789abcdef.1]\n"
+	var want []edit
+	for _, form := range forms {
+		edits, err := parseHashline(base+form, HashlineLight)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(edits) != 1 || edits[0].locator.first != 2 || edits[0].locator.last != 2 {
-			t.Fatalf("alias produced %+v", edits)
+		if len(edits) != 1 || edits[0].locator.first != first || edits[0].locator.last != last {
+			t.Fatalf("%q produced %+v, want lines %d-%d", form, edits, first, last)
+		}
+		if want == nil {
+			want = edits
+		}
+		if !reflect.DeepEqual(edits, want) {
+			t.Fatalf("%q produced %+v, want the IR of %q: %+v", form, edits, forms[0], want)
 		}
 	}
 }
 
 func TestRawBytesAndNoopPreservation(t *testing.T) {
+	t.Run("RAW-02", rawBytesAndNoopPreservation)
+}
+
+func rawBytesAndNoopPreservation(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	source := append([]byte{0xef, 0xbb, 0xbf}, []byte("a\r\nb\nc")...)
 	if err := os.WriteFile(filepath.Join(cwd, "f.txt"), source, 0o644); err != nil {
@@ -252,6 +326,10 @@ func TestRawBytesAndNoopPreservation(t *testing.T) {
 }
 
 func TestUnterminatedAppendExpandsFootprint(t *testing.T) {
+	t.Run("RAW-03", unterminatedAppendExpandsFootprint)
+}
+
+func unterminatedAppendExpandsFootprint(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	source := "a\nlast"
 	writeFixture(t, cwd, "f.txt", source)
@@ -259,7 +337,7 @@ func TestUnterminatedAppendExpandsFootprint(t *testing.T) {
 	if _, err := runPatch(t, env, HashlineEnhanced, profileInput("f.txt", ref, "PUT >$:\n+x\n")); err != nil {
 		t.Fatal(err)
 	}
-	if actual := readFixture(t, cwd, "f.txt"); actual != "a\nlastx\n" {
+	if actual := readFixture(t, cwd, "f.txt"); actual != "a\nlast\nx\n" {
 		t.Fatalf("append %q", actual)
 	}
 	if _, err := runPatch(t, env, HashlineLight, profileInput("f.txt", ref, "PUT 2:\n+other\n")); err == nil {
@@ -268,6 +346,10 @@ func TestUnterminatedAppendExpandsFootprint(t *testing.T) {
 }
 
 func TestDuplicateSectionsAndBatchConflicts(t *testing.T) {
+	t.Run("BATCH-01 BATCH-04", duplicateSectionsAndBatchConflicts)
+}
+
+func duplicateSectionsAndBatchConflicts(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	source := "one\ntwo\nthree\n"
 	writeFixture(t, cwd, "f.txt", source)
@@ -291,6 +373,10 @@ func TestDuplicateSectionsAndBatchConflicts(t *testing.T) {
 }
 
 func TestMixedNoopsApplyOnlyEffectiveChanges(t *testing.T) {
+	t.Run("BATCH-06", mixedNoopsApplyOnlyEffectiveChanges)
+}
+
+func mixedNoopsApplyOnlyEffectiveChanges(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	source := "one\ntwo\nthree\n"
 	writeFixture(t, cwd, "f.txt", source)
@@ -306,6 +392,10 @@ func TestMixedNoopsApplyOnlyEffectiveChanges(t *testing.T) {
 }
 
 func TestBatchRefusalWritesNoValidPrefix(t *testing.T) {
+	t.Run("BATCH-05", batchRefusalWritesNoValidPrefix)
+}
+
+func batchRefusalWritesNoValidPrefix(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	writeFixture(t, cwd, "a.txt", "one\n")
 	writeFixture(t, cwd, "b.txt", "two\n")
@@ -565,5 +655,45 @@ func TestProfileDescriptionsStateRemDisplayException(t *testing.T) {
 	}
 	if remDisplayExceptionStated("REM deletes a file. Each replaced line needs coverage.") {
 		t.Error("a sentence without the display exception passed the predicate")
+	}
+}
+
+func TestRemoveLineHoldsOnlyTheWord(t *testing.T) {
+	syntax := rejected(tool.ReasonInvalidSyntax, tool.ErrClassParse)
+	for _, operation := range []string{"REM x\n", "REM \n", "REM\t\n"} {
+		eachProfile(t, "C10/"+strconv.Quote(operation), func(t *testing.T, style Style) {
+			f := newRowFixture(t, "one\ntwo\n")
+			_, err := runPatch(t, f.env, style, profileInput("f.txt", f.ref, operation))
+			requireCase(t, outcomeCase{contains: "expected PUT, CUT, REM, or MV", want: syntax}, style, err)
+			f.requireBytes(t, "one\ntwo\n")
+		})
+	}
+}
+
+func TestQuotedRenameDestinationIsDecodedOnce(t *testing.T) {
+	eachProfile(t, "C04", func(t *testing.T, style Style) {
+		f := newRowFixture(t, "one\ntwo\n")
+		if _, err := runPatch(t, f.env, style, profileInput("f.txt", f.ref, "MV \"new path.rs\"\n")); err != nil {
+			t.Fatal(err)
+		}
+		if actual := readFixture(t, f.cwd, "new path.rs"); actual != "one\ntwo\n" {
+			t.Fatalf("new path.rs holds %q", actual)
+		}
+		if _, err := os.Lstat(filepath.Join(f.cwd, "f.txt")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the source stays after the rename: %v", err)
+		}
+	})
+}
+
+func TestOneOuterFenceIsRemovedAndInnerFencesStay(t *testing.T) {
+	for _, opening := range []string{"```\n", "```text\n"} {
+		eachProfile(t, "C04/"+strconv.Quote(opening), func(t *testing.T, style Style) {
+			f := newRowFixture(t, "one\ntwo\n")
+			input := opening + profileInput("f.txt", f.ref, "PUT 1:\n+```\n+inner\n+```\n") + "```\n"
+			if _, err := runPatch(t, f.env, style, input); err != nil {
+				t.Fatal(err)
+			}
+			f.requireBytes(t, "```\ninner\n```\ntwo\n")
+		})
 	}
 }

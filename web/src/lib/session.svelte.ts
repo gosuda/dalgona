@@ -31,6 +31,7 @@ import {
 	dropSentFollowup,
 	emptyTranscript,
 	forgetPatchChanges,
+	itemKey,
 	itemsAwaitingApproval,
 	type KnownChildThreads,
 	keepPendingPatchChanges,
@@ -65,6 +66,7 @@ import type {
 	LoginFlow,
 	LoginMethod,
 	LoginProvider,
+	MailStatus,
 	ModelOption,
 	Notice,
 	NoticeAction,
@@ -98,6 +100,7 @@ import {
 	parseKeywordsResponse,
 	parseLoginProvidersResponse,
 	parseLoginStartResponse,
+	parseMailStatusResponse,
 	parseModelListResponse,
 	parseOutputReadResponse,
 	parseSettingsReadResponse,
@@ -277,7 +280,7 @@ export class Session {
 	startingThread: boolean = $state(false);
 	notices: readonly Notice[] = $state([]);
 	statusSeq: Readonly<Record<string, number>> = $state({});
-	retryWait: RetryWait | null = $state(null);
+	retryWaits: Readonly<Record<string, RetryWait>> = $state({});
 	reviewNote: string | null = $state(null);
 	completedThreadIds: ReadonlySet<string> = $state(new Set());
 	verbosity: Verbosity = $state("medium");
@@ -294,12 +297,11 @@ export class Session {
 
 	running: boolean = $derived(this.transcript.turnStatus === "inProgress");
 	retryRemainingMs: number | null = $derived.by(() => {
-		const wait = this.retryWait;
-		if (
-			wait === null ||
-			wait.threadId !== this.activeThreadId ||
-			wait.turnId !== this.transcript.turnId
-		) {
+		const wait =
+			this.activeThreadId === null
+				? undefined
+				: this.retryWaits[this.activeThreadId];
+		if (wait === undefined || wait.turnId !== this.transcript.turnId) {
 			return null;
 		}
 		return wait.remainingMs;
@@ -336,7 +338,7 @@ export class Session {
 		);
 		if (changes !== null) return changes;
 		const item = this.transcript.items.find(
-			(entry) => entry.id === request.itemId,
+			(entry) => entry.id === request.itemId && entry.turnId === request.turnId,
 		);
 		return item?.kind === "fileChange" ? item.changes : [];
 	});
@@ -390,14 +392,17 @@ export class Session {
 				);
 			},
 			retryWait: (notification) => {
-				this.retryWait =
+				const { [notification.threadId]: _, ...others } = this.retryWaits;
+				this.retryWaits =
 					notification.remainingMs > 0
 						? {
-								threadId: notification.threadId,
-								turnId: notification.turnId,
-								remainingMs: notification.remainingMs,
+								...others,
+								[notification.threadId]: {
+									turnId: notification.turnId,
+									remainingMs: notification.remainingMs,
+								},
 							}
-						: null;
+						: others;
 			},
 			tokenUsage: (notification) => {
 				this.usage = {
@@ -425,7 +430,7 @@ export class Session {
 				if (notification.resolution === "timedOut") {
 					this.timedOutQuestions = new Set([
 						...this.timedOutQuestions,
-						request.itemId,
+						itemKey(request.turnId, request.itemId),
 					]);
 				}
 				const submitted = this.questionSubmissions.has(request.id);
@@ -717,6 +722,24 @@ export class Session {
 			parseVoidResponse,
 		);
 		await this.loadAdvisor(threadId);
+	}
+
+	async readMail(): Promise<MailStatus> {
+		const threadId = this.requireThread();
+		return await this.requireClient().call(
+			"dalgona/mail/status",
+			{ threadId },
+			parseMailStatusResponse,
+		);
+	}
+
+	async setRunOnMail(runOnMail: boolean): Promise<MailStatus> {
+		const threadId = this.requireThread();
+		return await this.requireClient().call(
+			"dalgona/mail/set",
+			{ threadId, runOnMail },
+			parseMailStatusResponse,
+		);
 	}
 
 	async startReview(target: ReviewTarget): Promise<void> {
@@ -1578,7 +1601,7 @@ export class Session {
 				return;
 			}
 			this.login = null;
-			this.notify("error", `Login failed: ${text}; run /login again`, [
+			this.notify("error", `Login failed: ${text}`, [
 				{
 					label: "Try again",
 					run: () => void this.startLogin(provider, method),
@@ -1621,7 +1644,7 @@ export class Session {
 			this.login = null;
 			this.notify(
 				"error",
-				`Login failed: ${notification.error ?? "unknown error"}; run /login again`,
+				`Login failed: ${notification.error ?? "unknown error"}`,
 				[
 					{
 						label: "Try again",
@@ -1679,7 +1702,10 @@ export class Session {
 	cancelQuestion(request: QuestionRequest): void {
 		if (this.questionSubmissions.get(request.id)?.correction === null) return;
 		this.requireClient().respond(request.id, { answers: {} });
-		this.settleRequest(request);
+		this.questionSubmissions = new Map(this.questionSubmissions).set(
+			request.id,
+			{ selections: [], correction: null },
+		);
 	}
 
 	private settleRequest(request: ServerRequest): void {
@@ -1749,9 +1775,8 @@ export class Session {
 			);
 		}
 		if (notification.type === "turnCompleted") {
-			if (this.retryWait?.turnId === notification.turn.id) {
-				this.retryWait = null;
-			}
+			const { [notification.threadId]: wait, ...others } = this.retryWaits;
+			if (wait?.turnId === notification.turn.id) this.retryWaits = others;
 			const attention = attentionOf(notification.turn.status);
 			if (attention !== null) {
 				this.notifyAttention(attention, notification.threadId);

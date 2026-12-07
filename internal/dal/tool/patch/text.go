@@ -96,6 +96,10 @@ func (d document) lineText(line int) string {
 
 func (d document) viewLen() int { return len(d.view) }
 
+func (d document) terminatesAt(boundary int) bool {
+	return boundary < d.lines() || d.finalNewline
+}
+
 func (d document) gapOffset(gap int) int {
 	if gap >= len(d.starts) {
 		return len(d.raw)

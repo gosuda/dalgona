@@ -156,3 +156,23 @@ func TestSettingsRowStatesAndAllow(t *testing.T) {
 		t.Fatalf("after Allow: requests=%d row=%q saved=%v", n.requests, a.row().text, saved)
 	}
 }
+
+func TestARequestListedAgainAfterAReconnectDoesNotNotifyTwice(t *testing.T) {
+	n := &fakeNotifier{permission: platform.PermissionGranted}
+	a := NewAttention(n, true, nil, nil)
+	key := state.ThreadKey{Endpoint: remote, Thread: "t-9"}
+	view := func(phase client.Phase, actionable bool) *state.View {
+		tv := openThread(key, "Release")
+		tv.Requests = []state.RequestView{{Key: state.RequestKey{Thread: key, Request: "r1"}, Method: "item/commandExecution/requestApproval", Actionable: actionable}}
+		return state.Snapshot{Endpoints: []state.EndpointView{endpoint(remote, "lab", phase)}, Threads: []*state.ThreadView{tv}}.View()
+	}
+	a.Observe(view(client.PhaseConnected, true), nil)
+	drain(a)
+	a.Observe(view(client.PhaseOffline, false), nil)
+	a.Observe(view(client.PhaseReconnecting, false), nil)
+	a.Observe(view(client.PhaseConnected, true), nil)
+	drain(a)
+	if len(n.sent) != 1 || n.sent[0].Title != "Waiting for your reply" {
+		t.Fatalf("sent %v across a reconnect, want one Waiting for your reply for request r1", n.sent)
+	}
+}

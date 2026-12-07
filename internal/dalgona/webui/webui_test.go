@@ -7,6 +7,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -16,6 +17,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -24,6 +26,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/fstest"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/websocket"
@@ -235,18 +238,24 @@ func TestRPCClosesOnFramingViolations(t *testing.T) {
 	}{
 		{websocket.MessageText, "{\"id\":1,\n\"method\":\"x\"}", websocket.StatusInvalidFramePayloadData},
 		{websocket.MessageBinary, `{"id":1,"method":"x"}`, websocket.StatusUnsupportedData},
+		{websocket.MessageText, "{\"id\":1,\"method\":\"x\x00\"}", websocket.StatusUnsupportedData},
 	}
 	for _, c := range cases {
 		_, browser, daemon := openRPC(t)
 		if err := browser.Write(t.Context(), c.kind, []byte(c.message)); err != nil {
 			t.Fatalf("browser write: %v", err)
 		}
+		_ = daemon.SetReadDeadline(time.Now().Add(failureDeadline))
 		forwarded, err := io.ReadAll(daemon)
 		if err != nil || len(forwarded) != 0 {
 			t.Fatalf("daemon received %q, %v from a rejected message", forwarded, err)
 		}
-		if _, _, err := browser.Read(t.Context()); websocket.CloseStatus(err) != c.status {
+		_, _, err = browser.Read(t.Context())
+		if websocket.CloseStatus(err) != c.status {
 			t.Fatalf("close %v, want status %v", err, c.status)
+		}
+		if closed, ok := errors.AsType[websocket.CloseError](err); c.status == websocket.StatusUnsupportedData && (!ok || closed.Reason != "rpc message is not text") {
+			t.Fatalf("close %v, want reason %q", err, "rpc message is not text")
 		}
 	}
 }
@@ -257,8 +266,49 @@ func TestDaemonDialFailureIsBadGateway(t *testing.T) {
 	if err == nil || resp == nil || resp.StatusCode != http.StatusBadGateway {
 		t.Fatalf("dial with no daemon: %v %v, want 502", resp, err)
 	}
+	if body, readErr := io.ReadAll(resp.Body); readErr != nil || string(body) != "daemon unavailable\n" {
+		t.Fatalf("502 body %q, %v; want %q", body, readErr, "daemon unavailable\n")
+	}
 	if line := <-r.lines; line != "web: dial daemon: no daemon in this test\n" {
 		t.Fatalf("logged %q", line)
+	}
+}
+
+func TestDaemonDialIsAbandonedAfterTenSeconds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var log bytes.Buffer
+		blocked := func(ctx context.Context) (net.Conn, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+		s := &server{tokenDigest: sha256.Sum256([]byte("token")), dial: blocked, log: &log}
+		response := httptest.NewRecorder()
+		begin := time.Now()
+		s.rpc(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/rpc?token=token", http.NoBody))
+		if waited := time.Since(begin); waited != 10*time.Second {
+			t.Fatalf("the dial was abandoned after %v, want 10s", waited)
+		}
+		if response.Code != http.StatusBadGateway || response.Body.String() != "daemon unavailable\n" {
+			t.Fatalf("response %d %q, want 502 and daemon unavailable", response.Code, response.Body.String())
+		}
+		if log.String() != "web: dial daemon: context deadline exceeded\n" {
+			t.Fatalf("logged %q", log.String())
+		}
+	})
+}
+
+func TestTakenListenAddressFailsStartup(t *testing.T) {
+	var lc net.ListenConfig
+	taken, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = taken.Close() }()
+	addr := taken.Addr().String()
+	err = serve(t.Context(), Config{Listen: addr}, builtSite(), refuseDial, io.Discard)
+	prefix := "web: listen on " + addr + ": "
+	if err == nil || !strings.HasPrefix(err.Error(), prefix) || len(err.Error()) == len(prefix) {
+		t.Fatalf("serve on a taken address: %v, want an error that starts with %q", err, prefix)
 	}
 }
 

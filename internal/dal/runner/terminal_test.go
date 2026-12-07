@@ -85,7 +85,34 @@ func TestLocalTerminalCarriesInputResizeOutputAndExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireLaunch(t, term, TerminalLaunch{Shell: "/bin/sh", Sandbox: SandboxOff})
 	exerciseTerminal(t, term)
+}
+
+func requireLaunch(t *testing.T, term Terminal, want TerminalLaunch) {
+	t.Helper()
+	if got := term.Launch(); got != want {
+		t.Fatalf("terminal launch = %+v, want %+v", got, want)
+	}
+}
+
+func TestTerminalCommandReportsTheAppliedSandbox(t *testing.T) {
+	dir := t.TempDir()
+	confined := SandboxWorkspaceWrite
+	if UnavailableCause() != "" {
+		confined = SandboxOff
+	}
+	for _, tc := range []struct{ asked, applied SandboxMode }{{SandboxOff, SandboxOff}, {SandboxWorkspaceWrite, confined}} {
+		spec := TerminalSpec{Dir: dir, Sandbox: Sandbox{Mode: tc.asked, WritableRoots: []string{dir}}}
+		cmd, launch, err := terminalCommand(spec, []string{"SHELL=/bin/applied-shell"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		releaseCommandToken(cmd)
+		if want := (TerminalLaunch{Shell: "/bin/applied-shell", Sandbox: tc.applied}); launch != want {
+			t.Fatalf("asked %q: launch = %+v, want %+v", tc.asked, launch, want)
+		}
+	}
 }
 
 func TestRemoteTerminalCarriesInputResizeOutputAndExit(t *testing.T) {
@@ -98,6 +125,7 @@ func TestRemoteTerminalCarriesInputResizeOutputAndExit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireLaunch(t, term, TerminalLaunch{Shell: "/bin/sh", Sandbox: SandboxOff})
 	exerciseTerminal(t, term)
 }
 

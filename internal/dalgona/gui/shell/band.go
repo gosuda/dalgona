@@ -198,29 +198,34 @@ func (b *band) update(gtx layout.Context, values bandValues, open func(string, *
 	}
 }
 
-func (b *band) layout(gtx layout.Context, shaper *text.Shaper, name theme.Name, values bandValues, compact bool) layout.Dimensions {
-	width := gtx.Constraints.Max.X
-	var shown []bandItem
-	for _, it := range values.items {
-		if drop, ok := bandDrops[it.id]; !ok || width > dp(gtx, drop) {
-			shown = append(shown, it)
+func (b *band) layout(gtx layout.Context, s *Shell, name theme.Name, values bandValues, compact bool) layout.Dimensions {
+	model := func(gtx layout.Context) layout.Dimensions {
+		s.focus.drawn(gtx, &b.model)
+		return b.modelButton(gtx, s.shaper, name, values)
+	}
+	item := func(it bandItem) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			s.focus.drawn(gtx, &b.items[it.id])
+			return b.itemWidget(s.shaper, name, it)(gtx)
 		}
 	}
-	model := func(gtx layout.Context) layout.Dimensions { return b.modelButton(gtx, shaper, name, values) }
 	if compact {
+		width := gtx.Constraints.Max.X
 		widgets := []layout.Widget{model}
-		for _, it := range shown {
-			widgets = append(widgets, b.itemWidget(shaper, name, it))
+		for _, it := range values.items {
+			if drop, ok := bandDrops[it.id]; !ok || width > dp(gtx, drop) {
+				widgets = append(widgets, item(it))
+			}
 		}
 		return wrapRow(gtx, theme.Space3, widgets...)
 	}
 	rows := [][]layout.Widget{{model}, nil, nil}
-	for _, it := range shown {
+	for _, it := range values.items {
 		at := 1
 		if it.id >= bandContext {
 			at = 2
 		}
-		rows[at] = append(rows[at], b.itemWidget(shaper, name, it))
+		rows[at] = append(rows[at], item(it))
 	}
 	return rightRows(gtx, rows)
 }

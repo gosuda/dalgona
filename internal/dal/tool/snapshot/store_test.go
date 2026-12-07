@@ -1,6 +1,7 @@
 package snapshot
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 	"strconv"
@@ -29,6 +30,10 @@ func TestReferenceGrammar(t *testing.T) {
 }
 
 func TestCounterExhaustionDoesNotWrap(t *testing.T) {
+	t.Run("REF-05", counterExhaustionDoesNotWrap)
+}
+
+func counterExhaustionDoesNotWrap(t *testing.T) {
 	store := New()
 	store.seq = ^uint64(0)
 	if ref := store.Put("f.txt", []byte("body"), nil); ref != "" {
@@ -37,6 +42,10 @@ func TestCounterExhaustionDoesNotWrap(t *testing.T) {
 }
 
 func TestEvictionNeverReusesReference(t *testing.T) {
+	t.Run("REF-04", evictionNeverReusesReference)
+}
+
+func evictionNeverReusesReference(t *testing.T) {
 	store := New()
 	first := store.Put("f.txt", []byte("body"), nil)
 	seen := map[string]bool{first: true}
@@ -207,6 +216,17 @@ func TestBindingMismatchNamesNoForeignData(t *testing.T) {
 	}
 }
 
+func TestBoundChecksThePathOfAReference(t *testing.T) {
+	store := New()
+	ref := store.Put("f.txt", []byte("one\n"), nil)
+	if err := store.Bound(ref, "f.txt"); err != nil {
+		t.Fatalf("own path: %v", err)
+	}
+	if err := store.Bound(ref, "g.txt"); !errors.Is(err, ErrBindingMismatch) {
+		t.Fatalf("other path: %v, want %v", err, ErrBindingMismatch)
+	}
+}
+
 func TestMetadataRoundTrip(t *testing.T) {
 	store := New()
 	data := []byte("one\ntwo\n")
@@ -373,5 +393,75 @@ func requireShownAbsent(t *testing.T) {
 	var none *Store
 	if _, err := none.Shown(first); !errors.Is(err, ErrUnknownReference) {
 		t.Fatalf("nil store error %v", err)
+	}
+}
+
+func fillStore(store *Store, count int) {
+	for range count {
+		store.Put("x.txt", []byte("x\n"), nil)
+	}
+}
+
+func requireEdgeStarts(t *testing.T, store *Store, path string, want ...uint64) {
+	t.Helper()
+	got := make([]uint64, 0, len(store.edges[path]))
+	for _, edge := range store.edges[path] {
+		got = append(got, edge.FromRevision)
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("%s keeps edges that start at %v, want %v", path, got, want)
+	}
+}
+
+func TestEvictionDropsChainEdgesNoEntryCanUse(t *testing.T) {
+	store := New()
+	first, second, third := []byte("a\nb\n"), []byte("A\nb\n"), []byte("A\nB\n")
+	store.Put("f.txt", first, nil)
+	middle := store.Record("f.txt", first, second, []Splice{{Start: 0, End: 1, Inserted: 1}})
+	store.Record("f.txt", second, third, []Splice{{Start: 1, End: 2, Inserted: 1}})
+	fillStore(store, maxEntries-3)
+	requireEdgeStarts(t, store, "f.txt", 1, 2)
+	fillStore(store, 1)
+	requireEdgeStarts(t, store, "f.txt", 2)
+	span, err := store.ResolveSpan(middle, "f.txt", third, Span{Start: 0, End: 1})
+	if err != nil || span != (Span{Start: 0, End: 1}) {
+		t.Fatalf("retained reference maps to %+v, %v", span, err)
+	}
+	fillStore(store, 1)
+	requireEdgeStarts(t, store, "f.txt")
+	if _, kept := store.edges["f.txt"]; kept {
+		t.Fatal("the store keeps an empty edge list for f.txt")
+	}
+}
+
+func TestEdgeOfAnEvictedSourceIsNotKept(t *testing.T) {
+	store := New()
+	before, after := []byte("a\n"), []byte("A\n")
+	store.Put("f.txt", before, nil)
+	fillStore(store, maxEntries-1)
+	store.Record("f.txt", before, after, []Splice{{Start: 0, End: 1, Inserted: 1}})
+	requireEdgeStarts(t, store, "f.txt")
+}
+
+func TestByteCeilingEvictsTheOldestEntryFirst(t *testing.T) {
+	store := New()
+	block := bytes.Repeat([]byte("x"), 8<<20)
+	refs := make([]string, 0, 9)
+	for range 8 {
+		refs = append(refs, store.Put("f.txt", block, nil))
+	}
+	for _, ref := range refs {
+		if _, err := store.Shown(ref); err != nil {
+			t.Fatalf("64 MiB of entry data does not fit: %s: %v", ref, err)
+		}
+	}
+	refs = append(refs, store.Put("f.txt", block, nil))
+	if _, err := store.Shown(refs[0]); !errors.Is(err, ErrExpiredReference) {
+		t.Fatalf("oldest reference past 64 MiB: %v, want %v", err, ErrExpiredReference)
+	}
+	for _, ref := range refs[1:] {
+		if _, err := store.Shown(ref); err != nil {
+			t.Fatalf("a later reference was evicted: %s: %v", ref, err)
+		}
 	}
 }

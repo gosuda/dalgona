@@ -27,11 +27,14 @@ func TestKeyListShowsTheFocusedContext(t *testing.T) {
 
 func TestKeyListUsesPlatformModifierLabels(t *testing.T) {
 	mac := keyList(t, contextComposer, "darwin")
-	mac.want("Cmd+Z", "Option+Enter", "Ctrl+O")
-	mac.reject("Ctrl+Z", "Alt+Enter")
+	mac.want("Cmd+Z", "Option+Enter", "Cmd+O")
+	mac.reject("Ctrl+Z", "Alt+Enter", "Ctrl+O")
 	linux := keyList(t, contextComposer, "linux")
 	linux.want("Ctrl+Z", "Alt+Enter", "Ctrl+O")
-	linux.reject("Cmd+Z", "Option+Enter")
+	linux.reject("Cmd+Z", "Option+Enter", "Cmd+O")
+	transcript := keyList(t, contextTranscript, "darwin")
+	transcript.want("Cmd+O")
+	transcript.reject("Ctrl+O")
 }
 
 func TestKeyListExplainsCompositionAndTerminalOwnership(t *testing.T) {

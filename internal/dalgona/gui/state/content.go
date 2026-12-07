@@ -213,7 +213,7 @@ func (i ReadImage) apply(m *machine) {
 }
 
 func (c pageRead) resume(m *machine, r resultMsg) {
-	_, ts, ok := m.current(c.thread, c.link)
+	ep, ts, ok := m.current(c.thread, c.link)
 	if !ok || c.slot.ticket != r.ticket || !slices.Contains(ts.pages.order, c.slot) {
 		return
 	}
@@ -226,6 +226,9 @@ func (c pageRead) resume(m *machine, r resultMsg) {
 	}
 	if c.slot.err == nil {
 		ts.pages.admit(c.slot)
+	}
+	if expired(c.slot.err) && !c.slot.isImage && ts.opening == 0 {
+		m.open(ep, ts)
 	}
 }
 

@@ -3,9 +3,11 @@ package model
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net"
 	"net/http"
@@ -25,9 +27,16 @@ const (
 )
 
 func Classify(status int, body []byte) Verdict {
+	if status < http.StatusBadRequest {
+		body = inBandErrors(body)
+	}
 	if isOverflow(body) {
 		return Overflow
 	}
+	return classifyStatus(status, body)
+}
+
+func classifyStatus(status int, body []byte) Verdict {
 	if verdict := classifyHTTPStatus(status); verdict != 0 {
 		if status == http.StatusTooManyRequests && isQuota(body) {
 			return Terminal
@@ -41,6 +50,72 @@ func Classify(status int, body []byte) Verdict {
 		return Retry
 	}
 	return Terminal
+}
+
+func inBandErrors(body []byte) []byte {
+	objects := errorObjects{decoder: jsontext.NewDecoder(bytes.NewReader(body))}
+	var err error
+	if objects.decoder.PeekKind() == '[' {
+		err = ReadArrayItems(objects.decoder, func(int) error { return objects.event() })
+	} else {
+		err = objects.event()
+	}
+	if err != nil || RequireJSONEOF(objects.decoder) != nil {
+		return nil
+	}
+	return objects.found
+}
+
+type errorObjects struct {
+	decoder *jsontext.Decoder
+	found   []byte
+}
+
+func (o *errorObjects) event() error {
+	var kind string
+	var members []byte
+	err := ReadObjectFields(o.decoder, func(key string) error {
+		switch key {
+		case "error":
+			return appendMember(o.decoder, &o.found, key)
+		case "response":
+			return o.response()
+		case "type":
+			value, err := o.decoder.ReadValue()
+			kind = string(value)
+			return err
+		case "code", "message", "status":
+			return appendMember(o.decoder, &members, key)
+		default:
+			return o.decoder.SkipValue()
+		}
+	})
+	if kind == `"error"` {
+		o.found = append(o.found, members...)
+	}
+	return err
+}
+
+func (o *errorObjects) response() error {
+	return ReadObjectFields(o.decoder, func(key string) error {
+		if key == "error" {
+			return appendMember(o.decoder, &o.found, key)
+		}
+		return o.decoder.SkipValue()
+	})
+}
+
+func appendMember(decoder *jsontext.Decoder, out *[]byte, key string) error {
+	value, err := decoder.ReadValue()
+	if err != nil {
+		return err
+	}
+	*out = append(*out, '"')
+	*out = append(*out, key...)
+	*out = append(*out, '"', ':')
+	*out = append(*out, value...)
+	*out = append(*out, ',')
+	return nil
 }
 
 func classifyHTTPStatus(status int) Verdict {
@@ -207,7 +282,7 @@ func classifyAttempt(result AttemptResult) Verdict {
 		return Terminal
 	}
 	verdict := Classify(result.Status, message)
-	if verdict == Terminal && transientError(result.Err, message) {
+	if result.Status == http.StatusOK && verdict == Terminal && transientError(result.Err, message) {
 		return Retry
 	}
 	return verdict
@@ -296,7 +371,10 @@ func waitError(ctx context.Context, wait time.Duration) error {
 	if wait <= limit {
 		return nil
 	}
-	seconds := int64((wait + time.Second - 1) / time.Second)
+	seconds := int64(wait / time.Second)
+	if wait%time.Second != 0 {
+		seconds++
+	}
 	return errors.New("rate limited for " + strconv.FormatInt(seconds, 10) + " s, over the " + strconv.FormatInt(int64(limit/time.Second), 10) + " s wait limit")
 }
 
@@ -304,10 +382,13 @@ func RetryAfter(header string) time.Duration {
 	if header == "" {
 		return 0
 	}
-	seconds, err := strconv.Atoi(strings.TrimSpace(header))
-	if err == nil {
-		if seconds < 0 {
+	seconds, err := strconv.ParseInt(strings.TrimSpace(header), 10, 64)
+	if err == nil || errors.Is(err, strconv.ErrRange) {
+		if seconds <= 0 {
 			return 0
+		}
+		if seconds > int64(math.MaxInt64/time.Second) {
+			return math.MaxInt64
 		}
 		return time.Duration(seconds) * time.Second
 	}
@@ -333,7 +414,7 @@ func HTTPFailure(provider string, resp *http.Response) AttemptResult {
 		Err: &HTTPError{
 			Status:     resp.StatusCode,
 			RetryAfter: RetryAfter(resp.Header.Get("Retry-After")),
-			Err:        fmt.Errorf("%s: status %d: %s", provider, resp.StatusCode, bytes.TrimSpace(body)),
+			Err:        fmt.Errorf("%s: status %d%s", provider, resp.StatusCode, failureDetail(resp.StatusCode, body)),
 		},
 	}
 }

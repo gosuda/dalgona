@@ -20,6 +20,7 @@ const (
 )
 
 type remoteTerminal struct {
+	launch  TerminalLaunch
 	remote  *Remote
 	id      string
 	mu      sync.Mutex
@@ -56,8 +57,32 @@ func (r *Remote) OpenTerminal(ctx context.Context, spec TerminalSpec) (Terminal,
 	if err != nil {
 		return nil, err
 	}
-	return &remoteTerminal{remote: r, id: id, done: make(chan struct{}), closed: make(chan struct{}), wake: make(chan struct{}, 1)}, nil
+	term := &remoteTerminal{remote: r, id: id, done: make(chan struct{}), closed: make(chan struct{}), wake: make(chan struct{}, 1)}
+	launch, err := decodeTerminalLaunch(fields)
+	if err != nil {
+		return nil, errors.Join(err, term.Close())
+	}
+	term.launch = launch
+	return term, nil
 }
+
+func decodeTerminalLaunch(fields map[string]jsontext.Value) (TerminalLaunch, error) {
+	shell, err := fieldString(fields, "shell")
+	if err != nil {
+		return TerminalLaunch{}, err
+	}
+	sandbox, err := fieldString(fields, "sandbox")
+	if err != nil {
+		return TerminalLaunch{}, err
+	}
+	mode := SandboxMode(sandbox)
+	if shell == "" || (mode != SandboxWorkspaceWrite && mode != SandboxOff) {
+		return TerminalLaunch{}, fmt.Errorf("runner: remote terminal reported shell %q under sandbox %q", shell, sandbox)
+	}
+	return TerminalLaunch{Shell: shell, Sandbox: mode}, nil
+}
+
+func (t *remoteTerminal) Launch() TerminalLaunch { return t.launch }
 
 func (t *remoteTerminal) call(method string, members func(enc *jsontext.Encoder) error) (jsontext.Value, error) {
 	return t.callTimeout(method, members, remoteTerminalCall)

@@ -274,6 +274,37 @@ func TestReportingEnableStaysOffWhenTheReceiptCannotBeWritten(t *testing.T) {
 	}
 }
 
+func TestReportingReloadsTheReporterWhenAMethodSwitchFailsAtTheConfigWrite(t *testing.T) {
+	rig := newReportingRig(t, func(string) {})
+	rig.enable(t, rig.reporting(t).TextHash)
+	if !rig.lastReloadActive(t) {
+		t.Fatal("app reporting is not active after enable")
+	}
+	blockSettingsWrites(t, rig.home)
+	reloads := len(rig.reloads)
+	params := map[string]any{"method": "gh", "textHash": report.ConsentTextHash("gh"), "confirmation": "yes", "operationId": rpc.NewOperationID()}
+	if data := rig.refused(t, methodReportingEnable, params, rpc.ErrorUnavailable); data.Stage != "config" {
+		t.Fatalf("failed enable stage = %q, want config", data.Stage)
+	}
+	if cfg := failureReportsConfig(t); !cfg.Enabled || cfg.Auth != "app" || report.ConsentValid(rig.home, "app") {
+		t.Fatalf("after the failed switch the config is %+v and the app receipt is valid: %t; want enabled app config without an app receipt", cfg, report.ConsentValid(rig.home, "app"))
+	}
+	if len(rig.reloads) != reloads+1 || rig.lastReloadActive(t) {
+		t.Fatalf("reloads after the failed switch = %v, want one more reload that leaves reporting off", rig.reloads[reloads:])
+	}
+	if rig.reporting(t).Enabled {
+		t.Fatal("reporting reads as enabled after a failed method switch")
+	}
+}
+
+func blockSettingsWrites(t *testing.T, home string) {
+	t.Helper()
+	lock := filepath.Join(home, "auth.lock")
+	if err := errors.Join(os.Remove(lock), os.Mkdir(lock, 0o700)); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReportingDisableDeletesQueueAfterAnAdmittedEnqueue(t *testing.T) {
 	rig := newReportingRig(t, func(string) {})
 	rig.enable(t, rig.reporting(t).TextHash)

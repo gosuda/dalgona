@@ -2,14 +2,18 @@ package tui
 
 import (
 	"context"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"net"
+	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -93,7 +97,7 @@ func TestQuestionLabelsStayDistinctAndSendTheirSource(t *testing.T) {
 		m, answer := openQuestion(t, data)
 		view := strings.Join(m.questionLines(60, 13), "\n")
 		for _, shown := range []string{"1. Yes  Recommended", "2. Yes<U+200B>", "3. Bold"} {
-			assertContains(t, view, shown)
+			assertContains(t, stripANSI(view), shown)
 		}
 		if strings.Contains(view, "\x1b[1mBold") || strings.Contains(view, "\u200b") {
 			t.Fatalf("view kept a hidden difference raw: %q", view)
@@ -212,7 +216,204 @@ func TestQuestionRefusesAnOfferedLabelThatFailsTheTextCheck(t *testing.T) {
 	m, _ = drive(t, m, press('1', 0, "1"))
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	card := m.approvals[0].card
-	if len(answer) != 0 || card.sent || card.attempts != 0 || m.notice != "Answer not sent: invalid text: answer: disallowed_control" {
+	if len(answer) != 0 || card.sent || card.attempts != 0 || m.notice != "Answer not sent: invalid text: answer: disallowed_control; edit the answer and submit again" {
 		t.Fatalf("NUL label: %d sent, card sent %v after %d attempts, notice %q", len(answer), card.sent, card.attempts, m.notice)
 	}
+}
+
+const inputCorpusPath = "../../../docs/dal/spec/input-text-cases.json"
+
+type corpusVector struct {
+	ID                 string `json:"id"`
+	Text               string `json:"text"`
+	GraphemeBoundaries []int  `json:"graphemeBoundaries"`
+	Policy             string `json:"policy"`
+}
+
+type corpusInvalid struct {
+	ID       string `json:"id"`
+	Encoding string `json:"encoding"`
+	Input    string `json:"input"`
+}
+
+type inputCorpus struct {
+	Vectors          []corpusVector  `json:"vectors"`
+	InvalidEncodings []corpusInvalid `json:"invalidEncodings"`
+}
+
+func loadInputCorpus(t *testing.T) inputCorpus {
+	t.Helper()
+	data, err := os.ReadFile(inputCorpusPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", inputCorpusPath, err)
+	}
+	var corpus inputCorpus
+	if err := json.Unmarshal(data, &corpus); err != nil {
+		t.Fatalf("decode %s: %v", inputCorpusPath, err)
+	}
+	if len(corpus.Vectors) != 36 || len(corpus.InvalidEncodings) != 9 {
+		t.Fatalf("corpus holds %d vectors and %d invalid encodings, want 36 and 9", len(corpus.Vectors), len(corpus.InvalidEncodings))
+	}
+	return corpus
+}
+
+func corpusModel(t *testing.T) (model, *fakeCaller) {
+	t.Helper()
+	caller := new(fakeCaller)
+	m := newTestModel(caller, Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m.thread.id = "t1"
+	return m, caller
+}
+
+func pastedCorpusDraft(t *testing.T, text string) (model, *fakeCaller) {
+	t.Helper()
+	m, caller := corpusModel(t)
+	m, _ = drive(t, m, tea.PasteMsg{Content: text})
+	if got := m.input.composer.Expanded(); got != text || len(m.input.composer.chips) != 0 {
+		t.Fatalf("pasted draft = %q with %d chips, want %q as text", got, len(m.input.composer.chips), text)
+	}
+	return m, caller
+}
+
+func userMessageCompleted(t *testing.T, text string) notificationMsg {
+	t.Helper()
+	params, err := json.Marshal(rpc.ItemCompletedNotification{ThreadID: "t1", TurnID: "turn-1", Item: rpc.Item{Type: "userMessage", ID: "u1", Text: text}})
+	if err != nil {
+		t.Fatalf("encode item/completed: %v", err)
+	}
+	return notificationMsg{method: "item/completed", params: params}
+}
+
+func TestCorpusVectorsKeepTheirScalarsInTheComposer(t *testing.T) {
+	t.Parallel()
+	for _, v := range loadInputCorpus(t).Vectors {
+		t.Run(v.ID, func(t *testing.T) {
+			t.Parallel()
+			switch v.Policy {
+			case "accept":
+				assertCorpusTyped(t, v)
+				assertCorpusDeletes(t, v)
+				assertCorpusUndoRedo(t, v)
+				assertCorpusSendAndRecall(t, v)
+			case "multiline_adapter_lf":
+				m, _ := corpusModel(t)
+				m, _ = drive(t, m, tea.PasteMsg{Content: v.Text})
+				if got := m.input.composer.Expanded(); got != "\n" {
+					t.Fatalf("pasted draft = %q, want one line feed", got)
+				}
+			case "reject_disallowed_control":
+				assertCorpusRefused(t, tea.PasteMsg{Content: v.Text})
+			default:
+				t.Fatalf("unknown policy %q", v.Policy)
+			}
+		})
+	}
+}
+
+func assertCorpusTyped(t *testing.T, v corpusVector) {
+	t.Helper()
+	if strings.ContainsFunc(v.Text, unicode.IsControl) {
+		return
+	}
+	m, _ := corpusModel(t)
+	m = typeText(t, m, v.Text)
+	if got := m.input.composer.Expanded(); got != v.Text {
+		t.Fatalf("typed draft = %q, want %q", got, v.Text)
+	}
+}
+
+func assertCorpusDeletes(t *testing.T, v corpusVector) {
+	t.Helper()
+	scalars := []rune(v.Text)
+	bounds := v.GraphemeBoundaries
+	for i := 1; i < len(bounds); i++ {
+		want := string(scalars[:bounds[i-1]]) + string(scalars[bounds[i]:])
+		m, _ := pastedCorpusDraft(t, v.Text)
+		m.input.composer.cursor = bounds[i]
+		m, _ = drive(t, m, press(tea.KeyBackspace, 0, ""))
+		if got := m.input.composer.Expanded(); got != want {
+			t.Fatalf("backspace at scalar %d left %q, want %q", bounds[i], got, want)
+		}
+		m, _ = pastedCorpusDraft(t, v.Text)
+		m.input.composer.cursor = bounds[i-1]
+		m, _ = drive(t, m, press(tea.KeyDelete, 0, ""))
+		if got := m.input.composer.Expanded(); got != want {
+			t.Fatalf("delete at scalar %d left %q, want %q", bounds[i-1], got, want)
+		}
+	}
+}
+
+func assertCorpusUndoRedo(t *testing.T, v corpusVector) {
+	t.Helper()
+	m, _ := pastedCorpusDraft(t, v.Text)
+	m, _ = drive(t, m, press('_', tea.ModCtrl, ""))
+	if got := m.input.composer.Expanded(); got != "" {
+		t.Fatalf("undo left %q, want an empty draft", got)
+	}
+	m, _ = drive(t, m, press('^', tea.ModCtrl, ""))
+	if got := m.input.composer.Expanded(); got != v.Text {
+		t.Fatalf("redo left %q, want %q", got, v.Text)
+	}
+}
+
+func assertCorpusSendAndRecall(t *testing.T, v corpusVector) {
+	t.Helper()
+	m, caller := pastedCorpusDraft(t, v.Text)
+	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
+	if v.ID == "spaces_preserved" {
+		if command != nil || len(caller.calls) != 0 || m.input.composer.Expanded() != v.Text {
+			t.Fatalf("a draft of white space sent %#v and left %q", caller.calls, m.input.composer.Expanded())
+		}
+		return
+	}
+	m = runCommand(t, m, command, "Enter did not send the prompt")
+	assertTurnStartText(t, caller, v.Text)
+	m, _ = drive(t, m, userMessageCompleted(t, v.Text))
+	if got := historyTexts(m); !slices.Equal(got, []string{v.Text}) {
+		t.Fatalf("history = %q, want the one sent prompt %q", got, v.Text)
+	}
+	m, _ = drive(t, m, press(tea.KeyUp, 0, ""))
+	if got := m.input.composer.Expanded(); got != v.Text {
+		t.Fatalf("recalled draft = %q, want %q", got, v.Text)
+	}
+}
+
+func assertCorpusRefused(t *testing.T, msg tea.Msg) {
+	t.Helper()
+	m, caller := pastedCorpusDraft(t, "keep")
+	m, _ = drive(t, m, msg)
+	if got := m.input.composer.Expanded(); got != "keep" {
+		t.Fatalf("draft = %q after refused input, want keep", got)
+	}
+	if len(m.input.history.entries) != 0 || len(caller.calls) != 0 {
+		t.Fatalf("refused input left %d history entries and calls %#v", len(m.input.history.entries), caller.calls)
+	}
+}
+
+func TestCorpusInvalidEncodingsNeverEnterTheDraftOrHistory(t *testing.T) {
+	t.Parallel()
+	for _, v := range loadInputCorpus(t).InvalidEncodings {
+		t.Run(v.ID, func(t *testing.T) {
+			t.Parallel()
+			switch v.Encoding {
+			case "utf8_hex":
+				raw, err := hex.DecodeString(strings.ReplaceAll(v.Input, " ", ""))
+				if err != nil {
+					t.Fatalf("hex %q: %v", v.Input, err)
+				}
+				assertCorpusRefused(t, tea.PasteMsg{Content: string(raw)})
+			case "utf16_hex":
+				assertCorpusRefused(t, corpusCompletedJSON(`"\u`+v.Input+`"`))
+			case "json_text":
+				assertCorpusRefused(t, corpusCompletedJSON(v.Input))
+			default:
+				t.Fatalf("unknown encoding %q", v.Encoding)
+			}
+		})
+	}
+}
+
+func corpusCompletedJSON(text string) notificationMsg {
+	return notificationMsg{method: "item/completed", params: jsontext.Value(`{"threadId":"t1","turnId":"turn-1","item":{"type":"userMessage","id":"u1","text":` + text + `}}`)}
 }

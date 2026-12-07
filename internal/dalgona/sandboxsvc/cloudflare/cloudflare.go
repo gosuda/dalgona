@@ -22,7 +22,15 @@ type Service struct {
 }
 
 func New(baseURL, token string) *Service {
-	return &Service{baseURL: strings.TrimRight(baseURL, "/"), token: token, client: &http.Client{Timeout: 30 * time.Second}}
+	return &Service{baseURL: strings.TrimRight(baseURL, "/"), token: token, client: &http.Client{Timeout: 30 * time.Second, Transport: ownTransport()}}
+}
+
+func ownTransport() http.RoundTripper {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil
+	}
+	return base.Clone()
 }
 
 var boxName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)

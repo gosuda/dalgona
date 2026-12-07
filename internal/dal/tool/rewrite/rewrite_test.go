@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/syntax"
@@ -530,5 +532,76 @@ func TestCollectionKeepsCountingAfterRelease(t *testing.T) {
 	}
 	if got.files != rewriteMaxFiles+3 || got.edits != 2*(rewriteMaxFiles+3) || len(got.retained) != 0 {
 		t.Fatalf("files = %d, edits = %d, retained = %d", got.files, got.edits, len(got.retained))
+	}
+}
+
+type placeholderMasker struct{ placeholder, secret string }
+
+func (m placeholderMasker) Mask(text string) string {
+	return strings.ReplaceAll(text, m.secret, m.placeholder)
+}
+
+func (m placeholderMasker) Unmask(text string) string {
+	return strings.ReplaceAll(text, m.placeholder, m.secret)
+}
+
+func (m placeholderMasker) UnmaskStrict(text string) (string, error) {
+	return m.Unmask(text), nil
+}
+
+func TestRewriteUnmasksPatternAndReplaceOnly(t *testing.T) {
+	const literal = "package a\n\nfunc Target() {}\n"
+	const restored = "package b\n\nfunc Target() {}\n"
+	env := setup(t, map[string]string{
+		"SECRET_1/SECRET_1.go": literal,
+		"Target/Target.go":     restored,
+	})
+	env.Masker = placeholderMasker{placeholder: "SECRET_1", secret: "Target"}
+	a := goCall(`((identifier) @name (#eq? @name "SECRET_1"))`, "name", "SECRET_1Done")
+	a.Path = "SECRET_1"
+	a.Glob = "SECRET_1.go"
+	if _, err := run(t, env, a); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := readFile(t, env, "SECRET_1/SECRET_1.go"), "package a\n\nfunc TargetDone() {}\n"; got != want {
+		t.Fatalf("the file that path and glob name literally = %q, want %q", got, want)
+	}
+	if got := readFile(t, env, "Target/Target.go"); got != restored {
+		t.Fatalf("the file that an unmasked path and glob would name = %q, want it unchanged", got)
+	}
+}
+
+func TestRewriteStopsPlanningAtNinetySeconds(t *testing.T) {
+	const body = "package a\n\nfunc Target() {}\n"
+	cases := []struct {
+		name    string
+		wait    time.Duration
+		wantErr string
+		want    string
+	}{
+		{"one nanosecond before the deadline", 90*time.Second - time.Nanosecond, "", "package a\n\nfunc Other() {}\n"},
+		{"at the deadline", 90 * time.Second, "rewrite: deadline reached", body},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setup(t, map[string]string{"a.go": body})
+			synctest.Test(t, func(t *testing.T) {
+				editor := Editor{beforeRead: func(string) {
+					time.Sleep(tc.wait)
+					synctest.Wait()
+				}}
+				_, err := runWith(t, editor, env, goCall(funcName, "name", "Other"))
+				got := ""
+				if err != nil {
+					got = err.Error()
+				}
+				if got != tc.wantErr {
+					t.Fatalf("error = %q, want %q", got, tc.wantErr)
+				}
+			})
+			if got := readFile(t, env, "a.go"); got != tc.want {
+				t.Fatalf("a.go = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

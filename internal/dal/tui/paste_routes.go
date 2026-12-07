@@ -18,11 +18,6 @@ func foldValidPaste(text string) (string, bool) {
 	return next.Text, true
 }
 
-func composerPasteRefusal(text string) string {
-	_, err := textinput.Draft{}.Replace(composerPolicy, text)
-	return pasteRefusal(err)
-}
-
 func (f textField) pasteRefusal(text string) string {
 	_, err := f.draft().Replace(fieldPolicy, text)
 	return pasteRefusal(err)

@@ -51,7 +51,7 @@ var laneUpdates = map[string]func(*laneState, jsontext.Value) bool{
 		note, err := decode[rpc.ThreadStartedNotification](raw)
 		return err == nil && l.insert(note.Thread)
 	},
-	"thread/status/changed": func(l *laneState, raw jsontext.Value) bool {
+	methodStatus: func(l *laneState, raw jsontext.Value) bool {
 		note, err := decode[rpc.ThreadStatusChangedNotification](raw)
 		return err == nil && l.edit(note.ThreadID, func(t *rpc.Thread) { t.Status = note.Status })
 	},

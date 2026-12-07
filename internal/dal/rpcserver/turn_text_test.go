@@ -58,6 +58,25 @@ func TestTurnInputKeepsExactText(t *testing.T) {
 	}
 }
 
+func TestTurnInputJoinsItemsWithLineFeedsAndPathMentions(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	c := r.connect()
+	threadID := startThread(t, r, c, nil)
+	input := []map[string]string{
+		{"type": "text", "text": "a"},
+		{"type": "mention", "path": "/work/notes.md"},
+		{"type": "skill", "path": "/skills/review"},
+		{"type": "text", "text": "b"},
+	}
+	var response rpc.TurnStartResponse
+	c.ok("turn/start", map[string]any{"threadId": threadID, "input": input}, &response)
+	c.collect()
+	messages := userMessages(t, r, threadID)
+	if want := "a\n@/work/notes.md\n@/skills/review\nb"; len(messages) != 1 || messages[0].Text != want {
+		t.Fatalf("user messages %+v, want one message with text %q", messages, want)
+	}
+}
+
 func TestThreadNameRefusesNULAndKeepsExactText(t *testing.T) {
 	r := newRig(t, config.ApprovalYolo)
 	c := r.connect()

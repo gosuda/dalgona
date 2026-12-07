@@ -16,17 +16,19 @@ import (
 )
 
 const (
-	readWaitMs          = 1000
-	readDeadline        = 5 * time.Second
-	readLimit           = 16 << 10
-	checkpointReadLimit = 256 << 10
-	checkpointMax       = 8 << 20
-	inputLimit          = 16 << 10
-	unackedInputLimit   = 64
-	terminalStateExit   = "exited"
-	terminalStateClose  = "closed"
-	inputUncertain      = "uncertain"
-	inputClosed         = "closed"
+	readWaitMs            = 1000
+	readDeadline          = 5 * time.Second
+	readLimit             = 16 << 10
+	checkpointReadLimit   = 256 << 10
+	checkpointMax         = 8 << 20
+	inputLimit            = 16 << 10
+	unackedInputLimit     = 64
+	terminalStateExit     = "exited"
+	terminalStateClose    = "closed"
+	inputUncertain        = "uncertain"
+	inputClosed           = "closed"
+	sandboxWorkspaceWrite = "workspace-write"
+	sandboxOff            = "off"
 )
 
 var (
@@ -51,6 +53,7 @@ type termSession struct {
 	b          binding
 	lease      lease
 	identity   terminalIdentity
+	launch     terminalLaunch
 	attachment terminalAttachment
 	status     terminalStatus
 	replica    *terminal.Replica
@@ -77,6 +80,7 @@ type termSession struct {
 	readerDone chan struct{}
 	writerDone chan struct{}
 	reading    bool
+	released   bool
 }
 
 func checkpointInfo(c terminalCheckpoint) (terminal.CheckpointInfo, error) {
@@ -117,6 +121,9 @@ func (h *Hub) downloadCheckpoint(b binding, terminalID, attachmentID string, c t
 }
 
 func startSession(h *Hub, b binding, l lease, opened terminalOpened, wake func()) (*termSession, error) {
+	if err := checkLaunch(opened.Launch); err != nil {
+		return nil, err
+	}
 	info, body, err := h.downloadCheckpoint(b, opened.Identity.TerminalID, opened.Attachment.AttachmentID, opened.Checkpoint)
 	if err != nil {
 		return nil, err
@@ -125,12 +132,19 @@ func startSession(h *Hub, b binding, l lease, opened terminalOpened, wake func()
 	if err != nil {
 		return nil, err
 	}
-	s := &termSession{hub: h, b: b, lease: l, identity: opened.Identity, attachment: opened.Attachment, status: opened.Status, replica: replica, wake: wake}
+	s := &termSession{hub: h, b: b, lease: l, identity: opened.Identity, launch: opened.Launch, attachment: opened.Attachment, status: opened.Status, replica: replica, wake: wake}
 	s.inputSeq, _ = rpc.ParseDecimal(cmpOr(opened.Attachment.AcceptedInputSeq, "0"))
 	s.resizeSeq, _ = rpc.ParseDecimal(cmpOr(opened.Attachment.AcceptedResizeSeq, "0"))
 	s.uncertain = opened.Status.InputState == inputUncertain
 	s.run()
 	return s, nil
+}
+
+func checkLaunch(l terminalLaunch) error {
+	if l.Shell == "" || (l.Sandbox != sandboxWorkspaceWrite && l.Sandbox != sandboxOff) {
+		return fmt.Errorf("the daemon did not report the applied shell and sandbox (shell %q, sandbox %q)", l.Shell, l.Sandbox)
+	}
+	return nil
 }
 
 func (s *termSession) run() {
@@ -295,9 +309,19 @@ func (s *termSession) finish(end termEnd, err error) bool {
 	s.mu.Unlock()
 	s.stopReading()
 	if end == endExpired {
-		s.hub.workspaces.release(s.lease)
+		s.releaseWorkspace()
 	}
 	return true
+}
+
+func (s *termSession) releaseWorkspace() {
+	s.mu.Lock()
+	released := s.released
+	s.released = true
+	s.mu.Unlock()
+	if !released {
+		s.hub.workspaces.release(s.lease)
+	}
 }
 
 func (s *termSession) send(data []byte) error {
@@ -420,7 +444,7 @@ func (s *termSession) detach() error {
 	s.mu.Lock()
 	s.end = endReleased
 	s.mu.Unlock()
-	s.hub.workspaces.release(s.lease)
+	s.releaseWorkspace()
 	return err
 }
 
@@ -457,6 +481,7 @@ type termSnapshot struct {
 	reading   bool
 	pending   int
 	identity  terminalIdentity
+	launch    terminalLaunch
 	dropped   int
 	columns   int
 	rows      int
@@ -468,7 +493,7 @@ func (s *termSession) snapshot() termSnapshot {
 	columns, rows := s.replica.Size()
 	return termSnapshot{
 		status: s.status, end: s.end, endErr: s.endErr, gaps: s.gaps, uncertain: s.uncertain, inputErr: s.inputErr,
-		writer: s.attachment.WriterLease != "", reading: s.reading, pending: s.pending, identity: s.identity,
+		writer: s.attachment.WriterLease != "", reading: s.reading, pending: s.pending, identity: s.identity, launch: s.launch,
 		dropped: s.replica.DroppedScrollbackRows(), columns: columns, rows: rows,
 	}
 }

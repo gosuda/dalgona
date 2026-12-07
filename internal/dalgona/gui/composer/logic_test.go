@@ -5,16 +5,22 @@ package composer
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json/v2"
 	"errors"
+	"hash/crc32"
 	"image"
 	"image/png"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
@@ -55,7 +61,7 @@ func names(cs []command) []string {
 }
 
 func TestRankCommandsKeepsEveryRequiredCommand(t *testing.T) {
-	want := []string{"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "review", "help", "remote", "runner", "mcp", "files", "terminal", "doctor", "failures"}
+	want := []string{"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review", "help", "remote", "runner", "mcp", "files", "terminal", "doctor", "failures"}
 	if got := names(rankCommands("")); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("empty query lists %v, want %v", got, want)
 	}
@@ -77,10 +83,10 @@ func TestRankCommandsPutsPrefixMatchesBeforeFuzzyMatches(t *testing.T) {
 
 func TestCommandPrerequisitesNameTheUnmetCondition(t *testing.T) {
 	compact, _ := lookupCommand("compact")
-	if got := compact.unmet(threadContext{}); got != reasonNeedsThread {
+	if got := compact.unmet(threadContext{}); got != shell.ReasonNeedsThread {
 		t.Fatalf("compact without a thread: %q", got)
 	}
-	if got := compact.unmet(threadContext{open: true, running: true}); got != reasonNeedsIdle {
+	if got := compact.unmet(threadContext{open: true, running: true}); got != shell.ReasonNeedsIdle {
 		t.Fatalf("compact while running: %q", got)
 	}
 	model, _ := lookupCommand("model")
@@ -156,19 +162,63 @@ func TestImageChipUsesMagicBytesAndPreservesWireBytes(t *testing.T) {
 
 func TestImageChipRefusesInvalidFiles(t *testing.T) {
 	data := pngBytes(t, 3, 2)
-	if _, err := imageChip("x", imageFile{name: "a.png", data: []byte("not an image")}); !errors.Is(err, errImageType) {
+	if _, err := imageChip("x", imageFile{name: "a.png", data: []byte("not an image")}); !errors.Is(err, figure.ErrImageFormat) {
 		t.Fatalf("text as image: %v", err)
 	}
 	big := append(bytes.Clone(data), make([]byte, imageBytes)...)
-	if _, err := imageChip("x", imageFile{name: "big.png", data: big}); !errors.Is(err, errImageTooLarge) {
+	if _, err := imageChip("x", imageFile{name: "big.png", data: big}); !errors.Is(err, figure.ErrImageLimit) {
 		t.Fatalf("oversized image: %v", err)
 	}
-	if _, err := imageChip("x", imageFile{name: "wide.png", data: pngBytes(t, imageSideLimit+1, 1)}); !errors.Is(err, errImageSize) {
+	if _, err := imageChip("x", imageFile{name: "wide.png", data: pngBytes(t, 16385, 1)}); !errors.Is(err, figure.ErrImageLimit) {
 		t.Fatalf("too wide image: %v", err)
 	}
 	damaged := bytes.Clone(data[:12])
 	if _, err := imageChip("x", imageFile{name: "cut.png", data: damaged}); err == nil {
 		t.Fatal("damaged PNG accepted")
+	}
+}
+
+func pngChunk(kind string, body []byte) []byte {
+	out := binary.BigEndian.AppendUint32(nil, uint32(int64(len(body))&math.MaxUint32))
+	out = append(append(out, kind...), body...)
+	return binary.BigEndian.AppendUint32(out, crc32.ChecksumIEEE(out[4:]))
+}
+
+func deepPNG(width, height uint32) []byte {
+	header := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(nil, width), height)
+	header = append(header, 16, 6, 0, 0, 0)
+	return slices.Concat([]byte("\x89PNG\r\n\x1a\n"), pngChunk("IHDR", header), pngChunk("IDAT", []byte{0x78, 0x9c}))
+}
+
+func TestAttachImageRefusesWhatTheRendererRefusesAndKeepsTheDraft(t *testing.T) {
+	cases := []struct {
+		name string
+		data []byte
+		want error
+	}{
+		{name: "deep.png", data: deepPNG(4096, 4097), want: figure.ErrImageLimit},
+		{name: "cut.gif", data: []byte("GIF89a\x02\x00\x02\x00\x00\x00\x00"), want: figure.ErrImageHeader},
+	}
+	for _, c := range cases {
+		h := idleHarness(t, Host{})
+		h.typeText("look at this")
+		if err := h.dock.attachImage(h.env, imageFile{name: "kept.png", data: pngBytes(t, 2, 2)}); err != nil {
+			t.Fatal(err)
+		}
+		kept, stored := slices.Clone(h.dock.draft.chips), len(intentsOf[state.PutDraft](h))
+		if err := h.dock.attachImage(h.env, imageFile{name: c.name, data: c.data}); !errors.Is(err, c.want) {
+			t.Fatalf("%s: attach error = %v, want %v", c.name, err, c.want)
+		}
+		h.frame()
+		if !slices.Equal(h.dock.draft.chips, kept) || h.text() != "look at this" || len(intentsOf[state.PutDraft](h)) != stored {
+			t.Fatalf("%s: a refused image changed the draft: %d chips, text %q", c.name, len(h.dock.draft.chips), h.text())
+		}
+	}
+}
+
+func TestAttachImageAdmitsSixteenBitPixelsAtTheByteLimit(t *testing.T) {
+	if _, err := imageChip("x", imageFile{name: "edge.png", data: deepPNG(4096, 4096)}); err != nil {
+		t.Fatalf("a 16-bit RGBA image of exactly 128 MiB of pixel data was refused: %v", err)
 	}
 }
 

@@ -2,6 +2,7 @@ package model
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -117,6 +118,43 @@ func TestRetryAfter(t *testing.T) {
 	date := time.Now().Add(4 * time.Second).UTC().Format(http.TimeFormat)
 	if got := RetryAfter(date); got < 2*time.Second || got > 5*time.Second {
 		t.Fatalf("RetryAfter(date) = %v", got)
+	}
+	ignored := []string{"", "0", "-5", "abc", "1.5", "-9223372037", "-10000000000", "-99999999999999999999", time.Now().Add(-time.Hour).UTC().Format(http.TimeFormat)}
+	for _, header := range ignored {
+		if got := RetryAfter(header); got != 0 {
+			t.Fatalf("RetryAfter(%q) = %v, want 0", header, got)
+		}
+	}
+	oversized := []string{"9223372036", "9223372037", "99999999999", "99999999999999999999", "Fri, 31 Dec 9999 23:59:59 GMT"}
+	for _, header := range oversized {
+		if got := RetryAfter(header); got <= 5*time.Minute {
+			t.Fatalf("RetryAfter(%q) = %v, want a wait over the 300 s limit", header, got)
+		}
+	}
+}
+
+func TestOversizedRetryAfterStopsTheRequest(t *testing.T) {
+	t.Parallel()
+	for _, header := range []string{"9223372037", "99999999999", "99999999999999999999", "Fri, 31 Dec 9999 23:59:59 GMT"} {
+		for _, attended := range []bool{false, true} {
+			var attempts, sleeps int
+			ctx := WithRetryWatch(t.Context(), RetryWatch{Attended: func() bool { return attended }})
+			result := RunRetries(ctx, RetryOptions{Sleep: func(context.Context, time.Duration) error { sleeps++; return nil }}, func(context.Context) AttemptResult {
+				attempts++
+				return HTTPFailure("openai", &http.Response{
+					StatusCode: http.StatusTooManyRequests,
+					Header:     http.Header{"Retry-After": []string{header}},
+					Body:       io.NopCloser(strings.NewReader(`{"error":{"type":"rate_limit_error"}}`)),
+				})
+			})
+			want := "rate limited for 9223372037 s, over the 60 s wait limit"
+			if attended {
+				want = "rate limited for 9223372037 s, over the 300 s wait limit"
+			}
+			if attempts != 1 || sleeps != 0 || result.Err == nil || result.Err.Error() != want {
+				t.Fatalf("Retry-After %q attended %v: attempts = %d, sleeps = %d, err = %v; want 1, 0, %q", header, attended, attempts, sleeps, result.Err, want)
+			}
+		}
 	}
 }
 

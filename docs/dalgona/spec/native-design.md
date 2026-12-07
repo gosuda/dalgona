@@ -1,6 +1,6 @@
 # Native design
 
-Status: Required design. `internal/dalgona/gui/theme` implements the V02 palettes, the V03 hue rule, and the V05 bindings. The shell implements part of V06 and V07. This document certifies no desktop client.
+Status: Required design. `internal/dalgona/gui/theme` implements the V02 palettes, the V03 hue rule, and the V05 bindings. `internal/dalgona/gui/shell` implements the V06 regions, endpoint lanes, stacked layout, and dock clearance against headless tests. It implements the V07 button color roles and the focus ring. Its application menu stays inside the window at the minimum dimensions. `internal/dalgona/gui/panel` implements the V07 common panel. `internal/dalgona/gui/manage` uses that panel for files, terminals, remote management, diagnostics, and reports. No test covers the other V06 rules for minimum dimensions. This document certifies no desktop client.
 The source baseline is `2c036c60b379e7718255a23ebd2c5079d76ec50c`.
 
 ## V01: Authority and scope
@@ -88,7 +88,8 @@ The GUI MUST preserve this registered palette rather than introducing an unrelat
 | Titles and control labels | Bricolage Grotesque, then Pretendard. |
 | Prose | Hanken Grotesk, then Pretendard. |
 | Hangul | Pretendard through the registered fallback chain. |
-| Code and terminal | The user's configured system monospace face. |
+| Code and terminal | The user's configured system monospace face, then the bundled Source Code Pro. |
+| Figure text | Hanken Grotesk, then Pretendard. Code text in a figure uses Source Code Pro, then Pretendard. |
 | Registered icons | Symbols Nerd Font Mono 3.5.1 subset. |
 
 The [platform contract](native-platform.md) defines font packaging and fallback discovery.
@@ -228,6 +229,9 @@ Lane phase text MUST NOT become a fill.
 Unknown item statuses MUST retain their server text.
 Endpoint phase MUST remain distinct from thread outcome and from every other endpoint's phase.
 Offline MUST NOT erase a recorded Done, Failed, or Stopped outcome.
+A thread on an offline endpoint MUST keep its recorded outcome word in its tag, its row, and the window title.
+Such a thread MUST show Offline only when it has no recorded outcome.
+The header endpoint line and the lane header MUST show the endpoint phase.
 The window title MUST use `dalgona · <thread title> · <state>`.
 
 The header status band MUST follow the browser order.
@@ -243,8 +247,11 @@ A present temporary estimate of zero MUST remain authoritative until provider us
 
 Above `statusCompactWidth`, the band MUST use three right-aligned rows.
 Their contents MUST be model, then effort through queue, then context and mark.
+The three-row band MUST show every registered item.
 At narrower widths, the band MUST use one row below the title.
-It MUST apply the registered folder, queue, effort, and mark drop thresholds.
+The one-row band MUST apply the registered folder, queue, effort, and mark drop thresholds.
+The native client MUST compare the workspace column width with `statusCompactWidth`.
+The browser compares the viewport width.
 Model, context, approval, and sandbox MUST remain reachable.
 An icon MUST have a textual accessible name containing its current value.
 
@@ -254,6 +261,8 @@ The dot MUST use a 1.8-second cycle with an opacity floor of 0.4.
 The elapsed counter MUST update once each second while motion is allowed.
 Finished rows MUST NOT tick.
 Reduced motion MUST stop the dot and the elapsed timer.
+An inactive window MUST stop the dot.
+An inactive window MUST keep the elapsed update at once each second.
 A data update MAY refresh the displayed elapsed value under reduced motion.
 Resuming motion MUST show the current elapsed value immediately.
 Animations MUST request frames only while their visible content changes.

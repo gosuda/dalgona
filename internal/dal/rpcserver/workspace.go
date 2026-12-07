@@ -386,12 +386,16 @@ func (s *server) workspaceTerminal(id string) (workspaceGrant, func(), error) {
 	return grant, use.release, nil
 }
 
-func (s *server) validateTerminalWorkspace(h *workspaceHandle) error {
-	s.workspace.mu.Lock()
-	current, pending := s.workspace.live(h.id, time.Now())
-	s.workspace.mu.Unlock()
+func (t *workspaceTable) holds(h *workspaceHandle) bool {
+	t.mu.Lock()
+	current, pending := t.live(h.id, time.Now())
+	t.mu.Unlock()
 	closeWorkspaceFiles(pending)
-	if current != h {
+	return current == h
+}
+
+func (s *server) validateTerminalWorkspace(h *workspaceHandle) error {
+	if !s.workspace.holds(h) {
 		return rpc.NativeKind(rpc.ErrorExpired)
 	}
 	return s.workspaceBound(s.ctx, h)

@@ -3,6 +3,7 @@
 import AdvisorPanel from "#lib/components/panels/AdvisorPanel.svelte";
 import CompactPanel from "#lib/components/panels/CompactPanel.svelte";
 import ForkPanel from "#lib/components/panels/ForkPanel.svelte";
+import MailPanel from "#lib/components/panels/MailPanel.svelte";
 import NewThreadPanel from "#lib/components/panels/NewThreadPanel.svelte";
 import ResumePanel from "#lib/components/panels/ResumePanel.svelte";
 import ReviewStartPanel from "#lib/components/panels/ReviewStartPanel.svelte";
@@ -24,4 +25,5 @@ let { session }: Props = $props();
 <TreePanel {session} open={session.panel === "tree"} />
 <RewindPanel {session} open={session.panel === "rewind"} />
 <AdvisorPanel {session} open={session.panel === "advisor"} />
+<MailPanel {session} open={session.panel === "mail"} />
 <ReviewStartPanel {session} open={session.panel === "review"} />

@@ -426,6 +426,54 @@ func requireJobsSurviveRestart(t *testing.T, ctx context.Context, home string, d
 	}
 }
 
+func TestTriageAdmissionFilters(t *testing.T) {
+	cases := []struct {
+		name      string
+		created   time.Time
+		actorType string
+		title     string
+		wantJobs  int
+	}{
+		{"issue older than the first record", testNow.Add(-time.Second), "User", "Crash on start", 0},
+		{"issue created at the first record", testNow, "User", "Crash on start", 1},
+		{"bot author without marker", testNow.Add(time.Minute), "Bot", "Crash on start", 0},
+		{"bot author with marker inside the title", testNow.Add(time.Minute), "Bot", "Crash [dalgona-failure:v1:abc]", 0},
+		{"bot author with marker", testNow.Add(time.Minute), "Bot", "[dalgona-failure:v1:abc] Crash on start", 1},
+		{"old bot issue with marker", testNow.Add(-time.Second), "Bot", "[dalgona-failure:v1:abc] Crash on start", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			obs := issueObservation(7)
+			obs.CreatedAt, obs.UpdatedAt, obs.ActorType, obs.Title = tc.created, tc.created, tc.actorType, tc.title
+			requireReceiptAndTriageJobs(t, obs, tc.wantJobs)
+		})
+	}
+}
+
+func requireReceiptAndTriageJobs(t *testing.T, obs Observation, wantJobs int) {
+	t.Helper()
+	ctx := context.Background()
+	home := t.TempDir()
+	svc := newService(t, enabledConfig(), fakeDeps(t, home))
+	admitted, err := svc.admitObservation(ctx, obs)
+	if err != nil || !admitted {
+		t.Fatalf("admitted=%v err=%v, want a receipt", admitted, err)
+	}
+	jobs := svc.Jobs()
+	if len(jobs) != wantJobs {
+		t.Fatalf("jobs = %+v, want %d", jobs, wantJobs)
+	}
+	if wantJobs == 1 && (jobs[0].Kind != JobTriage || jobs[0].Issue != obs.IssueNumber) {
+		t.Fatalf("job = %+v", jobs[0])
+	}
+	if err := svc.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if got := len(recordsOfKind(t, home, kindDeliveryAccepted)); got != 1 {
+		t.Fatalf("delivery receipts = %d, want 1", got)
+	}
+}
+
 func TestFixNeedsAttributedMaintainerLabel(t *testing.T) {
 	cases := []struct {
 		name    string

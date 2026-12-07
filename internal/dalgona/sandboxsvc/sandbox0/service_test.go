@@ -74,13 +74,13 @@ func TestCreateWorkspaceFailureUsesExactErrorAndDeletesBox(t *testing.T) {
 	if !deleted {
 		t.Fatal("failed box was not deleted")
 	}
-	assertClaimBody(t, claimBody)
+	assertClaimBody(t, claimBody, "broken")
 	if !strings.Contains(contextBody, `"command":["sh","-c"`) || !strings.Contains(contextBody, "sudo -n mkdir -p /workspace") {
 		t.Fatalf("workspace command body = %s", contextBody)
 	}
 }
 
-func assertClaimBody(t *testing.T, body string) {
+func assertClaimBody(t *testing.T, body, template string) {
 	t.Helper()
 	var claim struct {
 		Config struct {
@@ -93,7 +93,7 @@ func assertClaimBody(t *testing.T, body string) {
 	if err := json.Unmarshal([]byte(body), &claim); err != nil {
 		t.Fatalf("decode claim body: %v", err)
 	}
-	if claim.Config.TTL == nil || *claim.Config.TTL != 1800 || claim.Config.HardTTL == nil || *claim.Config.HardTTL != 0 || claim.Config.AutoResume == nil || *claim.Config.AutoResume || claim.Template != "broken" {
+	if claim.Config.TTL == nil || *claim.Config.TTL != 1800 || claim.Config.HardTTL == nil || *claim.Config.HardTTL != 0 || claim.Config.AutoResume == nil || *claim.Config.AutoResume || claim.Template != template {
 		t.Errorf("unexpected claim body: %s", body)
 	}
 }

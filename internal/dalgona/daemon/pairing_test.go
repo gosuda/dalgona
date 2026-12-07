@@ -6,6 +6,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -237,5 +239,45 @@ func waitDevice(t *testing.T, ctx context.Context, event <-chan struct{}) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	case <-event:
+	}
+}
+
+func TestPairingStoreFailureIssuesNoCredential(t *testing.T) {
+	home := t.TempDir()
+	f := openMachineFixture(t, home)
+	exchange := grantExchange(t, f)
+	if err := os.Mkdir(f.pairing.path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.pairing.path, "occupied"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		requireNoCredential(t, f, exchange, "pairing_unavailable")
+	}
+	f.pairing.mu.Lock()
+	unused := len(f.pairing.grants)
+	f.pairing.mu.Unlock()
+	if unused != 0 {
+		t.Fatalf("failed exchange left %d usable grants, want 0", unused)
+	}
+	for _, action := range []string{rpc.MachineGrant, rpc.MachineDevices} {
+		requireNoCredential(t, f, rpc.MachineRequest{Action: action}, "pairing_unavailable")
+	}
+	if err := os.RemoveAll(f.pairing.path); err != nil {
+		t.Fatal(err)
+	}
+	restarted := openMachineFixture(t, home)
+	requireNoCredential(t, restarted, exchange, "credential_refused")
+	if listed := machineCall(t, restarted, rpc.MachineRequest{Action: rpc.MachineDevices}); listed.Status != "" || len(listed.Devices) != 0 {
+		t.Fatalf("restart lists %d devices with status %q, want none", len(listed.Devices), listed.Status)
+	}
+}
+
+func requireNoCredential(t *testing.T, f machineFixture, req rpc.MachineRequest, status string) {
+	t.Helper()
+	reply := machineCall(t, f, req)
+	if reply.Status != status || reply.Credential != "" || reply.Device != nil {
+		t.Fatalf("%s: status %q, device %v, credential present %t; want %q and no credential", req.Action, reply.Status, reply.Device, reply.Credential != "", status)
 	}
 }

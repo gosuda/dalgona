@@ -17,8 +17,10 @@ import (
 const (
 	TitleFace giofont.Typeface = `"Bricolage Grotesque", Pretendard`
 	ProseFace giofont.Typeface = `"Hanken Grotesk", Pretendard`
-	CodeFace  giofont.Typeface = "monospace"
+	CodeFace  giofont.Typeface = `monospace, "Source Code Pro"`
 	IconFace  giofont.Typeface = `"Symbols Nerd Font Mono"`
+
+	FigureCodeFace giofont.Typeface = `"Source Code Pro", Pretendard`
 )
 
 var (
@@ -36,6 +38,10 @@ var (
 	pretendard600 []byte
 	//go:embed fontfaces/Pretendard-700.otf
 	pretendard700 []byte
+	//go:embed fontfaces/SourceCodePro-400.ttf
+	sourceCode400 []byte
+	//go:embed fontfaces/SourceCodePro-700.ttf
+	sourceCode700 []byte
 	//go:embed fontfaces/SymbolsNerdSubset.ttf
 	symbolsNerd []byte
 )
@@ -56,6 +62,8 @@ var fontCatalog = [...]bundledFace{
 	{"Pretendard", theme.WeightText, pretendard400},
 	{"Pretendard", theme.WeightTitle, pretendard600},
 	{"Pretendard", theme.WeightStrong, pretendard700},
+	{"Source Code Pro", theme.WeightText, sourceCode400},
+	{"Source Code Pro", theme.WeightStrong, sourceCode700},
 	{"Symbols Nerd Font Mono", theme.WeightText, symbolsNerd},
 }
 
@@ -74,6 +82,20 @@ func parseFontCatalog() ([]giofont.FontFace, error) {
 		})
 	}
 	return faces, nil
+}
+
+func FigureFaces() (sans, mono, hangul map[int][]byte) {
+	return familyFaces("Hanken Grotesk"), familyFaces("Source Code Pro"), familyFaces("Pretendard")
+}
+
+func familyFaces(family giofont.Typeface) map[int][]byte {
+	faces := map[int][]byte{}
+	for _, bundled := range fontCatalog {
+		if bundled.family == family {
+			faces[int(bundled.weight)] = bundled.data
+		}
+	}
+	return faces
 }
 
 func FontWeight(w theme.Weight) giofont.Weight {

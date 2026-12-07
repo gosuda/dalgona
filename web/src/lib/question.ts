@@ -30,6 +30,12 @@ const resolutionNotices: Readonly<Record<string, string>> = {
 	timedOut: "Question timed out",
 };
 
+const submittedNotices: Readonly<Record<string, string>> = {
+	...resolutionNotices,
+	answered: "Question answered",
+	cancelled: "Question dismissed",
+};
+
 function isMembers(value: unknown): value is Members {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -105,6 +111,7 @@ export function parseQuestionRequest(
 	const itemId = params["itemId"];
 	const questions = params["questions"];
 	if (
+		typeof params["isBlocking"] !== "boolean" ||
 		typeof threadId !== "string" ||
 		typeof turnId !== "string" ||
 		typeof itemId !== "string" ||
@@ -180,6 +187,6 @@ export function resolutionNotice(
 	if (resolution === null || !Object.hasOwn(resolutionNotices, resolution)) {
 		return null;
 	}
-	if (submitted && resolution === "answered") return "Question answered";
-	return resolutionNotices[resolution] ?? null;
+	const notices = submitted ? submittedNotices : resolutionNotices;
+	return notices[resolution] ?? null;
 }

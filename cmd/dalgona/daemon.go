@@ -87,6 +87,13 @@ func runDaemon(ctx context.Context, args []string, std stdio) int {
 		return usage(std, "daemon")
 	}
 	build := config.Build()
+	home := config.ProductDalgona.Home()
+	if err := client.CheckSocketPathLimit(home); err != nil {
+		return fail(std, 1, err)
+	}
+	if err := client.TightenHome(home); err != nil {
+		return fail(std, 1, err)
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		return fail(std, 1, err)
@@ -122,6 +129,7 @@ func runDaemon(ctx context.Context, args []string, std stdio) int {
 		maps.Copy(extensions, reportingExtensions())
 		maps.Copy(extensions, logins.extensions(host))
 		maps.Copy(extensions, mcpConfig.extensions(host))
+		maps.Copy(extensions, mailExtensions(batteries.Postbox))
 		operations := maps.Clone(reporting)
 		maps.Copy(operations, logins.operations(host))
 		maps.Copy(operations, mcpConfig.operations(host))

@@ -2,10 +2,13 @@ package rpcserver
 
 import (
 	"context"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -243,6 +246,31 @@ func TestConfigWriteRefusesEffortOutsideDeclaredLevels(t *testing.T) {
 	c.fails("config/value/write", map[string]any{"keyPath": "model_reasoning_effort", "value": "xhigh"}, rpc.CodeInvalidParams, "unsupported reasoning effort: xhigh")
 	var response rpc.ConfigWriteResponse
 	c.ok("config/value/write", map[string]any{"keyPath": "model_reasoning_effort", "value": "high"}, &response)
+}
+
+func TestConfigBatchWriteRefusesEffortOutsideDeclaredLevels(t *testing.T) {
+	r, _ := newAnthropicRig(t, mixedEffortModels)
+	c := r.connect()
+	const refusal = "unsupported reasoning effort: xhigh"
+	batch := func(edits ...any) map[string]any { return map[string]any{"edits": edits} }
+	for _, key := range []string{"model_reasoning_effort", "reasoning"} {
+		c.fails("config/batchWrite", batch(batchEdit("verbosity", "low"), batchEdit(key, "xhigh")), rpc.CodeInvalidParams, refusal)
+		c.fails("config/batchWrite", batch(batchEdit(key, "xhigh"), batchEdit("model", "anthropic/claude-test")), rpc.CodeInvalidParams, refusal)
+	}
+	if _, err := os.Stat(filepath.Join(r.home, "settings.toml")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("a refused batch wrote settings.toml: %v", err)
+	}
+	c.ok("config/batchWrite", batch(batchEdit("model", "anthropic/claude-plain"), batchEdit("model_reasoning_effort", "xhigh")), nil)
+	c.fails("config/batchWrite", batch(batchEdit("model", "anthropic/claude-test"), batchEdit("model_reasoning_effort", "xhigh")), rpc.CodeInvalidParams, refusal)
+	c.ok("config/batchWrite", batch(batchEdit("model", "anthropic/claude-test"), batchEdit("model_reasoning_effort", "high")), nil)
+	var read struct {
+		Config struct {
+			Model  string `json:"model"`
+			Effort string `json:"model_reasoning_effort"`
+		} `json:"config"`
+	}
+	c.ok("config/read", map[string]any{}, &read)
+	expect(t, read.Config.Model == "anthropic/claude-test" && read.Config.Effort == "high", "config after the accepted batches", read.Config)
 }
 
 const mixedEffortModels = `{"data":[` +

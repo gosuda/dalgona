@@ -102,17 +102,10 @@ func promptMembers(e Event) ([]member, error) {
 func decodePromptEvent(kind string, r *objectReader) (Event, error) {
 	switch kind {
 	case TypePromptBase:
-		r.require("generation")
-		r.require("content")
 		return PromptBase{Generation: r.uint64("generation"), Content: r.str("content")}, nil
 	case TypeMemoryUpdated:
-		r.require("generation")
-		r.require("content")
 		return MemoryUpdated{Generation: r.uint64("generation"), Content: r.str("content")}, nil
 	case TypePromptBound:
-		r.require("turn_id")
-		r.require("base_generation")
-		r.require("memory_generation")
 		return PromptBound{
 			TurnID: r.str("turn_id"), BaseGeneration: r.uint64("base_generation"), MemoryGeneration: r.uint64("memory_generation"),
 		}, nil

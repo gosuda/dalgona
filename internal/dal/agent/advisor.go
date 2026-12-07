@@ -34,7 +34,7 @@ func (a *actor) deliver(ctx context.Context, note Note) deliverResult {
 	}
 	journaled := event.AdvisorNote{
 		Advisor: note.Advisor, Severity: note.Severity, Note: note.Text, ReviewSeq: note.ReviewSeq,
-		Delivery: string(a.effectiveDelivery(note.Delivery)),
+		Delivery: string(a.effectiveDelivery(note)),
 	}
 	if seq, ok := a.state.Notes[event.NoteKey(journaled)]; ok {
 		recorded, _ := a.records[seq-1].Event.(event.AdvisorNote)
@@ -45,18 +45,19 @@ func (a *actor) deliver(ctx context.Context, note Note) deliverResult {
 		return deliverResult{delivery: Delivery(journaled.Delivery), err: err}
 	}
 	turnID := newID("turn-")
-	if _, err := a.append(ctx, journaled, event.TurnStarted{TurnID: turnID}); err != nil {
+	if _, err := a.append(ctx, journaled, event.TurnStarted{TurnID: turnID, MailHop: a.lastTurnMailHop()}); err != nil {
 		return deliverResult{err: err}
 	}
 	a.spawnContinuation(turnID)
 	return deliverResult{delivery: DeliveryContinue}
 }
 
-func (a *actor) effectiveDelivery(requested Delivery) Delivery {
+func (a *actor) effectiveDelivery(note Note) Delivery {
+	requested := note.Delivery
 	switch {
 	case requested == DeliveryAside || !a.autoContinue:
 		return DeliveryAside
-	case a.busy && a.state.TurnID != "":
+	case a.busy && a.state.TurnID != "" && note.Severity != "nit":
 		return DeliverySteer
 	case requested == DeliveryContinue && !a.busy:
 		return DeliveryContinue

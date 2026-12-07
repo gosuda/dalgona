@@ -621,6 +621,62 @@ func TestEditorDiscardsAPasteThatArrivesDuringComposition(t *testing.T) {
 	rig.wantDraft(textinput.Draft{Text: "a", Selection: caretAt(1)})
 }
 
+func TestEditorDiscardsAPasteThatCrossesACancelledComposition(t *testing.T) {
+	before := textinput.Draft{Text: "a", Selection: caretAt(1)}
+	compose := func(rig *editorRig) {
+		rig.ime.windowsComposition("か")
+		rig.frame()
+		rig.ime.windowsEndComposition()
+		rig.frame()
+		rig.wantComposing(false)
+		rig.wantDraft(before)
+	}
+	t.Run("gio text read", func(t *testing.T) {
+		rig := newEditorRig(t, prompt(100), before)
+		rig.editor.unmarkCommits = false
+		revision := rig.editor.Revision()
+		rig.press("V", key.ModShortcut)
+		rig.frame()
+		compose(rig)
+		e, _ := pasteEvent("application/text", "pasted")
+		rig.router.Queue(e)
+		wantEditorRejection(t, rig.frame(), ErrPasteStale)
+		rig.wantDraft(before)
+		if rig.editor.Revision() != revision {
+			t.Fatalf("revision moved from %d to %d; the cancelled composition and the stale paste must not edit", revision, rig.editor.Revision())
+		}
+	})
+	t.Run("native reader", func(t *testing.T) {
+		rig := newEditorRig(t, prompt(100), before)
+		rig.editor.unmarkCommits = false
+		stale := pasteThroughReader(rig, ClipboardContent{Text: "pasted"}, func() { compose(rig) })
+		wantEditorRejection(t, stale, ErrPasteStale)
+		rig.wantDraft(before)
+	})
+}
+
+func TestEditorCountsEachCompositionTransactionOnce(t *testing.T) {
+	rig := newEditorRig(t, prompt(100), textinput.Draft{})
+	if got := rig.editor.Composition(); got != 0 {
+		t.Fatalf("composition transaction %d before any composition, want 0", got)
+	}
+	for _, preedit := range []string{"ㅎ", "하", "한"} {
+		rig.ime.windowsComposition(preedit)
+		rig.frame()
+	}
+	if got := rig.editor.Composition(); got != 1 {
+		t.Fatalf("composition transaction %d after three preedit updates, want 1", got)
+	}
+	rig.ime.windowsResult("한")
+	rig.ime.windowsEndComposition()
+	rig.frame()
+	rig.ime.windowsComposition("ㄱ")
+	rig.frame()
+	if got := rig.editor.Composition(); got != 2 {
+		t.Fatalf("composition transaction %d after a second composition, want 2", got)
+	}
+}
+
 type scriptedClipboard struct {
 	content ClipboardContent
 	release chan struct{}

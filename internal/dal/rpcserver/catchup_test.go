@@ -3,11 +3,14 @@ package rpcserver
 import (
 	"context"
 	"encoding/json/jsontext"
+	"io"
 	"log/slog"
+	"net"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
 func TestCatchUpSettlesReplayedApproval(t *testing.T) {
@@ -26,6 +29,12 @@ func TestCatchUpSettlesReplayedApproval(t *testing.T) {
 		host: r.host, log: slog.New(slog.DiscardHandler),
 		watches: map[string]*watch{}, pending: map[string]context.CancelFunc{}, logins: map[string]context.CancelFunc{},
 	}
+	left, right := net.Pipe()
+	t.Cleanup(func() { _ = right.Close() })
+	go func() { _, _ = io.Copy(io.Discard, right) }()
+	s.conn = rpc.NewServerConn(ctx, left, func(context.Context, string, jsontext.Value) (jsontext.Value, error) { return nil, nil })
+	s.conn.Start()
+	t.Cleanup(func() { _ = s.conn.Close() })
 	askCtx, cancel := context.WithCancel(ctx)
 	s.pending["req-1"] = cancel
 	w := &watch{thread: thread, tracker: s.newTracker(thread.ID()), head: read.Head}

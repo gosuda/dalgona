@@ -54,6 +54,7 @@ func TestLLMAskRejectsInvalidAnswers(t *testing.T) {
 		content string
 	}{
 		{name: "malformed JSON", content: "not-json"},
+		{name: "duplicate answer", content: `{"team":"backend","team":"backend","is_bug":0.9,"urgency":1}`},
 		{name: "extra answer", content: `{"team":"backend","is_bug":0.9,"urgency":1,"other":1}`},
 		{name: "wrong value type", content: `{"team":"backend","is_bug":"yes","urgency":1}`},
 		{name: "score above criteria range", content: `{"team":"backend","is_bug":0.9,"urgency":3}`},

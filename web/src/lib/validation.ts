@@ -13,6 +13,7 @@ import type {
 	KeywordMatch,
 	LoginProvider,
 	LoginStart,
+	MailStatus,
 	ModelOption,
 	ModelPreset,
 	PlanStep,
@@ -716,13 +717,29 @@ export function parseKeywordsResponse(
 	if (!Array.isArray(value)) {
 		fail("keywords");
 	}
-	return value.map((entry) => ({
-		word: requiredString(object(entry, "keyword"), "word", "keyword"),
-	}));
+	return value.map((entry) => {
+		const row = object(entry, "keyword");
+		if (!hasMembers(row, ["word", "hue"])) fail("keyword");
+		return { word: requiredString(row, "word", "keyword") };
+	});
 }
 
 export function parseKeywordMatches(value: unknown): readonly KeywordMatch[] {
-	return keywordMatches(object(value, "keyword matches")["matches"]);
+	const label = "dalgona/keywords/match";
+	const matches = object(value, label)["matches"];
+	if (!Array.isArray(matches)) fail(label);
+	return matches.map((entry) => {
+		const row = object(entry, label);
+		if (!hasMembers(row, ["word", "byteRange", "hue", "summary"])) fail(label);
+		const range = object(row["byteRange"], label);
+		return {
+			word: requiredString(row, "word", label),
+			byteRange: {
+				start: requiredNumber(range, "start", label),
+				end: requiredNumber(range, "end", label),
+			},
+		};
+	});
 }
 
 export function parseFuzzyFileSearchResponse(
@@ -772,7 +789,9 @@ export function parseSettingsReadResponse(
 	if (!Array.isArray(settings)) fail("dalgona/settings/read");
 	return settings.map((entry) => {
 		const row = object(entry, "setting");
-		if (!hasMembers(row, ["key", "value"])) fail("setting");
+		if (!hasMembers(row, ["key", "value", "defaultValue", "options"])) {
+			fail("setting");
+		}
 		const parsed = parseJsonValue(row["value"]);
 		if (parsed === undefined) fail("setting");
 		return { key: requiredString(row, "key", "setting"), value: parsed };
@@ -802,6 +821,7 @@ export function parseOutputReadResponse(value: unknown): {
 
 export function parseInitializeResponse(value: unknown): InitializeInfo {
 	const body = object(value, "initialize");
+	requiredString(body, "codexHome", "initialize");
 	return {
 		userAgent: requiredString(body, "userAgent", "initialize"),
 		platformFamily: requiredString(body, "platformFamily", "initialize"),
@@ -899,6 +919,20 @@ export function parseAdvisorStatusResponse(
 			notes: requiredNumber(row, "notes", "advisor status"),
 		};
 	});
+}
+
+export function parseMailStatusResponse(value: unknown): MailStatus {
+	const row = object(value, "mail status");
+	const runOnMail = row["runOnMail"];
+	if (typeof runOnMail !== "boolean") {
+		fail("mail status");
+	}
+	return {
+		runOnMail,
+		pending: requiredNumber(row, "pending", "mail status"),
+		autoTurns: requiredNumber(row, "autoTurns", "mail status"),
+		heldReason: requiredString(row, "heldReason", "mail status"),
+	};
 }
 
 export function parseVoidResponse(value: unknown): null {
@@ -1420,11 +1454,19 @@ const notifications: Readonly<Record<string, NotificationSpec>> = {
 		parse: retryWaitNotice,
 	},
 	"dalgona/tool/judged": {
-		required: ["itemId", "paths", "summary", "threadId", "turnId", "verdict"],
+		required: [
+			"by",
+			"itemId",
+			"paths",
+			"summary",
+			"threadId",
+			"turnId",
+			"verdict",
+		],
 		parse: toolJudgedNotice,
 	},
 	"dalgona/turn/judged": {
-		required: ["paths", "summary", "threadId", "turnId", "verdict"],
+		required: ["by", "paths", "summary", "threadId", "turnId", "verdict"],
 		parse: turnJudgedNotice,
 	},
 	"item/fileChange/patchUpdated": {

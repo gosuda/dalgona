@@ -18,7 +18,7 @@ The release channel for Go modules is `https://proxy.golang.org/<module>/@latest
 
 Advisories come from the OSV batch query below, from OSV list pages `https://osv.dev/list?q=<module>&ecosystem=Go`, and from the GitHub security advisory pages of each project.
 
-This section lists the modules that `go.mod` requires directly, and the three tools. Indirect modules follow `go mod tidy`, except the floors in `## Advisory floors`.
+This section lists the modules that `go.mod` requires directly, and the four tools. Indirect modules follow `go mod tidy`, except the floors in `## Advisory floors`.
 
 |Module|Pin|Released|Use|OSV batch|
 |---|---|---|---|---|
@@ -38,8 +38,8 @@ This section lists the modules that `go.mod` requires directly, and the three to
 |github.com/godbus/dbus/v5|v5.2.4|2026-10-13|D-Bus client for the Linux AT-SPI2 accessibility bridge and the XDG FileChooser and Settings portals in `internal/dalgona/gui/platform`. Licence BSD-2-Clause, per `LICENSE` at v5.2.4. Grounded on 2026-11-24 from `https://proxy.golang.org/github.com/godbus/dbus/v5/@v/v5.2.4.info`, and the OSV query for this pin on that date returned no vulnerability.|none|
 |github.com/JohannesKaufmann/html-to-markdown/v2|v2.5.2|2026-06-07|webfetch HTML to Markdown conversion. MIT licence.|none|
 |github.com/aymanbagabas/go-udiff|v0.4.2|2026-11-15|unified line diffs in `internal/dal/textdiff`. Licence: BSD-3-Clause and MIT, per `LICENSE-BSD` and `LICENSE-MIT` at v0.4.2.|none|
-|github.com/charmbracelet/x/ansi|v0.11.10|2026-11-18|TUI measure, text width, and truncation, the method of the Bubble Tea renderer.|none|
-|github.com/charmbracelet/colorprofile|v0.4.3|2026-03-09|TUI colour downsampling to the terminal's profile, and the `NO_COLOR` rule.|none|
+|github.com/charmbracelet/x/ansi|v0.11.10|2026-11-18|TUI measure, text width, and truncation, the method of the Bubble Tea renderer. Escape-sequence parser of the owned VT processor in `internal/dalgona/vtstate`.|none|
+|github.com/charmbracelet/colorprofile|v0.4.3|2026-03-09|TUI colour removal below TrueColor, and the `NO_COLOR` rule.|none|
 |github.com/charmbracelet/x/term|v0.2.2|2025-10-31|terminal detection in TUI anchor output and in the interface entry point|none|
 |github.com/charmbracelet/x/vt|v0.1.0|2026-10-12|test-only terminal emulator for the print test, MIT licence.|none|
 |github.com/odvcencio/gotreesitter|v0.57.0|2026-11-08|syntax package for the symbols, definition, syntax and rewrite modes, with 23 grammars. Licence MIT, per `LICENSE` at v0.57.0. Decision in `docs/dal/decisions/syntax-package.md`.|none|
@@ -66,6 +66,7 @@ This section lists the modules that `go.mod` requires directly, and the three to
 |github.com/evilmartians/lefthook/v2|v2.2.2|2026-10-13|hook tool|none|
 |github.com/golangci/golangci-lint/v2|v2.15.0|2026-10-16|lint tool|none|
 |golang.org/x/vuln|v1.10.0|2026-11-17|govulncheck tool|none|
+|github.com/tc-hib/go-winres|v0.3.3|2023-10-13|Windows icon resource tool for `cmd/dalgona-gui`, run by `go generate`. Licence 0BSD, per `LICENSE` at v0.3.3. Decision in `docs/dal/decisions/windows-icon.md`. Grounded on 2026-12-07 from `https://proxy.golang.org/github.com/tc-hib/go-winres/@latest`, and the OSV query for this pin and for its library `github.com/tc-hib/winres` v0.2.1 on that date returned no vulnerability.|none|
 |github.com/google/codesearch|v1.2.0|2020-03-29|search index for the grep mode, see `search-index.md`. Licence BSD-3-Clause. No module requirements.|none|
 
 The OSV column holds the result of `POST https://api.osv.dev/v1/querybatch` for each row's exact pin, run on 2026-11-15. One batch of 51 queries covered the toolchain, every row of this table except the go-readability and html-to-markdown rows, and every pin in `web/package.json`. A supplemental batch of 2 queries on the same day covered those two pins. The toolchain query used the package `stdlib` of ecosystem Go. The response held 51 results, and none listed a vulnerability. `none` means that the result for the pin listed no vulnerability. A control query for `golang.org/x/text` v0.3.0 returned GO-2020-0015, so the query form finds a known advisory. The dependency upgrade of 2026-11-19 moved ten Go pins and eight npm pins in `web/package.json` and `deploy/cloudflare/package.json`. A batch of 18 queries on 2026-11-19 covered those exact new pins, and none listed a vulnerability. On 2026-11-24 one batch of 44 queries covered every Go module row of this table, and a query for `stdlib` 1.27.4 covered the toolchain. None listed a vulnerability. In that run, `golang.org/x/image` v0.26.0 returned open Go advisories, so the row pins v0.48.0.

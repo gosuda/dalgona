@@ -411,8 +411,98 @@ describe("command palette", () => {
 	});
 });
 
+describe("cluster deletion", () => {
+	afterEach(cleanup);
+
+	function draft(): HTMLTextAreaElement {
+		return screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+	}
+
+	test("Backspace and Delete select the whole conjoining Hangul cluster", async () => {
+		render(Composer, { props: baseProps() });
+		const field = draft();
+		await fireEvent.input(field, { target: { value: "a\u1100\u1161\u11a8" } });
+		field.setSelectionRange(4, 4);
+		await fireEvent.keyDown(field, { key: "Backspace" });
+		expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4]);
+		field.setSelectionRange(1, 1);
+		await fireEvent.keyDown(field, { key: "Delete" });
+		expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4]);
+	});
+
+	test("a composing, modified or ranged deletion keeps the native selection", async () => {
+		render(Composer, { props: baseProps() });
+		const field = draft();
+		await fireEvent.input(field, {
+			target: { value: "a\u1100\u1161\u11a8" },
+		});
+		const kept = [
+			{ key: "Backspace", isComposing: true },
+			{ key: "Backspace", ctrlKey: true },
+			{ key: "Backspace", altKey: true },
+			{ key: "Backspace", metaKey: true },
+			{ key: "Delete", shiftKey: true },
+			{ key: "ArrowLeft" },
+		];
+		for (const init of kept) {
+			field.setSelectionRange(3, 3);
+			await fireEvent.keyDown(field, init);
+			expect([field.selectionStart, field.selectionEnd], init.key).toEqual([
+				3, 3,
+			]);
+			await fireEvent.keyUp(field, init);
+		}
+		field.setSelectionRange(2, 3);
+		await fireEvent.keyDown(field, { key: "Backspace" });
+		expect([field.selectionStart, field.selectionEnd]).toEqual([2, 3]);
+	});
+});
+
 describe("file mention", () => {
 	afterEach(cleanup);
+
+	test("an accepted completion replaces the bound mention range through one insertText command", async () => {
+		const seen: unknown[] = [];
+		const execCommand = vi
+			.spyOn(document, "execCommand")
+			.mockImplementation((...args) => {
+				const active = document.activeElement as HTMLTextAreaElement;
+				seen.push([
+					args,
+					active.id,
+					active.selectionStart,
+					active.selectionEnd,
+				]);
+				return true;
+			});
+		try {
+			const onFileSearch = vi.fn(() =>
+				Promise.resolve([
+					{ fileName: "model.go", path: "pkg/model.go", root: "/work" },
+				]),
+			);
+			render(Composer, { props: { ...baseProps(), onFileSearch } });
+			const field = screen.getByRole("textbox", {
+				name: "Message",
+			}) as HTMLTextAreaElement;
+			await fireEvent.input(field, { target: { value: "see @mod now" } });
+			field.setSelectionRange(6, 6);
+			await fireEvent.keyUp(field, { key: "ArrowLeft" });
+			await waitFor(() => {
+				expect(screen.getByRole("listbox", { name: "Files" })).toBeTruthy();
+			});
+			await fireEvent.keyDown(field, { key: "Enter" });
+			await tick();
+			expect(seen).toEqual([
+				[["insertText", false, "@pkg/model.go "], "prompt", 4, 8],
+			]);
+			expect(field.value).toBe("see @mod now");
+		} finally {
+			execCommand.mockRestore();
+		}
+	});
 
 	test("@ opens file completion and Enter inserts the path", async () => {
 		const onSend = vi.fn();
@@ -757,6 +847,38 @@ describe("paste chips and image paste", () => {
 			"The message and images are too large to send together. Remove an image.",
 		);
 	}, 60000);
+
+	test.each([
+		{ key: "Enter", altKey: false },
+		{ key: "Enter", altKey: true },
+	])(
+		"an oversized text is kept with an error on a running turn (altKey $altKey)",
+		async ({ key, altKey }) => {
+			const onSteer = vi.fn();
+			const onFollowup = vi.fn();
+			render(Composer, {
+				props: { ...baseProps(), running: true, onSteer, onFollowup },
+			});
+			const field = screen.getByRole("textbox", {
+				name: "Message",
+			}) as HTMLTextAreaElement;
+			const huge = "a".repeat(15 * 1024 * 1024);
+			await fireEvent.input(field, { target: { value: huge } });
+			await fireEvent.keyDown(field, { key, altKey });
+			expect(onSteer).not.toHaveBeenCalled();
+			expect(onFollowup).not.toHaveBeenCalled();
+			expect(field.value).toBe(huge);
+			expect(document.getElementById("composer-error")?.textContent).toBe(
+				"The message is too large to send. Shorten it.",
+			);
+			const fits = "a".repeat(15 * 1024 * 1024 - 64);
+			await fireEvent.input(field, { target: { value: fits } });
+			await fireEvent.keyDown(field, { key, altKey });
+			expect(onSteer.mock.calls.length + onFollowup.mock.calls.length).toBe(1);
+		},
+		60000,
+	);
+
 	test("pasting eleven images at once keeps ten chips and the limit notice", async () => {
 		const reads = vi.spyOn(FileReader.prototype, "readAsDataURL");
 		render(Composer, { props: baseProps() });
@@ -778,6 +900,73 @@ describe("paste chips and image paste", () => {
 		reads.mockRestore();
 	});
 
+	test.each([
+		[
+			"a text-only model",
+			false,
+			"shot.png",
+			"image/png",
+			8,
+			"this model does not accept images",
+		],
+		[
+			"a WebP file",
+			true,
+			"shot.webp",
+			"image/webp",
+			8,
+			"unsupported image type image/webp; send PNG, JPEG or GIF",
+		],
+		[
+			"a file one byte over 5 MiB",
+			true,
+			"big.png",
+			"image/png",
+			5242881,
+			"Image is larger than 5 MiB.",
+		],
+	])(
+		"refuses a pasted image for %s",
+		async (_name, acceptsImages, name, type, size, message) => {
+			const reads = vi.spyOn(FileReader.prototype, "readAsDataURL");
+			try {
+				const onSend = vi.fn();
+				render(Composer, { props: { ...baseProps(), onSend, acceptsImages } });
+				const field = screen.getByRole("textbox", {
+					name: "Message",
+				}) as HTMLTextAreaElement;
+				const refused = new File([new Uint8Array(size)], name, { type });
+				await fireEvent.paste(field, { clipboardData: pastedFiles([refused]) });
+				await tick();
+				expect(document.getElementById("composer-error")?.textContent).toBe(
+					message,
+				);
+				expect(reads).not.toHaveBeenCalled();
+				expect(screen.queryByText(/^Image · /)).toBeNull();
+				await fireEvent.keyDown(field, { key: "Enter" });
+				expect(onSend).not.toHaveBeenCalled();
+			} finally {
+				reads.mockRestore();
+			}
+		},
+	);
+
+	test.each([
+		["shot.jpg", "image/jpeg"],
+		["shot.gif", "image/gif"],
+	])("keeps a pasted %s", async (name, type) => {
+		render(Composer, { props: baseProps() });
+		const field = screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+		const kept = new File([new Uint8Array(8)], name, { type });
+		await fireEvent.paste(field, { clipboardData: pastedFiles([kept]) });
+		await waitFor(() => {
+			expect(screen.getByText(`Image · ${name} · 8 B`)).toBeTruthy();
+		});
+		expect(document.getElementById("composer-error")?.textContent).toBe("");
+	});
+
 	test("nine lines with a trailing newline stay in the message field", async () => {
 		render(Composer, { props: baseProps() });
 		const field = screen.getByRole("textbox", {
@@ -796,6 +985,36 @@ describe("paste chips and image paste", () => {
 		const ten = `${Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
 		await fireEvent.paste(field, { clipboardData: pastedText(ten) });
 		expect(screen.getByText("Pasted text · 10 lines")).toBeTruthy();
+	});
+
+	test("a steer and a follow-up keep the chips for the next send", async () => {
+		const onSend = vi.fn();
+		const onSteer = vi.fn();
+		const onFollowup = vi.fn();
+		const view = render(Composer, {
+			props: { ...baseProps(), running: true, onSend, onSteer, onFollowup },
+		});
+		const field = screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+		const ten = `${Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
+		await fireEvent.paste(field, { clipboardData: pastedText(ten) });
+		await fireEvent.input(field, { target: { value: "steer now" } });
+		await fireEvent.keyDown(field, { key: "Enter" });
+		expect(onSteer).toHaveBeenCalledExactlyOnceWith("steer now");
+		expect(screen.getByText("Pasted text · 10 lines")).toBeTruthy();
+		await fireEvent.input(field, { target: { value: "after that" } });
+		await fireEvent.keyDown(field, { key: "Enter", altKey: true });
+		expect(onFollowup).toHaveBeenCalledExactlyOnceWith("after that");
+		expect(screen.getByText("Pasted text · 10 lines")).toBeTruthy();
+		await view.rerender({ running: false });
+		await fireEvent.input(field, { target: { value: "now send" } });
+		await fireEvent.keyDown(field, { key: "Enter" });
+		expect(onSend).toHaveBeenCalledExactlyOnceWith("now send", {
+			texts: [ten],
+			images: [],
+		});
+		expect(screen.queryByText("Pasted text · 10 lines")).toBeNull();
 	});
 
 	test("ten lines without a trailing newline become a ten-line chip", async () => {
@@ -1170,6 +1389,39 @@ describe("exact message text", () => {
 			"The message holds an incomplete character. Retype it before sending.",
 		);
 		expect(props.onSend).not.toHaveBeenCalled();
+	});
+
+	test("a NUL or lone-surrogate draft reaches no keyword or file-search call", async () => {
+		const onMatch = vi.fn(() => Promise.resolve([]));
+		const onFileSearch = vi.fn(() => Promise.resolve([] as FileMatch[]));
+		const props = { ...baseProps(), onMatch, onFileSearch };
+		render(Composer, { props });
+		const type = async (value: string): Promise<void> => {
+			await fireEvent.input(field(), { target: { value } });
+			field().setSelectionRange(value.length, value.length);
+			await fireEvent.keyUp(field(), { key: "ArrowRight" });
+		};
+		for (const value of [
+			"bad\ud800",
+			"bad\u0000",
+			"@bad\ud800",
+			"@nul\u0000",
+		]) {
+			await type(value);
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			expect(onMatch, JSON.stringify(value)).not.toHaveBeenCalled();
+			expect(onFileSearch, JSON.stringify(value)).not.toHaveBeenCalled();
+		}
+		await fireEvent.keyDown(field(), { key: "Enter" });
+		expect(document.getElementById("composer-error")?.textContent).toBe(
+			"The message holds a NUL character. Remove it before sending.",
+		);
+		expect(props.onSend).not.toHaveBeenCalled();
+		await type("@mod");
+		await waitFor(() => {
+			expect(onFileSearch).toHaveBeenCalledExactlyOnceWith("mod");
+		});
+		expect(onMatch).toHaveBeenCalledExactlyOnceWith("@mod");
 	});
 
 	test("sends whitespace typed with a chip as typed", async () => {

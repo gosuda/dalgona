@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/tool/read"
 )
 
-func newAdvisorRig(t *testing.T, registry *advisor.Registry) *rig {
+func newAdvisorRig(t *testing.T, registry *advisor.Registry, enabled bool) *rig {
 	t.Helper()
 	r := &rig{t: t, home: t.TempDir(), cwd: t.TempDir(), llm: newFakeLLM(t)}
 	t.Setenv("DAL_HOME", r.home)
@@ -36,7 +37,7 @@ func newAdvisorRig(t *testing.T, registry *advisor.Registry) *rig {
 		t.Fatal(err)
 	}
 	host, err := agent.NewHost(agent.HostConfig{
-		Journal: store, Auth: credentials, ProviderIDs: []string{"openai"}, Config: advisorConfig(r),
+		Journal: store, Auth: credentials, ProviderIDs: []string{"openai"}, Config: advisorConfig(r, enabled),
 		Providers: r.providers,
 		Tools:     func(context.Context, string, string) ([]tool.Tool, error) { return []tool.Tool{read.New()}, nil },
 		Runner: func(_ context.Context, id, _ string) (runner.Runner, error) {
@@ -62,12 +63,12 @@ func newAdvisorRig(t *testing.T, registry *advisor.Registry) *rig {
 	return r
 }
 
-func advisorConfig(r *rig) config.Config {
+func advisorConfig(r *rig, enabled bool) config.Config {
 	return config.Config{
 		Home: r.home, Cwd: r.cwd, Model: "openai/gpt-test", Approval: config.ApprovalAuto, Sandbox: config.SandboxOff,
 		Product: config.ProductDalgona, Reasoning: config.ReasoningDefault,
 		Advisor: config.AdvisorConfig{
-			Enabled: true, Review: config.AdvisorReviewTurn, Interval: 1, Sync: config.AdvisorSyncOff,
+			Enabled: enabled, Review: config.AdvisorReviewTurn, Interval: 1, Sync: config.AdvisorSyncOff,
 			ContinueSeverity: "blocker", ImmuneTurns: 3, MaxNotes: 3,
 		},
 		Advisors: map[string]config.AdvisorSpec{config.DefaultAdvisorName: {
@@ -111,7 +112,7 @@ func settledAdvisor(t *testing.T, c *wireClient, threadID string) []rpc.AdvisorS
 
 func TestTaskChildAdvisorIsServedFromTheHostRegistry(t *testing.T) {
 	registry := advisor.NewRegistry()
-	r := newAdvisorRig(t, registry)
+	r := newAdvisorRig(t, registry, true)
 	c := r.connectWith(ServeOptions{Advisors: registry})
 	r.llm.push(
 		llmReply{body: sseCall("task-1", "task", `{"prompt":"check the tree","advisor":true}`)},
@@ -138,4 +139,54 @@ func TestTaskChildAdvisorIsServedFromTheHostRegistry(t *testing.T) {
 	expect(t, registry.Get(child) == nil, "runtime after close", registry.Get(child))
 	c.fails("dalgona/advisor/status", map[string]any{"threadId": child}, rpc.CodeInvalidRequest, advisor.ErrRegistryClosed.Error())
 	expect(t, registry.Close() == nil, "second registry close", child)
+}
+
+func advisorReviewFails(t *testing.T, r *rig, c *wireClient, threadID string, round int) []rpc.AdvisorState {
+	t.Helper()
+	before := r.llm.requests()
+	r.llm.push(llmReply{body: sseText("step")}, llmReply{status: 400, body: `{"error":{"message":"bad request"}}`})
+	startTurn(t, c, threadID, "step "+strconv.Itoa(round))
+	c.await("turn/completed", func(m message) bool { return fieldOf(t, m.Params, "threadId") == threadID })
+	deadline := time.Now().Add(waitLimit)
+	for r.llm.requests() < before+2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	return settledAdvisor(t, c, threadID)
+}
+
+func TestAdvisorMethodsAttachOnDemandAndResetClearsTheHalt(t *testing.T) {
+	registry := advisor.NewRegistry()
+	r := newAdvisorRig(t, registry, false)
+	c := r.connectWith(ServeOptions{Advisors: registry})
+	threadID := startThread(t, r, c, nil)
+	expect(t, registry.Get(threadID) == nil, "runtime before the first advisor call", threadID)
+
+	states := advisorStates(c, threadID)
+	expect(t, len(states) == 1 && states[0].Status == string(advisor.StateDisabled), "status attaches a disabled runtime", states)
+	expect(t, registry.Get(threadID) != nil, "runtime after status", threadID)
+	c.ok("dalgona/advisor/set", map[string]any{"threadId": threadID, "enabled": true}, nil)
+	states = advisorStates(c, threadID)
+	expect(t, len(states) == 1 && states[0].Status == string(advisor.StateIdle), "status after enable", states)
+
+	for round := range 3 {
+		states = advisorReviewFails(t, r, c, threadID, round)
+	}
+	expect(t, len(states) == 1 && states[0].Status == string(advisor.StateHalted), "status after three failed reviews", states)
+	c.ok("dalgona/advisor/reset", map[string]any{"threadId": threadID}, nil)
+	states = advisorStates(c, threadID)
+	expect(t, len(states) == 1 && states[0].Status == string(advisor.StateIdle), "status after reset", states)
+	states = advisorReviewFails(t, r, c, threadID, 3)
+	expect(t, len(states) == 1 && states[0].Status == string(advisor.StateIdle), "one failure after reset keeps the advisor running", states)
+}
+
+func TestAdvisorSetAndResetAttachOnDemand(t *testing.T) {
+	for _, method := range []string{"dalgona/advisor/set", "dalgona/advisor/reset"} {
+		registry := advisor.NewRegistry()
+		r := newAdvisorRig(t, registry, false)
+		c := r.connectWith(ServeOptions{Advisors: registry})
+		threadID := startThread(t, r, c, nil)
+		expect(t, registry.Get(threadID) == nil, "runtime before "+method, threadID)
+		c.ok(method, map[string]any{"threadId": threadID, "enabled": false}, nil)
+		expect(t, registry.Get(threadID) != nil, "runtime after "+method, threadID)
+	}
 }

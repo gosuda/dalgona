@@ -142,7 +142,7 @@ func (a *application) serve(ctx context.Context, stopped <-chan struct{}) error 
 	a.readAppearance(ctx)
 	go a.followAppearance(ctx)
 	go a.attention.Run(ctx)
-	go a.routeActivations(ctx)
+	go a.routeActivations(ctx, a.notifier.Activations())
 	a.attention.Refresh()
 	select {
 	case <-a.ready:
@@ -292,12 +292,12 @@ func (a *application) visible(k state.ThreadKey) bool {
 	return false
 }
 
-func (a *application) routeActivations(ctx context.Context) {
+func (a *application) routeActivations(ctx context.Context, tags <-chan string) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case tag := <-a.notifier.Activations():
+		case tag := <-tags:
 			if key, ok := shell.ParseTag(tag); ok {
 				a.activate(key)
 			}

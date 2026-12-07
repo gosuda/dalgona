@@ -20,7 +20,7 @@ type native struct {
 	parent sheetParent
 }
 
-func newNative(_ *app.Window, tree *platform.AccessibilityTree) *native {
+func newNative(_ *app.Window, tree *platform.AccessibilityTree, _ func(platform.Generation, []string, error)) *native {
 	return &native{tree: tree, reader: platform.NewAppKitClipboard()}
 }
 

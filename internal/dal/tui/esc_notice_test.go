@@ -161,7 +161,7 @@ func retryWaitEndedBy(t *testing.T, caller *fakeCaller, state string) model {
 	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
 	m, _ = drive(t, m, notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)})
 	if state == stateDisconnected {
-		m, _ = drive(t, m, disconnectedMsg{err: errors.New("connection reset")})
+		m = loseLink(t, m, errors.New("connection reset"))
 		return m
 	}
 	m.setState(state)

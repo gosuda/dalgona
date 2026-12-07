@@ -47,6 +47,7 @@ type Thread struct {
 	system         string
 	runner         runner.Runner
 	snapshots      *snapshot.Store
+	restoredRefs   map[string]struct{}
 	openGeneration uint64
 	release        func() error
 
@@ -400,6 +401,7 @@ func (t *Thread) restoreSnapshots(state event.State) error {
 	slices.SortFunc(snapshots, func(a, b event.Snapshot) int {
 		return cmp.Or(cmp.Compare(a.Epoch, b.Epoch), cmp.Compare(a.Revision, b.Revision), cmp.Compare(a.Ref, b.Ref))
 	})
+	restored := make(map[string]struct{}, len(snapshots))
 	for _, item := range snapshots {
 		masked, err := t.host.journal.Blob(item.Blob)
 		if err != nil {
@@ -416,8 +418,11 @@ func (t *Thread) restoreSnapshots(state event.State) error {
 		}
 		if err := t.snapshots.Restore(snapshotMetaWithDigest(item, snapshot.Digest([]byte(raw))), []byte(raw)); err != nil {
 			t.host.log.Warn("agent: restore read snapshot", "thread", t.id, "ref", item.Ref, "error", err)
+			continue
 		}
+		restored[item.Ref] = struct{}{}
 	}
+	t.restoredRefs = restored
 	return nil
 }
 

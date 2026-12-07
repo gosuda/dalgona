@@ -52,7 +52,7 @@ An indirect dependency promoted to direct use MUST receive its own row in the [d
 | Nomnoml | The web client's pinned nomnoml and graphre bundles | Execute `renderSvg` inside QuickJS without a canvas or browser. |
 | Math | An owned bounded parser and box layout using OpenType MATH metrics | Implement the grammar in D09 and preserve its semantic tree. |
 | Static SVG | An owned bounded decoder and display list | Implement the complete required profile in D08. |
-| Terminal emulation | Existing `github.com/charmbracelet/x/vt` | Promote its current test-only use through the dependency decision. |
+| Terminal emulation | The owned VT processor in `internal/dalgona/vtstate` on the existing `github.com/charmbracelet/x/ansi` parser | Keep the processor outside the GUI package. Keep the `VTStateV1` checkpoint contract in D13. |
 
 QuickJS MUST serve only the vendored diagram algorithms.
 Model text MUST enter those algorithms as data.
@@ -101,6 +101,9 @@ Each run in a projection maps to its source span.
 Tail blocks keep a provisional key until they close.
 `State.Publish` remaps the selection, focus, scroll anchor, and pending renderer keys in one step.
 Grapheme boundaries and unit conversions come from `internal/dal/textinput`.
+`LocalDraft` makes a draft identity, and `Document.Assign` replaces it with a committed identity one time.
+The thread transcript shows a message only after the server commits it, so no transcript document uses a draft identity.
+D2 label parsing uses a draft identity because its labels never get a committed identity.
 
 ## D04. Render Markdown and GFM
 
@@ -110,7 +113,7 @@ The native renderer MUST use the [web Markdown contract](web.md#markdown) as its
 | Construct | Required behavior |
 |---|---|
 | Paragraphs and breaks | Preserve paragraph boundaries, hard breaks, soft breaks, escapes, entities, and inline code. |
-| Headings | Preserve all six source levels. Map their visual hierarchy through the shared design tokens. |
+| Headings | Keep all six source levels in the document model. Publish each heading to accessibility two levels below its source level, and use level six as the limit. Map the visual hierarchy through the shared design tokens. |
 | Emphasis | Draw emphasis, strong emphasis, and strikethrough without losing selection or link ranges. |
 | Lists | Support ordered starts, nested lists, loose lists, task states, and continuation paragraphs. |
 | Quotations | Support nested quotations and their block children. |
@@ -136,12 +139,39 @@ An open code or diagram fence MUST show its growing source immediately.
 Closing a valid diagram fence MUST replace that presentation with its figure when compilation completes.
 An incomplete fragment MUST not erase the last valid rendered revision.
 
+A Markdown step is a first parse, an append, a replacement, or a close.
+A step MUST run in the frame only when the parser reads 16 KiB or less and the step copies 16,384 blocks or less.
+All other Markdown steps MUST run on a parse worker.
+Two parse workers MUST be the limit for the application.
+Each request MUST carry a generation, which is the identity and the content revision of the document that the step starts from.
+The frame MUST install a result only when its generation is the installed revision.
+The frame MUST drop a result that has a different generation.
+Each document MUST have one parse or less at a time.
+Source that arrives during a parse MUST wait, and newer source MUST replace the source that waits.
+When the step to the newest source fits the frame, the frame MUST stop the parse and run that step at once.
+The next step MUST start from the installed result.
+A result from the worker MUST request a redraw.
+When a document closes or its source goes out of the window, the transcript MUST stop its parse.
+A stopped parse MUST NOT request a redraw, and its goroutine MUST end.
+During a parse, the transcript MUST show the last parsed revision.
+If that revision has no text, the transcript MUST show the source as plain rows with the status "Formatting…".
+When the result replaces these rows, the selection and the scroll anchor MUST stay on the same source bytes.
+
 Status: `internal/dalgona/gui/document` builds typed blocks from the goldmark GFM tree without the HTML renderer.
 A stream parses only its tail region again.
 A changed link definition parses the earlier regions that mention its label.
 The package also scans math delimiters, and each formula projects as one atomic run whose source span includes its delimiters.
 Markdown is limited to 4 MiB per message, 64 KiB per line, and 32 nesting levels.
 Content above a limit shows as literal source with a diagnostic.
+`Build` and `Advance` in `internal/dalgona/gui/document` apply the frame rules above, and the transcript installs their results.
+`BenchmarkMarkdownFrameAtBound` measures one message at the 4 MiB bound without the worker.
+The measurement used an Intel Xeon Gold 6138 at 2.0 GHz under shared load.
+A full parse took about 1.1 s, and an append to one revision took 38 ms to 56 ms.
+`BenchmarkMarkdownFrameWithWorker` measures the frame part of each step at the same bound.
+The plain rows of a new message took 12 ms to 15 ms.
+An append, a replacement, or a close that goes to the worker took less than 1.4 ms in the frame.
+Thus the frame part of each step is in the 16.7 ms frame budget at the bound.
+The stress fixtures in D14 parse on the worker and keep their structure.
 
 ## D05. Implement real text selection
 
@@ -186,6 +216,15 @@ It MUST identify the scope and result count before moving focus to a match.
 Status: `internal/dalgona/gui/document` implements one selection across blocks and documents with grapheme, word, and block movement.
 Copy uses the plain text projection, and `Markdown` returns the exact source slice.
 Copy and Find page unloaded documents and return an error instead of partial text.
+`internal/dalgona/gui/transcript` binds Find in the Full text viewer and in the thread transcript.
+The viewer shows the match count and the section count.
+In the thread transcript, Ctrl+F opens a find field. `Scope.Find` searches every document of the thread scope.
+Enter in the field selects the next match after the selection and wraps to the first match.
+A match in a folded block opens the fold. The transcript scrolls to show the match.
+The status line and an announcement give the match number, the match count, and the item count before the selection moves.
+The status line also gives the count of items that the transcript holds only in part.
+It tells the user to open Full text to search those items.
+Escape closes the field and returns the focus to the transcript.
 Copy is limited to 32 MiB.
 A `gui` build shapes rows with Gio. It breaks lines only where the Gio shaper's UAX 14 line breaking allows. It uses each style's own glyph advances.
 Run direction comes from one shaper pass over the whole row, so the visual order follows the shaper's bidirectional runs across style boundaries.
@@ -226,7 +265,7 @@ Source pages MUST remain recoverable through the client protocol.
 | Shaped text and geometry | 64 MiB per window |
 | Decoded CPU pixels | One shared 64 MiB application LRU for all windows, figures, images, glyph tiles, and thumbnails |
 | Figure GPU textures | 64 MiB per window |
-| Pending figure jobs | Eight per window, including the running job |
+| Pending figure jobs | Eight per application, including the running job |
 
 Selection, Find, and export MUST page source as needed.
 They MUST report cancellation and source retrieval failures without truncating successful-looking output.
@@ -260,9 +299,14 @@ Copy, Find, and export MUST use the full source of a folded block.
 Status: `internal/dalgona/gui/document` implements the height index, the overscan window, the scroll anchor, following, and a geometry cache with a byte budget.
 The anchor keeps its source position when content arrives above it.
 Only `gui` code measures real row heights.
+Each geometry key holds the shaping version, the font digest, and the inline formula boxes in separate fields.
+The font digest is the SHA-256 of `fontfaces/SHA256SUMS`, and `platform.FacesDigest` returns it.
 Code blocks of ten or more lines, diff file sections with more than one line, and top-level quotations fold to one header row.
 Toggling a fold keeps the reader's anchor, and an anchor inside the fold moves to the fold header at or below the viewport top.
 Folds follow their block keys when a stream closes, and line movement skips folded rows.
+`figure.Hub` charges the raster tiles of each figure result to the shared pixel ledger.
+When the ledger evicts a result, the hub drops it, and each transcript drops the canvas of that result.
+Each transcript keeps at most 64 MiB of figure tiles on its canvases. It drops the least recently seen canvas first.
 
 ## D07. Draw code and diffs
 
@@ -299,6 +343,7 @@ Expanding or copying a diff MUST never approve an edit.
 Status: `internal/dalgona/gui/document` splits a patch into one block per file section.
 A section starts at a `diff` command or `diff --git` header, a unified `---` header, or a standalone `Binary files` line.
 The splitter counts hunk lines, so a changed line that starts with `---` or `+++` stays inside its hunk.
+`internal/dalgona/gui/transcript` shows the language tag of a fenced code block as a text label next to Copy code.
 
 ## D08. Render diagrams and static SVG
 
@@ -352,6 +397,9 @@ Authored SVG gradients are document content and MAY retain their colors.
 The interface chrome MUST continue to obey the design system's prohibition on gradients.
 
 Diagram label measurement MUST use the same bundled fonts as figure rendering.
+Each figure engine MUST measure a label with the face that draws it.
+Prose uses Hanken Grotesk, code uses Source Code Pro, and Hangul in both uses Pretendard.
+The measured width of a label MUST equal its drawn width within 0.5 px.
 The adapter MUST replace byte-count approximations that clip Hangul or mixed-script labels.
 All supported diagrams MUST fit their declared bounds without losing labels, edges, or arrowheads.
 
@@ -361,19 +409,37 @@ Retry MUST follow the worker restart policy in D11.
 
 Status: `internal/dalgona/gui/figure` compiles D2 with the bundled dagre layout.
 It refuses D2 imports, icons, and image shapes, sketch mode, fill patterns, and other layout engines at their source spans.
-D2 Markdown labels are parsed by the `internal/dalgona/gui/document` model and laid out as native text runs measured with the D2 Source Sans Pro faces.
+D2 Markdown labels are parsed by the `internal/dalgona/gui/document` model and laid out as native text runs measured with the bundled figure faces.
 `internal/dalgona/gui/figure/math` parses and lays out D2 LaTeX labels. It draws them as glyph outlines. The formula source is the semantic label.
-It runs the vendored Mermaid, elkjs, entities, nomnoml, and graphre bundles in QuickJS without a host API.
+It runs the vendored Mermaid, elkjs, entities, nomnoml, and graphre bundles in QuickJS. The only host API is the text measure function `__measureText`.
 The files `js/SHA256SUMS` and `js/NOTICE` pin the bytes, versions, and licenses of these bundles.
+A test compares each version and integrity string in `js/NOTICE` with `web/pnpm-lock.yaml`.
 The owned decoder changes raw SVG and engine SVG into a validated display list.
 The decoder covers the geometry, path, coordinate, paint, definition, gradient, and text rows of the profile. It resolves the engine styles and the engine shadow filter.
 Thus even-odd fills and radial gradients become raster tiles.
 Masks and clips are decomposed into exact trapezoid regions, so overlapping mask shapes, partial luminance or alpha, and `evenodd` clip children keep their meaning.
 A gradient inside a mask is drawn in bands of 1/64 of its offset. At most one mask gradient may shade one area.
 D2 sequence-diagram groups use multiply blending. The decoder draws the group under its backdrop. It replays the backdrop inside the group tinted by the multiply factor.
-Nomnoml and D2 measure labels with the Source Sans Pro faces that the drawer receives.
-The Mermaid bundle keeps its own width estimate.
+`figure.TextFaces` measures all figure text.
+For each weight, it selects the primary face and the Pretendard face with the CSS weight rules of the Gio shaper.
+Gio v0.10.3 draws a weight that is not a multiple of 100 from 100 to 900 at 400, so `TextFaces` measures it at 400 too.
+D2 measures each text of the graph with these faces and gives the sizes to its layout without the D2 ruler.
+The nomnoml canvas and the Mermaid bundle call the host function `__measureText`.
+After the loader checks the pinned bytes, it replaces the Mermaid width estimates `measureTextWidth` and `estimateMonoTextWidth` with this call.
+`Canvas` draws labels with `platform.ProseFace` and `platform.FigureCodeFace`. These faces use only bundled fonts, so the drawn face is the measured face.
+Figure export draws text with the same `TextFaces`.
+`mermaid_fonts_test.go` holds the Hangul fit fixtures for Mermaid node and edge labels. Each measured width equals the drawn width within 0.5 px.
+A `gui` test compares `TextFaces` with the Gio shaper at seven weights within 0.5 px.
+The renderer font manifest hashes the math face and each weight of the prose, code, and Hangul faces.
+`mermaid_conformance_test.go` holds the Mermaid conformance fixtures. Each family has one nested or composite fixture and one fixture for each direction that the pinned engine supports.
+Each fixture checks the labels, the edge counts, the bounds, and the paint of two themes.
+`testdata/engine-inventory.txt` lists each element, attribute, style property, at-rule, and filter primitive that the engines emit for the fixture corpus.
+A test fails when an engine emits a feature that the inventory does not list. It also fails when no fixture emits a listed feature, or when the decoder refuses a fixture.
 A `gui` build draws the display list through `Canvas`.
+`internal/dalgona/gui/transcript` gives each figure a language label and the Copy image, Zoom in, Zoom out, and Fit buttons.
+Copy image rasterizes the display list to PNG and sends it through the clipboard image job of the renderer child. A PNG of more than 5 MiB fails with a visible notice.
+Each Zoom in step doubles the figure scale, to at most eight times the fitted scale.
+A figure wider than its column gets the Pan left and Pan right buttons.
 
 ## D09. Render mathematical notation
 
@@ -446,9 +512,11 @@ Copy TeX copies `Formula.Source`, the exact formula source, through the caller's
 `Layout.WriteSVG` writes each glyph outline once and places each use of it, with rules and text runs as paths.
 `Layout.WritePNG` rasterizes the same outlines at the chosen scale in bands of 256 rows and tiles of 256 columns.
 It refuses more than 32 million pixels or 256 MiB of encoded output.
+`internal/dalgona/gui/transcript` clips a display formula to its column.
+A display formula wider than its column gets the Pan left formula and Pan right formula buttons.
 `Layout.Expression` returns math-owned nodes in reading order, each after its parent, for the caller to map into the platform semantic model.
 Each node names its role, speaks its subtree, carries its source text, and has its bounds in layout pixels.
-Markdown delimiter scanning remains.
+`internal/dalgona/gui/document` scans the Markdown delimiters `$`, `$$`, `\(`, and `\[` and applies the opener, closer, digit, and escape rules.
 
 ## D10. Handle image attachments
 
@@ -501,6 +569,14 @@ It applies the size, side, pixel, and pixel-byte limits before a decoder allocat
 The renderer child decodes the first frame, applies the EXIF orientation, and returns preview tiles.
 The `Supervisor` admits every received preview tile into its `PixelCache`. The `PixelCache` is a 64 MiB least-recently-used cache. It is keyed by the image SHA-256 digest, the preview side, and the tile origin.
 An image outcome carries only that key. `Release` drops the tiles of an image when its viewer closes.
+The Files panel in `internal/dalgona/gui/manage` reads only the header of an image file in the GUI process.
+It sends the file bytes to the renderer child, as the attachment previews do, and it draws the returned tiles.
+The panel reads at most 5 MiB of an image file.
+An image above a pixel limit shows the limit and the Export file action, and the panel does not start a decode.
+The full-size view in `internal/dalgona/gui/transcript` has the Zoom in, Zoom out, Fit, Pan left, and Pan right buttons.
+Each Zoom in step doubles the preview side, to at most 2,048 pixels and the source size.
+A zoom change releases the tiles of the old preview before it requests the new preview.
+Pan moves the view inside the admitted preview and requests no tiles.
 
 ## D11. Bound renderer execution
 
@@ -517,11 +593,12 @@ Binary pixels and source bytes MUST not be base64-encoded inside this private pr
 
 | Message | Required fields and meaning |
 |---|---|
-| `hello` | Protocol version, engine-manifest digest, font-manifest digest, and the launch nonce supplied through the inherited control pipe. |
+| `launch` | Protocol version and a random launch nonce. The parent sends this frame first on the request pipe. |
+| `hello` | Protocol version, engine-manifest digest, font-manifest digest, and the launch nonce from the `launch` frame. |
 | `render` | Job ID, document identity, revision, content key, kind, source length, theme roles, scale, viewport, and deadline. |
 | `image` | Job ID, content key, validated format, encoded byte length, requested viewport, and requested scale. |
 | `highlight` | Job ID, document identity, revision, language, source length, and content key. |
-| `result` | Job ID, content key, result kind, byte budget, bounds, baseline, semantic counts, and known totals when available. |
+| `result` | Job ID, content key, result kind, byte budget, bounds, semantic counts, and known totals when available. |
 | `chunk` | Job ID, zero-based chunk number, payload length, pixel format or display-list kind, and tile bounds when applicable. |
 | `complete` | Job ID, total chunk count, total byte count, and digest of the ordered result bytes. |
 | `error` | Job ID, typed failure code, bounded message, and optional source span. |
@@ -563,6 +640,8 @@ A malformed result MUST terminate the child and become a visible rendering failu
 | Raster figure export | 32 million pixels and 256 MiB of streamed encoded output |
 | QuickJS heap | 128 MiB |
 | QuickJS call depth | 2,048 VM stack slots |
+| Renderer handshake | 60 seconds after each child start |
+| Script engine warm-up | 60 seconds, once for each script engine in each child |
 | Render deadline | Two seconds from dispatch |
 | Parent termination allowance | 250 milliseconds after the deadline |
 | Child resident-memory stop threshold | 512 MiB, sampled at least every 50 milliseconds |
@@ -590,11 +669,16 @@ The parent is `Supervisor`.
 It checks the frames, the nonce, the manifests, the chunk digests, and each result.
 It stops the child at the deadline, keeps one queue of eight jobs, and pauses after three failures.
 It permits one retry of failed input.
+A figure that the full queue refuses shows `Waiting to render` above its source. The transcript sends the request again on each frame.
+The transcript marks a figure or code-highlighting request as visible only when its row is in the viewport. The queue sends a visible job before an earlier overscan job.
+A child that stops during a job gives a `figure renderer stopped` failure with the first line of its error output.
 On Linux, the parent samples the resident memory of the child from `/proc`.
 The macOS sampler reads `proc_pidinfo` task information. The Windows sampler reads `GetProcessMemoryInfo`. Both are compile-checked and have not yet run on those hosts.
 The child also stops when its Go memory is more than the threshold.
 The child loads a script engine on the first job of that kind.
 A warm-up request loads the engine, and the job deadline does not include this time.
+The transcript parses and lays out Markdown formulas in the GUI process.
+The formula bounds in this table limit that work, and the render deadline does not apply to it.
 
 ## D12. Export complete content
 
@@ -602,6 +686,8 @@ Save Markdown MUST export the selected document scope with original fences and a
 Save source MUST export the exact selected code, diagram, or formula source.
 Save SVG MUST export a normalized static figure with embedded font outlines or complete portable glyph definitions.
 Save PNG MUST use the same figure geometry at the user-selected scale within D11 bounds.
+The save dialog MUST offer one scale choice for Save PNG, and the choice MUST default to the display density.
+The figure action row MUST NOT get a scale control.
 Image export MUST stream encoded bytes or tile rows through bounded buffers.
 It MUST not stitch a full 128 MiB image inside the GUI process.
 Supported full-size images MUST remain exportable despite the smaller presentation cache.
@@ -621,12 +707,24 @@ It keeps the old destination when an export fails or stops before the replacemen
 A failed folder sync after the replacement returns an error that says the destination already holds the new content.
 `WriteSource` writes the exact code, diagram, or formula source.
 Save SVG and Save PNG belong to the figure package, and `internal/dalgona/gui/figure/math` writes both for a laid-out formula.
+Save PNG sends a Scale choice with the save dialog request. The options are 1×, 2×, 3×, 4×, and the display density, and the display density is the default.
+The status line gives the scale of the saved file.
+The Save source button of a figure or a display formula in `internal/dalgona/gui/transcript` saves the `WriteSource` bytes through the save dialog.
+Each code block has a Save source button beside Copy code.
+That button saves the same source that Copy code copies, without the clipboard size limit.
 
 ## D13. Distinguish terminal state from command logs
 
 Command cards MUST render recorded command output as document content.
 Their output MUST NOT accept terminal input or claim an interactive session.
 The current `command/exec` protocol explicitly lacks TTY, input streaming, and resize support.
+
+Recorded command output and recorded tool output MUST follow these safe text rules.
+The document layer MUST show the recorded bytes as literal text.
+It MUST NOT interpret an escape sequence, a control sequence, or an operating-system command sequence.
+LF, CRLF, and TAB are the only control characters that change the layout of this text.
+A recorded sequence MUST NOT write to the clipboard, open a link, move a cursor, or change a color.
+Copy code MUST keep the recorded control bytes.
 
 The Terminal component MUST use the real PTY contract in [native protocol](native-protocol.md).
 It MUST maintain terminal state from ordered byte output and resize records through the selected VT emulator.
@@ -661,7 +759,8 @@ Unknown terminal sequences MUST be ignored by the bounded parser without affecti
 Status: `internal/dalgona/vtstate` holds the shared VT processor and the `VTStateV1` checkpoint adapter.
 `internal/dalgona/gui/terminal` holds replica replay, selection, search, input encoding, and cell drawing.
 Independent `VTStateV1` continuation fixtures cover every supported parser state with hand-derived resume oracles under `internal/dalgona/vtstate/testdata/fixtures/` and negative malformed-state cases under `testdata/invalid/`.
-The Terminal component, its protocol client, and real PTY evidence remain open.
+`internal/dalgona/gui/manage` holds the C49 Terminal component and its protocol client. Headless tests run them against a scripted daemon. Real PTY evidence remains open.
+The real PTY evidence in T14 is not complete.
 
 ## D14. Prove document completeness
 
@@ -686,6 +785,12 @@ Fixtures MUST include selection spanning unloaded pages and an active stream whi
 They MUST prove bounded resident caches and stable scroll anchors.
 The [verification specification](native-verification.md) owns timing and whole-process memory targets.
 
+Status: `internal/dalgona/gui/document` generates the four stress fixtures.
+Its tests check the row window, the geometry cache budget, and the scroll anchor on each fixture.
+`internal/dalgona/gui/transcript` draws the code, table, and diff fixtures and checks the rows that one frame places.
+No test draws the 10,000 messages through the transcript.
+Fixtures of these sizes for a selection across unloaded pages and for an active stream remain open.
+
 ## Primary sources
 
 - [Gio project and architecture](https://gioui.org/).
@@ -700,7 +805,7 @@ The [verification specification](native-verification.md) owns timing and whole-p
 - [Pure Go QuickJS resource APIs](https://pkg.go.dev/modernc.org/quickjs).
 - [OpenType mathematical layout metrics](https://learn.microsoft.com/en-us/typography/opentype/spec/math).
 - [STIX fonts and licenses](https://github.com/stipub/stixfonts).
-- [The Go VT emulator](https://pkg.go.dev/github.com/charmbracelet/x/vt).
+- [The Charm ANSI parser](https://pkg.go.dev/github.com/charmbracelet/x/ansi).
 
 Documentation examples MUST be checked against the selected upstream source revision.
 An indexed example MUST not override the current API contract.

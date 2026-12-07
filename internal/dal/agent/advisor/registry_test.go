@@ -2,11 +2,15 @@ package advisor
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
 func startThread(t *testing.T, h *harness, spec agent.ThreadSpec) *agent.Thread {
@@ -157,4 +161,55 @@ func assertEnabled(t *testing.T, runtime *Runtime) {
 	if err != nil || len(states) != 1 || states[0].State == StateDisabled {
 		t.Fatalf("advisor states = %+v, err %v, want one enabled advisor", states, err)
 	}
+}
+
+func TestAttach_failureClosesTheAdvisorThreadsItOpened(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(cfg *config.Config) {
+		spec := config.AdvisorSpec{Review: config.AdvisorReviewAgentEnd, Interval: 1, Sync: config.AdvisorSyncOff, Enabled: true}
+		cfg.Advisors = map[string]config.AdvisorSpec{"alpha": spec, "beta": spec}
+	})
+	thread, rt := h.start()
+	h.submit(thread, "work")
+	h.model.waitRequests(roleAdvisor, 2)
+	ids := reviewedChildren(h, thread, "alpha", "beta")
+	h.waitIdle(thread)
+	if err := rt.Close(); err != nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(h.home, "sessions", ids["beta"], "journal.jsonl")
+	if err := os.Rename(journalPath, journalPath+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	failed, err := Attach(t.Context(), h.host, thread, h.cfg)
+	if err == nil {
+		_ = failed.Close()
+		t.Fatal("attach resumed an advisor thread whose journal is missing")
+	}
+	if !strings.Contains(err.Error(), "advisor: resume beta") {
+		t.Fatalf("attach error = %v, want the beta resume failure", err)
+	}
+	if _, err := h.host.Resume(t.Context(), ids["alpha"]); !errors.Is(err, agent.ErrNeedsOverrides) {
+		t.Fatalf("resume alpha after the failed attach = %v, want %v: the failed attach left alpha open", err, agent.ErrNeedsOverrides)
+	}
+	if err := os.Rename(journalPath+".moved", journalPath); err != nil {
+		t.Fatal(err)
+	}
+	h.attach(h.host, thread)
+}
+
+func reviewedChildren(h *harness, primary *agent.Thread, names ...string) map[string]string {
+	h.t.Helper()
+	ids := make(map[string]string, len(names))
+	h.waitFor("every advisor review to end", func() bool {
+		for _, name := range names {
+			id, ok := h.host.AdvisorChild(primary.ID(), name)
+			if !ok || len(turnEnds(journalEvents(h.t, h.store, id))) != 1 {
+				return false
+			}
+			ids[name] = id
+		}
+		return true
+	})
+	return ids
 }

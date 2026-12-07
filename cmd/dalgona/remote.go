@@ -158,7 +158,8 @@ func remotePull(ctx context.Context, opts remote.Options, call remoteCall) (json
 }
 
 func remoteGC(ctx context.Context, opts remote.Options, call remoteCall) (jsontext.Value, error) {
-	if rpcserver.NativeFeature(ctx, "runnerManagement") == 1 {
+	legacyConfirmed := call.Yes && call.PreviewRevision == ""
+	if rpcserver.NativeFeature(ctx, "runnerManagement") == 1 && !legacyConfirmed {
 		return nativeGC(ctx, opts, call)
 	}
 	opts.Confirm = func(string) (bool, error) { return call.Yes, nil }

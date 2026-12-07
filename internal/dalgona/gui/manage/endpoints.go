@@ -68,6 +68,10 @@ type endpointRow struct {
 	folder     widget.Clickable
 	cancel     widget.Clickable
 	login      widget.Clickable
+	restart    widget.Clickable
+	retire     widget.Clickable
+	spare      widget.Clickable
+	again      restartRun
 	copyAuth   toggle
 	asking     cloudKind
 	chosen     string
@@ -76,6 +80,16 @@ type endpointRow struct {
 	cloud      cloudRun
 	leaving    bool
 	leaveErr   error
+}
+
+type restartRun struct {
+	probing   bool
+	asking    bool
+	running   bool
+	done      bool
+	reconnect bool
+	daemon    client.Info
+	err       error
 }
 
 type remoteForm struct {
@@ -228,7 +242,83 @@ func (e *Endpoints) updateRow(gtx layout.Context, env scene, s client.EndpointSt
 	if clicked(gtx, &r.edit, s.Kind == client.EndpointLocal || e.form.open) {
 		e.loadSpec(s.ID, r, true)
 	}
+	e.updateRestart(gtx, env, s, r)
 	e.updateCloud(gtx, env, s, r)
+}
+
+func (e *Endpoints) updateRestart(gtx layout.Context, env scene, s client.EndpointStatus, r *endpointRow) {
+	if s.Kind != client.EndpointLocal {
+		return
+	}
+	run := &r.again
+	if run.reconnect {
+		run.reconnect = false
+		env.Submit(state.Connect{Endpoint: s.ID})
+	}
+	if clicked(gtx, &r.restart, run.probing || run.asking || run.running) {
+		e.identify(s.ID, run)
+	}
+	if clicked(gtx, &r.spare, !run.asking) {
+		run.asking = false
+	}
+	if clicked(gtx, &r.retire, !run.asking) {
+		e.restart(s, run)
+	}
+}
+
+func (e *Endpoints) identify(id client.EndpointID, run *restartRun) {
+	*run = restartRun{probing: true}
+	e.work.spawn(func() func() {
+		ctx, cancel := context.WithTimeout(e.hub.ctx, metadataDeadline)
+		defer cancel()
+		daemon, err := e.hub.deps.Lifecycle.Daemon(ctx, id)
+		return func() { *run = restartRun{asking: err == nil, daemon: daemon, err: err} }
+	})
+}
+
+func (e *Endpoints) restart(s client.EndpointStatus, run *restartRun) {
+	daemon := run.daemon
+	*run = restartRun{running: true}
+	e.work.spawn(func() func() {
+		ctx, cancel := context.WithTimeout(e.hub.ctx, pageDeadline)
+		defer cancel()
+		err := e.hub.deps.Lifecycle.Restart(ctx, s.ID, daemon)
+		return func() {
+			*run = restartRun{done: err == nil, reconnect: err == nil, err: err}
+			if err != nil {
+				e.announce(platform.AnnounceFailure, fmt.Sprintf("Restart of the daemon at %s failed", s.ID))
+				return
+			}
+			e.announce(platform.AnnounceCompletion, fmt.Sprintf("The daemon at %s restarted", s.ID))
+		}
+	})
+}
+
+func (e *Endpoints) restartWidgets(env scene, s client.EndpointStatus, r *endpointRow) []layout.Widget {
+	run := r.again
+	switch {
+	case run.probing:
+		return []layout.Widget{sayer(env, toneDim, fmt.Sprintf("Reading the identity of the daemon at %s…", s.ID))}
+	case run.asking:
+		return []layout.Widget{
+			sayer(env, toneWarning, restartConsequences(s, run.daemon)),
+			buttons(env, action{click: &r.retire, label: "Stop turns and restart " + s.Label, variant: destructive}, action{click: &r.spare, label: "Keep the daemon running", variant: quiet}),
+		}
+	case run.running:
+		return []layout.Widget{sayer(env, toneDim, fmt.Sprintf("Restarting the daemon at %s…", s.ID))}
+	case run.err != nil:
+		return []layout.Widget{sayer(env, toneFailed, "Restart failed: "+run.err.Error())}
+	case run.done:
+		return []layout.Widget{sayer(env, toneAdded, fmt.Sprintf("The daemon at %s restarted. %s reconnects now.", s.ID, s.Label))}
+	}
+	return nil
+}
+
+func restartConsequences(s client.EndpointStatus, daemon client.Info) string {
+	if daemon.PID == 0 {
+		return fmt.Sprintf("No daemon answers at %s. Restart starts the selected backend there.", s.ID)
+	}
+	return fmt.Sprintf("Restart the daemon at %s? It runs build %s as process %d. Running turns on %s stop and recover when the daemon starts again. Every window and client of this daemon reconnects.", s.ID, cmpOr(daemon.Build, "unknown"), daemon.PID, s.Label)
 }
 
 func (e *Endpoints) disconnect(id client.EndpointID, r *endpointRow) {
@@ -344,6 +434,7 @@ func (e *Endpoints) rowWidget(env scene, s client.EndpointStatus) layout.Widget 
 			items = append(items, sayer(env, toneFailed, "Disconnect failed: "+r.leaveErr.Error()))
 		}
 		items = append(items, buttons(env, e.rowActions(s, r, phase)...))
+		items = append(items, e.restartWidgets(env, s, r)...)
 		if s.Kind == client.EndpointBox {
 			items = append(items, e.cloudWidgets(env, s, r)...)
 		}
@@ -368,9 +459,10 @@ func (e *Endpoints) rowActions(s client.EndpointStatus, r *endpointRow, phase cl
 		{click: &r.disconnect, label: "Disconnect " + s.Label, variant: quiet, off: !liveish(phase) || r.leaving},
 	}
 	if s.Kind != client.EndpointLocal {
-		actions = append(actions, action{click: &r.edit, label: "Edit " + s.Label, variant: quiet, off: e.form.open})
+		return append(actions, action{click: &r.edit, label: "Edit " + s.Label, variant: quiet, off: e.form.open})
 	}
-	return actions
+	busy := r.again.probing || r.again.asking || r.again.running
+	return append(actions, action{click: &r.restart, label: "Restart " + s.Label, variant: quiet, off: busy})
 }
 
 func (e *Endpoints) updateCloud(gtx layout.Context, env scene, s client.EndpointStatus, r *endpointRow) {
@@ -513,7 +605,7 @@ func (e *Endpoints) confirmation(env scene, s client.EndpointStatus, r *endpoint
 		return []layout.Widget{
 			sayer(env, toneBody, fmt.Sprintf("Cloud pull reads the changes in box %s on %s and applies them to the folder you choose on this computer. Applying them changes that folder.", cmpOr(r.spec.BoxID, "(none recorded)"), r.spec.Service)),
 			e.folderLine(env, r),
-			buttons(env, action{click: &r.confirm, label: "Pull into folder", variant: pointed, off: !e.confirmable(r)}, action{click: &r.keep, label: "Back", variant: quiet}),
+			buttons(env, action{click: &r.confirm, label: "Pull into folder", variant: secondary, off: !e.confirmable(r)}, action{click: &r.keep, label: "Back", variant: quiet}),
 		}
 	case cloudDown:
 		return []layout.Widget{
@@ -531,7 +623,7 @@ func (e *Endpoints) upConfirmation(env scene, s client.EndpointStatus, r *endpoi
 		func(gtx layout.Context) layout.Dimensions {
 			return r.copyAuth.layout(gtx, env, "Copy this computer's provider credentials into the box", r.cloud.running)
 		},
-		buttons(env, action{click: &r.confirm, label: "Start box", variant: pointed, off: !e.confirmable(r)}, action{click: &r.keep, label: "Back", variant: quiet}),
+		buttons(env, action{click: &r.confirm, label: "Start box", variant: secondary, off: !e.confirmable(r)}, action{click: &r.keep, label: "Back", variant: quiet}),
 	}
 }
 

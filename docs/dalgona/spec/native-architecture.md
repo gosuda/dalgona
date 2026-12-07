@@ -75,7 +75,7 @@ Concrete types MUST precede lifecycle functions in their implementation files.
 
 The local `EndpointID` MUST contain the canonical product home path.
 A box, daemon, SSH, or paired-device remote `EndpointID` MUST contain the configured remote name.
-The identity type MUST distinguish local, box, daemon, SSH, and paired-device sources.
+The kind of the endpoint record, not the `EndpointID` value, MUST distinguish local, box, daemon, SSH, and paired-device sources.
 Display names MUST NOT serve as cache keys or authority tokens.
 Daemon instance identity MUST change after every daemon restart.
 A remote daemon home MUST have a persistent machine identity separate from its process identity, endpoint name, and transport address.
@@ -414,7 +414,9 @@ A draft file contains its key, its text, and its attachments.
 The client writes each file to a temporary file, syncs it, and renames it.
 It writes the draft files before the manifest. It removes unreferenced draft files after the manifest.
 Restore refuses a manifest with an unknown version or more references than the limits, and shows one notice.
-Restore skips a draft file that is damaged, too large, or names a different key, and shows one notice for each skipped draft.
+Restore skips a draft file that is damaged, too large, or names a different key.
+It shows one notice for each skipped draft. Each notice names the thread, the endpoint, and the file.
+The [C07](native-components.md#c07-notice-stack) limit of five notices applies.
 A draft that does not fit a limit stays in memory, and `View.Unsaved` reports it for the unsaved indicator.
 
 Restore MAY establish live transports only within the eight-transport cap and the ordinary first-use rule.

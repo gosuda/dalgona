@@ -567,10 +567,10 @@ func (s *server) applyUpdate(w *watch, update agent.Update) {
 		return
 	}
 	w.head = update.Seq
-	w.tracker.apply(update.Seq, update.Event)
 	if resolved, ok := update.Event.(event.ApprovalResolved); ok {
 		s.settle(resolved.RequestID)
 	}
+	w.tracker.apply(update.Seq, update.Event)
 }
 
 type collector struct {

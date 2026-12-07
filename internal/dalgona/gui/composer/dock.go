@@ -250,7 +250,7 @@ func rateLimited(env frame) bool {
 		return false
 	}
 	at := slices.IndexFunc(tv.Turns, func(t state.TurnView) bool { return t.ID == tv.ActiveTurn })
-	return at >= 0 && tv.Turns[at].RetryError != nil
+	return at >= 0 && tv.Turns[at].RetryWait > 0
 }
 
 func (d *Dock) context(env frame) threadContext {

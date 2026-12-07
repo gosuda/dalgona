@@ -4,8 +4,10 @@ package shell
 
 import (
 	"image"
+	"slices"
 
 	"gioui.org/io/event"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -56,13 +58,8 @@ func (s *Shell) closePanel() {
 	if !s.panel.open {
 		return
 	}
-	opener := s.panel.opener
+	s.focus.restore(s.panel.opener)
 	s.panel.open, s.panel.panel = false, nil
-	if s.focus.usable(opener) {
-		s.focus.request(opener)
-		return
-	}
-	s.focus.request(s.restoreTarget())
 }
 
 func (s *Shell) restoreTarget() event.Tag {
@@ -90,13 +87,13 @@ func (s *Shell) overlay(gtx layout.Context, f frame) {
 	switch {
 	case s.close.asking():
 		s.block(gtx)
-		s.closeCard(gtx, f)
+		s.card(gtx, f, s.closeSpec(f))
 	case s.switching.asking():
 		s.block(gtx)
-		s.switchCard(gtx, f)
+		s.card(gtx, f, s.switchSpec(f))
 	case s.panel.showing(statusRoute):
 		s.block(gtx)
-		s.statusCard(gtx, f)
+		s.card(gtx, f, s.statusSpec(f))
 	case s.panel.open:
 		s.block(gtx)
 		r := s.panel.route
@@ -116,19 +113,24 @@ func (s *Shell) block(gtx layout.Context) {
 	event.Op(gtx.Ops, tag)
 }
 
-func (s *Shell) statusCard(gtx layout.Context, f frame) {
+func (s *Shell) statusSpec(f frame) cardSpec {
 	lines := []string{"No thread is open."}
 	cwd := ""
 	if f.open != nil {
 		values := statusValues(f.view, f.open, s.queued(s.open))
 		lines, cwd = values.details(), values.cwd
 	}
-	s.card(gtx, f, cardSpec{
+	var field event.Tag
+	if cwd != "" {
+		field = &s.panel.folder
+	}
+	return cardSpec{
 		title:   "Status",
 		lines:   lines,
 		extra:   s.folderField(f, cwd),
-		buttons: []button{{click: &s.panel.done, label: closeLabel, variant: pointed}},
-	})
+		field:   field,
+		buttons: []button{{click: &s.panel.done, label: closeLabel, variant: pointed, hue: f.theme.Point(s.open.Thread)}},
+	}
 }
 
 func (s *Shell) folderField(f frame, cwd string) layout.Widget {
@@ -151,10 +153,41 @@ type cardSpec struct {
 	title   string
 	lines   []string
 	extra   layout.Widget
+	field   event.Tag
 	buttons []button
 }
 
+func (c cardSpec) ring() []event.Tag {
+	var ring []event.Tag
+	if c.field != nil {
+		ring = append(ring, c.field)
+	}
+	for _, b := range c.buttons {
+		ring = append(ring, b.click)
+	}
+	return ring
+}
+
+func traverse(gtx layout.Context, ring []event.Tag) {
+	for {
+		e, ok := gtx.Event(key.Filter{Name: key.NameTab, Optional: key.ModShift})
+		if !ok {
+			return
+		}
+		press, isKey := e.(key.Event)
+		if !isKey || press.State != key.Press || len(ring) == 0 {
+			continue
+		}
+		at, step := slices.IndexFunc(ring, gtx.Focused), 1
+		if press.Modifiers.Contain(key.ModShift) {
+			at, step = max(at, 0), -1
+		}
+		gtx.Execute(key.FocusCmd{Tag: ring[(at+step+len(ring))%len(ring)]})
+	}
+}
+
 func (s *Shell) card(gtx layout.Context, f frame, spec cardSpec) {
+	traverse(gtx, spec.ring())
 	p := f.palette
 	size := gtx.Constraints.Max
 	clearance := min(dp(gtx, theme.Space8), size.X/8, size.Y/8)

@@ -15,6 +15,16 @@ Each thread uses `sessions/<id>/journal.jsonl`. Each line MUST contain one objec
 
 A payload larger than 64 KiB MUST be stored under `blobs/<sha256>`. The event MUST contain the SHA-256 name and byte count. Blob writes MUST use a temporary file, file `fsync`, rename, and directory `fsync`.
 
+### Command fields
+
+The agent MUST write `command` and `cwd` on each `tool.started` record of class `exec`. They hold the `command` and `cwd` arguments of the call. The agent MUST omit an empty field. The agent MUST cut each field to 4 KiB on a rune boundary. A cut field MUST end with `[truncated]`, and the marker counts inside the bound.
+
+Native history MUST show the command and the working directory of a command item from these fields. It MUST NOT load `args_blob` for them. The arguments MUST stay a blob reference. A record without `command` is an older record. Only for an older record, native history MUST read the command and the working directory from the arguments. When the record has no working directory, native history MUST show the `cwd` of `session.created`. A `thread/read` reply MUST read the full command from the arguments.
+
+### Script errors
+
+The `error` field of `script.effect` and `script.completed` MUST hold at most 64 KiB. The producer MUST cut a longer error to 64 KiB on a rune boundary, so that a long error never makes an append fail. The cut error MUST end with `[truncated]`, and the marker counts inside the bound. The decoder MUST cut an older error that exceeds the bound in the same way.
+
 ## Append
 
 `Append` MUST validate every event before writing. It MUST encode all events for one call and write them with one append write. It MUST `fsync` the journal before it returns. It MUST write the same records and thread head in one synced mirror batch. JSONL remains authoritative when the mirror write fails. The store MUST retain the new JSONL head and report the mirror error.
@@ -91,6 +101,8 @@ In both modes, the store MUST keep the mirror rows of a thread when they hold ex
 A compaction marker MUST keep each tool result with the assistant message that issued it. The scope of a call id or a run id is the part before "/". A cut MUST be safe only when no scope occurs on both sides of the cut. A cut MUST start at a user message or an assistant message.
 
 The agent MUST NOT append a compaction whose `tokens_after` is not smaller than `tokens_before`. An automatic compaction that does not shrink MUST leave the turn running without a marker. After an automatic compaction that does not shrink, the agent MUST NOT run another automatic compaction until a compaction marker is appended. A manual or overflow compaction MUST fail with `compaction: the summary is not smaller than the context it replaces (<before> tokens before, <after> after)`.
+
+A compaction whose summary is larger than 64 KiB MUST fail with `compaction: the summary exceeds 64 KiB (<n> bytes)`. `<n>` is the byte count of the summary. This rule applies to automatic, manual, and overflow compaction. An automatic compaction that fails this way MUST fail the turn.
 
 ## Blobs
 

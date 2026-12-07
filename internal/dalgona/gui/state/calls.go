@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"time"
@@ -57,6 +58,10 @@ type (
 	}
 	operationParams struct {
 		OperationID string `json:"operationId"`
+	}
+	spilledParams struct {
+		Metadata map[string]jsontext.Value `json:"metadata"`
+		Contents []rpc.ContentReference    `json:"contents"`
 	}
 )
 
@@ -164,7 +169,7 @@ func (m *machine) open(ep *endpointState, ts *threadState) {
 		return
 	}
 	params := openParams{ThreadID: ts.key.Thread}
-	if ts.proj != nil && ts.proj.stream == ep.stream && ts.cut.phase == cutKnown {
+	if ts.proj != nil && !ts.proj.retired && ts.proj.stream == ep.stream && ts.cut.phase == cutKnown {
 		params.ReplaceHistoryID = ts.proj.historyID
 	}
 	ts.cut.reopen()
@@ -180,6 +185,12 @@ func (c openCall) resume(m *machine, r resultMsg) {
 		return
 	}
 	ts.opening = 0
+	if expired(r.err) && c.replace != "" && ts.proj != nil {
+		ts.cut.restore()
+		ts.proj.retired = true
+		m.open(ep, ts)
+		return
+	}
 	if r.err != nil {
 		m.openFailed(ep, ts, r.err)
 		return
@@ -237,7 +248,7 @@ func (m *machine) establish(ep *endpointState, ts *threadState, raw jsontext.Val
 	if err != nil {
 		return err
 	}
-	ts.proj, ts.queue, ts.fetching, ts.paging, ts.err, ts.missing = newProjection(snap, cut), nil, 0, 0, nil, false
+	ts.proj, ts.queue, ts.fetching, ts.paging, ts.err, ts.pageErr, ts.missing = newProjection(snap, cut), nil, 0, 0, nil, nil, false
 	ts.pages = pageStore{}
 	if ts.starting != snap.ActiveTurnID {
 		ts.starting = ""
@@ -262,7 +273,7 @@ func (m *machine) loadPage(ep *endpointState, ts *threadState) {
 		return
 	}
 	params := pageParams{HistoryID: p.historyID, Cursor: p.older, Direction: "older", Limit: historyPageTurns}
-	ts.paging = m.call(ep, pageCall{key: ts.key, link: ep.link, history: p.historyID}, methodPage, params)
+	ts.paging, ts.pageErr = m.call(ep, pageCall{key: ts.key, link: ep.link, history: p.historyID}, methodPage, params), nil
 	m.touch(ts)
 }
 
@@ -278,14 +289,14 @@ func (c pageCall) resume(m *machine, r resultMsg) {
 		return
 	}
 	if r.err != nil {
-		ts.err = r.err
+		ts.pageErr = r.err
 		return
 	}
 	page, err := decode[rpc.HistoryPage](r.raw)
 	if err == nil {
 		err = ts.proj.mergePage(page)
 	}
-	ts.err = err
+	ts.pageErr = err
 }
 
 func expired(err error) bool {
@@ -312,6 +323,7 @@ func (c leaseCall) resume(m *machine, r resultMsg) {
 
 func (m *machine) release(ep *endpointState, ts *threadState) {
 	delete(ep.threads, ts.key.Thread)
+	delete(ep.statuses, ts.key.Thread)
 	delete(m.cache, ts.key)
 	if ts.proj != nil {
 		for _, rq := range ts.proj.requests {
@@ -335,12 +347,11 @@ func (m *machine) loadDetails(ep *endpointState, ts *threadState) {
 		return
 	}
 	for _, rq := range ts.proj.requests {
-		if rq.params != nil || rq.loading || rq.err != nil {
+		if rq.params != nil || rq.read != 0 || rq.err != nil {
 			continue
 		}
-		rq.loading = true
 		id, link, summary := rq.id, ep.link, rq.details
-		m.spawn(ep, detailsCall{key: ts.key, link: link, request: id, summary: summary}, func(ticket uint64) effect {
+		rq.read = m.spawn(ep, detailsCall{key: ts.key, link: link, request: id, summary: summary}, func(ticket uint64) effect {
 			return readEffect{ticket: ticket, link: link, method: methodDetails, summary: summary, deadline: metadataDeadline, params: func(offset string) any {
 				return detailsParams{RequestID: id, Offset: offset, Limit: readChunk}
 			}}
@@ -355,10 +366,10 @@ func (c detailsCall) resume(m *machine, r resultMsg) {
 		return
 	}
 	rq := ts.proj.request(c.request)
-	if rq == nil || !rq.loading {
+	if rq == nil || rq.read != r.ticket {
 		return
 	}
-	rq.loading = false
+	rq.read = 0
 	data, err := checkContent(c.summary, r.data, r.err)
 	rq.params, rq.err = verifiedRequest(rq.owner(c.key.Thread), data, err)
 	m.touch(ts)
@@ -406,13 +417,29 @@ func (c contentCall) resume(m *machine, r resultMsg) {
 		return
 	}
 	data, err := checkContent(c.summary, r.data, r.err)
+	if err == nil {
+		err = ts.queue[0].materialize(data)
+	}
+	if err == nil {
+		err = m.drainQueue(ep, ts)
+	}
 	if err != nil {
 		m.resync(ep, err)
-		return
 	}
-	head := &ts.queue[0]
-	head.params, head.content = data, nil
-	if err := m.drainQueue(ep, ts); err != nil {
-		m.resync(ep, err)
+}
+
+func (e *envelope) materialize(data []byte) error {
+	body, err := decode[spilledParams](data)
+	if err != nil {
+		return err
 	}
+	if body.Metadata == nil {
+		return fmt.Errorf("%w: spilled params carry no metadata", rpc.ErrStreamBroken)
+	}
+	params, err := json.Marshal(body.Metadata)
+	if err != nil {
+		return fmt.Errorf("%w: spilled metadata: %w", rpc.ErrStreamBroken, err)
+	}
+	e.params, e.spilled, e.content = params, body.Contents, nil
+	return nil
 }

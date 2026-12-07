@@ -180,6 +180,35 @@ func TestFailureFileMetadataHasNoContent(t *testing.T) {
 	}
 }
 
+func TestUnavailableReasonsMatchTheSpecification(t *testing.T) {
+	for _, reason := range []string{
+		"failure case unavailable: local correlation is missing",
+		"failure case unavailable: recorded tool completion is missing",
+		"failure case unavailable: freeform tool calls are not supported",
+		"failure case unavailable: tool arguments are not an object",
+		"failure case unavailable: provider failures cannot be replayed",
+		"failure case unavailable: panic has no completed tool call",
+		"failure case unavailable: masked arguments cannot be replayed exactly",
+		"failure case unavailable: masking failed",
+		"failure case unavailable: masked pre-image cannot seed the recorded state",
+		"failure case unavailable: timing and concurrency are not recorded",
+		"failure case unavailable: sandbox and process state are not recorded",
+		"failure case unavailable: network and remote state are not recorded",
+		"failure case unavailable: environment and external state are not recorded",
+		"failure case unavailable: provider-specific call state is not supported",
+		"failure case unavailable: inline file content is not included in cases",
+		"failure case unavailable: replay data exceeds its limit",
+		"failure case unavailable: public arguments contain private content",
+	} {
+		if err := ValidateFailureStep(UnavailableStep(reason)); err != nil {
+			t.Errorf("specified reason %q rejected: %v", reason, err)
+		}
+	}
+	if err := ValidateFailureStep(UnavailableStep("failure case unavailable: network and remote service are not recorded")); err == nil {
+		t.Fatal("unspecified reason accepted")
+	}
+}
+
 func TestValidateFailureStepRejects(t *testing.T) {
 	good, err := BuildFailureStep(context.Background(), mapMasker{}, convertInput("exec", `{"command":"ls"}`))
 	if err != nil {

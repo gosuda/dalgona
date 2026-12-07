@@ -248,7 +248,7 @@ func TestBoundedRender_keepsNewestEventsWithinBudget(t *testing.T) {
 		t.Fatalf("small input changed: %q", got)
 	}
 	got := boundedRender(events)
-	if len(got) > inputBudget+64 || len(full) <= inputBudget {
+	if len(got) > inputBudget || len(full) <= inputBudget {
 		t.Fatalf("bounded length %d, full %d, budget %d", len(got), len(full), inputBudget)
 	}
 	if !strings.HasSuffix(got, Render(events[39:])) || !strings.HasPrefix(got, "[") || !strings.Contains(got, "earlier events omitted]") {

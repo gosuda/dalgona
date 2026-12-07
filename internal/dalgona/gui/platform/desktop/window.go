@@ -27,6 +27,12 @@ type DialogOutcome struct {
 	Err     error
 }
 
+type Drop struct {
+	Window platform.Generation
+	Files  []string
+	Err    error
+}
+
 type Window struct {
 	window     *app.Window
 	native     *native
@@ -36,10 +42,13 @@ type Window struct {
 	pending    context.Context
 	dialogOpen atomic.Bool
 	outcomes   chan DialogOutcome
+	drops      chan Drop
 }
 
 func New(w *app.Window, tree *platform.AccessibilityTree) *Window {
-	return &Window{window: w, native: newNative(w, tree), outcomes: make(chan DialogOutcome, 1)}
+	d := &Window{window: w, outcomes: make(chan DialogOutcome, 1), drops: make(chan Drop, 1)}
+	d.native = newNative(w, tree, d.dropped)
+	return d
 }
 
 func (d *Window) HandleEvent(ctx context.Context, e event.Event) error {
@@ -78,7 +87,26 @@ func (d *Window) ImageClipboard() (clipboardimage.Offer, error) {
 	return d.native.imageClipboard(ctx)
 }
 
+func (d *Window) Generation() platform.Generation {
+	g, _ := d.snapshot()
+	return g
+}
+
 func (d *Window) DialogOutcomes() <-chan DialogOutcome { return d.outcomes }
+
+func (d *Window) Drops() <-chan Drop { return d.drops }
+
+func (d *Window) dropped(g platform.Generation, files []string, err error) {
+	current, ctx := d.snapshot()
+	if current != g || !d.lifetime.Current(g) {
+		return
+	}
+	select {
+	case d.drops <- Drop{Window: g, Files: files, Err: err}:
+		d.window.Invalidate()
+	case <-ctx.Done():
+	}
+}
 
 func (d *Window) ShowDialog(req platform.DialogRequest) error {
 	if err := req.Check(); err != nil {

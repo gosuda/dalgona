@@ -63,9 +63,7 @@ async function run(action: () => Promise<void>): Promise<void> {
 				{/each}
 			</ul>
 		{/if}
-		{#if error !== ""}
-			<p class="error" role="alert">{error}</p>
-		{/if}
+		<p class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
 		<button type="button" class="point" aria-disabled={busy ? "true" : undefined} onclick={() => void run(() => session.setAdvisor(!enabled))}>
@@ -98,5 +96,9 @@ async function run(action: () => Promise<void>): Promise<void> {
 	.error {
 		color: var(--failed-text);
 		font-weight: var(--weight-strong);
+	}
+
+	.error:empty {
+		position: absolute;
 	}
 </style>

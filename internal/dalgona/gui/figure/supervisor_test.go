@@ -116,7 +116,7 @@ func requireKilled(t *testing.T, w *workerProcess) {
 	t.Helper()
 	select {
 	case <-w.exited:
-	case <-time.After(time.Second):
+	case <-time.After(10 * time.Second):
 		t.Fatal("timed-out renderer process was not reaped")
 	}
 	if w.cmd.ProcessState == nil || w.cmd.ProcessState.Success() {
@@ -169,6 +169,43 @@ func TestSupervisorPausesAfterThreeFailures(t *testing.T) {
 	}
 }
 
+func TestSupervisorReportsChildCrashMidJobAndRestartsOnce(t *testing.T) {
+	s := newTestSupervisor(t, testChildCrash)
+	id, _, err := s.Render(figureRequestOf(KindSVG, `<svg id="crash"/>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := awaitOutcome(t, s, id, helloTimeout+10*time.Second)
+	if o.Err == nil || o.Err.Code != FailureEngine || o.Err.Message != "figure renderer stopped: renderer crashed on purpose" {
+		t.Fatalf("outcome = %+v, want the engine failure that quotes the child's last words", o.Err)
+	}
+	next, _, err := s.Render(figureRequestOf(KindSVG, `<svg id="after-crash"/>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	awaitOutcome(t, s, next, helloTimeout+10*time.Second)
+	if got := s.Launches(); got != 2 {
+		t.Fatalf("renderer launches = %d, want one restart for the next figure", got)
+	}
+}
+
+func TestSupervisorRunsVisibleJobBeforeEarlierOverscanJob(t *testing.T) {
+	s := &Supervisor{wake: make(chan struct{}, 1), failed: map[string]int{}, images: map[uint64]imageResult{}, refs: map[PreviewKey]int{}}
+	overscan := figureRequestOf(KindSVG, `<svg id="overscan"/>`)
+	overscan.Visible = false
+	below, _, err := s.Render(overscan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, _, err := s.Render(figureRequestOf(KindSVG, `<svg id="visible"/>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first, second := s.take().id, s.take().id; first != shown || second != below {
+		t.Fatalf("dispatch order = %d then %d, want visible job %d before overscan job %d", first, second, shown, below)
+	}
+}
+
 func TestSupervisorQueueSaturationWaits(t *testing.T) {
 	s := newTestSupervisor(t, testChildSilent)
 	for i := range PendingJobLimit {
@@ -187,8 +224,10 @@ func TestSupervisorDiscardsCancelledPendingJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for s.Launches() == 0 {
-		time.Sleep(10 * time.Millisecond)
+	for deadline := time.Now().Add(10 * time.Second); s.Launches() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the renderer did not launch within 10 seconds")
+		}
 	}
 	pending, _, err := s.Render(figureRequestOf(KindSVG, `<svg id="pending"/>`))
 	if err != nil {

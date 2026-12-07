@@ -55,9 +55,7 @@ async function fork(): Promise<void> {
 			emptyText="This thread has no turns to fork from."
 			onSelect={(turnId) => (selected = turnId)}
 		/>
-		{#if error !== ""}
-			<p class="error" role="alert">{error}</p>
-		{/if}
+		<p class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
 		<button type="button" class="point" disabled={selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void fork()}>Fork here</button>
@@ -69,5 +67,9 @@ async function fork(): Promise<void> {
 	.error {
 		color: var(--failed-text);
 		font-weight: var(--weight-strong);
+	}
+
+	.error:empty {
+		position: absolute;
 	}
 </style>
