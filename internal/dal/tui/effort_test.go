@@ -126,10 +126,9 @@ func TestResumeReplaysHeldTargetNotifications(t *testing.T) {
 	wire.emitDelta(target.ID)
 	wire.consumeUntil(ctx, t, &m, "item/agentMessage/delta")
 	assertPendingHoldsTarget(t, &m, current)
-	m.applyNotification(notificationMsg{
-		method: "thread/name/updated",
-		params: []byte(`{"threadId":"` + current + `","threadName":"alpha"}`),
-	})
+	m.applyNotification(newNotification(
+		"thread/name/updated",
+		[]byte(`{"threadId":"`+current+`","threadName":"alpha"}`)))
 	if !strings.Contains(m.thread.title, "alpha") {
 		t.Fatalf("current-thread notification dropped during pending resume: title %q", m.thread.title)
 	}
@@ -222,9 +221,9 @@ func TestResumePendingOverflowPreservesThread(t *testing.T) {
 	m.resumeThread("b")
 	params := []byte(`{"threadId":"b","turnId":"t1","effort":"high"}`)
 	for range pendingResumeLimit {
-		m.applyNotification(notificationMsg{method: "dalgona/turn/effort", params: params})
+		m.applyNotification(newNotification("dalgona/turn/effort", params))
 	}
-	m.applyNotification(notificationMsg{method: "dalgona/turn/effort", params: params})
+	m.applyNotification(newNotification("dalgona/turn/effort", params))
 	if m.thread.id != "a" {
 		t.Fatalf("overflow switched thread: %q", m.thread.id)
 	}
@@ -260,15 +259,15 @@ func TestResumePendingOverflowWithNoThreadAdoptsNoThread(t *testing.T) {
 	m.resumeThread("b")
 	effort := []byte(`{"threadId":"b","turnId":"t1","effort":"high"}`)
 	for range pendingResumeLimit + 1 {
-		m.applyNotification(notificationMsg{method: "dalgona/turn/effort", params: effort})
+		m.applyNotification(newNotification("dalgona/turn/effort", effort))
 	}
 	if m.pending == nil || !m.pending.failed || !strings.Contains(m.notice, "resume to b aborted") {
 		t.Fatalf("overflow did not fail the pending resume: %+v, notice %q", m.pending, m.notice)
 	}
 	for _, late := range []notificationMsg{
-		{method: "thread/name/updated", params: []byte(`{"threadId":"b","threadName":"late"}`)},
-		{method: "turn/started", params: []byte(`{"threadId":"b","turn":{"id":"t2","status":"inProgress"}}`)},
-		{method: "item/agentMessage/delta", params: []byte(`{"threadId":"b","turnId":"t2","itemId":"i1","delta":"late"}`)},
+		newNotification("thread/name/updated", []byte(`{"threadId":"b","threadName":"late"}`)),
+		newNotification("turn/started", []byte(`{"threadId":"b","turn":{"id":"t2","status":"inProgress"}}`)),
+		newNotification("item/agentMessage/delta", []byte(`{"threadId":"b","turnId":"t2","itemId":"i1","delta":"late"}`)),
 	} {
 		m.applyNotification(late)
 		if m.thread.id != "" || m.thread.state == stateRunning || len(m.live.items) != 0 {

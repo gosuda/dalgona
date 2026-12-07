@@ -78,7 +78,7 @@ func TestResentPromptTakesNewTurn(t *testing.T) {
 	m = typeText(t, m, "hi")
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	m, _ = drive(t, m, command())
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)))
 	m = typeText(t, m, "hi")
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m, _ = drive(t, m, command())
@@ -258,7 +258,7 @@ func TestSentChipDraftRecalledIsSentAsPastedTextNotCommand(t *testing.T) {
 				m = runCommand(t, m, command, "Enter did not send the chip draft")
 				assertTurnStartText(t, caller, paste.text)
 				echo := fmt.Appendf(nil, `{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":%q}}`, paste.text)
-				m, _ = drive(t, m, notificationMsg{method: "item/completed", params: echo})
+				m, _ = drive(t, m, newNotification("item/completed", echo))
 				if n := len(m.input.history.entries); n != 1 {
 					t.Fatalf("history holds %d entries after the echo, want 1", n)
 				}
@@ -507,7 +507,7 @@ func TestSavedDraftThatRepeatsASentMessageKeepsItSentUnchanged(t *testing.T) {
 			m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 			m = runCommand(t, m, command, "Enter did not send the chip draft")
 			echo := fmt.Appendf(nil, `{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":%q}}`, slashPastes[1].text)
-			m, _ = drive(t, m, notificationMsg{method: "item/completed", params: echo})
+			m, _ = drive(t, m, newNotification("item/completed", echo))
 			m.thread.state = stateIdle
 			m = recall.run(t, m)
 			for _, key := range recalledEdits[1].keys {
@@ -611,7 +611,7 @@ func runningChipDraftModel(t *testing.T, caller caller, pasted string) model {
 
 func completeTurn(t *testing.T, m model, turnID string) model {
 	t.Helper()
-	m, command := drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"` + turnID + `","items":[],"status":"completed"}}`)})
+	m, command := drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"`+turnID+`","items":[],"status":"completed"}}`)))
 	if command != nil {
 		m, _ = drive(t, m, command())
 	}
@@ -1170,7 +1170,7 @@ func TestHistoryFromUserMessageItem(t *testing.T) {
 	t.Parallel()
 	m := newModel(new(fakeCaller), Options{}, nil)
 	m.thread.id = "t1"
-	m, _ = drive(t, m, notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":"from the server"}}`)})
+	m, _ = drive(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":"from the server"}}`)))
 	if n := len(m.input.history.entries); n != 1 || m.input.history.entries[0].text != "from the server" {
 		t.Fatalf("history = %#v, want the server message", m.input.history.entries)
 	}
@@ -1199,7 +1199,7 @@ var threadSources = []struct {
 		t.Helper()
 		m.thread.id = "t1"
 		echo := fmt.Appendf(nil, `{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":%q}}`, text)
-		m, _ = drive(t, m, notificationMsg{method: "item/completed", params: echo})
+		m, _ = drive(t, m, newNotification("item/completed", echo))
 		return m
 	}},
 }
@@ -1316,7 +1316,7 @@ func numberedPrompts(count int) []string {
 }
 
 func userMessageNotification(text string) notificationMsg {
-	return notificationMsg{method: "item/completed", params: fmt.Appendf(nil, `{"threadId":"t1","item":{"id":"u-%s","type":"userMessage","text":%q}}`, text, text)}
+	return newNotification("item/completed", fmt.Appendf(nil, `{"threadId":"t1","item":{"id":"u-%s","type":"userMessage","text":%q}}`, text, text))
 }
 
 func TestPromptHistorySearch(t *testing.T) {

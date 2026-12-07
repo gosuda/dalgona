@@ -12,7 +12,7 @@ import (
 func planUpdate(t *testing.T, m model, plan string) model {
 	t.Helper()
 	params := []byte(`{"threadId":"t1","turnId":"turn-1","plan":` + plan + `}`)
-	return rawUpdate(t, m, notificationMsg{method: "turn/plan/updated", params: params})
+	return rawUpdate(t, m, newNotification("turn/plan/updated", params))
 }
 
 func planKeys(m model) []string {
@@ -32,7 +32,7 @@ func subagentItem(id, status, result string) string {
 func childSpawned(t *testing.T, m model, child string) model {
 	t.Helper()
 	params := []byte(`{"threadId":"t1","childId":"` + child + `","cwd":"/work"}`)
-	return rawUpdate(t, m, notificationMsg{method: "dalgona/thread/childSpawned", params: params})
+	return rawUpdate(t, m, newNotification("dalgona/thread/childSpawned", params))
 }
 
 func dockText(m model) string {
@@ -149,7 +149,7 @@ func TestPlanKeyUsesNotificationTurn(t *testing.T) {
 	m := notifyTurn(t, rowModel(t, 80), "turn/started", "inProgress")
 	params := []byte(`{"threadId":"t1","turnId":"turn-2","plan":[{"step":"read","status":"inProgress"}]}`)
 	for range 2 {
-		m = rawUpdate(t, m, notificationMsg{method: "turn/plan/updated", params: params})
+		m = rawUpdate(t, m, newNotification("turn/plan/updated", params))
 	}
 	if got, want := planKeys(m), []string{"plan:turn-2:0", "plan:turn-2:1"}; !slices.Equal(got, want) {
 		t.Fatalf("plan keys = %v, want %v", got, want)

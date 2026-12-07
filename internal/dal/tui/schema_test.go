@@ -41,7 +41,7 @@ func schemaValue(t *testing.T, name string, data string) jsontext.Value {
 
 func schemaNotification(t *testing.T, m model, method, schema, data string) model {
 	t.Helper()
-	m, _ = drive(t, m, notificationMsg{method: method, params: schemaValue(t, schema, data)})
+	m, _ = drive(t, m, newNotification(method, schemaValue(t, schema, data)))
 	if strings.Contains(m.notice, "protocol error") {
 		t.Fatalf("%s: %s", method, m.notice)
 	}
@@ -122,7 +122,7 @@ func TestModelKeepsStreamedTextOnCompletion(t *testing.T) {
 
 func schemaSettled(t *testing.T, m model, data string) (model, string) {
 	t.Helper()
-	m, command := drive(t, m, notificationMsg{method: "item/completed", params: schemaValue(t, "ItemCompletedNotification", data)})
+	m, command := drive(t, m, newNotification("item/completed", schemaValue(t, "ItemCompletedNotification", data)))
 	if command == nil || strings.Contains(m.notice, "protocol error") {
 		t.Fatalf("item/completed: command %v, notice %q", command, m.notice)
 	}

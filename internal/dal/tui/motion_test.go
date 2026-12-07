@@ -15,8 +15,8 @@ func TestRetryWaitShowsCountdownAndEscStops(t *testing.T) {
 	m := newTestModel(caller, Options{})
 	m.conn.clock = func() time.Time { return now }
 	m.screen.width = 120
-	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)})
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
+	m, _ = drive(t, m, newNotification("dalgona/retry/wait", []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)))
 	want := "rate limited · retrying in 2m 05s · esc stops"
 	if !strings.Contains(stripANSI(m.liveRow()), want) {
 		t.Fatalf("retry wait row = %q, want %q", m.liveRow(), want)
@@ -35,12 +35,12 @@ func TestRetryWaitCountdownShowsOverRetryNotice(t *testing.T) {
 	m := newTestModel(caller, Options{})
 	m.conn.clock = func() time.Time { return now }
 	m.screen.width = 120
-	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "error", params: []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":true,"error":{"message":"model request failed (retry, status 429); retry 1 in 120000 ms"}}`)})
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
+	m, _ = drive(t, m, newNotification("error", []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":true,"error":{"message":"model request failed (retry, status 429); retry 1 in 120000 ms"}}`)))
 	if got := stripANSI(m.liveRow()); !strings.Contains(got, "model request failed (retry, status 429)") {
 		t.Fatalf("live row with a retry notice and no wait = %q, want the retry notice", got)
 	}
-	m, _ = drive(t, m, notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":120000}`)})
+	m, _ = drive(t, m, newNotification("dalgona/retry/wait", []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":120000}`)))
 	want := "rate limited · retrying in 2m 00s · esc stops"
 	if got := stripANSI(m.liveRow()); !strings.Contains(got, want) {
 		t.Fatalf("live row during a retry wait = %q, want %q", got, want)
@@ -54,7 +54,7 @@ func TestRetryWaitCountdownShowsOverRetryNotice(t *testing.T) {
 	if last := caller.calls[len(caller.calls)-1]; last.method != "turn/interrupt" {
 		t.Fatalf("Esc sent %q, want turn/interrupt", last.method)
 	}
-	m, _ = drive(t, m, notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":0}`)})
+	m, _ = drive(t, m, newNotification("dalgona/retry/wait", []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":0}`)))
 	got := stripANSI(m.liveRow())
 	if strings.Contains(got, "rate limited") {
 		t.Fatalf("live row after the zero report = %q, want no countdown", got)
@@ -71,7 +71,7 @@ func TestTickRunsOnlyWhileLive(t *testing.T) {
 	if !m.screen.ticking {
 		t.Fatal("a running turn did not start the tick chain")
 	}
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)))
 	m, command := drive(t, m, m.screen.spin.Tick())
 	if command != nil || m.screen.ticking {
 		t.Fatalf("tick after the turn ended: command %v, ticking %v", command, m.screen.ticking)
@@ -133,8 +133,8 @@ func TestRetryCountdownRoundsUpToTheWholeSecond(t *testing.T) {
 	m := newTestModel(new(fakeCaller), Options{})
 	m.conn.clock = func() time.Time { return now }
 	m.screen.width = 120
-	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":120000}`)})
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
+	m, _ = drive(t, m, newNotification("dalgona/retry/wait", []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":120000}`)))
 	steps := []struct {
 		after time.Duration
 		want  string

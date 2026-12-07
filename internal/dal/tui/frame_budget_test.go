@@ -16,7 +16,7 @@ const (
 )
 
 func budgetNotify(method, format string, args ...any) tea.Msg {
-	return notificationMsg{method: method, params: []byte(fmt.Sprintf(format, args...))}
+	return newNotification(method, []byte(fmt.Sprintf(format, args...)))
 }
 
 func budgetQuote(text string) string {
@@ -209,5 +209,22 @@ func BenchmarkFrameReview(b *testing.B) {
 				_ = m.View()
 			}
 		})
+	}
+}
+
+func budgetCompletion(text string) tea.Msg {
+	return budgetNotify("item/completed", `{"threadId":"t1","turnId":"live","completedAtMs":3,"item":{"type":"agentMessage","id":"a1","text":%s}}`, budgetQuote(text))
+}
+
+func BenchmarkFrameComplete(b *testing.B) {
+	answer := strings.Repeat("漢字と かな の 段落 は 幅 が 二つ 👩‍💻 ", (4<<20)/64) + "\n\n"
+	done := budgetCompletion(answer)
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		m := budgetStep(budgetLiveTurn(budgetModel()), budgetLiveDelta(answer))
+		b.StartTimer()
+		m = budgetStep(m, done)
+		_ = m.View()
 	}
 }

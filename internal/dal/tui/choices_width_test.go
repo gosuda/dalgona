@@ -139,7 +139,7 @@ func TestDecisionPointFollowsDockTheme(t *testing.T) {
 						m, _ = drive(t, m, msg)
 					}
 					m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-					m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
+					m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
 					m, _ = drive(t, m, card.request)
 					assertPoint(t, m.View().Content, card.marker, tc.fill, tc.ink)
 				})
@@ -156,7 +156,7 @@ func questionViewAt(t *testing.T, data string, width, height int) string {
 	t.Helper()
 	m := newTestModel(nil, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: height})
-	m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
+	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
 	m, _ = drive(t, m, questionRequest(make(chan requestAnswer, 1), data))
 	return m.View().Content
 }

@@ -889,6 +889,8 @@ The review MUST wrap only the source lines of the rows that it shows.
 A Markdown block of more than 2 KiB MUST render outside the update loop.
 Rows committed after that block MUST wait for it, and they MUST print once, in the order of their commit.
 With a window height above 0, quit and suspend MUST wait for that render and for the rows behind it.
+The task that reads notifications from the connection MUST decode and sanitize each `item/completed` notification before the update loop gets it.
+The update loop MUST get notifications and server requests in the order that the connection read them.
 
 Status: `BenchmarkFrame` benchmarks in `internal/dal/tui/frame_budget_test.go` measure frames at 100 columns and 36 rows.
 The measurement used an Intel Xeon Gold 6138 at 2.0 GHz under shared load.
@@ -899,9 +901,11 @@ With the render in the update loop, it took about 430 ms.
 On a review entry of 50000 lines, a scroll took about 1.9 ms and a resize about 3.5 ms.
 A change to that entry took about 2.4 ms.
 When the review wrapped the full entry, a resize took about 530 ms.
-The completion of an item still decodes and sanitizes the item text in the update loop.
-The completion of a 4 MiB answer took about 70 ms.
-Thus a completion is in the frame budget only for an answer of less than about 1 MiB.
+The completion of a 4 MiB answer of wide characters took about 5 ms after its last block closed.
+With the decode and the sanitize in the update loop, it took about 165 ms.
+The task that reads notifications does that work, and the notifications after the completion wait for it.
+`TestNotificationBurstKeepsWireOrder` sends small notifications, 1 MiB completions, and server requests together, and the update loop gets them in the order of the connection.
+The close of a block that is one line of 4 MiB still occurs in the update loop and takes about 90 ms.
 
 ## Keyword mark
 

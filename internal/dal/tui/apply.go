@@ -28,7 +28,7 @@ func (m *model) applyNotification(msg notificationMsg) tea.Cmd {
 
 func (m *model) holdPendingResume(msg notificationMsg) bool {
 	p := m.pending
-	if p == nil || p.target == "" || notifyThreadID(msg.params) != p.target {
+	if p == nil || p.target == "" || msg.threadID != p.target {
 		return false
 	}
 	if p.failed {
@@ -42,21 +42,6 @@ func (m *model) holdPendingResume(msg notificationMsg) bool {
 	}
 	p.held = append(p.held, msg)
 	return true
-}
-
-type threadIDProbe struct {
-	ThreadID string `json:"threadId"`
-	Thread   struct {
-		ID string `json:"id"`
-	} `json:"thread"`
-}
-
-func notifyThreadID(params jsontext.Value) string {
-	probe, err := decodeParams[threadIDProbe](params)
-	if err != nil {
-		return ""
-	}
-	return cmp.Or(probe.ThreadID, probe.Thread.ID)
 }
 
 func (m *model) pendingState() *pendingResume {
@@ -174,7 +159,7 @@ func (m *model) applyItemNotification(msg notificationMsg) error {
 	case "item/started":
 		return m.applyItemStarted(msg.params)
 	case "item/completed":
-		return m.applyItemCompleted(msg.params)
+		return m.applyItemCompleted(msg.completed)
 	default:
 		return m.applyDelta(msg.method, msg.params)
 	}
@@ -476,11 +461,11 @@ func (m *model) applyItemStarted(params jsontext.Value) error {
 	return nil
 }
 
-func (m *model) applyItemCompleted(params jsontext.Value) error {
-	event, err := decodeParams[rpc.ItemCompletedNotification](params)
-	if err != nil {
-		return err
+func (m *model) applyItemCompleted(completed *itemCompletion) error {
+	if completed.err != nil {
+		return completed.err
 	}
+	event := completed.event
 	m.forgetPatch(patchKey{event.ThreadID, event.Item.ID})
 	if !m.acceptThread(event.ThreadID) || m.otherTurn(event.TurnID) {
 		return nil
@@ -489,7 +474,7 @@ func (m *model) applyItemCompleted(params jsontext.Value) error {
 	if live == nil {
 		return nil
 	}
-	final := sanitizeItem(event.Item)
+	final := completed.final
 	if final.Type == "userMessage" {
 		m.input.history.add(event.Item.Text, m.thread.turnID)
 	}

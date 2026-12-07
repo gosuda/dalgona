@@ -29,7 +29,7 @@ func TestRenameSetsTheThreadName(t *testing.T) {
 	if want := "thread renamed to Parser work"; m.notice != want {
 		t.Fatalf("notice = %q, want %q", m.notice, want)
 	}
-	m, _ = drive(t, m, notificationMsg{method: "thread/name/updated", params: []byte(`{"threadId":"t1","threadName":"Parser work"}`)})
+	m, _ = drive(t, m, newNotification("thread/name/updated", []byte(`{"threadId":"t1","threadName":"Parser work"}`)))
 	if m.thread.title != "Parser work" {
 		t.Fatalf("title after the name notification = %q, want %q", m.thread.title, "Parser work")
 	}

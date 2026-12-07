@@ -68,12 +68,12 @@ func TestUntrustedTextIsSanitizedAtEveryEntry(t *testing.T) {
 	t.Parallel()
 	const hostile = "x\u001b]0;pwn\u0007y\u202e"
 	cases := []untrustedCase{
-		{name: "agentMessage delta", msg: notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"x\u001b]0;pwn\u0007y\u202e"}`)}},
-		{name: "commandExecution output delta", msg: notificationMsg{method: "item/commandExecution/outputDelta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","delta":"x\u001b]0;pwn\u0007y\u202e"}`)}},
-		{name: "item/started command", msg: notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","item":{"type":"commandExecution","id":"c1","command":"x\u001b]0;pwn\u0007y\u202e"}}`)}},
-		{name: "error message", msg: notificationMsg{method: "error", params: []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":false,"error":{"message":"x\u001b]0;pwn\u0007y\u202e"}}`)}},
-		{name: "plan step", msg: notificationMsg{method: "turn/plan/updated", params: []byte(`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"x\u001b]0;pwn\u0007y\u202e","status":"inProgress"}]}`)}},
-		{name: "advisor note", msg: notificationMsg{method: "dalgona/advisor/note", params: []byte(`{"threadId":"t1","advisor":"x\u001b]0;pwn\u0007y\u202e","severity":"info","note":"x\u001b]0;pwn\u0007y\u202e"}`)}},
+		{name: "agentMessage delta", msg: newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"x\u001b]0;pwn\u0007y\u202e"}`))},
+		{name: "commandExecution output delta", msg: newNotification("item/commandExecution/outputDelta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","delta":"x\u001b]0;pwn\u0007y\u202e"}`))},
+		{name: "item/started command", msg: newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","item":{"type":"commandExecution","id":"c1","command":"x\u001b]0;pwn\u0007y\u202e"}}`))},
+		{name: "error message", msg: newNotification("error", []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":false,"error":{"message":"x\u001b]0;pwn\u0007y\u202e"}}`))},
+		{name: "plan step", msg: newNotification("turn/plan/updated", []byte(`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"x\u001b]0;pwn\u0007y\u202e","status":"inProgress"}]}`))},
+		{name: "advisor note", msg: newNotification("dalgona/advisor/note", []byte(`{"threadId":"t1","advisor":"x\u001b]0;pwn\u0007y\u202e","severity":"info","note":"x\u001b]0;pwn\u0007y\u202e"}`))},
 		{name: "model display name", msg: resultMsg{op: "models", value: &rpc.ModelListResponse{Data: []rpc.Model{{ID: "m1", DisplayName: hostile}}}}},
 		{name: "thread list title", msg: resultMsg{op: "threads", value: &rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "t2", Name: hostile}}}}},
 		{name: "login url", msg: resultMsg{op: "login", value: &rpc.LoginAccountResponse{AuthURL: "https://x\u001b]0;pwn\u0007y\u202e"}}},
@@ -155,7 +155,7 @@ func TestUntrustedThreadNameIsSanitizedInState(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(nil, Options{})
 	m.thread.id = "t1"
-	m, _ = drive(t, m, notificationMsg{method: "thread/name/updated", params: []byte(`{"threadId":"t1","threadName":"x\u001b]0;pwn\u0007y\u202e"}`)})
+	m, _ = drive(t, m, newNotification("thread/name/updated", []byte(`{"threadId":"t1","threadName":"x\u001b]0;pwn\u0007y\u202e"}`)))
 	if want := "xy<U+202E>"; m.thread.title != want {
 		t.Fatalf("thread title = %q, want %q", m.thread.title, want)
 	}

@@ -170,7 +170,7 @@ func TestContextItemUpdatesFromUsage(t *testing.T) {
 			stored: assertEstimateCleared,
 		},
 	} {
-		m, _ = drive(t, m, notificationMsg{method: "thread/tokenUsage/updated", params: []byte(step.note)})
+		m, _ = drive(t, m, newNotification("thread/tokenUsage/updated", []byte(step.note)))
 		row := bandRowOf(m)
 		if !strings.Contains(row, step.want) {
 			t.Fatalf("%s: share %q missing from row %q", step.name, step.want, row)
@@ -632,11 +632,11 @@ func TestCostItemUpdatesFromUsage(t *testing.T) {
 	m := bandModel("/work/ws")
 	m.screen.width = 100
 	m.thread.usage = rpc.ThreadTokenUsage{}
-	m, _ = drive(t, m, notificationMsg{method: "thread/tokenUsage/updated", params: []byte(`{"threadId":"t1","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":50000,"totalTokens":50000},"total":{"totalTokens":50000},"modelContextWindow":200000,"costUsdMicros":12345000,"costPartial":true}}`)})
+	m, _ = drive(t, m, newNotification("thread/tokenUsage/updated", []byte(`{"threadId":"t1","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":50000,"totalTokens":50000},"total":{"totalTokens":50000},"modelContextWindow":200000,"costUsdMicros":12345000,"costPartial":true}}`)))
 	if row := bandRowOf(m); !strings.Contains(row, "$12.35+") {
 		t.Fatalf("cost not updated: %q", row)
 	}
-	m, _ = drive(t, m, notificationMsg{method: "thread/tokenUsage/updated", params: []byte(`{"threadId":"t2","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":50000,"totalTokens":50000},"total":{"totalTokens":50000},"modelContextWindow":200000,"costUsdMicros":99000000}}`)})
+	m, _ = drive(t, m, newNotification("thread/tokenUsage/updated", []byte(`{"threadId":"t2","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":50000,"totalTokens":50000},"total":{"totalTokens":50000},"modelContextWindow":200000,"costUsdMicros":99000000}}`)))
 	if row := bandRowOf(m); strings.Contains(row, "$99.00") || !strings.Contains(row, "$12.35+") {
 		t.Fatalf("another thread's cost changed the band: %q", row)
 	}

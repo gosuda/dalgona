@@ -106,7 +106,7 @@ func TestCodeBlockRowsKeepGutter(t *testing.T) {
 func TestPlanRowAlignsStepsAndEndsWithBlankRow(t *testing.T) {
 	t.Parallel()
 	m := holdPrints(rowModel(t, 80))
-	m = rawUpdate(t, m, notificationMsg{method: "turn/plan/updated", params: []byte(`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"Read the code","status":"completed"},{"step":"Write the fix","status":"inProgress"},{"step":"Run the tests","status":"pending"}]}`)})
+	m = rawUpdate(t, m, newNotification("turn/plan/updated", []byte(`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"Read the code","status":"completed"},{"step":"Write the fix","status":"inProgress"},{"step":"Run the tests","status":"pending"}]}`)))
 	want := []string{"  Plan", "  Done    Read the code", "  Working Write the fix", "  Pending Run the tests", ""}
 	if got := pendingRows(m); !slices.Equal(got, want) {
 		t.Fatalf("plan row = %q, want %q", got, want)

@@ -59,8 +59,8 @@ func stormSeed(t *testing.T) model {
 	t.Helper()
 	m := newTestModel(nil, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 24})
-	m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
+	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
 	m = typeText(t, m, strings.Repeat("draft ", 30))
 	return m
 }
@@ -105,7 +105,7 @@ func TestResizeStormFinalFrameMatchesDirect(t *testing.T) {
 	t.Parallel()
 	build := func(t *testing.T) model {
 		m := newTestModel(nil, Options{})
-		m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"idle","activeFlags":[]},"turns":[]}}`)})
+		m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"idle","activeFlags":[]},"turns":[]}}`)))
 		return typeText(t, m, "hello world draft")
 	}
 	stormed := build(t)
@@ -122,7 +122,7 @@ func TestResizeStormFinalFrameMatchesDirect(t *testing.T) {
 }
 
 func churnNotify(method, params string) tea.Msg {
-	return notificationMsg{method: method, params: []byte(params)}
+	return newNotification(method, []byte(params))
 }
 
 func churnTurns(t *testing.T, m model, turns, itemsPerTurn int) model {

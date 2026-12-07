@@ -44,7 +44,7 @@ func TestSuspendWaitsForPendingRows(t *testing.T) {
 	m := newModel(nil, Options{}, nil)
 	m = rawUpdate(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m.thread.id = "t1"
-	m = rawUpdate(t, m, notificationMsg{method: "item/completed", params: []byte(finishedCommandItem)})
+	m = rawUpdate(t, m, newNotification("item/completed", []byte(finishedCommandItem)))
 	m, _ = updateWithCommand(t, m, press('z', tea.ModCtrl, ""))
 	if !m.suspending || !m.leaving {
 		t.Fatal("ctrl+z did not start suspending")
@@ -71,7 +71,7 @@ func TestQuitWithPendingRowsQuitsAfterPrint(t *testing.T) {
 	m = rawUpdate(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = rawUpdate(t, m, settledMsg{n: m.out.settleN})
 	m.thread.id = "t1"
-	m = rawUpdate(t, m, notificationMsg{method: "item/completed", params: []byte(finishedCommandItem)})
+	m = rawUpdate(t, m, newNotification("item/completed", []byte(finishedCommandItem)))
 	if !m.out.printing {
 		t.Fatal("completed item did not start a print")
 	}

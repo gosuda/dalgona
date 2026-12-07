@@ -15,7 +15,7 @@ import (
 )
 
 func rawNote(method, params string) notificationMsg {
-	return notificationMsg{method: method, params: []byte(params)}
+	return newNotification(method, []byte(params))
 }
 
 func streamingTurn(t *testing.T, width int) model {
@@ -182,7 +182,7 @@ func TestInterruptedExecAfterApprovalFillsTheFreedRows(t *testing.T) {
 		run.waitFor(t, "interrupt reply shown", func(_, s string) bool { return strings.Contains(s, "Stopped") })
 		time.Sleep(500 * time.Millisecond)
 		synctest.Wait()
-		run.send(notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":4,"item":{"type":"commandExecution","id":"c-sleep","command":"sleep 6","commandActions":[],"cwd":"/work","status":"failed","aggregatedOutput":"interrupted: the turn was interrupted","exitCode":null}}`)})
+		run.send(newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":4,"item":{"type":"commandExecution","id":"c-sleep","command":"sleep 6","commandActions":[],"cwd":"/work","status":"failed","aggregatedOutput":"interrupted: the turn was interrupted","exitCode":null}}`)))
 		run.send(turnCompleted("interrupted"))
 		run.waitFor(t, "exec row printed", func(h, s string) bool { return rowCount(h, s, "the turn was interrupted") == 1 })
 		bandAtBottom(t, run, em, height, "turn end")

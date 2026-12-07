@@ -57,7 +57,7 @@ func assertLoginCompletedNotice(t *testing.T, tc loginNoticeCase) {
 	t.Helper()
 	m := newModel(nil, Options{}, nil)
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 200, Height: 24})
-	m, _ = drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(tc.params)})
+	m, _ = drive(t, m, newNotification("account/login/completed", []byte(tc.params)))
 	if m.notice != tc.detail {
 		t.Fatalf("notice = %q, want %q", m.notice, tc.detail)
 	}
@@ -155,7 +155,7 @@ func TestLoginPanelApiKeyFlow(t *testing.T) {
 	if m.login != nil {
 		t.Fatal("login panel stayed open after the provider accepted the key")
 	}
-	m, _ = drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(`{"success":true,"provider":"openai"}`)})
+	m, _ = drive(t, m, newNotification("account/login/completed", []byte(`{"success":true,"provider":"openai"}`)))
 	assertShown(t, m, "Signed in to openai. Run /model to choose a model")
 }
 
@@ -228,7 +228,7 @@ func TestLoginPanelOAuthCompletes(t *testing.T) {
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: "https://auth.example/start"}})
 	assertContains(t, m.View().Content, "https://auth.example/start")
-	m, _ = drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(`{"success":true,"provider":"chatgpt"}`)})
+	m, _ = drive(t, m, newNotification("account/login/completed", []byte(`{"success":true,"provider":"chatgpt"}`)))
 	if m.login != nil {
 		t.Fatal("login panel stayed open after the sign-in completed")
 	}
@@ -324,12 +324,12 @@ func TestLoginCompletedReloadsTheModelList(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
 	m := newModel(caller, Options{}, nil)
-	m, command := drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(`{"success":true,"provider":"openai"}`)})
+	m, command := drive(t, m, newNotification("account/login/completed", []byte(`{"success":true,"provider":"openai"}`)))
 	m = runCommand(t, m, command, "a completed sign-in requested nothing")
 	if len(caller.calls) != 1 || caller.calls[0].method != "model/list" {
 		t.Fatalf("calls = %#v, want one model/list", caller.calls)
 	}
-	m, command = drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(`{"success":false,"error":"bad token","provider":"openai"}`)})
+	m, command = drive(t, m, newNotification("account/login/completed", []byte(`{"success":false,"error":"bad token","provider":"openai"}`)))
 	if command != nil {
 		drive(t, m, command())
 	}

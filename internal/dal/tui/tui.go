@@ -95,7 +95,7 @@ func programOptions(ctx context.Context, opts Options, paste *terminalPasteReade
 }
 
 func (h *programHandler) notification(link Link, method string, params jsontext.Value) {
-	h.send(machineMsg{link: link, body: notificationMsg{method: method, params: params.Clone()}})
+	h.send(machineMsg{link: link, body: newNotification(method, params)})
 }
 
 func (h *programHandler) phase(change MachinePhase) {

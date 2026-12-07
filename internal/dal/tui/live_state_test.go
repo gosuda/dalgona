@@ -23,8 +23,8 @@ func interruptedRunningModel(t *testing.T) model {
 func TestIdleStatusAfterInterruptKeepsStopped(t *testing.T) {
 	t.Parallel()
 	m := interruptedRunningModel(t)
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"interrupted"}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "thread/status/changed", params: []byte(`{"threadId":"t1","status":{"type":"idle"},"seq":3}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"interrupted"}}`)))
+	m, _ = drive(t, m, newNotification("thread/status/changed", []byte(`{"threadId":"t1","status":{"type":"idle"},"seq":3}`)))
 	if got := stripANSI(m.liveRow()); !strings.Contains(got, "Stopped") {
 		t.Fatalf("live row after an interrupted turn and an idle status = %q, want Stopped", got)
 	}
@@ -36,7 +36,7 @@ func TestInterruptNoticeEndsWithTurn(t *testing.T) {
 	if m.notice == "" {
 		t.Fatal("interrupt set no notice, so the test cannot see it end")
 	}
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"interrupted"}}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"interrupted"}}`)))
 	if m.notice != "" {
 		t.Fatalf("notice after the interrupted turn ended = %q, want none", m.notice)
 	}
@@ -49,8 +49,8 @@ func TestIdleStatusAfterFailedTurnKeepsFailed(t *testing.T) {
 	m.thread.id = "t1"
 	m.thread.turnID = "turn-1"
 	m.thread.state = stateRunning
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"failed"}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "thread/status/changed", params: []byte(`{"threadId":"t1","status":{"type":"idle"},"seq":3}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"failed"}}`)))
+	m, _ = drive(t, m, newNotification("thread/status/changed", []byte(`{"threadId":"t1","status":{"type":"idle"},"seq":3}`)))
 	if got := stripANSI(m.liveRow()); !strings.Contains(got, "Failed") {
 		t.Fatalf("live row after a failed turn and an idle status = %q, want Failed", got)
 	}

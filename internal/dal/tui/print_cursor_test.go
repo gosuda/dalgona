@@ -107,7 +107,7 @@ func closedPanels() []closedPanel {
 			close: func(run *emulatedRun) {
 				run.send(press('2', 0, "2"))
 				run.send(press(tea.KeyEnter, 0, ""))
-				run.send(notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)})
+				run.send(newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)))
 			},
 		},
 	}

@@ -61,7 +61,7 @@ func TestThreadCommandsAllowedWhenIdle(t *testing.T) {
 
 func startTurn(t *testing.T, m model) model {
 	t.Helper()
-	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
 	if m.thread.state != stateRunning {
 		t.Fatalf("thread state after turn/started = %q, want %q", m.thread.state, stateRunning)
 	}

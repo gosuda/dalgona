@@ -11,7 +11,7 @@ import (
 func liveAnswer(t *testing.T, m model, turn, id, text string) model {
 	t.Helper()
 	send := func(method, params string) {
-		m, _ = drive(t, m, notificationMsg{method: method, params: []byte(params)})
+		m, _ = drive(t, m, newNotification(method, []byte(params)))
 	}
 	send("turn/started", `{"threadId":"t1","turn":{"id":"`+turn+`","items":[],"status":"inProgress"}}`)
 	send("item/started", `{"threadId":"t1","turnId":"`+turn+`","startedAtMs":1,"item":{"type":"agentMessage","id":"`+id+`","text":""}}`)

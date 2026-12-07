@@ -114,23 +114,23 @@ func scriptedTurnMessages() []tea.Msg {
 	text.WriteString("```go\nfunc f() {\n}\n```\n")
 	output := strings.Repeat("row\n", 30)
 	return []tea.Msg{
-		notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)},
-		notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)},
-		notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)},
-		notificationMsg{method: "item/agentMessage/delta", params: []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, text.String()))},
+		newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)),
+		newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)),
+		newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)),
+		newNotification("item/agentMessage/delta", []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, text.String()))),
 		spinner.TickMsg{},
-		notificationMsg{method: "turn/plan/updated", params: []byte(`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"Read the code","status":"inProgress"},{"step":"Fix the decoder","status":"pending"}]}`)},
+		newNotification("turn/plan/updated", []byte(`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"Read the code","status":"inProgress"},{"step":"Fix the decoder","status":"pending"}]}`)),
 		spinner.TickMsg{},
-		notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"agentMessage","id":"a1","text":""}}`)},
-		notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":3,"item":{"type":"commandExecution","id":"c1","command":"seq 30","commandActions":[],"cwd":"/work","status":"inProgress","aggregatedOutput":null}}`)},
-		notificationMsg{method: "item/commandExecution/outputDelta", params: []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","delta":%q}`, output))},
+		newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"agentMessage","id":"a1","text":""}}`)),
+		newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":3,"item":{"type":"commandExecution","id":"c1","command":"seq 30","commandActions":[],"cwd":"/work","status":"inProgress","aggregatedOutput":null}}`)),
+		newNotification("item/commandExecution/outputDelta", []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","delta":%q}`, output))),
 		spinner.TickMsg{},
-		notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":4,"item":{"type":"commandExecution","id":"c1","command":"seq 30","commandActions":[],"cwd":"/work","status":"completed","aggregatedOutput":"row","exitCode":0}}`)},
-		notificationMsg{method: "turn/plan/updated", params: []byte(`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"Read the code","status":"completed"},{"step":"Fix the decoder","status":"inProgress"}]}`)},
-		notificationMsg{method: "error", params: []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":true,"error":{"message":"stream reset"}}`)},
-		notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)},
+		newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":4,"item":{"type":"commandExecution","id":"c1","command":"seq 30","commandActions":[],"cwd":"/work","status":"completed","aggregatedOutput":"row","exitCode":0}}`)),
+		newNotification("turn/plan/updated", []byte(`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"Read the code","status":"completed"},{"step":"Fix the decoder","status":"inProgress"}]}`)),
+		newNotification("error", []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":true,"error":{"message":"stream reset"}}`)),
+		newNotification("dalgona/retry/wait", []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)),
 		spinner.TickMsg{},
-		notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)},
+		newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)),
 	}
 }
 
@@ -308,7 +308,7 @@ func TestNoRowPrintsBeforeSize(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
 	m.commit("row", []string{"before the size"})
-	m = rawUpdate(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
+	m = rawUpdate(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
 	if m.out.printing {
 		t.Fatal("a row printed before the first window size")
 	}
@@ -343,11 +343,11 @@ func TestViewIsFrozenWhilePrintInFlight(t *testing.T) {
 	if !m.out.started {
 		t.Fatal("first row did not print")
 	}
-	m = rawUpdate(t, m, notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"commandExecution","id":"i1","command":"ls","commandActions":[],"cwd":"/w","status":"completed","aggregatedOutput":"a"}}`)})
+	m = rawUpdate(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"commandExecution","id":"i1","command":"ls","commandActions":[],"cwd":"/w","status":"completed","aggregatedOutput":"a"}}`)))
 	m = settleFrames(m)
 	frame := len(m.dockLines())
 	long := strings.Repeat("line\n", 299) + "line"
-	m = rawUpdate(t, m, notificationMsg{method: "item/completed", params: []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","completedAtMs":3,"item":{"type":"commandExecution","id":"i2","command":"seq","commandActions":[],"cwd":"/w","status":"completed","aggregatedOutput":%q}}`, long))})
+	m = rawUpdate(t, m, newNotification("item/completed", []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","completedAtMs":3,"item":{"type":"commandExecution","id":"i2","command":"seq","commandActions":[],"cwd":"/w","status":"completed","aggregatedOutput":%q}}`, long))))
 	if !m.out.printing {
 		t.Fatal("completed item did not start a print")
 	}
@@ -376,7 +376,7 @@ func TestPrintWaitsForSettledFrame(t *testing.T) {
 	m = rawUpdate(t, m, resultMsg{op: "models", value: &rpc.ModelListResponse{Data: []rpc.Model{{ID: "one"}}}})
 	m = settleFrames(m)
 	m = rawUpdate(t, m, press(tea.KeyEscape, 0, ""))
-	m = rawUpdate(t, m, notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"commandExecution","id":"i1","command":"ls","commandActions":[],"cwd":"/w","status":"completed","aggregatedOutput":"a"}}`)})
+	m = rawUpdate(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"commandExecution","id":"i1","command":"ls","commandActions":[],"cwd":"/w","status":"completed","aggregatedOutput":"a"}}`)))
 	if m.out.printing || !m.out.settling {
 		t.Fatalf("row printed on an unsettled frame: printing %v settling %v", m.out.printing, m.out.settling)
 	}
@@ -440,7 +440,7 @@ const invTurnStarted = `{"threadId":"t1","turn":{"id":"turn-1","items":[],"statu
 const invCommandDone = `{"threadId":"t1","turnId":"turn-1","completedAtMs":4,"item":{"type":"commandExecution","id":"c1","command":"seq 3","commandActions":[],"cwd":"/work","status":"completed","aggregatedOutput":"1\n2\n3","exitCode":0}}`
 
 func invNotify(method, params string) notificationMsg {
-	return notificationMsg{method: method, params: []byte(params)}
+	return newNotification(method, []byte(params))
 }
 
 func invFixed(msg tea.Msg) func(model) tea.Msg {

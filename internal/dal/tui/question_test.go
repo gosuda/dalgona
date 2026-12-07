@@ -143,7 +143,7 @@ func TestQuestionCardEscCancelsWithEmptyAnswers(t *testing.T) {
 func TestQuestionCardClosedByResolvedNotification(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)))
 	if len(m.approvals) != 0 {
 		t.Fatal("resolved question stayed open")
 	}
@@ -155,7 +155,7 @@ func TestQuestionCardClosedByResolvedNotification(t *testing.T) {
 func TestQuestionCardClosedByTimedOutNotification(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"timedOut"}`)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"timedOut"}`)))
 	if len(m.approvals) != 0 {
 		t.Fatal("timed-out question stayed open")
 	}
@@ -173,7 +173,7 @@ func TestQuestionCardClosedByTimedOutNotification(t *testing.T) {
 	if got := rows[0].text; got != "  Database: Timed out\n  Features: Timed out\n" {
 		t.Fatalf("row text %q", got)
 	}
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"timedOut"}`)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"timedOut"}`)))
 	m.commit(key, []string{"again"})
 	if len(m.out.entries) != 1 {
 		t.Fatal("a duplicate resolution or commit printed another status row")
@@ -184,7 +184,7 @@ func TestQuestionAnsweredResolutionWritesNoRow(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, questionParamsJSON)
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 24})
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)))
 	if len(m.out.entries) != 0 {
 		t.Fatalf("answered resolution wrote %d rows, want 0", len(m.out.entries))
 	}
@@ -308,8 +308,8 @@ func TestQuestionCardCommitShowsStoredText(t *testing.T) {
 const answerResolved = `{"threadId":"t1","requestId":"req-1","resolution":"answered"}`
 
 func answerWarning(threadID, requestID, field string) notificationMsg {
-	return notificationMsg{method: "warning", params: []byte(`{"threadId":"` + threadID + `","message":"invalid text: ` + field +
-		`: text_too_large","requestId":"` + requestID + `","reason":"text_too_large","field":"` + field + `"}`)}
+	return newNotification("warning", []byte(`{"threadId":"`+threadID+`","message":"invalid text: `+field+
+		`: text_too_large","requestId":"`+requestID+`","reason":"text_too_large","field":"`+field+`"}`))
 }
 
 func submissions(m model) []string {
@@ -398,7 +398,7 @@ func TestQuestionWarningReopensTheAnswerForACorrection(t *testing.T) {
 
 func assertResolvedStaysClosed(t *testing.T, m model) {
 	t.Helper()
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(answerResolved)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(answerResolved)))
 	if len(m.approvals) != 0 || m.notice != "Question answered" {
 		t.Fatalf("resolution left %d cards and notice %q", len(m.approvals), m.notice)
 	}
@@ -441,7 +441,7 @@ func TestQuestionEntryKeysKeepEveryFieldApart(t *testing.T) {
 	}
 	m, _ := openQuestion(t, questionParamsJSON)
 	m, _ = drive(t, m, press('s', 0, "s"))
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(answerResolved)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(answerResolved)))
 	second := strings.Replace(questionParamsJSON, `"turnId":"turn-1"`, `"turnId":"turn-2"`, 1)
 	request := questionRequest(make(chan requestAnswer, 1), second)
 	request.requestID = "req-2"

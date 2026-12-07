@@ -110,10 +110,10 @@ func TestStreamingMarkdownRendersClosedBlocks(t *testing.T) {
 	m.screen.width = 100
 	m, _ = drive(t, m, tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
 	m, _ = drive(t, m, tea.BackgroundColorMsg{Color: color.Black})
-	m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"# Title\n\nsome text\n\npartial **bo"}`)})
+	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
+	m, _ = drive(t, m, newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)))
+	m, _ = drive(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"# Title\n\nsome text\n\npartial **bo"}`)))
 	var rows []string
 	for _, entry := range m.out.entries {
 		rows = append(rows, entry.text)
@@ -144,8 +144,8 @@ func answerThread(t *testing.T) model {
 	m.screen.width = 60
 	m, _ = drive(t, m, tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
 	m, _ = drive(t, m, tea.BackgroundColorMsg{Color: color.Black})
-	m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)})
+	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
+	m, _ = drive(t, m, newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)))
 	return m
 }
 
@@ -158,9 +158,9 @@ func TestAnswerTextEqualsSanitizedFinal(t *testing.T) {
 	for _, deltas := range splits {
 		m := answerThread(t)
 		for _, delta := range deltas {
-			m, _ = drive(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"` + delta + `"}`)})
+			m, _ = drive(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"`+delta+`"}`)))
 		}
-		m, _ = drive(t, m, notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":"a\u001b[31mred\n\nafter"}}`)})
+		m, _ = drive(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":"a\u001b[31mred\n\nafter"}}`)))
 		var rows []string
 		for _, entry := range m.out.entries {
 			rows = append(rows, entry.text)
@@ -188,8 +188,8 @@ func TestDockHeightStableWhileAnswerStreams(t *testing.T) {
 	for _, size := range []tea.WindowSizeMsg{{Width: 40, Height: 8}, {Width: 100, Height: 24}} {
 		m := newTestModel(nil, Options{})
 		m, _ = drive(t, m, size)
-		m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
-		m, _ = drive(t, m, notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)})
+		m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
+		m, _ = drive(t, m, newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)))
 		rows := func() int { return strings.Count(strings.Join(m.dockLines(), "\n"), "\n") + 1 }
 		height := rows()
 		for i := range 200 {
@@ -197,7 +197,7 @@ func TestDockHeightStableWhileAnswerStreams(t *testing.T) {
 			if i%7 == 0 {
 				delta += "\n```go\n"
 			}
-			m, _ = drive(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, delta))})
+			m, _ = drive(t, m, newNotification("item/agentMessage/delta", []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, delta))))
 			if got := rows(); got != height {
 				t.Fatalf("width %d: dock height after delta %d = %d, want %d", size.Width, i, got, height)
 			}
@@ -209,7 +209,7 @@ func TestAnswerTailKeepsNewestCharsOfOversizedUTF8Line(t *testing.T) {
 	t.Parallel()
 	m := answerThread(t)
 	line := "HEADMARKER-" + strings.Repeat("é", 40000) + "TAILMARKER-☃"
-	m = rawUpdate(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, line))})
+	m = rawUpdate(t, m, newNotification("item/agentMessage/delta", []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, line))))
 	tail := m.liveItem("t1", "turn-1", "a1").tail()
 	if !strings.HasSuffix(tail, "TAILMARKER-☃") {
 		t.Fatalf("oversized line tail is %d bytes, want the newest chars ending in the tail marker", len(tail))
@@ -229,7 +229,7 @@ func TestAnswerDropsUnterminatedControlWithBoundedState(t *testing.T) {
 	t.Parallel()
 	m := answerThread(t)
 	send := func(delta string) {
-		m = rawUpdate(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"` + delta + `"}`)})
+		m = rawUpdate(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"`+delta+`"}`)))
 	}
 	unterminated := func(payload string) {
 		send(`\u001b]0;`)
@@ -286,7 +286,7 @@ func TestAnswerDropsTerminatorAtFragmentEnd(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			m := answerThread(t)
 			for _, delta := range tc.fragments {
-				m = rawUpdate(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"` + delta + `"}`)})
+				m = rawUpdate(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"`+delta+`"}`)))
 			}
 			item := m.liveItem("t1", "turn-1", "a1")
 			suffix := tc.fragments[len(tc.fragments)-1]
@@ -304,7 +304,7 @@ func TestAnswerPendingStaysBoundedAfterHugeCompleteFragment(t *testing.T) {
 	t.Parallel()
 	m := answerThread(t)
 	visible := strings.Repeat("complete line of text\n", 10000)
-	m = rawUpdate(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, visible))})
+	m = rawUpdate(t, m, newNotification("item/agentMessage/delta", []byte(fmt.Sprintf(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":%q}`, visible))))
 	item := m.liveItem("t1", "turn-1", "a1")
 	if got := len(item.pending); got > pendingLimit {
 		t.Fatalf("pending after huge visible fragment is %d bytes, want at most %d", got, pendingLimit)
@@ -316,7 +316,7 @@ func TestAnswerPendingStaysBoundedAfterHugeCompleteFragment(t *testing.T) {
 		t.Fatalf("huge visible fragment kept %d bytes, want %d", len(got), len(visible))
 	}
 	controls := strings.Repeat(`\u001b[31mX\u001b[0m\n`, 20000)
-	m = rawUpdate(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"` + controls + `"}`)})
+	m = rawUpdate(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"`+controls+`"}`)))
 	item = m.liveItem("t1", "turn-1", "a1")
 	if got := len(item.pending); got > pendingLimit {
 		t.Fatalf("pending after huge control fragment is %d bytes, want at most %d", got, pendingLimit)

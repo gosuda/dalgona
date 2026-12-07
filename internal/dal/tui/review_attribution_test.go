@@ -42,7 +42,7 @@ func judgedNotificationWith(t *testing.T, method string, members map[string]any)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return notificationMsg{method: method, params: raw}
+	return newNotification(method, raw)
 }
 
 func assertOrdered(t *testing.T, text string, parts ...string) {

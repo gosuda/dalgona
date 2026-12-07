@@ -130,7 +130,7 @@ func newLifeHarness(t *testing.T, seed uint64) *lifeHarness {
 	h.m = newTestModel(lifeServer{h: h}, Options{})
 	h.m.conn.clock = func() time.Time { return h.now }
 	h.send("size", tea.WindowSizeMsg{Width: 100, Height: 30})
-	h.send("thread t1", notificationMsg{method: "thread/started", params: []byte("{\"thread\":{\"id\":\"t1\",\"name\":\"demo\",\"preview\":\"\",\"status\":{\"type\":\"idle\"},\"turns\":[]}}")})
+	h.send("thread t1", newNotification("thread/started", []byte("{\"thread\":{\"id\":\"t1\",\"name\":\"demo\",\"preview\":\"\",\"status\":{\"type\":\"idle\"},\"turns\":[]}}")))
 	return h
 }
 
@@ -524,7 +524,7 @@ func (h *lifeHarness) deliver(event lifeEvent, how string) {
 		request.resolved, request.open = true, false
 	}
 	h.observe(event)
-	h.send(fmt.Sprintf("%s %s %s", how, event.method, event.params), notificationMsg{method: event.method, params: []byte(event.params)})
+	h.send(fmt.Sprintf("%s %s %s", how, event.method, event.params), newNotification(event.method, []byte(event.params)))
 }
 
 func (h *lifeHarness) touch(event lifeEvent) {

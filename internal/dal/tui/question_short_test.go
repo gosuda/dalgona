@@ -13,7 +13,7 @@ func shortQuestionModel(t *testing.T, width, height int) model {
 	t.Helper()
 	m := newTestModel(nil, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: height})
-	m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
+	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
 	m, _ = drive(t, m, questionRequest(make(chan requestAnswer, 1), questionParamsJSON))
 	if len(m.approvals) != 1 || m.approvals[0].card == nil {
 		t.Fatalf("question was not queued: %#v", m.approvals)

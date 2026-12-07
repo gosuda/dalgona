@@ -47,7 +47,7 @@ type effortHandler struct {
 
 func (h *effortHandler) Notification(method string, params jsontext.Value) {
 	select {
-	case h.notes <- notificationMsg{method: method, params: append(jsontext.Value(nil), params...)}:
+	case h.notes <- newNotification(method, params):
 	case <-h.done:
 	}
 }

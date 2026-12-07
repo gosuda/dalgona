@@ -39,7 +39,7 @@ func TestCarriageReturnSplitAcrossDeltasRendersAsOneDelta(t *testing.T) {
 		for _, delta := range deltas {
 			m, _ = drive(t, m, agentDelta("a1", delta))
 		}
-		m, _ = drive(t, m, notificationMsg{method: "item/completed", params: []byte(final)})
+		m, _ = drive(t, m, newNotification("item/completed", []byte(final)))
 		return stripANSI(committedText(m))
 	}
 	whole := run("line one\r\nline two\n\nend")

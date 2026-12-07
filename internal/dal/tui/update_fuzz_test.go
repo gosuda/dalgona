@@ -204,7 +204,7 @@ func fuzzPastes() []string {
 }
 
 func fuzzNote(method, params string) notificationMsg {
-	return notificationMsg{method: method, params: []byte(params)}
+	return newNotification(method, []byte(params))
 }
 
 var fuzzDeltaEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`, "\r", `\r`, "\x1b", `\u001b`)

@@ -17,12 +17,12 @@ import (
 )
 
 func correctionWarning(threadID, requestID, field string) notificationMsg {
-	return notificationMsg{method: "warning", params: []byte(`{"threadId":"` + threadID + `","message":"invalid text: ` + field +
-		`: disallowed_control","requestId":"` + requestID + `","reason":"disallowed_control","field":"` + field + `"}`)}
+	return newNotification("warning", []byte(`{"threadId":"`+threadID+`","message":"invalid text: `+field+
+		`: disallowed_control","requestId":"`+requestID+`","reason":"disallowed_control","field":"`+field+`"}`))
 }
 
 func requestResolved(threadID, requestID, resolution string) notificationMsg {
-	return notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"` + threadID + `","requestId":"` + requestID + `","resolution":"` + resolution + `"}`)}
+	return newNotification("serverRequest/resolved", []byte(`{"threadId":"`+threadID+`","requestId":"`+requestID+`","resolution":"`+resolution+`"}`))
 }
 
 func openQuestionWith(t *testing.T, client caller, data string) (model, chan requestAnswer) {

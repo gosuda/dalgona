@@ -282,7 +282,7 @@ func userMessageCompleted(t *testing.T, text string) notificationMsg {
 	if err != nil {
 		t.Fatalf("encode item/completed: %v", err)
 	}
-	return notificationMsg{method: "item/completed", params: params}
+	return newNotification("item/completed", params)
 }
 
 func TestCorpusVectorsKeepTheirScalarsInTheComposer(t *testing.T) {
@@ -415,5 +415,5 @@ func TestCorpusInvalidEncodingsNeverEnterTheDraftOrHistory(t *testing.T) {
 }
 
 func corpusCompletedJSON(text string) notificationMsg {
-	return notificationMsg{method: "item/completed", params: jsontext.Value(`{"threadId":"t1","turnId":"turn-1","item":{"type":"userMessage","id":"u1","text":` + text + `}}`)}
+	return newNotification("item/completed", jsontext.Value(`{"threadId":"t1","turnId":"turn-1","item":{"type":"userMessage","id":"u1","text":`+text+`}}`))
 }

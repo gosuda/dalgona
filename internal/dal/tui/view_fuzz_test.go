@@ -345,7 +345,7 @@ func (s *viewSession) steady(msg tea.Msg) {
 }
 
 func (s *viewSession) note(method, params string) notificationMsg {
-	return notificationMsg{method: method, params: []byte(params)}
+	return newNotification(method, []byte(params))
 }
 
 func (s *viewSession) delta(method, itemID, text string) notificationMsg {

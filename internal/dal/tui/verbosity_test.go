@@ -25,7 +25,7 @@ func holdPrints(m model) model {
 func notifyTurn(t *testing.T, m model, method, status string) model {
 	t.Helper()
 	params := []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"` + status + `"}}`)
-	return rawUpdate(t, m, notificationMsg{method: method, params: params})
+	return rawUpdate(t, m, newNotification(method, params))
 }
 
 func numberedLines(n int) string {
@@ -84,7 +84,7 @@ func thinkingRow(t *testing.T, m model) model {
 	t.Helper()
 	for _, delta := range []string{"a\n", "b\n", "c\n"} {
 		params := []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"r1","delta":` + strconv.Quote(delta) + `}`)
-		m = rawUpdate(t, m, notificationMsg{method: "item/reasoning/textDelta", params: params})
+		m = rawUpdate(t, m, newNotification("item/reasoning/textDelta", params))
 	}
 	m = notifyItem(t, m, "item/completed", `{"type":"reasoning","id":"r1","status":"completed"}`)
 	assertContains(t, stripANSI(strings.Join(m.out.pending, "\n")), "Thinking · 3 lines · ctrl+o")
@@ -166,7 +166,7 @@ func TestReasoningTailThenOneRow(t *testing.T) {
 	m := verbosityModel(t, "medium")
 	for _, delta := range []string{"a\n", "b\n", "c\n"} {
 		params := []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"r1","delta":` + strconv.Quote(delta) + `}`)
-		m = rawUpdate(t, m, notificationMsg{method: "item/reasoning/textDelta", params: params})
+		m = rawUpdate(t, m, newNotification("item/reasoning/textDelta", params))
 		if len(m.out.pending) != 0 || len(m.out.entries) != 0 {
 			t.Fatalf("a delta printed before the item completed: pending %q, entries %d", m.out.pending, len(m.out.entries))
 		}

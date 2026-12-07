@@ -36,7 +36,7 @@ func blockedDraw(gate <-chan struct{}, art string) drawFunc {
 }
 
 func agentStarted(id string) notificationMsg {
-	return notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"` + id + `","text":""}}`)}
+	return newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"`+id+`","text":""}}`))
 }
 
 func agentDelta(id, delta string) notificationMsg {
@@ -44,7 +44,7 @@ func agentDelta(id, delta string) notificationMsg {
 	if err != nil {
 		panic(err)
 	}
-	return notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"` + id + `","delta":` + string(quoted) + `}`)}
+	return newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"`+id+`","delta":`+string(quoted)+`}`))
 }
 
 type diagramRun struct {
@@ -493,7 +493,7 @@ func agentCompleted(id, text string) notificationMsg {
 	if err != nil {
 		panic(err)
 	}
-	return notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"agentMessage","id":"` + id + `","text":` + string(quoted) + `}}`)}
+	return newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"agentMessage","id":"`+id+`","text":`+string(quoted)+`}}`))
 }
 
 func TestDiagramRedeliveredItemPrintsOnce(t *testing.T) {

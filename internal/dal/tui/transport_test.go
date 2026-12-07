@@ -179,7 +179,7 @@ func decodeNote(t *testing.T, note string) notificationMsg {
 	if err := json.Unmarshal([]byte(note), &envelope); err != nil {
 		t.Fatal(err)
 	}
-	return notificationMsg{method: envelope.Method, params: envelope.Params}
+	return newNotification(envelope.Method, envelope.Params)
 }
 
 func TestResizeAcrossAReconnectKeepsTheFrameAndCatchesUp(t *testing.T) {

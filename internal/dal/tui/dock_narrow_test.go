@@ -40,7 +40,7 @@ func narrowRunningModel(t *testing.T, width int) model {
 func narrowRetryModel(t *testing.T, width int) model {
 	t.Helper()
 	m := narrowRunningModel(t, width)
-	m, _ = drive(t, m, notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":124000}`)})
+	m, _ = drive(t, m, newNotification("dalgona/retry/wait", []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":124000}`)))
 	return m
 }
 

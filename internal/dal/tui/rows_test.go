@@ -52,14 +52,14 @@ func rowModel(t *testing.T, width int) model {
 	m := newModel(nil, Options{}, nil)
 	m = rawUpdate(t, m, tea.WindowSizeMsg{Width: width, Height: 24})
 	m = settleFrames(m)
-	m = rawUpdate(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
+	m = rawUpdate(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
 	return settleFrames(m)
 }
 
 func notifyItem(t *testing.T, m model, method, item string) model {
 	t.Helper()
 	params := []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":` + item + `}`)
-	return rawUpdate(t, m, notificationMsg{method: method, params: params})
+	return rawUpdate(t, m, newNotification(method, params))
 }
 
 func fixtureItemKey(id string) string {
@@ -80,7 +80,7 @@ func entryText(t *testing.T, m model, key string) string {
 func TestCommittedRowPrintedOnce(t *testing.T) {
 	t.Parallel()
 	m := rowModel(t, 80)
-	completed := notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":3,"item":{"type":"commandExecution","id":"i1","command":"go vet ./...","cwd":"/work","status":"completed","aggregatedOutput":"","exitCode":0}}`)}
+	completed := newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":3,"item":{"type":"commandExecution","id":"i1","command":"go vet ./...","cwd":"/work","status":"completed","aggregatedOutput":"","exitCode":0}}`))
 	m = rawUpdate(t, m, completed)
 	m = settleFrames(m)
 	m = rawUpdate(t, m, completed)
@@ -105,7 +105,7 @@ func TestCommitSplitsByHeight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m = rawUpdate(t, m, notificationMsg{method: "item/completed", params: params})
+	m = rawUpdate(t, m, newNotification("item/completed", params))
 	bound := m.screen.height - len(m.dockLines())
 	if bound != 5 {
 		t.Fatalf("bound = %d, want 5 for an 8-row window with a 3-row dock", bound)
@@ -436,7 +436,7 @@ func TestStatusCommandTailKeepsNewestBeyondCap(t *testing.T) {
 	m := rowModel(t, 100)
 	m = notifyItem(t, m, "item/started", `{"type":"commandExecution","id":"c1","command":"seq","cwd":"/work","status":"inProgress"}`)
 	delta := func(text string) notificationMsg {
-		return notificationMsg{method: "item/commandExecution/outputDelta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","delta":` + strconv.Quote(text) + `}`)}
+		return newNotification("item/commandExecution/outputDelta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","delta":`+strconv.Quote(text)+`}`))
 	}
 	m = rawUpdate(t, m, delta("HEAD-START-AAA\n"))
 	for range 70 {

@@ -12,7 +12,7 @@ import (
 )
 
 func reviewThreadStarted() notificationMsg {
-	return notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)}
+	return newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`))
 }
 
 func reviewModel(t *testing.T, width, lines int) model {
@@ -237,18 +237,18 @@ func TestReviewHeaderCountsHeldRows(t *testing.T) {
 }
 
 func judgedToolNotification(verdict, summary string) notificationMsg {
-	return notificationMsg{method: "dalgona/tool/judged", params: []byte(
-		`{"threadId":"t1","turnId":"turn-1","itemId":"call_7","verdict":"` + verdict + `","summary":"` + summary + `","paths":["a.go"]}`)}
+	return newNotification("dalgona/tool/judged", []byte(
+		`{"threadId":"t1","turnId":"turn-1","itemId":"call_7","verdict":"`+verdict+`","summary":"`+summary+`","paths":["a.go"]}`))
 }
 
 func judgedToolNotificationIn(turn, item, verdict, summary string) notificationMsg {
-	return notificationMsg{method: "dalgona/tool/judged", params: []byte(
-		`{"threadId":"t1","turnId":"` + turn + `","itemId":"` + item + `","verdict":"` + verdict + `","summary":"` + summary + `","paths":["a.go"]}`)}
+	return newNotification("dalgona/tool/judged", []byte(
+		`{"threadId":"t1","turnId":"`+turn+`","itemId":"`+item+`","verdict":"`+verdict+`","summary":"`+summary+`","paths":["a.go"]}`))
 }
 
 func judgedTurnNotification(verdict, summary string) notificationMsg {
-	return notificationMsg{method: "dalgona/turn/judged", params: []byte(
-		`{"threadId":"t1","turnId":"turn-1","verdict":"` + verdict + `","summary":"` + summary + `","paths":["a.go"]}`)}
+	return newNotification("dalgona/turn/judged", []byte(
+		`{"threadId":"t1","turnId":"turn-1","verdict":"`+verdict+`","summary":"`+summary+`","paths":["a.go"]}`))
 }
 
 func TestJudgedToolRowKeyIsTurnScoped(t *testing.T) {

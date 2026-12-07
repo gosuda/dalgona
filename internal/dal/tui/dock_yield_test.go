@@ -14,11 +14,11 @@ import (
 )
 
 func promptEcho(text string) notificationMsg {
-	return notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"userMessage","id":"u1","clientId":null,"content":[{"type":"text","text":"` + text + `","text_elements":[]}]}}`)}
+	return newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"userMessage","id":"u1","clientId":null,"content":[{"type":"text","text":"`+text+`","text_elements":[]}]}}`))
 }
 
 func turnStartedMsg() notificationMsg {
-	return notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)}
+	return newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`))
 }
 
 func transcriptRows(run *emulatedRun) []string {
