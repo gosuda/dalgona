@@ -143,6 +143,7 @@ type liveState struct {
 	planTurn   string
 	patches    map[patchKey][]rpc.FileChange
 	resolved   map[requestKey]struct{}
+	caughtUp   string
 }
 
 type inputState struct {

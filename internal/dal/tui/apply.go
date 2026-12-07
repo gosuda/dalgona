@@ -528,7 +528,7 @@ func (m *model) applyDelta(method string, params jsontext.Value) error {
 	if !m.acceptThread(delta.threadID) || m.otherTurn(delta.turnID) {
 		return nil
 	}
-	item := m.liveItem(delta.threadID, delta.turnID, delta.itemID)
+	item := m.deltaItem(delta.threadID, delta.turnID, delta.itemID)
 	if item == nil {
 		return nil
 	}
@@ -547,6 +547,18 @@ func (m *model) applyDelta(method string, params jsontext.Value) error {
 	item.tailMark = len(item.streamed())
 	item.noteTail(frag)
 	return nil
+}
+
+func (m *model) deltaItem(threadID, turnID, id string) *liveItem {
+	if m.live.byID == nil {
+		m.rebuildLiveIndex()
+	}
+	_, known := m.live.byID[id]
+	item := m.liveItem(threadID, turnID, id)
+	if item != nil && !known && m.live.caughtUp != "" && cmp.Or(turnID, m.thread.turnID) == m.live.caughtUp {
+		item.gapped = true
+	}
+	return item
 }
 
 func deltaType(method string) string {
@@ -657,6 +669,7 @@ func (m *model) setThread(id string) {
 	m.live.plan = nil
 	m.live.retryUntil = time.Time{}
 	m.live.resolved = nil
+	m.live.caughtUp = ""
 	m.forgetUnshownPatches()
 	m.thread.effort = ""
 	m.thread.usage = rpc.ThreadTokenUsage{}

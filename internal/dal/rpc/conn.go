@@ -40,12 +40,16 @@ type Conn struct {
 	admit          func() bool
 	clientHandler  ClientHandler
 	clientMessages chan envelope
+	dispatched     chan struct{}
+	ordered        bool
+	received       chan struct{}
 	pending        map[string]*pendingCall
 	mu             sync.Mutex
 	ids            uint64
 	queue          *outQueue
 	closed         chan struct{}
 	once           sync.Once
+	transportOnce  sync.Once
 	closeErr       error
 	handlers       sync.WaitGroup
 	remote         string
@@ -110,7 +114,7 @@ func newConnection(ctx context.Context, rwc io.ReadWriteCloser, handler Handler)
 		ctx = context.Background()
 	}
 	admit, _ := ctx.Value(deviceAdmissionKey{}).(func() bool)
-	return &Conn{ReadWriteCloser: rwc, ctx: ctx, handler: handler, admit: admit, pending: make(map[string]*pendingCall), queue: newOutQueue(), closed: make(chan struct{}), remote: peerName(rwc)}
+	return &Conn{ReadWriteCloser: rwc, ctx: ctx, handler: handler, admit: admit, pending: make(map[string]*pendingCall), queue: newOutQueue(), closed: make(chan struct{}), received: make(chan struct{}), remote: peerName(rwc)}
 }
 
 func (c *Conn) start() {
@@ -126,6 +130,8 @@ func Dial(ctx context.Context, rwc io.ReadWriteCloser, h ClientHandler) *Conn {
 	c.cancel = cancel
 	c.clientHandler = h
 	c.clientMessages = make(chan envelope, ClientDispatchQueueSize)
+	c.dispatched = make(chan struct{})
+	c.ordered, _ = ctx.Value(orderedRequestsKey{}).(bool)
 	go c.clientDispatchLoop()
 	c.start()
 	return c
@@ -201,6 +207,9 @@ func (c *Conn) roundTrip(ctx context.Context, out outgoing, result any) (bool, e
 	case <-c.closed:
 		c.removePending(key)
 		return true, io.ErrClosedPipe
+	case <-c.received:
+		c.removePending(key)
+		return true, io.ErrClosedPipe
 	case r := <-pc.ch:
 		defer close(pc.done)
 		if r.err != nil {
@@ -251,14 +260,20 @@ func (c *Conn) Close() error {
 			c.cancel()
 		}
 		close(c.closed)
-		if err := c.ReadWriteCloser.Close(); err != nil {
-			c.closeErr = fmt.Errorf("close rpc connection: %w", err)
-		}
+		c.closeTransport()
 		c.mu.Lock()
 		c.pending = make(map[string]*pendingCall)
 		c.mu.Unlock()
 	})
 	return c.closeErr
+}
+
+func (c *Conn) closeTransport() {
+	c.transportOnce.Do(func() {
+		if err := c.ReadWriteCloser.Close(); err != nil {
+			c.closeErr = fmt.Errorf("close rpc connection: %w", err)
+		}
+	})
 }
 
 func (c *Conn) nextID() uint64 { c.mu.Lock(); defer c.mu.Unlock(); c.ids++; return c.ids }
@@ -293,8 +308,20 @@ func (c *Conn) readLoop() {
 		c.dispatch(e)
 	}
 	c.logReadFailure(s.Err())
+	c.finishRead()
+}
+
+func (c *Conn) finishRead() {
+	close(c.received)
 	if c.handler != nil {
 		c.drainAfterRead()
+	}
+	if c.clientMessages != nil {
+		close(c.clientMessages)
+		select {
+		case <-c.dispatched:
+		case <-c.closed:
+		}
 	}
 	if err := c.Close(); err != nil {
 		slog.Debug("rpc: close after read failure", "error", err)
@@ -453,9 +480,13 @@ func (c *Conn) reply(id, result jsontext.Value, handlerErr error) {
 }
 
 func (c *Conn) clientDispatchLoop() {
+	defer close(c.dispatched)
 	for {
 		select {
-		case e := <-c.clientMessages:
+		case e, open := <-c.clientMessages:
+			if !open {
+				return
+			}
 			if len(e.ID) > 0 {
 				c.dispatchClientRequest(e)
 				continue
@@ -476,6 +507,9 @@ func (c *Conn) dispatchClientRequest(e envelope) {
 	ctx, cancel := context.WithCancel(c.ctx)
 	ctx = context.WithValue(ctx, requestIDKey{}, e.ID)
 	ctx = context.WithValue(ctx, responderKey{}, func(result any) error { return c.respond(e.ID, result) })
+	delivered := make(chan struct{})
+	deliver := sync.OnceFunc(func() { close(delivered) })
+	ctx = context.WithValue(ctx, deliveredKey{}, deliver)
 	key := string(e.ID)
 	entry := &clientReq{cancel: cancel}
 	c.clientReqMu.Lock()
@@ -489,6 +523,7 @@ func (c *Conn) dispatchClientRequest(e envelope) {
 	c.clientReqMu.Unlock()
 	c.handlers.Go(func() {
 		defer func() {
+			deliver()
 			cancel()
 			c.clientReqMu.Lock()
 			if c.clientReqs[key] == entry {
@@ -498,6 +533,12 @@ func (c *Conn) dispatchClientRequest(e envelope) {
 		}()
 		c.handleClientRequest(ctx, e)
 	})
+	if c.ordered {
+		select {
+		case <-delivered:
+		case <-c.closed:
+		}
+	}
 }
 
 func (c *Conn) cancelClientRequest(e envelope) {
@@ -649,11 +690,19 @@ func (c *Conn) writeLoop() {
 			return
 		}
 		if _, writeErr := c.Write(append(b, '\n')); writeErr != nil {
-			if closeErr := c.Close(); closeErr != nil {
-				slog.Debug("rpc: close after write failure", "error", closeErr, "writeError", writeErr)
-			}
+			c.writeFailed(writeErr)
 			return
 		}
+	}
+}
+
+func (c *Conn) writeFailed(writeErr error) {
+	if c.clientMessages != nil {
+		c.closeTransport()
+		return
+	}
+	if closeErr := c.Close(); closeErr != nil {
+		slog.Debug("rpc: close after write failure", "error", closeErr, "writeError", writeErr)
 	}
 }
 
@@ -983,6 +1032,21 @@ func writeJSONToken(encoder *jsontext.Encoder, token jsontext.Token) error {
 type requestIDKey struct{}
 
 type responderKey struct{}
+
+type (
+	orderedRequestsKey struct{}
+	deliveredKey       struct{}
+)
+
+func WithOrderedRequests(ctx context.Context) context.Context {
+	return context.WithValue(ctx, orderedRequestsKey{}, true)
+}
+
+func Delivered(ctx context.Context) {
+	if deliver, ok := ctx.Value(deliveredKey{}).(func()); ok {
+		deliver()
+	}
+}
 
 var ErrResponded = errors.New("rpc: the request handler sent its own responses")
 

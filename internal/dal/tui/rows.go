@@ -68,6 +68,7 @@ type liveItem struct {
 	blocks     int
 	streamTail string
 	children   []string
+	gapped     bool
 }
 
 func (l *liveItem) settle(final rpc.Item) rpc.Item {

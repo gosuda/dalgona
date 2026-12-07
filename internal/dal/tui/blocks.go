@@ -271,7 +271,9 @@ func (m *model) streamAnswer(threadID string, item *liveItem, raw []byte) {
 	}
 	final, tail := item.split.Feed(string(item.text[before:]))
 	item.streamTail = tail
-	m.commitBlocks(threadID, item, final)
+	if !item.gapped {
+		m.commitBlocks(threadID, item, final)
+	}
 }
 
 func (l *liveItem) setPending(rest []byte) {
@@ -504,7 +506,10 @@ func paramEnd(buf []byte, j int) (int, bool) {
 
 func (m *model) finishAnswer(threadID string, item *liveItem, final string) {
 	var blocks []block
-	if streamed := string(item.text); strings.HasPrefix(final, streamed) {
+	if item.gapped {
+		item.split, item.gapped = blockSplitter{}, false
+		blocks, _ = item.split.Feed(final)
+	} else if streamed := string(item.text); strings.HasPrefix(final, streamed) {
 		blocks, _ = item.split.Feed(final[len(streamed):])
 	}
 	blocks = append(blocks, item.split.Close()...)

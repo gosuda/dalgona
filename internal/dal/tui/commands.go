@@ -886,6 +886,7 @@ func (m *model) settleResumedItems(items []turnItem) {
 }
 
 func (m *model) restoreActiveTurn(response *resumedThread) {
+	m.live.caughtUp = ""
 	for _, turn := range response.Thread.Turns {
 		if turn.Status != "inProgress" {
 			m.markTurnEnded(turn.ID)
@@ -893,6 +894,7 @@ func (m *model) restoreActiveTurn(response *resumedThread) {
 		}
 		m.thread.turnID = turn.ID
 		m.thread.turnEffort = response.turnEffort
+		m.live.caughtUp = turn.ID
 	}
 	if m.thread.turnID == "" || m.turnEnded(m.live.planTurn) {
 		m.live.plan = nil

@@ -333,6 +333,8 @@ The warning reaches only the connection whose response failed the check.
 `rpc.ClientResponder` gives a client request handler that retained sender.
 A handler that answers through it returns `rpc.ErrResponded`, and the connection then sends nothing more for that request.
 The handler's context ends when `serverRequest/resolved` names its request.
+A client that dials with `rpc.WithOrderedRequests` gets its messages in arrival order. Its dispatch loop waits until the request handler calls `rpc.Delivered` or returns, and then it dispatches the next message. A handler on such a client MUST call `rpc.Delivered` before it waits for a person.
+When the server closes the connection, each pending call of the client fails at once. The client delivers each message that it read before `Done` closes.
 
 A client MUST answer `{"answers": {}}` to dismiss the questions. Any other error response MUST mean that the window cannot answer.
 
