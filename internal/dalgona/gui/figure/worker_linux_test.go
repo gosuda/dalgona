@@ -83,6 +83,9 @@ func TestWorkerChildHoldsOnlyItsThreePipes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer journal.Close()
+	if _, _, errno := syscall.Syscall(syscall.SYS_FCNTL, journal.Fd(), syscall.F_SETFD, 0); errno != 0 {
+		t.Fatalf("clear close-on-exec on the journal: %v", errno)
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

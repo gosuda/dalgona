@@ -585,6 +585,7 @@ The parent MUST launch it before any GUI, daemon, or credential initialization o
 Invocation without valid inherited worker pipes MUST fail before that initialization.
 The child MUST receive framed requests over inherited pipes and return framed typed results.
 It MUST receive no daemon credentials, journal handles, terminal descriptors, or environment secrets.
+On Unix, the parent MUST mark each other open descriptor close-on-exec before it starts the child, so that the child holds only its three pipes.
 
 The worker protocol MUST use a four-byte little-endian frame length followed by a typed envelope and an optional binary payload.
 The envelope MUST use the repository's JSON codec and contain its own bounded byte length.
