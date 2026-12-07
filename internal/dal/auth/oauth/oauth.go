@@ -128,8 +128,11 @@ func cloneProvider(provider Provider) Provider {
 	return provider
 }
 
+const callbackDrain = 5 * time.Second
+
 type callbackServer struct {
 	server   *http.Server
+	served   chan struct{}
 	redirect string
 	result   chan callbackResult
 }
@@ -184,10 +187,12 @@ func startCallback(provider Provider, expectedState string) (*callbackServer, er
 		Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
 		WriteTimeout: 15 * time.Second, IdleTimeout: 30 * time.Second,
 	}
+	served := make(chan struct{})
 	go func() {
+		defer close(served)
 		_ = server.Serve(listener)
 	}()
-	return &callbackServer{server: server, redirect: redirect, result: result}, nil
+	return &callbackServer{server: server, served: served, redirect: redirect, result: result}, nil
 }
 
 func listenCallback(provider Provider, host string) (net.Listener, error) {
@@ -206,8 +211,15 @@ func listenCallback(provider Provider, host string) (net.Listener, error) {
 	return nil, fmt.Errorf("oauth callback listen: %w", errors.Join(listenErrors...))
 }
 
-func (callback *callbackServer) Close() error {
-	if err := callback.server.Close(); err != nil {
+func (callback *callbackServer) Close(ctx context.Context) error {
+	drain, cancel := context.WithTimeout(context.WithoutCancel(ctx), callbackDrain)
+	defer cancel()
+	err := callback.server.Shutdown(drain)
+	if err != nil {
+		err = errors.Join(err, callback.server.Close())
+	}
+	<-callback.served
+	if err != nil {
 		return fmt.Errorf("close oauth callback: %w", err)
 	}
 	return nil
@@ -224,7 +236,7 @@ func PKCE(ctx context.Context, provider Provider, open func(string) error, paste
 	if err != nil {
 		return Token{}, err
 	}
-	defer func() { _ = callback.Close() }()
+	defer func() { _ = callback.Close(ctx) }()
 	authURL, err := authorizationURL(provider, callback.redirect, parameters.challenge, parameters.state)
 	if err != nil {
 		return Token{}, err

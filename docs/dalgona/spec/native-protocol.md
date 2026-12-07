@@ -751,6 +751,7 @@ Client polling of `auth/status` never causes a second upstream poll or exchange.
 
 Transactions belong to one connection and credential target.
 Cancellation or connection closure stops their workers and callback listeners.
+A browser callback login MUST NOT report success before the callback listener has sent its response and closed.
 A token commit that already completed remains successful and is discoverable through the provider descriptor.
 The client MUST NOT interpret a lost success response as proof that credentials were not saved.
 

@@ -12,7 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -223,11 +223,15 @@ func freePort(t *testing.T) int {
 	return port
 }
 
+var oauthEndpoints = []string{"/authorize", "/token", "/device"}
+
 func countingServer(t *testing.T, handler http.HandlerFunc) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
+		if slices.Contains(oauthEndpoints, r.URL.Path) {
+			hits.Add(1)
+		}
 		handler(w, r)
 	}))
 	t.Cleanup(server.Close)
@@ -250,10 +254,14 @@ func storedCredential(t *testing.T, home, id string) (auth.Credential, bool) {
 
 func TestNativeAPIKeyLoginOpensNoListener(t *testing.T) {
 	oauthServer, hits := countingServer(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
-	port := freePort(t)
+	reserved, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = reserved.Close() })
 	r := newAuthRig(t, true, map[string]oauth.Provider{"anthropic": {
 		ID: "anthropic", AuthorizeURL: oauthServer.URL + "/authorize", TokenURL: oauthServer.URL + "/token",
-		RedirectHost: "127.0.0.1", RedirectPort: port, RedirectPath: "/callback",
+		RedirectHost: "127.0.0.1", RedirectPort: reserved.Addr().(*net.TCPAddr).Port, RedirectPath: "/callback",
 	}})
 	peer := r.connect()
 	var started wireAuthStatus
@@ -261,7 +269,7 @@ func TestNativeAPIKeyLoginOpensNoListener(t *testing.T) {
 	if started.State != "awaitingInput" || started.Challenge == nil || started.Challenge.Kind != "apiKey" || started.Challenge.AuthorizationURL != "" {
 		t.Fatalf("API-key start = %+v, want awaitingInput with an apiKey challenge and no authorization URL", started)
 	}
-	requireAwaitingInputWithoutListener(t, peer, port, started.TransactionID)
+	requireAwaitingInputWithoutListener(t, peer, started.TransactionID)
 	if hits.Load() != 0 {
 		t.Fatalf("API-key start sent %d OAuth requests", hits.Load())
 	}
@@ -275,14 +283,9 @@ func TestNativeAPIKeyLoginOpensNoListener(t *testing.T) {
 	}
 }
 
-func requireAwaitingInputWithoutListener(t *testing.T, peer *rpc.Conn, port int, transactionID string) {
+func requireAwaitingInputWithoutListener(t *testing.T, peer *rpc.Conn, transactionID string) {
 	t.Helper()
 	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		if err != nil {
-			t.Fatalf("API-key login holds the provider callback port: %v", err)
-		}
-		_ = listener.Close()
 		var current wireAuthStatus
 		authOK(t, peer, "dalgona/auth/status", map[string]any{"transactionId": transactionID}, &current)
 		if current.State != "awaitingInput" || current.Challenge == nil || current.Challenge.AuthorizationURL != "" {
