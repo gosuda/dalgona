@@ -128,7 +128,7 @@ func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
 	m.input.composer.SetWidth(msg.Width)
 	m.fitReview()
 	if p := m.settings; p != nil && p.saveErr != "" && !p.saveErrPrinted {
-		p.saveErrPrinted = m.commitOverflow(p.saveErr, p.saveErr)
+		p.saveErrPrinted = m.commitOverflow(p.saveErr, p.saveErr, true)
 	}
 	if !m.noticePrinted {
 		m.commitOverflowNotice()
@@ -621,14 +621,18 @@ func (m *model) commitOverflowNotice() {
 	if m.notice == "" || !m.noticeShown() {
 		return
 	}
-	m.noticePrinted = m.commitOverflow(m.notice, m.noticeLine())
+	m.noticePrinted = m.commitOverflow(m.notice, m.noticeLine(), m.noticeError)
 }
 
-func (m *model) commitOverflow(text, line string) bool {
+func (m *model) commitOverflow(text, line string, failed bool) bool {
 	if m.screen.cells(line) <= m.liveFreeWidth() {
 		return false
 	}
-	m.commit(fmt.Sprintf("note:%d", m.noticeN), m.screen.wrap(text, terminalWidth(m.screen.width)))
+	var paint func(string) string
+	if failed {
+		paint = func(part string) string { return m.screen.theme.paintBold(roleFailedText, part) }
+	}
+	m.commit(fmt.Sprintf("note:%d", m.noticeN), append(m.gutterRows(text, paint), ""))
 	m.noticeN++
 	return true
 }

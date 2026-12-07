@@ -205,7 +205,7 @@ func TestEvalRowAtHighShowsCodeLine(t *testing.T) {
 	high.screen.verbosity = "high"
 	assertContains(t, entryText(t, notifyItem(t, high, "item/completed", item), fixtureItemKey("e1")), "Eval", "tools.read(path = 'a')", "ok")
 	medium := notifyItem(t, holdPrints(rowModel(t, 100)), "item/completed", item)
-	assertContains(t, stripANSI(strings.Join(medium.out.pending, "\n")), "Eval · 2 lines of code · Done")
+	assertContains(t, stripANSI(strings.Join(medium.out.pending, "\n")), "Done    Eval 2 lines of code")
 }
 
 func TestVerbositySettingIsApplied(t *testing.T) {

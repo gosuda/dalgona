@@ -149,7 +149,7 @@ func TestApprovalResolvedByAnotherWindowCloses(t *testing.T) {
 			}
 			var notices int
 			for _, entry := range m.out.entries {
-				if stripANSI(entry.text) == notice {
+				if plainRows(entry.text) == notice {
 					notices++
 				}
 			}

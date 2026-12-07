@@ -315,11 +315,22 @@ func diagramLines(draw drawFunc, b block) []string {
 		return diagramSourceCard("diagram "+b.diagram+": render failed · source shown", b)
 	}
 	lines := strings.Split(strings.TrimRight(art, "\n"), "\n")
-	return append([]string{"diagram " + b.diagram + " · " + strconv.Itoa(len(lines)) + " rows"}, lines...)
+	return gutterCard(append([]string{"diagram " + b.diagram + " · " + strconv.Itoa(len(lines)) + " rows"}, lines...))
 }
 
 func diagramSourceCard(head string, b block) []string {
-	return append([]string{head}, strings.Split(b.text, "\n")...)
+	return gutterCard(append([]string{head}, strings.Split(b.text, "\n")...))
+}
+
+func gutterCard(lines []string) []string {
+	out := make([]string, 0, len(lines)+1)
+	for _, line := range lines {
+		if line != "" {
+			line = rowGutter + line
+		}
+		out = append(out, line)
+	}
+	return append(out, "")
 }
 
 func (m *model) takeRenderCommands() tea.Cmd {

@@ -287,7 +287,7 @@ func (m *model) settingsFailed(msg resultMsg) bool {
 		m.settings.saveErr, m.settings.saveErrPrinted = saveErr, false
 	}
 	if !m.settings.saveErrPrinted {
-		m.settings.saveErrPrinted = m.commitOverflow(saveErr, saveErr)
+		m.settings.saveErrPrinted = m.commitOverflow(saveErr, saveErr, true)
 	}
 	return true
 }

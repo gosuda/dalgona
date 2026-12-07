@@ -360,7 +360,7 @@ func (c *questionCard) view(s *screenState, hue, rows, width int) []string {
 		return []string{title, footer[0]}
 	}
 	avail := rows - 1 - len(footer)
-	questionLines := rail(s.wrap(c.text[q].question, max(width-2, 1)), cardRail(s), width, s)
+	questionLines := rail(s.wrap(c.text[q].question, max(width-cardBodyCells, 1)), cardRail(s), width, s)
 	options := c.optionLines(s, width)
 	preview := c.previewLines(s, width)
 	var body []string
@@ -389,8 +389,10 @@ func cardTitle(s *screenState, text string, width int) string {
 	return s.fit(t.paint(roleFaint, "┌ ")+t.paintBold(roleText, s.fit(text, max(width-2, 1))), width)
 }
 
+const cardBodyCells = 4
+
 func cardRail(s *screenState) string {
-	return s.dockTheme().paint(roleFaint, "│ ")
+	return s.dockTheme().paint(roleFaint, "│ ") + "  "
 }
 
 func cursorRail(s *screenState) string {
@@ -596,17 +598,6 @@ func rail(lines []string, prefix string, width int, s *screenState) []string {
 func (c *questionCard) optionLine(s *screenState, width, j int) string {
 	q := c.index
 	question := c.params.Questions[q]
-	picked := c.picked[q][j]
-	mark := "( )"
-	if picked {
-		mark = "(•)"
-	}
-	if question.MultiSelect {
-		mark = "[ ]"
-		if picked {
-			mark = "[x]"
-		}
-	}
 	text := fmt.Sprintf("%d. %s", j+1, c.text[q].labels[j])
 	if j == 0 {
 		text += "  " + s.dockTheme().paintBold(roleAccentText, "Recommended")
@@ -615,7 +606,19 @@ func (c *questionCard) optionLine(s *screenState, width, j int) string {
 	if c.cursor[q] == j {
 		prefix = cursorRail(s)
 	}
-	return s.fit(prefix+mark+" "+text, width)
+	return s.fit(prefix+optionMark(question.MultiSelect, c.picked[q][j])+" "+text, width)
+}
+
+func optionMark(multi, picked bool) string {
+	switch {
+	case multi && picked:
+		return "[x]"
+	case multi:
+		return "[ ]"
+	case picked:
+		return "(•)"
+	}
+	return "( )"
 }
 
 func (c *questionCard) optionLines(s *screenState, width int) []string {
@@ -630,7 +633,7 @@ func (c *questionCard) optionLines(s *screenState, width int) []string {
 		if c.cursor[q] == len(question.Options) {
 			prefix = cursorRail(s)
 		}
-		text := fmt.Sprintf("%d. Other", len(question.Options)+1)
+		text := fmt.Sprintf("%s %d. Other", optionMark(question.MultiSelect, c.typed[q] != ""), len(question.Options)+1)
 		if typed := c.typed[q]; typed != "" {
 			text += ": " + cmp.Or(textinput.DisplayLine(typed), textinput.Exposed(typed))
 		}
@@ -889,7 +892,7 @@ func (m *model) finishQuestion(dismissed bool) {
 		return
 	}
 	card.attempts++
-	m.commit(card.entryKey("question-submission")+":"+strconv.Itoa(card.attempts), card.submissionLines(dismissed))
+	m.commit(card.entryKey("question-submission")+":"+strconv.Itoa(card.attempts), append(m.gutterRows(strings.Join(card.submissionLines(dismissed), "\n"), nil), ""))
 	if dismissed {
 		m.dropApproval(0)
 		return

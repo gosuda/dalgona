@@ -66,7 +66,7 @@ States are `idle`, `running`, `awaiting approval`, `awaiting input`, `interrupte
 
 The state words are `Working`, `Waiting`, `Stopped`, `Failed`, `Offline`, `Ready`, and `Done`. `running` shows `Working`, `awaiting approval` and `awaiting input` show `Waiting`, `interrupted` shows `Stopped`, `disconnected` shows `Offline`, and `idle` is named `Ready`, or `Done` after a completed turn. An idle live row MUST show no state word.
 
-A notice or a settings error cut in the live row MUST also print once as a row with its full text. A notice that a hint, a settings error or a retry wait covers MUST print only once it shows and is cut.
+A notice or a settings error cut in the live row MUST also print once as a row with its full text. That row MUST be bold in the failed-text role for an error notice and a settings error. A notice that a hint, a settings error or a retry wait covers MUST print only once it shows and is cut.
 
 A thread status object maps to a state. `active` with the flag `waitingOnApproval` gives `awaiting approval`. `active` with the flag `waitingOnUserInput` gives `awaiting input`. Any other `active` gives `running`. `systemError` gives `failed`. `idle` and `notLoaded` give `idle`. A turn status maps as follows: `inProgress` gives `running`, `interrupted` gives `interrupted`, `failed` gives `failed`, and `completed` gives `idle`. The `/resume` list panel shows each thread's mapped state.
 
@@ -613,8 +613,10 @@ A failed login without error text MUST show `Login failed: unknown error; run /l
 
 `turn/plan/updated` MUST print one plan row for each change. The row key MUST be `plan:<turnId>:<n>`, where `n` counts the plan rows of the turn from zero.
 A repeated `turn/started` for the tracked turn MUST NOT reset this count.
-The row MUST start with `Plan`, then one line for each step: `Done <step>`, `Working <step>`, or `Pending <step>`.
-The row MUST show at most five steps, followed by `+N more` when more steps exist.
+The row MUST start with `Plan`, then one line for each step.
+Each step line MUST show `Done`, `Working`, or `Pending` in the state-word field of [Transcript rows](#transcript-rows), then the step text.
+The row MUST show at most five steps, followed by `+N more` under the step text when more steps exist.
+The row MUST end with one blank line.
 The live row MUST show the plan progress as a field, and `turn/completed` MUST clear that field. `turn/completed` MUST also end each item of the turn that did not complete, except an advisor item. The live row MUST NOT show the activity, text, or running calls of an ended item.
 An ended agent message MUST print the text that it streamed as transcript rows.
 
@@ -773,11 +775,17 @@ The same item ID in a later turn MUST print as a new row.
 A replay of a printed turn and item MUST NOT print again.
 An agent message MUST print as Markdown, with no row.
 Each rendered Markdown block MUST start every row after a gutter of two cells, its first row included.
-Each code line of a fenced block MUST start after the same gutter and MUST wrap inside the rest of the row.
-One blank row MUST follow the closing fence line.
 When the text of an answer starts to stream, the client MUST first print each reasoning row of its turn that is still open.
 The rendered text of a Markdown block MUST NOT begin or end with a blank row.
+A rendered Markdown row MUST NOT end with a space.
 One blank row MUST follow the rendered text of each Markdown block.
+With colour on, Markdown MUST use only the text, dim, faint, and accent-text roles. It MUST NOT paint a background.
+A fenced code block MUST print each row after the gutter, as typed. Each code row MUST wrap inside the rest of the row. Its fence rows MUST be dim.
+One blank row MUST follow the closing fence row.
+Every other transcript row MUST also start after the gutter of two cells.
+This applies to item rows, plan rows, group lines, advisor cards, review rows, question entries, notice rows, and diagram cards.
+Only a row mark, such as `$` before a command, MAY use the gutter.
+The prompt row starts with the prompt mark instead.
 The state column MUST start with a mark or two blank cells.
 The state-word field MUST be at least 8 cells wide and end with a space.
 The label MUST be at most 9 cells, and one space MUST follow it.
@@ -911,6 +919,8 @@ Review shows each question header in bold and its answers in option order, joine
 
 An empty question request returns an empty answer map without opening a card.
 
+Every body row of the card MUST start after the rail and a marker column of two cells. Each option label then starts in one column.
+The Other row MUST show the option mark of its question. The mark is set while the row holds typed text.
 The Other row opens typing. Typing uses the input line with the label `answer: `. `enter` stores the typed text and advances. `esc` leaves typing, or dismisses a free-text question. An `s` entered while typing remains answer text and does not submit.
 A question card that becomes the oldest request MUST show only its own typed text on the input line.
 Typed answers MUST obey the shared 2000 Unicode-scalar limit. An over-limit candidate MUST remain recoverable and MUST NOT advance, truncate, or submit.

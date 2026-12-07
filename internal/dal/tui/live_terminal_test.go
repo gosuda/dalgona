@@ -66,7 +66,7 @@ func TestCodeRowsKeepTheAnswerGutterAndWidth(t *testing.T) {
 	if rows := code[2]; len(rows) < 3 || !strings.Contains(strings.Join(rows, ""), strings.Repeat("y", 10)) {
 		t.Fatalf("long code line rows = %q, want it wrapped inside the width", rows)
 	}
-	if last := code[4]; len(last) != 2 || strings.TrimSpace(last[0]) != "```" || last[1] != "" {
+	if last := code[4]; len(last) != 2 || strings.TrimSpace(ansi.Strip(last[0])) != "```" || last[1] != "" {
 		t.Fatalf("closing fence rows = %q, want the fence and one blank spacer", last)
 	}
 }

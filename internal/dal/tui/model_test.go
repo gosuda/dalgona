@@ -563,7 +563,7 @@ func TestNestedTodoWritesPlanRowOnly(t *testing.T) {
 	if got, want := planKeys(m), []string{"plan:turn-1:0"}; !slices.Equal(got, want) {
 		t.Fatalf("plan keys = %v, want %v", got, want)
 	}
-	if first, _, _ := strings.Cut(entryText(t, m, "plan:turn-1:0"), "\n"); first != "Plan" {
+	if first, _, _ := strings.Cut(entryText(t, m, "plan:turn-1:0"), "\n"); first != "  Plan" {
 		t.Fatalf("plan row starts with %q, want Plan", first)
 	}
 }

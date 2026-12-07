@@ -150,7 +150,7 @@ func requireNoticeRows(t *testing.T, m model, committed bool) {
 	if len(m.out.entries) != want {
 		t.Fatalf("committed rows at %d columns = %+v, want %d", m.screen.width, m.out.entries, want)
 	}
-	if committed && strings.Join(strings.Fields(m.out.entries[0].text), " ") != narrowNotice {
+	if committed && strings.Join(strings.Fields(plainRows(m.out.entries[0].text)), " ") != narrowNotice {
 		t.Fatalf("committed notice = %q, want the full text %q", m.out.entries[0].text, narrowNotice)
 	}
 }

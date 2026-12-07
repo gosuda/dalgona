@@ -50,7 +50,7 @@ func submitFreeText(t *testing.T, client caller, text string) (model, chan reque
 func questionEntries(m model, header string) []entry {
 	var rows []entry
 	for _, row := range m.out.entries {
-		if strings.HasPrefix(row.text, header+": ") {
+		if strings.HasPrefix(plainRows(row.text), header+": ") {
 			rows = append(rows, row)
 		}
 	}
@@ -60,7 +60,7 @@ func questionEntries(m model, header string) []entry {
 func entryTexts(rows []entry) []string {
 	texts := make([]string, 0, len(rows))
 	for _, row := range rows {
-		texts = append(texts, row.text)
+		texts = append(texts, plainRows(row.text))
 	}
 	return texts
 }

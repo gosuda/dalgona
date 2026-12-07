@@ -426,7 +426,7 @@ func TestMultiLineNoticeCutInLiveRowIsCommitted(t *testing.T) {
 	if len(m.out.entries) != 1 || m.out.entries[0].key != "note:0" {
 		t.Fatalf("the cut notice was not committed as a row: %+v", m.out.entries)
 	}
-	if got := m.out.entries[0].text; got != notice {
+	if got := plainRows(m.out.entries[0].text); got != notice {
 		t.Fatalf("committed notice text = %q, want %q", got, notice)
 	}
 }

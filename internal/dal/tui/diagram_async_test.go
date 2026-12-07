@@ -382,7 +382,7 @@ func TestReviewCountsRowsHeldBehindDiagram(t *testing.T) {
 		release()
 		synctest.Wait()
 		m, _ = updateUnblocked(t, m, takeDiagramResult(t, results))
-		if header := reviewWaiting(t, m); !strings.Contains(header, "· 4 waiting") {
+		if header := reviewWaiting(t, m); !strings.Contains(header, "· 5 waiting") {
 			t.Fatalf("review header %q does not count the card rows and the held row", header)
 		}
 		if view := stripANSI(m.View().Content); !strings.Contains(view, "ART-ONE") || strings.Contains(view, "drawing") || strings.Contains(view, "x -> y") {
@@ -472,7 +472,7 @@ func TestDiagramSourceOverLimitIsNotDrawn(t *testing.T) {
 func TestDiagramDrawPanicPrintsSource(t *testing.T) {
 	t.Parallel()
 	lines := diagramLines(func(context.Context, string, string) (string, error) { panic("boom") }, block{text: "x -> y", diagram: "d2"})
-	want := []string{"diagram d2: render failed · source shown", "x -> y"}
+	want := []string{"  diagram d2: render failed · source shown", "  x -> y", ""}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("a renderer that panics printed %q, want %q", lines, want)
 	}

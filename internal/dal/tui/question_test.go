@@ -100,7 +100,7 @@ func TestQuestionAnswerRefusesTheScalarPastTheLimit(t *testing.T) {
 		t.Fatalf("answer changed to %d scalars past the limit, want 2000", len(m.input.field.text))
 	}
 	const notice = "Answer holds at most 2000 characters; nothing was inserted"
-	if !slices.ContainsFunc(m.out.entries, func(e entry) bool { return stripANSI(e.text) == notice }) {
+	if !slices.ContainsFunc(m.out.entries, func(e entry) bool { return plainRows(e.text) == notice }) {
 		t.Fatalf("no refusal notice %q: %+v", notice, m.out.entries)
 	}
 }
@@ -170,7 +170,7 @@ func TestQuestionCardClosedByTimedOutNotification(t *testing.T) {
 	if rows[0].key != key {
 		t.Fatalf("row key %q, want %s", rows[0].key, key)
 	}
-	if got := rows[0].text; got != "Database: Timed out\nFeatures: Timed out" {
+	if got := rows[0].text; got != "  Database: Timed out\n  Features: Timed out\n" {
 		t.Fatalf("row text %q", got)
 	}
 	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"timedOut"}`)})
@@ -316,7 +316,7 @@ func submissions(m model) []string {
 	var keys []string
 	for _, entry := range m.out.entries {
 		if strings.HasPrefix(entry.key, "question-submission:") {
-			keys = append(keys, entry.key, entry.text)
+			keys = append(keys, entry.key, plainRows(entry.text))
 		}
 	}
 	return keys
@@ -678,7 +678,7 @@ func TestQuestionReviewKeepsSTextAndDismissesEmptyRequest(t *testing.T) {
 	m, _ = drive(t, m, press('s', 0, "s"))
 	assertQuestionUnsent(t, answer)
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	assertContains(t, stripANSI(strings.Join(m.questionLines(80, 12), "\n")), "Review · 1 question", "│   s")
+	assertContains(t, stripANSI(strings.Join(m.questionLines(80, 12), "\n")), "Review · 1 question", "│     s")
 	_, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	assertContains(t, answerJSON(t, answer), `"answers":["s"]`)
 	empty := make(chan requestAnswer, 1)
@@ -774,7 +774,7 @@ func TestQuestionPreviewRowKeepsReviewEndingForWideText(t *testing.T) {
 				t.Fatalf("no preview row names the hidden lines:\n%s", strings.Join(lines, "\n"))
 			}
 			row := strings.TrimRight(lines[i], " ")
-			kept, railed := strings.CutPrefix(row, "│ ")
+			kept, railed := strings.CutPrefix(row, "│   ")
 			kept, ended := strings.CutSuffix(kept, "..."+ending)
 			count := strings.Count(kept, tt.cluster)
 			if !railed || !ended || count < 1 || count > tt.most || kept != strings.Repeat(tt.cluster, count) {
@@ -814,7 +814,7 @@ func TestQuestionCardPaintsPanelRows(t *testing.T) {
 		{"Which database?", faint + "│ " + end, "a faint rail"},
 		{"SQLite", textBold + "┃ " + end + accentBold + "● " + end, "a bold ┃ and a bold accent ●"},
 		{"Postgres", faint + "│ " + end, "a faint rail"},
-		{"One file.", faint + "│ " + end + dim + "One file.", "a faint rail and dim text"},
+		{"One file.", faint + "│ " + end + "  " + dim + "One file.", "a faint rail, the marker column and dim text"},
 	} {
 		if row := find(want.text); !strings.HasPrefix(row, want.prefix) {
 			t.Fatalf("row %q, want %s", row, want.what)

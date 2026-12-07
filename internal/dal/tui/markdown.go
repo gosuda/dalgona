@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -10,8 +11,6 @@ import (
 	"charm.land/glamour/v2/styles"
 	xansi "github.com/charmbracelet/x/ansi"
 )
-
-const answerGutter = "  "
 
 const markdownFrameBytes = 2 << 10
 
@@ -29,22 +28,29 @@ func markdownStyle(t theme) ansi.StyleConfig {
 		return styles.NoTTYStyleConfig
 	}
 	cfg := styles.DarkStyleConfig
-	if t.name == themeDay || t.name == themeSoftDay {
-		cfg = styles.LightStyleConfig
-	}
 	text := paletteHex(t, roleText)
+	dim := paletteHex(t, roleDim)
+	faint := paletteHex(t, roleFaint)
 	accent := paletteHex(t, roleAccentText)
 	bold := true
 	for _, heading := range []*ansi.StyleBlock{&cfg.H1, &cfg.H2, &cfg.H3, &cfg.H4, &cfg.H5, &cfg.H6} {
 		heading.Color = &text
 		heading.BackgroundColor = nil
 	}
+	cfg.H1.Prefix = ""
+	cfg.H1.Suffix = ""
 	cfg.Document.Color = &text
 	cfg.Heading.Color = &text
 	cfg.Heading.Bold = &bold
 	cfg.Link.Color = &accent
 	cfg.LinkText.Color = &accent
-	cfg.Code.Color = &text
+	cfg.Image.Color = &accent
+	cfg.ImageText.Color = &dim
+	cfg.HorizontalRule.Color = &faint
+	cfg.HTMLBlock.Color = &dim
+	cfg.HTMLSpan.Color = &dim
+	cfg.Code = ansi.StyleBlock{StylePrimitive: ansi.StylePrimitive{Color: &text}}
+	cfg.CodeBlock = ansi.StyleCodeBlock{StyleBlock: ansi.StyleBlock{StylePrimitive: ansi.StylePrimitive{Color: &text}, Margin: cfg.CodeBlock.Margin}}
 	return cfg
 }
 
@@ -83,35 +89,48 @@ func renderWith(renderer *glamour.TermRenderer, text string) string {
 		return markdownUnavailable(err, text)
 	}
 	rows := strings.Split(rendered, "\n")
+	for i, row := range rows {
+		rows[i] = trimPadding(row)
+	}
 	for len(rows) > 0 && strings.TrimSpace(xansi.Strip(rows[0])) == "" {
 		rows = rows[1:]
 	}
 	for len(rows) > 0 && strings.TrimSpace(xansi.Strip(rows[len(rows)-1])) == "" {
 		rows = rows[:len(rows)-1]
 	}
-	return strings.TrimRight(strings.Join(rows, "\n"), " ")
+	return strings.Join(rows, "\n")
 }
 
 func markdownUnavailable(err error, text string) string {
 	return "markdown unavailable: " + err.Error() + "\n" + text
 }
 
-func (m *model) renderBlock(b block) []string {
-	if b.code {
-		return m.codeRows(b)
+var rowPadding = regexp.MustCompile(`(?:[ \t]|\x1b\[[0-9;]*m)+$`)
+
+func trimPadding(row string) string {
+	pad := rowPadding.FindStringIndex(row)
+	if pad == nil {
+		return row
 	}
-	return append(textLines(m.renderMarkdown(b.text)), "")
+	kept := row[:pad[0]]
+	if strings.Contains(kept, "\x1b") {
+		return kept + reset
+	}
+	return kept
 }
 
-func (m *model) codeRows(b block) []string {
-	rows := m.screen.wrap(b.text, max(1, terminalWidth(m.screen.width)-len(answerGutter)))
-	for i, row := range rows {
-		rows[i] = answerGutter + row
+func (m *model) renderBlock(b block) []string {
+	switch {
+	case !b.code:
+		return append(textLines(m.renderMarkdown(b.text)), "")
+	case b.fence == fenceNone && b.text == "":
+		return []string{""}
+	case b.fence == fenceNone:
+		return m.gutterRows(b.text, nil)
+	case b.fence == fenceOpen:
+		return m.gutterRows(b.text, m.dimText)
 	}
-	if b.fenceEnd {
-		rows = append(rows, "")
-	}
-	return rows
+	return append(m.gutterRows(b.text, m.dimText), "")
 }
 
 func (m *model) commitMarkdown(key string, b block) {

@@ -181,13 +181,13 @@ func TestJudgedAttributionKeepsPathCapAndDeduplication(t *testing.T) {
 func TestJudgedAttributionWrapsUnderTheSummary(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("x", 1024)
-	indent := strings.Repeat(" ", len(reviewLead))
+	indent := rowGutter + strings.Repeat(" ", len(reviewLead))
 	for _, width := range []int{40, 120} {
 		m := schemaStartedModel(t)
 		m.screen.width = width
 		members := judgedMembers("flagged", flaggedSummary, "judge:qwen-small", "judge-primary: "+long)
 		m, _ = drive(t, m, judgedNotificationWith(t, "dalgona/tool/judged", members))
-		lines := strings.Split(stripANSI(lastEntry(t, m)), "\n")
+		lines := textLines(stripANSI(lastEntry(t, m)))
 		start := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, indent+"judged by") })
 		if start < 1 {
 			t.Fatalf("width %d: no attribution line below the summary: %q", width, lines)

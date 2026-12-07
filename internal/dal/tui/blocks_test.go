@@ -35,7 +35,7 @@ func TestBlockSplitterFenceSpansDeltas(t *testing.T) {
 	t.Parallel()
 	var s blockSplitter
 	final, tail := feedAll(&s, "```go\nx := 1\n")
-	want := []block{{text: "```go", code: true}, {text: "x := 1", code: true}}
+	want := []block{{text: "```go", code: true, fence: fenceOpen}, {text: "x := 1", code: true}}
 	if !reflect.DeepEqual(final, want) || tail != "" {
 		t.Fatalf("fence open: final %#v tail %q", final, tail)
 	}
@@ -44,7 +44,7 @@ func TestBlockSplitterFenceSpansDeltas(t *testing.T) {
 		t.Fatalf("partial fence marker: final %#v tail %q", final, tail)
 	}
 	final, tail = feedAll(&s, "`\n")
-	if !reflect.DeepEqual(final, []block{{text: "```", code: true, fenceEnd: true}}) || tail != "" {
+	if !reflect.DeepEqual(final, []block{{text: "```", code: true, fence: fenceClose}}) || tail != "" {
 		t.Fatalf("fence close: final %#v tail %q", final, tail)
 	}
 }
@@ -352,7 +352,7 @@ func TestBlockSplitterUnclosedDiagramFenceShowsSource(t *testing.T) {
 	var s blockSplitter
 	final, _ := feedAll(&s, "```d2\nx -> y\n")
 	got := s.Close()
-	want := []block{{text: "```d2", code: true}, {text: "x -> y", code: true}}
+	want := []block{{text: "```d2", code: true, fence: fenceOpen}, {text: "x -> y", code: true}}
 	if !reflect.DeepEqual(append(final, got...), want) {
 		t.Fatalf("unclosed diagram fence: %#v", append(final, got...))
 	}

@@ -284,7 +284,7 @@ func TestEvalRowAtMediumIsOneLine(t *testing.T) {
 	m := holdPrints(rowModel(t, 100))
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"a\nb\nc"},"status":"completed"}`)
 	text := strings.TrimSpace(stripANSI(strings.Join(m.out.pending, "\n")))
-	if text != "Eval · 3 lines of code · Done" {
+	if text != "Done    Eval 3 lines of code" {
 		t.Fatalf("eval row = %q, want one line", text)
 	}
 }
@@ -310,7 +310,7 @@ func TestFailedEvalKeepsLastTenOutputLines(t *testing.T) {
 	}
 	item := rpc.Item{Type: "dynamicToolCall", Tool: "eval", Status: "failed", Arguments: []byte(`{"code":"tools.read(path = 'x')"}`), Output: strings.Join(output, "\n")}
 	text := stripANSI(settledText(&m, item))
-	assertContains(t, text, "Eval · 1 line of code · Failed", "… 2 earlier lines", "out 03", "out 12")
+	assertContains(t, text, "Failed  Eval 1 line of code", "… 2 earlier lines", "out 03", "out 12")
 	if strings.Contains(text, "out 02") {
 		t.Fatalf("failed eval kept more than its last 10 output lines:\n%s", text)
 	}
@@ -322,7 +322,7 @@ func TestEvalWithUndecodableArgumentsOmitsCount(t *testing.T) {
 	m.screen.width = 100
 	item := rpc.Item{Type: "dynamicToolCall", Tool: "eval", Status: "completed", Arguments: []byte(`[1]`)}
 	text := strings.TrimRight(stripANSI(settledText(&m, item)), "\n")
-	if text != "Eval · Done" {
+	if text != "  Done    Eval" {
 		t.Fatalf("eval row = %q, want the count omitted", text)
 	}
 }

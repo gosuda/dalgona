@@ -132,7 +132,7 @@ func (m *model) applyRequestResolved(params jsontext.Value) error {
 	if card != nil {
 		m.noticef("%s", questionResolvedNotice(event.Resolution, card.attempts > 0))
 		if event.Resolution == "timedOut" {
-			m.commit(card.entryKey("question-status")+":timedOut", card.statusLines("Timed out"))
+			m.commit(card.entryKey("question-status")+":timedOut", append(m.gutterRows(strings.Join(card.statusLines("Timed out"), "\n"), nil), ""))
 		}
 	} else {
 		m.noticef("%s", resolvedNotice(event.Resolution))

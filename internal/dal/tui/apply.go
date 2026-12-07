@@ -243,7 +243,7 @@ func (m *model) applyAdvisorNote(params jsontext.Value) error {
 	if m.acceptThread(event.ThreadID) {
 		m.out.seq++
 		key := fmt.Sprintf("advisor:%s:%d", event.ThreadID, m.out.seq)
-		m.commit(key, strings.Split(m.renderAdvisorCard(event.Advisor, event.Severity, event.Note), "\n"))
+		m.commit(key, m.renderAdvisorCard(event.Advisor, event.Severity, event.Note))
 	}
 	return nil
 }
@@ -613,7 +613,7 @@ func (m *model) applyPlan(params jsontext.Value) error {
 		m.live.planN = 0
 	}
 	m.live.plan = event.Plan
-	m.commit(fmt.Sprintf("plan:%s:%d", event.TurnID, m.live.planN), planLines(event.Plan))
+	m.commit(fmt.Sprintf("plan:%s:%d", event.TurnID, m.live.planN), m.planLines(event.Plan))
 	m.live.planN++
 	return nil
 }
@@ -645,15 +645,24 @@ func planStatus(status string) string {
 
 const planVisibleSteps = 5
 
-func planLines(plan []rpc.TurnPlanStep) []string {
-	lines := []string{"Plan"}
+func (m *model) planLines(plan []rpc.TurnPlanStep) []string {
+	s := &m.screen
+	lines := []string{rowGutter + s.theme.paintBold(roleText, "Plan")}
+	width := max(1, terminalWidth(s.width)-rowLeadWidth)
 	for i, step := range plan {
 		if i == planVisibleSteps {
-			return append(lines, fmt.Sprintf("+%d more", len(plan)-planVisibleSteps))
+			lines = append(lines, m.rowBody(m.dimText(fmt.Sprintf("+%d more", len(plan)-planVisibleSteps)), rowLeadWidth, width)...)
+			break
 		}
-		lines = append(lines, planStatus(step.Status)+" "+firstLine(sanitizeText(step.Step)))
+		body := m.rowBody(firstLine(sanitizeText(step.Step)), rowLeadWidth, width)
+		head := strings.TrimRight(rowGutter+m.rowState(planStatus(step.Status)), " ")
+		if len(body) > 0 && body[0] != "" {
+			head = rowGutter + m.rowState(planStatus(step.Status)) + body[0][rowLeadWidth:]
+			body = body[1:]
+		}
+		lines = append(append(lines, head), body...)
 	}
-	return lines
+	return append(lines, "")
 }
 
 func (m *model) applyError(params jsontext.Value) error {
