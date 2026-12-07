@@ -44,7 +44,7 @@ func TestBlockSplitterFenceSpansDeltas(t *testing.T) {
 		t.Fatalf("partial fence marker: final %#v tail %q", final, tail)
 	}
 	final, tail = feedAll(&s, "`\n")
-	if !reflect.DeepEqual(final, []block{{text: "```", code: true}}) || tail != "" {
+	if !reflect.DeepEqual(final, []block{{text: "```", code: true, fenceEnd: true}}) || tail != "" {
 		t.Fatalf("fence close: final %#v tail %q", final, tail)
 	}
 }

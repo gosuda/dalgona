@@ -89,7 +89,11 @@ func (m *model) caretLanded(msg dockLandedMsg) tea.Cmd {
 func (m *model) yieldsDock(next frameGeometry) bool {
 	previous := m.out.geometry
 	sameFrame := previous.width == next.width && previous.height == next.height && previous.altScreen == next.altScreen
-	return m.turnLive() && sameFrame && (next.rows < previous.rows || m.anchorState().yielded)
+	return m.turnOpen() && sameFrame && (next.rows < previous.rows || m.anchorState().yielded)
+}
+
+func (m *model) turnOpen() bool {
+	return m.turnLive() || m.thread.turnID != "" && endedTurnState(m.thread.state)
 }
 
 func (m *model) anchorState() *dockAnchor {

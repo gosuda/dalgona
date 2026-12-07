@@ -197,6 +197,7 @@ A stale reply or a changed frame MUST NOT move the dock.
 While a turn is live, a dock that shrinks MUST stay where it stands.
 This rule is the one exception to the rule that the dock is the last rows of the screen.
 A turn is live in `running`, `awaiting approval`, and `awaiting input`, and during a rate-limit wait.
+For the stay, an `interrupted` or `failed` turn is live until its `turn/completed` arrives, because rows of that turn can arrive after the state changes.
 The client MUST NOT request the cursor position for that change.
 Committed rows then fill the rows that the dock freed, so no blank row separates them from the earlier rows.
 A later growth or shrink of the dock in that turn MUST NOT move it.
@@ -327,6 +328,8 @@ The client MUST start a print only after the dock height, the window size, and t
 The client MUST keep the view frozen while a print is in flight. A window resize MUST rebuild the frozen frame at the new size.
 
 A print MUST hold at most the window rows minus the dock rows.
+
+In a window of fewer than two rows, the client MUST NOT start a print. The rows wait until the window grows, or until quit or suspend starts.
 
 The client MUST show an empty view until its first row has printed.
 
@@ -662,7 +665,7 @@ Every error notice MUST name a recovery action.
 
 - A malformed notification shows `protocol error in <method>: <cause>; reconnect with /resume <thread> or use /new`.
 - A held notification that does not decode when the resume replays it shows the same notice.
-- An `error` notification with `willRetry: false` sets `failed` and shows `error: <message>; retry the turn, /resume <thread>, or /new`. With `willRetry: true`, the state is unchanged and the notice is `error: <message>; retrying the turn, no action needed`. That notice MUST end when the turn completes, and a failure notice of the same turn MUST stay.
+- An `error` notification with `willRetry: false` sets `failed` and shows `error: <message>; retry the turn, /resume <thread>, or /new`. With `willRetry: true`, the state is unchanged and the notice is `error: <message>; retrying the turn, no action needed`. That notice MUST end when the turn completes, and a failure notice of the same turn MUST stay. Before the failure notice prints, the client MUST print the streamed text of each open answer.
 - With no thread yet, `/resume <thread>` in these notices reads `/resume`.
 - An advisor command that fails with `-32001` shows `advisor unavailable: <message>; set [advisor] enabled = true in config.toml, then restart dalgona`. Any other advisor failure shows `advisor request failed: <cause>; retry the /advisor command`.
 - A mail command that fails with `-32601` shows `mail unavailable: this server has no postbox; open the thread in dalgona`. Any other mail failure shows `mail request failed: <cause>; retry the /mail command`.
@@ -770,6 +773,9 @@ The same item ID in a later turn MUST print as a new row.
 A replay of a printed turn and item MUST NOT print again.
 An agent message MUST print as Markdown, with no row.
 Each rendered Markdown block MUST start every row after a gutter of two cells, its first row included.
+Each code line of a fenced block MUST start after the same gutter and MUST wrap inside the rest of the row.
+One blank row MUST follow the closing fence line.
+When the text of an answer starts to stream, the client MUST first print each reasoning row of its turn that is still open.
 The rendered text of a Markdown block MUST NOT begin or end with a blank row.
 One blank row MUST follow the rendered text of each Markdown block.
 The state column MUST start with a mark or two blank cells.

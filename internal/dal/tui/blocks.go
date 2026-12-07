@@ -10,9 +10,10 @@ import (
 )
 
 type block struct {
-	text    string
-	code    bool
-	diagram string
+	text     string
+	code     bool
+	fenceEnd bool
+	diagram  string
 }
 
 type blockSplitter struct {
@@ -152,7 +153,7 @@ func (s *blockSplitter) fenceLine(text string) []block {
 	if closing {
 		s.fence = ""
 	}
-	return []block{{text: text, code: true}}
+	return []block{{text: text, code: true, fenceEnd: closing}}
 }
 
 func (s *blockSplitter) blank() []block {

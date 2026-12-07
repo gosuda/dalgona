@@ -11,6 +11,8 @@ import (
 	xansi "github.com/charmbracelet/x/ansi"
 )
 
+const answerGutter = "  "
+
 const markdownFrameBytes = 2 << 10
 
 type mdKey struct {
@@ -96,9 +98,20 @@ func markdownUnavailable(err error, text string) string {
 
 func (m *model) renderBlock(b block) []string {
 	if b.code {
-		return []string{b.text}
+		return m.codeRows(b)
 	}
 	return append(textLines(m.renderMarkdown(b.text)), "")
+}
+
+func (m *model) codeRows(b block) []string {
+	rows := m.screen.wrap(b.text, max(1, terminalWidth(m.screen.width)-len(answerGutter)))
+	for i, row := range rows {
+		rows[i] = answerGutter + row
+	}
+	if b.fenceEnd {
+		rows = append(rows, "")
+	}
+	return rows
 }
 
 func (m *model) commitMarkdown(key string, b block) {

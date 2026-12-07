@@ -406,13 +406,37 @@ func (m *model) applyTurnCompleted(params jsontext.Value) (tea.Cmd, error) {
 }
 
 func (m *model) endLiveItems(threadID string) {
+	m.finishAnswers(threadID)
+	m.live.items = slices.DeleteFunc(m.live.items, func(item liveItem) bool { return !isAdvisorItem(item.Item) })
+	m.rebuildLiveIndex()
+}
+
+func (m *model) finishAnswers(threadID string) {
 	for i := range m.live.items {
 		if item := &m.live.items[i]; item.Type == "agentMessage" {
 			m.finishAnswer(threadID, item, string(item.text))
 		}
 	}
-	m.live.items = slices.DeleteFunc(m.live.items, func(item liveItem) bool { return !isAdvisorItem(item.Item) })
+}
+
+func (m *model) settleReasoning(threadID, turnID string) {
+	var settled []liveItem
+	m.live.items = slices.DeleteFunc(m.live.items, func(item liveItem) bool {
+		if item.Type != "reasoning" {
+			return false
+		}
+		settled = append(settled, item)
+		return true
+	})
+	if len(settled) == 0 {
+		return
+	}
 	m.rebuildLiveIndex()
+	for _, item := range settled {
+		key := itemKey(threadID, cmp.Or(item.turnID, turnID), item.ID)
+		m.settleItem(key, item.snapshot(), nil)
+		m.out.printed[key] = struct{}{}
+	}
 }
 
 func (m *model) recordCompletedTurn(turn rpc.Turn) {
@@ -528,11 +552,15 @@ func (m *model) applyDelta(method string, params jsontext.Value) error {
 	if !m.acceptThread(delta.threadID) || m.otherTurn(delta.turnID) {
 		return nil
 	}
+	kind := deltaType(method)
+	if kind == "agentMessage" {
+		m.settleReasoning(delta.threadID, cmp.Or(delta.turnID, m.thread.turnID))
+	}
 	item := m.deltaItem(delta.threadID, delta.turnID, delta.itemID)
 	if item == nil {
 		return nil
 	}
-	item.Type = deltaType(method)
+	item.Type = kind
 	if item.Type == "agentMessage" {
 		m.flushGroup()
 		m.streamAnswer(delta.threadID, item, delta.text)
@@ -641,6 +669,7 @@ func (m *model) applyError(params jsontext.Value) error {
 		m.noticeRetry = true
 		return nil
 	}
+	m.finishAnswers(event.ThreadID)
 	m.setState(stateFailed)
 	m.errorf("error: %s; retry the turn, %s, or /new", event.Error.Message, m.resumeHint())
 	return nil

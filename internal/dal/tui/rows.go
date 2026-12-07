@@ -311,7 +311,7 @@ func entryTitle(text string) string {
 
 func (m *model) settle() tea.Cmd {
 	anchor := m.anchorState()
-	if anchor.yielded && !m.turnLive() {
+	if anchor.yielded && !m.turnOpen() {
 		anchor.yielded, anchor.needed = false, true
 	}
 	geometry := m.currentGeometry()
@@ -344,8 +344,15 @@ func lineCount(content string) int {
 	return strings.Count(content, "\n") + 1
 }
 
-func (m *model) drain() tea.Cmd {
+func (m *model) printBlocked() bool {
 	if m.out.printing || m.out.settling || m.anchorState().moving || m.review != nil || len(m.out.pending) == 0 {
+		return true
+	}
+	return m.screen.height < 2 && !m.leaving
+}
+
+func (m *model) drain() tea.Cmd {
+	if m.printBlocked() {
 		return nil
 	}
 	bound := m.screen.height - len(m.dockLines())
