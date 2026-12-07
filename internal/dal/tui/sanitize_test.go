@@ -112,7 +112,7 @@ func TestDisplayTextEscapesControls(t *testing.T) {
 		{"é", "é"},
 		{"한", "한"},
 		{"a\u200eb", "a<U+200E>b"},
-		{"a b", "a b"},
+		{"a\u2028b\u2029c", "a<U+2028>b<U+2029>c"},
 		{"a\U000F0001b", "a\U000F0001b"},
 		{"a￾b", "a￾b"},
 		{"👨\u200d👩", "👨\u200d👩"},

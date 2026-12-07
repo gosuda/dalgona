@@ -494,6 +494,9 @@ func (m *model) updateComposer(msg tea.Msg) tea.Cmd {
 			imageCmd = m.imagePasteCmd(paste.Content, m.input.composer.cursor)
 		}
 	}
+	if key, ok := msg.(tea.KeyPressMsg); ok && m.refuseComposerText(key.Text) {
+		return nil
+	}
 	updated, command := m.input.composer.Update(&m.screen, msg)
 	m.input.composer = updated
 	return tea.Batch(command, m.syncPopup(typedText(msg)), imageCmd)
@@ -508,13 +511,17 @@ func (m *model) pasteField(text string) bool {
 	case inputTarget, inputAnswer, inputAPIKey:
 		m.typeIntoField(text)
 	case inputPrompt, inputShell:
-		if err := (textinput.Field{Name: "paste"}).Check(text); err != nil {
-			m.refuseInsert(fieldNames[m.textMode()], err)
-			return true
-		}
-		return false
+		return m.refuseComposerText(text)
 	}
 	return true
+}
+
+func (m *model) refuseComposerText(text string) bool {
+	if err := (textinput.Field{Name: "paste"}).Check(text); err != nil {
+		m.refuseInsert(fieldNames[m.textMode()], err)
+		return true
+	}
+	return false
 }
 
 var fieldNames = map[inputMode]string{

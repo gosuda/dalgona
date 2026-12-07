@@ -133,6 +133,7 @@ func (h *history) newer(into *editor) bool {
 		into.verbatimText = h.draft.verbatimText
 		into.cursor = len(into.text)
 		into.lead = into.chipsAt(into.cursor)
+		into.undo = undoLog{}
 		return true
 	}
 	h.recall(into)

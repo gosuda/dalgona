@@ -381,8 +381,10 @@ func (c *editor) continueLine() bool {
 	if c.cursor == 0 || c.lead > 0 || c.text[c.cursor-1] != '\\' {
 		return false
 	}
+	before := c.state()
 	c.text[c.cursor-1] = '\n'
 	c.repairCaret()
+	c.commit(before, false)
 	return true
 }
 
@@ -413,7 +415,7 @@ func (c *editor) updateKey(s *screenState, msg tea.KeyPressMsg) bool {
 		return false
 	}
 	text := textinput.NewlinesToLF(msg.Text)
-	c.insert([]rune(text))
+	c.insert(text)
 	end, _ := textinput.NextClusterBoundary(text, 0)
 	return end == len(text) && text != "\n"
 }
@@ -425,7 +427,7 @@ func (c *editor) editKey(key string) bool {
 	case "delete":
 		c.delete()
 	case "shift+enter", "ctrl+j":
-		c.insert([]rune{'\n'})
+		c.insert("\n")
 	case "ctrl+u":
 		c.killLineStart()
 	case "ctrl+k":
@@ -664,11 +666,11 @@ func (c *editor) cutText(start, end int) {
 	c.chips = kept
 }
 
-func (c *editor) insert(text []rune) {
-	if len(text) == 0 {
+func (c *editor) insert(text string) {
+	if text == "" {
 		return
 	}
-	folded, ok := foldValidPaste(string(text))
+	folded, ok := foldValidPaste(text)
 	if !ok {
 		return
 	}
@@ -815,7 +817,7 @@ func (c *editor) paste(text string) {
 	}
 	if strings.Count(folded, "\n")+1 < pasteChipLines {
 		leads := strings.HasPrefix(folded, "/") && c.cursor <= c.slashStart()
-		c.insert([]rune(folded))
+		c.insert(folded)
 		if leads {
 			c.verbatimText = slices.Clone(c.text)
 		}

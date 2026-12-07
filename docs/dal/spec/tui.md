@@ -383,11 +383,12 @@ Ctrl+U MUST delete from the start of the line to the caret.
 Ctrl+K MUST delete from the caret to the end of the line.
 Ctrl+- and Ctrl+_ MUST undo the last edit of the draft. Ctrl+^ and Ctrl+Shift+6 MUST redo the edit that the last undo took back.
 Each paste, each completion, each deletion, and each committed text of more than one grapheme cluster MUST be one undo step.
+The replacement of a backslash with a newline by Enter MUST also be one undo step.
 Typed clusters that follow each other with no caret move between them MUST be one undo step.
 Undo and redo MUST restore the exact text, chips, and caret of that step. They MUST NOT normalize the text.
 A new edit MUST discard the redo steps.
 The draft MUST keep its 100 newest undo steps.
-A send, a history recall, and a cleared draft replace the whole draft. Each replacement of the whole draft MUST discard the undo steps.
+A send, a history recall, the return of the draft past the newest entry, and a cleared draft replace the whole draft. Each replacement of the whole draft MUST discard the undo steps.
 The history MUST hold the 200 newest prompts. It MUST skip a prompt equal to the one before it, and it MUST NOT hold a `/login` line.
 Ctrl+R MUST open a list panel titled `history` that lists the sent prompts, newest first.
 Ctrl+R MUST open no panel in shell mode.
@@ -424,7 +425,7 @@ The field MUST retain its previous text and selection. The rejected candidate MU
 The notice MUST read `<field> takes one line; nothing was inserted`, where `<field>` is `Filter`, `Review target`, `Answer`, or `API key`.
 Text with NUL MUST fail the same way with `<field> cannot hold NUL; nothing was inserted`.
 Malformed UTF-8 MUST fail with `<field> needs valid UTF-8; nothing was inserted`.
-A prompt paste and a shell line paste name the field `Prompt` and `Shell command`.
+A paste or committed text in the prompt names the field `Prompt`. A paste or committed text in the shell line names the field `Shell command`.
 An answer edit past the 2000-scalar limit MUST fail with `Answer holds at most 2000 characters; nothing was inserted`.
 The one-line fields are the list filter, the review target, the answer line, and the API key field.
 A paste of fewer than 10 lines MUST be inserted as text.
@@ -675,6 +676,7 @@ Every error notice MUST name a recovery action.
 Every terminal rendering path MUST use the same safe presentation layer.
 Its display copy MUST NOT replace canonical input, stored drafts, request arguments, selected option labels, paths, or decoded protocol text.
 Accepted terminal controls and directional controls MUST use visible escapes under [input-text.md](input-text.md). They MUST NOT execute terminal actions.
+U+2028 and U+2029 MUST also use visible escapes, because the TUI starts a new row only at LF.
 Private-use scalars, noncharacters, combining marks, variation selectors, joiners, and emoji sequences MUST remain in canonical text.
 Missing glyphs MUST use the shared display fallback without deleting or replacing the source scalars.
 The presentation layer MUST suppress terminal escape sequences in streamed command and model output.

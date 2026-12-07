@@ -578,7 +578,7 @@ func TestRecalledDraftMarkIsComparedWithoutCopyingTheDraft(t *testing.T) {
 	if allocs := testing.AllocsPerRun(20, func() { composer.verbatim() }); allocs != 0 {
 		t.Fatalf("comparing the mark with the draft made %v allocations, want 0", allocs)
 	}
-	composer.insert([]rune("y"))
+	composer.insert("y")
 	composer.settleVerbatim()
 	if composer.verbatim() {
 		t.Fatal("an edited draft keeps its mark")
@@ -933,7 +933,7 @@ func TestSavedDraftRecordsTheIntentOfItsDraft(t *testing.T) {
 	recalled := newEditor()
 	recalled.recall("// a\nb", true)
 	edited := recalled
-	edited.insert([]rune("x"))
+	edited.insert("x")
 	tests := []struct {
 		name  string
 		draft editor
@@ -1010,7 +1010,7 @@ func TestHistoryRecallCarriesPasteIntentThroughDraftRestore(t *testing.T) {
 	h.older(&composer)
 	h.newer(&composer)
 	assertComposer(t, composer, pasted, true)
-	composer.insert([]rune("x"))
+	composer.insert("x")
 	assertComposer(t, composer, pasted+"x", false)
 }
 

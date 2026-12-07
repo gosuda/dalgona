@@ -771,3 +771,25 @@ func TestSlashPasteAfterTypedTextStaysAPrompt(t *testing.T) {
 		t.Fatalf("calls = %#v, want none", caller.calls)
 	}
 }
+
+func TestCommittedTextWithMalformedUTF8OrNULLeavesTheDraft(t *testing.T) {
+	t.Parallel()
+	for _, test := range []struct {
+		text, notice string
+	}{
+		{text: "x\xffy", notice: "Prompt needs valid UTF-8; nothing was inserted"},
+		{text: "\xc0", notice: "Prompt needs valid UTF-8; nothing was inserted"},
+		{text: "x\x00y", notice: "Prompt cannot hold NUL; nothing was inserted"},
+	} {
+		m, _ := corpusModel(t)
+		m = typeText(t, m, "ab")
+		m, _ = drive(t, m, press(tea.KeyLeft, 0, ""))
+		m, _ = drive(t, m, press('x', 0, test.text))
+		if got, cursor := m.input.composer.Value(), m.input.composer.cursor; got != "ab" || cursor != 1 {
+			t.Fatalf("committed %q left %q with the caret at %d, want ab with the caret at 1", test.text, got, cursor)
+		}
+		if m.notice != test.notice {
+			t.Fatalf("committed %q showed %q, want %q", test.text, m.notice, test.notice)
+		}
+	}
+}

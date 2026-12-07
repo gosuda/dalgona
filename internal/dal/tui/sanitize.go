@@ -4,6 +4,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
 func displayText(text string) string {
@@ -38,7 +39,7 @@ func controlEscape(r rune) (string, bool) {
 	switch {
 	case r == '\n' || r == '\t':
 		return "", false
-	case r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f || isBidiControl(r):
+	case r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f || textinput.IsLineBreak(r) || isBidiControl(r):
 		return "<U+" + hex4(r) + ">", true
 	}
 	return "", false
