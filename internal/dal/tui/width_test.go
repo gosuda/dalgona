@@ -395,3 +395,24 @@ func TestWrapKeepsDisplayEscapeWhole(t *testing.T) {
 		}
 	}
 }
+
+func TestWrapGivesAWideClusterItsOwnRow(t *testing.T) {
+	t.Parallel()
+	family := "\U0001F469\U0000200D\U0001F469\U0000200D\U0001F467"
+	for _, method := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
+		screen := screenState{method: method}
+		for _, tc := range []struct {
+			text string
+			n    int
+			rows []string
+		}{
+			{"a한b", 1, []string{"a", "한", "b"}},
+			{"ab 한글 cd", 1, []string{"a", "b", "한", "글", "c", "d"}},
+			{"x" + family + "y", 1, []string{"x", family, "y"}},
+		} {
+			if got := screen.wrap(tc.text, tc.n); !slices.Equal(got, tc.rows) {
+				t.Errorf("method %v wrap(%q, %d) = %q, want %q", method, tc.text, tc.n, got, tc.rows)
+			}
+		}
+	}
+}

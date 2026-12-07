@@ -398,3 +398,29 @@ func TestReviewRowErrorIsBold(t *testing.T) {
 		t.Fatalf("a bold cell is on the flagged row: %q", flagged)
 	}
 }
+
+func TestReviewRowsFitTheScreenWidthMethod(t *testing.T) {
+	t.Parallel()
+	for _, row := range []string{
+		"क्षत्रिय สวัสดีครับ مرحبا بالعالم",
+		strings.Repeat("\U00002764\U0000FE0F ", 30),
+	} {
+		for _, method := range []ansi.Method{ansi.WcWidth, ansi.GraphemeWidth} {
+			m := newTestModel(new(fakeCaller), Options{})
+			m.screen.method = method
+			m = rawUpdate(t, m, tea.WindowSizeMsg{Width: 40, Height: 8})
+			m.commit("wide", []string{row})
+			m = settleFrames(m)
+			m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
+			content := m.View().Content
+			if got := lineCount(content); got > 7 {
+				t.Fatalf("method %v: review has %d rows, want at most 7:\n%s", method, got, content)
+			}
+			for _, line := range strings.Split(content, "\n") {
+				if cells := m.screen.cells(line); cells > 39 {
+					t.Fatalf("method %v: review row has %d cells, want at most 39: %q", method, cells, line)
+				}
+			}
+		}
+	}
+}

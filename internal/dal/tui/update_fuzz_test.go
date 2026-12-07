@@ -339,12 +339,9 @@ func (s *fuzzSession) assertComposerFits() {
 	}
 	lines, row, col := s.m.input.composer.layout(&s.m.screen, width, nil, s.m.screen.dockTheme())
 	for _, line := range lines {
-		if cells := s.m.screen.cells(ansi.Strip(line)); cells > room {
+		if cells := s.m.screen.cells(ansi.Strip(line)); cells > room && !soleCluster(&s.m.screen, line) {
 			s.t.Fatalf("composer row %q has %d cells, want at most %d", ansi.Strip(line), cells, room)
 		}
-	}
-	if col > room {
-		s.t.Fatalf("composer caret sits at cell %d, want at most %d", col, room)
 	}
 	if shown := s.m.screen.cells(ansi.Strip(lines[row])); col > shown {
 		s.t.Fatalf("composer caret sits at cell %d past its row of %d cells", col, shown)

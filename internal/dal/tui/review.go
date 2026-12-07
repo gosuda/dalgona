@@ -20,6 +20,7 @@ const (
 type reviewState struct {
 	index int
 	view  viewport.Model
+	lines []string
 	live  *entry
 }
 
@@ -97,7 +98,8 @@ func (m *model) fitReview() {
 	width := terminalWidth(m.screen.width)
 	r.view.SetWidth(width)
 	r.view.SetHeight(reviewBodyRows(m.screen.height))
-	r.view.SetContentLines(m.reviewLines(entries[r.index].text, width))
+	r.lines = m.reviewLines(entries[r.index].text, width)
+	r.view.SetContentLines(r.lines)
 }
 
 func reviewBodyRows(height int) int {
@@ -122,7 +124,7 @@ func (m *model) reviewView() string {
 		head += fmt.Sprintf(" · %d waiting", n)
 	}
 	foot := "↑↓ scroll · [ ] items · Esc close"
-	rows := []string{r.view.View()}
+	rows := []string{r.body()}
 	if m.screen.height >= reviewHeadMinHeight {
 		rows = slices.Insert(rows, 0, m.screen.theme.paint(roleText, m.screen.fit(head, width)))
 	}
@@ -130,6 +132,15 @@ func (m *model) reviewView() string {
 		rows = append(rows, m.screen.theme.paint(roleDim, m.screen.fit(foot, width)))
 	}
 	return strings.Join(rows, "\n")
+}
+
+func (r *reviewState) body() string {
+	start := min(r.view.YOffset(), len(r.lines))
+	shown := slices.Clone(r.lines[start:min(start+r.view.Height(), len(r.lines))])
+	for len(shown) < r.view.Height() {
+		shown = append(shown, "")
+	}
+	return strings.Join(shown, "\n")
 }
 
 func (m *model) reviewKey(msg tea.KeyPressMsg) {

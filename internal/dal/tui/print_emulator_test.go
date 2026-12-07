@@ -652,7 +652,7 @@ func TestDockRejectsRowOneReportAsModifiedF3(t *testing.T) {
 	if m.anchorDock() == nil {
 		t.Fatal("the dock stopped re-arming after a phantom report")
 	}
-	if command := m.positionDock(tea.CursorPositionMsg{X: 2, Y: 2}); command == nil {
+	if command := m.positionDock(tea.CursorPositionMsg{X: dockQueryX(m.screen.width), Y: 2}); command == nil {
 		t.Fatal("a real cursor report stopped relocating the dock")
 	}
 }

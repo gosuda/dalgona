@@ -46,7 +46,7 @@ func TestDockMoveRejectsInterveningInput(t *testing.T) {
 	t.Parallel()
 	m := anchorTestModel()
 	m.anchorDock()
-	command := m.positionDock(tea.CursorPositionMsg{X: 2, Y: 0})
+	command := m.positionDock(tea.CursorPositionMsg{X: dockQueryX(m.screen.width), Y: 0})
 	if command == nil {
 		t.Fatal("missing dock relocation")
 	}
@@ -197,7 +197,7 @@ func TestRelocateDockLeavesNoStaleCellFromTheOldRows(t *testing.T) {
 func armDockMove(t *testing.T, m *model) tea.Cmd {
 	t.Helper()
 	m.anchorDock()
-	command := m.positionDock(tea.CursorPositionMsg{X: 2, Y: 0})
+	command := m.positionDock(tea.CursorPositionMsg{X: dockQueryX(m.screen.width), Y: 0})
 	if command == nil {
 		t.Fatal("missing dock relocation")
 	}

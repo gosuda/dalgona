@@ -183,11 +183,11 @@ The dock MUST keep its height. Only a key press, a paste, the opening or closing
 
 The dock MUST have at most the window height minus one rows. The client MUST show no dock row in a window of fewer than two rows.
 
-The composer MUST show at most six rows, or one row while a panel is open. A panel MUST have a fixed height for its kind, capped at the window height minus four rows. That cap MUST NOT leave the approval panel or the question card fewer than three rows from window height 5. At window height 4, each MUST have two rows.
+The composer MUST show at most six rows, or one row while a panel is open. With no panel open, the composer MUST also show at most the window height minus three rows, and at least one row. Thus the live row and the status band keep their rows from window height 4. A panel MUST have a fixed height for its kind, capped at the window height minus four rows. That cap MUST NOT leave the approval panel or the question card fewer than three rows from window height 5. At window height 4, each MUST have two rows.
 
 When the dock is too tall, the client MUST drop the status band first, then the live row. The input line MUST NOT drop.
 
-Every dock row MUST be at most the window width minus one cell.
+Every dock row MUST be at most the window width minus one cell. In a window of one column, a dock row MAY hold one cell.
 
 After a geometry change settles, the client MUST request the terminal cursor position.
 A valid reply MUST place the dock at the physical bottom with relative cursor moves and line erases.
@@ -203,7 +203,11 @@ A later growth or shrink of the dock in that turn MUST NOT move it.
 When the turn ends, the client MUST place the dock at the physical bottom.
 A change of the window size MUST end the stay at once.
 The client MUST request plain cursor-position reports (`ESC[6n`).
-After a committed print, the client MUST reject row-one reports and request the position again.
+For each request, the client MUST save the cursor, move it to column 17, send the request, and restore the cursor.
+A valid reply MUST name column 17, or the last column of a narrower window.
+Thus a reply at row one does not read as a modified F3 key.
+The dock can then return to the bottom after the window had one row.
+After a committed print, the client MUST reject row-one reports before column 17 and request the position again.
 After the client rejects a reply that is not a row-one report, it MUST wait one second before it requests the position again.
 A geometry change or a committed print MUST end that wait.
 After a committed print, the client MUST return the terminal cursor to the caret within 100 ms.
@@ -418,7 +422,7 @@ Ctrl+C with a draft that holds text MUST move the draft into history. It MUST sh
 An image chip MUST NOT enter the history. When the draft holds an image, the live row MUST read `Draft saved to history, images dropped · Ctrl+C again to exit`.
 Ctrl+C with a draft that holds no text MUST keep the draft. It MUST show `Ctrl+C again to exit` in the live row.
 The client MUST set the terminal cursor at the caret and MUST NOT draw a cursor glyph.
-The caret MUST stay within the window width minus one cell, also after a chip that its row cuts.
+The caret MUST stay within the window width minus one cell, also after a chip that its row cuts. The caret column MUST be less than the window width, also when the label of the input line does not fit.
 A multiline text adapter MUST fold CRLF and lone CR to LF once, as [input-text.md](input-text.md) requires.
 A paste containing a line break into a one-line field MUST fail atomically with a visible error.
 The field MUST retain its previous text and selection. The rejected candidate MUST remain recoverable without inserting a prefix.
@@ -720,6 +724,7 @@ A tab MUST count as the cells to the next 8-cell stop, counted from the first ce
 A newline MUST restart the count of stops.
 A row that the client prints or draws MUST hold spaces in place of each tab.
 A wrapped row MUST NOT exceed the wrap width in cells of that method.
+A cluster wider than the wrap width MUST take a row of its own, and only that row MAY exceed the wrap width.
 A wrap break MUST NOT fall inside a grapheme cluster.
 A wrap MUST NOT drop a cluster other than the spaces at a break.
 A row cut to fewer than 3 cells MUST keep whole clusters and MUST NOT show an ellipsis.

@@ -247,3 +247,15 @@ func TestFiftyRejectedRepliesQueryAtMostOncePerSecond(t *testing.T) {
 		}
 	})
 }
+
+func TestDockAcceptsRowOneReportAtTheQueryColumn(t *testing.T) {
+	t.Parallel()
+	m := anchorTestModel()
+	m.anchorState().prints = 1
+	if m.anchorDock() == nil {
+		t.Fatal("missing cursor query")
+	}
+	if m.positionDock(tea.CursorPositionMsg{X: dockQueryX(m.screen.width), Y: 0}) == nil {
+		t.Fatal("a row-one report at the query column did not move the dock to the bottom")
+	}
+}

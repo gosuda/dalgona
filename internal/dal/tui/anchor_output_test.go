@@ -7,8 +7,6 @@ import (
 	"io"
 	"testing"
 	"testing/synctest"
-
-	"github.com/charmbracelet/x/ansi"
 )
 
 func TestDockOutputStripsSplitMarkers(t *testing.T) {
@@ -116,7 +114,7 @@ func TestDockOutputQueriesOnlyEnabledInput(t *testing.T) {
 		}
 		want := ""
 		if input != nil {
-			want = ansi.RequestCursorPositionReport
+			want = dockQuery
 		}
 		if wire.String() != want {
 			t.Fatalf("query wire = %q, want %q", wire.String(), want)
