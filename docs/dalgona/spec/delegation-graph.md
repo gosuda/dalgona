@@ -34,7 +34,7 @@ Claims MUST reject absolute paths, backslashes, NUL, control characters, drive p
 
 Empty writes mean no writes. An empty-writes node MUST force a read-only authority intersection with enforced read-only confinement. A writing profile MUST NOT override it. Nonempty writes require isolated execution. Actual patch paths, including rename sources and destinations, MUST remain inside the claims.
 
-An omitted schema accepts any output text. With a schema, the node output MUST be one valid JSON value that matches the schema. Whitespace around the value is permitted. An `integer` is a number without a fractional part. An `enum` member matches by canonical JSON value. An explicit null schema is invalid. Schemas consume the shared 16384-byte, depth-16 keyword subset with no references and no external resolution.
+An omitted schema accepts any output text. With a schema, the node output MUST be one valid JSON value that matches the schema. Whitespace around the value is permitted. An `integer` is a number without a fractional part. The check MUST use the exact decimal value of the number, not a rounded binary value. An `enum` member matches by canonical JSON value. An explicit null schema is invalid. Schemas consume the shared 16384-byte, depth-16 keyword subset with no references and no external resolution.
 
 ## Ordering and overlap
 
