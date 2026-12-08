@@ -1,4 +1,4 @@
-package figure
+package svgrender
 
 import (
 	"strings"

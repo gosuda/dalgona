@@ -1,4 +1,4 @@
-package figure
+package svgrender
 
 import (
 	"bufio"
@@ -14,8 +14,6 @@ import (
 	"strconv"
 
 	"github.com/go-text/typesetting/font/opentype"
-
-	figmath "github.com/gosuda/dalgona/internal/dalgona/gui/figure/math"
 )
 
 const (
@@ -26,7 +24,7 @@ const (
 )
 
 var (
-	errFigureTooLarge = fmt.Errorf("figure PNG exceeds %d MiB; choose a smaller scale", figmath.MaxExportBytes>>20)
+	errFigureTooLarge = fmt.Errorf("figure PNG exceeds %d MiB; choose a smaller scale", MaxExportBytes>>20)
 	errNoTextFace     = errors.New("figure text needs the figure text faces; pass them to the export")
 	spreadMethods     = [...]string{SpreadPad: "pad", SpreadReflect: "reflect", SpreadRepeat: "repeat"}
 	pathCommands      = [...]byte{VerbMove: 'M', VerbLine: 'L', VerbQuad: 'Q', VerbCube: 'C', VerbClose: 'Z'}
@@ -304,12 +302,12 @@ func svgPaint(b []byte, p Paint) []byte {
 
 type textPlacer struct {
 	faces   *TextFaces
-	metrics []figmath.TextMetrics
-	outline []figmath.Segment
+	metrics []TextMetrics
+	outline []Segment
 	path    Path
 }
 
-func (p *textPlacer) faceFor(r TextRun) *figmath.TextFont {
+func (p *textPlacer) faceFor(r TextRun) *TextFont {
 	return p.faces.Face(int(r.Weight), r.Face == FaceMono)
 }
 
@@ -381,7 +379,7 @@ func anchorShift(a Anchor, width float32) float32 {
 	return 0
 }
 
-func runDrop(b Baseline, m figmath.TextMetrics) float32 {
+func runDrop(b Baseline, m TextMetrics) float32 {
 	height := m.Ascent + m.Descent
 	switch b {
 	case BaselineMiddle, BaselineCentral, BaselineMathematical:
@@ -395,20 +393,41 @@ func runDrop(b Baseline, m figmath.TextMetrics) float32 {
 	return m.Ascent
 }
 
+type RenderOptions struct {
+	Decode DecodeOptions
+	Faces  *TextFaces
+	Scale  float32
+}
+
+func RenderPNG(w io.Writer, src []byte, opts RenderOptions) error {
+	scale := opts.Scale
+	if !(scale > 0) {
+		scale = 1
+	}
+	if !(opts.Decode.Scale > 0) {
+		opts.Decode.Scale = float64(scale)
+	}
+	list, err := DecodeSVG(src, opts.Decode)
+	if err != nil {
+		return err
+	}
+	return WritePNG(w, list, opts.Faces, scale)
+}
+
 func WritePNG(w io.Writer, l *List, faces *TextFaces, scale float32) error {
 	img, err := newListImage(l, faces, scale)
 	if err != nil {
 		return err
 	}
-	return png.Encode(&exportWriter{w: w, left: figmath.MaxExportBytes}, img)
+	return png.Encode(&exportWriter{w: w, left: MaxExportBytes}, img)
 }
 
 func pngBounds(width, height float32) (image.Rectangle, error) {
 	columns, rows := math.Ceil(float64(width)), math.Ceil(float64(height))
-	if columns >= 1 && rows >= 1 && columns*rows <= figmath.MaxExportPixels {
+	if columns >= 1 && rows >= 1 && columns*rows <= MaxExportPixels {
 		return image.Rect(0, 0, int(columns), int(rows)), nil
 	}
-	return image.Rectangle{}, fmt.Errorf("figure PNG needs %.0f by %.0f pixels; choose a scale that keeps it between 1 and %d pixels", columns, rows, figmath.MaxExportPixels)
+	return image.Rectangle{}, fmt.Errorf("figure PNG needs %.0f by %.0f pixels; choose a scale that keeps it between 1 and %d pixels", columns, rows, MaxExportPixels)
 }
 
 type exportWriter struct {

@@ -298,7 +298,7 @@ func TestMermaidFamiliesRenderAsData(t *testing.T) {
 	}
 	t.Run("theme change", func(t *testing.T) {
 		dark := testTheme
-		dark.Surface = Color{0x18, 0x19, 0x1b, 0xff}
+		dark.Surface = Color{R: 0x18, G: 0x19, B: 0x1b, A: 0xff}
 		light, _ := renderWith(t, e, KindMermaid, "graph LR\nA-->B", testTheme)
 		night, _ := renderWith(t, e, KindMermaid, "graph LR\nA-->B", dark)
 		if light == nil || night == nil || opsOf(light, OpFill)[0].Paint.Color == opsOf(night, OpFill)[0].Paint.Color {

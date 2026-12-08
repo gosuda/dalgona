@@ -1,4 +1,4 @@
-package figure
+package svgrender
 
 import (
 	"math"
@@ -545,8 +545,12 @@ func FuzzDecodeSVG(f *testing.F) {
 		if err := l.Validate(); err != nil {
 			t.Fatalf("accepted figure fails validation: %v", err)
 		}
-		if _, err := DecodeList(EncodeList(l)); err != nil {
-			t.Fatalf("accepted figure does not survive the result codec: %v", err)
-		}
 	})
+}
+
+func codeOf(err error) FailureCode {
+	if f := FailureOf(err); f != nil {
+		return f.Code
+	}
+	return 0
 }

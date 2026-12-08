@@ -128,6 +128,7 @@ Each decision file states its Invariant, Scope, and Enforcement. It MAY end with
 - [Windows icon](dal/decisions/windows-icon.md): the mark rendered in the module and embedded by a pinned resource tool.
 - [Terminal chrome](dal/decisions/tui-chrome.md): one panel frame, one hint format, and one selection treatment.
 - [Shared filesystem utilities](dal/decisions/fsutil-package.md): leaf package for pinned traversal, non-blocking regular-file checks, exclusive writes, and Windows rename retry.
+- [SVG render package](dal/decisions/svgrender-package.md): pure-Go headless SVG decoder and PNG/SVG rasterizer leaf package.
 - [Apple and Emil design craft](dal/decisions/apple-design-system.md): optical tracking, tactile motion curves, translucent chrome, and accessibility parity.
 
 ### Batteries (dalgona)

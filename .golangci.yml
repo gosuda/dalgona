@@ -192,6 +192,15 @@ linters:
           allow:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
+        svgrender-leaf:
+          list-mode: lax
+          files:
+            - "**/internal/dal/svgrender/**"
+          deny:
+            - pkg: "github.com/gosuda/dalgona/internal/"
+              desc: internal/dal/svgrender is a leaf package and must not import other internal packages
+            - pkg: "gioui.org"
+              desc: internal/dal/svgrender is a headless pure-Go rasterizer and must not import Gio
         gui-imports:
           list-mode: lax
           files:
@@ -205,6 +214,7 @@ linters:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
             - "github.com/gosuda/dalgona/internal/dalgona/client$"
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
+            - "github.com/gosuda/dalgona/internal/dal/svgrender$"
             - "github.com/gosuda/dalgona/internal/dalgona/gui"
         gui-terminal-imports:
           list-mode: lax

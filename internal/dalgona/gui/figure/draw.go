@@ -16,6 +16,8 @@ import (
 	"gioui.org/text"
 	giounit "gioui.org/unit"
 	"gioui.org/widget"
+
+	"github.com/gosuda/dalgona/internal/dal/svgrender"
 )
 
 type Faces struct {
@@ -104,7 +106,7 @@ func (c *Canvas) path(ops *op.Ops, index int32) clip.PathSpec {
 		case VerbClose:
 			b.Close()
 		}
-		k += verbPoints[v]
+		k += svgrender.VerbPoints(v)
 	}
 	return b.End()
 }
@@ -141,7 +143,7 @@ func (c *Canvas) gradient(ops *op.Ops, g Gradient) {
 func (c *Canvas) spreadRange(g Gradient) (float32, float32) {
 	axis := f32.Pt(g.End.X-g.Start.X, g.End.Y-g.Start.Y)
 	den := axis.X*axis.X + axis.Y*axis.Y
-	inv, ok := g.Space.invert()
+	inv, ok := g.Space.Invert()
 	project := func(p f32.Point) float32 {
 		if ok {
 			q := inv.Apply(Point{X: p.X, Y: p.Y})

@@ -1,15 +1,20 @@
-package figure
+package svgrender
 
 import (
 	"math"
 	"strings"
 )
 
+type Overlay struct {
+	SVG   []byte
+	Label string
+}
+
 type DecodeOptions struct {
 	Profile  Profile
 	Scale    float64
 	XHeight  float64
-	overlays map[string]overlay
+	Overlays map[string]Overlay
 }
 
 type decoder struct {
@@ -456,6 +461,36 @@ func (d *decoder) content(n *svgNode, st renderState) error {
 		return d.text(n, st)
 	}
 	return d.shapeElement(n, st)
+}
+
+func (d *decoder) overlay(n *svgNode, st renderState) error {
+	if len(d.opts.Overlays) == 0 {
+		return nil
+	}
+	class, _ := n.attr("class")
+	fields := strings.Fields(class)
+	if len(fields) == 0 {
+		return nil
+	}
+	o, ok := d.opts.Overlays[fields[0]]
+	if !ok {
+		return nil
+	}
+	fragment := make([]byte, 0, len(o.SVG)+64)
+	fragment = append(fragment, `<svg xmlns="http://www.w3.org/2000/svg">`...)
+	fragment = append(append(fragment, o.SVG...), "</svg>"...)
+	root, err := parseTree(fragment)
+	if err != nil {
+		return err
+	}
+	order := 0
+	if err := d.visitTree(root, &order); err != nil {
+		return err
+	}
+	if o.Label != "" {
+		d.list.Labels = append(d.list.Labels, o.Label)
+	}
+	return d.children(root, st)
 }
 
 func (d *decoder) localTransform(n *svgNode) (matrix, error) {

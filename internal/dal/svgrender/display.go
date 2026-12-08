@@ -1,4 +1,4 @@
-package figure
+package svgrender
 
 import (
 	"math"
@@ -20,7 +20,7 @@ func (m Affine) Apply(p Point) Point {
 	return Point{X: m.A*p.X + m.C*p.Y + m.E, Y: m.B*p.X + m.D*p.Y + m.F}
 }
 
-func (m Affine) invert() (Affine, bool) {
+func (m Affine) Invert() (Affine, bool) {
 	det := m.A*m.D - m.B*m.C
 	if det == 0 || math.IsNaN(float64(det)) || math.IsInf(float64(det), 0) {
 		return Affine{}, false
@@ -47,6 +47,13 @@ const (
 )
 
 var verbPoints = [...]int{VerbMove: 1, VerbLine: 1, VerbQuad: 2, VerbCube: 3, VerbClose: 0}
+
+func VerbPoints(v Verb) int {
+	if int(v) >= len(verbPoints) {
+		return 0
+	}
+	return verbPoints[v]
+}
 
 type Path struct {
 	Verbs  []Verb

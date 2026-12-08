@@ -9,7 +9,7 @@ import (
 func outlineBounds(segments []Segment) [4]float32 {
 	bounds := [4]float32{float32(stdmath.Inf(1)), float32(stdmath.Inf(1)), float32(stdmath.Inf(-1)), float32(stdmath.Inf(-1))}
 	for _, segment := range segments {
-		for _, p := range segment.points() {
+		for _, p := range segment.Args() {
 			bounds = [4]float32{min(bounds[0], p.X), min(bounds[1], p.Y), max(bounds[2], p.X), max(bounds[3], p.Y)}
 		}
 	}

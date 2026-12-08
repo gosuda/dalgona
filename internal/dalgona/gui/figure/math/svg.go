@@ -42,7 +42,7 @@ func (s *svgWriter) pathData(path []Segment) {
 			s.text("Z ")
 		}
 		s.buf = append(s.buf, svgCommands[segment.Op])
-		for _, p := range segment.points() {
+		for _, p := range segment.Args() {
 			s.buf = append(s.buf, ' ')
 			s.pair(p.X, p.Y)
 		}

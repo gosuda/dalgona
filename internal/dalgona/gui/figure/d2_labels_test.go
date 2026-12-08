@@ -1,7 +1,10 @@
 package figure
 
 import (
+	"bytes"
 	"context"
+	"image/color"
+	"image/png"
 	"log/slog"
 	"math"
 	"strings"
@@ -136,13 +139,43 @@ func fractionParts(l *List) (Rect, []Rect) {
 	return bar, glyphs
 }
 
-func sampleMatches(s sample, want [3]float64) bool {
-	return math.Abs(s.r-want[0]) < 1.5/255 && math.Abs(s.g-want[1]) < 1.5/255 && math.Abs(s.b-want[2]) < 1.5/255
+func rgbaMatches(c color.RGBA, want [3]float64) bool {
+	return math.Abs(float64(c.R)/255-want[0]) < 1.5/255 &&
+		math.Abs(float64(c.G)/255-want[1]) < 1.5/255 &&
+		math.Abs(float64(c.B)/255-want[2]) < 1.5/255
+}
+
+func countBackdropSamples(t *testing.T, l *List, wantMultiply, wantNormal [3]float64) (int, int) {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := WritePNG(&buf, l, testFaces(t), 1); err != nil {
+		t.Fatal(err)
+	}
+	img, err := png.Decode(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	multiplied, blended := 0, 0
+	b := img.Bounds()
+	for y := b.Min.Y + 1; y < b.Max.Y; y += 6 {
+		for x := b.Min.X + 1; x < b.Max.X; x += 6 {
+			c := color.RGBAModel.Convert(img.At(x, y)).(color.RGBA)
+			if rgbaMatches(c, wantMultiply) {
+				multiplied++
+			}
+			if rgbaMatches(c, wantNormal) {
+				blended++
+			}
+		}
+	}
+	return multiplied, blended
 }
 
 func TestD2SequenceGroupMultipliesItsBackdrop(t *testing.T) {
 	theme := testTheme
-	theme.Canvas, theme.Tone, theme.Surface = Color{0xC0, 0xC0, 0xC0, 0xFF}, Color{0x80, 0x40, 0xC0, 0xFF}, Color{0x40, 0xC0, 0x40, 0xFF}
+	theme.Canvas = Color{R: 0xC0, G: 0xC0, B: 0xC0, A: 0xFF}
+	theme.Tone = Color{R: 0x80, G: 0x40, B: 0xC0, A: 0xFF}
+	theme.Surface = Color{R: 0x40, G: 0xC0, B: 0x40, A: 0xFF}
 	l, err := renderWith(t, newEngines(testFonts()), KindD2, "shape: sequence_diagram\nalice -> bob: hi\ng: grp {\n  alice -> bob: inside\n}\n", theme)
 	if err != nil {
 		t.Fatal(err)
@@ -152,18 +185,7 @@ func TestD2SequenceGroupMultipliesItsBackdrop(t *testing.T) {
 	normal := func(c uint8, s uint8) float64 { return 0.5*float64(c)/255 + 0.5*float64(s)/255 }
 	wantMultiply := [3]float64{multiply(canvas.R, tone.R), multiply(canvas.G, tone.G), multiply(canvas.B, tone.B)}
 	wantNormal := [3]float64{normal(canvas.R, tone.R), normal(canvas.G, tone.G), normal(canvas.B, tone.B)}
-	multiplied, blended := 0, 0
-	for y := float32(1); y < l.Height; y += 6 {
-		for x := float32(1); x < l.Width; x += 6 {
-			s := composite(l, x, y)
-			if sampleMatches(s, wantMultiply) {
-				multiplied++
-			}
-			if sampleMatches(s, wantNormal) {
-				blended++
-			}
-		}
-	}
+	multiplied, blended := countBackdropSamples(t, l, wantMultiply, wantNormal)
 	if multiplied == 0 || blended != 0 {
 		t.Fatalf("group samples: %d multiplied, %d normally blended; want only multiplied", multiplied, blended)
 	}

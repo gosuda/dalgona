@@ -32,7 +32,7 @@ type Theme struct {
 	Accent  Color
 }
 
-func (c Color) hex() string { return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B) }
+func colorHex(c Color) string { return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B) }
 
 type refusedFS struct{}
 
@@ -41,7 +41,7 @@ func (refusedFS) Open(name string) (fs.File, error) {
 }
 
 func d2Overrides(t Theme) *d2target.ThemeOverrides {
-	hex := func(c Color) *string { s := c.hex(); return &s }
+	hex := func(c Color) *string { s := colorHex(c); return &s }
 	return &d2target.ThemeOverrides{
 		N1: hex(t.Text), N2: hex(t.Dim), N3: hex(t.Strong), N4: hex(t.Line), N5: hex(t.Tone), N6: hex(t.Surface), N7: hex(t.Canvas),
 		B1: hex(t.Strong), B2: hex(t.Strong), B3: hex(t.Line), B4: hex(t.Tone), B5: hex(t.Surface), B6: hex(t.Surface),
@@ -51,7 +51,7 @@ func d2Overrides(t Theme) *d2target.ThemeOverrides {
 
 type engineOutput struct {
 	svg      []byte
-	overlays map[string]overlay
+	overlays map[string]Overlay
 }
 
 const d2ThemeID int64 = 0
