@@ -4,10 +4,13 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -354,4 +357,157 @@ func (m matchFailExt) MatchExternalTurn(context.Context, string) (bool, error) {
 
 func (matchFailExt) ResumeExternalTurn(context.Context) error {
 	return errors.New("unused")
+}
+
+type ctxBlockingTool struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b ctxBlockingTool) Spec() tool.Spec {
+	return tool.Spec{Name: "ctxblocker", Description: "blocks until ctx done", Schema: jsontext.Value(`{"type":"object"}`)}
+}
+
+func (ctxBlockingTool) Class() tool.Class { return tool.ClassRead }
+
+func (b ctxBlockingTool) Run(ctx context.Context, _ tool.Call, _ tool.Env) (tool.Result, error) {
+	b.started <- struct{}{}
+	<-ctx.Done()
+	if b.release != nil {
+		<-b.release
+	}
+	return tool.Result{}, context.Cause(ctx)
+}
+
+func TestHostCloseDuringChildSpawnRunnerWait(t *testing.T) {
+	t.Parallel()
+	childRunnerStarted := make(chan struct{})
+	var rootMu sync.Mutex
+	rootID := ""
+	var once sync.Once
+	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
+		h.cfg.Runner = func(ctx context.Context, id, _ string) (runner.Runner, error) {
+			rootMu.Lock()
+			parent := rootID
+			rootMu.Unlock()
+			if parent != "" && id != parent {
+				once.Do(func() { close(childRunnerStarted) })
+				<-ctx.Done()
+				return nil, context.Cause(ctx)
+			}
+			return runner.NewLocal(filepath.Join(h.home, "sessions", id, "runs"))
+		}
+	})
+	root := h.start()
+	rootMu.Lock()
+	rootID = root.ID()
+	rootMu.Unlock()
+	h.model.push(calls(call{id: "t1", name: "task", args: `{"prompt":"spawn child"}`}), text("unreachable"))
+	h.submit(root, "spawn")
+	<-childRunnerStarted
+	assertHostCloseCompletesPromptly(t, h.host)
+}
+
+func TestHostCloseDuringRecoveringSlotWait(t *testing.T) {
+	t.Parallel()
+	blocker := ctxBlockingTool{started: make(chan struct{}, maxChildren), release: make(chan struct{})}
+	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
+		h.extraTools = []tool.Tool{blocker}
+		h.model.route = routeSlotBlocker(maxChildren)
+	})
+	parent := h.start()
+	seedRecoveringChild(t, h, "rec-child", parent.ID())
+	h.submit(parent, "fill slots")
+	for range maxChildren {
+		<-blocker.started
+	}
+	resumeErr := make(chan error, 1)
+	go func() {
+		_, err := h.host.ResumeWith(context.Background(), "rec-child", Overrides{})
+		resumeErr <- err
+	}()
+	waitAdmitOccupied(t, parent.slots())
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- h.host.Close() }()
+	select {
+	case err := <-resumeErr:
+		if !errors.Is(err, ErrClosed) {
+			t.Fatalf("ResumeWith during Host.Close = %v, want ErrClosed", err)
+		}
+	case <-time.After(10 * time.Second):
+		close(blocker.release)
+		t.Fatal("ResumeWith blocked in slot wait after Host.Close started")
+	}
+	close(blocker.release)
+	assertCloseDone(t, h.host, closeDone)
+}
+
+func routeSlotBlocker(n int) func([]byte) (response, bool) {
+	taskCalls := make([]call, 0, n)
+	for i := range n {
+		taskCalls = append(taskCalls, call{id: fmt.Sprintf("t-%d", i), name: "task", args: `{"prompt":"hold slot"}`})
+	}
+	return func(raw []byte) (response, bool) {
+		if strings.Contains(string(raw), "hold slot") {
+			return calls(call{id: "hold-1", name: "ctxblocker", args: `{}`}), true
+		}
+		return calls(taskCalls...), true
+	}
+}
+
+func seedRecoveringChild(t *testing.T, h *harness, childID, parentID string) {
+	t.Helper()
+	events := []event.Event{
+		event.SessionCreated{ID: childID, Parent: parentID, Cwd: h.cwd, Model: h.cfg.Config.Model, Approval: string(config.ApprovalYolo), Sandbox: "off", Runner: "local"},
+		event.TurnStarted{TurnID: "t-rec"},
+		event.UserMessage{ItemID: "u-rec", TurnID: "t-rec", Kind: "prompt", Text: "resume"},
+	}
+	raws := make([][]byte, 0, len(events))
+	for _, ev := range events {
+		raw, err := event.Encode(ev)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raws = append(raws, raw)
+	}
+	if _, err := h.journal.Append(t.Context(), childID, raws...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func waitAdmitOccupied(t *testing.T, slots *slotGroup) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(slots.admit) == 1 {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("ResumeWith never entered slotGroup.take")
+}
+
+func assertHostCloseCompletesPromptly(t *testing.T, host *Host) {
+	t.Helper()
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- host.Close() }()
+	assertCloseDone(t, host, closeDone)
+}
+
+func assertCloseDone(t *testing.T, host *Host, closeDone <-chan error) {
+	t.Helper()
+	select {
+	case err := <-closeDone:
+		if err != nil {
+			t.Fatalf("Host.Close = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Host.Close deadlocked")
+	}
+	host.hostStateMu.Lock()
+	remaining := len(host.threads)
+	host.hostStateMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("remaining threads = %d, want 0", remaining)
+	}
 }

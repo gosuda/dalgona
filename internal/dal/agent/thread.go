@@ -127,6 +127,12 @@ func (h *Host) openThread(ctx context.Context, loaded loadedSession, overrides O
 		return nil, hostClosedError()
 	}
 	defer h.endOpen()
+	openCtx, stop := h.withClosing(ctx)
+	defer stop()
+	return h.openThreadLocked(openCtx, loaded, overrides)
+}
+
+func (h *Host) openThreadLocked(ctx context.Context, loaded loadedSession, overrides Overrides) (*Thread, error) {
 	release, err := sessionRelease(h, loaded.created.ID)
 	if err != nil {
 		return nil, err
@@ -464,21 +470,17 @@ func (a *actor) loop() {
 		case fn := <-a.t.inbox:
 			a.drainOutput()
 			if a.panicked(fn) {
-				a.shutdown()
+				a.beginClose()
 				go func() { _ = a.t.Close() }()
 				return
 			}
 		case update := <-a.t.output.ch:
 			a.publishOutput(update)
 		case <-a.t.quit:
-			a.shutdown()
+			a.beginClose()
 			return
 		}
 	}
-}
-
-func (a *actor) shutdown() {
-	a.beginClose()
 }
 
 func (a *actor) beginClose() {

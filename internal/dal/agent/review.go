@@ -522,6 +522,8 @@ func reviewFailure(ctx context.Context, err error) error {
 	switch {
 	case errors.Is(cause, ErrClosed), errors.Is(err, ErrClosed):
 		return fmt.Errorf("%w: %w", errReviewClosed, ErrClosed)
+	case errors.Is(ctx.Err(), context.Canceled):
+		return errReviewInterrupted
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(cause, context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
 		return timeoutAttribution(cause, err)
 	default:
@@ -530,7 +532,7 @@ func reviewFailure(ctx context.Context, err error) error {
 }
 
 func timeoutAttribution(cause, err error) error {
-	if cause != nil && !errors.Is(cause, context.DeadlineExceeded) {
+	if cause != nil && !errors.Is(cause, context.DeadlineExceeded) && !errors.Is(cause, context.Canceled) {
 		return cause
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {

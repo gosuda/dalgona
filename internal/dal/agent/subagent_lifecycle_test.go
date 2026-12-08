@@ -212,3 +212,13 @@ func verifyReviewCase(
 		t.Fatalf("askPart err = %v, must not match %v", j.err, notWant)
 	}
 }
+
+func TestReviewFailureMapsUserCancelWithDeadlineErr(t *testing.T) {
+	t.Parallel()
+	canceledCtx, cancel := context.WithCancelCause(t.Context())
+	cancel(context.Canceled)
+	got := reviewFailure(canceledCtx, context.DeadlineExceeded)
+	if !errors.Is(got, errReviewInterrupted) || errors.Is(got, context.Canceled) {
+		t.Fatalf("reviewFailure(canceledCtx, DeadlineExceeded) = %v, want errReviewInterrupted without raw context.Canceled", got)
+	}
+}

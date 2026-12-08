@@ -298,6 +298,8 @@ func (h *Host) startSession(ctx context.Context, spec ThreadSpec, id string) (*T
 		return nil, hostClosedError()
 	}
 	defer h.endOpen()
+	openCtx, stop := h.withClosing(ctx)
+	defer stop()
 	if err := profileError(spec.Profile); err != nil {
 		return nil, err
 	}
@@ -306,11 +308,11 @@ func (h *Host) startSession(ctx context.Context, spec ThreadSpec, id string) (*T
 		return nil, err
 	}
 	created.Operation = operationOf(ctx)
-	thread, err := h.openThread(ctx, loadedSession{created: created}, spec.Overrides)
+	thread, err := h.openThreadLocked(openCtx, loadedSession{created: created}, spec.Overrides)
 	if err != nil {
 		return nil, err
 	}
-	if _, err = thread.appendEvents(ctx, created); err != nil {
+	if _, err = thread.appendEvents(openCtx, created); err != nil {
 		return nil, errors.Join(err, thread.Close())
 	}
 	return thread, nil
@@ -377,7 +379,9 @@ func (h *Host) ResumeWith(ctx context.Context, id string, overrides Overrides) (
 		return nil, hostClosedError()
 	}
 	defer h.endOpen()
-	return h.openResumeWith(ctx, id, overrides)
+	openCtx, stop := h.withClosing(ctx)
+	defer stop()
+	return h.openResumeWith(openCtx, id, overrides)
 }
 
 func (h *Host) openResumeWith(ctx context.Context, id string, overrides Overrides) (*Thread, error) {
@@ -458,7 +462,25 @@ func (h *Host) endOpen() {
 	h.openOps.Done()
 }
 
-func (h *Host) beginDispose() ([]*Thread, bool) {
+func (h *Host) withClosing(ctx context.Context) (context.Context, func()) {
+	openCtx, cancel := context.WithCancelCause(ctx)
+	done := make(chan struct{})
+	var watcher sync.WaitGroup
+	watcher.Go(func() {
+		select {
+		case <-h.closing:
+			cancel(hostClosedError())
+		case <-done:
+		}
+	})
+	return openCtx, func() {
+		close(done)
+		watcher.Wait()
+		cancel(nil)
+	}
+}
+
+func (h *Host) beginDispose() bool {
 	first := false
 	h.closeOnce.Do(func() {
 		first = true
@@ -468,9 +490,16 @@ func (h *Host) beginDispose() ([]*Thread, bool) {
 		h.hostStateMu.Unlock()
 	})
 	if !first {
-		return nil, false
+		return false
+	}
+	for _, thread := range h.snapshotThreads() {
+		thread.beginClose()
 	}
 	h.openOps.Wait()
+	return true
+}
+
+func (h *Host) snapshotThreads() []*Thread {
 	h.hostStateMu.Lock()
 	threads := make([]*Thread, 0, len(h.threads))
 	for _, thread := range h.threads {
@@ -478,16 +507,16 @@ func (h *Host) beginDispose() ([]*Thread, bool) {
 	}
 	h.hostStateMu.Unlock()
 	slices.SortFunc(threads, func(a, b *Thread) int { return cmp.Compare(a.id, b.id) })
-	return threads, true
+	return threads
 }
 
 func (h *Host) Close() error {
-	threads, first := h.beginDispose()
-	if !first {
+	if !h.beginDispose() {
 		<-h.closedDone
 		return h.closeErr
 	}
 	defer close(h.closedDone)
+	threads := h.snapshotThreads()
 	for _, thread := range threads {
 		thread.beginClose()
 	}
