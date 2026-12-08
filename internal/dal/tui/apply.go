@@ -189,6 +189,7 @@ func (m *model) applyThreadStatus(params jsontext.Value) error {
 	m.thread.seq = max(m.thread.seq, event.Seq)
 	state := threadState(event.Status)
 	if state == stateIdle && endedTurnState(m.thread.state) {
+		m.clearActiveTimers()
 		return nil
 	}
 	m.setState(state)
@@ -608,7 +609,7 @@ func (m *model) applyRetryWait(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	if !m.acceptTurnEvent(event.ThreadID, event.TurnID) {
+	if !m.acceptTurnEvent(event.ThreadID, event.TurnID) || !m.turnActiveState() {
 		return nil
 	}
 	m.live.retryUntil = time.Time{}
@@ -663,7 +664,10 @@ func (m *model) applyError(params jsontext.Value) error {
 		m.noticeRetry = true
 		return nil
 	}
-	m.finishAnswers(event.ThreadID)
+	m.endTurnNotice()
+	m.flushGroup()
+	m.endLiveItems(event.ThreadID)
+	m.live.plan = nil
 	m.setState(stateFailed)
 	m.errorf("error: %s; retry the turn, %s, or /new", event.Error.Message, m.resumeHint())
 	return nil
@@ -692,14 +696,16 @@ func (m *model) setThread(id string) {
 	m.thread.seq = 0
 	m.thread.completedTurns = nil
 	m.thread.lastTurn = 0
-	m.thread.turnStartedAt = time.Time{}
+	m.clearActiveTimers()
 	m.live.plan = nil
-	m.live.retryUntil = time.Time{}
 	m.live.resolved = nil
 	m.live.caughtUp = ""
 	m.forgetUnshownPatches()
 	m.thread.effort = ""
 	m.thread.usage = rpc.ThreadTokenUsage{}
+	m.setState(stateIdle)
+	m.noticeRetry = false
+	m.clearHint()
 }
 
 func (m *model) applyTokenUsage(params jsontext.Value) error {
@@ -790,6 +796,9 @@ func turnWord(status string) string {
 func (m *model) setState(state string) {
 	if m.thread.state != stateDisconnected {
 		m.thread.state = state
+	}
+	if !m.turnActiveState() {
+		m.clearActiveTimers()
 	}
 	m.emitStatus()
 }

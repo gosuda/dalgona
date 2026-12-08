@@ -3,7 +3,6 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
@@ -397,7 +396,7 @@ func (m *model) escape() tea.Cmd {
 func (m *model) loseConnection(cause error) {
 	m.setState(stateDisconnected)
 	m.conn.lost = fmt.Sprintf("connection lost: %v; restart the TUI, then %s", cause, m.resumeHint())
-	m.live.retryUntil = time.Time{}
+	m.clearActiveTimers()
 	m.clearHint()
 	m.abandonApprovals(fmt.Errorf("connection lost: %w", cause))
 	m.errorf("%s", m.conn.lost)
@@ -428,6 +427,7 @@ func (m *model) quit() {
 	m.closeReview()
 	m.leaving = true
 	m.quitting = true
+	m.clearActiveTimers()
 	m.guardCommit("exit", []string{m.exitLine()})
 }
 

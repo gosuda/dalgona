@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
@@ -213,8 +212,10 @@ func (m *machineModel) applyMachineMsg(msg machineMsg) tea.Cmd {
 	if s == m.active {
 		return m.updateActive(msg.body)
 	}
-	if _, ticking := msg.body.(spinner.TickMsg); ticking {
-		s.model.screen.ticking = false
+	if tickMsg, ticking := msg.body.(spinner.TickMsg); ticking {
+		if tickMsg.ID == 0 || tickMsg.ID == s.model.screen.spin.ID() {
+			s.model.screen.ticking = false
+		}
 		return nil
 	}
 	copyTerminal(&s.model, &m.active.model)
@@ -331,9 +332,7 @@ func (s *machineSession) phaseMessage(cause error) string {
 
 func (m *model) expireMachineLink() {
 	m.abandonApprovals(errors.New("the machine connection has ended"))
-	m.live.retryUntil = time.Time{}
-	m.thread.turnStartedAt = time.Time{}
-	m.thread.turnSent = false
+	m.clearActiveTimers()
 	m.resetPendingResume("")
 	m.closeList()
 	m.screen.ticking = false
