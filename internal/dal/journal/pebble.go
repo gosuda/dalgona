@@ -21,22 +21,16 @@ import (
 	"github.com/cockroachdb/pebble/v2/vfs"
 )
 
-const mirrorSchemaVersion = "1"
-
-const mirrorOpenWait = 5 * time.Second
+const (
+	mirrorSchemaVersion = "1"
+	mirrorOpenWait      = 5 * time.Second
+)
 
 type mirrorDB struct {
-	actor *mirrorActor
-	path  string
-	db    *pebble.DB
-	guard *mirrorGuard
-}
-
-type mirrorActor struct {
 	mu     sync.Mutex
-	req    chan func() error
-	res    chan error
-	done   chan struct{}
+	path   string
+	db     *pebble.DB
+	guard  *mirrorGuard
 	closed bool
 }
 
@@ -48,7 +42,7 @@ func (m *mirrorDB) apply(fn func(*pebble.DB) error) error {
 	if err != nil {
 		return fmt.Errorf("journal: open state.db: %w", err)
 	}
-	db, err := openMirror(m.path, guard.lock)
+	db, err := openMirrorHook(m.path, guard.lock)
 	if err != nil {
 		_ = guard.Close()
 		return fmt.Errorf("journal: open state.db: %w", err)
@@ -58,74 +52,44 @@ func (m *mirrorDB) apply(fn func(*pebble.DB) error) error {
 	return fn(db)
 }
 
-func spawnMirrorActor(m *mirrorDB) *mirrorActor {
-	actor := &mirrorActor{
-		req:  make(chan func() error),
-		res:  make(chan error),
-		done: make(chan struct{}),
-	}
-	go func() {
-		defer close(actor.done)
-		for fn := range actor.req {
-			actor.res <- fn()
-		}
-	}()
-	return actor
-}
-
 var errMirrorClosed = errors.New("journal: state.db is closed")
 
-func (a *mirrorActor) call(fn func() error) error {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.closed {
-		return errMirrorClosed
-	}
-	a.req <- fn
-	return <-a.res
-}
-
-func (a *mirrorActor) shutdown() {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.closed {
-		return
-	}
-	a.closed = true
-	close(a.req)
-	<-a.done
-}
-
 func (m *mirrorDB) Close() error {
-	if m == nil || m.actor == nil {
+	if m == nil {
 		return nil
 	}
-	err := m.dropDB(m.actor)
-	m.actor.shutdown()
-	return err
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil
+	}
+	m.closed = true
+	return m.dropDBLocked()
 }
 
-func (m *mirrorDB) dropDB(actor *mirrorActor) error {
-	err := actor.call(func() error {
-		db, guard := m.db, m.guard
-		m.db, m.guard = nil, nil
-		var result error
-		if db != nil {
-			result = db.Close()
-		}
-		if guard != nil {
-			result = errors.Join(result, guard.Close())
-		}
-		return result
-	})
-	if errors.Is(err, errMirrorClosed) {
-		return nil
+func (m *mirrorDB) dropDBLocked() error {
+	db, guard := m.db, m.guard
+	m.db, m.guard = nil, nil
+	var result error
+	if db != nil {
+		result = db.Close()
 	}
-	return err
+	if guard != nil {
+		result = errors.Join(result, guard.Close())
+	}
+	return result
 }
 
 func (m *mirrorDB) detach() error {
-	return m.dropDB(m.actor)
+	if m == nil {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil
+	}
+	return m.dropDBLocked()
 }
 
 type mirrorLogger struct{}
@@ -160,15 +124,22 @@ func lockMirrorDir(path string) (*mirrorGuard, error) {
 	return &mirrorGuard{lock: lock, file: gate}, nil
 }
 
+var openMirrorHook = openMirror
+
 func openMirror(path string, lock *pebble.Lock) (*pebble.DB, error) {
 	return pebble.Open(path, &pebble.Options{Lock: lock, Logger: mirrorLogger{}})
 }
 
 func (m *mirrorDB) withDB(fn func(*pebble.DB) error) error {
-	if m == nil || m.actor == nil {
+	if m == nil {
 		return errMirrorClosed
 	}
-	return m.actor.call(func() error { return m.apply(fn) })
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return errMirrorClosed
+	}
+	return m.apply(fn)
 }
 
 func openDB(path string) (*mirrorDB, error) {
@@ -176,16 +147,14 @@ func openDB(path string) (*mirrorDB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("journal: open state.db: %w", err)
 	}
-	db, err := openMirror(path, guard.lock)
+	db, err := openMirrorHook(path, guard.lock)
 	if err != nil {
 		return nil, errors.Join(err, guard.Close())
 	}
 	if err := checkMirrorVersion(db); err != nil {
 		return nil, errors.Join(err, db.Close(), guard.Close())
 	}
-	m := &mirrorDB{db: db, guard: guard, path: path}
-	m.actor = spawnMirrorActor(m)
-	return m, nil
+	return &mirrorDB{db: db, guard: guard, path: path}, nil
 }
 
 var keyVersion = []byte("v")
@@ -205,28 +174,94 @@ func checkMirrorVersion(db *pebble.DB) error {
 	return nil
 }
 
+type mirrorSnapshot struct {
+	mirror *mirrorDB
+	idx    *dbIndex
+	events map[string]*sessIndex
+}
+
 func openUsableDB(path string) (*mirrorDB, error) {
-	m, err := openDB(path)
+	snap, err := openUsableDBSnapshot(path, false)
 	if err != nil {
 		return nil, err
 	}
-	if err := m.verify(); err != nil {
-		return nil, errors.Join(err, m.Close())
-	}
-	return m, nil
+	return snap.mirror, nil
 }
 
-func (m *mirrorDB) verify() error {
-	return m.withDB(func(db *pebble.DB) error {
-		it, err := db.NewIter(nil)
-		if err != nil {
-			return err
+func openUsableDBSnapshot(path string, wantEvents bool) (mirrorSnapshot, error) {
+	m, err := openDB(path)
+	if err != nil {
+		return mirrorSnapshot{}, err
+	}
+	var idx *dbIndex
+	var events map[string]*sessIndex
+	if err := m.withDB(func(db *pebble.DB) error {
+		var serr error
+		idx, events, serr = scanMirrorState(db, wantEvents)
+		return serr
+	}); err != nil {
+		return mirrorSnapshot{}, errors.Join(err, m.Close())
+	}
+	return mirrorSnapshot{mirror: m, idx: idx, events: events}, nil
+}
+
+func scanMirrorState(db *pebble.DB, wantEvents bool) (*dbIndex, map[string]*sessIndex, error) {
+	idx := &dbIndex{
+		events:   map[string]*sessIndex{},
+		sessions: map[string]sessionRow{},
+	}
+	var events map[string]*sessIndex
+	if wantEvents {
+		events = map[string]*sessIndex{}
+	}
+	it, err := db.NewIter(nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = it.Close() }()
+	for valid := it.First(); valid; valid = it.Next() {
+		recordMirrorKey(it.Key(), it.Value(), idx.sessions, events)
+	}
+	if err := it.Error(); err != nil {
+		return nil, nil, err
+	}
+	return idx, events, nil
+}
+
+func recordMirrorKey(key, value []byte, sessions map[string]sessionRow, events map[string]*sessIndex) {
+	if len(key) < 3 {
+		return
+	}
+	switch key[0] {
+	case 's':
+		recordSessionKey(key[1:], value, sessions)
+	case 'e':
+		if events != nil {
+			recordEventKey(key[1:], value, events)
 		}
-		defer func() { _ = it.Close() }()
-		for valid := it.First(); valid; valid = it.Next() {
-		}
-		return it.Error()
-	})
+	}
+}
+
+func recordSessionKey(key, value []byte, sessions map[string]sessionRow) {
+	sidLen := int(binary.BigEndian.Uint16(key[:2]))
+	if 2+sidLen != len(key) {
+		return
+	}
+	sessions[string(key[2:])] = coerceSessionRow(value)
+}
+
+func recordEventKey(key, value []byte, events map[string]*sessIndex) {
+	if len(key) < 10 {
+		return
+	}
+	sidLen := int(binary.BigEndian.Uint16(key[:2]))
+	if 2+sidLen+8 != len(key) {
+		return
+	}
+	sid := string(key[2 : 2+sidLen])
+	seq := binary.BigEndian.Uint64(key[2+sidLen:])
+	hash, _, _ := bytes.Cut(value, []byte{0})
+	indexEvent(events, sid, seq, string(hash))
 }
 
 func backupSources(dir string) (sources []string, err error) {
@@ -242,37 +277,37 @@ func backupSources(dir string) (sources []string, err error) {
 	return append(sources, tmps...), errors.Join(err, terr)
 }
 
-func recoverBackup(dir string) (*mirrorDB, error) {
+func recoverBackupSnapshot(dir string, wantEvents bool) (mirrorSnapshot, error) {
 	sources, result := backupSources(dir)
 	for _, source := range sources {
-		db, rerr := restoreBackupSource(dir, source)
+		snap, rerr := restoreBackupSourceSnapshot(dir, source, wantEvents)
 		if rerr == nil {
-			return db, nil
+			return snap, nil
 		}
 		result = errors.Join(result, rerr)
 	}
-	return nil, result
+	return mirrorSnapshot{}, result
 }
 
-func restoreBackupSource(dir, source string) (*mirrorDB, error) {
+func restoreBackupSourceSnapshot(dir, source string, wantEvents bool) (mirrorSnapshot, error) {
 	tmp := filepath.Join(dir, "state.db.recover.tmp")
 	path := filepath.Join(dir, "state.db")
 	if err := os.RemoveAll(tmp); err != nil {
-		return nil, err
+		return mirrorSnapshot{}, err
 	}
 	if err := os.RemoveAll(path); err != nil {
-		return nil, err
+		return mirrorSnapshot{}, err
 	}
 	if err := copyMirrorDir(source, tmp); err != nil {
-		return nil, err
+		return mirrorSnapshot{}, err
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		return nil, err
+		return mirrorSnapshot{}, err
 	}
 	if err := syncDir(dir); err != nil {
-		return nil, err
+		return mirrorSnapshot{}, err
 	}
-	return openUsableDB(path)
+	return openUsableDBSnapshot(path, wantEvents)
 }
 
 func copyMirrorDir(source, destination string) (retErr error) {
@@ -463,19 +498,24 @@ type fetchResult struct {
 func fetchRow(m *mirrorDB, sid string, seq uint64) (fetchResult, error) {
 	var result fetchResult
 	err := m.withDB(func(db *pebble.DB) error {
-		value, closer, err := db.Get(keyEvent(sid, seq))
-		if errors.Is(err, pebble.ErrNotFound) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		defer func() { _ = closer.Close() }()
-		hash, ev, _ := bytes.Cut(value, []byte{0})
-		result = fetchResult{hash: string(hash), ev: bytes.Clone(ev), ok: true}
-		return nil
+		var ferr error
+		result, ferr = fetchRowDB(db, sid, seq)
+		return ferr
 	})
 	return result, err
+}
+
+func fetchRowDB(db *pebble.DB, sid string, seq uint64) (fetchResult, error) {
+	value, closer, err := db.Get(keyEvent(sid, seq))
+	if errors.Is(err, pebble.ErrNotFound) {
+		return fetchResult{}, nil
+	}
+	if err != nil {
+		return fetchResult{}, err
+	}
+	defer func() { _ = closer.Close() }()
+	hash, ev, _ := bytes.Cut(value, []byte{0})
+	return fetchResult{hash: string(hash), ev: bytes.Clone(ev), ok: true}, nil
 }
 
 func trigrams(body string) map[string]struct{} {
@@ -567,21 +607,19 @@ func deleteSessionRows(batch *pebble.Batch, db *pebble.DB, sid string) error {
 	return nil
 }
 
-func replaceSession(m *mirrorDB, sid string, recs []emitRec, head SessionHead) error {
-	return m.withDB(func(db *pebble.DB) error {
-		batch := db.NewBatch()
-		defer func() { _ = batch.Close() }()
-		if err := deleteSessionRows(batch, db, sid); err != nil {
-			return err
-		}
-		if err := insertEvents(batch, db, sid, recs); err != nil {
-			return err
-		}
-		if err := setSessionRow(batch, db, sid, string(head.Status), head.HeadSeq); err != nil {
-			return err
-		}
-		return batch.Commit(pebble.Sync)
-	})
+func replaceSessionDB(db *pebble.DB, sid string, recs []emitRec, head SessionHead) error {
+	batch := db.NewBatch()
+	defer func() { _ = batch.Close() }()
+	if err := deleteSessionRows(batch, db, sid); err != nil {
+		return err
+	}
+	if err := insertEvents(batch, db, sid, recs); err != nil {
+		return err
+	}
+	if err := setSessionRow(batch, db, sid, string(head.Status), head.HeadSeq); err != nil {
+		return err
+	}
+	return batch.Commit(pebble.Sync)
 }
 
 func removeSession(m *mirrorDB, sid string) error {
@@ -600,13 +638,17 @@ func removeSession(m *mirrorDB, sid string) error {
 
 func upsertSession(m *mirrorDB, sid string, status string, headSeq uint64) error {
 	return m.withDB(func(db *pebble.DB) error {
-		batch := db.NewBatch()
-		defer func() { _ = batch.Close() }()
-		if err := setSessionRow(batch, db, sid, status, headSeq); err != nil {
-			return err
-		}
-		return batch.Commit(pebble.Sync)
+		return upsertSessionDB(db, sid, status, headSeq)
 	})
+}
+
+func upsertSessionDB(db *pebble.DB, sid string, status string, headSeq uint64) error {
+	batch := db.NewBatch()
+	defer func() { _ = batch.Close() }()
+	if err := setSessionRow(batch, db, sid, status, headSeq); err != nil {
+		return err
+	}
+	return batch.Commit(pebble.Sync)
 }
 
 func (s *Store) backupDB() error {
@@ -909,27 +951,27 @@ func quarantineFree(quarantine, name string) (bool, error) {
 	return true, nil
 }
 
-func queryIndexRows(ctx context.Context, m *mirrorDB, terms []string) ([]SearchHit, error) {
+func queryIndexRowsDB(ctx context.Context, db *pebble.DB, terms []string) ([]SearchHit, error) {
 	var rows []SearchHit
-	err := m.withDB(func(db *pebble.DB) error {
-		var candidates map[postingKey]struct{}
-		for i, term := range terms {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			set, err := termCandidates(db, term)
-			if err != nil {
-				return err
-			}
-			if i == 0 {
-				candidates = set
-				continue
-			}
-			intersectSet(candidates, set)
+	var candidates map[postingKey]struct{}
+	for i, term := range terms {
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
-		return collectIndexRows(ctx, db, candidates, terms, &rows)
-	})
-	return rows, err
+		set, err := termCandidates(db, term)
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			candidates = set
+			continue
+		}
+		intersectSet(candidates, set)
+	}
+	if err := collectIndexRows(ctx, db, candidates, terms, &rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 func termCandidates(db *pebble.DB, term string) (map[postingKey]struct{}, error) {

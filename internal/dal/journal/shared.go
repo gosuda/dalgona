@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/cockroachdb/pebble/v2"
 )
 
 func sessionLockKey(sdir string) string {
@@ -44,54 +46,57 @@ func (s *Store) sessionLockedByUs(sdir string) bool {
 }
 
 func (s *Store) attachShared() error {
-	if err := s.joinMirror(); err != nil {
-		return err
-	}
-	return s.reconcileShared()
-}
-
-func (s *Store) joinMirror() (retErr error) {
-	release, err := holdLock(filepath.Join(s.dir, "repair.lock"))
+	snapshot, err := s.joinMirror()
 	if err != nil {
 		return err
+	}
+	return s.reconcileShared(snapshot)
+}
+
+func (s *Store) joinMirror() (_ map[string]*sessIndex, retErr error) {
+	release, err := holdLock(filepath.Join(s.dir, "repair.lock"))
+	if err != nil {
+		return nil, err
 	}
 	defer func() { retErr = errors.Join(retErr, release()) }()
 	users, err := openLockFile(filepath.Join(s.dir, "users.lock"))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s.users = users
 	sole, err := tryLock(users)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	var snapshot map[string]*sessIndex
 	if sole {
-		if err := s.openMirror(); err != nil {
-			return err
+		snapshot, err = s.openMirrorSnapshot()
+		if err != nil {
+			return nil, err
 		}
 		if err := unlockFile(users); err != nil {
-			return fmt.Errorf("journal: unlock %s: %w", users.Name(), err)
+			return nil, fmt.Errorf("journal: unlock %s: %w", users.Name(), err)
 		}
 	}
 	if err := waitFileShared(users); err != nil {
-		return fmt.Errorf("journal: lock %s: %w", users.Name(), err)
+		return nil, fmt.Errorf("journal: lock %s: %w", users.Name(), err)
 	}
 	if sole {
-		return nil
+		return snapshot, nil
 	}
-	return s.attachMirror()
+	return s.attachMirrorSnapshot()
 }
 
-func (s *Store) attachMirror() error {
-	db, err := openUsableDB(filepath.Join(s.dir, "state.db"))
+func (s *Store) attachMirrorSnapshot() (map[string]*sessIndex, error) {
+	snap, err := openUsableDBSnapshot(filepath.Join(s.dir, "state.db"), true)
 	if err != nil {
-		return fmt.Errorf("journal: state.db is unusable while another process uses %s: %w", s.dir, err)
+		return nil, fmt.Errorf("journal: state.db is unusable while another process uses %s: %w", s.dir, err)
 	}
-	s.setMirror(db)
-	return s.reloadIndex()
+	s.setMirrorSnapshot(snap)
+	return snap.events, nil
 }
 
-func (s *Store) reconcileShared() error {
+func (s *Store) reconcileShared(snapshot map[string]*sessIndex) error {
 	entries, err := os.ReadDir(s.sessionDir(""))
 	if err != nil {
 		return fmt.Errorf("journal: read sessions: %w", err)
@@ -100,14 +105,47 @@ func (s *Store) reconcileShared() error {
 		if !entry.IsDir() || !validSessionID(entry.Name()) {
 			continue
 		}
-		if err := s.refreshUnowned(entry.Name()); err != nil {
+		if err := s.reconcileSharedSession(entry.Name(), snapshot[entry.Name()]); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *Store) refreshUnowned(sid string) (retErr error) {
+func (s *Store) reconcileSharedSession(sid string, si *sessIndex) error {
+	_, err := os.Stat(s.journalPath(sid)) //nolint:gosec // session journal path is validated
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("journal: stat %s: %w", sid, err)
+	}
+	return s.lockAndReloadUnowned(sid, true, si)
+}
+
+func (s *Store) tryFastReconcile(sid string, si *sessIndex) (bool, error) {
+	s.mu.Lock()
+	row, hasRow := s.idx.sessions[sid]
+	s.mu.Unlock()
+	if !hasRow || row.status != string(SessionOK) {
+		return false, nil
+	}
+	check, err := s.verifyCleanJournalInfo(sid, si)
+	if err != nil || !check.ok {
+		return false, err
+	}
+	if row.headSeq != check.result.head.HeadSeq {
+		return false, nil
+	}
+	st := stateOf(check.result)
+	st.info = check.info
+	s.mu.Lock()
+	s.sessions[sid] = st
+	s.mu.Unlock()
+	return true, nil
+}
+
+func (s *Store) refreshUnowned(sid string) error {
 	if !s.shared {
 		return nil
 	}
@@ -115,6 +153,10 @@ func (s *Store) refreshUnowned(sid string) (retErr error) {
 	if err != nil || current {
 		return err
 	}
+	return s.lockAndReloadUnowned(sid, false, nil)
+}
+
+func (s *Store) lockAndReloadUnowned(sid string, fast bool, si *sessIndex) (retErr error) {
 	sdir, err := sessionDirFor(s.dir, sid)
 	if err != nil {
 		return err
@@ -124,17 +166,17 @@ func (s *Store) refreshUnowned(sid string) (retErr error) {
 		return err
 	}
 	defer func() { retErr = errors.Join(retErr, releaseGate()) }()
-	return s.reloadUnownedSession(sid, sdir)
+	return s.reloadUnownedWithSnapshot(sid, sdir, fast, si)
 }
 
-func (s *Store) reloadUnownedSession(sid, sdir string) (retErr error) {
+func (s *Store) reloadUnownedWithSnapshot(sid, sdir string, fast bool, si *sessIndex) (retErr error) {
 	file, err := openLockFile(filepath.Join(sdir, "lock"))
 	if err != nil {
 		return err
 	}
 	if s.sessionLockedByUs(sdir) {
-		if err := file.Close(); err != nil {
-			return err
+		if cerr := file.Close(); cerr != nil {
+			return cerr
 		}
 		return s.loadSession(sid)
 	}
@@ -143,6 +185,12 @@ func (s *Store) reloadUnownedSession(sid, sdir string) (retErr error) {
 		return errors.Join(lockErr, file.Close())
 	}
 	defer func() { retErr = errors.Join(retErr, releaseLock(file)) }()
+	if fast {
+		ok, ferr := s.tryFastReconcile(sid, si)
+		if ferr != nil || ok {
+			return ferr
+		}
+	}
 	return s.loadSession(sid)
 }
 
@@ -173,11 +221,86 @@ func (s *Store) isCurrent(sid string) (bool, error) {
 	return same, nil
 }
 
+type loadSessionSpec struct {
+	sid       string
+	scan      *scanState
+	badSeq    uint64
+	hasMarker bool
+	markerSeq uint64
+}
+
 func (s *Store) loadSession(sid string) error {
-	mirror, err := loadSessionEvents(s.mirror, sid)
+	data, err := os.ReadFile(s.journalPath(sid)) //nolint:gosec // session journal path is validated
 	if err != nil {
-		return fmt.Errorf("journal: load mirror index %s: %w", sid, err)
+		return fmt.Errorf("journal: read %s: %w", sid, err)
 	}
+	markerSeq, hasMarker, err := readMarker(s.sessionDir(sid))
+	if err != nil {
+		return err
+	}
+	scan, badSeq := scanJournalPrefix(data)
+	spec := loadSessionSpec{sid: sid, scan: &scan, badSeq: badSeq, hasMarker: hasMarker, markerSeq: markerSeq}
+	step, si, err := s.scanSharedSessionInDB(spec)
+	if err != nil {
+		return err
+	}
+	s.closeSessionAppendFile(sid)
+	if !step.applied {
+		if perr := s.persistRepair(sid, &scan, hasMarker); perr != nil {
+			return perr
+		}
+		plan := reconcilePlan{scan: &scan, head: step.head, hasMarker: hasMarker, mirror: si}
+		if _, ferr := s.finishMirrorReconcile(sid, plan); ferr != nil {
+			return ferr
+		}
+	}
+	return s.recordLoadedSession(sid, step.head, scan.lastHash)
+}
+
+func (s *Store) scanSharedSessionInDB(spec loadSessionSpec) (sessionStepResult, *sessIndex, error) {
+	var step sessionStepResult
+	var si *sessIndex
+	if err := s.mirror.withDB(func(db *pebble.DB) error {
+		var lerr error
+		si, lerr = loadSharedSessionIndex(db, spec)
+		if lerr != nil {
+			return lerr
+		}
+		step, lerr = s.completeSessionStep(db, spec, si)
+		return lerr
+	}); err != nil {
+		return sessionStepResult{}, nil, err
+	}
+	return step, si, nil
+}
+
+func loadSharedSessionIndex(db *pebble.DB, spec loadSessionSpec) (*sessIndex, error) {
+	if spec.hasMarker {
+		return nil, nil
+	}
+	events := map[string]*sessIndex{}
+	if err := scanSessionEvents(db, spec.sid, func(seq uint64, hash string) {
+		indexEvent(events, spec.sid, seq, hash)
+	}); err != nil {
+		return nil, fmt.Errorf("journal: load mirror index %s: %w", spec.sid, err)
+	}
+	return events[spec.sid], nil
+}
+
+func (s *Store) recordLoadedSession(sid string, head SessionHead, lastHash string) error {
+	info, err := os.Stat(s.journalPath(sid)) //nolint:gosec // session journal path is validated
+	if err != nil {
+		return fmt.Errorf("journal: stat %s: %w", sid, err)
+	}
+	s.mu.Lock()
+	st := stateOf(reconcileResult{head: head, lastHash: lastHash})
+	st.info = info
+	s.sessions[sid] = st
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Store) closeSessionAppendFile(sid string) {
 	s.mu.Lock()
 	old := s.sessions[sid]
 	var oldFile *os.File
@@ -189,20 +312,6 @@ func (s *Store) loadSession(sid string) error {
 	if oldFile != nil {
 		_ = oldFile.Close()
 	}
-	result, err := s.reconcileSession(sid, mirror)
-	if err != nil {
-		return err
-	}
-	info, err := os.Stat(s.journalPath(sid)) //nolint:gosec // session journal path is validated
-	if err != nil {
-		return fmt.Errorf("journal: stat %s: %w", sid, err)
-	}
-	s.mu.Lock()
-	st := stateOf(result)
-	st.info = info
-	s.sessions[sid] = st
-	s.mu.Unlock()
-	return nil
 }
 
 func (st *sessionState) observe(file *os.File) {

@@ -148,15 +148,20 @@ func (s *Store) Search(ctx context.Context, q SearchQuery) ([]SearchHit, error) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	rows, err := queryIndexRows(ctx, m, strings.Fields(q.Text))
-	if err != nil {
-		return nil, fmt.Errorf("journal: search: %w", err)
-	}
-	best, err := scanBestHits(rows, q.Text)
+	var kept []SearchHit
+	err := m.withDB(func(db *pebble.DB) error {
+		rows, err := queryIndexRowsDB(ctx, db, strings.Fields(q.Text))
+		if err != nil {
+			return fmt.Errorf("journal: search: %w", err)
+		}
+		best := scanBestHits(rows, q.Text)
+		kept, err = keepPersistentDB(ctx, db, rankedHits(best), searchLimit(q.Limit))
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	return keepPersistent(ctx, m, rankedHits(best), searchLimit(q.Limit))
+	return kept, nil
 }
 
 func rankedHits(best map[string]SearchHit) []SearchHit {
@@ -180,21 +185,15 @@ func searchLimit(limit int) int {
 	return searchSessionCap
 }
 
-func keepPersistent(ctx context.Context, m *mirrorDB, ranked []SearchHit, limit int) ([]SearchHit, error) {
+func keepPersistentDB(ctx context.Context, db *pebble.DB, ranked []SearchHit, limit int) ([]SearchHit, error) {
 	kept := make([]SearchHit, 0, min(len(ranked), limit))
-	err := m.withDB(func(db *pebble.DB) error {
-		for _, hit := range ranked {
-			if len(kept) == limit {
-				break
-			}
-			if err := keepHit(ctx, db, hit, &kept); err != nil {
-				return err
-			}
+	for _, hit := range ranked {
+		if len(kept) == limit {
+			break
 		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
+		if err := keepHit(ctx, db, hit, &kept); err != nil {
+			return nil, err
+		}
 	}
 	return kept, nil
 }
@@ -273,7 +272,7 @@ func trueMember(d *jsontext.Decoder) (bool, error) {
 	return true, err
 }
 
-func scanBestHits(rows []SearchHit, text string) (map[string]SearchHit, error) {
+func scanBestHits(rows []SearchHit, text string) map[string]SearchHit {
 	best := map[string]SearchHit{}
 	for _, hit := range rows {
 		hit.Matches = termMatches(hit.Body, text)
@@ -281,5 +280,5 @@ func scanBestHits(rows []SearchHit, text string) (map[string]SearchHit, error) {
 			best[hit.Session] = hit
 		}
 	}
-	return best, nil
+	return best
 }
