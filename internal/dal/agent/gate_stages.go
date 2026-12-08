@@ -174,6 +174,6 @@ func (w *worker) gateAskUser(ctx context.Context, gc gateCall, requestID string)
 
 func (w *worker) gateCommit(ctx context.Context, requestID string, v verdict) (verdict, error) {
 	resolved := event.ApprovalResolved{RequestID: requestID, Decision: v.decision, By: v.by, Reason: v.reason, Scores: v.scores}
-	_, err := w.t.appendEvents(ctx, resolved)
+	_, err := w.t.appendEvents(context.WithoutCancel(ctx), resolved)
 	return v, err
 }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"runtime"
 	"slices"
@@ -18,6 +19,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool"
+	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
 	"github.com/gosuda/dalgona/internal/dal/tool/patch"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )
@@ -51,16 +53,19 @@ type Thread struct {
 	openGeneration uint64
 	release        func() error
 
-	inbox     chan func(*actor)
-	quit      chan struct{}
-	stopped   chan struct{}
-	closeOnce sync.Once
-	closeErr  error
-	workers   sync.WaitGroup
-	mailMu    sync.Mutex
-	output    outputRelay
-	skipped   *skippedCompaction
-	images    verifiedImages
+	inbox          chan func(*actor)
+	closing        chan struct{}
+	quit           chan struct{}
+	stopped        chan struct{}
+	closed         chan struct{}
+	beginCloseOnce sync.Once
+	closeOnce      sync.Once
+	closeErr       error
+	workers        sync.WaitGroup
+	mailMu         sync.Mutex
+	output         outputRelay
+	skipped        *skippedCompaction
+	images         verifiedImages
 }
 
 type actor struct {
@@ -73,6 +78,7 @@ type actor struct {
 	seededSubs         map[chan Update]*atomic.Bool
 	activeDeltas       activeDeltas
 	busy               bool
+	closing            bool
 	cancel             context.CancelCauseFunc
 	approvals          map[string]*pendingApproval
 	questions          map[string]*pendingQuestion
@@ -117,6 +123,10 @@ func (h *Host) load(id string) (loadedSession, error) {
 }
 
 func (h *Host) openThread(ctx context.Context, loaded loadedSession, overrides Overrides) (*Thread, error) {
+	if !h.beginOpen() {
+		return nil, hostClosedError()
+	}
+	defer h.endOpen()
 	release, err := sessionRelease(h, loaded.created.ID)
 	if err != nil {
 		return nil, err
@@ -127,7 +137,7 @@ func (h *Host) openThread(ctx context.Context, loaded loadedSession, overrides O
 func (h *Host) openLocked(ctx context.Context, loaded loadedSession, overrides Overrides, release func() error) (*Thread, error) {
 	t := &Thread{
 		host: h, id: loaded.created.ID, created: loaded.created, snapshots: snapshot.New(), openGeneration: uint64(len(loaded.records)),
-		inbox: make(chan func(*actor)), quit: make(chan struct{}), stopped: make(chan struct{}),
+		inbox: make(chan func(*actor)), closing: make(chan struct{}), quit: make(chan struct{}), stopped: make(chan struct{}), closed: make(chan struct{}),
 		ext: baseExtension{}, release: release,
 		output: outputRelay{ch: make(chan Update, outputBuffer)},
 	}
@@ -135,9 +145,17 @@ func (h *Host) openLocked(ctx context.Context, loaded loadedSession, overrides O
 		return nil, errors.Join(err, t.release())
 	}
 	h.hostStateMu.Lock()
+	if h.closed {
+		h.hostStateMu.Unlock()
+		return nil, errors.Join(hostClosedError(), t.runner.Close(), t.release())
+	}
 	if existing, ok := h.threads[t.id]; ok {
 		h.hostStateMu.Unlock()
-		return existing, errors.Join(t.runner.Close(), t.release())
+		cleanup := errors.Join(t.runner.Close(), t.release())
+		if !existing.isClosing() {
+			return existing, cleanup
+		}
+		return nil, errors.Join(ErrClosed, cleanup)
 	}
 	h.threads[t.id] = t
 	h.hostStateMu.Unlock()
@@ -460,14 +478,51 @@ func (a *actor) loop() {
 }
 
 func (a *actor) shutdown() {
+	a.beginClose()
+}
+
+func (a *actor) beginClose() {
+	a.closing = true
+	a.autoContinue = false
 	a.activeDeltas.clear()
 	if a.cancel != nil {
 		a.cancel(ErrClosed)
 	}
+	a.cancelQuestions()
+	a.closeSubscribers()
+}
+
+func (a *actor) cancelQuestions() {
+	for _, requestID := range slices.Sorted(maps.Keys(a.questions)) {
+		a.resolveQuestion(requestID, asktool.Reply{Outcome: asktool.OutcomeInterrupted})
+	}
+}
+
+func (a *actor) closeSubscribers() {
 	for ch := range a.subs {
 		close(ch)
 	}
 	a.subs = nil
+	a.seededSubs = nil
+}
+
+func (t *Thread) isClosing() bool {
+	select {
+	case <-t.closing:
+		return true
+	default:
+		return false
+	}
+}
+
+func (t *Thread) beginClose() {
+	t.beginCloseOnce.Do(func() {
+		close(t.closing)
+		_, _ = ask(context.Background(), t, func(a *actor) struct{} {
+			a.beginClose()
+			return struct{}{}
+		})
+	})
 }
 
 func (t *Thread) do(ctx context.Context, fn func(*actor)) error {
@@ -475,6 +530,8 @@ func (t *Thread) do(ctx context.Context, fn func(*actor)) error {
 	case t.inbox <- fn:
 		return nil
 	case <-t.quit:
+		return ErrClosed
+	case <-t.stopped:
 		return ErrClosed
 	}
 }
@@ -502,11 +559,13 @@ func askErr(ctx context.Context, t *Thread, fn func(*actor) error) error {
 
 func (t *Thread) Close() error {
 	t.closeOnce.Do(func() {
+		t.beginClose()
+		t.workers.Wait()
 		close(t.quit)
 		<-t.stopped
-		t.workers.Wait()
 		t.closeErr = errors.Join(t.runner.Close(), t.release())
 		t.host.forget(t.id)
+		close(t.closed)
 	})
 	return t.closeErr
 }

@@ -30,6 +30,12 @@ type Host struct {
 	roots    []string
 
 	hostStateMu sync.Mutex
+	closed      bool
+	closing     chan struct{}
+	closedDone  chan struct{}
+	closeOnce   sync.Once
+	closeErr    error
+	openOps     sync.WaitGroup
 	threads     map[string]*Thread
 	sessions    map[string]ThreadInfo
 	logged      map[string]bool
@@ -66,6 +72,7 @@ func NewHost(cfg HostConfig) (*Host, error) {
 	cfg.SandboxCause = sandboxCauseOf(cfg.SandboxCause)
 	h := &Host{
 		cfg: cfg, live: cfg.Config, journal: cfg.Journal, log: cmp.Or(cfg.Logger, slog.Default()), clock: cfg.Clock,
+		closing: make(chan struct{}), closedDone: make(chan struct{}),
 		threads: make(map[string]*Thread), sessions: make(map[string]ThreadInfo),
 		logged: make(map[string]bool), models: make(map[string]modelCache),
 		reviewTimeout: reviewTimeout, reviewSlots: make(chan struct{}, reviewHostRequests),
@@ -250,8 +257,15 @@ func (h *Host) recoverable() []string {
 }
 
 func (h *Host) Recover(ctx context.Context) error {
+	if h.isClosed() {
+		return hostClosedError()
+	}
 	var errs []error
 	for _, id := range h.recoverable() {
+		if h.isClosed() {
+			errs = append(errs, hostClosedError())
+			break
+		}
 		open, err := h.turnOpen(id)
 		if err != nil {
 			errs = append(errs, err)
@@ -280,6 +294,10 @@ func (h *Host) Start(ctx context.Context, spec ThreadSpec) (*Thread, error) {
 }
 
 func (h *Host) startSession(ctx context.Context, spec ThreadSpec, id string) (*Thread, error) {
+	if !h.beginOpen() {
+		return nil, hostClosedError()
+	}
+	defer h.endOpen()
 	if err := profileError(spec.Profile); err != nil {
 		return nil, err
 	}
@@ -351,12 +369,22 @@ func (h *Host) Resume(ctx context.Context, id string) (*Thread, error) {
 }
 
 func (h *Host) ResumeWith(ctx context.Context, id string, overrides Overrides) (*Thread, error) {
-	h.hostStateMu.Lock()
-	if thread, ok := h.threads[id]; ok {
-		h.hostStateMu.Unlock()
-		return thread, nil
+	thread, err := h.activeThread(ctx, id)
+	if err != nil || thread != nil {
+		return thread, err
 	}
-	h.hostStateMu.Unlock()
+	if !h.beginOpen() {
+		return nil, hostClosedError()
+	}
+	defer h.endOpen()
+	return h.openResumeWith(ctx, id, overrides)
+}
+
+func (h *Host) openResumeWith(ctx context.Context, id string, overrides Overrides) (*Thread, error) {
+	thread, err := h.activeThread(ctx, id)
+	if err != nil || thread != nil {
+		return thread, err
+	}
 	release, err := sessionRelease(h, id)
 	if err != nil {
 		return nil, err
@@ -371,19 +399,105 @@ func (h *Host) ResumeWith(ctx context.Context, id string, overrides Overrides) (
 	return h.openRecovering(ctx, loaded, overrides, release)
 }
 
-func (h *Host) Close() error {
+func (h *Host) activeThread(ctx context.Context, id string) (*Thread, error) {
+	for {
+		thread, closed, found := h.lookupThread(id)
+		if closed {
+			return nil, hostClosedError()
+		}
+		if !found {
+			return nil, nil
+		}
+		if !thread.isClosing() {
+			return thread, nil
+		}
+		if err := h.waitThreadClosed(ctx, thread); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func (h *Host) lookupThread(id string) (thread *Thread, closed, found bool) {
+	h.hostStateMu.Lock()
+	defer h.hostStateMu.Unlock()
+	if h.closed {
+		return nil, true, false
+	}
+	thread, found = h.threads[id]
+	return thread, false, found
+}
+
+func (h *Host) waitThreadClosed(ctx context.Context, thread *Thread) error {
+	select {
+	case <-thread.closed:
+		return nil
+	case <-h.closing:
+		return hostClosedError()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (h *Host) isClosed() bool {
+	h.hostStateMu.Lock()
+	defer h.hostStateMu.Unlock()
+	return h.closed
+}
+
+func (h *Host) beginOpen() bool {
+	h.hostStateMu.Lock()
+	defer h.hostStateMu.Unlock()
+	if h.closed {
+		return false
+	}
+	h.openOps.Add(1)
+	return true
+}
+
+func (h *Host) endOpen() {
+	h.openOps.Done()
+}
+
+func (h *Host) beginDispose() ([]*Thread, bool) {
+	first := false
+	h.closeOnce.Do(func() {
+		first = true
+		h.hostStateMu.Lock()
+		h.closed = true
+		close(h.closing)
+		h.hostStateMu.Unlock()
+	})
+	if !first {
+		return nil, false
+	}
+	h.openOps.Wait()
 	h.hostStateMu.Lock()
 	threads := make([]*Thread, 0, len(h.threads))
 	for _, thread := range h.threads {
 		threads = append(threads, thread)
 	}
 	h.hostStateMu.Unlock()
+	slices.SortFunc(threads, func(a, b *Thread) int { return cmp.Compare(a.id, b.id) })
+	return threads, true
+}
+
+func (h *Host) Close() error {
+	threads, first := h.beginDispose()
+	if !first {
+		<-h.closedDone
+		return h.closeErr
+	}
+	defer close(h.closedDone)
+	for _, thread := range threads {
+		thread.beginClose()
+	}
 	var errs []error
 	for _, thread := range threads {
 		errs = append(errs, thread.Close())
 	}
 	h.slots.join()
-	return errors.Join(errs...)
+	h.closeErr = errors.Join(errs...)
+	return h.closeErr
 }
 
 func (h *Host) logOnce(key, message string, args ...any) {
@@ -406,7 +520,7 @@ func (h *Host) loadedThread(id string) (*Thread, bool) {
 	h.hostStateMu.Lock()
 	defer h.hostStateMu.Unlock()
 	thread, ok := h.threads[id]
-	return thread, ok && id != ""
+	return thread, ok && id != "" && !h.closed && !thread.isClosing()
 }
 
 func (h *Host) loadedChildren(parent string) []*Thread {

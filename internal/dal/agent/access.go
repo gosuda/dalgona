@@ -174,6 +174,9 @@ func (h *Host) Archive(ctx context.Context, id string) error {
 		return err
 	}
 	return askErr(ctx, thread, func(a *actor) error {
+		if a.closing {
+			return ErrClosed
+		}
 		if a.busy || a.state.TurnID != "" {
 			return runningError(id)
 		}
@@ -187,8 +190,13 @@ func (h *Host) Unarchive(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	_, err = thread.appendEvents(ctx, event.ThreadArchived{Archived: false, Operation: operationOf(ctx)})
-	return err
+	return askErr(ctx, thread, func(a *actor) error {
+		if a.closing {
+			return ErrClosed
+		}
+		_, err := a.append(ctx, event.ThreadArchived{Archived: false, Operation: operationOf(ctx)})
+		return err
+	})
 }
 
 func (h *Host) Archived(id string) bool {
@@ -198,6 +206,9 @@ func (h *Host) Archived(id string) bool {
 }
 
 func (h *Host) RecordRunnerBound(ctx context.Context, threadID string, bound event.RunnerBound) error {
+	if h.isClosed() {
+		return hostClosedError()
+	}
 	h.hostStateMu.Lock()
 	thread, open := h.threads[threadID]
 	h.hostStateMu.Unlock()
@@ -208,6 +219,9 @@ func (h *Host) RecordRunnerBound(ctx context.Context, threadID string, bound eve
 		return err
 	}
 	return askErr(ctx, thread, func(a *actor) error {
+		if a.closing {
+			return ErrClosed
+		}
 		if a.state.Runner != nil && *a.state.Runner == bound {
 			return nil
 		}

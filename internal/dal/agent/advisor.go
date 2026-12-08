@@ -10,6 +10,9 @@ import (
 
 func (t *Thread) SetBoundaryHook(hook BoundaryHook) error {
 	return askErr(context.Background(), t, func(a *actor) error {
+		if a.closing {
+			return ErrClosed
+		}
 		a.hook = hook
 		return nil
 	})
@@ -29,6 +32,9 @@ func (t *Thread) Deliver(ctx context.Context, note Note) (Delivery, error) {
 }
 
 func (a *actor) deliver(ctx context.Context, note Note) deliverResult {
+	if a.closing {
+		return deliverResult{err: ErrClosed}
+	}
 	if a.damage != nil {
 		return deliverResult{err: ErrDamaged}
 	}

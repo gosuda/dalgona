@@ -52,6 +52,9 @@ func (t *Thread) submitAt(ctx context.Context, in Input, mailHop uint8) error {
 }
 
 func (t *Thread) rejectStaleSteer(ctx context.Context, in Input) error {
+	if t.isClosing() {
+		return ErrClosed
+	}
 	kind := cmp.Or(in.Kind, InputPrompt)
 	if kind != InputSteer {
 		return nil
@@ -129,6 +132,9 @@ func checkSteerTarget(turnID string, in preparedInput) error {
 }
 
 func (a *actor) submit(ctx context.Context, in preparedInput) error {
+	if a.closing {
+		return ErrClosed
+	}
 	if a.state.Archived {
 		return archivedError(a.t.id)
 	}
@@ -220,6 +226,9 @@ func (t *Thread) Answer(requestID string, reply Reply) error {
 
 func (t *Thread) Revert(ctx context.Context, beforeTurn string) error {
 	return askErr(ctx, t, func(a *actor) error {
+		if a.closing {
+			return ErrClosed
+		}
 		if a.busy {
 			return runningError(a.t.id)
 		}
@@ -249,6 +258,9 @@ func revertParent(path []event.Seqd, beforeTurn string) (uint64, error) {
 
 func (t *Thread) SetLeaf(ctx context.Context, turn string) error {
 	return askErr(ctx, t, func(a *actor) error {
+		if a.closing {
+			return ErrClosed
+		}
 		if a.busy {
 			return runningError(a.t.id)
 		}
@@ -291,6 +303,9 @@ func (t *Thread) Fork(ctx context.Context, lastTurn string) (*Thread, error) {
 }
 
 func (a *actor) forkSource(lastTurn string) forkSource {
+	if a.closing {
+		return forkSource{err: ErrClosed}
+	}
 	if a.busy {
 		return forkSource{err: runningError(a.t.id)}
 	}
@@ -405,6 +420,10 @@ func (t *Thread) Compact(ctx context.Context) error {
 
 func (a *actor) spawnCompaction(operation string) chan error {
 	done := make(chan error, 1)
+	if a.closing {
+		done <- ErrClosed
+		return done
+	}
 	if a.busy {
 		done <- runningError(a.t.id)
 		return done

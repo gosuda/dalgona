@@ -284,6 +284,9 @@ func (t *Thread) newMailOutMessage(plan mailOutPlan, req MailOutRequest) event.M
 }
 
 func (t *Thread) MailOut(ctx context.Context, req MailOutRequest) (event.MailMessage, error) {
+	if t.isClosing() {
+		return event.MailMessage{}, ErrClosed
+	}
 	if err := checkMailOutRequest(req); err != nil {
 		return event.MailMessage{}, err
 	}
@@ -452,6 +455,9 @@ func (t *Thread) planMailReceive(ctx context.Context, message event.MailMessage)
 }
 
 func (t *Thread) MailReceive(ctx context.Context, message event.MailMessage) error {
+	if t.isClosing() {
+		return ErrClosed
+	}
 	if err := checkMailReceiveHead(message); err != nil {
 		return err
 	}
@@ -492,6 +498,9 @@ func checkMailSettlement(mail *event.MailState, result event.MailSettled) error 
 }
 
 func (t *Thread) MailSettle(ctx context.Context, result event.MailSettled) error {
+	if t.isClosing() {
+		return ErrClosed
+	}
 	t.mailMu.Lock()
 	defer t.mailMu.Unlock()
 	state, err := t.mailState(ctx)
@@ -512,6 +521,9 @@ func (t *Thread) MailAdvanceHop(ctx context.Context, turnID string, hop uint8) e
 		return fmt.Errorf("post: hop limit is %d", event.MaxMailHop)
 	}
 	return askErr(ctx, t, func(a *actor) error {
+		if a.closing {
+			return ErrClosed
+		}
 		if turnID == "" || a.state.TurnID != turnID {
 			return ErrMailTurnChanged
 		}
@@ -573,6 +585,9 @@ func mailHeldReason(mail *event.MailState, autoContinue bool) string {
 }
 
 func (t *Thread) SetRunOnMail(ctx context.Context, enabled bool) error {
+	if t.isClosing() {
+		return ErrClosed
+	}
 	t.mailMu.Lock()
 	defer t.mailMu.Unlock()
 	v, err := t.view(ctx)
@@ -786,6 +801,9 @@ func (a *actor) startableMail(ctx context.Context) []event.MailMessage {
 }
 
 func (a *actor) mailAutoTurn(ctx context.Context) {
+	if a.closing {
+		return
+	}
 	pending := a.startableMail(ctx)
 	if len(pending) == 0 {
 		return
@@ -811,6 +829,9 @@ func (t *Thread) RunMailTurn(ctx context.Context) error {
 		return err
 	}
 	return askErr(ctx, t, func(a *actor) error {
+		if a.closing {
+			return ErrClosed
+		}
 		if a.busy || a.state.Archived {
 			return nil
 		}

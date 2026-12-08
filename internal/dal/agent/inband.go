@@ -270,7 +270,7 @@ func (w *worker) approveInBand(ctx context.Context, p *prepared, gc gateCall, re
 	}
 	v := w.decide(ctx, gc, requestID)
 	resolved := event.ApprovalResolved{RequestID: requestID, Decision: v.decision, By: v.by, Reason: v.reason, Scores: v.scores}
-	if _, err := w.t.appendEvents(ctx, resolved); err != nil {
+	if _, err := w.t.appendEvents(context.WithoutCancel(ctx), resolved); err != nil {
 		return verdict{}, err
 	}
 	return v, nil
@@ -336,8 +336,9 @@ func (w *worker) denyInBand(ctx context.Context, call event.ToolCall, requestID 
 	if err := w.journalCover(ctx, call); err != nil {
 		return event.ToolCompleted{}, err
 	}
+	commitCtx := context.WithoutCancel(ctx)
 	requested := event.ApprovalRequested{RequestID: requestID, CallID: call.ID, Summary: truncate(cmp.Or(denial.text, call.Name), summaryLimit), Class: classString(denial.class)}
-	if _, err := w.t.appendEvents(ctx, requested); err != nil {
+	if _, err := w.t.appendEvents(commitCtx, requested); err != nil {
 		return event.ToolCompleted{}, err
 	}
 	masked, err := w.t.host.mask(denial.verdict.reason)
@@ -345,10 +346,10 @@ func (w *worker) denyInBand(ctx context.Context, call event.ToolCall, requestID 
 		return event.ToolCompleted{}, err
 	}
 	resolved := event.ApprovalResolved{RequestID: requestID, Decision: denial.verdict.decision, By: denial.verdict.by, Reason: masked}
-	if _, err := w.t.appendEvents(ctx, resolved); err != nil {
+	if _, err := w.t.appendEvents(commitCtx, resolved); err != nil {
 		return event.ToolCompleted{}, err
 	}
-	return w.completeInBandDeny(ctx, call, denial.verdict)
+	return w.completeInBandDeny(commitCtx, call, denial.verdict)
 }
 
 func (w *worker) completeInBandDeny(ctx context.Context, call event.ToolCall, v verdict) (event.ToolCompleted, error) {
@@ -357,7 +358,7 @@ func (w *worker) completeInBandDeny(ctx context.Context, call event.ToolCall, v 
 		return event.ToolCompleted{}, err
 	}
 	completed := event.ToolCompleted{CallID: call.ID, Output: masked, Recovered: "none", Meta: v.meta}
-	if _, err := w.t.appendEvents(ctx, completed); err != nil {
+	if _, err := w.t.appendEvents(context.WithoutCancel(ctx), completed); err != nil {
 		return event.ToolCompleted{}, err
 	}
 	w.inBand.put(call, nil)
@@ -379,7 +380,7 @@ func (w *worker) journalInBand(ctx context.Context, calls []event.ToolCall) ([]e
 		}
 		events = append(events, recorded...)
 	}
-	_, err := w.t.appendEvents(ctx, events...)
+	_, err := w.t.appendEvents(context.WithoutCancel(ctx), events...)
 	return pending, err
 }
 

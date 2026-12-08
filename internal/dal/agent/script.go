@@ -30,6 +30,9 @@ func (t *Thread) RunExternalTurn(ctx context.Context, text string, run func(cont
 }
 
 func (a *actor) startExternalTurn(ctx context.Context, text string, run func(context.Context) error, done chan<- error) error {
+	if a.closing {
+		return ErrClosed
+	}
 	if a.state.Archived {
 		return archivedError(a.t.id)
 	}
@@ -81,7 +84,9 @@ func (w *worker) recoverExternalTurn(ctx context.Context) bool {
 	}
 	match, err := resumer.MatchExternalTurn(ctx, w.turnID)
 	if err != nil {
-		w.end(ctx, outcome{status: statusFailed, failure: err.Error(), final: true})
+		o := failedOutcome(ctx, err)
+		o.final = true
+		w.end(ctx, o)
 		return true
 	}
 	if !match {
