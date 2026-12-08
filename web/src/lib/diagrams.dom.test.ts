@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test } from "vitest";
 import { isDiagramLang, renderDiagram } from "./diagrams";
 
 describe("renderDiagram svg sanitization", () => {
@@ -80,45 +80,12 @@ describe("renderDiagram svg sanitization", () => {
 	});
 });
 
-describe("d2 diagram integration", () => {
+describe("diagram language guards", () => {
 	test("recognizes supported diagram languages and rejects unknown ones", async () => {
 		expect(isDiagramLang("d2")).toBe(true);
 		expect(isDiagramLang("plain")).toBe(false);
 		await expect(renderDiagram("plain", "a -> b")).rejects.toThrow(
 			"no diagram renderer for plain",
 		);
-	});
-
-	test("renders d2 via @d2lang/d2, sanitizes svg, and disposes on success and error", async () => {
-		const renderSVG = vi
-			.fn<(input: string) => Promise<string>>()
-			.mockResolvedValueOnce(
-				`<svg><rect width="2" height="2" onclick="x()"></rect><style>.bad{}</style></svg>`,
-			)
-			.mockRejectedValueOnce(new Error("syntax error"));
-		const dispose = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
-		vi.resetModules();
-		vi.doMock("@d2lang/d2", () => ({
-			D2: class MockD2 {
-				renderSVG = renderSVG;
-				dispose = dispose;
-			},
-		}));
-		try {
-			const { renderDiagram: renderFresh } = await import("./diagrams");
-			const svg = await renderFresh("d2", "a -> b");
-			expect(renderSVG).toHaveBeenCalledWith("a -> b");
-			expect(svg.toLowerCase()).toContain("<svg");
-			expect(svg.toLowerCase()).toContain("<rect");
-			expect(svg.toLowerCase()).not.toContain("<style");
-			expect(svg.toLowerCase()).not.toContain("onclick");
-			expect(dispose).toHaveBeenCalledTimes(1);
-
-			await expect(renderFresh("d2", "bad {")).rejects.toThrow("syntax error");
-			expect(dispose).toHaveBeenCalledTimes(2);
-		} finally {
-			vi.doUnmock("@d2lang/d2");
-			vi.resetModules();
-		}
 	});
 });

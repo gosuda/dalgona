@@ -45,7 +45,7 @@ async function renderMermaid(source: string): Promise<string> {
 	return renderMermaidSVGAsync(source);
 }
 
-async function renderD2(source: string): Promise<string> {
+export async function renderD2(source: string): Promise<string> {
 	const { D2 } = await import("@d2lang/d2");
 	const d2 = new D2();
 	try {
