@@ -41,13 +41,17 @@ def heading_ids(path: pathlib.Path) -> set[str]:
     return ids
 
 def iter_markdown(root: pathlib.Path) -> Iterator[pathlib.Path]:
-    for path in root.rglob("*.md"):
-        if any(part in EXCLUDED for part in path.parts):
-            continue
-        posix = pathlib.PurePosixPath(path.as_posix())
-        if PRESERVED in posix.parents and posix != PRESERVED / "README.md":
-            continue
-        yield path
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if d not in EXCLUDED)
+        dir_path = pathlib.Path(dirpath)
+        for name in sorted(filenames):
+            if not name.endswith(".md"):
+                continue
+            path = dir_path / name
+            posix = pathlib.PurePosixPath(path.as_posix())
+            if PRESERVED in posix.parents and posix != PRESERVED / "README.md":
+                continue
+            yield path
 
 
 def prose_lines(path: pathlib.Path) -> list[str]:
