@@ -33,6 +33,7 @@ type worker struct {
 	contextWindow  int
 	turnCtx        context.Context
 	round          *reviewRound
+	steerBaseline  uint64
 	eligible       bool
 	recovering     bool
 	reviewed       bool
@@ -242,6 +243,8 @@ func (w *worker) step(ctx context.Context, v view, messages []model.Message) err
 	if len(reply.calls) == 0 {
 		return w.joinReviews(context.WithoutCancel(ctx))
 	}
+	w.steerBaseline = reply.contextSeq
+	defer func() { w.steerBaseline = 0 }()
 	return w.callRound(ctx, reply.calls)
 }
 
