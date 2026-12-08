@@ -2,31 +2,70 @@ import { rpcSocketUrl, tokenFromHash } from "../protocol";
 import type {
 	AppNotification,
 	ConnectionState,
+	JsonValue,
 	NoticeAction,
+	NoticeTone,
+	RequestId,
 	RpcHandlers,
 	ServerRequest,
 } from "../types";
 import { parseInitializeResponse } from "../validation";
-import type { NoticeStore } from "./notices.svelte";
-import { errorMessage, type RpcPort, type SessionLocation } from "./types";
 
 const RECONNECT_ATTEMPTS = 3;
 const RECONNECT_FIRST_WAIT_MS = 1000;
 const CONNECT_DEADLINE_MS = 30000;
 const STABLE_CONNECTION_MS = 20000;
 
-export interface ConnectionHost {
-	readonly dial: (url: string, handlers: RpcHandlers) => RpcPort;
-	readonly notices: NoticeStore;
+export interface RpcPort {
+	call<T>(
+		method: string,
+		params: JsonValue,
+		parse: (value: unknown) => T,
+	): Promise<T>;
+	notify(method: string, params: JsonValue): void;
+	respond(id: RequestId, result: JsonValue): void;
+	open(): Promise<void>;
+	close(): void;
+}
+
+export interface SessionLocation {
+	readonly hash: string;
+	readonly host: string;
+	readonly pathname: string;
+	readonly protocol: string;
+	readonly search: string;
+}
+
+export interface ConnectionCallbacks {
+	readonly getState: () => ConnectionState;
+	readonly setState: (state: ConnectionState) => void;
+	readonly setUserAgent: (userAgent: string | null) => void;
+	readonly notify: (
+		tone: NoticeTone,
+		text: string,
+		actions?: readonly NoticeAction[],
+	) => number;
+	readonly dismiss: (id: number) => void;
+	readonly clearErrors: () => void;
 	readonly resetOnConnect: () => void;
 	readonly bumpSelection: () => void;
-	readonly onInitialize: (generation: number) => Promise<void>;
+	readonly onInitialized: (generation: number) => Promise<void>;
 	readonly onNotification: (notification: AppNotification) => void;
 	readonly onRequest: (request: ServerRequest) => void;
 }
 
-export class ConnectionManager {
-	private readonly host: ConnectionHost;
+export function errorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
+export function errorSentence(error: unknown): string {
+	const detail = errorMessage(error);
+	return detail.endsWith(".") ? detail : `${detail}.`;
+}
+
+export class ConnectionDriver {
+	private readonly dial: (url: string, handlers: RpcHandlers) => RpcPort;
+	private readonly callbacks: ConnectionCallbacks;
 	private client: RpcPort | undefined;
 	private location: SessionLocation = {
 		hash: "",
@@ -43,16 +82,14 @@ export class ConnectionManager {
 	private cancelScheduledAttempt: (() => void) | null = null;
 	private cancelStableCheck: (() => void) | null = null;
 
-	state: ConnectionState = $state("idle");
-	userAgent: string | null = $state(null);
 	platformFamily: string | null = null;
 
-	constructor(host: ConnectionHost) {
-		this.host = host;
-	}
-
-	get notices(): NoticeStore {
-		return this.host.notices;
+	constructor(
+		dial: (url: string, handlers: RpcHandlers) => RpcPort,
+		callbacks: ConnectionCallbacks,
+	) {
+		this.dial = dial;
+		this.callbacks = callbacks;
 	}
 
 	get generation(): number {
@@ -61,6 +98,15 @@ export class ConnectionManager {
 
 	get optionalClient(): RpcPort | undefined {
 		return this.client;
+	}
+
+	requireClient(): RpcPort {
+		if (this.client === undefined) throw new Error("rpc client is not ready");
+		return this.client;
+	}
+
+	reconnectAction(): NoticeAction {
+		return { label: "Reconnect", run: () => void this.connect() };
 	}
 
 	start(location: SessionLocation): void {
@@ -79,45 +125,12 @@ export class ConnectionManager {
 		await this.openConnection(false);
 	}
 
-	requireClient(): RpcPort {
-		if (this.client === undefined) throw new Error("rpc client is not ready");
-		return this.client;
-	}
-
-	reconnectAction(): NoticeAction {
-		return { label: "Reconnect", run: () => void this.connect() };
-	}
-
-	reportFailure(action: string, error: unknown, retry: () => void): number {
-		const recovery: NoticeAction =
-			this.state === "connected"
-				? { label: "Try again", run: retry }
-				: this.reconnectAction();
-		return this.host.notices.reportFailure(action, error, recovery);
-	}
-
-	safeLoad(
-		generation: number,
-		title: string,
-		load: () => Promise<void>,
-	): Promise<void> {
-		return load().catch((error: unknown) => {
-			if (generation === this.connectionGeneration) {
-				this.reportFailure(
-					title,
-					error,
-					() => void this.safeLoad(generation, title, load),
-				);
-			}
-		});
-	}
-
 	private async openConnection(automatic: boolean): Promise<void> {
 		const generation = ++this.connectionGeneration;
-		this.host.resetOnConnect();
+		this.callbacks.resetOnConnect();
 		this.client?.close();
 		this.cancelStable();
-		this.host.notices.clearErrors();
+		this.callbacks.clearErrors();
 		const hashed = tokenFromHash(this.location.hash);
 		if (hashed !== "") {
 			this.accessToken = hashed;
@@ -130,53 +143,54 @@ export class ConnectionManager {
 			);
 		}
 		if (this.accessToken === "") {
-			this.state = "disconnected";
-			this.host.notices.notify(
+			this.callbacks.setState("disconnected");
+			this.callbacks.notify(
 				"error",
 				"The URL has no access token. Open the full URL printed by dalgona web.",
 			);
 			return;
 		}
-		const rpc = this.host.dial(this.websocketUrl(), {
+		const rpc = this.dial(this.websocketUrl(), {
 			onNotification: (notification) => {
 				if (generation === this.connectionGeneration) {
-					this.host.onNotification(notification);
+					this.callbacks.onNotification(notification);
 				}
 			},
 			onRequest: (request) => {
 				if (generation === this.connectionGeneration) {
-					this.host.onRequest(request);
+					this.callbacks.onRequest(request);
 				}
 			},
 			onQuestion: (request) => {
 				if (generation === this.connectionGeneration) {
-					this.host.onRequest(request);
+					this.callbacks.onRequest(request);
 				}
 			},
 			onStateChange: (state) => {
 				if (generation !== this.connectionGeneration) return;
+				const current = this.callbacks.getState();
 				if (
 					state === "connecting" &&
-					(automatic || this.state === "disconnected")
+					(automatic || current === "disconnected")
 				) {
 					return;
 				}
-				const dropped = this.state === "connected" && state === "disconnected";
-				this.state = state;
+				const dropped = current === "connected" && state === "disconnected";
+				this.callbacks.setState(state);
 				if (state === "connected") this.armStable();
 				else this.cancelStable();
 				if (dropped) this.connectionDropped(generation);
 			},
 			onError: (message) => {
 				if (generation === this.connectionGeneration) {
-					this.host.notices.notify("error", `Connection error: ${message}.`, [
+					this.callbacks.notify("error", `Connection error: ${message}.`, [
 						this.reconnectAction(),
 					]);
 				}
 			},
 		});
 		this.client = rpc;
-		this.host.bumpSelection();
+		this.callbacks.bumpSelection();
 		try {
 			await (automatic ? this.openWithinDeadline(rpc) : rpc.open());
 			if (generation !== this.connectionGeneration) return;
@@ -200,11 +214,11 @@ export class ConnectionManager {
 			parseInitializeResponse,
 		);
 		if (generation !== this.connectionGeneration) return;
-		this.userAgent = info.userAgent;
+		this.callbacks.setUserAgent(info.userAgent);
 		this.platformFamily = info.platformFamily;
 		rpc.notify("initialized", {});
 		this.dismissReconnecting();
-		await this.host.onInitialize(generation);
+		await this.callbacks.onInitialized(generation);
 	}
 
 	private async openWithinDeadline(rpc: RpcPort): Promise<void> {
@@ -229,7 +243,7 @@ export class ConnectionManager {
 		}
 		this.lostGeneration = generation;
 		this.connectionGeneration += 1;
-		this.state = "disconnected";
+		this.callbacks.setState("disconnected");
 		this.cancelStable();
 		this.client?.close();
 		return true;
@@ -249,26 +263,25 @@ export class ConnectionManager {
 			this.scheduleReconnect();
 			return;
 		}
-		const detail = errorMessage(error);
-		this.host.notices.notify(
+		this.callbacks.notify(
 			"error",
-			`Unable to connect to dalgona: ${detail}. Check that dalgona web is still running.`,
+			`Unable to connect to dalgona: ${errorMessage(error)}. Check that dalgona web is still running.`,
 			[this.reconnectAction()],
 		);
 	}
 
 	private scheduleReconnect(): void {
-		this.host.notices.clearErrors();
+		this.callbacks.clearErrors();
 		this.dismissReconnecting();
 		if (this.reconnectAttempt >= RECONNECT_ATTEMPTS) {
-			this.host.notices.notify("error", "Disconnected from dalgona.", [
+			this.callbacks.notify("error", "Disconnected from dalgona.", [
 				this.reconnectAction(),
 			]);
 			return;
 		}
 		this.reconnectAttempt += 1;
 		const attempt = this.reconnectAttempt;
-		this.reconnectNoticeId = this.host.notices.notify(
+		this.reconnectNoticeId = this.callbacks.notify(
 			"warning",
 			`Reconnecting to dalgona (attempt ${attempt} of ${RECONNECT_ATTEMPTS}).`,
 			[this.reconnectAction()],
@@ -290,7 +303,7 @@ export class ConnectionManager {
 
 	private dismissReconnecting(): void {
 		if (this.reconnectNoticeId === 0) return;
-		this.host.notices.dismiss(this.reconnectNoticeId);
+		this.callbacks.dismiss(this.reconnectNoticeId);
 		this.reconnectNoticeId = 0;
 	}
 

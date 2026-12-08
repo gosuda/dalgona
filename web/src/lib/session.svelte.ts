@@ -1,32 +1,95 @@
-import type { Attachments, ShellRun } from "./attachments";
-import type { PanelKind } from "./commands";
+import {
+	type Attachments,
+	messageInput,
+	NO_ATTACHMENTS,
+	type ShellRun,
+} from "./attachments";
+import {
+	type PanelKind,
+	panelsRefusedWhileRunning,
+	slashCommands,
+} from "./commands";
 import { threadTitle } from "./labels";
-import type { AttentionKind, DesktopNotifications } from "./notifications";
+import {
+	type AttentionKind,
+	attentionOf,
+	type DesktopNotifications,
+	desktopState,
+	notificationPermission,
+} from "./notifications";
+import { RpcError } from "./protocol";
+import { questionResponse, resolutionNotice } from "./question";
 import {
 	activeRequest,
+	appendThreadPage,
+	applyOpenThreadNotification,
+	dropSentFollowup,
+	emptyTranscript,
+	forgetPatchChanges,
+	itemKey,
 	itemsAwaitingApproval,
 	type KnownChildThreads,
+	keepPendingPatchChanges,
+	lastTurnStatus,
 	type PatchChanges,
 	patchChangesFor,
+	recordPatchChanges,
+	recordThreadTurn,
 	requestsElsewhere,
+	resolveRequest,
+	trackRequest,
+	transcriptForThread,
 } from "./reducer";
-import { ConnectionManager } from "./session/connection.svelte";
-import { LoginStore } from "./session/login.svelte";
-import { NoticeStore } from "./session/notices.svelte";
-import { RequestStore } from "./session/requests.svelte";
-import { ThreadStore } from "./session/threads.svelte";
-import { TranscriptStore } from "./session/transcript.svelte";
-import type { RpcPort, SessionLocation } from "./session/types";
-import { applyThemeToPage, WorkspaceStore } from "./session/workspace.svelte";
+import { turnSteerParams } from "./requests";
+import {
+	ConnectionDriver,
+	errorMessage,
+	errorSentence,
+	type RpcPort,
+	type SessionLocation,
+} from "./session/connection.svelte";
+import {
+	fetchAdvisor,
+	fetchThreadPage,
+	recoverOlderThreadPage,
+	searchFilesRpc,
+	searchThreadsRpc,
+	upsertThreadDetail,
+	withThreadName,
+	withThreadPreview,
+	withThreadStatus,
+} from "./session/threads";
+import {
+	collectHistoryTexts,
+	deliverAttentionNotification,
+	type Effects,
+	isEffectKind,
+	nextRetryWaits,
+	pushNoticeList,
+	runShellCommand,
+} from "./session/turns";
+import {
+	applyLoginStartResult,
+	applySettingsValues,
+	applyThemeToPage,
+	initialLoginFlow,
+	loginStartParams,
+	modelBatchEdits,
+	pickSelectedModel,
+	resolveLoginCompletion,
+	settingsBatchEdits,
+} from "./session/workspace";
 import type { SettingEdit } from "./settings";
-import type { ThemeSetting } from "./theme/theme";
+import { parseThemeSetting, type ThemeSetting } from "./theme/theme";
 import type {
 	AdvisorSummary,
+	AppNotification,
 	ApprovalDecision,
 	ApprovalRequest,
 	ConnectionState,
 	FileChange,
 	FileMatch,
+	JsonValue,
 	KeywordDefinition,
 	KeywordMatch,
 	LoginFlow,
@@ -47,6 +110,7 @@ import type {
 	RpcHandlers,
 	ServerRequest,
 	StatusInfo,
+	ThreadDetail,
 	ThreadListResult,
 	ThreadSummary,
 	TokenUsage,
@@ -55,467 +119,292 @@ import type {
 	WaitingElsewhere,
 } from "./types";
 import type { SettingValue, ThreadSearchHit } from "./validation";
+import {
+	parseConfigReadResponse,
+	parseKeywordMatches,
+	parseKeywordsResponse,
+	parseLoginProvidersResponse,
+	parseLoginStartResponse,
+	parseMailStatusResponse,
+	parseModelListResponse,
+	parseOutputReadResponse,
+	parseSettingsReadResponse,
+	parseThreadReadResponse,
+	parseThreadStartResponse,
+	parseThreadTreeResponse,
+	parseTurnStartResponse,
+	parseTurnSteerResponse,
+	parseVoidResponse,
+} from "./validation";
 import type { Verbosity } from "./verbosity";
 
 export type { RpcPort };
 
 export class Session {
-	private readonly noticeStore: NoticeStore;
-	private readonly connectionManager: ConnectionManager;
-	private readonly requestStore: RequestStore;
-	private readonly loginStore: LoginStore;
-	private readonly workspaceStore: WorkspaceStore;
-	private readonly threadStore: ThreadStore;
-	private readonly transcriptStore: TranscriptStore;
+	private readonly conn: ConnectionDriver;
+	private readonly applyThemeSetting: (setting: ThemeSetting) => void;
+	private readonly effects: Effects;
+	private shellCount = 0;
+	private threadPageNoticeId = 0;
+	private selectionGeneration = 0;
+	private panelGeneration = 0;
+	private noticeSeq = 0;
+	private openCwd: string | null = $state(null);
 
-	running: boolean = $derived.by(
-		() => this.transcriptStore.transcript.turnStatus === "inProgress",
+	connection: ConnectionState = $state("idle");
+	threads: readonly ThreadSummary[] = $state([]);
+	activeThreadId: string | null = $state(null);
+	transcript: TranscriptState = $state(emptyTranscript(null));
+	transcriptRevision: number = $state(0);
+	models: readonly ModelOption[] = $state([]);
+	selectedModel: string = $state("");
+	status: StatusInfo = $state({
+		model: "Default",
+		approval: "auto",
+		sandbox: "workspace-write",
+		effort: null,
+	});
+	usage: Readonly<Record<string, TokenUsage>> = $state({});
+	statusHide: readonly string[] = $state([]);
+	userAgent: string | null = $state(null);
+	keywords: readonly KeywordDefinition[] = $state([]);
+	advisor: AdvisorSummary = $state({ kind: "unknown" });
+	requests: readonly ServerRequest[] = $state([]);
+	timedOutQuestions: ReadonlySet<string> = $state(new Set());
+	questionSubmissions: ReadonlyMap<RequestId, QuestionSubmission> = $state.raw(
+		new Map(),
 	);
+	patchChanges: PatchChanges = $state({});
+	knownChildren: KnownChildThreads = $state({});
+	queuedFollowups: readonly string[] = $state([]);
+	sentTexts: readonly string[] = $state([]);
+	loadingThreads: boolean = $state(false);
+	nextThreadCursor: string | null = $state(null);
+	loadingTranscript: boolean = $state(false);
+	startingThread: boolean = $state(false);
+	notices: readonly Notice[] = $state([]);
+	statusSeq: Readonly<Record<string, number>> = $state({});
+	retryWaits: Readonly<Record<string, RetryWait>> = $state({});
+	reviewNote: string | null = $state(null);
+	completedThreadIds: ReadonlySet<string> = $state(new Set());
+	verbosity: Verbosity = $state("medium");
+	settingValues: readonly SettingValue[] = $state([]);
+	panel: PanelKind | null = $state(null);
+	loginProviders: readonly LoginProvider[] = $state([]);
+	login: LoginFlow | null = $state.raw(null);
+	panelTurnId: string | null = $state(null);
+	desktopNotifications: DesktopNotifications = $state(
+		desktopState(notificationPermission()),
+	);
+
+	running: boolean = $derived(this.transcript.turnStatus === "inProgress");
 	retryRemainingMs: number | null = $derived.by(() => {
-		const activeThreadId = this.threadStore.activeThreadId;
 		const wait =
-			activeThreadId === null
+			this.activeThreadId === null
 				? undefined
-				: this.transcriptStore.retryWaits[activeThreadId];
-		if (
-			wait === undefined ||
-			wait.turnId !== this.transcriptStore.transcript.turnId
-		) {
+				: this.retryWaits[this.activeThreadId];
+		if (wait === undefined || wait.turnId !== this.transcript.turnId) {
 			return null;
 		}
 		return wait.remainingMs;
 	});
-	currentRequest: ServerRequest | null = $derived.by(() =>
+	currentRequest: ServerRequest | null = $derived(
 		activeRequest(
-			this.requestStore.requests,
-			this.threadStore.activeThreadId,
-			this.transcriptStore.transcript.childThreadIds,
+			this.requests,
+			this.activeThreadId,
+			this.transcript.childThreadIds,
 		),
 	);
 	waitingElsewhere: WaitingElsewhere = $derived.by(() => {
 		const waiting = requestsElsewhere(
-			this.requestStore.requests,
-			this.threadStore.activeThreadId,
-			this.transcriptStore.transcript.childThreadIds,
+			this.requests,
+			this.activeThreadId,
+			this.transcript.childThreadIds,
 		);
 		return { count: waiting.length, threadId: waiting[0]?.threadId ?? null };
 	});
-	awaitingApproval: ReadonlySet<string> = $derived.by(() =>
+	awaitingApproval: ReadonlySet<string> = $derived(
 		itemsAwaitingApproval(
-			this.requestStore.requests,
-			this.threadStore.activeThreadId,
-			this.transcriptStore.transcript.childThreadIds,
+			this.requests,
+			this.activeThreadId,
+			this.transcript.childThreadIds,
 		),
 	);
 	approvalChanges: readonly FileChange[] = $derived.by(() => {
 		const request = this.currentRequest;
 		if (request === null) return [];
 		const changes = patchChangesFor(
-			this.requestStore.patchChanges,
+			this.patchChanges,
 			request.threadId,
 			request.itemId,
 		);
 		if (changes !== null) return changes;
-		const item = this.transcriptStore.transcript.items.find(
+		const item = this.transcript.items.find(
 			(entry) => entry.id === request.itemId && entry.turnId === request.turnId,
 		);
 		return item?.kind === "fileChange" ? item.changes : [];
 	});
 	activeTitle: string = $derived.by(() => {
-		const thread = this.threadStore.threads.find(
-			(entry) => entry.id === this.threadStore.activeThreadId,
+		const thread = this.threads.find(
+			(entry) => entry.id === this.activeThreadId,
 		);
 		return thread === undefined ? "No thread selected" : threadTitle(thread);
 	});
-	history: readonly string[] = $derived.by(() => {
-		const texts: string[] = [];
-		const prompts = this.transcriptStore.transcript.items.flatMap((item) =>
-			item.kind === "userMessage" ? [item.text] : [],
-		);
-		for (const text of prompts) {
-			if (text !== "" && texts[texts.length - 1] !== text) texts.push(text);
-		}
-		for (const text of this.transcriptStore.sentTexts) {
-			if (text !== "" && !texts.includes(text)) texts.push(text);
-		}
-		return texts;
-	});
+	history: readonly string[] = $derived(
+		collectHistoryTexts(this.transcript, this.sentTexts),
+	);
 
 	constructor(
 		dial: (url: string, handlers: RpcHandlers) => RpcPort,
 		applyThemeSetting: (setting: ThemeSetting) => void = applyThemeToPage,
 	) {
-		this.noticeStore = new NoticeStore();
-		this.connectionManager = new ConnectionManager({
-			dial,
-			notices: this.noticeStore,
+		this.applyThemeSetting = applyThemeSetting;
+		this.conn = new ConnectionDriver(dial, {
+			getState: () => this.connection,
+			setState: (state) => {
+				this.connection = state;
+			},
+			setUserAgent: (userAgent) => {
+				this.userAgent = userAgent;
+			},
+			notify: (tone, text, actions) => this.pushNotice(tone, text, actions),
+			dismiss: (id) => this.dismiss(id),
+			clearErrors: () => this.clearErrors(),
 			resetOnConnect: () => {
-				this.threadStore.resetForConnect();
-				this.requestStore.resetForConnect();
+				this.nextThreadCursor = null;
+				this.loadingThreads = false;
+				this.requests = [];
+				this.questionSubmissions = new Map();
 			},
 			bumpSelection: () => {
-				this.threadStore.bumpSelection();
+				this.selectionGeneration += 1;
 			},
-			onInitialize: async (generation) => {
-				await Promise.all([
-					this.connectionManager.safeLoad(
-						generation,
-						"Unable to load threads",
-						() => this.threadStore.loadThreads(generation),
-					),
-					this.connectionManager.safeLoad(
-						generation,
-						"Unable to load models",
-						() => this.workspaceStore.loadModels(generation),
-					),
-					this.connectionManager.safeLoad(
-						generation,
-						"Unable to load configuration",
-						() => this.workspaceStore.loadConfig(generation),
-					),
-					this.connectionManager.safeLoad(
-						generation,
-						"Unable to load keywords",
-						() => this.workspaceStore.loadKeywords(generation),
-					),
-					this.connectionManager.safeLoad(
-						generation,
-						"Unable to load settings",
-						() => this.workspaceStore.loadSettings(generation),
-					),
-				]);
-			},
-			onNotification: (notification) => {
-				this.transcriptStore.handleNotification(notification);
-			},
+			onInitialized: (generation) => this.loadInitialData(generation),
+			onNotification: (notification) => this.handleNotification(notification),
 			onRequest: (request) => {
-				this.requestStore.trackIncoming(request);
+				this.requests = trackRequest(this.requests, request);
+				this.notifyAttention("waiting", request.threadId);
 			},
 		});
-		this.requestStore = new RequestStore(this.connectionManager, (threadId) =>
-			this.notifyAttention("waiting", threadId),
-		);
-		this.loginStore = new LoginStore(this.connectionManager, () => {
-			this.workspaceStore.reloadModels();
-			if (this.workspaceStore.panel === "login") {
-				this.workspaceStore.closePanel();
-			}
-		});
-		this.workspaceStore = new WorkspaceStore(
-			this.connectionManager,
-			{
-				isRunning: () => this.running,
-				activeThreadId: () => this.threadStore.activeThreadId,
-				cancelLogin: () => this.loginStore.cancel(),
-				loadLoginProviders: () => this.loginStore.loadProviders(),
-				interruptTurn: () => this.transcriptStore.interruptTurn(),
+		this.effects = {
+			threadStarted: (notification) => {
+				this.upsertThread(notification.thread);
 			},
-			applyThemeSetting,
-		);
-		this.threadStore = new ThreadStore(this.connectionManager, {
-			listThreads: (cursor) => this.listThreads(cursor),
-			selectThread: (threadId) => this.selectThread(threadId),
-			createThread: () => this.createThread(),
-			loadMoreThreads: () => this.loadMoreThreads(),
-			getKnownChildren: () => this.transcriptStore.knownChildren,
-			setTranscript: (transcript) => {
-				this.transcriptStore.transcript = transcript;
+			threadStatus: (notification) => {
+				const updated = withThreadStatus(
+					this.threads,
+					this.statusSeq,
+					notification.threadId,
+					notification.seq,
+					notification.status,
+					notification.activeFlags,
+				);
+				if (updated === null) return;
+				this.statusSeq = updated.statusSeq;
+				this.threads = updated.threads;
 			},
-			keepPendingPatchChanges: () => this.requestStore.keepPending(),
-			clearQueuedFollowups: () => {
-				this.transcriptStore.queuedFollowups = [];
+			retryWait: (notification) => {
+				this.retryWaits = nextRetryWaits(
+					this.retryWaits,
+					notification.threadId,
+					notification.turnId,
+					notification.remainingMs,
+				);
 			},
-			applyOpenedStatus: (status) => {
-				this.workspaceStore.status = status;
-				this.workspaceStore.selectedModel =
-					status.model || this.workspaceStore.selectedModel;
+			tokenUsage: (notification) => {
+				this.usage = {
+					...this.usage,
+					[notification.threadId]: notification.usage,
+				};
 			},
-			selectedModelOrNull: () => this.workspaceStore.selectedModel || null,
-		});
-		this.transcriptStore = new TranscriptStore(this.connectionManager, {
-			threads: this.threadStore,
-			requests: this.requestStore,
-			login: this.loginStore,
-			selectedModelOrNull: () => this.workspaceStore.selectedModel || null,
-			sendMessage: (text, attachments) => this.sendMessage(text, attachments),
-			notifyAttention: (kind, threadId) => this.notifyAttention(kind, threadId),
-		});
-	}
-
-	get connection(): ConnectionState {
-		return this.connectionManager.state;
-	}
-	set connection(value: ConnectionState) {
-		this.connectionManager.state = value;
-	}
-
-	get userAgent(): string | null {
-		return this.connectionManager.userAgent;
-	}
-	set userAgent(value: string | null) {
-		this.connectionManager.userAgent = value;
-	}
-
-	get threads(): readonly ThreadSummary[] {
-		return this.threadStore.threads;
-	}
-	set threads(value: readonly ThreadSummary[]) {
-		this.threadStore.threads = value;
-	}
-
-	get activeThreadId(): string | null {
-		return this.threadStore.activeThreadId;
-	}
-	set activeThreadId(value: string | null) {
-		this.threadStore.activeThreadId = value;
-	}
-
-	get transcript(): TranscriptState {
-		return this.transcriptStore.transcript;
-	}
-	set transcript(value: TranscriptState) {
-		this.transcriptStore.transcript = value;
-	}
-
-	get transcriptRevision(): number {
-		return this.transcriptStore.transcriptRevision;
-	}
-	set transcriptRevision(value: number) {
-		this.transcriptStore.transcriptRevision = value;
-	}
-
-	get models(): readonly ModelOption[] {
-		return this.workspaceStore.models;
-	}
-	set models(value: readonly ModelOption[]) {
-		this.workspaceStore.models = value;
+			threadName: (notification) => {
+				this.threads = withThreadName(
+					this.threads,
+					notification.threadId,
+					notification.name,
+				);
+			},
+			advisorNote: (notification) => {
+				if (notification.threadId === this.activeThreadId) {
+					void this.loadAdvisor(notification.threadId);
+				}
+			},
+			requestResolved: (notification) => {
+				const request = this.requests.find(
+					(entry) => entry.id === notification.requestId,
+				);
+				if (request === undefined) return;
+				if (notification.resolution === "timedOut") {
+					this.timedOutQuestions = new Set([
+						...this.timedOutQuestions,
+						itemKey(request.turnId, request.itemId),
+					]);
+				}
+				const submitted = this.questionSubmissions.has(request.id);
+				this.settleRequest(request);
+				const text = resolutionNotice(notification.resolution, submitted);
+				if (text !== null) this.notify("info", text);
+			},
+			requestWarning: (notification) => {
+				const submission = this.questionSubmissions.get(notification.requestId);
+				const request = this.requests.find(
+					(open) => open.id === notification.requestId,
+				);
+				if (
+					submission === undefined ||
+					request?.threadId !== notification.threadId
+				) {
+					return;
+				}
+				this.questionSubmissions = new Map(this.questionSubmissions).set(
+					notification.requestId,
+					{
+						selections: submission.selections,
+						correction: {
+							field: notification.field,
+							reason: notification.reason,
+							message: notification.message,
+						},
+					},
+				);
+			},
+			loginCompleted: (notification) => {
+				this.handleLoginCompleted(notification);
+			},
+			fileChangesUpdated: (notification) => {
+				this.patchChanges = recordPatchChanges(
+					this.patchChanges,
+					notification.threadId,
+					notification.itemId,
+					notification.changes,
+				);
+			},
+		};
 	}
 
 	get modelAcceptsImages(): boolean {
-		return this.workspaceStore.modelAcceptsImages;
-	}
-
-	get selectedModel(): string {
-		return this.workspaceStore.selectedModel;
-	}
-	set selectedModel(value: string) {
-		this.workspaceStore.selectedModel = value;
-	}
-
-	get status(): StatusInfo {
-		return this.workspaceStore.status;
-	}
-	set status(value: StatusInfo) {
-		this.workspaceStore.status = value;
-	}
-
-	get usage(): Readonly<Record<string, TokenUsage>> {
-		return this.threadStore.usage;
-	}
-	set usage(value: Readonly<Record<string, TokenUsage>>) {
-		this.threadStore.usage = value;
-	}
-
-	get statusHide(): readonly string[] {
-		return this.workspaceStore.statusHide;
-	}
-	set statusHide(value: readonly string[]) {
-		this.workspaceStore.statusHide = value;
-	}
-
-	get keywords(): readonly KeywordDefinition[] {
-		return this.workspaceStore.keywords;
-	}
-	set keywords(value: readonly KeywordDefinition[]) {
-		this.workspaceStore.keywords = value;
-	}
-
-	get advisor(): AdvisorSummary {
-		return this.threadStore.advisor;
-	}
-	set advisor(value: AdvisorSummary) {
-		this.threadStore.advisor = value;
-	}
-
-	get requests(): readonly ServerRequest[] {
-		return this.requestStore.requests;
-	}
-	set requests(value: readonly ServerRequest[]) {
-		this.requestStore.requests = value;
-	}
-
-	get timedOutQuestions(): ReadonlySet<string> {
-		return this.requestStore.timedOutQuestions;
-	}
-	set timedOutQuestions(value: ReadonlySet<string>) {
-		this.requestStore.timedOutQuestions = value;
-	}
-
-	get questionSubmissions(): ReadonlyMap<RequestId, QuestionSubmission> {
-		return this.requestStore.questionSubmissions;
-	}
-	set questionSubmissions(value: ReadonlyMap<RequestId, QuestionSubmission>) {
-		this.requestStore.questionSubmissions = value;
-	}
-
-	get patchChanges(): PatchChanges {
-		return this.requestStore.patchChanges;
-	}
-	set patchChanges(value: PatchChanges) {
-		this.requestStore.patchChanges = value;
-	}
-
-	get knownChildren(): KnownChildThreads {
-		return this.transcriptStore.knownChildren;
-	}
-	set knownChildren(value: KnownChildThreads) {
-		this.transcriptStore.knownChildren = value;
-	}
-
-	get queuedFollowups(): readonly string[] {
-		return this.transcriptStore.queuedFollowups;
-	}
-	set queuedFollowups(value: readonly string[]) {
-		this.transcriptStore.queuedFollowups = value;
-	}
-
-	get sentTexts(): readonly string[] {
-		return this.transcriptStore.sentTexts;
-	}
-	set sentTexts(value: readonly string[]) {
-		this.transcriptStore.sentTexts = value;
-	}
-
-	get loadingThreads(): boolean {
-		return this.threadStore.loadingThreads;
-	}
-	set loadingThreads(value: boolean) {
-		this.threadStore.loadingThreads = value;
-	}
-
-	get nextThreadCursor(): string | null {
-		return this.threadStore.nextThreadCursor;
-	}
-	set nextThreadCursor(value: string | null) {
-		this.threadStore.nextThreadCursor = value;
-	}
-
-	get loadingTranscript(): boolean {
-		return this.threadStore.loadingTranscript;
-	}
-	set loadingTranscript(value: boolean) {
-		this.threadStore.loadingTranscript = value;
-	}
-
-	get startingThread(): boolean {
-		return this.threadStore.startingThread;
-	}
-	set startingThread(value: boolean) {
-		this.threadStore.startingThread = value;
-	}
-
-	get notices(): readonly Notice[] {
-		return this.noticeStore.notices;
-	}
-	set notices(value: readonly Notice[]) {
-		this.noticeStore.notices = value;
-	}
-
-	get statusSeq(): Readonly<Record<string, number>> {
-		return this.threadStore.statusSeq;
-	}
-	set statusSeq(value: Readonly<Record<string, number>>) {
-		this.threadStore.statusSeq = value;
-	}
-
-	get retryWaits(): Readonly<Record<string, RetryWait>> {
-		return this.transcriptStore.retryWaits;
-	}
-	set retryWaits(value: Readonly<Record<string, RetryWait>>) {
-		this.transcriptStore.retryWaits = value;
-	}
-
-	get reviewNote(): string | null {
-		return this.transcriptStore.reviewNote;
-	}
-	set reviewNote(value: string | null) {
-		this.transcriptStore.reviewNote = value;
-	}
-
-	get completedThreadIds(): ReadonlySet<string> {
-		return this.threadStore.completedThreadIds;
-	}
-	set completedThreadIds(value: ReadonlySet<string>) {
-		this.threadStore.completedThreadIds = value;
-	}
-
-	get verbosity(): Verbosity {
-		return this.workspaceStore.verbosity;
-	}
-	set verbosity(value: Verbosity) {
-		this.workspaceStore.verbosity = value;
-	}
-
-	get settingValues(): readonly SettingValue[] {
-		return this.workspaceStore.settingValues;
-	}
-	set settingValues(value: readonly SettingValue[]) {
-		this.workspaceStore.settingValues = value;
-	}
-
-	get panel(): PanelKind | null {
-		return this.workspaceStore.panel;
-	}
-	set panel(value: PanelKind | null) {
-		this.workspaceStore.panel = value;
+		const model = this.models.find((entry) => entry.id === this.selectedModel);
+		return model === undefined || model.inputModalities.includes("image");
 	}
 
 	get openedPanel(): number {
-		return this.workspaceStore.openedPanel;
-	}
-
-	get loginProviders(): readonly LoginProvider[] {
-		return this.loginStore.providers;
-	}
-	set loginProviders(value: readonly LoginProvider[]) {
-		this.loginStore.providers = value;
-	}
-
-	get login(): LoginFlow | null {
-		return this.loginStore.flow;
-	}
-	set login(value: LoginFlow | null) {
-		this.loginStore.flow = value;
-	}
-
-	get panelTurnId(): string | null {
-		return this.workspaceStore.panelTurnId;
-	}
-	set panelTurnId(value: string | null) {
-		this.workspaceStore.panelTurnId = value;
-	}
-
-	get desktopNotifications(): DesktopNotifications {
-		return this.noticeStore.desktopNotifications;
-	}
-	set desktopNotifications(value: DesktopNotifications) {
-		this.noticeStore.desktopNotifications = value;
+		return this.panelGeneration;
 	}
 
 	get fileSearchRoot(): string | null {
-		return this.threadStore.fileSearchRoot;
+		return this.activeThreadId === null ? null : this.openCwd;
 	}
 
 	start(location: SessionLocation): void {
-		this.connectionManager.start(location);
+		this.conn.start(location);
 	}
 
 	stop(): void {
-		this.connectionManager.stop();
+		this.conn.stop();
 	}
 
 	connect(): Promise<void> {
-		return this.connectionManager.connect();
+		return this.conn.connect();
 	}
 
 	notify(
@@ -523,183 +412,898 @@ export class Session {
 		text: string,
 		actions: readonly NoticeAction[] = [],
 	): void {
-		this.noticeStore.notify(tone, text, actions);
+		this.pushNotice(tone, text, actions);
 	}
 
 	dismiss(id: number): void {
-		this.noticeStore.dismiss(id);
+		this.notices = this.notices.filter((notice) => notice.id !== id);
 	}
 
 	openPanel(kind: PanelKind, turnId: string | null = null): void {
-		this.workspaceStore.openPanel(kind, turnId);
+		if (this.running && panelsRefusedWhileRunning[kind] === true) {
+			this.refuseWhileRunning(kind);
+			return;
+		}
+		if (this.panel === "login" && kind !== "login") this.cancelLogin();
+		this.panelGeneration += 1;
+		this.panel = kind;
+		this.panelTurnId = turnId;
+		if (kind === "login") {
+			this.loadLoginProviders().catch((error: unknown) =>
+				this.reportFailure("Unable to load login providers", error, () =>
+					this.openPanel("login"),
+				),
+			);
+		}
 	}
 
 	closePanel(): void {
-		this.workspaceStore.closePanel();
+		if (this.panel === "login") this.cancelLogin();
+		this.panelGeneration += 1;
+		this.panel = null;
+		this.panelTurnId = null;
 	}
 
 	closePanelIf(generation: number): void {
-		this.workspaceStore.closePanelIf(generation);
+		if (generation === this.panelGeneration) this.closePanel();
 	}
 
 	listThreads(cursor: string | null = null): Promise<ThreadListResult> {
-		return this.threadStore.listThreads(cursor);
+		return fetchThreadPage(this.conn.requireClient(), cursor);
 	}
 
 	listOlderThreads(
 		cursor: string,
 		listed: readonly ThreadSummary[],
 	): Promise<ThreadListResult> {
-		return this.threadStore.listOlderThreads(cursor, listed);
+		const generation = this.conn.generation;
+		return recoverOlderThreadPage(
+			(next) => this.listThreads(next),
+			() => generation === this.conn.generation,
+			cursor,
+			listed,
+		);
 	}
 
-	loadMoreThreads(): Promise<void> {
-		return this.threadStore.loadMoreThreads();
+	async loadMoreThreads(): Promise<void> {
+		const cursor = this.nextThreadCursor;
+		if (
+			cursor === null ||
+			this.loadingThreads ||
+			this.connection !== "connected"
+		) {
+			return;
+		}
+		const generation = this.conn.generation;
+		if (this.threadPageNoticeId !== 0) {
+			this.dismiss(this.threadPageNoticeId);
+			this.threadPageNoticeId = 0;
+		}
+		try {
+			await this.loadThreads(generation, cursor);
+		} catch (error) {
+			if (generation === this.conn.generation) {
+				this.threadPageNoticeId = this.reportFailure(
+					"Unable to load more threads",
+					error,
+					() => {
+						if (
+							generation === this.conn.generation &&
+							cursor === this.nextThreadCursor
+						) {
+							void this.loadMoreThreads();
+						}
+					},
+				);
+			}
+		}
 	}
 
 	searchThreads(
 		query: string,
 		signal: AbortSignal,
 	): Promise<readonly ThreadSearchHit[]> {
-		return this.threadStore.searchThreads(query, signal);
-	}
-
-	threadTurns(): Promise<readonly TreeTurn[]> {
-		return this.threadStore.threadTurns();
-	}
-
-	compactThread(): Promise<void> {
-		return this.threadStore.compactThread();
-	}
-
-	forkThread(lastTurnId: string): Promise<void> {
-		return this.threadStore.forkThread(lastTurnId);
-	}
-
-	setLeaf(turnId: string): Promise<void> {
-		return this.threadStore.setLeaf(turnId);
-	}
-
-	rewindTo(beforeTurnId: string): Promise<void> {
-		return this.threadStore.rewindTo(beforeTurnId);
-	}
-
-	refreshAdvisor(): Promise<void> {
-		return this.threadStore.refreshAdvisor();
-	}
-
-	setAdvisor(enabled: boolean): Promise<void> {
-		return this.threadStore.setAdvisor(enabled);
-	}
-
-	resetAdvisor(): Promise<void> {
-		return this.threadStore.resetAdvisor();
-	}
-
-	readMail(): Promise<MailStatus> {
-		return this.threadStore.readMail();
-	}
-
-	setRunOnMail(runOnMail: boolean): Promise<MailStatus> {
-		return this.threadStore.setRunOnMail(runOnMail);
-	}
-
-	startReview(target: ReviewTarget): Promise<void> {
-		return this.threadStore.startReview(target);
-	}
-
-	readItemOutput(itemId: string, offset: number): Promise<OutputPage> {
-		return this.transcriptStore.readItemOutput(itemId, offset);
-	}
-
-	matchKeywords(text: string): Promise<readonly KeywordMatch[]> {
-		return this.workspaceStore.matchKeywords(text);
+		const generation = this.conn.generation;
+		return searchThreadsRpc(
+			this.conn.requireClient(),
+			() => generation === this.conn.generation,
+			query,
+			signal,
+		);
 	}
 
 	searchFiles(query: string): Promise<readonly FileMatch[]> {
-		return this.threadStore.searchFiles(query);
+		return searchFilesRpc(
+			this.conn.requireClient(),
+			this.fileSearchRoot,
+			query,
+		);
 	}
 
-	selectThread(threadId: string): Promise<void> {
-		return this.threadStore.selectThread(threadId);
+	async threadTurns(): Promise<readonly TreeTurn[]> {
+		const threadId = this.requireThread();
+		return this.conn
+			.requireClient()
+			.call("dalgona/thread/tree", { threadId }, parseThreadTreeResponse);
 	}
 
-	createThread(): Promise<void> {
-		return this.threadStore.createThread();
+	async compactThread(): Promise<void> {
+		const threadId = this.requireThread();
+		await this.conn
+			.requireClient()
+			.call("thread/compact/start", { threadId }, parseVoidResponse);
 	}
 
-	sendMessage(text: string, attachments?: Attachments): Promise<boolean> {
-		return this.transcriptStore.sendMessage(text, attachments);
+	async forkThread(lastTurnId: string): Promise<void> {
+		const threadId = this.requireThread();
+		const result = await this.conn
+			.requireClient()
+			.call("thread/fork", { threadId, lastTurnId }, parseThreadStartResponse);
+		this.upsertThread(result.thread);
+		await this.selectThread(result.thread.summary.id);
+	}
+
+	async setLeaf(turnId: string): Promise<void> {
+		const threadId = this.requireThread();
+		await this.conn
+			.requireClient()
+			.call("dalgona/thread/leaf/set", { threadId, turnId }, parseVoidResponse);
+		await this.selectThread(threadId);
+	}
+
+	async rewindTo(beforeTurnId: string): Promise<void> {
+		const threadId = this.requireThread();
+		await this.conn
+			.requireClient()
+			.call("thread/revert", { threadId, beforeTurnId }, parseVoidResponse);
+		await this.selectThread(threadId);
+	}
+
+	async refreshAdvisor(): Promise<void> {
+		if (this.activeThreadId !== null) {
+			await this.loadAdvisor(this.activeThreadId);
+		}
+	}
+
+	async setAdvisor(enabled: boolean): Promise<void> {
+		const threadId = this.requireThread();
+		await this.conn
+			.requireClient()
+			.call("dalgona/advisor/set", { threadId, enabled }, parseVoidResponse);
+		await this.loadAdvisor(threadId);
+	}
+
+	async resetAdvisor(): Promise<void> {
+		const threadId = this.requireThread();
+		await this.conn
+			.requireClient()
+			.call("dalgona/advisor/reset", { threadId }, parseVoidResponse);
+		await this.loadAdvisor(threadId);
+	}
+
+	async readMail(): Promise<MailStatus> {
+		const threadId = this.requireThread();
+		return await this.conn
+			.requireClient()
+			.call("dalgona/mail/status", { threadId }, parseMailStatusResponse);
+	}
+
+	async setRunOnMail(runOnMail: boolean): Promise<MailStatus> {
+		const threadId = this.requireThread();
+		return await this.conn
+			.requireClient()
+			.call(
+				"dalgona/mail/set",
+				{ threadId, runOnMail },
+				parseMailStatusResponse,
+			);
+	}
+
+	async startReview(target: ReviewTarget): Promise<void> {
+		const threadId = this.requireThread();
+		await this.conn
+			.requireClient()
+			.call("review/start", { threadId, target }, parseVoidResponse);
+	}
+
+	async readItemOutput(itemId: string, offset: number): Promise<OutputPage> {
+		const threadId = this.activeThreadId;
+		if (threadId === null) throw new Error("No thread is open.");
+		return this.conn
+			.requireClient()
+			.call(
+				"dalgona/item/output/read",
+				{ threadId, itemId, offset },
+				parseOutputReadResponse,
+			);
+	}
+
+	async matchKeywords(text: string): Promise<readonly KeywordMatch[]> {
+		const params: JsonValue =
+			this.activeThreadId === null
+				? { text, kind: "prompt" }
+				: { threadId: this.activeThreadId, text, kind: "prompt" };
+		return this.conn
+			.requireClient()
+			.call("dalgona/keywords/match", params, parseKeywordMatches);
+	}
+
+	async selectThread(threadId: string): Promise<void> {
+		const selection = ++this.selectionGeneration;
+		this.loadingTranscript = true;
+		try {
+			const result = await this.conn
+				.requireClient()
+				.call("thread/resume", { threadId }, parseThreadStartResponse);
+			if (selection !== this.selectionGeneration) return;
+			this.upsertThread(result.thread);
+			if (threadId !== this.activeThreadId) {
+				this.queuedFollowups = [];
+				this.patchChanges = keepPendingPatchChanges(
+					this.patchChanges,
+					this.requests,
+				);
+			}
+			this.activeThreadId = threadId;
+			this.openCwd = result.cwd;
+			this.transcript = transcriptForThread(result.thread, this.knownChildren);
+			this.advisor = { kind: "unknown" };
+			this.clearErrors();
+			this.status = result.status;
+			if (result.usage !== null) {
+				this.usage = { ...this.usage, [threadId]: result.usage };
+			}
+			this.selectedModel = result.status.model || this.selectedModel;
+			void this.loadAdvisor(threadId);
+			if (result.thread.turns.length === 0) {
+				await this.readThread(threadId, selection);
+			}
+		} catch (error) {
+			if (selection === this.selectionGeneration) {
+				this.reportFailure(
+					"Unable to open thread",
+					error,
+					() => void this.selectThread(threadId),
+				);
+				if (error instanceof RpcError && error.code === -32602) {
+					this.activeThreadId = null;
+					this.transcript = emptyTranscript(null);
+				}
+			}
+		} finally {
+			if (selection === this.selectionGeneration) {
+				this.loadingTranscript = false;
+			}
+		}
+	}
+
+	async createThread(): Promise<void> {
+		const selection = ++this.selectionGeneration;
+		this.startingThread = true;
+		try {
+			const result = await this.conn
+				.requireClient()
+				.call(
+					"thread/start",
+					{ model: this.selectedModel || null },
+					parseThreadStartResponse,
+				);
+			if (selection !== this.selectionGeneration) return;
+			this.loadingTranscript = false;
+			this.upsertThread(result.thread);
+			this.activeThreadId = result.thread.summary.id;
+			this.openCwd = result.cwd;
+			this.transcript = transcriptForThread(result.thread);
+			this.status = result.status;
+			if (result.usage !== null) {
+				this.usage = {
+					...this.usage,
+					[result.thread.summary.id]: result.usage,
+				};
+			}
+			this.selectedModel = result.status.model || this.selectedModel;
+			this.queuedFollowups = [];
+			this.clearErrors();
+			void this.loadAdvisor(result.thread.summary.id);
+		} catch (error) {
+			this.reportFailure(
+				"Unable to start thread",
+				error,
+				() => void this.createThread(),
+			);
+		} finally {
+			this.startingThread = false;
+		}
+	}
+
+	async sendMessage(
+		text: string,
+		attachments: Attachments = NO_ATTACHMENTS,
+	): Promise<boolean> {
+		const threadId = this.activeThreadId;
+		if (threadId === null) return false;
+		try {
+			const result = await this.conn.requireClient().call(
+				"turn/start",
+				{
+					threadId,
+					input: messageInput(text, attachments),
+					model: this.selectedModel || null,
+				},
+				parseTurnStartResponse,
+			);
+			const started = applyOpenThreadNotification(
+				{
+					transcript: this.transcript,
+					knownChildren: this.knownChildren,
+					activeThreadId: this.activeThreadId,
+				},
+				{
+					type: "turnStarted",
+					threadId,
+					turn: result.turn,
+				},
+			);
+			this.transcript = started.transcript;
+			this.threads = withThreadPreview(this.threads, threadId, text);
+			this.sentTexts = [...this.sentTexts, text];
+			return true;
+		} catch (error) {
+			this.reportFailure(
+				"Unable to send message",
+				error,
+				() => void this.sendMessage(text, attachments),
+			);
+			return false;
+		}
 	}
 
 	runShell(command: string): Promise<ShellRun | null> | null {
-		return this.transcriptStore.runShell(command);
+		const threadId = this.activeThreadId;
+		const cwd = this.threads.find((thread) => thread.id === threadId)?.cwd;
+		if (threadId === null || !cwd) {
+			this.notify("info", "Open a thread before running a shell command");
+			return null;
+		}
+		return this.execShell(threadId, cwd, command);
 	}
 
-	steerMessage(text: string): Promise<void> {
-		return this.transcriptStore.steerMessage(text);
+	async steerMessage(text: string): Promise<void> {
+		const threadId = this.activeThreadId;
+		const turnId = this.transcript.turnId;
+		if (threadId === null || turnId === null) return;
+		try {
+			await this.conn
+				.requireClient()
+				.call(
+					"turn/steer",
+					turnSteerParams(threadId, turnId, text),
+					parseTurnSteerResponse,
+				);
+			this.sentTexts = [...this.sentTexts, text];
+		} catch (error) {
+			this.reportFailure(
+				"Unable to steer turn",
+				error,
+				() => void this.steerMessage(text),
+			);
+		}
 	}
 
 	queueFollowup(text: string): void {
-		this.transcriptStore.queueFollowup(text);
+		if (!this.running) {
+			void this.sendMessage(text);
+			return;
+		}
+		this.queuedFollowups = [...this.queuedFollowups, text];
 	}
 
 	editFollowup(index: number): string | undefined {
-		return this.transcriptStore.editFollowup(index);
+		const text = this.queuedFollowups[index];
+		if (text === undefined) return undefined;
+		this.removeFollowup(index);
+		return text;
 	}
 
 	removeFollowup(index: number): void {
-		this.transcriptStore.removeFollowup(index);
+		this.queuedFollowups = this.queuedFollowups.filter(
+			(_, position) => position !== index,
+		);
 	}
 
-	interruptTurn(): Promise<void> {
-		return this.transcriptStore.interruptTurn();
+	async interruptTurn(): Promise<void> {
+		if (this.activeThreadId === null || this.transcript.turnId === null) return;
+		try {
+			await this.conn
+				.requireClient()
+				.call(
+					"turn/interrupt",
+					{ threadId: this.activeThreadId, turnId: this.transcript.turnId },
+					parseVoidResponse,
+				);
+		} catch (error) {
+			this.reportFailure(
+				"Unable to interrupt turn",
+				error,
+				() => void this.interruptTurn(),
+			);
+		}
 	}
 
-	saveModel(model: string, effort: string | null): Promise<boolean> {
-		return this.workspaceStore.saveModel(model, effort);
+	async saveModel(model: string, effort: string | null): Promise<boolean> {
+		const opened = this.panelGeneration;
+		const generation = this.conn.generation;
+		try {
+			await this.conn
+				.requireClient()
+				.call(
+					"config/batchWrite",
+					{ edits: modelBatchEdits(model, effort) },
+					parseVoidResponse,
+				);
+		} catch (error) {
+			this.reportFailure(
+				"Unable to save model selection",
+				error,
+				() => void this.saveModel(model, effort),
+			);
+			return false;
+		}
+		this.selectedModel = model;
+		try {
+			await this.loadConfig(generation);
+		} catch (error) {
+			this.reportFailure(
+				"Unable to load configuration",
+				error,
+				() => void this.loadConfig(generation),
+			);
+		}
+		this.closePanelIf(opened);
+		return true;
 	}
 
-	saveSettings(edits: readonly SettingEdit[]): Promise<boolean> {
-		return this.workspaceStore.saveSettings(edits);
+	async saveSettings(edits: readonly SettingEdit[]): Promise<boolean> {
+		const opened = this.panelGeneration;
+		const generation = this.conn.generation;
+		try {
+			await this.conn
+				.requireClient()
+				.call(
+					"config/batchWrite",
+					{ edits: settingsBatchEdits(edits) },
+					parseVoidResponse,
+				);
+		} catch (error) {
+			this.reportFailure(
+				"Unable to save settings",
+				error,
+				() => void this.saveSettings(edits),
+			);
+			return false;
+		}
+		const theme = edits.find((edit) => edit.keyPath === "theme");
+		if (typeof theme?.value === "string") {
+			this.applyThemeSetting(parseThemeSetting(theme.value));
+		}
+		try {
+			await this.loadSettings(generation);
+		} catch (error) {
+			this.reportFailure(
+				"Unable to load settings",
+				error,
+				() => void this.loadSettings(generation),
+			);
+		}
+		if (edits.some((edit) => edit.keyPath === "approval")) {
+			this.notify(
+				"info",
+				"saved; open threads keep their approval and sandbox",
+			);
+		}
+		this.closePanelIf(opened);
+		return true;
 	}
 
-	loadLoginProviders(): Promise<void> {
-		return this.loginStore.loadProviders();
+	async loadLoginProviders(): Promise<void> {
+		const generation = this.conn.generation;
+		const providers = await this.conn
+			.requireClient()
+			.call("dalgona/account/providers/list", {}, parseLoginProvidersResponse);
+		if (generation !== this.conn.generation) return;
+		this.loginProviders = providers;
 	}
 
-	startLogin(
+	async startLogin(
 		provider: string,
 		method: LoginMethod,
 		apiKey: string = "",
 	): Promise<void> {
-		return this.loginStore.start(provider, method, apiKey);
+		const flow = initialLoginFlow(provider, method);
+		this.login = flow;
+		try {
+			const start = await this.conn
+				.requireClient()
+				.call(
+					"account/login/start",
+					loginStartParams(method, provider, apiKey),
+					parseLoginStartResponse,
+				);
+			if (start.type === "apiKey") {
+				if (this.login === flow) this.login = { ...flow, pending: false };
+				return;
+			}
+			if (this.login !== flow) {
+				this.sendLoginCancel(start.loginId);
+				return;
+			}
+			this.login = applyLoginStartResult(flow, start);
+		} catch (error) {
+			if (this.login !== flow) return;
+			const text = errorMessage(error);
+			if (method === "apiKey") {
+				this.login = { ...flow, pending: false, error: text };
+				return;
+			}
+			this.login = null;
+			this.notify("error", `Login failed: ${text}`, [
+				{
+					label: "Try again",
+					run: () => void this.startLogin(provider, method),
+				},
+			]);
+		}
 	}
 
 	cancelLogin(): void {
-		this.loginStore.cancel();
+		const loginId = this.login?.loginId ?? null;
+		this.login = null;
+		if (loginId !== null) this.sendLoginCancel(loginId);
 	}
 
 	respondApproval(request: ApprovalRequest, decision: ApprovalDecision): void {
-		this.requestStore.respondApproval(request, decision);
+		this.conn.requireClient().respond(request.id, { decision });
+		this.settleRequest(request);
 	}
 
 	answerQuestion(
 		request: QuestionRequest,
 		selections: readonly QuestionSelection[],
 	): void {
-		this.requestStore.answerQuestion(request, selections);
+		if (this.questionSubmissions.get(request.id)?.correction === null) return;
+		this.conn
+			.requireClient()
+			.respond(request.id, questionResponse(request, selections));
+		this.questionSubmissions = new Map(this.questionSubmissions).set(
+			request.id,
+			{ selections, correction: null },
+		);
 	}
 
 	cancelQuestion(request: QuestionRequest): void {
-		this.requestStore.cancelQuestion(request);
+		if (this.questionSubmissions.get(request.id)?.correction === null) return;
+		this.conn.requireClient().respond(request.id, { answers: {} });
+		this.questionSubmissions = new Map(this.questionSubmissions).set(
+			request.id,
+			{ selections: [], correction: null },
+		);
 	}
 
-	requestDesktopNotifications(): Promise<void> {
-		return this.noticeStore.requestDesktopNotifications();
+	async requestDesktopNotifications(): Promise<void> {
+		if (notificationPermission() === undefined) return;
+		await Notification.requestPermission();
+		this.desktopNotifications = desktopState(notificationPermission());
 	}
 
 	notifyAttention(kind: AttentionKind, threadId: string): void {
-		this.noticeStore.notifyAttention(kind, threadId, this.threadStore.threads);
+		this.desktopNotifications = deliverAttentionNotification(
+			kind,
+			threadId,
+			this.threads,
+		);
+	}
+
+	private pushNotice(
+		tone: NoticeTone,
+		text: string,
+		actions: readonly NoticeAction[] = [],
+	): number {
+		const id = ++this.noticeSeq;
+		this.notices = pushNoticeList(this.notices, id, tone, text, actions);
+		return id;
+	}
+
+	private clearErrors(): void {
+		this.notices = this.notices.filter((notice) => notice.tone !== "error");
+	}
+
+	private reportFailure(
+		action: string,
+		error: unknown,
+		retry: () => void,
+	): number {
+		const recovery: NoticeAction =
+			this.connection === "connected"
+				? { label: "Try again", run: retry }
+				: this.conn.reconnectAction();
+		return this.pushNotice("error", `${action}: ${errorSentence(error)}`, [
+			recovery,
+		]);
+	}
+
+	private async loadInitialData(generation: number): Promise<void> {
+		const safeLoad = (
+			title: string,
+			load: () => Promise<void>,
+		): Promise<void> =>
+			load().catch((error: unknown) => {
+				if (generation === this.conn.generation) {
+					this.reportFailure(title, error, () => void safeLoad(title, load));
+				}
+			});
+		await Promise.all([
+			safeLoad("Unable to load threads", () => this.loadThreads(generation)),
+			safeLoad("Unable to load models", () => this.loadModels(generation)),
+			safeLoad("Unable to load configuration", () =>
+				this.loadConfig(generation),
+			),
+			safeLoad("Unable to load keywords", () => this.loadKeywords(generation)),
+			safeLoad("Unable to load settings", () => this.loadSettings(generation)),
+		]);
+	}
+
+	private async loadThreads(
+		generation: number,
+		cursor: string | null = null,
+	): Promise<void> {
+		this.loadingThreads = true;
+		try {
+			const result =
+				cursor === null
+					? await this.listThreads()
+					: await this.listOlderThreads(cursor, this.threads);
+			if (generation !== this.conn.generation) return;
+			this.nextThreadCursor = result.nextCursor;
+			this.threads =
+				cursor === null
+					? result.threads
+					: appendThreadPage(this.threads, result.threads);
+			if (cursor === null && this.activeThreadId !== null) {
+				await this.selectThread(this.activeThreadId);
+			}
+		} finally {
+			if (generation === this.conn.generation) this.loadingThreads = false;
+		}
+	}
+
+	private async loadModels(generation: number): Promise<void> {
+		const result = await this.conn
+			.requireClient()
+			.call("model/list", { includeHidden: false }, parseModelListResponse);
+		if (generation !== this.conn.generation) return;
+		this.models = result;
+		this.selectedModel = pickSelectedModel(result, this.selectedModel);
+	}
+
+	private async loadConfig(generation: number): Promise<void> {
+		const result = await this.conn
+			.requireClient()
+			.call("config/read", {}, parseConfigReadResponse);
+		if (generation !== this.conn.generation) return;
+		if (this.activeThreadId === null) {
+			this.status = result;
+		} else {
+			this.status = {
+				...this.status,
+				model: result.model,
+				effort: result.effort,
+			};
+		}
+		if (result.model) this.selectedModel = result.model;
+	}
+
+	private async loadSettings(generation: number): Promise<void> {
+		const settings = await this.conn
+			.requireClient()
+			.call("dalgona/settings/read", {}, parseSettingsReadResponse);
+		if (generation !== this.conn.generation) return;
+		this.settingValues = settings;
+		const applied = applySettingsValues(settings, this.applyThemeSetting);
+		if (applied.verbosity !== undefined) this.verbosity = applied.verbosity;
+		if (applied.statusHide !== undefined) this.statusHide = applied.statusHide;
+	}
+
+	private async loadKeywords(generation: number): Promise<void> {
+		const result = await this.conn
+			.requireClient()
+			.call("dalgona/keywords/list", {}, parseKeywordsResponse);
+		if (generation !== this.conn.generation) return;
+		this.keywords = result;
+	}
+
+	private async readThread(threadId: string, selection: number): Promise<void> {
+		const thread = await this.conn
+			.requireClient()
+			.call(
+				"thread/read",
+				{ threadId, includeTurns: true },
+				parseThreadReadResponse,
+			);
+		this.completedThreadIds = recordThreadTurn(
+			this.completedThreadIds,
+			thread.summary.id,
+			lastTurnStatus(thread),
+		);
+		if (selection === this.selectionGeneration) {
+			this.transcript = transcriptForThread(thread, this.knownChildren);
+		}
+	}
+
+	private async loadAdvisor(threadId: string): Promise<void> {
+		const advisor = await fetchAdvisor(this.conn.requireClient(), threadId);
+		if (threadId === this.activeThreadId) this.advisor = advisor;
+	}
+
+	private async execShell(
+		threadId: string,
+		cwd: string,
+		command: string,
+	): Promise<ShellRun | null> {
+		const result = await runShellCommand(
+			this.conn.requireClient(),
+			this.conn.platformFamily,
+			++this.shellCount,
+			cwd,
+			command,
+		);
+		if (this.transcript.threadId !== threadId) return null;
+		this.transcript = {
+			...this.transcript,
+			items: [...this.transcript.items, result.item],
+		};
+		return result.run;
+	}
+
+	private upsertThread(thread: ThreadDetail): void {
+		const updated = upsertThreadDetail(
+			this.threads,
+			this.completedThreadIds,
+			thread,
+		);
+		this.completedThreadIds = updated.completedThreadIds;
+		this.threads = updated.threads;
+	}
+
+	private requireThread(): string {
+		if (this.activeThreadId === null) throw new Error("No thread is open.");
+		return this.activeThreadId;
+	}
+
+	private refuseWhileRunning(kind: PanelKind): void {
+		const name =
+			slashCommands.find((command) => command.panel === kind)?.name ?? kind;
+		const text = `/${name} is unavailable while a turn is working; wait for it to finish or interrupt it first`;
+		this.notify("warning", text, [
+			{ label: "Interrupt", run: () => void this.interruptTurn() },
+			{
+				label: "Close",
+				run: () => {
+					this.notices = this.notices.filter((notice) => notice.text !== text);
+				},
+			},
+		]);
+	}
+
+	private sendLoginCancel(loginId: string): void {
+		this.conn.optionalClient
+			?.call("account/login/cancel", { loginId }, parseVoidResponse)
+			.catch(() => undefined);
+	}
+
+	private handleLoginCompleted(
+		notification: Extract<AppNotification, { readonly type: "loginCompleted" }>,
+	): void {
+		const current = this.login;
+		const resolution = resolveLoginCompletion(current, notification);
+		if (resolution === null) return;
+		this.login = resolution.nextFlow;
+		if (resolution.retry && current !== null) {
+			this.notify(
+				"error",
+				`Login failed: ${notification.error ?? "unknown error"}`,
+				[
+					{
+						label: "Try again",
+						run: () => void this.startLogin(current.provider, current.method),
+					},
+				],
+			);
+			return;
+		}
+		if (resolution.signedInProvider !== null) {
+			this.reloadModels();
+			this.notify("info", `Signed in to ${resolution.signedInProvider}`);
+			if (this.panel === "login") this.closePanel();
+		}
+	}
+
+	private reloadModels(): void {
+		this.loadModels(this.conn.generation).catch((error: unknown) =>
+			this.reportFailure("Unable to load models", error, () =>
+				this.reloadModels(),
+			),
+		);
+	}
+
+	private settleRequest(request: ServerRequest): void {
+		this.requests = resolveRequest(this.requests, request.id);
+		this.patchChanges = forgetPatchChanges(this.patchChanges, request);
+		if (this.questionSubmissions.has(request.id)) {
+			const submissions = new Map(this.questionSubmissions);
+			submissions.delete(request.id);
+			this.questionSubmissions = submissions;
+		}
+	}
+
+	private handleNotification(notification: AppNotification): void {
+		const previous = this.transcript;
+		const update = applyOpenThreadNotification(
+			{
+				transcript: this.transcript,
+				knownChildren: this.knownChildren,
+				activeThreadId: this.activeThreadId,
+			},
+			notification,
+		);
+		const applied = update.transcript !== previous;
+		if (applied) this.transcriptRevision += 1;
+		this.transcript = update.transcript;
+		this.knownChildren = update.knownChildren;
+		if (update.transcript.turnStatus !== previous.turnStatus) {
+			this.reviewNote = null;
+		}
+		if (
+			(notification.type === "toolJudged" ||
+				notification.type === "turnJudged") &&
+			(notification.review.verdict === "flagged" ||
+				notification.review.verdict === "error") &&
+			applied
+		) {
+			this.reviewNote = notification.review.summary;
+		}
+		if (
+			notification.type === "turnStarted" ||
+			notification.type === "turnCompleted"
+		) {
+			this.completedThreadIds = recordThreadTurn(
+				this.completedThreadIds,
+				notification.threadId,
+				notification.turn.status,
+			);
+		}
+		if (notification.type === "turnCompleted") {
+			const { [notification.threadId]: wait, ...others } = this.retryWaits;
+			if (wait?.turnId === notification.turn.id) this.retryWaits = others;
+			const attention = attentionOf(notification.turn.status);
+			if (attention !== null) {
+				this.notifyAttention(attention, notification.threadId);
+			}
+		}
+		if (isEffectKind(notification.type)) {
+			const effect = this.effects[notification.type] as (
+				value: AppNotification,
+			) => void;
+			effect(notification);
+		}
+		if (update.sendFollowup && this.activeThreadId !== null) {
+			this.sendNextFollowup(this.activeThreadId);
+		}
+	}
+
+	private sendNextFollowup(threadId: string): void {
+		const next = this.queuedFollowups[0];
+		if (next === undefined || this.activeThreadId !== threadId) return;
+		this.queuedFollowups = dropSentFollowup(this.queuedFollowups);
+		void this.sendMessage(next);
 	}
 }
