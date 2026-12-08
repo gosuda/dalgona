@@ -3,6 +3,8 @@ package runner
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -16,6 +18,11 @@ import (
 	"strconv"
 	"strings"
 	"time"
+)
+
+const (
+	runIDEnvironment = "DALGONA_RUN_ID"
+	runIDFile        = "runid"
 )
 
 var outputLimit int64 = 1 << 30
@@ -108,6 +115,15 @@ func (l *Local) spawn(runDir string, spec ProcessSpec) error {
 	if err != nil {
 		return fmt.Errorf("runner: executable: %w", err)
 	}
+	runID, err := newRunID()
+	if err != nil {
+		removeRunDir(runDir)
+		return err
+	}
+	if err = writeRunID(runDir, runID); err != nil {
+		removeRunDir(runDir)
+		return err
+	}
 	argv := slices.Clone(spec.Argv)
 	if argv[0] == "@self" {
 		argv[0] = self
@@ -115,11 +131,11 @@ func (l *Local) spawn(runDir string, spec ProcessSpec) error {
 	args := []string{"__shim", "--dir", runDir, "--"}
 	args = append(args, argv...)
 	mode := cmp.Or(spec.Sandbox.Mode, SandboxWorkspaceWrite)
-	spec.Env = runnerEnvironment(spec.Env, spec.Dir, Sandbox{
+	spec.Env = stampRunEnvironment(spec.Env, spec.Dir, Sandbox{
 		Mode:          mode,
 		WritableRoots: slices.Clone(spec.Sandbox.WritableRoots),
 		DeniedSockets: slices.Clone(spec.Sandbox.DeniedSockets),
-	})
+	}, runID)
 	cmd, err := startDetached(context.Background(), self, args, spec)
 	if err != nil {
 		removeRunDir(runDir)
@@ -135,6 +151,32 @@ func (l *Local) spawn(runDir string, spec ProcessSpec) error {
 		}
 	}()
 	return nil
+}
+
+func newRunID() (string, error) {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", fmt.Errorf("runner: generate run id: %w", err)
+	}
+	return hex.EncodeToString(buf[:]), nil
+}
+
+func writeRunID(runDir string, runID string) error {
+	if err := writeAtomic(filepath.Join(runDir, runIDFile), []byte(runID+"\n"), 0o600); err != nil {
+		return fmt.Errorf("runner: write run id: %w", err)
+	}
+	if err := syncDir(runDir); err != nil {
+		return fmt.Errorf("runner: sync run id directory: %w", err)
+	}
+	return nil
+}
+
+func readRunID(runDir string) string {
+	data, err := readRunFile(filepath.Join(runDir, runIDFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 func writeSpawnPID(dir string, pid int) error {
@@ -212,7 +254,7 @@ func abortSpawnGroup(runDir string, shimPID int) bool {
 		}
 		return spawnNeverStarted(runDir)
 	}
-	return killSpawnGroup(shimPID, pgid)
+	return killSpawnRun(shimPID, pgid, readRunID(runDir))
 }
 
 func spawnNeverStarted(runDir string) bool {
@@ -231,6 +273,14 @@ func writeAbortMarker(runDir string) error {
 		return fmt.Errorf("runner: sync abort marker directory: %w", syncErr)
 	}
 	return nil
+}
+
+func stampRunEnvironment(base []string, dir string, sandbox Sandbox, runID string) []string {
+	env := runnerEnvironment(base, dir, sandbox)
+	if runID != "" {
+		env = append(env, runIDEnvironment+"="+runID)
+	}
+	return env
 }
 
 func runnerEnvironment(base []string, dir string, sandbox Sandbox) []string {
@@ -284,7 +334,7 @@ func withoutRunnerEnvironment(env []string) []string {
 }
 
 func isRunnerEnvironment(key string) bool {
-	return key == boxEnvironmentKey || isShimEnvironment(key)
+	return key == boxEnvironmentKey || key == runIDEnvironment || isShimEnvironment(key)
 }
 
 func (l *Local) Read(ctx context.Context, id string, offset int64) (Output, error) {
@@ -444,7 +494,7 @@ func signalStarted(runDir string, signal Signal) error {
 	if err != nil {
 		return err
 	}
-	return signalProcess(identity.pid, target, signal)
+	return signalRun(identity, target, readRunID(runDir), signal)
 }
 
 func missingUnlessExited(runDir string) error {

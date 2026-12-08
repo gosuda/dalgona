@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -63,20 +64,110 @@ func processGroupStopped(pgid int) bool {
 	return processGroupGone(pgid) || processGroupDrained(pgid)
 }
 
-func ensureProcessGroupGone(pgid int, signal Signal) {
+func newRunTarget(shimPID int, shimStart string, pgid int, runID string) runTarget {
+	minStart, _ := strconv.ParseUint(shimStart, 10, 64)
+	return runTarget{shimPID: shimPID, pgid: pgid, runID: runID, minStart: minStart}
+}
+
+func signalDescendantPIDs(target runTarget, signal Signal) error {
+	sig := unixSignal(signal)
+	var firstErr error
+	for _, pid := range runDescendantPIDs(target) {
+		if pid <= 1 {
+			continue
+		}
+		err := syscall.Kill(pid, sig)
+		if err == nil || errors.Is(err, syscall.ESRCH) {
+			continue
+		}
+		if firstErr == nil {
+			firstErr = fmt.Errorf("runner: signal descendant %d: %w", pid, err)
+		}
+	}
+	return firstErr
+}
+
+func signalRun(identity processIdentity, pgid int, runID string, signal Signal) error {
+	groupErr := signalProcess(identity.pid, pgid, signal)
+	target := newRunTarget(identity.pid, identity.start, pgid, runID)
+	descErr := signalDescendantPIDs(target, signal)
+	if groupErr != nil {
+		return groupErr
+	}
+	if descErr != nil && !runStopped(target) {
+		return descErr
+	}
+	return nil
+}
+
+func runStopped(target runTarget) bool {
+	return processGroupStopped(target.pgid) && runDescendantsStopped(target)
+}
+
+func ensureRunStopped(target runTarget, signal Signal) {
+	if target.pgid <= 0 && target.runID == "" {
+		return
+	}
+	identity := processIdentity{pid: target.shimPID, start: strconv.FormatUint(target.minStart, 10)}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if runStopped(target) || time.Now().After(deadline) {
+			return
+		}
+		_ = signalRun(identity, target.pgid, target.runID, signal)
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+func killRunOnExit(dir string, pgid int, runID string) {
 	if pgid <= 0 {
 		return
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if processGroupStopped(pgid) {
+	defer reapChildren()
+	reapChildren()
+	shimPID := os.Getpid()
+	target := newRunTarget(shimPID, processStartTime(shimPID), pgid, runID)
+	if runStopped(target) {
+		return
+	}
+	if sig, ok := readCancel(dir); !ok || sig != SignalKill {
+		settleRunTerm(dir, target)
+	}
+	if runStopped(target) {
+		return
+	}
+	escalateRunKill(target)
+}
+
+func settleRunTerm(dir string, target runTarget) {
+	identity := processIdentity{pid: target.shimPID, start: strconv.FormatUint(target.minStart, 10)}
+	_ = signalRun(identity, target.pgid, target.runID, SignalTerm)
+	reapChildren()
+	deadline := time.Now().Add(groupExitSettle)
+	for !runStopped(target) {
+		if sig, ok := readCancel(dir); ok && sig == SignalKill {
 			return
 		}
 		if time.Now().After(deadline) {
 			return
 		}
-		_ = signalProcess(os.Getpid(), pgid, signal)
 		time.Sleep(50 * time.Millisecond)
+		reapChildren()
+	}
+}
+
+func escalateRunKill(target runTarget) {
+	identity := processIdentity{pid: target.shimPID, start: strconv.FormatUint(target.minStart, 10)}
+	_ = signalRun(identity, target.pgid, target.runID, SignalKill)
+	reapChildren()
+	deadline := time.Now().Add(time.Second)
+	for !runStopped(target) {
+		if time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+		_ = signalRun(identity, target.pgid, target.runID, SignalKill)
+		reapChildren()
 	}
 }
 
@@ -107,16 +198,21 @@ func killProcessGroupOnExit(pgid int) {
 
 func stopSpawnGroup(string, int) bool { return false }
 
-func killSpawnGroup(shimPID int, pgid int) bool {
-	_ = signalProcess(shimPID, pgid, SignalKill)
-	ensureProcessGroupGone(pgid, SignalKill)
-	return processGroupStopped(pgid)
+func killSpawnRun(shimPID int, pgid int, runID string) bool {
+	identity := processIdentity{pid: shimPID, start: processStartTime(shimPID)}
+	target := newRunTarget(identity.pid, identity.start, pgid, runID)
+	_ = signalRun(identity, pgid, runID, SignalKill)
+	ensureRunStopped(target, SignalKill)
+	return runStopped(target)
 }
 
-func watchCancelWhileWaiting(dir string, pgid int, done <-chan struct{}) {
+func watchCancelWhileWaiting(dir string, pgid int, runID string, done <-chan struct{}) {
 	if pgid <= 0 {
 		return
 	}
+	shimPID := os.Getpid()
+	identity := processIdentity{pid: shimPID, start: processStartTime(shimPID)}
+	target := newRunTarget(identity.pid, identity.start, pgid, runID)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {
@@ -128,10 +224,10 @@ func watchCancelWhileWaiting(dir string, pgid int, done <-chan struct{}) {
 			if !ok {
 				continue
 			}
-			if processGroupGone(pgid) {
+			if runStopped(target) {
 				return
 			}
-			_ = signalProcess(os.Getpid(), pgid, sig)
+			_ = signalRun(identity, pgid, runID, sig)
 		}
 	}
 }
@@ -148,7 +244,7 @@ func canceledExit(signal Signal) (int, string) {
 }
 
 func configureProcessGroup(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 }
 
 func configureShimCommand(_ *exec.Cmd, _ []string) {}

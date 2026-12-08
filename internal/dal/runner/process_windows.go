@@ -69,6 +69,12 @@ func splitWindowsShellCommand(argv []string) (string, bool) {
 	return argv[2], true
 }
 
+func enableSubreaper() {}
+
+func signalRun(identity processIdentity, pgid int, _ string, signal Signal) error {
+	return signalProcess(identity.pid, pgid, signal)
+}
+
 func signalProcess(shimPID int, pgid int, signal Signal) error {
 	job, err := openJobObject(jobName(shimPID))
 	if err != nil {
@@ -86,6 +92,10 @@ func stopSpawnGroup(runDir string, shimPID int) bool {
 	if readErr != nil {
 		return false
 	}
+	return killSpawnGroup(shimPID, pgid)
+}
+
+func killSpawnRun(shimPID int, pgid int, _ string) bool {
 	return killSpawnGroup(shimPID, pgid)
 }
 
@@ -139,9 +149,13 @@ func terminateSpawnPID(pid int) error {
 	return windows.TerminateProcess(process, 137)
 }
 
+func killRunOnExit(_ string, pgid int, _ string) {
+	killProcessGroupOnExit(pgid)
+}
+
 func killProcessGroupOnExit(pgid int) {}
 
-func watchCancelWhileWaiting(dir string, pgid int, done <-chan struct{}) {}
+func watchCancelWhileWaiting(dir string, pgid int, _ string, done <-chan struct{}) {}
 
 func jobExitCode(signal Signal) uint32 {
 	if signal == SignalKill {

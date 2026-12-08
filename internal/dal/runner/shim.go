@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"cmp"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -50,6 +51,8 @@ func parseShimArgs(args []string) (string, []string, error) {
 }
 
 func runShim(dir string, argv []string) error {
+	enableSubreaper()
+	runID := runIDForShim(dir)
 	out, err := openShimOutput(dir)
 	if err != nil {
 		return err
@@ -61,23 +64,32 @@ func runShim(dir string, argv []string) error {
 	if signal, canceled := readCancel(dir); canceled {
 		return cancelShim(dir, out, signal)
 	}
-	cmd, cleanup, err := startCommand(dir, argv, out)
+	cmd, cleanup, err := startCommand(dir, argv, out, runID)
 	if err != nil {
 		return failShim(dir, out, err)
 	}
 	if signal, canceled := readCancel(dir); canceled {
-		stopCommand(cmd, signal)
+		stopCommand(cmd, signal, runID)
 	}
 	waitingDone := make(chan struct{})
-	go watchCancelWhileWaiting(dir, cmd.Process.Pid, waitingDone)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		watchCancelWhileWaiting(dir, cmd.Process.Pid, runID, waitingDone)
+	}()
 	waitErr := cmd.Wait()
 	close(waitingDone)
+	<-watchDone
 	code, signal := exitDetails(cmd, waitErr)
 	cleanup()
-	killProcessGroupOnExit(cmd.Process.Pid)
+	killRunOnExit(dir, cmd.Process.Pid, runID)
 	closeErr := out.Close()
 	finishErr := finishShim(dir, Exit{Code: code, Signal: signal, EndedAt: time.Now()})
 	return errors.Join(closeErr, finishErr)
+}
+
+func runIDForShim(dir string) string {
+	return cmp.Or(os.Getenv(runIDEnvironment), readRunID(dir))
 }
 
 func openShimOutput(dir string) (*os.File, error) {
@@ -91,7 +103,7 @@ func openShimOutput(dir string) (*os.File, error) {
 	return out, nil
 }
 
-func startCommand(dir string, argv []string, out *os.File) (*exec.Cmd, func(), error) {
+func startCommand(dir string, argv []string, out *os.File, runID string) (*exec.Cmd, func(), error) {
 	cmd, err := commandForShim(argv)
 	if err != nil {
 		return nil, nil, err
@@ -111,29 +123,30 @@ func startCommand(dir string, argv []string, out *os.File) (*exec.Cmd, func(), e
 		return nil, nil, startErr
 	}
 	if groupErr := writeProcessGroup(dir, cmd.Process.Pid); groupErr != nil {
-		return nil, nil, abandonCommand(cmd, groupErr)
+		return nil, nil, abandonCommand(dir, cmd, runID, groupErr)
 	}
 	cleanup, err := assignJob(cmd)
 	if err != nil {
-		return nil, nil, abandonCommand(cmd, err)
+		return nil, nil, abandonCommand(dir, cmd, runID, err)
 	}
 	if resumeErr := resumeCommand(cmd); resumeErr != nil {
 		cleanup()
-		return nil, nil, abandonCommand(cmd, resumeErr)
+		return nil, nil, abandonCommand(dir, cmd, runID, resumeErr)
 	}
 	pauseShim("group")
 	return cmd, cleanup, nil
 }
 
-func abandonCommand(cmd *exec.Cmd, cause error) error {
+func abandonCommand(dir string, cmd *exec.Cmd, runID string, cause error) error {
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
-	killProcessGroupOnExit(cmd.Process.Pid)
+	killRunOnExit(dir, cmd.Process.Pid, runID)
 	return cause
 }
 
-func stopCommand(cmd *exec.Cmd, signal Signal) {
-	if err := signalProcess(os.Getpid(), cmd.Process.Pid, signal); err != nil {
+func stopCommand(cmd *exec.Cmd, signal Signal, runID string) {
+	identity := processIdentity{pid: os.Getpid(), start: processStartTime(os.Getpid())}
+	if err := signalRun(identity, cmd.Process.Pid, runID, signal); err != nil {
 		_ = cmd.Process.Kill()
 	}
 }
@@ -334,14 +347,17 @@ func isShimEnvironment(key string) bool {
 	}
 }
 
-var syncFS = syncConfiguredFilesystem
+var (
+	syncFS         = syncConfiguredFilesystem
+	syncFSLocation = syncFilesystem
+)
 
 func syncConfiguredFilesystem() error {
 	path := os.Getenv("DALGONA_SYNCFS")
 	if path == "" {
 		return nil
 	}
-	return syncFilesystem(path)
+	return syncFSLocation(path)
 }
 
 func parseExit(data []byte) (*Exit, error) {

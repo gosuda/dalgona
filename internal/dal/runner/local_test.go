@@ -128,30 +128,49 @@ func TestLimitedWriter_exactCap(t *testing.T) {
 func TestLocal_environmentDefaults(t *testing.T) {
 	for _, mode := range []SandboxMode{SandboxOff, SandboxWorkspaceWrite} {
 		t.Run(string(mode), func(t *testing.T) {
-			dir := t.TempDir()
-			local := newTestLocal(t, filepath.Join(dir, "runs"))
-			path := os.Getenv("PATH")
-			env := []string{"PATH=" + path, "HOME=" + dir, "CI=custom", "PAGER=less", "DALGONA_SHIM_TEST_PAUSE=never:" + filepath.Join(dir, "gate")}
-			startTestProcess(t, local, ProcessSpec{ID: "env", Argv: []string{"env"}, Dir: dir, Env: env, Sandbox: Sandbox{Mode: mode, WritableRoots: []string{dir}}})
-			state := waitForExit(t, local, "env")
-			got := map[string]string{}
-			for line := range strings.SplitSeq(string(state.Data), "\n") {
-				key, value, ok := strings.Cut(line, "=")
-				if ok {
-					got[key] = value
-				}
-			}
-			want := map[string]string{
-				"PATH": path, "HOME": dir, "CI": "custom", "PAGER": "less",
-				"AI_AGENT": "dalgona", "DEBIAN_FRONTEND": "noninteractive", "GIT_TERMINAL_PROMPT": "0",
-				"GIT_EDITOR": ":", "GIT_SEQUENCE_EDITOR": ":", "GIT_MERGE_AUTOEDIT": "no",
-				"GIT_PAGER": "cat", "EDITOR": ":", "npm_config_yes": "true", "PIP_NO_INPUT": "1",
-			}
-			if !maps.Equal(got, want) {
-				t.Fatalf("command environment = %v, want %v", got, want)
-			}
+			requireEnvironmentDefaults(t, mode)
 		})
 	}
+}
+
+func requireEnvironmentDefaults(t *testing.T, mode SandboxMode) {
+	t.Helper()
+	dir := t.TempDir()
+	local := newTestLocal(t, filepath.Join(dir, "runs"))
+	path := os.Getenv("PATH")
+	env := []string{
+		"PATH=" + path, "HOME=" + dir, "CI=custom", "PAGER=less",
+		"DALGONA_RUN_ID=caller-spoofed",
+		"DALGONA_SHIM_TEST_PAUSE=never:" + filepath.Join(dir, "gate"),
+	}
+	startTestProcess(t, local, ProcessSpec{ID: "env", Argv: []string{"env"}, Dir: dir, Env: env, Sandbox: Sandbox{Mode: mode, WritableRoots: []string{dir}}})
+	state := waitForExit(t, local, "env")
+	got := parseEnvironmentLines(state.Data)
+	wantRunID := readRunID(filepath.Join(dir, "runs", "env"))
+	if got[runIDEnvironment] == "" || got[runIDEnvironment] == "caller-spoofed" || got[runIDEnvironment] != wantRunID {
+		t.Fatalf("command DALGONA_RUN_ID = %q, want %q", got[runIDEnvironment], wantRunID)
+	}
+	delete(got, runIDEnvironment)
+	want := map[string]string{
+		"PATH": path, "HOME": dir, "CI": "custom", "PAGER": "less",
+		"AI_AGENT": "dalgona", "DEBIAN_FRONTEND": "noninteractive", "GIT_TERMINAL_PROMPT": "0",
+		"GIT_EDITOR": ":", "GIT_SEQUENCE_EDITOR": ":", "GIT_MERGE_AUTOEDIT": "no",
+		"GIT_PAGER": "cat", "EDITOR": ":", "npm_config_yes": "true", "PIP_NO_INPUT": "1",
+	}
+	if !maps.Equal(got, want) {
+		t.Fatalf("command environment = %v, want %v", got, want)
+	}
+}
+
+func parseEnvironmentLines(data []byte) map[string]string {
+	got := map[string]string{}
+	for line := range strings.SplitSeq(string(data), "\n") {
+		key, value, ok := strings.Cut(line, "=")
+		if ok {
+			got[key] = value
+		}
+	}
+	return got
 }
 
 func TestLocal_environmentDefaultsKeepCallerAgent(t *testing.T) {

@@ -13,24 +13,44 @@ const exitPoll = 20 * time.Millisecond
 func AwaitExit(ctx context.Context, r Runner, id string, grace time.Duration) error {
 	waitCtx, cancel := context.WithTimeoutCause(ctx, grace, ErrExitTimeout)
 	defer cancel()
+	var offset int64
 	var lastErr error
 	for {
-		out, err := r.Read(waitCtx, id, 0)
-		if err == nil && out.Exit != nil {
-			return nil
+		out, err := ReadProcessPage(waitCtx, r, id, offset, MaxProcessPageBytes)
+		if err == nil {
+			if out.Exit != nil {
+				return nil
+			}
+			prev := offset
+			offset = nextOffset(offset, out)
+			if int64(len(out.Data)) == MaxProcessPageBytes && offset > prev {
+				continue
+			}
 		}
 		if waitCtx.Err() != nil {
-			if ctx.Err() != nil {
-				return context.Cause(ctx)
-			}
-			return errors.Join(ErrExitTimeout, lastErr)
+			return awaitTimeoutError(ctx, lastErr)
 		}
 		lastErr = err
-		timer := time.NewTimer(exitPoll)
-		select {
-		case <-waitCtx.Done():
-			timer.Stop()
-		case <-timer.C:
+		if sleepAwaitPoll(waitCtx) != nil {
+			return awaitTimeoutError(ctx, lastErr)
 		}
+	}
+}
+
+func awaitTimeoutError(ctx context.Context, lastErr error) error {
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return errors.Join(ErrExitTimeout, lastErr)
+}
+
+func sleepAwaitPoll(ctx context.Context) error {
+	timer := time.NewTimer(exitPoll)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
 	}
 }
