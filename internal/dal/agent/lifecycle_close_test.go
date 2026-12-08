@@ -134,6 +134,9 @@ func TestHostCloseWaitsForConcurrentStart(t *testing.T) {
 func TestThreadCloseDrainsWorkersAndCommitsTerminalEvents(t *testing.T) {
 	t.Parallel()
 	blocker := closeBlockingTool{started: make(chan struct{}), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	releaseBlocker := func() { releaseOnce.Do(func() { close(blocker.release) }) }
+	t.Cleanup(releaseBlocker)
 	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
 		h.extraTools = []tool.Tool{blocker}
 	})
@@ -149,7 +152,7 @@ func TestThreadCloseDrainsWorkersAndCommitsTerminalEvents(t *testing.T) {
 	assertRejectedDuringClose(t, thread)
 	reopened, reopenErr := startResumeWhileClosing(t, h.host, thread.ID())
 
-	close(blocker.release)
+	releaseBlocker()
 	if err := <-closeDone; err != nil {
 		t.Fatalf("thread close = %v", err)
 	}
@@ -411,6 +414,9 @@ func TestHostCloseDuringChildSpawnRunnerWait(t *testing.T) {
 func TestHostCloseDuringRecoveringSlotWait(t *testing.T) {
 	t.Parallel()
 	blocker := ctxBlockingTool{started: make(chan struct{}, maxChildren), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	releaseBlocker := func() { releaseOnce.Do(func() { close(blocker.release) }) }
+	t.Cleanup(releaseBlocker)
 	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
 		h.extraTools = []tool.Tool{blocker}
 		h.model.route = routeSlotBlocker(maxChildren)
@@ -435,10 +441,10 @@ func TestHostCloseDuringRecoveringSlotWait(t *testing.T) {
 			t.Fatalf("ResumeWith during Host.Close = %v, want ErrClosed", err)
 		}
 	case <-time.After(10 * time.Second):
-		close(blocker.release)
+		releaseBlocker()
 		t.Fatal("ResumeWith blocked in slot wait after Host.Close started")
 	}
-	close(blocker.release)
+	releaseBlocker()
 	assertCloseDone(t, h.host, closeDone)
 }
 

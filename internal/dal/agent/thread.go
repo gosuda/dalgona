@@ -55,6 +55,7 @@ type Thread struct {
 
 	inbox          chan func(*actor)
 	closing        chan struct{}
+	closingOnce    sync.Once
 	quit           chan struct{}
 	stopped        chan struct{}
 	closed         chan struct{}
@@ -492,6 +493,7 @@ func (a *actor) beginClose() {
 	}
 	a.cancelQuestions()
 	a.closeSubscribers()
+	a.t.closeClosing()
 }
 
 func (a *actor) cancelQuestions() {
@@ -517,13 +519,17 @@ func (t *Thread) isClosing() bool {
 	}
 }
 
+func (t *Thread) closeClosing() {
+	t.closingOnce.Do(func() { close(t.closing) })
+}
+
 func (t *Thread) beginClose() {
 	t.beginCloseOnce.Do(func() {
-		close(t.closing)
 		_, _ = ask(context.Background(), t, func(a *actor) struct{} {
 			a.beginClose()
 			return struct{}{}
 		})
+		t.closeClosing()
 	})
 }
 
