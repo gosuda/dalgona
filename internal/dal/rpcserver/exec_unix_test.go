@@ -282,6 +282,64 @@ func TestCommandExecBufferedFrameLimitKeepsConnectionAlive(t *testing.T) {
 	}
 }
 
+func writeRepeatedFile(t *testing.T, dir, name string, b byte, n int) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, bytes.Repeat([]byte{b}, n), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func callWithRawID(t *testing.T, c *wireClient, rawID, method string, params any) message {
+	t.Helper()
+	ch := make(chan message, 1)
+	c.mu.Lock()
+	c.waiting[rawID] = ch
+	c.methods[rawID] = method
+	c.mu.Unlock()
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.send(message{ID: jsontext.Value(rawID), Method: method, Params: raw})
+	select {
+	case m := <-ch:
+		return m
+	case <-time.After(waitLimit):
+		t.Fatalf("timed out waiting for %s (%s)", method, rawID)
+		return message{}
+	}
+}
+
+func TestCommandExecEnvelopeJustOverFrameLimitKeepsConnectionAlive(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	c := r.connect()
+	dir := t.TempDir()
+
+	near := writeRepeatedFile(t, dir, "near.bin", 'B', rpc.FrameLimit-55)
+	c.fails("command/exec", map[string]any{
+		"command": []string{"/bin/sh", "-c", "cat \"$1\"", "sh", near}, "disableOutputCap": true,
+	}, -32014, "limit_exceeded")
+
+	idNear := writeRepeatedFile(t, dir, "idnear.bin", 'C', rpc.FrameLimit-120)
+	longID := `"` + strings.Repeat("r", 200) + `"`
+	m := callWithRawID(t, c, longID, "command/exec", map[string]any{
+		"command": []string{"/bin/sh", "-c", "cat \"$1\"", "sh", idNear}, "disableOutputCap": true,
+	})
+	if m.Error == nil || m.Error.Code != -32014 || m.Error.Message != "limit_exceeded" {
+		t.Fatalf("long-id near-limit reply = (%+v, %s), want -32014 limit_exceeded", m.Error, m.Result)
+	}
+
+	var response rpc.CommandExecResponse
+	c.ok("command/exec", map[string]any{
+		"command": []string{os.Args[0]}, "env": map[string]any{"RPC_TEST_PRINT": "alive"},
+	}, &response)
+	if response.ExitCode != 3 || response.Stdout != "alive" {
+		t.Fatalf("follow-up command after envelope limit_exceeded = %+v", response)
+	}
+}
+
 func awaitShimPid(t *testing.T, c *wireClient) int {
 	t.Helper()
 	var streamed []byte
