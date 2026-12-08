@@ -245,7 +245,7 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 		font-weight: var(--weight-strong);
 	}
 
-	@media (hover: hover) {
+	@media (hover: hover) and (pointer: fine) {
 		.thread[aria-current="true"]:not(:disabled):hover {
 			border-color: transparent;
 			border-inline-start-color: var(--text);

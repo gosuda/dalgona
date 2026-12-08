@@ -2,6 +2,7 @@ import "../../app.css";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import ThreadList from "#lib/components/ThreadList.svelte";
+import { appliedRule } from "#lib/css-rule.ts";
 import { threadHue } from "#lib/hue.ts";
 import type { ThreadSummary } from "#lib/types.ts";
 
@@ -178,5 +179,14 @@ describe("thread list loading", () => {
 		});
 		expect(container.textContent).toContain("Loading threads…");
 		expect(container.querySelectorAll('[role="status"]')).toHaveLength(0);
+	});
+
+	test("gates selected-row hover to fine pointers", () => {
+		render(ThreadList, { props: props([thread], { activeId: "thread-1" }) });
+		const rule = appliedRule(
+			'.thread[aria-current="true"]:not(:disabled):hover',
+		);
+		expect(rule.parentRule?.cssText).toContain("(hover: hover)");
+		expect(rule.parentRule?.cssText).toContain("(pointer: fine)");
 	});
 });

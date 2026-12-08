@@ -183,7 +183,7 @@ dd,
 	border: 0;
 }
 
-@media (hover: hover) {
+@media (hover: hover) and (pointer: fine) {
 	button:not(:disabled):not([aria-disabled="true"]):not(.point):hover {
 		border-color: var(--strong);
 		background: var(--tone);
@@ -192,14 +192,21 @@ dd,
 
 @media (prefers-reduced-motion: no-preference) {
 	button {
-		transition-property: background-color, border-color, color, scale;
-		transition-duration:
-			var(--motion-quick), var(--motion-quick), var(--motion-quick), 150ms;
+		transition-property: background-color, border-color, color;
+		transition-duration: var(--motion-quick);
 		transition-timing-function: var(--ease);
 	}
 
-	button:not(:disabled):not([aria-disabled="true"]):active {
-		scale: 0.96;
+	button:not(.thread, .thread-choice) {
+		transition-property: background-color, border-color, color, scale;
+	}
+
+	button:not(.thread, .thread-choice):active {
+		scale: 0.97;
+	}
+
+	button:is(:disabled, [aria-disabled="true"]):active {
+		scale: none;
 	}
 }
 
