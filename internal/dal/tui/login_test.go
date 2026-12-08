@@ -222,6 +222,23 @@ func TestLoginPanelShellProviderOffersNoMethod(t *testing.T) {
 	}
 }
 
+func TestLoginMethodsPanelScrollsToShellNoteInShortWindow(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(new(fakeCaller), Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
+	m.executeSlash("login", "anthropic")
+	hybrid := &rpc.AccountProvidersResponse{Providers: []rpc.AccountProvider{{ID: "anthropic", Login: "hybrid", SignedIn: true}}}
+	m, _ = drive(t, m, resultMsg{op: "providers", value: hybrid})
+	if m.login == nil || m.login.phase != loginMethods {
+		t.Fatal("login panel did not reach the methods step")
+	}
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	if got := stripANSI(m.View().Content); !strings.Contains(got, "OAuth sign-in runs in a shell") {
+		t.Fatalf("shell sign-in guidance is unreachable in a short window:\n%s", got)
+	}
+}
+
 func TestLoginPanelOAuthCompletes(t *testing.T) {
 	t.Parallel()
 	m := openLoginPanel(t, new(fakeCaller), "chatgpt")

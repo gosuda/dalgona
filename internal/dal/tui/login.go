@@ -158,7 +158,7 @@ func (m *model) loginProvidersView() panelView {
 
 func (m *model) loginMethodsView() panelView {
 	panel := m.login
-	view := panelView{kind: "login", layout: panelLogin, title: "Log in to " + sanitizeText(panel.provider.ID), cursor: panel.cursor}
+	view := panelView{kind: "login", layout: panelLogin, title: "Log in to " + sanitizeText(panel.provider.ID), cursor: panel.cursor, scroll: panel.scroll}
 	if len(panel.methods) == 0 {
 		view.body = []string{"Run `" + cmp.Or(m.conn.product, "dalgona") + " login " + sanitizeText(panel.provider.ID) + "` in a shell to sign in."}
 		view.cursor = -1
@@ -278,9 +278,17 @@ func (m *model) methodsKey(key string) tea.Cmd {
 	count := len(panel.methods)
 	switch key {
 	case "up", "ctrl+p":
-		panel.move(-1, count)
+		if panel.cursor > 0 {
+			panel.move(-1, count)
+		} else {
+			m.scrollMethods(key)
+		}
 	case "down", "ctrl+n":
-		panel.move(1, count)
+		if panel.cursor < count-1 {
+			panel.move(1, count)
+		} else {
+			m.scrollMethods(key)
+		}
 	case "enter":
 		if count > 0 {
 			return m.startLogin(panel.methods[panel.cursor])
@@ -289,6 +297,12 @@ func (m *model) methodsKey(key string) tea.Cmd {
 		m.backToProviders()
 	}
 	return nil
+}
+
+func (m *model) scrollMethods(key string) {
+	if step := panelScrollStep(key); step != 0 {
+		m.login.scroll = m.screen.scrolled(m.loginMethodsView(), step)
+	}
 }
 
 func (m *model) apiKeyKey(msg tea.KeyPressMsg) tea.Cmd {
