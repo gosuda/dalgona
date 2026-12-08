@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -161,7 +162,7 @@ func (r *Runner) body(env scene, b binding, gate string) []layout.Widget {
 
 func (r *Runner) modeWidgets(env scene) []layout.Widget {
 	bound := r.binding()
-	cwd := cmpOr(threadCwd(env.View, r.target), "unknown")
+	cwd := cmp.Or(threadCwd(env.View, r.target), "unknown")
 	ep, _ := endpointView(env.View, r.target.Endpoint)
 	out := []layout.Widget{sayer(env, toneBody, modeText(ep.Kind, bound, r.target.Endpoint))}
 	root := "Workspace root: " + cwd
@@ -194,7 +195,7 @@ func archiveText(b remoteBinding) string {
 	if len(b.SharedThreadIDs) > 0 {
 		shared = "shared with " + strings.Join(b.SharedThreadIDs, ", ")
 	}
-	return fmt.Sprintf("Binding %s on runner %s, %s; binding revision %s.", b.State, cmpOr(b.RunnerID, "local"), shared, cmpOr(b.BindingRevision, "none"))
+	return fmt.Sprintf("Binding %s on runner %s, %s; binding revision %s.", b.State, cmp.Or(b.RunnerID, "local"), shared, cmp.Or(b.BindingRevision, "none"))
 }
 
 func (r *Runner) inventory(env scene) []layout.Widget {
@@ -204,7 +205,7 @@ func (r *Runner) inventory(env scene) []layout.Widget {
 		if !rn.Available {
 			availability = "unavailable: its service cannot be built"
 		}
-		out = append(out, sayer(env, toneBody, fmt.Sprintf("%s · %s · %s · %s", rn.Name, cmpOr(rn.Service, "local"), availability, cmpOr(strings.Join(rn.Capabilities, ", "), "no extra capabilities"))))
+		out = append(out, sayer(env, toneBody, fmt.Sprintf("%s · %s · %s · %s", rn.Name, cmp.Or(rn.Service, "local"), availability, cmp.Or(strings.Join(rn.Capabilities, ", "), "no extra capabilities"))))
 	}
 	if r.status.NextCursor != "" {
 		out = append(out, buttons(env, action{click: &r.more, label: "Load more runners", variant: quiet, off: r.loading}))
@@ -286,7 +287,7 @@ func candidateWidgets(env scene, endpoint client.EndpointID, g *gcRun) []layout.
 	}
 	out := []layout.Widget{sayer(env, toneWarning, fmt.Sprintf("Confirming removes these %d boxes on %s and every file inside them:", len(c.Candidates), endpoint))}
 	for _, cand := range c.Candidates {
-		out = append(out, sayer(env, toneCode, fmt.Sprintf("%s on runner service %s · threads %s · %s", cand.BoxID, cand.Service, cmpOr(strings.Join(cand.ThreadIDs, ", "), "none"), cand.Reason)))
+		out = append(out, sayer(env, toneCode, fmt.Sprintf("%s on runner service %s · threads %s · %s", cand.BoxID, cand.Service, cmp.Or(strings.Join(cand.ThreadIDs, ", "), "none"), cand.Reason)))
 	}
 	if c.Truncated {
 		out = append(out, sayer(env, toneFailed, "This preview is truncated: the daemon did not disclose every removable box, so confirmation stays disabled rather than removing an unknown scope."))
@@ -297,7 +298,7 @@ func candidateWidgets(env scene, endpoint client.EndpointID, g *gcRun) []layout.
 }
 
 func gcResultWidgets(env scene, res gcResult) []layout.Widget {
-	out := []layout.Widget{sayer(env, toneBody, fmt.Sprintf("The daemon removed %d boxes: %s.", len(res.Destroyed), cmpOr(strings.Join(res.Destroyed, ", "), "none")))}
+	out := []layout.Widget{sayer(env, toneBody, fmt.Sprintf("The daemon removed %d boxes: %s.", len(res.Destroyed), cmp.Or(strings.Join(res.Destroyed, ", "), "none")))}
 	for _, f := range res.Failures {
 		out = append(out, sayer(env, toneFailed, fmt.Sprintf("Box %s was not removed (%s).", f.BoxID, f.Kind)))
 	}

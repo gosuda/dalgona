@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -133,8 +134,8 @@ func startSession(h *Hub, b binding, l lease, opened terminalOpened, wake func()
 		return nil, err
 	}
 	s := &termSession{hub: h, b: b, lease: l, identity: opened.Identity, launch: opened.Launch, attachment: opened.Attachment, status: opened.Status, replica: replica, wake: wake}
-	s.inputSeq, _ = rpc.ParseDecimal(cmpOr(opened.Attachment.AcceptedInputSeq, "0"))
-	s.resizeSeq, _ = rpc.ParseDecimal(cmpOr(opened.Attachment.AcceptedResizeSeq, "0"))
+	s.inputSeq, _ = rpc.ParseDecimal(cmp.Or(opened.Attachment.AcceptedInputSeq, "0"))
+	s.resizeSeq, _ = rpc.ParseDecimal(cmp.Or(opened.Attachment.AcceptedResizeSeq, "0"))
 	s.uncertain = opened.Status.InputState == inputUncertain
 	s.run()
 	return s, nil

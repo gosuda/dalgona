@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -197,7 +198,7 @@ func (a *Attention) Observe(v *state.View, visible func(state.ThreadKey) bool) {
 			continue
 		}
 		ep, _ := endpointOf(v, key.Endpoint)
-		name := cmpOr(tv.Thread.Name, "Untitled thread") + " · " + cmpOr(ep.Label, string(ep.ID))
+		name := cmp.Or(tv.Thread.Name, "Untitled thread") + " · " + cmp.Or(ep.Label, string(ep.ID))
 		for _, ev := range a.events(key, tv) {
 			a.notify(ev, key, name, visible != nil && visible(key))
 		}

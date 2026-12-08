@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -997,7 +998,7 @@ func (f *Files) confirmWidgets(env scene) []layout.Widget {
 
 func (f *Files) entryRow(env scene, click *widget.Clickable, m fileMetadata) layout.Widget {
 	label := fmt.Sprintf("%s %s", kindMark(m.Kind), m.Name)
-	detail := fmt.Sprintf("%s · %s", sizeText(m), cmpOr(m.ModifiedAt, "unknown time"))
+	detail := fmt.Sprintf("%s · %s", sizeText(m), cmp.Or(m.ModifiedAt, "unknown time"))
 	if !m.Writable {
 		detail += " · read-only"
 	}

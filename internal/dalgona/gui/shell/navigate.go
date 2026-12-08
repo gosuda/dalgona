@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"fmt"
 
 	"gioui.org/layout"
@@ -99,7 +100,7 @@ func stalled(tv *state.ThreadView) bool {
 }
 
 func (s *Shell) openFailure(f frame, tv *state.ThreadView) string {
-	return fmt.Sprintf("Could not open %s on %s: %v", s.openTitle(f), cmpOr(f.endpoint.Label, string(s.open.Endpoint)), tv.Err)
+	return fmt.Sprintf("Could not open %s on %s: %v", s.openTitle(f), cmp.Or(f.endpoint.Label, string(s.open.Endpoint)), tv.Err)
 }
 
 func (s *Shell) clearMissing(f frame) {

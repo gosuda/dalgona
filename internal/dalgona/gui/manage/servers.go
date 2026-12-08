@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -596,7 +597,7 @@ func (s *Servers) runtimeText(server mcpServer) (tone, string) {
 	case r.AuthStatus == authNotLoggedIn:
 		return toneWarning, "Authentication required."
 	case r.RuntimeStatus == runtimeFailed:
-		return toneFailed, "Failed: " + cmpOr(r.ToolsError, "no reason given")
+		return toneFailed, "Failed: " + cmp.Or(r.ToolsError, "no reason given")
 	case r.RuntimeStatus == runtimeStarting:
 		return toneDim, "Starting."
 	case r.RuntimeStatus == runtimeConnected:

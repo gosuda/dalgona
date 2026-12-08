@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -141,7 +142,7 @@ func (w *workspaceServer) read(c call) (any, error) {
 	if p.ExpectedRevision != "" && p.ExpectedRevision != f.revision {
 		return nil, rpc.NativeKind(rpc.ErrorStaleRevision)
 	}
-	offset, err := strconv.Atoi(cmpOr(p.Offset, "0"))
+	offset, err := strconv.Atoi(cmp.Or(p.Offset, "0"))
 	if err != nil || offset > len(f.data) {
 		return nil, rpc.NativeKind(rpc.ErrorInvalidParams)
 	}

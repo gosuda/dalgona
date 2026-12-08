@@ -159,7 +159,7 @@ func waitingEntry(s *Shell, f frame) []noticeEntry {
 	}
 	tv, _ := f.view.Thread(first)
 	ep, _ := endpointOf(f.view, first.Endpoint)
-	where := threadTitle(tv.Thread) + " on " + cmpOr(ep.Label, string(ep.ID))
+	where := threadTitle(tv.Thread) + " on " + cmp.Or(ep.Label, string(ep.ID))
 	text := fmt.Sprintf("%s waiting on another thread: %s.", requestPhrase(count), where)
 	return []noticeEntry{{id: "waiting", text: text, actions: []noticeAction{actOpen}, thread: first}}
 }
@@ -177,7 +177,7 @@ func (s *Shell) olderFailureEntry(f frame) []noticeEntry {
 		return nil
 	}
 	retry := choose(f.endpoint.Phase == client.PhaseConnected, actReread, actReconnect)
-	text := fmt.Sprintf("Could not load older history of %s on %s: %v", s.openTitle(f), cmpOr(f.endpoint.Label, string(s.open.Endpoint)), f.open.OlderErr)
+	text := fmt.Sprintf("Could not load older history of %s on %s: %v", s.openTitle(f), cmp.Or(f.endpoint.Label, string(s.open.Endpoint)), f.open.OlderErr)
 	return []noticeEntry{{id: "older:" + string(s.open.Endpoint) + ":" + s.open.Thread, text: text, failure: true, actions: []noticeAction{retry}, endpoint: s.open.Endpoint, thread: s.open, reread: state.LoadOlder{Thread: s.open}}}
 }
 
@@ -214,7 +214,7 @@ func connectionEntries(v *state.View, dismissed map[string]bool) []noticeEntry {
 }
 
 func connectionText(ep state.EndpointView) (string, bool) {
-	label := cmpOr(ep.Label, string(ep.ID))
+	label := cmp.Or(ep.Label, string(ep.ID))
 	cause := "no cause was reported"
 	if ep.Err != nil {
 		cause = ep.Err.Error()
@@ -253,8 +253,8 @@ func mutationEntries(v *state.View, window state.WindowID) []noticeEntry {
 }
 
 func mutationEntry(mu state.MutationView, ep state.EndpointView) (noticeEntry, bool) {
-	action := cmpOr(mutationActions[mu.Method], mu.Method)
-	label := cmpOr(ep.Label, string(ep.ID))
+	action := cmp.Or(mutationActions[mu.Method], mu.Method)
+	label := cmp.Or(ep.Label, string(ep.ID))
 	live := ep.Phase == client.PhaseConnected
 	e := noticeEntry{id: "op:" + mu.OperationID, op: mu.OperationID, endpoint: mu.Key.Endpoint, failure: true}
 	switch mu.State {

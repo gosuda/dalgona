@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"time"
@@ -494,7 +495,7 @@ func (s *Shell) connectButtons(f frame) []layout.Widget {
 			c = new(widget.Clickable)
 			s.connects[ep.ID] = c
 		}
-		label := connectLabel + " " + cmpOr(ep.Label, string(ep.ID))
+		label := connectLabel + " " + cmp.Or(ep.Label, string(ep.ID))
 		items = append(items, func(gtx layout.Context) layout.Dimensions {
 			return s.control(gtx, f.palette, button{click: c, label: label, variant: secondary})
 		})

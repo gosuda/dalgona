@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"math"
@@ -82,9 +83,9 @@ type bandValues struct {
 func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	ep, _ := endpointOf(v, tv.Key.Endpoint)
 	hidden := ep.StatusHide
-	model := cmpOr(tv.Model, tv.Thread.Model)
+	model := cmp.Or(tv.Model, tv.Thread.Model)
 	b := bandValues{model: model, live: tv.Live, cwd: tv.Thread.Cwd, detailOf: map[bandID]string{}}
-	b.detailOf[bandModel] = "model " + cmpOr(model, "default")
+	b.detailOf[bandModel] = "model " + cmp.Or(model, "default")
 	add := func(it bandItem, ok bool) {
 		if ok && !slices.Contains(hidden, bandNames[it.id]) {
 			b.items = append(b.items, it)
@@ -92,7 +93,7 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 		}
 	}
 	add(effortItem(ep.Models, model, tv.Effort))
-	add(bandItem{id: bandApproval, glyph: cmpOr(approvalGlyphs[tv.Approval], tv.Approval), label: "Approval " + tv.Approval, detail: "approval " + tv.Approval}, tv.Approval != "")
+	add(bandItem{id: bandApproval, glyph: cmp.Or(approvalGlyphs[tv.Approval], tv.Approval), label: "Approval " + tv.Approval, detail: "approval " + tv.Approval}, tv.Approval != "")
 	add(sandboxItem(tv.Sandbox), tv.Sandbox != "")
 	add(folderItem(tv.Thread.Cwd))
 	add(bandItem{id: bandQueue, glyph: glyphQueue, label: queueLabel(queued), count: fmt.Sprint(queued), detail: queueLabel(queued)}, queued > 0)
@@ -101,22 +102,13 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	return b
 }
 
-func cmpOr(values ...string) string {
-	for _, s := range values {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 func effortItem(models []rpc.Model, model, effort string) (bandItem, bool) {
 	i := slices.IndexFunc(models, func(m rpc.Model) bool { return m.ID == model || m.Model == model })
 	if i < 0 {
 		return bandItem{}, false
 	}
 	levels := models[i].SupportedReasoningEfforts
-	effort = cmpOr(effort, models[i].DefaultReasoningEffort)
+	effort = cmp.Or(effort, models[i].DefaultReasoningEffort)
 	rank := slices.IndexFunc(levels, func(o rpc.ReasoningEffortOption) bool { return o.ReasoningEffort == effort })
 	if len(levels) < 2 || rank < 0 {
 		return bandItem{}, false
@@ -251,7 +243,7 @@ func rightRows(gtx layout.Context, rows [][]layout.Widget) layout.Dimensions {
 }
 
 func (b *band) modelButton(gtx layout.Context, shaper *text.Shaper, name theme.Name, values bandValues) layout.Dimensions {
-	label := cmpOr(values.model, chooseModel)
+	label := cmp.Or(values.model, chooseModel)
 	return drawButton(gtx, shaper, name.Palette(), button{click: &b.model, label: label, busy: !values.live, note: "Model"})
 }
 

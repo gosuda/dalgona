@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"slices"
@@ -92,9 +93,9 @@ func rowOf(key state.ThreadKey, t rpc.Thread, tv *state.ThreadView, phase client
 }
 
 func mergeSummary(listed, live rpc.Thread) rpc.Thread {
-	listed.Name = cmpOr(live.Name, listed.Name)
-	listed.Preview = cmpOr(listed.Preview, live.Preview)
-	listed.Model = cmpOr(live.Model, listed.Model)
+	listed.Name = cmp.Or(live.Name, listed.Name)
+	listed.Preview = cmp.Or(listed.Preview, live.Preview)
+	listed.Model = cmp.Or(live.Model, listed.Model)
 	listed.UpdatedAt = max(listed.UpdatedAt, live.UpdatedAt)
 	if live.Status.Type != "" {
 		listed.Status = live.Status
@@ -308,7 +309,7 @@ func (s *Shell) laneHeader(f frame, l lane) layout.Widget {
 		p := f.palette
 		label := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeSmall, leading: theme.LeadingCode, color: p.Text, maxLines: 1}
 		phase := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingCode, color: phaseColor(p, l.endpoint.Phase), maxLines: 1}
-		name := cmpOr(l.endpoint.Label, string(l.endpoint.ID))
+		name := cmp.Or(l.endpoint.Label, string(l.endpoint.ID))
 		word := phaseWord(l.endpoint.Phase)
 		dims := labelled(gtx, name+", "+word, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: logical(theme.Space4), Bottom: logical(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -344,7 +345,7 @@ func (s *Shell) laneUnavailable(f frame, l lane) layout.Widget {
 		items := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, lead, unavailableText) }}
 		if reconnectable(l.endpoint.Phase) {
 			items = append(items, func(gtx layout.Context) layout.Dimensions {
-				return s.control(gtx, p, button{click: &c.connect, label: connectLabel, note: "Connect to " + cmpOr(l.endpoint.Label, string(l.endpoint.ID))})
+				return s.control(gtx, p, button{click: &c.connect, label: connectLabel, note: "Connect to " + cmp.Or(l.endpoint.Label, string(l.endpoint.ID))})
 			})
 		}
 		return wrapRow(gtx, theme.Space2, items...)
@@ -371,7 +372,7 @@ func laneBusy(l lane) bool {
 func (s *Shell) laneEmptyFooter(f frame, l lane, c *laneControls) layout.Widget {
 	switch {
 	case l.list.Loaded && len(l.rows) == 0 && l.endpoint.Phase == client.PhaseConnected:
-		return s.laneMessage(f, "No threads yet", button{click: &c.start, label: startLabel, note: "on " + cmpOr(l.endpoint.Label, string(l.endpoint.ID))})
+		return s.laneMessage(f, "No threads yet", button{click: &c.start, label: startLabel, note: "on " + cmp.Or(l.endpoint.Label, string(l.endpoint.ID))})
 	case !l.list.Loaded && len(l.rows) == 0 && l.endpoint.Phase == client.PhaseIdle:
 		return s.laneMessage(f, "", button{click: &c.load, label: loadLabel})
 	}
@@ -404,7 +405,7 @@ func (s *Shell) laneMessage(f frame, message string, action button) layout.Widge
 
 func (s *Shell) rowsBlock(f frame, l lane) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return landmark(gtx, threadListLabel+" on "+cmpOr(l.endpoint.Label, string(l.endpoint.ID)), color.NRGBA{}, func(gtx layout.Context) layout.Dimensions {
+		return landmark(gtx, threadListLabel+" on "+cmp.Or(l.endpoint.Label, string(l.endpoint.ID)), color.NRGBA{}, func(gtx layout.Context) layout.Dimensions {
 			children := make([]layout.FlexChild, len(l.rows))
 			for i, r := range l.rows {
 				children[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.threadRow(gtx, f, r) })
@@ -442,7 +443,7 @@ func rowDescription(r laneRow) string {
 }
 
 func rowMeta(r laneRow) string {
-	model := cmpOr(r.model, "Default model")
+	model := cmp.Or(r.model, "Default model")
 	if r.updated <= 0 {
 		return model
 	}

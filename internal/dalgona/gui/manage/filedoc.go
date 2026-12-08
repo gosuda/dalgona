@@ -4,6 +4,7 @@ package manage
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -265,7 +266,7 @@ func (d *document) update(gtx layout.Context, f *Files, b binding) {
 
 func (d *document) updateSave(gtx layout.Context, f *Files, b binding, off bool) {
 	if clicked(gtx, &d.saveBtn, off || d.kind != docText || !d.dirty()) {
-		d.save(f, b, d.path, cmpOr(d.loaded.Revision, absent))
+		d.save(f, b, d.path, cmp.Or(d.loaded.Revision, absent))
 	}
 }
 
@@ -432,7 +433,7 @@ func (d *document) updateConflict(gtx layout.Context, f *Files, b binding) {
 		return
 	}
 	if clicked(gtx, &d.keepMine, c.theirs == nil || d.op.running()) {
-		d.save(f, b, c.path, cmpOr(c.theirs.Revision, absent))
+		d.save(f, b, c.path, cmp.Or(c.theirs.Revision, absent))
 	}
 	if clicked(gtx, &d.takeTheirs, c.theirs == nil || d.op.running()) {
 		d.adoptTheirs(f, b, c)
@@ -515,7 +516,7 @@ func (d *document) widgets(env scene, f *Files, b binding) []layout.Widget {
 	}
 	out := []layout.Widget{sayer(env, toneHeading, f.displayPath(d.path))}
 	if d.meta != nil {
-		out = append(out, sayer(env, toneDim, fmt.Sprintf("%s · %s · revision %s", sizeText(*d.meta), cmpOr(d.meta.ModifiedAt, "unknown time"), cmpOr(d.loaded.Revision, d.meta.Revision))))
+		out = append(out, sayer(env, toneDim, fmt.Sprintf("%s · %s · revision %s", sizeText(*d.meta), cmp.Or(d.meta.ModifiedAt, "unknown time"), cmp.Or(d.loaded.Revision, d.meta.Revision))))
 		out = append(out, buttons(env,
 			action{click: &f.renameBtn, label: "Rename this file", variant: quiet, off: f.op.running() || d.dirty()},
 			action{click: &f.removeBtn, label: "Remove this file", variant: destructive, off: f.op.running() || d.dirty()}))

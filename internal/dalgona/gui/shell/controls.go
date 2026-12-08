@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 
@@ -91,7 +92,7 @@ func drawButton(gtx layout.Context, shaper *text.Shaper, p theme.Palette, b butt
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(b.label).Add(gtx.Ops)
 		semantic.EnabledOp(!b.off()).Add(gtx.Ops)
-		if note := cmpOr(b.note, b.reason); note != "" {
+		if note := cmp.Or(b.note, b.reason); note != "" {
 			semantic.DescriptionOp(note).Add(gtx.Ops)
 		}
 		inline := dp(gtx, look.inline)

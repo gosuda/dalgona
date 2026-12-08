@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"os"
 	"path/filepath"
@@ -110,7 +111,7 @@ func reportingRig(t *testing.T) *rig {
 	r.daemon.on(methodAuthProviders, func(call) (any, error) { return authProviders{}, nil })
 	r.daemon.on(methodReportingRead, func(c call) (any, error) {
 		method := params[reportingReadParams](t, c).Method
-		return reportingState{Method: cmpOr(method, "gh"), Available: true, ConsentText: "Send masked excerpts of " + cmpOr(method, "gh") + " failures.", TextHash: "hash-" + cmpOr(method, "gh"), Authorization: "ready"}, nil
+		return reportingState{Method: cmp.Or(method, "gh"), Available: true, ConsentText: "Send masked excerpts of " + cmp.Or(method, "gh") + " failures.", TextHash: "hash-" + cmp.Or(method, "gh"), Authorization: "ready"}, nil
 	})
 	p := r.panels.Failures
 	p.Opened(shell.Route{Panel: "failures", Thread: remoteThread})
@@ -369,7 +370,7 @@ func reporterRig(t *testing.T, targets ...authDescriptor) *rig {
 	r := failuresRig(t)
 	p := r.panels.Failures
 	r.daemon.on(methodReportingRead, func(c call) (any, error) {
-		return reportingState{Method: cmpOr(params[reportingReadParams](t, c).Method, "gh"), Available: true, Authorization: "required"}, nil
+		return reportingState{Method: cmp.Or(params[reportingReadParams](t, c).Method, "gh"), Available: true, Authorization: "required"}, nil
 	})
 	r.daemon.on(methodAuthProviders, func(call) (any, error) { return authProviders{Targets: targets}, nil })
 	r.mustHide("Reporter App sign-in")

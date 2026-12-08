@@ -3,6 +3,7 @@
 package transcript
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"sort"
@@ -547,7 +548,7 @@ func entryHeaderTitle(r *row) string {
 		return "dalgona"
 	case KindThinking, KindCommand, KindCompaction, KindOther, KindGroup:
 	case KindTool:
-		return cmpOr(r.entry.Facts.tool, kindLabel(r.entry.Item.Header.Type))
+		return cmp.Or(r.entry.Facts.tool, kindLabel(r.entry.Item.Header.Type))
 	case KindFileChange:
 		return "File changes"
 	case KindAdvisor:

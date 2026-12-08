@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
@@ -552,7 +553,7 @@ func (t *Terminal) launchInfo(env scene) []layout.Widget {
 	return []layout.Widget{
 		sayer(env, toneBody, "Endpoint: "+string(t.target.Endpoint)),
 		sayer(env, toneBody, "Shell: "+terminalTarget),
-		sayer(env, toneCode, "Workspace root: "+cmpOr(t.lease.grant.Root, threadCwd(env.View, t.target), "unknown")),
+		sayer(env, toneCode, "Workspace root: "+cmp.Or(t.lease.grant.Root, threadCwd(env.View, t.target), "unknown")),
 		sayer(env, toneBody, "Sandbox: "+sandbox),
 		sayer(env, toneDim, "Terminal input and output are raw and unmasked; they never enter the transcript."),
 	}
@@ -613,7 +614,7 @@ func (t *Terminal) sessionWidgets(env scene, b binding) []layout.Widget {
 	s := t.session
 	snap := s.snapshot()
 	out := []layout.Widget{
-		sayer(env, toneCode, fmt.Sprintf("Terminal %s · runner %s · %s", snap.identity.TerminalID, cmpOr(snap.identity.RunnerID, "local"), snap.identity.Root)),
+		sayer(env, toneCode, fmt.Sprintf("Terminal %s · runner %s · %s", snap.identity.TerminalID, cmp.Or(snap.identity.RunnerID, "local"), snap.identity.Root)),
 		sayer(env, toneCode, "Shell: "+snap.launch.Shell),
 		appliedSandbox(env, snap.launch.Sandbox),
 	}

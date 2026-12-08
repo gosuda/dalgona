@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -242,7 +243,7 @@ func (a *authFlow) challengeURL() string {
 	if a.status == nil || a.status.Challenge == nil || terminalAuthState(a.status.State) {
 		return ""
 	}
-	return cmpOr(a.status.Challenge.AuthorizationURL, a.status.Challenge.VerificationURL)
+	return cmp.Or(a.status.Challenge.AuthorizationURL, a.status.Challenge.VerificationURL)
 }
 
 func (a *authFlow) begin(h *Hub, work *tasks, b binding, flow string) {
@@ -434,7 +435,7 @@ func (a *authFlow) account() string {
 	if !a.desc.SignedIn {
 		return a.desc.DisplayName + ": not signed in."
 	}
-	return a.desc.DisplayName + ": signed in as " + cmpOr(a.desc.AccountLabel, "an unnamed account") + "."
+	return a.desc.DisplayName + ": signed in as " + cmp.Or(a.desc.AccountLabel, "an unnamed account") + "."
 }
 
 func (a *authFlow) actions() []action {
@@ -504,7 +505,7 @@ func challengeWidgets(env scene, c *authChallenge, browse *widget.Clickable) []l
 	if c.UserCode != "" {
 		out = append(out, sayer(env, toneCode, "Code: "+c.UserCode))
 	}
-	if url := cmpOr(c.AuthorizationURL, c.VerificationURL); url != "" {
+	if url := cmp.Or(c.AuthorizationURL, c.VerificationURL); url != "" {
 		out = append(out, sayer(env, toneCode, url), buttons(env, action{click: browse, label: "Open in browser", variant: secondary}))
 	}
 	if c.ExpiresAt != "" {

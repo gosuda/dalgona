@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -154,7 +155,7 @@ func (p *ptyServer) checkpointRead(c call) (any, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	body, ok := p.bodies[req.CheckpointID]
-	offset, err := strconv.Atoi(cmpOr(req.Offset, "0"))
+	offset, err := strconv.Atoi(cmp.Or(req.Offset, "0"))
 	if !ok || err != nil || offset > len(body) {
 		return nil, rpc.NativeKind(rpc.ErrorExpired)
 	}

@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -408,7 +409,7 @@ func (p *pullRun) run(h *Hub, work *tasks, b binding, thread string) {
 }
 
 func (p *pullRun) widgets(env scene, b binding, cwd string) []layout.Widget {
-	dest := cmpOr(cwd, "the thread's working directory")
+	dest := cmp.Or(cwd, "the thread's working directory")
 	out := []layout.Widget{
 		sayer(env, toneBody, fmt.Sprintf("Pull applies the box's changes to %s on the %s host. Applying that diff changes the destination workspace. Conflicts stay as three-way conflict markers; nothing is rolled back.", dest, b.endpoint)),
 		buttons(env,
@@ -454,15 +455,6 @@ func pullResult(env scene, r remotePull) []layout.Widget {
 		out = append(out, sayer(env, toneCode, r.Output))
 	}
 	return out
-}
-
-func cmpOr(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 type Archived struct {
@@ -671,7 +663,7 @@ func (a *Archived) row(env scene, t rpc.Thread, restore *widget.Clickable) layou
 	return func(gtx layout.Context) layout.Dimensions {
 		items := []layout.Widget{
 			sayer(env, toneHeading, displayTitle(t)),
-			sayer(env, toneDim, fmt.Sprintf("%s · %s · updated %s", t.ID, cmpOr(t.Cwd, "no working directory"), unixTime(t.UpdatedAt))),
+			sayer(env, toneDim, fmt.Sprintf("%s · %s · updated %s", t.ID, cmp.Or(t.Cwd, "no working directory"), unixTime(t.UpdatedAt))),
 			buttons(env, action{click: restore, label: "Unarchive " + displayTitle(t), variant: secondary, off: running}),
 		}
 		if m != nil {

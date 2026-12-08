@@ -425,16 +425,9 @@ func advisorSheet(in sheetInput) sheet {
 		Severity string `json:"severity"`
 	}
 	if args.ready && json.Unmarshal([]byte(args.text), &call) == nil {
-		s.advisor, s.severity = cmpOr(call.Advisor, toolAdvisor), call.Severity
+		s.advisor, s.severity = cmp.Or(call.Advisor, toolAdvisor), call.Severity
 	}
 	return s
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func advisorLabel(name, severity string) string {

@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"image"
 
 	"gioui.org/io/key"
@@ -239,7 +240,7 @@ func (s *Shell) stateLine(gtx layout.Context, f frame) layout.Dimensions {
 }
 
 func endpointLine(f frame) string {
-	label := cmpOr(f.endpoint.Label, string(f.endpoint.ID))
+	label := cmp.Or(f.endpoint.Label, string(f.endpoint.ID))
 	if f.endpoint.Phase != client.PhaseConnected {
 		return label + " · " + phaseWord(f.endpoint.Phase)
 	}

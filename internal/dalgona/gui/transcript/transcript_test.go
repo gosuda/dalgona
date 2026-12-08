@@ -3,6 +3,7 @@
 package transcript
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -115,7 +116,7 @@ func (d *daemon) Call(ctx context.Context, _ client.Link, method string, params,
 func (d *daemon) awaitRead(ctx context.Context, in map[string]any) error {
 	id, _ := in["contentId"].(string)
 	offsetText, _ := in["offset"].(string)
-	offset, err := strconv.ParseUint(cmpOr(offsetText, "0"), 10, 64)
+	offset, err := strconv.ParseUint(cmp.Or(offsetText, "0"), 10, 64)
 	if err != nil {
 		return err
 	}
@@ -164,7 +165,7 @@ func (d *daemon) image(in map[string]any) (any, error) {
 		return nil, rpc.NativeKind(rpc.ErrorNotFound)
 	}
 	offsetText, _ := in["offset"].(string)
-	offset, err := strconv.ParseUint(cmpOr(offsetText, "0"), 10, 64)
+	offset, err := strconv.ParseUint(cmp.Or(offsetText, "0"), 10, 64)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +181,7 @@ func (d *daemon) image(in map[string]any) (any, error) {
 func (d *daemon) chunk(in map[string]any) (any, error) {
 	id, _ := in["contentId"].(string)
 	offsetText, _ := in["offset"].(string)
-	offset, err := strconv.ParseUint(cmpOr(offsetText, "0"), 10, 64)
+	offset, err := strconv.ParseUint(cmp.Or(offsetText, "0"), 10, 64)
 	if err != nil {
 		return nil, err
 	}

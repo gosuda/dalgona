@@ -4,6 +4,7 @@ package transcript
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -341,7 +342,7 @@ func (t *Transcript) sectionTitle(e Entry) (string, string) {
 		return "Thinking", meta
 	case KindUser, KindAssistant, KindFileChange, KindTool, KindAdvisor, KindPlanItem, KindCompaction, KindOther, KindGroup:
 	}
-	return cmpOr(headerTitle(&row{entry: e, synth: synthNone}), kindLabel(e.Item.Header.Type)), meta
+	return cmp.Or(headerTitle(&row{entry: e, synth: synthNone}), kindLabel(e.Item.Header.Type)), meta
 }
 
 func fieldSpecs(e Entry) []fieldSpec {
@@ -1006,7 +1007,7 @@ func (r *reviewer) logical(mode reviewRead) (*logical, error) {
 
 func (l *logical) holdInline(loader *loader) error {
 	for _, field := range l.fields {
-		text := cmpOr(field.inline, field.suffix)
+		text := cmp.Or(field.inline, field.suffix)
 		if text == "" {
 			continue
 		}

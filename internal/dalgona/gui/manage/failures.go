@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -222,7 +223,7 @@ func (f *Failures) recordWidgets(env scene) []layout.Widget {
 	}
 	f.open.grow(len(f.records))
 	for i, r := range f.records {
-		label := fmt.Sprintf("%s · %s · %s · %s", r.Time, r.Class, cmpOr(r.Tool, "no tool"), recordStatus(r))
+		label := fmt.Sprintf("%s · %s · %s · %s", r.Time, r.Class, cmp.Or(r.Tool, "no tool"), recordStatus(r))
 		out = append(out, buttons(env, action{click: &f.open.clicks[i], label: label, variant: quiet}))
 	}
 	if f.cursor != "" {
@@ -253,7 +254,7 @@ func (f *Failures) viewer(env scene) []layout.Widget {
 	r := f.record
 	out := []layout.Widget{
 		sayer(env, toneHeading, fmt.Sprintf("Record %s on %s", r.ID, f.endpoint)),
-		sayer(env, toneDim, fmt.Sprintf("%s · %s · %s", r.Time, r.Class, cmpOr(r.Tool, "no tool"))),
+		sayer(env, toneDim, fmt.Sprintf("%s · %s · %s", r.Time, r.Class, cmp.Or(r.Tool, "no tool"))),
 	}
 	if r.ContentFree {
 		out = append(out, sayer(env, toneWarning, "This record's content was removed by masking; only its metadata remains."))
