@@ -70,16 +70,39 @@ func (t *Thread) spawnChild(ctx context.Context, callID string, req TaskRequest)
 	defer slots.give(id)
 	child, err := t.childFor(ctx, callID, id, req)
 	if err != nil {
-		return tool.Result{}, err
+		return tool.Result{}, cancellationCause(ctx, err)
 	}
 	result, err := t.supervise(ctx, child, req.Prompt)
-	if err != nil && ctx.Err() != nil {
-		child.Interrupt()
-		if slots.share(id) {
-			t.host.slots.releaseWhenIdle(slots, child)
-		}
+	err = cancellationCause(ctx, err)
+	if err != nil {
+		t.releaseChildSlot(ctx, slots, child)
 	}
 	return result, err
+}
+
+func (t *Thread) releaseChildSlot(ctx context.Context, slots *slotGroup, child *Thread) {
+	status, serr := child.Status()
+	if ctx.Err() == nil && (serr != nil || !status.Busy) {
+		return
+	}
+	child.Interrupt()
+	if serr == nil && status.Busy && slots.share(child.id) {
+		t.host.slots.releaseWhenIdle(slots, child)
+	}
+}
+
+func cancellationCause(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() == nil {
+		return err
+	}
+	cause := context.Cause(ctx)
+	if cause == nil || errors.Is(err, cause) {
+		return err
+	}
+	if errors.Is(err, ctx.Err()) {
+		return cause
+	}
+	return errors.Join(cause, err)
 }
 
 func unescapedCall(callID string) string {
@@ -247,20 +270,48 @@ func (t *Thread) supervise(ctx context.Context, child *Thread, prompt string) (t
 
 func waitTurnEnd(ctx context.Context, child *Thread) error {
 	updates := child.Subscribe()
-	defer func() { child.Unsubscribe(updates) }()
-	for {
-		status, err := child.Status()
-		if err != nil || !status.Busy {
-			return err
+	defer func() {
+		if updates != nil {
+			child.Unsubscribe(updates)
 		}
-		select {
-		case _, open := <-updates:
-			if !open {
-				updates = child.Subscribe()
-			}
-		case <-ctx.Done():
+	}()
+	for {
+		if err := ctx.Err(); err != nil {
 			return context.Cause(ctx)
 		}
+		status, err := child.Status()
+		if err != nil || !status.Busy {
+			return cancellationCause(ctx, err)
+		}
+		updates, err = nextSpawnUpdate(ctx, child, updates, status.Closing)
+		if err != nil {
+			return err
+		}
+	}
+}
+
+func nextSpawnUpdate(ctx context.Context, child *Thread, updates <-chan Update, closing bool) (<-chan Update, error) {
+	if closing && updates != nil {
+		child.Unsubscribe(updates)
+		updates = nil
+	}
+	select {
+	case _, open := <-updates:
+		if !open {
+			if child.isClosing() {
+				return nil, nil
+			}
+			return child.Subscribe(), nil
+		}
+		return updates, nil
+	case <-child.stopped:
+		if ctx.Err() != nil {
+			return updates, context.Cause(ctx)
+		}
+		_, err := child.Status()
+		return updates, cmp.Or(err, ErrClosed)
+	case <-ctx.Done():
+		return updates, context.Cause(ctx)
 	}
 }
 

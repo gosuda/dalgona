@@ -1,0 +1,214 @@
+package agent
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/decide"
+	"github.com/gosuda/dalgona/internal/dal/tool"
+)
+
+func TestSpawnChildTimeoutHoldsThenEvictsSlot(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var gateOnce sync.Once
+	h := newHarness(t)
+	h.model.route = func(raw []byte) (response, bool) {
+		if strings.Contains(string(raw), "slow subagent") {
+			gateOnce.Do(func() { close(started) })
+			return response{body: sseText("late"), gate: release}, true
+		}
+		return response{}, false
+	}
+	parent := h.start()
+	seedSpawnCalls(t, h, parent, "to", 2)
+
+	timeoutCtx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	defer cancel()
+	_, err := parent.spawnChild(timeoutCtx, "to-0", TaskRequest{Prompt: "slow subagent"})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("timed out spawn err = %v, want context.DeadlineExceeded", err)
+	}
+	close(release)
+	h.host.slots.join()
+	if got := runningChildren(parent); got != 0 {
+		t.Fatalf("running children after timeout drain = %d, want 0", got)
+	}
+
+	h.model.route = nil
+	h.model.push(calls(call{id: "y1", name: tool.YieldName, args: `{"data":"fast"}`}), text("done"))
+	res, err := parent.spawnChild(t.Context(), "to-1", TaskRequest{Prompt: "fast"})
+	if err != nil || !res.OK {
+		t.Fatalf("subsequent spawn after timeout = (%+v, %v), want slot available", res, err)
+	}
+	if got := runningChildren(parent); got != 0 {
+		t.Fatalf("running children after normal exit = %d, want 0", got)
+	}
+}
+
+func TestSpawnChildCancelAttributionAndSlotEviction(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		marker  string
+		cause   error
+		wantErr error
+	}{
+		{name: "parent close attributes ErrClosed", marker: "parent shutdown", cause: ErrClosed, wantErr: ErrClosed},
+		{name: "user cancel attributes errInterrupted", marker: "user cancel", cause: errInterrupted, wantErr: errInterrupted},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			started := make(chan struct{})
+			release := make(chan struct{})
+			var gateOnce sync.Once
+			h := newHarness(t)
+			h.model.route = func(raw []byte) (response, bool) {
+				if strings.Contains(string(raw), tc.marker) {
+					gateOnce.Do(func() { close(started) })
+					return response{body: sseText("late"), gate: release}, true
+				}
+				return response{}, false
+			}
+			parent := h.start()
+			seedSpawnCalls(t, h, parent, "attr", 1)
+
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			errCh := make(chan error, 1)
+			go func() {
+				_, err := parent.spawnChild(ctx, "attr-0", TaskRequest{Prompt: tc.marker})
+				errCh <- err
+			}()
+			<-started
+			cancel(tc.cause)
+			if err := <-errCh; !errors.Is(err, tc.wantErr) {
+				t.Fatalf("spawn err = %v, want %v", err, tc.wantErr)
+			}
+			close(release)
+			h.host.slots.join()
+			if got := runningChildren(parent); got != 0 {
+				t.Fatalf("running children after cancel = %d, want 0", got)
+			}
+		})
+	}
+}
+
+func TestWaitTurnEndDoesNotSpinOrLeakOnChildClose(t *testing.T) {
+	t.Parallel()
+	blocker := closeBlockingTool{started: make(chan struct{}), release: make(chan struct{})}
+	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
+		h.extraTools = []tool.Tool{blocker}
+	})
+	h.model.push(calls(call{id: "b1", name: "blocker", args: `{}`}), text("unreachable"))
+	child := h.start()
+	h.submit(child, "hold turn")
+	<-blocker.started
+
+	waitDone := make(chan error, 1)
+	go func() { waitDone <- waitTurnEnd(t.Context(), child) }()
+	waitSubscribers(t, child, 1)
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- child.Close() }()
+	<-child.closing
+	close(blocker.release)
+
+	if err := <-closeDone; err != nil {
+		t.Fatalf("child close = %v", err)
+	}
+	if err := <-waitDone; !errors.Is(err, ErrClosed) {
+		t.Fatalf("waitTurnEnd after child close = %v, want ErrClosed", err)
+	}
+}
+
+func TestReviewCancellationAttribution(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		makeCtx   func(t *testing.T) (context.Context, func())
+		wantErr   error
+		notWant   error
+		timeoutIt bool
+	}{
+		{
+			name: "user interrupt",
+			makeCtx: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithCancelCause(t.Context())
+				return ctx, func() { cancel(errInterrupted) }
+			},
+			wantErr: errReviewInterrupted,
+		},
+		{
+			name: "parent shutdown",
+			makeCtx: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithCancelCause(t.Context())
+				return ctx, func() { cancel(ErrClosed) }
+			},
+			wantErr: ErrClosed,
+			notWant: errReviewInterrupted,
+		},
+		{
+			name: "deadline exceeded timeout",
+			makeCtx: func(t *testing.T) (context.Context, func()) {
+				ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+				return ctx, cancel
+			},
+			wantErr:   context.DeadlineExceeded,
+			notWant:   errReviewInterrupted,
+			timeoutIt: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			verifyReviewCase(t, tc.makeCtx, tc.wantErr, tc.notWant, tc.timeoutIt)
+		})
+	}
+}
+
+func verifyReviewCase(
+	t *testing.T,
+	makeCtx func(*testing.T) (context.Context, func()),
+	wantErr, notWant error,
+	waitForTimeout bool,
+) {
+	t.Helper()
+	gate := make(chan struct{})
+	started := make(chan struct{})
+	h := newHarness(t, func(h *harness) {
+		h.cfg.EditJudge = func(context.Context, string) (decide.Client, string, error) {
+			return &gatedJudge{gate: gate, started: started, inner: &judgeStub{}}, "stub-judge", nil
+		}
+		h.cfg.Config.EditReview.Enabled = true
+	})
+	thread := h.start()
+	ctx, cancel := makeCtx(t)
+	defer cancel()
+	if !waitForTimeout {
+		cancel()
+	}
+	w := &worker{t: thread, turnID: "t1"}
+	part := judgeInput{state: jsontext.Value(`{}`), questions: map[string]decide.Question{"sound": {Type: decide.TypeNoul}}}
+	client, name, err := h.host.cfg.EditJudge(ctx, thread.ID())
+	if err != nil {
+		t.Fatalf("EditJudge: %v", err)
+	}
+	j := w.askPart(ctx, client, name, part)
+	close(gate)
+	if !errors.Is(j.err, wantErr) {
+		t.Fatalf("askPart err = %v, want %v", j.err, wantErr)
+	}
+	if notWant != nil && errors.Is(j.err, notWant) {
+		t.Fatalf("askPart err = %v, must not match %v", j.err, notWant)
+	}
+}

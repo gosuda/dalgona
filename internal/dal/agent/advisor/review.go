@@ -346,8 +346,15 @@ func reviewText(events []event.Seqd) string {
 
 func waitTurnEnd(ctx context.Context, child *agent.Thread) error {
 	updates := child.Subscribe()
-	defer func() { child.Unsubscribe(updates) }()
+	defer func() {
+		if updates != nil {
+			child.Unsubscribe(updates)
+		}
+	}()
 	for {
+		if err := ctx.Err(); err != nil {
+			return fmt.Errorf("advisor: wait for review: %w", context.Cause(ctx))
+		}
 		status, err := child.Status()
 		if err != nil {
 			return fmt.Errorf("advisor: session status: %w", err)
@@ -355,26 +362,44 @@ func waitTurnEnd(ctx context.Context, child *agent.Thread) error {
 		if status.Turn == "" {
 			return nil
 		}
-		if updates, err = nextTurnEnd(ctx, child, updates); err != nil {
+		updates, err = nextTurnEnd(ctx, child, updates, status.Closing)
+		if err != nil {
 			return err
 		}
 	}
 }
 
-func nextTurnEnd(ctx context.Context, child *agent.Thread, updates <-chan agent.Update) (<-chan agent.Update, error) {
+func nextTurnEnd(ctx context.Context, child *agent.Thread, updates <-chan agent.Update, closing bool) (<-chan agent.Update, error) {
+	if closing && updates != nil {
+		child.Unsubscribe(updates)
+		updates = nil
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return updates, fmt.Errorf("advisor: wait for review: %w", context.Cause(ctx))
+		case <-child.Done():
+			return updates, fmt.Errorf("advisor: wait for review: %w", agent.ErrClosed)
 		case update, ok := <-updates:
 			if !ok {
-				return child.Subscribe(), nil
+				return resubscribeUpdates(child)
 			}
 			if _, ended := update.Event.(event.TurnCompleted); ended {
 				return updates, nil
 			}
 		}
 	}
+}
+
+func resubscribeUpdates(child *agent.Thread) (<-chan agent.Update, error) {
+	status, err := child.Status()
+	if err != nil {
+		return nil, fmt.Errorf("advisor: session status: %w", err)
+	}
+	if status.Closing {
+		return nil, nil
+	}
+	return child.Subscribe(), nil
 }
 
 func (a *advisor) admit(ctx context.Context, parsed advice) (string, error) {

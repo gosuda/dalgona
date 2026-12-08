@@ -693,10 +693,12 @@ func (t *Thread) view(ctx context.Context) (view, error) {
 	return ask(ctx, t, func(a *actor) view { return view{records: a.records, sizes: a.sizes, state: a.state} })
 }
 
+func (t *Thread) Done() <-chan struct{} { return t.stopped }
+
 func (t *Thread) Status() (Status, error) {
 	return ask(context.Background(), t, func(a *actor) Status {
 		return Status{
-			State: a.state.Status, Busy: a.busy, AutoContinue: a.autoContinue, Head: a.head(),
+			State: a.state.Status, Busy: a.busy, Closing: a.closing, AutoContinue: a.autoContinue, Head: a.head(),
 			Turn: a.state.TurnID, Subscribers: len(a.subs), Questions: len(a.questions), OutputDropped: a.t.output.dropped.Load(),
 		}
 	})

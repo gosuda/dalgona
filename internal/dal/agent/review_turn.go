@@ -167,7 +167,7 @@ func (w *worker) judgeTurn(ctx context.Context, task string, diff turnDiff, star
 	h := w.t.host
 	entry := event.TurnJudged{TurnID: w.turnID, Paths: diff.paths, Skipped: diff.skipped, Truncated: diff.truncated}
 	if diff.err != nil {
-		return w.turnResult(entry, judgment{by: "judge", err: diff.err}, start), true
+		return w.turnResult(entry, judgment{by: "judge", err: reviewFailure(ctx, diff.err)}, start), true
 	}
 	diffs, err := diffFiles(diff.files, 0)
 	if err != nil {
