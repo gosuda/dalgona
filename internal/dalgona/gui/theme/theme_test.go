@@ -1,9 +1,17 @@
 package theme
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"image/color"
 	"math"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 func wcagChannel(c uint8) float64 {
@@ -252,5 +260,715 @@ func TestHighContrastDrawsEdgesInTextInkAndKeepsEveryOtherRole(t *testing.T) {
 		if n.WithHighContrast().WithHighContrast() != n.WithHighContrast() {
 			t.Errorf("theme %d high contrast is not idempotent", n)
 		}
+	}
+}
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for {
+		mod, readErr := os.ReadFile(filepath.Join(dir, "go.mod"))
+		if readErr == nil && strings.HasPrefix(string(mod), "module github.com/gosuda/dalgona") {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatalf("no go.mod above %s", dir)
+		}
+		dir = parent
+	}
+}
+
+func readRepoFile(t *testing.T, root string, parts ...string) string {
+	t.Helper()
+	path := filepath.Join(append([]string{root}, parts...)...)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
+}
+
+func stripOuterTicks(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) >= 2 && s[0] == '`' && s[len(s)-1] == '`' {
+		return s[1 : len(s)-1]
+	}
+	return s
+}
+
+func splitMarkdownRow(line string) []string {
+	body := strings.TrimSpace(line)
+	body = strings.TrimPrefix(body, "|")
+	body = strings.TrimSuffix(body, "|")
+	var cells []string
+	var cur strings.Builder
+	inTicks := false
+	for _, r := range body {
+		if r == '`' {
+			inTicks = !inTicks
+		}
+		if r == '|' && !inTicks {
+			cells = append(cells, stripOuterTicks(cur.String()))
+			cur.Reset()
+			continue
+		}
+		cur.WriteRune(r)
+	}
+	cells = append(cells, stripOuterTicks(cur.String()))
+	return cells
+}
+
+func parseTablesUnderHeading(t *testing.T, markdown, heading string) [][][]string {
+	t.Helper()
+	lines := strings.Split(markdown, "\n")
+	var tables [][][]string
+	inSection := false
+	for i := 0; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(trimmed, "#") {
+			title := strings.TrimSpace(strings.TrimLeft(trimmed, "#"))
+			inSection = title == heading
+			continue
+		}
+		if !inSection || !strings.HasPrefix(trimmed, "|") {
+			continue
+		}
+		rows, next := readMarkdownTable(lines, i)
+		tables = append(tables, rows)
+		i = next
+	}
+	if len(tables) == 0 {
+		t.Fatalf("no table under %q", heading)
+	}
+	return tables
+}
+
+func readMarkdownTable(lines []string, headerLine int) ([][]string, int) {
+	var rows [][]string
+	for i := headerLine; i < len(lines); i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if !strings.HasPrefix(trimmed, "|") {
+			return rows, i - 1
+		}
+		if i != headerLine+1 {
+			rows = append(rows, splitMarkdownRow(trimmed))
+		}
+	}
+	return rows, len(lines) - 1
+}
+
+func parseTableUnderHeading(t *testing.T, markdown, heading string) [][]string {
+	t.Helper()
+	tables := parseTablesUnderHeading(t, markdown, heading)
+	if len(tables) != 1 || len(tables[0]) < 2 {
+		t.Fatalf("expected 1 non-empty table under %q, got %d", heading, len(tables))
+	}
+	return tables[0][1:]
+}
+
+func skipSpaceAndComma(src string, pos int) int {
+	for pos < len(src) && (src[pos] == ' ' || src[pos] == '\t' || src[pos] == '\n' || src[pos] == ',') {
+		pos++
+	}
+	return pos
+}
+
+func readQuotedString(t *testing.T, src string, pos int) (string, int) {
+	t.Helper()
+	quote := src[pos]
+	if quote != '"' && quote != '\'' {
+		t.Fatalf("expected quote in scale.ts at %d, got %q", pos, src[pos:])
+	}
+	end := strings.IndexByte(src[pos+1:], quote)
+	if end < 0 {
+		t.Fatalf("unterminated string in scale.ts at %d", pos)
+	}
+	return src[pos+1 : pos+1+end], pos + end + 2
+}
+
+func parseScaleTS(t *testing.T, src string) map[string]string {
+	t.Helper()
+	start := strings.Index(src, "{")
+	end := strings.LastIndex(src, "}")
+	if start < 0 || end <= start {
+		t.Fatalf("cannot locate object literal in scale.ts")
+	}
+	body := src[start+1 : end]
+	out := map[string]string{}
+	for pos := skipSpaceAndComma(body, 0); pos < len(body); pos = skipSpaceAndComma(body, pos) {
+		colon := strings.IndexByte(body[pos:], ':')
+		if colon < 0 {
+			t.Fatalf("malformed entry in scale.ts at %q", body[pos:])
+		}
+		key := strings.TrimSpace(body[pos : pos+colon])
+		valStart := skipSpaceAndComma(body, pos+colon+1)
+		val, nextPos := readQuotedString(t, body, valStart)
+		out[key] = val
+		pos = nextPos
+	}
+	return out
+}
+
+func evalGoConstExpr(t *testing.T, expr ast.Expr) float64 {
+	t.Helper()
+	switch e := expr.(type) {
+	case *ast.BasicLit:
+		v, err := strconv.ParseFloat(e.Value, 64)
+		if err != nil {
+			t.Fatalf("cannot parse literal %q: %v", e.Value, err)
+		}
+		return v
+	case *ast.UnaryExpr:
+		if e.Op == token.SUB {
+			return -evalGoConstExpr(t, e.X)
+		}
+	case *ast.BinaryExpr:
+		return evalGoBinaryExpr(t, e)
+	}
+	t.Fatalf("unsupported constant expression %T", expr)
+	return 0
+}
+
+func evalGoBinaryExpr(t *testing.T, e *ast.BinaryExpr) float64 {
+	t.Helper()
+	if e.Op == token.QUO {
+		return evalGoConstExpr(t, e.X) / evalGoConstExpr(t, e.Y)
+	}
+	if e.Op == token.MUL {
+		if sel, ok := e.Y.(*ast.SelectorExpr); ok && sel.Sel.Name == "Millisecond" {
+			return evalGoConstExpr(t, e.X)
+		}
+	}
+	t.Fatalf("unsupported binary operator %s", e.Op)
+	return 0
+}
+
+func parseScaleGoConsts(t *testing.T, path string) map[string]float64 {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]float64{}
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.CONST {
+			continue
+		}
+		collectConstSpecs(t, gen, out)
+	}
+	return out
+}
+
+func collectConstSpecs(t *testing.T, gen *ast.GenDecl, out map[string]float64) {
+	t.Helper()
+	for _, spec := range gen.Specs {
+		vs, ok := spec.(*ast.ValueSpec)
+		if !ok {
+			continue
+		}
+		for i, name := range vs.Names {
+			if !name.IsExported() {
+				continue
+			}
+			out[name.Name] = evalGoConstExpr(t, vs.Values[i])
+		}
+	}
+}
+
+func stripDesignUnit(s string) (string, string, bool) {
+	for _, suffix := range []string{"px", "ms", "s", "ch", "em", "dp", "sp"} {
+		if stripped, ok := strings.CutSuffix(s, suffix); ok {
+			return strings.TrimSpace(stripped), suffix, true
+		}
+	}
+	return s, "", false
+}
+
+func parseDesignScalar(t *testing.T, raw string) (float64, string) {
+	t.Helper()
+	trimmed := strings.TrimSpace(raw)
+	if num, den, ok := strings.Cut(trimmed, "/"); ok {
+		a, errA := strconv.ParseFloat(strings.TrimSpace(num), 64)
+		b, errB := strconv.ParseFloat(strings.TrimSpace(den), 64)
+		if errA != nil || errB != nil || b == 0 {
+			t.Fatalf("invalid ratio %q", raw)
+		}
+		return a / b, ""
+	}
+	numStr, unit, hasUnit := stripDesignUnit(trimmed)
+	v, err := strconv.ParseFloat(numStr, 64)
+	if err != nil {
+		t.Fatalf("invalid number %q: %v", raw, err)
+	}
+	if hasUnit && unit == "s" {
+		return v * 1000, "ms"
+	}
+	return v, unit
+}
+
+func parseDesignCurve(t *testing.T, raw string) [4]float32 {
+	t.Helper()
+	trimmed := strings.TrimSpace(raw)
+	inner, ok := strings.CutPrefix(trimmed, "cubic-bezier(")
+	if !ok || !strings.HasSuffix(inner, ")") {
+		t.Fatalf("invalid curve %q", raw)
+	}
+	parts := strings.Split(strings.TrimSuffix(inner, ")"), ",")
+	if len(parts) != 4 {
+		t.Fatalf("curve %q does not have 4 coordinates", raw)
+	}
+	var out [4]float32
+	for i, part := range parts {
+		v, err := strconv.ParseFloat(strings.TrimSpace(part), 32)
+		if err != nil {
+			t.Fatalf("invalid curve coordinate %q: %v", part, err)
+		}
+		out[i] = float32(v)
+	}
+	return out
+}
+
+type goScalarBinding struct {
+	goName string
+	val    float64
+}
+
+type goCurveBinding struct {
+	names  [4]string
+	points [4]float32
+}
+
+func goSharedScalars() map[string]goScalarBinding {
+	return map[string]goScalarBinding{
+		"sizeCaption":           {"SizeCaption", float64(SizeCaption)},
+		"sizeSmall":             {"SizeSmall", float64(SizeSmall)},
+		"sizeLabel":             {"SizeLabel", float64(SizeLabel)},
+		"sizeBody":              {"SizeBody", float64(SizeBody)},
+		"sizeHeading":           {"SizeHeading", float64(SizeHeading)},
+		"sizeTitle":             {"SizeTitle", float64(SizeTitle)},
+		"sizeDisplay":           {"SizeDisplay", float64(SizeDisplay)},
+		"leadingTight":          {"LeadingTight", float64(LeadingTight)},
+		"leadingBody":           {"LeadingBody", float64(LeadingBody)},
+		"leadingCode":           {"LeadingCode", float64(LeadingCode)},
+		"leadingCardTitle":      {"LeadingCardTitle", float64(LeadingCardTitle)},
+		"leadingCommand":        {"LeadingCommand", float64(LeadingCommand)},
+		"leadingDirectory":      {"LeadingDirectory", float64(LeadingDirectory)},
+		"leadingReason":         {"LeadingReason", float64(LeadingReason)},
+		"leadingLabel":          {"LeadingLabel", float64(LeadingLabel)},
+		"leadingQuestion":       {"LeadingQuestion", float64(LeadingQuestion)},
+		"leadingOption":         {"LeadingOption", float64(LeadingOption)},
+		"leadingDescription":    {"LeadingDescription", float64(LeadingDescription)},
+		"weightText":            {"WeightText", float64(WeightText)},
+		"weightTitle":           {"WeightTitle", float64(WeightTitle)},
+		"weightControl":         {"WeightControl", float64(WeightControl)},
+		"weightStrong":          {"WeightStrong", float64(WeightStrong)},
+		"space1":                {"Space1", float64(Space1)},
+		"space2":                {"Space2", float64(Space2)},
+		"space3":                {"Space3", float64(Space3)},
+		"space4":                {"Space4", float64(Space4)},
+		"space5":                {"Space5", float64(Space5)},
+		"space6":                {"Space6", float64(Space6)},
+		"space7":                {"Space7", float64(Space7)},
+		"space8":                {"Space8", float64(Space8)},
+		"radiusTag":             {"RadiusTag", float64(RadiusTag)},
+		"radiusControl":         {"RadiusControl", float64(RadiusControl)},
+		"radiusCard":            {"RadiusCard", float64(RadiusCard)},
+		"radiusField":           {"RadiusField", float64(RadiusField)},
+		"radiusDecision":        {"RadiusDecision", float64(RadiusDecision)},
+		"radiusEdit":            {"RadiusEdit", float64(RadiusEdit)},
+		"borderWidth":           {"BorderWidth", float64(BorderWidth)},
+		"controlHeight":         {"ControlHeight", float64(ControlHeight)},
+		"targetMin":             {"TargetMin", float64(TargetMin)},
+		"focusWidth":            {"FocusWidth", float64(FocusWidth)},
+		"focusOffset":           {"FocusOffset", float64(FocusOffset)},
+		"fieldHeight":           {"FieldHeight", float64(FieldHeight)},
+		"fieldActionHeight":     {"FieldActionHeight", float64(FieldActionHeight)},
+		"tagHeight":             {"TagHeight", float64(TagHeight)},
+		"tagMinWidth":           {"TagMinWidth", float64(TagMinWidth)},
+		"dotSize":               {"DotSize", float64(DotSize)},
+		"threadDotSize":         {"ThreadDotSize", float64(ThreadDotSize)},
+		"commandMinHeight":      {"CommandMinHeight", float64(CommandMinHeight)},
+		"commandMargin":         {"CommandMargin", float64(CommandMargin)},
+		"commandPaddingBlock":   {"CommandPaddingBlock", float64(CommandPaddingBlock)},
+		"directoryMargin":       {"DirectoryMargin", float64(DirectoryMargin)},
+		"reasonMargin":          {"ReasonMargin", float64(ReasonMargin)},
+		"decisionHeight":        {"DecisionHeight", float64(DecisionHeight)},
+		"decisionPadding":       {"DecisionPadding", float64(DecisionPadding)},
+		"primaryDecisionHeight": {"PrimaryDecisionHeight", float64(PrimaryDecisionHeight)},
+		"quietDecisionGap":      {"QuietDecisionGap", float64(QuietDecisionGap)},
+		"questionMargin":        {"QuestionMargin", float64(QuestionMargin)},
+		"optionHeight":          {"OptionHeight", float64(OptionHeight)},
+		"optionPaddingBlock":    {"OptionPaddingBlock", float64(OptionPaddingBlock)},
+		"optionPaddingInline":   {"OptionPaddingInline", float64(OptionPaddingInline)},
+		"optionMarkColumn":      {"OptionMarkColumn", float64(OptionMarkColumn)},
+		"optionDescriptionRow":  {"OptionDescriptionRow", float64(OptionDescriptionRow)},
+		"optionGap":             {"OptionGap", float64(OptionGap)},
+		"optionMarkSize":        {"OptionMarkSize", float64(OptionMarkSize)},
+		"selectionBarWidth":     {"SelectionBarWidth", float64(SelectionBarWidth)},
+		"otherGap":              {"OtherGap", float64(OtherGap)},
+		"questionActionWidth":   {"QuestionActionWidth", float64(QuestionActionWidth)},
+		"questionActionHeight":  {"QuestionActionHeight", float64(QuestionActionHeight)},
+		"metaHeight":            {"MetaHeight", float64(MetaHeight)},
+		"diffLineHeight":        {"DiffLineHeight", float64(DiffLineHeight)},
+		"diffNumberWidth":       {"DiffNumberWidth", float64(DiffNumberWidth)},
+		"diffSignWidth":         {"DiffSignWidth", float64(DiffSignWidth)},
+		"diffPadding":           {"DiffPadding", float64(DiffPadding)},
+		"targetNoteWidth":       {"TargetNoteWidth", float64(TargetNoteWidth)},
+		"elapsedWidth":          {"ElapsedWidthChars", float64(ElapsedWidthChars)},
+		"motionBreath":          {"MotionBreath", float64(MotionBreath / time.Millisecond)},
+		"motionQuick":           {"MotionQuick", float64(MotionQuick / time.Millisecond)},
+		"motionEnter":           {"MotionEnter", float64(MotionEnter / time.Millisecond)},
+		"breathFloor":           {"BreathFloor", float64(BreathFloor)},
+		"pressScale":            {"PressScale", float64(PressScale)},
+		"enterScale":            {"EnterScale", float64(EnterScale)},
+		"trackingDisplay":       {"TrackingDisplay", float64(TrackingDisplay)},
+		"trackingTitle":         {"TrackingTitle", float64(TrackingTitle)},
+		"trackingBody":          {"TrackingBody", float64(TrackingBody)},
+		"trackingCaption":       {"TrackingCaption", float64(TrackingCaption)},
+		"chromeOpacity":         {"ChromeOpacity", float64(ChromeOpacity)},
+		"chromeBlur":            {"ChromeBlur", float64(ChromeBlur)},
+		"scrimOpacity":          {"ScrimOpacity", float64(ScrimOpacity)},
+	}
+}
+
+func goSharedCurves() map[string]goCurveBinding {
+	return map[string]goCurveBinding{
+		"easeOutCurve": {
+			names:  [4]string{"EaseOutCurveX1", "EaseOutCurveY1", "EaseOutCurveX2", "EaseOutCurveY2"},
+			points: [4]float32{EaseOutCurveX1, EaseOutCurveY1, EaseOutCurveX2, EaseOutCurveY2},
+		},
+		"easeInOutCurve": {
+			names:  [4]string{"EaseInOutCurveX1", "EaseInOutCurveY1", "EaseInOutCurveX2", "EaseInOutCurveY2"},
+			points: [4]float32{EaseInOutCurveX1, EaseInOutCurveY1, EaseInOutCurveX2, EaseInOutCurveY2},
+		},
+	}
+}
+
+func goNativeOnlyScalars() map[string]float64 {
+	return map[string]float64{
+		"inputTextSize":         float64(InputTextSize),
+		"windowDefaultWidth":    float64(WindowDefaultWidth),
+		"windowDefaultHeight":   float64(WindowDefaultHeight),
+		"windowMinWidth":        float64(WindowMinWidth),
+		"windowMinHeight":       float64(WindowMinHeight),
+		"sidebarMinWidth":       float64(SidebarMinWidth),
+		"sidebarMaxWidth":       float64(SidebarMaxWidth),
+		"transcriptMaxWidth":    float64(TranscriptMaxWidth),
+		"shellStackWidth":       float64(ShellStackWidth),
+		"threadListStackCap":    float64(ThreadListStackCap),
+		"statusCompactWidth":    float64(StatusCompactWidth),
+		"statusDropFolderWidth": float64(StatusDropFolderWidth),
+		"statusDropQueueWidth":  float64(StatusDropQueueWidth),
+		"statusDropEffortWidth": float64(StatusDropEffortWidth),
+		"statusDropMarkWidth":   float64(StatusDropMarkWidth),
+		"followDistance":        float64(FollowDistance),
+		"requestScrollStep":     float64(RequestScrollStep),
+		"modalMaxWidth":         float64(ModalMaxWidth),
+		"idleDockClearance":     float64(IdleDockClearance),
+		"titleBasis":            float64(TitleBasis),
+		"bandMinWidth":          float64(BandMinWidth),
+	}
+}
+
+func collectDesignTokens(t *testing.T, designMD string) map[string]string {
+	t.Helper()
+	tokens := map[string]string{}
+	for _, row := range parseTableUnderHeading(t, designMD, "Scale") {
+		tokens[row[0]] = row[2]
+	}
+	for _, row := range parseTableUnderHeading(t, designMD, "Component token bindings") {
+		idx := strings.LastIndex(row[2], ",")
+		if idx < 0 {
+			t.Fatalf("binding %q missing value: %q", row[0], row[2])
+		}
+		tokens[row[0]] = strings.TrimSpace(row[2][idx+1:])
+	}
+	return tokens
+}
+
+func checkScalarTokenMatch(t *testing.T, name, designVal, tsVal string, goVal float64) {
+	t.Helper()
+	dv, du := parseDesignScalar(t, designVal)
+	tv, tu := parseDesignScalar(t, tsVal)
+	if du != tu || math.Abs(dv-tv) > 1e-6 {
+		t.Errorf("%s: DESIGN.md=%q (%v %s) != scale.ts=%q (%v %s)", name, designVal, dv, du, tsVal, tv, tu)
+	}
+	if math.Abs(dv-goVal) > 1e-6 {
+		t.Errorf("%s: DESIGN.md=%v != scale.go=%v", name, dv, goVal)
+	}
+}
+
+func checkCurveTokenMatch(t *testing.T, name, designVal, tsVal string, goPts [4]float32) {
+	t.Helper()
+	dc := parseDesignCurve(t, designVal)
+	tc := parseDesignCurve(t, tsVal)
+	for i := range 4 {
+		if math.Abs(float64(dc[i]-tc[i])) > 1e-6 {
+			t.Errorf("%s[%d]: DESIGN.md=%v != scale.ts=%v", name, i, dc[i], tc[i])
+		}
+		if math.Abs(float64(dc[i]-goPts[i])) > 1e-6 {
+			t.Errorf("%s[%d]: DESIGN.md=%v != scale.go=%v", name, i, dc[i], goPts[i])
+		}
+	}
+}
+
+func pascalCase(s string) string {
+	if s == "" {
+		return ""
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+func findV05Table(t *testing.T, tables [][][]string, firstHeader string) [][]string {
+	t.Helper()
+	for _, table := range tables {
+		if len(table) > 1 && len(table[0]) > 0 && table[0][0] == firstHeader {
+			return table[1:]
+		}
+	}
+	t.Fatalf("V05 table starting with %q not found", firstHeader)
+	return nil
+}
+
+func checkNativeSharedRow(t *testing.T, row []string, scalars map[string]goScalarBinding, curves map[string]goCurveBinding) {
+	t.Helper()
+	name := row[0]
+	if curve, isCurve := curves[name]; isCurve {
+		parts := strings.Split(row[2], ",")
+		if len(parts) != 4 {
+			t.Fatalf("V05 shared curve %s = %q", name, row[2])
+		}
+		for i, p := range parts {
+			v, err := strconv.ParseFloat(strings.TrimSpace(p), 32)
+			if err != nil || math.Abs(v-float64(curve.points[i])) > 1e-6 {
+				t.Errorf("V05 shared %s[%d] = %q, want %v", name, i, p, curve.points[i])
+			}
+		}
+		return
+	}
+	entry, ok := scalars[name]
+	if !ok {
+		t.Errorf("V05 shared token %q missing from Go scalars", name)
+		return
+	}
+	v, _ := parseDesignScalar(t, row[2])
+	if math.Abs(v-entry.val) > 1e-6 {
+		t.Errorf("V05 shared %s = %v, want %v", name, v, entry.val)
+	}
+}
+
+func checkNativeDesignV05(t *testing.T, nativeMD string, goConsts map[string]float64, seen map[string]bool) {
+	t.Helper()
+	tables := parseTablesUnderHeading(t, nativeMD, "V05: Native token bindings")
+	sharedRows := findV05Table(t, tables, "Shared token")
+	scalars := goSharedScalars()
+	curves := goSharedCurves()
+	for _, row := range sharedRows {
+		checkNativeSharedRow(t, row, scalars, curves)
+	}
+	nativeScalars := goNativeOnlyScalars()
+	nativeRows := findV05Table(t, tables, "Native-only token")
+	for _, row := range nativeRows {
+		name := row[0]
+		want, ok := nativeScalars[name]
+		if !ok {
+			t.Errorf("V05 native-only token %q missing from Go map", name)
+			continue
+		}
+		v, _ := parseDesignScalar(t, row[1])
+		if math.Abs(v-want) > 1e-6 {
+			t.Errorf("V05 %s=%v != scale.go=%v", name, v, want)
+		}
+		goName := pascalCase(name)
+		if _, exists := goConsts[goName]; !exists {
+			t.Errorf("scale.go missing native constant %s", goName)
+		}
+		seen[goName] = true
+	}
+	if len(nativeRows) != len(nativeScalars) {
+		t.Errorf("V05 native-only row count = %d, want %d", len(nativeRows), len(nativeScalars))
+	}
+}
+
+type tokenSources struct {
+	designTokens map[string]string
+	scaleTS      map[string]string
+	goConsts     map[string]float64
+	nativeMD     string
+}
+
+func checkSharedTokenEntry(t *testing.T, src tokenSources, name, designVal string, seenGo map[string]bool) {
+	t.Helper()
+	tsVal, ok := src.scaleTS[name]
+	if !ok {
+		t.Errorf("scale.ts missing DESIGN.md token %q", name)
+		return
+	}
+	if curve, isCurve := goSharedCurves()[name]; isCurve {
+		checkCurveTokenMatch(t, name, designVal, tsVal, curve.points)
+		for _, cn := range curve.names {
+			seenGo[cn] = true
+		}
+		return
+	}
+	cssOnly := map[string]bool{"ease": true, "controlHeightCoarse": true, "radiusDiffLine": true}
+	if cssOnly[name] {
+		return
+	}
+	goEntry, hasGo := goSharedScalars()[name]
+	if !hasGo {
+		t.Errorf("scale.go bijection map missing DESIGN.md token %q", name)
+		return
+	}
+	checkScalarTokenMatch(t, name, designVal, tsVal, goEntry.val)
+	if parsed, exists := src.goConsts[goEntry.goName]; !exists || math.Abs(parsed-goEntry.val) > 1e-6 {
+		t.Errorf("scale.go AST constant %s = %v (present=%v), want %v", goEntry.goName, parsed, exists, goEntry.val)
+	}
+	seenGo[goEntry.goName] = true
+}
+
+func TestScaleTokensMatchDesignAndWebBijection(t *testing.T) {
+	root := repoRoot(t)
+	designMD := readRepoFile(t, root, "DESIGN.md")
+	src := tokenSources{
+		designTokens: collectDesignTokens(t, designMD),
+		scaleTS:      parseScaleTS(t, readRepoFile(t, root, "web", "src", "lib", "theme", "scale.ts")),
+		goConsts:     parseScaleGoConsts(t, filepath.Join(root, "internal", "dalgona", "gui", "theme", "scale.go")),
+		nativeMD:     readRepoFile(t, root, "docs", "dalgona", "spec", "native-design.md"),
+	}
+	seenGo := map[string]bool{}
+	for name, designVal := range src.designTokens {
+		checkSharedTokenEntry(t, src, name, designVal, seenGo)
+	}
+	verifyNoExtraTokens(t, src, seenGo)
+}
+
+func verifyNoExtraTokens(t *testing.T, src tokenSources, seenGo map[string]bool) {
+	t.Helper()
+	typeOnly := map[string]bool{"faceTitle": true, "faceText": true, "faceMono": true}
+	for name := range src.scaleTS {
+		if !typeOnly[name] && src.designTokens[name] == "" {
+			t.Errorf("scale.ts has extra token %q absent from DESIGN.md", name)
+		}
+	}
+	checkNativeDesignV05(t, src.nativeMD, src.goConsts, seenGo)
+	verifyNoUnmappedGoConsts(t, src.goConsts, seenGo)
+}
+
+func verifyNoUnmappedGoConsts(t *testing.T, goConsts map[string]float64, seenGo map[string]bool) {
+	t.Helper()
+	themeNames := map[string]bool{"Night": true, "SoftNight": true, "Day": true, "SoftDay": true}
+	for goName := range goConsts {
+		if !themeNames[goName] && !seenGo[goName] {
+			t.Errorf("scale.go exports unmapped constant %s", goName)
+		}
+	}
+}
+
+func TestOpticalTrackingAndTactileScaleBounds(t *testing.T) {
+	if TrackingDisplay >= TrackingTitle || TrackingTitle >= TrackingBody {
+		t.Errorf("tracking order broken: display=%v title=%v body=%v", TrackingDisplay, TrackingTitle, TrackingBody)
+	}
+	if TrackingBody >= 0 || TrackingCaption <= 0 {
+		t.Errorf("tracking sign broken: body=%v caption=%v", TrackingBody, TrackingCaption)
+	}
+	if PressScale <= 0 || PressScale >= 1 {
+		t.Errorf("pressScale %v outside (0, 1)", PressScale)
+	}
+	if EnterScale <= 0 || EnterScale >= 1 {
+		t.Errorf("enterScale %v outside (0, 1)", EnterScale)
+	}
+}
+
+func TestMotionDurationBounds(t *testing.T) {
+	if MotionQuick <= 0 || MotionQuick >= MotionEnter || MotionEnter >= MotionBreath {
+		t.Errorf("motion durations out of order: quick=%v enter=%v breath=%v", MotionQuick, MotionEnter, MotionBreath)
+	}
+}
+
+func TestChromeOpacityAndBlurBounds(t *testing.T) {
+	if ChromeOpacity <= 0 || ChromeOpacity >= 1 {
+		t.Errorf("chromeOpacity %v outside (0, 1)", ChromeOpacity)
+	}
+	if ScrimOpacity <= 0 || ScrimOpacity >= 1 {
+		t.Errorf("scrimOpacity %v outside (0, 1)", ScrimOpacity)
+	}
+	if ChromeBlur <= 0 || ChromeBlur >= 20 {
+		t.Errorf("chrome blur %v dp outside (0, 20) budget", ChromeBlur)
+	}
+}
+
+func TestBezierCurveBounds(t *testing.T) {
+	for _, x := range []float32{EaseOutCurveX1, EaseOutCurveX2, EaseInOutCurveX1, EaseInOutCurveX2} {
+		if x < 0 || x > 1 {
+			t.Errorf("cubic-bezier X coordinate %v outside [0, 1]", x)
+		}
+	}
+	if EaseOutCurveY1 <= EaseOutCurveX1 {
+		t.Errorf("ease-out curve must start fast: (%v, %v)", EaseOutCurveX1, EaseOutCurveY1)
+	}
+}
+
+func blendChannel(fg, bg uint8, alpha float32) uint8 {
+	return uint8(math.Round(float64(alpha)*float64(fg) + float64(1-alpha)*float64(bg)))
+}
+
+func blendNRGBA(fg, bg color.NRGBA, alpha float32) color.NRGBA {
+	return color.NRGBA{
+		R: blendChannel(fg.R, bg.R, alpha),
+		G: blendChannel(fg.G, bg.G, alpha),
+		B: blendChannel(fg.B, bg.B, alpha),
+		A: 0xff,
+	}
+}
+
+func checkThemeTranslucentGround(t *testing.T, name Name, p Palette, under color.NRGBA) {
+	t.Helper()
+	composited := blendNRGBA(p.Surface, under, ChromeOpacity)
+	for roleName, getter := range textRoles {
+		if r := wcagRatio(getter(p), composited); r < 4.5 {
+			t.Errorf("theme %d %s over translucent chrome on %v = %.2f, want >= 4.5", name, roleName, under, r)
+		}
+	}
+	if r := wcagRatio(p.Strong, composited); r < 3 {
+		t.Errorf("theme %d strong over translucent chrome on %v = %.2f, want >= 3", name, under, r)
+	}
+}
+
+func checkThemeHighContrastEdges(t *testing.T, name Name) {
+	t.Helper()
+	hc := name.WithHighContrast().Palette()
+	for groundName, getter := range groundRoles {
+		if r := wcagRatio(hc.Line, getter(hc)); r < 3 {
+			t.Errorf("theme %d high-contrast line on %s = %.2f, want >= 3", name, groundName, r)
+		}
+		if r := wcagRatio(hc.Strong, getter(hc)); r < 3 {
+			t.Errorf("theme %d high-contrast strong on %s = %.2f, want >= 3", name, groundName, r)
+		}
+	}
+}
+
+func TestTranslucentChromePreservesWCAGContrastAcrossAllThemes(t *testing.T) {
+	for _, name := range fixedThemes {
+		p := name.Palette()
+		grounds := []color.NRGBA{p.Canvas, p.Surface, p.Tone, p.Text}
+		for index := range HueCount {
+			grounds = append(grounds, name.hueAt(index).Fill)
+		}
+		for _, under := range grounds {
+			checkThemeTranslucentGround(t, name, p, under)
+		}
+		checkThemeHighContrastEdges(t, name)
+	}
+	softNight := SoftNight.Palette()
+	unsafe := blendNRGBA(softNight.Surface, softNight.Text, 0.85)
+	if r := wcagRatio(softNight.Dim, unsafe); r >= 4.5 {
+		t.Errorf("negative control 0.85 opacity ratio = %.2f, expected < 4.5", r)
 	}
 }

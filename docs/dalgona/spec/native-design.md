@@ -123,7 +123,30 @@ Existing text sizes MUST map one-to-one to sp before user scaling.
 Unitless line heights MUST retain their ratios.
 Font weights MUST retain their registered numeric values.
 Character-based widths MUST use measured advances from the selected font.
+Optical tracking values in `em` MUST map to unitless `float32` multipliers of the active font size.
+Custom `cubic-bezier(x1, y1, x2, y2)` curves MUST map to four unitless `float32` constants suffixed `X1`, `Y1`, `X2`, and `Y2`.
+Motion durations MUST map to `time.Duration`.
+Tactile scale ratios and layer opacities MUST map to unitless `float32` constants.
+Translucent backdrop blur values MUST map one-to-one from CSS pixels to `unit.Dp`.
+Under reduced transparency or increased contrast, native translucent chrome MUST fall back to opaque `Surface` (`1`) with `0` blur.
 The implementation MUST NOT reinterpret component-showcase geometry as application-shell geometry.
+
+The native client MUST register these shared motion, tracking, and chrome bindings from [Scale](../../../DESIGN.md#scale).
+
+| Shared token | Native constant | Native value |
+|---|---|---|
+| `trackingDisplay` | `theme.TrackingDisplay` | `-0.022` |
+| `trackingTitle` | `theme.TrackingTitle` | `-0.015` |
+| `trackingBody` | `theme.TrackingBody` | `-0.005` |
+| `trackingCaption` | `theme.TrackingCaption` | `0.01` |
+| `motionEnter` | `theme.MotionEnter` | `180ms` |
+| `easeOutCurve` | `theme.EaseOutCurveX1..Y2` | `0.22, 1, 0.36, 1` |
+| `easeInOutCurve` | `theme.EaseInOutCurveX1..Y2` | `0.65, 0, 0.35, 1` |
+| `pressScale` | `theme.PressScale` | `0.97` |
+| `enterScale` | `theme.EnterScale` | `0.96` |
+| `chromeOpacity` | `theme.ChromeOpacity` | `0.95` |
+| `chromeBlur` | `theme.ChromeBlur` | `16 dp` |
+| `scrimOpacity` | `theme.ScrimOpacity` | `0.8` |
 
 The native client MUST register these additional bindings.
 

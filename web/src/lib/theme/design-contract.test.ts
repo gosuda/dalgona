@@ -1,6 +1,15 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import { contrastRatio } from "./contrast";
+import {
+	concreteThemes,
+	contrastRules,
+	type Hex,
+	huePair,
+	hues,
+	palette,
+} from "./palette";
 import { scale } from "./scale";
 import { tokenCss } from "./theme";
 
@@ -19,7 +28,9 @@ const designMarkdown = readFileSync(
 	"utf8",
 );
 
-const NUMBER = /(\d+(?:\.\d+)?)(?:\s*)(px|ms|s|ch|rem|em|%)?/g;
+const NUMBER =
+	/(?<![A-Za-z0-9_.-])(-?\d+(?:\.\d+)?)(?:\s*)(px|ms|s|ch|rem|em|%)?/g;
+const CURVE_CALL = /cubic-bezier\([^)]*\)/g;
 const TOLERANCE = 0.000001;
 
 function isTableLine(line: string): boolean {
@@ -196,6 +207,16 @@ function extractFromCell(cell: string, expected: ParsedTokenValue): boolean {
 	if (expected.ratio !== undefined) {
 		return cell.replace(/\s+/g, "").includes(expected.ratio);
 	}
+	if (expected.curve !== undefined) {
+		for (const match of cell.matchAll(CURVE_CALL)) {
+			try {
+				if (tokenValueEquals(parseTokenValue(match[0]), expected)) {
+					return true;
+				}
+			} catch {}
+		}
+		return false;
+	}
 	return numbersIn(cell).some(
 		(found) =>
 			valuesEqual(found.value, expected.value) &&
@@ -209,6 +230,7 @@ interface ParsedTokenValue {
 	readonly raw: string;
 	readonly literal?: string;
 	readonly ratio?: string;
+	readonly curve?: readonly [number, number, number, number];
 }
 
 function parseTokenValue(raw: string): ParsedTokenValue {
@@ -227,6 +249,28 @@ function parseTokenValue(raw: string): ParsedTokenValue {
 			unit: "",
 			raw: trimmed,
 			ratio: `${ratioMatch[1]}/${ratioMatch[2]}`,
+		};
+	}
+	const curveMatch = trimmed.match(
+		/^cubic-bezier\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\)$/,
+	);
+	if (curveMatch !== null) {
+		const points: readonly [number, number, number, number] = [
+			Number(curveMatch[1]),
+			Number(curveMatch[2]),
+			Number(curveMatch[3]),
+			Number(curveMatch[4]),
+		];
+		if (points[0] < 0 || points[0] > 1 || points[2] < 0 || points[2] > 1) {
+			throw new Error(
+				`cannot parse token value "${raw}": cubic-bezier x coordinates must lie in [0, 1]`,
+			);
+		}
+		return {
+			value: 0,
+			unit: "",
+			raw: trimmed,
+			curve: points,
 		};
 	}
 	const numeric = trimmed.match(/^(-?\d+(?:\.\d+)?)(px|ms|s|ch|rem|em|%)?$/);
@@ -261,6 +305,16 @@ function tokenValueEquals(
 			found.literal !== undefined &&
 			expected.literal !== undefined &&
 			found.literal.toLowerCase() === expected.literal.toLowerCase()
+		);
+	}
+	if (found.curve !== undefined || expected.curve !== undefined) {
+		if (found.curve === undefined || expected.curve === undefined) {
+			return false;
+		}
+		const foundCurve = found.curve;
+		const expectedCurve = expected.curve;
+		return foundCurve.every((point, index) =>
+			valuesEqual(point, expectedCurve[index] as number),
 		);
 	}
 	return (
@@ -517,5 +571,222 @@ describe("design contract: Component token bindings", () => {
 		);
 		const found = parseTokenValue(mutatedScale.space5);
 		expect(Math.abs(found.value - expected.value)).toBeGreaterThan(TOLERANCE);
+	});
+});
+
+function mediaBlock(source: string, condition: string): string {
+	const needle = `@media ${condition}{`;
+	const start = source.indexOf(needle);
+	if (start === -1) {
+		throw new Error(`missing media rule: ${needle}`);
+	}
+	let depth = 0;
+	const bodyStart = start + needle.length;
+	for (
+		let index = start + needle.length - 1;
+		index < source.length;
+		index += 1
+	) {
+		const char = source[index];
+		if (char === "{") depth += 1;
+		if (char === "}") {
+			depth -= 1;
+			if (depth === 0) {
+				return source.slice(bodyStart, index);
+			}
+		}
+	}
+	throw new Error(`unterminated media rule: ${needle}`);
+}
+
+function blendHex(fg: Hex, bg: Hex, alpha: number): Hex {
+	const channel = (offset: number): string => {
+		const f = Number.parseInt(fg.slice(offset, offset + 2), 16);
+		const b = Number.parseInt(bg.slice(offset, offset + 2), 16);
+		return Math.round(alpha * f + (1 - alpha) * b)
+			.toString(16)
+			.padStart(2, "0");
+	};
+	return `#${channel(1)}${channel(3)}${channel(5)}`;
+}
+
+describe("design contract: token parsing controls", () => {
+	test("parses signed negative decimals and cubic-bezier curves strictly", () => {
+		const negative = parseTokenValue("-0.022em");
+		expect(negative.value).toBeCloseTo(-0.022, 6);
+		expect(negative.unit).toBe("em");
+		expect(numbersIn("tracking -0.015em and 0.01em")).toEqual([
+			{ value: -0.015, unit: "em" },
+			{ value: 0.01, unit: "em" },
+		]);
+		expect(tokenValueEquals(negative, parseTokenValue("0.022em"))).toBe(false);
+
+		const curve = parseTokenValue("cubic-bezier(0.22, 1, 0.36, 1)");
+		expect(curve.curve).toEqual([0.22, 1, 0.36, 1]);
+		expect(
+			tokenValueEquals(
+				curve,
+				parseTokenValue("cubic-bezier(0.23, 1, 0.36, 1)"),
+			),
+		).toBe(false);
+		expect(() => parseTokenValue("cubic-bezier(1.2, 0, 0.3, 1)")).toThrow(
+			/must lie in \[0, 1\]/,
+		);
+		expect(() => parseTokenValue("cubic-bezier(0.2, 1, 0.3)")).toThrow(
+			/cannot parse token value/,
+		);
+		expect(() => parseTokenValue("unknown-fn(1, 2)")).toThrow(
+			/cannot parse token value/,
+		);
+	});
+});
+
+describe("design contract: motion, tracking, and accessibility tokens", () => {
+	test("tokenCss emits optical tracking, custom curves, tactile scales, and media fallbacks", () => {
+		const expectedTokens: readonly [string, string][] = [
+			["--tracking-display", "-0.022em"],
+			["--tracking-title", "-0.015em"],
+			["--tracking-body", "-0.005em"],
+			["--tracking-caption", "0.01em"],
+			["--motion-enter", "180ms"],
+			["--ease-out-curve", "cubic-bezier(0.22, 1, 0.36, 1)"],
+			["--ease-in-out-curve", "cubic-bezier(0.65, 0, 0.35, 1)"],
+			["--press-scale", "0.97"],
+			["--enter-scale", "0.96"],
+			["--chrome-opacity", "0.95"],
+			["--chrome-blur", "16px"],
+			["--scrim-opacity", "0.8"],
+		];
+		for (const [prop, value] of expectedTokens) {
+			expect(css).toContain(`${prop}:${value};`);
+		}
+
+		const display = parseTokenValue(scale.trackingDisplay).value;
+		const title = parseTokenValue(scale.trackingTitle).value;
+		const body = parseTokenValue(scale.trackingBody).value;
+		const caption = parseTokenValue(scale.trackingCaption).value;
+		expect(display).toBeLessThan(title);
+		expect(title).toBeLessThan(body);
+		expect(body).toBeLessThan(0);
+		expect(caption).toBeGreaterThan(0);
+
+		const press = parseTokenValue(scale.pressScale).value;
+		const enter = parseTokenValue(scale.enterScale).value;
+		expect(press).toBeGreaterThan(0);
+		expect(press).toBeLessThan(1);
+		expect(enter).toBeGreaterThan(0);
+		expect(enter).toBeLessThan(1);
+		expect(parseTokenValue(scale.chromeBlur).value).toBeLessThan(20);
+
+		const reducedMotion = mediaBlock(css, "(prefers-reduced-motion: reduce)");
+		expect(reducedMotion).toContain(":root{");
+		for (const reset of [
+			"--motion-breath:0s",
+			"--motion-quick:0s",
+			"--motion-enter:0s",
+			"--press-scale:1",
+			"--enter-scale:1",
+		]) {
+			expect(reducedMotion).toContain(reset);
+		}
+
+		const reducedTransparency = mediaBlock(
+			css,
+			"(prefers-reduced-transparency: reduce)",
+		);
+		expect(reducedTransparency).toContain(":root{");
+		for (const reset of [
+			"--chrome-opacity:1",
+			"--chrome-blur:0px",
+			"--scrim-opacity:1",
+		]) {
+			expect(reducedTransparency).toContain(reset);
+		}
+
+		const moreContrast = mediaBlock(css, "(prefers-contrast: more)");
+		expect(moreContrast).toContain(":root,:root[data-theme]{");
+		for (const rule of [
+			"--line:var(--text)",
+			"--strong:var(--text)",
+			"--chrome-opacity:1",
+			"--chrome-blur:0px",
+			"--scrim-opacity:1",
+		]) {
+			expect(moreContrast).toContain(rule);
+		}
+
+		const forcedColors = mediaBlock(css, "(forced-colors: active)");
+		expect(forcedColors).toContain(":root,:root[data-theme]{");
+		for (const rule of [
+			"--chrome-opacity:1",
+			"--chrome-blur:0px",
+			"--scrim-opacity:1",
+		]) {
+			expect(forcedColors).toContain(rule);
+		}
+	});
+
+	test("all four concrete themes satisfy WCAG AA body text and boundary contrast over opaque and translucent chrome", () => {
+		const chromeAlpha = Number(scale.chromeOpacity);
+		expect(chromeAlpha).toBeGreaterThan(0);
+		expect(chromeAlpha).toBeLessThan(1);
+
+		const textRoles = [
+			"text",
+			"dim",
+			"accentText",
+			"failedText",
+			"addedText",
+			"warningText",
+		] as const;
+
+		for (const theme of concreteThemes) {
+			const themePalette = palette[theme];
+			for (const rule of contrastRules) {
+				expect(
+					contrastRatio(themePalette[rule.fg], themePalette[rule.bg]),
+					`${theme} ${rule.fg} on ${rule.bg}`,
+				).toBeGreaterThanOrEqual(rule.min);
+			}
+			const pair = huePair(theme);
+			const underlying: Hex[] = [
+				themePalette.canvas,
+				themePalette.surface,
+				themePalette.tone,
+				themePalette.text,
+				...hues.map((hue) => hue[pair].point),
+			];
+			for (const under of underlying) {
+				const composited = blendHex(themePalette.surface, under, chromeAlpha);
+				for (const role of textRoles) {
+					expect(
+						contrastRatio(themePalette[role], composited),
+						`${theme} ${role} over translucent chrome on ${under}`,
+					).toBeGreaterThanOrEqual(4.5);
+				}
+				expect(
+					contrastRatio(themePalette.strong, composited),
+					`${theme} strong over translucent chrome on ${under}`,
+				).toBeGreaterThanOrEqual(3);
+			}
+			for (const ground of [
+				themePalette.canvas,
+				themePalette.surface,
+				themePalette.tone,
+			]) {
+				expect(
+					contrastRatio(themePalette.text, ground),
+					`${theme} high-contrast edge on ${ground}`,
+				).toBeGreaterThanOrEqual(3);
+			}
+		}
+
+		const softNightDim = palette["soft-night"].dim;
+		const unsafeSurface = blendHex(
+			palette["soft-night"].surface,
+			palette["soft-night"].text,
+			0.85,
+		);
+		expect(contrastRatio(softNightDim, unsafeSurface)).toBeLessThan(4.5);
 	});
 });
