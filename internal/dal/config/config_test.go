@@ -193,7 +193,7 @@ func TestLoad_editStyleValidation(t *testing.T) {
 		body string
 		want string
 	}{
-		{name: "style", body: "edit_style = \"magic\"\n", want: "config.toml: edit_style must be one of anchor, replace, hashline, hashline-light, hashline-enhanced, apply_patch, simple, balanced, strict."},
+		{name: "style", body: "edit_style = \"bogus\"\n", want: "config.toml: edit_style must be one of anchor, replace, hashline, hashline-light, hashline-enhanced, apply_patch, magic, simple, balanced, strict."},
 		{name: "default", body: "[edit_style]\n\"openai/*\" = \"anchor\"\n", want: "config.toml: edit_style table needs a default entry."},
 		{name: "empty key", body: "[edit_style]\ndefault = \"anchor\"\n\"\" = \"replace\"\n", want: "config.toml: edit_style keys must not be empty."},
 	}
@@ -202,6 +202,28 @@ func TestLoad_editStyleValidation(t *testing.T) {
 			_, err := loadConfig(t, config.ProductDalgona, test.body, "", config.Flags{})
 			requireConfigError(t, err, test.want)
 		})
+	}
+}
+
+func TestLoad_editStyleMagic(t *testing.T) {
+	cfg, err := loadConfig(t, config.ProductDalgona, "edit_style = \"magic\"\n", "", config.Flags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.EditStyle.EditStyle("openai/gpt-6.1-sol"); got != "magic" {
+		t.Fatalf("scalar magic edit_style = %q, want magic", got)
+	}
+
+	tableBody := "[edit_style]\ndefault = \"anchor\"\n\"openai/*\" = \"magic\"\n"
+	cfg, err = loadConfig(t, config.ProductDalgona, tableBody, "", config.Flags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.EditStyle.EditStyle("openai/gpt-6.1-sol"); got != "magic" {
+		t.Fatalf("glob magic edit_style = %q, want magic", got)
+	}
+	if got := cfg.EditStyle.EditStyle("anthropic/claude-opus-5-5"); got != "anchor" {
+		t.Fatalf("default edit_style = %q, want anchor", got)
 	}
 }
 
