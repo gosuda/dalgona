@@ -6,14 +6,17 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"image"
 	"log/slog"
 	"maps"
+	"runtime"
 	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/godbus/dbus/v5"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
@@ -25,9 +28,14 @@ import (
 )
 
 const (
-	windowPrefix   = "window-"
-	appearanceWait = 2 * time.Second
-	settingTheme   = "theme"
+	windowPrefix    = "window-"
+	appearanceWait  = 2 * time.Second
+	settingTheme    = "theme"
+	atBusName       = "org.a11y.Bus"
+	atBusPath       = dbus.ObjectPath("/org/a11y/bus")
+	atStatusIface   = "org.a11y.Status"
+	dbusPropsIface  = "org.freedesktop.DBus.Properties"
+	dbusPropsChange = "PropertiesChanged"
 )
 
 var errNoWindow = errors.New("no dalgona window is open; open a window and try again")
@@ -71,15 +79,18 @@ type application struct {
 	notifier  *platform.Notifier
 	attention *shell.Attention
 	theme     *preference
+	stats     *statsLog
 	ready     chan struct{}
 	readyOnce sync.Once
 	looks     atomic.Pointer[look]
+	atActive  atomic.Bool
 	reread    chan struct{}
 	windows   sync.WaitGroup
 
 	mu       sync.Mutex
 	open     map[state.WindowID]*window
 	presence map[state.WindowID]presence
+	displays []image.Rectangle
 	recent   state.WindowID
 	failure  error
 	lookErr  string
@@ -96,6 +107,7 @@ func newApplication(ctx context.Context, dir string, figures *figure.Supervisor)
 	a.observer = &observer{Owner: a.owner}
 	notifications := loadPreference(dir, preferenceFile)
 	a.attention = shell.NewAttention(a.notifier, notifications.get() == "on", func(on bool) { notifications.set(onOff(on)) }, a.invalidate)
+	a.stats = newStatsLog(dir, a.openWindowCount)
 	a.looks.Store(&look{})
 	return a
 }
@@ -141,7 +153,14 @@ func (a *application) invalidate() {
 func (a *application) serve(ctx context.Context, stopped <-chan struct{}) error {
 	a.readAppearance(ctx)
 	go a.followAppearance(ctx)
+	go a.followAccessibility(ctx)
 	go a.attention.Run(ctx)
+	statsCtx, stopStats := context.WithCancel(ctx)
+	statsDone := a.stats.start(statsCtx)
+	defer func() {
+		stopStats()
+		<-statsDone
+	}()
 	go a.routeActivations(ctx, a.notifier.Activations())
 	a.attention.Refresh()
 	select {
@@ -168,10 +187,10 @@ func (a *application) view() *state.View {
 func (a *application) restore() error {
 	saved := a.view().Windows()
 	if len(saved) == 0 {
-		return a.openWindow(a.freeWindowID(), state.ThreadKey{})
+		return a.openWindow(a.freeWindowID(), state.ThreadKey{}, state.WindowFrame{})
 	}
 	for _, wv := range saved {
-		if err := a.openWindow(wv.ID, a.adopt(wv)); err != nil {
+		if err := a.openWindow(wv.ID, a.adopt(wv), wv.Frame); err != nil {
 			return err
 		}
 	}
@@ -179,6 +198,9 @@ func (a *application) restore() error {
 }
 
 func (a *application) adopt(wv state.WindowView) state.ThreadKey {
+	if len(wv.Threads) == 0 {
+		return state.ThreadKey{}
+	}
 	last := len(wv.Threads) - 1
 	for _, key := range wv.Threads[:last] {
 		a.owner.Submit(state.CloseView{Window: wv.ID, Thread: key})
@@ -186,8 +208,8 @@ func (a *application) adopt(wv state.WindowView) state.ThreadKey {
 	return wv.Threads[last]
 }
 
-func (a *application) openWindow(id state.WindowID, thread state.ThreadKey) error {
-	win, err := newWindow(a, id)
+func (a *application) openWindow(id state.WindowID, thread state.ThreadKey, frame state.WindowFrame) error {
+	win, err := newWindowWithFrame(a, id, frame)
 	if err != nil {
 		return err
 	}
@@ -203,7 +225,7 @@ func (a *application) openWindow(id state.WindowID, thread state.ThreadKey) erro
 }
 
 func (a *application) newWindow() {
-	if err := a.openWindow(a.freeWindowID(), state.ThreadKey{}); err != nil {
+	if err := a.openWindow(a.freeWindowID(), state.ThreadKey{}, state.WindowFrame{}); err != nil {
 		slog.Error("open a new window", "error", err)
 	}
 }
@@ -395,6 +417,147 @@ func (a *application) appearanceChanged() {
 	case a.reread <- struct{}{}:
 	default:
 	}
+}
+
+func (a *application) openWindowCount() int {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return len(a.open)
+}
+
+func (a *application) triggerStats() {
+	if a.stats != nil {
+		a.stats.Trigger()
+	}
+}
+
+func (a *application) accessibilityActive() bool {
+	return a != nil && a.atActive.Load()
+}
+
+func (a *application) setATActive(active bool) {
+	if a.atActive.Swap(active) != active {
+		a.invalidate()
+	}
+}
+
+func (a *application) displayBounds() []image.Rectangle {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.displays)
+}
+
+func (a *application) followAccessibility(ctx context.Context) {
+	if runtime.GOOS != "linux" {
+		a.setATActive(true)
+		return
+	}
+	conn, err := openSessionBus(ctx)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	a.watchAccessibilityBus(ctx, conn)
+}
+
+func openSessionBus(ctx context.Context) (*dbus.Conn, error) {
+	conn, err := dbus.SessionBusPrivateNoAutoStartup()
+	if err != nil {
+		return nil, err
+	}
+	done := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	if err = conn.Auth(nil); err == nil {
+		err = conn.Hello()
+	}
+	if !done() && err == nil {
+		err = ctx.Err()
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (a *application) watchAccessibilityBus(ctx context.Context, conn *dbus.Conn) {
+	readCtx, cancel := context.WithTimeout(ctx, appearanceWait)
+	active, _ := readATStatus(readCtx, conn)
+	cancel()
+	a.setATActive(active)
+	if err := conn.AddMatchSignalContext(
+		ctx,
+		dbus.WithMatchObjectPath(atBusPath),
+		dbus.WithMatchInterface(dbusPropsIface),
+		dbus.WithMatchMember(dbusPropsChange),
+	); err != nil {
+		return
+	}
+	signals := make(chan *dbus.Signal, 4)
+	conn.Signal(signals)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case sig, ok := <-signals:
+			if !ok {
+				return
+			}
+			a.refreshATStatus(ctx, conn, sig)
+		}
+	}
+}
+
+func (a *application) refreshATStatus(ctx context.Context, conn *dbus.Conn, sig *dbus.Signal) {
+	if next, decided := parseATSignal(sig); decided {
+		a.setATActive(next)
+		return
+	}
+	readCtx, cancel := context.WithTimeout(ctx, appearanceWait)
+	defer cancel()
+	if active, err := readATStatus(readCtx, conn); err == nil {
+		a.setATActive(active)
+	}
+}
+
+func readATStatus(ctx context.Context, conn *dbus.Conn) (bool, error) {
+	var props map[string]dbus.Variant
+	obj := conn.Object(atBusName, atBusPath)
+	if err := obj.CallWithContext(ctx, dbusPropsIface+".GetAll", 0, atStatusIface).Store(&props); err != nil {
+		return false, err
+	}
+	return parseATStatus(props), nil
+}
+
+func parseATStatus(props map[string]dbus.Variant) bool {
+	for _, key := range []string{"IsEnabled", "ScreenReaderEnabled"} {
+		if v, ok := props[key].Value().(bool); ok && v {
+			return true
+		}
+	}
+	return false
+}
+
+func parseATSignal(sig *dbus.Signal) (bool, bool) {
+	if sig == nil || len(sig.Body) < 2 {
+		return false, false
+	}
+	iface, ok := sig.Body[0].(string)
+	if !ok || iface != atStatusIface {
+		return false, false
+	}
+	changed, ok := sig.Body[1].(map[string]dbus.Variant)
+	if !ok {
+		return false, false
+	}
+	if _, hasEnabled := changed["IsEnabled"]; !hasEnabled {
+		if _, hasReader := changed["ScreenReaderEnabled"]; !hasReader {
+			return false, false
+		}
+	}
+	return parseATStatus(changed), true
 }
 
 func (a *application) themeFor(v *state.View, win *window, l look) theme.Name {

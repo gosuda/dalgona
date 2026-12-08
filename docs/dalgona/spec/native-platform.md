@@ -23,6 +23,10 @@ The implementation MUST use Go for application state and Gio for the interface.
 Small native bridges MAY use Objective-C or system calling conventions where the operating system requires them.
 No platform MAY load an embedded browser, WebView, WebKit, Chromium, or Electron runtime.
 
+The GUI launcher MUST resolve login-shell `PATH` on Unix and registry `PATH` on Windows before locating the backend binary.
+Startup MUST configure an adaptive `GOMEMLIMIT` target when the environment variable is unset.
+Runtime diagnostics MUST record periodic and on-demand memory and goroutine samples to a bounded `stats.log` file.
+
 | Capability | Existing foundation | Required owned work |
 |---|---|---|
 | Window and GPU rendering | Gio `app.Window` | Lifecycle, scaling, restoration, diagnostics, and adapter attachment. |
@@ -384,6 +388,8 @@ The macOS adapter MUST attach semantic elements to the current Gio view.
 It MUST implement text range, string, line, selection, and coordinate queries for document and editor roles.
 The Linux adapter MUST register and unregister its objects with the accessibility bus across connection changes.
 It MUST register with each registry once, and again only when another registry announces that it is available.
+The window loop MAY skip semantic tree construction while no assistive technology client is active on Linux.
+It MUST build and publish semantic snapshots immediately when an assistive technology client becomes active.
 
 Native coordinate and character-offset conventions MUST be converted at the adapter boundary.
 Queries MUST use immutable snapshots with a known revision.
@@ -682,7 +688,7 @@ The record is `dist/desktop-smoke-<os>-<arch>-<backend>.json`.
 This section records the owned work in `internal/dalgona/gui/platform` and `internal/dalgona/gui/platform/desktop`, and each missing behavior.
 It records no passed release gate.
 Nothing in this table has run on Windows, macOS, or a Linux desktop session with real assistive software or input methods.
-It does not report P01, P02, P04, P09, or P13.
+It does not report P02, P09, or P13.
 
 | Requirement | Implemented | Missing behavior and owner |
 |---|---|---|
@@ -699,6 +705,9 @@ It does not report P01, P02, P04, P09, or P13.
 | P12 | `ReducedMotion`, `HighContrast`, and `PrefersDark` read the settings portal on Linux, `SystemParametersInfoW` and the `AppsUseLightTheme` value on Windows, and `NSWorkspace` and the global `AppleInterfaceStyle` on macOS. `WatchAppearance` reports changes through the portal `SettingChanged` signal, `WM_SETTINGCHANGE` on a hidden window, and appearance observation on macOS. The application rereads all three after each change and when a window gains focus. | The Windows and macOS watchers have not compiled against their SDKs. |
 | P15 | `EvidenceRecord` defines and validates the record format. It accepts the `authentication` gate and T01 to T26 identifiers. `desktop-smoke` writes it. The `guiintegration` tests check the handle lifecycle and an exact clipboard round trip on a real display. | No other gate has a check. The smoke tests have not run on a release target. |
 | P10 | `Notifier` uses the freedesktop notification service on Linux, WinRT toasts with the `Gosuda.Dalgona` application identity on Windows, and UserNotifications on macOS. A notice with the same tag replaces the older one, and each click reports its tag. On Windows, each toast carries its tag as the `launch` argument. The notification thread registers the COM activator `{4C824C81-04CD-4609-A755-D11526E6CDFE}`, and a click that reaches both the activator and the toast event reports once. `OpenLink` opens only `https`, `http`, and `mailto`. `OpenURL`, `OpenPath`, and `RevealPath` use the OpenURI portal, `ShellExecuteW`, and `NSWorkspace`. | No Windows click has run, with or without a running dalgona. The macOS notifier has not compiled against the Apple SDK. |
+| P01 | `cmd/dalgona-gui` resolves login-shell `PATH` via a bounded shell probe on Unix and registry `Path` entries on Windows, with standard fallback directories. Startup configures an adaptive `GOMEMLIMIT` bounded to 256 MiB through 4 GiB from host memory limits, preserving explicit `GOMEMLIMIT`. Host memory uses `/proc/meminfo` and cgroups on Linux, `sysctl` on macOS, or a 1 GiB fallback. `stats.log` writes bounded JSON Lines runtime samples on a timer and on demand. | Unix non-standard shells fall back to `/bin/sh`. Login-shell path probing on macOS and Windows registry probing did not run on release hosts. |
+| P04 | `cmd/dalgona-gui` persists `WindowFrame` size and maximized state on `app.ConfigEvent` via `state.PlaceWindow` and restores clamped dimensions and maximized options on launch. Multi-display sanitization clamps oversized or detached frames onto the nearest active work area in `sanitizeWindowFrame`. | Gio `app.Window` exposes neither window coordinates nor monitor work areas, so live multi-display clamping awaits display geometry hooks from `desktop`. |
+| P11 | `cmd/dalgona-gui` watches `org.a11y.Status` (`IsEnabled` and `ScreenReaderEnabled`) on the Linux D-Bus session bus and skips `semantics.Begin`, `Focus`, and `Publish` frames while no assistive client is active. | Linux detection relies on `org.a11y.Bus`, while Windows and macOS retain eager tree publication until `platform` exports client-listening state. |
 | P14 | `just desktop-package` dispatches per host OS. On macOS, `deploy/desktop/package-macos.sh` and `Info.plist` assemble a signed and notarized universal app and DMG. On Windows, `deploy/desktop/package-windows.ps1` and `dalgona.wxs` assemble signed native x64 and Arm64 per-machine MSIs. They include the Start menu AUMID and quoted `HKLM` toast activator registration. The Linux `.deb` recipe is unchanged. | Native DMG/MSI assembly, signing, and notarization did not run. The T24 install, upgrade, launch, uninstall, and retention matrix did not run. Neither native package assembly nor that matrix is proven. Only Linux static checks ran: `bash -n`, `xmllint`, `actionlint`, `just --show desktop-package`, and missing-input refusal. No artifact was signed or published. Owner: NativePackaging recipes. This table records status only. |
 Each missing behavior in this table belongs to `internal/dalgona/gui/platform` unless the row names another owner.
 

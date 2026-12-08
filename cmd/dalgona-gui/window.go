@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"image"
 	"log/slog"
+	"math"
 	"sync"
 
 	"gioui.org/app"
 	"gioui.org/io/event"
 	"gioui.org/io/system"
+	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
 
@@ -35,6 +37,7 @@ const (
 	appTitle        = "dalgona"
 	intentQueue     = 64
 	activationQueue = 4
+	maxFrameExtent  = 32768
 )
 
 var errWindowClosed = errors.New("the window closed before the dialog finished; open the dialog again")
@@ -57,6 +60,9 @@ type window struct {
 	activations chan state.ThreadKey
 	title       string
 	focused     bool
+	pxPerDp     float32
+	windowFrame state.WindowFrame
+	runUI       func(func())
 	ops         op.Ops
 }
 
@@ -66,9 +72,18 @@ type windowTerminals interface {
 }
 
 func newWindow(a *application, id state.WindowID) (*window, error) {
+	return newWindowWithFrame(a, id, state.WindowFrame{})
+}
+
+func newWindowWithFrame(a *application, id state.WindowID, frame state.WindowFrame) (*window, error) {
 	w := new(app.Window)
 	ctx, cancel := context.WithCancel(a.ctx)
-	win := &window{app: a, id: id, w: w, ctx: ctx, cancel: cancel, activations: make(chan state.ThreadKey, activationQueue), title: appTitle}
+	restored := sanitizeWindowFrame(frame, a.displayBounds())
+	win := &window{
+		app: a, id: id, w: w, ctx: ctx, cancel: cancel,
+		activations: make(chan state.ThreadKey, activationQueue), title: appTitle,
+		pxPerDp: 1, windowFrame: restored,
+	}
 	win.tree = platform.NewAccessibilityTree(intentQueue, w.Invalidate)
 	win.native = desktop.New(w, win.tree)
 	win.dialogs = &dialogRouter{native: win.native, done: ctx.Done()}
@@ -76,12 +91,102 @@ func newWindow(a *application, id state.WindowID) (*window, error) {
 		cancel()
 		return nil, err
 	}
-	w.Option(
-		app.Title(appTitle),
-		app.Size(unit.Dp(theme.WindowDefaultWidth), unit.Dp(theme.WindowDefaultHeight)),
-		app.MinSize(unit.Dp(theme.WindowMinWidth), unit.Dp(theme.WindowMinHeight)),
-	)
+	w.Option(windowOptions(appTitle, restored)...)
 	return win, nil
+}
+
+func windowOptions(title string, frame state.WindowFrame) []app.Option {
+	opts := []app.Option{
+		app.Title(title),
+		app.Size(unit.Dp(frame.Width), unit.Dp(frame.Height)),
+		app.MinSize(unit.Dp(theme.WindowMinWidth), unit.Dp(theme.WindowMinHeight)),
+	}
+	if frame.Maximized {
+		opts = append(opts, app.Maximized.Option())
+	}
+	return opts
+}
+
+func inFrameExtent(n int) bool {
+	return -maxFrameExtent <= n && n <= maxFrameExtent
+}
+
+func sanitizeWindowFrame(frame state.WindowFrame, displays []image.Rectangle) state.WindowFrame {
+	if frame.Width <= 0 || frame.Height <= 0 || !inFrameExtent(frame.Width) || !inFrameExtent(frame.Height) {
+		frame.Width = int(theme.WindowDefaultWidth)
+		frame.Height = int(theme.WindowDefaultHeight)
+	}
+	if !inFrameExtent(frame.X) || !inFrameExtent(frame.Y) {
+		frame.X, frame.Y, frame.Placed = 0, 0, false
+	}
+	frame.Width = max(frame.Width, int(theme.WindowMinWidth))
+	frame.Height = max(frame.Height, int(theme.WindowMinHeight))
+	if len(displays) > 0 {
+		return clampFrameToDisplays(frame, displays)
+	}
+	return frame
+}
+
+func clampFrameToDisplays(frame state.WindowFrame, displays []image.Rectangle) state.WindowFrame {
+	area, ok := targetDisplayArea(frame, displays)
+	if !ok {
+		return frame
+	}
+	maxW := max(area.Dx(), int(theme.WindowMinWidth))
+	maxH := max(area.Dy(), int(theme.WindowMinHeight))
+	frame.Width = min(frame.Width, maxW)
+	frame.Height = min(frame.Height, maxH)
+	if frame.Placed {
+		frame.X = min(max(frame.X, area.Min.X), max(area.Min.X, area.Max.X-frame.Width))
+		frame.Y = min(max(frame.Y, area.Min.Y), max(area.Min.Y, area.Max.Y-frame.Height))
+	}
+	return frame
+}
+
+func targetDisplayArea(frame state.WindowFrame, displays []image.Rectangle) (image.Rectangle, bool) {
+	var bestOverlap image.Rectangle
+	bestArea := 0
+	var nearest image.Rectangle
+	bestDist := int64(math.MaxInt64)
+	winRect := image.Rect(frame.X, frame.Y, frame.X+frame.Width, frame.Y+frame.Height)
+	for _, d := range displays {
+		if d.Empty() {
+			continue
+		}
+		if !frame.Placed {
+			return d, true
+		}
+		if overlap := d.Intersect(winRect); !overlap.Empty() {
+			if area := overlap.Dx() * overlap.Dy(); area > bestArea {
+				bestArea = area
+				bestOverlap = d
+			}
+		}
+		if dist := rectDistanceSq(winRect, d); dist < bestDist {
+			bestDist = dist
+			nearest = d
+		}
+	}
+	if bestArea > 0 {
+		return bestOverlap, true
+	}
+	return nearest, !nearest.Empty()
+}
+
+func rectDistanceSq(a, b image.Rectangle) int64 {
+	dx := int64(0)
+	if a.Max.X <= b.Min.X {
+		dx = int64(b.Min.X - a.Max.X)
+	} else if b.Max.X <= a.Min.X {
+		dx = int64(a.Min.X - b.Max.X)
+	}
+	dy := int64(0)
+	if a.Max.Y <= b.Min.Y {
+		dy = int64(b.Min.Y - a.Max.Y)
+	} else if b.Max.Y <= a.Min.Y {
+		dy = int64(a.Min.Y - b.Max.Y)
+	}
+	return dx*dx + dy*dy
 }
 
 func (win *window) build() error {
@@ -183,7 +288,7 @@ func (win *window) handle(e event.Event) (bool, error) {
 	case app.ViewEvent:
 		win.dialogs.deliver(desktop.DialogOutcome{Err: desktop.ErrNoView}, win.panels)
 	case app.ConfigEvent:
-		win.configure(e.Config.Focused)
+		win.configureWindow(e.Config)
 	case *app.ClosingEvent:
 		if win.closing() {
 			e.Abort()
@@ -195,13 +300,70 @@ func (win *window) handle(e event.Event) (bool, error) {
 	return false, nil
 }
 
+func (win *window) configureWindow(cfg app.Config) {
+	win.persistFrame(cfg)
+	win.configure(cfg.Focused)
+}
+
 func (win *window) configure(focused bool) {
-	if focused && !win.focused {
+	if focused && !win.focused && win.app != nil {
 		win.app.appearanceChanged()
-		win.app.attention.Refresh()
+		if win.app.attention != nil {
+			win.app.attention.Refresh()
+		}
 	}
 	win.focused = focused
-	win.app.observe(win)
+	if win.app != nil {
+		win.app.observe(win)
+	}
+}
+
+func (win *window) persistFrame(cfg app.Config) {
+	if win.app == nil || win.app.owner == nil {
+		return
+	}
+	next := win.nextWindowFrame(cfg)
+	if next == win.windowFrame || next.Width <= 0 || next.Height <= 0 {
+		return
+	}
+	win.windowFrame = next
+	win.app.owner.Submit(state.PlaceWindow{Window: win.id, Frame: next})
+}
+
+func (win *window) nextWindowFrame(cfg app.Config) state.WindowFrame {
+	next := win.windowFrame
+	w, h := clampedFrameSize(cfg.Size, win.pxPerDp)
+	switch cfg.Mode {
+	case app.Windowed:
+		next.Maximized = false
+		applyFrameSize(&next, w, h, true)
+	case app.Maximized:
+		next.Maximized = true
+		applyFrameSize(&next, w, h, false)
+	case app.Minimized, app.Fullscreen:
+	}
+	return next
+}
+
+func applyFrameSize(frame *state.WindowFrame, w, h int, overwrite bool) {
+	if w <= 0 || h <= 0 {
+		return
+	}
+	if overwrite || frame.Width <= 0 || frame.Height <= 0 {
+		frame.Width, frame.Height = w, h
+	}
+}
+
+func clampedFrameSize(size image.Point, scale float32) (int, int) {
+	if size.X <= 0 || size.Y <= 0 {
+		return 0, 0
+	}
+	if scale <= 0 {
+		scale = 1
+	}
+	w := int(math.Round(float64(size.X) / float64(scale)))
+	h := int(math.Round(float64(size.Y) / float64(scale)))
+	return min(max(w, int(theme.WindowMinWidth)), maxFrameExtent), min(max(h, int(theme.WindowMinHeight)), maxFrameExtent)
 }
 
 func (win *window) closing() bool {
@@ -251,7 +413,14 @@ func (win *window) shellFrame(v *state.View, l look) shell.Frame {
 	return shell.Frame{Theme: win.app.themeFor(v, win, l), View: v, Still: l.still, Inactive: !win.focused}
 }
 
+func (win *window) semanticsActive() bool {
+	return win.app != nil && win.app.accessibilityActive()
+}
+
 func (win *window) draw(e app.FrameEvent) {
+	if e.Metric.PxPerDp > 0 {
+		win.pxPerDp = e.Metric.PxPerDp
+	}
 	win.drainActivations()
 	win.dialogs.drain(win.panels)
 	win.drainDrops()
@@ -259,13 +428,14 @@ func (win *window) draw(e app.FrameEvent) {
 	l := win.app.look()
 	fr := win.shellFrame(v, l)
 	gtx := app.NewContext(&win.ops, e)
-	gtx = win.semantics.Begin(gtx, win.tree, image.Rectangle{Max: e.Size})
+	collectSemantics := win.semanticsActive()
+	if collectSemantics {
+		gtx = win.semantics.Begin(gtx, win.tree, image.Rectangle{Max: e.Size})
+	}
 	confirmed := win.frame.Layout(gtx, fr)
 	e.Frame(gtx.Ops)
-	var focused event.Tag
-	win.w.Run(func() { focused = win.semantics.Focus(gtx) })
-	if err := win.semantics.Publish(gtx, win.tree, focused); err != nil {
-		slog.Error("publish window accessibility", "window", win.id, "error", err)
+	if collectSemantics {
+		win.publishSemantics(gtx)
 	}
 	win.app.observe(win)
 	if title := win.frame.WindowTitle(fr); title != win.title {
@@ -274,6 +444,22 @@ func (win *window) draw(e app.FrameEvent) {
 	}
 	if confirmed {
 		win.w.Perform(system.ActionClose)
+	}
+}
+
+func (win *window) publishSemantics(gtx layout.Context) {
+	var focused event.Tag
+	run := win.runUI
+	if run == nil && win.w != nil {
+		run = win.w.Run
+	}
+	if run != nil {
+		run(func() { focused = win.semantics.Focus(gtx) })
+	} else {
+		focused = win.semantics.Focus(gtx)
+	}
+	if err := win.semantics.Publish(gtx, win.tree, focused); err != nil {
+		slog.Error("publish window accessibility", "window", win.id, "error", err)
 	}
 }
 

@@ -66,6 +66,7 @@ func main() {
 	if figure.IsChild(os.Args) {
 		os.Exit(serveFigureChild())
 	}
+	_, _ = applyMemoryLimit()
 	go func() {
 		if err := run(); err != nil {
 			fmt.Fprintln(os.Stderr, "dalgona-gui:", err)
@@ -106,6 +107,7 @@ func stateDir() (string, error) {
 func run() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	applyLoginShellPath(ctx)
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	exe, err := os.Executable()
 	if err != nil {
@@ -136,7 +138,7 @@ func run() error {
 	}
 	defer func() { _ = set.Close() }()
 	a.attachHub(manage.NewHub(ctx, manage.Deps{
-		Session: set, Lifecycle: lifecycle{set: set, remotes: remotes, backend: backend},
+		Session: set, Lifecycle: lifecycle{set: set, remotes: remotes, backend: backend, onDiagnose: a.triggerStats},
 		Choose: a.choose, Browse: a.browse, Figures: a.figures, Invalidate: a.invalidate, Now: time.Now,
 	}))
 	stopped := a.runOwner(ctx, set, logger)
@@ -147,9 +149,10 @@ func run() error {
 }
 
 type lifecycle struct {
-	set     *client.EndpointSet
-	remotes *client.Remotes
-	backend client.Backend
+	set        *client.EndpointSet
+	remotes    *client.Remotes
+	backend    client.Backend
+	onDiagnose func()
 }
 
 func (l lifecycle) Endpoints() []client.EndpointStatus { return l.set.Endpoints() }
@@ -207,6 +210,9 @@ func (l lifecycle) CloudDown(ctx context.Context, req client.CloudDownRequest) e
 }
 
 func (l lifecycle) Diagnose(ctx context.Context, _ client.EndpointID, online bool) ([]manage.DiagnosticRow, error) {
+	if l.onDiagnose != nil {
+		l.onDiagnose()
+	}
 	cfg, err := config.Load(config.ProductDalgona, "", config.Flags{})
 	if err != nil {
 		return nil, err
