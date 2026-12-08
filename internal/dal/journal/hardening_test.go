@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/cockroachdb/pebble/v2"
@@ -412,4 +413,16 @@ func TestLoadSessionConcurrentWithStatusNoDeadlock(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	close(proceed)
 	awaitTwoErrors(t, replayDone, statusDone, "Replay", "Status")
+}
+
+func TestStoreAppendInsideSynctestBubble(t *testing.T) {
+	dir := t.TempDir()
+	store := mustOpen(t, dir)
+	t.Cleanup(func() { closeStore(t, store) })
+
+	synctest.Test(t, func(t *testing.T) {
+		if _, err := store.Append(context.Background(), "s-bubble", event(1)); err != nil {
+			t.Fatalf("Append inside synctest bubble: %v", err)
+		}
+	})
 }

@@ -26,17 +26,49 @@ const (
 	mirrorOpenWait      = 5 * time.Second
 )
 
+type pebbleRunner struct {
+	req  chan func() error
+	res  chan error
+	done chan struct{}
+}
+
+func startPebbleRunner() *pebbleRunner {
+	r := &pebbleRunner{
+		req:  make(chan func() error),
+		res:  make(chan error),
+		done: make(chan struct{}),
+	}
+	go func() {
+		defer close(r.done)
+		for fn := range r.req {
+			r.res <- fn()
+		}
+	}()
+	return r
+}
+
+func (r *pebbleRunner) call(fn func() error) error {
+	r.req <- fn
+	return <-r.res
+}
+
+func (r *pebbleRunner) close() {
+	close(r.req)
+	<-r.done
+}
+
 type mirrorDB struct {
 	mu     sync.Mutex
 	path   string
 	db     *pebble.DB
 	guard  *mirrorGuard
+	runner *pebbleRunner
 	closed bool
 }
 
 func (m *mirrorDB) apply(fn func(*pebble.DB) error) error {
 	if m.db != nil {
-		return fn(m.db)
+		return m.runner.call(func() error { return fn(m.db) })
 	}
 	guard, err := lockMirrorDir(m.path)
 	if err != nil {
@@ -68,11 +100,18 @@ func (m *mirrorDB) Close() error {
 }
 
 func (m *mirrorDB) dropDBLocked() error {
-	db, guard := m.db, m.guard
-	m.db, m.guard = nil, nil
+	db, guard, runner := m.db, m.guard, m.runner
+	m.db, m.guard, m.runner = nil, nil, nil
 	var result error
 	if db != nil {
-		result = db.Close()
+		if runner != nil {
+			result = runner.call(db.Close)
+		} else {
+			result = db.Close()
+		}
+	}
+	if runner != nil {
+		runner.close()
 	}
 	if guard != nil {
 		result = errors.Join(result, guard.Close())
@@ -147,14 +186,23 @@ func openDB(path string) (*mirrorDB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("journal: open state.db: %w", err)
 	}
-	db, err := openMirrorHook(path, guard.lock)
-	if err != nil {
+	runner := startPebbleRunner()
+	var db *pebble.DB
+	if err := runner.call(func() error {
+		var openErr error
+		db, openErr = openMirrorHook(path, guard.lock)
+		if openErr != nil {
+			return openErr
+		}
+		if verErr := checkMirrorVersion(db); verErr != nil {
+			return errors.Join(verErr, db.Close())
+		}
+		return nil
+	}); err != nil {
+		runner.close()
 		return nil, errors.Join(err, guard.Close())
 	}
-	if err := checkMirrorVersion(db); err != nil {
-		return nil, errors.Join(err, db.Close(), guard.Close())
-	}
-	return &mirrorDB{db: db, guard: guard, path: path}, nil
+	return &mirrorDB{db: db, guard: guard, runner: runner, path: path}, nil
 }
 
 var keyVersion = []byte("v")
