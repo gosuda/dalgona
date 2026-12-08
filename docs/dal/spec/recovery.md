@@ -8,6 +8,8 @@ The agent core recovers a thread after a halt, Ctrl-C, SIGKILL, or host reboot. 
 - dal MUST recover a thread when `Host.Resume` opens it.
 - `Host.Recover` MUST NOT resume advisor child threads. The advisor runtime MUST resume them with `Host.ResumeWith` and the advisor tools and prompt.
 - A damaged thread MUST open read-only up to its last good sequence. Recovery MUST NOT write to it.
+- Once `Host.Close` starts closing, `Host.Start`, `Host.Resume`, and `Host.ResumeWith` MUST fail fast with `ErrClosed`.
+- `Thread.Close` MUST cancel and drain active workers before stopping the thread actor loop so terminal events commit without deadlock.
 
 ## Folded state
 
@@ -50,6 +52,9 @@ A missing legacy ceiling MUST fail closed with `agent: child tool ceiling unavai
 Legacy records without `tools` remain readable.
 Each executing child MUST hold one root-owned slot until its turn ends or it stops.
 Recovery MUST share an existing child's slot and MUST NOT charge another start.
+An idle child MUST release its slot when the `task` call ends.
+If the child remains busy on interrupt or timeout, the host MUST evict the slot once the child becomes idle.
+Child turn waiters MUST observe `Thread.Done` and `Status.Closing`, unsubscribe on exit, and stop resubscribing once closing.
 
 A background index build writes no journal event. A crash during a build leaves one generation directory, which the next publish removes.
 
@@ -93,6 +98,7 @@ Recovery MUST start at most one worker per thread. A second resume of a thread t
 
 - A journal append failure during recovery MUST end the turn with status `failed` and the error text.
 - An interrupt during recovery MUST end the turn with status `interrupted`. Unfinished calls MUST complete as `skipped` or `interrupted` before `turn.completed`.
+- Cancellation waits on supervision and judge steps MUST preserve host closure, timeout, and user interrupt attribution.
 - Recovery MUST NOT drop or rewrite a committed event.
 
 ## Image input
