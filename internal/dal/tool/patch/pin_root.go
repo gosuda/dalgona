@@ -177,33 +177,6 @@ func (p *rootPin) leafExistsAfterChain(base, display string) (bool, error) {
 	return pin.leafExists(base)
 }
 
-type pinFileOps interface {
-	writeFileAt(base string, data []byte, perm fs.FileMode) error
-	renameFileAt(oldBase, newBase string) error
-	unlinkFileAt(base string) error
-}
-
-func publishOverPin(p pinFileOps, base string, data []byte, perm fs.FileMode) error {
-	suffix, err := tempSuffix()
-	if err != nil {
-		return err
-	}
-	temp := base + ".dalgona-publish-" + suffix
-	if err := p.writeFileAt(temp, data, perm); err != nil {
-		_ = p.unlinkFileAt(temp)
-		return err
-	}
-	if err := p.renameFileAt(temp, base); err != nil {
-		_ = p.unlinkFileAt(temp)
-		return err
-	}
-	return nil
-}
-
-func (p *rootPin) publishOver(base string, data []byte, perm fs.FileMode) error {
-	return publishOverPin(p, base, data, perm)
-}
-
 func (p *rootPin) renameFileAt(oldBase, newBase string) error {
 	if err := fsutil.ReplaceInRoot(p.root, oldBase, newBase); err != nil {
 		return fmt.Errorf("patch: rename %s: %w", newBase, err)

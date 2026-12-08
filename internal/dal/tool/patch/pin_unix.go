@@ -143,10 +143,6 @@ func (p *dirPin) leafExistsAfterChain(base, display string) (bool, error) {
 	return clone.leafExists(base)
 }
 
-func (p *dirPin) publishOver(base string, data []byte, perm fs.FileMode) error {
-	return publishOverPin(p, base, data, perm)
-}
-
 func (p *dirPin) renameFileAt(oldBase, newBase string) error {
 	if err := unix.Renameat(int(p.file.Fd()), oldBase, int(p.file.Fd()), newBase); err != nil {
 		return fmt.Errorf("patch: rename %s: %w", newBase, err)

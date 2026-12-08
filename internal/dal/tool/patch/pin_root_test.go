@@ -34,7 +34,10 @@ func TestRootPinSurvivesParentSwap(t *testing.T) {
 		t.Fatal(err)
 	}
 	symlinkOrSkip(t, outside, filepath.Join(cwd, "sub"))
-	if err := pin.publishOver("f.txt", []byte("after\n"), 0o644); err != nil {
+	if err := pin.writeFileAt("f.txt.dalgona-tmp-1", []byte("after\n"), 0o644); err != nil {
+		t.Fatalf("stage through the pin: %v", err)
+	}
+	if err := pin.renameFileAt("f.txt.dalgona-tmp-1", "f.txt"); err != nil {
 		t.Fatalf("publish through the pin: %v", err)
 	}
 	requireFile(t, filepath.Join(outside, "f.txt"), "before\n")
@@ -128,4 +131,8 @@ func TestRootPinReadsAndLinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	requireFile(t, filepath.Join(cwd, "sub", "g.txt"), "one\n")
+	if err = pin.unlinkFileAt("g.txt"); err != nil {
+		t.Fatal(err)
+	}
+	requireMissing(t, filepath.Join(cwd, "sub", "g.txt"))
 }
