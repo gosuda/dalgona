@@ -336,6 +336,9 @@ The client MUST call `tea.Println` only from `drain`, and MUST have at most one 
 The client MUST start a print only after the dock height, the window size, and the alternate screen state have not changed for three frames. A change of text inside the dock MUST NOT reset that wait.
 
 The client MUST keep the view frozen while a print is in flight. A window resize MUST rebuild the frozen frame at the new size.
+Inline frame output MUST strip screen-clear, cursor-home, and alternate-screen control sequences while preserving SGR formatting and terminal marks.
+Committed transcript rows MUST remain immutable after they enter scrollback.
+Events for an ended or inactive turn MUST NOT append transcript rows or alter committed output.
 
 A print MUST hold at most the window rows minus the dock rows.
 
@@ -604,6 +607,8 @@ When another window settles a request, the TUI MUST remove the card. It MUST sho
 
 The keys answer `accept`, `acceptForSession`, and `decline`. `n` declines at once, and the response carries no reason. Esc answers `cancel` and MUST send `turn/interrupt` for the thread and the turn of the request. An open list under the card MUST stay open. Each request MUST block until a key answers it, the TUI exits, the connection is lost, or the RPC context ends. A new request MUST NOT replace one that waits. A replay of an open request MUST keep its card and MUST send the next answer to the replayed request. A request that arrives after its `serverRequest/resolved` MUST receive an error answer and MUST NOT open a card. An approval or question request for an ended turn MUST NOT change the state. The result of the `turn/interrupt` that Esc sends MUST change the state only while the TUI tracks the turn of the request. Other server requests MUST fail with an error.
 
+An open approval card, confirmation panel, or newly promoted queued request MUST stay disarmed for 500 ms before decision keys act. Navigation keys, scrolling, free-text question typing, and composer steering MUST work at once with zero keyboard animations or timers. Pressing tab on an approval card toggles keyboard focus between approval actions and composer steering. Sending a steer or pasting into the composer MUST keep the approval open and re-arm its decision guard for 500 ms. Pressing esc while steering MUST return focus to the approval card and re-arm its decision guard without interrupting the turn. A failed steer while an approval waits MUST restore the draft in steer focus. A paste over 1 MiB or arriving behind a modal overlay MUST stay isolated from the composer and re-arm open decision guards. Ending a bracketed paste MUST clear pending paste state and re-arm any open approval, confirmation, or choice card.
+
 A server request whose parameters do not decode MUST receive an error answer. The TUI MUST show `approval request failed: <cause>; reconnect and retry the turn`.
 
 ## Notifications
@@ -869,6 +874,8 @@ A failed item MUST write the open group before its own row.
 ## Motion
 
 The client MUST run one tick chain for motion. The chain MUST run only while a turn is live or a rate-limit wait is open.
+Stale spinner ticks MUST NOT advance animation or alter active tick tracking. Environment motion updates MUST reset active tick tracking.
+Ending a turn, failing without retry, returning to idle, switching threads, losing a connection, or exiting MUST clear turn, retry, and spinner timers.
 The live dot MUST alternate between U+25AA and U+25AB every 500 milliseconds.
 With `DAL_NO_MOTION` set to a non-empty value, the client MUST keep the dot on U+25AA and MUST tick once a second.
 The elapsed time MUST update once a second, also with `DAL_NO_MOTION` set.
@@ -876,6 +883,7 @@ The elapsed time of a turn MUST start at zero when the client sends the turn. A 
 A rate-limit wait MUST show `rate limited · retrying in <m>m <ss>s · esc stops`, updated each second.
 The countdown MUST round the remaining time up to the whole second, so it reads `0m 00s` only once the wait has passed.
 The countdown MUST clamp at `0m 00s`. Only the matching zero report, the end of the turn, or a lost connection MUST close the wait.
+While leaving the interface or outside an active turn, the retry countdown MUST stop.
 Elapsed text MUST keep its cells, so a change of value moves no other field.
 
 The elapsed time MUST show `<n> ms` under one second, `<s>s` under one minute, `<m>m <ss>s` under one hour, and `<h>h <mm>m` from one hour. Above 99 hours and 59 minutes it MUST show `99h 59m`.
@@ -891,6 +899,7 @@ Rows committed after that block MUST wait for it, and they MUST print once, in t
 With a window height above 0, quit and suspend MUST wait for that render and for the rows behind it.
 The task that reads notifications from the connection MUST decode and sanitize each `item/completed` notification before the update loop gets it.
 The update loop MUST get notifications and server requests in the order that the connection read them.
+While an inline print or frame settle wait stays stalled beyond 1 s, a generation-scoped watchdog MUST clear the stuck flag and resume draining. Recovering a stalled print or settle wait MUST also unblock pending quit or suspend transitions. Stale watchdog checks MUST change nothing, and an idle loop MUST schedule zero watchdog timers. An update cycle taking 2 s or longer MUST record a UI loop stall count without clobbering user notices.
 
 Status: `BenchmarkFrame` benchmarks in `internal/dal/tui/frame_budget_test.go` measure frames at 100 columns and 36 rows.
 The measurement used an Intel Xeon Gold 6138 at 2.0 GHz under shared load.
@@ -929,7 +938,7 @@ While a question waits, the live row MUST say `Waiting for your answer`.
 
 Rows mode moves with `up`, `k`, `down`, and `j`. `tab`, `right`, and `l` move to the next tab. `shift+tab`, `left`, and `h` move back. Review is the final tab. Forward navigation from Review returns to the first question. Reverse navigation from the first question opens Review.
 
-Digits pick an option. `space` toggles a multi-select option. In a single-select question, `enter` picks the option under the cursor and advances. In a multi-select question, `enter` advances without changing the picks. On the last question, `enter` opens Review without sending answers. On Review, `enter` submits. In rows mode, `s` submits from every tab. `esc` dismisses the card.
+Digits pick an option. `space` toggles a multi-select option. In a single-select question, `enter` picks the option under the cursor and advances. In a multi-select question, `enter` advances without changing the picks. On the last question, `enter` opens Review without sending answers. On Review, `enter` submits. In rows mode, `s` submits from every tab. `esc` dismisses the card. Question cards MUST disarm option selection, toggles, submission, and dismissal for 500 ms on arrival and warning reopen.
 
 Review shows each question header in bold and its answers in option order, joined with `; `. It shows `(no answer)` in dim text for an unanswered question. Its title reads `Review · <n> questions`, or `Review · 1 question`. Arrow keys scroll a Review body that does not fit. Returning to a question keeps its answers for editing. Entering Review resets its scroll position.
 

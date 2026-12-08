@@ -57,6 +57,7 @@ type model struct {
 	input         inputState
 	screen        screenState
 	out           outState
+	watchdog      uiWatchdog
 	notice        string
 	noticeError   bool
 	noticeRetry   bool

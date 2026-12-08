@@ -25,6 +25,9 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		return m.updateTick(msg)
 	case keywordTickMsg:
 		return m.sendKeywordMatch(msg)
+	case uiStallCheckMsg:
+		m.handleStallCheck(msg)
+		return nil
 	case machineRefresh, hintExpiredMsg, renderedMsg:
 		return m.handlePassiveMsg(msg)
 	default:
@@ -60,6 +63,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
+	entered := m.now()
 	m.anchorState().revision++
 	command := m.reduce(msg)
 	settle := m.settle()
@@ -69,7 +73,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	quit := m.finishQuit()
 	suspend := m.finishSuspend()
 	renders := m.takeRenderCommands()
-	return m, tea.Batch(command, tick, settle, printCommand, anchor, quit, suspend, renders)
+	watchdog := m.watchOutputProgress()
+	m.recordUpdateTiming(entered)
+	return m, tea.Batch(command, tick, settle, printCommand, anchor, quit, suspend, renders, watchdog)
 }
 
 func (m *model) reduce(msg tea.Msg) tea.Cmd {
@@ -171,9 +177,11 @@ func (m *model) updateFrame(msg tea.Msg) bool {
 	case printedMsg:
 		m.out.printing = false
 		m.out.started = true
+		m.watchdog.clearPrint()
 	case settledMsg:
 		if msg.n == m.out.settleN {
 			m.out.settling = false
+			m.watchdog.clearSettle()
 		}
 	case tea.ResumeMsg:
 		m.leaving = false

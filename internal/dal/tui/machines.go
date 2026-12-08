@@ -383,6 +383,8 @@ func (m *machineModel) selectMachine(machine Machine) tea.Cmd {
 	view.out.started, view.out.geometry = from.out.started, from.out.geometry
 	view.out.printing, view.out.frozen = false, tea.View{}
 	view.out.settling, view.out.settleN = from.out.settling, from.out.settleN
+	view.watchdog.clearPrint()
+	view.watchdog.syncSettleFrom(from.watchdog)
 	from.conn.foreground, view.conn.foreground = false, true
 	previous := m.active
 	m.active = to
