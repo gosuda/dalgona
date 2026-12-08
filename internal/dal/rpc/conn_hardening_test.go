@@ -548,3 +548,91 @@ func TestOutQueueHardeningAndReuse(t *testing.T) {
 	t.Run("notify and publish after close return closed pipe without slow client log", testOutQueueNotifyAfterClose)
 	t.Run("sustained push and pop reuses queue backing storage", testOutQueueBackingReuse)
 }
+
+func checkReplyLimitError(t *testing.T, err error) {
+	t.Helper()
+	var coded *RPCError
+	if !errors.As(err, &coded) || coded.Code != -32014 || coded.Message != "limit_exceeded" {
+		t.Fatalf("error = %v, want -32014 limit_exceeded", err)
+	}
+}
+
+func TestServerReplyFrameLimitKeepsConnectionAlive(t *testing.T) {
+	left, right := net.Pipe()
+	server := NewConn(t.Context(), left, func(_ context.Context, _ string, params jsontext.Value) (jsontext.Value, error) {
+		var p struct {
+			Size int `json:"size"`
+		}
+		if err := json.Unmarshal(params, &p); err != nil {
+			return nil, err
+		}
+		return json.Marshal(strings.Repeat("a", p.Size))
+	})
+	client := NewConn(t.Context(), right, nil)
+	closeRPCPair(t, server, right)
+	closeRPCPair(t, client, left)
+
+	envelopePrefix := `{"jsonrpc":"2.0","id":1,"result":""}`
+	exactMax := FrameLimit - 1 - len(envelopePrefix)
+	var got string
+	if err := client.Call(t.Context(), "echo", map[string]int{"size": exactMax}, &got); err != nil {
+		t.Fatalf("N-1 reply failed: %v", err)
+	}
+	if len(got) != exactMax {
+		t.Fatalf("N-1 reply length = %d, want %d", len(got), exactMax)
+	}
+
+	err := client.Call(t.Context(), "echo", map[string]int{"size": exactMax + 1}, &got)
+	checkReplyLimitError(t, err)
+
+	longID := strings.Repeat("k", 256)
+	err = client.CallID(t.Context(), longID, "echo", map[string]int{"size": FrameLimit - 200}, &got)
+	checkReplyLimitError(t, err)
+
+	if err := client.Call(t.Context(), "echo", map[string]int{"size": 4}, &got); err != nil || got != "aaaa" {
+		t.Fatalf("follow-up after reply limit = (%q, %v), want (aaaa, nil)", got, err)
+	}
+}
+
+func pushMockServerTasks(c *Conn, count int) {
+	c.reqMu.Lock()
+	defer c.reqMu.Unlock()
+	for range count {
+		c.pushServerTaskLocked(serverTask{tracked: &serverReq{conn: c}})
+	}
+}
+
+func popMockServerTasks(t *testing.T, c *Conn, count, round int) {
+	t.Helper()
+	for range count {
+		if _, ok := c.nextServerTask(); !ok {
+			t.Fatalf("round %d early empty before popping %d tasks", round, count)
+		}
+	}
+}
+
+func TestServerTaskQueueReusesBackingBuffer(t *testing.T) {
+	left, right := net.Pipe()
+	c := NewConn(t.Context(), left, nil)
+	closeRPCPair(t, c, right)
+
+	for round := range 20 {
+		pushMockServerTasks(c, 200)
+		popMockServerTasks(t, c, 100, round)
+		pushMockServerTasks(c, 150)
+		popMockServerTasks(t, c, 250, round)
+		c.reqMu.Lock()
+		qLen, qCap, bCap := len(c.reqQueue), cap(c.reqQueue), cap(c.reqBuf)
+		c.reqMu.Unlock()
+		if qLen != 0 || bCap == 0 || bCap > 2*ServerDispatchQueueSize || qCap != bCap {
+			t.Fatalf("round %d queue state len=%d cap=%d bufCap=%d", round, qLen, qCap, bCap)
+		}
+	}
+
+	_ = c.Close()
+	c.reqMu.Lock()
+	defer c.reqMu.Unlock()
+	if c.reqQueue != nil || c.reqBuf != nil {
+		t.Fatalf("close did not clear server queue: queue=%v buf=%v", c.reqQueue, c.reqBuf)
+	}
+}

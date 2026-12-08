@@ -554,10 +554,22 @@ func (c *Conn) tryAcceptServerTask(task serverTask) bool {
 		return true
 	}
 	if len(c.reqQueue) < ServerDispatchQueueSize {
-		c.reqQueue = append(c.reqQueue, task)
+		c.pushServerTaskLocked(task)
 		return true
 	}
 	return false
+}
+
+func (c *Conn) pushServerTaskLocked(task serverTask) {
+	if len(c.reqQueue) == cap(c.reqQueue) && cap(c.reqQueue) < cap(c.reqBuf) {
+		n := copy(c.reqBuf, c.reqQueue)
+		clear(c.reqBuf[n:cap(c.reqBuf)])
+		c.reqQueue = c.reqBuf[:n]
+	}
+	c.reqQueue = append(c.reqQueue, task)
+	if cap(c.reqQueue) > cap(c.reqBuf) {
+		c.reqBuf = c.reqQueue[:cap(c.reqQueue)]
+	}
 }
 
 func (c *Conn) runServerTasks(task serverTask) {
@@ -600,6 +612,7 @@ func (c *Conn) drainServerQueue() {
 	c.reqMu.Lock()
 	queued := slices.Clone(c.reqQueue)
 	clear(c.reqQueue)
+	clear(c.reqBuf)
 	c.reqQueue = nil
 	c.reqBuf = nil
 	c.reqMu.Unlock()
@@ -638,15 +651,28 @@ func (c *Conn) mayReply() bool {
 func (c *Conn) reply(id, result jsontext.Value, handlerErr error) {
 	response := envelope{JSONRPC: "2.0", ID: id, Result: result}
 	if handlerErr != nil {
-		failure := &wireError{Code: CodeInternal, Message: handlerErr.Error()}
-		if coded, ok := errors.AsType[*RPCError](handlerErr); ok {
-			failure = &wireError{Code: coded.Code, Message: coded.Message, Data: coded.Data}
-		}
-		response = envelope{JSONRPC: "2.0", ID: id, Error: failure}
+		response = errorEnvelope(id, handlerErr)
 	}
-	if err := c.enqueue(response, false); err != nil {
+	err := c.enqueue(response, false)
+	if handlerErr == nil && isLimitExceeded(err) {
+		err = c.enqueue(errorEnvelope(id, NativeKind(ErrorLimitExceeded)), false)
+	}
+	if err != nil {
 		c.abort(err)
 	}
+}
+
+func errorEnvelope(id jsontext.Value, handlerErr error) envelope {
+	failure := &wireError{Code: CodeInternal, Message: handlerErr.Error()}
+	if coded, ok := errors.AsType[*RPCError](handlerErr); ok {
+		failure = &wireError{Code: coded.Code, Message: coded.Message, Data: coded.Data}
+	}
+	return envelope{JSONRPC: "2.0", ID: id, Error: failure}
+}
+
+func isLimitExceeded(err error) bool {
+	data, ok := ErrorDataOf(err)
+	return ok && data.Kind == ErrorLimitExceeded
 }
 
 func (c *Conn) clientDispatchLoop() {
