@@ -19,6 +19,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
+	"github.com/gosuda/dalgona/internal/dal/tool/exec"
 )
 
 func waitThreadIdle(t *testing.T, thread *agent.Thread) {
@@ -216,8 +217,10 @@ func postgresAnswer() map[string]any {
 
 func TestServeQuestionTimedOutResolution(t *testing.T) {
 	t.Run("both windows receive timedOut at the timeout", func(t *testing.T) {
-		r := newDalgonaRig(t)
+		r := prepareDalgonaRig(t, exec.New())
 		synctest.Test(t, func(t *testing.T) {
+			r.t = t
+			r.openHost()
 			s := twoWindowThread(t, r)
 			results := askInBackground(s.ctx, s.thread)
 			<-s.first.requests
@@ -231,8 +234,10 @@ func TestServeQuestionTimedOutResolution(t *testing.T) {
 		})
 	})
 	t.Run("an answer one tick before expiry gives answered", func(t *testing.T) {
-		r := newDalgonaRig(t)
+		r := prepareDalgonaRig(t, exec.New())
 		synctest.Test(t, func(t *testing.T) {
+			r.t = t
+			r.openHost()
 			s := twoWindowThread(t, r)
 			results := askInBackground(s.ctx, s.thread)
 			<-s.first.requests
@@ -309,8 +314,10 @@ func openQuestions(t *testing.T, thread *agent.Thread) int {
 
 func TestServeQuestionRefusalAfterResubscribeDeclines(t *testing.T) {
 	t.Run("an error reply after the window resubscribed declines", func(t *testing.T) {
-		r := newDalgonaRig(t)
+		r := prepareDalgonaRig(t, exec.New())
 		synctest.Test(t, func(t *testing.T) {
+			r.t = t
+			r.openHost()
 			s := oneWindowThread(t, r)
 			results := askInBackground(s.ctx, s.thread)
 			s.first.awaitRequest(t)
@@ -324,8 +331,10 @@ func TestServeQuestionRefusalAfterResubscribeDeclines(t *testing.T) {
 		})
 	})
 	t.Run("a normal answer after the window resubscribed still gives answered", func(t *testing.T) {
-		r := newDalgonaRig(t)
+		r := prepareDalgonaRig(t, exec.New())
 		synctest.Test(t, func(t *testing.T) {
+			r.t = t
+			r.openHost()
 			s := oneWindowThread(t, r)
 			results := askInBackground(s.ctx, s.thread)
 			s.first.awaitRequest(t)
@@ -342,8 +351,10 @@ func TestServeQuestionRefusalAfterResubscribeDeclines(t *testing.T) {
 
 func TestServeQuestionRefusalBeforeResubscribeSurvives(t *testing.T) {
 	t.Run("a refusal given before the resubscribe still counts", func(t *testing.T) {
-		r := newDalgonaRig(t)
+		r := prepareDalgonaRig(t, exec.New())
 		synctest.Test(t, func(t *testing.T) {
+			r.t = t
+			r.openHost()
 			s := twoWindowThread(t, r)
 			results := askInBackground(s.ctx, s.thread)
 			s.first.awaitRequest(t)
@@ -363,8 +374,10 @@ func TestServeQuestionRefusalBeforeResubscribeSurvives(t *testing.T) {
 		})
 	})
 	t.Run("the other window can still answer after the first one resubscribed", func(t *testing.T) {
-		r := newDalgonaRig(t)
+		r := prepareDalgonaRig(t, exec.New())
 		synctest.Test(t, func(t *testing.T) {
+			r.t = t
+			r.openHost()
 			s := twoWindowThread(t, r)
 			results := askInBackground(s.ctx, s.thread)
 			s.first.awaitRequest(t)

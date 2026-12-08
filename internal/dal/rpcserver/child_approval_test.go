@@ -28,6 +28,13 @@ func newDalgonaRig(t *testing.T) *rig {
 
 func newDalgonaRigWithTools(t *testing.T, tools ...tool.Tool) *rig {
 	t.Helper()
+	r := prepareDalgonaRig(t, tools...)
+	r.openHost()
+	return r
+}
+
+func prepareDalgonaRig(t *testing.T, tools ...tool.Tool) *rig {
+	t.Helper()
 	r := &rig{t: t, home: t.TempDir(), cwd: t.TempDir(), llm: newFakeLLM(t)}
 	t.Setenv("DAL_HOME", r.home)
 	if resolved, err := filepath.EvalSymlinks(r.cwd); err == nil {
@@ -42,7 +49,7 @@ func newDalgonaRigWithTools(t *testing.T, tools ...tool.Tool) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, err := agent.NewHost(agent.HostConfig{
+	r.cfg = agent.HostConfig{
 		Journal: store, Auth: credentials, ProviderIDs: []string{"openai"},
 		Config: config.Config{
 			Home: r.home, Cwd: r.cwd, Model: "openai/gpt-test", Approval: config.ApprovalAsk, Sandbox: config.SandboxOff,
@@ -54,12 +61,7 @@ func newDalgonaRigWithTools(t *testing.T, tools ...tool.Tool) *rig {
 			return runner.NewLocal(filepath.Join(r.home, "sessions", id, "runs"))
 		},
 		Logger: slog.New(slog.DiscardHandler),
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = host.Close() })
-	r.host = host
 	return r
 }
 
