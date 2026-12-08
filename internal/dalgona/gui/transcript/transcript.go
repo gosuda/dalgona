@@ -216,7 +216,7 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 	}
 	defer func() { t.env.View = nil }()
 	t.env, t.palette = env, env.Theme.Palette()
-	t.ctrl = control{shaper: env.Shaper, palette: t.palette}
+	t.ctrl = control{shaper: env.Shaper, palette: t.palette, still: env.Still}
 	t.loader.begin(env.View)
 	t.level = t.verbosity(env)
 	size := gtx.Constraints.Max

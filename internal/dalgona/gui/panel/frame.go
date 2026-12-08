@@ -12,14 +12,13 @@ import (
 	"gioui.org/op"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const (
-	scrimAlpha   = 0xcc
 	compactSpan  = theme.Dp(256)
 	clearanceCut = 4
 )
@@ -60,10 +59,7 @@ func (f *Frame) Layout(gtx layout.Context, env shell.Env, c Content) layout.Dime
 		dismiss(env, c)
 	}
 	size := gtx.Constraints.Max
-	p := env.Theme.Palette()
-	scrim := p.Canvas
-	scrim.A = scrimAlpha
-	giodraw.FillRect(gtx, scrim, image.Rectangle{Max: size})
+	chrome.Scrim(gtx, env.Theme, false, image.Rectangle{Max: size})
 	access.Group(gtx, platform.SemanticNode{ID: "panel", Role: platform.RoleDialog, Name: c.Title}, access.Actions{}, func(gtx layout.Context) layout.Dimensions {
 		f.card(gtx, env, c)
 		return layout.Dimensions{Size: size}
@@ -82,8 +78,8 @@ func dismiss(env shell.Env, c Content) {
 }
 
 func clearance(gtx layout.Context, size image.Point) int {
-	spare := (min(size.X, size.Y) - dp(gtx, compactSpan)) / clearanceCut
-	return min(max(spare, dp(gtx, theme.Space2)), dp(gtx, theme.Space8))
+	spare := (min(size.X, size.Y) - chrome.Dp(gtx, compactSpan)) / clearanceCut
+	return min(max(spare, chrome.Dp(gtx, theme.Space2)), chrome.Dp(gtx, theme.Space8))
 }
 
 type cardParts struct {
@@ -94,14 +90,14 @@ type cardParts struct {
 func (f *Frame) card(gtx layout.Context, env shell.Env, c Content) {
 	size := gtx.Constraints.Max
 	margin := clearance(gtx, size)
-	pad := dp(gtx, theme.Space4)
-	spacing := dp(gtx, theme.Space3)
-	width := min(dp(gtx, theme.ModalMaxWidth), size.X-2*margin)
+	pad := chrome.Dp(gtx, theme.Space4)
+	spacing := chrome.Dp(gtx, theme.Space3)
+	width := min(chrome.Dp(gtx, theme.ModalMaxWidth), size.X-2*margin)
 	inner := gtx
 	inner.Constraints = layout.Constraints{Max: image.Pt(max(0, width-2*pad), size.Y)}
 	var parts cardParts
 	parts.title, parts.titleSize = recordSize(inner, func(gtx layout.Context) layout.Dimensions {
-		return drawText(gtx, env.Shaper, titleText(env.Theme.Palette()), c.Title)
+		return chrome.DrawText(gtx, env.Shaper, titleText(env.Theme.Palette()), c.Title)
 	})
 	room := size.Y - 2*margin - 2*pad - parts.titleSize.Y - 2*spacing
 	start := len(f.ring)
@@ -112,27 +108,24 @@ func (f *Frame) card(gtx layout.Context, env shell.Env, c Content) {
 	height := 2*pad + parts.titleSize.Y + parts.bodySize.Y + parts.footSize.Y + 2*spacing
 	origin := image.Pt((size.X-width)/2, max(0, (size.Y-height)/2))
 	defer op.Offset(origin).Push(gtx.Ops).Pop()
-	p := env.Theme.Palette()
 	box := image.Rectangle{Max: image.Pt(width, height)}
-	radius := dp(gtx, theme.RadiusCard)
-	giodraw.FillRRect(gtx, p.Surface, box, radius)
-	giodraw.StrokeRRect(gtx, p.Line, box, radius, dp(gtx, theme.BorderWidth))
+	chrome.PaintCard(gtx, env.Theme, box, chrome.Dp(gtx, theme.RadiusCard))
 	y := pad
-	giodraw.Place(gtx, image.Pt(pad, y), parts.title)
+	chrome.Place(gtx, image.Pt(pad, y), parts.title)
 	y += parts.titleSize.Y + spacing
-	giodraw.Place(gtx, image.Pt(pad, y), parts.body)
+	chrome.Place(gtx, image.Pt(pad, y), parts.body)
 	y += parts.bodySize.Y + spacing
-	giodraw.Place(gtx, image.Pt(pad+max(0, width-2*pad-parts.footSize.X), y), parts.footer)
+	chrome.Place(gtx, image.Pt(pad+max(0, width-2*pad-parts.footSize.X), y), parts.footer)
 }
 
 func recordSize(gtx layout.Context, w layout.Widget) (op.CallOp, image.Point) {
-	call, dims := giodraw.Record(gtx, w)
+	call, dims := chrome.Record(gtx, w)
 	return call, dims.Size
 }
 
 func (f *Frame) layoutBody(gtx layout.Context, c Content, room int) (op.CallOp, image.Point) {
 	gtx.Constraints = layout.Constraints{Min: image.Pt(gtx.Constraints.Max.X, 0), Max: image.Pt(gtx.Constraints.Max.X, max(0, room))}
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
 		return f.body.Layout(gtx, c.Rows, func(gtx layout.Context, i int) layout.Dimensions {
 			return access.Scrollable(gtx, &f.body, i, func(gtx layout.Context) layout.Dimensions {
 				if i == 0 {
@@ -163,7 +156,7 @@ func (f *Frame) footer(gtx layout.Context, env shell.Env, c Content) layout.Dime
 }
 
 func flow(gtx layout.Context, widgets []layout.Widget) layout.Dimensions {
-	spacing := dp(gtx, theme.Space3)
+	spacing := chrome.Dp(gtx, theme.Space3)
 	limit := gtx.Constraints.Max.X
 	child := gtx
 	child.Constraints.Min = image.Point{}
@@ -174,7 +167,7 @@ func flow(gtx layout.Context, widgets []layout.Widget) layout.Dimensions {
 	pieces := make([]piece, 0, len(widgets))
 	var x, y, line, width int
 	for _, w := range widgets {
-		call, dims := giodraw.Record(child, w)
+		call, dims := chrome.Record(child, w)
 		if x > 0 && x+dims.Size.X > limit {
 			x, y, line = 0, y+line+spacing, 0
 		}
@@ -184,7 +177,7 @@ func flow(gtx layout.Context, widgets []layout.Widget) layout.Dimensions {
 		width = max(width, x-spacing)
 	}
 	for _, pc := range pieces {
-		giodraw.Place(gtx, pc.at, pc.call)
+		chrome.Place(gtx, pc.at, pc.call)
 	}
 	return layout.Dimensions{Size: image.Pt(width, y+line)}
 }

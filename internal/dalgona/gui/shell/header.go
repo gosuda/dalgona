@@ -16,7 +16,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -132,18 +132,16 @@ func (s *Shell) header(gtx layout.Context, f frame) layout.Dimensions {
 	if s.open.Thread == "" {
 		return layout.Dimensions{}
 	}
-	compact := gtx.Constraints.Max.X <= dp(gtx, theme.StatusCompactWidth)
+	compact := gtx.Constraints.Max.X <= chrome.Dp(gtx, theme.StatusCompactWidth)
 	block, inline := logical(theme.Space4), logical(theme.Space6)
 	if compact {
 		block, inline = logical(theme.Space3), logical(theme.Space4)
 	}
-	return landmark(gtx, "", f.palette.Surface, func(gtx layout.Context) layout.Dimensions {
+	return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarBottom}, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		dims := layout.Inset{Top: block, Bottom: block, Left: inline, Right: inline}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: block, Bottom: block, Left: inline, Right: inline}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return s.headerContent(gtx, f, compact)
 		})
-		rule(gtx, f.palette.Line, dims.Size.X, dims.Size.Y-dp(gtx, theme.BorderWidth))
-		return dims
 	})
 }
 
@@ -158,8 +156,8 @@ func (s *Shell) headerContent(gtx layout.Context, f frame, compact bool) layout.
 		)
 	}
 	width := gtx.Constraints.Max.X
-	gap := dp(gtx, theme.Space6)
-	bandWidth := max(dp(gtx, theme.BandMinWidth), (width-gap-dp(gtx, theme.TitleBasis))/2)
+	gap := chrome.Dp(gtx, theme.Space6)
+	bandWidth := max(chrome.Dp(gtx, theme.BandMinWidth), (width-gap-chrome.Dp(gtx, theme.TitleBasis))/2)
 	titleWidth := max(0, width-gap-bandWidth)
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -213,9 +211,8 @@ func (s *Shell) titleText(gtx layout.Context, f frame) layout.Dimensions {
 	}
 	s.title.MaxLines = 2
 	s.title.LineHeightScale = theme.LeadingQuestion
-	st := textStyle{face: platform.TitleFace, weight: theme.WeightControl}
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-		return s.title.Layout(gtx, s.shaper, font(st), unit.Sp(theme.SizeHeading), giodraw.Material(gtx, p.Text), giodraw.Material(gtx, p.Tone))
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		return s.title.Layout(gtx, s.shaper, font(platform.TitleFace, theme.WeightControl), unit.Sp(theme.SizeHeading), chrome.Material(gtx, p.Text), chrome.Material(gtx, p.Tone))
 	})
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 	semantic.LabelOp(full).Add(gtx.Ops)
@@ -232,8 +229,8 @@ func (s *Shell) stateLine(gtx layout.Context, f frame) layout.Dimensions {
 		})
 	}
 	if line := endpointLine(f); line != "" {
-		st := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingCode, color: phaseColor(p, f.endpoint.Phase), maxLines: 1}
-		items = append(items, func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, st, line) })
+		st := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: phaseColor(p, f.endpoint.Phase), MaxLines: 1}
+		items = append(items, func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.shaper, st, line) })
 	}
 	items = append(items, func(gtx layout.Context) layout.Dimensions { return s.menuButton(gtx, f) })
 	return wrapRow(gtx, theme.Space3, items...)
@@ -269,7 +266,7 @@ func (s *Shell) dropdown(gtx layout.Context, f frame, toggle button, m menu) lay
 	}
 	card := op.Record(gtx.Ops)
 	func() {
-		defer op.Offset(image.Pt(0, dims.Size.Y+dp(gtx, theme.Space1))).Push(gtx.Ops).Pop()
+		defer op.Offset(image.Pt(0, dims.Size.Y+chrome.Dp(gtx, theme.Space1))).Push(gtx.Ops).Pop()
 		s.menuCard(gtx, f, m)
 	}()
 	op.Defer(gtx.Ops, card.Stop())
@@ -278,21 +275,22 @@ func (s *Shell) dropdown(gtx layout.Context, f frame, toggle button, m menu) lay
 
 func (s *Shell) menuCard(gtx layout.Context, f frame, m menu) layout.Dimensions {
 	p := f.palette
-	pad := dp(gtx, theme.Space2)
+	pad := chrome.Dp(gtx, theme.Space2)
 	inner := gtx
 	inner.Constraints.Min = image.Point{}
 	if !m.bounds.Empty() {
-		inner.Constraints.Max = image.Pt(max(0, m.bounds.Dx()-2*pad), max(dp(gtx, theme.ControlHeight), m.bounds.Max.Y-2*pad))
+		inner.Constraints.Max = image.Pt(max(0, m.bounds.Dx()-2*pad), max(chrome.Dp(gtx, theme.ControlHeight), m.bounds.Max.Y-2*pad))
 	}
 	wide := 0
 	for _, b := range m.items {
 		wide = max(wide, b.width(inner, s.shaper, p))
 	}
+	itemRadius := chrome.InnerRadiusDp(theme.RadiusCard, theme.Space2)
 	m.list.Axis = layout.Vertical
-	call, dims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
+	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 		return m.list.Layout(gtx, len(m.items), func(gtx layout.Context, i int) layout.Dimensions {
 			b := m.items[i]
-			b.wide = wide
+			b.wide, b.radius = wide, itemRadius
 			return access.Scrollable(gtx, m.list, i, func(gtx layout.Context) layout.Dimensions { return s.control(gtx, p, b) })
 		})
 	})
@@ -301,9 +299,8 @@ func (s *Shell) menuCard(gtx layout.Context, f frame, m menu) layout.Dimensions 
 		defer op.Offset(image.Pt(max(m.bounds.Min.X, min(0, m.bounds.Max.X-size.X)), 0)).Push(gtx.Ops).Pop()
 	}
 	card := image.Rectangle{Max: size}
-	giodraw.FillRRect(gtx, p.Surface, card, dp(gtx, theme.RadiusCard))
-	giodraw.StrokeRRect(gtx, p.Line, card, dp(gtx, theme.RadiusCard), dp(gtx, theme.BorderWidth))
-	giodraw.Place(gtx, image.Pt(pad, pad), call)
+	chrome.PaintCard(gtx, f.theme, card, chrome.Dp(gtx, theme.RadiusCard))
+	chrome.Place(gtx, image.Pt(pad, pad), call)
 	return layout.Dimensions{Size: size}
 }
 

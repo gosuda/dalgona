@@ -8,7 +8,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -107,7 +107,7 @@ func (s *shellState) layout(gtx layout.Context, d *Dock, env frame, look dockLoo
 	for _, r := range runs {
 		items = append(items, func(gtx layout.Context) layout.Dimensions { return s.row(gtx, env, look, r) })
 	}
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return column(gtx, theme.Space2, items...) })
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return column(gtx, theme.Space2, items...) })
 	region(gtx, shellRowsLabel, call, dims)
 	return dims
 }
@@ -124,8 +124,8 @@ func (s *shellState) row(gtx layout.Context, env frame, look dockLook, r state.S
 	output, _ := shellOutput(r.Output)
 	body := func(gtx layout.Context) layout.Dimensions {
 		st := small(look.palette.Text)
-		st.face = platform.CodeFace
-		return drawText(gtx, env.Shaper, st, previewLines(output, previewLineLimit))
+		st.Face, st.Tracking = platform.CodeFace, 0
+		return chrome.PaintText(gtx, env.Shaper, st, previewLines(output, previewLineLimit))
 	}
 	return column(gtx, theme.Space1, head, body)
 }
@@ -138,14 +138,16 @@ func (s *shellState) rowParts(env frame, look dockLook, r state.ShellRun, title,
 	parts := []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions {
 			st := small(look.palette.Text)
-			st.face = platform.CodeFace
-			return drawText(gtx, env.Shaper, st, title)
+			st.Face, st.Tracking = platform.CodeFace, 0
+			return chrome.PaintText(gtx, env.Shaper, st, title)
 		},
-		func(gtx layout.Context) layout.Dimensions { return drawText(gtx, env.Shaper, small(ink), status) },
+		func(gtx layout.Context) layout.Dimensions {
+			return chrome.PaintText(gtx, env.Shaper, small(ink), status)
+		},
 	}
 	if action, ok := s.action(r, title); ok {
 		parts = append(parts, func(gtx layout.Context) layout.Dimensions {
-			return action.layout(gtx, env.Shaper, look.palette, look.point)
+			return action.layout(gtx, look)
 		})
 	}
 	return parts

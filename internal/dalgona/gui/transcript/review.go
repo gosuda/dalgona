@@ -34,8 +34,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -548,16 +548,20 @@ func (t *Transcript) layoutReview(gtx layout.Context, env shell.Env, tv *state.T
 	event.Op(gtx.Ops, &r.focus)
 	pointer.CursorDefault.Add(gtx.Ops)
 	access.Group(gtx, platform.SemanticNode{ID: "full-text", Role: platform.RoleDialog, Name: "Full text"}, access.Actions{}, func(gtx layout.Context) layout.Dimensions {
-		inset := layout.UniformInset(unit.Dp(theme.Space4))
-		inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return r.titleBar(gtx, env) }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return r.findBar(gtx, env) }),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return r.body(gtx, env) }),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return r.footer(gtx, env) }),
-			)
-		})
-		return layout.Dimensions{Size: size}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return r.titleBar(gtx, env) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return r.findBar(gtx, env)
+				})
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return r.body(gtx, env)
+				})
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return r.footer(gtx, env) }),
+		)
 	})
 	r.focusOrder(gtx)
 }
@@ -596,11 +600,22 @@ func (r *reviewer) activateMount(gtx layout.Context, p *pane, tv *state.ThreadVi
 
 func (r *reviewer) titleBar(gtx layout.Context, env shell.Env) layout.Dimensions {
 	st := caption(r.t.palette.Text)
-	st.size = theme.SizeHeading
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return label(gtx, env.Shaper, st, "Full text") }),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return r.t.ctrl.button(gtx, &r.close, "Close", false) }),
-	)
+	st.Size = theme.SizeHeading
+	st.Tracking = theme.TrackingTitle
+	return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: env.Theme, Edge: chrome.BarBottom}, func(gtx layout.Context) layout.Dimensions {
+		inset := layout.Inset{Top: unit.Dp(theme.Space3), Bottom: unit.Dp(theme.Space3), Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}
+		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return label(gtx, env.Shaper, st, "Full text") }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Inset{Right: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return chrome.Keycap(gtx, env.Shaper, r.t.palette, "Esc")
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return r.t.ctrl.button(gtx, &r.close, "Close", false) }),
+			)
+		})
+	})
 }
 
 func (r *reviewer) findBar(gtx layout.Context, env shell.Env) layout.Dimensions {
@@ -625,28 +640,25 @@ func (r *reviewer) editor(gtx layout.Context, env shell.Env) layout.Dimensions {
 
 func (c control) findEditor(gtx layout.Context, ed *platform.Editor, id platform.NodeID, name string) layout.Dimensions {
 	p := c.palette
-	textColor := op.Record(gtx.Ops)
-	paint.ColorOp{Color: p.Text}.Add(gtx.Ops)
-	textMaterial := textColor.Stop()
-	selectColor := op.Record(gtx.Ops)
 	sel := p.AccentText
 	sel.A = 0x48
-	paint.ColorOp{Color: sel}.Add(gtx.Ops)
-	selectMaterial := selectColor.Stop()
-	macro := op.Record(gtx.Ops)
-	dims := layout.UniformInset(unit.Dp(theme.Space2)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		semantic.LabelOp(name).Add(gtx.Ops)
-		return ed.Layout(gtx, platform.EditorStyle{
-			Shaper: c.shaper, Font: giofont.Font{Typeface: platform.ProseFace}, Size: unit.Sp(theme.SizeSmall),
-			Text: textMaterial, Selection: selectMaterial,
+	textMaterial := chrome.Material(gtx, p.Text)
+	selectMaterial := chrome.Material(gtx, sel)
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.UniformInset(unit.Dp(theme.Space2)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			semantic.LabelOp(name).Add(gtx.Ops)
+			return ed.Layout(gtx, platform.EditorStyle{
+				Shaper: c.shaper, Font: giofont.Font{Typeface: platform.ProseFace}, Size: unit.Sp(theme.SizeSmall),
+				Text: textMaterial, Selection: selectMaterial,
+			})
 		})
 	})
-	call := macro.Stop()
-	radius := dp(gtx, theme.RadiusEdit)
-	paint.FillShape(gtx.Ops, p.Canvas, clip.UniformRRect(image.Rectangle{Max: dims.Size}, radius).Op(gtx.Ops))
-	giodraw.StrokeRRect(gtx, p.Strong, image.Rectangle{Max: dims.Size}, radius, dp(gtx, theme.BorderWidth))
+	radius := chrome.Dp(gtx, chrome.InnerRadiusDp(theme.RadiusCard, theme.Space2))
+	bounds := image.Rectangle{Max: dims.Size}
+	chrome.FillRRect(gtx, p.Canvas, bounds, radius)
+	chrome.StrokeRRect(gtx, p.Strong, bounds, radius, dp(gtx, theme.BorderWidth))
 	call.Add(gtx.Ops)
-	access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{
+	access.Add(gtx, bounds, platform.SemanticNode{
 		ID: id, Role: platform.RoleTextField, Name: name, Action: "edit",
 	}, access.Actions{Editor: ed})
 	if gtx.Focused(ed.Tag()) {
@@ -767,27 +779,32 @@ func (r *reviewer) footer(gtx layout.Context, env shell.Env) layout.Dimensions {
 	r.mu.Lock()
 	status := r.status
 	r.mu.Unlock()
-	return layout.Inset{Top: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				if status == "" {
-					return layout.Dimensions{}
-				}
-				return label(gtx, env.Shaper, caption(r.t.palette.Dim), status)
-			}),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{}.Layout(gtx,
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return r.t.ctrl.button(gtx, &r.copyAll, "Copy all", r.running("copy"))
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-							return r.t.ctrl.button(gtx, &r.export, "Export", r.running("export"))
-						})
-					}),
-				)
-			}),
-		)
+	return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: env.Theme, Edge: chrome.BarTop}, func(gtx layout.Context) layout.Dimensions {
+		inset := layout.Inset{Top: unit.Dp(theme.Space3), Bottom: unit.Dp(theme.Space3), Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}
+		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					if status == "" {
+						return layout.Dimensions{}
+					}
+					return layout.Inset{Bottom: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return label(gtx, env.Shaper, caption(r.t.palette.Dim), status)
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{}.Layout(gtx,
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return r.t.ctrl.button(gtx, &r.copyAll, "Copy all", r.running("copy"))
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return layout.Inset{Left: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+								return r.t.ctrl.button(gtx, &r.export, "Export", r.running("export"))
+							})
+						}),
+					)
+				}),
+			)
+		})
 	})
 }
 

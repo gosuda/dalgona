@@ -11,7 +11,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -157,20 +157,20 @@ func (d *Dock) commandBlock(ps paints, command, cwd string) layout.Widget {
 		width := gtx.Constraints.Max.X
 		inner := sized(gtx)
 		inner.Constraints.Max.X = max(0, width-bar-2*padI)
-		call, dims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
+		call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 			return column(gtx, theme.DirectoryMargin,
 				func(gtx layout.Context) layout.Dimensions {
 					st := mono(ps.palette.Text, theme.SizeDisplay)
-					st.weight, st.leading = theme.WeightTitle, theme.LeadingCommand
+					st.Weight, st.Leading = theme.WeightTitle, theme.LeadingCommand
 					return semanticText(gtx, ps, st, platform.SemanticNode{ID: "command", Name: "Command", Value: command, Role: platform.RoleCode})
 				},
 				d.directory(ps, cwd),
 			)
 		})
 		size := image.Pt(width, max(dp(gtx, theme.CommandMinHeight), dims.Size.Y+2*padB))
-		giodraw.FillRect(gtx, ps.palette.Tone, image.Rectangle{Max: size})
-		giodraw.FillRect(gtx, ps.palette.Text, image.Rect(0, 0, bar, size.Y))
-		giodraw.Place(gtx, image.Pt(bar+padI, (size.Y-dims.Size.Y)/2), call)
+		chrome.FillRect(gtx, ps.palette.Tone, image.Rectangle{Max: size})
+		chrome.FillRect(gtx, ps.palette.Text, image.Rect(0, 0, bar, size.Y))
+		chrome.Place(gtx, image.Pt(bar+padI, (size.Y-dims.Size.Y)/2), call)
 		return layout.Dimensions{Size: size}
 	}
 }
@@ -181,7 +181,7 @@ func (d *Dock) directory(ps paints, cwd string) layout.Widget {
 	}
 	return func(gtx layout.Context) layout.Dimensions {
 		st := mono(ps.palette.Dim, theme.SizeSmall)
-		st.leading = theme.LeadingDirectory
+		st.Leading = theme.LeadingDirectory
 		return semanticText(gtx, ps, st, platform.SemanticNode{ID: "workspace", Name: "Workspace", Value: cwd, Role: platform.RoleDocument})
 	}
 }
@@ -197,7 +197,7 @@ func (d *Dock) reason(ps paints, text string) layout.Widget {
 	}
 }
 
-func semanticText(gtx layout.Context, ps paints, st textStyle, n platform.SemanticNode) layout.Dimensions {
+func semanticText(gtx layout.Context, ps paints, st chrome.TextStyle, n platform.SemanticNode) layout.Dimensions {
 	dims := drawText(gtx, ps.shaper, st, n.Value)
 	access.Add(gtx, image.Rectangle{Max: dims.Size}, n, access.Actions{})
 	return dims
@@ -250,7 +250,7 @@ func (d *Dock) consequence(ps paints, choice, description, effect string) layout
 			return column(gtx, theme.Space1,
 				func(gtx layout.Context) layout.Dimensions {
 					st := prose(ps.palette.Text)
-					st.weight = theme.WeightTitle
+					st.Weight = theme.WeightTitle
 					return drawText(gtx, ps.shaper, st, choice)
 				},
 				func(gtx layout.Context) layout.Dimensions {

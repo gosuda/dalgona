@@ -11,8 +11,8 @@ import (
 
 	"gioui.org/layout"
 
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -139,11 +139,11 @@ func (p *chipPicture) drop(sup *figure.Supervisor) {
 }
 
 func (img *chipImage) thumbnail(gtx layout.Context, palette theme.Palette, name string) layout.Dimensions {
-	side := dp(gtx, chipThumbnailSize)
+	side := chrome.Dp(gtx, chipThumbnailSize)
 	box := gtx.Constraints.Constrain(image.Pt(side, side))
 	gtx.Constraints = layout.Exact(box)
 	if img.thumb.paint == nil {
-		giodraw.FillRRect(gtx, palette.Tone, image.Rectangle{Max: box}, dp(gtx, theme.RadiusTag))
+		chrome.FillRRect(gtx, palette.Tone, image.Rectangle{Max: box}, chrome.Dp(gtx, theme.RadiusTag))
 		return layout.Dimensions{Size: box}
 	}
 	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {

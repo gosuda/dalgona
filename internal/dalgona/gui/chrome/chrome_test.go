@@ -1,0 +1,386 @@
+//go:build gui
+
+package chrome
+
+import (
+	"image"
+	"image/color"
+	"math"
+	"slices"
+	"testing"
+	"time"
+
+	"gioui.org/f32"
+	"gioui.org/io/input"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+	"gioui.org/op"
+	"gioui.org/text"
+	"gioui.org/unit"
+	"gioui.org/widget"
+
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
+)
+
+var allThemes = []theme.Name{theme.Night, theme.SoftNight, theme.Day, theme.SoftDay}
+
+type testRig struct {
+	t      *testing.T
+	router *input.Router
+	shaper *text.Shaper
+	now    time.Time
+	size   image.Point
+}
+
+func newRig(t *testing.T) *testRig {
+	t.Helper()
+	shaper, err := platform.NewShaper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &testRig{
+		t:      t,
+		router: new(input.Router),
+		shaper: shaper,
+		now:    time.Unix(1_800_000_000, 0),
+		size:   image.Pt(600, 400),
+	}
+}
+
+func (r *testRig) frame(w layout.Widget) (layout.Dimensions, bool) {
+	ops := new(op.Ops)
+	gtx := layout.Context{
+		Ops:         ops,
+		Now:         r.now,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Constraints{Max: r.size},
+		Source:      r.router.Source(),
+	}
+	dims := w(gtx)
+	r.router.Frame(ops)
+	_, woke := r.router.WakeupTime()
+	return dims, woke
+}
+
+func compositeOver(fg, bg color.NRGBA) color.NRGBA {
+	a := float64(fg.A) / 255
+	blend := func(f, b uint8) uint8 {
+		return uint8(math.Round(float64(f)*a + float64(b)*(1-a)))
+	}
+	return color.NRGBA{R: blend(fg.R, bg.R), G: blend(fg.G, bg.G), B: blend(fg.B, bg.B), A: 255}
+}
+
+func luminance(c color.NRGBA) float64 {
+	linear := func(v uint8) float64 {
+		s := float64(v) / 255
+		if s <= 0.03928 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*linear(c.R) + 0.7152*linear(c.G) + 0.0722*linear(c.B)
+}
+
+func contrastRatio(a, b color.NRGBA) float64 {
+	la, lb := luminance(a), luminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+func assertSettledFrames(t *testing.T, r *testRig, draw layout.Widget, gotScale *float32, want float32) {
+	t.Helper()
+	for i := range 5 {
+		r.now = r.now.Add(16 * time.Millisecond)
+		_, woke := r.frame(draw)
+		if woke || *gotScale != want {
+			t.Fatalf("settled frame %d: woke=%v scale=%v, want false and %v", i, woke, *gotScale, want)
+		}
+	}
+}
+
+func assertInterpolating(t *testing.T, r *testRig, draw layout.Widget, gotScale *float32, label string) {
+	t.Helper()
+	r.now = r.now.Add(theme.MotionQuick / 3)
+	_, woke := r.frame(draw)
+	if !woke || *gotScale <= theme.PressScale || *gotScale >= 1 {
+		t.Fatalf("%s: woke=%v scale=%v, want true and strictly between %v and 1", label, woke, *gotScale, theme.PressScale)
+	}
+}
+
+func TestPressScaleAnimatesThenStopsInvalidating(t *testing.T) {
+	r := newRig(t)
+	var click widget.Clickable
+	var lastScale float32
+	draw := func(gtx layout.Context) layout.Dimensions {
+		return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			lastScale = PressScale(gtx, &click, false, false)
+			return TextButtonFace(gtx, r.shaper, TextButton{
+				Click: &click, Label: "Save", Kind: ButtonPoint, Palette: theme.Night.Palette(), Hue: theme.Night.Point("t1"),
+			})
+		})
+	}
+	dims, woke := r.frame(draw)
+	if woke || lastScale != 1 {
+		t.Fatalf("idle button: woke=%v scale=%v, want false and 1", woke, lastScale)
+	}
+	center := f32.Pt(float32(dims.Size.X)/2, float32(dims.Size.Y)/2)
+	r.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: center})
+	if _, woke := r.frame(draw); !woke {
+		t.Fatal("press start did not request animation frame")
+	}
+	assertInterpolating(t, r, draw, &lastScale, "mid-press")
+	r.now = r.now.Add(theme.MotionQuick)
+	assertSettledFrames(t, r, draw, &lastScale, theme.PressScale)
+	r.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: center})
+	if _, woke := r.frame(draw); !woke {
+		t.Fatal("release start did not request animation frame")
+	}
+	assertInterpolating(t, r, draw, &lastScale, "mid-release")
+	r.now = r.now.Add(theme.MotionQuick)
+	assertSettledFrames(t, r, draw, &lastScale, 1)
+}
+
+func checkPressInactive(t *testing.T, name string, disabled, still bool) {
+	t.Helper()
+	r := newRig(t)
+	var click widget.Clickable
+	var scale float32
+	draw := func(gtx layout.Context) layout.Dimensions {
+		return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			scale = PressScale(gtx, &click, disabled, still)
+			return TextButtonFace(gtx, r.shaper, TextButton{
+				Click: &click, Label: "Run", Kind: ButtonSecondary, Disabled: disabled, Still: still, Palette: theme.Night.Palette(),
+			})
+		})
+	}
+	dims, _ := r.frame(draw)
+	center := f32.Pt(float32(dims.Size.X)/2, float32(dims.Size.Y)/2)
+	r.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: center})
+	if _, woke := r.frame(draw); woke || scale != 1 {
+		t.Fatalf("press under %s: woke=%v scale=%v, want false and 1", name, woke, scale)
+	}
+	r.now = r.now.Add(32 * time.Millisecond)
+	r.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: center})
+	if _, woke := r.frame(draw); woke || scale != 1 {
+		t.Fatalf("release under %s: woke=%v scale=%v, want false and 1", name, woke, scale)
+	}
+}
+
+func checkHoverIdle(t *testing.T) {
+	t.Helper()
+	r := newRig(t)
+	var click widget.Clickable
+	draw := func(gtx layout.Context) layout.Dimensions {
+		return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return TextButtonFace(gtx, r.shaper, TextButton{
+				Click: &click, Label: "Close", Kind: ButtonQuiet, Palette: theme.Night.Palette(),
+			})
+		})
+	}
+	dims, _ := r.frame(draw)
+	center := f32.Pt(float32(dims.Size.X)/2, float32(dims.Size.Y)/2)
+	r.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: center})
+	if _, woke := r.frame(draw); !click.Hovered() || woke {
+		t.Fatalf("hovered=%v woke=%v, want true and false", click.Hovered(), woke)
+	}
+	for i := range 4 {
+		r.now = r.now.Add(16 * time.Millisecond)
+		if _, woke := r.frame(draw); woke {
+			t.Fatalf("quiescent hover frame %d requested wakeup", i)
+		}
+	}
+}
+
+func TestPressScaleRespectsReducedMotionDisabledAndHoverIdle(t *testing.T) {
+	t.Run("reduced motion", func(t *testing.T) { checkPressInactive(t, "reduced motion", false, true) })
+	t.Run("disabled", func(t *testing.T) { checkPressInactive(t, "disabled", true, false) })
+	t.Run("hover requests no polling frames", checkHoverIdle)
+}
+
+func TestFrostedAndHoverSurfacesMeetWCAGContrast(t *testing.T) {
+	for _, name := range allThemes {
+		p := name.Palette()
+		checkFrostedTheme(t, name, p)
+		checkOpaqueFallbacks(t, name)
+		checkButtonsContrast(t, name, p)
+		if cr := contrastRatio(p.Text, p.Tone); cr < 4.5 {
+			t.Errorf("theme %d keycap contrast %.2f < 4.5", name, cr)
+		}
+	}
+}
+
+func checkFrostedTheme(t *testing.T, name theme.Name, p theme.Palette) {
+	t.Helper()
+	fill := FrostedFill(name, false)
+	if fill.A == 255 {
+		t.Fatalf("theme %d frosted fill is opaque", name)
+	}
+	if FrostedBlur(name, false) != theme.ChromeBlur {
+		t.Fatalf("theme %d frosted blur = %v, want %v", name, FrostedBlur(name, false), theme.ChromeBlur)
+	}
+	underlays := []color.NRGBA{p.Canvas, p.Surface, p.Tone, p.Text}
+	textRoles := []color.NRGBA{p.Text, p.Dim, p.FailedText, p.AddedText, p.WarningText, p.AccentText}
+	for _, under := range underlays {
+		ground := compositeOver(fill, under)
+		for _, ink := range textRoles {
+			if cr := contrastRatio(ink, ground); cr < 4.5 {
+				t.Errorf("theme %d frosted over %v: ink %v contrast %.2f < 4.5", name, under, ink, cr)
+			}
+		}
+		if cr := contrastRatio(p.Strong, ground); cr < 3.0 {
+			t.Errorf("theme %d frosted over %v: strong edge contrast %.2f < 3.0", name, under, cr)
+		}
+	}
+}
+
+func checkOpaqueFallbacks(t *testing.T, name theme.Name) {
+	t.Helper()
+	hc := name.WithHighContrast()
+	if !IsHighContrast(hc) || IsHighContrast(name) {
+		t.Fatalf("IsHighContrast mismatch for theme %d", name)
+	}
+	for _, pair := range []struct {
+		n      theme.Name
+		opaque bool
+	}{
+		{name, true},
+		{hc, false},
+		{hc, true},
+	} {
+		if !OpaqueChrome(pair.n, pair.opaque) {
+			t.Errorf("OpaqueChrome(%d, %v) = false, want true", pair.n, pair.opaque)
+		}
+		if got := FrostedFill(pair.n, pair.opaque); got.A != 255 {
+			t.Errorf("FrostedFill(%d, %v).A = %d, want 255", pair.n, pair.opaque, got.A)
+		}
+		if got := FrostedBlur(pair.n, pair.opaque); got != 0 {
+			t.Errorf("FrostedBlur(%d, %v) = %v, want 0", pair.n, pair.opaque, got)
+		}
+		if got := ScrimFill(pair.n, pair.opaque); got.A != 255 {
+			t.Errorf("ScrimFill(%d, %v).A = %d, want 255", pair.n, pair.opaque, got.A)
+		}
+	}
+}
+
+func checkButtonsContrast(t *testing.T, name theme.Name, p theme.Palette) {
+	t.Helper()
+	kinds := []ButtonKind{ButtonQuiet, ButtonSecondary, ButtonPoint, ButtonDestructive, ButtonDecision}
+	threads := []string{"a", "b", "c", "d", "thread-0", "thread-1", "thread-2", "thread-3"}
+	for _, id := range threads {
+		hue := name.Point(id)
+		for _, kind := range kinds {
+			checkButtonKindContrast(t, name, kind, p, hue)
+		}
+	}
+}
+
+func checkButtonKindContrast(t *testing.T, name theme.Name, kind ButtonKind, p theme.Palette, hue theme.Hue) {
+	t.Helper()
+	for _, hovered := range []bool{false, true} {
+		look := ResolveButtonLook(kind, false, hovered, p, hue)
+		bg := buttonGround(p.Surface, look)
+		if cr := contrastRatio(look.Ink, bg); cr < 4.5 {
+			t.Errorf("theme %d kind %d hovered=%v: contrast %.2f < 4.5", name, kind, hovered, cr)
+		}
+	}
+}
+
+func buttonGround(surface color.NRGBA, look ButtonLook) color.NRGBA {
+	bg := surface
+	if look.Fill.A > 0 {
+		bg = compositeOver(look.Fill, bg)
+	}
+	if look.HoverOverlay.A > 0 {
+		bg = compositeOver(look.HoverOverlay, bg)
+	}
+	return bg
+}
+
+func TestConcentricCornerRadii(t *testing.T) {
+	if got := InnerRadius(12, 8); got != 4 {
+		t.Fatalf("InnerRadius(12, 8) = %d, want 4", got)
+	}
+	if got := InnerRadius(8, 12); got != 0 {
+		t.Fatalf("InnerRadius(8, 12) = %d, want 0", got)
+	}
+	if got := InnerRadiusDp(theme.RadiusCard, theme.Space2); got != theme.RadiusEdit {
+		t.Fatalf("InnerRadiusDp(RadiusCard, Space2) = %v, want %v", got, theme.RadiusEdit)
+	}
+	if got := OuterRadius(10, 3); got != 13 {
+		t.Fatalf("OuterRadius(10, 3) = %d, want 13", got)
+	}
+	if got := OuterRadius(0, 3); got != 0 {
+		t.Fatalf("OuterRadius(0, 3) = %d, want 0", got)
+	}
+}
+
+func TestOpticalTrackingChangesMeasuredWidth(t *testing.T) {
+	if TrackingFor(theme.SizeDisplay) != theme.TrackingDisplay ||
+		TrackingFor(theme.SizeTitle) != theme.TrackingDisplay ||
+		TrackingFor(theme.SizeHeading) != theme.TrackingTitle ||
+		TrackingFor(theme.SizeBody) != theme.TrackingBody ||
+		TrackingFor(theme.SizeCaption) != theme.TrackingCaption {
+		t.Fatal("TrackingFor does not match registered theme tracking tokens")
+	}
+	r := newRig(t)
+	p := theme.Night.Palette()
+	measure := func(size theme.Sp, tracking float32) int {
+		dims, _ := r.frame(func(gtx layout.Context) layout.Dimensions {
+			return PaintText(gtx, r.shaper, TextStyle{
+				Face: platform.TitleFace, Weight: theme.WeightTitle, Size: size,
+				Leading: theme.LeadingCardTitle, Tracking: tracking, Color: p.Text, MaxLines: 1,
+			}, "Confirm the change to this thread")
+		})
+		return dims.Size.X
+	}
+	baseDisplay := measure(theme.SizeTitle, 0)
+	tightDisplay := measure(theme.SizeTitle, theme.TrackingDisplay)
+	if tightDisplay >= baseDisplay {
+		t.Fatalf("negative display tracking did not tighten width: tracked=%d base=%d", tightDisplay, baseDisplay)
+	}
+	baseCaption := measure(theme.SizeCaption, 0)
+	wideCaption := measure(theme.SizeCaption, theme.TrackingCaption)
+	if wideCaption <= baseCaption {
+		t.Fatalf("positive caption tracking did not widen width: tracked=%d base=%d", wideCaption, baseCaption)
+	}
+}
+
+func TestChromeSurfacesAndKeycapsRenderWithoutIdleFrames(t *testing.T) {
+	r := newRig(t)
+	p := theme.Night.Palette()
+	dims, woke := r.frame(func(gtx layout.Context) layout.Dimensions {
+		return Card(gtx, theme.Night, theme.RadiusCard, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return FrostedBar(gtx, BarStyle{Theme: theme.Night, Edge: BarBottom}, func(gtx layout.Context) layout.Dimensions {
+						return KeySequence(gtx, r.shaper, p, "Ctrl+X, Ctrl+C, Ctrl+V")
+					})
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return InlineKeycap(gtx, r.shaper, p.Text, "esc")
+				}),
+			)
+		})
+	})
+	if dims.Size.X == 0 || dims.Size.Y == 0 {
+		t.Fatalf("empty chrome render: %v", dims.Size)
+	}
+	if woke {
+		t.Fatal("static chrome surface requested an idle frame")
+	}
+	nodes := r.router.AppendSemantics(nil)
+	var labels []string
+	for _, n := range nodes {
+		if n.Desc.Label != "" {
+			labels = append(labels, n.Desc.Label)
+		}
+	}
+	for _, want := range []string{"Ctrl+X", "Ctrl+C", "Ctrl+V", "esc"} {
+		if !slices.Contains(labels, want) {
+			t.Errorf("missing keycap semantic label %q among %v", want, labels)
+		}
+	}
+}

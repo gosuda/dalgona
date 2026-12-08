@@ -12,7 +12,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/text"
 
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -32,22 +32,22 @@ type tagDraw struct {
 
 func drawTag(gtx layout.Context, a tagDraw) layout.Dimensions {
 	p := a.name.Palette()
-	st := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeSmall, leading: theme.LeadingTight, color: p.Dim, maxLines: 1}
+	st := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeSmall, Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: p.Dim, MaxLines: 1}
 	if a.tag.Word == Failed {
-		st.weight, st.color = theme.WeightStrong, p.FailedText
-		return labelled(gtx, a.tag.Label(), func(gtx layout.Context) layout.Dimensions { return paintText(gtx, a.shaper, st, a.tag.Label()) })
+		st.Weight, st.Color = theme.WeightStrong, p.FailedText
+		return labelled(gtx, a.tag.Label(), func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, a.shaper, st, a.tag.Label()) })
 	}
 	var fill color.NRGBA
 	switch {
 	case a.tag.Word == Offline:
-		st.color = p.WarningText
+		st.Color = p.WarningText
 	case a.tag.Word == Working && a.tag.Point:
-		fill, st.color = a.hue.Fill, a.hue.Ink
+		fill, st.Color = a.hue.Fill, a.hue.Ink
 	}
 	return labelled(gtx, a.tag.Label(), func(gtx layout.Context) layout.Dimensions {
 		return tagBox(gtx, fill, func(gtx layout.Context) layout.Dimensions {
 			if a.tag.Word != Working {
-				return paintText(gtx, a.shaper, st, a.tag.Label())
+				return chrome.PaintText(gtx, a.shaper, st, a.tag.Label())
 			}
 			return liveContent(gtx, st, a)
 		})
@@ -55,20 +55,20 @@ func drawTag(gtx layout.Context, a tagDraw) layout.Dimensions {
 }
 
 func tagBox(gtx layout.Context, fill color.NRGBA, content layout.Widget) layout.Dimensions {
-	pad := dp(gtx, theme.Space2)
+	pad := chrome.Dp(gtx, theme.Space2)
 	inner := gtx
 	inner.Constraints.Min = image.Point{}
 	inner.Constraints.Max.X = max(0, gtx.Constraints.Max.X-2*pad)
-	call, dims := giodraw.Record(inner, content)
-	size := image.Pt(max(dp(gtx, theme.TagMinWidth), dims.Size.X+2*pad), max(dp(gtx, theme.TagHeight), dims.Size.Y))
+	call, dims := chrome.Record(inner, content)
+	size := image.Pt(max(chrome.Dp(gtx, theme.TagMinWidth), dims.Size.X+2*pad), max(chrome.Dp(gtx, theme.TagHeight), dims.Size.Y))
 	if fill.A > 0 {
-		giodraw.FillRRect(gtx, fill, image.Rectangle{Max: size}, dp(gtx, theme.RadiusTag))
+		chrome.FillRRect(gtx, fill, image.Rectangle{Max: size}, chrome.Dp(gtx, theme.RadiusTag))
 	}
-	giodraw.Place(gtx, image.Pt(pad, (size.Y-dims.Size.Y)/2), call)
+	chrome.Place(gtx, image.Pt(pad, (size.Y-dims.Size.Y)/2), call)
 	return layout.Dimensions{Size: size}
 }
 
-func liveContent(gtx layout.Context, st textStyle, a tagDraw) layout.Dimensions {
+func liveContent(gtx layout.Context, st chrome.TextStyle, a tagDraw) layout.Dimensions {
 	t := a.tag
 	clock := liveClock(gtx.Now, t)
 	alpha := float32(1)
@@ -83,8 +83,8 @@ func liveContent(gtx layout.Context, st textStyle, a tagDraw) layout.Dimensions 
 		alpha = breath(gtx.Now)
 	}
 	return row(gtx, theme.Space2,
-		func(gtx layout.Context) layout.Dimensions { return dot(gtx, st.color, alpha) },
-		func(gtx layout.Context) layout.Dimensions { return paintText(gtx, a.shaper, st, t.Label()) },
+		func(gtx layout.Context) layout.Dimensions { return dot(gtx, st.Color, alpha) },
+		func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, a.shaper, st, t.Label()) },
 		func(gtx layout.Context) layout.Dimensions { return elapsedField(gtx, a.shaper, st, clock) },
 	)
 }
@@ -99,22 +99,23 @@ func liveClock(now time.Time, t Tag) string {
 	return formatDuration(max(0, now.Sub(t.Started)).Truncate(time.Second))
 }
 
-func elapsedField(gtx layout.Context, shaper *text.Shaper, st textStyle, clock string) layout.Dimensions {
+func elapsedField(gtx layout.Context, shaper *text.Shaper, st chrome.TextStyle, clock string) layout.Dimensions {
+	st.Tracking = 0
 	widthGtx := gtx
 	widthGtx.Constraints.Min = image.Point{}
-	_, digits := giodraw.Record(widthGtx, func(gtx layout.Context) layout.Dimensions {
-		return paintText(gtx, shaper, st, strings.Repeat("0", theme.ElapsedWidthChars))
+	_, digits := chrome.Record(widthGtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.PaintText(gtx, shaper, st, strings.Repeat("0", theme.ElapsedWidthChars))
 	})
 	field := gtx
 	field.Constraints.Min.X = min(digits.Size.X, gtx.Constraints.Max.X)
-	st.align = text.End
-	return paintText(field, shaper, st, clock)
+	st.Align = text.End
+	return chrome.PaintText(field, shaper, st, clock)
 }
 
 func dot(gtx layout.Context, c color.NRGBA, alpha float32) layout.Dimensions {
-	size := dp(gtx, theme.DotSize)
+	size := chrome.Dp(gtx, theme.DotSize)
 	c.A = uint8(float32(c.A) * alpha)
-	giodraw.FillRRect(gtx, c, image.Rect(0, 0, size, size), size/2)
+	chrome.FillRRect(gtx, c, image.Rect(0, 0, size, size), size/2)
 	return layout.Dimensions{Size: image.Pt(size, size)}
 }
 

@@ -13,6 +13,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -422,14 +423,14 @@ func (n *noticeStack) channel(gtx layout.Context, s *Shell, f frame, failures bo
 
 func (n *noticeStack) row(gtx layout.Context, s *Shell, f frame, e noticeEntry) layout.Dimensions {
 	p := f.palette
-	st := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingCode, color: p.Text}
+	st := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: p.Text}
 	if e.failure {
-		st.color = p.FailedText
+		st.Color = p.FailedText
 	}
 	c := n.controls(e.id)
 	items := []layout.Widget{func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, dp(gtx, theme.TranscriptMaxWidth))
-		return drawText(gtx, s.shaper, st, e.text)
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, chrome.Dp(gtx, theme.TranscriptMaxWidth))
+		return chrome.DrawText(gtx, s.shaper, st, e.text)
 	}}
 	for _, a := range e.actions {
 		items = append(items, func(gtx layout.Context) layout.Dimensions {

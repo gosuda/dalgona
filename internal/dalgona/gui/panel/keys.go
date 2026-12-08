@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/layout"
 
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
@@ -139,8 +140,10 @@ func (k *keyPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 
 func keyLine(s *scene, r keyRow) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Alignment: layout.Baseline}.Layout(gtx,
-			layout.Flexed(1, s.code(r.keys)),
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return chrome.KeySequence(gtx, s.env.Shaper, s.env.Theme.Palette(), r.keys)
+			}),
 			layout.Flexed(2, s.para(r.action)),
 		)
 	}

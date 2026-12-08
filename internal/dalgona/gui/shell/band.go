@@ -17,7 +17,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -193,7 +193,7 @@ func (b *band) update(gtx layout.Context, values bandValues, open func(string, *
 func (b *band) layout(gtx layout.Context, s *Shell, name theme.Name, values bandValues, compact bool) layout.Dimensions {
 	model := func(gtx layout.Context) layout.Dimensions {
 		s.focus.drawn(gtx, &b.model)
-		return b.modelButton(gtx, s.shaper, name, values)
+		return b.modelButton(gtx, s.shaper, name, s.still, values)
 	}
 	item := func(it bandItem) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
@@ -205,7 +205,7 @@ func (b *band) layout(gtx layout.Context, s *Shell, name theme.Name, values band
 		width := gtx.Constraints.Max.X
 		widgets := []layout.Widget{model}
 		for _, it := range values.items {
-			if drop, ok := bandDrops[it.id]; !ok || width > dp(gtx, drop) {
+			if drop, ok := bandDrops[it.id]; !ok || width > chrome.Dp(gtx, drop) {
 				widgets = append(widgets, item(it))
 			}
 		}
@@ -224,7 +224,7 @@ func (b *band) layout(gtx layout.Context, s *Shell, name theme.Name, values band
 
 func rightRows(gtx layout.Context, rows [][]layout.Widget) layout.Dimensions {
 	width := gtx.Constraints.Max.X
-	gap := dp(gtx, theme.Space2)
+	gap := chrome.Dp(gtx, theme.Space2)
 	y := 0
 	for _, items := range rows {
 		if len(items) == 0 {
@@ -235,16 +235,16 @@ func rightRows(gtx layout.Context, rows [][]layout.Widget) layout.Dimensions {
 		}
 		lineGtx := gtx
 		lineGtx.Constraints.Min = image.Point{}
-		call, dims := giodraw.Record(lineGtx, func(gtx layout.Context) layout.Dimensions { return row(gtx, theme.Space3, items...) })
-		giodraw.Place(gtx, image.Pt(width-dims.Size.X, y), call)
+		call, dims := chrome.Record(lineGtx, func(gtx layout.Context) layout.Dimensions { return row(gtx, theme.Space3, items...) })
+		chrome.Place(gtx, image.Pt(width-dims.Size.X, y), call)
 		y += dims.Size.Y
 	}
 	return layout.Dimensions{Size: image.Pt(width, y)}
 }
 
-func (b *band) modelButton(gtx layout.Context, shaper *text.Shaper, name theme.Name, values bandValues) layout.Dimensions {
+func (b *band) modelButton(gtx layout.Context, shaper *text.Shaper, name theme.Name, still bool, values bandValues) layout.Dimensions {
 	label := cmp.Or(values.model, chooseModel)
-	return drawButton(gtx, shaper, name.Palette(), button{click: &b.model, label: label, busy: !values.live, note: "Model"})
+	return drawButton(gtx, shaper, name.Palette(), button{click: &b.model, label: label, busy: !values.live, still: still, note: "Model"})
 }
 
 func (b *band) itemWidget(shaper *text.Shaper, name theme.Name, it bandItem) layout.Widget {
@@ -255,10 +255,17 @@ func (b *band) itemWidget(shaper *text.Shaper, name theme.Name, it bandItem) lay
 			semantic.Button.Add(gtx.Ops)
 			semantic.LabelOp(it.label).Add(gtx.Ops)
 			semantic.DescriptionOp(bandNames[it.id]).Add(gtx.Ops)
-			dims := bandItemContent(gtx, shaper, name, it)
+			call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+				return bandItemContent(gtx, shaper, name, it)
+			})
+			radius := chrome.Dp(gtx, theme.RadiusTag)
+			if click.Hovered() {
+				chrome.RowHover(gtx, p, image.Rectangle{Max: dims.Size}, radius, false)
+			}
+			call.Add(gtx.Ops)
 			access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{ID: platform.NodeID("status-" + bandNames[it.id]), Role: platform.RoleButton, Name: it.label, Description: bandNames[it.id], Action: "activate"}, access.Actions{Click: click})
 			if gtx.Focused(click) {
-				focusRing(gtx, p.Text, dims.Size, dp(gtx, theme.RadiusTag))
+				chrome.FocusRing(gtx, p.Text, dims.Size, radius)
 			}
 			return dims
 		})
@@ -270,11 +277,11 @@ func bandItemContent(gtx layout.Context, shaper *text.Shaper, name theme.Name, i
 	if it.id == bandMark {
 		return drawMark(gtx, shaper, name, Mark{Size: markBandSize, Decorative: true})
 	}
-	icon := textStyle{face: platform.IconFace, weight: theme.WeightText, size: theme.SizeBody, leading: theme.LeadingTight, color: p.Dim, maxLines: 1}
-	count := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingTight, color: p.Dim, maxLines: 1}
-	parts := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return paintText(gtx, shaper, icon, it.glyph) }}
+	icon := chrome.TextStyle{Face: platform.IconFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingTight, Color: p.Dim, MaxLines: 1}
+	count := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: p.Dim, MaxLines: 1}
+	parts := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, shaper, icon, it.glyph) }}
 	if it.count != "" {
-		parts = append(parts, func(gtx layout.Context) layout.Dimensions { return paintText(gtx, shaper, count, it.count) })
+		parts = append(parts, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, shaper, count, it.count) })
 	}
 	return row(gtx, theme.Space1, parts...)
 }

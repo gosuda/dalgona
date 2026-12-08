@@ -16,7 +16,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -142,9 +142,8 @@ func (s *Shell) folderField(f frame, cwd string) layout.Widget {
 		if s.panel.folder.Text() != cwd {
 			s.panel.folder.SetText(cwd)
 		}
-		st := textStyle{face: platform.CodeFace, weight: theme.WeightText}
 		return labelled(gtx, "Working directory "+cwd, func(gtx layout.Context) layout.Dimensions {
-			return s.panel.folder.Layout(gtx, s.shaper, font(st), unit.Sp(theme.SizeSmall), giodraw.Material(gtx, p.Text), giodraw.Material(gtx, p.Tone))
+			return s.panel.folder.Layout(gtx, s.shaper, font(platform.CodeFace, theme.WeightText), unit.Sp(theme.SizeSmall), chrome.Material(gtx, p.Text), chrome.Material(gtx, p.Tone))
 		})
 	}
 }
@@ -190,36 +189,50 @@ func (s *Shell) card(gtx layout.Context, f frame, spec cardSpec) {
 	traverse(gtx, spec.ring())
 	p := f.palette
 	size := gtx.Constraints.Max
-	clearance := min(dp(gtx, theme.Space8), size.X/8, size.Y/8)
-	width := min(dp(gtx, theme.ModalMaxWidth), size.X-2*clearance)
-	pad := dp(gtx, theme.Space5)
+	chrome.Scrim(gtx, f.theme, false, image.Rectangle{Max: size})
+	clearance := min(chrome.Dp(gtx, theme.Space8), size.X/8, size.Y/8)
+	width := min(chrome.Dp(gtx, theme.ModalMaxWidth), size.X-2*clearance)
+	pad := chrome.Dp(gtx, theme.Space5)
 	inner := gtx
 	inner.Constraints = layout.Constraints{
 		Min: image.Pt(max(0, width-2*pad), 0),
 		Max: image.Pt(max(0, width-2*pad), max(0, size.Y-2*clearance-2*pad)),
 	}
-	title, titleDims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
-		st := textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: theme.SizeHeading, leading: theme.LeadingQuestion, color: p.Text}
-		return labelled(gtx, spec.title, func(gtx layout.Context) layout.Dimensions { return paintText(gtx, s.shaper, st, spec.title) })
+	title, titleDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
+		return s.cardHeader(gtx, p, spec.title)
 	})
-	footer, footerDims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions { return s.cardButtons(gtx, p, spec.buttons) })
-	gap := dp(gtx, theme.Space4)
+	footer, footerDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions { return s.cardButtons(gtx, p, spec.buttons) })
+	gap := chrome.Dp(gtx, theme.Space4)
 	bodyGtx := inner
 	bodyGtx.Constraints.Max.Y = max(0, inner.Constraints.Max.Y-titleDims.Size.Y-footerDims.Size.Y-2*gap)
-	body, bodyDims := giodraw.Record(bodyGtx, func(gtx layout.Context) layout.Dimensions { return s.cardBody(gtx, p, spec) })
+	body, bodyDims := chrome.Record(bodyGtx, func(gtx layout.Context) layout.Dimensions { return s.cardBody(gtx, p, spec) })
 	height := 2*pad + titleDims.Size.Y + bodyDims.Size.Y + footerDims.Size.Y + 2*gap
 	origin := image.Pt((size.X-width)/2, max(clearance, (size.Y-height)/2))
 	defer op.Offset(origin).Push(gtx.Ops).Pop()
 	frameRect := image.Rect(0, 0, width, height)
-	giodraw.FillRRect(gtx, p.Surface, frameRect, dp(gtx, theme.RadiusCard))
-	giodraw.StrokeRRect(gtx, p.Line, frameRect, dp(gtx, theme.RadiusCard), dp(gtx, theme.BorderWidth))
-	giodraw.Place(gtx, image.Pt(pad, pad), title)
-	giodraw.Place(gtx, image.Pt(pad, pad+titleDims.Size.Y+gap), body)
-	giodraw.Place(gtx, image.Pt(pad, pad+titleDims.Size.Y+gap+bodyDims.Size.Y+gap), footer)
+	chrome.PaintCard(gtx, f.theme, frameRect, chrome.Dp(gtx, theme.RadiusCard))
+	chrome.Place(gtx, image.Pt(pad, pad), title)
+	chrome.Place(gtx, image.Pt(pad, pad+titleDims.Size.Y+gap), body)
+	chrome.Place(gtx, image.Pt(pad, pad+titleDims.Size.Y+gap+bodyDims.Size.Y+gap), footer)
+}
+
+func (s *Shell) cardHeader(gtx layout.Context, p theme.Palette, title string) layout.Dimensions {
+	st := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeHeading, Leading: theme.LeadingQuestion, Tracking: theme.TrackingTitle, Color: p.Text}
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return labelled(gtx, title, func(gtx layout.Context) layout.Dimensions {
+				return chrome.PaintText(gtx, s.shaper, st, title)
+			})
+		}),
+		layout.Rigid(layout.Spacer{Width: logical(theme.Space3)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return chrome.Keycap(gtx, s.shaper, p, "Esc")
+		}),
+	)
 }
 
 func (s *Shell) cardBody(gtx layout.Context, p theme.Palette, spec cardSpec) layout.Dimensions {
-	prose := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeBody, leading: theme.LeadingBody, color: p.Text}
+	prose := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingBody, Tracking: theme.TrackingBody, Color: p.Text}
 	count := len(spec.lines)
 	if spec.extra != nil {
 		count++
@@ -229,13 +242,13 @@ func (s *Shell) cardBody(gtx layout.Context, p theme.Palette, spec cardSpec) lay
 			if i == len(spec.lines) {
 				return spec.extra(gtx)
 			}
-			return drawText(gtx, s.shaper, prose, spec.lines[i])
+			return chrome.DrawText(gtx, s.shaper, prose, spec.lines[i])
 		})
 	})
 }
 
 func (s *Shell) cardButtons(gtx layout.Context, p theme.Palette, buttons []button) layout.Dimensions {
-	gap := dp(gtx, theme.Space3)
+	gap := chrome.Dp(gtx, theme.Space3)
 	room := gtx.Constraints.Max.X
 	child := gtx
 	child.Constraints.Min = image.Point{}
@@ -243,7 +256,7 @@ func (s *Shell) cardButtons(gtx layout.Context, p theme.Palette, buttons []butto
 	sizes := make([]image.Point, len(buttons))
 	total, tallest := 0, 0
 	for i, b := range buttons {
-		call, dims := giodraw.Record(child, func(gtx layout.Context) layout.Dimensions { return s.control(gtx, p, b) })
+		call, dims := chrome.Record(child, func(gtx layout.Context) layout.Dimensions { return s.control(gtx, p, b) })
 		calls[i], sizes[i] = call, dims.Size
 		total += dims.Size.X
 		tallest = max(tallest, dims.Size.Y)
@@ -252,14 +265,14 @@ func (s *Shell) cardButtons(gtx layout.Context, p theme.Palette, buttons []butto
 	if total <= room {
 		x := room - total
 		for i := range calls {
-			giodraw.Place(gtx, image.Pt(x, 0), calls[i])
+			chrome.Place(gtx, image.Pt(x, 0), calls[i])
 			x += sizes[i].X + gap
 		}
 		return layout.Dimensions{Size: image.Pt(room, tallest)}
 	}
 	y := 0
 	for i := len(calls) - 1; i >= 0; i-- {
-		giodraw.Place(gtx, image.Pt(0, y), calls[i])
+		chrome.Place(gtx, image.Pt(0, y), calls[i])
 		y += sizes[i].Y + gap
 	}
 	return layout.Dimensions{Size: image.Pt(room, max(0, y-gap))}

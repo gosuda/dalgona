@@ -9,7 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -77,7 +77,7 @@ func (q *followUpQueue) layout(gtx layout.Context, d *Dock, env frame, look dock
 			return q.item(gtx, env, look, f)
 		})
 	}
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
 		return column(gtx, theme.Space2, rows...)
 	})
 	region(gtx, queueLabel, call, dims)
@@ -91,15 +91,15 @@ func (q *followUpQueue) item(gtx layout.Context, env frame, look dockLook, f sta
 	return flow(gtx, theme.Space2,
 		func(gtx layout.Context) layout.Dimensions {
 			st := small(look.palette.Text)
-			st.maxLines = 1
-			gtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-dp(gtx, theme.TagMinWidth)*2)
-			return drawText(gtx, env.Shaper, st, summary)
+			st.MaxLines = 1
+			gtx.Constraints.Max.X = max(0, gtx.Constraints.Max.X-chrome.Dp(gtx, theme.TagMinWidth)*2)
+			return chrome.PaintText(gtx, env.Shaper, st, summary)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return edit.layout(gtx, env.Shaper, look.palette, look.point)
+			return edit.layout(gtx, look)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return remove.layout(gtx, env.Shaper, look.palette, look.point)
+			return remove.layout(gtx, look)
 		},
 	)
 }

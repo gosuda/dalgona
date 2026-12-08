@@ -22,8 +22,8 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -132,15 +132,15 @@ func (t *Transcript) card(gtx layout.Context, r *row, area image.Rectangle) {
 	}
 	switch r.entry.Kind {
 	case KindUser:
-		giodraw.FillRect(gtx, t.palette.Tone, area)
+		chrome.FillRect(gtx, t.palette.Tone, area)
 	case KindAdvisor:
 		edge := area
 		edge.Max.X = edge.Min.X + dp(gtx, theme.SelectionBarWidth)
-		giodraw.FillRect(gtx, advisorEdge(t.palette, r.sheet.severity), edge)
+		chrome.FillRect(gtx, advisorEdge(t.palette, r.sheet.severity), edge)
 	case KindCommand, KindTool, KindFileChange, KindGroup:
 		edge := area
 		edge.Max.X = edge.Min.X + dp(gtx, theme.BorderWidth)
-		giodraw.FillRect(gtx, t.palette.Line, edge)
+		chrome.FillRect(gtx, t.palette.Line, edge)
 	case KindAssistant, KindThinking, KindPlanItem, KindCompaction, KindOther:
 	}
 }
@@ -401,7 +401,7 @@ func (t *Transcript) underline(gtx layout.Context, r *row, b document.Block, row
 			continue
 		}
 		for _, rect := range rl.Highlight(span) {
-			giodraw.FillRect(gtx, t.palette.AccentText, image.Rect(int(rect.X0), int(rect.Y1)-thick, int(rect.X1+0.5), int(rect.Y1)))
+			chrome.FillRect(gtx, t.palette.AccentText, image.Rect(int(rect.X0), int(rect.Y1)-thick, int(rect.X1+0.5), int(rect.Y1)))
 		}
 	}
 }
@@ -760,7 +760,7 @@ func (t *Transcript) paintSplit(f *frame, b document.Block, d diffLine) (*splitL
 	gtx := f.gtx
 	at := image.Pt(0, f.y)
 	selected := f.pane.selectedSpan(f.row, f.ref.Block, b.Rows[f.ref.Row])
-	giodraw.FillRect(gtx, t.palette.Line, image.Rect(s.width/2, f.y, s.width/2+dp(gtx, theme.BorderWidth), f.y+s.height))
+	chrome.FillRect(gtx, t.palette.Line, image.Rect(s.width/2, f.y, s.width/2+dp(gtx, theme.BorderWidth), f.y+s.height))
 	for i, c := range s.cells {
 		if c.layout == nil {
 			continue

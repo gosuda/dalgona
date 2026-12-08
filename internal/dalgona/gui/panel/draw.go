@@ -3,99 +3,55 @@
 package panel
 
 import (
-	"image"
-	"image/color"
-
-	giofont "gioui.org/font"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/text"
 	"gioui.org/unit"
-	"gioui.org/widget"
 
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-type textStyle struct {
-	face     giofont.Typeface
-	weight   theme.Weight
-	size     theme.Sp
-	leading  float32
-	color    color.NRGBA
-	maxLines int
-	align    text.Alignment
+func bodyText(p theme.Palette) chrome.TextStyle {
+	return chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingBody, Tracking: theme.TrackingBody, Color: p.Text}
 }
 
-func bodyText(p theme.Palette) textStyle {
-	return textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeBody, leading: theme.LeadingBody, color: p.Text}
+func noteText(p theme.Palette) chrome.TextStyle {
+	return chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingDescription, Tracking: theme.TrackingBody, Color: p.Dim}
 }
 
-func noteText(p theme.Palette) textStyle {
-	return textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingDescription, color: p.Dim}
+func failureText(p theme.Palette) chrome.TextStyle {
+	return chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightStrong, Size: theme.SizeBody, Leading: theme.LeadingBody, Tracking: theme.TrackingBody, Color: p.FailedText}
 }
 
-func failureText(p theme.Palette) textStyle {
-	return textStyle{face: platform.ProseFace, weight: theme.WeightStrong, size: theme.SizeBody, leading: theme.LeadingBody, color: p.FailedText}
+func legendText(p theme.Palette) chrome.TextStyle {
+	return chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeLabel, Leading: theme.LeadingLabel, Tracking: theme.TrackingBody, Color: p.Text}
 }
 
-func legendText(p theme.Palette) textStyle {
-	return textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: theme.SizeLabel, leading: theme.LeadingLabel, color: p.Text}
+func titleText(p theme.Palette) chrome.TextStyle {
+	return chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeTitle, Leading: theme.LeadingCardTitle, Tracking: theme.TrackingDisplay, Color: p.Text}
 }
 
-func titleText(p theme.Palette) textStyle {
-	return textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: theme.SizeTitle, leading: theme.LeadingCardTitle, color: p.Text}
-}
-
-func controlText(c color.NRGBA) textStyle {
-	return textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeLabel, leading: theme.LeadingTight, color: c, maxLines: 1}
-}
-
-func codeText(p theme.Palette) textStyle {
-	return textStyle{face: platform.CodeFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingCode, color: p.Text}
-}
-
-func dp(gtx layout.Context, v theme.Dp) int {
-	return gtx.Dp(unit.Dp(v))
+func codeText(p theme.Palette) chrome.TextStyle {
+	return chrome.TextStyle{Face: platform.CodeFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Color: p.Text}
 }
 
 func dpUnit(v theme.Dp) unit.Dp {
 	return unit.Dp(v)
 }
 
-func paintText(gtx layout.Context, shaper *text.Shaper, st textStyle, txt string) layout.Dimensions {
-	l := widget.Label{MaxLines: st.maxLines, LineHeightScale: st.leading, Alignment: st.align}
-	f := giofont.Font{Typeface: st.face, Weight: platform.FontWeight(st.weight)}
-	return l.Layout(gtx, shaper, f, unit.Sp(st.size), txt, giodraw.Material(gtx, st.color))
-}
-
-func drawText(gtx layout.Context, shaper *text.Shaper, st textStyle, txt string) layout.Dimensions {
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return paintText(gtx, shaper, st, txt) })
-	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
-	call.Add(gtx.Ops)
-	return dims
-}
-
-func announced(gtx layout.Context, shaper *text.Shaper, st textStyle, txt string) layout.Dimensions {
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return paintText(gtx, shaper, st, txt) })
+func announced(gtx layout.Context, shaper *text.Shaper, st chrome.TextStyle, txt string) layout.Dimensions {
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, shaper, st, txt) })
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 	semantic.DescriptionOp("alert").Add(gtx.Ops)
 	call.Add(gtx.Ops)
 	return dims
 }
 
-func focusRing(gtx layout.Context, c color.NRGBA, size image.Point, radius int) {
-	offset := dp(gtx, theme.FocusOffset)
-	width := dp(gtx, theme.FocusWidth)
-	grow := offset + width/2
-	r := image.Rectangle{Min: image.Pt(-grow, -grow), Max: size.Add(image.Pt(grow, grow))}
-	giodraw.StrokeRRect(gtx, c, r, radius+grow, width)
-}
-
-func (s *scene) text(st textStyle, txt string) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.env.Shaper, st, txt) }
+func (s *scene) text(st chrome.TextStyle, txt string) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.env.Shaper, st, txt) }
 }
 
 func (s *scene) para(txt string) layout.Widget { return s.text(bodyText(s.env.Theme.Palette()), txt) }

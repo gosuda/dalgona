@@ -13,8 +13,8 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document/code"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -138,19 +138,22 @@ func changeWord(kind string) string {
 
 func (d *Dock) editTag(gtx layout.Context, ps paints, kindName string) layout.Dimensions {
 	padB, padI := dp(gtx, theme.Space1), dp(gtx, theme.OptionPaddingBlock)
-	st := textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: theme.SizeCaption, leading: theme.LeadingTight, color: ps.palette.Text, maxLines: 1}
-	call, dims := giodraw.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions { return drawText(gtx, ps.shaper, st, kindName) })
+	st := chrome.TextStyle{
+		Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeCaption,
+		Leading: theme.LeadingTight, Tracking: theme.TrackingCaption, Color: ps.palette.Text, MaxLines: 1,
+	}
+	call, dims := chrome.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions { return drawText(gtx, ps.shaper, st, kindName) })
 	size := dims.Size.Add(image.Pt(2*padI, 2*padB))
-	giodraw.FillRRect(gtx, ps.palette.Tone, image.Rectangle{Max: size}, dp(gtx, theme.RadiusEdit))
-	giodraw.Place(gtx, image.Pt(padI, padB), call)
+	chrome.FillRRect(gtx, ps.palette.Tone, image.Rectangle{Max: size}, dp(gtx, theme.RadiusEdit))
+	chrome.Place(gtx, image.Pt(padI, padB), call)
 	return layout.Dimensions{Size: size}
 }
 
 func (d *Dock) counts(gtx layout.Context, ps paints, change rpc.FileChange) layout.Dimensions {
 	added := mono(ps.palette.AddedText, theme.SizeSmall)
-	added.weight, added.maxLines, added.wrap = theme.WeightStrong, 1, 0
+	added.Weight, added.MaxLines, added.Wrap = theme.WeightStrong, 1, 0
 	removed := mono(ps.palette.FailedText, theme.SizeSmall)
-	removed.maxLines, removed.wrap = 1, 0
+	removed.MaxLines, removed.Wrap = 1, 0
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return drawText(gtx, ps.shaper, added, "+"+strconv.Itoa(change.Additions))
@@ -188,7 +191,7 @@ func (d *Dock) diffLine(ps paints, line code.Line, digits int) layout.Widget {
 		width := gtx.Constraints.Max.X
 		codeGtx := sized(gtx)
 		codeGtx.Constraints.Max.X = max(0, width-2*pad-gutter-signWidth)
-		codeCall, codeDims := giodraw.Record(codeGtx, func(gtx layout.Context) layout.Dimensions {
+		codeCall, codeDims := chrome.Record(codeGtx, func(gtx layout.Context) layout.Dimensions {
 			return drawText(gtx, ps.shaper, mono(ink, theme.SizeCaption), line.Text)
 		})
 		height := max(dp(gtx, theme.DiffLineHeight), codeDims.Size.Y)
@@ -196,22 +199,22 @@ func (d *Dock) diffLine(ps paints, line code.Line, digits int) layout.Widget {
 			if number == "" {
 				continue
 			}
-			numberCall, numberDims := giodraw.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
+			numberCall, numberDims := chrome.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
 				return drawText(gtx, ps.shaper, mono(ps.palette.Dim, theme.SizeCaption), number)
 			})
-			giodraw.Place(gtx, image.Pt(pad+(i+1)*numberWidth-numberDims.Size.X, (height-numberDims.Size.Y)/2), numberCall)
+			chrome.Place(gtx, image.Pt(pad+(i+1)*numberWidth-numberDims.Size.X, (height-numberDims.Size.Y)/2), numberCall)
 		}
-		signCall, signDims := giodraw.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
+		signCall, signDims := chrome.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
 			return drawText(gtx, ps.shaper, mono(ink, theme.SizeCaption), sign)
 		})
-		giodraw.Place(gtx, image.Pt(pad+gutter+(signWidth-signDims.Size.X)/2, (height-signDims.Size.Y)/2), signCall)
-		giodraw.Place(gtx, image.Pt(pad+gutter+signWidth, (height-codeDims.Size.Y)/2), codeCall)
+		chrome.Place(gtx, image.Pt(pad+gutter+(signWidth-signDims.Size.X)/2, (height-signDims.Size.Y)/2), signCall)
+		chrome.Place(gtx, image.Pt(pad+gutter+signWidth, (height-codeDims.Size.Y)/2), codeCall)
 		return layout.Dimensions{Size: image.Pt(width, height)}
 	}
 }
 
 func (d *Dock) advance(gtx layout.Context, ps paints, digits int) int {
-	_, dims := giodraw.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
+	_, dims := chrome.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
 		return drawText(gtx, ps.shaper, mono(ps.palette.Dim, theme.SizeCaption), strings.Repeat("0", digits))
 	})
 	return dims.Size.X

@@ -1,6 +1,6 @@
 # Native design
 
-Status: Required design. `internal/dalgona/gui/theme` implements the V02 palettes, the V03 hue rule, and the V05 bindings. `internal/dalgona/gui/shell` implements the V06 regions, endpoint lanes, stacked layout, and dock clearance against headless tests. It implements the V07 button color roles and the focus ring. Its application menu stays inside the window at the minimum dimensions. `internal/dalgona/gui/panel` implements the V07 common panel. `internal/dalgona/gui/manage` uses that panel for files, terminals, remote management, diagnostics, and reports. No test covers the other V06 rules for minimum dimensions. This document certifies no desktop client.
+Status: Required design. `internal/dalgona/gui/theme` implements the V02 palettes, the V03 hue rule, and the V05 bindings. `internal/dalgona/gui/chrome` implements shared V05, V07, and V09 chrome. It provides elevated cards, frosted bars, press scale, hover highlights, concentric radii, optical tracking, and keycaps. `internal/dalgona/gui/shell` implements the V06 regions, endpoint lanes, stacked layout, and dock clearance against headless tests. It implements the V07 button color roles and the focus ring. Its application menu stays inside the window at the minimum dimensions. `internal/dalgona/gui/panel` implements the V07 common panel. `internal/dalgona/gui/manage` uses that panel for files, terminals, remote management, diagnostics, and reports. No test covers the other V06 rules for minimum dimensions. This document certifies no desktop client.
 The source baseline is `2c036c60b379e7718255a23ebd2c5079d76ec50c`.
 
 ## V01: Authority and scope
@@ -222,6 +222,17 @@ Destructive controls MUST use a failed-text label and edge.
 Disabled controls MUST use `tone`, `line`, and `dim`.
 Every focusable control MUST draw the registered focus ring.
 
+Shared native chrome MUST render through `internal/dalgona/gui/chrome`.
+Elevated cards MUST pair the `surface` fill and `line` hairline border with a top highlight edge when high contrast is inactive.
+Frosted chrome bars MUST apply `chromeOpacity` over `surface` and MUST fall back to opaque `surface` with `0` blur under reduced transparency or high contrast.
+Hover highlights on buttons and rows MUST preserve V13 contrast without adding fills outside the registered palette.
+Nested rounded controls MUST derive concentric inner corner radii by subtracting their inset from the enclosing radius.
+Discrete action buttons MAY apply `pressScale` while pressed.
+High-frequency list rows, disabled controls, and reduced-motion views MUST NOT apply `pressScale`.
+Prose, titles, labels, and captions MUST apply their V05 optical tracking tokens.
+Monospace code MUST keep zero tracking.
+Visible keyboard hints MUST use the shared keycap treatment.
+
 The common panel MUST keep its title and footer inside the available client area.
 Only its body MUST scroll when it exceeds that area.
 Panel widths MUST use `modalMaxWidth` and `space8` outer clearance.
@@ -289,6 +300,7 @@ An inactive window MUST keep the elapsed update at once each second.
 A data update MAY refresh the displayed elapsed value under reduced motion.
 Resuming motion MUST show the current elapsed value immediately.
 Animations MUST request frames only while their visible content changes.
+Discrete button press feedback MUST animate over `motionQuick` using `easeOutCurve`, MUST settle with zero idle invalidation frames, and MUST stop under reduced motion.
 
 | Duration | Display |
 |---|---|

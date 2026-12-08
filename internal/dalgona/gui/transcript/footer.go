@@ -15,6 +15,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
@@ -172,18 +173,21 @@ func (t *Transcript) fieldStatus(env shell.Env, f *viewField) layout.Widget {
 
 func (t *Transcript) caption(env shell.Env, text string, c color.NRGBA) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return label(gtx, env.Shaper, style{face: caption(c).face, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingDescription, color: c}, text)
+		return label(gtx, env.Shaper, chrome.TextStyle{
+			Face: caption(c).Face, Weight: theme.WeightText, Size: theme.SizeSmall,
+			Leading: theme.LeadingDescription, Tracking: theme.TrackingBody, Color: c,
+		}, text)
 	}
 }
 
 func (t *Transcript) reviewLine(env shell.Env, review *state.Review) layout.Widget {
 	st := prose(t.palette.Dim)
-	st.size = theme.SizeSmall
+	st.Size = theme.SizeSmall
 	switch review.Verdict {
 	case "flagged":
-		st.color = t.palette.WarningText
+		st.Color = t.palette.WarningText
 	case "error":
-		st.color, st.weight = t.palette.FailedText, theme.WeightStrong
+		st.Color, st.Weight = t.palette.FailedText, theme.WeightStrong
 	}
 	return func(gtx layout.Context) layout.Dimensions {
 		return label(gtx, env.Shaper, st, review.Summary)
@@ -373,7 +377,7 @@ func (t *Transcript) codeAction(f *frame, b document.Block) {
 				layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space2)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					st := caption(t.palette.Dim)
-					st.lines = 1
+					st.MaxLines = 1
 					return label(gtx, f.env.Shaper, st, b.Language)
 				}),
 			)

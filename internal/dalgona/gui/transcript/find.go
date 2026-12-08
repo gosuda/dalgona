@@ -13,13 +13,12 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -152,11 +151,10 @@ func (t *Transcript) findBar(gtx layout.Context, env shell.Env) layout.Dimension
 	})
 	call := macro.Stop()
 	area := image.Rectangle{Max: dims.Size}
-	radius := dp(gtx, theme.RadiusEdit)
+	radius := dp(gtx, theme.RadiusCard)
 	defer clip.UniformRRect(area, radius).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &f.bar)
-	paint.Fill(gtx.Ops, t.palette.Surface)
-	giodraw.StrokeRRect(gtx, t.palette.Line, area, radius, dp(gtx, theme.BorderWidth))
+	chrome.PaintCard(gtx, env.Theme, area, radius)
 	call.Add(gtx.Ops)
 	return dims
 }

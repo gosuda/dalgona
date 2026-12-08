@@ -66,7 +66,7 @@ func (d *Dock) layoutScene(gtx layout.Context, env shell.Env, sc scene) layout.D
 	d.trim(p.view.Key)
 	d.lock(c)
 	d.arrive(env, p, c)
-	ps := paints{shaper: env.Shaper, palette: env.Theme.Palette(), point: env.Theme.Point(env.Thread.Thread)}
+	ps := paints{shaper: env.Shaper, theme: env.Theme, palette: env.Theme.Palette(), point: env.Theme.Point(env.Thread.Thread), still: env.Still}
 	c.updateAnswers(gtx, env, p)
 	acts := c.actions(p)
 	d.handle(gtx, env, p, c, acts)

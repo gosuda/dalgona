@@ -12,8 +12,8 @@ import (
 	"gioui.org/text"
 
 	"github.com/gosuda/dalgona/assets/brand"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -48,11 +48,11 @@ func (m Mark) Layout(gtx layout.Context, env Env) layout.Dimensions {
 
 func drawMark(gtx layout.Context, shaper *text.Shaper, name theme.Name, m Mark) layout.Dimensions {
 	marks, err := decodeMarks()
-	size := dp(gtx, m.Size)
-	call, _ := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+	size := chrome.Dp(gtx, m.Size)
+	call, _ := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
 		if err != nil {
-			st := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeCaption, leading: theme.LeadingTight, color: name.Palette().AccentText, maxLines: 1}
-			return paintText(gtx, shaper, st, "dalgona")
+			st := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeCaption, Leading: theme.LeadingTight, Tracking: theme.TrackingCaption, Color: name.Palette().AccentText, MaxLines: 1}
+			return chrome.PaintText(gtx, shaper, st, "dalgona")
 		}
 		list := marks.large
 		if m.Size < markSmallBelow {

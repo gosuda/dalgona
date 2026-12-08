@@ -13,6 +13,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -338,17 +339,17 @@ func (r *NotificationRow) Layout(gtx layout.Context, env Env) layout.Dimensions 
 	r.update(gtx)
 	row := r.attention.row()
 	p := env.Theme.Palette()
-	st := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingCode, color: p.Dim}
-	items := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return drawText(gtx, env.Shaper, st, row.text) }}
+	st := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: p.Dim}
+	items := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, env.Shaper, st, row.text) }}
 	if click := r.click(row.action); click != nil {
 		items = append(items, func(gtx layout.Context) layout.Dimensions {
-			return drawButton(gtx, env.Shaper, p, button{click: click, label: row.label, busy: row.busy, note: busyNote(row.busy)})
+			return drawButton(gtx, env.Shaper, p, button{click: click, label: row.label, busy: row.busy, still: env.Still, note: busyNote(row.busy)})
 		})
 	}
 	if row.problem != "" {
 		bad := st
-		bad.color = p.FailedText
-		items = append(items, func(gtx layout.Context) layout.Dimensions { return drawText(gtx, env.Shaper, bad, row.problem) })
+		bad.Color = p.FailedText
+		items = append(items, func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, env.Shaper, bad, row.problem) })
 	}
 	return wrapRow(gtx, theme.Space3, items...)
 }

@@ -20,7 +20,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -348,7 +348,7 @@ func (d *Dock) optionFace(gtx layout.Context, ps paints, row choiceRow) layout.D
 	width := gtx.Constraints.Max.X
 	inner := sized(gtx)
 	inner.Constraints.Max.X = max(0, width-2*padI-markColumn-gap)
-	textCall, textDims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
+	textCall, textDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 		return column(gtx, 0,
 			func(gtx layout.Context) layout.Dimensions { return d.choiceLine(gtx, ps, row.label, row.first) },
 			func(gtx layout.Context) layout.Dimensions {
@@ -359,12 +359,14 @@ func (d *Dock) optionFace(gtx layout.Context, ps paints, row choiceRow) layout.D
 	radius := dp(gtx, theme.RadiusTag)
 	bounds := image.Rectangle{Max: size}
 	if row.picked {
-		giodraw.FillRRect(gtx, p.Tone, bounds, radius)
-		giodraw.FillRect(gtx, p.Text, image.Rect(0, radius/2, dp(gtx, theme.SelectionBarWidth), size.Y-radius/2))
+		chrome.FillRRect(gtx, p.Tone, bounds, radius)
+		chrome.FillRect(gtx, p.Text, image.Rect(0, radius/2, dp(gtx, theme.SelectionBarWidth), size.Y-radius/2))
+	} else if row.editable && row.click.Hovered() {
+		chrome.RowHover(gtx, p, bounds, radius, false)
 	}
-	giodraw.StrokeRRect(gtx, p.Line, bounds, radius, dp(gtx, theme.BorderWidth))
+	chrome.StrokeRRect(gtx, p.Line, bounds, radius, dp(gtx, theme.BorderWidth))
 	optionMark(gtx, p, image.Pt(padI+(markColumn-dp(gtx, theme.OptionMarkSize))/2, padB+dp(gtx, theme.Space1)), row)
-	giodraw.Place(gtx, image.Pt(padI+markColumn+gap, padB), textCall)
+	chrome.Place(gtx, image.Pt(padI+markColumn+gap, padB), textCall)
 	if gtx.Focused(row.click) {
 		focusRing(gtx, p.Text, size, radius)
 	}
@@ -372,7 +374,10 @@ func (d *Dock) optionFace(gtx layout.Context, ps paints, row choiceRow) layout.D
 }
 
 func (d *Dock) choiceLine(gtx layout.Context, ps paints, choice string, recommended bool) layout.Dimensions {
-	st := textStyle{face: platform.ProseFace, weight: theme.WeightTitle, size: theme.SizeLabel, leading: theme.LeadingOption, color: ps.palette.Text}
+	st := chrome.TextStyle{
+		Face: platform.ProseFace, Weight: theme.WeightTitle, Size: theme.SizeLabel,
+		Leading: theme.LeadingOption, Tracking: theme.TrackingBody, Color: ps.palette.Text,
+	}
 	if !recommended {
 		return drawText(gtx, ps.shaper, st, choice)
 	}
@@ -395,14 +400,15 @@ func optionMark(gtx layout.Context, p theme.Palette, at image.Point, row choiceR
 	if row.role == platform.RoleCheckBox {
 		radius = dp(gtx, theme.RadiusEdit)
 	}
-	giodraw.StrokeRRect(gtx, p.Strong, box, radius, dp(gtx, theme.BorderWidth))
+	chrome.StrokeRRect(gtx, p.Strong, box, radius, dp(gtx, theme.BorderWidth))
 	if !row.picked {
 		return
 	}
 	dot := dp(gtx, theme.Space2)
-	inner := image.Rectangle{Min: at.Add(image.Pt((size-dot)/2, (size-dot)/2))}
+	inset := (size - dot) / 2
+	inner := image.Rectangle{Min: at.Add(image.Pt(inset, inset))}
 	inner.Max = inner.Min.Add(image.Pt(dot, dot))
-	giodraw.FillRRect(gtx, p.Text, inner, min(radius, dot/2))
+	chrome.FillRRect(gtx, p.Text, inner, chrome.InnerRadius(radius, inset))
 }
 
 type fieldLook struct {
@@ -436,10 +442,10 @@ func (d *Dock) answerField(ps paints, q rpc.ToolRequestUserInputQuestion, a *ans
 		if !editable {
 			inner = inner.Disabled()
 		}
-		call, dims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
+		call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 			return a.field.Layout(gtx, platform.EditorStyle{
 				Shaper: ps.shaper, Font: giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
-				Size: unit.Sp(theme.InputTextSize), Text: giodraw.Material(gtx, p.Text), Selection: giodraw.Material(gtx, selectionTint(p)),
+				Size: unit.Sp(theme.InputTextSize), Text: chrome.Material(gtx, p.Text), Selection: chrome.Material(gtx, selectionTint(p)),
 			})
 		})
 		size := image.Pt(width, max(dp(gtx, theme.FieldActionHeight), dims.Size.Y+2*padB))
@@ -448,7 +454,7 @@ func (d *Dock) answerField(ps paints, q rpc.ToolRequestUserInputQuestion, a *ans
 		if problem != "" {
 			edge = p.FailedText
 		}
-		giodraw.StrokeRRect(gtx, edge, image.Rectangle{Max: size}, radius, dp(gtx, theme.BorderWidth))
+		chrome.StrokeRRect(gtx, edge, image.Rectangle{Max: size}, radius, dp(gtx, theme.BorderWidth))
 		if a.text() == "" && !a.field.Composing() {
 			d.fieldHint(gtx, ps, inner, image.Pt(padI, padB), look.hint)
 		}
@@ -456,7 +462,7 @@ func (d *Dock) answerField(ps paints, q rpc.ToolRequestUserInputQuestion, a *ans
 		n := platform.SemanticNode{ID: "answer", Role: look.role, Name: look.name, Description: problem, Placeholder: look.hint, Disabled: !editable, Action: "edit"}
 		n.Add(gtx.Ops)
 		area.Pop()
-		giodraw.Place(gtx, image.Pt(padI, padB), call)
+		chrome.Place(gtx, image.Pt(padI, padB), call)
 		if gtx.Focused(a.field.Tag()) {
 			focusRing(gtx, p.Text, size, radius)
 		}
@@ -473,10 +479,13 @@ func (a *answer) registerField(gtx layout.Context, size image.Point, n platform.
 }
 
 func (d *Dock) fieldHint(gtx layout.Context, ps paints, inner layout.Context, at image.Point, hint string) {
-	call, _ := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
-		return drawText(gtx, ps.shaper, textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.InputTextSize, leading: theme.LeadingBody, color: ps.palette.Dim, maxLines: 1}, hint)
+	call, _ := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
+		return drawText(gtx, ps.shaper, chrome.TextStyle{
+			Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.InputTextSize,
+			Leading: theme.LeadingBody, Tracking: theme.TrackingBody, Color: ps.palette.Dim, MaxLines: 1,
+		}, hint)
 	})
-	giodraw.Place(gtx, at, call)
+	chrome.Place(gtx, at, call)
 }
 
 func (d *Dock) problemLine(ps paints, a *answer, masked bool, problem string) layout.Widget {
@@ -502,12 +511,12 @@ func (d *Dock) previewBlock(ps paints, content string) layout.Widget {
 		width := gtx.Constraints.Max.X
 		inner := sized(gtx)
 		inner.Constraints.Max.X = max(0, width-2*padI)
-		call, dims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
+		call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 			return drawText(gtx, ps.shaper, mono(ps.palette.Text, theme.SizeCaption), content)
 		})
 		size := image.Pt(width, dims.Size.Y+2*padB)
-		giodraw.FillRRect(gtx, ps.palette.Tone, image.Rectangle{Max: size}, dp(gtx, theme.RadiusControl))
-		giodraw.Place(gtx, image.Pt(padI, padB), call)
+		chrome.FillRRect(gtx, ps.palette.Tone, image.Rectangle{Max: size}, dp(gtx, theme.RadiusControl))
+		chrome.Place(gtx, image.Pt(padI, padB), call)
 		return layout.Dimensions{Size: size}
 	}
 }

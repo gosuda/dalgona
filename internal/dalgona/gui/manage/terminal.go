@@ -27,7 +27,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -778,7 +778,7 @@ func (t *Terminal) viewportWidget(gtx layout.Context, env scene, s *termSession,
 	t.painter = terminal.Painter{Shaper: env.Shaper, Palette: terminalPalette(p), Font: font.Font{Typeface: platform.CodeFace}, TextSize: unit.Sp(terminalSize)}
 	t.viewport = gtx.Constraints.Max.X
 	t.top = s.window(&t.view, t.top, snap.rows, t.follow, t.sel)
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return t.painter.Layout(gtx, &t.view) })
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return t.painter.Layout(gtx, &t.view) })
 	if snap.columns > 0 && len(t.view.Lines) > 0 {
 		t.cell = image.Pt(max(1, dims.Size.X/snap.columns), max(1, dims.Size.Y/len(t.view.Lines)))
 	}
@@ -790,7 +790,7 @@ func (t *Terminal) viewportWidget(gtx layout.Context, env scene, s *termSession,
 	env.owner.frame.Focusable(&t.viewport)
 	t.registerTerminal(gtx, s, snap.identity.TerminalID, dims.Size)
 	if gtx.Focused(&t.viewport) {
-		focusRing(gtx, p.Text, dims.Size, 0)
+		chrome.FocusRing(gtx, p.Text, dims.Size, 0)
 	}
 	return dims
 }

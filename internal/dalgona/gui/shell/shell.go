@@ -18,7 +18,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -131,6 +131,7 @@ type Shell struct {
 	context   string
 	connects  map[client.EndpointID]*widget.Clickable
 	now       time.Time
+	still     bool
 
 	composerUsable bool
 	composerHeight int
@@ -179,6 +180,7 @@ func (s *Shell) draftKey(k state.ThreadKey) state.DraftKey {
 
 func (s *Shell) prepare(fr Frame) frame {
 	s.view = fr.View
+	s.still = fr.Still
 	s.settleSwitch()
 	f := frame{theme: fr.Theme, palette: fr.Theme.Palette(), view: fr.View, still: fr.Still, inactive: fr.Inactive, lanes: projectLanes(fr.View)}
 	s.clearMissing(f)
@@ -215,8 +217,8 @@ func (s *Shell) Layout(gtx layout.Context, fr Frame) bool {
 	if f.env.Modal {
 		background = access.Hide(gtx)
 	}
-	giodraw.FillRect(gtx, f.palette.Canvas, image.Rectangle{Max: gtx.Constraints.Max})
-	if gtx.Constraints.Max.X > dp(gtx, theme.ShellStackWidth) {
+	chrome.FillRect(gtx, f.palette.Canvas, image.Rectangle{Max: gtx.Constraints.Max})
+	if gtx.Constraints.Max.X > chrome.Dp(gtx, theme.ShellStackWidth) {
 		s.layoutColumns(background, f)
 	} else {
 		s.layoutStacked(background, f)
@@ -319,7 +321,7 @@ func (s *Shell) updateWorkspace(gtx layout.Context, f frame) {
 
 func (s *Shell) layoutColumns(gtx layout.Context, f frame) {
 	size := gtx.Constraints.Max
-	sidebar := min(dp(gtx, theme.SidebarMaxWidth), size.X)
+	sidebar := min(chrome.Dp(gtx, theme.SidebarMaxWidth), size.X)
 	s.apps.ground, s.apps.window = 0, size
 	layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -336,10 +338,10 @@ func (s *Shell) workspaceColumn(gtx layout.Context, f frame) layout.Dimensions {
 	size := gtx.Constraints.Max
 	headerGtx := gtx
 	headerGtx.Constraints = layout.Constraints{Min: image.Pt(size.X, 0), Max: size}
-	headerCall, header := giodraw.Record(headerGtx, func(gtx layout.Context) layout.Dimensions { return s.header(gtx, f) })
+	headerCall, header := chrome.Record(headerGtx, func(gtx layout.Context) layout.Dimensions { return s.header(gtx, f) })
 	dockGtx := gtx
-	dockGtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-header.Size.Y-dp(gtx, theme.IdleDockClearance)))}
-	dockCall, dock := giodraw.Record(dockGtx, func(gtx layout.Context) layout.Dimensions { return s.dockRegion(gtx, f, f.palette.Canvas) })
+	dockGtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-header.Size.Y-chrome.Dp(gtx, theme.IdleDockClearance)))}
+	dockCall, dock := chrome.Record(dockGtx, func(gtx layout.Context) layout.Dimensions { return s.dockRegion(gtx, f, f.palette.Canvas) })
 	headerCall.Add(gtx.Ops)
 	surface := gtx
 	surface.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-header.Size.Y-dock.Size.Y)))
@@ -349,7 +351,7 @@ func (s *Shell) workspaceColumn(gtx layout.Context, f frame) layout.Dimensions {
 			return s.transcript(gtx, f)
 		})
 	}()
-	giodraw.Place(gtx, image.Pt(0, size.Y-dock.Size.Y), dockCall)
+	chrome.Place(gtx, image.Pt(0, size.Y-dock.Size.Y), dockCall)
 	return layout.Dimensions{Size: size}
 }
 
@@ -357,19 +359,18 @@ func (s *Shell) layoutStacked(gtx layout.Context, f frame) {
 	size := gtx.Constraints.Max
 	s.apps.ground, s.apps.window = -s.surface.Position.Offset, size
 	dockGtx := gtx
-	dockGtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-dp(gtx, theme.IdleDockClearance)))}
-	m := op.Record(gtx.Ops)
-	dockDims := s.dockRegion(dockGtx, f, f.palette.Surface)
-	if dockDims.Size.Y > 0 {
-		rule(gtx, f.palette.Line, dockDims.Size.X, 0)
-	}
-	dockCall := m.Stop()
+	dockGtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-chrome.Dp(gtx, theme.IdleDockClearance)))}
+	dockCall, dockDims := chrome.Record(dockGtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarTop}, func(gtx layout.Context) layout.Dimensions {
+			return s.dockRegion(gtx, f, color.NRGBA{})
+		})
+	})
 	surfaceGtx := gtx
 	surfaceGtx.Constraints = layout.Exact(image.Pt(size.X, size.Y-dockDims.Size.Y))
 	s.surface.Layout(surfaceGtx, 3, func(gtx layout.Context, i int) layout.Dimensions {
 		switch i {
 		case 0:
-			return s.navigation(gtx, f, dp(gtx, theme.ThreadListStackCap))
+			return s.navigation(gtx, f, chrome.Dp(gtx, theme.ThreadListStackCap))
 		case 1:
 			return s.header(gtx, f)
 		}
@@ -378,12 +379,12 @@ func (s *Shell) layoutStacked(gtx layout.Context, f frame) {
 			return s.transcript(gtx, f)
 		})
 	})
-	giodraw.Place(gtx, image.Pt(0, size.Y-dockDims.Size.Y), dockCall)
+	chrome.Place(gtx, image.Pt(0, size.Y-dockDims.Size.Y), dockCall)
 }
 
 func (s *Shell) transcript(gtx layout.Context, f frame) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	call, _ := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return s.skipLink(gtx, f) })
+	call, _ := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return s.skipLink(gtx, f) })
 	defer call.Add(gtx.Ops)
 	if stalled(f.open) && f.open.HistoryID == "" {
 		dims := s.workspaceText(gtx, f, workspaceNote{kicker: "THREAD NOT OPEN", title: s.openTitle(f) + " did not open"})
@@ -412,7 +413,7 @@ func (s *Shell) skipLink(gtx layout.Context, f frame) layout.Dimensions {
 	dims := s.skip.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(skipLabel).Add(gtx.Ops)
-		return layout.Dimensions{Size: image.Pt(dp(gtx, theme.TargetMin), 1)}
+		return layout.Dimensions{Size: image.Pt(chrome.Dp(gtx, theme.TargetMin), 1)}
 	})
 	access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{Role: platform.RoleButton, Name: skipLabel, Action: "activate"}, access.Actions{Click: &s.skip})
 	return dims
@@ -425,22 +426,22 @@ type workspaceNote struct {
 
 func (s *Shell) workspaceText(gtx layout.Context, f frame, n workspaceNote) layout.Dimensions {
 	p := f.palette
-	kicker := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeCaption, leading: theme.LeadingLabel, color: p.AccentText}
-	heading := textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: theme.SizeTitle, leading: theme.LeadingCardTitle, color: p.Text}
-	note := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeBody, leading: theme.LeadingBody, color: p.Dim}
+	kicker := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeCaption, Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.AccentText}
+	heading := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeTitle, Leading: theme.LeadingCardTitle, Tracking: theme.TrackingDisplay, Color: p.Text}
+	note := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingBody, Tracking: theme.TrackingBody, Color: p.Dim}
 	inline := logical(theme.Space6)
 	return layout.Inset{Top: logical(theme.Space8), Left: inline, Right: inline}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, dp(gtx, theme.TranscriptMaxWidth))
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, chrome.Dp(gtx, theme.TranscriptMaxWidth))
 		gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
 		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, kicker, n.kicker) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.shaper, kicker, n.kicker) }),
 			layout.Rigid(layout.Spacer{Height: logical(theme.Space3)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, heading, n.title) }),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.shaper, heading, n.title) }),
 		}
 		if n.actions != nil {
 			children = append(children,
 				layout.Rigid(layout.Spacer{Height: logical(theme.Space4)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, note, n.explanation) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.shaper, note, n.explanation) }),
 				layout.Rigid(layout.Spacer{Height: logical(theme.Space6)}.Layout),
 				layout.Rigid(n.actions),
 			)
@@ -513,15 +514,15 @@ func (s *Shell) dockRegion(gtx layout.Context, f frame, ground color.NRGBA) layo
 func (s *Shell) dockContent(gtx layout.Context, f frame) layout.Dimensions {
 	gtx.Constraints.Min = image.Point{X: gtx.Constraints.Max.X}
 	width := gtx.Constraints.Max.X
-	noticesCall, notices := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return s.notices.layout(gtx, s, f) })
+	noticesCall, notices := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return s.notices.layout(gtx, s, f) })
 	requestGtx := gtx
 	requestGtx.Constraints.Max.Y = max(0, gtx.Constraints.Max.Y-notices.Size.Y-s.composerHeight)
-	requestCall, request := giodraw.Record(requestGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, f, s.parts.Request) })
-	composerCall, composer := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, f, s.parts.Composer) })
+	requestCall, request := chrome.Record(requestGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, f, s.parts.Request) })
+	composerCall, composer := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, f, s.parts.Composer) })
 	s.composerHeight = composer.Size.Y
 	noticesCall.Add(gtx.Ops)
-	giodraw.Place(gtx, image.Pt(0, notices.Size.Y), requestCall)
-	giodraw.Place(gtx, image.Pt(0, notices.Size.Y+request.Size.Y), composerCall)
+	chrome.Place(gtx, image.Pt(0, notices.Size.Y), requestCall)
+	chrome.Place(gtx, image.Pt(0, notices.Size.Y+request.Size.Y), composerCall)
 	return layout.Dimensions{Size: image.Pt(width, notices.Size.Y+request.Size.Y+composer.Size.Y)}
 }
 
@@ -533,6 +534,7 @@ func (s *Shell) layoutPart(gtx layout.Context, f frame, w Widget) layout.Dimensi
 }
 
 func (s *Shell) control(gtx layout.Context, p theme.Palette, b button) layout.Dimensions {
+	b.still = s.still
 	s.focus.drawn(gtx, b.click)
 	return drawButton(gtx, s.shaper, p, b)
 }
@@ -540,6 +542,6 @@ func (s *Shell) control(gtx layout.Context, p theme.Palette, b button) layout.Di
 func (s *Shell) mark(gtx layout.Context, tag *widget.Clickable, ink color.NRGBA, size image.Point) {
 	s.focus.drawn(gtx, tag)
 	if gtx.Focused(tag) {
-		focusRing(gtx, ink, size, dp(gtx, theme.RadiusControl))
+		chrome.FocusRing(gtx, ink, size, chrome.Dp(gtx, theme.RadiusControl))
 	}
 }

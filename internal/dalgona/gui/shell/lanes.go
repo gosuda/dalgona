@@ -16,7 +16,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -233,7 +233,7 @@ func (s *Shell) navigationList(gtx layout.Context, f frame, listCap int) layout.
 			})
 		})
 		dims.Size.Y = max(dims.Size.Y, gtx.Constraints.Min.Y)
-		giodraw.FillRect(gtx, p.Line, image.Rect(dims.Size.X-dp(gtx, theme.BorderWidth), 0, dims.Size.X, dims.Size.Y))
+		chrome.FillRect(gtx, p.Line, image.Rect(dims.Size.X-chrome.Dp(gtx, theme.BorderWidth), 0, dims.Size.X, dims.Size.Y))
 		return dims
 	})
 }
@@ -252,15 +252,17 @@ func (s *Shell) sidebarEntries(f frame) []layout.Widget {
 func (s *Shell) brand(f frame) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		p := f.palette
-		eyebrow := textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: theme.SizeCaption, leading: theme.LeadingLabel, color: p.Dim}
-		title := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeTitle, leading: theme.LeadingCardTitle, color: p.Text, maxLines: 1}
+		eyebrow := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeCaption, Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.Dim}
+		title := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeTitle, Leading: theme.LeadingCardTitle, Tracking: theme.TrackingDisplay, Color: p.Text, MaxLines: 1}
 		return layout.Inset{Bottom: logical(theme.Space8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			trailing := 0
 			dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.End}.Layout(gtx,
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, eyebrow, "AGENT WORKBENCH") }),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, title, "dalgona") }),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							return chrome.DrawText(gtx, s.shaper, eyebrow, "AGENT WORKBENCH")
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.shaper, title, "dalgona") }),
 					)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -283,11 +285,11 @@ func (s *Shell) brand(f frame) layout.Widget {
 func (s *Shell) threadHeading(f frame) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		p := f.palette
-		overline := textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: theme.SizeCaption, leading: theme.LeadingLabel, color: p.Dim, maxLines: 1}
+		overline := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeCaption, Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.Dim, MaxLines: 1}
 		dims := layout.Inset{Bottom: logical(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, s.shaper, overline, "THREADS")
+			return chrome.DrawText(gtx, s.shaper, overline, "THREADS")
 		})
-		rule(gtx, p.Line, dims.Size.X, dims.Size.Y-dp(gtx, theme.BorderWidth))
+		chrome.Rule(gtx, p.Line, dims.Size.X, dims.Size.Y-chrome.Dp(gtx, theme.BorderWidth))
 		return dims
 	}
 }
@@ -307,15 +309,15 @@ func phaseColor(p theme.Palette, phase client.Phase) color.NRGBA {
 func (s *Shell) laneHeader(f frame, l lane) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		p := f.palette
-		label := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeSmall, leading: theme.LeadingCode, color: p.Text, maxLines: 1}
-		phase := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingCode, color: phaseColor(p, l.endpoint.Phase), maxLines: 1}
+		label := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: p.Text, MaxLines: 1}
+		phase := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: phaseColor(p, l.endpoint.Phase), MaxLines: 1}
 		name := cmp.Or(l.endpoint.Label, string(l.endpoint.ID))
 		word := phaseWord(l.endpoint.Phase)
 		dims := labelled(gtx, name+", "+word, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: logical(theme.Space4), Bottom: logical(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return paintText(gtx, s.shaper, label, name) }),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return paintText(gtx, s.shaper, phase, word) }),
+					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, s.shaper, label, name) }),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, s.shaper, phase, word) }),
 				)
 			})
 		})
@@ -341,8 +343,10 @@ func (s *Shell) laneUnavailable(f frame, l lane) layout.Widget {
 	c := s.nav.controls(l.endpoint.ID)
 	return func(gtx layout.Context) layout.Dimensions {
 		p := f.palette
-		lead := textStyle{face: platform.ProseFace, weight: theme.WeightControl, size: theme.SizeSmall, leading: theme.LeadingCode, color: p.Text}
-		items := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, lead, unavailableText) }}
+		lead := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightControl, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: p.Text}
+		items := []layout.Widget{func(gtx layout.Context) layout.Dimensions {
+			return chrome.DrawText(gtx, s.shaper, lead, unavailableText)
+		}}
 		if reconnectable(l.endpoint.Phase) {
 			items = append(items, func(gtx layout.Context) layout.Dimensions {
 				return s.control(gtx, p, button{click: &c.connect, label: connectLabel, note: "Connect to " + cmp.Or(l.endpoint.Label, string(l.endpoint.ID))})
@@ -389,10 +393,10 @@ func busyNote(busy bool) string {
 func (s *Shell) laneMessage(f frame, message string, action button) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		p := f.palette
-		note := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingCode, color: p.Dim}
+		note := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: p.Dim}
 		var items []layout.Widget
 		if message != "" {
-			items = append(items, func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, note, message) })
+			items = append(items, func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.shaper, note, message) })
 		}
 		if action.click != nil {
 			items = append(items, func(gtx layout.Context) layout.Dimensions { return s.control(gtx, p, action) })
@@ -425,11 +429,17 @@ func (s *Shell) threadRow(gtx layout.Context, f frame, r laneRow) layout.Dimensi
 		semantic.SelectedOp(selected).Add(gtx.Ops)
 		semantic.DescriptionOp(rowDescription(r)).Add(gtx.Ops)
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		dims := layout.UniformInset(logical(theme.Space3)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return s.rowContent(gtx, f, r, selected)
+		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+			return layout.UniformInset(logical(theme.Space3)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return s.rowContent(gtx, f, r, selected)
+			})
 		})
+		if click.Hovered() {
+			chrome.RowHover(gtx, p, image.Rectangle{Max: dims.Size}, chrome.Dp(gtx, theme.RadiusTag), true)
+		}
+		call.Add(gtx.Ops)
 		if selected {
-			giodraw.FillRect(gtx, p.Text, image.Rect(0, 0, dp(gtx, theme.SelectionBarWidth), dims.Size.Y))
+			chrome.FillRect(gtx, p.Text, image.Rect(0, 0, chrome.Dp(gtx, theme.SelectionBarWidth), dims.Size.Y))
 		}
 		s.mark(gtx, click, p.Text, dims.Size)
 		id := platform.NodeID(access.Path("thread", string(r.key.Endpoint), r.key.Thread))
@@ -452,39 +462,39 @@ func rowMeta(r laneRow) string {
 
 func (s *Shell) rowContent(gtx layout.Context, f frame, r laneRow, selected bool) layout.Dimensions {
 	p := f.palette
-	title := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeSmall, leading: theme.LeadingCode, color: p.Text, maxLines: 2}
+	title := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: p.Text, MaxLines: 2}
 	if selected {
-		title.weight = theme.WeightStrong
+		title.Weight = theme.WeightStrong
 	}
-	preview := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingCode, color: p.Dim, maxLines: 2}
-	meta := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeCaption, leading: theme.LeadingLabel, color: p.Dim, maxLines: 1}
+	preview := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: p.Dim, MaxLines: 2}
+	meta := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeCaption, Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.Dim, MaxLines: 1}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return hueDot(gtx, f.theme, r.key.Thread) }),
 				layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return paintText(gtx, s.shaper, title, r.title) }),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, s.shaper, title, r.title) }),
 			)
 		}),
 	}
 	if r.preview != "" && r.preview != r.title {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return paintText(gtx, s.shaper, preview, r.preview) }))
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, s.shaper, preview, r.preview) }))
 	}
 	children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 		return row(gtx, theme.Space2,
 			func(gtx layout.Context) layout.Dimensions {
 				return drawTag(gtx, tagDraw{shaper: s.shaper, name: f.theme, hue: theme.Hue{}, tag: r.tag, still: f.still, inactive: f.inactive})
 			},
-			func(gtx layout.Context) layout.Dimensions { return paintText(gtx, s.shaper, meta, rowMeta(r)) },
+			func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, s.shaper, meta, rowMeta(r)) },
 		)
 	}))
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func hueDot(gtx layout.Context, name theme.Name, threadID string) layout.Dimensions {
-	size := dp(gtx, theme.ThreadDotSize)
+	size := chrome.Dp(gtx, theme.ThreadDotSize)
 	if hue, ok := name.ThreadHue(threadID); ok {
-		giodraw.FillRRect(gtx, hue.Fill, image.Rect(0, 0, size, size), size/2)
+		chrome.FillRRect(gtx, hue.Fill, image.Rect(0, 0, size, size), size/2)
 	}
 	return layout.Dimensions{Size: image.Pt(size, size)}
 }
