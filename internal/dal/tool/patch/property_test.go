@@ -154,7 +154,7 @@ func styleProofFor(env tool.Env, style Style, source string) styleProof {
 		proof.ref = seedReference(env, "f.txt", source, true)
 	case Anchor:
 		seedReference(env, "f.txt", source, true)
-	case Replace, ApplyPatch:
+	case Replace, ApplyPatch, Magic:
 	}
 	return proof
 }
@@ -169,6 +169,7 @@ func renderStyle(style Style, source []string, edits []referenceEdit, proof styl
 		return renderHashline("f.txt", edits, proof.ref)
 	case ApplyPatch:
 		return renderApplyPatch("f.txt", source, edits)
+	case Magic:
 	}
 	panic("unknown style")
 }
