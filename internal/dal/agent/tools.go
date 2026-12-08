@@ -213,10 +213,6 @@ func (w *worker) invalidateFiles(p *prepared) {
 	}
 }
 
-func (w *worker) runAgentBatch(ctx context.Context, calls []event.ToolCall) error {
-	return w.runBatch(ctx, calls)
-}
-
 func (w *worker) runBatch(ctx context.Context, calls []event.ToolCall) error {
 	ready, err := w.prepareBatch(ctx, calls)
 	if err != nil {
