@@ -133,11 +133,23 @@ func (d *RequestDetail) pending(requestID string) PendingRequest {
 }
 
 func (s *orderedStream) publish(c *Conn, threadID, method string, params jsontext.Value) (uint64, error) {
+	if c.isClosed() {
+		return 0, io.ErrClosedPipe
+	}
 	if isDeltaMethod(method) {
 		if delta, err := parseDelta(params); err == nil {
 			return s.publishDelta(c, threadID, method, delta)
 		}
 	}
+	ordinal, err, abort := s.publishLocked(c, threadID, method, params)
+	if abort {
+		c.abort(err)
+		return 0, err
+	}
+	return ordinal, c.finishEnqueue(err)
+}
+
+func (s *orderedStream) publishLocked(c *Conn, threadID, method string, params jsontext.Value) (uint64, error, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ordinal++
@@ -146,11 +158,16 @@ func (s *orderedStream) publish(c *Conn, threadID, method string, params jsontex
 	if err == nil && len(line) > EventEnvelopeLimit {
 		line, err = s.spilledLine(event, s.ordinal)
 	}
-	if err != nil {
-		c.abort(err)
-		return 0, err
+	if err == nil && len(line) > EventEnvelopeLimit {
+		err = fmt.Errorf("rpc: spilled %s event exceeds %d bytes", method, EventEnvelopeLimit)
 	}
-	return s.ordinal, c.queue.push(line, MethodEvent, nil, false, c.slowClose)
+	if err != nil {
+		return 0, err, true
+	}
+	if err := c.queue.push(line, MethodEvent, nil, false, nil); err != nil {
+		return 0, err, false
+	}
+	return s.ordinal, nil, false
 }
 
 func (s *orderedStream) spilledLine(event EventParams, ordinal uint64) ([]byte, error) {
@@ -178,28 +195,42 @@ func eventLine(event EventParams) ([]byte, error) {
 }
 
 func (s *orderedStream) publishDelta(c *Conn, threadID, method string, delta queuedDelta) (uint64, error) {
+	ordinal, err, abort := s.publishDeltaLocked(c, threadID, method, delta)
+	if abort {
+		c.abort(err)
+		return 0, err
+	}
+	return ordinal, c.finishEnqueue(err)
+}
+
+func (s *orderedStream) publishDeltaLocked(c *Conn, threadID, method string, delta queuedDelta) (uint64, error, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	template := &queuedEvent{stream: s.id, thread: threadID, method: method, first: s.ordinal + 1, last: s.ordinal + 1, delta: queuedDelta{itemID: delta.itemID, params: delta.params}}
 	empty, err := template.line()
 	if err != nil {
-		c.abort(err)
-		return 0, err
+		return 0, err, true
 	}
 	base := len(empty) + ordinalSlack
+	if base >= EventEnvelopeLimit {
+		return 0, fmt.Errorf("rpc: delta envelope overhead %d exceeds %d", base, EventEnvelopeLimit), true
+	}
 	for _, chunk := range splitText(delta.text, TextDeltaLimit, EventEnvelopeLimit-base) {
 		s.ordinal++
 		event := *template
 		event.first, event.last = s.ordinal, s.ordinal
 		event.delta.text, event.base, event.escaped = chunk.text, base, chunk.escaped
-		if err := c.queue.pushEvent(&event, c.slowClose); err != nil {
-			return 0, err
+		if err := c.queue.pushEvent(&event, nil); err != nil {
+			return 0, err, false
 		}
 	}
-	return s.ordinal, nil
+	return s.ordinal, nil, false
 }
 
 func (s *orderedStream) request(c *Conn, idv jsontext.Value, threadID, method string, params jsontext.Value) (func(), error) {
+	if c.isClosed() {
+		return nil, io.ErrClosedPipe
+	}
 	requestID := requestIDText(idv)
 	if requestID == "" || len(requestID) > IDLimit {
 		return nil, fmt.Errorf("rpc: request id %q cannot be wrapped", requestID)
@@ -209,14 +240,23 @@ func (s *orderedStream) request(c *Conn, idv jsontext.Value, threadID, method st
 	}
 	sum := sha256.Sum256(params)
 	detail := &RequestDetail{ThreadID: threadID, Method: method, Params: bytes.Clone(params), Digest: hex.EncodeToString(sum[:])}
+	release, err, abort := s.requestLocked(c, idv, requestID, detail)
+	if abort {
+		c.abort(err)
+		return nil, err
+	}
+	return release, c.finishEnqueue(err)
+}
+
+func (s *orderedStream) requestLocked(c *Conn, idv jsontext.Value, requestID string, detail *RequestDetail) (func(), error, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ordinal++
 	detail.Ordinal = s.ordinal
 	header := RequestParams{
-		Method:       method,
-		Details:      RequestDetails{RequestID: requestID, Total: FormatDecimal(uint64(len(params))), Digest: detail.Digest},
-		DalgonaEvent: EventPosition{StreamID: s.id, Ordinal: FormatDecimal(s.ordinal), ThreadID: threadID},
+		Method:       detail.Method,
+		Details:      RequestDetails{RequestID: requestID, Total: FormatDecimal(uint64(len(detail.Params))), Digest: detail.Digest},
+		DalgonaEvent: EventPosition{StreamID: s.id, Ordinal: FormatDecimal(s.ordinal), ThreadID: detail.ThreadID},
 	}
 	raw, err := json.Marshal(header)
 	if err == nil && len(raw) > RequestHeaderLimit {
@@ -227,15 +267,14 @@ func (s *orderedStream) request(c *Conn, idv jsontext.Value, threadID, method st
 		line, err = json.Marshal(envelope{JSONRPC: "2.0", ID: idv, Method: MethodRequest, Params: raw})
 	}
 	if err != nil {
-		c.abort(err)
-		return nil, err
+		return nil, err, true
 	}
 	s.requests[requestID] = detail
-	if err := c.queue.push(line, MethodRequest, nil, false, c.slowClose); err != nil {
+	if err := c.queue.push(line, MethodRequest, nil, false, nil); err != nil {
 		delete(s.requests, requestID)
-		return nil, err
+		return nil, err, false
 	}
-	return func() { s.release(requestID, detail) }, nil
+	return func() { s.release(requestID, detail) }, nil, false
 }
 
 func (s *orderedStream) release(requestID string, detail *RequestDetail) {
@@ -383,24 +422,28 @@ func (e *queuedEvent) line() ([]byte, error) {
 
 func (q *outQueue) pushEvent(event *queuedEvent, closeFn func() error) error {
 	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return io.ErrClosedPipe
+	}
 	if n := len(q.items); n > 0 && q.items[n-1].event != nil && q.items[n-1].event.joins(event) {
+		if q.byteLimit > 0 && q.bytes+event.escaped > q.byteLimit {
+			q.mu.Unlock()
+			return rejectFullQueue(closeFn)
+		}
 		tail := q.items[n-1].event
 		tail.delta.text = append(tail.delta.text, event.delta.text...)
 		tail.escaped += event.escaped
 		tail.last = event.last
 		q.bytes += event.escaped
 		q.items[n-1].size += event.escaped
-		over := q.byteLimit > 0 && q.bytes > q.byteLimit
 		q.mu.Unlock()
-		if over {
-			return errors.Join(io.ErrShortBuffer, closeFn())
-		}
 		return nil
 	}
 	accepted := q.append(queued{method: MethodEvent, event: event, size: event.size()})
 	q.mu.Unlock()
 	if !accepted {
-		return errors.Join(io.ErrShortBuffer, closeFn())
+		return rejectFullQueue(closeFn)
 	}
 	return nil
 }
