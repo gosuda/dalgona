@@ -143,7 +143,7 @@ The model MUST be called again when the rendered context ends with user content.
 - Mutating, edit, and `Serial` calls MUST flush earlier batches and run in call order.
 - A `user.message` of kind `steer` or turn cancel between calls MUST stop starting later calls and decline unexecuted calls.
 - Each declined call MUST journal `approval.requested`, user `approval.resolved`, and `tool.completed` (`ok=false`, `recovered=none`) before the steer renders.
-- Empty-reply retries and overflow compaction MUST fail rather than replay once streamed deltas or in-band calls commit.
+- Empty-reply retries MUST fail rather than replay once in-band tool calls commit, and overflow compaction MUST fail once streamed deltas or in-band calls commit.
 
 ## Postbox mail events
 

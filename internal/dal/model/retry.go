@@ -207,12 +207,27 @@ func containsStatusCode(body string, code int) bool {
 	number := strconv.Itoa(code)
 	for _, key := range []string{`"code"`, `"status"`, "code", "status"} {
 		for _, separator := range []string{":", "="} {
-			if strings.Contains(body, key+separator+number) || strings.Contains(body, key+separator+`"`+number+`"`) {
+			prefix := key + separator
+			if strings.Contains(body, prefix+`"`+number+`"`) || containsNumberToken(body, prefix+number) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func containsNumberToken(body, token string) bool {
+	for rest := body; ; {
+		index := strings.Index(rest, token)
+		if index < 0 {
+			return false
+		}
+		end := index + len(token)
+		if end == len(rest) || rest[end] < '0' || rest[end] > '9' {
+			return true
+		}
+		rest = rest[end:]
+	}
 }
 
 func hasTransientText(body []byte) bool {
@@ -242,7 +257,6 @@ type AttemptResult struct {
 	RetryAfter time.Duration
 	SawTool    bool
 	SawContent bool
-	Committed  bool
 	Body       []byte
 	Err        error
 }
@@ -307,7 +321,7 @@ func RunRetries(ctx context.Context, options RetryOptions, attempt func(context.
 }
 
 func retryableAttempt(ctx context.Context, result AttemptResult, verdict Verdict, index int) bool {
-	if result.SawTool || result.SawContent || result.Committed || verdict != Retry {
+	if result.SawTool || result.SawContent || verdict != Retry {
 		return false
 	}
 	if !retryWatchFrom(ctx).replaySafe() {

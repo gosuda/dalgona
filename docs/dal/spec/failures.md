@@ -8,7 +8,7 @@ The closed `Class` values are `panic`, `tool`, `model`, `journal`, and `runtime`
 
 Local capture includes side-conversation failures. Remote reporting excludes them. One terminal model failure is captured after retries and failover finish.
 
-HTTP `413` responses and provider context-limit phrasings classify as context overflow for compaction rather than immediate terminal failure. Provider retries, empty-reply retries, and overflow compaction MUST NOT replay a request once assistant deltas or in-band tool calls commit. Review and subagent failures preserve `ErrClosed` shutdown, `DeadlineExceeded` timeout, and turn interrupt attribution.
+HTTP `413` responses and provider context-limit phrasings classify as context overflow for compaction rather than immediate terminal failure. Empty-reply retries MUST NOT replay once in-band calls commit, while provider and overflow retries MUST NOT replay once assistant deltas or in-band calls commit. Review and subagent failures preserve `ErrClosed` shutdown, `DeadlineExceeded` timeout, and turn interrupt attribution.
 
 ## Capture
 

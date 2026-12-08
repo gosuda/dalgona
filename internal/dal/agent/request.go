@@ -76,6 +76,10 @@ func (g *attemptGuard) committed() bool {
 	return g != nil && (g.deltas.Load() || g.sideEffects.Load())
 }
 
+func (g *attemptGuard) hasSideEffects() bool {
+	return g != nil && g.sideEffects.Load()
+}
+
 func (w *worker) markDelta(text string) {
 	if text != "" && w.attempt != nil {
 		w.attempt.deltas.Store(true)
@@ -124,7 +128,7 @@ func (w *worker) requestWithEmptyRetries(ctx context.Context, v view, messages [
 		if err != nil || !result.empty() {
 			return result, err
 		}
-		if w.attempt.committed() || attempt == maxEmptyRetries {
+		if w.attempt.hasSideEffects() || attempt == maxEmptyRetries {
 			return nil, errEmptyResponse
 		}
 		retry := event.ModelRetry{TurnID: w.turnID, Attempt: attempt + 1, Verdict: "retry"}

@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -49,34 +51,83 @@ func TestOverflowCompactionHandles413AndProviderPhrasings(t *testing.T) {
 	}
 }
 
-func TestEmptyRetryVetoedAfterIrreversibleDeltas(t *testing.T) {
+func TestEmptyReplyRetryWithReasoningOnly(t *testing.T) {
 	t.Parallel()
+	reasoningOnly := sseEvent("response.reasoning_text.delta", `{"type":"response.reasoning_text.delta","delta":"thinking"}`) + completed()
 	cases := []struct {
-		name string
-		body string
+		name        string
+		responses   []response
+		wantCount   int
+		wantRetries int
 	}{
-		{name: "reasoning delta", body: sseEvent("response.reasoning_text.delta", `{"type":"response.reasoning_text.delta","delta":"thinking"}`) + completed()},
-		{name: "whitespace text delta", body: sseText("   ")},
+		{name: "reasoning only empty reply retries", responses: []response{{body: reasoningOnly}, text("final answer")}, wantCount: 2, wantRetries: 1},
+		{name: "whitespace text empty reply retries", responses: []response{{body: sseText("   ")}, text("final answer")}, wantCount: 2, wantRetries: 1},
+		{name: "text reply does not retry", responses: []response{text("answer"), text("must not request")}, wantCount: 1, wantRetries: 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			h := newHarness(t)
-			h.model.push(response{body: tc.body}, text("must not be requested"))
-			thread := h.start()
-			h.submit(thread, "hello")
-			h.waitIdle(thread)
-			events := h.events(thread.ID())
-			if h.model.count() != 1 {
-				t.Fatalf("model requests = %d, want 1 (empty retry vetoed after delta)", h.model.count())
-			}
-			if countType(events, event.TypeModelRetry) != 0 {
-				t.Fatalf("model.retry count = %d, want 0", countType(events, event.TypeModelRetry))
-			}
-			if turn := lastTurn(events); turn.Status != statusFailed || turn.Error != errEmptyResponse.Error() {
-				t.Fatalf("turn = %+v, want failed with empty model response", turn)
-			}
+			assertEmptyReplyCase(t, tc.responses, tc.wantCount, tc.wantRetries)
 		})
+	}
+}
+
+func assertEmptyReplyCase(t *testing.T, responses []response, wantCount, wantRetries int) {
+	t.Helper()
+	h := newHarness(t)
+	h.model.push(responses...)
+	thread := h.start()
+	h.submit(thread, "hello")
+	h.waitIdle(thread)
+	events := h.events(thread.ID())
+	if h.model.count() != wantCount || countType(events, event.TypeModelRetry) != wantRetries {
+		t.Fatalf("requests = %d, retries = %d; want %d and %d", h.model.count(), countType(events, event.TypeModelRetry), wantCount, wantRetries)
+	}
+	if turn := lastTurn(events); turn.Status != statusCompleted {
+		t.Fatalf("turn = %+v, want completed", turn)
+	}
+}
+
+func TestInBandSideEffectVetoesEmptyReplyRetry(t *testing.T) {
+	t.Parallel()
+	var runs, streamCalls atomic.Int32
+	var activeWorker *worker
+	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
+		h.extraTools = []tool.Tool{inBandSideEffectTool{runs: &runs}}
+		h.cfg.Providers = inBandEmptyProviders(&streamCalls, func() *worker { return activeWorker })
+	})
+	thread := h.start()
+	ctx := t.Context()
+	if _, err := thread.appendEvents(ctx, event.TurnStarted{TurnID: "turn-se"}); err != nil {
+		t.Fatal(err)
+	}
+	activeWorker = &worker{t: thread, turnID: "turn-se", turnCtx: ctx}
+	if err := activeWorker.prime(ctx); err != nil {
+		t.Fatal(err)
+	}
+	v, err := thread.view(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := activeWorker.requestWithEmptyRetries(ctx, v, []model.Message{{Role: "user", Text: "go"}}); !errors.Is(err, errEmptyResponse) {
+		t.Fatalf("requestWithEmptyRetries err = %v, want errEmptyResponse", err)
+	}
+	if streamCalls.Load() != 1 || runs.Load() != 1 || countType(h.events(thread.ID()), event.TypeModelRetry) != 0 {
+		t.Fatalf("streamCalls=%d, runs=%d, retries=%d; want 1, 1, 0", streamCalls.Load(), runs.Load(), countType(h.events(thread.ID()), event.TypeModelRetry))
+	}
+}
+
+func inBandEmptyProviders(streamCalls *atomic.Int32, workerOf func() *worker) func(RetryFunc) (*model.Registry, error) {
+	return func(RetryFunc) (*model.Registry, error) {
+		registry := model.NewRegistry()
+		provider := &emptyAfterInBandProvider{
+			onStream: func(ctx context.Context) error {
+				streamCalls.Add(1)
+				_, err := workerOf().runInBand(ctx, model.ToolCall{ID: "call-se", Name: "side_effect", Args: jsontext.Value(`{}`)})
+				return err
+			},
+		}
+		return registry, registry.Register("openai", provider)
 	}
 }
 
@@ -162,3 +213,34 @@ func (s inBandSideEffectTool) Run(context.Context, tool.Call, tool.Env) (tool.Re
 	s.runs.Add(1)
 	return tool.Result{Output: []byte("done"), OK: true}, nil
 }
+
+type emptyAfterInBandProvider struct {
+	onStream func(context.Context) error
+}
+
+func (p *emptyAfterInBandProvider) Stream(ctx context.Context, _ model.Request) (model.Stream, error) {
+	if err := p.onStream(ctx); err != nil {
+		return nil, err
+	}
+	return &emptyDoneStream{}, nil
+}
+
+func (*emptyAfterInBandProvider) Models(context.Context) ([]model.Model, error) {
+	return []model.Model{{ID: "gpt-test", Context: 128000}}, nil
+}
+
+type emptyDoneStream struct {
+	sent bool
+}
+
+func (s *emptyDoneStream) Next(context.Context) (model.Event, error) {
+	if s.sent {
+		return nil, io.EOF
+	}
+	s.sent = true
+	return model.Done{StopReason: "stop"}, nil
+}
+
+func (*emptyDoneStream) Events() <-chan model.Event { return nil }
+func (*emptyDoneStream) Err() error                 { return nil }
+func (*emptyDoneStream) Close() error               { return nil }

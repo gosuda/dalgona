@@ -21,6 +21,10 @@ func TestClassifyHTTP413AndOverflowPhrasings(t *testing.T) {
 		{name: "http 413 empty body", status: http.StatusRequestEntityTooLarge, want: Overflow},
 		{name: "http 413 json body", status: http.StatusRequestEntityTooLarge, body: `{"error":{"type":"request_too_large","message":"Request exceeds maximum size"}}`, want: Overflow},
 		{name: "sse error status 413", status: http.StatusOK, body: `{"type":"error","code":413,"message":"Request too large"}`, want: Overflow},
+		{name: "sse error code 412 stays terminal", status: http.StatusOK, body: `{"type":"error","code":412,"message":"Precondition failed"}`, want: Terminal},
+		{name: "sse error code 4130 stays terminal", status: http.StatusOK, body: `{"type":"error","code":4130,"message":"Custom error"}`, want: Terminal},
+		{name: "stream status=4131 stays terminal", status: http.StatusOK, body: `{"type":"error","message":"status=4131 error"}`, want: Terminal},
+		{name: "4130 followed by 413 matches overflow", status: http.StatusOK, body: `{"type":"error","status":4130,"code":413}`, want: Overflow},
 		{name: "non error refusal with 413", status: http.StatusOK, body: `{"type":"response.refusal.delta","delta":"code: 413 payload too large"}`, want: Terminal},
 		{name: "openai max context length", status: http.StatusBadRequest, body: `{"error":{"message":"This model's maximum context length is 128000 tokens. However, your messages resulted in 135000 tokens."}}`, want: Overflow},
 		{name: "openai context window exceeded", status: http.StatusBadRequest, body: `{"error":{"code":"context_window_exceeded","message":"Your input exceeds the context window of this model."}}`, want: Overflow},
@@ -45,18 +49,6 @@ func TestRunRetriesReplaySafetyVeto(t *testing.T) {
 	t.Parallel()
 	netErr := &url.Error{Op: "Post", URL: "https://example.com/v1", Err: errors.New("connection reset by peer")}
 	noSleep := func(context.Context, time.Duration) error { return nil }
-
-	t.Run("committed side effect vetoes retry", func(t *testing.T) {
-		t.Parallel()
-		var attempts atomic.Int32
-		result := RunRetries(t.Context(), RetryOptions{Sleep: noSleep}, func(context.Context) AttemptResult {
-			attempts.Add(1)
-			return AttemptResult{Committed: true, Err: netErr}
-		})
-		if attempts.Load() != 1 || result.Err == nil {
-			t.Fatalf("attempts = %d, err = %v; want 1 attempt when committed", attempts.Load(), result.Err)
-		}
-	})
 
 	t.Run("replay watch false vetoes retry", func(t *testing.T) {
 		t.Parallel()
