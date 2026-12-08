@@ -1,6 +1,6 @@
 //go:build !unix && !windows
 
-package runner
+package fsutil
 
 import (
 	"fmt"
@@ -20,10 +20,10 @@ func openPinned(root, rel string) (*os.File, error) {
 			return nil, err
 		}
 		if info.Mode()&fs.ModeSymlink != 0 {
-			return nil, fmt.Errorf("%w: %s", ErrPinnedSymlink, rel)
+			return nil, fmt.Errorf("%w: %s", ErrSymlink, rel)
 		}
 		if !info.IsDir() {
-			return nil, fmt.Errorf("%w: %s", ErrPinnedEscape, rel)
+			return nil, fmt.Errorf("%w: %s", ErrEscape, rel)
 		}
 	}
 	leaf := filepath.Join(cur, parts[len(parts)-1])
@@ -32,18 +32,14 @@ func openPinned(root, rel string) (*os.File, error) {
 		return nil, err
 	}
 	if info.Mode()&fs.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%w: %s", ErrPinnedSymlink, rel)
+		return nil, fmt.Errorf("%w: %s", ErrSymlink, rel)
 	}
 	return os.Open(leaf)
 }
 
-func openNoFollow(path string) (*os.File, error) {
-	info, err := os.Lstat(path)
-	if err != nil {
+func OpenNoFollow(path string) (*os.File, error) {
+	if _, err := LstatNoFollow(path); err != nil {
 		return nil, err
-	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		return nil, fmt.Errorf("%w: %s", ErrPinnedSymlink, path)
 	}
 	return os.Open(path)
 }

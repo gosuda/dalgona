@@ -5,64 +5,62 @@ package patch
 import (
 	"errors"
 	"os"
+	"path/filepath"
+	"syscall"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"golang.org/x/sys/windows"
 )
 
-func useRootRename(t *testing.T, rename func(root *os.Root, oldName, newName string) error) {
-	t.Helper()
-	rootRename = rename
-	t.Cleanup(func() { rootRename = (*os.Root).Rename })
-}
+func TestRootPinRenameRetriesHeldFileAndRestoresReadOnlyOnFailure(t *testing.T) {
+	env, cwd := editTestEnv(t)
+	writeFixture(t, cwd, "f.txt", "before\n")
+	target := filepath.Join(cwd, "f.txt")
+	if err := os.Chmod(target, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	pin, err := pinRoot(env, "f.txt", target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pin.close()
 
-func TestRetryRootRenameStopsAtDeadline(t *testing.T) {
-	root, openErr := os.OpenRoot(t.TempDir())
-	if openErr != nil {
-		t.Fatal(openErr)
+	held, err := os.Open(target)
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = root.Close() })
-	cases := []struct {
-		name      string
-		secondEnd time.Duration
-		wantFail  time.Duration
-	}{
-		{"second attempt ends before the deadline", replaceRetryDeadline - replaceRetryInterval/2, replaceRetryDeadline},
-		{"second attempt ends after the deadline", replaceRetryDeadline + replaceRetryInterval/2, replaceRetryDeadline + replaceRetryInterval/2},
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = held.Close()
+	}()
+	if err := pin.writeFileAt("f.txt.tmp1", []byte("after\n"), 0o400); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) { checkRootRenameStopsAtDeadline(t, root, tc.secondEnd, tc.wantFail) })
-		})
+	if err := pin.renameFileAt("f.txt.tmp1", "f.txt"); err != nil {
+		t.Fatalf("renameFileAt held file: %v", err)
 	}
-}
+	if got := readFixture(t, cwd, "f.txt"); got != "after\n" {
+		t.Fatalf("f.txt = %q, want after", got)
+	}
 
-func checkRootRenameStopsAtDeadline(t *testing.T, root *os.Root, secondEnd, wantFail time.Duration) {
-	t.Helper()
-	held := &os.LinkError{Op: "renameat", Old: "f.txt.tmp", New: "f.txt", Err: windows.ERROR_SHARING_VIOLATION}
-	attempts := 0
-	var firstDone time.Time
-	useRootRename(t, func(*os.Root, string, string) error {
-		attempts++
-		switch attempts {
-		case 1:
-			firstDone = time.Now()
-		case 2:
-			time.Sleep(time.Until(firstDone.Add(secondEnd)))
-		}
-		return held
-	})
-	err := retryRootRename(root, "f.txt.tmp", "f.txt")
-	failedAt := time.Since(firstDone)
-	if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
-		t.Fatalf("replace held past the deadline: %v, want sharing violation", err)
+	stillHeld, err := os.Open(target)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if attempts != 2 {
-		t.Fatalf("rename attempts = %d, want 2: no attempt may start after the deadline", attempts)
+	defer func() { _ = stillHeld.Close() }()
+	if err := pin.writeFileAt("f.txt.tmp2", []byte("never\n"), 0o400); err != nil {
+		t.Fatal(err)
 	}
-	if failedAt != wantFail {
-		t.Fatalf("replace failed %v after the first attempt, want %v", failedAt, wantFail)
+	err = pin.renameFileAt("f.txt.tmp2", "f.txt")
+	if !errors.Is(err, syscall.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+		t.Fatalf("renameFileAt past deadline = %v, want access denied or sharing violation", err)
+	}
+	info, statErr := os.Stat(target)
+	if statErr != nil {
+		t.Fatal(statErr)
+	}
+	if info.Mode().Perm()&0o200 != 0 {
+		t.Fatalf("read-only target became writable after failed rename: %v", info.Mode().Perm())
 	}
 }

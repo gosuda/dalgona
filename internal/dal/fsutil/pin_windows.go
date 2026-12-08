@@ -1,6 +1,6 @@
 //go:build windows
 
-package runner
+package fsutil
 
 import (
 	"errors"
@@ -22,7 +22,7 @@ const (
 func openPinned(root, rel string) (*os.File, error) {
 	current, err := openFollowedDirectory(root)
 	if err != nil {
-		return nil, fmt.Errorf("runner: pinned open %s: %w", rel, err)
+		return nil, fmt.Errorf("fsutil: pinned open %s: %w", rel, err)
 	}
 	if rel == "." {
 		return os.NewFile(uintptr(current), root), nil
@@ -39,7 +39,7 @@ func openPinned(root, rel string) (*os.File, error) {
 	return os.NewFile(uintptr(current), filepath.Join(root, rel)), nil
 }
 
-func openNoFollow(path string) (*os.File, error) {
+func OpenNoFollow(path string) (*os.File, error) {
 	parent, err := openFollowedDirectory(filepath.Dir(path))
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
@@ -108,7 +108,7 @@ func createComponent(attributes *windows.OBJECT_ATTRIBUTES, options uint32) (win
 
 func pinnedOpenError(path string, err error) error {
 	if errors.Is(err, windows.STATUS_REPARSE_POINT_ENCOUNTERED) {
-		return fmt.Errorf("%w: %s", ErrPinnedSymlink, path)
+		return fmt.Errorf("%w: %s", ErrSymlink, path)
 	}
 	if status, ok := errors.AsType[windows.NTStatus](err); ok {
 		err = status.Errno()

@@ -1,6 +1,6 @@
 //go:build unix && !linux
 
-package runner
+package fsutil
 
 import (
 	"fmt"
@@ -10,7 +10,7 @@ import (
 func openPinned(root, rel string) (*os.File, error) {
 	dir, err := os.Open(root)
 	if err != nil {
-		return nil, fmt.Errorf("runner: pinned open %s: %w", rel, err)
+		return nil, fmt.Errorf("fsutil: pinned open %s: %w", rel, err)
 	}
 	return walkNoFollow(dir, rel)
 }

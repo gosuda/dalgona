@@ -277,6 +277,12 @@ linters:
           deny:
             - pkg: "github.com/gosuda/dalgona/internal/"
               desc: the text input package holds Unicode tables, segmentation, and field checks only
+        fsutil-leaf:
+          files:
+            - "**/internal/dal/fsutil/**"
+          deny:
+            - pkg: "github.com/gosuda/dalgona/internal/"
+              desc: shared filesystem helpers stay a leaf with no module-internal imports
         rpc-wire:
           files:
             - "**/internal/dal/rpc/**"

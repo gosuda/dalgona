@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"sync"
+
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
 )
 
 type localWorkspaceHandle struct {
@@ -21,24 +23,19 @@ var _ WorkspaceOpener = (*Local)(nil)
 
 var _ Workspace = (*localWorkspaceHandle)(nil)
 
-func (l *Local) OpenWorkspace(ctx context.Context, cwd string) (WorkspaceHandle, error) {
+func openWorkspaceHandle(ctx context.Context, cwd string) (*localWorkspaceHandle, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("runner: open workspace: %w", err)
 	}
-	root, err := os.OpenRoot(cwd)
+	root, err := fsutil.OpenRootDir(cwd)
 	if err != nil {
 		return nil, fmt.Errorf("runner: open workspace root: %w", err)
-	}
-	info, err := root.Lstat(".")
-	if err != nil {
-		_ = root.Close()
-		return nil, fmt.Errorf("runner: open workspace root: %w", err)
-	}
-	if !info.IsDir() {
-		_ = root.Close()
-		return nil, fmt.Errorf("runner: workspace root is not a directory")
 	}
 	return &localWorkspaceHandle{root: root, path: cwd, display: root.Name()}, nil
+}
+
+func (l *Local) OpenWorkspace(ctx context.Context, cwd string) (WorkspaceHandle, error) {
+	return openWorkspaceHandle(ctx, cwd)
 }
 
 func (h *localWorkspaceHandle) Workspace(ctx context.Context, req WorkspaceRequest) (WorkspaceResult, error) {
@@ -144,26 +141,13 @@ func pinTableFromContext(ctx context.Context) (*pinTable, bool) {
 }
 
 func openBoxPin(ctx context.Context, table *pinTable, cwd string) (string, string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", "", fmt.Errorf("runner: open workspace: %w", err)
-	}
-	root, err := os.OpenRoot(cwd)
+	handle, err := openWorkspaceHandle(ctx, cwd)
 	if err != nil {
-		return "", "", fmt.Errorf("runner: open workspace root: %w", err)
+		return "", "", err
 	}
-	info, err := root.Lstat(".")
-	if err != nil {
-		_ = root.Close()
-		return "", "", fmt.Errorf("runner: open workspace root: %w", err)
-	}
-	if !info.IsDir() {
-		_ = root.Close()
-		return "", "", fmt.Errorf("runner: workspace root is not a directory")
-	}
-	handle := &localWorkspaceHandle{root: root, path: cwd, display: root.Name()}
 	token, err := table.store(handle)
 	if err != nil {
-		_ = root.Close()
+		_ = handle.Close()
 		return "", "", err
 	}
 	return token, handle.display, nil
@@ -177,13 +161,7 @@ func callBoxPin(ctx context.Context, table *pinTable, token string, req Workspac
 	if !ok {
 		return WorkspaceResult{}, fmt.Errorf("runner: workspace pin missing: %w", ErrWorkspaceChanged)
 	}
-	op, ok := workspaceOps[req.Op]
-	if !ok {
-		return WorkspaceResult{}, ErrWorkspaceRequest
-	}
-	result, err := op(handle.root, req)
-	result.Root = handle.display
-	return result, workspaceError(err)
+	return handle.Workspace(ctx, req)
 }
 
 func checkBoxPin(ctx context.Context, table *pinTable, token string) error {
