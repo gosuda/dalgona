@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -211,17 +212,97 @@ func TestFailedSteerRestoresSteerFocus(t *testing.T) {
 
 func TestModalPasteIsolation(t *testing.T) {
 	t.Parallel()
+	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
 	m := newTestModel(nil, Options{})
+	m.conn.clock = func() time.Time { return now }
 	m.openConfirm(confirmation{kind: confirmNew, title: "Start a new thread?", action: "Enter start"})
+	now = now.Add(decisionArmWindow)
 	m, _ = drive(t, m, tea.PasteMsg{Content: "leaked"})
 	if got := m.input.composer.Value(); got != "" {
 		t.Fatalf("paste wrote %q into composer behind confirm panel", got)
 	}
+	if m.decisionArmed(m.confirm.armedAt) {
+		t.Fatal("paste behind confirm panel did not re-arm guard")
+	}
+
 	m.confirm = nil
-	m, _ = drive(t, m, questionRequest(make(chan requestAnswer, 1), choiceQuestion("q1")))
+	answer := make(chan requestAnswer, 1)
+	m, _ = drive(t, m, questionRequest(answer, choiceQuestion("q1")))
+	now = now.Add(decisionArmWindow)
 	m, _ = drive(t, m, tea.PasteMsg{Content: "leaked"})
 	if got := m.input.composer.Value(); got != "" {
 		t.Fatalf("paste wrote %q into composer behind choice question", got)
+	}
+	if m.decisionArmed(m.approvals[0].armedAt) {
+		t.Fatal("paste behind choice question did not re-arm guard")
+	}
+}
+
+func TestOversizedAndRefusedPasteRearmsOpenDecisions(t *testing.T) {
+	t.Parallel()
+	oversized := tea.PasteMsg{Content: strings.Repeat("x", pasteLimit+1)}
+	for _, tc := range []struct {
+		name string
+		msg  tea.Msg
+	}{
+		{name: "oversized paste msg", msg: oversized},
+		{name: "terminal paste refused", msg: terminalPasteRefused{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assertPasteRearmsApproval(t, tc.msg)
+			assertPasteRearmsConfirmAndQuestion(t, tc.msg)
+		})
+	}
+}
+
+func assertPasteRearmsApproval(t *testing.T, pasteMsg tea.Msg) {
+	t.Helper()
+	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	m := newTestModel(nil, Options{})
+	m.conn.clock = func() time.Time { return now }
+	answer := make(chan requestAnswer, 1)
+	m, _ = drive(t, m, commandApprovalRequest(answer))
+	now = now.Add(decisionArmWindow)
+
+	m, _ = drive(t, m, pasteMsg)
+	if m.input.composer.Value() != "" {
+		t.Fatalf("refused paste mutated composer: %q", m.input.composer.Value())
+	}
+	if m.decisionArmed(m.approvals[0].armedAt) {
+		t.Fatalf("%T left approval armed", pasteMsg)
+	}
+	m, _ = drive(t, m, press('y', 0, "y"))
+	if len(answer) != 0 {
+		t.Fatalf("%T allowed immediate y acceptance", pasteMsg)
+	}
+	now = now.Add(decisionArmWindow)
+	_, _ = drive(t, m, press('y', 0, "y"))
+	if len(answer) != 1 {
+		t.Fatalf("%T failed to accept after 500ms re-arm window", pasteMsg)
+	}
+}
+
+func assertPasteRearmsConfirmAndQuestion(t *testing.T, pasteMsg tea.Msg) {
+	t.Helper()
+	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	m := newTestModel(new(fakeCaller), Options{})
+	m.thread.id = "t1"
+	m.conn.clock = func() time.Time { return now }
+	m.openConfirm(confirmation{kind: confirmNew, title: "Start a new thread?", action: "Enter start"})
+	now = now.Add(decisionArmWindow)
+
+	m, _ = drive(t, m, pasteMsg)
+	if m.decisionArmed(m.confirm.armedAt) {
+		t.Fatalf("%T left confirm armed", pasteMsg)
+	}
+	m.confirm = nil
+
+	m, _ = drive(t, m, questionRequest(make(chan requestAnswer, 1), choiceQuestion("q1")))
+	now = now.Add(decisionArmWindow)
+	m, _ = drive(t, m, pasteMsg)
+	if m.decisionArmed(m.approvals[0].armedAt) {
+		t.Fatalf("%T left choice question armed", pasteMsg)
 	}
 }
 

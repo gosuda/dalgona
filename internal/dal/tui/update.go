@@ -498,6 +498,7 @@ func (m *model) updatePasteState(msg tea.Msg) bool {
 		m.rearmOpenDecision()
 		return true
 	case terminalPasteRefused:
+		m.rearmOpenDecision()
 		m.errorf("Paste exceeds the 1 MiB limit. Save it to a file and mention it with @path.")
 		return true
 	}
@@ -534,6 +535,7 @@ func (m *model) updateComposer(msg tea.Msg) tea.Cmd {
 
 func (m *model) handlePasteMsg(paste tea.PasteMsg) (tea.Cmd, bool) {
 	if len(paste.Content) > pasteLimit {
+		m.rearmOpenDecision()
 		m.noticef("Paste is %d bytes, over the 1 MiB limit; save it to a file and mention it with @path", len(paste.Content))
 		return nil, true
 	}
