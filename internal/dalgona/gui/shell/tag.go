@@ -75,7 +75,9 @@ func liveContent(gtx layout.Context, st textStyle, a tagDraw) layout.Dimensions 
 	switch {
 	case a.still:
 	case a.inactive:
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
+		if clock != "" {
+			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
+		}
 	default:
 		gtx.Execute(op.InvalidateCmd{})
 		alpha = breath(gtx.Now)

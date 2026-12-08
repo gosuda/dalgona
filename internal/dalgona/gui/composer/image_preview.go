@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"gioui.org/layout"
-	"gioui.org/op"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
@@ -94,10 +93,13 @@ func (img *chipImage) advance(gtx layout.Context, sup *figure.Supervisor, c stat
 	case p.job == 0:
 		img.submit(gtx, sup, c, p, side)
 	case p.paint == nil:
-		img.collect(gtx, sup, p)
+		if img.collect(sup, p) {
+			p.drop(sup)
+			img.submit(gtx, sup, c, p, side)
+		}
 	case !sup.Pixels().HasPreview(p.key):
 		p.drop(sup)
-		gtx.Execute(op.InvalidateCmd{})
+		img.submit(gtx, sup, c, p, side)
 	}
 }
 
@@ -107,28 +109,26 @@ func (img *chipImage) submit(gtx layout.Context, sup *figure.Supervisor, c state
 	}
 	job, _, err := sup.Image(figure.ImageRequest{Format: img.format, Data: img.data, Scale: float64(gtx.Metric.PxPerDp), Viewport: [2]float64{side, side}, Visible: true})
 	if errors.Is(err, figure.ErrWaiting) {
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(theme.MotionQuick)})
 		return
 	}
 	p.job, img.err = job, err
 }
 
-func (img *chipImage) collect(gtx layout.Context, sup *figure.Supervisor, p *chipPicture) {
+func (img *chipImage) collect(sup *figure.Supervisor, p *chipPicture) bool {
 	o, ok := sup.ImageResult(p.job)
 	if !ok {
-		return
+		return false
 	}
 	if o.Err != nil {
 		img.err = o.Err
-		return
+		return false
 	}
 	preview, ok := sup.Pixels().Preview(o.Preview)
 	if !ok {
-		p.drop(sup)
-		gtx.Execute(op.InvalidateCmd{})
-		return
+		return true
 	}
 	p.key, p.paint = o.Preview, figure.NewImagePaint(preview)
+	return false
 }
 
 func (p *chipPicture) drop(sup *figure.Supervisor) {

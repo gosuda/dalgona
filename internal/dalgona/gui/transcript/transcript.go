@@ -34,7 +34,7 @@ import (
 const (
 	factCacheLimit = 4096
 	multiClick     = 400 * time.Millisecond
-	busyPoll       = 50 * time.Millisecond
+	dragStepLimit  = 50 * time.Millisecond
 	dragFrame      = 16 * time.Millisecond
 )
 
@@ -226,7 +226,7 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 	if !ok {
 		t.cancelImageCopy()
 		t.layoutReview(gtx, env, nil)
-		t.trimSources(gtx, nil)
+		t.trimSources(nil)
 		t.drainKeys(gtx)
 		return layout.Dimensions{Size: size}
 	}
@@ -245,13 +245,11 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 	t.layoutInput(gtx, env, p)
 	t.prepareSheets(p, rows)
 	t.layoutTranscript(gtx, env, tv, p, rows)
-	if t.loader.pump(env.View, env.Submit) || t.review.busy() {
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(busyPoll)})
-	}
+	t.loader.pump(env.View, env.Submit)
 	t.sweepFigures()
 	t.layoutReview(gtx, env, tv)
 	t.settleCopy(gtx)
-	t.trimSources(gtx, p)
+	t.trimSources(p)
 	return layout.Dimensions{Size: size}
 }
 
@@ -868,13 +866,10 @@ func (t *Transcript) settleCopy(gtx layout.Context) {
 		if t.copyFailed(p, sel) {
 			t.pendingCopy = nil
 			t.notice = "Copy failed: the selection is not fully loaded; open Full text to copy it all."
-			return
 		}
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(busyPoll)})
 		return
 	}
 	if t.sheetWaiting(p, sel) {
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(busyPoll)})
 		return
 	}
 	t.pendingCopy = nil
@@ -1203,12 +1198,15 @@ func (t *Transcript) scrollDrag(gtx layout.Context, p *pane) {
 	if !p.press.drag || p.press.dragTime.IsZero() {
 		return
 	}
-	elapsed := min(max(gtx.Now.Sub(p.press.dragTime), 0), busyPoll)
+	before := p.vp.Offset()
+	elapsed := min(max(gtx.Now.Sub(p.press.dragTime), 0), dragStepLimit)
 	p.press.dragTime = gtx.Now
 	p.vp.DragScroll(float64(p.press.dragAt.Y/p.pxPerDp), elapsed.Seconds())
 	p.pinTop = false
 	p.captureAnchor()
-	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(dragFrame)})
+	if elapsed == 0 || p.vp.Offset() != before {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(dragFrame)})
+	}
 }
 
 func (t *Transcript) selectDragEdge(gtx layout.Context, p *pane) {

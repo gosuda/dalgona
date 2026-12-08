@@ -191,7 +191,7 @@ func (t *Transcript) openReview(gtx layout.Context, target *row, opener event.Ta
 		return
 	}
 	if t.review == nil {
-		t.review = &reviewer{t: t}
+		t.review = t.newReviewer()
 	}
 	r := t.review
 	r.cancelJobs()
@@ -909,13 +909,21 @@ func (r *reviewer) running(name string) bool {
 	return false
 }
 
+func (r *reviewer) wake() {
+	if r != nil && r.t != nil && r.t.deps.Wake != nil {
+		r.t.deps.Wake()
+	}
+}
+
 func (r *reviewer) commit(gen uint64, apply func()) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if gen != r.gen {
+		r.mu.Unlock()
 		return false
 	}
 	apply()
+	r.mu.Unlock()
+	r.wake()
 	return true
 }
 
@@ -941,7 +949,11 @@ func (r *reviewer) start(name string, work func(ctx context.Context, gen uint64)
 				break
 			}
 		}
+		active := j.gen == r.gen
 		r.mu.Unlock()
+		if active {
+			r.wake()
+		}
 	}()
 }
 
@@ -1232,6 +1244,10 @@ func (r *reviewer) stageCopy(l *logical, write func(context.Context, document.Pa
 	})
 }
 
+func (t *Transcript) newReviewer() *reviewer {
+	return &reviewer{t: t, bridge: bridge{wake: t.deps.Wake}}
+}
+
 func (t *Transcript) copySpilledSelection(gtx layout.Context, p *pane) bool {
 	span, ok := spillSelection(p)
 	if !ok {
@@ -1243,7 +1259,7 @@ func (t *Transcript) copySpilledSelection(gtx layout.Context, p *pane) bool {
 		return true
 	}
 	if t.review == nil {
-		t.review = &reviewer{t: t}
+		t.review = t.newReviewer()
 	}
 	r := t.review
 	if r.spill != nil {

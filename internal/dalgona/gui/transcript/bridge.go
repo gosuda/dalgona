@@ -74,6 +74,7 @@ type pageResult struct {
 }
 
 type bridge struct {
+	wake    func()
 	mu      sync.Mutex
 	pending []*pageRequest
 }
@@ -83,6 +84,9 @@ func (b *bridge) fetch(ctx context.Context, req pageRequest) pageResult {
 	b.mu.Lock()
 	b.pending = append(b.pending, &req)
 	b.mu.Unlock()
+	if b.wake != nil {
+		b.wake()
+	}
 	select {
 	case r := <-req.done:
 		return r

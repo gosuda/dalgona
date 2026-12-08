@@ -9,11 +9,9 @@ import (
 	"path"
 
 	"gioui.org/layout"
-	"gioui.org/op"
 	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const imageViewHeight = 480
@@ -45,7 +43,10 @@ func (p *filePicture) render(gtx layout.Context, hub *figure.Hub, data []byte, b
 	case p.job == 0:
 		p.submit(gtx, hub.Supervisor, data, box)
 	case p.paint == nil || !p.paint.Live():
-		p.collect(gtx)
+		if p.collect() {
+			p.release()
+			p.submit(gtx, hub.Supervisor, data, box)
+		}
 	}
 }
 
@@ -54,31 +55,29 @@ func (p *filePicture) submit(gtx layout.Context, sup *figure.Supervisor, data []
 	viewport := [2]float64{float64(box.X) / scale, float64(box.Y) / scale}
 	job, _, err := sup.Image(figure.ImageRequest{Format: p.header.Format, Data: data, Scale: scale, Viewport: viewport, Visible: true})
 	if errors.Is(err, figure.ErrWaiting) {
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(theme.MotionQuick)})
 		return
 	}
 	p.sup, p.job, p.err = sup, job, err
 }
 
-func (p *filePicture) collect(gtx layout.Context) {
+func (p *filePicture) collect() bool {
 	o, ok := p.sup.ImageResult(p.job)
 	if !ok {
-		return
+		return false
 	}
 	if o.Err != nil {
 		p.err = o.Err
-		return
+		return false
 	}
 	pic, ok := p.sup.Pixels().Paint(o.Preview)
 	if !ok {
-		p.release()
-		gtx.Execute(op.InvalidateCmd{})
-		return
+		return true
 	}
 	if p.paint != nil {
 		p.paint.Release()
 	}
 	p.paint = pic
+	return false
 }
 
 func (p *filePicture) release() {
