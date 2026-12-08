@@ -874,6 +874,10 @@ func (m *model) settleResumedItems(items []turnItem) {
 			turn = entry.turn
 			m.thread.turnID = turn
 		}
+		if entry.item.Status == rpc.StatusInProgress {
+			m.resumeLiveItem(entry.turn, entry.item)
+			continue
+		}
 		if entry.item.Type == "agentMessage" {
 			m.settleAnswer(entry.item)
 			continue
@@ -883,6 +887,14 @@ func (m *model) settleResumedItems(items []turnItem) {
 	m.flushGroup()
 	m.thread.turnID = ""
 	m.thread.turnEffort = nil
+}
+
+func (m *model) resumeLiveItem(turnID string, item rpc.Item) {
+	live := m.liveItem(m.thread.id, turnID, item.ID)
+	if live == nil {
+		return
+	}
+	live.Item = mergeItem(sanitizeItem(item), live.Item)
 }
 
 func (m *model) restoreActiveTurn(response *resumedThread) {
