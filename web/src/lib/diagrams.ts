@@ -46,10 +46,13 @@ async function renderMermaid(source: string): Promise<string> {
 }
 
 async function renderD2(source: string): Promise<string> {
-	const { D2 } = await import("@terrastruct/d2");
+	const { D2 } = await import("@d2lang/d2");
 	const d2 = new D2();
-	const compiled = await d2.compile(source);
-	return d2.render(compiled.diagram);
+	try {
+		return await d2.renderSVG(source);
+	} finally {
+		await d2.dispose();
+	}
 }
 
 async function renderNomnoml(source: string): Promise<string> {
