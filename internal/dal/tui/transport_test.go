@@ -389,6 +389,7 @@ func TestServerRequestOverAnOpenPanelTakesTheKeysAndKeepsThePanel(t *testing.T) 
 			answer := make(chan requestAnswer, 1)
 			m, _ = drive(t, m, commandApprovalRequest(answer))
 			assertContains(t, stripANSI(m.View().Content), "Approval · Run command")
+			m = armModel(m)
 			m, _ = drive(t, m, press('y', 0, "y"))
 			assertAccepted(t, answer)
 			if !panel.kept(m) || len(m.approvals) != 0 {

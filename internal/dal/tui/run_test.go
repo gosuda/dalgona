@@ -104,6 +104,8 @@ func TestRunStreamsTurnAndAnswersApproval(t *testing.T) {
 
 		output.waitFor(ctx, t, "Approval · Run command", "go test ./...")
 		waitStatus(ctx, t, statuses, stateAwaitingApproval, "t1")
+		time.Sleep(decisionArmWindow)
+		synctest.Wait()
 		if _, err := keyboard.Write([]byte("y")); err != nil {
 			t.Fatalf("write approval key: %v", err)
 		}
@@ -168,6 +170,8 @@ func assertRunBracketedPaste(t *testing.T, chunks []string, want string) {
 	serverResult := make(chan error, 1)
 	go func() { serverResult <- serveTurn(server) }()
 	output.waitFor(ctx, t, "Approval · Run command")
+	time.Sleep(decisionArmWindow)
+	synctest.Wait()
 	writeKeyboard(t, keyboard, "y")
 	output.waitFor(ctx, t, "settled")
 	for _, chunk := range chunks {

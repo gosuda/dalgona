@@ -158,6 +158,7 @@ type inputState struct {
 	fileSeq     int
 	fileMissing bool
 	shells      int
+	pasting     bool
 }
 
 type screenState struct {

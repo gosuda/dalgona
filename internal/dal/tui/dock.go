@@ -82,11 +82,18 @@ func (m *model) inputRows(width, limit int) ([]string, int, int) {
 	return []string{line}, 0, col
 }
 
+func (m *model) pickerOpen() bool {
+	return len(m.approvals) == 0 && m.confirm == nil && m.list != nil
+}
+
 func (m *model) textMode() inputMode {
 	if m.typingAnswer() {
 		return inputAnswer
 	}
-	if len(m.approvals) == 0 && m.confirm == nil && m.list != nil {
+	if m.approvalSteerable() {
+		return inputPrompt
+	}
+	if m.pickerOpen() {
 		if m.list.pending != "" {
 			return inputTarget
 		}
@@ -96,6 +103,16 @@ func (m *model) textMode() inputMode {
 		return inputAPIKey
 	}
 	return m.input.mode
+}
+
+func (m *model) composerInputBlocked() bool {
+	if m.review != nil || m.confirm != nil || m.help != nil || m.settings != nil {
+		return true
+	}
+	if len(m.approvals) > 0 && (m.approvals[0].card != nil || !m.canSteerApproval()) {
+		return true
+	}
+	return m.login != nil && m.login.phase != loginAPIKey
 }
 
 func (m *model) promptGlyph() string {

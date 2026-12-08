@@ -35,7 +35,7 @@ func openQuestion(t *testing.T, data string) (model, chan requestAnswer) {
 	if len(m.approvals) != 1 || m.approvals[0].card == nil {
 		t.Fatalf("question was not queued: %#v", m.approvals)
 	}
-	return m, answer
+	return armModel(m), answer
 }
 
 func answerJSON(t *testing.T, answer chan requestAnswer) string {
@@ -380,7 +380,7 @@ func TestQuestionWarningReopensTheAnswerForACorrection(t *testing.T) {
 		t.Fatalf("warning reopened sent=%v index=%d typing=%v field=%q", card.sent, card.index, card.typing, m.input.field.value())
 	}
 	assertContains(t, m.notice, "Answer not accepted: invalid text: answers.q2.answers[0]: text_too_large")
-	m = typeKeys(t, m, "!")
+	m = typeKeys(t, armModel(m), "!")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m, _ = drive(t, m, press('s', 0, "s"))
 	if got := sentAnswer(t, answer); got != `{"answers":{"q1":{"answers":["SQLite"]},"q2":{"answers":[" Ready  !"]}}}` {
@@ -419,6 +419,7 @@ func TestQuestionDismissAndSkipCommitLocalSubmissions(t *testing.T) {
 		t.Fatalf("skip entries = %q", got)
 	}
 	m, _ = drive(t, m, answerWarning("t1", "req-1", "answers.q1.answers[0]"))
+	m = armModel(m)
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	if got := sentAnswer(t, answer); got != `{"answers":{}}` {
 		t.Fatalf("dismiss answer = %s", got)
@@ -446,6 +447,7 @@ func TestQuestionEntryKeysKeepEveryFieldApart(t *testing.T) {
 	request := questionRequest(make(chan requestAnswer, 1), second)
 	request.requestID = "req-2"
 	m, _ = drive(t, m, request)
+	m = armModel(m)
 	m, _ = drive(t, m, press('s', 0, "s"))
 	got := submissions(m)
 	want := []string{`question-submission:"t1":"turn-1":"call-q":"req-1":1`, `question-submission:"t1":"turn-2":"call-q":"req-2":1`}

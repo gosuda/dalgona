@@ -31,7 +31,7 @@ func openQuestionWith(t *testing.T, client caller, data string) (model, chan req
 	m := newTestModel(client, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m, _ = drive(t, m, serverRequestMsg{method: "item/tool/requestUserInput", requestID: "req-1", params: []byte(data), answer: answer})
-	return m, answer
+	return armModel(m), answer
 }
 
 func submitTyped(t *testing.T, m model) model {
@@ -123,7 +123,7 @@ func TestQuestionCorrectionWarningRestoresDraftUnderSameRequest(t *testing.T) {
 		t.Fatalf("notice %q is not an error", m.notice)
 	}
 	assertContains(t, m.notice, "Answer not accepted", "answers.q1.answers[0]", "disallowed_control")
-	m = submitTyped(t, typeText(t, m, " now"))
+	m = submitTyped(t, typeText(t, armModel(m), " now"))
 	if got := answerJSON(t, answer); !strings.Contains(got, `"q1":{"answers":["because now"]}`) {
 		t.Fatalf("corrected answer = %s", got)
 	}
@@ -148,6 +148,7 @@ func TestQuestionRequestReplayKeepsCardAndPermitsANewResponse(t *testing.T) {
 	}
 	assertReplayKeptCard(t, card, picked)
 	assertQuestionUnsent(t, first)
+	m = armModel(m)
 	m, _ = drive(t, m, press('s', 0, "s"))
 	assertContains(t, answerJSON(t, replay), sent)
 	if card.attempts != 2 || !card.sent {
@@ -235,7 +236,7 @@ func TestQuestionLocalSubmissionEntriesNumberEachAttempt(t *testing.T) {
 	_ = answerJSON(t, answer)
 	assertEntries(t, m, "Why", "Why: Local submission #1: because")
 	m, _ = drive(t, m, correctionWarning("t1", "req-1", "answers.q1.answers[0]"))
-	m = submitTyped(t, typeText(t, m, " now"))
+	m = submitTyped(t, typeText(t, armModel(m), " now"))
 	if got := answerJSON(t, answer); !strings.Contains(got, `"q1":{"answers":["because now"]}`) {
 		t.Fatalf("corrected answer = %s", got)
 	}
@@ -306,8 +307,12 @@ func TestRunCorrectsRefusedAnswerUnderTheSameRequest(t *testing.T) {
 		serverResult := make(chan error, 1)
 		go func() { serverResult <- serveCorrection(server) }()
 		output.waitFor(ctx, t, "Question 1 of 1 · Why")
+		time.Sleep(decisionArmWindow)
+		synctest.Wait()
 		writeKeys(t, keyboard, "because\r\r")
 		output.waitFor(ctx, t, "Answer not accepted")
+		time.Sleep(decisionArmWindow)
+		synctest.Wait()
 		writeKeys(t, keyboard, " now\r\r")
 		output.waitFor(ctx, t, "Question answered")
 		writeKeys(t, keyboard, "\x03\x03")

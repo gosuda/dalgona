@@ -213,14 +213,18 @@ func (m *model) applyResultMessage(msg resultMsg) tea.Cmd {
 		m.applyKeywordMatch(msg)
 		return nil
 	}
-	return m.applyResult(msg)
+	command := m.applyResult(msg)
+	if msg.err != nil && m.approvalSteerable() && m.composerHasDraft() {
+		m.approvals[0].steer = true
+	}
+	return command
 }
 
 func (m *model) decisionKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.approvals[0].card != nil {
 		return m.answerQuestionKey(msg)
 	}
-	return m.answerApprovalKey(msg.String())
+	return m.answerApprovalKey(msg)
 }
 
 func (m *model) overlayKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
@@ -476,30 +480,67 @@ func (m *model) finishSuspend() tea.Cmd {
 	return nil
 }
 
-func (m *model) updateComposer(msg tea.Msg) tea.Cmd {
-	if _, refused := msg.(terminalPasteRefused); refused {
+func (m *model) updatePasteState(msg tea.Msg) bool {
+	switch msg.(type) {
+	case tea.PasteStartMsg:
+		m.input.pasting = true
+		return true
+	case tea.PasteEndMsg:
+		m.input.pasting = false
+		m.rearmOpenDecision()
+		return true
+	case terminalPasteRefused:
 		m.errorf("Paste exceeds the 1 MiB limit. Save it to a file and mention it with @path.")
+		return true
+	}
+	return false
+}
+
+func (m *model) noteSteerPaste(msg tea.Msg) {
+	if _, ok := msg.(tea.PasteMsg); ok && m.approvalSteerable() && m.composerHasDraft() {
+		m.approvals[0].steer = true
+		m.approvals[0].armedAt = m.now()
+	}
+}
+
+func (m *model) updateComposer(msg tea.Msg) tea.Cmd {
+	if m.updatePasteState(msg) {
 		return nil
 	}
 	var imageCmd tea.Cmd
 	if paste, ok := msg.(tea.PasteMsg); ok {
-		if len(paste.Content) > pasteLimit {
-			m.noticef("Paste is %d bytes, over the 1 MiB limit; save it to a file and mention it with @path", len(paste.Content))
-			return nil
+		cmd, handled := m.handlePasteMsg(paste)
+		if handled {
+			return cmd
 		}
-		if m.pasteField(paste.Content) {
-			return nil
-		}
-		if m.textMode() == inputPrompt {
-			imageCmd = m.imagePasteCmd(paste.Content, m.input.composer.cursor)
-		}
+		imageCmd = cmd
 	}
 	if key, ok := msg.(tea.KeyPressMsg); ok && m.refuseComposerText(key.Text) {
 		return nil
 	}
 	updated, command := m.input.composer.Update(&m.screen, msg)
 	m.input.composer = updated
+	m.noteSteerPaste(msg)
 	return tea.Batch(command, m.syncPopup(typedText(msg)), imageCmd)
+}
+
+func (m *model) handlePasteMsg(paste tea.PasteMsg) (tea.Cmd, bool) {
+	if len(paste.Content) > pasteLimit {
+		m.noticef("Paste is %d bytes, over the 1 MiB limit; save it to a file and mention it with @path", len(paste.Content))
+		return nil, true
+	}
+	if m.pasteField(paste.Content) {
+		m.rearmOpenDecision()
+		return nil, true
+	}
+	if m.composerInputBlocked() {
+		m.rearmOpenDecision()
+		return nil, true
+	}
+	if m.textMode() == inputPrompt {
+		return m.imagePasteCmd(paste.Content, m.input.composer.cursor), false
+	}
+	return nil, false
 }
 
 func (m *model) pasteField(text string) bool {

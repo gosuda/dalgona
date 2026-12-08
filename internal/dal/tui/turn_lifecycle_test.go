@@ -834,6 +834,7 @@ func TestCardInterruptResultAfterItsTurnEndedChangesNothing(t *testing.T) {
 		answer := make(chan requestAnswer, 1)
 		params := []byte("{\"threadId\":\"t1\",\"turnId\":\"turn-1\",\"itemId\":\"c1\",\"startedAtMs\":1,\"command\":\"go test ./...\"}")
 		m, _ = drive(t, m, serverRequestMsg{method: "item/commandExecution/requestApproval", requestID: "r1", params: params, answer: answer})
+		m = armModel(m)
 		m, command := drive(t, m, press(tea.KeyEscape, 0, ""))
 		var reply tea.Msg
 		for _, msg := range commandMsgs(command) {

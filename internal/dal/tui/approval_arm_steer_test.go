@@ -1,0 +1,239 @@
+package tui
+
+import (
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
+)
+
+func armModel(m model) model {
+	now := m.now().Add(decisionArmWindow)
+	m.conn.clock = func() time.Time { return now }
+	return m
+}
+
+func TestApprovalArmingBoundary(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	m := newTestModel(nil, Options{})
+	m.conn.clock = func() time.Time { return now }
+	answer := make(chan requestAnswer, 1)
+	m, _ = drive(t, m, commandApprovalRequest(answer))
+
+	now = now.Add(decisionArmWindow - time.Millisecond)
+	var cmd tea.Cmd
+	for _, k := range []tea.KeyPressMsg{press('y', 0, "y"), press('a', 0, "a"), press('n', 0, "n"), press(tea.KeyEscape, 0, "")} {
+		m, cmd = drive(t, m, k)
+		if cmd != nil {
+			t.Fatalf("guarded approval key %q scheduled command/animation", k.String())
+		}
+	}
+	if len(answer) != 0 || len(m.approvals) != 1 {
+		t.Fatalf("approval fired at 499ms: answers=%d open=%d", len(answer), len(m.approvals))
+	}
+
+	now = now.Add(time.Millisecond)
+	_, _ = drive(t, m, press('y', 0, "y"))
+	select {
+	case got := <-answer:
+		resp, ok := got.value.(rpc.CommandExecutionRequestApprovalResponse)
+		if !ok || resp.Decision != "accept" {
+			t.Fatalf("answer = %#v, want accept at 500ms", got)
+		}
+	default:
+		t.Fatal("approval did not fire at 500ms")
+	}
+}
+
+func TestApprovalQueuePromotionRearmsGuard(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	m := newTestModel(nil, Options{})
+	m.conn.clock = func() time.Time { return now }
+	first, second := make(chan requestAnswer, 1), make(chan requestAnswer, 1)
+	m, _ = drive(t, m, commandApprovalRequest(first))
+	m, _ = drive(t, m, serverRequestMsg{
+		method:    "item/fileChange/requestApproval",
+		requestID: "r2",
+		params:    []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"fc2","startedAtMs":2,"reason":"edit"}`),
+		answer:    second,
+	})
+	now = now.Add(decisionArmWindow)
+	m, _ = drive(t, m, press('y', 0, "y"))
+	<-first
+	m, _ = drive(t, m, press('n', 0, "n"))
+	if len(second) != 0 || len(m.approvals) != 1 {
+		t.Fatal("promoted second approval was not re-armed for 500ms")
+	}
+	now = now.Add(decisionArmWindow)
+	m, _ = drive(t, m, press('n', 0, "n"))
+	if len(second) != 1 || len(m.approvals) != 0 {
+		t.Fatal("promoted second approval failed to fire at 500ms")
+	}
+}
+
+func TestConfirmArmingBoundary(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	caller := new(fakeCaller)
+	m := newTestModel(caller, Options{})
+	m.thread.id = "t1"
+	m.conn.clock = func() time.Time { return now }
+	m.executeSlash("new", "")
+	now = now.Add(decisionArmWindow - time.Millisecond)
+	m, cmd := drive(t, m, press(tea.KeyEnter, 0, ""))
+	if cmd != nil || m.confirm == nil {
+		t.Fatalf("confirm acted at 499ms: cmd=%v confirm=%v", cmd, m.confirm)
+	}
+	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+	if m.confirm == nil {
+		t.Fatal("confirm dismissed by Esc at 499ms")
+	}
+	now = now.Add(time.Millisecond)
+	m, cmd = drive(t, m, press(tea.KeyEnter, 0, ""))
+	if cmd == nil || m.confirm != nil {
+		t.Fatalf("confirm failed at 500ms: cmd=%v confirm=%v", cmd, m.confirm)
+	}
+}
+
+func TestQuestionArmingBoundary(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	m := newTestModel(nil, Options{})
+	m.conn.clock = func() time.Time { return now }
+	answer := make(chan requestAnswer, 1)
+	m, _ = drive(t, m, questionRequest(answer, choiceQuestion("q1")))
+	now = now.Add(decisionArmWindow - time.Millisecond)
+	m, cmd := drive(t, m, press('1', 0, "1"))
+	if cmd != nil || len(answer) != 0 || m.approvals[0].card.isReview() {
+		t.Fatal("question option picked at 499ms")
+	}
+	now = now.Add(time.Millisecond)
+	m, _ = drive(t, m, press('1', 0, "1"))
+	if !m.approvals[0].card.isReview() {
+		t.Fatal("question option failed at 500ms")
+	}
+}
+
+func openSteerableApproval(t *testing.T, clock func() time.Time) (*fakeCaller, model, chan requestAnswer) {
+	t.Helper()
+	caller := new(fakeCaller)
+	m := newTestModel(caller, Options{})
+	m.conn.clock = clock
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 24})
+	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"idle"},"turns":[]}}`)))
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
+	answer := make(chan requestAnswer, 1)
+	m, _ = drive(t, m, commandApprovalRequest(answer))
+	return caller, m, answer
+}
+
+func assertSteerSent(t *testing.T, caller *fakeCaller, wantText, wantTurn string) {
+	t.Helper()
+	if len(caller.calls) == 0 || caller.calls[len(caller.calls)-1].method != "turn/steer" {
+		t.Fatalf("calls = %#v, want turn/steer", caller.calls)
+	}
+	steer := caller.calls[len(caller.calls)-1].params.(rpc.TurnSteerParams)
+	if steer.Input[0].Text != wantText || steer.ExpectedTurnID != wantTurn {
+		t.Fatalf("steer = %#v, want %q on %q", steer, wantText, wantTurn)
+	}
+}
+
+func TestSafeSteerWhileApproving(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	caller, m, answer := openSteerableApproval(t, func() time.Time { return now })
+
+	m, _ = drive(t, m, press(tea.KeyTab, 0, ""))
+	m = typeText(t, m, "yes and no")
+	if len(answer) != 0 {
+		t.Fatalf("typing while steering fired approval: answers=%d", len(answer))
+	}
+	if got := m.input.composer.Value(); got != "yes and no" {
+		t.Fatalf("draft = %q, want 'yes and no'", got)
+	}
+
+	m, cmd := drive(t, m, press(tea.KeyEnter, 0, ""))
+	m = runCommand(t, m, cmd, "Enter while steering sent no turn/steer")
+	assertSteerSent(t, caller, "yes and no", "turn-1")
+	if len(m.approvals) != 1 || m.thread.state != stateAwaitingApproval {
+		t.Fatalf("steer closed approval or changed state: open=%d state=%q", len(m.approvals), m.thread.state)
+	}
+	_, _ = drive(t, m, press('y', 0, "y"))
+	if len(answer) != 0 {
+		t.Fatal("approval was not re-armed after steering submit")
+	}
+}
+
+func TestSteerPasteAndEscRearmApproval(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+	_, m, answer := openSteerableApproval(t, func() time.Time { return now })
+	now = now.Add(decisionArmWindow)
+
+	m, _ = drive(t, m, tea.PasteMsg{Content: "also run lint"})
+	if !m.approvals[0].steer || m.input.composer.Value() != "also run lint" || len(answer) != 0 {
+		t.Fatalf("paste did not enter safe steer mode: steer=%v draft=%q", m.approvals[0].steer, m.input.composer.Value())
+	}
+	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+	if len(answer) != 0 || m.approvals[0].steer {
+		t.Fatal("Esc in steer mode cancelled approval instead of returning to card")
+	}
+	m, _ = drive(t, m, press('y', 0, "y"))
+	if len(answer) != 0 {
+		t.Fatal("returning to card via Esc did not re-arm 500ms guard")
+	}
+	now = now.Add(decisionArmWindow)
+	_, _ = drive(t, m, press('y', 0, "y"))
+	if len(answer) != 1 {
+		t.Fatal("approval did not fire 500ms after returning to card")
+	}
+}
+
+func TestFailedSteerRestoresSteerFocus(t *testing.T) {
+	t.Parallel()
+	caller := &refusedSteers{}
+	m := newTestModel(caller, Options{})
+	m.thread.id, m.thread.turnID = "t1", "turn-1"
+	m.thread.state = stateRunning
+	m, _ = drive(t, m, commandApprovalRequest(make(chan requestAnswer, 1)))
+	m, _ = drive(t, m, press(tea.KeyTab, 0, ""))
+	m = typeText(t, m, "keep draft")
+	m, cmd := drive(t, m, press(tea.KeyEnter, 0, ""))
+	m = runCommand(t, m, cmd, "steer command missing")
+	if m.input.composer.Value() != "keep draft" || !m.approvals[0].steer {
+		t.Fatalf("failed steer lost draft=%q or steer=%v", m.input.composer.Value(), m.approvals[0].steer)
+	}
+}
+
+func TestModalPasteIsolation(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(nil, Options{})
+	m.openConfirm(confirmation{kind: confirmNew, title: "Start a new thread?", action: "Enter start"})
+	m, _ = drive(t, m, tea.PasteMsg{Content: "leaked"})
+	if got := m.input.composer.Value(); got != "" {
+		t.Fatalf("paste wrote %q into composer behind confirm panel", got)
+	}
+	m.confirm = nil
+	m, _ = drive(t, m, questionRequest(make(chan requestAnswer, 1), choiceQuestion("q1")))
+	m, _ = drive(t, m, tea.PasteMsg{Content: "leaked"})
+	if got := m.input.composer.Value(); got != "" {
+		t.Fatalf("paste wrote %q into composer behind choice question", got)
+	}
+}
+
+func TestTerminalPasteReaderResetsAwaitedOnPasteEnd(t *testing.T) {
+	t.Parallel()
+	r := &terminalPasteReader{}
+	r.restore(nil, tea.PasteStartMsg{})
+	if !r.awaited {
+		t.Fatal("PasteStartMsg did not arm awaited")
+	}
+	r.restore(nil, tea.PasteEndMsg{})
+	if r.awaited {
+		t.Fatal("PasteEndMsg left awaited=true")
+	}
+}

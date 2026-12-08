@@ -49,6 +49,7 @@ func confirmRewindKeys(t *testing.T, m model) model {
 	m, command := drive(t, m, press(tea.KeyEscape, 0, ""))
 	m = runCommand(t, m, command, "second esc produced no command")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m = armModel(m)
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	return runCommand(t, m, command, "confirm produced no command")
 }
@@ -89,6 +90,7 @@ func TestEscEscRewindRestoresPrompt(t *testing.T) {
 	}
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	assertContains(t, m.View().Content, "Rewind to before this turn?", "Enter rewind · Esc keep")
+	m = armModel(m)
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "confirm produced no command")
 	if got, want := callMethods(caller.calls), []string{"dalgona/thread/tree", "thread/read", "thread/revert"}; !slices.Equal(got, want) {
@@ -172,6 +174,7 @@ func TestEscEscRewindRestoresMultilinePrompt(t *testing.T) {
 	m = runCommand(t, m, command, "second esc produced no command")
 	assertContains(t, m.View().Content, "Show this: hello")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m = armModel(m)
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "confirm produced no command")
 	if got := m.input.composer.Value(); got != preview {

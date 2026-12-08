@@ -44,7 +44,7 @@ func openTypingQuestion(t *testing.T, typed string) (model, chan requestAnswer) 
 	if got := m.input.field.value(); got != typed {
 		t.Fatalf("field = %q before the second request, want %q", got, typed)
 	}
-	return m, answer
+	return armModel(m), answer
 }
 
 func assertField(t *testing.T, m model, want, when string) {
@@ -88,7 +88,9 @@ func TestSecondRequestKeepsTypedAnswer(t *testing.T) {
 		assertField(t, m, "sk-1234", "the first approval arrived")
 		m, _ = drive(t, m, queuedApproval("req-2", "cmd-2", make(chan requestAnswer, 1)))
 		assertField(t, m, "sk-1234", "the second approval arrived")
+		m = armModel(m)
 		m, _ = drive(t, m, press('y', 0, "y"))
+		m = armModel(m)
 		m, _ = drive(t, m, press('y', 0, "y"))
 		if m.login == nil || m.login.phase != loginAPIKey {
 			t.Fatal("login panel left the API key field")
@@ -116,6 +118,7 @@ func dismissFirstOfTwoQuestions(t *testing.T, typedBefore bool) model {
 	if !typedBefore {
 		m = typeText(t, m, "draft")
 	}
+	m = armModel(m)
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	m, _ = drive(t, m, requestResolved("t1", "req-1", "cancelled"))
 	return m
@@ -144,6 +147,7 @@ func TestQueuedQuestionNeverShowsAPIKey(t *testing.T) {
 	m, _ = drive(t, m, queuedApproval("req-1", "cmd-1", make(chan requestAnswer, 1)))
 	answer := make(chan requestAnswer, 1)
 	m, _ = drive(t, m, queuedQuestion("req-2", "q-2", answer))
+	m = armModel(m)
 	m, _ = drive(t, m, press('y', 0, "y"))
 	if len(m.approvals) != 1 || m.approvals[0].card == nil || !m.approvals[0].card.typing {
 		t.Fatalf("question is not the open typing card: %#v", m.approvals)
@@ -151,6 +155,7 @@ func TestQueuedQuestionNeverShowsAPIKey(t *testing.T) {
 	if view := m.View().Content; strings.Contains(view, "sk-1234") {
 		t.Fatalf("question card shows the typed key:\n%s", view)
 	}
+	m = armModel(m)
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	_, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	if got := answerJSON(t, answer); strings.Contains(got, "sk-1234") {
@@ -167,6 +172,7 @@ func TestChoiceQuestionKeepsTheAPIKey(t *testing.T) {
 		t.Fatalf("choice question is not the open card without typing: %#v", m.approvals)
 	}
 	assertField(t, m, "sk-1234", "a choice question arrived")
+	m = armModel(m)
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	if len(m.approvals) != 1 || !m.approvals[0].card.sent {
@@ -203,12 +209,14 @@ func TestClosedQuestionLeavesTheAPIKeyFieldEmpty(t *testing.T) {
 	m, _ = drive(t, m, queuedQuestion("req-1", "q-1", make(chan requestAnswer, 1)))
 	m = typeText(t, m, "draft")
 	m, _ = drive(t, m, queuedApproval("req-2", "cmd-2", make(chan requestAnswer, 1)))
+	m = armModel(m)
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	m, _ = drive(t, m, requestResolved("t1", "req-1", "cancelled"))
 	if len(m.approvals) != 1 || m.approvals[0].card != nil {
 		t.Fatalf("approval is not the open card: %#v", m.approvals)
 	}
 	assertField(t, m, "", "the question closed")
+	m = armModel(m)
 	m, _ = drive(t, m, press('y', 0, "y"))
 	if m.login == nil || m.login.phase != loginAPIKey {
 		t.Fatal("login panel left the API key field")

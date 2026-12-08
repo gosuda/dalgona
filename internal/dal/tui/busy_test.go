@@ -116,7 +116,7 @@ func TestConfirmRefusedWhenTurnStarted(t *testing.T) {
 			if m.confirm == nil || m.confirm.kind != name {
 				t.Fatalf("confirm after /%s = %#v, want kind %q", name, m.confirm, name)
 			}
-			m = startTurn(t, m)
+			m = startTurn(t, armModel(m))
 			assertRefusedOnEnter(t, m, caller, name)
 		})
 	}

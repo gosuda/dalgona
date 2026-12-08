@@ -36,6 +36,7 @@ func TestNewOpensConfirmPanel(t *testing.T) {
 		t.Fatal("/new must open the confirm panel before it starts a thread")
 	}
 	assertContains(t, m.View().Content, "Start a new thread?", "2 follow-ups move to it")
+	m = armModel(m)
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "confirm produced no command")
 	if last := caller.calls[len(caller.calls)-1]; last.method != "thread/start" {

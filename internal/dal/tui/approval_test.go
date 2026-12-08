@@ -66,6 +66,7 @@ func TestApprovalNDeclinesAtOnce(t *testing.T) {
 	m := newTestModel(nil, Options{})
 	answer := make(chan requestAnswer, 1)
 	m, _ = drive(t, m, commandApprovalRequest(answer))
+	m = armModel(m)
 	m, _ = drive(t, m, press('n', 0, "n"))
 	response := <-answer
 	if response.err != nil {
@@ -91,6 +92,7 @@ func TestApprovalNOpensNoTextMode(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(nil, Options{})
 	m, _ = drive(t, m, commandApprovalRequest(make(chan requestAnswer, 1)))
+	m = armModel(m)
 	m, _ = drive(t, m, press('n', 0, "n"))
 	if m.list != nil || m.confirm != nil {
 		t.Fatal("n opened a panel")

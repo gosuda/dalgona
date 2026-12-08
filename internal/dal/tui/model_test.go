@@ -167,6 +167,7 @@ func TestModelApprovalPromptAndDecision(t *testing.T) {
 			}
 			m, _ = drive(t, m, request)
 			assertContains(t, m.View().Content, "Approval · Run command", "go test ./...", "[y] accept", "[a] accept for session", "[n] decline", "Waiting")
+			m = armModel(m)
 			m, _ = drive(t, m, press(test.key, 0, string(test.key)))
 			response := <-answer
 			decision, ok := response.value.(rpc.CommandExecutionRequestApprovalResponse)
@@ -288,6 +289,7 @@ func TestModelSlashCommands(t *testing.T) {
 			if command != nil || m.confirm == nil {
 				t.Fatal("slash command must open a confirm panel before its request")
 			}
+			m = armModel(m)
 			checkCallResult(t, caller, m.confirmKey("enter"), test.method)
 		})
 	}
@@ -337,6 +339,7 @@ func TestModelSelectorActions(t *testing.T) {
 		t.Fatalf("enter on the picker sent %d calls, want none before the confirm", len(caller.calls)-before)
 	}
 	assertContains(t, m.View().Content, "Revert to before this turn?")
+	m = armModel(m)
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "confirm produced no command")
 	last := caller.calls[len(caller.calls)-1]

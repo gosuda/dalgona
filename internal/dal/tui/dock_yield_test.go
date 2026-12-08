@@ -75,7 +75,7 @@ func acceptedExecApproval(t *testing.T, think time.Duration) {
 		request := approvalRequest("seq 1 40")
 		run.send(request)
 		run.waitFor(t, "approval card open", func(_, s string) bool { return strings.Contains(s, "Approval · Run command") })
-		time.Sleep(think)
+		time.Sleep(max(think, decisionArmWindow))
 		synctest.Wait()
 		run.send(press('y', 0, "y"))
 		run.waitFor(t, "approval card closed", func(_, s string) bool { return !strings.Contains(s, "Approval · Run command") })
@@ -99,7 +99,7 @@ func yieldModel(t *testing.T) model {
 	m, _ = drive(t, m, turnStartedMsg())
 	m, _ = drive(t, m, approvalRequest("make all"))
 	m.anchorState().needed = false
-	return m
+	return armModel(m)
 }
 
 func TestDockShrunkInALiveTurnStaysUntilTheTurnEnds(t *testing.T) {

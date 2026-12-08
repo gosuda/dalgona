@@ -727,13 +727,23 @@ func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
 		return nil
 	}
 	card := newQuestionCard(params, msg.requestID, msg.answer)
-	if len(m.approvals) == 0 && card.typing {
+	item := approval{method: msg.method, requestID: msg.requestID, threadID: card.threadID, itemID: params.ItemID, card: card}
+	if len(m.approvals) == 0 {
+		item.armedAt = m.now()
+		m.resetQuestionField(card)
+	}
+	m.approvals = append(m.approvals, item)
+	return m.awaitDecision(card.threadID, params.TurnID, stateAwaitingInput, "Waiting for your answer")
+}
+
+func (m *model) resetQuestionField(card *questionCard) {
+	if card.typing {
 		m.input.field = typedField("")
-	} else if len(m.approvals) == 0 && !m.loginTyping() {
+		return
+	}
+	if !m.loginTyping() {
 		m.input.field = textField{}
 	}
-	m.approvals = append(m.approvals, approval{method: msg.method, requestID: msg.requestID, threadID: card.threadID, itemID: params.ItemID, card: card})
-	return m.awaitDecision(card.threadID, params.TurnID, stateAwaitingInput, "Waiting for your answer")
 }
 
 func (m *model) openQuestion(threadID, requestID string) *questionCard {
@@ -755,6 +765,9 @@ func (m *model) applyAnswerWarning(params jsontext.Value) error {
 	card.reopen(event.Field)
 	if m.approvals[0].card == card && card.typing {
 		m.input.field = typedField(card.typed[card.index])
+	}
+	if m.approvals[0].card == card {
+		m.approvals[0].armedAt = m.now()
 	}
 	m.errorf("Answer not accepted: %s; edit it and submit again", event.Message)
 	return nil
@@ -785,16 +798,41 @@ func (m *model) typingAnswer() bool {
 	return len(m.approvals) > 0 && m.approvals[0].card != nil && m.approvals[0].card.typing
 }
 
+func isQuestionNavKey(key string) bool {
+	switch key {
+	case "up", "k", "down", "j", "tab", "right", "l", "shift+tab", "left", "h":
+		return true
+	}
+	return false
+}
+
 func (m *model) answerQuestionKey(msg tea.KeyPressMsg) tea.Cmd {
 	card := m.approvals[0].card
 	if card.sent {
 		return nil
 	}
+	armed := m.decisionArmed(m.approvals[0].armedAt)
 	if card.typing {
-		return m.typeQuestionKey(card, msg)
+		return m.typeArmedQuestionKey(card, msg, armed)
 	}
-	if delta := reviewScrollDelta(msg.String()); card.isReview() && delta != 0 {
+	return m.chooseArmedQuestionKey(card, msg, armed)
+}
+
+func (m *model) typeArmedQuestionKey(card *questionCard, msg tea.KeyPressMsg, armed bool) tea.Cmd {
+	key := msg.String()
+	if !armed && (key == "enter" || key == "esc") {
+		return nil
+	}
+	return m.typeQuestionKey(card, msg)
+}
+
+func (m *model) chooseArmedQuestionKey(card *questionCard, msg tea.KeyPressMsg, armed bool) tea.Cmd {
+	key := msg.String()
+	if delta := reviewScrollDelta(key); card.isReview() && delta != 0 {
 		m.scrollQuestionReview(card, delta)
+		return nil
+	}
+	if !armed && !isQuestionNavKey(key) {
 		return nil
 	}
 	wasTyping := card.typing

@@ -271,6 +271,7 @@ func TestPrintAfterDockShrinkLeavesNoDockInHistory(t *testing.T) {
 		run.send(approvalRequest("make all"))
 		run.waitFor(t, "approval card open", func(_, s string) bool { return strings.Contains(s, "Approval · Run command") })
 		openDock := run.dock()
+		time.Sleep(decisionArmWindow)
 		run.send(commandOutput("seq 20", numberedOutput(20)))
 		run.waitFor(t, "rows printed and approval closed", func(h, s string) bool {
 			return rowCount(h, s, "out-20") == 1 && !strings.Contains(s, "Approval · Run command")

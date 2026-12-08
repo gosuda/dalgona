@@ -29,6 +29,7 @@ func TestRevertNeedsConfirmation(t *testing.T) {
 		t.Fatalf("enter on the picker sent %d calls, want none", len(caller.calls)-before)
 	}
 	assertContains(t, m.View().Content, "Revert to before this turn?")
+	m = armModel(m)
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	runCommand(t, m, command, "confirm produced no command")
 	last := caller.calls[len(caller.calls)-1]
