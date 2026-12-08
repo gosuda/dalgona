@@ -46,6 +46,10 @@ func classifyStatus(status int, body []byte) Verdict {
 	if status != 0 && status != http.StatusOK {
 		return Terminal
 	}
+	compact := strings.ReplaceAll(strings.ToLower(string(body)), " ", "")
+	if containsStatusCode(compact, http.StatusRequestEntityTooLarge) {
+		return Overflow
+	}
 	if hasRetryableCode(body) && !isQuota(body) {
 		return Retry
 	}
@@ -122,7 +126,9 @@ func classifyHTTPStatus(status int) Verdict {
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return Auth
-	case status == 0 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500:
+	case status == http.StatusRequestEntityTooLarge:
+		return Overflow
+	case isRetryableHTTPStatus(status):
 		return Retry
 	case status >= 400:
 		return Terminal
@@ -131,11 +137,45 @@ func classifyHTTPStatus(status int) Verdict {
 	}
 }
 
+func isRetryableHTTPStatus(status int) bool {
+	return status == 0 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
+}
+
+var overflowPhrases = [...]string{
+	"context_length_exceeded",
+	"context length exceeded",
+	"context_window_exceeded",
+	"context window exceeded",
+	"maximum context length",
+	"exceeds the context window",
+	"exceed the context window",
+	"exceed context limit",
+	"exceeds maximum context",
+	"prompt is too long",
+	"prompt too long",
+	"input is too long",
+	"input_too_long",
+	"request_too_large",
+	"request entity too large",
+	"payload too large",
+	"request payload size exceeds",
+	"exceeds the maximum number of tokens",
+	"maximum number of tokens allowed",
+	"exceeds the maximum input",
+	"input token count exceeds",
+	"token count exceeds",
+	"input_token_limit",
+	"too many total tokens",
+}
+
 func isOverflow(body []byte) bool {
 	lower := strings.ToLower(string(body))
-	return strings.Contains(lower, "context_length_exceeded") ||
-		strings.Contains(lower, "prompt is too long") ||
-		strings.Contains(lower, "exceeds the maximum number of tokens")
+	for _, phrase := range overflowPhrases {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 var quotaCodes = [...]string{"insufficient_quota", "credit_balance_exhausted", "organization_spend_limit_exceeded", "project_spend_limit_exceeded", "organization_usage_limit_exceeded", "usage_limit_reached", "usage_not_included"}
@@ -202,6 +242,7 @@ type AttemptResult struct {
 	RetryAfter time.Duration
 	SawTool    bool
 	SawContent bool
+	Committed  bool
 	Body       []byte
 	Err        error
 }
@@ -209,8 +250,9 @@ type AttemptResult struct {
 type retryWatchKey struct{}
 
 type RetryWatch struct {
-	Attended func() bool
-	Tick     func(remaining time.Duration)
+	Attended   func() bool
+	Tick       func(remaining time.Duration)
+	ReplaySafe func() bool
 }
 
 func WithRetryWatch(ctx context.Context, watch RetryWatch) context.Context {
@@ -224,6 +266,10 @@ func retryWatchFrom(ctx context.Context) RetryWatch {
 
 func (w RetryWatch) attended() bool {
 	return w.Attended != nil && w.Attended()
+}
+
+func (w RetryWatch) replaySafe() bool {
+	return w.ReplaySafe == nil || w.ReplaySafe()
 }
 
 func DefaultRetryOptions() RetryOptions {
@@ -241,7 +287,7 @@ func RunRetries(ctx context.Context, options RetryOptions, attempt func(context.
 			return result
 		}
 		verdict := classifyAttempt(result)
-		if !retryableAttempt(result, verdict, index) {
+		if !retryableAttempt(ctx, result, verdict, index) {
 			return result
 		}
 		if err := waitError(ctx, result.RetryAfter); err != nil {
@@ -260,8 +306,11 @@ func RunRetries(ctx context.Context, options RetryOptions, attempt func(context.
 	return AttemptResult{Err: errors.New("model: retry loop exhausted")}
 }
 
-func retryableAttempt(result AttemptResult, verdict Verdict, index int) bool {
-	if result.SawTool || result.SawContent || verdict != Retry {
+func retryableAttempt(ctx context.Context, result AttemptResult, verdict Verdict, index int) bool {
+	if result.SawTool || result.SawContent || result.Committed || verdict != Retry {
+		return false
+	}
+	if !retryWatchFrom(ctx).replaySafe() {
 		return false
 	}
 	return index < 3

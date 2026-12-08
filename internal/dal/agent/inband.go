@@ -254,8 +254,11 @@ func (w *worker) journalCover(ctx context.Context, toolCall event.ToolCall) erro
 		ItemID: newID("item-"), TurnID: w.turnID, ToolCalls: []event.ToolCall{toolCall},
 		StopReason: "tool_calls", ContextSeq: w.inBand.requestSeq(),
 	}
-	_, err := w.t.appendEvents(ctx, cover)
-	return err
+	if _, err := w.t.appendEvents(ctx, cover); err != nil {
+		return err
+	}
+	w.markSideEffect()
+	return nil
 }
 
 func (w *worker) approveInBand(ctx context.Context, p *prepared, gc gateCall, requestID string) (verdict, error) {

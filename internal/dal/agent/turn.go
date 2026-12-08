@@ -34,6 +34,7 @@ type worker struct {
 	turnCtx        context.Context
 	round          *reviewRound
 	steerBaseline  uint64
+	attempt        *attemptGuard
 	eligible       bool
 	recovering     bool
 	reviewed       bool
