@@ -17,12 +17,12 @@ import (
 )
 
 func correctionWarning(threadID, requestID, field string) notificationMsg {
-	return notificationMsg{method: "warning", params: []byte(`{"threadId":"` + threadID + `","message":"invalid text: ` + field +
-		`: disallowed_control","requestId":"` + requestID + `","reason":"disallowed_control","field":"` + field + `"}`)}
+	return newNotification("warning", []byte(`{"threadId":"`+threadID+`","message":"invalid text: `+field+
+		`: disallowed_control","requestId":"`+requestID+`","reason":"disallowed_control","field":"`+field+`"}`))
 }
 
 func requestResolved(threadID, requestID, resolution string) notificationMsg {
-	return notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"` + threadID + `","requestId":"` + requestID + `","resolution":"` + resolution + `"}`)}
+	return newNotification("serverRequest/resolved", []byte(`{"threadId":"`+threadID+`","requestId":"`+requestID+`","resolution":"`+resolution+`"}`))
 }
 
 func openQuestionWith(t *testing.T, client caller, data string) (model, chan requestAnswer) {
@@ -50,7 +50,7 @@ func submitFreeText(t *testing.T, client caller, text string) (model, chan reque
 func questionEntries(m model, header string) []entry {
 	var rows []entry
 	for _, row := range m.out.entries {
-		if strings.HasPrefix(row.text, header+": ") {
+		if strings.HasPrefix(plainRows(row.text), header+": ") {
 			rows = append(rows, row)
 		}
 	}
@@ -60,7 +60,7 @@ func questionEntries(m model, header string) []entry {
 func entryTexts(rows []entry) []string {
 	texts := make([]string, 0, len(rows))
 	for _, row := range rows {
-		texts = append(texts, row.text)
+		texts = append(texts, plainRows(row.text))
 	}
 	return texts
 }

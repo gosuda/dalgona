@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -181,9 +180,36 @@ func TestHelpListsUndoAndRedo(t *testing.T) {
 	t.Parallel()
 	m, _ := corpusModel(t)
 	body := stripANSI(strings.Join(m.helpBody(), "\n"))
-	if !slices.ContainsFunc(strings.Split(body, "\n"), func(line string) bool {
-		return strings.HasPrefix(strings.TrimSpace(line), "ctrl+-, ctrl+^") && strings.HasSuffix(line, "undo and redo an edit of the draft")
-	}) {
+	if !strings.Contains(strings.Join(strings.Fields(body), " "), "Ctrl+-, Ctrl+^ undo and redo an edit of the draft") {
 		t.Fatalf("help lacks the undo and redo row:\n%s", body)
 	}
+}
+
+func TestEnterAfterABackslashIsItsOwnUndoStep(t *testing.T) {
+	t.Parallel()
+	m, _ := corpusModel(t)
+	m = typeText(t, m, "ab\\")
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	assertDraft(t, m, "enter after a backslash", "ab\n", 3)
+	m = typeText(t, m, "c")
+	m, _ = drive(t, m, undoKey)
+	assertDraft(t, m, "undo the typed c", "ab\n", 3)
+	m, _ = drive(t, m, undoKey)
+	assertDraft(t, m, "undo the line break", "ab\\", 3)
+	m, _ = drive(t, m, redoKey)
+	assertDraft(t, m, "redo the line break", "ab\n", 3)
+}
+
+func TestDownToTheDraftDiscardsTheUndoStepsOfTheRecalledPrompt(t *testing.T) {
+	t.Parallel()
+	m, _ := corpusModel(t)
+	m.input.history.add("sent", "")
+	m = typeText(t, m, "draft")
+	m, _ = drive(t, m, press(tea.KeyUp, 0, ""))
+	assertDraft(t, m, "up", "sent", 4)
+	m = typeText(t, m, "x")
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	assertDraft(t, m, "down", "draft", 5)
+	m, _ = drive(t, m, undoKey)
+	assertDraft(t, m, "undo after the draft returns", "draft", 5)
 }

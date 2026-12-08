@@ -26,7 +26,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		return m.updateTick(msg)
 	case keywordTickMsg:
 		return m.sendKeywordMatch(msg)
-	case machineRefresh, hintExpiredMsg, diagramMsg:
+	case machineRefresh, hintExpiredMsg, renderedMsg:
 		return m.handlePassiveMsg(msg)
 	default:
 		return m.handleTerminalMsg(msg)
@@ -40,8 +40,8 @@ func (m *model) handlePassiveMsg(msg tea.Msg) tea.Cmd {
 	case hintExpiredMsg:
 		m.expireHint(msg)
 		return nil
-	case diagramMsg:
-		m.applyDiagram(msg)
+	case renderedMsg:
+		m.applyRendered(msg)
 		return nil
 	default:
 		return nil
@@ -69,8 +69,8 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	anchor := m.anchorDock()
 	quit := m.finishQuit()
 	suspend := m.finishSuspend()
-	diagrams := m.takeDiagramCommands()
-	return m, tea.Batch(command, tick, settle, printCommand, anchor, quit, suspend, diagrams)
+	renders := m.takeRenderCommands()
+	return m, tea.Batch(command, tick, settle, printCommand, anchor, quit, suspend, renders)
 }
 
 func (m *model) reduce(msg tea.Msg) tea.Cmd {
@@ -128,7 +128,7 @@ func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
 	m.input.composer.SetWidth(msg.Width)
 	m.fitReview()
 	if p := m.settings; p != nil && p.saveErr != "" && !p.saveErrPrinted {
-		p.saveErrPrinted = m.commitOverflow(p.saveErr, p.saveErr)
+		p.saveErrPrinted = m.commitOverflow(p.saveErr, p.saveErr, true)
 	}
 	if !m.noticePrinted {
 		m.commitOverflowNotice()
@@ -494,6 +494,9 @@ func (m *model) updateComposer(msg tea.Msg) tea.Cmd {
 			imageCmd = m.imagePasteCmd(paste.Content, m.input.composer.cursor)
 		}
 	}
+	if key, ok := msg.(tea.KeyPressMsg); ok && m.refuseComposerText(key.Text) {
+		return nil
+	}
 	updated, command := m.input.composer.Update(&m.screen, msg)
 	m.input.composer = updated
 	return tea.Batch(command, m.syncPopup(typedText(msg)), imageCmd)
@@ -508,13 +511,17 @@ func (m *model) pasteField(text string) bool {
 	case inputTarget, inputAnswer, inputAPIKey:
 		m.typeIntoField(text)
 	case inputPrompt, inputShell:
-		if err := (textinput.Field{Name: "paste"}).Check(text); err != nil {
-			m.refuseInsert(fieldNames[m.textMode()], err)
-			return true
-		}
-		return false
+		return m.refuseComposerText(text)
 	}
 	return true
+}
+
+func (m *model) refuseComposerText(text string) bool {
+	if err := (textinput.Field{Name: "paste"}).Check(text); err != nil {
+		m.refuseInsert(fieldNames[m.textMode()], err)
+		return true
+	}
+	return false
 }
 
 var fieldNames = map[inputMode]string{
@@ -614,14 +621,18 @@ func (m *model) commitOverflowNotice() {
 	if m.notice == "" || !m.noticeShown() {
 		return
 	}
-	m.noticePrinted = m.commitOverflow(m.notice, m.noticeLine())
+	m.noticePrinted = m.commitOverflow(m.notice, m.noticeLine(), m.noticeError)
 }
 
-func (m *model) commitOverflow(text, line string) bool {
+func (m *model) commitOverflow(text, line string, failed bool) bool {
 	if m.screen.cells(line) <= m.liveFreeWidth() {
 		return false
 	}
-	m.commit(fmt.Sprintf("note:%d", m.noticeN), m.screen.wrap(text, terminalWidth(m.screen.width)))
+	var paint func(string) string
+	if failed {
+		paint = func(part string) string { return m.screen.theme.paintBold(roleFailedText, part) }
+	}
+	m.commit(fmt.Sprintf("note:%d", m.noticeN), append(m.gutterRows(text, paint), ""))
 	m.noticeN++
 	return true
 }
@@ -632,5 +643,6 @@ func (m *model) applyModeReport(msg tea.ModeReportMsg) {
 	}
 	if msg.Value == ansi.ModeReset || msg.Value == ansi.ModeSet || msg.Value == ansi.ModePermanentlySet {
 		m.screen.method = ansi.GraphemeWidth
+		m.fitReview()
 	}
 }

@@ -6,32 +6,38 @@ import (
 	"slices"
 	"strings"
 
-	"charm.land/bubbles/v2/key"
-	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 const (
 	reviewTitleCells    = 40
 	reviewHeadMinHeight = 3
 	reviewFootMinHeight = 4
+	reviewWheelRows     = 3
+	reviewWrapLines     = 256
 )
 
-type reviewState struct {
-	index int
-	view  viewport.Model
-	live  *entry
+type reviewPos struct {
+	line int
+	row  int
 }
 
-func newReviewView() viewport.Model {
-	view := viewport.New()
-	view.KeyMap = viewport.KeyMap{
-		Up:       key.NewBinding(key.WithKeys("up", "k")),
-		Down:     key.NewBinding(key.WithKeys("down", "j")),
-		PageUp:   key.NewBinding(key.WithKeys("pgup")),
-		PageDown: key.NewBinding(key.WithKeys("pgdown")),
-	}
-	return view
+func (p reviewPos) after(q reviewPos) bool {
+	return p.line > q.line || p.line == q.line && p.row > q.row
+}
+
+type reviewState struct {
+	index      int
+	text       string
+	lines      []string
+	width      int
+	height     int
+	top        reviewPos
+	wrapped    map[int][]string
+	wrapWidth  int
+	wrapMethod ansi.Method
+	live       *entry
 }
 
 func (m *model) openReview() {
@@ -47,7 +53,7 @@ func (m *model) openReview() {
 		m.noticef("nothing to review yet")
 		return
 	}
-	m.review = &reviewState{live: live, view: newReviewView()}
+	m.review = &reviewState{live: live}
 	m.setReviewEntry(len(m.reviewEntries()) - 1)
 }
 
@@ -83,8 +89,8 @@ func (m *model) setReviewEntry(index int) {
 	r := m.review
 	entries := m.reviewEntries()
 	r.index = min(max(index, 0), len(entries)-1)
+	r.top = reviewPos{}
 	m.fitReview()
-	r.view.GotoTop()
 }
 
 func (m *model) fitReview() {
@@ -94,23 +100,95 @@ func (m *model) fitReview() {
 		return
 	}
 	r.index = min(r.index, len(entries)-1)
-	width := terminalWidth(m.screen.width)
-	r.view.SetWidth(width)
-	r.view.SetHeight(reviewBodyRows(m.screen.height))
-	r.view.SetContentLines(m.reviewLines(entries[r.index].text, width))
+	if text := entries[r.index].text; r.lines == nil || text != r.text {
+		r.text, r.lines = text, strings.Split(text, "\n")
+		clear(r.wrapped)
+	}
+	r.width, r.height = terminalWidth(m.screen.width), reviewBodyRows(m.screen.height)
+	r.top.line = min(r.top.line, len(r.lines)-1)
+	r.clampTop(&m.screen)
+}
+
+func (r *reviewState) rowsAt(s *screenState, line int) []string {
+	if r.wrapped == nil || len(r.wrapped) >= reviewWrapLines || r.wrapWidth != r.width || r.wrapMethod != s.method {
+		r.wrapped = make(map[int][]string, reviewWrapLines)
+		r.wrapWidth, r.wrapMethod = r.width, s.method
+	}
+	rows, ok := r.wrapped[line]
+	if !ok {
+		rows = s.wrap(r.lines[line], r.width)
+		r.wrapped[line] = rows
+	}
+	return rows
+}
+
+func (r *reviewState) next(s *screenState, p reviewPos) (reviewPos, bool) {
+	switch {
+	case p.row+1 < len(r.rowsAt(s, p.line)):
+		return reviewPos{line: p.line, row: p.row + 1}, true
+	case p.line+1 < len(r.lines):
+		return reviewPos{line: p.line + 1}, true
+	}
+	return p, false
+}
+
+func (r *reviewState) prev(s *screenState, p reviewPos) (reviewPos, bool) {
+	switch {
+	case p.row > 0:
+		return reviewPos{line: p.line, row: p.row - 1}, true
+	case p.line > 0:
+		return reviewPos{line: p.line - 1, row: len(r.rowsAt(s, p.line-1)) - 1}, true
+	}
+	return p, false
+}
+
+func (r *reviewState) bottom(s *screenState) reviewPos {
+	last := len(r.lines) - 1
+	p := reviewPos{line: last, row: len(r.rowsAt(s, last)) - 1}
+	for moved, n := true, 1; moved && n < r.height; n++ {
+		p, moved = r.prev(s, p)
+	}
+	return p
+}
+
+func (r *reviewState) clampTop(s *screenState) {
+	r.top.row = min(r.top.row, len(r.rowsAt(s, r.top.line))-1)
+	if bottom := r.bottom(s); r.top.after(bottom) {
+		r.top = bottom
+	}
+}
+
+func (r *reviewState) scroll(s *screenState, n int) {
+	step := r.next
+	if n < 0 {
+		step, n = r.prev, -n
+	}
+	for moved := true; moved && n > 0; n-- {
+		r.top, moved = step(s, r.top)
+	}
+	r.clampTop(s)
+}
+
+func (r *reviewState) view(s *screenState) string {
+	if r.width <= 0 {
+		return ""
+	}
+	rows := make([]string, 0, r.height)
+	for line, row := r.top.line, r.top.row; line < len(r.lines) && len(rows) < r.height; line, row = line+1, 0 {
+		wrapped := r.rowsAt(s, line)
+		rows = append(rows, wrapped[row:min(len(wrapped), row+r.height-len(rows))]...)
+	}
+	for len(rows) < r.height {
+		rows = append(rows, "")
+	}
+	return strings.Join(rows, "\n")
 }
 
 func reviewBodyRows(height int) int {
 	return max(1, height-3)
 }
 
-func (m *model) reviewLines(text string, width int) []string {
-	var lines []string
-	for line := range strings.SplitSeq(text, "\n") {
-		lines = append(lines, m.screen.wrap(line, width)...)
-	}
-	return lines
-}
+const reviewFooter = "↑/↓ scroll · [/] entries · Esc close"
 
 func (m *model) reviewView() string {
 	r := m.review
@@ -121,13 +199,12 @@ func (m *model) reviewView() string {
 	if n := len(m.out.pending) + m.heldLines(); n > 0 {
 		head += fmt.Sprintf(" · %d waiting", n)
 	}
-	foot := "↑↓ scroll · [ ] items · Esc close"
-	rows := []string{r.view.View()}
+	rows := []string{r.view(&m.screen)}
 	if m.screen.height >= reviewHeadMinHeight {
 		rows = slices.Insert(rows, 0, m.screen.theme.paint(roleText, m.screen.fit(head, width)))
 	}
 	if m.screen.height >= reviewFootMinHeight {
-		rows = append(rows, m.screen.theme.paint(roleDim, m.screen.fit(foot, width)))
+		rows = append(rows, m.screen.theme.paint(roleDim, m.screen.fit(reviewFooter, width)))
 	}
 	return strings.Join(rows, "\n")
 }
@@ -141,17 +218,49 @@ func (m *model) reviewKey(msg tea.KeyPressMsg) {
 	case "]":
 		m.setReviewEntry(m.review.index + 1)
 	case "home", "g":
-		m.review.view.GotoTop()
+		m.review.top = reviewPos{}
 	case "end", "G":
-		m.review.view.GotoBottom()
+		m.review.top = m.review.bottom(&m.screen)
 	default:
 		m.scrollReview(msg)
 	}
 }
 
 func (m *model) scrollReview(msg tea.Msg) {
-	if m.review == nil {
+	r := m.review
+	if r == nil {
 		return
 	}
-	m.review.view, _ = m.review.view.Update(msg)
+	switch msg := msg.(type) {
+	case tea.KeyPressMsg:
+		r.scroll(&m.screen, reviewKeyRows(msg.String(), r.height))
+	case tea.MouseWheelMsg:
+		r.scroll(&m.screen, reviewWheelScroll(msg))
+	}
+}
+
+func reviewKeyRows(key string, page int) int {
+	switch key {
+	case "up", "k":
+		return -1
+	case "down", "j":
+		return 1
+	case "pgup":
+		return -page
+	case "pgdown":
+		return page
+	}
+	return 0
+}
+
+func reviewWheelScroll(msg tea.MouseWheelMsg) int {
+	switch {
+	case msg.Mod.Contains(tea.ModShift):
+		return 0
+	case msg.Button == tea.MouseWheelDown:
+		return reviewWheelRows
+	case msg.Button == tea.MouseWheelUp:
+		return -reviewWheelRows
+	}
+	return 0
 }

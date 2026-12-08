@@ -57,7 +57,6 @@ func (m *model) callPrompt(op, method string, params, result any, prompt followu
 
 func (m *model) callRPC(method string, params any, reply resultMsg) tea.Cmd {
 	client, done := m.conn.client, m.conn.done
-	reply.turnID = m.thread.turnID
 	return m.conn.link.scope(func() tea.Msg {
 		if client == nil {
 			reply.err = errors.New("rpc client is not connected")
@@ -409,7 +408,7 @@ func (m *model) interrupt() tea.Cmd {
 
 func (m *model) interruptTurn(threadID, turnID string) tea.Cmd {
 	params := rpc.TurnInterruptParams{ThreadID: threadID, TurnID: turnID}
-	return m.call("interrupt", "turn/interrupt", params, nil, threadID)
+	return m.callRPC("turn/interrupt", params, resultMsg{op: "interrupt", text: threadID, turnID: turnID})
 }
 
 func (m *model) quietNotice(word string) {
@@ -527,7 +526,7 @@ func (m *model) welcomeLines() []string {
 	dim := lipgloss.NewStyle().Faint(true)
 	details := slices.DeleteFunc([]string{m.conn.version, cmp.Or(m.thread.modelName, "default"), displayCwd(m.workDir())}, func(s string) bool { return s == "" })
 	name := lipgloss.NewStyle().Bold(true).Render(m.conn.product)
-	return []string{name + dim.Render(" "+sanitizeText(strings.Join(details, " · "))), dim.Render("Type a prompt · / commands · ? keys")}
+	return []string{name + dim.Render(" "+sanitizeText(strings.Join(details, " · ")))}
 }
 
 func (m *model) workDir() string {
@@ -875,6 +874,10 @@ func (m *model) settleResumedItems(items []turnItem) {
 			turn = entry.turn
 			m.thread.turnID = turn
 		}
+		if entry.item.Status == rpc.StatusInProgress {
+			m.resumeLiveItem(entry.turn, entry.item)
+			continue
+		}
 		if entry.item.Type == "agentMessage" {
 			m.settleAnswer(entry.item)
 			continue
@@ -886,12 +889,31 @@ func (m *model) settleResumedItems(items []turnItem) {
 	m.thread.turnEffort = nil
 }
 
+func (m *model) resumeLiveItem(turnID string, item rpc.Item) {
+	live := m.liveItem(m.thread.id, turnID, item.ID)
+	if live == nil {
+		return
+	}
+	live.Item = mergeItem(sanitizeItem(item), live.Item)
+}
+
 func (m *model) restoreActiveTurn(response *resumedThread) {
+	m.live.caughtUp = ""
 	for _, turn := range response.Thread.Turns {
-		if turn.Status == "inProgress" {
-			m.thread.turnID = turn.ID
-			m.thread.turnEffort = response.turnEffort
+		if turn.Status != "inProgress" {
+			m.markTurnEnded(turn.ID)
+			continue
 		}
+		m.thread.turnID = turn.ID
+		m.thread.turnEffort = response.turnEffort
+		m.live.caughtUp = turn.ID
+	}
+	if m.thread.turnID == "" || m.turnEnded(m.live.planTurn) {
+		m.live.plan = nil
+	}
+	if m.thread.turnID == "" {
+		m.live.retryUntil = time.Time{}
+		m.endTurnNotice()
 	}
 }
 
@@ -967,10 +989,10 @@ func (m *model) applyTurnAccepted(value any) tea.Cmd {
 	if !ok {
 		return m.unexpectedResult("accepted turn")
 	}
-	if _, done := m.thread.completedTurns[response.Turn.ID]; done {
+	if m.turnEnded(response.Turn.ID) {
 		return nil
 	}
-	m.thread.turnID = response.Turn.ID
+	m.trackTurn(m.thread.id, response.Turn.ID)
 	m.input.history.startTurn(response.Turn.ID)
 	m.setState(stateRunning)
 	return nil

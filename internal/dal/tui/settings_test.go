@@ -319,7 +319,7 @@ func TestSettingsRowPaintsFocusAndChange(t *testing.T) {
 	}
 	rowTheme := m.screen.dockTheme()
 	value := m.settingValue(row)
-	plainHead := fmt.Sprintf("%-14s", row.label)
+	plainHead := fmt.Sprintf("%-15s", row.label)
 
 	got := m.settingLine(row, true, false)
 	want := rowTheme.paintBold(roleText, plainHead) + rowTheme.paintBold(roleText, value)
@@ -433,7 +433,7 @@ func failSettingsSave(t *testing.T, caller *failingSaveCaller, width int) model 
 
 func requireWholeErrorRow(t *testing.T, m model, width int, want string) {
 	t.Helper()
-	if len(m.out.entries) != 1 || strings.Join(strings.Fields(m.out.entries[0].text), " ") != want {
+	if len(m.out.entries) != 1 || strings.Join(strings.Fields(plainRows(m.out.entries[0].text)), " ") != want {
 		t.Fatalf("committed rows = %+v, want one row with %q", m.out.entries, want)
 	}
 	for _, line := range strings.Split(m.out.entries[0].text, "\n") {
@@ -512,7 +512,7 @@ func TestSettingsSaveErrorsWithDistinctCausesEachPrintWhole(t *testing.T) {
 	m = runPickCommand(t, m, command)
 	var printed []string
 	for _, entry := range m.out.entries {
-		printed = append(printed, strings.Join(strings.Fields(entry.text), " "))
+		printed = append(printed, strings.Join(strings.Fields(plainRows(entry.text)), " "))
 	}
 	want := []string{
 		"Could not save settings: disk full; press Enter to try again",

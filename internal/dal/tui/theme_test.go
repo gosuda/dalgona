@@ -59,8 +59,8 @@ func TestNoColorFrameHasNoColourSequences(t *testing.T) {
 	m, _ = drive(t, m, tea.EnvMsg([]string{"NO_COLOR=1", "TERM=xterm-256color"}))
 	m, _ = drive(t, m, tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
 	m, _ = drive(t, m, tea.BackgroundColorMsg{Color: color.Black})
-	m, _ = drive(t, m, notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"# Title\n\nSee *this* and [docs](https://example.test).\n"}`)})
+	m, _ = drive(t, m, newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)))
+	m, _ = drive(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"# Title\n\nSee *this* and [docs](https://example.test).\n"}`)))
 	m, _ = drive(t, m, approvalRequest("make test"))
 	if view := m.dockView().Content; colourSGR(t, view) {
 		t.Fatalf("NO_COLOR frame holds a colour sequence:\n%q", view)

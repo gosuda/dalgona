@@ -36,7 +36,7 @@ func blockedDraw(gate <-chan struct{}, art string) drawFunc {
 }
 
 func agentStarted(id string) notificationMsg {
-	return notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"` + id + `","text":""}}`)}
+	return newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"`+id+`","text":""}}`))
 }
 
 func agentDelta(id, delta string) notificationMsg {
@@ -44,7 +44,7 @@ func agentDelta(id, delta string) notificationMsg {
 	if err != nil {
 		panic(err)
 	}
-	return notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"` + id + `","delta":` + string(quoted) + `}`)}
+	return newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"`+id+`","delta":`+string(quoted)+`}`))
 }
 
 type diagramRun struct {
@@ -204,7 +204,7 @@ func TestSuspendWaitsForALoneDiagram(t *testing.T) {
 			release()
 			time.Sleep(time.Minute)
 		}()
-		results := make(chan diagramMsg, 8)
+		results := make(chan renderedMsg, 8)
 		m := suspendModel(t, gate)
 		var command tea.Cmd
 		m, command = updateUnblocked(t, m, agentDelta("a1", diagramFence))
@@ -259,7 +259,7 @@ func updateUnblocked(t *testing.T, m model, msg tea.Msg) (model, tea.Cmd) {
 	}
 }
 
-func runDiagramCommands(command tea.Cmd, results chan<- diagramMsg) {
+func runDiagramCommands(command tea.Cmd, results chan<- renderedMsg) {
 	if command == nil {
 		return
 	}
@@ -271,20 +271,20 @@ func runDiagramCommands(command tea.Cmd, results chan<- diagramMsg) {
 			}
 			return
 		}
-		if result, ok := msg.(diagramMsg); ok {
+		if result, ok := msg.(renderedMsg); ok {
 			results <- result
 		}
 	}()
 }
 
-func takeDiagramResult(t *testing.T, results <-chan diagramMsg) diagramMsg {
+func takeDiagramResult(t *testing.T, results <-chan renderedMsg) renderedMsg {
 	t.Helper()
 	select {
 	case result := <-results:
 		return result
 	default:
 		t.Fatal("the diagram command returned no result")
-		return diagramMsg{}
+		return renderedMsg{}
 	}
 }
 
@@ -317,7 +317,7 @@ func TestSuspendFlushesRowsHeldBehindDiagram(t *testing.T) {
 			release()
 			time.Sleep(time.Minute)
 		}()
-		results := make(chan diagramMsg, 8)
+		results := make(chan renderedMsg, 8)
 		m := suspendModel(t, gate)
 		var command tea.Cmd
 		m, command = updateUnblocked(t, m, agentDelta("a1", diagramFence))
@@ -365,7 +365,7 @@ func TestReviewCountsRowsHeldBehindDiagram(t *testing.T) {
 			release()
 			time.Sleep(time.Minute)
 		}()
-		results := make(chan diagramMsg, 8)
+		results := make(chan renderedMsg, 8)
 		m := suspendModel(t, gate)
 		var command tea.Cmd
 		m, command = updateUnblocked(t, m, agentDelta("a1", diagramFence))
@@ -382,7 +382,7 @@ func TestReviewCountsRowsHeldBehindDiagram(t *testing.T) {
 		release()
 		synctest.Wait()
 		m, _ = updateUnblocked(t, m, takeDiagramResult(t, results))
-		if header := reviewWaiting(t, m); !strings.Contains(header, "· 4 waiting") {
+		if header := reviewWaiting(t, m); !strings.Contains(header, "· 5 waiting") {
 			t.Fatalf("review header %q does not count the card rows and the held row", header)
 		}
 		if view := stripANSI(m.View().Content); !strings.Contains(view, "ART-ONE") || strings.Contains(view, "drawing") || strings.Contains(view, "x -> y") {
@@ -412,7 +412,7 @@ func TestDiagramResultAfterThreadSwitchPrintsOnce(t *testing.T) {
 		run.waitFor(t, "the card and the other thread printed", func(h, s string) bool {
 			return strings.Contains(h+s, "ART-TWO") && strings.Contains(h+s, "other-output")
 		})
-		run.send(diagramMsg{key: "block:t1:a1:0", lines: []string{"STALE-DUPLICATE"}})
+		run.send(renderedMsg{key: "block:t1:a1:0", lines: []string{"STALE-DUPLICATE"}})
 		run.quiet()
 		time.Sleep(time.Second)
 		run.quiet()
@@ -472,7 +472,7 @@ func TestDiagramSourceOverLimitIsNotDrawn(t *testing.T) {
 func TestDiagramDrawPanicPrintsSource(t *testing.T) {
 	t.Parallel()
 	lines := diagramLines(func(context.Context, string, string) (string, error) { panic("boom") }, block{text: "x -> y", diagram: "d2"})
-	want := []string{"diagram d2: render failed · source shown", "x -> y"}
+	want := []string{"  diagram d2: render failed · source shown", "  x -> y", ""}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("a renderer that panics printed %q, want %q", lines, want)
 	}
@@ -493,7 +493,7 @@ func agentCompleted(id, text string) notificationMsg {
 	if err != nil {
 		panic(err)
 	}
-	return notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"agentMessage","id":"` + id + `","text":` + string(quoted) + `}}`)}
+	return newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"agentMessage","id":"`+id+`","text":`+string(quoted)+`}}`))
 }
 
 func TestDiagramRedeliveredItemPrintsOnce(t *testing.T) {

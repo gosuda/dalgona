@@ -10,7 +10,7 @@ func retryNoticeModel(t *testing.T) model {
 	m := newTestModel(nil, Options{})
 	m.screen.width = 160
 	m, _ = drive(t, m, turnStartedMsg())
-	m, _ = drive(t, m, notificationMsg{method: "error", params: []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":true,"error":{"message":"model request failed (retry, status 429); retry 1 in 2000 ms"}}`)})
+	m, _ = drive(t, m, newNotification("error", []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":true,"error":{"message":"model request failed (retry, status 429); retry 1 in 2000 ms"}}`)))
 	if !strings.Contains(m.notice, "retrying the turn, no action needed") || m.noticeError {
 		t.Fatalf("retry notice = %q, error %t, want the retry notice as a plain notice", m.notice, m.noticeError)
 	}
@@ -18,7 +18,7 @@ func retryNoticeModel(t *testing.T) model {
 }
 
 func turnCompleted(status string) notificationMsg {
-	return notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"` + status + `"}}`)}
+	return newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"`+status+`"}}`))
 }
 
 func TestRetryNoticeEndsWhenItsTurnCompletes(t *testing.T) {
@@ -41,7 +41,7 @@ func TestRetryNoticeEndsWhenItsTurnCompletes(t *testing.T) {
 func TestFailedTurnKeepsItsFailureNotice(t *testing.T) {
 	t.Parallel()
 	m := retryNoticeModel(t)
-	m, _ = drive(t, m, notificationMsg{method: "error", params: []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":false,"error":{"message":"stream reset"}}`)})
+	m, _ = drive(t, m, newNotification("error", []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":false,"error":{"message":"stream reset"}}`)))
 	m, _ = drive(t, m, turnCompleted("failed"))
 	if !strings.Contains(m.notice, "retry the turn, /resume t1, or /new") || !m.noticeError {
 		t.Fatalf("notice after a failed turn = %q, error %t, want the failure notice", m.notice, m.noticeError)

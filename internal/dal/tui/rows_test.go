@@ -52,14 +52,14 @@ func rowModel(t *testing.T, width int) model {
 	m := newModel(nil, Options{}, nil)
 	m = rawUpdate(t, m, tea.WindowSizeMsg{Width: width, Height: 24})
 	m = settleFrames(m)
-	m = rawUpdate(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
+	m = rawUpdate(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
 	return settleFrames(m)
 }
 
 func notifyItem(t *testing.T, m model, method, item string) model {
 	t.Helper()
 	params := []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":` + item + `}`)
-	return rawUpdate(t, m, notificationMsg{method: method, params: params})
+	return rawUpdate(t, m, newNotification(method, params))
 }
 
 func fixtureItemKey(id string) string {
@@ -80,7 +80,7 @@ func entryText(t *testing.T, m model, key string) string {
 func TestCommittedRowPrintedOnce(t *testing.T) {
 	t.Parallel()
 	m := rowModel(t, 80)
-	completed := notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":3,"item":{"type":"commandExecution","id":"i1","command":"go vet ./...","cwd":"/work","status":"completed","aggregatedOutput":"","exitCode":0}}`)}
+	completed := newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":3,"item":{"type":"commandExecution","id":"i1","command":"go vet ./...","cwd":"/work","status":"completed","aggregatedOutput":"","exitCode":0}}`))
 	m = rawUpdate(t, m, completed)
 	m = settleFrames(m)
 	m = rawUpdate(t, m, completed)
@@ -105,7 +105,7 @@ func TestCommitSplitsByHeight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m = rawUpdate(t, m, notificationMsg{method: "item/completed", params: params})
+	m = rawUpdate(t, m, newNotification("item/completed", params))
 	bound := m.screen.height - len(m.dockLines())
 	if bound != 5 {
 		t.Fatalf("bound = %d, want 5 for an 8-row window with a 3-row dock", bound)
@@ -284,7 +284,7 @@ func TestEvalRowAtMediumIsOneLine(t *testing.T) {
 	m := holdPrints(rowModel(t, 100))
 	m = notifyItem(t, m, "item/completed", `{"type":"dynamicToolCall","id":"e1","tool":"eval","arguments":{"code":"a\nb\nc"},"status":"completed"}`)
 	text := strings.TrimSpace(stripANSI(strings.Join(m.out.pending, "\n")))
-	if text != "Eval · 3 lines of code · Done" {
+	if text != "Done    Eval 3 lines of code" {
 		t.Fatalf("eval row = %q, want one line", text)
 	}
 }
@@ -310,7 +310,7 @@ func TestFailedEvalKeepsLastTenOutputLines(t *testing.T) {
 	}
 	item := rpc.Item{Type: "dynamicToolCall", Tool: "eval", Status: "failed", Arguments: []byte(`{"code":"tools.read(path = 'x')"}`), Output: strings.Join(output, "\n")}
 	text := stripANSI(settledText(&m, item))
-	assertContains(t, text, "Eval · 1 line of code · Failed", "… 2 earlier lines", "out 03", "out 12")
+	assertContains(t, text, "Failed  Eval 1 line of code", "… 2 earlier lines", "out 03", "out 12")
 	if strings.Contains(text, "out 02") {
 		t.Fatalf("failed eval kept more than its last 10 output lines:\n%s", text)
 	}
@@ -322,7 +322,7 @@ func TestEvalWithUndecodableArgumentsOmitsCount(t *testing.T) {
 	m.screen.width = 100
 	item := rpc.Item{Type: "dynamicToolCall", Tool: "eval", Status: "completed", Arguments: []byte(`[1]`)}
 	text := strings.TrimRight(stripANSI(settledText(&m, item)), "\n")
-	if text != "Eval · Done" {
+	if text != "  Done    Eval" {
 		t.Fatalf("eval row = %q, want the count omitted", text)
 	}
 }
@@ -436,14 +436,14 @@ func TestStatusCommandTailKeepsNewestBeyondCap(t *testing.T) {
 	m := rowModel(t, 100)
 	m = notifyItem(t, m, "item/started", `{"type":"commandExecution","id":"c1","command":"seq","cwd":"/work","status":"inProgress"}`)
 	delta := func(text string) notificationMsg {
-		return notificationMsg{method: "item/commandExecution/outputDelta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","delta":` + strconv.Quote(text) + `}`)}
+		return newNotification("item/commandExecution/outputDelta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"c1","delta":`+strconv.Quote(text)+`}`))
 	}
 	m = rawUpdate(t, m, delta("HEAD-START-AAA\n"))
 	for range 70 {
 		m = rawUpdate(t, m, delta(strings.Repeat("x", 1024)+"\n"))
 	}
 	m = rawUpdate(t, m, delta("TAIL-END-9ZQ\n"))
-	if got := m.liveItem("c1").tail(); got != "TAIL-END-9ZQ" {
+	if got := m.liveItem("t1", "turn-1", "c1").tail(); got != "TAIL-END-9ZQ" {
 		t.Fatalf("command live tail = %q, want the newest line", got)
 	}
 	if got := stripANSI(m.liveRow()); !strings.Contains(got, "TAIL-END-9ZQ") {

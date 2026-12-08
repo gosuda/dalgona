@@ -15,6 +15,10 @@ const dockMarkerPrefix = "\x00dalgona-dock:"
 
 const dockQueryMarker = dockMarkerPrefix + "query\x00"
 
+const dockQueryColumn = 17
+
+var dockQuery = ansi.SaveCursor + ansi.CursorHorizontalAbsolute(dockQueryColumn) + ansi.RequestCursorPositionReport + ansi.RestoreCursor
+
 type dockWrittenMsg struct {
 	revision uint64
 }
@@ -128,11 +132,11 @@ func (output *dockOutput) query() error {
 	if !output.queries {
 		return nil
 	}
-	n, err := io.WriteString(output.writer, ansi.RequestCursorPositionReport)
+	n, err := io.WriteString(output.writer, dockQuery)
 	if err != nil {
 		return err
 	}
-	if n != len(ansi.RequestCursorPositionReport) {
+	if n != len(dockQuery) {
 		return io.ErrShortWrite
 	}
 	return nil

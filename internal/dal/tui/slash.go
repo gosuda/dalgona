@@ -98,7 +98,7 @@ func (m *model) executeThreadCommand(name string) tea.Cmd {
 }
 
 func (m *model) openNewConfirm() {
-	c := confirmation{kind: confirmNew, title: "Start a new thread?", action: "[enter] start  [esc] cancel"}
+	c := confirmation{kind: confirmNew, title: "Start a new thread?", action: "Enter start · Esc cancel"}
 	if n := len(m.queue); n > 0 {
 		c.lines = []string{fmt.Sprintf("%d follow-ups move to it", n)}
 	}
@@ -106,7 +106,7 @@ func (m *model) openNewConfirm() {
 }
 
 func (m *model) openCompactConfirm() {
-	c := confirmation{kind: confirmCompact, title: "Compact the context?", action: "[enter] compact  [esc] cancel"}
+	c := confirmation{kind: confirmCompact, title: "Compact the context?", action: "Enter compact · Esc cancel"}
 	if fraction, ok := contextFraction(m.thread.usage); ok {
 		c.lines = []string{fmt.Sprintf("ctx %d%% of %d tokens", int(math.Round(fraction*100)), m.thread.usage.ModelContextWindow)}
 	}

@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"bytes"
 	"errors"
 	"regexp"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
@@ -26,6 +28,8 @@ func TestSanitizeTextSuppressesEscapesAndShowsControls(t *testing.T) {
 		{"dos\r\nline", "dos\nline"},
 		{"bar\rbar", "bar<U+000D>bar"},
 		{"c1\u0085next", "c1<U+0085>next"},
+		{"\x1b7saved\x1b8 restored", "saved restored"},
+		{"\x1bcreset", "reset"},
 	}
 	for _, tc := range cases {
 		if got := sanitizeText(tc.in); got != tc.want {
@@ -112,7 +116,7 @@ func TestDisplayTextEscapesControls(t *testing.T) {
 		{"é", "é"},
 		{"한", "한"},
 		{"a\u200eb", "a<U+200E>b"},
-		{"a b", "a b"},
+		{"a\u2028b\u2029c", "a<U+2028>b<U+2029>c"},
 		{"a\U000F0001b", "a\U000F0001b"},
 		{"a￾b", "a￾b"},
 		{"👨\u200d👩", "👨\u200d👩"},
@@ -143,4 +147,37 @@ func TestContainsNUL(t *testing.T) {
 	if err := fieldPolicy.Check("plain"); err != nil {
 		t.Errorf("field policy flagged clean text: %v", err)
 	}
+}
+
+func runeSanitized(src []byte) []byte {
+	var dst []byte
+	for i := 0; i < len(src); {
+		if src[i] == 0x1b {
+			i = skipEscapeSequence(src, i)
+			continue
+		}
+		r, size := utf8.DecodeRune(src[i:])
+		switch esc, ok := controlEscape(r); {
+		case bytes.HasPrefix(src[i:], []byte("\r\n")):
+		case r == utf8.RuneError && size == 1:
+			dst = utf8.AppendRune(dst, utf8.RuneError)
+		case ok:
+			dst = append(dst, esc...)
+		default:
+			dst = append(dst, src[i:i+size]...)
+		}
+		i += size
+	}
+	return dst
+}
+
+func FuzzSanitizeMatchesRuneReference(f *testing.F) {
+	for _, seed := range []string{"plain", "line\nkeep\ttab", "\x1b[8mhidden\x1b[0m shown", "bad\x00null\x1b[2Jok", "x\x9b31my\x9d52;c\x07", "dos\r\nline", "bar\rbar", "c1\xc2\x85next", "漢字 👩‍💻 \xe2\x80\xaeend", "\xff\xfe\xef\xbf\xbd", "trunc\x1b[3", "\r"} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, src []byte) {
+		if got, want := appendSanitized(nil, src), runeSanitized(src); !bytes.Equal(got, want) {
+			t.Fatalf("appendSanitized(%q) = %q, want %q", src, got, want)
+		}
+	})
 }

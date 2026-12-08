@@ -77,7 +77,7 @@ func (s *localMachine) connect() (rpc.InitializeResult, error) {
 		return initialized, errors.Join(s.ctx.Err(), raw.Close())
 	}
 	s.read = &readWatch{ReadWriteCloser: raw}
-	conn := rpc.Dial(s.ctx, s.read, s)
+	conn := rpc.Dial(rpc.WithOrderedRequests(s.ctx), s.read, s)
 	s.conn = conn
 	s.mu.Unlock()
 	params := rpc.InitializeParams{ClientInfo: rpc.ClientInfo{Name: "dalgona", Title: "dalgona TUI", Version: clientVersion()}}

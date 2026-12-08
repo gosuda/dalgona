@@ -9,9 +9,18 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
+type fenceMark uint8
+
+const (
+	fenceNone fenceMark = iota
+	fenceOpen
+	fenceClose
+)
+
 type block struct {
 	text    string
 	code    bool
+	fence   fenceMark
 	diagram string
 }
 
@@ -70,8 +79,8 @@ func (s *blockSplitter) Close() []block {
 		s.rest = nil
 	}
 	if s.fenceBuf != nil {
-		for _, text := range s.fenceBuf {
-			final = append(final, block{text: text, code: true})
+		for i, text := range s.fenceBuf {
+			final = append(final, block{text: text, code: true, fence: fenceOf(i == 0, fenceOpen)})
 		}
 		s.fenceBuf = nil
 		s.fence = ""
@@ -130,7 +139,7 @@ func (s *blockSplitter) line(text string) []block {
 			s.fenceBuf = []string{text}
 			return s.flush()
 		}
-		return append(s.flush(), block{text: text, code: true})
+		return append(s.flush(), block{text: text, code: true, fence: fenceOpen})
 	}
 	return s.join(text)
 }
@@ -152,7 +161,14 @@ func (s *blockSplitter) fenceLine(text string) []block {
 	if closing {
 		s.fence = ""
 	}
-	return []block{{text: text, code: true}}
+	return []block{{text: text, code: true, fence: fenceOf(closing, fenceClose)}}
+}
+
+func fenceOf(is bool, mark fenceMark) fenceMark {
+	if is {
+		return mark
+	}
+	return fenceNone
 }
 
 func (s *blockSplitter) blank() []block {
@@ -271,7 +287,9 @@ func (m *model) streamAnswer(threadID string, item *liveItem, raw []byte) {
 	}
 	final, tail := item.split.Feed(string(item.text[before:]))
 	item.streamTail = tail
-	m.commitBlocks(threadID, item, final)
+	if !item.gapped {
+		m.commitBlocks(threadID, item, final)
+	}
 }
 
 func (l *liveItem) setPending(rest []byte) {
@@ -504,12 +522,15 @@ func paramEnd(buf []byte, j int) (int, bool) {
 
 func (m *model) finishAnswer(threadID string, item *liveItem, final string) {
 	var blocks []block
-	if streamed := string(item.text); strings.HasPrefix(final, streamed) {
+	if item.gapped {
+		item.split, item.gapped = blockSplitter{}, false
+		blocks, _ = item.split.Feed(final)
+	} else if streamed := string(item.text); strings.HasPrefix(final, streamed) {
 		blocks, _ = item.split.Feed(final[len(streamed):])
 	}
 	blocks = append(blocks, item.split.Close()...)
 	m.commitBlocks(threadID, item, blocks)
-	m.out.printed[itemKey(threadID, m.thread.turnID, item.ID)] = struct{}{}
+	m.out.printed[itemKey(threadID, item.turnID, item.ID)] = struct{}{}
 	item.pending = nil
 	item.pendingCtl = controlNone
 	item.streamTail = ""
@@ -520,17 +541,20 @@ func (m *model) settleAnswer(item rpc.Item) {
 		return
 	}
 	m.flushGroup()
-	var settled liveItem
+	settled := liveItem{turnID: m.thread.turnID}
 	settled.ID = item.ID
 	m.finishAnswer(m.thread.id, &settled, sanitizeItem(item).Text)
 }
 
 func (m *model) commitBlocks(threadID string, item *liveItem, blocks []block) {
 	for _, b := range blocks {
-		key := "block:" + threadID + ":" + m.thread.turnID + ":" + item.ID + ":" + strconv.Itoa(item.blocks)
-		if b.diagram != "" {
+		key := "block:" + threadID + ":" + item.turnID + ":" + item.ID + ":" + strconv.Itoa(item.blocks)
+		switch {
+		case b.diagram != "":
 			m.commitDiagram(key, b)
-		} else {
+		case !b.code && len(b.text) > markdownFrameBytes:
+			m.commitMarkdown(key, b)
+		default:
 			m.commit(key, m.renderBlock(b))
 		}
 		item.blocks++

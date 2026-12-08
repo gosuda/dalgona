@@ -42,8 +42,8 @@ func TestHelpStatusLegendPerShownItem(t *testing.T) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m, _ = drive(t, m, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "statusHide", Value: []any{"folder"}}}}})
 	m, _ = drive(t, m, press('?', 0, "?"))
-	for range 50 {
-		m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	for range 20 {
+		m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyPgDown})
 	}
 	view := m.View().Content
 	assertContains(t, view, "Status", "model gpt-test", "effort high", "approval auto", "sandbox workspace-write", "queue 2", "context 25%", "mark dalgona")
@@ -81,8 +81,8 @@ func TestHelpScrollReachesLastLine(t *testing.T) {
 	if strings.Contains(m.View().Content, "mark dalgona") {
 		t.Fatalf("last legend line is visible before scrolling:\n%s", m.View().Content)
 	}
-	for range 50 {
-		m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	for range 20 {
+		m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyPgDown})
 	}
 	assertContains(t, m.View().Content, "mark dalgona")
 }
@@ -112,10 +112,11 @@ func TestHelpDockKeepsInputLineWithPaste(t *testing.T) {
 func TestHelpKeyColumnHasSpace(t *testing.T) {
 	t.Parallel()
 	m := helpModel(t)
-	for _, line := range plainBody(m.helpBody()) {
-		if strings.HasPrefix(line, "  up, ctrl+p, down, ctrl+n") {
-			if !strings.HasPrefix(line, "  up, ctrl+p, down, ctrl+n move the list cursor") {
-				t.Fatalf("key and action run together: %q", line)
+	body := plainBody(m.helpBody())
+	for i, line := range body {
+		if strings.HasPrefix(line, "  Up, Ctrl+P, Down, Ctrl+N") {
+			if line != "  Up, Ctrl+P, Down, Ctrl+N" || strings.TrimSpace(body[i+1]) != "move the list cursor" {
+				t.Fatalf("keys wider than the key column take their own row: %q, %q", line, body[i+1])
 			}
 			return
 		}

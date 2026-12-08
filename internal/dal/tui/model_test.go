@@ -64,7 +64,7 @@ func TestModelShowsConnectionLoss(t *testing.T) {
 	m := newModel(new(fakeCaller), Options{}, nil)
 	m.thread.id = "t1"
 	m = loseLink(t, m, errors.New("EOF"))
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"x","items":[],"status":"completed"}}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"x","items":[],"status":"completed"}}`)))
 	assertContains(t, strings.Join(strings.Fields(m.View().Content), " "), "Offline")
 	assertShown(t, m, "connection lost: EOF; restart the TUI, then /resume t1")
 }
@@ -97,26 +97,26 @@ func TestModelStreamsItemsAndShowsStates(t *testing.T) {
 	m := newModel(nil, Options{}, nil)
 	m.screen.width = 80
 	m.input.composer.SetWidth(80)
-	m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "item/started", params: []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"hel"}`)})
-	m, _ = drive(t, m, notificationMsg{method: "item/agentMessage/delta", params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"lo"}`)})
+	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
+	m, _ = drive(t, m, newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"agentMessage","id":"a1","text":""}}`)))
+	m, _ = drive(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"hel"}`)))
+	m, _ = drive(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"lo"}`)))
 	view := m.View().Content
 	for _, want := range []string{"hello", "Working", "default ⊡"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("streaming view missing %q:\n%s", want, view)
 		}
 	}
-	m, command := drive(t, m, notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"agentMessage","id":"a1","text":""}}`)})
+	m, command := drive(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"agentMessage","id":"a1","text":""}}`)))
 	if command == nil {
 		t.Fatal("completed item did not schedule tea.Println")
 	}
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"interrupted"}}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"interrupted"}}`)))
 	if !strings.Contains(m.View().Content, "Stopped") {
 		t.Fatalf("interrupted state is not visible:\n%s", m.View().Content)
 	}
 	m.thread.sandbox = "off"
-	m, _ = drive(t, m, notificationMsg{method: "error", params: []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":false,"error":{"message":"provider unavailable"}}`)})
+	m, _ = drive(t, m, newNotification("error", []byte(`{"threadId":"t1","turnId":"turn-2","willRetry":false,"error":{"message":"provider unavailable"}}`)))
 	view = strings.Join(strings.Fields(m.View().Content), " ")
 	for _, want := range []string{"Failed", "⊘"} {
 		if !strings.Contains(view, want) {
@@ -221,7 +221,7 @@ func TestModelFollowupAndInterrupt(t *testing.T) {
 	if len(m.queue) != 1 || m.queue[0].text != "after this" {
 		t.Fatalf("follow-up queue = %v, want [after this]", queuedTexts(m.queue))
 	}
-	m, command := drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)})
+	m, command := drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)))
 	m = runCommand(t, m, command, "completed turn did not start the queued follow-up")
 	last := caller.calls[len(caller.calls)-1]
 	params, ok := last.params.(rpc.TurnStartParams)
@@ -330,7 +330,7 @@ func TestModelSelectorActions(t *testing.T) {
 		t.Fatalf("selected model = %q, calls %#v", m.thread.modelName, caller.calls)
 	}
 	m, _ = drive(t, m, resultMsg{op: "revertTree", value: &rpc.ThreadTreeResponse{Turns: []rpc.TreeTurn{{TurnID: "turn-8", Preview: "old"}, {TurnID: "turn-9", Preview: "work", Active: true}}}})
-	assertContains(t, m.View().Content, "revert before a turn", "work")
+	assertContains(t, m.View().Content, "Revert before a turn", "work")
 	before := len(caller.calls)
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	if len(caller.calls) != before {
@@ -354,7 +354,7 @@ func TestModelTreeSelectionSetsLeaf(t *testing.T) {
 	m := newModel(caller, Options{}, nil)
 	m.thread.id = "t1"
 	m, _ = drive(t, m, resultMsg{op: "tree", value: &rpc.ThreadTreeResponse{Turns: []rpc.TreeTurn{{TurnID: "turn-8", Preview: "old"}, {TurnID: "turn-9", ParentTurnID: "turn-8", Preview: "work", Active: true}}}})
-	assertContains(t, ansi.Strip(m.View().Content), "choose the active branch", "old", "work (active)")
+	assertContains(t, ansi.Strip(m.View().Content), "Choose the active branch", "old", "work (active)")
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "tree selection produced no command")
 	last := caller.calls[len(caller.calls)-1]
@@ -406,7 +406,7 @@ func TestModelHoldsFollowupAfterInterruptedTurn(t *testing.T) {
 	m.thread.turnID = "turn-1"
 	m.thread.state = stateRunning
 	m.queue = queued("later")
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"interrupted"}}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"interrupted"}}`)))
 	if len(caller.calls) != 0 {
 		t.Fatalf("interrupted turn released follow-up: calls %#v", caller.calls)
 	}
@@ -453,7 +453,7 @@ func TestModelReportsMalformedProtocolWithRecovery(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
 	m.thread.id = "t1"
-	m, _ = drive(t, m, notificationMsg{method: "item/started", params: []byte(`[]`)})
+	m, _ = drive(t, m, newNotification("item/started", []byte(`[]`)))
 	if !strings.Contains(m.notice, "protocol error") || !strings.Contains(m.notice, "/resume t1") {
 		t.Fatalf("malformed notification notice = %q", m.notice)
 	}
@@ -495,7 +495,7 @@ func TestModelIgnoresStaleStatusAndInterruptAcknowledgement(t *testing.T) {
 	m.thread.seq = 4
 	m.thread.turnID = "turn-new"
 	m.thread.state = stateRunning
-	m, _ = drive(t, m, notificationMsg{method: "thread/status/changed", params: []byte(`{"threadId":"t1","status":{"type":"systemError"},"seq":3}`)})
+	m, _ = drive(t, m, newNotification("thread/status/changed", []byte(`{"threadId":"t1","status":{"type":"systemError"},"seq":3}`)))
 	if m.thread.state != stateRunning || m.thread.seq != 4 {
 		t.Fatalf("stale status changed state to %q seq %d", m.thread.state, m.thread.seq)
 	}
@@ -511,9 +511,9 @@ func TestModelIgnoresStaleStatusAndInterruptAcknowledgement(t *testing.T) {
 func TestModelResetsStatusSeqOnThreadChange(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
-	m, _ = drive(t, m, notificationMsg{method: "thread/status/changed", params: []byte(`{"threadId":"t1","status":{"type":"idle"},"seq":9}`)})
+	m, _ = drive(t, m, newNotification("thread/status/changed", []byte(`{"threadId":"t1","status":{"type":"idle"},"seq":9}`)))
 	m, _ = drive(t, m, resultMsg{op: "new", value: &rpc.ThreadStartResponse{Thread: rpc.Thread{ID: "t2"}}})
-	m, _ = drive(t, m, notificationMsg{method: "thread/status/changed", params: []byte(`{"threadId":"t2","status":{"type":"active","activeFlags":[]},"seq":2}`)})
+	m, _ = drive(t, m, newNotification("thread/status/changed", []byte(`{"threadId":"t2","status":{"type":"active","activeFlags":[]},"seq":2}`)))
 	if m.thread.id != "t2" || m.thread.state != stateRunning || m.thread.seq != 2 {
 		t.Fatalf("after /new: thread %q state %q seq %d", m.thread.id, m.thread.state, m.thread.seq)
 	}
@@ -563,7 +563,7 @@ func TestNestedTodoWritesPlanRowOnly(t *testing.T) {
 	if got, want := planKeys(m), []string{"plan:turn-1:0"}; !slices.Equal(got, want) {
 		t.Fatalf("plan keys = %v, want %v", got, want)
 	}
-	if first, _, _ := strings.Cut(entryText(t, m, "plan:turn-1:0"), "\n"); first != "Plan" {
+	if first, _, _ := strings.Cut(entryText(t, m, "plan:turn-1:0"), "\n"); first != "  Plan" {
 		t.Fatalf("plan row starts with %q, want Plan", first)
 	}
 }

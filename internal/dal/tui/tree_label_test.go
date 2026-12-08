@@ -80,13 +80,13 @@ func TestTreeListShowsBranchShape(t *testing.T) {
 		t.Fatalf("tree rows = %q, want %q", got, want)
 	}
 	content := stripANSI(m.View().Content)
-	assertContains(t, content, "one (active)", "├─ three b (active)", "│  four b (active)", "└─ three a — t3a", "   four a — t4a")
+	assertContains(t, content, "one (active)         t1", "├─ three b (active)  t3b", "│  four b (active)   t4b", "└─ three a           t3a", "   four a            t4a")
 	if got, want := strings.Count(m.View().Content, "\n"), strings.Count(openTreeList(t, "revertTree", branchedTree()).View().Content, "\n"); got != want {
 		t.Fatalf("the tree list has %d rows, want %d: each turn takes one row", got, want)
 	}
 	m = typeKeys(t, m, "three")
 	content = stripANSI(m.View().Content)
-	assertContains(t, content, "three b (active)", "three a — t3a")
+	assertContains(t, content, "three b (active)  t3b", "three a           t3a")
 	if strings.Contains(content, "├─ three") || strings.Contains(content, "└─ three") {
 		t.Fatalf("a filtered tree list shows connectors of rows it hides:\n%s", content)
 	}

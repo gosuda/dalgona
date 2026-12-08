@@ -79,6 +79,12 @@ func startWorker(executable string, args []string) (*workerProcess, error) {
 	cmd.Stdout = childOut
 	w := &workerProcess{cmd: cmd, stdin: stdin, frames: make(chan frame), drained: make(chan struct{}), stop: make(chan struct{}), exited: make(chan struct{}), stderr: &boundedBuffer{}, warm: map[string]bool{}}
 	cmd.Stderr = w.stderr
+	if err = sealInheritedDescriptors(); err != nil {
+		_ = stdin.Close()
+		_ = stdout.Close()
+		_ = childOut.Close()
+		return nil, fail(FailureEngine, "figure renderer descriptors could not be sealed: %v", err)
+	}
 	err = cmd.Start()
 	_ = childOut.Close()
 	if err != nil {

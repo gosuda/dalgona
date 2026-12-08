@@ -226,7 +226,7 @@ func bodyWindow(p panelView, rows int) (int, []string) {
 	start, end = bodySpan(p, rows-1)
 	shown := slices.Clone(p.body[start:end])
 	if end < len(p.body) {
-		shown = append(shown, fmt.Sprintf("↓ %d more lines · ctrl+o full view · ↑↓ scroll", len(p.body)-end))
+		shown = append(shown, fmt.Sprintf("↓ %d more lines · Ctrl+O full view · ↑/↓ scroll", len(p.body)-end))
 	}
 	return start, shown
 }

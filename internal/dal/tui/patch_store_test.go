@@ -12,13 +12,13 @@ const storedPatchChange = `[{"path":"a.go","kind":{"type":"update"},"diff":"--- 
 func patchUpdate(t *testing.T, m model, threadID, itemID string) model {
 	t.Helper()
 	params := fmt.Sprintf(`{"threadId":%q,"turnId":"turn-1","itemId":%q,"changes":%s}`, threadID, itemID, storedPatchChange)
-	return rawUpdate(t, m, notificationMsg{method: "item/fileChange/patchUpdated", params: []byte(params)})
+	return rawUpdate(t, m, newNotification("item/fileChange/patchUpdated", []byte(params)))
 }
 
 func fileChangeCompleted(t *testing.T, m model, threadID, itemID string) model {
 	t.Helper()
 	params := fmt.Sprintf(`{"threadId":%q,"turnId":"turn-1","completedAtMs":2,"item":{"type":"fileChange","id":%q,"status":"completed","changes":%s}}`, threadID, itemID, storedPatchChange)
-	return rawUpdate(t, m, notificationMsg{method: "item/completed", params: []byte(params)})
+	return rawUpdate(t, m, newNotification("item/completed", []byte(params)))
 }
 
 func TestPatchStoreStaysBoundedOverAutoApprovedTurn(t *testing.T) {
@@ -66,7 +66,7 @@ func TestPatchStoreKeepsPatchOfOpenApprovalUntilResolved(t *testing.T) {
 	if _, ok := m.live.patches[patchKey{"t1", "fc2"}]; ok {
 		t.Fatal("item/completed kept the patch of an item without an approval")
 	}
-	m = rawUpdate(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"` + m.approvals[0].requestID + `","resolution":"answered"}`)})
+	m = rawUpdate(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"`+m.approvals[0].requestID+`","resolution":"answered"}`)))
 	if got := len(m.live.patches); got != 0 {
 		t.Fatalf("patches after the approval resolved = %d, want 0", got)
 	}

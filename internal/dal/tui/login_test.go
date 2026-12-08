@@ -57,7 +57,7 @@ func assertLoginCompletedNotice(t *testing.T, tc loginNoticeCase) {
 	t.Helper()
 	m := newModel(nil, Options{}, nil)
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 200, Height: 24})
-	m, _ = drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(tc.params)})
+	m, _ = drive(t, m, newNotification("account/login/completed", []byte(tc.params)))
 	if m.notice != tc.detail {
 		t.Fatalf("notice = %q, want %q", m.notice, tc.detail)
 	}
@@ -155,7 +155,7 @@ func TestLoginPanelApiKeyFlow(t *testing.T) {
 	if m.login != nil {
 		t.Fatal("login panel stayed open after the provider accepted the key")
 	}
-	m, _ = drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(`{"success":true,"provider":"openai"}`)})
+	m, _ = drive(t, m, newNotification("account/login/completed", []byte(`{"success":true,"provider":"openai"}`)))
 	assertShown(t, m, "Signed in to openai. Run /model to choose a model")
 }
 
@@ -222,13 +222,30 @@ func TestLoginPanelShellProviderOffersNoMethod(t *testing.T) {
 	}
 }
 
+func TestLoginMethodsPanelScrollsToShellNoteInShortWindow(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(new(fakeCaller), Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
+	m.executeSlash("login", "anthropic")
+	hybrid := &rpc.AccountProvidersResponse{Providers: []rpc.AccountProvider{{ID: "anthropic", Login: "hybrid", SignedIn: true}}}
+	m, _ = drive(t, m, resultMsg{op: "providers", value: hybrid})
+	if m.login == nil || m.login.phase != loginMethods {
+		t.Fatal("login panel did not reach the methods step")
+	}
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	if got := stripANSI(m.View().Content); !strings.Contains(got, "OAuth sign-in runs in a shell") {
+		t.Fatalf("shell sign-in guidance is unreachable in a short window:\n%s", got)
+	}
+}
+
 func TestLoginPanelOAuthCompletes(t *testing.T) {
 	t.Parallel()
 	m := openLoginPanel(t, new(fakeCaller), "chatgpt")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: "https://auth.example/start"}})
 	assertContains(t, m.View().Content, "https://auth.example/start")
-	m, _ = drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(`{"success":true,"provider":"chatgpt"}`)})
+	m, _ = drive(t, m, newNotification("account/login/completed", []byte(`{"success":true,"provider":"chatgpt"}`)))
 	if m.login != nil {
 		t.Fatal("login panel stayed open after the sign-in completed")
 	}
@@ -324,12 +341,12 @@ func TestLoginCompletedReloadsTheModelList(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
 	m := newModel(caller, Options{}, nil)
-	m, command := drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(`{"success":true,"provider":"openai"}`)})
+	m, command := drive(t, m, newNotification("account/login/completed", []byte(`{"success":true,"provider":"openai"}`)))
 	m = runCommand(t, m, command, "a completed sign-in requested nothing")
 	if len(caller.calls) != 1 || caller.calls[0].method != "model/list" {
 		t.Fatalf("calls = %#v, want one model/list", caller.calls)
 	}
-	m, command = drive(t, m, notificationMsg{method: "account/login/completed", params: []byte(`{"success":false,"error":"bad token","provider":"openai"}`)})
+	m, command = drive(t, m, newNotification("account/login/completed", []byte(`{"success":false,"error":"bad token","provider":"openai"}`)))
 	if command != nil {
 		drive(t, m, command())
 	}
@@ -360,7 +377,7 @@ func TestLoginPanelSignsOut(t *testing.T) {
 	if m.login == nil || m.login.phase != loginProviders {
 		t.Fatalf("panel after the sign-out = %#v, want the provider list", m.login)
 	}
-	assertContains(t, stripANSI(m.View().Content), "openai  Not signed in")
+	assertContains(t, stripANSI(m.View().Content), "openai     Not signed in")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	if strings.Contains(stripANSI(m.View().Content), "Sign out") {
 		t.Fatalf("a signed-out provider offers Sign out:\n%s", m.View().Content)
@@ -402,7 +419,7 @@ func TestLoginPanelSignOutFailure(t *testing.T) {
 	}
 	assertContains(t, stripANSI(m.View().Content), "Sign out failed: boom", "Sign out")
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-	assertContains(t, stripANSI(m.View().Content), "openai  Signed in")
+	assertContains(t, stripANSI(m.View().Content), "openai     Signed in")
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	m, _ = drive(t, m, resultMsg{op: "logout", text: "openai", err: errors.New("boom")})
 	if want := "Sign out failed: boom; run /login to retry"; m.notice != want || !m.noticeError {

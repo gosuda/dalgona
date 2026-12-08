@@ -55,6 +55,7 @@ type entry struct {
 
 type liveItem struct {
 	rpc.Item
+	turnID     string
 	pending    []byte
 	pendingCtl byte
 	text       []byte
@@ -67,6 +68,7 @@ type liveItem struct {
 	blocks     int
 	streamTail string
 	children   []string
+	gapped     bool
 }
 
 func (l *liveItem) settle(final rpc.Item) rpc.Item {
@@ -262,7 +264,7 @@ func (m *model) flushGroup() {
 	summary := groupSummary(m.live.group)
 	m.live.group = nil
 	m.live.groupN++
-	m.commit(fmt.Sprintf("group:%s:%d", m.thread.turnID, m.live.groupN), []string{m.screen.theme.paint(roleDim, summary), ""})
+	m.commit(fmt.Sprintf("group:%s:%d", m.thread.turnID, m.live.groupN), append(m.gutterRows(summary, m.dimText), ""))
 }
 
 func groupSummary(items []rpc.Item) string {
@@ -309,7 +311,7 @@ func entryTitle(text string) string {
 
 func (m *model) settle() tea.Cmd {
 	anchor := m.anchorState()
-	if anchor.yielded && !m.turnLive() {
+	if anchor.yielded && !m.turnOpen() {
 		anchor.yielded, anchor.needed = false, true
 	}
 	geometry := m.currentGeometry()
@@ -342,8 +344,15 @@ func lineCount(content string) int {
 	return strings.Count(content, "\n") + 1
 }
 
-func (m *model) drain() tea.Cmd {
+func (m *model) printBlocked() bool {
 	if m.out.printing || m.out.settling || m.anchorState().moving || m.review != nil || len(m.out.pending) == 0 {
+		return true
+	}
+	return m.screen.height < 2 && !m.leaving
+}
+
+func (m *model) drain() tea.Cmd {
+	if m.printBlocked() {
 		return nil
 	}
 	bound := m.screen.height - len(m.dockLines())
@@ -428,11 +437,10 @@ func (m *model) renderReviewRow(verdict, summary string, paths []string, attribu
 	if more > 0 {
 		text += fmt.Sprintf("  +%d more", more)
 	}
-	width := terminalWidth(s.width)
-	lines := slices.Concat(s.wrap(text, width), m.reviewAttributionLines(verdict, attribution))
+	lines := slices.Concat(s.wrap(text, max(1, terminalWidth(s.width)-rowLeadCells)), m.reviewAttributionLines(verdict, attribution))
 	out := make([]string, len(lines))
 	for i, line := range lines {
-		out[i] = reviewPaint(s.theme, verdict, line)
+		out[i] = rowGutter + reviewPaint(s.theme, verdict, line)
 	}
 	return out
 }
@@ -443,7 +451,7 @@ func (m *model) reviewAttributionLines(verdict string, attribution reviewAttribu
 		return nil
 	}
 	s := &m.screen
-	width := terminalWidth(s.width)
+	width := max(1, terminalWidth(s.width)-rowLeadCells)
 	indent := strings.Repeat(" ", min(len(reviewLead), width-1))
 	lines := s.wrap(text, width-len(indent))
 	for i, line := range lines {
@@ -512,16 +520,48 @@ func (m *model) printReview(key, verdict, summary string, paths []string, attrib
 	if verdict == "clean" || (verdict == "uncertain" && m.screen.level() != verbosityHigh) {
 		return
 	}
-	m.commit(key, m.renderReviewRow(verdict, summary, paths, attribution))
+	m.commit(key, append(m.renderReviewRow(verdict, summary, paths, attribution), ""))
 }
 
-func (m *model) renderAdvisorCard(advisor, severity, note string) string {
+func (m *model) renderAdvisorCard(advisor, severity, note string) []string {
 	advisor, severity, note = sanitizeText(advisor), sanitizeText(severity), sanitizeText(note)
 	label := "advisor"
 	if advisor != "" && advisor != label {
 		label += " " + advisor
 	}
-	return m.screen.theme.paint(roleDim, label+" · "+severity+": "+note)
+	return append(m.gutterRows(label+" · "+severity+": "+note, m.dimText), "")
+}
+
+const rowGutter = "  "
+
+func (m *model) gutterRows(text string, paint func(string) string) []string {
+	var out []string
+	for _, line := range textLines(text) {
+		for _, part := range m.screen.wrap(line, max(1, terminalWidth(m.screen.width)-rowLeadCells)) {
+			if paint != nil {
+				part = paint(part)
+			}
+			out = append(out, strings.TrimRight(rowGutter+part, " "))
+		}
+	}
+	return out
+}
+
+func (m *model) codeRows(text string, paint func(string) string) []string {
+	var out []string
+	for _, line := range textLines(text) {
+		for _, part := range m.screen.wrap(line, max(1, terminalWidth(m.screen.width)-rowLeadCells)) {
+			if paint != nil {
+				part = paint(part)
+			}
+			out = append(out, rowGutter+part)
+		}
+	}
+	return out
+}
+
+func (m *model) dimText(text string) string {
+	return m.screen.theme.paint(roleDim, text)
 }
 
 const (
@@ -715,7 +755,7 @@ func (m *model) renderFileChange(item rpc.Item, level string) []string {
 	}
 	var out []string
 	if len(item.Changes) > 1 {
-		out = append(out, fmt.Sprintf("Changed %d files", len(item.Changes)))
+		out = append(out, rowGutter+fmt.Sprintf("Changed %d files", len(item.Changes)))
 	}
 	for _, change := range item.Changes {
 		diffLevel := level
@@ -753,13 +793,13 @@ func toolSubject(item rpc.Item) string {
 	return ""
 }
 
-func (m *model) advisorCard(item rpc.Item) (string, bool) {
+func (m *model) advisorCard(item rpc.Item) ([]string, bool) {
 	var args struct {
 		Advisor  string `json:"advisor"`
 		Severity string `json:"severity"`
 	}
 	if !isAdvisorItem(item) || json.Unmarshal(item.Arguments, &args) != nil {
-		return "", false
+		return nil, false
 	}
 	return m.renderAdvisorCard(args.Advisor, args.Severity, item.Output), true
 }
@@ -769,39 +809,18 @@ func (m *model) evalLines(item rpc.Item, level string) []string {
 		Code string `json:"code"`
 	}
 	decoded := json.Unmarshal(item.Arguments, &args) == nil
-	if level == verbosityHigh {
-		subject := ""
-		if decoded {
-			subject = firstLine(sanitizeText(args.Code))
-		}
-		return m.renderRow(row{label: "Eval", subject: subject, state: statusWord(item.Status), duration: durationText(item.DurationMs), body: levelBody(item, itemBody(item), level)})
+	r := row{label: "Eval", state: statusWord(item.Status), duration: durationText(item.DurationMs), body: levelBody(item, itemBody(item), level)}
+	switch {
+	case !decoded:
+	case level == verbosityHigh:
+		r.subject = firstLine(sanitizeText(args.Code))
+	default:
+		r.subject = pluralText(len(textLines(sanitizeText(args.Code))), "line") + " of code"
 	}
-	text := "Eval"
-	if decoded {
-		count := len(textLines(sanitizeText(args.Code)))
-		noun := "lines of code"
-		if count == 1 {
-			noun = "line of code"
-		}
-		text += fmt.Sprintf(" · %d %s", count, noun)
+	if level != verbosityHigh && item.Status != "failed" {
+		r.body = nil
 	}
-	if word := statusWord(item.Status); word != "" {
-		text += " · " + m.stateText(word)
-	}
-	out := []string{text}
-	if item.Status == "failed" {
-		out = append(out, m.failedTail(itemBody(item))...)
-	}
-	return append(out, "")
-}
-
-func (m *model) failedTail(lines []string) []string {
-	width := max(1, terminalWidth(m.screen.width)-rowLeadWidth)
-	var out []string
-	for _, line := range tailLines(lines, outputTailLines) {
-		out = append(out, m.rowBody(line, rowLeadWidth, width)...)
-	}
-	return out
+	return m.renderRow(r)
 }
 
 func tailLines(lines []string, keep int) []string {
@@ -821,7 +840,7 @@ func levelBody(item rpc.Item, lines []string, level string) []string {
 
 func (m *model) renderDynamic(item rpc.Item, level string) []string {
 	if card, ok := m.advisorCard(item); ok {
-		return append(textLines(card), "")
+		return card
 	}
 	if silentTodo(item) {
 		return nil
@@ -844,6 +863,9 @@ func (m *model) renderItem(item rpc.Item, level string) []string {
 	case "agentMessage":
 		if strings.TrimSpace(item.Text) == "" {
 			return nil
+		}
+		if len(item.Text) > markdownFrameBytes {
+			return append(strings.Split(item.Text, "\n"), "")
 		}
 		return append(textLines(m.renderMarkdown(item.Text)), "")
 	case "commandExecution":
@@ -931,7 +953,7 @@ func (m *model) thinkingLine(text string) []string {
 	if len(lines) == 0 {
 		return nil
 	}
-	return []string{m.screen.theme.paint(roleDim, "Thinking · "+pluralText(len(lines), "line")+" · ctrl+o"), ""}
+	return append(m.gutterRows("Thinking · "+pluralText(len(lines), "line")+" · ctrl+o", m.dimText), "")
 }
 
 func terminalWidth(width int) int {

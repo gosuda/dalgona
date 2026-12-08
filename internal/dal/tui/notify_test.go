@@ -112,7 +112,7 @@ func TestTurnEndWordFollowsStatus(t *testing.T) {
 	cases := []struct{ status, word string }{{"completed", "Done"}, {"failed", "Failed"}, {"interrupted", "Stopped"}}
 	for _, c := range cases {
 		m := kittyBlurred(t)
-		command := m.applyNotification(notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"` + c.status + `"}}`)})
+		command := m.applyNotification(newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"`+c.status+`"}}`)))
 		want := tea.RawMsg{Msg: "\x1b]99;;dalgona: " + c.word + " · Plan\x07"}
 		if !containsMsg(flatten(command), want) {
 			t.Errorf("%s: notification = %#v, want %#v", c.status, flatten(command), want)
@@ -136,7 +136,7 @@ func TestApprovalRequestNotifiesWhenBlurred(t *testing.T) {
 func TestNotifyIgnoresOtherThreads(t *testing.T) {
 	t.Parallel()
 	m := kittyBlurred(t)
-	command := m.applyNotification(notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t2","turn":{"id":"turn-2","items":[],"status":"completed"}}`)})
+	command := m.applyNotification(newNotification("turn/completed", []byte(`{"threadId":"t2","turn":{"id":"turn-2","items":[],"status":"completed"}}`)))
 	if hasRaw(flatten(command)) {
 		t.Fatal("turn end of another thread sent a desktop notification")
 	}
@@ -267,7 +267,7 @@ func TestNotificationNamesTheMachine(t *testing.T) {
 	t.Parallel()
 	m := kittyBlurred(t)
 	m.conn.machine = "Proof machine"
-	command := m.applyNotification(notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)})
+	command := m.applyNotification(newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)))
 	want := tea.RawMsg{Msg: "\x1b]99;;Proof machine: Done · Plan\x07"}
 	if !containsMsg(flatten(command), want) {
 		t.Fatalf("notification = %#v, want %#v", flatten(command), want)

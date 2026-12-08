@@ -14,7 +14,7 @@ import (
 
 func TestErrorNoticesNameRecovery(t *testing.T) {
 	t.Parallel()
-	bad := notificationMsg{method: "item/started", params: []byte(`[]`)}
+	bad := newNotification("item/started", []byte(`[]`))
 	_, encodeErr := json.Marshal([]rpc.InputItem{{Type: "image", Data: jsontext.Value("{")}})
 	if encodeErr == nil {
 		t.Fatal("malformed image data encoded")

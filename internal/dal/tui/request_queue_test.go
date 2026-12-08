@@ -173,7 +173,7 @@ func TestChoiceQuestionKeepsTheAPIKey(t *testing.T) {
 		t.Fatalf("the sent question is not kept for correction: %#v", m.approvals)
 	}
 	assertField(t, m, "sk-1234", "the choice question was sent")
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)))
 	if len(m.approvals) != 0 {
 		t.Fatalf("the resolved question is still open: %#v", m.approvals)
 	}

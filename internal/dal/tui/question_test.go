@@ -100,7 +100,7 @@ func TestQuestionAnswerRefusesTheScalarPastTheLimit(t *testing.T) {
 		t.Fatalf("answer changed to %d scalars past the limit, want 2000", len(m.input.field.text))
 	}
 	const notice = "Answer holds at most 2000 characters; nothing was inserted"
-	if !slices.ContainsFunc(m.out.entries, func(e entry) bool { return stripANSI(e.text) == notice }) {
+	if !slices.ContainsFunc(m.out.entries, func(e entry) bool { return plainRows(e.text) == notice }) {
 		t.Fatalf("no refusal notice %q: %+v", notice, m.out.entries)
 	}
 }
@@ -143,7 +143,7 @@ func TestQuestionCardEscCancelsWithEmptyAnswers(t *testing.T) {
 func TestQuestionCardClosedByResolvedNotification(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)))
 	if len(m.approvals) != 0 {
 		t.Fatal("resolved question stayed open")
 	}
@@ -155,7 +155,7 @@ func TestQuestionCardClosedByResolvedNotification(t *testing.T) {
 func TestQuestionCardClosedByTimedOutNotification(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"timedOut"}`)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"timedOut"}`)))
 	if len(m.approvals) != 0 {
 		t.Fatal("timed-out question stayed open")
 	}
@@ -170,10 +170,10 @@ func TestQuestionCardClosedByTimedOutNotification(t *testing.T) {
 	if rows[0].key != key {
 		t.Fatalf("row key %q, want %s", rows[0].key, key)
 	}
-	if got := rows[0].text; got != "Database: Timed out\nFeatures: Timed out" {
+	if got := rows[0].text; got != "  Database: Timed out\n  Features: Timed out\n" {
 		t.Fatalf("row text %q", got)
 	}
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"timedOut"}`)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"timedOut"}`)))
 	m.commit(key, []string{"again"})
 	if len(m.out.entries) != 1 {
 		t.Fatal("a duplicate resolution or commit printed another status row")
@@ -184,7 +184,7 @@ func TestQuestionAnsweredResolutionWritesNoRow(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, questionParamsJSON)
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 24})
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)))
 	if len(m.out.entries) != 0 {
 		t.Fatalf("answered resolution wrote %d rows, want 0", len(m.out.entries))
 	}
@@ -308,15 +308,15 @@ func TestQuestionCardCommitShowsStoredText(t *testing.T) {
 const answerResolved = `{"threadId":"t1","requestId":"req-1","resolution":"answered"}`
 
 func answerWarning(threadID, requestID, field string) notificationMsg {
-	return notificationMsg{method: "warning", params: []byte(`{"threadId":"` + threadID + `","message":"invalid text: ` + field +
-		`: text_too_large","requestId":"` + requestID + `","reason":"text_too_large","field":"` + field + `"}`)}
+	return newNotification("warning", []byte(`{"threadId":"`+threadID+`","message":"invalid text: `+field+
+		`: text_too_large","requestId":"`+requestID+`","reason":"text_too_large","field":"`+field+`"}`))
 }
 
 func submissions(m model) []string {
 	var keys []string
 	for _, entry := range m.out.entries {
 		if strings.HasPrefix(entry.key, "question-submission:") {
-			keys = append(keys, entry.key, entry.text)
+			keys = append(keys, entry.key, plainRows(entry.text))
 		}
 	}
 	return keys
@@ -398,7 +398,7 @@ func TestQuestionWarningReopensTheAnswerForACorrection(t *testing.T) {
 
 func assertResolvedStaysClosed(t *testing.T, m model) {
 	t.Helper()
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(answerResolved)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(answerResolved)))
 	if len(m.approvals) != 0 || m.notice != "Question answered" {
 		t.Fatalf("resolution left %d cards and notice %q", len(m.approvals), m.notice)
 	}
@@ -441,12 +441,14 @@ func TestQuestionEntryKeysKeepEveryFieldApart(t *testing.T) {
 	}
 	m, _ := openQuestion(t, questionParamsJSON)
 	m, _ = drive(t, m, press('s', 0, "s"))
-	m, _ = drive(t, m, notificationMsg{method: "serverRequest/resolved", params: []byte(answerResolved)})
+	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(answerResolved)))
 	second := strings.Replace(questionParamsJSON, `"turnId":"turn-1"`, `"turnId":"turn-2"`, 1)
-	m, _ = drive(t, m, questionRequest(make(chan requestAnswer, 1), second))
+	request := questionRequest(make(chan requestAnswer, 1), second)
+	request.requestID = "req-2"
+	m, _ = drive(t, m, request)
 	m, _ = drive(t, m, press('s', 0, "s"))
 	got := submissions(m)
-	want := []string{`question-submission:"t1":"turn-1":"call-q":"req-1":1`, `question-submission:"t1":"turn-2":"call-q":"req-1":1`}
+	want := []string{`question-submission:"t1":"turn-1":"call-q":"req-1":1`, `question-submission:"t1":"turn-2":"call-q":"req-2":1`}
 	if len(got) != 2*len(want) || got[0] != want[0] || got[2] != want[1] {
 		t.Fatalf("two turns printed %q, want keys %q", got, want)
 	}
@@ -466,7 +468,7 @@ func TestQuestionPreviewRowPointsToReview(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, previewQuestion())
 	card := strings.Join(m.questionLines(60, 20), "\n")
-	assertContains(t, stripANSI(card), "l1", "5 more lines · ctrl+o")
+	assertContains(t, stripANSI(card), "l1", "5 more lines · Ctrl+O")
 	for _, hidden := range []string{"l2", "l3", "l4", "l5", "l6"} {
 		if strings.Contains(stripANSI(card), hidden) {
 			t.Fatalf("preview line %q is on the card:\n%s", hidden, card)
@@ -676,7 +678,7 @@ func TestQuestionReviewKeepsSTextAndDismissesEmptyRequest(t *testing.T) {
 	m, _ = drive(t, m, press('s', 0, "s"))
 	assertQuestionUnsent(t, answer)
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	assertContains(t, stripANSI(strings.Join(m.questionLines(80, 12), "\n")), "Review · 1 question", "│   s")
+	assertContains(t, stripANSI(strings.Join(m.questionLines(80, 12), "\n")), "Review · 1 question", "│     s")
 	_, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	assertContains(t, answerJSON(t, answer), `"answers":["s"]`)
 	empty := make(chan requestAnswer, 1)
@@ -754,7 +756,7 @@ func TestQuestionOptionLabelSentByteExact(t *testing.T) {
 func TestQuestionPreviewRowKeepsReviewEndingForWideText(t *testing.T) {
 	t.Parallel()
 	const family = "👨\u200d👩\u200d👧\u200d👦"
-	const ending = " … 5 more lines · ctrl+o"
+	const ending = " … 5 more lines · Ctrl+O"
 	tests := []struct {
 		name, first, cluster string
 		most                 int
@@ -772,7 +774,7 @@ func TestQuestionPreviewRowKeepsReviewEndingForWideText(t *testing.T) {
 				t.Fatalf("no preview row names the hidden lines:\n%s", strings.Join(lines, "\n"))
 			}
 			row := strings.TrimRight(lines[i], " ")
-			kept, railed := strings.CutPrefix(row, "│ ")
+			kept, railed := strings.CutPrefix(row, "│   ")
 			kept, ended := strings.CutSuffix(kept, "..."+ending)
 			count := strings.Count(kept, tt.cluster)
 			if !railed || !ended || count < 1 || count > tt.most || kept != strings.Repeat(tt.cluster, count) {
@@ -812,7 +814,7 @@ func TestQuestionCardPaintsPanelRows(t *testing.T) {
 		{"Which database?", faint + "│ " + end, "a faint rail"},
 		{"SQLite", textBold + "┃ " + end + accentBold + "● " + end, "a bold ┃ and a bold accent ●"},
 		{"Postgres", faint + "│ " + end, "a faint rail"},
-		{"One file.", faint + "│ " + end + dim + "One file.", "a faint rail and dim text"},
+		{"One file.", faint + "│ " + end + "  " + dim + "One file.", "a faint rail, the marker column and dim text"},
 	} {
 		if row := find(want.text); !strings.HasPrefix(row, want.prefix) {
 			t.Fatalf("row %q, want %s", row, want.what)

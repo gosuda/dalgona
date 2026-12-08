@@ -360,7 +360,7 @@ func (c *questionCard) view(s *screenState, hue, rows, width int) []string {
 		return []string{title, footer[0]}
 	}
 	avail := rows - 1 - len(footer)
-	questionLines := rail(s.wrap(c.text[q].question, max(width-2, 1)), cardRail(s), width, s)
+	questionLines := rail(s.wrap(c.text[q].question, max(width-panelRailCells-panelMarkerCells, 1)), cardRail(s), width, s)
 	options := c.optionLines(s, width)
 	preview := c.previewLines(s, width)
 	var body []string
@@ -390,7 +390,7 @@ func cardTitle(s *screenState, text string, width int) string {
 }
 
 func cardRail(s *screenState) string {
-	return s.dockTheme().paint(roleFaint, "│ ")
+	return s.dockTheme().paint(roleFaint, "│ ") + "  "
 }
 
 func cursorRail(s *screenState) string {
@@ -596,17 +596,6 @@ func rail(lines []string, prefix string, width int, s *screenState) []string {
 func (c *questionCard) optionLine(s *screenState, width, j int) string {
 	q := c.index
 	question := c.params.Questions[q]
-	picked := c.picked[q][j]
-	mark := "( )"
-	if picked {
-		mark = "(•)"
-	}
-	if question.MultiSelect {
-		mark = "[ ]"
-		if picked {
-			mark = "[x]"
-		}
-	}
 	text := fmt.Sprintf("%d. %s", j+1, c.text[q].labels[j])
 	if j == 0 {
 		text += "  " + s.dockTheme().paintBold(roleAccentText, "Recommended")
@@ -615,7 +604,19 @@ func (c *questionCard) optionLine(s *screenState, width, j int) string {
 	if c.cursor[q] == j {
 		prefix = cursorRail(s)
 	}
-	return s.fit(prefix+mark+" "+text, width)
+	return s.fit(prefix+optionMark(question.MultiSelect, c.picked[q][j])+" "+text, width)
+}
+
+func optionMark(multi, picked bool) string {
+	switch {
+	case multi && picked:
+		return "[x]"
+	case multi:
+		return "[ ]"
+	case picked:
+		return "(•)"
+	}
+	return "( )"
 }
 
 func (c *questionCard) optionLines(s *screenState, width int) []string {
@@ -630,7 +631,7 @@ func (c *questionCard) optionLines(s *screenState, width int) []string {
 		if c.cursor[q] == len(question.Options) {
 			prefix = cursorRail(s)
 		}
-		text := fmt.Sprintf("%d. Other", len(question.Options)+1)
+		text := fmt.Sprintf("%s %d. Other", optionMark(question.MultiSelect, c.typed[q] != ""), len(question.Options)+1)
 		if typed := c.typed[q]; typed != "" {
 			text += ": " + cmp.Or(textinput.DisplayLine(typed), textinput.Exposed(typed))
 		}
@@ -649,7 +650,7 @@ func (c *questionCard) previewLines(s *screenState, width int) []string {
 	first, _, _ := strings.Cut(preview, "\n")
 	suffix := ""
 	if more := strings.Count(preview, "\n"); more > 0 {
-		suffix = fmt.Sprintf(" … %d more lines · ctrl+o", more)
+		suffix = fmt.Sprintf(" … %d more lines · Ctrl+O", more)
 	}
 	rail := cardRail(s)
 	room := max(width-s.cells(rail)-s.cells(suffix), 1)
@@ -718,6 +719,9 @@ func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
 		msg.answer <- requestAnswer{value: cancelledResponse()}
 		return nil
 	}
+	if m.requestClosed(params.ThreadID, msg) {
+		return nil
+	}
 	if open := m.openQuestion(params.ThreadID, msg.requestID); open != nil {
 		open.answer, open.sent = msg.answer, false
 		return nil
@@ -729,18 +733,12 @@ func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
 		m.input.field = textField{}
 	}
 	m.approvals = append(m.approvals, approval{method: msg.method, requestID: msg.requestID, threadID: card.threadID, itemID: params.ItemID, card: card})
-	if !m.acceptThread(card.threadID) {
-		return nil
-	}
-	m.setState(stateAwaitingInput)
-	return m.notify(m.notifyLine("Waiting for your answer"))
+	return m.awaitDecision(card.threadID, params.TurnID, stateAwaitingInput, "Waiting for your answer")
 }
 
 func (m *model) openQuestion(threadID, requestID string) *questionCard {
-	for _, open := range m.approvals {
-		if open.card != nil && open.threadID == threadID && open.requestID == requestID {
-			return open.card
-		}
+	if open := m.openRequest(threadID, requestID); open != nil {
+		return open.card
 	}
 	return nil
 }
@@ -892,7 +890,7 @@ func (m *model) finishQuestion(dismissed bool) {
 		return
 	}
 	card.attempts++
-	m.commit(card.entryKey("question-submission")+":"+strconv.Itoa(card.attempts), card.submissionLines(dismissed))
+	m.commit(card.entryKey("question-submission")+":"+strconv.Itoa(card.attempts), append(m.gutterRows(strings.Join(card.submissionLines(dismissed), "\n"), nil), ""))
 	if dismissed {
 		m.dropApproval(0)
 		return

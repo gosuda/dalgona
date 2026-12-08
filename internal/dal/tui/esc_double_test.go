@@ -57,7 +57,7 @@ func TestDoubleEscInterruptsHoweverTheBytesArrive(t *testing.T) {
 				caller := new(lockedCaller)
 				run.send(func(m *model) { m.conn.client = caller })
 				run.send(resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dalgona/test", PlatformFamily: "unix"}})
-				run.send(notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"idle"},"turns":[]}}`)})
+				run.send(newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"idle"},"turns":[]}}`)))
 				run.send(turnStartedMsg())
 				time.Sleep(time.Second)
 				synctest.Wait()

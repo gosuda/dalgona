@@ -80,8 +80,8 @@ func waitingModel(t *testing.T) (model, openWork) {
 	m := newTestModel(work.caller, Options{})
 	m.conn.clock = func() time.Time { return now }
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 120, Height: 30})
-	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)})
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
+	m, _ = drive(t, m, newNotification("dalgona/retry/wait", []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)))
 	m, _ = drive(t, m, commandApprovalRequest(work.approved))
 	m, _ = drive(t, m, questionRequest(work.asked, questionParamsJSON))
 	m.queue = queued("and then this")

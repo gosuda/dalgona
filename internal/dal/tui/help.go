@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -11,9 +10,12 @@ import (
 )
 
 const (
-	helpHint   = "↑/↓ scroll · pgup/pgdown page · esc close"
-	helpPage   = 12
-	helpChrome = 2
+	helpHint           = "↑/↓ scroll · PgUp/PgDn page · Esc close"
+	helpPage           = 12
+	helpChrome         = 2
+	helpKeyCells       = 19
+	helpActionMinCells = 20
+	helpStackCells     = 4
 )
 
 type keyHelp struct {
@@ -21,43 +23,43 @@ type keyHelp struct {
 }
 
 var keyTable = []keyHelp{
-	{"Compose", "enter", "sends the prompt, runs a shell line, or activates the highlighted panel row"},
-	{"Compose", "shift+enter, ctrl+j", "inserts a newline"},
-	{"Compose", "\\ then enter", "replaces the backslash with a newline"},
-	{"Compose", "alt+enter", "queues the draft as a follow-up"},
-	{"Compose", "up, down", "move between wrapped rows; on the first or last line, recall history"},
-	{"Compose", "ctrl+r", "opens the prompt history search"},
-	{"Compose", "alt+up", "moves the newest queued text back into an empty editor"},
-	{"Compose", "alt+left, alt+right", "move by word"},
-	{"Compose", "ctrl+w, ctrl+k, ctrl+u", "delete a word back, kill to line end, kill to line start"},
-	{"Compose", "ctrl+-, ctrl+^", "undo and redo an edit of the draft"},
-	{"Compose", "home, end", "move to the line start or end"},
-	{"Compose", "tab", "completes the slash command or @file"},
-	{"Compose", "backspace, delete", "remove a whole paste or shell chip"},
-	{"Compose", "ctrl+v", "pastes an image from the clipboard"},
-	{"Compose", "!", "on an empty prompt, starts shell mode; esc leaves it"},
+	{"Compose", "Enter", "sends the prompt, runs a shell line, or activates the highlighted panel row"},
+	{"Compose", "Shift+Enter, Ctrl+J", "inserts a newline"},
+	{"Compose", "\\ then Enter", "replaces the backslash with a newline"},
+	{"Compose", "Alt+Enter", "queues the draft as a follow-up"},
+	{"Compose", "Up, Down", "move between wrapped rows; on the first or last line, recall history"},
+	{"Compose", "Ctrl+R", "opens the prompt history search"},
+	{"Compose", "Alt+Up", "moves the newest queued text back into an empty editor"},
+	{"Compose", "Alt+Left, Alt+Right", "move by word"},
+	{"Compose", "Ctrl+W, Ctrl+K, Ctrl+U", "delete a word back, kill to line end, kill to line start"},
+	{"Compose", "Ctrl+-, Ctrl+^", "undo and redo an edit of the draft"},
+	{"Compose", "Home, End", "move to the line start or end"},
+	{"Compose", "Tab", "completes the slash command or @file"},
+	{"Compose", "Backspace, Delete", "remove a whole paste or shell chip"},
+	{"Compose", "Ctrl+V", "pastes an image from the clipboard"},
+	{"Compose", "!", "on an empty prompt, starts shell mode; Esc leaves it"},
 	{"Compose", "/, //", "opens the slash palette; //text sends text that starts with /"},
 	{"Compose", "@", "opens file completion"},
 	{"Compose", "?", "on an empty prompt, opens this help panel"},
-	{"Turn", "esc", "while working or waiting: the first press shows Esc again to interrupt; the second interrupts; one press in a rate-limit wait interrupts"},
-	{"Turn", "esc", "on an empty idle prompt: the first press shows Esc again to rewind; the second opens the rewind list"},
-	{"Turn", "ctrl+c", "clears a draft into history; otherwise the first press shows Ctrl+C again to exit and the second quits"},
-	{"Turn", "ctrl+z", "suspends the client"},
-	{"Turn", "ctrl+o", "opens the full-screen review"},
-	{"Turn", "alt+q", "opens the queued follow-ups panel"},
-	{"Panels", "up, ctrl+p, down, ctrl+n", "move the list cursor"},
-	{"Panels", "pgup, pgdown", "move by a page"},
-	{"Panels", "enter", "activates the highlighted row or confirms"},
-	{"Panels", "esc", "clears the filter, then closes the list; cancels a confirm; closes the help panel"},
-	{"Panels", "tab, shift+tab", "cycle the efforts of the highlighted model"},
+	{"Turn", "Esc", "while working or waiting: the first press shows Esc again to interrupt; the second interrupts; one press in a rate-limit wait interrupts"},
+	{"Turn", "Esc", "on an empty idle prompt: the first press shows Esc again to rewind; the second opens the rewind list"},
+	{"Turn", "Ctrl+C", "clears a draft into history; otherwise the first press shows Ctrl+C again to exit and the second quits"},
+	{"Turn", "Ctrl+Z", "suspends the client"},
+	{"Turn", "Ctrl+O", "opens the full-screen review"},
+	{"Turn", "Alt+Q", "opens the queued follow-ups panel"},
+	{"Panels", "Up, Ctrl+P, Down, Ctrl+N", "move the list cursor"},
+	{"Panels", "PgUp, PgDn", "move by a page"},
+	{"Panels", "Enter", "activates the highlighted row or confirms"},
+	{"Panels", "Esc", "clears the filter, then closes the list; cancels a confirm; closes the help panel"},
+	{"Panels", "Tab, Shift+Tab", "cycle the efforts of the highlighted model"},
 	{"Panels", "y, a, n", "accept, accept for session, decline (approval card)"},
-	{"Panels", "up, down", "scroll the approval card, settings rows and help lines; move the popup highlight"},
-	{"Panels", "left, right, space", "settings: cycle a value, move between status items, toggle"},
-	{"Review", "up, k, down, j", "scroll one line"},
-	{"Review", "pgup, pgdown", "scroll a page"},
-	{"Review", "home, g, end, G", "go to the top or bottom"},
+	{"Panels", "Up, Down", "scroll the approval card, settings rows and help lines; move the popup highlight"},
+	{"Panels", "Left, Right, Space", "settings: cycle a value, move between status items, toggle"},
+	{"Review", "Up, k, Down, j", "scroll one line"},
+	{"Review", "PgUp, PgDn", "scroll a page"},
+	{"Review", "Home, g, End, G", "go to the top or bottom"},
 	{"Review", "[, ]", "previous or next entry"},
-	{"Review", "esc, q, ctrl+o", "close the review"},
+	{"Review", "Esc, q, Ctrl+O", "close the review"},
 }
 
 type helpPanel struct {
@@ -115,14 +117,35 @@ func (m *model) helpBody() []string {
 			body = append(body, th.paint(roleDim, row.group))
 			group = row.group
 		}
-		body = append(body, th.paint(roleDim, fmt.Sprintf("  %-24s", row.keys))+" "+th.paint(roleText, row.action))
+		body = append(body, m.helpEntry(row)...)
 	}
 	if m.conn.machine != "" {
-		body = append(body, "", th.paint(roleDim, "Machines"),
-			th.paint(roleText, "  ctrl+g opens Machines, even during a pending decision"))
+		body = append(body, "", th.paint(roleDim, "Machines"))
+		body = append(body, m.helpEntry(keyHelp{keys: "Ctrl+G", action: "opens Machines, even during a pending decision"})...)
 	}
 	body = append(body, "", th.paint(roleDim, "Status"))
 	return append(body, m.statusLegend()...)
+}
+
+func (m *model) helpEntry(row keyHelp) []string {
+	th := m.screen.dockTheme()
+	room := max(1, panelRowWidth(&m.screen)-panelRailCells-panelMarkerCells)
+	indent := helpKeyCells + 3
+	if room-indent < helpActionMinCells {
+		indent = helpStackCells
+	}
+	wrapped := m.screen.wrap(row.action, max(1, room-indent))
+	lines := make([]string, 0, len(wrapped)+1)
+	if indent == helpStackCells || m.screen.cells(row.keys) > helpKeyCells {
+		lines = append(lines, th.paint(roleDim, "  "+row.keys))
+	} else {
+		lines = append(lines, th.paint(roleDim, "  "+m.screen.pad(row.keys, helpKeyCells)+" ")+th.paint(roleText, wrapped[0]))
+		wrapped = wrapped[1:]
+	}
+	for _, line := range wrapped {
+		lines = append(lines, strings.Repeat(" ", indent)+th.paint(roleText, line))
+	}
+	return lines
 }
 
 func (m *model) statusLegend() []string {

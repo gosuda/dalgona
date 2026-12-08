@@ -39,11 +39,11 @@ func (m *model) openConfirm(c confirmation) {
 }
 
 func (m *model) openRevert(turnID, preview string) {
-	m.openConfirm(confirmation{kind: confirmRevert, id: turnID, title: "Revert to before this turn?", preview: preview, action: "[enter] revert  [esc] keep"})
+	m.openConfirm(confirmation{kind: confirmRevert, id: turnID, title: "Revert to before this turn?", preview: preview, action: "Enter revert · Esc keep"})
 }
 
 func (m *model) openRewind(turnID string) {
-	m.openConfirm(confirmation{kind: confirmRewind, id: turnID, title: "Rewind to before this turn?", action: "[enter] rewind  [esc] keep"})
+	m.openConfirm(confirmation{kind: confirmRewind, id: turnID, title: "Rewind to before this turn?", action: "Enter rewind · Esc keep"})
 }
 
 func (m *model) confirmReviewLines(c *confirmation) []string {
@@ -65,7 +65,7 @@ func (m *model) openConfirmReview() {
 	}
 	c := *m.confirm
 	snapshot := newEntry("confirm:"+c.id, m.confirmReviewLines(&c))
-	m.review = &reviewState{live: &snapshot, view: newReviewView()}
+	m.review = &reviewState{live: &snapshot}
 	m.setReviewEntry(len(m.reviewEntries()) - 1)
 }
 

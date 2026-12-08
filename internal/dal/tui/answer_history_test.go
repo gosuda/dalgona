@@ -8,10 +8,24 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
+func TestResumedRunningCommandKeepsLiveUpdates(t *testing.T) {
+	t.Parallel()
+	m := playTerminal(newModel(nil, Options{}, nil))
+	m.screen.width = 80
+	running := rpc.Turn{ID: "turn-1", Status: rpc.StatusInProgress, Items: []rpc.Item{
+		{ID: "u1", Type: rpc.KindUser, Text: "go"},
+		{ID: "cmd1", Type: rpc.KindCommand, Command: "go test ./...", Status: rpc.StatusInProgress, Output: "part"},
+	}}
+	m = loadThread(t, m, running)
+	m, _ = drive(t, m, newNotification("item/commandExecution/outputDelta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"cmd1","delta":"ial"}`)))
+	m, _ = drive(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":{"type":"commandExecution","id":"cmd1","command":"go test ./...","cwd":"/work","status":"completed","aggregatedOutput":"partial","exitCode":0}}`)))
+	requireCopies(t, m, "resumed command after its delta", map[string]int{"partial": 1})
+}
+
 func liveAnswer(t *testing.T, m model, turn, id, text string) model {
 	t.Helper()
 	send := func(method, params string) {
-		m, _ = drive(t, m, notificationMsg{method: method, params: []byte(params)})
+		m, _ = drive(t, m, newNotification(method, []byte(params)))
 	}
 	send("turn/started", `{"threadId":"t1","turn":{"id":"`+turn+`","items":[],"status":"inProgress"}}`)
 	send("item/started", `{"threadId":"t1","turnId":"`+turn+`","startedAtMs":1,"item":{"type":"agentMessage","id":"`+id+`","text":""}}`)
@@ -86,7 +100,7 @@ func TestHistoryAnswerPrintsDiagramFenceAsCard(t *testing.T) {
 	m, command := drive(t, m, resultMsg{op: "resumed", value: &resumedThread{Thread: rpc.Thread{ID: "t1", Name: "Plan", Turns: []rpc.Turn{answerTurn("turn-1", "a1", text)}}}})
 	requireCopies(t, m, "while the diagram renders", map[string]int{"intro line": 1, "outro line": 1, "diagram mermaid · drawing": 1, "```": 0})
 	for _, msg := range flatten(command) {
-		if drawn, ok := msg.(diagramMsg); ok {
+		if drawn, ok := msg.(renderedMsg); ok {
 			m, _ = drive(t, m, drawn)
 		}
 	}

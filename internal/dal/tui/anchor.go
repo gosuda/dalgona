@@ -89,7 +89,11 @@ func (m *model) caretLanded(msg dockLandedMsg) tea.Cmd {
 func (m *model) yieldsDock(next frameGeometry) bool {
 	previous := m.out.geometry
 	sameFrame := previous.width == next.width && previous.height == next.height && previous.altScreen == next.altScreen
-	return m.turnLive() && sameFrame && (next.rows < previous.rows || m.anchorState().yielded)
+	return m.turnOpen() && sameFrame && (next.rows < previous.rows || m.anchorState().yielded)
+}
+
+func (m *model) turnOpen() bool {
+	return m.turnLive() || m.thread.turnID != "" && endedTurnState(m.thread.state)
 }
 
 func (m *model) anchorState() *dockAnchor {
@@ -171,7 +175,11 @@ func (m *model) dockStateChanged(anchor *dockAnchor) bool {
 }
 
 func dockCursorOutside(cursor tea.CursorPositionMsg, position dockPosition, height int) bool {
-	return cursor.X != position.column || cursor.Y < position.row || cursor.Y >= height
+	return cursor.X != dockQueryX(position.geometry.width) || cursor.Y < position.row || cursor.Y >= height
+}
+
+func dockQueryX(width int) int {
+	return min(dockQueryColumn, width) - 1
 }
 
 func (m *model) queryExpired(msg dockQueryTimeoutMsg) {
@@ -191,7 +199,7 @@ func (m *model) positionDock(cursor tea.CursorPositionMsg) tea.Cmd {
 		return nil
 	}
 	anchor.querying = false
-	if cursor.Y == 0 && anchor.prints > 0 {
+	if cursor.Y == 0 && anchor.prints > 0 && cursor.X < dockQueryColumn-1 {
 		return nil
 	}
 	if m.dockStateChanged(anchor) {

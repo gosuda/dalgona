@@ -72,7 +72,7 @@ func TestRenderDiagramNomnoml(t *testing.T) {
 func diagramBlockLines(t *testing.T, b block) []string {
 	t.Helper()
 	m := &model{out: outState{renders: make(chan struct{}, diagramRenders), layouts: newD2Gate()}}
-	msg, ok := m.renderDiagramBlock("block:t1:a1:0", b)().(diagramMsg)
+	msg, ok := m.renderDiagramBlock("block:t1:a1:0", b)().(renderedMsg)
 	if !ok || msg.key != "block:t1:a1:0" {
 		t.Fatalf("diagram command returned %#v", msg)
 	}
@@ -83,7 +83,7 @@ func TestRenderDiagramBlockHeader(t *testing.T) {
 	diagramMu.Lock()
 	defer diagramMu.Unlock()
 	lines := diagramBlockLines(t, block{text: "x -> y\n", diagram: "d2"})
-	if len(lines) < 2 || !strings.HasPrefix(lines[0], "diagram d2 · ") || !strings.HasSuffix(lines[0], " rows") {
+	if len(lines) < 2 || !strings.HasPrefix(lines[0], "  diagram d2 · ") || !strings.HasSuffix(lines[0], " rows") {
 		t.Fatalf("diagram header: %#v", lines[:1])
 	}
 }
@@ -92,10 +92,10 @@ func TestRenderDiagramBlockFailure(t *testing.T) {
 	diagramMu.Lock()
 	defer diagramMu.Unlock()
 	lines := diagramBlockLines(t, block{text: "<svg/>", diagram: "svg"})
-	if !strings.HasPrefix(lines[0], "diagram svg: render failed") || !strings.HasSuffix(lines[0], "source shown") {
+	if !strings.HasPrefix(lines[0], "  diagram svg: render failed") || !strings.HasSuffix(lines[0], "source shown") {
 		t.Fatalf("failure header: %#v", lines[:1])
 	}
-	if lines[1] != "<svg/>" {
+	if lines[1] != "  <svg/>" {
 		t.Fatalf("failure must show source: %#v", lines)
 	}
 }

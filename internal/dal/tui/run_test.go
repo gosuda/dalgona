@@ -174,6 +174,7 @@ func assertRunBracketedPaste(t *testing.T, chunks []string, want string) {
 		writeKeyboard(t, keyboard, chunk)
 	}
 	output.waitFor(ctx, t, want)
+	synctest.Wait()
 	if strings.Contains(output.String(), "discard:rest") {
 		t.Fatal("the malformed paste changed the composer")
 	}

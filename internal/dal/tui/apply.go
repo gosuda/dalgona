@@ -28,7 +28,7 @@ func (m *model) applyNotification(msg notificationMsg) tea.Cmd {
 
 func (m *model) holdPendingResume(msg notificationMsg) bool {
 	p := m.pending
-	if p == nil || p.target == "" || notifyThreadID(msg.params) != p.target {
+	if p == nil || p.target == "" || msg.threadID != p.target {
 		return false
 	}
 	if p.failed {
@@ -42,21 +42,6 @@ func (m *model) holdPendingResume(msg notificationMsg) bool {
 	}
 	p.held = append(p.held, msg)
 	return true
-}
-
-type threadIDProbe struct {
-	ThreadID string `json:"threadId"`
-	Thread   struct {
-		ID string `json:"id"`
-	} `json:"thread"`
-}
-
-func notifyThreadID(params jsontext.Value) string {
-	probe, err := decodeParams[threadIDProbe](params)
-	if err != nil {
-		return ""
-	}
-	return cmp.Or(probe.ThreadID, probe.Thread.ID)
 }
 
 func (m *model) pendingState() *pendingResume {
@@ -174,7 +159,7 @@ func (m *model) applyItemNotification(msg notificationMsg) error {
 	case "item/started":
 		return m.applyItemStarted(msg.params)
 	case "item/completed":
-		return m.applyItemCompleted(msg.params)
+		return m.applyItemCompleted(msg.completed)
 	default:
 		return m.applyDelta(msg.method, msg.params)
 	}
@@ -243,7 +228,7 @@ func (m *model) applyAdvisorNote(params jsontext.Value) error {
 	if m.acceptThread(event.ThreadID) {
 		m.out.seq++
 		key := fmt.Sprintf("advisor:%s:%d", event.ThreadID, m.out.seq)
-		m.commit(key, strings.Split(m.renderAdvisorCard(event.Advisor, event.Severity, event.Note), "\n"))
+		m.commit(key, m.renderAdvisorCard(event.Advisor, event.Severity, event.Note))
 	}
 	return nil
 }
@@ -318,11 +303,11 @@ func (m *model) applyTurnStarted(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	if !m.acceptThread(event.ThreadID) {
+	if !m.acceptThread(event.ThreadID) || m.turnEnded(event.Turn.ID) {
 		return nil
 	}
 	keep := !m.thread.turnStartedAt.IsZero() && (m.thread.turnSent || event.Turn.ID == m.thread.turnID)
-	m.thread.turnID = event.Turn.ID
+	m.trackTurn(event.ThreadID, event.Turn.ID)
 	m.thread.turnEffort = nil
 	m.thread.turnRevision++
 	if !keep {
@@ -330,9 +315,53 @@ func (m *model) applyTurnStarted(params jsontext.Value) error {
 	}
 	m.thread.turnSent = false
 	m.noticef("")
-	m.live.planN = 0
 	m.setState(stateRunning)
 	return nil
+}
+
+func (m *model) trackTurn(threadID, turnID string) {
+	if m.thread.turnID == turnID {
+		return
+	}
+	if m.thread.turnID != "" {
+		m.closeTurn(threadID, m.thread.turnID)
+	}
+	m.thread.turnID = turnID
+	m.thread.turnRevision++
+}
+
+func (m *model) endTurnNotice() {
+	if m.noticeRetry || m.notice == interruptNotice {
+		m.noticef("")
+	}
+}
+
+func (m *model) closeTurn(threadID, turnID string) {
+	m.flushGroup()
+	m.endLiveItems(threadID)
+	m.markTurnEnded(turnID)
+	m.live.plan = nil
+	m.live.retryUntil = time.Time{}
+}
+
+func (m *model) markTurnEnded(turnID string) {
+	if m.turnEnded(turnID) {
+		return
+	}
+	if m.thread.completedTurns == nil {
+		m.thread.completedTurns = map[string]struct{}{}
+	}
+	m.thread.completedTurns[turnID] = struct{}{}
+	m.thread.turnRevision++
+}
+
+func (m *model) turnEnded(turnID string) bool {
+	_, ended := m.thread.completedTurns[turnID]
+	return ended
+}
+
+func (m *model) otherTurn(turnID string) bool {
+	return turnID != "" && (m.turnEnded(turnID) || m.thread.turnID != "" && turnID != m.thread.turnID)
 }
 
 func (m *model) applyTurnCompleted(params jsontext.Value) (tea.Cmd, error) {
@@ -340,43 +369,62 @@ func (m *model) applyTurnCompleted(params jsontext.Value) (tea.Cmd, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !m.acceptThread(event.ThreadID) {
+	if !m.acceptThread(event.ThreadID) || m.turnEnded(event.Turn.ID) {
 		return nil, nil
 	}
 	if m.thread.turnID != "" && event.Turn.ID != m.thread.turnID {
+		m.markTurnEnded(event.Turn.ID)
 		return nil, nil
 	}
-	m.flushGroup()
-	m.endLiveItems(event.ThreadID)
+	m.closeTurn(event.ThreadID, event.Turn.ID)
 	m.thread.turnID = ""
 	m.thread.turnEffort = nil
 	m.thread.turnRevision++
 	m.recordCompletedTurn(event.Turn)
-	m.live.plan = nil
-	m.live.retryUntil = time.Time{}
 	m.setState(turnState(event.Turn.Status))
 	notify := m.notify(m.notifyLine(turnWord(event.Turn.Status)))
-	if m.thread.state == stateInterrupted || m.noticeRetry {
+	if m.thread.state == stateInterrupted {
 		m.noticef("")
 	}
+	m.endTurnNotice()
 	return m.turnDoneCmd(notify), nil
 }
 
 func (m *model) endLiveItems(threadID string) {
+	m.finishAnswers(threadID)
+	m.live.items = slices.DeleteFunc(m.live.items, func(item liveItem) bool { return !isAdvisorItem(item.Item) })
+	m.rebuildLiveIndex()
+}
+
+func (m *model) finishAnswers(threadID string) {
 	for i := range m.live.items {
 		if item := &m.live.items[i]; item.Type == "agentMessage" {
 			m.finishAnswer(threadID, item, string(item.text))
 		}
 	}
-	m.live.items = slices.DeleteFunc(m.live.items, func(item liveItem) bool { return !isAdvisorItem(item.Item) })
+}
+
+func (m *model) settleReasoning(threadID, turnID string) {
+	var settled []liveItem
+	m.live.items = slices.DeleteFunc(m.live.items, func(item liveItem) bool {
+		if item.Type != "reasoning" {
+			return false
+		}
+		settled = append(settled, item)
+		return true
+	})
+	if len(settled) == 0 {
+		return
+	}
 	m.rebuildLiveIndex()
+	for _, item := range settled {
+		key := itemKey(threadID, cmp.Or(item.turnID, turnID), item.ID)
+		m.settleItem(key, item.snapshot(), nil)
+		m.out.printed[key] = struct{}{}
+	}
 }
 
 func (m *model) recordCompletedTurn(turn rpc.Turn) {
-	if m.thread.completedTurns == nil {
-		m.thread.completedTurns = map[string]struct{}{}
-	}
-	m.thread.completedTurns[turn.ID] = struct{}{}
 	m.thread.lastTurn = time.Duration(turn.DurationMs) * time.Millisecond
 	if m.thread.lastTurn == 0 && !m.thread.turnStartedAt.IsZero() {
 		m.thread.lastTurn = m.now().Sub(m.thread.turnStartedAt)
@@ -399,10 +447,13 @@ func (m *model) applyItemStarted(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	if !m.acceptThread(event.ThreadID) {
+	if !m.acceptThread(event.ThreadID) || m.otherTurn(event.TurnID) {
 		return nil
 	}
-	live := m.liveItem(event.Item.ID)
+	live := m.liveItem(event.ThreadID, event.TurnID, event.Item.ID)
+	if live == nil {
+		return nil
+	}
 	live.Item = mergeItem(sanitizeItem(event.Item), live.Item)
 	if event.Item.Type == "agentMessage" {
 		m.flushGroup()
@@ -410,20 +461,23 @@ func (m *model) applyItemStarted(params jsontext.Value) error {
 	return nil
 }
 
-func (m *model) applyItemCompleted(params jsontext.Value) error {
-	event, err := decodeParams[rpc.ItemCompletedNotification](params)
-	if err != nil {
-		return err
+func (m *model) applyItemCompleted(completed *itemCompletion) error {
+	if completed.err != nil {
+		return completed.err
 	}
+	event := completed.event
 	m.forgetPatch(patchKey{event.ThreadID, event.Item.ID})
-	if !m.acceptThread(event.ThreadID) {
+	if !m.acceptThread(event.ThreadID) || m.otherTurn(event.TurnID) {
 		return nil
 	}
-	final := sanitizeItem(event.Item)
+	live := m.liveItem(event.ThreadID, event.TurnID, event.Item.ID)
+	if live == nil {
+		return nil
+	}
+	final := completed.final
 	if final.Type == "userMessage" {
 		m.input.history.add(event.Item.Text, m.thread.turnID)
 	}
-	live := m.liveItem(event.Item.ID)
 	answer := cmp.Or(final.Type, live.Type) == "agentMessage"
 	if answer {
 		m.flushGroup()
@@ -433,20 +487,27 @@ func (m *model) applyItemCompleted(params jsontext.Value) error {
 	item := live.settle(final)
 	m.live.items = slices.DeleteFunc(m.live.items, func(candidate liveItem) bool { return candidate.ID == item.ID })
 	m.rebuildLiveIndex()
+	key := itemKey(event.ThreadID, event.TurnID, item.ID)
 	if !answer && !isAdvisorItem(item) {
-		m.settleItem(itemKey(event.ThreadID, event.TurnID, item.ID), item, children)
+		m.settleItem(key, item, children)
 	}
+	m.out.printed[key] = struct{}{}
 	return nil
 }
 
-func (m *model) liveItem(id string) *liveItem {
+func (m *model) liveItem(threadID, turnID, id string) *liveItem {
 	if m.live.byID == nil {
 		m.rebuildLiveIndex()
 	}
 	if index, ok := m.live.byID[id]; ok {
-		return &m.live.items[index]
+		item := &m.live.items[index]
+		item.turnID = cmp.Or(item.turnID, turnID)
+		return item
 	}
-	var item liveItem
+	if _, settled := m.out.printed[itemKey(threadID, turnID, id)]; settled {
+		return nil
+	}
+	item := liveItem{turnID: turnID}
 	item.ID = id
 	m.live.items = append(m.live.items, item)
 	m.live.byID[id] = len(m.live.items) - 1
@@ -473,14 +534,18 @@ func (m *model) applyDelta(method string, params jsontext.Value) error {
 	if err := delta.decode(params); err != nil {
 		return err
 	}
-	if !m.acceptThread(delta.threadID) {
+	if !m.acceptThread(delta.threadID) || m.otherTurn(delta.turnID) {
 		return nil
 	}
-	if m.thread.turnID != "" && delta.turnID != "" && delta.turnID != m.thread.turnID {
+	kind := deltaType(method)
+	if kind == "agentMessage" {
+		m.settleReasoning(delta.threadID, cmp.Or(delta.turnID, m.thread.turnID))
+	}
+	item := m.deltaItem(delta.threadID, delta.turnID, delta.itemID)
+	if item == nil {
 		return nil
 	}
-	item := m.liveItem(delta.itemID)
-	item.Type = deltaType(method)
+	item.Type = kind
 	if item.Type == "agentMessage" {
 		m.flushGroup()
 		m.streamAnswer(delta.threadID, item, delta.text)
@@ -495,6 +560,18 @@ func (m *model) applyDelta(method string, params jsontext.Value) error {
 	item.tailMark = len(item.streamed())
 	item.noteTail(frag)
 	return nil
+}
+
+func (m *model) deltaItem(threadID, turnID, id string) *liveItem {
+	if m.live.byID == nil {
+		m.rebuildLiveIndex()
+	}
+	_, known := m.live.byID[id]
+	item := m.liveItem(threadID, turnID, id)
+	if item != nil && !known && m.live.caughtUp != "" && cmp.Or(turnID, m.thread.turnID) == m.live.caughtUp {
+		item.gapped = true
+	}
+	return item
 }
 
 func deltaType(method string) string {
@@ -513,7 +590,7 @@ func (m *model) applyPlan(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	if !m.acceptThread(event.ThreadID) {
+	if !m.acceptThread(event.ThreadID) || m.turnEnded(event.TurnID) {
 		return nil
 	}
 	if event.TurnID != m.live.planTurn {
@@ -521,7 +598,7 @@ func (m *model) applyPlan(params jsontext.Value) error {
 		m.live.planN = 0
 	}
 	m.live.plan = event.Plan
-	m.commit(fmt.Sprintf("plan:%s:%d", event.TurnID, m.live.planN), planLines(event.Plan))
+	m.commit(fmt.Sprintf("plan:%s:%d", event.TurnID, m.live.planN), m.planLines(event.Plan))
 	m.live.planN++
 	return nil
 }
@@ -531,10 +608,7 @@ func (m *model) applyRetryWait(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	if !m.acceptThread(event.ThreadID) {
-		return nil
-	}
-	if m.thread.turnID != "" && event.TurnID != "" && event.TurnID != m.thread.turnID {
+	if !m.acceptThread(event.ThreadID) || m.otherTurn(event.TurnID) {
 		return nil
 	}
 	m.live.retryUntil = time.Time{}
@@ -556,15 +630,24 @@ func planStatus(status string) string {
 
 const planVisibleSteps = 5
 
-func planLines(plan []rpc.TurnPlanStep) []string {
-	lines := []string{"Plan"}
+func (m *model) planLines(plan []rpc.TurnPlanStep) []string {
+	s := &m.screen
+	lines := []string{rowGutter + s.theme.paintBold(roleText, "Plan")}
+	width := max(1, terminalWidth(s.width)-rowLeadWidth)
 	for i, step := range plan {
 		if i == planVisibleSteps {
-			return append(lines, fmt.Sprintf("+%d more", len(plan)-planVisibleSteps))
+			lines = append(lines, m.rowBody(m.dimText(fmt.Sprintf("+%d more", len(plan)-planVisibleSteps)), rowLeadWidth, width)...)
+			break
 		}
-		lines = append(lines, planStatus(step.Status)+" "+firstLine(sanitizeText(step.Step)))
+		body := m.rowBody(firstLine(sanitizeText(step.Step)), rowLeadWidth, width)
+		head := strings.TrimRight(rowGutter+m.rowState(planStatus(step.Status)), " ")
+		if len(body) > 0 && body[0] != "" {
+			head = rowGutter + m.rowState(planStatus(step.Status)) + body[0][rowLeadWidth:]
+			body = body[1:]
+		}
+		lines = append(append(lines, head), body...)
 	}
-	return lines
+	return append(lines, "")
 }
 
 func (m *model) applyError(params jsontext.Value) error {
@@ -572,7 +655,7 @@ func (m *model) applyError(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	if !m.acceptThread(event.ThreadID) {
+	if !m.acceptThread(event.ThreadID) || m.turnEnded(event.TurnID) {
 		return nil
 	}
 	if event.WillRetry {
@@ -580,6 +663,7 @@ func (m *model) applyError(params jsontext.Value) error {
 		m.noticeRetry = true
 		return nil
 	}
+	m.finishAnswers(event.ThreadID)
 	m.setState(stateFailed)
 	m.errorf("error: %s; retry the turn, %s, or /new", event.Error.Message, m.resumeHint())
 	return nil
@@ -607,6 +691,8 @@ func (m *model) setThread(id string) {
 	m.thread.turnStartedAt = time.Time{}
 	m.live.plan = nil
 	m.live.retryUntil = time.Time{}
+	m.live.resolved = nil
+	m.live.caughtUp = ""
 	m.forgetUnshownPatches()
 	m.thread.effort = ""
 	m.thread.usage = rpc.ThreadTokenUsage{}

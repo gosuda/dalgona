@@ -608,7 +608,7 @@ func (m model) dockView() tea.View {
 	lines, row, col := m.dock()
 	view := tea.NewView(strings.Join(lines, "\n"))
 	view.ReportFocus = true
-	view.Cursor = tea.NewCursor(col, row)
+	view.Cursor = tea.NewCursor(min(col, max(0, m.screen.width-1)), row)
 	view.Cursor.Blink = m.screen.motion
 	return view
 }

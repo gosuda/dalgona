@@ -30,11 +30,11 @@ func requireElapsed(t *testing.T, m model, want, step string) {
 }
 
 func turnStartedAt(turn string, at time.Time) notificationMsg {
-	return notificationMsg{method: "turn/started", params: fmt.Appendf(nil, `{"threadId":"t1","turn":{"id":%q,"items":[],"status":"inProgress","startedAt":%d}}`, turn, at.Unix())}
+	return newNotification("turn/started", fmt.Appendf(nil, `{"threadId":"t1","turn":{"id":%q,"items":[],"status":"inProgress","startedAt":%d}}`, turn, at.Unix()))
 }
 
 func turnCompletedMsg(turn string) notificationMsg {
-	return notificationMsg{method: "turn/completed", params: fmt.Appendf(nil, `{"threadId":"t1","turn":{"id":%q,"items":[],"status":"completed"}}`, turn)}
+	return newNotification("turn/completed", fmt.Appendf(nil, `{"threadId":"t1","turn":{"id":%q,"items":[],"status":"completed"}}`, turn))
 }
 
 func elapsedModel(t *testing.T) (model, *elapsedClock) {
@@ -140,9 +140,9 @@ func TestElapsedOfUnsentTurnDropsPreviousTurnStart(t *testing.T) {
 func TestElapsedOfUnsentTurnStartsAtZeroAfterTurnEndsWithoutCompletion(t *testing.T) {
 	t.Parallel()
 	ends := map[string]notificationMsg{
-		"idle status":        {method: "thread/status/changed", params: []byte(`{"threadId":"t1","status":{"type":"idle"}}`)},
-		"systemError status": {method: "thread/status/changed", params: []byte(`{"threadId":"t1","status":{"type":"systemError"}}`)},
-		"error":              {method: "error", params: []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":false,"error":{"message":"boom"}}`)},
+		"idle status":        newNotification("thread/status/changed", []byte(`{"threadId":"t1","status":{"type":"idle"}}`)),
+		"systemError status": newNotification("thread/status/changed", []byte(`{"threadId":"t1","status":{"type":"systemError"}}`)),
+		"error":              newNotification("error", []byte(`{"threadId":"t1","turnId":"turn-1","willRetry":false,"error":{"message":"boom"}}`)),
 		"completion of a turn that never started": turnCompletedMsg("turn-1"),
 	}
 	for name, end := range ends {
@@ -189,7 +189,7 @@ func TestElapsedOfSentTurnCountsFromEnterWhenTurnStartedPrecedesTheReply(t *test
 
 func TestElapsedHidesPreviousTurnAgeWhenAThreadStatusMakesTheTurnLive(t *testing.T) {
 	t.Parallel()
-	active := notificationMsg{method: "thread/status/changed", params: []byte(`{"threadId":"t1","status":{"type":"active","activeFlags":[]}}`)}
+	active := newNotification("thread/status/changed", []byte(`{"threadId":"t1","status":{"type":"active","activeFlags":[]}}`))
 	ends := map[string]func(t *testing.T, m model, clock *elapsedClock) model{
 		"a completed turn": func(t *testing.T, m model, clock *elapsedClock) model {
 			m = sendTyped(t, m, "a")

@@ -18,8 +18,8 @@ const advisorItem = `{"type":"dynamicToolCall","id":"adv1","tool":"advisor","arg
 func TestModelPrintsAdvisorNoteOnce(t *testing.T) {
 	t.Parallel()
 	m := schemaStartedModel(t)
-	m, command := drive(t, m, notificationMsg{method: "dalgona/advisor/note", params: []byte(
-		`{"threadId":"t1","advisor":"advisor","severity":"concern","note":"run the race detector before merging","delivery":"aside"}`)})
+	m, command := drive(t, m, newNotification("dalgona/advisor/note", []byte(
+		`{"threadId":"t1","advisor":"advisor","severity":"concern","note":"run the race detector before merging","delivery":"aside"}`)))
 	if command == nil {
 		t.Fatal("advisor note did not print a card")
 	}
@@ -34,8 +34,8 @@ func TestModelPrintsAdvisorNoteOnce(t *testing.T) {
 		t.Fatalf("review opened on the running advisor item as its live entry: %#v", m.review)
 	}
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-	m, command = drive(t, m, notificationMsg{method: "item/completed", params: schemaValue(t, "ItemCompletedNotification",
-		`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":`+advisorItem+`}`)})
+	m, command = drive(t, m, newNotification("item/completed", schemaValue(t, "ItemCompletedNotification",
+		`{"threadId":"t1","turnId":"turn-1","completedAtMs":2,"item":`+advisorItem+`}`)))
 	if command != nil || len(m.live.items) != 0 {
 		t.Fatalf("completed advisor item printed again: command %v, live %#v", command, m.live.items)
 	}
@@ -114,8 +114,8 @@ func TestModelQueuesApprovalsAndIgnoresOtherThreads(t *testing.T) {
 	if answer := <-second; answer.value != (rpc.CommandExecutionRequestApprovalResponse{Decision: "decline"}) {
 		t.Fatalf("second answer = %#v", answer)
 	}
-	m, _ = drive(t, m, notificationMsg{method: "thread/status/changed", params: []byte(`{"threadId":"child-1","status":{"type":"systemError"}}`)})
-	m, _ = drive(t, m, notificationMsg{method: "thread/name/updated", params: []byte(`{"threadId":"child-1","threadName":"child"}`)})
+	m, _ = drive(t, m, newNotification("thread/status/changed", []byte(`{"threadId":"child-1","status":{"type":"systemError"}}`)))
+	m, _ = drive(t, m, newNotification("thread/name/updated", []byte(`{"threadId":"child-1","threadName":"child"}`)))
 	if m.thread.id != "t1" || m.thread.state != stateRunning || m.thread.title == "child" || len(m.approvals) != 0 {
 		t.Fatalf("child notifications changed thread %q state %q title %q approvals %d", m.thread.id, m.thread.state, m.thread.title, len(m.approvals))
 	}

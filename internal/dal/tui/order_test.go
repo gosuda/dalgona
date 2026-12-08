@@ -15,7 +15,7 @@ func TestLateTurnAcceptedDoesNotReenterRunning(t *testing.T) {
 	m.thread.id = "t1"
 	m.thread.turnID = "turn-1"
 	m.thread.state = stateRunning
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)))
 	if m.thread.state != stateIdle {
 		t.Fatalf("completed turn left state = %q, want idle", m.thread.state)
 	}
@@ -45,7 +45,7 @@ func TestCompletedTurnsClearOnThreadSwitch(t *testing.T) {
 	m.thread.id = "t1"
 	m.thread.turnID = "turn-1"
 	m.thread.state = stateRunning
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)))
 	m, _ = drive(t, m, resultMsg{op: "new", value: &rpc.ThreadStartResponse{Thread: rpc.Thread{ID: "t2"}}})
 	if len(m.thread.completedTurns) != 0 {
 		t.Fatalf("completed turns survived /new: %v", m.thread.completedTurns)

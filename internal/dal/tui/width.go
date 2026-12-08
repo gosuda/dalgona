@@ -177,11 +177,26 @@ func isDisplayHexDigit(c byte) bool {
 }
 
 func (s *screenState) wrapLine(line string, n int) []string {
+	if fitsWhole(line, n) {
+		return []string{line}
+	}
 	rows := strings.Split(s.method.Wrap(line, n, ""), "\n")
 	if s.rowsFit(rows, n) && s.rowsKeep(line, rows) {
 		return rows
 	}
 	return s.greedyRows(line, n)
+}
+
+func fitsWhole(line string, n int) bool {
+	if len(line) > n {
+		return false
+	}
+	for i := 0; i < len(line); i++ {
+		if c := line[i]; c < ' ' || c > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *screenState) rowsFit(rows []string, n int) bool {

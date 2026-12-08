@@ -35,6 +35,8 @@ The package MUST open the authorization URL after the listener starts. The loopb
 
 The paste path MUST accept a complete redirect URL, a `code#state` value, a query string, or a bare code. A pasted state MUST match when present. A bare code carries no state and MUST follow the donor's manual-code path. An empty pasted code MUST fail. The authorization wait MUST time out after two minutes. Context cancellation MUST stop the wait and the callback server.
 
+The callback server MUST complete each response that it started before it closes. It MUST stop this drain after five seconds and close each remaining connection. `PKCE` MUST return only after the callback listener has closed.
+
 ## Token responses
 
 `Token` contains access and refresh tokens, an expiry time, and an account identifier. A refresh response without a refresh token MUST retain the previous refresh token. An `expires_in` value MUST set the expiry relative to the exchange time. A token without an `expires_in` field MAY take its expiry from the JWT `exp` claim.

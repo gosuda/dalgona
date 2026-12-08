@@ -228,7 +228,7 @@ func commandOutput(command, output string) notificationMsg {
 
 func commandOutputIn(turn, command, output string) notificationMsg {
 	id := "c-" + strings.ReplaceAll(command, " ", "-")
-	return notificationMsg{method: "item/completed", params: []byte(fmt.Sprintf(`{"threadId":"t1","turnId":%q,"completedAtMs":4,"item":{"type":"commandExecution","id":%q,"command":%q,"commandActions":[],"cwd":"/work","status":"completed","aggregatedOutput":%q,"exitCode":0}}`, turn, id, command, output))}
+	return newNotification("item/completed", []byte(fmt.Sprintf(`{"threadId":"t1","turnId":%q,"completedAtMs":4,"item":{"type":"commandExecution","id":%q,"command":%q,"commandActions":[],"cwd":"/work","status":"completed","aggregatedOutput":%q,"exitCode":0}}`, turn, id, command, output)))
 }
 
 func numberedOutput(lines int) string {
@@ -652,7 +652,7 @@ func TestDockRejectsRowOneReportAsModifiedF3(t *testing.T) {
 	if m.anchorDock() == nil {
 		t.Fatal("the dock stopped re-arming after a phantom report")
 	}
-	if command := m.positionDock(tea.CursorPositionMsg{X: 2, Y: 2}); command == nil {
+	if command := m.positionDock(tea.CursorPositionMsg{X: dockQueryX(m.screen.width), Y: 2}); command == nil {
 		t.Fatal("a real cursor report stopped relocating the dock")
 	}
 }

@@ -272,6 +272,8 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Prompt mark|The character `›` (U+203A, East Asian Width `N`).|Bold|Point colour of the thread hue|
 |Answer line|Columns: a gutter, then the text in the free column.|System monospace|`text`|
 |Spacer|Blank rows between blocks.|n/a|n/a|
+|Row gutter|Two cells at the start of every transcript row. Only a row mark, such as `$`, uses them.|n/a|n/a|
+|Code block|Each row after the row gutter, as typed. The fence rows stay. One blank row follows the closing fence.|Monospace|Fence rows `dim`. Code `text`. No background|
 |Tool row|Height 1 row. Columns: a mark or two blank cells, a state-word field of at least 8 cells ending with a space, verb, target in the free column, meta, time.|Verb bold|Status word `dim`. Verb `text`. Target `text`. Meta `dim`, tabular numbers. Time `dim`, right aligned, tabular numbers|
 |Failed word|In the state-word field.|Bold|`failed-text`. No fill|
 |Live tag|Width 10 cells: the dot, one space, and the state word in 8 cells. Height 1 row.|Bold|Point fill while a turn runs and no decision is open. Dot and label point ink. No fill in every other state|
@@ -289,14 +291,15 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |---|---|---|---|
 |Open panel|At most one, below the composer and above the live row. Full width of the dock. Its height is fixed for its kind, in rows, and never changes while it is open. When the window is short, it has fewer rows and scrolls inside itself.|n/a|n/a|
 |Caption|One row, above the body.|System monospace, regular|`dim`|
-|Body|Width 56 cells. Height is the open panel's fixed height. Content longer than that scrolls inside the panel.|System monospace, regular|`text`|
+|Body|Width 56 cells. Each row starts after the rail and a marker slot of 2 cells. Height is the open panel's fixed height. Content longer than that scrolls inside the panel.|System monospace, regular|`text`|
 |Rail|`│` at the start of each row. `┌` on the first row. `└─ ` before the key row.|Monospace|`faint`|
 |Selected row|Leading `┃` in `text`. No fill, because the terminal paints no background. Bold.|Bold|`text`|
-|Selection marker|`●` before the selected label.|Bold|`accent-text`|
+|Selection marker|`●` in the marker slot of the selected row. Other rows keep the slot blank, so labels align in one column.|Bold|`accent-text`|
 |Recommended label|n/a|Bold|`accent-text`|
-|Title line|Question or heading.|Bold|`text`|
+|Title line|Question or heading, in sentence case.|Bold|`text`|
 |Detail line|n/a|Regular|`dim`|
-|Key row|Key hints.|Regular|`dim`|
+|Detail column|The details of a list sit in one column, 2 cells after the widest label.|Regular|`dim`|
+|Key row|Key hints. Each hint is the key, then the action. ` · ` joins the hints. Keys use the names of the Keys list, such as `Enter`, `Esc`, `Ctrl+O` and `↑/↓`.|Regular|`dim`|
 
 ## Motion and words
 

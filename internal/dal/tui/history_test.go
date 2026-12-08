@@ -78,7 +78,7 @@ func TestResentPromptTakesNewTurn(t *testing.T) {
 	m = typeText(t, m, "hi")
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	m, _ = drive(t, m, command())
-	m, _ = drive(t, m, notificationMsg{method: "turn/completed", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)})
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)))
 	m = typeText(t, m, "hi")
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m, _ = drive(t, m, command())
@@ -258,7 +258,7 @@ func TestSentChipDraftRecalledIsSentAsPastedTextNotCommand(t *testing.T) {
 				m = runCommand(t, m, command, "Enter did not send the chip draft")
 				assertTurnStartText(t, caller, paste.text)
 				echo := fmt.Appendf(nil, `{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":%q}}`, paste.text)
-				m, _ = drive(t, m, notificationMsg{method: "item/completed", params: echo})
+				m, _ = drive(t, m, newNotification("item/completed", echo))
 				if n := len(m.input.history.entries); n != 1 {
 					t.Fatalf("history holds %d entries after the echo, want 1", n)
 				}
@@ -507,7 +507,7 @@ func TestSavedDraftThatRepeatsASentMessageKeepsItSentUnchanged(t *testing.T) {
 			m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 			m = runCommand(t, m, command, "Enter did not send the chip draft")
 			echo := fmt.Appendf(nil, `{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":%q}}`, slashPastes[1].text)
-			m, _ = drive(t, m, notificationMsg{method: "item/completed", params: echo})
+			m, _ = drive(t, m, newNotification("item/completed", echo))
 			m.thread.state = stateIdle
 			m = recall.run(t, m)
 			for _, key := range recalledEdits[1].keys {
@@ -537,7 +537,7 @@ func TestFailedTypedFollowupReturnsToTheQueueAsTypedText(t *testing.T) {
 	m.thread.state = stateRunning
 	m = typeText(t, m, "/new now")
 	m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
-	m = completeTurn(t, m)
+	m = completeTurn(t, m, "turn-1")
 	if m.thread.state != stateFailed {
 		t.Fatalf("state = %q after the refused follow-up, want failed", m.thread.state)
 	}
@@ -578,7 +578,7 @@ func TestRecalledDraftMarkIsComparedWithoutCopyingTheDraft(t *testing.T) {
 	if allocs := testing.AllocsPerRun(20, func() { composer.verbatim() }); allocs != 0 {
 		t.Fatalf("comparing the mark with the draft made %v allocations, want 0", allocs)
 	}
-	composer.insert([]rune("y"))
+	composer.insert("y")
 	composer.settleVerbatim()
 	if composer.verbatim() {
 		t.Fatal("an edited draft keeps its mark")
@@ -601,8 +601,6 @@ func TestHistoryEntryPasteIntentUpgradesAnEarlierTypedEntry(t *testing.T) {
 	}
 }
 
-const completedTurn = `{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`
-
 func runningChipDraftModel(t *testing.T, caller caller, pasted string) model {
 	t.Helper()
 	m := pastedDraftModel(t, caller, pasted)
@@ -611,9 +609,9 @@ func runningChipDraftModel(t *testing.T, caller caller, pasted string) model {
 	return m
 }
 
-func completeTurn(t *testing.T, m model) model {
+func completeTurn(t *testing.T, m model, turnID string) model {
 	t.Helper()
-	m, command := drive(t, m, notificationMsg{method: "turn/completed", params: []byte(completedTurn)})
+	m, command := drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"`+turnID+`","items":[],"status":"completed"}}`)))
 	if command != nil {
 		m, _ = drive(t, m, command())
 	}
@@ -652,9 +650,9 @@ func TestQueuedChipFollowupRecalledIsSentAsPastedTextNotCommand(t *testing.T) {
 				caller := new(fakeCaller)
 				m := runningChipDraftModel(t, caller, paste.text)
 				m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
-				m = completeTurn(t, m)
+				m = completeTurn(t, m, "turn-1")
 				assertLastCallText(t, caller, 1, "turn/start", paste.text)
-				m = completeTurn(t, m)
+				m = completeTurn(t, m, "turn-2")
 				m = recall.run(t, m)
 				m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 				m = runCommand(t, m, command, "Enter did not send the recalled follow-up")
@@ -729,11 +727,11 @@ func TestQueuedTypedFollowupIsRecordedAsSentBeforeTheEcho(t *testing.T) {
 			m.thread.state = stateRunning
 			m = typeText(t, m, test.typed)
 			m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
-			m = completeTurn(t, m)
+			m = completeTurn(t, m, "turn-1")
 			if entries := m.input.history.entries; len(entries) != 1 || entries[0].text != test.typed || entries[0].verbatim != test.verbatim {
 				t.Fatalf("history = %#v, want one entry for the follow-up with verbatim %v", entries, test.verbatim)
 			}
-			m = completeTurn(t, m)
+			m = completeTurn(t, m, "turn-2")
 			m, _ = drive(t, m, press(tea.KeyUp, 0, ""))
 			assertComposer(t, m.input.composer, test.typed, test.verbatim)
 			m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
@@ -803,7 +801,7 @@ func TestFailedChipFollowupReturnsToTheQueueWithItsPasteIntent(t *testing.T) {
 			caller := new(refusedStarts)
 			m := runningChipDraftModel(t, caller, paste.text)
 			m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
-			m = completeTurn(t, m)
+			m = completeTurn(t, m, "turn-1")
 			if m.thread.state != stateFailed {
 				t.Fatalf("state = %q after the refused follow-up, want failed", m.thread.state)
 			}
@@ -935,7 +933,7 @@ func TestSavedDraftRecordsTheIntentOfItsDraft(t *testing.T) {
 	recalled := newEditor()
 	recalled.recall("// a\nb", true)
 	edited := recalled
-	edited.insert([]rune("x"))
+	edited.insert("x")
 	tests := []struct {
 		name  string
 		draft editor
@@ -1012,7 +1010,7 @@ func TestHistoryRecallCarriesPasteIntentThroughDraftRestore(t *testing.T) {
 	h.older(&composer)
 	h.newer(&composer)
 	assertComposer(t, composer, pasted, true)
-	composer.insert([]rune("x"))
+	composer.insert("x")
 	assertComposer(t, composer, pasted+"x", false)
 }
 
@@ -1172,7 +1170,7 @@ func TestHistoryFromUserMessageItem(t *testing.T) {
 	t.Parallel()
 	m := newModel(new(fakeCaller), Options{}, nil)
 	m.thread.id = "t1"
-	m, _ = drive(t, m, notificationMsg{method: "item/completed", params: []byte(`{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":"from the server"}}`)})
+	m, _ = drive(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":"from the server"}}`)))
 	if n := len(m.input.history.entries); n != 1 || m.input.history.entries[0].text != "from the server" {
 		t.Fatalf("history = %#v, want the server message", m.input.history.entries)
 	}
@@ -1201,7 +1199,7 @@ var threadSources = []struct {
 		t.Helper()
 		m.thread.id = "t1"
 		echo := fmt.Appendf(nil, `{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":%q}}`, text)
-		m, _ = drive(t, m, notificationMsg{method: "item/completed", params: echo})
+		m, _ = drive(t, m, newNotification("item/completed", echo))
 		return m
 	}},
 }
@@ -1318,14 +1316,14 @@ func numberedPrompts(count int) []string {
 }
 
 func userMessageNotification(text string) notificationMsg {
-	return notificationMsg{method: "item/completed", params: fmt.Appendf(nil, `{"threadId":"t1","item":{"id":"u-%s","type":"userMessage","text":%q}}`, text, text)}
+	return newNotification("item/completed", fmt.Appendf(nil, `{"threadId":"t1","item":{"id":"u-%s","type":"userMessage","text":%q}}`, text, text))
 }
 
 func TestPromptHistorySearch(t *testing.T) {
 	t.Parallel()
 	m := historyPanel(t, "add the parser", "fix the decoder", "write docs", "refactor loader", "fix flaky test")
-	if m.list.title != "history" {
-		t.Fatalf("panel title = %q, want history", m.list.title)
+	if m.list.title != "History" {
+		t.Fatalf("panel title = %q, want History", m.list.title)
 	}
 	newest := []string{"fix flaky test", "refactor loader", "write docs", "fix the decoder", "add the parser"}
 	if got := historyBody(m); !slices.Equal(got, newest) {
@@ -1334,7 +1332,7 @@ func TestPromptHistorySearch(t *testing.T) {
 	if got := len(m.panelLines()); got != 12 {
 		t.Fatalf("history panel has %d rows, want 12", got)
 	}
-	assertContains(t, dockText(m), "┌ history", "type to filter · Enter load · Delete remove · Esc close", "filter:")
+	assertContains(t, dockText(m), "┌ History", "type to filter · Enter load · Delete remove · Esc close", "filter:")
 	m = typeText(t, m, "fix")
 	if got, want := historyBody(m), []string{"fix flaky test", "fix the decoder"}; !slices.Equal(got, want) {
 		t.Fatalf("rows after filter fix = %q, want %q", got, want)
@@ -1453,7 +1451,7 @@ func TestPromptHistoryEmptyHasNoSelectableRow(t *testing.T) {
 	if got := historyBody(m); !slices.Equal(got, []string{"No prompt history yet."}) {
 		t.Fatalf("rows = %q, want only the empty message", got)
 	}
-	assertContains(t, dockText(m), "┌ history", "No prompt history yet.")
+	assertContains(t, dockText(m), "┌ History", "No prompt history yet.")
 	if _, ok := m.highlighted(); ok {
 		t.Fatal("the empty message is selectable")
 	}
@@ -1606,11 +1604,11 @@ func TestHelpListsHistorySearchUnderCompose(t *testing.T) {
 	m := helpModel(t)
 	body := plainBody(m.helpBody())
 	compose, turn := slices.Index(body, "Compose"), slices.Index(body, "Turn")
-	at := slices.IndexFunc(body, func(line string) bool { return strings.HasPrefix(line, "  ctrl+r") })
+	at := slices.IndexFunc(body, func(line string) bool { return strings.HasPrefix(line, "  Ctrl+R") })
 	if compose < 0 || turn < 0 || at < compose || at > turn {
 		t.Fatalf("ctrl+r row at %d, want it between Compose %d and Turn %d", at, compose, turn)
 	}
-	if !strings.Contains(body[at], "opens the prompt history search") {
+	if !strings.Contains(body[at]+" "+strings.TrimSpace(body[at+1]), "opens the prompt history search") {
 		t.Fatalf("ctrl+r row = %q, want the history search action", body[at])
 	}
 	for _, line := range body {

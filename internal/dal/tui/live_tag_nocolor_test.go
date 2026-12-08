@@ -59,7 +59,7 @@ func requireColourOffLiveRow(t *testing.T, profile colorprofile.Profile, profile
 		synctest.Wait()
 		run.send(tea.ColorProfileMsg{Profile: profile})
 	}
-	run.send(notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
+	run.send(newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
 	waitModel(t, run, "turn running", func(m model) bool { return m.thread.state == stateRunning })
 	time.Sleep(12 * time.Second)
 	run.waitFor(t, "live row with elapsed", func(_, screen string) bool {

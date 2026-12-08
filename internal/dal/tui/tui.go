@@ -95,7 +95,7 @@ func programOptions(ctx context.Context, opts Options, paste *terminalPasteReade
 }
 
 func (h *programHandler) notification(link Link, method string, params jsontext.Value) {
-	h.send(machineMsg{link: link, body: notificationMsg{method: method, params: params.Clone()}})
+	h.send(machineMsg{link: link, body: newNotification(method, params)})
 }
 
 func (h *programHandler) phase(change MachinePhase) {
@@ -125,6 +125,7 @@ func (h *programHandler) request(ctx context.Context, link Link, method string, 
 		return nil, fmt.Errorf("approval request id: %w", err)
 	}
 	h.program.Send(machineMsg{link: link, body: serverRequestMsg{method: method, requestID: requestID, params: params.Clone(), answer: answer}})
+	rpc.Delivered(ctx)
 	if method == "item/tool/requestUserInput" {
 		return h.answerQuestion(ctx, answer)
 	}

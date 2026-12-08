@@ -50,7 +50,7 @@ func TestComposerRepairsCaretAfterClustersMerge(t *testing.T) {
 			case "insert":
 				e.SetValue("\u0301")
 				e.cursor = 0
-				e.insert([]rune("e"))
+				e.insert("e")
 			case "delete separator":
 				e.SetValue("e\n\u0301")
 				e.cursor = 1
@@ -60,7 +60,7 @@ func TestComposerRepairsCaretAfterClustersMerge(t *testing.T) {
 				e.cursor = 0
 				e.paste(pasteLines(10))
 				e.back(editor.previousStop)
-				e.insert([]rune("e"))
+				e.insert("e")
 				e.forward(editor.nextStop)
 				e.backspace()
 			}

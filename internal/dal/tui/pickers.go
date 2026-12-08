@@ -14,6 +14,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
+const activeSuffix = " (active)"
+
 const (
 	listHint  = "↑/↓ choose · Enter select · Esc cancel"
 	modelHint = "↑/↓ choose · Tab effort · Enter select · Esc cancel"
@@ -71,10 +73,7 @@ func (m *model) listRows() int {
 func (m *model) listPanelView() panelView {
 	list := m.list
 	items := list.visible(m.listQuery())
-	titleCells := 0
-	if list.kind == "resume" {
-		titleCells = m.resumeTitleCells(items)
-	}
+	titleCells := m.listLabelCells(items)
 	body := make([]string, 0, len(items))
 	for pos, item := range items {
 		body = append(body, m.listLine(item, pos == list.cursor, titleCells))
@@ -113,14 +112,14 @@ func (m *model) listLine(item listItem, selected bool, titleCells int) string {
 		label = rowTheme.paintBold(roleText, item.label)
 	}
 	line := label
-	if item.lead != "" && m.listQuery() == "" {
+	if m.listLead(item) {
 		line = rowTheme.paint(roleDim, item.lead) + label
 	}
 	if item.active {
-		line += rowTheme.paint(roleDim, " (active)")
+		line += rowTheme.paint(roleDim, activeSuffix)
 	}
 	if item.detail != "" {
-		line += rowTheme.paint(roleDim, " — "+item.detail)
+		line = m.screen.pad(m.screen.fit(line, titleCells), titleCells) + "  " + rowTheme.paint(roleDim, item.detail)
 	}
 	if pick, ok := m.list.efforts[item.id]; ok {
 		line += rowTheme.paint(roleDim, "  effort "+pick.current)
@@ -128,10 +127,34 @@ func (m *model) listLine(item listItem, selected bool, titleCells int) string {
 	return line
 }
 
+func (m *model) listLead(item listItem) bool {
+	return item.lead != "" && m.listQuery() == ""
+}
+
+func (m *model) listLabelCells(items []listItem) int {
+	if m.list.kind == "resume" {
+		return m.resumeTitleCells(items)
+	}
+	width, detail := 0, 0
+	for _, item := range items {
+		label := item.label
+		if m.listLead(item) {
+			label = item.lead + label
+		}
+		if item.active {
+			label += activeSuffix
+		}
+		width = max(width, m.screen.cells(label))
+		detail = max(detail, m.screen.cells(item.detail))
+	}
+	room := panelRowWidth(&m.screen) - panelRailCells - panelMarkerCells - 2
+	return min(width, max(room/2, room-detail))
+}
+
 func (m *model) resumeLine(item listItem, selected bool, titleCells int) string {
 	title := item.label
 	if item.active {
-		title += " (active)"
+		title += activeSuffix
 	}
 	rowTheme := m.screen.dockTheme()
 	head := rowTheme.paint(roleText, m.screen.pad(m.screen.fit(title, titleCells), titleCells))
@@ -156,7 +179,7 @@ func (m *model) resumeTitleCells(items []listItem) int {
 	for _, item := range items {
 		title := item.label
 		if item.active {
-			title += " (active)"
+			title += activeSuffix
 		}
 		width = max(width, m.screen.cells(title))
 		state = max(state, m.screen.cells(item.detail))
@@ -403,7 +426,7 @@ func (m *model) openThreadList(response *rpc.ThreadListResponse) {
 	for _, item := range response.Data {
 		items = append(items, listItem{id: sanitizeText(item.ID), label: resumeText(cmp.Or(item.Name, item.Preview, item.ID)), date: threadDate(item, now), detail: threadState(item.Status), active: item.ID == m.thread.id})
 	}
-	m.openList(&listPanel{kind: "resume", title: "resume a thread", items: items, openedAt: now})
+	m.openList(&listPanel{kind: "resume", title: "Resume a thread", items: items, openedAt: now})
 }
 
 func threadDate(thread rpc.Thread, now time.Time) string {
@@ -596,13 +619,13 @@ func (w *branchWalk) chain(turn int, lead, connector string) {
 func treeKind(op string) (kind, title string) {
 	switch op {
 	case "revertTree":
-		return "revert", "revert before a turn"
+		return "revert", "Revert before a turn"
 	case "forkTree":
-		return "fork", "fork at a turn"
+		return "fork", "Fork at a turn"
 	case "rewindTree":
-		return "rewind", "rewind to before a turn"
+		return "rewind", "Rewind to before a turn"
 	}
-	return "tree", "choose the active branch"
+	return "tree", "Choose the active branch"
 }
 
 func (m *model) rewindCommand() tea.Cmd {
@@ -610,7 +633,7 @@ func (m *model) rewindCommand() tea.Cmd {
 }
 
 func newModelList(models []rpc.Model, activeModel, activeEffort string) *listPanel {
-	list := &listPanel{kind: "model", title: "choose a model", efforts: map[string]effortPick{}}
+	list := &listPanel{kind: "model", title: "Choose a model", efforts: map[string]effortPick{}}
 	for _, role := range []string{"default", "smol", "slow"} {
 		for _, item := range models {
 			if !item.Hidden && slices.Contains(item.Presets, role) {
@@ -644,7 +667,11 @@ func (p *listPanel) modelItem(item rpc.Model, label, activeModel, activeEffort s
 			p.efforts[id] = effortPick{levels: levels, base: base, current: base}
 		}
 	}
-	return listItem{id: id, label: label, detail: sanitizeText(item.DisplayName), active: id == activeModel}
+	detail := sanitizeText(item.DisplayName)
+	if detail == id {
+		detail = ""
+	}
+	return listItem{id: id, label: label, detail: detail, active: id == activeModel}
 }
 
 func (m *model) listQuery() string {
@@ -659,7 +686,7 @@ func (m *model) openAdvisorList(states []rpc.AdvisorState) {
 	for _, state := range states {
 		items = append(items, listItem{id: sanitizeText(state.Name), label: sanitizeText(state.Name) + " · " + sanitizeText(state.Status), detail: advisorDetail(state), active: state.Status != "disabled"})
 	}
-	m.openList(&listPanel{kind: "advisor", title: "advisor", items: items, efforts: map[string]effortPick{}})
+	m.openList(&listPanel{kind: "advisor", title: "Advisor", items: items, efforts: map[string]effortPick{}})
 }
 
 func advisorDetail(state rpc.AdvisorState) string {
@@ -730,7 +757,7 @@ func (m *model) openHistorySearch() {
 	if m.input.mode != inputPrompt {
 		return
 	}
-	m.openList(&listPanel{kind: historyKind, title: "history", empty: historyEmpty})
+	m.openList(&listPanel{kind: historyKind, title: "History", empty: historyEmpty})
 	m.rebuildHistory()
 }
 

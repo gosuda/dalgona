@@ -70,7 +70,7 @@ func TestConfirmPanelBodyKeepsFourRows(t *testing.T) {
 	if title < 0 || title+5 >= len(lines) {
 		t.Fatalf("confirm title or action row missing:\n%s", m.View().Content)
 	}
-	if !strings.Contains(lines[title+5], "[enter] revert") {
+	if !strings.Contains(lines[title+5], "Enter revert") {
 		t.Fatalf("action row = %q, want the revert and keep actions", lines[title+5])
 	}
 }

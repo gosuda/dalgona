@@ -142,6 +142,8 @@ type liveState struct {
 	planN      int
 	planTurn   string
 	patches    map[patchKey][]rpc.FileChange
+	resolved   map[requestKey]struct{}
+	caughtUp   string
 }
 
 type inputState struct {
@@ -206,8 +208,16 @@ type outState struct {
 }
 
 type notificationMsg struct {
-	method string
-	params jsontext.Value
+	method    string
+	params    jsontext.Value
+	threadID  string
+	completed *itemCompletion
+}
+
+type itemCompletion struct {
+	event rpc.ItemCompletedNotification
+	final rpc.Item
+	err   error
 }
 
 type serverRequestMsg struct {

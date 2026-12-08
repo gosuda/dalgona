@@ -4,6 +4,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
 func displayText(text string) string {
@@ -38,7 +39,7 @@ func controlEscape(r rune) (string, bool) {
 	switch {
 	case r == '\n' || r == '\t':
 		return "", false
-	case r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f || isBidiControl(r):
+	case r < 0x20 || r == 0x7f || r >= 0x80 && r <= 0x9f || textinput.IsLineBreak(r) || isBidiControl(r):
 		return "<U+" + hex4(r) + ">", true
 	}
 	return "", false
@@ -77,26 +78,50 @@ func sanitizeText(text string) string {
 }
 
 func appendSanitized(dst, src []byte) []byte {
+	start := 0
 	for i := 0; i < len(src); {
-		if src[i] == 0x1b {
-			i = skipEscapeSequence(src, i)
+		if size := verbatimLen(src[i:]); size > 0 {
+			i += size
 			continue
 		}
-		if src[i] == '\r' && i+1 < len(src) && src[i+1] == '\n' {
-			i++
-			continue
-		}
-		r, size := utf8.DecodeRune(src[i:])
-		if r == utf8.RuneError && size == 1 {
-			dst = utf8.AppendRune(dst, utf8.RuneError)
-		} else if esc, ok := controlEscape(r); ok {
-			dst = append(dst, esc...)
-		} else {
-			dst = append(dst, src[i:i+size]...)
-		}
-		i += size
+		dst = append(dst, src[start:i]...)
+		dst, i = appendReplaced(dst, src, i)
+		start = i
 	}
-	return dst
+	return append(dst, src[start:]...)
+}
+
+func verbatimLen(src []byte) int {
+	c := src[0]
+	switch {
+	case c >= ' ' && c < 0x7f || c == '\n' || c == '\t':
+		return 1
+	case c < utf8.RuneSelf:
+		return 0
+	}
+	r, size := utf8.DecodeRune(src)
+	if r == utf8.RuneError && size == 1 {
+		return 0
+	}
+	if _, ok := controlEscape(r); ok {
+		return 0
+	}
+	return size
+}
+
+func appendReplaced(dst, src []byte, i int) ([]byte, int) {
+	switch {
+	case src[i] == 0x1b:
+		return dst, skipEscapeSequence(src, i)
+	case src[i] == '\r' && i+1 < len(src) && src[i+1] == '\n':
+		return dst, i + 1
+	}
+	r, size := utf8.DecodeRune(src[i:])
+	if r == utf8.RuneError && size == 1 {
+		return utf8.AppendRune(dst, utf8.RuneError), i + 1
+	}
+	esc, _ := controlEscape(r)
+	return append(dst, esc...), i + size
 }
 
 func skipEscapeSequence(text []byte, i int) int {
@@ -136,9 +161,9 @@ func skipStringSequence(text []byte, i int) int {
 }
 
 func skipShortEscape(text []byte, i int) int {
-	for i++; i < len(text) && text[i] >= 0x20 && text[i] <= 0x2f; i++ {
+	for ; i < len(text) && text[i] >= 0x20 && text[i] <= 0x2f; i++ {
 	}
-	return i + 1
+	return min(i+1, len(text))
 }
 
 func sanitizeItem(item rpc.Item) rpc.Item {

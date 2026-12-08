@@ -41,7 +41,7 @@ func schemaValue(t *testing.T, name string, data string) jsontext.Value {
 
 func schemaNotification(t *testing.T, m model, method, schema, data string) model {
 	t.Helper()
-	m, _ = drive(t, m, notificationMsg{method: method, params: schemaValue(t, schema, data)})
+	m, _ = drive(t, m, newNotification(method, schemaValue(t, schema, data)))
 	if strings.Contains(m.notice, "protocol error") {
 		t.Fatalf("%s: %s", method, m.notice)
 	}
@@ -88,7 +88,7 @@ func TestModelAppliesSchemaExactTurnNotifications(t *testing.T) {
 	}
 	m = schemaNotification(t, m, "turn/plan/updated", "TurnPlanUpdatedNotification",
 		`{"threadId":"t1","turnId":"turn-1","plan":[{"step":"read the test","status":"completed"},{"step":"fix the decoder","status":"inProgress"}]}`)
-	assertContains(t, lastEntry(t, m), "Done read the test", "Working fix the decoder")
+	assertContains(t, stripANSI(lastEntry(t, m)), "Done    read the test", "Working fix the decoder")
 	m = schemaNotification(t, m, "item/started", "ItemStartedNotification",
 		`{"threadId":"t1","turnId":"turn-1","startedAtMs":1,"item":{"type":"commandExecution","id":"c1","command":"go test ./...","commandActions":[],"cwd":"/work","status":"inProgress","aggregatedOutput":null}}`)
 	m = schemaNotification(t, m, "item/commandExecution/outputDelta", "CommandExecutionOutputDeltaNotification",
@@ -122,7 +122,7 @@ func TestModelKeepsStreamedTextOnCompletion(t *testing.T) {
 
 func schemaSettled(t *testing.T, m model, data string) (model, string) {
 	t.Helper()
-	m, command := drive(t, m, notificationMsg{method: "item/completed", params: schemaValue(t, "ItemCompletedNotification", data)})
+	m, command := drive(t, m, newNotification("item/completed", schemaValue(t, "ItemCompletedNotification", data)))
 	if command == nil || strings.Contains(m.notice, "protocol error") {
 		t.Fatalf("item/completed: command %v, notice %q", command, m.notice)
 	}
@@ -174,5 +174,5 @@ func TestModelRendersSchemaExactResponses(t *testing.T) {
 	}
 	m.conn.clock = func() time.Time { return time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC) }
 	m, _ = drive(t, m, resultMsg{op: "threads", value: &list})
-	assertContains(t, stripANSI(m.View().Content), "resume a thread", "demo (active)  1970-01  idle")
+	assertContains(t, stripANSI(m.View().Content), "Resume a thread", "demo (active)  1970-01  idle")
 }

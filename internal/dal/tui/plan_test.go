@@ -12,7 +12,7 @@ import (
 func planUpdate(t *testing.T, m model, plan string) model {
 	t.Helper()
 	params := []byte(`{"threadId":"t1","turnId":"turn-1","plan":` + plan + `}`)
-	return rawUpdate(t, m, notificationMsg{method: "turn/plan/updated", params: params})
+	return rawUpdate(t, m, newNotification("turn/plan/updated", params))
 }
 
 func planKeys(m model) []string {
@@ -32,7 +32,7 @@ func subagentItem(id, status, result string) string {
 func childSpawned(t *testing.T, m model, child string) model {
 	t.Helper()
 	params := []byte(`{"threadId":"t1","childId":"` + child + `","cwd":"/work"}`)
-	return rawUpdate(t, m, notificationMsg{method: "dalgona/thread/childSpawned", params: params})
+	return rawUpdate(t, m, newNotification("dalgona/thread/childSpawned", params))
 }
 
 func dockText(m model) string {
@@ -51,8 +51,8 @@ func TestPlanRowPerChange(t *testing.T) {
 	if got, want := planKeys(m), []string{"plan:turn-1:0", "plan:turn-1:1"}; !slices.Equal(got, want) {
 		t.Fatalf("plan keys = %v, want %v", got, want)
 	}
-	if text := entryText(t, m, "plan:turn-1:1"); text != "Plan\nDone read the test" {
-		t.Fatalf("plan row = %q, want %q", text, "Plan\nDone read the test")
+	if text, want := entryText(t, m, "plan:turn-1:1"), "  Plan\n  Done    read the test\n"; text != want {
+		t.Fatalf("plan row = %q, want %q", text, want)
 	}
 	assertFrame(t, m.dockLines(), 40, 24)
 }
@@ -61,7 +61,7 @@ func TestPlanRowShowsFiveStepsThenMore(t *testing.T) {
 	t.Parallel()
 	m := notifyTurn(t, rowModel(t, 80), "turn/started", "inProgress")
 	m = planUpdate(t, m, `[{"step":"one","status":"completed"},{"step":"two","status":"completed"},{"step":"three","status":"inProgress"},{"step":"four","status":"pending"},{"step":"five","status":"pending"},{"step":"six","status":"pending"},{"step":"seven","status":"pending"}]`)
-	if text := entryText(t, m, "plan:turn-1:0"); text != "Plan\nDone one\nDone two\nWorking three\nPending four\nPending five\n+2 more" {
+	if text := entryText(t, m, "plan:turn-1:0"); text != "  Plan\n  Done    one\n  Done    two\n  Working three\n  Pending four\n  Pending five\n          +2 more\n" {
 		t.Fatalf("plan row = %q", text)
 	}
 }
@@ -149,7 +149,7 @@ func TestPlanKeyUsesNotificationTurn(t *testing.T) {
 	m := notifyTurn(t, rowModel(t, 80), "turn/started", "inProgress")
 	params := []byte(`{"threadId":"t1","turnId":"turn-2","plan":[{"step":"read","status":"inProgress"}]}`)
 	for range 2 {
-		m = rawUpdate(t, m, notificationMsg{method: "turn/plan/updated", params: params})
+		m = rawUpdate(t, m, newNotification("turn/plan/updated", params))
 	}
 	if got, want := planKeys(m), []string{"plan:turn-2:0", "plan:turn-2:1"}; !slices.Equal(got, want) {
 		t.Fatalf("plan keys = %v, want %v", got, want)

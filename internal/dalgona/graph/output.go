@@ -3,7 +3,7 @@ package graph
 import (
 	"bytes"
 	"encoding/json/jsontext"
-	"math"
+	"errors"
 	"slices"
 	"strconv"
 	"strings"
@@ -56,8 +56,18 @@ func hasType(raw, value jsontext.Value) bool {
 }
 
 func integral(value jsontext.Value) bool {
-	number, err := strconv.ParseFloat(string(value), 64)
-	return err == nil && number == math.Trunc(number)
+	number := strings.TrimPrefix(string(value), "-")
+	exponent := 0
+	if i := strings.IndexAny(number, "eE"); i >= 0 {
+		e, err := strconv.Atoi(number[i+1:])
+		if err != nil && !errors.Is(err, strconv.ErrRange) {
+			return false
+		}
+		exponent, number = e, number[:i]
+	}
+	whole, fraction, _ := strings.Cut(number, ".")
+	digits := strings.TrimRight(whole+fraction, "0")
+	return strings.Trim(digits, "0") == "" || exponent >= len(digits)-len(whole)
 }
 
 func inEnum(raw, value jsontext.Value) bool {

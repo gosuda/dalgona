@@ -16,7 +16,7 @@ func longList(n int) *listPanel {
 	for i := range items {
 		items[i] = listItem{id: fmt.Sprint(i), label: fmt.Sprintf("item %03d", i)}
 	}
-	return &listPanel{kind: "resume", title: "resume a thread", items: items, efforts: map[string]effortPick{}}
+	return &listPanel{kind: "resume", title: "Resume a thread", items: items, efforts: map[string]effortPick{}}
 }
 
 func assertMouseMode(t *testing.T, m model, want tea.MouseMode, when string) {
@@ -82,21 +82,20 @@ func TestWheelScrollsReview(t *testing.T) {
 	m := reviewModel(t, 80, 300)
 	m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
 	m = rawUpdate(t, m, press('g', 0, "g"))
-	if got := m.review.view.YOffset(); got != 0 {
-		t.Fatalf("review offset after g = %d, want 0", got)
+	if got := m.review.top; got != (reviewPos{}) {
+		t.Fatalf("review top after g = %+v, want the first row", got)
 	}
 	top := m.View().Content
 	m = rawUpdate(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
-	down := m.review.view.YOffset()
-	if down <= 0 {
-		t.Fatalf("review offset after wheel down = %d, want it below the first row", down)
+	if down := m.review.top; down != (reviewPos{line: reviewWheelRows}) {
+		t.Fatalf("review top after wheel down = %+v, want three rows below the first row", down)
 	}
 	if m.View().Content == top {
 		t.Fatal("wheel down left the review rows unchanged")
 	}
 	m = rawUpdate(t, m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
-	if got := m.review.view.YOffset(); got != 0 {
-		t.Fatalf("review offset after wheel up = %d, want 0", got)
+	if got := m.review.top; got != (reviewPos{}) {
+		t.Fatalf("review top after wheel up = %+v, want the first row", got)
 	}
 	if m.View().Content != top {
 		t.Fatal("wheel up did not return the review to its first rows")

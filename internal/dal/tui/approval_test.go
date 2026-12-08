@@ -29,10 +29,9 @@ func TestFileApprovalShowsPathsAndDiff(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(nil, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	m, _ = drive(t, m, notificationMsg{
-		method: "item/fileChange/patchUpdated",
-		params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"fc1","changes":[{"path":"a.go","kind":{"type":"update"},"diff":"--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n","additions":1,"deletions":1}]}`),
-	})
+	m, _ = drive(t, m, newNotification(
+		"item/fileChange/patchUpdated",
+		[]byte(`{"threadId":"t1","turnId":"turn-1","itemId":"fc1","changes":[{"path":"a.go","kind":{"type":"update"},"diff":"--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n","additions":1,"deletions":1}]}`)))
 	m, _ = drive(t, m, fileApprovalRequest(make(chan requestAnswer, 1)))
 	assertContains(t, m.View().Content, "Apply file changes", "Edited a.go +1 −1", "-old", "+new")
 }
@@ -50,11 +49,10 @@ func TestChildFileApprovalShowsDiff(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(nil, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-	m, _ = drive(t, m, notificationMsg{method: "thread/started", params: []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)})
-	m, _ = drive(t, m, notificationMsg{
-		method: "item/fileChange/patchUpdated",
-		params: []byte(`{"threadId":"child","turnId":"turn-2","itemId":"fc1","changes":[{"path":"a.go","kind":{"type":"update"},"diff":"--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n","additions":1,"deletions":1}]}`),
-	})
+	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
+	m, _ = drive(t, m, newNotification(
+		"item/fileChange/patchUpdated",
+		[]byte(`{"threadId":"child","turnId":"turn-2","itemId":"fc1","changes":[{"path":"a.go","kind":{"type":"update"},"diff":"--- a/a.go\n+++ b/a.go\n@@ -1 +1 @@\n-old\n+new\n","additions":1,"deletions":1}]}`)))
 	m, _ = drive(t, m, serverRequestMsg{
 		method: "item/fileChange/requestApproval",
 		params: []byte(`{"threadId":"child","turnId":"turn-2","itemId":"fc1","startedAtMs":1,"reason":"edit a.go"}`),
@@ -140,16 +138,15 @@ func TestApprovalResolvedByAnotherWindowCloses(t *testing.T) {
 				params:    []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"cmd1","startedAtMs":1,"command":"go test ./..."}`),
 				answer:    make(chan requestAnswer, 1),
 			})
-			m, _ = drive(t, m, notificationMsg{
-				method: "serverRequest/resolved",
-				params: []byte(`{"threadId":"t1","requestId":"req-1","resolution":"` + resolution + `"}`),
-			})
+			m, _ = drive(t, m, newNotification(
+				"serverRequest/resolved",
+				[]byte(`{"threadId":"t1","requestId":"req-1","resolution":"`+resolution+`"}`)))
 			if len(m.approvals) != 0 {
 				t.Fatalf("approval still open after resolution %q", resolution)
 			}
 			var notices int
 			for _, entry := range m.out.entries {
-				if stripANSI(entry.text) == notice {
+				if plainRows(entry.text) == notice {
 					notices++
 				}
 			}
@@ -217,7 +214,7 @@ func TestApprovalScrollClampsAtEnd(t *testing.T) {
 			}
 			m = pressTimes(t, m, tea.KeyUp, 1)
 			rows = approvalBodyRows(m)
-			if len(rows) != tc.bodyRows || rows[0] != tc.afterUp || rows[len(rows)-1] != "↓ 2 more lines · ctrl+o full view · ↑↓ scroll" {
+			if len(rows) != tc.bodyRows || rows[0] != tc.afterUp || rows[len(rows)-1] != "↓ 2 more lines · Ctrl+O full view · ↑/↓ scroll" {
 				t.Fatalf("after one up the body rows are %q, want %d rows from %s ending with the 2 more lines row", rows, tc.bodyRows, tc.afterUp)
 			}
 			m = pressTimes(t, m, tea.KeyDown, 1)

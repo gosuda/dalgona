@@ -2,9 +2,12 @@ package tui
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
+	"io"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -15,6 +18,51 @@ func decodeParams[T any](params jsontext.Value) (T, error) {
 		return out, fmt.Errorf("decode params: %w", err)
 	}
 	return out, nil
+}
+
+func newNotification(method string, params jsontext.Value) notificationMsg {
+	msg := notificationMsg{method: method, params: params.Clone(), threadID: notifyThreadID(params)}
+	if method == "item/completed" {
+		msg.completed = decodeCompletion(params)
+	}
+	return msg
+}
+
+func decodeCompletion(params jsontext.Value) *itemCompletion {
+	event, err := decodeParams[rpc.ItemCompletedNotification](params)
+	if err != nil {
+		return &itemCompletion{err: err}
+	}
+	return &itemCompletion{event: event, final: sanitizeItem(event.Item)}
+}
+
+func notifyThreadID(params jsontext.Value) string {
+	var top, nested string
+	decoder := jsontext.NewDecoder(bytes.NewReader(params))
+	err := rpc.ReadMembers(decoder, func(name string, d *jsontext.Decoder) (err error) {
+		switch name {
+		case "threadId":
+			top, err = rpc.ReadString(d)
+		case "thread":
+			err = rpc.ReadMembers(d, func(name string, d *jsontext.Decoder) (err error) {
+				if name != "id" {
+					return d.SkipValue()
+				}
+				nested, err = rpc.ReadString(d)
+				return err
+			})
+		default:
+			err = d.SkipValue()
+		}
+		return err
+	})
+	if err != nil {
+		return ""
+	}
+	if _, err := decoder.ReadToken(); !errors.Is(err, io.EOF) {
+		return ""
+	}
+	return cmp.Or(top, nested)
 }
 
 type deltaDecoder struct {

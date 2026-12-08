@@ -41,7 +41,7 @@ func liveModel(t *testing.T, now *time.Time) model {
 	caller := new(fakeCaller)
 	m := newTestModel(caller, Options{})
 	m.conn.clock = func() time.Time { return *now }
-	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
 	return m
 }
 
@@ -426,7 +426,7 @@ func TestMultiLineNoticeCutInLiveRowIsCommitted(t *testing.T) {
 	if len(m.out.entries) != 1 || m.out.entries[0].key != "note:0" {
 		t.Fatalf("the cut notice was not committed as a row: %+v", m.out.entries)
 	}
-	if got := m.out.entries[0].text; got != notice {
+	if got := plainRows(m.out.entries[0].text); got != notice {
 		t.Fatalf("committed notice text = %q, want %q", got, notice)
 	}
 }
@@ -458,12 +458,12 @@ func TestNoticeHiddenByRetryWaitPrintsOnlyOnceTheWaitEnds(t *testing.T) {
 	const want = "Signed in to provider-example. Run /model to choose a model"
 	m := planStepModel(t, 120, nil, nil)
 	m.noticef("%s", want)
-	m, _ = drive(t, m, notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)})
+	m, _ = drive(t, m, newNotification("dalgona/retry/wait", []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)))
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: 24})
 	if len(m.out.entries) != 0 {
 		t.Fatalf("a notice hidden behind the retry wait printed rows: %+v", m.out.entries)
 	}
-	m, _ = drive(t, m, notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":0}`)})
+	m, _ = drive(t, m, newNotification("dalgona/retry/wait", []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":0}`)))
 	requireWholeErrorRow(t, m, 40, want)
 	m, _ = drive(t, m, noopMsg{})
 	if len(m.out.entries) != 1 {
@@ -567,7 +567,7 @@ func hintCoverModel(t *testing.T, now *time.Time) model {
 	m := newTestModel(new(fakeCaller), Options{})
 	m.conn.clock = func() time.Time { return *now }
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: 8})
-	m, _ = drive(t, m, notificationMsg{method: "turn/started", params: []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)})
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))
 	for i := range 3 {
 		m.live.items = append(m.live.items, liveItem{ID: fmt.Sprintf("c%d", i), Type: "commandExecution", Command: "x", Status: "inProgress"})
 	}
@@ -705,7 +705,7 @@ func TestStatusRowWaitsOutrankToolAndPlanStep(t *testing.T) {
 	if got := liveFreeText(m); got != "Running go test ./..." {
 		t.Fatalf("precondition: free text = %q, want the running tool", got)
 	}
-	retrying, _ := drive(t, m, notificationMsg{method: "dalgona/retry/wait", params: []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)})
+	retrying, _ := drive(t, m, newNotification("dalgona/retry/wait", []byte(`{"threadId":"t1","turnId":"turn-1","remainingMs":125000}`)))
 	if got := liveFreeText(retrying); got != "rate limited · retrying in 2m 05s · esc stops" {
 		t.Fatalf("free text during a retry wait = %q", got)
 	}
