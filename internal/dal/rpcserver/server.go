@@ -54,15 +54,6 @@ func init() {
 		"mcpServerStatus/list":           (*server).mcpServerStatusList,
 		"command/exec":                   (*server).commandExec,
 		"command/exec/terminate":         (*server).commandExecTerminate,
-		"fs/readFile":                    (*server).fsReadFile,
-		"fs/writeFile":                   (*server).fsWriteFile,
-		"fs/createDirectory":             (*server).fsCreateDirectory,
-		"fs/getMetadata":                 (*server).fsGetMetadata,
-		"fs/readDirectory":               (*server).fsReadDirectory,
-		"fs/remove":                      (*server).fsRemove,
-		"fs/copy":                        (*server).fsCopy,
-		"fs/watch":                       (*server).fsWatch,
-		"fs/unwatch":                     (*server).fsUnwatch,
 		"fuzzyFileSearch":                (*server).fuzzyFileSearch,
 		"dalgona/keywords/list":          (*server).keywordsList,
 		"dalgona/keywords/match":         (*server).keywordsMatch,
@@ -104,8 +95,6 @@ type server struct {
 	searches   map[string]*fuzzySearch
 	watchers   sync.WaitGroup
 	tasks      sync.WaitGroup
-	fsWatches  map[string]*fsWatcher
-	fsWatchers sync.WaitGroup
 	ctx        context.Context
 	connection string
 	native     atomic.Pointer[nativeSession]
@@ -153,7 +142,7 @@ func ServeWith(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host, o
 	s := &server{
 		host: host, log: cmp.Or(opts.Logger, slog.Default()), opts: opts, providers: providerLookup,
 		watches: map[string]*watch{}, pending: map[string]context.CancelFunc{}, threads: map[string]string{}, refused: map[string]struct{}{}, logins: map[string]context.CancelFunc{},
-		fsWatches: map[string]*fsWatcher{}, ctx: ctx, connection: newHandle(),
+		ctx: ctx, connection: newHandle(),
 	}
 	s.conn = rpc.NewServerConn(ctx, conn, s.handle)
 	s.conn.Start()
@@ -191,7 +180,6 @@ func (s *server) shutdown() {
 	}
 	s.watchers.Wait()
 	s.releaseNative(watches)
-	s.stopFsWatches()
 	if host := s.opts.Terminals; host != nil {
 		host.releaseOwnedWorkspaces(s)
 	}

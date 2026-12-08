@@ -27,8 +27,6 @@ var (
 	keywordTextPolicy = textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: maxKeywordText}}
 )
 
-var fsTexts = directTexts("path", "sourcePath", "destinationPath", "dataBase64")
-
 var methodTexts = map[string]textExtractor{
 	"thread/start":               directTexts("cwd", "model", "modelProvider"),
 	"thread/name/set":            directTexts("name"),
@@ -42,14 +40,6 @@ var methodTexts = map[string]textExtractor{
 	"dalgona/script/run":         directTexts("entry", "source", "cwd", "args"),
 	"dalgona/daltoki/draft/edit": directTexts("title", "body"),
 	methodWorkspaceExec:          locatedTexts(textLocation{path: "text", policy: workspaceExecPolicy}),
-	"fs/readFile":                fsTexts,
-	"fs/writeFile":               fsTexts,
-	"fs/createDirectory":         fsTexts,
-	"fs/getMetadata":             fsTexts,
-	"fs/readDirectory":           fsTexts,
-	"fs/remove":                  fsTexts,
-	"fs/copy":                    fsTexts,
-	"fs/watch":                   fsTexts,
 }
 
 func directTexts(paths ...string) textExtractor {

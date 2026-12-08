@@ -395,7 +395,7 @@ func manualNativeServer(t *testing.T, r *rig) (*server, *nativeClient) {
 	serverEnd, clientEnd := net.Pipe()
 	s := &server{
 		host: r.host, log: slog.New(slog.DiscardHandler), watches: map[string]*watch{}, pending: map[string]context.CancelFunc{}, threads: map[string]string{},
-		refused: map[string]struct{}{}, logins: map[string]context.CancelFunc{}, fsWatches: map[string]*fsWatcher{},
+		refused: map[string]struct{}{}, logins: map[string]context.CancelFunc{},
 		ctx: t.Context(), connection: newHandle(),
 	}
 	s.conn = rpc.NewConn(t.Context(), serverEnd, s.handle)

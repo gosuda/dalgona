@@ -73,7 +73,6 @@ A string anywhere inside an object or array location reports the field of that l
 |`dalgona/keywords/match`|`text`|
 |`dalgona/script/run`|`entry`, `source`, `cwd`, `args`|
 |`dalgona/daltoki/draft/edit`|`title`, `body`|
-|`fs/readFile`, `fs/writeFile`, `fs/createDirectory`, `fs/getMetadata`, `fs/readDirectory`, `fs/remove`, `fs/copy`, `fs/watch`|`path`, `sourcePath`, `destinationPath`, `dataBase64`|
 
 Each location rejects NUL with `disallowed_control`.
 `apiKey` also rejects a line break with `line_break_not_allowed`.
@@ -121,7 +120,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 - `dalgona/sandbox/chosen` for `Accept` MUST follow the answer to the approval request of the same call.
 - A server request MUST close with `serverRequest/resolved` when another client or the server settles it.
 - Before the server sends `serverRequest/resolved`, it MUST withdraw that request and wait until no part of the request can reach a client.
-- Text, diffs, and outputs MUST be masked before they leave the server. The exceptions are `command/exec` output and `fs/readFile` data.
+- Text, diffs, and outputs MUST be masked before they leave the server. The exception is `command/exec` output.
 
 ## Startup
 
@@ -171,10 +170,6 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 | `dalgona/mail/set {threadId, runOnMail}` | The status after the change, with the members of `dalgona/mail/status`. Only `dalgona` serves the two mail methods. A missing `threadId` MUST give `-32602` `threadId is required`, and a missing `runOnMail` MUST give `-32602` `runOnMail is required`. A thread with no mailbox MUST give `-32020` `post: no mailbox for thread "<id>"`. When the postbox does not run, the methods MUST give `-32010` `mail is unavailable: the postbox is not running`. |
 | `dalgona/item/output/read {threadId, itemId, offset?}` | `{text, offset, next, total}`. `next` equals `total` at the end of the output. A call without a spill MUST give `-32602` `call <id> has no spilled output`. |
 | `dalgona/keywords/match {threadId?, text, kind?}` | `{matches:[{word, byteRange:{start, end}, hue, effort?, summary}]}`, sorted by start. `kind` is `prompt` (the default) or `steer`. Text over 64 KiB MUST give `-32602` `invalid text: text: text_too_large`. |
-| `fs/readFile {path}`, `fs/writeFile {path, dataBase64}`, `fs/createDirectory {path, recursive?}` | `{dataBase64}`, `{}`, `{}`. See File methods. |
-| `fs/getMetadata {path}`, `fs/readDirectory {path}` | `{isDirectory, isFile, isSymlink, createdAtMs, modifiedAtMs}`, `{entries: [{fileName, isDirectory, isFile}]}`. See File methods. |
-| `fs/remove {path, recursive?, force?}`, `fs/copy {sourcePath, destinationPath, recursive?}` | `{}`. See File methods. |
-| `fs/watch {watchId, path}`, `fs/unwatch {watchId}` | `{path}`, `{}`. The server sends `fs/changed` notifications for a watch. See File methods. |
 | `fuzzyFileSearch {query, roots, cancellationToken?}` | `{files: [{root, path, file_name, match_type, score, indices}]}`, at most 50 results. See Fuzzy file search in `search.md`. |
 | `dalgona/retry/wait {threadId, turnId, remainingMs}` | Notification, not a method. Sent once a second during an attended rate-limit wait, and once with `remainingMs` 0 when the wait ends. Not journaled. |
 | `dalgona/daemon/identity` | `{build, pid, version, startedAt}`. The daemon answers it before `initialize`. `build` is the first 16 hex digits of the SHA-256 of the daemon executable. |
@@ -234,34 +229,6 @@ The server MUST NOT emit `unknown`.
 OAuth without a credential MUST make no connection request.
 It reports `runtimeStatus` as `authenticationRequired` with empty tools.
 Its `toolsError` is `login required: run dalgona mcp login <name>`.
-
-## File methods
-
-The `fs/*` methods MUST take absolute paths. A relative path MUST give `-32602` `path must be absolute`. A path that does not exist MUST give `-32602` `no such file: <path>`.
-
-`fs/readFile` MUST return `{dataBase64}`. `fs/readFile` and `fs/writeFile` MUST refuse a file over 16 MiB with `-32602` `file larger than 16 MiB`.
-
-`fs/readFile` MUST refuse a path that is not a regular file with `-32602` `not a regular file: <path>`. `fs/writeFile` MUST give `-32602` `no such file: <path>` when the parent directory does not exist.
-
-`fs/writeFile` MUST write through a temporary file in the same directory and then rename it over the path. A new file MUST have mode `0o644`. An existing file MUST keep its mode. Invalid base64 MUST give `-32602` `dataBase64 is not valid base64`.
-
-`fs/createDirectory` and `fs/remove` MUST treat `recursive` as true when it is absent. `fs/remove` MUST treat `force` as true when it is absent. With `force` false, a missing path MUST give `-32602` `no such file: <path>`.
-
-`fs/getMetadata` MUST take `isSymlink` from the link itself. It MUST take the other flags and times from the link target. A dangling link MUST report its own times, and neither a file nor a directory.
-
-`fs/readDirectory` MUST list entries sorted by name. A path that is not a directory MUST give `-32602` `not a directory: <path>`.
-
-`fs/copy` MUST copy a directory only when `recursive` is true. Otherwise it MUST give `-32602` `copying a directory needs recursive`.
-
-`fs/watch` MUST resolve links in `path`. It MUST watch the entry of a file, or the direct entries of a directory. It MUST refuse a watch id that already exists, a connection with 64 watches, and a directory with more than 10000 entries.
-
-`fs/watch` MUST poll each watch once a second. A poll MUST send `fs/changed {watchId, changedPaths}` for each path whose size, mode, or modification time changed, or that appeared or vanished. A message MUST name at most 1000 paths.
-
-One poll MUST stat at most 20000 entries across all watches. A watch whose poll would exceed that budget MUST poll again after 5 seconds.
-
-`fs/unwatch` MUST stop the watch. An unknown watch id MUST give `-32602` `unknown watch <id>`.
-
-Any other OS failure MUST give `-32603` with the cause.
 
 ## Policy mapping
 

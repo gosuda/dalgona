@@ -46,9 +46,6 @@ The native client MUST preserve their semantics rather than infer behavior from 
 | Advisors | `dalgona/advisor/status`, `dalgona/advisor/set`, `dalgona/advisor/reset` | Retains backend review and enablement rules. |
 | Mail | `dalgona/mail/status`, `dalgona/mail/set` | Reads and sets run-on-mail through the postbox. `set` returns the new status. |
 | Legacy spilled output | `dalgona/item/output/read` | Reads the journal and resolves by item ID without a turn-scoped snapshot. Native readers use R05. |
-| Host files | `fs/readFile`, `fs/writeFile`, `fs/createDirectory` | Operates on daemon-host absolute paths. |
-| Host metadata | `fs/getMetadata`, `fs/readDirectory` | Does not route through a thread runner. |
-| Host changes | `fs/remove`, `fs/copy`, `fs/watch`, `fs/unwatch` | Watches and mutation defaults retain core behavior. |
 | Host file search | `fuzzyFileSearch` | Does not become runner-aware through a GUI label. |
 | Daemon identity | `dalgona/daemon/identity` | Exists before initialization. Current identity lacks a native instance identifier. |
 | Explicit retirement | `dalgona/daemon/retire` | Stops the shared daemon. |
@@ -61,7 +58,7 @@ They are existing product extensions even though the core method table omits the
 
 The native file panel MUST use the new workspace methods.
 The terminal MUST use the new terminal methods.
-Neither panel may fall back to host `fs/*` or `command/exec` for a remote thread.
+Neither panel may fall back to host `command/exec` for a remote thread.
 
 ## R02. Common types and limits
 

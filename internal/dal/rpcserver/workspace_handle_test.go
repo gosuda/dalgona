@@ -20,7 +20,7 @@ func inspectedWorkspaceWindow(t *testing.T, r *rig) (*server, *workspaceWindow) 
 	ctx, cancel := context.WithCancel(t.Context())
 	s := &server{
 		host: r.host, log: slog.New(slog.DiscardHandler), watches: map[string]*watch{}, pending: map[string]context.CancelFunc{}, threads: map[string]string{},
-		refused: map[string]struct{}{}, logins: map[string]context.CancelFunc{}, fsWatches: map[string]*fsWatcher{},
+		refused: map[string]struct{}{}, logins: map[string]context.CancelFunc{},
 		ctx: ctx, connection: newHandle(),
 	}
 	s.conn = rpc.NewServerConn(ctx, serverEnd, s.handle)
