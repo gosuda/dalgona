@@ -547,6 +547,19 @@ func (m *model) gutterRows(text string, paint func(string) string) []string {
 	return out
 }
 
+func (m *model) codeRows(text string, paint func(string) string) []string {
+	var out []string
+	for _, line := range textLines(text) {
+		for _, part := range m.screen.wrap(line, max(1, terminalWidth(m.screen.width)-rowLeadCells)) {
+			if paint != nil {
+				part = paint(part)
+			}
+			out = append(out, rowGutter+part)
+		}
+	}
+	return out
+}
+
 func (m *model) dimText(text string) string {
 	return m.screen.theme.paint(roleDim, text)
 }

@@ -126,11 +126,11 @@ func (m *model) renderBlock(b block) []string {
 	case b.fence == fenceNone && b.text == "":
 		return []string{""}
 	case b.fence == fenceNone:
-		return m.gutterRows(b.text, nil)
+		return m.codeRows(b.text, nil)
 	case b.fence == fenceOpen:
-		return m.gutterRows(b.text, m.dimText)
+		return m.codeRows(b.text, m.dimText)
 	}
-	return append(m.gutterRows(b.text, m.dimText), "")
+	return append(m.codeRows(b.text, m.dimText), "")
 }
 
 func (m *model) commitMarkdown(key string, b block) {

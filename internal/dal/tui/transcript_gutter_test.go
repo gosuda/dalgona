@@ -103,6 +103,17 @@ func TestCodeBlockRowsKeepGutter(t *testing.T) {
 	}
 }
 
+func TestCodeBlockRowsKeepSignificantTrailingSpaces(t *testing.T) {
+	t.Parallel()
+	m := holdPrints(rowModel(t, 80))
+	m = notifyItem(t, m, "item/completed", `{"type":"agentMessage","id":"a1","text":"Intro\n\n`+"```sh\\necho hi \\\\ \\nsecond\\n```"+`\nAfter"}`)
+	rows := pendingRows(m)
+	requireGutter(t, "code block", rows)
+	if !slices.Contains(rows, `  echo hi \ `) {
+		t.Fatalf("code row lost its significant trailing space:\n%q", rows)
+	}
+}
+
 func TestPlanRowAlignsStepsAndEndsWithBlankRow(t *testing.T) {
 	t.Parallel()
 	m := holdPrints(rowModel(t, 80))
