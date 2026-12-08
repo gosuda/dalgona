@@ -77,7 +77,6 @@ Use one name for each thing in user-facing text and new specifications.
 - [Native verification](dalgona/spec/native-verification.md): complete release gates, behavioral fixtures, and implementation order.
 - [Daemon service](dalgona/spec/daemon.md): socket, startup, and user-service lifecycle.
 - [Doctor](dalgona/spec/doctor.md): the setup check command, its rows, and its offline and online modes.
-- [Codex app integration](dalgona/spec/codex-app.md): desktop override installation and restoration.
 - [MCP client](dalgona/spec/mcp.md): tool discovery, calls, and transports.
 - [Discovery](dalgona/spec/discovery.md): opt-in imports of instructions, skills, and server config.
 - [herdr integration](dalgona/spec/herdr.md): pane reports and subagent panes.

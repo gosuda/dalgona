@@ -139,7 +139,7 @@ The dalgona host MUST bind `[runners.<name>]` runners through the remote binder 
 
 `dalgona bridge` MUST splice standard input and output to a local session connection.
 `dalgona exec-server` MUST serve the exec protocol and MUST use the same splice for its `/bridge` path.
-`models`, `dalgona app-server`, `dalgona web`, `dalgona acp`, `pull`, and `runner gc` MUST open one session per process and dial the local daemon through its `Connect`.
+`models`, `dalgona web`, `dalgona acp`, `pull`, and `runner gc` MUST open one session per process and dial the local daemon through its `Connect`.
 When `--remote <name>` is given, or `remote` is set in configuration, the session MUST select that configured endpoint through the shared client transport owner.
 The flag MUST win over the configuration.
 A leading `--local` MUST select the local endpoint for TUI and headless clients despite a configured default remote. It does so without removing the remote catalog or changing an existing thread's runner binding. It MUST conflict with every explicit `--remote` selector, including an empty `--remote=`.
@@ -158,21 +158,10 @@ The TUI MUST support SSH onboarding and device pairing through the same client t
 The client transport owner MUST refuse a save that replaces an SSH or paired-device remote.
 Pairing and SSH MUST follow the trust and lifecycle requirements in [native architecture](native-architecture.md#a07-connection-ownership-and-backpressure).
 
-`--config <key>=<value>`, `--config=<key>=<value>`, and `-c <key>=<value>` pairs MAY come before the `app-server` subcommand, as the Codex clients send them. When the first argument after these pairs is `app-server`, the pairs MUST reach the app-server command unchanged. In every other case, `-c` keeps its client meaning.
-
-The `--config` argument MUST split at its first `=`. A `--config` argument without `=`, or with an empty key, MUST fail with exit status 2. A `--config` value MUST lose its surrounding whitespace and quote characters. A `--config` key or value that dalgona does not map MUST be ignored with a note. A later mapped `--config` value for a key MUST replace an earlier one. The `--config` split MUST follow the Codex rule in `codex-rs/utils/cli/src/config_override.rs`.
-
-The app-server `--listen` value MUST be `stdio://` or `ws://IP:PORT`. The WebSocket address MUST be a literal IP address with a port. Any other `--listen` value MUST fail with exit status 2 before the listener starts. A non-loopback address MUST fail even when WebSocket authentication is configured. The loopback rule MUST follow Codex `codex-rs/app-server-transport/src/transport/websocket.rs`.
-
-On stdin EOF, the stdio app-server MUST close the daemon connection's write side.
+On stdin EOF, `dalgona bridge` MUST close the daemon connection's write side.
 It MUST continue to forward daemon output until the daemon closes that connection.
 The daemon MUST drain admitted requests and flush replies when handlers finish within its 30-second drain limit.
-The app-server MUST then exit without stopping the shared daemon.
 The local daemon dialer MUST preserve the Unix socket's half-close capability.
-
-The app-server WebSocket listener MUST refuse a request with a non-empty `Origin` header with HTTP 403. It MUST answer a request without a valid `Authorization: Bearer <token>` header with HTTP 401. It MUST compare the bearer token digest in constant time. It MUST answer HTTP 503 while it shuts down, and HTTP 503 when it cannot dial the daemon. It MUST NOT upgrade a request that the daemon dial refused. The Origin refusal MUST follow Codex `codex-rs/app-server-transport/src/transport/websocket.rs`.
-
-The WebSocket server MUST set a read timeout of 30 seconds and a write timeout of 60 seconds. It MUST set an idle timeout of 120 seconds, in addition to its 10-second header read timeout.
 
 `dalgona acp` MUST serve the Agent Client Protocol on standard input and output and MUST take no arguments. It MUST dial the daemon through the same `Ensure` path as the other local clients, or through the remote box when `remote` is configured. Each ACP session MUST map to one daemon thread.
 
@@ -188,7 +177,7 @@ The adapter MUST read one JSON-RPC message per line of at most 16 MiB. A line th
 
 For `item/commandExecution/requestApproval` and `item/fileChange/requestApproval` the adapter MUST send `session/request_permission` with the options `allow_once` (Allow once), `allow_always` (Allow for this thread), and `reject_once` (Reject). The tool call MUST be `execute` for a command, `edit` for a file change, and `switch_mode` when a plan path is present. `allow_always` MUST appear only when the daemon did not require human approval, gave no plan path, and listed `acceptForSession` in `availableDecisions`. A cancelled outcome MUST answer `cancel`. A selected option MUST answer its mapped decision of `accept`, `acceptForSession`, or `decline`. Any other outcome MUST answer `decline`. `item/tool/requestUserInput` MUST fail with `-32601` and `ask is not supported by this client`. `session/set_config_option` with `configId` `model` MUST fail with `-32601` and `session model is not supported; set model in config.toml`. Every other config id MUST fail with `-32601` and `Method not found`.
 
-`dalgona service install|uninstall` MUST install or remove the platform user service. `dalgona codex install|uninstall|status` MUST manage or inspect the desktop override. `dalgona codex record --real <path> [args...]` MUST run the selected Codex executable and record protocol metadata in `<home>/census/<unix-seconds>.jsonl`. Without forwarded arguments, it MUST run `app-server`.
+`dalgona service install|uninstall` MUST install or remove the platform user service.
 
 `dalgona run <file.star> [--arg k=v ...]` MUST run a durable Starlark workflow as defined in [starlark.md](../../dal/spec/starlark.md).
 

@@ -52,7 +52,7 @@ It starts the per-user daemon when needed. Sign in and choose a model there too,
 - Extend `dalgona` with Starlark. Plugins from `<home>/plugins/*.star` add tools, hooks, and commands; `dalgona run` executes durable workflows. See the [Starlark contract](docs/dal/spec/starlark.md).
 - Choose how actions are approved: static rules plus an automated decider with `auto`, human approval with `ask`, or `yolo`. An optional advisor reviews a thread and sends notes without approving actions.
 - Run `dalgona` tools and subagents in a remote box while the orchestrator stays local, or move the whole daemon into a box. See [remote runners](docs/dalgona/spec/runners.md).
-- On `dalgona`, attach MCP servers, sign in to OAuth MCP servers, connect the Codex desktop app, and check the whole setup with `dalgona doctor`.
+- On `dalgona`, attach MCP servers, sign in to OAuth MCP servers, and check the whole setup with `dalgona doctor`.
 
 ## Install
 
@@ -134,18 +134,6 @@ dalgona web
 
 Open the URL that the server prints. Configure its listener, token, and TLS files in `[web]`, not command-line flags. See the [web access rules](docs/dalgona/spec/web.md).
 
-### Connect the Codex desktop app
-
-```sh
-dalgona codex install
-```
-
-Restart the desktop app after installation. The installer records prior settings before changing the user-level executable override. It does not patch the signed app bundle.
-
-Use `dalgona codex status` to inspect the override and `dalgona codex uninstall` to restore prior settings. See [Codex app integration](docs/dalgona/spec/codex-app.md).
-
-`dalgona app-server` bridges the desktop protocol. It uses standard input and output by default and connects through the same daemon protocol as the terminal client.
-
 ### Build the desktop client
 
 ```sh
@@ -190,7 +178,7 @@ Whole-daemon mode accepts the services in [runners.md](docs/dalgona/spec/runners
 
 `cloud up` copies the whole local `auth.json`, including stored API keys, only with `--copy-auth`. Without that flag, use `dalgona --remote <name> login` for API-key providers and `chatgpt`. For `antigravity`, `cursor`, or `devin`, sign in locally, then run `dalgona cloud up <name> --copy-auth`.
 
-Remote service and box identifiers live in `[remotes.<name>]` in `settings.toml`. Use `--remote <name>` with the terminal client, `web`, or `app-server` to connect through the box's bridge.
+Remote service and box identifiers live in `[remotes.<name>]` in `settings.toml`. Use `--remote <name>` with the terminal client or `web` to connect through the box's bridge.
 
 > `cloud down` destroys the box and every thread in it after confirmation. Pull any changes you need first. Its `--yes` flag skips confirmation.
 
@@ -252,7 +240,6 @@ Dalgona also accepts `--remote <name>` to select a configured remote instead of 
 | --- | --- |
 | `dalgona daemon` | Run the per-user daemon. |
 | `dalgona restart` | Restart the running daemon, for example after a build mismatch. |
-| `dalgona app-server [--listen <address>]` | Bridge the desktop protocol over standard input and output or a loopback WebSocket. |
 | `dalgona acp` | Serve the Agent Client Protocol on standard input and output. |
 | `dalgona service install\|uninstall` | Add or remove login-time daemon startup. |
 | `dalgona pull <thread-id>` | Apply a thread box's changes locally. |
@@ -260,8 +247,6 @@ Dalgona also accepts `--remote <name>` to select a configured remote instead of 
 | `dalgona cloud up <name> [--copy-auth]` | Create or attach a whole-daemon box. |
 | `dalgona cloud pull <name>` | Apply a whole-daemon box's workspace changes locally. |
 | `dalgona cloud down <name> [--yes]` | Destroy a whole-daemon box. |
-| `dalgona codex install\|uninstall\|status` | Manage the desktop executable override. |
-| `dalgona codex record --real <codex-path> [args...]` | Record protocol metadata while running the selected Codex executable. |
 | `dalgona web` | Serve the built web interface. |
 | `dalgona run <file.star> [--arg k=v ...]` | Run a durable Starlark workflow. |
 | `dalgona exec-server [--listen <address>] [--root <directory>] [--data <directory>]` | Serve process and filesystem operations inside a box. |
@@ -277,15 +262,11 @@ Dalgona also accepts `--remote <name>` to select a configured remote instead of 
 
 Workflow arguments use JSON when the value is valid JSON. Other values become strings.
 
-`app-server` defaults to `stdio://`. Its WebSocket listener accepts `ws://<loopback-IP>:<port>`, not a hostname. Repeated `-c key=value` or `--config key=value` arguments supply defaults for `model`, `approval_policy`, or `sandbox_mode` in new desktop threads.
-
 `exec-server` defaults to `--listen stdio:// --root /workspace`. Its WebSocket listener accepts `ws://IP:PORT` and requires `DALGONA_BOX_TOKEN` with at least 32 characters. `--data` selects a persistent data directory.
 
 `bridge` and `exec-server` run where you invoke them. `--remote` does not redirect them.
 
 A paired device gets full access to the daemon account, so `pair issue` and `pair join` require `--trust-account`. `pair` uses the local home and refuses `--remote`. Revoking a device does not undo what it did.
-
-`codex record` forwards `app-server` when you omit forwarded arguments. It writes protocol metadata to `<home>/census/<unix-seconds>.jsonl`.
 
 ## Configuration
 

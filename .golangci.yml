@@ -317,8 +317,6 @@ linters:
               desc: dal must stay free of dalgona batteries
             - pkg: "github.com/gosuda/dalgona/internal/dalgona/herdr"
               desc: dal must stay free of dalgona batteries
-            - pkg: "github.com/gosuda/dalgona/internal/dalgona/codexapp"
-              desc: dal must stay free of dalgona batteries
             - pkg: "github.com/gosuda/dalgona/internal/dalgona/ratchet"
               desc: dal must stay free of dalgona batteries
             - pkg: "github.com/gosuda/dalgona/internal/dalgona/daltoki"

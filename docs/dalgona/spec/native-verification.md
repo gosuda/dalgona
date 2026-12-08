@@ -88,7 +88,7 @@ Invalid credentials or TLS configuration MUST enter Failed without an automatic 
 An `Authorization` header MUST take precedence over the query token, including when the query token differs.
 
 T05. All relevant existing clients MUST pass after lifecycle and RPC package extraction.
-The TUI, web relay, app-server, and command entry points MUST use the selected shared policy.
+The TUI, web relay, and command entry points MUST use the selected shared policy.
 Tests MUST prove the absence of divergent old connection paths through caller behavior and dependency checks.
 No test may weaken the journal or recovery contract to accommodate the GUI.
 

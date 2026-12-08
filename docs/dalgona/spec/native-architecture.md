@@ -34,9 +34,9 @@ Shared language does not change process ownership or authorization.
 
 ## A02. Whole architecture comparison
 
-Candidate A launches the bundled backend as `dalgona app-server --listen stdio://`.
+Candidate A launches the bundled backend as a stdio proxy process.
 The application reuses `rpc.Dial` over the child process pipes.
-Remote invocation places the selector before the command: `dalgona --remote NAME app-server --listen stdio://`.
+Remote invocation passes the remote selector to that proxy subprocess.
 
 Candidate A preserves existing startup behavior with little extraction.
 Its helper process adds another failure boundary and exposes startup diagnostics through stderr.
@@ -49,7 +49,6 @@ The [native client decision](../decisions/native-client.md) records the qualitat
 
 Candidate B is selected. Typed lifecycle outcomes and one shared startup policy justify its extraction cost.
 Candidate A is rejected as the desktop architecture because its extra process retains a separate startup failure boundary.
-The existing app-server remains supported for external clients.
 
 ## A03. Types and ownership
 
@@ -157,7 +156,7 @@ It clears the saved box only if the remote still identifies the destroyed box.
 Cloud operations retain the ownership rules in [runners.md](runners.md).
 
 Every extraction MUST migrate all affected callers in the same change.
-This includes TUI launch, app-server, web launch and reconnect, bridge, diagnostics, and relevant CLI commands.
+This includes TUI launch, web launch and reconnect, bridge, diagnostics, and relevant CLI commands.
 Old implementations and compatibility forwarding packages MUST be removed.
 Tests MUST exercise the extracted owner rather than preserve duplicate startup paths.
 
@@ -438,7 +437,7 @@ Stop retains its reader until final output is collected, the user releases the v
 Expiry releases local attachment and workspace interests while keeping collected output and the visible loss boundary.
 The terminal owner detaches before releasing its final workspace interest.
 Transient disconnection of one endpoint uses terminal lease recovery instead of immediate process termination on any endpoint.
-Every shared daemon remains available to TUI, web, app-server, and other clients.
+Every shared daemon remains available to TUI, web, and other clients.
 
 Only proven state invariants MAY move into shared Go code.
 Examples include ordered projection validation and pending-request resolution.
