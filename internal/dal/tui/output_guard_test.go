@@ -19,14 +19,14 @@ func (c testMachineCatalog) Endpoints() []Machine {
 
 func TestGuardInlineOutputStripsClearsAndKeepsSGRAndMarks(t *testing.T) {
 	t.Parallel()
-	in := "\x1b[1;31mok\x1b[0m\x1b[2J\x1b[3J\x1bc\x1b[H\x1b[1;1H\x1b[?1049h\x1b[?1049l\x1b]8;;https://example.com\x07link\x1b]8;;\x07\x1b[s\x1b[2;70H\x1b[u"
+	in := "\x1b[1;31mok\x1b[0m\x1b[2J\x1b[3J\x1bc\x1b[H\x1b[0H\x1b[0;0H\x1b[0;1H\x1b[1;0H\x1b[0;H\x1b[;0H\x1b[1;1H\x1b[0;0f\x1b[1;1f\x1b[?1049h\x1b[?1049l\x1b]8;;https://example.com\x07link\x1b]8;;\x07\x1b[s\x1b[2;70H\x1b[1;2H\x1b[10;1H\x1b[u"
 	got := guardInlineOutput(in)
-	for _, bad := range []string{"\x1b[2J", "\x1b[3J", "\x1bc", "\x1b[H", "\x1b[1;1H", "\x1b[?1049h", "\x1b[?1049l"} {
+	for _, bad := range []string{"\x1b[2J", "\x1b[3J", "\x1bc", "\x1b[H", "\x1b[0H", "\x1b[0;0H", "\x1b[0;1H", "\x1b[1;0H", "\x1b[0;H", "\x1b[;0H", "\x1b[1;1H", "\x1b[0;0f", "\x1b[1;1f", "\x1b[?1049h", "\x1b[?1049l"} {
 		if strings.Contains(got, bad) {
 			t.Fatalf("guardInlineOutput kept %q in %q", bad, got)
 		}
 	}
-	for _, keep := range []string{"\x1b[1;31mok\x1b[0m", "\x1b]8;;https://example.com\x07link\x1b]8;;\x07", "\x1b[s\x1b[2;70H\x1b[u"} {
+	for _, keep := range []string{"\x1b[1;31mok\x1b[0m", "\x1b]8;;https://example.com\x07link\x1b]8;;\x07", "\x1b[s\x1b[2;70H\x1b[1;2H\x1b[10;1H\x1b[u"} {
 		if !strings.Contains(got, keep) {
 			t.Fatalf("guardInlineOutput dropped %q from %q", keep, got)
 		}

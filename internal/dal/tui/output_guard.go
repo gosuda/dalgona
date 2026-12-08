@@ -65,11 +65,13 @@ func isForbiddenInlineCSI(params string, final byte) bool {
 }
 
 func isHomeCSI(params string) bool {
-	switch params {
-	case "", ";", "1", "1;", ";1", "1;1":
-		return true
-	}
-	return false
+	row, col, _ := strings.Cut(params, ";")
+	return isHomeCoord(row) && isHomeCoord(col)
+}
+
+func isHomeCoord(param string) bool {
+	trimmed := strings.TrimLeft(param, "0")
+	return trimmed == "" || trimmed == "1"
 }
 
 func isAltScreenCSI(params string) bool {
