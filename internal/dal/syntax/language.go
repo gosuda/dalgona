@@ -193,6 +193,18 @@ func ForPath(path string) (Language, bool) {
 	return Language{}, false
 }
 
+func Check(ctx context.Context, path string, src []byte) (Report, bool, error) {
+	lang, ok := ForPath(path)
+	if !ok {
+		return Report{}, false, nil
+	}
+	tree, report, err := lang.NewParser().parse(ctx, src)
+	if tree != nil {
+		tree.Release()
+	}
+	return report, true, err
+}
+
 func ByName(name string) (Language, bool) {
 	for _, l := range registry {
 		if l.name == name {
