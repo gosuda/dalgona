@@ -87,7 +87,7 @@ type server struct {
 	mu         sync.Mutex
 	watches    map[string]*watch
 	watchSlots int
-	procs      map[string]context.CancelFunc
+	procs      map[execProcKey]context.CancelFunc
 	pending    map[string]context.CancelFunc
 	threads    map[string]string
 	refused    map[string]struct{}

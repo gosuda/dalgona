@@ -5,6 +5,7 @@ import (
 	json "encoding/json/v2"
 	"maps"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,6 +143,7 @@ func TestCommandExecRefusesOutOfRangeLimits(t *testing.T) {
 	}{
 		{"timeoutMs -1 is negative", map[string]any{"timeoutMs": -1}, negativeTimeout},
 		{"timeoutMs -600000 is negative", map[string]any{"timeoutMs": -600000}, negativeTimeout},
+		{"timeoutMs exceeds max", map[string]any{"timeoutMs": int64(execMaxTimeoutMS) + 1}, "timeoutMs must not exceed 9223372036854"},
 		{"timeoutMs 0 is not negative", map[string]any{"timeoutMs": 0}, ""},
 		{"outputBytesCap -1 is outside 1 to 67108864", map[string]any{"outputBytesCap": -1}, outputCapRange},
 		{"outputBytesCap 0 is outside 1 to 67108864", map[string]any{"outputBytesCap": 0}, outputCapRange},
@@ -161,6 +163,58 @@ func TestCommandExecRefusesOutOfRangeLimits(t *testing.T) {
 			var response rpc.CommandExecResponse
 			c.ok("command/exec", params, &response)
 			expect(t, response.ExitCode == 3, "command that passed the limits", response)
+		})
+	}
+}
+
+func assertExecFails(t *testing.T, c *wireClient, method string, params any, want string) {
+	t.Helper()
+	m := c.call(method, params)
+	if m.Error == nil || m.Error.Code != -32602 || m.Error.Message != want {
+		t.Fatalf("%s: got error %+v result %s, want -32602 %q", method, m.Error, m.Result, want)
+	}
+}
+
+func TestCommandExecRejectsHardenedInputs(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	c := r.connect()
+	argv := []string{os.Args[0]}
+	execCases := []struct {
+		name   string
+		params map[string]any
+		want   string
+	}{
+		{"null arg in command", map[string]any{"command": []any{os.Args[0], nil}}, "command: expected a string"},
+		{"empty executable", map[string]any{"command": []string{""}}, "command[0] must not be empty"},
+		{"nul in command arg", map[string]any{"command": []string{os.Args[0], "bad\x00arg"}}, "command must not contain NUL"},
+		{"nul in cwd", map[string]any{"command": argv, "cwd": "/tmp/bad\x00dir"}, "cwd must not contain NUL"},
+		{"nul in processId", map[string]any{"command": argv, "processId": "bad\x00id"}, "processId must not contain NUL"},
+		{"overlong processId", map[string]any{"command": argv, "processId": strings.Repeat("x", rpc.IDLimit+1)}, "processId must not exceed 128 bytes"},
+		{"empty env name", map[string]any{"command": argv, "env": map[string]any{"": "v"}}, "env name must not be empty"},
+		{"equals in env name", map[string]any{"command": argv, "env": map[string]any{"A=B": "v"}}, "env name must not contain = or NUL"},
+		{"nul in env name", map[string]any{"command": argv, "env": map[string]any{"A\x00B": "v"}}, "env name must not contain = or NUL"},
+		{"nul in env value", map[string]any{"command": argv, "env": map[string]any{"KEY": "v\x00w"}}, "env value must not contain NUL"},
+		{"sandboxPolicy missing type", map[string]any{"command": argv, "sandboxPolicy": map[string]any{}}, "sandboxPolicy needs type"},
+		{"sandboxPolicy null type", map[string]any{"command": argv, "sandboxPolicy": map[string]any{"type": nil}}, "sandboxPolicy: type: expected a string"},
+	}
+	for _, tc := range execCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertExecFails(t, c, "command/exec", tc.params, tc.want)
+		})
+	}
+	terminateCases := []struct {
+		name   string
+		params map[string]any
+		want   string
+	}{
+		{"missing processId", map[string]any{}, "processId is required"},
+		{"empty processId", map[string]any{"processId": ""}, "processId is required"},
+		{"null processId", map[string]any{"processId": nil}, "processId: expected a string"},
+		{"nul in processId", map[string]any{"processId": "bad\x00id"}, "processId must not contain NUL"},
+	}
+	for _, tc := range terminateCases {
+		t.Run("terminate/"+tc.name, func(t *testing.T) {
+			assertExecFails(t, c, "command/exec/terminate", tc.params, tc.want)
 		})
 	}
 }
