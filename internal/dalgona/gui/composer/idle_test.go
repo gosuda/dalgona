@@ -15,6 +15,7 @@ import (
 func TestIdleComposerImagePreviewRequestsNoFrames(t *testing.T) {
 	sup, ready, h := newIdleComposerPreviewHarness(t)
 	h.press("V", key.ModShortcut)
+	h.awaitWake()
 	awaitPreviewWake(t, ready, "initial image outcome")
 	h.frame()
 	assertComposerIdleFrames(t, h, 5)
@@ -117,6 +118,7 @@ func TestComposerQueueFullErrWaitingRequestsNoPollingFrames(t *testing.T) {
 	saturateImageQueue(t, sup)
 
 	h.press("V", key.ModShortcut)
+	h.awaitWake()
 	if wake, woke := h.router.WakeupTime(); woke {
 		t.Fatalf("ErrWaiting image preview requested polling wakeup at %v", wake)
 	}
