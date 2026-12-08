@@ -10,8 +10,8 @@ import (
 	giofont "gioui.org/font"
 	"gioui.org/font/opentype"
 	"gioui.org/text"
+	"github.com/d2lang/d2/d2renderers/d2fonts"
 	"golang.org/x/image/math/fixed"
-	"oss.terrastruct.com/d2/d2renderers/d2fonts"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )

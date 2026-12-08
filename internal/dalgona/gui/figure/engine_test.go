@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/d2lang/d2/d2compiler"
 	"modernc.org/quickjs"
-	"oss.terrastruct.com/d2/d2compiler"
 )
 
 func renderWith(t *testing.T, e *engines, kind Kind, source string, theme Theme) (*List, error) {

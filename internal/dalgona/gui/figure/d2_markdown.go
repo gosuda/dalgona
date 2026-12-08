@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"oss.terrastruct.com/d2/lib/svg"
+	"github.com/d2lang/d2/lib/svg"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 )

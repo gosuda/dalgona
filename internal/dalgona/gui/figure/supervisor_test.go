@@ -1,8 +1,10 @@
 package figure
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -50,20 +52,50 @@ func awaitOutcome(t *testing.T, s *Supervisor, job uint64, limit time.Duration) 
 	}
 }
 
-func noncooperativeD2() string {
-	var b strings.Builder
-	for i := range GraphEdgeLimit {
-		fmt.Fprintf(&b, "n%d -> n%d\n", (i*7919)%GraphNodeLimit, (i*104729+13)%GraphNodeLimit)
+const testChildHangD2 = "--test-figure-child-hang-d2"
+
+func init() { testChildren[testChildHangD2] = hangD2Child }
+
+func hangD2Child() int {
+	c := &child{in: bufio.NewReader(os.Stdin), out: os.Stdout}
+	nonce, err := c.launch()
+	if err != nil {
+		return childExitInvalid
 	}
-	return b.String()
+	c.engines = newEngines(testFonts())
+	defer c.engines.close()
+	hello := &envelope{Type: messageHello, Version: ProtocolVersion, Engines: engineManifest(), Fonts: testFonts().manifest(), Nonce: nonce}
+	if writeFrame(c.out, hello, nil, ReplyFrameLimit) != nil {
+		return 1
+	}
+	return serveHangD2(c)
+}
+
+func serveHangD2(c *child) int {
+	for {
+		env, payload, err := readFrame(c.in, requestFrameLimit)
+		if errors.Is(err, io.EOF) {
+			return 0
+		}
+		if err != nil {
+			return childExitInvalid
+		}
+		if env.Type == messageRender && env.Kind == KindD2.String() {
+			time.Sleep(time.Hour)
+			return 0
+		}
+		if c.job(env, payload) != nil {
+			return 1
+		}
+	}
 }
 
 func TestSupervisorKillsDiagramAtDeadlineAndStaysResponsive(t *testing.T) {
-	s := newTestSupervisor(t)
+	s := newTestSupervisor(t, testChildHangD2)
 	awaitRendered(t, s, `<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"/>`)
 	first := s.worker
 	started := time.Now()
-	slow, _, err := s.Render(figureRequestOf(KindD2, noncooperativeD2()))
+	slow, _, err := s.Render(figureRequestOf(KindD2, "a -> b\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

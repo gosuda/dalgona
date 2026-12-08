@@ -913,7 +913,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Source Code Pro (OFL-1.1)
 
-The native desktop client embeds `d2renderers/d2fonts/ttf/SourceCodePro-Regular.ttf`, font version 2.038, and `SourceCodePro-Bold.ttf`, font version 1.018, from the Go module `oss.terrastruct.com/d2` v0.7.2 as the weights 400 and 700 in `internal/dalgona/gui/platform/fontfaces`. `just desktop-fonts` copies the bytes without change, so the faces keep the Reserved Font Name. `fontfaces/SHA256SUMS` records their digests, and `fontfaces/SourceCodePro-OFL.txt` holds the licence text next to the faces.
+The native desktop client embeds `d2renderers/d2fonts/ttf/SourceCodePro-Regular.ttf`, font version 2.038, and `SourceCodePro-Bold.ttf`, font version 1.018, from the Go module `github.com/d2lang/d2` v0.10.1 as the weights 400 and 700 in `internal/dalgona/gui/platform/fontfaces`. `just desktop-fonts` copies the bytes without change, so the faces keep the Reserved Font Name. `fontfaces/SHA256SUMS` records their digests, and `fontfaces/SourceCodePro-OFL.txt` holds the licence text next to the faces.
 
 ```text
 Copyright 2010 - 2020 Adobe Systems Incorporated (http://www.adobe.com/), with Reserved Font Name 'Source'.
@@ -2610,4 +2610,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+```
+
+## github.com/d2lang/d2 v0.10.1 (MPL-2.0)
+
+`github.com/d2lang/d2` v0.10.1 is used for native Go D2 diagram compilation, SVG generation, and ASCII layout. Source code for this module is available at https://github.com/d2lang/d2 under the Mozilla Public License Version 2.0.
+
+```text
+Copyright 2022 Terrastruct Inc.
+
+Mozilla Public License Version 2.0
+==================================
+
+This Source Code Form is subject to the terms of the Mozilla Public
+License, v. 2.0. If a copy of the MPL was not distributed with this
+file, You can obtain one at http://mozilla.org/MPL/2.0/.
 ```

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"oss.terrastruct.com/d2/d2compiler"
-	"oss.terrastruct.com/d2/lib/log"
+	"github.com/d2lang/d2/d2compiler"
+	"github.com/d2lang/d2/lib/log"
 )
 
 func runsWith(l *List, keep func(TextRun) bool) []TextRun {
