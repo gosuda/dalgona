@@ -123,9 +123,9 @@ func (m *model) updateTerminal(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
-	m.screen.width = msg.Width
-	m.screen.height = msg.Height
-	m.input.composer.SetWidth(msg.Width)
+	m.screen.width = max(msg.Width, 0)
+	m.screen.height = max(msg.Height, 0)
+	m.input.composer.SetWidth(m.screen.width)
 	m.fitReview()
 	if p := m.settings; p != nil && p.saveErr != "" && !p.saveErrPrinted {
 		p.saveErrPrinted = m.commitOverflow(p.saveErr, p.saveErr, true)
@@ -134,7 +134,7 @@ func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
 		m.commitOverflowNotice()
 	}
 	if m.out.printing {
-		m.out.frozen = m.presentedDock()
+		m.out.frozen = m.withFrameMeta(m.liveFrame())
 	}
 }
 
@@ -428,7 +428,7 @@ func (m *model) quit() {
 	m.closeReview()
 	m.leaving = true
 	m.quitting = true
-	m.commit("exit", []string{m.exitLine()})
+	m.guardCommit("exit", []string{m.exitLine()})
 }
 
 func (m *model) exitLine() string {
@@ -559,9 +559,14 @@ func (m model) View() tea.View {
 }
 
 func (m model) rawFrame() tea.View {
-	switch {
-	case m.out.printing:
+	if m.out.printing {
 		return m.out.frozen
+	}
+	return m.liveFrame()
+}
+
+func (m model) liveFrame() tea.View {
+	switch {
 	case m.leaving:
 		view := tea.NewView(" ")
 		view.ProgramStatus = &tea.ProgramStatus{State: tea.ProgramStateIdle}
@@ -580,14 +585,12 @@ func (m model) rawFrame() tea.View {
 		if m.caretLanding() {
 			view.Cursor.X, view.Cursor.Y = 0, 0
 		}
-		view.Content = m.screen.emit(view.Content) + m.markOverlay()
+		view.Content = guardInlineOutput(m.screen.emit(view.Content)) + m.markOverlay()
 		return view
 	}
 }
 
-func (m model) presentedDock() tea.View {
-	view := m.dockView()
-	view.Content = m.screen.emit(view.Content)
+func (m model) withFrameMeta(view tea.View) tea.View {
 	view.MouseMode = tea.MouseModeNone
 	if !m.leaving && (m.review != nil || m.list != nil) {
 		view.MouseMode = tea.MouseModeCellMotion
@@ -598,12 +601,7 @@ func (m model) presentedDock() tea.View {
 }
 
 func (m model) frame() tea.View {
-	view := m.rawFrame()
-	view.MouseMode = tea.MouseModeNone
-	if !m.leaving && (m.review != nil || m.list != nil) {
-		view.MouseMode = tea.MouseModeCellMotion
-	}
-	return view
+	return m.withFrameMeta(m.rawFrame())
 }
 
 func (m *model) noticef(format string, args ...any) {
@@ -632,7 +630,7 @@ func (m *model) commitOverflow(text, line string, failed bool) bool {
 	if failed {
 		paint = func(part string) string { return m.screen.theme.paintBold(roleFailedText, part) }
 	}
-	m.commit(fmt.Sprintf("note:%d", m.noticeN), append(m.gutterRows(text, paint), ""))
+	m.guardCommit(fmt.Sprintf("note:%d", m.noticeN), append(m.gutterRows(text, paint), ""))
 	m.noticeN++
 	return true
 }

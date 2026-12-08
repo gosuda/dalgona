@@ -228,7 +228,7 @@ func (m *model) applyAdvisorNote(params jsontext.Value) error {
 	if m.acceptThread(event.ThreadID) {
 		m.out.seq++
 		key := fmt.Sprintf("advisor:%s:%d", event.ThreadID, m.out.seq)
-		m.commit(key, m.renderAdvisorCard(event.Advisor, event.Severity, event.Note))
+		m.guardCommit(key, m.renderAdvisorCard(event.Advisor, event.Severity, event.Note))
 	}
 	return nil
 }
@@ -447,7 +447,7 @@ func (m *model) applyItemStarted(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	if !m.acceptThread(event.ThreadID) || m.otherTurn(event.TurnID) {
+	if !m.acceptTurnEvent(event.ThreadID, event.TurnID) {
 		return nil
 	}
 	live := m.liveItem(event.ThreadID, event.TurnID, event.Item.ID)
@@ -467,7 +467,7 @@ func (m *model) applyItemCompleted(completed *itemCompletion) error {
 	}
 	event := completed.event
 	m.forgetPatch(patchKey{event.ThreadID, event.Item.ID})
-	if !m.acceptThread(event.ThreadID) || m.otherTurn(event.TurnID) {
+	if !m.acceptTurnEvent(event.ThreadID, event.TurnID) {
 		return nil
 	}
 	live := m.liveItem(event.ThreadID, event.TurnID, event.Item.ID)
@@ -534,7 +534,7 @@ func (m *model) applyDelta(method string, params jsontext.Value) error {
 	if err := delta.decode(params); err != nil {
 		return err
 	}
-	if !m.acceptThread(delta.threadID) || m.otherTurn(delta.turnID) {
+	if !m.acceptTurnEvent(delta.threadID, delta.turnID) {
 		return nil
 	}
 	kind := deltaType(method)
@@ -598,7 +598,7 @@ func (m *model) applyPlan(params jsontext.Value) error {
 		m.live.planN = 0
 	}
 	m.live.plan = event.Plan
-	m.commit(fmt.Sprintf("plan:%s:%d", event.TurnID, m.live.planN), m.planLines(event.Plan))
+	m.guardCommit(fmt.Sprintf("plan:%s:%d", event.TurnID, m.live.planN), m.planLines(event.Plan))
 	m.live.planN++
 	return nil
 }
@@ -608,7 +608,7 @@ func (m *model) applyRetryWait(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	if !m.acceptThread(event.ThreadID) || m.otherTurn(event.TurnID) {
+	if !m.acceptTurnEvent(event.ThreadID, event.TurnID) {
 		return nil
 	}
 	m.live.retryUntil = time.Time{}
@@ -674,6 +674,10 @@ func (m *model) acceptThread(id string) bool {
 		m.setThread(id)
 	}
 	return id == m.thread.id
+}
+
+func (m *model) acceptTurnEvent(threadID, turnID string) bool {
+	return m.acceptThread(threadID) && !m.otherTurn(turnID)
 }
 
 func (m *model) setThread(id string) {

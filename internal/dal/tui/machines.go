@@ -306,7 +306,7 @@ func (m *machineModel) machineUnavailable(s *machineSession, cause error) {
 	view.conn.lost = s.phaseMessage(cause)
 	view.noticef("%s", view.conn.lost)
 	if phase := view.conn.machinePhase; !view.out.started && (cause != nil || phase == "offline") {
-		view.commit("machine:"+phase, []string{view.conn.lost})
+		view.guardCommit("machine:"+phase, []string{view.conn.lost})
 	}
 }
 
@@ -388,7 +388,12 @@ func (m *machineModel) selectMachine(machine Machine) tea.Cmd {
 	previous := m.active
 	m.active = to
 	m.syncPin(previous)
-	view.out.pending = append([]string{"── " + view.conn.machine + " ──"}, view.out.pending...)
+	banner := guardInlineLine("── " + sanitizeText(view.conn.machine) + " ──")
+	if view.review != nil && len(view.out.held) > 0 {
+		view.out.held = append([]heldCommit{{lines: []string{banner}}}, view.out.held...)
+	} else {
+		view.out.pending = append([]string{banner}, view.out.pending...)
+	}
 	view.emitStatus()
 	return m.refreshDock()
 }

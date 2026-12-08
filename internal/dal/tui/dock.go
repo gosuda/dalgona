@@ -33,7 +33,7 @@ func (m *model) dock() ([]string, int, int) {
 	if showBand {
 		lines = append(lines, m.screen.fit(m.bandRow(), terminalWidth(m.screen.width)))
 	}
-	return lines, row, col
+	return guardCommitLines(lines), row, col
 }
 
 func dockLineTotal(rowCount, panelCount int, showBand, showLive bool) int {

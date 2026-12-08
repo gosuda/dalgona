@@ -36,6 +36,9 @@ func (m *model) now() time.Time {
 }
 
 func (m *model) turnLive() bool {
+	if m.leaving {
+		return false
+	}
 	switch m.thread.state {
 	case stateRunning, stateAwaitingApproval, stateAwaitingInput:
 		return true
