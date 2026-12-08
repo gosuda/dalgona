@@ -53,13 +53,17 @@ function thread(id: string, turns: JsonValue): Record<string, JsonValue> {
 	};
 }
 
+function asObject<T extends object>(value: unknown): value is T {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function threadListPage(
 	params: JsonValue,
 	rows: readonly JsonValue[],
 ): JsonValue {
 	const offset =
-		typeof params === "object" && params !== null && "cursor" in params
-			? Number(params["cursor"])
+		asObject<{ readonly cursor?: JsonValue }>(params) && "cursor" in params
+			? Number(params.cursor)
 			: 0;
 	const end = offset + 100;
 	return {
@@ -255,8 +259,8 @@ function configFixture(): { read: Answer; write: Answer } {
 	});
 	const write: Answer = (params) => {
 		const edits =
-			typeof params === "object" && params !== null && "edits" in params
-				? params["edits"]
+			asObject<{ readonly edits?: JsonValue }>(params) && "edits" in params
+				? params.edits
 				: null;
 		if (Array.isArray(edits)) {
 			for (const edit of edits) {

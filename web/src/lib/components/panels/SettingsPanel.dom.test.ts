@@ -54,9 +54,16 @@ class RecordingPort implements RpcPort {
 	close(): void {}
 }
 
-function isRecord(
-	value: JsonValue,
-): value is { readonly [key: string]: JsonValue } {
+interface RawEditsParams {
+	readonly edits?: JsonValue;
+}
+
+interface RawEdit {
+	readonly keyPath?: JsonValue;
+	readonly value?: JsonValue;
+}
+
+function isRecord<T extends object>(value: unknown): value is T {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -65,14 +72,14 @@ function isList(value: JsonValue | undefined): value is readonly JsonValue[] {
 }
 
 function editsOf(params: JsonValue): { keyPath: string; value: JsonValue }[] {
-	if (!isRecord(params)) return [];
-	const edits = params["edits"];
+	if (!isRecord<RawEditsParams>(params)) return [];
+	const { edits } = params;
 	if (!isList(edits)) return [];
 	return edits.flatMap((edit) => {
-		if (!isRecord(edit)) return [];
-		const keyPath = edit["keyPath"];
+		if (!isRecord<RawEdit>(edit)) return [];
+		const { keyPath, value } = edit;
 		if (typeof keyPath !== "string") return [];
-		return [{ keyPath, value: edit["value"] ?? null }];
+		return [{ keyPath, value: value ?? null }];
 	});
 }
 

@@ -168,10 +168,11 @@ describe("file completion across threads", () => {
 					case "thread/resume": {
 						const thread = threads.find(
 							({ id }) =>
-								params !== null &&
 								typeof params === "object" &&
+								params !== null &&
+								!Array.isArray(params) &&
 								"threadId" in params &&
-								params["threadId"] === id,
+								(params as { readonly threadId?: unknown }).threadId === id,
 						);
 						if (!thread) throw new Error("unknown thread");
 						return parse({

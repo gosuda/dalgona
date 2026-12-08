@@ -115,7 +115,7 @@ describe("diagram fences", () => {
 	test.each(["mermaid", "d2", "nomnoml", "svg"])(
 		"emits a sanitized placeholder for %s",
 		(lang) => {
-			const root = parse("```" + lang + "\na --> b\n```");
+			const root = parse(`\`\`\`${lang}\na --> b\n\`\`\``);
 			const block = root.querySelector("pre.diagram");
 			expect(block).not.toBeNull();
 			expect(block?.className).toContain(`language-${lang}`);

@@ -211,8 +211,11 @@ function baseAnswers(): Record<string, (params: JsonValue) => unknown> {
 		"dalgona/advisor/status": () => [],
 		"thread/resume": (params) => {
 			const id =
-				typeof params === "object" && params !== null && "threadId" in params
-					? String(params["threadId"])
+				typeof params === "object" &&
+				params !== null &&
+				!Array.isArray(params) &&
+				"threadId" in params
+					? String((params as { readonly threadId?: unknown }).threadId)
 					: "t1";
 			return {
 				thread: {
@@ -783,8 +786,11 @@ describe("history under churn", () => {
 		const made = await connectedWithThread({
 			"thread/resume": (params) => {
 				const id =
-					typeof params === "object" && params !== null && "threadId" in params
-						? String(params["threadId"])
+					typeof params === "object" &&
+					params !== null &&
+					!Array.isArray(params) &&
+					"threadId" in params
+						? String((params as { readonly threadId?: unknown }).threadId)
 						: "t1";
 				const text = id === "t2" ? "from two" : "hi";
 				return {

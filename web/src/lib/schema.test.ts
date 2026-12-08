@@ -669,7 +669,7 @@ describe("codex schema conformance", () => {
 	});
 
 	it("the login start parser rejects a variant missing a required member", () => {
-		const fixtures: readonly JsonObject[] = [
+		const fixtures: readonly (JsonObject & { readonly type: string })[] = [
 			{ type: "apiKey" },
 			{ type: "chatgpt", loginId: "login-1", authUrl: "https://auth.test/a" },
 			{
@@ -683,12 +683,12 @@ describe("codex schema conformance", () => {
 		const variants = schemaTitled(codexSchemas, "LoginAccountResponse").oneOf;
 		const sizes = new Set((variants ?? []).map((v) => v.required?.length));
 		for (const fixture of fixtures) {
-			expect(validate(fixture), String(fixture["type"])).toBe(true);
+			expect(validate(fixture), String(fixture.type)).toBe(true);
 			expect(parseLoginStartResponse(fixture)).toEqual(fixture);
 			const keys = Object.keys(fixture);
-			expect(sizes.has(keys.length), String(fixture["type"])).toBe(true);
+			expect(sizes.has(keys.length), String(fixture.type)).toBe(true);
 			for (const key of keys) {
-				const label = `${String(fixture["type"])} without ${key}`;
+				const label = `${String(fixture.type)} without ${key}`;
 				expect(
 					thrownBy(() => parseLoginStartResponse(without(fixture, key))),
 					label,

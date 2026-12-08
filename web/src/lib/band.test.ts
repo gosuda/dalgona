@@ -31,9 +31,9 @@ describe("band glyphs", () => {
 	});
 
 	test("approval glyphs are the ask, auto and yolo code points", () => {
-		expectGlyph(approvalGlyphs["ask"], 0xf0e47);
-		expectGlyph(approvalGlyphs["auto"], 0xf167a);
-		expectGlyph(approvalGlyphs["yolo"], 0xf0238);
+		expectGlyph(approvalGlyphs.ask, 0xf0e47);
+		expectGlyph(approvalGlyphs.auto, 0xf167a);
+		expectGlyph(approvalGlyphs.yolo, 0xf0238);
 	});
 });
 
