@@ -17,27 +17,43 @@ type magicSection struct {
 }
 
 var (
-	magicPathHeaderRE = regexp.MustCompile(`^# +(\S.*?)\s*$`)
-	magicFenceRE      = regexp.MustCompile("^\\s*```")
+	magicPathHeaderRE   = regexp.MustCompile(`^# +(\S.*?)\s*$`)
+	magicSectionFenceRE = regexp.MustCompile("^[\t ]*(`{3,}|~{3,})(.*)$")
 )
+
+func updateMagicFence(line, openFence string) string {
+	m := magicSectionFenceRE.FindStringSubmatch(line)
+	if m == nil {
+		return openFence
+	}
+	marker, info := m[1], strings.TrimSpace(m[2])
+	if openFence == "" {
+		if marker[0] == '`' && strings.Contains(info, "`") {
+			return ""
+		}
+		return marker
+	}
+	if strings.HasPrefix(marker, openFence) && info == "" {
+		return ""
+	}
+	return openFence
+}
 
 func splitMagicSections(input string) ([]magicRun, string) {
 	normalized := strings.ReplaceAll(input, "\r\n", "\n")
 	var runs []magicRun
 	var outside strings.Builder
 	current := -1
-	fenced := false
+	openFence := ""
 	for line := range strings.SplitSeq(normalized, "\n") {
-		if !fenced {
+		if openFence == "" {
 			if m := magicPathHeaderRE.FindStringSubmatch(line); m != nil {
 				runs = append(runs, magicRun{path: m[1]})
 				current = len(runs) - 1
 				continue
 			}
 		}
-		if magicFenceRE.MatchString(line) {
-			fenced = !fenced
-		}
+		openFence = updateMagicFence(line, openFence)
 		if current >= 0 {
 			runs[current].text += line + "\n"
 		} else {

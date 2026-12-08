@@ -54,8 +54,6 @@ type magicSession struct {
 	baseContent  string
 	baseChange   string
 	beforeParses bool
-	attempts     map[string]string
-	succeeded    map[string]bool
 }
 
 type magicViewState struct {
@@ -64,9 +62,11 @@ type magicViewState struct {
 	rawWorking        []byte
 	rawDesynced       bool
 	applied           []appliedReplace
-	inspected         bool
+	acted             bool
 	failedReplacement bool
 	lastFeedback      string
+	attempts          map[string]string
+	succeeded         map[string]bool
 	messages          []model.Message
 }
 
@@ -132,6 +132,9 @@ func (e Editor) stageMagicGroup(applyCtx, parentCtx context.Context, group fileG
 	after, err := sess.run(applyCtx, parentCtx, viewLimit)
 	if err != nil {
 		return nil, err
+	}
+	if len(after) > magicMaxDraftBytes {
+		return nil, reasoned(tool.ReasonResourceLimit, fmt.Errorf("patch: %s exceeds 16 MiB after edit", group.display))
 	}
 	if target.exists && bytes.Equal(target.before, after) {
 		return nil, nil
@@ -219,8 +222,6 @@ func (e Editor) newMagicSession(ctx context.Context, env tool.Env, path, change 
 		baseContent:  baseContent,
 		baseChange:   baseChange,
 		beforeParses: beforeParses,
-		attempts:     make(map[string]string),
-		succeeded:    make(map[string]bool),
 	}, nil
 }
 
@@ -242,6 +243,8 @@ func (s *magicSession) newViewState(view magicFileView) *magicViewState {
 		session:    s,
 		working:    s.baseContent,
 		rawWorking: bytes.Clone(s.before),
+		attempts:   make(map[string]string),
+		succeeded:  make(map[string]bool),
 		messages: []model.Message{{
 			Role: "user",
 			Text: renderApplyRequest(s.path, s.baseChange, view, s.exists),
@@ -343,7 +346,7 @@ func (v *magicViewState) handleTextReply(ctx context.Context, reply model.Messag
 }
 
 func (v *magicViewState) handleRefusalReply(rawReason string, canWiden bool) turnOutcome {
-	if !v.inspected && len(v.applied) == 0 && canWiden {
+	if !v.acted && canWiden {
 		return turnOutcome{widen: true}
 	}
 	reason := strings.TrimSpace(rawReason)
@@ -429,6 +432,9 @@ type callStep struct {
 }
 
 func (v *magicViewState) runSingleToolCall(call model.ToolCall, repairedCall *model.ToolCall) callStep {
+	if isApplyToolName(call.Name) {
+		v.acted = true
+	}
 	args, repaired, argErr := normalizeApplyArguments(call.Name, call.Args)
 	if argErr != "" {
 		return callStep{result: magicToolResult(call, argErr, true), failed: call.Name != "read" && call.Name != "search"}
@@ -449,14 +455,12 @@ func (v *magicViewState) execOneCall(call model.ToolCall, args normalizedArgs) (
 		if errMsg != "" {
 			return magicToolResult(call, errMsg, true), false, false
 		}
-		v.inspected = true
 		return magicToolResult(call, text, false), false, false
 	case "search":
 		text, errMsg := searchBuffer(v.working, args.query)
 		if errMsg != "" {
 			return magicToolResult(call, errMsg, true), false, false
 		}
-		v.inspected = true
 		return magicToolResult(call, text, false), false, false
 	default:
 		return magicToolResult(call, "Available tools: replace, read, search.", true), false, true
@@ -465,22 +469,44 @@ func (v *magicViewState) execOneCall(call model.ToolCall, args normalizedArgs) (
 
 func (v *magicViewState) execReplaceCall(call model.ToolCall, in replaceInput) (model.ToolResult, bool, bool) {
 	key := replaceAttemptKey(in)
-	if v.session.succeeded[key] {
+	if v.succeeded[key] {
 		return magicToolResult(call, "This exact replace was already applied. Do not repeat it.", true), false, false
 	}
-	if prevErr, failedBefore := v.session.attempts[key]; failedBefore {
+	if prevErr, failedBefore := v.attempts[key]; failedBefore {
 		return magicToolResult(call, "This exact replace already failed: "+prevErr, true), false, true
 	}
 	outcome, errMsg := applyReplace(v.working, in)
 	if errMsg != "" {
-		v.session.attempts[key] = errMsg
+		v.attempts[key] = errMsg
 		return magicToolResult(call, errMsg, true), false, true
 	}
-	v.session.succeeded[key] = true
+	if v.exceedsEncodedLimit(outcome.content) {
+		errMsg = "Replacement exceeds the 16 MiB draft limit."
+		v.attempts[key] = errMsg
+		return magicToolResult(call, errMsg, true), false, true
+	}
+	v.succeeded[key] = true
 	v.working = outcome.content
 	v.applied = append(v.applied, outcome.step)
 	v.applyRawStep(outcome.step)
 	return magicToolResult(call, outcome.message, false), true, false
+}
+
+func (v *magicViewState) exceedsEncodedLimit(working string) bool {
+	text := working
+	if v.session.masker != nil {
+		if restored, err := v.session.masker.UnmaskStrict(working); err == nil {
+			text = restored
+		}
+	}
+	size := len(text)
+	if v.session.doc.bom {
+		size += 3
+	}
+	if v.session.doc.dominantCRLF {
+		size += strings.Count(text, "\n")
+	}
+	return size > magicMaxDraftBytes
 }
 
 func (v *magicViewState) applyRawStep(step appliedReplace) {
@@ -510,11 +536,8 @@ func spliceRawBytes(path string, raw []byte, dominantCRLF bool, step appliedRepl
 		return nil, false
 	}
 	matches := exactMatches(string(curDoc.view), step.old)
-	if len(matches) == 0 {
+	if len(matches) == 0 || (!step.all && len(matches) != 1) {
 		return nil, false
-	}
-	if !step.all {
-		matches = matches[:1]
 	}
 	body := []byte(step.replacement)
 	if dominantCRLF {
@@ -540,10 +563,20 @@ func (v *magicViewState) finishDraft(ctx context.Context) ([]byte, string, error
 	if syntaxMsg, err := v.checkSyntaxRegression(ctx, candidate); err != nil || syntaxMsg != "" {
 		return nil, syntaxMsg, err
 	}
-	if v.rawDesynced {
-		return renderDocumentBytes(v.session.doc, candidate), "", nil
+	after := v.stagedBytes(candidate)
+	if len(after) > magicMaxDraftBytes {
+		return nil, "", reasoned(tool.ReasonResourceLimit, fmt.Errorf("patch: %s exceeds 16 MiB after edit", v.session.path))
 	}
-	return v.rawWorking, "", nil
+	return after, "", nil
+}
+
+func (v *magicViewState) stagedBytes(candidate string) []byte {
+	if !v.rawDesynced {
+		if curDoc, err := decodeDocument(v.session.path, v.rawWorking); err == nil && string(curDoc.view) == candidate {
+			return v.rawWorking
+		}
+	}
+	return renderDocumentBytes(v.session.doc, candidate)
 }
 
 func (v *magicViewState) unmaskedCandidate() (string, error) {

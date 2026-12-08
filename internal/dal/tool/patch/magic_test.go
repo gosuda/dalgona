@@ -813,3 +813,158 @@ func TestMagicParseErrorNamesStyle(t *testing.T) {
 		t.Fatalf("parse error = %v", err)
 	}
 }
+
+type contextualMasker struct{}
+
+func (contextualMasker) Mask(text string) string {
+	return strings.ReplaceAll(text, "Bearer tok-secret-value", "Bearer {{secret:pattern0:1}}")
+}
+
+func (contextualMasker) Unmask(text string) string {
+	return strings.ReplaceAll(text, "{{secret:pattern0:1}}", "tok-secret-value")
+}
+
+func (contextualMasker) UnmaskStrict(text string) (string, error) {
+	return contextualMasker{}.Unmask(text), nil
+}
+
+func TestMagicContextualMaskerNeverCorruptsRawBytes(t *testing.T) {
+	src := "raw = \"tok-secret-value\"\nauth = \"Bearer tok-secret-value\"\n"
+	want := "raw = \"tok-secret-value\"\nauth = \"Bearer rotated\"\n"
+	for _, tc := range []struct {
+		name string
+		call model.ToolCall
+	}{
+		{"single", replaceCall("{{secret:pattern0:1}}", "rotated")},
+		{"replace_all", rawCall("replace", `{"old_string":"{{secret:pattern0:1}}","new_string":"rotated","replace_all":true}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, cwd := editTestEnv(t)
+			env.Masker = contextualMasker{}
+			writeFixture(t, cwd, "auth.conf", src)
+			completer := &scriptedCompleter{t: t, turns: []scriptedTurn{toolTurn(tc.call), textTurn("DONE")}}
+			if err := applyMagic(t, env, completer, "# auth.conf\n- rotate bearer token"); err != nil {
+				t.Fatal(err)
+			}
+			if got := readFixture(t, cwd, "auth.conf"); got != want {
+				t.Fatalf("file = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestMagicCannotDoesNotWidenAfterFailedToolCall(t *testing.T) {
+	source := longMagicSource(50)
+	for _, tc := range []struct {
+		name string
+		call model.ToolCall
+	}{
+		{"failed replace", replaceCall("nonexistent_symbol_xyz", "x")},
+		{"failed read", rawCall("read", `{"start_line":99999,"end_line":99999}`)},
+		{"failed search", rawCall("search", `{"query":""}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, cwd := editTestEnv(t)
+			writeFixture(t, cwd, "sample.ts", source)
+			completer := &scriptedCompleter{t: t, turns: []scriptedTurn{
+				toolTurn(tc.call),
+				textTurn("CANNOT: target missing"),
+			}}
+			err := applyMagic(t, env, completer, "# sample.ts\n- In `step30()`, replace `return doubled - 30;` with `return doubled + 30;`.")
+			if err == nil || !strings.Contains(err.Error(), "target missing") {
+				t.Fatalf("refusal = %v", err)
+			}
+			if len(completer.requests) != 2 {
+				t.Fatalf("requests = %d, want 2 (no widening after tool call)", len(completer.requests))
+			}
+		})
+	}
+}
+
+func TestMagicRefusesCRLFAndBOMDraftOverflow(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		initial string
+		newText string
+	}{
+		{"crlf", "a\r\n", strings.Repeat("a\n", 8_000_000)},
+		{"bom", "\ufeffa\n", strings.Repeat("x", 16<<20)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env, cwd := editTestEnv(t)
+			writeFixture(t, cwd, "big.txt", tc.initial)
+			completer := &scriptedCompleter{t: t, turns: []scriptedTurn{
+				toolTurn(replaceCall("a\n", tc.newText)),
+				textTurn("CANNOT: draft exceeds limit"),
+			}}
+			err := applyMagic(t, env, completer, "# big.txt\n- grow file")
+			if err == nil {
+				t.Fatal("expected overflow refusal, got nil")
+			}
+			requireContains(t, lastText(completer.requests[1]), "16 MiB")
+			if got := readFixture(t, cwd, "big.txt"); got != tc.initial {
+				t.Fatalf("overflow wrote %d bytes", len(got))
+			}
+		})
+	}
+}
+
+type expandingMasker struct{ secret string }
+
+func (m expandingMasker) Mask(text string) string {
+	return strings.ReplaceAll(text, m.secret, "{{secret:big:1}}")
+}
+
+func (m expandingMasker) Unmask(text string) string {
+	return strings.ReplaceAll(text, "{{secret:big:1}}", m.secret)
+}
+
+func (m expandingMasker) UnmaskStrict(text string) (string, error) {
+	return m.Unmask(text), nil
+}
+
+func TestMagicRefusesUnmaskedDraftOverflow(t *testing.T) {
+	env, cwd := editTestEnv(t)
+	big := strings.Repeat("s", 10<<20)
+	env.Masker = expandingMasker{secret: big}
+	src := "a = " + big + "\n"
+	writeFixture(t, cwd, "bigsec.txt", src)
+	completer := &scriptedCompleter{t: t, turns: []scriptedTurn{
+		toolTurn(replaceCall("a = {{secret:big:1}}\n", "a = {{secret:big:1}}\nb = {{secret:big:1}}\n")),
+		textTurn("CANNOT: expanded draft exceeds limit"),
+	}}
+	if err := applyMagic(t, env, completer, "# bigsec.txt\n- duplicate line"); err == nil {
+		t.Fatal("expected unmasked overflow refusal, got nil")
+	}
+	requireContains(t, lastText(completer.requests[1]), "16 MiB")
+	if got := readFixture(t, cwd, "bigsec.txt"); got != src {
+		t.Fatalf("overflow wrote %d bytes", len(got))
+	}
+}
+
+func TestParseMagicInputHandlesTildeAndNestedFences(t *testing.T) {
+	quad := "````"
+	triple := "```"
+	input := "# doc.md\n- Add fenced examples:\n" + quad + "markdown\n" + triple + "sh\n# comment inside nested fence\necho hi\n" + triple + "\n" + quad + "\n~~~sh\n# comment inside tilde fence\n~~~\nInline " + triple + "code" + triple + " mention.\n# next.ts\n- Update next.\n"
+	sections, err := parseMagicInput(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sections) != 2 || sections[0].path != "doc.md" || sections[1].path != "next.ts" {
+		t.Fatalf("sections = %+v, want doc.md and next.ts", sections)
+	}
+	requireContains(t, sections[0].change, "# comment inside nested fence")
+	requireContains(t, sections[0].change, "# comment inside tilde fence")
+}
+
+func TestMagicRejectsGluedJSONWithTrailingGarbage(t *testing.T) {
+	for _, raw := range []string{
+		`{"old_string":"a","new_string":"b"}{"old_string":"a","new_string":"b"} GARBAGE`,
+		`{"old_string":"a","new_string":"b"}{"old_string":"a","new_string":"b"},`,
+	} {
+		_, repaired, msg := normalizeApplyArguments("replace", jsontext.Value(raw))
+		if repaired || msg == "" {
+			t.Fatalf("normalizeApplyArguments(%q) = (repaired=%v, msg=%q), want rejection", raw, repaired, msg)
+		}
+	}
+}

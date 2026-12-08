@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"reflect"
 	"regexp"
@@ -188,8 +190,11 @@ func firstEqualJSONObject(raw string) (jsontext.Value, bool) {
 	count := 0
 	for {
 		val, err := dec.ReadValue()
-		if err != nil {
+		if errors.Is(err, io.EOF) {
 			break
+		}
+		if err != nil {
+			return nil, false
 		}
 		var decoded map[string]any
 		if json.Unmarshal(val, &decoded) != nil || decoded == nil {
@@ -202,11 +207,7 @@ func firstEqualJSONObject(raw string) (jsontext.Value, bool) {
 		}
 		count++
 	}
-	if count < 2 {
-		return nil, false
-	}
-	_, err := dec.ReadToken()
-	return firstRaw, err != nil
+	return firstRaw, count >= 2
 }
 
 func canonicalObjectJSON(object map[string]jsontext.Value) jsontext.Value {
