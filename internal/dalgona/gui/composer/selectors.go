@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
@@ -82,6 +83,19 @@ func (q *quickSelectors) close() { q.open = selectorNone }
 
 func (q *quickSelectors) isOpen() bool { return q.open != selectorNone }
 
+func readEscapeKey(gtx layout.Context) bool {
+	pressed := false
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
+		if !ok {
+			return pressed
+		}
+		if k, isKey := ev.(key.Event); isKey && k.State == key.Press {
+			pressed = true
+		}
+	}
+}
+
 func (q *quickSelectors) settle(d *Dock, env frame) {
 	if q.pendingCall == "" {
 		return
@@ -122,6 +136,10 @@ func (q *quickSelectors) update(gtx layout.Context, d *Dock, env frame) {
 		}
 	}
 	if q.open == selectorNone {
+		return
+	}
+	if readEscapeKey(gtx) {
+		q.close()
 		return
 	}
 	options := selectorOptions(q.open, st)

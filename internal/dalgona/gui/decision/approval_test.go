@@ -372,6 +372,24 @@ func TestOptionalDeclineNoteDeclinesAndSteers(t *testing.T) {
 	}
 }
 
+func TestDeclineNoteEscapeClosesFieldWithoutCancellingApproval(t *testing.T) {
+	h := newHarness(t)
+	sc := sceneWith(thread(request("r1", methodCommand, 1, commandParams)))
+	h.frame(sc)
+	h.frame(sc)
+	h.click(declineToggleLabel, semantic.Button)
+	h.frame(sc)
+	h.frame(sc)
+	h.press(key.NameEscape)
+	h.frame(sc)
+	if len(h.submitted) != 0 {
+		t.Fatalf("Escape in decline note submitted %v, want only field close", h.submitted)
+	}
+	if !h.shows(declineToggleLabel) {
+		t.Fatalf("Escape did not collapse decline note back to %q", declineToggleLabel)
+	}
+}
+
 func TestDecisionEnterMotionSettlesToZeroIdleFrames(t *testing.T) {
 	h := newHarness(t)
 	sc := sceneWith(thread(request("r1", methodCommand, 1, commandParams)))

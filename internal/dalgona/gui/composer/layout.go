@@ -385,12 +385,8 @@ func (d *Dock) noticePart(env frame, look dockLook) layout.Widget {
 	}
 }
 
-func (d *Dock) draftEmpty() bool {
-	return whitespaceOnly(d.editor.Draft().Text) && len(d.draft.chips) == 0
-}
-
 func (d *Dock) primaryIsStop(env frame) bool {
-	return running(env) && d.entry().kind != entryShell && d.draftEmpty()
+	return running(env) && d.entry().kind != entryShell && whitespaceOnly(d.editor.Draft().Text)
 }
 
 func (d *Dock) primaryControl(env frame) control {

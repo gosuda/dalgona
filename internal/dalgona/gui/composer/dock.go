@@ -236,6 +236,7 @@ func (d *Dock) observeText(env frame) {
 	d.noteText(text)
 	d.recall.reset()
 	d.palette.reopen()
+	d.selectors.close()
 	d.notice.clear()
 	d.push(env)
 }

@@ -746,6 +746,10 @@ func TestSendHoldsThePointOnlyInAnIdleUndecidedThread(t *testing.T) {
 	if c := h.dock.primaryControl(h.env); c.variant != variantDestructive || c.label != "Stop" {
 		t.Fatalf("running empty primary = %q %v, want destructive Stop", c.label, c.variant)
 	}
+	h.dock.draft.chips = []state.Attachment{{ID: "paste-1", Kind: state.AttachmentText, Name: "Pasted text · 10 lines", Text: tenLines()}}
+	if c := h.dock.primaryControl(h.env); c.variant != variantDestructive || c.label != "Stop" {
+		t.Fatalf("running chips-only primary = %q %v, want Stop while steering text is empty", c.label, c.variant)
+	}
 	h.typeText("adjust course")
 	if c := h.dock.primaryControl(h.env); c.variant == variantPoint || c.label != "Steer" {
 		t.Fatalf("running non-empty primary = %q %v, want Steer without the point", c.label, c.variant)
