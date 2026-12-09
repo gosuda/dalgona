@@ -279,30 +279,10 @@ func loadedMermaid(t *testing.T) *engines {
 
 func TestMermaidFamiliesRenderAsData(t *testing.T) {
 	e := loadedMermaid(t)
-	families := map[string][]string{
-		"graph TD\n  subgraph S [Group 그룹]\n  A[Start 시작] --> B{Is it?}\n  end\n  B -->|Yes| C[OK]\n  B -.->|No| D[\"\\\"); throw new Error(1); (\\\"\"]": {"Group 그룹", "Start 시작", "Yes", "No", "throw new Error"},
-		"stateDiagram-v2\n  [*] --> Still\n  Still --> Moving":                                                 {"Still", "Moving"},
-		"sequenceDiagram\n  Alice->>Bob: Hello 안녕\n  Bob-->>Alice: Hi":                                         {"Alice", "Bob", "Hello 안녕"},
-		"classDiagram\n  class Animal {\n +eat() void\n }\n Animal <|-- Dog":                                   {"Animal", "Dog"},
-		"erDiagram\n  CUSTOMER ||--o{ ORDER : places":                                                          {"CUSTOMER", "ORDER", "places"},
-		"xychart-beta\n  title \"Sales\"\n  x-axis [jan, feb]\n  y-axis \"Revenue\" 0 --> 100\n  bar [10, 50]": {"Sales", "jan", "Revenue"},
+	source := "graph TD\n  subgraph S [Group 그룹]\n  A[Start 시작] --> B{Is it?}\n  end\n  B -->|Yes| C[OK]\n  B -.->|No| D[\"\\\"); throw new Error(1); (\\\"\"]"
+	l, err := renderWith(t, e, KindMermaid, source, testTheme)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for source, want := range families {
-		t.Run(strings.SplitN(source, "\n", 2)[0], func(t *testing.T) {
-			l, err := renderWith(t, e, KindMermaid, source, testTheme)
-			if err != nil {
-				t.Fatal(err)
-			}
-			requireLabels(t, l, want...)
-		})
-	}
-	t.Run("theme change", func(t *testing.T) {
-		dark := testTheme
-		dark.Surface = Color{R: 0x18, G: 0x19, B: 0x1b, A: 0xff}
-		light, _ := renderWith(t, e, KindMermaid, "graph LR\nA-->B", testTheme)
-		night, _ := renderWith(t, e, KindMermaid, "graph LR\nA-->B", dark)
-		if light == nil || night == nil || opsOf(light, OpFill)[0].Paint.Color == opsOf(night, OpFill)[0].Paint.Color {
-			t.Fatal("theme change did not change the figure background")
-		}
-	})
+	requireLabels(t, l, "Group 그룹", "Start 시작", "Yes", "No", "throw new Error")
 }

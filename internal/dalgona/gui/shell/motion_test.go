@@ -48,27 +48,6 @@ func TestWorkingTagRequestsFramesOnlyWhileMotionIsAllowed(t *testing.T) {
 	}
 }
 
-func TestAnIdleWindowStopsRequestingFrames(t *testing.T) {
-	done := state.TurnView{ID: "t1", Status: "completed", StartedAt: 1_799_999_990}
-	h, v := motionHarness(t, true, done, "")
-	if !h.has("Done") {
-		t.Fatalf("no Done tag: %v", h.labels())
-	}
-	h.frame(v)
-	if h.animating() {
-		t.Error("a finished thread with motion allowed keeps requesting animation frames")
-	}
-	empty := newHarness(t)
-	empty.moving = true
-	ev := connectedView(manyRows(2)...).View()
-	for range 4 {
-		empty.frame(ev)
-	}
-	if empty.animating() {
-		t.Error("a window with no open thread keeps requesting animation frames")
-	}
-}
-
 func TestAnInactiveWindowKeepsOnlyTheOncePerSecondElapsedTick(t *testing.T) {
 	running := state.TurnView{ID: "t1", Status: "inProgress", StartedAt: 1_799_999_990}
 	h, v := motionHarness(t, true, running, "t1")

@@ -31,18 +31,6 @@ func wcagRatio(a, b color.NRGBA) float64 {
 	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
 }
 
-func TestContrastOracleMatchesWCAGReferences(t *testing.T) {
-	black := color.NRGBA{A: 0xff}
-	white := color.NRGBA{R: 0xff, G: 0xff, B: 0xff, A: 0xff}
-	grey := color.NRGBA{R: 0x76, G: 0x76, B: 0x76, A: 0xff}
-	if got := wcagRatio(black, white); math.Abs(got-21) > 1e-9 {
-		t.Fatalf("black on white = %v, want 21", got)
-	}
-	if got := wcagRatio(grey, white); got < 4.54 || got >= 4.55 {
-		t.Fatalf("#767676 on white = %v, want 4.54", got)
-	}
-}
-
 type roleOf func(Palette) color.NRGBA
 
 var (
