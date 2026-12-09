@@ -27,6 +27,7 @@ const (
 )
 
 var wideModalTitles = map[string]bool{
+	"Changes":                true,
 	"Files":                  true,
 	"Terminal":               true,
 	"Diagnostics":            true,
@@ -91,6 +92,9 @@ func (f *Frame) Focusable(tag event.Tag) {
 }
 
 func (f *Frame) Layout(gtx layout.Context, env shell.Env, c Content) layout.Dimensions {
+	if env.Docked {
+		return f.layoutDocked(gtx, env, c)
+	}
 	f.body.Axis = layout.Vertical
 	f.traverse(gtx)
 	f.ring = f.ring[:0]
@@ -114,6 +118,116 @@ func (f *Frame) Layout(gtx layout.Context, env shell.Env, c Content) layout.Dime
 	}
 	f.restore(gtx)
 	return layout.Dimensions{Size: size}
+}
+
+func (f *Frame) layoutDocked(gtx layout.Context, env shell.Env, c Content) layout.Dimensions {
+	f.body.Axis = layout.Vertical
+	if !env.Modal && slices.IndexFunc(f.ring, gtx.Focused) >= 0 {
+		f.traverse(gtx)
+	}
+	f.ring = f.ring[:0]
+	wantDismiss := !env.Modal && f.consumeDockedDismiss(gtx)
+	size := gtx.Constraints.Max
+	f.dockedCard(gtx, env, c)
+	if !env.Modal {
+		if f.dismissPending {
+			f.dismissPending = false
+			wantDismiss = true
+		}
+		if f.escapePressed(gtx) {
+			wantDismiss = true
+		}
+		if wantDismiss {
+			dismiss(env, c)
+			gtx.Execute(op.InvalidateCmd{})
+		}
+		f.restoreDocked(gtx)
+	}
+	return layout.Dimensions{Size: size}
+}
+
+func (f *Frame) consumeDockedDismiss(gtx layout.Context) bool {
+	want := f.dismissPending
+	f.dismissPending = false
+	if f.dismiss.Clicked(gtx) {
+		want = true
+	}
+	return want
+}
+
+func (f *Frame) dockedCard(gtx layout.Context, env shell.Env, c Content) {
+	p := env.Theme.Palette()
+	size := gtx.Constraints.Max
+	chrome.FillRect(gtx, p.Surface, image.Rectangle{Max: size})
+	padX := chrome.Dp(gtx, theme.Space3)
+	padY := chrome.Dp(gtx, theme.Space3)
+	ctxPadY := chrome.Dp(gtx, theme.Space2)
+	border := chrome.Dp(gtx, theme.BorderWidth)
+	innerWidth := max(0, size.X-2*padX)
+	inner := gtx
+	inner.Constraints = layout.Constraints{Max: image.Pt(innerWidth, size.Y)}
+	var ctxCall op.CallOp
+	var ctxSize image.Point
+	ctxBlockH := 0
+	if c.Context != "" {
+		ctxCall, ctxSize = recordSize(inner, func(gtx layout.Context) layout.Dimensions {
+			return chrome.DrawText(gtx, env.Shaper, noteText(p), c.Context)
+		})
+		ctxBlockH = ctxSize.Y + 2*ctxPadY + border
+	}
+	hasFooter := len(c.Actions) > 0 || c.Dismiss != ""
+	var footCall op.CallOp
+	var footSize image.Point
+	footBlockH := 0
+	start := len(f.ring)
+	if hasFooter {
+		footCall, footSize = recordSize(inner, func(gtx layout.Context) layout.Dimensions {
+			return f.dockedFooter(gtx, env, c)
+		})
+		footBlockH = footSize.Y + 2*padY + border
+	}
+	split := len(f.ring)
+	room := max(0, size.Y-ctxBlockH-footBlockH-2*padY)
+	bodyCall, _ := f.layoutBody(inner, p, c, room)
+	f.footerLast(start, split)
+	y := 0
+	if c.Context != "" {
+		chrome.Place(gtx, image.Pt(padX, ctxPadY), ctxCall)
+		y = ctxSize.Y + 2*ctxPadY
+		chrome.FillRect(gtx, p.Line, image.Rect(0, y, size.X, y+border))
+		y += border
+	}
+	chrome.Place(gtx, image.Pt(padX, y+padY), bodyCall)
+	if hasFooter {
+		fy := max(y+padY, size.Y-footBlockH)
+		chrome.FillRect(gtx, p.Line, image.Rect(0, fy, size.X, fy+border))
+		chrome.Place(gtx, image.Pt(padX+max(0, innerWidth-footSize.X), fy+border+padY), footCall)
+	}
+}
+
+func (f *Frame) dockedFooter(gtx layout.Context, env shell.Env, c Content) layout.Dimensions {
+	widgets := slices.Clone(c.Actions)
+	if c.Dismiss != "" {
+		widgets = append(widgets, func(gtx layout.Context) layout.Dimensions {
+			return f.dismiss.Layout(gtx, f, env, c.Dismiss, Quiet)
+		})
+	}
+	return flow(gtx, widgets)
+}
+
+func (f *Frame) restoreDocked(gtx layout.Context) {
+	f.settle = false
+	if len(f.ring) == 0 {
+		return
+	}
+	if f.focused != nil && !slices.Contains(f.ring, f.focused) && gtx.Focused(f.focused) {
+		gtx.Execute(key.FocusCmd{Tag: f.ring[0]})
+		f.focused = f.ring[0]
+		return
+	}
+	if at := slices.IndexFunc(f.ring, gtx.Focused); at >= 0 {
+		f.focused = f.ring[at]
+	}
 }
 
 func (f *Frame) consumeDismiss(gtx layout.Context, c Content) bool {

@@ -50,6 +50,9 @@ func (b *Button) Clicked(gtx layout.Context) bool {
 }
 
 func (b *Button) Layout(gtx layout.Context, f *Frame, env shell.Env, label string, kind Kind) layout.Dimensions {
+	if env.Docked && kind == Point {
+		kind = Secondary
+	}
 	shown := label
 	if b.Busy != "" {
 		shown = b.Busy

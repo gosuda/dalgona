@@ -1,0 +1,153 @@
+//go:build gui
+
+package panel
+
+import (
+	"image"
+	"strings"
+	"testing"
+
+	"gioui.org/io/key"
+	"gioui.org/op"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+)
+
+const samplePatchA = "--- a/internal/gui/surface.go\n" +
+	"+++ b/internal/gui/surface.go\n" +
+	"@@ -10,3 +10,4 @@\n" +
+	" func alpha() int {\n" +
+	"-\treturn 0\n" +
+	"+\tif ready {\n" +
+	"+\t\treturn 1\n" +
+	" }\n"
+
+const samplePatchB = "--- a/cmd/dalgona/main.go\n" +
+	"+++ b/cmd/dalgona/main.go\n" +
+	"@@ -1,2 +1,3 @@\n" +
+	" package main\n" +
+	"+// added\n" +
+	" func main() {}\n"
+
+func TestChangesPanelEmptyState(t *testing.T) {
+	h := newHarness(t)
+	h.docked = true
+	h.size = image.Pt(440, 800)
+	h.thread = threadA
+	h.snap.Threads = []*state.ThreadView{idleThread(threadA, "Parser work")}
+	h.open(shell.Route{Panel: "changes", Thread: threadA})
+	h.want(changesEmptyText)
+}
+
+func TestChangesPanelAggregatesFiltersCyclesSplitsAndQuotes(t *testing.T) {
+	h := newHarness(t)
+	h.docked = true
+	h.size = image.Pt(480, 820)
+	h.thread = threadA
+	tv := idleThread(threadA, "Parser work")
+	tv.Turns = []state.TurnView{
+		{
+			ID: "turn-1",
+			Items: []state.ItemView{
+				{
+					Key:    state.ItemKey{Turn: "turn-1", Item: "item-1"},
+					Header: rpc.ItemHeader{ID: "item-1", Type: rpc.KindFileChange},
+					Changes: []rpc.FileChange{
+						{Path: "internal/gui/surface.go", Kind: rpc.KindUpdate, Diff: samplePatchA, Additions: 2, Deletions: 1},
+					},
+				},
+			},
+		},
+		{
+			ID: "turn-2",
+			Items: []state.ItemView{
+				{
+					Key:    state.ItemKey{Turn: "turn-2", Item: "item-2"},
+					Header: rpc.ItemHeader{ID: "item-2", Type: rpc.KindFileChange},
+					Changes: []rpc.FileChange{
+						{Path: "cmd/dalgona/main.go", Kind: rpc.KindAdd, Diff: samplePatchB, Additions: 1, Deletions: 0},
+					},
+				},
+			},
+		},
+	}
+	h.snap.Threads = []*state.ThreadView{tv}
+	h.open(shell.Route{Panel: "changes", Thread: threadA})
+	h.want("1/2", "internal/gui/surface.go", "cmd/dalgona/main.go", "if ready")
+
+	h.click("Next")
+	h.want("2/2", "package main")
+	h.press(key.NameLeftArrow, 0)
+	h.want("1/2")
+	h.press(key.NameRightArrow, 0)
+	h.want("2/2")
+
+	h.click("Split")
+	if !h.panels.changes.split {
+		t.Fatal("clicking Split did not enable split diff mode")
+	}
+	h.click("Unified")
+	if h.panels.changes.split {
+		t.Fatal("clicking Unified did not return to unified diff mode")
+	}
+
+	h.click("Quote")
+	if len(h.quotes) != 1 || !strings.Contains(h.quotes[0], "cmd/dalgona/main.go") || !strings.Contains(h.quotes[0], "```diff") {
+		t.Fatalf("Quote emitted %+v, want fenced diff for cmd/dalgona/main.go", h.quotes)
+	}
+
+	ed := h.panels.changes.ensureFilter()
+	h.focus(ed.Tag())
+	if !h.panels.TextInputFocused(h.gtx(new(op.Ops))) {
+		t.Fatal("TextInputFocused returned false while Changes filter editor held focus")
+	}
+	if err := ed.SetDraft(textinput.Draft{Text: "surface"}); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	h.want("1/1", "internal/gui/surface.go")
+	h.reject("cmd/dalgona/main.go")
+}
+
+func TestChangesPanelDecodesPagedWireFormatsAndRequestsMissingPages(t *testing.T) {
+	rawObj := `[{"path":"a.go","kind":{"type":"update"},"additions":3,"deletions":1,"diff":"@@ -1,1 +1,1 @@\n-old\n+new\n"}]`
+	entries, err := decodeWireChanges([]byte(rawObj))
+	if err != nil || len(entries) != 1 || entries[0].kind != rpc.KindUpdate || entries[0].additions != 3 || entries[0].deletions != 1 {
+		t.Fatalf("object kind decode = (%+v, %v)", entries, err)
+	}
+	rawStr := `[{"path":"b.go","kind":"add","diff":"@@ -0,0 +1,2 @@\n+one\n+two\n"}]`
+	entries, err = decodeWireChanges([]byte(rawStr))
+	if err != nil || len(entries) != 1 || entries[0].kind != rpc.KindAdd || entries[0].additions != 2 || entries[0].deletions != 0 {
+		t.Fatalf("string kind decode = (%+v, %v)", entries, err)
+	}
+
+	h := newHarness(t)
+	h.docked = true
+	h.size = image.Pt(440, 800)
+	h.thread = threadA
+	tv := idleThread(threadA, "Paged work")
+	tv.Turns = []state.TurnView{{
+		ID: "turn-1",
+		Items: []state.ItemView{{
+			Key: state.ItemKey{Turn: "turn-1", Item: "item-f1"},
+			Header: rpc.ItemHeader{
+				ID:   "item-f1",
+				Type: rpc.KindFileChange,
+				Contents: []rpc.ContentReference{{
+					ContentID: "item-f1.changes.0",
+					Field:     "changes",
+					Encoding:  "json",
+				}},
+			},
+		}},
+	}}
+	h.snap.Threads = []*state.ThreadView{tv}
+	h.open(shell.Route{Panel: "changes", Thread: threadA})
+	reads := submitted[state.ReadContent](h.take())
+	if len(reads) != 1 || reads[0].ContentID != "item-f1.changes.0" || reads[0].Offset != 0 {
+		t.Fatalf("paged ReadContent intents = %+v, want one read at offset 0", reads)
+	}
+}

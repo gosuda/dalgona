@@ -20,6 +20,10 @@ type panel interface {
 	release(out *[]state.Intent)
 }
 
+type textInputChecker interface {
+	textInputFocused(gtx layout.Context) bool
+}
+
 var refusedWhileRunning = map[string]bool{"new": true, "compact": true, "fork": true, "tree": true, "revert": true}
 
 type Panels struct {
@@ -42,6 +46,7 @@ type Panels struct {
 	advisor  advisorPanel
 	mail     mailPanel
 	review   reviewPanel
+	changes  changesPanel
 }
 
 func New(notifications shell.Widget, dialogs Dialogs) *Panels {
@@ -55,7 +60,7 @@ func (p *Panels) lookup(name string) panel {
 	routes := map[string]panel{
 		"help": &p.help, "model": &p.model, "settings": &p.settings, "login": &p.login, "resume": &p.resume,
 		"new": &p.start, "compact": &p.compact, "fork": &p.fork, "tree": &p.tree, "revert": &p.rewind,
-		"advisor": &p.advisor, "mail": &p.mail, "review": &p.review,
+		"advisor": &p.advisor, "mail": &p.mail, "review": &p.review, "changes": &p.changes,
 	}
 	return routes[name]
 }
@@ -111,6 +116,13 @@ func (p *Panels) close(s *scene) {
 	p.current = nil
 	p.flush(s.env)
 	s.env.Close()
+}
+
+func (p *Panels) TextInputFocused(gtx layout.Context) bool {
+	if checker, ok := p.current.(textInputChecker); ok {
+		return checker.textInputFocused(gtx)
+	}
+	return false
 }
 
 func (p *Panels) Settle(env shell.Env) {

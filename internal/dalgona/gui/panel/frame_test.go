@@ -333,3 +333,44 @@ func TestFrameScrimClickDismissesCleanModalsOnly(t *testing.T) {
 		t.Fatalf("blocked scrim click dismissed %d times, want 1", dismissed)
 	}
 }
+
+func TestDockedFrameOmitsScrimAndEnterMotionWithZeroIdleFrames(t *testing.T) {
+	h := newHarness(t)
+	h.size = image.Pt(440, 800)
+	h.docked = true
+	var frame Frame
+	frame.Reset()
+	dismissed := 0
+	content := Content{
+		Title:     "Changes",
+		Context:   "Thread: Parser work on local",
+		OnDismiss: func() { dismissed++ },
+	}
+	run := func(modal bool) bool {
+		ops := new(op.Ops)
+		env := h.env()
+		env.Still = false
+		env.Modal = modal
+		frame.Layout(h.gtx(ops), env, content)
+		h.router.Frame(ops)
+		_, woke := h.router.WakeupTime()
+		return woke
+	}
+	for i := range 4 {
+		h.now = h.now.Add(16 * time.Millisecond)
+		if run(false) {
+			t.Fatalf("docked frame %d requested unexpected animation wakeup", i)
+		}
+	}
+	h.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	run(true)
+	if dismissed != 0 {
+		t.Fatalf("docked frame under foreground modal consumed Escape (%d dismisses)", dismissed)
+	}
+	run(false)
+	h.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	run(false)
+	if dismissed != 1 {
+		t.Fatalf("docked frame without foreground modal dismissed %d times on Escape, want 1", dismissed)
+	}
+}

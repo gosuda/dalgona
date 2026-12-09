@@ -92,6 +92,7 @@ func keyGroups(m modifiers) []keyGroup {
 			{"Escape", "Close and return focus"},
 		}},
 		{title: "Dialogs", rows: []keyRow{
+			{"Shift+" + m.shortcut + "+D", "Toggle the inspection drawer"},
 			{"Tab, Shift+Tab", "Move between the controls"},
 			{"Escape", "Close and return focus"},
 		}},

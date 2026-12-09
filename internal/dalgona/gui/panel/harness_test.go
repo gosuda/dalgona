@@ -59,6 +59,8 @@ type harness struct {
 	navigated []state.ThreadKey
 	asking    bool
 	opened    []shell.Route
+	quotes    []string
+	docked    bool
 	announced []platform.Announcement
 	nodes     []input.SemanticNode
 	ax        *accesstest.Frame
@@ -124,11 +126,14 @@ func (h *harness) view() *state.View {
 
 func (h *harness) env() shell.Env {
 	return shell.Env{
-		Theme: theme.Night, Shaper: sharedShaper, View: h.view(), Window: window, Thread: h.thread, Modal: true,
+		Theme: theme.Night, Shaper: sharedShaper, View: h.view(), Window: window, Thread: h.thread,
+		Modal:    !h.docked,
+		Docked:   h.docked,
 		Submit:   func(i state.Intent) { h.intents = append(h.intents, i) },
 		Navigate: h.navigate,
 		Open:     func(r shell.Route) { h.opened = append(h.opened, r) },
 		Close:    func() { h.closed++ },
+		Quote:    func(s string) { h.quotes = append(h.quotes, s) },
 		Announce: func(a platform.Announcement) { h.announced = append(h.announced, a) },
 	}
 }
