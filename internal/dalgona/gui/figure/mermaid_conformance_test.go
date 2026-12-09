@@ -106,9 +106,9 @@ var mermaidConformance = []mermaidFixture{
 }
 
 var nightTheme = Theme{
-	Canvas: Color{0x10, 0x0F, 0x0F, 0xFF}, Surface: Color{0x1C, 0x1B, 0x1A, 0xFF}, Tone: Color{0x28, 0x27, 0x26, 0xFF},
-	Line: Color{0x40, 0x3E, 0x3C, 0xFF}, Strong: Color{0x87, 0x85, 0x80, 0xFF}, Text: Color{0xCE, 0xCD, 0xC3, 0xFF},
-	Dim: Color{0x9F, 0x9D, 0x96, 0xFF}, Accent: Color{0xDA, 0x70, 0x2C, 0xFF},
+	Canvas: Color{R: 0x10, G: 0x0F, B: 0x0F, A: 0xFF}, Surface: Color{R: 0x1C, G: 0x1B, B: 0x1A, A: 0xFF}, Tone: Color{R: 0x28, G: 0x27, B: 0x26, A: 0xFF},
+	Line: Color{R: 0x40, G: 0x3E, B: 0x3C, A: 0xFF}, Strong: Color{R: 0x87, G: 0x85, B: 0x80, A: 0xFF}, Text: Color{R: 0xCE, G: 0xCD, B: 0xC3, A: 0xFF},
+	Dim: Color{R: 0x9F, G: 0x9D, B: 0x96, A: 0xFF}, Accent: Color{R: 0xDA, G: 0x70, B: 0x2C, A: 0xFF},
 }
 
 func labelChunk(t *testing.T, l *List, label string) TextChunk {
@@ -228,7 +228,7 @@ func (f mermaidFixture) check(t *testing.T, theme Theme) {
 			t.Errorf("engine output holds %d of %s, want %d", got, mark, want)
 		}
 	}
-	l, err := DecodeSVG(out.svg, DecodeOptions{Profile: ProfileMermaid, Scale: 1, XHeight: labelXHeight, overlays: out.overlays})
+	l, err := DecodeSVG(out.svg, DecodeOptions{Profile: ProfileMermaid, Scale: 1, XHeight: labelXHeight, Overlays: out.overlays})
 	if err != nil {
 		t.Fatal(err)
 	}

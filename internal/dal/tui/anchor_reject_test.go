@@ -81,19 +81,6 @@ func TestRejectedReplyWaitsOneSecondBeforeAnotherQuery(t *testing.T) {
 	}
 }
 
-func TestRejectedReplyDoesNotHoldAfterRowOneReport(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		m := anchorTestModel()
-		m.anchorState().prints = 1
-		m.anchorDock()
-		m, _ = updateWithCommand(t, m, tea.CursorPositionMsg{X: 1, Y: 0})
-		if !m.anchorState().querying {
-			t.Fatal("a row-one report after a print did not request the position again")
-		}
-	})
-}
-
 func TestRejectedReplyDoesNotHoldWhenGeometryChanged(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -251,6 +238,8 @@ func TestFiftyRejectedRepliesQueryAtMostOncePerSecond(t *testing.T) {
 func TestDockAcceptsRowOneReportAtTheQueryColumn(t *testing.T) {
 	t.Parallel()
 	m := anchorTestModel()
+	m.screen.height = 4
+	m.out.geometry = m.currentGeometry()
 	m.anchorState().prints = 1
 	if m.anchorDock() == nil {
 		t.Fatal("missing cursor query")

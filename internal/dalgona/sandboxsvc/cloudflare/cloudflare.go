@@ -159,7 +159,7 @@ func (s *Service) boxURL(id string, elem ...string) (string, error) {
 	for _, e := range elem {
 		parts = append(parts, url.PathEscape(strings.TrimPrefix(e, "/")))
 	}
-	u, err := url.JoinPath(s.baseURL, parts...) //nolint:gosec // box name is validated by regex and path elements are escaped
+	u, err := url.JoinPath(s.baseURL, parts...)
 	if err != nil {
 		return "", fmt.Errorf("cloudflare: build URL: %w", err)
 	}

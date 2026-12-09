@@ -26,8 +26,8 @@ func TestButtonVariantsUseTheirRegisteredColorRoles(t *testing.T) {
 		{"quiet with an unmet prerequisite", button{variant: quiet, reason: "Open a thread first"}, p.Tone, p.Line, p.Dim},
 	} {
 		look := c.button.look(p)
-		if look.fill != c.fill || look.edge != c.edge || look.ink != c.ink {
-			t.Errorf("%s draws fill %v, edge %v, ink %v; want fill %v, edge %v, ink %v", c.name, look.fill, look.edge, look.ink, c.fill, c.edge, c.ink)
+		if look.Fill != c.fill || look.Edge != c.edge || look.Ink != c.ink {
+			t.Errorf("%s draws fill %v, edge %v, ink %v; want fill %v, edge %v, ink %v", c.name, look.Fill, look.Edge, look.Ink, c.fill, c.edge, c.ink)
 		}
 	}
 }
@@ -58,10 +58,10 @@ func TestEveryModalCardPaintsItsPointedButtonInTheThreadHue(t *testing.T) {
 func checkPointedLook(t *testing.T, card string, b button, p theme.Palette, hue theme.Hue) {
 	t.Helper()
 	look := b.look(p)
-	if look.ink.A != 0xff || look.fill.A != 0xff || look.ink == look.fill {
-		t.Errorf("%s card: %q paints ink %v on fill %v, want opaque ink on an opaque fill", card, b.label, look.ink, look.fill)
+	if look.Ink.A != 0xff || look.Fill.A != 0xff || look.Ink == look.Fill {
+		t.Errorf("%s card: %q paints ink %v on fill %v, want opaque ink on an opaque fill", card, b.label, look.Ink, look.Fill)
 	}
-	if look.fill != hue.Fill || look.ink != hue.Ink {
-		t.Errorf("%s card: %q paints ink %v on fill %v, want the hue of thread-0 (%v on %v)", card, b.label, look.ink, look.fill, hue.Ink, hue.Fill)
+	if look.Fill != hue.Fill || look.Ink != hue.Ink {
+		t.Errorf("%s card: %q paints ink %v on fill %v, want the hue of thread-0 (%v on %v)", card, b.label, look.Ink, look.Fill, hue.Ink, hue.Fill)
 	}
 }

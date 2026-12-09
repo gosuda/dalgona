@@ -82,7 +82,7 @@ Every 30 minutes and at clean close, the store MUST checkpoint `state.db` into a
 
 `Open` MUST hold an exclusive process lock on `daemon.lock`. A second owner MUST receive `another dalgona process owns <home>`. `Open` repairs every thread and can replace `state.db`. A home that `Open` uses MUST NOT have `OpenShared` users.
 
-`LockSession` MUST hold an exclusive lock at `sessions/<id>/lock`. It MUST take that lock while it holds an exclusive lock on `sessions/<id>/repair.lock`, and it MUST wait for that gate. A second owner MUST receive `another dal process owns session <id>`. The caller MUST call the returned unlock function.
+`LockSession` MUST hold an exclusive lock at `sessions/<id>/lock`. It MUST take that lock while it holds an exclusive lock on `sessions/<id>/repair.lock`, and it MUST wait for that gate. A second owner MUST receive `another dal process owns session <id>`. The caller MUST call the returned unlock function. A store unlock function MUST hold `sessions/<id>/repair.lock` before releasing `sessions/<id>/lock` and local ownership. The gate wait MUST back off up to 5000 ms and close any opened gate file on failure. On a gate failure, the unlock function MUST keep ownership retryable unless lock release already ran. If a gate holder stalls past 5000 ms and the caller does not retry, the thread lock stays held until process exit. Keeping that lock prevents an unsafe handoff while a repair probe runs. If `LockSession` fails to drop the gate after locking, it MUST release `sessions/<id>/lock` and local ownership.
 
 ## Shared open
 
@@ -94,7 +94,7 @@ Every 30 minutes and at clean close, the store MUST checkpoint `state.db` into a
 - Freshness: before `Append`, the store MUST compare the journal file identity, size, and modification time with the values after its last load or write. On a difference, it MUST reload the thread through the repair table. Before the reload repairs the thread file, the store MUST close its own append handle for that thread. `Sessions` MUST reload the thread rows from `state.db`.
 - Replay: `Replay` MUST stop without error at a final line that has no `\n`. Another owner can be in the middle of that append.
 
-In both modes, the store MUST keep the mirror rows of a thread when they hold exactly the JSONL sequence numbers and hashes. It MUST then update only the thread row.
+In both modes, the store MUST keep the mirror rows of a thread when they hold exactly the JSONL sequence numbers and hashes. It MUST then update only the thread row. When that thread row already records `ok` at that head sequence, `OpenShared` MAY skip rewriting it.
 
 ## Compaction
 

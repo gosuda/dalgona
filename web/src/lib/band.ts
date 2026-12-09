@@ -10,7 +10,14 @@ const effortGlyphs: readonly string[] = [
 	"\u{F0874}",
 ];
 
-export const approvalGlyphs: Readonly<Partial<Record<string, string>>> = {
+export interface ApprovalGlyphs {
+	readonly ask: string;
+	readonly auto: string;
+	readonly yolo: string;
+	readonly [mode: string]: string | undefined;
+}
+
+export const approvalGlyphs: ApprovalGlyphs = {
 	ask: "\u{F0E47}",
 	auto: "\u{F167A}",
 	yolo: "\u{F0238}",

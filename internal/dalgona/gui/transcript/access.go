@@ -353,10 +353,27 @@ func registerRowObject(gtx layout.Context, n platform.SemanticNode, object textO
 		bounds = linkBounds(info.layout, object.span)
 	case info.split != nil:
 		n.Lines = info.split.semanticLines(object.span)
+	case info.clipWidth > 0:
+		n.Lines = clipSemanticLines(info.layout.SemanticLines(object.span), info.scrollX, info.clipWidth)
 	default:
 		n.Lines = info.layout.SemanticLines(object.span)
 	}
 	access.Add(gtx, bounds, n, object.actions)
+}
+
+func clipSemanticLines(lines []platform.TextLine, scrollX, width int) []platform.TextLine {
+	for i := range lines {
+		line := &lines[i]
+		line.Bounds = line.Bounds.Sub(image.Pt(scrollX, 0))
+		line.Bounds.Min.X = min(max(line.Bounds.Min.X, 0), width)
+		line.Bounds.Max.X = min(max(line.Bounds.Max.X, 0), width)
+		for j := range line.Clusters {
+			c := &line.Clusters[j]
+			c.Left = min(max(c.Left-scrollX, 0), width)
+			c.Right = min(max(c.Right-scrollX, 0), width)
+		}
+	}
+	return lines
 }
 
 func (t *Transcript) bindRowAccess(p *pane, index int, row *accessibleRow, previous *accessTextEdge) {

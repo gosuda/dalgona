@@ -15,7 +15,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -58,7 +58,7 @@ type field struct {
 }
 
 type fieldEvents struct {
-	submit, cancel, changed bool
+	submit, changed bool
 }
 
 func newField(label string, policy textinput.Policy) field {
@@ -98,7 +98,7 @@ func (f *field) clear() {
 	f.fault = ""
 }
 
-func (f *field) update(gtx layout.Context) fieldEvents {
+func (f *field) update(gtx layout.Context, frame *Frame) fieldEvents {
 	var out fieldEvents
 	e := f.ensure()
 	if e == nil {
@@ -118,7 +118,7 @@ func (f *field) update(gtx layout.Context) fieldEvents {
 		case platform.EditorSubmit:
 			out.submit = true
 		case platform.EditorCancel:
-			out.cancel = true
+			frame.RequestDismiss()
 		case platform.EditorKey:
 		}
 	}
@@ -135,7 +135,7 @@ func (f *field) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	}
 	if f.fault != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			dims := drawText(gtx, s.env.Shaper, failureText(p), f.fault)
+			dims := chrome.DrawText(gtx, s.env.Shaper, failureText(p), f.fault)
 			if e != nil {
 				id := access.Path("error", f.label)
 				access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{ID: platform.NodeID(id), Role: platform.RoleError, Name: f.fault, Target: access.ID(gtx, f.semanticID())}, access.Actions{})
@@ -148,29 +148,29 @@ func (f *field) layout(gtx layout.Context, s *scene) layout.Dimensions {
 
 func (f *field) box(gtx layout.Context, s *scene, e *platform.Editor) layout.Dimensions {
 	p := s.env.Theme.Palette()
-	padX, padY := dp(gtx, theme.Space3), dp(gtx, theme.Space2)
+	padX, padY := chrome.Dp(gtx, theme.Space3), chrome.Dp(gtx, theme.Space2)
 	inner := gtx
 	inner.Constraints = layout.Constraints{Max: image.Pt(max(0, gtx.Constraints.Max.X-2*padX), gtx.Constraints.Max.Y)}
 	inner.Constraints.Min.X = inner.Constraints.Max.X
-	call, dims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
+	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 		semantic.LabelOp(f.label).Add(gtx.Ops)
 		return e.Layout(gtx, platform.EditorStyle{
 			Shaper: s.env.Shaper, Font: giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
-			Size: unit.Sp(theme.InputTextSize), Text: giodraw.Material(gtx, p.Text), Selection: giodraw.Material(gtx, selectionTint(p)),
+			Size: unit.Sp(theme.InputTextSize), Text: chrome.Material(gtx, p.Text), Selection: chrome.Material(gtx, selectionTint(p)),
 		})
 	})
-	size := image.Pt(gtx.Constraints.Max.X, max(dims.Size.Y+2*padY, dp(gtx, theme.ControlHeight)))
-	radius := dp(gtx, theme.RadiusControl)
+	size := image.Pt(gtx.Constraints.Max.X, max(dims.Size.Y+2*padY, chrome.Dp(gtx, theme.ControlHeight)))
+	radius := chrome.Dp(gtx, theme.RadiusControl)
 	box := image.Rectangle{Max: size}
-	giodraw.FillRRect(gtx, p.Canvas, box, radius)
+	chrome.FillRRect(gtx, p.Canvas, box, radius)
 	edge := p.Strong
 	if f.fault != "" {
 		edge = p.FailedText
 	}
-	giodraw.StrokeRRect(gtx, edge, box, radius, dp(gtx, theme.BorderWidth))
-	giodraw.Place(gtx, image.Pt(padX, (size.Y-dims.Size.Y)/2), call)
+	chrome.StrokeRRect(gtx, edge, box, radius, chrome.Dp(gtx, theme.BorderWidth))
+	chrome.Place(gtx, image.Pt(padX, (size.Y-dims.Size.Y)/2), call)
 	if gtx.Focused(e.Tag()) {
-		focusRing(gtx, p.Text, size, radius)
+		chrome.FocusRing(gtx, p.Text, size, radius)
 	}
 	f.recordField(gtx, size, e)
 	return layout.Dimensions{Size: size}

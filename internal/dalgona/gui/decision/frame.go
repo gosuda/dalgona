@@ -14,7 +14,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -41,30 +41,32 @@ func (d *Dock) layoutCard(gtx layout.Context, ps paints, f frame) layout.Dimensi
 }
 
 func (d *Dock) cardFrame(gtx layout.Context, ps paints, f frame, budget int) layout.Dimensions {
-	pad := dp(gtx, theme.Space5)
+	pad := chrome.Dp(gtx, theme.Space5)
 	if f.card.details.approval() {
-		pad = dp(gtx, theme.Space6)
+		pad = chrome.Dp(gtx, theme.Space6)
 	}
 	width := gtx.Constraints.Max.X
 	inner := gtx
 	inner.Constraints = layout.Constraints{Max: image.Pt(max(0, width-2*pad), budget)}
-	headCall, head := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions { return d.header(gtx, ps, f) })
-	footCall, foot := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions { return d.footer(gtx, ps, f) })
-	gap := dp(gtx, theme.Space4)
+	headCall, head := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions { return d.header(gtx, ps, f) })
+	footCall, foot := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions { return d.footer(gtx, ps, f) })
+	gap := chrome.Dp(gtx, theme.Space4)
 	room := budget - 2*pad - head.Size.Y - foot.Size.Y - 2*gap
 	body := inner
 	body.Constraints = layout.Constraints{
 		Min: image.Pt(inner.Constraints.Max.X, 0),
-		Max: image.Pt(inner.Constraints.Max.X, max(room, 2*dp(gtx, theme.ControlHeight))),
+		Max: image.Pt(inner.Constraints.Max.X, max(room, 2*chrome.Dp(gtx, theme.ControlHeight))),
 	}
-	bodyCall, bodyDims := giodraw.Record(body, func(gtx layout.Context) layout.Dimensions { return d.layoutDetails(gtx, ps, f) })
+	bodyCall, bodyDims := chrome.Record(body, func(gtx layout.Context) layout.Dimensions { return d.layoutDetails(gtx, ps, f) })
 	size := image.Pt(width, 2*pad+head.Size.Y+gap+bodyDims.Size.Y+gap+foot.Size.Y)
-	radius := dp(gtx, theme.RadiusCard)
-	giodraw.FillRRect(gtx, ps.palette.Surface, image.Rectangle{Max: size}, radius)
-	giodraw.StrokeRRect(gtx, ps.palette.Line, image.Rectangle{Max: size}, radius, dp(gtx, theme.BorderWidth))
-	giodraw.Place(gtx, image.Pt(pad, pad), headCall)
-	giodraw.Place(gtx, image.Pt(pad, pad+head.Size.Y+gap), bodyCall)
-	giodraw.Place(gtx, image.Pt(pad, pad+head.Size.Y+gap+bodyDims.Size.Y+gap), footCall)
+	radius := chrome.Dp(gtx, theme.RadiusCard)
+	scale := d.enter.Scale(gtx, ps.still)
+	chrome.ScaleAround(gtx, size, scale, func() {
+		chrome.PaintCard(gtx, ps.theme, image.Rectangle{Max: size}, radius)
+		chrome.Place(gtx, image.Pt(pad, pad), headCall)
+		chrome.Place(gtx, image.Pt(pad, pad+head.Size.Y+gap), bodyCall)
+		chrome.Place(gtx, image.Pt(pad, pad+head.Size.Y+gap+bodyDims.Size.Y+gap), footCall)
+	})
 	return layout.Dimensions{Size: size}
 }
 
@@ -72,7 +74,7 @@ func (d *Dock) header(gtx layout.Context, ps paints, f frame) layout.Dimensions 
 	kicker := kickerLine(f.card.details.kicker(), f.total, f.pending.endpoint)
 	return column(gtx, theme.Space1,
 		func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, label(ps.palette.Dim), kicker)
+			return chrome.PaintText(gtx, ps.shaper, label(ps.palette.Dim), kicker)
 		},
 		func(gtx layout.Context) layout.Dimensions { return d.title(gtx, ps, f, kicker) },
 	)
@@ -81,11 +83,14 @@ func (d *Dock) header(gtx layout.Context, ps paints, f frame) layout.Dimensions 
 func (d *Dock) title(gtx layout.Context, ps paints, f frame, kicker string) layout.Dimensions {
 	c := f.card
 	heading := c.details.title()
-	st := textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: theme.SizeTitle, leading: theme.LeadingCardTitle, color: ps.palette.Text}
-	if !c.details.approval() {
-		st.size, st.leading = theme.SizeHeading, theme.LeadingQuestion
+	st := chrome.TextStyle{
+		Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeTitle,
+		Leading: theme.LeadingCardTitle, Tracking: theme.TrackingDisplay, Color: ps.palette.Text,
 	}
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return drawText(gtx, ps.shaper, st, heading) })
+	if !c.details.approval() {
+		st.Size, st.Leading, st.Tracking = theme.SizeHeading, theme.LeadingQuestion, theme.TrackingTitle
+	}
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, ps.shaper, st, heading) })
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &c.title)
 	for {
@@ -102,7 +107,7 @@ func (d *Dock) title(gtx layout.Context, ps paints, f frame, kicker string) layo
 	}
 	call.Add(gtx.Ops)
 	if gtx.Focused(&c.title) {
-		focusRing(gtx, ps.palette.Text, dims.Size, dp(gtx, theme.RadiusEdit))
+		chrome.FocusRing(gtx, ps.palette.Text, dims.Size, chrome.Dp(gtx, theme.RadiusEdit))
 	}
 	return dims
 }
@@ -113,6 +118,7 @@ func (d *Dock) footer(gtx layout.Context, ps paints, f frame) layout.Dimensions 
 		d.statusLine(ps, f, status),
 		d.retryButton(ps, f),
 		func(gtx layout.Context) layout.Dimensions { return d.actionGrid(gtx, ps, f) },
+		d.declineSection(ps, f),
 		d.unsupportedLine(ps, f.unknown),
 	)
 }
@@ -128,9 +134,9 @@ func (d *Dock) statusLine(ps paints, f frame, status string) layout.Widget {
 	return announced(ps, small(ink), role, status)
 }
 
-func announced(ps paints, st textStyle, role platform.Role, content string) layout.Widget {
+func announced(ps paints, st chrome.TextStyle, role platform.Role, content string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return drawText(gtx, ps.shaper, st, content) })
+		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, ps.shaper, st, content) })
 		defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 		platform.SemanticNode{Role: role, Name: content}.Add(gtx.Ops)
 		call.Add(gtx.Ops)
@@ -167,7 +173,7 @@ func (d *Dock) actionGrid(gtx layout.Context, ps paints, f frame) layout.Dimensi
 }
 
 func grid(gtx layout.Context, ps paints, columns int, buttons []button) layout.Dimensions {
-	gap, width := dp(gtx, theme.Space2), gtx.Constraints.Max.X
+	gap, width := chrome.Dp(gtx, theme.Space2), gtx.Constraints.Max.X
 	cell := (width - gap*(columns-1)) / columns
 	for _, b := range buttons {
 		if b.natural(gtx, ps) > cell {
@@ -185,8 +191,8 @@ func grid(gtx layout.Context, ps paints, columns int, buttons []button) layout.D
 		b.stretch = true
 		cellGtx := gtx
 		cellGtx.Constraints = layout.Constraints{Min: image.Pt(cell, 0), Max: image.Pt(cell, gtx.Constraints.Max.Y)}
-		call, dims := giodraw.Record(cellGtx, func(gtx layout.Context) layout.Dimensions { return b.layout(gtx, ps) })
-		giodraw.Place(gtx, image.Pt(col*(cell+gap), y), call)
+		call, dims := chrome.Record(cellGtx, func(gtx layout.Context) layout.Dimensions { return b.layout(gtx, ps) })
+		chrome.Place(gtx, image.Pt(col*(cell+gap), y), call)
 		row = max(row, dims.Size.Y)
 	}
 	return layout.Dimensions{Size: image.Pt(width, y+row)}
@@ -195,8 +201,8 @@ func grid(gtx layout.Context, ps paints, columns int, buttons []button) layout.D
 func (d *Dock) layoutDetails(gtx layout.Context, ps paints, f frame) layout.Dimensions {
 	items := d.detailItems(ps, f)
 	d.items = len(items)
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-		return d.details.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		return d.detailsBar.LayoutList(gtx, ps.palette, &d.details, len(items), func(gtx layout.Context, i int) layout.Dimensions {
 			return access.Scrollable(gtx, &d.details, i, items[i])
 		})
 	})
@@ -208,7 +214,7 @@ func (d *Dock) layoutDetails(gtx layout.Context, ps paints, f frame) layout.Dime
 }
 
 func (d *Dock) layoutUnsupported(gtx layout.Context, env shell.Env, unknown []pending) layout.Dimensions {
-	w := d.unsupportedLine(paints{shaper: env.Shaper, palette: env.Theme.Palette()}, unknown)
+	w := d.unsupportedLine(paints{shaper: env.Shaper, theme: env.Theme, palette: env.Theme.Palette(), still: env.Still}, unknown)
 	if w == nil {
 		return layout.Dimensions{}
 	}

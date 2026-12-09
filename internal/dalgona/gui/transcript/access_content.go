@@ -268,7 +268,9 @@ func (t *Transcript) awaitSourceRange(gtx layout.Context, p *pane, key state.Con
 		p.accessReads--
 		return
 	}
-	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(busyPoll)})
+	if !page.deadline.IsZero() {
+		gtx.Execute(op.InvalidateCmd{At: page.deadline})
+	}
 }
 
 func (p *accessPage) inFlight() int {
@@ -362,7 +364,7 @@ func (t *Transcript) copyNeedsCachedRows(p *pane) bool {
 	return t.pendingCopy != nil && t.pendingCopy.pane == p && (t.review == nil || t.review.spill != p)
 }
 
-func (t *Transcript) trimSources(gtx layout.Context, active *pane) {
+func (t *Transcript) trimSources(active *pane) {
 	l := t.loader
 	l.holdMu.Lock()
 	defer l.holdMu.Unlock()
@@ -379,9 +381,6 @@ func (t *Transcript) trimSources(gtx layout.Context, active *pane) {
 	l.trimPane(active, nil)
 	l.trimPane(reviewPane, nil)
 	l.cachedSource = l.resident + l.presented - l.heldSourceBytes()
-	if active != nil && slices.ContainsFunc(active.placed, func(line placed) bool { return line.row.sourceEvicted }) {
-		gtx.Execute(op.InvalidateCmd{})
-	}
 }
 
 func (t *Transcript) releaseWindowSources() {

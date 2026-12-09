@@ -330,7 +330,7 @@ func (t *Tool) wait(ctx context.Context, run runner.Runner, id string, timeout t
 		current, readErr := runner.ReadProcessPage(waitCtx, run, id, state.offset, runner.MaxProcessPageBytes)
 		if readErr != nil {
 			failure := tool.MachineryFailure(waitCtx, readErr)
-			result, err := t.terminate(run, id, state, timeoutCauseOr(readErr, waitCtx, ctx))
+			result, err := t.terminate(ctx, run, id, state, timeoutCauseOr(readErr, waitCtx, ctx))
 			result.Failure = failure
 			return result, err
 		}
@@ -347,7 +347,7 @@ func (t *Tool) wait(ctx context.Context, run runner.Runner, id string, timeout t
 			if cause := context.Cause(waitCtx); cause != nil {
 				sleepErr = cause
 			}
-			return t.terminate(run, id, state, sleepErr)
+			return t.terminate(ctx, run, id, state, sleepErr)
 		}
 		delay = min(delay*2, 100*time.Millisecond)
 	}
@@ -366,25 +366,37 @@ func timeoutCauseOr(readErr error, waitCtx context.Context, parent context.Conte
 	return context.Cause(waitCtx)
 }
 
-func (t *Tool) terminate(run runner.Runner, id string, state waitState, cause error) (tool.Result, error) {
-	termErr := signalProcess(run, id, runner.SignalTerm)
-	current, waitErr := t.awaitExit(run, id, state.offset, termErr)
+const (
+	cancelTermGrace = 500 * time.Millisecond
+	cancelKillWait  = time.Second
+	exitPollDelay   = 20 * time.Millisecond
+	rpcOpTimeout    = time.Second
+)
+
+func (t *Tool) terminate(ctx context.Context, run runner.Runner, id string, state waitState, cause error) (tool.Result, error) {
+	termErr := signalProcess(ctx, run, id, runner.SignalTerm)
+	current, waitErr := t.awaitExit(ctx, run, id, state.offset, termErr)
 	if current.Path != "" {
-		waitErr = errors.Join(waitErr, state.drainExit(run, id, current))
+		waitErr = errors.Join(waitErr, state.drainExit(ctx, run, id, current))
+	}
+	if ctxErr := context.Cause(ctx); ctxErr != nil && !errors.Is(cause, ctxErr) {
+		cause = errors.Join(cause, ctxErr)
 	}
 	result := projectedResult(state, current.Exit)
 	result.OK = false
 	return result, errors.Join(cause, termErr, waitErr)
 }
 
-func (s *waitState) drainExit(run runner.Runner, id string, out runner.Output) error {
+func (s *waitState) drainExit(ctx context.Context, run runner.Runner, id string, out runner.Output) error {
+	drainCtx, cancel := exitWaitContext(ctx, 5*time.Second, cancelKillWait)
+	defer cancel()
 	for {
 		more := out.Exit != nil && len(out.Data) == runner.MaxProcessPageBytes && out.Next > s.offset
 		s.take(out)
 		if !more {
 			return nil
 		}
-		next, err := readOnce(run, id, s.offset)
+		next, err := readOnce(drainCtx, run, id, s.offset)
 		if err != nil {
 			return err
 		}
@@ -394,46 +406,68 @@ func (s *waitState) drainExit(run runner.Runner, id string, out runner.Output) e
 
 var errNoExit = errors.New("exec: process did not report an exit after SIGKILL")
 
-func (t *Tool) awaitExit(run runner.Runner, id string, offset int64, termErr error) (runner.Output, error) {
+func (t *Tool) awaitExit(ctx context.Context, run runner.Runner, id string, offset int64, termErr error) (runner.Output, error) {
 	grace := cmp.Or(t.grace, 5*time.Second)
-	deadline := time.Now().Add(grace)
+	waitCtx, cancel := exitWaitContext(ctx, grace, cancelTermGrace)
+	defer cancel()
 	for {
-		current, readErr := readOnce(run, id, offset)
+		current, readErr := readOnce(waitCtx, run, id, offset)
 		if readErr == nil && current.Exit != nil {
 			return current, nil
 		}
-		if termErr != nil || !time.Now().Before(deadline) {
-			return t.killAndAwait(run, id, offset)
+		if termErr != nil || waitCtx.Err() != nil || sleep(waitCtx, exitPollDelay) != nil {
+			return t.killAndAwait(ctx, run, id, offset)
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-func (t *Tool) killAndAwait(run runner.Runner, id string, offset int64) (runner.Output, error) {
-	killErr := signalProcess(run, id, runner.SignalKill)
-	deadline := time.Now().Add(cmp.Or(t.killWait, 5*time.Second))
+func (t *Tool) killAndAwait(ctx context.Context, run runner.Runner, id string, offset int64) (runner.Output, error) {
+	killErr := signalProcess(context.WithoutCancel(ctx), run, id, runner.SignalKill)
+	killWait := cmp.Or(t.killWait, 5*time.Second)
+	waitCtx, cancel := exitWaitContext(ctx, killWait, cancelKillWait)
+	defer cancel()
 	for {
-		current, readErr := readOnce(run, id, offset)
+		current, readErr := readOnce(waitCtx, run, id, offset)
 		if readErr == nil && current.Exit != nil {
 			return current, killErr
 		}
-		if !time.Now().Before(deadline) {
-			return current, errors.Join(killErr, readErr, errNoExit)
+		if waitCtx.Err() != nil || sleep(waitCtx, exitPollDelay) != nil {
+			return current, errors.Join(killErr, readErr, exitWaitFailure(ctx))
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
 }
 
-func readOnce(run runner.Runner, id string, offset int64) (runner.Output, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	return runner.ReadProcessPage(ctx, run, id, offset, runner.MaxProcessPageBytes)
+func exitWaitContext(ctx context.Context, normal, canceled time.Duration) (context.Context, context.CancelFunc) {
+	if ctx.Err() != nil {
+		return context.WithTimeout(context.WithoutCancel(ctx), min(normal, canceled))
+	}
+	return context.WithTimeout(ctx, normal)
 }
 
-func signalProcess(run runner.Runner, id string, signal runner.Signal) error {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+func exitWaitFailure(ctx context.Context) error {
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+	return errNoExit
+}
+
+func opContext(ctx context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	if ctx.Err() != nil {
+		return context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	}
+	return context.WithTimeout(ctx, timeout)
+}
+
+func readOnce(ctx context.Context, run runner.Runner, id string, offset int64) (runner.Output, error) {
+	readCtx, cancel := opContext(ctx, rpcOpTimeout)
 	defer cancel()
-	if err := run.Signal(ctx, id, signal); err != nil {
+	return runner.ReadProcessPage(readCtx, run, id, offset, runner.MaxProcessPageBytes)
+}
+
+func signalProcess(ctx context.Context, run runner.Runner, id string, signal runner.Signal) error {
+	sigCtx, cancel := opContext(ctx, rpcOpTimeout)
+	defer cancel()
+	if err := run.Signal(sigCtx, id, signal); err != nil {
 		return fmt.Errorf("exec: signal %d: %w", signal, err)
 	}
 	return nil

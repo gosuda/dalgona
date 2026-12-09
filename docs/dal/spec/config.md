@@ -198,7 +198,7 @@ The four price keys are TOML numbers in US dollars per million tokens. `Load` MU
 
 `input_usd_per_mtok` and `output_usd_per_mtok` MUST be set together. A cache key without both MUST fail with `[models."<id>"] input_usd_per_mtok and output_usd_per_mtok must be set together`. An absent cache key MUST price those tokens at the input rate. Each price error reports the file and its 1-based line.
 
-Edit styles MUST be one of anchor, replace, hashline, hashline-light, hashline-enhanced, apply_patch, simple, balanced, or strict. A scalar style MUST apply to every model. A style table MUST contain `default`. Model patterns MUST match the full model name without regard to case. `*` matches any run and `?` matches one character. The first row in TOML source order wins.
+Edit styles MUST be one of anchor, replace, hashline, hashline-light, hashline-enhanced, apply_patch, magic, simple, balanced, or strict. A scalar style MUST apply to every model. A style table MUST contain `default`. Model patterns MUST match the full model name without regard to case. `*` matches any run and `?` matches one character. The first row in TOML source order wins. The `magic` style takes no key of its own. Its apply model is the `[roles] smol` model, or the thread model when that role resolves to no other model.
 
 A custom keyword name MUST match `^[a-z][a-z0-9_-]{1,31}$`. A custom keyword MUST set exactly one of `notice` or `text`. A notice path MUST be relative to the product home and MUST name an existing regular file. A built-in keyword override MAY set only selected fields, including `enabled = false`.
 

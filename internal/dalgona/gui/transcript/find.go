@@ -13,31 +13,53 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-const findBarWidth = 360
+const findBarWidth = 460
 
 type finder struct {
-	field  *platform.Editor
-	open   bool
-	focus  bool
-	search widget.Clickable
-	close  widget.Clickable
-	bar    struct{ _ byte }
-	status string
+	field      *platform.Editor
+	open       bool
+	focus      bool
+	prev       widget.Clickable
+	next       widget.Clickable
+	close      widget.Clickable
+	prevTip    chrome.Tooltip
+	nextTip    chrome.Tooltip
+	closeTip   chrome.Tooltip
+	bar        struct{ _ byte }
+	status     string
+	matchAt    int
+	matchTotal int
 }
 
-func (t *Transcript) openFind() {
+var (
+	_ shell.FindOpener     = (*Transcript)(nil)
+	_ shell.TextInputOwner = (*Transcript)(nil)
+	_ shell.ModalOwner     = (*Transcript)(nil)
+)
+
+func (t *Transcript) TextInputFocused(gtx layout.Context) bool {
+	if t.find.open && t.find.field != nil && gtx.Focused(t.find.field.Tag()) {
+		return true
+	}
+	return t.review.active() && t.review.find != nil && gtx.Focused(t.review.find.Tag())
+}
+
+func (t *Transcript) ModalActive() bool {
+	return t.review.active()
+}
+
+func (t *Transcript) OpenFind() {
 	f := &t.find
 	if f.field == nil {
 		field, err := platform.NewEditor(textinput.Policy{
@@ -55,6 +77,7 @@ func (t *Transcript) openFind() {
 
 func (t *Transcript) closeFind(gtx layout.Context) {
 	t.find.open, t.find.status = false, ""
+	t.find.matchAt, t.find.matchTotal = 0, 0
 	gtx.Execute(key.FocusCmd{Tag: &t.focus})
 }
 
@@ -63,24 +86,46 @@ func (t *Transcript) layoutFind(gtx layout.Context, env shell.Env, p *pane) {
 	if !f.open || !t.updateFind(gtx, env, p) {
 		return
 	}
-	if f.search.Clicked(gtx) {
-		t.findNext(env, p)
+	t.handleFindShortcuts(gtx, env, p)
+	if f.prev.Clicked(gtx) {
+		t.findStep(env, p, -1)
+	}
+	if f.next.Clicked(gtx) {
+		t.findStep(env, p, 1)
 	}
 	if f.close.Clicked(gtx) {
 		t.closeFind(gtx)
 		return
 	}
 	f.claimFocus(gtx)
-	margin := dp(gtx, theme.Space4)
+	margin := chrome.Dp(gtx, theme.Space4)
 	child := gtx
 	child.Constraints.Min = image.Point{}
-	child.Constraints.Max.X = max(min(gtx.Constraints.Max.X-2*margin, dp(gtx, findBarWidth)), 0)
+	child.Constraints.Max.X = max(min(gtx.Constraints.Max.X-2*margin, chrome.Dp(gtx, findBarWidth)), 0)
 	macro := op.Record(gtx.Ops)
 	dims := t.findBar(child, env)
 	call := macro.Stop()
-	stack := op.Offset(image.Pt(gtx.Constraints.Max.X-dims.Size.X-margin, dp(gtx, theme.Space2))).Push(gtx.Ops)
+	stack := op.Offset(image.Pt(gtx.Constraints.Max.X-dims.Size.X-margin, chrome.Dp(gtx, theme.Space2))).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	stack.Pop()
+}
+
+func (t *Transcript) handleFindShortcuts(gtx layout.Context, env shell.Env, p *pane) {
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: "G", Required: key.ModShortcut, Optional: key.ModShift})
+		if !ok {
+			return
+		}
+		ke, ok := ev.(key.Event)
+		if !ok || ke.State != key.Press {
+			continue
+		}
+		if ke.Modifiers.Contain(key.ModShift) {
+			t.findStep(env, p, -1)
+		} else {
+			t.findStep(env, p, 1)
+		}
+	}
 }
 
 func (f *finder) claimFocus(gtx layout.Context) {
@@ -88,8 +133,14 @@ func (f *finder) claimFocus(gtx layout.Context) {
 		gtx.Execute(key.FocusCmd{Tag: f.field.Tag()})
 		f.focus = false
 	}
+	filter := pointer.Filter{
+		Target:  &f.bar,
+		Kinds:   pointer.Press | pointer.Drag | pointer.Release | pointer.Scroll,
+		ScrollX: pointer.ScrollRange{Min: -1 << 24, Max: 1 << 24},
+		ScrollY: pointer.ScrollRange{Min: -1 << 24, Max: 1 << 24},
+	}
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &f.bar, Kinds: pointer.Press | pointer.Release})
+		ev, ok := gtx.Event(filter)
 		if !ok {
 			return
 		}
@@ -112,71 +163,161 @@ func (t *Transcript) updateFind(gtx layout.Context, env shell.Env, p *pane) bool
 			t.closeFind(gtx)
 			return false
 		case platform.EditorSubmit:
-			t.findNext(env, p)
+			if ev.Modifiers.Contain(key.ModShift) {
+				t.findStep(env, p, -1)
+			} else {
+				t.findStep(env, p, 1)
+			}
+		case platform.EditorChange:
+			t.findStep(env, p, 0)
 		case platform.EditorRejected:
 			f.field.TakeRejected()
 			f.status = ev.Err.Error()
-		case platform.EditorChange, platform.EditorKey:
+		case platform.EditorKey:
 		}
 	}
 }
 
 func (t *Transcript) findBar(gtx layout.Context, env shell.Env) layout.Dimensions {
 	f := &t.find
-	gap := layout.Inset{Left: unit.Dp(theme.Space2)}
 	macro := op.Record(gtx.Ops)
 	dims := layout.UniformInset(unit.Dp(theme.Space2)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-					layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-						return t.ctrl.findEditor(gtx, f.field, "transcript-find", "Find in transcript")
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return gap.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.ctrl.button(gtx, &f.search, "Find", false) })
-					}),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return gap.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return t.ctrl.button(gtx, &f.close, "Close find", false) })
-					}),
-				)
+				return t.findBarTop(gtx, env)
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				if f.status == "" {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Top: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return label(gtx, env.Shaper, caption(t.palette.Dim), f.status)
+				return layout.Inset{Top: unit.Dp(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return chrome.DrawText(gtx, env.Shaper, caption(t.palette.Dim), f.status)
 				})
 			}),
 		)
 	})
 	call := macro.Stop()
 	area := image.Rectangle{Max: dims.Size}
-	radius := dp(gtx, theme.RadiusEdit)
+	radius := chrome.Dp(gtx, theme.RadiusCard)
 	defer clip.UniformRRect(area, radius).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &f.bar)
-	paint.Fill(gtx.Ops, t.palette.Surface)
-	giodraw.StrokeRRect(gtx, t.palette.Line, area, radius, dp(gtx, theme.BorderWidth))
+	chrome.PaintCard(gtx, env.Theme, area, radius)
 	call.Add(gtx.Ops)
 	return dims
 }
 
-func (t *Transcript) findNext(env shell.Env, p *pane) {
+func (t *Transcript) findBarTop(gtx layout.Context, env shell.Env) layout.Dimensions {
+	f := &t.find
+	gap := layout.Inset{Left: unit.Dp(theme.Space1)}
+	disabled := f.field.Draft().Text == "" || f.matchTotal == 0
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return t.ctrl.findEditor(gtx, f.field, "transcript-find", "Find in transcript")
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return t.findCountPill(gtx, env)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return gap.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return t.ctrl.quietButton(gtx, quietButtonSpec{
+					click:      &f.prev,
+					label:      "Prev",
+					semantic:   "Previous match",
+					tooltip:    "Previous match",
+					tip:        &f.prevTip,
+					alignRight: true,
+					disabled:   disabled,
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return gap.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return t.ctrl.quietButton(gtx, quietButtonSpec{
+					click:      &f.next,
+					label:      "Next",
+					semantic:   "Next match",
+					tooltip:    "Next match",
+					tip:        &f.nextTip,
+					alignRight: true,
+					disabled:   disabled,
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return gap.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return t.ctrl.quietButton(gtx, quietButtonSpec{
+					click:      &f.close,
+					label:      "Close",
+					semantic:   "Close find",
+					tooltip:    "Close find",
+					tip:        &f.closeTip,
+					alignRight: true,
+				})
+			})
+		}),
+	)
+}
+
+func (t *Transcript) findCountPill(gtx layout.Context, env shell.Env) layout.Dimensions {
+	f := &t.find
+	if f.field.Draft().Text == "" {
+		return layout.Dimensions{}
+	}
+	text := fmt.Sprintf("%d/%d", f.matchAt, f.matchTotal)
+	ink := t.palette.Text
+	if f.matchTotal == 0 {
+		ink = t.palette.FailedText
+	}
+	return layout.Inset{Left: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		pad := layout.Inset{Left: unit.Dp(theme.Space2), Right: unit.Dp(theme.Space2), Top: unit.Dp(theme.Space1 / 2), Bottom: unit.Dp(theme.Space1 / 2)}
+		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+			return pad.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.DrawText(gtx, env.Shaper, mono(ink), text)
+			})
+		})
+		bounds := image.Rectangle{Max: dims.Size}
+		radius := chrome.Dp(gtx, theme.RadiusEdit)
+		chrome.FillRRect(gtx, t.palette.Tone, bounds, radius)
+		chrome.StrokeRRect(gtx, t.palette.Line, bounds, radius, chrome.Dp(gtx, theme.BorderWidth))
+		call.Add(gtx.Ops)
+		return dims
+	})
+}
+
+func (t *Transcript) findStep(env shell.Env, p *pane, dir int) {
 	f := &t.find
 	query := f.field.Draft().Text
 	if query == "" {
-		f.status = "Type text to find."
+		f.matchAt, f.matchTotal = 0, 0
+		f.status = emptyFindStatus(dir)
 		return
 	}
 	matches, err := p.scope.Find(context.Background(), query, residentPager{})
 	if err != nil {
+		f.matchAt, f.matchTotal = 0, 0
 		f.status = "Find failed: " + err.Error()
 		return
 	}
+	status := t.applyFindMatches(p, matches, dir)
+	f.status = status
+	env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: status})
+}
+
+func emptyFindStatus(dir int) string {
+	if dir != 0 {
+		return "Type text to find."
+	}
+	return ""
+}
+
+func (t *Transcript) applyFindMatches(p *pane, matches document.Matches, dir int) string {
+	f := &t.find
 	scope := "in " + countLabel(matches.Documents, "transcript item", "transcript items")
 	status := "No matches " + scope + "."
+	f.matchAt, f.matchTotal = 0, matches.Count
 	if len(matches.Results) > 0 {
-		at := p.nextMatch(matches.Results)
+		at := p.pickMatch(matches.Results, dir)
+		f.matchAt = at + 1
 		status = fmt.Sprintf("Match %d of %d %s.", at+1, matches.Count, scope)
 		if matches.Count > len(matches.Results) {
 			status += fmt.Sprintf(" Find moves through the first %d.", len(matches.Results))
@@ -186,8 +327,7 @@ func (t *Transcript) findNext(env shell.Env, p *pane) {
 	if n := p.partialRows(); n > 0 {
 		status += " " + countLabel(n, "item is", "items are") + " only partly loaded here; open Full text to search all of its text."
 	}
-	f.status = status
-	env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: status})
+	return status
 }
 
 type findSpot struct{ entry, offset int }
@@ -216,18 +356,38 @@ func (p *pane) selectionStart() (findSpot, bool) {
 	return a, true
 }
 
-func (p *pane) nextMatch(results []document.Selection) int {
+func (p *pane) pickMatch(results []document.Selection, dir int) int {
+	if dir < 0 {
+		return p.prevMatch(results)
+	}
+	return p.nextMatch(results, dir == 0)
+}
+
+func (p *pane) nextMatch(results []document.Selection, inclusive bool) int {
 	start, ok := p.selectionStart()
 	if !ok {
 		return 0
 	}
-	caret := p.sel.Selection.Collapsed()
+	includeEqual := inclusive || p.sel.Selection.Collapsed()
 	for i, m := range results {
-		if at, ok := p.spotOf(m.Anchor); ok && (start.before(at) || caret && at == start) {
+		if at, ok := p.spotOf(m.Anchor); ok && (start.before(at) || includeEqual && at == start) {
 			return i
 		}
 	}
 	return 0
+}
+
+func (p *pane) prevMatch(results []document.Selection) int {
+	start, ok := p.selectionStart()
+	if !ok {
+		return len(results) - 1
+	}
+	for i := len(results) - 1; i >= 0; i-- {
+		if at, ok := p.spotOf(results[i].Anchor); ok && at.before(start) {
+			return i
+		}
+	}
+	return len(results) - 1
 }
 
 func (p *pane) reveal(m document.Selection) {

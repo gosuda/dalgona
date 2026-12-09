@@ -8,21 +8,24 @@ import (
 	"image"
 	"maps"
 	"slices"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const (
-	noticeLimit   = 5
-	errorsLabel   = "Errors"
-	statusLabel   = "Status"
-	openThreadAct = "Open thread"
+	noticeLimit       = 5
+	noticeAutoDismiss = 4 * time.Second
+	errorsLabel       = "Errors"
+	statusLabel       = "Status"
+	openThreadAct     = "Open thread"
 )
 
 type noticeAction uint8
@@ -65,6 +68,7 @@ type localNotice struct {
 	id      uint64
 	text    string
 	failure bool
+	expires time.Time
 }
 
 type noticeStack struct {
@@ -87,12 +91,43 @@ func newNoticeStack() noticeStack {
 }
 
 func (n *noticeStack) local(text string, tone state.NoticeTone) {
+	n.addLocal(text, tone == state.NoticeError, time.Time{})
+}
+
+func (n *noticeStack) transient(text string, now time.Time) {
+	expires := time.Time{}
+	if !now.IsZero() {
+		expires = now.Add(noticeAutoDismiss)
+	}
+	n.addLocal(text, false, expires)
+}
+
+func (n *noticeStack) addLocal(text string, failure bool, expires time.Time) {
 	n.serial++
 	n.locals = slices.DeleteFunc(n.locals, func(l localNotice) bool { return l.text == text })
-	n.locals = append(n.locals, localNotice{id: n.serial, text: text, failure: tone == state.NoticeError})
+	n.locals = append(n.locals, localNotice{id: n.serial, text: text, failure: failure, expires: expires})
 	if over := len(n.locals) - noticeLimit; over > 0 {
 		n.locals = slices.Delete(n.locals, 0, over)
 	}
+}
+
+func (n *noticeStack) pruneExpired(now time.Time) {
+	if now.IsZero() {
+		return
+	}
+	n.locals = slices.DeleteFunc(n.locals, func(l localNotice) bool {
+		return !l.expires.IsZero() && !now.Before(l.expires)
+	})
+}
+
+func (n *noticeStack) nextExpiry() time.Time {
+	var soonest time.Time
+	for _, l := range n.locals {
+		if !l.expires.IsZero() && (soonest.IsZero() || l.expires.Before(soonest)) {
+			soonest = l.expires
+		}
+	}
+	return soonest
 }
 
 func (s *Shell) buildNotices(f frame) []noticeEntry {
@@ -159,7 +194,7 @@ func waitingEntry(s *Shell, f frame) []noticeEntry {
 	}
 	tv, _ := f.view.Thread(first)
 	ep, _ := endpointOf(f.view, first.Endpoint)
-	where := threadTitle(tv.Thread) + " on " + cmpOr(ep.Label, string(ep.ID))
+	where := threadTitle(tv.Thread) + " on " + cmp.Or(ep.Label, string(ep.ID))
 	text := fmt.Sprintf("%s waiting on another thread: %s.", requestPhrase(count), where)
 	return []noticeEntry{{id: "waiting", text: text, actions: []noticeAction{actOpen}, thread: first}}
 }
@@ -177,7 +212,7 @@ func (s *Shell) olderFailureEntry(f frame) []noticeEntry {
 		return nil
 	}
 	retry := choose(f.endpoint.Phase == client.PhaseConnected, actReread, actReconnect)
-	text := fmt.Sprintf("Could not load older history of %s on %s: %v", s.openTitle(f), cmpOr(f.endpoint.Label, string(s.open.Endpoint)), f.open.OlderErr)
+	text := fmt.Sprintf("Could not load older history of %s on %s: %v", s.openTitle(f), cmp.Or(f.endpoint.Label, string(s.open.Endpoint)), f.open.OlderErr)
 	return []noticeEntry{{id: "older:" + string(s.open.Endpoint) + ":" + s.open.Thread, text: text, failure: true, actions: []noticeAction{retry}, endpoint: s.open.Endpoint, thread: s.open, reread: state.LoadOlder{Thread: s.open}}}
 }
 
@@ -214,7 +249,7 @@ func connectionEntries(v *state.View, dismissed map[string]bool) []noticeEntry {
 }
 
 func connectionText(ep state.EndpointView) (string, bool) {
-	label := cmpOr(ep.Label, string(ep.ID))
+	label := cmp.Or(ep.Label, string(ep.ID))
 	cause := "no cause was reported"
 	if ep.Err != nil {
 		cause = ep.Err.Error()
@@ -253,8 +288,8 @@ func mutationEntries(v *state.View, window state.WindowID) []noticeEntry {
 }
 
 func mutationEntry(mu state.MutationView, ep state.EndpointView) (noticeEntry, bool) {
-	action := cmpOr(mutationActions[mu.Method], mu.Method)
-	label := cmpOr(ep.Label, string(ep.ID))
+	action := cmp.Or(mutationActions[mu.Method], mu.Method)
+	label := cmp.Or(ep.Label, string(ep.ID))
 	live := ep.Phase == client.PhaseConnected
 	e := noticeEntry{id: "op:" + mu.OperationID, op: mu.OperationID, endpoint: mu.Key.Endpoint, failure: true}
 	switch mu.State {
@@ -314,6 +349,7 @@ func (n *noticeStack) controls(id string) *[actionCount]widget.Clickable {
 }
 
 func (n *noticeStack) update(gtx layout.Context, s *Shell, f frame) {
+	n.pruneExpired(gtx.Now)
 	n.entries = s.buildNotices(f)
 	live := map[string]bool{}
 	for _, e := range n.entries {
@@ -422,20 +458,37 @@ func (n *noticeStack) channel(gtx layout.Context, s *Shell, f frame, failures bo
 
 func (n *noticeStack) row(gtx layout.Context, s *Shell, f frame, e noticeEntry) layout.Dimensions {
 	p := f.palette
-	st := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingCode, color: p.Text}
+	st := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: p.Text}
+	edge := p.Line
 	if e.failure {
-		st.color = p.FailedText
+		st.Color = p.FailedText
+		edge = p.FailedText
 	}
 	c := n.controls(e.id)
 	items := []layout.Widget{func(gtx layout.Context) layout.Dimensions {
-		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, dp(gtx, theme.TranscriptMaxWidth))
-		return drawText(gtx, s.shaper, st, e.text)
+		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, chrome.Dp(gtx, theme.TranscriptMaxWidth))
+		return chrome.DrawText(gtx, s.shaper, st, e.text)
 	}}
 	for _, a := range e.actions {
 		items = append(items, func(gtx layout.Context) layout.Dimensions {
 			return s.control(gtx, p, button{click: &c[a], label: actionLabels[a]})
 		})
 	}
-	inset := layout.Inset{Top: logical(theme.Space2), Bottom: logical(theme.Space2), Left: logical(theme.Space6), Right: logical(theme.Space6)}
-	return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return wrapRow(gtx, theme.Space3, items...) })
+	outer := layout.Inset{Bottom: logical(theme.Space2)}
+	return outer.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+			pad := layout.Inset{Top: logical(theme.Space2), Bottom: logical(theme.Space2), Left: logical(theme.Space3), Right: logical(theme.Space3)}
+			return pad.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return wrapRow(gtx, theme.Space3, items...)
+			})
+		})
+		size := image.Pt(gtx.Constraints.Max.X, dims.Size.Y)
+		box := image.Rectangle{Max: size}
+		radius := chrome.Dp(gtx, theme.RadiusControl)
+		chrome.FillRRect(gtx, p.Surface, box, radius)
+		chrome.StrokeRRect(gtx, edge, box, radius, chrome.Dp(gtx, theme.BorderWidth))
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: size}
+	})
 }

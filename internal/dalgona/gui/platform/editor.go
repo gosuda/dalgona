@@ -15,6 +15,7 @@ import (
 	"gioui.org/io/clipboard"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/transfer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -45,11 +46,13 @@ type EditorEvent struct {
 }
 
 type EditorStyle struct {
-	Shaper    *text.Shaper
-	Font      font.Font
-	Size      unit.Sp
-	Text      op.CallOp
-	Selection op.CallOp
+	Shaper          *text.Shaper
+	Font            font.Font
+	Size            unit.Sp
+	Text            op.CallOp
+	Selection       op.CallOp
+	Placeholder     string
+	PlaceholderText op.CallOp
 }
 
 const anyKeyModifier = key.ModCtrl | key.ModCommand | key.ModShift | key.ModAlt | key.ModSuper
@@ -221,14 +224,46 @@ func (e *Editor) Update(gtx layout.Context) (EditorEvent, bool) {
 
 func (e *Editor) Layout(gtx layout.Context, style EditorStyle) layout.Dimensions {
 	e.process(gtx)
+	macro := op.Record(gtx.Ops)
 	dims := e.widget.Layout(gtx, style.Shaper, style.Font, style.Size, style.Text, style.Selection)
+	editorCall := macro.Stop()
 	visible := image.Rectangle{Max: dims.Size}
+	if !visible.Empty() {
+		stack := clip.Rect(visible).Push(gtx.Ops)
+		pointer.CursorText.Add(gtx.Ops)
+		stack.Pop()
+	}
+	e.paintPlaceholder(gtx, style, visible)
+	editorCall.Add(gtx.Ops)
 	if gtx.Focused(e.Tag()) {
 		e.publishSelection(gtx, visible)
 		e.publishSnippet(gtx)
 	}
 	e.paintComposition(gtx, style.Text, visible)
 	return dims
+}
+
+func (e *Editor) showsPlaceholder(placeholder string) bool {
+	return placeholder != "" && e.view == "" && !e.composer.Composing()
+}
+
+func (e *Editor) paintPlaceholder(gtx layout.Context, style EditorStyle, visible image.Rectangle) {
+	if !e.showsPlaceholder(style.Placeholder) || visible.Empty() {
+		return
+	}
+	material := style.PlaceholderText
+	if material == (op.CallOp{}) {
+		material = style.Text
+	}
+	maxLines := 0
+	if e.widget.SingleLine {
+		maxLines = 1
+	}
+	stack := clip.Rect(visible).Push(gtx.Ops)
+	child := gtx
+	child.Constraints = layout.Constraints{Max: visible.Max}
+	widget.Label{MaxLines: maxLines}.Layout(child, style.Shaper, style.Font, style.Size, style.Placeholder, material)
+	stack.Pop()
 }
 
 func (e *Editor) process(gtx layout.Context) {

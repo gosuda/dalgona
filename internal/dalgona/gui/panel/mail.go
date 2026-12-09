@@ -104,7 +104,7 @@ func (p *mailPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	}
 	p.settleStatus(s)
 	p.act(gtx, s)
-	content := append([]layout.Widget{targetLine(s, p.thread)}, p.state(s)...)
+	content := p.state(s)
 	content = append(content, p.toggle.status(s, "Changing run-on-mail")...)
 	content = append(content, s.note("With run-on-mail on, mail from session peers starts a turn while the thread is idle. Your next message always takes the pending mail."))
 	label := "Turn run-on-mail on"
@@ -114,7 +114,7 @@ func (p *mailPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	p.toggle.run.Disabled = p.phase != mailLoaded
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["mail"], Rows: n, Row: row,
+		Title: titles["mail"], Context: ThreadContext(s.env.View, p.thread), Rows: n, Row: row,
 		Actions: []layout.Widget{p.toggle.button(s, label, "Changing", Point)},
 	})
 }

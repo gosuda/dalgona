@@ -22,12 +22,10 @@ type textLocation struct {
 type textExtractor func(params jsontext.Value) ([]textinput.Item, error)
 
 var (
-	directTextPolicy  = textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: frameBytes}}
-	apiKeyTextPolicy  = textinput.Policy{Lines: textinput.SingleLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: frameBytes}}
-	keywordTextPolicy = textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: maxKeywordText}}
+	directTextPolicy     = textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: frameBytes}}
+	authSubmitTextPolicy = textinput.Policy{Lines: textinput.SingleLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: pastedLimit}}
+	keywordTextPolicy    = textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: maxKeywordText}}
 )
-
-var fsTexts = directTexts("path", "sourcePath", "destinationPath", "dataBase64")
 
 var methodTexts = map[string]textExtractor{
 	"thread/start":               directTexts("cwd", "model", "modelProvider"),
@@ -37,19 +35,11 @@ var methodTexts = map[string]textExtractor{
 	"review/start":               directTexts("target.title", "target.instructions"),
 	"config/value/write":         directTexts("value"),
 	"config/batchWrite":          directTexts("edits[].value"),
-	"account/login/start":        locatedTexts(textLocation{path: "apiKey", policy: apiKeyTextPolicy}),
+	rpc.MethodAuthSubmit:         locatedTexts(textLocation{path: "response.value", policy: authSubmitTextPolicy}),
 	"dalgona/keywords/match":     locatedTexts(textLocation{path: "text", policy: keywordTextPolicy}),
 	"dalgona/script/run":         directTexts("entry", "source", "cwd", "args"),
 	"dalgona/daltoki/draft/edit": directTexts("title", "body"),
 	methodWorkspaceExec:          locatedTexts(textLocation{path: "text", policy: workspaceExecPolicy}),
-	"fs/readFile":                fsTexts,
-	"fs/writeFile":               fsTexts,
-	"fs/createDirectory":         fsTexts,
-	"fs/getMetadata":             fsTexts,
-	"fs/readDirectory":           fsTexts,
-	"fs/remove":                  fsTexts,
-	"fs/copy":                    fsTexts,
-	"fs/watch":                   fsTexts,
 }
 
 func directTexts(paths ...string) textExtractor {
@@ -71,13 +61,13 @@ func locatedTexts(locations ...textLocation) textExtractor {
 }
 
 func (s *server) invoke(ctx context.Context, name string, call method, params jsontext.Value) (jsontext.Value, error) {
-	if err := checkText(methodTexts[name], params); err != nil {
+	if err := checkText(name, methodTexts[name], params); err != nil {
 		return nil, err
 	}
 	return call(s, ctx, params)
 }
 
-func checkText(extract textExtractor, params jsontext.Value) error {
+func checkText(name string, extract textExtractor, params jsontext.Value) error {
 	if extract == nil || len(params) == 0 {
 		return nil
 	}
@@ -86,6 +76,9 @@ func checkText(extract textExtractor, params jsontext.Value) error {
 		return err
 	}
 	if err := textinput.CheckRequest(items); err != nil {
+		if name == rpc.MethodAuthSubmit {
+			return nativeFailure(rpc.ErrorInvalidParams, err.Error())
+		}
 		return invalidParams(err.Error())
 	}
 	return nil

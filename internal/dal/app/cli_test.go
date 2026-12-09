@@ -137,6 +137,9 @@ func TestRemoteLoginAndLogoutUseTheServedHostStore(t *testing.T) {
 		return RunCLI(t.Context(), env, args)
 	}
 	checkRemoteLogin(t, run, &stderr, box.home, clientHome)
+	if code := run("login"); code != 0 || !bytes.Contains(stdout.Bytes(), []byte("openai (logged in)\n")) {
+		t.Fatalf("remote login list exit %d stdout %q stderr %q", code, stdout.String(), stderr.String())
+	}
 	checkRemoteLogout(t, run, &stderr, box.home, clientHome)
 	checkRemoteDevinLoginRefused(t, run, &stderr, box)
 }
@@ -201,7 +204,7 @@ func TestRemoteLoginWaitEndsOnInterruptAndOnLostConnection(t *testing.T) {
 	interrupted, interrupt := context.WithCancel(t.Context())
 	interrupt()
 	if err := session.awaitLogin(interrupted, "login-missing"); !errors.Is(err, context.Canceled) || err.Error() != context.Canceled.Error() {
-		t.Fatalf("interrupted wait = %v, want only context.Canceled after a delivered account/login/cancel", err)
+		t.Fatalf("interrupted wait = %v, want only context.Canceled after a delivered dalgona/auth/cancel", err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- session.awaitLogin(t.Context(), "login-pending") }()

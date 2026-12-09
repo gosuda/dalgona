@@ -8,6 +8,10 @@ import (
 )
 
 func (w *worker) retryWatch() model.RetryWatch {
+	return w.retryWatchFor(nil)
+}
+
+func (w *worker) retryWatchFor(guard *attemptGuard) model.RetryWatch {
 	return model.RetryWatch{
 		Attended: func() bool {
 			attached, err := ask(context.Background(), w.t, func(a *actor) bool { return len(a.subs) > 0 })
@@ -24,6 +28,9 @@ func (w *worker) retryWatch() model.RetryWatch {
 			}); err != nil {
 				w.t.host.log.Debug("agent: retry wait tick", "thread", w.t.id, "remaining", remaining, "error", err)
 			}
+		},
+		ReplaySafe: func() bool {
+			return !guard.committed()
 		},
 	}
 }

@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -17,6 +18,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -53,10 +55,6 @@ func displayTitle(t rpc.Thread) string {
 	return t.ID
 }
 
-func targetLine(env scene, key state.ThreadKey) layout.Widget {
-	return sayer(env, toneDim, fmt.Sprintf("Thread %s on %s", key.Thread, key.Endpoint))
-}
-
 type Rename struct {
 	base
 	target state.ThreadKey
@@ -87,7 +85,7 @@ func (r *Rename) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 		r.name.set(current)
 		r.seeded = true
 	}
-	_, submitted := r.name.update(gtx)
+	_, submitted := r.name.update(gtx, &r.frame)
 	hint := r.blocked(b, current)
 	if (clicked(gtx, &r.save, hint != "") || submitted && hint == "") && !r.op.running() {
 		r.submit(b)
@@ -95,9 +93,10 @@ func (r *Rename) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	r.hub.checkOutcome(gtx, &r.work, env.View, &r.op, func(jsontext.Value) { r.done() })
 	r.flush(env)
 	return r.show(gtx, env, page{
-		title: "Rename thread",
+		title:        "Rename thread",
+		context:      panel.ThreadContext(env.View, r.target),
+		dismissLabel: "Cancel",
 		body: []layout.Widget{
-			targetLine(env, r.target),
 			sayer(env, toneBody, "Current title: "+current),
 			func(gtx layout.Context) layout.Dimensions {
 				return r.name.layout(gtx, env, "New title", r.op.running())
@@ -123,10 +122,10 @@ func (r *Rename) blocked(b binding, current string) string {
 }
 
 func (r *Rename) submit(b binding) {
-	id := r.op.begin(methodThreadName, b, false)
+	id := r.op.begin(rpc.MethodThreadNameSet, b, false)
 	params := rpc.ThreadNameSetParams{ThreadID: r.target.Thread, Name: r.name.text()}
 	r.work.spawn(func() func() {
-		err := r.hub.mutate(operationRequest{binding: b, deadline: metadataDeadline, method: methodThreadName, operationID: id, params: params, result: nil})
+		err := r.hub.mutate(operationRequest{binding: b, deadline: metadataDeadline, method: rpc.MethodThreadNameSet, operationID: id, params: params, result: nil})
 		return func() {
 			if r.op.id != id {
 				return
@@ -148,7 +147,7 @@ type boxRisk struct {
 	loading bool
 	loaded  bool
 	err     error
-	bound   *remoteBinding
+	bound   *rpc.RemoteBinding
 	retry   widget.Clickable
 	gen     uint64
 	thread  string
@@ -158,8 +157,8 @@ func (k *boxRisk) load(h *Hub, work *tasks, b binding, thread string, gen uint64
 	k.loading, k.err = true, nil
 	k.gen, k.thread = gen, thread
 	work.spawn(func() func() {
-		var st remoteStatus
-		err := h.call(b, metadataDeadline, methodRemoteStatus, remoteStatusParams{ThreadID: thread}, &st)
+		var st rpc.RemoteStatusResult
+		err := h.call(b, metadataDeadline, rpc.MethodRemoteStatus, rpc.RemoteStatusParams{ThreadID: thread}, &st)
 		return func() {
 			if k.gen != gen {
 				return
@@ -180,7 +179,7 @@ func (k *boxRisk) lastBox() bool {
 
 func (k *boxRisk) text(b binding) (tone, string) {
 	switch {
-	case b.live && b.features[featureRunnerManagement] < 1:
+	case b.live && b.features[rpc.FeatureRunnerManagement] < 1:
 		return toneWarning, "This daemon cannot report remote runner bindings (runnerManagement:1). If this thread runs on a remote box, archiving its last thread destroys that box and any files not pulled. Upgrade the daemon to see the exact risk."
 	case k.loading:
 		return toneDim, "Checking the thread's runner binding…"
@@ -226,7 +225,7 @@ func (a *Archive) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	env := a.scene(host)
 	a.work.settle()
 	b := bind(env.View, a.target.Endpoint)
-	if b.live && b.features[featureRunnerManagement] >= 1 && !a.risk.loading && !a.risk.loaded && a.risk.err == nil {
+	if b.live && b.features[rpc.FeatureRunnerManagement] >= 1 && !a.risk.loading && !a.risk.loaded && a.risk.err == nil {
 		a.risk.load(a.hub, &a.work, b, a.target.Thread, a.riskGen)
 	}
 	if clicked(gtx, &a.risk.retry, a.risk.loading) {
@@ -243,14 +242,19 @@ func (a *Archive) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	}
 	a.hub.checkOutcome(gtx, &a.work, env.View, &a.op, func(jsontext.Value) { a.done() })
 	a.flush(env)
-	return a.show(gtx, env, page{title: "Archive thread", body: a.body(env, b, running), footer: a.footer(b, running)})
+	return a.show(gtx, env, page{
+		title:        "Archive thread",
+		context:      panel.ThreadContext(env.View, a.target),
+		dismissLabel: "Cancel",
+		body:         a.body(env, b, running),
+		footer:       a.footer(b, running),
+	})
 }
 
 func (a *Archive) body(env scene, b binding, running bool) []layout.Widget {
 	riskTone, riskText := a.risk.text(b)
 	body := []layout.Widget{
 		sayer(env, toneHeading, threadTitle(env.View, a.target)),
-		targetLine(env, a.target),
 		sayer(env, toneBody, "Archiving hides this thread from the active list. The daemon keeps its journal, and you can restore it from Archived threads."),
 		sayer(env, riskTone, riskText),
 	}
@@ -284,17 +288,17 @@ func (a *Archive) blocked(b binding, running bool) string {
 		return "Wait for the current operation to finish."
 	case a.risk.loading:
 		return "Wait for the runner check to finish."
-	case a.risk.err != nil && b.features[featureRunnerManagement] >= 1:
+	case a.risk.err != nil && b.features[rpc.FeatureRunnerManagement] >= 1:
 		return "Check the runner binding again before archiving."
 	}
 	return ""
 }
 
 func (a *Archive) submit(b binding) {
-	id := a.op.begin(methodThreadArchive, b, false)
+	id := a.op.begin(rpc.MethodThreadArchive, b, false)
 	params := rpc.ThreadArchiveParams{ThreadID: a.target.Thread}
 	a.work.spawn(func() func() {
-		err := a.hub.mutate(operationRequest{binding: b, deadline: pageDeadline, method: methodThreadArchive, operationID: id, params: params, result: nil})
+		err := a.hub.mutate(operationRequest{binding: b, deadline: pageDeadline, method: rpc.MethodThreadArchive, operationID: id, params: params, result: nil})
 		return func() {
 			if a.op.id != id {
 				return
@@ -338,8 +342,8 @@ type pullRun struct {
 	cancel   widget.Clickable
 	stop     context.CancelFunc
 	unlisten func()
-	progress *remoteProgress
-	result   *remotePull
+	progress *rpc.RemoteProgressNotification
+	result   *rpc.RemotePullResult
 }
 
 type pullWork struct {
@@ -356,7 +360,7 @@ func (p *pullRun) update(gtx layout.Context, w pullWork, b binding, thread strin
 		p.stop()
 	}
 	w.hub.checkOutcome(gtx, w.work, w.view, &p.op, func(raw jsontext.Value) {
-		var res remotePull
+		var res rpc.RemotePullResult
 		if json.Unmarshal(raw, &res) == nil {
 			p.result = &res
 		}
@@ -375,12 +379,12 @@ func (p *pullRun) reset() {
 }
 
 func (p *pullRun) run(h *Hub, work *tasks, b binding, thread string) {
-	id := p.op.begin(methodRemotePull, b, false)
+	id := p.op.begin(rpc.MethodRemotePull, b, false)
 	p.progress, p.result = nil, nil
 	ctx, stop := context.WithTimeout(h.ctx, longDeadline)
 	p.stop = stop
-	p.unlisten = h.listen(listenKey{endpoint: b.endpoint, method: methodRemoteProgress, id: id}, func(raw jsontext.Value) {
-		var ev remoteProgress
+	p.unlisten = h.listen(listenKey{endpoint: b.endpoint, method: rpc.MethodRemoteProgress, id: id}, func(raw jsontext.Value) {
+		var ev rpc.RemoteProgressNotification
 		if json.Unmarshal(raw, &ev) == nil {
 			work.post(func() {
 				if p.op.id == id {
@@ -390,8 +394,8 @@ func (p *pullRun) run(h *Hub, work *tasks, b binding, thread string) {
 		}
 	})
 	work.spawn(func() func() {
-		var res remotePull
-		err := h.deps.Session.CallOperation(ctx, b.link, rpc.Operation{Method: methodRemotePull, OperationID: id}, threadOnly{ThreadID: thread}, &res)
+		var res rpc.RemotePullResult
+		err := h.deps.Session.CallOperation(ctx, b.link, rpc.Operation{Method: rpc.MethodRemotePull, OperationID: id}, rpc.RemotePullParams{ThreadID: thread}, &res)
 		return func() {
 			stop()
 			if p.op.id != id {
@@ -408,7 +412,7 @@ func (p *pullRun) run(h *Hub, work *tasks, b binding, thread string) {
 }
 
 func (p *pullRun) widgets(env scene, b binding, cwd string) []layout.Widget {
-	dest := cmpOr(cwd, "the thread's working directory")
+	dest := cmp.Or(cwd, "the thread's working directory")
 	out := []layout.Widget{
 		sayer(env, toneBody, fmt.Sprintf("Pull applies the box's changes to %s on the %s host. Applying that diff changes the destination workspace. Conflicts stay as three-way conflict markers; nothing is rolled back.", dest, b.endpoint)),
 		buttons(env,
@@ -439,7 +443,7 @@ func progressText(phase, completed, total string) string {
 	return fmt.Sprintf("Pull: %s, %s of %s", phase, completed, total)
 }
 
-func pullResult(env scene, r remotePull) []layout.Widget {
+func pullResult(env scene, r rpc.RemotePullResult) []layout.Widget {
 	out := []layout.Widget{sayer(env, toneBody, fmt.Sprintf("Pull finished with exit code %d: %d changed paths, %d conflicted paths.", r.ExitCode, len(r.ChangedPaths), len(r.ConflictPaths)))}
 	if len(r.ChangedPaths) > 0 {
 		out = append(out, sayer(env, toneCode, "Changed:\n"+strings.Join(r.ChangedPaths, "\n")))
@@ -454,15 +458,6 @@ func pullResult(env scene, r remotePull) []layout.Widget {
 		out = append(out, sayer(env, toneCode, r.Output))
 	}
 	return out
-}
-
-func cmpOr(values ...string) string {
-	for _, v := range values {
-		if v != "" {
-			return v
-		}
-	}
-	return ""
 }
 
 type Archived struct {
@@ -508,7 +503,7 @@ func (a *Archived) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 	a.work.settle()
 	a.chooseEndpoint(gtx, env)
 	b := bind(env.View, a.endpoint)
-	a.filter.update(gtx)
+	a.filter.update(gtx, &a.frame)
 	a.updateList(gtx, b)
 	if clicked(gtx, &a.connectTo, b.live) {
 		env.Submit(state.Connect{Endpoint: a.endpoint})
@@ -519,7 +514,12 @@ func (a *Archived) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 		a.hub.checkOutcome(gtx, &a.work, env.View, m, nil)
 	}
 	a.flush(env)
-	return a.show(gtx, env, page{title: "Archived threads", body: a.body(env, b, visible), footer: a.footer(b)})
+	return a.show(gtx, env, page{
+		title:   "Archived threads",
+		context: panel.EndpointContext(env.View, a.endpoint),
+		body:    a.body(env, b, visible),
+		footer:  a.footer(b),
+	})
 }
 
 func (a *Archived) updateList(gtx layout.Context, b binding) {
@@ -566,7 +566,7 @@ func (a *Archived) load(b binding) {
 	epoch, cursor := a.epoch, a.cursor
 	a.work.spawn(func() func() {
 		var page rpc.ThreadListResponse
-		err := a.hub.call(b, pageDeadline, methodThreadList, rpc.ThreadListParams{Archived: true, Limit: archivedPage, Cursor: cursor}, &page)
+		err := a.hub.call(b, pageDeadline, rpc.MethodThreadList, rpc.ThreadListParams{Archived: true, Limit: archivedPage, Cursor: cursor}, &page)
 		return func() {
 			if a.epoch != epoch {
 				return
@@ -608,11 +608,11 @@ func (a *Archived) unarchive(b binding, thread string) {
 	if m.running() || !b.live {
 		return
 	}
-	id := m.begin(methodThreadUnarchive, b, false)
+	id := m.begin(rpc.MethodThreadUnarchive, b, false)
 	epoch := a.epoch
 	a.work.spawn(func() func() {
 		var res jsontext.Value
-		err := a.hub.mutate(operationRequest{binding: b, deadline: pageDeadline, method: methodThreadUnarchive, operationID: id, params: threadOnly{ThreadID: thread}, result: &res})
+		err := a.hub.mutate(operationRequest{binding: b, deadline: pageDeadline, method: rpc.MethodThreadUnarchive, operationID: id, params: rpc.ThreadUnarchiveParams{ThreadID: thread}, result: &res})
 		return func() {
 			if a.epoch != epoch || m.id != id {
 				return
@@ -671,7 +671,7 @@ func (a *Archived) row(env scene, t rpc.Thread, restore *widget.Clickable) layou
 	return func(gtx layout.Context) layout.Dimensions {
 		items := []layout.Widget{
 			sayer(env, toneHeading, displayTitle(t)),
-			sayer(env, toneDim, fmt.Sprintf("%s · %s · updated %s", t.ID, cmpOr(t.Cwd, "no working directory"), unixTime(t.UpdatedAt))),
+			sayer(env, toneDim, fmt.Sprintf("%s · %s · updated %s", t.ID, cmp.Or(t.Cwd, "no working directory"), unixTime(t.UpdatedAt))),
 			buttons(env, action{click: restore, label: "Unarchive " + displayTitle(t), variant: secondary, off: running}),
 		}
 		if m != nil {

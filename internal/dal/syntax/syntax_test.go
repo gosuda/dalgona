@@ -675,3 +675,39 @@ func TestCapturesRejectsCancelledContext(t *testing.T) {
 		t.Fatalf("error = %v, want context.Canceled", err)
 	}
 }
+
+func TestCheck(t *testing.T) {
+	t.Parallel()
+	report, supported, err := Check(t.Context(), "notes.txt", []byte("plain text"))
+	if err != nil || supported || report != (Report{}) {
+		t.Fatalf("unknown extension = (%+v, %v, %v), want zero", report, supported, err)
+	}
+	for _, tc := range []struct {
+		path   string
+		src    string
+		broken bool
+	}{
+		{"main.go", "package a\n\nfunc ok() int {\n\treturn 1\n}\n", false},
+		{"broken.go", "package a\n\nfunc bad() {\n\treturn (\n}\n", true},
+		{"bad.json", "{\"a\": }\n", true},
+	} {
+		requireCheck(t, tc.path, tc.src, tc.broken)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, supported, err = Check(ctx, "main.go", []byte("package a\n"))
+	if !supported || !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled check = (%v, %v), want supported + context.Canceled", supported, err)
+	}
+}
+
+func requireCheck(t *testing.T, path, src string, broken bool) {
+	t.Helper()
+	report, supported, err := Check(t.Context(), path, []byte(src))
+	if err != nil || !supported || report.Stopped || report.SyntaxErrors != broken {
+		t.Fatalf("%s = (%+v, %v, %v), want syntax errors %v", path, report, supported, err, broken)
+	}
+	if broken != (report.ErrorLine > 0) {
+		t.Fatalf("%s error line = %d, want located only when broken", path, report.ErrorLine)
+	}
+}

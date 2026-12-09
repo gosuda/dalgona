@@ -4,12 +4,14 @@ package panel
 
 import (
 	"gioui.org/layout"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
 var authProgress = map[string]string{
-	authAwaiting: "Starting the sign-in…",
-	"waiting":    "Waiting for the sign-in to finish…",
-	"exchanging": "Finishing the sign-in…",
+	rpc.AuthStateAwaitingInput: "Starting the sign-in…",
+	rpc.AuthStateWaiting:       "Waiting for the sign-in to finish…",
+	rpc.AuthStateExchanging:    "Finishing the sign-in…",
 }
 
 func (l *loginPanel) providerRows(s *scene) []layout.Widget {
@@ -42,7 +44,7 @@ func (l *loginPanel) button(s *scene, b *Button, label string, kind Kind) layout
 	return func(gtx layout.Context) layout.Dimensions { return b.Layout(gtx, s.frame, s.env, label, kind) }
 }
 
-func (l *loginPanel) detailRows(s *scene, d authDescriptor) []layout.Widget {
+func (l *loginPanel) detailRows(s *scene, d rpc.AuthDescriptor) []layout.Widget {
 	account := "Not signed in."
 	if d.SignedIn {
 		account = "Signed in."
@@ -88,7 +90,7 @@ func (l *loginPanel) flowChoiceRows(s *scene, flows []string) []layout.Widget {
 }
 
 func (l *loginPanel) flowRows(s *scene, flow string) []layout.Widget {
-	if flow == flowAPIKey {
+	if flow == rpc.AuthFlowAPIKey {
 		return l.keyRows(s)
 	}
 	if l.flow.live() && l.flow.flow == flow {
@@ -107,8 +109,8 @@ func (l *loginPanel) beginLabel(flow string) string {
 
 func (l *loginPanel) keyRows(s *scene) []layout.Widget {
 	out := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return l.key.layout(gtx, s) }}
-	if l.flow.flow == flowAPIKey {
-		out = append(out, l.outcomeRows(s, flowAPIKey)...)
+	if l.flow.flow == rpc.AuthFlowAPIKey {
+		out = append(out, l.outcomeRows(s, rpc.AuthFlowAPIKey)...)
 	}
 	l.begin.Busy = ""
 	if l.blocked() {
@@ -126,11 +128,11 @@ func (l *loginPanel) outcomeRows(s *scene, flow string) []layout.Widget {
 		out = append(out, s.alert(l.flow.fault))
 	}
 	switch l.flow.status.State {
-	case authFailed:
+	case rpc.AuthStateFailed:
 		out = append(out, s.alert("Sign-in failed: "+l.flow.status.Error))
-	case authCancelled:
+	case rpc.AuthStateCancelled:
 		out = append(out, s.para("Sign-in cancelled."))
-	case authExpired:
+	case rpc.AuthStateExpired:
 		out = append(out, s.alert("The sign-in expired before it finished."))
 	}
 	if l.recheck {
@@ -147,7 +149,7 @@ func (l *loginPanel) challengeRows(s *scene) []layout.Widget {
 			out = append(out, s.note(note))
 		}
 	}
-	if l.flow.flow == flowManual && l.flow.id != "" {
+	if l.flow.flow == rpc.AuthFlowManualCode && l.flow.id != "" {
 		out = append(out, func(gtx layout.Context) layout.Dimensions { return l.paste.layout(gtx, s) })
 		if l.flow.fault != "" {
 			out = append(out, s.alert(l.flow.fault))
@@ -161,7 +163,7 @@ func (l *loginPanel) challengeRows(s *scene) []layout.Widget {
 	return append(out, s.note("Closing this panel cancels the sign-in."))
 }
 
-func (l *loginPanel) linkRows(s *scene, c *authChallenge) []layout.Widget {
+func (l *loginPanel) linkRows(s *scene, c *rpc.AuthChallenge) []layout.Widget {
 	var out []layout.Widget
 	link := c.AuthorizationURL
 	if link == "" {
@@ -184,7 +186,7 @@ func (l *loginPanel) linkRows(s *scene, c *authChallenge) []layout.Widget {
 }
 
 func openLabel(flow string) string {
-	if flow == flowCursor {
+	if flow == rpc.AuthFlowCursorDeepLink {
 		return "Open Cursor"
 	}
 	return "Open in browser"

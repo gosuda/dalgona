@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
@@ -31,6 +33,8 @@ type worker struct {
 	contextWindow  int
 	turnCtx        context.Context
 	round          *reviewRound
+	steerBaseline  uint64
+	attempt        *attemptGuard
 	eligible       bool
 	recovering     bool
 	reviewed       bool
@@ -73,6 +77,9 @@ var (
 )
 
 func (a *actor) spawn(job func(ctx context.Context)) {
+	if a.closing {
+		return
+	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	a.busy, a.cancel = true, cancel
 	a.t.workers.Go(func() { job(ctx) })
@@ -101,7 +108,7 @@ func (a *actor) idle() {
 
 func (w *worker) runTurn(ctx context.Context) {
 	if err := w.containedPrime(ctx); err != nil {
-		w.end(ctx, outcome{status: statusFailed, failure: err.Error()})
+		w.end(ctx, failedOutcome(ctx, err))
 		return
 	}
 	w.drive(ctx)
@@ -231,18 +238,21 @@ func (w *worker) step(ctx context.Context, v view, messages []model.Message) err
 		return err
 	}
 	if err = w.journalAssistant(ctx, reply); err != nil {
+		w.flushInBand(context.WithoutCancel(ctx), v.head())
 		return err
 	}
 	if len(reply.calls) == 0 {
-		return nil
+		return w.joinReviews(context.WithoutCancel(ctx))
 	}
+	w.steerBaseline = reply.contextSeq
+	defer func() { w.steerBaseline = 0 }()
 	return w.callRound(ctx, reply.calls)
 }
 
 func (w *worker) callRound(ctx context.Context, calls []event.ToolCall) error {
 	pending, err := w.journalInBand(ctx, calls)
 	if err != nil {
-		return err
+		return errors.Join(err, w.joinReviews(context.WithoutCancel(ctx)))
 	}
 	w.consumeInBandCancel(ctx)
 	w.round = &reviewRound{}
@@ -323,8 +333,9 @@ func (a *actor) settleTurn(turnID string, o outcome, head uint64) bool {
 		a.t.host.log.Error("agent: journal turn.completed", "thread", a.t.id, "turn", turnID, "error", err)
 	}
 	clear(a.approvals)
+	a.cancelQuestions()
 	a.idle()
-	if o.status == statusCompleted && a.autoContinue && a.newInputSince(head) {
+	if !a.closing && o.status == statusCompleted && a.autoContinue && a.newInputSince(head) {
 		next := newID("turn-")
 		if _, err := a.append(context.Background(), event.TurnStarted{TurnID: next, MailHop: a.turnMailHop(turnID)}); err != nil {
 			a.t.host.log.Error("agent: journal turn.started", "thread", a.t.id, "turn", next, "error", err)
@@ -333,14 +344,14 @@ func (a *actor) settleTurn(turnID string, o outcome, head uint64) bool {
 		}
 		return true
 	}
-	if o.status == statusCompleted {
+	if !a.closing && o.status == statusCompleted {
 		a.mailAutoTurn(context.Background())
 	}
 	return true
 }
 
 func (a *actor) continues(o outcome) bool {
-	return o.status == statusCompleted && !o.final && a.newInputSince(o.head)
+	return !a.closing && o.status == statusCompleted && !o.final && a.newInputSince(o.head)
 }
 
 type hookSnapshot struct {
@@ -382,7 +393,7 @@ func (a *actor) settle(status string) {
 		reason = "the turn failed"
 	}
 	events := make([]event.Event, 0, len(a.state.Approvals)+len(a.state.InFlight)+len(a.state.PendingCalls))
-	for requestID := range a.state.Approvals {
+	for _, requestID := range slices.Sorted(maps.Keys(a.state.Approvals)) {
 		events = append(events, event.ApprovalResolved{RequestID: requestID, Decision: "cancel", By: "user", Reason: reason})
 	}
 	interruptedOutput, err := a.t.host.mask("interrupted: " + reason)
@@ -395,13 +406,13 @@ func (a *actor) settle(status string) {
 		a.t.host.log.Error("agent: mask skipped output", "thread", a.t.id, "error", err)
 		skippedOutput = "[output masking failed]"
 	}
-	for id := range a.state.InFlight {
+	for _, id := range slices.Sorted(maps.Keys(a.state.InFlight)) {
 		events = append(events, event.ToolCompleted{CallID: id, Output: interruptedOutput, Recovered: "interrupted"})
 	}
-	for id := range a.state.PendingCalls {
+	for _, id := range slices.Sorted(maps.Keys(a.state.PendingCalls)) {
 		events = append(events, event.ToolCompleted{CallID: id, Output: skippedOutput, Recovered: "skipped"})
 	}
-	for run := range a.state.Scripts {
+	for _, run := range slices.Sorted(maps.Keys(a.state.Scripts)) {
 		events = append(events, event.ScriptCompleted{RunID: run, Error: event.CutText("cancelled: "+reason, event.MaxInlineBytes)})
 	}
 	if _, err := a.append(context.Background(), events...); err != nil {

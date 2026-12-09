@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { RpcError } from "./protocol.js";
 import {
 	parseAdvisorStatusResponse,
-	parseApprovalRequest,
 	parseModelListResponse,
 	parseNotification,
 } from "./validation.js";

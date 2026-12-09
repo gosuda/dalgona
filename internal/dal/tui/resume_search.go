@@ -181,7 +181,7 @@ func (m *model) resumePreview() []string {
 	if search == nil || i < 0 || i >= len(search.rows) || search.rows[i].snippet == "" {
 		return nil
 	}
-	lines := m.screen.wrap(search.rows[i].snippet, max(1, panelRowWidth(&m.screen)-4))
+	lines := m.screen.wrap(search.rows[i].snippet, panelBodyWidth(&m.screen))
 	room := max(0, panelRows(panelList, m.screen.height)-3)
 	return lines[:min(len(lines), room)]
 }

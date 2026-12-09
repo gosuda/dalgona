@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"errors"
@@ -34,6 +35,7 @@ const (
 	loopGuardMessage = "repeated call: this exact call already ran 4 times; change approach"
 	skipInterrupted  = "the turn was interrupted"
 	skipRestarted    = "the host restarted before this call ran"
+	steerDeclineNote = "declined: interrupted by user steer"
 )
 
 var instructionsPath = regexp.MustCompile(`<instructions path="([^"]*)">`)
@@ -92,9 +94,16 @@ func (w *worker) runCalls(ctx context.Context, calls []event.ToolCall) error {
 		if ctx.Err() != nil {
 			return w.skip(ctx, calls[i:], skipInterrupted)
 		}
-		batch := w.agentRun(calls[i:])
+		steered, err := w.checkSteer(ctx)
+		if err != nil {
+			return err
+		}
+		if steered {
+			return w.declineCalls(ctx, calls[i:], verdict{decision: "decline", by: "user", reason: steerDeclineNote})
+		}
+		batch := w.parallelRun(calls[i:])
 		if batch > 1 {
-			if err := w.runAgentBatch(ctx, calls[i:i+batch]); err != nil {
+			if err := w.runBatch(ctx, calls[i:i+batch]); err != nil {
 				return err
 			}
 			i += batch
@@ -108,16 +117,60 @@ func (w *worker) runCalls(ctx context.Context, calls []event.ToolCall) error {
 	return nil
 }
 
-func (w *worker) agentRun(calls []event.ToolCall) int {
+func (w *worker) checkSteer(ctx context.Context) (bool, error) {
+	if w.steerBaseline == 0 || w.turnID == "" {
+		return false, nil
+	}
+	steered, err := ask(context.WithoutCancel(ctx), w.t, func(a *actor) bool {
+		return a.hasSteerSince(w.turnID, w.steerBaseline)
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, err
+	}
+	return steered, nil
+}
+
+func (a *actor) hasSteerSince(turnID string, head uint64) bool {
+	for _, item := range a.records[min(head, a.head()):] {
+		if msg, ok := item.Event.(event.UserMessage); ok && msg.TurnID == turnID && msg.Kind == string(InputSteer) {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *worker) parallelRun(calls []event.ToolCall) int {
+	if len(calls) == 0 {
+		return 0
+	}
+	first, ok := w.tools.byName[calls[0].Name]
+	if !ok || !canBatchTool(first) {
+		return 0
+	}
+	class := first.Class()
 	count := 0
 	for _, call := range calls {
 		item, ok := w.tools.byName[call.Name]
-		if !ok || item.Class() != tool.ClassAgent || item.Spec().Serial {
+		if !ok || item.Class() != class || !canBatchTool(item) {
 			break
 		}
 		count++
 	}
 	return count
+}
+
+func canBatchTool(item tool.Tool) bool {
+	if item.Spec().Serial {
+		return false
+	}
+	if _, editor := item.(tool.Editor); editor {
+		return false
+	}
+	class := item.Class()
+	return class == tool.ClassRead || class == tool.ClassAgent
 }
 
 func (w *worker) skip(ctx context.Context, calls []event.ToolCall, reason string) error {
@@ -160,7 +213,7 @@ func (w *worker) invalidateFiles(p *prepared) {
 	}
 }
 
-func (w *worker) runAgentBatch(ctx context.Context, calls []event.ToolCall) error {
+func (w *worker) runBatch(ctx context.Context, calls []event.ToolCall) error {
 	ready, err := w.prepareBatch(ctx, calls)
 	if err != nil {
 		return err
@@ -197,10 +250,11 @@ func (w *worker) prepareBatch(ctx context.Context, calls []event.ToolCall) ([]*p
 		}
 	}()
 	for i, call := range calls {
-		if ctx.Err() != nil {
-			if err := w.skip(ctx, calls[i:], skipInterrupted); err != nil {
-				return nil, err
-			}
+		stop, err := w.stopBatchBefore(ctx, calls[i:])
+		if err != nil {
+			return nil, err
+		}
+		if stop {
 			break
 		}
 		p, err := w.prepare(ctx, call, "")
@@ -213,6 +267,26 @@ func (w *worker) prepareBatch(ctx context.Context, calls []event.ToolCall) ([]*p
 	}
 	complete = true
 	return ready, nil
+}
+
+func (w *worker) stopBatchBefore(ctx context.Context, rest []event.ToolCall) (bool, error) {
+	if ctx.Err() != nil {
+		if err := w.skip(ctx, rest, skipInterrupted); err != nil {
+			return false, err
+		}
+		return false, context.Cause(ctx)
+	}
+	steered, err := w.checkSteer(ctx)
+	if err != nil {
+		return false, err
+	}
+	if steered {
+		if err := w.declineCalls(ctx, rest, verdict{decision: "decline", by: "user", reason: steerDeclineNote}); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func discardFailed(ready []*prepared, errs []error) {
@@ -232,6 +306,9 @@ func (w *worker) appendResults(ctx context.Context, results []event.ToolComplete
 		}
 		kept = append(kept, completed)
 		events = append(events, completed)
+	}
+	if len(events) == 0 {
+		return nil
 	}
 	head, err := w.t.appendEvents(context.WithoutCancel(ctx), events...)
 	if err == nil {
@@ -291,7 +368,10 @@ func (w *worker) admit(ctx context.Context, p *prepared, requestID string) (*pre
 		return nil, err
 	}
 	if v.cancel {
-		w.t.Interrupt()
+		_, _ = ask(context.Background(), w.t, func(a *actor) struct{} {
+			a.interrupt()
+			return struct{}{}
+		})
 	}
 	if !v.allow {
 		p.discardPlan()
@@ -341,22 +421,81 @@ func (w *worker) gateCall(ctx context.Context, p *prepared, requestID string) (g
 	return gc, nil
 }
 
-func (w *worker) declineCall(ctx context.Context, call event.ToolCall, requestID string, v verdict) error {
+func (w *worker) declineCalls(ctx context.Context, calls []event.ToolCall, v verdict) error {
+	if len(calls) == 0 {
+		return nil
+	}
+	v = normalizeDeclineVerdict(v, w.settings.Approval)
 	masked, err := w.t.host.mask(v.reason)
 	if err != nil {
 		return err
 	}
-	events := make([]event.Event, 0, 3)
-	if requestID == "" {
-		requestID = newID("req-")
-		events = append(events, event.ApprovalRequested{RequestID: requestID, CallID: call.ID, Summary: truncate(call.Name, summaryLimit)})
+	events := make([]event.Event, 0, len(calls)*3)
+	for _, call := range calls {
+		if call.ID == "" {
+			return errors.New("agent: decline call requires call_id")
+		}
+		requestID := newID("req-")
+		events = append(events,
+			event.ApprovalRequested{
+				RequestID: requestID,
+				CallID:    call.ID,
+				Summary:   truncate(cmp.Or(call.Name, call.ID), summaryLimit),
+				Class:     w.callClass(call.Name),
+			},
+			event.ApprovalResolved{RequestID: requestID, Decision: v.decision, By: v.by, Reason: masked},
+			event.ToolCompleted{CallID: call.ID, Output: masked, Recovered: "none", Meta: v.meta},
+		)
 	}
-	events = append(events,
+	_, err = w.t.appendEvents(context.WithoutCancel(ctx), events...)
+	return err
+}
+
+func (w *worker) declineCall(ctx context.Context, call event.ToolCall, requestID string, v verdict) error {
+	if call.ID == "" {
+		return errors.New("agent: decline call requires call_id")
+	}
+	if requestID == "" {
+		return w.declineCalls(ctx, []event.ToolCall{call}, v)
+	}
+	v = normalizeDeclineVerdict(v, w.settings.Approval)
+	masked, err := w.t.host.mask(v.reason)
+	if err != nil {
+		return err
+	}
+	events := []event.Event{
 		event.ApprovalResolved{RequestID: requestID, Decision: v.decision, By: v.by, Reason: masked},
 		event.ToolCompleted{CallID: call.ID, Output: masked, Recovered: "none", Meta: v.meta},
-	)
-	_, err = w.t.appendEvents(ctx, events...)
+	}
+	_, err = w.t.appendEvents(context.WithoutCancel(ctx), events...)
 	return err
+}
+
+func normalizeDeclineVerdict(v verdict, approval config.Approval) verdict {
+	if v.decision != "cancel" {
+		v.decision = "decline"
+	}
+	if v.by == "" {
+		if approval != "" {
+			v.by = "mode:" + string(approval)
+		} else {
+			v.by = "user"
+		}
+	}
+	if v.reason == "" {
+		v.reason = "declined"
+	}
+	return v
+}
+
+func (w *worker) callClass(name string) string {
+	if w.tools == nil {
+		return ""
+	}
+	if item, ok := w.tools.byName[name]; ok {
+		return classString(item.Class())
+	}
+	return ""
 }
 
 func (w *worker) failBeforeRun(ctx context.Context, p *prepared, requestID string, cause error) error {

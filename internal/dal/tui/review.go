@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -27,17 +29,41 @@ func (p reviewPos) after(q reviewPos) bool {
 	return p.line > q.line || p.line == q.line && p.row > q.row
 }
 
+type reviewImageMsg struct {
+	gen uint64
+}
+
+type reviewContent struct {
+	lines       []string
+	rawImage    bool
+	kittyUpload string
+	itermSeq    string
+}
+
 type reviewState struct {
-	index      int
-	text       string
-	lines      []string
-	width      int
-	height     int
-	top        reviewPos
-	wrapped    map[int][]string
-	wrapWidth  int
-	wrapMethod ansi.Method
-	live       *entry
+	index       int
+	text        string
+	lines       []string
+	rawImage    bool
+	kittyUpload string
+	itermSeq    string
+	itermGen    uint64
+	itermDirty  bool
+	width       int
+	height      int
+	top         reviewPos
+	wrapped     map[int][]string
+	wrapWidth   int
+	wrapMethod  ansi.Method
+	live        *entry
+}
+
+func (r *reviewState) markItermDirty() {
+	if r == nil {
+		return
+	}
+	r.itermGen++
+	r.itermDirty = r.rawImage && r.itermSeq != ""
 }
 
 func (m *model) openReview() {
@@ -88,9 +114,14 @@ func (m *model) reviewEntries() []entry {
 func (m *model) setReviewEntry(index int) {
 	r := m.review
 	entries := m.reviewEntries()
-	r.index = min(max(index, 0), len(entries)-1)
+	next := min(max(index, 0), len(entries)-1)
+	switched := r.lines == nil || next != r.index
+	r.index = next
 	r.top = reviewPos{}
 	m.fitReview()
+	if switched && r.rawImage && r.itermSeq != "" {
+		r.markItermDirty()
+	}
 }
 
 func (m *model) fitReview() {
@@ -100,16 +131,125 @@ func (m *model) fitReview() {
 		return
 	}
 	r.index = min(r.index, len(entries)-1)
-	if text := entries[r.index].text; r.lines == nil || text != r.text {
-		r.text, r.lines = text, strings.Split(text, "\n")
-		clear(r.wrapped)
-	}
+	m.syncReviewEntry(entries[r.index])
 	r.width, r.height = terminalWidth(m.screen.width), reviewBodyRows(m.screen.height)
-	r.top.line = min(r.top.line, len(r.lines)-1)
+	r.top.line = min(r.top.line, max(0, len(r.lines)-1))
 	r.clampTop(&m.screen)
 }
 
+func (m *model) syncReviewEntry(e entry) {
+	r := m.review
+	content := reviewEntryContent(e)
+	text := strings.Join(content.lines, "\n")
+	if r.contentChanged(text, content) {
+		r.text, r.lines = text, content.lines
+		r.rawImage, r.kittyUpload, r.itermSeq = content.rawImage, content.kittyUpload, content.itermSeq
+		clear(r.wrapped)
+		r.markItermDirty()
+	}
+	if content.rawImage && e.diagram != nil {
+		m.trackKittyID(e.diagram.kittyID)
+	}
+}
+
+func (r *reviewState) contentChanged(text string, content reviewContent) bool {
+	return r.lines == nil || text != r.text || r.rawImage != content.rawImage ||
+		r.kittyUpload != content.kittyUpload || r.itermSeq != content.itermSeq
+}
+
+func reviewEntryContent(e entry) reviewContent {
+	if e.diagram != nil {
+		lines := e.diagram.currentLines()
+		if len(lines) == 0 {
+			lines = []string{""}
+		}
+		if e.diagram.isImage() {
+			return reviewContent{
+				lines:       lines,
+				rawImage:    true,
+				kittyUpload: e.diagram.kittyUpload,
+				itermSeq:    e.diagram.itermSeq,
+			}
+		}
+		return reviewContent{lines: lines}
+	}
+	return reviewContent{lines: strings.Split(e.text, "\n")}
+}
+
+func (m model) reviewVisible() bool {
+	return m.review != nil && m.machines == nil && m.out.started && !m.out.printing && !m.leaving
+}
+
+func (m *model) takeReviewImage() tea.Cmd {
+	if !m.reviewVisible() {
+		return nil
+	}
+	r := m.review
+	if !r.itermDirty || !r.rawImage || r.itermSeq == "" {
+		return nil
+	}
+	r.itermDirty = false
+	gen := r.itermGen
+	return tea.Tick(settleDelay, func(time.Time) tea.Msg { return reviewImageMsg{gen: gen} })
+}
+
+func (m *model) emitReviewImage(msg reviewImageMsg) tea.Cmd {
+	if !m.reviewVisible() {
+		return nil
+	}
+	r := m.review
+	if r.itermGen != msg.gen || !r.rawImage || r.itermSeq == "" {
+		return nil
+	}
+	seq := fitItermSequence(r.itermSeq, r.width, r.height)
+	return tea.Raw(positionReviewIterm(seq, m.screen.height))
+}
+
+func positionReviewIterm(seq string, screenHeight int) string {
+	row := 1
+	if screenHeight >= reviewHeadMinHeight {
+		row = 2
+	}
+	return ansi.SaveCursor + "\x1b[" + strconv.Itoa(row) + ";1H" + seq + ansi.RestoreCursor
+}
+
+func fitItermSequence(seq string, maxCols, maxRows int) string {
+	head, payload, ok := strings.Cut(seq, ":")
+	if !ok || maxCols < 1 || maxRows < 1 {
+		return seq
+	}
+	prefix, w, h := parseItermDims(head)
+	if w < 1 || h < 1 {
+		return seq
+	}
+	if w <= maxCols && h <= maxRows {
+		return seq
+	}
+	return prefix + ";width=" + strconv.Itoa(min(w, maxCols)) +
+		";height=" + strconv.Itoa(min(h, maxRows)) + ":" + payload
+}
+
+func parseItermDims(head string) (string, int, int) {
+	prefix, dims, ok := strings.Cut(head, ";width=")
+	if !ok {
+		return "", 0, 0
+	}
+	wStr, hStr, ok := strings.Cut(dims, ";height=")
+	if !ok {
+		return "", 0, 0
+	}
+	w, errW := strconv.Atoi(wStr)
+	h, errH := strconv.Atoi(hStr)
+	if errW != nil || errH != nil {
+		return "", 0, 0
+	}
+	return prefix, w, h
+}
+
 func (r *reviewState) rowsAt(s *screenState, line int) []string {
+	if r.rawImage {
+		return []string{r.lines[line]}
+	}
 	if r.wrapped == nil || len(r.wrapped) >= reviewWrapLines || r.wrapWidth != r.width || r.wrapMethod != s.method {
 		r.wrapped = make(map[int][]string, reviewWrapLines)
 		r.wrapWidth, r.wrapMethod = r.width, s.method
@@ -188,25 +328,67 @@ func reviewBodyRows(height int) int {
 	return max(1, height-3)
 }
 
-const reviewFooter = "↑/↓ scroll · [/] entries · Esc close"
+const (
+	reviewFooter        = "↑/↓ scroll · [/] entries · Esc close"
+	reviewDiagramFooter = "↑/↓ scroll · [/] entries · m mode · Esc close"
+)
 
 func (m *model) reviewView() string {
 	r := m.review
 	entries := m.reviewEntries()
 	width := terminalWidth(m.screen.width)
-	title := cmp.Or(m.screen.fit(entries[r.index].title, reviewTitleCells), "row")
-	head := fmt.Sprintf("Review · %s · %d/%d", title, r.index+1, len(entries))
+	current := entries[r.index]
+	head := m.reviewHeader(current, r.index+1, len(entries))
+	body := r.view(&m.screen)
+	if !r.rawImage {
+		body = m.screen.emit(body)
+	}
+	rows := []string{body}
+	if m.screen.height >= reviewHeadMinHeight {
+		rows = slices.Insert(rows, 0, m.screen.emit(m.screen.theme.paint(roleText, m.screen.fit(head, width))))
+	}
+	if m.screen.height >= reviewFootMinHeight {
+		footer := reviewFooter
+		if current.diagram != nil {
+			footer = reviewDiagramFooter
+		}
+		pos := ""
+		if len(r.lines) > 0 {
+			pos = fmt.Sprintf("%d/%d", r.top.line+1, len(r.lines))
+		}
+		rows = append(rows, m.screen.emit(m.screen.theme.paint(roleDim, alignFooterMeta(&m.screen, footer, pos, width))))
+	}
+	content := strings.Join(rows, "\n")
+	if r.rawImage && r.kittyUpload != "" {
+		return content + r.kittyUpload
+	}
+	return content
+}
+
+func (m *model) reviewHeader(current entry, pos, total int) string {
+	title := cmp.Or(m.screen.fit(current.title, reviewTitleCells), "row")
+	head := fmt.Sprintf("Review · %s · %d/%d", title, pos, total)
+	if current.diagram != nil {
+		head += " · " + current.diagram.mode.label()
+	}
 	if n := len(m.out.pending) + m.heldLines(); n > 0 {
 		head += fmt.Sprintf(" · %d waiting", n)
 	}
-	rows := []string{r.view(&m.screen)}
-	if m.screen.height >= reviewHeadMinHeight {
-		rows = slices.Insert(rows, 0, m.screen.theme.paint(roleText, m.screen.fit(head, width)))
+	return head
+}
+
+func (m *model) cycleReviewDiagramMode() {
+	r := m.review
+	if r == nil || r.index < 0 || r.index >= len(m.out.entries) {
+		return
 	}
-	if m.screen.height >= reviewFootMinHeight {
-		rows = append(rows, m.screen.theme.paint(roleDim, m.screen.fit(reviewFooter, width)))
+	if m.out.entries[r.index].diagram == nil {
+		return
 	}
-	return strings.Join(rows, "\n")
+	if m.out.entries[r.index].diagram.cycleMode() {
+		r.top = reviewPos{}
+		m.fitReview()
+	}
 }
 
 func (m *model) reviewKey(msg tea.KeyPressMsg) {
@@ -217,6 +399,8 @@ func (m *model) reviewKey(msg tea.KeyPressMsg) {
 		m.setReviewEntry(m.review.index - 1)
 	case "]":
 		m.setReviewEntry(m.review.index + 1)
+	case "m":
+		m.cycleReviewDiagramMode()
 	case "home", "g":
 		m.review.top = reviewPos{}
 	case "end", "G":

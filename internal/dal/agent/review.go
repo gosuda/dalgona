@@ -44,6 +44,8 @@ const (
 
 var (
 	errReviewInterrupted  = errors.New("review: the turn was interrupted")
+	errReviewClosed       = errors.New("review: parent thread closed")
+	errReviewTimedOut     = errors.New("review: timed out")
 	errReviewMask         = errors.New("review: the judge state could not be masked")
 	errReviewSecret       = errors.New("review: the judge state held an unmasked secret")
 	errReviewNoPart       = errors.New("review: no part fits the request limit")
@@ -478,7 +480,7 @@ func (w *worker) editJudge(ctx context.Context) (decide.Client, string, error) {
 	defer cancel()
 	client, name, err := w.t.host.cfg.EditJudge(bounded, w.t.id)
 	if err != nil && bounded.Err() != nil {
-		err = context.Cause(bounded)
+		err = reviewFailure(ctx, context.Cause(bounded))
 	}
 	return client, name, err
 }
@@ -513,10 +515,30 @@ func answeringBy(name string, result decide.Result) string {
 }
 
 func reviewFailure(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
+	if ctx.Err() == nil {
+		return err
+	}
+	cause := context.Cause(ctx)
+	switch {
+	case errors.Is(cause, ErrClosed), errors.Is(err, ErrClosed):
+		return fmt.Errorf("%w: %w", errReviewClosed, ErrClosed)
+	case errors.Is(ctx.Err(), context.Canceled):
+		return errReviewInterrupted
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(cause, context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded):
+		return timeoutAttribution(cause, err)
+	default:
 		return errReviewInterrupted
 	}
-	return err
+}
+
+func timeoutAttribution(cause, err error) error {
+	if cause != nil && !errors.Is(cause, context.DeadlineExceeded) && !errors.Is(cause, context.Canceled) {
+		return cause
+	}
+	if err != nil && !errors.Is(err, context.Canceled) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errReviewTimedOut, context.DeadlineExceeded)
 }
 
 func reviewVerdict(scores map[string]float64) (string, []string) {

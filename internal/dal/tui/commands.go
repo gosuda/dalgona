@@ -999,17 +999,17 @@ func (m *model) applyTurnAccepted(value any) tea.Cmd {
 }
 
 func (m *model) applyLogin(value any) tea.Cmd {
-	response, ok := value.(*rpc.LoginAccountResponse)
+	status, ok := value.(*rpc.AuthStatus)
 	if !ok {
 		return m.unexpectedResult("login")
 	}
-	url := sanitizeText(cmp.Or(response.AuthURL, response.VerificationURL))
+	url, code := challengeFields(status.Challenge)
 	if url == "" {
 		return nil
 	}
 	notice := "Open " + url + " to sign in"
-	if response.UserCode != "" {
-		notice += "; enter code " + response.UserCode
+	if code != "" {
+		notice += "; enter code " + code
 	}
 	m.noticef("%s; waiting for the provider to confirm", notice)
 	return nil
@@ -1090,7 +1090,7 @@ func (m *model) applyShell(msg shellResultMsg) {
 	ms := msg.elapsed.Milliseconds()
 	command := textinput.DisplayLine(msg.command)
 	if msg.err != nil {
-		m.commit(key, m.renderRow(row{label: "!", subject: command, state: "Failed", duration: durationText(&ms), body: textLines(sanitizeText(msg.err.Error()))}))
+		m.commit(key, m.renderRow(row{label: "!", subject: command, state: "Failed", duration: durationText(&ms), body: textLines(sanitizeText(msg.err.Error())), dimBody: true}))
 		return
 	}
 	output := shellOutput(msg.result)
@@ -1100,7 +1100,7 @@ func (m *model) applyShell(msg shellResultMsg) {
 		status = "failed"
 	}
 	item := rpc.Item{Type: "commandExecution", Command: command, Status: status, Output: output, ExitCode: &exit, DurationMs: &ms}
-	r := commandRow(item, m.screen.level())
+	r := m.commandRow(item, m.screen.level())
 	r.mark, r.label = "", "!"
 	m.commit(key, m.renderRow(r))
 	if !m.draftHoldsOnlyShellOutput() {

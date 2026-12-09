@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -18,6 +19,7 @@ import (
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -38,8 +40,8 @@ type ptyServer struct {
 	done       chan struct{}
 	workspaces *workspaceServer
 	out        []byte
-	resizes    []terminalResize
-	status     terminalStatus
+	resizes    []rpc.TerminalResize
+	status     rpc.TerminalStatus
 	retained   int
 	hold       bool
 	lease      string
@@ -49,79 +51,79 @@ type ptyServer struct {
 	writes     []string
 	writeErr   error
 	bodies     map[string][]byte
-	listing    []terminalListing
+	listing    []rpc.TerminalListing
 	problems   []string
-	launch     terminalLaunch
+	launch     rpc.TerminalLaunch
 }
 
 func newPTY() *ptyServer {
 	return &ptyServer{
 		done: make(chan struct{}), workspaces: newWorkspaceServer(), lease: "lease-1",
-		status: terminalStatus{State: "running", InputState: "ready"}, bodies: map[string][]byte{},
-		launch: terminalLaunch{Shell: "/bin/zsh", Sandbox: sandboxWorkspaceWrite},
+		status: rpc.TerminalStatus{State: "running", InputState: "ready"}, bodies: map[string][]byte{},
+		launch: rpc.TerminalLaunch{Shell: "/bin/zsh", Sandbox: sandboxWorkspaceWrite},
 	}
 }
 
 func (p *ptyServer) install(d *fakeDaemon) {
-	d.onAt(remoteEndpoint, methodWorkspaceOpen, p.workspaces.open)
-	d.onAt(remoteEndpoint, methodWorkspaceClose, p.workspaces.close)
-	d.onAt(remoteEndpoint, methodTerminalList, func(call) (any, error) {
+	d.onAt(remoteEndpoint, rpc.MethodWorkspaceOpen, p.workspaces.open)
+	d.onAt(remoteEndpoint, rpc.MethodWorkspaceClose, p.workspaces.close)
+	d.onAt(remoteEndpoint, rpc.MethodTerminalList, func(call) (any, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		return terminalList{Terminals: p.listing}, nil
+		return rpc.TerminalListResult{Terminals: p.listing}, nil
 	})
-	d.onAt(remoteEndpoint, methodTerminalOpen, func(call) (any, error) { return p.opened(true), nil })
-	d.onAt(remoteEndpoint, methodTerminalAttach, p.attach)
-	d.onAt(remoteEndpoint, methodCheckpointOpen, func(call) (any, error) {
+	d.onAt(remoteEndpoint, rpc.MethodTerminalOpen, func(call) (any, error) { return p.opened(true), nil })
+	d.onAt(remoteEndpoint, rpc.MethodTerminalAttach, p.attach)
+	d.onAt(remoteEndpoint, rpc.MethodCheckpointOpen, func(call) (any, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		return checkpointOpened{Checkpoint: p.checkpointLocked(), Status: p.status}, nil
+		return rpc.TerminalCheckpointOpenResult{Checkpoint: p.checkpointLocked(), Status: p.status}, nil
 	})
-	d.onAt(remoteEndpoint, methodCheckpointRead, p.checkpointRead)
-	d.onAt(remoteEndpoint, methodTerminalRead, p.read)
-	d.onAt(remoteEndpoint, methodTerminalWrite, p.write)
-	d.onAt(remoteEndpoint, methodTerminalResize, p.resize)
-	d.onAt(remoteEndpoint, methodTerminalClose, func(call) (any, error) {
+	d.onAt(remoteEndpoint, rpc.MethodCheckpointRead, p.checkpointRead)
+	d.onAt(remoteEndpoint, rpc.MethodTerminalRead, p.read)
+	d.onAt(remoteEndpoint, rpc.MethodTerminalWrite, p.write)
+	d.onAt(remoteEndpoint, rpc.MethodTerminalResize, p.resize)
+	d.onAt(remoteEndpoint, rpc.MethodTerminalClose, func(call) (any, error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		zero := 0
-		p.status = terminalStatus{State: "exited", InputState: "closed", ExitCode: &zero}
-		return terminalClosed{Status: p.status}, nil
+		p.status = rpc.TerminalStatus{State: "exited", InputState: "closed", ExitCode: &zero}
+		return rpc.TerminalCloseResult{Status: p.status}, nil
 	})
-	d.onAt(remoteEndpoint, methodTerminalDetach, func(call) (any, error) { return terminalDetached{Status: "detached"}, nil })
+	d.onAt(remoteEndpoint, rpc.MethodTerminalDetach, func(call) (any, error) { return rpc.TerminalDetachResult{Status: "detached"}, nil })
 }
 
 func (p *ptyServer) problem(format string, args ...any) {
 	p.problems = append(p.problems, fmt.Sprintf(format, args...))
 }
 
-func (p *ptyServer) identity() terminalIdentity {
-	return terminalIdentity{TerminalID: "term-1", DaemonInstanceID: "daemon-1", ThreadID: "t1", RunnerID: "local", BindingRevision: "b1", Root: "/work/remote"}
+func (p *ptyServer) identity() rpc.TerminalIdentity {
+	return rpc.TerminalIdentity{TerminalID: "term-1", DaemonInstanceID: "daemon-1", ThreadID: "t1", RunnerID: "local", BindingRevision: "b1", Root: "/work/remote"}
 }
 
-func (p *ptyServer) opened(writer bool) terminalOpened {
+func (p *ptyServer) opened(writer bool) rpc.TerminalOpenedResult {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.attachment++
-	att := terminalAttachment{
+	att := rpc.TerminalAttachment{
 		AttachmentID: fmt.Sprintf("att-%d", p.attachment), WorkspaceID: "w-1",
 		AcceptedInputSeq: rpc.FormatDecimal(p.inputSeq), AcceptedResizeSeq: rpc.FormatDecimal(p.resizeSeq), LeaseExpiresAt: farFuture,
 	}
 	if writer {
 		att.WriterLease = p.lease
 	}
-	return terminalOpened{Identity: p.identity(), Attachment: att, Checkpoint: p.checkpointLocked(), Status: p.status, Launch: p.launch}
+	return rpc.TerminalOpenedResult{Identity: p.identity(), Attachment: att, Checkpoint: p.checkpointLocked(), Status: p.status, Launch: p.launch}
 }
 
 func (p *ptyServer) attach(c call) (any, error) {
-	var req attachParams
+	var req rpc.TerminalAttachParams
 	if err := decodeParams(c, &req); err != nil {
 		return nil, err
 	}
 	return p.opened(req.Access == "write"), nil
 }
 
-func (p *ptyServer) checkpointLocked() terminalCheckpoint {
+func (p *ptyServer) checkpointLocked() rpc.TerminalCheckpoint {
 	term := vtstate.New(ptyColumns, ptyRows)
 	at := 0
 	for _, r := range p.resizes {
@@ -139,7 +141,7 @@ func (p *ptyServer) checkpointLocked() terminalCheckpoint {
 	p.bodies[id] = body
 	sum := sha256.Sum256(body)
 	columns, rows := term.Size()
-	return terminalCheckpoint{
+	return rpc.TerminalCheckpoint{
 		CheckpointID: id, Version: vtstate.Version, EngineVersion: vtstate.EngineVersion(),
 		NextOffset: strconv.Itoa(len(p.out)), ResizeOrdinal: strconv.Itoa(len(p.resizes)), Columns: columns, Rows: rows,
 		Total: strconv.Itoa(len(body)), Digest: hex.EncodeToString(sum[:]), ExpiresAt: farFuture,
@@ -147,24 +149,24 @@ func (p *ptyServer) checkpointLocked() terminalCheckpoint {
 }
 
 func (p *ptyServer) checkpointRead(c call) (any, error) {
-	var req checkpointReadParams
+	var req rpc.TerminalCheckpointReadParams
 	if err := decodeParams(c, &req); err != nil {
 		return nil, err
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	body, ok := p.bodies[req.CheckpointID]
-	offset, err := strconv.Atoi(cmpOr(req.Offset, "0"))
+	offset, err := strconv.Atoi(cmp.Or(req.Offset, "0"))
 	if !ok || err != nil || offset > len(body) {
 		return nil, rpc.NativeKind(rpc.ErrorExpired)
 	}
 	end := min(offset+checkpointCut, len(body))
 	sum := sha256.Sum256(body)
-	return checkpointChunk{Offset: strconv.Itoa(offset), Next: strconv.Itoa(end), Total: strconv.Itoa(len(body)), Digest: hex.EncodeToString(sum[:]), DataBase64: base64.StdEncoding.EncodeToString(body[offset:end])}, nil
+	return rpc.TerminalCheckpointChunk{Offset: strconv.Itoa(offset), Next: strconv.Itoa(end), Total: strconv.Itoa(len(body)), Digest: hex.EncodeToString(sum[:]), DataBase64: base64.StdEncoding.EncodeToString(body[offset:end])}, nil
 }
 
 func (p *ptyServer) read(c call) (any, error) {
-	var req terminalReadParams
+	var req rpc.TerminalReadParams
 	if err := decodeParams(c, &req); err != nil {
 		return nil, err
 	}
@@ -182,19 +184,19 @@ func (p *ptyServer) read(c call) (any, error) {
 	}
 }
 
-func (p *ptyServer) page(req terminalReadParams) (terminalPage, bool, error) {
+func (p *ptyServer) page(req rpc.TerminalReadParams) (rpc.TerminalReadResult, bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	offset, err := strconv.Atoi(req.Offset)
 	after, err2 := strconv.Atoi(req.AfterResizeOrdinal)
 	if err != nil || err2 != nil || offset > len(p.out) || after > len(p.resizes) {
 		p.problem("read with an impossible cursor pair %+v", req)
-		return terminalPage{}, false, rpc.NativeKind(rpc.ErrorInvalidParams)
+		return rpc.TerminalReadResult{}, false, rpc.NativeKind(rpc.ErrorInvalidParams)
 	}
 	if offset < p.retained {
-		return terminalPage{}, false, rpc.NativeKind(rpc.ErrorReplayGap)
+		return rpc.TerminalReadResult{}, false, rpc.NativeKind(rpc.ErrorReplayGap)
 	}
-	page := terminalPage{Offset: req.Offset, Next: req.Offset, ResizeOrdinal: req.AfterResizeOrdinal, Status: p.status, LeaseExpiresAt: farFuture}
+	page := rpc.TerminalReadResult{Offset: req.Offset, Next: req.Offset, ResizeOrdinal: req.AfterResizeOrdinal, Status: p.status, LeaseExpiresAt: farFuture}
 	if p.hold || offset == len(p.out) && after == len(p.resizes) {
 		return page, false, nil
 	}
@@ -204,7 +206,7 @@ func (p *ptyServer) page(req terminalReadParams) (terminalPage, bool, error) {
 }
 
 func (p *ptyServer) write(c call) (any, error) {
-	var req terminalWriteParams
+	var req rpc.TerminalWriteParams
 	if err := decodeParams(c, &req); err != nil {
 		return nil, err
 	}
@@ -224,11 +226,11 @@ func (p *ptyServer) write(c call) (any, error) {
 	}
 	p.inputSeq = seq
 	p.writes = append(p.writes, string(data))
-	return terminalAccepted{AcceptedSeq: req.InputSeq}, nil
+	return rpc.TerminalAcceptedResult{AcceptedSeq: req.InputSeq}, nil
 }
 
 func (p *ptyServer) resize(c call) (any, error) {
-	var req terminalResizeParams
+	var req rpc.TerminalResizeParams
 	if err := decodeParams(c, &req); err != nil {
 		return nil, err
 	}
@@ -240,8 +242,8 @@ func (p *ptyServer) resize(c call) (any, error) {
 		return nil, rpc.NativeKind(rpc.ErrorOperationConflict)
 	}
 	p.resizeSeq = seq
-	p.resizes = append(p.resizes, terminalResize{Ordinal: strconv.Itoa(len(p.resizes) + 1), Offset: strconv.Itoa(len(p.out)), Columns: req.Columns, Rows: req.Rows})
-	return terminalAccepted{AcceptedSeq: req.ResizeSeq}, nil
+	p.resizes = append(p.resizes, rpc.TerminalResize{Ordinal: strconv.Itoa(len(p.resizes) + 1), Offset: strconv.Itoa(len(p.out)), Columns: req.Columns, Rows: req.Rows})
+	return rpc.TerminalAcceptedResult{AcceptedSeq: req.ResizeSeq}, nil
 }
 
 func (p *ptyServer) emit(s string) {
@@ -312,19 +314,19 @@ func (r *rig) awaitWrites(pty *ptyServer, want ...string) {
 
 func checkTerminalGrant(t *testing.T, r *rig) {
 	t.Helper()
-	opens := r.daemon.sent(methodWorkspaceOpen)
-	if len(opens) != 1 || opens[0].link.Endpoint != remoteEndpoint || !slices.Equal(params[workspaceOpenParams](t, opens[0]).Rights, terminalRights) {
+	opens := r.daemon.sent(rpc.MethodWorkspaceOpen)
+	if len(opens) != 1 || opens[0].link.Endpoint != remoteEndpoint || !slices.Equal(params[rpc.WorkspaceOpenParams](t, opens[0]).Rights, terminalRights) {
 		t.Fatalf("workspace/open calls %+v; want one terminal grant on builder", opens)
 	}
 }
 
 func checkTerminalStart(t *testing.T, r *rig) {
 	t.Helper()
-	starts := r.daemon.sent(methodTerminalOpen)
+	starts := r.daemon.sent(rpc.MethodTerminalOpen)
 	if len(starts) != 1 || starts[0].link.Endpoint != remoteEndpoint {
 		t.Fatalf("terminal/open calls %+v; want one on builder", starts)
 	}
-	got := params[terminalOpenParams](t, starts[0])
+	got := params[rpc.TerminalOpenParams](t, starts[0])
 	if got.WorkspaceID != "w-1" || got.OperationID == "" || got.Columns < 20 || got.Columns > 240 || got.Rows < 5 || got.Rows > 120 {
 		t.Fatalf("terminal/open params %+v; want the granted workspace, an operation id, and a grid inside the protocol bounds", got)
 	}
@@ -332,7 +334,7 @@ func checkTerminalStart(t *testing.T, r *rig) {
 
 func wantCheckpointReads(t *testing.T, r *rig, pty *ptyServer) {
 	t.Helper()
-	reads := r.daemon.sent(methodCheckpointRead)
+	reads := r.daemon.sent(rpc.MethodCheckpointRead)
 	pty.mu.Lock()
 	chunks := (len(pty.bodies["cp-1"]) + checkpointCut - 1) / checkpointCut
 	pty.mu.Unlock()
@@ -346,7 +348,7 @@ func wantCheckpointReads(t *testing.T, r *rig, pty *ptyServer) {
 
 func checkCheckpointRead(t *testing.T, i int, c call) {
 	t.Helper()
-	req := params[checkpointReadParams](t, c)
+	req := params[rpc.TerminalCheckpointReadParams](t, c)
 	if req.CheckpointID != "cp-1" || req.AttachmentID != "att-1" || req.Offset != strconv.Itoa(i*checkpointCut) {
 		t.Fatalf("checkpoint read %d sent %+v", i+1, req)
 	}
@@ -364,11 +366,11 @@ func checkReplicaCursor(t *testing.T, s *termSession, want uint64) {
 
 func checkReattach(t *testing.T, r *rig) {
 	t.Helper()
-	attaches := r.daemon.sent(methodTerminalAttach)
+	attaches := r.daemon.sent(rpc.MethodTerminalAttach)
 	if len(attaches) != 1 || attaches[0].link.Generation != 2 {
 		t.Fatalf("attach calls %+v; want one on the new connection", attaches)
 	}
-	got := params[attachParams](t, attaches[0])
+	got := params[rpc.TerminalAttachParams](t, attaches[0])
 	if got.TerminalID != "term-1" || got.Access != "write" || got.ResumeLease != "lease-1" || got.WorkspaceID != "w-2" {
 		t.Fatalf("attach %+v; want term-1 with resume lease lease-1 through a fresh workspace handle", got)
 	}
@@ -376,8 +378,8 @@ func checkReattach(t *testing.T, r *rig) {
 
 func checkResequenced(t *testing.T, r *rig) {
 	t.Helper()
-	writes := r.daemon.sent(methodTerminalWrite)
-	if last := params[terminalWriteParams](t, writes[len(writes)-1]); last.InputSeq != "2" {
+	writes := r.daemon.sent(rpc.MethodTerminalWrite)
+	if last := params[rpc.TerminalWriteParams](t, writes[len(writes)-1]); last.InputSeq != "2" {
 		t.Fatalf("the first write after reattachment used sequence %s, want 2", last.InputSeq)
 	}
 }
@@ -398,11 +400,11 @@ func TestTerminalOpensOnTheThreadsEndpointAndRestoresTheChunkedCheckpoint(t *tes
 
 func TestTerminalCardShowsTheAppliedShellAndSandbox(t *testing.T) {
 	for _, tc := range []struct {
-		launch terminalLaunch
+		launch rpc.TerminalLaunch
 		want   string
 	}{
-		{terminalLaunch{Shell: "/bin/zsh", Sandbox: sandboxWorkspaceWrite}, "Sandbox: workspace-write."},
-		{terminalLaunch{Shell: "/usr/bin/fish", Sandbox: sandboxOff}, "Sandbox: off."},
+		{rpc.TerminalLaunch{Shell: "/bin/zsh", Sandbox: sandboxWorkspaceWrite}, "Sandbox: workspace-write."},
+		{rpc.TerminalLaunch{Shell: "/usr/bin/fish", Sandbox: sandboxOff}, "Sandbox: off."},
 	} {
 		t.Run(tc.launch.Sandbox, func(t *testing.T) {
 			r, p, pty := terminalRig(t)
@@ -420,7 +422,7 @@ func TestTerminalCardShowsTheAppliedShellAndSandbox(t *testing.T) {
 func TestTerminalRefusesAnOpenWithoutTheAppliedSandbox(t *testing.T) {
 	r, p, pty := terminalRig(t)
 	pty.mu.Lock()
-	pty.launch = terminalLaunch{Shell: "/bin/zsh"}
+	pty.launch = rpc.TerminalLaunch{Shell: "/bin/zsh"}
 	pty.mu.Unlock()
 	r.click(p, "Start terminal")
 	r.settle(p, &p.work)
@@ -441,9 +443,9 @@ func TestTerminalWritesFocusedKeysInSequenceWithItsLeaseAndKeepsTab(t *testing.T
 	r.router.Queue(input.SystemEvent{Event: key.Event{Name: key.NameTab, State: key.Press}}, input.SystemEvent{Event: key.Event{Name: key.NameTab, State: key.Release}})
 	r.frame(p)
 	r.awaitWrites(pty, "ls", "\r", "\t")
-	writes := r.daemon.sent(methodTerminalWrite)
+	writes := r.daemon.sent(rpc.MethodTerminalWrite)
 	for i, c := range writes {
-		got := params[terminalWriteParams](t, c)
+		got := params[rpc.TerminalWriteParams](t, c)
 		if c.link.Endpoint != remoteEndpoint || got.TerminalID != "term-1" || got.WriterLease != "lease-1" || got.InputSeq != strconv.Itoa(i+1) {
 			t.Fatalf("write %d sent %+v to %s; want term-1 on builder with lease-1 and sequence %d", i+1, got, c.link.Endpoint, i+1)
 		}
@@ -483,8 +485,8 @@ func TestTerminalAppliesAResizeOnlyAtItsOrderedReadPosition(t *testing.T) {
 	pty.hold = true
 	pty.mu.Unlock()
 	s := r.startTerminal(p)
-	resizes := waitSent(t, r.daemon, methodTerminalResize, 1)
-	got := params[terminalResizeParams](t, resizes[0])
+	resizes := waitSent(t, r.daemon, rpc.MethodTerminalResize, 1)
+	got := params[rpc.TerminalResizeParams](t, resizes[0])
 	if got.WriterLease != "lease-1" || got.ResizeSeq != "1" || got.Columns == ptyColumns || got.Rows != terminalRows {
 		t.Fatalf("resize %+v; want lease-1, sequence 1, and the viewport grid", got)
 	}
@@ -521,11 +523,11 @@ func TestTerminalReplayGapRefreshesTheSameAttachmentFromACheckpoint(t *testing.T
 	pty.retained, pty.hold = len(pty.out), false
 	pty.mu.Unlock()
 	eventually(t, "the reader recovers from the gap", func() bool { return s.snapshot().gaps == 1 })
-	opens := r.daemon.sent(methodCheckpointOpen)
-	if len(opens) != 1 || params[attachmentRef](t, opens[0]) != (attachmentRef{TerminalID: "term-1", AttachmentID: "att-1"}) {
+	opens := r.daemon.sent(rpc.MethodCheckpointOpen)
+	if len(opens) != 1 || params[rpc.TerminalAttachmentParams](t, opens[0]) != (rpc.TerminalAttachmentParams{TerminalID: "term-1", AttachmentID: "att-1"}) {
 		t.Fatalf("checkpoint/open calls %+v; want one refresh of att-1", opens)
 	}
-	if n := len(r.daemon.sent(methodTerminalAttach)) + len(r.daemon.sent(methodTerminalOpen)); n != 1 {
+	if n := len(r.daemon.sent(rpc.MethodTerminalAttach)) + len(r.daemon.sent(rpc.MethodTerminalOpen)); n != 1 {
 		t.Fatalf("recovery allocated another attachment (%d open or attach calls)", n)
 	}
 	s.mu.Lock()
@@ -544,12 +546,12 @@ func TestTerminalStopKeepsReadingUntilBothFinalCursorsArrive(t *testing.T) {
 	s := r.startTerminal(p)
 	r.click(p, "Stop terminal")
 	r.settle(p, &p.work)
-	closes := r.daemon.sent(methodTerminalClose)
-	if len(closes) != 1 || closes[0].link.Endpoint != remoteEndpoint || params[terminalCloseParams](t, closes[0]).TerminalID != "term-1" || params[terminalCloseParams](t, closes[0]).OperationID == "" {
+	closes := r.daemon.sent(rpc.MethodTerminalClose)
+	if len(closes) != 1 || closes[0].link.Endpoint != remoteEndpoint || params[rpc.TerminalCloseParams](t, closes[0]).TerminalID != "term-1" || params[rpc.TerminalCloseParams](t, closes[0]).OperationID == "" {
 		t.Fatalf("terminal/close calls %+v; want one for term-1 on builder with an operation id", closes)
 	}
-	before := len(r.daemon.sent(methodTerminalRead))
-	waitSent(t, r.daemon, methodTerminalRead, before+1)
+	before := len(r.daemon.sent(rpc.MethodTerminalRead))
+	waitSent(t, r.daemon, rpc.MethodTerminalRead, before+1)
 	if snap := s.snapshot(); !snap.reading || snap.end != endNone {
 		t.Fatalf("an exited status without final cursors stopped reading (end %d)", snap.end)
 	}
@@ -557,7 +559,7 @@ func TestTerminalStopKeepsReadingUntilBothFinalCursorsArrive(t *testing.T) {
 	eventually(t, "the final output is collected", func() bool { return s.snapshot().end == endCollected })
 	r.frame(p)
 	r.mustShow("Finished: exited with code 0. All output is collected.")
-	if n := len(r.daemon.sent(methodTerminalDetach)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodTerminalDetach)); n != 0 {
 		t.Fatalf("Stop detached %d times; the reader stays until the user releases it", n)
 	}
 	pty.check(t)
@@ -566,11 +568,11 @@ func TestTerminalStopKeepsReadingUntilBothFinalCursorsArrive(t *testing.T) {
 func TestTerminalDetachReleasesTheAttachmentBeforeTheWorkspace(t *testing.T) {
 	r, p, pty := terminalRig(t)
 	r.startTerminal(p)
-	gate := r.daemon.gate(methodTerminalDetach)
+	gate := r.daemon.gate(rpc.MethodTerminalDetach)
 	r.click(p, "Detach and close")
-	waitSent(t, r.daemon, methodTerminalDetach, 1)
+	waitSent(t, r.daemon, rpc.MethodTerminalDetach, 1)
 	time.Sleep(50 * time.Millisecond)
-	if n := len(r.daemon.sent(methodWorkspaceClose)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceClose)); n != 0 {
 		t.Fatalf("the workspace closed %d times while the detach was still in flight", n)
 	}
 	close(gate)
@@ -579,19 +581,19 @@ func TestTerminalDetachReleasesTheAttachmentBeforeTheWorkspace(t *testing.T) {
 	if r.closed != 1 {
 		t.Fatalf("Detach and close closed the panel %d times", r.closed)
 	}
-	waitSent(t, r.daemon, methodWorkspaceClose, 1)
+	waitSent(t, r.daemon, rpc.MethodWorkspaceClose, 1)
 	r.daemon.mu.Lock()
 	order := slices.Clone(r.daemon.calls)
 	r.daemon.mu.Unlock()
-	detach := slices.IndexFunc(order, func(c call) bool { return c.method == methodTerminalDetach })
-	release := slices.IndexFunc(order, func(c call) bool { return c.method == methodWorkspaceClose })
+	detach := slices.IndexFunc(order, func(c call) bool { return c.method == rpc.MethodTerminalDetach })
+	release := slices.IndexFunc(order, func(c call) bool { return c.method == rpc.MethodWorkspaceClose })
 	if detach < 0 || release < detach {
 		t.Fatalf("detach at %d and workspace close at %d; the attachment must go first", detach, release)
 	}
-	if got := params[attachmentRef](t, order[detach]); got != (attachmentRef{TerminalID: "term-1", AttachmentID: "att-1"}) {
+	if got := params[rpc.TerminalAttachmentParams](t, order[detach]); got != (rpc.TerminalAttachmentParams{TerminalID: "term-1", AttachmentID: "att-1"}) {
 		t.Fatalf("detach %+v; want att-1 of term-1", got)
 	}
-	if n := len(r.daemon.sent(methodTerminalClose)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodTerminalClose)); n != 0 {
 		t.Fatalf("detaching closed the process %d times", n)
 	}
 	pty.check(t)
@@ -603,7 +605,7 @@ func TestTerminalCloseDetachesTheAttachment(t *testing.T) {
 	r.click(p, "Close")
 	eventually(t, "the attachment detaches", func() bool {
 		r.frame(p)
-		return len(r.daemon.sent(methodTerminalDetach)) == 1
+		return len(r.daemon.sent(rpc.MethodTerminalDetach)) == 1
 	})
 	eventually(t, "the panel closes after detach", func() bool {
 		r.settle(p, &p.work)
@@ -613,13 +615,13 @@ func TestTerminalCloseDetachesTheAttachment(t *testing.T) {
 		t.Fatal("Close kept the terminal session")
 	}
 	r.settle(p, &p.work)
-	reads := len(r.daemon.sent(methodTerminalRead))
+	reads := len(r.daemon.sent(rpc.MethodTerminalRead))
 	time.Sleep(20 * time.Millisecond)
 	r.frame(p)
-	if n := len(r.daemon.sent(methodTerminalRead)); n != reads {
+	if n := len(r.daemon.sent(rpc.MethodTerminalRead)); n != reads {
 		t.Fatalf("lease reads continued after detach: %d then %d", reads, n)
 	}
-	if n := len(r.daemon.sent(methodTerminalClose)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodTerminalClose)); n != 0 {
 		t.Fatalf("closing the panel stopped the process %d times", n)
 	}
 	pty.check(t)
@@ -632,14 +634,14 @@ func TestTerminalHideKeepsItsAttachmentAndLeaseReads(t *testing.T) {
 	if r.closed != 1 {
 		t.Fatal("Hide did not hide the panel")
 	}
-	before := len(r.daemon.sent(methodTerminalRead))
-	waitSent(t, r.daemon, methodTerminalRead, before+1)
-	for _, c := range r.daemon.sent(methodTerminalRead) {
-		if got := params[terminalReadParams](t, c); got.AttachmentID != "att-1" || got.WaitMs < 1 || got.WaitMs > 1000 {
+	before := len(r.daemon.sent(rpc.MethodTerminalRead))
+	waitSent(t, r.daemon, rpc.MethodTerminalRead, before+1)
+	for _, c := range r.daemon.sent(rpc.MethodTerminalRead) {
+		if got := params[rpc.TerminalReadParams](t, c); got.AttachmentID != "att-1" || got.WaitMs < 1 || got.WaitMs > 1000 {
 			t.Fatalf("lease read %+v; want att-1 with a wait inside 1..1000 ms", got)
 		}
 	}
-	if snap := s.snapshot(); !snap.reading || len(r.daemon.sent(methodTerminalDetach)) != 0 {
+	if snap := s.snapshot(); !snap.reading || len(r.daemon.sent(rpc.MethodTerminalDetach)) != 0 {
 		t.Fatal("hiding the panel released the terminal")
 	}
 	pty.check(t)
@@ -659,7 +661,7 @@ func TestTerminalUncertainWriteStopsFurtherInput(t *testing.T) {
 	r.frame(p)
 	r.frame(p)
 	time.Sleep(20 * time.Millisecond)
-	if n := len(r.daemon.sent(methodTerminalWrite)); n != 1 {
+	if n := len(r.daemon.sent(rpc.MethodTerminalWrite)); n != 1 {
 		t.Fatalf("after an uncertain write the terminal sent %d writes; it must not send more input", n)
 	}
 	r.mustShow(errInputUncertain.Error())
@@ -677,7 +679,7 @@ func TestTerminalReattachesWithItsResumeLeaseAfterReconnect(t *testing.T) {
 	r.router.Queue(key.EditEvent{Text: "a"})
 	r.frame(p)
 	r.awaitWrites(pty, "a")
-	r.daemon.onAt(remoteEndpoint, methodTerminalRead, func(c call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodTerminalRead, func(c call) (any, error) {
 		if c.link.Generation == 1 {
 			return nil, errTransportLost
 		}
@@ -705,14 +707,14 @@ func TestTerminalReattachesWithItsResumeLeaseAfterReconnect(t *testing.T) {
 func TestTerminalReaderAttachmentNeverTypes(t *testing.T) {
 	r, p, pty := terminalRig(t)
 	pty.mu.Lock()
-	pty.listing = []terminalListing{{Identity: pty.identity(), Status: pty.status, WriterPresent: true, LeaseExpiresAt: farFuture}}
+	pty.listing = []rpc.TerminalListing{{Identity: pty.identity(), Status: pty.status, WriterPresent: true, LeaseExpiresAt: farFuture}}
 	pty.mu.Unlock()
 	r.click(p, "Refresh running terminals")
 	r.settle(p, &p.work)
 	r.click(p, "Attach to terminal term-1")
 	r.settle(p, &p.work)
-	attaches := r.daemon.sent(methodTerminalAttach)
-	if len(attaches) != 1 || params[attachParams](t, attaches[0]).Access != "read" {
+	attaches := r.daemon.sent(rpc.MethodTerminalAttach)
+	if len(attaches) != 1 || params[rpc.TerminalAttachParams](t, attaches[0]).Access != "read" {
 		t.Fatalf("attach calls %+v; another writer must make this a read attachment", attaches)
 	}
 	r.frame(p)
@@ -721,10 +723,10 @@ func TestTerminalReaderAttachmentNeverTypes(t *testing.T) {
 	r.router.Queue(key.EditEvent{Text: "x"})
 	r.frame(p)
 	time.Sleep(20 * time.Millisecond)
-	if n := len(r.daemon.sent(methodTerminalWrite)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodTerminalWrite)); n != 0 {
 		t.Fatalf("a read attachment sent %d writes", n)
 	}
-	if n := len(r.daemon.sent(methodTerminalResize)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodTerminalResize)); n != 0 {
 		t.Fatalf("a read attachment sent %d resizes", n)
 	}
 }
@@ -758,7 +760,7 @@ func TestTerminalEscapeReachesTheProgramAndKeepsThePanelOpen(t *testing.T) {
 	r.awaitWrites(pty, "\x1b")
 	time.Sleep(20 * time.Millisecond)
 	r.frame(p)
-	if n := len(r.daemon.sent(methodTerminalDetach)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodTerminalDetach)); n != 0 {
 		t.Fatalf("Escape inside the terminal detached it %d times", n)
 	}
 	if r.closed != 0 || p.session == nil {
@@ -799,4 +801,79 @@ func TestTerminalANSIForegroundsReachTextContrastOnTheCanvas(t *testing.T) {
 			}
 		}
 	}
+}
+
+func assertDockedTerminalFocusedEscapeForwardsToPTY(t *testing.T, r *rig, p *Terminal, pty *ptyServer) {
+	t.Helper()
+	r.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	renderDocked(r, p)
+	if r.closed != 0 {
+		t.Fatalf("focused docked Terminal Escape closed drawer (%d times), want 0", r.closed)
+	}
+	eventually(t, "focused docked Terminal forwards Escape to PTY", func() bool {
+		pty.mu.Lock()
+		defer pty.mu.Unlock()
+		return slices.Contains(pty.writes, "\x1b")
+	})
+}
+
+func assertDockedTerminalCollapseKeepsSession(t *testing.T, r *rig, p *Terminal, s *termSession) {
+	t.Helper()
+	r.focus(p, &p.detachBtn)
+	renderDocked(r, p)
+	r.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	renderDocked(r, p)
+	if r.closed != 1 {
+		t.Fatalf("docked Terminal Escape closed %d times, want 1", r.closed)
+	}
+	if !p.ActiveSession() || p.session != s || len(r.daemon.sent(rpc.MethodTerminalDetach)) != 0 {
+		t.Fatalf("docked Terminal collapse detached session: active=%v detaches=%d", p.ActiveSession(), len(r.daemon.sent(rpc.MethodTerminalDetach)))
+	}
+}
+
+func assertTerminalResumesThenDetaches(t *testing.T, r *rig, p *Terminal, pty *ptyServer, s *termSession) {
+	t.Helper()
+	pty.emit("still-running\r\n")
+	p.Opened(shell.Route{Panel: "terminal", Thread: remoteThread})
+	eventually(t, "background output arrives while hidden and shows on resume", func() bool {
+		renderDocked(r, p)
+		s.mu.Lock()
+		next, _ := s.replica.Cursors()
+		s.mu.Unlock()
+		return p.session == s && next >= uint64(len("still-running\r\n"))
+	})
+	r.click(p, "Detach and close")
+	r.settle(p, &p.work)
+	if p.ActiveSession() || len(r.daemon.sent(rpc.MethodTerminalDetach)) != 1 {
+		t.Fatalf("explicit Detach and close left active=%v detaches=%d", p.ActiveSession(), len(r.daemon.sent(rpc.MethodTerminalDetach)))
+	}
+}
+
+func TestTerminalDockedCollapseKeepsLiveSessionAndExplicitDetachStopsIt(t *testing.T) {
+	r, p, pty := terminalRig(t)
+	points := 0
+	prevHook := pointShown
+	pointShown = func(layout.Context, action) { points++ }
+	defer func() { pointShown = prevHook }()
+
+	if p.ActiveSession() {
+		t.Fatal("ActiveSession reported true before launch")
+	}
+	renderDocked(r, p)
+	if points != 0 {
+		t.Fatalf("docked pre-launch Terminal painted %d pointed buttons, want 0 (V03)", points)
+	}
+
+	s := r.startTerminal(p)
+	if !p.ActiveSession() {
+		t.Fatal("ActiveSession reported false after launch")
+	}
+	r.focus(p, &p.viewport)
+	if !p.TextInputFocused(renderDocked(r, p)) {
+		t.Fatal("Terminal.TextInputFocused returned false while viewport held focus")
+	}
+	assertDockedTerminalFocusedEscapeForwardsToPTY(t, r, p, pty)
+	assertDockedTerminalCollapseKeepsSession(t, r, p, s)
+	assertTerminalResumesThenDetaches(t, r, p, pty, s)
+	pty.check(t)
 }

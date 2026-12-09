@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -24,7 +26,7 @@ const boxWorkspace = "/workspace"
 type Runner struct {
 	base
 	target   state.ThreadKey
-	status   remoteStatus
+	status   rpc.RemoteStatusResult
 	loading  bool
 	loaded   bool
 	err      error
@@ -40,8 +42,8 @@ type Runner struct {
 type gcRun struct {
 	preview     mutation
 	destroy     mutation
-	candidates  *gcResult
-	result      *gcResult
+	candidates  *rpc.RemoteGCResult
+	result      *rpc.RemoteGCResult
 	previewBtn  widget.Clickable
 	confirmBtn  widget.Clickable
 	staleLedger bool
@@ -57,7 +59,7 @@ func (r *Runner) Opened(route shell.Route) {
 	r.reopen()
 	r.target = route.Thread
 	r.epoch++
-	r.status, r.loading, r.loaded, r.err = remoteStatus{}, false, false, nil
+	r.status, r.loading, r.loaded, r.err = rpc.RemoteStatusResult{}, false, false, nil
 	r.pull.reset()
 	r.gc = gcRun{}
 }
@@ -66,13 +68,18 @@ func (r *Runner) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	env := r.scene(host)
 	r.work.settle()
 	b := bind(env.View, r.target.Endpoint)
-	gate := b.gate(featureRunnerManagement, "runner management")
+	gate := b.gate(rpc.FeatureRunnerManagement, "runner management")
 	r.updateLoad(gtx, b, gate)
 	r.updateNav(gtx, env)
 	r.pull.update(gtx, pullWork{hub: r.hub, work: &r.work, view: env.View}, b, r.target.Thread)
 	r.updateGC(gtx, env, b)
 	r.flush(env)
-	return r.show(gtx, env, page{title: "Runner", body: r.body(env, b, gate), footer: r.footer(gate)})
+	return r.show(gtx, env, page{
+		title:   "Runner",
+		context: panel.ThreadContext(env.View, r.target),
+		body:    r.body(env, b, gate),
+		footer:  r.footer(gate),
+	})
 }
 
 func (r *Runner) updateLoad(gtx layout.Context, b binding, gate string) {
@@ -84,7 +91,7 @@ func (r *Runner) updateLoad(gtx layout.Context, b binding, gate string) {
 	}
 	if clicked(gtx, &r.reload, r.loading || gate != "") {
 		r.epoch++
-		r.status, r.loaded, r.err = remoteStatus{}, false, nil
+		r.status, r.loaded, r.err = rpc.RemoteStatusResult{}, false, nil
 		r.load(b, "")
 	}
 }
@@ -110,8 +117,8 @@ func (r *Runner) load(b binding, cursor string) {
 	r.loading, r.err = true, nil
 	epoch, thread := r.epoch, r.target.Thread
 	r.work.spawn(func() func() {
-		var page remoteStatus
-		err := r.hub.call(b, metadataDeadline, methodRemoteStatus, remoteStatusParams{ThreadID: thread, Cursor: cursor}, &page)
+		var page rpc.RemoteStatusResult
+		err := r.hub.call(b, metadataDeadline, rpc.MethodRemoteStatus, rpc.RemoteStatusParams{ThreadID: thread, Cursor: cursor}, &page)
 		return func() {
 			if r.epoch != epoch {
 				return
@@ -128,8 +135,8 @@ func (r *Runner) load(b binding, cursor string) {
 	})
 }
 
-func (r *Runner) binding() *remoteBinding {
-	at := slices.IndexFunc(r.status.Bindings, func(b remoteBinding) bool { return b.ThreadID == r.target.Thread })
+func (r *Runner) binding() *rpc.RemoteBinding {
+	at := slices.IndexFunc(r.status.Bindings, func(b rpc.RemoteBinding) bool { return b.ThreadID == r.target.Thread })
 	if at < 0 {
 		return nil
 	}
@@ -139,7 +146,6 @@ func (r *Runner) binding() *remoteBinding {
 func (r *Runner) body(env scene, b binding, gate string) []layout.Widget {
 	body := []layout.Widget{
 		sayer(env, toneHeading, threadTitle(env.View, r.target)),
-		targetLine(env, r.target),
 	}
 	if gate != "" {
 		return append(body, sayer(env, toneWarning, gate))
@@ -161,7 +167,7 @@ func (r *Runner) body(env scene, b binding, gate string) []layout.Widget {
 
 func (r *Runner) modeWidgets(env scene) []layout.Widget {
 	bound := r.binding()
-	cwd := cmpOr(threadCwd(env.View, r.target), "unknown")
+	cwd := cmp.Or(threadCwd(env.View, r.target), "unknown")
 	ep, _ := endpointView(env.View, r.target.Endpoint)
 	out := []layout.Widget{sayer(env, toneBody, modeText(ep.Kind, bound, r.target.Endpoint))}
 	root := "Workspace root: " + cwd
@@ -175,7 +181,7 @@ func (r *Runner) modeWidgets(env scene) []layout.Widget {
 	return append(out, sayer(env, toneDim, fmt.Sprintf("Runner configuration changes on %s apply to threads created afterwards; this open thread keeps its current binding.", r.target.Endpoint)))
 }
 
-func modeText(kind client.EndpointKind, bound *remoteBinding, endpoint client.EndpointID) string {
+func modeText(kind client.EndpointKind, bound *rpc.RemoteBinding, endpoint client.EndpointID) string {
 	prefix := ""
 	if kind != client.EndpointLocal {
 		prefix = fmt.Sprintf("Remote daemon: the daemon on %s owns this thread. ", endpoint)
@@ -189,12 +195,12 @@ func modeText(kind client.EndpointKind, bound *remoteBinding, endpoint client.En
 	return prefix + fmt.Sprintf("Local execution: tools run on the host of %s.", endpoint)
 }
 
-func archiveText(b remoteBinding) string {
+func archiveText(b rpc.RemoteBinding) string {
 	shared := "no other thread shares it"
 	if len(b.SharedThreadIDs) > 0 {
 		shared = "shared with " + strings.Join(b.SharedThreadIDs, ", ")
 	}
-	return fmt.Sprintf("Binding %s on runner %s, %s; binding revision %s.", b.State, cmpOr(b.RunnerID, "local"), shared, cmpOr(b.BindingRevision, "none"))
+	return fmt.Sprintf("Binding %s on runner %s, %s; binding revision %s.", b.State, cmp.Or(b.RunnerID, "local"), shared, cmp.Or(b.BindingRevision, "none"))
 }
 
 func (r *Runner) inventory(env scene) []layout.Widget {
@@ -204,7 +210,7 @@ func (r *Runner) inventory(env scene) []layout.Widget {
 		if !rn.Available {
 			availability = "unavailable: its service cannot be built"
 		}
-		out = append(out, sayer(env, toneBody, fmt.Sprintf("%s · %s · %s · %s", rn.Name, cmpOr(rn.Service, "local"), availability, cmpOr(strings.Join(rn.Capabilities, ", "), "no extra capabilities"))))
+		out = append(out, sayer(env, toneBody, fmt.Sprintf("%s · %s · %s · %s", rn.Name, cmp.Or(rn.Service, "local"), availability, cmp.Or(strings.Join(rn.Capabilities, ", "), "no extra capabilities"))))
 	}
 	if r.status.NextCursor != "" {
 		out = append(out, buttons(env, action{click: &r.more, label: "Load more runners", variant: quiet, off: r.loading}))
@@ -216,20 +222,20 @@ func (r *Runner) updateGC(gtx layout.Context, env scene, b binding) {
 	g := &r.gc
 	busy := g.preview.running() || g.destroy.running()
 	if clicked(gtx, &g.previewBtn, busy || !b.live) {
-		r.runGC(b, &g.preview, gcParams{Yes: false})
+		r.runGC(b, &g.preview, rpc.RemoteGCParams{Yes: false})
 	}
 	if clicked(gtx, &g.confirmBtn, busy || g.candidates == nil || len(g.candidates.Candidates) == 0 || g.candidates.Truncated) {
-		r.runGC(b, &g.destroy, gcParams{Yes: true, PreviewRevision: g.candidates.PreviewRevision})
+		r.runGC(b, &g.destroy, rpc.RemoteGCParams{Yes: true, PreviewRevision: g.candidates.PreviewRevision})
 	}
 	r.hub.checkOutcome(gtx, &r.work, env.View, &g.destroy, func(raw jsontext.Value) { r.gcDone(&g.destroy, raw, nil) })
 }
 
-func (r *Runner) runGC(b binding, m *mutation, p gcParams) {
-	id := m.begin(methodRemoteGC, b, false)
+func (r *Runner) runGC(b binding, m *mutation, p rpc.RemoteGCParams) {
+	id := m.begin(rpc.MethodRemoteGC, b, false)
 	r.gc.staleLedger = false
 	r.work.spawn(func() func() {
 		var raw jsontext.Value
-		err := r.hub.mutate(operationRequest{binding: b, deadline: longDeadline, method: methodRemoteGC, operationID: id, params: p, result: &raw})
+		err := r.hub.mutate(operationRequest{binding: b, deadline: longDeadline, method: rpc.MethodRemoteGC, operationID: id, params: p, result: &raw})
 		return func() {
 			if m.id != id {
 				return
@@ -246,7 +252,7 @@ func (r *Runner) gcDone(m *mutation, raw jsontext.Value, err error) {
 		g.staleLedger, g.candidates = true, nil
 		return
 	}
-	var res gcResult
+	var res rpc.RemoteGCResult
 	if err != nil || json.Unmarshal(raw, &res) != nil {
 		return
 	}
@@ -286,7 +292,7 @@ func candidateWidgets(env scene, endpoint client.EndpointID, g *gcRun) []layout.
 	}
 	out := []layout.Widget{sayer(env, toneWarning, fmt.Sprintf("Confirming removes these %d boxes on %s and every file inside them:", len(c.Candidates), endpoint))}
 	for _, cand := range c.Candidates {
-		out = append(out, sayer(env, toneCode, fmt.Sprintf("%s on runner service %s · threads %s · %s", cand.BoxID, cand.Service, cmpOr(strings.Join(cand.ThreadIDs, ", "), "none"), cand.Reason)))
+		out = append(out, sayer(env, toneCode, fmt.Sprintf("%s on runner service %s · threads %s · %s", cand.BoxID, cand.Service, cmp.Or(strings.Join(cand.ThreadIDs, ", "), "none"), cand.Reason)))
 	}
 	if c.Truncated {
 		out = append(out, sayer(env, toneFailed, "This preview is truncated: the daemon did not disclose every removable box, so confirmation stays disabled rather than removing an unknown scope."))
@@ -296,8 +302,8 @@ func candidateWidgets(env scene, endpoint client.EndpointID, g *gcRun) []layout.
 	return append(out, buttons(env, action{click: &g.confirmBtn, label: label, variant: destructive, off: g.destroy.running()}))
 }
 
-func gcResultWidgets(env scene, res gcResult) []layout.Widget {
-	out := []layout.Widget{sayer(env, toneBody, fmt.Sprintf("The daemon removed %d boxes: %s.", len(res.Destroyed), cmpOr(strings.Join(res.Destroyed, ", "), "none")))}
+func gcResultWidgets(env scene, res rpc.RemoteGCResult) []layout.Widget {
+	out := []layout.Widget{sayer(env, toneBody, fmt.Sprintf("The daemon removed %d boxes: %s.", len(res.Destroyed), cmp.Or(strings.Join(res.Destroyed, ", "), "none")))}
 	for _, f := range res.Failures {
 		out = append(out, sayer(env, toneFailed, fmt.Sprintf("Box %s was not removed (%s).", f.BoxID, f.Kind)))
 	}

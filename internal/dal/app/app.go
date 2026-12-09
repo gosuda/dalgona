@@ -98,7 +98,7 @@ func NewHost(ctx context.Context, opts Options) (*agent.Host, func() error, erro
 	}
 	failures := openFailureLog(ctx, cfg.Home, product, store, opts.Logger)
 	host, err := agent.NewHost(agent.HostConfig{
-		Journal: journalStore, Config: cfg, Auth: store, Tools: toolSet(cfg, extra.Tools),
+		Journal: journalStore, Config: cfg, Auth: store, Tools: toolSet(cfg, extra.Tools, patch.WithMagicCompleter(newMagicCompleter(cfg, creds, roles))),
 		Providers:        func(onRetry agent.RetryFunc) (*model.Registry, error) { return creds.registry(cfg, onRetry) },
 		ProvidersWithKey: func(provider, key string) (*model.Registry, error) { return creds.registryWithKey(cfg, provider, key) },
 		ProviderIDs:      providerIDs(cfg), Decider: judges.decider(), EditJudge: editJudge, Extension: extra.Extension, EditFeedback: cfg.EditReview.Feedback,
@@ -175,10 +175,13 @@ func loadBatteries(ctx context.Context, opts Options, base Base) (Batteries, err
 	return extra, nil
 }
 
-func toolSet(cfg config.Config, extra func(ctx context.Context, cwd string) []tool.Tool) agent.ToolSet {
+func toolSet(cfg config.Config, extra func(ctx context.Context, cwd string) []tool.Tool, opts ...patch.Option) agent.ToolSet {
 	return func(ctx context.Context, modelID, cwd string) ([]tool.Tool, error) {
+		patchOpts := make([]patch.Option, 0, len(opts)+1)
+		patchOpts = append(patchOpts, patch.WithThreadModel(modelID))
+		patchOpts = append(patchOpts, opts...)
 		tools := []tool.Tool{
-			read.New(), search.New(), patch.New(cfg.EditStyle.EditStyle(modelID)), rewrite.New(),
+			read.New(), search.New(), patch.New(cfg.EditStyle.EditStyle(modelID), patchOpts...), rewrite.New(),
 			exec.New(), todo.New(), webfetch.New(),
 		}
 		return append(tools, extra(ctx, cwd)...), nil

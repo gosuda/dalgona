@@ -5,11 +5,10 @@ package patch
 import (
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
-	"path/filepath"
 
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"golang.org/x/sys/unix"
 )
@@ -33,18 +32,17 @@ func pinVerifiedComponents(env tool.Env, display, absolute string) (*dirPin, err
 
 func (p *dirPin) openChain(components []string, display string) error {
 	for i, component := range components {
-		fd, err := unix.Openat(int(p.file.Fd()), component, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		next, err := fsutil.OpenDirAt(p.file, component)
 		if err == nil {
-			next := os.NewFile(uintptr(fd), filepath.Join(p.file.Name(), component))
 			_ = p.file.Close()
 			p.file = next
 			continue
 		}
-		if errors.Is(err, unix.ENOENT) {
+		if errors.Is(err, fs.ErrNotExist) {
 			p.missing = components[i:]
 			return nil
 		}
-		if errors.Is(err, unix.ELOOP) {
+		if errors.Is(err, fsutil.ErrSymlink) {
 			return symlinkRefusal(display)
 		}
 		return fmt.Errorf("patch: inspect path %s: %w", display, err)
@@ -78,14 +76,13 @@ func (p *dirPin) mkdirChain(display string, perm fs.FileMode) error {
 		if err := unix.Mkdirat(int(p.file.Fd()), component, uint32(perm)); err != nil && !errors.Is(err, unix.EEXIST) {
 			return fmt.Errorf("patch: inspect path %s: %w", display, err)
 		}
-		fd, err := unix.Openat(int(p.file.Fd()), component, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		next, err := fsutil.OpenDirAt(p.file, component)
 		if err != nil {
-			if errors.Is(err, unix.ELOOP) {
+			if errors.Is(err, fsutil.ErrSymlink) {
 				return symlinkRefusal(display)
 			}
 			return fmt.Errorf("patch: inspect path %s: %w", display, err)
 		}
-		next := os.NewFile(uintptr(fd), filepath.Join(p.file.Name(), component))
 		p.parents = append(p.parents, &dirPin{file: p.file})
 		p.file = next
 	}
@@ -101,41 +98,21 @@ func (p *dirPin) parentPins() []*dirPin {
 }
 
 func (p *dirPin) writeFileAt(base string, data []byte, perm fs.FileMode) error {
-	fd, err := unix.Openat(int(p.file.Fd()), base, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_CLOEXEC, uint32(perm.Perm()))
-	if err != nil {
-		return fmt.Errorf("patch: create %s: %w", base, err)
-	}
-	file := os.NewFile(uintptr(fd), base)
-	if err := file.Chmod(perm); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("patch: set mode on %s: %w", base, err)
-	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
+	if err := fsutil.WriteExclusiveAt(p.file, base, data, perm); err != nil {
 		return fmt.Errorf("patch: write %s: %w", base, err)
 	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("patch: sync %s: %w", base, err)
-	}
-	return file.Close()
+	return nil
 }
 
 func (p *dirPin) readFileAt(base string) ([]byte, error) {
-	fd, err := unix.Openat(int(p.file.Fd()), base, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	data, err := fsutil.ReadRegularAt(p.file, base)
 	if err != nil {
+		if errors.Is(err, fsutil.ErrSymlink) {
+			return nil, symlinkRefusal(base)
+		}
 		return nil, fmt.Errorf("patch: read %s: %w", base, err)
 	}
-	file := os.NewFile(uintptr(fd), base)
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("patch: read %s: %w", base, err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("patch: read %s: %w", base, errNotRegular)
-	}
-	return io.ReadAll(file)
+	return data, nil
 }
 
 func (p *dirPin) leafExists(base string) (bool, error) {
@@ -164,10 +141,6 @@ func (p *dirPin) leafExistsAfterChain(base, display string) (bool, error) {
 		return false, nil
 	}
 	return clone.leafExists(base)
-}
-
-func (p *dirPin) publishOver(base string, data []byte, perm fs.FileMode) error {
-	return publishOverPin(p, base, data, perm)
 }
 
 func (p *dirPin) renameFileAt(oldBase, newBase string) error {

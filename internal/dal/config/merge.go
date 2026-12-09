@@ -600,7 +600,7 @@ func (c *Config) validateEditStyle() []error {
 	return nil
 }
 
-var editStyleOptions = []string{"anchor", "replace", "hashline", "hashline-light", "hashline-enhanced", "apply_patch", "simple", "balanced", "strict"}
+var editStyleOptions = []string{"anchor", "replace", "hashline", "hashline-light", "hashline-enhanced", "apply_patch", "magic", "simple", "balanced", "strict"}
 
 var editStyleError = "edit_style must be one of " + strings.Join(editStyleOptions, ", ") + "."
 

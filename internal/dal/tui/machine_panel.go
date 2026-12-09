@@ -170,6 +170,7 @@ func (m *machineModel) closeMachinePanel() {
 		clear(m.panel.form.values[:])
 	}
 	m.panel, m.active.model.machines = nil, nil
+	m.active.model.review.markItermDirty()
 }
 
 func (m *machineModel) refreshMachinePanel() tea.Cmd {
@@ -472,7 +473,7 @@ func (f *machineForm) consentLines(s *screenState) []string {
 	}
 	var lines []string
 	for _, line := range body {
-		lines = append(lines, s.wrap(line, max(1, panelRowWidth(s)-4))...)
+		lines = append(lines, s.wrap(line, panelBodyWidth(s))...)
 	}
 	return lines
 }

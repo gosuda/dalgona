@@ -28,4 +28,4 @@ The review MUST flag dead code, unused exports, placeholder paths, duplicate imp
 
 ## Record the result
 
-The review MUST state which defects remain and which checks supplied evidence. It MUST distinguish a passing test from inspection and from an untested claim. Approval MUST NOT imply that live credentials, host reboot, the Codex desktop app, or a cloud service were exercised when they were not.
+The review MUST state which defects remain and which checks supplied evidence. It MUST distinguish a passing test from inspection and from an untested claim. Approval MUST NOT imply that live credentials, host reboot, or a cloud service were exercised when they were not.

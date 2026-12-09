@@ -12,7 +12,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -27,25 +27,26 @@ const (
 	variantSecondary
 )
 
-type look struct {
-	fill, edge, ink color.NRGBA
-	inline          theme.Dp
+func kindOf(v variant) chrome.ButtonKind {
+	switch v {
+	case variantPoint:
+		return chrome.ButtonPoint
+	case variantQuiet:
+		return chrome.ButtonQuiet
+	case variantDestructive:
+		return chrome.ButtonDestructive
+	case variantSecondary:
+		return chrome.ButtonSecondary
+	case variantDecision:
+	}
+	return chrome.ButtonDecision
 }
 
-func lookOf(v variant, disabled bool, p theme.Palette, point theme.Hue) look {
-	switch {
-	case disabled:
-		return look{fill: p.Tone, edge: p.Line, ink: p.Dim, inline: theme.DecisionPadding}
-	case v == variantPoint:
-		return look{fill: point.Fill, edge: point.Fill, ink: point.Ink, inline: theme.DecisionPadding}
-	case v == variantQuiet:
-		return look{ink: p.Dim, inline: theme.Space3}
-	case v == variantDestructive:
-		return look{edge: p.FailedText, ink: p.FailedText, inline: theme.DecisionPadding}
-	case v == variantSecondary:
-		return look{fill: p.Tone, edge: p.Strong, ink: p.Text, inline: theme.DecisionPadding}
+func inlinePad(v variant) theme.Dp {
+	if v == variantQuiet {
+		return theme.Space3
 	}
-	return look{edge: p.Strong, ink: p.Text, inline: theme.DecisionPadding}
+	return theme.DecisionPadding
 }
 
 type shortcut struct {
@@ -74,8 +75,10 @@ type button struct {
 
 type paints struct {
 	shaper  *text.Shaper
+	theme   theme.Name
 	palette theme.Palette
 	point   theme.Hue
+	still   bool
 }
 
 func (b button) layout(gtx layout.Context, ps paints) layout.Dimensions {
@@ -86,49 +89,60 @@ func (b button) layout(gtx layout.Context, ps paints) layout.Dimensions {
 	return b.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		n := platform.SemanticNode{Role: platform.RoleButton, Name: b.label, Description: b.key.about, Reason: b.reason, Disabled: disabled, Action: "activate"}
 		n.Add(gtx.Ops)
-		dims := b.face(gtx, ps, lookOf(b.variant, disabled, ps.palette, ps.point))
+		hovered := !disabled && b.click.Hovered()
+		lk := chrome.ResolveButtonLook(kindOf(b.variant), disabled, hovered, ps.palette, ps.point)
+		dims := b.face(gtx, ps, lk, disabled)
 		access.Add(gtx, image.Rectangle{Max: dims.Size}, n, access.Actions{Click: b.click})
 		return dims
 	})
 }
 
-func (b button) face(gtx layout.Context, ps paints, lk look) layout.Dimensions {
-	pad, gap := dp(gtx, lk.inline), dp(gtx, theme.Space2)
+func (b button) face(gtx layout.Context, ps paints, lk chrome.ButtonLook, disabled bool) layout.Dimensions {
+	pad, gap := chrome.Dp(gtx, inlinePad(b.variant)), chrome.Dp(gtx, theme.Space2)
 	inner := sized(gtx)
-	keyMacro, keyDims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions { return b.keyGlyph(gtx, ps, lk) })
+	keyMacro, keyDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions { return b.keyGlyph(gtx, ps, lk) })
 	keySpan := 0
 	if keyDims.Size.X > 0 {
 		keySpan = keyDims.Size.X + gap
 	}
 	inner.Constraints.Max.X = max(0, gtx.Constraints.Max.X-2*pad-keySpan)
-	labelMacro, labelDims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions { return b.labelGlyph(gtx, ps, lk) })
+	labelMacro, labelDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions { return b.labelGlyph(gtx, ps, lk) })
 	size := b.extent(gtx, labelDims.Size.X+2*pad+keySpan, labelDims.Size.Y)
-	b.outline(gtx, ps, lk, size)
 	labelAt := image.Pt(pad, (size.Y-labelDims.Size.Y)/2)
 	keyAt := image.Pt(size.X-pad-keyDims.Size.X, (size.Y-keyDims.Size.Y)/2)
 	if b.variant == variantQuiet {
 		labelAt.X = (size.X - labelDims.Size.X - keySpan) / 2
 		keyAt.X = labelAt.X + labelDims.Size.X + gap
-		underline(gtx, lk.ink, labelAt, labelDims)
 	}
-	giodraw.Place(gtx, labelAt, labelMacro)
-	giodraw.Place(gtx, keyAt, keyMacro)
+	chrome.PaintButtonBox(gtx, chrome.ButtonBox{
+		Click: b.click, Look: lk, Palette: ps.palette,
+		Size: size, Radius: chrome.Dp(gtx, theme.RadiusDecision), Disabled: disabled, Still: ps.still,
+	}, func(gtx layout.Context) {
+		if b.variant == variantQuiet {
+			underline(gtx, lk.Ink, labelAt, labelDims)
+		}
+		chrome.Place(gtx, labelAt, labelMacro)
+		chrome.Place(gtx, keyAt, keyMacro)
+	})
 	return layout.Dimensions{Size: size}
 }
 
-func (b button) labelGlyph(gtx layout.Context, ps paints, lk look) layout.Dimensions {
-	return drawText(gtx, ps.shaper, textStyle{face: platform.TitleFace, weight: theme.WeightTitle, size: b.size, leading: theme.LeadingTight, color: lk.ink, maxLines: 1}, b.label)
+func (b button) labelGlyph(gtx layout.Context, ps paints, lk chrome.ButtonLook) layout.Dimensions {
+	return chrome.PaintText(gtx, ps.shaper, chrome.TextStyle{
+		Face: platform.TitleFace, Weight: theme.WeightTitle, Size: b.size,
+		Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: lk.Ink, MaxLines: 1,
+	}, b.label)
 }
 
-func (b button) keyGlyph(gtx layout.Context, ps paints, lk look) layout.Dimensions {
+func (b button) keyGlyph(gtx layout.Context, ps paints, lk chrome.ButtonLook) layout.Dimensions {
 	if b.key.glyph == "" {
 		return layout.Dimensions{}
 	}
-	return drawText(gtx, ps.shaper, textStyle{face: platform.CodeFace, weight: theme.WeightText, size: theme.SizeCaption, leading: theme.LeadingTight, color: lk.ink, maxLines: 1}, b.key.glyph)
+	return chrome.InlineKeycap(gtx, ps.shaper, lk.Ink, b.key.glyph)
 }
 
 func (b button) extent(gtx layout.Context, width, height int) image.Point {
-	size := image.Pt(width, max(dp(gtx, b.height), height))
+	size := image.Pt(width, max(chrome.Dp(gtx, b.height), height))
 	if b.stretch {
 		size.X = gtx.Constraints.Max.X
 	}
@@ -136,34 +150,20 @@ func (b button) extent(gtx layout.Context, width, height int) image.Point {
 	return size
 }
 
-func (b button) outline(gtx layout.Context, ps paints, lk look, size image.Point) {
-	radius := dp(gtx, theme.RadiusDecision)
-	bounds := image.Rectangle{Max: size}
-	if lk.fill.A > 0 {
-		giodraw.FillRRect(gtx, lk.fill, bounds, radius)
-	}
-	if lk.edge.A > 0 {
-		giodraw.StrokeRRect(gtx, lk.edge, bounds, radius, dp(gtx, theme.BorderWidth))
-	}
-	if gtx.Focused(b.click) {
-		focusRing(gtx, ps.palette.Text, size, radius)
-	}
-}
-
 func underline(gtx layout.Context, c color.NRGBA, at image.Point, dims layout.Dimensions) {
-	y := at.Y + dims.Size.Y - dims.Baseline + dp(gtx, theme.Space1)
-	giodraw.FillRect(gtx, c, image.Rect(at.X, y, at.X+dims.Size.X, y+dp(gtx, theme.BorderWidth)))
+	y := at.Y + dims.Size.Y - dims.Baseline + chrome.Dp(gtx, theme.Space1)
+	chrome.FillRect(gtx, c, image.Rect(at.X, y, at.X+dims.Size.X, y+chrome.Dp(gtx, theme.BorderWidth)))
 }
 
 func (b button) natural(gtx layout.Context, ps paints) int {
-	lk := lookOf(b.variant, false, ps.palette, ps.point)
+	lk := chrome.ResolveButtonLook(kindOf(b.variant), false, false, ps.palette, ps.point)
 	free := sized(gtx)
 	free.Constraints.Max.X = 1 << 20
-	_, labelDims := giodraw.Record(free, func(gtx layout.Context) layout.Dimensions { return b.labelGlyph(gtx, ps, lk) })
-	_, keyDims := giodraw.Record(free, func(gtx layout.Context) layout.Dimensions { return b.keyGlyph(gtx, ps, lk) })
-	width := labelDims.Size.X + 2*dp(gtx, lk.inline)
+	_, labelDims := chrome.Record(free, func(gtx layout.Context) layout.Dimensions { return b.labelGlyph(gtx, ps, lk) })
+	_, keyDims := chrome.Record(free, func(gtx layout.Context) layout.Dimensions { return b.keyGlyph(gtx, ps, lk) })
+	width := labelDims.Size.X + 2*chrome.Dp(gtx, inlinePad(b.variant))
 	if keyDims.Size.X > 0 {
-		width += keyDims.Size.X + dp(gtx, theme.Space2)
+		width += keyDims.Size.X + chrome.Dp(gtx, theme.Space2)
 	}
 	return width
 }

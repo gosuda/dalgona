@@ -189,7 +189,7 @@ func engineManifest() string { return hex.EncodeToString(EngineManifest[:]) }
 func themeRoles(t Theme) []string {
 	roles := []string{}
 	for _, c := range [...]Color{t.Canvas, t.Surface, t.Tone, t.Line, t.Strong, t.Text, t.Dim, t.Accent} {
-		roles = append(roles, c.hex())
+		roles = append(roles, colorHex(c))
 	}
 	return roles
 }
@@ -200,20 +200,24 @@ func parseTheme(roles []string) (Theme, bool) {
 	}
 	var colors [8]Color
 	for i, r := range roles {
-		c, ok := parseHexColor(trimHash(r))
-		if !ok || len(r) != 7 {
+		c, ok := parseThemeHex(r)
+		if !ok {
 			return Theme{}, false
 		}
-		colors[i] = c.color()
+		colors[i] = c
 	}
 	return Theme{Canvas: colors[0], Surface: colors[1], Tone: colors[2], Line: colors[3], Strong: colors[4], Text: colors[5], Dim: colors[6], Accent: colors[7]}, true
 }
 
-func trimHash(s string) string {
-	if len(s) > 0 && s[0] == '#' {
-		return s[1:]
+func parseThemeHex(s string) (Color, bool) {
+	if len(s) != 7 || s[0] != '#' {
+		return Color{}, false
 	}
-	return s
+	b, err := hex.DecodeString(s[1:])
+	if err != nil || len(b) != 3 {
+		return Color{}, false
+	}
+	return Color{R: b[0], G: b[1], B: b[2], A: 255}, true
 }
 
 func digestOf(parts ...[]byte) string {

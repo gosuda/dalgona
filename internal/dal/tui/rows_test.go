@@ -107,8 +107,8 @@ func TestCommitSplitsByHeight(t *testing.T) {
 	}
 	m = rawUpdate(t, m, newNotification("item/completed", params))
 	bound := m.screen.height - len(m.dockLines())
-	if bound != 5 {
-		t.Fatalf("bound = %d, want 5 for an 8-row window with a 3-row dock", bound)
+	if bound != 4 {
+		t.Fatalf("bound = %d, want 4 for an 8-row window with a 4-row dock", bound)
 	}
 	want := m.out.entries[len(m.out.entries)-1].text
 	var got []string

@@ -227,6 +227,9 @@ func awaitReply(ctx context.Context, replies <-chan Reply) verdict {
 }
 
 func (a *actor) offerApproval(prompt ApprovalPrompt, replies chan Reply) bool {
+	if a.closing {
+		return false
+	}
 	a.approvals[prompt.RequestID] = newPendingApproval(replies)
 	a.publish(Update{Kind: UpdateApproval, Thread: a.t.id, Approval: prompt})
 	return len(a.subs) > 0

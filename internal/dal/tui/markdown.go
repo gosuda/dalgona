@@ -47,9 +47,10 @@ func markdownStyle(t theme) ansi.StyleConfig {
 	cfg.Image.Color = &accent
 	cfg.ImageText.Color = &dim
 	cfg.HorizontalRule.Color = &faint
+	cfg.BlockQuote.Color = &dim
 	cfg.HTMLBlock.Color = &dim
 	cfg.HTMLSpan.Color = &dim
-	cfg.Code = ansi.StyleBlock{StylePrimitive: ansi.StylePrimitive{Color: &text}}
+	cfg.Code = ansi.StyleBlock{StylePrimitive: ansi.StylePrimitive{Color: &text, Bold: &bold}}
 	cfg.CodeBlock = ansi.StyleCodeBlock{StyleBlock: ansi.StyleBlock{StylePrimitive: ansi.StylePrimitive{Color: &text}, Margin: cfg.CodeBlock.Margin}}
 	return cfg
 }
@@ -128,9 +129,9 @@ func (m *model) renderBlock(b block) []string {
 	case b.fence == fenceNone:
 		return m.codeRows(b.text, nil)
 	case b.fence == fenceOpen:
-		return m.codeRows(b.text, m.dimText)
+		return m.openFenceRows(b.text)
 	}
-	return append(m.codeRows(b.text, m.dimText), "")
+	return append(m.codeRows(b.text, m.subtleText), "")
 }
 
 func (m *model) commitMarkdown(key string, b block) {

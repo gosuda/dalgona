@@ -60,16 +60,33 @@ type SeededSubscription struct {
 
 func (t *Thread) SubscribeSeeded(ctx context.Context) (SeededSubscription, error) {
 	reply := make(chan SeededSubscription)
+	if err := t.sendSeededRequest(ctx, reply); err != nil {
+		return SeededSubscription{}, err
+	}
+	return t.awaitSeededReply(ctx, reply)
+}
+
+func (t *Thread) sendSeededRequest(ctx context.Context, reply chan<- SeededSubscription) error {
 	select {
 	case t.inbox <- func(a *actor) { a.offerSeededSubscription(ctx, reply) }:
+		return nil
+	case <-t.closing:
+		return ErrClosed
 	case <-t.quit:
-		return SeededSubscription{}, ErrClosed
+		return ErrClosed
+	case <-t.stopped:
+		return ErrClosed
 	case <-ctx.Done():
-		return SeededSubscription{}, ctx.Err()
+		return ctx.Err()
 	}
+}
+
+func (t *Thread) awaitSeededReply(ctx context.Context, reply <-chan SeededSubscription) (SeededSubscription, error) {
 	select {
 	case subscription := <-reply:
 		return subscription, nil
+	case <-t.closing:
+		return SeededSubscription{}, ErrClosed
 	case <-t.stopped:
 		return SeededSubscription{}, ErrClosed
 	case <-ctx.Done():
@@ -78,6 +95,9 @@ func (t *Thread) SubscribeSeeded(ctx context.Context) (SeededSubscription, error
 }
 
 func (a *actor) offerSeededSubscription(ctx context.Context, reply chan<- SeededSubscription) {
+	if a.closing {
+		return
+	}
 	ch := make(chan Update, subscriberBuffer)
 	if a.seededSubs == nil {
 		a.seededSubs = make(map[chan Update]*atomic.Bool)

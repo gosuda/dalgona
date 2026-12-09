@@ -3,6 +3,8 @@ package runner
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -16,6 +18,13 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
+)
+
+const (
+	runIDEnvironment = "DALGONA_RUN_ID"
+	runIDFile        = "runid"
 )
 
 var outputLimit int64 = 1 << 30
@@ -108,6 +117,15 @@ func (l *Local) spawn(runDir string, spec ProcessSpec) error {
 	if err != nil {
 		return fmt.Errorf("runner: executable: %w", err)
 	}
+	runID, err := newRunID()
+	if err != nil {
+		removeRunDir(runDir)
+		return err
+	}
+	if err = writeRunID(runDir, runID); err != nil {
+		removeRunDir(runDir)
+		return err
+	}
 	argv := slices.Clone(spec.Argv)
 	if argv[0] == "@self" {
 		argv[0] = self
@@ -115,11 +133,11 @@ func (l *Local) spawn(runDir string, spec ProcessSpec) error {
 	args := []string{"__shim", "--dir", runDir, "--"}
 	args = append(args, argv...)
 	mode := cmp.Or(spec.Sandbox.Mode, SandboxWorkspaceWrite)
-	spec.Env = runnerEnvironment(spec.Env, spec.Dir, Sandbox{
+	spec.Env = stampRunEnvironment(spec.Env, spec.Dir, Sandbox{
 		Mode:          mode,
 		WritableRoots: slices.Clone(spec.Sandbox.WritableRoots),
 		DeniedSockets: slices.Clone(spec.Sandbox.DeniedSockets),
-	})
+	}, runID)
 	cmd, err := startDetached(context.Background(), self, args, spec)
 	if err != nil {
 		removeRunDir(runDir)
@@ -135,6 +153,32 @@ func (l *Local) spawn(runDir string, spec ProcessSpec) error {
 		}
 	}()
 	return nil
+}
+
+func newRunID() (string, error) {
+	var buf [16]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", fmt.Errorf("runner: generate run id: %w", err)
+	}
+	return hex.EncodeToString(buf[:]), nil
+}
+
+func writeRunID(runDir string, runID string) error {
+	if err := writeAtomic(filepath.Join(runDir, runIDFile), []byte(runID+"\n"), 0o600); err != nil {
+		return fmt.Errorf("runner: write run id: %w", err)
+	}
+	if err := syncDir(runDir); err != nil {
+		return fmt.Errorf("runner: sync run id directory: %w", err)
+	}
+	return nil
+}
+
+func readRunID(runDir string) string {
+	data, err := readRunFile(filepath.Join(runDir, runIDFile))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
 }
 
 func writeSpawnPID(dir string, pid int) error {
@@ -212,7 +256,7 @@ func abortSpawnGroup(runDir string, shimPID int) bool {
 		}
 		return spawnNeverStarted(runDir)
 	}
-	return killSpawnGroup(shimPID, pgid)
+	return killSpawnRun(shimPID, pgid, readRunID(runDir))
 }
 
 func spawnNeverStarted(runDir string) bool {
@@ -231,6 +275,14 @@ func writeAbortMarker(runDir string) error {
 		return fmt.Errorf("runner: sync abort marker directory: %w", syncErr)
 	}
 	return nil
+}
+
+func stampRunEnvironment(base []string, dir string, sandbox Sandbox, runID string) []string {
+	env := runnerEnvironment(base, dir, sandbox)
+	if runID != "" {
+		env = append(env, runIDEnvironment+"="+runID)
+	}
+	return env
 }
 
 func runnerEnvironment(base []string, dir string, sandbox Sandbox) []string {
@@ -284,7 +336,7 @@ func withoutRunnerEnvironment(env []string) []string {
 }
 
 func isRunnerEnvironment(key string) bool {
-	return key == boxEnvironmentKey || isShimEnvironment(key)
+	return key == boxEnvironmentKey || key == runIDEnvironment || isShimEnvironment(key)
 }
 
 func (l *Local) Read(ctx context.Context, id string, offset int64) (Output, error) {
@@ -444,7 +496,7 @@ func signalStarted(runDir string, signal Signal) error {
 	if err != nil {
 		return err
 	}
-	return signalProcess(identity.pid, target, signal)
+	return signalRun(identity, target, readRunID(runDir), signal)
 }
 
 func missingUnlessExited(runDir string) error {
@@ -482,7 +534,7 @@ func (l *Local) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("runner: read file: %w", err)
 	}
-	file, err := openNoFollow(path)
+	file, err := fsutil.OpenNoFollow(path)
 	if err != nil {
 		return nil, fmt.Errorf("runner: read file %s: %w", path, err)
 	}
@@ -517,7 +569,7 @@ func (l *Local) ReadFilePage(ctx context.Context, path string, offset, limit int
 	if offset < 0 {
 		return nil, 0, errors.New("runner: negative file offset")
 	}
-	file, err := openNoFollow(path)
+	file, err := fsutil.OpenNoFollow(path)
 	if err != nil {
 		return nil, 0, fmt.Errorf("runner: read file %s: %w", path, err)
 	}
@@ -542,7 +594,7 @@ func (l *Local) writeFileAt(ctx context.Context, path string, data []byte, offse
 	if offset < 0 {
 		return errors.New("runner: negative file offset")
 	}
-	if _, err := statNoFollow(path); err != nil {
+	if _, err := fsutil.LstatNoFollow(path); err != nil {
 		return fmt.Errorf("runner: write file %s: %w", path, err)
 	}
 	return appendFileAt(path, data, offset, perm)
@@ -576,7 +628,7 @@ func (l *Local) Stat(ctx context.Context, path string) (FileInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return FileInfo{}, fmt.Errorf("runner: stat: %w", err)
 	}
-	st, err := statNoFollow(path)
+	st, err := fsutil.LstatNoFollow(path)
 	if err != nil {
 		return FileInfo{}, fmt.Errorf("runner: stat %s: %w", path, err)
 	}
@@ -694,7 +746,7 @@ func writeAtomic(path string, data []byte, perm fs.FileMode) error {
 		return fmt.Errorf("create temporary file: %w", err)
 	}
 	name := tmp.Name()
-	defer func() { _ = os.Remove(name) }() //nolint:gosec // temporary file path was created by CreateTemp
+	defer func() { _ = os.Remove(name) }()
 	if err := tmp.Chmod(perm); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("set temporary mode: %w", err)

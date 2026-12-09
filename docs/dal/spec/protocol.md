@@ -19,9 +19,9 @@ Error codes:
 | `-32603` | Internal failure, and every handler error without a more specific code. The message is the cause. |
 | `-32001` | `advisor runtime is not available`. |
 
-A connection MUST run one writer. The writer queue MUST hold at most 4096 messages. Delta notifications MAY merge only while the queue holds 1024 or more messages. Delta notifications for `item/agentMessage/delta`, `item/reasoning/textDelta`, and `item/commandExecution/outputDelta` MAY merge into the newest queued delta for the same item. The merge MUST keep the order of the text of that item. A merged delta MAY reach the client before a message that was queued between the two deltas. Other messages MUST NOT be dropped or merged. A connection with 4096 queued messages, deltas included, MUST close and log `rpc: closing slow client <addr>`.
+A connection MUST run one writer. The writer queue MUST hold at most 4096 messages. Delta notifications MAY merge only while the queue holds 1024 or more messages. Delta notifications for `item/agentMessage/delta`, `item/reasoning/textDelta`, and `item/commandExecution/outputDelta` MAY merge into the newest queued delta for the same item. The merge MUST keep the order of the text of that item. A merged delta MAY reach the client before a message that was queued between the two deltas. Other messages MUST NOT be dropped or merged. Queued deltas and post-merge deltas MUST fit under the 16 MiB line limit. A streamed delta reaching or exceeding that limit MUST fail with `-32014` `limit_exceeded` before enqueueing. A merge that would reach or exceed that limit MUST queue a separate delta frame. A connection with 4096 queued messages, deltas included, MUST close and log `rpc: closing slow client <addr>`. Pushing onto a closed queue MUST return a closed-pipe error rather than triggering slow-client shutdown.
 
-The wire supports concurrent requests in both directions. Request identifiers MUST route responses to the waiting caller. The transport MUST close when its stream closes. Calls that wait at that time MUST return a closed-pipe error. Cancellation of a caller context MUST remove the pending request.
+The wire supports concurrent requests in both directions. A server connection MUST bound concurrent handlers at 64, queueing up to 256 additional requests under backpressure. A dialed client connection MUST answer `-32016` `too many concurrent requests` beyond 64 open server requests. Response decoding MUST run in the caller without blocking the read loop on concurrent responses or notifications. Request identifiers MUST route responses to the waiting caller. A reply whose encoded line reaches or exceeds 16 MiB MUST return `-32014` `limit_exceeded` instead of closing. The transport MUST close when its stream closes. Calls that wait at that time MUST return a closed-pipe error. Cancellation of a caller context MUST remove the pending request.
 
 A read that fails for another reason MUST log `rpc: read failure`. A transport that this side closed MUST NOT log a read failure, because a terminal client shows a log line on its screen.
 
@@ -36,7 +36,7 @@ The daemon applies the field checks of `internal/dal/textinput` before any effec
 `turn/start` and `turn/steer` check every `text` item and the `path` of every `mention`, `skill`, and `localImage` item.
 They finish these checks before they read an image or touch the thread.
 Their field reads `input[<index>].<member>`, where `<index>` counts every input item from zero.
-`review/start` checks `target.title` and `target.instructions`, `thread/name/set` checks `name`, and `account/login/start` checks `apiKey`.
+`review/start` checks `target.title` and `target.instructions`, `thread/name/set` checks `name`, and `dalgona/auth/submit` checks `response.value`.
 `dalgona/keywords/match` checks `text` against its byte limit.
 `Thread.Submit` repeats the check on its whole input for callers outside the protocol.
 
@@ -69,14 +69,14 @@ A string anywhere inside an object or array location reports the field of that l
 |`review/start`|`target.title`, `target.instructions`|
 |`config/value/write`|`value`|
 |`config/batchWrite`|`edits[i].value`|
-|`account/login/start`|`apiKey`|
+|`dalgona/auth/submit`|`response.value`|
 |`dalgona/keywords/match`|`text`|
 |`dalgona/script/run`|`entry`, `source`, `cwd`, `args`|
 |`dalgona/daltoki/draft/edit`|`title`, `body`|
-|`fs/readFile`, `fs/writeFile`, `fs/createDirectory`, `fs/getMetadata`, `fs/readDirectory`, `fs/remove`, `fs/copy`, `fs/watch`|`path`, `sourcePath`, `destinationPath`, `dataBase64`|
 
 Each location rejects NUL with `disallowed_control`.
-`apiKey` also rejects a line break with `line_break_not_allowed`.
+`response.value` also rejects a line break with `line_break_not_allowed`.
+The `dalgona/auth/submit` `response.value` limit is 16 KiB, and `apiKey` submissions cap at 4096 bytes.
 The `dalgona/keywords/match` `text` limit is 64 KiB. Every other location uses the 16 MiB line limit.
 
 Accepted free text MUST preserve its decoded Unicode scalar sequence.
@@ -121,7 +121,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 - `dalgona/sandbox/chosen` for `Accept` MUST follow the answer to the approval request of the same call.
 - A server request MUST close with `serverRequest/resolved` when another client or the server settles it.
 - Before the server sends `serverRequest/resolved`, it MUST withdraw that request and wait until no part of the request can reach a client.
-- Text, diffs, and outputs MUST be masked before they leave the server. The exceptions are `command/exec` output and `fs/readFile` data.
+- Text, diffs, and outputs MUST be masked before they leave the server. The exception is `command/exec` output.
 
 ## Startup
 
@@ -152,15 +152,16 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 | `config/value/write {keyPath, value}` | Writes `settings.toml` through `Host.WriteSettings`, which applies the value to the running host at once. Codex keys `approval_policy`, `sandbox_mode`, and `model_reasoning_effort` map to `approval`, `sandbox`, and `reasoning`. Direct keys `model`, `approval`, `sandbox`, and `reasoning` pass through with the same value checks. A `model` value that is not `<provider>/<model>` MUST give `-32602` `model id must be <provider>/<model>`. A non-empty `model_reasoning_effort` or `reasoning` value outside `low`, `medium`, `high`, `xhigh`, `max` MUST give `-32602` `unsupported model_reasoning_effort <value>`. A `model_reasoning_effort` or `reasoning` value outside the current model's declared levels MUST give `-32602` `unsupported reasoning effort: <value>`. The interactive keys of `dalgona/settings/read` pass through the same checks. Other keys give `-32602`. `version` is the SHA-256 of the written file. |
 | `config/batchWrite {edits: [{keyPath, value, mergeStrategy}], filePath?, expectedVersion?, reloadUserConfig?}` | Applies every edit through `Host.WriteSettings`, or none when one edit is invalid. The server MUST check each `model_reasoning_effort` or `reasoning` edit against the declared levels of the model that the batch sets. When the batch sets no model, the server MUST use the current model. A value outside those levels MUST give `-32602` `unsupported reasoning effort: <value>`. `mergeStrategy` MUST be `replace` or `upsert`, and each edit sets its key. `filePath`, when set, MUST equal the settings path. `expectedVersion`, when set, MUST equal the SHA-256 of the current file, or the server answers `-32600`. `reloadUserConfig` has no effect. Result `{filePath, status: "ok", version}`. |
 | `dalgona/settings/read {}` | `{settings: [{key, value, defaultValue, options}]}`. `dalgona` MUST list seven settings in this order: `approval`, `verbosity`, `theme`, `icons`, `statusHide`, `editReview`, `notifications`. `dal` MUST list the same order without `editReview`. Writes use the same keys with `config/batchWrite`. |
-| `account/read` | `chatgpt` when a ChatGPT OAuth credential exists, else `apiKey` when any credential exists, else `null`. `requiresOpenaiAuth` is `false`. |
-| `account/login/start {type, apiKey?, provider?}` | `apiKey` checks the key with the model list of `provider` and stores the key only when the provider accepts it. A runner service MUST store the key without a check. The server MUST NOT trim or change the key. A key that contains white space MUST give `-32602` `the API key must not contain white space`. A rejected key gives `-32602` `<provider> did not accept the API key; it was not saved` and changes no stored credential. `chatgpt` and `chatgptDeviceCode` run the ChatGPT OAuth flow and send `account/login/completed`. Other OAuth providers MUST log in through the terminal (`<product> login <provider>`). |
-| `account/login/cancel {loginId}` | `{status: canceled|notFound}`. |
-| `account/logout {provider?}` | `{}`. Without `provider`, exactly one credential MUST exist. |
-| `dalgona/account/providers/list {}` | `{providers: [{id, login, signedIn}]}`, sorted by `id`. `login` is `apiKey` for the API-key providers and the runner services. It is `browser` for `chatgpt` and `hybrid` for a provider in both lists. It is `terminal` for the other OAuth providers. |
+| `dalgona/auth/providers {threadId?}` | `{targets: [{target, displayName, signedIn, accountLabel?, flows, unavailableReason?}]}`. Lists provider targets sorted by id, plus any product-supplied targets. Each descriptor advertises only the flows valid in this environment. |
+| `dalgona/auth/start {target, flow, callbackMode?, operationId}` | `AuthStatus` (`{transactionId, target, state, challenge?, error?, expiresAt}`). Starts an auth transaction for `apiKey`, `browserCallback`, `manualCode`, `deviceCode`, or `cursorDeepLink`. `operationId` MUST be a canonical UUIDv7. Stored operation receipts scrub `challenge`. |
+| `dalgona/auth/submit {transactionId, response, operationId}` | `AuthStatus`. Submits an `apiKey` value or a `manualCode` `redirectUrl` or `authorizationCode`. API keys are verified against the provider model list (runner services are stored unchecked) and stored verbatim without trimming. A rejected key returns `state: "failed"` with `<provider> did not accept the API key; it was not saved` and changes no stored credential. |
+| `dalgona/auth/status {transactionId}` | `AuthStatus` for a transaction owned by this connection. |
+| `dalgona/auth/cancel {transactionId}` | `{status: cancelled|completed|notFound}`. Cancels a live transaction owned by this connection. |
+| `dalgona/auth/logout {target, operationId}` | `{signedIn: false}`. Removes stored credentials for `target`. |
 | `skills/list` | One entry with the host skills. `dal` returns `{"data":[]}`. |
 | `mcpServerStatus/list {cursor?, limit?, serverName?, threadId?}` | `{data: [{name, authStatus, tools, resources, resourceTemplates, runtimeStatus, toolsError?}], nextCursor?}`. `limit` defaults to 100 and MUST be at most 1000. `threadId` selects the workspace of that thread. Tool names drop the `<server>__` prefix. |
-| `command/exec {command, cwd?, env?, timeoutMs?, disableTimeout?, outputBytesCap?, disableOutputCap?, processId?, streamStdoutStderr?, sandboxPolicy?}` | `{exitCode, stdout, stderr}`, where `stderr` is empty and stdout and stderr arrive merged. A `command/exec` call has no thread. The server MUST run the command under the host's configured sandbox setting and MUST NOT ask for approval. The server MUST ignore a `sandboxPolicy` member except `externalSandbox`, so a client cannot turn the sandbox off for one command. `cwd` defaults to the configured working directory. `timeoutMs` defaults to 600000, and a timeout gives exit code 124. A negative `timeoutMs` MUST give `-32602` `timeoutMs must not be negative`. `outputBytesCap` defaults to 1 MiB. An `outputBytesCap` outside 1 to 67108864 MUST give `-32602` `outputBytesCap must be from 1 to 67108864`. At most 16 commands MAY run on one connection, and a command beyond that MUST give `-32602` `too many running commands`. With `streamStdoutStderr`, the server MUST send `command/exec/outputDelta` notifications for the process before it answers, and `processId` MUST be set. `tty`, `streamStdin` and `size` are not supported. |
-| `command/exec/terminate {processId}` | `{}`. The server MUST send a termination signal to the running process with that `processId`, and it MUST NOT wait for the process to end. An unknown process gives `-32602` `unknown process <id>`. |
+| `command/exec {command, cwd?, env?, timeoutMs?, disableTimeout?, outputBytesCap?, disableOutputCap?, processId?, streamStdoutStderr?, sandboxPolicy?}` | `{exitCode, stdout, stderr}`, where `stderr` is empty and stdout and stderr arrive merged. A `command/exec` call has no thread. The server MUST run the command under the host's configured sandbox setting and MUST NOT ask for approval. `command[0]` MUST be non-empty. `command` elements and `sandboxPolicy.type` (when present) MUST be non-null strings. `command`, `cwd`, `processId`, and `env` keys and values MUST NOT contain NUL bytes (`-32602`). `env` names MUST NOT be empty or contain `=`. `processId` MUST NOT exceed 128 bytes. `cwd` MUST be absolute when set. `sandboxPolicy` MUST reject `externalSandbox` with `-32602` `unsupported sandboxPolicy externalSandbox`. An absent `sandboxPolicy.type` MUST give `-32602` `sandboxPolicy needs type`. All other sandbox policies MUST follow the host's configured sandbox setting. `timeoutMs` defaults to 600000, MUST NOT be negative, MUST NOT exceed 9223372036854, and a timeout gives exit code 124. `outputBytesCap` defaults to 1 MiB and outside 1 to 67108864 MUST give `-32602` `outputBytesCap must be from 1 to 67108864`. At most 16 commands MAY run on one connection (`-32602` `too many running commands`). Anonymous server-generated execution IDs MUST stay isolated from `command/exec/terminate` `processId` lookups. With `streamStdoutStderr`, `processId` MUST be set. Each `command/exec/outputDelta` notification MUST hold at most 1 MiB before the final reply. Without `streamStdoutStderr`, a buffered response at or above the 16 MiB line limit MUST fail with `-32014` `limit_exceeded`. That limit error MUST keep the connection open. Request cancellation via `$/cancelRequest` MUST stop the command and give `-32019` `cancelled`. Connection shutdown MUST cancel and drain running commands before returning. `tty`, `streamStdin` and `size` are not supported. |
+| `command/exec/terminate {processId}` | `{}`. `processId` MUST be a non-empty string without NUL bytes (`processId is required` or `processId must not contain NUL`). The server MUST send a termination signal to the running named process with that `processId`, and it MUST NOT wait for the process to end. An unknown process gives `-32602` `unknown process <id>`. |
 | `dalgona/keywords/list` | `[{word, hue:[a,b]}]` for enabled keywords. |
 | `dalgona/thread/tree {threadId}` | `{turns:[{turnId, parentTurnId, preview, active}]}`. `parentTurnId` is `null` for a first turn. |
 | `dalgona/thread/leaf/set {threadId, turnId}` | `{}`. |
@@ -171,10 +172,6 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 | `dalgona/mail/set {threadId, runOnMail}` | The status after the change, with the members of `dalgona/mail/status`. Only `dalgona` serves the two mail methods. A missing `threadId` MUST give `-32602` `threadId is required`, and a missing `runOnMail` MUST give `-32602` `runOnMail is required`. A thread with no mailbox MUST give `-32020` `post: no mailbox for thread "<id>"`. When the postbox does not run, the methods MUST give `-32010` `mail is unavailable: the postbox is not running`. |
 | `dalgona/item/output/read {threadId, itemId, offset?}` | `{text, offset, next, total}`. `next` equals `total` at the end of the output. A call without a spill MUST give `-32602` `call <id> has no spilled output`. |
 | `dalgona/keywords/match {threadId?, text, kind?}` | `{matches:[{word, byteRange:{start, end}, hue, effort?, summary}]}`, sorted by start. `kind` is `prompt` (the default) or `steer`. Text over 64 KiB MUST give `-32602` `invalid text: text: text_too_large`. |
-| `fs/readFile {path}`, `fs/writeFile {path, dataBase64}`, `fs/createDirectory {path, recursive?}` | `{dataBase64}`, `{}`, `{}`. See File methods. |
-| `fs/getMetadata {path}`, `fs/readDirectory {path}` | `{isDirectory, isFile, isSymlink, createdAtMs, modifiedAtMs}`, `{entries: [{fileName, isDirectory, isFile}]}`. See File methods. |
-| `fs/remove {path, recursive?, force?}`, `fs/copy {sourcePath, destinationPath, recursive?}` | `{}`. See File methods. |
-| `fs/watch {watchId, path}`, `fs/unwatch {watchId}` | `{path}`, `{}`. The server sends `fs/changed` notifications for a watch. See File methods. |
 | `fuzzyFileSearch {query, roots, cancellationToken?}` | `{files: [{root, path, file_name, match_type, score, indices}]}`, at most 50 results. See Fuzzy file search in `search.md`. |
 | `dalgona/retry/wait {threadId, turnId, remainingMs}` | Notification, not a method. Sent once a second during an attended rate-limit wait, and once with `remainingMs` 0 when the wait ends. Not journaled. |
 | `dalgona/daemon/identity` | `{build, pid, version, startedAt}`. The daemon answers it before `initialize`. `build` is the first 16 hex digits of the SHA-256 of the daemon executable. |
@@ -182,7 +179,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 
 `thread/revert`, `thread/fork`, `turn/start`, and `dalgona/thread/leaf/set` require an idle thread. A running thread MUST give `-32600` `thread <id> is running`.
 
-A client MUST handle `account/login/completed` as follows. On `success` true, it MUST close the login panel, show `Signed in to <provider>`, and request `model/list` again. On `success` false, it MUST keep the panel open and show `error` beside the key field. A client MUST NOT promise that a turn resumes after a login.
+A client MUST handle `dalgona/auth/completed` (`{transactionId, target, provider, state, success, error?}`) as follows. On `success` true, it MUST close the login panel, show `Signed in to <provider>`, and request `model/list` again. On `state` `failed`, it MUST keep the panel open and show `error` beside the active flow. A client MUST NOT promise that a turn resumes after a login.
 
 A product MAY add methods. Built-in methods take precedence over added methods. A product MAY run an archive hook on an idle thread. The hook MUST run after `Host.Archive` journals `thread.archived`. If the hook fails, the server MUST unarchive the thread. The server MUST return error `-32603` with the message `archive hook: <cause>`.
 
@@ -234,34 +231,6 @@ The server MUST NOT emit `unknown`.
 OAuth without a credential MUST make no connection request.
 It reports `runtimeStatus` as `authenticationRequired` with empty tools.
 Its `toolsError` is `login required: run dalgona mcp login <name>`.
-
-## File methods
-
-The `fs/*` methods MUST take absolute paths. A relative path MUST give `-32602` `path must be absolute`. A path that does not exist MUST give `-32602` `no such file: <path>`.
-
-`fs/readFile` MUST return `{dataBase64}`. `fs/readFile` and `fs/writeFile` MUST refuse a file over 16 MiB with `-32602` `file larger than 16 MiB`.
-
-`fs/readFile` MUST refuse a path that is not a regular file with `-32602` `not a regular file: <path>`. `fs/writeFile` MUST give `-32602` `no such file: <path>` when the parent directory does not exist.
-
-`fs/writeFile` MUST write through a temporary file in the same directory and then rename it over the path. A new file MUST have mode `0o644`. An existing file MUST keep its mode. Invalid base64 MUST give `-32602` `dataBase64 is not valid base64`.
-
-`fs/createDirectory` and `fs/remove` MUST treat `recursive` as true when it is absent. `fs/remove` MUST treat `force` as true when it is absent. With `force` false, a missing path MUST give `-32602` `no such file: <path>`.
-
-`fs/getMetadata` MUST take `isSymlink` from the link itself. It MUST take the other flags and times from the link target. A dangling link MUST report its own times, and neither a file nor a directory.
-
-`fs/readDirectory` MUST list entries sorted by name. A path that is not a directory MUST give `-32602` `not a directory: <path>`.
-
-`fs/copy` MUST copy a directory only when `recursive` is true. Otherwise it MUST give `-32602` `copying a directory needs recursive`.
-
-`fs/watch` MUST resolve links in `path`. It MUST watch the entry of a file, or the direct entries of a directory. It MUST refuse a watch id that already exists, a connection with 64 watches, and a directory with more than 10000 entries.
-
-`fs/watch` MUST poll each watch once a second. A poll MUST send `fs/changed {watchId, changedPaths}` for each path whose size, mode, or modification time changed, or that appeared or vanished. A message MUST name at most 1000 paths.
-
-One poll MUST stat at most 20000 entries across all watches. A watch whose poll would exceed that budget MUST poll again after 5 seconds.
-
-`fs/unwatch` MUST stop the watch. An unknown watch id MUST give `-32602` `unknown watch <id>`.
-
-Any other OS failure MUST give `-32603` with the cause.
 
 ## Policy mapping
 

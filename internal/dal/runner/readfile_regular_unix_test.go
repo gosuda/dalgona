@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
 )
 
 const regularReadBound = 5 * time.Second
@@ -29,9 +31,9 @@ func regularReadCases() []regularReadCase {
 	return []regularReadCase{
 		{"IO-03 regular file", func(t *testing.T) string { return regularReadFile(t, "bytes\n") }, "bytes\n", nil, false},
 		{"IO-04 absent path", func(t *testing.T) string { return filepath.Join(t.TempDir(), "absent") }, "", fs.ErrNotExist, true},
-		{"IO-04 named pipe without a writer", regularReadFifo, "", errNotRegular, false},
-		{"IO-04 directory", func(t *testing.T) string { return t.TempDir() }, "", errNotRegular, false},
-		{"IO-04 character device", func(*testing.T) string { return os.DevNull }, "", errNotRegular, false},
+		{"IO-04 named pipe without a writer", regularReadFifo, "", fsutil.ErrNotRegular, false},
+		{"IO-04 directory", func(t *testing.T) string { return t.TempDir() }, "", fsutil.ErrNotRegular, false},
+		{"IO-04 character device", func(*testing.T) string { return os.DevNull }, "", fsutil.ErrNotRegular, false},
 	}
 }
 
@@ -135,9 +137,9 @@ func TestRemoteReadFileAcceptsOnlyRegularFiles(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			path := test.path(t)
 			data, err := regularReadWithin(t, path, func() ([]byte, error) { return remote.ReadFile(t.Context(), path) })
-			if errors.Is(test.err, errNotRegular) {
-				if err == nil || !strings.Contains(err.Error(), errNotRegular.Error()) {
-					t.Fatalf("remote read of %s error = %v, want %q", path, err, errNotRegular)
+			if errors.Is(test.err, fsutil.ErrNotRegular) {
+				if err == nil || !strings.Contains(err.Error(), fsutil.ErrNotRegular.Error()) {
+					t.Fatalf("remote read of %s error = %v, want %q", path, err, fsutil.ErrNotRegular)
 				}
 				if len(data) != 0 {
 					t.Fatalf("remote read of %s = %q, want no data", path, data)

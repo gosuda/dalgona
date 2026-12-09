@@ -20,6 +20,10 @@ type panel interface {
 	release(out *[]state.Intent)
 }
 
+type textInputChecker interface {
+	textInputFocused(gtx layout.Context) bool
+}
+
 var refusedWhileRunning = map[string]bool{"new": true, "compact": true, "fork": true, "tree": true, "revert": true}
 
 type Panels struct {
@@ -111,6 +115,13 @@ func (p *Panels) close(s *scene) {
 	p.current = nil
 	p.flush(s.env)
 	s.env.Close()
+}
+
+func (p *Panels) TextInputFocused(gtx layout.Context) bool {
+	if checker, ok := p.current.(textInputChecker); ok {
+		return checker.textInputFocused(gtx)
+	}
+	return false
 }
 
 func (p *Panels) Settle(env shell.Env) {

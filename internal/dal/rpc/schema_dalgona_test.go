@@ -92,6 +92,104 @@ func TestExtensionSchemasHoldTheSpecShapes(t *testing.T) {
 				`{"id":"d1","jobId":"j1","kind":"comment","repository":"gosuda/dalgona","issue":17,"title":"","body":"text","state":"pending","url":7,"revision":"9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}`,
 			},
 		},
+		{
+			"dalgona.auth.providers.params.json",
+			`{"threadId":"t1"}`,
+			[]string{`{"threadId":7}`, `[]`},
+		},
+		{
+			"dalgona.auth.providers.result.json",
+			`{"targets":[{"target":{"kind":"provider","id":"openai"},"displayName":"OpenAI","signedIn":false,"flows":["apiKey"]}]}`,
+			[]string{
+				`{}`,
+				`{"targets":[{"target":{"kind":"provider"},"displayName":"OpenAI","signedIn":false,"flows":["apiKey"]}]}`,
+				`{"targets":[{"target":{"kind":"provider","id":"openai"},"displayName":"OpenAI","signedIn":false,"flows":["magicLink"]}]}`,
+				`{"targets":[{"target":{"kind":"reporter","id":"other"},"displayName":"Reporter","signedIn":false,"flows":[]}]}`,
+			},
+		},
+		{
+			"dalgona.auth.start.params.json",
+			`{"target":{"kind":"provider","id":"chatgpt"},"flow":"deviceCode","callbackMode":"device","operationId":"op-1"}`,
+			[]string{
+				`{"target":{"kind":"provider","id":"openai"},"flow":"apiKey","callbackMode":"manualPaste","operationId":"op-1"}`,
+				`{"target":{"kind":"provider","id":"chatgpt"},"flow":"deviceCode","operationId":"op-1"}`,
+				`{"target":{"kind":"provider","id":"chatgpt"},"flow":"deviceCode","callbackMode":"backendLoopback","operationId":"op-1"}`,
+				`{"target":{"kind":"provider","id":"chatgpt"},"flow":"deviceCode","callbackMode":"device"}`,
+				`{"target":{"kind":"mcp"},"flow":"manualCode","callbackMode":"manualPaste","operationId":"op-1"}`,
+			},
+		},
+		{
+			"dalgona.auth.start.result.json",
+			`{"transactionId":"auth-1","target":{"kind":"provider","id":"openai"},"state":"awaitingInput","challenge":{"kind":"apiKey","prompt":"Paste the OpenAI API key","expiresAt":"2026-12-06T09:32:00.000Z"},"expiresAt":"2026-12-06T09:32:00.000Z"}`,
+			[]string{
+				`{"target":{"kind":"provider","id":"openai"},"state":"awaitingInput","expiresAt":"2026-12-06T09:32:00.000Z"}`,
+				`{"transactionId":"auth-1","target":{"kind":"provider","id":"openai"},"state":"running","expiresAt":"2026-12-06T09:32:00.000Z"}`,
+				`{"transactionId":"auth-1","target":{"kind":"provider","id":"openai"},"state":"awaitingInput","expiresAt":"soon"}`,
+			},
+		},
+		{
+			"dalgona.auth.submit.params.json",
+			`{"transactionId":"auth-1","response":{"kind":"apiKey","value":"sk-test"},"operationId":"op-1"}`,
+			[]string{
+				`{"transactionId":"auth-1","response":{"kind":"apiKey","value":""},"operationId":"op-1"}`,
+				`{"transactionId":"auth-1","response":{"kind":"other","value":"sk-test"},"operationId":"op-1"}`,
+				`{"transactionId":"auth-1","response":{"kind":"apiKey","value":"sk-test"}}`,
+			},
+		},
+		{
+			"dalgona.auth.submit.result.json",
+			`{"transactionId":"auth-1","target":{"kind":"provider","id":"openai"},"state":"succeeded","expiresAt":"2026-12-06T09:32:00.000Z"}`,
+			[]string{
+				`{"transactionId":"","target":{"kind":"provider","id":"openai"},"state":"succeeded","expiresAt":"2026-12-06T09:32:00.000Z"}`,
+				`{"transactionId":"auth-1","target":{"kind":"provider","id":"openai"},"state":"succeeded","error":7,"expiresAt":"2026-12-06T09:32:00.000Z"}`,
+			},
+		},
+		{
+			"dalgona.auth.status.params.json",
+			`{"transactionId":"auth-1"}`,
+			[]string{`{}`, `{"transactionId":""}`},
+		},
+		{
+			"dalgona.auth.status.result.json",
+			`{"transactionId":"auth-1","target":{"kind":"provider","id":"chatgpt"},"state":"waiting","challenge":{"kind":"deviceCode","verificationUrl":"https://auth.example/verify","userCode":"WXYZ-1234","expiresAt":"2026-12-06T09:45:00.000Z"},"expiresAt":"2026-12-06T09:46:00.000Z"}`,
+			[]string{
+				`{"transactionId":"auth-1","target":{"kind":"provider","id":"chatgpt"},"state":"waiting"}`,
+				`{"transactionId":"auth-1","target":{"kind":"provider","id":"chatgpt"},"state":"waiting","challenge":{"kind":"deviceCode"},"expiresAt":"2026-12-06T09:46:00.000Z"}`,
+			},
+		},
+		{
+			"dalgona.auth.cancel.params.json",
+			`{"transactionId":"auth-1"}`,
+			[]string{`{}`, `{"transactionId":""}`},
+		},
+		{
+			"dalgona.auth.cancel.result.json",
+			`{"status":"cancelled"}`,
+			[]string{`{}`, `{"status":"canceled"}`, `{"status":1}`},
+		},
+		{
+			"dalgona.auth.logout.params.json",
+			`{"target":{"kind":"provider","id":"openai"},"operationId":"op-1"}`,
+			[]string{
+				`{"target":{"kind":"provider","id":"openai"}}`,
+				`{"target":{"kind":"provider"},"operationId":"op-1"}`,
+			},
+		},
+		{
+			"dalgona.auth.logout.result.json",
+			`{"signedIn":false}`,
+			[]string{`{}`, `{"signedIn":true}`},
+		},
+		{
+			"dalgona.auth.completed.json",
+			`{"transactionId":"auth-1","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"succeeded","success":true}`,
+			[]string{
+				`{"target":{"kind":"provider","id":"openai"},"provider":"openai","state":"succeeded","success":true}`,
+				`{"transactionId":"auth-1","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"waiting","success":false}`,
+				`{"transactionId":"auth-1","target":{"kind":"provider","id":"openai"},"provider":"","state":"failed","success":false,"error":"bad key"}`,
+				`{"transactionId":"auth-1","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"failed","success":"no"}`,
+			},
+		},
 	}
 	for _, c := range cases {
 		if err := validateDalgona(t, c.schema, []byte(c.valid)); err != nil {

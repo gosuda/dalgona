@@ -250,4 +250,34 @@ describe("review view", () => {
 		await fireEvent.keyDown(document.body, { key: "o", ctrlKey: true });
 		expect(document.querySelector("dialog")?.open ?? false).toBe(false);
 	});
+
+	test("toggles between unified and split diff layout when reviewing a file change", async () => {
+		const edit: TranscriptItem = {
+			id: "fc-1",
+			kind: "fileChange",
+			changes: [
+				{
+					path: "src/a.ts",
+					kind: "update",
+					diff: "@@ -1 +1 @@\n-old\n+new\n",
+					additions: 1,
+					deletions: 1,
+					diffOmitted: false,
+				},
+			],
+			status: "completed",
+			review: null,
+		};
+		render(Transcript, { props: props([edit]) });
+		await openRow(0);
+		expect(dialog().querySelector("pre.diff.split")).toBeNull();
+		await fireEvent.click(
+			within(dialog()).getByRole("button", { name: "Split" }),
+		);
+		expect(dialog().querySelector("pre.diff.split")).not.toBeNull();
+		await fireEvent.click(
+			within(dialog()).getByRole("button", { name: "Unified" }),
+		);
+		expect(dialog().querySelector("pre.diff.split")).toBeNull();
+	});
 });

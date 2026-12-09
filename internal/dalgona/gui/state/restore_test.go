@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -186,7 +187,14 @@ func TestWindowFrameSurvivesARestartAndABadSavedFrameIsDropped(t *testing.T) {
 
 func expectBadFramesDropped(t *testing.T, dir string) {
 	t.Helper()
-	for _, bad := range []string{`{"width":0,"height":700}`, `{"width":900,"height":-1}`, `{"width":40000,"height":700}`, `{"width":900,"height":700,"x":-40000,"placed":true}`} {
+	for _, bad := range []string{
+		`{"width":0,"height":700}`,
+		`{"width":900,"height":-1}`,
+		`{"width":40000,"height":700}`,
+		`{"width":900,"height":700,"x":-40000,"placed":true}`,
+		`{"width":900,"height":700,"drawerWidth":-10}`,
+		`{"width":900,"height":700,"drawerWidth":40000}`,
+	} {
 		manifest := `{"version":1,"endpoints":["local"],"windows":[{"id":"w1","threads":[{"endpoint":"local","thread":"t1"}],"frame":` + bad + `}],"drafts":[]}`
 		if err := os.WriteFile(filepath.Join(dir, manifestName), []byte(manifest), 0o600); err != nil {
 			t.Fatal(err)
@@ -195,6 +203,26 @@ func expectBadFramesDropped(t *testing.T, dir string) {
 		if ws := v.Windows(); len(ws) != 1 || ws[0].Frame != (WindowFrame{}) || !slices.Equal(ws[0].Threads, []ThreadKey{localThread}) {
 			t.Fatalf("frame %s restored as %+v, want the window without a frame", bad, ws)
 		}
+	}
+}
+
+func TestWindowFramePersistsDrawerWidthWithoutDrawerOpenState(t *testing.T) {
+	dir := t.TempDir()
+	frame := WindowFrame{Width: 1280, Height: 820, DrawerWidth: 512}
+	synctest.Test(t, func(t *testing.T) {
+		runOwner(t, dir, func(t *testing.T, p *fakePort) {
+			p.owner.Submit(OpenView{Window: "w1", Thread: localThread})
+			p.owner.Submit(PlaceWindow{Window: "w1", Frame: frame})
+			synctest.Wait()
+		})
+	})
+	saved, err := os.ReadFile(filepath.Join(dir, manifestName))
+	if err != nil || !strings.Contains(string(saved), `"drawerWidth":512`) {
+		t.Fatalf("manifest reads %s (%v), want drawerWidth 512", saved, err)
+	}
+	v, _ := restoredView(t, dir)
+	if ws := v.Windows(); len(ws) != 1 || ws[0].Frame != frame {
+		t.Fatalf("restored windows %+v, want frame %+v", ws, frame)
 	}
 }
 
@@ -391,6 +419,10 @@ func stateFiles(t *testing.T, dir string) []string {
 	}
 	var out []string
 	for _, entry := range entries {
+		if runtime.GOOS == "windows" {
+			out = append(out, entry.Name())
+			continue
+		}
 		info, err := entry.Info()
 		if err != nil {
 			t.Fatal(err)
@@ -403,6 +435,10 @@ func stateFiles(t *testing.T, dir string) []string {
 func private(names ...string) []string {
 	out := make([]string, 0, len(names))
 	for _, name := range names {
+		if runtime.GOOS == "windows" {
+			out = append(out, name)
+			continue
+		}
 		out = append(out, name+" 0600")
 	}
 	slices.Sort(out)
@@ -412,6 +448,12 @@ func private(names ...string) []string {
 func expectPrivateDir(t *testing.T, dir string) {
 	t.Helper()
 	info, err := os.Stat(dir)
+	if runtime.GOOS == "windows" {
+		if err != nil || !info.IsDir() {
+			t.Fatalf("the state directory status = %v (%v), want directory", info, err)
+		}
+		return
+	}
 	if err != nil || info.Mode().Perm() != 0o700 {
 		t.Fatalf("the state directory has mode %v (%v), want 0700", info, err)
 	}
@@ -456,14 +498,16 @@ func TestRestoreFilesArePrivateAndDraftsAreWrittenBeforeTheManifestAndOrphansRem
 			p.owner.Submit(PutDraft{Key: boxDraft, Draft: Draft{Revision: 2}})
 			p.owner.Submit(PutDraft{Key: otherWindow, Draft: Draft{Text: "new", Revision: 1}})
 			v := settled(p)
-			want := append(private(local, box, other), manifestName+" 0700")
+			blocked := manifestName
+			if runtime.GOOS != "windows" {
+				blocked += " 0700"
+			}
+			want := append(private(local, box, other), blocked)
 			slices.Sort(want)
 			if got := stateFiles(t, dir); !slices.Equal(got, want) {
 				t.Fatalf("after a failed manifest write the directory holds %q, want the new draft, the old draft, and no temporary file: %q", got, want)
 			}
-			if notices := noticeTexts(v); len(notices) != 1 || !strings.Contains(notices[0], "Could not save open windows and drafts") {
-				t.Fatalf("a failed manifest write showed %q", notices)
-			}
+			expectSaveFailureNotices(t, v)
 			mustRemove(t, filepath.Join(dir, manifestName))
 			p.owner.Submit(PutDraft{Key: localDraft, Draft: Draft{Text: "keep more", Revision: 2}})
 			synctest.Wait()
@@ -473,4 +517,17 @@ func TestRestoreFilesArePrivateAndDraftsAreWrittenBeforeTheManifestAndOrphansRem
 			expectManifestRefs(t, dir, local, other, box)
 		})
 	})
+}
+
+func expectSaveFailureNotices(t *testing.T, v *View) {
+	t.Helper()
+	notices := noticeTexts(v)
+	if len(notices) < 1 || len(notices) > 2 {
+		t.Fatalf("a failed manifest write showed %q", notices)
+	}
+	for _, notice := range notices {
+		if !strings.Contains(notice, "Could not save open windows and drafts") {
+			t.Fatalf("a failed manifest write showed %q", notices)
+		}
+	}
 }

@@ -75,9 +75,10 @@ The poll MUST be a GET to `PollURL` with `uuid` and `verifier`. HTTP 404 MUST me
 
 ## Terminal login
 
-The `account/login/start` method MUST refuse an OAuth provider other than `chatgpt`. The error MUST read `login for <provider> runs in the terminal: <product> login <provider>`, where `<product>` is the product name of the host, `dal` or `dalgona`.
-
-A provider in both provider lists MUST report login mode `hybrid`. The sign-in panel MUST offer the API key path and the OAuth shell command for a `hybrid` provider. Without `--api-key` and without `--remote`, `login anthropic` MUST run the OAuth code flow of the pi donor.
+Interactive clients MUST authenticate every provider through the `dalgona/auth/*` protocol family.
+`dalgona/auth/providers` MUST advertise every flow supported by each provider in the current environment (`apiKey`, `browserCallback`, `manualCode`, `deviceCode`, `cursorDeepLink`).
+The CLI `login <provider> --remote` command MUST support API-key providers and ChatGPT device login over `dalgona/auth/*`.
+Without `--api-key` and without `--remote`, `login anthropic` MUST run the OAuth code flow of the pi donor.
 
 ## MCP discovery and resource binding
 

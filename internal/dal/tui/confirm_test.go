@@ -19,25 +19,6 @@ func revertPicker(t *testing.T, client caller, preview string) model {
 	return m
 }
 
-func TestRevertNeedsConfirmation(t *testing.T) {
-	t.Parallel()
-	caller := new(fakeCaller)
-	m := revertPicker(t, caller, "work")
-	before := len(caller.calls)
-	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	if len(caller.calls) != before {
-		t.Fatalf("enter on the picker sent %d calls, want none", len(caller.calls)-before)
-	}
-	assertContains(t, m.View().Content, "Revert to before this turn?")
-	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
-	runCommand(t, m, command, "confirm produced no command")
-	last := caller.calls[len(caller.calls)-1]
-	params, ok := last.params.(rpc.ThreadRevertParams)
-	if last.method != "thread/revert" || !ok || params.BeforeTurnID != "turn-9" {
-		t.Fatalf("revert call = %#v", last)
-	}
-}
-
 func TestRevertPreviewIsOneRow(t *testing.T) {
 	t.Parallel()
 	m := revertPicker(t, new(fakeCaller), "a\nb")
@@ -86,16 +67,6 @@ func TestConfirmPanelSteady(t *testing.T) {
 	assertSteadyDock(t, m, keys)
 }
 
-func TestConfirmPanelNamesLayoutAndTurn(t *testing.T) {
-	t.Parallel()
-	m := revertPicker(t, new(fakeCaller), "work")
-	m.openRevert("turn-9", "work")
-	panel := m.confirmPanel()
-	if panel.layout != panelConfirm || panel.kind != "revert" || panel.id != "turn-9" || !panel.decision {
-		t.Fatalf("confirm panel = kind %q id %q layout %v decision %v", panel.kind, panel.id, panel.layout, panel.decision)
-	}
-}
-
 type confirmCase struct {
 	name   string
 	title  string
@@ -122,7 +93,7 @@ func confirmBodyRows(t *testing.T, m model, tc confirmCase) ([]string, string) {
 	content := stripANSI(m.View().Content)
 	lines := strings.Split(content, "\n")
 	title := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, tc.title[:10]) })
-	action := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "└─ ") })
+	action := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "╰─ ") })
 	if title < 0 || action <= title {
 		t.Fatalf("%s: confirm title or action row missing:\n%s", tc.name, content)
 	}

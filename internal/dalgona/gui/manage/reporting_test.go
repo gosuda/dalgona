@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"os"
 	"path/filepath"
@@ -22,12 +23,12 @@ func TestDiagnosticsWaitForAnExplicitRunAndKeepTheirTarget(t *testing.T) {
 	r.connect(remoteEndpoint)
 	p := r.panels.Diagnostics
 	r.life.diag = []DiagnosticRow{{Status: "ok", Check: "config", Detail: "settings.toml parsed"}}
-	r.daemon.onAt(remoteEndpoint, methodDiagnosticsRun, func(c call) (any, error) {
-		return diagnosticsResult{Rows: []diagnosticWire{{Status: "fail", Check: "provider", Detail: "remote provider refused"}}, ExitCode: 1}, nil
+	r.daemon.onAt(remoteEndpoint, rpc.MethodDiagnosticsRun, func(c call) (any, error) {
+		return rpc.DiagnosticsRunResult{Rows: []rpc.DiagnosticRow{{Status: "fail", Check: "provider", Detail: "remote provider refused"}}, ExitCode: 1}, nil
 	})
 	p.Opened(shell.Route{Panel: "doctor", Thread: state.ThreadKey{Endpoint: localEndpoint}})
 	r.settle(p, &p.work)
-	if len(r.life.diags) != 0 || len(r.daemon.sent(methodDiagnosticsRun)) != 0 {
+	if len(r.life.diags) != 0 || len(r.daemon.sent(rpc.MethodDiagnosticsRun)) != 0 {
 		t.Fatal("opening diagnostics must not run checks")
 	}
 	r.click(p, "Run local checks")
@@ -40,8 +41,8 @@ func TestDiagnosticsWaitForAnExplicitRunAndKeepTheirTarget(t *testing.T) {
 	r.click(p, "Diagnose builder · Connected")
 	r.click(p, "Run online checks")
 	r.settle(p, &p.work)
-	runs := r.daemon.sent(methodDiagnosticsRun)
-	if len(runs) != 1 || runs[0].link.Endpoint != remoteEndpoint || !params[diagnosticsParams](t, runs[0]).Online {
+	runs := r.daemon.sent(rpc.MethodDiagnosticsRun)
+	if len(runs) != 1 || runs[0].link.Endpoint != remoteEndpoint || !params[rpc.DiagnosticsRunParams](t, runs[0]).Online {
 		t.Fatalf("online checks %+v; want one online run on builder", runs)
 	}
 	if len(r.life.diags) != 1 {
@@ -56,9 +57,9 @@ func TestDiagnosticsCancelShowsNoResultAndARerunReplacesIt(t *testing.T) {
 	r := newRig(t)
 	r.connect(remoteEndpoint)
 	p := r.panels.Diagnostics
-	gate := r.daemon.gate(methodDiagnosticsRun)
-	r.daemon.onAt(remoteEndpoint, methodDiagnosticsRun, func(call) (any, error) {
-		return diagnosticsResult{Rows: []diagnosticWire{{Status: "warn", Check: "provider", Detail: "slow answer"}}}, nil
+	gate := r.daemon.gate(rpc.MethodDiagnosticsRun)
+	r.daemon.onAt(remoteEndpoint, rpc.MethodDiagnosticsRun, func(call) (any, error) {
+		return rpc.DiagnosticsRunResult{Rows: []rpc.DiagnosticRow{{Status: "warn", Check: "provider", Detail: "slow answer"}}}, nil
 	})
 	p.Opened(shell.Route{Panel: "doctor", Thread: state.ThreadKey{Endpoint: remoteEndpoint}})
 	r.settle(p, &p.work)
@@ -80,7 +81,7 @@ func TestDiagnosticsCancelShowsNoResultAndARerunReplacesIt(t *testing.T) {
 	r.mustShow("Warning · provider · slow answer")
 	r.mustShow("Exit code 0")
 	r.mustHide("Checks were cancelled")
-	if runs := r.daemon.sent(methodDiagnosticsRun); len(runs) != 2 || runs[1].link.Endpoint != remoteEndpoint {
+	if runs := r.daemon.sent(rpc.MethodDiagnosticsRun); len(runs) != 2 || runs[1].link.Endpoint != remoteEndpoint {
 		t.Fatalf("diagnostic runs %+v; want the cancelled run and one rerun on builder", runs)
 	}
 }
@@ -106,11 +107,11 @@ func TestDiagnosticsCopyCarriesTheOrderedRowsAndTheExitCode(t *testing.T) {
 func reportingRig(t *testing.T) *rig {
 	r := newRig(t)
 	r.connect(remoteEndpoint)
-	r.daemon.on(methodFailuresList, func(call) (any, error) { return failuresPage{}, nil })
-	r.daemon.on(methodAuthProviders, func(call) (any, error) { return authProviders{}, nil })
-	r.daemon.on(methodReportingRead, func(c call) (any, error) {
-		method := params[reportingReadParams](t, c).Method
-		return reportingState{Method: cmpOr(method, "gh"), Available: true, ConsentText: "Send masked excerpts of " + cmpOr(method, "gh") + " failures.", TextHash: "hash-" + cmpOr(method, "gh"), Authorization: "ready"}, nil
+	r.daemon.on(rpc.MethodFailuresList, func(call) (any, error) { return rpc.FailuresListResult{}, nil })
+	r.daemon.on(rpc.MethodAuthProviders, func(call) (any, error) { return rpc.AuthProvidersResponse{}, nil })
+	r.daemon.on(rpc.MethodReportingRead, func(c call) (any, error) {
+		method := params[rpc.ReportingReadParams](t, c).Method
+		return rpc.ReportingState{Method: cmp.Or(method, "gh"), Available: true, ConsentText: "Send masked excerpts of " + cmp.Or(method, "gh") + " failures.", TextHash: "hash-" + cmp.Or(method, "gh"), Authorization: "ready"}, nil
 	})
 	p := r.panels.Failures
 	p.Opened(shell.Route{Panel: "failures", Thread: remoteThread})
@@ -121,8 +122,8 @@ func reportingRig(t *testing.T) *rig {
 func TestReportingEnableRequiresTypedYesAndSendsTheShownHash(t *testing.T) {
 	r := reportingRig(t)
 	p := r.panels.Failures
-	r.daemon.on(methodReportingEnable, func(call) (any, error) {
-		return enabled{ConsentReceipt: consentReceipt{SchemaVersion: 1, Method: "gh", TextHash: "hash-gh", Time: "2026-11-24T00:00:00.000Z"}, Authorization: "ready"}, nil
+	r.daemon.on(rpc.MethodReportingEnable, func(call) (any, error) {
+		return rpc.ReportingEnableResult{ConsentReceipt: &rpc.ReportingConsentReceipt{SchemaVersion: 1, Method: "gh", TextHash: "hash-gh", Time: "2026-11-24T00:00:00.000Z"}, Authorization: "ready"}, nil
 	})
 	r.mustShow("Send masked excerpts of gh failures.")
 	r.typeInto(p, "Type yes to agree to the text above", "Yes")
@@ -131,17 +132,17 @@ func TestReportingEnableRequiresTypedYesAndSendsTheShownHash(t *testing.T) {
 	}
 	r.click(p, "Enable reporting")
 	r.settle(p, &p.work)
-	if n := len(r.daemon.sent(methodReportingEnable)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodReportingEnable)); n != 0 {
 		t.Fatalf("a mistyped confirmation sent %d enables", n)
 	}
 	r.typeInto(p, "Type yes to agree to the text above", "yes")
 	r.click(p, "Enable reporting")
 	r.settle(p, &p.work)
-	sent := r.daemon.sent(methodReportingEnable)
+	sent := r.daemon.sent(rpc.MethodReportingEnable)
 	if len(sent) != 1 {
 		t.Fatalf("enable sent %d times", len(sent))
 	}
-	got := params[enableParams](t, sent[0])
+	got := params[rpc.ReportingEnableParams](t, sent[0])
 	if got.Method != "gh" || got.TextHash != "hash-gh" || got.Confirmation != "yes" || got.OperationID == "" || sent[0].link.Endpoint != remoteEndpoint {
 		t.Fatalf("enable request %+v on %s", got, sent[0].link.Endpoint)
 	}
@@ -151,8 +152,8 @@ func TestReportingEnableRequiresTypedYesAndSendsTheShownHash(t *testing.T) {
 func TestReportingMethodChangeAsksForFreshConsentAndDisableKeepsIssues(t *testing.T) {
 	r := reportingRig(t)
 	p := r.panels.Failures
-	r.daemon.on(methodReportingDisable, func(call) (any, error) {
-		return disabled{QueuedReportsDeleted: true}, nil
+	r.daemon.on(rpc.MethodReportingDisable, func(call) (any, error) {
+		return rpc.ReportingDisableResult{QueuedReportsDeleted: true}, nil
 	})
 	r.typeInto(p, "Type yes to agree to the text above", "yes")
 	r.click(p, "Report with app")
@@ -163,7 +164,7 @@ func TestReportingMethodChangeAsksForFreshConsentAndDisableKeepsIssues(t *testin
 	}
 	r.click(p, "Disable reporting")
 	r.settle(p, &p.work)
-	if len(r.daemon.sent(methodReportingDisable)) != 1 {
+	if len(r.daemon.sent(rpc.MethodReportingDisable)) != 1 {
 		t.Fatal("Disable must call dalgona/reporting/disable")
 	}
 	r.mustShow("Issues already published on GitHub stay published.")
@@ -180,18 +181,18 @@ func failuresRig(t *testing.T) *rig {
 	t.Helper()
 	r := newRig(t)
 	r.connect(localEndpoint, remoteEndpoint)
-	r.daemon.on(methodAuthProviders, func(call) (any, error) { return authProviders{}, nil })
-	r.daemon.on(methodReportingRead, func(call) (any, error) {
-		return reportingState{Method: "gh", Enabled: true, Available: true, Authorization: "ready"}, nil
+	r.daemon.on(rpc.MethodAuthProviders, func(call) (any, error) { return rpc.AuthProvidersResponse{}, nil })
+	r.daemon.on(rpc.MethodReportingRead, func(call) (any, error) {
+		return rpc.ReportingState{Method: "gh", Enabled: true, Available: true, Authorization: "ready"}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodFailuresList, func(call) (any, error) {
-		return failuresPage{Records: []failureSummary{
+	r.daemon.onAt(remoteEndpoint, rpc.MethodFailuresList, func(call) (any, error) {
+		return rpc.FailuresListResult{Records: []rpc.FailureSummary{
 			{ID: "f-1", Time: "2026-11-20T10:00:00Z", Class: "panic", Tool: "shell", Reportable: true},
 			{ID: "f-2", Time: "2026-11-21T11:00:00Z", Class: "tool_error", ContentFree: true},
 		}}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodFailuresRead, func(c call) (any, error) {
-		switch params[failureID](t, c).ID {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodFailuresRead, func(c call) (any, error) {
+		switch params[rpc.FailureReadParams](t, c).ID {
 		case "f-1":
 			return jsontext.Value(maskedRecord), nil
 		case "f-2":
@@ -207,7 +208,7 @@ func failuresRig(t *testing.T) *rig {
 
 func wantNoPublication(t *testing.T, r *rig) {
 	t.Helper()
-	for _, method := range []string{methodReportingEnable, methodReportingDisable, methodAuthStart} {
+	for _, method := range []string{rpc.MethodReportingEnable, rpc.MethodReportingDisable, rpc.MethodAuthStart} {
 		if n := len(r.daemon.sent(method)); n != 0 {
 			t.Fatalf("viewing or exporting a record sent %s %d times", method, n)
 		}
@@ -220,8 +221,8 @@ func TestFailureRecordOpensOnItsEndpointAndShowsTheMaskedFields(t *testing.T) {
 	r.mustShow(removedRow)
 	r.click(p, firstRow)
 	r.settle(p, &p.work)
-	reads := r.daemon.sent(methodFailuresRead)
-	if len(reads) != 1 || reads[0].link.Endpoint != remoteEndpoint || params[failureID](t, reads[0]).ID != "f-1" {
+	reads := r.daemon.sent(rpc.MethodFailuresRead)
+	if len(reads) != 1 || reads[0].link.Endpoint != remoteEndpoint || params[rpc.FailureReadParams](t, reads[0]).ID != "f-1" {
 		t.Fatalf("failures/read calls %+v; want f-1 once on builder", reads)
 	}
 	for _, want := range []string{"Record f-1 on builder", "2026-11-20T10:00:00Z · panic · shell", "Error: boom at [MASKED]", "Output: exit 2", "Arguments: unavailable", "main.run run.go:12"} {
@@ -239,7 +240,7 @@ func TestFailureRecordWithRemovedContentSaysSoAndAGoneRecordIsNamed(t *testing.T
 	r.mustShow("This record's content was removed by masking; only its metadata remains.")
 	r.mustShow("Error: unavailable")
 	r.mustShow("Output: unavailable")
-	r.daemon.onAt(remoteEndpoint, methodFailuresRead, func(call) (any, error) { return nil, rpc.NativeKind(rpc.ErrorNotFound) })
+	r.daemon.onAt(remoteEndpoint, rpc.MethodFailuresRead, func(call) (any, error) { return nil, rpc.NativeKind(rpc.ErrorNotFound) })
 	r.click(p, firstRow)
 	r.settle(p, &p.work)
 	r.mustShow("The record is gone; it was removed after the list loaded.")
@@ -348,10 +349,10 @@ func TestExportFiltersFollowTheSuggestedExtension(t *testing.T) {
 func TestFailedDisableStaysVisibleAndIsNotShownAsOff(t *testing.T) {
 	r := failuresRig(t)
 	p := r.panels.Failures
-	r.daemon.on(methodReportingDisable, func(call) (any, error) { return nil, rpc.NativeKind(rpc.ErrorPermissionDenied) })
+	r.daemon.on(rpc.MethodReportingDisable, func(call) (any, error) { return nil, rpc.NativeKind(rpc.ErrorPermissionDenied) })
 	r.click(p, "Disable reporting")
 	r.settle(p, &p.work)
-	if n := len(r.daemon.sent(methodReportingDisable)); n != 1 {
+	if n := len(r.daemon.sent(rpc.MethodReportingDisable)); n != 1 {
 		t.Fatalf("disable sent %d times, want 1", n)
 	}
 	r.mustShow("Permission was declined or revoked.")
@@ -364,14 +365,14 @@ func TestFailedDisableStaysVisibleAndIsNotShownAsOff(t *testing.T) {
 	}
 }
 
-func reporterRig(t *testing.T, targets ...authDescriptor) *rig {
+func reporterRig(t *testing.T, targets ...rpc.AuthDescriptor) *rig {
 	t.Helper()
 	r := failuresRig(t)
 	p := r.panels.Failures
-	r.daemon.on(methodReportingRead, func(c call) (any, error) {
-		return reportingState{Method: cmpOr(params[reportingReadParams](t, c).Method, "gh"), Available: true, Authorization: "required"}, nil
+	r.daemon.on(rpc.MethodReportingRead, func(c call) (any, error) {
+		return rpc.ReportingState{Method: cmp.Or(params[rpc.ReportingReadParams](t, c).Method, "gh"), Available: true, Authorization: "required"}, nil
 	})
-	r.daemon.on(methodAuthProviders, func(call) (any, error) { return authProviders{Targets: targets}, nil })
+	r.daemon.on(rpc.MethodAuthProviders, func(call) (any, error) { return rpc.AuthProvidersResponse{Targets: targets}, nil })
 	r.mustHide("Reporter App sign-in")
 	r.click(p, "Report with app")
 	r.settle(p, &p.work)
@@ -381,24 +382,24 @@ func reporterRig(t *testing.T, targets ...authDescriptor) *rig {
 }
 
 var (
-	reporterApp   = authTarget{Kind: "reporter", ID: "failure-reporting"}
-	decoyProvider = authDescriptor{Target: authTarget{Kind: "provider", ID: "failure-reporting"}, DisplayName: "Decoy provider", Flows: []string{flowAPIKey}}
+	reporterApp   = rpc.AuthTarget{Kind: "reporter", ID: "failure-reporting"}
+	decoyProvider = rpc.AuthDescriptor{Target: rpc.AuthTarget{Kind: "provider", ID: "failure-reporting"}, DisplayName: "Decoy provider", Flows: []string{rpc.AuthFlowAPIKey}}
 )
 
 func TestReporterAppSignInBindsTheReporterTarget(t *testing.T) {
-	r := reporterRig(t, decoyProvider, authDescriptor{Target: reporterApp, DisplayName: "Reporter App", Flows: []string{flowDevice}})
+	r := reporterRig(t, decoyProvider, rpc.AuthDescriptor{Target: reporterApp, DisplayName: "Reporter App", Flows: []string{rpc.AuthFlowDeviceCode}})
 	p := r.panels.Failures
-	r.daemon.on(methodAuthStart, func(call) (any, error) {
-		return authStatus{TransactionID: "tx-1", Target: reporterApp, State: "failed"}, nil
+	r.daemon.on(rpc.MethodAuthStart, func(call) (any, error) {
+		return rpc.AuthStatus{TransactionID: "tx-1", Target: reporterApp, State: "failed"}, nil
 	})
 	r.mustHide("Sign in with API key")
 	r.click(p, "Sign in with Device code")
 	r.settle(p, &p.work)
-	starts := r.daemon.sent(methodAuthStart)
+	starts := r.daemon.sent(rpc.MethodAuthStart)
 	if len(starts) != 1 || starts[0].link.Endpoint != remoteEndpoint {
 		t.Fatalf("auth/start calls %+v; want one on builder", starts)
 	}
-	if got := params[authStartParams](t, starts[0]); got.Target != reporterApp || got.Flow != flowDevice || got.CallbackMode != "device" {
+	if got := params[rpc.AuthStartParams](t, starts[0]); got.Target != reporterApp || got.Flow != rpc.AuthFlowDeviceCode || got.CallbackMode != "device" {
 		t.Fatalf("auth/start %+v; want the reporter target with the device flow", got)
 	}
 }
@@ -407,14 +408,14 @@ func TestReporterAppSignInNeverFallsBackToAnotherTarget(t *testing.T) {
 	r := reporterRig(t, decoyProvider)
 	r.mustShow("The daemon offers no sign-in target for Reporter App.")
 	r.mustHide("Sign in with API key")
-	if n := len(r.daemon.sent(methodAuthStart)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodAuthStart)); n != 0 {
 		t.Fatalf("a missing reporter target started %d sign-ins", n)
 	}
 	p := r.panels.Failures
-	asked := len(r.daemon.sent(methodAuthProviders))
+	asked := len(r.daemon.sent(rpc.MethodAuthProviders))
 	r.settle(p, &p.work)
 	r.settle(p, &p.work)
-	if n := len(r.daemon.sent(methodAuthProviders)); n != asked {
+	if n := len(r.daemon.sent(rpc.MethodAuthProviders)); n != asked {
 		t.Fatalf("a missing reporter target asked for the providers %d more times", n-asked)
 	}
 }

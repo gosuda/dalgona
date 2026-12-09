@@ -3,56 +3,26 @@ package math
 import (
 	"github.com/go-text/typesetting/font"
 	"github.com/go-text/typesetting/font/opentype"
+
+	"github.com/gosuda/dalgona/internal/dal/svgrender"
 )
 
-type Point struct {
-	X, Y float32
-}
+type Point = svgrender.Point
 
-type Segment struct {
-	Op     opentype.SegmentOp
-	Points [3]Point
-}
-
-func (s Segment) points() []Point {
-	switch s.Op {
-	case opentype.SegmentOpMoveTo, opentype.SegmentOpLineTo:
-		return s.Points[:1]
-	case opentype.SegmentOpQuadTo:
-		return s.Points[:2]
-	case opentype.SegmentOpCubeTo:
-		return s.Points[:3]
-	}
-	return nil
-}
-
-func appendGlyphOutline(path []Segment, face *font.Face, glyph font.GID, origin Point, scale float32) []Segment {
-	data, ok := face.GlyphData(glyph).(font.GlyphOutline)
-	if !ok {
-		return path
-	}
-	for _, segment := range data.Segments {
-		out := Segment{Op: segment.Op}
-		for j, arg := range segment.ArgsSlice() {
-			out.Points[j] = Point{X: origin.X + arg.X*scale, Y: origin.Y - arg.Y*scale}
-		}
-		path = append(path, out)
-	}
-	return path
-}
+type Segment = svgrender.Segment
 
 func (f *Font) appendOutline(path []Segment, glyph Glyph, origin Point) []Segment {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return appendGlyphOutline(path, f.face, font.GID(glyph.ID), Point{X: origin.X + glyph.X, Y: origin.Y + glyph.Y}, glyph.Size/f.upem)
+	return svgrender.AppendGlyphOutline(path, f.face, font.GID(glyph.ID), Point{X: origin.X + glyph.X, Y: origin.Y + glyph.Y}, glyph.Size/f.upem)
 }
 
 func appendRectangle(path []Segment, left, top, right, bottom float32) []Segment {
 	return append(path,
-		Segment{Op: opentype.SegmentOpMoveTo, Points: [3]Point{{left, top}}},
-		Segment{Op: opentype.SegmentOpLineTo, Points: [3]Point{{right, top}}},
-		Segment{Op: opentype.SegmentOpLineTo, Points: [3]Point{{right, bottom}}},
-		Segment{Op: opentype.SegmentOpLineTo, Points: [3]Point{{left, bottom}}},
+		Segment{Op: opentype.SegmentOpMoveTo, Points: [3]Point{{X: left, Y: top}}},
+		Segment{Op: opentype.SegmentOpLineTo, Points: [3]Point{{X: right, Y: top}}},
+		Segment{Op: opentype.SegmentOpLineTo, Points: [3]Point{{X: right, Y: bottom}}},
+		Segment{Op: opentype.SegmentOpLineTo, Points: [3]Point{{X: left, Y: bottom}}},
 	)
 }
 

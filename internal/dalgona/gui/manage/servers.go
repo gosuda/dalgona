@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -81,11 +83,11 @@ func newServerEditor() serverEditor {
 	}
 }
 
-func (e *serverEditor) fill(s mcpServer) {
+func (e *serverEditor) fill(s rpc.MCPServer) {
 	e.open, e.existing, e.problems = true, s.Name, nil
 	e.name.set(s.Name)
 	c := s.Config
-	e.http.on, e.oauth.on = c.Kind == "http", c.OAuth
+	e.http.on, e.oauth.on = c.Kind == rpc.MCPKindHTTP, c.OAuth
 	e.command.set(c.Command)
 	e.args.set(strings.Join(c.Args, "\n"))
 	e.url.set(c.URL)
@@ -123,9 +125,9 @@ func (e *serverEditor) fields() []*field {
 	return out
 }
 
-func (e *serverEditor) update(gtx layout.Context, off bool) {
+func (e *serverEditor) update(gtx layout.Context, frame *panel.Frame, off bool) {
 	for _, f := range e.fields() {
-		f.update(gtx)
+		f.update(gtx, frame)
 	}
 	e.http.update(gtx, off)
 	e.oauth.update(gtx, off)
@@ -153,7 +155,7 @@ func (e *serverEditor) addVariable() {
 	e.problems = nil
 }
 
-func (e *serverEditor) config() (mcpConfig, []string) {
+func (e *serverEditor) config() (rpc.MCPConfig, []string) {
 	if e.http.on {
 		return e.httpConfig()
 	}
@@ -161,7 +163,7 @@ func (e *serverEditor) config() (mcpConfig, []string) {
 	if textinput.VisuallyBlank(e.command.text()) {
 		problems = append(problems, "A stdio server needs a command.")
 	}
-	env := map[string]mcpEnvValue{}
+	env := map[string]rpc.MCPEnvValue{}
 	for _, entry := range e.env {
 		if entry.drop.on {
 			continue
@@ -174,24 +176,24 @@ func (e *serverEditor) config() (mcpConfig, []string) {
 			args = append(args, arg)
 		}
 	}
-	return mcpConfig{Kind: "stdio", Command: e.command.text(), Args: args, Env: env}, problems
+	return rpc.MCPConfig{Kind: rpc.MCPKindStdio, Command: e.command.text(), Args: args, Env: env}, problems
 }
 
-func (entry *envEntry) wire() mcpEnvValue {
+func (entry *envEntry) wire() rpc.MCPEnvValue {
 	if entry.redacted && !entry.replace.on {
-		return mcpEnvValue{Preserve: true}
+		return rpc.MCPEnvValue{Preserve: true}
 	}
 	v := entry.value.text()
-	return mcpEnvValue{Value: &v}
+	return rpc.MCPEnvValue{Value: &v}
 }
 
-func (e *serverEditor) httpConfig() (mcpConfig, []string) {
+func (e *serverEditor) httpConfig() (rpc.MCPConfig, []string) {
 	var problems []string
 	u, err := url.Parse(e.url.text())
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		problems = append(problems, "An HTTP server needs an http or https URL with a host.")
 	}
-	c := mcpConfig{Kind: "http", URL: e.url.text(), BearerTokenEnv: e.bearer.text(), OAuth: e.oauth.on, OAuthScopes: strings.Fields(e.scopes.text()), OAuthClientID: e.clientID.text()}
+	c := rpc.MCPConfig{Kind: rpc.MCPKindHTTP, URL: e.url.text(), BearerTokenEnv: e.bearer.text(), OAuth: e.oauth.on, OAuthScopes: strings.Fields(e.scopes.text()), OAuthClientID: e.clientID.text()}
 	c.OAuthCallbackPort, problems = e.httpPort(c.OAuthCallbackPort, problems)
 	problems = e.httpAuth(problems)
 	return c, problems
@@ -218,8 +220,8 @@ func (e *serverEditor) httpAuth(problems []string) []string {
 type Servers struct {
 	base
 	target        state.ThreadKey
-	inv           *mcpInventory
-	statuses      []mcpRuntime
+	inv           *rpc.MCPConfigInventory
+	statuses      []rpc.MCPServerRuntime
 	loading       bool
 	statusLoading bool
 	invErr        error
@@ -233,7 +235,7 @@ type Servers struct {
 	signIns       choice
 	editor        serverEditor
 	write         mutation
-	pending       []mcpEdit
+	pending       []rpc.MCPEdit
 	restart       []string
 	saved         []string
 	conflict      bool
@@ -264,7 +266,7 @@ func (s *Servers) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	env := s.scene(host)
 	s.work.settle()
 	b := bind(env.View, s.target.Endpoint)
-	gate := b.gate(featureMCPConfig, "MCP configuration")
+	gate := b.gate(rpc.FeatureMCPConfig, "MCP configuration")
 	if gate == "" && s.inv == nil && !s.loading && s.invErr == nil {
 		s.load(b)
 	}
@@ -276,14 +278,19 @@ func (s *Servers) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	s.updateRows(gtx, env, b)
 	s.updateEditor(gtx, b)
 	s.hub.checkOutcome(gtx, &s.work, env.View, &s.write, func(raw jsontext.Value) {
-		var res mcpWritten
+		var res rpc.MCPConfigWriteResult
 		if json.Unmarshal(raw, &res) == nil {
 			s.written(b, res, nil)
 		}
 	})
 	s.updateAuth(gtx, env, b)
 	s.flush(env)
-	return s.show(gtx, env, page{title: "MCP servers", body: s.body(env, b, gate), footer: s.footer(gate)})
+	return s.show(gtx, env, page{
+		title:   "MCP servers",
+		context: panel.ThreadContext(env.View, s.target),
+		body:    s.body(env, b, gate),
+		footer:  s.footer(gate),
+	})
 }
 
 func (s *Servers) updateAuth(gtx layout.Context, env scene, b binding) {
@@ -291,7 +298,7 @@ func (s *Servers) updateAuth(gtx layout.Context, env scene, b binding) {
 		return
 	}
 	ep, _ := endpointView(env.View, s.target.Endpoint)
-	s.auth.update(gtx, authWork{hub: s.hub, work: &s.work, view: env.View, bind: b}, ep.Kind)
+	s.auth.update(gtx, authWork{hub: s.hub, work: &s.work, view: env.View, bind: b, frame: &s.frame}, ep.Kind)
 	if s.auth.reloadClicked(gtx) {
 		s.auth.load(s.hub, &s.work, b, s.target.Thread)
 	}
@@ -308,8 +315,8 @@ func (s *Servers) load(b binding) {
 	s.loading, s.invErr, s.statusErr = true, nil, nil
 	epoch, thread := s.epoch, s.target.Thread
 	s.work.spawn(func() func() {
-		var inv mcpInventory
-		err := s.hub.call(b, pageDeadline, methodMCPConfigRead, mcpReadParams{ThreadID: thread}, &inv)
+		var inv rpc.MCPConfigInventory
+		err := s.hub.call(b, pageDeadline, rpc.MethodMCPConfigRead, rpc.MCPConfigReadParams{ThreadID: thread}, &inv)
 		return func() {
 			if s.epoch != epoch {
 				return
@@ -352,18 +359,18 @@ func (s *Servers) restale(b binding) {
 	s.load(b)
 }
 
-func (s *Servers) statusPages(b binding, thread, version string) ([]mcpRuntime, error) {
-	var rows []mcpRuntime
+func (s *Servers) statusPages(b binding, thread, version string) ([]rpc.MCPServerRuntime, error) {
+	var rows []rpc.MCPServerRuntime
 	cursor := ""
 	for range statusPageLimit {
-		var page mcpStatusPage
-		if err := s.hub.call(b, pageDeadline, methodMCPStatus, mcpStatusParams{ThreadID: thread, Cursor: cursor, ConfigVersion: version}, &page); err != nil {
+		var page rpc.MCPStatusListResult
+		if err := s.hub.call(b, pageDeadline, rpc.MethodMCPStatusList, rpc.MCPStatusListParams{ThreadID: thread, Cursor: cursor, ConfigVersion: version}, &page); err != nil {
 			return nil, err
 		}
 		if page.ConfigVersion != version {
 			return nil, errOtherConfig
 		}
-		if slices.ContainsFunc(page.Data, func(r mcpRuntime) bool { return r.Source == "" }) {
+		if slices.ContainsFunc(page.Data, func(r rpc.MCPServerRuntime) bool { return r.Source == "" }) {
 			return nil, errNoSource
 		}
 		rows = append(rows, page.Data...)
@@ -374,18 +381,18 @@ func (s *Servers) statusPages(b binding, thread, version string) ([]mcpRuntime, 
 	return nil, fmt.Errorf("MCP status exceeded %d pages; reload", statusPageLimit)
 }
 
-func (s *Servers) runtime(server mcpServer) *mcpRuntime {
+func (s *Servers) runtime(server rpc.MCPServer) *rpc.MCPServerRuntime {
 	if !server.Effective {
 		return nil
 	}
-	at := slices.IndexFunc(s.statuses, func(r mcpRuntime) bool { return r.Name == server.Name && r.Source == server.Source })
+	at := slices.IndexFunc(s.statuses, func(r rpc.MCPServerRuntime) bool { return r.Name == server.Name && r.Source == server.Source })
 	if at < 0 {
 		return nil
 	}
 	return &s.statuses[at]
 }
 
-func (s *Servers) servers() []mcpServer {
+func (s *Servers) servers() []rpc.MCPServer {
 	if s.inv == nil {
 		return nil
 	}
@@ -398,24 +405,24 @@ func (s *Servers) updateRows(gtx layout.Context, env scene, b binding) {
 	s.updateRowEdits(gtx, b, servers, off)
 	s.updateRowSignIn(gtx, b, servers)
 	if clicked(gtx, &s.add, s.inv == nil || s.editor.open) {
-		s.editor.fill(mcpServer{Config: mcpConfig{Kind: "stdio"}})
+		s.editor.fill(rpc.MCPServer{Config: rpc.MCPConfig{Kind: rpc.MCPKindStdio}})
 		s.editor.existing = ""
 	}
 }
 
-func (s *Servers) updateRowEdits(gtx layout.Context, b binding, servers []mcpServer, off bool) {
+func (s *Servers) updateRowEdits(gtx layout.Context, b binding, servers []rpc.MCPServer, off bool) {
 	if at := s.edits.picked(gtx, len(servers)); at >= 0 && !off && servers[at].Editable {
 		s.editor.fill(servers[at])
 	}
 	if at := s.removes.picked(gtx, len(servers)); at >= 0 && !off && servers[at].Editable {
-		s.submit(b, []mcpEdit{{Name: servers[at].Name, Action: "remove"}})
+		s.submit(b, []rpc.MCPEdit{{Name: servers[at].Name, Action: "remove"}})
 	}
 }
 
-func (s *Servers) updateRowSignIn(gtx layout.Context, b binding, servers []mcpServer) {
+func (s *Servers) updateRowSignIn(gtx layout.Context, b binding, servers []rpc.MCPServer) {
 	if at := s.signIns.picked(gtx, len(servers)); at >= 0 {
 		s.authFor = servers[at].Name
-		s.auth.bind(authTarget{Kind: "mcp", Name: servers[at].Name, ThreadID: s.target.Thread}, servers[at].Name)
+		s.auth.bind(rpc.AuthTarget{Kind: rpc.AuthKindMCP, Name: servers[at].Name, ThreadID: s.target.Thread}, servers[at].Name)
 		s.auth.load(s.hub, &s.work, b, s.target.Thread)
 	}
 }
@@ -424,7 +431,7 @@ func (s *Servers) updateEditor(gtx layout.Context, b binding) {
 	if !s.editor.open {
 		return
 	}
-	s.editor.update(gtx, s.write.running())
+	s.editor.update(gtx, &s.frame, s.write.running())
 	if clicked(gtx, &s.editor.discard, s.write.running()) {
 		s.editor.open, s.conflict = false, false
 	}
@@ -440,25 +447,25 @@ func (s *Servers) saveEditor(b binding) {
 	if textinput.VisuallyBlank(name) || strings.ContainsAny(name, " \t") {
 		problems = append(problems, "A server needs a name without spaces.")
 	}
-	if e.existing == "" && slices.ContainsFunc(s.servers(), func(x mcpServer) bool { return x.Name == name && x.Source == sourceUser }) {
+	if e.existing == "" && slices.ContainsFunc(s.servers(), func(x rpc.MCPServer) bool { return x.Name == name && x.Source == sourceUser }) {
 		problems = append(problems, "A user server named "+name+" already exists; edit it instead.")
 	}
 	if e.problems = problems; len(problems) > 0 {
 		return
 	}
-	s.submit(b, []mcpEdit{{Name: name, Action: "put", Config: &c}})
+	s.submit(b, []rpc.MCPEdit{{Name: name, Action: "put", Config: &c}})
 }
 
-func (s *Servers) submit(b binding, edits []mcpEdit) {
+func (s *Servers) submit(b binding, edits []rpc.MCPEdit) {
 	if len(edits) > mcpEditLimit || s.inv == nil {
 		return
 	}
-	id := s.write.begin(methodMCPConfigWrite, b, true)
+	id := s.write.begin(rpc.MethodMCPConfigWrite, b, true)
 	s.pending, s.conflict, s.restart, s.saved = edits, false, nil, nil
-	params := mcpWriteParams{ExpectedVersion: s.inv.Version, Edits: edits, OperationID: id}
+	params := rpc.MCPConfigWriteParams{ExpectedVersion: s.inv.Version, Edits: edits, OperationID: id}
 	s.work.spawn(func() func() {
-		var res mcpWritten
-		err := s.hub.call(b, pageDeadline, methodMCPConfigWrite, params, &res)
+		var res rpc.MCPConfigWriteResult
+		err := s.hub.call(b, pageDeadline, rpc.MethodMCPConfigWrite, params, &res)
 		return func() {
 			if s.write.id != id {
 				return
@@ -469,7 +476,7 @@ func (s *Servers) submit(b binding, edits []mcpEdit) {
 	})
 }
 
-func (s *Servers) written(b binding, res mcpWritten, err error) {
+func (s *Servers) written(b binding, res rpc.MCPConfigWriteResult, err error) {
 	if kindOf(err) == rpc.ErrorStaleRevision {
 		s.conflict = true
 		s.write.state, s.write.err = outcomeIdle, nil
@@ -490,7 +497,7 @@ func (s *Servers) written(b binding, res mcpWritten, err error) {
 }
 
 func (s *Servers) body(env scene, b binding, gate string) []layout.Widget {
-	body := []layout.Widget{targetLine(env, s.target)}
+	var body []layout.Widget
 	if gate != "" {
 		return append(body, sayer(env, toneWarning, gate))
 	}
@@ -570,7 +577,7 @@ func (s *Servers) statusNote(env scene) layout.Widget {
 	return nil
 }
 
-func sourceText(server mcpServer) string {
+func sourceText(server rpc.MCPServer) string {
 	switch server.Source {
 	case sourceUser:
 		return "user configuration, editable"
@@ -582,7 +589,7 @@ func sourceText(server mcpServer) string {
 	return server.Source + " configuration, read-only here"
 }
 
-func (s *Servers) runtimeText(server mcpServer) (tone, string) {
+func (s *Servers) runtimeText(server rpc.MCPServer) (tone, string) {
 	if !server.Effective {
 		return toneDim, "Shadowed by an earlier entry with the same name; it does not run."
 	}
@@ -596,7 +603,7 @@ func (s *Servers) runtimeText(server mcpServer) (tone, string) {
 	case r.AuthStatus == authNotLoggedIn:
 		return toneWarning, "Authentication required."
 	case r.RuntimeStatus == runtimeFailed:
-		return toneFailed, "Failed: " + cmpOr(r.ToolsError, "no reason given")
+		return toneFailed, "Failed: " + cmp.Or(r.ToolsError, "no reason given")
 	case r.RuntimeStatus == runtimeStarting:
 		return toneDim, "Starting."
 	case r.RuntimeStatus == runtimeConnected:
@@ -605,8 +612,8 @@ func (s *Servers) runtimeText(server mcpServer) (tone, string) {
 	return toneDim, r.RuntimeStatus
 }
 
-func transportText(c mcpConfig) string {
-	if c.Kind == "http" {
+func transportText(c rpc.MCPConfig) string {
+	if c.Kind == rpc.MCPKindHTTP {
 		auth := "no authentication"
 		switch {
 		case c.OAuth:
@@ -619,7 +626,7 @@ func transportText(c mcpConfig) string {
 	return fmt.Sprintf("stdio %s %s", c.Command, strings.Join(c.Args, " "))
 }
 
-func (s *Servers) serverRow(env scene, i int, server mcpServer) layout.Widget {
+func (s *Servers) serverRow(env scene, i int, server rpc.MCPServer) layout.Widget {
 	t, text := s.runtimeText(server)
 	return func(gtx layout.Context) layout.Dimensions {
 		items := []layout.Widget{
@@ -636,7 +643,7 @@ func (s *Servers) serverRow(env scene, i int, server mcpServer) layout.Widget {
 	}
 }
 
-func toolNames(tools map[string]mcpTool) string {
+func toolNames(tools map[string]rpc.MCPTool) string {
 	names := make([]string, 0, len(tools))
 	for name := range tools {
 		names = append(names, name)
@@ -645,7 +652,7 @@ func toolNames(tools map[string]mcpTool) string {
 	return strings.Join(names, ", ")
 }
 
-func (s *Servers) rowActions(i int, server mcpServer) []action {
+func (s *Servers) rowActions(i int, server rpc.MCPServer) []action {
 	var out []action
 	off := s.write.running() || s.editor.open
 	if server.Editable {
@@ -653,7 +660,7 @@ func (s *Servers) rowActions(i int, server mcpServer) []action {
 			action{click: &s.edits.clicks[i], label: "Edit " + server.Name, variant: secondary, off: off},
 			action{click: &s.removes.clicks[i], label: "Remove " + server.Name, variant: destructive, off: off})
 	}
-	if server.Effective && server.Config.Kind == "http" && server.Config.OAuth {
+	if server.Effective && server.Config.Kind == rpc.MCPKindHTTP && server.Config.OAuth {
 		out = append(out, action{click: &s.signIns.clicks[i], label: "Sign-in for " + server.Name, variant: secondary})
 	}
 	return out

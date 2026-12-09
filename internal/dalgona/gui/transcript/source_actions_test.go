@@ -8,7 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+
+	"gioui.org/io/key"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -18,7 +21,7 @@ func TestTranscriptCopiesExactFenceSource(t *testing.T) {
 	const code = "\tvar name = \"exact\"  \r\n\r\n\t// keep indentation\r\n"
 	const source = "# Heading\r\n\r\n```go\r\n" + code + "```\r\n"
 	withTranscript(t, assistantTurn(source), func(t *testing.T, h *harness) {
-		h.click("Copy code")
+		h.click("Copy")
 		assertActionClipboard(t, h, code)
 	})
 }
@@ -28,7 +31,7 @@ func TestTranscriptSavesExactFenceSource(t *testing.T) {
 	const source = "# Heading\r\n\r\n```go\r\n" + code + "```\r\n"
 	dest := filepath.Join(t.TempDir(), "code.txt")
 	withTranscriptDeps(t, "", savingDeps(Deps{}, dest), assistantTurn(source), func(t *testing.T, h *harness) {
-		h.click("Save source")
+		h.click("Save")
 		h.settleUntil("Saved the code source to " + dest)
 	})
 	got, err := os.ReadFile(dest)
@@ -46,7 +49,6 @@ func TestTranscriptDocumentActionsCopyAndSaveOriginalMarkdown(t *testing.T) {
 		return platform.DialogResult{Files: []string{dest}}, nil
 	}}
 	withTranscriptDeps(t, "", deps, assistantTurn(source), func(t *testing.T, h *harness) {
-		h.click("Document actions")
 		h.click("Copy Markdown")
 		assertActionClipboard(t, h, source)
 		h.click("Save Markdown")
@@ -86,7 +88,9 @@ func TestTranscriptMarkdownActionsNeverExportAnUnloadedPage(t *testing.T) {
 		return platform.DialogResult{Cancelled: true}, nil
 	}}
 	withTranscriptDeps(t, "", deps, open, func(t *testing.T, h *harness) {
-		h.click("Document actions")
+		h.router.Source().Execute(key.FocusCmd{Tag: h.tr.FocusTag()})
+		h.keyPress(key.NameHome, 0)
+		h.frame()
 		h.click("Copy Markdown")
 		h.click("Save Markdown")
 		if _, _, ok := h.router.WriteClipboard(); ok || saveCalled {
@@ -112,15 +116,21 @@ func TestTranscriptCloseCancelsPendingMarkdownSave(t *testing.T) {
 	}}
 	withTranscriptDeps(t, "", deps, assistantTurn("exact\r\n"), func(t *testing.T, h *harness) {
 		started, choose = make(chan struct{}), make(chan struct{})
-		h.click("Document actions")
+		release := sync.OnceFunc(func() { close(choose) })
+		defer func() {
+			h.tr.Close()
+			release()
+			h.wait()
+		}()
 		h.click("Save Markdown")
+		h.wait()
 		select {
 		case <-started:
 		default:
 			t.Fatal("the Save Markdown dialog did not open")
 		}
 		h.tr.Close()
-		close(choose)
+		release()
 		h.wait()
 		if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("a closed window wrote the Markdown destination: %v", err)

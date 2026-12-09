@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
 )
 
 func createJunction(t *testing.T, link, target string) {
@@ -19,7 +21,7 @@ func createJunction(t *testing.T, link, target string) {
 
 func readNoFollow(t *testing.T, path string) string {
 	t.Helper()
-	file, err := openNoFollow(path)
+	file, err := fsutil.OpenNoFollow(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +48,7 @@ func TestOpenNoFollowRefusesOnlyFinalJunction(t *testing.T) {
 	root, secret := pinnedRoot(t)
 	link := filepath.Join(root, "link")
 	createJunction(t, link, filepath.Dir(secret))
-	if _, err := openNoFollow(link); !errors.Is(err, ErrPinnedSymlink) {
+	if _, err := fsutil.OpenNoFollow(link); !errors.Is(err, ErrPinnedSymlink) {
 		t.Fatalf("final junction error = %v, want ErrPinnedSymlink", err)
 	}
 	if got := readNoFollow(t, filepath.Join(link, "secret.txt")); got != "top-secret\n" {

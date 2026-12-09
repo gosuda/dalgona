@@ -77,7 +77,6 @@ Use one name for each thing in user-facing text and new specifications.
 - [Native verification](dalgona/spec/native-verification.md): complete release gates, behavioral fixtures, and implementation order.
 - [Daemon service](dalgona/spec/daemon.md): socket, startup, and user-service lifecycle.
 - [Doctor](dalgona/spec/doctor.md): the setup check command, its rows, and its offline and online modes.
-- [Codex app integration](dalgona/spec/codex-app.md): desktop override installation and restoration.
 - [MCP client](dalgona/spec/mcp.md): tool discovery, calls, and transports.
 - [Discovery](dalgona/spec/discovery.md): opt-in imports of instructions, skills, and server config.
 - [herdr integration](dalgona/spec/herdr.md): pane reports and subagent panes.
@@ -128,6 +127,10 @@ Each decision file states its Invariant, Scope, and Enforcement. It MAY end with
 - [Text input package](dal/decisions/text-input.md): one pinned Unicode 18 segmenter and field check for Go and the web client.
 - [Windows icon](dal/decisions/windows-icon.md): the mark rendered in the module and embedded by a pinned resource tool.
 - [Terminal chrome](dal/decisions/tui-chrome.md): one panel frame, one hint format, and one selection treatment.
+- [Shared filesystem utilities](dal/decisions/fsutil-package.md): leaf package for pinned traversal, non-blocking regular-file checks, exclusive writes, and Windows rename retry.
+- [SVG render package](dal/decisions/svgrender-package.md): pure-Go headless SVG decoder and PNG/SVG rasterizer leaf package.
+- [Diagram package](dal/decisions/diagram-package.md): native Go Mermaid and D2 terminal rendering, killable worker subprocess, LRU cache, and Kitty/iTerm2 framing.
+- [Apple and Emil design craft](dal/decisions/apple-design-system.md): optical tracking, tactile motion curves, translucent chrome, and accessibility parity.
 
 ### Batteries (dalgona)
 

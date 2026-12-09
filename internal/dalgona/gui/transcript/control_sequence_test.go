@@ -59,10 +59,10 @@ func TestRecordedOutputShowsControlSequencesAsTextAndExecutesNone(t *testing.T) 
 		if mime, content, ok := h.router.WriteClipboard(); ok {
 			t.Fatalf("activating recorded output wrote %q to the clipboard as %q", content, mime)
 		}
-		h.click("Copy code")
+		h.click("Copy")
 		mime, content, ok := h.router.WriteClipboard()
 		if !ok || mime != "application/text" || string(content) != controlOutput {
-			t.Fatalf("Copy code wrote %q as %q (%v), want the recorded bytes %q; notice %q", content, mime, ok, controlOutput, h.tr.notice)
+			t.Fatalf("Copy wrote %q as %q (%v), want the recorded bytes %q; notice %q", content, mime, ok, controlOutput, h.tr.notice)
 		}
 	})
 }

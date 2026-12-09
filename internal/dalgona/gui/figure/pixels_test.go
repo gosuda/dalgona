@@ -16,7 +16,7 @@ func solidPreview(side int, shade byte) *Preview {
 			for i := range pix {
 				pix[i] = shade
 			}
-			bounds := Rect{Min: Point{float32(x), float32(y)}, Max: Point{float32(x + w), float32(y + h)}}
+			bounds := Rect{Min: Point{X: float32(x), Y: float32(y)}, Max: Point{X: float32(x + w), Y: float32(y + h)}}
 			p.Tiles = append(p.Tiles, Tile{Bounds: bounds, Width: w, Height: h, Pix: pix})
 		}
 	}
@@ -67,7 +67,7 @@ func TestPixelCacheKeysTilesByDigestAndPreviewSize(t *testing.T) {
 		t.Fatal("a preview of another size answered from the cache")
 	}
 	tile, ok := c.Tile(TileKey{Preview: key, X: 512, Y: 256})
-	if !ok || tile.Width != 600-512 || tile.Height != 256 || tile.Bounds.Min != (Point{512, 256}) {
+	if !ok || tile.Width != 600-512 || tile.Height != 256 || tile.Bounds.Min != (Point{X: 512, Y: 256}) {
 		t.Fatalf("tile at (512, 256) = %+v, %v; want the 88x256 edge tile", tile, ok)
 	}
 	if _, ok := c.Tile(TileKey{Preview: key, X: 100, Y: 0}); ok {

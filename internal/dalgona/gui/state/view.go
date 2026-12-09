@@ -61,12 +61,15 @@ type EndpointView struct {
 }
 
 type WindowFrame struct {
-	Width     int  `json:"width"`
-	Height    int  `json:"height"`
-	X         int  `json:"x,omitzero"`
-	Y         int  `json:"y,omitzero"`
-	Placed    bool `json:"placed,omitzero"`
-	Maximized bool `json:"maximized,omitzero"`
+	Width            int  `json:"width"`
+	Height           int  `json:"height"`
+	X                int  `json:"x,omitzero"`
+	Y                int  `json:"y,omitzero"`
+	Placed           bool `json:"placed,omitzero"`
+	Maximized        bool `json:"maximized,omitzero"`
+	SidebarWidth     int  `json:"sidebarWidth,omitzero"`
+	SidebarCollapsed bool `json:"sidebarCollapsed,omitzero"`
+	DrawerWidth      int  `json:"drawerWidth,omitzero"`
 }
 
 type WindowView struct {
@@ -76,8 +79,19 @@ type WindowView struct {
 }
 
 func (f WindowFrame) valid() bool {
-	inside := func(n int) bool { return -frameExtent <= n && n <= frameExtent }
-	return f.Width > 0 && f.Height > 0 && inside(f.Width) && inside(f.Height) && inside(f.X) && inside(f.Y)
+	if f.Width <= 0 || f.Height <= 0 || f.SidebarWidth < 0 || f.DrawerWidth < 0 {
+		return false
+	}
+	return inFrameExtent(f.Width, f.Height, f.X, f.Y, f.SidebarWidth, f.DrawerWidth)
+}
+
+func inFrameExtent(values ...int) bool {
+	for _, n := range values {
+		if n < -frameExtent || n > frameExtent {
+			return false
+		}
+	}
+	return true
 }
 
 type Cost struct {

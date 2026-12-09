@@ -47,6 +47,7 @@ type Measure struct {
 	Tab        func(x float32) float32
 	RTL        bool
 	Inset      float32
+	NoWrap     bool
 }
 
 func Arrange(text string, row Span, clusters []Cluster, m Measure) Flow {
@@ -96,6 +97,9 @@ func (f *Flow) advance(i int, x float32, m Measure) float32 {
 }
 
 func (f *Flow) overflows(i, start int, right float32, m Measure) bool {
+	if m.NoWrap {
+		return false
+	}
 	return right > m.MaxWidth && i > start && (!f.Clusters[i].Break || !f.space(i))
 }
 

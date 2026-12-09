@@ -355,8 +355,8 @@ desktop-fonts:
     cp "$work/Pretendard-Regular.otf" "$out/Pretendard-400.otf"
     cp "$work/Pretendard-SemiBold.otf" "$out/Pretendard-600.otf"
     cp "$work/Pretendard-Bold.otf" "$out/Pretendard-700.otf"
-    go mod download oss.terrastruct.com/d2
-    d2fonts="$(go list -m -f '{{{{.Dir}}' oss.terrastruct.com/d2)/d2renderers/d2fonts/ttf"
+    go mod download github.com/d2lang/d2
+    d2fonts="$(go list -m -f '{{{{.Dir}}' github.com/d2lang/d2)/d2renderers/d2fonts/ttf"
     cp "$d2fonts/SourceCodePro-Regular.ttf" "$out/SourceCodePro-400.ttf"
     cp "$d2fonts/SourceCodePro-Bold.ttf" "$out/SourceCodePro-700.ttf"
     chmod 644 "$out/SourceCodePro-400.ttf" "$out/SourceCodePro-700.ttf"
@@ -627,3 +627,6 @@ live-check-dalgona:
     test "$(curl -s -o /dev/null -w '%{http_code}' "$base/rpc")" = 401
     test "$(curl -s -o /dev/null -w '%{http_code}' "$base/")" = 200 || { echo "live-check-dalgona: web UI not built; run just web" >&2; exit 1; }
     echo "live-check-dalgona: ok"
+
+live-tui-e2e:
+    go test -race -count=1 -v -run 'TestTUI.*PTY' ./internal/dal/e2e/...

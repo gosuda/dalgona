@@ -39,7 +39,7 @@ var skipAtRoot = map[string]bool{
 	".build-target": true, ".ruff_cache": true, "bin": true, "dist": true,
 }
 
-var skipPaths = []string{"internal/dal/tui/nomnomljs", "internal/dalgona/gui/figure/js", "internal/dalgona/webui/dist", "web/src/lib/codex"}
+var skipPaths = []string{"internal/dalgona/gui/figure/js", "internal/dalgona/webui/dist"}
 
 var scanned = map[string]bool{
 	".go": true, ".ts": true, ".svelte": true, ".py": true,
@@ -895,66 +895,6 @@ func TestScanLines(t *testing.T) {
 	}
 }
 
-func TestScanLinesScriptLegalControls(t *testing.T) {
-	notice := "// Copyright 2026 Example Corp.\n// Licensed under the MIT License.\n"
-	head := []string{"// Copyright 2026 Example Corp.", "// Licensed under the MIT License."}
-	for _, ext := range []string{".js", ".mjs", ".cjs", ".jsx", ".tsx"} {
-		file := "legal" + ext
-		other := "other" + ext
-		tests := []struct {
-			name   string
-			file   string
-			source []string
-			want   []finding
-		}{
-			{
-				name:   "notice alone",
-				file:   file,
-				source: slices.Concat(head, []string{"export const x = 1;"}),
-			},
-			{
-				name:   "notice with ordinary comment",
-				file:   file,
-				source: slices.Concat(head, []string{"// explains", "export const x = 1;"}),
-				want:   []finding{{file, 3, "// explains"}},
-			},
-			{
-				name:   "notice with trailing comment after code",
-				file:   file,
-				source: slices.Concat(head, []string{"export const x = 1; // explains"}),
-				want:   []finding{{file, 3, "// explains"}},
-			},
-			{
-				name:   "notice with trailing explanation",
-				file:   file,
-				source: []string{head[0], head[1] + " // explains", "export const x = 1;"},
-				want:   []finding{{file, 1, head[0]}, {file, 2, head[1] + " // explains"}},
-			},
-			{
-				name:   "notice keyword in ordinary prose",
-				file:   file,
-				source: slices.Concat(head, []string{"// Copyright appears as plain prose.", "export const x = 1;"}),
-				want:   []finding{{file, 3, "// Copyright appears as plain prose."}},
-			},
-			{
-				name:   "notice at unregistered path",
-				file:   other,
-				source: slices.Concat(head, []string{"export const x = 1;"}),
-				want:   []finding{{other, 1, head[0]}, {other, 2, head[1]}},
-			},
-		}
-		for _, tt := range tests {
-			t.Run(ext+" "+tt.name, func(t *testing.T) {
-				src := []byte(strings.Join(tt.source, "\n") + "\n")
-				got := scanLines(tt.file, src, []legalRecord{{file, notice}})
-				if !slices.Equal(got, tt.want) {
-					t.Fatalf("scanLines(%s) = %+v, want %+v", tt.file, got, tt.want)
-				}
-			})
-		}
-	}
-}
-
 func TestRepoFilesSkipsIgnoredDirectories(t *testing.T) {
 	tests := []struct {
 		name  string
@@ -965,7 +905,7 @@ func TestRepoFilesSkipsIgnoredDirectories(t *testing.T) {
 			name: "ignored trees are skipped",
 			files: []string{
 				"a.go", "internal/b.go", ".references/c.go", "node_modules/d.ts", "web/node_modules/e.ts",
-				"web/.svelte-kit/f.ts", "dist/g.py", "internal/dalgona/webui/dist/h.ts", "web/src/lib/codex/i.ts",
+				"web/.svelte-kit/f.ts", "dist/g.py", "internal/dalgona/webui/dist/h.ts", "internal/dalgona/gui/figure/js/i.ts",
 				"web/src/lib/j.ts", "local/k.py", "docs/dal/spec/l.md",
 			},
 			want: []string{"a.go", "internal/b.go", "web/src/lib/j.ts"},
@@ -979,7 +919,7 @@ func TestRepoFilesSkipsIgnoredDirectories(t *testing.T) {
 			name: "script extensions are collected",
 			files: []string{
 				"a.js", "b.mjs", "c.cjs", "d.jsx", "e.tsx",
-				"node_modules/f.js", "web/src/lib/codex/g.js", "internal/dalgona/webui/dist/h.js",
+				"node_modules/f.js", "internal/dalgona/gui/figure/js/g.js", "internal/dalgona/webui/dist/h.js",
 			},
 			want: []string{"a.js", "b.mjs", "c.cjs", "d.jsx", "e.tsx"},
 		},

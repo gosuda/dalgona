@@ -15,6 +15,30 @@ import (
 
 const pasteKey key.Name = "V"
 
+func (d *Dock) handleQueueRecall(gtx layout.Context, env frame) {
+	if len(env.view.FollowUps(d.key)) == 0 || d.editor.Composing() {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(key.Filter{Focus: d.editor.Tag(), Name: key.NameUpArrow, Required: key.ModShortcut})
+		if !ok {
+			return
+		}
+		if k, isKey := ev.(key.Event); isKey && k.State == key.Press {
+			d.recallFollowUp(env)
+		}
+	}
+}
+
+func (d *Dock) recallFollowUp(env frame) {
+	items := env.view.FollowUps(d.key)
+	if len(items) == 0 {
+		return
+	}
+	env.Submit(state.EditFollowUp{Key: d.key, ID: items[len(items)-1].ID})
+	d.palette.reopen()
+}
+
 func (d *Dock) handleEditor(gtx layout.Context, env frame) {
 	for {
 		ev, ok := d.editor.Update(gtx)
@@ -74,6 +98,8 @@ func (d *Dock) listTakesEnter(env frame) bool {
 
 func (d *Dock) escape(gtx layout.Context, env frame) {
 	switch {
+	case d.selectors.isOpen():
+		d.selectors.close()
 	case d.palette.open(d):
 		d.palette.closed = true
 	case d.files.open(d) || d.files.pending(env):
@@ -94,6 +120,8 @@ func (d *Dock) claimedKey(gtx layout.Context, env frame, ev platform.EditorEvent
 	switch {
 	case ev.Name == pasteKey && ev.Modifiers.Contain(key.ModShortcut):
 		d.paste(gtx, env, ev)
+	case ev.Name == key.NameUpArrow && ev.Modifiers.Contain(key.ModShortcut):
+		d.recallFollowUp(env)
 	case ev.Name == key.NameUpArrow || ev.Name == key.NameDownArrow:
 		d.arrow(env, ev.Name == key.NameUpArrow)
 	case ev.Name == key.NameTab && ev.Modifiers == 0:

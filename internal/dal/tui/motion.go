@@ -26,6 +26,7 @@ func newSpinner(motion bool) spinner.Model {
 func (m *model) applyMotion(msg tea.EnvMsg) {
 	m.screen.motion = msg.Getenv("DAL_NO_MOTION") == ""
 	m.screen.spin = newSpinner(m.screen.motion)
+	m.screen.ticking = false
 }
 
 func (m *model) now() time.Time {
@@ -35,13 +36,19 @@ func (m *model) now() time.Time {
 	return m.conn.clock()
 }
 
-func (m *model) turnLive() bool {
+func (m *model) turnActiveState() bool {
 	switch m.thread.state {
 	case stateRunning, stateAwaitingApproval, stateAwaitingInput:
 		return true
 	}
-	_, waiting := m.retryRemaining()
-	return waiting
+	return false
+}
+
+func (m *model) turnLive() bool {
+	if m.leaving {
+		return false
+	}
+	return m.turnActiveState()
 }
 
 func (m *model) scheduleTick() tea.Cmd {
@@ -53,6 +60,9 @@ func (m *model) scheduleTick() tea.Cmd {
 }
 
 func (m *model) updateTick(msg spinner.TickMsg) tea.Cmd {
+	if msg.ID != 0 && msg.ID != m.screen.spin.ID() {
+		return nil
+	}
 	spin, command := m.screen.spin.Update(msg)
 	m.screen.spin = spin
 	if command == nil || !m.turnLive() {
@@ -62,8 +72,17 @@ func (m *model) updateTick(msg spinner.TickMsg) tea.Cmd {
 	return m.conn.link.scope(command)
 }
 
+func (m *model) clearActiveTimers() {
+	m.live.retryUntil = time.Time{}
+	m.thread.turnStartedAt = time.Time{}
+	m.thread.turnSent = false
+	if !m.turnLive() {
+		m.screen.ticking = false
+	}
+}
+
 func (m *model) retryRemaining() (time.Duration, bool) {
-	if m.live.retryUntil.IsZero() {
+	if m.live.retryUntil.IsZero() || m.leaving || !m.turnActiveState() {
 		return 0, false
 	}
 	left := m.live.retryUntil.Sub(m.now())

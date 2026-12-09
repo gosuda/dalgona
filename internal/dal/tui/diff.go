@@ -149,21 +149,34 @@ func lineNumber(n int) string {
 
 func (m *model) diffRowText(r diffRow, width int) string {
 	t := m.screen.theme
-	if r.kind == diffMeta || r.kind == diffHunk {
+	if r.kind == diffMeta {
 		return t.paint(roleDim, r.text)
+	}
+	if r.kind == diffHunk {
+		if !t.known {
+			return t.paint(roleDim, r.text)
+		}
+		return t.paintBold(roleDim, r.text)
 	}
 	gutter := ""
 	if width > 0 {
-		gutter = t.paint(roleDim, fmt.Sprintf("%*s %*s ", width, lineNumber(r.old), width, lineNumber(r.new)))
+		gutter = t.paintSubtle(fmt.Sprintf("%*s %*s ", width, lineNumber(r.old), width, lineNumber(r.new)))
 	}
+	return gutter + diffBodyPaint(t, r)
+}
+
+func diffBodyPaint(t theme, r diffRow) string {
 	switch r.kind {
 	case diffAdded:
-		return gutter + t.paint(roleAddedText, r.text)
+		return t.paint(roleAddedText, r.text)
 	case diffRemoved:
-		return gutter + t.paint(roleFailedText, r.text)
+		return t.paint(roleFailedText, r.text)
 	case diffNote:
-		return gutter + t.paint(roleDim, r.text)
-	case diffMeta, diffHunk, diffContext:
+		return t.paintSubtle(r.text)
+	case diffContext:
+		return t.paint(roleDim, r.text)
+	case diffMeta, diffHunk:
+		return r.text
 	}
-	return gutter + r.text
+	return r.text
 }

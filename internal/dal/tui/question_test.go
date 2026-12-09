@@ -35,7 +35,7 @@ func openQuestion(t *testing.T, data string) (model, chan requestAnswer) {
 	if len(m.approvals) != 1 || m.approvals[0].card == nil {
 		t.Fatalf("question was not queued: %#v", m.approvals)
 	}
-	return m, answer
+	return armModel(m), answer
 }
 
 func answerJSON(t *testing.T, answer chan requestAnswer) string {
@@ -120,38 +120,6 @@ func TestQuestionCardOtherText(t *testing.T) {
 	}
 }
 
-func TestQuestionCardSubmitNowSkips(t *testing.T) {
-	t.Parallel()
-	m, answer := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, press('s', 0, "s"))
-	_ = m
-	if got := answerJSON(t, answer); !strings.Contains(got, `"q1":{"answers":[]}`) {
-		t.Fatalf("answer = %s", got)
-	}
-}
-
-func TestQuestionCardEscCancelsWithEmptyAnswers(t *testing.T) {
-	t.Parallel()
-	m, answer := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-	_ = m
-	if got := answerJSON(t, answer); got != `{"answers":{}}` {
-		t.Fatalf("answer = %s", got)
-	}
-}
-
-func TestQuestionCardClosedByResolvedNotification(t *testing.T) {
-	t.Parallel()
-	m, _ := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)))
-	if len(m.approvals) != 0 {
-		t.Fatal("resolved question stayed open")
-	}
-	if m.notice != "Question answered in another window" {
-		t.Fatalf("notice = %q", m.notice)
-	}
-}
-
 func TestQuestionCardClosedByTimedOutNotification(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, questionParamsJSON)
@@ -226,7 +194,7 @@ func TestQuestionCardShrinkOrder(t *testing.T) {
 	if strings.Contains(joined, "Question text.") {
 		t.Fatalf("question text stayed at 9 rows: %q", joined)
 	}
-	if !strings.Contains(joined, "Question 1 of 1") || !strings.Contains(joined, "└─ ↑/↓ move") {
+	if !strings.Contains(joined, "Question 1 of 1") || !strings.Contains(ansi.Strip(joined), "╰─ ↑/↓ move") {
 		t.Fatalf("title or hint dropped: %q", joined)
 	}
 	if !strings.Contains(joined, "↓ more") {
@@ -352,25 +320,6 @@ func sentQuestion(t *testing.T) (model, chan requestAnswer) {
 	return m, answer
 }
 
-func TestQuestionSubmitKeepsTheCardUntilAMatchingWarning(t *testing.T) {
-	t.Parallel()
-	m, answer := sentQuestion(t)
-	card := m.approvals[0].card
-	if !card.sent || m.notice != "Answer sent; waiting for the agent" {
-		t.Fatalf("sent card = %v, notice %q", card.sent, m.notice)
-	}
-	first := []string{firstSubmission, "Database: Local submission #1: SQLite\nFeatures: Local submission #1: Ready"}
-	if got := submissions(m); !reflect.DeepEqual(got, first) {
-		t.Fatalf("entries = %q, want %q", got, first)
-	}
-	m, _ = drive(t, m, press('s', 0, "s"))
-	m, _ = drive(t, m, answerWarning("t2", "req-1", "answers.q2.answers[0]"))
-	m, _ = drive(t, m, answerWarning("t1", "req-9", "answers.q2.answers[0]"))
-	if len(answer) != 0 || card.attempts != 1 || !card.sent || len(submissions(m)) != 2 {
-		t.Fatalf("keys or foreign warnings moved a sent card: %d queued, attempt %d, sent %v", len(answer), card.attempts, card.sent)
-	}
-}
-
 func TestQuestionWarningReopensTheAnswerForACorrection(t *testing.T) {
 	t.Parallel()
 	m, answer := sentQuestion(t)
@@ -380,7 +329,7 @@ func TestQuestionWarningReopensTheAnswerForACorrection(t *testing.T) {
 		t.Fatalf("warning reopened sent=%v index=%d typing=%v field=%q", card.sent, card.index, card.typing, m.input.field.value())
 	}
 	assertContains(t, m.notice, "Answer not accepted: invalid text: answers.q2.answers[0]: text_too_large")
-	m = typeKeys(t, m, "!")
+	m = typeKeys(t, armModel(m), "!")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m, _ = drive(t, m, press('s', 0, "s"))
 	if got := sentAnswer(t, answer); got != `{"answers":{"q1":{"answers":["SQLite"]},"q2":{"answers":[" Ready  !"]}}}` {
@@ -419,6 +368,7 @@ func TestQuestionDismissAndSkipCommitLocalSubmissions(t *testing.T) {
 		t.Fatalf("skip entries = %q", got)
 	}
 	m, _ = drive(t, m, answerWarning("t1", "req-1", "answers.q1.answers[0]"))
+	m = armModel(m)
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	if got := sentAnswer(t, answer); got != `{"answers":{}}` {
 		t.Fatalf("dismiss answer = %s", got)
@@ -446,6 +396,7 @@ func TestQuestionEntryKeysKeepEveryFieldApart(t *testing.T) {
 	request := questionRequest(make(chan requestAnswer, 1), second)
 	request.requestID = "req-2"
 	m, _ = drive(t, m, request)
+	m = armModel(m)
 	m, _ = drive(t, m, press('s', 0, "s"))
 	got := submissions(m)
 	want := []string{`question-submission:"t1":"turn-1":"call-q":"req-1":1`, `question-submission:"t1":"turn-2":"call-q":"req-2":1`}
@@ -557,8 +508,8 @@ func TestAskDockSteady(t *testing.T) {
 		keys[i] = tea.KeyPressMsg{Code: tea.KeyDown}
 	}
 	m = assertSteadyDock(t, m, keys)
-	if got := len(m.dockLines()); got != 16 {
-		t.Fatalf("dock has %d rows with a question open, want 16", got)
+	if got := len(m.dockLines()); got != 17 {
+		t.Fatalf("dock has %d rows with a question open, want 17", got)
 	}
 	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	typing := make([]tea.KeyPressMsg, 50)
@@ -566,8 +517,8 @@ func TestAskDockSteady(t *testing.T) {
 		typing[i] = press('a', 0, "a")
 	}
 	assertSteadyDock(t, m, typing)
-	if got := len(m.dockLines()); got != 16 {
-		t.Fatalf("dock has %d rows in answer mode, want 16", got)
+	if got := len(m.dockLines()); got != 17 {
+		t.Fatalf("dock has %d rows in answer mode, want 17", got)
 	}
 }
 
@@ -810,7 +761,7 @@ func TestQuestionCardPaintsPanelRows(t *testing.T) {
 		return ""
 	}
 	for _, want := range []struct{ text, prefix, what string }{
-		{"Question 1 of 2", faint + "┌ " + end + textBold + "Question 1 of 2 · Database", "a faint rail and a bold title"},
+		{"Question 1 of 2", faint + "╭─ " + end + textBold + "Question 1 of 2 · Database", "a faint rail and a bold title"},
 		{"Which database?", faint + "│ " + end, "a faint rail"},
 		{"SQLite", textBold + "┃ " + end + accentBold + "● " + end, "a bold ┃ and a bold accent ●"},
 		{"Postgres", faint + "│ " + end, "a faint rail"},

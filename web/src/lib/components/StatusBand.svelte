@@ -187,11 +187,10 @@ const thirdRow = $derived(shown.context || shown.mark);
 	.status-band {
 		display: grid;
 		justify-items: end;
-		flex: 1 1 0;
+		flex: 0 1 auto;
 		min-width: 8rem;
-		gap: var(--space-2);
+		gap: var(--space-1);
 		margin-inline-start: auto;
-		container: band / inline-size;
 	}
 
 	.band {
@@ -201,8 +200,8 @@ const thirdRow = $derived(shown.context || shown.mark);
 		width: 100%;
 		min-width: 0;
 		overflow: hidden;
-		padding: 4px;
-		gap: var(--space-1);
+		padding: 2px 4px;
+		gap: 2px;
 		margin: 0;
 		font-size: var(--size-caption);
 		font-variant-numeric: tabular-nums;
@@ -276,6 +275,7 @@ const thirdRow = $derived(shown.context || shown.mark);
 			margin-inline-start: 0;
 			width: 100%;
 			max-width: 100%;
+			container: band / inline-size;
 		}
 
 		.band {

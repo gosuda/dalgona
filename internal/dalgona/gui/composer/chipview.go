@@ -10,7 +10,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -96,7 +96,7 @@ func (r *chipRows) layout(gtx layout.Context, d *Dock, env frame, look dockLook)
 	for _, c := range d.draft.chips {
 		items = append(items, func(gtx layout.Context) layout.Dimensions { return r.chip(gtx, d, env, look, c) })
 	}
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return column(gtx, theme.Space2, items...) })
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return column(gtx, theme.Space2, items...) })
 	region(gtx, chipsLabel, call, dims)
 	return dims
 }
@@ -119,13 +119,13 @@ func (r *chipRows) chip(gtx layout.Context, d *Dock, env frame, look dockLook, c
 		return flow(gtx, theme.Space2,
 			thumb,
 			func(gtx layout.Context) layout.Dimensions {
-				return drawText(gtx, env.Shaper, small(look.palette.Text), label)
+				return chrome.PaintText(gtx, env.Shaper, small(look.palette.Text), label)
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return show.layout(gtx, env.Shaper, look.palette, look.point)
+				return show.layout(gtx, look)
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return remove.layout(gtx, env.Shaper, look.palette, look.point)
+				return remove.layout(gtx, look)
 			},
 		)
 	}
@@ -141,8 +141,8 @@ func (r *chipRows) chip(gtx layout.Context, d *Dock, env frame, look dockLook, c
 	}
 	return column(gtx, theme.Space1, head, func(gtx layout.Context) layout.Dimensions {
 		st := small(look.palette.Text)
-		st.face = platform.CodeFace
-		return drawText(gtx, env.Shaper, st, previewLines(c.Text, previewLineLimit))
+		st.Face, st.Tracking = platform.CodeFace, 0
+		return chrome.PaintText(gtx, env.Shaper, st, previewLines(c.Text, previewLineLimit))
 	})
 }
 
@@ -150,14 +150,14 @@ func (img *chipImage) below(env frame, look dockLook, name string, open bool) (n
 	switch {
 	case img.err != nil:
 		return func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, env.Shaper, small(look.palette.FailedText), "This image cannot be shown: "+img.err.Error())
+			return chrome.PaintText(gtx, env.Shaper, small(look.palette.FailedText), "This image cannot be shown: "+img.err.Error())
 		}, nil
 	case open || img.thumb.paint == nil:
 		if open && img.full.paint != nil {
 			preview = func(gtx layout.Context) layout.Dimensions { return img.preview(gtx, name) }
 		}
 		return func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, env.Shaper, small(look.palette.Dim), img.details)
+			return chrome.PaintText(gtx, env.Shaper, small(look.palette.Dim), img.details)
 		}, preview
 	default:
 		return nil, nil

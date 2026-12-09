@@ -26,54 +26,40 @@ var methods map[string]method
 
 func init() {
 	methods = map[string]method{
-		"thread/start":                   (*server).threadStart,
-		"thread/resume":                  (*server).threadResume,
-		"thread/list":                    (*server).threadList,
-		"thread/read":                    (*server).threadRead,
-		"thread/turns/list":              (*server).threadTurnsList,
-		"thread/name/set":                (*server).threadNameSet,
-		"thread/archive":                 (*server).threadArchive,
-		"thread/unarchive":               (*server).threadUnarchive,
-		"thread/compact/start":           (*server).threadCompact,
-		"thread/revert":                  (*server).threadRevert,
-		"thread/fork":                    (*server).threadFork,
-		"turn/start":                     (*server).turnStart,
-		"turn/steer":                     (*server).turnSteer,
-		"turn/interrupt":                 (*server).turnInterrupt,
-		"review/start":                   (*server).reviewStart,
-		"model/list":                     (*server).modelList,
-		"config/read":                    (*server).configRead,
-		"config/value/write":             (*server).configValueWrite,
-		"config/batchWrite":              (*server).configBatchWrite,
-		"account/read":                   (*server).accountRead,
-		"account/login/start":            (*server).loginStart,
-		"account/login/cancel":           (*server).loginCancel,
-		"dalgona/account/providers/list": (*server).accountProviders,
-		"account/logout":                 (*server).logout,
-		"skills/list":                    (*server).skillsList,
-		"mcpServerStatus/list":           (*server).mcpServerStatusList,
-		"command/exec":                   (*server).commandExec,
-		"command/exec/terminate":         (*server).commandExecTerminate,
-		"fs/readFile":                    (*server).fsReadFile,
-		"fs/writeFile":                   (*server).fsWriteFile,
-		"fs/createDirectory":             (*server).fsCreateDirectory,
-		"fs/getMetadata":                 (*server).fsGetMetadata,
-		"fs/readDirectory":               (*server).fsReadDirectory,
-		"fs/remove":                      (*server).fsRemove,
-		"fs/copy":                        (*server).fsCopy,
-		"fs/watch":                       (*server).fsWatch,
-		"fs/unwatch":                     (*server).fsUnwatch,
-		"fuzzyFileSearch":                (*server).fuzzyFileSearch,
-		"dalgona/keywords/list":          (*server).keywordsList,
-		"dalgona/keywords/match":         (*server).keywordsMatch,
-		"dalgona/thread/tree":            (*server).threadTree,
-		"dalgona/thread/leaf/set":        (*server).leafSet,
-		"dalgona/thread/search":          (*server).threadSearch,
-		"dalgona/advisor/status":         (*server).advisorStatus,
-		"dalgona/advisor/set":            (*server).advisorSet,
-		"dalgona/advisor/reset":          (*server).advisorReset,
-		"dalgona/settings/read":          (*server).settingsRead,
-		"dalgona/item/output/read":       (*server).itemOutputRead,
+		"thread/start":             (*server).threadStart,
+		"thread/resume":            (*server).threadResume,
+		"thread/list":              (*server).threadList,
+		"thread/read":              (*server).threadRead,
+		"thread/turns/list":        (*server).threadTurnsList,
+		"thread/name/set":          (*server).threadNameSet,
+		"thread/archive":           (*server).threadArchive,
+		"thread/unarchive":         (*server).threadUnarchive,
+		"thread/compact/start":     (*server).threadCompact,
+		"thread/revert":            (*server).threadRevert,
+		"thread/fork":              (*server).threadFork,
+		"turn/start":               (*server).turnStart,
+		"turn/steer":               (*server).turnSteer,
+		"turn/interrupt":           (*server).turnInterrupt,
+		"review/start":             (*server).reviewStart,
+		"model/list":               (*server).modelList,
+		"config/read":              (*server).configRead,
+		"config/value/write":       (*server).configValueWrite,
+		"config/batchWrite":        (*server).configBatchWrite,
+		"skills/list":              (*server).skillsList,
+		"mcpServerStatus/list":     (*server).mcpServerStatusList,
+		"command/exec":             (*server).commandExec,
+		"command/exec/terminate":   (*server).commandExecTerminate,
+		"fuzzyFileSearch":          (*server).fuzzyFileSearch,
+		"dalgona/keywords/list":    (*server).keywordsList,
+		"dalgona/keywords/match":   (*server).keywordsMatch,
+		"dalgona/thread/tree":      (*server).threadTree,
+		"dalgona/thread/leaf/set":  (*server).leafSet,
+		"dalgona/thread/search":    (*server).threadSearch,
+		"dalgona/advisor/status":   (*server).advisorStatus,
+		"dalgona/advisor/set":      (*server).advisorSet,
+		"dalgona/advisor/reset":    (*server).advisorReset,
+		"dalgona/settings/read":    (*server).settingsRead,
+		"dalgona/item/output/read": (*server).itemOutputRead,
 	}
 	maps.Copy(methods, capabilityMethods())
 	maps.Copy(methods, historyMethods())
@@ -83,29 +69,27 @@ func init() {
 	maps.Copy(methods, failureMethods())
 	maps.Copy(methods, workspaceMethods())
 	maps.Copy(methods, terminalMethods())
+	maps.Copy(methods, authMethods())
 	coverMutations(methods)
 }
 
 type server struct {
 	host       *agent.Host
 	opts       ServeOptions
-	providers  func(id string) (oauth.Provider, bool)
+	auth       *AuthService
 	closing    bool
 	conn       *rpc.Conn
 	log        *slog.Logger
 	mu         sync.Mutex
 	watches    map[string]*watch
 	watchSlots int
-	procs      map[string]context.CancelFunc
+	procs      map[execProcKey]context.CancelFunc
 	pending    map[string]context.CancelFunc
 	threads    map[string]string
 	refused    map[string]struct{}
-	logins     map[string]context.CancelFunc
 	searches   map[string]*fuzzySearch
 	watchers   sync.WaitGroup
 	tasks      sync.WaitGroup
-	fsWatches  map[string]*fsWatcher
-	fsWatchers sync.WaitGroup
 	ctx        context.Context
 	connection string
 	native     atomic.Pointer[nativeSession]
@@ -132,12 +116,12 @@ type Extension func(ctx context.Context, params jsontext.Value) (jsontext.Value,
 type ServeOptions struct {
 	Extensions          map[string]Extension
 	OperationExtensions map[string]Extension
-	OperationResults    map[string]Extension
 	BeforeArchive       func(ctx context.Context, threadID string) error
 	Logger              *slog.Logger
 	Advisors            *advisor.Registry
 	ProviderLookup      func(id string) (oauth.Provider, bool)
 	Terminals           *TerminalHost
+	Auth                *AuthService
 }
 
 func ServeWith(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host, opts ServeOptions) error {
@@ -146,14 +130,11 @@ func ServeWith(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host, o
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	providerLookup := opts.ProviderLookup
-	if providerLookup == nil {
-		providerLookup = oauth.ProviderByID
-	}
+	logger := cmp.Or(opts.Logger, slog.Default())
 	s := &server{
-		host: host, log: cmp.Or(opts.Logger, slog.Default()), opts: opts, providers: providerLookup,
-		watches: map[string]*watch{}, pending: map[string]context.CancelFunc{}, threads: map[string]string{}, refused: map[string]struct{}{}, logins: map[string]context.CancelFunc{},
-		fsWatches: map[string]*fsWatcher{}, ctx: ctx, connection: newHandle(),
+		host: host, log: logger, opts: opts, auth: defaultAuthService(opts, logger),
+		watches: map[string]*watch{}, pending: map[string]context.CancelFunc{}, threads: map[string]string{}, refused: map[string]struct{}{},
+		ctx: ctx, connection: newHandle(),
 	}
 	s.conn = rpc.NewServerConn(ctx, conn, s.handle)
 	s.conn.Start()
@@ -172,9 +153,6 @@ func ServeWith(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host, o
 func (s *server) shutdown() {
 	s.mu.Lock()
 	s.closing = true
-	for _, stop := range s.logins {
-		stop()
-	}
 	for _, cancel := range s.procs {
 		cancel()
 	}
@@ -191,7 +169,6 @@ func (s *server) shutdown() {
 	}
 	s.watchers.Wait()
 	s.releaseNative(watches)
-	s.stopFsWatches()
 	if host := s.opts.Terminals; host != nil {
 		host.releaseOwnedWorkspaces(s)
 	}

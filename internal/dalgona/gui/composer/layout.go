@@ -4,18 +4,20 @@ package composer
 
 import (
 	"image"
+	"image/color"
 
 	giofont "gioui.org/font"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -23,13 +25,15 @@ import (
 )
 
 const (
-	labelMessage = "Message"
-	labelShell   = "Shell command"
-	labelFiles   = "Files"
-	labelCommand = "Commands"
-	helpIdle     = "Enter to send · Shift+Enter for a new line"
-	helpRunning  = "Enter to steer · Shift+Enter for a new line · Alt+Enter to queue"
-	helpArmed    = "Esc again to interrupt"
+	labelMessage     = "Message"
+	labelShell       = "Shell command"
+	labelFiles       = "Files"
+	labelCommand     = "Commands"
+	placeholderMsg   = "Message the agent…"
+	placeholderShell = "Run a workspace shell command…"
+	helpIdle         = "Enter to send · Shift+Enter for a new line"
+	helpRunning      = "Enter to steer · Shift+Enter for a new line · Alt+Enter to queue"
+	helpArmed        = "Esc again to interrupt"
 
 	fieldGrowth      = 4
 	previewLineLimit = 40
@@ -39,7 +43,6 @@ const (
 type dockWidgets struct {
 	primary      widget.Clickable
 	queue        widget.Clickable
-	interrupt    widget.Clickable
 	attach       widget.Clickable
 	correct      widget.Clickable
 	copyRejected widget.Clickable
@@ -51,6 +54,7 @@ func (d *Dock) handleClicks(gtx layout.Context, env frame) {
 	d.queue.update(gtx, d, env)
 	d.attach.rows.update(gtx, d, env)
 	d.shell.update(gtx, d, env)
+	d.selectors.update(gtx, d, env)
 	if i, ok := d.palette.rows.clicked(gtx); ok {
 		d.palette.active = i
 		d.openSelected(env)
@@ -65,15 +69,16 @@ func (d *Dock) handleClicks(gtx layout.Context, env frame) {
 
 func (d *Dock) actionClicks(gtx layout.Context, env frame) {
 	if d.ui.primary.Clicked(gtx) {
-		d.act(env, false)
-		gtx.Execute(focusEditor(d))
+		if d.primaryIsStop(env) {
+			d.interrupt(env)
+		} else {
+			d.act(env, false)
+			gtx.Execute(focusEditor(d))
+		}
 	}
 	if d.ui.queue.Clicked(gtx) {
 		d.act(env, true)
 		gtx.Execute(focusEditor(d))
-	}
-	if d.ui.interrupt.Clicked(gtx) && running(env) {
-		d.interrupt(env)
 	}
 	if d.ui.attach.Clicked(gtx) {
 		d.pickImages(env)
@@ -106,21 +111,144 @@ func (d *Dock) pickImages(env frame) {
 }
 
 func (d *Dock) layout(gtx layout.Context, env frame) layout.Dimensions {
-	look := dockLook{shaper: env.Shaper, palette: env.Theme.Palette(), point: env.Theme.Point(env.Thread.Thread)}
+	look := dockLook{theme: env.Theme, shaper: env.Shaper, palette: env.Theme.Palette(), point: env.Theme.Point(env.Thread.Thread), still: env.Still}
 	parts := []layout.Widget{
-		d.part(len(env.view.FollowUps(d.key)) > 0, func(gtx layout.Context) layout.Dimensions { return d.queue.layout(gtx, d, env, look) }),
-		d.part(len(env.view.ShellRuns(d.key)) > 0, func(gtx layout.Context) layout.Dimensions { return d.shell.layout(gtx, d, env, look) }),
-		func(gtx layout.Context) layout.Dimensions { return d.field(gtx, env, look) },
-		d.listPart(env, look),
-		d.part(len(d.draft.chips) > 0, func(gtx layout.Context) layout.Dimensions { return d.attach.rows.layout(gtx, d, env, look) }),
+		func(gtx layout.Context) layout.Dimensions { return d.composerCard(gtx, env, look) },
 		d.textPart(env, d.keywordLine(env), caption(look.palette.Dim)),
 		d.textPart(env, d.help(gtx, env), caption(look.palette.Dim)),
 		d.noticePart(env, look),
-		func(gtx layout.Context) layout.Dimensions { return d.actions(gtx, env, look) },
 	}
 	path := access.Path("composer", string(env.Thread.Endpoint), string(env.Thread.Thread))
 	n := platform.SemanticNode{ID: platform.NodeID(path), Role: platform.RoleDocument, Name: "Composer"}
 	return access.Group(gtx, n, access.Actions{}, func(gtx layout.Context) layout.Dimensions { return column(gtx, theme.Space2, parts...) })
+}
+
+func (d *Dock) composerCard(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
+	if !env.Modal {
+		if popup := d.listPart(env, look); popup != nil {
+			d.deferPopupAbove(gtx, popup)
+		}
+	}
+	radius := chrome.Dp(gtx, theme.RadiusField)
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		return d.cardBody(gtx, env, look)
+	})
+	size := image.Pt(gtx.Constraints.Max.X, dims.Size.Y)
+	bounds := image.Rectangle{Max: size}
+	chrome.FillRRect(gtx, look.palette.Surface, bounds, radius)
+	call.Add(gtx.Ops)
+	edge, stroke := d.cardBorder(gtx, env, look.palette)
+	chrome.StrokeRRect(gtx, edge, bounds, radius, stroke)
+	if gtx.Focused(d.editor.Tag()) {
+		chrome.FocusRing(gtx, look.palette.Text, size, radius)
+	}
+	return layout.Dimensions{Size: size}
+}
+
+func (d *Dock) cardBorder(gtx layout.Context, env frame, p theme.Palette) (color.NRGBA, int) {
+	w := chrome.Dp(gtx, theme.BorderWidth)
+	switch {
+	case d.noticeText(env) != "":
+		return p.FailedText, w
+	case d.dragOver:
+		return p.AccentText, max(w*2, 2)
+	case gtx.Focused(d.editor.Tag()):
+		return p.Strong, w
+	}
+	return p.Line, w
+}
+
+func (d *Dock) deferPopupAbove(gtx layout.Context, popup layout.Widget) {
+	popGtx := gtx
+	popGtx.Constraints.Min = image.Point{}
+	popCall, popDims := chrome.Record(popGtx, popup)
+	gap := chrome.Dp(gtx, theme.Space2)
+	rec := op.Record(gtx.Ops)
+	chrome.Place(gtx, image.Pt(0, -popDims.Size.Y-gap), popCall)
+	op.Defer(gtx.Ops, rec.Stop())
+}
+
+func (d *Dock) cardBody(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
+	hasQueue := len(env.view.FollowUps(d.key)) > 0
+	hasShell := len(env.view.ShellRuns(d.key)) > 0
+	hasChips := len(d.draft.chips) > 0
+	isShell := d.entry().kind == entryShell
+	parts := []layout.Widget{
+		d.part(hasQueue, func(gtx layout.Context) layout.Dimensions { return d.queue.layout(gtx, d, env, look) }),
+		d.part(isShell, func(gtx layout.Context) layout.Dimensions { return d.shellModeHeader(gtx, look) }),
+		d.part(hasShell, func(gtx layout.Context) layout.Dimensions {
+			return d.cardInset(gtx, func(gtx layout.Context) layout.Dimensions { return d.shell.layout(gtx, d, env, look) })
+		}),
+		d.part(hasChips, func(gtx layout.Context) layout.Dimensions {
+			return d.cardInset(gtx, func(gtx layout.Context) layout.Dimensions { return d.attach.rows.layout(gtx, d, env, look) })
+		}),
+		func(gtx layout.Context) layout.Dimensions { return d.editorArea(gtx, env, look) },
+		func(gtx layout.Context) layout.Dimensions { return d.cardFooter(gtx, env, look) },
+	}
+	return column(gtx, 0, parts...)
+}
+
+func (d *Dock) cardInset(gtx layout.Context, w layout.Widget) layout.Dimensions {
+	return layout.Inset{Top: unit.Dp(theme.Space2), Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}.Layout(gtx, w)
+}
+
+func (d *Dock) shellModeHeader(gtx layout.Context, look dockLook) layout.Dimensions {
+	return d.cardInset(gtx, func(gtx layout.Context) layout.Dimensions {
+		st := caption(look.palette.AccentText)
+		st.Weight = theme.WeightStrong
+		return chrome.PaintText(gtx, look.shaper, st, labelShell)
+	})
+}
+
+func (d *Dock) editorArea(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
+	inset := layout.Inset{Top: unit.Dp(theme.Space3), Bottom: unit.Dp(theme.Space1), Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}
+	return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return d.editorView(gtx, env, look)
+	})
+}
+
+func (d *Dock) cardFooter(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
+	inset := layout.Inset{Top: unit.Dp(theme.Space1), Bottom: unit.Dp(theme.Space2), Left: unit.Dp(theme.Space3), Right: unit.Dp(theme.Space2)}
+	return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		left := d.footerLeftWidgets(env, look)
+		right := d.footerRightWidgets(env, look)
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = 0
+				return flow(gtx, theme.Space1, left...)
+			}),
+			layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space2)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min.X = 0
+				return flow(gtx, theme.Space2, right...)
+			}),
+		)
+	})
+}
+
+func (d *Dock) footerLeftWidgets(env frame, look dockLook) []layout.Widget {
+	var items []layout.Widget
+	if d.host.PickImages != nil {
+		attach := control{click: &d.ui.attach, label: "Attach image", variant: variantQuiet, reason: d.attachBlock(env), height: theme.TagHeight}
+		items = append(items, func(gtx layout.Context) layout.Dimensions { return attach.layout(gtx, look) })
+	}
+	items = append(items, d.selectors.widgets(env, look)...)
+	return items
+}
+
+func (d *Dock) footerRightWidgets(env frame, look dockLook) []layout.Widget {
+	var items []layout.Widget
+	if imagesRefused(env, d.draft.chips) {
+		correct := control{click: &d.ui.correct, label: "Change model", describe: string(errImagesRefused), variant: variantSecondary, height: theme.FieldActionHeight}
+		items = append(items, func(gtx layout.Context) layout.Dimensions { return correct.layout(gtx, look) })
+	}
+	if running(env) {
+		queue := control{click: &d.ui.queue, label: "Queue follow-up", describe: "Alt+Enter", variant: variantQuiet, reason: sendBlock(env), height: theme.FieldActionHeight}
+		items = append(items, func(gtx layout.Context) layout.Dimensions { return queue.layout(gtx, look) })
+	}
+	primary := d.primaryControl(env)
+	items = append(items, func(gtx layout.Context) layout.Dimensions { return primary.layout(gtx, look) })
+	return items
 }
 
 func (d *Dock) part(shown bool, w layout.Widget) layout.Widget {
@@ -130,11 +258,11 @@ func (d *Dock) part(shown bool, w layout.Widget) layout.Widget {
 	return w
 }
 
-func (d *Dock) textPart(env frame, txt string, st textStyle) layout.Widget {
+func (d *Dock) textPart(env frame, txt string, st chrome.TextStyle) layout.Widget {
 	if txt == "" {
 		return nil
 	}
-	return func(gtx layout.Context) layout.Dimensions { return drawText(gtx, env.Shaper, st, txt) }
+	return func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, env.Shaper, st, txt) }
 }
 
 func (d *Dock) entry() entry { return parseEntry(d.editor.Draft().Text) }
@@ -144,6 +272,13 @@ func (d *Dock) label() string {
 		return labelShell
 	}
 	return labelMessage
+}
+
+func (d *Dock) placeholder() string {
+	if d.entry().kind == entryShell {
+		return placeholderShell
+	}
+	return placeholderMsg
 }
 
 func (d *Dock) help(gtx layout.Context, env frame) string {
@@ -188,7 +323,7 @@ func (d *Dock) paletteView(gtx layout.Context, env frame, look dockLook) layout.
 	rows := d.paletteRows(env)
 	if len(rows) == 0 {
 		query, _ := d.palette.current(d)
-		return drawText(gtx, env.Shaper, caption(look.palette.Dim), unknownCommand(query))
+		return d.popupNoteCard(gtx, look, unknownCommand(query))
 	}
 	return d.palette.rows.layout(gtx, look, labelCommand, rows, min(d.palette.active, len(rows)-1))
 }
@@ -199,7 +334,7 @@ func (d *Dock) filesView(gtx layout.Context, env frame, look dockLook) layout.Di
 		return d.files.rows.layout(gtx, look, labelFiles, fileRows(d.files.shown), min(d.files.active, len(d.files.shown)-1))
 	}
 	note := func(gtx layout.Context) layout.Dimensions {
-		return drawText(gtx, env.Shaper, caption(look.palette.Dim), status)
+		return d.popupNoteCard(gtx, look, status)
 	}
 	switch {
 	case len(d.files.shown) == 0:
@@ -208,6 +343,14 @@ func (d *Dock) filesView(gtx layout.Context, env frame, look dockLook) layout.Di
 		return list(gtx)
 	}
 	return column(gtx, theme.Space1, list, note)
+}
+
+func (d *Dock) popupNoteCard(gtx layout.Context, look dockLook, text string) layout.Dimensions {
+	return chrome.Card(gtx, look.theme, theme.RadiusCard, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: unit.Dp(theme.Space2), Bottom: unit.Dp(theme.Space2), Left: unit.Dp(theme.Space3), Right: unit.Dp(theme.Space3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return chrome.PaintText(gtx, look.shaper, caption(look.palette.Dim), text)
+		})
+	})
 }
 
 func (d *Dock) noticeText(env frame) string {
@@ -224,8 +367,8 @@ func (d *Dock) noticePart(env frame, look dockLook) layout.Widget {
 	}
 	return func(gtx layout.Context) layout.Dimensions {
 		text := func(gtx layout.Context) layout.Dimensions {
-			call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-				return drawText(gtx, env.Shaper, small(look.palette.FailedText), message)
+			call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.PaintText(gtx, env.Shaper, small(look.palette.FailedText), message)
 			})
 			defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 			n := platform.SemanticNode{ID: "validation", Role: platform.RoleError, Name: message, Target: access.ID(gtx, "message")}
@@ -239,17 +382,27 @@ func (d *Dock) noticePart(env frame, look dockLook) layout.Widget {
 		}
 		copyText := control{click: &d.ui.copyRejected, label: "Copy rejected text", variant: variantSecondary}
 		return flow(gtx, theme.Space3, text, func(gtx layout.Context) layout.Dimensions {
-			return copyText.layout(gtx, env.Shaper, look.palette, look.point)
+			return copyText.layout(gtx, look)
 		})
 	}
 }
 
+func (d *Dock) primaryIsStop(env frame) bool {
+	return running(env) && d.entry().kind != entryShell && whitespaceOnly(d.editor.Draft().Text)
+}
+
 func (d *Dock) primaryControl(env frame) control {
-	c := control{click: &d.ui.primary, label: "Send", variant: variantPoint, height: theme.FieldActionHeight}
+	c := control{
+		click: &d.ui.primary, label: "Send", variant: variantPoint,
+		height: theme.FieldActionHeight, radius: chrome.InnerRadiusDp(theme.RadiusField, theme.Space2),
+	}
 	switch {
 	case d.entry().kind == entryShell:
 		c.label, c.variant = "Run", variantSecondary
 		c.reason = d.refuseShellReason(env)
+	case d.primaryIsStop(env):
+		c.label, c.variant = "Stop", variantDestructive
+		c.describe = "Interrupt active turn"
 	case running(env):
 		c.label, c.variant = "Steer", variantSecondary
 		c.reason = sendBlock(env)
@@ -269,56 +422,19 @@ func (d *Dock) refuseShellReason(env frame) string {
 	return ""
 }
 
-func (d *Dock) field(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
-	label := func(gtx layout.Context) layout.Dimensions {
-		st := textStyle{face: platform.TitleFace, weight: theme.WeightControl, size: theme.SizeSmall, leading: theme.LeadingTight, color: look.palette.Text}
-		return drawText(gtx, env.Shaper, st, d.label())
-	}
-	box := func(gtx layout.Context) layout.Dimensions { return d.fieldBox(gtx, env, look) }
-	return column(gtx, theme.Space2, label, box)
-}
-
-func (d *Dock) fieldBox(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
-	primary := d.primaryControl(env)
-	inset := layout.Inset{Top: unit.Dp(theme.Space2), Right: unit.Dp(theme.Space2), Bottom: unit.Dp(theme.Space2), Left: unit.Dp(theme.Space5)}
-	gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, dp(gtx, theme.FieldHeight))
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle, Spacing: layout.SpaceBetween}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return d.editorView(gtx, env, look) }),
-				layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space3)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return primary.layout(gtx, env.Shaper, look.palette, look.point)
-				}),
-			)
-		})
-	})
-	bounds := image.Rectangle{Max: dims.Size}
-	radius := dp(gtx, theme.RadiusField)
-	giodraw.FillRRect(gtx, look.palette.Surface, bounds, radius)
-	edge := look.palette.Strong
-	if d.noticeText(env) != "" {
-		edge = look.palette.FailedText
-	}
-	giodraw.StrokeRRect(gtx, edge, bounds, radius, dp(gtx, theme.BorderWidth))
-	call.Add(gtx.Ops)
-	if gtx.Focused(d.editor.Tag()) {
-		focusRing(gtx, look.palette.Text, dims.Size, radius)
-	}
-	return dims
-}
-
 func (d *Dock) editorView(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	gtx.Constraints.Min.Y = 0
-	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, dp(gtx, theme.FieldHeight)*fieldGrowth)
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+	gtx.Constraints.Min.Y = chrome.Dp(gtx, theme.TagHeight)
+	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, chrome.Dp(gtx, theme.FieldHeight)*fieldGrowth)
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
 		return d.editor.Layout(gtx, platform.EditorStyle{
-			Shaper:    env.Shaper,
-			Font:      giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
-			Size:      unit.Sp(theme.InputTextSize),
-			Text:      giodraw.Material(gtx, look.palette.Text),
-			Selection: giodraw.Material(gtx, look.palette.Line),
+			Shaper:          env.Shaper,
+			Font:            giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
+			Size:            unit.Sp(theme.InputTextSize),
+			Text:            chrome.Material(gtx, look.palette.Text),
+			Selection:       chrome.Material(gtx, look.palette.Line),
+			Placeholder:     d.placeholder(),
+			PlaceholderText: chrome.Material(gtx, look.palette.Dim),
 		})
 	})
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
@@ -331,26 +447,8 @@ func (d *Dock) editorView(gtx layout.Context, env frame, look dockLook) layout.D
 }
 
 func (d *Dock) recordEditor(gtx layout.Context, size image.Point, env frame) {
-	n := platform.SemanticNode{ID: "message", Role: platform.RoleTextField, Name: d.label(), Description: d.help(gtx, env), Placeholder: "Write a message", Action: "edit"}
+	n := platform.SemanticNode{ID: "message", Role: platform.RoleTextField, Name: d.label(), Description: d.help(gtx, env), Placeholder: d.placeholder(), Action: "edit"}
 	access.Add(gtx, image.Rectangle{Max: size}, n, access.Actions{Editor: d.editor, Rejected: func(err error) { d.notice.fail(rejectionText(err)) }})
-}
-
-func (d *Dock) actions(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
-	var items []layout.Widget
-	add := func(c control) {
-		items = append(items, func(gtx layout.Context) layout.Dimensions { return c.layout(gtx, env.Shaper, look.palette, look.point) })
-	}
-	if d.host.PickImages != nil {
-		add(control{click: &d.ui.attach, label: "Attach image", variant: variantQuiet, reason: d.attachBlock(env)})
-	}
-	if imagesRefused(env, d.draft.chips) {
-		add(control{click: &d.ui.correct, label: "Change model", describe: string(errImagesRefused), variant: variantSecondary})
-	}
-	if running(env) {
-		add(control{click: &d.ui.queue, label: "Queue follow-up", variant: variantQuiet, reason: sendBlock(env)})
-		add(control{click: &d.ui.interrupt, label: "Interrupt", variant: variantDestructive})
-	}
-	return flow(gtx, theme.Space3, items...)
 }
 
 func (d *Dock) attachBlock(env frame) string {

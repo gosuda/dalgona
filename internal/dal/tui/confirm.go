@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -31,9 +32,11 @@ type confirmation struct {
 	lines   []string
 	action  string
 	scroll  int
+	armedAt time.Time
 }
 
 func (m *model) openConfirm(c confirmation) {
+	c.armedAt = m.now()
 	m.confirm = &c
 	m.input.field = textField{}
 }
@@ -85,7 +88,7 @@ func (m *model) confirmPanel() panelView {
 }
 
 func (m *model) confirmBody(c *confirmation) []string {
-	width := max(1, panelRowWidth(&m.screen)-panelRailCells-panelMarkerCells)
+	width := panelBodyWidth(&m.screen)
 	if c.kind != confirmRevert && c.kind != confirmRewind {
 		body := make([]string, 0, len(c.lines))
 		for _, line := range c.lines {
@@ -110,10 +113,16 @@ func (m *model) confirmKey(key string) tea.Cmd {
 	}
 	switch key {
 	case "enter":
+		if !m.decisionArmed(m.confirm.armedAt) {
+			return nil
+		}
 		c := *m.confirm
 		m.confirm = nil
 		return m.confirmed(c)
 	case "esc":
+		if !m.decisionArmed(m.confirm.armedAt) {
+			return nil
+		}
 		m.confirm = nil
 	}
 	return nil

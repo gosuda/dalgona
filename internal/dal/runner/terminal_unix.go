@@ -81,9 +81,9 @@ func setWindowSize(master *os.File, columns, rows int) error {
 	if err != nil {
 		return fmt.Errorf("runner: pty control: %w", err)
 	}
-	size := &unix.Winsize{Col: uint16(min(columns, 0xffff)), Row: uint16(min(rows, 0xffff))} //nolint:gosec // bounded to uint16 by min
+	size := &unix.Winsize{Col: uint16(min(columns, 0xffff)), Row: uint16(min(rows, 0xffff))}
 	var ioctlErr error
-	if err := conn.Control(func(fd uintptr) { ioctlErr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, size) }); err != nil { //nolint:gosec // a descriptor always fits in int
+	if err := conn.Control(func(fd uintptr) { ioctlErr = unix.IoctlSetWinsize(int(fd), unix.TIOCSWINSZ, size) }); err != nil {
 		return fmt.Errorf("runner: pty control: %w", err)
 	}
 	if ioctlErr != nil {

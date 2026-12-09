@@ -36,11 +36,11 @@ func TestRenameSetsTheExactTitleOnlyThroughTheThreadsEndpoint(t *testing.T) {
 	r := renameRig(t)
 	p := r.panels.Rename
 	r.mustShow("Current title: Remote name")
-	r.daemon.on(methodThreadName, func(call) (any, error) { return struct{}{}, nil })
+	r.daemon.on(rpc.MethodThreadNameSet, func(call) (any, error) { return struct{}{}, nil })
 	r.typeInto(p, "New title", "Fresh  title ✓")
 	r.click(p, "Rename")
 	r.settle(p, &p.work)
-	sent := r.daemon.sent(methodThreadName)
+	sent := r.daemon.sent(rpc.MethodThreadNameSet)
 	if len(sent) != 1 {
 		t.Fatalf("thread/name/set sent %d times, want 1", len(sent))
 	}
@@ -59,7 +59,7 @@ func TestRenameSetsTheExactTitleOnlyThroughTheThreadsEndpoint(t *testing.T) {
 func TestRenameFailureKeepsTheProposedTitle(t *testing.T) {
 	r := renameRig(t)
 	p := r.panels.Rename
-	r.daemon.on(methodThreadName, func(call) (any, error) { return nil, rpc.NativeKind(rpc.ErrorInvalidParams) })
+	r.daemon.on(rpc.MethodThreadNameSet, func(call) (any, error) { return nil, rpc.NativeKind(rpc.ErrorInvalidParams) })
 	r.typeInto(p, "New title", "Proposed")
 	r.click(p, "Rename")
 	r.settle(p, &p.work)
@@ -81,7 +81,7 @@ func TestRenameRefusesBlankAndUnchangedTitles(t *testing.T) {
 	}
 	r.click(p, "Rename")
 	r.settle(p, &p.work)
-	if n := len(r.daemon.sent(methodThreadName)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodThreadNameSet)); n != 0 {
 		t.Fatalf("a blank title sent %d renames", n)
 	}
 	r.mustShow("Enter a title.")
@@ -90,8 +90,10 @@ func TestRenameRefusesBlankAndUnchangedTitles(t *testing.T) {
 func TestRenameUnknownOutcomeIsCheckedOnTheSameEndpoint(t *testing.T) {
 	r := renameRig(t)
 	p := r.panels.Rename
-	r.daemon.on(methodThreadName, func(call) (any, error) { return nil, errTransportLost })
-	r.daemon.on(methodOperationRead, func(call) (any, error) { return receipt{State: "succeeded", Method: methodThreadName}, nil })
+	r.daemon.on(rpc.MethodThreadNameSet, func(call) (any, error) { return nil, errTransportLost })
+	r.daemon.on(rpc.MethodOperationRead, func(call) (any, error) {
+		return rpc.OperationRecord{State: "succeeded", Method: rpc.MethodThreadNameSet}, nil
+	})
 	r.typeInto(p, "New title", "Maybe")
 	r.click(p, "Rename")
 	r.settle(p, &p.work)
@@ -101,9 +103,9 @@ func TestRenameUnknownOutcomeIsCheckedOnTheSameEndpoint(t *testing.T) {
 	}
 	r.click(p, "Check outcome")
 	r.settle(p, &p.work)
-	reads := r.daemon.sent(methodOperationRead)
-	renames := r.daemon.sent(methodThreadName)
-	if len(reads) != 1 || reads[0].link.Endpoint != remoteEndpoint || params[operationRead](t, reads[0]).OperationID != renames[0].operation {
+	reads := r.daemon.sent(rpc.MethodOperationRead)
+	renames := r.daemon.sent(rpc.MethodThreadNameSet)
+	if len(reads) != 1 || reads[0].link.Endpoint != remoteEndpoint || params[rpc.OperationParams](t, reads[0]).OperationID != renames[0].operation {
 		t.Fatalf("the receipt read must use the rename's operation id on builder; got %+v", reads)
 	}
 	if r.closed != 1 {
@@ -123,7 +125,7 @@ func archiveRig(t *testing.T, active string) *rig {
 func TestArchiveWaitsForTheRunningTurnAndOffersStop(t *testing.T) {
 	r := archiveRig(t, "turn-1")
 	p := r.panels.Archive
-	r.daemon.on(methodRemoteStatus, func(call) (any, error) { return remoteStatus{}, nil })
+	r.daemon.on(rpc.MethodRemoteStatus, func(call) (any, error) { return rpc.RemoteStatusResult{}, nil })
 	p.Opened(shell.Route{Panel: "archive", Thread: remoteThread})
 	r.settle(p, &p.work)
 	if !r.button("Archive").Desc.Disabled {
@@ -136,7 +138,7 @@ func TestArchiveWaitsForTheRunningTurnAndOffersStop(t *testing.T) {
 	}
 	r.click(p, "Archive")
 	r.settle(p, &p.work)
-	if n := len(r.daemon.sent(methodThreadArchive)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodThreadArchive)); n != 0 {
 		t.Fatalf("a running thread was archived %d times", n)
 	}
 }
@@ -144,27 +146,27 @@ func TestArchiveWaitsForTheRunningTurnAndOffersStop(t *testing.T) {
 func TestArchiveDisclosesTheLastBoxAndPullsBeforeArchiving(t *testing.T) {
 	r := archiveRig(t, "")
 	p := r.panels.Archive
-	r.daemon.on(methodRemoteStatus, func(c call) (any, error) {
-		if params[remoteStatusParams](t, c).ThreadID != "t1" {
+	r.daemon.on(rpc.MethodRemoteStatus, func(c call) (any, error) {
+		if params[rpc.RemoteStatusParams](t, c).ThreadID != "t1" {
 			t.Errorf("remote/status must name the thread")
 		}
-		return remoteStatus{Bindings: []remoteBinding{{ThreadID: "t1", RunnerID: "e2b", BoxID: "box-1", State: "bound", SharedThreadIDs: []string{}}}}, nil
+		return rpc.RemoteStatusResult{Bindings: []rpc.RemoteBinding{{ThreadID: "t1", RunnerID: "e2b", BoxID: "box-1", State: "bound", SharedThreadIDs: []string{}}}}, nil
 	})
-	pullGate := r.daemon.gate(methodRemotePull)
-	r.daemon.on(methodRemotePull, func(call) (any, error) {
-		return remotePull{ChangedPaths: []string{"main.go"}, ConflictPaths: []string{"go.mod"}}, nil
+	pullGate := r.daemon.gate(rpc.MethodRemotePull)
+	r.daemon.on(rpc.MethodRemotePull, func(call) (any, error) {
+		return rpc.RemotePullResult{ChangedPaths: []string{"main.go"}, ConflictPaths: []string{"go.mod"}}, nil
 	})
-	r.daemon.on(methodThreadArchive, func(call) (any, error) { return struct{}{}, nil })
+	r.daemon.on(rpc.MethodThreadArchive, func(call) (any, error) { return struct{}{}, nil })
 	p.Opened(shell.Route{Panel: "archive", Thread: remoteThread})
 	r.settle(p, &p.work)
 	r.mustShow("last thread bound to box box-1")
 	r.mustShow("Applying that diff changes the destination workspace")
 	r.click(p, "Pull files")
-	pulled := waitSent(t, r.daemon, methodRemotePull, 1)
+	pulled := waitSent(t, r.daemon, rpc.MethodRemotePull, 1)
 	op := pulled[0].operation
 	local := client.Link{Endpoint: localEndpoint, Generation: 1}
-	r.hub.Notified(local, methodRemoteProgress, []byte(`{"operationId":"`+op+`","phase":"reading","completed":"9","total":"9"}`))
-	r.hub.Notified(pulled[0].link, methodRemoteProgress, []byte(`{"operationId":"`+op+`","phase":"merging","completed":"1","total":"3"}`))
+	r.hub.Notified(local, rpc.MethodRemoteProgress, []byte(`{"operationId":"`+op+`","phase":"reading","completed":"9","total":"9"}`))
+	r.hub.Notified(pulled[0].link, rpc.MethodRemoteProgress, []byte(`{"operationId":"`+op+`","phase":"merging","completed":"1","total":"3"}`))
 	r.frame(p)
 	r.frame(p)
 	r.mustShow("Pull: merging, 1 of 3")
@@ -175,7 +177,7 @@ func TestArchiveDisclosesTheLastBoxAndPullsBeforeArchiving(t *testing.T) {
 	r.mustShow("Conflicts left in the workspace")
 	r.click(p, "Archive")
 	r.settle(p, &p.work)
-	archived := r.daemon.sent(methodThreadArchive)
+	archived := r.daemon.sent(rpc.MethodThreadArchive)
 	if len(archived) != 1 || archived[0].link.Endpoint != remoteEndpoint || params[rpc.ThreadArchiveParams](t, archived[0]).ThreadID != "t1" {
 		t.Fatalf("archive calls %+v; want one on builder for t1", archived)
 	}
@@ -189,7 +191,7 @@ func checkArchivedPages(t *testing.T, r *rig, p *Archived) {
 	if got := len(p.rows); got != 3 {
 		t.Fatalf("rows after two pages = %d, want 3 unique", got)
 	}
-	lists := r.daemon.sent(methodThreadList)
+	lists := r.daemon.sent(rpc.MethodThreadList)
 	if params[rpc.ThreadListParams](t, lists[len(lists)-1]).Cursor != "c2" {
 		t.Fatal("Load more must send the page cursor")
 	}
@@ -197,8 +199,8 @@ func checkArchivedPages(t *testing.T, r *rig, p *Archived) {
 
 func checkUnarchiveSent(t *testing.T, r *rig, p *Archived) {
 	t.Helper()
-	un := r.daemon.sent(methodThreadUnarchive)
-	if len(un) != 1 || un[0].link.Endpoint != remoteEndpoint || params[threadOnly](t, un[0]).ThreadID != "c" {
+	un := r.daemon.sent(rpc.MethodThreadUnarchive)
+	if len(un) != 1 || un[0].link.Endpoint != remoteEndpoint || params[rpc.ThreadUnarchiveParams](t, un[0]).ThreadID != "c" {
 		t.Fatalf("unarchive calls %+v; want c on builder", un)
 	}
 	if slices.ContainsFunc(p.rows, func(t rpc.Thread) bool { return t.ID == "c" }) {
@@ -210,7 +212,7 @@ func TestArchivedViewPagesFiltersAndUnarchivesWithoutDuplicates(t *testing.T) {
 	r := newRig(t)
 	r.connect(localEndpoint, remoteEndpoint)
 	p := r.panels.Archived
-	r.daemon.onAt(remoteEndpoint, methodThreadList, func(c call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodThreadList, func(c call) (any, error) {
 		got := params[rpc.ThreadListParams](t, c)
 		if !got.Archived || got.Limit != archivedPage {
 			t.Errorf("archived view sent %+v; want archived:true limit:%d", got, archivedPage)
@@ -220,7 +222,7 @@ func TestArchivedViewPagesFiltersAndUnarchivesWithoutDuplicates(t *testing.T) {
 		}
 		return rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "b", Name: "Beta"}, {ID: "c", Name: "Gamma"}}}, nil
 	})
-	r.daemon.on(methodThreadUnarchive, func(call) (any, error) { return struct{}{}, nil })
+	r.daemon.on(rpc.MethodThreadUnarchive, func(call) (any, error) { return struct{}{}, nil })
 	p.Opened(shell.Route{Panel: "archived", Thread: remoteThread})
 	r.settle(p, &p.work)
 	r.click(p, "Load more")
@@ -239,10 +241,10 @@ func TestArchivedViewSwitchesEndpointAndKeepsListsApart(t *testing.T) {
 	r := newRig(t)
 	r.connect(localEndpoint, remoteEndpoint)
 	p := r.panels.Archived
-	r.daemon.onAt(localEndpoint, methodThreadList, func(call) (any, error) {
+	r.daemon.onAt(localEndpoint, rpc.MethodThreadList, func(call) (any, error) {
 		return rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "t1", Name: "Local archived"}}}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodThreadList, func(call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodThreadList, func(call) (any, error) {
 		return rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "t1", Name: "Remote archived"}}}, nil
 	})
 	p.Opened(shell.Route{Panel: "archived", Thread: localThread})
@@ -269,7 +271,7 @@ func waitSent(t *testing.T, d *fakeDaemon, method string, n int) []call {
 func TestRenameRefusedBeforeDispatchIsAFailureNotAnUnknownOutcome(t *testing.T) {
 	r := renameRig(t)
 	p := r.panels.Rename
-	r.daemon.on(methodThreadName, func(call) (any, error) {
+	r.daemon.on(rpc.MethodThreadNameSet, func(call) (any, error) {
 		return nil, fmt.Errorf("endpoint builder is offline: %w", client.ErrStaleLink)
 	})
 	r.typeInto(p, "New title", "Later")

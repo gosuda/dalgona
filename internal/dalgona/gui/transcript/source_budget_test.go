@@ -90,7 +90,6 @@ func holdMarkdownForSave(t *testing.T, h *harness) *document.Document {
 	t.Helper()
 	first := h.tr.panes[h.key].rows[identity(h.key, "u1", "i2")]
 	source := first.doc
-	h.click("Document actions")
 	h.click("Save Markdown")
 	h.frame()
 	if charged := h.tr.loader.heldSourceBytes(); charged != source.ResidentBytes() {

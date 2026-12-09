@@ -146,6 +146,16 @@ func (t theme) paintBold(r role, s string) string {
 	return sgr(append([]string{"1"}, t.codes(r)...)) + s + reset
 }
 
+func (t theme) paintSubtle(s string) string {
+	if !t.known {
+		return s
+	}
+	if t.color {
+		return t.paint(roleFaint, s)
+	}
+	return t.paint(roleDim, s)
+}
+
 func (t theme) liveTag(hue int, s string) string {
 	if !t.known || !t.color {
 		return sgr([]string{"1", "7"}) + s + reset

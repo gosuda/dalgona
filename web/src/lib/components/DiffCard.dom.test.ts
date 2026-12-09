@@ -149,4 +149,27 @@ describe("diff card", () => {
 		expect(style.whiteSpace).toBe("pre-wrap");
 		expect(style.overflowWrap).toBe("anywhere");
 	});
+
+	test("renders side-by-side split rows without an inner scroll container", () => {
+		const change: FileChange = {
+			path: "a.go",
+			kind: "update",
+			diff: "@@ -4,2 +4,2 @@\n keep\n-old\n+new\n",
+			additions: 1,
+			deletions: 1,
+			diffOmitted: false,
+		};
+		const { container } = render(DiffCard, {
+			props: { change, open: true, view: "split" },
+		});
+		const diff = container.querySelector("pre.diff.split");
+		expect(diff).not.toBeNull();
+		const splitRows = container.querySelectorAll(".split-row");
+		expect(splitRows).toHaveLength(2);
+		expect(splitRows[1]?.querySelector("del .code")?.textContent).toBe("old");
+		expect(splitRows[1]?.querySelector("ins .code")?.textContent).toBe("new");
+		const style = getComputedStyle(diff as Element);
+		expect(style.overflowX).toBe("visible");
+		expect(style.overflowY).toBe("visible");
+	});
 });

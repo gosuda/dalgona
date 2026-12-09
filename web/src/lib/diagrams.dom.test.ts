@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { renderDiagram } from "./diagrams";
+import { isDiagramLang, renderDiagram } from "./diagrams";
 
 describe("renderDiagram svg sanitization", () => {
 	test("drops style elements and style attributes", async () => {
@@ -77,5 +77,15 @@ describe("renderDiagram svg sanitization", () => {
 		).toLowerCase();
 		expect(svg.includes(`<${tag}`)).toBe(false);
 		expect(svg.includes("<rect")).toBe(true);
+	});
+});
+
+describe("diagram language guards", () => {
+	test("recognizes supported diagram languages and rejects unknown ones", async () => {
+		expect(isDiagramLang("d2")).toBe(true);
+		expect(isDiagramLang("plain")).toBe(false);
+		await expect(renderDiagram("plain", "a -> b")).rejects.toThrow(
+			"no diagram renderer for plain",
+		);
 	});
 });

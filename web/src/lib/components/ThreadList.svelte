@@ -3,6 +3,10 @@ import StateTag from "#lib/components/StateTag.svelte";
 import { handoffFocus, messageOrTranscript } from "#lib/focus.ts";
 import { threadHue } from "#lib/hue.ts";
 import { type StateKey, stateKey, threadTitle } from "#lib/labels.ts";
+import { oneLine } from "#lib/oneLine.ts";
+import { groupThreadsByProject, isThreadWaiting } from "#lib/sidebar.ts";
+import { clusterDeletion } from "#lib/text/editing.ts";
+import { faultNotices, textFault } from "#lib/text/fields.ts";
 import type { ThreadSummary } from "#lib/types.ts";
 
 interface Props {
@@ -14,11 +18,15 @@ interface Props {
 	disabled: boolean;
 	starting: boolean;
 	waitingThreadIds: ReadonlySet<string>;
+	bubbledWaitingIds?: ReadonlySet<string>;
 	completedThreadIds: ReadonlySet<string>;
 	onNew: () => void;
 	onSelect: (threadId: string) => void;
 	onLoadMore: () => void;
+	onCloseDrawer?: () => void;
 }
+
+const emptySet: ReadonlySet<string> = new Set();
 
 let {
 	threads,
@@ -29,11 +37,40 @@ let {
 	disabled,
 	starting,
 	waitingThreadIds,
+	bubbledWaitingIds = emptySet,
 	completedThreadIds,
 	onNew,
 	onSelect,
 	onLoadMore,
+	onCloseDrawer,
 }: Props = $props();
+
+let filter = $state("");
+let pasteError = $state("");
+let waitingOnly = $state(false);
+
+const filterError = $derived.by(() => {
+	const fault = textFault(filter);
+	return fault === null ? pasteError : faultNotices[fault];
+});
+
+const groups = $derived(
+	groupThreadsByProject(threads, {
+		query: filter,
+		waitingOnly,
+		waitingThreadIds,
+	}),
+);
+
+const visibleCount = $derived(
+	groups.reduce((sum, group) => sum + group.threads.length, 0),
+);
+
+const waitingCount = $derived(
+	threads.filter((thread) => isThreadWaiting(thread, waitingThreadIds)).length,
+);
+
+const filteredActive = $derived(filter.trim() !== "" || waitingOnly);
 
 const dateFormatter = new Intl.DateTimeFormat(undefined, {
 	month: "short",
@@ -41,7 +78,7 @@ const dateFormatter = new Intl.DateTimeFormat(undefined, {
 });
 
 function rowKey(thread: ThreadSummary): StateKey | null {
-	if (waitingThreadIds.has(thread.id)) {
+	if (isThreadWaiting(thread, waitingThreadIds)) {
 		return "awaitingApproval";
 	}
 	const key = stateKey(thread.status, thread.activeFlags);
@@ -49,26 +86,67 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 		? "completed"
 		: key;
 }
+
+function clearFilters(): void {
+	filter = "";
+	pasteError = "";
+	waitingOnly = false;
+}
 </script>
 
-<aside class="sidebar" aria-label="Thread navigation">
+<aside id="sidebar-nav" class="sidebar" aria-label="Thread navigation">
 	<header class="brand">
-		<div>
+		<div class="brand-copy">
 			<p class="eyebrow">Agent workbench</p>
 			<h1>dalgona<span aria-hidden="true">/</span></h1>
 		</div>
-		<button
-			class="quiet"
-			aria-disabled={starting ? "true" : undefined}
-			onclick={() => {
-				if (!starting && connected) onNew();
-			}}
-		>Start thread</button>
+		<div class="brand-actions">
+			<button
+				type="button"
+				class="quiet"
+				aria-disabled={starting ? "true" : undefined}
+				onclick={() => {
+					if (!starting && connected) onNew();
+				}}
+			>Start thread</button>
+			{#if onCloseDrawer !== undefined}
+				<button
+					type="button"
+					class="quiet drawer-close"
+					onclick={onCloseDrawer}
+				>Close</button>
+			{/if}
+		</div>
 	</header>
+
+	<div class="sidebar-triage">
+		<input
+			type="search"
+			class="sidebar-filter"
+			bind:value={filter}
+			placeholder="Filter threads"
+			aria-label="Filter sidebar threads"
+			aria-invalid={filterError === "" ? undefined : "true"}
+			oninput={() => (pasteError = "")}
+			{@attach oneLine((message) => (pasteError = message))}
+			{@attach clusterDeletion}
+		/>
+		<button
+			type="button"
+			class={waitingOnly ? "waiting-toggle" : "quiet waiting-toggle"}
+			aria-pressed={waitingOnly ? "true" : "false"}
+			onclick={() => (waitingOnly = !waitingOnly)}
+		>
+			Waiting{#if waitingCount > 0}<span class="waiting-badge">{waitingCount}</span>{/if}
+		</button>
+	</div>
+	{#if filterError !== ""}
+		<p class="filter-error">{filterError}</p>
+	{/if}
 
 	<div class="thread-heading">
 		<h2>Threads</h2>
-		<span class="count">{threads.length}</span>
+		<span class="count">{visibleCount}</span>
 	</div>
 
 	<p class="loading">{loading ? "Loading threads…" : ""}</p>
@@ -83,53 +161,81 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 			<p>No threads yet</p>
 			<p>Start a thread to give the agent a task.</p>
 		</div>
+	{:else if !loading && visibleCount === 0 && filteredActive}
+		<div class="empty">
+			<p>{waitingOnly ? "No threads waiting" : "No matching threads"}</p>
+			<p>Waiting threads always remain visible when active.</p>
+			<button type="button" class="quiet clear-filter" onclick={clearFilters}>
+				Clear filter
+			</button>
+		</div>
 	{:else}
 		<nav aria-label="Conversation threads">
-			<ul>
-				{#each threads as thread (thread.id)}
-					{@const key = rowKey(thread)}
-					<li>
-						<button
-							class="thread"
-							aria-current={thread.id === activeId ? "true" : undefined}
-							disabled={disabled || starting}
-							onclick={() => onSelect(thread.id)}
-						>
-							<span class="thread-topline">
-								<span class="name">
-									<span
-										class="hue-dot"
-										data-hue={threadHue(thread.id)}
-										aria-hidden="true"
-									></span>
-									<strong class="title">{threadTitle(thread)}</strong>
-								</span>
-							</span>
-							{#if thread.preview && thread.preview !== threadTitle(thread)}
-								<span class="preview prose">{thread.preview}</span>
-							{/if}
-							<span class="meta">
-								<span class="state-line">
-									{#if key === null}
-										<span>{thread.status}</span>
-									{:else}
-										<StateTag state={key} />
+			{#each groups as group (group.key)}
+				<section class="project-group" aria-label={group.label}>
+					<div class="project-head">
+						<h3 class="project-name" title={group.cwd || group.label}>{group.label}</h3>
+						<span class="project-count">{group.threads.length}</span>
+					</div>
+					<ul>
+						{#each group.threads as thread (thread.id)}
+							{@const key = rowKey(thread)}
+							{@const waiting = isThreadWaiting(thread, waitingThreadIds)}
+							{@const bubbled = waiting && bubbledWaitingIds.has(thread.id)}
+							<li>
+								<button
+									type="button"
+									class="thread"
+									aria-current={thread.id === activeId ? "true" : undefined}
+									data-attention={waiting ? "true" : undefined}
+									disabled={disabled || starting}
+									onclick={() => onSelect(thread.id)}
+								>
+									<span class="thread-topline">
+										<span class="name">
+											<span
+												class="hue-dot"
+												data-hue={threadHue(thread.id)}
+												aria-hidden="true"
+											></span>
+											<strong class="title">{threadTitle(thread)}</strong>
+										</span>
+									</span>
+									{#if thread.preview && thread.preview !== threadTitle(thread)}
+										<span class="preview prose">{thread.preview}</span>
 									{/if}
-									<time datetime={new Date(thread.updatedAt * 1000).toISOString()}>
-										{dateFormatter.format(new Date(thread.updatedAt * 1000))}
-									</time>
-								</span>
-								<span>{thread.model ?? "Default model"}</span>
-							</span>
-						</button>
-					</li>
-				{/each}
-			</ul>
+									<span class="meta">
+										<span class="state-line">
+											{#if key === null}
+												<span>{thread.status}</span>
+											{:else}
+												<StateTag state={key} />
+											{/if}
+											{#if waiting}
+												<span class="attention-cue">
+													{bubbled ? "Subagent waiting" : "Needs attention"}
+												</span>
+											{/if}
+											<time datetime={new Date(thread.updatedAt * 1000).toISOString()}>
+												{dateFormatter.format(new Date(thread.updatedAt * 1000))}
+											</time>
+										</span>
+										<span>{thread.model ?? "Default model"}</span>
+									</span>
+								</button>
+							</li>
+						{/each}
+					</ul>
+				</section>
+			{/each}
 			{#if hasMore}
 				<button
-					type="button" class="quiet"
+					type="button"
+					class="quiet"
 					aria-disabled={loading || !connected ? "true" : undefined}
-					onclick={() => { if (!loading && connected) onLoadMore(); }}
+					onclick={() => {
+						if (!loading && connected) onLoadMore();
+					}}
 					{@attach handoffFocus(messageOrTranscript, { preventScroll: true })}
 				>Load more threads</button>
 			{/if}
@@ -139,37 +245,54 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 
 <style>
 	.sidebar {
+		display: flex;
+		flex-direction: column;
 		min-width: 0;
 		min-height: 0;
-		overflow-y: auto;
-		overscroll-behavior: contain;
-		padding: var(--space-6) var(--space-4);
+		overflow: hidden;
+		padding: var(--space-5) var(--space-4);
 		background: var(--tone);
-		border-inline-end: 1px solid var(--line);
+		border-inline-end: var(--border-width) solid var(--line);
 	}
 
 	.brand {
 		display: flex;
+		flex: none;
 		align-items: end;
 		justify-content: space-between;
-		gap: var(--space-3);
-		margin-block-end: var(--space-8);
+		gap: var(--space-2);
+		margin-block-end: var(--space-4);
+	}
+
+	.brand-copy {
+		min-width: 0;
+	}
+
+	.brand-actions {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		flex: none;
+	}
+
+	.drawer-close {
+		display: none;
 	}
 
 	.eyebrow {
 		margin: 0 0 var(--space-1);
 		color: var(--dim);
 		font-size: var(--size-caption);
-		font-weight: 600;
-		letter-spacing: 0.05em;
+		font-weight: var(--weight-title);
+		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
 	}
 
 	h1 {
 		margin: 0;
 		font-size: var(--size-title);
-		font-weight: 650;
-		letter-spacing: -0.02em;
+		font-weight: var(--weight-control);
+		letter-spacing: var(--tracking-display);
 		line-height: 1.1;
 	}
 
@@ -178,11 +301,53 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 		margin-inline-start: var(--space-1);
 	}
 
+	.sidebar-triage {
+		display: flex;
+		flex: none;
+		align-items: center;
+		gap: var(--space-2);
+		margin-block-end: var(--space-3);
+		min-width: 0;
+	}
+
+	.sidebar-filter {
+		flex: 1 1 0;
+		min-width: 0;
+		min-height: var(--control-height);
+		padding: var(--space-1) var(--space-3);
+		border: var(--border-width) solid var(--strong);
+		border-radius: var(--radius-control);
+		background: var(--surface);
+		color: var(--text);
+	}
+
+	.sidebar-filter[aria-invalid="true"] {
+		border-color: var(--failed-text);
+	}
+
+	.waiting-toggle {
+		flex: none;
+		gap: var(--space-1);
+	}
+
+	.waiting-badge {
+		font-variant-numeric: tabular-nums;
+		color: var(--accent-text);
+	}
+
+	.filter-error {
+		flex: none;
+		margin: 0 0 var(--space-2);
+		color: var(--failed-text);
+		font-size: var(--size-caption);
+	}
+
 	.thread-heading {
 		display: flex;
+		flex: none;
 		align-items: baseline;
 		justify-content: space-between;
-		border-block-end: 1px solid var(--line);
+		border-block-end: var(--border-width) solid var(--line);
 		padding-block-end: var(--space-2);
 	}
 
@@ -190,8 +355,8 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 		margin: 0;
 		color: var(--dim);
 		font-size: var(--size-caption);
-		font-weight: 600;
-		letter-spacing: 0.05em;
+		font-weight: var(--weight-title);
+		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
 	}
 
@@ -202,10 +367,51 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 	}
 
 	.loading {
-		min-height: 1.5em;
+		flex: none;
+		min-height: 1.25em;
 		margin: var(--space-2) 0;
 		color: var(--dim);
 		font-size: var(--size-caption);
+	}
+
+	nav {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		overscroll-behavior: contain;
+	}
+
+	.project-group {
+		margin-block-end: var(--space-4);
+	}
+
+	.project-head {
+		display: flex;
+		align-items: baseline;
+		justify-content: space-between;
+		gap: var(--space-2);
+		margin-block-end: var(--space-1);
+		padding-inline: var(--space-2);
+	}
+
+	.project-name {
+		margin: 0;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--dim);
+		font-family: var(--face-mono);
+		font-size: var(--size-caption);
+		font-weight: var(--weight-title);
+		letter-spacing: var(--tracking-caption);
+	}
+
+	.project-count {
+		flex: none;
+		color: var(--dim);
+		font-size: var(--size-caption);
+		font-variant-numeric: tabular-nums;
 	}
 
 	ul {
@@ -235,17 +441,23 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 		opacity: 0.55;
 	}
 
-	.thread[aria-current="true"] {
-		border-inline-start-width: 2px;
+	.thread[data-attention="true"] {
+		border-inline-start: var(--selection-bar-width) solid var(--accent-text);
 		padding-inline-start: var(--space-3);
-		background: var(--tone);
+		background: var(--surface);
+	}
+
+	.thread[aria-current="true"] {
+		border-inline-start: var(--selection-bar-width) solid var(--text);
+		padding-inline-start: var(--space-3);
+		background: var(--surface);
 	}
 
 	.thread[aria-current="true"] .title {
 		font-weight: var(--weight-strong);
 	}
 
-	@media (hover: hover) {
+	@media (hover: hover) and (pointer: fine) {
 		.thread[aria-current="true"]:not(:disabled):hover {
 			border-color: transparent;
 			border-inline-start-color: var(--text);
@@ -276,8 +488,8 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 
 	.hue-dot {
 		flex: none;
-		width: 8px;
-		height: 8px;
+		width: var(--thread-dot-size);
+		height: var(--thread-dot-size);
 		border-radius: 50%;
 		background: var(--point);
 	}
@@ -286,7 +498,7 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 		min-width: 0;
 		overflow-wrap: anywhere;
 		font-size: var(--size-small);
-		font-weight: 650;
+		font-weight: var(--weight-control);
 		line-height: 1.4;
 	}
 
@@ -295,7 +507,7 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 	.preview {
 		color: var(--dim);
 		font-size: var(--size-caption);
-		font-weight: 400;
+		font-weight: var(--weight-text);
 		min-width: 0;
 		overflow-wrap: anywhere;
 	}
@@ -308,8 +520,16 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 	.state-line {
 		display: flex;
 		align-items: baseline;
+		flex-wrap: wrap;
 		gap: var(--space-2);
 		min-width: 0;
+	}
+
+	.attention-cue {
+		color: var(--accent-text);
+		font-size: var(--size-caption);
+		font-weight: var(--weight-title);
+		letter-spacing: var(--tracking-caption);
 	}
 
 	.preview {
@@ -335,28 +555,24 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 
 	.empty p:first-child {
 		color: var(--text);
-		font-weight: 650;
+		font-weight: var(--weight-control);
 	}
 
 	.empty p + p {
 		margin-block-start: var(--space-1);
 	}
 
+	.clear-filter {
+		margin-block-start: var(--space-3);
+	}
+
 	@media (max-width: 52rem) {
 		.sidebar {
-			border-inline-end: 0;
-			border-block-end: 1px solid var(--line);
 			padding: var(--space-4);
 		}
 
-		nav {
-			max-height: 18rem;
-			overflow-y: auto;
-			overscroll-behavior: contain;
-		}
-
-		.brand {
-			margin-block-end: var(--space-4);
+		.drawer-close {
+			display: inline-flex;
 		}
 	}
 </style>

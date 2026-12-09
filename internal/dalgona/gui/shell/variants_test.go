@@ -7,6 +7,7 @@ import (
 	"image"
 	"slices"
 	"testing"
+	"time"
 
 	"gioui.org/unit"
 
@@ -57,17 +58,39 @@ func checkVariant(t *testing.T, name theme.Name, sp float32, moving bool, size i
 	h.shell.Show(state.ThreadKey{Endpoint: local, Thread: "thread-0"})
 	h.settle(v)
 	window := image.Rectangle{Max: size}
-	checkVariantChrome(t, h, size)
+	narrow := size.X <= int(theme.ShellStackWidth)
+	checkVariantChrome(t, h, size, !narrow)
 	if dock := h.region(dockLabel); dock.Max.Y != size.Y || dock.Dy() == 0 || !dock.In(window) {
 		t.Errorf("dock %v must end at the bottom of the %v window", dock, size)
 	}
+	if narrow {
+		h.click(v, sidebarToggleLabel)
+		h.now = h.now.Add(theme.MotionEnter + time.Millisecond)
+		h.settle(v)
+		checkVariantNav(t, h)
+	}
 	if nav := h.region(navigationLabel); nav.Min != (image.Point{}) || !nav.In(window) {
 		t.Errorf("navigation %v must start at the window origin inside %v", nav, size)
+	}
+	if narrow {
+		h.click(v, sidebarCollapseLabel)
+		h.now = h.now.Add(theme.MotionEnter + time.Millisecond)
+		h.settle(v)
 	}
 	if h.animating() != moving {
 		t.Errorf("a running turn requests frames = %v with motion allowed = %v", h.animating(), moving)
 	}
 	checkVariantDetails(t, h, v, size)
+}
+
+func checkVariantNav(t *testing.T, h *harness) {
+	t.Helper()
+	labels := h.labels()
+	for _, want := range []string{"local, Connected", "lab, Offline"} {
+		if !slices.Contains(labels, want) {
+			t.Errorf("drawer lacks %q: %v", want, labels)
+		}
+	}
 }
 
 func checkVariantDetails(t *testing.T, h *harness, v *state.View, size image.Point) {
@@ -83,10 +106,14 @@ func checkVariantDetails(t *testing.T, h *harness, v *state.View, size image.Poi
 	}
 }
 
-func checkVariantChrome(t *testing.T, h *harness, size image.Point) {
+func checkVariantChrome(t *testing.T, h *harness, size image.Point, withNav bool) {
 	t.Helper()
 	labels := h.labels()
-	for _, want := range []string{"Working", "local, Connected", "lab, Offline", "The queue is full"} {
+	wants := []string{"Working", "The queue is full"}
+	if withNav {
+		wants = append(wants, "local, Connected", "lab, Offline")
+	}
+	for _, want := range wants {
 		if !slices.Contains(labels, want) {
 			t.Errorf("no %q: %v", want, labels)
 		}

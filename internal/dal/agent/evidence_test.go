@@ -92,13 +92,14 @@ func (d deliverFake) Run(_ context.Context, call tool.Call, env tool.Env) (tool.
 }
 
 type probeFake struct {
-	name string
-	of   string
-	log  *evidenceLog
+	name   string
+	of     string
+	log    *evidenceLog
+	serial bool
 }
 
 func (p probeFake) Spec() tool.Spec {
-	return tool.Spec{Name: p.name, Description: "checks a delivered reference", Schema: jsontext.Value(`{"type":"object"}`)}
+	return tool.Spec{Name: p.name, Description: "checks a delivered reference", Schema: jsontext.Value(`{"type":"object"}`), Serial: p.serial}
 }
 
 func (p probeFake) Class() tool.Class { return tool.ClassRead }
@@ -173,7 +174,7 @@ func TestEvidenceCutoffFollowsJournaledRequest(t *testing.T) {
 	log := newEvidenceLog()
 	h := evidenceHarness(t,
 		deliverFake{name: "deliver", class: tool.ClassRead, log: log},
-		probeFake{name: "probe", of: "d1", log: log},
+		probeFake{name: "probe", of: "d1", log: log, serial: true},
 	)
 	thread, events := runEvidence(t, h,
 		calls(call{id: "d1", name: "deliver", args: `{}`}),
@@ -231,7 +232,7 @@ func TestParallelCallsShareCutoff(t *testing.T) {
 	log := newEvidenceLog()
 	h := evidenceHarness(t,
 		deliverFake{name: "deliver", class: tool.ClassRead, log: log},
-		probeFake{name: "probe", of: "d1", log: log},
+		probeFake{name: "probe", of: "d1", log: log, serial: true},
 	)
 	_, events := runEvidence(t, h,
 		calls(call{id: "d1", name: "deliver", args: `{}`}, call{id: "p1", name: "probe", args: `{}`}),

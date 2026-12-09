@@ -5,17 +5,21 @@ package composer
 import (
 	"image"
 
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
-	"gioui.org/op/clip"
-	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
+)
+
+const (
+	choiceRowEstimate = 34
+	choiceVisibleRows = 6
 )
 
 type listRow struct {
@@ -27,6 +31,7 @@ type listRow struct {
 type choiceList struct {
 	clicks []widget.Clickable
 	list   layout.List
+	bar    chrome.Scrollbar
 	active int
 }
 
@@ -48,21 +53,16 @@ func (c *choiceList) layout(gtx layout.Context, look dockLook, label string, row
 		c.active = active
 		c.list.ScrollTo(active)
 	}
+	rowH := chrome.Dp(gtx, choiceRowEstimate)
+	peekCap := rowH*choiceVisibleRows + rowH/2
 	gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-	gtx.Constraints.Max.Y = max(dp(gtx, theme.ControlHeight), gtx.Constraints.Max.Y/2)
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-		return c.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, max(chrome.Dp(gtx, theme.ControlHeight), peekCap))
+	return chrome.Card(gtx, look.theme, theme.RadiusCard, func(gtx layout.Context) layout.Dimensions {
+		semantic.LabelOp(label).Add(gtx.Ops)
+		return c.bar.LayoutList(gtx, look.palette, &c.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 			return access.Scope(gtx, access.Path("suggestions", label), func(gtx layout.Context) layout.Dimensions { return c.row(gtx, look, rows[i], i) })
 		})
 	})
-	bounds := image.Rectangle{Max: dims.Size}
-	radius := dp(gtx, theme.RadiusCard)
-	defer clip.UniformRRect(bounds, radius).Push(gtx.Ops).Pop()
-	semantic.LabelOp(label).Add(gtx.Ops)
-	paint.Fill(gtx.Ops, look.palette.Surface)
-	call.Add(gtx.Ops)
-	giodraw.StrokeRRect(gtx, look.palette.Line, bounds, radius, dp(gtx, theme.BorderWidth))
-	return dims
 }
 
 func (c *choiceList) row(gtx layout.Context, look dockLook, r listRow, i int) layout.Dimensions {
@@ -74,24 +74,31 @@ func (c *choiceList) row(gtx layout.Context, look dockLook, r listRow, i int) la
 		semantic.SelectedOp(active).Add(gtx.Ops)
 		semantic.EnabledOp(r.reason == "").Add(gtx.Ops)
 		inset := layout.Inset{Top: unit.Dp(theme.Space2), Bottom: unit.Dp(theme.Space2), Left: unit.Dp(theme.Space3), Right: unit.Dp(theme.Space3)}
-		call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
 			return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return flow(gtx, theme.Space3,
 					func(gtx layout.Context) layout.Dimensions {
 						st := small(p.Text)
-						st.face, st.weight = platform.CodeFace, theme.WeightStrong
-						return drawText(gtx, look.shaper, st, r.primary)
+						st.Face, st.Weight, st.Tracking = platform.CodeFace, theme.WeightStrong, 0
+						return chrome.PaintText(gtx, look.shaper, st, r.primary)
 					},
 					func(gtx layout.Context) layout.Dimensions {
-						return drawText(gtx, look.shaper, small(p.Dim), rowDescription(r))
+						return chrome.PaintText(gtx, look.shaper, small(p.Dim), rowDescription(r))
 					},
 				)
 			})
 		})
 		size := image.Pt(gtx.Constraints.Max.X, dims.Size.Y)
-		if active {
-			paint.FillShape(gtx.Ops, p.Tone, clip.Rect{Max: size}.Op())
-			paint.FillShape(gtx.Ops, p.Text, clip.Rect{Max: image.Pt(dp(gtx, theme.SelectionBarWidth), size.Y)}.Op())
+		box := image.Rectangle{Max: size}
+		switch {
+		case active:
+			chrome.FillRect(gtx, p.Tone, box)
+			chrome.FillRect(gtx, p.Text, image.Rectangle{Max: image.Pt(chrome.Dp(gtx, theme.SelectionBarWidth), size.Y)})
+		case r.reason == "" && c.clicks[i].Hovered():
+			chrome.RowHover(gtx, p, box, 0, false)
+		}
+		if r.reason == "" {
+			chrome.Cursor(gtx, box, pointer.CursorPointer)
 		}
 		call.Add(gtx.Ops)
 		c.registerChoice(gtx, size, r, i)

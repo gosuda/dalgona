@@ -3,20 +3,24 @@
 package shell
 
 import (
+	"cmp"
 	"fmt"
 	"image"
 	"math"
 	"slices"
 	"strings"
 
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/text"
+	"gioui.org/unit"
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -82,9 +86,9 @@ type bandValues struct {
 func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	ep, _ := endpointOf(v, tv.Key.Endpoint)
 	hidden := ep.StatusHide
-	model := cmpOr(tv.Model, tv.Thread.Model)
+	model := cmp.Or(tv.Model, tv.Thread.Model)
 	b := bandValues{model: model, live: tv.Live, cwd: tv.Thread.Cwd, detailOf: map[bandID]string{}}
-	b.detailOf[bandModel] = "model " + cmpOr(model, "default")
+	b.detailOf[bandModel] = "model " + cmp.Or(model, "default")
 	add := func(it bandItem, ok bool) {
 		if ok && !slices.Contains(hidden, bandNames[it.id]) {
 			b.items = append(b.items, it)
@@ -92,7 +96,7 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 		}
 	}
 	add(effortItem(ep.Models, model, tv.Effort))
-	add(bandItem{id: bandApproval, glyph: cmpOr(approvalGlyphs[tv.Approval], tv.Approval), label: "Approval " + tv.Approval, detail: "approval " + tv.Approval}, tv.Approval != "")
+	add(bandItem{id: bandApproval, glyph: cmp.Or(approvalGlyphs[tv.Approval], tv.Approval), label: "Approval " + tv.Approval, detail: "approval " + tv.Approval}, tv.Approval != "")
 	add(sandboxItem(tv.Sandbox), tv.Sandbox != "")
 	add(folderItem(tv.Thread.Cwd))
 	add(bandItem{id: bandQueue, glyph: glyphQueue, label: queueLabel(queued), count: fmt.Sprint(queued), detail: queueLabel(queued)}, queued > 0)
@@ -101,22 +105,13 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	return b
 }
 
-func cmpOr(values ...string) string {
-	for _, s := range values {
-		if s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
 func effortItem(models []rpc.Model, model, effort string) (bandItem, bool) {
 	i := slices.IndexFunc(models, func(m rpc.Model) bool { return m.ID == model || m.Model == model })
 	if i < 0 {
 		return bandItem{}, false
 	}
 	levels := models[i].SupportedReasoningEfforts
-	effort = cmpOr(effort, models[i].DefaultReasoningEffort)
+	effort = cmp.Or(effort, models[i].DefaultReasoningEffort)
 	rank := slices.IndexFunc(levels, func(o rpc.ReasoningEffortOption) bool { return o.ReasoningEffort == effort })
 	if len(levels) < 2 || rank < 0 {
 		return bandItem{}, false
@@ -183,94 +178,189 @@ func (b bandValues) details() []string {
 }
 
 type band struct {
-	model widget.Clickable
-	items [bandItemCount]widget.Clickable
+	model        widget.Clickable
+	modelTip     chrome.Tooltip
+	items        [bandItemCount]widget.Clickable
+	tips         [bandItemCount]chrome.Tooltip
+	folderOpen   bool
+	folderCopy   widget.Clickable
+	folderStatus widget.Clickable
+	folderText   widget.Selectable
 }
 
-func (b *band) update(gtx layout.Context, values bandValues, open func(string, *widget.Clickable)) {
+func (b *band) update(gtx layout.Context, s *Shell, values bandValues, open func(string, *widget.Clickable)) {
 	if b.model.Clicked(gtx) && values.live {
+		b.folderOpen = false
 		open(modelRoute, &b.model)
 	}
+	b.updateFolderPopover(gtx, s, values, open)
 	for _, it := range values.items {
 		if b.items[it.id].Clicked(gtx) {
-			open(statusRoute, &b.items[it.id])
+			b.clickItem(s, values, it.id, open)
 		}
 	}
+}
+
+func (b *band) updateFolderPopover(gtx layout.Context, s *Shell, values bandValues, open func(string, *widget.Clickable)) {
+	if !b.folderOpen {
+		return
+	}
+	if b.folderCopy.Clicked(gtx) && values.cwd != "" {
+		b.folderOpen = false
+		if err := platform.WriteText(gtx.Source, values.cwd); err == nil {
+			s.notices.transient("Copied folder path", gtx.Now)
+		} else {
+			s.notices.local("Could not copy folder path: "+err.Error(), state.NoticeError)
+		}
+	}
+	if b.folderStatus.Clicked(gtx) {
+		b.folderOpen = false
+		open(statusRoute, &b.items[bandFolder])
+	}
+}
+
+func (b *band) clickItem(s *Shell, values bandValues, id bandID, open func(string, *widget.Clickable)) {
+	if id == bandFolder && values.cwd != "" {
+		b.folderOpen = !b.folderOpen
+		s.menu.open, s.apps.open = false, false
+		return
+	}
+	b.folderOpen = false
+	open(statusRoute, &b.items[id])
 }
 
 func (b *band) layout(gtx layout.Context, s *Shell, name theme.Name, values bandValues, compact bool) layout.Dimensions {
 	model := func(gtx layout.Context) layout.Dimensions {
 		s.focus.drawn(gtx, &b.model)
-		return b.modelButton(gtx, s.shaper, name, values)
+		return b.modelButton(gtx, s.shaper, name, s.still, values)
 	}
 	item := func(it bandItem) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			s.focus.drawn(gtx, &b.items[it.id])
-			return b.itemWidget(s.shaper, name, it)(gtx)
+			return b.itemWidget(s, name, values, it, !compact)(gtx)
 		}
 	}
 	if compact {
 		width := gtx.Constraints.Max.X
 		widgets := []layout.Widget{model}
 		for _, it := range values.items {
-			if drop, ok := bandDrops[it.id]; !ok || width > dp(gtx, drop) {
+			if drop, ok := bandDrops[it.id]; !ok || width > chrome.Dp(gtx, drop) {
 				widgets = append(widgets, item(it))
 			}
 		}
 		return wrapRow(gtx, theme.Space3, widgets...)
 	}
-	rows := [][]layout.Widget{{model}, nil, nil}
+	widgets := make([]layout.Widget, 0, len(values.items)+1)
+	widgets = append(widgets, model)
 	for _, it := range values.items {
-		at := 1
-		if it.id >= bandContext {
-			at = 2
-		}
-		rows[at] = append(rows[at], item(it))
+		widgets = append(widgets, item(it))
 	}
-	return rightRows(gtx, rows)
+	return row(gtx, theme.Space3, widgets...)
 }
 
-func rightRows(gtx layout.Context, rows [][]layout.Widget) layout.Dimensions {
-	width := gtx.Constraints.Max.X
-	gap := dp(gtx, theme.Space2)
-	y := 0
-	for _, items := range rows {
-		if len(items) == 0 {
-			continue
-		}
-		if y > 0 {
-			y += gap
-		}
-		lineGtx := gtx
-		lineGtx.Constraints.Min = image.Point{}
-		call, dims := giodraw.Record(lineGtx, func(gtx layout.Context) layout.Dimensions { return row(gtx, theme.Space3, items...) })
-		giodraw.Place(gtx, image.Pt(width-dims.Size.X, y), call)
-		y += dims.Size.Y
-	}
-	return layout.Dimensions{Size: image.Pt(width, y)}
+func (b *band) modelButton(gtx layout.Context, shaper *text.Shaper, name theme.Name, still bool, values bandValues) layout.Dimensions {
+	p := name.Palette()
+	label := cmp.Or(values.model, chooseModel)
+	return b.modelTip.Layout(gtx, chrome.TooltipSpec{
+		Shaper: shaper, Palette: p, Text: "Model: " + label, Hovered: b.model.Hovered(), AlignRight: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return drawButton(gtx, shaper, p, button{click: &b.model, label: label, busy: !values.live, still: still, note: "Model"})
+	})
 }
 
-func (b *band) modelButton(gtx layout.Context, shaper *text.Shaper, name theme.Name, values bandValues) layout.Dimensions {
-	label := cmpOr(values.model, chooseModel)
-	return drawButton(gtx, shaper, name.Palette(), button{click: &b.model, label: label, busy: !values.live, note: "Model"})
-}
-
-func (b *band) itemWidget(shaper *text.Shaper, name theme.Name, it bandItem) layout.Widget {
+func (b *band) itemWidget(s *Shell, name theme.Name, values bandValues, it bandItem, alignRight bool) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		p := name.Palette()
 		click := &b.items[it.id]
-		return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			semantic.Button.Add(gtx.Ops)
-			semantic.LabelOp(it.label).Add(gtx.Ops)
-			semantic.DescriptionOp(bandNames[it.id]).Add(gtx.Ops)
-			dims := bandItemContent(gtx, shaper, name, it)
-			access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{ID: platform.NodeID("status-" + bandNames[it.id]), Role: platform.RoleButton, Name: it.label, Description: bandNames[it.id], Action: "activate"}, access.Actions{Click: click})
-			if gtx.Focused(click) {
-				focusRing(gtx, p.Text, dims.Size, dp(gtx, theme.RadiusTag))
+		folderOpen := it.id == bandFolder && b.folderOpen
+		hovered := click.Hovered() && !folderOpen
+		return b.tips[it.id].Layout(gtx, chrome.TooltipSpec{
+			Shaper: s.shaper, Palette: p, Text: bandTooltip(it), Hovered: hovered, AlignRight: alignRight,
+		}, func(gtx layout.Context) layout.Dimensions {
+			dims := b.layoutBandButton(gtx, s.shaper, name, it, folderOpen)
+			if folderOpen && !s.anyModal() && values.cwd != "" {
+				b.deferFolderPopover(gtx, s, name, values.cwd, dims.Size)
 			}
 			return dims
 		})
 	}
+}
+
+func (b *band) layoutBandButton(gtx layout.Context, shaper *text.Shaper, name theme.Name, it bandItem, active bool) layout.Dimensions {
+	p := name.Palette()
+	click := &b.items[it.id]
+	return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.Button.Add(gtx.Ops)
+		semantic.LabelOp(it.label).Add(gtx.Ops)
+		semantic.DescriptionOp(bandNames[it.id]).Add(gtx.Ops)
+		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+			return bandItemContent(gtx, shaper, name, it)
+		})
+		box := image.Rectangle{Max: dims.Size}
+		chrome.Cursor(gtx, box, pointer.CursorPointer)
+		radius := chrome.Dp(gtx, theme.RadiusTag)
+		if click.Hovered() || active {
+			chrome.RowHover(gtx, p, box, radius, false)
+		}
+		call.Add(gtx.Ops)
+		access.Add(gtx, box, platform.SemanticNode{ID: platform.NodeID("status-" + bandNames[it.id]), Role: platform.RoleButton, Name: it.label, Description: bandNames[it.id], Action: "activate"}, access.Actions{Click: click})
+		if gtx.Focused(click) {
+			chrome.FocusRing(gtx, p.Text, dims.Size, radius)
+		}
+		return dims
+	})
+}
+
+func (b *band) deferFolderPopover(gtx layout.Context, s *Shell, name theme.Name, cwd string, anchor image.Point) {
+	p := name.Palette()
+	pad := chrome.Dp(gtx, theme.Space3)
+	maxW := chrome.Dp(gtx, theme.Dp(360))
+	if b.folderText.Text() != cwd {
+		b.folderText.SetText(cwd)
+	}
+	inner := gtx
+	inner.Constraints = layout.Constraints{Max: image.Pt(max(0, maxW-2*pad), gtx.Constraints.Max.Y)}
+	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				st := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeCaption, Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.Dim}
+				return chrome.DrawText(gtx, s.shaper, st, "WORKSPACE FOLDER")
+			}),
+			layout.Rigid(layout.Spacer{Height: logical(theme.Space1)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return labelled(gtx, "Working directory "+cwd, func(gtx layout.Context) layout.Dimensions {
+					return b.folderText.Layout(gtx, s.shaper, font(platform.CodeFace, theme.WeightText), unit.Sp(theme.SizeSmall), chrome.Material(gtx, p.Text), chrome.Material(gtx, p.Tone))
+				})
+			}),
+			layout.Rigid(layout.Spacer{Height: logical(theme.Space2)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return row(gtx, theme.Space2,
+					func(gtx layout.Context) layout.Dimensions {
+						return s.control(gtx, p, button{click: &b.folderCopy, label: "Copy path", variant: secondary})
+					},
+					func(gtx layout.Context) layout.Dimensions {
+						return s.control(gtx, p, button{click: &b.folderStatus, label: "Status details", variant: quiet})
+					},
+				)
+			}),
+		)
+	})
+	size := dims.Size.Add(image.Pt(2*pad, 2*pad))
+	x := min(0, anchor.X-size.X)
+	y := anchor.Y + chrome.Dp(gtx, theme.Space1)
+	macro := op.Record(gtx.Ops)
+	off := op.Offset(image.Pt(x, y)).Push(gtx.Ops)
+	chrome.PaintCard(gtx, name, image.Rectangle{Max: size}, chrome.Dp(gtx, theme.RadiusCard))
+	chrome.Place(gtx, image.Pt(pad, pad), call)
+	off.Pop()
+	op.Defer(gtx.Ops, macro.Stop())
+}
+
+func bandTooltip(it bandItem) string {
+	if it.id == bandFolder && strings.HasPrefix(it.detail, "folder ") {
+		return strings.TrimPrefix(it.detail, "folder ")
+	}
+	return it.label
 }
 
 func bandItemContent(gtx layout.Context, shaper *text.Shaper, name theme.Name, it bandItem) layout.Dimensions {
@@ -278,11 +368,11 @@ func bandItemContent(gtx layout.Context, shaper *text.Shaper, name theme.Name, i
 	if it.id == bandMark {
 		return drawMark(gtx, shaper, name, Mark{Size: markBandSize, Decorative: true})
 	}
-	icon := textStyle{face: platform.IconFace, weight: theme.WeightText, size: theme.SizeBody, leading: theme.LeadingTight, color: p.Dim, maxLines: 1}
-	count := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingTight, color: p.Dim, maxLines: 1}
-	parts := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return paintText(gtx, shaper, icon, it.glyph) }}
+	icon := chrome.TextStyle{Face: platform.IconFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingTight, Color: p.Dim, MaxLines: 1}
+	count := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: p.Dim, MaxLines: 1}
+	parts := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, shaper, icon, it.glyph) }}
 	if it.count != "" {
-		parts = append(parts, func(gtx layout.Context) layout.Dimensions { return paintText(gtx, shaper, count, it.count) })
+		parts = append(parts, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, shaper, count, it.count) })
 	}
 	return row(gtx, theme.Space1, parts...)
 }

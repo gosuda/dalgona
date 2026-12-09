@@ -136,6 +136,15 @@ The agent MUST build each model request from the active path after the latest `c
 - A `tool.judged` with `feedback` true MUST render as one user message at its journal position, after the round's tool results, using the edit-review template. A `turn.judged` with `feedback` true MUST render as one user message at its journal position, using the turn-review template. Both templates are in [edit-review.md, Feedback](edit-review.md#feedback). An event without `feedback` MUST NOT render. Both templates use only journaled `spoken` ids and fields.
 
 The model MUST be called again when the rendered context ends with user content.
+
+### Tool batch execution and replay safety
+
+- Consecutive stateless read-only (`ClassRead`, non-serial) or non-serial agent calls MAY run concurrently in one batch.
+- Mutating, edit, and `Serial` calls MUST flush earlier batches and run in call order.
+- A `user.message` of kind `steer` or turn cancel between calls MUST stop starting later calls and decline unexecuted calls.
+- Each declined call MUST journal `approval.requested`, user `approval.resolved`, and `tool.completed` (`ok=false`, `recovered=none`) before the steer renders.
+- Empty-reply retries MUST fail rather than replay once in-band tool calls commit, and overflow compaction MUST fail once streamed deltas or in-band calls commit.
+
 ## Postbox mail events
 
 Mail moves between sessions in two durable stages. A sender post returns a queued receipt after stage 1. The later delivered acknowledgement is visible through durable status and client notifications. Transport delivery is at-least-once. Receiver ids suppress duplicate inbox entries and duplicate incorporation after restart. A rejected stage 1 delivery MUST settle `refused` on the sender with the rejection reason. A later identical retry MUST fail rather than re-entering delivery.

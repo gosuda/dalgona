@@ -15,6 +15,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -591,18 +592,18 @@ func (t *Transcript) thumbnail(gtx layout.Context, img *userImage) layout.Dimens
 		if img.fullPicture == nil {
 			return layout.Dimensions{}
 		}
-		limit := image.Pt(gtx.Constraints.Max.X, 3*dp(gtx, thumbnailHeight)).Mul(img.zoom.factor())
+		limit := image.Pt(gtx.Constraints.Max.X, 3*chrome.Dp(gtx, thumbnailHeight)).Mul(img.zoom.factor())
 		dims := img.zoom.clipped(gtx, gtx.Constraints.Max.X, func(gtx layout.Context) layout.Dimensions {
 			return img.fullPicture.Layout(gtx, limit, "Image "+strconv.Itoa(img.index+1)+" full size")
 		})
-		dims.Size.Y += dp(gtx, theme.Space1)
+		dims.Size.Y += chrome.Dp(gtx, theme.Space1)
 		return dims
 	}
 	if img.picture == nil {
 		return layout.Dimensions{}
 	}
-	limit := image.Pt(gtx.Constraints.Max.X, dp(gtx, thumbnailHeight))
+	limit := image.Pt(gtx.Constraints.Max.X, chrome.Dp(gtx, thumbnailHeight))
 	dims := img.picture.Layout(gtx, limit, "Image "+strconv.Itoa(img.index+1))
-	dims.Size.Y += dp(gtx, theme.Space1)
+	dims.Size.Y += chrome.Dp(gtx, theme.Space1)
 	return dims
 }

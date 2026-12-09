@@ -85,9 +85,16 @@ export type TranscriptItem = { readonly turnId?: string } & (
 	  }
 	| {
 			readonly id: string;
-			readonly kind: "agentMessage" | "reasoning";
+			readonly kind: "agentMessage";
 			readonly text: string;
 			readonly complete: boolean;
+	  }
+	| {
+			readonly id: string;
+			readonly kind: "reasoning";
+			readonly text: string;
+			readonly complete: boolean;
+			readonly durationMs?: number | null;
 	  }
 	| {
 			readonly id: string;
@@ -302,41 +309,76 @@ export type AppNotification =
 	  }
 	| {
 			readonly type: "loginCompleted";
-			readonly loginId: string | null;
+			readonly transactionId: string;
+			readonly target: AuthTarget;
+			readonly provider: string;
+			readonly state: AuthState;
 			readonly success: boolean;
 			readonly error: string | null;
-			readonly provider: string | null;
 	  };
 
-export type LoginMethod = "apiKey" | "browser" | "device";
+export type AuthTargetKind = "provider" | "mcp" | "reporter";
+
+export interface AuthTarget {
+	readonly kind: AuthTargetKind;
+	readonly id?: string;
+	readonly name?: string;
+	readonly threadId?: string;
+}
+
+export type AuthFlowKind =
+	| "apiKey"
+	| "browserCallback"
+	| "manualCode"
+	| "deviceCode"
+	| "cursorDeepLink";
+
+export type AuthState =
+	| "awaitingInput"
+	| "waiting"
+	| "exchanging"
+	| "succeeded"
+	| "failed"
+	| "cancelled"
+	| "expired";
+
+export type AuthCancelStatus = "cancelled" | "completed" | "notFound";
 
 export interface LoginProvider {
 	readonly id: string;
-	readonly login: "apiKey" | "browser" | "hybrid" | "terminal";
+	readonly displayName: string;
 	readonly signedIn: boolean;
+	readonly accountLabel: string | null;
+	readonly flows: readonly AuthFlowKind[];
+	readonly unavailableReason: string | null;
 }
 
-export type LoginStart =
-	| { readonly type: "apiKey" }
-	| {
-			readonly type: "chatgpt";
-			readonly loginId: string;
-			readonly authUrl: string;
-	  }
-	| {
-			readonly type: "chatgptDeviceCode";
-			readonly loginId: string;
-			readonly verificationUrl: string;
-			readonly userCode: string;
-	  };
+export interface AuthChallenge {
+	readonly kind: AuthFlowKind;
+	readonly authorizationUrl: string | null;
+	readonly verificationUrl: string | null;
+	readonly userCode: string | null;
+	readonly prompt: string | null;
+	readonly expiresAt: string;
+}
+
+export interface AuthStatus {
+	readonly transactionId: string;
+	readonly target: AuthTarget;
+	readonly state: AuthState;
+	readonly challenge: AuthChallenge | null;
+	readonly error: string | null;
+	readonly expiresAt: string;
+}
 
 export interface LoginFlow {
 	readonly provider: string;
-	readonly method: LoginMethod;
-	readonly loginId: string | null;
-	readonly authUrl: string | null;
+	readonly method: AuthFlowKind;
+	readonly transactionId: string | null;
+	readonly authorizationUrl: string | null;
 	readonly verificationUrl: string | null;
 	readonly userCode: string | null;
+	readonly prompt: string | null;
 	readonly error: string | null;
 	readonly pending: boolean;
 }

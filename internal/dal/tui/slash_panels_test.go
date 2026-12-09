@@ -36,6 +36,7 @@ func TestNewOpensConfirmPanel(t *testing.T) {
 		t.Fatal("/new must open the confirm panel before it starts a thread")
 	}
 	assertContains(t, m.View().Content, "Start a new thread?", "2 follow-ups move to it")
+	m = armModel(m)
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "confirm produced no command")
 	if last := caller.calls[len(caller.calls)-1]; last.method != "thread/start" {
@@ -104,8 +105,8 @@ func TestAdvisorPanelShowsUnavailable(t *testing.T) {
 func TestAdvisorDockSteady(t *testing.T) {
 	t.Parallel()
 	m := advisorPanelOpen(t, panelPicker(t, new(fakeCaller)), []rpc.AdvisorState{{Name: "advisor", Status: "idle"}})
-	if got := len(m.dockLines()); got != 15 {
-		t.Fatalf("dock with the advisor panel open has %d lines, want 15", got)
+	if got := len(m.dockLines()); got != 16 {
+		t.Fatalf("dock with the advisor panel open has %d lines, want 16", got)
 	}
 	keys := make([]tea.KeyPressMsg, 50)
 	for i := range keys {

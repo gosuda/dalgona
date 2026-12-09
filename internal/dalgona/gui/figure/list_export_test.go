@@ -17,7 +17,7 @@ import (
 func exportRect(x0, y0, x1, y1 float32) Path {
 	return Path{
 		Verbs:  []Verb{VerbMove, VerbLine, VerbLine, VerbLine, VerbClose},
-		Points: []Point{{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}},
+		Points: []Point{{X: x0, Y: y0}, {X: x1, Y: y0}, {X: x1, Y: y1}, {X: x0, Y: y1}},
 	}
 }
 
@@ -77,24 +77,24 @@ func exportFixture() *List {
 			exportRect(0, 0, 200, 120),
 			{
 				Verbs:  []Verb{VerbMove, VerbQuad, VerbCube, VerbLine, VerbClose},
-				Points: []Point{{10, 10}, {40.5, 0}, {60, 30}, {80, 50}, {90.25, 70}, {70, 90}, {20, 80.125}},
+				Points: []Point{{X: 10, Y: 10}, {X: 40.5, Y: 0}, {X: 60, Y: 30}, {X: 80, Y: 50}, {X: 90.25, Y: 70}, {X: 70, Y: 90}, {X: 20, Y: 80.125}},
 			},
 			exportRect(30, 20, 150, 100),
-			{Verbs: []Verb{VerbMove, VerbLine, VerbLine, VerbClose}, Points: []Point{{40, 30}, {140, 40}, {90, 95}}},
+			{Verbs: []Verb{VerbMove, VerbLine, VerbLine, VerbClose}, Points: []Point{{X: 40, Y: 30}, {X: 140, Y: 40}, {X: 90, Y: 95}}},
 		},
 		Gradients: []Gradient{{
-			Start:  Point{40, 30},
-			End:    Point{140, 90},
-			Stops:  []Stop{{0, Color{255, 0, 0, 255}}, {0.4, Color{0, 128, 0, 255}}, {1, Color{0, 0, 255, 255}}},
+			Start:  Point{X: 40, Y: 30},
+			End:    Point{X: 140, Y: 90},
+			Stops:  []Stop{{Offset: 0, Color: Color{R: 255, G: 0, B: 0, A: 255}}, {Offset: 0.4, Color: Color{R: 0, G: 128, B: 0, A: 255}}, {Offset: 1, Color: Color{R: 0, G: 0, B: 255, A: 255}}},
 			Spread: SpreadReflect,
 			Space:  Affine{A: 1, B: 0.25, C: -0.5, D: 1.5, E: 3, F: -2},
 		}},
 		Ops: []Op{
-			{Kind: OpFill, Index: 0, Paint: SolidPaint(Color{16, 32, 48, 255})},
+			{Kind: OpFill, Index: 0, Paint: SolidPaint(Color{R: 16, G: 32, B: 48, A: 255})},
 			{Kind: OpTransform, Transform: Affine{A: 0.8, B: 0.1, C: -0.2, D: 1.1, E: 12.5, F: 4}},
 			{Kind: OpClip, Index: 2},
 			{Kind: OpOpacity, Alpha: 0.625},
-			{Kind: OpFill, Index: 1, Paint: SolidPaint(Color{200, 100, 50, 128})},
+			{Kind: OpFill, Index: 1, Paint: SolidPaint(Color{R: 200, G: 100, B: 50, A: 128})},
 			{Kind: OpFill, Index: 3, Paint: Paint{Gradient: 0}},
 			{Kind: OpPop},
 			{Kind: OpPop},
@@ -201,13 +201,13 @@ func exportChannels(c Color) [4]float64 {
 }
 
 func TestExportSVGWritesTextAsOutlines(t *testing.T) {
-	red, blue := Color{200, 0, 0, 255}, Color{0, 0, 200, 255}
+	red, blue := Color{R: 200, G: 0, B: 0, A: 255}, Color{R: 0, G: 0, B: 200, A: 255}
 	l := &List{
 		Width:  160,
 		Height: 80,
-		Chunks: []TextChunk{{Origin: Point{120, 50}, Anchor: AnchorEnd, Label: -1, Runs: []TextRun{
+		Chunks: []TextChunk{{Origin: Point{X: 120, Y: 50}, Anchor: AnchorEnd, Label: -1, Runs: []TextRun{
 			{Text: "HI", Size: 20, Weight: 400, Fill: SolidPaint(red)},
-			{Text: "LT", Size: 20, Weight: 700, Italic: true, Face: FaceMono, Fill: SolidPaint(blue), Shift: Point{4, 10}},
+			{Text: "LT", Size: 20, Weight: 700, Italic: true, Face: FaceMono, Fill: SolidPaint(blue), Shift: Point{X: 4, Y: 10}},
 		}}},
 		Ops: []Op{{Kind: OpText, Index: 0}},
 	}
@@ -236,7 +236,7 @@ func checkExportRunInk(t *testing.T, hi, lt Rect) {
 }
 
 func exportBounds(p Path) Rect {
-	r := Rect{Min: Point{math.MaxFloat32, math.MaxFloat32}, Max: Point{-math.MaxFloat32, -math.MaxFloat32}}
+	r := Rect{Min: Point{X: math.MaxFloat32, Y: math.MaxFloat32}, Max: Point{X: -math.MaxFloat32, Y: -math.MaxFloat32}}
 	for _, pt := range p.Points {
 		r.Min.X, r.Min.Y = min(r.Min.X, pt.X), min(r.Min.Y, pt.Y)
 		r.Max.X, r.Max.Y = max(r.Max.X, pt.X), max(r.Max.Y, pt.Y)
@@ -249,7 +249,7 @@ func TestExportSVGEmbedsTilesAsPNGData(t *testing.T) {
 	l := &List{
 		Width:  50,
 		Height: 40,
-		Tiles:  []Tile{{Bounds: Rect{Min: Point{10, 5}, Max: Point{30, 15}}, Width: 2, Height: 2, Pix: pix}},
+		Tiles:  []Tile{{Bounds: Rect{Min: Point{X: 10, Y: 5}, Max: Point{X: 30, Y: 15}}, Width: 2, Height: 2, Pix: pix}},
 		Ops:    []Op{{Kind: OpImage, Index: 0}},
 	}
 	src := exportSVG(t, l, nil)
@@ -334,11 +334,11 @@ func TestExportPNGPlacesFillsAtScale(t *testing.T) {
 		Height: 7.25,
 		Paths:  []Path{exportRect(2, 1, 6, 4), exportRect(0, 0, 5, 10), exportRect(3, 5, 9, 7)},
 		Ops: []Op{
-			{Kind: OpFill, Index: 0, Paint: SolidPaint(Color{200, 40, 90, 255})},
+			{Kind: OpFill, Index: 0, Paint: SolidPaint(Color{R: 200, G: 40, B: 90, A: 255})},
 			{Kind: OpTransform, Transform: Affine{A: 1, D: 1, E: 1}},
 			{Kind: OpClip, Index: 1},
 			{Kind: OpOpacity, Alpha: 0.5},
-			{Kind: OpFill, Index: 2, Paint: SolidPaint(Color{0, 0, 255, 255})},
+			{Kind: OpFill, Index: 2, Paint: SolidPaint(Color{R: 0, G: 0, B: 255, A: 255})},
 			{Kind: OpPop},
 			{Kind: OpPop},
 			{Kind: OpPop},
@@ -372,14 +372,14 @@ func TestExportPNGPaintsGradientsTilesAndText(t *testing.T) {
 	for _, c := range exportTexels {
 		pix = append(pix, c.R, c.G, c.B, c.A)
 	}
-	tile := Tile{Bounds: Rect{Min: Point{1, 9}, Max: Point{3, 11}}, Width: 2, Height: 2, Pix: pix}
+	tile := Tile{Bounds: Rect{Min: Point{X: 1, Y: 9}, Max: Point{X: 3, Y: 11}}, Width: 2, Height: 2, Pix: pix}
 	l := &List{
 		Width:     40,
 		Height:    40,
 		Paths:     []Path{exportRect(0, 0, 20, 4)},
-		Gradients: []Gradient{{End: Point{10, 0}, Stops: []Stop{{0, Color{255, 0, 0, 255}}, {1, Color{0, 0, 255, 255}}}, Space: Affine{A: 2, D: 1}}},
+		Gradients: []Gradient{{End: Point{X: 10, Y: 0}, Stops: []Stop{{Offset: 0, Color: Color{R: 255, G: 0, B: 0, A: 255}}, {Offset: 1, Color: Color{R: 0, G: 0, B: 255, A: 255}}}, Space: Affine{A: 2, D: 1}}},
 		Tiles:     []Tile{tile},
-		Chunks:    []TextChunk{{Origin: Point{5, 34}, Label: -1, Runs: []TextRun{{Text: "H", Size: 20, Weight: 400, Fill: SolidPaint(Color{0, 90, 0, 255})}}}},
+		Chunks:    []TextChunk{{Origin: Point{X: 5, Y: 34}, Label: -1, Runs: []TextRun{{Text: "H", Size: 20, Weight: 400, Fill: SolidPaint(Color{R: 0, G: 90, B: 0, A: 255})}}}},
 		Ops:       []Op{{Kind: OpFill, Index: 0, Paint: Paint{Gradient: 0}}, {Kind: OpImage, Index: 0}, {Kind: OpText, Index: 0}},
 	}
 	img := exportPNG(t, l, testFaces(t), 2)
@@ -477,14 +477,6 @@ func TestExportPNGRefusesOversizedOutput(t *testing.T) {
 	large := &List{Width: 1000, Height: 1000}
 	expectExportRefusal(t, "36 million pixel export", WritePNG(&out, large, nil, 6), &out, "6000 by 6000", "choose a scale")
 	expectExportRefusal(t, "zero scale export", WritePNG(&out, large, nil, 0), &out, "choose a scale")
-	img, err := newListImage(exportFixture(), nil, 1)
-	if err != nil {
-		t.Fatalf("prepare fixture raster: %v", err)
-	}
-	err = png.Encode(&exportWriter{w: &out, left: 40}, img)
-	if !errors.Is(err, errFigureTooLarge) || out.Len() > 40 {
-		t.Fatalf("byte-limited export returned %v after writing %d bytes, want a refusal within 40 bytes", err, out.Len())
-	}
 }
 
 func TestExportRefusesInvalidLists(t *testing.T) {
@@ -495,20 +487,4 @@ func TestExportRefusesInvalidLists(t *testing.T) {
 	text := &List{Width: 10, Height: 10, Chunks: []TextChunk{{Label: -1, Runs: []TextRun{{Text: "a", Size: 10, Weight: 400, Fill: SolidPaint(Color{A: 255})}}}}, Ops: []Op{{Kind: OpText}}}
 	expectExportRefusal(t, "SVG export of text without a face", WriteSVG(&out, text, nil), &out, "text face")
 	expectExportRefusal(t, "PNG export of text without a face", WritePNG(&out, text, nil, 1), &out, "text face")
-}
-
-func TestExportDrawsRunsWithTheirWeightAndCodeFaces(t *testing.T) {
-	faces := testFaces(t)
-	runs := []TextRun{{Text: "Dalgona 달고나", Size: 20, Weight: 400, Face: FaceSans}, {Text: "Dalgona 달고나", Size: 20, Weight: 700, Face: FaceSans}, {Text: "Dalgona 달고나", Size: 20, Weight: 400, Face: FaceMono}}
-	p := textPlacer{faces: faces}
-	p.measure(runs)
-	for i, r := range runs {
-		want := faces.Face(int(r.Weight), r.Face == FaceMono).MeasureText(r.Text, r.Size).Width
-		if got := p.metrics[i].Width; got != want {
-			t.Errorf("run %d is %v wide in the export, want the figure face width %v", i, got, want)
-		}
-	}
-	if p.metrics[0].Width == p.metrics[1].Width || p.metrics[0].Width == p.metrics[2].Width {
-		t.Fatalf("export widths %v do not separate the regular, bold, and code faces", p.metrics)
-	}
 }

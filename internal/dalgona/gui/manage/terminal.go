@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"fmt"
@@ -24,9 +25,11 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -71,7 +74,7 @@ type Terminal struct {
 	lease       lease
 	openErr     error
 	openBtn     widget.Clickable
-	listing     []terminalListing
+	listing     []rpc.TerminalListing
 	listBusy    bool
 	listErr     error
 	listBtn     widget.Clickable
@@ -125,6 +128,14 @@ func newTerminal(h *Hub) *Terminal {
 	return t
 }
 
+func (t *Terminal) ActiveSession() bool {
+	return t.session != nil
+}
+
+func (t *Terminal) TextInputFocused(gtx layout.Context) bool {
+	return gtx.Focused(&t.viewport) || fieldFocused(gtx, t.search)
+}
+
 func (t *Terminal) Opened(route shell.Route) {
 	t.reopen()
 	if route.Thread == t.target {
@@ -153,7 +164,7 @@ func (t *Terminal) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 	env := t.scene(host)
 	t.work.settle()
 	b := bind(env.View, t.target.Endpoint)
-	gate := b.gate(featureTerminal, "interactive terminals")
+	gate := b.gate(rpc.FeatureTerminal, "interactive terminals")
 	t.updateLaunch(gtx, b, gate)
 	t.updateSession(gtx, b, env.View)
 	if clicked(gtx, &t.hideBtn, false) {
@@ -165,11 +176,17 @@ func (t *Terminal) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 	}
 	t.flushClipboard(gtx, env)
 	t.flush(env)
-	return t.show(gtx, env, page{title: "Terminal", body: t.body(env, b, gate), footer: t.footer(gate), dismiss: func() { t.dismiss(env) }})
+	return t.show(gtx, env, page{
+		title:   "Terminal",
+		context: panel.ThreadContext(env.View, t.target),
+		body:    t.body(env, b, gate),
+		footer:  t.footer(gate),
+		dismiss: func() { t.dismiss(env) },
+	})
 }
 
 func (t *Terminal) dismiss(env scene) {
-	if t.session == nil {
+	if t.session == nil || env.Docked {
 		env.Close()
 		return
 	}
@@ -233,9 +250,10 @@ func (t *Terminal) launchReplace(gtx layout.Context, b binding) {
 
 func (t *Terminal) acquire(b binding, then func()) {
 	t.phase, t.openErr = grantOpening, nil
+	gen := t.startGen
 	t.hub.workspaces.acquire(b, t.target.Thread, terminalRights, func(l lease, err error) {
 		t.work.post(func() {
-			if t.phase != grantOpening {
+			if t.startGen != gen || t.phase != grantOpening {
 				if err == nil {
 					t.hub.workspaces.release(l)
 				}
@@ -259,8 +277,8 @@ func (t *Terminal) list(b binding) {
 	t.listBusy, t.listErr = true, nil
 	workspace, gen := t.lease.grant.WorkspaceID, t.startGen
 	t.work.spawn(func() func() {
-		var res terminalList
-		err := t.hub.call(b, metadataDeadline, methodTerminalList, workspaceOnly{WorkspaceID: workspace}, &res)
+		var res rpc.TerminalListResult
+		err := t.hub.call(b, metadataDeadline, rpc.MethodTerminalList, rpc.TerminalListParams{WorkspaceID: workspace}, &res)
 		return func() {
 			if t.startGen != gen {
 				return
@@ -282,15 +300,15 @@ func (t *Terminal) grid() (columns, rows int) {
 }
 
 func (t *Terminal) open(b binding) {
-	id := t.starting.begin(methodTerminalOpen, b, true)
+	id := t.starting.begin(rpc.MethodTerminalOpen, b, true)
 	gen := t.startGen
 	columns, rows := t.grid()
-	params := terminalOpenParams{WorkspaceID: t.lease.grant.WorkspaceID, Columns: columns, Rows: rows, OperationID: id}
+	params := rpc.TerminalOpenParams{WorkspaceID: t.lease.grant.WorkspaceID, Columns: columns, Rows: rows, OperationID: id}
 	l := t.lease
 	t.startErr = nil
 	t.work.spawn(func() func() {
-		var opened terminalOpened
-		err := t.hub.call(b, pageDeadline, methodTerminalOpen, params, &opened)
+		var opened rpc.TerminalOpenedResult
+		err := t.hub.call(b, pageDeadline, rpc.MethodTerminalOpen, params, &opened)
 		var s *termSession
 		if err == nil {
 			s, err = startSession(t.hub, b, l, opened, t.hub.deps.Invalidate)
@@ -341,18 +359,18 @@ func (t *Terminal) adoptRejoin(s *termSession) {
 	}
 }
 
-func (t *Terminal) attachTo(b binding, entry terminalListing, resume string, hadWriter bool) {
+func (t *Terminal) attachTo(b binding, entry rpc.TerminalListing, resume string, hadWriter bool) {
 	access := "write"
 	if wantReadAccess(entry, resume, hadWriter) {
 		access = "read"
 	}
-	id := t.starting.begin(methodTerminalAttach, b, false)
+	id := t.starting.begin(rpc.MethodTerminalAttach, b, false)
 	gen := t.startGen
-	params := attachParams{WorkspaceID: t.lease.grant.WorkspaceID, TerminalID: entry.Identity.TerminalID, Access: access, ResumeLease: resume}
+	params := rpc.TerminalAttachParams{WorkspaceID: t.lease.grant.WorkspaceID, TerminalID: entry.Identity.TerminalID, Access: access, ResumeLease: resume}
 	l := t.lease
 	t.work.spawn(func() func() {
-		var opened terminalOpened
-		err := t.hub.call(b, pageDeadline, methodTerminalAttach, params, &opened)
+		var opened rpc.TerminalOpenedResult
+		err := t.hub.call(b, pageDeadline, rpc.MethodTerminalAttach, params, &opened)
 		var s *termSession
 		if err == nil {
 			s, err = startSession(t.hub, b, l, opened, t.hub.deps.Invalidate)
@@ -361,7 +379,7 @@ func (t *Terminal) attachTo(b binding, entry terminalListing, resume string, had
 	})
 }
 
-func wantReadAccess(entry terminalListing, resume string, hadWriter bool) bool {
+func wantReadAccess(entry rpc.TerminalListing, resume string, hadWriter bool) bool {
 	if entry.Status.State == terminalStateExit || entry.Status.State == terminalStateClose {
 		return true
 	}
@@ -420,7 +438,7 @@ func (t *Terminal) reattach(b binding, s *termSession, snap termSnapshot) {
 	}
 	resume := s.attachment.WriterLease
 	hadWriter := resume != ""
-	entry := terminalListing{Identity: snap.identity, Status: snap.status}
+	entry := rpc.TerminalListing{Identity: snap.identity, Status: snap.status}
 	next, ordinal := s.offsets()
 	t.rejoin = &rejoinState{offset: next, ordinal: ordinal, gaps: snap.gaps}
 	t.retried = b.link
@@ -433,11 +451,11 @@ func (t *Terminal) reattach(b binding, s *termSession, snap termSnapshot) {
 
 func (t *Terminal) stop(b binding) {
 	s := t.session
-	id := t.stopping.begin(methodTerminalClose, b, true)
-	params := terminalCloseParams{TerminalID: s.identity.TerminalID, OperationID: id}
+	id := t.stopping.begin(rpc.MethodTerminalClose, b, true)
+	params := rpc.TerminalCloseParams{TerminalID: s.identity.TerminalID, OperationID: id}
 	t.work.spawn(func() func() {
-		var res terminalClosed
-		err := t.hub.call(b, pageDeadline, methodTerminalClose, params, &res)
+		var res rpc.TerminalCloseResult
+		err := t.hub.call(b, pageDeadline, rpc.MethodTerminalClose, params, &res)
 		return func() {
 			if t.stopping.id != id {
 				return
@@ -530,7 +548,7 @@ func (t *Terminal) requestPaste(gtx layout.Context, env scene) {
 }
 
 func (t *Terminal) body(env scene, b binding, gate string) []layout.Widget {
-	body := []layout.Widget{targetLine(env, t.target)}
+	var body []layout.Widget
 	if t.notice != "" {
 		body = append(body, sayer(env, toneDim, t.notice))
 	}
@@ -552,7 +570,7 @@ func (t *Terminal) launchInfo(env scene) []layout.Widget {
 	return []layout.Widget{
 		sayer(env, toneBody, "Endpoint: "+string(t.target.Endpoint)),
 		sayer(env, toneBody, "Shell: "+terminalTarget),
-		sayer(env, toneCode, "Workspace root: "+cmpOr(t.lease.grant.Root, threadCwd(env.View, t.target), "unknown")),
+		sayer(env, toneCode, "Workspace root: "+cmp.Or(t.lease.grant.Root, threadCwd(env.View, t.target), "unknown")),
 		sayer(env, toneBody, "Sandbox: "+sandbox),
 		sayer(env, toneDim, "Terminal input and output are raw and unmasked; they never enter the transcript."),
 	}
@@ -583,7 +601,7 @@ func (t *Terminal) launchState(env scene) []layout.Widget {
 	return out
 }
 
-func (t *Terminal) listingRow(env scene, i int, entry terminalListing) layout.Widget {
+func (t *Terminal) listingRow(env scene, i int, entry rpc.TerminalListing) layout.Widget {
 	access := "write"
 	if entry.WriterPresent {
 		access = "read only; another attachment is typing"
@@ -596,7 +614,7 @@ func (t *Terminal) listingRow(env scene, i int, entry terminalListing) layout.Wi
 	}
 }
 
-func statusWord(s terminalStatus) string {
+func statusWord(s rpc.TerminalStatus) string {
 	switch s.State {
 	case terminalStateExit:
 		if s.ExitCode != nil {
@@ -613,7 +631,7 @@ func (t *Terminal) sessionWidgets(env scene, b binding) []layout.Widget {
 	s := t.session
 	snap := s.snapshot()
 	out := []layout.Widget{
-		sayer(env, toneCode, fmt.Sprintf("Terminal %s · runner %s · %s", snap.identity.TerminalID, cmpOr(snap.identity.RunnerID, "local"), snap.identity.Root)),
+		sayer(env, toneCode, fmt.Sprintf("Terminal %s · runner %s · %s", snap.identity.TerminalID, cmp.Or(snap.identity.RunnerID, "local"), snap.identity.Root)),
 		sayer(env, toneCode, "Shell: "+snap.launch.Shell),
 		appliedSandbox(env, snap.launch.Sandbox),
 	}
@@ -681,7 +699,7 @@ func (t *Terminal) inputLines(env scene, snap termSnapshot) []layout.Widget {
 }
 
 func (t *Terminal) updateSearch(gtx layout.Context, s *termSession) {
-	t.search.update(gtx)
+	t.search.update(gtx, &t.frame)
 	q := t.search.text()
 	if q != t.searchQuery {
 		t.searchQuery = q
@@ -777,7 +795,7 @@ func (t *Terminal) viewportWidget(gtx layout.Context, env scene, s *termSession,
 	t.painter = terminal.Painter{Shaper: env.Shaper, Palette: terminalPalette(p), Font: font.Font{Typeface: platform.CodeFace}, TextSize: unit.Sp(terminalSize)}
 	t.viewport = gtx.Constraints.Max.X
 	t.top = s.window(&t.view, t.top, snap.rows, t.follow, t.sel)
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions { return t.painter.Layout(gtx, &t.view) })
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return t.painter.Layout(gtx, &t.view) })
 	if snap.columns > 0 && len(t.view.Lines) > 0 {
 		t.cell = image.Pt(max(1, dims.Size.X/snap.columns), max(1, dims.Size.Y/len(t.view.Lines)))
 	}
@@ -789,7 +807,7 @@ func (t *Terminal) viewportWidget(gtx layout.Context, env scene, s *termSession,
 	env.owner.frame.Focusable(&t.viewport)
 	t.registerTerminal(gtx, s, snap.identity.TerminalID, dims.Size)
 	if gtx.Focused(&t.viewport) {
-		focusRing(gtx, p.Text, dims.Size, 0)
+		chrome.FocusRing(gtx, p.Text, dims.Size, 0)
 	}
 	return dims
 }

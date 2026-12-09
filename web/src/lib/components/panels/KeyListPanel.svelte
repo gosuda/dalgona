@@ -25,6 +25,10 @@ const groups: readonly KeyGroup[] = [
 			{ keys: "Enter", action: "Send, or steer while a turn runs" },
 			{ keys: "Shift+Enter", action: "New line" },
 			{ keys: "Alt+Enter", action: "Queue a follow-up while a turn runs" },
+			{
+				keys: "Cmd/Ctrl+ArrowUp",
+				action: "Recall the latest queued follow-up",
+			},
 			{ keys: "ArrowUp, ArrowDown", action: "Recall sent messages" },
 			{ keys: "Escape twice", action: "Interrupt a running turn" },
 			{ keys: "/", action: "Open the command list" },
@@ -34,6 +38,8 @@ const groups: readonly KeyGroup[] = [
 	{
 		title: "Commands and panels",
 		rows: [
+			{ keys: "Cmd/Ctrl+K", action: "Open the command palette" },
+			{ keys: "Cmd/Ctrl+B", action: "Collapse or restore the sidebar" },
 			{ keys: "ArrowUp, ArrowDown", action: "Move in the command list" },
 			{ keys: "Enter, Tab", action: "Open the highlighted command" },
 			{ keys: "Escape", action: "Close the command list or a panel" },
@@ -42,7 +48,11 @@ const groups: readonly KeyGroup[] = [
 	},
 	{
 		title: "Transcript",
-		rows: [{ keys: "Ctrl+O", action: "Open the full text of the latest row" }],
+		rows: [
+			{ keys: "Ctrl+O", action: "Open the full text of the latest row" },
+			{ keys: "Cmd/Ctrl+F", action: "Search the open transcript" },
+			{ keys: "Cmd/Ctrl+Shift+D", action: "Toggle the changed files drawer" },
+		],
 	},
 	{
 		title: "Requests",
@@ -56,7 +66,7 @@ const groups: readonly KeyGroup[] = [
 ];
 </script>
 
-<Panel title="Keys" {open} {onClose}>
+<Panel title="Keys" {open} {onClose} instant>
 	{#snippet children()}
 		{#each groups as group (group.title)}
 			<section class="group">

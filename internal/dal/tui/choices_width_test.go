@@ -14,22 +14,6 @@ import (
 	"github.com/charmbracelet/x/vt"
 )
 
-func TestApprovalChoicesMeasureWithRendererMethod(t *testing.T) {
-	t.Parallel()
-	screen := screenState{method: ansi.WcWidth}
-	family := "\U0001F468\u200d\U0001F469\u200d\U0001F467"
-	if got, want := screen.cells(family), ansi.WcWidth.StringWidth(family); got != want {
-		t.Fatalf("cells(family) = %d, want the renderer method width %d", got, want)
-	}
-	rows := approvalChoices(&screen, 0)
-	if len(rows) != 2 {
-		t.Fatalf("approval actions gave %d rows, want two", len(rows))
-	}
-	if got := screen.cells(rows[1]); got != ansi.WcWidth.StringWidth(rows[1]) {
-		t.Fatalf("second action row measures %d, want the renderer width", got)
-	}
-}
-
 const (
 	emulatorBold    = 1
 	emulatorReverse = 32
@@ -102,6 +86,21 @@ func markerPosition(t *testing.T, em *vt.Emulator, marker string) (top, left int
 	return 0, 0
 }
 
+func assertNoPointFill(t *testing.T, view string, fill color.Color) {
+	t.Helper()
+	em := vt.NewEmulator(80, 24)
+	if _, err := em.WriteString(strings.ReplaceAll(view, "\n", "\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	for y := range em.Height() {
+		for x := range em.Width() {
+			if fault := outsideCellFault(renderedStyleAt(em, x, y), fill); fault != "" {
+				t.Fatalf("unarmed cell %d,%d: %s", x, y, fault)
+			}
+		}
+	}
+}
+
 func assertPoint(t *testing.T, view, marker string, fill, ink color.Color) {
 	t.Helper()
 	em := vt.NewEmulator(80, 24)
@@ -141,6 +140,12 @@ func TestDecisionPointFollowsDockTheme(t *testing.T) {
 					m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 					m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
 					m, _ = drive(t, m, card.request)
+					if card.name == "approval accept" {
+						unarmed := m.View().Content
+						assertContains(t, ansi.Strip(unarmed), "[y] accept · arming…")
+						assertNoPointFill(t, unarmed, tc.fill)
+						m = armModel(m)
+					}
 					assertPoint(t, m.View().Content, card.marker, tc.fill, tc.ink)
 				})
 			}
@@ -196,6 +201,42 @@ func TestQuestionActionsStayVisibleAcrossWidths(t *testing.T) {
 			assertContains(t, row, "s submit · Esc dismiss")
 			assertContains(t, row, tc.row...)
 			assertPoint(t, view, "s submit", nightFill, nightInk)
+		})
+	}
+}
+
+func assertNoColorCardPoint(t *testing.T, name, marker string, request serverRequestMsg) {
+	t.Helper()
+	m := newTestModel(nil, Options{})
+	m, _ = drive(t, m, tea.EnvMsg([]string{"NO_COLOR=1", "TERM=xterm-256color"}))
+	m, _ = drive(t, m, tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
+	m, _ = drive(t, m, request)
+	if name == "approval accept" {
+		m = armModel(m)
+	}
+	raw := strings.Join(m.dockLines(), "\n")
+	view := m.View().Content
+	if strings.Contains(raw, "\x1b[2m\x1b[1;7m") || strings.Contains(view, "\x1b[2m\x1b[1;7m") {
+		t.Fatalf("%s NO_COLOR view prefixed point tag with dim:\n%q", name, view)
+	}
+	for _, line := range m.dockLines() {
+		if strings.Contains(line, marker) && strings.Contains(line, "\x1b[0m\x1b[0m") {
+			t.Fatalf("%s footer emitted duplicate reset:\n%q", name, line)
+		}
+	}
+	if want := "\x1b[1;7m" + marker + "\x1b[m"; !strings.Contains(view, want) {
+		t.Fatalf("%s NO_COLOR view lacks clean bold-reverse tag %q:\n%q", name, want, view)
+	}
+}
+
+func TestNoColorDecisionPointNotPrecededByDim(t *testing.T) {
+	t.Parallel()
+	for _, card := range pointCards {
+		t.Run(card.name, func(t *testing.T) {
+			t.Parallel()
+			assertNoColorCardPoint(t, card.name, card.marker, card.request)
 		})
 	}
 }

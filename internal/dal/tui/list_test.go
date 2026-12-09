@@ -172,8 +172,8 @@ func TestResumePickerFilters(t *testing.T) {
 func TestListDockSteady(t *testing.T) {
 	t.Parallel()
 	m := openModelPicker(t, &fakeCaller{})
-	if got := len(m.dockLines()); got != 15 {
-		t.Fatalf("dock with a list open has %d lines, want 15", got)
+	if got := len(m.dockLines()); got != 16 {
+		t.Fatalf("dock with a list open has %d lines, want 16", got)
 	}
 	keys := make([]tea.KeyPressMsg, 0, 100)
 	for range 50 {
@@ -194,8 +194,8 @@ func TestListOpenAndCloseChangeHeightOnce(t *testing.T) {
 	open := len(m.dockLines())
 	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
 	after := len(m.dockLines())
-	if closed != 3 || open != 15 || after != 3 {
-		t.Fatalf("dock heights closed %d, open %d, closed again %d; want 3, 15, 3", closed, open, after)
+	if closed != 4 || open != 16 || after != 4 {
+		t.Fatalf("dock heights closed %d, open %d, closed again %d; want 4, 16, 4", closed, open, after)
 	}
 }
 
@@ -206,7 +206,7 @@ func TestApprovalOverListShowsPromptLine(t *testing.T) {
 	if mode := m.textMode(); mode == inputFilter {
 		t.Fatalf("text mode is %v with an approval on top of a list, want the prompt", mode)
 	}
-	if line := m.dockLines()[0]; strings.Contains(line, "filter: ") {
+	if line := dockText(m); strings.Contains(line, "filter: ") {
 		t.Fatalf("input line shows the list filter under an approval: %q", line)
 	}
 }

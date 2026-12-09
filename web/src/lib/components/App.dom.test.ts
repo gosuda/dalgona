@@ -168,10 +168,11 @@ describe("file completion across threads", () => {
 					case "thread/resume": {
 						const thread = threads.find(
 							({ id }) =>
-								params !== null &&
 								typeof params === "object" &&
+								params !== null &&
+								!Array.isArray(params) &&
 								"threadId" in params &&
-								params["threadId"] === id,
+								(params as { readonly threadId?: unknown }).threadId === id,
 						);
 						if (!thread) throw new Error("unknown thread");
 						return parse({
@@ -1595,4 +1596,281 @@ describe("page live regions", () => {
 			session.stop();
 		},
 	);
+});
+
+describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	test("Cmd/Ctrl+B collapses and restores the desktop sidebar", async () => {
+		const { session } = connectedSession();
+		const { container } = render(App, { props: { session } });
+		const shell = container.querySelector(".shell");
+		expect(shell?.classList.contains("sidebar-collapsed")).toBe(false);
+
+		await fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+		await tick();
+		expect(shell?.classList.contains("sidebar-collapsed")).toBe(true);
+
+		await fireEvent.keyDown(window, { key: "b", metaKey: true });
+		await tick();
+		expect(shell?.classList.contains("sidebar-collapsed")).toBe(false);
+		session.stop();
+	});
+
+	test("toggles a slide-over drawer on narrow viewports and closes on Escape or thread select", async () => {
+		vi.stubGlobal("matchMedia", (query: string) => ({
+			matches: query.includes("max-width: 52rem"),
+			media: query,
+			addEventListener: () => undefined,
+			removeEventListener: () => undefined,
+		}));
+		const { session } = connectedSession();
+		const select = vi
+			.spyOn(session, "selectThread")
+			.mockResolvedValue(undefined);
+		const { container } = render(App, { props: { session } });
+		const shell = container.querySelector(".shell");
+		const toggle = screen.getByRole("button", { name: "Threads" });
+		expect(shell?.classList.contains("drawer-open")).toBe(false);
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+		await fireEvent.click(toggle);
+		await tick();
+		expect(shell?.classList.contains("drawer-open")).toBe(true);
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+		await fireEvent.keyDown(window, { key: "Escape" });
+		await tick();
+		expect(shell?.classList.contains("drawer-open")).toBe(false);
+		expect(document.activeElement).toBe(toggle);
+
+		await fireEvent.click(toggle);
+		await tick();
+		await fireEvent.click(
+			container.querySelector("nav button.thread") as HTMLElement,
+		);
+		await tick();
+		expect(select).toHaveBeenCalledWith("thread-1");
+		expect(shell?.classList.contains("drawer-open")).toBe(false);
+		session.stop();
+	});
+
+	test("bubbles subagent waiting attention to its root thread in the sidebar", async () => {
+		const { session, handlers } = connectedSession();
+		session.threads = [
+			{
+				...threadSummary("idle", []),
+				id: "root-1",
+				title: "Root thread",
+			},
+		];
+		session.knownChildren = { "root-1": ["child-1"] };
+		handlers.onRequest({
+			...commandApproval("req-child", "cmd-child"),
+			threadId: "child-1",
+		});
+		const { container } = render(App, { props: { session } });
+		await tick();
+		const row = container.querySelector('button.thread[data-attention="true"]');
+		expect(row?.textContent).toContain("Root thread");
+		expect(row?.textContent).toContain("Waiting");
+		expect(row?.textContent).toContain("Subagent waiting");
+		session.stop();
+	});
+
+	test("Cmd/Ctrl+K toggles the global command palette and executes commands and thread switches", async () => {
+		const { session } = connectedSession();
+		session.threads = [
+			{ ...threadSummary("idle", []), id: "thread-1", title: "Current task" },
+			{ ...threadSummary("idle", []), id: "thread-2", title: "Target task" },
+		];
+		const select = vi
+			.spyOn(session, "selectThread")
+			.mockResolvedValue(undefined);
+		render(App, { props: { session } });
+
+		await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+		await tick();
+		expect(openDialogs()).toBe(1);
+		const input = screen.getByRole("combobox", { name: "Command palette" });
+		await fireEvent.input(input, { target: { value: "target task" } });
+		await tick();
+		await fireEvent.keyDown(input, { key: "Enter" });
+		await tick();
+
+		expect(openDialogs()).toBe(0);
+		expect(select).toHaveBeenCalledWith("thread-2");
+
+		await fireEvent.keyDown(window, { key: "k", metaKey: true });
+		await tick();
+		expect(openDialogs()).toBe(1);
+		await fireEvent.keyDown(window, { key: "k", metaKey: true });
+		await tick();
+		expect(openDialogs()).toBe(0);
+		session.stop();
+	});
+
+	test("toggles the Changed Files drawer via header trigger and Cmd/Ctrl+Shift+D without adding live regions or extra points", async () => {
+		const { session, handlers } = connectedSession();
+		render(App, { props: { session } });
+		handlers.onNotification(
+			parsed("thread/started", {
+				thread: {
+					id: "thread-1",
+					updatedAt: 1,
+					status: { type: "idle" },
+					turns: [],
+				},
+			}),
+		);
+		handlers.onNotification(
+			parsed("turn/started", {
+				threadId: "thread-1",
+				turn: { id: "turn-1", status: "inProgress", items: [] },
+			}),
+		);
+		handlers.onNotification(
+			parsed("item/completed", {
+				threadId: "thread-1",
+				turnId: "turn-1",
+				completedAtMs: 10,
+				item: {
+					type: "fileChange",
+					id: "fc-1",
+					status: "completed",
+					changes: [
+						{
+							path: "web/src/app.css",
+							kind: { type: "update" },
+							diff: "@@ -1 +1 @@\n-old\n+new\n",
+							additions: 1,
+							deletions: 1,
+						},
+					],
+				},
+			}),
+		);
+		handlers.onNotification(
+			parsed("turn/completed", {
+				threadId: "thread-1",
+				turn: { id: "turn-1", status: "completed", items: [] },
+			}),
+		);
+		await tick();
+
+		const filesBtn = screen.getByRole("button", { name: "Files · 1" });
+		expect(filesBtn.getAttribute("aria-expanded")).toBe("false");
+		await fireEvent.click(filesBtn);
+		await tick();
+		expect(filesBtn.getAttribute("aria-expanded")).toBe("true");
+		const drawer = screen.getByRole("complementary", {
+			name: "Changed files",
+		});
+		expect(drawer.textContent).toContain("web/src/app.css");
+		expect(
+			drawer.querySelector(
+				"[role=alert],[role=status],[role=log],[aria-live],output",
+			),
+		).toBeNull();
+		expect(drawer.querySelector(".point")).toBeNull();
+
+		await fireEvent.keyDown(window, {
+			key: "D",
+			ctrlKey: true,
+			shiftKey: true,
+		});
+		await tick();
+		expect(
+			screen.queryByRole("complementary", { name: "Changed files" }),
+		).toBeNull();
+		session.stop();
+	});
+
+	test("Cmd/Ctrl+K Search transcript opens search and Escape restores focus to the prompt instead of the closed palette", async () => {
+		const { session } = connectedSession();
+		render(App, { props: { session } });
+
+		await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+		await tick();
+		const paletteInput = screen.getByRole("combobox", {
+			name: "Command palette",
+		});
+		await fireEvent.input(paletteInput, {
+			target: { value: "Search transcript" },
+		});
+		await tick();
+		await fireEvent.keyDown(paletteInput, { key: "Enter" });
+		await tick();
+
+		expect(openDialogs()).toBe(0);
+		const searchInput = screen.getByRole("searchbox", {
+			name: "Search transcript",
+		});
+		expect(document.activeElement).toBe(searchInput);
+
+		await fireEvent.keyDown(searchInput, { key: "Escape" });
+		await tick();
+		expect(
+			screen.queryByRole("searchbox", { name: "Search transcript" }),
+		).toBeNull();
+		expect(document.activeElement).toBe(promptField());
+		session.stop();
+	});
+
+	test("Cmd/Ctrl+Shift+D requires an active thread, closes when thread clears, and restores focus when empty drawer closes", async () => {
+		const { session } = connectedSession();
+		session.activeThreadId = null;
+		render(App, { props: { session } });
+
+		await fireEvent.keyDown(window, {
+			key: "D",
+			ctrlKey: true,
+			shiftKey: true,
+		});
+		await tick();
+		expect(
+			screen.queryByRole("complementary", { name: "Changed files" }),
+		).toBeNull();
+		expect(screen.queryByRole("button", { name: /^Files/ })).toBeNull();
+
+		session.activeThreadId = "thread-1";
+		await tick();
+		await fireEvent.keyDown(window, {
+			key: "D",
+			ctrlKey: true,
+			shiftKey: true,
+		});
+		await tick();
+		const drawer = screen.getByRole("complementary", {
+			name: "Changed files",
+		});
+		const closeBtn = within(drawer).getByRole("button", { name: "Close" });
+		closeBtn.focus();
+		await fireEvent.click(closeBtn);
+		await tick();
+		await tick();
+		expect(
+			screen.queryByRole("complementary", { name: "Changed files" }),
+		).toBeNull();
+		expect(document.activeElement).toBe(promptField());
+
+		await fireEvent.keyDown(window, {
+			key: "D",
+			ctrlKey: true,
+			shiftKey: true,
+		});
+		await tick();
+		expect(
+			screen.getByRole("complementary", { name: "Changed files" }),
+		).toBeTruthy();
+		session.activeThreadId = null;
+		await tick();
+		expect(
+			screen.queryByRole("complementary", { name: "Changed files" }),
+		).toBeNull();
+		session.stop();
+	});
 });

@@ -45,7 +45,7 @@ The Unicode License V3 notice for the data files is in `THIRD_PARTY_NOTICES.md`.
 `web/src/lib/text/text.test.ts` checks the same lines and the same pinned hash in TypeScript.
 `TestCorpusVectorsKeepTheirCountsAndBoundaries` and its TypeScript peer check the shared corpus in both languages.
 `TestEscapeEndFollowsTheRecognitionProfile` and `TestEligibleIgnoresOnlyInvisibleScalarsAndCompleteEscapes` check the recognition rows of the ask acceptance table.
-`TestFieldPasteRefusalNamesTheReason`, `TestSingleLineFieldsRefuseMultilinePaste`, `TestChipKeysActOnTheChipBesideTheCaret`, `TestFieldWindowShowsWholeClustersAndEscapes`, `TestPromptHistoryRowCutsAtAClusterAndEscapesControls`, `TestQuestionAnswerPreservesCanonicalText`, `TestQuestionAnswerOverLimitRefusedWhole`, and `TestQuestionOptionLabelSentByteExact` check the TUI adoption.
+`TestFieldPasteRefusalNamesTheReason`, `TestComposerPasteRefusalKeepsTheDraftAndCaret`, `TestChipKeysActOnTheChipBesideTheCaret`, `TestFieldWindowShowsWholeClustersAndEscapes`, `TestPromptHistoryRowCutsAtAClusterAndStripsControls`, `TestQuestionAnswerPreservesCanonicalText`, `TestQuestionAnswerStopsAtTwoThousandScalars`, `TestQuestionOverLimitAnswerIsNotSubmitted`, and `TestQuestionOptionLabelSentByteExact` check the TUI adoption.
 A table change without a matching generator run fails one of those tests or shows in review as a hand edit.
 
 ## Rejected alternatives

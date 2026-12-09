@@ -39,8 +39,25 @@ func (f *fakeCaller) Call(_ context.Context, method string, params, result any) 
 	case *rpc.MailStatus:
 		set, isSet := params.(rpc.DalgonaMailSetParams)
 		*out = rpc.MailStatus{RunOnMail: isSet && set.RunOnMail, Pending: 1, HeldReason: f.mailHeld}
+	case *rpc.AuthStatus:
+		fillFakeAuthStatus(params, out)
 	}
 	return nil
+}
+
+func fillFakeAuthStatus(params any, out *rpc.AuthStatus) {
+	switch p := params.(type) {
+	case rpc.AuthStartParams:
+		out.TransactionID = "tx-1"
+		out.Target = p.Target
+		out.State = rpc.AuthStateWaiting
+		if p.Flow == rpc.AuthFlowAPIKey {
+			out.State = rpc.AuthStateAwaitingInput
+		}
+	case rpc.AuthSubmitParams:
+		out.TransactionID = p.TransactionID
+		out.State = rpc.AuthStateSucceeded
+	}
 }
 
 func TestModelUsesConnectionOwnerInitialization(t *testing.T) {
@@ -167,6 +184,7 @@ func TestModelApprovalPromptAndDecision(t *testing.T) {
 			}
 			m, _ = drive(t, m, request)
 			assertContains(t, m.View().Content, "Approval · Run command", "go test ./...", "[y] accept", "[a] accept for session", "[n] decline", "Waiting")
+			m = armModel(m)
 			m, _ = drive(t, m, press(test.key, 0, string(test.key)))
 			response := <-answer
 			decision, ok := response.value.(rpc.CommandExecutionRequestApprovalResponse)
@@ -259,7 +277,7 @@ func TestModelSlashCommands(t *testing.T) {
 		{input: "/model", method: "model/list"},
 		{input: "/model gpt-test", method: "config/value/write"},
 		{input: "/resume", method: "thread/list"},
-		{input: "/login openai", method: "dalgona/account/providers/list"},
+		{input: "/login openai", method: rpc.MethodAuthProviders},
 		{input: "/tree", method: "dalgona/thread/tree"},
 		{input: "/revert", method: "dalgona/thread/tree"},
 		{input: "/fork", method: "dalgona/thread/tree"},
@@ -288,6 +306,7 @@ func TestModelSlashCommands(t *testing.T) {
 			if command != nil || m.confirm == nil {
 				t.Fatal("slash command must open a confirm panel before its request")
 			}
+			m = armModel(m)
 			checkCallResult(t, caller, m.confirmKey("enter"), test.method)
 		})
 	}
@@ -337,6 +356,7 @@ func TestModelSelectorActions(t *testing.T) {
 		t.Fatalf("enter on the picker sent %d calls, want none before the confirm", len(caller.calls)-before)
 	}
 	assertContains(t, m.View().Content, "Revert to before this turn?")
+	m = armModel(m)
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "confirm produced no command")
 	last := caller.calls[len(caller.calls)-1]

@@ -19,6 +19,7 @@ var dalgonaNotifications = []string{
 	"dalgona/turn/judged",
 	"dalgona/turn/effort",
 	"dalgona/sandbox/chosen",
+	"dalgona/auth/completed",
 }
 
 func dalgonaSchemaName(method, suffix string) string {

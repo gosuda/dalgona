@@ -10,8 +10,27 @@ import type {
 } from "./types";
 import { QUESTION_METHOD } from "./types";
 
-interface Members {
-	readonly [key: string]: unknown;
+interface RawOption {
+	readonly label?: unknown;
+	readonly description?: unknown;
+	readonly preview?: unknown;
+}
+
+interface RawQuestion {
+	readonly id?: unknown;
+	readonly header?: unknown;
+	readonly question?: unknown;
+	readonly isOther?: unknown;
+	readonly multiSelect?: unknown;
+	readonly options?: unknown;
+}
+
+interface RawQuestionParams {
+	readonly threadId?: unknown;
+	readonly turnId?: unknown;
+	readonly itemId?: unknown;
+	readonly questions?: unknown;
+	readonly isBlocking?: unknown;
 }
 
 const textErrors: Readonly<Record<TextReason, string>> = {
@@ -36,15 +55,13 @@ const submittedNotices: Readonly<Record<string, string>> = {
 	cancelled: "Question dismissed",
 };
 
-function isMembers(value: unknown): value is Members {
+function isRecord<T extends object>(value: unknown): value is T {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function parseOption(value: unknown): QuestionOption | null {
-	if (!isMembers(value)) return null;
-	const label = value["label"];
-	const description = value["description"];
-	const preview = value["preview"];
+	if (!isRecord<RawOption>(value)) return null;
+	const { label, description, preview } = value;
 	if (typeof label !== "string" || typeof description !== "string") return null;
 	if (
 		preview !== undefined &&
@@ -73,12 +90,8 @@ function parseOptions(value: unknown): readonly QuestionOption[] | null {
 }
 
 function parseQuestion(value: unknown): QuestionItem | null {
-	if (!isMembers(value)) return null;
-	const id = value["id"];
-	const header = value["header"];
-	const question = value["question"];
-	const isOther = value["isOther"];
-	const multiSelect = value["multiSelect"];
+	if (!isRecord<RawQuestion>(value)) return null;
+	const { id, header, question, isOther, multiSelect } = value;
 	if (
 		typeof id !== "string" ||
 		typeof header !== "string" ||
@@ -89,7 +102,7 @@ function parseQuestion(value: unknown): QuestionItem | null {
 	}
 	if (multiSelect !== undefined && typeof multiSelect !== "boolean")
 		return null;
-	const options = parseOptions(value["options"]);
+	const options = parseOptions(value.options);
 	if (options === null) return null;
 	return {
 		id,
@@ -105,13 +118,10 @@ export function parseQuestionRequest(
 	id: RequestId,
 	params: unknown,
 ): QuestionRequest | null {
-	if (!isMembers(params)) return null;
-	const threadId = params["threadId"];
-	const turnId = params["turnId"];
-	const itemId = params["itemId"];
-	const questions = params["questions"];
+	if (!isRecord<RawQuestionParams>(params)) return null;
+	const { threadId, turnId, itemId, questions, isBlocking } = params;
 	if (
-		typeof params["isBlocking"] !== "boolean" ||
+		typeof isBlocking !== "boolean" ||
 		typeof threadId !== "string" ||
 		typeof turnId !== "string" ||
 		typeof itemId !== "string" ||

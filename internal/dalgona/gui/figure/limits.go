@@ -3,28 +3,29 @@ package figure
 import (
 	"time"
 
+	"github.com/gosuda/dalgona/internal/dal/svgrender"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/clipboardimage"
 )
 
 const (
-	SourceLimit          = 64 << 10
+	SourceLimit          = svgrender.SourceLimit
 	HighlightSourceLimit = 4 << 20
-	EngineOutputLimit    = 16 << 20
+	EngineOutputLimit    = svgrender.EngineOutputLimit
 	GraphNodeLimit       = 1000
 	GraphEdgeLimit       = 2000
-	SVGDepthLimit        = 64
-	SVGElementLimit      = 50_000
-	StateDepthLimit      = 256
-	OperationLimit       = 200_000
+	SVGDepthLimit        = svgrender.SVGDepthLimit
+	SVGElementLimit      = svgrender.SVGElementLimit
+	StateDepthLimit      = svgrender.StateDepthLimit
+	OperationLimit       = svgrender.OperationLimit
 	ResultByteLimit      = 16 << 20
 	ReplyFrameLimit      = 1 << 20
 	EnvelopeLimit        = 4096
-	TileSideLimit        = 256
-	TileByteLimit        = 256 << 10
+	TileSideLimit        = svgrender.TileSideLimit
+	TileByteLimit        = svgrender.TileByteLimit
 	QuickJSHeapLimit     = 128 << 20
 	QuickJSStackSlots    = 2048
 	ChildMemoryLimit     = 512 << 20
-	CoordinateLimit      = 1_000_000
+	CoordinateLimit      = svgrender.CoordinateLimit
 	PendingJobLimit      = 8
 	FailureWindowLimit   = 3
 	PixelCacheLimit      = 64 << 20

@@ -1029,7 +1029,7 @@ test("resume keeps focus on the chosen thread, shows one status line and takes n
 
 test("a resume that ends after Escape leaves the next panel and its sign-in open", async () => {
 	const { session, calls } = activeSession({
-		"account/login/cancel": () => ({}),
+		"dalgona/auth/cancel": () => ({ status: "cancelled" }),
 	});
 	session.connection = "connected";
 	vi.spyOn(session, "listThreads").mockResolvedValue({
@@ -1064,11 +1064,12 @@ test("a resume that ends after Escape leaves the next panel and its sign-in open
 	session.openPanel("login");
 	session.login = {
 		provider: "chatgpt",
-		method: "browser",
-		loginId: "login-1",
-		authUrl: "https://auth.example/start",
+		method: "browserCallback",
+		transactionId: "tx-1",
+		authorizationUrl: "https://auth.example/start",
 		verificationUrl: null,
 		userCode: null,
+		prompt: null,
 		error: null,
 		pending: true,
 	};
@@ -1077,10 +1078,8 @@ test("a resume that ends after Escape leaves the next panel and its sign-in open
 	await tick();
 	await tick();
 	expect(session.panel).toBe("login");
-	expect(session.login?.loginId).toBe("login-1");
-	expect(calls.map((call) => call.method)).not.toContain(
-		"account/login/cancel",
-	);
+	expect(session.login?.transactionId).toBe("tx-1");
+	expect(calls.map((call) => call.method)).not.toContain("dalgona/auth/cancel");
 });
 
 test("a resume that ends after Escape leaves a reopened resume panel open", async () => {

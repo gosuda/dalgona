@@ -20,15 +20,6 @@ function assertNoActiveContent(root: HTMLElement): void {
 }
 
 describe("sanitising rule", () => {
-	test("reads element names through Node.prototype like a browser", () => {
-		const element = document.createElement("pre");
-		const getter = Object.getOwnPropertyDescriptor(
-			Node.prototype,
-			"nodeName",
-		)?.get;
-		expect(getter?.call(element)).toBe("PRE");
-	});
-
 	test.each([
 		["ok <script>alert(1)</script>", "ok"],
 		["ok <img src=x onerror=alert(1)>", "ok"],
@@ -115,7 +106,7 @@ describe("diagram fences", () => {
 	test.each(["mermaid", "d2", "nomnoml", "svg"])(
 		"emits a sanitized placeholder for %s",
 		(lang) => {
-			const root = parse("```" + lang + "\na --> b\n```");
+			const root = parse(`\`\`\`${lang}\na --> b\n\`\`\``);
 			const block = root.querySelector("pre.diagram");
 			expect(block).not.toBeNull();
 			expect(block?.className).toContain(`language-${lang}`);

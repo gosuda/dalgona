@@ -6,6 +6,7 @@ import (
 	json "encoding/json/v2"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
@@ -108,6 +109,13 @@ type sheet struct {
 	diffHunks       []int
 	diffLimited     bool
 	patchProjection bool
+	thinkingLines   int
+	groupSummary    string
+	groupDuration   *int64
+	userFoldable    bool
+	userExpanded    bool
+	userHiddenLines int
+	userFull        string
 }
 
 func (s sheet) incomplete() bool {
@@ -183,15 +191,82 @@ type userPart struct {
 	AltText string `json:"altText"`
 }
 
+const (
+	userFoldLines = 6
+	userFoldBytes = 480
+)
+
 func userSheet(in sheetInput) sheet {
 	ft := in.read.text("text")
-	s := sheet{format: document.FormatNotice, source: ft.text}
+	s := sheet{format: document.FormatNotice, source: ft.text, full: ft.large}
 	s.need(ft)
 	s.images = userImages(in, &s)
-	if ft.ready {
-		s.keywordMarks, s.keywordWords = keywordMarks(s.source, in.entry.Facts.keywords)
+	if !ft.ready {
+		return s
 	}
+	marks, words := keywordMarks(ft.text, in.entry.Facts.keywords)
+	s.keywordWords = words
+	if preview, foldable := foldUserText(ft.text); foldable {
+		s.userFoldable = true
+		s.userExpanded = in.expanded
+		if !in.expanded {
+			s.source = preview
+			s.userHiddenLines = max(lineCount(ft.text)-lineCount(preview), 0)
+			if ft.content == nil {
+				s.userFull = ft.text
+			}
+			marks = clipKeywordMarks(marks, len(preview))
+		}
+	}
+	s.keywordMarks = marks
 	return s
+}
+
+func foldUserText(text string) (string, bool) {
+	if lineCount(text) <= userFoldLines && len(text) <= userFoldBytes {
+		return text, false
+	}
+	cut := foldUserCut(text)
+	if cut >= len(text) {
+		return text, false
+	}
+	return strings.TrimRight(text[:cut], "\n"), true
+}
+
+func foldUserCut(text string) int {
+	limit := min(len(text), userFoldBytes)
+	if limit < len(text) {
+		for limit > 0 && !utf8.RuneStart(text[limit]) {
+			limit--
+		}
+	}
+	lines := 0
+	for i := 0; i < limit; i++ {
+		if text[i] == '\n' {
+			lines++
+			if lines == userFoldLines {
+				return i
+			}
+		}
+	}
+	return limit
+}
+
+func clipKeywordMarks(marks []document.Span, limit int) []document.Span {
+	if len(marks) == 0 {
+		return nil
+	}
+	out := make([]document.Span, 0, len(marks))
+	for _, m := range marks {
+		if m.Start >= limit {
+			continue
+		}
+		m.End = min(m.End, limit)
+		if m.End > m.Start {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func userImages(in sheetInput, s *sheet) []attachment {
@@ -239,22 +314,35 @@ func thinkingSheet(in sheetInput) sheet {
 	if ft.ready && text == "" {
 		text = in.entry.Facts.summary
 	}
-	s := sheet{format: document.FormatNotice}
+	s := sheet{format: document.FormatNotice, full: true, thinkingLines: lineCount(text)}
 	s.need(ft)
-	switch in.pres.Mode {
-	case ModeLine:
-		s.source = "Thinking · " + countLabel(lineCount(text), "line", "lines") + " · ctrl+o"
-		s.full = true
-	case ModeTail:
-		s.source, _ = lastLines(text, 1)
-		s.full = true
-	case ModeFull, ModeHidden:
+	if in.pres.Mode != ModeLine {
 		s.open = in.entry.Live()
-		if in.expanded {
-			s.source = text
-		}
+	}
+	s.source = thinkingBody(text, in.pres.Mode, in.expanded)
+	if s.source != "" {
+		s.roles = repeatRole(s.source, roleDim)
 	}
 	return s
+}
+
+func thinkingBody(text string, mode Mode, expanded bool) string {
+	if expanded {
+		return text
+	}
+	if mode == ModeTail {
+		line, _ := lastLines(text, 1)
+		return line
+	}
+	return ""
+}
+
+func repeatRole(text string, role lineRole) []lineRole {
+	roles := make([]lineRole, strings.Count(text, "\n")+1)
+	for i := range roles {
+		roles[i] = role
+	}
+	return roles
 }
 
 func tailSheet(s *sheet, text string, pres Presentation, ft fieldText) {
@@ -425,16 +513,9 @@ func advisorSheet(in sheetInput) sheet {
 		Severity string `json:"severity"`
 	}
 	if args.ready && json.Unmarshal([]byte(args.text), &call) == nil {
-		s.advisor, s.severity = cmpOr(call.Advisor, toolAdvisor), call.Severity
+		s.advisor, s.severity = cmp.Or(call.Advisor, toolAdvisor), call.Severity
 	}
 	return s
-}
-
-func cmpOr(a, b string) string {
-	if a != "" {
-		return a
-	}
-	return b
 }
 
 func advisorLabel(name, severity string) string {
@@ -446,11 +527,12 @@ func advisorLabel(name, severity string) string {
 }
 
 func changeSheet(in sheetInput) sheet {
-	s := sheet{format: document.FormatPatch, full: in.pres.Mode != ModeFull}
+	s := sheet{format: document.FormatPatch, full: in.entry.Failed()}
 	changes, ft, err := readChanges(in.read)
 	s.need(ft)
 	if err != nil {
 		s.source = "The file changes could not be read: " + err.Error()
+		s.full = true
 		return s
 	}
 	if !completeField(ft) {
@@ -469,9 +551,16 @@ func diffSheet(s sheet, changes []change, in sheetInput) sheet {
 	s.patchProjection = true
 	s.diffLines = p.lines
 	s.diffLimited = p.limited
+	s.full = p.limited || in.entry.Failed() || hasOmittedChange(changes)
 	for _, c := range changes {
 		s.diffPaths = append(s.diffPaths, c.Path)
 	}
+	indexDiffMarkers(&s)
+	s.files = len(changes)
+	return s
+}
+
+func indexDiffMarkers(s *sheet) {
 	for i := range s.diffLines {
 		d := &s.diffLines[i]
 		if d.role == roleFile {
@@ -482,8 +571,15 @@ func diffSheet(s sheet, changes []change, in sheetInput) sheet {
 		}
 		d.text = ""
 	}
-	s.files = len(changes)
-	return s
+}
+
+func hasOmittedChange(changes []change) bool {
+	for _, c := range changes {
+		if c.Omitted {
+			return true
+		}
+	}
+	return false
 }
 
 func readChanges(r reader) ([]change, fieldText, error) {

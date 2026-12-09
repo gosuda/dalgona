@@ -11,6 +11,7 @@ const (
 	HashlineLight    Style = "hashline-light"
 	HashlineEnhanced Style = "hashline-enhanced"
 	ApplyPatch       Style = "apply_patch"
+	Magic            Style = "magic"
 )
 
 type locatorKind uint8

@@ -18,6 +18,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -742,9 +743,139 @@ func TestSendHoldsThePointOnlyInAnIdleUndecidedThread(t *testing.T) {
 	}
 	h.env.Deciding = false
 	h.view.threads[testThreadKey].ActiveTurn = "turn-1"
-	if c := h.dock.primaryControl(h.env); c.variant == variantPoint || c.label != "Steer" {
-		t.Fatalf("running primary = %q %v, want a Steer without the point", c.label, c.variant)
+	if c := h.dock.primaryControl(h.env); c.variant != variantDestructive || c.label != "Stop" {
+		t.Fatalf("running empty primary = %q %v, want destructive Stop", c.label, c.variant)
 	}
+	h.dock.draft.chips = []state.Attachment{{ID: "paste-1", Kind: state.AttachmentText, Name: "Pasted text · 10 lines", Text: tenLines()}}
+	if c := h.dock.primaryControl(h.env); c.variant != variantDestructive || c.label != "Stop" {
+		t.Fatalf("running chips-only primary = %q %v, want Stop while steering text is empty", c.label, c.variant)
+	}
+	h.typeText("adjust course")
+	if c := h.dock.primaryControl(h.env); c.variant == variantPoint || c.label != "Steer" {
+		t.Fatalf("running non-empty primary = %q %v, want Steer without the point", c.label, c.variant)
+	}
+}
+
+func TestSmartStopButtonInterruptsRunningTurnWhenEmpty(t *testing.T) {
+	h := newHarness(t, Host{})
+	h.view.openThread("turn-1")
+	h.focus()
+	h.click("Stop")
+	got := intentsOf[state.Interrupt](h)
+	if len(got) != 1 || got[0].Thread != testThreadKey {
+		t.Fatalf("Stop intents = %+v, want one Interrupt", got)
+	}
+}
+
+func TestQueuedFollowUpSteerNowAndModArrowUpRecall(t *testing.T) {
+	h := newHarness(t, Host{})
+	h.view.openThread("turn-1")
+	h.view.followUps[testKey] = []state.FollowUp{
+		{ID: 11, Text: "first queued"},
+		{ID: 12, Text: "second queued"},
+	}
+	h.focus()
+	h.press(key.NameUpArrow, key.ModShortcut)
+	edits := intentsOf[state.EditFollowUp](h)
+	if !slices.Equal(edits, []state.EditFollowUp{{Key: testKey, ID: 12}}) {
+		t.Fatalf("Mod+ArrowUp edits = %+v, want latest queued ID 12", edits)
+	}
+	h.click("Steer now")
+	removed := intentsOf[state.RemoveFollowUp](h)
+	steers := intentsOf[state.Steer](h)
+	if !slices.Equal(removed, []state.RemoveFollowUp{{Key: testKey, ID: 11}}) {
+		t.Fatalf("Steer now remove = %+v", removed)
+	}
+	if len(steers) != 1 || steers[0].Draft.Text != "first queued" {
+		t.Fatalf("Steer now steer = %+v", steers)
+	}
+}
+
+func TestFloatingSlashPopupDoesNotShiftEditorPosition(t *testing.T) {
+	h := newHarness(t, Host{})
+	h.ax = accesstest.New()
+	h.view.openThread("")
+	h.focus()
+	before := h.ax.Find(t, "Message", platform.RoleTextField)
+	h.typeText("/mo")
+	if !h.shows("Commands") || !h.shows("/model") {
+		t.Fatal("expected /model popup")
+	}
+	after := h.ax.Find(t, "Message", platform.RoleTextField)
+	if before.Bounds.Min.Y != after.Bounds.Min.Y {
+		t.Fatalf("editor shifted vertically from %d to %d when slash popup opened", before.Bounds.Min.Y, after.Bounds.Min.Y)
+	}
+}
+
+func TestInlineQuickSelectorsWriteConfigAndRefreshWithZeroIdleFrames(t *testing.T) {
+	h := quickSelectorHarness(t)
+	h.click("Effort: medium")
+	h.click("high")
+	call := assertBatchWriteCall(t, h, "model_reasoning_effort", "high")
+	h.view.calls[call.ID] = state.CallView{ID: call.ID, Endpoint: testEndpoint, State: state.CallSucceeded}
+	h.frame()
+	refreshes := intentsOf[state.RefreshEndpoint](h)
+	if len(refreshes) != 1 || refreshes[0].Endpoint != testEndpoint {
+		t.Fatalf("refreshes = %+v", refreshes)
+	}
+	h.click("Approval: ask")
+	h.press(key.NameEscape, 0)
+	if h.dock.selectors.isOpen() {
+		t.Fatal("Escape must close open quick selector")
+	}
+	h.dock.SetDragging(true)
+	h.frame()
+	h.dock.SetDragging(false)
+	h.frame()
+	assertComposerIdleFrames(t, h, 3)
+}
+
+func quickSelectorHarness(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t, Host{})
+	tv := h.view.openThread("")
+	tv.Model, tv.Effort, tv.Approval, tv.Sandbox = "claude-sonnet-4", "medium", "ask", "workspace-write"
+	h.view.endpoints = []state.EndpointView{{
+		ID:       testEndpoint,
+		Label:    "Local",
+		Phase:    client.PhaseConnected,
+		Live:     true,
+		Approval: "ask",
+		Models: []rpc.Model{
+			{
+				ID: "claude-sonnet-4", DisplayName: "Claude Sonnet 4", Provider: "anthropic",
+				DefaultReasoningEffort: "medium",
+				SupportedReasoningEfforts: []rpc.ReasoningEffortOption{
+					{ReasoningEffort: "low", Description: "Fast"},
+					{ReasoningEffort: "medium", Description: "Balanced"},
+					{ReasoningEffort: "high", Description: "Deep"},
+				},
+			},
+			{
+				ID: "gpt-5.4", DisplayName: "GPT-5.4", Provider: "openai",
+				DefaultReasoningEffort: "high",
+				SupportedReasoningEfforts: []rpc.ReasoningEffortOption{
+					{ReasoningEffort: "medium", Description: "Balanced"},
+					{ReasoningEffort: "high", Description: "Deep"},
+				},
+			},
+		},
+	}}
+	h.focus()
+	return h
+}
+
+func assertBatchWriteCall(t *testing.T, h *harness, keyPath string, value any) state.Call {
+	t.Helper()
+	calls := intentsOf[state.Call](h)
+	if len(calls) != 1 || calls[0].Method != "config/batchWrite" || calls[0].Endpoint != testEndpoint {
+		t.Fatalf("calls = %+v", calls)
+	}
+	batch, ok := calls[0].Params.(settingBatch)
+	if !ok || len(batch.Edits) != 1 || batch.Edits[0].KeyPath != keyPath || batch.Edits[0].Value != value {
+		t.Fatalf("batch params = %#v", calls[0].Params)
+	}
+	return calls[0]
 }
 
 func TestModelChangeRechecksAttachedImages(t *testing.T) {
@@ -773,5 +904,25 @@ func TestHelpOpensKeyListInComposerContext(t *testing.T) {
 	h.press(key.NameReturn, 0)
 	if len(h.routes) != 1 || h.routes[0] != (shell.Route{Panel: "help", Thread: testThreadKey, Context: "composer"}) {
 		t.Fatalf("routes = %+v", h.routes)
+	}
+}
+
+func TestModalClosesQuickSelectorsAndSuppressesFloatingPopups(t *testing.T) {
+	h := quickSelectorHarness(t)
+	h.typeText("/mo")
+	if !h.shows("Commands") {
+		t.Fatal("expected floating /mo Commands popup before modal opened")
+	}
+	h.click("Effort: medium")
+	if !h.dock.selectors.isOpen() {
+		t.Fatal("expected Effort quick selector to open")
+	}
+	h.env.Modal = true
+	h.frame()
+	if h.dock.selectors.isOpen() {
+		t.Fatal("opening a modal must close composer quick selectors")
+	}
+	if h.shows("Commands") || h.shows("Balanced") {
+		t.Fatal("floating composer popups must not render while env.Modal is true")
 	}
 }

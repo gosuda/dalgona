@@ -542,7 +542,11 @@ func commitRename(ctx context.Context, env tool.Env, state *writeState) (*writeE
 
 func publishExisting(ctx context.Context, env tool.Env, state *writeState, target string) error {
 	if state.dest != nil {
-		return state.dest.publishOver(filepath.Base(target), state.file.after, state.file.mode)
+		if err := state.dest.renameFileAt(filepath.Base(state.temp), filepath.Base(target)); err != nil {
+			return err
+		}
+		state.temp = ""
+		return nil
 	}
 	return env.Runner.WriteFile(ctx, target, state.file.after, state.file.mode)
 }
@@ -605,7 +609,11 @@ func (s *writeState) restoreAt(ctx context.Context, env tool.Env, pin *dirPin, p
 	if err := pin.writeFileAt(temp, s.file.before, s.file.mode); err != nil {
 		return err
 	}
-	return pin.renameFileAt(temp, base)
+	if err := pin.renameFileAt(temp, base); err != nil {
+		_ = pin.unlinkFileAt(temp)
+		return err
+	}
+	return nil
 }
 
 func cleanupStates(ctx context.Context, env tool.Env, states []*writeState) {

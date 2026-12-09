@@ -150,11 +150,11 @@ func TestDisplayListDecoderRefusesDamage(t *testing.T) {
 
 func entryIndex(t *testing.T, i int) int32 {
 	t.Helper()
-	index, err := listIndex(i)
-	if err != nil {
-		t.Fatal(err)
+	if i < 0 || i > math.MaxInt32 {
+		t.Fatalf("index %d outside int32", i)
+		return 0
 	}
-	return index
+	return int32(i)
 }
 
 func FuzzDecodeList(f *testing.F) {

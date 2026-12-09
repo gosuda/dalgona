@@ -9,6 +9,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -96,15 +97,11 @@ func (s *Shell) runApp(entry int) {
 }
 
 func (s *Shell) anchorAppMenu(gtx layout.Context, row image.Point, trailing int) {
-	scrolled := 0
-	if s.nav.list.Position.First == 0 {
-		scrolled = s.nav.list.Position.Offset
-	}
-	s.apps.at = image.Pt(dp(gtx, navInline)+row.X-trailing, s.apps.ground+dp(gtx, navBlock)-scrolled+row.Y+dp(gtx, theme.Space1))
+	s.apps.at = image.Pt(chrome.Dp(gtx, navInline)+row.X-trailing, s.apps.ground+chrome.Dp(gtx, theme.Space4)+row.Y+chrome.Dp(gtx, theme.Space1))
 }
 
 func (s *Shell) appMenuBounds(gtx layout.Context) image.Rectangle {
-	margin := dp(gtx, theme.Space2)
+	margin := chrome.Dp(gtx, theme.Space2)
 	return image.Rect(margin-s.apps.at.X, 0, s.apps.window.X-margin-s.apps.at.X, s.apps.window.Y-margin-s.apps.at.Y)
 }
 
@@ -143,6 +140,10 @@ func (s *Shell) dismissMenus() {
 	if s.apps.open {
 		s.apps.open = false
 		s.focus.request(&s.apps.toggle)
+	}
+	if s.band.folderOpen {
+		s.band.folderOpen = false
+		s.focus.request(&s.band.items[bandFolder])
 	}
 }
 

@@ -99,7 +99,7 @@ func (w *worker) recoverPending(ctx context.Context, call event.ToolCall, record
 	case record.requestID != "" && !record.resolved:
 		return w.runCall(ctx, call, record.requestID)
 	case record.resolved && record.decision != "accept" && record.decision != "accept_session":
-		_, err := w.t.appendEvents(ctx, event.ToolCompleted{CallID: call.ID, Output: record.reason, Recovered: "none"})
+		_, err := w.t.appendEvents(context.WithoutCancel(ctx), event.ToolCompleted{CallID: call.ID, Output: record.reason, Recovered: "none"})
 		return err
 	default:
 		return w.skip(ctx, []event.ToolCall{call}, skipRestarted)
@@ -129,7 +129,7 @@ func (w *worker) finishRecovered(ctx context.Context, p *prepared) error {
 		return err
 	}
 	completed.Recovered = recoveredReplay
-	_, err = w.t.appendEvents(ctx, completed)
+	_, err = w.t.appendEvents(context.WithoutCancel(ctx), completed)
 	return err
 }
 
@@ -217,7 +217,7 @@ func (w *worker) recoverNested(ctx context.Context, v view, prefix string) error
 }
 
 func (w *worker) completeRecovered(ctx context.Context, callID, output, recovered string) error {
-	_, err := w.t.appendEvents(ctx, event.ToolCompleted{CallID: callID, Output: output, Recovered: recovered})
+	_, err := w.t.appendEvents(context.WithoutCancel(ctx), event.ToolCompleted{CallID: callID, Output: output, Recovered: recovered})
 	return err
 }
 
@@ -245,7 +245,7 @@ func (w *worker) recoverExec(ctx context.Context, p *prepared) error {
 		return err
 	}
 	completed.Recovered = recovered
-	_, err = w.t.appendEvents(ctx, completed)
+	_, err = w.t.appendEvents(context.WithoutCancel(ctx), completed)
 	return err
 }
 
@@ -263,7 +263,7 @@ func (w *worker) recoverEdit(ctx context.Context, v view, p *prepared) error {
 	}
 	switch {
 	case matched.post:
-		_, err := w.t.appendEvents(ctx, event.ToolCompleted{CallID: p.call.ID, OK: true, Output: editReplayed, Recovered: recoveredReplay})
+		_, err := w.t.appendEvents(context.WithoutCancel(ctx), event.ToolCompleted{CallID: p.call.ID, OK: true, Output: editReplayed, Recovered: recoveredReplay})
 		return err
 	case matched.pre:
 		return w.replanEdit(ctx, p)

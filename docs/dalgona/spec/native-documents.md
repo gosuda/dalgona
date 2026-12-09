@@ -47,7 +47,7 @@ An indirect dependency promoted to direct use MUST receive its own row in the [d
 | Markdown parsing | Existing `github.com/yuin/goldmark` v1 line with GFM extensions | Consume its AST directly. Do not invoke its HTML renderer. |
 | Code highlighting | Existing `github.com/alecthomas/chroma/v2` | Consume token ranges directly. Do not create ANSI or HTML. |
 | Text shaping | Gio text shaping and its compatible Go text dependencies | Keep one pinned font and shaping revision across document and figure work. |
-| D2 | Existing `oss.terrastruct.com/d2` with its bundled Dagre layout | Deny filesystem imports, remote resources, and external layout plugins. |
+| D2 | Existing `github.com/d2lang/d2` with its bundled Dagre layout | Deny filesystem imports, remote resources, and external layout plugins. |
 | Mermaid | The web client's pinned `beautiful-mermaid` bundle | Execute its synchronous SVG algorithm inside the existing pure Go QuickJS runtime. |
 | Nomnoml | The web client's pinned nomnoml and graphre bundles | Execute `renderSvg` inside QuickJS without a canvas or browser. |
 | Math | An owned bounded parser and box layout using OpenType MATH metrics | Implement the grammar in D09 and preserve its semantic tree. |
@@ -343,7 +343,9 @@ Expanding or copying a diff MUST never approve an edit.
 Status: `internal/dalgona/gui/document` splits a patch into one block per file section.
 A section starts at a `diff` command or `diff --git` header, a unified `---` header, or a standalone `Binary files` line.
 The splitter counts hunk lines, so a changed line that starts with `---` or `+++` stays inside its hunk.
-`internal/dalgona/gui/transcript` shows the language tag of a fenced code block as a text label next to Copy code.
+`internal/dalgona/gui/document` renders bordered, column-aligned Markdown tables, distinct H1 through H4 heading sizes from registered tokens, and unwrapped code rows.
+`internal/dalgona/gui/transcript` frames code blocks in `chrome.PaintCard` with a language label header and Copy and Save actions on the right.
+Activating Copy confirms with Copied for 1.5 seconds via a one-shot deadline, and wide code blocks scroll horizontally.
 
 ## D08. Render diagrams and static SVG
 
@@ -801,7 +803,7 @@ Fixtures of these sizes for a selection across unloaded pages and for an active 
 - [Goldmark v1 source](https://github.com/yuin/goldmark/tree/v1.8.2).
 - [Chroma v2 source](https://github.com/alecthomas/chroma/tree/v2.27.0).
 - [Beautiful Mermaid's pinned native-independent API](https://github.com/lukilabs/beautiful-mermaid/blob/v1.1.3/src/index.ts).
-- [D2 compiler](https://github.com/terrastruct/d2/tree/v0.7.2/d2lib).
+- [D2 compiler](https://github.com/d2lang/d2/tree/v0.10.1/d2lib).
 - [Nomnoml's source and SVG API](https://github.com/skanaar/nomnoml).
 - [Pure Go QuickJS resource APIs](https://pkg.go.dev/modernc.org/quickjs).
 - [OpenType mathematical layout metrics](https://learn.microsoft.com/en-us/typography/opentype/spec/math).

@@ -157,8 +157,12 @@ func (r *terminalPasteReader) completePaste() {
 }
 
 func (r *terminalPasteReader) restore(_ tea.Model, msg tea.Msg) tea.Msg {
-	if _, ok := msg.(tea.PasteStartMsg); ok {
+	switch msg.(type) {
+	case tea.PasteStartMsg:
 		r.awaited = true
+		return msg
+	case tea.PasteEndMsg:
+		r.awaited = false
 		return msg
 	}
 	paste, ok := msg.(tea.PasteMsg)

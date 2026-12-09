@@ -3,6 +3,7 @@
 package transcript
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -115,7 +116,7 @@ func (d *daemon) Call(ctx context.Context, _ client.Link, method string, params,
 func (d *daemon) awaitRead(ctx context.Context, in map[string]any) error {
 	id, _ := in["contentId"].(string)
 	offsetText, _ := in["offset"].(string)
-	offset, err := strconv.ParseUint(cmpOr(offsetText, "0"), 10, 64)
+	offset, err := strconv.ParseUint(cmp.Or(offsetText, "0"), 10, 64)
 	if err != nil {
 		return err
 	}
@@ -164,7 +165,7 @@ func (d *daemon) image(in map[string]any) (any, error) {
 		return nil, rpc.NativeKind(rpc.ErrorNotFound)
 	}
 	offsetText, _ := in["offset"].(string)
-	offset, err := strconv.ParseUint(cmpOr(offsetText, "0"), 10, 64)
+	offset, err := strconv.ParseUint(cmp.Or(offsetText, "0"), 10, 64)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +181,7 @@ func (d *daemon) image(in map[string]any) (any, error) {
 func (d *daemon) chunk(in map[string]any) (any, error) {
 	id, _ := in["contentId"].(string)
 	offsetText, _ := in["offset"].(string)
-	offset, err := strconv.ParseUint(cmpOr(offsetText, "0"), 10, 64)
+	offset, err := strconv.ParseUint(cmp.Or(offsetText, "0"), 10, 64)
 	if err != nil {
 		return nil, err
 	}
@@ -272,25 +273,26 @@ func (d *daemon) readsOf(content string) []uint64 {
 }
 
 type harness struct {
-	t         *testing.T
-	d         *daemon
-	tr        *Transcript
-	router    *input.Router
-	shaper    *text.Shaper
-	now       time.Time
-	key       state.ThreadKey
-	size      image.Point
-	routes    []shell.Route
-	navigated []state.ThreadKey
-	announced []platform.Announcement
-	nodes     []input.SemanticNode
-	intents   []state.Intent
-	ax        *accesstest.Frame
-	modal     bool
-	wait      func()
-	after     func(layout.Context)
-	metric    unit.Metric
-	theme     theme.Name
+	t             *testing.T
+	d             *daemon
+	tr            *Transcript
+	router        *input.Router
+	shaper        *text.Shaper
+	now           time.Time
+	key           state.ThreadKey
+	size          image.Point
+	routes        []shell.Route
+	navigated     []state.ThreadKey
+	announced     []platform.Announcement
+	nodes         []input.SemanticNode
+	intents       []state.Intent
+	ax            *accesstest.Frame
+	modal         bool
+	findRequested bool
+	wait          func()
+	after         func(layout.Context)
+	metric        unit.Metric
+	theme         theme.Name
 }
 
 func withTranscript(t *testing.T, turns func(d *daemon) []rpc.HistoryTurn, body func(t *testing.T, h *harness)) {
@@ -349,10 +351,11 @@ func (h *harness) frame() {
 	gtx = h.ax.Begin(gtx)
 	env := shell.Env{
 		Theme: h.theme, Shaper: h.shaper, View: h.d.owner.View(), Submit: h.submit, Window: "w1", Thread: h.key, Modal: h.modal,
-		Navigate: func(k state.ThreadKey) { h.navigated = append(h.navigated, k) },
-		Open:     func(r shell.Route) { h.routes = append(h.routes, r) },
-		Close:    func() {},
-		Announce: func(a platform.Announcement) { h.announced = append(h.announced, a) },
+		FindRequested: h.findRequested,
+		Navigate:      func(k state.ThreadKey) { h.navigated = append(h.navigated, k) },
+		Open:          func(r shell.Route) { h.routes = append(h.routes, r) },
+		Close:         func() {},
+		Announce:      func(a platform.Announcement) { h.announced = append(h.announced, a) },
 	}
 	h.tr.Layout(gtx, env)
 	if h.after != nil {
@@ -637,7 +640,7 @@ func TestViewerPagesSpilledOutputAndRetriesTheFailedCursor(t *testing.T) {
 		h.d.reads = nil
 		h.d.failing[readCall{content: h.d.turns[0].Items[0].Contents[1].ContentID, offset: 256 << 10}] = true
 		h.d.mu.Unlock()
-		h.keyPress("O", key.ModCtrl)
+		h.keyPress("O", key.ModShortcut)
 		h.settle()
 		h.expect("Full text", "Close", "Copy all", "Export")
 		output := h.tr.review.fields[1]
@@ -679,13 +682,17 @@ func checkSpilledOutputRetry(t *testing.T, h *harness, output *viewField) {
 
 func TestViewerDistinguishesMissingFromEmptyOutput(t *testing.T) {
 	empty := func(d *daemon) []rpc.HistoryTurn {
-		return []rpc.HistoryTurn{frozenTurn("u1", rpc.StatusCompleted,
-			d.header("c1", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}, fieldData{name: "command", data: "true"}, fieldData{name: "aggregatedOutput", data: ""}),
-			d.header("c2", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}, fieldData{name: "command", data: "silent"}),
-		)}
+		return []rpc.HistoryTurn{
+			frozenTurn("u1", rpc.StatusCompleted,
+				d.header("c1", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}, fieldData{name: "command", data: "true"}, fieldData{name: "aggregatedOutput", data: ""}),
+			),
+			frozenTurn("u2", rpc.StatusCompleted,
+				d.header("c2", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}, fieldData{name: "command", data: "silent"}),
+			),
+		}
 	}
 	withTranscript(t, empty, func(t *testing.T, h *harness) {
-		h.keyPress("O", key.ModCtrl)
+		h.keyPress("O", key.ModShortcut)
 		h.settle()
 		h.expect("No content was recorded for this item.")
 		h.keyPress(key.NameEscape, 0)

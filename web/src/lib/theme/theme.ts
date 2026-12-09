@@ -98,11 +98,20 @@ function themeCss(block: ThemeBlock): string {
 
 export function tokenCss(): string {
 	const motion =
-		"@media (prefers-reduced-motion: reduce){:root{--motion-breath:0s;--motion-quick:0s}}";
+		"@media (prefers-reduced-motion: reduce){:root{--motion-breath:0s;--motion-quick:0s;--motion-enter:0s;--press-scale:1;--enter-scale:1}}";
+	const transparency =
+		"@media (prefers-reduced-transparency: reduce){:root{--chrome-opacity:1;--chrome-blur:0px;--scrim-opacity:1}}";
+	const contrast =
+		"@media (prefers-contrast: more){:root,:root[data-theme]{--line:var(--text);--strong:var(--text);--chrome-opacity:1;--chrome-blur:0px;--scrim-opacity:1}}";
+	const forcedColors =
+		"@media (forced-colors: active){:root,:root[data-theme]{--chrome-opacity:1;--chrome-blur:0px;--scrim-opacity:1}}";
 	return [
 		`:root{${declarations(scale)}}`,
 		...themeBlocks.map(themeCss),
 		motion,
+		transparency,
+		contrast,
+		forcedColors,
 	].join("");
 }
 

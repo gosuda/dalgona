@@ -26,32 +26,22 @@ func typeKeys(t *testing.T, m model, text string) model {
 	return m
 }
 
-func TestSlashPaletteFiltersAndCompletes(t *testing.T) {
-	t.Parallel()
-	m := typeKeys(t, paletteModel(t), "/mo")
-	assertContains(t, dockText(m), "/model")
-	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
-	if got := m.input.composer.Value(); got != "/model " {
-		t.Fatalf("tab gave %q, want %q", got, "/model ")
-	}
-}
-
 func TestPopupStaysOpenOnFirstToken(t *testing.T) {
 	t.Parallel()
 	m := typeKeys(t, paletteModel(t), "mo")
 	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyHome})
 	m = typeKeys(t, m, "/")
 	assertContains(t, dockText(m), "/model")
-	if _, row, col := m.dock(); row != 0 || col != promptCells+1 {
-		t.Fatalf("caret at row %d column %d, want row 0 column %d", row, col, promptCells+1)
+	if _, row, col := m.dock(); row != 1 || col != promptCells+1 {
+		t.Fatalf("caret at row %d column %d, want row 1 column %d", row, col, promptCells+1)
 	}
 }
 
 func TestPopupSteady(t *testing.T) {
 	t.Parallel()
 	m := typeKeys(t, paletteModel(t), "/")
-	if got := len(m.dockLines()); got != 11 {
-		t.Fatalf("dock with the palette open has %d lines, want 11", got)
+	if got := len(m.dockLines()); got != 12 {
+		t.Fatalf("dock with the palette open has %d lines, want 12", got)
 	}
 	keys := make([]tea.KeyPressMsg, 0, 100)
 	for range 50 {
@@ -76,8 +66,8 @@ func TestPaletteEscKeepsDraftAndTypingReopens(t *testing.T) {
 	t.Parallel()
 	m := typeKeys(t, paletteModel(t), "/m")
 	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEscape})
-	if got := len(m.dockLines()); got != 3 {
-		t.Fatalf("dock after esc has %d lines, want 3", got)
+	if got := len(m.dockLines()); got != 4 {
+		t.Fatalf("dock after esc has %d lines, want 4", got)
 	}
 	if got := m.input.composer.Value(); got != "/m" {
 		t.Fatalf("esc changed the draft to %q", got)
@@ -89,16 +79,16 @@ func TestPaletteEscKeepsDraftAndTypingReopens(t *testing.T) {
 func TestPaletteClosesAfterFirstToken(t *testing.T) {
 	t.Parallel()
 	m := typeKeys(t, paletteModel(t), "/mo ")
-	if got := len(m.dockLines()); got != 3 {
-		t.Fatalf("dock after a space has %d lines, want 3", got)
+	if got := len(m.dockLines()); got != 4 {
+		t.Fatalf("dock after a space has %d lines, want 4", got)
 	}
 }
 
 func TestPaletteIgnoresDoubleSlash(t *testing.T) {
 	t.Parallel()
 	m := typeKeys(t, paletteModel(t), "//")
-	if got := len(m.dockLines()); got != 3 {
-		t.Fatalf("dock for // has %d lines, want 3", got)
+	if got := len(m.dockLines()); got != 4 {
+		t.Fatalf("dock for // has %d lines, want 4", got)
 	}
 }
 
@@ -109,19 +99,8 @@ func TestPaletteEnterCompletesCommandWithArgument(t *testing.T) {
 	if got := m.input.composer.Value(); got != "/model " {
 		t.Fatalf("enter gave %q, want %q", got, "/model ")
 	}
-	if got := len(m.dockLines()); got != 3 {
-		t.Fatalf("dock after completing has %d lines, want 3", got)
-	}
-}
-
-func TestPaletteCompletionKeepsTextAfterToken(t *testing.T) {
-	t.Parallel()
-	m := typeKeys(t, paletteModel(t), " arg")
-	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyHome})
-	m = typeKeys(t, m, "/mo")
-	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
-	if got := m.input.composer.Value(); got != "/model arg" {
-		t.Fatalf("tab gave %q, want %q", got, "/model arg")
+	if got := len(m.dockLines()); got != 4 {
+		t.Fatalf("dock after completing has %d lines, want 4", got)
 	}
 }
 
@@ -271,8 +250,8 @@ func TestPaletteClosedByReview(t *testing.T) {
 	if m.review != nil {
 		t.Fatal("esc did not close the review")
 	}
-	if got := len(m.dockLines()); got != 3 {
-		t.Fatalf("dock after the review closes has %d lines, want 3", got)
+	if got := len(m.dockLines()); got != 4 {
+		t.Fatalf("dock after the review closes has %d lines, want 4", got)
 	}
 }
 
@@ -384,8 +363,8 @@ func TestFileSearchStaleResultIgnored(t *testing.T) {
 func TestFilePopupSteady(t *testing.T) {
 	t.Parallel()
 	m := typeKeys(t, paletteModel(t), "@")
-	if got := len(m.dockLines()); got != 11 {
-		t.Fatalf("dock with the file palette open has %d lines, want 11", got)
+	if got := len(m.dockLines()); got != 12 {
+		t.Fatalf("dock with the file palette open has %d lines, want 12", got)
 	}
 	keys := make([]tea.KeyPressMsg, 0, 100)
 	for range 50 {

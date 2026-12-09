@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gioui.org/io/key"
+	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
@@ -62,21 +63,33 @@ func TestWideWorkspaceKeepsHeaderTranscriptDockOrder(t *testing.T) {
 	}
 }
 
-func TestStackedNavigationSitsAboveTheWorkspaceWithinItsCap(t *testing.T) {
+func TestNarrowLayoutUsesCollapsibleDrawerForFullHeightConversation(t *testing.T) {
 	size := image.Pt(int(theme.ShellStackWidth), 900)
-	_, r := regionsAt(t, size)
-	nav := r[navigationLabel]
-	if nav.Min.Y != 0 || nav.Dx() != size.X {
-		t.Errorf("stacked navigation %v must span the top of a %v window", nav, size)
+	h := newHarness(t)
+	h.size = size
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	snap := connectedView(manyRows(3)...)
+	snap.Threads = []*state.ThreadView{openThread(key0, "Thread 0")}
+	v := snap.View()
+	h.settle(v)
+	h.click(v, sidebarToggleLabel)
+	h.settle(v)
+	nav := h.region(navigationLabel)
+	if nav.Min != (image.Point{}) || !nav.In(image.Rectangle{Max: size}) {
+		t.Errorf("narrow drawer %v must open at origin inside %v", nav, size)
 	}
-	if nav.Dy() > int(theme.ThreadListStackCap) {
-		t.Errorf("stacked navigation is %d tall, above the %v cap", nav.Dy(), theme.ThreadListStackCap)
+	h.click(v, "Thread 0")
+	h.settle(v)
+	if h.shell.sidebar.drawerOpen {
+		t.Fatal("selecting a thread in narrow mode did not close the drawer")
 	}
-	if r[transcriptLabel].Min.Y < nav.Max.Y {
-		t.Errorf("transcript %v starts above the navigation end %d", r[transcriptLabel], nav.Max.Y)
+	transcript := h.region(transcriptLabel)
+	dock := h.region(dockLabel)
+	if transcript.Min.Y <= 0 || transcript.Max.Y > dock.Min.Y || transcript.Dy() < size.Y/2 {
+		t.Errorf("narrow transcript %v must take full height above dock %v", transcript, dock)
 	}
-	if dock := r[dockLabel]; dock.Max.Y != size.Y || dock.Dx() != size.X {
-		t.Errorf("stacked dock %v must span the window bottom", dock)
+	if dock.Max.Y != size.Y || dock.Dx() != size.X {
+		t.Errorf("narrow dock %v must span the window bottom", dock)
 	}
 }
 
@@ -84,12 +97,12 @@ func TestStackedTallDockKeepsIdleClearance(t *testing.T) {
 	h := newHarness(t)
 	h.size = image.Pt(600, 400)
 	h.composer.height = 1000
-	key := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
 	snap := connectedView(manyRows(1)...)
-	snap.Threads = []*state.ThreadView{openThread(key, "Thread 0")}
+	snap.Threads = []*state.ThreadView{openThread(key0, "Thread 0")}
 	v := snap.View()
 	h.settle(v)
-	h.click(v, "Thread 0")
+	h.shell.Show(key0)
 	h.settle(v)
 	if dock := h.region(dockLabel); dock.Min.Y < int(theme.IdleDockClearance) {
 		t.Errorf("dock %v leaves less than %v above it", dock, theme.IdleDockClearance)
@@ -475,5 +488,75 @@ func TestAFailedOlderPageKeepsTheOpenThreadLiveAndRetriesThePage(t *testing.T) {
 	h.click(v, retryLabel)
 	if got := h.take(); len(got) != 1 || got[0] != (state.LoadOlder{Thread: key0}) {
 		t.Fatalf("Retry submitted %v, want one older page of %v", got, key0)
+	}
+}
+
+type modalTranscriptPart struct {
+	focusPart
+	inputFocused bool
+	modal        bool
+}
+
+func (p *modalTranscriptPart) TextInputFocused(layout.Context) bool { return p.inputFocused }
+
+func (p *modalTranscriptPart) ModalActive() bool { return p.modal }
+
+type inputRequestPart struct {
+	requestPart
+	inputFocused bool
+	lastEnv      Env
+}
+
+func (r *inputRequestPart) Layout(gtx layout.Context, env Env) layout.Dimensions {
+	r.lastEnv = env
+	return r.requestPart.Layout(gtx, env)
+}
+
+func (r *inputRequestPart) TextInputFocused(layout.Context) bool { return r.inputFocused }
+
+func TestShellPropagatesTranscriptModalAndPartTextInputFocus(t *testing.T) {
+	h := newHarness(t)
+	tr := &modalTranscriptPart{focusPart: focusPart{label: "modal transcript", height: 200}}
+	req := &inputRequestPart{requestPart: requestPart{showing: true, composer: h.composer}}
+	h.shell.parts.Transcript = tr
+	h.shell.parts.Request = req
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	snap := connectedView(summary("thread-0", "Thread 0", ""))
+	snap.Threads = []*state.ThreadView{openThread(key0, "Thread 0")}
+	v := snap.View()
+	h.shell.Adopt(key0)
+	h.settle(v)
+
+	tr.inputFocused = true
+	h.settle(v)
+	if !req.lastEnv.TextInputFocused {
+		t.Fatal("Transcript TextInputFocused did not reach Request env")
+	}
+	h.press(v, "?", key.ModShift)
+	if len(h.panels[helpRoute].opened) != 0 {
+		t.Fatal("? opened Help while Transcript reported TextInputFocused")
+	}
+	tr.inputFocused = false
+
+	tr.modal = true
+	h.settle(v)
+	if !req.lastEnv.Modal {
+		t.Fatal("Transcript ModalActive did not set Request env.Modal")
+	}
+	if tr.envs[len(tr.envs)-1].Modal {
+		t.Fatal("Transcript ModalActive set Transcript's own env.Modal")
+	}
+	h.press(v, "?", key.ModShift)
+	h.press(v, "D", key.ModShortcut|key.ModShift)
+	if len(h.panels[helpRoute].opened) != 0 || h.shell.DrawerOpen() {
+		t.Fatal("global shortcuts fired while Transcript ModalActive was true")
+	}
+	tr.modal = false
+
+	req.inputFocused = true
+	h.settle(v)
+	h.press(v, "?", key.ModShift)
+	if len(h.panels[helpRoute].opened) != 0 {
+		t.Fatal("? opened Help while Request reported TextInputFocused")
 	}
 }

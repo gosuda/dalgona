@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
+	"strings"
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
@@ -155,6 +155,14 @@ func (m *machineModel) Init() tea.Cmd {
 
 func (m *machineModel) View() tea.View { return m.active.model.View() }
 
+func (m *machineModel) kittyCleanupSequence() string {
+	var b strings.Builder
+	for _, s := range m.sessions {
+		b.WriteString(s.model.kittyCleanupSequence())
+	}
+	return b.String()
+}
+
 func (m *machineModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var command tea.Cmd
 	switch msg := msg.(type) {
@@ -213,8 +221,10 @@ func (m *machineModel) applyMachineMsg(msg machineMsg) tea.Cmd {
 	if s == m.active {
 		return m.updateActive(msg.body)
 	}
-	if _, ticking := msg.body.(spinner.TickMsg); ticking {
-		s.model.screen.ticking = false
+	if tickMsg, ticking := msg.body.(spinner.TickMsg); ticking {
+		if tickMsg.ID == 0 || tickMsg.ID == s.model.screen.spin.ID() {
+			s.model.screen.ticking = false
+		}
 		return nil
 	}
 	copyTerminal(&s.model, &m.active.model)
@@ -306,7 +316,7 @@ func (m *machineModel) machineUnavailable(s *machineSession, cause error) {
 	view.conn.lost = s.phaseMessage(cause)
 	view.noticef("%s", view.conn.lost)
 	if phase := view.conn.machinePhase; !view.out.started && (cause != nil || phase == "offline") {
-		view.commit("machine:"+phase, []string{view.conn.lost})
+		view.guardCommit("machine:"+phase, []string{view.conn.lost})
 	}
 }
 
@@ -331,9 +341,7 @@ func (s *machineSession) phaseMessage(cause error) string {
 
 func (m *model) expireMachineLink() {
 	m.abandonApprovals(errors.New("the machine connection has ended"))
-	m.live.retryUntil = time.Time{}
-	m.thread.turnStartedAt = time.Time{}
-	m.thread.turnSent = false
+	m.clearActiveTimers()
 	m.resetPendingResume("")
 	m.closeList()
 	m.screen.ticking = false
@@ -384,11 +392,19 @@ func (m *machineModel) selectMachine(machine Machine) tea.Cmd {
 	view.out.started, view.out.geometry = from.out.started, from.out.geometry
 	view.out.printing, view.out.frozen = false, tea.View{}
 	view.out.settling, view.out.settleN = from.out.settling, from.out.settleN
+	view.watchdog.clearPrint()
+	view.watchdog.syncSettleFrom(from.watchdog)
 	from.conn.foreground, view.conn.foreground = false, true
 	previous := m.active
 	m.active = to
 	m.syncPin(previous)
-	view.out.pending = append([]string{"── " + view.conn.machine + " ──"}, view.out.pending...)
+	banner := guardInlineLine("── " + sanitizeText(view.conn.machine) + " ──")
+	if view.review != nil && len(view.out.held) > 0 {
+		view.out.held = append([]heldCommit{{lines: []string{banner}}}, view.out.held...)
+	} else {
+		view.out.pending = append([]string{banner}, view.out.pending...)
+	}
 	view.emitStatus()
+	view.review.markItermDirty()
 	return m.refreshDock()
 }

@@ -2,7 +2,7 @@
 
 ## Scope
 
-The `patch` tool MUST support `anchor`, `replace`, `hashline`, `hashline-light`, `hashline-enhanced`, and `apply_patch`. The aliases MUST be `balanced` for `anchor`, `simple` for `replace`, and `strict` for `hashline`. `anchor` MUST be the default.
+The `patch` tool MUST support `anchor`, `replace`, `hashline`, `hashline-light`, `hashline-enhanced`, `apply_patch`, and `magic`. The aliases MUST be `balanced` for `anchor`, `simple` for `replace`, and `strict` for `hashline`. `anchor` MUST be the default.
 
 `apply_patch` MUST use tool name `apply_patch` and freeform input. Other styles MUST use tool name `patch`. Other styles MUST accept an `input` string, except `replace`, which MUST accept a `changes` array.
 
@@ -12,7 +12,7 @@ Symbol locators and symbol search are outside this contract. Parsers MUST reject
 
 Every parser MUST lower its input into the shared edit representation. The representation MUST support text, quoted span, line range, gap, and whole-file locators. It MUST support replacement, insertion before, and insertion after. It MUST support create, delete, and rename operations.
 
-A parser MUST NOT read or write a target file. One resolver MUST validate guards and calculate byte ranges. One writer MUST apply every staged file.
+A parser MUST NOT read or write a target file. One resolver MUST validate guards and calculate byte ranges. The `magic` style replaces the resolver with the apply loop in [Magic apply loop](#magic-apply-loop). One writer MUST apply every staged file.
 
 Each file MUST be valid UTF-8 text of at most 16 MiB. The resolver MUST reject NUL bytes. It MUST preserve a BOM, mixed line endings, and an unterminated final line. Inserted text MUST use CRLF only when CRLF is dominant in the source file.
 
@@ -60,6 +60,28 @@ The grammar for `PUT`, `CUT`, `REM`, and `MV` follows hashline. For NEW, body ro
 Input MUST begin with `*** Begin Patch` and end with `*** End Patch`. File operations MUST be `*** Add File`, `*** Delete File`, or `*** Update File`. An update MAY include `*** Move to: <path>`. Hunks MUST start with `@@`. Hunk rows MUST start with space, `+`, or `-`. Added files MUST have at least one `+` row. `*** End of File` restricts the match to EOF.
 
 Update chunks MUST resolve in payload order. Pure additions append at EOF. Other chunks replace quoted text after the previous chunk.
+
+### Magic
+
+The `input` string holds one section per file. A section opens with a `# path` line. The text up to the next header describes the change in words. A `# ` line inside a code fence is change text, not a header. Sections that name the same path MUST merge in payload order, joined by a blank line. Text before the first header MUST fail. A section with no change text MUST fail. Input with no header MUST fail.
+
+The section parser MUST NOT read the filesystem. Each section lowers to one edit, so the 64-edit limit applies to sections. A path MUST pass the same workspace checks as every other style. A missing path creates a new file.
+
+## Magic apply loop
+
+The `magic` style follows the magic edit mode of oh-my-pi, in `packages/coding-agent/src/edit/magic.ts` and its sibling `magic-*.ts` files. An apply model turns each described change into exact replacements on an in-memory draft. The draft never touches the disk during `Plan`.
+
+The host MUST give the editor a `MagicCompleter`. A `magic` call without one MUST fail before any model request. The completer MUST resolve the `smol` role against the thread model. When the role resolves to no other model, the completer MUST use the thread model. An unknown provider MUST fail the call with an error that names the model and the provider.
+
+Each file runs its own loop of at most 12 model turns. All turns of one call MUST finish within 120 seconds. The apply model sees three tools on the draft. `read` returns at most 160 numbered lines and 8000 characters. `search` returns at most 20 numbered matches. `replace` takes `old_string`, `new_string`, and an optional `replace_all`. A `replace` MUST match exactly once unless `replace_all` is set. A new or empty file accepts one `replace` with an empty `old_string`. A replacement MUST NOT grow the draft over 16 MiB.
+
+The first turn shows the file as `N│text` lines. A file shorter than 200 lines appears whole. A longer file first appears as an excerpt of the named lines, their blocks, and the head and tail. The excerpt MUST leave out at least half the file. A view MUST fit in half the context window of the apply model, at three characters per token. A file that fits in no view appears as a head and tail preview.
+
+The model replies `DONE` when the draft is complete. A reply of `CANNOT: <reason>` MUST fail the file without a write. A refusal on an excerpt before any `read`, `search`, or `replace` MUST restart once with the whole file. Tool calls written as fenced JSON or as Python keyword calls MUST run as native calls. Positional arguments, expressions, and unknown tool names MUST NOT run. A failed `replace` reports a copied gutter, differing whitespace, or an already present `new_string` when one applies. A repeated `replace` reports its earlier outcome and MUST NOT run again.
+
+When the original file parsed without syntax errors, `DONE` MUST parse the draft with the syntax package. A draft with new syntax errors MUST NOT be staged. The model MUST receive the replacement that first broke the parse and the current lines near it. The same feedback twice in a row MUST fail the file. A file of an unknown language skips the check.
+
+The final draft lowers to one staged file per path. Staging MUST keep the BOM and the dominant line ending of the source. Model input MUST carry masked secrets, and the staged bytes MUST carry the unmasked values. The batch MUST pass the omission check and the writer like every other style. A file that changed between `Plan` and `Apply` MUST fail without a write.
 
 ## References and lineage
 

@@ -185,7 +185,7 @@ runtime and Codexify's private scratch workspace. Both returned exit 0 with the
 same counts. The exported script was formatted and checked with Ruff through
 Codexify. No product Rust suite was run.
 
-`just hashline-model` fails when the verifier output differs from `verification.json`. When `CI` is `true` and `uv` is missing, `just hashline-model` fails. Otherwise, when `uv` is missing, `just hashline-model` prints `hashline-model: skipped, uv is not installed`. It then exits with status 0.
+`just hashline-model` fails when the verifier output differs from `verification.json` or when `uv` is missing.
 
 | Lane | Cases | Accepted mappings |
 |---|---:|---:|

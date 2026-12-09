@@ -148,28 +148,11 @@ func TestTextRefusalPrecedesJournalAppends(t *testing.T) {
 func TestTextRefusalPrecedesFileWrites(t *testing.T) {
 	r := newRig(t, config.ApprovalYolo)
 	c := r.connect()
-	dir := t.TempDir()
-	kept := filepath.Join(dir, "kept.txt")
-	if err := os.WriteFile(kept, []byte("kept"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	cases := []refusal{
-		{"fs/writeFile", map[string]any{"path": kept, "dataBase64": "bmV3\x00"}, "invalid text: dataBase64: disallowed_control"},
-		{"fs/writeFile", map[string]any{"path": filepath.Join(dir, "new\x00.txt"), "dataBase64": "bmV3"}, "invalid text: path: disallowed_control"},
-		{"fs/copy", map[string]any{"sourcePath": kept, "destinationPath": filepath.Join(dir, "copy\x00.txt")}, "invalid text: destinationPath: disallowed_control"},
-		{"fs/copy", map[string]any{"sourcePath": kept + "\x00", "destinationPath": filepath.Join(dir, "copy.txt")}, "invalid text: sourcePath: disallowed_control"},
-		{"fs/createDirectory", map[string]any{"path": filepath.Join(dir, "sub\x00")}, "invalid text: path: disallowed_control"},
-		{"fs/remove", map[string]any{"path": kept + "\x00"}, "invalid text: path: disallowed_control"},
-		{"fs/readFile", map[string]any{"path": kept + "\x00"}, "invalid text: path: disallowed_control"},
-	}
 	settings := r.cfg.Config.SettingsPath()
 	settingCases := []refusal{
 		{"config/value/write", map[string]any{"keyPath": "model", "value": "openai/gpt\x00test"}, "invalid text: value: disallowed_control"},
 		{"config/batchWrite", map[string]any{"edits": []map[string]any{{"keyPath": "model", "value": "openai/gpt\x00test", "mergeStrategy": "replace"}}}, "invalid text: edits[0].value: disallowed_control"},
 	}
-	files := func() any { return treeState(t, dir) }
-	same := func(before, after any) bool { return maps.Equal(before.(map[string]string), after.(map[string]string)) }
-	refuseAll(t, c, cases, files, same)
 	settingsFile := func() any { return fileState(t, settings) }
 	refuseAll(t, c, settingCases, settingsFile, func(before, after any) bool { return before == after })
 }
@@ -177,14 +160,39 @@ func TestTextRefusalPrecedesFileWrites(t *testing.T) {
 func TestTextRefusalPrecedesCredentialUpdates(t *testing.T) {
 	r := newRig(t, config.ApprovalYolo)
 	c := r.connect()
+	tx := startAPIKeyLogin(t, c, "openai")
+	submit := func(value string) map[string]any {
+		return map[string]any{
+			"transactionId": tx.TransactionID,
+			"response":      map[string]any{"kind": rpc.AuthResponseAPIKey, "value": value},
+			"operationId":   rpc.NewOperationID(),
+		}
+	}
 	cases := []refusal{
-		{"account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": loginKeyText + "\n"}, "invalid text: apiKey: line_break_not_allowed"},
-		{"account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": "sk-\u2028" + loginKeyText}, "invalid text: apiKey: line_break_not_allowed"},
-		{"account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": "sk-\x00" + loginKeyText}, "invalid text: apiKey: disallowed_control"},
+		{rpc.MethodAuthSubmit, submit(loginKeyText + "\n"), "invalid text: response.value: line_break_not_allowed"},
+		{rpc.MethodAuthSubmit, submit("sk-\u2028" + loginKeyText), "invalid text: response.value: line_break_not_allowed"},
+		{rpc.MethodAuthSubmit, submit("sk-\x00" + loginKeyText), "invalid text: response.value: disallowed_control"},
 	}
 	credentials := filepath.Join(r.home, "auth.json")
-	state := func() any { return fileState(t, credentials) }
-	refuseAll(t, c, cases, state, func(before, after any) bool { return before == after })
+	receipts := filepath.Join(r.home, receiptDirName)
+	state := func() any {
+		return struct {
+			auth     string
+			receipts map[string]string
+		}{fileState(t, credentials), treeState(t, receipts)}
+	}
+	same := func(before, after any) bool {
+		a := before.(struct {
+			auth     string
+			receipts map[string]string
+		})
+		b := after.(struct {
+			auth     string
+			receipts map[string]string
+		})
+		return a.auth == b.auth && maps.Equal(a.receipts, b.receipts)
+	}
+	refuseAll(t, c, cases, state, same)
 }
 
 func TestTextRefusalPrecedesReceiptReservation(t *testing.T) {

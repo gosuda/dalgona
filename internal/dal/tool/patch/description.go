@@ -14,6 +14,8 @@ const enhancedDescription = "Edit files from a read/search snapshot. Copy its [p
 
 const applyPatchDescription = "The `patch` tool can be used to edit files. This is a FREEFORM tool, so do not wrap the patch in JSON."
 
+const magicDescription = "Edit or create files by description.\nPer file: `# path`, then one `- ` bullet per change, multiple files batch.\n- Bullet: site (line #, class/fn identifier nearby, short substr) + op (what to do).\n- For a new file, name `# path` and describe the full contents to create.\n- Check the returned output; resend a failed file with more detail.\n\n<example>\n# src/jobs.ts\n- `drain()` > swap `const batch …` and `const lim …`.\n- del export `stop(…)`\n# src/server.ts\n- rep `retrunVal` → `returnVal`.\n- ln 88 > del `if OPTIONS` block @ `handle()`\n</example>"
+
 func description(style Style) string {
 	switch style {
 	case Anchor:
@@ -28,6 +30,8 @@ func description(style Style) string {
 		return enhancedDescription
 	case ApplyPatch:
 		return applyPatchDescription
+	case Magic:
+		return magicDescription
 	default:
 		return ""
 	}

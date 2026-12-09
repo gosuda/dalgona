@@ -6,6 +6,7 @@ import (
 	"context"
 	"slices"
 	"strconv"
+	"strings"
 
 	"gioui.org/io/event"
 	"gioui.org/layout"
@@ -20,24 +21,27 @@ import (
 const arrivalQueue = 8
 
 type Dock struct {
-	host     Host
-	editor   *platform.Editor
-	key      state.DraftKey
-	bound    bool
-	draft    localDraft
-	pending  pendingSubmit
-	ticket   uint64
-	sent     map[state.ThreadKey][]string
-	recall   recall
-	guard    interruptGuard
-	palette  palette
-	files    completion
-	keywords keywordRequest
-	shell    shellState
-	notice   fieldNotice
-	attach   attachments
-	queue    followUpQueue
-	ui       dockWidgets
+	host          Host
+	editor        *platform.Editor
+	key           state.DraftKey
+	bound         bool
+	draft         localDraft
+	pending       pendingSubmit
+	ticket        uint64
+	sent          map[state.ThreadKey][]string
+	recall        recall
+	guard         interruptGuard
+	palette       palette
+	files         completion
+	keywords      keywordRequest
+	shell         shellState
+	notice        fieldNotice
+	attach        attachments
+	queue         followUpQueue
+	selectors     quickSelectors
+	dragOver      bool
+	pendingQuotes []string
+	ui            dockWidgets
 }
 
 type localDraft struct {
@@ -66,12 +70,24 @@ func New(host Host) (*Dock, error) {
 		recall: recall{browsing: -1},
 		shell:  shellState{chipped: map[shellChipKey]bool{}, shown: map[uint64]bool{}},
 		attach: attachments{arrivals: make(chan arrival, arrivalQueue), ctx: pasteCtx, stop: stopPaste, shown: map[string]bool{}, images: map[string]*chipImage{}},
-		queue:  followUpQueue{edit: map[uint64]*clickable{}, remove: map[uint64]*clickable{}},
+		queue:  followUpQueue{steer: map[uint64]*clickable{}, edit: map[uint64]*clickable{}, remove: map[uint64]*clickable{}},
 	}
 	return d, nil
 }
 
 func (d *Dock) FocusTag() event.Tag { return d.editor.Tag() }
+
+func (d *Dock) SetDragging(over bool) { d.dragOver = over }
+
+func (d *Dock) InsertQuote(snippet string) {
+	if snippet == "" {
+		return
+	}
+	d.pendingQuotes = append(d.pendingQuotes, snippet)
+	if d.host.Wake != nil {
+		d.host.Wake()
+	}
+}
 
 func (d *Dock) Close() {
 	if d.attach.stop != nil {
@@ -89,6 +105,8 @@ type stateView interface {
 	ShellRuns(key state.DraftKey) []state.ShellRun
 	AcceptsImages(key state.ThreadKey) (accepts, known bool)
 	Prompts(key state.ThreadKey) []string
+	Endpoints() []state.EndpointView
+	Call(id state.CallID) (state.CallView, bool)
 }
 
 type frame struct {
@@ -103,8 +121,10 @@ func (d *Dock) Layout(gtx layout.Context, env shell.Env) layout.Dimensions {
 func (d *Dock) render(gtx layout.Context, env frame) layout.Dimensions {
 	d.bind(env)
 	d.adopt(env)
+	d.applyPendingQuotes(env)
 	d.attach.drain(gtx, d, env)
 	d.handleClicks(gtx, env)
+	d.handleQueueRecall(gtx, env)
 	d.handleEditor(gtx, env)
 	d.observeText(env)
 	d.files.advance(gtx, d, env)
@@ -131,7 +151,45 @@ func (d *Dock) bind(env frame) {
 	d.notice = fieldNotice{}
 	d.files.reset()
 	d.keywords = keywordRequest{}
+	d.selectors.close()
 	d.load(env.view.Draft(key))
+}
+
+func (d *Dock) applyPendingQuotes(env frame) {
+	if len(d.pendingQuotes) == 0 {
+		return
+	}
+	quotes := d.pendingQuotes
+	d.pendingQuotes = nil
+	text := d.editor.Draft().Text
+	for _, snippet := range quotes {
+		text = appendQuoteBlock(text, snippet)
+	}
+	end := len(text)
+	if d.setEditor(textinput.Draft{Text: text, Selection: textinput.Range{Start: end, End: end}}) != nil {
+		return
+	}
+	d.recall.reset()
+	d.palette.reopen()
+	d.selectors.close()
+	d.notice.clear()
+	d.push(env)
+	if env.Wake != nil {
+		env.Wake()
+	}
+}
+
+func appendQuoteBlock(existing, snippet string) string {
+	switch {
+	case existing == "":
+		return snippet + "\n"
+	case strings.HasSuffix(existing, "\n\n"):
+		return existing + snippet + "\n"
+	case strings.HasSuffix(existing, "\n"):
+		return existing + "\n" + snippet + "\n"
+	default:
+		return existing + "\n\n" + snippet + "\n"
+	}
 }
 
 func (d *Dock) load(v state.Draft) {
@@ -228,6 +286,7 @@ func (d *Dock) observeText(env frame) {
 	d.noteText(text)
 	d.recall.reset()
 	d.palette.reopen()
+	d.selectors.close()
 	d.notice.clear()
 	d.push(env)
 }

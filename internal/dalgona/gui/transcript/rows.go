@@ -9,6 +9,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
@@ -61,17 +62,30 @@ type row struct {
 	children       []*childLink
 	field          *viewField
 	open           widget.Clickable
+	openTip        chrome.Tooltip
 	retry          widget.Clickable
 	toggle         widget.Clickable
-	rewind         widget.Clickable
 	fresh          widget.Clickable
 	older          widget.Clickable
+	hoverTag       struct{ _ byte }
+	hoverFrame     uint64
+	hovered        bool
+	turnAct        turnActions
 	sourceActions  sourceActions
 	diffActions    diffActions
 	folds          foldCache
 	images         []*userImage
 	highlights     map[document.Key]*codeHighlight
+	tableCols      map[tableColKey][]float32
 	used           uint64
+}
+
+type tableColKey struct {
+	block       document.Key
+	fingerprint uint64
+	width       int
+	scale       float32
+	textScale   float32
 }
 
 func (r *row) detachFrameSources() {
@@ -127,19 +141,39 @@ func (t *Transcript) desired(tv *state.ThreadView, p *pane, v *state.View) []*ro
 	return out
 }
 
+func groupRowItem(first string) string {
+	return "\x00group:" + first
+}
+
+func (t *Transcript) routineTool(e Entry) bool {
+	return toolKind(e.Kind) && e.Facts.status == rpc.StatusCompleted && !e.Failed() && !e.Live() && e.Item.Review == nil && !t.awaiting(e) && !t.expired(e)
+}
+
+func memberPresentation(m Entry, level Level) Presentation {
+	if level == LevelLow {
+		return present(m, LevelMedium)
+	}
+	return present(m, level)
+}
+
+func rowExpanded(p *pane, r *row) bool {
+	if expanded, set := p.expanded[r.id]; set {
+		return expanded
+	}
+	return r.entry.Kind == KindThinking && r.pres.Mode == ModeFull && r.entry.Live()
+}
+
 func (t *Transcript) turnRows(out []*row, p *pane, key state.ThreadKey, turn state.TurnView, latest bool) []*row {
 	entries := orderTurn(key, turn, t.factsOf)
-	if t.level == LevelLow {
+	switch t.level {
+	case LevelLow:
 		entries = groupTools(entries)
+	case LevelMedium:
+		entries = groupRoutineTools(entries, t.routineTool)
+	case LevelHigh:
 	}
 	for _, e := range entries {
-		pres := present(e, t.level)
-		if pres.Mode == ModeHidden {
-			continue
-		}
-		r := p.row(identity(key, turn.ID, e.Item.Key.Item), synthNone)
-		r.entry, r.pres, r.turn, r.latest = e, pres, turn, latest
-		out = append(out, r)
+		out = t.appendEntryRows(out, p, turn, latest, e)
 	}
 	for _, kind := range []synth{synthOutcome, synthReview, synthPlan} {
 		if !turnShows(kind, turn, latest) {
@@ -147,6 +181,36 @@ func (t *Transcript) turnRows(out []*row, p *pane, key state.ThreadKey, turn sta
 		}
 		r := p.row(identity(key, turn.ID, synthItems[kind]), kind)
 		r.turn, r.latest = turn, latest
+		out = append(out, r)
+	}
+	return out
+}
+
+func (t *Transcript) appendEntryRows(out []*row, p *pane, turn state.TurnView, latest bool, e Entry) []*row {
+	if e.Kind == KindGroup {
+		gid := identity(e.Thread, turn.ID, groupRowItem(e.Item.Key.Item))
+		r := p.row(gid, synthNone)
+		r.entry, r.pres, r.turn, r.latest = e, Presentation{Mode: ModeLine}, turn, latest
+		out = append(out, r)
+		if p.expanded[gid] {
+			out = t.appendGroupMembers(out, p, turn, latest, e.Members)
+		}
+		return out
+	}
+	pres := present(e, t.level)
+	if pres.Mode == ModeHidden {
+		return out
+	}
+	r := p.row(identity(e.Thread, turn.ID, e.Item.Key.Item), synthNone)
+	r.entry, r.pres, r.turn, r.latest = e, pres, turn, latest
+	return append(out, r)
+}
+
+func (t *Transcript) appendGroupMembers(out []*row, p *pane, turn state.TurnView, latest bool, members []Entry) []*row {
+	for _, m := range members {
+		m.Nested = true
+		r := p.row(identity(m.Thread, turn.ID, m.Item.Key.Item), synthNone)
+		r.entry, r.pres, r.turn, r.latest = m, memberPresentation(m, t.level), turn, latest
 		out = append(out, r)
 	}
 	return out
@@ -267,12 +331,8 @@ func (t *Transcript) entrySheet(p *pane, r *row) sheet {
 	if r.entry.Kind == KindGroup {
 		return groupSheet(t, r.entry)
 	}
-	expanded, set := p.expanded[r.id]
-	if !set {
-		expanded = r.entry.Kind == KindThinking && r.entry.Live()
-	}
 	return buildSheet(sheetInput{
-		entry: r.entry, pres: r.pres, read: read, expanded: expanded,
+		entry: r.entry, pres: r.pres, read: read, expanded: rowExpanded(p, r),
 		diffSplit: r.diffActions.split, diffFull: r.diffActions.full,
 	})
 }
@@ -281,7 +341,7 @@ func groupSheet(t *Transcript, e Entry) sheet {
 	summary := groupSummary(e.Members, func(m Entry) int {
 		return fileCount(sheetInput{entry: m, read: reader{loader: t.loader, thread: m.Thread, item: m.Item}})
 	})
-	return sheet{format: document.FormatNotice, source: summary, full: true}
+	return sheet{format: document.FormatNotice, groupSummary: summary, groupDuration: groupDuration(e.Members), full: true}
 }
 
 func outcomeSheet(r *row) sheet {
@@ -301,14 +361,6 @@ func reviewSheet(review *state.Review) sheet {
 		role = roleDim
 	}
 	return sheet{format: document.FormatNotice, source: review.Summary, roles: repeatRole(review.Summary, role)}
-}
-
-func repeatRole(text string, role lineRole) []lineRole {
-	roles := make([]lineRole, strings.Count(text, "\n")+1)
-	for i := range roles {
-		roles[i] = role
-	}
-	return roles
 }
 
 func planSheet(steps []rpc.TurnPlanStep) sheet {

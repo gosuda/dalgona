@@ -5,6 +5,9 @@ import type { JsonValue } from "./types.js";
 import {
 	parseAdvisorStatusResponse,
 	parseApprovalRequest,
+	parseAuthCancelResponse,
+	parseAuthLogoutResponse,
+	parseAuthStatusResponse,
 	parseCommandExecResponse,
 	parseConfigReadResponse,
 	parseFuzzyFileSearchResponse,
@@ -12,7 +15,6 @@ import {
 	parseKeywordMatches,
 	parseKeywordsResponse,
 	parseLoginProvidersResponse,
-	parseLoginStartResponse,
 	parseMailStatusResponse,
 	parseModelListResponse,
 	parseNotification,
@@ -91,7 +93,7 @@ function without(fixture: JsonObject, key: string): JsonObject {
 	);
 }
 
-function thrownBy(run: () => object | null): Error | null {
+function thrownBy(run: () => unknown): Error | null {
 	try {
 		run();
 		return null;
@@ -296,12 +298,6 @@ const codexCases: readonly CodexCase[] = [
 		requestId: "req-1",
 		reason: "text_too_large",
 		field: "answers.q1.answers[0]",
-	}),
-	notification("account/login/completed", "AccountLoginCompletedNotification", {
-		error: "openai did not accept the API key; it was not saved",
-		loginId: "login-1",
-		provider: "openai",
-		success: false,
 	}),
 	request(
 		"item/commandExecution/requestApproval",
@@ -521,13 +517,6 @@ const expectedParsed: Readonly<Record<string, JsonValue>> = {
 		reason: "text_too_large",
 		message: "invalid text: answers.q1.answers[0]: text_too_large",
 	},
-	AccountLoginCompletedNotification: {
-		type: "loginCompleted",
-		loginId: "login-1",
-		success: false,
-		error: "openai did not accept the API key; it was not saved",
-		provider: "openai",
-	},
 	CommandExecutionRequestApprovalParams: {
 		id: "req-1",
 		method: "item/commandExecution/requestApproval",
@@ -667,35 +656,6 @@ describe("codex schema conformance", () => {
 			}
 		}
 	});
-
-	it("the login start parser rejects a variant missing a required member", () => {
-		const fixtures: readonly JsonObject[] = [
-			{ type: "apiKey" },
-			{ type: "chatgpt", loginId: "login-1", authUrl: "https://auth.test/a" },
-			{
-				type: "chatgptDeviceCode",
-				loginId: "login-1",
-				verificationUrl: "https://auth.test/d",
-				userCode: "ABCD-1234",
-			},
-		];
-		const validate = validatorFor(codexSchemas, "LoginAccountResponse");
-		const variants = schemaTitled(codexSchemas, "LoginAccountResponse").oneOf;
-		const sizes = new Set((variants ?? []).map((v) => v.required?.length));
-		for (const fixture of fixtures) {
-			expect(validate(fixture), String(fixture["type"])).toBe(true);
-			expect(parseLoginStartResponse(fixture)).toEqual(fixture);
-			const keys = Object.keys(fixture);
-			expect(sizes.has(keys.length), String(fixture["type"])).toBe(true);
-			for (const key of keys) {
-				const label = `${String(fixture["type"])} without ${key}`;
-				expect(
-					thrownBy(() => parseLoginStartResponse(without(fixture, key))),
-					label,
-				).toMatchObject({ name: "InvalidPayload" });
-			}
-		}
-	});
 });
 
 const advisorNote = {
@@ -784,6 +744,38 @@ describe("dalgona schema conformance", () => {
 			},
 			title: "dalgona/thread/tree result",
 		},
+		{ fixture: {}, title: "dalgona/auth/providers params" },
+		{
+			fixture: {
+				target: { kind: "provider", id: "openai" },
+				flow: "apiKey",
+				operationId: "01961f34-8d0f-7a2b-8c3d-1234567890ab",
+			},
+			title: "dalgona/auth/start params",
+		},
+		{
+			fixture: {
+				transactionId: "tx-1",
+				response: { kind: "apiKey", value: "sk-test" },
+				operationId: "01961f34-8d0f-7a2b-8c3d-1234567890ac",
+			},
+			title: "dalgona/auth/submit params",
+		},
+		{
+			fixture: { transactionId: "tx-1" },
+			title: "dalgona/auth/status params",
+		},
+		{
+			fixture: { transactionId: "tx-1" },
+			title: "dalgona/auth/cancel params",
+		},
+		{
+			fixture: {
+				target: { kind: "provider", id: "openai" },
+				operationId: "01961f34-8d0f-7a2b-8c3d-1234567890ad",
+			},
+			title: "dalgona/auth/logout params",
+		},
 	];
 
 	it("validates each dalgona fixture against its schema", () => {
@@ -852,6 +844,26 @@ describe("dalgona schema conformance", () => {
 				review: { verdict: "clean", summary: "ok", by: "gpt-test" },
 			},
 		},
+		{
+			title: "dalgona/auth/completed",
+			fixture: {
+				transactionId: "tx-1",
+				target: { kind: "provider", id: "openai" },
+				provider: "openai",
+				state: "failed",
+				success: false,
+				error: "openai did not accept the API key; it was not saved",
+			},
+			parsed: {
+				type: "loginCompleted",
+				transactionId: "tx-1",
+				target: { kind: "provider", id: "openai" },
+				provider: "openai",
+				state: "failed",
+				success: false,
+				error: "openai did not accept the API key; it was not saved",
+			},
+		},
 	];
 
 	it("parses each dalgona notification and rejects one missing a required member", () => {
@@ -872,11 +884,36 @@ describe("dalgona schema conformance", () => {
 		}
 	});
 
+	it("rejects non-terminal states and empty identifiers in dalgona/auth/completed", () => {
+		const valid: JsonObject = {
+			transactionId: "tx-1",
+			target: { kind: "provider", id: "openai" },
+			provider: "openai",
+			state: "succeeded",
+			success: true,
+		};
+		const invalid: readonly JsonObject[] = [
+			{ ...valid, state: "awaitingInput" },
+			{ ...valid, state: "waiting" },
+			{ ...valid, state: "exchanging" },
+			{ ...valid, transactionId: "" },
+			{ ...valid, provider: "" },
+		];
+		const validate = validatorFor(dalgonaSchemas, "dalgona/auth/completed");
+		for (const params of invalid) {
+			expect(validate(params), JSON.stringify(params)).toBe(false);
+			expect(
+				parseNotification({ method: "dalgona/auth/completed", params }),
+				JSON.stringify(params),
+			).toBeNull();
+		}
+	});
+
 	const results: readonly {
 		readonly title: string;
 		readonly rows: string | null;
 		readonly fixture: JsonValue;
-		readonly parse: (value: JsonValue) => object;
+		readonly parse: (value: JsonValue) => unknown;
 		readonly parsed: JsonValue;
 	}[] = [
 		{
@@ -994,13 +1031,113 @@ describe("dalgona schema conformance", () => {
 			],
 		},
 		{
-			title: "dalgona/account/providers/list result",
-			rows: "providers",
+			title: "dalgona/auth/providers result",
+			rows: "targets",
 			fixture: {
-				providers: [{ id: "openai", login: "apiKey", signedIn: false }],
+				targets: [
+					{
+						target: { kind: "provider", id: "openai" },
+						displayName: "OpenAI",
+						signedIn: false,
+						flows: ["apiKey"],
+					},
+				],
 			},
 			parse: parseLoginProvidersResponse,
-			parsed: [{ id: "openai", login: "apiKey", signedIn: false }],
+			parsed: [
+				{
+					id: "openai",
+					displayName: "OpenAI",
+					signedIn: false,
+					accountLabel: null,
+					flows: ["apiKey"],
+					unavailableReason: null,
+				},
+			],
+		},
+		{
+			title: "dalgona/auth/start result",
+			rows: null,
+			fixture: {
+				transactionId: "tx-1",
+				target: { kind: "provider", id: "chatgpt" },
+				state: "waiting",
+				challenge: {
+					kind: "deviceCode",
+					verificationUrl: "https://auth.test/d",
+					userCode: "ABCD-1234",
+					expiresAt: "2027-01-15T08:00:00.000Z",
+				},
+				expiresAt: "2027-01-15T08:01:00.000Z",
+			},
+			parse: parseAuthStatusResponse,
+			parsed: {
+				transactionId: "tx-1",
+				target: { kind: "provider", id: "chatgpt" },
+				state: "waiting",
+				challenge: {
+					kind: "deviceCode",
+					authorizationUrl: null,
+					verificationUrl: "https://auth.test/d",
+					userCode: "ABCD-1234",
+					prompt: null,
+					expiresAt: "2027-01-15T08:00:00.000Z",
+				},
+				error: null,
+				expiresAt: "2027-01-15T08:01:00.000Z",
+			},
+		},
+		{
+			title: "dalgona/auth/submit result",
+			rows: null,
+			fixture: {
+				transactionId: "tx-1",
+				target: { kind: "provider", id: "openai" },
+				state: "succeeded",
+				expiresAt: "2027-01-15T08:01:00.000Z",
+			},
+			parse: parseAuthStatusResponse,
+			parsed: {
+				transactionId: "tx-1",
+				target: { kind: "provider", id: "openai" },
+				state: "succeeded",
+				challenge: null,
+				error: null,
+				expiresAt: "2027-01-15T08:01:00.000Z",
+			},
+		},
+		{
+			title: "dalgona/auth/status result",
+			rows: null,
+			fixture: {
+				transactionId: "tx-1",
+				target: { kind: "provider", id: "openai" },
+				state: "awaitingInput",
+				expiresAt: "2027-01-15T08:01:00.000Z",
+			},
+			parse: parseAuthStatusResponse,
+			parsed: {
+				transactionId: "tx-1",
+				target: { kind: "provider", id: "openai" },
+				state: "awaitingInput",
+				challenge: null,
+				error: null,
+				expiresAt: "2027-01-15T08:01:00.000Z",
+			},
+		},
+		{
+			title: "dalgona/auth/cancel result",
+			rows: null,
+			fixture: { status: "cancelled" },
+			parse: parseAuthCancelResponse,
+			parsed: "cancelled",
+		},
+		{
+			title: "dalgona/auth/logout result",
+			rows: null,
+			fixture: { signedIn: false },
+			parse: parseAuthLogoutResponse,
+			parsed: false,
 		},
 	];
 

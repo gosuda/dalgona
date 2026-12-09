@@ -19,17 +19,17 @@ func fencedBlocks(d *daemon) []rpc.HistoryTurn {
 
 func TestCodeBlockShowsItsLanguageLabelBesideCopyCode(t *testing.T) {
 	withTranscript(t, fencedBlocks, func(t *testing.T, h *harness) {
-		want := []string{"dalgona", "Copy code", "Save source", "nolang", "alpha := beta", "Copy code", "Save source", "go", "gamma := 1", "Copy code", "Save source", "delta"}
+		want := []string{"dalgona", "Copy Markdown", "Save Markdown", "Fork", "Rewind to here", "nolang", "Copy", "Save", "alpha := beta", "go", "Copy", "Save", "gamma := 1", "Copy", "Save", "delta"}
 		if got := h.labels(); len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
 			t.Fatalf("the three code blocks read %q, want the prefix %q", got, want)
 		}
 		for language, body := range map[string]string{"nolang": "alpha := beta", "go": "gamma := 1"} {
 			tag, code := labelOrigin(t, h, language), labelOrigin(t, h, body)
-			if tag.Y >= code.Y || code.Y-tag.Y > 48 {
+			if tag.Y >= code.Y || code.Y-tag.Y > 64 {
 				t.Fatalf("label %q at %v does not head its code at %v", language, tag, code)
 			}
 			if !besideCopyCode(h, tag) {
-				t.Fatalf("label %q at %v shares no line with a Copy code action", language, tag)
+				t.Fatalf("label %q at %v does not sit on the left of its header Copy action", language, tag)
 			}
 		}
 	})
@@ -49,7 +49,7 @@ func labelOrigin(t *testing.T, h *harness, label string) image.Point {
 func besideCopyCode(h *harness, tag image.Point) bool {
 	for _, n := range h.nodes {
 		b := n.Desc.Bounds
-		if n.Desc.Label == "Copy code" && n.Desc.Class == semantic.Button && b.Min.Y <= tag.Y && tag.Y < b.Max.Y && b.Max.X <= tag.X {
+		if n.Desc.Label == "Copy" && n.Desc.Class == semantic.Button && b.Min.Y <= tag.Y && tag.Y < b.Max.Y && tag.X < b.Min.X {
 			return true
 		}
 	}

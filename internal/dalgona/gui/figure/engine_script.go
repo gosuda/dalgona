@@ -368,7 +368,7 @@ func mermaidOptions(t Theme) string {
 		}
 		b, _ = jsontext.AppendQuote(b, f.key)
 		b = append(b, ':')
-		b, _ = jsontext.AppendQuote(b, f.color.hex())
+		b, _ = jsontext.AppendQuote(b, colorHex(f.color))
 	}
 	return string(b) + `,"font":"Hanken Grotesk","transparent":false}`
 }
@@ -404,7 +404,7 @@ func refuseNomnomlImports(source string) error {
 }
 
 func nomnomlTheme(t Theme) string {
-	return fmt.Sprintf("#stroke: %s\n#fill: %s; %s\n#background: transparent\n", t.Text.hex(), t.Surface.hex(), t.Tone.hex())
+	return fmt.Sprintf("#stroke: %s\n#fill: %s; %s\n#background: transparent\n", colorHex(t.Text), colorHex(t.Surface), colorHex(t.Tone))
 }
 
 const nomnomlThemeLines = 3

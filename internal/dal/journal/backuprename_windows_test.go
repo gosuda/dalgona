@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
 )
 
 func heldBackupFixture(t *testing.T) backupFixture {
@@ -95,7 +97,7 @@ func TestRenameBackupDirStartsNoRetryPastDeadline(t *testing.T) {
 			case 1:
 				firstDone = time.Now()
 			case 2:
-				time.Sleep(time.Until(firstDone.Add(backupRenameRetryDeadline - backupRenameRetryInterval/2)))
+				time.Sleep(time.Until(firstDone.Add(fsutil.RenameRetryBudget - time.Millisecond)))
 			}
 			return held
 		})

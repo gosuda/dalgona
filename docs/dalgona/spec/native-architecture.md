@@ -21,22 +21,22 @@ The following table distinguishes existing behavior from required implementation
 | Remote transport | `client.Remotes` owns the remote table and box bridge. `remote.Binder` keeps thread runner binding. | Add box bridges, daemon relays, endpoint management, and cloud operations to the lifecycle owner. |
 | Desktop | `cmd/dalgona-gui` builds with the `gui` tag. It shows the shell regions and asks before a close drops pending decisions. It has no daemon connection yet. | Connect the window through the lifecycle owner and complete every required component. |
 | History | Pages can require a complete journal read. | Add bounded indexed snapshots and an ordered event stream. |
-| Files | Existing `fs/*` methods access the daemon host. | Add thread runner routing and explicit workspace authority. |
+| Files | Client-facing `fs/*` is removed in favor of `dalgona/workspace/*` methods. | Keep thread runner routing and explicit workspace authority. |
 | Terminal | `command/exec` rejects TTY, stdin streaming, and size. | Add real PTY sessions through the bound runner. |
 | Images | Transcript items expose `dalgona-blob:` references. | Add authorized image retrieval. |
 | Authentication | Several provider and MCP flows require terminal orchestration. | Add structured native transactions for every supported flow. |
 
 Current evidence comes from [the lifecycle session](../../../internal/dalgona/client/session.go), [client transport](../../../internal/dal/rpc/conn.go), and [server registration](../../../internal/dal/rpcserver/server.go).
-See [remote endpoints](../../../internal/dalgona/client/remotes.go), [remote ownership](../../../internal/dalgona/remote/remote.go), and [product extensions](../../../cmd/dalgona/remote.go).
+See [remote endpoints](../../../internal/dalgona/client/remotes.go), [remote ownership](../../../internal/dalgona/remote/remote.go), and [product extensions](../../../internal/dalgona/daemon/remote_native.go).
 
 The desktop MUST NOT call agent, journal, provider, tool, or runner implementations directly.
 Shared language does not change process ownership or authorization.
 
 ## A02. Whole architecture comparison
 
-Candidate A launches the bundled backend as `dalgona app-server --listen stdio://`.
+Candidate A launches the bundled backend as a stdio proxy process.
 The application reuses `rpc.Dial` over the child process pipes.
-Remote invocation places the selector before the command: `dalgona --remote NAME app-server --listen stdio://`.
+Remote invocation passes the remote selector to that proxy subprocess.
 
 Candidate A preserves existing startup behavior with little extraction.
 Its helper process adds another failure boundary and exposes startup diagnostics through stderr.
@@ -49,7 +49,6 @@ The [native client decision](../decisions/native-client.md) records the qualitat
 
 Candidate B is selected. Typed lifecycle outcomes and one shared startup policy justify its extraction cost.
 Candidate A is rejected as the desktop architecture because its extra process retains a separate startup failure boundary.
-The existing app-server remains supported for external clients.
 
 ## A03. Types and ownership
 
@@ -157,7 +156,7 @@ It clears the saved box only if the remote still identifies the destroyed box.
 Cloud operations retain the ownership rules in [runners.md](runners.md).
 
 Every extraction MUST migrate all affected callers in the same change.
-This includes TUI launch, app-server, web launch and reconnect, bridge, diagnostics, and relevant CLI commands.
+This includes TUI launch, web launch and reconnect, bridge, diagnostics, and relevant CLI commands.
 Old implementations and compatibility forwarding packages MUST be removed.
 Tests MUST exercise the extracted owner rather than preserve duplicate startup paths.
 
@@ -408,6 +407,8 @@ Large pasted attachments retain their normal send limits and receive a visible s
 The native client writes the manifest `restore.json` in the GUI state directory with permission 0600.
 Version 1 contains `version`, `endpoints`, `windows`, and `drafts`.
 Each window has an `id` and an ordered list of `{endpoint, thread}` views.
+A saved window frame MAY include the optional `drawerWidth` width preference for the right inspection drawer.
+Restore MUST NOT persist inspection drawer open state across restarts, so every window starts with the right drawer closed.
 Each draft reference has `endpoint`, `window`, `thread`, and `file`.
 The file name is the first 16 bytes of the SHA-256 digest of the draft key, in hexadecimal, with the suffix `.draft`.
 A draft file contains its key, its text, and its attachments.
@@ -438,7 +439,7 @@ Stop retains its reader until final output is collected, the user releases the v
 Expiry releases local attachment and workspace interests while keeping collected output and the visible loss boundary.
 The terminal owner detaches before releasing its final workspace interest.
 Transient disconnection of one endpoint uses terminal lease recovery instead of immediate process termination on any endpoint.
-Every shared daemon remains available to TUI, web, app-server, and other clients.
+Every shared daemon remains available to TUI, web, and other clients.
 
 Only proven state invariants MAY move into shared Go code.
 Examples include ordered projection validation and pending-request resolution.

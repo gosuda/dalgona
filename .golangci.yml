@@ -188,10 +188,31 @@ linters:
             - "**/internal/dal/tui/**"
           deny:
             - pkg: "github.com/gosuda/dalgona/internal/"
-              desc: tui reaches the core only through internal/dal/rpc
+              desc: tui reaches the core only through internal/dal/rpc and approved shared leaf packages
           allow:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
+            - "github.com/gosuda/dalgona/internal/dal/diagram$"
+        diagram-boundary:
+          list-mode: lax
+          files:
+            - "**/internal/dal/diagram/**"
+          deny:
+            - pkg: "github.com/gosuda/dalgona/internal/"
+              desc: internal/dal/diagram may import only internal/dal/svgrender among module-internal packages
+            - pkg: "github.com/zkrebbekx/go-mermaid/raster"
+              desc: rasterize go-mermaid SVG through internal/dal/svgrender, never go-mermaid/raster
+          allow:
+            - "github.com/gosuda/dalgona/internal/dal/svgrender$"
+        svgrender-leaf:
+          list-mode: lax
+          files:
+            - "**/internal/dal/svgrender/**"
+          deny:
+            - pkg: "github.com/gosuda/dalgona/internal/"
+              desc: internal/dal/svgrender is a leaf package and must not import other internal packages
+            - pkg: "gioui.org"
+              desc: internal/dal/svgrender is a headless pure-Go rasterizer and must not import Gio
         gui-imports:
           list-mode: lax
           files:
@@ -205,6 +226,7 @@ linters:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
             - "github.com/gosuda/dalgona/internal/dalgona/client$"
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
+            - "github.com/gosuda/dalgona/internal/dal/svgrender$"
             - "github.com/gosuda/dalgona/internal/dalgona/gui"
         gui-terminal-imports:
           list-mode: lax
@@ -277,6 +299,12 @@ linters:
           deny:
             - pkg: "github.com/gosuda/dalgona/internal/"
               desc: the text input package holds Unicode tables, segmentation, and field checks only
+        fsutil-leaf:
+          files:
+            - "**/internal/dal/fsutil/**"
+          deny:
+            - pkg: "github.com/gosuda/dalgona/internal/"
+              desc: shared filesystem helpers stay a leaf with no module-internal imports
         rpc-wire:
           files:
             - "**/internal/dal/rpc/**"
@@ -316,8 +344,6 @@ linters:
             - pkg: "github.com/gosuda/dalgona/internal/dalgona/webui"
               desc: dal must stay free of dalgona batteries
             - pkg: "github.com/gosuda/dalgona/internal/dalgona/herdr"
-              desc: dal must stay free of dalgona batteries
-            - pkg: "github.com/gosuda/dalgona/internal/dalgona/codexapp"
               desc: dal must stay free of dalgona batteries
             - pkg: "github.com/gosuda/dalgona/internal/dalgona/ratchet"
               desc: dal must stay free of dalgona batteries

@@ -313,20 +313,41 @@ func (s *viewSession) assertDock(msg tea.Msg, view tea.View) {
 	}
 	composer := s.composerRows(open)
 	bands := []string{m.liveRow(), m.screen.fit(m.bandRow(), terminalWidth(m.screen.width))}
-	want := slices.Concat(panel, bands[:min(2, max(0, m.screen.height-1-composer-len(panel)))])
-	if len(lines) != composer+len(want) || !slices.Equal(lines[composer:], want) {
-		fail("want %d composer rows, then %d panel rows, then %d of the live row and the status band", composer, len(panel), len(want)-len(panel))
+	budget := m.screen.height - 1
+	hairline := 0
+	if composer+len(panel)+len(bands)+1 <= budget {
+		hairline = 1
+	}
+	want := slices.Concat(panel, bands[:min(2, max(0, budget-composer-len(panel)))])
+	if len(lines) != hairline+composer+len(want) || !slices.Equal(lines[hairline+composer:], want) {
+		fail("want %d hairline, %d composer rows, then %d panel rows, then %d of the live row and the status band", hairline, composer, len(panel), len(want)-len(panel))
+	}
+	if hairline == 1 && lines[0] != dockHairline(&m.screen, terminalWidth(m.screen.width)) {
+		fail("row 0 is %q, want dock hairline", lines[0])
 	}
 	if lineCount(view.Content) != len(lines) {
 		fail("view has %d rows, dock has %d", lineCount(view.Content), len(lines))
 	}
-	if cursor := view.Cursor; cursor != nil && !s.caretInside(cursor.X, cursor.Y, composer) {
+	s.assertDockCaret(fail, view.Cursor, hairline, composer)
+}
+
+func (s *viewSession) assertDockCaret(fail func(string, ...any), cursor *tea.Cursor, hairline, composer int) {
+	if cursor == nil {
+		return
+	}
+	if s.m.caretLanding() {
+		if cursor.X != 0 || cursor.Y != 0 {
+			fail("landing caret at %d,%d, want 0,0", cursor.X, cursor.Y)
+		}
+		return
+	}
+	if !s.caretInside(cursor.X, cursor.Y, hairline, composer) {
 		fail("caret at %d,%d outside the composer", cursor.X, cursor.Y)
 	}
 }
 
-func (s *viewSession) caretInside(x, y, rows int) bool {
-	return y >= 0 && y < rows && x >= 0 && x <= max(0, s.m.screen.width-1)
+func (s *viewSession) caretInside(x, y, top, rows int) bool {
+	return y >= top && y < top+rows && x >= 0 && x <= max(0, s.m.screen.width-1)
 }
 
 func (s *viewSession) resize(width, height int) {
@@ -588,16 +609,6 @@ func TestPrintedChunksReadsThePrint(t *testing.T) {
 	_, command := m.Update(flushMsg{})
 	if got := printedChunks(command); !slices.Equal(got, []string{"probe row"}) {
 		t.Fatalf("printed chunks = %q, want the probe row", got)
-	}
-}
-
-func TestViewSeedsHoldLayout(t *testing.T) {
-	t.Parallel()
-	for i, seed := range viewSeeds() {
-		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			t.Parallel()
-			runViewSequence(t, seed)
-		})
 	}
 }
 

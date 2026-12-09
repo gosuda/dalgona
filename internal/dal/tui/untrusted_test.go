@@ -76,7 +76,7 @@ func TestUntrustedTextIsSanitizedAtEveryEntry(t *testing.T) {
 		{name: "advisor note", msg: newNotification("dalgona/advisor/note", []byte(`{"threadId":"t1","advisor":"x\u001b]0;pwn\u0007y\u202e","severity":"info","note":"x\u001b]0;pwn\u0007y\u202e"}`))},
 		{name: "model display name", msg: resultMsg{op: "models", value: &rpc.ModelListResponse{Data: []rpc.Model{{ID: "m1", DisplayName: hostile}}}}},
 		{name: "thread list title", msg: resultMsg{op: "threads", value: &rpc.ThreadListResponse{Data: []rpc.Thread{{ID: "t2", Name: hostile}}}}},
-		{name: "login url", msg: resultMsg{op: "login", value: &rpc.LoginAccountResponse{AuthURL: "https://x\u001b]0;pwn\u0007y\u202e"}}},
+		{name: "login url", msg: resultMsg{op: "login", value: &rpc.AuthStatus{TransactionID: "tx-1", State: rpc.AuthStateWaiting, Challenge: &rpc.AuthChallenge{Kind: rpc.AuthFlowBrowserCallback, AuthorizationURL: "https://x\u001b]0;pwn\u0007y\u202e"}}}},
 		{name: "settings save error", prepare: untrustedSettingsSave},
 		{name: "advisor failure in the open list", prepare: untrustedAdvisorList(errors.New(hostileAPC))},
 		{name: "advisor unavailable in the open list", prepare: untrustedAdvisorList(&rpc.RPCError{Code: -32001, Message: hostileAPC})},

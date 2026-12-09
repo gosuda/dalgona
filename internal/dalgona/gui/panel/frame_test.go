@@ -5,15 +5,19 @@ package panel
 import (
 	"image"
 	"testing"
+	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/op"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 func compactHarness(t *testing.T) *harness {
@@ -190,5 +194,183 @@ func TestAClosedPanelResultDoesNotReachTheNextPanel(t *testing.T) {
 	h.reject("late failure")
 	if _, ok := h.node(semantic.Button, "Compact"); !ok {
 		t.Fatal("the reopened panel is not idle")
+	}
+}
+
+func TestPinnedWayfindingHeaderKeepsContextAndEscAboveOverflowingBody(t *testing.T) {
+	h := newHarness(t)
+	h.size = image.Pt(320, 320)
+	h.thread = threadA
+	h.snap.Threads = []*state.ThreadView{idleThread(threadA, "Parser work")}
+	h.open(shell.Route{Panel: "fork", Thread: threadA})
+	turns := make([]rpc.TreeTurn, 60)
+	for i := range turns {
+		turns[i] = rpc.TreeTurn{TurnID: "t" + string(rune('A'+i%26)) + string(rune('a'+i/26)), Preview: "turn preview"}
+	}
+	h.answer(h.call("dalgona/thread/tree"), rpc.ThreadTreeResponse{Turns: turns})
+	bounds := image.Rectangle{Max: h.size}
+	footer, _ := h.button("Fork here")
+	for _, want := range []string{"Fork at a turn", "Thread: Parser work on local", "Esc"} {
+		n, ok := h.nodeLabel(want)
+		if !ok || !n.Desc.Bounds.In(bounds) || n.Desc.Bounds.Max.Y > footer.Desc.Bounds.Min.Y {
+			t.Fatalf("header wayfinding %q missing or misplaced: present=%v bounds=%v footer=%v", want, ok, n.Desc.Bounds, footer.Desc.Bounds)
+		}
+	}
+}
+
+func TestFocusedFieldEscapeRoutesThroughUnifiedFrameDismissOnce(t *testing.T) {
+	h := newHarness(t)
+	h.open(shell.Route{Panel: "resume"})
+	filter := h.panels.resume.filter.ensure()
+	if filter == nil {
+		t.Fatal("resume filter editor missing")
+	}
+	h.focus(filter.Tag())
+	if !h.focused(filter.Tag()) {
+		t.Fatal("resume filter did not receive focus")
+	}
+	h.press(key.NameEscape, 0)
+	if h.closed != 1 {
+		t.Fatalf("focused field Escape closed %d times, want 1", h.closed)
+	}
+}
+
+func TestFrameCoalescesSimultaneousDismissSignalsIntoOneCallback(t *testing.T) {
+	h := newHarness(t)
+	var frame Frame
+	dismissed := 0
+	content := Content{
+		Title:     "Sample",
+		Context:   "Endpoint: local",
+		Dismiss:   "Cancel",
+		OnDismiss: func() { dismissed++ },
+	}
+	frame.Layout(h.gtx(new(op.Ops)), h.env(), content)
+	frame.RequestDismiss()
+	h.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	frame.Layout(h.gtx(new(op.Ops)), h.env(), content)
+	if dismissed != 1 {
+		t.Fatalf("coalesced dismiss fired %d times, want 1", dismissed)
+	}
+}
+
+func TestFrameCapsStandardModalsAndKeepsWideModals(t *testing.T) {
+	if got := modalMaxWidth(Content{Title: "Choose a model"}); got != theme.StatusCompactWidth {
+		t.Fatalf("standard modal width = %v, want %v", got, theme.StatusCompactWidth)
+	}
+	if got := modalMaxWidth(Content{Title: "Files"}); got != theme.ModalMaxWidth {
+		t.Fatalf("wide modal width = %v, want %v", got, theme.ModalMaxWidth)
+	}
+	if got := modalMaxWidth(Content{Title: "Custom", Wide: true}); got != theme.ModalMaxWidth {
+		t.Fatalf("explicit wide modal width = %v, want %v", got, theme.ModalMaxWidth)
+	}
+}
+
+func TestFrameEnterMotionSettlesToZeroIdleFrames(t *testing.T) {
+	h := newHarness(t)
+	h.size = image.Pt(1280, 800)
+	var frame Frame
+	frame.Reset()
+	content := Content{Title: "Choose a model", Context: "Endpoint: local"}
+	run := func(still bool) bool {
+		ops := new(op.Ops)
+		env := h.env()
+		env.Still = still
+		frame.Layout(h.gtx(ops), env, content)
+		h.router.Frame(ops)
+		_, woke := h.router.WakeupTime()
+		return woke
+	}
+	if !run(false) {
+		t.Fatal("freshly opened modal did not request entrance animation frame")
+	}
+	h.now = h.now.Add(theme.MotionEnter)
+	run(false)
+	for i := range 4 {
+		h.now = h.now.Add(16 * time.Millisecond)
+		if run(false) {
+			t.Fatalf("settled modal frame %d requested unexpected wakeup", i)
+		}
+	}
+	frame.Reset()
+	if run(true) {
+		t.Fatal("reduced-motion modal requested animation frame")
+	}
+}
+
+func TestFrameScrimClickDismissesCleanModalsOnly(t *testing.T) {
+	h := newHarness(t)
+	h.size = image.Pt(1280, 800)
+	var frame Frame
+	dismissed := 0
+	content := Content{Title: "Keys", OnDismiss: func() { dismissed++ }}
+	render := func() {
+		ops := new(op.Ops)
+		frame.Layout(h.gtx(ops), h.env(), content)
+		h.router.Frame(ops)
+	}
+	clickAt := func(pt f32.Point) {
+		h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt})
+		render()
+		h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt})
+		render()
+	}
+	frame.Reset()
+	h.now = h.now.Add(theme.MotionEnter)
+	render()
+	clickAt(f32.Pt(640, 400))
+	if dismissed != 0 {
+		t.Fatalf("inside-card click dismissed %d times, want 0", dismissed)
+	}
+	clickAt(f32.Pt(12, 12))
+	if dismissed != 1 {
+		t.Fatalf("clean scrim click dismissed %d times, want 1", dismissed)
+	}
+	content = Content{Title: "Log in", OnDismiss: func() { dismissed++ }}
+	render()
+	clickAt(f32.Pt(12, 12))
+	if dismissed != 1 {
+		t.Fatalf("blocked scrim click dismissed %d times, want 1", dismissed)
+	}
+}
+
+func TestDockedFrameOmitsScrimAndEnterMotionWithZeroIdleFrames(t *testing.T) {
+	h := newHarness(t)
+	h.size = image.Pt(440, 800)
+	h.docked = true
+	var frame Frame
+	frame.Reset()
+	dismissed := 0
+	content := Content{
+		Title:     "Changes",
+		Context:   "Thread: Parser work on local",
+		OnDismiss: func() { dismissed++ },
+	}
+	run := func(modal bool) bool {
+		ops := new(op.Ops)
+		env := h.env()
+		env.Still = false
+		env.Modal = modal
+		frame.Layout(h.gtx(ops), env, content)
+		h.router.Frame(ops)
+		_, woke := h.router.WakeupTime()
+		return woke
+	}
+	for i := range 4 {
+		h.now = h.now.Add(16 * time.Millisecond)
+		if run(false) {
+			t.Fatalf("docked frame %d requested unexpected animation wakeup", i)
+		}
+	}
+	h.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	run(true)
+	if dismissed != 0 {
+		t.Fatalf("docked frame under foreground modal consumed Escape (%d dismisses)", dismissed)
+	}
+	run(false)
+	h.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	run(false)
+	if dismissed != 1 {
+		t.Fatalf("docked frame without foreground modal dismissed %d times on Escape, want 1", dismissed)
 	}
 }

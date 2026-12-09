@@ -10,11 +10,13 @@ import (
 
 	"github.com/go-text/typesetting/font/opentype"
 	"golang.org/x/image/vector"
+
+	"github.com/gosuda/dalgona/internal/dal/svgrender"
 )
 
 const (
-	MaxExportPixels = 32_000_000
-	MaxExportBytes  = 256 << 20
+	MaxExportPixels = svgrender.MaxExportPixels
+	MaxExportBytes  = svgrender.MaxExportBytes
 	rasterTile      = 256
 )
 
@@ -103,7 +105,7 @@ func (r *raster) pixelBounds(path []Segment) image.Rectangle {
 	left, top := float32(stdmath.Inf(1)), float32(stdmath.Inf(1))
 	right, bottom := -left, -top
 	for _, segment := range path {
-		for _, p := range segment.points() {
+		for _, p := range segment.Args() {
 			left, right = min(left, p.X), max(right, p.X)
 			top, bottom = min(top, p.Y), max(bottom, p.Y)
 		}
@@ -138,7 +140,7 @@ func (r *raster) fillTile(path []Segment, tile image.Rectangle) {
 
 func (r *raster) trace(segment Segment, shift Point) {
 	var at [3]Point
-	for i, p := range segment.points() {
+	for i, p := range segment.Args() {
 		at[i] = Point{X: p.X*r.scale - shift.X, Y: p.Y*r.scale - shift.Y}
 	}
 	switch segment.Op {

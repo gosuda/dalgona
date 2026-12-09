@@ -250,8 +250,8 @@ func TestAgentBatchPrepareFailureDiscardsReadyPlans(t *testing.T) {
 		{ID: "b1", Name: "batchdiscard", Args: jsontext.Value(`{}`)},
 		{ID: "b2", Name: "batchdiscard", Args: jsontext.Value(`{}`), ArgsBlob: &event.BlobRef{Blob: "missing", Bytes: 2}},
 	}
-	if err := w.runAgentBatch(ctx, calls); err == nil {
-		t.Fatal("runAgentBatch with failing second prepare succeeded")
+	if err := w.runBatch(ctx, calls); err == nil {
+		t.Fatal("runBatch with failing second prepare succeeded")
 	}
 	if got := discards.Load(); got != 1 {
 		t.Fatalf("discards = %d, want 1 after batch prepare failure", got)

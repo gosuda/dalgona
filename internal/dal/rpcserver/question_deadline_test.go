@@ -11,6 +11,7 @@ import (
 	"time"
 
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
+	"github.com/gosuda/dalgona/internal/dal/tool/exec"
 )
 
 type rawWindow struct {
@@ -121,8 +122,10 @@ func requireOutcome(t *testing.T, q rejectedQuestion, outcome asktool.Outcome, r
 
 func TestServeQuestionRejectedAnswerKeepsTheOriginalDeadline(t *testing.T) {
 	t.Run("the question times out five minutes after its offer", func(t *testing.T) {
-		r := newDalgonaRig(t)
+		r := prepareDalgonaRig(t, exec.New())
 		synctest.Test(t, func(t *testing.T) {
+			r.t = t
+			r.openHost()
 			q := rejectAnswerAtFourMinutes(t, r)
 			time.Sleep(time.Minute - time.Nanosecond)
 			requireStillOpen(t, q, "one tick before five minutes")
@@ -131,8 +134,10 @@ func TestServeQuestionRejectedAnswerKeepsTheOriginalDeadline(t *testing.T) {
 		})
 	})
 	t.Run("a correction at 4m59s answers the question", func(t *testing.T) {
-		r := newDalgonaRig(t)
+		r := prepareDalgonaRig(t, exec.New())
 		synctest.Test(t, func(t *testing.T) {
+			r.t = t
+			r.openHost()
 			q := rejectAnswerAtFourMinutes(t, r)
 			time.Sleep(59 * time.Second)
 			q.window.respond(q.request.ID, `{"answers":{"q1":{"answers":["Postgres"]}}}`)

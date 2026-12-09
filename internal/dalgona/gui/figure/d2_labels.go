@@ -7,16 +7,16 @@ import (
 	"math"
 	"strings"
 
+	"github.com/d2lang/d2/d2ast"
+	"github.com/d2lang/d2/d2graph"
+	"github.com/d2lang/d2/d2target"
+	"github.com/d2lang/d2/d2themes"
+	"github.com/d2lang/d2/lib/geo"
+	"github.com/d2lang/d2/lib/label"
+	d2shape "github.com/d2lang/d2/lib/shape"
+	"github.com/d2lang/d2/lib/svg"
+	"github.com/d2lang/d2/lib/textmeasure"
 	"github.com/go-text/typesetting/font/opentype"
-	"oss.terrastruct.com/d2/d2ast"
-	"oss.terrastruct.com/d2/d2graph"
-	"oss.terrastruct.com/d2/d2target"
-	"oss.terrastruct.com/d2/d2themes"
-	"oss.terrastruct.com/d2/lib/geo"
-	"oss.terrastruct.com/d2/lib/label"
-	d2shape "oss.terrastruct.com/d2/lib/shape"
-	"oss.terrastruct.com/d2/lib/svg"
-	"oss.terrastruct.com/d2/lib/textmeasure"
 
 	figmath "github.com/gosuda/dalgona/internal/dalgona/gui/figure/math"
 )
@@ -26,9 +26,8 @@ const (
 	languageLaTeX    = "latex"
 )
 
-type overlay struct {
-	svg   []byte
-	label string
+type vec struct {
+	x, y float64
 }
 
 type richLabel struct {
@@ -191,8 +190,8 @@ func shapeLabelOrigin(s *d2target.Shape) vec {
 	return vec{at.X, at.Y}
 }
 
-func (r *richLabels) overlays() map[string]overlay {
-	out := make(map[string]overlay, len(r.byID))
+func (r *richLabels) overlays() map[string]Overlay {
+	out := make(map[string]Overlay, len(r.byID))
 	for id, l := range r.byID {
 		var b strings.Builder
 		if l.latex {
@@ -200,7 +199,7 @@ func (r *richLabels) overlays() map[string]overlay {
 		} else {
 			l.markdown.write(&b, l.at, l.color)
 		}
-		out[base64.URLEncoding.EncodeToString([]byte(svg.EscapeText(id)))] = overlay{svg: []byte(b.String()), label: l.semanticLabel()}
+		out[base64.URLEncoding.EncodeToString([]byte(svg.EscapeText(id)))] = Overlay{SVG: []byte(b.String()), Label: l.semanticLabel()}
 	}
 	return out
 }
@@ -241,34 +240,4 @@ func writeSegments(b *strings.Builder, path []figmath.Segment, at vec) {
 		}
 	}
 	b.WriteString("Z")
-}
-
-func (d *decoder) overlay(n *svgNode, st renderState) error {
-	if len(d.opts.overlays) == 0 {
-		return nil
-	}
-	class, _ := n.attr("class")
-	fields := strings.Fields(class)
-	if len(fields) == 0 {
-		return nil
-	}
-	o, ok := d.opts.overlays[fields[0]]
-	if !ok {
-		return nil
-	}
-	fragment := make([]byte, 0, len(o.svg)+64)
-	fragment = append(fragment, `<svg xmlns="http://www.w3.org/2000/svg">`...)
-	fragment = append(append(fragment, o.svg...), "</svg>"...)
-	root, err := parseTree(fragment)
-	if err != nil {
-		return err
-	}
-	order := 0
-	if err := d.visitTree(root, &order); err != nil {
-		return err
-	}
-	if o.label != "" {
-		d.list.Labels = append(d.list.Labels, o.label)
-	}
-	return d.children(root, st)
 }

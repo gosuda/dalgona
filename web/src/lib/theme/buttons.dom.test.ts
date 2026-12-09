@@ -62,10 +62,12 @@ describe("notice buttons", () => {
 });
 
 describe("button hover", () => {
-	test("hover uses the mapped border and tone, and leaves the point fill alone", () => {
+	test("hover is gated to fine pointers, uses the mapped border and tone, and leaves the point fill alone", () => {
 		const rule = appliedRule(
 			'button:not(:disabled):not([aria-disabled="true"]):not(.point):hover',
 		);
+		expect(rule.parentRule?.cssText).toContain("(hover: hover)");
+		expect(rule.parentRule?.cssText).toContain("(pointer: fine)");
 		expect(rule.style.getPropertyValue("border-color")).toBe("var(--strong)");
 		expect(rule.style.getPropertyValue("background")).toBe("var(--tone)");
 	});
@@ -162,5 +164,48 @@ describe("disclosure summary target", () => {
 		const rule = appliedRule("summary");
 		expect(rule.parentRule).toBeNull();
 		expect(rule.style.getPropertyValue("min-height")).toBe("var(--target-min)");
+	});
+});
+
+function motionRule(selector: string): CSSStyleRule {
+	for (const sheet of Array.from(document.styleSheets)) {
+		for (const rule of Array.from(sheet.cssRules)) {
+			if (
+				rule instanceof CSSMediaRule &&
+				rule.conditionText.includes("prefers-reduced-motion: no-preference")
+			) {
+				const found = Array.from(rule.cssRules).find(
+					(entry): entry is CSSStyleRule =>
+						entry instanceof CSSStyleRule && entry.selectorText === selector,
+				);
+				if (found) return found;
+			}
+		}
+	}
+	throw new Error(`no motion rule for ${selector}`);
+}
+
+describe("button motion", () => {
+	test("uses --motion-quick and --ease without press scale on list rows", () => {
+		const base = motionRule("button");
+		expect(base.style.getPropertyValue("transition-property")).toBe(
+			"background-color, border-color, color",
+		);
+		expect(base.style.getPropertyValue("transition-duration")).toBe(
+			"var(--motion-quick)",
+		);
+		expect(base.style.getPropertyValue("transition-timing-function")).toBe(
+			"var(--ease)",
+		);
+		const control = motionRule("button:not(.thread, .thread-choice)");
+		expect(control.style.getPropertyValue("transition-property")).toBe(
+			"background-color, border-color, color, scale",
+		);
+		const press = motionRule("button:not(.thread, .thread-choice):active");
+		expect(press.style.getPropertyValue("scale")).toBe("0.97");
+		const disabledPress = motionRule(
+			'button:is(:disabled, [aria-disabled="true"]):active',
+		);
+		expect(disabledPress.style.getPropertyValue("scale")).toBe("none");
 	});
 });

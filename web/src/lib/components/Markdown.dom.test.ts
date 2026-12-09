@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 function fence(lang: string, source: string): string {
-	return ["```" + lang, source, "```"].join("\n");
+	return [`\`\`\`${lang}`, source, "```"].join("\n");
 }
 
 describe("diagram fences in a message", () => {

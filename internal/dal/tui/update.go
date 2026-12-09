@@ -3,7 +3,6 @@ package tui
 import (
 	"errors"
 	"fmt"
-	"time"
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
@@ -26,7 +25,10 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 		return m.updateTick(msg)
 	case keywordTickMsg:
 		return m.sendKeywordMatch(msg)
-	case machineRefresh, hintExpiredMsg, renderedMsg:
+	case uiStallCheckMsg:
+		m.handleStallCheck(msg)
+		return nil
+	case machineRefresh, hintExpiredMsg, renderedMsg, reviewImageMsg, approvalArmedMsg:
 		return m.handlePassiveMsg(msg)
 	default:
 		return m.handleTerminalMsg(msg)
@@ -43,6 +45,8 @@ func (m *model) handlePassiveMsg(msg tea.Msg) tea.Cmd {
 	case renderedMsg:
 		m.applyRendered(msg)
 		return nil
+	case reviewImageMsg:
+		return m.emitReviewImage(msg)
 	default:
 		return nil
 	}
@@ -61,16 +65,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m model) update(msg tea.Msg) (model, tea.Cmd) {
+	entered := m.now()
 	m.anchorState().revision++
 	command := m.reduce(msg)
 	settle := m.settle()
 	printCommand := m.drain()
 	tick := m.scheduleTick()
+	arm := m.scheduleApprovalArm()
 	anchor := m.anchorDock()
 	quit := m.finishQuit()
 	suspend := m.finishSuspend()
 	renders := m.takeRenderCommands()
-	return m, tea.Batch(command, tick, settle, printCommand, anchor, quit, suspend, renders)
+	reviewImage := m.takeReviewImage()
+	watchdog := m.watchOutputProgress()
+	m.recordUpdateTiming(entered)
+	return m, tea.Batch(command, tick, arm, settle, printCommand, anchor, quit, suspend, renders, reviewImage, watchdog)
 }
 
 func (m *model) reduce(msg tea.Msg) tea.Cmd {
@@ -123,10 +132,11 @@ func (m *model) updateTerminal(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
-	m.screen.width = msg.Width
-	m.screen.height = msg.Height
-	m.input.composer.SetWidth(msg.Width)
+	m.screen.width = max(msg.Width, 0)
+	m.screen.height = max(msg.Height, 0)
+	m.input.composer.SetWidth(m.screen.width)
 	m.fitReview()
+	m.review.markItermDirty()
 	if p := m.settings; p != nil && p.saveErr != "" && !p.saveErrPrinted {
 		p.saveErrPrinted = m.commitOverflow(p.saveErr, p.saveErr, true)
 	}
@@ -134,7 +144,7 @@ func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
 		m.commitOverflowNotice()
 	}
 	if m.out.printing {
-		m.out.frozen = m.presentedDock()
+		m.out.frozen = m.withFrameMeta(m.liveFrame())
 	}
 }
 
@@ -172,9 +182,11 @@ func (m *model) updateFrame(msg tea.Msg) bool {
 	case printedMsg:
 		m.out.printing = false
 		m.out.started = true
+		m.watchdog.clearPrint()
 	case settledMsg:
 		if msg.n == m.out.settleN {
 			m.out.settling = false
+			m.watchdog.clearSettle()
 		}
 	case tea.ResumeMsg:
 		m.leaving = false
@@ -214,14 +226,18 @@ func (m *model) applyResultMessage(msg resultMsg) tea.Cmd {
 		m.applyKeywordMatch(msg)
 		return nil
 	}
-	return m.applyResult(msg)
+	command := m.applyResult(msg)
+	if msg.err != nil && m.approvalSteerable() && m.composerHasDraft() {
+		m.approvals[0].steer = true
+	}
+	return command
 }
 
 func (m *model) decisionKey(msg tea.KeyPressMsg) tea.Cmd {
 	if m.approvals[0].card != nil {
 		return m.answerQuestionKey(msg)
 	}
-	return m.answerApprovalKey(msg.String())
+	return m.answerApprovalKey(msg)
 }
 
 func (m *model) overlayKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
@@ -397,7 +413,7 @@ func (m *model) escape() tea.Cmd {
 func (m *model) loseConnection(cause error) {
 	m.setState(stateDisconnected)
 	m.conn.lost = fmt.Sprintf("connection lost: %v; restart the TUI, then %s", cause, m.resumeHint())
-	m.live.retryUntil = time.Time{}
+	m.clearActiveTimers()
 	m.clearHint()
 	m.abandonApprovals(fmt.Errorf("connection lost: %w", cause))
 	m.errorf("%s", m.conn.lost)
@@ -428,7 +444,11 @@ func (m *model) quit() {
 	m.closeReview()
 	m.leaving = true
 	m.quitting = true
-	m.commit("exit", []string{m.exitLine()})
+	m.clearActiveTimers()
+	if seq := m.kittyCleanupSequence(); seq != "" {
+		m.out.pending = append(m.out.pending, seq)
+	}
+	m.guardCommit("exit", []string{m.exitLine()})
 }
 
 func (m *model) exitLine() string {
@@ -476,30 +496,69 @@ func (m *model) finishSuspend() tea.Cmd {
 	return nil
 }
 
-func (m *model) updateComposer(msg tea.Msg) tea.Cmd {
-	if _, refused := msg.(terminalPasteRefused); refused {
+func (m *model) updatePasteState(msg tea.Msg) bool {
+	switch msg.(type) {
+	case tea.PasteStartMsg:
+		m.input.pasting = true
+		return true
+	case tea.PasteEndMsg:
+		m.input.pasting = false
+		m.rearmOpenDecision()
+		return true
+	case terminalPasteRefused:
+		m.rearmOpenDecision()
 		m.errorf("Paste exceeds the 1 MiB limit. Save it to a file and mention it with @path.")
+		return true
+	}
+	return false
+}
+
+func (m *model) noteSteerPaste(msg tea.Msg) {
+	if _, ok := msg.(tea.PasteMsg); ok && m.approvalSteerable() && m.composerHasDraft() {
+		m.approvals[0].steer = true
+		m.approvals[0].armedAt = m.now()
+	}
+}
+
+func (m *model) updateComposer(msg tea.Msg) tea.Cmd {
+	if m.updatePasteState(msg) {
 		return nil
 	}
 	var imageCmd tea.Cmd
 	if paste, ok := msg.(tea.PasteMsg); ok {
-		if len(paste.Content) > pasteLimit {
-			m.noticef("Paste is %d bytes, over the 1 MiB limit; save it to a file and mention it with @path", len(paste.Content))
-			return nil
+		cmd, handled := m.handlePasteMsg(paste)
+		if handled {
+			return cmd
 		}
-		if m.pasteField(paste.Content) {
-			return nil
-		}
-		if m.textMode() == inputPrompt {
-			imageCmd = m.imagePasteCmd(paste.Content, m.input.composer.cursor)
-		}
+		imageCmd = cmd
 	}
 	if key, ok := msg.(tea.KeyPressMsg); ok && m.refuseComposerText(key.Text) {
 		return nil
 	}
 	updated, command := m.input.composer.Update(&m.screen, msg)
 	m.input.composer = updated
+	m.noteSteerPaste(msg)
 	return tea.Batch(command, m.syncPopup(typedText(msg)), imageCmd)
+}
+
+func (m *model) handlePasteMsg(paste tea.PasteMsg) (tea.Cmd, bool) {
+	if len(paste.Content) > pasteLimit {
+		m.rearmOpenDecision()
+		m.noticef("Paste is %d bytes, over the 1 MiB limit; save it to a file and mention it with @path", len(paste.Content))
+		return nil, true
+	}
+	if m.pasteField(paste.Content) {
+		m.rearmOpenDecision()
+		return nil, true
+	}
+	if m.composerInputBlocked() {
+		m.rearmOpenDecision()
+		return nil, true
+	}
+	if m.textMode() == inputPrompt {
+		return m.imagePasteCmd(paste.Content, m.input.composer.cursor), false
+	}
+	return nil, false
 }
 
 func (m *model) pasteField(text string) bool {
@@ -559,9 +618,14 @@ func (m model) View() tea.View {
 }
 
 func (m model) rawFrame() tea.View {
-	switch {
-	case m.out.printing:
+	if m.out.printing {
 		return m.out.frozen
+	}
+	return m.liveFrame()
+}
+
+func (m model) liveFrame() tea.View {
+	switch {
 	case m.leaving:
 		view := tea.NewView(" ")
 		view.ProgramStatus = &tea.ProgramStatus{State: tea.ProgramStateIdle}
@@ -571,7 +635,7 @@ func (m model) rawFrame() tea.View {
 		view.ReportFocus = true
 		return view
 	case m.review != nil && m.machines == nil:
-		view := tea.NewView(m.screen.emit(m.reviewView()))
+		view := tea.NewView(m.reviewView())
 		view.AltScreen = true
 		view.ReportFocus = true
 		return view
@@ -580,14 +644,12 @@ func (m model) rawFrame() tea.View {
 		if m.caretLanding() {
 			view.Cursor.X, view.Cursor.Y = 0, 0
 		}
-		view.Content = m.screen.emit(view.Content) + m.markOverlay()
+		view.Content = guardInlineOutput(m.screen.emit(view.Content)) + m.markOverlay()
 		return view
 	}
 }
 
-func (m model) presentedDock() tea.View {
-	view := m.dockView()
-	view.Content = m.screen.emit(view.Content)
+func (m model) withFrameMeta(view tea.View) tea.View {
 	view.MouseMode = tea.MouseModeNone
 	if !m.leaving && (m.review != nil || m.list != nil) {
 		view.MouseMode = tea.MouseModeCellMotion
@@ -598,12 +660,7 @@ func (m model) presentedDock() tea.View {
 }
 
 func (m model) frame() tea.View {
-	view := m.rawFrame()
-	view.MouseMode = tea.MouseModeNone
-	if !m.leaving && (m.review != nil || m.list != nil) {
-		view.MouseMode = tea.MouseModeCellMotion
-	}
-	return view
+	return m.withFrameMeta(m.rawFrame())
 }
 
 func (m *model) noticef(format string, args ...any) {
@@ -632,7 +689,7 @@ func (m *model) commitOverflow(text, line string, failed bool) bool {
 	if failed {
 		paint = func(part string) string { return m.screen.theme.paintBold(roleFailedText, part) }
 	}
-	m.commit(fmt.Sprintf("note:%d", m.noticeN), append(m.gutterRows(text, paint), ""))
+	m.guardCommit(fmt.Sprintf("note:%d", m.noticeN), append(m.gutterRows(text, paint), ""))
 	m.noticeN++
 	return true
 }

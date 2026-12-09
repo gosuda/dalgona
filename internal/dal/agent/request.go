@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
@@ -66,12 +67,40 @@ func isOverflow(err error) bool {
 	return ok && failure.overflow()
 }
 
+type attemptGuard struct {
+	deltas      atomic.Bool
+	sideEffects atomic.Bool
+}
+
+func (g *attemptGuard) committed() bool {
+	return g != nil && (g.deltas.Load() || g.sideEffects.Load())
+}
+
+func (g *attemptGuard) hasSideEffects() bool {
+	return g != nil && g.sideEffects.Load()
+}
+
+func (w *worker) markDelta(text string) {
+	if text != "" && w.attempt != nil {
+		w.attempt.deltas.Store(true)
+	}
+}
+
+func (w *worker) markSideEffect() {
+	if w.attempt != nil {
+		w.attempt.sideEffects.Store(true)
+	}
+}
+
 func (w *worker) callModel(ctx context.Context, v view, messages []model.Message) (*reply, error) {
 	overflowed := false
 	for {
 		result, err := w.requestWithEmptyRetries(ctx, v, messages)
 		if !isOverflow(err) {
 			return result, err
+		}
+		if w.attempt.committed() {
+			return nil, err
 		}
 		if overflowed {
 			return nil, errOverflowTwice
@@ -99,7 +128,7 @@ func (w *worker) requestWithEmptyRetries(ctx context.Context, v view, messages [
 		if err != nil || !result.empty() {
 			return result, err
 		}
-		if attempt == maxEmptyRetries {
+		if w.attempt.hasSideEffects() || attempt == maxEmptyRetries {
 			return nil, errEmptyResponse
 		}
 		retry := event.ModelRetry{TurnID: w.turnID, Attempt: attempt + 1, Verdict: "retry"}
@@ -261,7 +290,10 @@ func (w *worker) stream(ctx context.Context, req model.Request, contextSeq uint6
 		return nil, err
 	}
 	w.flushInBand(context.WithoutCancel(ctx), contextSeq)
-	stream, err := w.openStream(ctx, provider, req, contextSeq)
+	guard := &attemptGuard{}
+	w.attempt = guard
+	streamCtx := model.WithRetryWatch(ctx, w.retryWatchFor(guard))
+	stream, err := w.openStream(streamCtx, provider, req, contextSeq)
 	if err != nil {
 		return nil, err
 	}
@@ -291,12 +323,15 @@ func (w *worker) consume(ctx context.Context, stream model.Stream, result *reply
 func (w *worker) apply(result *reply, next model.Event) error {
 	switch value := next.(type) {
 	case model.TextDelta:
+		w.markDelta(value.Text)
 		result.text.WriteString(value.Text)
 		w.t.publish(Update{Kind: UpdateTextDelta, ItemID: result.itemID, Delta: value.Text})
 	case model.ReasoningDelta:
+		w.markDelta(value.Text)
 		result.reasoning.WriteString(value.Text)
 		w.t.publish(Update{Kind: UpdateReasoningDelta, ItemID: result.itemID, Delta: value.Text})
 	case model.ToolCall:
+		w.markSideEffect()
 		args, err := eventArgs(value)
 		if err != nil {
 			return err

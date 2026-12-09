@@ -126,10 +126,39 @@ const (
 	IdleDockClearance     Dp = 96
 	TitleBasis            Dp = 256
 	BandMinWidth          Dp = 128
+	DrawerDockWidth       Dp = 1120
+	DrawerMinWidth        Dp = 360
+	DrawerDefaultWidth    Dp = 440
+	DrawerMaxWidth        Dp = 680
+	WorkspaceMinWidth     Dp = 480
 )
 
 const (
-	MotionBreath         = 1800 * time.Millisecond
-	MotionQuick          = 120 * time.Millisecond
-	BreathFloor  float32 = 0.4
+	TrackingDisplay float32 = -0.022
+	TrackingTitle   float32 = -0.015
+	TrackingBody    float32 = -0.005
+	TrackingCaption float32 = 0.01
+)
+
+const (
+	MotionBreath             = 1800 * time.Millisecond
+	MotionQuick              = 120 * time.Millisecond
+	MotionEnter              = 180 * time.Millisecond
+	BreathFloor      float32 = 0.4
+	PressScale       float32 = 0.97
+	EnterScale       float32 = 0.96
+	EaseOutCurveX1   float32 = 0.22
+	EaseOutCurveY1   float32 = 1
+	EaseOutCurveX2   float32 = 0.36
+	EaseOutCurveY2   float32 = 1
+	EaseInOutCurveX1 float32 = 0.65
+	EaseInOutCurveY1 float32 = 0
+	EaseInOutCurveX2 float32 = 0.35
+	EaseInOutCurveY2 float32 = 1
+)
+
+const (
+	ChromeOpacity float32 = 0.95
+	ChromeBlur    Dp      = 16
+	ScrimOpacity  float32 = 0.8
 )

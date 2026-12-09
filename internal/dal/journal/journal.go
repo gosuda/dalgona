@@ -155,7 +155,7 @@ func (s *Store) attach() error {
 		return err
 	}
 	s.lock = lock
-	if err := s.openMirror(); err != nil {
+	if _, err := s.openMirrorSnapshot(); err != nil {
 		return err
 	}
 	return s.reconcileStore()
@@ -183,33 +183,39 @@ func (s *Store) setMirror(m *mirrorDB) {
 	s.mirror = m
 }
 
-func (s *Store) openMirror() error {
+func (s *Store) setMirrorSnapshot(snap mirrorSnapshot) {
+	s.idx = snap.idx
+	s.setMirror(snap.mirror)
+}
+
+func (s *Store) openMirrorSnapshot() (map[string]*sessIndex, error) {
 	path := filepath.Join(s.dir, "state.db")
-	db, openErr := openUsableDB(path)
+	snap, openErr := openUsableDBSnapshot(path, s.shared)
 	if openErr == nil {
-		s.setMirror(db)
-		return s.reloadIndex()
+		s.setMirrorSnapshot(snap)
+		return snap.events, nil
 	}
 	if err := quarantineDB(s.dir, s.quarantineDir()); err != nil {
-		return errors.Join(openErr, err)
+		return nil, errors.Join(openErr, err)
 	}
-	db, backupErr := recoverBackup(s.dir)
-	if backupErr == nil && db != nil {
-		s.setMirror(db)
-		return s.reloadIndex()
+	snap, backupErr := recoverBackupSnapshot(s.dir, s.shared)
+	if backupErr == nil && snap.mirror != nil {
+		s.setMirrorSnapshot(snap)
+		return snap.events, nil
 	}
 	if backupErr != nil {
 		slog.Warn("journal: state.db.bak could not be restored", "error", backupErr)
 	}
 	if err := quarantineDB(s.dir, s.quarantineDir()); err != nil {
-		return errors.Join(openErr, backupErr, err)
+		return nil, errors.Join(openErr, backupErr, err)
 	}
 	db, err := openDB(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	s.setMirror(db)
-	return s.reloadIndex()
+	s.idx = &dbIndex{events: map[string]*sessIndex{}, sessions: map[string]sessionRow{}}
+	return map[string]*sessIndex{}, nil
 }
 
 func (s *Store) reconcileStore() error {
@@ -388,10 +394,10 @@ func (s *Store) appendFile(session string, st *sessionState) (*os.File, error) {
 		return st.file, nil
 	}
 	dir := s.sessionDir(session)
-	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // session directory path is validated
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	file, err := os.OpenFile(s.journalPath(session), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // session journal path is validated
+	file, err := os.OpenFile(s.journalPath(session), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("journal: open %s: %w", s.journalPath(session), err)
 	}
@@ -831,6 +837,14 @@ func (s *Store) closeLocked() error {
 	return errors.Join(result, releaseLock(s.users), releaseLock(s.lock))
 }
 
+const (
+	repairGateWait       = 5000 * time.Millisecond
+	repairGateMinBackoff = time.Millisecond
+	repairGateMaxBackoff = 100 * time.Millisecond
+)
+
+var errRepairGateBusy = errors.New("journal: repair gate is busy")
+
 func LockSession(dir, session string) (func() error, error) {
 	sdir, err := sessionDirFor(dir, session)
 	if err != nil {
@@ -840,13 +854,17 @@ func LockSession(dir, session string) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	unlock, err := ownSession(sdir, session)
-	gateErr := releaseGate()
-	if gateErr != nil && unlock != nil {
-		gateErr = errors.Join(gateErr, unlock())
-		unlock = nil
+	file, err := lockSessionFile(sdir, session)
+	if err != nil {
+		return nil, errors.Join(err, releaseGate())
 	}
-	return unlock, errors.Join(err, gateErr)
+	gateErr := releaseGate()
+	if gateErr != nil {
+		return nil, errors.Join(gateErr, releaseLock(file))
+	}
+	return sync.OnceValue(func() error {
+		return releaseLock(file)
+	}), nil
 }
 
 func (s *Store) LockSession(session string) (func() error, error) {
@@ -858,25 +876,28 @@ func (s *Store) LockSession(session string) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	unlock, err := s.ownSession(sdir, session)
+	file, err := lockSessionFile(sdir, session)
+	if err != nil {
+		return nil, errors.Join(err, releaseGate())
+	}
+	s.noteSessionLocked(sdir)
 	gateErr := releaseGate()
-	if gateErr != nil && unlock != nil {
-		gateErr = errors.Join(gateErr, unlock())
-		unlock = nil
+	if gateErr != nil {
+		lockErr := releaseLock(file)
+		s.forgetSessionLocked(sdir)
+		return nil, errors.Join(gateErr, lockErr)
 	}
-	return unlock, errors.Join(err, gateErr)
+	return s.sessionUnlock(sdir, file), nil
 }
 
-func ownSession(sdir, session string) (func() error, error) {
+func lockSessionFile(sdir, session string) (*os.File, error) {
 	file, err := openLockFile(filepath.Join(sdir, "lock"))
 	if err != nil {
 		return nil, err
 	}
 	owned, err := tryLock(file)
 	if err == nil && owned {
-		return sync.OnceValue(func() error {
-			return releaseLock(file)
-		}), nil
+		return file, nil
 	}
 	if err == nil {
 		err = fmt.Errorf("another dal process owns session %s", session)
@@ -884,47 +905,78 @@ func ownSession(sdir, session string) (func() error, error) {
 	return nil, errors.Join(err, file.Close())
 }
 
-func (s *Store) ownSession(sdir, session string) (func() error, error) {
-	file, err := openLockFile(filepath.Join(sdir, "lock"))
-	if err != nil {
-		return nil, err
+func (s *Store) sessionUnlock(sdir string, file *os.File) func() error {
+	var mu sync.Mutex
+	released := false
+	return func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		if released {
+			return nil
+		}
+		releaseGate, gateErr := holdRepairGate(sdir)
+		if gateErr != nil {
+			return gateErr
+		}
+		lockErr := releaseLock(file)
+		s.forgetSessionLocked(sdir)
+		released = true
+		return errors.Join(lockErr, releaseGate())
 	}
-	owned, err := tryLock(file)
-	if err == nil && owned {
-		s.noteSessionLocked(sdir)
-		released := false
-		return func() error {
-			if released {
-				return nil
-			}
-			releaseGate, gateErr := holdRepairGate(sdir)
-			if gateErr != nil {
-				return gateErr
-			}
-			lockErr := releaseLock(file)
-			if lockErr != nil {
-				return errors.Join(lockErr, releaseGate())
-			}
-			s.forgetSessionLocked(sdir)
-			released = true
-			return releaseGate()
-		}, nil
-	}
-	if err == nil {
-		err = fmt.Errorf("another dal process owns session %s", session)
-	}
-	return nil, errors.Join(err, file.Close())
 }
 
 func holdRepairGate(sdir string) (func() error, error) {
-	var releaseGate func() error
-	var gateErr error
-	for range 3 {
-		releaseGate, gateErr = holdLock(filepath.Join(sdir, "repair.lock"))
-		if gateErr == nil {
-			return releaseGate, nil
-		}
-		time.Sleep(time.Millisecond)
+	return holdRepairGateFor(sdir, repairGateWait)
+}
+
+func holdRepairGateFor(sdir string, wait time.Duration) (func() error, error) {
+	wait = min(max(wait, 0), repairGateWait)
+	path := filepath.Join(sdir, "repair.lock")
+	file, err := openGateRetry(path)
+	if err != nil {
+		return nil, err
 	}
-	return nil, gateErr
+	if err := waitLockBackoff(file, wait); err != nil {
+		return nil, errors.Join(err, file.Close())
+	}
+	return sync.OnceValue(func() error {
+		return releaseLock(file)
+	}), nil
+}
+
+func openGateRetry(path string) (*os.File, error) {
+	var err error
+	backoff := repairGateMinBackoff
+	for attempt := range 3 {
+		var file *os.File
+		file, err = openLockFile(path)
+		if err == nil {
+			return file, nil
+		}
+		if attempt < 2 {
+			time.Sleep(backoff)
+			backoff *= 2
+		}
+	}
+	return nil, err
+}
+
+func waitLockBackoff(file *os.File, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	backoff := repairGateMinBackoff
+	for {
+		owned, err := tryLock(file)
+		if err != nil {
+			return err
+		}
+		if owned {
+			return nil
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return fmt.Errorf("journal: lock %s: %w", file.Name(), errRepairGateBusy)
+		}
+		time.Sleep(min(backoff, remaining))
+		backoff = min(backoff*2, repairGateMaxBackoff)
+	}
 }

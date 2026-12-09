@@ -9,6 +9,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 func bandSnapshot(hide []string, efforts []string, usage *rpc.ThreadTokenUsage) (state.Snapshot, state.ThreadKey) {
@@ -37,6 +38,10 @@ func openBand(t *testing.T, snap state.Snapshot, size image.Point) (*harness, *s
 	h.size = size
 	v := snap.View()
 	h.settle(v)
+	if size.X <= int(theme.ShellStackWidth) {
+		h.click(v, sidebarToggleLabel)
+		h.settle(v)
+	}
 	h.click(v, "Thread 0")
 	h.settle(v)
 	return h, v
@@ -106,7 +111,7 @@ func TestWideBandAtTheDefaultWindowKeepsFolderAndQueue(t *testing.T) {
 	snap, _ := bandSnapshot(nil, []string{"low", "medium"}, usage)
 	size := image.Pt(1280, 800)
 	h, _ := openBand(t, snap, size)
-	workspace := image.Rect(304, 0, size.X, size.Y)
+	workspace := image.Rect(int(sidebarDefaultWidth), 0, size.X, size.Y)
 	for _, want := range []string{"gpt-test", "Effort medium", "Approval ask", "Sandbox off", "dalgona", "2 follow-ups queued", "Context 50% used", markDescription} {
 		n, ok := h.button(want)
 		if !ok {
@@ -121,7 +126,8 @@ func TestWideBandAtTheDefaultWindowKeepsFolderAndQueue(t *testing.T) {
 
 func TestBandLayoutFollowsTheWorkspaceColumnWidth(t *testing.T) {
 	snap, _ := bandSnapshot(nil, []string{"low", "medium"}, nil)
-	for width, oneRow := range map[int]bool{304 + 640: true, 304 + 641: false} {
+	defaultW := int(sidebarDefaultWidth)
+	for width, oneRow := range map[int]bool{defaultW + 640: true, defaultW + 641: false} {
 		h, _ := openBand(t, snap, image.Pt(width, 800))
 		model, ok := h.button("gpt-test")
 		if !ok {

@@ -196,11 +196,7 @@ func receiptCovered(name string, m method) method {
 
 func (s *server) extension(name string) (method, bool) {
 	if extension, ok := s.opts.OperationExtensions[name]; ok {
-		effect := requireOperation(name, extensionMethod(extension))
-		if live, ok := s.opts.OperationResults[name]; ok {
-			return liveOperationResult(effect, live), true
-		}
-		return effect, true
+		return requireOperation(name, extensionMethod(extension)), true
 	}
 	extension, ok := s.opts.Extensions[name]
 	switch {

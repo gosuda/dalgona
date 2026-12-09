@@ -9,12 +9,14 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
@@ -28,13 +30,21 @@ const (
 )
 
 type sourceActions struct {
-	menu, copyMarkdown, saveMarkdown, rawCode widget.Clickable
-	show                                      bool
-	code                                      map[int]*codeButtons
+	rawCode widget.Clickable
+	code    map[int]*codeButtons
 }
 
 type codeButtons struct {
-	copy, save widget.Clickable
+	copy, save  widget.Clickable
+	copyTip     chrome.Tooltip
+	saveTip     chrome.Tooltip
+	copiedUntil time.Time
+	scrollX     float32
+	maxWidth    float32
+	frameMax    float32
+	frame       uint64
+	viewWidth   int
+	hbar        widget.Scrollbar
 }
 
 type diffActions struct {
@@ -120,12 +130,9 @@ func (t *Transcript) footer(gtx layout.Context, f *frame) layout.Dimensions {
 	if len(actions) > 0 {
 		add(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Spacing: layout.SpaceEnd}.Layout(gtx, actions...)
+				return layout.Flex{Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx, actions...)
 			})
 		})
-	}
-	if r.doc.Format() == document.FormatMarkdown && r.sourceActions.show {
-		add(func(gtx layout.Context) layout.Dimensions { return t.markdownActions(gtx, f) })
 	}
 	if len(lines) == 0 {
 		return layout.Dimensions{}
@@ -172,21 +179,24 @@ func (t *Transcript) fieldStatus(env shell.Env, f *viewField) layout.Widget {
 
 func (t *Transcript) caption(env shell.Env, text string, c color.NRGBA) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return label(gtx, env.Shaper, style{face: caption(c).face, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingDescription, color: c}, text)
+		return chrome.DrawText(gtx, env.Shaper, chrome.TextStyle{
+			Face: caption(c).Face, Weight: theme.WeightText, Size: theme.SizeSmall,
+			Leading: theme.LeadingDescription, Tracking: theme.TrackingBody, Color: c,
+		}, text)
 	}
 }
 
 func (t *Transcript) reviewLine(env shell.Env, review *state.Review) layout.Widget {
 	st := prose(t.palette.Dim)
-	st.size = theme.SizeSmall
+	st.Size = theme.SizeSmall
 	switch review.Verdict {
 	case "flagged":
-		st.color = t.palette.WarningText
+		st.Color = t.palette.WarningText
 	case "error":
-		st.color, st.weight = t.palette.FailedText, theme.WeightStrong
+		st.Color, st.Weight = t.palette.FailedText, theme.WeightStrong
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		return label(gtx, env.Shaper, st, review.Summary)
+		return chrome.DrawText(gtx, env.Shaper, st, review.Summary)
 	}
 }
 
@@ -209,26 +219,55 @@ func (t *Transcript) actions(gtx layout.Context, frame *frame) []layout.FlexChil
 	if s := r.sheet; s.failed != nil {
 		add(&r.retry, "Retry", false, func() { t.loader.retry(s.failed, env.Submit) })
 	}
+	out = append(out, t.userFoldControls(gtx, frame)...)
 	t.rowActions(gtx, env, r, add)
-	if f := r.field; f != nil {
-		fieldActions(add, f)
-		if r.sheet.projectionErr != nil && f.format == document.FormatCode {
-			add(&r.sourceActions.rawCode, "Copy code", false, func() { t.copyReviewCode(gtx, f) })
-		}
+	t.reviewFieldActions(gtx, r, add)
+	return out
+}
+
+func (t *Transcript) reviewFieldActions(gtx layout.Context, r *row, add func(*widget.Clickable, string, bool, func())) {
+	if r.field == nil {
+		return
 	}
-	if r.doc.Format() == document.FormatMarkdown {
-		add(&r.sourceActions.menu, "Document actions", false, func() {
-			r.sourceActions.show = !r.sourceActions.show
-			gtx.Execute(op.InvalidateCmd{})
+	fieldActions(add, r.field)
+	if r.sheet.projectionErr != nil && r.field.format == document.FormatCode {
+		add(&r.sourceActions.rawCode, "Copy code", false, func() { t.copyReviewCode(gtx, r.field) })
+	}
+}
+
+func (t *Transcript) userFoldControls(gtx layout.Context, frame *frame) []layout.FlexChild {
+	r, p := frame.row, frame.pane
+	if r.synth != synthNone || r.entry.Kind != KindUser || !r.sheet.userFoldable {
+		return nil
+	}
+	var out []layout.FlexChild
+	if !r.sheet.userExpanded && r.sheet.userHiddenLines > 0 {
+		note := "… " + countLabel(r.sheet.userHiddenLines, "more line", "more lines")
+		out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(theme.Space2)}.Layout(gtx, t.caption(frame.env, note, t.palette.Dim))
+		}))
+	}
+	label := "Show more"
+	if r.sheet.userExpanded {
+		label = "Show less"
+	}
+	if r.toggle.Clicked(gtx) {
+		p.expanded[r.id] = !r.sheet.userExpanded
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	frame.addFocus(&r.toggle)
+	out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Right: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return t.ctrl.quietButton(gtx, quietButtonSpec{click: &r.toggle, label: label})
 		})
-	}
+	}))
 	return out
 }
 
 func (t *Transcript) rowActions(gtx layout.Context, env shell.Env, r *row, add func(*widget.Clickable, string, bool, func())) {
 	switch r.synth {
 	case synthNone:
-		t.entryActions(gtx, env, r, add)
+		t.entryActions(gtx, r, add)
 	case synthOutcome:
 		if r.latest && r.turn.Status == "failed" {
 			add(&r.fresh, "New thread", false, func() { env.Open(shell.Route{Panel: panelNew, Thread: env.Thread}) })
@@ -239,12 +278,10 @@ func (t *Transcript) rowActions(gtx layout.Context, env shell.Env, r *row, add f
 	}
 }
 
-func (t *Transcript) entryActions(gtx layout.Context, env shell.Env, r *row, add func(*widget.Clickable, string, bool, func())) {
-	if r.sheet.full || r.entry.Kind == KindOther {
+func (t *Transcript) entryActions(gtx layout.Context, r *row, add func(*widget.Clickable, string, bool, func())) {
+	headerOpen := r.entry.Kind == KindThinking || r.entry.Kind == KindGroup
+	if !headerOpen && (r.sheet.full || r.entry.Kind == KindOther) {
 		add(&r.open, "Open full text", false, func() { t.openReview(gtx, r, &r.open) })
-	}
-	if r.entry.Kind == KindUser {
-		add(&r.rewind, "Rewind to here", false, func() { env.Open(shell.Route{Panel: panelRevert, Thread: env.Thread, Turn: r.entry.Turn}) })
 	}
 }
 
@@ -270,59 +307,33 @@ func fieldActions(add func(*widget.Clickable, string, bool, func()), f *viewFiel
 	}
 }
 
-func (t *Transcript) markdownActions(gtx layout.Context, f *frame) layout.Dimensions {
-	r := f.row
-	f.addFocus(&r.sourceActions.copyMarkdown)
-	f.addFocus(&r.sourceActions.saveMarkdown)
-	return layout.Flex{}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if r.sourceActions.copyMarkdown.Clicked(gtx) {
-				t.exportMarkdown(gtx, r, nil)
-			}
-			return t.ctrl.button(gtx, &r.sourceActions.copyMarkdown, "Copy Markdown", false)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if r.sourceActions.saveMarkdown.Clicked(gtx) {
-				t.exportMarkdown(gtx, r, func(write func(io.Writer) error) {
-					release, ok := t.leaseExportSource(r.doc)
-					if !ok {
-						t.notice = "Export failed: the complete Markdown source could not be held."
-						return
-					}
-					t.beginSave(saveRequest{title: "Markdown", filename: "document.md", write: plain(write), release: release})
-				})
-			}
-			return t.ctrl.button(gtx, &r.sourceActions.saveMarkdown, "Save Markdown", false)
-		}),
-	)
-}
-
-func (t *Transcript) exportMarkdown(gtx layout.Context, r *row, save func(func(io.Writer) error)) {
+func (t *Transcript) exportMarkdown(gtx layout.Context, r *row, save func(func(io.Writer) error)) bool {
 	if !sourceReady(r) || r.doc.Open() {
 		t.notice = "Markdown is incomplete; wait for the document to finish loading."
-		return
+		return false
 	}
 	scope := document.NewScope(r.id.Endpoint, r.id.Thread)
 	if _, err := scope.Put(r.doc); err != nil {
 		t.notice = "Markdown export failed: " + err.Error()
-		return
+		return false
 	}
 	sel, err := scope.All()
 	if err != nil {
 		t.notice = "Markdown export failed: " + err.Error()
-		return
+		return false
 	}
 	if save != nil {
 		save(func(w io.Writer) error {
 			return scope.WriteMarkdown(context.Background(), sel, residentPager{}, w)
 		})
-		return
+		return true
 	}
 	if err := scope.CopyMarkdown(context.Background(), gtx.Source, sel, residentPager{}); err != nil {
 		t.notice = "Copy failed: " + err.Error()
-		return
+		return false
 	}
 	t.notice = "Copied the Markdown source."
+	return true
 }
 
 func sourceReady(r *row) bool {
@@ -340,58 +351,16 @@ func sourceReady(r *row) bool {
 	return true
 }
 
-func (t *Transcript) codeAction(f *frame, b document.Block) {
-	r := f.row
-	buttons := r.sourceActions.code[f.ref.Block]
-	if buttons == nil {
-		if r.sourceActions.code == nil {
-			r.sourceActions.code = make(map[int]*codeButtons)
-		}
-		buttons = new(codeButtons)
-		r.sourceActions.code[f.ref.Block] = buttons
-	}
-	f.addFocus(&buttons.copy)
-	f.addFocus(&buttons.save)
-	f.stack(func(gtx layout.Context) layout.Dimensions {
-		if buttons.copy.Clicked(gtx) {
-			t.copyCode(gtx, r, f.ref.Block, b)
-		}
-		if buttons.save.Clicked(gtx) {
-			t.saveCode(r, f.ref.Block, b)
-		}
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return t.ctrl.button(gtx, &buttons.copy, "Copy code", false)
-			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space2)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return t.ctrl.button(gtx, &buttons.save, "Save source", false)
-			}),
-		}
-		if b.Language != "" {
-			children = append(children,
-				layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space2)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					st := caption(t.palette.Dim)
-					st.lines = 1
-					return label(gtx, f.env.Shaper, st, b.Language)
-				}),
-			)
-		}
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
-	})
-}
-
-func (t *Transcript) copyCode(gtx layout.Context, r *row, block int, b document.Block) {
+func (t *Transcript) copyCode(gtx layout.Context, r *row, block int, b document.Block) bool {
 	text, ok := t.codeSource(r, block, b, "Copy code")
 	if !ok {
-		return
+		return false
 	}
 	if len(text) > document.MaxCopyBytes {
 		t.notice = "Copy failed: the code is too large for the clipboard."
-		return
+		return false
 	}
-	t.copyExact(gtx, text, "code")
+	return t.copyExact(gtx, text, "code")
 }
 
 func (t *Transcript) saveCode(r *row, block int, b document.Block) {
@@ -465,12 +434,13 @@ func (t *Transcript) copyReviewCode(gtx layout.Context, f *viewField) {
 	t.copyExact(gtx, text, "code")
 }
 
-func (t *Transcript) copyExact(gtx layout.Context, source, kind string) {
+func (t *Transcript) copyExact(gtx layout.Context, source, kind string) bool {
 	if err := platform.WriteText(gtx.Source, source); err != nil {
 		t.notice = "Copy failed: " + err.Error()
-		return
+		return false
 	}
 	t.notice = "Copied the " + kind + "."
+	return true
 }
 
 type diffJump struct {

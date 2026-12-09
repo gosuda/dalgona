@@ -77,6 +77,9 @@ func Run(ctx context.Context, open OpenMachines, opts Options) (runErr error) {
 	handler.program = program
 	close(ready)
 	_, err = program.Run()
+	if seq := root.kittyCleanupSequence(); seq != "" {
+		_, _ = io.WriteString(output, seq)
+	}
 	if err != nil && (!errors.Is(err, tea.ErrProgramKilled) || ctx.Err() == nil) {
 		return fmt.Errorf("run tui: %w", err)
 	}

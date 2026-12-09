@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/gosuda/dalgona/internal/dal/diagram"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
@@ -57,6 +58,7 @@ type model struct {
 	input         inputState
 	screen        screenState
 	out           outState
+	watchdog      uiWatchdog
 	notice        string
 	noticeError   bool
 	noticeRetry   bool
@@ -158,6 +160,7 @@ type inputState struct {
 	fileSeq     int
 	fileMissing bool
 	shells      int
+	pasting     bool
 }
 
 type screenState struct {
@@ -201,8 +204,8 @@ type outState struct {
 	seq      int
 	loads    int
 	draw     drawFunc
-	renders  chan struct{}
-	layouts  *d2Gate
+	diagrams *diagram.Renderer
+	kittyIDs []uint32
 	held     []heldCommit
 	launch   []tea.Cmd
 }
@@ -275,7 +278,7 @@ func newModel(client caller, opts Options, done <-chan struct{}) model {
 		conn:    connInfo{client: client, opts: opts, done: done, clock: time.Now, resumeSlot: make(chan struct{}, 1)},
 		input:   inputState{composer: newEditor()},
 		screen:  screenState{width: 80, focused: true, color: true, profile: colorprofile.ASCII, motion: true, spin: newSpinner(true), notifications: true},
-		out:     outState{markdown: make(map[mdKey]*glamour.TermRenderer), printed: make(map[string]struct{}), renders: make(chan struct{}, diagramRenders), layouts: newD2Gate()},
+		out:     outState{markdown: make(map[mdKey]*glamour.TermRenderer), printed: make(map[string]struct{})},
 		live:    liveState{deltas: new(deltaDecoder)},
 		thread:  threadInfo{state: stateIdle, title: "new thread", modelName: opts.Model, approvalMode: approvalMode, sandbox: sandbox},
 		pending: &pendingResume{},

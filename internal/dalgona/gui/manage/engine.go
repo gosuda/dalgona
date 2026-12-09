@@ -113,8 +113,8 @@ func (h *Hub) Notified(link client.Link, method string, params jsontext.Value) {
 }
 
 var listenMembers = map[string]string{
-	methodWorkspaceChanged: "watchId",
-	methodRemoteProgress:   "operationId",
+	rpc.MethodWorkspaceChanged: "watchId",
+	rpc.MethodRemoteProgress:   "operationId",
 }
 
 func (h *Hub) listen(key listenKey, fn func(jsontext.Value)) func() {
@@ -278,7 +278,7 @@ type mutation struct {
 
 func (m *mutation) begin(method string, b binding, native bool) string {
 	m.method, m.id, m.endpoint, m.state, m.err, m.checking = method, rpc.NewOperationID(), b.endpoint, outcomeRunning, nil, false
-	m.checkable = b.features[featureReceipts] >= 1 && (native || slices.Contains(b.receipts, method))
+	m.checkable = b.features[rpc.FeatureMutationReceipts] >= 1 && (native || slices.Contains(b.receipts, method))
 	return m.id
 }
 
@@ -309,23 +309,16 @@ func uncertain(err error) bool {
 	return err != nil && !coded
 }
 
-type receipt struct {
-	State  string         `json:"state"`
-	Method string         `json:"method"`
-	Result jsontext.Value `json:"result,omitzero"`
-	Error  *rpc.RPCError  `json:"error,omitzero"`
-}
-
-func (h *Hub) readReceipt(b binding, id string) (receipt, error) {
-	var r receipt
-	err := h.call(b, metadataDeadline, methodOperationRead, operationRead{OperationID: id}, &r)
+func (h *Hub) readReceipt(b binding, id string) (rpc.OperationRecord, error) {
+	var r rpc.OperationRecord
+	err := h.call(b, metadataDeadline, rpc.MethodOperationRead, rpc.OperationParams{OperationID: id}, &r)
 	if data, ok := rpc.ErrorDataOf(err); ok && data.Kind == rpc.ErrorNotFound {
-		return receipt{State: "absent"}, nil
+		return rpc.OperationRecord{State: "absent"}, nil
 	}
 	return r, err
 }
 
-func (m *mutation) reconcile(r receipt, err error) jsontext.Value {
+func (m *mutation) reconcile(r rpc.OperationRecord, err error) jsontext.Value {
 	m.checking = false
 	if err != nil {
 		m.err = fmt.Errorf("checking operation %s on %s failed: %w", m.id, m.endpoint, err)

@@ -25,7 +25,7 @@ func indentedJSONSize(raw []byte, limit int) (int, bool, error) {
 		if err != nil || depth == 0 && count != 0 {
 			return len(raw), false, nil
 		}
-		end := int(dec.InputOffset()) //nolint:gosec // decoder reads only the resident raw slice.
+		end := int(dec.InputOffset())
 		if !oversize {
 			lexeme := bytes.TrimLeft(raw[offset:end], " \t\r\n,:")
 			size, oversize = addJSONExtent(size, len(lexeme)+jsonTokenSpacing(depth, container, count, token.Kind()), limit)

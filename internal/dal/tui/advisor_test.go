@@ -105,11 +105,13 @@ func TestModelQueuesApprovalsAndIgnoresOtherThreads(t *testing.T) {
 			t.Errorf("approval line wider than 40: %q", line)
 		}
 	}
+	m = armModel(m)
 	m, _ = drive(t, m, press('y', 0, "y"))
 	if answer := <-first; answer.value != (rpc.CommandExecutionRequestApprovalResponse{Decision: "accept"}) {
 		t.Fatalf("first answer = %#v", answer)
 	}
 	assertContains(t, m.View().Content, "Approval · Apply file changes", "thread child-1")
+	m = armModel(m)
 	m, _ = drive(t, m, press('n', 0, "n"))
 	if answer := <-second; answer.value != (rpc.CommandExecutionRequestApprovalResponse{Decision: "decline"}) {
 		t.Fatalf("second answer = %#v", answer)

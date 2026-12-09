@@ -92,7 +92,7 @@ func (h *Host) maskQuestions(questions []asktool.Question) ([]asktool.Question, 
 }
 
 func (a *actor) offerQuestion(prompt QuestionPrompt, replies chan asktool.Reply) bool {
-	if len(a.subs) == 0 {
+	if a.closing || len(a.subs) == 0 {
 		return false
 	}
 	a.questionSeq++
@@ -109,7 +109,7 @@ func (t *Thread) awaitQuestion(ctx context.Context, requestID string, replies ch
 		return reply
 	case <-ctx.Done():
 	}
-	_, _ = ask(ctx, t, func(a *actor) bool {
+	_, _ = ask(context.WithoutCancel(ctx), t, func(a *actor) bool {
 		return a.resolveQuestion(requestID, asktool.Reply{Outcome: asktool.OutcomeInterrupted})
 	})
 	select {
@@ -168,6 +168,10 @@ func (a *actor) attached(window <-chan Update) bool {
 }
 
 func (a *actor) subscribe(ch chan Update) {
+	if a.closing {
+		close(ch)
+		return
+	}
 	a.subs[ch] = struct{}{}
 	open := slices.SortedFunc(maps.Values(a.questions), func(x, y *pendingQuestion) int {
 		return cmp.Compare(x.opened, y.opened)

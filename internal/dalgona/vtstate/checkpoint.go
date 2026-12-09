@@ -147,7 +147,7 @@ func (w *bodyWriter) uint(n string, v int) {
 		}
 		return
 	}
-	w.token(jsontext.Uint(uint64(v))) //nolint:gosec // v is checked non-negative above
+	w.token(jsontext.Uint(uint64(v)))
 }
 
 func (w *bodyWriter) str(n, v string) {

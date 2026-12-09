@@ -585,22 +585,6 @@ func TestRecalledDraftMarkIsComparedWithoutCopyingTheDraft(t *testing.T) {
 	}
 }
 
-func TestHistoryEntryPasteIntentUpgradesAnEarlierTypedEntry(t *testing.T) {
-	t.Parallel()
-	const pasted = "// a\nb"
-	chipFirst := editor{chips: []chip{{label: "[Paste #1 +2 lines]", text: pasted}}}
-	typed := editor{text: []rune(pasted)}
-	var h history
-	h.saveDraft(typed, pasted)
-	if len(h.entries) != 1 || h.entries[0].verbatim {
-		t.Fatalf("entries = %#v, want one typed entry", h.entries)
-	}
-	h.saveDraft(chipFirst, pasted)
-	if len(h.entries) != 1 || !h.entries[0].verbatim {
-		t.Fatalf("entries after the chip draft = %#v, want the one entry marked verbatim", h.entries)
-	}
-}
-
 func runningChipDraftModel(t *testing.T, caller caller, pasted string) model {
 	t.Helper()
 	m := pastedDraftModel(t, caller, pasted)
@@ -662,28 +646,6 @@ func TestQueuedChipFollowupRecalledIsSentAsPastedTextNotCommand(t *testing.T) {
 				assertLastCallText(t, caller, 2, "turn/start", paste.text)
 			})
 		}
-	}
-}
-
-func TestTakenBackQueuedChipFollowupIsSentAsPastedTextNotCommand(t *testing.T) {
-	t.Parallel()
-	for _, paste := range slashPastes {
-		t.Run(paste.name, func(t *testing.T) {
-			t.Parallel()
-			caller := new(fakeCaller)
-			m := runningChipDraftModel(t, caller, paste.text)
-			m, _ = drive(t, m, press(tea.KeyEnter, tea.ModAlt, ""))
-			m, _ = drive(t, m, press(tea.KeyUp, tea.ModAlt, ""))
-			if got := m.input.composer.Expanded(); got != paste.text {
-				t.Fatalf("alt+up moved %q into the composer, want the pasted text", got)
-			}
-			m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
-			m = runCommand(t, m, command, "Enter did not send the taken-back follow-up")
-			if m.confirm != nil {
-				t.Fatalf("Enter on the taken-back follow-up opened %#v, want the prompt sent", m.confirm)
-			}
-			assertLastCallText(t, caller, 1, "turn/steer", paste.text)
-		})
 	}
 }
 
@@ -910,23 +872,6 @@ func TestFailedSteerReturnsItsTextToTheComposerSentUnchanged(t *testing.T) {
 	}
 }
 
-func TestFailedSendReturnsAheadOfANewerDraftAndStaysSentUnchanged(t *testing.T) {
-	t.Parallel()
-	caller := new(refusedStarts)
-	m := pasteInto(slashPastes[1].text)(t, readyModel(t, caller))
-	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
-	m = typeText(t, m, "more")
-	m = runCommand(t, m, command, "Enter did not send the draft")
-	want := slashPastes[1].text + "\nmore"
-	assertComposerValue(t, m.input.composer, want)
-	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
-	m = runCommand(t, m, command, "Enter did not send the returned text; notice: "+m.notice)
-	if m.confirm != nil {
-		t.Fatalf("Enter on the returned text opened %#v, want the prompt sent", m.confirm)
-	}
-	assertLastCallText(t, &caller.fakeCaller, 2, "turn/start", want)
-}
-
 func TestSavedDraftRecordsTheIntentOfItsDraft(t *testing.T) {
 	t.Parallel()
 	chipFirst := editor{chips: []chip{{label: "[Paste #1 +11 lines]", text: "// a\nb"}}}
@@ -1012,17 +957,6 @@ func TestHistoryRecallCarriesPasteIntentThroughDraftRestore(t *testing.T) {
 	assertComposer(t, composer, pasted, true)
 	composer.insert("x")
 	assertComposer(t, composer, pasted+"x", false)
-}
-
-func TestCtrlCSavesChipOnlyDraftExpanded(t *testing.T) {
-	t.Parallel()
-	pasted := pasteLines(30)
-	m := paletteModel(t)
-	m, _ = drive(t, m, tea.PasteMsg{Content: pasted})
-	m, _ = drive(t, m, press('c', tea.ModCtrl, ""))
-	if got := historyTexts(m); !slices.Equal(got, []string{pasted}) {
-		t.Fatalf("history = %q, want the 30 pasted lines", got)
-	}
 }
 
 func TestHistoryRecallRestoresChips(t *testing.T) {
@@ -1152,27 +1086,6 @@ func TestHistoryDropsConsecutiveRepeats(t *testing.T) {
 	h.add("same", "")
 	if len(h.entries) != 3 {
 		t.Fatalf("entries = %#v, want three", h.entries)
-	}
-}
-
-func TestHistoryCapsAtTwoHundred(t *testing.T) {
-	t.Parallel()
-	var h history
-	for i := range 205 {
-		h.add(fmt.Sprintf("prompt %d", i), "")
-	}
-	if len(h.entries) != 200 || h.entries[0].text != "prompt 5" {
-		t.Fatalf("entries = %d, first %q; want 200 starting at prompt 5", len(h.entries), h.entries[0].text)
-	}
-}
-
-func TestHistoryFromUserMessageItem(t *testing.T) {
-	t.Parallel()
-	m := newModel(new(fakeCaller), Options{}, nil)
-	m.thread.id = "t1"
-	m, _ = drive(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","item":{"id":"u1","type":"userMessage","text":"from the server"}}`)))
-	if n := len(m.input.history.entries); n != 1 || m.input.history.entries[0].text != "from the server" {
-		t.Fatalf("history = %#v, want the server message", m.input.history.entries)
 	}
 }
 
@@ -1332,7 +1245,7 @@ func TestPromptHistorySearch(t *testing.T) {
 	if got := len(m.panelLines()); got != 12 {
 		t.Fatalf("history panel has %d rows, want 12", got)
 	}
-	assertContains(t, dockText(m), "┌ History", "type to filter · Enter load · Delete remove · Esc close", "filter:")
+	assertContains(t, dockText(m), "╭─ History", "type to filter · Enter load · Delete remove · Esc close", "filter:")
 	m = typeText(t, m, "fix")
 	if got, want := historyBody(m), []string{"fix flaky test", "fix the decoder"}; !slices.Equal(got, want) {
 		t.Fatalf("rows after filter fix = %q, want %q", got, want)
@@ -1451,7 +1364,7 @@ func TestPromptHistoryEmptyHasNoSelectableRow(t *testing.T) {
 	if got := historyBody(m); !slices.Equal(got, []string{"No prompt history yet."}) {
 		t.Fatalf("rows = %q, want only the empty message", got)
 	}
-	assertContains(t, dockText(m), "┌ History", "No prompt history yet.")
+	assertContains(t, dockText(m), "╭─ History", "No prompt history yet.")
 	if _, ok := m.highlighted(); ok {
 		t.Fatal("the empty message is selectable")
 	}

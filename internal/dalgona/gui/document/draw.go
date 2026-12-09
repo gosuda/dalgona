@@ -5,6 +5,7 @@ package document
 import (
 	"image"
 	"image/color"
+	"math"
 	"slices"
 	"strconv"
 	"unicode/utf8"
@@ -34,23 +35,28 @@ type Palette struct {
 	Link           color.NRGBA
 	Code           color.NRGBA
 	CodeBackground color.NRGBA
+	TableHeader    color.NRGBA
+	TableSurface   color.NRGBA
 	Selection      color.NRGBA
 	Rule           color.NRGBA
 	Token          func(code.Kind) color.NRGBA
 }
 
 type Typography struct {
-	Body       font.Font
-	Heading    font.Font
-	Mono       font.Font
-	Size       unit.Sp
-	CodeSize   unit.Sp
-	Headings   [6]unit.Sp
-	LineHeight float32
-	TabSpaces  int
-	Indent     unit.Dp
-	Inline     func(b Block, object Run) (InlineBox, bool)
-	Tokens     []code.Span
+	Body              font.Font
+	Heading           font.Font
+	Mono              font.Font
+	Size              unit.Sp
+	CodeSize          unit.Sp
+	Headings          [6]unit.Sp
+	LineHeight        float32
+	HeadingLineHeight float32
+	TabSpaces         int
+	Indent            unit.Dp
+	NoWrapCode        bool
+	TableColumns      []float32
+	Inline            func(b Block, object Run) (InlineBox, bool)
+	Tokens            []code.Span
 }
 
 type RowLayout struct {
@@ -61,6 +67,7 @@ type RowLayout struct {
 	width  float32
 	marker []text.Glyph
 	tokens []code.Span
+	table  *tableRowLayout
 }
 
 func (r *RowLayout) SetTokens(spans []code.Span) {
@@ -91,22 +98,30 @@ type segment struct {
 func ShapeRow(gtx layout.Context, shaper *text.Shaper, b Block, row int, t Typography) *RowLayout {
 	r := &RowLayout{block: b, row: row, width: float32(gtx.Constraints.Max.X), tokens: t.Tokens}
 	inset := float32(len(b.Containers) * gtx.Dp(t.Indent))
+	if b.Kind == KindTable {
+		return r.shapeTableRow(gtx, shaper, t, inset)
+	}
 	span := b.Rows[row]
 	var clusters []Cluster
 	for _, s := range segments(b.Projection, span) {
 		clusters = r.shapeSegment(gtx, shaper, t, s, clusters)
 	}
+	noWrap := b.Kind == KindCode && t.NoWrapCode
 	measure := Measure{
 		MaxWidth:   max(r.width-inset, 1),
-		LineHeight: float32(gtx.Sp(t.sizeFor(b, 0))) * t.LineHeight,
+		LineHeight: float32(gtx.Sp(t.sizeFor(b, 0))) * t.lineHeightFor(b),
 		Tab:        r.tabStops(gtx, shaper, t, max(r.width-inset, 1)),
 		RTL:        gtx.Locale.Direction.Progression() == system.TowardOrigin,
 		Inset:      inset,
+		NoWrap:     noWrap,
 	}
 	r.Flow = Arrange(b.Projection.Text, span, clusters, measure)
 	if measure.RTL || r.wrapped() || r.bidirectional() {
 		r.probe(gtx, shaper, t, span)
 		r.Flow = Arrange(b.Projection.Text, span, r.Clusters, measure)
+	}
+	if noWrap {
+		r.width = max(r.width, float32(math.Ceil(float64(r.Width+inset))))
 	}
 	r.marker = r.shapeMarker(gtx, shaper, t)
 	return r
@@ -279,6 +294,9 @@ func (t Typography) fontFor(b Block, style Style) font.Font {
 		f = t.Mono
 	case b.Kind == KindHeading:
 		f = t.Heading
+		if b.Level == 1 {
+			f.Weight = font.Bold
+		}
 	}
 	if style&Strong != 0 {
 		f.Weight = font.Bold
@@ -287,6 +305,13 @@ func (t Typography) fontFor(b Block, style Style) font.Font {
 		f.Style = font.Italic
 	}
 	return f
+}
+
+func (t Typography) lineHeightFor(b Block) float32 {
+	if b.Kind == KindHeading && t.HeadingLineHeight > 0 {
+		return t.HeadingLineHeight
+	}
+	return t.LineHeight
 }
 
 func monospaced(kind Kind) bool {
@@ -367,11 +392,15 @@ func (r *RowLayout) Caret(offset int, affinity Affinity) (f32.Point, float32) {
 func (r *RowLayout) Paint(gtx layout.Context, shaper *text.Shaper, p Palette, selected Span) layout.Dimensions {
 	r.paintChrome(gtx, shaper, p)
 	shift := op.Offset(image.Pt(int(r.Inset), 0)).Push(gtx.Ops)
-	for _, rect := range r.Highlight(selected) {
-		fill(gtx, p.Selection, rect)
-	}
-	for _, line := range r.Lines {
-		r.paintLine(gtx, shaper, p, line)
+	if r.table != nil {
+		r.paintTable(gtx, shaper, p, selected)
+	} else {
+		for _, rect := range r.Highlight(selected) {
+			fill(gtx, p.Selection, rect)
+		}
+		for _, line := range r.Lines {
+			r.paintLine(gtx, shaper, p, line)
+		}
 	}
 	shift.Pop()
 	return layout.Dimensions{Size: r.Size()}

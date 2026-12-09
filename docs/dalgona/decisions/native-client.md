@@ -23,7 +23,7 @@ Only native adapters and rendering code import Gio or platform GUI libraries.
 
 Shared connection policy lives in `internal/dalgona/client`.
 Local and remote transport code must expose the same security and lifecycle rules to all clients.
-The CLI, TUI, web relay, app-server, and desktop MUST use that policy.
+The CLI, TUI, web relay, and desktop MUST use that policy.
 Each migration MUST remove the displaced connection implementation in the same change.
 `client.Session` owns startup, reconnect, restart, and close for one endpoint.
 `client.EndpointSet` MUST own simultaneous endpoint sessions and their admission limits.
@@ -49,7 +49,7 @@ The server owns durable changes.
 
 Two complete process arrangements were compared against the current source.
 
-|Criterion|Bundled app-server over stdio|Shared Go lifecycle with direct IPC|
+|Criterion|Bundled stdio proxy process|Shared Go lifecycle with direct IPC|
 |---|---|---|
 |Initial integration|Reuses the existing bridge without moving callers.|Requires one extraction and caller migration.|
 |Daemon authority|Preserves the daemon boundary.|Preserves the same boundary.|
@@ -62,7 +62,6 @@ The selected arrangement is shared Go lifecycle code with direct IPC.
 This choice avoids adding a permanent proxy process solely for the desktop and gives the GUI typed restart, trust, compatibility, and connection failures.
 
 The alternative contributes a constraint rather than an extra mode.
-The existing app-server behavior remains a compatibility consumer of the extracted policy.
 The desktop does not offer a setting to select between both arrangements.
 
 The daemon remains a separate process in both arrangements.
@@ -130,7 +129,7 @@ Journal framing, recovery, approval order, and secret masking retain their exist
 - Rust and GPUI add another client implementation language without a required capability that justifies that boundary here.
 - Electron and WebView frameworks violate the requested native rendering constraint.
 - Embedding the agent host in the GUI couples execution and journal lifetime to a window.
-- A permanent desktop app-server proxy keeps connection policy in command code and requires another diagnostic protocol.
+- A permanent desktop stdio proxy keeps connection policy in command code and requires another diagnostic protocol.
 - Importing the Bubble Tea model carries terminal layout and command types into the GUI.
 - A general widget framework inside dalgona adds interfaces without a separate product that needs them.
 - Source-only diagram rendering leaves an existing web component incomplete.

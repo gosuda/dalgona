@@ -122,7 +122,7 @@ type clipboardGlobal struct {
 }
 
 func (b *clipboardGlobal) stage(n int) error {
-	handle, _, err := procClipboardGlobalAlloc.Call(clipboardGlobalMoveable, uintptr(n)) //nolint:gosec // Stage validates both exact positive lengths against clipboardimage.MaxBytes.
+	handle, _, err := procClipboardGlobalAlloc.Call(clipboardGlobalMoveable, uintptr(n))
 	if handle == 0 {
 		return fmt.Errorf("allocate the Windows clipboard image: %w", err)
 	}
@@ -140,7 +140,7 @@ func (b *clipboardGlobal) Write(chunk []byte) (int, error) {
 		return 0, io.ErrShortWrite
 	}
 	if len(chunk) > 0 {
-		dst := b.address + uintptr(b.written)                                                                              //nolint:gosec // The checked offset and chunk length fit the locked native allocation.
+		dst := b.address + uintptr(b.written)
 		_, _, _ = procClipboardMoveMemory.Call(dst, uintptr(unsafe.Pointer(unsafe.SliceData(chunk))), uintptr(len(chunk))) //nolint:gosec // RtlMoveMemory reads exactly the live chunk bytes.
 		b.written += len(chunk)
 	}

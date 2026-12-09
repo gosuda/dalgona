@@ -51,6 +51,7 @@ type Read struct {
 type Status struct {
 	State         event.Status
 	Busy          bool
+	Closing       bool
 	AutoContinue  bool
 	Head          uint64
 	Turn          string

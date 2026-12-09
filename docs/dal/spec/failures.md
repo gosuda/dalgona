@@ -8,6 +8,8 @@ The closed `Class` values are `panic`, `tool`, `model`, `journal`, and `runtime`
 
 Local capture includes side-conversation failures. Remote reporting excludes them. One terminal model failure is captured after retries and failover finish.
 
+HTTP `413` responses and provider context-limit phrasings classify as context overflow for compaction rather than immediate terminal failure. Empty-reply retries MUST NOT replay once in-band calls commit, while provider and overflow retries MUST NOT replay once assistant deltas or in-band calls commit. Review and subagent failures preserve `ErrClosed` shutdown, `DeadlineExceeded` timeout, and turn interrupt attribution.
+
 ## Capture
 
 The host opens the store under `<home>/failures` for both `dal` and `dalgona`, with the auth store as masker. If the store cannot open, the host logs `failure log unavailable; failures are not recorded` and captures nothing, but it still contains panics. A tool marks its own failure with the typed result kind `internal`. The `tool.completed` event then carries `failure` `internal`. Each record keeps the session, turn, and call ids that apply in its correlation sidecar.

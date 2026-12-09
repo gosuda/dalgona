@@ -42,23 +42,35 @@ func (g *slotGroup) take(ctx context.Context, child string) error {
 	if g.share(child) {
 		return nil
 	}
-	select {
-	case g.admit <- struct{}{}:
-	case <-ctx.Done():
-		return context.Cause(ctx)
+	if err := waitSlotToken(ctx, g.admit); err != nil {
+		return err
 	}
 	defer func() { <-g.admit }()
 	if g.share(child) {
 		return nil
 	}
-	select {
-	case g.free <- struct{}{}:
-	case <-ctx.Done():
-		return context.Cause(ctx)
+	if err := waitSlotToken(ctx, g.free); err != nil {
+		return err
 	}
 	g.stateMu.Lock()
 	g.refs[child] = 1
 	g.stateMu.Unlock()
+	return nil
+}
+
+func waitSlotToken(ctx context.Context, ch chan struct{}) error {
+	if err := ctx.Err(); err != nil {
+		return context.Cause(ctx)
+	}
+	select {
+	case ch <- struct{}{}:
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	}
+	if err := ctx.Err(); err != nil {
+		<-ch
+		return context.Cause(ctx)
+	}
 	return nil
 }
 
@@ -87,7 +99,9 @@ func (g *slotGroup) give(child string) {
 func (g *slotGroup) giveWhenIdle(child *Thread) {
 	updates := child.Subscribe()
 	defer func() {
-		child.Unsubscribe(updates)
+		if updates != nil {
+			child.Unsubscribe(updates)
+		}
 		g.give(child.id)
 	}()
 	for {
@@ -95,14 +109,31 @@ func (g *slotGroup) giveWhenIdle(child *Thread) {
 		if err != nil || !status.Busy {
 			return
 		}
-		select {
-		case _, open := <-updates:
-			if !open {
-				updates = child.Subscribe()
-			}
-		case <-child.stopped:
+		var next <-chan Update
+		next, err = awaitSlotIdleStep(child, updates, status.Closing)
+		updates = next
+		if err != nil {
 			return
 		}
+	}
+}
+
+func awaitSlotIdleStep(child *Thread, updates <-chan Update, closing bool) (<-chan Update, error) {
+	if closing && updates != nil {
+		child.Unsubscribe(updates)
+		updates = nil
+	}
+	select {
+	case _, open := <-updates:
+		if !open {
+			if child.isClosing() {
+				return nil, nil
+			}
+			return child.Subscribe(), nil
+		}
+		return updates, nil
+	case <-child.stopped:
+		return updates, ErrClosed
 	}
 }
 

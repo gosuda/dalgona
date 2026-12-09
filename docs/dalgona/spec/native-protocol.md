@@ -35,8 +35,7 @@ The native client MUST preserve their semantics rather than infer behavior from 
 | Models | `model/list` | Qualified identifiers and `inputModalities` control selection and attachments. |
 | Settings | `config/read`, `dalgona/settings/read` | These expose defined settings, not arbitrary configuration files. |
 | Write settings | `config/value/write`, `config/batchWrite` | Batch writes are atomic and support `expectedVersion`. |
-| Existing account flows | `account/read`, `account/login/start`, `account/login/cancel`, `account/logout` | Existing OAuth support covers ChatGPT. Other flows need the new family. |
-| Existing provider inventory | `dalgona/account/providers/list` | Some providers currently advertise terminal login. |
+| Authentication | `dalgona/auth/providers`, `dalgona/auth/start`, `dalgona/auth/submit`, `dalgona/auth/status`, `dalgona/auth/cancel`, `dalgona/auth/logout` | Built-in auth transaction family specified in R09. Provider completions also emit `dalgona/auth/completed`. |
 | Skills | `skills/list` | Reads backend skills. |
 | MCP state | `mcpServerStatus/list` | `threadId` selects workspace state. Unstarted servers are absent. |
 | Execute command | `command/exec` | No thread or PTY. Output is merged and unmasked. |
@@ -46,9 +45,6 @@ The native client MUST preserve their semantics rather than infer behavior from 
 | Advisors | `dalgona/advisor/status`, `dalgona/advisor/set`, `dalgona/advisor/reset` | Retains backend review and enablement rules. |
 | Mail | `dalgona/mail/status`, `dalgona/mail/set` | Reads and sets run-on-mail through the postbox. `set` returns the new status. |
 | Legacy spilled output | `dalgona/item/output/read` | Reads the journal and resolves by item ID without a turn-scoped snapshot. Native readers use R05. |
-| Host files | `fs/readFile`, `fs/writeFile`, `fs/createDirectory` | Operates on daemon-host absolute paths. |
-| Host metadata | `fs/getMetadata`, `fs/readDirectory` | Does not route through a thread runner. |
-| Host changes | `fs/remove`, `fs/copy`, `fs/watch`, `fs/unwatch` | Watches and mutation defaults retain core behavior. |
 | Host file search | `fuzzyFileSearch` | Does not become runner-aware through a GUI label. |
 | Daemon identity | `dalgona/daemon/identity` | Exists before initialization. Current identity lacks a native instance identifier. |
 | Explicit retirement | `dalgona/daemon/retire` | Stops the shared daemon. |
@@ -56,12 +52,12 @@ The native client MUST preserve their semantics rather than infer behavior from 
 | Runner cleanup | `dalgona/remote/gc` | Product extension returns `{exitCode, output}`. |
 
 Core registration lives in [server.go](../../../internal/dal/rpcserver/server.go).
-Product remote methods are registered in [cmd/dalgona/remote.go](../../../cmd/dalgona/remote.go).
+Product remote methods are registered in [internal/dalgona/daemon/remote_native.go](../../../internal/dalgona/daemon/remote_native.go).
 They are existing product extensions even though the core method table omits them.
 
 The native file panel MUST use the new workspace methods.
 The terminal MUST use the new terminal methods.
-Neither panel may fall back to host `fs/*` or `command/exec` for a remote thread.
+Neither panel may fall back to host `command/exec` for a remote thread.
 
 ## R02. Common types and limits
 
@@ -764,8 +760,8 @@ Reporter App authorization uses its separate restricted identity.
 It requires valid reporting consent and the configured method before authorization begins.
 It cannot reuse provider, Daltoki, or ordinary GitHub credentials.
 
-The dalgona daemon registers these methods as product extensions in [auth_native.go](../../../cmd/dalgona/auth_native.go).
-A successful provider login sends `account/login/completed` on the connection.
+The RPC server registers these methods as built-in core methods in [auth.go](../../../internal/dal/rpcserver/auth.go), while [auth_native.go](../../../internal/dalgona/daemon/auth_native.go) adds the MCP and failure-reporting target catalog for the dalgona daemon.
+A provider login termination sends `dalgona/auth/completed` (`{transactionId, target, provider, state, success, error?}`) on the owning connection after credential commit.
 
 ## R10. MCP configuration and runtime status
 
@@ -837,7 +833,7 @@ In-flight calls receive a typed cancelled or unknown outcome according to their 
 The [status writer](../../../internal/dal/rpcserver/mcp.go) emits `source` and `configVersion` only when the connection negotiated `dalgonaNative` and the daemon advertises `mcpConfig:1`.
 A runtime row whose name, source, or configuration does not match its effective inventory row returns `stale_revision`.
 A runtime row without a source returns `incompatible`.
-The dalgona daemon registers the configuration methods in [mcp_native.go](../../../cmd/dalgona/mcp_native.go).
+The dalgona daemon registers the configuration methods in [mcp_native.go](../../../internal/dalgona/daemon/mcp_native.go).
 
 ## R11. Runner-aware workspace authority
 
@@ -1366,7 +1362,7 @@ Cloud down separately discloses loss of the remote daemon and every thread store
 ## R14. Diagnostics and failure records
 
 The product extension `dalgona/diagnostics/run {online:false|true}` returns `{rows, exitCode}`.
-[cmd/dalgona/native_diagnostics.go](../../../cmd/dalgona/native_diagnostics.go) registers it.
+[internal/dalgona/daemon/native_diagnostics.go](../../../internal/dalgona/daemon/native_diagnostics.go) registers it.
 The `online` member is required. A missing or non-boolean value returns `invalid_params`.
 Each row is `{status:"ok"|"warn"|"fail", check, detail}`.
 Rows preserve the order and meaning in [doctor.md](doctor.md).
@@ -1428,7 +1424,7 @@ The product extension `dalgona/reporting/read {method?}` returns:
 `available` is false for an overridden home or an `unavailable` authorization.
 App authorization is `unavailable` without the App client identifier. Gh authorization is `ready` when the `gh` executable resolves and `unavailable` otherwise. The read never runs `gh`.
 `enabled` is true only when the configuration enables reporting with this method and a valid receipt for this method exists.
-[cmd/dalgona/native_reporting.go](../../../cmd/dalgona/native_reporting.go) registers the three reporting methods. Enable and disable are receipt-covered mutations.
+[internal/dalgona/daemon/native_reporting.go](../../../internal/dalgona/daemon/native_reporting.go) registers the three reporting methods. Enable and disable are receipt-covered mutations.
 
 The product extension `dalgona/reporting/enable` accepts `{method, textHash, confirmation, operationId}`.
 `confirmation` MUST equal the exact string `yes`. Any other value returns `permission_denied`.

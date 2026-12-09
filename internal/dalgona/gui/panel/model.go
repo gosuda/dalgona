@@ -205,7 +205,7 @@ func (m *modelPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 		}}
 	}
 	n, row := rows(content)
-	return s.show(gtx, Content{Title: titles["model"], Rows: n, Row: row, Dismiss: "Cancel", Actions: actions})
+	return s.show(gtx, Content{Title: titles["model"], Context: EndpointContext(s.env.View, m.endpoint), Rows: n, Row: row, Dismiss: "Cancel", Actions: actions})
 }
 
 func (m *modelPanel) update(gtx layout.Context, s *scene) {

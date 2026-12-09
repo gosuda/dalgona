@@ -18,6 +18,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 )
 
 type Handler func(context.Context, string, jsontext.Value) (jsontext.Value, error)
@@ -29,6 +30,8 @@ type ClientHandler interface {
 
 const (
 	ClientDispatchQueueSize = 256
+	ServerDispatchQueueSize = 256
+	MaxConcurrentHandlers   = 64
 	drainLimit              = 30 * time.Second
 )
 
@@ -39,13 +42,14 @@ type Conn struct {
 	handler        Handler
 	admit          func() bool
 	clientHandler  ClientHandler
-	clientMessages chan envelope
+	clientMessages chan clientMessage
 	dispatched     chan struct{}
 	ordered        bool
 	received       chan struct{}
 	pending        map[string]*pendingCall
 	mu             sync.Mutex
 	ids            uint64
+	enqueueMu      sync.Mutex
 	queue          *outQueue
 	closed         chan struct{}
 	once           sync.Once
@@ -55,11 +59,30 @@ type Conn struct {
 	remote         string
 	clientReqMu    sync.Mutex
 	clientReqs     map[string]*clientReq
+	activeClient   int
+	reqMu          sync.Mutex
+	reqQueue       []serverTask
+	reqBuf         []serverTask
+	reqRoom        chan struct{}
+	activeHandlers int
+	barrierMu      sync.Mutex
+	barriers       map[*pendingCall]struct{}
 	stream         atomic.Pointer[orderedStream]
 	cancelAccepted atomic.Bool
 	cancelRemote   atomic.Bool
 	serverReqMu    sync.Mutex
 	serverReqs     map[string]*serverReq
+}
+
+type clientMessage struct {
+	env  envelope
+	wait []*pendingCall
+}
+
+type serverTask struct {
+	ctx     context.Context
+	tracked *serverReq
+	env     envelope
 }
 
 type pendingCall struct {
@@ -114,7 +137,12 @@ func newConnection(ctx context.Context, rwc io.ReadWriteCloser, handler Handler)
 		ctx = context.Background()
 	}
 	admit, _ := ctx.Value(deviceAdmissionKey{}).(func() bool)
-	return &Conn{ReadWriteCloser: rwc, ctx: ctx, handler: handler, admit: admit, pending: make(map[string]*pendingCall), queue: newOutQueue(), closed: make(chan struct{}), received: make(chan struct{}), remote: peerName(rwc)}
+	return &Conn{
+		ReadWriteCloser: rwc, ctx: ctx, handler: handler, admit: admit,
+		pending: make(map[string]*pendingCall), queue: newOutQueue(),
+		closed: make(chan struct{}), received: make(chan struct{}),
+		reqRoom: make(chan struct{}, 1), remote: peerName(rwc),
+	}
 }
 
 func (c *Conn) start() {
@@ -129,7 +157,7 @@ func Dial(ctx context.Context, rwc io.ReadWriteCloser, h ClientHandler) *Conn {
 	c := newConnection(ctx, rwc, nil)
 	c.cancel = cancel
 	c.clientHandler = h
-	c.clientMessages = make(chan envelope, ClientDispatchQueueSize)
+	c.clientMessages = make(chan clientMessage, ClientDispatchQueueSize)
 	c.dispatched = make(chan struct{})
 	c.ordered, _ = ctx.Value(orderedRequestsKey{}).(bool)
 	go c.clientDispatchLoop()
@@ -184,7 +212,11 @@ type outgoing struct {
 func (c *Conn) roundTrip(ctx context.Context, out outgoing, result any) (bool, error) {
 	idv, method, params := out.id, out.method, out.params
 	pc := &pendingCall{ch: make(chan response, 1), abandoned: ctx.Done(), done: make(chan struct{}), check: out.check}
-	key := string(idv)
+	defer func() {
+		close(pc.done)
+		c.clearBarrier(pc)
+	}()
+	key := requestKey(idv)
 	c.mu.Lock()
 	c.pending[key] = pc
 	c.mu.Unlock()
@@ -199,6 +231,10 @@ func (c *Conn) roundTrip(ctx context.Context, out outgoing, result any) (bool, e
 		return false, err
 	}
 	defer release()
+	return c.awaitRoundTrip(ctx, idv, key, pc, result)
+}
+
+func (c *Conn) awaitRoundTrip(ctx context.Context, idv jsontext.Value, key string, pc *pendingCall, result any) (bool, error) {
 	select {
 	case <-ctx.Done():
 		c.removePending(key)
@@ -209,17 +245,25 @@ func (c *Conn) roundTrip(ctx context.Context, out outgoing, result any) (bool, e
 		return true, io.ErrClosedPipe
 	case <-c.received:
 		c.removePending(key)
-		return true, io.ErrClosedPipe
+		select {
+		case r := <-pc.ch:
+			return decodeResponse(r, result)
+		default:
+			return true, io.ErrClosedPipe
+		}
 	case r := <-pc.ch:
-		defer close(pc.done)
-		if r.err != nil {
-			return true, fmt.Errorf("rpc error %d: %w", r.err.Code, &RPCError{Code: r.err.Code, Message: r.err.Message, Data: r.err.Data})
-		}
-		if result == nil {
-			return true, nil
-		}
-		return true, json.Unmarshal(r.result, result)
+		return decodeResponse(r, result)
 	}
+}
+
+func decodeResponse(r response, result any) (bool, error) {
+	if r.err != nil {
+		return true, fmt.Errorf("rpc error %d: %w", r.err.Code, &RPCError{Code: r.err.Code, Message: r.err.Message, Data: r.err.Data})
+	}
+	if result == nil {
+		return true, nil
+	}
+	return true, json.Unmarshal(r.result, result)
 }
 
 func (c *Conn) dispatchCall(idv jsontext.Value, method string, pv jsontext.Value) (func(), error) {
@@ -260,12 +304,23 @@ func (c *Conn) Close() error {
 			c.cancel()
 		}
 		close(c.closed)
+		c.queue.close()
+		c.drainServerQueue()
 		c.closeTransport()
 		c.mu.Lock()
 		c.pending = make(map[string]*pendingCall)
 		c.mu.Unlock()
 	})
 	return c.closeErr
+}
+
+func (c *Conn) isClosed() bool {
+	select {
+	case <-c.closed:
+		return true
+	default:
+		return false
+	}
 }
 
 func (c *Conn) closeTransport() {
@@ -377,8 +432,9 @@ func (c *Conn) forwardClientEnvelope(e envelope) bool {
 	if c.clientMessages == nil {
 		return false
 	}
+	msg := clientMessage{env: e, wait: c.takeBarriers()}
 	select {
-	case c.clientMessages <- e:
+	case c.clientMessages <- msg:
 	case <-c.closed:
 	}
 	return true
@@ -396,16 +452,52 @@ func (c *Conn) dispatchResponse(e envelope) {
 	if len(e.ID) == 0 {
 		return
 	}
-	pc := c.claim(string(e.ID), e)
+	pc := c.claim(requestKey(e.ID), e)
 	if pc == nil {
 		return
 	}
+	c.addBarrier(pc)
 	pc.ch <- response{result: e.Result, err: e.Error}
+}
+
+func (c *Conn) addBarrier(pc *pendingCall) {
+	if c.clientMessages == nil {
+		return
+	}
+	c.barrierMu.Lock()
+	defer c.barrierMu.Unlock()
 	select {
 	case <-pc.done:
-	case <-pc.abandoned:
-	case <-c.closed:
+		return
+	default:
 	}
+	if c.barriers == nil {
+		c.barriers = make(map[*pendingCall]struct{})
+	}
+	c.barriers[pc] = struct{}{}
+}
+
+func (c *Conn) clearBarrier(pc *pendingCall) {
+	if c.clientMessages == nil {
+		return
+	}
+	c.barrierMu.Lock()
+	delete(c.barriers, pc)
+	c.barrierMu.Unlock()
+}
+
+func (c *Conn) takeBarriers() []*pendingCall {
+	c.barrierMu.Lock()
+	defer c.barrierMu.Unlock()
+	if len(c.barriers) == 0 {
+		return nil
+	}
+	wait := make([]*pendingCall, 0, len(c.barriers))
+	for pc := range c.barriers {
+		wait = append(wait, pc)
+	}
+	clear(c.barriers)
+	return wait
 }
 
 func (c *Conn) claim(key string, e envelope) *pendingCall {
@@ -432,10 +524,101 @@ func (c *Conn) dispatchRequest(e envelope) {
 		return
 	}
 	ctx, tracked := c.trackServerRequest(e.ID)
-	c.handlers.Go(func() {
-		defer tracked.finish()
-		c.handleRequest(ctx, e)
-	})
+	c.enqueueServerTask(serverTask{ctx: ctx, tracked: tracked, env: e})
+}
+
+func (c *Conn) enqueueServerTask(task serverTask) {
+	for {
+		if c.tryAcceptServerTask(task) {
+			return
+		}
+		select {
+		case <-c.reqRoom:
+		case <-c.closed:
+			task.tracked.finish()
+			return
+		}
+	}
+}
+
+func (c *Conn) tryAcceptServerTask(task serverTask) bool {
+	c.reqMu.Lock()
+	defer c.reqMu.Unlock()
+	if c.isClosed() {
+		task.tracked.finish()
+		return true
+	}
+	if c.activeHandlers < MaxConcurrentHandlers {
+		c.activeHandlers++
+		c.handlers.Go(func() { c.runServerTasks(task) })
+		return true
+	}
+	if len(c.reqQueue) < ServerDispatchQueueSize {
+		c.pushServerTaskLocked(task)
+		return true
+	}
+	return false
+}
+
+func (c *Conn) pushServerTaskLocked(task serverTask) {
+	if len(c.reqQueue) == cap(c.reqQueue) && cap(c.reqQueue) < cap(c.reqBuf) {
+		n := copy(c.reqBuf, c.reqQueue)
+		clear(c.reqBuf[n:cap(c.reqBuf)])
+		c.reqQueue = c.reqBuf[:n]
+	}
+	c.reqQueue = append(c.reqQueue, task)
+	if cap(c.reqQueue) > cap(c.reqBuf) {
+		c.reqBuf = c.reqQueue[:cap(c.reqQueue)]
+	}
+}
+
+func (c *Conn) runServerTasks(task serverTask) {
+	for {
+		c.executeServerTask(task)
+		next, ok := c.nextServerTask()
+		if !ok {
+			return
+		}
+		task = next
+	}
+}
+
+func (c *Conn) executeServerTask(task serverTask) {
+	defer task.tracked.finish()
+	c.handleRequest(task.ctx, task.env)
+}
+
+func (c *Conn) nextServerTask() (serverTask, bool) {
+	c.reqMu.Lock()
+	defer c.reqMu.Unlock()
+	if c.isClosed() || len(c.reqQueue) == 0 {
+		c.activeHandlers--
+		return serverTask{}, false
+	}
+	next := c.reqQueue[0]
+	c.reqQueue[0] = serverTask{}
+	c.reqQueue = c.reqQueue[1:]
+	if len(c.reqQueue) == 0 {
+		c.reqQueue = c.reqBuf[:0]
+	}
+	select {
+	case c.reqRoom <- struct{}{}:
+	default:
+	}
+	return next, true
+}
+
+func (c *Conn) drainServerQueue() {
+	c.reqMu.Lock()
+	queued := slices.Clone(c.reqQueue)
+	clear(c.reqQueue)
+	clear(c.reqBuf)
+	c.reqQueue = nil
+	c.reqBuf = nil
+	c.reqMu.Unlock()
+	for _, task := range queued {
+		task.tracked.finish()
+	}
 }
 
 func (c *Conn) admitted() bool {
@@ -468,35 +651,67 @@ func (c *Conn) mayReply() bool {
 func (c *Conn) reply(id, result jsontext.Value, handlerErr error) {
 	response := envelope{JSONRPC: "2.0", ID: id, Result: result}
 	if handlerErr != nil {
-		failure := &wireError{Code: CodeInternal, Message: handlerErr.Error()}
-		if coded, ok := errors.AsType[*RPCError](handlerErr); ok {
-			failure = &wireError{Code: coded.Code, Message: coded.Message, Data: coded.Data}
-		}
-		response = envelope{JSONRPC: "2.0", ID: id, Error: failure}
+		response = errorEnvelope(id, handlerErr)
 	}
-	if err := c.enqueue(response, false); err != nil {
+	err := c.enqueue(response, false)
+	if handlerErr == nil && isLimitExceeded(err) {
+		err = c.enqueue(errorEnvelope(id, NativeKind(ErrorLimitExceeded)), false)
+	}
+	if err != nil {
 		c.abort(err)
 	}
+}
+
+func errorEnvelope(id jsontext.Value, handlerErr error) envelope {
+	failure := &wireError{Code: CodeInternal, Message: handlerErr.Error()}
+	if coded, ok := errors.AsType[*RPCError](handlerErr); ok {
+		failure = &wireError{Code: coded.Code, Message: coded.Message, Data: coded.Data}
+	}
+	return envelope{JSONRPC: "2.0", ID: id, Error: failure}
+}
+
+func isLimitExceeded(err error) bool {
+	data, ok := ErrorDataOf(err)
+	return ok && data.Kind == ErrorLimitExceeded
 }
 
 func (c *Conn) clientDispatchLoop() {
 	defer close(c.dispatched)
 	for {
 		select {
-		case e, open := <-c.clientMessages:
+		case msg, open := <-c.clientMessages:
 			if !open {
 				return
 			}
-			if len(e.ID) > 0 {
-				c.dispatchClientRequest(e)
-				continue
+			if !c.awaitBarriers(msg.wait) {
+				return
 			}
-			c.cancelClientRequest(e)
-			c.handleClientMessage(e)
+			c.dispatchClientMessage(msg.env)
 		case <-c.closed:
 			return
 		}
 	}
+}
+
+func (c *Conn) awaitBarriers(wait []*pendingCall) bool {
+	for _, pc := range wait {
+		select {
+		case <-pc.done:
+		case <-pc.abandoned:
+		case <-c.closed:
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Conn) dispatchClientMessage(e envelope) {
+	if len(e.ID) > 0 {
+		c.dispatchClientRequest(e)
+		return
+	}
+	c.cancelClientRequest(e)
+	c.handleClientMessage(e)
 }
 
 type clientReq struct {
@@ -512,24 +727,16 @@ func (c *Conn) dispatchClientRequest(e envelope) {
 	ctx = context.WithValue(ctx, deliveredKey{}, deliver)
 	key := string(e.ID)
 	entry := &clientReq{cancel: cancel}
-	c.clientReqMu.Lock()
-	if c.clientReqs == nil {
-		c.clientReqs = make(map[string]*clientReq)
+	if !c.registerClientReq(key, entry) {
+		cancel()
+		c.replyError(e.ID, errorCodes[ErrorBusy], "too many concurrent requests")
+		return
 	}
-	if old, ok := c.clientReqs[key]; ok {
-		old.cancel()
-	}
-	c.clientReqs[key] = entry
-	c.clientReqMu.Unlock()
 	c.handlers.Go(func() {
 		defer func() {
 			deliver()
 			cancel()
-			c.clientReqMu.Lock()
-			if c.clientReqs[key] == entry {
-				delete(c.clientReqs, key)
-			}
-			c.clientReqMu.Unlock()
+			c.finishClientReq(key, entry)
 		}()
 		c.handleClientRequest(ctx, e)
 	})
@@ -539,6 +746,32 @@ func (c *Conn) dispatchClientRequest(e envelope) {
 		case <-c.closed:
 		}
 	}
+}
+
+func (c *Conn) registerClientReq(key string, entry *clientReq) bool {
+	c.clientReqMu.Lock()
+	defer c.clientReqMu.Unlock()
+	if c.activeClient >= MaxConcurrentHandlers {
+		return false
+	}
+	c.activeClient++
+	if c.clientReqs == nil {
+		c.clientReqs = make(map[string]*clientReq)
+	}
+	if old, ok := c.clientReqs[key]; ok {
+		old.cancel()
+	}
+	c.clientReqs[key] = entry
+	return true
+}
+
+func (c *Conn) finishClientReq(key string, entry *clientReq) {
+	c.clientReqMu.Lock()
+	c.activeClient--
+	if c.clientReqs[key] == entry {
+		delete(c.clientReqs, key)
+	}
+	c.clientReqMu.Unlock()
 }
 
 func (c *Conn) cancelClientRequest(e envelope) {
@@ -633,16 +866,33 @@ func (c *Conn) abort(enqueueErr error) {
 }
 
 func (c *Conn) enqueue(e envelope, delta bool) error {
+	if c.isClosed() {
+		return io.ErrClosedPipe
+	}
+	c.enqueueMu.Lock()
+	err := c.enqueueLocked(e, delta)
+	c.enqueueMu.Unlock()
+	return c.finishEnqueue(err)
+}
+
+func (c *Conn) enqueueLocked(e envelope, delta bool) error {
 	if delta && isDeltaMethod(e.Method) {
 		if stream, err := parseDelta(e.Params); err == nil {
-			return c.queue.pushStreamed(e.Method, stream, c.slowClose)
+			return c.queue.pushStreamed(e.Method, stream, nil)
 		}
 	}
 	b, err := marshalFrame(e)
 	if err != nil {
 		return err
 	}
-	return c.queue.push(b, e.Method, e.Params, delta, c.slowClose)
+	return c.queue.push(b, e.Method, e.Params, delta, nil)
+}
+
+func (c *Conn) finishEnqueue(err error) error {
+	if errors.Is(err, io.ErrShortBuffer) {
+		return errors.Join(io.ErrShortBuffer, c.slowClose())
+	}
+	return err
 }
 
 func marshalFrame(e envelope) ([]byte, error) {
@@ -689,6 +939,10 @@ func (c *Conn) writeLoop() {
 			c.abort(fmt.Errorf("encode queued response: %w", err))
 			return
 		}
+		if len(b) >= FrameLimit {
+			c.abort(NativeKind(ErrorLimitExceeded))
+			return
+		}
 		if _, writeErr := c.Write(append(b, '\n')); writeErr != nil {
 			c.writeFailed(writeErr)
 			return
@@ -697,6 +951,7 @@ func (c *Conn) writeLoop() {
 }
 
 func (c *Conn) writeFailed(writeErr error) {
+	c.queue.close()
 	if c.clientMessages != nil {
 		c.closeTransport()
 		return
@@ -747,19 +1002,24 @@ type (
 		flushed chan struct{}
 	}
 	queuedDelta struct {
-		itemID    string
-		text      []byte
-		params    jsontext.Value
-		hasItemID bool
-		hasText   bool
+		itemID     string
+		text       []byte
+		params     jsontext.Value
+		hasItemID  bool
+		hasText    bool
+		baseBytes  int
+		textBytes  int
+		queuedSize int
 	}
 	outQueue struct {
 		mu        sync.Mutex
 		items     []queued
+		buf       []queued
 		last      map[string]*queuedDelta
 		wake      chan struct{}
 		bytes     int
 		byteLimit int
+		closed    bool
 	}
 )
 
@@ -767,17 +1027,47 @@ func newOutQueue() *outQueue {
 	return &outQueue{last: make(map[string]*queuedDelta), wake: make(chan struct{}, 1)}
 }
 
+func (q *outQueue) close() {
+	q.mu.Lock()
+	q.closed = true
+	clear(q.items)
+	q.items = nil
+	q.buf = nil
+	clear(q.last)
+	q.bytes = 0
+	q.mu.Unlock()
+	select {
+	case q.wake <- struct{}{}:
+	default:
+	}
+}
+
 func (q *outQueue) push(b []byte, method string, params jsontext.Value, delta bool, closeFn func() error) error {
 	return q.finish(newQueued(b, method, params, delta), closeFn)
 }
 
 func (q *outQueue) pushStreamed(method string, stream queuedDelta, closeFn func() error) error {
+	if len(stream.params) > 0 && stream.baseBytes == 0 {
+		base, err := deltaEnvelopeBaseBytes(method, &stream)
+		if err != nil {
+			return err
+		}
+		stream.baseBytes = base
+	}
+	stream.textBytes = escapedTextBytes(stream.text)
+	if stream.baseBytes > 0 && stream.baseBytes+stream.textBytes > FrameLimit {
+		return NativeKind(ErrorLimitExceeded)
+	}
 	item := queued{method: method, delta: true, stream: &stream, size: len(stream.text)}
 	return q.finish(item, closeFn)
 }
 
 func (q *outQueue) finish(item queued, closeFn func() error) error {
 	q.mu.Lock()
+	if q.closed {
+		q.mu.Unlock()
+		return io.ErrClosedPipe
+	}
 	if q.merge(item) {
 		q.mu.Unlock()
 		return nil
@@ -788,9 +1078,16 @@ func (q *outQueue) finish(item queued, closeFn func() error) error {
 	accepted := q.append(item)
 	q.mu.Unlock()
 	if !accepted {
-		return errors.Join(io.ErrShortBuffer, closeFn())
+		return rejectFullQueue(closeFn)
 	}
 	return nil
+}
+
+func rejectFullQueue(closeFn func() error) error {
+	if closeFn == nil {
+		return io.ErrShortBuffer
+	}
+	return errors.Join(io.ErrShortBuffer, closeFn())
 }
 
 func newQueued(b []byte, method string, params jsontext.Value, delta bool) queued {
@@ -818,14 +1115,13 @@ func (q *outQueue) merge(item queued) bool {
 	if q.byteLimit > 0 && q.bytes+growth > q.byteLimit {
 		return false
 	}
-	prev.text = append(prev.text, item.stream.text...)
-	q.bytes += growth
-	for i := len(q.items) - 1; i >= 0; i-- {
-		if q.items[i].stream == prev {
-			q.items[i].size += growth
-			break
-		}
+	if prev.baseBytes > 0 && prev.baseBytes+prev.textBytes+item.stream.textBytes > FrameLimit {
+		return false
 	}
+	prev.text = append(prev.text, item.stream.text...)
+	prev.textBytes += item.stream.textBytes
+	prev.queuedSize += growth
+	q.bytes += growth
 	return true
 }
 
@@ -840,14 +1136,20 @@ func (q *outQueue) forget(item queued) {
 }
 
 func (q *outQueue) append(item queued) bool {
+	if q.closed {
+		return false
+	}
 	if item.size == 0 {
 		item.size = len(item.b)
 	}
 	if len(q.items) >= 4096 || q.byteLimit > 0 && q.bytes+item.size > q.byteLimit {
 		return false
 	}
+	if item.stream != nil {
+		item.stream.queuedSize = item.size
+	}
 	q.bytes += item.size
-	q.items = append(q.items, item)
+	q.growAppend(item)
 	select {
 	case q.wake <- struct{}{}:
 	default:
@@ -855,25 +1157,81 @@ func (q *outQueue) append(item queued) bool {
 	return true
 }
 
+func (q *outQueue) growAppend(item queued) {
+	if len(q.items) == cap(q.items) && cap(q.items) < cap(q.buf) {
+		n := copy(q.buf, q.items)
+		clear(q.buf[n:cap(q.buf)])
+		q.items = q.buf[:n]
+	}
+	q.items = append(q.items, item)
+	if cap(q.items) > cap(q.buf) {
+		q.buf = q.items[:cap(q.items)]
+	}
+}
+
 func (q *outQueue) pop(closed <-chan struct{}) (queued, bool) {
 	for {
-		q.mu.Lock()
-		if len(q.items) > 0 {
-			item := q.items[0]
-			q.items[0] = queued{}
-			q.items = q.items[1:]
-			q.bytes -= item.size
-			q.forget(item)
-			q.mu.Unlock()
-			return item, true
+		if item, ok, done := q.tryPop(closed); done || ok {
+			return item, ok
 		}
-		q.mu.Unlock()
 		select {
 		case <-closed:
 			return queued{}, false
 		case <-q.wake:
 		}
 	}
+}
+
+func (q *outQueue) tryPop(closed <-chan struct{}) (queued, bool, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed && closed != nil {
+		return queued{}, false, true
+	}
+	if len(q.items) == 0 {
+		return queued{}, false, false
+	}
+	item := q.items[0]
+	q.items[0] = queued{}
+	q.items = q.items[1:]
+	if len(q.items) == 0 && cap(q.buf) > 0 {
+		q.items = q.buf[:0]
+	}
+	size := item.size
+	if item.stream != nil {
+		size = item.stream.queuedSize
+	}
+	q.bytes -= size
+	q.forget(item)
+	return item, true, false
+}
+
+type byteCounter int
+
+func (c *byteCounter) Write(p []byte) (int, error) {
+	*c += byteCounter(len(p))
+	return len(p), nil
+}
+
+func deltaEnvelopeBaseBytes(method string, delta *queuedDelta) (int, error) {
+	var count byteCounter
+	empty := *delta
+	empty.text = nil
+	encoder := jsontext.NewEncoder(&count)
+	if err := writeDeltaEnvelope(encoder, method, &empty); err != nil {
+		return 0, fmt.Errorf("measure delta notification: %w", err)
+	}
+	return int(count), nil
+}
+
+func escapedTextBytes(text []byte) int {
+	total := 0
+	for i := 0; i < len(text); {
+		_, size := utf8.DecodeRune(text[i:])
+		total += escapedWidth(text[i : i+size])
+		i += size
+	}
+	return total
 }
 
 func isDeltaMethod(method string) bool {

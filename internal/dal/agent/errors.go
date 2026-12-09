@@ -41,3 +41,7 @@ func unknownTurnError(turn string) error {
 func turnNotRunningError(turn string) error {
 	return stateError{message: "turn " + turn + " is not running", kind: ErrTurnNotRunning}
 }
+
+func hostClosedError() error {
+	return stateError{message: "agent: host is closed", kind: ErrClosed}
+}

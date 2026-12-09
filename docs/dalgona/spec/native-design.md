@@ -1,6 +1,6 @@
 # Native design
 
-Status: Required design. `internal/dalgona/gui/theme` implements the V02 palettes, the V03 hue rule, and the V05 bindings. `internal/dalgona/gui/shell` implements the V06 regions, endpoint lanes, stacked layout, and dock clearance against headless tests. It implements the V07 button color roles and the focus ring. Its application menu stays inside the window at the minimum dimensions. `internal/dalgona/gui/panel` implements the V07 common panel. `internal/dalgona/gui/manage` uses that panel for files, terminals, remote management, diagnostics, and reports. No test covers the other V06 rules for minimum dimensions. This document certifies no desktop client.
+Status: Required design. `internal/dalgona/gui/theme` implements the V02 palettes, the V03 hue rule, and the V05 bindings. `internal/dalgona/gui/chrome` implements shared V05, V07, and V09 chrome. It provides elevated cards, frosted bars, press scale, hover highlights, concentric radii, optical tracking, and keycaps. `internal/dalgona/gui/shell` implements the V06 regions, endpoint lanes, stacked layout, and dock clearance against headless tests. It implements the V07 button color roles and the focus ring. Its application menu stays inside the window at the minimum dimensions. `internal/dalgona/gui/panel` implements the V07 common panel. `internal/dalgona/gui/manage` uses that panel for files, terminals, remote management, diagnostics, and reports. No test covers the other V06 rules for minimum dimensions. This document certifies no desktop client.
 The source baseline is `2c036c60b379e7718255a23ebd2c5079d76ec50c`.
 
 ## V01: Authority and scope
@@ -65,6 +65,7 @@ The point holder MUST follow this order.
 | Fourth | Start thread in the empty workspace. |
 
 The sidebar Start thread control MUST remain quiet.
+Controls inside a docked right inspection drawer MUST NOT claim the solid point fill while a thread is active.
 An inactive window MUST retain the same point assignment.
 Focus MUST use its own ring rather than taking the point fill.
 Thread-list hue dots MUST retain their existing identity role.
@@ -123,7 +124,30 @@ Existing text sizes MUST map one-to-one to sp before user scaling.
 Unitless line heights MUST retain their ratios.
 Font weights MUST retain their registered numeric values.
 Character-based widths MUST use measured advances from the selected font.
+Optical tracking values in `em` MUST map to unitless `float32` multipliers of the active font size.
+Custom `cubic-bezier(x1, y1, x2, y2)` curves MUST map to four unitless `float32` constants suffixed `X1`, `Y1`, `X2`, and `Y2`.
+Motion durations MUST map to `time.Duration`.
+Tactile scale ratios and layer opacities MUST map to unitless `float32` constants.
+Translucent backdrop blur values MUST map one-to-one from CSS pixels to `unit.Dp`.
+Under reduced transparency or increased contrast, native translucent chrome MUST fall back to opaque `Surface` (`1`) with `0` blur.
 The implementation MUST NOT reinterpret component-showcase geometry as application-shell geometry.
+
+The native client MUST register these shared motion, tracking, and chrome bindings from [Scale](../../../DESIGN.md#scale).
+
+| Shared token | Native constant | Native value |
+|---|---|---|
+| `trackingDisplay` | `theme.TrackingDisplay` | `-0.022` |
+| `trackingTitle` | `theme.TrackingTitle` | `-0.015` |
+| `trackingBody` | `theme.TrackingBody` | `-0.005` |
+| `trackingCaption` | `theme.TrackingCaption` | `0.01` |
+| `motionEnter` | `theme.MotionEnter` | `180ms` |
+| `easeOutCurve` | `theme.EaseOutCurveX1..Y2` | `0.22, 1, 0.36, 1` |
+| `easeInOutCurve` | `theme.EaseInOutCurveX1..Y2` | `0.65, 0, 0.35, 1` |
+| `pressScale` | `theme.PressScale` | `0.97` |
+| `enterScale` | `theme.EnterScale` | `0.96` |
+| `chromeOpacity` | `theme.ChromeOpacity` | `0.95` |
+| `chromeBlur` | `theme.ChromeBlur` | `16 dp` |
+| `scrimOpacity` | `theme.ScrimOpacity` | `0.8` |
 
 The native client MUST register these additional bindings.
 
@@ -150,6 +174,11 @@ The native client MUST register these additional bindings.
 | `idleDockClearance` | 96 dp | Existing `6rem` narrow-window clearance. |
 | `titleBasis` | 256 dp | Existing `16rem` header title basis. |
 | `bandMinWidth` | 128 dp | Existing `8rem` status band minimum. |
+| `drawerDockWidth` | 1120 dp | Wide viewport threshold for docking the right inspection drawer. |
+| `drawerMinWidth` | 360 dp | Minimum drag-resized width of the docked right inspection drawer. |
+| `drawerDefaultWidth` | 440 dp | Default width of the docked right inspection drawer. |
+| `drawerMaxWidth` | 680 dp | Maximum drag-resized width of the docked right inspection drawer. |
+| `workspaceMinWidth` | 480 dp | Minimum center workspace width preserved beside the docked drawer. |
 
 The rem conversions above use the browser's 16-pixel baseline.
 Text scaling MUST NOT change those logical geometry definitions.
@@ -163,19 +192,22 @@ No existing browser or terminal token changes in this PR.
 ## V06: Shell and responsive layout
 
 The main shell MUST follow [App.svelte](../../../web/src/lib/components/App.svelte).
-Above `shellStackWidth`, it MUST contain a sidebar and a workspace.
-The sidebar MUST merge threads from every configured endpoint into endpoint lanes.
+Above `shellStackWidth`, it MUST contain a collapsible, drag-resizable sidebar and a workspace.
+The sidebar MUST default to 272 dp (within its registered minimum and maximum widths) and clamp drag resizing between 200 dp and 420 dp.
+Sidebar width and collapsed state MUST persist alongside the window frame.
+The sidebar header, thread filter input, and Waiting filter pill MUST stay pinned above the scrollable thread list.
+Threads MUST group by workspace directory under endpoint headers when multiple endpoints exist or an endpoint is not connected.
 Each lane header MUST show the endpoint display label and its phase word.
 The phase words display sentence case for the canonical phase tokens `idle`, `connecting`, `connected`, `reconnecting`, `offline`, `incompatible`, and `failed`.
 `Idle` MUST NOT carry a warning or failure treatment.
 A lane header MUST use text roles only, with no lane fill, point, thread hue, or per-endpoint accent.
-The sidebar MUST stay between its registered minimum and maximum widths when space permits.
 The workspace MUST contain the header, transcript, and dock in that order.
 The transcript MUST scroll within its workspace column.
+On wide windows, the dock MUST center notices, request cards, and the composer within `transcriptMaxWidth` with outer padding and a top frosted divider.
 
-At or below `shellStackWidth`, the shell MUST stack navigation above the workspace.
-The thread list MUST have its registered height cap.
-The transcript MUST share the workspace scroll surface in this layout.
+At or below `shellStackWidth`, the shell MUST collapse navigation into a slide-over drawer toggled from the header or `Cmd/Ctrl+B`.
+The conversation MUST receive full viewport height by default when the drawer is closed.
+The drawer MUST dismiss on backdrop scrim click, `Escape`, or thread selection and MUST settle within `motionEnter` with zero idle frames.
 The dock MUST remain reachable at the window bottom.
 Its measured height MUST reserve space after the final transcript row.
 An idle dock MUST preserve `idleDockClearance` when the available window height permits it.
@@ -187,6 +219,11 @@ Complete values MUST remain available to selection, details, or accessible descr
 The narrow layout MUST NOT remove a required action.
 
 Files, terminals, remote management, diagnostics, and reports MUST use the common panel shell.
+At or above `drawerDockWidth`, Changes, Files, and Terminal MUST dock as a collapsible non-modal right inspection drawer beside the workspace.
+The right drawer MUST start closed on application startup and MUST NOT persist its open state across restarts.
+Its drag-resizable left edge MUST default to `drawerDefaultWidth`, clamp within `drawerMinWidth` to `drawerMaxWidth`, and preserve `workspaceMinWidth`.
+Drawer width MAY persist alongside the window frame, and drawer slide motion MUST settle within `motionEnter` with zero idle frames.
+Below `drawerDockWidth`, inspection routes MUST open in the centered modal panel shell and transfer across `drawerDockWidth` without dropping live state.
 Opening them MUST NOT permanently add workspace columns.
 Closing a panel MUST restore the prior transcript position and composer draft.
 
@@ -199,12 +236,34 @@ Destructive controls MUST use a failed-text label and edge.
 Disabled controls MUST use `tone`, `line`, and `dim`.
 Every focusable control MUST draw the registered focus ring.
 
-The common panel MUST keep its title and footer inside the available client area.
+Shared native chrome MUST render through `internal/dalgona/gui/chrome`.
+Elevated cards MUST pair the `surface` fill and `line` hairline border with a top highlight edge when high contrast is inactive.
+Frosted chrome bars MUST apply `chromeOpacity` over `surface` and MUST fall back to opaque `surface` with `0` blur under reduced transparency or high contrast.
+Hover highlights on buttons and rows MUST preserve V13 contrast without adding fills outside the registered palette.
+Nested rounded controls MUST derive concentric inner corner radii by subtracting their inset from the enclosing radius.
+Discrete action buttons MAY apply `pressScale` while pressed.
+High-frequency list rows, disabled controls, and reduced-motion views MUST NOT apply `pressScale`.
+Prose, titles, labels, and captions MUST apply their V05 optical tracking tokens.
+Monospace code MUST keep zero tracking.
+Visible keyboard hints MUST use the shared keycap treatment.
+Overflowing native scroll containers MUST show a thin draggable scrollbar with zero idle frames.
+Scrollbars MUST use `line` at rest and `strong` when hovered or dragged.
+Interactive controls MUST emit native pointer cursors: pointer hand on buttons and rows, text beam on editors, and column resize on dividers.
+Delayed hover tooltips MUST use a 700 ms one-shot wakeup timer and MUST stop scheduling frames once shown or hidden.
+Bounded enter and slide animations MUST settle within `motionEnter` (180 ms) with zero idle frames and MUST complete immediately under reduced motion.
+
+The common panel MUST keep its title, context line, `Esc` hint, and footer inside the available client area.
 Only its body MUST scroll when it exceeds that area.
-Panel widths MUST use `modalMaxWidth` and `space8` outer clearance.
+Thread and endpoint panels MUST display their resolved context in that pinned header.
+Panel widths MUST cap standard form and picker dialogs at `statusCompactWidth` (640 dp) with `space8` outer clearance.
+Wide review, changes, file, terminal, and management panels MUST retain `modalMaxWidth` (1120 dp).
+When docked in the right inspection drawer, the common panel MUST omit the scrim, outer modal margin, and enter-scale animation.
+Modal panels MUST animate entry with `enterScale` over `motionEnter` (disabled under reduced motion) and show a scrollbar when their body overflows.
+Clicking the backdrop scrim outside a clean or read-only modal MAY dismiss it through the unified dismiss callback.
 At minimum window dimensions, clearance MUST shrink before required controls become unreachable.
 A panel MUST retain its close action while an operation runs.
 Closing a panel MUST follow the cancellation contract of that operation.
+Dismiss button activation, panel `Escape`, and editor cancellation MUST route through one unified panel dismiss callback.
 
 The component showcase Board geometry in `DESIGN.md` MUST NOT become the desktop shell.
 Component colors, typography, and control geometry remain binding.
@@ -266,6 +325,7 @@ An inactive window MUST keep the elapsed update at once each second.
 A data update MAY refresh the displayed elapsed value under reduced motion.
 Resuming motion MUST show the current elapsed value immediately.
 Animations MUST request frames only while their visible content changes.
+Discrete button press feedback MUST animate over `motionQuick` using `easeOutCurve`, MUST settle with zero idle invalidation frames, and MUST stop under reduced motion.
 
 | Duration | Display |
 |---|---|

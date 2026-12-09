@@ -1,5 +1,9 @@
 <script lang="ts">
+import { tick } from "svelte";
+import { MediaQuery } from "svelte/reactivity";
 import ApprovalCard from "#lib/components/ApprovalCard.svelte";
+import ChangedFilesDrawer from "#lib/components/ChangedFilesDrawer.svelte";
+import CommandPalette from "#lib/components/CommandPalette.svelte";
 import Composer from "#lib/components/Composer.svelte";
 import NoticeStack from "#lib/components/NoticeStack.svelte";
 import KeyListPanel from "#lib/components/panels/KeyListPanel.svelte";
@@ -12,16 +16,21 @@ import StateTag from "#lib/components/StateTag.svelte";
 import StatusBand from "#lib/components/StatusBand.svelte";
 import ThreadList from "#lib/components/ThreadList.svelte";
 import Transcript from "#lib/components/Transcript.svelte";
+import { messageOrTranscript } from "#lib/focus.ts";
 import { threadHue } from "#lib/hue.ts";
+import { isImeKey } from "#lib/ime.ts";
 import {
 	type StateKey,
 	stateKey,
 	stateWords,
 	threadTitle,
 } from "#lib/labels.ts";
+import type { PaletteAction } from "#lib/palette.ts";
 import { isQuestionRequest } from "#lib/question.ts";
 import { requestsElsewhere } from "#lib/reducer.ts";
 import type { Session } from "#lib/session.svelte.ts";
+import { effectiveWaitingThreadIds } from "#lib/sidebar.ts";
+import { collectChangedFiles } from "#lib/transcript.ts";
 import type { TurnStatus } from "#lib/types.ts";
 
 interface Props {
@@ -29,11 +38,32 @@ interface Props {
 }
 
 let { session }: Props = $props();
+const narrowViewport = new MediaQuery("(max-width: 52rem)");
+let sidebarOpen = $state(true);
+let drawerOpen = $state(false);
+let paletteOpen = $state(false);
+let filesDrawerOpen = $state(false);
+let sidebarTrigger = $state<HTMLButtonElement>();
+let filesTrigger = $state<HTMLButtonElement>();
+let transcriptView = $state<{ openSearch: () => void }>();
 let dockHeight = $state(0);
 let announcement = $state("");
-const waitingThreadIds = $derived(
-	new Set(session.requests.map((request) => request.threadId)),
+const changedFiles = $derived(collectChangedFiles(session.transcript.items));
+
+$effect(() => {
+	if (session.activeThreadId === null) {
+		filesDrawerOpen = false;
+	}
+});
+const waitingAttention = $derived(
+	effectiveWaitingThreadIds(
+		session.threads,
+		session.requests,
+		session.knownChildren,
+	),
 );
+const waitingThreadIds = $derived(waitingAttention.waiting);
+const bubbledWaitingIds = $derived(waitingAttention.bubbled);
 const activeThread = $derived(
 	session.threads.find((thread) => thread.id === session.activeThreadId),
 );
@@ -104,10 +134,121 @@ function isTyping(target: EventTarget | null): boolean {
 	);
 }
 
+function toggleSidebar(): void {
+	if (narrowViewport.current) {
+		drawerOpen = !drawerOpen;
+		return;
+	}
+	sidebarOpen = !sidebarOpen;
+}
+
+function closeDrawer(restoreFocus = false): void {
+	drawerOpen = false;
+	if (restoreFocus) {
+		sidebarTrigger?.focus();
+	}
+}
+
+function toggleFilesDrawer(): void {
+	if (session.activeThreadId === null) {
+		filesDrawerOpen = false;
+		return;
+	}
+	filesDrawerOpen = !filesDrawerOpen;
+}
+
+function closeFilesDrawer(restoreFocus = false): void {
+	filesDrawerOpen = false;
+	if (!restoreFocus) return;
+	void tick().then(() => {
+		if (filesTrigger?.isConnected && !filesTrigger.disabled) {
+			filesTrigger.focus();
+			return;
+		}
+		const fallback = messageOrTranscript();
+		fallback?.focus({ preventScroll: fallback.id === "transcript" });
+	});
+}
+
+function selectSidebarThread(threadId: string): void {
+	if (narrowViewport.current) drawerOpen = false;
+	void session.selectThread(threadId);
+}
+
+function startSidebarThread(): void {
+	if (narrowViewport.current) drawerOpen = false;
+	void session.createThread();
+}
+
+function runPaletteAction(action: PaletteAction): void {
+	switch (action.kind) {
+		case "panel":
+			session.openPanel(action.panel);
+			return;
+		case "toggleSidebar":
+			toggleSidebar();
+			return;
+		case "searchTranscript":
+			transcriptView?.openSearch();
+			return;
+		case "toggleFilesDrawer":
+			toggleFilesDrawer();
+			return;
+	}
+}
+
 function onWindowKeydown(event: KeyboardEvent): void {
-	if (event.key !== "?" || event.defaultPrevented) return;
+	if (event.defaultPrevented || isImeKey(event)) return;
+	if (
+		(event.metaKey || event.ctrlKey) &&
+		!event.altKey &&
+		!event.shiftKey &&
+		event.key.toLowerCase() === "k"
+	) {
+		event.preventDefault();
+		if (paletteOpen) {
+			paletteOpen = false;
+			return;
+		}
+		if (session.panel !== null) session.closePanel();
+		paletteOpen = true;
+		return;
+	}
+	if (
+		(event.metaKey || event.ctrlKey) &&
+		!event.altKey &&
+		event.shiftKey &&
+		event.key.toLowerCase() === "d" &&
+		session.activeThreadId !== null
+	) {
+		event.preventDefault();
+		toggleFilesDrawer();
+		return;
+	}
+	if (
+		(event.metaKey || event.ctrlKey) &&
+		!event.altKey &&
+		!event.shiftKey &&
+		event.key.toLowerCase() === "b"
+	) {
+		event.preventDefault();
+		toggleSidebar();
+		return;
+	}
+	if (
+		event.key === "Escape" &&
+		drawerOpen &&
+		session.panel === null &&
+		!paletteOpen
+	) {
+		event.preventDefault();
+		closeDrawer(true);
+		return;
+	}
+	if (event.key !== "?") return;
 	if (event.ctrlKey || event.metaKey || event.altKey) return;
-	if (session.panel !== null || isTyping(document.activeElement)) return;
+	if (session.panel !== null || paletteOpen || isTyping(document.activeElement))
+		return;
 	session.openPanel("keys");
 }
 </script>
@@ -119,7 +260,19 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 <a class="skip-link" href="#transcript">Skip to transcript</a>
 
-<div class="shell" style:--dock-height="{dockHeight}px">
+<div
+	class="shell"
+	class:sidebar-collapsed={!sidebarOpen}
+	class:drawer-open={drawerOpen}
+	style:--dock-height="{dockHeight}px"
+>
+	{#if drawerOpen}
+		<div
+			class="drawer-scrim"
+			aria-hidden="true"
+			onpointerdown={() => closeDrawer(true)}
+		></div>
+	{/if}
 	<ThreadList
 		threads={session.threads}
 		activeId={session.activeThreadId}
@@ -129,14 +282,32 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		disabled={session.connection !== "connected"}
 		starting={session.startingThread}
 		waitingThreadIds={waitingThreadIds}
+		bubbledWaitingIds={bubbledWaitingIds}
 		completedThreadIds={session.completedThreadIds}
-		onNew={() => void session.createThread()}
-		onSelect={(threadId) => void session.selectThread(threadId)}
+		onNew={startSidebarThread}
+		onSelect={selectSidebarThread}
 		onLoadMore={() => void session.loadMoreThreads()}
+		onCloseDrawer={() => closeDrawer(true)}
 	/>
 
 	<main id="main-content" class="workspace" data-hue={openHue}>
-		<header class="thread-head">
+		<header class="thread-head frosted-chrome">
+			<button
+				bind:this={sidebarTrigger}
+				type="button"
+				class="quiet sidebar-toggle"
+				aria-controls="sidebar-nav"
+				aria-expanded={narrowViewport.current
+					? drawerOpen
+						? "true"
+						: "false"
+					: sidebarOpen
+						? "true"
+						: "false"}
+				onclick={toggleSidebar}
+			>
+				{narrowViewport.current ? "Threads" : sidebarOpen ? "Hide sidebar" : "Show sidebar"}
+			</button>
 			<div class="thread-title">
 				<h2 title={session.activeTitle}>{session.activeTitle}</h2>
 				<StateTag
@@ -144,9 +315,29 @@ function onWindowKeydown(event: KeyboardEvent): void {
 					startedAtMs={session.transcript.turnStartedAtMs}
 					retryRemainingMs={session.retryRemainingMs}
 					tick={session.transcriptRevision}
-					point={session.running && session.currentRequest === null && session.panel === null}
+					point={session.running && session.currentRequest === null && session.panel === null && !paletteOpen}
 				/>
 			</div>
+			<button
+				type="button"
+				class="quiet palette-trigger"
+				aria-haspopup="dialog"
+				title="Command palette (Ctrl+K)"
+				onclick={() => {
+					if (session.panel !== null) session.closePanel();
+					paletteOpen = true;
+				}}
+			>Commands</button>
+			{#if session.activeThreadId !== null && (changedFiles.length > 0 || filesDrawerOpen)}
+				<button
+					bind:this={filesTrigger}
+					type="button"
+					class="quiet files-trigger"
+					aria-expanded={filesDrawerOpen ? "true" : "false"}
+					title="Changed files (Ctrl+Shift+D)"
+					onclick={toggleFilesDrawer}
+				>Files · {changedFiles.length}</button>
+			{/if}
 			<StatusBand
 				status={session.status}
 				models={session.models}
@@ -160,31 +351,41 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			/>
 		</header>
 
-		<Transcript
-			threadId={session.activeThreadId}
-			items={session.transcript.items}
-			turnStatus={session.transcript.turnStatus}
-			error={session.transcript.error}
-			plan={session.transcript.plan}
-			turnReview={session.transcript.turnReview}
-			connected={session.connection === "connected"}
-			childThreadIds={session.transcript.childThreadIds}
-			threads={session.threads}
-			userAgent={session.userAgent}
-			starting={session.startingThread}
-			onOpenThread={(threadId) => void session.selectThread(threadId)}
-			onStart={() => void session.createThread()}
-			loading={session.loadingTranscript}
-			awaitingApproval={session.awaitingApproval}
-			timedOutQuestions={session.timedOutQuestions}
-			verbosity={session.verbosity}
-			readOutput={(itemId, offset) => session.readItemOutput(itemId, offset)}
-			onRewind={(turnId) => session.openPanel("rewind", turnId)}
-			retryRemainingMs={session.retryRemainingMs}
-			reviewNote={session.reviewNote}
-			onAnnounce={(text) => (announcement = text)}
-			panelOpen={session.panel !== null}
-		/>
+		<div class="workspace-body" class:files-open={filesDrawerOpen}>
+			<Transcript
+				bind:this={transcriptView}
+				threadId={session.activeThreadId}
+				items={session.transcript.items}
+				turnStatus={session.transcript.turnStatus}
+				error={session.transcript.error}
+				plan={session.transcript.plan}
+				turnReview={session.transcript.turnReview}
+				connected={session.connection === "connected"}
+				childThreadIds={session.transcript.childThreadIds}
+				threads={session.threads}
+				userAgent={session.userAgent}
+				starting={session.startingThread}
+				onOpenThread={(threadId) => void session.selectThread(threadId)}
+				onStart={() => void session.createThread()}
+				loading={session.loadingTranscript}
+				awaitingApproval={session.awaitingApproval}
+				timedOutQuestions={session.timedOutQuestions}
+				verbosity={session.verbosity}
+				readOutput={(itemId, offset) => session.readItemOutput(itemId, offset)}
+				onFork={(turnId) => session.openPanel("fork", turnId)}
+				onRewind={(turnId) => session.openPanel("rewind", turnId)}
+				retryRemainingMs={session.retryRemainingMs}
+				reviewNote={session.reviewNote}
+				onAnnounce={(text) => (announcement = text)}
+				panelOpen={session.panel !== null || paletteOpen}
+			/>
+			<ChangedFilesDrawer
+				open={filesDrawerOpen}
+				threadId={session.activeThreadId}
+				files={changedFiles}
+				onClose={() => closeFilesDrawer(true)}
+			/>
+		</div>
 
 		<div class="dock" class:deciding={session.currentRequest !== null} bind:clientHeight={dockHeight}>
 			<NoticeStack
@@ -220,18 +421,19 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			<Composer
 				threadOpen={session.activeThreadId !== null}
 				deciding={session.currentRequest !== null}
-				panelOpen={session.panel !== null}
+				panelOpen={session.panel !== null || paletteOpen}
 				disabled={session.connection !== "connected" || session.activeThreadId === null || session.loadingTranscript}
 				running={session.running}
 				followups={session.queuedFollowups}
 				history={session.history}
 				onEditFollowup={(index) => session.editFollowup(index)}
 				onRemoveFollowup={(index) => session.removeFollowup(index)}
+				onSteerFollowup={(index) => void session.steerFollowup(index)}
 				onMatch={(text) => session.matchKeywords(text)}
 				fileSearchRoot={session.fileSearchRoot}
 				onFileSearch={(query) => session.searchFiles(query)}
 				onSend={(text, attachments) => void session.sendMessage(text, attachments)}
-				onSteer={(text) => void session.steerMessage(text)}
+				onSteer={(text, attachments) => void session.steerMessage(text, attachments)}
 				onFollowup={(text) => session.queueFollowup(text)}
 				onInterrupt={() => void session.interruptTurn()}
 				retrying={session.retryRemainingMs !== null}
@@ -239,11 +441,36 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				onOpenPanel={(kind) => session.openPanel(kind)}
 				cwd={activeThread?.cwd ?? ""}
 				onShell={(command) => session.runShell(command)}
+				status={session.status}
+				models={session.models}
+				selectedModel={session.selectedModel}
+				connected={session.connection === "connected"}
+				onPickEffort={(effort) =>
+					void session.saveModel(session.selectedModel || session.status.model, effort)
+				}
+				onPickApproval={(value) =>
+					void session.saveSettings([{ keyPath: "approval", value }])
+				}
+				onPickSandbox={(value) =>
+					void session.saveSettings([{ keyPath: "sandbox", value }])
+				}
 			/>
 		</div>
 	</main>
 </div>
 
+<CommandPalette
+	open={paletteOpen}
+	connected={session.connection === "connected"}
+	activeThreadId={session.activeThreadId}
+	running={session.running}
+	threads={session.threads}
+	waitingThreadIds={waitingThreadIds}
+	completedThreadIds={session.completedThreadIds}
+	onClose={() => (paletteOpen = false)}
+	onAction={runPaletteAction}
+	onSelectThread={selectSidebarThread}
+/>
 <KeyListPanel open={session.panel === "keys"} onClose={() => session.closePanel()} />
 <LoginPanel {session} open={session.panel === "login"} onClose={() => session.closePanel()} />
 <ModelPanel {session} open={session.panel === "model"} onClose={() => session.closePanel()} />
@@ -260,6 +487,25 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		grid-template-columns: minmax(16rem, 19rem) minmax(0, 1fr);
 		height: 100dvh;
 		min-height: 0;
+		overflow-x: clip;
+	}
+
+	.shell.sidebar-collapsed {
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.shell.sidebar-collapsed :global(.sidebar) {
+		display: none;
+	}
+
+	.drawer-scrim {
+		display: none;
+	}
+
+	.sidebar-toggle,
+	.palette-trigger,
+	.files-trigger {
+		flex: none;
 	}
 
 	.workspace {
@@ -270,39 +516,63 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		outline: none;
 	}
 
+	.workspace-body {
+		display: grid;
+		flex: 1 1 0;
+		min-width: 0;
+		min-height: 0;
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.workspace-body.files-open {
+		grid-template-columns: minmax(0, 1fr) minmax(20rem, 32rem);
+	}
+
+	@media (max-width: 60rem) {
+		.workspace-body.files-open {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+
 	.thread-head {
+		position: sticky;
+		inset-block-start: 0;
+		z-index: 4;
 		display: flex;
+		flex: none;
 		min-width: 0;
 		max-width: 100%;
-		align-items: flex-start;
-		flex-wrap: wrap;
-		gap: var(--space-3) var(--space-6);
-		border-block-end: 1px solid var(--line);
-		background: var(--surface);
-		padding: var(--space-4) var(--space-6);
+		align-items: center;
+		flex-wrap: nowrap;
+		gap: var(--space-3);
+		border-block-end: var(--border-width) solid var(--line);
+		padding: var(--space-2) var(--space-5);
 	}
 
 	.thread-title {
 		display: flex;
-		flex: 1 1 16rem;
+		flex: 1 1 auto;
 		min-width: 0;
-		flex-direction: column;
+		flex-direction: row;
+		align-items: center;
 		gap: var(--space-2);
 	}
 
 	.thread-title h2 {
 		display: -webkit-box;
 		max-width: 48rem;
+		min-width: 0;
 		margin: 0;
 		overflow: hidden;
 		overflow-wrap: anywhere;
 		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
 		font-size: var(--size-heading);
-		font-weight: 650;
+		font-weight: var(--weight-control);
+		letter-spacing: var(--tracking-title);
 		line-height: 1.25;
-		text-wrap: balance;
+		text-wrap-style: stable;
 	}
 
 	.dock {
@@ -314,6 +584,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 	.dock.deciding {
 		flex: 0 1 auto;
+		max-height: calc(100dvh - 6rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}
@@ -325,20 +596,82 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	@media (max-width: 52rem) {
 		.shell {
 			grid-template-columns: minmax(0, 1fr);
-			grid-template-rows: auto auto;
+			grid-template-rows: minmax(0, 1fr);
 			height: auto;
 			min-height: 100dvh;
 			padding-block-end: var(--dock-height);
+			overflow-x: clip;
+		}
+
+		.workspace-body {
+			flex: 1 1 auto;
+		}
+
+		.shell.sidebar-collapsed :global(.sidebar) {
+			display: flex;
+		}
+
+		.shell :global(.sidebar) {
+			position: fixed;
+			inset-block: 0;
+			inset-inline-start: 0;
+			z-index: 20;
+			width: min(20rem, calc(100vw - var(--space-8)));
+			max-width: 100vw;
+			height: 100dvh;
+			transform: translateX(-100%);
+			visibility: hidden;
+			pointer-events: none;
+		}
+
+		.shell.drawer-open :global(.sidebar) {
+			transform: translateX(0);
+			visibility: visible;
+			pointer-events: auto;
+		}
+
+		.drawer-scrim {
+			display: block;
+			position: fixed;
+			inset: 0;
+			z-index: 19;
+			background: color-mix(
+				in srgb,
+				var(--canvas) calc(var(--scrim-opacity) * 100%),
+				transparent
+			);
+		}
+
+		@media (prefers-reduced-motion: no-preference) {
+			.shell :global(.sidebar) {
+				transition-property: transform, visibility;
+				transition-duration: var(--motion-enter);
+				transition-timing-function: var(--ease-out-curve);
+			}
+		}
+
+		@media (prefers-reduced-transparency: reduce) {
+			.drawer-scrim {
+				background: var(--canvas);
+			}
 		}
 
 		.dock {
 			position: fixed;
 			inset-inline: 0;
 			inset-block-end: 0;
+			z-index: 4;
 			max-height: calc(100dvh - 6rem);
 			overflow-y: auto;
-			background: var(--surface);
-			border-block-start: 1px solid var(--line);
+			background-color: color-mix(
+				in srgb,
+				var(--surface) calc(var(--chrome-opacity) * 100%),
+				transparent
+			);
+			-webkit-backdrop-filter: blur(var(--chrome-blur));
+			backdrop-filter: blur(var(--chrome-blur));
+			border-block-start: var(--border-width) solid var(--line);
+			padding-block-end: env(safe-area-inset-bottom, 0px);
 		}
 
 		.dock.deciding {
@@ -346,9 +679,34 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		}
 	}
 
+	@media (prefers-reduced-transparency: reduce) {
+		.thread-head,
+		.dock {
+			background-color: var(--surface);
+			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
+		}
+	}
+
 	@media (max-width: 40rem) {
 		.thread-head {
-			padding: var(--space-3) var(--space-4);
+			align-items: center;
+			flex-wrap: wrap;
+			gap: var(--space-2);
+			padding: var(--space-2) var(--space-4);
+		}
+
+		.thread-title {
+			flex: 1 1 11rem;
+			flex-direction: row;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: var(--space-1) var(--space-2);
+		}
+
+		.thread-title h2 {
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
 		}
 	}
 </style>

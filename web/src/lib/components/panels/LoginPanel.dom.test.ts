@@ -6,6 +6,7 @@ import { type RpcPort, Session } from "#lib/session.svelte.ts";
 import type {
 	AppNotification,
 	ApprovalRequest,
+	AuthFlowKind,
 	JsonValue,
 	RequestId,
 	RpcHandlers,
@@ -19,6 +20,11 @@ interface Call {
 	readonly method: string;
 	readonly params: JsonValue;
 }
+
+const uuidV7Pattern =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+const expiresAt = "2027-01-15T08:01:00.000Z";
 
 const location = {
 	hash: "#token=abc",
@@ -111,18 +117,74 @@ async function connected(
 }
 
 function providers(
-	list: readonly { id: string; login: string; signedIn: boolean }[],
+	list: readonly {
+		id: string;
+		flows: readonly AuthFlowKind[];
+		signedIn: boolean;
+		displayName?: string;
+		unavailableReason?: string;
+	}[],
 ): Answer {
-	return () => ({ providers: list });
+	return () => ({
+		targets: list.map((item) => ({
+			target: { kind: "provider", id: item.id },
+			displayName: item.displayName ?? item.id,
+			signedIn: item.signedIn,
+			flows: item.flows,
+			...(item.unavailableReason === undefined
+				? {}
+				: { unavailableReason: item.unavailableReason }),
+		})),
+	});
+}
+
+function apiKeyStart(
+	provider: string,
+	transactionId: string = "tx-1",
+): JsonValue {
+	return {
+		transactionId,
+		target: { kind: "provider", id: provider },
+		state: "awaitingInput",
+		challenge: { kind: "apiKey", expiresAt },
+		expiresAt,
+	};
+}
+
+function authSucceeded(
+	provider: string,
+	transactionId: string = "tx-1",
+): JsonValue {
+	return {
+		transactionId,
+		target: { kind: "provider", id: provider },
+		state: "succeeded",
+		expiresAt,
+	};
+}
+
+function browserStart(
+	provider: string,
+	transactionId: string = "tx-1",
+	authorizationUrl: string = "https://auth.example/start",
+): JsonValue {
+	return {
+		transactionId,
+		target: { kind: "provider", id: provider },
+		state: "waiting",
+		challenge: { kind: "browserCallback", authorizationUrl, expiresAt },
+		expiresAt,
+	};
 }
 
 describe("login panel", () => {
-	test("an API key login sends provider and key", async () => {
+	test("an API key login starts a transaction and submits the key with UUIDv7 operationIds", async () => {
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "openai", login: "apiKey", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
 			]),
-			"account/login/start": () => ({ type: "apiKey" }),
+			"dalgona/auth/start": () => apiKeyStart("openai"),
+			"dalgona/auth/submit": () => authSucceeded("openai"),
 		});
 		session.openPanel("login");
 		render(LoginPanel, {
@@ -134,19 +196,35 @@ describe("login panel", () => {
 		});
 		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 		await vi.waitFor(() =>
-			expect(rpc.calls).toContainEqual({
-				method: "account/login/start",
-				params: { type: "apiKey", provider: "openai", apiKey: "sk-test" },
-			}),
+			expect(
+				rpc.calls.some((call) => call.method === "dalgona/auth/submit"),
+			).toBe(true),
 		);
+		const start = rpc.calls.find(
+			(call) => call.method === "dalgona/auth/start",
+		);
+		expect(start?.params).toEqual({
+			target: { kind: "provider", id: "openai" },
+			flow: "apiKey",
+			operationId: expect.stringMatching(uuidV7Pattern),
+		});
+		const submit = rpc.calls.find(
+			(call) => call.method === "dalgona/auth/submit",
+		);
+		expect(submit?.params).toEqual({
+			transactionId: "tx-1",
+			response: { kind: "apiKey", value: "sk-test" },
+			operationId: expect.stringMatching(uuidV7Pattern),
+		});
 	});
 
 	test("an API key login sends the key exactly as typed and refuses a blank one", async () => {
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "openai", login: "apiKey", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
 			]),
-			"account/login/start": () => ({ type: "apiKey" }),
+			"dalgona/auth/start": () => apiKeyStart("openai"),
+			"dalgona/auth/submit": () => authSucceeded("openai"),
 		});
 		session.openPanel("login");
 		render(LoginPanel, {
@@ -158,24 +236,27 @@ describe("login panel", () => {
 		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 		expect(screen.getByText("Enter the API key.")).toBeTruthy();
 		expect(
-			rpc.calls.filter((call) => call.method === "account/login/start"),
+			rpc.calls.filter((call) => call.method === "dalgona/auth/start"),
 		).toEqual([]);
 		await fireEvent.input(field, { target: { value: "  sk-test  " } });
 		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 		await vi.waitFor(() =>
-			expect(rpc.calls).toContainEqual({
-				method: "account/login/start",
-				params: { type: "apiKey", provider: "openai", apiKey: "  sk-test  " },
+			expect(
+				rpc.calls.find((call) => call.method === "dalgona/auth/submit")?.params,
+			).toEqual({
+				transactionId: "tx-1",
+				response: { kind: "apiKey", value: "  sk-test  " },
+				operationId: expect.stringMatching(uuidV7Pattern),
 			}),
 		);
 	});
 
 	test("an API key with a lone surrogate or NUL starts no login and alerts on its field", async () => {
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "openai", login: "apiKey", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
 			]),
-			"account/login/start": () => ({ type: "apiKey" }),
+			"dalgona/auth/start": () => apiKeyStart("openai"),
 		});
 		session.openPanel("login");
 		render(LoginPanel, {
@@ -205,14 +286,14 @@ describe("login panel", () => {
 			expect(field.value).toBe(value);
 		}
 		expect(
-			rpc.calls.filter((call) => call.method === "account/login/start"),
+			rpc.calls.filter((call) => call.method === "dalgona/auth/start"),
 		).toEqual([]);
 	});
 
 	test("an API key paste with a line break inserts nothing and says why", async () => {
 		const { session } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "openai", login: "apiKey", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
 			]),
 		});
 		session.openPanel("login");
@@ -244,8 +325,8 @@ describe("login panel", () => {
 
 	test("Backspace in the API key field selects the whole conjoining Hangul cluster", async () => {
 		const { session } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "openai", login: "apiKey", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
 			]),
 		});
 		session.openPanel("login");
@@ -262,16 +343,16 @@ describe("login panel", () => {
 		expect([field.selectionStart, field.selectionEnd]).toEqual([1, 4]);
 	});
 
-	test("a browser login waits for account/login/completed and reloads models", async () => {
+	test("a browser login waits for dalgona/auth/completed and reloads models", async () => {
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "chatgpt", login: "browser", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{
+					id: "chatgpt",
+					flows: ["browserCallback", "deviceCode"],
+					signedIn: false,
+				},
 			]),
-			"account/login/start": () => ({
-				type: "chatgpt",
-				loginId: "login-1",
-				authUrl: "https://auth.example/start",
-			}),
+			"dalgona/auth/start": () => browserStart("chatgpt"),
 		});
 		session.openPanel("login");
 		render(LoginPanel, {
@@ -284,14 +365,24 @@ describe("login panel", () => {
 		});
 		expect(link.getAttribute("href")).toBe("https://auth.example/start");
 		expect(
+			rpc.calls.find((call) => call.method === "dalgona/auth/start")?.params,
+		).toEqual({
+			target: { kind: "provider", id: "chatgpt" },
+			flow: "browserCallback",
+			callbackMode: "backendLoopback",
+			operationId: expect.stringMatching(uuidV7Pattern),
+		});
+		expect(
 			rpc.calls.filter((call) => call.method === "model/list"),
 		).toHaveLength(1);
 		rpc.deliver({
 			type: "loginCompleted",
-			loginId: "login-1",
+			transactionId: "tx-1",
+			target: { kind: "provider", id: "chatgpt" },
+			provider: "chatgpt",
+			state: "succeeded",
 			success: true,
 			error: null,
-			provider: "chatgpt",
 		});
 		await vi.waitFor(() =>
 			expect(
@@ -307,20 +398,18 @@ describe("login panel", () => {
 	test("focus moves to Cancel when Continue gives way to the waiting view", async () => {
 		const answer = Promise.withResolvers<unknown>();
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "chatgpt", login: "browser", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{
+					id: "chatgpt",
+					flows: ["browserCallback", "deviceCode"],
+					signedIn: false,
+				},
 			]),
 		});
 		const call = rpc.call.bind(rpc);
 		vi.spyOn(rpc, "call").mockImplementation((method, params, parse) => {
-			if (method !== "account/login/start") return call(method, params, parse);
-			return answer.promise.then(() =>
-				parse({
-					type: "chatgpt",
-					loginId: "login-1",
-					authUrl: "https://auth.example/start",
-				}),
-			);
+			if (method !== "dalgona/auth/start") return call(method, params, parse);
+			return answer.promise.then(() => parse(browserStart("chatgpt")));
 		});
 		session.openPanel("login");
 		render(LoginPanel, {
@@ -342,10 +431,14 @@ describe("login panel", () => {
 
 	test("a failed login keeps the panel open with Try again", async () => {
 		const { session } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "chatgpt", login: "browser", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{
+					id: "chatgpt",
+					flows: ["browserCallback", "deviceCode"],
+					signedIn: false,
+				},
 			]),
-			"account/login/start": () => {
+			"dalgona/auth/start": () => {
 				throw new Error("chatgpt login is not available");
 			},
 		});
@@ -371,16 +464,17 @@ describe("login panel", () => {
 	test("Log in stays focusable and reports aria-disabled while the API key login runs", async () => {
 		const answer = Promise.withResolvers<void>();
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "openai", login: "apiKey", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
 			]),
+			"dalgona/auth/submit": () => authSucceeded("openai"),
 		});
 		const start = vi.fn();
 		const call = rpc.call.bind(rpc);
 		vi.spyOn(rpc, "call").mockImplementation((method, params, parse) => {
-			if (method !== "account/login/start") return call(method, params, parse);
+			if (method !== "dalgona/auth/start") return call(method, params, parse);
 			start(params);
-			return answer.promise.then(() => parse({ type: "apiKey" }));
+			return answer.promise.then(() => parse(apiKeyStart("openai")));
 		});
 		session.openPanel("login");
 		render(LoginPanel, {
@@ -414,16 +508,25 @@ describe("login panel", () => {
 		expect(field.readOnly).toBe(false);
 	});
 
-	test("a failed API key login keeps the field editable and shows the error under it", async () => {
+	test("a failed API key login keeps the field editable and starts fresh on retry", async () => {
 		let attempt = 0;
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "openai", login: "apiKey", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
 			]),
-			"account/login/start": () => {
+			"dalgona/auth/start": () => apiKeyStart("openai", `tx-${attempt + 1}`),
+			"dalgona/auth/submit": () => {
 				attempt += 1;
-				if (attempt === 1) throw new Error("openai did not accept the API key");
-				return { type: "apiKey" };
+				if (attempt === 1) {
+					return {
+						transactionId: "tx-1",
+						target: { kind: "provider", id: "openai" },
+						state: "failed",
+						error: "openai did not accept the API key",
+						expiresAt,
+					};
+				}
+				return authSucceeded("openai", "tx-2");
 			},
 		});
 		session.openPanel("login");
@@ -450,19 +553,24 @@ describe("login panel", () => {
 		await fireEvent.input(field, { target: { value: "sk-good" } });
 		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 		await vi.waitFor(() =>
-			expect(rpc.calls).toContainEqual({
-				method: "account/login/start",
-				params: { type: "apiKey", provider: "openai", apiKey: "sk-good" },
+			expect(
+				rpc.calls.filter((call) => call.method === "dalgona/auth/submit").at(-1)
+					?.params,
+			).toEqual({
+				transactionId: "tx-2",
+				response: { kind: "apiKey", value: "sk-good" },
+				operationId: expect.stringMatching(uuidV7Pattern),
 			}),
 		);
 	});
 
 	test("an API key login closes when the server confirms it", async () => {
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "openai", login: "apiKey", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
 			]),
-			"account/login/start": () => ({ type: "apiKey" }),
+			"dalgona/auth/start": () => apiKeyStart("openai"),
+			"dalgona/auth/submit": () => authSucceeded("openai"),
 		});
 		session.openPanel("login");
 		render(LoginPanel, {
@@ -475,27 +583,51 @@ describe("login panel", () => {
 		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
 		await vi.waitFor(() =>
 			expect(
-				rpc.calls.some((call) => call.method === "account/login/start"),
+				rpc.calls.some((call) => call.method === "dalgona/auth/submit"),
 			).toBe(true),
 		);
 		rpc.deliver({
 			type: "loginCompleted",
-			loginId: null,
+			transactionId: "tx-1",
+			target: { kind: "provider", id: "openai" },
+			provider: "openai",
+			state: "succeeded",
 			success: true,
 			error: null,
-			provider: "openai",
 		});
 		expect(session.panel).toBeNull();
 		expect(session.notices.map((notice) => notice.text)).toContain(
 			"Signed in to openai",
 		);
 	});
-	test("a hybrid provider offers the API key field and the OAuth shell command", async () => {
+
+	test("a multi-flow provider offers every advertised flow including manualCode paste submission", async () => {
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "anthropic", login: "hybrid", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{
+					id: "anthropic",
+					flows: ["apiKey", "manualCode"],
+					signedIn: false,
+				},
 			]),
-			"account/login/start": () => ({ type: "apiKey" }),
+			"dalgona/auth/start": () => ({
+				transactionId: "tx-manual",
+				target: { kind: "provider", id: "anthropic" },
+				state: "waiting",
+				challenge: {
+					kind: "manualCode",
+					authorizationUrl: "https://auth.example/anthropic",
+					prompt: "Paste the redirect URL or the authorization code",
+					expiresAt,
+				},
+				expiresAt,
+			}),
+			"dalgona/auth/submit": () => ({
+				transactionId: "tx-manual",
+				target: { kind: "provider", id: "anthropic" },
+				state: "exchanging",
+				expiresAt,
+			}),
 		});
 		session.openPanel("login");
 		render(LoginPanel, {
@@ -503,26 +635,54 @@ describe("login panel", () => {
 		});
 		await fireEvent.click(await screen.findByLabelText(/anthropic/));
 		expect(screen.getByLabelText("API key for anthropic")).toBeDefined();
-		expect(
-			screen.getByText(
-				"OAuth sign-in runs in a shell: dalgona login anthropic",
-			),
-		).toBeDefined();
-		await fireEvent.input(screen.getByLabelText("API key for anthropic"), {
-			target: { value: "sk-test" },
-		});
-		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+		await fireEvent.click(screen.getByLabelText("Manual code"));
+		await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+		const field = await screen.findByLabelText(
+			"Redirect URL or authorization code",
+		);
+		await fireEvent.input(field, { target: { value: "code-abc#state1" } });
+		await fireEvent.click(screen.getByRole("button", { name: "Submit code" }));
 		await vi.waitFor(() =>
 			expect(
-				rpc.calls.some((call) => call.method === "account/login/start"),
-			).toBe(true),
+				rpc.calls.find((call) => call.method === "dalgona/auth/submit")?.params,
+			).toEqual({
+				transactionId: "tx-manual",
+				response: { kind: "authorizationCode", value: "code-abc#state1" },
+				operationId: expect.stringMatching(uuidV7Pattern),
+			}),
+		);
+	});
+
+	test("a signed-in provider offers Sign out through dalgona/auth/logout", async () => {
+		const { session, rpc } = await connected({
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: true },
+			]),
+			"dalgona/auth/logout": () => ({ signedIn: false }),
+		});
+		session.openPanel("login");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		await fireEvent.click(await screen.findByLabelText(/openai/));
+		await fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+		await vi.waitFor(() =>
+			expect(
+				rpc.calls.find((call) => call.method === "dalgona/auth/logout")?.params,
+			).toEqual({
+				target: { kind: "provider", id: "openai" },
+				operationId: expect.stringMatching(uuidV7Pattern),
+			}),
+		);
+		expect(session.notices.map((notice) => notice.text)).toContain(
+			"Signed out of openai",
 		);
 	});
 
 	test("the idle panel shows a Close button that closes it", async () => {
 		const { session } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "openai", login: "apiKey", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
 			]),
 		});
 		const onClose = vi.fn();
@@ -535,14 +695,14 @@ describe("login panel", () => {
 
 	test("a panel with no provider still shows a Close button", async () => {
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([]),
+			"dalgona/auth/providers": providers([]),
 		});
 		const onClose = vi.fn();
 		session.openPanel("login");
 		render(LoginPanel, { props: { session, open: true, onClose } });
 		await vi.waitFor(() =>
 			expect(rpc.calls.map((call) => call.method)).toContain(
-				"dalgona/account/providers/list",
+				"dalgona/auth/providers",
 			),
 		);
 		expect(screen.queryAllByRole("radio")).toHaveLength(0);
@@ -552,10 +712,11 @@ describe("login panel", () => {
 
 	test("a failed API key login keeps the Close button", async () => {
 		const { session } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "openai", login: "apiKey", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
 			]),
-			"account/login/start": () => {
+			"dalgona/auth/start": () => apiKeyStart("openai"),
+			"dalgona/auth/submit": () => {
 				throw new Error("openai did not accept the API key");
 			},
 		});
@@ -572,10 +733,10 @@ describe("login panel", () => {
 		expect(onClose).toHaveBeenCalledTimes(1);
 	});
 
-	test("a terminal provider leaves the panel with a Close button", async () => {
+	test("a provider with no flows leaves the panel with a Close button", async () => {
 		const { session } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "copilot", login: "terminal", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{ id: "copilot", flows: [], signedIn: false },
 			]),
 		});
 		const onClose = vi.fn();
@@ -589,14 +750,15 @@ describe("login panel", () => {
 
 	test("Close leaves a pending browser login and cancels it once", async () => {
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "chatgpt", login: "browser", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{
+					id: "chatgpt",
+					flows: ["browserCallback", "deviceCode"],
+					signedIn: false,
+				},
 			]),
-			"account/login/start": () => ({
-				type: "chatgpt",
-				loginId: "login-1",
-				authUrl: "https://auth.example/start",
-			}),
+			"dalgona/auth/start": () => browserStart("chatgpt"),
+			"dalgona/auth/cancel": () => ({ status: "cancelled" }),
 		});
 		session.openPanel("login");
 		render(LoginPanel, {
@@ -608,36 +770,13 @@ describe("login panel", () => {
 		await fireEvent.click(screen.getByRole("button", { name: "Close" }));
 		expect(session.panel).toBeNull();
 		expect(cancelCalls(rpc)).toEqual([
-			{ method: "account/login/cancel", params: { loginId: "login-1" } },
-		]);
-	});
-
-	test("closing the login panel cancels a pending browser login once", async () => {
-		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "chatgpt", login: "browser", signedIn: false },
-			]),
-			"account/login/start": () => ({
-				type: "chatgpt",
-				loginId: "login-1",
-				authUrl: "https://auth.example/start",
-			}),
-		});
-		session.openPanel("login");
-		await session.startLogin("chatgpt", "browser");
-		session.closePanel();
-		expect(cancelCalls(rpc)).toEqual([
-			{ method: "account/login/cancel", params: { loginId: "login-1" } },
+			{ method: "dalgona/auth/cancel", params: { transactionId: "tx-1" } },
 		]);
 	});
 
 	test("a settings save leaves a pending browser login alone", async () => {
 		const { session, rpc } = await connected({
-			"account/login/start": () => ({
-				type: "chatgpt",
-				loginId: "login-1",
-				authUrl: "https://auth.example/start",
-			}),
+			"dalgona/auth/start": () => browserStart("chatgpt"),
 			"config/batchWrite": () => ({
 				filePath: "/home/settings.toml",
 				status: "ok",
@@ -645,43 +784,45 @@ describe("login panel", () => {
 			}),
 		});
 		session.openPanel("settings");
-		await session.startLogin("chatgpt", "browser");
+		await session.startLogin("chatgpt", "browserCallback");
 		expect(
 			await session.saveSettings([{ keyPath: "verbosity", value: "high" }]),
 		).toBe(true);
 		expect(cancelCalls(rpc)).toEqual([]);
-		expect(session.login?.loginId).toBe("login-1");
+		expect(session.login?.transactionId).toBe("tx-1");
 	});
 
 	test("opening another panel cancels a pending browser login", async () => {
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "chatgpt", login: "browser", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{
+					id: "chatgpt",
+					flows: ["browserCallback", "deviceCode"],
+					signedIn: false,
+				},
 			]),
-			"account/login/start": () => ({
-				type: "chatgpt",
-				loginId: "login-1",
-				authUrl: "https://auth.example/start",
-			}),
+			"dalgona/auth/start": () => browserStart("chatgpt"),
+			"dalgona/auth/cancel": () => ({ status: "cancelled" }),
 		});
 		session.openPanel("login");
-		await session.startLogin("chatgpt", "browser");
+		await session.startLogin("chatgpt", "browserCallback");
 		session.openPanel("settings");
 		expect(cancelCalls(rpc)).toEqual([
-			{ method: "account/login/cancel", params: { loginId: "login-1" } },
+			{ method: "dalgona/auth/cancel", params: { transactionId: "tx-1" } },
 		]);
 	});
 
 	test("a start response that arrives after the user cancelled is cancelled on the server", async () => {
 		const { session, rpc } = await connected({
-			"dalgona/account/providers/list": providers([
-				{ id: "chatgpt", login: "browser", signedIn: false },
+			"dalgona/auth/providers": providers([
+				{
+					id: "chatgpt",
+					flows: ["browserCallback", "deviceCode"],
+					signedIn: false,
+				},
 			]),
-			"account/login/start": () => ({
-				type: "chatgpt",
-				loginId: "login-late",
-				authUrl: "https://auth.example/start",
-			}),
+			"dalgona/auth/start": () => browserStart("chatgpt", "tx-late"),
+			"dalgona/auth/cancel": () => ({ status: "cancelled" }),
 		});
 		const { promise: gate, resolve: release } = Promise.withResolvers<void>();
 		const call = rpc.call.bind(rpc);
@@ -690,34 +831,32 @@ describe("login panel", () => {
 			params: JsonValue,
 			parse: (value: unknown) => T,
 		): Promise<T> =>
-			method === "account/login/start"
+			method === "dalgona/auth/start"
 				? gate.then(() => call(method, params, parse))
 				: call(method, params, parse);
 		session.openPanel("login");
-		const pending = session.startLogin("chatgpt", "browser");
+		const pending = session.startLogin("chatgpt", "browserCallback");
 		session.cancelLogin();
 		release();
 		await pending;
 		expect(cancelCalls(rpc)).toEqual([
-			{ method: "account/login/cancel", params: { loginId: "login-late" } },
+			{ method: "dalgona/auth/cancel", params: { transactionId: "tx-late" } },
 		]);
 	});
 
 	test("a failed browser login does not reload models", async () => {
 		const { session, rpc } = await connected({
-			"account/login/start": () => ({
-				type: "chatgpt",
-				loginId: "login-1",
-				authUrl: "https://auth.example/start",
-			}),
+			"dalgona/auth/start": () => browserStart("chatgpt"),
 		});
-		await session.startLogin("chatgpt", "browser");
+		await session.startLogin("chatgpt", "browserCallback");
 		rpc.deliver({
 			type: "loginCompleted",
-			loginId: "login-1",
+			transactionId: "tx-1",
+			target: { kind: "provider", id: "chatgpt" },
+			provider: "chatgpt",
+			state: "failed",
 			success: false,
 			error: "denied",
-			provider: "chatgpt",
 		});
 		expect(modelCalls(rpc)).toHaveLength(1);
 		expect(session.login).toBeNull();
@@ -730,27 +869,198 @@ describe("login panel", () => {
 
 	test("another flow's completion does not reload models or end this flow", async () => {
 		const { session, rpc } = await connected({
-			"account/login/start": () => ({
-				type: "chatgpt",
-				loginId: "login-1",
-				authUrl: "https://auth.example/start",
-			}),
+			"dalgona/auth/start": () => browserStart("chatgpt"),
 		});
-		await session.startLogin("chatgpt", "browser");
+		await session.startLogin("chatgpt", "browserCallback");
 		rpc.deliver({
 			type: "loginCompleted",
-			loginId: "login-other",
+			transactionId: "tx-other",
+			target: { kind: "provider", id: "chatgpt" },
+			provider: "chatgpt",
+			state: "succeeded",
 			success: true,
 			error: null,
-			provider: "chatgpt",
 		});
 		expect(modelCalls(rpc)).toHaveLength(1);
-		expect(session.login?.loginId).toBe("login-1");
+		expect(session.login?.transactionId).toBe("tx-1");
+	});
+
+	test("switching flow on the same provider cancels the live API key transaction before starting", async () => {
+		const events: string[] = [];
+		const cancelGate = Promise.withResolvers<void>();
+		const { session, rpc } = await connected({
+			"dalgona/auth/providers": providers([
+				{
+					id: "anthropic",
+					flows: ["apiKey", "browserCallback"],
+					signedIn: false,
+				},
+			]),
+			"dalgona/auth/start": (params) => {
+				const flow = (params as { flow?: string })?.flow ?? "";
+				events.push(`start:${flow}`);
+				return flow === "apiKey"
+					? apiKeyStart("anthropic", "tx-key")
+					: browserStart("anthropic", "tx-browser");
+			},
+			"dalgona/auth/submit": () => {
+				throw new Error("invalid text: response.value: text_too_large");
+			},
+			"dalgona/auth/cancel": () => {
+				events.push("cancel:tx-key");
+				return { status: "cancelled" };
+			},
+		});
+		const baseCall = rpc.call.bind(rpc);
+		rpc.call = <T>(
+			method: string,
+			params: JsonValue,
+			parse: (value: unknown) => T,
+		): Promise<T> => {
+			if (method !== "dalgona/auth/cancel") {
+				return baseCall(method, params, parse);
+			}
+			return cancelGate.promise.then(() => baseCall(method, params, parse));
+		};
+		await session.startLogin("anthropic", "apiKey", "sk-oversized");
+		expect(session.login?.transactionId).toBe("tx-key");
+		const switchRun = session.startLogin("anthropic", "browserCallback");
+		await Promise.resolve();
+		expect(events).toEqual(["start:apiKey"]);
+		cancelGate.resolve();
+		await switchRun;
+		expect(events).toEqual([
+			"start:apiKey",
+			"cancel:tx-key",
+			"start:browserCallback",
+		]);
+		expect(session.login?.transactionId).toBe("tx-browser");
+	});
+
+	test("switching provider cancels the previous live API key transaction before starting", async () => {
+		const events: string[] = [];
+		const { session } = await connected({
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
+				{ id: "anthropic", flows: ["apiKey"], signedIn: false },
+			]),
+			"dalgona/auth/start": (params) => {
+				const id = (params as { target?: { id?: string } })?.target?.id ?? "";
+				events.push(`start:${id}`);
+				return apiKeyStart(id, `tx-${id}`);
+			},
+			"dalgona/auth/submit": (params) => {
+				const tx = (params as { transactionId?: string })?.transactionId ?? "";
+				if (tx === "tx-openai") {
+					throw new Error("invalid text: response.value: text_too_large");
+				}
+				return authSucceeded("anthropic", tx);
+			},
+			"dalgona/auth/cancel": (params) => {
+				const tx = (params as { transactionId?: string })?.transactionId ?? "";
+				events.push(`cancel:${tx}`);
+				return { status: "cancelled" };
+			},
+		});
+		await session.startLogin("openai", "apiKey", "sk-oversized");
+		expect(session.login?.transactionId).toBe("tx-openai");
+		await session.startLogin("anthropic", "apiKey", "sk-ant");
+		expect(events).toEqual([
+			"start:openai",
+			"cancel:tx-openai",
+			"start:anthropic",
+		]);
+		expect(session.login?.transactionId).toBe("tx-anthropic");
+	});
+
+	test("manual code submit stays busy and keeps the authorization link while exchanging", async () => {
+		const { session, rpc } = await connected({
+			"dalgona/auth/providers": providers([
+				{ id: "chatgpt", flows: ["manualCode"], signedIn: false },
+			]),
+			"dalgona/auth/start": () => ({
+				transactionId: "tx-manual",
+				target: { kind: "provider", id: "chatgpt" },
+				state: "waiting",
+				challenge: {
+					kind: "manualCode",
+					authorizationUrl: "https://auth.example/start",
+					prompt: "Paste the redirect URL or authorization code",
+					expiresAt,
+				},
+				expiresAt,
+			}),
+			"dalgona/auth/submit": () => ({
+				transactionId: "tx-manual",
+				target: { kind: "provider", id: "chatgpt" },
+				state: "exchanging",
+				expiresAt,
+			}),
+		});
+		session.openPanel("login");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		await fireEvent.click(await screen.findByLabelText(/chatgpt/));
+		await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+		const field = (await screen.findByLabelText(
+			"Redirect URL or authorization code",
+		)) as HTMLInputElement;
+		await fireEvent.input(field, { target: { value: "code-123#s1" } });
+		const button = screen.getByRole("button", { name: "Submit code" });
+		await fireEvent.click(button);
+		await vi.waitFor(() =>
+			expect(
+				rpc.calls.filter((call) => call.method === "dalgona/auth/submit"),
+			).toHaveLength(1),
+		);
+		expect(session.login?.pending).toBe(true);
+		expect(session.login?.authorizationUrl).toBe("https://auth.example/start");
+		expect(
+			screen.getByRole("link", { name: "Open sign-in page" }),
+		).toBeTruthy();
+		expect(field.readOnly).toBe(true);
+		expect(button.getAttribute("aria-disabled")).toBe("true");
+		await fireEvent.click(button);
+		expect(
+			rpc.calls.filter((call) => call.method === "dalgona/auth/submit"),
+		).toHaveLength(1);
+	});
+
+	test("manual code submit clears the flow and notifies when the server returns a terminal failure", async () => {
+		const { session } = await connected({
+			"dalgona/auth/start": () => ({
+				transactionId: "tx-manual",
+				target: { kind: "provider", id: "chatgpt" },
+				state: "waiting",
+				challenge: {
+					kind: "manualCode",
+					authorizationUrl: "https://auth.example/start",
+					expiresAt,
+				},
+				expiresAt,
+			}),
+			"dalgona/auth/submit": () => ({
+				transactionId: "tx-manual",
+				target: { kind: "provider", id: "chatgpt" },
+				state: "failed",
+				error: "token exchange rejected",
+				expiresAt,
+			}),
+		});
+		await session.startLogin("chatgpt", "manualCode");
+		await session.submitLoginCode("code-123#s1");
+		expect(session.login).toBeNull();
+		const failure = session.notices.find((notice) => notice.tone === "error");
+		expect(failure?.text).toBe("Login failed: token exchange rejected");
+		expect(failure?.actions.map((action) => action.label)).toEqual([
+			"Try again",
+		]);
 	});
 });
 
 function cancelCalls(rpc: FakeRpc): readonly Call[] {
-	return rpc.calls.filter((call) => call.method === "account/login/cancel");
+	return rpc.calls.filter((call) => call.method === "dalgona/auth/cancel");
 }
 
 function modelCalls(rpc: FakeRpc): readonly Call[] {

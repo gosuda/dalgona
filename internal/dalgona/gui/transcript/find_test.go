@@ -12,6 +12,7 @@ import (
 	"gioui.org/io/key"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 )
 
 func findText() string {
@@ -31,8 +32,6 @@ func findText() string {
 func (h *harness) findQuery(query string) {
 	h.t.Helper()
 	h.router.Queue(key.EditEvent{Range: key.Range{Start: 0, End: 1 << 20}, Text: query})
-	h.frame()
-	h.keyPress(key.NameReturn, 0)
 	h.frame()
 }
 
@@ -118,6 +117,7 @@ func TestFindSearchesTheThreadTranscriptAndRevealsEachMatch(t *testing.T) {
 			{"Match 1 of 3 in 1 transcript item.", 0},
 		}
 		h.findQuery("needle")
+		h.expect("1/3")
 		for i, want := range steps {
 			if i > 0 {
 				h.keyPress(key.NameReturn, 0)
@@ -125,18 +125,41 @@ func TestFindSearchesTheThreadTranscriptAndRevealsEachMatch(t *testing.T) {
 			}
 			h.expectMatch(want.status, want.block)
 		}
+		checkFindPrevNextAndShortcuts(t, h)
 		if fold := codeFold(t, p); p.scope.Folded(fold.Key) || h.tr.review.active() {
 			t.Fatal("the match inside the folded code block left the block folded, or Find opened Full text")
 		}
 		pressFindBar(t, h)
 		h.findQuery("absent")
-		h.expect("No matches in 1 transcript item.")
+		h.expect("No matches in 1 transcript item.", "0/0")
 		h.keyPress(key.NameEscape, 0)
 		h.frame()
 		if h.has("Close find") || !h.router.Source().Focused(&h.tr.focus) {
 			t.Fatal("Escape left the find bar open or did not return focus to the transcript")
 		}
 	})
+}
+
+func checkFindPrevNextAndShortcuts(t *testing.T, h *harness) {
+	t.Helper()
+	h.keyPress(key.NameReturn, key.ModShift)
+	h.frame()
+	h.expect("3/3")
+	h.expectMatch("Match 3 of 3 in 1 transcript item.", 2)
+	h.keyPress("G", key.ModShortcut|key.ModShift)
+	h.frame()
+	h.expect("2/3")
+	h.expectMatch("Match 2 of 3 in 1 transcript item.", 1)
+	h.keyPress("G", key.ModShortcut)
+	h.frame()
+	h.expect("3/3")
+	h.expectMatch("Match 3 of 3 in 1 transcript item.", 2)
+	h.click("Previous match")
+	h.expect("2/3")
+	h.expectMatch("Match 2 of 3 in 1 transcript item.", 1)
+	h.click("Next match")
+	h.expect("3/3")
+	h.expectMatch("Match 3 of 3 in 1 transcript item.", 2)
 }
 
 func TestFindNamesTheItemsThatAreOnlyPartlyLoaded(t *testing.T) {
@@ -147,5 +170,33 @@ func TestFindNamesTheItemsThatAreOnlyPartlyLoaded(t *testing.T) {
 		h.frame()
 		h.findQuery("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde")
 		h.expect("Match 1 of 10 in 1 transcript item. 1 item is only partly loaded here; open Full text to search all of its text.")
+	})
+}
+
+func TestShellFindOpenerAndFindRequestedKeepFocusOnFindEditorAcrossFrames(t *testing.T) {
+	withTranscript(t, assistantTurn("First needle here\n\nSecond needle"), func(t *testing.T, h *harness) {
+		var opener shell.FindOpener = h.tr
+		opener.OpenFind()
+		pending := h.tr.FocusTag()
+		h.findRequested = true
+		h.frame()
+		h.findRequested = false
+		h.router.Source().Execute(key.FocusCmd{Tag: pending})
+		h.frame()
+		if !h.tr.find.open || !h.router.Source().Focused(h.tr.find.field.Tag()) {
+			t.Fatal("shell FindOpener + next-frame FocusTag did not keep focus on Find editor")
+		}
+		h.keyPress(key.NameEscape, 0)
+		h.frame()
+		if h.tr.find.open || h.tr.FocusTag() != &h.tr.focus {
+			t.Fatal("closing Find did not restore Transcript.FocusTag to transcript focus")
+		}
+		h.findRequested = true
+		h.frame()
+		h.findRequested = false
+		h.frame()
+		if !h.tr.find.open || !h.router.Source().Focused(h.tr.find.field.Tag()) {
+			t.Fatal("env.FindRequested did not open and focus Find editor")
+		}
 	})
 }

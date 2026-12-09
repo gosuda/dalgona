@@ -1,6 +1,6 @@
 # TUI
 
-The TUI is a protocol client. It MUST import only `internal/dal/rpc` and `internal/dal/textinput` from this module, as [the input text decision](../decisions/text-input.md) records.
+The TUI is a protocol client. It MUST import only `internal/dal/rpc`, `internal/dal/textinput`, and `internal/dal/diagram` from this module, as [the input text decision](../decisions/text-input.md) and [the diagram package decision](../decisions/diagram-package.md) record.
 
 Text input MUST follow [input-text.md](input-text.md).
 That contract defines required changes, including text preservation, grapheme editing, limits, and the distinction between input and display.
@@ -38,7 +38,7 @@ The TUI MUST run inline, except for the review. The review is the only view that
 
 Streamed text MUST print each final block once, and the live row MUST show one tail row. The live tail MUST keep the newest 64 KiB of stream text, cut on a UTF-8 boundary. It MUST show the last line of that tail. An incomplete trailing terminal control sequence MUST stay in at most 4 KiB of pending state until its terminator, and MUST NOT reach visible text. Text after the terminator MUST show.
 
-The dock holds, from the top, the composer, an open panel, the live row, and the status band. The live row MUST be one row. From the left, it shows the state tag, elapsed time, running calls, plan progress, and queued count, each in a fixed field. One space MUST separate each field after the elapsed time from the field before it. Free text MUST fit the cells left after the fixed fields, without cutting those fields. Its free text shows the hint, else the settings error. Otherwise it shows the rate-limit countdown while a retry wait runs, else the notice, else the activity.
+The dock holds, from the top, an optional faint hairline, the composer, an open panel, the live row, and the status band. The live row MUST be one row. From the left, it shows the state tag, elapsed time, running calls, plan progress, and queued count, each in a fixed field. One space MUST separate each field after the elapsed time from the field before it. Free text MUST fit the cells left after the fixed fields, without cutting those fields. Its free text shows the hint, else the settings error. Otherwise it shows the rate-limit countdown while a retry wait runs, else the notice, else the activity.
 
 While a key hint shows, it MUST cover the calls, plan and queued cells, and the counts MUST return when the hint ends.
 
@@ -177,7 +177,7 @@ Each Unicode glyph MUST have East Asian Width `N`, `Na`, or `H`. A Nerd Font gly
 
 ## Layout
 
-The dock MUST be the last rows of the screen. From the top, it holds the composer, an open panel, the live row, and the status band.
+The dock MUST be the last rows of the screen. From the top, it holds a faint hairline (`─`), the composer, an open panel, the live row, and the status band.
 
 The dock MUST keep its height. Only a key press, a paste, the opening or closing of a panel, or a window resize MAY change it. A failed send or steer that puts its text back in the composer MAY also change it.
 
@@ -185,7 +185,7 @@ The dock MUST have at most the window height minus one rows. The client MUST sho
 
 The composer MUST show at most six rows, or one row while a panel is open. With no panel open, the composer MUST also show at most the window height minus three rows, and at least one row. Thus the live row and the status band keep their rows from window height 4. A panel MUST have a fixed height for its kind, capped at the window height minus four rows. That cap MUST NOT leave the approval panel or the question card fewer than three rows from window height 5. At window height 4, each MUST have two rows.
 
-When the dock is too tall, the client MUST drop the status band first, then the live row. The input line MUST NOT drop.
+When the dock is too tall, the client MUST drop the hairline first, then the status band, then the live row. The input line MUST NOT drop.
 
 Every dock row MUST be at most the window width minus one cell. In a window of one column, a dock row MAY hold one cell.
 
@@ -229,6 +229,9 @@ On a terminal that does not answer, input and output remain available, but physi
 ## Panels
 
 A list panel MUST show its title in the first row and its hint in the last row.
+A panel frame MUST use rounded faint rails (`╭─ `, `│`, and `╰─ `).
+A panel width MUST cap at 78 cells and shrink to the window width minus one cell on narrower windows.
+A scrollable panel MUST right-align a dim `i/n` position counter on the header row when room permits, adding no row.
 A panel title MUST use sentence case.
 Every panel body row MUST start after the rail and a two-cell marker slot.
 A selected row MUST put `● ` in that slot, so its label keeps its column.
@@ -279,7 +282,7 @@ The input line MUST show the mode of the top panel, as the table below gives.
 | inputFilter | `filter: ` | The list filter | Chooses the highlighted item | Clears the filter, then closes the list panel |
 | inputTarget | `branch: `, `commit: `, or `instructions: ` | A branch, a commit, or custom instructions | Sends the review | Clears the text and the pending target. The list stays open |
 | inputAnswer | `answer: ` | The Other text or a free-text answer | Keeps the text and moves on | Returns to the option rows, or dismisses a free-text question |
-| inputAPIKey | `API key: ` | The key, shown as one `*` for each rune | Sends `account/login/start` | Clears the key and returns to the method rows |
+| inputAPIKey | `API key: ` (or `Code or URL: ` for manual-code login) | The key or pasted code/redirect, shown as one `*` for each rune | Sends `dalgona/auth/start` + `dalgona/auth/submit` (or `dalgona/auth/submit` for manual code) | Clears the field, cancels any open transaction, and returns to the method rows |
 
 | Kind | Rows |
 |---|---|
@@ -313,19 +316,19 @@ A failed save MUST keep the settings panel open and MUST show `Could not save se
 While a save is in flight, Enter MUST send no request.
 A successful save that changes approval MUST show `saved; open threads keep their approval and sandbox`. Any other successful save MUST show `Saved to <file>`.
 Esc MUST restore the saved values and MUST close the settings panel.
-The login panel MUST list the providers from `dalgona/account/providers/list`. `/login <provider>` MUST open it at that provider's methods.
-A provider with the `apiKey` method MUST offer an `API key` method. ChatGPT MUST offer `Browser` and `Device code` methods.
-A provider that signs in from a shell MUST show the command to run there, and MUST offer no sign-in method.
-The provider rows MUST show the provider, the sign-in state, and the methods in three columns.
-A provider that also signs in from a shell MUST show that command in the panel body under its methods, not in the hint row.
-A provider that is signed in MUST offer a `Sign out` method after its sign-in methods. Enter on `Sign out` MUST send `account/logout` with the provider. On success, the notice MUST read `Signed out of <provider>. Run /login to sign in again`, and the panel MUST return to the provider list with that provider as `Not signed in`. A failed sign-out MUST keep the methods open with `Sign out failed: <cause>` in the panel. After the panel closed, it MUST show `Sign out failed: <cause>; run /login to retry`.
+The login panel MUST list the provider targets from `dalgona/auth/providers`. `/login <provider>` MUST open it at that provider's methods.
+A provider MUST offer the methods advertised in its descriptor's `flows` (`API key`, `Browser`, `Manual code`, `Device code`, `Cursor app`).
+A provider with no advertised flow MUST show its `unavailableReason` (or the shell command to run) and MUST offer no sign-in method.
+The provider rows MUST show the provider, the sign-in state, and the advertised flows in three columns.
+A signed-in provider with no advertised flow MUST show its guidance in the panel body under `Sign out`, not in the hint row.
+A provider that is signed in MUST offer a `Sign out` method after its sign-in methods. Enter on `Sign out` MUST send `dalgona/auth/logout` with the provider target and a UUIDv7 `operationId`. On success, the notice MUST read `Signed out of <provider>. Run /login to sign in again`, and the panel MUST return to the provider list with that provider as `Not signed in`. A failed sign-out MUST keep the methods open with `Sign out failed: <cause>` in the panel. After the panel closed, it MUST show `Sign out failed: <cause>; run /login to retry`.
 The API key field MUST show one `*` for each rune. The key MUST NOT appear in a row, notice, history, or review.
-Enter on the API key field MUST send `account/login/start` with `type` `apiKey`. The panel MUST close when the provider accepts the key.
-A refused key MUST keep the field open with the error in the panel. Esc on the field MUST clear it and return to the methods.
+Enter on the API key field MUST start an `apiKey` transaction via `dalgona/auth/start` and submit the key via `dalgona/auth/submit` with UUIDv7 `operationId` values. The panel MUST close when the provider accepts the key.
+A refused key MUST keep the field open with the error in the panel. Esc on the field MUST clear it, cancel any open transaction via `dalgona/auth/cancel`, and return to the methods.
 An approval request MUST NOT clear the API key field. A question with option rows MUST NOT clear it. A free-text question MUST take the input line from the API key field. Closing that question MUST leave the field empty.
-A browser or device sign-in MUST show the whole link in the panel body, wrapped at the row width. Up and Down MUST scroll the body by one row while the link does not fit. A window with no body row MUST show the link in the review that `ctrl+o` opens. A device sign-in MUST show the user code in the first body row. The panel MUST NOT cut the user code. When `Enter code <code> at` does not fit the row width, the body MUST start with the code alone, wrapped at the row width. While the sign-in waits, the hint row MUST read `Esc cancel the sign-in · waiting for the provider`, cut to the row width.
-The client MUST print one history row `Sign-in URL: <url>` for each sign-in. The review entry of a device sign-in MUST add the row `User code: <code>` under that row, and the printed row MUST NOT hold the code. The notice line MUST NOT repeat the link while the panel is open. A sign-in MUST wait for `account/login/completed`.
-Esc during a sign-in MUST send `account/login/cancel` with its `loginId`, and MUST close the panel. Esc before the start call answers MUST keep the panel open with `Cancelling sign-in…`. When the answer arrives, the client MUST send `account/login/cancel` with its `loginId`, MUST show no sign-in link, and MUST close the panel.
+A browser, manual-code, device, or Cursor sign-in MUST show the whole link in the panel body, wrapped at the row width. Up and Down MUST scroll the body by one row while the link does not fit. A window with no body row MUST show the link in the review that `ctrl+o` opens. A device sign-in MUST show the user code in the first body row. The panel MUST NOT cut the user code. When `Enter code <code> at` does not fit the row width, the body MUST start with the code alone, wrapped at the row width. While a browser, device, or Cursor sign-in waits, the hint row MUST read `Esc cancel the sign-in · waiting for the provider`, cut to the row width. A manual-code sign-in MUST accept a pasted redirect URL or authorization code and submit it with `dalgona/auth/submit`.
+The client MUST print one history row `Sign-in URL: <url>` for each sign-in. The review entry of a device sign-in MUST add the row `User code: <code>` under that row, and the printed row MUST NOT hold the code. The notice line MUST NOT repeat the link while the panel is open. A sign-in MUST wait for `dalgona/auth/completed`.
+Esc during a sign-in MUST send `dalgona/auth/cancel` with its `transactionId`, and MUST close the panel. Esc before the start call answers MUST keep the panel open with `Cancelling sign-in…`. When the answer arrives, the client MUST send `dalgona/auth/cancel` with its `transactionId`, MUST show no sign-in link, and MUST close the panel.
 A multiline paste into the API key field MUST fail atomically with a visible error and MUST NOT make a chip.
 The field MUST preserve the key's exact accepted text, including leading and trailing whitespace. Provider validation MUST report invalid keys without rewriting them.
 
@@ -336,6 +339,9 @@ The client MUST call `tea.Println` only from `drain`, and MUST have at most one 
 The client MUST start a print only after the dock height, the window size, and the alternate screen state have not changed for three frames. A change of text inside the dock MUST NOT reset that wait.
 
 The client MUST keep the view frozen while a print is in flight. A window resize MUST rebuild the frozen frame at the new size.
+Inline frame output MUST strip screen-clear, cursor-home, and alternate-screen control sequences while preserving SGR formatting and terminal marks.
+Committed transcript rows MUST remain immutable after they enter scrollback.
+Events for an ended or inactive turn MUST NOT append transcript rows or alter committed output.
 
 A print MUST hold at most the window rows minus the dock rows.
 
@@ -358,7 +364,8 @@ The client cannot see a failed write to the terminal. A write that fails is ther
 `ctrl+o` MUST open the review on the newest entry. The review MUST show the full text of an entry, not its cut form. When a confirm panel is open and no decision card waits, `ctrl+o` MUST show the full confirm body in the review instead of the transcript.
 The review MUST close only on `esc`, `q`, `ctrl+o`, a quit key, or a suspend key. The first Ctrl+C MUST close the review and then act as Ctrl+C at the prompt. Ctrl+Z MUST close the review before it suspends.
 Rows that finish while the review is open MUST wait, and they MUST print after the review closes.
-In a window of three rows or more, the review header MUST show the count of waiting rows. In a window of four rows or more, the footer MUST name the scroll keys and the entry keys.
+In a window of three rows or more, the review header MUST show the count of waiting rows. In a window of four rows or more, the footer MUST name the scroll keys and the entry keys. When room permits, the review footer MUST right-align a dim `i/n` line counter without cutting `Esc close`. On a diagram entry, the footer MUST also name `m` for mode cycling.
+Pressing `m` on a diagram entry MUST cycle instantly through available modes in order: box art, inline image when supported, and raw source. Mode cycling MUST NOT change the review header height, body height, or footer height.
 The review MUST have at most the larger of one row and the window height minus one rows. The review MUST keep one body row.
 A window of fewer than four rows MUST drop the review footer. A window of fewer than three rows MUST drop the review header.
 The client MUST keep the last 1000 committed rows for the review and MUST drop the oldest first.
@@ -550,7 +557,7 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | `/rename <title>` | `thread/name/set` with the title as `name`. The notice reads `thread renamed to <title>`. Without a title, the TUI MUST send nothing and MUST show `usage: /rename <title>` |
 | `/new` | Opens a confirm panel titled `Start a new thread?`. Its body reads `<n> follow-ups move to it` when the queue holds follow-ups. Enter calls `thread/start`. Esc cancels |
 | `/compact` | Opens a confirm panel titled `Compact the context?`. Its body reads `ctx <pct>% of <window> tokens` when the window is known. Enter calls `thread/compact/start`. Esc cancels |
-| `/login [provider]` | Login panel. `dalgona/account/providers/list` loads the providers. Its methods call `account/login/start` |
+| `/login [provider]` | Login panel. `dalgona/auth/providers` loads the providers. Its methods call `dalgona/auth/start`, `dalgona/auth/submit`, `dalgona/auth/cancel`, and `dalgona/auth/logout` |
 | `/tree` | `dalgona/thread/tree` list panel that shows the branch structure. Enter calls `dalgona/thread/leaf/set` |
 | `/revert` | Active-path turns from `dalgona/thread/tree`. Enter opens a confirm panel, and its Enter calls `thread/revert`. Esc keeps the turn |
 | `/fork` | `dalgona/thread/tree` lists the active-path turns, newest first. Enter calls `thread/fork` with the highlighted turn as `lastTurnId`, then resumes the new thread |
@@ -594,7 +601,7 @@ The body holds at most six rows and scrolls with `up` and `down`. `up` and `down
 - `reason: <reason>` when the request has a reason.
 - For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. Its diff lines use the columns of Transcript rows. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
 
-The two action rows are `[y] accept  [a] accept for session` and `[n] decline  [esc] cancel and interrupt`. `[y] accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, `[y] accept` MUST be bold reverse video with no colour.
+The two action rows are `[y] accept  [a] accept for session` and `[n] decline  [esc] cancel  [tab] steer`. While the 500 ms arming window holds, the first row MUST show `[y] accept · arming…  [a] accept for session` in dim text with no fill. Once armed, `[y] accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, armed `[y] accept` MUST be bold reverse video with no colour.
 
 A card with too few rows MUST drop body rows first, then the `[y] accept` row. The `[n] decline` row MUST be the last action row to drop. A window of four rows shows the title and the `[n] decline` row. A window of five or more rows MUST show both action rows.
 
@@ -604,11 +611,13 @@ When another window settles a request, the TUI MUST remove the card. It MUST sho
 
 The keys answer `accept`, `acceptForSession`, and `decline`. `n` declines at once, and the response carries no reason. Esc answers `cancel` and MUST send `turn/interrupt` for the thread and the turn of the request. An open list under the card MUST stay open. Each request MUST block until a key answers it, the TUI exits, the connection is lost, or the RPC context ends. A new request MUST NOT replace one that waits. A replay of an open request MUST keep its card and MUST send the next answer to the replayed request. A request that arrives after its `serverRequest/resolved` MUST receive an error answer and MUST NOT open a card. An approval or question request for an ended turn MUST NOT change the state. The result of the `turn/interrupt` that Esc sends MUST change the state only while the TUI tracks the turn of the request. Other server requests MUST fail with an error.
 
+An open approval card, confirmation panel, or newly promoted queued request MUST stay disarmed for 500 ms before decision keys act. Navigation keys, scrolling, free-text question typing, and composer steering MUST work at once with zero keyboard animations or timers. Pressing tab on an approval card toggles keyboard focus between approval actions and composer steering. Sending a steer or pasting into the composer MUST keep the approval open and re-arm its decision guard for 500 ms. Pressing esc while steering MUST return focus to the approval card and re-arm its decision guard without interrupting the turn. A failed steer while an approval waits MUST restore the draft in steer focus. A paste over 1 MiB or arriving behind a modal overlay MUST stay isolated from the composer and re-arm open decision guards. Ending a bracketed paste MUST clear pending paste state and re-arm any open approval, confirmation, or choice card.
+
 A server request whose parameters do not decode MUST receive an error answer. The TUI MUST show `approval request failed: <cause>; reconnect and retry the turn`.
 
 ## Notifications
 
-The TUI applies these notifications: `thread/started`, `thread/status/changed`, `thread/tokenUsage/updated`, `thread/name/updated` (`threadName`), `thread/reverted`, `turn/started`, `turn/completed`, `turn/plan/updated`, and `dalgona/retry/wait`. It also applies `item/started`, `item/completed`, the three delta notifications, `item/fileChange/patchUpdated`, `serverRequest/resolved`, `error`, `dalgona/thread/childSpawned`, and `dalgona/advisor/note`. The TUI also applies `dalgona/tool/judged`, `dalgona/turn/judged`, and `account/login/completed`. `account/login/completed` shows `Signed in to <provider>. Run /model to choose a model` on success, and `Login failed: <error>; run /login again` on failure. It ignores unknown methods. The TUI MUST ignore a `thread/status/changed` whose `seq` is lower than the last seen `seq`. `turn/started` clears the notice line. A retry notice MUST end when its `turn/completed` arrives.
+The TUI applies these notifications: `thread/started`, `thread/status/changed`, `thread/tokenUsage/updated`, `thread/name/updated` (`threadName`), `thread/reverted`, `turn/started`, `turn/completed`, `turn/plan/updated`, and `dalgona/retry/wait`. It also applies `item/started`, `item/completed`, the three delta notifications, `item/fileChange/patchUpdated`, `serverRequest/resolved`, `error`, `dalgona/thread/childSpawned`, and `dalgona/advisor/note`. The TUI also applies `dalgona/tool/judged`, `dalgona/turn/judged`, and `dalgona/auth/completed`. `dalgona/auth/completed` shows `Signed in to <provider>. Run /model to choose a model` on success, and `Login failed: <error>; run /login again` on failure. It ignores unknown methods. The TUI MUST ignore a `thread/status/changed` whose `seq` is lower than the last seen `seq`. `turn/started` clears the notice line. A retry notice MUST end when its `turn/completed` arrives.
 
 While the TUI tracks a turn, it MUST ignore a `turn/completed` or a `dalgona/retry/wait` that names a different turn.
 It MUST also ignore an `item/started`, an `item/completed`, or an item delta that names a different turn.
@@ -620,7 +629,7 @@ When a `turn/started` or a `turn/start` result names another turn, the TUI MUST 
 Ending that turn MUST end its live items, its plan field, and its rate-limit wait.
 An `item/started` or an item delta for an item that completed MUST NOT open that item again.
 
-A `/login` response without a URL or a code MUST NOT change the notice line. Its outcome arrives in `account/login/completed`.
+A `/login` response without a URL or a code MUST NOT change the notice line. Its outcome arrives in `dalgona/auth/completed`.
 A failed login without error text MUST show `Login failed: unknown error; run /login again`.
 
 `turn/plan/updated` MUST print one plan row for each change. The row key MUST be `plan:<turnId>:<n>`, where `n` counts the plan rows of the turn from zero.
@@ -684,7 +693,7 @@ Every error notice MUST name a recovery action.
 - An advisor command that fails with `-32001` shows `advisor unavailable: <message>; set [advisor] enabled = true in config.toml, then restart dalgona`. Any other advisor failure shows `advisor request failed: <cause>; retry the /advisor command`.
 - A mail command that fails with `-32601` shows `mail unavailable: this server has no postbox; open the thread in dalgona`. Any other mail failure shows `mail request failed: <cause>; retry the /mail command`.
 - A failed settings save shows `Could not save settings: <cause>; press Enter to try again` in the open panel. After the panel closed, it shows `Could not save settings: <cause>; run /settings and save again`.
-- A failed `account/login/cancel` shows `cancel sign-in failed: <cause>; run /login again`. A start call that fails after Esc shows `Login failed: <cause>; run /login again`.
+- A failed `dalgona/auth/cancel` shows `cancel sign-in failed: <cause>; run /login again`. A start call that fails after Esc shows `Login failed: <cause>; run /login again`.
 - A failed `turn/start` or `turn/steer` returns its text to the composer ahead of any newer draft. A returned text that starts with `/` is sent unchanged until the user edits it. A failed follow-up returns to the head of the queue. A failed `turn/start` sets `failed`. A failed steer keeps the turn state. The next item gives the one exception.
 - On a remote machine, a `turn/start`, `turn/steer` or follow-up call that fails with no JSON-RPC error reply has an unknown outcome. The TUI MUST NOT return its text to the composer or to the queue, because the server can have applied it. The TUI MUST set `failed` for all three. The notice MUST read `<op> outcome unknown; inspect the thread before sending again. The text is in history.`, where `<op>` is `send`, `steer` or `followup`.
 - A prompt sent before a thread exists stays in the composer with `thread is not ready; wait for startup or use /new to retry`.
@@ -792,11 +801,13 @@ The rendered text of a Markdown block MUST NOT begin or end with a blank row.
 A rendered Markdown row MUST NOT end with a space.
 One blank row MUST follow the rendered text of each Markdown block.
 With colour on, Markdown MUST use only the text, dim, faint, and accent-text roles. It MUST NOT paint a background.
-A fenced code block MUST print each row after the gutter, as typed. Each code row MUST wrap inside the rest of the row. Its fence rows MUST be dim.
+A fenced code block MUST print each row after the gutter, as typed. Each code row MUST wrap inside the rest of the row. Opening fence delimiters MUST be faint (dim without colour), info languages MUST be dim, and closing fences MUST be faint.
 One blank row MUST follow the closing fence row.
 Every other transcript row MUST also start after the gutter of two cells.
 This applies to item rows, plan rows, group lines, advisor cards, review rows, question entries, notice rows, and diagram cards.
 Only a row mark, such as `$` before a command, MAY use the gutter.
+Once the theme is known, a command mark MUST be bold, a failed non-zero exit MUST be bold failed-text, and command output MUST be dim.
+File change counts MUST paint additions in bold added-text and deletions in normal-weight failed-text when they fit the meta field.
 The prompt row starts with the prompt mark instead.
 The state column MUST start with a mark or two blank cells.
 The state-word field MUST be at least 8 cells wide and end with a space.
@@ -820,25 +831,29 @@ A hunk ends when its lines use the counts of its header.
 An added line MUST show no old number, and a removed line MUST show no new number.
 A `\ No newline at end of file` line MUST show no numbers.
 Each number column MUST be as wide as the largest line number of the file, and one space MUST follow it.
+Once the theme is known, hunk headers MUST be bold dim, line-number gutters and no-newline notes MUST be faint, and context lines MUST be dim.
 Lines before the first hunk and after the end of a hunk MUST show dim, with no number columns.
 A hunk header that the client cannot read MUST NOT stop the diff. The lines of that hunk MUST show their signs and no numbers.
 A diff with no readable hunk header MUST show no number columns.
 
 ## Diagrams
 
-A fenced code block with info `mermaid`, `d2`, `nomnoml`, or `svg` MUST print as a diagram card, not as code lines.
+A fenced code block with info `mermaid`, `d2`, or `svg` MUST print as a diagram card, not as code lines.
 The fence MUST buffer until its closing marker before it prints.
-A mermaid, d2, or nomnoml card MUST render the source as text art under a `diagram <kind> · <n> rows` header.
-An `svg` fence or a failed render MUST print `diagram <kind>: render failed · source shown` followed by the source.
-A render that runs longer than 2 seconds MUST count as a failed render.
+A `mermaid` or `d2` card MUST default to width-fitted Unicode box art under a `diagram <kind> · <n> rows` header.
+Box art lines MUST NOT exceed the available body width.
+Mermaid box art MUST narrow with `mermaidascii` max width, and D2 box art MUST adapt its ASCII scale to fit.
+An `svg` fence, an over-wide drawing, or a failed render MUST print `diagram <kind>: render failed · source shown` followed by the source.
+Every render MUST run inside a killable `--diagram-worker` subprocess with a 2 second limit.
+When the limit expires, the client MUST kill and reap the worker subprocess so its resources are freed.
 A renderer that panics MUST count as a failed render.
-The client MUST run at most two diagram renders at a time, of every kind together.
-A render that waits for its turn MUST count the wait in its 2 second limit.
-A render past the render limit MUST keep its turn until its renderer returns.
-A d2 layout cannot be cancelled, so one that outlives the render limit keeps running to its end. The client MUST run at most one d2 layout at a time.
-A d2 render that waits for the d2 layout turn MUST NOT hold one of the two render turns.
-While a d2 layout past the render limit runs, a d2 render MUST count as a failed render without waiting.
-A source of more than 16384 bytes MUST NOT reach a renderer. It MUST print `diagram <kind>: too large to draw · source shown` followed by the source.
+The client MUST run at most two diagram workers at a time, of every kind together.
+A render that waits for a worker slot MUST count the wait in its 2 second limit.
+The client MUST cache rendered diagrams by content hash in a bounded LRU cache so repeated renders and review mode switches are instant.
+When the terminal supports Kitty graphics or iTerm2 inline images, the worker MUST also render a PNG via `go-mermaid` or `d2svg` rasterized by `internal/dal/svgrender`.
+Kitty diagram images MUST use Unicode placeholders (`U=1`) with quiet mode (`q=2`) and atomic upload. Their image IDs MUST be `10000` or greater, disjoint from the brand mark ID (`2141`).
+On exit, the client MUST emit Kitty `d=i` deletion commands for every uploaded diagram image ID.
+A source of more than 16384 bytes MUST NOT reach a worker. It MUST print `diagram <kind>: too large to draw · source shown` followed by the source.
 The client MUST run each render outside the update loop. A key, a tick, or any other message MUST NOT wait for a render.
 A row committed while a diagram renders MUST wait for the diagram card. Waiting rows MUST print once, in the order of their commit.
 A diagram card MUST print once, also when the followed thread changes before the render ends.
@@ -846,7 +861,7 @@ The review header MUST count the rows that wait behind a diagram as waiting rows
 While a diagram renders, the review MUST show its entry as `diagram <kind> · drawing` followed by the source. The review MUST show the card when the render ends.
 With a window height above 0, quit and suspend MUST wait for a diagram that renders and for the rows that wait behind it. A diagram MUST NOT hold them for longer than the 2 second render limit.
 A fenced block still open when the answer finishes MUST print its buffered lines as code.
-A diagram renderer MUST NOT write its logs to the terminal.
+A diagram worker MUST NOT write its logs to the terminal.
 
 ## Verbosity
 
@@ -869,6 +884,8 @@ A failed item MUST write the open group before its own row.
 ## Motion
 
 The client MUST run one tick chain for motion. The chain MUST run only while a turn is live or a rate-limit wait is open.
+Stale spinner ticks MUST NOT advance animation or alter active tick tracking. Environment motion updates MUST reset active tick tracking.
+Ending a turn, failing without retry, returning to idle, switching threads, losing a connection, or exiting MUST clear turn, retry, and spinner timers.
 The live dot MUST alternate between U+25AA and U+25AB every 500 milliseconds.
 With `DAL_NO_MOTION` set to a non-empty value, the client MUST keep the dot on U+25AA and MUST tick once a second.
 The elapsed time MUST update once a second, also with `DAL_NO_MOTION` set.
@@ -876,6 +893,7 @@ The elapsed time of a turn MUST start at zero when the client sends the turn. A 
 A rate-limit wait MUST show `rate limited · retrying in <m>m <ss>s · esc stops`, updated each second.
 The countdown MUST round the remaining time up to the whole second, so it reads `0m 00s` only once the wait has passed.
 The countdown MUST clamp at `0m 00s`. Only the matching zero report, the end of the turn, or a lost connection MUST close the wait.
+While leaving the interface or outside an active turn, the retry countdown MUST stop.
 Elapsed text MUST keep its cells, so a change of value moves no other field.
 
 The elapsed time MUST show `<n> ms` under one second, `<s>s` under one minute, `<m>m <ss>s` under one hour, and `<h>h <mm>m` from one hour. Above 99 hours and 59 minutes it MUST show `99h 59m`.
@@ -891,6 +909,7 @@ Rows committed after that block MUST wait for it, and they MUST print once, in t
 With a window height above 0, quit and suspend MUST wait for that render and for the rows behind it.
 The task that reads notifications from the connection MUST decode and sanitize each `item/completed` notification before the update loop gets it.
 The update loop MUST get notifications and server requests in the order that the connection read them.
+While an inline print or frame settle wait stays stalled beyond 1 s, a generation-scoped watchdog MUST clear the stuck flag and resume draining. Recovering a stalled print or settle wait MUST also unblock pending quit or suspend transitions. Stale watchdog checks MUST change nothing, and an idle loop MUST schedule zero watchdog timers. An update cycle taking 2 s or longer MUST record a UI loop stall count without clobbering user notices.
 
 Status: `BenchmarkFrame` benchmarks in `internal/dal/tui/frame_budget_test.go` measure frames at 100 columns and 36 rows.
 The measurement used an Intel Xeon Gold 6138 at 2.0 GHz under shared load.
@@ -929,7 +948,7 @@ While a question waits, the live row MUST say `Waiting for your answer`.
 
 Rows mode moves with `up`, `k`, `down`, and `j`. `tab`, `right`, and `l` move to the next tab. `shift+tab`, `left`, and `h` move back. Review is the final tab. Forward navigation from Review returns to the first question. Reverse navigation from the first question opens Review.
 
-Digits pick an option. `space` toggles a multi-select option. In a single-select question, `enter` picks the option under the cursor and advances. In a multi-select question, `enter` advances without changing the picks. On the last question, `enter` opens Review without sending answers. On Review, `enter` submits. In rows mode, `s` submits from every tab. `esc` dismisses the card.
+Digits pick an option. `space` toggles a multi-select option. In a single-select question, `enter` picks the option under the cursor and advances. In a multi-select question, `enter` advances without changing the picks. On the last question, `enter` opens Review without sending answers. On Review, `enter` submits. In rows mode, `s` submits from every tab. `esc` dismisses the card. Question cards MUST disarm option selection, toggles, submission, and dismissal for 500 ms on arrival and warning reopen.
 
 Review shows each question header in bold and its answers in option order, joined with `; `. It shows `(no answer)` in dim text for an unanswered question. Its title reads `Review · <n> questions`, or `Review · 1 question`. Arrow keys scroll a Review body that does not fit. Returning to a question keeps its answers for editing. Entering Review resets its scroll position.
 

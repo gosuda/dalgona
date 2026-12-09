@@ -95,9 +95,10 @@ func TestPlaceholderHoldsSelectionAndAnchorUntilTheParseLands(t *testing.T) {
 	selection := document.Selection{Anchor: positionIn(t, r.doc, "Section 3", document.After), Focus: positionIn(t, r.doc, "Section 9", document.Before)}
 	p.sel.Selection, p.sel.Selected = selection, true
 	p.sel.Anchor, p.sel.Anchored = document.Anchor{Position: selection.Focus, Displacement: 4}, true
+	redraws := waitRedraws(&woken, 1)
 	settleParse(t, p, r)
-	if redraws := waitRedraws(&woken, 1); r.doc.Placeholder() || r.doc.Block(0).Kind != document.KindHeading || redraws != 1 {
-		t.Fatalf("parsed message starts with %v, placeholder %v, after %d redraws", r.doc.Block(0).Kind, r.doc.Placeholder(), redraws)
+	if r.doc.Placeholder() || r.doc.Block(0).Kind != document.KindHeading || redraws != 1 || woken.Load() != 1 {
+		t.Fatalf("parsed message starts with %v, placeholder %v, after %d redraws", r.doc.Block(0).Kind, r.doc.Placeholder(), woken.Load())
 	}
 	checkHeld(t, p, selection)
 }

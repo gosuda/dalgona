@@ -116,7 +116,7 @@ func (a *advisorPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	}
 	a.settleStatus(s)
 	a.act(gtx, s)
-	content := append([]layout.Widget{targetLine(s, a.thread)}, a.state(s)...)
+	content := a.state(s)
 	content = append(content, a.toggle.status(s, "Changing the advisor")...)
 	content = append(content, a.reset.status(s, "Resetting the advisor")...)
 	content = append(content, s.note("Advisor notes appear in the transcript."))
@@ -128,7 +128,7 @@ func (a *advisorPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	a.reset.run.Disabled = a.phase != advisorLoaded || len(a.advisors) == 0
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["advisor"], Rows: n, Row: row,
+		Title: titles["advisor"], Context: ThreadContext(s.env.View, a.thread), Rows: n, Row: row,
 		Actions: []layout.Widget{a.toggle.button(s, label, "Changing", Point), a.reset.button(s, "Reset advisor", "Resetting", Secondary)},
 	})
 }

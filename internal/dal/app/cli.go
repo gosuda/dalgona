@@ -350,8 +350,15 @@ func (env CLIEnv) listProviders(signedIn map[string]bool) {
 	}
 }
 
+type remoteLoginPlan struct {
+	provider string
+	flow     string
+	mode     string
+	apiKey   string
+}
+
 func (env CLIEnv) remoteLogin(ctx context.Context, request loginRequest) error {
-	params, err := env.remoteLoginParams(request)
+	plan, err := env.planRemoteLogin(request)
 	if err != nil {
 		return err
 	}
@@ -360,38 +367,65 @@ func (env CLIEnv) remoteLogin(ctx context.Context, request loginRequest) error {
 		return err
 	}
 	defer session.close(env)
-	if request.provider == "" {
+	if plan.provider == "" {
 		return env.showRemoteAccount(ctx, session)
 	}
-	var started rpc.LoginAccountResponse
-	if err = session.client.Call(ctx, "account/login/start", params, &started); err != nil {
-		return fmt.Errorf("login %s: %w", request.provider, err)
+	if err = env.runRemoteLogin(ctx, session, plan); err != nil {
+		return fmt.Errorf("login %s: %w", plan.provider, err)
 	}
-	if started.LoginID != "" {
-		env.printLoginPrompt(request.provider, started)
-		if err = session.awaitLogin(ctx, started.LoginID); err != nil {
-			return fmt.Errorf("login %s: %w", request.provider, err)
-		}
-	}
-	_, err = fmt.Fprintf(env.Stdout, "logged in to %s in remote %s\n", request.provider, env.Remote)
+	_, err = fmt.Fprintf(env.Stdout, "logged in to %s in remote %s\n", plan.provider, env.Remote)
 	return err
 }
 
-func (env CLIEnv) remoteLoginParams(request loginRequest) (rpc.AccountLoginStartParams, error) {
+func (env CLIEnv) planRemoteLogin(request loginRequest) (remoteLoginPlan, error) {
 	switch {
 	case request.provider == "":
-		return rpc.AccountLoginStartParams{}, nil
+		return remoteLoginPlan{}, nil
 	case slices.Contains(slices.Concat(auth.APIKeyProviders(), auth.RunnerServices()), request.provider):
 		key, err := env.readAPIKey(request)
-		return rpc.AccountLoginStartParams{Type: "apiKey", Provider: request.provider, APIKey: key}, err
+		return remoteLoginPlan{provider: request.provider, flow: rpc.AuthFlowAPIKey, apiKey: key}, err
 	case request.provider == "chatgpt":
-		return rpc.AccountLoginStartParams{Type: "chatgptDeviceCode"}, nil
+		return remoteLoginPlan{provider: request.provider, flow: rpc.AuthFlowDeviceCode, mode: rpc.AuthCallbackDevice}, nil
 	case slices.Contains(auth.OAuthProviders(), request.provider):
-		return rpc.AccountLoginStartParams{}, fmt.Errorf(
+		return remoteLoginPlan{}, fmt.Errorf(
 			"login %s cannot run inside remote %s; run `%s login %s` here, then `%s cloud up %s --copy-auth`",
 			request.provider, env.Remote, env.Product, request.provider, env.Product, env.Remote)
 	}
-	return rpc.AccountLoginStartParams{}, fmt.Errorf("unknown provider %q; known providers: %s", request.provider, strings.Join(auth.Providers(), ", "))
+	return remoteLoginPlan{}, fmt.Errorf("unknown provider %q; known providers: %s", request.provider, strings.Join(auth.Providers(), ", "))
+}
+
+func (env CLIEnv) runRemoteLogin(ctx context.Context, session *cliSession, plan remoteLoginPlan) error {
+	startParams := rpc.AuthStartParams{
+		Target:       rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: plan.provider},
+		Flow:         plan.flow,
+		CallbackMode: plan.mode,
+		OperationID:  rpc.NewOperationID(),
+	}
+	var started rpc.AuthStatus
+	if err := session.client.Call(ctx, rpc.MethodAuthStart, startParams, &started); err != nil {
+		return err
+	}
+	if plan.flow == rpc.AuthFlowAPIKey {
+		return submitRemoteAPIKey(ctx, session, started.TransactionID, plan.apiKey)
+	}
+	env.printLoginPrompt(plan.provider, started.Challenge)
+	return session.awaitLogin(ctx, started.TransactionID)
+}
+
+func submitRemoteAPIKey(ctx context.Context, session *cliSession, transactionID, key string) error {
+	submitParams := rpc.AuthSubmitParams{
+		TransactionID: transactionID,
+		Response:      rpc.AuthResponse{Kind: rpc.AuthResponseAPIKey, Value: key},
+		OperationID:   rpc.NewOperationID(),
+	}
+	var done rpc.AuthStatus
+	if err := session.client.Call(ctx, rpc.MethodAuthSubmit, submitParams, &done); err != nil {
+		return err
+	}
+	if done.State != rpc.AuthStateSucceeded {
+		return errors.New(cmp.Or(done.Error, "the login did not complete"))
+	}
+	return nil
 }
 
 func (env CLIEnv) readAPIKey(request loginRequest) (string, error) {
@@ -406,31 +440,37 @@ func (env CLIEnv) readAPIKey(request loginRequest) (string, error) {
 	return key, nil
 }
 
-func (env CLIEnv) printLoginPrompt(provider string, started rpc.LoginAccountResponse) {
-	if started.UserCode != "" {
-		printDeviceCode(env.Stdout, provider, started.VerificationURL, started.UserCode)
+func (env CLIEnv) printLoginPrompt(provider string, challenge *rpc.AuthChallenge) {
+	if challenge == nil {
 		return
 	}
-	fmt.Fprintf(env.Stdout, "Open this URL to log in to %s:\n%s\n", provider, started.AuthURL)
+	if challenge.UserCode != "" {
+		printDeviceCode(env.Stdout, provider, challenge.VerificationURL, challenge.UserCode)
+		return
+	}
+	fmt.Fprintf(env.Stdout, "Open this URL to log in to %s:\n%s\n", provider, challenge.AuthorizationURL)
 }
 
 func (env CLIEnv) showRemoteAccount(ctx context.Context, session *cliSession) error {
-	var read rpc.AccountReadResponse
-	if err := session.client.Call(ctx, "account/read", rpc.AccountReadParams{}, &read); err != nil {
+	var listed rpc.AuthProvidersResponse
+	if err := session.client.Call(ctx, rpc.MethodAuthProviders, rpc.AuthProvidersParams{}, &listed); err != nil {
 		return err
 	}
 	state := "not logged in"
 	signedIn := map[string]bool{}
-	switch {
-	case read.Account == nil:
-	case read.Account.Type == "chatgpt":
-		signedIn["chatgpt"] = true
-		state = "logged in to chatgpt"
-		if read.Account.Email != "" {
-			state += " as " + read.Account.Email
+	for _, target := range listed.Targets {
+		if target.Target.Kind != rpc.AuthKindProvider || !target.SignedIn {
+			continue
 		}
-	default:
-		state = "logged in with an API key"
+		signedIn[target.Target.ID] = true
+		if target.Target.ID == "chatgpt" {
+			state = "logged in to chatgpt"
+			if target.AccountLabel != "" {
+				state += " as " + target.AccountLabel
+			}
+		} else if state == "not logged in" {
+			state = "logged in with an API key"
+		}
 	}
 	env.listProviders(signedIn)
 	_, err := fmt.Fprintf(env.Stdout, "remote %s: %s\n", env.Remote, state)
@@ -458,7 +498,11 @@ func (env CLIEnv) remoteLogout(ctx context.Context, provider string) error {
 		return err
 	}
 	defer session.close(env)
-	if err := session.client.Call(ctx, "account/logout", rpc.AccountLogoutParams{Provider: provider}, nil); err != nil {
+	params := rpc.AuthTargetParams{
+		Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: provider},
+		OperationID: rpc.NewOperationID(),
+	}
+	if err := session.client.Call(ctx, rpc.MethodAuthLogout, params, &rpc.AuthLogoutResponse{}); err != nil {
 		return fmt.Errorf("logout %s: %w", provider, err)
 	}
 	return nil
@@ -576,11 +620,11 @@ func (s *cliSession) awaitLogin(ctx context.Context, loginID string) error {
 	return nil
 }
 
-func (s *cliSession) cancelLogin(ctx context.Context, loginID string) error {
+func (s *cliSession) cancelLogin(ctx context.Context, transactionID string) error {
 	cancelCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), loginCancelTimeout)
 	defer stop()
-	params := rpc.AccountLoginCancelParams{LoginID: loginID}
-	if err := s.client.Call(cancelCtx, "account/login/cancel", params, &rpc.CancelLoginAccountResponse{}); err != nil {
+	params := rpc.AuthTransactionParams{TransactionID: transactionID}
+	if err := s.client.Call(cancelCtx, rpc.MethodAuthCancel, params, &rpc.AuthCancelResponse{}); err != nil {
 		return fmt.Errorf("cancel login: %w", err)
 	}
 	return nil

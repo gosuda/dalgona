@@ -99,7 +99,7 @@ func (e *engines) render(ctx context.Context, r figureRequest) (*List, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fail(FailureTimeout, "figure stopped at its deadline")
 	}
-	return DecodeSVG(out.svg, DecodeOptions{Profile: profile, Scale: r.scale, XHeight: labelXHeight, overlays: out.overlays})
+	return DecodeSVG(out.svg, DecodeOptions{Profile: profile, Scale: r.scale, XHeight: labelXHeight, Overlays: out.overlays})
 }
 
 func (e *engines) engineSVG(ctx context.Context, r figureRequest) (engineOutput, Profile, error) {

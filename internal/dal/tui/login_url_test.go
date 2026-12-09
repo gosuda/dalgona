@@ -24,7 +24,20 @@ func loginURLWithHyphens(n int) string {
 	return b.String()[:n]
 }
 
-func waitingLoginPanel(t *testing.T, width, height int, response *rpc.LoginAccountResponse) model {
+func authChallengeStatus(id, kind, authURL, verificationURL, code string) *rpc.AuthStatus {
+	return &rpc.AuthStatus{
+		TransactionID: id,
+		State:         rpc.AuthStateWaiting,
+		Challenge: &rpc.AuthChallenge{
+			Kind:             kind,
+			AuthorizationURL: authURL,
+			VerificationURL:  verificationURL,
+			UserCode:         code,
+		},
+	}
+}
+
+func waitingLoginPanel(t *testing.T, width, height int, response *rpc.AuthStatus) model {
 	t.Helper()
 	m, _ := drive(t, startingLoginPanel(t, width, height), resultMsg{op: "login", value: response})
 	return m
@@ -100,12 +113,12 @@ func assertOneURLEntry(t *testing.T, m model, url, code string) {
 	}
 }
 
-func assertPrintedRowsHideTheCode(t *testing.T, response *rpc.LoginAccountResponse) {
+func assertPrintedRowsHideTheCode(t *testing.T, response *rpc.AuthStatus) {
 	t.Helper()
 	m := rawUpdate(t, startingLoginPanel(t, 20, 6), resultMsg{op: "login", value: response})
 	printed := strings.Join(m.out.pending, "")
-	if !strings.Contains(printed, response.VerificationURL) || strings.Contains(printed, response.UserCode) {
-		t.Fatalf("printed rows = %q, want the sign-in URL without the user code %q", m.out.pending, response.UserCode)
+	if !strings.Contains(printed, response.Challenge.VerificationURL) || strings.Contains(printed, response.Challenge.UserCode) {
+		t.Fatalf("printed rows = %q, want the sign-in URL without the user code %q", m.out.pending, response.Challenge.UserCode)
 	}
 }
 
@@ -115,7 +128,7 @@ func TestLoginURLShownWhole(t *testing.T) {
 	if len(url) != 180 {
 		t.Fatalf("test url has %d bytes, want 180", len(url))
 	}
-	m := waitingLoginPanel(t, 60, 30, &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: url})
+	m := waitingLoginPanel(t, 60, 30, authChallengeStatus("tx-1", rpc.AuthFlowBrowserCallback, url, "", ""))
 	assertFrame(t, m.dockLines(), 60, 30)
 	rows := loginPanelText(t, m)
 	if got := joinedPanelRows(t, rows); got != url {
@@ -130,7 +143,7 @@ func TestLoginURLShownWhole(t *testing.T) {
 func TestLoginURLShownWholeKeepsTheCodeAndTheWaitingState(t *testing.T) {
 	t.Parallel()
 	url := loginURLWithHyphens(130)
-	m := waitingLoginPanel(t, 60, 30, &rpc.LoginAccountResponse{Type: "chatgptDeviceCode", LoginID: "login-2", VerificationURL: url, UserCode: "ABCD-1234"})
+	m := waitingLoginPanel(t, 60, 30, authChallengeStatus("tx-2", rpc.AuthFlowDeviceCode, "", url, "ABCD-1234"))
 	rows := loginPanelText(t, m)
 	if !strings.Contains(rows[0], "ABCD-1234") {
 		t.Fatalf("first panel row = %q, want the user code", rows[0])
@@ -146,7 +159,7 @@ func TestLoginURLShownWholeKeepsTheCodeAndTheWaitingState(t *testing.T) {
 func TestLoginURLShownWholeStripsEscapeSequences(t *testing.T) {
 	t.Parallel()
 	hostile := "https://auth.example.test/a\x1b]0;pwn\x07" + loginURLWithHyphens(120)[26:] + "\u202e"
-	m := waitingLoginPanel(t, 60, 30, &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-3", AuthURL: hostile, UserCode: "AB\x1b]0;x\x07CD"})
+	m := waitingLoginPanel(t, 60, 30, authChallengeStatus("tx-3", rpc.AuthFlowBrowserCallback, hostile, "", "AB\x1b]0;x\x07CD"))
 	shown := strings.Join(m.dockLines(), "\n") + "\n" + committedText(m)
 	if strings.Contains(shown, "\x1b]") || strings.Contains(shown, "\u202e") || strings.Contains(shown, "\x07") {
 		t.Fatalf("screen or history kept untrusted control text:\n%q", shown)
@@ -158,12 +171,12 @@ func TestLoginURLReissuedForANewSignInIsCommittedAgain(t *testing.T) {
 	t.Parallel()
 	first := "https://auth.example.test/first"
 	second := "https://auth.example.test/second"
-	m := waitingLoginPanel(t, 60, 30, &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: first})
+	m := waitingLoginPanel(t, 60, 30, authChallengeStatus("tx-1", rpc.AuthFlowBrowserCallback, first, "", ""))
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	m.openLogin("chatgpt")
 	m, _ = drive(t, m, resultMsg{op: "providers", value: providerList()})
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-2", AuthURL: second}})
+	m, _ = drive(t, m, resultMsg{op: "login", value: authChallengeStatus("tx-2", rpc.AuthFlowBrowserCallback, second, "", "")})
 	if len(urlEntries(m, first)) != 1 || len(urlEntries(m, second)) != 1 {
 		t.Fatalf("history entries = %q, want one for each sign-in", committedText(m))
 	}
@@ -172,11 +185,16 @@ func TestLoginURLReissuedForANewSignInIsCommittedAgain(t *testing.T) {
 func TestLoginURLFillsTheBodyWidth(t *testing.T) {
 	t.Parallel()
 	url := loginURLWithHyphens(180)
-	m := waitingLoginPanel(t, 60, 30, &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: url})
-	rows := loginPanelText(t, m)
-	for i, row := range rows[:len(rows)-1] {
-		if cells := ansi.StringWidth(row); cells != 54 {
-			t.Fatalf("row %d holds %d cells, want the 56-cell body less its 2-cell marker column: %q", i, cells, row)
+	for _, tc := range []struct {
+		width int
+		want  int
+	}{{60, 55}, {100, 74}} {
+		m := waitingLoginPanel(t, tc.width, 30, authChallengeStatus("tx-1", rpc.AuthFlowBrowserCallback, url, "", ""))
+		rows := loginPanelText(t, m)
+		for i, row := range rows[:len(rows)-1] {
+			if cells := ansi.StringWidth(row); cells != tc.want {
+				t.Fatalf("width %d row %d holds %d cells, want %d: %q", tc.width, i, cells, tc.want, row)
+			}
 		}
 	}
 }
@@ -221,7 +239,7 @@ func readLinkByScrolling(t *testing.T, m model, width, height int) (string, mode
 
 func assertLoginURLScrolls(t *testing.T, width, height int, url string) {
 	t.Helper()
-	m := waitingLoginPanel(t, width, height, &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: url})
+	m := waitingLoginPanel(t, width, height, authChallengeStatus("tx-1", rpc.AuthFlowBrowserCallback, url, "", ""))
 	top := linkRows(loginPanelText(t, m))
 	if len(top) == 0 {
 		t.Fatalf("panel shows no link row at %dx%d", width, height)
@@ -255,7 +273,7 @@ func TestLoginURLScrollsWhenTheBodyCannotHoldIt(t *testing.T) {
 func TestLoginURLStaysInReviewWhenNoBodyRowFits(t *testing.T) {
 	t.Parallel()
 	url := loginURLWithHyphens(465)
-	m := waitingLoginPanel(t, 20, 6, &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: url})
+	m := waitingLoginPanel(t, 20, 6, authChallengeStatus("tx-1", rpc.AuthFlowBrowserCallback, url, "", ""))
 	assertFrame(t, m.dockLines(), 20, 6)
 	m, _ = drive(t, m, press('o', tea.ModCtrl, ""))
 	if m.review == nil {
@@ -298,7 +316,7 @@ func reviewRowsJoined(t *testing.T, m model, presses int) string {
 func TestLoginDeviceCodeStaysInReviewWhenNoBodyRowFits(t *testing.T) {
 	t.Parallel()
 	url := loginURLWithHyphens(200)
-	response := &rpc.LoginAccountResponse{Type: "chatgptDeviceCode", LoginID: "login-1", VerificationURL: url, UserCode: "WXYZ-9876"}
+	response := authChallengeStatus("tx-1", rpc.AuthFlowDeviceCode, "", url, "WXYZ-9876")
 	assertPrintedRowsHideTheCode(t, response)
 	m := waitingLoginPanel(t, 20, 6, response)
 	assertFrame(t, m.dockLines(), 20, 6)
@@ -323,7 +341,7 @@ func TestLoginDeviceCodeIsWholeInTheFirstBodyRow(t *testing.T) {
 	for _, width := range []int{60, 20} {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			t.Parallel()
-			m := waitingLoginPanel(t, width, 12, &rpc.LoginAccountResponse{Type: "chatgptDeviceCode", LoginID: "login-1", VerificationURL: url, UserCode: code})
+			m := waitingLoginPanel(t, width, 12, authChallengeStatus("tx-1", rpc.AuthFlowDeviceCode, "", url, code))
 			assertFrame(t, m.dockLines(), width, 12)
 			rows := loginPanelText(t, m)
 			if !strings.Contains(rows[0], code) {
@@ -340,7 +358,7 @@ func TestLoginDeviceCodeWiderThanTheBodyWrapsFromTheFirstBodyRow(t *testing.T) {
 	t.Parallel()
 	const code = "WXYZ-9876"
 	url := "https://auth.example.test/device"
-	m := waitingLoginPanel(t, 12, 16, &rpc.LoginAccountResponse{Type: "chatgptDeviceCode", LoginID: "login-1", VerificationURL: url, UserCode: code})
+	m := waitingLoginPanel(t, 12, 16, authChallengeStatus("tx-1", rpc.AuthFlowDeviceCode, "", url, code))
 	assertFrame(t, m.dockLines(), 12, 16)
 	rows := loginPanelText(t, m)
 	if !strings.HasPrefix(code, strings.TrimRight(rows[0], " ")) || strings.TrimSpace(rows[0]) == "" {
@@ -361,7 +379,7 @@ func TestLoginDeviceCodeRowIsKeptOnlyWhenItFitsExactly(t *testing.T) {
 	}{{28, "Enter code WXYZ-9876 at"}, {27, code}} {
 		t.Run(fmt.Sprint(tc.width), func(t *testing.T) {
 			t.Parallel()
-			m := waitingLoginPanel(t, tc.width, 12, &rpc.LoginAccountResponse{Type: "chatgptDeviceCode", LoginID: "login-1", VerificationURL: url, UserCode: code})
+			m := waitingLoginPanel(t, tc.width, 12, authChallengeStatus("tx-1", rpc.AuthFlowDeviceCode, "", url, code))
 			assertFrame(t, m.dockLines(), tc.width, 12)
 			rows := loginPanelText(t, m)
 			if got := strings.TrimRight(rows[0], " "); got != tc.first {
@@ -378,7 +396,7 @@ func TestLoginDeviceCodeWithATabIsNeverCut(t *testing.T) {
 	for width := 13; width <= 60; width++ {
 		t.Run(fmt.Sprint(width), func(t *testing.T) {
 			t.Parallel()
-			m := waitingLoginPanel(t, width, 40, &rpc.LoginAccountResponse{Type: "chatgptDeviceCode", LoginID: "login-1", VerificationURL: url, UserCode: code})
+			m := waitingLoginPanel(t, width, 40, authChallengeStatus("tx-1", rpc.AuthFlowDeviceCode, "", url, code))
 			assertFrame(t, m.dockLines(), width, 40)
 			rows := loginPanelText(t, m)
 			if first := strings.TrimSpace(rows[0]); !strings.HasPrefix(first, "A") && !strings.HasPrefix(first, "Enter code A") {

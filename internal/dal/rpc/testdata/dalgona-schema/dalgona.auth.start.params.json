@@ -1,0 +1,178 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/auth/start params",
+  "type": "object",
+  "required": [
+    "target",
+    "flow",
+    "operationId"
+  ],
+  "properties": {
+    "target": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "provider",
+            "mcp",
+            "reporter"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "kind": {
+              "const": "provider"
+            },
+            "id": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "name"
+          ],
+          "properties": {
+            "kind": {
+              "const": "mcp"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "id"
+          ],
+          "properties": {
+            "kind": {
+              "const": "reporter"
+            },
+            "id": {
+              "const": "failure-reporting"
+            }
+          }
+        }
+      ]
+    },
+    "flow": {
+      "enum": [
+        "apiKey",
+        "browserCallback",
+        "manualCode",
+        "deviceCode",
+        "cursorDeepLink"
+      ]
+    },
+    "callbackMode": {
+      "enum": [
+        "backendLoopback",
+        "manualPaste",
+        "device"
+      ]
+    },
+    "operationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "flow": {
+            "enum": [
+              "apiKey",
+              "cursorDeepLink"
+            ]
+          }
+        }
+      },
+      "then": {
+        "not": {
+          "required": [
+            "callbackMode"
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "flow": {
+            "const": "browserCallback"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "callbackMode"
+        ],
+        "properties": {
+          "callbackMode": {
+            "const": "backendLoopback"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "flow": {
+            "const": "manualCode"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "callbackMode"
+        ],
+        "properties": {
+          "callbackMode": {
+            "const": "manualPaste"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "flow": {
+            "const": "deviceCode"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "callbackMode"
+        ],
+        "properties": {
+          "callbackMode": {
+            "const": "device"
+          }
+        }
+      }
+    }
+  ]
+}

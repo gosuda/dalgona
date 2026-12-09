@@ -3,6 +3,13 @@ import type {
 	AdvisorStatus,
 	AppNotification,
 	ApprovalRequest,
+	AuthCancelStatus,
+	AuthChallenge,
+	AuthFlowKind,
+	AuthState,
+	AuthStatus,
+	AuthTarget,
+	AuthTargetKind,
 	CommandExecResult,
 	EditReview,
 	FileChange,
@@ -12,7 +19,6 @@ import type {
 	KeywordDefinition,
 	KeywordMatch,
 	LoginProvider,
-	LoginStart,
 	MailStatus,
 	ModelOption,
 	ModelPreset,
@@ -1305,76 +1311,212 @@ function warningNotice(params: Members): AppNotification | null {
 	};
 }
 
-function loginCompletedNotice(params: Members): AppNotification | null {
+const authTargetKinds: readonly AuthTargetKind[] = [
+	"provider",
+	"mcp",
+	"reporter",
+];
+
+const authFlowKinds: readonly AuthFlowKind[] = [
+	"apiKey",
+	"browserCallback",
+	"manualCode",
+	"deviceCode",
+	"cursorDeepLink",
+];
+
+const authStates: readonly AuthState[] = [
+	"awaitingInput",
+	"waiting",
+	"exchanging",
+	"succeeded",
+	"failed",
+	"cancelled",
+	"expired",
+];
+
+const terminalAuthStates: readonly AuthState[] = [
+	"succeeded",
+	"failed",
+	"cancelled",
+	"expired",
+];
+
+const authCancelStatuses: readonly AuthCancelStatus[] = [
+	"cancelled",
+	"completed",
+	"notFound",
+];
+
+function parseAuthTarget(value: unknown, label: string): AuthTarget {
+	const raw = object(value, label);
+	const kind = authTargetKinds.find((entry) => entry === raw["kind"]) ?? null;
+	if (kind === null) fail(label);
+	const id = optionalString(raw["id"]);
+	const name = optionalString(raw["name"]);
+	const threadId = optionalString(raw["threadId"]);
+	if (id === null || name === null || threadId === null) fail(label);
+	return {
+		kind,
+		...(id === undefined ? {} : { id }),
+		...(name === undefined ? {} : { name }),
+		...(threadId === undefined ? {} : { threadId }),
+	};
+}
+
+function parseAuthState(value: unknown, label: string): AuthState {
+	const state = authStates.find((entry) => entry === value) ?? null;
+	if (state === null) fail(label);
+	return state;
+}
+
+function parseAuthFlowKind(value: unknown, label: string): AuthFlowKind {
+	const flow = authFlowKinds.find((entry) => entry === value) ?? null;
+	if (flow === null) fail(label);
+	return flow;
+}
+
+function parseAuthChallenge(value: unknown, label: string): AuthChallenge {
+	const raw = object(value, label);
+	const kind = parseAuthFlowKind(raw["kind"], label);
+	const expiresAt = requiredString(raw, "expiresAt", label);
+	const authorizationUrl = optionalString(raw["authorizationUrl"]);
+	const verificationUrl = optionalString(raw["verificationUrl"]);
+	const userCode = optionalString(raw["userCode"]);
+	const prompt = optionalString(raw["prompt"]);
+	if (
+		authorizationUrl === null ||
+		verificationUrl === null ||
+		userCode === null ||
+		prompt === null
+	) {
+		fail(label);
+	}
+	return {
+		kind,
+		authorizationUrl: authorizationUrl ?? null,
+		verificationUrl: verificationUrl ?? null,
+		userCode: userCode ?? null,
+		prompt: prompt ?? null,
+		expiresAt,
+	};
+}
+
+function authCompletedNotice(params: Members): AppNotification | null {
 	const success = params["success"];
-	if (typeof success !== "boolean") {
+	const transactionId = params["transactionId"];
+	const provider = params["provider"];
+	const state =
+		terminalAuthStates.find((entry) => entry === params["state"]) ?? null;
+	const error = optionalString(params["error"]);
+	if (
+		typeof success !== "boolean" ||
+		typeof transactionId !== "string" ||
+		transactionId.length === 0 ||
+		typeof provider !== "string" ||
+		provider.length === 0 ||
+		state === null ||
+		error === null
+	) {
 		return null;
 	}
-	const loginId = params["loginId"];
-	const error = params["error"];
-	const provider = params["provider"];
+	let target: AuthTarget;
+	try {
+		target = parseAuthTarget(params["target"], "dalgona/auth/completed");
+	} catch (caught) {
+		if (caught instanceof InvalidPayload) return null;
+		throw caught;
+	}
 	return {
 		type: "loginCompleted",
-		loginId: typeof loginId === "string" ? loginId : null,
+		transactionId,
+		target,
+		provider,
+		state,
 		success,
-		error: typeof error === "string" ? error : null,
-		provider: typeof provider === "string" ? provider : null,
+		error: error ?? null,
 	};
 }
 
 export function parseLoginProvidersResponse(
 	value: unknown,
 ): readonly LoginProvider[] {
-	const label = "dalgona/account/providers/list";
+	const label = "dalgona/auth/providers";
 	const body = object(value, label);
-	const rows = body["providers"];
+	const rows = body["targets"];
 	if (!Array.isArray(rows)) {
 		fail(label);
 	}
-	return rows.map((entry) => {
+	const providers: LoginProvider[] = [];
+	for (const entry of rows) {
 		const row = object(entry, label);
-		const login = requiredString(row, "login", label);
+		const target = parseAuthTarget(row["target"], label);
+		const displayName = requiredString(row, "displayName", label);
 		const signedIn = row["signedIn"];
+		const rawFlows = row["flows"];
+		const accountLabel = optionalString(row["accountLabel"]);
+		const unavailableReason = optionalString(row["unavailableReason"]);
 		if (
-			(login !== "apiKey" &&
-				login !== "browser" &&
-				login !== "hybrid" &&
-				login !== "terminal") ||
-			typeof signedIn !== "boolean"
+			typeof signedIn !== "boolean" ||
+			!Array.isArray(rawFlows) ||
+			accountLabel === null ||
+			unavailableReason === null
 		) {
 			fail(label);
 		}
-		return {
-			id: requiredString(row, "id", label),
-			login,
+		const flows: AuthFlowKind[] = rawFlows.map((flow) =>
+			parseAuthFlowKind(flow, label),
+		);
+		if (target.kind !== "provider") continue;
+		if (target.id === undefined || target.id === "") fail(label);
+		providers.push({
+			id: target.id,
+			displayName,
 			signedIn,
-		};
-	});
+			accountLabel: accountLabel ?? null,
+			flows,
+			unavailableReason: unavailableReason ?? null,
+		});
+	}
+	return providers;
 }
 
-export function parseLoginStartResponse(value: unknown): LoginStart {
-	const label = "account/login/start";
+export function parseAuthStatusResponse(value: unknown): AuthStatus {
+	const label = "dalgona/auth/status";
 	const body = object(value, label);
-	const type = requiredString(body, "type", label);
-	if (type === "apiKey") {
-		return { type: "apiKey" };
-	}
-	if (type === "chatgpt") {
-		return {
-			type: "chatgpt",
-			loginId: requiredString(body, "loginId", label),
-			authUrl: requiredString(body, "authUrl", label),
-		};
-	}
-	if (type === "chatgptDeviceCode") {
-		return {
-			type: "chatgptDeviceCode",
-			loginId: requiredString(body, "loginId", label),
-			verificationUrl: requiredString(body, "verificationUrl", label),
-			userCode: requiredString(body, "userCode", label),
-		};
-	}
-	fail(label);
+	const transactionId = requiredString(body, "transactionId", label);
+	const target = parseAuthTarget(body["target"], label);
+	const state = parseAuthState(body["state"], label);
+	const expiresAt = requiredString(body, "expiresAt", label);
+	const error = optionalString(body["error"]);
+	if (error === null) fail(label);
+	const rawChallenge = body["challenge"];
+	const challenge =
+		rawChallenge === undefined ? null : parseAuthChallenge(rawChallenge, label);
+	return {
+		transactionId,
+		target,
+		state,
+		challenge,
+		error: error ?? null,
+		expiresAt,
+	};
+}
+
+export function parseAuthCancelResponse(value: unknown): AuthCancelStatus {
+	const label = "dalgona/auth/cancel";
+	const body = object(value, label);
+	const status = authCancelStatuses.find((entry) => entry === body["status"]);
+	if (status === undefined) fail(label);
+	return status;
+}
+
+export function parseAuthLogoutResponse(value: unknown): boolean {
+	const label = "dalgona/auth/logout";
+	const body = object(value, label);
+	const signedIn = body["signedIn"];
+	if (typeof signedIn !== "boolean") fail(label);
+	return signedIn;
 }
 
 function fileChangesNotice(params: Members): AppNotification | null {
@@ -1477,9 +1619,9 @@ const notifications: Readonly<Record<string, NotificationSpec>> = {
 		required: ["requestId", "threadId"],
 		parse: requestResolvedNotice,
 	},
-	"account/login/completed": {
-		required: ["success"],
-		parse: loginCompletedNotice,
+	"dalgona/auth/completed": {
+		required: ["provider", "state", "success", "target", "transactionId"],
+		parse: authCompletedNotice,
 	},
 	warning: {
 		required: ["message"],

@@ -14,7 +14,7 @@ var titles = map[string]string{
 	"help": "Keys", "model": "Choose a model", "settings": "Settings", "login": "Log in",
 	"resume": "Open an earlier thread", "new": "Start a new thread", "compact": "Compact the context",
 	"fork": "Fork at a turn", "tree": "Move to another branch", "revert": "Rewind to a turn",
-	"advisor": "Advisor", "mail": "Mail", "review": "Review changes",
+	"advisor": "Advisor", "mail": "Mail", "review": "Review changes", "changes": "Changes",
 }
 
 type refusal struct {
@@ -68,5 +68,5 @@ func (g *refusal) layout(gtx layout.Context, s *scene) layout.Dimensions {
 		content = []layout.Widget{s.para("The turn has stopped. Choose " + command + " again to continue.")}
 	}
 	n, row := rows(content)
-	return s.show(gtx, Content{Title: titles[g.panel], Rows: n, Row: row, Actions: actions})
+	return s.show(gtx, Content{Title: titles[g.panel], Context: ThreadContext(s.env.View, g.thread), Rows: n, Row: row, Actions: actions})
 }

@@ -171,6 +171,8 @@ func TestInterruptedExecAfterApprovalFillsTheFreedRows(t *testing.T) {
 		run.waitFor(t, "prompt echo printed", func(h, s string) bool { return rowCount(h, s, "run the sleeper") == 1 })
 		run.send(approvalRequest("sleep 6"))
 		run.waitFor(t, "approval card open", func(_, s string) bool { return strings.Contains(s, "Approval · Run command") })
+		time.Sleep(decisionArmWindow)
+		synctest.Wait()
 		run.send(press('y', 0, "y"))
 		run.waitFor(t, "approval card closed", func(_, s string) bool { return !strings.Contains(s, "Approval · Run command") })
 		time.Sleep(1500 * time.Millisecond)

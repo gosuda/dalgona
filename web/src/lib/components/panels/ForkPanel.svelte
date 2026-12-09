@@ -24,6 +24,8 @@ async function load(): Promise<void> {
 	error = "";
 	try {
 		turns = await session.threadTurns();
+		const preset = session.panelTurnId;
+		selected = turns.some((turn) => turn.turnId === preset) ? preset : null;
 	} catch (failure) {
 		error = failure instanceof Error ? failure.message : String(failure);
 	}

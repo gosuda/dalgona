@@ -46,24 +46,28 @@ var (
 )
 
 type harness struct {
-	t         *testing.T
-	panels    *Panels
-	router    *input.Router
-	now       time.Time
-	size      image.Point
-	snap      state.Snapshot
-	calls     map[state.CallID]state.CallView
-	thread    state.ThreadKey
-	intents   []state.Intent
-	closed    int
-	navigated []state.ThreadKey
-	asking    bool
-	opened    []shell.Route
-	announced []platform.Announcement
-	nodes     []input.SemanticNode
-	ax        *accesstest.Frame
-	dialogs   *fakeDialogs
-	outside   widgetTag
+	t          *testing.T
+	panels     *Panels
+	changes    *Changes
+	useChanges bool
+	router     *input.Router
+	now        time.Time
+	size       image.Point
+	snap       state.Snapshot
+	calls      map[state.CallID]state.CallView
+	thread     state.ThreadKey
+	intents    []state.Intent
+	closed     int
+	navigated  []state.ThreadKey
+	asking     bool
+	opened     []shell.Route
+	quotes     []string
+	docked     bool
+	announced  []platform.Announcement
+	nodes      []input.SemanticNode
+	ax         *accesstest.Frame
+	dialogs    *fakeDialogs
+	outside    widgetTag
 }
 
 type widgetTag struct{ _ int }
@@ -101,6 +105,7 @@ func newHarness(t *testing.T, endpoints ...state.EndpointView) *harness {
 		snap: state.Snapshot{Endpoints: endpoints, Lanes: map[client.EndpointID]state.LaneView{}},
 	}
 	h.panels = New(nil, h.dialogs)
+	h.changes = NewChanges()
 	shaper(t)
 	return h
 }
@@ -124,11 +129,14 @@ func (h *harness) view() *state.View {
 
 func (h *harness) env() shell.Env {
 	return shell.Env{
-		Theme: theme.Night, Shaper: sharedShaper, View: h.view(), Window: window, Thread: h.thread, Modal: true,
+		Theme: theme.Night, Shaper: sharedShaper, View: h.view(), Window: window, Thread: h.thread,
+		Modal:    !h.docked,
+		Docked:   h.docked,
 		Submit:   func(i state.Intent) { h.intents = append(h.intents, i) },
 		Navigate: h.navigate,
 		Open:     func(r shell.Route) { h.opened = append(h.opened, r) },
 		Close:    func() { h.closed++ },
+		Quote:    func(s string) { h.quotes = append(h.quotes, s) },
 		Announce: func(a platform.Announcement) { h.announced = append(h.announced, a) },
 	}
 }
@@ -142,7 +150,12 @@ func (h *harness) navigate(k state.ThreadKey) {
 
 func (h *harness) open(r shell.Route) {
 	h.t.Helper()
-	h.panels.Opened(r)
+	h.useChanges = r.Panel == "changes"
+	if h.useChanges {
+		h.changes.Opened(r)
+	} else {
+		h.panels.Opened(r)
+	}
 	h.settle()
 }
 
@@ -166,8 +179,12 @@ func (h *harness) frame() {
 		}
 	}
 	env := h.env()
-	h.panels.Settle(env)
-	h.panels.Layout(gtx, env)
+	if h.useChanges {
+		h.changes.Layout(gtx, env)
+	} else {
+		h.panels.Settle(env)
+		h.panels.Layout(gtx, env)
+	}
 	root.Pop()
 	h.router.Frame(ops)
 	h.ax.End(h.t, gtx)

@@ -361,8 +361,8 @@ func TestViewIsFrozenWhilePrintInFlight(t *testing.T) {
 		t.Fatal("panel change after the print did not wait for a settled frame")
 	}
 	m = settleFrames(m)
-	if got := len(m.dockLines()); got != 15 {
-		t.Fatalf("dock with a list panel has %d rows, want 15", got)
+	if got := len(m.dockLines()); got != 16 {
+		t.Fatalf("dock with a list panel has %d rows, want 16", got)
 	}
 }
 

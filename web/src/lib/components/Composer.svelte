@@ -20,18 +20,27 @@ import {
 	slashCommands,
 } from "#lib/commands.ts";
 import AttachmentChips from "#lib/components/AttachmentChips.svelte";
-import CommandPalette from "#lib/components/CommandPalette.svelte";
 import CompletionList from "#lib/components/CompletionList.svelte";
 import FollowupQueue from "#lib/components/FollowupQueue.svelte";
+import SlashMenu from "#lib/components/SlashMenu.svelte";
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import { checkText, isBlank, newlinesToLF } from "#lib/text/validate.ts";
-import type { FileMatch, KeywordMatch } from "#lib/types.ts";
+import type {
+	FileMatch,
+	KeywordMatch,
+	ModelOption,
+	StatusInfo,
+} from "#lib/types.ts";
 
 const INTERRUPT_GUARD_MS = 2000;
 const FILE_SEARCH_DEBOUNCE_MS = 120;
 const FILE_LIMIT = 20;
+const APPROVAL_CHOICES = ["ask", "auto", "yolo"] as const;
+const SANDBOX_CHOICES = ["workspace-write", "off"] as const;
+
+type PickerKind = "effort" | "approval" | "sandbox";
 
 interface Mention {
 	readonly start: number;
@@ -56,11 +65,12 @@ interface Props {
 	history: readonly string[];
 	onEditFollowup: (index: number) => string | undefined;
 	onRemoveFollowup: (index: number) => void;
+	onSteerFollowup?: (index: number) => void;
 	onMatch?: (text: string) => Promise<readonly KeywordMatch[]>;
 	fileSearchRoot: string | null;
 	onFileSearch?: (query: string) => Promise<readonly FileMatch[]>;
 	onSend: (text: string, attachments: Attachments) => void;
-	onSteer: (text: string) => void;
+	onSteer: (text: string, attachments: Attachments) => void;
 	onFollowup: (text: string) => void;
 	onInterrupt: () => void;
 	threadOpen?: boolean;
@@ -71,6 +81,13 @@ interface Props {
 	acceptsImages?: boolean;
 	cwd?: string;
 	onShell?: (command: string) => Promise<ShellRun | null> | null;
+	status?: StatusInfo;
+	models?: readonly ModelOption[];
+	selectedModel?: string;
+	connected?: boolean;
+	onPickEffort?: (effort: string) => void;
+	onPickApproval?: (value: string) => void;
+	onPickSandbox?: (value: string) => void;
 }
 
 let {
@@ -80,6 +97,7 @@ let {
 	history,
 	onEditFollowup,
 	onRemoveFollowup,
+	onSteerFollowup,
 	onMatch,
 	fileSearchRoot,
 	onFileSearch,
@@ -95,6 +113,13 @@ let {
 	acceptsImages = true,
 	cwd = "",
 	onShell,
+	status,
+	models = [],
+	selectedModel = "",
+	connected = true,
+	onPickEffort,
+	onPickApproval,
+	onPickSandbox,
 }: Props = $props();
 let text = $state("");
 let error = $state("");
@@ -109,7 +134,31 @@ let guardTimer: ReturnType<typeof setTimeout> | undefined;
 let chips = $state<readonly Chip[]>([]);
 let nextChipId = 0;
 let pendingReads = 0;
+let openPicker = $state<PickerKind | null>(null);
+let pickerGroup = $state<HTMLElement>();
+let effortTrigger = $state<HTMLButtonElement>();
+let approvalTrigger = $state<HTMLButtonElement>();
+let sandboxTrigger = $state<HTMLButtonElement>();
 const interruptArmed = $derived(running && guardUntil > 0);
+const hasDraft = $derived(!isBlank(text) || chips.length > 0);
+const primaryMode = $derived<"send" | "stop" | "steer">(
+	!running ? "send" : hasDraft ? "steer" : "stop",
+);
+const primaryLabel = $derived(
+	primaryMode === "send" ? "Send" : primaryMode === "stop" ? "Stop" : "Steer",
+);
+const activeModel = $derived(
+	models.find((entry) => entry.id === status?.model),
+);
+const effortLevels = $derived(activeModel?.efforts ?? []);
+const currentEffort = $derived(
+	status?.effort ?? activeModel?.defaultEffort ?? null,
+);
+const showEffortPicker = $derived(
+	effortLevels.length >= 2 && currentEffort !== null,
+);
+const modelLabel = $derived(selectedModel || status?.model || "Choose a model");
+const pickerDisabled = $derived(!connected);
 const parsed = $derived(parseComposerText(text));
 const commandQuery = $derived(
 	parsed.kind === "command" && !parsed.query.includes(" ")
@@ -200,7 +249,102 @@ $effect(() => {
 	if (!running) disarm();
 });
 
+$effect(() => {
+	if (deciding || !connected) openPicker = null;
+});
+
 onDestroy(() => clearTimeout(guardTimer));
+
+function pickerTriggerOf(kind: PickerKind): HTMLButtonElement | undefined {
+	if (kind === "effort") return effortTrigger;
+	if (kind === "approval") return approvalTrigger;
+	return sandboxTrigger;
+}
+
+function closePicker(restoreFocus = false): void {
+	const current = openPicker;
+	openPicker = null;
+	if (restoreFocus && current !== null) {
+		pickerTriggerOf(current)?.focus();
+	}
+}
+
+function togglePicker(kind: PickerKind): void {
+	const next = openPicker === kind ? null : kind;
+	openPicker = next;
+	if (next === null) return;
+	void tick().then(() => {
+		const menu = pickerGroup?.querySelector<HTMLElement>('[role="menu"]');
+		const target =
+			menu?.querySelector<HTMLButtonElement>(
+				'[role="menuitemradio"][aria-checked="true"]',
+			) ?? menu?.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
+		target?.focus();
+	});
+}
+
+function chooseEffort(level: string): void {
+	closePicker(true);
+	onPickEffort?.(level);
+}
+
+function chooseApproval(value: string): void {
+	closePicker(true);
+	onPickApproval?.(value);
+}
+
+function chooseSandbox(value: string): void {
+	closePicker(true);
+	onPickSandbox?.(value);
+}
+
+function onPickerMenuKeydown(event: KeyboardEvent): void {
+	if (isImeKey(event)) return;
+	if (event.key === "Escape") {
+		event.preventDefault();
+		event.stopPropagation();
+		closePicker(true);
+		return;
+	}
+	if (event.key === "Tab") {
+		openPicker = null;
+		return;
+	}
+	if (
+		event.key !== "ArrowDown" &&
+		event.key !== "ArrowUp" &&
+		event.key !== "Home" &&
+		event.key !== "End"
+	) {
+		return;
+	}
+	const menu = event.currentTarget as HTMLElement;
+	const options = Array.from(
+		menu.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]'),
+	);
+	if (options.length === 0) return;
+	event.preventDefault();
+	const current = options.indexOf(document.activeElement as HTMLButtonElement);
+	let next = 0;
+	if (event.key === "Home") next = 0;
+	else if (event.key === "End") next = options.length - 1;
+	else if (event.key === "ArrowDown") {
+		next = current < 0 ? 0 : (current + 1) % options.length;
+	} else {
+		next =
+			current < 0
+				? options.length - 1
+				: (current - 1 + options.length) % options.length;
+	}
+	options[next]?.focus();
+}
+
+function onWindowPointerdown(event: PointerEvent): void {
+	if (openPicker === null) return;
+	const target = event.target;
+	if (target instanceof Node && pickerGroup?.contains(target)) return;
+	openPicker = null;
+}
 
 function pressEscape(): void {
 	if (!running) return;
@@ -216,6 +360,11 @@ function pressEscape(): void {
 function onWindowKeydown(event: KeyboardEvent): void {
 	if (event.key !== "Escape" || event.defaultPrevented || isImeKey(event))
 		return;
+	if (openPicker !== null) {
+		event.preventDefault();
+		closePicker(true);
+		return;
+	}
 	const focused = document.activeElement;
 	if (focused && focused !== document.body && !region?.contains(focused))
 		return;
@@ -446,6 +595,26 @@ function sendDraft(): void {
 	chips = [];
 }
 
+function steerDraft(): void {
+	const typed = messageText();
+	if (typed === null) return;
+	const attachments = attachmentsOf(chips);
+	if (
+		isBlank(typed) &&
+		attachments.texts.length === 0 &&
+		attachments.images.length === 0
+	) {
+		validText();
+		return;
+	}
+	if (refused([typed, ...attachments.texts])) return;
+	if (oversized(typed, attachments)) return;
+	error = "";
+	onSteer(typed, attachments);
+	clearDraft();
+	chips = [];
+}
+
 function runShell(command: string): void {
 	if (isBlank(command)) {
 		error = "Enter a command after !.";
@@ -473,10 +642,7 @@ function submitPrimary(): void {
 		return;
 	}
 	if (running) {
-		const value = validText();
-		if (value === null) return;
-		onSteer(value);
-		clearDraft();
+		steerDraft();
 		return;
 	}
 	sendDraft();
@@ -527,6 +693,9 @@ function recallNewer(): boolean {
 }
 
 function recallFromKey(event: KeyboardEvent): boolean {
+	if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+		return false;
+	}
 	const field = event.currentTarget as HTMLTextAreaElement;
 	if (field.selectionStart !== field.selectionEnd) return false;
 	if (event.key === "ArrowUp" && field.selectionStart === 0)
@@ -542,6 +711,17 @@ function recallFromKey(event: KeyboardEvent): boolean {
 function onKeydown(event: KeyboardEvent): void {
 	if (event.defaultPrevented) return;
 	if (isImeKey(event)) return;
+	if (
+		(event.metaKey || event.ctrlKey) &&
+		!event.altKey &&
+		!event.shiftKey &&
+		event.key === "ArrowUp" &&
+		followups.length > 0
+	) {
+		event.preventDefault();
+		editFollowup(followups.length - 1);
+		return;
+	}
 	if ((fileOpen || filePending) && onFileKey(event)) {
 		event.preventDefault();
 		return;
@@ -561,60 +741,236 @@ function onKeydown(event: KeyboardEvent): void {
 }
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} />
+<svelte:window onkeydown={onWindowKeydown} onpointerdown={onWindowPointerdown} />
 
 <section class="composer" class:deciding aria-label="Message composer" bind:this={region}>
 	<form
 		onsubmit={(event) => {
 			event.preventDefault();
+			if (primaryMode === "stop") {
+				onInterrupt();
+				return;
+			}
 			submitPrimary();
 		}}
 	>
-		<FollowupQueue items={followups} onEdit={editFollowup} onRemove={onRemoveFollowup} />
 		<label for="prompt">{parsed.kind === "shell" ? "Shell command" : "Message"}</label>
-		<textarea
-			bind:this={textarea}
-			id="prompt"
-			name="prompt"
-			rows={deciding ? 1 : 3}
-			bind:value={text}
-			disabled={disabled}
-			placeholder="Fix the failing test and verify the change"
-			aria-invalid={error ? "true" : "false"}
-			aria-describedby="composer-help composer-error"
-			role={completionId === undefined ? undefined : "combobox"}
-			aria-expanded={completionId === undefined ? undefined : "true"}
-			aria-controls={completionId}
-			aria-activedescendant={completionId === undefined ? undefined : `${completionId}-${activeCompletion}`}
-			onkeydown={onKeydown}
-			onpaste={onPaste}
-			{@attach clusterDeletion}
-			oninput={(event) => {
-				syncCaret(event.currentTarget);
-				browsing = null;
-				paletteClosed = false;
-				dismissedFileRoot = null;
-			}}
-			onkeyup={(event) => syncCaret(event.currentTarget)}
-			onclick={(event) => syncCaret(event.currentTarget)}
-		></textarea>
-		{#if paletteOpen}
-			<CommandPalette
-				id={paletteId}
-				field={textarea}
-				query={commandQuery ?? ""}
-				bind:active={paletteActive}
-				onOpen={openPanel}
-				onClose={() => (paletteClosed = true)}
+		<div class="composer-card-wrap">
+			{#if paletteOpen || fileOpen}
+				<div class="composer-popup">
+					{#if paletteOpen}
+						<SlashMenu
+							id={paletteId}
+							field={textarea}
+							query={commandQuery ?? ""}
+							bind:active={paletteActive}
+							onOpen={openPanel}
+							onClose={() => (paletteClosed = true)}
+						/>
+					{/if}
+					{#if fileOpen}
+						<CompletionList
+							id={fileListId}
+							label="Files"
+							items={fileItems}
+							active={fileActive}
+							onSelect={(index) => insertFile(shownFileMatches[index])}
+						/>
+					{/if}
+				</div>
+			{/if}
+			<FollowupQueue
+				items={followups}
+				{running}
+				onSteerNow={onSteerFollowup}
+				onEdit={editFollowup}
+				onRemove={onRemoveFollowup}
 			/>
-		{/if}
-		{#if fileOpen}
-			<CompletionList id={fileListId} label="Files" items={fileItems} active={fileActive} />
-		{/if}
-		<AttachmentChips {chips} onRemove={removeChip} />
-		{#if matches.length > 0}
-			<p class="keywords">Keywords: {matches.map((match) => match.word).join(", ")}</p>
-		{/if}
+			<div
+				class="composer-card"
+				class:has-queue={followups.length > 0}
+				data-invalid={error ? "true" : undefined}
+			>
+				<textarea
+					bind:this={textarea}
+					id="prompt"
+					name="prompt"
+					rows={deciding ? 1 : 3}
+					bind:value={text}
+					disabled={disabled}
+					placeholder="Fix the failing test and verify the change"
+					aria-invalid={error ? "true" : "false"}
+					aria-describedby="composer-help composer-error"
+					role={completionId === undefined ? undefined : "combobox"}
+					aria-expanded={completionId === undefined ? undefined : "true"}
+					aria-controls={completionId}
+					aria-activedescendant={completionId === undefined ? undefined : `${completionId}-${activeCompletion}`}
+					onkeydown={onKeydown}
+					onpaste={onPaste}
+					{@attach clusterDeletion}
+					oninput={(event) => {
+						syncCaret(event.currentTarget);
+						browsing = null;
+						paletteClosed = false;
+						dismissedFileRoot = null;
+					}}
+					onkeyup={(event) => syncCaret(event.currentTarget)}
+					onclick={(event) => syncCaret(event.currentTarget)}
+				></textarea>
+				<AttachmentChips {chips} onRemove={removeChip} />
+				{#if matches.length > 0}
+					<p class="keywords">Keywords: {matches.map((match) => match.word).join(", ")}</p>
+				{/if}
+				<div class="composer-bar">
+					{#if status !== undefined && !deciding}
+						<div class="composer-pickers" bind:this={pickerGroup}>
+							<button
+								type="button"
+								class="quiet"
+								disabled={pickerDisabled}
+								onclick={() => onOpenPanel?.("model")}
+							><span class="picker-text">Model · {modelLabel}</span></button>
+							{#if showEffortPicker}
+								<div class="picker-slot">
+									<button
+										bind:this={effortTrigger}
+										type="button"
+										class="quiet"
+										disabled={pickerDisabled}
+										aria-haspopup="menu"
+										aria-expanded={openPicker === "effort"}
+										onclick={() => togglePicker("effort")}
+									><span class="picker-text">Effort · {currentEffort}</span></button>
+									{#if openPicker === "effort"}
+										<div
+											class="picker-menu"
+											role="menu"
+											tabindex={-1}
+											aria-label="Choose effort"
+											onkeydown={onPickerMenuKeydown}
+										>
+											{#each effortLevels as level (level)}
+												<button
+													type="button"
+													class="quiet"
+													role="menuitemradio"
+													aria-checked={currentEffort === level}
+													onclick={() => chooseEffort(level)}
+												>
+													<span>{level}</span>
+													{#if currentEffort === level}
+														<span class="picker-mark" aria-hidden="true">✓</span>
+													{/if}
+												</button>
+											{/each}
+										</div>
+									{/if}
+								</div>
+							{/if}
+							<div class="picker-slot">
+								<button
+									bind:this={approvalTrigger}
+									type="button"
+									class="quiet"
+									disabled={pickerDisabled}
+									aria-haspopup="menu"
+									aria-expanded={openPicker === "approval"}
+									onclick={() => togglePicker("approval")}
+								><span class="picker-text">Approval · {status.approval}</span></button>
+								{#if openPicker === "approval"}
+									<div
+										class="picker-menu"
+										role="menu"
+										tabindex={-1}
+										aria-label="Choose approval"
+										onkeydown={onPickerMenuKeydown}
+									>
+										{#each APPROVAL_CHOICES as choice (choice)}
+											<button
+												type="button"
+												class="quiet"
+												role="menuitemradio"
+												aria-checked={status.approval === choice}
+												onclick={() => chooseApproval(choice)}
+											>
+												<span>{choice}</span>
+												{#if status.approval === choice}
+													<span class="picker-mark" aria-hidden="true">✓</span>
+												{/if}
+											</button>
+										{/each}
+									</div>
+								{/if}
+							</div>
+							<div class="picker-slot">
+								<button
+									bind:this={sandboxTrigger}
+									type="button"
+									class="quiet"
+									disabled={pickerDisabled}
+									aria-haspopup="menu"
+									aria-expanded={openPicker === "sandbox"}
+									onclick={() => togglePicker("sandbox")}
+								><span class="picker-text">Sandbox · {status.sandbox}</span></button>
+								{#if openPicker === "sandbox"}
+									<div
+										class="picker-menu"
+										role="menu"
+										tabindex={-1}
+										aria-label="Choose sandbox"
+										onkeydown={onPickerMenuKeydown}
+									>
+										{#each SANDBOX_CHOICES as choice (choice)}
+											<button
+												type="button"
+												class="quiet"
+												role="menuitemradio"
+												aria-checked={status.sandbox === choice}
+												onclick={() => chooseSandbox(choice)}
+											>
+												<span>{choice}</span>
+												{#if status.sandbox === choice}
+													<span class="picker-mark" aria-hidden="true">✓</span>
+												{/if}
+											</button>
+										{/each}
+									</div>
+								{/if}
+							</div>
+						</div>
+					{/if}
+					<div class="actions">
+						{#if running}
+							<button
+								class="quiet"
+								type="button"
+								disabled={disabled}
+								onclick={queueFollowup}
+								{@attach handoffFocus(() => textarea)}
+							>Queue follow-up</button>
+							{#if primaryMode === "steer"}
+								<button
+									class="quiet danger"
+									type="button"
+									disabled={disabled}
+									onclick={onInterrupt}
+									{@attach handoffFocus(() => textarea)}
+								>Stop</button>
+							{/if}
+						{/if}
+						<button
+							class={primaryMode === "stop"
+								? "quiet danger"
+								: primaryMode === "steer" || deciding || panelOpen || !threadOpen
+									? "quiet"
+									: "point"}
+							type="submit"
+							disabled={disabled}
+						>{primaryLabel}</button>
+					</div>
+				</div>
+			</div>
+		</div>
 		<div class="composer-meta">
 			<p id="composer-help">
 				{#if interruptArmed}
@@ -627,22 +983,14 @@ function onKeydown(event: KeyboardEvent): void {
 			</p>
 		</div>
 		<p id="composer-error" class="error" role="alert">{error}</p>
-
-		<div class="actions">
-			<button class={running || deciding || panelOpen || !threadOpen ? "quiet" : "point"} type="submit" disabled={disabled}>{running ? "Steer" : "Send"}</button>
-			{#if running}
-				<button type="button" disabled={disabled} onclick={queueFollowup} {@attach handoffFocus(() => textarea)}>Queue follow-up</button>
-				<button class="quiet danger" type="button" disabled={disabled} onclick={onInterrupt} {@attach handoffFocus(() => textarea)}>Interrupt</button>
-			{/if}
-		</div>
 	</form>
 </section>
 
 <style>
 	.composer {
-		border-block-start: 1px solid var(--line);
+		border-block-start: var(--border-width) solid var(--line);
 		background: var(--surface);
-		padding: var(--space-4) var(--space-6) var(--space-6);
+		padding: var(--space-3) var(--space-6) var(--space-4);
 	}
 
 	form {
@@ -654,32 +1002,111 @@ function onKeydown(event: KeyboardEvent): void {
 		display: block;
 		margin-block-end: var(--space-2);
 		font-size: var(--size-small);
-		font-weight: 650;
+		font-weight: var(--weight-strong);
+	}
+
+	.composer-card-wrap {
+		position: relative;
+	}
+
+	.composer-popup {
+		position: absolute;
+		inset-inline: 0;
+		inset-block-end: calc(100% + var(--space-2));
+		z-index: 12;
+	}
+
+	.composer-card {
+		border: var(--border-width) solid var(--strong);
+		border-radius: var(--radius-card);
+		background: var(--canvas);
+		transition: border-color var(--motion-quick) ease;
+	}
+
+	.composer-card.has-queue {
+		border-radius: 0 0 var(--radius-card) var(--radius-card);
+	}
+
+	.composer-card:focus-within {
+		border-color: var(--accent-text);
+	}
+
+	.composer-card[data-invalid="true"] {
+		border-color: var(--failed-text);
 	}
 
 	textarea {
 		display: block;
 		width: 100%;
-		min-height: 6rem;
+		min-height: 5rem;
 		max-height: 16rem;
 		resize: vertical;
-		border: 1px solid var(--strong);
-		border-radius: 14px;
-		background: var(--canvas);
+		border: 0;
+		border-radius: var(--radius-card) var(--radius-card) 0 0;
+		background: transparent;
 		color: var(--text);
 		caret-color: var(--accent-text);
-		padding: var(--space-3);
+		padding: var(--space-3) var(--space-3) var(--space-2);
 		line-height: 1.5;
 	}
 
-	textarea[aria-invalid="true"] {
-		border-color: var(--failed-text);
+	.composer-card :global(.chips) {
+		padding-inline: var(--space-3);
 	}
 
 	.keywords {
-		margin: var(--space-2) 0 0;
+		margin: var(--space-2) var(--space-3) 0;
 		color: var(--dim);
 		font-size: var(--size-caption);
+	}
+
+	.composer-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		border-block-start: var(--border-width) solid var(--line);
+		padding: var(--space-2) var(--space-3);
+	}
+
+	.composer-pickers {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-1);
+		min-width: 0;
+	}
+
+	.picker-slot {
+		position: relative;
+	}
+
+	.picker-text {
+		max-width: 12rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.picker-menu {
+		position: absolute;
+		inset-inline-start: 0;
+		inset-block-end: calc(100% + var(--space-1));
+		z-index: 14;
+		display: grid;
+		justify-items: stretch;
+		gap: 2px;
+		min-width: 10rem;
+		border: var(--border-width) solid var(--strong);
+		border-radius: var(--radius-control);
+		background: var(--surface);
+		padding: var(--space-1);
+	}
+
+	.picker-mark {
+		margin-inline-start: var(--space-2);
+		color: var(--accent-text);
 	}
 
 	.composer-meta {
@@ -705,8 +1132,8 @@ function onKeydown(event: KeyboardEvent): void {
 		display: flex;
 		align-items: center;
 		flex-wrap: wrap;
-		gap: var(--space-3);
-		margin-block-start: var(--space-3);
+		gap: var(--space-2);
+		margin-inline-start: auto;
 	}
 
 	.composer.deciding {
@@ -729,14 +1156,40 @@ function onKeydown(event: KeyboardEvent): void {
 		margin-block-end: var(--space-1);
 	}
 
-	.deciding .actions {
-		gap: var(--space-2);
-		margin-block-start: var(--space-2);
+	.deciding .composer-bar {
+		padding: var(--space-1) var(--space-2);
 	}
 
 	@media (max-width: 40rem) {
 		.composer {
-			padding: var(--space-3) var(--space-4) var(--space-4);
+			padding: var(--space-2) var(--space-4);
+		}
+
+		label {
+			margin-block-end: var(--space-1);
+		}
+
+		textarea {
+			min-height: 4rem;
+			padding: var(--space-2) var(--space-3);
+		}
+
+		.composer-bar {
+			padding: var(--space-1) var(--space-2);
+			gap: var(--space-1);
+		}
+
+		.picker-text {
+			max-width: 6.75rem;
+		}
+
+		.composer-meta p {
+			margin-block-start: var(--space-1);
+		}
+
+		.error:empty {
+			min-height: 0;
+			margin: 0;
 		}
 
 		.actions {

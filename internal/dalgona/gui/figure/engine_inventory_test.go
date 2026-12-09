@@ -140,7 +140,7 @@ func emittedInventory(t *testing.T) []string {
 			if err != nil {
 				t.Fatalf("%s corpus %d is not well-formed XML: %v", c.kind, i, err)
 			}
-			if _, err := DecodeSVG(out.svg, DecodeOptions{Profile: profile, Scale: 1, XHeight: labelXHeight, overlays: out.overlays}); err != nil {
+			if _, err := DecodeSVG(out.svg, DecodeOptions{Profile: profile, Scale: 1, XHeight: labelXHeight, Overlays: out.overlays}); err != nil {
 				t.Errorf("the decoder rejects %s corpus %d: %v", c.kind, i, err)
 			}
 		}

@@ -12,6 +12,7 @@ func escOnCard(t *testing.T, m model, caller *fakeCaller, request string) (model
 	t.Helper()
 	answer := make(chan requestAnswer, 1)
 	m, _ = drive(t, m, serverRequestMsg{method: "item/commandExecution/requestApproval", params: []byte(request), answer: answer})
+	m = armModel(m)
 	m, command := drive(t, m, press(tea.KeyEscape, 0, ""))
 	select {
 	case got := <-answer:

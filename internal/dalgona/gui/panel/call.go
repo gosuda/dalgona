@@ -182,6 +182,26 @@ func threadTitle(t *state.ThreadView) string {
 	return "Untitled thread"
 }
 
+func ThreadContext(v *state.View, thread state.ThreadKey) string {
+	if thread.Thread == "" {
+		return ""
+	}
+	t, _ := v.Thread(thread)
+	return "Thread: " + threadTitle(t) + " on " + endpointName(v, thread.Endpoint)
+}
+
+func EndpointContext(v *state.View, id client.EndpointID) string {
+	if id == "" {
+		return ""
+	}
+	ep, ok := endpointView(v, id)
+	name := endpointName(v, id)
+	if !ok || ep.Phase == client.PhaseConnected {
+		return "Endpoint: " + name
+	}
+	return "Endpoint: " + name + " · " + phaseWord(ep.Phase)
+}
+
 func decodeCall[T any](v state.CallView) (T, error) {
 	if v.State != state.CallSucceeded {
 		var zero T

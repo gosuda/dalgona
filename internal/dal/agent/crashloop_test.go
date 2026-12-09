@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 )
 
@@ -114,9 +115,23 @@ func (h *harness) crashAfterBoot(entry bootEntry, boot int) {
 		h.t.Fatalf("boot %d: open returned with turn.recovery attempts %v, want %v", boot, got, want)
 	}
 	h.waitRequests(boot)
-	if err := host.Close(); err != nil {
-		h.t.Fatalf("boot %d: close: %v", boot, err)
+	h.crashHost(host)
+}
+
+func (h *harness) crashHost(host *Host) {
+	h.t.Helper()
+	if err := h.journal.Close(); err != nil {
+		h.t.Fatalf("close journal: %v", err)
 	}
+	if err := host.Close(); err != nil {
+		h.t.Fatalf("close host: %v", err)
+	}
+	store, err := journal.Open(h.home)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	h.t.Cleanup(func() { _ = store.Close() })
+	h.journal, h.cfg.Journal = store, store
 }
 
 func (h *harness) requireAbandoned() {
@@ -157,9 +172,7 @@ func (h *harness) crashNewTurn(host *Host, thread *Thread) {
 	h.t.Helper()
 	h.submit(thread, "again")
 	h.waitRequests(4)
-	if err := host.Close(); err != nil {
-		h.t.Fatal(err)
-	}
+	h.crashHost(host)
 }
 
 func (h *harness) bootNewTurn(entry bootEntry) (*Host, string) {

@@ -8,10 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 )
 
-var errNotRegular = errors.New("not a regular file")
+var errNotRegular = fsutil.ErrNotRegular
 
 type rootPin struct {
 	root    *os.Root
@@ -28,7 +29,7 @@ func pinRoot(env tool.Env, display, absolute string) (*rootPin, error) {
 	if !tool.IsLocalRunner(env.Runner) {
 		return nil, nil
 	}
-	root, err := os.OpenRoot(env.Cwd)
+	root, err := fsutil.OpenRootDir(env.Cwd)
 	if err != nil {
 		return nil, fmt.Errorf("patch: cannot hold %s: %w", env.Cwd, err)
 	}
@@ -132,38 +133,18 @@ func (p *rootPin) mkdirChain(display string, perm fs.FileMode) error {
 }
 
 func (p *rootPin) writeFileAt(base string, data []byte, perm fs.FileMode) error {
-	file, err := p.root.OpenFile(base, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm.Perm())
-	if err != nil {
-		return fmt.Errorf("patch: create %s: %w", base, err)
-	}
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
+	if err := fsutil.WriteExclusiveRoot(p.root, base, data, perm); err != nil {
 		return fmt.Errorf("patch: write %s: %w", base, err)
 	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("patch: sync %s: %w", base, err)
-	}
-	if err := file.Chmod(perm); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("patch: set mode on %s: %w", base, err)
-	}
-	return file.Close()
+	return nil
 }
 
 func (p *rootPin) readFileAt(base string) ([]byte, error) {
-	info, err := p.root.Lstat(base)
+	data, err := fsutil.ReadRegularRoot(p.root, base)
 	if err != nil {
-		return nil, fmt.Errorf("patch: read %s: %w", base, err)
-	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		return nil, symlinkRefusal(base)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("patch: read %s: %w", base, errNotRegular)
-	}
-	data, err := p.root.ReadFile(base)
-	if err != nil {
+		if errors.Is(err, fsutil.ErrSymlink) {
+			return nil, symlinkRefusal(base)
+		}
 		return nil, fmt.Errorf("patch: read %s: %w", base, err)
 	}
 	return data, nil
@@ -196,35 +177,8 @@ func (p *rootPin) leafExistsAfterChain(base, display string) (bool, error) {
 	return pin.leafExists(base)
 }
 
-type pinFileOps interface {
-	writeFileAt(base string, data []byte, perm fs.FileMode) error
-	renameFileAt(oldBase, newBase string) error
-	unlinkFileAt(base string) error
-}
-
-func publishOverPin(p pinFileOps, base string, data []byte, perm fs.FileMode) error {
-	suffix, err := tempSuffix()
-	if err != nil {
-		return err
-	}
-	temp := base + ".dalgona-publish-" + suffix
-	if err := p.writeFileAt(temp, data, perm); err != nil {
-		_ = p.unlinkFileAt(temp)
-		return err
-	}
-	if err := p.renameFileAt(temp, base); err != nil {
-		_ = p.unlinkFileAt(temp)
-		return err
-	}
-	return nil
-}
-
-func (p *rootPin) publishOver(base string, data []byte, perm fs.FileMode) error {
-	return publishOverPin(p, base, data, perm)
-}
-
 func (p *rootPin) renameFileAt(oldBase, newBase string) error {
-	if err := replaceInRoot(p.root, oldBase, newBase); err != nil {
+	if err := fsutil.ReplaceInRoot(p.root, oldBase, newBase); err != nil {
 		return fmt.Errorf("patch: rename %s: %w", newBase, err)
 	}
 	return nil

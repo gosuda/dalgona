@@ -10,15 +10,57 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/gosuda/dalgona/internal/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 )
 
-type Editor struct {
-	style Style
+type MagicResponse struct {
+	Message    model.Message
+	StopReason string
 }
 
-func New(style string) tool.Editor {
-	return Editor{style: canonicalStyle(style)}
+type MagicCompleter interface {
+	Complete(ctx context.Context, threadModel, workdir string, req model.Request) (MagicResponse, error)
+}
+
+type config struct {
+	magic       MagicCompleter
+	threadModel string
+}
+
+type Option func(*config)
+
+func WithMagicCompleter(completer MagicCompleter) Option {
+	return func(c *config) {
+		c.magic = completer
+	}
+}
+
+func WithThreadModel(modelID string) Option {
+	return func(c *config) {
+		c.threadModel = modelID
+	}
+}
+
+type Editor struct {
+	style       Style
+	magic       MagicCompleter
+	threadModel string
+}
+
+func New(style string, opts ...Option) tool.Editor {
+	var cfg config
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	return Editor{style: canonicalStyle(style), magic: cfg.magic, threadModel: cfg.threadModel}
+}
+
+func (e Editor) WithStyle(style string) tool.Editor {
+	e.style = canonicalStyle(style)
+	return e
 }
 
 func (e Editor) Spec() tool.Spec { return specFor(e.style) }
@@ -46,38 +88,52 @@ func (e Editor) Plan(ctx context.Context, call tool.Call, env tool.Env) (tool.Pl
 }
 
 func (e Editor) plan(ctx context.Context, call tool.Call, env tool.Env) (tool.Plan, error) {
-	input, err := payload(e.style, call.Args)
-	if err != nil {
-		return tool.Plan{}, parseError(e.style, err)
-	}
-	if len(input) > 8<<20 {
-		return tool.Plan{}, reasoned(tool.ReasonResourceLimit, errors.New("patch: input is over 8 MiB; split the change into several calls"))
-	}
-	edits, err := parseCall(e.style, input)
+	edits, err := e.prepareEdits(call.Args, env.Masker)
 	if err != nil {
 		return tool.Plan{}, err
 	}
-	if env.Masker != nil {
-		if unmaskErr := unmaskEdits(edits, env.Masker.UnmaskStrict); unmaskErr != nil {
-			return tool.Plan{}, reasoned(tool.ReasonPermissionDenied, fmt.Errorf("patch: secret placeholder cannot be restored: %w", unmaskErr))
-		}
-	}
-	if len(edits) == 0 || len(edits) > 64 {
-		return tool.Plan{}, reasoned(tool.ReasonResourceLimit, errors.New("patch: a payload may hold 1 to 64 edits; split the change into several calls"))
-	}
-	batch, err := stage(ctx, e.style, edits, env)
+	batch, err := e.stageEdits(ctx, edits, env)
 	if err != nil {
 		return tool.Plan{}, err
 	}
-	files := batch.changes()
 	return tool.Plan{
-		Files:          files,
+		Files:          batch.changes(),
 		RequestedPaths: batch.requestedPaths(edits),
 		Apply: func(ctx context.Context) (tool.Result, error) {
 			return applyBatch(ctx, env, batch)
 		},
 		Discard: batch.closePins,
 	}, nil
+}
+
+func (e Editor) prepareEdits(args jsontext.Value, masker tool.Masker) ([]edit, error) {
+	input, err := payload(e.style, args)
+	if err != nil {
+		return nil, parseError(e.style, err)
+	}
+	if len(input) > 8<<20 {
+		return nil, reasoned(tool.ReasonResourceLimit, errors.New("patch: input is over 8 MiB; split the change into several calls"))
+	}
+	edits, err := parseCall(e.style, input)
+	if err != nil {
+		return nil, err
+	}
+	if masker != nil {
+		if unmaskErr := unmaskEdits(edits, masker.UnmaskStrict); unmaskErr != nil {
+			return nil, reasoned(tool.ReasonPermissionDenied, fmt.Errorf("patch: secret placeholder cannot be restored: %w", unmaskErr))
+		}
+	}
+	if len(edits) == 0 || len(edits) > 64 {
+		return nil, reasoned(tool.ReasonResourceLimit, errors.New("patch: a payload may hold 1 to 64 edits; split the change into several calls"))
+	}
+	return edits, nil
+}
+
+func (e Editor) stageEdits(ctx context.Context, edits []edit, env tool.Env) (stagedBatch, error) {
+	if e.style == Magic {
+		return e.stageMagic(ctx, edits, env)
+	}
+	return stage(ctx, e.style, edits, env)
 }
 
 const (
@@ -187,6 +243,8 @@ func parse(style Style, input string) ([]edit, error) {
 		return parseHashline(input, style)
 	case ApplyPatch:
 		return parseApplyPatch(input)
+	case Magic:
+		return parseMagic(input)
 	default:
 		return nil, fmt.Errorf("patch: unknown edit style %q", style)
 	}

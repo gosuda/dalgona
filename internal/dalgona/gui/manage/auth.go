@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -15,16 +16,12 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const (
-	flowAPIKey         = "apiKey"
-	flowBrowser        = "browserCallback"
-	flowManual         = "manualCode"
-	flowDevice         = "deviceCode"
-	flowCursor         = "cursorDeepLink"
 	authPollInterval   = 2 * time.Second
 	apiKeyLimitBytes   = 4096
 	authCodeLimitBytes = 16384
@@ -37,45 +34,45 @@ var (
 
 func callbackMode(flow string) string {
 	switch flow {
-	case flowBrowser:
-		return "backendLoopback"
-	case flowManual:
-		return "manualPaste"
-	case flowDevice:
-		return "device"
+	case rpc.AuthFlowBrowserCallback:
+		return rpc.AuthCallbackLoopback
+	case rpc.AuthFlowManualCode:
+		return rpc.AuthCallbackManual
+	case rpc.AuthFlowDeviceCode:
+		return rpc.AuthCallbackDevice
 	}
 	return ""
 }
 
 func flowLabel(flow string) string {
 	switch flow {
-	case flowAPIKey:
+	case rpc.AuthFlowAPIKey:
 		return "API key"
-	case flowBrowser:
+	case rpc.AuthFlowBrowserCallback:
 		return "Browser sign-in"
-	case flowManual:
+	case rpc.AuthFlowManualCode:
 		return "Paste the redirect or code"
-	case flowDevice:
+	case rpc.AuthFlowDeviceCode:
 		return "Device code"
-	case flowCursor:
+	case rpc.AuthFlowCursorDeepLink:
 		return "Cursor handoff"
 	}
 	return flow
 }
 
 func terminalAuthState(s string) bool {
-	return s == "succeeded" || s == "failed" || s == "cancelled" || s == "expired"
+	return s == rpc.AuthStateSucceeded || s == rpc.AuthStateFailed || s == rpc.AuthStateCancelled || s == rpc.AuthStateExpired
 }
 
 type authFlow struct {
-	target     authTarget
+	target     rpc.AuthTarget
 	name       string
-	desc       *authDescriptor
+	desc       *rpc.AuthDescriptor
 	loading    bool
 	loaded     bool
 	loadErr    error
 	epoch      uint64
-	status     *authStatus
+	status     *rpc.AuthStatus
 	flow       string
 	start      mutation
 	submitOp   mutation
@@ -100,7 +97,7 @@ func newAuthFlow() *authFlow {
 	return &authFlow{input: newField(authCodePolicy, false), keyInput: newField(apiKeyPolicy, true)}
 }
 
-func (a *authFlow) bind(target authTarget, name string) {
+func (a *authFlow) bind(target rpc.AuthTarget, name string) {
 	a.target, a.name = target, name
 	a.epoch++
 	a.desc, a.loading, a.loaded, a.loadErr, a.status, a.flow, a.polling = nil, false, false, nil, nil, "", false
@@ -114,8 +111,8 @@ func (a *authFlow) load(h *Hub, work *tasks, b binding, thread string) {
 	a.loading, a.loadErr = true, nil
 	epoch := a.epoch
 	work.spawn(func() func() {
-		var res authProviders
-		err := h.call(b, metadataDeadline, methodAuthProviders, threadOnly{ThreadID: thread}, &res)
+		var res rpc.AuthProvidersResponse
+		err := h.call(b, metadataDeadline, rpc.MethodAuthProviders, rpc.AuthProvidersParams{ThreadID: thread}, &res)
 		return func() {
 			if a.epoch != epoch {
 				return
@@ -130,7 +127,7 @@ func (a *authFlow) load(h *Hub, work *tasks, b binding, thread string) {
 	})
 }
 
-func sameTarget(x, y authTarget) bool {
+func sameTarget(x, y rpc.AuthTarget) bool {
 	return x.Kind == y.Kind && x.ID == y.ID && x.Name == y.Name
 }
 
@@ -138,7 +135,7 @@ func (a *authFlow) offered(kind client.EndpointKind) []string {
 	if a.desc == nil {
 		return nil
 	}
-	return slices.DeleteFunc(slices.Clone(a.desc.Flows), func(f string) bool { return f == flowBrowser && kind != client.EndpointLocal })
+	return slices.DeleteFunc(slices.Clone(a.desc.Flows), func(f string) bool { return f == rpc.AuthFlowBrowserCallback && kind != client.EndpointLocal })
 }
 
 func (a *authFlow) active() bool {
@@ -146,15 +143,16 @@ func (a *authFlow) active() bool {
 }
 
 type authWork struct {
-	hub  *Hub
-	work *tasks
-	view *state.View
-	bind binding
+	hub   *Hub
+	work  *tasks
+	view  *state.View
+	bind  binding
+	frame *panel.Frame
 }
 
 func (a *authFlow) update(gtx layout.Context, w authWork, kind client.EndpointKind) {
-	a.input.update(gtx)
-	a.keyInput.update(gtx)
+	a.input.update(gtx, w.frame)
+	a.keyInput.update(gtx, w.frame)
 	a.updateChoice(gtx, w, kind)
 	a.updateRetry(gtx, w)
 	a.updateSubmit(gtx, w)
@@ -170,7 +168,7 @@ func (a *authFlow) update(gtx layout.Context, w authWork, kind client.EndpointKi
 
 func (a *authFlow) acceptReceipt(h *Hub, work *tasks, b binding) func(jsontext.Value) {
 	return func(raw jsontext.Value) {
-		var st authStatus
+		var st rpc.AuthStatus
 		if json.Unmarshal(raw, &st) == nil {
 			a.accept(h, work, b, st)
 		}
@@ -201,10 +199,10 @@ func (a *authFlow) submittable() bool {
 		return false
 	}
 	switch a.flow {
-	case flowAPIKey:
-		return a.status.State == "awaitingInput"
-	case flowManual:
-		return a.status.State == "awaitingInput" || a.status.State == "waiting"
+	case rpc.AuthFlowAPIKey:
+		return a.status.State == rpc.AuthStateAwaitingInput
+	case rpc.AuthFlowManualCode:
+		return a.status.State == rpc.AuthStateAwaitingInput || a.status.State == rpc.AuthStateWaiting
 	}
 	return false
 }
@@ -235,23 +233,23 @@ func (h *Hub) browse(url string) error {
 }
 
 func (a *authFlow) awaitingInput() bool {
-	return a.status != nil && a.status.State == "awaitingInput"
+	return a.status != nil && a.status.State == rpc.AuthStateAwaitingInput
 }
 
 func (a *authFlow) challengeURL() string {
 	if a.status == nil || a.status.Challenge == nil || terminalAuthState(a.status.State) {
 		return ""
 	}
-	return cmpOr(a.status.Challenge.AuthorizationURL, a.status.Challenge.VerificationURL)
+	return cmp.Or(a.status.Challenge.AuthorizationURL, a.status.Challenge.VerificationURL)
 }
 
 func (a *authFlow) begin(h *Hub, work *tasks, b binding, flow string) {
 	a.flow, a.status, a.browseErr, a.cancelErr = flow, nil, nil, nil
-	id := a.start.begin(methodAuthStart, b, true)
-	params := authStartParams{Target: a.target, Flow: flow, CallbackMode: callbackMode(flow), OperationID: id}
+	id := a.start.begin(rpc.MethodAuthStart, b, true)
+	params := rpc.AuthStartParams{Target: a.target, Flow: flow, CallbackMode: callbackMode(flow), OperationID: id}
 	work.spawn(func() func() {
-		var st authStatus
-		err := h.call(b, metadataDeadline, methodAuthStart, params, &st)
+		var st rpc.AuthStatus
+		err := h.call(b, metadataDeadline, rpc.MethodAuthStart, params, &st)
 		return func() {
 			if a.start.id != id {
 				return
@@ -264,9 +262,9 @@ func (a *authFlow) begin(h *Hub, work *tasks, b binding, flow string) {
 	})
 }
 
-func (a *authFlow) accept(h *Hub, work *tasks, b binding, st authStatus) {
+func (a *authFlow) accept(h *Hub, work *tasks, b binding, st rpc.AuthStatus) {
 	a.status = &st
-	if a.flow == flowBrowser && st.Challenge != nil && st.Challenge.AuthorizationURL != "" {
+	if a.flow == rpc.AuthFlowBrowserCallback && st.Challenge != nil && st.Challenge.AuthorizationURL != "" {
 		if a.browsedTx != st.TransactionID || a.browsedURL != st.Challenge.AuthorizationURL {
 			a.browsedTx, a.browsedURL = st.TransactionID, st.Challenge.AuthorizationURL
 			a.browseErr = h.browse(st.Challenge.AuthorizationURL)
@@ -276,7 +274,7 @@ func (a *authFlow) accept(h *Hub, work *tasks, b binding, st authStatus) {
 		a.finished(h, work, b)
 		return
 	}
-	if st.State != "awaitingInput" && !a.polling {
+	if st.State != rpc.AuthStateAwaitingInput && !a.polling {
 		a.poll(h, work, b, st.TransactionID)
 	}
 }
@@ -292,8 +290,8 @@ func (a *authFlow) poll(h *Hub, work *tasks, b binding, transaction string) {
 		case <-h.ctx.Done():
 			return nil
 		}
-		var st authStatus
-		err := h.call(b, metadataDeadline, methodAuthStatus, authTransaction{TransactionID: transaction}, &st)
+		var st rpc.AuthStatus
+		err := h.call(b, metadataDeadline, rpc.MethodAuthStatus, rpc.AuthTransactionParams{TransactionID: transaction}, &st)
 		return func() {
 			if a.epoch != epoch || a.status == nil || a.status.TransactionID != transaction {
 				return
@@ -311,29 +309,29 @@ func (a *authFlow) poll(h *Hub, work *tasks, b binding, transaction string) {
 func (a *authFlow) finished(h *Hub, work *tasks, b binding) {
 	a.input.set("")
 	a.keyInput.set("")
-	if a.status.State == "succeeded" {
+	if a.status.State == rpc.AuthStateSucceeded {
 		a.load(h, work, b, a.target.ThreadID)
 	}
 }
 
 func (a *authFlow) send(h *Hub, work *tasks, b binding) {
-	response := authResponse{Kind: "authorizationCode", Value: a.input.text()}
+	response := rpc.AuthResponse{Kind: rpc.AuthResponseAuthorizationCode, Value: a.input.text()}
 	switch {
-	case a.flow == flowAPIKey:
-		response = authResponse{Kind: "apiKey", Value: a.keyInput.text()}
+	case a.flow == rpc.AuthFlowAPIKey:
+		response = rpc.AuthResponse{Kind: rpc.AuthResponseAPIKey, Value: a.keyInput.text()}
 	case looksLikeURL(a.input.text()):
-		response.Kind = "redirectUrl"
+		response.Kind = rpc.AuthResponseRedirectURL
 	}
 	if textinput.VisuallyBlank(response.Value) {
 		a.submitOp.state, a.submitOp.err = outcomeFailed, fmt.Errorf("enter the %s first", flowLabel(a.flow))
 		return
 	}
-	id := a.submitOp.begin(methodAuthSubmit, b, true)
+	id := a.submitOp.begin(rpc.MethodAuthSubmit, b, true)
 	transaction := a.status.TransactionID
-	params := authSubmitParams{TransactionID: transaction, Response: response, OperationID: id}
+	params := rpc.AuthSubmitParams{TransactionID: transaction, Response: response, OperationID: id}
 	work.spawn(func() func() {
-		var st authStatus
-		err := h.call(b, metadataDeadline, methodAuthSubmit, params, &st)
+		var st rpc.AuthStatus
+		err := h.call(b, metadataDeadline, rpc.MethodAuthSubmit, params, &st)
 		return func() {
 			if a.submitOp.id != id {
 				return
@@ -353,10 +351,8 @@ func looksLikeURL(s string) bool {
 func (a *authFlow) abort(h *Hub, work *tasks, b binding) {
 	transaction := a.status.TransactionID
 	work.spawn(func() func() {
-		var res struct {
-			Status string `json:"status"`
-		}
-		err := h.call(b, metadataDeadline, methodAuthCancel, authTransaction{TransactionID: transaction}, &res)
+		var res rpc.AuthCancelResponse
+		err := h.call(b, metadataDeadline, rpc.MethodAuthCancel, rpc.AuthTransactionParams{TransactionID: transaction}, &res)
 		return func() {
 			if a.status == nil || a.status.TransactionID != transaction {
 				return
@@ -366,13 +362,13 @@ func (a *authFlow) abort(h *Hub, work *tasks, b binding) {
 				return
 			}
 			switch res.Status {
-			case "completed":
+			case rpc.AuthCancelCompleted:
 				a.resolveCancelled(h, work, b, transaction)
-			case "notFound":
-				a.status.State = "cancelled"
+			case rpc.AuthCancelNotFound:
+				a.status.State = rpc.AuthStateCancelled
 				a.finished(h, work, b)
 			default:
-				a.status.State = "cancelled"
+				a.status.State = rpc.AuthStateCancelled
 				a.finished(h, work, b)
 			}
 		}
@@ -381,8 +377,8 @@ func (a *authFlow) abort(h *Hub, work *tasks, b binding) {
 
 func (a *authFlow) resolveCancelled(h *Hub, work *tasks, b binding, transaction string) {
 	work.spawn(func() func() {
-		var st authStatus
-		err := h.call(b, metadataDeadline, methodAuthStatus, authTransaction{TransactionID: transaction}, &st)
+		var st rpc.AuthStatus
+		err := h.call(b, metadataDeadline, rpc.MethodAuthStatus, rpc.AuthTransactionParams{TransactionID: transaction}, &st)
 		return func() {
 			if a.status == nil || a.status.TransactionID != transaction {
 				return
@@ -397,10 +393,10 @@ func (a *authFlow) resolveCancelled(h *Hub, work *tasks, b binding, transaction 
 }
 
 func (a *authFlow) signOut(h *Hub, work *tasks, b binding) {
-	id := a.logoutOp.begin(methodAuthLogout, b, true)
-	params := authLogoutParams{Target: a.target, OperationID: id}
+	id := a.logoutOp.begin(rpc.MethodAuthLogout, b, true)
+	params := rpc.AuthTargetParams{Target: a.target, OperationID: id}
 	work.spawn(func() func() {
-		err := h.call(b, metadataDeadline, methodAuthLogout, params, nil)
+		err := h.call(b, metadataDeadline, rpc.MethodAuthLogout, params, nil)
 		return func() {
 			if a.logoutOp.id != id {
 				return
@@ -434,7 +430,7 @@ func (a *authFlow) account() string {
 	if !a.desc.SignedIn {
 		return a.desc.DisplayName + ": not signed in."
 	}
-	return a.desc.DisplayName + ": signed in as " + cmpOr(a.desc.AccountLabel, "an unnamed account") + "."
+	return a.desc.DisplayName + ": signed in as " + cmp.Or(a.desc.AccountLabel, "an unnamed account") + "."
 }
 
 func (a *authFlow) actions() []action {
@@ -479,7 +475,7 @@ func (a *authFlow) progress(env scene) []layout.Widget {
 	if a.cancelErr != nil {
 		out = append(out, sayer(env, toneFailed, "Cancel failed: "+explain(a.cancelErr)))
 	}
-	if a.awaitingInput() || a.flow == flowManual && !terminalAuthState(a.status.State) {
+	if a.awaitingInput() || a.flow == rpc.AuthFlowManualCode && !terminalAuthState(a.status.State) {
 		out = append(out, a.inputWidgets(env)...)
 	}
 	return out
@@ -487,7 +483,7 @@ func (a *authFlow) progress(env scene) []layout.Widget {
 
 func (a *authFlow) inputWidgets(env scene) []layout.Widget {
 	f, label := a.input, "Redirect URL or authorization code"
-	if a.flow == flowAPIKey {
+	if a.flow == rpc.AuthFlowAPIKey {
 		f, label = a.keyInput, "API key"
 	}
 	return []layout.Widget{
@@ -496,7 +492,7 @@ func (a *authFlow) inputWidgets(env scene) []layout.Widget {
 	}
 }
 
-func challengeWidgets(env scene, c *authChallenge, browse *widget.Clickable) []layout.Widget {
+func challengeWidgets(env scene, c *rpc.AuthChallenge, browse *widget.Clickable) []layout.Widget {
 	out := []layout.Widget{}
 	if c.Prompt != "" {
 		out = append(out, sayer(env, toneBody, c.Prompt))
@@ -504,7 +500,7 @@ func challengeWidgets(env scene, c *authChallenge, browse *widget.Clickable) []l
 	if c.UserCode != "" {
 		out = append(out, sayer(env, toneCode, "Code: "+c.UserCode))
 	}
-	if url := cmpOr(c.AuthorizationURL, c.VerificationURL); url != "" {
+	if url := cmp.Or(c.AuthorizationURL, c.VerificationURL); url != "" {
 		out = append(out, sayer(env, toneCode, url), buttons(env, action{click: browse, label: "Open in browser", variant: secondary}))
 	}
 	if c.ExpiresAt != "" {
@@ -515,44 +511,36 @@ func challengeWidgets(env scene, c *authChallenge, browse *widget.Clickable) []l
 
 func authTone(state string) tone {
 	switch state {
-	case "failed", "expired":
+	case rpc.AuthStateFailed, rpc.AuthStateExpired:
 		return toneFailed
-	case "succeeded":
+	case rpc.AuthStateSucceeded:
 		return toneAdded
 	}
 	return toneDim
 }
 
-func authStateText(st authStatus) string {
+func authStateText(st rpc.AuthStatus) string {
 	switch st.State {
-	case "awaitingInput":
+	case rpc.AuthStateAwaitingInput:
 		return "Waiting for your input."
-	case "waiting":
+	case rpc.AuthStateWaiting:
 		return "Waiting for the sign-in to complete…"
-	case "exchanging":
+	case rpc.AuthStateExchanging:
 		return "Exchanging the authorization…"
-	case "succeeded":
+	case rpc.AuthStateSucceeded:
 		return "Signed in."
-	case "cancelled":
+	case rpc.AuthStateCancelled:
 		return "Sign-in cancelled; no credential changed."
-	case "expired":
+	case rpc.AuthStateExpired:
 		return "The sign-in expired; retry to start a fresh one."
-	case "failed":
+	case rpc.AuthStateFailed:
 		return "Sign-in failed: " + authError(st)
 	}
 	return st.State
 }
 
-func authError(st authStatus) string {
-	var e rpc.RPCError
-	if len(st.Error) > 0 && json.Unmarshal(st.Error, &e) == nil && e.Message != "" {
-		return e.Message
-	}
-	var s string
-	if json.Unmarshal(st.Error, &s) == nil && s != "" {
-		return s
-	}
-	return "the daemon gave no reason"
+func authError(st rpc.AuthStatus) string {
+	return cmp.Or(st.Error, "the daemon gave no reason")
 }
 
 func (a *authFlow) reloadClicked(gtx layout.Context) bool { return clicked(gtx, &a.reload, a.loading) }

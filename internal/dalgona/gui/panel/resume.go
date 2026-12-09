@@ -82,11 +82,7 @@ func (r *resumePanel) search(s *scene, id client.EndpointID) {
 }
 
 func (r *resumePanel) update(gtx layout.Context, s *scene) {
-	ev := r.filter.update(gtx)
-	if ev.cancel {
-		s.close()
-		return
-	}
+	r.filter.update(gtx, s.frame)
 	if text := r.filter.text(); text != r.query {
 		r.query, r.changed = text, gtx.Now
 		r.restart(s.out)
@@ -296,7 +292,15 @@ func (r *resumePanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 		content = append(content, r.searchRows(s)...)
 	}
 	n, row := rows(content)
-	return s.show(gtx, Content{Title: titles["resume"], Rows: n, Row: row})
+	return s.show(gtx, Content{Title: titles["resume"], Context: resumeContext(s.env.View), Rows: n, Row: row})
+}
+
+func resumeContext(v *state.View) string {
+	eps := v.Endpoints()
+	if len(eps) == 1 {
+		return EndpointContext(v, eps[0].ID)
+	}
+	return "All endpoints"
 }
 
 func (r *resumePanel) laneRows(s *scene, ep state.EndpointView) []layout.Widget {

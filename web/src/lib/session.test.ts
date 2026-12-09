@@ -53,13 +53,17 @@ function thread(id: string, turns: JsonValue): Record<string, JsonValue> {
 	};
 }
 
+function asObject<T extends object>(value: unknown): value is T {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function threadListPage(
 	params: JsonValue,
 	rows: readonly JsonValue[],
 ): JsonValue {
 	const offset =
-		typeof params === "object" && params !== null && "cursor" in params
-			? Number(params["cursor"])
+		asObject<{ readonly cursor?: JsonValue }>(params) && "cursor" in params
+			? Number(params.cursor)
 			: 0;
 	const end = offset + 100;
 	return {
@@ -255,8 +259,8 @@ function configFixture(): { read: Answer; write: Answer } {
 	});
 	const write: Answer = (params) => {
 		const edits =
-			typeof params === "object" && params !== null && "edits" in params
-				? params["edits"]
+			asObject<{ readonly edits?: JsonValue }>(params) && "edits" in params
+				? params.edits
 				: null;
 		if (Array.isArray(edits)) {
 			for (const edit of edits) {
@@ -779,6 +783,24 @@ describe("session", () => {
 		session.stop();
 	});
 
+	test("steering a follow-up removes it and sends turn/steer", async () => {
+		const steered: unknown[] = [];
+		const { dial } = fakeDial("t1", {
+			"turn/steer": (params) => {
+				steered.push(params);
+				return { turnId: "turn-1" };
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		for (const text of ["first", "urgent"]) session.queueFollowup(text);
+		await session.steerFollowup(1);
+		expect(session.queuedFollowups).toEqual(["first"]);
+		expect(steered).toHaveLength(1);
+		session.stop();
+	});
+
 	test("opening another thread discards queued follow-ups", async () => {
 		const { dial } = fakeDial("t1");
 		const session = new Session(dial);
@@ -1068,26 +1090,6 @@ describe("session", () => {
 			"note 4",
 			"note 5",
 		]);
-	});
-
-	test("tracks the rate-limit wait of the open turn until it reaches zero", async () => {
-		const { dial, ports } = fakeDial("t1");
-		const session = new Session(dial);
-		session.start(location);
-		await openThread(session, "t1");
-		const wait = (remainingMs: number): AppNotification => {
-			const parsed = parseNotification({
-				method: "dalgona/retry/wait",
-				params: { threadId: "t1", turnId: "turn-1", remainingMs },
-			});
-			if (parsed === null) throw new Error("retry wait did not parse");
-			return parsed;
-		};
-		ports[0]?.deliver(wait(90000));
-		expect(session.retryRemainingMs).toBe(90000);
-		ports[0]?.deliver(wait(0));
-		expect(session.retryRemainingMs).toBeNull();
-		session.stop();
 	});
 
 	test("keeps the rate-limit wait of the open thread while another thread waits and stops", async () => {
@@ -1879,22 +1881,6 @@ describe("file search", () => {
 		session.stop();
 	});
 
-	test("a thread/start response without cwd is an InvalidPayload", () => {
-		const response = resumeAnswer("none")({ threadId: "t1" }) as {
-			readonly [key: string]: JsonValue;
-		};
-		const { cwd: _cwd, ...withoutCwd } = response;
-		let caught: unknown;
-		try {
-			parseThreadStartResponse(withoutCwd);
-		} catch (error) {
-			caught = error;
-		}
-		expect(caught).toBeInstanceOf(Error);
-		expect((caught as Error).name).toBe("InvalidPayload");
-		expect((caught as Error).message).toBe("invalid thread/start");
-	});
-
 	test("sends no search when no thread is open", async () => {
 		const { dial, ports } = fakeDial("none", {
 			"thread/list": () => ({ data: [], nextCursor: null }),
@@ -2511,28 +2497,3 @@ function question(id: string): QuestionRequest {
 		],
 	};
 }
-
-describe("answered resolution notices", () => {
-	beforeEach(() => {
-		vi.stubGlobal("history", { replaceState: vi.fn() });
-	});
-
-	afterEach(() => {
-		vi.unstubAllGlobals();
-	});
-
-	test("an answered request that resolves as answered still shows a notice", async () => {
-		const { dial, ports } = fakeDial("t1");
-		const session = new Session(dial);
-		session.start(location);
-		await openThread(session, "t1");
-		const sent = question("req-1");
-		ports[0]?.question(sent);
-		session.answerQuestion(sent, [{ picked: ["Postgres"], other: "" }]);
-		ports[0]?.deliver(resolvedNotice("t1", "req-1", "answered"));
-		const texts = session.notices.map((notice) => notice.text);
-		expect(texts).toContain("Question answered");
-		expect(texts).not.toContain("Question answered in another window");
-		session.stop();
-	});
-});

@@ -100,7 +100,7 @@ func (m *model) applyEventNotification(msg notificationMsg) (tea.Cmd, error) {
 		return nil, m.applyDalgonaNotification(msg)
 	case "dalgona/turn/effort":
 		return nil, m.applyTurnEffort(msg.params)
-	case "account/login/completed":
+	case rpc.MethodAuthCompleted:
 		return m.applyLoginCompleted(msg.params)
 	case "warning":
 		return nil, m.applyAnswerWarning(msg.params)
@@ -189,6 +189,7 @@ func (m *model) applyThreadStatus(params jsontext.Value) error {
 	m.thread.seq = max(m.thread.seq, event.Seq)
 	state := threadState(event.Status)
 	if state == stateIdle && endedTurnState(m.thread.state) {
+		m.clearActiveTimers()
 		return nil
 	}
 	m.setState(state)
@@ -228,7 +229,7 @@ func (m *model) applyAdvisorNote(params jsontext.Value) error {
 	if m.acceptThread(event.ThreadID) {
 		m.out.seq++
 		key := fmt.Sprintf("advisor:%s:%d", event.ThreadID, m.out.seq)
-		m.commit(key, m.renderAdvisorCard(event.Advisor, event.Severity, event.Note))
+		m.guardCommit(key, m.renderAdvisorCard(event.Advisor, event.Severity, event.Note))
 	}
 	return nil
 }
@@ -273,17 +274,36 @@ func (m *model) applyTurnJudged(params jsontext.Value) error {
 }
 
 func (m *model) applyLoginCompleted(params jsontext.Value) (tea.Cmd, error) {
-	event, err := decodeParams[rpc.AccountLoginCompletedNotification](params)
+	event, err := decodeParams[rpc.AuthCompletedNotification](params)
 	if err != nil {
 		return nil, err
 	}
-	m.closeWaitingLogin()
-	if !event.Success {
-		m.loginFailed(cmp.Or(event.Error, "unknown error"))
+	if m.foreignAuthEvent(event.TransactionID) {
 		return nil, nil
 	}
-	m.noticef("Signed in to %s. Run /model to choose a model", event.Provider)
-	return m.loadLevels(), nil
+	if event.Success {
+		m.closeLogin()
+		m.noticef("Signed in to %s. Run /model to choose a model", event.Provider)
+		return m.loadLevels(), nil
+	}
+	m.applyLoginFailure(event)
+	return nil, nil
+}
+
+func (m *model) foreignAuthEvent(transactionID string) bool {
+	return m.login != nil && m.login.txID != "" && transactionID != "" && transactionID != m.login.txID
+}
+
+func (m *model) applyLoginFailure(event rpc.AuthCompletedNotification) {
+	if m.login != nil && m.login.phase == loginAPIKey {
+		m.login.txID, m.login.submitting = "", false
+		m.login.err = sanitizeText(cmp.Or(event.Error, "unknown error"))
+		return
+	}
+	m.closeWaitingLogin()
+	if event.State != rpc.AuthStateCancelled {
+		m.loginFailed(cmp.Or(event.Error, "unknown error"))
+	}
 }
 
 func (m *model) applyTurnEffort(params jsontext.Value) error {
@@ -447,7 +467,7 @@ func (m *model) applyItemStarted(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	if !m.acceptThread(event.ThreadID) || m.otherTurn(event.TurnID) {
+	if !m.acceptTurnEvent(event.ThreadID, event.TurnID) {
 		return nil
 	}
 	live := m.liveItem(event.ThreadID, event.TurnID, event.Item.ID)
@@ -467,7 +487,7 @@ func (m *model) applyItemCompleted(completed *itemCompletion) error {
 	}
 	event := completed.event
 	m.forgetPatch(patchKey{event.ThreadID, event.Item.ID})
-	if !m.acceptThread(event.ThreadID) || m.otherTurn(event.TurnID) {
+	if !m.acceptTurnEvent(event.ThreadID, event.TurnID) {
 		return nil
 	}
 	live := m.liveItem(event.ThreadID, event.TurnID, event.Item.ID)
@@ -534,7 +554,7 @@ func (m *model) applyDelta(method string, params jsontext.Value) error {
 	if err := delta.decode(params); err != nil {
 		return err
 	}
-	if !m.acceptThread(delta.threadID) || m.otherTurn(delta.turnID) {
+	if !m.acceptTurnEvent(delta.threadID, delta.turnID) {
 		return nil
 	}
 	kind := deltaType(method)
@@ -598,7 +618,7 @@ func (m *model) applyPlan(params jsontext.Value) error {
 		m.live.planN = 0
 	}
 	m.live.plan = event.Plan
-	m.commit(fmt.Sprintf("plan:%s:%d", event.TurnID, m.live.planN), m.planLines(event.Plan))
+	m.guardCommit(fmt.Sprintf("plan:%s:%d", event.TurnID, m.live.planN), m.planLines(event.Plan))
 	m.live.planN++
 	return nil
 }
@@ -608,7 +628,7 @@ func (m *model) applyRetryWait(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
-	if !m.acceptThread(event.ThreadID) || m.otherTurn(event.TurnID) {
+	if !m.acceptTurnEvent(event.ThreadID, event.TurnID) || !m.turnActiveState() {
 		return nil
 	}
 	m.live.retryUntil = time.Time{}
@@ -636,10 +656,10 @@ func (m *model) planLines(plan []rpc.TurnPlanStep) []string {
 	width := max(1, terminalWidth(s.width)-rowLeadWidth)
 	for i, step := range plan {
 		if i == planVisibleSteps {
-			lines = append(lines, m.rowBody(m.dimText(fmt.Sprintf("+%d more", len(plan)-planVisibleSteps)), rowLeadWidth, width)...)
+			lines = append(lines, m.rowBody(m.dimText(fmt.Sprintf("+%d more", len(plan)-planVisibleSteps)), rowLeadWidth, width, false)...)
 			break
 		}
-		body := m.rowBody(firstLine(sanitizeText(step.Step)), rowLeadWidth, width)
+		body := m.rowBody(firstLine(sanitizeText(step.Step)), rowLeadWidth, width, false)
 		head := strings.TrimRight(rowGutter+m.rowState(planStatus(step.Status)), " ")
 		if len(body) > 0 && body[0] != "" {
 			head = rowGutter + m.rowState(planStatus(step.Status)) + body[0][rowLeadWidth:]
@@ -663,7 +683,10 @@ func (m *model) applyError(params jsontext.Value) error {
 		m.noticeRetry = true
 		return nil
 	}
-	m.finishAnswers(event.ThreadID)
+	m.endTurnNotice()
+	m.flushGroup()
+	m.endLiveItems(event.ThreadID)
+	m.live.plan = nil
 	m.setState(stateFailed)
 	m.errorf("error: %s; retry the turn, %s, or /new", event.Error.Message, m.resumeHint())
 	return nil
@@ -674,6 +697,10 @@ func (m *model) acceptThread(id string) bool {
 		m.setThread(id)
 	}
 	return id == m.thread.id
+}
+
+func (m *model) acceptTurnEvent(threadID, turnID string) bool {
+	return m.acceptThread(threadID) && !m.otherTurn(turnID)
 }
 
 func (m *model) setThread(id string) {
@@ -688,14 +715,16 @@ func (m *model) setThread(id string) {
 	m.thread.seq = 0
 	m.thread.completedTurns = nil
 	m.thread.lastTurn = 0
-	m.thread.turnStartedAt = time.Time{}
+	m.clearActiveTimers()
 	m.live.plan = nil
-	m.live.retryUntil = time.Time{}
 	m.live.resolved = nil
 	m.live.caughtUp = ""
 	m.forgetUnshownPatches()
 	m.thread.effort = ""
 	m.thread.usage = rpc.ThreadTokenUsage{}
+	m.setState(stateIdle)
+	m.noticeRetry = false
+	m.clearHint()
 }
 
 func (m *model) applyTokenUsage(params jsontext.Value) error {
@@ -786,6 +815,9 @@ func turnWord(status string) string {
 func (m *model) setState(state string) {
 	if m.thread.state != stateDisconnected {
 		m.thread.state = state
+	}
+	if !m.turnActiveState() {
+		m.clearActiveTimers()
 	}
 	m.emitStatus()
 }

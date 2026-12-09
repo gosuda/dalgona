@@ -1,0 +1,94 @@
+{
+  "models": [
+    {
+      "id": "qwen-test",
+      "context_length": 32000,
+      "architecture": {
+        "input_modalities": [
+          "text",
+          "image"
+        ]
+      }
+    }
+  ],
+  "turns": [
+    {
+      "id": "t-hello",
+      "when": {
+        "user_exact": "hello"
+      },
+      "steps": [
+        {
+          "text": "Hello from pty e2e."
+        },
+        {
+          "finish": "stop",
+          "usage": {
+            "prompt_tokens": 120,
+            "completion_tokens": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-diagrams",
+      "when": {
+        "user_exact": "show diagrams"
+      },
+      "steps": [
+        {
+          "text": "Diagram check:\n\n```d2\nclient -> server: request\n```\n\n```mermaid\ngraph LR\n  alpha --> beta\n```\n\nDiagrams ready.\n"
+        },
+        {
+          "finish": "stop",
+          "usage": {
+            "prompt_tokens": 220,
+            "completion_tokens": 48
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-exec-approve",
+      "when": {
+        "user_exact": "run approved command"
+      },
+      "steps": [
+        {
+          "tool_call": {
+            "id": "call-approve-1",
+            "name": "exec",
+            "arguments": {
+              "command": "printf 'approved-ok\\n'"
+            }
+          }
+        },
+        {
+          "finish": "tool_calls",
+          "usage": {
+            "prompt_tokens": 180,
+            "completion_tokens": 20
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-exec-steered",
+      "when": {
+        "user_exact": "also note steered"
+      },
+      "steps": [
+        {
+          "text": "Approved and steered cleanly."
+        },
+        {
+          "finish": "stop",
+          "usage": {
+            "prompt_tokens": 260,
+            "completion_tokens": 18
+          }
+        }
+      ]
+    }
+  ]
+}

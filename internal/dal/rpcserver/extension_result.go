@@ -5,14 +5,13 @@ import (
 	"encoding/json/jsontext"
 )
 
-func liveOperationResult(effect method, live Extension) method {
-	materialize := extensionMethod(live)
+func liveOperationMethod(effect, live method) method {
 	return func(s *server, ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
 		result, err := effect(s, ctx, params)
 		if err != nil {
 			return nil, err
 		}
-		return materialize(s, ctx, result)
+		return live(s, ctx, result)
 	}
 }
 

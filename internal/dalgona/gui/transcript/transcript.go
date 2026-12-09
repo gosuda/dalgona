@@ -20,9 +20,9 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 	gmath "github.com/gosuda/dalgona/internal/dalgona/gui/figure/math"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -34,7 +34,7 @@ import (
 const (
 	factCacheLimit = 4096
 	multiClick     = 400 * time.Millisecond
-	busyPoll       = 50 * time.Millisecond
+	dragStepLimit  = 50 * time.Millisecond
 	dragFrame      = 16 * time.Millisecond
 )
 
@@ -110,7 +110,12 @@ func (t *Transcript) Close() {
 	}
 }
 
-func (t *Transcript) FocusTag() event.Tag { return &t.focus }
+func (t *Transcript) FocusTag() event.Tag {
+	if t.find.open && t.find.field != nil {
+		return t.find.field.Tag()
+	}
+	return &t.focus
+}
 
 type pressState struct {
 	at       time.Time
@@ -152,6 +157,8 @@ type pane struct {
 	pxPerDp          float32
 	scrolled         float64
 	pinTop           bool
+	scrollbar        chrome.Scrollbar
+	rail             turnRail
 	wake             func()
 }
 
@@ -216,17 +223,17 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 	}
 	defer func() { t.env.View = nil }()
 	t.env, t.palette = env, env.Theme.Palette()
-	t.ctrl = control{shaper: env.Shaper, palette: t.palette}
+	t.ctrl = control{shaper: env.Shaper, palette: t.palette, still: env.Still}
 	t.loader.begin(env.View)
 	t.level = t.verbosity(env)
 	size := gtx.Constraints.Max
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
-	event.Op(gtx.Ops, &t.focus)
 	tv, ok := env.View.Thread(env.Thread)
 	if !ok {
+		event.Op(gtx.Ops, &t.focus)
 		t.cancelImageCopy()
 		t.layoutReview(gtx, env, nil)
-		t.trimSources(gtx, nil)
+		t.trimSources(nil)
 		t.drainKeys(gtx)
 		return layout.Dimensions{Size: size}
 	}
@@ -245,19 +252,20 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 	t.layoutInput(gtx, env, p)
 	t.prepareSheets(p, rows)
 	t.layoutTranscript(gtx, env, tv, p, rows)
-	if t.loader.pump(env.View, env.Submit) || t.review.busy() {
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(busyPoll)})
-	}
+	t.loader.pump(env.View, env.Submit)
 	t.sweepFigures()
 	t.layoutReview(gtx, env, tv)
 	t.settleCopy(gtx)
-	t.trimSources(gtx, p)
+	t.trimSources(p)
 	return layout.Dimensions{Size: size}
 }
 
 func (t *Transcript) layoutInput(gtx layout.Context, env shell.Env, p *pane) {
 	if t.review.active() || env.Modal {
 		return
+	}
+	if env.FindRequested {
+		t.OpenFind()
 	}
 	t.handleKeys(gtx, env, p)
 	if !t.review.active() {
@@ -271,7 +279,10 @@ func (t *Transcript) layoutTranscript(gtx layout.Context, env shell.Env, tv *sta
 		p.press = pressState{}
 		gtx = access.Hide(gtx.Disabled())
 	}
+	paneClip := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &t.focus)
 	t.semanticPane(gtx, env, p, rows)
+	paneClip.Pop()
 	if !covered {
 		p.pruneSourceRanges()
 		t.olderOnTop(env, tv, p)
@@ -279,12 +290,43 @@ func (t *Transcript) layoutTranscript(gtx layout.Context, env shell.Env, tv *sta
 	if len(p.order) == 0 {
 		t.layoutEmpty(gtx, tv)
 	}
+	if !covered {
+		t.layoutTurnRail(gtx, env, p)
+		t.layoutScrollbar(gtx, p)
+	}
 	t.layoutJump(gtx, p)
 	if !covered {
 		t.layoutFind(gtx, env, p)
 	}
 	t.finishImageCopy(p)
 	t.layoutNotice(gtx)
+}
+
+func (t *Transcript) layoutScrollbar(gtx layout.Context, p *pane) {
+	size := gtx.Constraints.Max
+	if size.Y <= 0 || p.pxPerDp <= 0 {
+		return
+	}
+	total := p.vp.Total()
+	viewH := float64(size.Y) / float64(p.pxPerDp)
+	if total <= viewH || viewH <= 0 {
+		return
+	}
+	start := float32(p.vp.Offset() / total)
+	end := float32((p.vp.Offset() + viewH) / total)
+	barGtx := gtx
+	barGtx.Constraints = layout.Constraints{Max: size}
+	var delta float32
+	call, dims := chrome.Record(barGtx, func(gtx layout.Context) layout.Dimensions {
+		var d layout.Dimensions
+		d, delta = p.scrollbar.Layout(gtx, t.palette, start, end)
+		return d
+	})
+	chrome.Place(gtx, image.Pt(max(0, size.X-dims.Size.X), 0), call)
+	if delta != 0 {
+		p.scrolled += float64(delta) * total
+		gtx.Execute(op.InvalidateCmd{})
+	}
 }
 
 func (t *Transcript) drainKeys(gtx layout.Context) {
@@ -384,6 +426,9 @@ type placed struct {
 	text      image.Point
 	layout    *document.RowLayout
 	split     *splitLayout
+	code      *codeButtons
+	scrollX   int
+	clipWidth int
 	block     int
 	focusTags []event.Tag
 }
@@ -395,7 +440,11 @@ func (pl placed) size() image.Point {
 	if pl.layout == nil {
 		return image.Point{}
 	}
-	return pl.layout.Size()
+	size := pl.layout.Size()
+	if pl.clipWidth > 0 {
+		size.X = pl.clipWidth
+	}
+	return size
 }
 
 func (pl placed) flow() *document.Flow {
@@ -414,6 +463,9 @@ func (pl placed) hit(local f32.Point) (document.Position, bool) {
 	if pl.split != nil {
 		offset, affinity = pl.split.hit(local)
 	} else {
+		if pl.clipWidth > 0 {
+			local.X = min(max(local.X, 0), float32(pl.clipWidth)) + float32(pl.scrollX)
+		}
 		offset, affinity = pl.layout.Hit(local)
 	}
 	pos, err := pl.row.doc.At(pl.block, offset, affinity)
@@ -533,7 +585,7 @@ func (t *Transcript) layoutEmpty(gtx layout.Context, tv *state.ThreadView) {
 	}
 	inset := layout.UniformInset(unit.Dp(theme.Space8))
 	inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return label(gtx, t.env.Shaper, prose(t.palette.Dim), text)
+		return chrome.DrawText(gtx, t.env.Shaper, prose(t.palette.Dim), text)
 	})
 }
 
@@ -556,7 +608,7 @@ func (t *Transcript) layoutJump(gtx layout.Context, p *pane) {
 	dims := t.ctrl.button(child, &t.jump, name, false)
 	call := macro.Stop()
 	size := gtx.Constraints.Max
-	at := image.Pt((size.X-dims.Size.X)/2, size.Y-dims.Size.Y-dp(gtx, theme.Space4))
+	at := image.Pt((size.X-dims.Size.X)/2, size.Y-dims.Size.Y-chrome.Dp(gtx, theme.Space4))
 	stack := op.Offset(at).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	stack.Pop()
@@ -569,10 +621,10 @@ func (t *Transcript) layoutNotice(gtx layout.Context) {
 	macro := op.Record(gtx.Ops)
 	child := gtx
 	child.Constraints.Min = image.Point{}
-	dims := label(child, t.env.Shaper, caption(t.palette.Dim), t.notice)
+	dims := chrome.DrawText(child, t.env.Shaper, caption(t.palette.Dim), t.notice)
 	call := macro.Stop()
 	size := gtx.Constraints.Max
-	stack := op.Offset(image.Pt(dp(gtx, theme.Space4), size.Y-dims.Size.Y-dp(gtx, theme.Space1))).Push(gtx.Ops)
+	stack := op.Offset(image.Pt(chrome.Dp(gtx, theme.Space4), size.Y-dims.Size.Y-chrome.Dp(gtx, theme.Space1))).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	stack.Pop()
 }
@@ -662,7 +714,7 @@ func (t *Transcript) handleKeys(gtx layout.Context, env shell.Env, p *pane) {
 		key.Filter{Focus: &t.focus, Name: key.NameEscape},
 	}
 	if !env.Modal && !t.review.active() {
-		filters = append(filters, key.Filter{Name: "O", Required: key.ModCtrl})
+		filters = append(filters, key.Filter{Name: "O", Required: key.ModShortcut})
 	}
 	for {
 		ev, ok := gtx.Event(filters...)
@@ -699,7 +751,7 @@ var shortcuts = map[key.Name]func(*Transcript, layout.Context, *pane){
 	"O": (*Transcript).openLatest,
 	"C": (*Transcript).copySelection,
 	"A": func(_ *Transcript, _ layout.Context, p *pane) { p.selectAll() },
-	"F": func(t *Transcript, _ layout.Context, _ *pane) { t.openFind() },
+	"F": func(t *Transcript, _ layout.Context, _ *pane) { t.OpenFind() },
 }
 
 func (p *pane) selectAll() {
@@ -868,13 +920,10 @@ func (t *Transcript) settleCopy(gtx layout.Context) {
 		if t.copyFailed(p, sel) {
 			t.pendingCopy = nil
 			t.notice = "Copy failed: the selection is not fully loaded; open Full text to copy it all."
-			return
 		}
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(busyPoll)})
 		return
 	}
 	if t.sheetWaiting(p, sel) {
-		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(busyPoll)})
 		return
 	}
 	t.pendingCopy = nil
@@ -965,9 +1014,10 @@ func (t *Transcript) scrollCaret(gtx layout.Context, env shell.Env, p *pane, mea
 	end := y + float64(p.vp.Height(i))
 	if flow, offset, ok := t.navigationLayout(gtx, env, p, i, measured); ok {
 		if s, ok := p.resolve(focus); ok {
-			_, top, bottom := flow.Caret(min(max(s.text, flow.Row.Start), flow.Row.End), focus.Affinity)
+			x, top, bottom := flow.Caret(min(max(s.text, flow.Row.Start), flow.Row.End), focus.Affinity)
 			y += float64(float32(offset)+top) / float64(p.pxPerDp)
 			end = y + float64(bottom-top)/float64(p.pxPerDp)
+			p.revealCodeX(i, x)
 		}
 	}
 	top := p.vp.Offset()
@@ -1121,22 +1171,33 @@ func (t *Transcript) handlePointer(gtx layout.Context, p *pane, tag event.Tag, e
 }
 
 func (t *Transcript) scrollPointer(p *pane, e pointer.Event) {
-	if e.Scroll.X != 0 || e.Modifiers.Contain(key.ModShift) {
-		pl, local, ok := p.placedAt(e.Position)
-		if ok && pl.split != nil {
-			side := 0
-			if local.X >= float32(pl.split.width/2) {
-				side = 1
-			}
-			dx := e.Scroll.X
-			if dx == 0 {
-				dx = e.Scroll.Y
-			}
-			pl.row.diffActions.scroll(side, dx, float32(pl.split.cells[side].width))
-			return
-		}
+	if t.scrollHorizontalTarget(p, e) {
+		return
 	}
 	p.scrolled += float64(e.Scroll.Y / p.pxPerDp)
+}
+
+func (t *Transcript) scrollHorizontalTarget(p *pane, e pointer.Event) bool {
+	if e.Scroll.X == 0 && !e.Modifiers.Contain(key.ModShift) {
+		return false
+	}
+	pl, local, ok := p.placedAt(e.Position)
+	if !ok {
+		return false
+	}
+	dx := e.Scroll.X
+	if dx == 0 {
+		dx = e.Scroll.Y
+	}
+	if pl.split != nil {
+		side := 0
+		if local.X >= float32(pl.split.width/2) {
+			side = 1
+		}
+		pl.row.diffActions.scroll(side, dx, float32(pl.split.cells[side].width))
+		return true
+	}
+	return pl.code != nil && pl.code.scrollHorizontal(dx)
 }
 
 func (p *pane) clicks(now time.Time, at f32.Point) int {
@@ -1203,12 +1264,15 @@ func (t *Transcript) scrollDrag(gtx layout.Context, p *pane) {
 	if !p.press.drag || p.press.dragTime.IsZero() {
 		return
 	}
-	elapsed := min(max(gtx.Now.Sub(p.press.dragTime), 0), busyPoll)
+	before := p.vp.Offset()
+	elapsed := min(max(gtx.Now.Sub(p.press.dragTime), 0), dragStepLimit)
 	p.press.dragTime = gtx.Now
 	p.vp.DragScroll(float64(p.press.dragAt.Y/p.pxPerDp), elapsed.Seconds())
 	p.pinTop = false
 	p.captureAnchor()
-	gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(dragFrame)})
+	if elapsed == 0 || p.vp.Offset() != before {
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(dragFrame)})
+	}
 }
 
 func (t *Transcript) selectDragEdge(gtx layout.Context, p *pane) {

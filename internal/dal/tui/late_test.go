@@ -137,6 +137,7 @@ func TestLateRewindKeepsNewDraft(t *testing.T) {
 	m, command := drive(t, m, press(tea.KeyEscape, 0, ""))
 	m = runCommand(t, m, command, "second esc produced no command")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m = armModel(m)
 	m, revert := drive(t, m, press(tea.KeyEnter, 0, ""))
 	if revert == nil {
 		t.Fatal("confirming the rewind produced no command")
@@ -231,6 +232,7 @@ func TestLateListReplyYieldsToNewerRequest(t *testing.T) {
 func confirmNewThread(t *testing.T, m model) (model, tea.Cmd) {
 	t.Helper()
 	m.executeSlash("new", "")
+	m = armModel(m)
 	m, started := drive(t, m, press(tea.KeyEnter, 0, ""))
 	if started == nil {
 		t.Fatal("confirming /new produced no command")

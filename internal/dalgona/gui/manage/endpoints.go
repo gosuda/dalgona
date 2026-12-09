@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -175,7 +176,12 @@ func (e *Endpoints) Layout(gtx layout.Context, host shell.Env) layout.Dimensions
 		e.form.editing = ""
 	}
 	e.flush(env)
-	return e.show(gtx, env, page{title: "Endpoints", body: e.body(env), footer: e.footer()})
+	return e.show(gtx, env, page{
+		title:   "Endpoints",
+		context: fmt.Sprintf("%d of %d configured", len(e.listing), client.MaxEndpoints),
+		body:    e.body(env),
+		footer:  e.footer(),
+	})
 }
 
 func (e *Endpoints) footer() []action {
@@ -318,7 +324,7 @@ func restartConsequences(s client.EndpointStatus, daemon client.Info) string {
 	if daemon.PID == 0 {
 		return fmt.Sprintf("No daemon answers at %s. Restart starts the selected backend there.", s.ID)
 	}
-	return fmt.Sprintf("Restart the daemon at %s? It runs build %s as process %d. Running turns on %s stop and recover when the daemon starts again. Every window and client of this daemon reconnects.", s.ID, cmpOr(daemon.Build, "unknown"), daemon.PID, s.Label)
+	return fmt.Sprintf("Restart the daemon at %s? It runs build %s as process %d. Running turns on %s stop and recover when the daemon starts again. Every window and client of this daemon reconnects.", s.ID, cmp.Or(daemon.Build, "unknown"), daemon.PID, s.Label)
 }
 
 func (e *Endpoints) disconnect(id client.EndpointID, r *endpointRow) {
@@ -342,7 +348,7 @@ func (e *Endpoints) updateForm(gtx layout.Context) {
 		return
 	}
 	for _, f := range []*field{e.form.name, e.form.url, e.form.tokenFile, e.form.service, e.form.image, e.form.template} {
-		f.update(gtx)
+		f.update(gtx, &e.frame)
 	}
 	e.form.daemon.update(gtx, e.form.saving || e.form.editing != "")
 	if clicked(gtx, &e.form.discard, e.form.saving) {
@@ -410,7 +416,7 @@ func (e *Endpoints) formWidgets(env scene) []layout.Widget {
 				return f.template.layout(gtx, env, "Box template (optional)", off)
 			})
 	}
-	out = append(out, sayer(env, toneDim, fmt.Sprintf("Save writes [remotes.%s] to this computer's settings; the endpoint starts Idle.", cmpOr(f.name.text(), "<name>"))))
+	out = append(out, sayer(env, toneDim, fmt.Sprintf("Save writes [remotes.%s] to this computer's settings; the endpoint starts Idle.", cmp.Or(f.name.text(), "<name>"))))
 	if f.err != nil {
 		out = append(out, sayer(env, toneFailed, "Not saved: "+f.err.Error()))
 	}
@@ -603,13 +609,13 @@ func (e *Endpoints) confirmation(env scene, s client.EndpointStatus, r *endpoint
 		return e.upConfirmation(env, s, r)
 	case cloudPull:
 		return []layout.Widget{
-			sayer(env, toneBody, fmt.Sprintf("Cloud pull reads the changes in box %s on %s and applies them to the folder you choose on this computer. Applying them changes that folder.", cmpOr(r.spec.BoxID, "(none recorded)"), r.spec.Service)),
+			sayer(env, toneBody, fmt.Sprintf("Cloud pull reads the changes in box %s on %s and applies them to the folder you choose on this computer. Applying them changes that folder.", cmp.Or(r.spec.BoxID, "(none recorded)"), r.spec.Service)),
 			e.folderLine(env, r),
 			buttons(env, action{click: &r.confirm, label: "Pull into folder", variant: secondary, off: !e.confirmable(r)}, action{click: &r.keep, label: "Back", variant: quiet}),
 		}
 	case cloudDown:
 		return []layout.Widget{
-			sayer(env, toneWarning, fmt.Sprintf("Remove box %s on %s for %s? Removal destroys the remote daemon's journal and every thread stored in that box. Pull first to keep its files.", cmpOr(r.spec.BoxID, "(none recorded)"), r.spec.Service, s.Label)),
+			sayer(env, toneWarning, fmt.Sprintf("Remove box %s on %s for %s? Removal destroys the remote daemon's journal and every thread stored in that box. Pull first to keep its files.", cmp.Or(r.spec.BoxID, "(none recorded)"), r.spec.Service, s.Label)),
 			buttons(env, action{click: &r.confirm, label: "Remove box " + r.spec.BoxID, variant: destructive, off: !e.confirmable(r)}, action{click: &r.keep, label: "Keep box", variant: quiet}),
 		}
 	}

@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -33,7 +35,7 @@ type Failures struct {
 	endpoint client.EndpointID
 	pick     choice
 	epoch    uint64
-	records  []failureSummary
+	records  []rpc.FailureSummary
 	cursor   string
 	loading  bool
 	listErr  error
@@ -41,7 +43,7 @@ type Failures struct {
 	more     widget.Clickable
 	reload   widget.Clickable
 	open     choice
-	record   *failureRecord
+	record   *rpc.FailureRecord
 	raw      jsontext.Value
 	readErr  error
 	reading  bool
@@ -52,7 +54,7 @@ type Failures struct {
 }
 
 type reportingPanel struct {
-	state    *reportingState
+	state    *rpc.ReportingState
 	err      error
 	loading  bool
 	method   string
@@ -92,16 +94,21 @@ func (f *Failures) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 	f.work.settle()
 	f.chooseEndpoint(gtx, env)
 	b := bind(env.View, f.endpoint)
-	if b.gate(featureFailures, "failure records") == "" && !f.loaded && !f.loading && f.listErr == nil {
+	if b.gate(rpc.FeatureFailureRecords, "failure records") == "" && !f.loaded && !f.loading && f.listErr == nil {
 		f.list(b, "")
 	}
-	if b.gate(featureReporting, "reporting") == "" && f.report.state == nil && !f.report.loading && f.report.err == nil {
+	if b.gate(rpc.FeatureReporting, "reporting") == "" && f.report.state == nil && !f.report.loading && f.report.err == nil {
 		f.readReporting(b, "")
 	}
 	f.updateList(gtx, b)
 	f.updateReporting(gtx, env, b)
 	f.flush(env)
-	return f.show(gtx, env, page{title: "Failures and reporting", body: f.body(env, b), footer: []action{{click: &f.reload, label: "Reload", variant: quiet, off: f.loading}}})
+	return f.show(gtx, env, page{
+		title:   "Failures and reporting",
+		context: panel.EndpointContext(env.View, f.endpoint),
+		body:    f.body(env, b),
+		footer:  []action{{click: &f.reload, label: "Reload", variant: quiet, off: f.loading}},
+	})
 }
 
 func (f *Failures) chooseEndpoint(gtx layout.Context, env scene) {
@@ -119,8 +126,8 @@ func (f *Failures) list(b binding, cursor string) {
 	f.loading, f.listErr = true, nil
 	epoch := f.epoch
 	f.work.spawn(func() func() {
-		var page failuresPage
-		err := f.hub.call(b, metadataDeadline, methodFailuresList, failuresParams{Cursor: cursor, Limit: failuresPageLimit}, &page)
+		var page rpc.FailuresListResult
+		err := f.hub.call(b, metadataDeadline, rpc.MethodFailuresList, rpc.FailuresListParams{Cursor: cursor, Limit: failuresPageLimit}, &page)
 		return func() {
 			if f.epoch != epoch {
 				return
@@ -154,8 +161,8 @@ func (f *Failures) read(b binding, id string) {
 	epoch := f.epoch
 	f.work.spawn(func() func() {
 		var raw jsontext.Value
-		err := f.hub.call(b, metadataDeadline, methodFailuresRead, failureID{ID: id}, &raw)
-		var rec failureRecord
+		err := f.hub.call(b, metadataDeadline, rpc.MethodFailuresRead, rpc.FailureReadParams{ID: id}, &raw)
+		var rec rpc.FailureRecord
 		if err == nil {
 			err = json.Unmarshal(raw, &rec)
 		}
@@ -183,13 +190,13 @@ func (f *Failures) exportRecord() {
 
 func (f *Failures) body(env scene, b binding) []layout.Widget {
 	out := []layout.Widget{f.endpointChoice(env)}
-	if gate := b.gate(featureFailures, "failure records"); gate != "" {
+	if gate := b.gate(rpc.FeatureFailureRecords, "failure records"); gate != "" {
 		out = append(out, sayer(env, toneWarning, gate))
 	} else {
 		out = append(out, f.recordWidgets(env)...)
 	}
 	out = append(out, sayer(env, toneHeading, "Reporting on "+string(f.endpoint)))
-	if gate := b.gate(featureReporting, "failure reporting"); gate != "" {
+	if gate := b.gate(rpc.FeatureReporting, "failure reporting"); gate != "" {
 		return append(out, sayer(env, toneWarning, gate))
 	}
 	return append(out, f.reportingWidgets(env, b)...)
@@ -222,7 +229,7 @@ func (f *Failures) recordWidgets(env scene) []layout.Widget {
 	}
 	f.open.grow(len(f.records))
 	for i, r := range f.records {
-		label := fmt.Sprintf("%s · %s · %s · %s", r.Time, r.Class, cmpOr(r.Tool, "no tool"), recordStatus(r))
+		label := fmt.Sprintf("%s · %s · %s · %s", r.Time, r.Class, cmp.Or(r.Tool, "no tool"), recordStatus(r))
 		out = append(out, buttons(env, action{click: &f.open.clicks[i], label: label, variant: quiet}))
 	}
 	if f.cursor != "" {
@@ -231,7 +238,7 @@ func (f *Failures) recordWidgets(env scene) []layout.Widget {
 	return append(out, f.viewer(env)...)
 }
 
-func recordStatus(r failureSummary) string {
+func recordStatus(r rpc.FailureSummary) string {
 	switch {
 	case r.ContentFree:
 		return "content removed"
@@ -253,7 +260,7 @@ func (f *Failures) viewer(env scene) []layout.Widget {
 	r := f.record
 	out := []layout.Widget{
 		sayer(env, toneHeading, fmt.Sprintf("Record %s on %s", r.ID, f.endpoint)),
-		sayer(env, toneDim, fmt.Sprintf("%s · %s · %s", r.Time, r.Class, cmpOr(r.Tool, "no tool"))),
+		sayer(env, toneDim, fmt.Sprintf("%s · %s · %s", r.Time, r.Class, cmp.Or(r.Tool, "no tool"))),
 	}
 	if r.ContentFree {
 		out = append(out, sayer(env, toneWarning, "This record's content was removed by masking; only its metadata remains."))
@@ -295,8 +302,8 @@ func (f *Failures) readReporting(b binding, method string) {
 	r.loading, r.err = true, nil
 	epoch := f.epoch
 	f.work.spawn(func() func() {
-		var st reportingState
-		err := f.hub.call(b, metadataDeadline, methodReportingRead, reportingReadParams{Method: method}, &st)
+		var st rpc.ReportingState
+		err := f.hub.call(b, metadataDeadline, rpc.MethodReportingRead, rpc.ReportingReadParams{Method: method}, &st)
 		return func() {
 			if f.epoch != epoch {
 				return
@@ -312,7 +319,7 @@ func (f *Failures) readReporting(b binding, method string) {
 
 func (f *Failures) updateReporting(gtx layout.Context, env scene, b binding) {
 	r := &f.report
-	r.confirm.update(gtx)
+	r.confirm.update(gtx, &f.frame)
 	methods := []string{"app", "gh"}
 	if at := r.methods.picked(gtx, len(methods)); at >= 0 && r.state != nil && methods[at] != r.method && !r.enable.running() {
 		f.readReporting(b, methods[at])
@@ -338,10 +345,10 @@ func (f *Failures) updateReportAuth(gtx layout.Context, env scene, b binding, r 
 		return
 	}
 	if r.auth.target.ID != reporterTarget {
-		r.auth.bind(authTarget{Kind: "reporter", ID: reporterTarget}, "Reporter App")
+		r.auth.bind(rpc.AuthTarget{Kind: rpc.AuthKindReporter, ID: reporterTarget}, "Reporter App")
 	}
 	ep, _ := endpointView(env.View, f.endpoint)
-	r.auth.update(gtx, authWork{hub: f.hub, work: &f.work, view: env.View, bind: b}, ep.Kind)
+	r.auth.update(gtx, authWork{hub: f.hub, work: &f.work, view: env.View, bind: b, frame: &f.frame}, ep.Kind)
 	if r.auth.reloadClicked(gtx) || !r.auth.loaded && !r.auth.loading && r.auth.loadErr == nil {
 		r.auth.load(f.hub, &f.work, b, "")
 	}
@@ -349,11 +356,11 @@ func (f *Failures) updateReportAuth(gtx layout.Context, env scene, b binding, r 
 
 func (f *Failures) enable(b binding) {
 	r := &f.report
-	id := r.enable.begin(methodReportingEnable, b, true)
-	params := enableParams{Method: r.method, TextHash: r.state.TextHash, Confirmation: r.confirm.text(), OperationID: id}
+	id := r.enable.begin(rpc.MethodReportingEnable, b, true)
+	params := rpc.ReportingEnableParams{Method: r.method, TextHash: r.state.TextHash, Confirmation: r.confirm.text(), OperationID: id}
 	f.work.spawn(func() func() {
-		var res enabled
-		err := f.hub.call(b, pageDeadline, methodReportingEnable, params, &res)
+		var res rpc.ReportingEnableResult
+		err := f.hub.call(b, pageDeadline, rpc.MethodReportingEnable, params, &res)
 		return func() {
 			if r.enable.id != id {
 				return
@@ -363,7 +370,7 @@ func (f *Failures) enable(b binding) {
 				r.result = "The consent text changed; read the new text and type yes again."
 			}
 			if err == nil {
-				r.result = fmt.Sprintf("Reporting is on with method %s. Consent receipt stored %s.", res.ConsentReceipt.Method, res.ConsentReceipt.Time)
+				r.result = enabledText(r.method, res.ConsentReceipt)
 				f.announce(platform.AnnounceCompletion, "Failure reporting enabled")
 			}
 			f.readReporting(b, r.method)
@@ -371,12 +378,19 @@ func (f *Failures) enable(b binding) {
 	})
 }
 
+func enabledText(method string, receipt *rpc.ReportingConsentReceipt) string {
+	if receipt == nil {
+		return fmt.Sprintf("Reporting is on with method %s.", method)
+	}
+	return fmt.Sprintf("Reporting is on with method %s. Consent receipt stored %s.", receipt.Method, receipt.Time)
+}
+
 func (f *Failures) disable(b binding) {
 	r := &f.report
-	id := r.disable.begin(methodReportingDisable, b, true)
+	id := r.disable.begin(rpc.MethodReportingDisable, b, true)
 	f.work.spawn(func() func() {
-		var res disabled
-		err := f.hub.call(b, pageDeadline, methodReportingDisable, operationOnly{OperationID: id}, &res)
+		var res rpc.ReportingDisableResult
+		err := f.hub.call(b, pageDeadline, rpc.MethodReportingDisable, rpc.OperationParams{OperationID: id}, &res)
 		return func() {
 			if r.disable.id != id {
 				return
@@ -391,7 +405,7 @@ func (f *Failures) disable(b binding) {
 	})
 }
 
-func disabledText(res disabled) string {
+func disabledText(res rpc.ReportingDisableResult) string {
 	text := "Reporting is off. Consent, App credentials, and queued excerpts were removed."
 	if !res.QueuedReportsDeleted {
 		text = "Reporting is off, but the daemon did not confirm that queued excerpts were removed."
@@ -431,7 +445,7 @@ func (f *Failures) reportingWidgets(env scene, b binding) []layout.Widget {
 	return out
 }
 
-func reportingSummary(st reportingState) string {
+func reportingSummary(st rpc.ReportingState) string {
 	state := "off"
 	if st.Enabled {
 		state = "on"
@@ -439,7 +453,7 @@ func reportingSummary(st reportingState) string {
 	return fmt.Sprintf("Reporting is %s with method %s. Authorization: %s. Queued reports: %d.", state, st.Method, st.Authorization, st.QueueCount)
 }
 
-func restrictionText(r restriction) string {
+func restrictionText(r rpc.ReportingRestriction) string {
 	text := "Reporting is restricted (" + r.Kind + "): " + r.Message
 	if r.Until != "" {
 		text += " Until " + r.Until + "."
@@ -463,7 +477,7 @@ func (f *Failures) methodChoice(env scene) layout.Widget {
 	}
 }
 
-func (f *Failures) consentWidgets(env scene, st reportingState) []layout.Widget {
+func (f *Failures) consentWidgets(env scene, st rpc.ReportingState) []layout.Widget {
 	r := &f.report
 	disable := buttons(env, action{click: &r.disableB, label: "Disable reporting", variant: destructive, off: r.disable.running()})
 	removal := sayer(env, toneDim, "Disabling removes the consent receipt, Reporter App credentials, and queued excerpts. Issues already published on GitHub stay published.")

@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
@@ -117,7 +118,7 @@ func endpointLines(v *state.View, byEndpoint map[string][]string) []string {
 		if len(items) == 0 {
 			continue
 		}
-		lines = append(lines, "On "+cmpOr(ep.Label, string(ep.ID))+": "+strings.Join(items, "; "))
+		lines = append(lines, "On "+cmp.Or(ep.Label, string(ep.ID))+": "+strings.Join(items, "; "))
 	}
 	return lines
 }

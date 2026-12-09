@@ -145,8 +145,11 @@ No real browser or IME evidence is recorded.
 
 ### Layout
 
-- Above 52rem the page has two columns, the thread list and the workspace. The workspace holds the thread header with its status band, the transcript, and the composer. The transcript scrolls inside its own column.
-- At 52rem or narrower the page stacks the parts and the document scrolls. At 52rem or narrower the thread list (not the sidebar) keeps a maximum height of 18rem and scrolls.
+- Above 52rem the page has two columns, the thread list and the workspace. `Cmd/Ctrl+B` and the header sidebar control MUST collapse and restore the desktop sidebar. The workspace holds the thread header with its status band, the transcript, and the composer. The transcript scrolls inside its own column.
+- At 52rem or narrower the sidebar MUST open as a slide-over drawer over a scrim and close on Escape, scrim tap, or thread selection. The document scrolls behind the workspace without horizontal overflow at 320px or 375px.
+- The sidebar MUST group threads by working directory (`cwd`) and provide an inline filter field and a `Waiting` triage toggle.
+- Threads waiting on an approval or question MUST stay visible regardless of the sidebar filter and show a `Waiting` word tag with an attention cue.
+- Waiting attention from a known subagent thread MUST bubble up to its ancestor thread in the sidebar.
 - At 52rem or narrower the transcript MUST NOT be a scroll container. Wheel input MUST scroll the document.
 - The open thread has an inline-start bar and a strong title as well as its fill, so it stays distinct under forced colours.
 - At 320px nothing MUST clip or scroll sideways. Long tokens wrap anywhere.
@@ -175,14 +178,16 @@ Titles and control labels MUST use Bricolage Grotesque.
 Body text MUST use Hanken Grotesk, and Hangul text MUST fall back to Pretendard Variable.
 Code and terminal text MUST use the reader's own monospace face.
 Pretendard MUST load only the subsets that a page uses.
-Prose MUST use `word-break: keep-all` and `overflow-wrap: anywhere`.
-Elapsed time, counts, and percentages MUST use tabular figures.
+Prose MUST use `word-break: keep-all`, `overflow-wrap: anywhere`, and `text-wrap-style: stable`.
+Headings MUST use `text-wrap-style: stable` and optical tracking tokens from `DESIGN.md`.
+The document root MUST set `font-optical-sizing: auto` and `font-synthesis-weight: none` so Pretendard Variable never faux-bolds Hangul or CJK text.
+Elapsed time, timers, counts, and percentages MUST use tabular figures.
 Nerd Font glyphs MUST come from the `Symbols Nerd Subset` font that `web/src/lib/theme/fonts.css` declares.
 The licence texts of the fonts and the icon subset MUST ship in `web/static/licenses`.
 
 ### Thread header and status band
 
-The thread header shows the open thread title and its state tag. The state tag is `Working`, `Waiting` while the open thread waits for the user, `Done`, `Stopped`, or `Failed`. The tag shows `Ready` when the thread is idle, and `Offline` when the connection is down.
+The thread header shows the open thread title and its state tag on one compact row above 40rem. The state tag is `Working`, `Waiting` while the open thread waits for the user, `Done`, `Stopped`, or `Failed`. The tag shows `Ready` when the thread is idle, and `Offline` when the connection is down.
 Each state tag MUST follow the Status tag, Live tag, and Failed tag rows of `DESIGN.md`. It MUST take the colour that the State words table of `DESIGN.md` gives its word. `web/checks/state-tags.js` checks these rules for each tag in view.
 The visible thread title MUST use at most two lines.
 The header MUST retain the full title as text and as a `title` attribute.
@@ -224,7 +229,9 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - A `dynamicToolCall` item with tool `advisor` shows as a note card: `advisor · <severity>: <note>`. The note is the text of `contentItems`. The severity is always text. The card's inline-start border marks the severity as a second cue.
 - Other dynamic tools show their `contentItems` text as output. An output line shaped `[<path>#<tag>]` or `[<path>@<ref>]`, where `<tag>` is a hashline tag and `<ref>` is a snapshot reference, MUST NOT show.
 - `turn/plan/updated` shows the latest plan of the current turn as a checklist. Each step has a text status: `Done`, `Working`, or `Pending`. The step in progress carries `aria-current="step"`. A new turn clears the plan.
-- The reasoning row reads `Thinking`. At `high`, it is open while the turn runs. At `medium` and `low`, it is one line (see Verbosity).
+- The reasoning row reads `Thinking` inside an inline collapsible block with line count and duration in default verbosity.
+- Each message row MUST expose hover-reveal and keyboard-focusable turn actions for `Copy`, `Fork`, and `Rewind`.
+- `Cmd/Ctrl+F` on an open thread MUST toggle incremental transcript search with `Previous`, `Next`, and `i/n` match count without adding live regions.
 - Each command row MUST read `$ <command>`, show its state word, and show `exit <code>` and its duration when the server reports them.
 - Each nested call MUST be its own row, placed directly after its `eval` row.
 - The browser MUST identify each transcript item by its turn id and item id together.
@@ -246,7 +253,9 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - A diff card MUST follow the line limit and hidden-line note of its verbosity level, as Verbosity states.
 - A diff card MUST show `Diff not shown.` when the server omits the diff.
 - Rows and diffs MUST be chosen by item kind, not by tool name.
-- A diff card MUST show its lines without an inner scroll container.
+- A diff card MUST show its lines without an inner scroll container and MUST support unified and split diff views.
+- `Cmd/Ctrl+Shift+D` and the header `Files` trigger MUST toggle the Changed Files drawer with file filter and unified or split toggle.
+- Above 60rem the Changed Files drawer MUST stay non-modal beside the transcript. At 60rem or narrower it MUST open as a modal sheet.
 
 Each file change MUST show its edit review as one line under its diff cards, for every verdict. A review line MUST show the summary text that the server sends, such as `No problems found`. The turn review MUST show as one line after the last row, and MUST show only for the open turn. A `flagged` review MUST use the warning text role, an `error` review MUST use bold failed text, and other reviews MUST use dim text. Review lines MUST NOT use a background. Review lines are live only, so the history MUST NOT show a verdict.
 
@@ -255,10 +264,11 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - The setting `verbosity` takes `low`, `medium`, or `high`. The client MUST read it from `dalgona/settings/read`, and the default MUST be `medium`.
 - At `high`, every row MUST show its full text, except a failed row, which keeps its last 10 lines.
 - At `medium`, an `eval` row MUST show one line, such as `Eval · 2 lines of code · Done`.
-- At `medium`, a reasoning row MUST show one line, such as `Thinking · 3 lines · ctrl+o`. While the text streams, it MUST show its last line only.
+- At `medium`, a reasoning row MUST render an inline collapsible `Thinking` block with line count and duration. While text streams, it MUST preview its last line.
+- At `medium`, consecutive completed read-only exploration tool calls MUST collapse into a consequence-named `Explore` group that expands inline.
 - At `medium`, a command row MUST show its last 10 lines and the total line count, such as `Showing the last 10 of 40 lines`.
 - At `medium`, a diff card MUST show at most 60 lines of each file, then a line `… N more lines`.
-- At `low`, consecutive tool rows MUST join one tool group, which MUST show one summary line, such as `Ran 2 commands · called 3 tools`.
+- At `low`, consecutive tool rows MUST join one consequence-named tool group ordered by `edit > run > tool > explore` that expands inline.
 - A failed tool row MUST show its last 10 lines at every level, and it MUST end its tool group.
 - The `Open full text` control of a row MUST open the review, which MUST show the full text of the row or group.
 - `Ctrl+O` MUST open the review for the latest finished row when focus is in the transcript or the composer.
@@ -370,7 +380,7 @@ A `serverRequest/resolved` with `timedOut` closes the card and shows the notice 
 - Selecting Reconnect loads the thread list, then resumes the open thread on the new connection, so its transcript keeps streaming. The resume MUST keep queued follow-ups. Opening a different thread MUST discard them.
 - A `thread/resume` that fails with `-32602` (unknown thread) MUST clear the open thread and its transcript.
 - A new connection MUST discard thread resumes still in flight from the previous connection.
-- In the approval card, Decline and Cancel use the quiet style. The composer's `Interrupt` button has the danger style.
+- In the approval card, Decline and Cancel use the quiet style. The composer's `Stop` button has the danger style.
 
 ### Notices
 
@@ -469,8 +479,17 @@ Each invalid field MUST expose its error through `aria-describedby` and an alert
 
 ### Composer
 
+The composer presents one unified card containing the message field, attachments, inline pickers, and submit controls.
+Inline pickers let the user open `/model` and choose effort, approval, and sandbox without leaving the composer.
+Inline pickers hide while a request card is open.
+The primary submit control MUST read `Send` while idle, `Stop` while working with empty input, and `Steer` when text or attachments exist.
+Activating `Stop` MUST interrupt the running turn, and a secondary `Stop` control MUST stay available when drafting during a turn.
+Floating `/` and `@` completion popups MUST overlay above the composer card without shifting input height or animating on entrance.
+
 While a turn runs, Alt+Enter MUST queue the message as a follow-up. Enter MUST steer the turn instead.
-The queue MUST list each follow-up by its first line, above the message field.
+The tucked follow-up queue MUST sit directly above the composer card and list each follow-up by its first line.
+While a turn runs, each queued follow-up MUST offer `Steer now` to remove it from the queue and steer the turn.
+Pressing `Cmd/Ctrl+ArrowUp` in the message field MUST recall the latest queued follow-up into the composer.
 Edit MUST put the follow-up's text into the message field and remove the follow-up from the queue.
 Remove MUST drop only the follow-up that it names.
 
@@ -483,7 +502,7 @@ Line counting MUST occur after the shared line-ending conversion. The chip MUST 
 Chip identities MUST remain separate from Unicode text. Expanding a chip MUST recover its exact accepted text.
 Pasted images MUST be PNG, JPEG or GIF files of at most 5 MiB. The composer MUST keep at most 10 images. The composer MUST refuse an image with `this model does not accept images` when the selected model has no image input.
 
-Enter MUST send the typed text, then the pasted texts, then the images, as one message. A steer or follow-up MUST keep the chips for the next send.
+Enter MUST send or steer with the typed text, then the pasted texts, then the images, as one message. A follow-up MUST keep the chips for the next send.
 An empty typed text MUST NOT add a text item to the message.
 Send, steer, and queue MUST carry the typed text exactly as typed.
 A whitespace-only typed text alone MUST NOT be sent.
@@ -573,6 +592,9 @@ That submit MUST show `No command named /<name>. Start with // to send a message
 | `/review` | review | Review changes |
 | `/help` | keys | Show keys |
 
+Pressing `Cmd/Ctrl+K` MUST toggle the global command palette without entrance animation.
+The global command palette MUST fuzzy-match Commands and Threads, highlight matched characters, and display shortcut keycaps.
+A command whose active-thread, idle-thread, or connection precondition is unmet MUST show its precondition label and MUST NOT run.
 Pressing `?` while no field has focus MUST open the key list.
 Escape MUST close a panel and MUST return focus to the element that opened it.
 When the opener of a panel is gone, disabled, or the page body, closing the panel MUST move focus to the message field.
@@ -607,17 +629,19 @@ An empty or unknown choice MUST NOT be saved, and the panel MUST show `Choose a 
 After a save, the client MUST apply the theme at once and MUST reload the settings.
 A save that changes `approval` MUST show `saved; open threads keep their approval and sandbox`.
 
-The login panel MUST list each provider from `dalgona/account/providers/list`.
-An API key MUST be sent with `account/login/start` only after the user types it.
+The login panel MUST list each provider target from `dalgona/auth/providers`.
+An API key MUST be sent with `dalgona/auth/start` and `dalgona/auth/submit` only after the user submits it.
+Every auth mutation MUST send a canonical RFC 9562 UUIDv7 `operationId`.
 The field MUST preserve accepted key text exactly. Invalid provider syntax MUST produce an error without trimming, normalizing, or changing the key.
-A hybrid provider MUST show the API key field and the OAuth shell command.
+A provider with multiple advertised flows MUST offer every flow in its descriptor, including `manualCode` paste submission via `dalgona/auth/submit`.
+A signed-in provider MUST offer `Sign out` via `dalgona/auth/logout`.
 A failed API-key login MUST keep the panel open and MUST show the error under the key field.
-A browser or device-code login MUST wait for `account/login/completed` with its `loginId`.
+An OAuth or Cursor login MUST wait for `dalgona/auth/completed` with its `transactionId`.
 A successful login MUST show `Signed in to <provider>`, reload the models, and close the panel.
-A failed browser or device-code login MUST show `Login failed` with a Try again action.
+A failed OAuth or Cursor login MUST show `Login failed` with a Try again action.
 The login panel MUST show a Close button in every state, so that a pointer or touch user can leave it.
-Closing the login panel or opening another panel MUST cancel a pending browser or device-code login with `account/login/cancel`.
-A start response that arrives after the cancel MUST be cancelled with the `loginId` it returns.
+Closing the login panel or opening another panel MUST cancel a pending transaction with `dalgona/auth/cancel`.
+A start response that arrives after the cancel MUST be cancelled with the `transactionId` it returns.
 
 The model panel MUST list each visible model under `Models`, with its description.
 The model panel MUST list each preset under `Presets`, as the preset, the model, and its default effort.
@@ -656,6 +680,13 @@ Each visible control MUST be at least 24 by 24 CSS pixels. A button MUST be at l
 Form text MUST be at least 16 pixels. `web/checks/input-size.js` checks this rule.
 
 Under `prefers-reduced-motion: reduce`, animations MUST stop, and the elapsed text MUST NOT change without a new item. `web/checks/reduced-motion.js` checks this rule.
+
+The sticky thread header and narrow-viewport dock MUST use translucent frosted `surface` chrome (`--chrome-opacity`, `--chrome-blur`).
+Under `@media (prefers-reduced-transparency: reduce)`, translucent chrome and modal scrims MUST fall back to solid `surface` or `canvas` with `backdrop-filter: none`.
+Discrete modal panels MUST materialize from `@starting-style` `scale(var(--enter-scale))` over `var(--motion-enter)` with `var(--ease-out-curve)`.
+Keyboard-initiated dialogs and `/` or `@` popups MUST NOT animate on entrance.
+Discrete action buttons MUST transition active press `scale(0.97)` with `var(--ease-out-curve)`.
+High-frequency list rows and disabled controls MUST NOT scale on press.
 
 Under forced colours, each state tag and the point button MUST keep a visible border. `web/checks/forced-colors.js` checks this rule.
 

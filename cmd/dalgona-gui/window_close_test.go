@@ -5,6 +5,7 @@ package main
 import (
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/dalgona/gui/manage"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
@@ -63,4 +64,33 @@ func TestWindowDestroyEndsTerminalSessions(t *testing.T) {
 	if stub.closed != 1 {
 		t.Fatalf("a second destroy closed sessions %d times, want still 1", stub.closed)
 	}
+}
+
+type stubFiles struct {
+	closed int
+}
+
+func (s *stubFiles) Close() {
+	s.closed++
+}
+
+func TestWindowDestroyClosesFilesWorkspace(t *testing.T) {
+	files := &stubFiles{}
+	win := &window{id: "window-1", files: files}
+	win.closeSessions()
+	if files.closed != 1 {
+		t.Fatalf("window destroy closed files %d times, want 1", files.closed)
+	}
+
+	a := newApplication(t.Context(), t.TempDir(), nil)
+	t.Cleanup(func() { _ = a.notifier.Close() })
+	a.attachHub(manage.NewHub(t.Context(), manage.Deps{}))
+	built, err := newWindow(a, "window-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if built.files == nil {
+		t.Fatal("newWindow did not wire managed Files into window.files")
+	}
+	built.closeSessions()
 }

@@ -379,23 +379,21 @@ func (c *questionCard) view(s *screenState, hue, rows, width int) []string {
 
 func (s *screenState) padCard(lines, footer []string, rows, width int) []string {
 	for len(lines) < rows-len(footer) {
-		lines = append(lines, s.fit(s.dockTheme().paint(roleFaint, "│"), width))
+		lines = append(lines, panelEmptyRow(s, width))
 	}
 	return append(lines, footer...)
 }
 
 func cardTitle(s *screenState, text string, width int) string {
-	t := s.dockTheme()
-	return s.fit(t.paint(roleFaint, "┌ ")+t.paintBold(roleText, s.fit(text, max(width-2, 1))), width)
+	return panelHeader(s, text, "", width)
 }
 
 func cardRail(s *screenState) string {
-	return s.dockTheme().paint(roleFaint, "│ ") + "  "
+	return panelRowPrefix(s.dockTheme(), false)
 }
 
 func cursorRail(s *screenState) string {
-	t := s.dockTheme()
-	return t.paintBold(roleText, "┃ ") + t.paintBold(roleAccentText, "● ")
+	return panelRowPrefix(s.dockTheme(), true)
 }
 
 func (c *questionCard) reviewTitle() string {
@@ -463,12 +461,11 @@ const (
 )
 
 const (
-	questionSegments   = questionHintCount + 1
-	questionHintRail   = "└─ "
-	questionHintIndent = "   "
-	questionHintJoin   = " · "
-	questionSubmit     = "s submit"
-	questionActions    = questionSubmit + questionHintJoin + "Esc dismiss"
+	questionSegments = questionHintCount + 1
+	questionHintRail = panelBottomRail
+	questionHintJoin = " · "
+	questionSubmit   = "s submit"
+	questionActions  = questionSubmit + questionHintJoin + "Esc dismiss"
 )
 
 func (c *questionCard) hintPriority() [questionHintCount]int {
@@ -527,7 +524,12 @@ func (h hintSet) lines(s *screenState, width, maxLines int) []string {
 }
 
 func (c *questionCard) sentFooter(s *screenState, width int) []string {
-	return []string{s.dockTheme().paint(roleDim, s.fit(questionHintRail+"Answer sent; waiting for the agent", width))}
+	return []string{panelFooterLine(s, questionHintRail, "Answer sent; waiting for the agent", width)}
+}
+
+func questionActionText(s *screenState, hue int) string {
+	t := s.dockTheme()
+	return t.liveTag(hue, questionSubmit) + t.paint(roleDim, questionHintJoin+"Esc dismiss")
 }
 
 func (c *questionCard) hintLines(s *screenState, hue, width, maxLines int) []string {
@@ -541,7 +543,7 @@ func (c *questionCard) hintLines(s *screenState, hue, width, maxLines int) []str
 		hintToggle:        "Space toggle",
 		hintChoose:        "Enter choose",
 		hintNext:          "Tab next",
-		questionHintCount: s.dockTheme().liveTag(hue, questionSubmit) + questionHintJoin + "Esc dismiss",
+		questionHintCount: questionActionText(s, hue),
 	}}
 	return set.lines(s, width, maxLines)
 }
@@ -550,7 +552,7 @@ func reviewHints(s *screenState, hue int) hintSet {
 	return hintSet{priority: []int{hintChoose, hintNext}, texts: [questionSegments]string{
 		hintChoose:        "Enter submit",
 		hintNext:          "Tab back",
-		questionHintCount: s.dockTheme().liveTag(hue, questionSubmit) + questionHintJoin + "Esc dismiss",
+		questionHintCount: questionActionText(s, hue),
 	}}
 }
 
@@ -562,6 +564,7 @@ func reviewScrollHints(s *screenState, hue int) hintSet {
 }
 
 func renderHints(s *screenState, texts [questionSegments]string, shown, starts, width int) []string {
+	t := s.dockTheme()
 	out := make([]string, 0, bits.OnesCount(uint(starts))+1)
 	var line strings.Builder
 	for i, text := range texts {
@@ -569,20 +572,25 @@ func renderHints(s *screenState, texts [questionSegments]string, shown, starts, 
 			continue
 		}
 		if starts&(1<<i) != 0 {
-			out = append(out, s.dockTheme().paint(roleDim, s.fit(line.String(), width)))
+			out = append(out, panelFooterLine(s, panelActionPrefix(s, len(out)), line.String(), width))
 			line.Reset()
 		}
-		switch {
-		case line.Len() > 0:
+		if i == questionHintCount {
+			return append(out, panelFooterLine(s, panelActionPrefix(s, len(out)), joinActionHint(t, line.String(), text), width))
+		}
+		if line.Len() > 0 {
 			line.WriteString(questionHintJoin)
-		case len(out) == 0:
-			line.WriteString(questionHintRail)
-		default:
-			line.WriteString(questionHintIndent)
 		}
 		line.WriteString(text)
 	}
-	return append(out, s.dockTheme().paint(roleDim, s.fit(line.String(), width)))
+	return append(out, panelFooterLine(s, panelActionPrefix(s, len(out)), line.String(), width))
+}
+
+func joinActionHint(t theme, prefix, action string) string {
+	if prefix == "" {
+		return action
+	}
+	return t.paint(roleDim, prefix+questionHintJoin) + action
 }
 
 func rail(lines []string, prefix string, width int, s *screenState) []string {
@@ -727,13 +735,23 @@ func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
 		return nil
 	}
 	card := newQuestionCard(params, msg.requestID, msg.answer)
-	if len(m.approvals) == 0 && card.typing {
+	item := approval{method: msg.method, requestID: msg.requestID, threadID: card.threadID, itemID: params.ItemID, card: card}
+	if len(m.approvals) == 0 {
+		item.armedAt = m.now()
+		m.resetQuestionField(card)
+	}
+	m.approvals = append(m.approvals, item)
+	return m.awaitDecision(card.threadID, params.TurnID, stateAwaitingInput, "Waiting for your answer")
+}
+
+func (m *model) resetQuestionField(card *questionCard) {
+	if card.typing {
 		m.input.field = typedField("")
-	} else if len(m.approvals) == 0 && !m.loginTyping() {
+		return
+	}
+	if !m.loginTyping() {
 		m.input.field = textField{}
 	}
-	m.approvals = append(m.approvals, approval{method: msg.method, requestID: msg.requestID, threadID: card.threadID, itemID: params.ItemID, card: card})
-	return m.awaitDecision(card.threadID, params.TurnID, stateAwaitingInput, "Waiting for your answer")
 }
 
 func (m *model) openQuestion(threadID, requestID string) *questionCard {
@@ -755,6 +773,9 @@ func (m *model) applyAnswerWarning(params jsontext.Value) error {
 	card.reopen(event.Field)
 	if m.approvals[0].card == card && card.typing {
 		m.input.field = typedField(card.typed[card.index])
+	}
+	if m.approvals[0].card == card {
+		m.approvals[0].armedAt = m.now()
 	}
 	m.errorf("Answer not accepted: %s; edit it and submit again", event.Message)
 	return nil
@@ -785,16 +806,41 @@ func (m *model) typingAnswer() bool {
 	return len(m.approvals) > 0 && m.approvals[0].card != nil && m.approvals[0].card.typing
 }
 
+func isQuestionNavKey(key string) bool {
+	switch key {
+	case "up", "k", "down", "j", "tab", "right", "l", "shift+tab", "left", "h":
+		return true
+	}
+	return false
+}
+
 func (m *model) answerQuestionKey(msg tea.KeyPressMsg) tea.Cmd {
 	card := m.approvals[0].card
 	if card.sent {
 		return nil
 	}
+	armed := m.decisionArmed(m.approvals[0].armedAt)
 	if card.typing {
-		return m.typeQuestionKey(card, msg)
+		return m.typeArmedQuestionKey(card, msg, armed)
 	}
-	if delta := reviewScrollDelta(msg.String()); card.isReview() && delta != 0 {
+	return m.chooseArmedQuestionKey(card, msg, armed)
+}
+
+func (m *model) typeArmedQuestionKey(card *questionCard, msg tea.KeyPressMsg, armed bool) tea.Cmd {
+	key := msg.String()
+	if !armed && (key == "enter" || key == "esc") {
+		return nil
+	}
+	return m.typeQuestionKey(card, msg)
+}
+
+func (m *model) chooseArmedQuestionKey(card *questionCard, msg tea.KeyPressMsg, armed bool) tea.Cmd {
+	key := msg.String()
+	if delta := reviewScrollDelta(key); card.isReview() && delta != 0 {
 		m.scrollQuestionReview(card, delta)
+		return nil
+	}
+	if !armed && !isQuestionNavKey(key) {
 		return nil
 	}
 	wasTyping := card.typing

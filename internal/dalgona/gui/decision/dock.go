@@ -10,6 +10,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -17,19 +18,21 @@ import (
 )
 
 type Dock struct {
-	cards     map[state.RequestKey]*card
-	recent    []state.RequestKey
-	serial    uint64
-	queued    []pending
-	head      state.RequestKey
-	wantFocus bool
-	showing   bool
-	held      bool
-	released  bool
-	details   layout.List
-	outer     layout.List
-	viewport  int
-	items     int
+	cards      map[state.RequestKey]*card
+	recent     []state.RequestKey
+	serial     uint64
+	queued     []pending
+	head       state.RequestKey
+	wantFocus  bool
+	showing    bool
+	held       bool
+	released   bool
+	details    layout.List
+	detailsBar chrome.Scrollbar
+	outer      layout.List
+	enter      chrome.EnterMotion
+	viewport   int
+	items      int
 }
 
 func NewDock() *Dock {
@@ -40,7 +43,21 @@ func NewDock() *Dock {
 	}
 }
 
+var _ shell.TextInputOwner = (*Dock)(nil)
+
 func (d *Dock) Showing() bool { return d.showing }
+
+func (d *Dock) TextInputFocused(gtx layout.Context) bool {
+	if !d.showing {
+		return false
+	}
+	for _, c := range d.cards {
+		if c.textInputFocused(gtx) {
+			return true
+		}
+	}
+	return false
+}
 
 func (d *Dock) FocusReleased() bool {
 	released := d.released
@@ -66,8 +83,9 @@ func (d *Dock) layoutScene(gtx layout.Context, env shell.Env, sc scene) layout.D
 	d.trim(p.view.Key)
 	d.lock(c)
 	d.arrive(env, p, c)
-	ps := paints{shaper: env.Shaper, palette: env.Theme.Palette(), point: env.Theme.Point(env.Thread.Thread)}
+	ps := paints{shaper: env.Shaper, theme: env.Theme, palette: env.Theme.Palette(), point: env.Theme.Point(env.Thread.Thread), still: env.Still}
 	c.updateAnswers(gtx, env, p)
+	d.updateDecline(gtx, env, p, c)
 	acts := c.actions(p)
 	d.handle(gtx, env, p, c, acts)
 	f := frame{pending: p, card: c, actions: c.actions(p), total: len(sc.queue), unknown: sc.unknown, focus: !env.Modal, warning: c.warningNote(p)}
@@ -133,6 +151,7 @@ func (d *Dock) arrive(env shell.Env, p pending, c *card) {
 	if p.view.Key != d.head {
 		d.head, d.wantFocus = p.view.Key, true
 		d.details.Position, d.outer.Position = layout.Position{}, layout.Position{}
+		d.enter.Trigger()
 	}
 	if !c.announced {
 		c.announced = true
@@ -164,6 +183,7 @@ func (d *Dock) fieldActions(env shell.Env, p pending, c *card, acts []action) {
 }
 
 func (d *Dock) keys(gtx layout.Context, env shell.Env, p pending, c *card, acts []action) {
+	d.globalApproveKey(gtx, env, p, c, acts)
 	filters := c.keyFilters(acts)
 	for {
 		ev, ok := gtx.Event(filters...)
@@ -176,11 +196,40 @@ func (d *Dock) keys(gtx layout.Context, env shell.Env, p pending, c *card, acts 
 	}
 }
 
+func (d *Dock) globalApproveKey(gtx layout.Context, env shell.Env, p pending, c *card, acts []action) {
+	if !canGlobalApprove(gtx, env, p, c, acts) {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Name: key.NameReturn, Required: key.ModShortcut},
+			key.Filter{Name: key.NameEnter, Required: key.ModShortcut},
+		)
+		if !ok {
+			return
+		}
+		if e, isKey := ev.(key.Event); isKey && e.State == key.Press {
+			d.act(env, p, c, acts[0])
+			return
+		}
+	}
+}
+
+func canGlobalApprove(gtx layout.Context, env shell.Env, p pending, c *card, acts []action) bool {
+	if env.Modal || env.TextInputFocused || !c.open(p) || c.declineFieldFocused(gtx) {
+		return false
+	}
+	return c.details.kind != kindQuestion && len(acts) > 0 && acts[0].reason == ""
+}
+
 func (d *Dock) act(env shell.Env, p pending, c *card, a action) {
 	if !c.open(p) {
 		return
 	}
 	env.Submit(state.Answer{Request: p.view.Key, Result: a.reply(c)})
+	if a.label == "Decline" {
+		d.steerDeclineNote(env, p, c)
+	}
 	c.sent, c.sentWarning, c.sentLink = true, p.view.Warning, p.link
 }
 
@@ -219,7 +268,7 @@ func (d *Dock) scroll(gtx layout.Context, name key.Name) bool {
 	if !ok {
 		return false
 	}
-	line := dp(gtx, theme.RequestScrollStep)
+	line := chrome.Dp(gtx, theme.RequestScrollStep)
 	d.details.Position.Offset += s.lines*line + s.pages*max(line, d.viewport-line)
 	return true
 }
@@ -245,7 +294,7 @@ func (c *card) keyFilters(acts []action) []event.Filter {
 }
 
 func (c *card) owners(actions int) []event.Tag {
-	owners := []event.Tag{&c.title, &c.retry}
+	owners := []event.Tag{&c.title, &c.retry, &c.declineToggle, &c.declineSend}
 	for i := range actions {
 		owners = append(owners, &c.clicks[i])
 	}
@@ -260,13 +309,28 @@ func (c *card) owners(actions int) []event.Tag {
 }
 
 func (c *card) fields() []event.Tag {
-	tags := make([]event.Tag, 0, len(c.answers))
+	tags := make([]event.Tag, 0, len(c.answers)+1)
+	if c.declineOpen && c.declineEd != nil {
+		tags = append(tags, c.declineEd.Tag())
+	}
 	for i := range c.answers {
 		if c.answers[i].field != nil {
 			tags = append(tags, c.answers[i].field.Tag())
 		}
 	}
 	return tags
+}
+
+func (c *card) textInputFocused(gtx layout.Context) bool {
+	if c.declineFieldFocused(gtx) {
+		return true
+	}
+	for i := range c.answers {
+		if c.answers[i].field != nil && gtx.Focused(c.answers[i].field.Tag()) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *card) holds(gtx layout.Context) bool {

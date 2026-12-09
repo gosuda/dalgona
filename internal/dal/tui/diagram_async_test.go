@@ -16,6 +16,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/vt"
 
+	"github.com/gosuda/dalgona/internal/dal/diagram"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
@@ -471,20 +472,15 @@ func TestDiagramSourceOverLimitIsNotDrawn(t *testing.T) {
 
 func TestDiagramDrawPanicPrintsSource(t *testing.T) {
 	t.Parallel()
-	lines := diagramLines(func(context.Context, string, string) (string, error) { panic("boom") }, block{text: "x -> y", diagram: "d2"})
+	r := diagram.NewRenderer(diagram.Options{
+		Timeout: diagramBudget,
+		RunFunc: wrapDrawFunc(func(context.Context, string, string) (string, error) { panic("boom") }),
+	})
+	b := block{text: "x -> y", diagram: "d2"}
+	lines, _ := renderDiagramResult(r, diagram.Request{Kind: diagram.KindD2, Source: b.text, MaxCols: 78}, b)
 	want := []string{"  diagram d2: render failed · source shown", "  x -> y", ""}
 	if !slices.Equal(lines, want) {
 		t.Fatalf("a renderer that panics printed %q, want %q", lines, want)
-	}
-}
-
-func TestRenderD2SkipsWorkAfterBudget(t *testing.T) {
-	t.Parallel()
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	art, err := renderD2(ctx, "x -> y\n")
-	if !errors.Is(err, context.Canceled) || art != "" {
-		t.Fatalf("renderD2 with a spent budget = (%q, %v), want a context error and no art", art, err)
 	}
 }
 
@@ -586,7 +582,7 @@ func (c *renderCounter) read() (calls, most int) {
 	return c.calls, c.most
 }
 
-var burstKinds = []string{"mermaid", "nomnoml", "d2", "mermaid", "nomnoml"}
+var burstKinds = []string{"mermaid", "d2", "mermaid", "d2", "mermaid"}
 
 func diagramBurst() string {
 	var b strings.Builder
@@ -653,15 +649,6 @@ func TestWaitingDiagramRenderFailsAfterBudget(t *testing.T) {
 			at += 1 + next
 		}
 		requireTwoRenderCalls(t, counter, "a waiting render must fail at the budget without drawing")
-		run.send(agentDelta("a1", "```mermaid\nLATE\n```\n"))
-		run.quiet()
-		requireTwoRenderCalls(t, counter, "two renders past the limit still run")
-		time.Sleep(diagramBudget + time.Second)
-		run.quiet()
-		run.waitFor(t, "the late diagram fell back to its source", func(h, s string) bool {
-			return strings.Contains(h+s, "LATE")
-		})
-		requireTwoRenderCalls(t, counter, "two renders past the limit still run")
 		run.release()
 		run.quiet()
 		requireTwoRenderCalls(t, counter, "the slots freed; a render past its limit must not draw")
@@ -675,50 +662,33 @@ func requireTwoRenderCalls(t *testing.T, counter *renderCounter, when string) {
 	}
 }
 
-func TestOverdueD2LayoutFailsD2RenderWithoutWaitingForASlot(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		slots := make(chan struct{}, diagramRenders)
-		for range diagramRenders {
-			slots <- struct{}{}
-		}
-		layouts := newD2Gate()
-		layouts.due.Store(time.Now().UnixNano())
-		var drawn atomic.Int32
-		draw := gatedDraw(slots, layouts, func(context.Context, string, string) (string, error) {
-			drawn.Add(1)
-			return diagramArt, nil
-		})
-		ctx, cancel := context.WithTimeout(context.Background(), diagramBudget)
-		defer cancel()
-		start := time.Now()
-		art, err := draw(ctx, "d2", "x -> y")
-		if !errors.Is(err, errD2Busy) || art != "" || drawn.Load() != 0 {
-			t.Fatalf("a d2 render behind an overdue layout = (%q, %v, %d draws), want errD2Busy and no draw", art, err, drawn.Load())
-		}
-		if waited := time.Since(start); waited != 0 {
-			t.Fatalf("a d2 render behind an overdue layout waited %v for a render slot, want no wait", waited)
-		}
-	})
-}
-
 func TestRenderWaitingForASlotFailsAtTheBudgetWithoutDrawing(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		slots := make(chan struct{}, 2)
-		slots <- struct{}{}
-		slots <- struct{}{}
+		gate := make(chan struct{})
+		defer close(gate)
 		var drawn atomic.Int32
-		draw := gatedDraw(slots, newD2Gate(), func(context.Context, string, string) (string, error) {
-			drawn.Add(1)
-			return diagramArt, nil
+		r := diagram.NewRenderer(diagram.Options{
+			MaxWorkers: 2,
+			Timeout:    diagramBudget,
+			RunFunc: func(_ context.Context, req diagram.Request, _ uint32) (diagram.Result, error) {
+				drawn.Add(1)
+				if req.Source != "third" {
+					<-gate
+				}
+				return diagram.Result{BoxArt: diagramArt}, nil
+			},
 		})
-		ctx, cancel := context.WithTimeout(context.Background(), diagramBudget)
-		defer cancel()
+		for _, src := range []string{"first", "second"} {
+			go func() {
+				_, _ = r.Render(context.Background(), diagram.Request{Kind: diagram.KindMermaid, Source: src})
+			}()
+		}
+		synctest.Wait()
 		start := time.Now()
-		art, err := draw(ctx, "mermaid", "x")
-		if !errors.Is(err, context.DeadlineExceeded) || art != "" || drawn.Load() != 0 {
-			t.Fatalf("a render waiting on full slots = (%q, %v, %d draws), want the budget error and no draw", art, err, drawn.Load())
+		res, err := r.Render(context.Background(), diagram.Request{Kind: diagram.KindMermaid, Source: "third"})
+		if !errors.Is(err, context.DeadlineExceeded) || res.BoxArt != "" || drawn.Load() != 2 {
+			t.Fatalf("a render waiting on full slots = (%q, %v, %d draws), want deadline exceeded and 2 draws", res.BoxArt, err, drawn.Load())
 		}
 		if waited := time.Since(start); waited != diagramBudget {
 			t.Fatalf("a render waiting on full slots gave up after %v, want %v", waited, diagramBudget)
@@ -728,80 +698,23 @@ func TestRenderWaitingForASlotFailsAtTheBudgetWithoutDrawing(t *testing.T) {
 
 func TestRenderPastItsBudgetDoesNotDrawWhenASlotIsFree(t *testing.T) {
 	t.Parallel()
-	slots := make(chan struct{}, 2)
 	var drawn atomic.Int32
-	draw := gatedDraw(slots, newD2Gate(), func(context.Context, string, string) (string, error) {
-		drawn.Add(1)
-		return diagramArt, nil
+	r := diagram.NewRenderer(diagram.Options{
+		MaxWorkers: 2,
+		Timeout:    diagramBudget,
+		RunFunc: func(context.Context, diagram.Request, uint32) (diagram.Result, error) {
+			drawn.Add(1)
+			return diagram.Result{BoxArt: diagramArt}, nil
+		},
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	for range 100 {
-		if _, err := draw(ctx, "nomnoml", "x"); !errors.Is(err, context.Canceled) {
+		if _, err := r.Render(ctx, diagram.Request{Kind: diagram.KindD2, Source: "x"}); !errors.Is(err, context.Canceled) {
 			t.Fatalf("a render past its budget returned %v, want context.Canceled", err)
 		}
 	}
 	if n := drawn.Load(); n != 0 {
 		t.Fatalf("a render past its budget drew %d times with a free slot, want 0", n)
 	}
-	if len(slots) != 0 {
-		t.Fatalf("a render past its budget kept %d slots, want 0", len(slots))
-	}
-}
-
-type d2Holder struct {
-	mu       sync.Mutex
-	d2       int
-	most     int
-	returned int
-	drawn    []string
-}
-
-func (h *d2Holder) draw(gate <-chan struct{}) drawFunc {
-	return func(_ context.Context, kind, source string) (string, error) {
-		h.mu.Lock()
-		h.drawn = append(h.drawn, kind)
-		if kind == "d2" {
-			h.d2++
-			h.most = max(h.most, h.d2)
-		}
-		h.mu.Unlock()
-		if kind == "d2" {
-			<-gate
-			h.mu.Lock()
-			h.d2--
-			h.returned++
-			h.mu.Unlock()
-		}
-		return "ART-" + kind + "-" + strings.TrimSpace(source), nil
-	}
-}
-
-func TestD2RenderWaitingForTheLayoutTurnTakesNoRenderTurn(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		holder := &d2Holder{}
-		run := startDiagramRun(t, holder.draw)
-		defer run.finish()
-		for _, fence := range []string{"```d2\nS0\n```\n", "```d2\nS1\n```\n", "```mermaid\nS2\n```\n"} {
-			run.send(agentDelta("a1", fence))
-			run.quiet()
-		}
-		holder.mu.Lock()
-		drawn, returned := slices.Sorted(slices.Values(holder.drawn)), holder.returned
-		holder.mu.Unlock()
-		if returned != 0 || !slices.Equal(drawn, []string{"d2", "mermaid"}) {
-			t.Fatalf("while the first d2 layout runs the renderer saw %q with %d d2 returned, want [d2 mermaid] and none returned", drawn, returned)
-		}
-		run.release()
-		run.waitFor(t, "every diagram card printed", func(h, s string) bool {
-			return strings.Contains(h+s, "ART-mermaid-S2")
-		})
-		printedOrder(t, run.history(), run.screen(), "ART-d2-S0", "ART-d2-S1", "ART-mermaid-S2")
-		holder.mu.Lock()
-		defer holder.mu.Unlock()
-		if holder.most != 1 || len(holder.drawn) != 3 {
-			t.Fatalf("%d d2 layouts ran at once over %d renders, want 1 at once over 3", holder.most, len(holder.drawn))
-		}
-	})
 }

@@ -4,9 +4,10 @@ package runner
 
 import (
 	"io/fs"
-	"os"
+
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
 )
 
-func publishReplace(tmp, dst string, _ fs.FileMode) error {
-	return os.Rename(tmp, dst) //nolint:gosec // paths are managed by the runner caller
+func publishReplace(tmp, dst string, perm fs.FileMode) error {
+	return fsutil.ReplaceFile(tmp, dst, perm)
 }

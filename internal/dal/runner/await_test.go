@@ -1,8 +1,10 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 )
@@ -54,5 +56,35 @@ func TestAwaitExitReportsTimeout(t *testing.T) {
 	err := AwaitExit(t.Context(), r, "p1", 50*time.Millisecond)
 	if !errors.Is(err, ErrExitTimeout) {
 		t.Fatalf("AwaitExit error = %v, want ErrExitTimeout", err)
+	}
+}
+
+type pagedAwaitRunner struct {
+	Runner
+	offsets []int64
+	limits  []int64
+}
+
+func (r *pagedAwaitRunner) ReadPage(_ context.Context, _ string, offset, limit int64) (Output, error) {
+	r.offsets = append(r.offsets, offset)
+	r.limits = append(r.limits, limit)
+	if offset == 0 {
+		return Output{Data: bytes.Repeat([]byte("a"), int(MaxProcessPageBytes)), Next: MaxProcessPageBytes}, nil
+	}
+	return Output{Data: []byte("tail"), Next: offset + 4, Exit: &Exit{Code: 0}}, nil
+}
+
+func TestAwaitExitAdvancesPageOffset(t *testing.T) {
+	r := &pagedAwaitRunner{}
+	if err := AwaitExit(t.Context(), r, "p1", time.Second); err != nil {
+		t.Fatalf("AwaitExit error = %v, want nil", err)
+	}
+	wantOffsets := []int64{0, MaxProcessPageBytes}
+	if !slices.Equal(r.offsets, wantOffsets) {
+		t.Fatalf("offsets = %v, want %v", r.offsets, wantOffsets)
+	}
+	wantLimits := []int64{MaxProcessPageBytes, MaxProcessPageBytes}
+	if !slices.Equal(r.limits, wantLimits) {
+		t.Fatalf("limits = %v, want %v", r.limits, wantLimits)
 	}
 }

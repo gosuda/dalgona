@@ -81,7 +81,7 @@ In the browser, the hue fills the point and an 8 px dot beside each thread in th
 |Code and terminal text|System monospace|`ui-monospace, SFMono-Regular, Menlo, Consolas, monospace`|
 |Nerd Font glyphs|Symbols Nerd Font Mono 3.5.1, subset|CSS family `"Symbols Nerd Subset"`. Used only for the glyphs in Icons.|
 
-Elapsed time and percentages use `font-variant-numeric: tabular-nums`. Line heights are unitless.
+Elapsed time and percentages use `font-variant-numeric: tabular-nums`. Line heights are unitless. Optical tracking tokens (`trackingDisplay`, `trackingTitle`, `trackingBody`, `trackingCaption`) use `em` units so letter spacing scales proportionally with font size.
 
 ## Scale
 
@@ -126,13 +126,25 @@ Each non-colour token has one value. The browser reads these tokens from `web/sr
 |`leadingQuestion`|`--leading-question`|27/22|Question title line height; unitless, ratio of the row's px values|
 |`leadingOption`|`--leading-option`|19/14|Option choice line height; unitless, ratio of the row's px values|
 |`leadingDescription`|`--leading-description`|17/13|Option description line height; unitless, ratio of the row's px values|
+|`trackingDisplay`|`--tracking-display`|-0.022em|Display command text and large card titles|
+|`trackingTitle`|`--tracking-title`|-0.015em|Question titles, panel titles, and section headings|
+|`trackingBody`|`--tracking-body`|-0.005em|Body prose and field input text|
+|`trackingCaption`|`--tracking-caption`|0.01em|Captions, notes, labels, and compact metadata|
+|`motionEnter`|`--motion-enter`|180ms|Discrete modal and dialog materialization only; reduced-motion reset. Forbidden on `/` or `@` autocompletes and high-frequency list rows|
+|`easeOutCurve`|`--ease-out-curve`|cubic-bezier(0.22, 1, 0.36, 1)|Discrete button press, popover, and entrance transitions|
+|`easeInOutCurve`|`--ease-in-out-curve`|cubic-bezier(0.65, 0, 0.35, 1)|On-screen layout and state morph transitions|
+|`pressScale`|`--press-scale`|0.97|Active press scale on discrete action buttons only, never high-frequency rows; reduced-motion reset|
+|`enterScale`|`--enter-scale`|0.96|Initial `@starting-style` entrance scale for modals and dialogs only; reduced-motion reset|
+|`chromeOpacity`|`--chrome-opacity`|0.95|Translucent frosted chrome opacity over `surface`; reduced-transparency, increased-contrast, and forced-colors reset to `1`|
+|`chromeBlur`|`--chrome-blur`|16px|Backdrop blur radius for translucent frosted chrome; reduced-transparency, increased-contrast, and forced-colors reset to `0px`|
+|`scrimOpacity`|`--scrim-opacity`|0.8|Modal backdrop scrim opacity over `canvas`; reduced-transparency, increased-contrast, and forced-colors reset to `1`|
 
 Every component value MUST use a named token. Component tokens take their values from the component tables below. A token MUST NOT introduce a value absent from those tables. Zero, intrinsic layout keywords, percentages that express available space, and content-derived row counts are structural values, not design tokens.
 
 
 ### Component token bindings
 
-Each named token maps to its kebab-case CSS property and the cited existing table value. Equal values reuse the existing Scale tokens: `borderWidth`, `space1`, `space2`/`radiusTag`, `space3`/`radiusCard`, `space4`, `space6`, `space8`, and weights 400/600/700 use `weightText`/`weightTitle`/`weightStrong`.
+Each named token maps to its kebab-case CSS property and the cited existing table value. Equal values reuse the existing Scale tokens: `borderWidth`, `space1`, `space2`/`radiusTag`, `space3`/`radiusCard`, `space4`, `space6`, `space8`, and weights 400/600/700 use `weightText`/`weightTitle`/`weightStrong`. Discrete action buttons bind `motionQuick`, `easeOutCurve` (retaining `ease` for baseline colour and border transitions), and `pressScale` (`0.97`, excluded on high-frequency rows and disabled controls). Discrete modals and dialogs bind `motionEnter`, `easeOutCurve`, `enterScale`, and `scrimOpacity`, while translucent chrome bars and elevated surfaces bind `chromeOpacity`, `chromeBlur`, and `borderWidth`. Optical tracking binds `trackingDisplay`, `trackingTitle`, `trackingBody`, and `trackingCaption` by typographic scale role.
 
 |Token|CSS property|Existing value or expression|
 |---|---|---|
@@ -273,14 +285,14 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Answer line|Columns: a gutter, then the text in the free column.|System monospace|`text`|
 |Spacer|Blank rows between blocks.|n/a|n/a|
 |Row gutter|Two cells at the start of every transcript row. Only a row mark, such as `$`, uses them.|n/a|n/a|
-|Code block|Each row after the row gutter, as typed. The fence rows stay. One blank row follows the closing fence.|Monospace|Fence rows `dim`. Code `text`. No background|
-|Tool row|Height 1 row. Columns: a mark or two blank cells, a state-word field of at least 8 cells ending with a space, verb, target in the free column, meta, time.|Verb bold|Status word `dim`. Verb `text`. Target `text`. Meta `dim`, tabular numbers. Time `dim`, right aligned, tabular numbers|
+|Code block|Each row after the row gutter, as typed. The fence rows stay. One blank row follows the closing fence.|Monospace|Fence delimiters `faint` (`dim` without colour), info language `dim`. Code `text`. No background|
+|Tool row|Height 1 row. Columns: a mark or two blank cells, a state-word field of at least 8 cells ending with a space, verb, target in the free column, meta, time.|Mark and verb bold|Status word `dim`. Mark and verb `text`. Target `text`. Meta `dim`, tabular numbers (failed non-zero exit bold `failed-text`; file counts bold `added-text` and normal `failed-text`). Output body `dim`, earlier-line summary `faint`. Time `dim`, right aligned, tabular numbers|
 |Failed word|In the state-word field.|Bold|`failed-text`. No fill|
 |Live tag|Width 10 cells: the dot, one space, and the state word in 8 cells. Height 1 row.|Bold|Point fill while a turn runs and no decision is open. Dot and label point ink. No fill in every other state|
 |Live dot|The first cell of the live tag. Alternates between U+25AA and U+25AB every 500 ms. Under `DAL_NO_MOTION` it stays on U+25AA.|n/a|Point ink|
-|Diff line|Columns: the old line number, the new line number, the sign, then the code in the free column. Each number column is as wide as the largest line number of the file, with one space after it. A diff without line numbers has no number columns.|Monospace|Line numbers `dim`. Added `added-text`. Removed `failed-text`, normal weight|
+|Diff line|Columns: the old line number, the new line number, the sign, then the code in the free column. Each number column is as wide as the largest line number of the file, with one space after it. A diff without line numbers has no number columns.|Monospace; hunk header bold|Hunk header `dim`. Line numbers and no-newline notes `faint` (`dim` without colour). Context `dim`. Added `added-text`. Removed `failed-text`, normal weight|
 |Hint line|Shown in the live row when no turn runs.|n/a|`dim`|
-|Dock|The last rows of the screen, from the top: the composer, the open panel when there is one, the live row, and the status band. The dock changes height only on a key press, a paste, or the open or close of a panel.|n/a|No background|
+|Dock|The last rows of the screen, from the top: a horizontal hairline (`─`) when height allows, the composer, the open panel when there is one, the live row, and the status band. The hairline drops before the status band and live row on short viewports. The dock changes height only on a key press, a paste, or the open or close of a panel.|n/a|Hairline `faint` (`dim` without colour). No background|
 |Composer|One row per line of input. The composer grows only as the user adds lines, up to a fixed limit, and scrolls inside itself beyond it. Columns: the prompt mark, then the text in the free column. The terminal's cursor marks the insertion point, and the client draws no cursor glyph.|n/a|Prompt mark point colour. Text `text`|
 |Live row|One row, below the open panel and above the status band. Fields from the left: the live tag in 10 cells (the dot, one space, the state word in 8 cells), the elapsed time in 7 cells, the progress fields, then free text. Nothing is right-anchored. A message (a key hint, the retry countdown, a notice, or a wait for an approval or an answer) covers the progress fields until the free text has 22 cells, and a key hint also covers the tag and the elapsed time below 40 columns. One space separates the free text from the field before it when the text still fits.|As tool row|As tool row|
 |Status band|One row of fixed fields. The left group holds `machine`, `model` and the icons. The right group holds `cost`, `context` and `mark`.|n/a|`dim`|
@@ -289,17 +301,17 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 
 |Part|Geometry|Type|Colour|
 |---|---|---|---|
-|Open panel|At most one, below the composer and above the live row. Full width of the dock. Its height is fixed for its kind, in rows, and never changes while it is open. When the window is short, it has fewer rows and scrolls inside itself.|n/a|n/a|
+|Open panel|At most one, below the composer and above the live row. Responsive width capped at 78 cells, shrinking to viewport width minus 1 on narrower terminals. Its height is fixed for its kind, in rows, and never changes while it is open. When the window is short, it has fewer rows and scrolls inside itself.|n/a|n/a|
 |Caption|One row, above the body.|System monospace, regular|`dim`|
-|Body|Width 56 cells. Each row starts after the rail and a marker slot of 2 cells. Height is the open panel's fixed height. Content longer than that scrolls inside the panel.|System monospace, regular|`text`|
-|Rail|`│` at the start of each row. `┌` on the first row. `└─ ` before the key row.|Monospace|`faint`|
+|Body|Responsive width up to 76 cells after the rail, shrinking with the viewport. Each row starts after the rail and a marker slot of 2 cells. Height is the open panel's fixed height. Content longer than that scrolls inside the panel.|System monospace, regular|`text`|
+|Rail|`╭─ ` on the first row, `│` on body rows, `╰─ ` before the key row (rounded corners `╭` U+256D and `╰` U+2570, measured dynamically under `RUNEWIDTH_EASTASIAN=1`).|Monospace|`faint`|
 |Selected row|Leading `┃` in `text`. No fill, because the terminal paints no background. Bold.|Bold|`text`|
 |Selection marker|`●` in the marker slot of the selected row. Other rows keep the slot blank, so labels align in one column.|Bold|`accent-text`|
 |Recommended label|n/a|Bold|`accent-text`|
-|Title line|Question or heading, in sentence case.|Bold|`text`|
+|Title line|Question or heading, in sentence case. Scrollable panels right-align a `i/n` position counter on the same row when space permits.|Title bold; counter regular|Title `text`; counter `dim`|
 |Detail line|n/a|Regular|`dim`|
 |Detail column|The details of a list sit in one column, 2 cells after the widest label.|Regular|`dim`|
-|Key row|Key hints. Each hint is the key, then the action. ` · ` joins the hints. Keys use the names of the Keys list, such as `Enter`, `Esc`, `Ctrl+O` and `↑/↓`.|Regular|`dim`|
+|Key row|Key hints. Each hint is the key, then the action. ` · ` joins the hints. Keys use the names of the Keys list, such as `Enter`, `Esc`, `Ctrl+O` and `↑/↓`. During the 500 ms approval arming window, `[y] accept · arming…` stays `dim` with no fill before flipping to point-filled `[y] accept`.|Regular|`dim`|
 
 ## Motion and words
 
@@ -314,6 +326,12 @@ The live tag and the Working rows each carry one breathing dot. The elapsed time
 |Stopped by|`prefers-reduced-motion: reduce`|`DAL_NO_MOTION`, which stops the dot only|
 
 In the browser, reduced motion stops the dot and the elapsed time. In the terminal, `DAL_NO_MOTION` stops only the dot, and the elapsed time still updates once a second. The elapsed time keeps its tabular figures so that digits do not change width.
+
+Idle ambient motion remains limited to the breathing dot and the elapsed counter. Discrete tactile and entrance transitions obey three preconditions:
+
+- Discrete action buttons transition on active pointer press with `motionQuick` (`120 ms`), `easeOutCurve` (`cubic-bezier(0.22, 1, 0.36, 1)`), and `pressScale` (`0.97`), while baseline colour and border transitions keep `ease` (`ease-out`). High-frequency list rows (thread rows, thread choices) and disabled controls MUST NOT scale on press.
+- Modal and dialog overlays materialize over `motionEnter` (`180 ms`) with `easeOutCurve` from `@starting-style` `enterScale` (`0.96`). On-screen state morphs use `easeInOutCurve` (`cubic-bezier(0.65, 0, 0.35, 1)`). Entrance transitions are strictly forbidden on `/` or `@` autocompletes, keyboard-initiated actions, and high-frequency list rows.
+- Under `@media (prefers-reduced-motion: reduce)`, `--motion-breath`, `--motion-quick`, and `--motion-enter` reset to `0s`, and `--press-scale` and `--enter-scale` reset to `1`.
 
 A duration has one form. Under one second in a finished row: `<n> ms`. Under one minute: `<s>s`. Under one hour: `<m>m <ss>s`. From one hour: `<h>h <mm>m`. A ticking duration sits in a field of 7 cells, right-aligned. Token counts are not shown. There are two exceptions. The refusal text of a rate-limit wait reads `rate limited for <s> s, over the <limit> s wait limit`. The retry countdown of a rate-limit wait always shows minutes and seconds, also under one minute: `rate limited · retrying in <m>m <ss>s · esc stops`.
 
@@ -419,14 +437,17 @@ The name 고나 appears only in this file and in image alternative text. The int
 
 |Topic|Rule|
 |---|---|
-|Text contrast|Text meets 4.5:1 against its ground, using the role table in Colour. The terminal paints no background, so there the ratio holds for the grounds of the table: the client picks the night or the day palette from the background colour that the terminal reports.|
-|Interface contrast|Interface parts, such as control edges and the focus ring, meet 3:1 against their ground.|
+|Text contrast|Text meets 4.5:1 against its ground, using the role table in Colour, including over translucent chrome (`chromeOpacity` `0.95` on `surface`) across `night`, `soft-night`, `day`, and `soft-day`. The terminal paints no background, so there the ratio holds for the grounds of the table: the client picks the night or the day palette from the background colour that the terminal reports.|
+|Interface contrast|Interface parts, such as `strong` control edges and the focus ring, meet 3:1 against their ground, including over translucent chrome.|
 |Diff rows|In `night`, added and removed text on `surface` meets 4.5:1. Diff rows use `added-text` and `failed-text` on `surface`.|
 |State|No state is shown by colour alone. Every state keeps its word, and every icon has a text meaning.|
 |Focus|Every focusable control draws a 2 px solid `text` ring with a 2 px offset. No rule sets `outline: 0` without drawing this ring.|
 |Reflow|The browser reflows at 320 px width without two-dimensional scrolling.|
 |Live regions|A live region exists in the page before its text changes.|
-|Reduced motion|In the browser, with `prefers-reduced-motion: reduce`, the breathing dot and the elapsed-time tick stop. In the terminal, `DAL_NO_MOTION` stops only the dot.|
+|Reduced motion|In the browser, with `@media (prefers-reduced-motion: reduce)`, the breathing dot and the elapsed-time tick stop, `--motion-breath`, `--motion-quick`, and `--motion-enter` reset to `0s`, and `--press-scale` and `--enter-scale` reset to `1`. In the terminal, `DAL_NO_MOTION` stops only the dot.|
+|Reduced transparency|In the browser, under `@media (prefers-reduced-transparency: reduce)`, translucent chrome and scrims fall back to opaque surfaces (`--chrome-opacity: 1`, `--chrome-blur: 0px`, `--scrim-opacity: 1`).|
+|Increased contrast|Under `@media (prefers-contrast: more)` in the browser and `WithHighContrast()` in the native client, `line` and `strong` promote to `text` and translucent chrome falls back to opaque (`--chrome-opacity: 1`, `--chrome-blur: 0px`, `--scrim-opacity: 1`), preserving 4.5:1 body text and 3:1 interactive boundaries across all four concrete themes.|
+|Forced colours|Under `@media (forced-colors: active)`, controls, state tags, and active thread rows keep visible borders in system colour keywords (`ButtonText`, `CanvasText`, `Highlight`), focus rings remain visible, and translucent chrome falls back to opaque (`--chrome-opacity: 1`, `--chrome-blur: 0px`, `--scrim-opacity: 1`).|
 |Minimum size|Controls have a minimum height of 36 px.|
 |Terminal colour|Under `NO_COLOR` or with fewer colours, every state keeps its word (see Colour).|
 

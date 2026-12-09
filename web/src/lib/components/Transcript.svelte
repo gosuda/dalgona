@@ -1,5 +1,5 @@
 <script lang="ts">
-import { type Component, untrack } from "svelte";
+import { type Component, tick, untrack } from "svelte";
 import Mark from "#lib/components/Mark.svelte";
 import ReviewView from "#lib/components/ReviewView.svelte";
 import AdvisorNote from "#lib/components/rows/AdvisorNote.svelte";
@@ -12,11 +12,21 @@ import TextRow from "#lib/components/rows/TextRow.svelte";
 import ThinkingRow from "#lib/components/rows/ThinkingRow.svelte";
 import ToolCard from "#lib/components/rows/ToolCard.svelte";
 import type { RowProps } from "#lib/components/rows/types.ts";
-import { handoffFocus } from "#lib/focus.ts";
+import { handoffFocus, messageOrTranscript } from "#lib/focus.ts";
+import { isImeKey } from "#lib/ime.ts";
 import {
 	type ScrollSnapshot,
 	shouldAutoScrollForUpdate,
 } from "#lib/reducer.ts";
+import { clusterDeletion } from "#lib/text/editing.ts";
+import {
+	consequenceGroupSummary,
+	consequenceLabels,
+	findTranscriptMatches,
+	groupConsequence,
+	smartGroupTranscript,
+	transcriptEntryKey,
+} from "#lib/transcript.ts";
 import type {
 	EditReview,
 	OutputPage,
@@ -26,13 +36,11 @@ import type {
 	TurnStatus,
 } from "#lib/types.ts";
 import {
-	groupTools,
 	isFinishedEntry,
 	isLiveItem,
 	isToolGroup,
 	presentRow,
 	type TranscriptEntry,
-	toolGroupSummary,
 	type Verbosity,
 } from "#lib/verbosity.ts";
 
@@ -55,6 +63,7 @@ interface Props {
 	onStart: () => void;
 	verbosity?: Verbosity;
 	readOutput: (itemId: string, offset: number) => Promise<OutputPage>;
+	onFork?: (turnId: string) => void;
 	onRewind?: (turnId: string) => void;
 	retryRemainingMs?: number | null;
 	reviewNote?: string | null;
@@ -94,6 +103,7 @@ let {
 	verbosity = "medium",
 	readOutput,
 	timedOutQuestions = new Set<string>(),
+	onFork,
 	onRewind,
 	retryRemainingMs = null,
 	reviewNote = null,
@@ -114,8 +124,31 @@ const announcement = $derived.by(() => {
 	if (turnStatus === "inProgress") return "Working";
 	return "";
 });
-const entries = $derived(groupTools(items, verbosity));
+const entries = $derived(smartGroupTranscript(items, verbosity));
 let reviewTarget = $state<TranscriptEntry | null>(null);
+let searchOpen = $state(false);
+let searchQuery = $state("");
+let searchIndex = $state(0);
+let searchInput = $state<HTMLInputElement>();
+let searchOpener: HTMLElement | null = null;
+const matchKeys = $derived(
+	searchOpen ? findTranscriptMatches(entries, searchQuery) : [],
+);
+const matchSet = $derived(new Set(matchKeys));
+const activeSearchIndex = $derived(
+	matchKeys.length === 0
+		? 0
+		: ((searchIndex % matchKeys.length) + matchKeys.length) % matchKeys.length,
+);
+const currentMatchKey = $derived(matchKeys[activeSearchIndex] ?? null);
+const searchCountText = $derived(
+	searchQuery.trim() === ""
+		? ""
+		: matchKeys.length === 0
+			? "0/0"
+			: `${activeSearchIndex + 1}/${matchKeys.length}`,
+);
+
 let followedThread: string | null = null;
 let following = $state(true);
 let unseen = $state(0);
@@ -162,6 +195,9 @@ $effect(() => {
 		followedThread = threadId;
 		following = true;
 		unseen = 0;
+		searchOpen = false;
+		searchQuery = "";
+		searchIndex = 0;
 		scrolledSnapshot = { count: 0, lastId: null };
 	}
 	if (threadId === null) return;
@@ -190,6 +226,18 @@ $effect(() => {
 	});
 });
 
+$effect(() => {
+	const key = currentMatchKey;
+	if (!searchOpen || key === null || viewport === undefined) return;
+	const rows = viewport.querySelectorAll<HTMLElement>(".items > li");
+	for (const row of rows) {
+		if (row.getAttribute("data-entry-key") === key) {
+			row.scrollIntoView?.({ block: "nearest" });
+			break;
+		}
+	}
+});
+
 function trackFollowing(): void {
 	const target = scroller();
 	if (!target) return;
@@ -201,19 +249,84 @@ function trackFollowing(): void {
 	if (following) unseen = 0;
 }
 
-function entryKey(entry: TranscriptEntry): string {
-	if (isToolGroup(entry)) {
-		const first = entry.items[0];
-		return JSON.stringify(["group", first?.turnId, first?.id]);
-	}
-	return JSON.stringify([entry.kind, entry.turnId, entry.id]);
-}
-
 function openReview(target: TranscriptEntry): void {
 	reviewTarget = target;
 }
 
-function openLatestReview(event: KeyboardEvent): void {
+function validSearchOpener(element: Element | null): HTMLElement | null {
+	if (!(element instanceof HTMLElement)) return null;
+	if (!element.isConnected || element === document.body) return null;
+	if (element.closest("dialog") !== null) return null;
+	if (element.matches(":disabled")) return null;
+	return element;
+}
+
+export function openSearch(): void {
+	if (threadId === null) return;
+	if (!searchOpen) {
+		searchOpener = validSearchOpener(document.activeElement);
+		searchOpen = true;
+	}
+	void tick().then(() => {
+		searchInput?.focus();
+		searchInput?.select();
+	});
+}
+
+function closeSearch(): void {
+	searchOpen = false;
+	searchQuery = "";
+	searchIndex = 0;
+	const opener = searchOpener;
+	searchOpener = null;
+	if (
+		opener?.isConnected &&
+		!opener.matches(":disabled") &&
+		opener.closest("dialog:not([open])") === null
+	) {
+		opener.focus({ preventScroll: opener.id === "transcript" });
+		return;
+	}
+	const fallback = messageOrTranscript() ?? viewport;
+	fallback?.focus({ preventScroll: fallback.id === "transcript" });
+}
+
+function stepSearch(delta: number): void {
+	if (matchKeys.length === 0) return;
+	searchIndex =
+		(activeSearchIndex + delta + matchKeys.length) % matchKeys.length;
+}
+
+function onSearchKeydown(event: KeyboardEvent): void {
+	if (isImeKey(event)) return;
+	if (event.key === "Escape") {
+		event.preventDefault();
+		event.stopPropagation();
+		closeSearch();
+		return;
+	}
+	if (event.key === "Enter") {
+		event.preventDefault();
+		stepSearch(event.shiftKey ? -1 : 1);
+	}
+}
+
+function onWindowKeydown(event: KeyboardEvent): void {
+	if (event.defaultPrevented || isImeKey(event)) return;
+	if (
+		(event.metaKey || event.ctrlKey) &&
+		!event.altKey &&
+		!event.shiftKey &&
+		event.key.toLowerCase() === "f" &&
+		threadId !== null &&
+		!panelOpen &&
+		reviewTarget === null
+	) {
+		event.preventDefault();
+		if (searchOpen) closeSearch();
+		else openSearch();
+		return;
+	}
 	if (reviewTarget !== null) return;
 	if (!event.ctrlKey || event.key.toLowerCase() !== "o") return;
 	const focused = document.activeElement;
@@ -246,9 +359,40 @@ function jumpToLatest(): void {
 }
 </script>
 
-<svelte:window onkeydown={openLatestReview} />
+<svelte:window onkeydown={onWindowKeydown} />
 
 <section id="transcript" class="transcript" aria-label="Transcript" tabindex="-1" bind:this={viewport}>
+	{#if searchOpen && threadId !== null}
+		<div class="transcript-search frosted-chrome" role="search" aria-label="Search transcript">
+			<input
+				bind:this={searchInput}
+				type="search"
+				class="search-field"
+				aria-label="Search transcript"
+				placeholder="Search transcript…"
+				bind:value={searchQuery}
+				oninput={() => (searchIndex = 0)}
+				onkeydown={onSearchKeydown}
+				{@attach clusterDeletion}
+			/>
+			{#if searchCountText !== ""}
+				<span class="search-count">{searchCountText}</span>
+			{/if}
+			<button
+				type="button"
+				class="quiet"
+				disabled={matchKeys.length === 0}
+				onclick={() => stepSearch(-1)}
+			>Previous</button>
+			<button
+				type="button"
+				class="quiet"
+				disabled={matchKeys.length === 0}
+				onclick={() => stepSearch(1)}
+			>Next</button>
+			<button type="button" class="quiet" onclick={closeSearch}>Close</button>
+		</div>
+	{/if}
 	<div class="transcript-inner">
 		{#if !threadId}
 			<section class="empty-state" aria-labelledby="empty-title">
@@ -269,18 +413,63 @@ function jumpToLatest(): void {
 			</section>
 		{:else}
 			<ol class="items">
-				{#each entries as entry (entryKey(entry))}
+				{#each entries as entry (transcriptEntryKey(entry))}
+					{@const key = transcriptEntryKey(entry)}
+					{@const isMatch = matchSet.has(key)}
+					{@const isCurrent = currentMatchKey === key}
 					{#if isToolGroup(entry)}
-						<li class="tool-group-row">
-							<p class="tool-group">{toolGroupSummary(entry)}</p>
-							<button type="button" aria-label="Open full text" onclick={() => openReview(entry)}>Open</button>
+						{@const consequence = groupConsequence(entry)}
+						<li
+							class="tool-group-row"
+							data-entry-key={key}
+							data-search-match={isMatch ? "true" : undefined}
+							data-search-current={isCurrent ? "true" : undefined}
+						>
+							<details class="tool-group-card">
+								<summary>
+									<span class="consequence-label" data-consequence={consequence}>
+										{consequenceLabels[consequence]}
+									</span>
+									<span class="tool-group">{consequenceGroupSummary(entry)}</span>
+								</summary>
+								<ol class="group-members">
+									{#each entry.items as member (transcriptEntryKey(member))}
+										{@const MemberRow = rowComponents[member.kind]}
+										<li>
+											<MemberRow
+												item={member}
+												{running}
+												awaiting={awaitingApproval}
+												{timedOutQuestions}
+												presentation={presentRow(member, "medium", isLiveItem(member))}
+												onOpen={() => openReview(member)}
+											/>
+										</li>
+									{/each}
+								</ol>
+							</details>
+							<button type="button" class="quiet" aria-label="Open full text" onclick={() => openReview(entry)}>Open</button>
 						</li>
 					{:else}
 						{@const Row = rowComponents[entry.kind]}
 						{@const presentation = presentRow(entry, verbosity, isLiveItem(entry))}
 						{#if presentation.mode !== "hidden"}
-							<li class:from-user={entry.kind === "userMessage"}>
-								<Row item={entry} {running} awaiting={awaitingApproval} {timedOutQuestions} {presentation} onOpen={() => openReview(entry)} {onRewind} />
+							<li
+								class:from-user={entry.kind === "userMessage"}
+								data-entry-key={key}
+								data-search-match={isMatch ? "true" : undefined}
+								data-search-current={isCurrent ? "true" : undefined}
+							>
+								<Row
+									item={entry}
+									{running}
+									awaiting={awaitingApproval}
+									{timedOutQuestions}
+									{presentation}
+									onOpen={() => openReview(entry)}
+									{onFork}
+									{onRewind}
+								/>
 							</li>
 						{/if}
 					{/if}
@@ -313,7 +502,7 @@ function jumpToLatest(): void {
 	{#if showJump}
 		<button class="jump" type="button" onclick={jumpToLatest} {@attach handoffFocus(lastRow)}>Jump to latest{unseen > 0 ? ` · ${unseen} new` : ""}</button>
 	{/if}
-		<ReviewView target={reviewTarget} {readOutput} onClose={() => (reviewTarget = null)} />
+	<ReviewView target={reviewTarget} {readOutput} onClose={() => (reviewTarget = null)} />
 </section>
 
 <style>
@@ -323,6 +512,38 @@ function jumpToLatest(): void {
 		overflow-y: auto;
 		overscroll-behavior: contain;
 		scroll-padding-block-start: var(--space-6);
+	}
+
+	.transcript-search {
+		position: sticky;
+		inset-block-start: 0;
+		z-index: 3;
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		border-block-end: var(--border-width) solid var(--line);
+		padding: var(--space-2) var(--space-5);
+	}
+
+	.search-field {
+		flex: 1 1 12rem;
+		min-width: 0;
+		min-height: var(--control-height);
+		border: var(--border-width) solid var(--strong);
+		border-radius: var(--radius-control);
+		background: var(--canvas);
+		color: var(--text);
+		padding: 0 var(--space-3);
+		font-size: max(1rem, var(--size-body));
+	}
+
+	.search-count {
+		color: var(--dim);
+		font-size: var(--size-caption);
+		font-variant-numeric: tabular-nums;
+		min-width: 3ch;
+		text-align: end;
 	}
 
 	.transcript-inner {
@@ -343,8 +564,75 @@ function jumpToLatest(): void {
 		min-width: 0;
 	}
 
+	.items > li[data-search-match="true"] {
+		outline: var(--border-width) solid var(--strong);
+		outline-offset: var(--space-1);
+		border-radius: var(--radius-tag);
+	}
+
+	.items > li[data-search-current="true"] {
+		outline: 2px solid var(--accent-text);
+		outline-offset: var(--space-1);
+		border-radius: var(--radius-tag);
+	}
+
 	.from-user {
 		padding-inline-start: var(--space-8);
+	}
+
+	.tool-group-row {
+		display: flex;
+		align-items: flex-start;
+		justify-content: space-between;
+		gap: var(--space-2);
+	}
+
+	.tool-group-card {
+		flex: 1 1 auto;
+		min-width: 0;
+		border: var(--border-width) solid var(--line);
+		border-radius: var(--radius-tag);
+		background: var(--surface);
+		padding: var(--space-2) var(--space-3);
+	}
+
+	.tool-group-card summary {
+		display: flex;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		cursor: pointer;
+	}
+
+	.consequence-label {
+		color: var(--dim);
+		font-family: var(--face-title);
+		font-size: var(--size-caption);
+		font-weight: var(--weight-control);
+		letter-spacing: var(--tracking-caption);
+		text-transform: uppercase;
+	}
+
+	.consequence-label[data-consequence="edit"] {
+		color: var(--accent-text);
+	}
+
+	.consequence-label[data-consequence="run"] {
+		color: var(--text);
+	}
+
+	.tool-group {
+		margin: 0;
+		color: var(--dim);
+		font-size: var(--size-small);
+	}
+
+	.group-members {
+		display: grid;
+		gap: var(--space-3);
+		list-style: none;
+		margin: var(--space-3) 0 0;
+		padding: 0;
 	}
 
 	.turn-outcome {
@@ -371,18 +659,18 @@ function jumpToLatest(): void {
 		margin: 0 0 var(--space-3);
 		color: var(--accent-text);
 		font-size: var(--size-caption);
-		font-weight: 650;
-		letter-spacing: 0.05em;
+		font-weight: var(--weight-control);
+		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
 	}
 
 	.empty-state h2 {
 		margin: 0;
 		font-size: var(--size-title);
-		font-weight: 600;
-		letter-spacing: -0.02em;
-		line-height: 1.15;
-		text-wrap: balance;
+		font-weight: var(--weight-title);
+		letter-spacing: var(--tracking-display);
+		line-height: var(--leading-card-title);
+		text-wrap-style: stable;
 	}
 
 	.empty-state p:last-child {
@@ -390,7 +678,7 @@ function jumpToLatest(): void {
 		margin: var(--space-4) 0 0;
 		color: var(--dim);
 		line-height: 1.6;
-		text-wrap: pretty;
+		text-wrap-style: stable;
 	}
 
 	.version {
@@ -399,6 +687,10 @@ function jumpToLatest(): void {
 	}
 
 	@media (max-width: 40rem) {
+		.transcript-search {
+			padding: var(--space-2) var(--space-4);
+		}
+
 		.transcript-inner {
 			padding: var(--space-6) var(--space-4);
 		}
@@ -421,11 +713,6 @@ function jumpToLatest(): void {
 	.turn-review[data-verdict="error"] {
 		color: var(--failed-text);
 		font-weight: var(--weight-strong);
-	}
-	.tool-group {
-		margin: 0;
-		color: var(--dim);
-		font-size: var(--size-small);
 	}
 
 	.jump {

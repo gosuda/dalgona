@@ -267,8 +267,11 @@ func TestSpilledOutputReadsItsReferenceAndCountsAllLines(t *testing.T) {
 				t.Fatalf("the row exposes the raw spill path in %q", l)
 			}
 		}
-		h.keyPress("O", key.ModCtrl)
+		h.keyPress("O", key.ModShortcut)
 		h.settle()
+		if h.tr.review == nil || len(h.tr.review.fields) < 2 {
+			t.Fatalf("the review viewer did not open with spilled fields")
+		}
 		if f := h.tr.review.fields[1]; f.ref.Field != fieldSpill || f.total != 300000 {
 			t.Fatalf("the viewer pages field %q of %d bytes, want the whole spill", f.ref.Field, f.total)
 		}

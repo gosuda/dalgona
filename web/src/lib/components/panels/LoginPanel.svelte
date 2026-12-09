@@ -5,7 +5,7 @@ import type { Session } from "#lib/session.svelte.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import { faultNotices, textFault } from "#lib/text/fields.ts";
 import { isBlank } from "#lib/text/validate.ts";
-import type { LoginMethod } from "#lib/types.ts";
+import type { AuthFlowKind } from "#lib/types.ts";
 
 interface Props {
 	readonly session: Session;
@@ -13,16 +13,32 @@ interface Props {
 	readonly onClose: () => void;
 }
 
+const flowLabels: Readonly<Record<AuthFlowKind, string>> = {
+	apiKey: "API key",
+	browserCallback: "Browser",
+	manualCode: "Manual code",
+	deviceCode: "Device code",
+	cursorDeepLink: "Cursor app",
+};
+
 let { session, open, onClose }: Props = $props();
 const uid = $props.id();
 let picked = $state<string | null>(null);
-let browserMethod = $state<"browser" | "device">("browser");
+let pickedFlow = $state<AuthFlowKind | null>(null);
 let apiKey = $state("");
+let pastedCode = $state("");
 let formError = $state<string | null>(null);
 
 const product = $derived(session.userAgent?.split("/")[0] || "dalgona");
 const chosen = $derived(
 	session.loginProviders.find((provider) => provider.id === picked) ?? null,
+);
+const activeMethod = $derived<AuthFlowKind | null>(
+	chosen === null || chosen.flows.length === 0
+		? null
+		: pickedFlow !== null && chosen.flows.includes(pickedFlow)
+			? pickedFlow
+			: (chosen.flows[0] ?? null),
 );
 const flow = $derived(session.login);
 const keyBusy = $derived(
@@ -33,12 +49,20 @@ const keyError = $derived(
 		? flow.error
 		: null,
 );
+const manualBusy = $derived(
+	flow !== null && flow.method === "manualCode" && flow.pending,
+);
+const manualError = $derived(
+	flow !== null && flow.method === "manualCode" ? flow.error : null,
+);
 
 $effect(() => {
 	if (open) return;
 	apiKey = "";
+	pastedCode = "";
 	formError = null;
 	picked = null;
+	pickedFlow = null;
 });
 
 $effect(() => {
@@ -50,6 +74,14 @@ $effect(() => {
 		}
 	});
 });
+
+function selectProvider(id: string): void {
+	if (picked !== id) {
+		picked = id;
+		pickedFlow = null;
+		formError = null;
+	}
+}
 
 function submitKey(event: SubmitEvent): void {
 	event.preventDefault();
@@ -69,8 +101,25 @@ function submitKey(event: SubmitEvent): void {
 	void session.startLogin(provider, "apiKey", apiKey);
 }
 
-function startBrowser(provider: string): void {
-	const method: LoginMethod = browserMethod;
+function submitManual(event: SubmitEvent): void {
+	event.preventDefault();
+	if (manualBusy) return;
+	if (isBlank(pastedCode)) {
+		formError = "Paste the redirect URL or authorization code.";
+		return;
+	}
+	const fault = textFault(pastedCode);
+	if (fault !== null) {
+		formError = faultNotices[fault];
+		return;
+	}
+	formError = null;
+	void session.submitLoginCode(pastedCode);
+}
+
+function startSelected(provider: string, method: AuthFlowKind): void {
+	pastedCode = "";
+	formError = null;
 	void session.startLogin(provider, method);
 }
 
@@ -88,15 +137,34 @@ function close(): void {
 <Panel title="Log in" {open} onClose={close}>
 	{#snippet children()}
 		{#if flow !== null && flow.method !== "apiKey"}
-			{#if flow.method === "browser"}
-				{#if flow.authUrl !== null}
-					<p><a href={flow.authUrl} target="_blank" rel="noopener noreferrer">Open sign-in page</a></p>
+			{#if flow.method === "deviceCode"}
+				{#if flow.verificationUrl !== null && flow.userCode !== null}
+					<p>Open <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer">{flow.verificationUrl}</a> and enter this code:</p>
+					<p><code>{flow.userCode}</code> <button type="button" class="quiet" onclick={copyCode}>Copy code</button></p>
 				{:else}
 					<p>Starting sign-in…</p>
 				{/if}
-			{:else if flow.verificationUrl !== null && flow.userCode !== null}
-				<p>Open <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer">{flow.verificationUrl}</a> and enter this code:</p>
-				<p><code>{flow.userCode}</code> <button type="button" class="quiet" onclick={copyCode}>Copy code</button></p>
+			{:else if flow.authorizationUrl !== null}
+				<p><a href={flow.authorizationUrl} target="_blank" rel="noopener noreferrer">{flow.method === "cursorDeepLink" ? "Open Cursor" : "Open sign-in page"}</a></p>
+				{#if flow.method === "manualCode" && flow.transactionId !== null}
+					<form onsubmit={submitManual}>
+						<label for="{uid}-code">Redirect URL or authorization code</label>
+						<input
+							id="{uid}-code"
+							type="password"
+							autocomplete="off"
+							spellcheck="false"
+							bind:value={pastedCode}
+							readonly={manualBusy}
+							aria-describedby="{uid}-code-error"
+							oninput={() => (formError = null)}
+							{@attach oneLine((message) => (formError = message))}
+							{@attach clusterDeletion}
+						/>
+						<p id="{uid}-code-error" class="field-error" role="alert">{formError ?? manualError ?? ""}</p>
+						<button type="submit" class="point" aria-disabled={manualBusy ? "true" : undefined}>Submit code</button>
+					</form>
+				{/if}
 			{:else}
 				<p>Starting sign-in…</p>
 			{/if}
@@ -112,49 +180,60 @@ function close(): void {
 							name="{uid}-provider"
 							value={provider.id}
 							checked={picked === provider.id}
-							onchange={() => (picked = provider.id)}
+							onchange={() => selectProvider(provider.id)}
 						/>
 						<span>{provider.id}</span>
 						<span>{provider.signedIn ? "Signed in" : "Not signed in"}</span>
 					</label>
 				{/each}
 			</fieldset>
-			{#if chosen !== null && (chosen.login === "apiKey" || chosen.login === "hybrid")}
-				{#if chosen.login === "hybrid"}
-					<p>OAuth sign-in runs in a shell: {product} login {chosen.id}</p>
+			{#if chosen !== null}
+				{#if chosen.flows.length > 1}
+					<fieldset>
+						<legend>Method</legend>
+						{#each chosen.flows as method (method)}
+							<label>
+								<input
+									type="radio"
+									name="{uid}-method"
+									value={method}
+									checked={activeMethod === method}
+									onchange={() => {
+										pickedFlow = method;
+										formError = null;
+									}}
+								/>
+								<span>{flowLabels[method]}</span>
+							</label>
+						{/each}
+					</fieldset>
 				{/if}
-				<form onsubmit={submitKey}>
-					<label for="{uid}-key">API key for {chosen.id}</label>
-					<input
-						id="{uid}-key"
-						type="password"
-						autocomplete="off"
-						spellcheck="false"
-						bind:value={apiKey}
-						readonly={keyBusy}
-						aria-describedby="{uid}-error"
-						oninput={() => (formError = null)}
-						{@attach oneLine((message) => (formError = message))}
-						{@attach clusterDeletion}
-					/>
-					<p id="{uid}-error" class="field-error" role="alert">{formError ?? keyError ?? ""}</p>
-					<button type="submit" class="point" aria-disabled={keyBusy ? "true" : undefined}>Log in</button>
-				</form>
-			{:else if chosen !== null && chosen.login === "browser"}
-				<fieldset>
-					<legend>Method</legend>
-					<label>
-						<input type="radio" name="{uid}-method" value="browser" checked={browserMethod === "browser"} onchange={() => (browserMethod = "browser")} />
-						<span>Browser</span>
-					</label>
-					<label>
-						<input type="radio" name="{uid}-method" value="device" checked={browserMethod === "device"} onchange={() => (browserMethod = "device")} />
-						<span>Device code</span>
-					</label>
-				</fieldset>
-				<button type="button" class="point" onclick={() => startBrowser(chosen.id)}>Continue</button>
-			{:else if chosen !== null}
-				<p>{product} login {chosen.id}</p>
+				{#if activeMethod === "apiKey"}
+					<form onsubmit={submitKey}>
+						<label for="{uid}-key">API key for {chosen.id}</label>
+						<input
+							id="{uid}-key"
+							type="password"
+							autocomplete="off"
+							spellcheck="false"
+							bind:value={apiKey}
+							readonly={keyBusy}
+							aria-describedby="{uid}-error"
+							oninput={() => (formError = null)}
+							{@attach oneLine((message) => (formError = message))}
+							{@attach clusterDeletion}
+						/>
+						<p id="{uid}-error" class="field-error" role="alert">{formError ?? keyError ?? ""}</p>
+						<button type="submit" class="point" aria-disabled={keyBusy ? "true" : undefined}>Log in</button>
+					</form>
+				{:else if activeMethod !== null}
+					<button type="button" class="point" onclick={() => startSelected(chosen.id, activeMethod)}>Continue</button>
+				{:else}
+					<p>{chosen.unavailableReason ?? `${product} login ${chosen.id}`}</p>
+				{/if}
+				{#if chosen.signedIn}
+					<button type="button" class="quiet" onclick={() => void session.logoutProvider(chosen.id)}>Sign out</button>
+				{/if}
 			{/if}
 		{/if}
 	{/snippet}

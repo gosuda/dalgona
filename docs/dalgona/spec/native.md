@@ -96,7 +96,7 @@ It does not weaken the complete release requirement.
 |History|Existing turn pagination still reads the complete journal.|Add bounded snapshot paging with an explicit live-event boundary.|
 |Subscriptions|The upstream schema has `thread/unsubscribe`, but the server does not implement it.|Implement detach without archiving or stopping another client.|
 |Stored images|User items contain blob references without retrieval bytes.|Add item-scoped retrieval and validate image ownership.|
-|Workspace files|Existing `fs/*` addresses the daemon host.|Add explicit thread-runner file operations.|
+|Workspace files|Client-facing `fs/*` is removed in favor of `dalgona/workspace/*`.|Maintain explicit thread-runner workspace authority.|
 |Terminal|`command/exec` rejects PTY, input streaming, and terminal size.|Implement real terminal lifecycle and transport.|
 |Authentication|Several provider and MCP flows require terminal interaction.|Expose the complete native authentication workflow.|
 |Input text|Existing adapters mix cleanup, quota units, and source display handling.|Implement the shared preservation and Unicode conformance contract across clients.|

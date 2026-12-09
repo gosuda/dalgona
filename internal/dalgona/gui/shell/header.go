@@ -3,9 +3,13 @@
 package shell
 
 import (
+	"cmp"
 	"image"
+	"strconv"
+	"strings"
 
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -13,9 +17,11 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/giodraw"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -69,7 +75,7 @@ func (s *Shell) headerTag(f frame) (Tag, bool) {
 		return Tag{Word: Failed}, true
 	}
 	t := threadTag(f.open, f.endpoint.Phase)
-	t.Point = t.Word == Working && !s.modal() && !s.requestShowing()
+	t.Point = t.Word == Working && !s.anyModal() && !s.requestShowing()
 	return t, true
 }
 
@@ -94,7 +100,7 @@ func (s *Shell) updateHeader(gtx layout.Context, f frame) {
 		s.navigate(s.back, false)
 	}
 	if s.menu.toggle.Clicked(gtx) {
-		s.menu.open, s.apps.open = !s.menu.open, false
+		s.menu.open, s.apps.open, s.band.folderOpen = !s.menu.open, false, false
 		if s.menu.open {
 			s.focus.request(&s.menu.items[0])
 		}
@@ -105,13 +111,87 @@ func (s *Shell) updateHeader(gtx layout.Context, f frame) {
 			s.openPanel(Route{Panel: menuEntries[i].route, Thread: s.open}, &s.menu.toggle)
 		}
 	}
+	s.updateInlineRename(gtx, f)
 	if s.open.Thread != "" && f.open != nil {
 		queued := len(f.view.FollowUps(s.draftKey(s.open)))
-		s.band.update(gtx, statusValues(f.view, f.open, queued), func(route string, opener *widget.Clickable) {
+		s.band.update(gtx, s, statusValues(f.view, f.open, queued), func(route string, opener *widget.Clickable) {
 			s.openPanel(Route{Panel: route, Thread: s.open}, opener)
 		})
 	}
 	s.updateArchived(gtx)
+}
+
+func (s *Shell) renameFocused(gtx layout.Context) bool {
+	return s.renaming && s.renameEd != nil && gtx.Focused(s.renameEd.Tag())
+}
+
+func (s *Shell) startInlineRename(f frame) {
+	if s.open.Thread == "" || f.endpoint.Phase != client.PhaseConnected {
+		return
+	}
+	if s.renameEd == nil {
+		ed, err := platform.NewEditor(textinput.Policy{
+			Lines: textinput.SingleLine,
+			Limit: textinput.Limit{Unit: textinput.Bytes, Max: filterByteLimit},
+		}, textinput.Draft{})
+		if err != nil {
+			return
+		}
+		s.renameEd = ed
+	}
+	full := s.openTitle(f)
+	_ = s.renameEd.SetDraft(textinput.Draft{Text: full, Selection: textinput.Range{Start: 0, End: len(full)}})
+	s.renaming = true
+	s.renameFor = s.open
+	s.focus.request(s.renameEd.Tag())
+}
+
+func (s *Shell) updateInlineRename(gtx layout.Context, f frame) {
+	if s.renaming && s.renameFor != s.open {
+		s.renaming = false
+	}
+	if s.titleBtn.Clicked(gtx) && !s.renaming {
+		s.startInlineRename(f)
+		return
+	}
+	if !s.renaming || s.renameEd == nil {
+		return
+	}
+	s.renameEd.Clipboard, s.renameEd.Wake = s.clipboard, s.wake
+	s.drainRenameEditor(gtx)
+}
+
+func (s *Shell) drainRenameEditor(gtx layout.Context) {
+	for {
+		ev, ok := s.renameEd.Update(gtx)
+		if !ok {
+			return
+		}
+		switch ev.Kind {
+		case platform.EditorCancel:
+			s.renaming = false
+			s.focus.request(s.restoreTarget())
+			return
+		case platform.EditorSubmit:
+			s.commitInlineRename()
+			return
+		case platform.EditorChange, platform.EditorKey, platform.EditorRejected:
+		}
+	}
+}
+
+func (s *Shell) commitInlineRename() {
+	name := strings.TrimSpace(s.renameEd.Draft().Text)
+	s.renaming = false
+	s.focus.request(s.restoreTarget())
+	if name == "" || s.open.Thread == "" {
+		return
+	}
+	s.renameSeq++
+	id := state.CallID("shell-rename-" + strconv.FormatUint(s.renameSeq, 10))
+	s.submit(state.Call{ID: id, Endpoint: s.open.Endpoint, Method: "thread/name/set", Params: rpc.ThreadNameSetParams{ThreadID: s.open.Thread, Name: name}})
+	s.submit(state.Refresh{Thread: s.open})
+	s.notices.transient("Renamed thread to "+name, s.now)
 }
 
 func readEscape(gtx layout.Context) bool {
@@ -129,26 +209,24 @@ func readEscape(gtx layout.Context) bool {
 
 func (s *Shell) header(gtx layout.Context, f frame) layout.Dimensions {
 	if s.open.Thread == "" {
-		return layout.Dimensions{}
+		return s.emptyTopBar(gtx, f)
 	}
-	compact := gtx.Constraints.Max.X <= dp(gtx, theme.StatusCompactWidth)
-	block, inline := logical(theme.Space4), logical(theme.Space6)
+	compact := gtx.Constraints.Max.X <= chrome.Dp(gtx, theme.StatusCompactWidth)
+	block, inline := logical(theme.Space3), logical(theme.Space5)
 	if compact {
-		block, inline = logical(theme.Space3), logical(theme.Space4)
+		block, inline = logical(theme.Space2), logical(theme.Space4)
 	}
-	return landmark(gtx, "", f.palette.Surface, func(gtx layout.Context) layout.Dimensions {
+	return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarBottom}, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
-		dims := layout.Inset{Top: block, Bottom: block, Left: inline, Right: inline}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: block, Bottom: block, Left: inline, Right: inline}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return s.headerContent(gtx, f, compact)
 		})
-		rule(gtx, f.palette.Line, dims.Size.X, dims.Size.Y-dp(gtx, theme.BorderWidth))
-		return dims
 	})
 }
 
 func (s *Shell) headerContent(gtx layout.Context, f frame, compact bool) layout.Dimensions {
 	band := func(gtx layout.Context) layout.Dimensions { return s.statusBand(gtx, f, compact) }
-	title := func(gtx layout.Context) layout.Dimensions { return s.titleColumn(gtx, f) }
+	title := func(gtx layout.Context) layout.Dimensions { return s.titleColumn(gtx, f, compact) }
 	if compact {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 			layout.Rigid(title),
@@ -156,20 +234,12 @@ func (s *Shell) headerContent(gtx layout.Context, f frame, compact bool) layout.
 			layout.Rigid(band),
 		)
 	}
-	width := gtx.Constraints.Max.X
-	gap := dp(gtx, theme.Space6)
-	bandWidth := max(dp(gtx, theme.BandMinWidth), (width-gap-dp(gtx, theme.TitleBasis))/2)
-	titleWidth := max(0, width-gap-bandWidth)
-	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints = layout.Constraints{Min: image.Pt(titleWidth, 0), Max: image.Pt(titleWidth, gtx.Constraints.Max.Y)}
-			return title(gtx)
-		}),
-		layout.Rigid(layout.Spacer{Width: logical(theme.Space6)}.Layout),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			gtx.Constraints = layout.Constraints{Min: image.Pt(bandWidth, 0), Max: image.Pt(bandWidth, gtx.Constraints.Max.Y)}
-			return band(gtx)
-		}),
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, title),
+		layout.Rigid(layout.Spacer{Width: logical(theme.Space4)}.Layout),
+		layout.Rigid(band),
+		layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.drawerToggleButton(gtx, f.palette) }),
 	)
 }
 
@@ -182,19 +252,61 @@ func (s *Shell) statusBand(gtx layout.Context, f frame, compact bool) layout.Dim
 	return s.band.layout(gtx, s, f.theme, statusValues(f.view, f.open, queued), compact)
 }
 
-func (s *Shell) titleColumn(gtx layout.Context, f frame) layout.Dimensions {
+func (s *Shell) titleColumn(gtx layout.Context, f frame, compact bool) layout.Dimensions {
+	if !compact && s.back.Thread == "" {
+		return s.wideTitleRow(gtx, f)
+	}
 	children := []layout.FlexChild{}
 	if s.back.Thread != "" {
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.control(gtx, f.palette, button{click: &s.backTo, label: backPrefix + s.backTitle(f)})
 		}))
 	}
+	titleRow := func(gtx layout.Context) layout.Dimensions {
+		var rowChildren []layout.FlexChild
+		if s.needsSidebarToggle() {
+			rowChildren = append(rowChildren,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.sidebarToggleButton(gtx, f.palette)
+				}),
+				layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
+			)
+		}
+		rowChildren = append(rowChildren, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return s.titleText(gtx, f, compact)
+		}))
+		if compact {
+			rowChildren = append(rowChildren,
+				layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.drawerToggleButton(gtx, f.palette)
+				}),
+			)
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, rowChildren...)
+	}
 	children = append(children,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.titleText(gtx, f) }),
-		layout.Rigid(layout.Spacer{Height: logical(theme.Space2)}.Layout),
+		layout.Rigid(titleRow),
+		layout.Rigid(layout.Spacer{Height: logical(theme.Space1)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.stateLine(gtx, f) }),
 	)
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (s *Shell) wideTitleRow(gtx layout.Context, f frame) layout.Dimensions {
+	children := []layout.FlexChild{}
+	if s.needsSidebarToggle() {
+		children = append(children,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.sidebarToggleButton(gtx, f.palette) }),
+			layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
+		)
+	}
+	children = append(children,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return s.titleText(gtx, f, false) }),
+		layout.Rigid(layout.Spacer{Width: logical(theme.Space3)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.stateLine(gtx, f) }),
+	)
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
 func (s *Shell) backTitle(f frame) string {
@@ -204,22 +316,82 @@ func (s *Shell) backTitle(f frame) string {
 	return "parent thread"
 }
 
-func (s *Shell) titleText(gtx layout.Context, f frame) layout.Dimensions {
+func (s *Shell) titleText(gtx layout.Context, f frame, compact bool) layout.Dimensions {
+	if s.renaming && s.renameEd != nil {
+		return s.inlineRenameField(gtx, f.palette)
+	}
 	p := f.palette
 	full := s.openTitle(f)
-	if s.title.Text() != full {
-		s.title.SetText(full)
+	st := chrome.TextStyle{
+		Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeHeading,
+		Leading: theme.LeadingQuestion, Tracking: theme.TrackingTitle, Color: p.Text, MaxLines: 1,
 	}
-	s.title.MaxLines = 2
-	s.title.LineHeightScale = theme.LeadingQuestion
-	st := textStyle{face: platform.TitleFace, weight: theme.WeightControl}
-	call, dims := giodraw.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-		return s.title.Layout(gtx, s.shaper, font(st), unit.Sp(theme.SizeHeading), giodraw.Material(gtx, p.Text), giodraw.Material(gtx, p.Tone))
+	if compact {
+		st.MaxLines = 2
+	}
+	canRename := f.endpoint.Phase == client.PhaseConnected
+	tipText := full
+	if canRename {
+		tipText = full + " · Click to rename"
+	}
+	return s.titleTip.Layout(gtx, chrome.TooltipSpec{
+		Shaper: s.shaper, Palette: p, Text: tipText, Hovered: s.titleBtn.Hovered(),
+	}, func(gtx layout.Context) layout.Dimensions {
+		return s.titleBtn.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			padX, padY := chrome.Dp(gtx, theme.Space1), chrome.Dp(gtx, theme.Space1)/2
+			inner := gtx
+			inner.Constraints.Min = image.Point{}
+			inner.Constraints.Max.X = max(0, gtx.Constraints.Max.X-2*padX)
+			call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
+				return chrome.PaintText(gtx, s.shaper, st, full)
+			})
+			size := dims.Size.Add(image.Pt(2*padX, 2*padY))
+			box := image.Rectangle{Max: size}
+			if canRename && s.titleBtn.Hovered() {
+				chrome.RowHover(gtx, p, box, chrome.Dp(gtx, theme.RadiusControl), false)
+			}
+			if canRename {
+				chrome.Cursor(gtx, box, pointer.CursorPointer)
+			}
+			defer clip.Rect(box).Push(gtx.Ops).Pop()
+			semantic.LabelOp(full).Add(gtx.Ops)
+			chrome.Place(gtx, image.Pt(padX, padY), call)
+			if canRename {
+				access.Add(gtx, box, platform.SemanticNode{
+					ID: "thread-title-rename", Role: platform.RoleButton, Name: "Rename " + full, Action: "activate",
+				}, access.Actions{Click: &s.titleBtn})
+			}
+			return layout.Dimensions{Size: size}
+		})
 	})
-	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
-	semantic.LabelOp(full).Add(gtx.Ops)
-	call.Add(gtx.Ops)
-	return dims
+}
+
+func (s *Shell) inlineRenameField(gtx layout.Context, p theme.Palette) layout.Dimensions {
+	padX, padY := chrome.Dp(gtx, theme.Space2), chrome.Dp(gtx, theme.Space1)
+	inner := gtx
+	inner.Constraints = layout.Constraints{
+		Min: image.Pt(max(0, gtx.Constraints.Max.X-2*padX), 0),
+		Max: image.Pt(max(0, gtx.Constraints.Max.X-2*padX), gtx.Constraints.Max.Y),
+	}
+	call, edDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
+		return s.renameEd.Layout(gtx, platform.EditorStyle{
+			Shaper:    s.shaper,
+			Font:      font(platform.TitleFace, theme.WeightControl),
+			Size:      unit.Sp(theme.SizeHeading),
+			Text:      chrome.Material(gtx, p.Text),
+			Selection: chrome.Material(gtx, p.Tone),
+		})
+	})
+	size := image.Pt(gtx.Constraints.Max.X, max(chrome.Dp(gtx, theme.ControlHeight), edDims.Size.Y+2*padY))
+	box := image.Rectangle{Max: size}
+	radius := chrome.Dp(gtx, theme.RadiusControl)
+	chrome.FillRRect(gtx, p.Surface, box, radius)
+	chrome.StrokeRRect(gtx, p.Strong, box, radius, chrome.Dp(gtx, theme.BorderWidth))
+	chrome.Place(gtx, image.Pt(padX, (size.Y-edDims.Size.Y)/2), call)
+	access.Add(gtx, box, platform.SemanticNode{
+		ID: "rename-thread-inline", Role: platform.RoleTextField, Name: "Rename thread", Action: "edit",
+	}, access.Actions{Editor: s.renameEd})
+	return layout.Dimensions{Size: size}
 }
 
 func (s *Shell) stateLine(gtx layout.Context, f frame) layout.Dimensions {
@@ -231,15 +403,15 @@ func (s *Shell) stateLine(gtx layout.Context, f frame) layout.Dimensions {
 		})
 	}
 	if line := endpointLine(f); line != "" {
-		st := textStyle{face: platform.ProseFace, weight: theme.WeightText, size: theme.SizeSmall, leading: theme.LeadingCode, color: phaseColor(p, f.endpoint.Phase), maxLines: 1}
-		items = append(items, func(gtx layout.Context) layout.Dimensions { return drawText(gtx, s.shaper, st, line) })
+		st := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: phaseColor(p, f.endpoint.Phase), MaxLines: 1}
+		items = append(items, func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.shaper, st, line) })
 	}
 	items = append(items, func(gtx layout.Context) layout.Dimensions { return s.menuButton(gtx, f) })
 	return wrapRow(gtx, theme.Space3, items...)
 }
 
 func endpointLine(f frame) string {
-	label := cmpOr(f.endpoint.Label, string(f.endpoint.ID))
+	label := cmp.Or(f.endpoint.Label, string(f.endpoint.ID))
 	if f.endpoint.Phase != client.PhaseConnected {
 		return label + " · " + phaseWord(f.endpoint.Phase)
 	}
@@ -263,12 +435,12 @@ func (s *Shell) menuButton(gtx layout.Context, f frame) layout.Dimensions {
 
 func (s *Shell) dropdown(gtx layout.Context, f frame, toggle button, m menu) layout.Dimensions {
 	dims := s.control(gtx, f.palette, toggle)
-	if len(m.items) == 0 {
+	if len(m.items) == 0 || s.anyModal() {
 		return dims
 	}
 	card := op.Record(gtx.Ops)
 	func() {
-		defer op.Offset(image.Pt(0, dims.Size.Y+dp(gtx, theme.Space1))).Push(gtx.Ops).Pop()
+		defer op.Offset(image.Pt(0, dims.Size.Y+chrome.Dp(gtx, theme.Space1))).Push(gtx.Ops).Pop()
 		s.menuCard(gtx, f, m)
 	}()
 	op.Defer(gtx.Ops, card.Stop())
@@ -277,21 +449,22 @@ func (s *Shell) dropdown(gtx layout.Context, f frame, toggle button, m menu) lay
 
 func (s *Shell) menuCard(gtx layout.Context, f frame, m menu) layout.Dimensions {
 	p := f.palette
-	pad := dp(gtx, theme.Space2)
+	pad := chrome.Dp(gtx, theme.Space2)
 	inner := gtx
 	inner.Constraints.Min = image.Point{}
 	if !m.bounds.Empty() {
-		inner.Constraints.Max = image.Pt(max(0, m.bounds.Dx()-2*pad), max(dp(gtx, theme.ControlHeight), m.bounds.Max.Y-2*pad))
+		inner.Constraints.Max = image.Pt(max(0, m.bounds.Dx()-2*pad), max(chrome.Dp(gtx, theme.ControlHeight), m.bounds.Max.Y-2*pad))
 	}
 	wide := 0
 	for _, b := range m.items {
 		wide = max(wide, b.width(inner, s.shaper, p))
 	}
+	itemRadius := chrome.InnerRadiusDp(theme.RadiusCard, theme.Space2)
 	m.list.Axis = layout.Vertical
-	call, dims := giodraw.Record(inner, func(gtx layout.Context) layout.Dimensions {
+	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 		return m.list.Layout(gtx, len(m.items), func(gtx layout.Context, i int) layout.Dimensions {
 			b := m.items[i]
-			b.wide = wide
+			b.wide, b.radius = wide, itemRadius
 			return access.Scrollable(gtx, m.list, i, func(gtx layout.Context) layout.Dimensions { return s.control(gtx, p, b) })
 		})
 	})
@@ -300,9 +473,8 @@ func (s *Shell) menuCard(gtx layout.Context, f frame, m menu) layout.Dimensions 
 		defer op.Offset(image.Pt(max(m.bounds.Min.X, min(0, m.bounds.Max.X-size.X)), 0)).Push(gtx.Ops).Pop()
 	}
 	card := image.Rectangle{Max: size}
-	giodraw.FillRRect(gtx, p.Surface, card, dp(gtx, theme.RadiusCard))
-	giodraw.StrokeRRect(gtx, p.Line, card, dp(gtx, theme.RadiusCard), dp(gtx, theme.BorderWidth))
-	giodraw.Place(gtx, image.Pt(pad, pad), call)
+	chrome.PaintCard(gtx, f.theme, card, chrome.Dp(gtx, theme.RadiusCard))
+	chrome.Place(gtx, image.Pt(pad, pad), call)
 	return layout.Dimensions{Size: size}
 }
 

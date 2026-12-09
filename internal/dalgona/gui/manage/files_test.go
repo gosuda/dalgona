@@ -3,6 +3,7 @@
 package manage
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -14,6 +15,8 @@ import (
 	"strconv"
 	"sync"
 	"testing"
+
+	"gioui.org/io/key"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
@@ -58,28 +61,30 @@ func newWorkspaceServer() *workspaceServer {
 func (w *workspaceServer) install(d *fakeDaemon) { w.installAt(d, remoteEndpoint) }
 
 func (w *workspaceServer) installAt(d *fakeDaemon, ep client.EndpointID) {
-	d.onAt(ep, methodWorkspaceOpen, w.open)
-	d.onAt(ep, methodWorkspaceClose, w.close)
-	d.onAt(ep, methodWorkspaceList, w.list)
-	d.onAt(ep, methodWorkspaceStat, w.stat)
-	d.onAt(ep, methodWorkspaceRead, w.read)
-	d.onAt(ep, methodWorkspaceWrite, w.write)
-	d.onAt(ep, methodWorkspaceWatch, func(call) (any, error) { return watching{WatchID: "watch-1", DirectoryRevision: "d1"}, nil })
-	d.onAt(ep, methodWorkspaceUnwatch, func(call) (any, error) { return struct{}{}, nil })
-	d.onAt(ep, methodWorkspaceMkdir, w.mkdir)
-	d.onAt(ep, methodWorkspaceRename, func(call) (any, error) { return metadataResult{}, nil })
-	d.onAt(ep, methodWorkspaceRemove, func(call) (any, error) { return struct{}{}, nil })
+	d.onAt(ep, rpc.MethodWorkspaceOpen, w.open)
+	d.onAt(ep, rpc.MethodWorkspaceClose, w.close)
+	d.onAt(ep, rpc.MethodWorkspaceList, w.list)
+	d.onAt(ep, rpc.MethodWorkspaceStat, w.stat)
+	d.onAt(ep, rpc.MethodWorkspaceRead, w.read)
+	d.onAt(ep, rpc.MethodWorkspaceWrite, w.write)
+	d.onAt(ep, rpc.MethodWorkspaceWatch, func(call) (any, error) {
+		return rpc.WorkspaceWatchResult{WatchID: "watch-1", DirectoryRevision: "d1"}, nil
+	})
+	d.onAt(ep, rpc.MethodWorkspaceUnwatch, func(call) (any, error) { return struct{}{}, nil })
+	d.onAt(ep, rpc.MethodWorkspaceMkdir, w.mkdir)
+	d.onAt(ep, rpc.MethodWorkspaceRename, func(call) (any, error) { return rpc.WorkspaceMetadataResult{}, nil })
+	d.onAt(ep, rpc.MethodWorkspaceRemove, func(call) (any, error) { return struct{}{}, nil })
 }
 
 func (w *workspaceServer) open(c call) (any, error) {
-	var p workspaceOpenParams
+	var p rpc.WorkspaceOpenParams
 	if err := decodeParams(c, &p); err != nil {
 		return nil, err
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.grants++
-	return workspaceGrant{WorkspaceID: fmt.Sprintf("w-%d", w.grants), ThreadID: p.ThreadID, RunnerID: "local", Root: "/work/remote", PathStyle: "posix", Rights: p.Rights}, nil
+	return rpc.WorkspaceGrant{WorkspaceID: fmt.Sprintf("w-%d", w.grants), ThreadID: p.ThreadID, RunnerID: "local", Root: "/work/remote", PathStyle: "posix", Rights: p.Rights}, nil
 }
 
 func (w *workspaceServer) close(call) (any, error) {
@@ -89,33 +94,33 @@ func (w *workspaceServer) close(call) (any, error) {
 		w.closeBusy--
 		return nil, rpc.NativeKind(rpc.ErrorBusy)
 	}
-	return workspaceClosed{Status: "closed"}, nil
+	return rpc.WorkspaceCloseResult{Status: "closed"}, nil
 }
 
 func (w *workspaceServer) list(c call) (any, error) {
-	var p listParams
+	var p rpc.WorkspaceListParams
 	if err := decodeParams(c, &p); err != nil {
 		return nil, err
 	}
 	if p.Path == "src" {
-		return listing{DirectoryRevision: "d-src", Entries: []fileMetadata{{Name: "main.go", Kind: "file", Size: "3", Revision: "rm"}}}, nil
+		return rpc.WorkspaceListResult{DirectoryRevision: "d-src", Entries: []rpc.WorkspaceFileMetadata{{Name: "main.go", Kind: "file", Size: "3", Revision: "rm"}}}, nil
 	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := listing{DirectoryRevision: "d1", Entries: []fileMetadata{{Name: "src", Kind: "directory", Revision: "ds", Readable: true, Writable: true}}}
+	out := rpc.WorkspaceListResult{DirectoryRevision: "d1", Entries: []rpc.WorkspaceFileMetadata{{Name: "src", Kind: "directory", Revision: "ds", Readable: true, Writable: true}}}
 	for _, name := range slices.Sorted(maps.Keys(w.files)) {
 		out.Entries = append(out.Entries, w.meta(name))
 	}
 	return out, nil
 }
 
-func (w *workspaceServer) meta(name string) fileMetadata {
+func (w *workspaceServer) meta(name string) rpc.WorkspaceFileMetadata {
 	f := w.files[name]
-	return fileMetadata{Name: name, Kind: "file", Size: strconv.Itoa(len(f.data)), Revision: f.revision, Readable: true, Writable: true}
+	return rpc.WorkspaceFileMetadata{Name: name, Kind: "file", Size: strconv.Itoa(len(f.data)), Revision: f.revision, Readable: true, Writable: true}
 }
 
 func (w *workspaceServer) stat(c call) (any, error) {
-	var p pathParams
+	var p rpc.WorkspacePathParams
 	if err := decodeParams(c, &p); err != nil {
 		return nil, err
 	}
@@ -124,11 +129,11 @@ func (w *workspaceServer) stat(c call) (any, error) {
 	if _, ok := w.files[p.Path]; ok {
 		return w.meta(p.Path), nil
 	}
-	return fileMetadata{Name: p.Path, Kind: "directory", Revision: "ds", Readable: true, Writable: true}, nil
+	return rpc.WorkspaceFileMetadata{Name: p.Path, Kind: "directory", Revision: "ds", Readable: true, Writable: true}, nil
 }
 
 func (w *workspaceServer) read(c call) (any, error) {
-	var p readParams
+	var p rpc.WorkspaceReadParams
 	if err := decodeParams(c, &p); err != nil {
 		return nil, err
 	}
@@ -141,12 +146,12 @@ func (w *workspaceServer) read(c call) (any, error) {
 	if p.ExpectedRevision != "" && p.ExpectedRevision != f.revision {
 		return nil, rpc.NativeKind(rpc.ErrorStaleRevision)
 	}
-	offset, err := strconv.Atoi(cmpOr(p.Offset, "0"))
+	offset, err := strconv.Atoi(cmp.Or(p.Offset, "0"))
 	if err != nil || offset > len(f.data) {
 		return nil, rpc.NativeKind(rpc.ErrorInvalidParams)
 	}
 	end := min(offset+chunkSize, len(f.data))
-	return readChunk{Revision: f.revision, Total: strconv.Itoa(len(f.data)), Offset: strconv.Itoa(offset), Next: strconv.Itoa(end), DataBase64: base64.StdEncoding.EncodeToString(f.data[offset:end])}, nil
+	return rpc.WorkspaceReadResult{Revision: f.revision, Total: strconv.Itoa(len(f.data)), Offset: strconv.Itoa(offset), Next: strconv.Itoa(end), DataBase64: base64.StdEncoding.EncodeToString(f.data[offset:end])}, nil
 }
 
 func (w *workspaceServer) write(c call) (any, error) {
@@ -160,15 +165,15 @@ func (w *workspaceServer) write(c call) (any, error) {
 	defer w.mu.Unlock()
 	switch stage.Stage {
 	case "begin":
-		var p writeBegin
+		var p rpc.WorkspaceWriteBeginParams
 		if err := decodeParams(c, &p); err != nil {
 			return nil, err
 		}
 		id := fmt.Sprintf("u-%d", len(w.uploads)+1)
 		w.uploads[id] = &stagedUpload{path: p.Path, expected: p.ExpectedRevision}
-		return writeBegun{UploadID: id, Offset: "0"}, nil
+		return rpc.WorkspaceWriteBeginResult{UploadID: id, Offset: "0"}, nil
 	case "chunk":
-		var p writeChunk
+		var p rpc.WorkspaceWriteChunkParams
 		if err := decodeParams(c, &p); err != nil {
 			return nil, err
 		}
@@ -179,7 +184,7 @@ func (w *workspaceServer) write(c call) (any, error) {
 		w.uploads[p.UploadID].data = append(w.uploads[p.UploadID].data, data...)
 		return struct{}{}, nil
 	case "commit":
-		var p writeCommit
+		var p rpc.WorkspaceWriteCommitParams
 		if err := decodeParams(c, &p); err != nil {
 			return nil, err
 		}
@@ -196,7 +201,7 @@ func (w *workspaceServer) commit(u *stagedUpload) (any, error) {
 	}
 	w.stamp++
 	w.files[u.path] = &storedFile{revision: fmt.Sprintf("r-saved-%d", w.stamp), data: u.data}
-	return metadataResult{Metadata: w.meta(u.path)}, nil
+	return rpc.WorkspaceMetadataResult{Metadata: w.meta(u.path)}, nil
 }
 
 func (w *workspaceServer) mkdir(call) (any, error) {
@@ -205,7 +210,7 @@ func (w *workspaceServer) mkdir(call) (any, error) {
 	if w.mkdirErr != nil {
 		return nil, w.mkdirErr
 	}
-	return metadataResult{}, nil
+	return rpc.WorkspaceMetadataResult{}, nil
 }
 
 func (w *workspaceServer) replace(name, revision, data string) {
@@ -248,7 +253,7 @@ func (r *rig) openWorkspace(p shell.Panel, w *tasks, label string, opened func()
 func writeStages(t *testing.T, d *fakeDaemon, stage string) []call {
 	t.Helper()
 	var out []call
-	for _, c := range d.sent(methodWorkspaceWrite) {
+	for _, c := range d.sent(rpc.MethodWorkspaceWrite) {
 		var s struct {
 			Stage string `json:"stage"`
 		}
@@ -267,23 +272,23 @@ func checkWorkspaceGrant(t *testing.T, r *rig) {
 
 func checkWorkspaceOpen(t *testing.T, r *rig) {
 	t.Helper()
-	opens := r.daemon.sent(methodWorkspaceOpen)
+	opens := r.daemon.sent(rpc.MethodWorkspaceOpen)
 	if len(opens) != 1 || opens[0].link.Endpoint != remoteEndpoint {
 		t.Fatalf("workspace/open calls %+v; want one on builder", opens)
 	}
-	if got := params[workspaceOpenParams](t, opens[0]); got.ThreadID != "t1" || got.Root != "cwd" || !slices.Equal(got.Rights, []string{"read", "write"}) || got.OperationID == "" {
+	if got := params[rpc.WorkspaceOpenParams](t, opens[0]); got.ThreadID != "t1" || got.Root != "cwd" || !slices.Equal(got.Rights, []string{"read", "write"}) || got.OperationID == "" {
 		t.Fatalf("workspace/open params %+v; want thread t1, root cwd, read and write rights, and an operation id", got)
 	}
 }
 
 func checkWorkspaceList(t *testing.T, r *rig) {
 	t.Helper()
-	lists := r.daemon.sent(methodWorkspaceList)
-	if got := params[listParams](t, lists[0]); got.WorkspaceID != "w-1" || got.Path != "" || got.Limit != listLimit {
+	lists := r.daemon.sent(rpc.MethodWorkspaceList)
+	if got := params[rpc.WorkspaceListParams](t, lists[0]); got.WorkspaceID != "w-1" || got.Path != "" || got.Limit != listLimit {
 		t.Fatalf("first listing %+v; want the root of w-1", got)
 	}
-	watches := r.daemon.sent(methodWorkspaceWatch)
-	if len(watches) != 1 || params[watchParams](t, watches[0]) != (watchParams{WorkspaceID: "w-1"}) {
+	watches := r.daemon.sent(rpc.MethodWorkspaceWatch)
+	if len(watches) != 1 || params[rpc.WorkspaceWatchParams](t, watches[0]) != (rpc.WorkspaceWatchParams{WorkspaceID: "w-1"}) {
 		t.Fatalf("watch calls %+v; want one non-recursive watch of the root of w-1", watches)
 	}
 }
@@ -300,7 +305,7 @@ func wantReads(t *testing.T, reads []call, path string) {
 
 func checkRead(t *testing.T, i int, c call, path string) {
 	t.Helper()
-	got := params[readParams](t, c)
+	got := params[rpc.WorkspaceReadParams](t, c)
 	wantRevision := "r1"
 	if i == 0 {
 		wantRevision = ""
@@ -323,7 +328,7 @@ func checkBegins(t *testing.T, begins []call, data string) {
 
 func checkWrite(t *testing.T, i int, c call, wantVersion string, sum [32]byte) {
 	t.Helper()
-	got := params[writeBegin](t, c)
+	got := params[rpc.WorkspaceWriteBeginParams](t, c)
 	if got.ExpectedRevision != wantVersion || got.Path != "a.txt" || got.Total != "5" || got.Digest != hex.EncodeToString(sum[:]) || got.WorkspaceID != "w-1" {
 		t.Fatalf("begin %d sent %+v; want revision %s with the size and SHA-256 of the buffer", i+1, got, wantVersion)
 	}
@@ -331,30 +336,30 @@ func checkWrite(t *testing.T, i int, c call, wantVersion string, sum [32]byte) {
 
 func checkCommits(t *testing.T, commits []call) {
 	t.Helper()
-	if len(commits) != 2 || params[writeCommit](t, commits[1]).OperationID == "" {
+	if len(commits) != 2 || params[rpc.WorkspaceWriteCommitParams](t, commits[1]).OperationID == "" {
 		t.Fatalf("commits %+v; each save must commit with an operation id", commits)
 	}
 }
 
 func checkMkdir(t *testing.T, mkdirs []call) {
 	t.Helper()
-	if got := params[mkdirParams](t, mkdirs[0]); got.WorkspaceID != "w-1" || got.Path != "docs" || got.Recursive || got.OperationID == "" {
+	if got := params[rpc.WorkspaceMkdirParams](t, mkdirs[0]); got.WorkspaceID != "w-1" || got.Path != "docs" || got.Recursive || got.OperationID == "" {
 		t.Fatalf("mkdir %+v", got)
 	}
 }
 
 func checkRename(t *testing.T, renames []call) {
 	t.Helper()
-	if got := params[renameParams](t, renames[0]); got.From != "a.txt" || got.To != "b.txt" || got.ExpectedRevision != "r1" || got.Replace || got.OperationID == "" {
+	if got := params[rpc.WorkspaceRenameParams](t, renames[0]); got.From != "a.txt" || got.To != "b.txt" || got.ExpectedRevision != "r1" || got.Replace || got.OperationID == "" {
 		t.Fatalf("rename %+v; want a.txt to b.txt at r1 without replace", got)
 	}
 }
 
 func wantRemoves(t *testing.T, removes []call) {
 	t.Helper()
-	want := []removeParams{{WorkspaceID: "w-1", Path: "c.txt", ExpectedRevision: "rc"}, {WorkspaceID: "w-1", Path: "src", ExpectedRevision: "ds", Recursive: true}}
+	want := []rpc.WorkspaceRemoveParams{{WorkspaceID: "w-1", Path: "c.txt", ExpectedRevision: "rc"}, {WorkspaceID: "w-1", Path: "src", ExpectedRevision: "ds", Recursive: true}}
 	for i, want := range want {
-		got := params[removeParams](t, removes[i])
+		got := params[rpc.WorkspaceRemoveParams](t, removes[i])
 		if got.OperationID == "" {
 			t.Fatalf("remove %d carries no operation id", i+1)
 		}
@@ -380,7 +385,7 @@ func TestFilesOpenTheThreadWorkspaceAndReadEveryChunkAtTheFirstRevision(t *testi
 	r.mustShow("Folder src")
 	r.click(p, "File a.txt")
 	r.settle(p, &p.work)
-	wantReads(t, r.daemon.sent(methodWorkspaceRead), "a.txt")
+	wantReads(t, r.daemon.sent(rpc.MethodWorkspaceRead), "a.txt")
 	if got := p.doc.text.text(); got != "hello world" {
 		t.Fatalf("loaded text %q, want the exact file bytes", got)
 	}
@@ -454,7 +459,7 @@ func TestFilesMutationsUseTheirNamedMethodsWithExplicitScope(t *testing.T) {
 	r.mustShow("Remove this folder and everything inside it on builder: /work/remote/src?")
 	r.click(p, "Remove src")
 	r.settle(p, &p.work)
-	mkdirs, renames, removes := r.daemon.sent(methodWorkspaceMkdir), r.daemon.sent(methodWorkspaceRename), r.daemon.sent(methodWorkspaceRemove)
+	mkdirs, renames, removes := r.daemon.sent(rpc.MethodWorkspaceMkdir), r.daemon.sent(rpc.MethodWorkspaceRename), r.daemon.sent(rpc.MethodWorkspaceRemove)
 	if len(mkdirs) != 1 || len(renames) != 1 || len(removes) != 2 {
 		t.Fatalf("sent %d mkdir, %d rename, %d remove; want 1, 1, 2", len(mkdirs), len(renames), len(removes))
 	}
@@ -466,30 +471,30 @@ func TestFilesMutationsUseTheirNamedMethodsWithExplicitScope(t *testing.T) {
 
 func TestFilesWatchRefreshesOnlyForItsEndpointAndKeepsAnUnsavedBuffer(t *testing.T) {
 	r, p, server := filesRig(t)
-	watchLink := r.daemon.sent(methodWorkspaceWatch)[0].link
-	r.hub.Notified(client.Link{Endpoint: localEndpoint, Generation: 1}, methodWorkspaceChanged, []byte(`{"watchId":"watch-1","directoryRevision":"d2","paths":["new.txt"],"rescanRequired":false}`))
+	watchLink := r.daemon.sent(rpc.MethodWorkspaceWatch)[0].link
+	r.hub.Notified(client.Link{Endpoint: localEndpoint, Generation: 1}, rpc.MethodWorkspaceChanged, []byte(`{"watchId":"watch-1","directoryRevision":"d2","paths":["new.txt"],"rescanRequired":false}`))
 	r.settle(p, &p.work)
-	if n := len(r.daemon.sent(methodWorkspaceList)); n != 1 {
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceList)); n != 1 {
 		t.Fatalf("a change on another endpoint relisted the folder (%d listings)", n)
 	}
-	r.hub.Notified(watchLink, methodWorkspaceChanged, []byte(`{"watchId":"watch-1","directoryRevision":"d2","paths":["new.txt"],"rescanRequired":false}`))
+	r.hub.Notified(watchLink, rpc.MethodWorkspaceChanged, []byte(`{"watchId":"watch-1","directoryRevision":"d2","paths":["new.txt"],"rescanRequired":false}`))
 	r.settle(p, &p.work)
-	if n := len(r.daemon.sent(methodWorkspaceList)); n != 2 {
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceList)); n != 2 {
 		t.Fatalf("a change on the watched endpoint made %d listings, want 2", n)
 	}
 	r.click(p, "File a.txt")
 	r.settle(p, &p.work)
-	reads := len(r.daemon.sent(methodWorkspaceRead))
+	reads := len(r.daemon.sent(rpc.MethodWorkspaceRead))
 	r.typeInto(p, "File text", "draft")
 	server.replace("a.txt", "r9", "changed elsewhere")
-	r.hub.Notified(watchLink, methodWorkspaceChanged, []byte(`{"watchId":"watch-1","directoryRevision":"d3","paths":["a.txt"],"rescanRequired":false}`))
+	r.hub.Notified(watchLink, rpc.MethodWorkspaceChanged, []byte(`{"watchId":"watch-1","directoryRevision":"d3","paths":["a.txt"],"rescanRequired":false}`))
 	r.settle(p, &p.work)
 	r.settle(p, &p.work)
 	r.mustShow("This file changed on its endpoint since you loaded it")
 	if got := p.doc.text.text(); got != "draft" {
 		t.Fatalf("a watch update replaced the unsaved buffer with %q", got)
 	}
-	if n := len(r.daemon.sent(methodWorkspaceRead)); n != reads {
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceRead)); n != reads {
 		t.Fatalf("a watch update reloaded the dirty file (%d reads after %d)", n, reads)
 	}
 }
@@ -512,7 +517,7 @@ func TestFilesKeepABusyWorkspaceHandleAndReuseItUntilCloseSucceeds(t *testing.T)
 	if r.closed != 1 {
 		t.Fatal("Close did not close the panel")
 	}
-	waitSent(t, r.daemon, methodWorkspaceClose, 1)
+	waitSent(t, r.daemon, rpc.MethodWorkspaceClose, 1)
 	eventually(t, "the busy close settles", func() bool {
 		rec, ok := r.hub.workspaces.record(remoteEndpoint)
 		return ok && !rec.closing && rec.grant.WorkspaceID == "w-1"
@@ -520,12 +525,12 @@ func TestFilesKeepABusyWorkspaceHandleAndReuseItUntilCloseSucceeds(t *testing.T)
 	p.Opened(shell.Route{Panel: "files", Thread: remoteThread})
 	r.frame(p)
 	r.openWorkspace(p, &p.work, "Open workspace", func() bool { return p.phase == grantOpen })
-	lists := r.daemon.sent(methodWorkspaceList)
-	if n := len(r.daemon.sent(methodWorkspaceOpen)); n != 1 || params[listParams](t, lists[len(lists)-1]).WorkspaceID != "w-1" {
+	lists := r.daemon.sent(rpc.MethodWorkspaceList)
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceOpen)); n != 1 || params[rpc.WorkspaceListParams](t, lists[len(lists)-1]).WorkspaceID != "w-1" {
 		t.Fatalf("after a busy close the panel opened %d handles and listed %+v; it must reuse w-1", n, lists[len(lists)-1])
 	}
 	r.click(p, "Close")
-	waitSent(t, r.daemon, methodWorkspaceClose, 2)
+	waitSent(t, r.daemon, rpc.MethodWorkspaceClose, 2)
 	eventually(t, "the second close releases the handle", func() bool {
 		_, ok := r.hub.workspaces.record(remoteEndpoint)
 		return !ok
@@ -533,7 +538,7 @@ func TestFilesKeepABusyWorkspaceHandleAndReuseItUntilCloseSucceeds(t *testing.T)
 	p.Opened(shell.Route{Panel: "files", Thread: remoteThread})
 	r.frame(p)
 	r.openWorkspace(p, &p.work, "Open workspace", func() bool { return p.phase == grantOpen })
-	if n := len(r.daemon.sent(methodWorkspaceOpen)); n != 2 {
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceOpen)); n != 2 {
 		t.Fatalf("after a successful close the next open sent %d workspace/open calls in total, want 2", n)
 	}
 }
@@ -550,7 +555,7 @@ func TestFilesHoldTheWorkspaceWhileAMutationOutcomeIsUnknown(t *testing.T) {
 	if !ok || rec.closing || rec.owned != 1 || rec.interests != 0 {
 		t.Fatalf("record %+v present=%v; the unknown mkdir must keep owning the handle", rec, ok)
 	}
-	if n := len(r.daemon.sent(methodWorkspaceClose)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceClose)); n != 0 {
 		t.Fatalf("workspace/close sent %d times before the mutation was reconciled", n)
 	}
 }
@@ -569,8 +574,8 @@ func TestCopyPathKeepsTheEndpointLabelAndTheWorkspacePathSyntax(t *testing.T) {
 		r.open(c.thread)
 		r.thread = c.thread
 		newWorkspaceServer().installAt(r.daemon, c.thread.Endpoint)
-		r.daemon.onAt(c.thread.Endpoint, methodWorkspaceOpen, func(call) (any, error) {
-			return workspaceGrant{WorkspaceID: "w-1", ThreadID: c.thread.Thread, RunnerID: "local", Root: c.root, PathStyle: c.style, Rights: []string{"read", "write"}}, nil
+		r.daemon.onAt(c.thread.Endpoint, rpc.MethodWorkspaceOpen, func(call) (any, error) {
+			return rpc.WorkspaceGrant{WorkspaceID: "w-1", ThreadID: c.thread.Thread, RunnerID: "local", Root: c.root, PathStyle: c.style, Rights: []string{"read", "write"}}, nil
 		})
 		p := r.panels.Files
 		p.Opened(shell.Route{Panel: "files", Thread: c.thread})
@@ -598,10 +603,10 @@ func TestFilesReadFailsWhenItsEndpointGoesOfflineAndNeverReadsTheLocalDisk(t *te
 	r.open(remoteThread)
 	r.thread = remoteThread
 	newWorkspaceServer().install(r.daemon)
-	r.daemon.onAt(remoteEndpoint, methodWorkspaceOpen, func(call) (any, error) {
-		return workspaceGrant{WorkspaceID: "w-1", ThreadID: remoteThread.Thread, RunnerID: "local", Root: root, PathStyle: "posix", Rights: []string{"read", "write"}}, nil
+	r.daemon.onAt(remoteEndpoint, rpc.MethodWorkspaceOpen, func(call) (any, error) {
+		return rpc.WorkspaceGrant{WorkspaceID: "w-1", ThreadID: remoteThread.Thread, RunnerID: "local", Root: root, PathStyle: "posix", Rights: []string{"read", "write"}}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodWorkspaceRead, func(call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodWorkspaceRead, func(call) (any, error) {
 		if err := r.daemon.Disconnect(remoteEndpoint); err != nil {
 			return nil, err
 		}
@@ -620,9 +625,47 @@ func TestFilesReadFailsWhenItsEndpointGoesOfflineAndNeverReadsTheLocalDisk(t *te
 	}
 	r.mustShow("builder is Offline")
 	r.mustHide("local disk bytes")
-	for _, c := range r.daemon.sent(methodWorkspaceRead) {
+	for _, c := range r.daemon.sent(rpc.MethodWorkspaceRead) {
 		if c.link.Endpoint != remoteEndpoint {
 			t.Fatalf("workspace/read went to %s, want only builder", c.link.Endpoint)
 		}
 	}
+}
+
+func TestManageWayfindingAndFocusedEditorEscapeUseUnifiedDismiss(t *testing.T) {
+	r, p, _ := filesRig(t)
+	r.mustShow("Thread: Remote name on builder")
+	r.mustShow("Esc")
+	r.click(p, "File a.txt")
+	r.settle(p, &p.work)
+	r.typeInto(p, "File text", "changed text")
+	editor := p.doc.text.ensure()
+	if editor == nil {
+		t.Fatal("file editor missing")
+	}
+	r.focus(p, editor.Tag())
+	r.key(p, key.NameEscape, 0)
+	r.frame(p)
+	if r.closed != 0 {
+		t.Fatalf("dirty focused editor Escape closed %d times, want unsaved guard", r.closed)
+	}
+	r.mustShow("a.txt has unsaved changes.")
+	r.click(p, "Discard changes")
+	r.frame(p)
+	if r.closed != 1 {
+		t.Fatalf("Discard changes after Escape guard closed %d times, want 1", r.closed)
+	}
+}
+
+func TestManageCommitPanelsShowPinnedThreadContextAndCancel(t *testing.T) {
+	r := renameRig(t)
+	r.mustShow("Thread: Remote name on builder")
+	r.mustShow("Esc")
+	r.button("Cancel")
+	archive := r.panels.Archive
+	archive.Opened(shell.Route{Panel: "archive", Thread: remoteThread})
+	r.frame(archive)
+	r.mustShow("Thread: Remote name on builder")
+	r.mustShow("Esc")
+	r.button("Cancel")
 }

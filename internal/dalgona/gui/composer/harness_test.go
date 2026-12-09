@@ -48,6 +48,8 @@ type fakeView struct {
 	runs      map[state.DraftKey][]state.ShellRun
 	images    map[state.ThreadKey]bool
 	prompts   map[state.ThreadKey][]string
+	endpoints []state.EndpointView
+	calls     map[state.CallID]state.CallView
 }
 
 func newFakeView() *fakeView {
@@ -56,6 +58,7 @@ func newFakeView() *fakeView {
 		threads: map[state.ThreadKey]*state.ThreadView{}, keywords: map[state.DraftKey]state.DraftKeywords{},
 		searches: map[state.DraftKey]state.FileSearch{}, runs: map[state.DraftKey][]state.ShellRun{},
 		images: map[state.ThreadKey]bool{}, prompts: map[state.ThreadKey][]string{},
+		calls: map[state.CallID]state.CallView{},
 	}
 }
 
@@ -65,6 +68,11 @@ func (v *fakeView) DraftKeywords(k state.DraftKey) state.DraftKeywords { return 
 func (v *fakeView) FileSearch(k state.DraftKey) state.FileSearch       { return v.searches[k] }
 func (v *fakeView) ShellRuns(k state.DraftKey) []state.ShellRun        { return v.runs[k] }
 func (v *fakeView) Prompts(k state.ThreadKey) []string                 { return v.prompts[k] }
+func (v *fakeView) Endpoints() []state.EndpointView                    { return v.endpoints }
+func (v *fakeView) Call(id state.CallID) (state.CallView, bool) {
+	c, ok := v.calls[id]
+	return c, ok
+}
 
 func (v *fakeView) Thread(k state.ThreadKey) (*state.ThreadView, bool) {
 	t, ok := v.threads[k]
@@ -147,7 +155,9 @@ func (h *harness) frame() {
 		Source:      h.router.Source(),
 	}
 	gtx = h.ax.Begin(gtx)
+	stack := op.Offset(image.Pt(0, 600)).Push(gtx.Ops)
 	h.dock.render(gtx, h.env)
+	stack.Pop()
 	h.router.Frame(ops)
 	h.ax.End(h.t, gtx)
 	h.nodes = h.router.AppendSemantics(h.nodes[:0])
