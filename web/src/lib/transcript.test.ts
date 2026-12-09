@@ -206,4 +206,84 @@ describe("transcript search and changed files", () => {
 			"web/src/lib/new.ts",
 		]);
 	});
+
+	test("ignores non-completed file changes without overwriting earlier confirmed edits", () => {
+		const unappliedEdit = (
+			id: string,
+			status: "inProgress" | "failed" | "declined",
+		): TranscriptItem => ({
+			id,
+			turnId: `turn-${id}`,
+			kind: "fileChange",
+			changes: [
+				{
+					path: "web/src/app.css",
+					kind: "update",
+					diff: `@@ -1 +1 @@\n-old\n+${status}\n`,
+					additions: 9,
+					deletions: 4,
+					diffOmitted: false,
+				},
+				{
+					path: "web/src/lib/unapplied.ts",
+					kind: "add",
+					diff: `@@ -0,0 +1 @@\n+// ${status}\n`,
+					additions: 3,
+					deletions: 0,
+					diffOmitted: false,
+				},
+			],
+			status,
+			review: null,
+		});
+		const inProgressEdit = unappliedEdit("fc-2", "inProgress");
+		const failedEdit = unappliedEdit("fc-3", "failed");
+		const declinedEdit = unappliedEdit("fc-4", "declined");
+		const laterConfirmedEdit: TranscriptItem = {
+			id: "fc-5",
+			turnId: "turn-3",
+			kind: "fileChange",
+			changes: [
+				{
+					path: "web/src/app.css",
+					kind: "update",
+					diff: "@@ -1 +1 @@\n-new\n+confirmed\n",
+					additions: 2,
+					deletions: 1,
+					diffOmitted: false,
+				},
+			],
+			status: "completed",
+			review: null,
+		};
+
+		expect(
+			collectChangedFiles([inProgressEdit, failedEdit, declinedEdit]),
+		).toEqual([]);
+
+		const kept = collectChangedFiles([
+			editCall,
+			inProgressEdit,
+			failedEdit,
+			declinedEdit,
+		]);
+		expect(kept).toHaveLength(1);
+		expect(kept[0]?.path).toBe("web/src/app.css");
+		expect(kept[0]?.itemId).toBe("fc-1");
+		expect(kept[0]?.turnId).toBe("turn-1");
+		expect(kept[0]?.editCount).toBe(1);
+		expect(kept[0]?.change).toEqual(editCall.changes[0]);
+		expect(changedFilesTotals(kept)).toEqual({ additions: 1, deletions: 1 });
+
+		const updated = collectChangedFiles([
+			editCall,
+			failedEdit,
+			laterConfirmedEdit,
+		]);
+		expect(updated).toHaveLength(1);
+		expect(updated[0]?.path).toBe("web/src/app.css");
+		expect(updated[0]?.itemId).toBe("fc-5");
+		expect(updated[0]?.editCount).toBe(2);
+		expect(updated[0]?.change).toEqual(laterConfirmedEdit.changes[0]);
+	});
 });

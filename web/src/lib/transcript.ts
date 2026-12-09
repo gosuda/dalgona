@@ -244,7 +244,7 @@ export function collectChangedFiles(
 ): readonly ChangedFileEntry[] {
 	const byPath = new Map<string, ChangedFileEntry>();
 	for (const item of items) {
-		if (item.kind !== "fileChange") continue;
+		if (item.kind !== "fileChange" || item.status !== "completed") continue;
 		for (const change of item.changes) {
 			const previous = byPath.get(change.path);
 			byPath.set(change.path, {
