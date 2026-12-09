@@ -345,9 +345,15 @@ func (c *changesPanel) layoutToolbar(gtx layout.Context, s *scene, count int) la
 		func(gtx layout.Context) layout.Dimensions {
 			st := codeText(p)
 			st.Color = p.Dim
-			return layout.Inset{Top: dpUnit(theme.Space2), Bottom: dpUnit(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return chrome.DrawText(gtx, s.env.Shaper, st, indexText)
+			st.MaxLines = 1
+			inner := gtx
+			inner.Constraints.Min = image.Point{}
+			call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
+				return chrome.PaintText(gtx, s.env.Shaper, st, indexText)
 			})
+			h := max(dims.Size.Y, chrome.Dp(gtx, theme.ControlHeight))
+			chrome.Place(gtx, image.Pt(0, (h-dims.Size.Y)/2), call)
+			return layout.Dimensions{Size: image.Pt(dims.Size.X, h)}
 		},
 		func(gtx layout.Context) layout.Dimensions {
 			return c.nextBtn.Layout(gtx, s.frame, s.env, "Next", Quiet)
@@ -475,7 +481,7 @@ func (c *changesPanel) layoutDiffCard(gtx layout.Context, s *scene, item fileDif
 }
 
 func (c *changesPanel) layoutDiffBox(gtx layout.Context, s *scene, p theme.Palette, item fileDiffEntry) layout.Dimensions {
-	pad := chrome.Dp(gtx, theme.Space2)
+	pad := chrome.Dp(gtx, theme.DiffPadding)
 	inner := gtx
 	inner.Constraints = layout.Constraints{
 		Min: image.Pt(max(0, gtx.Constraints.Max.X-2*pad), 0),
@@ -598,14 +604,20 @@ func drawSplitHalf(gtx layout.Context, s *scene, p theme.Palette, ln *parsedDiff
 func drawLineNumber(gtx layout.Context, s *scene, p theme.Palette, num, width int) layout.Dimensions {
 	st := codeText(p)
 	st.Size, st.Color, st.MaxLines = theme.SizeCaption, p.Dim, 1
-	box := gtx
-	box.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, gtx.Constraints.Max.Y)}
-	text := ""
-	if num > 0 {
-		text = strconv.Itoa(num)
+	h := chrome.Dp(gtx, theme.DiffLineHeight)
+	if num <= 0 {
+		return layout.Dimensions{Size: image.Pt(width, h)}
 	}
-	dims := chrome.PaintText(box, s.env.Shaper, st, text)
-	return layout.Dimensions{Size: image.Pt(width, max(dims.Size.Y, chrome.Dp(gtx, theme.DiffLineHeight)))}
+	inner := gtx
+	inner.Constraints = layout.Constraints{Max: image.Pt(width, gtx.Constraints.Max.Y)}
+	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
+		return chrome.PaintText(gtx, s.env.Shaper, st, strconv.Itoa(num))
+	})
+	rowH := max(dims.Size.Y, h)
+	padRight := chrome.Dp(gtx, theme.Space1)
+	x := max(0, width-dims.Size.X-padRight)
+	chrome.Place(gtx, image.Pt(x, (rowH-dims.Size.Y)/2), call)
+	return layout.Dimensions{Size: image.Pt(width, rowH)}
 }
 
 func drawDiffSign(gtx layout.Context, s *scene, p theme.Palette, kind diffLineKind, width int) layout.Dimensions {
@@ -618,11 +630,15 @@ func drawDiffSign(gtx layout.Context, s *scene, p theme.Palette, kind diffLineKi
 	case diffContext, diffHunk, diffMeta:
 	}
 	st := codeText(p)
-	st.Color, st.Weight, st.MaxLines = col, weight, 1
-	box := gtx
-	box.Constraints = layout.Constraints{Min: image.Pt(width, 0), Max: image.Pt(width, gtx.Constraints.Max.Y)}
-	dims := chrome.PaintText(box, s.env.Shaper, st, sign)
-	return layout.Dimensions{Size: image.Pt(width, max(dims.Size.Y, chrome.Dp(gtx, theme.DiffLineHeight)))}
+	st.Size, st.Color, st.Weight, st.MaxLines = theme.SizeCaption, col, weight, 1
+	inner := gtx
+	inner.Constraints = layout.Constraints{Max: image.Pt(width, gtx.Constraints.Max.Y)}
+	call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
+		return chrome.PaintText(gtx, s.env.Shaper, st, sign)
+	})
+	rowH := max(dims.Size.Y, chrome.Dp(gtx, theme.DiffLineHeight))
+	chrome.Place(gtx, image.Pt(max(0, (width-dims.Size.X)/2), (rowH-dims.Size.Y)/2), call)
+	return layout.Dimensions{Size: image.Pt(width, rowH)}
 }
 
 func drawDiffCode(gtx layout.Context, s *scene, p theme.Palette, kind diffLineKind, text string) layout.Dimensions {
@@ -635,8 +651,13 @@ func drawDiffCode(gtx layout.Context, s *scene, p theme.Palette, kind diffLineKi
 	case diffContext, diffHunk, diffMeta:
 	}
 	st := codeText(p)
-	st.Color = col
-	return chrome.DrawText(gtx, s.env.Shaper, st, strings.ReplaceAll(text, "\t", "    "))
+	st.Size, st.Color = theme.SizeCaption, col
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.DrawText(gtx, s.env.Shaper, st, strings.ReplaceAll(text, "\t", "    "))
+	})
+	rowH := max(dims.Size.Y, chrome.Dp(gtx, theme.DiffLineHeight))
+	chrome.Place(gtx, image.Pt(0, (rowH-dims.Size.Y)/2), call)
+	return layout.Dimensions{Size: image.Pt(dims.Size.X, rowH)}
 }
 
 func (c *changesPanel) collectChanges(tv *state.ThreadView, out *[]state.Intent) (entries []fileDiffEntry, loading bool, readErr error) {
