@@ -118,7 +118,7 @@ func TestVerbosityTableAndLowGrouping(t *testing.T) {
 		}
 		shape = append(shape, e.Item.Key.Item)
 	}
-	want := []string{"Ran 1 command · called 1 tool", "c2", "Ran 1 command · edited 2 files · called 1 tool", "a1"}
+	want := []string{"2 steps · Ran 1 command · called 1 tool", "c2", "3 steps · Edited 2 files · ran 1 command · called 1 tool", "a1"}
 	if strings.Join(shape, "|") != strings.Join(want, "|") {
 		t.Fatalf("low grouping %q, want %q", shape, want)
 	}

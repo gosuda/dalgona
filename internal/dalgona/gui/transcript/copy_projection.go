@@ -70,12 +70,8 @@ func selectionBodiesComplete(sources []*body, cropped bool) bool {
 
 func captureProjection(p *pane, r *row, span spillBounds) (selectionProjection, error) {
 	e := r.entry
-	expanded, set := p.expanded[r.id]
-	if !set {
-		expanded = e.Kind == KindThinking && e.Live()
-	}
 	projection := selectionProjection{id: r.id, span: span, input: sheetInput{
-		entry: e, pres: r.pres, expanded: expanded,
+		entry: e, pres: r.pres, expanded: rowExpanded(p, r),
 		diffSplit: r.diffActions.split, diffFull: r.diffActions.full,
 	}}
 	projection.input.entry.Item.Tail = nil
@@ -151,7 +147,7 @@ func (p selectionProjection) literal() (logicalField, bool) {
 	case KindAssistant:
 		return f, f.bytes > document.MaxMarkdownBytes
 	case KindThinking:
-		return f, p.input.pres.Mode == ModeFull && p.input.expanded
+		return f, p.input.expanded
 	case KindTool, KindAdvisor, KindFileChange, KindCompaction, KindOther, KindGroup:
 	}
 	return logicalField{}, false

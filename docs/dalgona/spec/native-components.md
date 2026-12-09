@@ -195,14 +195,14 @@ The transcript MUST apply these verbosity rules.
 | Level | Required presentation |
 |---|---|
 | `high` | Show every row fully, except failed tools retain their last ten lines. |
-| `medium` | Show eval summaries, compact reasoning, command tails, and bounded inline diffs. |
-| `low` | Combine consecutive tool rows into one summary group. |
+| `medium` | Group two or more contiguous completed routine tools by consequence, show compact collapsible reasoning, command tails, and bounded inline diffs. |
+| `low` | Combine consecutive tool rows into one consequence-named summary group. |
 | Every level | A failed tool shows its last ten lines and ends its group. |
 
 Medium eval summaries MUST include the code-line count and state.
 Medium command tails MUST show ten lines and the total line count.
 Medium diffs MUST show at most 60 lines per file and the omitted count.
-Low summaries MUST distinguish command counts from other tool counts.
+Consequence summaries MUST order edit, run, tool, and explore counts and expand inline on activation.
 Open full text MUST recover the complete row or group through C19.
 No verbosity level MAY discard stored content.
 
@@ -1015,8 +1015,9 @@ Selection MUST remain stable while later text arrives.
 
 The row MUST read Thinking.
 At high verbosity, it MUST remain open while reasoning streams.
-At medium and low, it MUST use one summary line with its line count.
-While streaming at those levels, it MUST show only the latest reasoning line.
+At medium and low, it MUST use one collapsible summary line with its line count and reported tabular duration.
+Activating Thinking MUST toggle inline reasoning visibility without layout churn.
+While streaming at those levels, it MUST show only the latest reasoning line unless expanded.
 Its Open full text action MUST recover complete available reasoning.
 It MUST NOT manufacture reasoning absent from the server payload.
 

@@ -680,10 +680,14 @@ func checkSpilledOutputRetry(t *testing.T, h *harness, output *viewField) {
 
 func TestViewerDistinguishesMissingFromEmptyOutput(t *testing.T) {
 	empty := func(d *daemon) []rpc.HistoryTurn {
-		return []rpc.HistoryTurn{frozenTurn("u1", rpc.StatusCompleted,
-			d.header("c1", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}, fieldData{name: "command", data: "true"}, fieldData{name: "aggregatedOutput", data: ""}),
-			d.header("c2", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}, fieldData{name: "command", data: "silent"}),
-		)}
+		return []rpc.HistoryTurn{
+			frozenTurn("u1", rpc.StatusCompleted,
+				d.header("c1", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}, fieldData{name: "command", data: "true"}, fieldData{name: "aggregatedOutput", data: ""}),
+			),
+			frozenTurn("u2", rpc.StatusCompleted,
+				d.header("c2", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}, fieldData{name: "command", data: "silent"}),
+			),
+		}
 	}
 	withTranscript(t, empty, func(t *testing.T, h *harness) {
 		h.keyPress("O", key.ModCtrl)

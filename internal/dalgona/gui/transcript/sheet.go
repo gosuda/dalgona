@@ -108,6 +108,9 @@ type sheet struct {
 	diffHunks       []int
 	diffLimited     bool
 	patchProjection bool
+	thinkingLines   int
+	groupSummary    string
+	groupDuration   *int64
 }
 
 func (s sheet) incomplete() bool {
@@ -239,22 +242,27 @@ func thinkingSheet(in sheetInput) sheet {
 	if ft.ready && text == "" {
 		text = in.entry.Facts.summary
 	}
-	s := sheet{format: document.FormatNotice}
+	s := sheet{format: document.FormatNotice, full: true, thinkingLines: lineCount(text)}
 	s.need(ft)
-	switch in.pres.Mode {
-	case ModeLine:
-		s.source = "Thinking · " + countLabel(lineCount(text), "line", "lines") + " · ctrl+o"
-		s.full = true
-	case ModeTail:
-		s.source, _ = lastLines(text, 1)
-		s.full = true
-	case ModeFull, ModeHidden:
+	if in.pres.Mode != ModeLine {
 		s.open = in.entry.Live()
-		if in.expanded {
-			s.source = text
-		}
+	}
+	s.source = thinkingBody(text, in.pres.Mode, in.expanded)
+	if s.source != "" {
+		s.roles = repeatRole(s.source, roleDim)
 	}
 	return s
+}
+
+func thinkingBody(text string, mode Mode, expanded bool) string {
+	if expanded {
+		return text
+	}
+	if mode == ModeTail {
+		line, _ := lastLines(text, 1)
+		return line
+	}
+	return ""
 }
 
 func tailSheet(s *sheet, text string, pres Presentation, ft fieldText) {

@@ -57,6 +57,71 @@ const (
 	diffLimit          = 60
 )
 
+type toolConsequence uint8
+
+const (
+	consequenceExplore toolConsequence = iota + 1
+	consequenceTool
+	consequenceRun
+	consequenceEdit
+)
+
+var consequenceByTool = map[string]toolConsequence{
+	"edit":                       consequenceEdit,
+	"edit_file":                  consequenceEdit,
+	"write":                      consequenceEdit,
+	"write_file":                 consequenceEdit,
+	"write_to_file":              consequenceEdit,
+	"apply_patch":                consequenceEdit,
+	"patch":                      consequenceEdit,
+	"str_replace":                consequenceEdit,
+	"replace_file_content":       consequenceEdit,
+	"multi_replace_file_content": consequenceEdit,
+	"multi_edit":                 consequenceEdit,
+	"delete_file":                consequenceEdit,
+	"create_file":                consequenceEdit,
+	"rename_file":                consequenceEdit,
+	"move_file":                  consequenceEdit,
+	"notebook_edit":              consequenceEdit,
+	"exec":                       consequenceRun,
+	"shell":                      consequenceRun,
+	"bash":                       consequenceRun,
+	"sh":                         consequenceRun,
+	"zsh":                        consequenceRun,
+	"run":                        consequenceRun,
+	"run_command":                consequenceRun,
+	"terminal":                   consequenceRun,
+	"command":                    consequenceRun,
+	"read":                       consequenceExplore,
+	"read_file":                  consequenceExplore,
+	"list":                       consequenceExplore,
+	"list_dir":                   consequenceExplore,
+	"ls":                         consequenceExplore,
+	"find":                       consequenceExplore,
+	"find_files":                 consequenceExplore,
+	"find_by_name":               consequenceExplore,
+	"glob":                       consequenceExplore,
+	"grep":                       consequenceExplore,
+	"grep_search":                consequenceExplore,
+	"search":                     consequenceExplore,
+	"ripgrep":                    consequenceExplore,
+	"rg":                         consequenceExplore,
+	"view":                       consequenceExplore,
+	"view_file":                  consequenceExplore,
+	"view_file_outline":          consequenceExplore,
+	"view_code_item":             consequenceExplore,
+	"inspect":                    consequenceExplore,
+	"cat":                        consequenceExplore,
+	"head":                       consequenceExplore,
+	"tail":                       consequenceExplore,
+	"stat":                       consequenceExplore,
+	"tree":                       consequenceExplore,
+	"web_search":                 consequenceExplore,
+	"fetch":                      consequenceExplore,
+	"web_fetch":                  consequenceExplore,
+	"read_url":                   consequenceExplore,
+}
+
 var itemKinds = map[string]Kind{
 	rpc.KindUser:       KindUser,
 	rpc.KindAgent:      KindAssistant,
@@ -230,12 +295,22 @@ func nestedOwner(id string) (string, bool) {
 }
 
 func groupTools(entries []Entry) []Entry {
+	return groupMatchingTools(entries, 1, func(e Entry) bool { return toolKind(e.Kind) && !e.Failed() })
+}
+
+func groupRoutineTools(entries []Entry, routine func(Entry) bool) []Entry {
+	return groupMatchingTools(entries, 2, routine)
+}
+
+func groupMatchingTools(entries []Entry, minSize int, match func(Entry) bool) []Entry {
 	out := make([]Entry, 0, len(entries))
 	var group []Entry
 	flush := func() {
-		if len(group) > 0 {
+		if len(group) >= minSize {
 			first := group[0]
 			out = append(out, Entry{Thread: first.Thread, Turn: first.Turn, Item: first.Item, Kind: KindGroup, Members: group})
+		} else {
+			out = append(out, group...)
 		}
 		group = nil
 	}
@@ -243,7 +318,7 @@ func groupTools(entries []Entry) []Entry {
 		if len(group) > 0 && group[0].Turn != e.Turn {
 			flush()
 		}
-		if toolKind(e.Kind) && !e.Failed() {
+		if match(e) {
 			group = append(group, e)
 			continue
 		}
@@ -252,6 +327,57 @@ func groupTools(entries []Entry) []Entry {
 	}
 	flush()
 	return out
+}
+
+func baseToolName(raw string) string {
+	name := strings.ToLower(strings.TrimSpace(raw))
+	for _, sep := range []string{"__", "/", ":", "."} {
+		if i := strings.LastIndex(name, sep); i >= 0 {
+			name = name[i+len(sep):]
+		}
+	}
+	return name
+}
+
+func entryConsequence(e Entry) toolConsequence {
+	switch e.Kind {
+	case KindFileChange:
+		return consequenceEdit
+	case KindCommand:
+		return consequenceRun
+	case KindTool:
+		if c, ok := consequenceByTool[baseToolName(e.Facts.tool)]; ok {
+			return c
+		}
+		return consequenceTool
+	case KindUser, KindAssistant, KindThinking, KindAdvisor, KindPlanItem, KindCompaction, KindOther, KindGroup:
+	}
+	return consequenceTool
+}
+
+func groupConsequence(members []Entry) toolConsequence {
+	highest := consequenceExplore
+	for _, m := range members {
+		if c := entryConsequence(m); c > highest {
+			highest = c
+		}
+	}
+	return highest
+}
+
+func groupDuration(members []Entry) *int64 {
+	var total int64
+	known := false
+	for _, m := range members {
+		if m.Facts.duration != nil {
+			total += *m.Facts.duration
+			known = true
+		}
+	}
+	if !known {
+		return nil
+	}
+	return &total
 }
 
 type Mode uint8
@@ -403,27 +529,67 @@ func kindLabel(kind string) string {
 	return string(first)
 }
 
+type consequenceCounts struct {
+	edits, runs, tools, explores int
+}
+
 func groupSummary(members []Entry, changes func(Entry) int) string {
-	commands, edits, calls := 0, 0, 0
+	counts := countConsequences(members, changes)
+	parts := counts.parts()
+	if len(parts) == 0 {
+		return countLabel(len(members), "step", "steps")
+	}
+	parts[0] = capitalizeWord(parts[0])
+	summary := strings.Join(parts, " · ")
+	if len(members) > 1 {
+		return countLabel(len(members), "step", "steps") + " · " + summary
+	}
+	return summary
+}
+
+func countConsequences(members []Entry, changes func(Entry) int) consequenceCounts {
+	var c consequenceCounts
 	for _, m := range members {
-		switch m.Kind {
-		case KindCommand:
-			commands++
-		case KindFileChange:
-			edits += max(changes(m), 1)
-		case KindUser, KindAssistant, KindThinking, KindTool, KindAdvisor, KindPlanItem, KindCompaction, KindOther, KindGroup:
-			calls++
+		switch entryConsequence(m) {
+		case consequenceEdit:
+			if m.Kind == KindFileChange {
+				c.edits += max(changes(m), 1)
+			} else {
+				c.edits++
+			}
+		case consequenceRun:
+			c.runs++
+		case consequenceTool:
+			c.tools++
+		case consequenceExplore:
+			c.explores++
 		}
 	}
+	return c
+}
+
+func (c consequenceCounts) parts() []string {
 	var parts []string
-	if commands > 0 {
-		parts = append(parts, "Ran "+countLabel(commands, "command", "commands"))
+	if c.edits > 0 {
+		parts = append(parts, "edited "+countLabel(c.edits, "file", "files"))
 	}
-	if edits > 0 {
-		parts = append(parts, "edited "+countLabel(edits, "file", "files"))
+	if c.runs > 0 {
+		parts = append(parts, "ran "+countLabel(c.runs, "command", "commands"))
 	}
-	if calls > 0 {
-		parts = append(parts, "called "+countLabel(calls, "tool", "tools"))
+	if c.tools > 0 {
+		parts = append(parts, "called "+countLabel(c.tools, "tool", "tools"))
 	}
-	return strings.Join(parts, " · ")
+	if c.explores > 0 {
+		parts = append(parts, "explored "+countLabel(c.explores, "source", "sources"))
+	}
+	return parts
+}
+
+func capitalizeWord(s string) string {
+	if s == "" {
+		return ""
+	}
+	r := []rune(s)
+	r[0] = unicode.ToUpper(r[0])
+	return string(r)
 }

@@ -252,7 +252,8 @@ func (t *Transcript) rowActions(gtx layout.Context, env shell.Env, r *row, add f
 }
 
 func (t *Transcript) entryActions(gtx layout.Context, env shell.Env, r *row, add func(*widget.Clickable, string, bool, func())) {
-	if r.sheet.full || r.entry.Kind == KindOther {
+	headerOpen := r.entry.Kind == KindThinking || r.entry.Kind == KindGroup
+	if !headerOpen && (r.sheet.full || r.entry.Kind == KindOther) {
 		add(&r.open, "Open full text", false, func() { t.openReview(gtx, r, &r.open) })
 	}
 	if r.entry.Kind == KindUser {
