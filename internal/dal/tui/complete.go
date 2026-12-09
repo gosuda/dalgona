@@ -395,29 +395,26 @@ func (m *model) popupLines() []string {
 	rows := panelRows(panelPopup, m.screen.height)
 	th := m.screen.dockTheme()
 	width := panelRowWidth(&m.screen)
+	bodyWidth := panelBodyWidth(&m.screen)
 	labelCells := 0
 	for _, item := range popup.items {
 		labelCells = max(labelCells, m.screen.cells(item.label))
 	}
-	labelCells = min(labelCells, (width-panelRailCells-panelMarkerCells)/2)
+	labelCells = min(labelCells, bodyWidth/2)
 	lines := make([]string, 0, rows)
 	for i := range rows {
 		if i >= len(popup.items) {
 			line := ""
 			if i == 0 {
-				line = th.paint(roleDim, m.screen.fit(popup.emptyText(), max(1, width-panelRailCells-panelMarkerCells)))
+				line = th.paint(roleDim, m.screen.fit(popup.emptyText(), bodyWidth))
 			}
-			lines = append(lines, m.screen.fit(th.paint(roleFaint, "│ ")+"  "+line, width))
+			lines = append(lines, m.screen.fit(panelRowPrefix(th, false)+line, width))
 			continue
 		}
 		item := popup.items[i]
 		selected := i == popup.cursor
-		rail := th.paint(roleFaint, "│ ")
-		marker := "  "
 		label := th.paint(roleText, item.label)
 		if selected {
-			rail = th.paintBold(roleText, "┃ ")
-			marker = th.paintBold(roleAccentText, "● ")
 			label = th.paintBold(roleText, item.label)
 		}
 		detail := ""
@@ -425,7 +422,7 @@ func (m *model) popupLines() []string {
 			label = m.screen.pad(m.screen.fit(label, labelCells), labelCells)
 			detail = "  " + th.paint(roleDim, item.detail)
 		}
-		lines = append(lines, m.screen.fit(rail+marker+label+detail, width))
+		lines = append(lines, m.screen.fit(panelRowPrefix(th, selected)+label+detail, width))
 	}
 	return lines
 }

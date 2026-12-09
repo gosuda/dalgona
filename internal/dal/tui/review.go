@@ -352,7 +352,11 @@ func (m *model) reviewView() string {
 		if current.diagram != nil {
 			footer = reviewDiagramFooter
 		}
-		rows = append(rows, m.screen.emit(m.screen.theme.paint(roleDim, m.screen.fit(footer, width))))
+		pos := ""
+		if len(r.lines) > 0 {
+			pos = fmt.Sprintf("%d/%d", r.top.line+1, len(r.lines))
+		}
+		rows = append(rows, m.screen.emit(m.screen.theme.paint(roleDim, alignFooterMeta(&m.screen, footer, pos, width))))
 	}
 	content := strings.Join(rows, "\n")
 	if r.rawImage && r.kittyUpload != "" {

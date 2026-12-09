@@ -39,6 +39,21 @@ func assertAmbiguousCells(t *testing.T, each int) {
 		if got := m.input.composer.Value(); got != draft {
 			t.Errorf("method %d: draft = %q, want %q unchanged", method, got, draft)
 		}
+		assertFrame(t, m.dockLines(), 20, 12)
+		assertAmbiguousChrome(t, &m.screen)
+	}
+}
+
+func assertAmbiguousChrome(t *testing.T, screen *screenState) {
+	t.Helper()
+	if cells := screen.cells(dockHairline(screen, 19)); cells > 19 {
+		t.Errorf("method %d: hairline is %d cells in 19", screen.method, cells)
+	}
+	panel := framePanel(screen, panelView{layout: panelList, title: "Choose model", body: []string{"one", "two"}, actions: []string{"Enter select · Esc cancel"}, cursor: 0}, 6)
+	for i, line := range panel {
+		if cells := screen.cells(line); cells > panelRowWidth(screen) {
+			t.Errorf("method %d: panel row %d has %d cells, over %d", screen.method, i, cells, panelRowWidth(screen))
+		}
 	}
 }
 

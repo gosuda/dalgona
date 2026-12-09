@@ -38,7 +38,7 @@ The TUI MUST run inline, except for the review. The review is the only view that
 
 Streamed text MUST print each final block once, and the live row MUST show one tail row. The live tail MUST keep the newest 64 KiB of stream text, cut on a UTF-8 boundary. It MUST show the last line of that tail. An incomplete trailing terminal control sequence MUST stay in at most 4 KiB of pending state until its terminator, and MUST NOT reach visible text. Text after the terminator MUST show.
 
-The dock holds, from the top, the composer, an open panel, the live row, and the status band. The live row MUST be one row. From the left, it shows the state tag, elapsed time, running calls, plan progress, and queued count, each in a fixed field. One space MUST separate each field after the elapsed time from the field before it. Free text MUST fit the cells left after the fixed fields, without cutting those fields. Its free text shows the hint, else the settings error. Otherwise it shows the rate-limit countdown while a retry wait runs, else the notice, else the activity.
+The dock holds, from the top, an optional faint hairline, the composer, an open panel, the live row, and the status band. The live row MUST be one row. From the left, it shows the state tag, elapsed time, running calls, plan progress, and queued count, each in a fixed field. One space MUST separate each field after the elapsed time from the field before it. Free text MUST fit the cells left after the fixed fields, without cutting those fields. Its free text shows the hint, else the settings error. Otherwise it shows the rate-limit countdown while a retry wait runs, else the notice, else the activity.
 
 While a key hint shows, it MUST cover the calls, plan and queued cells, and the counts MUST return when the hint ends.
 
@@ -177,7 +177,7 @@ Each Unicode glyph MUST have East Asian Width `N`, `Na`, or `H`. A Nerd Font gly
 
 ## Layout
 
-The dock MUST be the last rows of the screen. From the top, it holds the composer, an open panel, the live row, and the status band.
+The dock MUST be the last rows of the screen. From the top, it holds a faint hairline (`─`), the composer, an open panel, the live row, and the status band.
 
 The dock MUST keep its height. Only a key press, a paste, the opening or closing of a panel, or a window resize MAY change it. A failed send or steer that puts its text back in the composer MAY also change it.
 
@@ -185,7 +185,7 @@ The dock MUST have at most the window height minus one rows. The client MUST sho
 
 The composer MUST show at most six rows, or one row while a panel is open. With no panel open, the composer MUST also show at most the window height minus three rows, and at least one row. Thus the live row and the status band keep their rows from window height 4. A panel MUST have a fixed height for its kind, capped at the window height minus four rows. That cap MUST NOT leave the approval panel or the question card fewer than three rows from window height 5. At window height 4, each MUST have two rows.
 
-When the dock is too tall, the client MUST drop the status band first, then the live row. The input line MUST NOT drop.
+When the dock is too tall, the client MUST drop the hairline first, then the status band, then the live row. The input line MUST NOT drop.
 
 Every dock row MUST be at most the window width minus one cell. In a window of one column, a dock row MAY hold one cell.
 
@@ -229,6 +229,9 @@ On a terminal that does not answer, input and output remain available, but physi
 ## Panels
 
 A list panel MUST show its title in the first row and its hint in the last row.
+A panel frame MUST use rounded faint rails (`╭─ `, `│`, and `╰─ `).
+A panel width MUST cap at 78 cells and shrink to the window width minus one cell on narrower windows.
+A scrollable panel MUST right-align a dim `i/n` position counter on the header row when room permits, adding no row.
 A panel title MUST use sentence case.
 Every panel body row MUST start after the rail and a two-cell marker slot.
 A selected row MUST put `● ` in that slot, so its label keeps its column.
@@ -361,7 +364,7 @@ The client cannot see a failed write to the terminal. A write that fails is ther
 `ctrl+o` MUST open the review on the newest entry. The review MUST show the full text of an entry, not its cut form. When a confirm panel is open and no decision card waits, `ctrl+o` MUST show the full confirm body in the review instead of the transcript.
 The review MUST close only on `esc`, `q`, `ctrl+o`, a quit key, or a suspend key. The first Ctrl+C MUST close the review and then act as Ctrl+C at the prompt. Ctrl+Z MUST close the review before it suspends.
 Rows that finish while the review is open MUST wait, and they MUST print after the review closes.
-In a window of three rows or more, the review header MUST show the count of waiting rows. In a window of four rows or more, the footer MUST name the scroll keys and the entry keys. On a diagram entry, the footer MUST also name `m` for mode cycling.
+In a window of three rows or more, the review header MUST show the count of waiting rows. In a window of four rows or more, the footer MUST name the scroll keys and the entry keys. When room permits, the review footer MUST right-align a dim `i/n` line counter without cutting `Esc close`. On a diagram entry, the footer MUST also name `m` for mode cycling.
 Pressing `m` on a diagram entry MUST cycle instantly through available modes in order: box art, inline image when supported, and raw source. Mode cycling MUST NOT change the review header height, body height, or footer height.
 The review MUST have at most the larger of one row and the window height minus one rows. The review MUST keep one body row.
 A window of fewer than four rows MUST drop the review footer. A window of fewer than three rows MUST drop the review header.
@@ -598,7 +601,7 @@ The body holds at most six rows and scrolls with `up` and `down`. `up` and `down
 - `reason: <reason>` when the request has a reason.
 - For a file change, one line `<label> <path> +<added> −<deleted>` for each file, then its diff from the first hunk on. Its diff lines use the columns of Transcript rows. The diff comes from `item/fileChange/patchUpdated` for the same item. A change with `diffOmitted` shows `diff omitted, larger than 1 MiB` instead of its diff.
 
-The two action rows are `[y] accept  [a] accept for session` and `[n] decline  [esc] cancel and interrupt`. `[y] accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, `[y] accept` MUST be bold reverse video with no colour.
+The two action rows are `[y] accept  [a] accept for session` and `[n] decline  [esc] cancel  [tab] steer`. While the 500 ms arming window holds, the first row MUST show `[y] accept · arming…  [a] accept for session` in dim text with no fill. Once armed, `[y] accept` carries the one fill of the view, in the thread hue. Before the terminal reports its background, the fill MUST use the night theme, or the soft night theme for `auto-soft`. With colour off, armed `[y] accept` MUST be bold reverse video with no colour.
 
 A card with too few rows MUST drop body rows first, then the `[y] accept` row. The `[n] decline` row MUST be the last action row to drop. A window of four rows shows the title and the `[n] decline` row. A window of five or more rows MUST show both action rows.
 
@@ -798,11 +801,13 @@ The rendered text of a Markdown block MUST NOT begin or end with a blank row.
 A rendered Markdown row MUST NOT end with a space.
 One blank row MUST follow the rendered text of each Markdown block.
 With colour on, Markdown MUST use only the text, dim, faint, and accent-text roles. It MUST NOT paint a background.
-A fenced code block MUST print each row after the gutter, as typed. Each code row MUST wrap inside the rest of the row. Its fence rows MUST be dim.
+A fenced code block MUST print each row after the gutter, as typed. Each code row MUST wrap inside the rest of the row. Opening fence delimiters MUST be faint (dim without colour), info languages MUST be dim, and closing fences MUST be faint.
 One blank row MUST follow the closing fence row.
 Every other transcript row MUST also start after the gutter of two cells.
 This applies to item rows, plan rows, group lines, advisor cards, review rows, question entries, notice rows, and diagram cards.
 Only a row mark, such as `$` before a command, MAY use the gutter.
+Once the theme is known, a command mark MUST be bold, a failed non-zero exit MUST be bold failed-text, and command output MUST be dim.
+File change counts MUST paint additions in bold added-text and deletions in normal-weight failed-text when they fit the meta field.
 The prompt row starts with the prompt mark instead.
 The state column MUST start with a mark or two blank cells.
 The state-word field MUST be at least 8 cells wide and end with a space.
@@ -826,6 +831,7 @@ A hunk ends when its lines use the counts of its header.
 An added line MUST show no old number, and a removed line MUST show no new number.
 A `\ No newline at end of file` line MUST show no numbers.
 Each number column MUST be as wide as the largest line number of the file, and one space MUST follow it.
+Once the theme is known, hunk headers MUST be bold dim, line-number gutters and no-newline notes MUST be faint, and context lines MUST be dim.
 Lines before the first hunk and after the end of a hunk MUST show dim, with no number columns.
 A hunk header that the client cannot read MUST NOT stop the diff. The lines of that hunk MUST show their signs and no numbers.
 A diff with no readable hunk header MUST show no number columns.

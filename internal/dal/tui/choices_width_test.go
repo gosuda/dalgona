@@ -21,7 +21,7 @@ func TestApprovalChoicesMeasureWithRendererMethod(t *testing.T) {
 	if got, want := screen.cells(family), ansi.WcWidth.StringWidth(family); got != want {
 		t.Fatalf("cells(family) = %d, want the renderer method width %d", got, want)
 	}
-	rows := approvalChoices(&screen, 0)
+	rows := approvalChoices(&screen, 0, true)
 	if len(rows) != 2 {
 		t.Fatalf("approval actions gave %d rows, want two", len(rows))
 	}
@@ -102,6 +102,21 @@ func markerPosition(t *testing.T, em *vt.Emulator, marker string) (top, left int
 	return 0, 0
 }
 
+func assertNoPointFill(t *testing.T, view string, fill color.Color) {
+	t.Helper()
+	em := vt.NewEmulator(80, 24)
+	if _, err := em.WriteString(strings.ReplaceAll(view, "\n", "\r\n")); err != nil {
+		t.Fatal(err)
+	}
+	for y := range em.Height() {
+		for x := range em.Width() {
+			if fault := outsideCellFault(renderedStyleAt(em, x, y), fill); fault != "" {
+				t.Fatalf("unarmed cell %d,%d: %s", x, y, fault)
+			}
+		}
+	}
+}
+
 func assertPoint(t *testing.T, view, marker string, fill, ink color.Color) {
 	t.Helper()
 	em := vt.NewEmulator(80, 24)
@@ -141,6 +156,12 @@ func TestDecisionPointFollowsDockTheme(t *testing.T) {
 					m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 					m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
 					m, _ = drive(t, m, card.request)
+					if card.name == "approval accept" {
+						unarmed := m.View().Content
+						assertContains(t, ansi.Strip(unarmed), "[y] accept · arming…")
+						assertNoPointFill(t, unarmed, tc.fill)
+						m = armModel(m)
+					}
 					assertPoint(t, m.View().Content, card.marker, tc.fill, tc.ink)
 				})
 			}

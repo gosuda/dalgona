@@ -754,3 +754,51 @@ func TestShortDockDropsBandBeforeLiveRowForEveryProduct(t *testing.T) {
 		}
 	}
 }
+
+func assertDockHairlineAtSize(t *testing.T, width, height int) {
+	t.Helper()
+	m := newTestModel(nil, Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: height})
+	lines := m.dockLines()
+	assertFrame(t, lines, width, height)
+	wantPlain := strings.Repeat("─", width-1)
+	if len(lines) != 4 || stripANSI(lines[0]) != wantPlain {
+		t.Fatalf("%dx%d: dock = %q, want 4 rows starting with %d dashes", width, height, lines, width-1)
+	}
+	if lines[0] != m.screen.dockTheme().paint(roleFaint, wantPlain) {
+		t.Fatalf("%dx%d: hairline %q is not painted faint", width, height, lines[0])
+	}
+	assertNoBackgroundSGR(t, "dock", strings.Join(lines, "\n"))
+	assertSteadyDock(t, m, []tea.KeyPressMsg{press('a', 0, "a"), press('b', 0, "b")})
+
+	mNoColor := newTestModel(nil, Options{})
+	mNoColor, _ = drive(t, mNoColor, tea.EnvMsg([]string{"NO_COLOR=1", "TERM=xterm-256color"}))
+	mNoColor, _ = drive(t, mNoColor, tea.WindowSizeMsg{Width: width, Height: height})
+	ncLines := mNoColor.dockLines()
+	if colourSGR(t, strings.Join(ncLines, "\n")) || stripANSI(ncLines[0]) != wantPlain {
+		t.Fatalf("%dx%d NO_COLOR dock hairline invalid: %q", width, height, ncLines[0])
+	}
+}
+
+func assertShortDockDropsHairline(t *testing.T, width int) {
+	t.Helper()
+	short := newTestModel(nil, Options{})
+	short, _ = drive(t, short, tea.WindowSizeMsg{Width: width, Height: 4})
+	if lines := short.dockLines(); len(lines) != 3 || strings.HasPrefix(stripANSI(lines[0]), "─") {
+		t.Fatalf("%dx4: hairline did not drop first: %q", width, lines)
+	}
+	card := shortApprovalModel(t, width, 8, commandApprovalRequest)
+	if lines := card.dockLines(); len(lines) != 7 || strings.HasPrefix(stripANSI(lines[0]), "─") {
+		t.Fatalf("%dx8 approval: hairline did not drop first: %q", width, lines)
+	}
+}
+
+func TestDockHairlineAcrossViewportsAndShortHeights(t *testing.T) {
+	t.Parallel()
+	for _, size := range [][2]int{{120, 36}, {80, 24}, {60, 24}} {
+		assertDockHairlineAtSize(t, size[0], size[1])
+	}
+	for _, width := range []int{80, 60} {
+		assertShortDockDropsHairline(t, width)
+	}
+}

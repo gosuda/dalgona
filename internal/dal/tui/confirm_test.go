@@ -123,7 +123,7 @@ func confirmBodyRows(t *testing.T, m model, tc confirmCase) ([]string, string) {
 	content := stripANSI(m.View().Content)
 	lines := strings.Split(content, "\n")
 	title := slices.IndexFunc(lines, func(line string) bool { return strings.Contains(line, tc.title[:10]) })
-	action := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "└─ ") })
+	action := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "╰─ ") })
 	if title < 0 || action <= title {
 		t.Fatalf("%s: confirm title or action row missing:\n%s", tc.name, content)
 	}

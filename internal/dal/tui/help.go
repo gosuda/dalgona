@@ -129,7 +129,7 @@ func (m *model) helpBody() []string {
 
 func (m *model) helpEntry(row keyHelp) []string {
 	th := m.screen.dockTheme()
-	room := max(1, panelRowWidth(&m.screen)-panelRailCells-panelMarkerCells)
+	room := panelBodyWidth(&m.screen)
 	indent := helpKeyCells + 3
 	if room-indent < helpActionMinCells {
 		indent = helpStackCells

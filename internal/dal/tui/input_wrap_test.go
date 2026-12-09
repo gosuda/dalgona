@@ -44,16 +44,25 @@ func composerStateFor(t *testing.T, tc wrapCase) model {
 	return m
 }
 
+func dockTopOffset(m model) int {
+	lines := m.dockLines()
+	if len(lines) > 0 && lines[0] == dockHairline(&m.screen, terminalWidth(m.screen.width)) {
+		return 1
+	}
+	return 0
+}
+
 func visibleComposerRows(m model, from int) []string {
 	lines := strings.Split(stripANSI(m.View().Content), "\n")
-	count := len(m.dockLines()) - 2
+	top := dockTopOffset(m)
+	count := len(m.dockLines()) - top - 2
 	rows := make([]string, 0, count)
 	for i := range count {
 		lead := strings.Repeat(" ", promptCells)
 		if from+i == 0 {
 			lead = promptText
 		}
-		rows = append(rows, strings.TrimPrefix(lines[i], lead))
+		rows = append(rows, strings.TrimPrefix(lines[top+i], lead))
 	}
 	return rows
 }
@@ -313,8 +322,9 @@ func checkWrapCase(t *testing.T, tc wrapCase) {
 	from := max(0, tc.y-composerMaxRows+1)
 	view := m.View()
 	assertFrame(t, strings.Split(view.Content, "\n"), tc.width, tc.height)
-	if view.Cursor == nil || view.Cursor.X != tc.x || view.Cursor.Y != tc.y-from {
-		t.Fatalf("view cursor = %v, want (%d, %d)", view.Cursor, tc.x, tc.y-from)
+	top := dockTopOffset(m)
+	if view.Cursor == nil || view.Cursor.X != tc.x || view.Cursor.Y != top+tc.y-from {
+		t.Fatalf("view cursor = %v, want (%d, %d)", view.Cursor, tc.x, top+tc.y-from)
 	}
 	want := tc.rows[from:min(len(tc.rows), from+composerMaxRows)]
 	if shown := visibleComposerRows(m, from); strings.Join(shown, "|") != strings.Join(want, "|") {
@@ -347,8 +357,9 @@ func TestComposerCapsAtSixRowsAndKeepsTheCaretVisible(t *testing.T) {
 			if got := visibleComposerRows(m, tc.from); strings.Join(got, "|") != strings.Join(want, "|") {
 				t.Fatalf("composer shows %q, want %q", got, want)
 			}
-			if view.Cursor == nil || view.Cursor.X != tc.x || view.Cursor.Y != tc.y {
-				t.Fatalf("view cursor = %v, want (%d, %d)", view.Cursor, tc.x, tc.y)
+			top := dockTopOffset(m)
+			if view.Cursor == nil || view.Cursor.X != tc.x || view.Cursor.Y != top+tc.y {
+				t.Fatalf("view cursor = %v, want (%d, %d)", view.Cursor, tc.x, top+tc.y)
 			}
 		})
 	}
@@ -360,8 +371,9 @@ func TestComposerCursorStaysInsideShortWindows(t *testing.T) {
 		for caret := -1; caret <= len(spacedSentence); caret += 7 {
 			m := composerState(t, size[0], size[1], spacedSentence, caret)
 			view := m.View()
-			rows := len(m.dockLines()) - 2
-			if view.Cursor == nil || view.Cursor.Y < 0 || view.Cursor.Y >= rows {
+			top := dockTopOffset(m)
+			rows := len(m.dockLines()) - top - 2
+			if view.Cursor == nil || view.Cursor.Y < top || view.Cursor.Y >= top+rows {
 				t.Fatalf("%dx%d caret %d: cursor %v outside the %d composer rows", size[0], size[1], caret, view.Cursor, rows)
 			}
 			if view.Cursor.X >= size[0] {
@@ -384,8 +396,9 @@ func TestComposerCaretStaysInsideTheWindowAfterAChipWiderThanTheRow(t *testing.T
 		view := m.View()
 		assertFrame(t, strings.Split(view.Content, "\n"), width, 12)
 		want := promptCells + min(m.screen.cells(label), width-1-promptCells)
-		if view.Cursor == nil || view.Cursor.X != want || view.Cursor.Y != 0 {
-			t.Fatalf("width %d cursor = %v, want (%d, 0) at the end of the visible chip", width, view.Cursor, want)
+		top := dockTopOffset(m)
+		if view.Cursor == nil || view.Cursor.X != want || view.Cursor.Y != top {
+			t.Fatalf("width %d cursor = %v, want (%d, %d) at the end of the visible chip", width, view.Cursor, want, top)
 		}
 	}
 }

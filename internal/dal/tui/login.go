@@ -29,10 +29,7 @@ const (
 	loginCancelHint    = "Cancelling sign-in…"
 )
 
-const (
-	panelMarkerCells = 2
-	signOutKind      = "logout"
-)
+const signOutKind = "logout"
 
 type loginMethod struct {
 	label string
@@ -252,7 +249,7 @@ func (m *model) loginKeyView() panelView {
 }
 
 func (m *model) loginBodyWidth() int {
-	return max(1, panelRowWidth(&m.screen)-panelRailCells-panelMarkerCells)
+	return panelBodyWidth(&m.screen)
 }
 
 func (m *model) loginURLRows(url string) []string {

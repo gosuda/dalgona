@@ -251,6 +251,8 @@ func TestFiftyRejectedRepliesQueryAtMostOncePerSecond(t *testing.T) {
 func TestDockAcceptsRowOneReportAtTheQueryColumn(t *testing.T) {
 	t.Parallel()
 	m := anchorTestModel()
+	m.screen.height = 4
+	m.out.geometry = m.currentGeometry()
 	m.anchorState().prints = 1
 	if m.anchorDock() == nil {
 		t.Fatal("missing cursor query")

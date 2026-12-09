@@ -88,7 +88,7 @@ func (m *model) confirmPanel() panelView {
 }
 
 func (m *model) confirmBody(c *confirmation) []string {
-	width := max(1, panelRowWidth(&m.screen)-panelRailCells-panelMarkerCells)
+	width := panelBodyWidth(&m.screen)
 	if c.kind != confirmRevert && c.kind != confirmRewind {
 		body := make([]string, 0, len(c.lines))
 		for _, line := range c.lines {

@@ -90,8 +90,8 @@ func TestHelpScrollReachesLastLine(t *testing.T) {
 func TestHelpDockSteady(t *testing.T) {
 	t.Parallel()
 	m := helpModel(t)
-	if got := len(m.dockLines()); got != 17 {
-		t.Fatalf("help dock has %d rows, want 17", got)
+	if got := len(m.dockLines()); got != 18 {
+		t.Fatalf("help dock has %d rows, want 18", got)
 	}
 	keys := make([]tea.KeyPressMsg, 50)
 	for i := range keys {
@@ -104,8 +104,8 @@ func TestHelpDockKeepsInputLineWithPaste(t *testing.T) {
 	t.Parallel()
 	m := helpModel(t)
 	m, _ = drive(t, m, tea.PasteMsg{Content: "one\ntwo\nthree"})
-	if got := len(m.dockLines()); got != 17 {
-		t.Fatalf("help dock with a pasted draft has %d rows, want 17", got)
+	if got := len(m.dockLines()); got != 18 {
+		t.Fatalf("help dock with a pasted draft has %d rows, want 18", got)
 	}
 }
 

@@ -318,3 +318,49 @@ func TestTerminalPasteReaderResetsAwaitedOnPasteEnd(t *testing.T) {
 		t.Fatal("PasteEndMsg left awaited=true")
 	}
 }
+
+func TestApprovalArmingCueTransitionsAt500ms(t *testing.T) {
+	t.Parallel()
+	for _, size := range [][2]int{{120, 36}, {80, 24}, {60, 24}} {
+		now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
+		m := newTestModel(nil, Options{})
+		m.conn.clock = func() time.Time { return now }
+		m, _ = drive(t, m, tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
+		first, second := make(chan requestAnswer, 1), make(chan requestAnswer, 1)
+		m, _ = drive(t, m, commandApprovalRequest(first))
+		m, _ = drive(t, m, serverRequestMsg{
+			method: "item/fileChange/requestApproval", requestID: "r2",
+			params: []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"fc2","startedAtMs":2,"reason":"edit"}`),
+			answer: second,
+		})
+		openHeight := len(m.dockLines())
+		now = now.Add(decisionArmWindow - time.Millisecond)
+		unarmed := m.View().Content
+		assertContains(t, stripANSI(unarmed), "[y] accept · arming…")
+		assertNoBackgroundSGR(t, "unarmed approval", unarmed)
+
+		now = now.Add(time.Millisecond)
+		armed := m.View().Content
+		if strings.Contains(stripANSI(armed), "arming…") {
+			t.Fatalf("%dx%d: arming cue remained after 500ms:\n%s", size[0], size[1], stripANSI(armed))
+		}
+		if len(m.dockLines()) != openHeight {
+			t.Fatalf("%dx%d: arming transition changed dock height from %d to %d", size[0], size[1], openHeight, len(m.dockLines()))
+		}
+		assertPoint(t, armed, "[y] accept", nightFill, nightInk)
+
+		m, _ = drive(t, m, press('y', 0, "y"))
+		<-first
+		promoted := m.View().Content
+		assertContains(t, stripANSI(promoted), "[y] accept · arming…")
+		assertNoBackgroundSGR(t, "promoted approval", promoted)
+		now = now.Add(decisionArmWindow)
+		assertPoint(t, m.View().Content, "[y] accept", nightFill, nightInk)
+
+		m, _ = drive(t, m, press(tea.KeyTab, 0, ""))
+		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
+		assertContains(t, stripANSI(m.View().Content), "[y] accept · arming…")
+		assertNoBackgroundSGR(t, "rearmed approval after steer esc", m.View().Content)
+	}
+}

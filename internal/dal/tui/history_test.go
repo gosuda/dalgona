@@ -1332,7 +1332,7 @@ func TestPromptHistorySearch(t *testing.T) {
 	if got := len(m.panelLines()); got != 12 {
 		t.Fatalf("history panel has %d rows, want 12", got)
 	}
-	assertContains(t, dockText(m), "┌ History", "type to filter · Enter load · Delete remove · Esc close", "filter:")
+	assertContains(t, dockText(m), "╭─ History", "type to filter · Enter load · Delete remove · Esc close", "filter:")
 	m = typeText(t, m, "fix")
 	if got, want := historyBody(m), []string{"fix flaky test", "fix the decoder"}; !slices.Equal(got, want) {
 		t.Fatalf("rows after filter fix = %q, want %q", got, want)
@@ -1451,7 +1451,7 @@ func TestPromptHistoryEmptyHasNoSelectableRow(t *testing.T) {
 	if got := historyBody(m); !slices.Equal(got, []string{"No prompt history yet."}) {
 		t.Fatalf("rows = %q, want only the empty message", got)
 	}
-	assertContains(t, dockText(m), "┌ History", "No prompt history yet.")
+	assertContains(t, dockText(m), "╭─ History", "No prompt history yet.")
 	if _, ok := m.highlighted(); ok {
 		t.Fatal("the empty message is selectable")
 	}

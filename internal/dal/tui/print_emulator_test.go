@@ -284,11 +284,11 @@ func TestPrintAfterDockShrinkLeavesNoDockInHistory(t *testing.T) {
 			return rowCount(h, s, "out-20") == 1 && rowCount(h, s, earlierLinesSummary(10)) == 1
 		})
 		numberedTailOnce(t, run.history(), run.screen(), 20)
-		if len(openDock) != 12 {
-			t.Fatalf("open dock holds %d lines, want 12", len(openDock))
+		if len(openDock) != 13 {
+			t.Fatalf("open dock holds %d lines, want 13", len(openDock))
 		}
-		if len(closedDock) != 3 {
-			t.Fatalf("closed dock holds %d lines, want 3", len(closedDock))
+		if len(closedDock) != 4 {
+			t.Fatalf("closed dock holds %d lines, want 4", len(closedDock))
 		}
 		dockLinesOnScreen(t, closedDock, run.screen())
 		run.stop()

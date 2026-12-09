@@ -226,7 +226,7 @@ func TestQuestionCardShrinkOrder(t *testing.T) {
 	if strings.Contains(joined, "Question text.") {
 		t.Fatalf("question text stayed at 9 rows: %q", joined)
 	}
-	if !strings.Contains(joined, "Question 1 of 1") || !strings.Contains(joined, "└─ ↑/↓ move") {
+	if !strings.Contains(joined, "Question 1 of 1") || !strings.Contains(ansi.Strip(joined), "╰─ ↑/↓ move") {
 		t.Fatalf("title or hint dropped: %q", joined)
 	}
 	if !strings.Contains(joined, "↓ more") {
@@ -559,8 +559,8 @@ func TestAskDockSteady(t *testing.T) {
 		keys[i] = tea.KeyPressMsg{Code: tea.KeyDown}
 	}
 	m = assertSteadyDock(t, m, keys)
-	if got := len(m.dockLines()); got != 16 {
-		t.Fatalf("dock has %d rows with a question open, want 16", got)
+	if got := len(m.dockLines()); got != 17 {
+		t.Fatalf("dock has %d rows with a question open, want 17", got)
 	}
 	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	typing := make([]tea.KeyPressMsg, 50)
@@ -568,8 +568,8 @@ func TestAskDockSteady(t *testing.T) {
 		typing[i] = press('a', 0, "a")
 	}
 	assertSteadyDock(t, m, typing)
-	if got := len(m.dockLines()); got != 16 {
-		t.Fatalf("dock has %d rows in answer mode, want 16", got)
+	if got := len(m.dockLines()); got != 17 {
+		t.Fatalf("dock has %d rows in answer mode, want 17", got)
 	}
 }
 
@@ -812,7 +812,7 @@ func TestQuestionCardPaintsPanelRows(t *testing.T) {
 		return ""
 	}
 	for _, want := range []struct{ text, prefix, what string }{
-		{"Question 1 of 2", faint + "┌ " + end + textBold + "Question 1 of 2 · Database", "a faint rail and a bold title"},
+		{"Question 1 of 2", faint + "╭─ " + end + textBold + "Question 1 of 2 · Database", "a faint rail and a bold title"},
 		{"Which database?", faint + "│ " + end, "a faint rail"},
 		{"SQLite", textBold + "┃ " + end + accentBold + "● " + end, "a bold ┃ and a bold accent ●"},
 		{"Postgres", faint + "│ " + end, "a faint rail"},

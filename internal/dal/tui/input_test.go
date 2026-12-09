@@ -40,8 +40,8 @@ func TestEditorCursorPosition(t *testing.T) {
 	if view.Cursor == nil {
 		t.Fatal("the editor left the terminal cursor unset")
 	}
-	if view.Cursor.X != 3 || view.Cursor.Y != 0 {
-		t.Fatalf("cursor at (%d, %d), want (3, 0) after the prompt mark and one letter", view.Cursor.X, view.Cursor.Y)
+	if view.Cursor.X != 3 || view.Cursor.Y != 1 {
+		t.Fatalf("cursor at (%d, %d), want (3, 1) after the hairline, prompt mark and one letter", view.Cursor.X, view.Cursor.Y)
 	}
 }
 
@@ -72,8 +72,9 @@ func TestEditorScrollsInsideBeyondCap(t *testing.T) {
 		t.Fatalf("dock height grew past the editor cap: %d lines after six, %d after ten", heights[5], heights[9])
 	}
 	view := m.View()
-	editorRows := heights[9] - 2
-	if view.Cursor == nil || view.Cursor.Y < 0 || view.Cursor.Y >= editorRows {
+	top := dockTopOffset(m)
+	editorRows := heights[9] - top - 2
+	if view.Cursor == nil || view.Cursor.Y < top || view.Cursor.Y >= top+editorRows {
 		t.Fatalf("cursor row %v is outside the %d editor rows", view.Cursor, editorRows)
 	}
 	if !strings.Contains(stripANSI(view.Content), "line 10") {
@@ -156,14 +157,15 @@ func TestEditorPaintsDecomposedTextDecomposed(t *testing.T) {
 			m.input.composer.SetValue(strings.Repeat(unit, 30))
 			m.input.composer.cursor = test.caret
 			view := m.View()
-			if got := stripANSI(view.Content); !strings.HasPrefix(got, rows) {
-				t.Fatalf("composer paints %q, want the decomposed rows %q", got, rows)
+			body := strings.SplitN(stripANSI(view.Content), "\n", 2)[1]
+			if !strings.HasPrefix(body, rows) {
+				t.Fatalf("composer paints %q, want the decomposed rows %q", body, rows)
 			}
 			if strings.Contains(view.Content, "é") {
 				t.Fatalf("composer painted a precomposed character: %q", view.Content)
 			}
-			if view.Cursor == nil || view.Cursor.X != test.x || view.Cursor.Y != test.y {
-				t.Fatalf("caret at %v, want (%d, %d)", view.Cursor, test.x, test.y)
+			if view.Cursor == nil || view.Cursor.X != test.x || view.Cursor.Y != test.y+1 {
+				t.Fatalf("caret at %v, want (%d, %d)", view.Cursor, test.x, test.y+1)
 			}
 			if got := m.input.composer.Value(); got != strings.Repeat(unit, 30) {
 				t.Fatalf("draft = %q, want the decomposed source", got)
@@ -393,8 +395,8 @@ func TestChipRowDoesNotGrowComposer(t *testing.T) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	before := len(m.dockLines())
 	m, _ = drive(t, m, tea.PasteMsg{Content: pasteLines(40)})
-	if got := len(m.dockLines()); got != before || got != 3 {
-		t.Fatalf("dock is %d rows after a 40-line paste, want %d (composer, live row, status band)", got, before)
+	if got := len(m.dockLines()); got != before || got != 4 {
+		t.Fatalf("dock is %d rows after a 40-line paste, want %d (hairline, composer, live row, status band)", got, before)
 	}
 }
 
@@ -416,12 +418,12 @@ func TestEditorCursorAfterTab(t *testing.T) {
 		m.input.composer.cursor = tc.caret
 		view := m.View()
 		assertFrame(t, strings.Split(view.Content, "\n"), 40, 12)
-		row := strings.Split(stripANSI(view.Content), "\n")[0]
+		row := strings.Split(stripANSI(view.Content), "\n")[1]
 		if want := promptText + "a       b"; !strings.HasPrefix(row, want) {
 			t.Fatalf("%s: composer row = %q, want %q", tc.name, row, want)
 		}
-		if view.Cursor == nil || view.Cursor.X != tc.x || view.Cursor.Y != 0 {
-			t.Fatalf("%s: cursor = %v, want (%d, 0)", tc.name, view.Cursor, tc.x)
+		if view.Cursor == nil || view.Cursor.X != tc.x || view.Cursor.Y != 1 {
+			t.Fatalf("%s: cursor = %v, want (%d, 1)", tc.name, view.Cursor, tc.x)
 		}
 	}
 	if got := m.input.composer.Value(); got != "a\tb" {
@@ -437,7 +439,7 @@ func TestEditorRowAfterTabKeepsEveryLetter(t *testing.T) {
 	m.input.composer.SetValue("abcdefg\t" + letters)
 	view := m.View()
 	assertFrame(t, strings.Split(view.Content, "\n"), 40, 12)
-	row := strings.Split(stripANSI(view.Content), "\n")[0]
+	row := strings.Split(stripANSI(view.Content), "\n")[1]
 	if want := promptText + "abcdefg " + letters; row != want {
 		t.Fatalf("composer row = %q, want %q", row, want)
 	}
@@ -454,7 +456,7 @@ func TestDraftLineUnderApprovalExpandsTabs(t *testing.T) {
 	m.input.composer.SetValue("a\tb")
 	view := m.View()
 	assertFrame(t, strings.Split(view.Content, "\n"), 60, 24)
-	row := strings.Split(stripANSI(view.Content), "\n")[0]
+	row := strings.Split(stripANSI(view.Content), "\n")[1]
 	if want := promptText + "a       b"; !strings.HasPrefix(row, want) {
 		t.Fatalf("draft row under an approval = %q, want %q", row, want)
 	}

@@ -149,7 +149,7 @@ func narrowOpenerNamed(name string) panelOpener {
 
 func panelHeadRow(m model) string {
 	for _, line := range m.dockLines() {
-		if head := stripANSI(line); strings.HasPrefix(head, "┌ ") {
+		if head := stripANSI(line); strings.HasPrefix(head, "╭─ ") {
 			return head
 		}
 	}
@@ -166,6 +166,45 @@ func TestPanelHeadFillsTheRowWhenTheTitleIsCut(t *testing.T) {
 			head := panelHeadRow(m)
 			if got := cellCount(m, head); head == "" || got != terminalWidth(width) {
 				t.Fatalf("panel head %q holds %d cells at %d columns, want %d", head, got, width, terminalWidth(width))
+			}
+		})
+	}
+}
+
+func widestPanelBodyRow(m model) int {
+	maxBody := 0
+	for _, line := range m.dockLines() {
+		plain := stripANSI(line)
+		if strings.HasPrefix(plain, "┃ ") || strings.HasPrefix(plain, "│ ") {
+			maxBody = max(maxBody, cellCount(m, plain))
+		}
+	}
+	return maxBody
+}
+
+func TestResponsivePanelWidthCapAcrossViewports(t *testing.T) {
+	t.Parallel()
+	longID := "provider/" + strings.Repeat("model-name-", 8)
+	cases := []struct {
+		width, height int
+		wantCap       int
+	}{
+		{120, 36, 78},
+		{80, 24, 78},
+		{60, 24, 59},
+		{40, 24, 39},
+	}
+	for _, tc := range cases {
+		t.Run(fmt.Sprintf("%dx%d", tc.width, tc.height), func(t *testing.T) {
+			t.Parallel()
+			m := narrowPanelModel(t, tc.width, tc.height)
+			m, _ = drive(t, m, resultMsg{op: "models", value: &rpc.ModelListResponse{Data: []rpc.Model{{ID: longID, DisplayName: "Long Model"}}}})
+			assertFrame(t, m.dockLines(), tc.width, tc.height)
+			if got := cellCount(m, panelHeadRow(m)); got != tc.wantCap {
+				t.Fatalf("%dx%d: panel head is %d cells, want %d", tc.width, tc.height, got, tc.wantCap)
+			}
+			if got := widestPanelBodyRow(m); got != tc.wantCap {
+				t.Fatalf("%dx%d: widest panel body row is %d cells, want %d", tc.width, tc.height, got, tc.wantCap)
 			}
 		})
 	}

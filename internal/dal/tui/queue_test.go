@@ -63,8 +63,8 @@ func TestQueuePanelListsTexts(t *testing.T) {
 			t.Fatalf("queue panel %q does not list %q", view, want)
 		}
 	}
-	if rows := len(m.dockLines()); rows != 15 {
-		t.Fatalf("dock has %d rows, want 15: input, 12 panel rows, live row and status band", rows)
+	if rows := len(m.dockLines()); rows != 16 {
+		t.Fatalf("dock has %d rows, want 16: hairline, input, 12 panel rows, live row and status band", rows)
 	}
 }
 

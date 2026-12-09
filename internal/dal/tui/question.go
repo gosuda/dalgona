@@ -379,23 +379,21 @@ func (c *questionCard) view(s *screenState, hue, rows, width int) []string {
 
 func (s *screenState) padCard(lines, footer []string, rows, width int) []string {
 	for len(lines) < rows-len(footer) {
-		lines = append(lines, s.fit(s.dockTheme().paint(roleFaint, "│"), width))
+		lines = append(lines, panelEmptyRow(s, width))
 	}
 	return append(lines, footer...)
 }
 
 func cardTitle(s *screenState, text string, width int) string {
-	t := s.dockTheme()
-	return s.fit(t.paint(roleFaint, "┌ ")+t.paintBold(roleText, s.fit(text, max(width-2, 1))), width)
+	return panelHeader(s, text, "", width)
 }
 
 func cardRail(s *screenState) string {
-	return s.dockTheme().paint(roleFaint, "│ ") + "  "
+	return panelRowPrefix(s.dockTheme(), false)
 }
 
 func cursorRail(s *screenState) string {
-	t := s.dockTheme()
-	return t.paintBold(roleText, "┃ ") + t.paintBold(roleAccentText, "● ")
+	return panelRowPrefix(s.dockTheme(), true)
 }
 
 func (c *questionCard) reviewTitle() string {
@@ -463,12 +461,11 @@ const (
 )
 
 const (
-	questionSegments   = questionHintCount + 1
-	questionHintRail   = "└─ "
-	questionHintIndent = "   "
-	questionHintJoin   = " · "
-	questionSubmit     = "s submit"
-	questionActions    = questionSubmit + questionHintJoin + "Esc dismiss"
+	questionSegments = questionHintCount + 1
+	questionHintRail = panelBottomRail
+	questionHintJoin = " · "
+	questionSubmit   = "s submit"
+	questionActions  = questionSubmit + questionHintJoin + "Esc dismiss"
 )
 
 func (c *questionCard) hintPriority() [questionHintCount]int {
@@ -527,7 +524,12 @@ func (h hintSet) lines(s *screenState, width, maxLines int) []string {
 }
 
 func (c *questionCard) sentFooter(s *screenState, width int) []string {
-	return []string{s.dockTheme().paint(roleDim, s.fit(questionHintRail+"Answer sent; waiting for the agent", width))}
+	return []string{panelFooterLine(s, questionHintRail, "Answer sent; waiting for the agent", width)}
+}
+
+func questionActionText(s *screenState, hue int) string {
+	t := s.dockTheme()
+	return t.liveTag(hue, questionSubmit) + t.paint(roleDim, questionHintJoin+"Esc dismiss")
 }
 
 func (c *questionCard) hintLines(s *screenState, hue, width, maxLines int) []string {
@@ -541,7 +543,7 @@ func (c *questionCard) hintLines(s *screenState, hue, width, maxLines int) []str
 		hintToggle:        "Space toggle",
 		hintChoose:        "Enter choose",
 		hintNext:          "Tab next",
-		questionHintCount: s.dockTheme().liveTag(hue, questionSubmit) + questionHintJoin + "Esc dismiss",
+		questionHintCount: questionActionText(s, hue),
 	}}
 	return set.lines(s, width, maxLines)
 }
@@ -550,7 +552,7 @@ func reviewHints(s *screenState, hue int) hintSet {
 	return hintSet{priority: []int{hintChoose, hintNext}, texts: [questionSegments]string{
 		hintChoose:        "Enter submit",
 		hintNext:          "Tab back",
-		questionHintCount: s.dockTheme().liveTag(hue, questionSubmit) + questionHintJoin + "Esc dismiss",
+		questionHintCount: questionActionText(s, hue),
 	}}
 }
 
@@ -569,20 +571,15 @@ func renderHints(s *screenState, texts [questionSegments]string, shown, starts, 
 			continue
 		}
 		if starts&(1<<i) != 0 {
-			out = append(out, s.dockTheme().paint(roleDim, s.fit(line.String(), width)))
+			out = append(out, panelFooterLine(s, panelActionPrefix(len(out)), line.String(), width))
 			line.Reset()
 		}
-		switch {
-		case line.Len() > 0:
+		if line.Len() > 0 {
 			line.WriteString(questionHintJoin)
-		case len(out) == 0:
-			line.WriteString(questionHintRail)
-		default:
-			line.WriteString(questionHintIndent)
 		}
 		line.WriteString(text)
 	}
-	return append(out, s.dockTheme().paint(roleDim, s.fit(line.String(), width)))
+	return append(out, panelFooterLine(s, panelActionPrefix(len(out)), line.String(), width))
 }
 
 func rail(lines []string, prefix string, width int, s *screenState) []string {

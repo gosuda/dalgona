@@ -44,8 +44,8 @@ func TestTreeListShowsMultilinePreviewOnOneRow(t *testing.T) {
 			assertContains(t, content, "first line second line", "earlier prompt")
 			assertFrame(t, strings.Split(content, "\n"), 100, 30)
 			lines := strings.Split(stripANSI(content), "\n")
-			top := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "┌ ") })
-			bottom := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "└─ ") })
+			top := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "╭─ ") })
+			bottom := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "╰─ ") })
 			if top < 0 || bottom-top+1 != 12 {
 				t.Fatalf("list panel spans rows %d to %d, want 12 rows:\n%s", top, bottom, content)
 			}

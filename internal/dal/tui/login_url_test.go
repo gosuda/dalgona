@@ -185,11 +185,16 @@ func TestLoginURLReissuedForANewSignInIsCommittedAgain(t *testing.T) {
 func TestLoginURLFillsTheBodyWidth(t *testing.T) {
 	t.Parallel()
 	url := loginURLWithHyphens(180)
-	m := waitingLoginPanel(t, 60, 30, authChallengeStatus("tx-1", rpc.AuthFlowBrowserCallback, url, "", ""))
-	rows := loginPanelText(t, m)
-	for i, row := range rows[:len(rows)-1] {
-		if cells := ansi.StringWidth(row); cells != 54 {
-			t.Fatalf("row %d holds %d cells, want the 56-cell body less its 2-cell marker column: %q", i, cells, row)
+	for _, tc := range []struct {
+		width int
+		want  int
+	}{{60, 55}, {100, 74}} {
+		m := waitingLoginPanel(t, tc.width, 30, authChallengeStatus("tx-1", rpc.AuthFlowBrowserCallback, url, "", ""))
+		rows := loginPanelText(t, m)
+		for i, row := range rows[:len(rows)-1] {
+			if cells := ansi.StringWidth(row); cells != tc.want {
+				t.Fatalf("width %d row %d holds %d cells, want %d: %q", tc.width, i, cells, tc.want, row)
+			}
 		}
 	}
 }

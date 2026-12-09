@@ -213,8 +213,8 @@ func TestSettingsDockSteady(t *testing.T) {
 		keys = append(keys, tea.KeyPressMsg{Code: tea.KeyDown})
 	}
 	m = assertSteadyDock(t, m, keys)
-	if got := len(m.dockLines()); got != 20 {
-		t.Fatalf("dock has %d rows, want 20 (input 1, settings 17, live 1, band 1)", got)
+	if got := len(m.dockLines()); got != 21 {
+		t.Fatalf("dock has %d rows, want 21 (hairline 1, input 1, settings 17, live 1, band 1)", got)
 	}
 }
 
@@ -243,8 +243,8 @@ func TestDalSettingsSkipsReviewAndSavesNotifications(t *testing.T) {
 	if m.focusedRow().key != "statusHide" {
 		t.Fatalf("row before Notifications = %q, want statusHide", m.focusedRow().key)
 	}
-	if got := len(m.dockLines()); got != 20 {
-		t.Fatalf("DAL settings dock has %d rows, want 20", got)
+	if got := len(m.dockLines()); got != 21 {
+		t.Fatalf("DAL settings dock has %d rows, want 21", got)
 	}
 	m.settings.preview["editReview"] = "on"
 	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
@@ -271,8 +271,8 @@ func TestDalgonaSettingsKeepsReviewAndNotifications(t *testing.T) {
 	if m.focusedRow().key != "notifications" {
 		t.Fatalf("seventh row = %q, want notifications", m.focusedRow().key)
 	}
-	if got := len(m.dockLines()); got != 20 {
-		t.Fatalf("dalgona settings dock has %d rows, want 20", got)
+	if got := len(m.dockLines()); got != 21 {
+		t.Fatalf("dalgona settings dock has %d rows, want 21", got)
 	}
 	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	runPickCommand(t, m, command)
@@ -295,8 +295,8 @@ func TestSettingsPanelNamesReviewRecipient(t *testing.T) {
 		t.Fatalf("sixth row = %q, want editReview", m.focusedRow().key)
 	}
 	assertContains(t, dockText(m), "Sends each edit's masked diff to the decider model.")
-	if got := len(m.dockLines()); got != 20 {
-		t.Fatalf("dock with review detail has %d rows, want 20", got)
+	if got := len(m.dockLines()); got != 21 {
+		t.Fatalf("dock with review detail has %d rows, want 21", got)
 	}
 	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyUp})
 	if m.focusedRow().key != "statusHide" {
@@ -305,8 +305,8 @@ func TestSettingsPanelNamesReviewRecipient(t *testing.T) {
 	if strings.Contains(dockText(m), "Sends each edit's masked diff to the decider model.") {
 		t.Fatalf("review sentence shows on the Status row:\n%s", dockText(m))
 	}
-	if got := len(m.dockLines()); got != 20 {
-		t.Fatalf("dock without review detail has %d rows, want 20", got)
+	if got := len(m.dockLines()); got != 21 {
+		t.Fatalf("dock without review detail has %d rows, want 21", got)
 	}
 }
 

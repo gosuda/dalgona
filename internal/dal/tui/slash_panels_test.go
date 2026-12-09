@@ -105,8 +105,8 @@ func TestAdvisorPanelShowsUnavailable(t *testing.T) {
 func TestAdvisorDockSteady(t *testing.T) {
 	t.Parallel()
 	m := advisorPanelOpen(t, panelPicker(t, new(fakeCaller)), []rpc.AdvisorState{{Name: "advisor", Status: "idle"}})
-	if got := len(m.dockLines()); got != 15 {
-		t.Fatalf("dock with the advisor panel open has %d lines, want 15", got)
+	if got := len(m.dockLines()); got != 16 {
+		t.Fatalf("dock with the advisor panel open has %d lines, want 16", got)
 	}
 	keys := make([]tea.KeyPressMsg, 50)
 	for i := range keys {

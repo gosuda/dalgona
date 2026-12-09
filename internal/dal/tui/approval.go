@@ -297,7 +297,7 @@ func (m *model) approvalPanel() panelView {
 		title += fmt.Sprintf(" (1 of %d)", len(m.approvals))
 	}
 	title += " · " + m.screen.theme.paint(roleDim, "Waiting")
-	actions := approvalChoices(&m.screen, threadHue(m.thread.id))
+	actions := approvalChoices(&m.screen, threadHue(m.thread.id), m.decisionArmed(current.armedAt))
 	if current.steer && m.canSteerApproval() {
 		actions = steerApprovalChoices(&m.screen, threadHue(m.thread.id))
 	}
@@ -371,10 +371,15 @@ func (m *model) approvalChangeLines(change rpc.FileChange) []string {
 	return lines
 }
 
-func approvalChoices(screen *screenState, hue int) []string {
-	return []string{screen.dockTheme().liveTag(hue, "[y] accept") + "  [a] accept for session", "[n] decline  [esc] cancel  [tab] steer"}
+func approvalChoices(screen *screenState, hue int, armed bool) []string {
+	if !armed {
+		return []string{"[y] accept · arming…  [a] accept for session", "[n] decline  [esc] cancel  [tab] steer"}
+	}
+	th := screen.dockTheme()
+	return []string{th.liveTag(hue, "[y] accept") + th.paint(roleDim, "  [a] accept for session"), "[n] decline  [esc] cancel  [tab] steer"}
 }
 
 func steerApprovalChoices(screen *screenState, hue int) []string {
-	return []string{screen.dockTheme().liveTag(hue, "[enter] steer") + "  [tab] card", "[esc] back to card"}
+	th := screen.dockTheme()
+	return []string{th.liveTag(hue, "[enter] steer") + th.paint(roleDim, "  [tab] card"), "[esc] back to card"}
 }

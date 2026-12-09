@@ -24,8 +24,13 @@ func (m *model) dock() ([]string, int, int) {
 	editorLimit := min(composerMaxRows, max(1, m.screen.height-3))
 	rows, row, col := m.inputRows(m.screen.width, editorLimit)
 	budget := m.screen.height - 1
-	showBand, showLive := m.planDockBands(len(rows), len(panel), budget)
-	lines := slices.Clone(rows)
+	showHairline, showBand, showLive := m.planDockBands(len(rows), len(panel), budget)
+	lines := make([]string, 0, dockLineTotal(len(rows), len(panel), showHairline, showBand, showLive))
+	if showHairline {
+		lines = append(lines, dockHairline(&m.screen, terminalWidth(m.screen.width)))
+		row++
+	}
+	lines = append(lines, rows...)
 	lines = append(lines, panel...)
 	if showLive {
 		lines = append(lines, m.liveRow())
@@ -36,8 +41,11 @@ func (m *model) dock() ([]string, int, int) {
 	return guardCommitLines(lines), row, col
 }
 
-func dockLineTotal(rowCount, panelCount int, showBand, showLive bool) int {
+func dockLineTotal(rowCount, panelCount int, showHairline, showBand, showLive bool) int {
 	n := rowCount + panelCount
+	if showHairline {
+		n++
+	}
 	if showLive {
 		n++
 	}
@@ -47,15 +55,18 @@ func dockLineTotal(rowCount, panelCount int, showBand, showLive bool) int {
 	return n
 }
 
-func (m *model) planDockBands(rowCount, panelCount, budget int) (bool, bool) {
-	showBand, showLive := true, true
-	if dockLineTotal(rowCount, panelCount, showBand, showLive) > budget {
+func (m *model) planDockBands(rowCount, panelCount, budget int) (bool, bool, bool) {
+	showHairline, showBand, showLive := true, true, true
+	if dockLineTotal(rowCount, panelCount, showHairline, showBand, showLive) > budget {
+		showHairline = false
+	}
+	if dockLineTotal(rowCount, panelCount, showHairline, showBand, showLive) > budget {
 		showBand = false
 	}
-	if dockLineTotal(rowCount, panelCount, showBand, showLive) > budget {
+	if dockLineTotal(rowCount, panelCount, showHairline, showBand, showLive) > budget {
 		showLive = false
 	}
-	return showBand, showLive
+	return showHairline, showBand, showLive
 }
 
 func (m *model) dockLines() []string {
@@ -588,7 +599,7 @@ func activityLabel(item rpc.Item) string {
 
 func (m *model) decisionLines() []string {
 	if m.approvals[0].card != nil {
-		return m.questionLines(terminalWidth(m.screen.width), panelRows(panelAsk, m.screen.height))
+		return m.questionLines(panelRowWidth(&m.screen), panelRows(panelAsk, m.screen.height))
 	}
 	return framePanel(&m.screen, m.approvalPanel(), panelRows(panelApproval, m.screen.height))
 }

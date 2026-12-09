@@ -285,14 +285,14 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 |Answer line|Columns: a gutter, then the text in the free column.|System monospace|`text`|
 |Spacer|Blank rows between blocks.|n/a|n/a|
 |Row gutter|Two cells at the start of every transcript row. Only a row mark, such as `$`, uses them.|n/a|n/a|
-|Code block|Each row after the row gutter, as typed. The fence rows stay. One blank row follows the closing fence.|Monospace|Fence rows `dim`. Code `text`. No background|
-|Tool row|Height 1 row. Columns: a mark or two blank cells, a state-word field of at least 8 cells ending with a space, verb, target in the free column, meta, time.|Verb bold|Status word `dim`. Verb `text`. Target `text`. Meta `dim`, tabular numbers. Time `dim`, right aligned, tabular numbers|
+|Code block|Each row after the row gutter, as typed. The fence rows stay. One blank row follows the closing fence.|Monospace|Fence delimiters `faint` (`dim` without colour), info language `dim`. Code `text`. No background|
+|Tool row|Height 1 row. Columns: a mark or two blank cells, a state-word field of at least 8 cells ending with a space, verb, target in the free column, meta, time.|Mark and verb bold|Status word `dim`. Mark and verb `text`. Target `text`. Meta `dim`, tabular numbers (failed non-zero exit bold `failed-text`; file counts bold `added-text` and normal `failed-text`). Output body `dim`, earlier-line summary `faint`. Time `dim`, right aligned, tabular numbers|
 |Failed word|In the state-word field.|Bold|`failed-text`. No fill|
 |Live tag|Width 10 cells: the dot, one space, and the state word in 8 cells. Height 1 row.|Bold|Point fill while a turn runs and no decision is open. Dot and label point ink. No fill in every other state|
 |Live dot|The first cell of the live tag. Alternates between U+25AA and U+25AB every 500 ms. Under `DAL_NO_MOTION` it stays on U+25AA.|n/a|Point ink|
-|Diff line|Columns: the old line number, the new line number, the sign, then the code in the free column. Each number column is as wide as the largest line number of the file, with one space after it. A diff without line numbers has no number columns.|Monospace|Line numbers `dim`. Added `added-text`. Removed `failed-text`, normal weight|
+|Diff line|Columns: the old line number, the new line number, the sign, then the code in the free column. Each number column is as wide as the largest line number of the file, with one space after it. A diff without line numbers has no number columns.|Monospace; hunk header bold|Hunk header `dim`. Line numbers and no-newline notes `faint` (`dim` without colour). Context `dim`. Added `added-text`. Removed `failed-text`, normal weight|
 |Hint line|Shown in the live row when no turn runs.|n/a|`dim`|
-|Dock|The last rows of the screen, from the top: the composer, the open panel when there is one, the live row, and the status band. The dock changes height only on a key press, a paste, or the open or close of a panel.|n/a|No background|
+|Dock|The last rows of the screen, from the top: a horizontal hairline (`─`) when height allows, the composer, the open panel when there is one, the live row, and the status band. The hairline drops before the status band and live row on short viewports. The dock changes height only on a key press, a paste, or the open or close of a panel.|n/a|Hairline `faint` (`dim` without colour). No background|
 |Composer|One row per line of input. The composer grows only as the user adds lines, up to a fixed limit, and scrolls inside itself beyond it. Columns: the prompt mark, then the text in the free column. The terminal's cursor marks the insertion point, and the client draws no cursor glyph.|n/a|Prompt mark point colour. Text `text`|
 |Live row|One row, below the open panel and above the status band. Fields from the left: the live tag in 10 cells (the dot, one space, the state word in 8 cells), the elapsed time in 7 cells, the progress fields, then free text. Nothing is right-anchored. A message (a key hint, the retry countdown, a notice, or a wait for an approval or an answer) covers the progress fields until the free text has 22 cells, and a key hint also covers the tag and the elapsed time below 40 columns. One space separates the free text from the field before it when the text still fits.|As tool row|As tool row|
 |Status band|One row of fixed fields. The left group holds `machine`, `model` and the icons. The right group holds `cost`, `context` and `mark`.|n/a|`dim`|
@@ -301,17 +301,17 @@ No gradients, transition: all, system-ui font stacks or unregistered component l
 
 |Part|Geometry|Type|Colour|
 |---|---|---|---|
-|Open panel|At most one, below the composer and above the live row. Full width of the dock. Its height is fixed for its kind, in rows, and never changes while it is open. When the window is short, it has fewer rows and scrolls inside itself.|n/a|n/a|
+|Open panel|At most one, below the composer and above the live row. Responsive width capped at 78 cells, shrinking to viewport width minus 1 on narrower terminals. Its height is fixed for its kind, in rows, and never changes while it is open. When the window is short, it has fewer rows and scrolls inside itself.|n/a|n/a|
 |Caption|One row, above the body.|System monospace, regular|`dim`|
-|Body|Width 56 cells. Each row starts after the rail and a marker slot of 2 cells. Height is the open panel's fixed height. Content longer than that scrolls inside the panel.|System monospace, regular|`text`|
-|Rail|`│` at the start of each row. `┌` on the first row. `└─ ` before the key row.|Monospace|`faint`|
+|Body|Responsive width up to 76 cells after the rail, shrinking with the viewport. Each row starts after the rail and a marker slot of 2 cells. Height is the open panel's fixed height. Content longer than that scrolls inside the panel.|System monospace, regular|`text`|
+|Rail|`╭─ ` on the first row, `│` on body rows, `╰─ ` before the key row (rounded corners `╭` U+256D and `╰` U+2570, measured dynamically under `RUNEWIDTH_EASTASIAN=1`).|Monospace|`faint`|
 |Selected row|Leading `┃` in `text`. No fill, because the terminal paints no background. Bold.|Bold|`text`|
 |Selection marker|`●` in the marker slot of the selected row. Other rows keep the slot blank, so labels align in one column.|Bold|`accent-text`|
 |Recommended label|n/a|Bold|`accent-text`|
-|Title line|Question or heading, in sentence case.|Bold|`text`|
+|Title line|Question or heading, in sentence case. Scrollable panels right-align a `i/n` position counter on the same row when space permits.|Title bold; counter regular|Title `text`; counter `dim`|
 |Detail line|n/a|Regular|`dim`|
 |Detail column|The details of a list sit in one column, 2 cells after the widest label.|Regular|`dim`|
-|Key row|Key hints. Each hint is the key, then the action. ` · ` joins the hints. Keys use the names of the Keys list, such as `Enter`, `Esc`, `Ctrl+O` and `↑/↓`.|Regular|`dim`|
+|Key row|Key hints. Each hint is the key, then the action. ` · ` joins the hints. Keys use the names of the Keys list, such as `Enter`, `Esc`, `Ctrl+O` and `↑/↓`. During the 500 ms approval arming window, `[y] accept · arming…` stays `dim` with no fill before flipping to point-filled `[y] accept`.|Regular|`dim`|
 
 ## Motion and words
 

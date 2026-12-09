@@ -443,8 +443,8 @@ func TestLoginKeyNeverRendered(t *testing.T) {
 func TestLoginPanelSteady(t *testing.T) {
 	t.Parallel()
 	m := openLoginPanel(t, new(fakeCaller), "")
-	if got := len(m.dockLines()); got != 15 {
-		t.Fatalf("dock has %d rows with the providers open, want 15", got)
+	if got := len(m.dockLines()); got != 16 {
+		t.Fatalf("dock has %d rows with the providers open, want 16", got)
 	}
 	down := make([]tea.KeyPressMsg, 50)
 	for i := range down {

@@ -656,10 +656,10 @@ func (m *model) planLines(plan []rpc.TurnPlanStep) []string {
 	width := max(1, terminalWidth(s.width)-rowLeadWidth)
 	for i, step := range plan {
 		if i == planVisibleSteps {
-			lines = append(lines, m.rowBody(m.dimText(fmt.Sprintf("+%d more", len(plan)-planVisibleSteps)), rowLeadWidth, width)...)
+			lines = append(lines, m.rowBody(m.dimText(fmt.Sprintf("+%d more", len(plan)-planVisibleSteps)), rowLeadWidth, width, false)...)
 			break
 		}
-		body := m.rowBody(firstLine(sanitizeText(step.Step)), rowLeadWidth, width)
+		body := m.rowBody(firstLine(sanitizeText(step.Step)), rowLeadWidth, width, false)
 		head := strings.TrimRight(rowGutter+m.rowState(planStatus(step.Status)), " ")
 		if len(body) > 0 && body[0] != "" {
 			head = rowGutter + m.rowState(planStatus(step.Status)) + body[0][rowLeadWidth:]

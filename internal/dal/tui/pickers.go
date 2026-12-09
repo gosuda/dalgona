@@ -147,7 +147,7 @@ func (m *model) listLabelCells(items []listItem) int {
 		width = max(width, m.screen.cells(label))
 		detail = max(detail, m.screen.cells(item.detail))
 	}
-	room := panelRowWidth(&m.screen) - panelRailCells - panelMarkerCells - 2
+	room := panelBodyWidth(&m.screen) - 2
 	return min(width, max(room/2, room-detail))
 }
 
@@ -184,7 +184,7 @@ func (m *model) resumeTitleCells(items []listItem) int {
 		width = max(width, m.screen.cells(title))
 		state = max(state, m.screen.cells(item.detail))
 	}
-	budget := panelRowWidth(&m.screen) - panelRailCells - 4 - resumeDateCells - 2 - state
+	budget := panelBodyWidth(&m.screen) - 2 - resumeDateCells - 2 - state
 	return min(width, max(1, budget))
 }
 

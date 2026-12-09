@@ -21,11 +21,20 @@ const (
 	panelHelp
 )
 
-const panelBodyCells = 56
-
-const panelRailCells = 2
-
-const panelRowCells = panelRailCells + panelBodyCells
+const (
+	panelRailCells   = 2
+	panelMarkerCells = 2
+	panelRowCells    = 78
+	panelBodyCells   = panelRowCells - panelRailCells
+	panelTopRail     = "╭─ "
+	panelSideRail    = "│ "
+	panelBlankRail   = "│"
+	panelFocusRail   = "┃ "
+	panelFocusMark   = "● "
+	panelBottomRail  = "╰─ "
+	panelActionGap   = "   "
+	dockHairlineChar = "─"
+)
 
 var panelHeights = [...]int{8, 12, 6, 9, 13, 17, 12, 14}
 
@@ -48,6 +57,81 @@ func panelRows(kind panelKind, windowHeight int) int {
 
 func panelRowWidth(s *screenState) int {
 	return min(terminalWidth(s.width), panelRowCells)
+}
+
+func panelBodyWidth(s *screenState) int {
+	return max(1, panelRowWidth(s)-panelRailCells-panelMarkerCells)
+}
+
+func dockHairline(s *screenState, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	unit := max(1, s.cells(dockHairlineChar))
+	return s.dockTheme().paint(roleFaint, strings.Repeat(dockHairlineChar, width/unit))
+}
+
+func panelRowPrefix(t theme, selected bool) string {
+	if selected {
+		return t.paintBold(roleText, panelFocusRail) + t.paintBold(roleAccentText, panelFocusMark)
+	}
+	return t.paint(roleFaint, panelSideRail) + "  "
+}
+
+func panelEmptyRow(s *screenState, width int) string {
+	return s.fit(s.dockTheme().paint(roleFaint, panelBlankRail), width)
+}
+
+func panelActionPrefix(index int) string {
+	if index == 0 {
+		return panelBottomRail
+	}
+	return panelActionGap
+}
+
+func panelFooterLine(s *screenState, prefix, text string, width int) string {
+	t := s.dockTheme()
+	room := max(0, width-s.cells(prefix))
+	return s.fit(t.paint(roleFaint, prefix)+t.paint(roleDim, s.fit(text, room)), width)
+}
+
+func panelCounter(p panelView, start, bodyRows int) string {
+	total := len(p.body)
+	if total == 0 {
+		return ""
+	}
+	if (p.layout == panelList || p.kind == "machines") && p.cursor >= 0 && p.cursor < total {
+		return fmt.Sprintf("%d/%d", p.cursor+1, total)
+	}
+	if p.cursor < 0 && bodyRows > 0 && total > bodyRows {
+		return fmt.Sprintf("%d/%d", start+1, total)
+	}
+	return ""
+}
+
+func panelHeader(s *screenState, title, counter string, width int) string {
+	t := s.dockTheme()
+	avail := max(0, width-s.cells(panelTopRail))
+	counterCells := s.cells(counter)
+	if counter != "" && counterCells > 0 && avail >= counterCells+6 {
+		shown := s.fit(title, avail-counterCells-2)
+		gap := max(2, avail-s.cells(shown)-counterCells)
+		head := t.paint(roleFaint, panelTopRail) + t.paintBold(roleText, shown) + strings.Repeat(" ", gap) + t.paint(roleDim, counter)
+		return s.fit(head, width)
+	}
+	head := t.paint(roleFaint, panelTopRail) + t.paintBold(roleText, s.fit(title, avail))
+	return s.fit(head, width)
+}
+
+func alignFooterMeta(s *screenState, left, right string, width int) string {
+	if right == "" {
+		return s.fit(left, width)
+	}
+	leftCells, rightCells := s.cells(left), s.cells(right)
+	if leftCells+2+rightCells > width {
+		return s.fit(left, width)
+	}
+	return left + strings.Repeat(" ", width-leftCells-rightCells) + right
 }
 
 type panelView struct {
@@ -178,22 +262,15 @@ func framePanel(s *screenState, p panelView, rows int) []string {
 		actions = actions[len(actions)-(rows-1):]
 	}
 	bodyRows := panelBodyRows(p, rows)
-	head := rowTheme.paint(roleFaint, "┌ ") + rowTheme.paintBold(roleText, s.fit(p.title, width-panelRailCells))
-	lines := []string{s.fit(head, width)}
 	start, shown := bodyWindow(p, bodyRows)
+	lines := []string{panelHeader(s, p.title, panelCounter(p, start, bodyRows), width)}
 	marked := p.cursor >= 0
 	for i, line := range shown {
-		global := start + i
-		prefix := rowTheme.paint(roleFaint, "│ ")
-		marker := "  "
-		if marked && global == p.cursor {
-			prefix = rowTheme.paintBold(roleText, "┃ ")
-			marker = rowTheme.paintBold(roleAccentText, "● ")
-		}
-		lines = append(lines, s.fit(prefix+marker+line, width))
+		prefix := panelRowPrefix(rowTheme, marked && start+i == p.cursor)
+		lines = append(lines, s.fit(prefix+line, width))
 	}
 	for len(lines) < rows-len(actions)-len(p.preview) {
-		lines = append(lines, s.fit(rowTheme.paint(roleFaint, "│"), width))
+		lines = append(lines, panelEmptyRow(s, width))
 	}
 	return s.appendPanelFooter(lines, p.preview, actions, width)
 }
@@ -201,16 +278,11 @@ func framePanel(s *screenState, p panelView, rows int) []string {
 func (s *screenState) appendPanelFooter(lines, preview, actions []string, width int) []string {
 	rowTheme := s.dockTheme()
 	for _, line := range preview {
-		lines = append(lines, s.fit(rowTheme.paint(roleFaint, "│   ")+rowTheme.paint(roleDim, line), width))
+		lines = append(lines, s.fit(panelRowPrefix(rowTheme, false)+rowTheme.paint(roleDim, line), width))
 	}
 	actionWidth := terminalWidth(s.width)
 	for i, action := range actions {
-		prefix := "   "
-		if i == 0 {
-			prefix = "└─ "
-		}
-		line := rowTheme.paint(roleFaint, prefix) + rowTheme.paint(roleDim, s.fit(action, actionWidth-s.cells(prefix)))
-		lines = append(lines, s.fit(line, actionWidth))
+		lines = append(lines, panelFooterLine(s, panelActionPrefix(i), action, actionWidth))
 	}
 	return lines
 }

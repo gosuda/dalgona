@@ -90,7 +90,7 @@ func TestLoginKeyRowHoldsOnlyKeys(t *testing.T) {
 		Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cursor"}, DisplayName: "Cursor", SignedIn: true, Flows: []string{},
 	}}}})
 	lines := strings.Split(stripANSI(m.View().Content), "\n")
-	at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "└─ ") })
+	at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "╰─ ") })
 	if at < 0 {
 		t.Fatalf("no key row:\n%s", strings.Join(lines, "\n"))
 	}
@@ -166,7 +166,7 @@ func TestCommandPaletteWithoutMatchSaysSo(t *testing.T) {
 		t.Fatalf("the palette changed from %d to %d rows when no command matched", rows, got)
 	}
 	lines := strings.Split(dockText(m), "\n")
-	if !strings.HasPrefix(lines[1], "│   "+noCommand) {
+	if !strings.HasPrefix(lines[2], "│   "+noCommand) {
 		t.Fatalf("a palette with no match does not say so:\n%s", dockText(m))
 	}
 }
@@ -199,5 +199,91 @@ func TestWelcomeIsOneRow(t *testing.T) {
 	welcome := entriesWithKey(m, "welcome")
 	if len(welcome) != 1 || strings.Contains(welcome[0].text, "\n") {
 		t.Fatalf("welcome = %+v, want one row; the placeholder carries the key hint", welcome)
+	}
+}
+
+func assertRoundedPanelRows(t *testing.T, m model, width, height int) []string {
+	t.Helper()
+	lines := m.dockLines()
+	assertFrame(t, lines, width, height)
+	plain := make([]string, len(lines))
+	for i, line := range lines {
+		plain[i] = stripANSI(line)
+	}
+	top := slices.IndexFunc(plain, func(line string) bool { return strings.HasPrefix(line, "╭─ ") })
+	bottom := slices.IndexFunc(plain, func(line string) bool { return strings.HasPrefix(line, "╰─ ") })
+	if top < 0 || bottom <= top {
+		t.Fatalf("missing rounded panel frame at %dx%d:\n%s", width, height, strings.Join(plain, "\n"))
+	}
+	for _, line := range plain {
+		if strings.HasPrefix(line, "┌ ") || strings.HasPrefix(line, "└─ ") {
+			t.Fatalf("legacy square rail at %dx%d: %q", width, height, line)
+		}
+	}
+	if cells := m.screen.cells(plain[top]); cells > panelRowWidth(&m.screen) {
+		t.Fatalf("panel header has %d cells at %dx%d, want at most %d", cells, width, height, panelRowWidth(&m.screen))
+	}
+	return plain
+}
+
+func checkListCounterAtSize(t *testing.T, width, height int, models []rpc.Model) {
+	t.Helper()
+	m := newTestModel(new(fakeCaller), Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: width, Height: height})
+	m, _ = drive(t, m, resultMsg{op: "models", value: &rpc.ModelListResponse{Data: models}})
+	before := len(m.dockLines())
+	plain := assertRoundedPanelRows(t, m, width, height)
+	head := plain[2]
+	if !strings.HasSuffix(head, " 1/3") || m.screen.cells(head) != panelRowWidth(&m.screen) {
+		t.Fatalf("%dx%d: header %q lacks full-width right-aligned 1/3 counter", width, height, head)
+	}
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	if got := stripANSI(m.dockLines()[2]); len(m.dockLines()) != before || !strings.HasSuffix(got, " 2/3") {
+		t.Fatalf("%dx%d: header after Down = %q (rows %d, want %d)", width, height, got, len(m.dockLines()), before)
+	}
+	m = typeText(t, m, "gpt")
+	if got := stripANSI(m.dockLines()[2]); !strings.HasSuffix(got, " 1/2") {
+		t.Fatalf("%dx%d: header after filter = %q, want 1/2", width, height, got)
+	}
+	m = typeText(t, m, "zzz")
+	if got := stripANSI(m.dockLines()[2]); len(m.dockLines()) != before || strings.Contains(got, "/") {
+		t.Fatalf("%dx%d: empty filtered list header = %q (rows %d, want %d)", width, height, got, len(m.dockLines()), before)
+	}
+}
+
+func TestRoundedPanelChromeAndScrollCounterAcrossViewports(t *testing.T) {
+	t.Parallel()
+	models := []rpc.Model{{ID: "openai/gpt-one"}, {ID: "openai/gpt-two"}, {ID: "anthropic/claude-three"}}
+	for _, size := range [][2]int{{120, 36}, {80, 24}, {60, 24}} {
+		checkListCounterAtSize(t, size[0], size[1], models)
+	}
+}
+
+func TestReviewFooterShowsScrollCounterAcrossViewports(t *testing.T) {
+	t.Parallel()
+	for _, size := range [][2]int{{120, 36}, {80, 24}, {60, 24}} {
+		m := reviewModel(t, size[0], 50)
+		m, _ = drive(t, m, tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
+		lines := strings.Split(stripANSI(m.View().Content), "\n")
+		footer := lines[len(lines)-1]
+		if !strings.HasSuffix(footer, " 1/52") || !strings.Contains(footer, "Esc close") {
+			t.Fatalf("%dx%d: review footer = %q, want Esc close and 1/52", size[0], size[1], footer)
+		}
+		m = rawUpdate(t, m, press(tea.KeyDown, 0, ""))
+		linesAfter := strings.Split(stripANSI(m.View().Content), "\n")
+		if len(linesAfter) != len(lines) {
+			t.Fatalf("%dx%d: review height changed from %d to %d on scroll", size[0], size[1], len(lines), len(linesAfter))
+		}
+		if got := linesAfter[len(linesAfter)-1]; !strings.HasSuffix(got, " 2/52") {
+			t.Fatalf("%dx%d: review footer after Down = %q, want 2/52", size[0], size[1], got)
+		}
+	}
+	narrow := reviewModel(t, 40, 50)
+	narrow = rawUpdate(t, narrow, press('o', tea.ModCtrl, ""))
+	lines := strings.Split(stripANSI(narrow.View().Content), "\n")
+	footer := lines[len(lines)-1]
+	if !strings.Contains(footer, "Esc close") || strings.Contains(footer, "1/52") {
+		t.Fatalf("40-col review footer = %q, want Esc close without crowding counter", footer)
 	}
 }
