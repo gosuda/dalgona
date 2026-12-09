@@ -140,7 +140,7 @@ func (l *loginPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 		content = append(content, l.detailRows(s, d)...)
 	}
 	n, row := rows(content)
-	return s.show(gtx, Content{Title: titles["login"], Rows: n, Row: row})
+	return s.show(gtx, Content{Title: titles["login"], Context: EndpointContext(s.env.View, l.endpoint), Rows: n, Row: row})
 }
 
 func (l *loginPanel) update(gtx layout.Context, s *scene) {
@@ -209,12 +209,8 @@ func (l *loginPanel) pick(gtx layout.Context, s *scene) {
 }
 
 func (l *loginPanel) fields(gtx layout.Context, s *scene) {
-	key := l.key.update(gtx)
-	paste := l.paste.update(gtx)
-	if key.cancel || paste.cancel {
-		s.close()
-		return
-	}
+	key := l.key.update(gtx, s.frame)
+	paste := l.paste.update(gtx, s.frame)
 	if key.submit {
 		l.login(s)
 	}

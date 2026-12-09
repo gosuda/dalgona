@@ -253,9 +253,9 @@ func (d *document) create(f *Files, b binding, p string) {
 }
 
 func (d *document) update(gtx layout.Context, f *Files, b binding) {
-	d.text.update(gtx)
-	d.search.update(gtx)
-	d.saveAsPath.update(gtx)
+	d.text.update(gtx, &f.frame)
+	d.search.update(gtx, &f.frame)
+	d.saveAsPath.update(gtx, &f.frame)
 	off := d.op.running() || !b.live
 	d.updateSave(gtx, f, b, off)
 	d.updateSaveAs(gtx, f, b, off)

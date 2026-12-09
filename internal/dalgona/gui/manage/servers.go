@@ -18,6 +18,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -124,9 +125,9 @@ func (e *serverEditor) fields() []*field {
 	return out
 }
 
-func (e *serverEditor) update(gtx layout.Context, off bool) {
+func (e *serverEditor) update(gtx layout.Context, frame *panel.Frame, off bool) {
 	for _, f := range e.fields() {
-		f.update(gtx)
+		f.update(gtx, frame)
 	}
 	e.http.update(gtx, off)
 	e.oauth.update(gtx, off)
@@ -284,7 +285,12 @@ func (s *Servers) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	})
 	s.updateAuth(gtx, env, b)
 	s.flush(env)
-	return s.show(gtx, env, page{title: "MCP servers", body: s.body(env, b, gate), footer: s.footer(gate)})
+	return s.show(gtx, env, page{
+		title:   "MCP servers",
+		context: panel.ThreadContext(env.View, s.target),
+		body:    s.body(env, b, gate),
+		footer:  s.footer(gate),
+	})
 }
 
 func (s *Servers) updateAuth(gtx layout.Context, env scene, b binding) {
@@ -292,7 +298,7 @@ func (s *Servers) updateAuth(gtx layout.Context, env scene, b binding) {
 		return
 	}
 	ep, _ := endpointView(env.View, s.target.Endpoint)
-	s.auth.update(gtx, authWork{hub: s.hub, work: &s.work, view: env.View, bind: b}, ep.Kind)
+	s.auth.update(gtx, authWork{hub: s.hub, work: &s.work, view: env.View, bind: b, frame: &s.frame}, ep.Kind)
 	if s.auth.reloadClicked(gtx) {
 		s.auth.load(s.hub, &s.work, b, s.target.Thread)
 	}
@@ -425,7 +431,7 @@ func (s *Servers) updateEditor(gtx layout.Context, b binding) {
 	if !s.editor.open {
 		return
 	}
-	s.editor.update(gtx, s.write.running())
+	s.editor.update(gtx, &s.frame, s.write.running())
 	if clicked(gtx, &s.editor.discard, s.write.running()) {
 		s.editor.open, s.conflict = false, false
 	}
@@ -491,7 +497,7 @@ func (s *Servers) written(b binding, res mcpWritten, err error) {
 }
 
 func (s *Servers) body(env scene, b binding, gate string) []layout.Widget {
-	body := []layout.Widget{targetLine(env, s.target)}
+	var body []layout.Widget
 	if gate != "" {
 		return append(body, sayer(env, toneWarning, gate))
 	}

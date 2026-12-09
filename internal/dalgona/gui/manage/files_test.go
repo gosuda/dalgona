@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 
+	"gioui.org/io/key"
+
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -626,4 +628,42 @@ func TestFilesReadFailsWhenItsEndpointGoesOfflineAndNeverReadsTheLocalDisk(t *te
 			t.Fatalf("workspace/read went to %s, want only builder", c.link.Endpoint)
 		}
 	}
+}
+
+func TestManageWayfindingAndFocusedEditorEscapeUseUnifiedDismiss(t *testing.T) {
+	r, p, _ := filesRig(t)
+	r.mustShow("Thread: Remote name on builder")
+	r.mustShow("Esc")
+	r.click(p, "File a.txt")
+	r.settle(p, &p.work)
+	r.typeInto(p, "File text", "changed text")
+	editor := p.doc.text.ensure()
+	if editor == nil {
+		t.Fatal("file editor missing")
+	}
+	r.focus(p, editor.Tag())
+	r.key(p, key.NameEscape, 0)
+	r.frame(p)
+	if r.closed != 0 {
+		t.Fatalf("dirty focused editor Escape closed %d times, want unsaved guard", r.closed)
+	}
+	r.mustShow("a.txt has unsaved changes.")
+	r.click(p, "Discard changes")
+	r.frame(p)
+	if r.closed != 1 {
+		t.Fatalf("Discard changes after Escape guard closed %d times, want 1", r.closed)
+	}
+}
+
+func TestManageCommitPanelsShowPinnedThreadContextAndCancel(t *testing.T) {
+	r := renameRig(t)
+	r.mustShow("Thread: Remote name on builder")
+	r.mustShow("Esc")
+	r.button("Cancel")
+	archive := r.panels.Archive
+	archive.Opened(shell.Route{Panel: "archive", Thread: remoteThread})
+	r.frame(archive)
+	r.mustShow("Thread: Remote name on builder")
+	r.mustShow("Esc")
+	r.button("Cancel")
 }

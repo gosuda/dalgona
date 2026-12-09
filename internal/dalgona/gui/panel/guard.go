@@ -68,5 +68,5 @@ func (g *refusal) layout(gtx layout.Context, s *scene) layout.Dimensions {
 		content = []layout.Widget{s.para("The turn has stopped. Choose " + command + " again to continue.")}
 	}
 	n, row := rows(content)
-	return s.show(gtx, Content{Title: titles[g.panel], Rows: n, Row: row, Actions: actions})
+	return s.show(gtx, Content{Title: titles[g.panel], Context: ThreadContext(s.env.View, g.thread), Rows: n, Row: row, Actions: actions})
 }

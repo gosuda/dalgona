@@ -41,12 +41,11 @@ func New(h *Hub) *Panels {
 }
 
 type base struct {
-	hub     *Hub
-	work    tasks
-	frame   panel.Frame
-	notes   []platform.Announcement
-	finish  bool
-	escaped bool
+	hub    *Hub
+	work   tasks
+	frame  panel.Frame
+	notes  []platform.Announcement
+	finish bool
 }
 
 type scene struct {
@@ -55,10 +54,12 @@ type scene struct {
 }
 
 type page struct {
-	title   string
-	body    []layout.Widget
-	footer  []action
-	dismiss func()
+	title        string
+	context      string
+	dismissLabel string
+	body         []layout.Widget
+	footer       []action
+	dismiss      func()
 }
 
 func (b *base) init(h *Hub) {
@@ -68,7 +69,6 @@ func (b *base) init(h *Hub) {
 
 func (b *base) reopen() {
 	b.frame.Reset()
-	b.escaped = false
 }
 
 func (b *base) scene(env shell.Env) scene {
@@ -87,18 +87,15 @@ func (b *base) show(gtx layout.Context, env scene, p page) layout.Dimensions {
 			actions = append(actions, func(gtx layout.Context) layout.Dimensions { return button(gtx, env, a) })
 		}
 	}
-	dims := b.frame.Layout(gtx, env.Env, panel.Content{
+	return b.frame.Layout(gtx, env.Env, panel.Content{
 		Title:     p.title,
+		Context:   p.context,
 		Rows:      len(body),
 		Row:       func(gtx layout.Context, i int) layout.Dimensions { return body[i](gtx) },
 		Actions:   actions,
+		Dismiss:   p.dismissLabel,
 		OnDismiss: dismiss,
 	})
-	if b.escaped {
-		b.escaped = false
-		dismiss()
-	}
-	return dims
 }
 
 func (b *base) announce(kind platform.AnnouncementKind, text string) {

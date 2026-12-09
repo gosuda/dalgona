@@ -15,6 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -102,7 +103,12 @@ func (f *Failures) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 	f.updateList(gtx, b)
 	f.updateReporting(gtx, env, b)
 	f.flush(env)
-	return f.show(gtx, env, page{title: "Failures and reporting", body: f.body(env, b), footer: []action{{click: &f.reload, label: "Reload", variant: quiet, off: f.loading}}})
+	return f.show(gtx, env, page{
+		title:   "Failures and reporting",
+		context: panel.EndpointContext(env.View, f.endpoint),
+		body:    f.body(env, b),
+		footer:  []action{{click: &f.reload, label: "Reload", variant: quiet, off: f.loading}},
+	})
 }
 
 func (f *Failures) chooseEndpoint(gtx layout.Context, env scene) {
@@ -313,7 +319,7 @@ func (f *Failures) readReporting(b binding, method string) {
 
 func (f *Failures) updateReporting(gtx layout.Context, env scene, b binding) {
 	r := &f.report
-	r.confirm.update(gtx)
+	r.confirm.update(gtx, &f.frame)
 	methods := []string{"app", "gh"}
 	if at := r.methods.picked(gtx, len(methods)); at >= 0 && r.state != nil && methods[at] != r.method && !r.enable.running() {
 		f.readReporting(b, methods[at])
@@ -342,7 +348,7 @@ func (f *Failures) updateReportAuth(gtx layout.Context, env scene, b binding, r 
 		r.auth.bind(authTarget{Kind: "reporter", ID: reporterTarget}, "Reporter App")
 	}
 	ep, _ := endpointView(env.View, f.endpoint)
-	r.auth.update(gtx, authWork{hub: f.hub, work: &f.work, view: env.View, bind: b}, ep.Kind)
+	r.auth.update(gtx, authWork{hub: f.hub, work: &f.work, view: env.View, bind: b, frame: &f.frame}, ep.Kind)
 	if r.auth.reloadClicked(gtx) || !r.auth.loaded && !r.auth.loading && r.auth.loadErr == nil {
 		r.auth.load(f.hub, &f.work, b, "")
 	}

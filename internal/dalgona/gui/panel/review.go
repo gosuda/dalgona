@@ -93,10 +93,7 @@ func (r *reviewPanel) start(s *scene) {
 func (r *reviewPanel) fields(gtx layout.Context, s *scene) bool {
 	submit := false
 	for _, f := range []*field{&r.branch, &r.commit, &r.instructions} {
-		ev := f.update(gtx)
-		if ev.cancel {
-			s.close()
-		}
+		ev := f.update(gtx, s.frame)
 		if ev.changed {
 			r.op.err = ""
 		}
@@ -117,7 +114,7 @@ func (r *reviewPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	if v, ok := r.op.settle(s); ok {
 		r.follow(s, v)
 	}
-	content := []layout.Widget{targetLine(s, r.thread), s.legend("Review target")}
+	content := []layout.Widget{s.legend("Review target")}
 	for i, k := range reviewKinds {
 		content = append(content, func(gtx layout.Context) layout.Dimensions {
 			return r.choices[i].Layout(gtx, s.frame, s.env, Option{Label: k.label, Selected: r.kind == k.kind})
@@ -129,7 +126,7 @@ func (r *reviewPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	content = append(content, r.op.status(s, "Starting the review")...)
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["review"], Rows: n, Row: row, Dismiss: "Cancel",
+		Title: titles["review"], Context: ThreadContext(s.env.View, r.thread), Rows: n, Row: row, Dismiss: "Cancel",
 		Actions: []layout.Widget{r.op.button(s, "Start review", "Starting", Point)},
 	})
 }

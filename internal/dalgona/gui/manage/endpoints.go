@@ -176,7 +176,12 @@ func (e *Endpoints) Layout(gtx layout.Context, host shell.Env) layout.Dimensions
 		e.form.editing = ""
 	}
 	e.flush(env)
-	return e.show(gtx, env, page{title: "Endpoints", body: e.body(env), footer: e.footer()})
+	return e.show(gtx, env, page{
+		title:   "Endpoints",
+		context: fmt.Sprintf("%d of %d configured", len(e.listing), client.MaxEndpoints),
+		body:    e.body(env),
+		footer:  e.footer(),
+	})
 }
 
 func (e *Endpoints) footer() []action {
@@ -343,7 +348,7 @@ func (e *Endpoints) updateForm(gtx layout.Context) {
 		return
 	}
 	for _, f := range []*field{e.form.name, e.form.url, e.form.tokenFile, e.form.service, e.form.image, e.form.template} {
-		f.update(gtx)
+		f.update(gtx, &e.frame)
 	}
 	e.form.daemon.update(gtx, e.form.saving || e.form.editing != "")
 	if clicked(gtx, &e.form.discard, e.form.saving) {

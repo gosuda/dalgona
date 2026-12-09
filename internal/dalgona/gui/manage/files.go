@@ -23,6 +23,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -247,9 +248,15 @@ func (f *Files) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	}
 	f.emitCopiedNotice(gtx)
 	f.flush(env)
-	return f.show(gtx, env, page{title: "Files", body: f.body(env, b, gate), footer: f.footer(gate), dismiss: func() {
-		f.dismissToClose(env, b)
-	}})
+	return f.show(gtx, env, page{
+		title:   "Files",
+		context: panel.ThreadContext(env.View, f.target),
+		body:    f.body(env, b, gate),
+		footer:  f.footer(gate),
+		dismiss: func() {
+			f.dismissToClose(env, b)
+		},
+	})
 }
 
 func (f *Files) updateOpenRoute(gtx layout.Context, b binding, env scene, gate string) {
@@ -614,10 +621,10 @@ func (f *Files) unwatch(b binding, id string) {
 }
 
 func (f *Files) updateBrowser(gtx layout.Context, b binding) {
-	f.pathEntry.update(gtx)
-	f.filter.update(gtx)
-	f.newName.update(gtx)
-	f.renameTo.update(gtx)
+	f.pathEntry.update(gtx, &f.frame)
+	f.filter.update(gtx, &f.frame)
+	f.newName.update(gtx, &f.frame)
+	f.renameTo.update(gtx, &f.frame)
 	visible := f.visible()
 	if at := f.rows.picked(gtx, len(visible)); at >= 0 {
 		f.pick(b, visible[at])
@@ -870,8 +877,7 @@ func (f *Files) mutated(b binding, method string, err error) {
 }
 
 func (f *Files) body(env scene, b binding, gate string) []layout.Widget {
-	body := []layout.Widget{targetLine(env, f.target)}
-	body = append(body, f.moveWidgets(env, b)...)
+	body := f.moveWidgets(env, b)
 	if gate != "" {
 		body = append(body, sayer(env, toneWarning, gate))
 		if f.doc.path != "" {

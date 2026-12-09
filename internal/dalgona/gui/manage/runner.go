@@ -15,6 +15,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -73,7 +74,12 @@ func (r *Runner) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	r.pull.update(gtx, pullWork{hub: r.hub, work: &r.work, view: env.View}, b, r.target.Thread)
 	r.updateGC(gtx, env, b)
 	r.flush(env)
-	return r.show(gtx, env, page{title: "Runner", body: r.body(env, b, gate), footer: r.footer(gate)})
+	return r.show(gtx, env, page{
+		title:   "Runner",
+		context: panel.ThreadContext(env.View, r.target),
+		body:    r.body(env, b, gate),
+		footer:  r.footer(gate),
+	})
 }
 
 func (r *Runner) updateLoad(gtx layout.Context, b binding, gate string) {
@@ -140,7 +146,6 @@ func (r *Runner) binding() *remoteBinding {
 func (r *Runner) body(env scene, b binding, gate string) []layout.Widget {
 	body := []layout.Widget{
 		sayer(env, toneHeading, threadTitle(env.View, r.target)),
-		targetLine(env, r.target),
 	}
 	if gate != "" {
 		return append(body, sayer(env, toneWarning, gate))

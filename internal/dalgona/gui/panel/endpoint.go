@@ -24,7 +24,7 @@ func (e *endpointPicker) update(gtx layout.Context, eps []state.EndpointView, cu
 
 func (e *endpointPicker) rows(s *scene, legend string, current client.EndpointID) []layout.Widget {
 	if len(s.env.View.Endpoints()) < 2 {
-		return []layout.Widget{s.note(legend + ": " + endpointName(s.env.View, current))}
+		return nil
 	}
 	return e.choices(s, legend, current)
 }

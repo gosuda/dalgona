@@ -16,6 +16,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -147,15 +148,16 @@ func (a *authFlow) active() bool {
 }
 
 type authWork struct {
-	hub  *Hub
-	work *tasks
-	view *state.View
-	bind binding
+	hub   *Hub
+	work  *tasks
+	view  *state.View
+	bind  binding
+	frame *panel.Frame
 }
 
 func (a *authFlow) update(gtx layout.Context, w authWork, kind client.EndpointKind) {
-	a.input.update(gtx)
-	a.keyInput.update(gtx)
+	a.input.update(gtx, w.frame)
+	a.keyInput.update(gtx, w.frame)
 	a.updateChoice(gtx, w, kind)
 	a.updateRetry(gtx, w)
 	a.updateSubmit(gtx, w)

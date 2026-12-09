@@ -24,15 +24,17 @@ const (
 )
 
 type Frame struct {
-	body    layout.List
-	dismiss Button
-	ring    []event.Tag
-	focused event.Tag
-	settle  bool
+	body           layout.List
+	dismiss        Button
+	ring           []event.Tag
+	focused        event.Tag
+	settle         bool
+	dismissPending bool
 }
 
 type Content struct {
 	Title     string
+	Context   string
 	Rows      int
 	Row       layout.ListElement
 	Actions   []layout.Widget
@@ -45,6 +47,13 @@ func (f *Frame) Reset() {
 	f.dismiss = Button{}
 	f.focused = nil
 	f.settle = true
+	f.dismissPending = false
+}
+
+func (f *Frame) RequestDismiss() {
+	if f != nil {
+		f.dismissPending = true
+	}
 }
 
 func (f *Frame) Focusable(tag event.Tag) {
@@ -55,8 +64,10 @@ func (f *Frame) Layout(gtx layout.Context, env shell.Env, c Content) layout.Dime
 	f.body.Axis = layout.Vertical
 	f.traverse(gtx)
 	f.ring = f.ring[:0]
+	wantDismiss := f.dismissPending
+	f.dismissPending = false
 	if f.dismiss.Clicked(gtx) {
-		dismiss(env, c)
+		wantDismiss = true
 	}
 	size := gtx.Constraints.Max
 	chrome.Scrim(gtx, env.Theme, false, image.Rectangle{Max: size})
@@ -64,7 +75,17 @@ func (f *Frame) Layout(gtx layout.Context, env shell.Env, c Content) layout.Dime
 		f.card(gtx, env, c)
 		return layout.Dimensions{Size: size}
 	})
-	f.escape(gtx, env, c)
+	if f.dismissPending {
+		f.dismissPending = false
+		wantDismiss = true
+	}
+	if f.escapePressed(gtx) {
+		wantDismiss = true
+	}
+	if wantDismiss {
+		dismiss(env, c)
+		gtx.Execute(op.InvalidateCmd{})
+	}
 	f.restore(gtx)
 	return layout.Dimensions{Size: size}
 }
@@ -88,34 +109,72 @@ type cardParts struct {
 }
 
 func (f *Frame) card(gtx layout.Context, env shell.Env, c Content) {
+	p := env.Theme.Palette()
 	size := gtx.Constraints.Max
 	margin := clearance(gtx, size)
 	pad := chrome.Dp(gtx, theme.Space4)
 	spacing := chrome.Dp(gtx, theme.Space3)
+	border := chrome.Dp(gtx, theme.BorderWidth)
 	width := min(chrome.Dp(gtx, theme.ModalMaxWidth), size.X-2*margin)
+	innerWidth := max(0, width-2*pad)
 	inner := gtx
-	inner.Constraints = layout.Constraints{Max: image.Pt(max(0, width-2*pad), size.Y)}
+	inner.Constraints = layout.Constraints{Max: image.Pt(innerWidth, size.Y)}
 	var parts cardParts
 	parts.title, parts.titleSize = recordSize(inner, func(gtx layout.Context) layout.Dimensions {
-		return chrome.DrawText(gtx, env.Shaper, titleText(env.Theme.Palette()), c.Title)
+		return f.header(gtx, env, c)
 	})
-	room := size.Y - 2*margin - 2*pad - parts.titleSize.Y - 2*spacing
+	room := size.Y - 2*margin - 2*pad - parts.titleSize.Y - 2*spacing - 2*border
 	start := len(f.ring)
 	parts.footer, parts.footSize = recordSize(inner, func(gtx layout.Context) layout.Dimensions { return f.footer(gtx, env, c) })
 	split := len(f.ring)
 	parts.body, parts.bodySize = f.layoutBody(inner, c, room-parts.footSize.Y)
 	f.footerLast(start, split)
-	height := 2*pad + parts.titleSize.Y + parts.bodySize.Y + parts.footSize.Y + 2*spacing
+	height := 2*pad + parts.titleSize.Y + parts.bodySize.Y + parts.footSize.Y + 2*spacing + 2*border
 	origin := image.Pt((size.X-width)/2, max(0, (size.Y-height)/2))
 	defer op.Offset(origin).Push(gtx.Ops).Pop()
 	box := image.Rectangle{Max: image.Pt(width, height)}
 	chrome.PaintCard(gtx, env.Theme, box, chrome.Dp(gtx, theme.RadiusCard))
+	half, rest := spacing/2, spacing-spacing/2
 	y := pad
 	chrome.Place(gtx, image.Pt(pad, y), parts.title)
-	y += parts.titleSize.Y + spacing
+	y += parts.titleSize.Y + half
+	chrome.FillRect(gtx, p.Line, image.Rect(pad, y, pad+innerWidth, y+border))
+	y += border + rest
 	chrome.Place(gtx, image.Pt(pad, y), parts.body)
-	y += parts.bodySize.Y + spacing
-	chrome.Place(gtx, image.Pt(pad+max(0, width-2*pad-parts.footSize.X), y), parts.footer)
+	y += parts.bodySize.Y + half
+	chrome.FillRect(gtx, p.Line, image.Rect(pad, y, pad+innerWidth, y+border))
+	y += border + rest
+	chrome.Place(gtx, image.Pt(pad+max(0, innerWidth-parts.footSize.X), y), parts.footer)
+}
+
+func (f *Frame) header(gtx layout.Context, env shell.Env, c Content) layout.Dimensions {
+	p := env.Theme.Palette()
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return f.headerText(gtx, env, p, c)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Left: dpUnit(theme.Space3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.Keycap(gtx, env.Shaper, p, "Esc")
+			})
+		}),
+	)
+}
+
+func (f *Frame) headerText(gtx layout.Context, env shell.Env, p theme.Palette, c Content) layout.Dimensions {
+	if c.Context == "" {
+		return chrome.DrawText(gtx, env.Shaper, titleText(p), c.Title)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return chrome.DrawText(gtx, env.Shaper, titleText(p), c.Title)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: dpUnit(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.DrawText(gtx, env.Shaper, noteText(p), c.Context)
+			})
+		}),
+	)
 }
 
 func recordSize(gtx layout.Context, w layout.Widget) (op.CallOp, image.Point) {
@@ -217,14 +276,15 @@ func (f *Frame) next(gtx layout.Context, step int) int {
 	return (at + step + len(f.ring)) % len(f.ring)
 }
 
-func (f *Frame) escape(gtx layout.Context, env shell.Env, c Content) {
+func (f *Frame) escapePressed(gtx layout.Context) bool {
+	pressed := false
 	for {
 		e, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 		if !ok {
-			return
+			return pressed
 		}
 		if press, isKey := e.(key.Event); isKey && press.State == key.Press {
-			dismiss(env, c)
+			pressed = true
 		}
 	}
 }

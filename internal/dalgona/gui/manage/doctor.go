@@ -15,6 +15,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -87,7 +88,12 @@ func (d *Diagnostics) Layout(gtx layout.Context, host shell.Env) layout.Dimensio
 		d.exported = "Copied the masked diagnostics."
 	}
 	d.flush(env)
-	return d.show(gtx, env, page{title: "Diagnostics", body: d.body(env, b), footer: d.footer(env, b)})
+	return d.show(gtx, env, page{
+		title:   "Diagnostics",
+		context: panel.EndpointContext(env.View, d.endpoint),
+		body:    d.body(env, b),
+		footer:  d.footer(env, b),
+	})
 }
 
 func (d *Diagnostics) chooseEndpoint(gtx layout.Context, env scene) {

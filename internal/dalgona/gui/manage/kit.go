@@ -15,6 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -229,7 +230,6 @@ type field struct {
 	policy  textinput.Policy
 	secret  bool
 	refusal string
-	escaped bool
 }
 
 func newField(policy textinput.Policy, secret bool) *field {
@@ -270,7 +270,7 @@ func (f *field) set(s string) {
 	}
 }
 
-func (f *field) update(gtx layout.Context) (changed, submitted bool) {
+func (f *field) update(gtx layout.Context, frame *panel.Frame) (changed, submitted bool) {
 	e := f.ensure()
 	for e != nil {
 		ev, ok := e.Update(gtx)
@@ -286,7 +286,7 @@ func (f *field) update(gtx layout.Context) (changed, submitted bool) {
 		case platform.EditorSubmit:
 			submitted = f.enter(e) || submitted
 		case platform.EditorCancel:
-			f.escaped = true
+			frame.RequestDismiss()
 		case platform.EditorKey:
 		}
 	}
@@ -309,9 +309,6 @@ func refusalText(err error) string {
 }
 
 func (f *field) layout(gtx layout.Context, env scene, label string, off bool) layout.Dimensions {
-	if f.escaped {
-		f.escaped, env.owner.escaped = false, true
-	}
 	p := env.Theme.Palette()
 	gtx.Constraints.Min = image.Point{}
 	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {

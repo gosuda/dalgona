@@ -192,3 +192,60 @@ func TestAClosedPanelResultDoesNotReachTheNextPanel(t *testing.T) {
 		t.Fatal("the reopened panel is not idle")
 	}
 }
+
+func TestPinnedWayfindingHeaderKeepsContextAndEscAboveOverflowingBody(t *testing.T) {
+	h := newHarness(t)
+	h.size = image.Pt(320, 320)
+	h.thread = threadA
+	h.snap.Threads = []*state.ThreadView{idleThread(threadA, "Parser work")}
+	h.open(shell.Route{Panel: "fork", Thread: threadA})
+	turns := make([]rpc.TreeTurn, 60)
+	for i := range turns {
+		turns[i] = rpc.TreeTurn{TurnID: "t" + string(rune('A'+i%26)) + string(rune('a'+i/26)), Preview: "turn preview"}
+	}
+	h.answer(h.call("dalgona/thread/tree"), rpc.ThreadTreeResponse{Turns: turns})
+	bounds := image.Rectangle{Max: h.size}
+	footer, _ := h.button("Fork here")
+	for _, want := range []string{"Fork at a turn", "Thread: Parser work on local", "Esc"} {
+		n, ok := h.nodeLabel(want)
+		if !ok || !n.Desc.Bounds.In(bounds) || n.Desc.Bounds.Max.Y > footer.Desc.Bounds.Min.Y {
+			t.Fatalf("header wayfinding %q missing or misplaced: present=%v bounds=%v footer=%v", want, ok, n.Desc.Bounds, footer.Desc.Bounds)
+		}
+	}
+}
+
+func TestFocusedFieldEscapeRoutesThroughUnifiedFrameDismissOnce(t *testing.T) {
+	h := newHarness(t)
+	h.open(shell.Route{Panel: "resume"})
+	filter := h.panels.resume.filter.ensure()
+	if filter == nil {
+		t.Fatal("resume filter editor missing")
+	}
+	h.focus(filter.Tag())
+	if !h.focused(filter.Tag()) {
+		t.Fatal("resume filter did not receive focus")
+	}
+	h.press(key.NameEscape, 0)
+	if h.closed != 1 {
+		t.Fatalf("focused field Escape closed %d times, want 1", h.closed)
+	}
+}
+
+func TestFrameCoalescesSimultaneousDismissSignalsIntoOneCallback(t *testing.T) {
+	h := newHarness(t)
+	var frame Frame
+	dismissed := 0
+	content := Content{
+		Title:     "Sample",
+		Context:   "Endpoint: local",
+		Dismiss:   "Cancel",
+		OnDismiss: func() { dismissed++ },
+	}
+	frame.Layout(h.gtx(new(op.Ops)), h.env(), content)
+	frame.RequestDismiss()
+	h.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	frame.Layout(h.gtx(new(op.Ops)), h.env(), content)
+	if dismissed != 1 {
+		t.Fatalf("coalesced dismiss fired %d times, want 1", dismissed)
+	}
+}

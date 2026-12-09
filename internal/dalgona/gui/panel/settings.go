@@ -261,7 +261,7 @@ func (p *settingsPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	p.op.run.Disabled = !p.loaded
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["settings"], Rows: n, Row: row, Dismiss: "Cancel",
+		Title: titles["settings"], Context: EndpointContext(s.env.View, p.endpoint), Rows: n, Row: row, Dismiss: "Cancel",
 		Actions: []layout.Widget{p.op.button(s, "Save", "Saving", Point)},
 	})
 }

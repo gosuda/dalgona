@@ -18,6 +18,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -54,10 +55,6 @@ func displayTitle(t rpc.Thread) string {
 	return t.ID
 }
 
-func targetLine(env scene, key state.ThreadKey) layout.Widget {
-	return sayer(env, toneDim, fmt.Sprintf("Thread %s on %s", key.Thread, key.Endpoint))
-}
-
 type Rename struct {
 	base
 	target state.ThreadKey
@@ -88,7 +85,7 @@ func (r *Rename) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 		r.name.set(current)
 		r.seeded = true
 	}
-	_, submitted := r.name.update(gtx)
+	_, submitted := r.name.update(gtx, &r.frame)
 	hint := r.blocked(b, current)
 	if (clicked(gtx, &r.save, hint != "") || submitted && hint == "") && !r.op.running() {
 		r.submit(b)
@@ -96,9 +93,10 @@ func (r *Rename) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	r.hub.checkOutcome(gtx, &r.work, env.View, &r.op, func(jsontext.Value) { r.done() })
 	r.flush(env)
 	return r.show(gtx, env, page{
-		title: "Rename thread",
+		title:        "Rename thread",
+		context:      panel.ThreadContext(env.View, r.target),
+		dismissLabel: "Cancel",
 		body: []layout.Widget{
-			targetLine(env, r.target),
 			sayer(env, toneBody, "Current title: "+current),
 			func(gtx layout.Context) layout.Dimensions {
 				return r.name.layout(gtx, env, "New title", r.op.running())
@@ -244,14 +242,19 @@ func (a *Archive) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	}
 	a.hub.checkOutcome(gtx, &a.work, env.View, &a.op, func(jsontext.Value) { a.done() })
 	a.flush(env)
-	return a.show(gtx, env, page{title: "Archive thread", body: a.body(env, b, running), footer: a.footer(b, running)})
+	return a.show(gtx, env, page{
+		title:        "Archive thread",
+		context:      panel.ThreadContext(env.View, a.target),
+		dismissLabel: "Cancel",
+		body:         a.body(env, b, running),
+		footer:       a.footer(b, running),
+	})
 }
 
 func (a *Archive) body(env scene, b binding, running bool) []layout.Widget {
 	riskTone, riskText := a.risk.text(b)
 	body := []layout.Widget{
 		sayer(env, toneHeading, threadTitle(env.View, a.target)),
-		targetLine(env, a.target),
 		sayer(env, toneBody, "Archiving hides this thread from the active list. The daemon keeps its journal, and you can restore it from Archived threads."),
 		sayer(env, riskTone, riskText),
 	}
@@ -500,7 +503,7 @@ func (a *Archived) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 	a.work.settle()
 	a.chooseEndpoint(gtx, env)
 	b := bind(env.View, a.endpoint)
-	a.filter.update(gtx)
+	a.filter.update(gtx, &a.frame)
 	a.updateList(gtx, b)
 	if clicked(gtx, &a.connectTo, b.live) {
 		env.Submit(state.Connect{Endpoint: a.endpoint})
@@ -511,7 +514,12 @@ func (a *Archived) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 		a.hub.checkOutcome(gtx, &a.work, env.View, m, nil)
 	}
 	a.flush(env)
-	return a.show(gtx, env, page{title: "Archived threads", body: a.body(env, b, visible), footer: a.footer(b)})
+	return a.show(gtx, env, page{
+		title:   "Archived threads",
+		context: panel.EndpointContext(env.View, a.endpoint),
+		body:    a.body(env, b, visible),
+		footer:  a.footer(b),
+	})
 }
 
 func (a *Archived) updateList(gtx layout.Context, b binding) {

@@ -58,11 +58,7 @@ func (n *newThreadPanel) update(gtx layout.Context, s *scene) {
 	if id, changed := n.picker.update(gtx, s.env.View.Endpoints(), n.endpoint); changed && !n.op.call.running() {
 		n.endpoint, n.op.err = id, ""
 	}
-	ev := n.path.update(gtx)
-	if ev.cancel {
-		s.close()
-		return
-	}
+	ev := n.path.update(gtx, s.frame)
 	if n.choose.Clicked(gtx) {
 		n.chooseFolder()
 	}
@@ -124,7 +120,7 @@ func (n *newThreadPanel) layout(gtx layout.Context, s *scene) layout.Dimensions 
 	}
 	rowsN, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["new"], Rows: rowsN, Row: row, Dismiss: "Cancel",
+		Title: titles["new"], Context: EndpointContext(s.env.View, n.endpoint), Rows: rowsN, Row: row, Dismiss: "Cancel",
 		Actions: []layout.Widget{n.op.button(s, label, "Starting", Point)},
 	})
 }

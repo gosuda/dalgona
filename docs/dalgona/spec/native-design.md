@@ -233,12 +233,14 @@ Prose, titles, labels, and captions MUST apply their V05 optical tracking tokens
 Monospace code MUST keep zero tracking.
 Visible keyboard hints MUST use the shared keycap treatment.
 
-The common panel MUST keep its title and footer inside the available client area.
+The common panel MUST keep its title, context line, `Esc` hint, and footer inside the available client area.
 Only its body MUST scroll when it exceeds that area.
+Thread and endpoint panels MUST display their resolved context in that pinned header.
 Panel widths MUST use `modalMaxWidth` and `space8` outer clearance.
 At minimum window dimensions, clearance MUST shrink before required controls become unreachable.
 A panel MUST retain its close action while an operation runs.
 Closing a panel MUST follow the cancellation contract of that operation.
+Dismiss button activation, panel `Escape`, and editor cancellation MUST route through one unified panel dismiss callback.
 
 The component showcase Board geometry in `DESIGN.md` MUST NOT become the desktop shell.
 Component colors, typography, and control geometry remain binding.

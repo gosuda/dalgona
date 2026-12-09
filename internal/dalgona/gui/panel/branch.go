@@ -20,14 +20,9 @@ const (
 	unknownResult = "The connection dropped before the daemon answered. The outcome is checked when the endpoint reconnects."
 )
 
-func targetLine(s *scene, thread state.ThreadKey) layout.Widget {
-	t, _ := s.env.View.Thread(thread)
-	return s.note("Thread: " + threadTitle(t) + " on " + endpointName(s.env.View, thread.Endpoint))
-}
-
 func noThread(gtx layout.Context, s *scene, panel string) layout.Dimensions {
 	n, row := rows([]layout.Widget{s.para(noThreadText)})
-	return s.show(gtx, Content{Title: titles[panel], Rows: n, Row: row})
+	return s.show(gtx, Content{Title: titles[panel], Context: "No open thread", Rows: n, Row: row})
 }
 
 type operation struct {
@@ -105,11 +100,10 @@ func (c *compactPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	}
 	content := append([]layout.Widget{
 		s.para("Compact this thread? Earlier turns stay in the journal."),
-		targetLine(s, c.thread),
 	}, c.op.status(s, "Compacting")...)
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["compact"], Rows: n, Row: row, Dismiss: "Cancel",
+		Title: titles["compact"], Context: ThreadContext(s.env.View, c.thread), Rows: n, Row: row, Dismiss: "Cancel",
 		Actions: []layout.Widget{c.op.button(s, "Compact", "Compacting", Point)},
 	})
 }
@@ -146,7 +140,7 @@ func (f *forkPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	if v, ok := f.op.settle(s); ok {
 		f.opened(s, v)
 	}
-	content := []layout.Widget{s.para("The fork keeps the thread up to the chosen turn and opens it."), targetLine(s, thread)}
+	content := []layout.Widget{s.para("The fork keeps the thread up to the chosen turn and opens it.")}
 	content = append(content, f.source.status(s)...)
 	if f.source.loaded {
 		content = append(content, f.list.rows(s, f.source.turns, "This thread has no turns to fork from.")...)
@@ -155,7 +149,7 @@ func (f *forkPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	f.op.run.Disabled = f.list.selected == ""
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["fork"], Rows: n, Row: row, Dismiss: "Cancel",
+		Title: titles["fork"], Context: ThreadContext(s.env.View, thread), Rows: n, Row: row, Dismiss: "Cancel",
 		Actions: []layout.Widget{f.op.button(s, "Fork here", "Forking", Point)},
 	})
 }
@@ -242,7 +236,6 @@ func (t *treePanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	content := []layout.Widget{
 		s.para("Choose the turn that the thread continues from."),
 		s.note("Switching the branch changes the conversation path only; workspace files stay as they are."),
-		targetLine(s, thread),
 	}
 	content = append(content, t.source.status(s)...)
 	if t.source.loaded {
@@ -252,7 +245,7 @@ func (t *treePanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	t.op.run.Disabled = t.list.selected == ""
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["tree"], Rows: n, Row: row, Dismiss: "Cancel",
+		Title: titles["tree"], Context: ThreadContext(s.env.View, thread), Rows: n, Row: row, Dismiss: "Cancel",
 		Actions: []layout.Widget{t.op.button(s, "Switch branch", "Switching", Point)},
 	})
 }
@@ -345,8 +338,7 @@ func (r *rewindPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 		s.announce(platform.AnnounceCompletion, "Conversation rewound")
 		s.close()
 	}
-	content := []layout.Widget{targetLine(s, thread)}
-	content = append(content, r.source.status(s)...)
+	content := r.source.status(s)
 	if r.source.loaded {
 		content = append(content, r.list.rows(s, path, "No turn on the active path can be rewound.")...)
 	}
@@ -356,7 +348,7 @@ func (r *rewindPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	r.op.run.Disabled = r.list.selected == ""
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["revert"], Rows: n, Row: row, Dismiss: "Keep",
+		Title: titles["revert"], Context: ThreadContext(s.env.View, thread), Rows: n, Row: row, Dismiss: "Keep",
 		Actions: []layout.Widget{r.op.button(s, "Rewind", "Rewinding", Point)},
 	})
 }

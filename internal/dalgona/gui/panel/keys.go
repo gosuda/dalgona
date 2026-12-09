@@ -135,7 +135,25 @@ func (k *keyPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 		content = append(content, s.note(terminalNote))
 	}
 	n, row := rows(content)
-	return s.show(gtx, Content{Title: titles["help"], Rows: n, Row: row})
+	return s.show(gtx, Content{Title: titles["help"], Context: keyContextLabel(k.context), Rows: n, Row: row})
+}
+
+func keyContextLabel(ctx string) string {
+	switch ctx {
+	case contextComposer:
+		return "Context: Composer"
+	case contextTranscript:
+		return "Context: Transcript"
+	case contextRequest:
+		return "Context: Request"
+	case contextList:
+		return "Context: Thread list"
+	case contextTerminal:
+		return "Context: Terminal"
+	case contextViewer:
+		return "Context: Full text"
+	}
+	return "All shortcuts"
 }
 
 func keyLine(s *scene, r keyRow) layout.Widget {

@@ -58,7 +58,7 @@ type field struct {
 }
 
 type fieldEvents struct {
-	submit, cancel, changed bool
+	submit, changed bool
 }
 
 func newField(label string, policy textinput.Policy) field {
@@ -98,7 +98,7 @@ func (f *field) clear() {
 	f.fault = ""
 }
 
-func (f *field) update(gtx layout.Context) fieldEvents {
+func (f *field) update(gtx layout.Context, frame *Frame) fieldEvents {
 	var out fieldEvents
 	e := f.ensure()
 	if e == nil {
@@ -118,7 +118,7 @@ func (f *field) update(gtx layout.Context) fieldEvents {
 		case platform.EditorSubmit:
 			out.submit = true
 		case platform.EditorCancel:
-			out.cancel = true
+			frame.RequestDismiss()
 		case platform.EditorKey:
 		}
 	}

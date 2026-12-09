@@ -28,6 +28,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -166,7 +167,13 @@ func (t *Terminal) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 	}
 	t.flushClipboard(gtx, env)
 	t.flush(env)
-	return t.show(gtx, env, page{title: "Terminal", body: t.body(env, b, gate), footer: t.footer(gate), dismiss: func() { t.dismiss(env) }})
+	return t.show(gtx, env, page{
+		title:   "Terminal",
+		context: panel.ThreadContext(env.View, t.target),
+		body:    t.body(env, b, gate),
+		footer:  t.footer(gate),
+		dismiss: func() { t.dismiss(env) },
+	})
 }
 
 func (t *Terminal) dismiss(env scene) {
@@ -531,7 +538,7 @@ func (t *Terminal) requestPaste(gtx layout.Context, env scene) {
 }
 
 func (t *Terminal) body(env scene, b binding, gate string) []layout.Widget {
-	body := []layout.Widget{targetLine(env, t.target)}
+	var body []layout.Widget
 	if t.notice != "" {
 		body = append(body, sayer(env, toneDim, t.notice))
 	}
@@ -682,7 +689,7 @@ func (t *Terminal) inputLines(env scene, snap termSnapshot) []layout.Widget {
 }
 
 func (t *Terminal) updateSearch(gtx layout.Context, s *termSession) {
-	t.search.update(gtx)
+	t.search.update(gtx, &t.frame)
 	q := t.search.text()
 	if q != t.searchQuery {
 		t.searchQuery = q

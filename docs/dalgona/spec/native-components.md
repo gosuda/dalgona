@@ -708,12 +708,12 @@ The viewer MUST distinguish missing content from empty output.
 
 ## C20: Common panel
 
-Status: `internal/dalgona/gui/panel` exports `Frame`, `Content`, `Button`, `Choice`, and `Check`. The package implements the card, body-only scrolling, the Tab trap, and Escape after any field that claims it. It implements the permanent Close or Cancel action and busy progress against headless tests. The shell panel host restores focus. Text fields use `platform.Editor`. The V12 composition gate stays with its hardware checks.
+Status: `internal/dalgona/gui/panel` exports `Frame`, `Content`, `Button`, `Choice`, `Check`, `ThreadContext`, and `EndpointContext`. The package implements the elevated card, pinned title, context line, `Esc` keycap, body-only scrolling, Tab trap, and unified dismiss routing. It implements the permanent Close or Cancel action and busy progress against headless tests. The shell panel host restores focus. Text fields use `platform.Editor`. The V12 composition gate stays with its hardware checks.
 
-Every modal panel MUST use one title, scrollable body, and reachable footer.
+Every modal panel MUST use one pinned header with title, context line, and `Esc` hint, a scrollable body, and a reachable footer.
 Only the body MUST scroll when the panel exceeds the client area.
 Tab and Shift+Tab MUST remain inside the active panel.
-Escape MUST close the panel unless an active composition owns it.
+Escape MUST route through the panel dismiss callback unless an active composition or terminal viewport owns it.
 Every state MUST retain an explicit Close or Cancel action.
 Busy controls MUST expose progress and reject duplicate activation.
 
