@@ -259,3 +259,28 @@ func TestInspectionDrawerSessionIndicatorLeaveGuardTextInputAndQuote(t *testing.
 	assertDrawerLeaveGuard(t, h, v, filesPanel)
 	assertQuoteIntoComposer(t, h, v, composer)
 }
+
+func TestInspectionDrawerClampsSidebarWidthWithoutClippingLeftEdge(t *testing.T) {
+	h, v, _ := openDrawerHarness(t)
+	h.size = image.Pt(int(theme.DrawerDockWidth), 820)
+	h.shell.sidebar.width = 320
+	h.shell.OpenDrawer(changesRoute)
+	h.settle(v)
+
+	nav := h.region(navigationLabel)
+	if nav.Dx() > 280 || nav.Min.X < 0 {
+		t.Fatalf("clamped sidebar rect = %v, want Min.X >= 0 and width <= 280", nav)
+	}
+	for _, label := range []string{startLabel, "Thread 0"} {
+		btn, ok := h.button(label)
+		if !ok {
+			t.Fatalf("sidebar control %q missing at 1120dp", label)
+		}
+		if btn.Desc.Bounds.Min.X <= 0 {
+			t.Fatalf("sidebar control %q clipped past left inset: bounds=%v", label, btn.Desc.Bounds)
+		}
+	}
+	if ws := h.region(transcriptLabel).Dx(); ws < int(theme.WorkspaceMinWidth) {
+		t.Fatalf("workspace width = %d, want >= %d", ws, int(theme.WorkspaceMinWidth))
+	}
+}

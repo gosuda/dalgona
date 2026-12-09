@@ -297,7 +297,7 @@ func (s *Shell) notifyDrawer() {
 	}
 }
 
-func (s *Shell) drawerLayoutWidths(gtx layout.Context, totalX, sidebarW int, still bool) (adjSidebarW, fullDrawerW, shownDrawerW int) {
+func (s *Shell) drawerLayoutWidths(gtx layout.Context, totalX, sidebarFullW int, sidebarProgress float32, still bool) (adjSidebarFullW, shownSidebarW, fullDrawerW, shownDrawerW int) {
 	target := float32(0)
 	if s.drawerDocked() {
 		target = 1
@@ -305,21 +305,22 @@ func (s *Shell) drawerLayoutWidths(gtx layout.Context, totalX, sidebarW int, sti
 	s.drawer.slide.Set(target, still)
 	progress := s.drawer.slide.Value(gtx, still)
 	if progress <= 0 || !s.drawer.wide {
-		return sidebarW, 0, 0
+		return sidebarFullW, int(math.Round(float64(sidebarFullW) * float64(sidebarProgress))), 0, 0
 	}
 	minWork := chrome.Dp(gtx, theme.WorkspaceMinWidth)
 	minDraw := chrome.Dp(gtx, theme.DrawerMinWidth)
-	adjSidebarW = min(sidebarW, max(0, totalX-minWork-minDraw))
+	adjSidebarFullW = min(sidebarFullW, max(0, totalX-minWork-minDraw))
+	shownSidebarW = int(math.Round(float64(adjSidebarFullW) * float64(sidebarProgress)))
 	pxPerDp := max(gtx.Metric.PxPerDp, 0.01)
-	roomDp := int(float32(max(0, totalX-adjSidebarW-minWork)) / pxPerDp)
+	roomDp := int(float32(max(0, totalX-shownSidebarW-minWork)) / pxPerDp)
 	s.drawer.maxW = min(int(theme.DrawerMaxWidth), max(int(theme.DrawerMinWidth), roomDp))
 	clampedDp := s.clampDrawerForLayout(s.drawer.width)
-	fullDrawerW = min(chrome.Dp(gtx, theme.Dp(clampedDp)), max(0, totalX-adjSidebarW-minWork))
-	if fullDrawerW < minDraw && totalX-adjSidebarW >= minDraw {
+	fullDrawerW = min(chrome.Dp(gtx, theme.Dp(clampedDp)), max(0, totalX-shownSidebarW-minWork))
+	if fullDrawerW < minDraw && totalX-shownSidebarW >= minDraw {
 		fullDrawerW = minDraw
 	}
 	shownDrawerW = int(math.Round(float64(fullDrawerW) * float64(progress)))
-	return adjSidebarW, fullDrawerW, shownDrawerW
+	return adjSidebarFullW, shownSidebarW, fullDrawerW, shownDrawerW
 }
 
 func (s *Shell) paintDrawerResizeEdge(gtx layout.Context, p theme.Palette, leftX, height int) {

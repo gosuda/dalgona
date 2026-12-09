@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"image"
 	"image/color"
-	"math"
 	"time"
 
 	"gioui.org/io/event"
@@ -393,8 +392,7 @@ func (s *Shell) layoutColumns(gtx layout.Context, f frame) {
 	s.sidebar.wideSlide.Set(target, f.still)
 	progress := s.sidebar.wideSlide.Value(gtx, f.still)
 	fullW := min(chrome.Dp(gtx, theme.Dp(s.sidebar.width)), size.X)
-	shownW := int(math.Round(float64(fullW) * float64(progress)))
-	shownW, fullDrawerW, shownDrawerW := s.drawerLayoutWidths(gtx, size.X, shownW, f.still)
+	fullW, shownW, fullDrawerW, shownDrawerW := s.drawerLayoutWidths(gtx, size.X, fullW, progress, f.still)
 	s.apps.ground, s.apps.window = 0, size
 	layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
