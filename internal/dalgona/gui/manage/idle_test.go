@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 func TestFilesIdlePreviewSchedulesNoPollingFrames(t *testing.T) {
@@ -95,6 +96,9 @@ func TestFilesQueueFullErrWaitingRequestsNoPollingFrames(t *testing.T) {
 		}
 	}()
 
+	r.now = r.now.Add(theme.MotionEnter + time.Millisecond)
+	r.frame(p)
+	_, _ = r.router.WakeupTime()
 	openPicture(t, r, p, server, storedPNG(t, 64, 32))
 	if wake, woke := r.router.WakeupTime(); woke {
 		t.Fatalf("ErrWaiting file preview requested polling wakeup at %v", wake)

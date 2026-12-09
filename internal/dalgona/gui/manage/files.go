@@ -195,6 +195,24 @@ func newFiles(h *Hub) *Files {
 	return f
 }
 
+func (f *Files) TextInputFocused(gtx layout.Context) bool {
+	return fieldFocused(gtx, f.pathEntry, f.filter, f.newName, f.renameTo, f.doc.text, f.doc.search, f.doc.saveAsPath)
+}
+
+func (f *Files) RequestLeave(next shell.Route) bool {
+	if !f.doc.dirty() {
+		return false
+	}
+	f.cancelMove()
+	f.routePath = ""
+	if next.Panel != "" && next.Panel != "files" {
+		f.moving, f.nextRoute = moveRoute, next
+		return true
+	}
+	f.moving = moveClose
+	return true
+}
+
 func (f *Files) Opened(route shell.Route) {
 	f.reopen()
 	f.cancelMove()
@@ -722,6 +740,13 @@ func (f *Files) finishMove(move pendingMove, env scene, b binding) {
 	case moveRoute:
 		route := f.nextRoute
 		f.nextRoute = shell.Route{}
+		if route.Panel != "" && route.Panel != "files" {
+			f.doc.reset()
+			if env.Open != nil {
+				env.Open(route)
+			}
+			return
+		}
 		if route.Thread == f.target {
 			f.doc.reset()
 			f.routePath = route.Context
@@ -924,7 +949,7 @@ func (f *Files) moveWidgets(env scene, b binding) []layout.Widget {
 	return []layout.Widget{
 		sayer(env, toneWarning, f.doc.path+" has unsaved changes."),
 		buttons(env,
-			action{click: &f.saveFirst, label: "Save changes", variant: pointed, off: f.moveSaveOff(b)},
+			action{click: &f.saveFirst, label: "Save changes", variant: primaryVariant(env.Docked), off: f.moveSaveOff(b)},
 			action{click: &f.discard, label: "Discard changes", variant: destructive, off: f.doc.op.running()},
 			action{click: &f.cancelMv, label: "Cancel", variant: quiet}),
 	}
@@ -996,7 +1021,7 @@ func (f *Files) confirmWidgets(env scene) []layout.Widget {
 			func(gtx layout.Context) layout.Dimensions {
 				return f.renameTo.layout(gtx, env, "Rename "+name+" to", f.op.running())
 			},
-			buttons(env, action{click: &f.confirm, label: "Rename " + name, variant: pointed, off: f.op.running()}, action{click: &f.keep, label: "Keep name", variant: quiet}),
+			buttons(env, action{click: &f.confirm, label: "Rename " + name, variant: primaryVariant(env.Docked), off: f.op.running()}, action{click: &f.keep, label: "Keep name", variant: quiet}),
 		}
 	}
 	return nil

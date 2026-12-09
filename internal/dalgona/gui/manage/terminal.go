@@ -128,6 +128,14 @@ func newTerminal(h *Hub) *Terminal {
 	return t
 }
 
+func (t *Terminal) ActiveSession() bool {
+	return t.session != nil
+}
+
+func (t *Terminal) TextInputFocused(gtx layout.Context) bool {
+	return gtx.Focused(&t.viewport) || fieldFocused(gtx, t.search)
+}
+
 func (t *Terminal) Opened(route shell.Route) {
 	t.reopen()
 	if route.Thread == t.target {
@@ -178,7 +186,7 @@ func (t *Terminal) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 }
 
 func (t *Terminal) dismiss(env scene) {
-	if t.session == nil {
+	if t.session == nil || env.Docked {
 		env.Close()
 		return
 	}

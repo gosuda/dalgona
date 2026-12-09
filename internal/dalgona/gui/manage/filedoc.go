@@ -549,7 +549,11 @@ func (d *document) content(env scene, f *Files, b binding) []layout.Widget {
 	case docImage:
 		return []layout.Widget{d.imageView(f.hub.deps.Figures), d.imageCaption(env, f.hub.deps.Figures), export}
 	case docText:
-		return d.editorWidgets(env, b, f.saveVariant(), export)
+		save := f.saveVariant()
+		if env.Docked && save == pointed {
+			save = secondary
+		}
+		return d.editorWidgets(env, b, save, export)
 	case docNone:
 	}
 	return nil
@@ -616,7 +620,7 @@ func (d *document) conflictWidgets(env scene) []layout.Widget {
 		sayer(env, toneWarning, "The file changed since you loaded it. Choose which version to keep; your text stays in the editor until you decide."),
 		sayer(env, toneCode, theirs),
 		buttons(env,
-			action{click: &d.keepMine, label: "Keep my version", variant: pointed},
+			action{click: &d.keepMine, label: "Keep my version", variant: primaryVariant(env.Docked)},
 			action{click: &d.takeTheirs, label: "Use their version", variant: secondary}),
 	}
 }

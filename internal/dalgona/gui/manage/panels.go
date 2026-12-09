@@ -75,6 +75,22 @@ func (b *base) scene(env shell.Env) scene {
 	return scene{Env: env, owner: b}
 }
 
+func primaryVariant(docked bool) variant {
+	if docked {
+		return secondary
+	}
+	return pointed
+}
+
+func fieldFocused(gtx layout.Context, fields ...*field) bool {
+	for _, fl := range fields {
+		if fl != nil && fl.editor != nil && gtx.Focused(fl.editor.Tag()) {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *base) show(gtx layout.Context, env scene, p page) layout.Dimensions {
 	dismiss := p.dismiss
 	if dismiss == nil {
@@ -84,7 +100,11 @@ func (b *base) show(gtx layout.Context, env scene, p page) layout.Dimensions {
 	actions := make([]layout.Widget, 0, len(p.footer))
 	for _, a := range p.footer {
 		if a.click != nil {
-			actions = append(actions, func(gtx layout.Context) layout.Dimensions { return button(gtx, env, a) })
+			act := a
+			if env.Docked && act.variant == pointed {
+				act.variant = secondary
+			}
+			actions = append(actions, func(gtx layout.Context) layout.Dimensions { return button(gtx, env, act) })
 		}
 	}
 	return b.frame.Layout(gtx, env.Env, panel.Content{

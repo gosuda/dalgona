@@ -19,6 +19,7 @@ import (
 
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -800,4 +801,57 @@ func TestTerminalANSIForegroundsReachTextContrastOnTheCanvas(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestTerminalDockedCollapseKeepsLiveSessionAndExplicitDetachStopsIt(t *testing.T) {
+	r, p, pty := terminalRig(t)
+	points := 0
+	prevHook := pointShown
+	pointShown = func(layout.Context, action) { points++ }
+	defer func() { pointShown = prevHook }()
+
+	if p.ActiveSession() {
+		t.Fatal("ActiveSession reported true before launch")
+	}
+	renderDocked(r, p)
+	if points != 0 {
+		t.Fatalf("docked pre-launch Terminal painted %d pointed buttons, want 0 (V03)", points)
+	}
+
+	s := r.startTerminal(p)
+	if !p.ActiveSession() {
+		t.Fatal("ActiveSession reported false after launch")
+	}
+	r.focus(p, &p.viewport)
+	if !p.TextInputFocused(renderDocked(r, p)) {
+		t.Fatal("Terminal.TextInputFocused returned false while viewport held focus")
+	}
+
+	r.focus(p, &p.detachBtn)
+	renderDocked(r, p)
+	r.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	renderDocked(r, p)
+	if r.closed != 1 {
+		t.Fatalf("docked Terminal Escape closed %d times, want 1", r.closed)
+	}
+	if !p.ActiveSession() || p.session != s || len(r.daemon.sent(rpc.MethodTerminalDetach)) != 0 {
+		t.Fatalf("docked Terminal collapse detached session: active=%v detaches=%d", p.ActiveSession(), len(r.daemon.sent(rpc.MethodTerminalDetach)))
+	}
+
+	pty.emit("still-running\r\n")
+	p.Opened(shell.Route{Panel: "terminal", Thread: remoteThread})
+	eventually(t, "background output arrives while hidden and shows on resume", func() bool {
+		renderDocked(r, p)
+		s.mu.Lock()
+		next, _ := s.replica.Cursors()
+		s.mu.Unlock()
+		return p.session == s && next >= uint64(len("still-running\r\n"))
+	})
+
+	r.click(p, "Detach and close")
+	r.settle(p, &p.work)
+	if p.ActiveSession() || len(r.daemon.sent(rpc.MethodTerminalDetach)) != 1 {
+		t.Fatalf("explicit Detach and close left active=%v detaches=%d", p.ActiveSession(), len(r.daemon.sent(rpc.MethodTerminalDetach)))
+	}
+	pty.check(t)
 }
