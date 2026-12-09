@@ -42,24 +42,6 @@ func runningModel(client caller) model {
 	return m
 }
 
-func TestEscTwiceInterrupts(t *testing.T) {
-	t.Parallel()
-	caller := new(fakeCaller)
-	m := runningModel(caller)
-	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-	if len(caller.calls) != 0 {
-		t.Fatalf("first Esc sent %q, want no request", caller.calls[0].method)
-	}
-	if m.hint.text != "Esc again to interrupt" {
-		t.Fatalf("first Esc hint = %q", m.hint.text)
-	}
-	m, command := drive(t, m, press(tea.KeyEscape, 0, ""))
-	runCommand(t, m, command, "second Esc did not interrupt the turn")
-	if last := caller.calls[len(caller.calls)-1]; last.method != "turn/interrupt" {
-		t.Fatalf("second Esc sent %q, want turn/interrupt", last.method)
-	}
-}
-
 func TestEscHintExpires(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)

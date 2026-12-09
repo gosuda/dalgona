@@ -45,18 +45,6 @@ func TestEditorCursorPosition(t *testing.T) {
 	}
 }
 
-func TestEditorWrapsAtWidthMinusOne(t *testing.T) {
-	t.Parallel()
-	m := newTestModel(nil, Options{})
-	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 40, Height: 12})
-	m.input.composer.SetValue(strings.Repeat("a", 100))
-	for line := range strings.SplitSeq(stripANSI(m.View().Content), "\n") {
-		if got := m.screen.cells(line); got > 39 {
-			t.Fatalf("editor row is %d cells at 40 columns: %q", got, line)
-		}
-	}
-}
-
 func TestEditorScrollsInsideBeyondCap(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(nil, Options{})

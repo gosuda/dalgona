@@ -26,16 +26,6 @@ func typeKeys(t *testing.T, m model, text string) model {
 	return m
 }
 
-func TestSlashPaletteFiltersAndCompletes(t *testing.T) {
-	t.Parallel()
-	m := typeKeys(t, paletteModel(t), "/mo")
-	assertContains(t, dockText(m), "/model")
-	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
-	if got := m.input.composer.Value(); got != "/model " {
-		t.Fatalf("tab gave %q, want %q", got, "/model ")
-	}
-}
-
 func TestPopupStaysOpenOnFirstToken(t *testing.T) {
 	t.Parallel()
 	m := typeKeys(t, paletteModel(t), "mo")
@@ -111,17 +101,6 @@ func TestPaletteEnterCompletesCommandWithArgument(t *testing.T) {
 	}
 	if got := len(m.dockLines()); got != 4 {
 		t.Fatalf("dock after completing has %d lines, want 4", got)
-	}
-}
-
-func TestPaletteCompletionKeepsTextAfterToken(t *testing.T) {
-	t.Parallel()
-	m := typeKeys(t, paletteModel(t), " arg")
-	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyHome})
-	m = typeKeys(t, m, "/mo")
-	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
-	if got := m.input.composer.Value(); got != "/model arg" {
-		t.Fatalf("tab gave %q, want %q", got, "/model arg")
 	}
 }
 

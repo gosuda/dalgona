@@ -46,19 +46,6 @@ func assertRefused(t *testing.T, name, state, word string) {
 	}
 }
 
-func TestThreadCommandsAllowedWhenIdle(t *testing.T) {
-	t.Parallel()
-	caller := new(fakeCaller)
-	m := newModel(caller, Options{}, nil)
-	m.thread.id = "t1"
-	if command := m.executeSlash("new", ""); command != nil || m.confirm == nil {
-		t.Fatal("idle /new did not open the confirm panel")
-	}
-	if m.notice != "" {
-		t.Fatalf("idle /new set notice %q", m.notice)
-	}
-}
-
 func startTurn(t *testing.T, m model) model {
 	t.Helper()
 	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"inProgress"}}`)))

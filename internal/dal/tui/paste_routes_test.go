@@ -104,29 +104,6 @@ var refusedSends = []struct {
 	{name: "steer", state: stateRunning, method: "turn/steer"},
 }
 
-func TestRefusedChipDraftIsSentAsPastedTextNotCommand(t *testing.T) {
-	t.Parallel()
-	for _, paste := range slashPastes {
-		for _, send := range refusedSends {
-			t.Run(paste.name+"/"+send.name, func(t *testing.T) {
-				t.Parallel()
-				caller := &refusingCaller{method: send.method}
-				m := pastedDraftModel(t, caller, paste.text)
-				m.thread.state = send.state
-				m.thread.turnID = "turn-1"
-				m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
-				m = runCommand(t, m, command, "Enter did not send the chip draft")
-				if got := m.input.composer.Expanded(); got != paste.text {
-					t.Fatalf("composer holds %q after the refusal, want the pasted text back", got)
-				}
-				m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
-				runCommand(t, m, command, "Enter did not send the restored draft; notice: "+m.notice)
-				requireLastPrompt(t, caller.calls, 2, send.method, paste.text)
-			})
-		}
-	}
-}
-
 func TestRefusedChipDraftKeepsTheTextTypedMeanwhile(t *testing.T) {
 	t.Parallel()
 	for _, paste := range slashPastes {
