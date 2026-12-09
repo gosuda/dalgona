@@ -288,7 +288,7 @@ func TestLoginPanelManualCodeLocksWhileExchanging(t *testing.T) {
 	}})
 	m, _ = drive(t, m, tea.PasteMsg{Content: "code-123#s1"})
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	m, _ = drive(t, m, resultMsg{op: "loginManualSubmit", value: &rpc.AuthStatus{
+	m, _ = drive(t, m, resultMsg{op: "loginSubmit", value: &rpc.AuthStatus{
 		TransactionID: "tx-manual",
 		State:         rpc.AuthStateExchanging,
 	}})
