@@ -90,7 +90,7 @@ type terminalStream struct {
 func openDaemonTerminal(t *testing.T, script string) *daemonTerminal {
 	t.Helper()
 	shell := filepath.Join(t.TempDir(), "shell.sh")
-	if err := os.WriteFile(shell, []byte("#!/bin/sh\n"+script), 0o700); err != nil { //nolint:gosec // the test shell must be executable by its owner
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	home := t.TempDir()

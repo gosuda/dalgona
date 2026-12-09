@@ -65,7 +65,7 @@ func parseScalar(t *testing.T, hexDigits string) rune {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rune(v) //nolint:gosec // ParseUint bounds the value to 21 bits
+	return rune(v)
 }
 
 func TestBoundariesPassUnicodeConformance(t *testing.T) {

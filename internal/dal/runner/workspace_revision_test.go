@@ -26,7 +26,7 @@ func specFileRevision(t *testing.T, target, content string) string {
 	var fixed [24]byte
 	binary.BigEndian.PutUint64(fixed[0:], uint64(info.Mode()))
 	binary.BigEndian.PutUint64(fixed[8:], uint64(len(content)))
-	binary.BigEndian.PutUint64(fixed[16:], uint64(info.ModTime().UnixNano())) //nolint:gosec // the time bits feed a digest
+	binary.BigEndian.PutUint64(fixed[16:], uint64(info.ModTime().UnixNano()))
 	identity := sha256.Sum256([]byte(content))
 	digest := sha256.New()
 	digest.Write(fixed[:])

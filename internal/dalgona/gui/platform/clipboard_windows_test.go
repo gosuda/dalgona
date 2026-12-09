@@ -95,7 +95,7 @@ func placeTestClipboardEntries(entries []testClipboardEntry) error {
 		return fmt.Errorf("empty the clipboard: %w", err)
 	}
 	for _, entry := range entries {
-		handle, _, err := procTestGlobalAlloc.Call(testClipboardMoveable, uintptr(len(entry.data))) //nolint:gosec // a test entry length is never negative
+		handle, _, err := procTestGlobalAlloc.Call(testClipboardMoveable, uintptr(len(entry.data)))
 		if handle == 0 {
 			return fmt.Errorf("allocate clipboard format %d: %w", entry.format, err)
 		}
