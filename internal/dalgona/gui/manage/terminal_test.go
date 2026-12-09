@@ -803,6 +803,20 @@ func TestTerminalANSIForegroundsReachTextContrastOnTheCanvas(t *testing.T) {
 	}
 }
 
+func assertDockedTerminalFocusedEscapeForwardsToPTY(t *testing.T, r *rig, p *Terminal, pty *ptyServer) {
+	t.Helper()
+	r.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	renderDocked(r, p)
+	if r.closed != 0 {
+		t.Fatalf("focused docked Terminal Escape closed drawer (%d times), want 0", r.closed)
+	}
+	eventually(t, "focused docked Terminal forwards Escape to PTY", func() bool {
+		pty.mu.Lock()
+		defer pty.mu.Unlock()
+		return slices.Contains(pty.writes, "\x1b")
+	})
+}
+
 func assertDockedTerminalCollapseKeepsSession(t *testing.T, r *rig, p *Terminal, s *termSession) {
 	t.Helper()
 	r.focus(p, &p.detachBtn)
@@ -858,6 +872,7 @@ func TestTerminalDockedCollapseKeepsLiveSessionAndExplicitDetachStopsIt(t *testi
 	if !p.TextInputFocused(renderDocked(r, p)) {
 		t.Fatal("Terminal.TextInputFocused returned false while viewport held focus")
 	}
+	assertDockedTerminalFocusedEscapeForwardsToPTY(t, r, p, pty)
 	assertDockedTerminalCollapseKeepsSession(t, r, p, s)
 	assertTerminalResumesThenDetaches(t, r, p, pty, s)
 	pty.check(t)

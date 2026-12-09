@@ -12,6 +12,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 )
 
@@ -72,6 +73,19 @@ func assertDockedFilesIdle(t *testing.T, r *rig, p *Files) {
 	}
 }
 
+func assertFilesLeaseReleased(t *testing.T, r *rig, p *Files) {
+	t.Helper()
+	if p.phase != grantClosed {
+		t.Fatalf("Files phase after leave = %v, want grantClosed", p.phase)
+	}
+	if p.watch != "" {
+		t.Fatalf("Files watch after leave = %q, want empty", p.watch)
+	}
+	eventually(t, "workspace close and unwatch sent on leave", func() bool {
+		return len(r.daemon.sent(rpc.MethodWorkspaceClose)) >= 1 && len(r.daemon.sent(rpc.MethodWorkspaceUnwatch)) >= 1
+	})
+}
+
 func TestFilesDockedGuardTextInputZeroPointsAndZeroIdleFrames(t *testing.T) {
 	r, p, _ := filesRig(t)
 
@@ -91,7 +105,20 @@ func TestFilesDockedGuardTextInputZeroPointsAndZeroIdleFrames(t *testing.T) {
 		t.Fatal("Files.TextInputFocused returned false while File text editor held focus")
 	}
 	assertDirtyFilesTabGuard(t, r, p, shell.Route{Panel: "changes", Thread: remoteThread}, &points)
+	assertFilesLeaseReleased(t, r, p)
 	assertDockedFilesIdle(t, r, p)
+}
+
+func TestFilesDockedCleanLeaveReleasesWorkspaceAndWatch(t *testing.T) {
+	r, p, _ := filesRig(t)
+	renderDocked(r, p)
+	if p.phase != grantOpen {
+		t.Fatalf("initial Files phase = %v, want grantOpen", p.phase)
+	}
+	if p.RequestLeave(shell.Route{Panel: "changes", Thread: remoteThread}) {
+		t.Fatal("clean Files.RequestLeave(changes) unexpectedly blocked leave")
+	}
+	assertFilesLeaseReleased(t, r, p)
 }
 
 func TestFilesDockedRequestLeaveGuardsClose(t *testing.T) {

@@ -200,11 +200,13 @@ func (f *Files) TextInputFocused(gtx layout.Context) bool {
 }
 
 func (f *Files) RequestLeave(next shell.Route) bool {
-	if !f.doc.dirty() {
-		return false
-	}
 	f.cancelMove()
 	f.routePath = ""
+	if !f.doc.dirty() {
+		f.doc.reset()
+		f.release()
+		return false
+	}
 	if next.Panel != "" && next.Panel != "files" {
 		f.moving, f.nextRoute = moveRoute, next
 		return true
@@ -747,7 +749,9 @@ func (f *Files) finishMoveRoute(env scene) {
 	route := f.nextRoute
 	f.nextRoute = shell.Route{}
 	if route.Panel != "" && route.Panel != "files" {
+		f.routePath = ""
 		f.doc.reset()
+		f.release()
 		if env.Open != nil {
 			env.Open(route)
 		}
