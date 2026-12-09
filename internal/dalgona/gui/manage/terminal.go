@@ -250,9 +250,10 @@ func (t *Terminal) launchReplace(gtx layout.Context, b binding) {
 
 func (t *Terminal) acquire(b binding, then func()) {
 	t.phase, t.openErr = grantOpening, nil
+	gen := t.startGen
 	t.hub.workspaces.acquire(b, t.target.Thread, terminalRights, func(l lease, err error) {
 		t.work.post(func() {
-			if t.phase != grantOpening {
+			if t.startGen != gen || t.phase != grantOpening {
 				if err == nil {
 					t.hub.workspaces.release(l)
 				}

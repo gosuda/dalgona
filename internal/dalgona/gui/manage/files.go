@@ -241,6 +241,14 @@ func (f *Files) openRoute(route shell.Route) {
 	f.doc.reset()
 }
 
+func (f *Files) Close() {
+	f.cancelMove()
+	f.routePath = ""
+	f.epoch++
+	f.doc.reset()
+	f.release()
+}
+
 func (f *Files) release() {
 	f.stopWatch()
 	if f.phase == grantOpen {

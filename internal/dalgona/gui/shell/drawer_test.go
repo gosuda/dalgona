@@ -284,3 +284,74 @@ func TestInspectionDrawerClampsSidebarWidthWithoutClippingLeftEdge(t *testing.T)
 		t.Fatalf("workspace width = %d, want >= %d", ws, int(theme.WorkspaceMinWidth))
 	}
 }
+
+func TestInspectionDrawerSyncsThreadOnSwitch(t *testing.T) {
+	h := newHarness(t)
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	key1 := state.ThreadKey{Endpoint: local, Thread: "thread-1"}
+	filesPanel := &richDrawerPanel{panelPart: panelPart{name: filesRoute}}
+	h.shell.parts.Panels[filesRoute] = filesPanel
+
+	snap := connectedView(manyRows(2)...)
+	snap.Threads = []*state.ThreadView{openThread(key0, "Thread 0"), openThread(key1, "Thread 1")}
+	v := snap.View()
+	h.settle(v)
+	h.click(v, "Thread 0")
+	h.settle(v)
+
+	h.shell.OpenDrawer(filesRoute)
+	h.settle(v)
+	if len(filesPanel.opened) != 1 || filesPanel.opened[0].Thread != key0 {
+		t.Fatalf("initial Files opens = %+v, want thread %v", filesPanel.opened, key0)
+	}
+
+	h.click(v, "Thread 1")
+	h.settle(v)
+	if h.shell.drawer.route.Thread != key1 {
+		t.Fatalf("drawer route thread after switch = %v, want %v", h.shell.drawer.route.Thread, key1)
+	}
+	if len(filesPanel.opened) != 2 || filesPanel.opened[1] != (Route{Panel: filesRoute, Thread: key1}) {
+		t.Fatalf("Files opens after switch = %+v, want second open on %v", filesPanel.opened, key1)
+	}
+}
+
+func TestInspectionDrawerClearMissingRespectsLeaveGuard(t *testing.T) {
+	h := newHarness(t)
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	key1 := state.ThreadKey{Endpoint: local, Thread: "thread-1"}
+	filesPanel := &richDrawerPanel{panelPart: panelPart{name: filesRoute}}
+	h.shell.parts.Panels[filesRoute] = filesPanel
+
+	snap := connectedView(manyRows(2)...)
+	snap.Threads = []*state.ThreadView{openThread(key0, "Thread 0"), openThread(key1, "Thread 1")}
+	v := snap.View()
+	h.settle(v)
+	h.click(v, "Thread 1")
+	h.settle(v)
+	h.shell.OpenDrawer(filesRoute)
+	h.settle(v)
+
+	gone1 := openThread(key1, "Thread 1")
+	gone1.Missing = true
+	cleanMissing := connectedView(manyRows(1)...)
+	cleanMissing.Threads = []*state.ThreadView{openThread(key0, "Thread 0"), gone1}
+	h.settle(cleanMissing.View())
+	if h.shell.DrawerOpen() || len(filesPanel.leaveRoutes) != 1 || filesPanel.leaveRoutes[0] != (Route{}) {
+		t.Fatalf("clean clearMissing = (open=%v, leaves=%+v), want closed after one guard", h.shell.DrawerOpen(), filesPanel.leaveRoutes)
+	}
+
+	h.settle(v)
+	h.click(v, "Thread 0")
+	h.settle(v)
+	h.shell.OpenDrawer(filesRoute)
+	h.settle(v)
+	filesPanel.blockLeave = true
+	gone0 := openThread(key0, "Thread 0")
+	gone0.Missing = true
+	dirtyMissing := connectedView(manyRows(2)...)
+	dirtyMissing.Threads = []*state.ThreadView{gone0, openThread(key1, "Thread 1")}
+	h.settle(dirtyMissing.View())
+	if !h.shell.DrawerOpen() || len(filesPanel.leaveRoutes) != 2 || filesPanel.leaveRoutes[1] != (Route{}) {
+		t.Fatalf("dirty clearMissing = (open=%v, leaves=%+v), want open after guard", h.shell.DrawerOpen(), filesPanel.leaveRoutes)
+	}
+}

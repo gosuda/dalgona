@@ -56,6 +56,7 @@ type window struct {
 	transcript  *transcript.Transcript
 	panels      *panel.Panels
 	terminal    windowTerminals
+	files       windowFiles
 	dialogs     *dialogRouter
 	activations chan state.ThreadKey
 	title       string
@@ -69,6 +70,10 @@ type window struct {
 type windowTerminals interface {
 	AttachedSession() (terminalID string, thread state.ThreadKey, ok bool)
 	CloseSessions()
+}
+
+type windowFiles interface {
+	Close()
 }
 
 func newWindow(a *application, id state.WindowID) (*window, error) {
@@ -221,6 +226,7 @@ func (win *window) build() error {
 	win.transcript = views
 	managed := manage.New(win.app.hub)
 	win.terminal = managed.Terminal
+	win.files = managed.Files
 	win.frame = shell.New(shell.Config{
 		Shaper: shaper, Window: win.id, Submit: win.app.owner.Submit, Announce: win.tree.Announce,
 		Clipboard: win.native.Clipboard, Wake: win.w.Invalidate, NewWindow: win.app.newWindow, CloseWindow: win.requestClose,
@@ -278,6 +284,9 @@ func (win *window) loop() error {
 func (win *window) closeSessions() {
 	if win.terminal != nil {
 		win.terminal.CloseSessions()
+	}
+	if win.files != nil {
+		win.files.Close()
 	}
 }
 

@@ -165,6 +165,14 @@ func (s *Shell) openDrawerRoute(r Route, opener event.Tag) {
 	p.Opened(r)
 }
 
+func (s *Shell) syncDrawerThread(target state.ThreadKey) {
+	if !s.drawer.open || s.drawer.panel == nil || s.drawer.route.Thread == target {
+		return
+	}
+	s.drawer.route = Route{Panel: s.drawer.route.Panel, Thread: target}
+	s.drawer.panel.Opened(s.drawer.route)
+}
+
 func (s *Shell) guardDrawerLeave(next Route) bool {
 	guard, ok := s.drawer.panel.(LeaveGuard)
 	return ok && guard.RequestLeave(next)

@@ -66,6 +66,7 @@ func (s *Shell) switchTo(target state.ThreadKey, child, discard bool) {
 	}
 	s.open = target
 	s.menu.open, s.apps.open, s.band.folderOpen = false, false, false
+	s.syncDrawerThread(target)
 	s.submit(state.OpenView{Window: s.window, Thread: target})
 	if from.Thread == "" {
 		return
@@ -112,6 +113,9 @@ func (s *Shell) clearMissing(f frame) {
 	f.endpoint, _ = endpointOf(f.view, s.open.Endpoint)
 	s.notices.local(s.openFailure(f, tv)+". This window closed it.", state.NoticeError)
 	s.submit(state.CloseView{Window: s.window, Thread: s.open})
+	if s.drawer.open && s.drawer.route.Thread == s.open {
+		s.requestCloseDrawer()
+	}
 	s.open, s.back, s.menu.open = state.ThreadKey{}, state.ThreadKey{}, false
 }
 
@@ -147,6 +151,7 @@ func (s *Shell) revertSwitch(p *pendingSwitch, cause error) {
 	s.switching.pending = nil
 	if s.open == p.to {
 		s.open, s.back = p.from, state.ThreadKey{}
+		s.syncDrawerThread(p.from)
 	}
 	text := "The thread did not open, so its queued follow-ups stay with the current thread"
 	if cause != nil {
