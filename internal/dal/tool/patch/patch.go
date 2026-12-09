@@ -58,6 +58,11 @@ func New(style string, opts ...Option) tool.Editor {
 	return Editor{style: canonicalStyle(style), magic: cfg.magic, threadModel: cfg.threadModel}
 }
 
+func (e Editor) WithStyle(style string) tool.Editor {
+	e.style = canonicalStyle(style)
+	return e
+}
+
 func (e Editor) Spec() tool.Spec { return specFor(e.style) }
 
 func (e Editor) Class() tool.Class { return tool.ClassEdit }

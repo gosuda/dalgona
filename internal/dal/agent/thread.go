@@ -363,6 +363,10 @@ func (t *Thread) withProfile(tools []tool.Tool) []tool.Tool {
 	out := make([]tool.Tool, len(tools))
 	for i, item := range tools {
 		if name := item.Spec().Name; name == "patch" || name == "apply_patch" {
+			if ed, ok := item.(patch.Editor); ok {
+				out[i] = ed.WithStyle(t.created.Profile)
+				continue
+			}
 			out[i] = patch.New(t.created.Profile)
 			continue
 		}

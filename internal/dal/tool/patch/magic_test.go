@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -966,5 +967,51 @@ func TestMagicRejectsGluedJSONWithTrailingGarbage(t *testing.T) {
 		if repaired || msg == "" {
 			t.Fatalf("normalizeApplyArguments(%q) = (repaired=%v, msg=%q), want rejection", raw, repaired, msg)
 		}
+	}
+}
+
+func requireEditorStyle(t *testing.T, item tool.Editor, wantStyle Style, wantDesc string) {
+	t.Helper()
+	if got := item.Spec(); got.Name != "patch" || got.Description != wantDesc {
+		t.Fatalf("spec = (%q, %q), want (patch, %q)", got.Name, got.Description, wantDesc)
+	}
+	ed, ok := item.(Editor)
+	if !ok {
+		t.Fatalf("editor %T is not patch.Editor", item)
+	}
+	if prof, named := ed.Profile(); named || prof.Style != string(wantStyle) {
+		t.Fatalf("profile = (%+v, %v), want (%q, false)", prof, named, wantStyle)
+	}
+}
+
+func TestEditorWithStylePreservesMagicConfig(t *testing.T) {
+	env, cwd := editTestEnv(t)
+	writeFixture(t, cwd, "sample.ts", magicSource)
+	completer := &scriptedCompleter{t: t, turns: []scriptedTurn{
+		toolTurn(replaceCall("\tconsole.log(sum);\n", "")),
+		textTurn("DONE"),
+	}}
+	base := New("anchor", WithMagicCompleter(completer), WithThreadModel("test/model"))
+	requireEditorStyle(t, base, Anchor, anchorDescription)
+	baseEd, ok := base.(Editor)
+	if !ok {
+		t.Fatal("New did not return Editor")
+	}
+	switched := baseEd.WithStyle("magic")
+	requireEditorStyle(t, switched, Magic, magicDescription)
+	requireEditorStyle(t, base, Anchor, anchorDescription)
+	plan, err := switched.Plan(t.Context(), tool.Call{ID: "call", Args: magicArgs("# sample.ts\n- Remove `console.log(sum);`.")}, env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := plan.Apply(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(completer.models, []string{"test/model", "test/model"}) {
+		t.Fatalf("completer models = %v, want [test/model test/model]", completer.models)
+	}
+	want := strings.Replace(magicSource, "\tconsole.log(sum);\n", "", 1)
+	if got := readFixture(t, cwd, "sample.ts"); got != want {
+		t.Fatalf("sample.ts = %q, want %q", got, want)
 	}
 }
