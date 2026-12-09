@@ -128,7 +128,12 @@ type Shell struct {
 
 	dock      layout.List
 	panelBody layout.List
-	title     widget.Selectable
+	titleBtn  widget.Clickable
+	titleTip  chrome.Tooltip
+	renaming  bool
+	renameEd  *platform.Editor
+	renameFor state.ThreadKey
+	renameSeq uint64
 	backTo    widget.Clickable
 	skip      widget.Clickable
 	start     widget.Clickable
@@ -241,10 +246,21 @@ func (s *Shell) Layout(gtx layout.Context, fr Frame) bool {
 	s.overlay(gtx, f)
 	s.focus.end(gtx, s.restoreTarget())
 	s.flushAnnouncements()
-	if due := s.channels.announcer.Due(); due.After(gtx.Now) {
+	if due := s.nextWakeup(gtx.Now); due.After(gtx.Now) {
 		gtx.Execute(op.InvalidateCmd{At: due})
 	}
 	return confirmed
+}
+
+func (s *Shell) nextWakeup(now time.Time) time.Time {
+	due := s.channels.announcer.Due()
+	if exp := s.notices.nextExpiry(); !exp.IsZero() && (due.IsZero() || exp.Before(due)) {
+		due = exp
+	}
+	if due.After(now) {
+		return due
+	}
+	return time.Time{}
 }
 
 func (s *Shell) update(gtx layout.Context, f frame) bool {
@@ -257,9 +273,9 @@ func (s *Shell) update(gtx layout.Context, f frame) bool {
 	s.updateHeader(gtx, f)
 	s.updateAppMenu(gtx)
 	s.updateWorkspace(gtx, f)
-	s.notices.update(gtx, s, f)
 	confirmed := s.updateModals(gtx)
 	s.updateKeys(gtx, f)
+	s.notices.update(gtx, s, f)
 	if s.parts.Request != nil && s.parts.Request.FocusReleased() {
 		s.focus.request(s.restoreTarget())
 	}
@@ -271,7 +287,7 @@ func (s *Shell) shellEscape(gtx layout.Context) bool {
 	return owned && readEscape(gtx)
 }
 
-func (s *Shell) menuOpen() bool { return s.menu.open || s.apps.open }
+func (s *Shell) menuOpen() bool { return s.menu.open || s.apps.open || s.band.folderOpen }
 
 func (s *Shell) updateModals(gtx layout.Context) bool {
 	escape := s.shellEscape(gtx)
@@ -291,7 +307,7 @@ func usableComposer(f frame) bool {
 }
 
 func (s *Shell) textInputFocused(gtx layout.Context) bool {
-	return s.composerFocused(gtx) || s.sidebar.filterFocused(gtx) || s.palette.focused(gtx)
+	return s.composerFocused(gtx) || s.sidebar.filterFocused(gtx) || s.palette.focused(gtx) || s.renameFocused(gtx)
 }
 
 func (s *Shell) updateKeys(gtx layout.Context, f frame) {
@@ -386,7 +402,11 @@ func (s *Shell) workspaceColumn(gtx layout.Context, f frame) layout.Dimensions {
 	headerCall, header := chrome.Record(headerGtx, func(gtx layout.Context) layout.Dimensions { return s.header(gtx, f) })
 	dockGtx := gtx
 	dockGtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-header.Size.Y-chrome.Dp(gtx, theme.IdleDockClearance)))}
-	dockCall, dock := chrome.Record(dockGtx, func(gtx layout.Context) layout.Dimensions { return s.dockRegion(gtx, f, f.palette.Canvas) })
+	dockCall, dock := chrome.Record(dockGtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarTop}, func(gtx layout.Context) layout.Dimensions {
+			return s.dockRegion(gtx, f, color.NRGBA{})
+		})
+	})
 	headerCall.Add(gtx.Ops)
 	surface := gtx
 	surface.Constraints = layout.Exact(image.Pt(size.X, max(0, size.Y-header.Size.Y-dock.Size.Y)))
@@ -557,18 +577,37 @@ func (s *Shell) dockRegion(gtx layout.Context, f frame, ground color.NRGBA) layo
 }
 
 func (s *Shell) dockContent(gtx layout.Context, f frame) layout.Dimensions {
-	gtx.Constraints.Min = image.Point{X: gtx.Constraints.Max.X}
 	width := gtx.Constraints.Max.X
-	noticesCall, notices := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return s.notices.layout(gtx, s, f) })
-	requestGtx := gtx
-	requestGtx.Constraints.Max.Y = max(0, gtx.Constraints.Max.Y-notices.Size.Y-s.composerHeight)
+	padX := chrome.Dp(gtx, theme.Space6)
+	if s.sidebar.narrow {
+		padX = chrome.Dp(gtx, theme.Space4)
+	}
+	padTop := chrome.Dp(gtx, theme.Space3)
+	padBottom := chrome.Dp(gtx, theme.Space4)
+	laneW := min(max(0, width-2*padX), chrome.Dp(gtx, theme.TranscriptMaxWidth))
+	laneX := (width - laneW) / 2
+	laneMaxY := max(0, gtx.Constraints.Max.Y-padTop-padBottom)
+	laneGtx := gtx
+	laneGtx.Constraints = layout.Constraints{Min: image.Pt(laneW, 0), Max: image.Pt(laneW, laneMaxY)}
+	noticesCall, notices := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.notices.layout(gtx, s, f) })
+	requestGtx := laneGtx
+	requestGtx.Constraints.Max.Y = max(0, laneMaxY-notices.Size.Y-s.composerHeight)
 	requestCall, request := chrome.Record(requestGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, f, s.parts.Request) })
-	composerCall, composer := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, f, s.parts.Composer) })
+	composerCall, composer := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, f, s.parts.Composer) })
 	s.composerHeight = composer.Size.Y
-	noticesCall.Add(gtx.Ops)
-	chrome.Place(gtx, image.Pt(0, notices.Size.Y), requestCall)
-	chrome.Place(gtx, image.Pt(0, notices.Size.Y+request.Size.Y), composerCall)
-	return layout.Dimensions{Size: image.Pt(width, notices.Size.Y+request.Size.Y+composer.Size.Y)}
+	y := padTop
+	chrome.Place(gtx, image.Pt(laneX, y), noticesCall)
+	y += notices.Size.Y
+	if request.Size.Y > 0 {
+		chrome.Place(gtx, image.Pt(laneX, y), requestCall)
+		y += request.Size.Y
+		if composer.Size.Y > 0 {
+			y += chrome.Dp(gtx, theme.Space3)
+		}
+	}
+	chrome.Place(gtx, image.Pt(laneX, y), composerCall)
+	y += composer.Size.Y + padBottom
+	return layout.Dimensions{Size: image.Pt(width, y)}
 }
 
 func (s *Shell) layoutPart(gtx layout.Context, f frame, w Widget) layout.Dimensions {

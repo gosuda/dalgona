@@ -197,6 +197,7 @@ The phase words display sentence case for the canonical phase tokens `idle`, `co
 A lane header MUST use text roles only, with no lane fill, point, thread hue, or per-endpoint accent.
 The workspace MUST contain the header, transcript, and dock in that order.
 The transcript MUST scroll within its workspace column.
+On wide windows, the dock MUST center notices, request cards, and the composer within `transcriptMaxWidth` with outer padding and a top frosted divider.
 
 At or below `shellStackWidth`, the shell MUST collapse navigation into a slide-over drawer toggled from the header or `Cmd/Ctrl+B`.
 The conversation MUST receive full viewport height by default when the drawer is closed.

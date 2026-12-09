@@ -20,24 +20,26 @@ import (
 const arrivalQueue = 8
 
 type Dock struct {
-	host     Host
-	editor   *platform.Editor
-	key      state.DraftKey
-	bound    bool
-	draft    localDraft
-	pending  pendingSubmit
-	ticket   uint64
-	sent     map[state.ThreadKey][]string
-	recall   recall
-	guard    interruptGuard
-	palette  palette
-	files    completion
-	keywords keywordRequest
-	shell    shellState
-	notice   fieldNotice
-	attach   attachments
-	queue    followUpQueue
-	ui       dockWidgets
+	host      Host
+	editor    *platform.Editor
+	key       state.DraftKey
+	bound     bool
+	draft     localDraft
+	pending   pendingSubmit
+	ticket    uint64
+	sent      map[state.ThreadKey][]string
+	recall    recall
+	guard     interruptGuard
+	palette   palette
+	files     completion
+	keywords  keywordRequest
+	shell     shellState
+	notice    fieldNotice
+	attach    attachments
+	queue     followUpQueue
+	selectors quickSelectors
+	dragOver  bool
+	ui        dockWidgets
 }
 
 type localDraft struct {
@@ -66,12 +68,14 @@ func New(host Host) (*Dock, error) {
 		recall: recall{browsing: -1},
 		shell:  shellState{chipped: map[shellChipKey]bool{}, shown: map[uint64]bool{}},
 		attach: attachments{arrivals: make(chan arrival, arrivalQueue), ctx: pasteCtx, stop: stopPaste, shown: map[string]bool{}, images: map[string]*chipImage{}},
-		queue:  followUpQueue{edit: map[uint64]*clickable{}, remove: map[uint64]*clickable{}},
+		queue:  followUpQueue{steer: map[uint64]*clickable{}, edit: map[uint64]*clickable{}, remove: map[uint64]*clickable{}},
 	}
 	return d, nil
 }
 
 func (d *Dock) FocusTag() event.Tag { return d.editor.Tag() }
+
+func (d *Dock) SetDragging(over bool) { d.dragOver = over }
 
 func (d *Dock) Close() {
 	if d.attach.stop != nil {
@@ -89,6 +93,8 @@ type stateView interface {
 	ShellRuns(key state.DraftKey) []state.ShellRun
 	AcceptsImages(key state.ThreadKey) (accepts, known bool)
 	Prompts(key state.ThreadKey) []string
+	Endpoints() []state.EndpointView
+	Call(id state.CallID) (state.CallView, bool)
 }
 
 type frame struct {
@@ -105,6 +111,7 @@ func (d *Dock) render(gtx layout.Context, env frame) layout.Dimensions {
 	d.adopt(env)
 	d.attach.drain(gtx, d, env)
 	d.handleClicks(gtx, env)
+	d.handleQueueRecall(gtx, env)
 	d.handleEditor(gtx, env)
 	d.observeText(env)
 	d.files.advance(gtx, d, env)
@@ -131,6 +138,7 @@ func (d *Dock) bind(env frame) {
 	d.notice = fieldNotice{}
 	d.files.reset()
 	d.keywords = keywordRequest{}
+	d.selectors.close()
 	d.load(env.view.Draft(key))
 }
 

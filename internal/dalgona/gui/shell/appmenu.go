@@ -141,6 +141,10 @@ func (s *Shell) dismissMenus() {
 		s.apps.open = false
 		s.focus.request(&s.apps.toggle)
 	}
+	if s.band.folderOpen {
+		s.band.folderOpen = false
+		s.focus.request(&s.band.items[bandFolder])
+	}
 }
 
 func (s *Shell) appMenuButton(gtx layout.Context, f frame) layout.Dimensions {

@@ -6,12 +6,14 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"gioui.org/io/key"
 	"gioui.org/io/semantic"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 func TestCommandCardShowsTheVerbatimCommandAndItsEndpoint(t *testing.T) {
@@ -319,5 +321,79 @@ func TestWorkspaceTrustShowsServersAndDefersWithNotNow(t *testing.T) {
 	h.frame(sc)
 	if decisionOf(t, h.onlyAnswer().Result) != "cancel" {
 		t.Fatal("Not now did not send cancel")
+	}
+}
+
+func TestGlobalShortcutApprovesPendingDecisionAndRespectsModal(t *testing.T) {
+	h := newHarness(t)
+	h.modal = true
+	sc := sceneWith(thread(request("r1", methodCommand, 1, commandParams)))
+	h.frame(sc)
+	h.pressMod(key.NameReturn, key.ModShortcut)
+	h.frame(sc)
+	if len(h.submitted) != 0 {
+		t.Fatalf("Mod+Enter approved while modal was open: %v", h.submitted)
+	}
+	h.modal = false
+	h.frame(sc)
+	h.pressMod(key.NameReturn, key.ModShortcut)
+	h.frame(sc)
+	if got := decisionOf(t, h.onlyAnswer().Result); got != "accept" {
+		t.Fatalf("Mod+Enter decided %q, want accept", got)
+	}
+}
+
+func TestOptionalDeclineNoteDeclinesAndSteers(t *testing.T) {
+	h := newHarness(t)
+	sc := sceneWith(thread(request("r1", methodCommand, 1, commandParams)))
+	h.frame(sc)
+	h.frame(sc)
+	h.click(declineToggleLabel, semantic.Button)
+	h.frame(sc)
+	h.frame(sc)
+	h.router.Queue(
+		key.EditEvent{Range: key.Range{Start: 0, End: 0}, Text: "use dry-run instead"},
+		key.SelectionEvent{Start: 19, End: 19},
+	)
+	h.frame(sc)
+	h.click(declineSubmitLabel, semantic.Button)
+	h.frame(sc)
+	if got := decisionOf(t, h.onlyAnswer().Result); got != "decline" {
+		t.Fatalf("decline with note decision = %q, want decline", got)
+	}
+	var steers []state.Steer
+	for _, i := range h.submitted {
+		if s, ok := i.(state.Steer); ok {
+			steers = append(steers, s)
+		}
+	}
+	if len(steers) != 1 || steers[0].Draft.Text != "use dry-run instead" {
+		t.Fatalf("steers = %+v, want note steer", steers)
+	}
+}
+
+func TestDecisionEnterMotionSettlesToZeroIdleFrames(t *testing.T) {
+	h := newHarness(t)
+	sc := sceneWith(thread(request("r1", methodCommand, 1, commandParams)))
+	h.frame(sc)
+	if _, woke := h.router.WakeupTime(); !woke {
+		t.Fatal("fresh decision arrival should animate when Still is false")
+	}
+	h.now = h.now.Add(theme.MotionEnter + 20*time.Millisecond)
+	h.frame(sc)
+	_, _ = h.router.WakeupTime()
+	for i := range 4 {
+		h.frame(sc)
+		if wake, woke := h.router.WakeupTime(); woke {
+			t.Fatalf("settled decision frame %d requested wakeup at %v", i, wake)
+		}
+	}
+	still := newHarness(t)
+	still.still = true
+	still.frame(sc)
+	_, _ = still.router.WakeupTime()
+	still.frame(sc)
+	if wake, woke := still.router.WakeupTime(); woke {
+		t.Fatalf("Still decision arrival requested wakeup at %v", wake)
 	}
 }

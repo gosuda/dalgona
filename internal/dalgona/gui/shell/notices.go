@@ -8,6 +8,7 @@ import (
 	"image"
 	"maps"
 	"slices"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -20,10 +21,11 @@ import (
 )
 
 const (
-	noticeLimit   = 5
-	errorsLabel   = "Errors"
-	statusLabel   = "Status"
-	openThreadAct = "Open thread"
+	noticeLimit       = 5
+	noticeAutoDismiss = 4 * time.Second
+	errorsLabel       = "Errors"
+	statusLabel       = "Status"
+	openThreadAct     = "Open thread"
 )
 
 type noticeAction uint8
@@ -66,6 +68,7 @@ type localNotice struct {
 	id      uint64
 	text    string
 	failure bool
+	expires time.Time
 }
 
 type noticeStack struct {
@@ -88,12 +91,43 @@ func newNoticeStack() noticeStack {
 }
 
 func (n *noticeStack) local(text string, tone state.NoticeTone) {
+	n.addLocal(text, tone == state.NoticeError, time.Time{})
+}
+
+func (n *noticeStack) transient(text string, now time.Time) {
+	expires := time.Time{}
+	if !now.IsZero() {
+		expires = now.Add(noticeAutoDismiss)
+	}
+	n.addLocal(text, false, expires)
+}
+
+func (n *noticeStack) addLocal(text string, failure bool, expires time.Time) {
 	n.serial++
 	n.locals = slices.DeleteFunc(n.locals, func(l localNotice) bool { return l.text == text })
-	n.locals = append(n.locals, localNotice{id: n.serial, text: text, failure: tone == state.NoticeError})
+	n.locals = append(n.locals, localNotice{id: n.serial, text: text, failure: failure, expires: expires})
 	if over := len(n.locals) - noticeLimit; over > 0 {
 		n.locals = slices.Delete(n.locals, 0, over)
 	}
+}
+
+func (n *noticeStack) pruneExpired(now time.Time) {
+	if now.IsZero() {
+		return
+	}
+	n.locals = slices.DeleteFunc(n.locals, func(l localNotice) bool {
+		return !l.expires.IsZero() && !now.Before(l.expires)
+	})
+}
+
+func (n *noticeStack) nextExpiry() time.Time {
+	var soonest time.Time
+	for _, l := range n.locals {
+		if !l.expires.IsZero() && (soonest.IsZero() || l.expires.Before(soonest)) {
+			soonest = l.expires
+		}
+	}
+	return soonest
 }
 
 func (s *Shell) buildNotices(f frame) []noticeEntry {
@@ -315,6 +349,7 @@ func (n *noticeStack) controls(id string) *[actionCount]widget.Clickable {
 }
 
 func (n *noticeStack) update(gtx layout.Context, s *Shell, f frame) {
+	n.pruneExpired(gtx.Now)
 	n.entries = s.buildNotices(f)
 	live := map[string]bool{}
 	for _, e := range n.entries {
@@ -424,8 +459,10 @@ func (n *noticeStack) channel(gtx layout.Context, s *Shell, f frame, failures bo
 func (n *noticeStack) row(gtx layout.Context, s *Shell, f frame, e noticeEntry) layout.Dimensions {
 	p := f.palette
 	st := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Tracking: theme.TrackingBody, Color: p.Text}
+	edge := p.Line
 	if e.failure {
 		st.Color = p.FailedText
+		edge = p.FailedText
 	}
 	c := n.controls(e.id)
 	items := []layout.Widget{func(gtx layout.Context) layout.Dimensions {
@@ -437,6 +474,21 @@ func (n *noticeStack) row(gtx layout.Context, s *Shell, f frame, e noticeEntry) 
 			return s.control(gtx, p, button{click: &c[a], label: actionLabels[a]})
 		})
 	}
-	inset := layout.Inset{Top: logical(theme.Space2), Bottom: logical(theme.Space2), Left: logical(theme.Space6), Right: logical(theme.Space6)}
-	return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions { return wrapRow(gtx, theme.Space3, items...) })
+	outer := layout.Inset{Bottom: logical(theme.Space2)}
+	return outer.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X = gtx.Constraints.Max.X
+		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+			pad := layout.Inset{Top: logical(theme.Space2), Bottom: logical(theme.Space2), Left: logical(theme.Space3), Right: logical(theme.Space3)}
+			return pad.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return wrapRow(gtx, theme.Space3, items...)
+			})
+		})
+		size := image.Pt(gtx.Constraints.Max.X, dims.Size.Y)
+		box := image.Rectangle{Max: size}
+		radius := chrome.Dp(gtx, theme.RadiusControl)
+		chrome.FillRRect(gtx, p.Surface, box, radius)
+		chrome.StrokeRRect(gtx, edge, box, radius, chrome.Dp(gtx, theme.BorderWidth))
+		call.Add(gtx.Ops)
+		return layout.Dimensions{Size: size}
+	})
 }

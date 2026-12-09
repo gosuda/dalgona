@@ -33,27 +33,31 @@ type action struct {
 }
 
 type card struct {
-	key         state.RequestKey
-	params      jsontext.Value
-	details     details
-	base        []action
-	acts        []action
-	sent        bool
-	sentWarning *state.AnswerWarning
-	sentLink    client.Link
-	announced   bool
-	title       int
-	clicks      [4]widget.Clickable
-	retry       widget.Clickable
-	answers     []answer
-	changes     []rpc.FileChange
-	diffs       []fileDiff
-	loaded      bool
-	asked       []rpc.ToolRequestUserInputQuestion
-	triggers    []platform.EditorEventKind
-	locked      string
-	endpoint    string
-	serial      uint64
+	key           state.RequestKey
+	params        jsontext.Value
+	details       details
+	base          []action
+	acts          []action
+	sent          bool
+	sentWarning   *state.AnswerWarning
+	sentLink      client.Link
+	announced     bool
+	title         int
+	clicks        [4]widget.Clickable
+	retry         widget.Clickable
+	declineToggle widget.Clickable
+	declineSend   widget.Clickable
+	declineOpen   bool
+	declineEd     *platform.Editor
+	answers       []answer
+	changes       []rpc.FileChange
+	diffs         []fileDiff
+	loaded        bool
+	asked         []rpc.ToolRequestUserInputQuestion
+	triggers      []platform.EditorEventKind
+	locked        string
+	endpoint      string
+	serial        uint64
 }
 
 func (c *card) refresh(p pending) {

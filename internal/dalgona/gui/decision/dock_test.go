@@ -164,6 +164,7 @@ func (h *harness) anchor(region image.Rectangle, last bool) (string, int) {
 
 func TestDetailsScrollByTheRegisteredSteps(t *testing.T) {
 	h := newHarness(t)
+	h.still = true
 	h.size = image.Pt(720, 600)
 	sc := sceneWith(fileThread([]rpc.FileChange{{Path: "big.txt", Kind: "update", Diff: numberedDiff(200)}}))
 	h.frame(sc)

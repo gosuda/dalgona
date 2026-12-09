@@ -81,6 +81,7 @@ Auxiliary features MUST open compact panels.
 They MUST NOT add permanent dashboard columns.
 The visible thread title MUST use at most two lines.
 Its complete value MUST remain selectable and available to accessibility.
+Activating the header thread title on a connected endpoint MUST allow inline renaming via `thread/name/set`.
 
 The application MUST hold concurrent session state for every configured endpoint.
 Each endpoint session MUST own its phase, retry ladder, subscriptions, requests, budgets, and receipts.
@@ -230,6 +231,7 @@ Rate-limit waiting, elapsed time, and reduced motion MUST follow the design cont
 The band MUST retain model, effort, approval, sandbox, folder, queue, context, and mark in that order.
 It MUST respect `statusHide`, except model MUST remain visible.
 Activating the model MUST open C24.
+Activating the folder item MUST open an anchored location popover showing the full working directory and a Copy path action.
 Activating another status value MUST open a compact details view containing its complete value.
 That view MUST make hidden-by-width values available without widening the shell.
 
@@ -283,6 +285,7 @@ Panel operation errors MUST remain inside their panel unless C24 or C25 specifie
 Composer errors MUST appear beside the field and identify its accessible error description.
 Search progress MUST remain in its panel.
 Pending requests from other threads MUST share one notice with Open thread.
+Transient confirmation banners MUST use bordered surface cards and auto-dismiss via a one-shot timer with zero idle frames.
 
 ## C08: Desktop notifications
 
@@ -305,8 +308,12 @@ The [platform contract](native-platform.md) defines platform delivery and activa
 
 Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue, interrupt guard, recall, and `!` shell entry. The state owner runs each command from a `RunShell` intent and reports it in `ShellRuns`.
 
-The composer MUST retain its visible label, editable field, help line, and action area.
+The composer MUST present a unified rounded surface card with visible placeholder text, an inline footer toolbar, and a compact help line.
 Its primary control MUST retain focus identity while its label changes.
+The inline footer MUST expose quick selectors for model, effort, approval, and sandbox backed by `config/batchWrite`.
+While a turn runs with an empty draft, the primary button MUST become destructive Stop and switch to Steer once input is entered.
+Slash command and file completion popups MUST float above the composer card without shifting the editor vertically.
+Dragging files over the composer MUST highlight its border with the accent color.
 Every editor MUST follow the IME and accessibility rules in [native design](native-design.md).
 Each committed edit MUST be atomic and preserve the accepted scalar sequence under the shared input contract.
 Caret movement, selection, replacement, Backspace, Delete, and word deletion MUST end at extended grapheme boundaries.
@@ -500,8 +507,9 @@ Unsupported or damaged images MUST retain their label and error instead of becom
 
 Status: `internal/dalgona/gui/composer` implements the queue list with Edit and Remove. The shell owns the thread-switch decision.
 
-The queue MUST show each item's first line above the field.
-Each item MUST have Edit and Remove actions.
+The queue MUST show each item's first line tucked at the top of the composer card.
+Each item MUST offer Steer now while running, Edit, and Remove actions.
+Pressing `Mod+ArrowUp` while queued items exist MUST recall the latest follow-up into the editor.
 Edit MUST remove that queued item and place its complete text in the field.
 It MUST reopen the command list when applicable.
 Remove MUST affect only its selected item.
@@ -568,6 +576,9 @@ It MUST NOT promise blanket approval for every future action.
 This native wording intentionally replaces the browser's session terminology.
 
 While a command or file approval owns focus, `y`, `a`, and `n` MUST invoke its corresponding decision.
+Approval cards MUST approve on `Cmd/Ctrl+Enter` when no modal or editor claims Enter.
+Approval cards MUST animate arrival over `motionEnter`, show a details scrollbar, and offer an optional inline decline note.
+Submitting a decline note MUST send the wire `decline` decision and steer the thread with the entered note.
 Escape in those cards MUST cancel and interrupt immediately.
 The composer interrupt guard MUST NOT apply to a focused request.
 Editable fields and active IME composition MUST retain their keys.

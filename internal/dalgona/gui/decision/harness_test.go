@@ -43,6 +43,7 @@ type harness struct {
 	now       time.Time
 	size      image.Point
 	modal     bool
+	still     bool
 	last      scene
 	ime       inputMethod
 	submitted []state.Intent
@@ -66,7 +67,7 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) env() shell.Env {
 	return shell.Env{
-		Theme: theme.Night, Shaper: h.shaper, Window: "w1", Thread: openThread, Modal: h.modal, Clipboard: h.clipboard,
+		Theme: theme.Night, Shaper: h.shaper, Window: "w1", Thread: openThread, Modal: h.modal, Still: h.still, Clipboard: h.clipboard,
 		Wake:     func() { h.woke <- struct{}{} },
 		Submit:   func(i state.Intent) { h.submitted = append(h.submitted, i) },
 		Announce: func(a platform.Announcement) { h.announced = append(h.announced, a) },
@@ -137,7 +138,11 @@ func (h *harness) click(label string, class semantic.ClassOp) {
 }
 
 func (h *harness) press(name key.Name) {
-	h.router.Queue(key.Event{Name: name, State: key.Press}, key.Event{Name: name, State: key.Release})
+	h.pressMod(name, 0)
+}
+
+func (h *harness) pressMod(name key.Name, mods key.Modifiers) {
+	h.router.Queue(key.Event{Name: name, Modifiers: mods, State: key.Press}, key.Event{Name: name, Modifiers: mods, State: key.Release})
 }
 
 func (h *harness) answers() []state.Answer {

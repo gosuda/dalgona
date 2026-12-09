@@ -60,10 +60,13 @@ func (d *Dock) cardFrame(gtx layout.Context, ps paints, f frame, budget int) lay
 	bodyCall, bodyDims := chrome.Record(body, func(gtx layout.Context) layout.Dimensions { return d.layoutDetails(gtx, ps, f) })
 	size := image.Pt(width, 2*pad+head.Size.Y+gap+bodyDims.Size.Y+gap+foot.Size.Y)
 	radius := chrome.Dp(gtx, theme.RadiusCard)
-	chrome.PaintCard(gtx, ps.theme, image.Rectangle{Max: size}, radius)
-	chrome.Place(gtx, image.Pt(pad, pad), headCall)
-	chrome.Place(gtx, image.Pt(pad, pad+head.Size.Y+gap), bodyCall)
-	chrome.Place(gtx, image.Pt(pad, pad+head.Size.Y+gap+bodyDims.Size.Y+gap), footCall)
+	scale := d.enter.Scale(gtx, ps.still)
+	chrome.ScaleAround(gtx, size, scale, func() {
+		chrome.PaintCard(gtx, ps.theme, image.Rectangle{Max: size}, radius)
+		chrome.Place(gtx, image.Pt(pad, pad), headCall)
+		chrome.Place(gtx, image.Pt(pad, pad+head.Size.Y+gap), bodyCall)
+		chrome.Place(gtx, image.Pt(pad, pad+head.Size.Y+gap+bodyDims.Size.Y+gap), footCall)
+	})
 	return layout.Dimensions{Size: size}
 }
 
@@ -115,6 +118,7 @@ func (d *Dock) footer(gtx layout.Context, ps paints, f frame) layout.Dimensions 
 		d.statusLine(ps, f, status),
 		d.retryButton(ps, f),
 		func(gtx layout.Context) layout.Dimensions { return d.actionGrid(gtx, ps, f) },
+		d.declineSection(ps, f),
 		d.unsupportedLine(ps, f.unknown),
 	)
 }
@@ -198,7 +202,7 @@ func (d *Dock) layoutDetails(gtx layout.Context, ps paints, f frame) layout.Dime
 	items := d.detailItems(ps, f)
 	d.items = len(items)
 	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-		return d.details.Layout(gtx, len(items), func(gtx layout.Context, i int) layout.Dimensions {
+		return d.detailsBar.LayoutList(gtx, ps.palette, &d.details, len(items), func(gtx layout.Context, i int) layout.Dimensions {
 			return access.Scrollable(gtx, &d.details, i, items[i])
 		})
 	})

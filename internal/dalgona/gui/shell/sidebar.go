@@ -459,7 +459,7 @@ func (s *Shell) nextWaitingThread(f frame) (state.ThreadKey, bool) {
 func (s *Shell) jumpNextWaiting(f frame) {
 	next, ok := s.nextWaitingThread(f)
 	if !ok {
-		s.notices.local("No threads are waiting for input.", state.NoticeStatus)
+		s.notices.transient("No threads are waiting for input.", s.now)
 		return
 	}
 	if next != s.open {

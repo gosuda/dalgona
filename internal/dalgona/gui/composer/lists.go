@@ -5,6 +5,7 @@ package composer
 import (
 	"image"
 
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -16,6 +17,11 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
+const (
+	choiceRowEstimate = 34
+	choiceVisibleRows = 6
+)
+
 type listRow struct {
 	primary   string
 	secondary string
@@ -25,6 +31,7 @@ type listRow struct {
 type choiceList struct {
 	clicks []widget.Clickable
 	list   layout.List
+	bar    chrome.Scrollbar
 	active int
 }
 
@@ -46,11 +53,13 @@ func (c *choiceList) layout(gtx layout.Context, look dockLook, label string, row
 		c.active = active
 		c.list.ScrollTo(active)
 	}
+	rowH := chrome.Dp(gtx, choiceRowEstimate)
+	peekCap := rowH*choiceVisibleRows + rowH/2
 	gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
-	gtx.Constraints.Max.Y = max(chrome.Dp(gtx, theme.ControlHeight), gtx.Constraints.Max.Y/2)
+	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, max(chrome.Dp(gtx, theme.ControlHeight), peekCap))
 	return chrome.Card(gtx, look.theme, theme.RadiusCard, func(gtx layout.Context) layout.Dimensions {
 		semantic.LabelOp(label).Add(gtx.Ops)
-		return c.list.Layout(gtx, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
+		return c.bar.LayoutList(gtx, look.palette, &c.list, len(rows), func(gtx layout.Context, i int) layout.Dimensions {
 			return access.Scope(gtx, access.Path("suggestions", label), func(gtx layout.Context) layout.Dimensions { return c.row(gtx, look, rows[i], i) })
 		})
 	})
@@ -80,12 +89,16 @@ func (c *choiceList) row(gtx layout.Context, look dockLook, r listRow, i int) la
 			})
 		})
 		size := image.Pt(gtx.Constraints.Max.X, dims.Size.Y)
+		box := image.Rectangle{Max: size}
 		switch {
 		case active:
-			chrome.FillRect(gtx, p.Tone, image.Rectangle{Max: size})
+			chrome.FillRect(gtx, p.Tone, box)
 			chrome.FillRect(gtx, p.Text, image.Rectangle{Max: image.Pt(chrome.Dp(gtx, theme.SelectionBarWidth), size.Y)})
 		case r.reason == "" && c.clicks[i].Hovered():
-			chrome.RowHover(gtx, p, image.Rectangle{Max: size}, 0, false)
+			chrome.RowHover(gtx, p, box, 0, false)
+		}
+		if r.reason == "" {
+			chrome.Cursor(gtx, box, pointer.CursorPointer)
 		}
 		call.Add(gtx.Ops)
 		c.registerChoice(gtx, size, r, i)
