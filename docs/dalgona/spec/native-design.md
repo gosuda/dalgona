@@ -223,7 +223,7 @@ At or above `drawerDockWidth`, Changes, Files, and Terminal MUST dock as a colla
 The right drawer MUST start closed on application startup and MUST NOT persist its open state across restarts.
 Its drag-resizable left edge MUST default to `drawerDefaultWidth`, clamp within `drawerMinWidth` to `drawerMaxWidth`, and preserve `workspaceMinWidth`.
 Drawer width MAY persist alongside the window frame, and drawer slide motion MUST settle within `motionEnter` with zero idle frames.
-Below `drawerDockWidth`, inspection routes MUST open in the centered modal panel shell and transfer seamlessly across `drawerDockWidth` without dropping live state.
+Below `drawerDockWidth`, inspection routes MUST open in the centered modal panel shell and transfer across `drawerDockWidth` without dropping live state.
 Opening them MUST NOT permanently add workspace columns.
 Closing a panel MUST restore the prior transcript position and composer draft.
 

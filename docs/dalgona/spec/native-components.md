@@ -81,7 +81,7 @@ Auxiliary features MUST open compact panels.
 They MUST NOT add permanent dashboard columns.
 At or above `drawerDockWidth`, `Changes`, `Files`, and `Terminal` MUST dock in a collapsible non-modal right inspection drawer toggled from the header or `Cmd/Ctrl+Shift+D`.
 The drawer header MUST offer `Changes`, `Files`, and `Terminal` mode tabs, a subtle active-terminal dot when a PTY stays running, and a `Hide` control.
-Below `drawerDockWidth`, those routes MUST fall back to modal `panel.Frame` and transfer seamlessly across `drawerDockWidth` without losing live PTY or file-edit state.
+Below `drawerDockWidth`, those routes MUST fall back to modal `panel.Frame` and transfer across `drawerDockWidth` without losing live PTY or file-edit state.
 Active text inputs inside the drawer or any panel MUST suppress the global `?` shortcut.
 `Escape` MUST collapse the docked drawer unless a focused attached terminal owns `Escape` or dirty `Files` edits trigger their decision guard.
 The visible thread title MUST use at most two lines.
