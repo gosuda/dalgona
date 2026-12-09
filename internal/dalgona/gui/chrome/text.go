@@ -163,7 +163,7 @@ func shiftLineClusters(line []text.Glyph, step fixed.Int26_6) fixed.Int26_6 {
 	last := len(line) - 1
 	for i := range line {
 		line[i].X += shift
-		if i < last && line[i].Flags&text.FlagClusterBreak != 0 {
+		if i < last && line[i].Flags&text.FlagClusterBreak != 0 && line[i+1].Flags&text.FlagParagraphBreak == 0 {
 			shift += clusterStep(line[i].Flags, step)
 		}
 	}

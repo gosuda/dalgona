@@ -18,6 +18,7 @@ import (
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"golang.org/x/image/math/fixed"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -381,6 +382,75 @@ func TestChromeSurfacesAndKeycapsRenderWithoutIdleFrames(t *testing.T) {
 	for _, want := range []string{"Ctrl+X", "Ctrl+C", "Ctrl+V", "esc"} {
 		if !slices.Contains(labels, want) {
 			t.Errorf("missing keycap semantic label %q among %v", want, labels)
+		}
+	}
+}
+
+func TestOpticalTrackingIgnoresTrailingParagraphBreakGlyph(t *testing.T) {
+	line := paragraphBreakGlyphs()
+	if got := shiftLineClusters(line, fixed.I(2)); got != fixed.I(2) {
+		t.Fatalf("shiftLineClusters with paragraph break = %v, want 2:00", got)
+	}
+	wantGlyphX(t, "shifted", line, [3]fixed.Int26_6{0, fixed.I(12), fixed.I(22)})
+	for _, tc := range []struct {
+		name  string
+		align text.Alignment
+		want  [3]fixed.Int26_6
+	}{
+		{"end", text.End, [3]fixed.Int26_6{-fixed.I(2), fixed.I(10), fixed.I(20)}},
+		{"middle", text.Middle, [3]fixed.Int26_6{-fixed.I(1), fixed.I(11), fixed.I(21)}},
+	} {
+		aligned := paragraphBreakGlyphs()
+		applyLineTracking(aligned, fixed.I(2), tc.align)
+		wantGlyphX(t, tc.name, aligned, tc.want)
+	}
+	r := newRig(t)
+	st := TextStyle{
+		Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeTitle,
+		Leading: theme.LeadingCardTitle, Tracking: 0.2, Color: theme.Night.Palette().Text,
+	}
+	single, _ := r.frame(func(gtx layout.Context) layout.Dimensions { return PaintText(gtx, r.shaper, st, "ab") })
+	multi, _ := r.frame(func(gtx layout.Context) layout.Dimensions { return PaintText(gtx, r.shaper, st, "ab\nab") })
+	if multi.Size.X != single.Size.X {
+		t.Fatalf("multiline tracked width = %d, single line = %d; paragraph break expanded bounds", multi.Size.X, single.Size.X)
+	}
+}
+
+func paragraphBreakGlyphs() []text.Glyph {
+	return []text.Glyph{
+		{X: 0, Advance: fixed.I(10), Flags: text.FlagClusterBreak},
+		{X: fixed.I(10), Advance: fixed.I(10), Flags: text.FlagClusterBreak},
+		{X: fixed.I(20), Advance: 0, Flags: text.FlagClusterBreak | text.FlagLineBreak | text.FlagParagraphBreak},
+	}
+}
+
+func wantGlyphX(t *testing.T, label string, line []text.Glyph, want [3]fixed.Int26_6) {
+	t.Helper()
+	got := [3]fixed.Int26_6{line[0].X, line[1].X, line[2].X}
+	if got != want {
+		t.Fatalf("%s glyph X = %v, want %v", label, got, want)
+	}
+}
+
+func TestFrostedBarTopPlacesSheenBelowBorder(t *testing.T) {
+	if got := barSheenY(BarTop, 2); got != 2 {
+		t.Fatalf("barSheenY(BarTop, 2) = %d, want 2", got)
+	}
+	if got := barSheenY(BarBottom, 2); got != 0 {
+		t.Fatalf("barSheenY(BarBottom, 2) = %d, want 0", got)
+	}
+	if got := barSheenY(BarNone, 2); got != 0 {
+		t.Fatalf("barSheenY(BarNone, 2) = %d, want 0", got)
+	}
+	r := newRig(t)
+	for _, edge := range []BarEdge{BarTop, BarBottom, BarNone} {
+		dims, woke := r.frame(func(gtx layout.Context) layout.Dimensions {
+			return FrostedBar(gtx, BarStyle{Theme: theme.Night, Edge: edge}, func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(120, 24)}
+			})
+		})
+		if dims.Size != image.Pt(120, 24) || woke {
+			t.Fatalf("FrostedBar edge=%d size=%v woke=%v, want (120,24) false", edge, dims.Size, woke)
 		}
 	}
 }

@@ -121,18 +121,32 @@ func Card(gtx layout.Context, name theme.Name, radius theme.Dp, w layout.Widget)
 	return dims
 }
 
+func barSheenY(edge BarEdge, border int) int {
+	if edge == BarTop {
+		return border
+	}
+	return 0
+}
+
+func paintBarSheen(gtx layout.Context, st BarStyle, size image.Point, border int) {
+	if OpaqueChrome(st.Theme, st.Opaque) {
+		return
+	}
+	sheen := topHighlight(st.Theme, st.Theme.Palette())
+	y := barSheenY(st.Edge, border)
+	if sheen.A > 0 && size.Y > y {
+		Rule(gtx, sheen, size.X, y)
+	}
+}
+
 func FrostedBar(gtx layout.Context, st BarStyle, w layout.Widget) layout.Dimensions {
 	call, dims := Record(gtx, w)
 	p := st.Theme.Palette()
 	bounds := image.Rectangle{Max: dims.Size}
-	FillRect(gtx, FrostedFill(st.Theme, st.Opaque), bounds)
-	if !OpaqueChrome(st.Theme, st.Opaque) {
-		if sheen := topHighlight(st.Theme, p); sheen.A > 0 && dims.Size.Y > 0 {
-			Rule(gtx, sheen, dims.Size.X, 0)
-		}
-	}
-	call.Add(gtx.Ops)
 	border := Dp(gtx, theme.BorderWidth)
+	FillRect(gtx, FrostedFill(st.Theme, st.Opaque), bounds)
+	paintBarSheen(gtx, st, dims.Size, border)
+	call.Add(gtx.Ops)
 	switch st.Edge {
 	case BarTop:
 		Rule(gtx, p.Line, dims.Size.X, 0)
