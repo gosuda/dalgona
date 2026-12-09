@@ -13,6 +13,7 @@ import Composer from "#lib/components/Composer.svelte";
 import KeywordText from "#lib/components/KeywordText.svelte";
 import Panel from "#lib/components/panels/Panel.svelte";
 import QuestionCard from "#lib/components/QuestionCard.svelte";
+import SlashMenu from "#lib/components/SlashMenu.svelte";
 import type {
 	ApprovalRequest,
 	FileMatch,
@@ -477,7 +478,7 @@ describe("IME composition Escape", () => {
 		document.body.append(node);
 		const onOpen = vi.fn();
 		const onClose = vi.fn();
-		render(CommandPalette, {
+		render(SlashMenu, {
 			props: {
 				id: "palette-ime",
 				field: node,
@@ -505,6 +506,36 @@ describe("IME composition Escape", () => {
 		await fireEvent.keyDown(node, { key: "ArrowDown" });
 		await fireEvent.keyDown(node, { key: "Enter" });
 		expect(onOpen).toHaveBeenCalledWith("settings");
+	});
+
+	test("global command palette ignores Enter and Escape during IME composition", async () => {
+		const onClose = vi.fn();
+		const onAction = vi.fn();
+		render(CommandPalette, {
+			props: {
+				open: true,
+				connected: true,
+				activeThreadId: "t-1",
+				running: false,
+				threads: [],
+				waitingThreadIds: new Set<string>(),
+				completedThreadIds: new Set<string>(),
+				onClose,
+				onAction,
+				onSelectThread: vi.fn(),
+			},
+		});
+		await tick();
+		const input = screen.getByRole("combobox", { name: "Command palette" });
+		await fireEvent.compositionStart(input);
+		await fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+		await fireEvent.keyDown(input, { key: "Escape", keyCode: 229 });
+		expect(onAction).not.toHaveBeenCalled();
+		expect(onClose).not.toHaveBeenCalled();
+		await fireEvent.compositionEnd(input);
+		await fireEvent.keyUp(input, { key: "Escape" });
+		await fireEvent.keyDown(input, { key: "Escape" });
+		expect(onClose).toHaveBeenCalledOnce();
 	});
 
 	test("panel ignores Escape and cancel while an IME composition runs", async () => {

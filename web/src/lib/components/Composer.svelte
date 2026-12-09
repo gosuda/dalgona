@@ -20,9 +20,9 @@ import {
 	slashCommands,
 } from "#lib/commands.ts";
 import AttachmentChips from "#lib/components/AttachmentChips.svelte";
-import CommandPalette from "#lib/components/CommandPalette.svelte";
 import CompletionList from "#lib/components/CompletionList.svelte";
 import FollowupQueue from "#lib/components/FollowupQueue.svelte";
+import SlashMenu from "#lib/components/SlashMenu.svelte";
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
@@ -599,7 +599,7 @@ function onKeydown(event: KeyboardEvent): void {
 			onclick={(event) => syncCaret(event.currentTarget)}
 		></textarea>
 		{#if paletteOpen}
-			<CommandPalette
+			<SlashMenu
 				id={paletteId}
 				field={textarea}
 				query={commandQuery ?? ""}

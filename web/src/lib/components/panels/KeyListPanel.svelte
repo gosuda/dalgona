@@ -34,6 +34,8 @@ const groups: readonly KeyGroup[] = [
 	{
 		title: "Commands and panels",
 		rows: [
+			{ keys: "Cmd/Ctrl+K", action: "Open the command palette" },
+			{ keys: "Cmd/Ctrl+B", action: "Collapse or restore the sidebar" },
 			{ keys: "ArrowUp, ArrowDown", action: "Move in the command list" },
 			{ keys: "Enter, Tab", action: "Open the highlighted command" },
 			{ keys: "Escape", action: "Close the command list or a panel" },

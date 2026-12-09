@@ -578,6 +578,9 @@ That submit MUST show `No command named /<name>. Start with // to send a message
 | `/review` | review | Review changes |
 | `/help` | keys | Show keys |
 
+Pressing `Cmd/Ctrl+K` MUST toggle the global command palette without entrance animation.
+The global command palette MUST fuzzy-match Commands and Threads, highlight matched characters, and display shortcut keycaps.
+A command whose active-thread, idle-thread, or connection precondition is unmet MUST show its precondition label and MUST NOT run.
 Pressing `?` while no field has focus MUST open the key list.
 Escape MUST close a panel and MUST return focus to the element that opened it.
 When the opener of a panel is gone, disabled, or the page body, closing the panel MUST move focus to the message field.

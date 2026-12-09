@@ -1680,4 +1680,36 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 		expect(row?.textContent).toContain("Subagent waiting");
 		session.stop();
 	});
+
+	test("Cmd/Ctrl+K toggles the global command palette and executes commands and thread switches", async () => {
+		const { session } = connectedSession();
+		session.threads = [
+			{ ...threadSummary("idle", []), id: "thread-1", title: "Current task" },
+			{ ...threadSummary("idle", []), id: "thread-2", title: "Target task" },
+		];
+		const select = vi
+			.spyOn(session, "selectThread")
+			.mockResolvedValue(undefined);
+		render(App, { props: { session } });
+
+		await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+		await tick();
+		expect(openDialogs()).toBe(1);
+		const input = screen.getByRole("combobox", { name: "Command palette" });
+		await fireEvent.input(input, { target: { value: "target task" } });
+		await tick();
+		await fireEvent.keyDown(input, { key: "Enter" });
+		await tick();
+
+		expect(openDialogs()).toBe(0);
+		expect(select).toHaveBeenCalledWith("thread-2");
+
+		await fireEvent.keyDown(window, { key: "k", metaKey: true });
+		await tick();
+		expect(openDialogs()).toBe(1);
+		await fireEvent.keyDown(window, { key: "k", metaKey: true });
+		await tick();
+		expect(openDialogs()).toBe(0);
+		session.stop();
+	});
 });

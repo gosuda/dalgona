@@ -1,6 +1,7 @@
 <script lang="ts">
 import { MediaQuery } from "svelte/reactivity";
 import ApprovalCard from "#lib/components/ApprovalCard.svelte";
+import CommandPalette from "#lib/components/CommandPalette.svelte";
 import Composer from "#lib/components/Composer.svelte";
 import NoticeStack from "#lib/components/NoticeStack.svelte";
 import KeyListPanel from "#lib/components/panels/KeyListPanel.svelte";
@@ -21,6 +22,7 @@ import {
 	stateWords,
 	threadTitle,
 } from "#lib/labels.ts";
+import type { PaletteAction } from "#lib/palette.ts";
 import { isQuestionRequest } from "#lib/question.ts";
 import { requestsElsewhere } from "#lib/reducer.ts";
 import type { Session } from "#lib/session.svelte.ts";
@@ -35,6 +37,7 @@ let { session }: Props = $props();
 const narrowViewport = new MediaQuery("(max-width: 52rem)");
 let sidebarOpen = $state(true);
 let drawerOpen = $state(false);
+let paletteOpen = $state(false);
 let sidebarTrigger = $state<HTMLButtonElement>();
 let dockHeight = $state(0);
 let announcement = $state("");
@@ -142,8 +145,53 @@ function startSidebarThread(): void {
 	void session.createThread();
 }
 
+function runPaletteAction(action: PaletteAction): void {
+	switch (action.kind) {
+		case "panel":
+			session.openPanel(action.panel);
+			return;
+		case "toggleSidebar":
+			toggleSidebar();
+			return;
+		case "searchTranscript":
+			window.dispatchEvent(
+				new KeyboardEvent("keydown", {
+					key: "f",
+					ctrlKey: true,
+					bubbles: true,
+				}),
+			);
+			return;
+		case "toggleFilesDrawer":
+			window.dispatchEvent(
+				new KeyboardEvent("keydown", {
+					key: "d",
+					ctrlKey: true,
+					shiftKey: true,
+					bubbles: true,
+				}),
+			);
+			return;
+	}
+}
+
 function onWindowKeydown(event: KeyboardEvent): void {
 	if (event.defaultPrevented || isImeKey(event)) return;
+	if (
+		(event.metaKey || event.ctrlKey) &&
+		!event.altKey &&
+		!event.shiftKey &&
+		event.key.toLowerCase() === "k"
+	) {
+		event.preventDefault();
+		if (paletteOpen) {
+			paletteOpen = false;
+			return;
+		}
+		if (session.panel !== null) session.closePanel();
+		paletteOpen = true;
+		return;
+	}
 	if (
 		(event.metaKey || event.ctrlKey) &&
 		!event.altKey &&
@@ -154,14 +202,20 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		toggleSidebar();
 		return;
 	}
-	if (event.key === "Escape" && drawerOpen && session.panel === null) {
+	if (
+		event.key === "Escape" &&
+		drawerOpen &&
+		session.panel === null &&
+		!paletteOpen
+	) {
 		event.preventDefault();
 		closeDrawer(true);
 		return;
 	}
 	if (event.key !== "?") return;
 	if (event.ctrlKey || event.metaKey || event.altKey) return;
-	if (session.panel !== null || isTyping(document.activeElement)) return;
+	if (session.panel !== null || paletteOpen || isTyping(document.activeElement))
+		return;
 	session.openPanel("keys");
 }
 </script>
@@ -228,9 +282,19 @@ function onWindowKeydown(event: KeyboardEvent): void {
 					startedAtMs={session.transcript.turnStartedAtMs}
 					retryRemainingMs={session.retryRemainingMs}
 					tick={session.transcriptRevision}
-					point={session.running && session.currentRequest === null && session.panel === null}
+					point={session.running && session.currentRequest === null && session.panel === null && !paletteOpen}
 				/>
 			</div>
+			<button
+				type="button"
+				class="quiet palette-trigger"
+				aria-haspopup="dialog"
+				title="Command palette (Ctrl+K)"
+				onclick={() => {
+					if (session.panel !== null) session.closePanel();
+					paletteOpen = true;
+				}}
+			>Commands</button>
 			<StatusBand
 				status={session.status}
 				models={session.models}
@@ -267,7 +331,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			retryRemainingMs={session.retryRemainingMs}
 			reviewNote={session.reviewNote}
 			onAnnounce={(text) => (announcement = text)}
-			panelOpen={session.panel !== null}
+			panelOpen={session.panel !== null || paletteOpen}
 		/>
 
 		<div class="dock" class:deciding={session.currentRequest !== null} bind:clientHeight={dockHeight}>
@@ -304,7 +368,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			<Composer
 				threadOpen={session.activeThreadId !== null}
 				deciding={session.currentRequest !== null}
-				panelOpen={session.panel !== null}
+				panelOpen={session.panel !== null || paletteOpen}
 				disabled={session.connection !== "connected" || session.activeThreadId === null || session.loadingTranscript}
 				running={session.running}
 				followups={session.queuedFollowups}
@@ -328,6 +392,18 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	</main>
 </div>
 
+<CommandPalette
+	open={paletteOpen}
+	connected={session.connection === "connected"}
+	activeThreadId={session.activeThreadId}
+	running={session.running}
+	threads={session.threads}
+	waitingThreadIds={waitingThreadIds}
+	completedThreadIds={session.completedThreadIds}
+	onClose={() => (paletteOpen = false)}
+	onAction={runPaletteAction}
+	onSelectThread={selectSidebarThread}
+/>
 <KeyListPanel open={session.panel === "keys"} onClose={() => session.closePanel()} />
 <LoginPanel {session} open={session.panel === "login"} onClose={() => session.closePanel()} />
 <ModelPanel {session} open={session.panel === "model"} onClose={() => session.closePanel()} />
