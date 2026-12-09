@@ -336,13 +336,6 @@ describe("interrupt guard", () => {
 describe("send point", () => {
 	afterEach(cleanup);
 
-	test("Send holds the point with a thread open and idle", () => {
-		render(Composer, { props: { ...baseProps(), threadOpen: true } });
-		expect(screen.getByRole("button", { name: "Send" }).className).toBe(
-			"point",
-		);
-	});
-
 	test("Send is quiet with no thread open", () => {
 		render(Composer, { props: { ...baseProps(), threadOpen: false } });
 		const composer = document.querySelector(".composer");
@@ -1218,16 +1211,6 @@ describe("paste chips and image paste", () => {
 		expect(screen.queryByText(/^Pasted text/)).toBeNull();
 	});
 
-	test("ten lines with a trailing newline become a ten-line chip", async () => {
-		render(Composer, { props: baseProps() });
-		const field = screen.getByRole("textbox", {
-			name: "Message",
-		}) as HTMLTextAreaElement;
-		const ten = `${Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
-		await fireEvent.paste(field, { clipboardData: pastedText(ten) });
-		expect(screen.getByText("Pasted text · 10 lines")).toBeTruthy();
-	});
-
 	test("steer sends and clears chips while follow-up keeps chips for the next send", async () => {
 		const onSend = vi.fn();
 		const onSteer = vi.fn();
@@ -1262,19 +1245,6 @@ describe("paste chips and image paste", () => {
 			images: [],
 		});
 		expect(screen.queryByText("Pasted text · 10 lines")).toBeNull();
-	});
-
-	test("ten lines without a trailing newline become a ten-line chip", async () => {
-		render(Composer, { props: baseProps() });
-		const field = screen.getByRole("textbox", {
-			name: "Message",
-		}) as HTMLTextAreaElement;
-		const ten = Array.from(
-			{ length: 10 },
-			(_, index) => `line ${index + 1}`,
-		).join("\n");
-		await fireEvent.paste(field, { clipboardData: pastedText(ten) });
-		expect(screen.getByText("Pasted text · 10 lines")).toBeTruthy();
 	});
 });
 

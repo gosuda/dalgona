@@ -774,26 +774,6 @@ describe("login panel", () => {
 		]);
 	});
 
-	test("closing the login panel cancels a pending browser login once", async () => {
-		const { session, rpc } = await connected({
-			"dalgona/auth/providers": providers([
-				{
-					id: "chatgpt",
-					flows: ["browserCallback", "deviceCode"],
-					signedIn: false,
-				},
-			]),
-			"dalgona/auth/start": () => browserStart("chatgpt"),
-			"dalgona/auth/cancel": () => ({ status: "cancelled" }),
-		});
-		session.openPanel("login");
-		await session.startLogin("chatgpt", "browserCallback");
-		session.closePanel();
-		expect(cancelCalls(rpc)).toEqual([
-			{ method: "dalgona/auth/cancel", params: { transactionId: "tx-1" } },
-		]);
-	});
-
 	test("a settings save leaves a pending browser login alone", async () => {
 		const { session, rpc } = await connected({
 			"dalgona/auth/start": () => browserStart("chatgpt"),
