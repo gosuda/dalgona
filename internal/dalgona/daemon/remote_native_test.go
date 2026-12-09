@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -32,7 +32,7 @@ type progressClient struct {
 }
 
 func (c progressClient) Notification(method string, params jsontext.Value) {
-	if method == "dalgona/remote/progress" {
+	if method == rpc.MethodRemoteProgress {
 		c.progress <- string(params)
 	}
 }
@@ -52,8 +52,8 @@ func progressPeer(t *testing.T, store *journal.Store, runners map[string]config.
 	services := registry.New(registry.Options{Build: func(context.Context, config.RunnerSpec) (sandboxsvc.Service, error) {
 		return fake.New(), nil
 	}})
-	daemon := &battery.Daemon{Remote: remote.Options{Config: config.Config{Home: home, Runners: runners}, Journal: store, Services: services}}
-	extensions := remoteExtensions(daemon)
+	batteries := &battery.Daemon{Remote: remote.Options{Config: config.Config{Home: home, Runners: runners}, Journal: store, Services: services}}
+	extensions := remoteExtensions(batteries)
 	extensions[methodTestProgress] = func(ctx context.Context, _ jsontext.Value) (jsontext.Value, error) {
 		sink := progressSink(ctx, "op-7")
 		total := uint64(3)
@@ -106,13 +106,13 @@ func boundThread(t *testing.T, store *journal.Store, id, boxID string, more ...e
 	}
 }
 
-func requireFailedPull(t *testing.T, peer *rpc.Conn, call remoteCall) {
+func requireFailedPull(t *testing.T, peer *rpc.Conn, call rpc.RemotePullParams) {
 	t.Helper()
 	var pulled struct {
 		ExitCode     *int      `json:"exitCode"`
 		ChangedPaths *[]string `json:"changedPaths"`
 	}
-	if err := peer.Call(t.Context(), methodRemotePull, call, &pulled); err != nil {
+	if err := peer.Call(t.Context(), rpc.MethodRemotePull, call, &pulled); err != nil {
 		t.Fatalf("pull %+v: %v", call, err)
 	}
 	if pulled.ExitCode == nil || *pulled.ExitCode != 1 || pulled.ChangedPaths == nil || len(*pulled.ChangedPaths) != 0 {
@@ -140,8 +140,8 @@ func TestNativePullProgressIsOrderedAndKeyedByOperation(t *testing.T) {
 	peer, handler := progressPeer(t, store, nil)
 
 	operation := rpc.NewOperationID()
-	requireFailedPull(t, peer, remoteCall{ThreadID: "thread-a"})
-	requireFailedPull(t, peer, remoteCall{ThreadID: "thread-a", OperationID: operation})
+	requireFailedPull(t, peer, rpc.RemotePullParams{ThreadID: "thread-a"})
+	requireFailedPull(t, peer, rpc.RemotePullParams{ThreadID: "thread-a", OperationID: operation})
 	start := time.Now()
 	if err := peer.Call(t.Context(), methodTestProgress, nil, nil); err != nil {
 		t.Fatalf("scripted progress: %v", err)
@@ -180,7 +180,7 @@ func openRemoteJournal(t *testing.T) *journal.Store {
 	return store
 }
 
-func requireRemoteKind(t *testing.T, peer *rpc.Conn, method string, call remoteCall, kind rpc.ErrorKind) rpc.ErrorData {
+func requireRemoteKind(t *testing.T, peer *rpc.Conn, method string, call any, kind rpc.ErrorKind) rpc.ErrorData {
 	t.Helper()
 	err := peer.Call(t.Context(), method, call, nil)
 	data, native := rpc.ErrorDataOf(err)
@@ -190,19 +190,7 @@ func requireRemoteKind(t *testing.T, peer *rpc.Conn, method string, call remoteC
 	return data
 }
 
-type statusWire struct {
-	Runners []struct {
-		Name string `json:"name"`
-	} `json:"runners"`
-	Bindings []struct {
-		ThreadID string `json:"threadId"`
-		State    string `json:"state"`
-	} `json:"bindings"`
-	LedgerRevision string `json:"ledgerRevision"`
-	NextCursor     string `json:"nextCursor"`
-}
-
-func (s statusWire) names() []string {
+func statusNames(s rpc.RemoteStatusResult) []string {
 	names := make([]string, 0, len(s.Runners)+len(s.Bindings))
 	for _, r := range s.Runners {
 		names = append(names, r.Name)
@@ -213,10 +201,10 @@ func (s statusWire) names() []string {
 	return names
 }
 
-func remoteStatus(t *testing.T, peer *rpc.Conn, call remoteCall) statusWire {
+func remoteStatus(t *testing.T, peer *rpc.Conn, call rpc.RemoteStatusParams) rpc.RemoteStatusResult {
 	t.Helper()
-	var got statusWire
-	if err := peer.Call(t.Context(), methodRemoteStatus, call, &got); err != nil {
+	var got rpc.RemoteStatusResult
+	if err := peer.Call(t.Context(), rpc.MethodRemoteStatus, call, &got); err != nil {
 		t.Fatalf("status %+v: %v", call, err)
 	}
 	return got
@@ -239,33 +227,33 @@ func statusInventory(t *testing.T) (*rpc.Conn, *journal.Store, []string) {
 
 func TestNativeStatusPagesBothCollectionsWithinTheLimits(t *testing.T) {
 	peer, _, inventory := statusInventory(t)
-	first := remoteStatus(t, peer, remoteCall{})
-	if !slices.Equal(first.names(), inventory[:100]) || first.NextCursor == "" {
-		t.Fatalf("default page = %d records %q, cursor %q; want the first 100 records and a cursor", len(first.names()), first.names(), first.NextCursor)
+	first := remoteStatus(t, peer, rpc.RemoteStatusParams{})
+	if !slices.Equal(statusNames(first), inventory[:100]) || first.NextCursor == "" {
+		t.Fatalf("default page = %d records %q, cursor %q; want the first 100 records and a cursor", len(statusNames(first)), statusNames(first), first.NextCursor)
 	}
-	rest := remoteStatus(t, peer, remoteCall{Cursor: first.NextCursor})
-	if !slices.Equal(rest.names(), []string{"r099", "r100", "thread-a=bound"}) || rest.NextCursor != "" {
-		t.Fatalf("second page = %q, cursor %q; want the last two runners, the binding and no cursor", rest.names(), rest.NextCursor)
+	rest := remoteStatus(t, peer, rpc.RemoteStatusParams{Cursor: first.NextCursor})
+	if !slices.Equal(statusNames(rest), []string{"r099", "r100", "thread-a=bound"}) || rest.NextCursor != "" {
+		t.Fatalf("second page = %q, cursor %q; want the last two runners, the binding and no cursor", statusNames(rest), rest.NextCursor)
 	}
-	whole := remoteStatus(t, peer, remoteCall{Limit: 500})
-	if !slices.Equal(whole.names(), inventory) || whole.NextCursor != "" {
-		t.Fatalf("limit 500 page = %d records, cursor %q; want all 103 records and no cursor", len(whole.names()), whole.NextCursor)
+	whole := remoteStatus(t, peer, rpc.RemoteStatusParams{Limit: 500})
+	if !slices.Equal(statusNames(whole), inventory) || whole.NextCursor != "" {
+		t.Fatalf("limit 500 page = %d records, cursor %q; want all 103 records and no cursor", len(statusNames(whole)), whole.NextCursor)
 	}
 	for _, limit := range []int{501, -1} {
-		requireRemoteKind(t, peer, methodRemoteStatus, remoteCall{Limit: limit}, rpc.ErrorInvalidParams)
+		requireRemoteKind(t, peer, rpc.MethodRemoteStatus, rpc.RemoteStatusParams{Limit: limit}, rpc.ErrorInvalidParams)
 	}
-	requireRemoteKind(t, peer, methodRemoteStatus, remoteCall{ThreadID: "thread-none"}, rpc.ErrorNotFound)
+	requireRemoteKind(t, peer, rpc.MethodRemoteStatus, rpc.RemoteStatusParams{ThreadID: "thread-none"}, rpc.ErrorNotFound)
 }
 
 func TestNativeStatusRefusesACursorFromAnotherLedgerRevision(t *testing.T) {
 	peer, store, _ := statusInventory(t)
-	first := remoteStatus(t, peer, remoteCall{})
+	first := remoteStatus(t, peer, rpc.RemoteStatusParams{})
 	boundThread(t, store, "thread-b", "box-b", event.ThreadArchived{Archived: true})
-	current := remoteStatus(t, peer, remoteCall{Limit: 1})
+	current := remoteStatus(t, peer, rpc.RemoteStatusParams{Limit: 1})
 	if first.LedgerRevision == "" || current.LedgerRevision == first.LedgerRevision {
 		t.Fatalf("ledger revision went from %q to %q after a box became a candidate, want two distinct revisions", first.LedgerRevision, current.LedgerRevision)
 	}
-	stale := requireRemoteKind(t, peer, methodRemoteStatus, remoteCall{Cursor: first.NextCursor}, rpc.ErrorStaleRevision)
+	stale := requireRemoteKind(t, peer, rpc.MethodRemoteStatus, rpc.RemoteStatusParams{Cursor: first.NextCursor}, rpc.ErrorStaleRevision)
 	if stale.CurrentRevision != current.LedgerRevision {
 		t.Fatalf("stale cursor reported revision %q, want %q", stale.CurrentRevision, current.LedgerRevision)
 	}
@@ -298,7 +286,7 @@ func TestStatusOffsetReadsOnlyACursorOfTheCurrentRevision(t *testing.T) {
 	}
 }
 
-func pageNames(page remoteStatusResult) ([]string, []string) {
+func pageNames(page rpc.RemoteStatusResult) ([]string, []string) {
 	runners := []string{}
 	for _, r := range page.Runners {
 		runners = append(runners, r.Name)
@@ -341,20 +329,10 @@ func TestStatusPageCutsAcrossRunnersAndBindings(t *testing.T) {
 	}
 }
 
-type gcWire struct {
-	Candidates []struct {
-		BoxID     string   `json:"boxId"`
-		Service   string   `json:"service"`
-		ThreadIDs []string `json:"threadIds"`
-	} `json:"candidates"`
-	Destroyed       []string `json:"destroyed"`
-	PreviewRevision string   `json:"previewRevision"`
-}
-
-func requireGCPreview(t *testing.T, peer *rpc.Conn) gcWire {
+func requireGCPreview(t *testing.T, peer *rpc.Conn) rpc.RemoteGCResult {
 	t.Helper()
-	var preview gcWire
-	if err := peer.Call(t.Context(), methodRemoteGC, remoteCall{}, &preview); err != nil {
+	var preview rpc.RemoteGCResult
+	if err := peer.Call(t.Context(), rpc.MethodRemoteGC, rpc.RemoteGCParams{}, &preview); err != nil {
 		t.Fatalf("gc preview: %v", err)
 	}
 	if len(preview.Candidates) != 1 || preview.Candidates[0].BoxID != "box-b" || preview.Candidates[0].Service != "fake" ||
@@ -370,7 +348,7 @@ func TestNativeGCRefusesAStalePreviewRevisionBeforeDestruction(t *testing.T) {
 	peer, _ := progressPeer(t, store, map[string]config.RunnerSpec{"box": {Service: "fake"}})
 
 	preview := requireGCPreview(t, peer)
-	stale := requireRemoteKind(t, peer, methodRemoteGC, remoteCall{Yes: true, PreviewRevision: "0000"}, rpc.ErrorStaleRevision)
+	stale := requireRemoteKind(t, peer, rpc.MethodRemoteGC, rpc.RemoteGCParams{Yes: true, PreviewRevision: "0000"}, rpc.ErrorStaleRevision)
 	if stale.CurrentRevision != preview.PreviewRevision {
 		t.Fatalf("stale confirmation reported revision %q, want the preview revision %q", stale.CurrentRevision, preview.PreviewRevision)
 	}

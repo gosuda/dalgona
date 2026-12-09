@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -15,26 +15,10 @@ import (
 )
 
 const (
-	methodReportingRead    = "dalgona/reporting/read"
-	methodReportingEnable  = "dalgona/reporting/enable"
-	methodReportingDisable = "dalgona/reporting/disable"
-	reportingConfirmation  = "yes"
-	stageConsent           = "consent"
-	stageConfig            = "config"
+	reportingConfirmation = "yes"
+	stageConsent          = "consent"
+	stageConfig           = "config"
 )
-
-var reportingDisabled = jsontext.Value(`{"enabled":false,"queuedReportsDeleted":true,"publishedIssuesDeleted":false}`)
-
-type reportingView struct {
-	method     string
-	enabled    bool
-	available  bool
-	inspection report.Inspection
-}
-
-type reportingConsent struct {
-	inspection report.Inspection
-}
 
 type enableRequest struct {
 	method       string
@@ -43,7 +27,7 @@ type enableRequest struct {
 }
 
 func reportingExtensions() map[string]rpcserver.Extension {
-	return map[string]rpcserver.Extension{methodReportingRead: readReporting}
+	return map[string]rpcserver.Extension{rpc.MethodReportingRead: readReporting}
 }
 
 func reportingOperations(reloadReporter func()) map[string]rpcserver.Extension {
@@ -56,16 +40,16 @@ func reportingOperations(reloadReporter func()) map[string]rpcserver.Extension {
 		}
 	}
 	return map[string]rpcserver.Extension{
-		methodReportingEnable: serialize(func(_ context.Context, params jsontext.Value) (jsontext.Value, error) {
+		rpc.MethodReportingEnable: serialize(func(_ context.Context, params jsontext.Value) (jsontext.Value, error) {
 			return enableReporting(params, reloadReporter)
 		}),
-		methodReportingDisable: serialize(func(context.Context, jsontext.Value) (jsontext.Value, error) {
+		rpc.MethodReportingDisable: serialize(func(context.Context, jsontext.Value) (jsontext.Value, error) {
 			return disableReporting(reloadReporter)
 		}),
 	}
 }
 
-func liveReporterOpener(notice io.Writer) func(context.Context, string) (*report.Reporter, error) {
+func LiveReporterOpener(notice io.Writer) func(context.Context, string) (*report.Reporter, error) {
 	return func(ctx context.Context, home string) (*report.Reporter, error) {
 		cfg, err := config.Load(config.ProductDalgona, "", config.Flags{})
 		if err != nil {
@@ -104,11 +88,17 @@ func readReporting(_ context.Context, params jsontext.Value) (jsontext.Value, er
 		return nil, rpc.NativeKind(rpc.ErrorInvalidParams)
 	}
 	inspection := report.Inspect(cfg.Home, method, time.Now())
-	return rpc.Marshal(reportingView{
-		method:     method,
-		enabled:    cfg.FailureReports.Enabled && cfg.FailureReports.Auth == method && report.ConsentValid(cfg.Home, method),
-		available:  os.Getenv("DALGONA_HOME") == "" && inspection.Authorization != report.AuthorizationUnavailable,
-		inspection: inspection,
+	return rpc.Marshal(rpc.ReportingState{
+		Method:         method,
+		Enabled:        cfg.FailureReports.Enabled && cfg.FailureReports.Auth == method && report.ConsentValid(cfg.Home, method),
+		Available:      os.Getenv("DALGONA_HOME") == "" && inspection.Authorization != report.AuthorizationUnavailable,
+		ConsentText:    report.ConsentText(method),
+		TextHash:       report.ConsentTextHash(method),
+		ConsentReceipt: reportingConsentReceipt(inspection.Consent),
+		Authorization:  inspection.Authorization,
+		Restriction:    reportingRestriction(inspection.Restriction),
+		QueueCount:     inspection.QueueCount,
+		UncertainCount: inspection.UncertainCount,
 	})
 }
 
@@ -135,7 +125,11 @@ func enableReporting(params jsontext.Value, reloadReporter func()) (jsontext.Val
 	if err := config.WriteSettings(cfg.Home, edits...); err != nil {
 		return nil, rpc.NativeError(rpc.ErrorData{Kind: rpc.ErrorUnavailable, Stage: stageConfig})
 	}
-	return rpc.Marshal(reportingConsent{inspection: report.Inspect(cfg.Home, request.method, time.Now())})
+	inspection := report.Inspect(cfg.Home, request.method, time.Now())
+	return rpc.Marshal(rpc.ReportingEnableResult{
+		ConsentReceipt: reportingConsentReceipt(inspection.Consent),
+		Authorization:  inspection.Authorization,
+	})
 }
 
 func decodeEnable(params jsontext.Value) (enableRequest, error) {
@@ -172,58 +166,30 @@ func disableReporting(reloadReporter func()) (jsontext.Value, error) {
 	if err := report.Disable(cfg.Home); err != nil {
 		return nil, rpc.NativeError(rpc.ErrorData{Kind: rpc.ErrorUnavailable, Stage: stageConsent})
 	}
-	return reportingDisabled, nil
+	return rpc.Marshal(rpc.ReportingDisableResult{Enabled: false, QueuedReportsDeleted: true, PublishedIssuesDeleted: false})
 }
 
 func reportingMethod(method string) bool { return method == "app" || method == "gh" }
 
-func (v reportingView) Encode(o *rpc.Writer) {
-	o.Open()
-	o.Str("method", v.method)
-	o.Bool("enabled", v.enabled)
-	o.Bool("available", v.available)
-	o.Str("consentText", report.ConsentText(v.method))
-	o.Str("textHash", report.ConsentTextHash(v.method))
-	encodeConsentReceipt(o, v.inspection.Consent)
-	o.Str("authorization", v.inspection.Authorization)
-	encodeRestriction(o, v.inspection.Restriction)
-	o.Int("queueCount", int64(v.inspection.QueueCount))
-	o.Int("uncertainCount", int64(v.inspection.UncertainCount))
-	o.Close()
-}
-
-func (c reportingConsent) Encode(o *rpc.Writer) {
-	o.Open()
-	encodeConsentReceipt(o, c.inspection.Consent)
-	o.Str("authorization", c.inspection.Authorization)
-	o.Close()
-}
-
-func encodeConsentReceipt(o *rpc.Writer, receipt *report.ConsentReceipt) {
-	o.Key("consentReceipt")
+func reportingConsentReceipt(receipt *report.ConsentReceipt) *rpc.ReportingConsentReceipt {
 	if receipt == nil {
-		o.Null()
-		return
+		return nil
 	}
-	o.Open()
-	o.Int("schemaVersion", int64(receipt.SchemaVersion))
-	o.Str("time", rpc.FormatTimestamp(receipt.Time))
-	o.Str("method", receipt.Method)
-	o.Str("textHash", receipt.TextHash)
-	o.Close()
+	return &rpc.ReportingConsentReceipt{
+		SchemaVersion: receipt.SchemaVersion,
+		Time:          rpc.FormatTimestamp(receipt.Time),
+		Method:        receipt.Method,
+		TextHash:      receipt.TextHash,
+	}
 }
 
-func encodeRestriction(o *rpc.Writer, restriction *report.Restriction) {
-	o.Key("restriction")
+func reportingRestriction(restriction *report.Restriction) *rpc.ReportingRestriction {
 	if restriction == nil {
-		o.Null()
-		return
+		return nil
 	}
-	o.Open()
-	o.Str("kind", restriction.Kind)
+	view := &rpc.ReportingRestriction{Kind: restriction.Kind, Message: restriction.Message}
 	if !restriction.Until.IsZero() {
-		o.Str("until", rpc.FormatTimestamp(restriction.Until))
+		view.Until = rpc.FormatTimestamp(restriction.Until)
 	}
-	o.Str("message", restriction.Message)
-	o.Close()
+	return view
 }

@@ -1,6 +1,7 @@
-package main
+package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -11,79 +12,57 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
+	"github.com/gosuda/dalgona/internal/dalgona/battery"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/remote"
 )
 
 const (
-	methodRemoteStatus   = "dalgona/remote/status"
-	methodRemoteProgress = "dalgona/remote/progress"
-	remoteOutputLimit    = 64 << 10
-	remotePathLimit      = 1000
-	remoteStatusDefault  = 100
-	remoteStatusMax      = 500
-	remoteProgressGap    = 250 * time.Millisecond
+	remoteOutputLimit   = 64 << 10
+	remotePathLimit     = 1000
+	remoteStatusDefault = 100
+	remoteStatusMax     = 500
+	remoteProgressGap   = 250 * time.Millisecond
 )
 
-type remotePullResult struct {
-	ExitCode        int      `json:"exitCode"`
-	Output          string   `json:"output"`
-	ChangedPaths    []string `json:"changedPaths"`
-	ConflictPaths   []string `json:"conflictPaths"`
-	BindingRevision string   `json:"bindingRevision,omitzero"`
-	Truncated       bool     `json:"truncated"`
+func remoteExtensions(d *battery.Daemon) map[string]rpcserver.Extension {
+	return map[string]rpcserver.Extension{
+		rpc.MethodRemotePull:   remoteExtension(d, remotePull),
+		rpc.MethodRemoteGC:     remoteExtension(d, remoteGC),
+		rpc.MethodRemoteStatus: rpcserver.WithDeadline(rpcserver.MetadataDeadline, remoteExtension(d, nativeStatus)),
+	}
 }
 
-type remoteCandidate struct {
-	BoxID     string   `json:"boxId"`
-	Service   string   `json:"service"`
-	ThreadIDs []string `json:"threadIds"`
-	Reason    string   `json:"reason"`
+func remoteExtension[P any](d *battery.Daemon, run func(context.Context, remote.Options, P) (jsontext.Value, error)) rpcserver.Extension {
+	return func(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
+		call, err := decodeNative[P](params)
+		if err != nil {
+			return nil, err
+		}
+		return run(ctx, d.Remote, call)
+	}
 }
 
-type remoteFailure struct {
-	BoxID string `json:"boxId"`
-	Kind  string `json:"kind"`
+func remotePull(ctx context.Context, opts remote.Options, call rpc.RemotePullParams) (jsontext.Value, error) {
+	if rpcserver.NativeFeature(ctx, rpc.FeatureRunnerManagement) == 1 {
+		return nativePull(ctx, opts, call)
+	}
+	return runCaptured(func(out remote.IO) int { return remote.PullMain(ctx, opts, []string{call.ThreadID}, out) })
 }
 
-type remoteGCResult struct {
-	ExitCode        int               `json:"exitCode"`
-	Output          string            `json:"output"`
-	Candidates      []remoteCandidate `json:"candidates"`
-	Destroyed       []string          `json:"destroyed"`
-	Failures        []remoteFailure   `json:"failures"`
-	PreviewRevision string            `json:"previewRevision"`
-	Truncated       bool              `json:"truncated"`
+func remoteGC(ctx context.Context, opts remote.Options, call rpc.RemoteGCParams) (jsontext.Value, error) {
+	legacyConfirmed := call.Yes && call.PreviewRevision == ""
+	if rpcserver.NativeFeature(ctx, rpc.FeatureRunnerManagement) == 1 && !legacyConfirmed {
+		return nativeGC(ctx, opts, call)
+	}
+	opts.Confirm = func(string) (bool, error) { return call.Yes, nil }
+	return runCaptured(func(out remote.IO) int { return remote.RunnerMain(ctx, opts, []string{"gc"}, out) })
 }
 
-type remoteRunner struct {
-	Name         string   `json:"name"`
-	Service      string   `json:"service"`
-	Available    bool     `json:"available"`
-	Capabilities []string `json:"capabilities"`
-}
-
-type remoteBinding struct {
-	ThreadID        string   `json:"threadId"`
-	RunnerID        string   `json:"runnerId"`
-	BoxID           string   `json:"boxId,omitzero"`
-	SharedThreadIDs []string `json:"sharedThreadIds"`
-	State           string   `json:"state"`
-	BindingRevision string   `json:"bindingRevision"`
-}
-
-type remoteStatusResult struct {
-	Runners        []remoteRunner  `json:"runners"`
-	Bindings       []remoteBinding `json:"bindings"`
-	LedgerRevision string          `json:"ledgerRevision"`
-	NextCursor     string          `json:"nextCursor,omitzero"`
-}
-
-type remoteProgress struct {
-	OperationID string `json:"operationId"`
-	Phase       string `json:"phase"`
-	Completed   string `json:"completed"`
-	Total       string `json:"total,omitzero"`
+func runCaptured(run func(remote.IO) int) (jsontext.Value, error) {
+	var output bytes.Buffer
+	code := run(remote.IO{Stdin: strings.NewReader(""), Stdout: &output, Stderr: &output})
+	return rpc.Marshal(rpc.CommandResult{ExitCode: code, Output: output.String()})
 }
 
 func boundedOutput(output string) string {
@@ -114,50 +93,50 @@ func progressSink(ctx context.Context, operationID string) remote.Progress {
 			}
 		}
 		last = time.Now()
-		step := remoteProgress{OperationID: operationID, Phase: string(phase), Completed: rpc.FormatDecimal(completed)}
+		step := rpc.RemoteProgressNotification{OperationID: operationID, Phase: string(phase), Completed: rpc.FormatDecimal(completed)}
 		if total != nil {
 			step.Total = rpc.FormatDecimal(*total)
 		}
 		params, err := json.Marshal(step)
 		if err == nil {
-			_ = rpcserver.Notify(ctx, methodRemoteProgress, params)
+			_ = rpcserver.Notify(ctx, rpc.MethodRemoteProgress, params)
 		}
 	}
 }
 
-func nativePull(ctx context.Context, opts remote.Options, call remoteCall) (jsontext.Value, error) {
+func nativePull(ctx context.Context, opts remote.Options, call rpc.RemotePullParams) (jsontext.Value, error) {
 	pulled, outcome := remote.NativePull(ctx, opts, call.ThreadID, progressSink(ctx, call.OperationID))
 	changed, changedCut := boundedPaths(pulled.ChangedPaths)
 	conflicts, conflictCut := boundedPaths(pulled.ConflictPaths)
-	return json.Marshal(remotePullResult{
+	return json.Marshal(rpc.RemotePullResult{
 		ExitCode: outcome.ExitCode, Output: boundedOutput(outcome.Output), ChangedPaths: changed, ConflictPaths: conflicts,
 		BindingRevision: pulled.BindingRevision, Truncated: changedCut || conflictCut,
 	})
 }
 
-func nativeGC(ctx context.Context, opts remote.Options, call remoteCall) (jsontext.Value, error) {
+func nativeGC(ctx context.Context, opts remote.Options, call rpc.RemoteGCParams) (jsontext.Value, error) {
 	collected, outcome, err := remote.NativeGC(ctx, opts, call.Yes, call.PreviewRevision)
 	if err != nil {
 		return nil, rpc.NativeError(rpc.ErrorData{Kind: rpc.ErrorStaleRevision, CurrentRevision: collected.PreviewRevision})
 	}
-	result := remoteGCResult{
+	result := rpc.RemoteGCResult{
 		ExitCode: outcome.ExitCode, Output: boundedOutput(outcome.Output), PreviewRevision: collected.PreviewRevision,
-		Candidates: []remoteCandidate{}, Destroyed: []string{}, Failures: []remoteFailure{},
+		Candidates: []rpc.RemoteGCCandidate{}, Destroyed: []string{}, Failures: []rpc.RemoteGCFailure{},
 	}
 	for _, box := range collected.Candidates[:min(len(collected.Candidates), remotePathLimit)] {
-		result.Candidates = append(result.Candidates, remoteCandidate{BoxID: box.ID, Service: box.Service, ThreadIDs: box.Threads, Reason: "every bound thread is archived"})
+		result.Candidates = append(result.Candidates, rpc.RemoteGCCandidate{BoxID: box.ID, Service: box.Service, ThreadIDs: box.Threads, Reason: "every bound thread is archived"})
 	}
 	for _, box := range collected.Destroyed[:min(len(collected.Destroyed), remotePathLimit)] {
 		result.Destroyed = append(result.Destroyed, box.ID)
 	}
 	for _, failure := range collected.Failures[:min(len(collected.Failures), remotePathLimit)] {
-		result.Failures = append(result.Failures, remoteFailure{BoxID: failure.BoxID, Kind: failure.Kind})
+		result.Failures = append(result.Failures, rpc.RemoteGCFailure{BoxID: failure.BoxID, Kind: failure.Kind})
 	}
 	result.Truncated = len(collected.Candidates) > remotePathLimit || len(collected.Destroyed) > remotePathLimit || len(collected.Failures) > remotePathLimit
 	return json.Marshal(result)
 }
 
-func nativeStatus(ctx context.Context, opts remote.Options, call remoteCall) (jsontext.Value, error) {
+func nativeStatus(ctx context.Context, opts remote.Options, call rpc.RemoteStatusParams) (jsontext.Value, error) {
 	limit := call.Limit
 	if limit == 0 {
 		limit = remoteStatusDefault
@@ -198,17 +177,17 @@ func statusOffset(cursor, revision string) (int, error) {
 	return offset, nil
 }
 
-func statusPage(status remote.Status, offset, limit int) remoteStatusResult {
-	page := remoteStatusResult{Runners: []remoteRunner{}, Bindings: []remoteBinding{}, LedgerRevision: status.LedgerRevision}
+func statusPage(status remote.Status, offset, limit int) rpc.RemoteStatusResult {
+	page := rpc.RemoteStatusResult{Runners: []rpc.RemoteRunner{}, Bindings: []rpc.RemoteBinding{}, LedgerRevision: status.LedgerRevision}
 	end := min(offset+limit, len(status.Runners)+len(status.Bindings))
 	for index := offset; index < end; index++ {
 		if index < len(status.Runners) {
 			r := status.Runners[index]
-			page.Runners = append(page.Runners, remoteRunner{Name: r.Name, Service: r.Service, Available: r.Available, Capabilities: r.Capabilities})
+			page.Runners = append(page.Runners, rpc.RemoteRunner{Name: r.Name, Service: r.Service, Available: r.Available, Capabilities: r.Capabilities})
 			continue
 		}
 		b := status.Bindings[index-len(status.Runners)]
-		page.Bindings = append(page.Bindings, remoteBinding{
+		page.Bindings = append(page.Bindings, rpc.RemoteBinding{
 			ThreadID: b.ThreadID, RunnerID: b.RunnerID, BoxID: b.BoxID, SharedThreadIDs: append([]string{}, b.SharedThreadIDs...),
 			State: b.State, BindingRevision: b.BindingRevision,
 		})

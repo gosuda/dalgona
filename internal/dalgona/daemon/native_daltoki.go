@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -11,27 +11,14 @@ import (
 )
 
 const (
-	methodDaltokiRead   = "dalgona/daltoki/read"
-	methodDaltokiDecide = "dalgona/daltoki/draft/decide"
-	methodDaltokiEdit   = "dalgona/daltoki/draft/edit"
-	methodDaltokiResume = "dalgona/daltoki/resume"
-	daltokiDraftLimit   = 100
-	decisionApprove     = "approve"
-	decisionReject      = "reject"
+	daltokiDraftLimit = 100
+	decisionApprove   = "approve"
+	decisionReject    = "reject"
 )
-
-var publicationResumed = jsontext.Value(`{"publicationPaused":false}`)
 
 type daltokiSurface struct {
 	service *daltoki.Service
 }
-
-type daltokiView struct {
-	status daltoki.Status
-	open   []daltoki.Draft
-}
-
-type draftView daltoki.Draft
 
 type draftChange struct {
 	id       string
@@ -43,10 +30,10 @@ type draftChange struct {
 
 func registerDaltoki(service *daltoki.Service, extensions, operations map[string]rpcserver.Extension) {
 	surface := daltokiSurface{service: service}
-	extensions[methodDaltokiRead] = surface.read
-	operations[methodDaltokiDecide] = surface.decide
-	operations[methodDaltokiEdit] = surface.edit
-	operations[methodDaltokiResume] = surface.resume
+	extensions[rpc.MethodDaltokiRead] = surface.read
+	operations[rpc.MethodDaltokiDecide] = surface.decide
+	operations[rpc.MethodDaltokiEdit] = surface.edit
+	operations[rpc.MethodDaltokiResume] = surface.resume
 }
 
 func openDraft(draft daltoki.Draft) bool {
@@ -54,17 +41,29 @@ func openDraft(draft daltoki.Draft) bool {
 }
 
 func (d daltokiSurface) read(context.Context, jsontext.Value) (jsontext.Value, error) {
-	var view daltokiView
 	if d.service == nil {
-		return rpc.Marshal(view)
+		return rpc.Marshal(rpc.DaltokiReadResult{})
 	}
-	view.status = d.service.Status()
+	status := d.service.Status()
+	var open []daltoki.Draft
 	for _, draft := range d.service.Drafts() {
 		if openDraft(draft) {
-			view.open = append(view.open, draft)
+			open = append(open, draft)
 		}
 	}
-	return rpc.Marshal(view)
+	limit := min(len(open), daltokiDraftLimit)
+	drafts := make([]rpc.DaltokiDraft, 0, limit)
+	for _, draft := range open[:limit] {
+		drafts = append(drafts, daltokiDraftView(draft))
+	}
+	return rpc.Marshal(rpc.DaltokiReadResult{
+		Enabled:           status.Enabled,
+		Running:           status.Running,
+		PublicationPaused: status.PublicationPaused,
+		LastError:         status.LastError,
+		OpenDrafts:        len(open),
+		Drafts:            drafts,
+	})
 }
 
 func decodeDraftChange(params jsontext.Value) (draftChange, error) {
@@ -135,16 +134,34 @@ func (d daltokiSurface) resume(ctx context.Context, _ jsontext.Value) (jsontext.
 	if err := d.service.Resume(ctx); err != nil {
 		return nil, daltokiError(err)
 	}
-	return publicationResumed, nil
+	return rpc.Marshal(rpc.DaltokiResumeResult{PublicationPaused: false})
 }
 
 func (d daltokiSurface) draft(id string) (jsontext.Value, error) {
 	for _, draft := range d.service.Drafts() {
 		if draft.ID == id {
-			return rpc.Marshal(draftView(draft))
+			return rpc.Marshal(daltokiDraftView(draft))
 		}
 	}
 	return nil, rpc.NativeKind(rpc.ErrorNotFound)
+}
+
+func daltokiDraftView(draft daltoki.Draft) rpc.DaltokiDraft {
+	return rpc.DaltokiDraft{
+		ID:         draft.ID,
+		JobID:      draft.JobID,
+		Kind:       string(draft.Kind),
+		Repository: draft.Repository.Owner + "/" + draft.Repository.Name,
+		Issue:      draft.Issue,
+		Title:      draft.Title,
+		Body:       draft.Body,
+		Head:       draft.Head,
+		Base:       draft.Base,
+		State:      string(draft.State),
+		Reason:     draft.Reason,
+		URL:        draft.URL,
+		Revision:   draft.Revision(),
+	}
 }
 
 func daltokiError(err error) error {
@@ -160,38 +177,4 @@ func daltokiError(err error) error {
 		return rpc.NativeKind(rpc.ErrorUnavailable)
 	}
 	return err
-}
-
-func (v daltokiView) Encode(o *rpc.Writer) {
-	o.Open()
-	o.Bool("enabled", v.status.Enabled)
-	o.Bool("running", v.status.Running)
-	o.Bool("publicationPaused", v.status.PublicationPaused)
-	o.Str("lastError", v.status.LastError)
-	o.Int("openDrafts", int64(len(v.open)))
-	o.Key("drafts")
-	o.OpenArray()
-	for _, draft := range v.open[:min(len(v.open), daltokiDraftLimit)] {
-		draftView(draft).Encode(o)
-	}
-	o.CloseArray()
-	o.Close()
-}
-
-func (v draftView) Encode(o *rpc.Writer) {
-	o.Open()
-	o.Str("id", v.ID)
-	o.Str("jobId", v.JobID)
-	o.Str("kind", string(v.Kind))
-	o.Str("repository", v.Repository.Owner+"/"+v.Repository.Name)
-	o.Int("issue", v.Issue)
-	o.Str("title", v.Title)
-	o.Str("body", v.Body)
-	o.OptStr("head", v.Head)
-	o.OptStr("base", v.Base)
-	o.Str("state", string(v.State))
-	o.OptStr("reason", v.Reason)
-	o.OptStr("url", v.URL)
-	o.Str("revision", daltoki.Draft(v).Revision())
-	o.Close()
 }

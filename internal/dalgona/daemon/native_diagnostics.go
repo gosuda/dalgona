@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"bytes"
@@ -15,12 +15,9 @@ import (
 )
 
 const (
-	methodDiagnosticsRun = "dalgona/diagnostics/run"
-	diagnosticRowLimit   = 1000
-	diagnosticByteLimit  = 1 << 20
+	diagnosticRowLimit  = 1000
+	diagnosticByteLimit = 1 << 20
 )
-
-type diagnostics []doctor.Row
 
 func diagnosticsExtensions(home string) map[string]rpcserver.Extension {
 	run := func(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
@@ -40,7 +37,7 @@ func diagnosticsExtensions(home string) map[string]rpcserver.Extension {
 		}
 		return encodeDiagnostics(rows)
 	}
-	return map[string]rpcserver.Extension{methodDiagnosticsRun: rpcserver.WithDeadline(rpcserver.PageDeadline, run)}
+	return map[string]rpcserver.Extension{rpc.MethodDiagnosticsRun: rpcserver.WithDeadline(rpcserver.PageDeadline, run)}
 }
 
 func decodeDiagnosticsRun(params jsontext.Value) (bool, error) {
@@ -70,7 +67,11 @@ func encodeDiagnostics(rows []doctor.Row) (jsontext.Value, error) {
 	if len(rows) > diagnosticRowLimit {
 		return nil, rpc.NativeKind(rpc.ErrorLimitExceeded)
 	}
-	encoded, err := rpc.Marshal(diagnostics(rows))
+	wireRows := make([]rpc.DiagnosticRow, 0, len(rows))
+	for _, row := range rows {
+		wireRows = append(wireRows, rpc.DiagnosticRow{Status: row.Status, Check: row.Check, Detail: row.Detail})
+	}
+	encoded, err := rpc.Marshal(rpc.DiagnosticsRunResult{Rows: wireRows, ExitCode: doctor.ExitCode(rows)})
 	if err != nil {
 		return nil, err
 	}
@@ -78,20 +79,4 @@ func encodeDiagnostics(rows []doctor.Row) (jsontext.Value, error) {
 		return nil, rpc.NativeKind(rpc.ErrorLimitExceeded)
 	}
 	return encoded, nil
-}
-
-func (rows diagnostics) Encode(o *rpc.Writer) {
-	o.Open()
-	o.Key("rows")
-	o.OpenArray()
-	for _, row := range rows {
-		o.Open()
-		o.Str("status", row.Status)
-		o.Str("check", row.Check)
-		o.Str("detail", row.Detail)
-		o.Close()
-	}
-	o.CloseArray()
-	o.Int("exitCode", int64(doctor.ExitCode(rows)))
-	o.Close()
 }

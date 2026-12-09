@@ -27,7 +27,7 @@ The following table distinguishes existing behavior from required implementation
 | Authentication | Several provider and MCP flows require terminal orchestration. | Add structured native transactions for every supported flow. |
 
 Current evidence comes from [the lifecycle session](../../../internal/dalgona/client/session.go), [client transport](../../../internal/dal/rpc/conn.go), and [server registration](../../../internal/dal/rpcserver/server.go).
-See [remote endpoints](../../../internal/dalgona/client/remotes.go), [remote ownership](../../../internal/dalgona/remote/remote.go), and [product extensions](../../../cmd/dalgona/remote.go).
+See [remote endpoints](../../../internal/dalgona/client/remotes.go), [remote ownership](../../../internal/dalgona/remote/remote.go), and [product extensions](../../../internal/dalgona/daemon/remote_native.go).
 
 The desktop MUST NOT call agent, journal, provider, tool, or runner implementations directly.
 Shared language does not change process ownership or authorization.

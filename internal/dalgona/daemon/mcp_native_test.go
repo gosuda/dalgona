@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"bytes"
@@ -38,16 +38,6 @@ type wireMCPConfig struct {
 		Effective bool           `json:"effective"`
 		Config    jsontext.Value `json:"config"`
 	} `json:"servers"`
-}
-
-type wireMCPStatus struct {
-	Data []struct {
-		Name          string `json:"name"`
-		Source        string `json:"source"`
-		RuntimeStatus string `json:"runtimeStatus"`
-	} `json:"data"`
-	NextCursor    string `json:"nextCursor"`
-	ConfigVersion string `json:"configVersion"`
 }
 
 func newMCPRig(t *testing.T, configBody string, files map[string]string) *mcpRig {
@@ -129,7 +119,7 @@ func TestNativeMCPInventoryKeepsProvenanceForSameNames(t *testing.T) {
 	r := newMCPRig(t, sameNameConfig, sameNameFiles())
 	peer := r.connect(true)
 	var raw jsontext.Value
-	authOK(t, peer, "dalgona/mcp/config/read", map[string]any{}, &raw)
+	authOK(t, peer, rpc.MethodMCPConfigRead, map[string]any{}, &raw)
 	inventory := requireMCPInventoryShape(t, raw)
 	requireMCPInventoryRows(t, inventory)
 	requireNativeStatusRow(t, peer, inventory)
@@ -172,8 +162,8 @@ func requireMCPInventoryRows(t *testing.T, inventory wireMCPConfig) {
 
 func requireNativeStatusRow(t *testing.T, peer *rpc.Conn, inventory wireMCPConfig) {
 	t.Helper()
-	var status wireMCPStatus
-	authOK(t, peer, "mcpServerStatus/list", map[string]any{"configVersion": inventory.Version}, &status)
+	var status rpc.MCPStatusListResult
+	authOK(t, peer, rpc.MethodMCPStatusList, map[string]any{"configVersion": inventory.Version}, &status)
 	if status.ConfigVersion != inventory.Version || len(status.Data) != 1 || status.Data[0].Name != "docs" || status.Data[0].Source != "user" {
 		t.Fatalf("native status = %+v, want only the effective user docs row", status)
 	}
@@ -182,7 +172,7 @@ func requireNativeStatusRow(t *testing.T, peer *rpc.Conn, inventory wireMCPConfi
 func requireLegacyStatusHidden(t *testing.T, r *mcpRig) {
 	t.Helper()
 	var legacy jsontext.Value
-	authOK(t, r.connect(false), "mcpServerStatus/list", map[string]any{}, &legacy)
+	authOK(t, r.connect(false), rpc.MethodMCPStatusList, map[string]any{}, &legacy)
 	if bytes.Contains(legacy, []byte(`"source"`)) || bytes.Contains(legacy, []byte(`"configVersion"`)) {
 		t.Fatalf("a client without dalgonaNative received provenance: %s", legacy)
 	}
@@ -192,8 +182,8 @@ func TestNativeMCPConfigWriteRefusesStaleVersion(t *testing.T) {
 	r := newMCPRig(t, sameNameConfig, sameNameFiles())
 	peer := r.connect(true)
 	var first wireMCPConfig
-	authOK(t, peer, "dalgona/mcp/config/read", map[string]any{}, &first)
-	_ = authRefused(t, peer, "dalgona/mcp/config/write", map[string]any{
+	authOK(t, peer, rpc.MethodMCPConfigRead, map[string]any{}, &first)
+	_ = authRefused(t, peer, rpc.MethodMCPConfigWrite, map[string]any{
 		"expectedVersion": first.Version, "edits": []any{map[string]any{"name": "docs", "action": "remove"}},
 	}, rpc.ErrorInvalidParams)
 	search := map[string]any{"name": "search", "action": "put", "config": map[string]any{"kind": "http", "url": "https://mcp.example.test/mcp", "oauth": false}}
@@ -206,11 +196,8 @@ func TestNativeMCPConfigWriteRefusesStaleVersion(t *testing.T) {
 
 func requireSearchServerWrite(t *testing.T, peer *rpc.Conn, r *mcpRig, first wireMCPConfig, search map[string]any) (string, []byte) {
 	t.Helper()
-	var written struct {
-		Version                string   `json:"version"`
-		RestartRequiredServers []string `json:"restartRequiredServers"`
-	}
-	authOK(t, peer, "dalgona/mcp/config/write", map[string]any{"expectedVersion": first.Version, "edits": []any{search}}, &written)
+	var written rpc.MCPConfigWriteResult
+	authOK(t, peer, rpc.MethodMCPConfigWrite, map[string]any{"expectedVersion": first.Version, "edits": []any{search}}, &written)
 	if written.Version == "" || written.Version == first.Version || len(written.RestartRequiredServers) != 0 {
 		t.Fatalf("write = %+v, want a new version and no restart", written)
 	}
@@ -223,7 +210,7 @@ func requireSearchServerWrite(t *testing.T, peer *rpc.Conn, r *mcpRig, first wir
 
 func requireStaleRevisionRefused(t *testing.T, peer *rpc.Conn, first wireMCPConfig, search map[string]any, version string) {
 	t.Helper()
-	refused := authRefused(t, peer, "dalgona/mcp/config/write", map[string]any{"expectedVersion": first.Version, "edits": []any{search}}, rpc.ErrorStaleRevision)
+	refused := authRefused(t, peer, rpc.MethodMCPConfigWrite, map[string]any{"expectedVersion": first.Version, "edits": []any{search}}, rpc.ErrorStaleRevision)
 	if data, _ := rpc.ErrorDataOf(refused); data.CurrentRevision != version {
 		t.Fatalf("stale write current revision = %q, want %q", data.CurrentRevision, version)
 	}
@@ -243,13 +230,10 @@ func requirePreservedDocsWrite(t *testing.T, peer *rpc.Conn, version string) str
 	}}
 	for _, env := range []map[string]any{{"DOCS_TOKEN": map[string]any{"redacted": true}}, {"OTHER": map[string]any{"preserve": true}}} {
 		placeholder := map[string]any{"name": "docs", "action": "put", "config": map[string]any{"kind": "stdio", "command": "/bin/docs", "env": env}}
-		_ = authRefused(t, peer, "dalgona/mcp/config/write", map[string]any{"expectedVersion": version, "edits": []any{placeholder}}, rpc.ErrorInvalidParams)
+		_ = authRefused(t, peer, rpc.MethodMCPConfigWrite, map[string]any{"expectedVersion": version, "edits": []any{placeholder}}, rpc.ErrorInvalidParams)
 	}
-	var written struct {
-		Version                string   `json:"version"`
-		RestartRequiredServers []string `json:"restartRequiredServers"`
-	}
-	authOK(t, peer, "dalgona/mcp/config/write", map[string]any{"expectedVersion": version, "edits": []any{preserve}}, &written)
+	var written rpc.MCPConfigWriteResult
+	authOK(t, peer, rpc.MethodMCPConfigWrite, map[string]any{"expectedVersion": version, "edits": []any{preserve}}, &written)
 	if len(written.RestartRequiredServers) != 0 {
 		t.Fatalf("restart required = %v, want none; the daemon restarts its user servers", written.RestartRequiredServers)
 	}
@@ -258,8 +242,8 @@ func requirePreservedDocsWrite(t *testing.T, peer *rpc.Conn, version string) str
 
 func requireDocsSearchStatus(t *testing.T, peer *rpc.Conn, r *mcpRig, version string) {
 	t.Helper()
-	var status wireMCPStatus
-	authOK(t, peer, "mcpServerStatus/list", map[string]any{"configVersion": version}, &status)
+	var status rpc.MCPStatusListResult
+	authOK(t, peer, rpc.MethodMCPStatusList, map[string]any{"configVersion": version}, &status)
 	if len(status.Data) != 2 || status.Data[0].Name != "docs" || status.Data[1].Name != "search" || status.Data[0].Source != "user" {
 		t.Fatalf("status after the writes = %+v, want the restarted docs and the started search user rows", status)
 	}
@@ -279,36 +263,34 @@ func TestNativeMCPStatusDetectsChangeBetweenPages(t *testing.T) {
 	r := newMCPRig(t, pagedConfig, map[string]string{})
 	peer := r.connect(true)
 	var inventory wireMCPConfig
-	authOK(t, peer, "dalgona/mcp/config/read", map[string]any{}, &inventory)
+	authOK(t, peer, rpc.MethodMCPConfigRead, map[string]any{}, &inventory)
 	page, version := requireFirstStatusPage(t, peer, inventory.Version)
 	requireStalePageRefused(t, peer, inventory.Version, page, version)
 	requireOutsideEditDetected(t, peer, r)
 }
 
-func requireFirstStatusPage(t *testing.T, peer *rpc.Conn, configVersion string) (wireMCPStatus, string) {
+func requireFirstStatusPage(t *testing.T, peer *rpc.Conn, configVersion string) (rpc.MCPStatusListResult, string) {
 	t.Helper()
-	var page wireMCPStatus
-	authOK(t, peer, "mcpServerStatus/list", map[string]any{"configVersion": configVersion, "limit": 1}, &page)
+	var page rpc.MCPStatusListResult
+	authOK(t, peer, rpc.MethodMCPStatusList, map[string]any{"configVersion": configVersion, "limit": 1}, &page)
 	if len(page.Data) != 1 || page.Data[0].Name != "alpha" || page.NextCursor == "" {
 		t.Fatalf("first page = %+v", page)
 	}
 	replacement := map[string]any{"name": "alpha", "action": "put", "config": map[string]any{"kind": "stdio", "command": "/nonexistent/alpha-2"}}
-	var written struct {
-		Version string `json:"version"`
-	}
-	authOK(t, peer, "dalgona/mcp/config/write", map[string]any{"expectedVersion": configVersion, "edits": []any{replacement}}, &written)
+	var written rpc.MCPConfigWriteResult
+	authOK(t, peer, rpc.MethodMCPConfigWrite, map[string]any{"expectedVersion": configVersion, "edits": []any{replacement}}, &written)
 	return page, written.Version
 }
 
-func requireStalePageRefused(t *testing.T, peer *rpc.Conn, configVersion string, page wireMCPStatus, version string) {
+func requireStalePageRefused(t *testing.T, peer *rpc.Conn, configVersion string, page rpc.MCPStatusListResult, version string) {
 	t.Helper()
-	refused := authRefused(t, peer, "mcpServerStatus/list", map[string]any{"configVersion": configVersion, "cursor": page.NextCursor, "limit": 1}, rpc.ErrorStaleRevision)
+	refused := authRefused(t, peer, rpc.MethodMCPStatusList, map[string]any{"configVersion": configVersion, "cursor": page.NextCursor, "limit": 1}, rpc.ErrorStaleRevision)
 	if data, _ := rpc.ErrorDataOf(refused); data.CurrentRevision != version {
 		t.Fatalf("stale page current revision = %q, want %q", data.CurrentRevision, version)
 	}
-	_ = authRefused(t, peer, "mcpServerStatus/list", map[string]any{"configVersion": version, "cursor": page.NextCursor}, rpc.ErrorStaleRevision)
-	var fresh wireMCPStatus
-	authOK(t, peer, "mcpServerStatus/list", map[string]any{"configVersion": version}, &fresh)
+	_ = authRefused(t, peer, rpc.MethodMCPStatusList, map[string]any{"configVersion": version, "cursor": page.NextCursor}, rpc.ErrorStaleRevision)
+	var fresh rpc.MCPStatusListResult
+	authOK(t, peer, rpc.MethodMCPStatusList, map[string]any{"configVersion": version}, &fresh)
 	if len(fresh.Data) != 2 || fresh.Data[0].Name != "alpha" || fresh.Data[1].Name != "beta" {
 		t.Fatalf("fresh status = %+v, want the restarted alpha and the unchanged beta", fresh)
 	}
@@ -321,12 +303,12 @@ func requireOutsideEditDetected(t *testing.T, peer *rpc.Conn, r *mcpRig) {
 		t.Fatal(err)
 	}
 	var edited wireMCPConfig
-	authOK(t, peer, "dalgona/mcp/config/read", map[string]any{}, &edited)
-	refused := authRefused(t, peer, "mcpServerStatus/list", map[string]any{"configVersion": edited.Version}, rpc.ErrorStaleRevision)
+	authOK(t, peer, rpc.MethodMCPConfigRead, map[string]any{}, &edited)
+	refused := authRefused(t, peer, rpc.MethodMCPStatusList, map[string]any{"configVersion": edited.Version}, rpc.ErrorStaleRevision)
 	if data, _ := rpc.ErrorDataOf(refused); data.CurrentRevision != edited.Version {
 		t.Fatalf("inconsistent runtime current revision = %q, want %q", data.CurrentRevision, edited.Version)
 	}
-	_ = authRefused(t, peer, "mcpServerStatus/list", map[string]any{}, rpc.ErrorInvalidParams)
+	_ = authRefused(t, peer, rpc.MethodMCPStatusList, map[string]any{}, rpc.ErrorInvalidParams)
 }
 
 func TestMCPWriteRejectsSettingsChangedAfterInventoryCheck(t *testing.T) {
@@ -345,7 +327,7 @@ func TestMCPWriteRejectsSettingsChangedAfterInventoryCheck(t *testing.T) {
 	if writeErr := os.WriteFile(filepath.Join(r.home, "settings.toml"), []byte(outside), 0o600); writeErr != nil {
 		t.Fatal(writeErr)
 	}
-	edits := []mcpEdit{{Name: "alpha", Action: "put", Config: &mcpEditConfig{Kind: "stdio", Command: "/nonexistent/stale"}}}
+	edits := []rpc.MCPEdit{{Name: "alpha", Action: "put", Config: &rpc.MCPConfig{Kind: rpc.MCPKindStdio, Command: "/nonexistent/stale"}}}
 	_, err = call.apply(ctx, cwd, checked, edits)
 	coded, ok := errors.AsType[*rpc.RPCError](err)
 	if !ok {
@@ -399,21 +381,19 @@ func TestNativeMCPConfigWriteRefusalsLeaveSettingsUnchanged(t *testing.T) {
 	r := newMCPRig(t, sameNameConfig, sameNameFiles())
 	peer := r.connect(true)
 	var first wireMCPConfig
-	authOK(t, peer, "dalgona/mcp/config/read", map[string]any{}, &first)
+	authOK(t, peer, rpc.MethodMCPConfigRead, map[string]any{}, &first)
 	search := map[string]any{"name": "search", "action": "put", "config": map[string]any{"kind": "http", "url": "https://mcp.example.test/mcp", "oauth": false}}
 	version, before := requireSearchServerWrite(t, peer, r, first, search)
 	for _, c := range mcpRefusedWrites() {
 		t.Run(c.name, func(t *testing.T) {
-			_ = authRefused(t, peer, "dalgona/mcp/config/write", map[string]any{"expectedVersion": version, "edits": c.edits}, c.kind)
+			_ = authRefused(t, peer, rpc.MethodMCPConfigWrite, map[string]any{"expectedVersion": version, "edits": c.edits}, c.kind)
 			if after := r.settings(); !bytes.Equal(after, before) {
 				t.Fatalf("settings.toml = %s after a refused write, want %s", after, before)
 			}
 		})
 	}
-	var written struct {
-		Version string `json:"version"`
-	}
-	authOK(t, peer, "dalgona/mcp/config/write", map[string]any{"expectedVersion": version, "edits": []any{map[string]any{"name": "search", "action": "remove"}}}, &written)
+	var written rpc.MCPConfigWriteResult
+	authOK(t, peer, rpc.MethodMCPConfigWrite, map[string]any{"expectedVersion": version, "edits": []any{map[string]any{"name": "search", "action": "remove"}}}, &written)
 	if after := r.settings(); bytes.Contains(after, []byte("mcp.example.test")) || written.Version == version {
 		t.Fatalf("settings.toml = %s at version %s, want the search server removed at a new version", after, written.Version)
 	}

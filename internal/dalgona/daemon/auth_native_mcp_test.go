@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"fmt"
@@ -59,7 +59,7 @@ func mcpTarget() map[string]any { return map[string]any{"kind": "mcp", "name": "
 func (r *mcpAuthRig) start(peer *rpc.Conn, flow, mode string) (rpc.AuthStatus, *url.URL) {
 	r.t.Helper()
 	var started rpc.AuthStatus
-	authOK(r.t, peer, "dalgona/auth/start", map[string]any{"target": mcpTarget(), "flow": flow, "callbackMode": mode}, &started)
+	authOK(r.t, peer, rpc.MethodAuthStart, map[string]any{"target": mcpTarget(), "flow": flow, "callbackMode": mode}, &started)
 	if started.State != "waiting" || started.Challenge == nil || started.Target.Kind != "mcp" || started.Target.Name != "docs" {
 		r.t.Fatalf("MCP %s start = %+v, want a waiting challenge for the docs server", flow, started)
 	}
@@ -82,7 +82,7 @@ func (r *mcpAuthRig) start(peer *rpc.Conn, flow, mode string) (rpc.AuthStatus, *
 func (r *mcpAuthRig) signedIn(peer *rpc.Conn) bool {
 	r.t.Helper()
 	var listed rpc.AuthProvidersResponse
-	authOK(r.t, peer, "dalgona/auth/providers", map[string]any{}, &listed)
+	authOK(r.t, peer, rpc.MethodAuthProviders, map[string]any{}, &listed)
 	for _, target := range listed.Targets {
 		if target.Target.Kind == "mcp" && target.Target.Name == "docs" {
 			return target.SignedIn
@@ -94,7 +94,7 @@ func (r *mcpAuthRig) signedIn(peer *rpc.Conn) bool {
 
 func (r *mcpAuthRig) requireSignedOut(peer *rpc.Conn) {
 	r.t.Helper()
-	requireNoCredential(r.t, r.home, mcp.CredentialKey("docs"))
+	requireNoAuthCredential(r.t, r.home, mcp.CredentialKey("docs"))
 	if _, err := mcp.ReadRegistration(r.home, "docs"); err == nil {
 		r.t.Fatal("a login that did not succeed wrote an MCP registration")
 	}
@@ -131,7 +131,7 @@ func TestNativeMCPBrowserCallbackLoginStoresTheBoundCredential(t *testing.T) {
 	}
 	started, advertised := r.start(peer, "browserCallback", "backendLoopback")
 	redirect, state := advertised.Query().Get("redirect_uri"), advertised.Query().Get("state")
-	_ = authRefused(t, other, "dalgona/auth/start", map[string]any{"target": mcpTarget(), "flow": "manualCode", "callbackMode": "manualPaste"}, rpc.ErrorBusy)
+	_ = authRefused(t, other, rpc.MethodAuthStart, map[string]any{"target": mcpTarget(), "flow": "manualCode", "callbackMode": "manualPaste"}, rpc.ErrorBusy)
 	r.requireForgedCallbackIgnored(peer, started.TransactionID, redirect)
 	if status := callback(t, redirect, "good", state); status != http.StatusOK {
 		t.Fatalf("the provider callback got status %d, want 200", status)
@@ -147,7 +147,7 @@ func TestNativeMCPBrowserCallbackLoginStoresTheBoundCredential(t *testing.T) {
 	var out struct {
 		SignedIn *bool `json:"signedIn"`
 	}
-	authOK(t, peer, "dalgona/auth/logout", map[string]any{"target": mcpTarget()}, &out)
+	authOK(t, peer, rpc.MethodAuthLogout, map[string]any{"target": mcpTarget()}, &out)
 	if out.SignedIn == nil || *out.SignedIn || r.signedIn(peer) {
 		t.Fatalf("MCP logout = %+v, want signedIn false in the result and the descriptor", out)
 	}
@@ -159,7 +159,7 @@ func (r *mcpAuthRig) requireForgedCallbackIgnored(peer *rpc.Conn, transactionID,
 		r.t.Fatalf("a callback with a forged state got status %d, want 400", status)
 	}
 	var waiting rpc.AuthStatus
-	authOK(r.t, peer, "dalgona/auth/status", map[string]any{"transactionId": transactionID}, &waiting)
+	authOK(r.t, peer, rpc.MethodAuthStatus, map[string]any{"transactionId": transactionID}, &waiting)
 	if waiting.State != "waiting" || r.exchangedCode() != "" {
 		r.t.Fatalf("after a forged callback the login is %s; want it waiting with the token endpoint unreached", waiting.State)
 	}
@@ -190,7 +190,7 @@ func TestNativeMCPManualCodeFailuresEndWithoutACredential(t *testing.T) {
 			peer := r.connect()
 			started, advertised := r.start(peer, "manualCode", "manualPaste")
 			redirect := advertised.Query().Get("redirect_uri")
-			_ = authRefused(t, peer, "dalgona/auth/submit", map[string]any{
+			_ = authRefused(t, peer, rpc.MethodAuthSubmit, map[string]any{
 				"transactionId": started.TransactionID, "response": map[string]any{"kind": "redirectUrl", "value": redirect + "?code=good&state=forged-state"},
 			}, rpc.ErrorInvalidParams)
 			if code := r.exchangedCode(); code != "" {
@@ -211,7 +211,7 @@ func TestNativeMCPLoginCancelClosesTheCallbackListener(t *testing.T) {
 	var cancelled struct {
 		Status string `json:"status"`
 	}
-	authOK(t, peer, "dalgona/auth/cancel", map[string]any{"transactionId": started.TransactionID}, &cancelled)
+	authOK(t, peer, rpc.MethodAuthCancel, map[string]any{"transactionId": started.TransactionID}, &cancelled)
 	if cancelled.Status != "cancelled" {
 		t.Fatalf("cancel = %q, want cancelled", cancelled.Status)
 	}

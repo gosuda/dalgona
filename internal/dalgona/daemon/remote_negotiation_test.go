@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"encoding/json/jsontext"
@@ -22,7 +22,7 @@ func requireLegacyRemoteSchema(t *testing.T) {
 	t.Helper()
 	peer := remoteSchemaPeer(t, false)
 	oversize := strings.Repeat("x", (64<<10)+1)
-	for method, params := range map[string]remoteCall{methodRemotePull: {ThreadID: oversize}, methodRemoteGC: {}} {
+	for method, params := range map[string]any{rpc.MethodRemotePull: rpc.RemotePullParams{ThreadID: oversize}, rpc.MethodRemoteGC: rpc.RemoteGCParams{}} {
 		var got map[string]jsontext.Value
 		if err := peer.Call(t.Context(), method, params, &got); err != nil {
 			t.Fatal(err)
@@ -30,7 +30,7 @@ func requireLegacyRemoteSchema(t *testing.T) {
 		if len(got) != 2 || got["exitCode"] == nil || got["output"] == nil {
 			t.Errorf("%s did not return exactly exitCode and output", method)
 		}
-		if method == methodRemotePull && !strings.Contains(string(got["output"]), oversize) {
+		if method == rpc.MethodRemotePull && !strings.Contains(string(got["output"]), oversize) {
 			t.Error("legacy pull truncated its output")
 		}
 	}
@@ -39,9 +39,9 @@ func requireLegacyRemoteSchema(t *testing.T) {
 func requireNativeRemoteSchema(t *testing.T) {
 	t.Helper()
 	peer := remoteSchemaPeer(t, true)
-	for method, field := range map[string]string{methodRemotePull: "changedPaths", methodRemoteGC: "previewRevision"} {
+	for method, field := range map[string]string{rpc.MethodRemotePull: "changedPaths", rpc.MethodRemoteGC: "previewRevision"} {
 		var got map[string]jsontext.Value
-		if err := peer.Call(t.Context(), method, remoteCall{}, &got); err != nil || got[field] == nil {
+		if err := peer.Call(t.Context(), method, map[string]any{}, &got); err != nil || got[field] == nil {
 			t.Errorf("%s returned %v, %v; want native field %q", method, got, err, field)
 		}
 	}
@@ -50,13 +50,13 @@ func requireNativeRemoteSchema(t *testing.T) {
 func TestNativeGCWithYesAndNoPreviewRevisionKeepsTheLegacyResult(t *testing.T) {
 	peer := remoteSchemaPeer(t, true)
 	var got map[string]jsontext.Value
-	if err := peer.Call(t.Context(), methodRemoteGC, remoteCall{Yes: true}, &got); err != nil {
+	if err := peer.Call(t.Context(), rpc.MethodRemoteGC, rpc.RemoteGCParams{Yes: true}, &got); err != nil {
 		t.Fatalf("gc yes:true without previewRevision: %v, want the legacy result", err)
 	}
 	if len(got) != 2 || string(got["exitCode"]) != "0" || got["output"] == nil {
 		t.Fatalf("gc yes:true without previewRevision returned %v, want exactly exitCode 0 and output", got)
 	}
-	refused := peer.Call(t.Context(), methodRemoteGC, remoteCall{Yes: true, PreviewRevision: "0000"}, nil)
+	refused := peer.Call(t.Context(), rpc.MethodRemoteGC, rpc.RemoteGCParams{Yes: true, PreviewRevision: "0000"}, nil)
 	if data, native := rpc.ErrorDataOf(refused); !native || data.Kind != rpc.ErrorStaleRevision || data.CurrentRevision == "" {
 		t.Fatalf("gc yes:true with a stale previewRevision returned %v, want stale_revision with the current revision", refused)
 	}

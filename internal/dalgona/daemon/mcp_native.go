@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -23,70 +23,9 @@ const (
 	mcpIssuedLimit     = 256
 	mcpNameBytes       = 256
 	mcpSourceUser      = "user"
-	mcpKindStdio       = "stdio"
-	mcpKindHTTP        = "http"
 	mcpActionPut       = "put"
 	mcpActionRemove    = "remove"
 	mcpServersSettings = "mcp_servers."
-)
-
-type (
-	mcpEnvValue struct {
-		Value    *string `json:"value,omitzero"`
-		Preserve bool    `json:"preserve,omitzero"`
-		Redacted bool    `json:"redacted,omitzero"`
-	}
-	mcpStdioConfig struct {
-		Kind    string                 `json:"kind"`
-		Command string                 `json:"command"`
-		Args    []string               `json:"args"`
-		Env     map[string]mcpEnvValue `json:"env"`
-	}
-	mcpHTTPConfig struct {
-		Kind              string   `json:"kind"`
-		URL               string   `json:"url"`
-		BearerTokenEnv    string   `json:"bearerTokenEnv,omitzero"`
-		OAuth             bool     `json:"oauth"`
-		OAuthScopes       []string `json:"oauthScopes,omitzero"`
-		OAuthClientID     string   `json:"oauthClientId,omitzero"`
-		OAuthCallbackPort int      `json:"oauthCallbackPort,omitzero"`
-	}
-	mcpEditConfig struct {
-		Kind              string                 `json:"kind"`
-		Command           string                 `json:"command"`
-		Args              []string               `json:"args"`
-		Env               map[string]mcpEnvValue `json:"env"`
-		URL               string                 `json:"url"`
-		BearerTokenEnv    string                 `json:"bearerTokenEnv"`
-		OAuth             bool                   `json:"oauth"`
-		OAuthScopes       []string               `json:"oauthScopes"`
-		OAuthClientID     string                 `json:"oauthClientId"`
-		OAuthCallbackPort int                    `json:"oauthCallbackPort"`
-	}
-	mcpServerView struct {
-		Name      string `json:"name"`
-		Source    string `json:"source"`
-		Editable  bool   `json:"editable"`
-		Config    any    `json:"config"`
-		Effective bool   `json:"effective"`
-	}
-	mcpConfigView struct {
-		Version          string          `json:"version"`
-		Servers          []mcpServerView `json:"servers"`
-		TrustedWorkspace bool            `json:"trustedWorkspace"`
-	}
-	mcpEdit struct {
-		Name   string         `json:"name"`
-		Action string         `json:"action"`
-		Config *mcpEditConfig `json:"config"`
-	}
-	mcpWriteParams struct {
-		ExpectedVersion string    `json:"expectedVersion"`
-		Edits           []mcpEdit `json:"edits"`
-	}
-	mcpReadParams struct {
-		ThreadID string `json:"threadId"`
-	}
 )
 
 type mcpConfigService struct {
@@ -108,12 +47,12 @@ func newMCPConfigService(batteries *battery.Daemon) *mcpConfigService {
 
 func (m *mcpConfigService) extensions(host *agent.Host) map[string]rpcserver.Extension {
 	call := mcpConfigCall{service: m, host: host}
-	return map[string]rpcserver.Extension{"dalgona/mcp/config/read": rpcserver.WithDeadline(rpcserver.PageDeadline, call.read)}
+	return map[string]rpcserver.Extension{rpc.MethodMCPConfigRead: rpcserver.WithDeadline(rpcserver.PageDeadline, call.read)}
 }
 
 func (m *mcpConfigService) operations(host *agent.Host) map[string]rpcserver.Extension {
 	call := mcpConfigCall{service: m, host: host}
-	return map[string]rpcserver.Extension{"dalgona/mcp/config/write": call.write}
+	return map[string]rpcserver.Extension{rpc.MethodMCPConfigWrite: call.write}
 }
 
 func (m *mcpConfigService) remember(version, cwd string) {
@@ -138,7 +77,7 @@ func (m *mcpConfigService) workspaceOf(version string) (string, bool) {
 }
 
 func (c mcpConfigCall) read(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
-	p, err := decodeNative[mcpReadParams](params)
+	p, err := decodeNative[rpc.MCPConfigReadParams](params)
 	if err != nil {
 		return nil, err
 	}
@@ -150,9 +89,13 @@ func (c mcpConfigCall) read(ctx context.Context, params jsontext.Value) (jsontex
 	if err != nil {
 		return nil, err
 	}
-	view := mcpConfigView{Version: inventory.Version, Servers: make([]mcpServerView, 0, len(inventory.Servers)), TrustedWorkspace: inventory.TrustedWorkspace}
+	view := rpc.MCPConfigInventory{
+		Version:          inventory.Version,
+		Servers:          make([]rpc.MCPServer, 0, len(inventory.Servers)),
+		TrustedWorkspace: inventory.TrustedWorkspace,
+	}
 	for _, server := range inventory.Servers {
-		view.Servers = append(view.Servers, mcpServerView{
+		view.Servers = append(view.Servers, rpc.MCPServer{
 			Name: server.Name, Source: server.Source, Editable: server.Source == mcpSourceUser,
 			Config: projectMCPConfig(server.Config), Effective: server.Effective,
 		})
@@ -164,7 +107,7 @@ func (c mcpConfigCall) write(ctx context.Context, params jsontext.Value) (jsonte
 	if len(params) > mcpWriteBytes {
 		return nil, nativeFailure(rpc.ErrorLimitExceeded, "the MCP configuration edit exceeds 256 KiB; send fewer edits")
 	}
-	p, err := decodeNative[mcpWriteParams](params)
+	p, err := decodeNative[rpc.MCPConfigWriteParams](params)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +138,7 @@ func (c mcpConfigCall) expected(cwd, version string) (config.UserMCPServers, err
 	return user, nil
 }
 
-func (c mcpConfigCall) apply(ctx context.Context, cwd string, user config.UserMCPServers, edits []mcpEdit) (jsontext.Value, error) {
+func (c mcpConfigCall) apply(ctx context.Context, cwd string, user config.UserMCPServers, edits []rpc.MCPEdit) (jsontext.Value, error) {
 	home := c.host.Config().Home
 	settings, err := settingEdits(edits, user)
 	if err != nil {
@@ -216,10 +159,7 @@ func (c mcpConfigCall) apply(ctx context.Context, cwd string, user config.UserMC
 	if err != nil {
 		return nil, err
 	}
-	return encodeNative(struct {
-		Version                string   `json:"version"`
-		RestartRequiredServers []string `json:"restartRequiredServers"`
-	}{after.Version, restart})
+	return encodeNative(rpc.MCPConfigWriteResult{Version: after.Version, RestartRequiredServers: restart})
 }
 
 func (c mcpConfigCall) inventory(ctx context.Context, cwd string) (agent.MCPInventory, error) {
@@ -243,21 +183,21 @@ func (c mcpConfigCall) workspace(threadID string) (string, error) {
 	return "", invalidNative("unknown thread " + strconv.Quote(threadID))
 }
 
-func projectMCPConfig(spec config.MCPServerSpec) any {
+func projectMCPConfig(spec config.MCPServerSpec) rpc.MCPConfig {
 	if spec.URL != "" {
-		return mcpHTTPConfig{
-			Kind: mcpKindHTTP, URL: spec.URL, BearerTokenEnv: spec.BearerTokenEnv, OAuth: spec.OAuth,
+		return rpc.MCPConfig{
+			Kind: rpc.MCPKindHTTP, URL: spec.URL, BearerTokenEnv: spec.BearerTokenEnv, OAuth: spec.OAuth,
 			OAuthScopes: spec.OAuthScopes, OAuthClientID: spec.OAuthClientID, OAuthCallbackPort: spec.OAuthCallbackPort,
 		}
 	}
-	env := make(map[string]mcpEnvValue, len(spec.Env))
+	env := make(map[string]rpc.MCPEnvValue, len(spec.Env))
 	for key := range spec.Env {
-		env[key] = mcpEnvValue{Redacted: true}
+		env[key] = rpc.MCPEnvValue{Redacted: true}
 	}
-	return mcpStdioConfig{Kind: mcpKindStdio, Command: spec.Command, Args: spec.Args, Env: env}
+	return rpc.MCPConfig{Kind: rpc.MCPKindStdio, Command: spec.Command, Args: spec.Args, Env: env}
 }
 
-func settingEdits(edits []mcpEdit, user config.UserMCPServers) ([]config.SettingEdit, error) {
+func settingEdits(edits []rpc.MCPEdit, user config.UserMCPServers) ([]config.SettingEdit, error) {
 	if len(edits) == 0 {
 		return nil, invalidNative("edits must hold at least one edit")
 	}
@@ -277,7 +217,7 @@ func settingEdits(edits []mcpEdit, user config.UserMCPServers) ([]config.Setting
 	return settings, nil
 }
 
-func settingEdit(edit mcpEdit, user config.UserMCPServers) (config.SettingEdit, error) {
+func settingEdit(edit rpc.MCPEdit, user config.UserMCPServers) (config.SettingEdit, error) {
 	if err := checkServerName(edit.Name); err != nil {
 		return config.SettingEdit{}, err
 	}
@@ -289,13 +229,13 @@ func settingEdit(edit mcpEdit, user config.UserMCPServers) (config.SettingEdit, 
 		if edit.Config == nil {
 			return config.SettingEdit{}, invalidNative("put for " + strconv.Quote(edit.Name) + " needs a config")
 		}
-		table, err := edit.Config.table(edit.Name, user.Servers[edit.Name].Env)
+		table, err := mcpConfigTable(*edit.Config, edit.Name, user.Servers[edit.Name].Env)
 		return config.SettingEdit{Key: key, Value: table}, err
 	}
 	return config.SettingEdit{}, invalidNative("action must be put or remove")
 }
 
-func removable(edit mcpEdit, user config.UserMCPServers) error {
+func removable(edit rpc.MCPEdit, user config.UserMCPServers) error {
 	name := strconv.Quote(edit.Name)
 	_, defined := user.Servers[edit.Name]
 	switch {
@@ -320,79 +260,75 @@ func checkServerName(name string) error {
 	return nil
 }
 
-func (e mcpEditConfig) table(name string, stored map[string]string) (map[string]any, error) {
-	switch e.Kind {
-	case mcpKindStdio:
-		return e.stdioTable(name, stored)
-	case mcpKindHTTP:
-		return e.httpTable(name)
+func mcpConfigTable(cfg rpc.MCPConfig, name string, stored map[string]string) (map[string]any, error) {
+	switch cfg.Kind {
+	case rpc.MCPKindStdio:
+		return mcpStdioTable(cfg, name, stored)
+	case rpc.MCPKindHTTP:
+		return mcpHTTPTable(cfg, name)
 	}
 	return nil, invalidNative("config.kind for " + strconv.Quote(name) + " must be stdio or http")
 }
 
-func (e mcpEditConfig) stdioTable(name string, stored map[string]string) (map[string]any, error) {
-	if e.hasHTTPFields() {
+func mcpStdioTable(cfg rpc.MCPConfig, name string, stored map[string]string) (map[string]any, error) {
+	if cfg.HasHTTPFields() {
 		return nil, invalidNative("the stdio config for " + strconv.Quote(name) + " takes no HTTP fields")
 	}
-	if e.Command == "" {
+	if cfg.Command == "" {
 		return nil, invalidNative("the stdio config for " + strconv.Quote(name) + " needs a command")
 	}
-	table := map[string]any{"command": e.Command}
-	if len(e.Args) > 0 {
-		table["args"] = e.Args
+	table := map[string]any{"command": cfg.Command}
+	if len(cfg.Args) > 0 {
+		table["args"] = cfg.Args
 	}
-	env, err := resolveEnv(name, e.Env, stored)
+	env, err := resolveEnv(name, cfg.Env, stored)
 	if len(env) > 0 {
 		table["env"] = env
 	}
 	return table, err
 }
 
-func (e mcpEditConfig) hasHTTPFields() bool {
-	return e.URL != "" || e.BearerTokenEnv != "" || e.OAuth || len(e.OAuthScopes) > 0 || e.OAuthClientID != "" || e.OAuthCallbackPort != 0
-}
-
-func (e mcpEditConfig) httpTable(name string) (map[string]any, error) {
-	if e.Command != "" || len(e.Args) > 0 || len(e.Env) > 0 {
+func mcpHTTPTable(cfg rpc.MCPConfig, name string) (map[string]any, error) {
+	if cfg.HasStdioFields() {
 		return nil, invalidNative("the http config for " + strconv.Quote(name) + " takes no command, args, or env")
 	}
-	if e.URL == "" {
+	if cfg.URL == "" {
 		return nil, invalidNative("the http config for " + strconv.Quote(name) + " needs a url")
 	}
-	table := map[string]any{"url": e.URL}
-	for key, value := range httpOptionsTable(e) {
+	table := map[string]any{"url": cfg.URL}
+	for key, value := range httpOptionsTable(cfg) {
 		table[key] = value
 	}
 	return table, nil
 }
 
-func httpOptionsTable(e mcpEditConfig) map[string]any {
+func httpOptionsTable(cfg rpc.MCPConfig) map[string]any {
 	table := map[string]any{}
-	for key, value := range httpOptionalFields(e) {
+	for key, value := range httpOptionalFields(cfg) {
 		if value != "" {
 			table[key] = value
 		}
 	}
-	if e.OAuth {
+	if cfg.OAuth {
 		table["oauth"] = true
 	}
-	if len(e.OAuthScopes) > 0 {
-		table["oauth_scopes"] = e.OAuthScopes
+	if len(cfg.OAuthScopes) > 0 {
+		table["oauth_scopes"] = cfg.OAuthScopes
 	}
-	if e.OAuthCallbackPort != 0 {
-		table["oauth_callback_port"] = int64(e.OAuthCallbackPort)
+	if cfg.OAuthCallbackPort != 0 {
+		table["oauth_callback_port"] = int64(cfg.OAuthCallbackPort)
 	}
 	return table
 }
 
-func httpOptionalFields(e mcpEditConfig) map[string]string {
-	return map[string]string{"bearer_token_env": e.BearerTokenEnv, "oauth_client_id": e.OAuthClientID}
+func httpOptionalFields(cfg rpc.MCPConfig) map[string]string {
+	return map[string]string{"bearer_token_env": cfg.BearerTokenEnv, "oauth_client_id": cfg.OAuthClientID}
 }
 
-func resolveEnv(name string, entries map[string]mcpEnvValue, stored map[string]string) (map[string]string, error) {
+func resolveEnv(name string, entries map[string]rpc.MCPEnvValue, stored map[string]string) (map[string]string, error) {
 	env := make(map[string]string, len(entries))
 	for key, entry := range entries {
-		value, err := entry.resolve(name, key, stored)
+		value, err := resolveEnvValue(entry, name, key, stored)
 		if err != nil {
 			return nil, err
 		}
@@ -401,16 +337,16 @@ func resolveEnv(name string, entries map[string]mcpEnvValue, stored map[string]s
 	return env, nil
 }
 
-func (e mcpEnvValue) resolve(name, key string, stored map[string]string) (string, error) {
+func resolveEnvValue(entry rpc.MCPEnvValue, name, key string, stored map[string]string) (string, error) {
 	where := "env " + strconv.Quote(key) + " of " + strconv.Quote(name)
 	switch {
-	case e.Redacted:
+	case entry.Redacted:
 		return "", invalidNative(where + " sends the redaction placeholder; send {value} or {preserve:true}")
-	case e.Value != nil && e.Preserve:
+	case entry.Value != nil && entry.Preserve:
 		return "", invalidNative(where + " sets both value and preserve; send one")
-	case e.Value != nil:
-		return *e.Value, nil
-	case !e.Preserve:
+	case entry.Value != nil:
+		return *entry.Value, nil
+	case !entry.Preserve:
 		return "", invalidNative(where + " needs {value} or {preserve:true}")
 	}
 	value, ok := stored[key]
@@ -420,7 +356,7 @@ func (e mcpEnvValue) resolve(name, key string, stored map[string]string) (string
 	return value, nil
 }
 
-func restartRequired(running []agent.MCPServerStatus, edits []mcpEdit) []string {
+func restartRequired(running []agent.MCPServerStatus, edits []rpc.MCPEdit) []string {
 	names := []string{}
 	for _, edit := range edits {
 		if slices.ContainsFunc(running, func(status agent.MCPServerStatus) bool { return status.Name == edit.Name }) {

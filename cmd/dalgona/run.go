@@ -19,10 +19,7 @@ import (
 	batteryscripthost "github.com/gosuda/dalgona/internal/dalgona/scripthost"
 )
 
-const (
-	methodScriptRun = "dalgona/script/run"
-	runUsage        = "run <file.star> [--arg k=v ...]"
-)
+const runUsage = "run <file.star> [--arg k=v ...]"
 
 type scriptRun struct {
 	Entry  string         `json:"entry"`
@@ -48,7 +45,7 @@ func runWorkflow(ctx context.Context, args []string, std stdio) int {
 	if err != nil {
 		return fail(std, 1, fmt.Errorf("working directory: %w", err))
 	}
-	return callRemote(ctx, std, methodScriptRun, scriptRun{Entry: args[0], Source: string(source), Args: values, Cwd: cwd})
+	return callRemote(ctx, std, rpc.MethodScriptRun, scriptRun{Entry: args[0], Source: string(source), Args: values, Cwd: cwd})
 }
 
 func workflowArgs(args []string) (jsontext.Value, error) {
@@ -93,7 +90,7 @@ func scriptExtension(host *agent.Host, d *battery.Daemon) rpcserver.Extension {
 	return func(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
 		var run scriptRun
 		if err := json.Unmarshal(params, &run); err != nil || run.Entry == "" {
-			return nil, &rpc.RPCError{Code: -32602, Message: "invalid params: " + methodScriptRun + " needs entry and source"}
+			return nil, &rpc.RPCError{Code: -32602, Message: "invalid params: " + rpc.MethodScriptRun + " needs entry and source"}
 		}
 		return runOnThread(ctx, host, d.Scripts, run)
 	}
@@ -110,7 +107,8 @@ func runOnThread(ctx context.Context, host *agent.Host, scripts batteryscripthos
 	if err != nil {
 		return nil, err
 	}
-	return encodeResult(outcomeText(outcome))
+	code, output := outcomeText(outcome)
+	return rpc.Marshal(rpc.CommandResult{ExitCode: code, Output: output})
 }
 
 func outcomeText(outcome corescript.Outcome) (int, string) {

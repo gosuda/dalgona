@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -23,15 +23,15 @@ func TestNativeAuthRefusesAFifthLiveLoginOnOneConnection(t *testing.T) {
 	peer, other := r.connect(), r.connect()
 	start := func(id string) map[string]any { return map[string]any{"target": providerTarget(id), "flow": "apiKey"} }
 	var first rpc.AuthStatus
-	authOK(t, peer, "dalgona/auth/start", start("openai"), &first)
+	authOK(t, peer, rpc.MethodAuthStart, start("openai"), &first)
 	for _, id := range []string{"openrouter", "sandbox0", "sprites"} {
-		authOK(t, peer, "dalgona/auth/start", start(id), nil)
+		authOK(t, peer, rpc.MethodAuthStart, start(id), nil)
 	}
-	_ = authRefused(t, peer, "dalgona/auth/start", start("cloudflare"), rpc.ErrorLimitExceeded)
-	authOK(t, other, "dalgona/auth/start", start("google"), nil)
-	authOK(t, peer, "dalgona/auth/cancel", map[string]any{"transactionId": first.TransactionID}, nil)
+	_ = authRefused(t, peer, rpc.MethodAuthStart, start("cloudflare"), rpc.ErrorLimitExceeded)
+	authOK(t, other, rpc.MethodAuthStart, start("google"), nil)
+	authOK(t, peer, rpc.MethodAuthCancel, map[string]any{"transactionId": first.TransactionID}, nil)
 	var fifth rpc.AuthStatus
-	authOK(t, peer, "dalgona/auth/start", start("cloudflare"), &fifth)
+	authOK(t, peer, rpc.MethodAuthStart, start("cloudflare"), &fifth)
 	if fifth.State != "awaitingInput" {
 		t.Fatalf("start after a cancel = %+v, want awaitingInput", fifth)
 	}
@@ -45,7 +45,7 @@ func TestNativeAPIKeyInputExpiresAfterItsWindow(t *testing.T) {
 	r := newAuthRigWithWindows(t, false, nil, map[string]time.Duration{rpc.AuthFlowAPIKey: 300 * time.Millisecond})
 	peer := r.connect()
 	var started rpc.AuthStatus
-	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("sandbox0"), "flow": "apiKey"}, &started)
+	authOK(t, peer, rpc.MethodAuthStart, map[string]any{"target": providerTarget("sandbox0"), "flow": "apiKey"}, &started)
 	if started.State != "awaitingInput" {
 		t.Fatalf("API-key start = %+v, want awaitingInput", started)
 	}
@@ -53,10 +53,10 @@ func TestNativeAPIKeyInputExpiresAfterItsWindow(t *testing.T) {
 	if expired.Challenge != nil {
 		t.Fatalf("expired status = %+v, want no challenge", expired)
 	}
-	_ = authRefused(t, peer, "dalgona/auth/submit", map[string]any{
+	_ = authRefused(t, peer, rpc.MethodAuthSubmit, map[string]any{
 		"transactionId": started.TransactionID, "response": map[string]any{"kind": "apiKey", "value": "late-key"},
 	}, rpc.ErrorExpired)
-	requireNoCredential(t, r.home, "sandbox0")
+	requireNoAuthCredential(t, r.home, "sandbox0")
 }
 
 type loginNotices chan rpc.AuthCompletedNotification
@@ -80,13 +80,13 @@ func TestNativeProviderLoginSuccessNotifiesItsConnection(t *testing.T) {
 	notices, others := make(loginNotices, 4), make(loginNotices, 4)
 	peer, _ := r.connectWith(notices), r.connectWith(others)
 	var started rpc.AuthStatus
-	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("sandbox0"), "flow": "apiKey"}, &started)
+	authOK(t, peer, rpc.MethodAuthStart, map[string]any{"target": providerTarget("sandbox0"), "flow": "apiKey"}, &started)
 	select {
 	case notice := <-notices:
 		t.Fatalf("login notice %+v arrived before any credential was saved", notice)
 	case <-time.After(100 * time.Millisecond):
 	}
-	authOK(t, peer, "dalgona/auth/submit", map[string]any{
+	authOK(t, peer, rpc.MethodAuthSubmit, map[string]any{
 		"transactionId": started.TransactionID, "response": map[string]any{"kind": "apiKey", "value": "sb0-key"},
 	}, &started)
 	select {
@@ -133,15 +133,15 @@ func TestNativeAuthConnectionCloseStopsWorkersAndListeners(t *testing.T) {
 	})
 	peer, other := r.connect(), r.connect()
 	device := map[string]any{"target": providerTarget("copilot"), "flow": "deviceCode", "callbackMode": "device"}
-	authOK(t, peer, "dalgona/auth/start", device, nil)
-	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("chatgpt"), "flow": "browserCallback", "callbackMode": "backendLoopback"}, nil)
+	authOK(t, peer, rpc.MethodAuthStart, device, nil)
+	authOK(t, peer, rpc.MethodAuthStart, map[string]any{"target": providerTarget("chatgpt"), "flow": "browserCallback", "callbackMode": "backendLoopback"}, nil)
 	waitForPolls(t, &pollStarts, 1)
 	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	if listener, err := net.Listen("tcp", address); err == nil {
 		_ = listener.Close()
 		t.Fatal("the browser-callback login holds no callback listener before the connection closes")
 	}
-	_ = authRefused(t, other, "dalgona/auth/start", device, rpc.ErrorBusy)
+	_ = authRefused(t, other, rpc.MethodAuthStart, device, rpc.ErrorBusy)
 	if err := peer.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -152,12 +152,12 @@ func TestNativeAuthConnectionCloseStopsWorkersAndListeners(t *testing.T) {
 		t.Fatalf("device polling continued after the connection closed: %d polls, then %d", stopped, pollStarts.Load())
 	}
 	var restarted rpc.AuthStatus
-	authOK(t, other, "dalgona/auth/start", device, &restarted)
+	authOK(t, other, rpc.MethodAuthStart, device, &restarted)
 	if restarted.State != "waiting" {
 		t.Fatalf("start after the owner closed = %+v, want a new waiting login", restarted)
 	}
-	requireNoCredential(t, r.home, "copilot")
-	requireNoCredential(t, r.home, "chatgpt")
+	requireNoAuthCredential(t, r.home, "copilot")
+	requireNoAuthCredential(t, r.home, "chatgpt")
 }
 
 func requireCallbackPortReleased(t *testing.T, address string) {

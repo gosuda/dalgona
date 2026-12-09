@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -22,37 +22,6 @@ import (
 type unmaskedText struct{}
 
 func (unmaskedText) MaskWithError(text string) (string, error) { return text, nil }
-
-type consentReceiptResult struct {
-	SchemaVersion int    `json:"schemaVersion"`
-	Time          string `json:"time"`
-	Method        string `json:"method"`
-	TextHash      string `json:"textHash"`
-}
-
-type restrictionResult struct {
-	Kind    string `json:"kind"`
-	Until   string `json:"until"`
-	Message string `json:"message"`
-}
-
-type reportingResult struct {
-	Method         string                `json:"method"`
-	Enabled        bool                  `json:"enabled"`
-	Available      bool                  `json:"available"`
-	ConsentText    string                `json:"consentText"`
-	TextHash       string                `json:"textHash"`
-	ConsentReceipt *consentReceiptResult `json:"consentReceipt"`
-	Authorization  string                `json:"authorization"`
-	Restriction    *restrictionResult    `json:"restriction"`
-	QueueCount     int                   `json:"queueCount"`
-	UncertainCount int                   `json:"uncertainCount"`
-}
-
-type enableResult struct {
-	ConsentReceipt *consentReceiptResult `json:"consentReceipt"`
-	Authorization  string                `json:"authorization"`
-}
 
 type reportingRig struct {
 	*nativeRig
@@ -93,20 +62,20 @@ func failureReportsConfig(t *testing.T) config.FailureReportsConfig {
 	return cfg.FailureReports
 }
 
-func (r *nativeRig) reporting(t *testing.T) reportingResult {
+func (r *nativeRig) reporting(t *testing.T) rpc.ReportingState {
 	t.Helper()
-	var state reportingResult
-	if err := r.peer.Call(t.Context(), methodReportingRead, map[string]any{}, &state); err != nil {
+	var state rpc.ReportingState
+	if err := r.peer.Call(t.Context(), rpc.MethodReportingRead, map[string]any{}, &state); err != nil {
 		t.Fatal(err)
 	}
 	return state
 }
 
-func (r *nativeRig) enable(t *testing.T, textHash string) enableResult {
+func (r *nativeRig) enable(t *testing.T, textHash string) rpc.ReportingEnableResult {
 	t.Helper()
-	var result enableResult
+	var result rpc.ReportingEnableResult
 	params := map[string]any{"method": "app", "textHash": textHash, "confirmation": "yes", "operationId": rpc.NewOperationID()}
-	if err := r.peer.Call(t.Context(), methodReportingEnable, params, &result); err != nil {
+	if err := r.peer.Call(t.Context(), rpc.MethodReportingEnable, params, &result); err != nil {
 		t.Fatalf("enable reporting: %v", err)
 	}
 	return result
@@ -156,7 +125,7 @@ func TestReportingEnableRecordsConsentBeforeAnyReport(t *testing.T) {
 	requireGhReportingSwitch(t, rig, state)
 }
 
-func requireInitialReportingState(t *testing.T, rig *reportingRig) reportingResult {
+func requireInitialReportingState(t *testing.T, rig *reportingRig) rpc.ReportingState {
 	t.Helper()
 	state := rig.reporting(t)
 	if state.Method != "app" || state.Enabled || state.Available || state.ConsentReceipt != nil || state.ConsentText == "" {
@@ -168,7 +137,7 @@ func requireInitialReportingState(t *testing.T, rig *reportingRig) reportingResu
 	return state
 }
 
-func requireEnableRefusals(t *testing.T, rig *reportingRig, state reportingResult) {
+func requireEnableRefusals(t *testing.T, rig *reportingRig, state rpc.ReportingState) {
 	t.Helper()
 	refusals := []struct {
 		params map[string]any
@@ -180,7 +149,7 @@ func requireEnableRefusals(t *testing.T, rig *reportingRig, state reportingResul
 	}
 	for _, refusal := range refusals {
 		refusal.params["operationId"] = rpc.NewOperationID()
-		data := rig.refused(t, methodReportingEnable, refusal.params, refusal.kind)
+		data := rig.refused(t, rpc.MethodReportingEnable, refusal.params, refusal.kind)
 		if refusal.kind == rpc.ErrorStaleRevision && data.CurrentRevision != state.TextHash {
 			t.Fatalf("stale revision names %q, want %q", data.CurrentRevision, state.TextHash)
 		}
@@ -190,7 +159,7 @@ func requireEnableRefusals(t *testing.T, rig *reportingRig, state reportingResul
 	}
 }
 
-func requireReportingEnabled(t *testing.T, rig *reportingRig, state reportingResult) enableResult {
+func requireReportingEnabled(t *testing.T, rig *reportingRig, state rpc.ReportingState) rpc.ReportingEnableResult {
 	t.Helper()
 	enabled := rig.enable(t, state.TextHash)
 	if !rig.lastReloadActive(t) {
@@ -206,7 +175,7 @@ func requireReportingEnabled(t *testing.T, rig *reportingRig, state reportingRes
 	return enabled
 }
 
-func requireEnabledReportingState(t *testing.T, rig *reportingRig, reporter *report.Reporter, enabled enableResult) {
+func requireEnabledReportingState(t *testing.T, rig *reportingRig, reporter *report.Reporter, enabled rpc.ReportingEnableResult) {
 	t.Helper()
 	if cfg := failureReportsConfig(t); !cfg.Enabled || cfg.Auth != "app" {
 		t.Fatalf("failure reports config = %+v, want enabled app", cfg)
@@ -219,7 +188,7 @@ func requireEnabledReportingState(t *testing.T, rig *reportingRig, reporter *rep
 	}
 }
 
-func requireGhReportingSwitch(t *testing.T, rig *reportingRig, state reportingResult) {
+func requireGhReportingSwitch(t *testing.T, rig *reportingRig, state rpc.ReportingState) {
 	t.Helper()
 	requireAppDisabledByGhReceipt(t, rig)
 	requireGhReportingEnabled(t, rig, state)
@@ -235,15 +204,15 @@ func requireAppDisabledByGhReceipt(t *testing.T, rig *reportingRig) {
 	}
 }
 
-func requireGhReportingEnabled(t *testing.T, rig *reportingRig, state reportingResult) {
+func requireGhReportingEnabled(t *testing.T, rig *reportingRig, state rpc.ReportingState) {
 	t.Helper()
-	var ghState reportingResult
-	if err := rig.peer.Call(t.Context(), methodReportingRead, map[string]any{"method": "gh"}, &ghState); err != nil {
+	var ghState rpc.ReportingState
+	if err := rig.peer.Call(t.Context(), rpc.MethodReportingRead, map[string]any{"method": "gh"}, &ghState); err != nil {
 		t.Fatal(err)
 	}
 	requireGhPreEnableState(t, ghState, state)
 	params := map[string]any{"method": "gh", "textHash": ghState.TextHash, "confirmation": "yes", "operationId": rpc.NewOperationID()}
-	if err := rig.peer.Call(t.Context(), methodReportingEnable, params, nil); err != nil {
+	if err := rig.peer.Call(t.Context(), rpc.MethodReportingEnable, params, nil); err != nil {
 		t.Fatalf("enable gh reporting: %v", err)
 	}
 	if after := rig.reporting(t); !after.Enabled || after.Method != "gh" || after.ConsentReceipt == nil || after.ConsentReceipt.Method != "gh" {
@@ -251,7 +220,7 @@ func requireGhReportingEnabled(t *testing.T, rig *reportingRig, state reportingR
 	}
 }
 
-func requireGhPreEnableState(t *testing.T, ghState, state reportingResult) {
+func requireGhPreEnableState(t *testing.T, ghState, state rpc.ReportingState) {
 	t.Helper()
 	if ghState.Enabled || ghState.TextHash == state.TextHash || ghState.TextHash != sha256Hex(ghState.ConsentText) {
 		t.Fatalf("gh reporting state before enabling gh = %+v", ghState)
@@ -266,7 +235,7 @@ func TestReportingEnableStaysOffWhenTheReceiptCannotBeWritten(t *testing.T) {
 	})
 	state := rig.reporting(t)
 	params := map[string]any{"method": "app", "textHash": state.TextHash, "confirmation": "yes", "operationId": rpc.NewOperationID()}
-	if data := rig.refused(t, methodReportingEnable, params, rpc.ErrorUnavailable); data.Stage != "consent" {
+	if data := rig.refused(t, rpc.MethodReportingEnable, params, rpc.ErrorUnavailable); data.Stage != "consent" {
 		t.Fatalf("failed enable stage = %q, want consent", data.Stage)
 	}
 	if failureReportsConfig(t).Enabled || rig.reporting(t).Enabled {
@@ -283,7 +252,7 @@ func TestReportingReloadsTheReporterWhenAMethodSwitchFailsAtTheConfigWrite(t *te
 	blockSettingsWrites(t, rig.home)
 	reloads := len(rig.reloads)
 	params := map[string]any{"method": "gh", "textHash": report.ConsentTextHash("gh"), "confirmation": "yes", "operationId": rpc.NewOperationID()}
-	if data := rig.refused(t, methodReportingEnable, params, rpc.ErrorUnavailable); data.Stage != "config" {
+	if data := rig.refused(t, rpc.MethodReportingEnable, params, rpc.ErrorUnavailable); data.Stage != "config" {
 		t.Fatalf("failed enable stage = %q, want config", data.Stage)
 	}
 	if cfg := failureReportsConfig(t); !cfg.Enabled || cfg.Auth != "app" || report.ConsentValid(rig.home, "app") {
@@ -376,7 +345,7 @@ func TestReportingDisableStopsReportsAndKeepsTheLatch(t *testing.T) {
 func requireDisableResult(t *testing.T, rig *reportingRig) {
 	t.Helper()
 	var result jsontext.Value
-	if err := rig.peer.Call(t.Context(), methodReportingDisable, map[string]any{"operationId": rpc.NewOperationID()}, &result); err != nil {
+	if err := rig.peer.Call(t.Context(), rpc.MethodReportingDisable, map[string]any{"operationId": rpc.NewOperationID()}, &result); err != nil {
 		t.Fatal(err)
 	}
 	if rig.lastReloadActive(t) {
@@ -391,7 +360,7 @@ func requireDisableResult(t *testing.T, rig *reportingRig) {
 func requireDisabledLatchState(t *testing.T, rig *reportingRig, reporter *report.Reporter) {
 	t.Helper()
 	state := rig.reporting(t)
-	wantLatch := restrictionResult{Kind: "stopped", Message: "failure reporting stopped after HTTP 403; review access before enabling again"}
+	wantLatch := rpc.ReportingRestriction{Kind: "stopped", Message: "failure reporting stopped after HTTP 403; review access before enabling again"}
 	if state.Enabled || state.ConsentReceipt != nil || state.QueueCount != 0 || state.UncertainCount != 1 || state.Restriction == nil || *state.Restriction != wantLatch {
 		t.Fatalf("reporting state after disable = %+v restriction %+v", state, state.Restriction)
 	}
@@ -401,7 +370,7 @@ func requireDisabledLatchState(t *testing.T, rig *reportingRig, reporter *report
 	if queued := enqueueAndCount(t, reporter, rig.home); queued != 0 {
 		t.Fatalf("queue after disable = %d, want 0", queued)
 	}
-	rig.refused(t, methodReportingDisable, map[string]any{}, rpc.ErrorInvalidParams)
+	rig.refused(t, rpc.MethodReportingDisable, map[string]any{}, rpc.ErrorInvalidParams)
 }
 
 func mustCanonical(t *testing.T, value jsontext.Value) jsontext.Value {

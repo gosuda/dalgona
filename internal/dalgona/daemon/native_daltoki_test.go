@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -19,24 +19,6 @@ import (
 )
 
 var daltokiNow = time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC)
-
-type daltokiDraftResult struct {
-	ID         string `json:"id"`
-	Kind       string `json:"kind"`
-	Repository string `json:"repository"`
-	Issue      int64  `json:"issue"`
-	Body       string `json:"body"`
-	State      string `json:"state"`
-	Revision   string `json:"revision"`
-}
-
-type daltokiReadResult struct {
-	Enabled           bool                 `json:"enabled"`
-	Running           bool                 `json:"running"`
-	PublicationPaused bool                 `json:"publicationPaused"`
-	OpenDrafts        int                  `json:"openDrafts"`
-	Drafts            []daltokiDraftResult `json:"drafts"`
-}
 
 type daltokiGitHub struct {
 	mu       sync.Mutex
@@ -198,18 +180,18 @@ func newDaltokiRig(t *testing.T, svc *daltoki.Service) *nativeRig {
 	})
 }
 
-func (r *nativeRig) daltoki(t *testing.T) daltokiReadResult {
+func (r *nativeRig) daltoki(t *testing.T) rpc.DaltokiReadResult {
 	t.Helper()
-	var view daltokiReadResult
-	if err := r.peer.Call(t.Context(), methodDaltokiRead, map[string]any{}, &view); err != nil {
+	var view rpc.DaltokiReadResult
+	if err := r.peer.Call(t.Context(), rpc.MethodDaltokiRead, map[string]any{}, &view); err != nil {
 		t.Fatalf("read daltoki: %v", err)
 	}
 	return view
 }
 
-func (r *nativeRig) openDraft(t *testing.T) daltokiDraftResult {
+func (r *nativeRig) openDraft(t *testing.T) rpc.DaltokiDraft {
 	t.Helper()
-	var view daltokiReadResult
+	var view rpc.DaltokiReadResult
 	waitUntil(t, "open draft", func() bool {
 		view = r.daltoki(t)
 		return len(view.Drafts) == 1
@@ -217,7 +199,7 @@ func (r *nativeRig) openDraft(t *testing.T) daltokiDraftResult {
 	return view.Drafts[0]
 }
 
-func decideParams(draft daltokiDraftResult, revision, decision string) map[string]any {
+func decideParams(draft rpc.DaltokiDraft, revision, decision string) map[string]any {
 	return map[string]any{"draftId": draft.ID, "expectedRevision": revision, "decision": decision, "operationId": rpc.NewOperationID()}
 }
 
@@ -232,19 +214,19 @@ func TestDaltokiApprovalPublishesTheReadDraft(t *testing.T) {
 	requireApprovePublishesDraft(t, rig, draft, fixture)
 }
 
-func requireStaleDecideRefused(t *testing.T, rig *nativeRig, draft daltokiDraftResult, fixture *daltokiFixture) {
+func requireStaleDecideRefused(t *testing.T, rig *nativeRig, draft rpc.DaltokiDraft, fixture *daltokiFixture) {
 	t.Helper()
-	stale := rig.refused(t, methodDaltokiDecide, decideParams(draft, strings.Repeat("0", 64), "approve"), rpc.ErrorStaleRevision)
+	stale := rig.refused(t, rpc.MethodDaltokiDecide, decideParams(draft, strings.Repeat("0", 64), "approve"), rpc.ErrorStaleRevision)
 	if stale.CurrentRevision != draft.Revision || fixture.github.postCount() != 0 {
 		t.Fatalf("stale refusal = %+v, posts = %d", stale, fixture.github.postCount())
 	}
-	rig.refused(t, methodDaltokiDecide, decideParams(draft, draft.Revision, "maybe"), rpc.ErrorInvalidParams)
+	rig.refused(t, rpc.MethodDaltokiDecide, decideParams(draft, draft.Revision, "maybe"), rpc.ErrorInvalidParams)
 }
 
-func requireApprovePublishesDraft(t *testing.T, rig *nativeRig, draft daltokiDraftResult, fixture *daltokiFixture) {
+func requireApprovePublishesDraft(t *testing.T, rig *nativeRig, draft rpc.DaltokiDraft, fixture *daltokiFixture) {
 	t.Helper()
-	var decided daltokiDraftResult
-	if err := rig.peer.Call(t.Context(), methodDaltokiDecide, decideParams(draft, draft.Revision, "approve"), &decided); err != nil {
+	var decided rpc.DaltokiDraft
+	if err := rig.peer.Call(t.Context(), rpc.MethodDaltokiDecide, decideParams(draft, draft.Revision, "approve"), &decided); err != nil {
 		t.Fatalf("decide: %v", err)
 	}
 	if decided.ID != draft.ID || decided.State == "pending" {
@@ -271,22 +253,22 @@ func TestDaltokiResumeReleasesHeldPublication(t *testing.T) {
 		t.Fatalf("view after restart = %+v", view)
 	}
 	draft := rig.openDraft(t)
-	if err := rig.peer.Call(t.Context(), methodDaltokiDecide, decideParams(draft, draft.Revision, "approve"), nil); err != nil {
+	if err := rig.peer.Call(t.Context(), rpc.MethodDaltokiDecide, decideParams(draft, draft.Revision, "approve"), nil); err != nil {
 		t.Fatalf("decide: %v", err)
 	}
 	time.Sleep(100 * time.Millisecond)
 	if posts := fixture.github.postCount(); posts != 0 {
 		t.Fatalf("published before resume: posts = %d", posts)
 	}
-	var resumed daltokiReadResult
-	if err := rig.peer.Call(t.Context(), methodDaltokiResume, map[string]any{"operationId": rpc.NewOperationID()}, &resumed); err != nil {
+	var resumed rpc.DaltokiResumeResult
+	if err := rig.peer.Call(t.Context(), rpc.MethodDaltokiResume, map[string]any{"operationId": rpc.NewOperationID()}, &resumed); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	if resumed.PublicationPaused {
 		t.Fatalf("resume result = %+v", resumed)
 	}
 	waitUntil(t, "published draft", func() bool { return fixture.github.postCount() == 1 })
-	rig.refused(t, methodDaltokiResume, map[string]any{}, rpc.ErrorInvalidParams)
+	rig.refused(t, rpc.MethodDaltokiResume, map[string]any{}, rpc.ErrorInvalidParams)
 }
 
 func TestDaltokiSurfaceWithoutService(t *testing.T) {
@@ -294,5 +276,5 @@ func TestDaltokiSurfaceWithoutService(t *testing.T) {
 	if view := rig.daltoki(t); view.Enabled || view.Running || len(view.Drafts) != 0 {
 		t.Fatalf("view = %+v", view)
 	}
-	rig.refused(t, methodDaltokiResume, map[string]any{"operationId": rpc.NewOperationID()}, rpc.ErrorUnavailable)
+	rig.refused(t, rpc.MethodDaltokiResume, map[string]any{"operationId": rpc.NewOperationID()}, rpc.ErrorUnavailable)
 }

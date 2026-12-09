@@ -76,6 +76,17 @@ Callbacks MUST run on the same background task as recovery. They MUST NOT delay 
 Daltoki starts through this seam. Its battery callback runs post-`Recover` and starts the coordinator exactly once. A recovery failure MUST disable Daltoki dispatch with `daltoki: host recovery failed`. The disabled coordinator MUST still answer an empty status.
 
 `Ensure`, shutdown, and retire behavior is unchanged. When the context ends, `Run` MUST still stop accepting, wait for the connection and recovery work including callbacks, then close the host and the journal.
+
+## Native management handlers
+
+`internal/dalgona/daemon` owns the native management RPC handlers for authentication targets, MCP configuration, remote operations, diagnostics, failure reporting, mail, and Daltoki.
+
+`daemon.NewNative` constructs the shared handler state once per daemon process. `(*daemon.Native).Register` wires those handlers onto each connection's `rpcserver.ServeOptions`.
+
+`cmd/dalgona` keeps CLI dispatch, daemon startup composition, identity and retire endpoints, workflow execution, and terminal host setup.
+
+Shared native management method names, capability feature names, and wire DTOs live in `internal/dal/rpc` under [native_manage.go](../../../internal/dal/rpc/native_manage.go). Daemon handlers and native GUI clients MUST use those canonical wire definitions rather than duplicate local copies.
+
 ## User service
 
 Installation MUST quote the executable path in the systemd unit (`ExecStart="<absolute executable>" daemon`) and MUST XML-escape it in the launchd plist. When `DALGONA_HOME` is set at install time, the unit and plist MUST pin `DALGONA_HOME` to that value. The login-time daemon therefore uses the installing client's home. Linux installation MUST write `~/.config/systemd/user/dalgona.service` with `ExecStart="<absolute executable>" daemon` and `Restart=always`, then run `systemctl --user enable --now dalgona.service`. macOS installation MUST write `~/Library/LaunchAgents/dev.dalgona.daemon.plist` with `RunAtLoad` and `KeepAlive`, then run `launchctl bootstrap gui/<uid> <plist>`. Windows installation MUST run `schtasks /Create /SC ONLOGON /TN dalgona /TR <task command> /F`. The task command MUST be one argument with the value `"<absolute executable>" daemon`, so a path with spaces stays one word. Uninstall MUST disable the service and remove the service definition. It MUST remove the service definition even when disabling fails, MUST tolerate a service that is not loaded, and MUST report any remaining errors.

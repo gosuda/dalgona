@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -8,11 +8,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 	"github.com/gosuda/dalgona/internal/dalgona/postbox"
-)
-
-const (
-	methodMailStatus = "dalgona/mail/status"
-	methodMailSet    = "dalgona/mail/set"
 )
 
 type mailSurface struct {
@@ -27,8 +22,8 @@ type mailChange struct {
 func mailExtensions(postboxes func() *postbox.Service) map[string]rpcserver.Extension {
 	surface := mailSurface{postbox: postboxes}
 	return map[string]rpcserver.Extension{
-		methodMailStatus: rpcserver.WithDeadline(rpcserver.MetadataDeadline, surface.status),
-		methodMailSet:    surface.set,
+		rpc.MethodMailStatus: rpcserver.WithDeadline(rpcserver.MetadataDeadline, surface.status),
+		rpc.MethodMailSet:    surface.set,
 	}
 }
 

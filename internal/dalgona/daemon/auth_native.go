@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -19,9 +19,8 @@ import (
 )
 
 const (
-	reporterTargetID    = "failure-reporting"
-	reporterMethodApp   = "app"
-	boxTokenEnvironment = "DALGONA_BOX_TOKEN" //nolint:gosec // environment variable name, not a credential value
+	reporterTargetID  = "failure-reporting"
+	reporterMethodApp = "app"
 )
 
 type dalgonaAuthCatalog struct {
@@ -99,7 +98,7 @@ func (c *dalgonaAuthCatalog) mcpEntry(host *agent.Host, cfg config.Config, targe
 	entry.Descriptor.SignedIn = mcp.AuthStatus(options) == mcp.AuthOAuth
 	entry.Forget = func() error { return store.Logout(mcp.CredentialKey(target.Name)) }
 	work := func(ctx context.Context, prompt rpcserver.AuthPrompt) error {
-		registration, token, err := mcpAuthorize(ctx, target.Name, spec, oauthPrompt{open: prompt.Open, paste: prompt.Paste})
+		registration, token, err := mcpAuthorize(ctx, target.Name, spec, OAuthPrompt{Open: prompt.Open, Paste: prompt.Paste})
 		if err != nil {
 			return err
 		}

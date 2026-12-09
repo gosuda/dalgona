@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json/jsontext"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/dal/app"
+	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 	"github.com/gosuda/dalgona/internal/dalgona/vtstate"
@@ -95,14 +98,12 @@ func openDaemonTerminal(t *testing.T, script string) *daemonTerminal {
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("model = \"openai/gpt-test\"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	rig := serveNativeRig(t, home, allowingClient{}, func(string) rpcserver.ServeOptions {
-		return rpcserver.ServeOptions{Terminals: newTerminalHost()}
-	})
+	peer := serveTerminalRig(t, allowingClient{}, rpcserver.ServeOptions{Terminals: newTerminalHost()})
 	t.Setenv("SHELL", shell)
-	term := &daemonTerminal{t: t, peer: rig.peer}
+	term := &daemonTerminal{t: t, peer: peer}
 	capability := &rpc.InitializeCapabilities{DalgonaNative: &rpc.NativeCapability{Version: rpc.NativeVersion, Delivery: rpc.NativeDelivery}}
 	var initialized rpc.InitializeResult
-	if err := rig.peer.Initialize(t.Context(), rpc.InitializeParams{ClientInfo: rpc.ClientInfo{Name: "terminal-test"}, Capabilities: capability}, &initialized); err != nil {
+	if err := peer.Initialize(t.Context(), rpc.InitializeParams{ClientInfo: rpc.ClientInfo{Name: "terminal-test"}, Capabilities: capability}, &initialized); err != nil {
 		t.Fatal(err)
 	}
 	var started rpc.ThreadStartResponse
@@ -120,9 +121,31 @@ func openDaemonTerminal(t *testing.T, script string) *daemonTerminal {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), terminalWait)
 		defer cancel()
-		_ = rig.peer.Call(ctx, "dalgona/terminal/close", map[string]any{"terminalId": term.id, "operationId": rpc.NewOperationID()}, nil)
+		_ = peer.Call(ctx, "dalgona/terminal/close", map[string]any{"terminalId": term.id, "operationId": rpc.NewOperationID()}, nil)
 	})
 	return term
+}
+
+func serveTerminalRig(t *testing.T, handler rpc.ClientHandler, options rpcserver.ServeOptions) *rpc.Conn {
+	t.Helper()
+	host, closeHost, err := app.NewHost(t.Context(), app.Options{Product: config.ProductDalgona})
+	if err != nil {
+		t.Fatalf("app host: %v", err)
+	}
+	serverConn, clientConn := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = rpcserver.ServeWith(t.Context(), serverConn, host, options)
+		_ = closeHost()
+	}()
+	peer := rpc.Dial(t.Context(), clientConn, handler)
+	t.Cleanup(func() {
+		_ = peer.Close()
+		_ = clientConn.Close()
+		<-done
+	})
+	return peer
 }
 
 func (d *daemonTerminal) call(method string, params map[string]any, out any) {

@@ -1,6 +1,8 @@
-package main
+package daemon
 
 import (
+	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -21,6 +23,14 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 )
+
+type quietClient struct{}
+
+func (quietClient) Notification(string, jsontext.Value) {}
+
+func (quietClient) Request(context.Context, string, jsontext.Value) (any, error) {
+	return nil, errors.New("this client answers no server requests")
+}
 
 type nativeRig struct {
 	home string
@@ -98,18 +108,7 @@ func treeState(t *testing.T, root string) map[string]fileState {
 	return state
 }
 
-type diagnosticRow struct {
-	Status string `json:"status"`
-	Check  string `json:"check"`
-	Detail string `json:"detail"`
-}
-
-type diagnosticsResult struct {
-	Rows     []diagnosticRow `json:"rows"`
-	ExitCode int             `json:"exitCode"`
-}
-
-func (d diagnosticsResult) checks() []string {
+func diagnosticChecks(d rpc.DiagnosticsRunResult) []string {
 	var checks []string
 	for _, row := range d.Rows {
 		if len(checks) == 0 || checks[len(checks)-1] != row.Check {
@@ -166,11 +165,11 @@ func seedBrokenPluginHome(t *testing.T, server *httptest.Server) func(string) {
 
 func requireOfflineDiagnostics(t *testing.T, rig *nativeRig, probes *atomic.Int32, wantChecks []string) {
 	t.Helper()
-	var offline diagnosticsResult
-	if err := rig.peer.Call(t.Context(), methodDiagnosticsRun, map[string]any{"online": false}, &offline); err != nil {
+	var offline rpc.DiagnosticsRunResult
+	if err := rig.peer.Call(t.Context(), rpc.MethodDiagnosticsRun, map[string]any{"online": false}, &offline); err != nil {
 		t.Fatal(err)
 	}
-	if got := offline.checks(); !slices.Equal(got, wantChecks) || probes.Load() != 0 {
+	if got := diagnosticChecks(offline); !slices.Equal(got, wantChecks) || probes.Load() != 0 {
 		t.Fatalf("offline checks = %v with %d probes, want %v and none", got, probes.Load(), wantChecks)
 	}
 	last := offline.Rows[len(offline.Rows)-1]
@@ -181,12 +180,12 @@ func requireOfflineDiagnostics(t *testing.T, rig *nativeRig, probes *atomic.Int3
 
 func requireOnlineDiagnostics(t *testing.T, rig *nativeRig, probes *atomic.Int32, wantChecks []string, before map[string]fileState) {
 	t.Helper()
-	var online diagnosticsResult
-	if err := rig.peer.Call(t.Context(), methodDiagnosticsRun, map[string]any{"online": true}, &online); err != nil {
+	var online rpc.DiagnosticsRunResult
+	if err := rig.peer.Call(t.Context(), rpc.MethodDiagnosticsRun, map[string]any{"online": true}, &online); err != nil {
 		t.Fatal(err)
 	}
 	wantOnline := slices.Insert(slices.Clone(wantChecks), 6, "provider-models")
-	if got := online.checks(); !slices.Equal(got, wantOnline) || probes.Load() != 1 {
+	if got := diagnosticChecks(online); !slices.Equal(got, wantOnline) || probes.Load() != 1 {
 		t.Fatalf("online checks = %v with %d probes, want %v and one", got, probes.Load(), wantOnline)
 	}
 	after := treeState(t, rig.home)
@@ -218,6 +217,6 @@ func homeChanges(before, after map[string]fileState) string {
 func requireDiagnosticsReject(t *testing.T, rig *nativeRig) {
 	t.Helper()
 	for _, params := range []any{map[string]any{}, map[string]any{"online": "yes"}} {
-		rig.refused(t, methodDiagnosticsRun, params, rpc.ErrorInvalidParams)
+		rig.refused(t, rpc.MethodDiagnosticsRun, params, rpc.ErrorInvalidParams)
 	}
 }

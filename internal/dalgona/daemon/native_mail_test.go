@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"context"
@@ -97,17 +97,17 @@ func (r *mailRig) refused(t *testing.T, method string, params any, kind rpc.Erro
 
 func TestMailMethodsToggleRunOnMail(t *testing.T) {
 	r := newMailRig(t, true)
-	if got := r.status(t, methodMailStatus, rpc.DalgonaMailStatusParams{ThreadID: r.thread}); got != (rpc.MailStatus{}) {
+	if got := r.status(t, rpc.MethodMailStatus, rpc.DalgonaMailStatusParams{ThreadID: r.thread}); got != (rpc.MailStatus{}) {
 		t.Fatalf("initial status = %+v, want all off", got)
 	}
-	on := r.status(t, methodMailSet, rpc.DalgonaMailSetParams{ThreadID: r.thread, RunOnMail: true})
+	on := r.status(t, rpc.MethodMailSet, rpc.DalgonaMailSetParams{ThreadID: r.thread, RunOnMail: true})
 	if !on.RunOnMail {
 		t.Fatalf("set result = %+v, want runOnMail on", on)
 	}
-	if got := r.status(t, methodMailStatus, rpc.DalgonaMailStatusParams{ThreadID: r.thread}); got != on {
+	if got := r.status(t, rpc.MethodMailStatus, rpc.DalgonaMailStatusParams{ThreadID: r.thread}); got != on {
 		t.Fatalf("status after set = %+v, want %+v", got, on)
 	}
-	if off := r.status(t, methodMailSet, rpc.DalgonaMailSetParams{ThreadID: r.thread}); off.RunOnMail {
+	if off := r.status(t, rpc.MethodMailSet, rpc.DalgonaMailSetParams{ThreadID: r.thread}); off.RunOnMail {
 		t.Fatalf("set off result = %+v", off)
 	}
 	r.mu.Lock()
@@ -120,10 +120,10 @@ func TestMailMethodsToggleRunOnMail(t *testing.T) {
 
 func TestMailMethodsRefuseBadCalls(t *testing.T) {
 	r := newMailRig(t, true)
-	r.refused(t, methodMailSet, map[string]any{"threadId": r.thread}, rpc.ErrorInvalidParams, "runOnMail is required")
-	r.refused(t, methodMailStatus, map[string]any{}, rpc.ErrorInvalidParams, "threadId is required")
-	r.refused(t, methodMailStatus, map[string]any{"threadId": "missing"}, rpc.ErrorNotFound, `post: no mailbox for thread "missing"`)
-	r.refused(t, methodMailSet, map[string]any{"threadId": "missing", "runOnMail": true}, rpc.ErrorNotFound, `post: no mailbox for thread "missing"`)
+	r.refused(t, rpc.MethodMailSet, map[string]any{"threadId": r.thread}, rpc.ErrorInvalidParams, "runOnMail is required")
+	r.refused(t, rpc.MethodMailStatus, map[string]any{}, rpc.ErrorInvalidParams, "threadId is required")
+	r.refused(t, rpc.MethodMailStatus, map[string]any{"threadId": "missing"}, rpc.ErrorNotFound, `post: no mailbox for thread "missing"`)
+	r.refused(t, rpc.MethodMailSet, map[string]any{"threadId": "missing", "runOnMail": true}, rpc.ErrorNotFound, `post: no mailbox for thread "missing"`)
 	stopped := newMailRig(t, false)
-	stopped.refused(t, methodMailStatus, map[string]any{"threadId": stopped.thread}, rpc.ErrorUnavailable, "mail is unavailable: the postbox is not running")
+	stopped.refused(t, rpc.MethodMailStatus, map[string]any{"threadId": stopped.thread}, rpc.ErrorUnavailable, "mail is unavailable: the postbox is not running")
 }

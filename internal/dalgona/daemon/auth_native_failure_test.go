@@ -1,4 +1,4 @@
-package main
+package daemon
 
 import (
 	"io"
@@ -40,14 +40,14 @@ func TestNativeDeviceLoginFailuresEndWithoutACredential(t *testing.T) {
 			clock := r.shiftClock()
 			peer := r.connect()
 			var started rpc.AuthStatus
-			authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("copilot"), "flow": "deviceCode", "callbackMode": "device"}, &started)
+			authOK(t, peer, rpc.MethodAuthStart, map[string]any{"target": providerTarget("copilot"), "flow": "deviceCode", "callbackMode": "device"}, &started)
 			if started.State != "waiting" || started.Challenge == nil {
 				t.Fatalf("device start = %+v, want a waiting challenge", started)
 			}
 			clock.ahead.Store(int64(test.past))
 			token.reply.Store(test.reply)
 			requireFinalState(t, peer, started.TransactionID, test.state)
-			requireNoCredential(t, r.home, "copilot")
+			requireNoAuthCredential(t, r.home, "copilot")
 		})
 	}
 }
@@ -67,8 +67,8 @@ func TestNativeManualCodeFailuresEndWithoutACredential(t *testing.T) {
 			clock.ahead.Store(int64(test.past))
 			submitRedirect(t, peer, started.TransactionID, redirect)
 			requireFinalState(t, peer, started.TransactionID, test.state)
-			requireNoCredential(t, r.home, "chatgpt")
-			_ = authRefused(t, peer, "dalgona/auth/submit", map[string]any{
+			requireNoAuthCredential(t, r.home, "chatgpt")
+			_ = authRefused(t, peer, rpc.MethodAuthSubmit, map[string]any{
 				"transactionId": started.TransactionID, "response": map[string]any{"kind": "redirectUrl", "value": redirect},
 			}, map[string]rpc.ErrorKind{"failed": rpc.ErrorInvalidParams, "expired": rpc.ErrorExpired}[test.state])
 		})
@@ -78,7 +78,7 @@ func TestNativeManualCodeFailuresEndWithoutACredential(t *testing.T) {
 func startManualCode(t *testing.T, peer *rpc.Conn, target map[string]any) (rpc.AuthStatus, string) {
 	t.Helper()
 	var started rpc.AuthStatus
-	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": target, "flow": "manualCode", "callbackMode": "manualPaste"}, &started)
+	authOK(t, peer, rpc.MethodAuthStart, map[string]any{"target": target, "flow": "manualCode", "callbackMode": "manualPaste"}, &started)
 	if started.State != "waiting" || started.Challenge == nil {
 		t.Fatalf("manual start = %+v, want a waiting challenge", started)
 	}
@@ -101,7 +101,7 @@ func grantedRedirect(t *testing.T, authorizationURL, code string) string {
 func submitRedirect(t *testing.T, peer *rpc.Conn, transactionID, redirect string) {
 	t.Helper()
 	var accepted rpc.AuthStatus
-	authOK(t, peer, "dalgona/auth/submit", map[string]any{
+	authOK(t, peer, rpc.MethodAuthSubmit, map[string]any{
 		"transactionId": transactionID, "response": map[string]any{"kind": "redirectUrl", "value": redirect},
 	}, &accepted)
 	if accepted.TransactionID != transactionID || accepted.State == "waiting" {

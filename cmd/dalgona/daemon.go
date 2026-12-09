@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"net"
 	"os"
 	"path/filepath"
@@ -22,6 +21,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/app"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/battery"
@@ -29,6 +29,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/daemon"
 	"github.com/gosuda/dalgona/internal/dalgona/discovery"
 )
+
+const boxTokenEnvironment = "DALGONA_BOX_TOKEN" //nolint:gosec // environment variable name, not a credential value
 
 func executable() (string, error) {
 	exe, err := os.Executable()
@@ -101,40 +103,37 @@ func runDaemon(ctx context.Context, args []string, std stdio) int {
 	logger := slog.New(slog.NewTextHandler(std.errOut, nil))
 	batteries := &battery.Daemon{}
 	batteries.WorkspaceApprover = workspaceTrustDecision
-	batteries.ReporterOpener = liveReporterOpener(std.errOut)
+	batteries.ReporterOpener = daemon.LiveReporterOpener(std.errOut)
 	advisors := advisor.NewRegistry()
 	newHost := func(ctx context.Context) (*agent.Host, func() error, error) {
 		return app.NewHost(ctx, app.Options{
 			Product: config.ProductDalgona, Config: &cfg, Logger: logger, Batteries: batteries.Load, Advisors: advisors,
 		})
 	}
-	remotes := remoteExtensions(batteries)
-	logins := newAuthService(os.Getenv(boxTokenEnvironment) == "", os.Getenv("DALGONA_HOME") != "", logger)
-	mcpConfig := newMCPConfigService(batteries)
-	reporting := reportingOperations(batteries.ReloadReporter)
+	native := daemon.NewNative(daemon.NativeOptions{
+		Home:           cfg.Home,
+		Batteries:      batteries,
+		Logger:         logger,
+		LoopbackAuth:   os.Getenv(boxTokenEnvironment) == "",
+		HomeOverridden: os.Getenv("DALGONA_HOME") != "",
+	})
 	ctx, retireDaemon := context.WithCancel(ctx)
 	defer retireDaemon()
 	startedAt := time.Now()
 	terminals := newTerminalHost()
 	openPairing := sync.OnceValues(func() (*daemon.Pairing, error) { return daemon.OpenPairing(cfg.Home) })
 	serveRPC := func(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host) error {
-		extensions := maps.Clone(remotes)
-		extensions[methodScriptRun] = scriptExtension(host, batteries)
-		extensions[client.MethodIdentity] = identityExtension(build, startedAt)
+		extensions := map[string]rpcserver.Extension{
+			rpc.MethodScriptRun:   scriptExtension(host, batteries),
+			client.MethodIdentity: identityExtension(build, startedAt),
+		}
 		if !daemon.PairedConnection(ctx) {
 			extensions[client.MethodRetire] = retireExtension(retireDaemon)
 		}
-		maps.Copy(extensions, diagnosticsExtensions(cfg.Home))
-		maps.Copy(extensions, reportingExtensions())
-		maps.Copy(extensions, mcpConfig.extensions(host))
-		maps.Copy(extensions, mailExtensions(batteries.Postbox))
-		operations := maps.Clone(reporting)
-		maps.Copy(operations, mcpConfig.operations(host))
-		registerDaltoki(batteries.Daltoki(), extensions, operations)
 		options := rpcserver.ServeOptions{
-			Extensions: extensions, OperationExtensions: operations, Auth: logins,
-			BeforeArchive: batteries.Archive, Advisors: advisors, Terminals: terminals,
+			Extensions: extensions, BeforeArchive: batteries.Archive, Advisors: advisors, Terminals: terminals,
 		}
+		native.Register(host, &options)
 		return rpcserver.ServeWith(ctx, conn, host, options)
 	}
 	serve := func(ctx context.Context, raw io.ReadWriteCloser, host *agent.Host) error {
