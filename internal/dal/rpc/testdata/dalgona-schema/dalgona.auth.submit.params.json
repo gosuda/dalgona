@@ -1,0 +1,42 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/auth/submit params",
+  "type": "object",
+  "required": [
+    "transactionId",
+    "response",
+    "operationId"
+  ],
+  "properties": {
+    "transactionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "response": {
+      "type": "object",
+      "required": [
+        "kind",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "apiKey",
+            "redirectUrl",
+            "authorizationCode"
+          ]
+        },
+        "value": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "operationId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    }
+  }
+}
