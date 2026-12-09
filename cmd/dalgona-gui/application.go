@@ -552,12 +552,12 @@ func parseATSignal(sig *dbus.Signal) (bool, bool) {
 	if !ok {
 		return false, false
 	}
-	if _, hasEnabled := changed["IsEnabled"]; !hasEnabled {
-		if _, hasReader := changed["ScreenReaderEnabled"]; !hasReader {
-			return false, false
-		}
+	if parseATStatus(changed) {
+		return true, true
 	}
-	return parseATStatus(changed), true
+	_, hasEnabled := changed["IsEnabled"].Value().(bool)
+	_, hasReader := changed["ScreenReaderEnabled"].Value().(bool)
+	return false, hasEnabled && hasReader
 }
 
 func (a *application) themeFor(v *state.View, win *window, l look) theme.Name {

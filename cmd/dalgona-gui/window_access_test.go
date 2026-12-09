@@ -96,9 +96,43 @@ func TestParseATStatusAndSignals(t *testing.T) {
 			want: true, ok: true,
 		},
 		{
-			name: "is enabled disabled",
+			name: "is enabled true",
+			sig: &dbus.Signal{
+				Body: []any{atStatusIface, map[string]dbus.Variant{"IsEnabled": dbus.MakeVariant(true)}},
+			},
+			want: true, ok: true,
+		},
+		{
+			name: "is enabled true with screen reader false",
+			sig: &dbus.Signal{
+				Body: []any{atStatusIface, map[string]dbus.Variant{
+					"IsEnabled":           dbus.MakeVariant(true),
+					"ScreenReaderEnabled": dbus.MakeVariant(false),
+				}},
+			},
+			want: true, ok: true,
+		},
+		{
+			name: "partial is enabled false defers to GetAll",
 			sig: &dbus.Signal{
 				Body: []any{atStatusIface, map[string]dbus.Variant{"IsEnabled": dbus.MakeVariant(false)}},
+			},
+			want: false, ok: false,
+		},
+		{
+			name: "partial screen reader false defers to GetAll",
+			sig: &dbus.Signal{
+				Body: []any{atStatusIface, map[string]dbus.Variant{"ScreenReaderEnabled": dbus.MakeVariant(false)}},
+			},
+			want: false, ok: false,
+		},
+		{
+			name: "both disabled",
+			sig: &dbus.Signal{
+				Body: []any{atStatusIface, map[string]dbus.Variant{
+					"IsEnabled":           dbus.MakeVariant(false),
+					"ScreenReaderEnabled": dbus.MakeVariant(false),
+				}},
 			},
 			want: false, ok: true,
 		},
@@ -129,15 +163,18 @@ func TestParseATStatusAndSignals(t *testing.T) {
 
 type fakeATBusProps struct {
 	enabled atomic.Bool
+	reader  atomic.Bool
+	getAll  atomic.Int32
 }
 
 func (f *fakeATBusProps) GetAll(iface string) (map[string]dbus.Variant, *dbus.Error) {
 	if iface != atStatusIface {
 		return map[string]dbus.Variant{}, nil
 	}
+	f.getAll.Add(1)
 	return map[string]dbus.Variant{
 		"IsEnabled":           dbus.MakeVariant(f.enabled.Load()),
-		"ScreenReaderEnabled": dbus.MakeVariant(f.enabled.Load()),
+		"ScreenReaderEnabled": dbus.MakeVariant(f.reader.Load()),
 	}, nil
 }
 
@@ -231,14 +268,36 @@ func TestFollowAccessibilityReactsToRealDBusStatusChanges(t *testing.T) {
 	awaitATState(t, a, false)
 
 	props.enabled.Store(true)
-	if err := srvConn.Emit(atBusPath, dbusPropsIface+"."+dbusPropsChange, atStatusIface, map[string]dbus.Variant{"IsEnabled": dbus.MakeVariant(true)}, []string{}); err != nil {
-		t.Fatal(err)
-	}
+	props.reader.Store(true)
+	emitATChange(t, srvConn, map[string]dbus.Variant{"IsEnabled": dbus.MakeVariant(true)})
+	awaitATState(t, a, true)
+
+	beforeGetAll := props.getAll.Load()
+	props.reader.Store(false)
+	emitATChange(t, srvConn, map[string]dbus.Variant{"ScreenReaderEnabled": dbus.MakeVariant(false)})
+	awaitATGetAll(t, props, beforeGetAll+1)
 	awaitATState(t, a, true)
 
 	props.enabled.Store(false)
-	if err := srvConn.Emit(atBusPath, dbusPropsIface+"."+dbusPropsChange, atStatusIface, map[string]dbus.Variant{"IsEnabled": dbus.MakeVariant(false)}, []string{}); err != nil {
+	emitATChange(t, srvConn, map[string]dbus.Variant{"IsEnabled": dbus.MakeVariant(false)})
+	awaitATState(t, a, false)
+}
+
+func emitATChange(t *testing.T, conn *dbus.Conn, changed map[string]dbus.Variant) {
+	t.Helper()
+	if err := conn.Emit(atBusPath, dbusPropsIface+"."+dbusPropsChange, atStatusIface, changed, []string{}); err != nil {
 		t.Fatal(err)
 	}
-	awaitATState(t, a, false)
+}
+
+func awaitATGetAll(t *testing.T, props *fakeATBusProps, want int32) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if props.getAll.Load() >= want {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("GetAll calls = %d, want >= %d", props.getAll.Load(), want)
 }
