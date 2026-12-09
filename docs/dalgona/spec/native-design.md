@@ -241,7 +241,10 @@ Bounded enter and slide animations MUST settle within `motionEnter` (180 ms) wit
 The common panel MUST keep its title, context line, `Esc` hint, and footer inside the available client area.
 Only its body MUST scroll when it exceeds that area.
 Thread and endpoint panels MUST display their resolved context in that pinned header.
-Panel widths MUST use `modalMaxWidth` and `space8` outer clearance.
+Panel widths MUST cap standard form and picker dialogs at `statusCompactWidth` (640 dp) with `space8` outer clearance.
+Wide review, file, terminal, and management panels MUST retain `modalMaxWidth` (1120 dp).
+Modal panels MUST animate entry with `enterScale` over `motionEnter` (disabled under reduced motion) and show a scrollbar when their body overflows.
+Clicking the backdrop scrim outside a clean or read-only modal MAY dismiss it through the unified dismiss callback.
 At minimum window dimensions, clearance MUST shrink before required controls become unreachable.
 A panel MUST retain its close action while an operation runs.
 Closing a panel MUST follow the cancellation contract of that operation.

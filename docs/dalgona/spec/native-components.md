@@ -711,6 +711,9 @@ The viewer MUST distinguish missing content from empty output.
 Status: `internal/dalgona/gui/panel` exports `Frame`, `Content`, `Button`, `Choice`, `Check`, `ThreadContext`, and `EndpointContext`. The package implements the elevated card, pinned title, context line, `Esc` keycap, body-only scrolling, Tab trap, and unified dismiss routing. It implements the permanent Close or Cancel action and busy progress against headless tests. The shell panel host restores focus. Text fields use `platform.Editor`. The V12 composition gate stays with its hardware checks.
 
 Every modal panel MUST use one pinned header with title, context line, and `Esc` hint, a scrollable body, and a reachable footer.
+Standard form and picker modals MUST cap width at `statusCompactWidth` while wide review, code, terminal, and management modals keep `modalMaxWidth`.
+Modal entry MUST scale from `enterScale` over `motionEnter` (instant under reduced motion) and MUST attach a visible scrollbar on body overflow.
+Clicking the scrim backdrop outside a clean or read-only modal MUST route through the unified dismiss callback without affecting protected auth or terminal dialogs.
 Only the body MUST scroll when the panel exceeds the client area.
 Tab and Shift+Tab MUST remain inside the active panel.
 Escape MUST route through the panel dismiss callback unless an active composition or terminal viewport owns it.

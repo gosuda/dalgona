@@ -6,10 +6,13 @@ import (
 	"image"
 	"slices"
 
+	"gioui.org/gesture"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/clip"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
@@ -23,8 +26,30 @@ const (
 	clearanceCut = 4
 )
 
+var wideModalTitles = map[string]bool{
+	"Files":                  true,
+	"Terminal":               true,
+	"Diagnostics":            true,
+	"Failures and reporting": true,
+	"Review changes":         true,
+	"Endpoints":              true,
+	"MCP servers":            true,
+	"Runner":                 true,
+	"Archived threads":       true,
+	"Open an earlier thread": true,
+}
+
+var backdropBlockedTitles = map[string]bool{
+	"Log in":   true,
+	"Terminal": true,
+}
+
 type Frame struct {
 	body           layout.List
+	bar            chrome.Scrollbar
+	enter          chrome.EnterMotion
+	scrim          gesture.Click
+	cardGuard      int
 	dismiss        Button
 	ring           []event.Tag
 	focused        event.Tag
@@ -33,17 +58,22 @@ type Frame struct {
 }
 
 type Content struct {
-	Title     string
-	Context   string
-	Rows      int
-	Row       layout.ListElement
-	Actions   []layout.Widget
-	Dismiss   string
-	OnDismiss func()
+	Title           string
+	Context         string
+	Rows            int
+	Row             layout.ListElement
+	Actions         []layout.Widget
+	Dismiss         string
+	OnDismiss       func()
+	Wide            bool
+	BackdropDismiss bool
 }
 
 func (f *Frame) Reset() {
 	f.body = layout.List{Axis: layout.Vertical}
+	f.bar = chrome.Scrollbar{}
+	f.enter.Trigger()
+	f.scrim = gesture.Click{}
 	f.dismiss = Button{}
 	f.focused = nil
 	f.settle = true
@@ -64,13 +94,9 @@ func (f *Frame) Layout(gtx layout.Context, env shell.Env, c Content) layout.Dime
 	f.body.Axis = layout.Vertical
 	f.traverse(gtx)
 	f.ring = f.ring[:0]
-	wantDismiss := f.dismissPending
-	f.dismissPending = false
-	if f.dismiss.Clicked(gtx) {
-		wantDismiss = true
-	}
+	wantDismiss := f.consumeDismiss(gtx, c)
 	size := gtx.Constraints.Max
-	chrome.Scrim(gtx, env.Theme, false, image.Rectangle{Max: size})
+	f.paintScrim(gtx, env, size)
 	access.Group(gtx, platform.SemanticNode{ID: "panel", Role: platform.RoleDialog, Name: c.Title}, access.Actions{}, func(gtx layout.Context) layout.Dimensions {
 		f.card(gtx, env, c)
 		return layout.Dimensions{Size: size}
@@ -88,6 +114,56 @@ func (f *Frame) Layout(gtx layout.Context, env shell.Env, c Content) layout.Dime
 	}
 	f.restore(gtx)
 	return layout.Dimensions{Size: size}
+}
+
+func (f *Frame) consumeDismiss(gtx layout.Context, c Content) bool {
+	want := f.dismissPending
+	f.dismissPending = false
+	if f.dismiss.Clicked(gtx) {
+		want = true
+	}
+	if f.scrimClicked(gtx) && allowsBackdropDismiss(c) {
+		want = true
+	}
+	return want
+}
+
+func (f *Frame) scrimClicked(gtx layout.Context) bool {
+	clicked := false
+	for {
+		ev, ok := f.scrim.Update(gtx.Source)
+		if !ok {
+			return clicked
+		}
+		if ev.Kind == gesture.KindClick {
+			clicked = true
+		}
+	}
+}
+
+func (f *Frame) paintScrim(gtx layout.Context, env shell.Env, size image.Point) {
+	bounds := image.Rectangle{Max: size}
+	chrome.Scrim(gtx, env.Theme, false, bounds)
+	stack := clip.Rect(bounds).Push(gtx.Ops)
+	f.scrim.Add(gtx.Ops)
+	stack.Pop()
+}
+
+func allowsBackdropDismiss(c Content) bool {
+	if c.BackdropDismiss {
+		return true
+	}
+	if backdropBlockedTitles[c.Title] {
+		return false
+	}
+	return c.Dismiss == "" || c.Dismiss == "Close" || c.Title == "Choose a model"
+}
+
+func modalMaxWidth(c Content) theme.Dp {
+	if c.Wide || wideModalTitles[c.Title] {
+		return theme.ModalMaxWidth
+	}
+	return theme.StatusCompactWidth
 }
 
 func dismiss(env shell.Env, c Content) {
@@ -115,7 +191,7 @@ func (f *Frame) card(gtx layout.Context, env shell.Env, c Content) {
 	pad := chrome.Dp(gtx, theme.Space4)
 	spacing := chrome.Dp(gtx, theme.Space3)
 	border := chrome.Dp(gtx, theme.BorderWidth)
-	width := min(chrome.Dp(gtx, theme.ModalMaxWidth), size.X-2*margin)
+	width := min(chrome.Dp(gtx, modalMaxWidth(c)), size.X-2*margin)
 	innerWidth := max(0, width-2*pad)
 	inner := gtx
 	inner.Constraints = layout.Constraints{Max: image.Pt(innerWidth, size.Y)}
@@ -127,24 +203,47 @@ func (f *Frame) card(gtx layout.Context, env shell.Env, c Content) {
 	start := len(f.ring)
 	parts.footer, parts.footSize = recordSize(inner, func(gtx layout.Context) layout.Dimensions { return f.footer(gtx, env, c) })
 	split := len(f.ring)
-	parts.body, parts.bodySize = f.layoutBody(inner, c, room-parts.footSize.Y)
+	parts.body, parts.bodySize = f.layoutBody(inner, p, c, room-parts.footSize.Y)
 	f.footerLast(start, split)
 	height := 2*pad + parts.titleSize.Y + parts.bodySize.Y + parts.footSize.Y + 2*spacing + 2*border
 	origin := image.Pt((size.X-width)/2, max(0, (size.Y-height)/2))
 	defer op.Offset(origin).Push(gtx.Ops).Pop()
 	box := image.Rectangle{Max: image.Pt(width, height)}
-	chrome.PaintCard(gtx, env.Theme, box, chrome.Dp(gtx, theme.RadiusCard))
-	half, rest := spacing/2, spacing-spacing/2
-	y := pad
-	chrome.Place(gtx, image.Pt(pad, y), parts.title)
+	f.drainCardGuard(gtx, box)
+	scale := f.enter.Scale(gtx, env.Still)
+	chrome.ScaleAround(gtx, box.Size(), scale, func() {
+		chrome.PaintCard(gtx, env.Theme, box, chrome.Dp(gtx, theme.RadiusCard))
+		f.placeCardParts(gtx, p, parts, cardMetrics{pad: pad, innerWidth: innerWidth, spacing: spacing, border: border})
+	})
+}
+
+type cardMetrics struct {
+	pad, innerWidth, spacing, border int
+}
+
+func (f *Frame) placeCardParts(gtx layout.Context, p theme.Palette, parts cardParts, m cardMetrics) {
+	half, rest := m.spacing/2, m.spacing-m.spacing/2
+	y := m.pad
+	chrome.Place(gtx, image.Pt(m.pad, y), parts.title)
 	y += parts.titleSize.Y + half
-	chrome.FillRect(gtx, p.Line, image.Rect(pad, y, pad+innerWidth, y+border))
-	y += border + rest
-	chrome.Place(gtx, image.Pt(pad, y), parts.body)
+	chrome.FillRect(gtx, p.Line, image.Rect(m.pad, y, m.pad+m.innerWidth, y+m.border))
+	y += m.border + rest
+	chrome.Place(gtx, image.Pt(m.pad, y), parts.body)
 	y += parts.bodySize.Y + half
-	chrome.FillRect(gtx, p.Line, image.Rect(pad, y, pad+innerWidth, y+border))
-	y += border + rest
-	chrome.Place(gtx, image.Pt(pad+max(0, innerWidth-parts.footSize.X), y), parts.footer)
+	chrome.FillRect(gtx, p.Line, image.Rect(m.pad, y, m.pad+m.innerWidth, y+m.border))
+	y += m.border + rest
+	chrome.Place(gtx, image.Pt(m.pad+max(0, m.innerWidth-parts.footSize.X), y), parts.footer)
+}
+
+func (f *Frame) drainCardGuard(gtx layout.Context, box image.Rectangle) {
+	for {
+		if _, ok := gtx.Event(pointer.Filter{Target: &f.cardGuard, Kinds: pointer.Press | pointer.Release}); !ok {
+			break
+		}
+	}
+	stack := clip.Rect(box).Push(gtx.Ops)
+	event.Op(gtx.Ops, &f.cardGuard)
+	stack.Pop()
 }
 
 func (f *Frame) header(gtx layout.Context, env shell.Env, c Content) layout.Dimensions {
@@ -182,10 +281,10 @@ func recordSize(gtx layout.Context, w layout.Widget) (op.CallOp, image.Point) {
 	return call, dims.Size
 }
 
-func (f *Frame) layoutBody(gtx layout.Context, c Content, room int) (op.CallOp, image.Point) {
+func (f *Frame) layoutBody(gtx layout.Context, p theme.Palette, c Content, room int) (op.CallOp, image.Point) {
 	gtx.Constraints = layout.Constraints{Min: image.Pt(gtx.Constraints.Max.X, 0), Max: image.Pt(gtx.Constraints.Max.X, max(0, room))}
 	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-		return f.body.Layout(gtx, c.Rows, func(gtx layout.Context, i int) layout.Dimensions {
+		return f.bar.LayoutList(gtx, p, &f.body, c.Rows, func(gtx layout.Context, i int) layout.Dimensions {
 			return access.Scrollable(gtx, &f.body, i, func(gtx layout.Context) layout.Dimensions {
 				if i == 0 {
 					return c.Row(gtx, i)

@@ -5,15 +5,19 @@ package panel
 import (
 	"image"
 	"testing"
+	"time"
 
+	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/op"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 func compactHarness(t *testing.T) *harness {
@@ -247,5 +251,85 @@ func TestFrameCoalescesSimultaneousDismissSignalsIntoOneCallback(t *testing.T) {
 	frame.Layout(h.gtx(new(op.Ops)), h.env(), content)
 	if dismissed != 1 {
 		t.Fatalf("coalesced dismiss fired %d times, want 1", dismissed)
+	}
+}
+
+func TestFrameCapsStandardModalsAndKeepsWideModals(t *testing.T) {
+	if got := modalMaxWidth(Content{Title: "Choose a model"}); got != theme.StatusCompactWidth {
+		t.Fatalf("standard modal width = %v, want %v", got, theme.StatusCompactWidth)
+	}
+	if got := modalMaxWidth(Content{Title: "Files"}); got != theme.ModalMaxWidth {
+		t.Fatalf("wide modal width = %v, want %v", got, theme.ModalMaxWidth)
+	}
+	if got := modalMaxWidth(Content{Title: "Custom", Wide: true}); got != theme.ModalMaxWidth {
+		t.Fatalf("explicit wide modal width = %v, want %v", got, theme.ModalMaxWidth)
+	}
+}
+
+func TestFrameEnterMotionSettlesToZeroIdleFrames(t *testing.T) {
+	h := newHarness(t)
+	h.size = image.Pt(1280, 800)
+	var frame Frame
+	frame.Reset()
+	content := Content{Title: "Choose a model", Context: "Endpoint: local"}
+	run := func(still bool) bool {
+		ops := new(op.Ops)
+		env := h.env()
+		env.Still = still
+		frame.Layout(h.gtx(ops), env, content)
+		h.router.Frame(ops)
+		_, woke := h.router.WakeupTime()
+		return woke
+	}
+	if !run(false) {
+		t.Fatal("freshly opened modal did not request entrance animation frame")
+	}
+	h.now = h.now.Add(theme.MotionEnter)
+	run(false)
+	for i := range 4 {
+		h.now = h.now.Add(16 * time.Millisecond)
+		if run(false) {
+			t.Fatalf("settled modal frame %d requested unexpected wakeup", i)
+		}
+	}
+	frame.Reset()
+	if run(true) {
+		t.Fatal("reduced-motion modal requested animation frame")
+	}
+}
+
+func TestFrameScrimClickDismissesCleanModalsOnly(t *testing.T) {
+	h := newHarness(t)
+	h.size = image.Pt(1280, 800)
+	var frame Frame
+	dismissed := 0
+	content := Content{Title: "Keys", OnDismiss: func() { dismissed++ }}
+	render := func() {
+		ops := new(op.Ops)
+		frame.Layout(h.gtx(ops), h.env(), content)
+		h.router.Frame(ops)
+	}
+	clickAt := func(pt f32.Point) {
+		h.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt})
+		render()
+		h.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: pt})
+		render()
+	}
+	frame.Reset()
+	h.now = h.now.Add(theme.MotionEnter)
+	render()
+	clickAt(f32.Pt(640, 400))
+	if dismissed != 0 {
+		t.Fatalf("inside-card click dismissed %d times, want 0", dismissed)
+	}
+	clickAt(f32.Pt(12, 12))
+	if dismissed != 1 {
+		t.Fatalf("clean scrim click dismissed %d times, want 1", dismissed)
+	}
+	content = Content{Title: "Log in", OnDismiss: func() { dismissed++ }}
+	render()
+	clickAt(f32.Pt(12, 12))
+	if dismissed != 1 {
+		t.Fatalf("blocked scrim click dismissed %d times, want 1", dismissed)
 	}
 }
