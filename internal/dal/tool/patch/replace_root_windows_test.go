@@ -26,6 +26,12 @@ func TestRootPinRenameRetriesHeldFileAndRestoresReadOnlyOnFailure(t *testing.T) 
 	}
 	defer pin.close()
 
+	verifyRootPinRetriesHeldRename(t, pin, cwd, target)
+	verifyRootPinRestoresReadOnlyOnFailedRename(t, pin, target)
+}
+
+func verifyRootPinRetriesHeldRename(t *testing.T, pin *rootPin, cwd, target string) {
+	t.Helper()
 	held, err := os.Open(target)
 	if err != nil {
 		t.Fatal(err)
@@ -34,23 +40,26 @@ func TestRootPinRenameRetriesHeldFileAndRestoresReadOnlyOnFailure(t *testing.T) 
 		time.Sleep(100 * time.Millisecond)
 		_ = held.Close()
 	}()
-	if err := pin.writeFileAt("f.txt.tmp1", []byte("after\n"), 0o400); err != nil {
-		t.Fatal(err)
+	if writeErr := pin.writeFileAt("f.txt.tmp1", []byte("after\n"), 0o400); writeErr != nil {
+		t.Fatal(writeErr)
 	}
-	if err := pin.renameFileAt("f.txt.tmp1", "f.txt"); err != nil {
-		t.Fatalf("renameFileAt held file: %v", err)
+	if renameErr := pin.renameFileAt("f.txt.tmp1", "f.txt"); renameErr != nil {
+		t.Fatalf("renameFileAt held file: %v", renameErr)
 	}
 	if got := readFixture(t, cwd, "f.txt"); got != "after\n" {
 		t.Fatalf("f.txt = %q, want after", got)
 	}
+}
 
+func verifyRootPinRestoresReadOnlyOnFailedRename(t *testing.T, pin *rootPin, target string) {
+	t.Helper()
 	stillHeld, err := os.Open(target)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = stillHeld.Close() }()
-	if err := pin.writeFileAt("f.txt.tmp2", []byte("never\n"), 0o400); err != nil {
-		t.Fatal(err)
+	if writeErr := pin.writeFileAt("f.txt.tmp2", []byte("never\n"), 0o400); writeErr != nil {
+		t.Fatal(writeErr)
 	}
 	err = pin.renameFileAt("f.txt.tmp2", "f.txt")
 	if !errors.Is(err, syscall.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
