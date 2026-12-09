@@ -392,24 +392,24 @@ func (s *Shell) layoutColumns(gtx layout.Context, f frame) {
 	s.sidebar.wideSlide.Set(target, f.still)
 	progress := s.sidebar.wideSlide.Value(gtx, f.still)
 	fullW := min(chrome.Dp(gtx, theme.Dp(s.sidebar.width)), size.X)
-	fullW, shownW, fullDrawerW, shownDrawerW := s.drawerLayoutWidths(gtx, size.X, fullW, progress, f.still)
+	w := s.drawerLayoutWidths(gtx, size.X, fullW, progress, f.still)
 	s.apps.ground, s.apps.window = 0, size
 	layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.sidebarColumn(gtx, f, fullW, shownW, size.Y)
+			return s.sidebarColumn(gtx, f, w.sidebarFull, w.sidebarShown, size.Y)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return s.workspaceColumn(gtx, f)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.drawerColumn(gtx, f, fullDrawerW, shownDrawerW, size.Y)
+			return s.drawerColumn(gtx, f, w.drawerFull, w.drawerShown, size.Y)
 		}),
 	)
-	if !s.sidebar.collapsed && progress >= 1 && shownW > 0 {
-		s.paintResizeEdge(gtx, f.palette, shownW, size.Y)
+	if !s.sidebar.collapsed && progress >= 1 && w.sidebarShown > 0 {
+		s.paintResizeEdge(gtx, f.palette, w.sidebarShown, size.Y)
 	}
-	if s.drawerDocked() && !s.drawer.slide.Active() && shownDrawerW > 0 {
-		s.paintDrawerResizeEdge(gtx, f.palette, size.X-shownDrawerW, size.Y)
+	if s.drawerDocked() && !s.drawer.slide.Active() && w.drawerShown > 0 {
+		s.paintDrawerResizeEdge(gtx, f.palette, size.X-w.drawerShown, size.Y)
 	}
 }
 

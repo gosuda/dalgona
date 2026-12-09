@@ -297,7 +297,14 @@ func (s *Shell) notifyDrawer() {
 	}
 }
 
-func (s *Shell) drawerLayoutWidths(gtx layout.Context, totalX, sidebarFullW int, sidebarProgress float32, still bool) (adjSidebarFullW, shownSidebarW, fullDrawerW, shownDrawerW int) {
+type columnWidths struct {
+	sidebarFull  int
+	sidebarShown int
+	drawerFull   int
+	drawerShown  int
+}
+
+func (s *Shell) drawerLayoutWidths(gtx layout.Context, totalX, sidebarFullW int, sidebarProgress float32, still bool) columnWidths {
 	target := float32(0)
 	if s.drawerDocked() {
 		target = 1
@@ -305,22 +312,30 @@ func (s *Shell) drawerLayoutWidths(gtx layout.Context, totalX, sidebarFullW int,
 	s.drawer.slide.Set(target, still)
 	progress := s.drawer.slide.Value(gtx, still)
 	if progress <= 0 || !s.drawer.wide {
-		return sidebarFullW, int(math.Round(float64(sidebarFullW) * float64(sidebarProgress))), 0, 0
+		return columnWidths{
+			sidebarFull:  sidebarFullW,
+			sidebarShown: int(math.Round(float64(sidebarFullW) * float64(sidebarProgress))),
+		}
 	}
 	minWork := chrome.Dp(gtx, theme.WorkspaceMinWidth)
 	minDraw := chrome.Dp(gtx, theme.DrawerMinWidth)
-	adjSidebarFullW = min(sidebarFullW, max(0, totalX-minWork-minDraw))
-	shownSidebarW = int(math.Round(float64(adjSidebarFullW) * float64(sidebarProgress)))
+	adjSidebarFullW := min(sidebarFullW, max(0, totalX-minWork-minDraw))
+	shownSidebarW := int(math.Round(float64(adjSidebarFullW) * float64(sidebarProgress)))
 	pxPerDp := max(gtx.Metric.PxPerDp, 0.01)
 	roomDp := int(float32(max(0, totalX-shownSidebarW-minWork)) / pxPerDp)
 	s.drawer.maxW = min(int(theme.DrawerMaxWidth), max(int(theme.DrawerMinWidth), roomDp))
 	clampedDp := s.clampDrawerForLayout(s.drawer.width)
-	fullDrawerW = min(chrome.Dp(gtx, theme.Dp(clampedDp)), max(0, totalX-shownSidebarW-minWork))
+	fullDrawerW := min(chrome.Dp(gtx, theme.Dp(clampedDp)), max(0, totalX-shownSidebarW-minWork))
 	if fullDrawerW < minDraw && totalX-shownSidebarW >= minDraw {
 		fullDrawerW = minDraw
 	}
-	shownDrawerW = int(math.Round(float64(fullDrawerW) * float64(progress)))
-	return adjSidebarFullW, shownSidebarW, fullDrawerW, shownDrawerW
+	shownDrawerW := int(math.Round(float64(fullDrawerW) * float64(progress)))
+	return columnWidths{
+		sidebarFull:  adjSidebarFullW,
+		sidebarShown: shownSidebarW,
+		drawerFull:   fullDrawerW,
+		drawerShown:  shownDrawerW,
+	}
 }
 
 func (s *Shell) paintDrawerResizeEdge(gtx layout.Context, p theme.Palette, leftX, height int) {
