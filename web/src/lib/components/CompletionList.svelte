@@ -12,9 +12,10 @@ interface Props {
 	readonly label: string;
 	readonly items: readonly CompletionItem[];
 	readonly active: number;
+	readonly onSelect?: (index: number) => void;
 }
 
-let { id, label, items, active }: Props = $props();
+let { id, label, items, active, onSelect }: Props = $props();
 </script>
 
 <ul {id} class="completion" role="listbox" aria-label={label}>
@@ -22,8 +23,14 @@ let { id, label, items, active }: Props = $props();
 		<li
 			id="{id}-{index}"
 			role="option"
+			tabindex={-1}
 			aria-selected={index === active ? "true" : "false"}
 			class:active={index === active}
+			onpointerdown={(event) => {
+				if (onSelect === undefined) return;
+				event.preventDefault();
+				onSelect(index);
+			}}
 		>
 			<span class="primary"><EscapedText text={item.primary} /></span>
 			<span class="secondary"><EscapedText text={item.secondary} /></span>
@@ -34,12 +41,13 @@ let { id, label, items, active }: Props = $props();
 <style>
 	.completion {
 		display: grid;
-		margin: var(--space-2) 0 0;
+		margin: 0;
 		padding: 0;
 		max-height: 16rem;
 		overflow-y: auto;
+		overscroll-behavior: contain;
 		list-style: none;
-		border: var(--border-width) solid var(--line);
+		border: var(--border-width) solid var(--strong);
 		border-radius: var(--radius-card);
 		background: var(--surface);
 	}
@@ -50,11 +58,12 @@ let { id, label, items, active }: Props = $props();
 		gap: var(--space-2) var(--space-3);
 		padding: var(--space-2) var(--space-3);
 		font-size: var(--size-small);
+		cursor: pointer;
 	}
 
 	li.active {
 		background: var(--tone);
-		box-shadow: inset 2px 0 0 var(--text);
+		box-shadow: inset var(--selection-bar-width) 0 0 var(--text);
 	}
 
 	.primary {

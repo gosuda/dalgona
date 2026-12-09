@@ -187,7 +187,7 @@ The licence texts of the fonts and the icon subset MUST ship in `web/static/lice
 
 ### Thread header and status band
 
-The thread header shows the open thread title and its state tag. The state tag is `Working`, `Waiting` while the open thread waits for the user, `Done`, `Stopped`, or `Failed`. The tag shows `Ready` when the thread is idle, and `Offline` when the connection is down.
+The thread header shows the open thread title and its state tag on one compact row above 40rem. The state tag is `Working`, `Waiting` while the open thread waits for the user, `Done`, `Stopped`, or `Failed`. The tag shows `Ready` when the thread is idle, and `Offline` when the connection is down.
 Each state tag MUST follow the Status tag, Live tag, and Failed tag rows of `DESIGN.md`. It MUST take the colour that the State words table of `DESIGN.md` gives its word. `web/checks/state-tags.js` checks these rules for each tag in view.
 The visible thread title MUST use at most two lines.
 The header MUST retain the full title as text and as a `title` attribute.
@@ -375,7 +375,7 @@ A `serverRequest/resolved` with `timedOut` closes the card and shows the notice 
 - Selecting Reconnect loads the thread list, then resumes the open thread on the new connection, so its transcript keeps streaming. The resume MUST keep queued follow-ups. Opening a different thread MUST discard them.
 - A `thread/resume` that fails with `-32602` (unknown thread) MUST clear the open thread and its transcript.
 - A new connection MUST discard thread resumes still in flight from the previous connection.
-- In the approval card, Decline and Cancel use the quiet style. The composer's `Interrupt` button has the danger style.
+- In the approval card, Decline and Cancel use the quiet style. The composer's `Stop` button has the danger style.
 
 ### Notices
 
@@ -474,8 +474,17 @@ Each invalid field MUST expose its error through `aria-describedby` and an alert
 
 ### Composer
 
+The composer presents one unified card containing the message field, attachments, inline pickers, and submit controls.
+Inline pickers let the user open `/model` and choose effort, approval, and sandbox without leaving the composer.
+Inline pickers hide while a request card is open.
+The primary submit control MUST read `Send` while idle, `Stop` while working with empty input, and `Steer` when text or attachments exist.
+Activating `Stop` MUST interrupt the running turn, and a secondary `Stop` control MUST stay available when drafting during a turn.
+Floating `/` and `@` completion popups MUST overlay above the composer card without shifting input height or animating on entrance.
+
 While a turn runs, Alt+Enter MUST queue the message as a follow-up. Enter MUST steer the turn instead.
-The queue MUST list each follow-up by its first line, above the message field.
+The tucked follow-up queue MUST sit directly above the composer card and list each follow-up by its first line.
+While a turn runs, each queued follow-up MUST offer `Steer now` to remove it from the queue and steer the turn.
+Pressing `Cmd/Ctrl+ArrowUp` in the message field MUST recall the latest queued follow-up into the composer.
 Edit MUST put the follow-up's text into the message field and remove the follow-up from the queue.
 Remove MUST drop only the follow-up that it names.
 

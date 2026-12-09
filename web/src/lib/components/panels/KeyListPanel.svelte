@@ -25,6 +25,10 @@ const groups: readonly KeyGroup[] = [
 			{ keys: "Enter", action: "Send, or steer while a turn runs" },
 			{ keys: "Shift+Enter", action: "New line" },
 			{ keys: "Alt+Enter", action: "Queue a follow-up while a turn runs" },
+			{
+				keys: "Cmd/Ctrl+ArrowUp",
+				action: "Recall the latest queued follow-up",
+			},
 			{ keys: "ArrowUp, ArrowDown", action: "Recall sent messages" },
 			{ keys: "Escape twice", action: "Interrupt a running turn" },
 			{ keys: "/", action: "Open the command list" },

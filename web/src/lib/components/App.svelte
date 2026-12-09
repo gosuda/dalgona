@@ -375,6 +375,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				history={session.history}
 				onEditFollowup={(index) => session.editFollowup(index)}
 				onRemoveFollowup={(index) => session.removeFollowup(index)}
+				onSteerFollowup={(index) => void session.steerFollowup(index)}
 				onMatch={(text) => session.matchKeywords(text)}
 				fileSearchRoot={session.fileSearchRoot}
 				onFileSearch={(query) => session.searchFiles(query)}
@@ -387,6 +388,19 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				onOpenPanel={(kind) => session.openPanel(kind)}
 				cwd={activeThread?.cwd ?? ""}
 				onShell={(command) => session.runShell(command)}
+				status={session.status}
+				models={session.models}
+				selectedModel={session.selectedModel}
+				connected={session.connection === "connected"}
+				onPickEffort={(effort) =>
+					void session.saveModel(session.selectedModel || session.status.model, effort)
+				}
+				onPickApproval={(value) =>
+					void session.saveSettings([{ keyPath: "approval", value }])
+				}
+				onPickSandbox={(value) =>
+					void session.saveSettings([{ keyPath: "sandbox", value }])
+				}
 			/>
 		</div>
 	</main>
@@ -435,7 +449,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		display: none;
 	}
 
-	.sidebar-toggle {
+	.sidebar-toggle,
+	.palette-trigger {
 		flex: none;
 	}
 
@@ -454,30 +469,32 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		display: flex;
 		min-width: 0;
 		max-width: 100%;
-		align-items: flex-start;
-		flex-wrap: wrap;
-		gap: var(--space-3) var(--space-6);
+		align-items: center;
+		flex-wrap: nowrap;
+		gap: var(--space-3);
 		border-block-end: var(--border-width) solid var(--line);
-		padding: var(--space-4) var(--space-6);
+		padding: var(--space-2) var(--space-5);
 	}
 
 	.thread-title {
 		display: flex;
-		flex: 1 1 16rem;
+		flex: 1 1 auto;
 		min-width: 0;
-		flex-direction: column;
+		flex-direction: row;
+		align-items: center;
 		gap: var(--space-2);
 	}
 
 	.thread-title h2 {
 		display: -webkit-box;
 		max-width: 48rem;
+		min-width: 0;
 		margin: 0;
 		overflow: hidden;
 		overflow-wrap: anywhere;
 		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 2;
-		line-clamp: 2;
+		-webkit-line-clamp: 1;
+		line-clamp: 1;
 		font-size: var(--size-heading);
 		font-weight: var(--weight-control);
 		letter-spacing: var(--tracking-title);
@@ -595,7 +612,21 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 	@media (max-width: 40rem) {
 		.thread-head {
+			align-items: flex-start;
+			flex-wrap: wrap;
 			padding: var(--space-3) var(--space-4);
+		}
+
+		.thread-title {
+			flex: 1 1 12rem;
+			flex-direction: column;
+			align-items: flex-start;
+			gap: var(--space-1);
+		}
+
+		.thread-title h2 {
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
 		}
 	}
 </style>

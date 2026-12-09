@@ -817,6 +817,13 @@ export class Session {
 		);
 	}
 
+	steerFollowup(index: number): void {
+		const text = this.queuedFollowups[index];
+		if (text === undefined) return;
+		this.removeFollowup(index);
+		void this.steerMessage(text);
+	}
+
 	async interruptTurn(): Promise<void> {
 		if (this.activeThreadId === null || this.transcript.turnId === null) return;
 		try {
@@ -901,7 +908,20 @@ export class Session {
 				() => void this.loadSettings(generation),
 			);
 		}
-		if (edits.some((edit) => edit.keyPath === "approval")) {
+		const approvalEdit = edits.find((edit) => edit.keyPath === "approval");
+		const sandboxEdit = edits.find((edit) => edit.keyPath === "sandbox");
+		if (this.activeThreadId === null) {
+			this.status = {
+				...this.status,
+				...(typeof approvalEdit?.value === "string"
+					? { approval: approvalEdit.value }
+					: {}),
+				...(typeof sandboxEdit?.value === "string"
+					? { sandbox: sandboxEdit.value }
+					: {}),
+			};
+		}
+		if (approvalEdit !== undefined || sandboxEdit !== undefined) {
 			this.notify(
 				"info",
 				"saved; open threads keep their approval and sandbox",

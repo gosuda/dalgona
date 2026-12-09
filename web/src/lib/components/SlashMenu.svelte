@@ -82,7 +82,16 @@ $effect(() => {
 });
 </script>
 
-<CompletionList {id} label="Commands" {items} active={highlighted} />
+<CompletionList
+	{id}
+	label="Commands"
+	{items}
+	active={highlighted}
+	onSelect={(index) => {
+		const command = matches[index];
+		if (command !== undefined) onOpen(command.panel);
+	}}
+/>
 {#if matches.length === 0}
 	<p class="no-match">
 		No command named {query}. Start with // to send a message that begins with /.

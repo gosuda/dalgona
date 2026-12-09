@@ -28,26 +28,26 @@ function baseProps() {
 describe("composer focus", () => {
 	afterEach(cleanup);
 
-	test("keeps focus on the submit control when a turn starts", async () => {
+	test("keeps focus on the submit control when a turn starts and switches Send to Stop", async () => {
 		const view = render(Composer, { props: baseProps() });
 		const submit = screen.getByRole("button", { name: "Send" });
 		submit.focus();
 		await view.rerender({ running: true });
-		expect(screen.getByRole("button", { name: "Steer" })).toBe(submit);
+		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
 		expect(document.activeElement).toBe(submit);
 	});
 
-	test("returns focus to the message field when Interrupt disappears", async () => {
+	test("returns focus to the message field when the secondary Stop disappears", async () => {
 		const view = render(Composer, {
 			props: { ...baseProps(), running: true },
 		});
-		const interrupt = screen.getByRole("button", { name: "Interrupt" });
-		interrupt.focus();
+		const field = screen.getByRole("textbox", { name: "Message" });
+		await fireEvent.input(field, { target: { value: "keep going" } });
+		const stop = screen.getByRole("button", { name: "Stop" });
+		stop.focus();
 		await view.rerender({ running: false });
 		await waitFor(() => {
-			expect(document.activeElement).toBe(
-				screen.getByRole("textbox", { name: "Message" }),
-			);
+			expect(document.activeElement).toBe(field);
 		});
 	});
 
@@ -72,16 +72,41 @@ describe("composer focus", () => {
 describe("running actions", () => {
 	afterEach(cleanup);
 
-	test("names the interrupt button Interrupt and calls onInterrupt", async () => {
+	test("smart primary switches Send -> Stop (empty) -> Steer (draft or attachment)", async () => {
 		const onInterrupt = vi.fn();
-		render(Composer, { props: { ...baseProps(), running: true, onInterrupt } });
-		await fireEvent.click(screen.getByRole("button", { name: "Interrupt" }));
+		const onSteer = vi.fn();
+		const view = render(Composer, {
+			props: { ...baseProps(), running: false, onInterrupt, onSteer },
+		});
+		const submit = screen.getByRole("button", { name: "Send" });
+		expect(submit.className).toBe("point");
+
+		await view.rerender({ running: true });
+		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+		expect(submit.className).toBe("quiet danger");
+		await fireEvent.click(submit);
 		expect(onInterrupt).toHaveBeenCalledTimes(1);
+
+		const field = screen.getByRole("textbox", { name: "Message" });
+		await fireEvent.input(field, { target: { value: "change direction" } });
+		expect(screen.getByRole("button", { name: "Steer" })).toBe(submit);
+		expect(submit.className).toBe("quiet");
+		const secondaryStop = screen.getByRole("button", { name: "Stop" });
+		await fireEvent.click(secondaryStop);
+		expect(onInterrupt).toHaveBeenCalledTimes(2);
+
+		await fireEvent.click(submit);
+		expect(onSteer).toHaveBeenCalledExactlyOnceWith("change direction");
+		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+
+		const pasted = Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n");
+		await fireEvent.paste(field, { clipboardData: pastedText(pasted) });
+		expect(screen.getByRole("button", { name: "Steer" })).toBe(submit);
 	});
 
-	test("offers no Interrupt button while idle", () => {
+	test("offers no Stop button while idle", () => {
 		render(Composer, { props: baseProps() });
-		expect(screen.queryByRole("button", { name: "Interrupt" })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
 	});
 });
 
@@ -101,6 +126,41 @@ describe("follow-up queue", () => {
 		expect(
 			screen.getByRole("list", { name: "Queued follow-ups" }).textContent,
 		).toContain("after the build");
+	});
+
+	test("Steer now steers the chosen queued follow-up while running", async () => {
+		const onSteerFollowup = vi.fn();
+		render(Composer, {
+			props: {
+				...baseProps(),
+				running: true,
+				followups: ["first", "second"],
+				onSteerFollowup,
+			},
+		});
+		const buttons = screen.getAllByRole("button", { name: "Steer now" });
+		expect(buttons).toHaveLength(2);
+		await fireEvent.click(buttons[1] as HTMLElement);
+		expect(onSteerFollowup).toHaveBeenCalledExactlyOnceWith(1);
+	});
+
+	test("Ctrl+ArrowUp and Meta+ArrowUp recall the latest queued follow-up", async () => {
+		const onEditFollowup = vi.fn(() => "latest queued");
+		render(Composer, {
+			props: {
+				...baseProps(),
+				followups: ["older", "latest queued"],
+				onEditFollowup,
+			},
+		});
+		const field = screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+		await fireEvent.keyDown(field, { key: "ArrowUp", ctrlKey: true });
+		expect(onEditFollowup).toHaveBeenCalledExactlyOnceWith(1);
+		expect(field.value).toBe("latest queued");
+		await fireEvent.keyDown(field, { key: "ArrowUp", metaKey: true });
+		expect(onEditFollowup).toHaveBeenCalledTimes(2);
 	});
 
 	test("Edit returns the text to the composer", async () => {
@@ -275,8 +335,8 @@ describe("send point", () => {
 		render(Composer, {
 			props: { ...baseProps(), threadOpen: true, running: true },
 		});
-		expect(screen.getByRole("button", { name: "Steer" }).className).toBe(
-			"quiet",
+		expect(screen.getByRole("button", { name: "Stop" }).className).toBe(
+			"quiet danger",
 		);
 		cleanup();
 		render(Composer, {
@@ -285,6 +345,138 @@ describe("send point", () => {
 		expect(screen.getByRole("button", { name: "Send" }).className).toBe(
 			"quiet",
 		);
+	});
+});
+
+describe("inline composer pickers and floating popups", () => {
+	afterEach(cleanup);
+
+	const status = {
+		model: "gpt-test",
+		approval: "auto",
+		sandbox: "workspace-write",
+		effort: "medium",
+	};
+
+	const model = {
+		id: "gpt-test",
+		label: "GPT Test",
+		description: "Model",
+		hidden: false,
+		efforts: ["low", "medium", "high"],
+		defaultEffort: "medium",
+		presets: [],
+		inputModalities: ["text", "image"],
+	};
+
+	test("opens model panel and updates effort, approval, and sandbox inline", async () => {
+		const onOpenPanel = vi.fn();
+		const onPickEffort = vi.fn();
+		const onPickApproval = vi.fn();
+		const onPickSandbox = vi.fn();
+		render(Composer, {
+			props: {
+				...baseProps(),
+				status,
+				models: [model],
+				selectedModel: "gpt-test",
+				connected: true,
+				onOpenPanel,
+				onPickEffort,
+				onPickApproval,
+				onPickSandbox,
+			},
+		});
+
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Model · gpt-test" }),
+		);
+		expect(onOpenPanel).toHaveBeenCalledExactlyOnceWith("model");
+
+		const effortBtn = screen.getByRole("button", { name: "Effort · medium" });
+		await fireEvent.click(effortBtn);
+		await fireEvent.click(screen.getByRole("menuitemradio", { name: "high" }));
+		expect(onPickEffort).toHaveBeenCalledExactlyOnceWith("high");
+
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Approval · auto" }),
+		);
+		await fireEvent.click(screen.getByRole("menuitemradio", { name: "ask" }));
+		expect(onPickApproval).toHaveBeenCalledExactlyOnceWith("ask");
+
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Sandbox · workspace-write" }),
+		);
+		await fireEvent.click(screen.getByRole("menuitemradio", { name: "off" }));
+		expect(onPickSandbox).toHaveBeenCalledExactlyOnceWith("off");
+	});
+
+	test("Escape closes an open inline picker without arming interrupt", async () => {
+		const onInterrupt = vi.fn();
+		render(Composer, {
+			props: {
+				...baseProps(),
+				running: true,
+				status,
+				models: [model],
+				selectedModel: "gpt-test",
+				onInterrupt,
+			},
+		});
+		const trigger = screen.getByRole("button", { name: "Approval · auto" });
+		await fireEvent.click(trigger);
+		expect(screen.getByRole("menu", { name: "Choose approval" })).toBeTruthy();
+		await fireEvent.keyDown(window, { key: "Escape" });
+		expect(screen.queryByRole("menu", { name: "Choose approval" })).toBeNull();
+		expect(document.activeElement).toBe(trigger);
+		expect(document.getElementById("composer-help")?.textContent).not.toContain(
+			"Esc again",
+		);
+		expect(onInterrupt).not.toHaveBeenCalled();
+	});
+
+	test("hides pickers while a decision card is open and omits effort with fewer than two levels", () => {
+		const view = render(Composer, {
+			props: {
+				...baseProps(),
+				status,
+				models: [{ ...model, efforts: ["high"] }],
+				selectedModel: "gpt-test",
+			},
+		});
+		expect(screen.queryByRole("button", { name: /^Effort/ })).toBeNull();
+		expect(screen.getByRole("button", { name: /^Approval/ })).toBeTruthy();
+
+		view.rerender({ deciding: true });
+		expect(document.querySelector(".composer-pickers")).toBeNull();
+	});
+
+	test("renders slash and file popups inside an absolute overlay above the composer card", async () => {
+		const onFileSearch = vi.fn(() =>
+			Promise.resolve([
+				{ fileName: "app.css", path: "web/src/app.css", root: "/work" },
+			]),
+		);
+		render(Composer, { props: { ...baseProps(), onFileSearch } });
+		const field = screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+		await fireEvent.input(field, { target: { value: "/mo" } });
+		const popup = document.querySelector(".composer-popup");
+		expect(popup).not.toBeNull();
+		expect(popup?.querySelector('[role="listbox"]')).not.toBeNull();
+		const rule = appliedRule(".composer-popup");
+		expect(rule.style.getPropertyValue("position")).toBe("absolute");
+
+		await fireEvent.input(field, { target: { value: "@app" } });
+		await waitFor(() => {
+			expect(screen.getByRole("listbox", { name: "Files" })).toBeTruthy();
+		});
+		const fileOption = screen.getByRole("option");
+		await fireEvent.pointerDown(fileOption);
+		await waitFor(() => {
+			expect(field.value).toBe("@web/src/app.css ");
+		});
 	});
 });
 describe("command palette", () => {

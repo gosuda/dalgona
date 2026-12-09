@@ -783,6 +783,24 @@ describe("session", () => {
 		session.stop();
 	});
 
+	test("steering a follow-up removes it and sends turn/steer", async () => {
+		const steered: unknown[] = [];
+		const { dial } = fakeDial("t1", {
+			"turn/steer": (params) => {
+				steered.push(params);
+				return { turnId: "turn-1" };
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		for (const text of ["first", "urgent"]) session.queueFollowup(text);
+		await session.steerFollowup(1);
+		expect(session.queuedFollowups).toEqual(["first"]);
+		expect(steered).toHaveLength(1);
+		session.stop();
+	});
+
 	test("opening another thread discards queued follow-ups", async () => {
 		const { dial } = fakeDial("t1");
 		const session = new Session(dial);
