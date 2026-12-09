@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
 )
 
 const (
@@ -532,7 +534,7 @@ func (l *Local) ReadFile(ctx context.Context, path string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("runner: read file: %w", err)
 	}
-	file, err := openNoFollow(path)
+	file, err := fsutil.OpenNoFollow(path)
 	if err != nil {
 		return nil, fmt.Errorf("runner: read file %s: %w", path, err)
 	}
@@ -567,7 +569,7 @@ func (l *Local) ReadFilePage(ctx context.Context, path string, offset, limit int
 	if offset < 0 {
 		return nil, 0, errors.New("runner: negative file offset")
 	}
-	file, err := openNoFollow(path)
+	file, err := fsutil.OpenNoFollow(path)
 	if err != nil {
 		return nil, 0, fmt.Errorf("runner: read file %s: %w", path, err)
 	}
@@ -592,7 +594,7 @@ func (l *Local) writeFileAt(ctx context.Context, path string, data []byte, offse
 	if offset < 0 {
 		return errors.New("runner: negative file offset")
 	}
-	if _, err := statNoFollow(path); err != nil {
+	if _, err := fsutil.LstatNoFollow(path); err != nil {
 		return fmt.Errorf("runner: write file %s: %w", path, err)
 	}
 	return appendFileAt(path, data, offset, perm)
@@ -626,7 +628,7 @@ func (l *Local) Stat(ctx context.Context, path string) (FileInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return FileInfo{}, fmt.Errorf("runner: stat: %w", err)
 	}
-	st, err := statNoFollow(path)
+	st, err := fsutil.LstatNoFollow(path)
 	if err != nil {
 		return FileInfo{}, fmt.Errorf("runner: stat %s: %w", path, err)
 	}

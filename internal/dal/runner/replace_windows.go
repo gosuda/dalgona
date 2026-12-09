@@ -35,11 +35,11 @@ func replaceUnchanged(tmp, dst string, perm fs.FileMode) bool {
 }
 
 func sameReplaceSize(tmp, dst string) bool {
-	tmpInfo, tmpErr := statNoFollow(tmp)
+	tmpInfo, tmpErr := fsutil.LstatNoFollow(tmp)
 	if tmpErr != nil || !tmpInfo.Mode().IsRegular() {
 		return false
 	}
-	dstInfo, dstErr := statNoFollow(dst)
+	dstInfo, dstErr := fsutil.LstatNoFollow(dst)
 	if dstErr != nil || !dstInfo.Mode().IsRegular() {
 		return false
 	}
@@ -50,7 +50,7 @@ func sameReplaceSize(tmp, dst string) bool {
 }
 
 func replaceModeKept(dst string, perm fs.FileMode) bool {
-	info, err := statNoFollow(dst)
+	info, err := fsutil.LstatNoFollow(dst)
 	if err != nil {
 		return false
 	}
