@@ -250,7 +250,7 @@ func (o *waylandImageOwner) answer(ev waylandEvent, fd int) {
 	if fd < 0 {
 		return
 	}
-	file := os.NewFile(uintptr(fd), "wayland-clipboard-image") //nolint:gosec // G115: the compositor passes a non-negative descriptor; negative values return above
+	file := os.NewFile(uintptr(fd), "wayland-clipboard-image")
 	args := waylandArgs{rest: ev.args}
 	if mime := args.string(); args.err != nil || mime != imagePNGMIME {
 		_ = file.Close()

@@ -73,8 +73,8 @@ func (t *Terminal) continuation() ([]byte, error) {
 	if t.lastChar < 0 {
 		return nil, invalid("repeat character %U is negative", t.lastChar)
 	}
-	data = binary.AppendUvarint(data, uint64(t.lastChar))     //nolint:gosec // lastChar is checked non-negative above
-	data = binary.AppendUvarint(data, uint64(len(t.cluster))) //nolint:gosec // lengths are non-negative
+	data = binary.AppendUvarint(data, uint64(t.lastChar))
+	data = binary.AppendUvarint(data, uint64(len(t.cluster)))
 	data = append(data, t.cluster...)
 	data = append(data, t.pending.sequence...)
 	if len(data) > maxContinuationBytes {
@@ -117,7 +117,7 @@ func splitContinuation(rest []byte) (continuationState, error) {
 		return continuationState{}, invalid("parser continuation pending cluster length is invalid")
 	}
 	rest = rest[n:]
-	if size > uint64(len(rest)) { //nolint:gosec // lengths are non-negative
+	if size > uint64(len(rest)) {
 		return continuationState{}, invalid("parser continuation pending cluster length is invalid")
 	}
 	return continuationState{lastChar: rune(last), cluster: rest[:size], sequence: rest[size:]}, nil //nolint:gosec // last is 0 or printable ASCII per the check above

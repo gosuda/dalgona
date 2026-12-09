@@ -79,7 +79,7 @@ func openGeneration(dir string) (manifest, *os.File, error) {
 }
 
 func openTrigram(path string, size int64) (*os.File, error) {
-	info, err := os.Lstat(path) //nolint:gosec // trigram path within the verified generation directory
+	info, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
@@ -89,7 +89,7 @@ func openTrigram(path string, size int64) (*os.File, error) {
 	if !pinnedTrigramSize(info, size) {
 		return nil, fmt.Errorf("%w: trigram size", errIndex)
 	}
-	file, err := os.Open(path) //nolint:gosec // trigram path within the verified generation directory
+	file, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
@@ -113,7 +113,7 @@ func generationPinned(dir string, trigram *os.File, size int64) bool {
 	if err != nil || !pinnedTrigramSize(pinned, size) {
 		return false
 	}
-	current, err := os.Stat(filepath.Join(dir, trigramFile)) //nolint:gosec // generation file compared with its pinned descriptor
+	current, err := os.Stat(filepath.Join(dir, trigramFile))
 	if err != nil {
 		return false
 	}

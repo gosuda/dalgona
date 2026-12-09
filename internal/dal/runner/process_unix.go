@@ -279,7 +279,7 @@ func exitDetails(cmd *exec.Cmd, waitErr error) (int, string) {
 }
 
 func syncDir(path string) error {
-	dir, err := os.Open(path) //nolint:gosec // directory path is managed by the runner
+	dir, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("open directory: %w", err)
 	}

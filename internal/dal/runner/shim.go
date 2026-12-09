@@ -93,10 +93,10 @@ func runIDForShim(dir string) string {
 }
 
 func openShimOutput(dir string) (*os.File, error) {
-	if err := os.MkdirAll(dir, 0o700); err != nil { //nolint:gosec // shim directory path is supplied by the runner host
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("runner: create shim directory: %w", err)
 	}
-	out, err := os.OpenFile(filepath.Join(dir, "out"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600) //nolint:gosec // shim output path is inside the runner-managed directory
+	out, err := os.OpenFile(filepath.Join(dir, "out"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("runner: open shim output: %w", err)
 	}

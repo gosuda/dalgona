@@ -256,7 +256,7 @@ func (t *Terminal) print(r rune) {
 		if r < 0x20 || r == 0x7f {
 			return
 		}
-		t.cluster = append(t.cluster, byte(r)) //nolint:gosec // r is ASCII below RuneSelf per the guard above
+		t.cluster = append(t.cluster, byte(r))
 		return
 	}
 	if r < 0xa0 {

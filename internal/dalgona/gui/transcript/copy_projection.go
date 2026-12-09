@@ -127,7 +127,7 @@ func (p *selectionProjection) captureField(e Entry, name string) error {
 	if ref.ContentID == "" {
 		ref.Field = name
 	}
-	n := int(f.total) //nolint:gosec // the clipboard limit bounds the captured size.
+	n := int(f.total)
 	if n > document.MaxCopyBytes-p.bytes {
 		return errSourceBudget
 	}

@@ -239,8 +239,8 @@ func revisionOf(info fs.FileInfo, content func() (io.ReadCloser, error)) string 
 	digest := sha256.New()
 	var fixed [24]byte
 	binary.BigEndian.PutUint64(fixed[0:], uint64(info.Mode()))
-	binary.BigEndian.PutUint64(fixed[8:], uint64(info.Size()))                //nolint:gosec // the size bits feed a digest
-	binary.BigEndian.PutUint64(fixed[16:], uint64(info.ModTime().UnixNano())) //nolint:gosec // the time bits feed a digest
+	binary.BigEndian.PutUint64(fixed[8:], uint64(info.Size())) //nolint:gosec // the size bits feed a digest
+	binary.BigEndian.PutUint64(fixed[16:], uint64(info.ModTime().UnixNano()))
 	digest.Write(fixed[:])
 	digest.Write(fileIdentity(info, fixed, content))
 	return hex.EncodeToString(digest.Sum(nil))

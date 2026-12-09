@@ -41,7 +41,7 @@ func publishSeed(path string, size int) error {
 		return fmt.Errorf("stage seed: %w", err)
 	}
 	name := staged.Name()
-	defer func() { _ = os.Remove(name) }() //nolint:gosec // the staged path was created by CreateTemp
+	defer func() { _ = os.Remove(name) }()
 	_, writeErr := staged.Write(seed)
 	syncErr := staged.Sync()
 	if err := errors.Join(writeErr, syncErr, staged.Close()); err != nil {

@@ -186,7 +186,7 @@ func (e *appKitSnapshotEncoder) encode(s *SemanticSnapshot) ([]byte, error) {
 	}
 	clear(e.index)
 	for i, id := range e.order {
-		e.index[id] = uint32(i) //nolint:gosec // the node count was checked against the uint32 range above
+		e.index[id] = uint32(i)
 	}
 	e.placeCells(s)
 	e.parts = s.textOrder
@@ -248,7 +248,7 @@ func (e *appKitSnapshotEncoder) appendNode(n SemanticNode, leaf bool) error {
 	location, length := appKitSelection(n.Value, n.Selection)
 	b := binary.LittleEndian.AppendUint32(e.buf, e.reference(n.Parent))
 	b = binary.LittleEndian.AppendUint32(b, e.reference(n.Target))
-	b = append(b, byte(traits.role), byte(traits.subrole), traits.abilities, byte(min(max(n.Level, 0), math.MaxUint8))) //nolint:gosec // the level is clamped to the byte range
+	b = append(b, byte(traits.role), byte(traits.subrole), traits.abilities, byte(min(max(n.Level, 0), math.MaxUint8)))
 	b = appendAppKitRect(b, n.Bounds)
 	b = binary.LittleEndian.AppendUint32(b, location)
 	b = binary.LittleEndian.AppendUint32(b, length)
@@ -296,7 +296,7 @@ func appendAppKitEdge(b []byte, edge int) []byte {
 }
 
 func appKitIndex(v int) uint32 {
-	return uint32(min(max(int64(v), 0), appKitNone-1)) //nolint:gosec // the index is clamped below the reserved none value
+	return uint32(min(max(int64(v), 0), appKitNone-1))
 }
 
 func (e *appKitSnapshotEncoder) appendPlacement(b []byte, id NodeID) []byte {

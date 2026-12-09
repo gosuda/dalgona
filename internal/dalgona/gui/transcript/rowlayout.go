@@ -895,7 +895,7 @@ func (t *Transcript) splitGeometry(f *frame, b document.Block, d diffLine) *spli
 			continue
 		}
 		key := geometryKey(r.doc, ref.Block, ref.Row)
-		key.Width, key.Scale, key.TextScale, key.Roles = infinite, f.gtx.Metric.PxPerDp, f.gtx.Metric.PxPerSp, uint32(1<<20+i) //nolint:gosec // i is a cell index (0 or 1).
+		key.Width, key.Scale, key.TextScale, key.Roles = infinite, f.gtx.Metric.PxPerDp, f.gtx.Metric.PxPerSp, uint32(1<<20+i)
 		rl, ok := t.geometry.Get(key)
 		if !ok {
 			part := b

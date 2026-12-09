@@ -744,7 +744,7 @@ func writeAtomic(path string, data []byte, perm fs.FileMode) error {
 		return fmt.Errorf("create temporary file: %w", err)
 	}
 	name := tmp.Name()
-	defer func() { _ = os.Remove(name) }() //nolint:gosec // temporary file path was created by CreateTemp
+	defer func() { _ = os.Remove(name) }()
 	if err := tmp.Chmod(perm); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("set temporary mode: %w", err)

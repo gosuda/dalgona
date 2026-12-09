@@ -141,7 +141,7 @@ func (localDisk) SyncDir(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
-	directory, err := os.Open(dir) //nolint:gosec // the destination directory comes from the save dialog
+	directory, err := os.Open(dir)
 	if err != nil {
 		return err
 	}

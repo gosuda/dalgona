@@ -173,7 +173,7 @@ func (r *row) spillField(b *body, span spillBounds, args bool) (logicalField, er
 	if b.total > uint64(math.MaxInt) {
 		return logicalField{}, platform.ErrTransferTooLarge
 	}
-	f := logicalField{thread: b.key.thread, item: b.key.item, ref: b.ref, bytes: int(b.total)} //nolint:gosec // validated above.
+	f := logicalField{thread: b.key.thread, item: b.key.item, ref: b.ref, bytes: int(b.total)}
 	if span.partialStart || span.partialEnd || args {
 		window, err := r.spillWindow(b, args)
 		if err != nil {

@@ -254,7 +254,7 @@ func uiaFromWide(text *uint16) (string, bool) {
 	}
 	base := unsafe.Pointer(text) //nolint:gosec // LPCWSTR points at NUL-terminated UTF-16 units
 	for n := range transferLimit / 2 {
-		if *(*uint16)(unsafe.Add(base, 2*n)) == 0 { //nolint:gosec // the scan stops at the terminating NUL
+		if *(*uint16)(unsafe.Add(base, 2*n)) == 0 {
 			return uiaDecodeUnits(unsafe.Slice(text, n)) //nolint:gosec // the string holds n UTF-16 units before NUL
 		}
 	}

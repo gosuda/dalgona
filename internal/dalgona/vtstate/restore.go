@@ -114,7 +114,7 @@ func (r *bodyReader) uint(limit int) int {
 		return 0
 	}
 	v, err := tok.Uint()
-	if err != nil || v > uint64(limit) { //nolint:gosec // limit is checked non-negative above
+	if err != nil || v > uint64(limit) {
 		r.failf("number %s is outside 0 through %d", tok.String(), limit)
 		return 0
 	}
@@ -165,7 +165,7 @@ func (r *bodyReader) cappedUint(limit int) uint8 {
 		r.failf("number %d is outside 0 through 255", v)
 		return 0
 	}
-	return uint8(v) //nolint:gosec // v is checked to fit in a byte above
+	return uint8(v)
 }
 
 func (r *bodyReader) cappedEnum(names []string) uint8 {
@@ -174,7 +174,7 @@ func (r *bodyReader) cappedEnum(names []string) uint8 {
 		r.failf("value %d is outside 0 through 255", v)
 		return 0
 	}
-	return uint8(v) //nolint:gosec // v is checked to fit in a byte above
+	return uint8(v)
 }
 
 type checkpointReader struct {
