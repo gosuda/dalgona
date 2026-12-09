@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"gioui.org/layout"
 	"gioui.org/text"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -20,12 +21,14 @@ type Env struct {
 	Navigate         func(state.ThreadKey)
 	Open             func(Route)
 	Close            func()
+	Quote            func(string)
 	Announce         func(platform.Announcement)
 	Clipboard        func() platform.ClipboardReader
 	Wake             func()
 	Still            bool
 	Inactive         bool
 	Modal            bool
+	Docked           bool
 	Deciding         bool
 	TextInputFocused bool
 	FindRequested    bool
@@ -33,6 +36,22 @@ type Env struct {
 
 type FindOpener interface {
 	OpenFind()
+}
+
+type TextInputOwner interface {
+	TextInputFocused(gtx layout.Context) bool
+}
+
+type SessionIndicator interface {
+	ActiveSession() bool
+}
+
+type LeaveGuard interface {
+	RequestLeave(next Route) bool
+}
+
+type Quoter interface {
+	InsertQuote(snippet string)
 }
 
 type Route struct {

@@ -563,6 +563,9 @@ func (s *Shell) updateGlobalShortcuts(gtx layout.Context, f frame) bool {
 	if s.close.asking() || s.switching.asking() || s.panel.active() {
 		return false
 	}
+	if s.drawerModal() {
+		return s.pollDrawerToggle(gtx)
+	}
 	if s.pollPaletteToggle(gtx) {
 		return true
 	}
@@ -594,6 +597,7 @@ func (s *Shell) pollWindowShortcuts(gtx layout.Context, f frame) bool {
 		key.Filter{Name: "N", Required: key.ModShortcut},
 		key.Filter{Name: ",", Required: key.ModShortcut},
 		key.Filter{Name: "B", Required: key.ModShortcut},
+		key.Filter{Name: "D", Required: key.ModShortcut | key.ModShift},
 		key.Filter{Name: "A", Required: key.ModShortcut | key.ModShift},
 	}
 	if s.open.Thread != "" && s.parts.Transcript != nil && !gtx.Focused(s.parts.Transcript.FocusTag()) {
@@ -622,6 +626,8 @@ func (s *Shell) dispatchWindowShortcut(gtx layout.Context, f frame, name key.Nam
 		s.openPanel(Route{Panel: settingsRoute, Thread: s.open}, nil)
 	case "B":
 		s.ToggleSidebar()
+	case "D":
+		s.ToggleDrawer()
 	case "A":
 		s.jumpNextWaiting(f)
 	case "F":

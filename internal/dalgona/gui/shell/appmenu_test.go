@@ -40,6 +40,7 @@ var paletteDestinations = []struct{ label, panel string }{
 	{"Endpoints", "remote"},
 	{"Runner", "runner"},
 	{"MCP servers", "mcp"},
+	{"Changes", "changes"},
 	{"Files", "files"},
 	{"Terminal", "terminal"},
 	{"Diagnostics", "doctor"},
@@ -88,6 +89,7 @@ func TestApplicationMenuStatesTheMissingThreadAndOpensNothing(t *testing.T) {
 		{"Mail", "mail"},
 		{"Review changes", "review"},
 		{"Runner", "runner"},
+		{"Changes", "changes"},
 		{"Files", "files"},
 		{"Terminal", "terminal"},
 	} {

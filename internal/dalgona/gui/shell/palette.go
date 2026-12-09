@@ -83,6 +83,7 @@ func shortcutText(chord string) string {
 var commandShortcuts = map[string]string{
 	newRoute:      "Mod+N",
 	settingsRoute: "Mod+,",
+	changesRoute:  "Mod+Shift+D",
 }
 
 func (p *commandPalette) ensureEditor() *platform.Editor {
@@ -465,6 +466,11 @@ func (s *Shell) paletteShellActions(f frame, hasOpen bool) []paletteItem {
 			id: "act:sidebar", label: "Toggle sidebar", detail: "Show or hide thread navigation",
 			keywords: []string{"sidebar", "drawer", "panel", "navigation"},
 			shortcut: shortcutText("Mod+B"), run: s.ToggleSidebar,
+		},
+		{
+			id: "act:drawer", label: "Toggle inspection drawer", detail: "Show or hide changes, files, and terminal",
+			keywords: []string{"drawer", "inspect", "changes", "files", "terminal"},
+			shortcut: shortcutText("Mod+Shift+D"), reason: findReason, run: s.ToggleDrawer,
 		},
 		{
 			id: "act:waiting", label: "Next waiting thread", detail: "Jump to the next thread needing approval or an answer",

@@ -44,6 +44,10 @@ func (h *panelHost) active() bool { return h.open }
 func (h *panelHost) showing(name string) bool { return h.open && h.route.Panel == name }
 
 func (s *Shell) openPanel(r Route, opener event.Tag) {
+	if isDrawerRoute(r.Panel) {
+		s.openDrawerRoute(r, opener)
+		return
+	}
 	if r.Panel == statusRoute {
 		s.menu.open, s.apps.open, s.palette.open, s.band.folderOpen = false, false, false, false
 		s.panel = panelHost{route: r, opener: opener, open: true, folder: s.panel.folder}
@@ -61,12 +65,20 @@ func (s *Shell) openPanel(r Route, opener event.Tag) {
 	p.Opened(r)
 }
 
-func (s *Shell) closePanel() {
+func (s *Shell) closeModalPanel() {
 	if !s.panel.open {
 		return
 	}
 	s.focus.restore(s.panel.opener)
 	s.panel.open, s.panel.panel = false, nil
+}
+
+func (s *Shell) closePanel() {
+	if s.panel.open {
+		s.closeModalPanel()
+		return
+	}
+	s.closeDrawerImmediate()
 }
 
 func (s *Shell) restoreTarget() event.Tag {
@@ -118,7 +130,16 @@ func (s *Shell) overlay(gtx layout.Context, f frame) {
 		s.block(gtx)
 		r := s.panel.route
 		path := access.Path("panel", r.Panel, string(r.Thread.Endpoint), string(r.Thread.Thread), r.Turn)
-		access.Scope(gtx, path, func(gtx layout.Context) layout.Dimensions { return s.panel.panel.Layout(gtx, f.env) })
+		env := f.env
+		env.Close = s.closeModalPanel
+		access.Scope(gtx, path, func(gtx layout.Context) layout.Dimensions { return s.panel.panel.Layout(gtx, env) })
+	case s.drawerModal():
+		s.block(gtx)
+		r := s.drawer.route
+		path := access.Path("panel", r.Panel, string(r.Thread.Endpoint), string(r.Thread.Thread), r.Turn)
+		access.Scope(gtx, path, func(gtx layout.Context) layout.Dimensions {
+			return s.drawer.panel.Layout(gtx, s.drawerEnv(f.env, false))
+		})
 	}
 }
 

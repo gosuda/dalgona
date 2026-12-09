@@ -238,6 +238,8 @@ func (s *Shell) headerContent(gtx layout.Context, f frame, compact bool) layout.
 		layout.Flexed(1, title),
 		layout.Rigid(layout.Spacer{Width: logical(theme.Space4)}.Layout),
 		layout.Rigid(band),
+		layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.drawerToggleButton(gtx, f.palette) }),
 	)
 }
 
@@ -261,16 +263,27 @@ func (s *Shell) titleColumn(gtx layout.Context, f frame, compact bool) layout.Di
 		}))
 	}
 	titleRow := func(gtx layout.Context) layout.Dimensions {
-		if !s.needsSidebarToggle() {
-			return s.titleText(gtx, f, compact)
+		var rowChildren []layout.FlexChild
+		if s.needsSidebarToggle() {
+			rowChildren = append(rowChildren,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.sidebarToggleButton(gtx, f.palette)
+				}),
+				layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
+			)
 		}
-		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return s.sidebarToggleButton(gtx, f.palette)
-			}),
-			layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
-			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return s.titleText(gtx, f, compact) }),
-		)
+		rowChildren = append(rowChildren, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return s.titleText(gtx, f, compact)
+		}))
+		if compact {
+			rowChildren = append(rowChildren,
+				layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return s.drawerToggleButton(gtx, f.palette)
+				}),
+			)
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, rowChildren...)
 	}
 	children = append(children,
 		layout.Rigid(titleRow),

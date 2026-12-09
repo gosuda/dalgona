@@ -38,8 +38,9 @@ var Commands = [...]Command{
 	{Name: "remote", Label: "Endpoints", Summary: "Manage daemon endpoints"},
 	{Name: "runner", Label: "Runner", Summary: "Inspect the runner and transfer files", Needs: NeedsThread},
 	{Name: "mcp", Label: "MCP servers", Summary: "Configure and authenticate MCP servers"},
-	{Name: "files", Label: "Files", Summary: "Browse and edit workspace files", Needs: NeedsThread},
-	{Name: "terminal", Label: "Terminal", Summary: "Open or attach a terminal", Needs: NeedsThread},
+	{Name: changesRoute, Label: "Changes", Summary: "Inspect changed files and diffs in this thread", Needs: NeedsThread},
+	{Name: filesRoute, Label: "Files", Summary: "Browse and edit workspace files", Needs: NeedsThread},
+	{Name: terminalRoute, Label: "Terminal", Summary: "Open or attach a terminal", Needs: NeedsThread},
 	{Name: diagnosticsRoute, Label: "Diagnostics", Summary: "Run diagnostics"},
 	{Name: "failures", Label: "Failures", Summary: "Inspect failure records and reporting consent"},
 }

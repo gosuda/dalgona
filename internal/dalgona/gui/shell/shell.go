@@ -78,6 +78,8 @@ type Config struct {
 	SidebarWidth     int
 	SidebarCollapsed bool
 	OnSidebarChange  func(width int, collapsed bool)
+	DrawerWidth      int
+	OnDrawerChange   func(width int)
 	Parts            Parts
 }
 
@@ -118,6 +120,7 @@ type Shell struct {
 
 	nav         navigator
 	sidebar     sidebarState
+	drawer      drawerState
 	palette     commandPalette
 	band        band
 	notices     noticeStack
@@ -166,6 +169,7 @@ func New(c Config) *Shell {
 		parts:       c.Parts,
 		nav:         newNavigator(),
 		sidebar:     newSidebarState(c.SidebarWidth, c.SidebarCollapsed, c.OnSidebarChange),
+		drawer:      newDrawerState(c.DrawerWidth, c.OnDrawerChange),
 		notices:     newNoticeStack(),
 		focus:       newFocusTrack(),
 		dock:        layout.List{Axis: layout.Vertical},
@@ -205,6 +209,7 @@ func (s *Shell) prepare(fr Frame) frame {
 		Navigate:  func(k state.ThreadKey) { s.navigate(k, true) },
 		Open:      func(r Route) { s.openPanel(r, nil) },
 		Close:     s.closePanel,
+		Quote:     s.quoteToComposer,
 		Announce:  s.announce,
 		Clipboard: s.clipboard,
 		Wake:      s.wake,
@@ -222,6 +227,7 @@ func (s *Shell) Layout(gtx layout.Context, fr Frame) bool {
 	if !s.sidebar.narrow {
 		s.sidebar.drawerOpen = false
 	}
+	s.syncDrawerViewport(gtx)
 	f := s.prepare(fr)
 	s.focus.begin(gtx)
 	for _, p := range s.parts.Settlers {
@@ -244,6 +250,7 @@ func (s *Shell) Layout(gtx layout.Context, fr Frame) bool {
 	} else {
 		s.layoutNarrow(background, f)
 	}
+	s.drawerEscape(gtx)
 	s.overlay(gtx, f)
 	s.focus.end(gtx, s.restoreTarget())
 	s.flushAnnouncements()
@@ -269,6 +276,7 @@ func (s *Shell) update(gtx layout.Context, f frame) bool {
 	s.prune(f.lanes)
 	s.updateSidebar(gtx)
 	s.updateSidebarResize(gtx)
+	s.updateDrawer(gtx)
 	s.updatePalette(gtx, f)
 	s.updateLanes(gtx, f.lanes)
 	s.updateHeader(gtx, f)
@@ -308,7 +316,21 @@ func usableComposer(f frame) bool {
 }
 
 func (s *Shell) textInputFocused(gtx layout.Context) bool {
-	return s.composerFocused(gtx) || s.sidebar.filterFocused(gtx) || s.palette.focused(gtx) || s.renameFocused(gtx)
+	return s.composerFocused(gtx) || s.sidebar.filterFocused(gtx) || s.palette.focused(gtx) || s.renameFocused(gtx) || s.panelTextInputFocused(gtx)
+}
+
+func (s *Shell) panelTextInputFocused(gtx layout.Context) bool {
+	if s.drawer.open {
+		if owner, ok := s.drawer.panel.(TextInputOwner); ok && owner.TextInputFocused(gtx) {
+			return true
+		}
+	}
+	if s.panel.open {
+		if owner, ok := s.panel.panel.(TextInputOwner); ok && owner.TextInputFocused(gtx) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Shell) updateKeys(gtx layout.Context, f frame) {
@@ -345,7 +367,7 @@ func (s *Shell) composerFocused(gtx layout.Context) bool {
 }
 
 func (s *Shell) modal() bool {
-	return s.panel.active() || s.palette.open || s.switching.asking() || s.close.asking()
+	return s.panel.active() || s.drawerModal() || s.palette.open || s.switching.asking() || s.close.asking()
 }
 
 func (s *Shell) updateWorkspace(gtx layout.Context, f frame) {
@@ -372,28 +394,39 @@ func (s *Shell) layoutColumns(gtx layout.Context, f frame) {
 	progress := s.sidebar.wideSlide.Value(gtx, f.still)
 	fullW := min(chrome.Dp(gtx, theme.Dp(s.sidebar.width)), size.X)
 	shownW := int(math.Round(float64(fullW) * float64(progress)))
+	shownW, fullDrawerW, shownDrawerW := s.drawerLayoutWidths(gtx, size.X, shownW, f.still)
 	s.apps.ground, s.apps.window = 0, size
 	layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if shownW <= 0 {
-				return layout.Dimensions{}
-			}
-			box := clip.Rect(image.Rect(0, 0, shownW, size.Y)).Push(gtx.Ops)
-			off := op.Offset(image.Pt(shownW-fullW, 0)).Push(gtx.Ops)
-			navGtx := gtx
-			navGtx.Constraints = layout.Exact(image.Pt(fullW, size.Y))
-			s.navigation(navGtx, f, size.Y)
-			off.Pop()
-			box.Pop()
-			return layout.Dimensions{Size: image.Pt(shownW, size.Y)}
+			return s.sidebarColumn(gtx, f, fullW, shownW, size.Y)
 		}),
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			return s.workspaceColumn(gtx, f)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.drawerColumn(gtx, f, fullDrawerW, shownDrawerW, size.Y)
 		}),
 	)
 	if !s.sidebar.collapsed && progress >= 1 && shownW > 0 {
 		s.paintResizeEdge(gtx, f.palette, shownW, size.Y)
 	}
+	if s.drawerDocked() && !s.drawer.slide.Active() && shownDrawerW > 0 {
+		s.paintDrawerResizeEdge(gtx, f.palette, size.X-shownDrawerW, size.Y)
+	}
+}
+
+func (s *Shell) sidebarColumn(gtx layout.Context, f frame, fullW, shownW, height int) layout.Dimensions {
+	if shownW <= 0 {
+		return layout.Dimensions{}
+	}
+	box := clip.Rect(image.Rect(0, 0, shownW, height)).Push(gtx.Ops)
+	off := op.Offset(image.Pt(shownW-fullW, 0)).Push(gtx.Ops)
+	navGtx := gtx
+	navGtx.Constraints = layout.Exact(image.Pt(fullW, height))
+	s.navigation(navGtx, f, height)
+	off.Pop()
+	box.Pop()
+	return layout.Dimensions{Size: image.Pt(shownW, height)}
 }
 
 func (s *Shell) workspaceColumn(gtx layout.Context, f frame) layout.Dimensions {

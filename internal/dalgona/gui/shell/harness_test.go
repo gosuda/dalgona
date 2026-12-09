@@ -124,7 +124,7 @@ type harness struct {
 
 var panelNames = []string{
 	"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review", "help",
-	"remote", "runner", "mcp", "files", "terminal", "doctor", "failures", "rename", "archive", "archived",
+	"remote", "runner", "mcp", "changes", "files", "terminal", "doctor", "failures", "rename", "archive", "archived",
 }
 
 func newHarness(t *testing.T) *harness {
