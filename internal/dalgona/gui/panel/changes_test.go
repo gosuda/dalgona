@@ -112,17 +112,24 @@ func TestChangesPanelAggregatesFiltersCyclesSplitsAndQuotes(t *testing.T) {
 	h.reject("cmd/dalgona/main.go")
 }
 
+func assertDecodedWireChange(t *testing.T, raw string, wantKind string, wantAdds, wantDels int) {
+	t.Helper()
+	entries, err := decodeWireChanges([]byte(raw))
+	if err != nil {
+		t.Fatalf("decodeWireChanges error = %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("decodeWireChanges len = %d, want 1", len(entries))
+	}
+	got := entries[0]
+	if got.kind != wantKind || got.additions != wantAdds || got.deletions != wantDels {
+		t.Fatalf("decoded = (%s +%d -%d), want (%s +%d -%d)", got.kind, got.additions, got.deletions, wantKind, wantAdds, wantDels)
+	}
+}
+
 func TestChangesPanelDecodesPagedWireFormatsAndRequestsMissingPages(t *testing.T) {
-	rawObj := `[{"path":"a.go","kind":{"type":"update"},"additions":3,"deletions":1,"diff":"@@ -1,1 +1,1 @@\n-old\n+new\n"}]`
-	entries, err := decodeWireChanges([]byte(rawObj))
-	if err != nil || len(entries) != 1 || entries[0].kind != rpc.KindUpdate || entries[0].additions != 3 || entries[0].deletions != 1 {
-		t.Fatalf("object kind decode = (%+v, %v)", entries, err)
-	}
-	rawStr := `[{"path":"b.go","kind":"add","diff":"@@ -0,0 +1,2 @@\n+one\n+two\n"}]`
-	entries, err = decodeWireChanges([]byte(rawStr))
-	if err != nil || len(entries) != 1 || entries[0].kind != rpc.KindAdd || entries[0].additions != 2 || entries[0].deletions != 0 {
-		t.Fatalf("string kind decode = (%+v, %v)", entries, err)
-	}
+	assertDecodedWireChange(t, `[{"path":"a.go","kind":{"type":"update"},"additions":3,"deletions":1,"diff":"@@ -1,1 +1,1 @@\n-old\n+new\n"}]`, rpc.KindUpdate, 3, 1)
+	assertDecodedWireChange(t, `[{"path":"b.go","kind":"add","diff":"@@ -0,0 +1,2 @@\n+one\n+two\n"}]`, rpc.KindAdd, 2, 0)
 
 	h := newHarness(t)
 	h.docked = true

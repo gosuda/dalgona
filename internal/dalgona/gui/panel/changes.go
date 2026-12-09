@@ -203,22 +203,26 @@ func (c *changesPanel) handleControls(gtx layout.Context, s *scene, filtered []f
 	if c.splitBtn.Clicked(gtx) {
 		c.split = true
 	}
-	if len(filtered) > 1 {
-		if c.prevBtn.Clicked(gtx) {
-			c.stepSelection(-1, len(filtered))
-		}
-		if c.nextBtn.Clicked(gtx) {
-			c.stepSelection(1, len(filtered))
-		}
-		c.pollArrows(gtx, s, len(filtered))
-	}
-	for i := range c.fileClicks {
-		if i < len(filtered) && c.fileClicks[i].Clicked(gtx) {
-			c.selected = i
-		}
-	}
+	c.handleFileNav(gtx, s, len(filtered))
 	if len(filtered) > 0 && c.quoteBtn.Clicked(gtx) && s.env.Quote != nil {
 		s.env.Quote(formatDiffQuote(filtered[c.selected]))
+	}
+}
+
+func (c *changesPanel) handleFileNav(gtx layout.Context, s *scene, count int) {
+	if count > 1 {
+		if c.prevBtn.Clicked(gtx) {
+			c.stepSelection(-1, count)
+		}
+		if c.nextBtn.Clicked(gtx) {
+			c.stepSelection(1, count)
+		}
+		c.pollArrows(gtx, s, count)
+	}
+	for i := range min(len(c.fileClicks), count) {
+		if c.fileClicks[i].Clicked(gtx) {
+			c.selected = i
+		}
 	}
 }
 
@@ -229,8 +233,23 @@ func (c *changesPanel) stepSelection(delta, count int) {
 	c.selected = (c.selected + delta + count) % count
 }
 
+func (c *changesPanel) canPollArrows(gtx layout.Context, s *scene) bool {
+	return !c.textInputFocused(gtx) && !s.env.TextInputFocused && (!s.env.Docked || !s.env.Modal)
+}
+
+func arrowKeyDelta(ev any) (int, bool) {
+	k, ok := ev.(key.Event)
+	if !ok || k.State != key.Press {
+		return 0, false
+	}
+	if k.Name == key.NameLeftArrow {
+		return -1, true
+	}
+	return 1, true
+}
+
 func (c *changesPanel) pollArrows(gtx layout.Context, s *scene, count int) {
-	if c.textInputFocused(gtx) || s.env.TextInputFocused || (s.env.Docked && s.env.Modal) {
+	if !c.canPollArrows(gtx, s) {
 		return
 	}
 	for {
@@ -241,14 +260,8 @@ func (c *changesPanel) pollArrows(gtx layout.Context, s *scene, count int) {
 		if !ok {
 			return
 		}
-		k, isKey := ev.(key.Event)
-		if !isKey || k.State != key.Press {
-			continue
-		}
-		if k.Name == key.NameLeftArrow {
-			c.stepSelection(-1, count)
-		} else {
-			c.stepSelection(1, count)
+		if delta, ok := arrowKeyDelta(ev); ok {
+			c.stepSelection(delta, count)
 		}
 	}
 }
@@ -299,7 +312,7 @@ func (c *changesPanel) layoutFilterBox(gtx layout.Context, s *scene) layout.Dime
 		return ed.Layout(gtx, platform.EditorStyle{
 			Shaper:          s.env.Shaper,
 			Font:            giofont.Font{Typeface: platform.ProseFace, Weight: platform.FontWeight(theme.WeightText)},
-			Size:            unit.Sp(theme.SizeSmall),
+			Size:            unit.Sp(theme.InputTextSize),
 			Text:            chrome.Material(gtx, p.Text),
 			Selection:       chrome.Material(gtx, selectionTint(p)),
 			Placeholder:     changesFilterHint,
@@ -846,10 +859,12 @@ func formatDiffQuote(entry fileDiffEntry) string {
 
 func countDiffEdits(diff string) (adds, dels int) {
 	for _, ln := range parseUnifiedLines(diff) {
-		if ln.kind == diffAdd {
+		switch ln.kind {
+		case diffAdd:
 			adds++
-		} else if ln.kind == diffDelete {
+		case diffDelete:
 			dels++
+		case diffContext, diffHunk, diffMeta:
 		}
 	}
 	return adds, dels
