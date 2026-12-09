@@ -455,6 +455,7 @@ func (a *AuthService) newTransaction(s *server, entry AuthTargetEntry, flow stri
 	}
 	if flow == rpc.AuthFlowAPIKey {
 		tx.state = rpc.AuthStateAwaitingInput
+		tx.challengeEnd = tx.expires
 		tx.challenge = &rpc.AuthChallenge{Kind: rpc.AuthFlowAPIKey, Prompt: "Paste the " + tx.label + " API key", ExpiresAt: rpc.FormatTimestamp(tx.expires)}
 		tx.signal()
 	}
