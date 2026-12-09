@@ -3,20 +3,42 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
 const (
-	pathStartMarker   = "__DALGONA_PATH_START__"
-	pathEndMarker     = "__DALGONA_PATH_END__"
-	shellProbeTimeout = 2 * time.Second
+	pathStartMarker       = "__DALGONA_PATH_START__"
+	pathEndMarker         = "__DALGONA_PATH_END__"
+	shellProbeTimeout     = 2 * time.Second
+	shellProbeWaitDelay   = 250 * time.Millisecond
+	shellProbeOutputLimit = 64 << 10
 )
+
+type shellProbeBuffer struct {
+	buf   bytes.Buffer
+	limit int
+	over  bool
+}
+
+func (b *shellProbeBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if room := b.limit - b.buf.Len(); n > room {
+		b.over = true
+		p = p[:max(0, room)]
+	}
+	_, _ = b.buf.Write(p)
+	return n, nil
+}
 
 func resolveLoginPath(ctx context.Context, current string) string {
 	shell := loginShellPath(os.Getenv("SHELL"))
@@ -53,11 +75,35 @@ func probeShellPath(ctx context.Context, shell string) string {
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, shellProbeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(probeCtx, shell, args...).Output() //nolint:gosec // shell is validated by loginShellPath and shellProbeArgs with hard timeout
-	if err != nil {
+	out := &shellProbeBuffer{limit: shellProbeOutputLimit}
+	cmd := exec.CommandContext(probeCtx, shell, args...) //nolint:gosec // shell is validated by loginShellPath and shellProbeArgs with hard timeout
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.WaitDelay = shellProbeWaitDelay
+	cmd.Stdout = out
+	cmd.Stderr = io.Discard
+	cmd.Cancel = func() error {
+		return killShellProbeGroup(cmd.Process)
+	}
+	err := cmd.Run()
+	_ = killShellProbeGroup(cmd.Process)
+	if out.over || probeCtx.Err() != nil {
 		return ""
 	}
-	return extractMarkedPath(string(out))
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
+		return ""
+	}
+	return extractMarkedPath(out.buf.String())
+}
+
+func killShellProbeGroup(p *os.Process) error {
+	if p == nil || p.Pid <= 0 {
+		return os.ErrProcessDone
+	}
+	err := syscall.Kill(-p.Pid, syscall.SIGKILL)
+	if errors.Is(err, syscall.ESRCH) {
+		return os.ErrProcessDone
+	}
+	return err
 }
 
 func extractMarkedPath(out string) string {
