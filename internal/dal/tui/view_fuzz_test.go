@@ -612,16 +612,6 @@ func TestPrintedChunksReadsThePrint(t *testing.T) {
 	}
 }
 
-func TestViewSeedsHoldLayout(t *testing.T) {
-	t.Parallel()
-	for i, seed := range viewSeeds() {
-		t.Run(strconv.Itoa(i), func(t *testing.T) {
-			t.Parallel()
-			runViewSequence(t, seed)
-		})
-	}
-}
-
 func FuzzView(f *testing.F) {
 	for _, seed := range viewSeeds() {
 		f.Add(seed)

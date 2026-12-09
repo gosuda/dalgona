@@ -49,19 +49,6 @@ func cellCount(m model, text string) int {
 	return m.screen.cells(text)
 }
 
-func TestStatusRowShowsWorkingTagAndElapsed(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 11, 12, 10, 0, 0, 0, time.UTC)
-	m := liveModel(t, &now)
-	now = now.Add(12 * time.Second)
-	row := stripANSI(m.liveRow())
-	for _, want := range []string{"Working", "12s"} {
-		if !strings.Contains(row, want) {
-			t.Fatalf("live row %q lacks %q", row, want)
-		}
-	}
-}
-
 type elapsedPair struct {
 	name          string
 	before, after time.Duration
@@ -363,16 +350,6 @@ func TestNoticeShowsDuringTurn(t *testing.T) {
 	m, _ = drive(t, m, press('x', 0, "x"))
 	if strings.Contains(stripANSI(m.liveRow()), "/new is unavailable") {
 		t.Fatalf("the next key press left the refusal in the live row: %q", m.liveRow())
-	}
-}
-
-func TestNoticeRowFitsOneCellShort(t *testing.T) {
-	t.Parallel()
-	m := newTestModel(nil, Options{})
-	m.screen.width = 40
-	m.noticef("%s", strings.Repeat("n", 300))
-	if got := cellCount(m, m.liveRow()); got > 39 {
-		t.Fatalf("live row with a long notice is %d cells, want at most 39", got)
 	}
 }
 

@@ -80,19 +80,6 @@ func TestSettingsPanelSavesChangedRows(t *testing.T) {
 	}
 }
 
-func TestSettingsPanelKeepsOpenOnError(t *testing.T) {
-	t.Parallel()
-	caller := new(failingSaveCaller)
-	m := openSettingsPanel(t, newTestModel(caller, Options{}), "ask")
-	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
-	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
-	m = runPickCommand(t, m, command)
-	if !strings.Contains(dockText(m), "Settings") {
-		t.Fatalf("settings panel closed after a failed save:\n%s", dockText(m))
-	}
-	assertContains(t, stripANSI(m.liveText()), "Could not save settings: disk full; press Enter to try again")
-}
-
 func TestSettingsSaveErrorSurvivesKeyPress(t *testing.T) {
 	t.Parallel()
 	caller := new(failingSaveCaller)

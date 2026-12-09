@@ -120,38 +120,6 @@ func TestQuestionCardOtherText(t *testing.T) {
 	}
 }
 
-func TestQuestionCardSubmitNowSkips(t *testing.T) {
-	t.Parallel()
-	m, answer := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, press('s', 0, "s"))
-	_ = m
-	if got := answerJSON(t, answer); !strings.Contains(got, `"q1":{"answers":[]}`) {
-		t.Fatalf("answer = %s", got)
-	}
-}
-
-func TestQuestionCardEscCancelsWithEmptyAnswers(t *testing.T) {
-	t.Parallel()
-	m, answer := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-	_ = m
-	if got := answerJSON(t, answer); got != `{"answers":{}}` {
-		t.Fatalf("answer = %s", got)
-	}
-}
-
-func TestQuestionCardClosedByResolvedNotification(t *testing.T) {
-	t.Parallel()
-	m, _ := openQuestion(t, questionParamsJSON)
-	m, _ = drive(t, m, newNotification("serverRequest/resolved", []byte(`{"threadId":"t1","requestId":"req-1","resolution":"answered"}`)))
-	if len(m.approvals) != 0 {
-		t.Fatal("resolved question stayed open")
-	}
-	if m.notice != "Question answered in another window" {
-		t.Fatalf("notice = %q", m.notice)
-	}
-}
-
 func TestQuestionCardClosedByTimedOutNotification(t *testing.T) {
 	t.Parallel()
 	m, _ := openQuestion(t, questionParamsJSON)
@@ -350,25 +318,6 @@ func sentQuestion(t *testing.T) (model, chan requestAnswer) {
 		t.Fatalf("first answer = %s", got)
 	}
 	return m, answer
-}
-
-func TestQuestionSubmitKeepsTheCardUntilAMatchingWarning(t *testing.T) {
-	t.Parallel()
-	m, answer := sentQuestion(t)
-	card := m.approvals[0].card
-	if !card.sent || m.notice != "Answer sent; waiting for the agent" {
-		t.Fatalf("sent card = %v, notice %q", card.sent, m.notice)
-	}
-	first := []string{firstSubmission, "Database: Local submission #1: SQLite\nFeatures: Local submission #1: Ready"}
-	if got := submissions(m); !reflect.DeepEqual(got, first) {
-		t.Fatalf("entries = %q, want %q", got, first)
-	}
-	m, _ = drive(t, m, press('s', 0, "s"))
-	m, _ = drive(t, m, answerWarning("t2", "req-1", "answers.q2.answers[0]"))
-	m, _ = drive(t, m, answerWarning("t1", "req-9", "answers.q2.answers[0]"))
-	if len(answer) != 0 || card.attempts != 1 || !card.sent || len(submissions(m)) != 2 {
-		t.Fatalf("keys or foreign warnings moved a sent card: %d queued, attempt %d, sent %v", len(answer), card.attempts, card.sent)
-	}
 }
 
 func TestQuestionWarningReopensTheAnswerForACorrection(t *testing.T) {

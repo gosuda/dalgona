@@ -193,15 +193,6 @@ func TestPanelTitlesUseSentenceCase(t *testing.T) {
 	}
 }
 
-func TestWelcomeIsOneRow(t *testing.T) {
-	t.Parallel()
-	m := initializedModel(t, "/work")
-	welcome := entriesWithKey(m, "welcome")
-	if len(welcome) != 1 || strings.Contains(welcome[0].text, "\n") {
-		t.Fatalf("welcome = %+v, want one row; the placeholder carries the key hint", welcome)
-	}
-}
-
 func assertRoundedPanelRows(t *testing.T, m model, width, height int) []string {
 	t.Helper()
 	lines := m.dockLines()

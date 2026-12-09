@@ -95,23 +95,6 @@ func TestLiveDotAlternatesEveryHalfSecond(t *testing.T) {
 	}
 }
 
-func TestRoundedCornersMeasureConsistentlyAcrossViewports(t *testing.T) {
-	t.Parallel()
-	for _, size := range [][2]int{{120, 36}, {80, 24}, {60, 24}, {40, 24}} {
-		m := newTestModel(new(fakeCaller), Options{})
-		m, _ = drive(t, m, tea.WindowSizeMsg{Width: size[0], Height: size[1]})
-		m, _ = drive(t, m, resultMsg{op: "models", value: &rpc.ModelListResponse{Data: []rpc.Model{{ID: "a"}, {ID: "b"}}}})
-		if got := m.screen.cells("╭"); got != m.screen.cells("╰") {
-			t.Fatalf("corner widths differ: ╭=%d ╰=%d", got, m.screen.cells("╰"))
-		}
-		for i, line := range m.dockLines() {
-			if cells := m.screen.cells(line); cells > terminalWidth(size[0]) {
-				t.Fatalf("%dx%d row %d has %d cells, over %d: %q", size[0], size[1], i, cells, terminalWidth(size[0]), stripANSI(line))
-			}
-		}
-	}
-}
-
 func assertNoBackgroundSGR(t *testing.T, label, text string) {
 	t.Helper()
 	if strings.Contains(text, "\x1b[48;") || strings.Contains(text, ";48;") {

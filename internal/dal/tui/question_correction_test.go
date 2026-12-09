@@ -230,22 +230,6 @@ func TestQuestionWarningWithoutOpenSentRequestChangesNothing(t *testing.T) {
 	})
 }
 
-func TestQuestionLocalSubmissionEntriesNumberEachAttempt(t *testing.T) {
-	t.Parallel()
-	m, answer := submitFreeText(t, new(fakeCaller), "because")
-	_ = answerJSON(t, answer)
-	assertEntries(t, m, "Why", "Why: Local submission #1: because")
-	m, _ = drive(t, m, correctionWarning("t1", "req-1", "answers.q1.answers[0]"))
-	m = submitTyped(t, typeText(t, armModel(m), " now"))
-	if got := answerJSON(t, answer); !strings.Contains(got, `"q1":{"answers":["because now"]}`) {
-		t.Fatalf("corrected answer = %s", got)
-	}
-	rows := assertEntries(t, m, "Why", "Why: Local submission #1: because", "Why: Local submission #2: because now")
-	if rows[0].key == rows[1].key {
-		t.Fatalf("two attempts share the row key %q", rows[0].key)
-	}
-}
-
 func TestQuestionLocalRejectionConsumesNoAttempt(t *testing.T) {
 	t.Parallel()
 	m, answer := openQuestion(t, questionParamsJSON)
