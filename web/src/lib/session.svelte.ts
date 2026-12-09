@@ -69,11 +69,14 @@ import {
 	runShellCommand,
 } from "./session/turns";
 import {
-	applyLoginStartResult,
+	applyAuthStatus,
 	applySettingsValues,
 	applyThemeToPage,
+	authLogoutParams,
+	authStartParams,
+	authSubmitParams,
 	initialLoginFlow,
-	loginStartParams,
+	liveAuthState,
 	modelBatchEdits,
 	pickSelectedModel,
 	resolveLoginCompletion,
@@ -86,6 +89,7 @@ import type {
 	AppNotification,
 	ApprovalDecision,
 	ApprovalRequest,
+	AuthFlowKind,
 	ConnectionState,
 	FileChange,
 	FileMatch,
@@ -93,7 +97,6 @@ import type {
 	KeywordDefinition,
 	KeywordMatch,
 	LoginFlow,
-	LoginMethod,
 	LoginProvider,
 	MailStatus,
 	ModelOption,
@@ -118,13 +121,16 @@ import type {
 	TreeTurn,
 	WaitingElsewhere,
 } from "./types";
+import { newOperationId } from "./uuidv7";
 import type { SettingValue, ThreadSearchHit } from "./validation";
 import {
+	parseAuthCancelResponse,
+	parseAuthLogoutResponse,
+	parseAuthStatusResponse,
 	parseConfigReadResponse,
 	parseKeywordMatches,
 	parseKeywordsResponse,
 	parseLoginProvidersResponse,
-	parseLoginStartResponse,
 	parseMailStatusResponse,
 	parseModelListResponse,
 	parseOutputReadResponse,
@@ -909,42 +915,54 @@ export class Session {
 		const generation = this.conn.generation;
 		const providers = await this.conn
 			.requireClient()
-			.call("dalgona/account/providers/list", {}, parseLoginProvidersResponse);
+			.call("dalgona/auth/providers", {}, parseLoginProvidersResponse);
 		if (generation !== this.conn.generation) return;
 		this.loginProviders = providers;
 	}
 
 	async startLogin(
 		provider: string,
-		method: LoginMethod,
+		method: AuthFlowKind,
 		apiKey: string = "",
 	): Promise<void> {
+		if (method === "apiKey") {
+			await this.startAPIKeyLogin(provider, apiKey);
+			return;
+		}
 		const flow = initialLoginFlow(provider, method);
 		this.login = flow;
 		try {
-			const start = await this.conn
+			const status = await this.conn
 				.requireClient()
 				.call(
-					"account/login/start",
-					loginStartParams(method, provider, apiKey),
-					parseLoginStartResponse,
+					"dalgona/auth/start",
+					authStartParams(method, provider, newOperationId()),
+					parseAuthStatusResponse,
 				);
-			if (start.type === "apiKey") {
-				if (this.login === flow) this.login = { ...flow, pending: false };
-				return;
-			}
 			if (this.login !== flow) {
-				this.sendLoginCancel(start.loginId);
+				if (liveAuthState(status.state)) {
+					this.sendLoginCancel(status.transactionId);
+				}
 				return;
 			}
-			this.login = applyLoginStartResult(flow, start);
+			if (!liveAuthState(status.state) && status.state !== "succeeded") {
+				this.login = null;
+				this.notify(
+					"error",
+					`Login failed: ${status.error ?? `sign-in ${status.state}`}`,
+					[
+						{
+							label: "Try again",
+							run: () => void this.startLogin(provider, method),
+						},
+					],
+				);
+				return;
+			}
+			this.login = applyAuthStatus(flow, status);
 		} catch (error) {
 			if (this.login !== flow) return;
 			const text = errorMessage(error);
-			if (method === "apiKey") {
-				this.login = { ...flow, pending: false, error: text };
-				return;
-			}
 			this.login = null;
 			this.notify("error", `Login failed: ${text}`, [
 				{
@@ -955,10 +973,149 @@ export class Session {
 		}
 	}
 
+	private async startAPIKeyLogin(
+		provider: string,
+		apiKey: string,
+	): Promise<void> {
+		const existing = this.login;
+		const reuseTx =
+			existing !== null &&
+			existing.provider === provider &&
+			existing.method === "apiKey" &&
+			existing.transactionId !== null
+				? existing.transactionId
+				: null;
+		let active: LoginFlow =
+			reuseTx !== null && existing !== null
+				? { ...existing, pending: true, error: null }
+				: initialLoginFlow(provider, "apiKey");
+		this.login = active;
+		try {
+			let transactionId = reuseTx;
+			if (transactionId === null) {
+				const started = await this.conn
+					.requireClient()
+					.call(
+						"dalgona/auth/start",
+						authStartParams("apiKey", provider, newOperationId()),
+						parseAuthStatusResponse,
+					);
+				if (this.login !== active) {
+					if (liveAuthState(started.state)) {
+						this.sendLoginCancel(started.transactionId);
+					}
+					return;
+				}
+				if (started.state !== "awaitingInput") {
+					this.applyAPIKeyStatus(active, started);
+					return;
+				}
+				transactionId = started.transactionId;
+				active = { ...active, transactionId };
+				this.login = active;
+			}
+			const submitted = await this.conn
+				.requireClient()
+				.call(
+					"dalgona/auth/submit",
+					authSubmitParams(transactionId, "apiKey", apiKey, newOperationId()),
+					parseAuthStatusResponse,
+				);
+			if (this.login !== active) return;
+			this.applyAPIKeyStatus(active, submitted);
+		} catch (error) {
+			if (this.login !== active) return;
+			const text = errorMessage(error);
+			const gone = /expired|not open/i.test(text);
+			this.login = {
+				...active,
+				transactionId: gone ? null : active.transactionId,
+				pending: false,
+				error: text,
+			};
+		}
+	}
+
+	private applyAPIKeyStatus(
+		active: LoginFlow,
+		status: ReturnType<typeof parseAuthStatusResponse>,
+	): void {
+		if (status.state === "succeeded") {
+			this.login = {
+				...active,
+				transactionId: status.transactionId,
+				pending: false,
+				error: null,
+			};
+			return;
+		}
+		if (!liveAuthState(status.state)) {
+			this.login = {
+				...active,
+				transactionId: null,
+				pending: false,
+				error: status.error ?? "login failed",
+			};
+			return;
+		}
+		this.login = applyAuthStatus(active, status);
+	}
+
+	async submitLoginCode(value: string): Promise<void> {
+		const current = this.login;
+		if (
+			current === null ||
+			current.method !== "manualCode" ||
+			current.transactionId === null ||
+			current.pending
+		) {
+			return;
+		}
+		const active: LoginFlow = { ...current, pending: true, error: null };
+		this.login = active;
+		const kind = value.includes("://") ? "redirectUrl" : "authorizationCode";
+		try {
+			const status = await this.conn
+				.requireClient()
+				.call(
+					"dalgona/auth/submit",
+					authSubmitParams(
+						current.transactionId,
+						kind,
+						value,
+						newOperationId(),
+					),
+					parseAuthStatusResponse,
+				);
+			if (this.login !== active) return;
+			this.login = applyAuthStatus(active, status);
+		} catch (error) {
+			if (this.login !== active) return;
+			this.login = { ...active, pending: false, error: errorMessage(error) };
+		}
+	}
+
+	async logoutProvider(provider: string): Promise<void> {
+		try {
+			await this.conn
+				.requireClient()
+				.call(
+					"dalgona/auth/logout",
+					authLogoutParams(provider, newOperationId()),
+					parseAuthLogoutResponse,
+				);
+			this.notify("info", `Signed out of ${provider}`);
+			this.reloadModels();
+			await this.loadLoginProviders();
+		} catch (error) {
+			this.notify("error", `Sign out failed: ${errorMessage(error)}`);
+		}
+	}
+
 	cancelLogin(): void {
-		const loginId = this.login?.loginId ?? null;
+		const transactionId = this.login?.transactionId ?? null;
 		this.login = null;
-		if (loginId !== null) this.sendLoginCancel(loginId);
+		if (transactionId !== null) this.sendLoginCancel(transactionId);
 	}
 
 	respondApproval(request: ApprovalRequest, decision: ApprovalDecision): void {
@@ -1194,9 +1351,9 @@ export class Session {
 		]);
 	}
 
-	private sendLoginCancel(loginId: string): void {
+	private sendLoginCancel(transactionId: string): void {
 		this.conn.optionalClient
-			?.call("account/login/cancel", { loginId }, parseVoidResponse)
+			?.call("dalgona/auth/cancel", { transactionId }, parseAuthCancelResponse)
 			.catch(() => undefined);
 	}
 

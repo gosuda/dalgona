@@ -39,8 +39,25 @@ func (f *fakeCaller) Call(_ context.Context, method string, params, result any) 
 	case *rpc.MailStatus:
 		set, isSet := params.(rpc.DalgonaMailSetParams)
 		*out = rpc.MailStatus{RunOnMail: isSet && set.RunOnMail, Pending: 1, HeldReason: f.mailHeld}
+	case *rpc.AuthStatus:
+		fillFakeAuthStatus(params, out)
 	}
 	return nil
+}
+
+func fillFakeAuthStatus(params any, out *rpc.AuthStatus) {
+	switch p := params.(type) {
+	case rpc.AuthStartParams:
+		out.TransactionID = "tx-1"
+		out.Target = p.Target
+		out.State = rpc.AuthStateWaiting
+		if p.Flow == rpc.AuthFlowAPIKey {
+			out.State = rpc.AuthStateAwaitingInput
+		}
+	case rpc.AuthSubmitParams:
+		out.TransactionID = p.TransactionID
+		out.State = rpc.AuthStateSucceeded
+	}
 }
 
 func TestModelUsesConnectionOwnerInitialization(t *testing.T) {
@@ -260,7 +277,7 @@ func TestModelSlashCommands(t *testing.T) {
 		{input: "/model", method: "model/list"},
 		{input: "/model gpt-test", method: "config/value/write"},
 		{input: "/resume", method: "thread/list"},
-		{input: "/login openai", method: "dalgona/account/providers/list"},
+		{input: "/login openai", method: rpc.MethodAuthProviders},
 		{input: "/tree", method: "dalgona/thread/tree"},
 		{input: "/revert", method: "dalgona/thread/tree"},
 		{input: "/fork", method: "dalgona/thread/tree"},

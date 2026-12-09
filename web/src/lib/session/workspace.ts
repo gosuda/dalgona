@@ -6,10 +6,10 @@ import {
 } from "../theme/theme";
 import type {
 	AppNotification,
+	AuthFlowKind,
+	AuthStatus,
 	JsonValue,
 	LoginFlow,
-	LoginMethod,
-	LoginStart,
 	ModelOption,
 } from "../types";
 import type { SettingValue } from "../validation";
@@ -86,41 +86,84 @@ export function settingsBatchEdits(
 
 export function initialLoginFlow(
 	provider: string,
-	method: LoginMethod,
+	method: AuthFlowKind,
 ): LoginFlow {
 	return {
 		provider,
 		method,
-		loginId: null,
-		authUrl: null,
+		transactionId: null,
+		authorizationUrl: null,
 		verificationUrl: null,
 		userCode: null,
+		prompt: null,
 		error: null,
 		pending: true,
 	};
 }
 
-export function loginStartParams(
-	method: LoginMethod,
-	provider: string,
-	apiKey: string,
-): JsonValue {
-	if (method === "apiKey") return { type: "apiKey", provider, apiKey };
-	return { type: method === "browser" ? "chatgpt" : "chatgptDeviceCode" };
+export function authCallbackMode(method: AuthFlowKind): string | undefined {
+	if (method === "browserCallback") return "backendLoopback";
+	if (method === "manualCode") return "manualPaste";
+	if (method === "deviceCode") return "device";
+	return undefined;
 }
 
-export function applyLoginStartResult(
+export function authStartParams(
+	method: AuthFlowKind,
+	provider: string,
+	operationId: string,
+): JsonValue {
+	const callbackMode = authCallbackMode(method);
+	return {
+		target: { kind: "provider", id: provider },
+		flow: method,
+		...(callbackMode === undefined ? {} : { callbackMode }),
+		operationId,
+	};
+}
+
+export function authSubmitParams(
+	transactionId: string,
+	kind: "apiKey" | "redirectUrl" | "authorizationCode",
+	value: string,
+	operationId: string,
+): JsonValue {
+	return {
+		transactionId,
+		response: { kind, value },
+		operationId,
+	};
+}
+
+export function authLogoutParams(
+	provider: string,
+	operationId: string,
+): JsonValue {
+	return {
+		target: { kind: "provider", id: provider },
+		operationId,
+	};
+}
+
+export function liveAuthState(state: AuthStatus["state"]): boolean {
+	return (
+		state === "awaitingInput" || state === "waiting" || state === "exchanging"
+	);
+}
+
+export function applyAuthStatus(
 	flow: LoginFlow,
-	start: Exclude<LoginStart, { readonly type: "apiKey" }>,
+	status: AuthStatus,
 ): LoginFlow {
 	return {
 		...flow,
 		pending: false,
-		loginId: start.loginId,
-		authUrl: start.type === "chatgpt" ? start.authUrl : null,
-		verificationUrl:
-			start.type === "chatgptDeviceCode" ? start.verificationUrl : null,
-		userCode: start.type === "chatgptDeviceCode" ? start.userCode : null,
+		transactionId: status.transactionId,
+		authorizationUrl: status.challenge?.authorizationUrl ?? null,
+		verificationUrl: status.challenge?.verificationUrl ?? null,
+		userCode: status.challenge?.userCode ?? null,
+		prompt: status.challenge?.prompt ?? null,
+		error: status.error,
 	};
 }
 
@@ -134,15 +177,23 @@ export function resolveLoginCompletion(
 } | null {
 	if (flow === null) return null;
 	const ours =
-		notification.loginId !== null
-			? notification.loginId === flow.loginId
+		flow.transactionId !== null
+			? notification.transactionId === flow.transactionId
 			: notification.provider === flow.provider;
 	if (!ours) return null;
 	if (!notification.success) {
+		if (notification.state === "cancelled") {
+			return {
+				nextFlow: null,
+				retry: false,
+				signedInProvider: null,
+			};
+		}
 		if (flow.method === "apiKey") {
 			return {
 				nextFlow: {
 					...flow,
+					transactionId: null,
 					pending: false,
 					error: notification.error ?? "login failed",
 				},

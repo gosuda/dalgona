@@ -125,8 +125,8 @@ func TestAPIKeyIsSentExactlyAndABlankKeyIsRefused(t *testing.T) {
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	runPickCommand(t, m, command)
 	last := caller.calls[len(caller.calls)-1]
-	params, ok := last.params.(rpc.AccountLoginStartParams)
-	if last.method != "account/login/start" || !ok || params.APIKey != "\u3000 sk-1 " {
+	params, ok := last.params.(rpc.AuthSubmitParams)
+	if last.method != rpc.MethodAuthSubmit || !ok || params.Response != (rpc.AuthResponse{Kind: rpc.AuthResponseAPIKey, Value: "\u3000 sk-1 "}) {
 		t.Fatalf("last call = %s %#v, want the key exactly as typed", last.method, last.params)
 	}
 }

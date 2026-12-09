@@ -139,6 +139,9 @@ func startedLoginPanel(t *testing.T) model {
 	t.Helper()
 	m := openLoginPanel(t, new(fakeCaller), "chatgpt")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: "https://auth.example/start"}})
+	m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.AuthStatus{
+		TransactionID: "tx-1", State: rpc.AuthStateWaiting,
+		Challenge: &rpc.AuthChallenge{Kind: rpc.AuthFlowBrowserCallback, AuthorizationURL: "https://auth.example/start"},
+	}})
 	return m
 }

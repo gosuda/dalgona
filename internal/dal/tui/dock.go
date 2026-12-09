@@ -99,7 +99,7 @@ func (m *model) textMode() inputMode {
 		}
 		return inputFilter
 	}
-	if m.login != nil && m.login.phase == loginAPIKey {
+	if m.loginTyping() {
 		return inputAPIKey
 	}
 	return m.input.mode
@@ -112,7 +112,7 @@ func (m *model) composerInputBlocked() bool {
 	if len(m.approvals) > 0 && (m.approvals[0].card != nil || !m.canSteerApproval()) {
 		return true
 	}
-	return m.login != nil && m.login.phase != loginAPIKey
+	return m.login != nil && !m.loginTyping()
 }
 
 func (m *model) promptGlyph() string {
@@ -153,6 +153,9 @@ func (m *model) fieldLine(mode inputMode, width int) (string, int) {
 func (m *model) fieldLabel(mode inputMode) string {
 	if mode == inputTarget {
 		return reviewLabel(m.list.pending) + ": "
+	}
+	if mode == inputAPIKey && m.login != nil && m.login.phase == loginWaiting {
+		return "Code or URL: "
 	}
 	return inputLabel(mode)
 }

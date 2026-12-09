@@ -607,17 +607,19 @@ An empty or unknown choice MUST NOT be saved, and the panel MUST show `Choose a 
 After a save, the client MUST apply the theme at once and MUST reload the settings.
 A save that changes `approval` MUST show `saved; open threads keep their approval and sandbox`.
 
-The login panel MUST list each provider from `dalgona/account/providers/list`.
-An API key MUST be sent with `account/login/start` only after the user types it.
+The login panel MUST list each provider target from `dalgona/auth/providers`.
+An API key MUST be sent with `dalgona/auth/start` and `dalgona/auth/submit` only after the user submits it.
+Every auth mutation MUST send a canonical RFC 9562 UUIDv7 `operationId`.
 The field MUST preserve accepted key text exactly. Invalid provider syntax MUST produce an error without trimming, normalizing, or changing the key.
-A hybrid provider MUST show the API key field and the OAuth shell command.
+A provider with multiple advertised flows MUST offer every flow in its descriptor, including `manualCode` paste submission via `dalgona/auth/submit`.
+A signed-in provider MUST offer `Sign out` via `dalgona/auth/logout`.
 A failed API-key login MUST keep the panel open and MUST show the error under the key field.
-A browser or device-code login MUST wait for `account/login/completed` with its `loginId`.
+An OAuth or Cursor login MUST wait for `dalgona/auth/completed` with its `transactionId`.
 A successful login MUST show `Signed in to <provider>`, reload the models, and close the panel.
-A failed browser or device-code login MUST show `Login failed` with a Try again action.
+A failed OAuth or Cursor login MUST show `Login failed` with a Try again action.
 The login panel MUST show a Close button in every state, so that a pointer or touch user can leave it.
-Closing the login panel or opening another panel MUST cancel a pending browser or device-code login with `account/login/cancel`.
-A start response that arrives after the cancel MUST be cancelled with the `loginId` it returns.
+Closing the login panel or opening another panel MUST cancel a pending transaction with `dalgona/auth/cancel`.
+A start response that arrives after the cancel MUST be cancelled with the `transactionId` it returns.
 
 The model panel MUST list each visible model under `Models`, with its description.
 The model panel MUST list each preset under `Presets`, as the preset, the model, and its default effort.

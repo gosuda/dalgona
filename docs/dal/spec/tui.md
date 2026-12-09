@@ -279,7 +279,7 @@ The input line MUST show the mode of the top panel, as the table below gives.
 | inputFilter | `filter: ` | The list filter | Chooses the highlighted item | Clears the filter, then closes the list panel |
 | inputTarget | `branch: `, `commit: `, or `instructions: ` | A branch, a commit, or custom instructions | Sends the review | Clears the text and the pending target. The list stays open |
 | inputAnswer | `answer: ` | The Other text or a free-text answer | Keeps the text and moves on | Returns to the option rows, or dismisses a free-text question |
-| inputAPIKey | `API key: ` | The key, shown as one `*` for each rune | Sends `account/login/start` | Clears the key and returns to the method rows |
+| inputAPIKey | `API key: ` (or `Code or URL: ` for manual-code login) | The key or pasted code/redirect, shown as one `*` for each rune | Sends `dalgona/auth/start` + `dalgona/auth/submit` (or `dalgona/auth/submit` for manual code) | Clears the field, cancels any open transaction, and returns to the method rows |
 
 | Kind | Rows |
 |---|---|
@@ -313,19 +313,19 @@ A failed save MUST keep the settings panel open and MUST show `Could not save se
 While a save is in flight, Enter MUST send no request.
 A successful save that changes approval MUST show `saved; open threads keep their approval and sandbox`. Any other successful save MUST show `Saved to <file>`.
 Esc MUST restore the saved values and MUST close the settings panel.
-The login panel MUST list the providers from `dalgona/account/providers/list`. `/login <provider>` MUST open it at that provider's methods.
-A provider with the `apiKey` method MUST offer an `API key` method. ChatGPT MUST offer `Browser` and `Device code` methods.
-A provider that signs in from a shell MUST show the command to run there, and MUST offer no sign-in method.
-The provider rows MUST show the provider, the sign-in state, and the methods in three columns.
-A provider that also signs in from a shell MUST show that command in the panel body under its methods, not in the hint row.
-A provider that is signed in MUST offer a `Sign out` method after its sign-in methods. Enter on `Sign out` MUST send `account/logout` with the provider. On success, the notice MUST read `Signed out of <provider>. Run /login to sign in again`, and the panel MUST return to the provider list with that provider as `Not signed in`. A failed sign-out MUST keep the methods open with `Sign out failed: <cause>` in the panel. After the panel closed, it MUST show `Sign out failed: <cause>; run /login to retry`.
+The login panel MUST list the provider targets from `dalgona/auth/providers`. `/login <provider>` MUST open it at that provider's methods.
+A provider MUST offer the methods advertised in its descriptor's `flows` (`API key`, `Browser`, `Manual code`, `Device code`, `Cursor app`).
+A provider with no advertised flow MUST show its `unavailableReason` (or the shell command to run) and MUST offer no sign-in method.
+The provider rows MUST show the provider, the sign-in state, and the advertised flows in three columns.
+A signed-in provider with no advertised flow MUST show its guidance in the panel body under `Sign out`, not in the hint row.
+A provider that is signed in MUST offer a `Sign out` method after its sign-in methods. Enter on `Sign out` MUST send `dalgona/auth/logout` with the provider target and a UUIDv7 `operationId`. On success, the notice MUST read `Signed out of <provider>. Run /login to sign in again`, and the panel MUST return to the provider list with that provider as `Not signed in`. A failed sign-out MUST keep the methods open with `Sign out failed: <cause>` in the panel. After the panel closed, it MUST show `Sign out failed: <cause>; run /login to retry`.
 The API key field MUST show one `*` for each rune. The key MUST NOT appear in a row, notice, history, or review.
-Enter on the API key field MUST send `account/login/start` with `type` `apiKey`. The panel MUST close when the provider accepts the key.
-A refused key MUST keep the field open with the error in the panel. Esc on the field MUST clear it and return to the methods.
+Enter on the API key field MUST start an `apiKey` transaction via `dalgona/auth/start` and submit the key via `dalgona/auth/submit` with UUIDv7 `operationId` values. The panel MUST close when the provider accepts the key.
+A refused key MUST keep the field open with the error in the panel. Esc on the field MUST clear it, cancel any open transaction via `dalgona/auth/cancel`, and return to the methods.
 An approval request MUST NOT clear the API key field. A question with option rows MUST NOT clear it. A free-text question MUST take the input line from the API key field. Closing that question MUST leave the field empty.
-A browser or device sign-in MUST show the whole link in the panel body, wrapped at the row width. Up and Down MUST scroll the body by one row while the link does not fit. A window with no body row MUST show the link in the review that `ctrl+o` opens. A device sign-in MUST show the user code in the first body row. The panel MUST NOT cut the user code. When `Enter code <code> at` does not fit the row width, the body MUST start with the code alone, wrapped at the row width. While the sign-in waits, the hint row MUST read `Esc cancel the sign-in · waiting for the provider`, cut to the row width.
-The client MUST print one history row `Sign-in URL: <url>` for each sign-in. The review entry of a device sign-in MUST add the row `User code: <code>` under that row, and the printed row MUST NOT hold the code. The notice line MUST NOT repeat the link while the panel is open. A sign-in MUST wait for `account/login/completed`.
-Esc during a sign-in MUST send `account/login/cancel` with its `loginId`, and MUST close the panel. Esc before the start call answers MUST keep the panel open with `Cancelling sign-in…`. When the answer arrives, the client MUST send `account/login/cancel` with its `loginId`, MUST show no sign-in link, and MUST close the panel.
+A browser, manual-code, device, or Cursor sign-in MUST show the whole link in the panel body, wrapped at the row width. Up and Down MUST scroll the body by one row while the link does not fit. A window with no body row MUST show the link in the review that `ctrl+o` opens. A device sign-in MUST show the user code in the first body row. The panel MUST NOT cut the user code. When `Enter code <code> at` does not fit the row width, the body MUST start with the code alone, wrapped at the row width. While a browser, device, or Cursor sign-in waits, the hint row MUST read `Esc cancel the sign-in · waiting for the provider`, cut to the row width. A manual-code sign-in MUST accept a pasted redirect URL or authorization code and submit it with `dalgona/auth/submit`.
+The client MUST print one history row `Sign-in URL: <url>` for each sign-in. The review entry of a device sign-in MUST add the row `User code: <code>` under that row, and the printed row MUST NOT hold the code. The notice line MUST NOT repeat the link while the panel is open. A sign-in MUST wait for `dalgona/auth/completed`.
+Esc during a sign-in MUST send `dalgona/auth/cancel` with its `transactionId`, and MUST close the panel. Esc before the start call answers MUST keep the panel open with `Cancelling sign-in…`. When the answer arrives, the client MUST send `dalgona/auth/cancel` with its `transactionId`, MUST show no sign-in link, and MUST close the panel.
 A multiline paste into the API key field MUST fail atomically with a visible error and MUST NOT make a chip.
 The field MUST preserve the key's exact accepted text, including leading and trailing whitespace. Provider validation MUST report invalid keys without rewriting them.
 
@@ -554,7 +554,7 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | `/rename <title>` | `thread/name/set` with the title as `name`. The notice reads `thread renamed to <title>`. Without a title, the TUI MUST send nothing and MUST show `usage: /rename <title>` |
 | `/new` | Opens a confirm panel titled `Start a new thread?`. Its body reads `<n> follow-ups move to it` when the queue holds follow-ups. Enter calls `thread/start`. Esc cancels |
 | `/compact` | Opens a confirm panel titled `Compact the context?`. Its body reads `ctx <pct>% of <window> tokens` when the window is known. Enter calls `thread/compact/start`. Esc cancels |
-| `/login [provider]` | Login panel. `dalgona/account/providers/list` loads the providers. Its methods call `account/login/start` |
+| `/login [provider]` | Login panel. `dalgona/auth/providers` loads the providers. Its methods call `dalgona/auth/start`, `dalgona/auth/submit`, `dalgona/auth/cancel`, and `dalgona/auth/logout` |
 | `/tree` | `dalgona/thread/tree` list panel that shows the branch structure. Enter calls `dalgona/thread/leaf/set` |
 | `/revert` | Active-path turns from `dalgona/thread/tree`. Enter opens a confirm panel, and its Enter calls `thread/revert`. Esc keeps the turn |
 | `/fork` | `dalgona/thread/tree` lists the active-path turns, newest first. Enter calls `thread/fork` with the highlighted turn as `lastTurnId`, then resumes the new thread |
@@ -614,7 +614,7 @@ A server request whose parameters do not decode MUST receive an error answer. Th
 
 ## Notifications
 
-The TUI applies these notifications: `thread/started`, `thread/status/changed`, `thread/tokenUsage/updated`, `thread/name/updated` (`threadName`), `thread/reverted`, `turn/started`, `turn/completed`, `turn/plan/updated`, and `dalgona/retry/wait`. It also applies `item/started`, `item/completed`, the three delta notifications, `item/fileChange/patchUpdated`, `serverRequest/resolved`, `error`, `dalgona/thread/childSpawned`, and `dalgona/advisor/note`. The TUI also applies `dalgona/tool/judged`, `dalgona/turn/judged`, and `account/login/completed`. `account/login/completed` shows `Signed in to <provider>. Run /model to choose a model` on success, and `Login failed: <error>; run /login again` on failure. It ignores unknown methods. The TUI MUST ignore a `thread/status/changed` whose `seq` is lower than the last seen `seq`. `turn/started` clears the notice line. A retry notice MUST end when its `turn/completed` arrives.
+The TUI applies these notifications: `thread/started`, `thread/status/changed`, `thread/tokenUsage/updated`, `thread/name/updated` (`threadName`), `thread/reverted`, `turn/started`, `turn/completed`, `turn/plan/updated`, and `dalgona/retry/wait`. It also applies `item/started`, `item/completed`, the three delta notifications, `item/fileChange/patchUpdated`, `serverRequest/resolved`, `error`, `dalgona/thread/childSpawned`, and `dalgona/advisor/note`. The TUI also applies `dalgona/tool/judged`, `dalgona/turn/judged`, and `dalgona/auth/completed`. `dalgona/auth/completed` shows `Signed in to <provider>. Run /model to choose a model` on success, and `Login failed: <error>; run /login again` on failure. It ignores unknown methods. The TUI MUST ignore a `thread/status/changed` whose `seq` is lower than the last seen `seq`. `turn/started` clears the notice line. A retry notice MUST end when its `turn/completed` arrives.
 
 While the TUI tracks a turn, it MUST ignore a `turn/completed` or a `dalgona/retry/wait` that names a different turn.
 It MUST also ignore an `item/started`, an `item/completed`, or an item delta that names a different turn.
@@ -626,7 +626,7 @@ When a `turn/started` or a `turn/start` result names another turn, the TUI MUST 
 Ending that turn MUST end its live items, its plan field, and its rate-limit wait.
 An `item/started` or an item delta for an item that completed MUST NOT open that item again.
 
-A `/login` response without a URL or a code MUST NOT change the notice line. Its outcome arrives in `account/login/completed`.
+A `/login` response without a URL or a code MUST NOT change the notice line. Its outcome arrives in `dalgona/auth/completed`.
 A failed login without error text MUST show `Login failed: unknown error; run /login again`.
 
 `turn/plan/updated` MUST print one plan row for each change. The row key MUST be `plan:<turnId>:<n>`, where `n` counts the plan rows of the turn from zero.
@@ -690,7 +690,7 @@ Every error notice MUST name a recovery action.
 - An advisor command that fails with `-32001` shows `advisor unavailable: <message>; set [advisor] enabled = true in config.toml, then restart dalgona`. Any other advisor failure shows `advisor request failed: <cause>; retry the /advisor command`.
 - A mail command that fails with `-32601` shows `mail unavailable: this server has no postbox; open the thread in dalgona`. Any other mail failure shows `mail request failed: <cause>; retry the /mail command`.
 - A failed settings save shows `Could not save settings: <cause>; press Enter to try again` in the open panel. After the panel closed, it shows `Could not save settings: <cause>; run /settings and save again`.
-- A failed `account/login/cancel` shows `cancel sign-in failed: <cause>; run /login again`. A start call that fails after Esc shows `Login failed: <cause>; run /login again`.
+- A failed `dalgona/auth/cancel` shows `cancel sign-in failed: <cause>; run /login again`. A start call that fails after Esc shows `Login failed: <cause>; run /login again`.
 - A failed `turn/start` or `turn/steer` returns its text to the composer ahead of any newer draft. A returned text that starts with `/` is sent unchanged until the user edits it. A failed follow-up returns to the head of the queue. A failed `turn/start` sets `failed`. A failed steer keeps the turn state. The next item gives the one exception.
 - On a remote machine, a `turn/start`, `turn/steer` or follow-up call that fails with no JSON-RPC error reply has an unknown outcome. The TUI MUST NOT return its text to the composer or to the queue, because the server can have applied it. The TUI MUST set `failed` for all three. The notice MUST read `<op> outcome unknown; inspect the thread before sending again. The text is in history.`, where `<op>` is `send`, `steer` or `followup`.
 - A prompt sent before a thread exists stays in the composer with `thread is not ready; wait for startup or use /new to retry`.

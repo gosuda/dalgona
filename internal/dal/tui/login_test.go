@@ -23,25 +23,25 @@ func TestLoginCompletedNotice(t *testing.T) {
 	for _, tc := range []loginNoticeCase{
 		{
 			name:     "success",
-			params:   `{"success":true,"provider":"openai"}`,
+			params:   `{"transactionId":"tx-1","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"succeeded","success":true}`,
 			provider: "openai",
 			detail:   "Signed in to openai. Run /model to choose a model",
 		},
 		{
 			name:   "failure",
-			params: `{"success":false,"error":"openai did not accept the API key; it was not saved","provider":"openai"}`,
+			params: `{"transactionId":"tx-1","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"failed","success":false,"error":"openai did not accept the API key; it was not saved"}`,
 			detail: "Login failed: openai did not accept the API key; it was not saved; run /login again",
 			failed: true,
 		},
 		{
 			name:   "failure without error text",
-			params: `{"success":false,"provider":"openai"}`,
+			params: `{"transactionId":"tx-1","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"failed","success":false}`,
 			detail: "Login failed: unknown error; run /login again",
 			failed: true,
 		},
 		{
 			name:   "failure without provider",
-			params: `{"success":false,"error":"bad token"}`,
+			params: `{"transactionId":"tx-1","target":{"kind":"provider","id":"openai"},"state":"failed","success":false,"error":"bad token"}`,
 			detail: "Login failed: bad token; run /login again",
 			failed: true,
 		},
@@ -57,7 +57,7 @@ func assertLoginCompletedNotice(t *testing.T, tc loginNoticeCase) {
 	t.Helper()
 	m := newModel(nil, Options{}, nil)
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 200, Height: 24})
-	m, _ = drive(t, m, newNotification("account/login/completed", []byte(tc.params)))
+	m, _ = drive(t, m, newNotification(rpc.MethodAuthCompleted, []byte(tc.params)))
 	if m.notice != tc.detail {
 		t.Fatalf("notice = %q, want %q", m.notice, tc.detail)
 	}
@@ -101,7 +101,11 @@ func requireLoginLiveRowNamesCommand(t *testing.T, live string) {
 func TestLoginNoticeWaitsForProvider(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
-	m.applyLogin(&rpc.LoginAccountResponse{AuthURL: "https://example.test/auth", UserCode: "ABCD-1234"})
+	m.applyLogin(&rpc.AuthStatus{
+		TransactionID: "tx-1",
+		State:         rpc.AuthStateWaiting,
+		Challenge:     &rpc.AuthChallenge{Kind: rpc.AuthFlowDeviceCode, VerificationURL: "https://example.test/auth", UserCode: "ABCD-1234"},
+	})
 	want := "Open https://example.test/auth to sign in; enter code ABCD-1234; waiting for the provider to confirm"
 	if m.notice != want {
 		t.Fatalf("notice = %q, want %q", m.notice, want)
@@ -111,18 +115,18 @@ func TestLoginNoticeWaitsForProvider(t *testing.T) {
 func TestLoginResponseWithoutURLShowsNothing(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
-	m.applyLogin(&rpc.LoginAccountResponse{Type: "apiKey"})
+	m.applyLogin(&rpc.AuthStatus{TransactionID: "tx-1", State: rpc.AuthStateAwaitingInput, Challenge: &rpc.AuthChallenge{Kind: rpc.AuthFlowAPIKey}})
 	if m.notice != "" {
-		t.Fatalf("notice = %q, want no notice; the outcome arrives as account/login/completed", m.notice)
+		t.Fatalf("notice = %q, want no notice; the outcome arrives as dalgona/auth/completed", m.notice)
 	}
 }
 
-func providerList() *rpc.AccountProvidersResponse {
-	return &rpc.AccountProvidersResponse{Providers: []rpc.AccountProvider{
-		{ID: "anthropic", Login: "apiKey"},
-		{ID: "chatgpt", Login: "browser"},
-		{ID: "openai", Login: "apiKey", SignedIn: true},
-		{ID: "cursor", Login: "terminal"},
+func providerList() *rpc.AuthProvidersResponse {
+	return &rpc.AuthProvidersResponse{Targets: []rpc.AuthDescriptor{
+		{Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "anthropic"}, DisplayName: "Anthropic", Flows: []string{rpc.AuthFlowAPIKey}},
+		{Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "chatgpt"}, DisplayName: "ChatGPT", Flows: []string{rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode, rpc.AuthFlowDeviceCode}},
+		{Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"}, DisplayName: "OpenAI", SignedIn: true, Flows: []string{rpc.AuthFlowAPIKey}},
+		{Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cursor"}, DisplayName: "Cursor", Flows: []string{}},
 	}}
 }
 
@@ -138,6 +142,13 @@ func openLoginPanel(t *testing.T, client caller, argument string) model {
 	return m
 }
 
+func assertOperationID(t *testing.T, id string) {
+	t.Helper()
+	if _, err := rpc.OperationTime(id); err != nil {
+		t.Fatalf("operationId %q is not a valid UUIDv7: %v", id, err)
+	}
+}
+
 func TestLoginPanelApiKeyFlow(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
@@ -146,17 +157,41 @@ func TestLoginPanelApiKeyFlow(t *testing.T) {
 	m = typeText(t, m, "sk-live-test")
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runPickCommand(t, m, command)
-	last := caller.calls[len(caller.calls)-1]
-	params, ok := last.params.(rpc.AccountLoginStartParams)
-	want := rpc.AccountLoginStartParams{Type: "apiKey", Provider: "openai", APIKey: "sk-live-test"}
-	if last.method != "account/login/start" || !ok || params != want {
-		t.Fatalf("last call = %s %#v, want account/login/start %#v", last.method, last.params, want)
-	}
+	assertAPIKeyStartSubmitCalls(t, caller.calls, "openai", "sk-live-test")
 	if m.login != nil {
 		t.Fatal("login panel stayed open after the provider accepted the key")
 	}
-	m, _ = drive(t, m, newNotification("account/login/completed", []byte(`{"success":true,"provider":"openai"}`)))
+	m, _ = drive(t, m, newNotification(rpc.MethodAuthCompleted, []byte(`{"transactionId":"tx-1","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"succeeded","success":true}`)))
 	assertShown(t, m, "Signed in to openai. Run /model to choose a model")
+}
+
+func assertAPIKeyStartSubmitCalls(t *testing.T, calls []callRecord, provider, key string) {
+	t.Helper()
+	if len(calls) < 2 {
+		t.Fatalf("calls = %#v, want dalgona/auth/start and dalgona/auth/submit", calls)
+	}
+	assertAPIKeyStartCall(t, calls[len(calls)-2], provider)
+	assertAPIKeySubmitCall(t, calls[len(calls)-1], key)
+}
+
+func assertAPIKeyStartCall(t *testing.T, call callRecord, provider string) {
+	t.Helper()
+	params, ok := call.params.(rpc.AuthStartParams)
+	want := rpc.AuthStartParams{Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: provider}, Flow: rpc.AuthFlowAPIKey, OperationID: params.OperationID}
+	if call.method != rpc.MethodAuthStart || !ok || params != want {
+		t.Fatalf("start call = %s %#v, want dalgona/auth/start %#v", call.method, call.params, want)
+	}
+	assertOperationID(t, params.OperationID)
+}
+
+func assertAPIKeySubmitCall(t *testing.T, call callRecord, key string) {
+	t.Helper()
+	params, ok := call.params.(rpc.AuthSubmitParams)
+	want := rpc.AuthSubmitParams{TransactionID: "tx-1", Response: rpc.AuthResponse{Kind: rpc.AuthResponseAPIKey, Value: key}, OperationID: params.OperationID}
+	if call.method != rpc.MethodAuthSubmit || !ok || params != want {
+		t.Fatalf("submit call = %s %#v, want dalgona/auth/submit %#v", call.method, call.params, want)
+	}
+	assertOperationID(t, params.OperationID)
 }
 
 func TestLoginAPIKeyIsSentWithItsExactText(t *testing.T) {
@@ -179,9 +214,10 @@ func TestLoginAPIKeyIsSentWithItsExactText(t *testing.T) {
 	m, _ = drive(t, m, tea.PasteMsg{Content: key})
 	m, command = drive(t, m, press(tea.KeyEnter, 0, ""))
 	runPickCommand(t, m, command)
-	params, ok := caller.calls[len(caller.calls)-1].params.(rpc.AccountLoginStartParams)
-	if !ok || params.APIKey != key {
-		t.Fatalf("last call = %#v, want account/login/start with the key %q", caller.calls[len(caller.calls)-1], key)
+	last := caller.calls[len(caller.calls)-1]
+	params, ok := last.params.(rpc.AuthSubmitParams)
+	if last.method != rpc.MethodAuthSubmit || !ok || params.Response != (rpc.AuthResponse{Kind: rpc.AuthResponseAPIKey, Value: key}) {
+		t.Fatalf("last call = %#v, want dalgona/auth/submit with the key %q", last, key)
 	}
 }
 
@@ -190,16 +226,52 @@ func TestLoginPanelDeviceCodeMethod(t *testing.T) {
 	caller := new(fakeCaller)
 	m := openLoginPanel(t, caller, "chatgpt")
 	view := m.View().Content
-	assertContains(t, view, "Browser")
-	assertContains(t, view, "Device code")
+	assertContains(t, view, "Browser", "Manual code", "Device code")
+	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	runPickCommand(t, m, command)
 	last := caller.calls[len(caller.calls)-1]
-	params, ok := last.params.(rpc.AccountLoginStartParams)
-	want := rpc.AccountLoginStartParams{Type: "chatgptDeviceCode", Provider: "chatgpt"}
-	if last.method != "account/login/start" || !ok || params != want {
-		t.Fatalf("last call = %s %#v, want account/login/start %#v", last.method, last.params, want)
+	params, ok := last.params.(rpc.AuthStartParams)
+	wantTarget := rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "chatgpt"}
+	if last.method != rpc.MethodAuthStart || !ok || params.Target != wantTarget || params.Flow != rpc.AuthFlowDeviceCode || params.CallbackMode != rpc.AuthCallbackDevice {
+		t.Fatalf("last call = %s %#v, want dalgona/auth/start deviceCode for chatgpt", last.method, last.params)
+	}
+	assertOperationID(t, params.OperationID)
+}
+
+func TestLoginPanelManualCodeSubmitsPastedRedirectAndCode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		value string
+		kind  string
+	}{
+		{"redirect url", "http://127.0.0.1:1455/auth/callback?code=abc&state=s1", rpc.AuthResponseRedirectURL},
+		{"authorization code", "code-123#s1", rpc.AuthResponseAuthorizationCode},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			caller := new(fakeCaller)
+			m := openLoginPanel(t, caller, "chatgpt")
+			m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+			m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+			m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.AuthStatus{
+				TransactionID: "tx-manual",
+				State:         rpc.AuthStateWaiting,
+				Challenge:     &rpc.AuthChallenge{Kind: rpc.AuthFlowManualCode, AuthorizationURL: "https://auth.example/start"},
+			}})
+			assertContains(t, stripANSI(m.View().Content), "Code or URL: ", "https://auth.example/start")
+			m, _ = drive(t, m, tea.PasteMsg{Content: tc.value})
+			m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
+			runPickCommand(t, m, command)
+			last := caller.calls[len(caller.calls)-1]
+			params, ok := last.params.(rpc.AuthSubmitParams)
+			if last.method != rpc.MethodAuthSubmit || !ok || params.TransactionID != "tx-manual" || params.Response != (rpc.AuthResponse{Kind: tc.kind, Value: tc.value}) {
+				t.Fatalf("last call = %#v, want dalgona/auth/submit %s %q", last, tc.kind, tc.value)
+			}
+			assertOperationID(t, params.OperationID)
+		})
 	}
 }
 
@@ -222,19 +294,21 @@ func TestLoginPanelShellProviderOffersNoMethod(t *testing.T) {
 	}
 }
 
-func TestLoginMethodsPanelScrollsToShellNoteInShortWindow(t *testing.T) {
+func TestLoginMethodsPanelScrollsToUnavailableNoteInShortWindow(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(new(fakeCaller), Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 10})
-	m.executeSlash("login", "anthropic")
-	hybrid := &rpc.AccountProvidersResponse{Providers: []rpc.AccountProvider{{ID: "anthropic", Login: "hybrid", SignedIn: true}}}
-	m, _ = drive(t, m, resultMsg{op: "providers", value: hybrid})
+	m.executeSlash("login", "cursor")
+	listed := &rpc.AuthProvidersResponse{Targets: []rpc.AuthDescriptor{{
+		Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cursor"}, DisplayName: "Cursor", SignedIn: true, Flows: []string{},
+	}}}
+	m, _ = drive(t, m, resultMsg{op: "providers", value: listed})
 	if m.login == nil || m.login.phase != loginMethods {
 		t.Fatal("login panel did not reach the methods step")
 	}
 	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
 	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
-	if got := stripANSI(m.View().Content); !strings.Contains(got, "OAuth sign-in runs in a shell") {
+	if got := stripANSI(m.View().Content); !strings.Contains(got, "dalgona login cursor") {
 		t.Fatalf("shell sign-in guidance is unreachable in a short window:\n%s", got)
 	}
 }
@@ -243,9 +317,12 @@ func TestLoginPanelOAuthCompletes(t *testing.T) {
 	t.Parallel()
 	m := openLoginPanel(t, new(fakeCaller), "chatgpt")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: "https://auth.example/start"}})
+	m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.AuthStatus{
+		TransactionID: "tx-1", State: rpc.AuthStateWaiting,
+		Challenge: &rpc.AuthChallenge{Kind: rpc.AuthFlowBrowserCallback, AuthorizationURL: "https://auth.example/start"},
+	}})
 	assertContains(t, m.View().Content, "https://auth.example/start")
-	m, _ = drive(t, m, newNotification("account/login/completed", []byte(`{"success":true,"provider":"chatgpt"}`)))
+	m, _ = drive(t, m, newNotification(rpc.MethodAuthCompleted, []byte(`{"transactionId":"tx-1","target":{"kind":"provider","id":"chatgpt"},"provider":"chatgpt","state":"succeeded","success":true}`)))
 	if m.login != nil {
 		t.Fatal("login panel stayed open after the sign-in completed")
 	}
@@ -257,13 +334,16 @@ func TestLoginPanelCancelSendsCancel(t *testing.T) {
 	caller := new(fakeCaller)
 	m := openLoginPanel(t, caller, "chatgpt")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
-	m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: "https://auth.example/start"}})
+	m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.AuthStatus{
+		TransactionID: "tx-1", State: rpc.AuthStateWaiting,
+		Challenge: &rpc.AuthChallenge{Kind: rpc.AuthFlowBrowserCallback, AuthorizationURL: "https://auth.example/start"},
+	}})
 	m, command := drive(t, m, press(tea.KeyEscape, 0, ""))
 	m = runPickCommand(t, m, command)
 	last := caller.calls[len(caller.calls)-1]
-	params, ok := last.params.(rpc.AccountLoginCancelParams)
-	if last.method != "account/login/cancel" || !ok || params.LoginID != "login-1" {
-		t.Fatalf("last call = %s %#v, want account/login/cancel for login-1", last.method, last.params)
+	params, ok := last.params.(rpc.AuthTransactionParams)
+	if last.method != rpc.MethodAuthCancel || !ok || params.TransactionID != "tx-1" {
+		t.Fatalf("last call = %s %#v, want dalgona/auth/cancel for tx-1", last.method, last.params)
 	}
 	if m.login != nil {
 		t.Fatal("login panel stayed open after the cancel")
@@ -287,15 +367,18 @@ func TestLoginEscDuringStartCancelsWhenStartAnswers(t *testing.T) {
 	m := openLoginPanel(t, caller, "chatgpt")
 	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-	m, command := drive(t, m, resultMsg{op: "login", value: &rpc.LoginAccountResponse{Type: "chatgpt", LoginID: "login-1", AuthURL: "https://auth.example/start"}})
+	m, command := drive(t, m, resultMsg{op: "login", value: &rpc.AuthStatus{
+		TransactionID: "tx-1", State: rpc.AuthStateWaiting,
+		Challenge: &rpc.AuthChallenge{Kind: rpc.AuthFlowBrowserCallback, AuthorizationURL: "https://auth.example/start"},
+	}})
 	m = runPickCommand(t, m, command)
 	if len(caller.calls) != 1 {
-		t.Fatalf("calls = %d, want one account/login/cancel", len(caller.calls))
+		t.Fatalf("calls = %d, want one dalgona/auth/cancel", len(caller.calls))
 	}
 	last := caller.calls[0]
-	params, ok := last.params.(rpc.AccountLoginCancelParams)
-	if last.method != "account/login/cancel" || !ok || params.LoginID != "login-1" {
-		t.Fatalf("call = %s %#v, want account/login/cancel for login-1", last.method, last.params)
+	params, ok := last.params.(rpc.AuthTransactionParams)
+	if last.method != rpc.MethodAuthCancel || !ok || params.TransactionID != "tx-1" {
+		t.Fatalf("call = %s %#v, want dalgona/auth/cancel for tx-1", last.method, last.params)
 	}
 	if strings.Contains(m.notice, "auth.example") {
 		t.Fatalf("notice = %q, want no sign-in link after the cancel", m.notice)
@@ -341,12 +424,12 @@ func TestLoginCompletedReloadsTheModelList(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
 	m := newModel(caller, Options{}, nil)
-	m, command := drive(t, m, newNotification("account/login/completed", []byte(`{"success":true,"provider":"openai"}`)))
+	m, command := drive(t, m, newNotification(rpc.MethodAuthCompleted, []byte(`{"transactionId":"tx-1","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"succeeded","success":true}`)))
 	m = runCommand(t, m, command, "a completed sign-in requested nothing")
 	if len(caller.calls) != 1 || caller.calls[0].method != "model/list" {
 		t.Fatalf("calls = %#v, want one model/list", caller.calls)
 	}
-	m, command = drive(t, m, newNotification("account/login/completed", []byte(`{"success":false,"error":"bad token","provider":"openai"}`)))
+	m, command = drive(t, m, newNotification(rpc.MethodAuthCompleted, []byte(`{"transactionId":"tx-2","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"failed","success":false,"error":"bad token"}`)))
 	if command != nil {
 		drive(t, m, command())
 	}
@@ -368,8 +451,11 @@ func TestLoginPanelSignsOut(t *testing.T) {
 		t.Fatalf("calls after Sign out = %#v, want one more", caller.calls[before:])
 	}
 	last := caller.calls[len(caller.calls)-1]
-	if params, ok := last.params.(rpc.AccountLogoutParams); !ok || last.method != "account/logout" || params.Provider != "openai" {
-		t.Fatalf("sign-out call = %#v, want account/logout for openai", last)
+	wantTarget := rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"}
+	if params, ok := last.params.(rpc.AuthTargetParams); !ok || last.method != rpc.MethodAuthLogout || params.Target != wantTarget {
+		t.Fatalf("sign-out call = %#v, want dalgona/auth/logout for openai", last)
+	} else {
+		assertOperationID(t, params.OperationID)
 	}
 	if want := "Signed out of openai. Run /login to sign in again"; m.notice != want {
 		t.Fatalf("notice = %q, want %q", m.notice, want)
@@ -400,13 +486,16 @@ func TestLoginPanelSignsOutOfShellProvider(t *testing.T) {
 	m := newTestModel(caller, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 24})
 	m.executeSlash("login", "cursor")
-	m, _ = drive(t, m, resultMsg{op: "providers", value: &rpc.AccountProvidersResponse{Providers: []rpc.AccountProvider{{ID: "cursor", Login: "terminal", SignedIn: true}}}})
+	m, _ = drive(t, m, resultMsg{op: "providers", value: &rpc.AuthProvidersResponse{Targets: []rpc.AuthDescriptor{{
+		Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cursor"}, DisplayName: "Cursor", SignedIn: true, Flows: []string{},
+	}}}})
 	assertContains(t, stripANSI(m.View().Content), "Sign out", "dalgona login cursor")
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	runCommand(t, m, command, "Enter on Sign out produced no command")
 	last := caller.calls[len(caller.calls)-1]
-	if params, ok := last.params.(rpc.AccountLogoutParams); !ok || last.method != "account/logout" || params.Provider != "cursor" {
-		t.Fatalf("sign-out call = %#v, want account/logout for cursor", last)
+	wantTarget := rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cursor"}
+	if params, ok := last.params.(rpc.AuthTargetParams); !ok || last.method != rpc.MethodAuthLogout || params.Target != wantTarget {
+		t.Fatalf("sign-out call = %#v, want dalgona/auth/logout for cursor", last)
 	}
 }
 
@@ -443,7 +532,8 @@ func TestLoginRefusedKeyKeepsFieldAndEscClearsIt(t *testing.T) {
 	if command == nil {
 		t.Fatal("Enter on the key field sent no request")
 	}
-	m, _ = drive(t, m, resultMsg{op: "loginKey", err: errors.New("401 invalid key")})
+	m, _ = drive(t, m, resultMsg{op: "loginKeyStart", value: &rpc.AuthStatus{TransactionID: "tx-1", State: rpc.AuthStateAwaitingInput}})
+	m, _ = drive(t, m, resultMsg{op: "loginKeySubmit", value: &rpc.AuthStatus{TransactionID: "tx-1", State: rpc.AuthStateFailed, Error: "401 invalid key"}})
 	requireLoginField(t, m, "a refused key", loginAPIKey, "sk-bad")
 	assertContains(t, stripANSI(m.View().Content), "API key for anthropic", "401 invalid key")
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))

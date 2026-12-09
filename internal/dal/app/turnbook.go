@@ -117,7 +117,7 @@ type turnBook struct {
 	parkNotify chan struct{}
 	done       map[string]turnResult
 	texts      map[string][]string
-	logins     map[string]rpc.AccountLoginCompletedNotification
+	logins     map[string]rpc.AuthCompletedNotification
 	outputErr  error
 	lost       <-chan struct{}
 }
@@ -125,7 +125,7 @@ type turnBook struct {
 func newTurnBook(stderr io.Writer) *turnBook {
 	return &turnBook{
 		stderr: stderr, changed: make(chan struct{}), done: map[string]turnResult{}, texts: map[string][]string{},
-		logins: map[string]rpc.AccountLoginCompletedNotification{},
+		logins: map[string]rpc.AuthCompletedNotification{},
 	}
 }
 
@@ -138,11 +138,11 @@ func (b *turnBook) Notification(method string, params jsontext.Value) {
 		if json.Unmarshal(params, &note) == nil {
 			b.finish(note.Turn)
 		}
-	case "account/login/completed":
-		var note rpc.AccountLoginCompletedNotification
+	case rpc.MethodAuthCompleted:
+		var note rpc.AuthCompletedNotification
 		if json.Unmarshal(params, &note) == nil {
 			b.mu.Lock()
-			b.logins[note.LoginID] = note
+			b.logins[note.TransactionID] = note
 			b.signal()
 			b.mu.Unlock()
 		}
@@ -238,10 +238,10 @@ func (b *turnBook) fail(err error) {
 	}
 }
 
-func (b *turnBook) waitLogin(ctx context.Context, loginID string) (rpc.AccountLoginCompletedNotification, error) {
-	var note rpc.AccountLoginCompletedNotification
+func (b *turnBook) waitLogin(ctx context.Context, transactionID string) (rpc.AuthCompletedNotification, error) {
+	var note rpc.AuthCompletedNotification
 	err := b.await(ctx, func() (ok bool) {
-		note, ok = b.logins[loginID]
+		note, ok = b.logins[transactionID]
 		return ok
 	})
 	return note, err

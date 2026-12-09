@@ -85,18 +85,20 @@ func TestLoginKeyRowHoldsOnlyKeys(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(new(fakeCaller), Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
-	m.executeSlash("login", "anthropic")
-	m, _ = drive(t, m, resultMsg{op: "providers", value: &rpc.AccountProvidersResponse{Providers: []rpc.AccountProvider{{ID: "anthropic", Login: "hybrid"}}}})
+	m.executeSlash("login", "cursor")
+	m, _ = drive(t, m, resultMsg{op: "providers", value: &rpc.AuthProvidersResponse{Targets: []rpc.AuthDescriptor{{
+		Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cursor"}, DisplayName: "Cursor", SignedIn: true, Flows: []string{},
+	}}}})
 	lines := strings.Split(stripANSI(m.View().Content), "\n")
 	at := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "└─ ") })
 	if at < 0 {
 		t.Fatalf("no key row:\n%s", strings.Join(lines, "\n"))
 	}
-	if strings.Contains(lines[at], "login anthropic") {
+	if strings.Contains(lines[at], "login cursor") {
 		t.Fatalf("the key row holds the shell command: %q", lines[at])
 	}
 	body := strings.Join(strings.Fields(strings.ReplaceAll(strings.Join(lines[:at], " "), "│", " ")), " ")
-	assertContains(t, body, "OAuth sign-in runs in a shell: `dalgona login anthropic`")
+	assertContains(t, body, "Run `dalgona login cursor` in a shell to sign in.")
 }
 
 var lowerKeyName = regexp.MustCompile(`(^|[\s/])(esc|enter|tab|space|pgup|pgdown|ctrl\+\w)\b|↑↓|\[[a-z]+\]`)
@@ -105,7 +107,7 @@ func TestKeyHintsUseOneFormat(t *testing.T) {
 	t.Parallel()
 	m := newTestModel(nil, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 30})
-	hints := []string{listHint, modelHint, queueHint, historyHint, helpHint, settingsHint, loginProvidersHint, loginMethodsHint, loginKeyHint, loginWaitingHint}
+	hints := []string{listHint, modelHint, queueHint, historyHint, helpHint, settingsHint, loginProvidersHint, loginMethodsHint, loginKeyHint, loginWaitingHint, loginManualHint}
 	m.executeSlash("new", "")
 	hints = append(hints, m.confirmPanel().actions...)
 	m.confirm = nil

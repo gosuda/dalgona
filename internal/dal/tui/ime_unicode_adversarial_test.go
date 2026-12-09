@@ -373,9 +373,10 @@ func TestLoginViewsSanitizeProviderID(t *testing.T) {
 	t.Parallel()
 	hostile := "evil\x1b]0;x\x07id"
 	m := newTestModel(nil, Options{})
+	desc := rpc.AuthDescriptor{Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: hostile}, DisplayName: hostile, Flows: []string{rpc.AuthFlowAPIKey}}
 	m.login = &loginPanel{
-		providers: []rpc.AccountProvider{{ID: hostile, Login: "apiKey"}},
-		provider:  rpc.AccountProvider{ID: hostile, Login: "apiKey"},
+		providers: []rpc.AuthDescriptor{desc},
+		provider:  desc,
 		phase:     loginProviders,
 	}
 	providers := m.loginProvidersView()

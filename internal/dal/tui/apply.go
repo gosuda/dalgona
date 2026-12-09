@@ -100,7 +100,7 @@ func (m *model) applyEventNotification(msg notificationMsg) (tea.Cmd, error) {
 		return nil, m.applyDalgonaNotification(msg)
 	case "dalgona/turn/effort":
 		return nil, m.applyTurnEffort(msg.params)
-	case "account/login/completed":
+	case rpc.MethodAuthCompleted:
 		return m.applyLoginCompleted(msg.params)
 	case "warning":
 		return nil, m.applyAnswerWarning(msg.params)
@@ -274,17 +274,36 @@ func (m *model) applyTurnJudged(params jsontext.Value) error {
 }
 
 func (m *model) applyLoginCompleted(params jsontext.Value) (tea.Cmd, error) {
-	event, err := decodeParams[rpc.AccountLoginCompletedNotification](params)
+	event, err := decodeParams[rpc.AuthCompletedNotification](params)
 	if err != nil {
 		return nil, err
 	}
-	m.closeWaitingLogin()
-	if !event.Success {
-		m.loginFailed(cmp.Or(event.Error, "unknown error"))
+	if m.foreignAuthEvent(event.TransactionID) {
 		return nil, nil
 	}
-	m.noticef("Signed in to %s. Run /model to choose a model", event.Provider)
-	return m.loadLevels(), nil
+	if event.Success {
+		m.closeLogin()
+		m.noticef("Signed in to %s. Run /model to choose a model", event.Provider)
+		return m.loadLevels(), nil
+	}
+	m.applyLoginFailure(event)
+	return nil, nil
+}
+
+func (m *model) foreignAuthEvent(transactionID string) bool {
+	return m.login != nil && m.login.txID != "" && transactionID != "" && transactionID != m.login.txID
+}
+
+func (m *model) applyLoginFailure(event rpc.AuthCompletedNotification) {
+	if m.login != nil && m.login.phase == loginAPIKey {
+		m.login.txID, m.login.submitting = "", false
+		m.login.err = sanitizeText(cmp.Or(event.Error, "unknown error"))
+		return
+	}
+	m.closeWaitingLogin()
+	if event.State != rpc.AuthStateCancelled {
+		m.loginFailed(cmp.Or(event.Error, "unknown error"))
+	}
 }
 
 func (m *model) applyTurnEffort(params jsontext.Value) error {
