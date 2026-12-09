@@ -89,7 +89,7 @@ func (r *Renderer) renderUncached(ctx context.Context, req Request, key [32]byte
 		return Result{}, ctx.Err()
 	}
 	defer func() { <-r.slots }()
-	if err := ctx.Err(); err != nil {
+	if err := deadlineExpired(ctx); err != nil {
 		return Result{}, err
 	}
 	var kittyID uint32
@@ -102,6 +102,16 @@ func (r *Renderer) renderUncached(ctx context.Context, req Request, key [32]byte
 	}
 	r.cache.Put(key, res)
 	return res, nil
+}
+
+func deadlineExpired(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 func (r *Renderer) withTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
