@@ -59,15 +59,14 @@ type Frame struct {
 }
 
 type Content struct {
-	Title           string
-	Context         string
-	Rows            int
-	Row             layout.ListElement
-	Actions         []layout.Widget
-	Dismiss         string
-	OnDismiss       func()
-	Wide            bool
-	BackdropDismiss bool
+	Title     string
+	Context   string
+	Rows      int
+	Row       layout.ListElement
+	Actions   []layout.Widget
+	Dismiss   string
+	OnDismiss func()
+	Wide      bool
 }
 
 func (f *Frame) Reset() {
@@ -268,9 +267,6 @@ func (f *Frame) paintScrim(gtx layout.Context, env shell.Env, size image.Point) 
 }
 
 func allowsBackdropDismiss(c Content) bool {
-	if c.BackdropDismiss {
-		return true
-	}
 	if backdropBlockedTitles[c.Title] {
 		return false
 	}
