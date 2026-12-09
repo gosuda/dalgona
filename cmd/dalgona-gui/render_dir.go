@@ -265,8 +265,10 @@ func newRenderRig(assets renderAssets, sc renderScene) (*renderRig, error) {
 }
 
 func renderPanelRoutes(p *panel.Panels) map[string]shell.Panel {
-	routes := map[string]shell.Panel{}
-	for _, name := range []string{"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review", "changes"} {
+	routes := map[string]shell.Panel{
+		"changes": panel.NewChanges(),
+	}
+	for _, name := range []string{"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review"} {
 		routes[name] = p
 	}
 	return routes

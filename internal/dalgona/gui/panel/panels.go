@@ -46,7 +46,6 @@ type Panels struct {
 	advisor  advisorPanel
 	mail     mailPanel
 	review   reviewPanel
-	changes  changesPanel
 }
 
 func New(notifications shell.Widget, dialogs Dialogs) *Panels {
@@ -60,7 +59,7 @@ func (p *Panels) lookup(name string) panel {
 	routes := map[string]panel{
 		"help": &p.help, "model": &p.model, "settings": &p.settings, "login": &p.login, "resume": &p.resume,
 		"new": &p.start, "compact": &p.compact, "fork": &p.fork, "tree": &p.tree, "revert": &p.rewind,
-		"advisor": &p.advisor, "mail": &p.mail, "review": &p.review, "changes": &p.changes,
+		"advisor": &p.advisor, "mail": &p.mail, "review": &p.review,
 	}
 	return routes[name]
 }

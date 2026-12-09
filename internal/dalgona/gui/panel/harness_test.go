@@ -46,9 +46,11 @@ var (
 )
 
 type harness struct {
-	t         *testing.T
-	panels    *Panels
-	router    *input.Router
+	t          *testing.T
+	panels     *Panels
+	changes    *Changes
+	useChanges bool
+	router     *input.Router
 	now       time.Time
 	size      image.Point
 	snap      state.Snapshot
@@ -103,6 +105,7 @@ func newHarness(t *testing.T, endpoints ...state.EndpointView) *harness {
 		snap: state.Snapshot{Endpoints: endpoints, Lanes: map[client.EndpointID]state.LaneView{}},
 	}
 	h.panels = New(nil, h.dialogs)
+	h.changes = NewChanges()
 	shaper(t)
 	return h
 }
@@ -147,7 +150,12 @@ func (h *harness) navigate(k state.ThreadKey) {
 
 func (h *harness) open(r shell.Route) {
 	h.t.Helper()
-	h.panels.Opened(r)
+	h.useChanges = r.Panel == "changes"
+	if h.useChanges {
+		h.changes.Opened(r)
+	} else {
+		h.panels.Opened(r)
+	}
 	h.settle()
 }
 
@@ -171,8 +179,12 @@ func (h *harness) frame() {
 		}
 	}
 	env := h.env()
-	h.panels.Settle(env)
-	h.panels.Layout(gtx, env)
+	if h.useChanges {
+		h.changes.Layout(gtx, env)
+	} else {
+		h.panels.Settle(env)
+		h.panels.Layout(gtx, env)
+	}
 	root.Pop()
 	h.router.Frame(ops)
 	h.ax.End(h.t, gtx)

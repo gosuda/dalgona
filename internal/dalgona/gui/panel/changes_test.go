@@ -6,6 +6,7 @@ import (
 	"image"
 	"strings"
 	"testing"
+	"time"
 
 	"gioui.org/io/key"
 	"gioui.org/op"
@@ -86,11 +87,11 @@ func TestChangesPanelAggregatesFiltersCyclesSplitsAndQuotes(t *testing.T) {
 	h.want("2/2")
 
 	h.click("Split")
-	if !h.panels.changes.split {
+	if !h.changes.panel.split {
 		t.Fatal("clicking Split did not enable split diff mode")
 	}
 	h.click("Unified")
-	if h.panels.changes.split {
+	if h.changes.panel.split {
 		t.Fatal("clicking Unified did not return to unified diff mode")
 	}
 
@@ -99,9 +100,9 @@ func TestChangesPanelAggregatesFiltersCyclesSplitsAndQuotes(t *testing.T) {
 		t.Fatalf("Quote emitted %+v, want fenced diff for cmd/dalgona/main.go", h.quotes)
 	}
 
-	ed := h.panels.changes.ensureFilter()
+	ed := h.changes.panel.ensureFilter()
 	h.focus(ed.Tag())
-	if !h.panels.TextInputFocused(h.gtx(new(op.Ops))) {
+	if !h.changes.TextInputFocused(h.gtx(new(op.Ops))) {
 		t.Fatal("TextInputFocused returned false while Changes filter editor held focus")
 	}
 	if err := ed.SetDraft(textinput.Draft{Text: "surface"}); err != nil {
@@ -157,4 +158,54 @@ func TestChangesPanelDecodesPagedWireFormatsAndRequestsMissingPages(t *testing.T
 	if len(reads) != 1 || reads[0].ContentID != "item-f1.changes.0" || reads[0].Offset != 0 {
 		t.Fatalf("paged ReadContent intents = %+v, want one read at offset 0", reads)
 	}
+}
+
+func TestStandaloneChangesSurvivesModalPanelsOpenAndClose(t *testing.T) {
+	h := newHarness(t)
+	h.docked = true
+	h.size = image.Pt(900, 820)
+	h.thread = threadA
+	tv := idleThread(threadA, "Parser work")
+	tv.Turns = []state.TurnView{{
+		ID: "turn-1",
+		Items: []state.ItemView{{
+			Key:     state.ItemKey{Turn: "turn-1", Item: "item-1"},
+			Header:  rpc.ItemHeader{ID: "item-1", Type: rpc.KindFileChange},
+			Changes: []rpc.FileChange{{Path: "internal/gui/surface.go", Kind: rpc.KindUpdate, Diff: samplePatchA, Additions: 2, Deletions: 1}},
+		}},
+	}}
+	h.snap.Threads = []*state.ThreadView{tv}
+	h.open(shell.Route{Panel: "changes", Thread: threadA})
+	h.want("internal/gui/surface.go")
+
+	modalClosed := 0
+	h.panels.Opened(shell.Route{Panel: "settings", Thread: threadA})
+	renderConcurrent := func() {
+		h.now = h.now.Add(16 * time.Millisecond)
+		ops := new(op.Ops)
+		gtx := h.gtx(ops)
+		dockEnv := h.env()
+		dockEnv.Docked, dockEnv.Modal = true, true
+		h.changes.Layout(gtx, dockEnv)
+		modalEnv := h.env()
+		modalEnv.Docked, modalEnv.Modal = false, true
+		modalEnv.Close = func() { modalClosed++ }
+		h.panels.Layout(gtx, modalEnv)
+		h.router.Frame(ops)
+		h.nodes = h.router.AppendSemantics(nil)
+	}
+	renderConcurrent()
+	renderConcurrent()
+	h.want("internal/gui/surface.go", "Settings")
+
+	h.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	renderConcurrent()
+	if modalClosed != 1 {
+		t.Fatalf("modal Settings closed %d times, want 1", modalClosed)
+	}
+	if h.closed != 0 {
+		t.Fatalf("docked Changes closed %d times while closing modal Settings, want 0", h.closed)
+	}
+	h.settle()
+	h.want("internal/gui/surface.go", "if ready")
 }

@@ -10,6 +10,7 @@ import (
 	"gioui.org/app"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/manage"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -218,5 +219,25 @@ func TestAdoptHandlesEmptyThreadsSlice(t *testing.T) {
 	a := &application{}
 	if got := a.adopt(state.WindowView{ID: "window-1", Frame: state.WindowFrame{Width: 900, Height: 700}}); got != (state.ThreadKey{}) {
 		t.Fatalf("adopt with empty threads = %+v, want zero ThreadKey", got)
+	}
+}
+
+func TestChangesRouteUsesStandalonePanelInstance(t *testing.T) {
+	p := panel.New(nil, nil)
+	m := &manage.Panels{}
+	for name, routes := range map[string]map[string]shell.Panel{
+		"window": panelRoutes(p, m),
+		"render": renderPanelRoutes(p),
+	} {
+		ch := routes["changes"]
+		if ch == nil {
+			t.Fatalf("%s routes missing changes", name)
+		}
+		if ch == routes["settings"] {
+			t.Fatalf("%s routes aliased changes with modal settings panel", name)
+		}
+		if _, ok := ch.(shell.TextInputOwner); !ok {
+			t.Fatalf("%s changes panel (%T) does not implement shell.TextInputOwner", name, ch)
+		}
 	}
 }

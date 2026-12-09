@@ -41,6 +41,54 @@ var changesFilterPolicy = textinput.Policy{
 	Limit: textinput.Limit{Unit: textinput.Bytes, Max: lineLimit},
 }
 
+type Changes struct {
+	frame Frame
+	panel changesPanel
+	open  bool
+	out   []state.Intent
+}
+
+func NewChanges() *Changes {
+	return &Changes{}
+}
+
+func (c *Changes) Opened(r shell.Route) {
+	c.panel.release(&c.out)
+	c.frame.Reset()
+	c.open = true
+	c.panel.open(r)
+}
+
+func (c *Changes) Layout(gtx layout.Context, env shell.Env) layout.Dimensions {
+	s := &scene{env: env, frame: &c.frame, out: &c.out}
+	s.close = func() { c.close(s) }
+	c.flush(env)
+	if !c.open {
+		return layout.Dimensions{}
+	}
+	dims := c.panel.layout(gtx, s)
+	c.flush(env)
+	return dims
+}
+
+func (c *Changes) TextInputFocused(gtx layout.Context) bool {
+	return c.open && c.panel.textInputFocused(gtx)
+}
+
+func (c *Changes) flush(env shell.Env) {
+	for _, i := range c.out {
+		env.Submit(i)
+	}
+	c.out = c.out[:0]
+}
+
+func (c *Changes) close(s *scene) {
+	c.panel.release(&c.out)
+	c.open = false
+	c.flush(s.env)
+	s.env.Close()
+}
+
 type changesPanel struct {
 	thread     state.ThreadKey
 	filter     *platform.Editor
