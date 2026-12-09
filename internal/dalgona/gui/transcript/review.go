@@ -372,6 +372,7 @@ func (r *reviewer) body(gtx layout.Context, env shell.Env) layout.Dimensions {
 	n := platform.SemanticNode{ID: "review-text", Role: platform.RoleDocument, Name: "Review text", TextContainer: true, TextSelectable: true}
 	access.Group(gtx, n, access.Actions{Tag: &r.focus}, func(gtx layout.Context) layout.Dimensions {
 		r.t.layoutRows(gtx, env, p, rows)
+		r.t.layoutScrollbar(gtx, p)
 		return layout.Dimensions{Size: size}
 	})
 	for _, f := range r.fields {

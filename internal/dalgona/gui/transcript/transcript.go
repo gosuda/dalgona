@@ -152,6 +152,8 @@ type pane struct {
 	pxPerDp          float32
 	scrolled         float64
 	pinTop           bool
+	scrollbar        chrome.Scrollbar
+	rail             turnRail
 	wake             func()
 }
 
@@ -221,9 +223,9 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 	t.level = t.verbosity(env)
 	size := gtx.Constraints.Max
 	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
-	event.Op(gtx.Ops, &t.focus)
 	tv, ok := env.View.Thread(env.Thread)
 	if !ok {
+		event.Op(gtx.Ops, &t.focus)
 		t.cancelImageCopy()
 		t.layoutReview(gtx, env, nil)
 		t.trimSources(nil)
@@ -269,7 +271,10 @@ func (t *Transcript) layoutTranscript(gtx layout.Context, env shell.Env, tv *sta
 		p.press = pressState{}
 		gtx = access.Hide(gtx.Disabled())
 	}
+	paneClip := clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops)
+	event.Op(gtx.Ops, &t.focus)
 	t.semanticPane(gtx, env, p, rows)
+	paneClip.Pop()
 	if !covered {
 		p.pruneSourceRanges()
 		t.olderOnTop(env, tv, p)
@@ -277,12 +282,43 @@ func (t *Transcript) layoutTranscript(gtx layout.Context, env shell.Env, tv *sta
 	if len(p.order) == 0 {
 		t.layoutEmpty(gtx, tv)
 	}
+	if !covered {
+		t.layoutTurnRail(gtx, env, p)
+		t.layoutScrollbar(gtx, p)
+	}
 	t.layoutJump(gtx, p)
 	if !covered {
 		t.layoutFind(gtx, env, p)
 	}
 	t.finishImageCopy(p)
 	t.layoutNotice(gtx)
+}
+
+func (t *Transcript) layoutScrollbar(gtx layout.Context, p *pane) {
+	size := gtx.Constraints.Max
+	if size.Y <= 0 || p.pxPerDp <= 0 {
+		return
+	}
+	total := p.vp.Total()
+	viewH := float64(size.Y) / float64(p.pxPerDp)
+	if total <= viewH || viewH <= 0 {
+		return
+	}
+	start := float32(p.vp.Offset() / total)
+	end := float32((p.vp.Offset() + viewH) / total)
+	barGtx := gtx
+	barGtx.Constraints = layout.Constraints{Max: size}
+	var delta float32
+	call, dims := chrome.Record(barGtx, func(gtx layout.Context) layout.Dimensions {
+		var d layout.Dimensions
+		d, delta = p.scrollbar.Layout(gtx, t.palette, start, end)
+		return d
+	})
+	chrome.Place(gtx, image.Pt(max(0, size.X-dims.Size.X), 0), call)
+	if delta != 0 {
+		p.scrolled += float64(delta) * total
+		gtx.Execute(op.InvalidateCmd{})
+	}
 }
 
 func (t *Transcript) drainKeys(gtx layout.Context) {
@@ -670,7 +706,7 @@ func (t *Transcript) handleKeys(gtx layout.Context, env shell.Env, p *pane) {
 		key.Filter{Focus: &t.focus, Name: key.NameEscape},
 	}
 	if !env.Modal && !t.review.active() {
-		filters = append(filters, key.Filter{Name: "O", Required: key.ModCtrl})
+		filters = append(filters, key.Filter{Name: "O", Required: key.ModShortcut})
 	}
 	for {
 		ev, ok := gtx.Event(filters...)

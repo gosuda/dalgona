@@ -32,8 +32,6 @@ func (h *harness) findQuery(query string) {
 	h.t.Helper()
 	h.router.Queue(key.EditEvent{Range: key.Range{Start: 0, End: 1 << 20}, Text: query})
 	h.frame()
-	h.keyPress(key.NameReturn, 0)
-	h.frame()
 }
 
 func (h *harness) selectedText() string {
@@ -118,6 +116,7 @@ func TestFindSearchesTheThreadTranscriptAndRevealsEachMatch(t *testing.T) {
 			{"Match 1 of 3 in 1 transcript item.", 0},
 		}
 		h.findQuery("needle")
+		h.expect("1/3")
 		for i, want := range steps {
 			if i > 0 {
 				h.keyPress(key.NameReturn, 0)
@@ -125,18 +124,41 @@ func TestFindSearchesTheThreadTranscriptAndRevealsEachMatch(t *testing.T) {
 			}
 			h.expectMatch(want.status, want.block)
 		}
+		checkFindPrevNextAndShortcuts(t, h)
 		if fold := codeFold(t, p); p.scope.Folded(fold.Key) || h.tr.review.active() {
 			t.Fatal("the match inside the folded code block left the block folded, or Find opened Full text")
 		}
 		pressFindBar(t, h)
 		h.findQuery("absent")
-		h.expect("No matches in 1 transcript item.")
+		h.expect("No matches in 1 transcript item.", "0/0")
 		h.keyPress(key.NameEscape, 0)
 		h.frame()
 		if h.has("Close find") || !h.router.Source().Focused(&h.tr.focus) {
 			t.Fatal("Escape left the find bar open or did not return focus to the transcript")
 		}
 	})
+}
+
+func checkFindPrevNextAndShortcuts(t *testing.T, h *harness) {
+	t.Helper()
+	h.keyPress(key.NameReturn, key.ModShift)
+	h.frame()
+	h.expect("3/3")
+	h.expectMatch("Match 3 of 3 in 1 transcript item.", 2)
+	h.keyPress("G", key.ModShortcut|key.ModShift)
+	h.frame()
+	h.expect("2/3")
+	h.expectMatch("Match 2 of 3 in 1 transcript item.", 1)
+	h.keyPress("G", key.ModShortcut)
+	h.frame()
+	h.expect("3/3")
+	h.expectMatch("Match 3 of 3 in 1 transcript item.", 2)
+	h.click("Previous match")
+	h.expect("2/3")
+	h.expectMatch("Match 2 of 3 in 1 transcript item.", 1)
+	h.click("Next match")
+	h.expect("3/3")
+	h.expectMatch("Match 3 of 3 in 1 transcript item.", 2)
 }
 
 func TestFindNamesTheItemsThatAreOnlyPartlyLoaded(t *testing.T) {

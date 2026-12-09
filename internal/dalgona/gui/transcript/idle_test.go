@@ -19,6 +19,7 @@ import (
 	"gioui.org/unit"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -263,6 +264,87 @@ func testReviewSpillSelectionWake(t *testing.T) {
 			t.Fatalf("spilled selection copy wrote %d bytes without expected spill lines", len(clip))
 		}
 	})
+}
+
+func TestIdleZeroFPSAcrossCopiedTimerScrollbarTooltipsAndTurnRail(t *testing.T) {
+	withTranscript(t, multiTurnWithCode, func(t *testing.T, h *harness) {
+		h.size = image.Pt(860, 280)
+		h.frame()
+		assertNoIdleWakeups(t, h, "multi-turn scrollbar and turn rail at rest")
+		checkTurnRailTooltipIdle(t, h)
+		checkScrollbarIdle(t, h)
+		checkCopiedOneShotTimerIdle(t, h)
+	})
+}
+
+func assertNoIdleWakeups(t *testing.T, h *harness, phase string) {
+	t.Helper()
+	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(1, 1)})
+	h.now = h.now.Add(theme.MotionQuick + 10*time.Millisecond)
+	h.frame()
+	_, _ = h.router.WakeupTime()
+	for i := range 3 {
+		h.frame()
+		if wake, woke := h.router.WakeupTime(); woke {
+			t.Fatalf("%s scheduled idle wakeup on frame %d at %v", phase, i, wake)
+		}
+	}
+}
+
+func checkTurnRailTooltipIdle(t *testing.T, h *harness) {
+	t.Helper()
+	btn, ok := h.button("Jump to turn 1: 1 · first prompt")
+	if !ok {
+		t.Fatal("missing first turn rail marker")
+	}
+	mid := f32.Pt(float32(btn.Desc.Bounds.Min.X+btn.Desc.Bounds.Max.X)/2, float32(btn.Desc.Bounds.Min.Y+btn.Desc.Bounds.Max.Y)/2)
+	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: mid})
+	h.frame()
+	wake, woke := h.router.WakeupTime()
+	want := h.now.Add(chrome.TooltipDelay)
+	if !woke || !wake.Equal(want) {
+		t.Fatalf("turn rail tooltip wakeup = (%v, %v), want %v", wake, woke, want)
+	}
+	h.now = want.Add(time.Millisecond)
+	h.frame()
+	_, _ = h.router.WakeupTime()
+	h.frame()
+	if wake, woke := h.router.WakeupTime(); woke {
+		t.Fatalf("visible turn rail tooltip still scheduled wakeup at %v", wake)
+	}
+	h.click("Jump to turn 1: 1 · first prompt")
+	h.settle()
+	assertNoIdleWakeups(t, h, "turn rail after jump")
+}
+
+func checkScrollbarIdle(t *testing.T, h *harness) {
+	t.Helper()
+	trackX := float32(h.size.X - 4)
+	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(trackX, 40)})
+	h.frame()
+	_, _ = h.router.WakeupTime()
+	h.frame()
+	if wake, woke := h.router.WakeupTime(); woke {
+		t.Fatalf("hovered overlay scrollbar scheduled wakeup at %v", wake)
+	}
+	assertNoIdleWakeups(t, h, "scrollbar after unhover")
+}
+
+func checkCopiedOneShotTimerIdle(t *testing.T, h *harness) {
+	t.Helper()
+	h.click("Copy")
+	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(1, 1)})
+	h.now = h.now.Add(theme.MotionQuick + 10*time.Millisecond)
+	h.frame()
+	_, _ = h.router.WakeupTime()
+	h.frame()
+	wake, woke := h.router.WakeupTime()
+	if !woke {
+		t.Fatal("code Copy did not schedule one-shot Copied revert timer")
+	}
+	h.now = wake.Add(time.Millisecond)
+	h.frame()
+	assertNoIdleWakeups(t, h, "code block after Copied revert")
 }
 
 func testReviewFindWake(t *testing.T) {

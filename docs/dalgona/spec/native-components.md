@@ -203,7 +203,10 @@ Medium eval summaries MUST include the code-line count and state.
 Medium command tails MUST show ten lines and the total line count.
 Medium diffs MUST show at most 60 lines per file and the omitted count.
 Consequence summaries MUST order edit, run, tool, and explore counts and expand inline on activation.
-Open full text MUST recover the complete row or group through C19.
+Open full text MUST recover the complete row or group through C19, and `Cmd/Ctrl+O` MUST open the latest finished row.
+Multi-turn transcripts MUST offer a subtle left-edge turn rail with hover previews and click-to-jump navigation, staying hidden for single-turn threads.
+Scrollable transcripts MUST render an overlay scrollbar with a draggable thumb at zero idle frames.
+Incremental Find MUST update on edit with `Prev` and `Next` wraparound navigation (`Enter`, `Shift+Enter`, `Cmd/Ctrl+G`, `Cmd/Ctrl+Shift+G`) and a tabular `at/count` pill.
 No verbosity level MAY discard stored content.
 
 A failed turn MUST identify its error and offer sending again or starting another thread.
