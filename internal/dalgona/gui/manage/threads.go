@@ -122,10 +122,10 @@ func (r *Rename) blocked(b binding, current string) string {
 }
 
 func (r *Rename) submit(b binding) {
-	id := r.op.begin(methodThreadName, b, false)
+	id := r.op.begin(rpc.MethodThreadNameSet, b, false)
 	params := rpc.ThreadNameSetParams{ThreadID: r.target.Thread, Name: r.name.text()}
 	r.work.spawn(func() func() {
-		err := r.hub.mutate(operationRequest{binding: b, deadline: metadataDeadline, method: methodThreadName, operationID: id, params: params, result: nil})
+		err := r.hub.mutate(operationRequest{binding: b, deadline: metadataDeadline, method: rpc.MethodThreadNameSet, operationID: id, params: params, result: nil})
 		return func() {
 			if r.op.id != id {
 				return
@@ -147,7 +147,7 @@ type boxRisk struct {
 	loading bool
 	loaded  bool
 	err     error
-	bound   *remoteBinding
+	bound   *rpc.RemoteBinding
 	retry   widget.Clickable
 	gen     uint64
 	thread  string
@@ -157,8 +157,8 @@ func (k *boxRisk) load(h *Hub, work *tasks, b binding, thread string, gen uint64
 	k.loading, k.err = true, nil
 	k.gen, k.thread = gen, thread
 	work.spawn(func() func() {
-		var st remoteStatus
-		err := h.call(b, metadataDeadline, methodRemoteStatus, remoteStatusParams{ThreadID: thread}, &st)
+		var st rpc.RemoteStatusResult
+		err := h.call(b, metadataDeadline, rpc.MethodRemoteStatus, rpc.RemoteStatusParams{ThreadID: thread}, &st)
 		return func() {
 			if k.gen != gen {
 				return
@@ -179,7 +179,7 @@ func (k *boxRisk) lastBox() bool {
 
 func (k *boxRisk) text(b binding) (tone, string) {
 	switch {
-	case b.live && b.features[featureRunnerManagement] < 1:
+	case b.live && b.features[rpc.FeatureRunnerManagement] < 1:
 		return toneWarning, "This daemon cannot report remote runner bindings (runnerManagement:1). If this thread runs on a remote box, archiving its last thread destroys that box and any files not pulled. Upgrade the daemon to see the exact risk."
 	case k.loading:
 		return toneDim, "Checking the thread's runner binding…"
@@ -225,7 +225,7 @@ func (a *Archive) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	env := a.scene(host)
 	a.work.settle()
 	b := bind(env.View, a.target.Endpoint)
-	if b.live && b.features[featureRunnerManagement] >= 1 && !a.risk.loading && !a.risk.loaded && a.risk.err == nil {
+	if b.live && b.features[rpc.FeatureRunnerManagement] >= 1 && !a.risk.loading && !a.risk.loaded && a.risk.err == nil {
 		a.risk.load(a.hub, &a.work, b, a.target.Thread, a.riskGen)
 	}
 	if clicked(gtx, &a.risk.retry, a.risk.loading) {
@@ -288,17 +288,17 @@ func (a *Archive) blocked(b binding, running bool) string {
 		return "Wait for the current operation to finish."
 	case a.risk.loading:
 		return "Wait for the runner check to finish."
-	case a.risk.err != nil && b.features[featureRunnerManagement] >= 1:
+	case a.risk.err != nil && b.features[rpc.FeatureRunnerManagement] >= 1:
 		return "Check the runner binding again before archiving."
 	}
 	return ""
 }
 
 func (a *Archive) submit(b binding) {
-	id := a.op.begin(methodThreadArchive, b, false)
+	id := a.op.begin(rpc.MethodThreadArchive, b, false)
 	params := rpc.ThreadArchiveParams{ThreadID: a.target.Thread}
 	a.work.spawn(func() func() {
-		err := a.hub.mutate(operationRequest{binding: b, deadline: pageDeadline, method: methodThreadArchive, operationID: id, params: params, result: nil})
+		err := a.hub.mutate(operationRequest{binding: b, deadline: pageDeadline, method: rpc.MethodThreadArchive, operationID: id, params: params, result: nil})
 		return func() {
 			if a.op.id != id {
 				return
@@ -342,8 +342,8 @@ type pullRun struct {
 	cancel   widget.Clickable
 	stop     context.CancelFunc
 	unlisten func()
-	progress *remoteProgress
-	result   *remotePull
+	progress *rpc.RemoteProgressNotification
+	result   *rpc.RemotePullResult
 }
 
 type pullWork struct {
@@ -360,7 +360,7 @@ func (p *pullRun) update(gtx layout.Context, w pullWork, b binding, thread strin
 		p.stop()
 	}
 	w.hub.checkOutcome(gtx, w.work, w.view, &p.op, func(raw jsontext.Value) {
-		var res remotePull
+		var res rpc.RemotePullResult
 		if json.Unmarshal(raw, &res) == nil {
 			p.result = &res
 		}
@@ -379,12 +379,12 @@ func (p *pullRun) reset() {
 }
 
 func (p *pullRun) run(h *Hub, work *tasks, b binding, thread string) {
-	id := p.op.begin(methodRemotePull, b, false)
+	id := p.op.begin(rpc.MethodRemotePull, b, false)
 	p.progress, p.result = nil, nil
 	ctx, stop := context.WithTimeout(h.ctx, longDeadline)
 	p.stop = stop
-	p.unlisten = h.listen(listenKey{endpoint: b.endpoint, method: methodRemoteProgress, id: id}, func(raw jsontext.Value) {
-		var ev remoteProgress
+	p.unlisten = h.listen(listenKey{endpoint: b.endpoint, method: rpc.MethodRemoteProgress, id: id}, func(raw jsontext.Value) {
+		var ev rpc.RemoteProgressNotification
 		if json.Unmarshal(raw, &ev) == nil {
 			work.post(func() {
 				if p.op.id == id {
@@ -394,8 +394,8 @@ func (p *pullRun) run(h *Hub, work *tasks, b binding, thread string) {
 		}
 	})
 	work.spawn(func() func() {
-		var res remotePull
-		err := h.deps.Session.CallOperation(ctx, b.link, rpc.Operation{Method: methodRemotePull, OperationID: id}, threadOnly{ThreadID: thread}, &res)
+		var res rpc.RemotePullResult
+		err := h.deps.Session.CallOperation(ctx, b.link, rpc.Operation{Method: rpc.MethodRemotePull, OperationID: id}, rpc.RemotePullParams{ThreadID: thread}, &res)
 		return func() {
 			stop()
 			if p.op.id != id {
@@ -443,7 +443,7 @@ func progressText(phase, completed, total string) string {
 	return fmt.Sprintf("Pull: %s, %s of %s", phase, completed, total)
 }
 
-func pullResult(env scene, r remotePull) []layout.Widget {
+func pullResult(env scene, r rpc.RemotePullResult) []layout.Widget {
 	out := []layout.Widget{sayer(env, toneBody, fmt.Sprintf("Pull finished with exit code %d: %d changed paths, %d conflicted paths.", r.ExitCode, len(r.ChangedPaths), len(r.ConflictPaths)))}
 	if len(r.ChangedPaths) > 0 {
 		out = append(out, sayer(env, toneCode, "Changed:\n"+strings.Join(r.ChangedPaths, "\n")))
@@ -566,7 +566,7 @@ func (a *Archived) load(b binding) {
 	epoch, cursor := a.epoch, a.cursor
 	a.work.spawn(func() func() {
 		var page rpc.ThreadListResponse
-		err := a.hub.call(b, pageDeadline, methodThreadList, rpc.ThreadListParams{Archived: true, Limit: archivedPage, Cursor: cursor}, &page)
+		err := a.hub.call(b, pageDeadline, rpc.MethodThreadList, rpc.ThreadListParams{Archived: true, Limit: archivedPage, Cursor: cursor}, &page)
 		return func() {
 			if a.epoch != epoch {
 				return
@@ -608,11 +608,11 @@ func (a *Archived) unarchive(b binding, thread string) {
 	if m.running() || !b.live {
 		return
 	}
-	id := m.begin(methodThreadUnarchive, b, false)
+	id := m.begin(rpc.MethodThreadUnarchive, b, false)
 	epoch := a.epoch
 	a.work.spawn(func() func() {
 		var res jsontext.Value
-		err := a.hub.mutate(operationRequest{binding: b, deadline: pageDeadline, method: methodThreadUnarchive, operationID: id, params: threadOnly{ThreadID: thread}, result: &res})
+		err := a.hub.mutate(operationRequest{binding: b, deadline: pageDeadline, method: rpc.MethodThreadUnarchive, operationID: id, params: rpc.ThreadUnarchiveParams{ThreadID: thread}, result: &res})
 		return func() {
 			if a.epoch != epoch || m.id != id {
 				return

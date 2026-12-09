@@ -25,6 +25,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
@@ -73,7 +74,7 @@ type Terminal struct {
 	lease       lease
 	openErr     error
 	openBtn     widget.Clickable
-	listing     []terminalListing
+	listing     []rpc.TerminalListing
 	listBusy    bool
 	listErr     error
 	listBtn     widget.Clickable
@@ -155,7 +156,7 @@ func (t *Terminal) Layout(gtx layout.Context, host shell.Env) layout.Dimensions 
 	env := t.scene(host)
 	t.work.settle()
 	b := bind(env.View, t.target.Endpoint)
-	gate := b.gate(featureTerminal, "interactive terminals")
+	gate := b.gate(rpc.FeatureTerminal, "interactive terminals")
 	t.updateLaunch(gtx, b, gate)
 	t.updateSession(gtx, b, env.View)
 	if clicked(gtx, &t.hideBtn, false) {
@@ -267,8 +268,8 @@ func (t *Terminal) list(b binding) {
 	t.listBusy, t.listErr = true, nil
 	workspace, gen := t.lease.grant.WorkspaceID, t.startGen
 	t.work.spawn(func() func() {
-		var res terminalList
-		err := t.hub.call(b, metadataDeadline, methodTerminalList, workspaceOnly{WorkspaceID: workspace}, &res)
+		var res rpc.TerminalListResult
+		err := t.hub.call(b, metadataDeadline, rpc.MethodTerminalList, rpc.TerminalListParams{WorkspaceID: workspace}, &res)
 		return func() {
 			if t.startGen != gen {
 				return
@@ -290,15 +291,15 @@ func (t *Terminal) grid() (columns, rows int) {
 }
 
 func (t *Terminal) open(b binding) {
-	id := t.starting.begin(methodTerminalOpen, b, true)
+	id := t.starting.begin(rpc.MethodTerminalOpen, b, true)
 	gen := t.startGen
 	columns, rows := t.grid()
-	params := terminalOpenParams{WorkspaceID: t.lease.grant.WorkspaceID, Columns: columns, Rows: rows, OperationID: id}
+	params := rpc.TerminalOpenParams{WorkspaceID: t.lease.grant.WorkspaceID, Columns: columns, Rows: rows, OperationID: id}
 	l := t.lease
 	t.startErr = nil
 	t.work.spawn(func() func() {
-		var opened terminalOpened
-		err := t.hub.call(b, pageDeadline, methodTerminalOpen, params, &opened)
+		var opened rpc.TerminalOpenedResult
+		err := t.hub.call(b, pageDeadline, rpc.MethodTerminalOpen, params, &opened)
 		var s *termSession
 		if err == nil {
 			s, err = startSession(t.hub, b, l, opened, t.hub.deps.Invalidate)
@@ -349,18 +350,18 @@ func (t *Terminal) adoptRejoin(s *termSession) {
 	}
 }
 
-func (t *Terminal) attachTo(b binding, entry terminalListing, resume string, hadWriter bool) {
+func (t *Terminal) attachTo(b binding, entry rpc.TerminalListing, resume string, hadWriter bool) {
 	access := "write"
 	if wantReadAccess(entry, resume, hadWriter) {
 		access = "read"
 	}
-	id := t.starting.begin(methodTerminalAttach, b, false)
+	id := t.starting.begin(rpc.MethodTerminalAttach, b, false)
 	gen := t.startGen
-	params := attachParams{WorkspaceID: t.lease.grant.WorkspaceID, TerminalID: entry.Identity.TerminalID, Access: access, ResumeLease: resume}
+	params := rpc.TerminalAttachParams{WorkspaceID: t.lease.grant.WorkspaceID, TerminalID: entry.Identity.TerminalID, Access: access, ResumeLease: resume}
 	l := t.lease
 	t.work.spawn(func() func() {
-		var opened terminalOpened
-		err := t.hub.call(b, pageDeadline, methodTerminalAttach, params, &opened)
+		var opened rpc.TerminalOpenedResult
+		err := t.hub.call(b, pageDeadline, rpc.MethodTerminalAttach, params, &opened)
 		var s *termSession
 		if err == nil {
 			s, err = startSession(t.hub, b, l, opened, t.hub.deps.Invalidate)
@@ -369,7 +370,7 @@ func (t *Terminal) attachTo(b binding, entry terminalListing, resume string, had
 	})
 }
 
-func wantReadAccess(entry terminalListing, resume string, hadWriter bool) bool {
+func wantReadAccess(entry rpc.TerminalListing, resume string, hadWriter bool) bool {
 	if entry.Status.State == terminalStateExit || entry.Status.State == terminalStateClose {
 		return true
 	}
@@ -428,7 +429,7 @@ func (t *Terminal) reattach(b binding, s *termSession, snap termSnapshot) {
 	}
 	resume := s.attachment.WriterLease
 	hadWriter := resume != ""
-	entry := terminalListing{Identity: snap.identity, Status: snap.status}
+	entry := rpc.TerminalListing{Identity: snap.identity, Status: snap.status}
 	next, ordinal := s.offsets()
 	t.rejoin = &rejoinState{offset: next, ordinal: ordinal, gaps: snap.gaps}
 	t.retried = b.link
@@ -441,11 +442,11 @@ func (t *Terminal) reattach(b binding, s *termSession, snap termSnapshot) {
 
 func (t *Terminal) stop(b binding) {
 	s := t.session
-	id := t.stopping.begin(methodTerminalClose, b, true)
-	params := terminalCloseParams{TerminalID: s.identity.TerminalID, OperationID: id}
+	id := t.stopping.begin(rpc.MethodTerminalClose, b, true)
+	params := rpc.TerminalCloseParams{TerminalID: s.identity.TerminalID, OperationID: id}
 	t.work.spawn(func() func() {
-		var res terminalClosed
-		err := t.hub.call(b, pageDeadline, methodTerminalClose, params, &res)
+		var res rpc.TerminalCloseResult
+		err := t.hub.call(b, pageDeadline, rpc.MethodTerminalClose, params, &res)
 		return func() {
 			if t.stopping.id != id {
 				return
@@ -591,7 +592,7 @@ func (t *Terminal) launchState(env scene) []layout.Widget {
 	return out
 }
 
-func (t *Terminal) listingRow(env scene, i int, entry terminalListing) layout.Widget {
+func (t *Terminal) listingRow(env scene, i int, entry rpc.TerminalListing) layout.Widget {
 	access := "write"
 	if entry.WriterPresent {
 		access = "read only; another attachment is typing"
@@ -604,7 +605,7 @@ func (t *Terminal) listingRow(env scene, i int, entry terminalListing) layout.Wi
 	}
 }
 
-func statusWord(s terminalStatus) string {
+func statusWord(s rpc.TerminalStatus) string {
 	switch s.State {
 	case terminalStateExit:
 		if s.ExitCode != nil {

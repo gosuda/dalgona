@@ -23,19 +23,19 @@ func runnerRig(t *testing.T) *rig {
 func TestRunnerReadsItsThreadsBindingOnlyFromThatEndpoint(t *testing.T) {
 	r := runnerRig(t)
 	p := r.panels.Runner
-	r.daemon.onAt(localEndpoint, methodRemoteStatus, func(call) (any, error) {
-		return remoteStatus{Bindings: []remoteBinding{{ThreadID: "t1", RunnerID: "other", BoxID: "box-local", State: "bound"}}}, nil
+	r.daemon.onAt(localEndpoint, rpc.MethodRemoteStatus, func(call) (any, error) {
+		return rpc.RemoteStatusResult{Bindings: []rpc.RemoteBinding{{ThreadID: "t1", RunnerID: "other", BoxID: "box-local", State: "bound"}}}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodRemoteStatus, func(call) (any, error) {
-		return remoteStatus{
-			Runners:  []remoteRunner{{Name: "e2b", Service: "e2b", Available: true, Capabilities: []string{"pull"}}},
-			Bindings: []remoteBinding{{ThreadID: "t1", RunnerID: "e2b", BoxID: "box-1", State: "bound", SharedThreadIDs: []string{"t7"}, BindingRevision: "rev-9"}},
+	r.daemon.onAt(remoteEndpoint, rpc.MethodRemoteStatus, func(call) (any, error) {
+		return rpc.RemoteStatusResult{
+			Runners:  []rpc.RemoteRunner{{Name: "e2b", Service: "e2b", Available: true, Capabilities: []string{"pull"}}},
+			Bindings: []rpc.RemoteBinding{{ThreadID: "t1", RunnerID: "e2b", BoxID: "box-1", State: "bound", SharedThreadIDs: []string{"t7"}, BindingRevision: "rev-9"}},
 		}, nil
 	})
 	p.Opened(shell.Route{Panel: "runner", Thread: remoteThread})
 	r.settle(p, &p.work)
-	sent := r.daemon.sent(methodRemoteStatus)
-	if len(sent) != 1 || sent[0].link.Endpoint != remoteEndpoint || params[remoteStatusParams](t, sent[0]).ThreadID != "t1" {
+	sent := r.daemon.sent(rpc.MethodRemoteStatus)
+	if len(sent) != 1 || sent[0].link.Endpoint != remoteEndpoint || params[rpc.RemoteStatusParams](t, sent[0]).ThreadID != "t1" {
 		t.Fatalf("remote/status calls %+v; want one on builder naming t1", sent)
 	}
 	r.mustShow("Remote daemon: the daemon on builder owns this thread.")
@@ -49,7 +49,7 @@ func TestRunnerReadsItsThreadsBindingOnlyFromThatEndpoint(t *testing.T) {
 func TestRunnerReportsLocalExecutionWhenNoBoxIsBound(t *testing.T) {
 	r := runnerRig(t)
 	p := r.panels.Runner
-	r.daemon.on(methodRemoteStatus, func(call) (any, error) { return remoteStatus{}, nil })
+	r.daemon.on(rpc.MethodRemoteStatus, func(call) (any, error) { return rpc.RemoteStatusResult{}, nil })
 	p.Opened(shell.Route{Panel: "runner", Thread: localThread})
 	r.settle(p, &p.work)
 	r.mustShow("Local execution: tools run on the host of " + string(localEndpoint) + ".")
@@ -61,15 +61,15 @@ func TestRunnerReportsLocalExecutionWhenNoBoxIsBound(t *testing.T) {
 func TestRunnerGarbageCollectionRemovesThePreviewedBoxesAndReportsTheDaemonResult(t *testing.T) {
 	r := runnerRig(t)
 	p := r.panels.Runner
-	r.daemon.on(methodRemoteStatus, func(call) (any, error) { return remoteStatus{}, nil })
-	r.daemon.onAt(remoteEndpoint, methodRemoteGC, func(c call) (any, error) {
-		if !params[gcParams](t, c).Yes {
-			return gcResult{PreviewRevision: "ledger-4", Candidates: []gcCandidate{
+	r.daemon.on(rpc.MethodRemoteStatus, func(call) (any, error) { return rpc.RemoteStatusResult{}, nil })
+	r.daemon.onAt(remoteEndpoint, rpc.MethodRemoteGC, func(c call) (any, error) {
+		if !params[rpc.RemoteGCParams](t, c).Yes {
+			return rpc.RemoteGCResult{PreviewRevision: "ledger-4", Candidates: []rpc.RemoteGCCandidate{
 				{BoxID: "box-a", Service: "e2b", ThreadIDs: []string{"t3"}, Reason: "archived"},
 				{BoxID: "box-b", Service: "e2b", Reason: "orphaned"},
 			}}, nil
 		}
-		return gcResult{Destroyed: []string{"box-a"}, Failures: []gcFailure{{BoxID: "box-b", Kind: "unavailable"}}}, nil
+		return rpc.RemoteGCResult{Destroyed: []string{"box-a"}, Failures: []rpc.RemoteGCFailure{{BoxID: "box-b", Kind: "unavailable"}}}, nil
 	})
 	p.Opened(shell.Route{Panel: "runner", Thread: remoteThread})
 	r.settle(p, &p.work)
@@ -80,11 +80,11 @@ func TestRunnerGarbageCollectionRemovesThePreviewedBoxesAndReportsTheDaemonResul
 	r.mustShow("box-b on runner service e2b · threads none · orphaned")
 	r.click(p, "Remove 2 boxes on builder")
 	r.settle(p, &p.work)
-	gcs := r.daemon.sent(methodRemoteGC)
+	gcs := r.daemon.sent(rpc.MethodRemoteGC)
 	if len(gcs) != 2 {
 		t.Fatalf("remote/gc sent %d times, want a preview and one confirmation", len(gcs))
 	}
-	preview, confirm := params[gcParams](t, gcs[0]), params[gcParams](t, gcs[1])
+	preview, confirm := params[rpc.RemoteGCParams](t, gcs[0]), params[rpc.RemoteGCParams](t, gcs[1])
 	if preview.Yes || preview.PreviewRevision != "" || !confirm.Yes || confirm.PreviewRevision != "ledger-4" {
 		t.Fatalf("gc params preview=%+v confirm=%+v; the confirmation must name the previewed ledger revision", preview, confirm)
 	}
@@ -99,12 +99,12 @@ func TestRunnerGarbageCollectionRemovesThePreviewedBoxesAndReportsTheDaemonResul
 func TestRunnerGarbageCollectionStopsWhenTheLedgerChangedSinceThePreview(t *testing.T) {
 	r := runnerRig(t)
 	p := r.panels.Runner
-	r.daemon.on(methodRemoteStatus, func(call) (any, error) { return remoteStatus{}, nil })
-	r.daemon.on(methodRemoteGC, func(c call) (any, error) {
-		if params[gcParams](t, c).Yes {
+	r.daemon.on(rpc.MethodRemoteStatus, func(call) (any, error) { return rpc.RemoteStatusResult{}, nil })
+	r.daemon.on(rpc.MethodRemoteGC, func(c call) (any, error) {
+		if params[rpc.RemoteGCParams](t, c).Yes {
 			return nil, rpc.NativeKind(rpc.ErrorStaleRevision)
 		}
-		return gcResult{PreviewRevision: "ledger-4", Candidates: []gcCandidate{{BoxID: "box-a", Service: "e2b", Reason: "archived"}}}, nil
+		return rpc.RemoteGCResult{PreviewRevision: "ledger-4", Candidates: []rpc.RemoteGCCandidate{{BoxID: "box-a", Service: "e2b", Reason: "archived"}}}, nil
 	})
 	p.Opened(shell.Route{Panel: "runner", Thread: remoteThread})
 	r.settle(p, &p.work)
@@ -122,7 +122,7 @@ func TestRunnerGarbageCollectionStopsWhenTheLedgerChangedSinceThePreview(t *test
 func TestRunnerKeepsTheFrameCloseActionAndClosesOnce(t *testing.T) {
 	r := runnerRig(t)
 	p := r.panels.Runner
-	r.daemon.on(methodRemoteStatus, func(call) (any, error) { return remoteStatus{}, nil })
+	r.daemon.on(rpc.MethodRemoteStatus, func(call) (any, error) { return rpc.RemoteStatusResult{}, nil })
 	p.Opened(shell.Route{Panel: "runner", Thread: localThread})
 	r.settle(p, &p.work)
 	r.mustShow("Runner")

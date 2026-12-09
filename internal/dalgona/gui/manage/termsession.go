@@ -53,10 +53,10 @@ type termSession struct {
 	mu         sync.Mutex
 	b          binding
 	lease      lease
-	identity   terminalIdentity
-	launch     terminalLaunch
-	attachment terminalAttachment
-	status     terminalStatus
+	identity   rpc.TerminalIdentity
+	launch     rpc.TerminalLaunch
+	attachment rpc.TerminalAttachment
+	status     rpc.TerminalStatus
 	replica    *terminal.Replica
 	readable   terminal.ReadableOutput
 	readOffset uint64
@@ -84,7 +84,7 @@ type termSession struct {
 	released   bool
 }
 
-func checkpointInfo(c terminalCheckpoint) (terminal.CheckpointInfo, error) {
+func checkpointInfo(c rpc.TerminalCheckpoint) (terminal.CheckpointInfo, error) {
 	next, err := rpc.ParseDecimal(c.NextOffset)
 	if err != nil {
 		return terminal.CheckpointInfo{}, err
@@ -100,16 +100,16 @@ func checkpointInfo(c terminalCheckpoint) (terminal.CheckpointInfo, error) {
 	return terminal.CheckpointInfo{EngineVersion: c.EngineVersion, Digest: c.Digest, Version: c.Version, NextOffset: next, ResizeOrdinal: ordinal, Columns: c.Columns, Rows: c.Rows, Total: int(total)}, nil
 }
 
-func (h *Hub) downloadCheckpoint(b binding, terminalID, attachmentID string, c terminalCheckpoint) (terminal.CheckpointInfo, []byte, error) {
+func (h *Hub) downloadCheckpoint(b binding, terminalID, attachmentID string, c rpc.TerminalCheckpoint) (terminal.CheckpointInfo, []byte, error) {
 	info, err := checkpointInfo(c)
 	if err != nil {
 		return info, nil, err
 	}
 	body := make([]byte, 0, info.Total)
 	for len(body) < info.Total {
-		var chunk checkpointChunk
-		params := checkpointReadParams{TerminalID: terminalID, AttachmentID: attachmentID, CheckpointID: c.CheckpointID, Offset: strconv.Itoa(len(body)), Limit: checkpointReadLimit}
-		if err := h.call(b, pageDeadline, methodCheckpointRead, params, &chunk); err != nil {
+		var chunk rpc.TerminalCheckpointChunk
+		params := rpc.TerminalCheckpointReadParams{TerminalID: terminalID, AttachmentID: attachmentID, CheckpointID: c.CheckpointID, Offset: strconv.Itoa(len(body)), Limit: checkpointReadLimit}
+		if err := h.call(b, pageDeadline, rpc.MethodCheckpointRead, params, &chunk); err != nil {
 			return info, nil, err
 		}
 		data, err := base64.StdEncoding.DecodeString(chunk.DataBase64)
@@ -121,7 +121,7 @@ func (h *Hub) downloadCheckpoint(b binding, terminalID, attachmentID string, c t
 	return info, body, nil
 }
 
-func startSession(h *Hub, b binding, l lease, opened terminalOpened, wake func()) (*termSession, error) {
+func startSession(h *Hub, b binding, l lease, opened rpc.TerminalOpenedResult, wake func()) (*termSession, error) {
 	if err := checkLaunch(opened.Launch); err != nil {
 		return nil, err
 	}
@@ -141,7 +141,7 @@ func startSession(h *Hub, b binding, l lease, opened terminalOpened, wake func()
 	return s, nil
 }
 
-func checkLaunch(l terminalLaunch) error {
+func checkLaunch(l rpc.TerminalLaunch) error {
 	if l.Shell == "" || (l.Sandbox != sandboxWorkspaceWrite && l.Sandbox != sandboxOff) {
 		return fmt.Errorf("the daemon did not report the applied shell and sandbox (shell %q, sandbox %q)", l.Shell, l.Sandbox)
 	}
@@ -178,11 +178,11 @@ func (s *termSession) notify() {
 	}
 }
 
-func (s *termSession) cursors() (terminalReadParams, terminalAttachment) {
+func (s *termSession) cursors() (rpc.TerminalReadParams, rpc.TerminalAttachment) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next, ordinal := s.replica.Cursors()
-	return terminalReadParams{
+	return rpc.TerminalReadParams{
 		TerminalID: s.identity.TerminalID, AttachmentID: s.attachment.AttachmentID, Offset: rpc.FormatDecimal(next),
 		AfterResizeOrdinal: rpc.FormatDecimal(ordinal), Limit: readLimit, WaitMs: readWaitMs,
 	}, s.attachment
@@ -190,8 +190,8 @@ func (s *termSession) cursors() (terminalReadParams, terminalAttachment) {
 
 func (s *termSession) step(ctx context.Context) bool {
 	params, _ := s.cursors()
-	var page terminalPage
-	err := s.hub.callContext(ctx, operationRequest{binding: s.b, deadline: readDeadline, method: methodTerminalRead, params: params, result: &page})
+	var page rpc.TerminalReadResult
+	err := s.hub.callContext(ctx, operationRequest{binding: s.b, deadline: readDeadline, method: rpc.MethodTerminalRead, params: params, result: &page})
 	switch kind := kindOf(err); {
 	case err == nil:
 		return s.apply(page)
@@ -206,7 +206,7 @@ func (s *termSession) step(ctx context.Context) bool {
 	}
 }
 
-func (s *termSession) apply(page terminalPage) bool {
+func (s *termSession) apply(page rpc.TerminalReadResult) bool {
 	read, err := decodeRead(page)
 	s.mu.Lock()
 	if err == nil {
@@ -226,7 +226,7 @@ func (s *termSession) apply(page terminalPage) bool {
 	return s.retentionExpired()
 }
 
-func decodeRead(page terminalPage) (terminal.Read, error) {
+func decodeRead(page rpc.TerminalReadResult) (terminal.Read, error) {
 	offset, err := rpc.ParseDecimal(page.Offset)
 	if err != nil {
 		return terminal.Read{}, err
@@ -282,8 +282,8 @@ func (s *termSession) retentionExpired() bool {
 
 func (s *termSession) recover() bool {
 	_, att := s.cursors()
-	var opened checkpointOpened
-	err := s.hub.call(s.b, pageDeadline, methodCheckpointOpen, attachmentRef{TerminalID: s.identity.TerminalID, AttachmentID: att.AttachmentID}, &opened)
+	var opened rpc.TerminalCheckpointOpenResult
+	err := s.hub.call(s.b, pageDeadline, rpc.MethodCheckpointOpen, rpc.TerminalAttachmentParams{TerminalID: s.identity.TerminalID, AttachmentID: att.AttachmentID}, &opened)
 	if err != nil {
 		return s.finish(endFailed, fmt.Errorf("older output is gone and no fresh checkpoint was available: %w", err))
 	}
@@ -362,12 +362,12 @@ func (s *termSession) writeOne(ctx context.Context, data []byte) {
 	s.mu.Lock()
 	skip := s.uncertain
 	s.inputSeq++
-	params := terminalWriteParams{TerminalID: s.identity.TerminalID, WriterLease: s.attachment.WriterLease, InputSeq: rpc.FormatDecimal(s.inputSeq), DataBase64: base64.StdEncoding.EncodeToString(data)}
+	params := rpc.TerminalWriteParams{TerminalID: s.identity.TerminalID, WriterLease: s.attachment.WriterLease, InputSeq: rpc.FormatDecimal(s.inputSeq), DataBase64: base64.StdEncoding.EncodeToString(data)}
 	s.mu.Unlock()
 	var err error
 	if !skip {
-		var ack terminalAccepted
-		err = s.hub.callContext(ctx, operationRequest{binding: s.b, deadline: pageDeadline, method: methodTerminalWrite, params: params, result: &ack})
+		var ack rpc.TerminalAcceptedResult
+		err = s.hub.callContext(ctx, operationRequest{binding: s.b, deadline: pageDeadline, method: rpc.MethodTerminalWrite, params: params, result: &ack})
 	}
 	s.mu.Lock()
 	s.pending--
@@ -403,11 +403,11 @@ func (s *termSession) resizeLoop() {
 			return
 		}
 		s.resizeSeq++
-		params := terminalResizeParams{TerminalID: s.identity.TerminalID, WriterLease: s.attachment.WriterLease, ResizeSeq: rpc.FormatDecimal(s.resizeSeq), Columns: s.wantCols, Rows: s.wantRows}
+		params := rpc.TerminalResizeParams{TerminalID: s.identity.TerminalID, WriterLease: s.attachment.WriterLease, ResizeSeq: rpc.FormatDecimal(s.resizeSeq), Columns: s.wantCols, Rows: s.wantRows}
 		wantCols, wantRows := s.wantCols, s.wantRows
 		s.mu.Unlock()
-		var ack terminalAccepted
-		err := s.hub.call(s.b, pageDeadline, methodTerminalResize, params, &ack)
+		var ack rpc.TerminalAcceptedResult
+		err := s.hub.call(s.b, pageDeadline, rpc.MethodTerminalResize, params, &ack)
 		s.mu.Lock()
 		switch {
 		case uncertain(err):
@@ -439,9 +439,9 @@ func (s *termSession) detach() error {
 	s.stopReading()
 	<-s.readerDone
 	<-s.writerDone
-	var res terminalDetached
+	var res rpc.TerminalDetachResult
 	_, att := s.cursors()
-	err := s.hub.call(s.b, metadataDeadline, methodTerminalDetach, attachmentRef{TerminalID: s.identity.TerminalID, AttachmentID: att.AttachmentID}, &res)
+	err := s.hub.call(s.b, metadataDeadline, rpc.MethodTerminalDetach, rpc.TerminalAttachmentParams{TerminalID: s.identity.TerminalID, AttachmentID: att.AttachmentID}, &res)
 	s.mu.Lock()
 	s.end = endReleased
 	s.mu.Unlock()
@@ -472,7 +472,7 @@ func (s *termSession) search(query string) terminal.SearchResult {
 }
 
 type termSnapshot struct {
-	status    terminalStatus
+	status    rpc.TerminalStatus
 	end       termEnd
 	endErr    error
 	gaps      int
@@ -481,8 +481,8 @@ type termSnapshot struct {
 	writer    bool
 	reading   bool
 	pending   int
-	identity  terminalIdentity
-	launch    terminalLaunch
+	identity  rpc.TerminalIdentity
+	launch    rpc.TerminalLaunch
 	dropped   int
 	columns   int
 	rows      int

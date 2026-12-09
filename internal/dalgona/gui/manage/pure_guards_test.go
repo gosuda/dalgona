@@ -72,23 +72,23 @@ func appendChunk(out []byte, kind string, data []byte) []byte {
 }
 
 func TestCheckPageEnforcesChunkContinuity(t *testing.T) {
-	full := filePage{chunk: readChunk{Offset: "0"}, total: 10, next: 10, data: make([]byte, 10)}
+	full := filePage{chunk: rpc.WorkspaceReadResult{Offset: "0"}, total: 10, next: 10, data: make([]byte, 10)}
 	if err := checkPage(full, 0, 10, 100, 0); err != nil {
 		t.Fatalf("complete page rejected: %v", err)
 	}
-	stalled := filePage{chunk: readChunk{Offset: "0"}, total: 10, next: 0, data: make([]byte, 4)}
+	stalled := filePage{chunk: rpc.WorkspaceReadResult{Offset: "0"}, total: 10, next: 0, data: make([]byte, 4)}
 	if err := checkPage(stalled, 0, 10, 100, 0); err == nil {
 		t.Fatal("stalled cursor accepted as a complete read")
 	}
-	shifted := filePage{chunk: readChunk{Offset: "4"}, total: 10, next: 10, data: make([]byte, 6)}
+	shifted := filePage{chunk: rpc.WorkspaceReadResult{Offset: "4"}, total: 10, next: 10, data: make([]byte, 6)}
 	if err := checkPage(shifted, 0, 10, 100, 0); err == nil {
 		t.Fatal("page at the wrong offset accepted")
 	}
-	fat := filePage{chunk: readChunk{Offset: "0"}, total: 10, next: 12, data: make([]byte, 12)}
+	fat := filePage{chunk: rpc.WorkspaceReadResult{Offset: "0"}, total: 10, next: 12, data: make([]byte, 12)}
 	if err := checkPage(fat, 0, 10, 100, 0); err == nil {
 		t.Fatal("page beyond the declared total accepted")
 	}
-	moved := filePage{chunk: readChunk{Offset: "0"}, total: 9, next: 9, data: make([]byte, 9)}
+	moved := filePage{chunk: rpc.WorkspaceReadResult{Offset: "0"}, total: 9, next: 9, data: make([]byte, 9)}
 	if err := checkPage(moved, 0, 10, 100, 0); err == nil {
 		t.Fatal("page with a changed total accepted")
 	}
@@ -126,15 +126,15 @@ func TestWheelEventMapsScrollDirection(t *testing.T) {
 }
 
 func TestWantReadAccessPreservesReadersAndFinalStates(t *testing.T) {
-	final := terminalListing{Status: terminalStatus{State: terminalStateExit}}
+	final := rpc.TerminalListing{Status: rpc.TerminalStatus{State: terminalStateExit}}
 	if !wantReadAccess(final, "", true) {
 		t.Fatal("finished PTY without a writer requests write")
 	}
-	busy := terminalListing{Status: terminalStatus{State: "running"}, WriterPresent: true}
+	busy := rpc.TerminalListing{Status: rpc.TerminalStatus{State: "running"}, WriterPresent: true}
 	if !wantReadAccess(busy, "", true) {
 		t.Fatal("another writer present but write requested")
 	}
-	free := terminalListing{Status: terminalStatus{State: "running"}}
+	free := rpc.TerminalListing{Status: rpc.TerminalStatus{State: "running"}}
 	if wantReadAccess(free, "", true) {
 		t.Fatal("free running PTY requests read")
 	}
@@ -179,12 +179,12 @@ func TestPickDirtyCurrentFileIsANoOp(t *testing.T) {
 	f.doc.path, f.doc.kind = "d/a.txt", docText
 	f.doc.loaded = loadedFile{Revision: "r1", Data: []byte("saved")}
 	var b binding
-	f.pick(b, fileMetadata{Name: "a.txt", Kind: "file", Revision: "r1"})
+	f.pick(b, rpc.WorkspaceFileMetadata{Name: "a.txt", Kind: "file", Revision: "r1"})
 	if f.moving != moveNone || string(f.doc.loaded.Data) != "saved" {
 		t.Fatal("clicking the dirty open file discarded the draft")
 	}
 	f.doc.path = "d/other.txt"
-	f.pick(b, fileMetadata{Name: "a.txt", Kind: "file", Revision: "r1"})
+	f.pick(b, rpc.WorkspaceFileMetadata{Name: "a.txt", Kind: "file", Revision: "r1"})
 	if f.moving != moveTarget || f.nextFile == nil || f.nextFile.Name != "a.txt" {
 		t.Fatal("dirty open file did not route the target change through the save decision")
 	}
@@ -195,7 +195,7 @@ func TestHeldOperationSurvivesResetsUntilResolved(t *testing.T) {
 	h := NewHub(ctx, Deps{})
 	f := &Files{hub: h}
 	m := &mutation{}
-	m.id, m.method, m.endpoint = "op-1", methodWorkspaceMkdir, client.EndpointID("builder")
+	m.id, m.method, m.endpoint = "op-1", rpc.MethodWorkspaceMkdir, client.EndpointID("builder")
 	f.settleOwned(lease{}, m, &rpc.UnknownOutcomeError{Method: m.method, OperationID: "op-1"})
 	if len(f.held) != 1 || f.held[0].id != "op-1" || f.held[0].endpoint != m.endpoint {
 		t.Fatalf("uncertain mutation not held by operation id: %+v", f.held)

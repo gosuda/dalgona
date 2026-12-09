@@ -14,6 +14,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/panel"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -114,7 +115,7 @@ func (d *Diagnostics) local(env scene) bool {
 func (d *Diagnostics) blocked(env scene, b binding) string {
 	switch {
 	case b.live:
-		return b.gate(featureDiagnostics, "diagnostics")
+		return b.gate(rpc.FeatureDiagnostics, "diagnostics")
 	case d.local(env):
 		return ""
 	}
@@ -144,8 +145,8 @@ func (d *Diagnostics) diagnose(ctx context.Context, b binding, endpoint client.E
 		rows, err := d.hub.deps.Lifecycle.Diagnose(ctx, endpoint, online)
 		return rows, localExitCode(rows), err
 	}
-	var res diagnosticsResult
-	if err := d.hub.callContext(ctx, operationRequest{binding: b, deadline: pageDeadline, method: methodDiagnosticsRun, params: diagnosticsParams{Online: online}, result: &res}); err != nil {
+	var res rpc.DiagnosticsRunResult
+	if err := d.hub.callContext(ctx, operationRequest{binding: b, deadline: pageDeadline, method: rpc.MethodDiagnosticsRun, params: rpc.DiagnosticsRunParams{Online: online}, result: &res}); err != nil {
 		return nil, 0, err
 	}
 	rows := make([]DiagnosticRow, len(res.Rows))

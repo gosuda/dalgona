@@ -47,8 +47,8 @@ func TestTerminalExpiryReleasesItsWorkspaceInterestOnce(t *testing.T) {
 	kept := r.startTerminal(other)
 	wantInterests(t, r, 2)
 	expired := s.attachment.AttachmentID
-	r.daemon.onAt(remoteEndpoint, methodTerminalRead, func(c call) (any, error) {
-		if params[terminalReadParams](t, c).AttachmentID == expired {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodTerminalRead, func(c call) (any, error) {
+		if params[rpc.TerminalReadParams](t, c).AttachmentID == expired {
 			return nil, rpc.NativeKind(rpc.ErrorExpired)
 		}
 		return pty.read(c)
@@ -62,15 +62,15 @@ func TestTerminalExpiryReleasesItsWorkspaceInterestOnce(t *testing.T) {
 	wantInterests(t, r, 1)
 	r.click(p, "Detach and close")
 	r.settle(p, &p.work)
-	waitSent(t, r.daemon, methodTerminalDetach, 1)
+	waitSent(t, r.daemon, rpc.MethodTerminalDetach, 1)
 	wantInterests(t, r, 1)
-	if n := len(r.daemon.sent(methodWorkspaceClose)); n != 0 || !kept.snapshot().reading {
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceClose)); n != 0 || !kept.snapshot().reading {
 		t.Fatalf("the expired terminal closed the shared workspace %d times or stopped the other window's terminal", n)
 	}
 	r.frame(other)
 	r.click(other, "Detach and close")
 	r.settle(other, &other.work)
-	waitSent(t, r.daemon, methodWorkspaceClose, 1)
+	waitSent(t, r.daemon, rpc.MethodWorkspaceClose, 1)
 	pty.check(t)
 }
 
@@ -90,11 +90,11 @@ func TestTerminalReportsATruncatedDrainAndExpiredRetention(t *testing.T) {
 	if n := len(s.search("partial").Matches); n != 1 {
 		t.Fatalf("expiry kept %d matches of the collected output, want 1", n)
 	}
-	waitSent(t, r.daemon, methodWorkspaceClose, 1)
+	waitSent(t, r.daemon, rpc.MethodWorkspaceClose, 1)
 	r.click(p, "Detach and close")
 	r.settle(p, &p.work)
-	waitSent(t, r.daemon, methodTerminalDetach, 1)
-	if n := len(r.daemon.sent(methodWorkspaceClose)); n != 1 {
+	waitSent(t, r.daemon, rpc.MethodTerminalDetach, 1)
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceClose)); n != 1 {
 		t.Fatalf("workspace/close sent %d times for one expired terminal, want 1", n)
 	}
 	pty.check(t)

@@ -17,9 +17,9 @@ func TestPendingTerminalLaunchStaysBoundToItsStartingThread(t *testing.T) {
 	r, p, _ := terminalRig(t)
 	r.daemon.thread(localThread, "Local name", "", "/work/local")
 	r.open(localThread)
-	gate := r.daemon.gate(methodTerminalOpen)
+	gate := r.daemon.gate(rpc.MethodTerminalOpen)
 	r.click(p, "Start terminal")
-	waitSent(t, r.daemon, methodTerminalOpen, 1)
+	waitSent(t, r.daemon, rpc.MethodTerminalOpen, 1)
 	p.Opened(shell.Route{Panel: "terminal", Thread: localThread})
 	r.frame(p)
 	close(gate)
@@ -31,7 +31,7 @@ func TestPendingTerminalLaunchStaysBoundToItsStartingThread(t *testing.T) {
 		t.Fatal("a terminal started for one thread must not attach under another thread")
 	}
 	eventually(t, "the orphan attachment is detached", func() bool {
-		return len(r.daemon.sent(methodTerminalDetach)) == 1
+		return len(r.daemon.sent(rpc.MethodTerminalDetach)) == 1
 	})
 }
 
@@ -80,22 +80,22 @@ func TestSaveAsConflictTheirVersionAdoptsTheAttemptedDestination(t *testing.T) {
 func TestCheckOutcomeAfterEndpointSwitchReadsTheMutationEndpoint(t *testing.T) {
 	r, p, server := filesRig(t)
 	server.mkdirErr = errTransportLost
-	r.daemon.on(methodOperationRead, func(call) (any, error) {
-		return receipt{State: "succeeded", Method: methodWorkspaceMkdir}, nil
+	r.daemon.on(rpc.MethodOperationRead, func(call) (any, error) {
+		return rpc.OperationRecord{State: "succeeded", Method: rpc.MethodWorkspaceMkdir}, nil
 	})
 	r.typeInto(p, "New name", "docs")
 	r.click(p, "Create folder")
 	r.settle(p, &p.work)
 	r.mustShow("Outcome unknown on builder")
-	mkdirs := r.daemon.sent(methodWorkspaceMkdir)
+	mkdirs := r.daemon.sent(rpc.MethodWorkspaceMkdir)
 	if len(mkdirs) != 1 {
 		t.Fatalf("mkdir sent %d times, want 1", len(mkdirs))
 	}
-	reads := r.daemon.sent(methodOperationRead)
+	reads := r.daemon.sent(rpc.MethodOperationRead)
 	if len(reads) != 1 || reads[0].link.Endpoint != remoteEndpoint {
 		t.Fatalf("receipt reads %+v; the held mkdir must reconcile on builder without a click", reads)
 	}
-	if params[operationRead](t, reads[0]).OperationID != p.op.id || p.op.id == "" {
+	if params[rpc.OperationParams](t, reads[0]).OperationID != p.op.id || p.op.id == "" {
 		t.Fatal("the automatic receipt read must name the held mkdir operation")
 	}
 
@@ -117,7 +117,7 @@ func TestCheckOutcomeAfterEndpointSwitchReadsTheMutationEndpoint(t *testing.T) {
 	})
 	r2.settle(p2, &p2.work)
 	r2.mustHide("Check outcome")
-	for _, c := range r2.daemon.sent(methodOperationRead) {
+	for _, c := range r2.daemon.sent(rpc.MethodOperationRead) {
 		if c.link.Endpoint != remoteEndpoint {
 			t.Fatalf("a stale mutation reconciled on %s; receipts must stay on the mutation endpoint", c.link.Endpoint)
 		}
@@ -152,9 +152,9 @@ func TestCloudUpRequiresAFreshCredentialOptIn(t *testing.T) {
 func TestTruncatedGarbageCollectionPreviewCannotBeConfirmed(t *testing.T) {
 	r := runnerRig(t)
 	p := r.panels.Runner
-	r.daemon.on(methodRemoteStatus, func(call) (any, error) { return remoteStatus{}, nil })
-	r.daemon.onAt(remoteEndpoint, methodRemoteGC, func(c call) (any, error) {
-		return gcResult{PreviewRevision: "ledger-9", Truncated: true, Candidates: []gcCandidate{
+	r.daemon.on(rpc.MethodRemoteStatus, func(call) (any, error) { return rpc.RemoteStatusResult{}, nil })
+	r.daemon.onAt(remoteEndpoint, rpc.MethodRemoteGC, func(c call) (any, error) {
+		return rpc.RemoteGCResult{PreviewRevision: "ledger-9", Truncated: true, Candidates: []rpc.RemoteGCCandidate{
 			{BoxID: "box-a", Service: "e2b", Reason: "archived"},
 			{BoxID: "box-b", Service: "e2b", Reason: "orphaned"},
 		}}, nil
@@ -165,7 +165,7 @@ func TestTruncatedGarbageCollectionPreviewCannotBeConfirmed(t *testing.T) {
 	r.settle(p, &p.work)
 	r.mustShow("did not disclose")
 	r.mustHide("Remove 2 boxes on builder")
-	if n := len(r.daemon.sent(methodRemoteGC)); n != 1 {
+	if n := len(r.daemon.sent(rpc.MethodRemoteGC)); n != 1 {
 		t.Fatalf("remote/gc sent %d times; a truncated preview must never be confirmed", n)
 	}
 }
@@ -178,7 +178,7 @@ func TestStaleRunnerCheckNeverAppliesToANewArchiveTarget(t *testing.T) {
 	var mu sync.Mutex
 	calls := 0
 	block := make(chan struct{})
-	r.daemon.on(methodRemoteStatus, func(c call) (any, error) {
+	r.daemon.on(rpc.MethodRemoteStatus, func(c call) (any, error) {
 		mu.Lock()
 		calls++
 		first := calls == 1
@@ -190,15 +190,15 @@ func TestStaleRunnerCheckNeverAppliesToANewArchiveTarget(t *testing.T) {
 		if first {
 			<-block
 		}
-		var q remoteStatusParams
+		var q rpc.RemoteStatusParams
 		if err := decodeParams(c, &q); err != nil {
 			return nil, err
 		}
-		return remoteStatus{Bindings: []remoteBinding{{ThreadID: q.ThreadID, RunnerID: "e2b", BoxID: box, State: "bound"}}}, nil
+		return rpc.RemoteStatusResult{Bindings: []rpc.RemoteBinding{{ThreadID: q.ThreadID, RunnerID: "e2b", BoxID: box, State: "bound"}}}, nil
 	})
 	p.Opened(shell.Route{Panel: "archive", Thread: remoteThread})
 	r.frame(p)
-	waitSent(t, r.daemon, methodRemoteStatus, 1)
+	waitSent(t, r.daemon, rpc.MethodRemoteStatus, 1)
 	p.Opened(shell.Route{Panel: "archive", Thread: localThread})
 	eventually(t, "the new target loads its own risk", func() bool {
 		r.frame(p)
@@ -214,8 +214,8 @@ func TestFileLoadKeepsItsStartingWorkspaceAcrossPages(t *testing.T) {
 	r, p, server := filesRig(t)
 	var mu sync.Mutex
 	var seen []string
-	r.daemon.onAt(remoteEndpoint, methodWorkspaceRead, func(c call) (any, error) {
-		var q readParams
+	r.daemon.onAt(remoteEndpoint, rpc.MethodWorkspaceRead, func(c call) (any, error) {
+		var q rpc.WorkspaceReadParams
 		if err := decodeParams(c, &q); err != nil {
 			return nil, err
 		}
@@ -230,7 +230,7 @@ func TestFileLoadKeepsItsStartingWorkspaceAcrossPages(t *testing.T) {
 		mu.Lock()
 		seen = nil
 		mu.Unlock()
-		p.doc.load(p, b, "a.txt", fileMetadata{Name: "a.txt", Revision: "r1"})
+		p.doc.load(p, b, "a.txt", rpc.WorkspaceFileMetadata{Name: "a.txt", Revision: "r1"})
 		swapped := p.lease
 		swapped.grant.WorkspaceID = "w-9"
 		p.lease = swapped
@@ -256,8 +256,8 @@ func TestFileLoadKeepsItsStartingWorkspaceAcrossPages(t *testing.T) {
 func TestResizeConflictRetriesWithTheLatestGeometry(t *testing.T) {
 	r, p, pty := terminalRig(t)
 	s := r.startTerminal(p)
-	r.daemon.onAt(remoteEndpoint, methodTerminalResize, func(c call) (any, error) {
-		var q terminalResizeParams
+	r.daemon.onAt(remoteEndpoint, rpc.MethodTerminalResize, func(c call) (any, error) {
+		var q rpc.TerminalResizeParams
 		if err := decodeParams(c, &q); err != nil {
 			return nil, err
 		}
@@ -275,7 +275,7 @@ func TestResizeConflictRetriesWithTheLatestGeometry(t *testing.T) {
 		s.mu.Unlock()
 		return !on
 	})
-	n0 := len(r.daemon.sent(methodTerminalResize))
+	n0 := len(r.daemon.sent(rpc.MethodTerminalResize))
 	pty.mu.Lock()
 	r0 := len(pty.resizes)
 	pty.mu.Unlock()
@@ -285,7 +285,7 @@ func TestResizeConflictRetriesWithTheLatestGeometry(t *testing.T) {
 		defer pty.mu.Unlock()
 		return len(pty.resizes) == r0+1
 	})
-	rest := r.daemon.sent(methodTerminalResize)[n0:]
+	rest := r.daemon.sent(rpc.MethodTerminalResize)[n0:]
 	checkResizeAttempts(t, rest)
 }
 
@@ -298,7 +298,7 @@ func checkResizeAttempts(t *testing.T, rest []call) {
 		checkResizeStep(t, rest[i-1], rest[i])
 	}
 	for _, c := range rest {
-		got := params[terminalResizeParams](t, c)
+		got := params[rpc.TerminalResizeParams](t, c)
 		if got.Columns != 100 || got.Rows != 30 {
 			t.Fatalf("retry %+v; the coalesced attempt must carry the latest 100x30 geometry", got)
 		}
@@ -307,11 +307,11 @@ func checkResizeAttempts(t *testing.T, rest []call) {
 
 func checkResizeStep(t *testing.T, prevCall, curCall call) {
 	t.Helper()
-	prev, err := rpc.ParseDecimal(params[terminalResizeParams](t, prevCall).ResizeSeq)
+	prev, err := rpc.ParseDecimal(params[rpc.TerminalResizeParams](t, prevCall).ResizeSeq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	cur, err := rpc.ParseDecimal(params[terminalResizeParams](t, curCall).ResizeSeq)
+	cur, err := rpc.ParseDecimal(params[rpc.TerminalResizeParams](t, curCall).ResizeSeq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -322,8 +322,8 @@ func checkResizeStep(t *testing.T, prevCall, curCall call) {
 
 func TestExpiredWorkspaceReopensWithAFreshGrant(t *testing.T) {
 	r, p, server := filesRig(t)
-	r.daemon.onAt(remoteEndpoint, methodWorkspaceList, func(c call) (any, error) {
-		var q listParams
+	r.daemon.onAt(remoteEndpoint, rpc.MethodWorkspaceList, func(c call) (any, error) {
+		var q rpc.WorkspaceListParams
 		if err := decodeParams(c, &q); err != nil {
 			return nil, err
 		}
@@ -334,11 +334,11 @@ func TestExpiredWorkspaceReopensWithAFreshGrant(t *testing.T) {
 	})
 	r.click(p, "Refresh")
 	r.settle(p, &p.work)
-	opens := len(r.daemon.sent(methodWorkspaceOpen))
+	opens := len(r.daemon.sent(rpc.MethodWorkspaceOpen))
 	r.click(p, "Open workspace")
 	eventually(t, "the expired workspace asks for a fresh grant", func() bool {
 		r.frame(p)
-		return len(r.daemon.sent(methodWorkspaceOpen)) == opens+1
+		return len(r.daemon.sent(rpc.MethodWorkspaceOpen)) == opens+1
 	})
 	r.settle(p, &p.work)
 	r.mustShow("Folder src")
@@ -392,26 +392,26 @@ func TestBrowserOpensOncePerAuthorizationChallenge(t *testing.T) {
 func TestUncertainTerminalStopOffersACheckOutcome(t *testing.T) {
 	r, p, _ := terminalRig(t)
 	r.startTerminal(p)
-	r.daemon.onAt(remoteEndpoint, methodTerminalClose, func(call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodTerminalClose, func(call) (any, error) {
 		return nil, errTransportLost
 	})
-	r.daemon.on(methodOperationRead, func(call) (any, error) {
-		return receipt{State: "succeeded", Method: methodTerminalClose}, nil
+	r.daemon.on(rpc.MethodOperationRead, func(call) (any, error) {
+		return rpc.OperationRecord{State: "succeeded", Method: rpc.MethodTerminalClose}, nil
 	})
 	r.click(p, "Stop terminal")
 	r.settle(p, &p.work)
-	stops := r.daemon.sent(methodTerminalClose)
+	stops := r.daemon.sent(rpc.MethodTerminalClose)
 	if len(stops) != 1 {
 		t.Fatalf("terminal/close sent %d times, want 1", len(stops))
 	}
 	r.mustShow("Outcome unknown")
 	r.click(p, "Check outcome")
 	r.settle(p, &p.work)
-	reads := r.daemon.sent(methodOperationRead)
+	reads := r.daemon.sent(rpc.MethodOperationRead)
 	if len(reads) != 1 || reads[0].link.Endpoint != remoteEndpoint {
 		t.Fatalf("receipt reads %+v; want one on builder", reads)
 	}
-	if params[operationRead](t, reads[0]).OperationID == "" {
+	if params[rpc.OperationParams](t, reads[0]).OperationID == "" {
 		t.Fatal("the receipt read must name the stop operation")
 	}
 }
@@ -419,7 +419,7 @@ func TestUncertainTerminalStopOffersACheckOutcome(t *testing.T) {
 func TestReattachStopsTheSupersededWriter(t *testing.T) {
 	r, p, pty := terminalRig(t)
 	s := r.startTerminal(p)
-	r.daemon.onAt(remoteEndpoint, methodTerminalRead, func(c call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodTerminalRead, func(c call) (any, error) {
 		if c.link.Generation == 1 {
 			return nil, errTransportLost
 		}
@@ -458,13 +458,13 @@ func TestFailedReattachKeepsTheOldTerminalView(t *testing.T) {
 	r, p, pty := terminalRig(t)
 	s := r.startTerminal(p)
 	pty.emit("motd\r\n$ ")
-	r.daemon.onAt(remoteEndpoint, methodTerminalRead, func(c call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodTerminalRead, func(c call) (any, error) {
 		if c.link.Generation == 1 {
 			return nil, errTransportLost
 		}
 		return pty.read(c)
 	})
-	r.daemon.onAt(remoteEndpoint, methodTerminalAttach, func(call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodTerminalAttach, func(call) (any, error) {
 		return nil, rpc.NativeKind(rpc.ErrorBusy)
 	})
 	if err := r.daemon.Disconnect(remoteEndpoint); err != nil {

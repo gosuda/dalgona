@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
 func openStored(t *testing.T, data string) (*rig, *Files, *workspaceServer) {
@@ -70,7 +72,7 @@ func TestFilesKeepInvalidUTF8BytesOutOfTheEditorAndExportThemExactly(t *testing.
 	r, p, server := openStored(t, stored)
 	r.mustShow("This file is not valid UTF-8, so editing is unavailable")
 	mustLackEditor(t, r, p)
-	loads := len(r.daemon.sent(methodWorkspaceRead))
+	loads := len(r.daemon.sent(rpc.MethodWorkspaceRead))
 	r.chosen = filepath.Join(t.TempDir(), "exported")
 	r.click(p, "Export file")
 	r.settle(p, &p.work)
@@ -79,20 +81,20 @@ func TestFilesKeepInvalidUTF8BytesOutOfTheEditorAndExportThemExactly(t *testing.
 	if err != nil || string(got) != stored {
 		t.Fatalf("exported bytes %q (%v), want the stored bytes %q", got, err, stored)
 	}
-	reads := r.daemon.sent(methodWorkspaceRead)[loads:]
+	reads := r.daemon.sent(rpc.MethodWorkspaceRead)[loads:]
 	if len(reads) != 3 {
 		t.Fatalf("exporting 12 bytes in 4-byte chunks took %d reads, want 3", len(reads))
 	}
 	for i, c := range reads {
-		want := readParams{WorkspaceID: "w-1", Path: "a.txt", Offset: []string{"0", "4", "8"}[i], Limit: chunkLimit}
+		want := rpc.WorkspaceReadParams{WorkspaceID: "w-1", Path: "a.txt", Offset: []string{"0", "4", "8"}[i], Limit: chunkLimit}
 		if i > 0 {
 			want.ExpectedRevision = "r1"
 		}
-		if got := params[readParams](t, c); got != want {
+		if got := params[rpc.WorkspaceReadParams](t, c); got != want {
 			t.Fatalf("export read %d = %+v, want %+v", i, got, want)
 		}
 	}
-	if server.content("a.txt") != stored || len(r.daemon.sent(methodWorkspaceWrite)) != 0 {
+	if server.content("a.txt") != stored || len(r.daemon.sent(rpc.MethodWorkspaceWrite)) != 0 {
 		t.Fatal("opening and exporting an undecodable file wrote to the workspace")
 	}
 }
@@ -101,7 +103,7 @@ func TestFilesStopLoadingAFileLargerThanTheEditorLimit(t *testing.T) {
 	r, p, _ := openStored(t, strings.Repeat("a", 3<<19))
 	r.mustShow("This file is 1.5 MiB; the viewer loads at most 1.0 MiB. Export it to open it elsewhere.")
 	mustLackEditor(t, r, p)
-	if n := len(r.daemon.sent(methodWorkspaceRead)); n != 1 {
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceRead)); n != 1 {
 		t.Fatalf("a 1.5 MiB file took %d reads, want 1: loading stops at the declared total", n)
 	}
 	if len(p.doc.loaded.Data) != 0 {
@@ -111,12 +113,12 @@ func TestFilesStopLoadingAFileLargerThanTheEditorLimit(t *testing.T) {
 
 func checkExportRefused(t *testing.T, r *rig, p *Files, wantReads int) {
 	t.Helper()
-	loads := len(r.daemon.sent(methodWorkspaceRead))
+	loads := len(r.daemon.sent(rpc.MethodWorkspaceRead))
 	r.chosen = filepath.Join(t.TempDir(), "exported")
 	r.click(p, "Export file")
 	r.settle(p, &p.work)
 	r.mustShow("Export failed: the file exceeds the 64 MiB transfer limit")
-	if n := len(r.daemon.sent(methodWorkspaceRead)) - loads; n != wantReads {
+	if n := len(r.daemon.sent(rpc.MethodWorkspaceRead)) - loads; n != wantReads {
 		t.Fatalf("the refused export read %d chunks, want %d", n, wantReads)
 	}
 	if _, err := os.Stat(r.chosen); !os.IsNotExist(err) {

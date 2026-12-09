@@ -19,13 +19,13 @@ type workspaceKey struct {
 
 type lease struct {
 	key   workspaceKey
-	grant workspaceGrant
+	grant rpc.WorkspaceGrant
 	link  client.Link
 }
 
 type workspaceRecord struct {
 	link      client.Link
-	grant     workspaceGrant
+	grant     rpc.WorkspaceGrant
 	opened    bool
 	interests int
 	owned     int
@@ -75,9 +75,9 @@ func (w *workspaces) acquire(b binding, thread string, rights []string, done fun
 }
 
 func (w *workspaces) open(b binding, key workspaceKey, rights []string, rec *workspaceRecord) {
-	var grant workspaceGrant
-	params := workspaceOpenParams{ThreadID: key.thread, Root: "cwd", Rights: rights, OperationID: rpc.NewOperationID()}
-	err := w.hub.call(b, decisionDeadline, methodWorkspaceOpen, params, &grant)
+	var grant rpc.WorkspaceGrant
+	params := rpc.WorkspaceOpenParams{ThreadID: key.thread, Root: "cwd", Rights: rights, OperationID: rpc.NewOperationID()}
+	err := w.hub.call(b, decisionDeadline, rpc.MethodWorkspaceOpen, params, &grant)
 	w.mu.Lock()
 	waiters := rec.waiters
 	rec.waiters = nil
@@ -154,8 +154,8 @@ func (w *workspaces) closableLocked(rec *workspaceRecord) bool {
 }
 
 func (w *workspaces) close(key workspaceKey, rec *workspaceRecord) {
-	var closed workspaceClosed
-	err := w.hub.deps.Session.Call(w.hub.ctx, rec.link, methodWorkspaceClose, workspaceOnly{WorkspaceID: rec.grant.WorkspaceID}, &closed)
+	var closed rpc.WorkspaceCloseResult
+	err := w.hub.deps.Session.Call(w.hub.ctx, rec.link, rpc.MethodWorkspaceClose, rpc.WorkspaceCloseParams{WorkspaceID: rec.grant.WorkspaceID}, &closed)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if kindOf(err) == rpc.ErrorBusy {

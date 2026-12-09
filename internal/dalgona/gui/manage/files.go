@@ -70,7 +70,7 @@ type Files struct {
 	routeErr      error
 	openBtn       widget.Clickable
 	dir           string
-	entries       []fileMetadata
+	entries       []rpc.WorkspaceFileMetadata
 	cursor        string
 	revision      string
 	listing       bool
@@ -101,10 +101,10 @@ type Files struct {
 	removeBtn     widget.Clickable
 	renameDir     widget.Clickable
 	removeDir     widget.Clickable
-	dirMeta       *fileMetadata
+	dirMeta       *rpc.WorkspaceFileMetadata
 	moving        pendingMove
 	nextDir       string
-	nextFile      *fileMetadata
+	nextFile      *rpc.WorkspaceFileMetadata
 	nextRoute     shell.Route
 	saveFirst     widget.Clickable
 	discard       widget.Clickable
@@ -177,7 +177,7 @@ func resolvedID(m mutation, id string) bool {
 	return m.id == id && m.state != outcomeUnknown && !m.checking
 }
 
-func receiptTerminal(r receipt, err error) bool {
+func receiptTerminal(r rpc.OperationRecord, err error) bool {
 	if err != nil {
 		return false
 	}
@@ -235,7 +235,7 @@ func (f *Files) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	f.work.settle()
 	f.releaseSettled(env.View)
 	b := bind(env.View, f.target.Endpoint)
-	gate := b.gate(featureWorkspace, "workspace files")
+	gate := b.gate(rpc.FeatureWorkspace, "workspace files")
 	f.updateOpen(gtx, b, gate)
 	f.updateOpenRoute(gtx, b, env, gate)
 	routePath := f.routePath
@@ -244,7 +244,7 @@ func (f *Files) Layout(gtx layout.Context, host shell.Env) layout.Dimensions {
 	f.invalidateStaleRoute(gtx, routePath)
 	if b.endpoint != f.target.Endpoint {
 		b = bind(env.View, f.target.Endpoint)
-		gate = b.gate(featureWorkspace, "workspace files")
+		gate = b.gate(rpc.FeatureWorkspace, "workspace files")
 	}
 	f.emitCopiedNotice(gtx)
 	f.flush(env)
@@ -396,7 +396,7 @@ func (f *Files) routeStatStale(b binding, epoch uint64, ws string) bool {
 	return f.doc.epoch != epoch || f.phase != grantOpen || f.lease.link != b.link || f.lease.grant.WorkspaceID != ws
 }
 
-func (f *Files) finishRouteStat(b binding, requested string, target pathParams, meta fileMetadata, err error) {
+func (f *Files) finishRouteStat(b binding, requested string, target rpc.WorkspacePathParams, meta rpc.WorkspaceFileMetadata, err error) {
 	if kindOf(err) == rpc.ErrorExpired {
 		f.routePath = requested
 		f.handleExpiry(err)
@@ -409,18 +409,18 @@ func (f *Files) startRouteStat(b binding, requested, p string) {
 	f.doc.path, f.doc.loading = p, true
 	epoch, ws := f.doc.epoch, f.lease.grant.WorkspaceID
 	f.work.spawn(func() func() {
-		var meta fileMetadata
-		err := f.hub.call(b, metadataDeadline, methodWorkspaceStat, pathParams{WorkspaceID: ws, Path: p}, &meta)
+		var meta rpc.WorkspaceFileMetadata
+		err := f.hub.call(b, metadataDeadline, rpc.MethodWorkspaceStat, rpc.WorkspacePathParams{WorkspaceID: ws, Path: p}, &meta)
 		return func() {
 			if f.routeStatStale(b, epoch, ws) {
 				return
 			}
-			f.finishRouteStat(b, requested, pathParams{WorkspaceID: ws, Path: p}, meta, err)
+			f.finishRouteStat(b, requested, rpc.WorkspacePathParams{WorkspaceID: ws, Path: p}, meta, err)
 		}
 	})
 }
 
-func (f *Files) statRouteFile(b binding, p string, meta fileMetadata, err error) {
+func (f *Files) statRouteFile(b binding, p string, meta rpc.WorkspaceFileMetadata, err error) {
 	if err != nil {
 		f.doc.loading, f.doc.err = false, err
 		return
@@ -439,7 +439,7 @@ func (f *Files) statRouteFile(b binding, p string, meta fileMetadata, err error)
 	f.doc.load(f, b, p, meta)
 }
 
-func slashRoutePaths(g workspaceGrant, p string) (string, string) {
+func slashRoutePaths(g rpc.WorkspaceGrant, p string) (string, string) {
 	if g.PathStyle != "windows" {
 		return g.Root, p
 	}
@@ -461,7 +461,7 @@ func validWorkspaceRel(p string) bool {
 	return fs.ValidPath(p)
 }
 
-func workspaceRoutePath(g workspaceGrant, p string) (string, error) {
+func workspaceRoutePath(g rpc.WorkspaceGrant, p string) (string, error) {
 	root, p := slashRoutePaths(g, p)
 	if path.IsAbs(p) || workspaceDrivePath(p) {
 		rel, ok := cutWorkspaceRoot(root, p)
@@ -487,8 +487,8 @@ func (f *Files) list(b binding, dir, cursor string) {
 	}
 	epoch, workspace := f.epoch, f.lease.grant.WorkspaceID
 	f.work.spawn(func() func() {
-		var page listing
-		err := f.hub.call(b, pageDeadline, methodWorkspaceList, listParams{WorkspaceID: workspace, Path: dir, Cursor: cursor, Limit: listLimit}, &page)
+		var page rpc.WorkspaceListResult
+		err := f.hub.call(b, pageDeadline, rpc.MethodWorkspaceList, rpc.WorkspaceListParams{WorkspaceID: workspace, Path: dir, Cursor: cursor, Limit: listLimit}, &page)
 		return func() {
 			if f.epoch != epoch {
 				return
@@ -498,7 +498,7 @@ func (f *Files) list(b binding, dir, cursor string) {
 	})
 }
 
-func (f *Files) listed(b binding, dir, cursor string, page listing, err error) {
+func (f *Files) listed(b binding, dir, cursor string, page rpc.WorkspaceListResult, err error) {
 	f.listing, f.listErr = false, err
 	if err != nil {
 		f.handleExpiry(err)
@@ -526,8 +526,8 @@ func (f *Files) statDir(b binding) {
 	}
 	dir, epoch, ws := f.dir, f.epoch, f.lease.grant.WorkspaceID
 	f.work.spawn(func() func() {
-		var meta fileMetadata
-		err := f.hub.call(b, metadataDeadline, methodWorkspaceStat, pathParams{WorkspaceID: ws, Path: dir}, &meta)
+		var meta rpc.WorkspaceFileMetadata
+		err := f.hub.call(b, metadataDeadline, rpc.MethodWorkspaceStat, rpc.WorkspacePathParams{WorkspaceID: ws, Path: dir}, &meta)
 		return func() {
 			if err == nil && f.epoch == epoch && f.dir == dir {
 				f.dirMeta = &meta
@@ -561,8 +561,8 @@ func (f *Files) startWatch(b binding) {
 	f.stopWatch()
 	workspace, dir, epoch := f.lease.grant.WorkspaceID, f.dir, f.epoch
 	f.work.spawn(func() func() {
-		var w watching
-		err := f.hub.call(b, pageDeadline, methodWorkspaceWatch, watchParams{WorkspaceID: workspace, Path: dir}, &w)
+		var w rpc.WorkspaceWatchResult
+		err := f.hub.call(b, pageDeadline, rpc.MethodWorkspaceWatch, rpc.WorkspaceWatchParams{WorkspaceID: workspace, Path: dir}, &w)
 		return func() {
 			if err != nil {
 				return
@@ -572,8 +572,8 @@ func (f *Files) startWatch(b binding) {
 				return
 			}
 			f.watch = w.WatchID
-			f.unlisten = f.hub.listen(listenKey{endpoint: b.endpoint, method: methodWorkspaceChanged, id: w.WatchID}, func(raw jsontext.Value) {
-				var change workspaceChange
+			f.unlisten = f.hub.listen(listenKey{endpoint: b.endpoint, method: rpc.MethodWorkspaceChanged, id: w.WatchID}, func(raw jsontext.Value) {
+				var change rpc.WorkspaceChangedNotification
 				if json.Unmarshal(raw, &change) == nil {
 					f.work.post(func() { f.changed(b, change) })
 				}
@@ -582,7 +582,7 @@ func (f *Files) startWatch(b binding) {
 	})
 }
 
-func (f *Files) changed(b binding, change workspaceChange) {
+func (f *Files) changed(b binding, change rpc.WorkspaceChangedNotification) {
 	if change.WatchID != f.watch || f.phase != grantOpen {
 		return
 	}
@@ -615,7 +615,7 @@ func endpointLink(f *Files) (binding, bool) {
 
 func (f *Files) unwatch(b binding, id string) {
 	f.work.spawn(func() func() {
-		_ = f.hub.call(b, metadataDeadline, methodWorkspaceUnwatch, watchOnly{WatchID: id}, nil)
+		_ = f.hub.call(b, metadataDeadline, rpc.MethodWorkspaceUnwatch, rpc.WorkspaceUnwatchParams{WatchID: id}, nil)
 		return nil
 	})
 }
@@ -660,7 +660,7 @@ func (f *Files) navigate(b binding, dir string) {
 	f.list(b, dir, "")
 }
 
-func (f *Files) pick(b binding, m fileMetadata) {
+func (f *Files) pick(b binding, m rpc.WorkspaceFileMetadata) {
 	f.routeErr = nil
 	full := path.Join(f.dir, m.Name)
 	if m.Kind == "directory" {
@@ -683,7 +683,7 @@ func (f *Files) cancelMove() {
 }
 
 func (f *Files) moveSaveOff(b binding) bool {
-	return f.phase != grantOpen || !b.live || b.features[featureWorkspace] < 1 || f.doc.op.running()
+	return f.phase != grantOpen || !b.live || b.features[rpc.FeatureWorkspace] < 1 || f.doc.op.running()
 }
 
 func (f *Files) updateMove(gtx layout.Context, b binding, env scene) {
@@ -732,12 +732,12 @@ func (f *Files) finishMove(move pendingMove, env scene, b binding) {
 	}
 }
 
-func (f *Files) visible() []fileMetadata {
+func (f *Files) visible() []rpc.WorkspaceFileMetadata {
 	q := strings.ToLower(f.filter.text())
 	if q == "" {
 		return f.entries
 	}
-	return slices.DeleteFunc(slices.Clone(f.entries), func(m fileMetadata) bool { return !strings.Contains(strings.ToLower(m.Name), q) })
+	return slices.DeleteFunc(slices.Clone(f.entries), func(m rpc.WorkspaceFileMetadata) bool { return !strings.Contains(strings.ToLower(m.Name), q) })
 }
 
 func (f *Files) displayPath(rel string) string {
@@ -770,7 +770,7 @@ func (f *Files) updateMutations(gtx layout.Context, b binding) {
 func (f *Files) updateCreate(gtx layout.Context, b binding, busy bool) {
 	name := f.newName.text()
 	if clicked(gtx, &f.mkdir, busy || textinput.VisuallyBlank(name)) {
-		f.mutate(b, methodWorkspaceMkdir, mkdirParams{WorkspaceID: f.lease.grant.WorkspaceID, Path: path.Join(f.dir, name), Recursive: false})
+		f.mutate(b, rpc.MethodWorkspaceMkdir, rpc.WorkspaceMkdirParams{WorkspaceID: f.lease.grant.WorkspaceID, Path: path.Join(f.dir, name), Recursive: false})
 	}
 	if clicked(gtx, &f.mkfile, busy || textinput.VisuallyBlank(name)) {
 		f.doc.create(f, b, path.Join(f.dir, name))
@@ -785,13 +785,13 @@ func (f *Files) updateConfirm(gtx layout.Context, b binding, busy bool) {
 		e := *f.removing
 		f.removing = nil
 		f.leaveTarget(e.path)
-		f.mutate(b, methodWorkspaceRemove, removeParams{WorkspaceID: f.lease.grant.WorkspaceID, Path: e.path, ExpectedRevision: e.meta.Revision, Recursive: e.meta.Kind == "directory"})
+		f.mutate(b, rpc.MethodWorkspaceRemove, rpc.WorkspaceRemoveParams{WorkspaceID: f.lease.grant.WorkspaceID, Path: e.path, ExpectedRevision: e.meta.Revision, Recursive: e.meta.Kind == "directory"})
 	}
 	if f.renaming != nil && clicked(gtx, &f.confirm, busy || textinput.VisuallyBlank(f.renameTo.text())) {
 		e := *f.renaming
 		f.renaming = nil
 		f.leaveTarget(e.path)
-		f.mutate(b, methodWorkspaceRename, renameParams{WorkspaceID: f.lease.grant.WorkspaceID, From: e.path, To: path.Join(path.Dir(e.path), f.renameTo.text()), ExpectedRevision: e.meta.Revision, Replace: false})
+		f.mutate(b, rpc.MethodWorkspaceRename, rpc.WorkspaceRenameParams{WorkspaceID: f.lease.grant.WorkspaceID, From: e.path, To: path.Join(path.Dir(e.path), f.renameTo.text()), ExpectedRevision: e.meta.Revision, Replace: false})
 	}
 }
 
@@ -804,14 +804,14 @@ func (f *Files) leaveTarget(p string) {
 
 type entryRef struct {
 	path string
-	meta fileMetadata
+	meta rpc.WorkspaceFileMetadata
 }
 
 type targetRef struct {
 	remove *widget.Clickable
 	rename *widget.Clickable
 	path   string
-	meta   *fileMetadata
+	meta   *rpc.WorkspaceFileMetadata
 	dirty  bool
 }
 
@@ -849,13 +849,13 @@ func (f *Files) mutate(b binding, method string, params any) {
 
 func withOperation(params any, id string) any {
 	switch p := params.(type) {
-	case mkdirParams:
+	case rpc.WorkspaceMkdirParams:
 		p.OperationID = id
 		return p
-	case renameParams:
+	case rpc.WorkspaceRenameParams:
 		p.OperationID = id
 		return p
-	case removeParams:
+	case rpc.WorkspaceRemoveParams:
 		p.OperationID = id
 		return p
 	}
@@ -867,9 +867,9 @@ func (f *Files) mutated(b binding, method string, err error) {
 		return
 	}
 	switch method {
-	case methodWorkspaceRemove, methodWorkspaceRename:
+	case rpc.MethodWorkspaceRemove, rpc.MethodWorkspaceRename:
 		f.doc.reset()
-	case methodWorkspaceMkdir:
+	case rpc.MethodWorkspaceMkdir:
 		f.newName.set("")
 	}
 	f.announce(platform.AnnounceCompletion, "Workspace updated on "+string(f.target.Endpoint))
@@ -1002,7 +1002,7 @@ func (f *Files) confirmWidgets(env scene) []layout.Widget {
 	return nil
 }
 
-func (f *Files) entryRow(env scene, click *widget.Clickable, m fileMetadata) layout.Widget {
+func (f *Files) entryRow(env scene, click *widget.Clickable, m rpc.WorkspaceFileMetadata) layout.Widget {
 	label := fmt.Sprintf("%s %s", kindMark(m.Kind), m.Name)
 	detail := fmt.Sprintf("%s · %s", sizeText(m), cmp.Or(m.ModifiedAt, "unknown time"))
 	if !m.Writable {
@@ -1028,7 +1028,7 @@ func kindMark(kind string) string {
 	return "Other"
 }
 
-func sizeText(m fileMetadata) string {
+func sizeText(m rpc.WorkspaceFileMetadata) string {
 	if m.Kind == "directory" {
 		return "folder"
 	}

@@ -63,8 +63,8 @@ type fakeDaemon struct {
 }
 
 var allFeatures = map[string]int{
-	featureRunnerManagement: 1, featureMCPConfig: 1, featureAuth: 1, featureWorkspace: 1, featureTerminal: 1,
-	featureDiagnostics: 1, featureFailures: 1, featureReporting: 1, featureReceipts: 1, "history": 1, "orderedEvents": 1,
+	rpc.FeatureRunnerManagement: 1, rpc.FeatureMCPConfig: 1, rpc.FeatureAuth: 1, rpc.FeatureWorkspace: 1, rpc.FeatureTerminal: 1,
+	rpc.FeatureDiagnostics: 1, rpc.FeatureFailureRecords: 1, rpc.FeatureReporting: 1, rpc.FeatureMutationReceipts: 1, "history": 1, "orderedEvents": 1,
 }
 
 func newFakeDaemon(t *testing.T) *fakeDaemon {
@@ -72,7 +72,7 @@ func newFakeDaemon(t *testing.T) *fakeDaemon {
 		t: t,
 		caps: rpc.Capabilities{
 			Version: 1, Features: allFeatures,
-			ReceiptMethods: []string{methodThreadName, methodThreadArchive, methodThreadUnarchive, methodRemotePull, methodRemoteGC},
+			ReceiptMethods: []string{rpc.MethodThreadNameSet, rpc.MethodThreadArchive, rpc.MethodThreadUnarchive, rpc.MethodRemotePull, rpc.MethodRemoteGC},
 		},
 		statuses: []client.EndpointStatus{
 			{ID: localEndpoint, Label: "local", Kind: client.EndpointLocal, Phase: client.PhaseIdle},

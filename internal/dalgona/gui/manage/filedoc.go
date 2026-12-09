@@ -58,7 +58,7 @@ type loadedFile struct {
 
 type conflict struct {
 	path    string
-	meta    *fileMetadata
+	meta    *rpc.WorkspaceFileMetadata
 	theirs  *loadedFile
 	err     error
 	loading bool
@@ -66,7 +66,7 @@ type conflict struct {
 
 type document struct {
 	path       string
-	meta       *fileMetadata
+	meta       *rpc.WorkspaceFileMetadata
 	loaded     loadedFile
 	limit      uint64
 	kind       docKind
@@ -162,16 +162,16 @@ type pageRequest struct {
 }
 
 type filePage struct {
-	chunk readChunk
+	chunk rpc.WorkspaceReadResult
 	total uint64
 	next  uint64
 	data  []byte
 }
 
 func loadPage(h *Hub, b binding, ws string, req pageRequest) (filePage, error) {
-	var chunk readChunk
-	params := readParams{WorkspaceID: ws, Path: req.path, ExpectedRevision: req.expected, Offset: rpc.FormatDecimal(req.offset), Limit: chunkLimit}
-	if err := h.call(b, pageDeadline, methodWorkspaceRead, params, &chunk); err != nil {
+	var chunk rpc.WorkspaceReadResult
+	params := rpc.WorkspaceReadParams{WorkspaceID: ws, Path: req.path, ExpectedRevision: req.expected, Offset: rpc.FormatDecimal(req.offset), Limit: chunkLimit}
+	if err := h.call(b, pageDeadline, rpc.MethodWorkspaceRead, params, &chunk); err != nil {
 		return filePage{}, err
 	}
 	total, next, err := chunkBounds(chunk)
@@ -185,7 +185,7 @@ func loadPage(h *Hub, b binding, ws string, req pageRequest) (filePage, error) {
 	return filePage{chunk: chunk, total: total, next: next, data: data}, nil
 }
 
-func chunkBounds(c readChunk) (total, next uint64, err error) {
+func chunkBounds(c rpc.WorkspaceReadResult) (total, next uint64, err error) {
 	if total, err = rpc.ParseDecimal(c.Total); err != nil {
 		return 0, 0, err
 	}
@@ -193,7 +193,7 @@ func chunkBounds(c readChunk) (total, next uint64, err error) {
 	return total, next, err
 }
 
-func (d *document) load(f *Files, b binding, p string, m fileMetadata) {
+func (d *document) load(f *Files, b binding, p string, m rpc.WorkspaceFileMetadata) {
 	d.reset()
 	d.path, d.meta, d.loading = p, &m, true
 	epoch := d.epoch
@@ -323,7 +323,7 @@ func (d *document) matches() int {
 
 func (d *document) save(f *Files, b binding, p, expected string) {
 	data := []byte(d.text.text())
-	commitID := d.op.begin(methodWorkspaceWrite, b, true)
+	commitID := d.op.begin(rpc.MethodWorkspaceWrite, b, true)
 	l := f.lease
 	if !f.hub.workspaces.own(l) {
 		d.op.state, d.op.err = outcomeFailed, fmt.Errorf("the workspace handle on %s is gone; open the workspace again", f.target.Endpoint)
@@ -353,27 +353,27 @@ type uploadRequest struct {
 type savedResult struct {
 	path string
 	data []byte
-	meta fileMetadata
+	meta rpc.WorkspaceFileMetadata
 	err  error
 }
 
-func upload(h *Hub, b binding, ws string, req uploadRequest, data []byte) (fileMetadata, error) {
+func upload(h *Hub, b binding, ws string, req uploadRequest, data []byte) (rpc.WorkspaceFileMetadata, error) {
 	sum := sha256.Sum256(data)
-	begin := writeBegin{Stage: "begin", WorkspaceID: ws, Path: req.path, ExpectedRevision: req.expected, Total: strconv.Itoa(len(data)), Digest: hex.EncodeToString(sum[:]), OperationID: rpc.NewOperationID()}
-	var begun writeBegun
-	if err := h.call(b, decisionDeadline, methodWorkspaceWrite, begin, &begun); err != nil {
-		return fileMetadata{}, knownBeforeCommit(err)
+	begin := rpc.WorkspaceWriteBeginParams{Stage: "begin", WorkspaceID: ws, Path: req.path, ExpectedRevision: req.expected, Total: strconv.Itoa(len(data)), Digest: hex.EncodeToString(sum[:]), OperationID: rpc.NewOperationID()}
+	var begun rpc.WorkspaceWriteBeginResult
+	if err := h.call(b, decisionDeadline, rpc.MethodWorkspaceWrite, begin, &begun); err != nil {
+		return rpc.WorkspaceFileMetadata{}, knownBeforeCommit(err)
 	}
 	for offset := 0; offset < len(data); offset += chunkLimit {
 		end := min(offset+chunkLimit, len(data))
-		chunk := writeChunk{Stage: "chunk", UploadID: begun.UploadID, Offset: strconv.Itoa(offset), DataBase64: base64.StdEncoding.EncodeToString(data[offset:end])}
-		if err := h.call(b, pageDeadline, methodWorkspaceWrite, chunk, nil); err != nil {
-			_ = h.call(b, metadataDeadline, methodWorkspaceWrite, writeCommit{Stage: "abort", UploadID: begun.UploadID}, nil)
-			return fileMetadata{}, knownBeforeCommit(err)
+		chunk := rpc.WorkspaceWriteChunkParams{Stage: "chunk", UploadID: begun.UploadID, Offset: strconv.Itoa(offset), DataBase64: base64.StdEncoding.EncodeToString(data[offset:end])}
+		if err := h.call(b, pageDeadline, rpc.MethodWorkspaceWrite, chunk, nil); err != nil {
+			_ = h.call(b, metadataDeadline, rpc.MethodWorkspaceWrite, rpc.WorkspaceWriteCommitParams{Stage: "abort", UploadID: begun.UploadID}, nil)
+			return rpc.WorkspaceFileMetadata{}, knownBeforeCommit(err)
 		}
 	}
-	var res metadataResult
-	err := h.call(b, decisionDeadline, methodWorkspaceWrite, writeCommit{Stage: "commit", UploadID: begun.UploadID, OperationID: req.commitID}, &res)
+	var res rpc.WorkspaceMetadataResult
+	err := h.call(b, decisionDeadline, rpc.MethodWorkspaceWrite, rpc.WorkspaceWriteCommitParams{Stage: "commit", UploadID: begun.UploadID, OperationID: req.commitID}, &res)
 	return res.Metadata, err
 }
 
@@ -410,9 +410,9 @@ func (d *document) openConflict(f *Files, b binding, p string) {
 	ws, h := f.lease.grant.WorkspaceID, f.hub
 	f.work.spawn(func() func() {
 		theirs, err := readAll(h, b, ws, pageRequest{path: p}, editLimit)
-		var meta *fileMetadata
-		var stat fileMetadata
-		if serr := h.call(b, metadataDeadline, methodWorkspaceStat, pathParams{WorkspaceID: ws, Path: p}, &stat); serr == nil {
+		var meta *rpc.WorkspaceFileMetadata
+		var stat rpc.WorkspaceFileMetadata
+		if serr := h.call(b, metadataDeadline, rpc.MethodWorkspaceStat, rpc.WorkspacePathParams{WorkspaceID: ws, Path: p}, &stat); serr == nil {
 			meta = &stat
 		}
 		return func() {
@@ -446,14 +446,14 @@ func (d *document) adoptTheirs(f *Files, b binding, c *conflict) {
 	d.accept(*c.theirs, editLimit)
 }
 
-func (d *document) watched(f *Files, b binding, change workspaceChange) {
+func (d *document) watched(f *Files, b binding, change rpc.WorkspaceChangedNotification) {
 	if d.path == "" || path.Dir(d.path) != cleanDir(f.dir) || !touches(change, d.path) {
 		return
 	}
 	epoch, ws := d.epoch, f.lease.grant.WorkspaceID
 	f.work.spawn(func() func() {
-		var meta fileMetadata
-		err := f.hub.call(b, metadataDeadline, methodWorkspaceStat, pathParams{WorkspaceID: ws, Path: d.path}, &meta)
+		var meta rpc.WorkspaceFileMetadata
+		err := f.hub.call(b, metadataDeadline, rpc.MethodWorkspaceStat, rpc.WorkspacePathParams{WorkspaceID: ws, Path: d.path}, &meta)
 		return func() {
 			if d.epoch != epoch || err != nil || meta.Revision == d.loaded.Revision {
 				return
@@ -475,7 +475,7 @@ func cleanDir(dir string) string {
 	return dir
 }
 
-func touches(change workspaceChange, p string) bool {
+func touches(change rpc.WorkspaceChangedNotification, p string) bool {
 	return change.RescanRequired || slices.ContainsFunc(change.Paths, func(x string) bool { return x == p || x == path.Base(p) })
 }
 

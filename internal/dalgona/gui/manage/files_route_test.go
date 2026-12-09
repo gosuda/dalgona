@@ -5,6 +5,7 @@ package manage
 import (
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
@@ -20,19 +21,19 @@ type diffRouteCase struct {
 
 func checkDiffWorkspaceOpen(t *testing.T, r *rig, want diffRouteCase) {
 	t.Helper()
-	gotOpens := r.daemon.sent(methodWorkspaceOpen)
+	gotOpens := r.daemon.sent(rpc.MethodWorkspaceOpen)
 	if len(gotOpens) != want.opens+1 {
 		t.Fatalf("got %d workspace opens; want %d", len(gotOpens), want.opens+1)
 	}
-	if c := gotOpens[want.opens]; c.link.Endpoint != want.thread.Endpoint || params[workspaceOpenParams](t, c).ThreadID != want.thread.Thread {
+	if c := gotOpens[want.opens]; c.link.Endpoint != want.thread.Endpoint || params[rpc.WorkspaceOpenParams](t, c).ThreadID != want.thread.Thread {
 		t.Fatalf("workspace open on %s with %s; want %+v", c.link.Endpoint, c.params, want.thread)
 	}
 }
 
 func checkDiffWorkspaceStat(t *testing.T, r *rig, want diffRouteCase) {
 	t.Helper()
-	for _, c := range r.daemon.sent(methodWorkspaceStat)[want.stats:] {
-		if params[pathParams](t, c) == (pathParams{WorkspaceID: want.workspaceID, Path: want.file}) && c.link.Endpoint == want.thread.Endpoint {
+	for _, c := range r.daemon.sent(rpc.MethodWorkspaceStat)[want.stats:] {
+		if params[rpc.WorkspacePathParams](t, c) == (rpc.WorkspacePathParams{WorkspaceID: want.workspaceID, Path: want.file}) && c.link.Endpoint == want.thread.Endpoint {
 			return
 		}
 	}
@@ -41,12 +42,12 @@ func checkDiffWorkspaceStat(t *testing.T, r *rig, want diffRouteCase) {
 
 func checkDiffWorkspaceReads(t *testing.T, r *rig, want diffRouteCase) {
 	t.Helper()
-	gotReads := r.daemon.sent(methodWorkspaceRead)[want.reads:]
+	gotReads := r.daemon.sent(rpc.MethodWorkspaceRead)[want.reads:]
 	if len(gotReads) == 0 {
 		t.Fatal("no read of the requested file")
 	}
 	for _, c := range gotReads {
-		if p := params[readParams](t, c); p.Path != want.file || p.WorkspaceID != want.workspaceID || c.link.Endpoint != want.thread.Endpoint {
+		if p := params[rpc.WorkspaceReadParams](t, c); p.Path != want.file || p.WorkspaceID != want.workspaceID || c.link.Endpoint != want.thread.Endpoint {
 			t.Fatalf("read on endpoint %q with %+v; want %q using %q on %q", c.link.Endpoint, p, want.file, want.workspaceID, want.thread.Endpoint)
 		}
 	}
@@ -77,8 +78,8 @@ func loadDiffRouteWorkspace(t *testing.T, f *diffRouteFixture) {
 	f.waitFile(t, "remote diff file")
 	f.r.mustShow("builder: /work/remote/" + f.file)
 	checkDiffWorkspaceRoute(t, f.r, diffRouteCase{thread: f.diffThread, workspaceID: "w-1", file: f.file})
-	f.stats = len(f.r.daemon.sent(methodWorkspaceStat))
-	f.reads = len(f.r.daemon.sent(methodWorkspaceRead))
+	f.stats = len(f.r.daemon.sent(rpc.MethodWorkspaceStat))
+	f.reads = len(f.r.daemon.sent(rpc.MethodWorkspaceRead))
 }
 
 func rejectDiffRouteOutsideGrant(t *testing.T, f *diffRouteFixture) {
@@ -94,7 +95,7 @@ func rejectDiffRouteOutsideGrant(t *testing.T, f *diffRouteFixture) {
 		f.r.settle(f.p, &f.p.work)
 		f.r.mustShow(refusal.reason)
 	}
-	if len(f.r.daemon.sent(methodWorkspaceStat)) != f.stats || len(f.r.daemon.sent(methodWorkspaceRead)) != f.reads {
+	if len(f.r.daemon.sent(rpc.MethodWorkspaceStat)) != f.stats || len(f.r.daemon.sent(rpc.MethodWorkspaceRead)) != f.reads {
 		t.Fatal("a wrong-root or traversal route reached workspace stat or read")
 	}
 }
@@ -113,7 +114,7 @@ func holdDiffRouteUnsavedDraft(t *testing.T, f *diffRouteFixture) {
 	if got := f.p.doc.text.text(); got != "unsaved draft" {
 		t.Fatalf("cancel left editor text %q; want the unchanged draft", got)
 	}
-	if len(f.r.daemon.sent(methodWorkspaceStat)) != f.stats || len(f.r.daemon.sent(methodWorkspaceRead)) != f.reads {
+	if len(f.r.daemon.sent(rpc.MethodWorkspaceStat)) != f.stats || len(f.r.daemon.sent(rpc.MethodWorkspaceRead)) != f.reads {
 		t.Fatal("the cancelled file route reached workspace stat or read")
 	}
 }
@@ -123,7 +124,7 @@ func moveDiffRouteAcrossWorkspace(t *testing.T, f *diffRouteFixture) {
 	f.p.Opened(shell.Route{Panel: "files", Thread: localThread, Context: `D:\sandbox\src\notes.txt`})
 	f.r.frame(f.p)
 	f.r.mustShow("has unsaved changes")
-	if len(f.r.daemon.sent(methodWorkspaceOpen)) != 1 || len(f.r.daemon.sent(methodWorkspaceClose)) != 0 {
+	if len(f.r.daemon.sent(rpc.MethodWorkspaceOpen)) != 1 || len(f.r.daemon.sent(rpc.MethodWorkspaceClose)) != 0 {
 		t.Fatal("the workspace changed before the unsaved-file decision")
 	}
 	f.r.click(f.p, "Save changes")
@@ -150,12 +151,12 @@ func TestFilesOpenDiffRouteOnOwningWorkspace(t *testing.T) {
 	local.replace(file, "local-rev", "local diff file")
 	remote.install(r.daemon)
 	local.installAt(r.daemon, localEndpoint)
-	r.daemon.onAt(localEndpoint, methodWorkspaceOpen, func(c call) (any, error) {
-		var p workspaceOpenParams
+	r.daemon.onAt(localEndpoint, rpc.MethodWorkspaceOpen, func(c call) (any, error) {
+		var p rpc.WorkspaceOpenParams
 		if err := decodeParams(c, &p); err != nil {
 			return nil, err
 		}
-		return workspaceGrant{WorkspaceID: "local-grant", ThreadID: p.ThreadID, Root: `D:\sandbox`, PathStyle: "windows", Rights: p.Rights}, nil
+		return rpc.WorkspaceGrant{WorkspaceID: "local-grant", ThreadID: p.ThreadID, Root: `D:\sandbox`, PathStyle: "windows", Rights: p.Rights}, nil
 	})
 	p := r.panels.Files
 	waitFile := func(t *testing.T, want string) {
