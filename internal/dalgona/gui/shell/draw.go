@@ -3,9 +3,12 @@
 package shell
 
 import (
+	"image"
 	"image/color"
 
 	giofont "gioui.org/font"
+	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -44,4 +47,15 @@ func landmark(gtx layout.Context, label string, ground color.NRGBA, w layout.Wid
 	}
 	call.Add(gtx.Ops)
 	return dims
+}
+
+func drainPointerGuard(gtx layout.Context, target event.Tag, box image.Rectangle) {
+	for {
+		if _, ok := gtx.Event(pointer.Filter{Target: target, Kinds: pointer.Press | pointer.Release}); !ok {
+			break
+		}
+	}
+	stack := clip.Rect(box).Push(gtx.Ops)
+	event.Op(gtx.Ops, target)
+	stack.Pop()
 }

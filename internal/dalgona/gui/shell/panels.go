@@ -259,7 +259,7 @@ func (s *Shell) card(gtx layout.Context, f frame, spec cardSpec) {
 	origin := image.Pt((size.X-width)/2, max(clearance, (size.Y-height)/2))
 	defer op.Offset(origin).Push(gtx.Ops).Pop()
 	frameRect := image.Rect(0, 0, width, height)
-	s.drainCardGuard(gtx, frameRect)
+	drainPointerGuard(gtx, &s.panel.cardGuard, frameRect)
 	scale := s.panel.enter.Scale(gtx, f.still)
 	chrome.ScaleAround(gtx, frameRect.Size(), scale, func() {
 		chrome.PaintCard(gtx, f.theme, frameRect, chrome.Dp(gtx, theme.RadiusCard))
@@ -267,17 +267,6 @@ func (s *Shell) card(gtx layout.Context, f frame, spec cardSpec) {
 		chrome.Place(gtx, image.Pt(pad, pad+titleDims.Size.Y+gap), body)
 		chrome.Place(gtx, image.Pt(pad, pad+titleDims.Size.Y+gap+bodyDims.Size.Y+gap), footer)
 	})
-}
-
-func (s *Shell) drainCardGuard(gtx layout.Context, box image.Rectangle) {
-	for {
-		if _, ok := gtx.Event(pointer.Filter{Target: &s.panel.cardGuard, Kinds: pointer.Press | pointer.Release}); !ok {
-			break
-		}
-	}
-	stack := clip.Rect(box).Push(gtx.Ops)
-	event.Op(gtx.Ops, &s.panel.cardGuard)
-	stack.Pop()
 }
 
 func (s *Shell) cardHeader(gtx layout.Context, p theme.Palette, title string) layout.Dimensions {

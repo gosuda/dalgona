@@ -423,7 +423,7 @@ func (s *Shell) paletteCandidates(f frame) []paletteItem {
 			label:    cmd.Label,
 			detail:   cmd.Summary,
 			keywords: []string{"/" + cmd.Name, cmd.Name},
-			shortcut: shortcutOrEmpty(commandShortcuts[cmd.Name]),
+			shortcut: shortcutText(commandShortcuts[cmd.Name]),
 			reason:   reason,
 			run:      func() { s.runPaletteCommand(cmd.Name) },
 		})
@@ -431,13 +431,6 @@ func (s *Shell) paletteCandidates(f frame) []paletteItem {
 	items = append(items, s.paletteShellActions(f, hasOpen)...)
 	items = append(items, s.paletteThreads(f)...)
 	return items
-}
-
-func shortcutOrEmpty(chord string) string {
-	if chord == "" {
-		return ""
-	}
-	return shortcutText(chord)
 }
 
 func (s *Shell) runPaletteCommand(name string) {
@@ -571,7 +564,7 @@ func (s *Shell) layoutPaletteCard(gtx layout.Context, f frame) {
 	origin := image.Pt((size.X-width)/2, top)
 	defer op.Offset(origin).Push(gtx.Ops).Pop()
 	box := image.Rectangle{Max: image.Pt(width, height)}
-	s.drainPaletteGuard(gtx, box)
+	drainPointerGuard(gtx, &s.palette.guard, box)
 	scale := s.palette.enter.Scale(gtx, f.still)
 	chrome.ScaleAround(gtx, box.Size(), scale, func() {
 		chrome.PaintCard(gtx, f.theme, box, chrome.Dp(gtx, theme.RadiusCard))
@@ -586,17 +579,6 @@ func (s *Shell) layoutPaletteCard(gtx layout.Context, f frame) {
 		y += border
 		chrome.Place(gtx, image.Pt(0, y), footCall)
 	})
-}
-
-func (s *Shell) drainPaletteGuard(gtx layout.Context, box image.Rectangle) {
-	for {
-		if _, ok := gtx.Event(pointer.Filter{Target: &s.palette.guard, Kinds: pointer.Press | pointer.Release}); !ok {
-			break
-		}
-	}
-	stack := clip.Rect(box).Push(gtx.Ops)
-	event.Op(gtx.Ops, &s.palette.guard)
-	stack.Pop()
 }
 
 func (s *Shell) paletteSearchRow(gtx layout.Context, p theme.Palette) layout.Dimensions {

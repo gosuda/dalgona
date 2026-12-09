@@ -134,16 +134,7 @@ func (s *Shell) snapDrawerSlide() {
 }
 
 func (s *Shell) ToggleDrawer() {
-	if s.drawer.open {
-		s.requestCloseDrawer()
-		return
-	}
-	if s.open.Thread == "" {
-		s.notices.transient(ReasonNeedsThread, s.now)
-		return
-	}
-	tab := cmp.Or(s.drawer.lastTab, changesRoute)
-	s.openDrawerRoute(Route{Panel: tab, Thread: s.open}, nil)
+	s.toggleDrawer(nil)
 }
 
 func (s *Shell) OpenDrawer(tab string) {
@@ -213,7 +204,7 @@ func (s *Shell) terminalActive() bool {
 
 func (s *Shell) updateDrawer(gtx layout.Context) {
 	if s.drawer.toggle.Clicked(gtx) {
-		s.toggleFromButton(&s.drawer.toggle)
+		s.toggleDrawer(&s.drawer.toggle)
 		gtx.Execute(op.InvalidateCmd{})
 	}
 	if s.drawer.hide.Clicked(gtx) {
@@ -224,7 +215,7 @@ func (s *Shell) updateDrawer(gtx layout.Context) {
 	s.updateDrawerResize(gtx)
 }
 
-func (s *Shell) toggleFromButton(opener event.Tag) {
+func (s *Shell) toggleDrawer(opener event.Tag) {
 	if s.drawer.open {
 		s.requestCloseDrawer()
 		return

@@ -492,23 +492,12 @@ func (s *Shell) layoutNarrowDrawer(gtx layout.Context, f frame) {
 	s.apps.ground, s.apps.window = 0, size
 	drawerClip := clip.Rect(image.Rect(0, 0, shownW, size.Y)).Push(gtx.Ops)
 	off := op.Offset(image.Pt(shownW-drawerW, 0)).Push(gtx.Ops)
-	s.drainDrawerGuard(gtx, image.Rect(0, 0, drawerW, size.Y))
+	drainPointerGuard(gtx, &s.sidebar.guard, image.Rect(0, 0, drawerW, size.Y))
 	navGtx := gtx
 	navGtx.Constraints = layout.Exact(image.Pt(drawerW, size.Y))
 	s.navigation(navGtx, f, size.Y)
 	off.Pop()
 	drawerClip.Pop()
-}
-
-func (s *Shell) drainDrawerGuard(gtx layout.Context, box image.Rectangle) {
-	for {
-		if _, ok := gtx.Event(pointer.Filter{Target: &s.sidebar.guard, Kinds: pointer.Press | pointer.Release}); !ok {
-			break
-		}
-	}
-	stack := clip.Rect(box).Push(gtx.Ops)
-	event.Op(gtx.Ops, &s.sidebar.guard)
-	stack.Pop()
 }
 
 func (s *Shell) filterRowMatches(l lane, r laneRow, query string) bool {
