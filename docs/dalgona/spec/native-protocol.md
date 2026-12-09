@@ -35,8 +35,7 @@ The native client MUST preserve their semantics rather than infer behavior from 
 | Models | `model/list` | Qualified identifiers and `inputModalities` control selection and attachments. |
 | Settings | `config/read`, `dalgona/settings/read` | These expose defined settings, not arbitrary configuration files. |
 | Write settings | `config/value/write`, `config/batchWrite` | Batch writes are atomic and support `expectedVersion`. |
-| Existing account flows | `account/read`, `account/login/start`, `account/login/cancel`, `account/logout` | Existing OAuth support covers ChatGPT. Other flows need the new family. |
-| Existing provider inventory | `dalgona/account/providers/list` | Some providers currently advertise terminal login. |
+| Authentication | `dalgona/auth/providers`, `dalgona/auth/start`, `dalgona/auth/submit`, `dalgona/auth/status`, `dalgona/auth/cancel`, `dalgona/auth/logout` | Built-in auth transaction family specified in R09. Provider completions also emit `dalgona/auth/completed`. |
 | Skills | `skills/list` | Reads backend skills. |
 | MCP state | `mcpServerStatus/list` | `threadId` selects workspace state. Unstarted servers are absent. |
 | Execute command | `command/exec` | No thread or PTY. Output is merged and unmasked. |

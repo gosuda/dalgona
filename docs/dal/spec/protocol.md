@@ -36,7 +36,7 @@ The daemon applies the field checks of `internal/dal/textinput` before any effec
 `turn/start` and `turn/steer` check every `text` item and the `path` of every `mention`, `skill`, and `localImage` item.
 They finish these checks before they read an image or touch the thread.
 Their field reads `input[<index>].<member>`, where `<index>` counts every input item from zero.
-`review/start` checks `target.title` and `target.instructions`, `thread/name/set` checks `name`, and `account/login/start` checks `apiKey`.
+`review/start` checks `target.title` and `target.instructions`, `thread/name/set` checks `name`, and `dalgona/auth/submit` checks `response.value`.
 `dalgona/keywords/match` checks `text` against its byte limit.
 `Thread.Submit` repeats the check on its whole input for callers outside the protocol.
 
@@ -69,13 +69,14 @@ A string anywhere inside an object or array location reports the field of that l
 |`review/start`|`target.title`, `target.instructions`|
 |`config/value/write`|`value`|
 |`config/batchWrite`|`edits[i].value`|
-|`account/login/start`|`apiKey`|
+|`dalgona/auth/submit`|`response.value`|
 |`dalgona/keywords/match`|`text`|
 |`dalgona/script/run`|`entry`, `source`, `cwd`, `args`|
 |`dalgona/daltoki/draft/edit`|`title`, `body`|
 
 Each location rejects NUL with `disallowed_control`.
-`apiKey` also rejects a line break with `line_break_not_allowed`.
+`response.value` also rejects a line break with `line_break_not_allowed`.
+The `dalgona/auth/submit` `response.value` limit is 16 KiB, and `apiKey` submissions cap at 4096 bytes.
 The `dalgona/keywords/match` `text` limit is 64 KiB. Every other location uses the 16 MiB line limit.
 
 Accepted free text MUST preserve its decoded Unicode scalar sequence.
@@ -151,11 +152,12 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 | `config/value/write {keyPath, value}` | Writes `settings.toml` through `Host.WriteSettings`, which applies the value to the running host at once. Codex keys `approval_policy`, `sandbox_mode`, and `model_reasoning_effort` map to `approval`, `sandbox`, and `reasoning`. Direct keys `model`, `approval`, `sandbox`, and `reasoning` pass through with the same value checks. A `model` value that is not `<provider>/<model>` MUST give `-32602` `model id must be <provider>/<model>`. A non-empty `model_reasoning_effort` or `reasoning` value outside `low`, `medium`, `high`, `xhigh`, `max` MUST give `-32602` `unsupported model_reasoning_effort <value>`. A `model_reasoning_effort` or `reasoning` value outside the current model's declared levels MUST give `-32602` `unsupported reasoning effort: <value>`. The interactive keys of `dalgona/settings/read` pass through the same checks. Other keys give `-32602`. `version` is the SHA-256 of the written file. |
 | `config/batchWrite {edits: [{keyPath, value, mergeStrategy}], filePath?, expectedVersion?, reloadUserConfig?}` | Applies every edit through `Host.WriteSettings`, or none when one edit is invalid. The server MUST check each `model_reasoning_effort` or `reasoning` edit against the declared levels of the model that the batch sets. When the batch sets no model, the server MUST use the current model. A value outside those levels MUST give `-32602` `unsupported reasoning effort: <value>`. `mergeStrategy` MUST be `replace` or `upsert`, and each edit sets its key. `filePath`, when set, MUST equal the settings path. `expectedVersion`, when set, MUST equal the SHA-256 of the current file, or the server answers `-32600`. `reloadUserConfig` has no effect. Result `{filePath, status: "ok", version}`. |
 | `dalgona/settings/read {}` | `{settings: [{key, value, defaultValue, options}]}`. `dalgona` MUST list seven settings in this order: `approval`, `verbosity`, `theme`, `icons`, `statusHide`, `editReview`, `notifications`. `dal` MUST list the same order without `editReview`. Writes use the same keys with `config/batchWrite`. |
-| `account/read` | `chatgpt` when a ChatGPT OAuth credential exists, else `apiKey` when any credential exists, else `null`. `requiresOpenaiAuth` is `false`. |
-| `account/login/start {type, apiKey?, provider?}` | `apiKey` checks the key with the model list of `provider` and stores the key only when the provider accepts it. A runner service MUST store the key without a check. The server MUST NOT trim or change the key. A key that contains white space MUST give `-32602` `the API key must not contain white space`. A rejected key gives `-32602` `<provider> did not accept the API key; it was not saved` and changes no stored credential. `chatgpt` and `chatgptDeviceCode` run the ChatGPT OAuth flow and send `account/login/completed`. Other OAuth providers MUST log in through the terminal (`<product> login <provider>`). |
-| `account/login/cancel {loginId}` | `{status: canceled|notFound}`. |
-| `account/logout {provider?}` | `{}`. Without `provider`, exactly one credential MUST exist. |
-| `dalgona/account/providers/list {}` | `{providers: [{id, login, signedIn}]}`, sorted by `id`. `login` is `apiKey` for the API-key providers and the runner services. It is `browser` for `chatgpt` and `hybrid` for a provider in both lists. It is `terminal` for the other OAuth providers. |
+| `dalgona/auth/providers {threadId?}` | `{targets: [{target, displayName, signedIn, accountLabel?, flows, unavailableReason?}]}`. Lists provider targets sorted by id, plus any product-supplied targets. Each descriptor advertises only the flows valid in this environment. |
+| `dalgona/auth/start {target, flow, callbackMode?, operationId}` | `AuthStatus` (`{transactionId, target, state, challenge?, error?, expiresAt}`). Starts an auth transaction for `apiKey`, `browserCallback`, `manualCode`, `deviceCode`, or `cursorDeepLink`. `operationId` MUST be a canonical UUIDv7. Stored operation receipts scrub `challenge`. |
+| `dalgona/auth/submit {transactionId, response, operationId}` | `AuthStatus`. Submits an `apiKey` value or a `manualCode` `redirectUrl` or `authorizationCode`. API keys are verified against the provider model list (runner services are stored unchecked) and stored verbatim without trimming. A rejected key returns `state: "failed"` with `<provider> did not accept the API key; it was not saved` and changes no stored credential. |
+| `dalgona/auth/status {transactionId}` | `AuthStatus` for a transaction owned by this connection. |
+| `dalgona/auth/cancel {transactionId}` | `{status: cancelled|completed|notFound}`. Cancels a live transaction owned by this connection. |
+| `dalgona/auth/logout {target, operationId}` | `{signedIn: false}`. Removes stored credentials for `target`. |
 | `skills/list` | One entry with the host skills. `dal` returns `{"data":[]}`. |
 | `mcpServerStatus/list {cursor?, limit?, serverName?, threadId?}` | `{data: [{name, authStatus, tools, resources, resourceTemplates, runtimeStatus, toolsError?}], nextCursor?}`. `limit` defaults to 100 and MUST be at most 1000. `threadId` selects the workspace of that thread. Tool names drop the `<server>__` prefix. |
 | `command/exec {command, cwd?, env?, timeoutMs?, disableTimeout?, outputBytesCap?, disableOutputCap?, processId?, streamStdoutStderr?, sandboxPolicy?}` | `{exitCode, stdout, stderr}`, where `stderr` is empty and stdout and stderr arrive merged. A `command/exec` call has no thread. The server MUST run the command under the host's configured sandbox setting and MUST NOT ask for approval. `command[0]` MUST be non-empty. `command` elements and `sandboxPolicy.type` (when present) MUST be non-null strings. `command`, `cwd`, `processId`, and `env` keys and values MUST NOT contain NUL bytes (`-32602`). `env` names MUST NOT be empty or contain `=`. `processId` MUST NOT exceed 128 bytes. `cwd` MUST be absolute when set. `sandboxPolicy` MUST reject `externalSandbox` with `-32602` `unsupported sandboxPolicy externalSandbox`. An absent `sandboxPolicy.type` MUST give `-32602` `sandboxPolicy needs type`. All other sandbox policies MUST follow the host's configured sandbox setting. `timeoutMs` defaults to 600000, MUST NOT be negative, MUST NOT exceed 9223372036854, and a timeout gives exit code 124. `outputBytesCap` defaults to 1 MiB and outside 1 to 67108864 MUST give `-32602` `outputBytesCap must be from 1 to 67108864`. At most 16 commands MAY run on one connection (`-32602` `too many running commands`). Anonymous server-generated execution IDs MUST stay isolated from `command/exec/terminate` `processId` lookups. With `streamStdoutStderr`, `processId` MUST be set. Each `command/exec/outputDelta` notification MUST hold at most 1 MiB before the final reply. Without `streamStdoutStderr`, a buffered response at or above the 16 MiB line limit MUST fail with `-32014` `limit_exceeded`. That limit error MUST keep the connection open. Request cancellation via `$/cancelRequest` MUST stop the command and give `-32019` `cancelled`. Connection shutdown MUST cancel and drain running commands before returning. `tty`, `streamStdin` and `size` are not supported. |
@@ -177,7 +179,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 
 `thread/revert`, `thread/fork`, `turn/start`, and `dalgona/thread/leaf/set` require an idle thread. A running thread MUST give `-32600` `thread <id> is running`.
 
-A client MUST handle `account/login/completed` as follows. On `success` true, it MUST close the login panel, show `Signed in to <provider>`, and request `model/list` again. On `success` false, it MUST keep the panel open and show `error` beside the key field. A client MUST NOT promise that a turn resumes after a login.
+A client MUST handle `dalgona/auth/completed` (`{transactionId, target, provider, state, success, error?}`) as follows. On `success` true, it MUST close the login panel, show `Signed in to <provider>`, and request `model/list` again. On `state` `failed`, it MUST keep the panel open and show `error` beside the active flow. A client MUST NOT promise that a turn resumes after a login.
 
 A product MAY add methods. Built-in methods take precedence over added methods. A product MAY run an archive hook on an idle thread. The hook MUST run after `Host.Archive` journals `thread.archived`. If the hook fails, the server MUST unarchive the thread. The server MUST return error `-32603` with the message `archive hook: <cause>`.
 

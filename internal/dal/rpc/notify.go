@@ -208,15 +208,6 @@ func (p ToolRequestUserInputOption) Encode(o *Writer) {
 	o.Close()
 }
 
-func (n AccountLoginCompletedNotification) Encode(o *Writer) {
-	o.Open()
-	o.OptStr("loginId", n.LoginID)
-	o.Bool("success", n.Success)
-	o.OptStr("error", n.Error)
-	o.OptStr("provider", n.Provider)
-	o.Close()
-}
-
 func (n ChildSpawnedNotification) Encode(o *Writer) {
 	o.Open()
 	o.Str("threadId", n.ThreadID)

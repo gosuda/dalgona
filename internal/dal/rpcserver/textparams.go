@@ -23,7 +23,6 @@ type textExtractor func(params jsontext.Value) ([]textinput.Item, error)
 
 var (
 	directTextPolicy     = textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: frameBytes}}
-	apiKeyTextPolicy     = textinput.Policy{Lines: textinput.SingleLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: frameBytes}}
 	authSubmitTextPolicy = textinput.Policy{Lines: textinput.SingleLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: pastedLimit}}
 	keywordTextPolicy    = textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: maxKeywordText}}
 )
@@ -36,7 +35,6 @@ var methodTexts = map[string]textExtractor{
 	"review/start":               directTexts("target.title", "target.instructions"),
 	"config/value/write":         directTexts("value"),
 	"config/batchWrite":          directTexts("edits[].value"),
-	"account/login/start":        locatedTexts(textLocation{path: "apiKey", policy: apiKeyTextPolicy}),
 	rpc.MethodAuthSubmit:         locatedTexts(textLocation{path: "response.value", policy: authSubmitTextPolicy}),
 	"dalgona/keywords/match":     locatedTexts(textLocation{path: "text", policy: keywordTextPolicy}),
 	"dalgona/script/run":         directTexts("entry", "source", "cwd", "args"),

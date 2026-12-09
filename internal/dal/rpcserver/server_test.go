@@ -261,18 +261,36 @@ func checkExecItems(t *testing.T, log turnLog) {
 	expect(t, log.usage, "thread/tokenUsage/updated", log.usage)
 }
 
+func providerSignedIn(t *testing.T, c *wireClient, id string) bool {
+	t.Helper()
+	var list rpc.AuthProvidersResponse
+	c.ok(rpc.MethodAuthProviders, map[string]any{}, &list)
+	for _, item := range list.Targets {
+		if item.Target.Kind == rpc.AuthKindProvider && item.Target.ID == id {
+			return item.SignedIn
+		}
+	}
+	t.Fatalf("provider %s missing from %+v", id, list.Targets)
+	return false
+}
+
 func checkAccount(t *testing.T, c *wireClient) {
 	t.Helper()
-	var account rpc.AccountReadResponse
-	c.ok("account/read", map[string]any{}, &account)
-	expect(t, account.Account == nil, "account before login", account.Account)
-	c.ok("account/login/start", map[string]any{"type": "apiKey", "apiKey": "sk-test"}, nil)
-	c.ok("account/read", map[string]any{}, &account)
-	expect(t, account.Account != nil && account.Account.Type == "apiKey", "account after login", account.Account)
-	c.ok("account/logout", map[string]any{}, nil)
-	var cancelled rpc.CancelLoginAccountResponse
-	c.ok("account/login/cancel", map[string]any{"loginId": "none"}, &cancelled)
-	expect(t, cancelled.Status == "notFound", "unknown login cancel", cancelled)
+	expect(t, !providerSignedIn(t, c, "openai"), "openai signed in before login", true)
+	tx := startAPIKeyLogin(t, c, "openai")
+	status := submitAPIKeyLogin(t, c, tx.TransactionID, "sk-test")
+	expect(t, status.State == rpc.AuthStateSucceeded, "apiKey login status", status)
+	c.await(rpc.MethodAuthCompleted, nil)
+	expect(t, providerSignedIn(t, c, "openai"), "openai signed in after login", false)
+	var loggedOut rpc.AuthLogoutResponse
+	c.ok(rpc.MethodAuthLogout, rpc.AuthTargetParams{
+		Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"},
+		OperationID: rpc.NewOperationID(),
+	}, &loggedOut)
+	expect(t, !loggedOut.SignedIn && !providerSignedIn(t, c, "openai"), "openai after logout", loggedOut)
+	var cancelled rpc.AuthCancelResponse
+	c.ok(rpc.MethodAuthCancel, rpc.AuthTransactionParams{TransactionID: "none"}, &cancelled)
+	expect(t, cancelled.Status == rpc.AuthCancelNotFound, "unknown login cancel", cancelled)
 }
 
 func TestServeArchiveHookRunsOnlyForIdleThreads(t *testing.T) {
@@ -312,14 +330,25 @@ func TestServeDeviceLoginReportsCodeAndURL(t *testing.T) {
 	}
 	r := newRig(t, config.ApprovalAuto)
 	c := r.connectWith(ServeOptions{ProviderLookup: lookup})
-	var login rpc.LoginAccountResponse
-	c.ok("account/login/start", map[string]any{"type": "chatgptDeviceCode"}, &login)
-	expect(t, login.Type == "chatgptDeviceCode" && login.UserCode == "ABCD-1234" && login.VerificationURL == "https://auth.example/verify", "device login", login)
-	var cancelled rpc.CancelLoginAccountResponse
-	c.ok("account/login/cancel", map[string]any{"loginId": login.LoginID}, &cancelled)
-	expect(t, cancelled.Status == "canceled", "login cancel", cancelled)
-	completed := c.await("account/login/completed", nil)
-	expect(t, fieldOf(t, completed.Params, "success") == "false" && fieldOf(t, completed.Params, "loginId") == login.LoginID, "login completed", string(completed.Params))
+	var login rpc.AuthStatus
+	c.ok(rpc.MethodAuthStart, rpc.AuthStartParams{
+		Target:       rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "chatgpt"},
+		Flow:         rpc.AuthFlowDeviceCode,
+		CallbackMode: rpc.AuthCallbackDevice,
+		OperationID:  rpc.NewOperationID(),
+	}, &login)
+	expect(t, login.State == rpc.AuthStateWaiting && login.Challenge != nil, "device login state", login)
+	expect(t, login.Challenge.Kind == rpc.AuthFlowDeviceCode && login.Challenge.UserCode == "ABCD-1234" && login.Challenge.VerificationURL == "https://auth.example/verify", "device login challenge", login.Challenge)
+	var cancelled rpc.AuthCancelResponse
+	c.ok(rpc.MethodAuthCancel, rpc.AuthTransactionParams{TransactionID: login.TransactionID}, &cancelled)
+	expect(t, cancelled.Status == rpc.AuthCancelCancelled, "login cancel", cancelled)
+	assertAuthCompleted(t, c, rpc.AuthCompletedNotification{
+		TransactionID: login.TransactionID,
+		Target:        rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "chatgpt"},
+		Provider:      "chatgpt",
+		State:         rpc.AuthStateCancelled,
+		Success:       false,
+	})
 }
 
 func TestServeQualifiesBareCodexModel(t *testing.T) {
@@ -548,17 +577,21 @@ func TestBuiltInMethodTakesPrecedenceOverExtension(t *testing.T) {
 	}
 }
 
-func TestLogoutWithoutProviderNeedsExactlyOneCredential(t *testing.T) {
+func TestLogoutRequiresTargetAndLeavesCredentialsUnchanged(t *testing.T) {
 	r := newRig(t, config.ApprovalYolo)
 	c := r.connect()
-	c.fails("account/logout", map[string]any{}, rpc.CodeInvalidParams, "account/logout needs a provider")
+	c.fails(rpc.MethodAuthLogout, map[string]any{"operationId": rpc.NewOperationID()}, rpc.CodeInvalidParams, "target is required")
 	if err := r.cfg.Auth.SetAPIKey("openai", "sk-one"); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.cfg.Auth.SetAPIKey("anthropic", "sk-two"); err != nil {
 		t.Fatal(err)
 	}
-	c.fails("account/logout", map[string]any{}, rpc.CodeInvalidParams, "account/logout needs a provider")
+	c.fails(rpc.MethodAuthLogout, map[string]any{"operationId": rpc.NewOperationID()}, rpc.CodeInvalidParams, "target is required")
+	c.fails(rpc.MethodAuthLogout, rpc.AuthTargetParams{
+		Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "unknown"},
+		OperationID: rpc.NewOperationID(),
+	}, rpc.CodeInvalidParams, "unknown provider unknown; known providers: "+strings.Join(providerTargetIDs(), ", "))
 	var ids []string
 	for _, entry := range r.cfg.Auth.Entries() {
 		ids = append(ids, entry.ID)
@@ -584,11 +617,11 @@ func TestInitializeIgnoresClientHomeAndInitializedIsSilent(t *testing.T) {
 	before := len(c.arrivals)
 	c.mu.Unlock()
 	c.send(message{Method: "initialized"})
-	c.ok("account/read", map[string]any{}, nil)
+	c.ok(rpc.MethodAuthProviders, map[string]any{}, nil)
 	c.mu.Lock()
 	after := slices.Clone(c.arrivals[before:])
 	c.mu.Unlock()
 	if len(after) != 1 || after[0].Method != "" || after[0].Error != nil {
-		t.Fatalf("messages after initialized %+v, want only the account/read response", after)
+		t.Fatalf("messages after initialized %+v, want only the dalgona/auth/providers response", after)
 	}
 }

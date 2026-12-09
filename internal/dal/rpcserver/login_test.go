@@ -3,6 +3,7 @@ package rpcserver
 import (
 	"bytes"
 	"context"
+	json "encoding/json/v2"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -53,19 +54,71 @@ func readAuthFile(t *testing.T, home string) []byte {
 	return raw
 }
 
+func startAPIKeyLogin(t *testing.T, c *wireClient, provider string) rpc.AuthStatus {
+	t.Helper()
+	var status rpc.AuthStatus
+	c.ok(rpc.MethodAuthStart, rpc.AuthStartParams{
+		Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: provider},
+		Flow:        rpc.AuthFlowAPIKey,
+		OperationID: rpc.NewOperationID(),
+	}, &status)
+	if status.State != rpc.AuthStateAwaitingInput || status.Challenge == nil || status.Challenge.Kind != rpc.AuthFlowAPIKey {
+		t.Fatalf("start %s = %+v, want awaitingInput apiKey challenge", provider, status)
+	}
+	return status
+}
+
+func submitAPIKeyLogin(t *testing.T, c *wireClient, txID, key string) rpc.AuthStatus {
+	t.Helper()
+	var status rpc.AuthStatus
+	c.ok(rpc.MethodAuthSubmit, rpc.AuthSubmitParams{
+		TransactionID: txID,
+		Response:      rpc.AuthResponse{Kind: rpc.AuthResponseAPIKey, Value: key},
+		OperationID:   rpc.NewOperationID(),
+	}, &status)
+	return status
+}
+
+func assertAuthCompleted(t *testing.T, c *wireClient, want rpc.AuthCompletedNotification) {
+	t.Helper()
+	note := c.await(rpc.MethodAuthCompleted, nil)
+	var got rpc.AuthCompletedNotification
+	if err := json.Unmarshal(note.Params, &got); err != nil {
+		t.Fatalf("decode %s: %v", note.Params, err)
+	}
+	if got != want {
+		t.Fatalf("auth completed = %+v, want %+v", got, want)
+	}
+}
+
 func TestAPIKeyLoginVerifiesBeforeSaving(t *testing.T) {
 	r := newRig(t, config.ApprovalAuto)
 	c := r.connect()
 	before := readAuthFile(t, r.home)
-	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": "rejected-key"}, -32602, rejectedText)
-	failed := c.await("account/login/completed", nil)
-	expect(t, fieldOf(t, failed.Params, "success") == "false" && fieldOf(t, failed.Params, "provider") == "openai" && fieldOf(t, failed.Params, "error") == rejectedText, "failed login notice", string(failed.Params))
+	first := startAPIKeyLogin(t, c, "openai")
+	failed := submitAPIKeyLogin(t, c, first.TransactionID, "rejected-key")
+	expect(t, failed.State == rpc.AuthStateFailed && failed.Error == rejectedText, "failed login status", failed)
+	assertAuthCompleted(t, c, rpc.AuthCompletedNotification{
+		TransactionID: first.TransactionID,
+		Target:        rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"},
+		Provider:      "openai",
+		State:         rpc.AuthStateFailed,
+		Success:       false,
+		Error:         rejectedText,
+	})
 	if !bytes.Equal(readAuthFile(t, r.home), before) {
 		t.Fatal("a rejected API key changed auth.json")
 	}
-	c.ok("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": loginKeyText}, nil)
-	done := c.await("account/login/completed", nil)
-	expect(t, fieldOf(t, done.Params, "success") == "true" && fieldOf(t, done.Params, "provider") == "openai", "accepted login notice", string(done.Params))
+	second := startAPIKeyLogin(t, c, "openai")
+	accepted := submitAPIKeyLogin(t, c, second.TransactionID, loginKeyText)
+	expect(t, accepted.State == rpc.AuthStateSucceeded, "accepted login status", accepted)
+	assertAuthCompleted(t, c, rpc.AuthCompletedNotification{
+		TransactionID: second.TransactionID,
+		Target:        rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"},
+		Provider:      "openai",
+		State:         rpc.AuthStateSucceeded,
+		Success:       true,
+	})
 	if !bytes.Contains(readAuthFile(t, r.home), []byte(loginKeyText)) {
 		t.Fatal("an accepted API key was not stored")
 	}
@@ -74,7 +127,18 @@ func TestAPIKeyLoginVerifiesBeforeSaving(t *testing.T) {
 func TestAPIKeyLoginRefusesProviderWithoutAdapter(t *testing.T) {
 	r := newRig(t, config.ApprovalAuto)
 	c := r.connect()
-	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "anthropic", "apiKey": loginKeyText}, -32602, "anthropic did not accept the API key; it was not saved")
+	tx := startAPIKeyLogin(t, c, "anthropic")
+	status := submitAPIKeyLogin(t, c, tx.TransactionID, loginKeyText)
+	const wantErr = "anthropic did not accept the API key; it was not saved"
+	expect(t, status.State == rpc.AuthStateFailed && status.Error == wantErr, "missing adapter login status", status)
+	assertAuthCompleted(t, c, rpc.AuthCompletedNotification{
+		TransactionID: tx.TransactionID,
+		Target:        rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "anthropic"},
+		Provider:      "anthropic",
+		State:         rpc.AuthStateFailed,
+		Success:       false,
+		Error:         wantErr,
+	})
 	if bytes.Contains(readAuthFile(t, r.home), []byte(loginKeyText)) {
 		t.Fatal("a key for a provider with no adapter was stored")
 	}
@@ -88,9 +152,16 @@ func TestRunnerServiceKeyIsStoredUnchecked(t *testing.T) {
 	}
 	reopen(t, r)
 	c := r.connect()
-	c.ok("account/login/start", map[string]any{"type": "apiKey", "provider": "cloudflare", "apiKey": loginKeyText}, nil)
-	done := c.await("account/login/completed", nil)
-	expect(t, fieldOf(t, done.Params, "success") == "true" && fieldOf(t, done.Params, "provider") == "cloudflare", "runner service login notice", string(done.Params))
+	tx := startAPIKeyLogin(t, c, "cloudflare")
+	status := submitAPIKeyLogin(t, c, tx.TransactionID, loginKeyText)
+	expect(t, status.State == rpc.AuthStateSucceeded, "runner service login status", status)
+	assertAuthCompleted(t, c, rpc.AuthCompletedNotification{
+		TransactionID: tx.TransactionID,
+		Target:        rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cloudflare"},
+		Provider:      "cloudflare",
+		State:         rpc.AuthStateSucceeded,
+		Success:       true,
+	})
 	if !bytes.Contains(readAuthFile(t, r.home), []byte(loginKeyText)) {
 		t.Fatal("a runner service key was not stored")
 	}
@@ -109,14 +180,28 @@ func (refusingProvider) Models(context.Context) ([]model.Model, error) {
 func TestAPIKeyLoginRejectsMalformedInput(t *testing.T) {
 	r := newRig(t, config.ApprovalAuto)
 	c := r.connect()
-	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": "   "}, -32602, "provider openai needs an apiKey")
-	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": "\u3000"}, -32602, "provider openai needs an apiKey")
-	for _, key := range []string{"sk a b", " " + loginKeyText, loginKeyText + " ", loginKeyText + "\t", "\u3000" + loginKeyText} {
-		c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": key}, -32602, "the API key must not contain white space")
+	c.fails(rpc.MethodAuthStart, rpc.AuthStartParams{
+		Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cursor"},
+		Flow:        rpc.AuthFlowAPIKey,
+		OperationID: rpc.NewOperationID(),
+	}, rpc.CodeInvalidParams, "Cursor does not offer the apiKey flow here; choose one of: cursorDeepLink")
+	tx := startAPIKeyLogin(t, c, "openai")
+	bad := []struct {
+		key     string
+		message string
+	}{
+		{"", "response.value is empty; paste the full value"},
+		{"sk-\x00x", "invalid text: response.value: disallowed_control"},
+		{"sk-a\nb", "invalid text: response.value: line_break_not_allowed"},
+		{strings.Repeat("a", apiKeyLimit+1), "invalid text: response.value: text_too_large"},
 	}
-	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "cloudflare", "apiKey": loginKeyText + " "}, -32602, "the API key must not contain white space")
-	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "cursor", "apiKey": "sk-x"}, -32602, "provider cursor does not take an API key")
-	c.fails("account/login/start", map[string]any{"type": "apiKey", "provider": "cloudflare", "apiKey": "sk-\x00x"}, -32602, "invalid text: apiKey: disallowed_control")
+	for _, tc := range bad {
+		c.fails(rpc.MethodAuthSubmit, rpc.AuthSubmitParams{
+			TransactionID: tx.TransactionID,
+			Response:      rpc.AuthResponse{Kind: rpc.AuthResponseAPIKey, Value: tc.key},
+			OperationID:   rpc.NewOperationID(),
+		}, rpc.CodeInvalidParams, tc.message)
+	}
 	if stored := readAuthFile(t, r.home); bytes.Contains(stored, []byte("sk-")) {
 		t.Fatalf("a refused key reached the credential store: %s", stored)
 	}
@@ -129,8 +214,10 @@ func TestAPIKeyNeverReachesLogsJournalOrModel(t *testing.T) {
 	r.cfg.Logger = logger
 	reopen(t, r)
 	c := r.connectWith(ServeOptions{Logger: logger})
-	c.ok("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": loginKeyText}, nil)
-	c.await("account/login/completed", nil)
+	tx := startAPIKeyLogin(t, c, "openai")
+	status := submitAPIKeyLogin(t, c, tx.TransactionID, loginKeyText)
+	expect(t, status.State == rpc.AuthStateSucceeded, "apiKey login status", status)
+	c.await(rpc.MethodAuthCompleted, nil)
 	var started rpc.ThreadStartResponse
 	c.ok("thread/start", map[string]any{"cwd": r.cwd, "model": "gpt-test"}, &started)
 	c.await("thread/started", nil)
@@ -190,37 +277,50 @@ func assertKeyAbsentFromHome(t *testing.T, r *rig) {
 	}
 }
 
-func TestOAuthLoginNamesProduct(t *testing.T) {
+func TestAuthProvidersListFlowsAndSignedIn(t *testing.T) {
 	r := newRig(t, config.ApprovalAuto)
-	r.cfg.Config.Product = config.ProductDalgona
-	reopen(t, r)
-	c := r.connect()
-	c.fails("account/login/start", map[string]any{"type": "cursor"}, -32602, "login for cursor runs in the terminal: dalgona login cursor")
-	c.fails("account/login/start", map[string]any{"type": "copilot"}, -32602, "login for copilot runs in the terminal: dalgona login copilot")
-}
-
-func TestAccountProvidersListLoginModes(t *testing.T) {
-	r := newRig(t, config.ApprovalAuto)
-	c := r.connect()
-	c.ok("account/login/start", map[string]any{"type": "apiKey", "provider": "openai", "apiKey": loginKeyText}, nil)
-	c.await("account/login/completed", nil)
-	var list rpc.AccountProvidersResponse
-	c.ok("dalgona/account/providers/list", map[string]any{}, &list)
-	modes := map[string]string{}
+	c := r.connectWith(ServeOptions{Auth: NewAuthService(AuthServiceOptions{Loopback: true})})
+	tx := startAPIKeyLogin(t, c, "openai")
+	submitAPIKeyLogin(t, c, tx.TransactionID, loginKeyText)
+	c.await(rpc.MethodAuthCompleted, nil)
+	var list rpc.AuthProvidersResponse
+	c.ok(rpc.MethodAuthProviders, map[string]any{}, &list)
+	flows := map[string][]string{}
 	signedIn := map[string]bool{}
-	for _, provider := range list.Providers {
-		modes[provider.ID] = provider.Login
-		signedIn[provider.ID] = provider.SignedIn
+	for _, item := range list.Targets {
+		flows[item.Target.ID] = item.Flows
+		signedIn[item.Target.ID] = item.SignedIn
 	}
-	want := map[string]string{
-		"anthropic": "hybrid", "google": "apiKey", "openai": "apiKey", "openrouter": "apiKey",
-		"chatgpt": "browser", "antigravity": "terminal", "copilot": "terminal", "cursor": "terminal", "devin": "terminal",
-		"cloudflare": "apiKey", "sandbox0": "apiKey", "sprites": "apiKey",
+	want := map[string][]string{
+		"anthropic":   {rpc.AuthFlowAPIKey, rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode},
+		"antigravity": {rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode},
+		"chatgpt":     {rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode, rpc.AuthFlowDeviceCode},
+		"cloudflare":  {rpc.AuthFlowAPIKey},
+		"copilot":     {rpc.AuthFlowDeviceCode},
+		"cursor":      {rpc.AuthFlowCursorDeepLink},
+		"devin":       {rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode},
+		"google":      {rpc.AuthFlowAPIKey},
+		"openai":      {rpc.AuthFlowAPIKey},
+		"openrouter":  {rpc.AuthFlowAPIKey},
+		"sandbox0":    {rpc.AuthFlowAPIKey},
+		"sprites":     {rpc.AuthFlowAPIKey},
 	}
-	if !reflect.DeepEqual(modes, want) {
-		t.Fatalf("login modes = %v, want %v", modes, want)
+	if !reflect.DeepEqual(flows, want) {
+		t.Fatalf("flows = %v, want %v", flows, want)
 	}
 	if !signedIn["openai"] || signedIn["anthropic"] {
 		t.Fatalf("signed in = %v, want openai only", signedIn)
+	}
+}
+
+func TestAuthProvidersOmitsBrowserCallbackWithoutLoopback(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	c := r.connectWith(ServeOptions{Auth: NewAuthService(AuthServiceOptions{Loopback: false})})
+	var list rpc.AuthProvidersResponse
+	c.ok(rpc.MethodAuthProviders, map[string]any{}, &list)
+	for _, item := range list.Targets {
+		if slices.Contains(item.Flows, rpc.AuthFlowBrowserCallback) {
+			t.Fatalf("provider %s offered browserCallback without loopback: %v", item.Target.ID, item.Flows)
+		}
 	}
 }

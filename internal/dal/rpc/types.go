@@ -8,7 +8,6 @@ type (
 	}
 	ModelListParams            struct{}
 	ConfigReadParams           struct{}
-	AccountReadParams          struct{}
 	DalgonaKeywordsListParams  struct{}
 	DalgonaAdvisorStatusParams struct {
 		ThreadID string `json:"threadId"`
@@ -202,25 +201,6 @@ type (
 		Status   string `json:"status"`
 		Version  string `json:"version"`
 	}
-	Account struct {
-		Type     string `json:"type"`
-		Email    string `json:"email,omitzero"`
-		PlanType string `json:"planType,omitzero"`
-	}
-	AccountReadResponse struct {
-		Account            *Account `json:"account"`
-		RequiresOpenaiAuth bool     `json:"requiresOpenaiAuth"`
-	}
-	LoginAccountResponse struct {
-		Type            string `json:"type"`
-		LoginID         string `json:"loginId,omitzero"`
-		AuthURL         string `json:"authUrl,omitzero"`
-		VerificationURL string `json:"verificationUrl,omitzero"`
-		UserCode        string `json:"userCode,omitzero"`
-	}
-	CancelLoginAccountResponse struct {
-		Status string `json:"status"`
-	}
 	SkillsListResponse struct {
 		Data []SkillsListEntry `json:"data"`
 	}
@@ -405,12 +385,6 @@ type (
 	}
 	ToolRequestUserInputAnswer struct {
 		Answers []string `json:"answers"`
-	}
-	AccountLoginCompletedNotification struct {
-		LoginID  string `json:"loginId,omitzero"`
-		Success  bool   `json:"success"`
-		Error    string `json:"error,omitzero"`
-		Provider string `json:"provider,omitzero"`
 	}
 	ChildSpawnedNotification struct {
 		ThreadID string `json:"threadId"`

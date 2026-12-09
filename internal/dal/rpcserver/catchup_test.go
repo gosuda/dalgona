@@ -27,7 +27,7 @@ func TestCatchUpSettlesReplayedApproval(t *testing.T) {
 	}
 	s := &server{
 		host: r.host, log: slog.New(slog.DiscardHandler),
-		watches: map[string]*watch{}, pending: map[string]context.CancelFunc{}, logins: map[string]context.CancelFunc{},
+		watches: map[string]*watch{}, pending: map[string]context.CancelFunc{},
 	}
 	left, right := net.Pipe()
 	t.Cleanup(func() { _ = right.Close() })

@@ -216,40 +216,6 @@ func (r ConfigWriteResponse) Encode(o *Writer) {
 	o.Close()
 }
 
-func (r AccountReadResponse) Encode(o *Writer) {
-	o.Open()
-	o.Key("account")
-	if r.Account == nil {
-		o.Null()
-	} else {
-		o.Open()
-		o.Str("type", r.Account.Type)
-		if r.Account.Type == "chatgpt" {
-			o.Str("email", r.Account.Email)
-			o.Str("planType", r.Account.PlanType)
-		}
-		o.Close()
-	}
-	o.Bool("requiresOpenaiAuth", r.RequiresOpenaiAuth)
-	o.Close()
-}
-
-func (r LoginAccountResponse) Encode(o *Writer) {
-	o.Open()
-	o.Str("type", r.Type)
-	o.OptStr("loginId", r.LoginID)
-	o.OptStr("authUrl", r.AuthURL)
-	o.OptStr("verificationUrl", r.VerificationURL)
-	o.OptStr("userCode", r.UserCode)
-	o.Close()
-}
-
-func (r CancelLoginAccountResponse) Encode(o *Writer) {
-	o.Open()
-	o.Str("status", r.Status)
-	o.Close()
-}
-
 func (r SkillsListResponse) Encode(o *Writer) {
 	o.Open()
 	o.Key("data")

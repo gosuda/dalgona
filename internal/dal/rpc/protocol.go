@@ -113,18 +113,6 @@ type (
 		FilePath        string `json:"filePath,omitzero"`
 		ExpectedVersion string `json:"expectedVersion,omitzero"`
 	}
-	AccountLoginStartParams struct {
-		Type     string `json:"type,omitzero"`
-		APIKey   string `json:"apiKey,omitzero"`
-		Provider string `json:"provider,omitzero"`
-		Method   string `json:"method,omitzero"`
-	}
-	AccountLoginCancelParams struct {
-		LoginID string `json:"loginId"`
-	}
-	AccountLogoutParams struct {
-		Provider string `json:"provider,omitzero"`
-	}
 	SkillsListParams struct{}
 	ThreadTreeParams struct {
 		ThreadID string `json:"threadId"`

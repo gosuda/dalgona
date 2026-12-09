@@ -96,17 +96,6 @@ func approvalCwd(prompt agent.ApprovalPrompt, w *watch) string {
 	return w.tracker.created.Cwd
 }
 
-func (s *server) spawn(register, task func()) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closing {
-		return false
-	}
-	register()
-	s.tasks.Go(task)
-	return true
-}
-
 func (s *server) spawnRequest(requestID, threadID string, cancel context.CancelFunc, task func()) (started, dup bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
