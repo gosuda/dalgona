@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"gioui.org/io/key"
+	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
@@ -487,5 +488,75 @@ func TestAFailedOlderPageKeepsTheOpenThreadLiveAndRetriesThePage(t *testing.T) {
 	h.click(v, retryLabel)
 	if got := h.take(); len(got) != 1 || got[0] != (state.LoadOlder{Thread: key0}) {
 		t.Fatalf("Retry submitted %v, want one older page of %v", got, key0)
+	}
+}
+
+type modalTranscriptPart struct {
+	focusPart
+	inputFocused bool
+	modal        bool
+}
+
+func (p *modalTranscriptPart) TextInputFocused(layout.Context) bool { return p.inputFocused }
+
+func (p *modalTranscriptPart) ModalActive() bool { return p.modal }
+
+type inputRequestPart struct {
+	requestPart
+	inputFocused bool
+	lastEnv      Env
+}
+
+func (r *inputRequestPart) Layout(gtx layout.Context, env Env) layout.Dimensions {
+	r.lastEnv = env
+	return r.requestPart.Layout(gtx, env)
+}
+
+func (r *inputRequestPart) TextInputFocused(layout.Context) bool { return r.inputFocused }
+
+func TestShellPropagatesTranscriptModalAndPartTextInputFocus(t *testing.T) {
+	h := newHarness(t)
+	tr := &modalTranscriptPart{focusPart: focusPart{label: "modal transcript", height: 200}}
+	req := &inputRequestPart{requestPart: requestPart{showing: true, composer: h.composer}}
+	h.shell.parts.Transcript = tr
+	h.shell.parts.Request = req
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	snap := connectedView(summary("thread-0", "Thread 0", ""))
+	snap.Threads = []*state.ThreadView{openThread(key0, "Thread 0")}
+	v := snap.View()
+	h.shell.Adopt(key0)
+	h.settle(v)
+
+	tr.inputFocused = true
+	h.settle(v)
+	if !req.lastEnv.TextInputFocused {
+		t.Fatal("Transcript TextInputFocused did not reach Request env")
+	}
+	h.press(v, "?", key.ModShift)
+	if len(h.panels[helpRoute].opened) != 0 {
+		t.Fatal("? opened Help while Transcript reported TextInputFocused")
+	}
+	tr.inputFocused = false
+
+	tr.modal = true
+	h.settle(v)
+	if !req.lastEnv.Modal {
+		t.Fatal("Transcript ModalActive did not set Request env.Modal")
+	}
+	if tr.envs[len(tr.envs)-1].Modal {
+		t.Fatal("Transcript ModalActive set Transcript's own env.Modal")
+	}
+	h.press(v, "?", key.ModShift)
+	h.press(v, "D", key.ModShortcut|key.ModShift)
+	if len(h.panels[helpRoute].opened) != 0 || h.shell.DrawerOpen() {
+		t.Fatal("global shortcuts fired while Transcript ModalActive was true")
+	}
+	tr.modal = false
+
+	req.inputFocused = true
+	h.settle(v)
+	h.press(v, "?", key.ModShift)
+	if len(h.panels[helpRoute].opened) != 0 {
+		t.Fatal("? opened Help while Request reported TextInputFocused")
 	}
 }

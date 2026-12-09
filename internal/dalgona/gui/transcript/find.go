@@ -42,7 +42,22 @@ type finder struct {
 	matchTotal int
 }
 
-var _ shell.FindOpener = (*Transcript)(nil)
+var (
+	_ shell.FindOpener     = (*Transcript)(nil)
+	_ shell.TextInputOwner = (*Transcript)(nil)
+	_ shell.ModalOwner     = (*Transcript)(nil)
+)
+
+func (t *Transcript) TextInputFocused(gtx layout.Context) bool {
+	if t.find.open && t.find.field != nil && gtx.Focused(t.find.field.Tag()) {
+		return true
+	}
+	return t.review.active() && t.review.find != nil && gtx.Focused(t.review.find.Tag())
+}
+
+func (t *Transcript) ModalActive() bool {
+	return t.review.active()
+}
 
 func (t *Transcript) OpenFind() {
 	f := &t.find

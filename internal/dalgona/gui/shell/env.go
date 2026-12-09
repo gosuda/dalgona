@@ -42,6 +42,10 @@ type TextInputOwner interface {
 	TextInputFocused(gtx layout.Context) bool
 }
 
+type ModalOwner interface {
+	ModalActive() bool
+}
+
 type SessionIndicator interface {
 	ActiveSession() bool
 }

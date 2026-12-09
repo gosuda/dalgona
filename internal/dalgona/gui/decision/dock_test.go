@@ -10,6 +10,7 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/io/semantic"
+	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -257,5 +258,41 @@ func TestUnsentAnswersPastTheLimitStayAndTheBlockedCardNamesTheOldest(t *testing
 	h.frame(draftScene(0))
 	if !h.must("fast", semantic.RadioButton).Desc.Selected {
 		t.Fatal("the oldest unsent answer was dropped")
+	}
+}
+
+func TestDockTextInputFocusedTracksDeclineAndQuestionEditors(t *testing.T) {
+	h := newHarness(t)
+	cmdScene := sceneWith(thread(request("r1", methodCommand, 1, commandParams)))
+	h.frame(cmdScene)
+	h.frame(cmdScene)
+	gtx := layout.Context{Source: h.router.Source()}
+	if h.dock.TextInputFocused(gtx) {
+		t.Fatal("TextInputFocused reported true before Decline note opened")
+	}
+	h.click("Decline with note…", semantic.Button)
+	h.frame(cmdScene)
+	h.frame(cmdScene)
+	if !h.dock.TextInputFocused(gtx) {
+		t.Fatal("TextInputFocused reported false while Decline note editor held focus")
+	}
+	h.press(key.NameEscape)
+	h.frame(cmdScene)
+	h.frame(cmdScene)
+	if h.dock.TextInputFocused(gtx) {
+		t.Fatal("TextInputFocused remained true after closing Decline note")
+	}
+
+	qScene := sceneWith(thread(request("q1", methodQuestion, 2, freeParams)))
+	h.frame(qScene)
+	h.click("Answer for Name", semantic.Editor)
+	h.frame(qScene)
+	h.frame(qScene)
+	if !h.dock.TextInputFocused(gtx) {
+		t.Fatal("TextInputFocused reported false while Question answer editor held focus")
+	}
+	h.frame(sceneWith(thread()))
+	if h.dock.TextInputFocused(gtx) {
+		t.Fatal("TextInputFocused reported true after dock hid")
 	}
 }

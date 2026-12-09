@@ -345,6 +345,9 @@ func (s *Shell) paintDrawerResizeEdge(gtx layout.Context, p theme.Palette, leftX
 func (s *Shell) drawerEnv(base Env, docked bool) Env {
 	env := base
 	env.Docked = docked
+	if docked {
+		env.Modal = base.Modal || s.transcriptModal()
+	}
 	env.Close = s.closeDrawerImmediate
 	env.Quote = s.quoteToComposer
 	return env
@@ -602,7 +605,7 @@ func (s *Shell) drawDrawerToggleFace(gtx layout.Context, p theme.Palette, kind c
 }
 
 func (s *Shell) drawerEscape(gtx layout.Context) {
-	if !s.drawerDocked() || s.modal() || s.menuOpen() || s.sidebar.drawerOpen {
+	if !s.drawerDocked() || s.anyModal() || s.menuOpen() || s.sidebar.drawerOpen {
 		return
 	}
 	if readEscape(gtx) {

@@ -75,7 +75,7 @@ func (s *Shell) headerTag(f frame) (Tag, bool) {
 		return Tag{Word: Failed}, true
 	}
 	t := threadTag(f.open, f.endpoint.Phase)
-	t.Point = t.Word == Working && !s.modal() && !s.requestShowing()
+	t.Point = t.Word == Working && !s.anyModal() && !s.requestShowing()
 	return t, true
 }
 
@@ -435,7 +435,7 @@ func (s *Shell) menuButton(gtx layout.Context, f frame) layout.Dimensions {
 
 func (s *Shell) dropdown(gtx layout.Context, f frame, toggle button, m menu) layout.Dimensions {
 	dims := s.control(gtx, f.palette, toggle)
-	if len(m.items) == 0 || s.modal() {
+	if len(m.items) == 0 || s.anyModal() {
 		return dims
 	}
 	card := op.Record(gtx.Ops)

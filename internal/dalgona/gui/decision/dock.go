@@ -43,7 +43,21 @@ func NewDock() *Dock {
 	}
 }
 
+var _ shell.TextInputOwner = (*Dock)(nil)
+
 func (d *Dock) Showing() bool { return d.showing }
+
+func (d *Dock) TextInputFocused(gtx layout.Context) bool {
+	if !d.showing {
+		return false
+	}
+	for _, c := range d.cards {
+		if c.textInputFocused(gtx) {
+			return true
+		}
+	}
+	return false
+}
 
 func (d *Dock) FocusReleased() bool {
 	released := d.released
@@ -305,6 +319,18 @@ func (c *card) fields() []event.Tag {
 		}
 	}
 	return tags
+}
+
+func (c *card) textInputFocused(gtx layout.Context) bool {
+	if c.declineFieldFocused(gtx) {
+		return true
+	}
+	for i := range c.answers {
+		if c.answers[i].field != nil && gtx.Focused(c.answers[i].field.Tag()) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *card) holds(gtx layout.Context) bool {

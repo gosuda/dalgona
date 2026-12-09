@@ -538,7 +538,7 @@ func (s *Shell) needsSidebarToggle() bool {
 }
 
 func (s *Shell) sidebarEscape(gtx layout.Context) bool {
-	if !s.sidebar.drawerOpen || s.modal() || s.menuOpen() {
+	if !s.sidebar.drawerOpen || s.anyModal() || s.menuOpen() {
 		return false
 	}
 	if readEscape(gtx) {
@@ -549,7 +549,7 @@ func (s *Shell) sidebarEscape(gtx layout.Context) bool {
 }
 
 func (s *Shell) updateGlobalShortcuts(gtx layout.Context, f frame) bool {
-	if s.close.asking() || s.switching.asking() || s.panel.active() {
+	if s.close.asking() || s.switching.asking() || s.panel.active() || s.transcriptModal() {
 		return false
 	}
 	if s.drawerModal() {

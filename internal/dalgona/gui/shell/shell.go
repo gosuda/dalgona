@@ -291,7 +291,7 @@ func (s *Shell) update(gtx layout.Context, f frame) bool {
 }
 
 func (s *Shell) shellEscape(gtx layout.Context) bool {
-	owned := s.close.asking() || s.switching.asking() || s.panel.showing(statusRoute) || s.menuOpen() && !s.panel.active()
+	owned := s.close.asking() || s.switching.asking() || s.panel.showing(statusRoute) || s.menuOpen() && !s.panel.active() && !s.transcriptModal()
 	return owned && readEscape(gtx)
 }
 
@@ -314,29 +314,31 @@ func usableComposer(f frame) bool {
 	return f.open != nil && f.endpoint.Phase == client.PhaseConnected
 }
 
+func textInputOwnerFocused(gtx layout.Context, target any) bool {
+	owner, ok := target.(TextInputOwner)
+	return ok && owner.TextInputFocused(gtx)
+}
+
 func (s *Shell) textInputFocused(gtx layout.Context) bool {
-	return s.composerFocused(gtx) || s.sidebar.filterFocused(gtx) || s.palette.focused(gtx) || s.renameFocused(gtx) || s.panelTextInputFocused(gtx)
+	return s.composerFocused(gtx) || s.sidebar.filterFocused(gtx) || s.palette.focused(gtx) || s.renameFocused(gtx) || s.panelTextInputFocused(gtx) || s.partTextInputFocused(gtx)
+}
+
+func (s *Shell) partTextInputFocused(gtx layout.Context) bool {
+	return textInputOwnerFocused(gtx, s.parts.Transcript) || textInputOwnerFocused(gtx, s.parts.Request)
 }
 
 func (s *Shell) panelTextInputFocused(gtx layout.Context) bool {
-	if s.drawer.open {
-		if owner, ok := s.drawer.panel.(TextInputOwner); ok && owner.TextInputFocused(gtx) {
-			return true
-		}
+	if s.drawer.open && textInputOwnerFocused(gtx, s.drawer.panel) {
+		return true
 	}
-	if s.panel.open {
-		if owner, ok := s.panel.panel.(TextInputOwner); ok && owner.TextInputFocused(gtx) {
-			return true
-		}
-	}
-	return false
+	return s.panel.open && textInputOwnerFocused(gtx, s.panel.panel)
 }
 
 func (s *Shell) updateKeys(gtx layout.Context, f frame) {
 	if s.updateGlobalShortcuts(gtx, f) {
 		return
 	}
-	if s.modal() || s.textInputFocused(gtx) {
+	if s.anyModal() || s.textInputFocused(gtx) {
 		return
 	}
 	for {
@@ -367,6 +369,15 @@ func (s *Shell) composerFocused(gtx layout.Context) bool {
 
 func (s *Shell) modal() bool {
 	return s.panel.active() || s.drawerModal() || s.palette.open || s.switching.asking() || s.close.asking()
+}
+
+func (s *Shell) transcriptModal() bool {
+	owner, ok := s.parts.Transcript.(ModalOwner)
+	return ok && owner.ModalActive()
+}
+
+func (s *Shell) anyModal() bool {
+	return s.modal() || s.transcriptModal()
 }
 
 func (s *Shell) updateWorkspace(gtx layout.Context, f frame) {
@@ -624,8 +635,10 @@ func (s *Shell) dockContent(gtx layout.Context, f frame) layout.Dimensions {
 	noticesCall, notices := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.notices.layout(gtx, s, f) })
 	requestGtx := laneGtx
 	requestGtx.Constraints.Max.Y = max(0, laneMaxY-notices.Size.Y-s.composerHeight)
-	requestCall, request := chrome.Record(requestGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, f, s.parts.Request) })
-	composerCall, composer := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, f, s.parts.Composer) })
+	dockEnv := f.env
+	dockEnv.Modal = s.anyModal()
+	requestCall, request := chrome.Record(requestGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, dockEnv, s.parts.Request) })
+	composerCall, composer := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, dockEnv, s.parts.Composer) })
 	s.composerHeight = composer.Size.Y
 	y := padTop
 	chrome.Place(gtx, image.Pt(laneX, y), noticesCall)
@@ -642,11 +655,11 @@ func (s *Shell) dockContent(gtx layout.Context, f frame) layout.Dimensions {
 	return layout.Dimensions{Size: image.Pt(width, y)}
 }
 
-func (s *Shell) layoutPart(gtx layout.Context, f frame, w Widget) layout.Dimensions {
+func (s *Shell) layoutPart(gtx layout.Context, env Env, w Widget) layout.Dimensions {
 	if w == nil {
 		return layout.Dimensions{}
 	}
-	return w.Layout(gtx, f.env)
+	return w.Layout(gtx, env)
 }
 
 func (s *Shell) control(gtx layout.Context, p theme.Palette, b button) layout.Dimensions {
