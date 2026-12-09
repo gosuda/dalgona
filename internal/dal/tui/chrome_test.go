@@ -287,3 +287,29 @@ func TestReviewFooterShowsScrollCounterAcrossViewports(t *testing.T) {
 		t.Fatalf("40-col review footer = %q, want Esc close without crowding counter", footer)
 	}
 }
+
+func TestScrollingLoginAndSettingsPanelsShowCounter(t *testing.T) {
+	t.Parallel()
+	settings := newTestModel(new(fakeCaller), Options{})
+	settings, _ = drive(t, settings, tea.WindowSizeMsg{Width: 80, Height: 12})
+	settings.executeSlash("settings", "")
+	before := len(settings.dockLines())
+	if head := panelHeadRow(settings); !strings.HasSuffix(head, " 1/15") {
+		t.Fatalf("scrolling settings header = %q, want 1/15 counter", head)
+	}
+	if len(settings.dockLines()) != before {
+		t.Fatalf("settings counter changed dock height")
+	}
+
+	url := loginURLWithHyphens(465)
+	login := waitingLoginPanel(t, 60, 10, authChallengeStatus("tx-1", rpc.AuthFlowBrowserCallback, url, "", ""))
+	loginBefore := len(login.dockLines())
+	firstHead := panelHeadRow(login)
+	if !strings.Contains(firstHead, " 1/") {
+		t.Fatalf("scrolling login header = %q, want 1/N counter", firstHead)
+	}
+	login, _ = drive(t, login, press(tea.KeyDown, 0, ""))
+	if nextHead := panelHeadRow(login); len(login.dockLines()) != loginBefore || !strings.Contains(nextHead, " 2/") {
+		t.Fatalf("scrolling login header after Down = %q (rows %d, want %d)", nextHead, len(login.dockLines()), loginBefore)
+	}
+}

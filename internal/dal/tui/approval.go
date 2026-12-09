@@ -21,28 +21,59 @@ type patchKey struct{ threadID, itemID string }
 type requestKey struct{ threadID, requestID string }
 
 type approval struct {
-	method    string
-	requestID string
-	threadID  string
-	turnID    string
-	itemID    string
-	command   string
-	cwd       string
-	reason    string
-	scroll    int
-	armedAt   time.Time
-	steer     bool
-	answer    chan requestAnswer
-	card      *questionCard
+	method       string
+	requestID    string
+	threadID     string
+	turnID       string
+	itemID       string
+	command      string
+	cwd          string
+	reason       string
+	scroll       int
+	armedAt      time.Time
+	armScheduled time.Time
+	steer        bool
+	answer       chan requestAnswer
+	card         *questionCard
 }
+
+type approvalArmedMsg struct{}
 
 func (m *model) decisionArmed(armedAt time.Time) bool {
 	return !armedAt.IsZero() && m.now().Sub(armedAt) >= decisionArmWindow
 }
 
+func (m *model) resetArm(item *approval) {
+	item.armedAt = m.now()
+	item.armScheduled = time.Time{}
+}
+
+func (m *model) needsApprovalArm(open approval) bool {
+	if open.card != nil || open.armedAt.IsZero() || open.armedAt.Equal(open.armScheduled) {
+		return false
+	}
+	return !open.steer || !m.canSteerApproval()
+}
+
+func (m *model) scheduleApprovalArm() tea.Cmd {
+	if m.leaving || len(m.approvals) == 0 {
+		return nil
+	}
+	open := &m.approvals[0]
+	if !m.needsApprovalArm(*open) {
+		return nil
+	}
+	open.armScheduled = open.armedAt
+	if m.decisionArmed(open.armedAt) {
+		return nil
+	}
+	wait := max(decisionArmWindow-m.now().Sub(open.armedAt), time.Millisecond)
+	return m.conn.link.scope(tea.Tick(wait, func(time.Time) tea.Msg { return approvalArmedMsg{} }))
+}
+
 func (m *model) rearmOpenDecision() {
 	if len(m.approvals) > 0 && (m.approvals[0].card == nil || !m.approvals[0].card.typing) {
-		m.approvals[0].armedAt = m.now()
+		m.resetArm(&m.approvals[0])
 	}
 	if m.confirm != nil {
 		m.confirm.armedAt = m.now()
@@ -50,7 +81,7 @@ func (m *model) rearmOpenDecision() {
 }
 
 func (m *model) armDecision(item *approval) {
-	item.armedAt = m.now()
+	m.resetArm(item)
 	if item.card == nil && m.canSteerApproval() && m.composerHasDraft() {
 		item.steer = true
 	}
@@ -269,7 +300,7 @@ func (m *model) steerApprovalKey(msg tea.KeyPressMsg, open *approval) tea.Cmd {
 	switch key {
 	case "tab", "esc":
 		open.steer = false
-		open.armedAt = m.now()
+		m.resetArm(open)
 		return nil
 	case "enter":
 		if !m.composerHasDraft() {
@@ -278,7 +309,7 @@ func (m *model) steerApprovalKey(msg tea.KeyPressMsg, open *approval) tea.Cmd {
 		command := m.enterPrompt()
 		if !m.composerHasDraft() {
 			open.steer = false
-			open.armedAt = m.now()
+			m.resetArm(open)
 		}
 		return command
 	case "alt+enter":

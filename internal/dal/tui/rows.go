@@ -577,20 +577,62 @@ func (m *model) subtleText(text string) string {
 	return m.screen.theme.paintSubtle(text)
 }
 
-func (m *model) openFenceText(text string) string {
-	marker, ok := fenceOpener(text)
+func (m *model) fenceInfoText(text string) string {
+	if !m.screen.theme.known {
+		return text
+	}
+	return m.screen.theme.paint(roleDim, text)
+}
+
+func (m *model) openFenceRows(text string) []string {
+	width := max(1, terminalWidth(m.screen.width)-rowLeadCells)
+	var out []string
+	for _, line := range textLines(text) {
+		out = append(out, m.wrapOpenFenceLine(line, width)...)
+	}
+	return out
+}
+
+func (m *model) wrapOpenFenceLine(line string, width int) []string {
+	marker, ok := fenceOpener(line)
 	if !ok {
-		return m.subtleText(text)
+		return m.codeRows(line, m.subtleText)
 	}
-	end := strings.Index(text, marker) + len(marker)
-	prefix := m.subtleText(text[:end])
-	if rest := text[end:]; rest != "" {
-		if !m.screen.theme.known {
-			return prefix + rest
-		}
-		return prefix + m.screen.theme.paint(roleDim, rest)
+	need := len(marker)
+	var out []string
+	for i, part := range m.screen.wrap(line, width) {
+		styled, left := m.paintOpenFencePart(part, marker[0], need, i == 0)
+		need = left
+		out = append(out, rowGutter+styled)
 	}
-	return prefix
+	return out
+}
+
+func fencePrefixLen(part string, ch byte, need int, leadSpaces bool) (int, int) {
+	cut := 0
+	if leadSpaces {
+		cut = len(part) - len(strings.TrimLeft(part, " "))
+	}
+	for cut < len(part) && need > 0 && part[cut] == ch {
+		cut++
+		need--
+	}
+	return cut, need
+}
+
+func (m *model) paintOpenFencePart(part string, ch byte, need int, leadSpaces bool) (string, int) {
+	if need == 0 {
+		return m.fenceInfoText(part), 0
+	}
+	cut, left := fencePrefixLen(part, ch, need, leadSpaces)
+	if cut == 0 {
+		return m.fenceInfoText(part), 0
+	}
+	head := m.subtleText(part[:cut])
+	if rest := part[cut:]; rest != "" {
+		return head + m.fenceInfoText(rest), left
+	}
+	return head, left
 }
 
 const (

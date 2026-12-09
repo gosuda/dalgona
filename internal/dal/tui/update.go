@@ -28,7 +28,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case uiStallCheckMsg:
 		m.handleStallCheck(msg)
 		return nil
-	case machineRefresh, hintExpiredMsg, renderedMsg, reviewImageMsg:
+	case machineRefresh, hintExpiredMsg, renderedMsg, reviewImageMsg, approvalArmedMsg:
 		return m.handlePassiveMsg(msg)
 	default:
 		return m.handleTerminalMsg(msg)
@@ -71,6 +71,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	settle := m.settle()
 	printCommand := m.drain()
 	tick := m.scheduleTick()
+	arm := m.scheduleApprovalArm()
 	anchor := m.anchorDock()
 	quit := m.finishQuit()
 	suspend := m.finishSuspend()
@@ -78,7 +79,7 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	reviewImage := m.takeReviewImage()
 	watchdog := m.watchOutputProgress()
 	m.recordUpdateTiming(entered)
-	return m, tea.Batch(command, tick, settle, printCommand, anchor, quit, suspend, renders, reviewImage, watchdog)
+	return m, tea.Batch(command, tick, arm, settle, printCommand, anchor, quit, suspend, renders, reviewImage, watchdog)
 }
 
 func (m *model) reduce(msg tea.Msg) tea.Cmd {

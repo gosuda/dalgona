@@ -32,7 +32,6 @@ const (
 	panelFocusRail   = "┃ "
 	panelFocusMark   = "● "
 	panelBottomRail  = "╰─ "
-	panelActionGap   = "   "
 	dockHairlineChar = "─"
 )
 
@@ -68,7 +67,7 @@ func dockHairline(s *screenState, width int) string {
 		return ""
 	}
 	unit := max(1, s.cells(dockHairlineChar))
-	return s.dockTheme().paint(roleFaint, strings.Repeat(dockHairlineChar, width/unit))
+	return s.dockTheme().paintSubtle(strings.Repeat(dockHairlineChar, width/unit))
 }
 
 func panelRowPrefix(t theme, selected bool) string {
@@ -82,17 +81,21 @@ func panelEmptyRow(s *screenState, width int) string {
 	return s.fit(s.dockTheme().paint(roleFaint, panelBlankRail), width)
 }
 
-func panelActionPrefix(index int) string {
+func panelActionPrefix(s *screenState, index int) string {
 	if index == 0 {
 		return panelBottomRail
 	}
-	return panelActionGap
+	return strings.Repeat(" ", s.cells(panelBottomRail))
 }
 
 func panelFooterLine(s *screenState, prefix, text string, width int) string {
 	t := s.dockTheme()
 	room := max(0, width-s.cells(prefix))
-	return s.fit(t.paint(roleFaint, prefix)+t.paint(roleDim, s.fit(text, room)), width)
+	shown := s.fit(text, room)
+	if !strings.Contains(shown, "\x1b") {
+		shown = t.paint(roleDim, shown)
+	}
+	return s.fit(t.paint(roleFaint, prefix)+shown, width)
 }
 
 func panelCounter(p panelView, start, bodyRows int) string {
@@ -103,7 +106,7 @@ func panelCounter(p panelView, start, bodyRows int) string {
 	if (p.layout == panelList || p.kind == "machines") && p.cursor >= 0 && p.cursor < total {
 		return fmt.Sprintf("%d/%d", p.cursor+1, total)
 	}
-	if p.cursor < 0 && bodyRows > 0 && total > bodyRows {
+	if bodyRows > 0 && total > bodyRows {
 		return fmt.Sprintf("%d/%d", start+1, total)
 	}
 	return ""
@@ -282,7 +285,7 @@ func (s *screenState) appendPanelFooter(lines, preview, actions []string, width 
 	}
 	actionWidth := terminalWidth(s.width)
 	for i, action := range actions {
-		lines = append(lines, panelFooterLine(s, panelActionPrefix(i), action, actionWidth))
+		lines = append(lines, panelFooterLine(s, panelActionPrefix(s, i), action, actionWidth))
 	}
 	return lines
 }

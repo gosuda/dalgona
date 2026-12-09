@@ -129,7 +129,7 @@ func (m *model) renderBlock(b block) []string {
 	case b.fence == fenceNone:
 		return m.codeRows(b.text, nil)
 	case b.fence == fenceOpen:
-		return m.codeRows(b.text, m.openFenceText)
+		return m.openFenceRows(b.text)
 	}
 	return append(m.codeRows(b.text, m.subtleText), "")
 }

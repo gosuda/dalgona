@@ -564,6 +564,7 @@ func reviewScrollHints(s *screenState, hue int) hintSet {
 }
 
 func renderHints(s *screenState, texts [questionSegments]string, shown, starts, width int) []string {
+	t := s.dockTheme()
 	out := make([]string, 0, bits.OnesCount(uint(starts))+1)
 	var line strings.Builder
 	for i, text := range texts {
@@ -571,15 +572,25 @@ func renderHints(s *screenState, texts [questionSegments]string, shown, starts, 
 			continue
 		}
 		if starts&(1<<i) != 0 {
-			out = append(out, panelFooterLine(s, panelActionPrefix(len(out)), line.String(), width))
+			out = append(out, panelFooterLine(s, panelActionPrefix(s, len(out)), line.String(), width))
 			line.Reset()
+		}
+		if i == questionHintCount {
+			return append(out, panelFooterLine(s, panelActionPrefix(s, len(out)), joinActionHint(t, line.String(), text), width))
 		}
 		if line.Len() > 0 {
 			line.WriteString(questionHintJoin)
 		}
 		line.WriteString(text)
 	}
-	return append(out, panelFooterLine(s, panelActionPrefix(len(out)), line.String(), width))
+	return append(out, panelFooterLine(s, panelActionPrefix(s, len(out)), line.String(), width))
+}
+
+func joinActionHint(t theme, prefix, action string) string {
+	if prefix == "" {
+		return action
+	}
+	return t.paint(roleDim, prefix+questionHintJoin) + action
 }
 
 func rail(lines []string, prefix string, width int, s *screenState) []string {

@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -363,4 +364,64 @@ func TestApprovalArmingCueTransitionsAt500ms(t *testing.T) {
 		assertContains(t, stripANSI(m.View().Content), "[y] accept · arming…")
 		assertNoBackgroundSGR(t, "rearmed approval after steer esc", m.View().Content)
 	}
+}
+
+func assertArmTickCmd(t *testing.T, cmd tea.Cmd, label string) {
+	t.Helper()
+	if cmd == nil {
+		t.Fatalf("%s scheduled no repaint command", label)
+	}
+	start := time.Now()
+	msgs := commandMsgs(cmd)
+	elapsed := time.Since(start)
+	if !hasMsg[approvalArmedMsg](msgs) {
+		t.Fatalf("%s commands %T lack approvalArmedMsg", label, msgs)
+	}
+	if elapsed < decisionArmWindow {
+		t.Fatalf("%s repaint fired after %v, want at least %v", label, elapsed, decisionArmWindow)
+	}
+}
+
+func TestApprovalArmingSchedulesRepaintCommand(t *testing.T) {
+	t.Parallel()
+	t.Run("idle other-thread approval", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			m := newTestModel(nil, Options{})
+			m.thread.id, m.thread.state = "focused", stateIdle
+			m, cmd := updateWithCommand(t, m, commandApprovalRequest(make(chan requestAnswer, 1)))
+			if m.turnLive() {
+				t.Fatal("other-thread approval made focused idle thread live")
+			}
+			m, _ = updateWithCommand(t, m, settledMsg{n: m.out.settleN})
+			m, guarded := updateWithCommand(t, m, press('y', 0, "y"))
+			if guarded != nil {
+				t.Fatal("guarded key scheduled another timer")
+			}
+			assertContains(t, stripANSI(m.View().Content), "[y] accept · arming…")
+			assertArmTickCmd(t, cmd, "other-thread approval")
+			m, _ = updateWithCommand(t, m, approvalArmedMsg{})
+			if strings.Contains(stripANSI(m.View().Content), "arming…") {
+				t.Fatalf("arming cue stayed after approvalArmedMsg:\n%s", stripANSI(m.View().Content))
+			}
+		})
+	})
+	t.Run("DAL_NO_MOTION and steer esc rearm", func(t *testing.T) {
+		t.Parallel()
+		synctest.Test(t, func(t *testing.T) {
+			m := newTestModel(nil, Options{})
+			m, _ = updateWithCommand(t, m, tea.EnvMsg([]string{"DAL_NO_MOTION=1", "TERM=xterm-256color"}))
+			m.thread.id, m.thread.state = "t1", stateRunning
+			m.screen.ticking = true
+			m, cmd := updateWithCommand(t, m, commandApprovalRequest(make(chan requestAnswer, 1)))
+			assertArmTickCmd(t, cmd, "DAL_NO_MOTION approval open")
+			m, _ = updateWithCommand(t, m, press(tea.KeyTab, 0, ""))
+			m, rearmCmd := updateWithCommand(t, m, press(tea.KeyEscape, 0, ""))
+			assertArmTickCmd(t, rearmCmd, "steer esc rearm")
+			m, _ = updateWithCommand(t, m, approvalArmedMsg{})
+			if strings.Contains(stripANSI(m.View().Content), "arming…") {
+				t.Fatalf("arming cue stayed after steer esc approvalArmedMsg:\n%s", stripANSI(m.View().Content))
+			}
+		})
+	})
 }

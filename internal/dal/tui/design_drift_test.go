@@ -219,3 +219,23 @@ func assertCommandAndFileRhythm(t *testing.T, m *model, th theme) {
 		t.Fatalf("file counts = %q, want bold added +3 and normal failed −2", fileLines[0])
 	}
 }
+
+func TestWrappedOpenCodeFenceKeepsInfoDim(t *testing.T) {
+	t.Parallel()
+	th := newTheme(themeNight, true)
+	m := newTestModel(nil, Options{})
+	m.screen.width = 14
+	m.screen.theme = th
+	lines := m.renderBlock(block{code: true, fence: fenceOpen, text: "```typescript-react"})
+	if len(lines) < 2 {
+		t.Fatalf("expected wrapped opening fence, got %q", lines)
+	}
+	if !strings.HasPrefix(lines[0], rowGutter+th.paintSubtle("```")) || !strings.Contains(lines[0], th.paint(roleDim, "typescri")) {
+		t.Fatalf("first fence fragment = %q, want faint delimiter and dim info", lines[0])
+	}
+	for i, line := range lines[1:] {
+		if want := rowGutter + th.paint(roleDim, stripANSI(strings.TrimPrefix(line, rowGutter))); line != want {
+			t.Fatalf("wrapped fence fragment %d = %q, want dim %q", i+1, line, want)
+		}
+	}
+}

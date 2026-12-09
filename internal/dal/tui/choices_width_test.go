@@ -220,3 +220,39 @@ func TestQuestionActionsStayVisibleAcrossWidths(t *testing.T) {
 		})
 	}
 }
+
+func assertNoColorCardPoint(t *testing.T, name, marker string, request serverRequestMsg) {
+	t.Helper()
+	m := newTestModel(nil, Options{})
+	m, _ = drive(t, m, tea.EnvMsg([]string{"NO_COLOR=1", "TERM=xterm-256color"}))
+	m, _ = drive(t, m, tea.ColorProfileMsg{Profile: colorprofile.TrueColor})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m, _ = drive(t, m, newNotification("thread/started", []byte(`{"thread":{"id":"t1","name":"demo","preview":"","status":{"type":"active","activeFlags":[]},"turns":[]}}`)))
+	m, _ = drive(t, m, request)
+	if name == "approval accept" {
+		m = armModel(m)
+	}
+	raw := strings.Join(m.dockLines(), "\n")
+	view := m.View().Content
+	if strings.Contains(raw, "\x1b[2m\x1b[1;7m") || strings.Contains(view, "\x1b[2m\x1b[1;7m") {
+		t.Fatalf("%s NO_COLOR view prefixed point tag with dim:\n%q", name, view)
+	}
+	for _, line := range m.dockLines() {
+		if strings.Contains(line, marker) && strings.Contains(line, "\x1b[0m\x1b[0m") {
+			t.Fatalf("%s footer emitted duplicate reset:\n%q", name, line)
+		}
+	}
+	if want := "\x1b[1;7m" + marker + "\x1b[m"; !strings.Contains(view, want) {
+		t.Fatalf("%s NO_COLOR view lacks clean bold-reverse tag %q:\n%q", name, want, view)
+	}
+}
+
+func TestNoColorDecisionPointNotPrecededByDim(t *testing.T) {
+	t.Parallel()
+	for _, card := range pointCards {
+		t.Run(card.name, func(t *testing.T) {
+			t.Parallel()
+			assertNoColorCardPoint(t, card.name, card.marker, card.request)
+		})
+	}
+}
