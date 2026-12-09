@@ -9,6 +9,7 @@ import (
 	giofont "gioui.org/font"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/text"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -31,6 +32,7 @@ type quietButtonSpec struct {
 	above      bool
 	alignRight bool
 	disabled   bool
+	hidden     bool
 }
 
 func prose(c color.NRGBA) chrome.TextStyle {
@@ -87,23 +89,28 @@ func (c control) quietButton(gtx layout.Context, spec quietButtonSpec) layout.Di
 		return spec.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			semantic.Button.Add(gtx.Ops)
 			semantic.LabelOp(semName).Add(gtx.Ops)
+			macro := op.Record(gtx.Ops)
 			dims := chrome.TextButtonFace(gtx, c.shaper, chrome.TextButton{
 				Click:    spec.click,
 				Label:    spec.label,
 				Kind:     chrome.ButtonQuiet,
 				Disabled: spec.disabled,
-				Still:    c.still,
+				Still:    c.still || spec.hidden,
 				Palette:  pal,
 				Size:     theme.SizeCaption,
 				Height:   theme.TargetMin,
 				Radius:   theme.RadiusEdit,
 				Inline:   theme.Space2,
 			})
+			call := macro.Stop()
+			if !spec.hidden {
+				call.Add(gtx.Ops)
+			}
 			access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{Role: platform.RoleButton, Name: semName, Disabled: spec.disabled, Action: "activate"}, access.Actions{Click: spec.click})
 			return dims
 		})
 	}
-	if spec.tip == nil || spec.tooltip == "" {
+	if spec.tip == nil || spec.tooltip == "" || spec.hidden {
 		return draw(gtx)
 	}
 	return spec.tip.Layout(gtx, chrome.TooltipSpec{

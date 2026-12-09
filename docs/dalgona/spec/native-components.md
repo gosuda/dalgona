@@ -1004,10 +1004,12 @@ Errors MUST remain inside the panel with all inputs intact.
 ## C35: Message row
 
 User and assistant messages MUST remain visibly distinct through labels and layout.
+User prompts MUST render inside rounded surface cards and fold long prompts behind Show more and Show less toggles.
 Assistant content MUST use C17.
 User content MUST retain keyword ranges, attachment order, and recorded images.
-User messages MUST expose Rewind to here.
-Copy MUST preserve source content without display-only labels.
+Message headers MUST expose hover-reveal, keyboard-focusable Copy, Fork, and Rewind to here actions with tooltips.
+Assistant Markdown headers MUST also expose hover-reveal Save Markdown without a persistent Document actions pill.
+Copy MUST preserve complete source content without display-only labels.
 Streaming MUST update the same logical message rather than append duplicate rows.
 Selection MUST remain stable while later text arrives.
 

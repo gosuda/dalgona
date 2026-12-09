@@ -46,7 +46,6 @@ func TestTranscriptDocumentActionsCopyAndSaveOriginalMarkdown(t *testing.T) {
 		return platform.DialogResult{Files: []string{dest}}, nil
 	}}
 	withTranscriptDeps(t, "", deps, assistantTurn(source), func(t *testing.T, h *harness) {
-		h.click("Document actions")
 		h.click("Copy Markdown")
 		assertActionClipboard(t, h, source)
 		h.click("Save Markdown")
@@ -86,7 +85,6 @@ func TestTranscriptMarkdownActionsNeverExportAnUnloadedPage(t *testing.T) {
 		return platform.DialogResult{Cancelled: true}, nil
 	}}
 	withTranscriptDeps(t, "", deps, open, func(t *testing.T, h *harness) {
-		h.click("Document actions")
 		h.click("Copy Markdown")
 		h.click("Save Markdown")
 		if _, _, ok := h.router.WriteClipboard(); ok || saveCalled {
@@ -112,7 +110,6 @@ func TestTranscriptCloseCancelsPendingMarkdownSave(t *testing.T) {
 	}}
 	withTranscriptDeps(t, "", deps, assistantTurn("exact\r\n"), func(t *testing.T, h *harness) {
 		started, choose = make(chan struct{}), make(chan struct{})
-		h.click("Document actions")
 		h.click("Save Markdown")
 		select {
 		case <-started:

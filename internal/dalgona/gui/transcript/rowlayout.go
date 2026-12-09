@@ -86,16 +86,22 @@ func (t *Transcript) layoutRow(gtx layout.Context, env shell.Env, p *pane, i int
 	if first && ref.Entry > 0 {
 		gap = chrome.Dp(gtx, theme.Space5)
 	}
+	if r.hoverFrame != p.frame {
+		r.hoverFrame = p.frame
+		pollRowHover(gtx, r)
+	}
 	macro := op.Record(gtx.Ops)
 	shift := op.Offset(image.Pt(x0+inner, gap)).Push(gtx.Ops)
 	t.rowContents(f, &info, image.Pt(x0+inner, gap), first)
 	shift.Pop()
 	content := macro.Stop()
 	height := gap + f.y
-	t.card(gtx, r, image.Rect(x0, gap, x0+f.column+2*inner, height))
+	cardArea := image.Rect(x0, gap, x0+f.column+2*inner, height)
+	t.card(gtx, env, r, cardArea, cardSegmentEdges{first: first, last: last})
 	if i == p.vp.Rows()-1 {
 		t.lastFocus(gtx, p, image.Rect(x0, 0, x0+column, height))
 	}
+	registerRowHover(gtx, r, cardArea)
 	content.Add(gtx.Ops)
 	info.focusTags = f.focusTags
 	info.height = height
@@ -103,7 +109,9 @@ func (t *Transcript) layoutRow(gtx layout.Context, env shell.Env, p *pane, i int
 }
 
 func (t *Transcript) rowContents(f *frame, info *placed, at image.Point, first bool) {
+	padY := userCardPadY(f.gtx, f.row)
 	if first {
+		f.y += padY
 		f.stack(func(gtx layout.Context) layout.Dimensions { return t.header(gtx, f.env, f.pane, f.row) })
 	}
 	if f.ref.Block >= 0 && f.ref.Block < f.row.doc.Len() {
@@ -112,7 +120,15 @@ func (t *Transcript) rowContents(f *frame, info *placed, at image.Point, first b
 	}
 	if info.last {
 		f.stack(func(gtx layout.Context) layout.Dimensions { return t.footer(gtx, f) })
+		f.y += padY
 	}
+}
+
+func userCardPadY(gtx layout.Context, r *row) int {
+	if r.synth == synthNone && r.entry.Kind == KindUser {
+		return chrome.Dp(gtx, theme.Space2)
+	}
+	return 0
 }
 
 func (t *Transcript) lastFocus(gtx layout.Context, p *pane, area image.Rectangle) {
@@ -128,13 +144,13 @@ func (t *Transcript) lastFocus(gtx layout.Context, p *pane, area image.Rectangle
 	}
 }
 
-func (t *Transcript) card(gtx layout.Context, r *row, area image.Rectangle) {
+func (t *Transcript) card(gtx layout.Context, env shell.Env, r *row, area image.Rectangle, edges cardSegmentEdges) {
 	if r.synth != synthNone {
 		return
 	}
 	switch r.entry.Kind {
 	case KindUser:
-		chrome.FillRect(gtx, t.palette.Tone, area)
+		paintCardSegment(gtx, env.Theme, area, chrome.Dp(gtx, theme.RadiusCard), edges)
 	case KindAdvisor:
 		edge := area
 		edge.Max.X = edge.Min.X + chrome.Dp(gtx, theme.SelectionBarWidth)
@@ -528,23 +544,14 @@ func (t *Transcript) tag(env shell.Env, status string) layout.FlexChild {
 }
 
 func (t *Transcript) header(gtx layout.Context, env shell.Env, p *pane, r *row) layout.Dimensions {
-	e := r.entry
-	if r.synth == synthNone && (e.Kind == KindThinking || e.Kind == KindGroup) {
+	if r.synth == synthNone && (r.entry.Kind == KindThinking || r.entry.Kind == KindGroup) {
 		return t.collapsibleHeader(gtx, env, p, r)
 	}
 	title := headerTitle(r)
-	var children []layout.FlexChild
-	switch {
-	case r.synth == synthNone && e.Kind == KindCommand:
-		command := reader{loader: t.loader, thread: e.Thread, item: e.Item}.text("command")
-		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return chrome.DrawText(gtx, env.Shaper, mono(t.palette.Text), "$ "+command.text)
-		}))
-	case title != "":
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return chrome.DrawText(gtx, env.Shaper, caption(t.palette.Dim), title)
-		}))
+	if r.synth == synthNone && r.entry.Kind == KindUser {
+		return t.messageHeader(gtx, env, r, title)
 	}
+	children := t.headerLead(env, r, title)
 	children = t.headerExtras(gtx, env, p, r, children)
 	if len(children) == 0 {
 		return layout.Dimensions{}
@@ -552,6 +559,22 @@ func (t *Transcript) header(gtx layout.Context, env shell.Env, p *pane, r *row) 
 	return layout.Inset{Bottom: unit.Dp(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
 	})
+}
+
+func (t *Transcript) headerLead(env shell.Env, r *row, title string) []layout.FlexChild {
+	if r.synth == synthNone && r.entry.Kind == KindCommand {
+		e := r.entry
+		command := reader{loader: t.loader, thread: e.Thread, item: e.Item}.text("command")
+		return []layout.FlexChild{layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return chrome.DrawText(gtx, env.Shaper, mono(t.palette.Text), "$ "+command.text)
+		})}
+	}
+	if title == "" {
+		return nil
+	}
+	return []layout.FlexChild{layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return chrome.DrawText(gtx, env.Shaper, caption(t.palette.Dim), title)
+	})}
 }
 
 func (t *Transcript) collapsibleHeader(gtx layout.Context, env shell.Env, p *pane, r *row) layout.Dimensions {

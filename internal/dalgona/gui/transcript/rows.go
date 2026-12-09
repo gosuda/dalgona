@@ -65,9 +65,12 @@ type row struct {
 	openTip        chrome.Tooltip
 	retry          widget.Clickable
 	toggle         widget.Clickable
-	rewind         widget.Clickable
 	fresh          widget.Clickable
 	older          widget.Clickable
+	hoverTag       struct{ _ byte }
+	hoverFrame     uint64
+	hovered        bool
+	turnAct        turnActions
 	sourceActions  sourceActions
 	diffActions    diffActions
 	folds          foldCache

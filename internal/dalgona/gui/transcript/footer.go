@@ -30,9 +30,8 @@ const (
 )
 
 type sourceActions struct {
-	menu, copyMarkdown, saveMarkdown, rawCode widget.Clickable
-	show                                      bool
-	code                                      map[int]*codeButtons
+	rawCode widget.Clickable
+	code    map[int]*codeButtons
 }
 
 type codeButtons struct {
@@ -129,12 +128,9 @@ func (t *Transcript) footer(gtx layout.Context, f *frame) layout.Dimensions {
 	if len(actions) > 0 {
 		add(func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Spacing: layout.SpaceEnd}.Layout(gtx, actions...)
+				return layout.Flex{Alignment: layout.Middle, Spacing: layout.SpaceEnd}.Layout(gtx, actions...)
 			})
 		})
-	}
-	if r.doc.Format() == document.FormatMarkdown && r.sourceActions.show {
-		add(func(gtx layout.Context) layout.Dimensions { return t.markdownActions(gtx, f) })
 	}
 	if len(lines) == 0 {
 		return layout.Dimensions{}
@@ -221,26 +217,56 @@ func (t *Transcript) actions(gtx layout.Context, frame *frame) []layout.FlexChil
 	if s := r.sheet; s.failed != nil {
 		add(&r.retry, "Retry", false, func() { t.loader.retry(s.failed, env.Submit) })
 	}
+	out = append(out, t.userFoldControls(gtx, frame)...)
+	out = append(out, t.assistantActionBar(gtx, env, r)...)
 	t.rowActions(gtx, env, r, add)
-	if f := r.field; f != nil {
-		fieldActions(add, f)
-		if r.sheet.projectionErr != nil && f.format == document.FormatCode {
-			add(&r.sourceActions.rawCode, "Copy code", false, func() { t.copyReviewCode(gtx, f) })
-		}
+	t.reviewFieldActions(gtx, r, add)
+	return out
+}
+
+func (t *Transcript) reviewFieldActions(gtx layout.Context, r *row, add func(*widget.Clickable, string, bool, func())) {
+	if r.field == nil {
+		return
 	}
-	if r.doc.Format() == document.FormatMarkdown {
-		add(&r.sourceActions.menu, "Document actions", false, func() {
-			r.sourceActions.show = !r.sourceActions.show
-			gtx.Execute(op.InvalidateCmd{})
+	fieldActions(add, r.field)
+	if r.sheet.projectionErr != nil && r.field.format == document.FormatCode {
+		add(&r.sourceActions.rawCode, "Copy code", false, func() { t.copyReviewCode(gtx, r.field) })
+	}
+}
+
+func (t *Transcript) userFoldControls(gtx layout.Context, frame *frame) []layout.FlexChild {
+	r, p := frame.row, frame.pane
+	if r.synth != synthNone || r.entry.Kind != KindUser || !r.sheet.userFoldable {
+		return nil
+	}
+	var out []layout.FlexChild
+	if !r.sheet.userExpanded && r.sheet.userHiddenLines > 0 {
+		note := "… " + countLabel(r.sheet.userHiddenLines, "more line", "more lines")
+		out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Right: unit.Dp(theme.Space2)}.Layout(gtx, t.caption(frame.env, note, t.palette.Dim))
+		}))
+	}
+	label := "Show more"
+	if r.sheet.userExpanded {
+		label = "Show less"
+	}
+	if r.toggle.Clicked(gtx) {
+		p.expanded[r.id] = !r.sheet.userExpanded
+		gtx.Execute(op.InvalidateCmd{})
+	}
+	frame.addFocus(&r.toggle)
+	out = append(out, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Right: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return t.ctrl.quietButton(gtx, quietButtonSpec{click: &r.toggle, label: label})
 		})
-	}
+	}))
 	return out
 }
 
 func (t *Transcript) rowActions(gtx layout.Context, env shell.Env, r *row, add func(*widget.Clickable, string, bool, func())) {
 	switch r.synth {
 	case synthNone:
-		t.entryActions(gtx, env, r, add)
+		t.entryActions(gtx, r, add)
 	case synthOutcome:
 		if r.latest && r.turn.Status == "failed" {
 			add(&r.fresh, "New thread", false, func() { env.Open(shell.Route{Panel: panelNew, Thread: env.Thread}) })
@@ -251,13 +277,10 @@ func (t *Transcript) rowActions(gtx layout.Context, env shell.Env, r *row, add f
 	}
 }
 
-func (t *Transcript) entryActions(gtx layout.Context, env shell.Env, r *row, add func(*widget.Clickable, string, bool, func())) {
+func (t *Transcript) entryActions(gtx layout.Context, r *row, add func(*widget.Clickable, string, bool, func())) {
 	headerOpen := r.entry.Kind == KindThinking || r.entry.Kind == KindGroup
 	if !headerOpen && (r.sheet.full || r.entry.Kind == KindOther) {
 		add(&r.open, "Open full text", false, func() { t.openReview(gtx, r, &r.open) })
-	}
-	if r.entry.Kind == KindUser {
-		add(&r.rewind, "Rewind to here", false, func() { env.Open(shell.Route{Panel: panelRevert, Thread: env.Thread, Turn: r.entry.Turn}) })
 	}
 }
 
@@ -283,59 +306,33 @@ func fieldActions(add func(*widget.Clickable, string, bool, func()), f *viewFiel
 	}
 }
 
-func (t *Transcript) markdownActions(gtx layout.Context, f *frame) layout.Dimensions {
-	r := f.row
-	f.addFocus(&r.sourceActions.copyMarkdown)
-	f.addFocus(&r.sourceActions.saveMarkdown)
-	return layout.Flex{}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if r.sourceActions.copyMarkdown.Clicked(gtx) {
-				t.exportMarkdown(gtx, r, nil)
-			}
-			return t.ctrl.button(gtx, &r.sourceActions.copyMarkdown, "Copy Markdown", false)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if r.sourceActions.saveMarkdown.Clicked(gtx) {
-				t.exportMarkdown(gtx, r, func(write func(io.Writer) error) {
-					release, ok := t.leaseExportSource(r.doc)
-					if !ok {
-						t.notice = "Export failed: the complete Markdown source could not be held."
-						return
-					}
-					t.beginSave(saveRequest{title: "Markdown", filename: "document.md", write: plain(write), release: release})
-				})
-			}
-			return t.ctrl.button(gtx, &r.sourceActions.saveMarkdown, "Save Markdown", false)
-		}),
-	)
-}
-
-func (t *Transcript) exportMarkdown(gtx layout.Context, r *row, save func(func(io.Writer) error)) {
+func (t *Transcript) exportMarkdown(gtx layout.Context, r *row, save func(func(io.Writer) error)) bool {
 	if !sourceReady(r) || r.doc.Open() {
 		t.notice = "Markdown is incomplete; wait for the document to finish loading."
-		return
+		return false
 	}
 	scope := document.NewScope(r.id.Endpoint, r.id.Thread)
 	if _, err := scope.Put(r.doc); err != nil {
 		t.notice = "Markdown export failed: " + err.Error()
-		return
+		return false
 	}
 	sel, err := scope.All()
 	if err != nil {
 		t.notice = "Markdown export failed: " + err.Error()
-		return
+		return false
 	}
 	if save != nil {
 		save(func(w io.Writer) error {
 			return scope.WriteMarkdown(context.Background(), sel, residentPager{}, w)
 		})
-		return
+		return true
 	}
 	if err := scope.CopyMarkdown(context.Background(), gtx.Source, sel, residentPager{}); err != nil {
 		t.notice = "Copy failed: " + err.Error()
-		return
+		return false
 	}
 	t.notice = "Copied the Markdown source."
+	return true
 }
 
 func sourceReady(r *row) bool {
