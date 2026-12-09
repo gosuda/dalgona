@@ -518,7 +518,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 	.workspace-body {
 		display: grid;
-		flex: 1 1 auto;
+		flex: 1 1 0;
 		min-width: 0;
 		min-height: 0;
 		grid-template-columns: minmax(0, 1fr);
@@ -539,6 +539,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		inset-block-start: 0;
 		z-index: 4;
 		display: flex;
+		flex: none;
 		min-width: 0;
 		max-width: 100%;
 		align-items: center;
@@ -583,6 +584,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 	.dock.deciding {
 		flex: 0 1 auto;
+		max-height: calc(100dvh - 6rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}
@@ -599,6 +601,10 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			min-height: 100dvh;
 			padding-block-end: var(--dock-height);
 			overflow-x: clip;
+		}
+
+		.workspace-body {
+			flex: 1 1 auto;
 		}
 
 		.shell.sidebar-collapsed :global(.sidebar) {
@@ -662,8 +668,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				var(--surface) calc(var(--chrome-opacity) * 100%),
 				transparent
 			);
-			backdrop-filter: blur(var(--chrome-blur));
 			-webkit-backdrop-filter: blur(var(--chrome-blur));
+			backdrop-filter: blur(var(--chrome-blur));
 			border-block-start: var(--border-width) solid var(--line);
 			padding-block-end: env(safe-area-inset-bottom, 0px);
 		}
@@ -677,23 +683,25 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		.thread-head,
 		.dock {
 			background-color: var(--surface);
-			backdrop-filter: none;
 			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
 		}
 	}
 
 	@media (max-width: 40rem) {
 		.thread-head {
-			align-items: flex-start;
+			align-items: center;
 			flex-wrap: wrap;
-			padding: var(--space-3) var(--space-4);
+			gap: var(--space-2);
+			padding: var(--space-2) var(--space-4);
 		}
 
 		.thread-title {
-			flex: 1 1 12rem;
-			flex-direction: column;
-			align-items: flex-start;
-			gap: var(--space-1);
+			flex: 1 1 11rem;
+			flex-direction: row;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: var(--space-1) var(--space-2);
 		}
 
 		.thread-title h2 {

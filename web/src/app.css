@@ -244,8 +244,8 @@ dd,
 		var(--surface) calc(var(--chrome-opacity) * 100%),
 		transparent
 	);
-	backdrop-filter: blur(var(--chrome-blur));
 	-webkit-backdrop-filter: blur(var(--chrome-blur));
+	backdrop-filter: blur(var(--chrome-blur));
 }
 
 dialog.panel[open] {
@@ -292,8 +292,8 @@ dialog.panel[open]:not(.instant)::backdrop {
 @media (prefers-reduced-transparency: reduce) {
 	.frosted-chrome {
 		background-color: var(--surface);
-		backdrop-filter: none;
 		-webkit-backdrop-filter: none;
+		backdrop-filter: none;
 	}
 
 	dialog.panel::backdrop {

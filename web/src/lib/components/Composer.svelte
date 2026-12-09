@@ -1162,7 +1162,34 @@ function onKeydown(event: KeyboardEvent): void {
 
 	@media (max-width: 40rem) {
 		.composer {
-			padding: var(--space-3) var(--space-4) var(--space-4);
+			padding: var(--space-2) var(--space-4);
+		}
+
+		label {
+			margin-block-end: var(--space-1);
+		}
+
+		textarea {
+			min-height: 4rem;
+			padding: var(--space-2) var(--space-3);
+		}
+
+		.composer-bar {
+			padding: var(--space-1) var(--space-2);
+			gap: var(--space-1);
+		}
+
+		.picker-text {
+			max-width: 6.75rem;
+		}
+
+		.composer-meta p {
+			margin-block-start: var(--space-1);
+		}
+
+		.error:empty {
+			min-height: 0;
+			margin: 0;
 		}
 
 		.actions {

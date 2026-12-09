@@ -191,7 +191,6 @@ const thirdRow = $derived(shown.context || shown.mark);
 		min-width: 8rem;
 		gap: var(--space-1);
 		margin-inline-start: auto;
-		container: band / inline-size;
 	}
 
 	.band {
@@ -276,6 +275,7 @@ const thirdRow = $derived(shown.context || shown.mark);
 			margin-inline-start: 0;
 			width: 100%;
 			max-width: 100%;
+			container: band / inline-size;
 		}
 
 		.band {

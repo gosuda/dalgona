@@ -120,6 +120,46 @@ describe("apple and emil visual craft", () => {
 		);
 		expect(reducedTransparency).toContain("backdrop-filter: none");
 		expect(reducedTransparency).toContain("var(--surface)");
+
+		const appCssSource = readFileSync(
+			resolve(import.meta.dirname, "../../app.css"),
+			"utf8",
+		);
+		const appSvelteSource = readFileSync(
+			resolve(import.meta.dirname, "App.svelte"),
+			"utf8",
+		);
+		for (const [name, source] of [
+			["app.css", appCssSource],
+			["App.svelte", appSvelteSource],
+		] as const) {
+			expect(
+				source,
+				`${name}: -webkit-backdrop-filter must precede backdrop-filter so LightningCSS retains standard backdrop-filter`,
+			).not.toMatch(
+				/\bbackdrop-filter\s*:[^;]+;\s*-webkit-backdrop-filter\s*:/,
+			);
+		}
+	});
+
+	test("keeps desktop workspace flex-basis at zero, restores auto on mobile, and avoids desktop inline-size containment on StatusBand", () => {
+		const session = new Session(() => idlePort());
+		render(App, { props: { session } });
+
+		const appSvelteSource = readFileSync(
+			resolve(import.meta.dirname, "App.svelte"),
+			"utf8",
+		);
+		expect(appSvelteSource).toMatch(/\.workspace-body\s*\{[^}]*flex:\s*1 1 0;/);
+		expect(appSvelteSource).toMatch(/\.thread-head\s*\{[^}]*flex:\s*none;/);
+		expect(appSvelteSource).toMatch(
+			/@media \(max-width: 52rem\)\s*\{[\s\S]*\.workspace-body\s*\{[^}]*flex:\s*1 1 auto;/,
+		);
+
+		const statusBandRule = normalizedRule(".status-band");
+		expect(statusBandRule.style.getPropertyValue("container-type")).not.toBe(
+			"inline-size",
+		);
 	});
 
 	test("materializes modal panels with motion-enter and ease-out-curve while keeping keyboard panels instant", () => {
