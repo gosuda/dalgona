@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,7 +47,6 @@ type magicSession struct {
 	workdir      string
 	masker       tool.Masker
 	path         string
-	change       string
 	exists       bool
 	before       []byte
 	doc          document
@@ -214,7 +214,6 @@ func (e Editor) newMagicSession(ctx context.Context, env tool.Env, path, change 
 		workdir:      env.Cwd,
 		masker:       env.Masker,
 		path:         path,
-		change:       change,
 		exists:       target.exists,
 		before:       target.before,
 		doc:          target.doc,
@@ -394,7 +393,7 @@ func resolveTurnCalls(turn int, msg model.Message) resolvedTurn {
 func (v *magicViewState) dispatchToolCalls(reply model.Message, calls []model.ToolCall) {
 	replyIdx := len(v.messages)
 	v.messages = append(v.messages, reply)
-	repairedCalls := slicesCloneCalls(calls)
+	repairedCalls := slices.Clone(calls)
 	results := make([]model.ToolResult, 0, len(calls))
 	repaired, replaced, failed := false, false, false
 	for i, call := range calls {
@@ -416,12 +415,6 @@ func (v *magicViewState) dispatchToolCalls(reply model.Message, calls []model.To
 	if replaced {
 		v.lastFeedback = ""
 	}
-}
-
-func slicesCloneCalls(calls []model.ToolCall) []model.ToolCall {
-	out := make([]model.ToolCall, len(calls))
-	copy(out, calls)
-	return out
 }
 
 type callStep struct {

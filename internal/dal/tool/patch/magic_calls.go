@@ -138,7 +138,7 @@ func normalizeReplaceObject(object map[string]jsontext.Value) (normalizedArgs, s
 		return normalizedArgs{}, "replace_all must be a boolean."
 	}
 	return normalizedArgs{replace: replaceInput{
-		old: oldStr, newText: newStr, hasOld: true, hasNew: true, replaceAll: replaceAll,
+		old: oldStr, newText: newStr, replaceAll: replaceAll,
 	}}, ""
 }
 

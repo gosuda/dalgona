@@ -60,8 +60,6 @@ type appliedReplace struct {
 type replaceInput struct {
 	old        string
 	newText    string
-	hasOld     bool
-	hasNew     bool
 	replaceAll bool
 }
 
@@ -69,13 +67,6 @@ type replaceOutcome struct {
 	content string
 	step    appliedReplace
 	message string
-}
-
-func spliceReplacement(text string, step appliedReplace) string {
-	if step.all {
-		return strings.ReplaceAll(text, step.old, step.replacement)
-	}
-	return text[:step.at] + step.replacement + text[step.at+len(step.old):]
 }
 
 func lineNumberAt(text string, offset int) int {
@@ -343,12 +334,6 @@ func replacementPreviewEnd(content string, from, editedEnd int) int {
 }
 
 func applyReplace(text string, in replaceInput) (replaceOutcome, string) {
-	if !in.hasNew {
-		return replaceOutcome{}, "new_string is required; pass \"\" to delete."
-	}
-	if !in.hasOld {
-		return replaceOutcome{}, "old_string is required."
-	}
 	old := strings.ReplaceAll(in.old, "\r\n", "\n")
 	replacement := strings.ReplaceAll(in.newText, "\r\n", "\n")
 	if strings.IndexByte(old, 0) >= 0 || strings.IndexByte(replacement, 0) >= 0 {
@@ -415,7 +400,7 @@ func applyAnchoredReplace(text, old, replacement string, all bool) (replaceOutco
 			message: fmt.Sprintf("%s\nDraft near the first edit:\n%s", msg, replacementPreview(content, step)),
 		}, ""
 	}
-	content := spliceReplacement(text, step)
+	content := text[:step.at] + step.replacement + text[step.at+len(step.old):]
 	return replaceOutcome{
 		content: content,
 		step:    step,

@@ -655,24 +655,24 @@ func TestMagicNormalizesStringArgumentsAndGluedJSON(t *testing.T) {
 
 func TestMagicApplyReplaceHints(t *testing.T) {
 	gutter := "header\n\tstart();\n    first();\n\tsecond();\nend();\ncleanup();\ntrailer\n"
-	_, msg := applyReplace(gutter, replaceInput{old: "2│\tstart();\n\t    first();\n\tsecond();\n5\tend();\n│cleanup();", newText: "logged();", hasOld: true, hasNew: true})
+	_, msg := applyReplace(gutter, replaceInput{old: "2│\tstart();\n\t    first();\n\tsecond();\n5\tend();\n│cleanup();", newText: "logged();"})
 	if !strings.Contains(msg, "gutter was copied") || !strings.Contains(msg, "2│\tstart();\n3│    first();\n4│\tsecond();\n5│end();\n6│cleanup();") {
 		t.Fatalf("gutter hint = %q", msg)
 	}
 	ws := "start();\n\tconst count = 1;\n\treturn count + 2;\nend();\n"
-	_, msg = applyReplace(ws, replaceInput{old: "    const count=1;\n    return count+2;", newText: "return 0;", hasOld: true, hasNew: true})
+	_, msg = applyReplace(ws, replaceInput{old: "    const count=1;\n    return count+2;", newText: "return 0;"})
 	if !strings.Contains(msg, "Whitespace differs") || !strings.Contains(msg, "2│\tconst count = 1;\n3│\treturn count + 2;") {
 		t.Fatalf("whitespace hint = %q", msg)
 	}
-	_, msg = applyReplace("header\nreturn ready;\n", replaceInput{old: "return pending;", newText: "return ready;", hasOld: true, hasNew: true})
+	_, msg = applyReplace("header\nreturn ready;\n", replaceInput{old: "return pending;", newText: "return ready;"})
 	if !strings.Contains(msg, "already present on line 2") {
 		t.Fatalf("applied hint = %q", msg)
 	}
-	_, msg = applyReplace(magicSource, replaceInput{old: "sum", newText: "$&", hasOld: true, hasNew: true})
+	_, msg = applyReplace(magicSource, replaceInput{old: "sum", newText: "$&"})
 	if !strings.Contains(msg, "matches more than once") {
 		t.Fatalf("ambiguous = %q", msg)
 	}
-	out, msg := applyReplace(magicSource, replaceInput{old: "sum", newText: "$&", hasOld: true, hasNew: true, replaceAll: true})
+	out, msg := applyReplace(magicSource, replaceInput{old: "sum", newText: "$&", replaceAll: true})
 	if msg != "" || out.content != strings.ReplaceAll(magicSource, "sum", "$&") {
 		t.Fatalf("replace_all = %q, %q", out.content, msg)
 	}
@@ -802,7 +802,7 @@ func TestMagicRefusesOmissionPlaceholdersAndDraftOverflow(t *testing.T) {
 	if got := readFixture(t, cwd, "sample.ts"); got != magicSource {
 		t.Fatalf("refused omission wrote %q", got)
 	}
-	_, msg := applyReplace(strings.Repeat("a", 1024), replaceInput{old: "a", newText: strings.Repeat("b", 20000), hasOld: true, hasNew: true, replaceAll: true})
+	_, msg := applyReplace(strings.Repeat("a", 1024), replaceInput{old: "a", newText: strings.Repeat("b", 20000), replaceAll: true})
 	requireContains(t, msg, "16 MiB")
 }
 
