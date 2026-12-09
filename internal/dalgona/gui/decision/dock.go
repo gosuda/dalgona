@@ -10,6 +10,7 @@ import (
 	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -219,7 +220,7 @@ func (d *Dock) scroll(gtx layout.Context, name key.Name) bool {
 	if !ok {
 		return false
 	}
-	line := dp(gtx, theme.RequestScrollStep)
+	line := chrome.Dp(gtx, theme.RequestScrollStep)
 	d.details.Position.Offset += s.lines*line + s.pages*max(line, d.viewport-line)
 	return true
 }

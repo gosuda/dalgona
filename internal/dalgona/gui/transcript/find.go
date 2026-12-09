@@ -70,14 +70,14 @@ func (t *Transcript) layoutFind(gtx layout.Context, env shell.Env, p *pane) {
 		return
 	}
 	f.claimFocus(gtx)
-	margin := dp(gtx, theme.Space4)
+	margin := chrome.Dp(gtx, theme.Space4)
 	child := gtx
 	child.Constraints.Min = image.Point{}
-	child.Constraints.Max.X = max(min(gtx.Constraints.Max.X-2*margin, dp(gtx, findBarWidth)), 0)
+	child.Constraints.Max.X = max(min(gtx.Constraints.Max.X-2*margin, chrome.Dp(gtx, findBarWidth)), 0)
 	macro := op.Record(gtx.Ops)
 	dims := t.findBar(child, env)
 	call := macro.Stop()
-	stack := op.Offset(image.Pt(gtx.Constraints.Max.X-dims.Size.X-margin, dp(gtx, theme.Space2))).Push(gtx.Ops)
+	stack := op.Offset(image.Pt(gtx.Constraints.Max.X-dims.Size.X-margin, chrome.Dp(gtx, theme.Space2))).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	stack.Pop()
 }
@@ -144,14 +144,14 @@ func (t *Transcript) findBar(gtx layout.Context, env shell.Env) layout.Dimension
 					return layout.Dimensions{}
 				}
 				return layout.Inset{Top: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					return label(gtx, env.Shaper, caption(t.palette.Dim), f.status)
+					return chrome.DrawText(gtx, env.Shaper, caption(t.palette.Dim), f.status)
 				})
 			}),
 		)
 	})
 	call := macro.Stop()
 	area := image.Rectangle{Max: dims.Size}
-	radius := dp(gtx, theme.RadiusCard)
+	radius := chrome.Dp(gtx, theme.RadiusCard)
 	defer clip.UniformRRect(area, radius).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &f.bar)
 	chrome.PaintCard(gtx, env.Theme, area, radius)

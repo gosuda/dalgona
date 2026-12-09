@@ -173,7 +173,7 @@ func (t *Transcript) fieldStatus(env shell.Env, f *viewField) layout.Widget {
 
 func (t *Transcript) caption(env shell.Env, text string, c color.NRGBA) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return label(gtx, env.Shaper, chrome.TextStyle{
+		return chrome.DrawText(gtx, env.Shaper, chrome.TextStyle{
 			Face: caption(c).Face, Weight: theme.WeightText, Size: theme.SizeSmall,
 			Leading: theme.LeadingDescription, Tracking: theme.TrackingBody, Color: c,
 		}, text)
@@ -190,7 +190,7 @@ func (t *Transcript) reviewLine(env shell.Env, review *state.Review) layout.Widg
 		st.Color, st.Weight = t.palette.FailedText, theme.WeightStrong
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		return label(gtx, env.Shaper, st, review.Summary)
+		return chrome.DrawText(gtx, env.Shaper, st, review.Summary)
 	}
 }
 
@@ -378,7 +378,7 @@ func (t *Transcript) codeAction(f *frame, b document.Block) {
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					st := caption(t.palette.Dim)
 					st.MaxLines = 1
-					return label(gtx, f.env.Shaper, st, b.Language)
+					return chrome.DrawText(gtx, f.env.Shaper, st, b.Language)
 				}),
 			)
 		}

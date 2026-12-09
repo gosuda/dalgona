@@ -98,7 +98,7 @@ func (b button) layout(gtx layout.Context, ps paints) layout.Dimensions {
 }
 
 func (b button) face(gtx layout.Context, ps paints, lk chrome.ButtonLook, disabled bool) layout.Dimensions {
-	pad, gap := dp(gtx, inlinePad(b.variant)), dp(gtx, theme.Space2)
+	pad, gap := chrome.Dp(gtx, inlinePad(b.variant)), chrome.Dp(gtx, theme.Space2)
 	inner := sized(gtx)
 	keyMacro, keyDims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions { return b.keyGlyph(gtx, ps, lk) })
 	keySpan := 0
@@ -116,7 +116,7 @@ func (b button) face(gtx layout.Context, ps paints, lk chrome.ButtonLook, disabl
 	}
 	chrome.PaintButtonBox(gtx, chrome.ButtonBox{
 		Click: b.click, Look: lk, Palette: ps.palette,
-		Size: size, Radius: dp(gtx, theme.RadiusDecision), Disabled: disabled, Still: ps.still,
+		Size: size, Radius: chrome.Dp(gtx, theme.RadiusDecision), Disabled: disabled, Still: ps.still,
 	}, func(gtx layout.Context) {
 		if b.variant == variantQuiet {
 			underline(gtx, lk.Ink, labelAt, labelDims)
@@ -128,7 +128,7 @@ func (b button) face(gtx layout.Context, ps paints, lk chrome.ButtonLook, disabl
 }
 
 func (b button) labelGlyph(gtx layout.Context, ps paints, lk chrome.ButtonLook) layout.Dimensions {
-	return drawText(gtx, ps.shaper, chrome.TextStyle{
+	return chrome.PaintText(gtx, ps.shaper, chrome.TextStyle{
 		Face: platform.TitleFace, Weight: theme.WeightTitle, Size: b.size,
 		Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: lk.Ink, MaxLines: 1,
 	}, b.label)
@@ -142,7 +142,7 @@ func (b button) keyGlyph(gtx layout.Context, ps paints, lk chrome.ButtonLook) la
 }
 
 func (b button) extent(gtx layout.Context, width, height int) image.Point {
-	size := image.Pt(width, max(dp(gtx, b.height), height))
+	size := image.Pt(width, max(chrome.Dp(gtx, b.height), height))
 	if b.stretch {
 		size.X = gtx.Constraints.Max.X
 	}
@@ -151,8 +151,8 @@ func (b button) extent(gtx layout.Context, width, height int) image.Point {
 }
 
 func underline(gtx layout.Context, c color.NRGBA, at image.Point, dims layout.Dimensions) {
-	y := at.Y + dims.Size.Y - dims.Baseline + dp(gtx, theme.Space1)
-	chrome.FillRect(gtx, c, image.Rect(at.X, y, at.X+dims.Size.X, y+dp(gtx, theme.BorderWidth)))
+	y := at.Y + dims.Size.Y - dims.Baseline + chrome.Dp(gtx, theme.Space1)
+	chrome.FillRect(gtx, c, image.Rect(at.X, y, at.X+dims.Size.X, y+chrome.Dp(gtx, theme.BorderWidth)))
 }
 
 func (b button) natural(gtx layout.Context, ps paints) int {
@@ -161,9 +161,9 @@ func (b button) natural(gtx layout.Context, ps paints) int {
 	free.Constraints.Max.X = 1 << 20
 	_, labelDims := chrome.Record(free, func(gtx layout.Context) layout.Dimensions { return b.labelGlyph(gtx, ps, lk) })
 	_, keyDims := chrome.Record(free, func(gtx layout.Context) layout.Dimensions { return b.keyGlyph(gtx, ps, lk) })
-	width := labelDims.Size.X + 2*dp(gtx, inlinePad(b.variant))
+	width := labelDims.Size.X + 2*chrome.Dp(gtx, inlinePad(b.variant))
 	if keyDims.Size.X > 0 {
-		width += keyDims.Size.X + dp(gtx, theme.Space2)
+		width += keyDims.Size.X + chrome.Dp(gtx, theme.Space2)
 	}
 	return width
 }

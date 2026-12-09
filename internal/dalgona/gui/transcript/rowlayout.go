@@ -56,13 +56,13 @@ func rowFrame(gtx layout.Context, env shell.Env, p *pane, i int) (*frame, int, i
 	ref := p.vp.Row(i)
 	r := p.order[ref.Entry]
 	size := gtx.Constraints.Max
-	pad := dp(gtx, theme.Space6)
-	column := max(min(size.X-2*pad, dp(gtx, theme.TranscriptMaxWidth)), dp(gtx, theme.Space8))
+	pad := chrome.Dp(gtx, theme.Space6)
+	column := max(min(size.X-2*pad, chrome.Dp(gtx, theme.TranscriptMaxWidth)), chrome.Dp(gtx, theme.Space8))
 	indent := 0
 	if r.entry.Nested {
-		indent = dp(gtx, theme.Space5)
+		indent = chrome.Dp(gtx, theme.Space5)
 	}
-	inner := dp(gtx, theme.Space3)
+	inner := chrome.Dp(gtx, theme.Space3)
 	x0 := (size.X-column)/2 + indent
 	return &frame{gtx: gtx, env: env, pane: p, row: r, ref: ref, column: max(column-indent-2*inner, 1)}, x0, column
 }
@@ -76,13 +76,13 @@ func (f *frame) addFocus(tag event.Tag) {
 func (t *Transcript) layoutRow(gtx layout.Context, env shell.Env, p *pane, i int) placed {
 	f, x0, column := rowFrame(gtx, env, p, i)
 	ref, r := f.ref, f.row
-	inner := dp(gtx, theme.Space3)
+	inner := chrome.Dp(gtx, theme.Space3)
 	first := ref.Block <= 0 && ref.Row == 0
 	last := i+1 >= p.vp.Rows() || p.vp.Row(i+1).Entry != ref.Entry
 	info := placed{index: i, ref: ref, row: r, block: ref.Block, last: last}
 	gap := 0
 	if first && ref.Entry > 0 {
-		gap = dp(gtx, theme.Space5)
+		gap = chrome.Dp(gtx, theme.Space5)
 	}
 	macro := op.Record(gtx.Ops)
 	shift := op.Offset(image.Pt(x0+inner, gap)).Push(gtx.Ops)
@@ -122,7 +122,7 @@ func (t *Transcript) lastFocus(gtx layout.Context, p *pane, area image.Rectangle
 	defer clip.Rect(area).Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &p.lastTag)
 	if gtx.Focused(&p.lastTag) {
-		focusRing(gtx, t.palette.Text, area.Size(), 0)
+		chrome.FocusRing(gtx, t.palette.Text, area.Size(), 0)
 	}
 }
 
@@ -135,11 +135,11 @@ func (t *Transcript) card(gtx layout.Context, r *row, area image.Rectangle) {
 		chrome.FillRect(gtx, t.palette.Tone, area)
 	case KindAdvisor:
 		edge := area
-		edge.Max.X = edge.Min.X + dp(gtx, theme.SelectionBarWidth)
+		edge.Max.X = edge.Min.X + chrome.Dp(gtx, theme.SelectionBarWidth)
 		chrome.FillRect(gtx, advisorEdge(t.palette, r.sheet.severity), edge)
 	case KindCommand, KindTool, KindFileChange, KindGroup:
 		edge := area
-		edge.Max.X = edge.Min.X + dp(gtx, theme.BorderWidth)
+		edge.Max.X = edge.Min.X + chrome.Dp(gtx, theme.BorderWidth)
 		chrome.FillRect(gtx, t.palette.Line, edge)
 	case KindAssistant, KindThinking, KindPlanItem, KindCompaction, KindOther:
 	}
@@ -159,7 +159,7 @@ func (t *Transcript) text(f *frame) (*document.RowLayout, *splitLayout, image.Po
 	gtx, r, ref := f.gtx, f.row, f.ref
 	b := r.doc.Block(ref.Block)
 	if ref.Row == 0 && ref.Block > 0 {
-		f.y += dp(gtx, theme.Space2)
+		f.y += chrome.Dp(gtx, theme.Space2)
 	}
 	if dims, ok := t.special(f, b); ok {
 		f.y += dims.Size.Y
@@ -254,7 +254,7 @@ func (t *Transcript) foldNote(f *frame) {
 		return
 	}
 	f.stack(func(gtx layout.Context) layout.Dimensions {
-		return label(gtx, f.env.Shaper, caption(t.palette.Dim), "… "+countLabel(f.ref.Hidden, "more line", "more lines")+" folded")
+		return chrome.DrawText(gtx, f.env.Shaper, caption(t.palette.Dim), "… "+countLabel(f.ref.Hidden, "more line", "more lines")+" folded")
 	})
 }
 
@@ -394,7 +394,7 @@ func (p *pane) resolve(pos document.Position) (spot, bool) {
 
 func (t *Transcript) underline(gtx layout.Context, r *row, b document.Block, rowIndex int, rl *document.RowLayout) {
 	rowSpan := b.Rows[rowIndex]
-	thick := max(dp(gtx, theme.BorderWidth), 1)
+	thick := max(chrome.Dp(gtx, theme.BorderWidth), 1)
 	for _, mark := range r.sheet.keywordMarks {
 		span := document.Span{Start: max(mark.Start-b.Span.Start, rowSpan.Start), End: min(mark.End-b.Span.Start, rowSpan.End)}
 		if span.Start >= span.End {
@@ -422,7 +422,7 @@ func (r *row) action(ref document.RowRef, line int, scope *document.Scope) (rowA
 
 func (t *Transcript) extrasWidth(f *frame, line int) int {
 	if _, ok := f.row.action(f.ref, line, f.pane.scope); ok {
-		return dp(f.gtx, theme.QuestionActionWidth)
+		return chrome.Dp(f.gtx, theme.QuestionActionWidth)
 	}
 	return 0
 }
@@ -436,7 +436,7 @@ func (t *Transcript) extras(f *frame, line, height, width int) {
 		a.act(f)
 	}
 	gtx := f.gtx
-	gtx.Constraints = layout.Constraints{Max: image.Pt(f.column-width, max(height, dp(gtx, theme.TargetMin)))}
+	gtx.Constraints = layout.Constraints{Max: image.Pt(f.column-width, max(height, chrome.Dp(gtx, theme.TargetMin)))}
 	stack := op.Offset(image.Pt(width, f.y)).Push(gtx.Ops)
 	t.ctrl.button(gtx, a.click, a.name, false)
 	stack.Pop()
@@ -449,7 +449,7 @@ func (t *Transcript) meta(gtx layout.Context, env shell.Env, words ...string) la
 			return layout.Dimensions{}
 		}
 		return layout.Inset{Left: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, env.Shaper, caption(t.palette.Dim), text)
+			return chrome.DrawText(gtx, env.Shaper, caption(t.palette.Dim), text)
 		})
 	})
 }
@@ -487,11 +487,11 @@ func (t *Transcript) header(gtx layout.Context, env shell.Env, p *pane, r *row) 
 	case r.synth == synthNone && e.Kind == KindCommand:
 		command := reader{loader: t.loader, thread: e.Thread, item: e.Item}.text("command")
 		children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, env.Shaper, mono(t.palette.Text), "$ "+command.text)
+			return chrome.DrawText(gtx, env.Shaper, mono(t.palette.Text), "$ "+command.text)
 		}))
 	case title != "":
 		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, env.Shaper, caption(t.palette.Dim), title)
+			return chrome.DrawText(gtx, env.Shaper, caption(t.palette.Dim), title)
 		}))
 	}
 	children = t.headerExtras(gtx, env, p, r, children)
@@ -600,9 +600,9 @@ func (t *Transcript) toggleButton(gtx layout.Context, p *pane, r *row, name stri
 		if expanded {
 			mark = "▾ "
 		}
-		dims := paintLabel(gtx, t.env.Shaper, caption(t.palette.Text), mark+name)
+		dims := chrome.PaintText(gtx, t.env.Shaper, caption(t.palette.Text), mark+name)
 		if gtx.Focused(&r.toggle) {
-			focusRing(gtx, t.palette.Text, dims.Size, dp(gtx, theme.RadiusEdit))
+			chrome.FocusRing(gtx, t.palette.Text, dims.Size, chrome.Dp(gtx, theme.RadiusEdit))
 		}
 		return dims
 	})
@@ -616,7 +616,7 @@ func (r *row) diffLine(i int) diffLine {
 }
 
 func gutterCell(gtx layout.Context) int {
-	return dp(gtx, theme.Space8+theme.Space4)
+	return chrome.Dp(gtx, theme.Space8+theme.Space4)
 }
 
 func gutterWidth(gtx layout.Context, d diffLine) int {
@@ -633,7 +633,7 @@ func (t *Transcript) diffGutter(gtx layout.Context, env shell.Env, at image.Poin
 	defer op.Offset(at).Push(gtx.Ops).Pop()
 	gtx = textContext(gtx, gutterCell(gtx))
 	word := strconv.Itoa(number)
-	dims := paintLabel(gtx, env.Shaper, mono(t.palette.Dim), word)
+	dims := chrome.PaintText(gtx, env.Shaper, mono(t.palette.Dim), word)
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 	prefix := "Old line "
 	if side == 1 {
@@ -760,7 +760,7 @@ func (t *Transcript) paintSplit(f *frame, b document.Block, d diffLine) (*splitL
 	gtx := f.gtx
 	at := image.Pt(0, f.y)
 	selected := f.pane.selectedSpan(f.row, f.ref.Block, b.Rows[f.ref.Row])
-	chrome.FillRect(gtx, t.palette.Line, image.Rect(s.width/2, f.y, s.width/2+dp(gtx, theme.BorderWidth), f.y+s.height))
+	chrome.FillRect(gtx, t.palette.Line, image.Rect(s.width/2, f.y, s.width/2+chrome.Dp(gtx, theme.BorderWidth), f.y+s.height))
 	for i, c := range s.cells {
 		if c.layout == nil {
 			continue

@@ -21,10 +21,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-func dp(gtx layout.Context, v theme.Dp) int {
-	return chrome.Dp(gtx, v)
-}
-
 func prose(c color.NRGBA) chrome.TextStyle {
 	return chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingBody, Tracking: theme.TrackingBody, Color: c}
 }
@@ -35,18 +31,6 @@ func caption(c color.NRGBA) chrome.TextStyle {
 
 func mono(c color.NRGBA) chrome.TextStyle {
 	return chrome.TextStyle{Face: platform.CodeFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingCode, Color: c}
-}
-
-func paintLabel(gtx layout.Context, shaper *text.Shaper, st chrome.TextStyle, txt string) layout.Dimensions {
-	return chrome.PaintText(gtx, shaper, st, txt)
-}
-
-func label(gtx layout.Context, shaper *text.Shaper, st chrome.TextStyle, txt string) layout.Dimensions {
-	return chrome.DrawText(gtx, shaper, st, txt)
-}
-
-func focusRing(gtx layout.Context, c color.NRGBA, size image.Point, radius int) {
-	chrome.FocusRing(gtx, c, size, radius)
 }
 
 type control struct {

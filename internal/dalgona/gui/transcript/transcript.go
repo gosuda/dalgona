@@ -20,9 +20,9 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
-	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
-
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 	gmath "github.com/gosuda/dalgona/internal/dalgona/gui/figure/math"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -531,7 +531,7 @@ func (t *Transcript) layoutEmpty(gtx layout.Context, tv *state.ThreadView) {
 	}
 	inset := layout.UniformInset(unit.Dp(theme.Space8))
 	inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return label(gtx, t.env.Shaper, prose(t.palette.Dim), text)
+		return chrome.DrawText(gtx, t.env.Shaper, prose(t.palette.Dim), text)
 	})
 }
 
@@ -554,7 +554,7 @@ func (t *Transcript) layoutJump(gtx layout.Context, p *pane) {
 	dims := t.ctrl.button(child, &t.jump, name, false)
 	call := macro.Stop()
 	size := gtx.Constraints.Max
-	at := image.Pt((size.X-dims.Size.X)/2, size.Y-dims.Size.Y-dp(gtx, theme.Space4))
+	at := image.Pt((size.X-dims.Size.X)/2, size.Y-dims.Size.Y-chrome.Dp(gtx, theme.Space4))
 	stack := op.Offset(at).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	stack.Pop()
@@ -567,10 +567,10 @@ func (t *Transcript) layoutNotice(gtx layout.Context) {
 	macro := op.Record(gtx.Ops)
 	child := gtx
 	child.Constraints.Min = image.Point{}
-	dims := label(child, t.env.Shaper, caption(t.palette.Dim), t.notice)
+	dims := chrome.DrawText(child, t.env.Shaper, caption(t.palette.Dim), t.notice)
 	call := macro.Stop()
 	size := gtx.Constraints.Max
-	stack := op.Offset(image.Pt(dp(gtx, theme.Space4), size.Y-dims.Size.Y-dp(gtx, theme.Space1))).Push(gtx.Ops)
+	stack := op.Offset(image.Pt(chrome.Dp(gtx, theme.Space4), size.Y-dims.Size.Y-chrome.Dp(gtx, theme.Space1))).Push(gtx.Ops)
 	call.Add(gtx.Ops)
 	stack.Pop()
 }

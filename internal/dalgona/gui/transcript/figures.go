@@ -20,6 +20,7 @@ import (
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/clipboardimage"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
@@ -272,7 +273,7 @@ func (t *Transcript) figureStatus(f *frame, s *figureState, kind figure.Kind, so
 			if failed {
 				c = t.palette.FailedText
 			}
-			return label(gtx, f.env.Shaper, caption(c), text)
+			return chrome.DrawText(gtx, f.env.Shaper, caption(c), text)
 		})}
 		if s.canvas != nil {
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -335,7 +336,7 @@ func (t *Transcript) drawFigure(f *frame, s *figureState, kind figure.Kind, sour
 	actions := f.stackAt(dims.Size.Y, func(gtx layout.Context) layout.Dimensions {
 		children := []layout.FlexChild{
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return label(gtx, f.env.Shaper, caption(t.palette.Dim), kind.String())
+				return chrome.DrawText(gtx, f.env.Shaper, caption(t.palette.Dim), kind.String())
 			}),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 				return t.figureButton(gtx, s, &s.toggle, "Show source", func() { s.source = true })
@@ -489,7 +490,7 @@ func (t *Transcript) formula(f *frame, b document.Block) (layout.Dimensions, boo
 	}
 	if s.err != nil {
 		f.stack(func(gtx layout.Context) layout.Dimensions {
-			return label(gtx, f.env.Shaper, caption(t.palette.FailedText), "The formula did not render: "+s.err.Error())
+			return chrome.DrawText(gtx, f.env.Shaper, caption(t.palette.FailedText), "The formula did not render: "+s.err.Error())
 		})
 		return layout.Dimensions{}, false
 	}

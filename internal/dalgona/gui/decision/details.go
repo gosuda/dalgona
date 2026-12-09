@@ -153,7 +153,7 @@ func (c *card) askedID(id string) bool {
 
 func (d *Dock) commandBlock(ps paints, command, cwd string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		bar, padB, padI := dp(gtx, theme.Space1), dp(gtx, theme.CommandPaddingBlock), dp(gtx, theme.Space5)
+		bar, padB, padI := chrome.Dp(gtx, theme.Space1), chrome.Dp(gtx, theme.CommandPaddingBlock), chrome.Dp(gtx, theme.Space5)
 		width := gtx.Constraints.Max.X
 		inner := sized(gtx)
 		inner.Constraints.Max.X = max(0, width-bar-2*padI)
@@ -167,7 +167,7 @@ func (d *Dock) commandBlock(ps paints, command, cwd string) layout.Widget {
 				d.directory(ps, cwd),
 			)
 		})
-		size := image.Pt(width, max(dp(gtx, theme.CommandMinHeight), dims.Size.Y+2*padB))
+		size := image.Pt(width, max(chrome.Dp(gtx, theme.CommandMinHeight), dims.Size.Y+2*padB))
 		chrome.FillRect(gtx, ps.palette.Tone, image.Rectangle{Max: size})
 		chrome.FillRect(gtx, ps.palette.Text, image.Rect(0, 0, bar, size.Y))
 		chrome.Place(gtx, image.Pt(bar+padI, (size.Y-dims.Size.Y)/2), call)
@@ -198,7 +198,7 @@ func (d *Dock) reason(ps paints, text string) layout.Widget {
 }
 
 func semanticText(gtx layout.Context, ps paints, st chrome.TextStyle, n platform.SemanticNode) layout.Dimensions {
-	dims := drawText(gtx, ps.shaper, st, n.Value)
+	dims := chrome.PaintText(gtx, ps.shaper, st, n.Value)
 	access.Add(gtx, image.Rectangle{Max: dims.Size}, n, access.Actions{})
 	return dims
 }
@@ -206,7 +206,7 @@ func semanticText(gtx layout.Context, ps paints, st chrome.TextStyle, n platform
 func (d *Dock) note(ps paints, text string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(theme.Space3)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, small(ps.palette.Dim), text)
+			return chrome.PaintText(gtx, ps.shaper, small(ps.palette.Dim), text)
 		})
 	}
 }
@@ -224,7 +224,7 @@ func (d *Dock) fact(ps paints, name, value string) layout.Widget {
 		return layout.Inset{Top: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			dims := column(gtx, 0,
 				func(gtx layout.Context) layout.Dimensions {
-					return drawText(gtx, ps.shaper, label(ps.palette.Dim), name)
+					return chrome.PaintText(gtx, ps.shaper, label(ps.palette.Dim), name)
 				},
 				d.factValue(ps, value),
 			)
@@ -240,7 +240,7 @@ func (d *Dock) factValue(ps paints, value string) layout.Widget {
 		return nil
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		return drawText(gtx, ps.shaper, mono(ps.palette.Text, theme.SizeSmall), value)
+		return chrome.PaintText(gtx, ps.shaper, mono(ps.palette.Text, theme.SizeSmall), value)
 	}
 }
 
@@ -251,13 +251,13 @@ func (d *Dock) consequence(ps paints, choice, description, effect string) layout
 				func(gtx layout.Context) layout.Dimensions {
 					st := prose(ps.palette.Text)
 					st.Weight = theme.WeightTitle
-					return drawText(gtx, ps.shaper, st, choice)
+					return chrome.PaintText(gtx, ps.shaper, st, choice)
 				},
 				func(gtx layout.Context) layout.Dimensions {
-					return drawText(gtx, ps.shaper, small(ps.palette.Dim), description)
+					return chrome.PaintText(gtx, ps.shaper, small(ps.palette.Dim), description)
 				},
 				func(gtx layout.Context) layout.Dimensions {
-					return drawText(gtx, ps.shaper, small(ps.palette.Text), effect)
+					return chrome.PaintText(gtx, ps.shaper, small(ps.palette.Text), effect)
 				},
 			)
 		})

@@ -41,25 +41,25 @@ func (d *Dock) layoutCard(gtx layout.Context, ps paints, f frame) layout.Dimensi
 }
 
 func (d *Dock) cardFrame(gtx layout.Context, ps paints, f frame, budget int) layout.Dimensions {
-	pad := dp(gtx, theme.Space5)
+	pad := chrome.Dp(gtx, theme.Space5)
 	if f.card.details.approval() {
-		pad = dp(gtx, theme.Space6)
+		pad = chrome.Dp(gtx, theme.Space6)
 	}
 	width := gtx.Constraints.Max.X
 	inner := gtx
 	inner.Constraints = layout.Constraints{Max: image.Pt(max(0, width-2*pad), budget)}
 	headCall, head := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions { return d.header(gtx, ps, f) })
 	footCall, foot := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions { return d.footer(gtx, ps, f) })
-	gap := dp(gtx, theme.Space4)
+	gap := chrome.Dp(gtx, theme.Space4)
 	room := budget - 2*pad - head.Size.Y - foot.Size.Y - 2*gap
 	body := inner
 	body.Constraints = layout.Constraints{
 		Min: image.Pt(inner.Constraints.Max.X, 0),
-		Max: image.Pt(inner.Constraints.Max.X, max(room, 2*dp(gtx, theme.ControlHeight))),
+		Max: image.Pt(inner.Constraints.Max.X, max(room, 2*chrome.Dp(gtx, theme.ControlHeight))),
 	}
 	bodyCall, bodyDims := chrome.Record(body, func(gtx layout.Context) layout.Dimensions { return d.layoutDetails(gtx, ps, f) })
 	size := image.Pt(width, 2*pad+head.Size.Y+gap+bodyDims.Size.Y+gap+foot.Size.Y)
-	radius := dp(gtx, theme.RadiusCard)
+	radius := chrome.Dp(gtx, theme.RadiusCard)
 	chrome.PaintCard(gtx, ps.theme, image.Rectangle{Max: size}, radius)
 	chrome.Place(gtx, image.Pt(pad, pad), headCall)
 	chrome.Place(gtx, image.Pt(pad, pad+head.Size.Y+gap), bodyCall)
@@ -71,7 +71,7 @@ func (d *Dock) header(gtx layout.Context, ps paints, f frame) layout.Dimensions 
 	kicker := kickerLine(f.card.details.kicker(), f.total, f.pending.endpoint)
 	return column(gtx, theme.Space1,
 		func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, label(ps.palette.Dim), kicker)
+			return chrome.PaintText(gtx, ps.shaper, label(ps.palette.Dim), kicker)
 		},
 		func(gtx layout.Context) layout.Dimensions { return d.title(gtx, ps, f, kicker) },
 	)
@@ -87,7 +87,7 @@ func (d *Dock) title(gtx layout.Context, ps paints, f frame, kicker string) layo
 	if !c.details.approval() {
 		st.Size, st.Leading, st.Tracking = theme.SizeHeading, theme.LeadingQuestion, theme.TrackingTitle
 	}
-	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return drawText(gtx, ps.shaper, st, heading) })
+	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, ps.shaper, st, heading) })
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &c.title)
 	for {
@@ -104,7 +104,7 @@ func (d *Dock) title(gtx layout.Context, ps paints, f frame, kicker string) layo
 	}
 	call.Add(gtx.Ops)
 	if gtx.Focused(&c.title) {
-		focusRing(gtx, ps.palette.Text, dims.Size, dp(gtx, theme.RadiusEdit))
+		chrome.FocusRing(gtx, ps.palette.Text, dims.Size, chrome.Dp(gtx, theme.RadiusEdit))
 	}
 	return dims
 }
@@ -132,7 +132,7 @@ func (d *Dock) statusLine(ps paints, f frame, status string) layout.Widget {
 
 func announced(ps paints, st chrome.TextStyle, role platform.Role, content string) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return drawText(gtx, ps.shaper, st, content) })
+		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, ps.shaper, st, content) })
 		defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 		platform.SemanticNode{Role: role, Name: content}.Add(gtx.Ops)
 		call.Add(gtx.Ops)
@@ -169,7 +169,7 @@ func (d *Dock) actionGrid(gtx layout.Context, ps paints, f frame) layout.Dimensi
 }
 
 func grid(gtx layout.Context, ps paints, columns int, buttons []button) layout.Dimensions {
-	gap, width := dp(gtx, theme.Space2), gtx.Constraints.Max.X
+	gap, width := chrome.Dp(gtx, theme.Space2), gtx.Constraints.Max.X
 	cell := (width - gap*(columns-1)) / columns
 	for _, b := range buttons {
 		if b.natural(gtx, ps) > cell {

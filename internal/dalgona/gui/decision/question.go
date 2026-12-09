@@ -282,10 +282,10 @@ func (d *Dock) questionBody(gtx layout.Context, ps paints, q rpc.ToolRequestUser
 	return layout.Inset{Top: unit.Dp(opts.top)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return column(gtx, theme.Space2,
 			func(gtx layout.Context) layout.Dimensions {
-				return drawText(gtx, ps.shaper, label(ps.palette.Dim), a.shown.header)
+				return chrome.PaintText(gtx, ps.shaper, label(ps.palette.Dim), a.shown.header)
 			},
 			func(gtx layout.Context) layout.Dimensions {
-				return drawText(gtx, ps.shaper, prose(ps.palette.Text), a.shown.question)
+				return chrome.PaintText(gtx, ps.shaper, prose(ps.palette.Text), a.shown.question)
 			},
 			d.optionList(ps, q, a, opts.editable),
 			d.answerField(ps, q, a, opts.editable, opts.problem),
@@ -343,8 +343,8 @@ func (d *Dock) option(gtx layout.Context, ps paints, row choiceRow) layout.Dimen
 
 func (d *Dock) optionFace(gtx layout.Context, ps paints, row choiceRow) layout.Dimensions {
 	p := ps.palette
-	padB, padI := dp(gtx, theme.OptionPaddingBlock), dp(gtx, theme.OptionPaddingInline)
-	markColumn, gap := dp(gtx, theme.OptionMarkColumn), dp(gtx, theme.OptionGap)
+	padB, padI := chrome.Dp(gtx, theme.OptionPaddingBlock), chrome.Dp(gtx, theme.OptionPaddingInline)
+	markColumn, gap := chrome.Dp(gtx, theme.OptionMarkColumn), chrome.Dp(gtx, theme.OptionGap)
 	width := gtx.Constraints.Max.X
 	inner := sized(gtx)
 	inner.Constraints.Max.X = max(0, width-2*padI-markColumn-gap)
@@ -352,23 +352,23 @@ func (d *Dock) optionFace(gtx layout.Context, ps paints, row choiceRow) layout.D
 		return column(gtx, 0,
 			func(gtx layout.Context) layout.Dimensions { return d.choiceLine(gtx, ps, row.label, row.first) },
 			func(gtx layout.Context) layout.Dimensions {
-				return drawText(gtx, ps.shaper, small(p.Dim), row.about)
+				return chrome.PaintText(gtx, ps.shaper, small(p.Dim), row.about)
 			})
 	})
-	size := image.Pt(width, max(dp(gtx, theme.OptionHeight), textDims.Size.Y+2*padB))
-	radius := dp(gtx, theme.RadiusTag)
+	size := image.Pt(width, max(chrome.Dp(gtx, theme.OptionHeight), textDims.Size.Y+2*padB))
+	radius := chrome.Dp(gtx, theme.RadiusTag)
 	bounds := image.Rectangle{Max: size}
 	if row.picked {
 		chrome.FillRRect(gtx, p.Tone, bounds, radius)
-		chrome.FillRect(gtx, p.Text, image.Rect(0, radius/2, dp(gtx, theme.SelectionBarWidth), size.Y-radius/2))
+		chrome.FillRect(gtx, p.Text, image.Rect(0, radius/2, chrome.Dp(gtx, theme.SelectionBarWidth), size.Y-radius/2))
 	} else if row.editable && row.click.Hovered() {
 		chrome.RowHover(gtx, p, bounds, radius, false)
 	}
-	chrome.StrokeRRect(gtx, p.Line, bounds, radius, dp(gtx, theme.BorderWidth))
-	optionMark(gtx, p, image.Pt(padI+(markColumn-dp(gtx, theme.OptionMarkSize))/2, padB+dp(gtx, theme.Space1)), row)
+	chrome.StrokeRRect(gtx, p.Line, bounds, radius, chrome.Dp(gtx, theme.BorderWidth))
+	optionMark(gtx, p, image.Pt(padI+(markColumn-chrome.Dp(gtx, theme.OptionMarkSize))/2, padB+chrome.Dp(gtx, theme.Space1)), row)
 	chrome.Place(gtx, image.Pt(padI+markColumn+gap, padB), textCall)
 	if gtx.Focused(row.click) {
-		focusRing(gtx, p.Text, size, radius)
+		chrome.FocusRing(gtx, p.Text, size, radius)
 	}
 	return layout.Dimensions{Size: size}
 }
@@ -379,32 +379,32 @@ func (d *Dock) choiceLine(gtx layout.Context, ps paints, choice string, recommen
 		Leading: theme.LeadingOption, Tracking: theme.TrackingBody, Color: ps.palette.Text,
 	}
 	if !recommended {
-		return drawText(gtx, ps.shaper, st, choice)
+		return chrome.PaintText(gtx, ps.shaper, st, choice)
 	}
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Baseline}.Layout(gtx,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 			gtx.Constraints.Min.X = 0
-			return drawText(gtx, ps.shaper, st, choice)
+			return chrome.PaintText(gtx, ps.shaper, st, choice)
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space2)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, label(ps.palette.Dim), "Recommended")
+			return chrome.PaintText(gtx, ps.shaper, label(ps.palette.Dim), "Recommended")
 		}),
 	)
 }
 
 func optionMark(gtx layout.Context, p theme.Palette, at image.Point, row choiceRow) {
-	size := dp(gtx, theme.OptionMarkSize)
+	size := chrome.Dp(gtx, theme.OptionMarkSize)
 	box := image.Rectangle{Min: at, Max: at.Add(image.Pt(size, size))}
 	radius := size / 2
 	if row.role == platform.RoleCheckBox {
-		radius = dp(gtx, theme.RadiusEdit)
+		radius = chrome.Dp(gtx, theme.RadiusEdit)
 	}
-	chrome.StrokeRRect(gtx, p.Strong, box, radius, dp(gtx, theme.BorderWidth))
+	chrome.StrokeRRect(gtx, p.Strong, box, radius, chrome.Dp(gtx, theme.BorderWidth))
 	if !row.picked {
 		return
 	}
-	dot := dp(gtx, theme.Space2)
+	dot := chrome.Dp(gtx, theme.Space2)
 	inset := (size - dot) / 2
 	inner := image.Rectangle{Min: at.Add(image.Pt(inset, inset))}
 	inner.Max = inner.Min.Add(image.Pt(dot, dot))
@@ -434,7 +434,7 @@ func (d *Dock) answerField(ps paints, q rpc.ToolRequestUserInputQuestion, a *ans
 	look := fieldLookOf(q, a.shown.header)
 	return func(gtx layout.Context) layout.Dimensions {
 		p := ps.palette
-		padI, padB := dp(gtx, theme.OptionPaddingInline), dp(gtx, theme.Space2)
+		padI, padB := chrome.Dp(gtx, theme.OptionPaddingInline), chrome.Dp(gtx, theme.Space2)
 		width := gtx.Constraints.Max.X
 		inner := sized(gtx)
 		inner.Constraints.Max.X = max(0, width-2*padI)
@@ -448,13 +448,13 @@ func (d *Dock) answerField(ps paints, q rpc.ToolRequestUserInputQuestion, a *ans
 				Size: unit.Sp(theme.InputTextSize), Text: chrome.Material(gtx, p.Text), Selection: chrome.Material(gtx, selectionTint(p)),
 			})
 		})
-		size := image.Pt(width, max(dp(gtx, theme.FieldActionHeight), dims.Size.Y+2*padB))
-		radius := dp(gtx, theme.RadiusTag)
+		size := image.Pt(width, max(chrome.Dp(gtx, theme.FieldActionHeight), dims.Size.Y+2*padB))
+		radius := chrome.Dp(gtx, theme.RadiusTag)
 		edge := p.Strong
 		if problem != "" {
 			edge = p.FailedText
 		}
-		chrome.StrokeRRect(gtx, edge, image.Rectangle{Max: size}, radius, dp(gtx, theme.BorderWidth))
+		chrome.StrokeRRect(gtx, edge, image.Rectangle{Max: size}, radius, chrome.Dp(gtx, theme.BorderWidth))
 		if a.text() == "" && !a.field.Composing() {
 			d.fieldHint(gtx, ps, inner, image.Pt(padI, padB), look.hint)
 		}
@@ -464,7 +464,7 @@ func (d *Dock) answerField(ps paints, q rpc.ToolRequestUserInputQuestion, a *ans
 		area.Pop()
 		chrome.Place(gtx, image.Pt(padI, padB), call)
 		if gtx.Focused(a.field.Tag()) {
-			focusRing(gtx, p.Text, size, radius)
+			chrome.FocusRing(gtx, p.Text, size, radius)
 		}
 		a.registerField(gtx, size, n)
 		return layout.Dimensions{Size: size}
@@ -480,7 +480,7 @@ func (a *answer) registerField(gtx layout.Context, size image.Point, n platform.
 
 func (d *Dock) fieldHint(gtx layout.Context, ps paints, inner layout.Context, at image.Point, hint string) {
 	call, _ := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
-		return drawText(gtx, ps.shaper, chrome.TextStyle{
+		return chrome.PaintText(gtx, ps.shaper, chrome.TextStyle{
 			Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.InputTextSize,
 			Leading: theme.LeadingBody, Tracking: theme.TrackingBody, Color: ps.palette.Dim, MaxLines: 1,
 		}, hint)
@@ -507,15 +507,15 @@ func (d *Dock) previewBlock(ps paints, content string) layout.Widget {
 		return nil
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		padB, padI := dp(gtx, theme.Space2), dp(gtx, theme.Space3)
+		padB, padI := chrome.Dp(gtx, theme.Space2), chrome.Dp(gtx, theme.Space3)
 		width := gtx.Constraints.Max.X
 		inner := sized(gtx)
 		inner.Constraints.Max.X = max(0, width-2*padI)
 		call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, mono(ps.palette.Text, theme.SizeCaption), content)
+			return chrome.PaintText(gtx, ps.shaper, mono(ps.palette.Text, theme.SizeCaption), content)
 		})
 		size := image.Pt(width, dims.Size.Y+2*padB)
-		chrome.FillRRect(gtx, ps.palette.Tone, image.Rectangle{Max: size}, dp(gtx, theme.RadiusControl))
+		chrome.FillRRect(gtx, ps.palette.Tone, image.Rectangle{Max: size}, chrome.Dp(gtx, theme.RadiusControl))
 		chrome.Place(gtx, image.Pt(padI, padB), call)
 		return layout.Dimensions{Size: size}
 	}

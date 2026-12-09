@@ -115,7 +115,7 @@ func (d *Dock) changeMeta(ps paints, change rpc.FileChange) layout.Widget {
 				layout.Rigid(layout.Spacer{Width: unit.Dp(theme.OptionGap)}.Layout),
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					gtx.Constraints.Min.X = 0
-					return drawText(gtx, ps.shaper, mono(ps.palette.Text, theme.SizeCaption), change.Path)
+					return chrome.PaintText(gtx, ps.shaper, mono(ps.palette.Text, theme.SizeCaption), change.Path)
 				}),
 				layout.Rigid(layout.Spacer{Width: unit.Dp(theme.OptionGap)}.Layout),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return d.counts(gtx, ps, change) }),
@@ -137,14 +137,14 @@ func changeWord(kind string) string {
 }
 
 func (d *Dock) editTag(gtx layout.Context, ps paints, kindName string) layout.Dimensions {
-	padB, padI := dp(gtx, theme.Space1), dp(gtx, theme.OptionPaddingBlock)
+	padB, padI := chrome.Dp(gtx, theme.Space1), chrome.Dp(gtx, theme.OptionPaddingBlock)
 	st := chrome.TextStyle{
 		Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeCaption,
 		Leading: theme.LeadingTight, Tracking: theme.TrackingCaption, Color: ps.palette.Text, MaxLines: 1,
 	}
-	call, dims := chrome.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions { return drawText(gtx, ps.shaper, st, kindName) })
+	call, dims := chrome.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, ps.shaper, st, kindName) })
 	size := dims.Size.Add(image.Pt(2*padI, 2*padB))
-	chrome.FillRRect(gtx, ps.palette.Tone, image.Rectangle{Max: size}, dp(gtx, theme.RadiusEdit))
+	chrome.FillRRect(gtx, ps.palette.Tone, image.Rectangle{Max: size}, chrome.Dp(gtx, theme.RadiusEdit))
 	chrome.Place(gtx, image.Pt(padI, padB), call)
 	return layout.Dimensions{Size: size}
 }
@@ -156,11 +156,11 @@ func (d *Dock) counts(gtx layout.Context, ps paints, change rpc.FileChange) layo
 	removed.MaxLines, removed.Wrap = 1, 0
 	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, added, "+"+strconv.Itoa(change.Additions))
+			return chrome.PaintText(gtx, ps.shaper, added, "+"+strconv.Itoa(change.Additions))
 		}),
 		layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space2)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, removed, "−"+strconv.Itoa(change.Deletions))
+			return chrome.PaintText(gtx, ps.shaper, removed, "−"+strconv.Itoa(change.Deletions))
 		}),
 	)
 }
@@ -169,7 +169,7 @@ func (d *Dock) hunkHeader(ps paints, h code.Hunk) layout.Widget {
 	header := fmt.Sprintf("@@ -%d,%d +%d,%d @@", h.OldStart, h.OldCount, h.NewStart, h.NewCount)
 	return func(gtx layout.Context) layout.Dimensions {
 		return layout.Inset{Top: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, mono(ps.palette.Dim, theme.SizeCaption), header)
+			return chrome.PaintText(gtx, ps.shaper, mono(ps.palette.Dim, theme.SizeCaption), header)
 		})
 	}
 }
@@ -185,27 +185,27 @@ func (d *Dock) diffLine(ps paints, line code.Line, digits int) layout.Widget {
 	}
 	numbers := [2]string{lineNumber(line.Old), lineNumber(line.New)}
 	return func(gtx layout.Context) layout.Dimensions {
-		pad, signWidth := dp(gtx, theme.DiffPadding), dp(gtx, theme.DiffSignWidth)
-		numberWidth := max(dp(gtx, theme.DiffNumberWidth), d.advance(gtx, ps, digits))
+		pad, signWidth := chrome.Dp(gtx, theme.DiffPadding), chrome.Dp(gtx, theme.DiffSignWidth)
+		numberWidth := max(chrome.Dp(gtx, theme.DiffNumberWidth), d.advance(gtx, ps, digits))
 		gutter := 2 * numberWidth
 		width := gtx.Constraints.Max.X
 		codeGtx := sized(gtx)
 		codeGtx.Constraints.Max.X = max(0, width-2*pad-gutter-signWidth)
 		codeCall, codeDims := chrome.Record(codeGtx, func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, mono(ink, theme.SizeCaption), line.Text)
+			return chrome.PaintText(gtx, ps.shaper, mono(ink, theme.SizeCaption), line.Text)
 		})
-		height := max(dp(gtx, theme.DiffLineHeight), codeDims.Size.Y)
+		height := max(chrome.Dp(gtx, theme.DiffLineHeight), codeDims.Size.Y)
 		for i, number := range numbers {
 			if number == "" {
 				continue
 			}
 			numberCall, numberDims := chrome.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
-				return drawText(gtx, ps.shaper, mono(ps.palette.Dim, theme.SizeCaption), number)
+				return chrome.PaintText(gtx, ps.shaper, mono(ps.palette.Dim, theme.SizeCaption), number)
 			})
 			chrome.Place(gtx, image.Pt(pad+(i+1)*numberWidth-numberDims.Size.X, (height-numberDims.Size.Y)/2), numberCall)
 		}
 		signCall, signDims := chrome.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
-			return drawText(gtx, ps.shaper, mono(ink, theme.SizeCaption), sign)
+			return chrome.PaintText(gtx, ps.shaper, mono(ink, theme.SizeCaption), sign)
 		})
 		chrome.Place(gtx, image.Pt(pad+gutter+(signWidth-signDims.Size.X)/2, (height-signDims.Size.Y)/2), signCall)
 		chrome.Place(gtx, image.Pt(pad+gutter+signWidth, (height-codeDims.Size.Y)/2), codeCall)
@@ -215,7 +215,7 @@ func (d *Dock) diffLine(ps paints, line code.Line, digits int) layout.Widget {
 
 func (d *Dock) advance(gtx layout.Context, ps paints, digits int) int {
 	_, dims := chrome.Record(sized(gtx), func(gtx layout.Context) layout.Dimensions {
-		return drawText(gtx, ps.shaper, mono(ps.palette.Dim, theme.SizeCaption), strings.Repeat("0", digits))
+		return chrome.PaintText(gtx, ps.shaper, mono(ps.palette.Dim, theme.SizeCaption), strings.Repeat("0", digits))
 	})
 	return dims.Size.X
 }

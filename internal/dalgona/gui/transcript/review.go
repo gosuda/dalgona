@@ -285,7 +285,7 @@ func (r *reviewer) titleBar(gtx layout.Context, env shell.Env) layout.Dimensions
 		inset := layout.Inset{Top: unit.Dp(theme.Space3), Bottom: unit.Dp(theme.Space3), Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}
 		return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return label(gtx, env.Shaper, st, "Full text") }),
+				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, env.Shaper, st, "Full text") }),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Right: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 						return chrome.Keycap(gtx, env.Shaper, r.t.palette, "Esc")
@@ -335,13 +335,13 @@ func (c control) findEditor(gtx layout.Context, ed *platform.Editor, id platform
 	radius := chrome.Dp(gtx, chrome.InnerRadiusDp(theme.RadiusCard, theme.Space2))
 	bounds := image.Rectangle{Max: dims.Size}
 	chrome.FillRRect(gtx, p.Canvas, bounds, radius)
-	chrome.StrokeRRect(gtx, p.Strong, bounds, radius, dp(gtx, theme.BorderWidth))
+	chrome.StrokeRRect(gtx, p.Strong, bounds, radius, chrome.Dp(gtx, theme.BorderWidth))
 	call.Add(gtx.Ops)
 	access.Add(gtx, bounds, platform.SemanticNode{
 		ID: id, Role: platform.RoleTextField, Name: name, Action: "edit",
 	}, access.Actions{Editor: ed})
 	if gtx.Focused(ed.Tag()) {
-		focusRing(gtx, p.Text, dims.Size, radius)
+		chrome.FocusRing(gtx, p.Text, dims.Size, radius)
 	}
 	return dims
 }
@@ -400,7 +400,7 @@ func (r *reviewer) footer(gtx layout.Context, env shell.Env) layout.Dimensions {
 						return layout.Dimensions{}
 					}
 					return layout.Inset{Bottom: unit.Dp(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return label(gtx, env.Shaper, caption(r.t.palette.Dim), status)
+						return chrome.DrawText(gtx, env.Shaper, caption(r.t.palette.Dim), status)
 					})
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {

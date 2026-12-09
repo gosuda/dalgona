@@ -15,12 +15,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-func dp(gtx layout.Context, v theme.Dp) int { return chrome.Dp(gtx, v) }
-
-func drawText(gtx layout.Context, shaper *text.Shaper, st chrome.TextStyle, txt string) layout.Dimensions {
-	return chrome.PaintText(gtx, shaper, st, txt)
-}
-
 func prose(c color.NRGBA) chrome.TextStyle {
 	return chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingReason, Tracking: theme.TrackingBody, Color: c}
 }
@@ -35,10 +29,6 @@ func label(c color.NRGBA) chrome.TextStyle {
 
 func mono(c color.NRGBA, size theme.Sp) chrome.TextStyle {
 	return chrome.TextStyle{Face: platform.CodeFace, Weight: theme.WeightText, Size: size, Leading: theme.LeadingCode, Color: c, Wrap: text.WrapGraphemes}
-}
-
-func focusRing(gtx layout.Context, c color.NRGBA, size image.Point, radius int) {
-	chrome.FocusRing(gtx, c, size, radius)
 }
 
 func column(gtx layout.Context, gap theme.Dp, items ...layout.Widget) layout.Dimensions {
