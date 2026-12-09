@@ -627,3 +627,6 @@ live-check-dalgona:
     test "$(curl -s -o /dev/null -w '%{http_code}' "$base/rpc")" = 401
     test "$(curl -s -o /dev/null -w '%{http_code}' "$base/")" = 200 || { echo "live-check-dalgona: web UI not built; run just web" >&2; exit 1; }
     echo "live-check-dalgona: ok"
+
+live-tui-e2e:
+    go test -race -count=1 -v -run 'TestTUI.*PTY' ./internal/dal/e2e/...
