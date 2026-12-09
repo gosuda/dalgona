@@ -21,7 +21,7 @@ The following table distinguishes existing behavior from required implementation
 | Remote transport | `client.Remotes` owns the remote table and box bridge. `remote.Binder` keeps thread runner binding. | Add box bridges, daemon relays, endpoint management, and cloud operations to the lifecycle owner. |
 | Desktop | `cmd/dalgona-gui` builds with the `gui` tag. It shows the shell regions and asks before a close drops pending decisions. It has no daemon connection yet. | Connect the window through the lifecycle owner and complete every required component. |
 | History | Pages can require a complete journal read. | Add bounded indexed snapshots and an ordered event stream. |
-| Files | Existing `fs/*` methods access the daemon host. | Add thread runner routing and explicit workspace authority. |
+| Files | Client-facing `fs/*` is removed in favor of `dalgona/workspace/*` methods. | Keep thread runner routing and explicit workspace authority. |
 | Terminal | `command/exec` rejects TTY, stdin streaming, and size. | Add real PTY sessions through the bound runner. |
 | Images | Transcript items expose `dalgona-blob:` references. | Add authorized image retrieval. |
 | Authentication | Several provider and MCP flows require terminal orchestration. | Add structured native transactions for every supported flow. |
