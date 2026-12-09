@@ -1335,6 +1335,13 @@ const authStates: readonly AuthState[] = [
 	"expired",
 ];
 
+const terminalAuthStates: readonly AuthState[] = [
+	"succeeded",
+	"failed",
+	"cancelled",
+	"expired",
+];
+
 const authCancelStatuses: readonly AuthCancelStatus[] = [
 	"cancelled",
 	"completed",
@@ -1399,12 +1406,15 @@ function authCompletedNotice(params: Members): AppNotification | null {
 	const success = params["success"];
 	const transactionId = params["transactionId"];
 	const provider = params["provider"];
-	const state = authStates.find((entry) => entry === params["state"]) ?? null;
+	const state =
+		terminalAuthStates.find((entry) => entry === params["state"]) ?? null;
 	const error = optionalString(params["error"]);
 	if (
 		typeof success !== "boolean" ||
 		typeof transactionId !== "string" ||
+		transactionId.length === 0 ||
 		typeof provider !== "string" ||
+		provider.length === 0 ||
 		state === null ||
 		error === null
 	) {

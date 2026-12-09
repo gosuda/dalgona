@@ -884,6 +884,31 @@ describe("dalgona schema conformance", () => {
 		}
 	});
 
+	it("rejects non-terminal states and empty identifiers in dalgona/auth/completed", () => {
+		const valid: JsonObject = {
+			transactionId: "tx-1",
+			target: { kind: "provider", id: "openai" },
+			provider: "openai",
+			state: "succeeded",
+			success: true,
+		};
+		const invalid: readonly JsonObject[] = [
+			{ ...valid, state: "awaitingInput" },
+			{ ...valid, state: "waiting" },
+			{ ...valid, state: "exchanging" },
+			{ ...valid, transactionId: "" },
+			{ ...valid, provider: "" },
+		];
+		const validate = validatorFor(dalgonaSchemas, "dalgona/auth/completed");
+		for (const params of invalid) {
+			expect(validate(params), JSON.stringify(params)).toBe(false);
+			expect(
+				parseNotification({ method: "dalgona/auth/completed", params }),
+				JSON.stringify(params),
+			).toBeNull();
+		}
+	});
+
 	const results: readonly {
 		readonly title: string;
 		readonly rows: string | null;

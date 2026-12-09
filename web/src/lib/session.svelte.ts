@@ -929,8 +929,13 @@ export class Session {
 			await this.startAPIKeyLogin(provider, apiKey);
 			return;
 		}
+		const staleTx = this.login?.transactionId ?? null;
 		const flow = initialLoginFlow(provider, method);
 		this.login = flow;
+		if (staleTx !== null) {
+			await this.sendLoginCancel(staleTx);
+			if (this.login !== flow) return;
+		}
 		try {
 			const status = await this.conn
 				.requireClient()
@@ -941,7 +946,7 @@ export class Session {
 				);
 			if (this.login !== flow) {
 				if (liveAuthState(status.state)) {
-					this.sendLoginCancel(status.transactionId);
+					void this.sendLoginCancel(status.transactionId);
 				}
 				return;
 			}
@@ -985,11 +990,21 @@ export class Session {
 			existing.transactionId !== null
 				? existing.transactionId
 				: null;
+		const staleTx =
+			existing !== null &&
+			existing.transactionId !== null &&
+			existing.transactionId !== reuseTx
+				? existing.transactionId
+				: null;
 		let active: LoginFlow =
 			reuseTx !== null && existing !== null
 				? { ...existing, pending: true, error: null }
 				: initialLoginFlow(provider, "apiKey");
 		this.login = active;
+		if (staleTx !== null) {
+			await this.sendLoginCancel(staleTx);
+			if (this.login !== active) return;
+		}
 		try {
 			let transactionId = reuseTx;
 			if (transactionId === null) {
@@ -1002,7 +1017,7 @@ export class Session {
 					);
 				if (this.login !== active) {
 					if (liveAuthState(started.state)) {
-						this.sendLoginCancel(started.transactionId);
+						void this.sendLoginCancel(started.transactionId);
 					}
 					return;
 				}
@@ -1088,6 +1103,31 @@ export class Session {
 					parseAuthStatusResponse,
 				);
 			if (this.login !== active) return;
+			if (status.state === "succeeded") {
+				this.login = {
+					...active,
+					transactionId: status.transactionId,
+					pending: true,
+					error: null,
+				};
+				return;
+			}
+			if (!liveAuthState(status.state)) {
+				this.login = null;
+				if (status.state !== "cancelled") {
+					this.notify(
+						"error",
+						`Login failed: ${status.error ?? `sign-in ${status.state}`}`,
+						[
+							{
+								label: "Try again",
+								run: () => void this.startLogin(active.provider, active.method),
+							},
+						],
+					);
+				}
+				return;
+			}
 			this.login = applyAuthStatus(active, status);
 		} catch (error) {
 			if (this.login !== active) return;
@@ -1115,7 +1155,7 @@ export class Session {
 	cancelLogin(): void {
 		const transactionId = this.login?.transactionId ?? null;
 		this.login = null;
-		if (transactionId !== null) this.sendLoginCancel(transactionId);
+		if (transactionId !== null) void this.sendLoginCancel(transactionId);
 	}
 
 	respondApproval(request: ApprovalRequest, decision: ApprovalDecision): void {
@@ -1351,9 +1391,12 @@ export class Session {
 		]);
 	}
 
-	private sendLoginCancel(transactionId: string): void {
-		this.conn.optionalClient
-			?.call("dalgona/auth/cancel", { transactionId }, parseAuthCancelResponse)
+	private sendLoginCancel(transactionId: string): Promise<void> {
+		const client = this.conn.optionalClient;
+		if (client === undefined || client === null) return Promise.resolve();
+		return client
+			.call("dalgona/auth/cancel", { transactionId }, parseAuthCancelResponse)
+			.then(() => undefined)
 			.catch(() => undefined);
 	}
 

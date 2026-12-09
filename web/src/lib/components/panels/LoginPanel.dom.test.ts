@@ -904,6 +904,179 @@ describe("login panel", () => {
 		expect(modelCalls(rpc)).toHaveLength(1);
 		expect(session.login?.transactionId).toBe("tx-1");
 	});
+
+	test("switching flow on the same provider cancels the live API key transaction before starting", async () => {
+		const events: string[] = [];
+		const cancelGate = Promise.withResolvers<void>();
+		const { session, rpc } = await connected({
+			"dalgona/auth/providers": providers([
+				{
+					id: "anthropic",
+					flows: ["apiKey", "browserCallback"],
+					signedIn: false,
+				},
+			]),
+			"dalgona/auth/start": (params) => {
+				const flow = (params as { flow?: string })?.flow ?? "";
+				events.push(`start:${flow}`);
+				return flow === "apiKey"
+					? apiKeyStart("anthropic", "tx-key")
+					: browserStart("anthropic", "tx-browser");
+			},
+			"dalgona/auth/submit": () => {
+				throw new Error("invalid text: response.value: text_too_large");
+			},
+			"dalgona/auth/cancel": () => {
+				events.push("cancel:tx-key");
+				return { status: "cancelled" };
+			},
+		});
+		const baseCall = rpc.call.bind(rpc);
+		rpc.call = <T>(
+			method: string,
+			params: JsonValue,
+			parse: (value: unknown) => T,
+		): Promise<T> => {
+			if (method !== "dalgona/auth/cancel") {
+				return baseCall(method, params, parse);
+			}
+			return cancelGate.promise.then(() => baseCall(method, params, parse));
+		};
+		await session.startLogin("anthropic", "apiKey", "sk-oversized");
+		expect(session.login?.transactionId).toBe("tx-key");
+		const switchRun = session.startLogin("anthropic", "browserCallback");
+		await Promise.resolve();
+		expect(events).toEqual(["start:apiKey"]);
+		cancelGate.resolve();
+		await switchRun;
+		expect(events).toEqual([
+			"start:apiKey",
+			"cancel:tx-key",
+			"start:browserCallback",
+		]);
+		expect(session.login?.transactionId).toBe("tx-browser");
+	});
+
+	test("switching provider cancels the previous live API key transaction before starting", async () => {
+		const events: string[] = [];
+		const { session } = await connected({
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
+				{ id: "anthropic", flows: ["apiKey"], signedIn: false },
+			]),
+			"dalgona/auth/start": (params) => {
+				const id = (params as { target?: { id?: string } })?.target?.id ?? "";
+				events.push(`start:${id}`);
+				return apiKeyStart(id, `tx-${id}`);
+			},
+			"dalgona/auth/submit": (params) => {
+				const tx = (params as { transactionId?: string })?.transactionId ?? "";
+				if (tx === "tx-openai") {
+					throw new Error("invalid text: response.value: text_too_large");
+				}
+				return authSucceeded("anthropic", tx);
+			},
+			"dalgona/auth/cancel": (params) => {
+				const tx = (params as { transactionId?: string })?.transactionId ?? "";
+				events.push(`cancel:${tx}`);
+				return { status: "cancelled" };
+			},
+		});
+		await session.startLogin("openai", "apiKey", "sk-oversized");
+		expect(session.login?.transactionId).toBe("tx-openai");
+		await session.startLogin("anthropic", "apiKey", "sk-ant");
+		expect(events).toEqual([
+			"start:openai",
+			"cancel:tx-openai",
+			"start:anthropic",
+		]);
+		expect(session.login?.transactionId).toBe("tx-anthropic");
+	});
+
+	test("manual code submit stays busy and keeps the authorization link while exchanging", async () => {
+		const { session, rpc } = await connected({
+			"dalgona/auth/providers": providers([
+				{ id: "chatgpt", flows: ["manualCode"], signedIn: false },
+			]),
+			"dalgona/auth/start": () => ({
+				transactionId: "tx-manual",
+				target: { kind: "provider", id: "chatgpt" },
+				state: "waiting",
+				challenge: {
+					kind: "manualCode",
+					authorizationUrl: "https://auth.example/start",
+					prompt: "Paste the redirect URL or authorization code",
+					expiresAt,
+				},
+				expiresAt,
+			}),
+			"dalgona/auth/submit": () => ({
+				transactionId: "tx-manual",
+				target: { kind: "provider", id: "chatgpt" },
+				state: "exchanging",
+				expiresAt,
+			}),
+		});
+		session.openPanel("login");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		await fireEvent.click(await screen.findByLabelText(/chatgpt/));
+		await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+		const field = (await screen.findByLabelText(
+			"Redirect URL or authorization code",
+		)) as HTMLInputElement;
+		await fireEvent.input(field, { target: { value: "code-123#s1" } });
+		const button = screen.getByRole("button", { name: "Submit code" });
+		await fireEvent.click(button);
+		await vi.waitFor(() =>
+			expect(
+				rpc.calls.filter((call) => call.method === "dalgona/auth/submit"),
+			).toHaveLength(1),
+		);
+		expect(session.login?.pending).toBe(true);
+		expect(session.login?.authorizationUrl).toBe("https://auth.example/start");
+		expect(
+			screen.getByRole("link", { name: "Open sign-in page" }),
+		).toBeTruthy();
+		expect(field.readOnly).toBe(true);
+		expect(button.getAttribute("aria-disabled")).toBe("true");
+		await fireEvent.click(button);
+		expect(
+			rpc.calls.filter((call) => call.method === "dalgona/auth/submit"),
+		).toHaveLength(1);
+	});
+
+	test("manual code submit clears the flow and notifies when the server returns a terminal failure", async () => {
+		const { session } = await connected({
+			"dalgona/auth/start": () => ({
+				transactionId: "tx-manual",
+				target: { kind: "provider", id: "chatgpt" },
+				state: "waiting",
+				challenge: {
+					kind: "manualCode",
+					authorizationUrl: "https://auth.example/start",
+					expiresAt,
+				},
+				expiresAt,
+			}),
+			"dalgona/auth/submit": () => ({
+				transactionId: "tx-manual",
+				target: { kind: "provider", id: "chatgpt" },
+				state: "failed",
+				error: "token exchange rejected",
+				expiresAt,
+			}),
+		});
+		await session.startLogin("chatgpt", "manualCode");
+		await session.submitLoginCode("code-123#s1");
+		expect(session.login).toBeNull();
+		const failure = session.notices.find((notice) => notice.tone === "error");
+		expect(failure?.text).toBe("Login failed: token exchange rejected");
+		expect(failure?.actions.map((action) => action.label)).toEqual([
+			"Try again",
+		]);
+	});
 });
 
 function cancelCalls(rpc: FakeRpc): readonly Call[] {

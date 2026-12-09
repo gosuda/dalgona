@@ -155,14 +155,19 @@ export function applyAuthStatus(
 	flow: LoginFlow,
 	status: AuthStatus,
 ): LoginFlow {
+	const exchanging = status.state === "exchanging";
+	const keep = exchanging && status.challenge === null;
 	return {
 		...flow,
-		pending: false,
+		pending: exchanging,
 		transactionId: status.transactionId,
-		authorizationUrl: status.challenge?.authorizationUrl ?? null,
-		verificationUrl: status.challenge?.verificationUrl ?? null,
-		userCode: status.challenge?.userCode ?? null,
-		prompt: status.challenge?.prompt ?? null,
+		authorizationUrl:
+			status.challenge?.authorizationUrl ??
+			(keep ? flow.authorizationUrl : null),
+		verificationUrl:
+			status.challenge?.verificationUrl ?? (keep ? flow.verificationUrl : null),
+		userCode: status.challenge?.userCode ?? (keep ? flow.userCode : null),
+		prompt: status.challenge?.prompt ?? (keep ? flow.prompt : null),
 		error: status.error,
 	};
 }
