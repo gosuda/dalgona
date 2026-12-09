@@ -66,6 +66,7 @@ describe("ChangedFilesDrawer", () => {
 				name: "Changed files",
 			});
 			expect(drawer.getAttribute("aria-modal")).toBeNull();
+			expect(container.querySelector("dialog")).toBeNull();
 			expect(container.querySelector(".files-scrim")).toBeNull();
 			expect(
 				drawer.querySelector(
@@ -106,25 +107,62 @@ describe("ChangedFilesDrawer", () => {
 		}
 	});
 
-	test("falls back to a modal sheet on narrow viewports, moves focus inside, and closes on Escape or scrim tap", async () => {
+	test("opens a native modal dialog on narrow viewports with backdrop, Escape, cancel, IME, and close transitions", async () => {
 		const restore = stubNarrowSheet(true);
+		const showModalSpy = vi.spyOn(HTMLDialogElement.prototype, "showModal");
+		const closeSpy = vi.spyOn(HTMLDialogElement.prototype, "close");
 		try {
 			const onClose = vi.fn();
-			const { container } = render(ChangedFilesDrawer, {
+			const view = render(ChangedFilesDrawer, {
 				props: { open: true, threadId: "t1", files: sampleFiles, onClose },
 			});
 			await tick();
-			const dialog = screen.getByRole("dialog", { name: "Changed files" });
-			expect(dialog.getAttribute("aria-modal")).toBe("true");
+			const dialog = screen.getByRole("dialog", {
+				name: "Changed files",
+			}) as HTMLDialogElement;
+			expect(dialog.tagName).toBe("DIALOG");
+			expect(dialog.open).toBe(true);
+			expect(showModalSpy).toHaveBeenCalledTimes(1);
+			expect(view.container.querySelector(".files-scrim")).toBeNull();
 			expect(dialog.contains(document.activeElement)).toBe(true);
-			const scrim = container.querySelector(".files-scrim");
-			expect(scrim).not.toBeNull();
-			await fireEvent.pointerDown(scrim as HTMLElement);
+
+			const surface = view.container.querySelector(
+				".sheet-surface",
+			) as HTMLElement;
+			await fireEvent.pointerDown(surface);
+			expect(onClose).toHaveBeenCalledTimes(0);
+
+			await fireEvent.pointerDown(dialog);
 			expect(onClose).toHaveBeenCalledTimes(1);
 
-			await fireEvent.keyDown(window, { key: "Escape" });
+			await fireEvent.keyDown(dialog, { key: "Escape" });
 			expect(onClose).toHaveBeenCalledTimes(2);
+
+			await fireEvent(dialog, new Event("cancel", { cancelable: true }));
+			expect(onClose).toHaveBeenCalledTimes(3);
+
+			await fireEvent.compositionStart(dialog);
+			await fireEvent.keyDown(dialog, { key: "Escape" });
+			await fireEvent(dialog, new Event("cancel", { cancelable: true }));
+			expect(onClose).toHaveBeenCalledTimes(3);
+			await fireEvent.compositionEnd(dialog);
+			await fireEvent.keyUp(dialog, { key: "Escape" });
+
+			await fireEvent.keyDown(dialog, { key: "Escape" });
+			expect(onClose).toHaveBeenCalledTimes(4);
+
+			await view.rerender({
+				open: false,
+				threadId: "t1",
+				files: sampleFiles,
+				onClose,
+			});
+			await tick();
+			expect(dialog.open).toBe(false);
+			expect(closeSpy).toHaveBeenCalledTimes(1);
 		} finally {
+			closeSpy.mockRestore();
+			showModalSpy.mockRestore();
 			restore();
 		}
 	});
