@@ -49,7 +49,7 @@ func newRig(t *testing.T) *testRig {
 	}
 }
 
-func (r *testRig) frame(w layout.Widget) (layout.Dimensions, bool) {
+func (r *testRig) frameAt(w layout.Widget) (layout.Dimensions, time.Time, bool) {
 	ops := new(op.Ops)
 	gtx := layout.Context{
 		Ops:         ops,
@@ -60,7 +60,12 @@ func (r *testRig) frame(w layout.Widget) (layout.Dimensions, bool) {
 	}
 	dims := w(gtx)
 	r.router.Frame(ops)
-	_, woke := r.router.WakeupTime()
+	due, woke := r.router.WakeupTime()
+	return dims, due, woke
+}
+
+func (r *testRig) frame(w layout.Widget) (layout.Dimensions, bool) {
+	dims, _, woke := r.frameAt(w)
 	return dims, woke
 }
 
@@ -452,5 +457,154 @@ func TestFrostedBarTopPlacesSheenBelowBorder(t *testing.T) {
 		if dims.Size != image.Pt(120, 24) || woke {
 			t.Fatalf("FrostedBar edge=%d size=%v woke=%v, want (120,24) false", edge, dims.Size, woke)
 		}
+	}
+}
+
+func (r *testRig) wantScalar(label string, woke, wantWoke bool, got, want float32) {
+	r.t.Helper()
+	if woke != wantWoke || got != want {
+		r.t.Fatalf("%s: woke=%v value=%v, want %v and %v", label, woke, got, wantWoke, want)
+	}
+}
+
+func (r *testRig) wantScalarBetween(label string, woke bool, got, lo, hi float32) {
+	r.t.Helper()
+	if !woke || got <= lo || got >= hi {
+		r.t.Fatalf("%s: woke=%v value=%v, want true and (%v..%v)", label, woke, got, lo, hi)
+	}
+}
+
+func (r *testRig) wantTip(label string, woke, wantWoke, visible, wantVisible bool) {
+	r.t.Helper()
+	if woke != wantWoke || visible != wantVisible {
+		r.t.Fatalf("%s: woke=%v visible=%v, want %v and %v", label, woke, visible, wantWoke, wantVisible)
+	}
+}
+
+func TestEnterMotionAnimatesThenStopsAndRespectsStill(t *testing.T) {
+	r := newRig(t)
+	var m EnterMotion
+	var scale float32
+	draw := func(still bool) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			scale = m.Scale(gtx, still)
+			return layout.Dimensions{Size: image.Pt(100, 100)}
+		}
+	}
+	_, woke := r.frame(draw(false))
+	r.wantScalar("idle EnterMotion", woke, false, scale, 1)
+	m.Trigger()
+	_, woke = r.frame(draw(false))
+	r.wantScalar("EnterMotion start", woke, true, scale, theme.EnterScale)
+	r.now = r.now.Add(theme.MotionEnter / 2)
+	_, woke = r.frame(draw(false))
+	r.wantScalarBetween("EnterMotion mid", woke, scale, theme.EnterScale, 1)
+	r.now = r.now.Add(theme.MotionEnter)
+	assertSettledFrames(t, r, draw(false), &scale, 1)
+	m.Trigger()
+	_, woke = r.frame(draw(true))
+	r.wantScalar("EnterMotion still", woke, false, scale, 1)
+}
+
+func TestTransitionAnimatesReversesAndStops(t *testing.T) {
+	r := newRig(t)
+	var tr Transition
+	var got float32
+	draw := func(still bool) layout.Widget {
+		return func(gtx layout.Context) layout.Dimensions {
+			got = tr.Value(gtx, still)
+			return layout.Dimensions{Size: image.Pt(100, 100)}
+		}
+	}
+	tr.Set(1, false)
+	_, woke := r.frame(draw(false))
+	r.wantScalar("initial Set", woke, false, got, 1)
+	tr.Set(0, false)
+	_, woke = r.frame(draw(false))
+	r.wantScalar("transition start", woke, true, got, 1)
+	r.now = r.now.Add(theme.MotionEnter / 2)
+	_, woke = r.frame(draw(false))
+	r.wantScalarBetween("transition mid", woke, got, 0, 1)
+	mid := got
+	tr.Set(1, false)
+	_, woke = r.frame(draw(false))
+	r.wantScalar("transition reverse start", woke, true, got, mid)
+	r.now = r.now.Add(theme.MotionEnter / 2)
+	_, woke = r.frame(draw(false))
+	r.wantScalarBetween("transition reverse", woke, got, mid, 1)
+	r.now = r.now.Add(theme.MotionEnter)
+	assertSettledFrames(t, r, draw(false), &got, 1)
+	tr.Set(0, true)
+	_, woke = r.frame(draw(true))
+	r.wantScalar("transition still", woke, false, got, 0)
+}
+
+func TestTooltipUsesOneShotTimerAndZeroIdleFrames(t *testing.T) {
+	r := newRig(t)
+	p := theme.Night.Palette()
+	var tip Tooltip
+	hovered := false
+	draw := func(gtx layout.Context) layout.Dimensions {
+		return tip.Layout(gtx, TooltipSpec{
+			Shaper: r.shaper, Palette: p, Text: "Sandbox off", Hovered: hovered,
+		}, func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(80, 28)}
+		})
+	}
+	_, woke := r.frame(draw)
+	r.wantTip("unhovered", woke, false, tip.Visible(), false)
+	hovered = true
+	start := r.now
+	_, due, woke := r.frameAt(draw)
+	r.wantTip("hover start", woke, true, tip.Visible(), false)
+	if !due.Equal(start.Add(TooltipDelay)) {
+		t.Fatalf("tooltip wakeup = %v, want %v", due, start.Add(TooltipDelay))
+	}
+	r.now = start.Add(TooltipDelay)
+	_, woke = r.frame(draw)
+	r.wantTip("tooltip shown", woke, false, tip.Visible(), true)
+	for range 4 {
+		r.now = r.now.Add(16 * time.Millisecond)
+		_, woke = r.frame(draw)
+		r.wantTip("settled visible", woke, false, tip.Visible(), true)
+	}
+	hovered = false
+	_, woke = r.frame(draw)
+	r.wantTip("hover exit", woke, false, tip.Visible(), false)
+}
+
+func TestScrollbarScrollsOverflowListWithoutIdleFrames(t *testing.T) {
+	r := newRig(t)
+	r.size = image.Pt(200, 120)
+	p := theme.Night.Palette()
+	var bar Scrollbar
+	list := layout.List{Axis: layout.Vertical}
+	draw := func(gtx layout.Context) layout.Dimensions {
+		return bar.LayoutList(gtx, p, &list, 20, func(gtx layout.Context, i int) layout.Dimensions {
+			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, 30)}
+		})
+	}
+	if _, woke := r.frame(draw); woke {
+		t.Fatal("idle overflow list requested wakeup")
+	}
+	if list.Position.First != 0 {
+		t.Fatalf("initial First = %d, want 0", list.Position.First)
+	}
+	trackX := float32(r.size.X - 4)
+	r.router.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(trackX, 16)})
+	r.frame(draw)
+	r.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(trackX, 90)})
+	r.frame(draw)
+	r.router.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(trackX, 90)})
+	r.frame(draw)
+	r.frame(draw)
+	for i := range 5 {
+		r.now = r.now.Add(16 * time.Millisecond)
+		if _, woke := r.frame(draw); woke {
+			t.Fatalf("post-drag scrollbar frame %d requested idle frame", i)
+		}
+	}
+	if list.Position.First == 0 && list.Position.Offset == 0 {
+		t.Fatalf("scrollbar drag did not advance list position: %+v", list.Position)
 	}
 }

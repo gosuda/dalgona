@@ -903,3 +903,49 @@ func TestEditorMaskedFieldKeepsTheSecretOffTheClipboard(t *testing.T) {
 	rig.frame()
 	rig.wantDraft(textinput.Draft{})
 }
+
+func TestEditorPlaceholderVisibilityAndTextCursor(t *testing.T) {
+	rig := newEditorRig(t, textinput.Policy{Lines: textinput.MultiLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: 100}}, textinput.Draft{})
+	renderWithPlaceholder := func() []string {
+		ops := new(op.Ops)
+		gtx := layout.Context{
+			Ops:         ops,
+			Source:      rig.router.Source(),
+			Constraints: layout.Exact(image.Pt(640, 160)),
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		}
+		rig.editor.Layout(gtx, EditorStyle{
+			Shaper:          rig.shaper,
+			Size:            16,
+			Text:            colorMaterial(ops, color.NRGBA{A: 0xff}),
+			Selection:       colorMaterial(ops, color.NRGBA{B: 0xff, A: 0x40}),
+			Placeholder:     "Message the agent…",
+			PlaceholderText: colorMaterial(ops, color.NRGBA{R: 0x80, G: 0x80, B: 0x80, A: 0xff}),
+		})
+		rig.router.Frame(ops)
+		rig.ime.sync()
+		var labels []string
+		for _, n := range rig.router.AppendSemantics(nil) {
+			if n.Desc.Label != "" {
+				labels = append(labels, n.Desc.Label)
+			}
+		}
+		return labels
+	}
+	if !rig.editor.showsPlaceholder("Message the agent…") {
+		t.Fatal("empty editor should show placeholder")
+	}
+	if labels := renderWithPlaceholder(); len(labels) == 0 {
+		t.Fatal("placeholder render produced no semantic label")
+	}
+	rig.ime.windowsComposition("ㅎ")
+	rig.frame()
+	if rig.editor.showsPlaceholder("Message the agent…") {
+		t.Fatal("composing editor must hide placeholder")
+	}
+	rig.ime.windowsResult("하")
+	rig.frame()
+	if rig.editor.showsPlaceholder("Message the agent…") {
+		t.Fatal("non-empty editor must hide placeholder")
+	}
+}

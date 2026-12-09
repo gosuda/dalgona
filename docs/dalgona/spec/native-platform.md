@@ -118,6 +118,8 @@ It MUST not leave an invisible process holding the window open.
 ## P05. Finish text input and IME integration
 
 The composer and editable fields MUST use Gio `widget.Editor` for text composition.
+Editable fields MUST emit the text pointer cursor over their visible area.
+Configured placeholders MUST render only when the editor is empty and no IME composition is active.
 Raw key handlers MUST not reconstruct IME composition from key presses.
 The editor MUST retain focus, surrounding text, caret geometry, and selection while the native IME owns composition.
 The platform adapter owns preedit and its lifecycle. Preedit MUST remain outside committed application text and protocol requests.

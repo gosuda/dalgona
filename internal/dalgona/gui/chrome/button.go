@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"strings"
 
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/text"
@@ -99,6 +100,9 @@ type ButtonBox struct {
 func PaintButtonBox(gtx layout.Context, box ButtonBox, content func(gtx layout.Context)) {
 	scale := PressScale(gtx, box.Click, box.Disabled, box.Still)
 	bounds := image.Rectangle{Max: box.Size}
+	if !box.Disabled && box.Click != nil {
+		Cursor(gtx, bounds, pointer.CursorPointer)
+	}
 	ScaleAround(gtx, box.Size, scale, func() {
 		if box.Look.Fill.A > 0 {
 			FillRRect(gtx, box.Look.Fill, bounds, box.Radius)

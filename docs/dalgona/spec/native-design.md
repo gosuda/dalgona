@@ -232,6 +232,11 @@ High-frequency list rows, disabled controls, and reduced-motion views MUST NOT a
 Prose, titles, labels, and captions MUST apply their V05 optical tracking tokens.
 Monospace code MUST keep zero tracking.
 Visible keyboard hints MUST use the shared keycap treatment.
+Overflowing native scroll containers MUST show a thin draggable scrollbar with zero idle frames.
+Scrollbars MUST use `line` at rest and `strong` when hovered or dragged.
+Interactive controls MUST emit native pointer cursors: pointer hand on buttons and rows, text beam on editors, and column resize on dividers.
+Delayed hover tooltips MUST use a 700 ms one-shot wakeup timer and MUST stop scheduling frames once shown or hidden.
+Bounded enter and slide animations MUST settle within `motionEnter` (180 ms) with zero idle frames and MUST complete immediately under reduced motion.
 
 The common panel MUST keep its title, context line, `Esc` hint, and footer inside the available client area.
 Only its body MUST scroll when it exceeds that area.

@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/clip"
@@ -14,6 +15,14 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
+
+func Cursor(gtx layout.Context, bounds image.Rectangle, c pointer.Cursor) {
+	if bounds.Empty() {
+		return
+	}
+	defer clip.Rect(bounds).Push(gtx.Ops).Pop()
+	c.Add(gtx.Ops)
+}
 
 func Dp(gtx layout.Context, v theme.Dp) int {
 	return gtx.Dp(unit.Dp(v))

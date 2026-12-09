@@ -109,3 +109,105 @@ func ScaleAround(gtx layout.Context, size image.Point, scale float32, draw func(
 	defer op.Affine(f32.AffineId().Scale(center, f32.Pt(scale, scale))).Push(gtx.Ops).Pop()
 	draw()
 }
+
+type EnterMotion struct {
+	start   time.Time
+	pending bool
+	active  bool
+}
+
+func (m *EnterMotion) Trigger() {
+	m.start = time.Time{}
+	m.pending = true
+	m.active = true
+}
+
+func (m *EnterMotion) Reset() {
+	*m = EnterMotion{}
+}
+
+func (m *EnterMotion) Active() bool {
+	return m.active
+}
+
+func (m *EnterMotion) Scale(gtx layout.Context, still bool) float32 {
+	if !m.active {
+		return 1
+	}
+	if still {
+		m.active, m.pending = false, false
+		return 1
+	}
+	if m.pending {
+		m.start = gtx.Now
+		m.pending = false
+	}
+	elapsed := max(0, gtx.Now.Sub(m.start))
+	if elapsed >= theme.MotionEnter {
+		m.active = false
+		return 1
+	}
+	gtx.Execute(op.InvalidateCmd{})
+	u := float32(elapsed) / float32(theme.MotionEnter)
+	return theme.EnterScale + (1-theme.EnterScale)*EaseOut(u)
+}
+
+type Transition struct {
+	initialized bool
+	from        float32
+	target      float32
+	current     float32
+	start       time.Time
+	pending     bool
+	active      bool
+}
+
+func (t *Transition) Jump(value float32) {
+	t.initialized = true
+	t.from = value
+	t.target = value
+	t.current = value
+	t.pending = false
+	t.active = false
+}
+
+func (t *Transition) Set(target float32, still bool) {
+	if !t.initialized || still {
+		t.Jump(target)
+		return
+	}
+	if target == t.target {
+		return
+	}
+	t.from = t.current
+	t.target = target
+	t.pending = true
+	t.active = true
+}
+
+func (t *Transition) Value(gtx layout.Context, still bool) float32 {
+	if !t.active {
+		return t.target
+	}
+	if still {
+		t.Jump(t.target)
+		return t.target
+	}
+	if t.pending {
+		t.start = gtx.Now
+		t.pending = false
+	}
+	elapsed := max(0, gtx.Now.Sub(t.start))
+	if elapsed >= theme.MotionEnter {
+		t.Jump(t.target)
+		return t.target
+	}
+	gtx.Execute(op.InvalidateCmd{})
+	u := EaseOut(float32(elapsed) / float32(theme.MotionEnter))
+	t.current = t.from + (t.target-t.from)*u
+	return t.current
+}
+
+func (t *Transition) Active() bool {
+	return t.active
+}
