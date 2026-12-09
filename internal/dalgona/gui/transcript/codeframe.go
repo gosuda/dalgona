@@ -156,7 +156,7 @@ func (t *Transcript) paintCodeRow(f *frame, info *placed, b document.Block, line
 	}
 	call := macro.Stop()
 	bounds := image.Rect(0, startY, f.column, f.y)
-	paintCardSegment(gtx, f.env.Theme, bounds, chrome.Dp(gtx, theme.RadiusTag), edges)
+	paintCardSegment(gtx, f.env.Theme, bounds, chrome.Dp(gtx, theme.RadiusCard), edges)
 	call.Add(gtx.Ops)
 	info.layout = rl
 	info.text = at
@@ -285,7 +285,7 @@ func (t *Transcript) codeHeaderChildren(f *frame, st codeHeaderState) []layout.F
 
 func (t *Transcript) paintCodeHeaderBackground(gtx layout.Context, size image.Point) {
 	border := chrome.Dp(gtx, theme.BorderWidth)
-	radius := chrome.Dp(gtx, theme.RadiusTag)
+	radius := chrome.Dp(gtx, theme.RadiusCard)
 	inner := image.Rect(border, border, max(size.X-border, border), size.Y)
 	if !inner.Empty() {
 		topClip := clip.Rect(inner).Push(gtx.Ops)

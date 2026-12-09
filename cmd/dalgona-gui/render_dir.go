@@ -485,18 +485,86 @@ func fixtureThreads(decisionScene bool) []rpc.Thread {
 }
 
 func (p *renderPort) fixtureTurns() ([]rpc.HistoryTurn, error) {
+	earlier, err := p.fixtureEarlierTurn()
+	if err != nil {
+		return nil, err
+	}
+	latest, err := p.fixtureLatestTurn()
+	if err != nil {
+		return nil, err
+	}
+	return []rpc.HistoryTurn{latest, earlier}, nil
+}
+
+func (p *renderPort) fixtureEarlierTurn() (rpc.HistoryTurn, error) {
+	userItem, err := p.makeItem("item-u0", rpc.KindUser, nil, renderField{
+		name: "text",
+		data: "Audit chrome surface tokens across Night and Day palettes before running offscreen renders.",
+	})
+	if err != nil {
+		return rpc.HistoryTurn{}, err
+	}
+	agentItem, err := p.makeItem("item-a0", rpc.KindAgent, nil, renderField{
+		name: "text",
+		data: "### Palette audit\n\nVerified WCAG AA contrast across Night, SoftNight, Day, and SoftDay with opaque high-contrast fallbacks.",
+	})
+	if err != nil {
+		return rpc.HistoryTurn{}, err
+	}
+	items := []rpc.ItemHeader{userItem, agentItem}
+	return rpc.HistoryTurn{
+		TurnID: "turn-0", TurnRevision: "rev-turn-0", Status: rpc.StatusCompleted,
+		StartedAt: renderBaseUnix - 95, CompletedAt: renderBaseUnix - 70, DurationMs: 25_000,
+		FirstItemIndex: 0, NextItemIndex: len(items), ItemsComplete: true, Items: items,
+	}, nil
+}
+
+func (p *renderPort) fixtureLatestTurn() (rpc.HistoryTurn, error) {
 	userItem, err := p.makeItem("item-u1", rpc.KindUser, nil, renderField{
 		name: "text",
 		data: "Verify translucent frosted chrome contrast and add deterministic offscreen headless rendering tests for the desktop client.",
 	})
 	if err != nil {
-		return nil, err
+		return rpc.HistoryTurn{}, err
 	}
 	thinkingItem, err := p.makeItem("item-r1", rpc.KindReasoning, map[string]any{
-		"summary": []string{"Checked chrome opacity tokens across all four palettes.", "Verified Mesa surfaceless EGL capture under nox11,novulkan."},
+		"durationMs": 1400,
+		"summary":    []string{"Checked chrome opacity tokens across all four palettes.", "Verified Mesa surfaceless EGL capture under nox11,novulkan."},
 	}, renderField{
 		name: "content",
 		data: "Checked chrome opacity tokens across all four palettes.\nVerified Mesa surfaceless EGL capture under nox11,novulkan.",
+	})
+	if err != nil {
+		return rpc.HistoryTurn{}, err
+	}
+	tools, err := p.fixtureRoutineTools()
+	if err != nil {
+		return rpc.HistoryTurn{}, err
+	}
+	agentItem, err := p.makeItem("item-a1", rpc.KindAgent, nil, renderField{
+		name: "text",
+		data: fixtureAssistantMarkdown,
+	})
+	if err != nil {
+		return rpc.HistoryTurn{}, err
+	}
+	items := append([]rpc.ItemHeader{userItem, thinkingItem}, tools...)
+	items = append(items, agentItem)
+	return rpc.HistoryTurn{
+		TurnID: "turn-1", TurnRevision: "rev-turn-1", Status: rpc.StatusCompleted,
+		StartedAt: renderBaseUnix - 45, CompletedAt: renderBaseUnix - 12, DurationMs: 33_000,
+		FirstItemIndex: 0, NextItemIndex: len(items), ItemsComplete: true, Items: items,
+	}, nil
+}
+
+func (p *renderPort) fixtureRoutineTools() ([]rpc.ItemHeader, error) {
+	readItem, err := p.makeItem("item-m1", rpc.KindMCP, map[string]any{
+		"tool":       "read_file",
+		"status":     rpc.StatusCompleted,
+		"durationMs": 90,
+	}, renderField{
+		name: "result",
+		data: "internal/dalgona/gui/chrome/surface.go",
 	})
 	if err != nil {
 		return nil, err
@@ -520,37 +588,21 @@ func (p *renderPort) fixtureTurns() ([]rpc.HistoryTurn, error) {
 	if err != nil {
 		return nil, err
 	}
-	agentItem, err := p.makeItem("item-a1", rpc.KindAgent, nil, renderField{
-		name: "text",
-		data: fixtureAssistantMarkdown,
-	})
-	if err != nil {
-		return nil, err
-	}
-	items := []rpc.ItemHeader{userItem, thinkingItem, cmdItem, diffItem, agentItem}
-	turn := rpc.HistoryTurn{
-		TurnID: "turn-1", TurnRevision: "rev-turn-1", Status: rpc.StatusCompleted,
-		StartedAt: renderBaseUnix - 45, CompletedAt: renderBaseUnix - 12, DurationMs: 33_000,
-		FirstItemIndex: 0, NextItemIndex: len(items), ItemsComplete: true, Items: items,
-	}
-	return []rpc.HistoryTurn{turn}, nil
+	return []rpc.ItemHeader{readItem, cmdItem, diffItem}, nil
 }
 
 const fixtureAssistantMarkdown = "## Offscreen chrome verification\n\n" +
-	"All four theme palettes keep text contrast above **4.5:1** under `ChromeOpacity = 0.95` " +
-	"and fall back to opaque surfaces with crisp `1dp` hairlines under increased contrast.\n\n" +
-	"- **Frosted bars**: top highlight sheen sits cleanly below `BarTop` borders.\n" +
-	"- **Modal cards**: `PaintCard` applies concentric corner radii and `Esc` keycaps.\n" +
-	"- **Headless capture**: Mesa `EGL_PLATFORM=surfaceless` renders deterministic RGBA frames.\n\n" +
+	"All four theme palettes keep text contrast above **4.5:1** under `ChromeOpacity = 0.95`.\n\n" +
+	"| Surface | Contrast | Idle FPS |\n" +
+	"| :--- | :---: | ---: |\n" +
+	"| Night | 13.4:1 | 0 |\n" +
+	"| Day | 14.1:1 | 0 |\n\n" +
 	"```go\n" +
 	"func captureHeadless(width, height int, ops *op.Ops) (*image.RGBA, error) {\n" +
 	"\tw, err := headless.NewWindow(width, height)\n" +
-	"\tif err != nil {\n" +
-	"\t\treturn nil, err\n" +
-	"\t}\n" +
 	"\tdefer w.Release()\n" +
 	"\timg := image.NewRGBA(image.Rect(0, 0, width, height))\n" +
-	"\treturn img, w.Screenshot(img)\n" +
+	"\treturn img, cmp.Or(err, w.Frame(ops), w.Screenshot(img))\n" +
 	"}\n" +
 	"```\n"
 
