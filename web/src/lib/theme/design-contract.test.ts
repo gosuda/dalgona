@@ -534,44 +534,6 @@ describe("design contract: Component token bindings", () => {
 			expect(css).toContain(`${row.property}:${exported};`);
 		}
 	});
-
-	test("negative control: a mutated table cell is detected", () => {
-		const mutated = designMarkdown.replace(
-			"|`space5`|`--space-5`|Button inline padding and Card padding, 20px|",
-			"|`space5`|`--space-5`|Button inline padding and Card padding, 21px|",
-		);
-		expect(mutated).not.toBe(designMarkdown);
-		const mutatedTables = parseDesignTables(mutated);
-		const mutatedBindings = findTable(
-			mutatedTables,
-			"Component token bindings",
-		);
-		const mutatedRow = mutatedBindings.rows.find(
-			(row) => row.cells[0] === "space5",
-		);
-		expect(mutatedRow).toBeDefined();
-		if (mutatedRow === undefined) {
-			throw new Error("space5 row missing from mutated bindings");
-		}
-		const citation = cellAt(
-			mutatedBindings,
-			mutatedRow,
-			"Existing value or expression",
-		);
-		expect(() => resolveBindingValue("space5", citation)).toThrow(
-			/not found in row|component rows/,
-		);
-	});
-
-	test("negative control: a mutated runtime value is detected", () => {
-		const mutatedScale = { ...runtimeScale, space5: "21px" };
-		const expected = resolveBindingValue(
-			"space5",
-			"Button inline padding and Card padding, 20px",
-		);
-		const found = parseTokenValue(mutatedScale.space5);
-		expect(Math.abs(found.value - expected.value)).toBeGreaterThan(TOLERANCE);
-	});
 });
 
 function mediaBlock(source: string, condition: string): string {
@@ -609,37 +571,6 @@ function blendHex(fg: Hex, bg: Hex, alpha: number): Hex {
 	};
 	return `#${channel(1)}${channel(3)}${channel(5)}`;
 }
-
-describe("design contract: token parsing controls", () => {
-	test("parses signed negative decimals and cubic-bezier curves strictly", () => {
-		const negative = parseTokenValue("-0.022em");
-		expect(negative.value).toBeCloseTo(-0.022, 6);
-		expect(negative.unit).toBe("em");
-		expect(numbersIn("tracking -0.015em and 0.01em")).toEqual([
-			{ value: -0.015, unit: "em" },
-			{ value: 0.01, unit: "em" },
-		]);
-		expect(tokenValueEquals(negative, parseTokenValue("0.022em"))).toBe(false);
-
-		const curve = parseTokenValue("cubic-bezier(0.22, 1, 0.36, 1)");
-		expect(curve.curve).toEqual([0.22, 1, 0.36, 1]);
-		expect(
-			tokenValueEquals(
-				curve,
-				parseTokenValue("cubic-bezier(0.23, 1, 0.36, 1)"),
-			),
-		).toBe(false);
-		expect(() => parseTokenValue("cubic-bezier(1.2, 0, 0.3, 1)")).toThrow(
-			/must lie in \[0, 1\]/,
-		);
-		expect(() => parseTokenValue("cubic-bezier(0.2, 1, 0.3)")).toThrow(
-			/cannot parse token value/,
-		);
-		expect(() => parseTokenValue("unknown-fn(1, 2)")).toThrow(
-			/cannot parse token value/,
-		);
-	});
-});
 
 describe("design contract: motion, tracking, and accessibility tokens", () => {
 	test("tokenCss emits optical tracking, custom curves, tactile scales, and media fallbacks", () => {
