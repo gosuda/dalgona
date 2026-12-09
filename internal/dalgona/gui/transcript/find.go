@@ -42,7 +42,9 @@ type finder struct {
 	matchTotal int
 }
 
-func (t *Transcript) openFind() {
+var _ shell.FindOpener = (*Transcript)(nil)
+
+func (t *Transcript) OpenFind() {
 	f := &t.find
 	if f.field == nil {
 		field, err := platform.NewEditor(textinput.Policy{

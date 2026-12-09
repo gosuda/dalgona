@@ -12,6 +12,7 @@ import (
 	"gioui.org/io/key"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 )
 
 func findText() string {
@@ -169,5 +170,33 @@ func TestFindNamesTheItemsThatAreOnlyPartlyLoaded(t *testing.T) {
 		h.frame()
 		h.findQuery("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde")
 		h.expect("Match 1 of 10 in 1 transcript item. 1 item is only partly loaded here; open Full text to search all of its text.")
+	})
+}
+
+func TestShellFindOpenerAndFindRequestedKeepFocusOnFindEditorAcrossFrames(t *testing.T) {
+	withTranscript(t, assistantTurn("First needle here\n\nSecond needle"), func(t *testing.T, h *harness) {
+		var opener shell.FindOpener = h.tr
+		opener.OpenFind()
+		pending := h.tr.FocusTag()
+		h.findRequested = true
+		h.frame()
+		h.findRequested = false
+		h.router.Source().Execute(key.FocusCmd{Tag: pending})
+		h.frame()
+		if !h.tr.find.open || !h.router.Source().Focused(h.tr.find.field.Tag()) {
+			t.Fatal("shell FindOpener + next-frame FocusTag did not keep focus on Find editor")
+		}
+		h.keyPress(key.NameEscape, 0)
+		h.frame()
+		if h.tr.find.open || h.tr.FocusTag() != &h.tr.focus {
+			t.Fatal("closing Find did not restore Transcript.FocusTag to transcript focus")
+		}
+		h.findRequested = true
+		h.frame()
+		h.findRequested = false
+		h.frame()
+		if !h.tr.find.open || !h.router.Source().Focused(h.tr.find.field.Tag()) {
+			t.Fatal("env.FindRequested did not open and focus Find editor")
+		}
 	})
 }

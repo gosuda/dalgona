@@ -86,12 +86,24 @@ func checkAssistantHoverAndFocus(t *testing.T, h *harness, assistant *row) {
 	if assistant.hovered || assistant.turnAct.copiedActive(h.now) {
 		t.Fatal("assistant actions reported active before hover or focus")
 	}
+	headerY := labelOrigin(t, h, "dalgona").Y
+	copyBtn, ok := h.button("Copy Markdown")
+	if !ok || copyBtn.Desc.Bounds.Min.Y > headerY+20 {
+		t.Fatalf("assistant Copy Markdown (%v) is not in the message header (Y=%d)", copyBtn.Desc.Bounds, headerY)
+	}
 	pt := h.textPoint("Ready to ship.")
 	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: pt})
 	h.frame()
 	if !assistant.hovered {
 		t.Fatal("hovering the assistant message did not set hovered state")
 	}
+	h.router.Queue(pointer.Event{Kind: pointer.Cancel, Source: pointer.Mouse})
+	h.frame()
+	if assistant.hovered {
+		t.Fatal("pointer.Cancel left assistant message hovered")
+	}
+	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: pt})
+	h.frame()
 	h.router.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(1, 1)})
 	h.frame()
 	if assistant.hovered {

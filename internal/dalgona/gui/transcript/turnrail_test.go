@@ -85,6 +85,21 @@ func TestOverlayScrollbarDragsTranscriptViewport(t *testing.T) {
 	})
 }
 
+func TestTurnRailHidesOnCompressedViewportAndCapsSampleLimit(t *testing.T) {
+	turns := []railTurn{{id: "u0"}, {id: "u1"}, {id: "u2"}, {id: "u3"}}
+	if got := sampleRailTurns(turns, 0); got != nil {
+		t.Fatalf("sampleRailTurns(limit=0) = %v, want nil", got)
+	}
+	if got := sampleRailTurns(turns, 1); len(got) != 1 || got[0].id != "u0" {
+		t.Fatalf("sampleRailTurns(limit=1) = %v, want 1 item", got)
+	}
+	withTranscript(t, manyTurns, func(t *testing.T, h *harness) {
+		h.size = image.Pt(900, 56)
+		h.frame()
+		assertNoTurnRailMarkers(t, h)
+	})
+}
+
 func multiTurnWithCode(d *daemon) []rpc.HistoryTurn {
 	return []rpc.HistoryTurn{
 		frozenTurn("u1", rpc.StatusCompleted,

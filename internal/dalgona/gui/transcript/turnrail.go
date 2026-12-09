@@ -59,13 +59,13 @@ func (t *Transcript) layoutTurnRail(gtx layout.Context, env shell.Env, p *pane) 
 	edgeX := chrome.Dp(gtx, turnRailEdgeMargin)
 	padY := chrome.Dp(gtx, turnRailVerticalInset)
 	availH := size.Y - 2*padY
-	if availH < chrome.Dp(gtx, turnRailMarkerHeight) || size.X < 2*stripW {
+	stepH := chrome.Dp(gtx, turnRailMarkerHeight)
+	if availH < 2*stepH || size.X < 2*stripW {
 		return
 	}
 	activeID := activeRailTurnID(p)
-	shown := sampleRailTurns(turns, min(turnRailMaxMarkers, max(1, availH/chrome.Dp(gtx, turnRailMarkerHeight))))
+	shown := sampleRailTurns(turns, min(turnRailMaxMarkers, availH/stepH))
 	p.rail.ensure(len(shown))
-	stepH := chrome.Dp(gtx, turnRailMarkerHeight)
 	totalH := len(shown) * stepH
 	topY := padY + max(0, (availH-totalH)/2)
 	for i, turn := range shown {
@@ -233,8 +233,14 @@ func lastRealTurnID(order []*row) string {
 }
 
 func sampleRailTurns(turns []railTurn, limit int) []railTurn {
-	if len(turns) <= limit || limit <= 1 {
+	if limit <= 0 || len(turns) == 0 {
+		return nil
+	}
+	if len(turns) <= limit {
 		return turns
+	}
+	if limit == 1 {
+		return turns[:1]
 	}
 	out := make([]railTurn, limit)
 	last := len(turns) - 1

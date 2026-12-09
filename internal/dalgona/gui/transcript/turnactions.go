@@ -55,7 +55,7 @@ func pollRowHover(gtx layout.Context, r *row) {
 		return
 	}
 	for {
-		ev, ok := gtx.Event(pointer.Filter{Target: &r.hoverTag, Kinds: pointer.Enter | pointer.Leave})
+		ev, ok := gtx.Event(pointer.Filter{Target: &r.hoverTag, Kinds: pointer.Enter | pointer.Leave | pointer.Cancel})
 		if !ok {
 			return
 		}
@@ -86,14 +86,6 @@ func (t *Transcript) messageHeader(gtx layout.Context, env shell.Env, r *row, ti
 	return layout.Inset{Bottom: unit.Dp(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
 	})
-}
-
-func (t *Transcript) assistantActionBar(gtx layout.Context, env shell.Env, r *row) []layout.FlexChild {
-	if r.synth != synthNone || r.entry.Kind != KindAssistant {
-		return nil
-	}
-	revealed := syncTurnActionReveal(gtx, r)
-	return t.turnActionButtons(gtx, env, r, !revealed)
 }
 
 func syncTurnActionReveal(gtx layout.Context, r *row) bool {

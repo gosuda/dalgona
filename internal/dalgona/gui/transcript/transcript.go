@@ -110,7 +110,12 @@ func (t *Transcript) Close() {
 	}
 }
 
-func (t *Transcript) FocusTag() event.Tag { return &t.focus }
+func (t *Transcript) FocusTag() event.Tag {
+	if t.find.open && t.find.field != nil {
+		return t.find.field.Tag()
+	}
+	return &t.focus
+}
 
 type pressState struct {
 	at       time.Time
@@ -258,6 +263,9 @@ func (t *Transcript) Layout(gtx layout.Context, env shell.Env) layout.Dimensions
 func (t *Transcript) layoutInput(gtx layout.Context, env shell.Env, p *pane) {
 	if t.review.active() || env.Modal {
 		return
+	}
+	if env.FindRequested {
+		t.OpenFind()
 	}
 	t.handleKeys(gtx, env, p)
 	if !t.review.active() {
@@ -743,7 +751,7 @@ var shortcuts = map[key.Name]func(*Transcript, layout.Context, *pane){
 	"O": (*Transcript).openLatest,
 	"C": (*Transcript).copySelection,
 	"A": func(_ *Transcript, _ layout.Context, p *pane) { p.selectAll() },
-	"F": func(t *Transcript, _ layout.Context, _ *pane) { t.openFind() },
+	"F": func(t *Transcript, _ layout.Context, _ *pane) { t.OpenFind() },
 }
 
 func (p *pane) selectAll() {

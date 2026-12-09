@@ -548,7 +548,7 @@ func (t *Transcript) header(gtx layout.Context, env shell.Env, p *pane, r *row) 
 		return t.collapsibleHeader(gtx, env, p, r)
 	}
 	title := headerTitle(r)
-	if r.synth == synthNone && r.entry.Kind == KindUser {
+	if isMessageRow(r) {
 		return t.messageHeader(gtx, env, r, title)
 	}
 	children := t.headerLead(env, r, title)

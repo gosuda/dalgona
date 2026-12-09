@@ -72,8 +72,23 @@ func (r *row) codeState(block int) *codeButtons {
 	return buttons
 }
 
+func (cb *codeButtons) beginFrame(frame uint64) {
+	if cb.frame == frame {
+		return
+	}
+	if cb.frame != 0 {
+		cb.maxWidth = cb.frameMax
+	}
+	cb.frame = frame
+	cb.frameMax = 0
+}
+
+func (cb *codeButtons) contentWidth() float32 {
+	return max(cb.maxWidth, cb.frameMax)
+}
+
 func (cb *codeButtons) scrollHorizontal(dx float32) bool {
-	maxScroll := max(cb.maxWidth-float32(cb.viewWidth), 0)
+	maxScroll := max(cb.contentWidth()-float32(cb.viewWidth), 0)
 	if maxScroll <= 0 {
 		return false
 	}
@@ -86,7 +101,7 @@ func (cb *codeButtons) scrollHorizontal(dx float32) bool {
 }
 
 func (cb *codeButtons) ensureVisible(x float32) {
-	maxScroll := max(cb.maxWidth-float32(cb.viewWidth), 0)
+	maxScroll := max(cb.contentWidth()-float32(cb.viewWidth), 0)
 	if maxScroll <= 0 || cb.viewWidth <= 0 {
 		return
 	}
@@ -111,7 +126,7 @@ func (p *pane) revealCodeX(i int, x float32) {
 }
 
 func (cb *codeButtons) clampScroll() int {
-	maxScroll := max(cb.maxWidth-float32(cb.viewWidth), 0)
+	maxScroll := max(cb.contentWidth()-float32(cb.viewWidth), 0)
 	cb.scrollX = min(max(cb.scrollX, 0), maxScroll)
 	return int(math.Round(float64(cb.scrollX)))
 }
@@ -139,9 +154,7 @@ func (t *Transcript) paintCodeRow(f *frame, info *placed, b document.Block, line
 	padY := chrome.Dp(gtx, theme.Space2)
 	codeWidth := max(f.column-2*padX, 1)
 	buttons.viewWidth = codeWidth
-	if edges.first {
-		buttons.maxWidth = 0
-	}
+	buttons.beginFrame(f.pane.frame)
 	startY := f.y
 	macro := op.Record(gtx.Ops)
 	if edges.first {
@@ -151,6 +164,7 @@ func (t *Transcript) paintCodeRow(f *frame, info *placed, b document.Block, line
 	rl, at, scrollX := t.paintCodeLine(f, b, line, buttons, image.Pt(padX, codeWidth))
 	t.foldNoteInset(f, padX)
 	if edges.last {
+		buttons.maxWidth = buttons.frameMax
 		t.layoutCodeHScrollBar(f, buttons, padX, codeWidth)
 		f.y += padY
 	}
@@ -172,7 +186,7 @@ func (t *Transcript) paintCodeLine(f *frame, b document.Block, line int, buttons
 	at := image.Pt(padX, f.y)
 	cgtx := textContext(gtx, codeWidth)
 	rl := t.shape(cgtx, f, b, role)
-	buttons.maxWidth = max(buttons.maxWidth, rl.Width)
+	buttons.frameMax = max(buttons.frameMax, rl.Width)
 	scrollX := buttons.clampScroll()
 	stack := op.Offset(at).Push(gtx.Ops)
 	area := clip.Rect{Max: image.Pt(codeWidth, rl.Size().Y)}.Push(gtx.Ops)
@@ -319,12 +333,13 @@ type hScrollSpan struct {
 }
 
 func (t *Transcript) layoutCodeHScrollBar(f *frame, buttons *codeButtons, padX, codeWidth int) {
-	if buttons.maxWidth <= float32(codeWidth)+1 || codeWidth <= 0 {
+	maxW := buttons.contentWidth()
+	if maxW <= float32(codeWidth)+1 || codeWidth <= 0 {
 		return
 	}
 	span := hScrollSpan{
-		start: min(max(buttons.scrollX/buttons.maxWidth, 0), 1),
-		end:   min(max((buttons.scrollX+float32(codeWidth))/buttons.maxWidth, 0), 1),
+		start: min(max(buttons.scrollX/maxW, 0), 1),
+		end:   min(max((buttons.scrollX+float32(codeWidth))/maxW, 0), 1),
 	}
 	if span.end-span.start >= 1 {
 		return
@@ -338,7 +353,7 @@ func (t *Transcript) layoutCodeHScrollBar(f *frame, buttons *codeButtons, padX, 
 		buttons.hbar.Update(barGtx, layout.Horizontal, span.start, span.end)
 		paintCodeHScrollTrack(barGtx, t.palette, buttons, trackSize, span)
 		off.Pop()
-		if delta := buttons.hbar.ScrollDistance(); delta != 0 && buttons.scrollHorizontal(delta*buttons.maxWidth) {
+		if delta := buttons.hbar.ScrollDistance(); delta != 0 && buttons.scrollHorizontal(delta*maxW) {
 			gtx.Execute(op.InvalidateCmd{})
 		}
 		return layout.Dimensions{Size: image.Pt(f.column, trackH)}

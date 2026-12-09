@@ -273,25 +273,26 @@ func (d *daemon) readsOf(content string) []uint64 {
 }
 
 type harness struct {
-	t         *testing.T
-	d         *daemon
-	tr        *Transcript
-	router    *input.Router
-	shaper    *text.Shaper
-	now       time.Time
-	key       state.ThreadKey
-	size      image.Point
-	routes    []shell.Route
-	navigated []state.ThreadKey
-	announced []platform.Announcement
-	nodes     []input.SemanticNode
-	intents   []state.Intent
-	ax        *accesstest.Frame
-	modal     bool
-	wait      func()
-	after     func(layout.Context)
-	metric    unit.Metric
-	theme     theme.Name
+	t             *testing.T
+	d             *daemon
+	tr            *Transcript
+	router        *input.Router
+	shaper        *text.Shaper
+	now           time.Time
+	key           state.ThreadKey
+	size          image.Point
+	routes        []shell.Route
+	navigated     []state.ThreadKey
+	announced     []platform.Announcement
+	nodes         []input.SemanticNode
+	intents       []state.Intent
+	ax            *accesstest.Frame
+	modal         bool
+	findRequested bool
+	wait          func()
+	after         func(layout.Context)
+	metric        unit.Metric
+	theme         theme.Name
 }
 
 func withTranscript(t *testing.T, turns func(d *daemon) []rpc.HistoryTurn, body func(t *testing.T, h *harness)) {
@@ -350,10 +351,11 @@ func (h *harness) frame() {
 	gtx = h.ax.Begin(gtx)
 	env := shell.Env{
 		Theme: h.theme, Shaper: h.shaper, View: h.d.owner.View(), Submit: h.submit, Window: "w1", Thread: h.key, Modal: h.modal,
-		Navigate: func(k state.ThreadKey) { h.navigated = append(h.navigated, k) },
-		Open:     func(r shell.Route) { h.routes = append(h.routes, r) },
-		Close:    func() {},
-		Announce: func(a platform.Announcement) { h.announced = append(h.announced, a) },
+		FindRequested: h.findRequested,
+		Navigate:      func(k state.ThreadKey) { h.navigated = append(h.navigated, k) },
+		Open:          func(r shell.Route) { h.routes = append(h.routes, r) },
+		Close:         func() {},
+		Announce:      func(a platform.Announcement) { h.announced = append(h.announced, a) },
 	}
 	h.tr.Layout(gtx, env)
 	if h.after != nil {

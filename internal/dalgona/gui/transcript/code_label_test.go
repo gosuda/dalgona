@@ -19,7 +19,7 @@ func fencedBlocks(d *daemon) []rpc.HistoryTurn {
 
 func TestCodeBlockShowsItsLanguageLabelBesideCopyCode(t *testing.T) {
 	withTranscript(t, fencedBlocks, func(t *testing.T, h *harness) {
-		want := []string{"dalgona", "nolang", "Copy", "Save", "alpha := beta", "go", "Copy", "Save", "gamma := 1", "Copy", "Save", "delta"}
+		want := []string{"dalgona", "Copy Markdown", "Save Markdown", "Fork", "Rewind to here", "nolang", "Copy", "Save", "alpha := beta", "go", "Copy", "Save", "gamma := 1", "Copy", "Save", "delta"}
 		if got := h.labels(); len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
 			t.Fatalf("the three code blocks read %q, want the prefix %q", got, want)
 		}

@@ -84,6 +84,35 @@ func TestWideCodeBlockScrollsHorizontallyWithoutWrappingAndHitsAccurately(t *tes
 	})
 }
 
+func TestMultiLineCodeBlockWithShortFirstLineRetainsHorizontalScroll(t *testing.T) {
+	wide := "\tconst wideValue = " + strings.Repeat("segment+", 24) + "endMarker"
+	source := "```go\nfunc f() {\n" + wide + "\n}\n```\n"
+	withTranscript(t, assistantTurn(source), func(t *testing.T, h *harness) {
+		h.size = image.Pt(420, 420)
+		h.frame()
+		pl := h.placedText("wideValue")
+		if pl.code == nil || pl.code.contentWidth() <= float32(pl.code.viewWidth) {
+			t.Fatalf("multi-line code block did not record horizontal overflow: %+v", pl.code)
+		}
+		probe := f32.Pt(float32(pl.text.X+24), float32(pl.y+pl.text.Y)+pl.layout.Height/2)
+		before, ok := h.tr.panes[h.key].hit(probe)
+		if !ok {
+			t.Fatal("initial hit on line 1 failed")
+		}
+		h.router.Queue(pointer.Event{Kind: pointer.Scroll, Source: pointer.Mouse, Position: probe, Scroll: f32.Pt(160, 0)})
+		for i := range 3 {
+			h.frame()
+			if pl.code.scrollX <= 0 {
+				t.Fatalf("frame %d reset multi-line horizontal scroll back to 0", i)
+			}
+		}
+		after, ok := h.tr.panes[h.key].hit(probe)
+		if !ok || after.Offset <= before.Offset {
+			t.Fatalf("line 1 hit after horizontal scroll stayed at %d -> %d", before.Offset, after.Offset)
+		}
+	})
+}
+
 func TestHeadingScaleDistinguishesLevelsOneThroughFour(t *testing.T) {
 	const md = "# Level one\n\n## Level two\n\n### Level three\n\n#### Level four\n\nBody copy."
 	withTranscript(t, assistantTurn(md), func(t *testing.T, h *harness) {

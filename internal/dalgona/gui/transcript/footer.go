@@ -41,6 +41,8 @@ type codeButtons struct {
 	copiedUntil time.Time
 	scrollX     float32
 	maxWidth    float32
+	frameMax    float32
+	frame       uint64
 	viewWidth   int
 	hbar        widget.Scrollbar
 }
@@ -218,7 +220,6 @@ func (t *Transcript) actions(gtx layout.Context, frame *frame) []layout.FlexChil
 		add(&r.retry, "Retry", false, func() { t.loader.retry(s.failed, env.Submit) })
 	}
 	out = append(out, t.userFoldControls(gtx, frame)...)
-	out = append(out, t.assistantActionBar(gtx, env, r)...)
 	t.rowActions(gtx, env, r, add)
 	t.reviewFieldActions(gtx, r, add)
 	return out

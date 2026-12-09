@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"gioui.org/io/key"
+
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 )
@@ -85,6 +87,9 @@ func TestTranscriptMarkdownActionsNeverExportAnUnloadedPage(t *testing.T) {
 		return platform.DialogResult{Cancelled: true}, nil
 	}}
 	withTranscriptDeps(t, "", deps, open, func(t *testing.T, h *harness) {
+		h.router.Source().Execute(key.FocusCmd{Tag: h.tr.FocusTag()})
+		h.keyPress(key.NameHome, 0)
+		h.frame()
 		h.click("Copy Markdown")
 		h.click("Save Markdown")
 		if _, _, ok := h.router.WriteClipboard(); ok || saveCalled {
