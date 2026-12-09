@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"image"
 	"image/color"
+	"maps"
 	"slices"
 	"time"
 
@@ -258,22 +259,18 @@ func (s *Shell) pollLaneButtons(gtx layout.Context, c *laneControls, l lane) {
 func (s *Shell) prune(lanes []lane) {
 	keep := map[state.ThreadKey]bool{}
 	ids := map[client.EndpointID]bool{}
+	cwds := map[string]bool{}
 	for _, l := range lanes {
 		ids[l.endpoint.ID] = true
 		for _, r := range l.rows {
 			keep[r.key] = true
+			cwds[r.cwd] = true
 		}
 	}
-	for key := range s.nav.rows {
-		if !keep[key] {
-			delete(s.nav.rows, key)
-		}
-	}
-	for id := range s.nav.lanes {
-		if !ids[id] {
-			delete(s.nav.lanes, id)
-		}
-	}
+	maps.DeleteFunc(s.nav.rows, func(k state.ThreadKey, _ *widget.Clickable) bool { return !keep[k] })
+	maps.DeleteFunc(s.nav.lanes, func(id client.EndpointID, _ *laneControls) bool { return !ids[id] })
+	maps.DeleteFunc(s.nav.wsHovers, func(cwd string, _ *gesture.Click) bool { return !cwds[cwd] })
+	maps.DeleteFunc(s.nav.wsTips, func(cwd string, _ *chrome.Tooltip) bool { return !cwds[cwd] })
 }
 
 func (s *Shell) navigation(gtx layout.Context, f frame, listCap int) layout.Dimensions {

@@ -213,3 +213,39 @@ func TestBandTooltipAndPaletteEnterSettleToZeroIdleFrames(t *testing.T) {
 	h.frame(v)
 	assertQuiescentFrames(t, h, v, "settled command palette")
 }
+
+func TestPaletteSameFrameQueryEditSyncsSelectionAndRunsUpdatedMatch(t *testing.T) {
+	h := newHarness(t)
+	v := connectedView(summary("t1", "Alpha", "")).View()
+	h.settle(v)
+	h.shell.OpenPalette("")
+	h.settle(v)
+	for range 4 {
+		h.press(v, key.NameDownArrow, 0)
+	}
+	if h.shell.palette.active == 0 {
+		t.Fatal("expected active selection to move away from index 0")
+	}
+	h.router.Queue(
+		key.EditEvent{Range: key.Range{Start: 0, End: 0}, Text: "settings"},
+		key.SelectionEvent{Start: 8, End: 8},
+	)
+	h.frame(v)
+	if h.shell.palette.active != 0 {
+		t.Fatalf("narrowing query left stale active=%d, want 0 immediately", h.shell.palette.active)
+	}
+	h.shell.OpenPalette("")
+	h.settle(v)
+	for range 4 {
+		h.press(v, key.NameDownArrow, 0)
+	}
+	h.router.Queue(
+		key.EditEvent{Range: key.Range{Start: 0, End: 0}, Text: "settings"},
+		key.SelectionEvent{Start: 8, End: 8},
+		key.Event{Name: key.NameReturn, State: key.Press},
+	)
+	h.frame(v)
+	if len(h.panels["settings"].opened) != 1 {
+		t.Fatalf("same-frame query edit + Return opened settings %d times, want 1", len(h.panels["settings"].opened))
+	}
+}

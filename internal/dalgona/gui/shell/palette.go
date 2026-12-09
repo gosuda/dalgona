@@ -130,7 +130,7 @@ func (s *Shell) OpenPalette(query string) {
 }
 
 func (s *Shell) openPalette(query string, opener event.Tag) {
-	s.menu.open, s.apps.open = false, false
+	s.menu.open, s.apps.open, s.band.folderOpen = false, false, false
 	ed := s.palette.ensureEditor()
 	if ed != nil {
 		_ = ed.SetDraft(textinput.Draft{Text: query, Selection: textinput.Range{Start: len(query), End: len(query)}})
@@ -179,7 +179,7 @@ func (s *Shell) updatePalette(gtx layout.Context, f frame) {
 	if !s.palette.open {
 		return
 	}
-	s.pollPaletteEditor(gtx, rows)
+	rows = s.pollPaletteEditor(gtx, f, rows)
 	if !s.palette.open {
 		return
 	}
@@ -260,25 +260,29 @@ func (s *Shell) pollPaletteScrim(gtx layout.Context) {
 	}
 }
 
-func (s *Shell) pollPaletteEditor(gtx layout.Context, rows []paletteItem) {
+func (s *Shell) pollPaletteEditor(gtx layout.Context, f frame, rows []paletteItem) []paletteItem {
 	ed := s.palette.ensureEditor()
 	if ed == nil {
-		return
+		return rows
 	}
 	ed.Clipboard, ed.Wake = s.clipboard, s.wake
 	for {
 		ev, ok := ed.Update(gtx)
 		if !ok {
-			return
+			return rows
 		}
-		s.handlePaletteEvent(gtx, rows, ev)
+		rows = s.handlePaletteEvent(gtx, f, rows, ev)
 		if !s.palette.open {
-			return
+			return rows
 		}
 	}
 }
 
-func (s *Shell) handlePaletteEvent(gtx layout.Context, rows []paletteItem, ev platform.EditorEvent) {
+func (s *Shell) handlePaletteEvent(gtx layout.Context, f frame, rows []paletteItem, ev platform.EditorEvent) []paletteItem {
+	if s.palette.query() != s.palette.lastQuery {
+		rows = s.paletteRows(f, s.palette.query())
+		s.syncPaletteSelection(rows)
+	}
 	switch ev.Kind {
 	case platform.EditorCancel:
 		s.closePalette()
@@ -287,8 +291,12 @@ func (s *Shell) handlePaletteEvent(gtx layout.Context, rows []paletteItem, ev pl
 		s.runPaletteRow(gtx, rows, s.palette.active)
 	case platform.EditorKey:
 		s.handlePaletteKey(rows, ev.Name)
-	case platform.EditorChange, platform.EditorRejected:
+	case platform.EditorChange:
+		rows = s.paletteRows(f, s.palette.query())
+		s.syncPaletteSelection(rows)
+	case platform.EditorRejected:
 	}
+	return rows
 }
 
 func (s *Shell) handlePaletteKey(rows []paletteItem, name key.Name) {
@@ -534,6 +542,7 @@ func (s *Shell) layoutPaletteCard(gtx layout.Context, f frame) {
 	top := min(chrome.Dp(gtx, paletteTopOffset), max(margin, size.Y/8))
 	maxCardH := max(0, size.Y-top-margin)
 	rows := s.paletteRows(f, s.palette.query())
+	s.syncPaletteSelection(rows)
 	if len(s.palette.clicks) != len(rows) {
 		s.palette.clicks = make([]widget.Clickable, len(rows))
 	}

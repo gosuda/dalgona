@@ -124,8 +124,10 @@ func (d *Dock) layout(gtx layout.Context, env frame) layout.Dimensions {
 }
 
 func (d *Dock) composerCard(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
-	if popup := d.listPart(env, look); popup != nil {
-		d.deferPopupAbove(gtx, popup)
+	if !env.Modal {
+		if popup := d.listPart(env, look); popup != nil {
+			d.deferPopupAbove(gtx, popup)
+		}
 	}
 	radius := chrome.Dp(gtx, theme.RadiusField)
 	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {

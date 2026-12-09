@@ -45,6 +45,7 @@ func (h *panelHost) showing(name string) bool { return h.open && h.route.Panel =
 
 func (s *Shell) openPanel(r Route, opener event.Tag) {
 	if r.Panel == statusRoute {
+		s.menu.open, s.apps.open, s.palette.open, s.band.folderOpen = false, false, false, false
 		s.panel = panelHost{route: r, opener: opener, open: true, folder: s.panel.folder}
 		s.panel.enter.Trigger()
 		s.focus.request(&s.panel.done)
@@ -55,7 +56,7 @@ func (s *Shell) openPanel(r Route, opener event.Tag) {
 		s.notices.local("The "+r.Panel+" panel is not part of this build; update dalgona to use it", state.NoticeError)
 		return
 	}
-	s.menu.open, s.apps.open, s.palette.open = false, false, false
+	s.menu.open, s.apps.open, s.palette.open, s.band.folderOpen = false, false, false, false
 	s.panel = panelHost{route: r, panel: p, opener: opener, open: true, folder: s.panel.folder}
 	p.Opened(r)
 }

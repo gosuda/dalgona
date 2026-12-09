@@ -906,3 +906,23 @@ func TestHelpOpensKeyListInComposerContext(t *testing.T) {
 		t.Fatalf("routes = %+v", h.routes)
 	}
 }
+
+func TestModalClosesQuickSelectorsAndSuppressesFloatingPopups(t *testing.T) {
+	h := quickSelectorHarness(t)
+	h.typeText("/mo")
+	if !h.shows("Commands") {
+		t.Fatal("expected floating /mo Commands popup before modal opened")
+	}
+	h.click("Effort: medium")
+	if !h.dock.selectors.isOpen() {
+		t.Fatal("expected Effort quick selector to open")
+	}
+	h.env.Modal = true
+	h.frame()
+	if h.dock.selectors.isOpen() {
+		t.Fatal("opening a modal must close composer quick selectors")
+	}
+	if h.shows("Commands") || h.shows("Balanced") {
+		t.Fatal("floating composer popups must not render while env.Modal is true")
+	}
+}

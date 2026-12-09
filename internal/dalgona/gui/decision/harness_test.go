@@ -36,22 +36,23 @@ var (
 )
 
 type harness struct {
-	t         *testing.T
-	dock      *Dock
-	router    *input.Router
-	shaper    *text.Shaper
-	now       time.Time
-	size      image.Point
-	modal     bool
-	still     bool
-	last      scene
-	ime       inputMethod
-	submitted []state.Intent
-	announced []platform.Announcement
-	nodes     []input.SemanticNode
-	ax        *accesstest.Frame
-	clipboard func() platform.ClipboardReader
-	woke      chan struct{}
+	t                *testing.T
+	dock             *Dock
+	router           *input.Router
+	shaper           *text.Shaper
+	now              time.Time
+	size             image.Point
+	modal            bool
+	textInputFocused bool
+	still            bool
+	last             scene
+	ime              inputMethod
+	submitted        []state.Intent
+	announced        []platform.Announcement
+	nodes            []input.SemanticNode
+	ax               *accesstest.Frame
+	clipboard        func() platform.ClipboardReader
+	woke             chan struct{}
 }
 
 func newHarness(t *testing.T) *harness {
@@ -67,7 +68,7 @@ func newHarness(t *testing.T) *harness {
 
 func (h *harness) env() shell.Env {
 	return shell.Env{
-		Theme: theme.Night, Shaper: h.shaper, Window: "w1", Thread: openThread, Modal: h.modal, Still: h.still, Clipboard: h.clipboard,
+		Theme: theme.Night, Shaper: h.shaper, Window: "w1", Thread: openThread, Modal: h.modal, TextInputFocused: h.textInputFocused, Still: h.still, Clipboard: h.clipboard,
 		Wake:     func() { h.woke <- struct{}{} },
 		Submit:   func(i state.Intent) { h.submitted = append(h.submitted, i) },
 		Announce: func(a platform.Announcement) { h.announced = append(h.announced, a) },

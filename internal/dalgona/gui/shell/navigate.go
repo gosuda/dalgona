@@ -50,6 +50,7 @@ func (s *Shell) navigate(target state.ThreadKey, child bool) {
 		return
 	}
 	if n := s.queued(s.open); n > 0 {
+		s.menu.open, s.apps.open, s.band.folderOpen = false, false, false
 		s.switching.ask = &switchAsk{to: target, count: n, child: child}
 		s.focus.request(&s.switching.cancel)
 		return
@@ -64,7 +65,7 @@ func (s *Shell) switchTo(target state.ThreadKey, child, discard bool) {
 		s.back = from
 	}
 	s.open = target
-	s.menu.open = false
+	s.menu.open, s.apps.open, s.band.folderOpen = false, false, false
 	s.submit(state.OpenView{Window: s.window, Thread: target})
 	if from.Thread == "" {
 		return

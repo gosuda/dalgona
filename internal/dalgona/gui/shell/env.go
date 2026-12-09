@@ -11,23 +11,24 @@ import (
 )
 
 type Env struct {
-	Theme         theme.Name
-	Shaper        *text.Shaper
-	View          *state.View
-	Submit        func(state.Intent)
-	Window        state.WindowID
-	Thread        state.ThreadKey
-	Navigate      func(state.ThreadKey)
-	Open          func(Route)
-	Close         func()
-	Announce      func(platform.Announcement)
-	Clipboard     func() platform.ClipboardReader
-	Wake          func()
-	Still         bool
-	Inactive      bool
-	Modal         bool
-	Deciding      bool
-	FindRequested bool
+	Theme            theme.Name
+	Shaper           *text.Shaper
+	View             *state.View
+	Submit           func(state.Intent)
+	Window           state.WindowID
+	Thread           state.ThreadKey
+	Navigate         func(state.ThreadKey)
+	Open             func(Route)
+	Close            func()
+	Announce         func(platform.Announcement)
+	Clipboard        func() platform.ClipboardReader
+	Wake             func()
+	Still            bool
+	Inactive         bool
+	Modal            bool
+	Deciding         bool
+	TextInputFocused bool
+	FindRequested    bool
 }
 
 type FindOpener interface {

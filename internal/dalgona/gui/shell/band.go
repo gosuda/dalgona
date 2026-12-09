@@ -278,7 +278,7 @@ func (b *band) itemWidget(s *Shell, name theme.Name, values bandValues, it bandI
 			Shaper: s.shaper, Palette: p, Text: bandTooltip(it), Hovered: hovered, AlignRight: alignRight,
 		}, func(gtx layout.Context) layout.Dimensions {
 			dims := b.layoutBandButton(gtx, s.shaper, name, it, folderOpen)
-			if folderOpen && values.cwd != "" {
+			if folderOpen && !s.modal() && values.cwd != "" {
 				b.deferFolderPopover(gtx, s, name, values.cwd, dims.Size)
 			}
 			return dims

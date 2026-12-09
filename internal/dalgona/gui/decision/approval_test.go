@@ -335,6 +335,14 @@ func TestGlobalShortcutApprovesPendingDecisionAndRespectsModal(t *testing.T) {
 		t.Fatalf("Mod+Enter approved while modal was open: %v", h.submitted)
 	}
 	h.modal = false
+	h.textInputFocused = true
+	h.frame(sc)
+	h.pressMod(key.NameReturn, key.ModShortcut)
+	h.frame(sc)
+	if len(h.submitted) != 0 {
+		t.Fatalf("Mod+Enter approved while a text editor held focus: %v", h.submitted)
+	}
+	h.textInputFocused = false
 	h.frame(sc)
 	h.pressMod(key.NameReturn, key.ModShortcut)
 	h.frame(sc)

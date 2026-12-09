@@ -233,6 +233,7 @@ func (s *Shell) Layout(gtx layout.Context, fr Frame) bool {
 		s.pendingFind = false
 	}
 	f.env.Modal = s.modal()
+	f.env.TextInputFocused = s.textInputFocused(gtx) || s.menuOpen()
 	background := gtx
 	if f.env.Modal {
 		background = access.Hide(gtx)
@@ -427,7 +428,7 @@ func (s *Shell) layoutNarrow(gtx layout.Context, f frame) {
 	headerGtx.Constraints = layout.Constraints{Min: image.Pt(size.X, 0), Max: size}
 	headerCall, header := chrome.Record(headerGtx, func(gtx layout.Context) layout.Dimensions { return s.header(gtx, f) })
 	dockGtx := gtx
-	dockGtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-chrome.Dp(gtx, theme.IdleDockClearance)))}
+	dockGtx.Constraints = layout.Constraints{Max: image.Pt(size.X, max(0, size.Y-header.Size.Y-chrome.Dp(gtx, theme.IdleDockClearance)))}
 	dockCall, dockDims := chrome.Record(dockGtx, func(gtx layout.Context) layout.Dimensions {
 		return chrome.FrostedBar(gtx, chrome.BarStyle{Theme: f.theme, Edge: chrome.BarTop}, func(gtx layout.Context) layout.Dimensions {
 			return s.dockRegion(gtx, f, color.NRGBA{})

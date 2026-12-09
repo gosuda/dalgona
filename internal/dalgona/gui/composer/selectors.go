@@ -120,21 +120,16 @@ func (q *quickSelectors) settle(d *Dock, env frame) {
 
 func (q *quickSelectors) update(gtx layout.Context, d *Dock, env frame) {
 	q.settle(d, env)
+	if env.Modal {
+		q.close()
+		return
+	}
 	st := readSelectorState(env)
 	if !st.hasEp {
 		q.close()
 		return
 	}
-	kinds := [4]selectorKind{selectorModel, selectorEffort, selectorApproval, selectorSandbox}
-	for i, kind := range kinds {
-		if q.pills[i].Clicked(gtx) {
-			if q.open == kind {
-				q.close()
-			} else {
-				q.open = kind
-			}
-		}
-	}
+	q.pollPills(gtx)
 	if q.open == selectorNone {
 		return
 	}
@@ -147,6 +142,20 @@ func (q *quickSelectors) update(gtx layout.Context, d *Dock, env frame) {
 		if q.opts[i].Clicked(gtx) {
 			q.applyOption(d, env, st, options[i])
 			return
+		}
+	}
+}
+
+func (q *quickSelectors) pollPills(gtx layout.Context) {
+	kinds := [4]selectorKind{selectorModel, selectorEffort, selectorApproval, selectorSandbox}
+	for i, kind := range kinds {
+		if !q.pills[i].Clicked(gtx) {
+			continue
+		}
+		if q.open == kind {
+			q.close()
+		} else {
+			q.open = kind
 		}
 	}
 }
@@ -366,24 +375,24 @@ func (q *quickSelectors) widgets(env frame, look dockLook) []layout.Widget {
 	var out []layout.Widget
 	if st.model != "" || len(st.models) > 0 {
 		label := cmp.Or(st.model, "Model")
-		out = append(out, q.pillWidget(pillSpec{selectorModel, 0, label, "Model: " + label}, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorModel, 0, label, "Model: " + label}, env.Modal, st, look))
 	}
 	if len(st.efforts) >= 2 && st.effort != "" {
-		out = append(out, q.pillWidget(pillSpec{selectorEffort, 1, st.effort, "Effort: " + st.effort}, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorEffort, 1, st.effort, "Effort: " + st.effort}, env.Modal, st, look))
 	}
 	if st.approval != "" {
-		out = append(out, q.pillWidget(pillSpec{selectorApproval, 2, st.approval, "Approval: " + st.approval}, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorApproval, 2, st.approval, "Approval: " + st.approval}, env.Modal, st, look))
 	}
 	if st.sandbox != "" {
 		shown := sandboxDisplay(st.sandbox)
-		out = append(out, q.pillWidget(pillSpec{selectorSandbox, 3, shown, "Sandbox: " + shown}, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorSandbox, 3, shown, "Sandbox: " + shown}, env.Modal, st, look))
 	}
 	return out
 }
 
-func (q *quickSelectors) pillWidget(spec pillSpec, st selectorState, look dockLook) layout.Widget {
+func (q *quickSelectors) pillWidget(spec pillSpec, modal bool, st selectorState, look dockLook) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		open := q.open == spec.kind
+		open := !modal && q.open == spec.kind
 		dims := q.drawPill(gtx, &q.pills[spec.idx], spec, open, look)
 		if open {
 			q.deferPopover(gtx, spec.kind, st, look)

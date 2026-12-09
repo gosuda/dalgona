@@ -167,3 +167,87 @@ func absInt(n int) int {
 	}
 	return n
 }
+
+func TestEnvTextInputFocusedAndModalDismissesFolderPopover(t *testing.T) {
+	h := newHarness(t)
+	key1 := state.ThreadKey{Endpoint: local, Thread: "t1"}
+	key2 := state.ThreadKey{Endpoint: local, Thread: "t2"}
+	tv1 := openThread(key1, "Thread One")
+	tv1.Phase, tv1.Thread.Cwd = client.PhaseConnected, "/work/dalgona"
+	tv2 := openThread(key2, "Thread Two")
+	tv2.Phase, tv2.Thread.Cwd = client.PhaseConnected, "/work/dalgona"
+	snap := connectedView(summary("t1", "Thread One", ""), summary("t2", "Thread Two", ""))
+	snap.Threads = []*state.ThreadView{tv1, tv2}
+	v := snap.View()
+	h.shell.Adopt(key1)
+	h.settle(v)
+
+	h.focus(v, h.composer.FocusTag())
+	if !lastEnv(h.composer).TextInputFocused {
+		t.Fatal("expected Env.TextInputFocused=true while composer holds focus")
+	}
+	h.click(v, "dalgona")
+	if !h.shell.band.folderOpen || !lastEnv(h.composer).TextInputFocused {
+		t.Fatal("expected folder popover open and TextInputFocused=true while menu is open")
+	}
+	h.shell.OpenPalette("")
+	h.frame(v)
+	if h.shell.band.folderOpen {
+		t.Fatal("OpenPalette must dismiss folder popover")
+	}
+	h.shell.closePalette()
+	h.frame(v)
+	h.click(v, "dalgona")
+	h.shell.openPanel(Route{Panel: statusRoute, Thread: key1}, nil)
+	h.frame(v)
+	if h.shell.band.folderOpen {
+		t.Fatal("opening status panel must dismiss folder popover")
+	}
+	h.shell.closePanel()
+	h.frame(v)
+	h.click(v, "dalgona")
+	h.shell.navigate(key2, false)
+	h.frame(v)
+	if h.shell.band.folderOpen {
+		t.Fatal("navigating to another thread must dismiss folder popover")
+	}
+}
+
+func lastEnv(p *focusPart) Env {
+	return p.envs[len(p.envs)-1]
+}
+
+func TestNarrowDockRespectsHeaderHeightAndPruneClearsStaleWorkspaces(t *testing.T) {
+	h := newHarness(t)
+	h.size = image.Pt(480, 260)
+	h.composer.height = 400
+	key1 := state.ThreadKey{Endpoint: local, Thread: "t1"}
+	tv := openThread(key1, "Narrow Short Window")
+	tv.Phase = client.PhaseConnected
+	row1 := summary("t1", "Narrow Short Window", "")
+	row1.Cwd = "/work/old"
+	snap := connectedView(row1)
+	snap.Threads = []*state.ThreadView{tv}
+	h.shell.Adopt(key1)
+	h.settle(snap.View())
+
+	dockBounds := h.region(dockLabel)
+	headerTitle := h.region("Narrow Short Window")
+	if dockBounds.Min.Y < headerTitle.Max.Y {
+		t.Fatalf("narrow dock (%v) overlapped header (%v)", dockBounds, headerTitle)
+	}
+	h.size = image.Pt(1280, 800)
+	h.settle(snap.View())
+	if _, ok := h.shell.nav.wsHovers["/work/old"]; !ok {
+		t.Fatal("expected /work/old workspace hover entry before pruning")
+	}
+	row2 := summary("t2", "Fresh Workspace", "")
+	row2.Cwd = "/work/new"
+	h.settle(connectedView(row2).View())
+	if _, ok := h.shell.nav.wsHovers["/work/old"]; ok {
+		t.Fatal("prune did not delete stale /work/old entry from wsHovers")
+	}
+	if _, ok := h.shell.nav.wsTips["/work/old"]; ok {
+		t.Fatal("prune did not delete stale /work/old entry from wsTips")
+	}
+}

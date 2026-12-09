@@ -202,7 +202,7 @@ func (d *Dock) globalApproveKey(gtx layout.Context, env shell.Env, p pending, c 
 }
 
 func canGlobalApprove(gtx layout.Context, env shell.Env, p pending, c *card, acts []action) bool {
-	if env.Modal || !c.open(p) || c.declineFieldFocused(gtx) {
+	if env.Modal || env.TextInputFocused || !c.open(p) || c.declineFieldFocused(gtx) {
 		return false
 	}
 	return c.details.kind != kindQuestion && len(acts) > 0 && acts[0].reason == ""
