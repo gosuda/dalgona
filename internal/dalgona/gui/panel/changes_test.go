@@ -209,3 +209,41 @@ func TestStandaloneChangesSurvivesModalPanelsOpenAndClose(t *testing.T) {
 	h.settle()
 	h.want("internal/gui/surface.go", "if ready")
 }
+
+func TestDockedChangesArrowsRequireFocusInsideDrawer(t *testing.T) {
+	h := newHarness(t)
+	h.docked = true
+	h.size = image.Pt(480, 820)
+	h.thread = threadA
+	tv := idleThread(threadA, "Parser work")
+	tv.Turns = []state.TurnView{{
+		ID: "turn-1",
+		Items: []state.ItemView{{
+			Key:    state.ItemKey{Turn: "turn-1", Item: "item-1"},
+			Header: rpc.ItemHeader{ID: "item-1", Type: rpc.KindFileChange},
+			Changes: []rpc.FileChange{
+				{Path: "internal/gui/surface.go", Kind: rpc.KindUpdate, Diff: samplePatchA, Additions: 2, Deletions: 1},
+				{Path: "cmd/dalgona/main.go", Kind: rpc.KindAdd, Diff: samplePatchB, Additions: 1, Deletions: 0},
+			},
+		}},
+	}}
+	h.snap.Threads = []*state.ThreadView{tv}
+	h.open(shell.Route{Panel: "changes", Thread: threadA})
+	h.want("1/2")
+
+	h.focus(&h.outside)
+	h.press(key.NameRightArrow, 0)
+	h.want("1/2")
+	h.press(key.NameLeftArrow, 0)
+	h.want("1/2")
+
+	h.focus(&h.changes.panel.nextBtn.Clickable)
+	h.press(key.NameRightArrow, 0)
+	h.want("2/2")
+	h.press(key.NameLeftArrow, 0)
+	h.want("1/2")
+
+	h.focus(&h.outside)
+	h.press(key.NameRightArrow, 0)
+	h.want("1/2")
+}

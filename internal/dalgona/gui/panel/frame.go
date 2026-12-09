@@ -91,6 +91,10 @@ func (f *Frame) Focusable(tag event.Tag) {
 	f.ring = append(f.ring, tag)
 }
 
+func (f *Frame) hasFocus(gtx layout.Context) bool {
+	return slices.IndexFunc(f.ring, gtx.Focused) >= 0
+}
+
 func (f *Frame) Layout(gtx layout.Context, env shell.Env, c Content) layout.Dimensions {
 	if env.Docked {
 		return f.layoutDocked(gtx, env, c)
@@ -122,7 +126,7 @@ func (f *Frame) Layout(gtx layout.Context, env shell.Env, c Content) layout.Dime
 
 func (f *Frame) layoutDocked(gtx layout.Context, env shell.Env, c Content) layout.Dimensions {
 	f.body.Axis = layout.Vertical
-	if !env.Modal && slices.IndexFunc(f.ring, gtx.Focused) >= 0 {
+	if !env.Modal && f.hasFocus(gtx) {
 		f.traverse(gtx)
 	}
 	f.ring = f.ring[:0]

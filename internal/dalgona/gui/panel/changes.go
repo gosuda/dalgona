@@ -261,15 +261,18 @@ func (c *changesPanel) handleFileNav(gtx layout.Context, s *scene, count int) {
 	if count > 1 {
 		if c.prevBtn.Clicked(gtx) {
 			c.stepSelection(-1, count)
+			gtx.Execute(key.FocusCmd{Tag: &c.prevBtn.Clickable})
 		}
 		if c.nextBtn.Clicked(gtx) {
 			c.stepSelection(1, count)
+			gtx.Execute(key.FocusCmd{Tag: &c.nextBtn.Clickable})
 		}
 		c.pollArrows(gtx, s, count)
 	}
 	for i := range min(len(c.fileClicks), count) {
 		if c.fileClicks[i].Clicked(gtx) {
 			c.selected = i
+			gtx.Execute(key.FocusCmd{Tag: &c.fileClicks[i]})
 		}
 	}
 }
@@ -282,7 +285,13 @@ func (c *changesPanel) stepSelection(delta, count int) {
 }
 
 func (c *changesPanel) canPollArrows(gtx layout.Context, s *scene) bool {
-	return !c.textInputFocused(gtx) && !s.env.TextInputFocused && (!s.env.Docked || !s.env.Modal)
+	if c.textInputFocused(gtx) || s.env.TextInputFocused {
+		return false
+	}
+	if !s.env.Docked {
+		return true
+	}
+	return !s.env.Modal && s.frame.hasFocus(gtx)
 }
 
 func arrowKeyDelta(ev any) (int, bool) {
