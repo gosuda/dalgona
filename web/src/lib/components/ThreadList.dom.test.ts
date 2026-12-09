@@ -190,3 +190,85 @@ describe("thread list loading", () => {
 		expect(rule.parentRule?.cssText).toContain("(pointer: fine)");
 	});
 });
+
+describe("sidebar project grouping and triage", () => {
+	afterEach(() => {
+		cleanup();
+	});
+
+	test("groups threads by project cwd and filters inline while never hiding waiting threads", async () => {
+		const alpha: ThreadSummary = {
+			...thread,
+			id: "t-alpha",
+			title: "Alpha refactor",
+			cwd: "/work/alpha",
+		};
+		const beta: ThreadSummary = {
+			...thread,
+			id: "t-beta",
+			title: "Beta deploy",
+			cwd: "/work/beta",
+		};
+		const waiting: ThreadSummary = {
+			...thread,
+			id: "t-wait",
+			title: "Gamma migration",
+			cwd: "/work/gamma",
+		};
+		const { container } = render(ThreadList, {
+			props: props([alpha, beta, waiting], {
+				waitingThreadIds: new Set(["t-wait"]),
+			}),
+		});
+
+		const groupNames = [
+			...container.querySelectorAll(".project-group .project-name"),
+		].map((el) => el.textContent);
+		expect(groupNames).toEqual(["alpha", "beta", "gamma"]);
+
+		const search = screen.getByRole("searchbox", {
+			name: "Filter sidebar threads",
+		});
+		await fireEvent.input(search, { target: { value: "alpha" } });
+
+		const titles = [...container.querySelectorAll("button.thread .title")].map(
+			(el) => el.textContent,
+		);
+		expect(titles).toEqual(["Alpha refactor", "Gamma migration"]);
+		const waitingRow = container.querySelector(
+			'button.thread[data-attention="true"]',
+		);
+		expect(waitingRow?.textContent).toContain("Waiting");
+		expect(waitingRow?.textContent).toContain("Needs attention");
+	});
+
+	test("toggles Waiting triage filter and shows bubbled subagent cue", async () => {
+		const idle: ThreadSummary = {
+			...thread,
+			id: "t-idle",
+			title: "Idle work",
+		};
+		const root: ThreadSummary = {
+			...thread,
+			id: "t-root",
+			title: "Root task",
+		};
+		const { container } = render(ThreadList, {
+			props: {
+				...props([idle, root], { waitingThreadIds: new Set(["t-root"]) }),
+				bubbledWaitingIds: new Set(["t-root"]),
+			},
+		});
+
+		const toggle = screen.getByRole("button", { name: /^Waiting/ });
+		expect(toggle.getAttribute("aria-pressed")).toBe("false");
+		await fireEvent.click(toggle);
+		expect(toggle.getAttribute("aria-pressed")).toBe("true");
+
+		const titles = [...container.querySelectorAll("button.thread .title")].map(
+			(el) => el.textContent,
+		);
+		expect(titles).toEqual(["Root task"]);
+		expect(container.textContent).toContain("Subagent waiting");
+	});
+});

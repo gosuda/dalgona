@@ -1597,3 +1597,87 @@ describe("page live regions", () => {
 		},
 	);
 });
+
+describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", () => {
+	afterEach(() => {
+		cleanup();
+		vi.unstubAllGlobals();
+	});
+
+	test("Cmd/Ctrl+B collapses and restores the desktop sidebar", async () => {
+		const { session } = connectedSession();
+		const { container } = render(App, { props: { session } });
+		const shell = container.querySelector(".shell");
+		expect(shell?.classList.contains("sidebar-collapsed")).toBe(false);
+
+		await fireEvent.keyDown(window, { key: "b", ctrlKey: true });
+		await tick();
+		expect(shell?.classList.contains("sidebar-collapsed")).toBe(true);
+
+		await fireEvent.keyDown(window, { key: "b", metaKey: true });
+		await tick();
+		expect(shell?.classList.contains("sidebar-collapsed")).toBe(false);
+		session.stop();
+	});
+
+	test("toggles a slide-over drawer on narrow viewports and closes on Escape or thread select", async () => {
+		vi.stubGlobal("matchMedia", (query: string) => ({
+			matches: query.includes("max-width: 52rem"),
+			media: query,
+			addEventListener: () => undefined,
+			removeEventListener: () => undefined,
+		}));
+		const { session } = connectedSession();
+		const select = vi
+			.spyOn(session, "selectThread")
+			.mockResolvedValue(undefined);
+		const { container } = render(App, { props: { session } });
+		const shell = container.querySelector(".shell");
+		const toggle = screen.getByRole("button", { name: "Threads" });
+		expect(shell?.classList.contains("drawer-open")).toBe(false);
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+
+		await fireEvent.click(toggle);
+		await tick();
+		expect(shell?.classList.contains("drawer-open")).toBe(true);
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+
+		await fireEvent.keyDown(window, { key: "Escape" });
+		await tick();
+		expect(shell?.classList.contains("drawer-open")).toBe(false);
+		expect(document.activeElement).toBe(toggle);
+
+		await fireEvent.click(toggle);
+		await tick();
+		await fireEvent.click(
+			container.querySelector("nav button.thread") as HTMLElement,
+		);
+		await tick();
+		expect(select).toHaveBeenCalledWith("thread-1");
+		expect(shell?.classList.contains("drawer-open")).toBe(false);
+		session.stop();
+	});
+
+	test("bubbles subagent waiting attention to its root thread in the sidebar", async () => {
+		const { session, handlers } = connectedSession();
+		session.threads = [
+			{
+				...threadSummary("idle", []),
+				id: "root-1",
+				title: "Root thread",
+			},
+		];
+		session.knownChildren = { "root-1": ["child-1"] };
+		handlers.onRequest({
+			...commandApproval("req-child", "cmd-child"),
+			threadId: "child-1",
+		});
+		const { container } = render(App, { props: { session } });
+		await tick();
+		const row = container.querySelector('button.thread[data-attention="true"]');
+		expect(row?.textContent).toContain("Root thread");
+		expect(row?.textContent).toContain("Waiting");
+		expect(row?.textContent).toContain("Subagent waiting");
+		session.stop();
+	});
+});
