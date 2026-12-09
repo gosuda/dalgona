@@ -129,6 +129,7 @@ Each decision file states its Invariant, Scope, and Enforcement. It MAY end with
 - [Terminal chrome](dal/decisions/tui-chrome.md): one panel frame, one hint format, and one selection treatment.
 - [Shared filesystem utilities](dal/decisions/fsutil-package.md): leaf package for pinned traversal, non-blocking regular-file checks, exclusive writes, and Windows rename retry.
 - [SVG render package](dal/decisions/svgrender-package.md): pure-Go headless SVG decoder and PNG/SVG rasterizer leaf package.
+- [Diagram package](dal/decisions/diagram-package.md): native Go Mermaid and D2 terminal rendering, killable worker subprocess, LRU cache, and Kitty/iTerm2 framing.
 - [Apple and Emil design craft](dal/decisions/apple-design-system.md): optical tracking, tactile motion curves, translucent chrome, and accessibility parity.
 
 ### Batteries (dalgona)

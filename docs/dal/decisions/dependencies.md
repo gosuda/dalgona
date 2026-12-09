@@ -63,6 +63,7 @@ This section lists the modules that `go.mod` requires directly, and the four too
 |google.golang.org/protobuf|v1.36.12|2026-08-10|encoding/protowire only|none|
 |modernc.org/quickjs|v0.27.0|2026-10-24|js eval cells and nomnoml diagram rendering, pure Go QuickJS|none|
 |github.com/d2lang/d2|v0.10.1|2026-11-30|D2 diagram compilation, Dagre layout, Unicode ASCII art, and SVG rendering. Licence MPL-2.0. Grounded on 2026-12-09 from `https://proxy.golang.org/github.com/d2lang/d2/@v/v0.10.1.info`; zero `dop251/goja` dependency; OSV and GitHub advisories at v0.10.1 returned no vulnerability.|none|
+|github.com/zkrebbekx/go-mermaid|v0.1.6|2026-09-10|native pure-Go Mermaid SVG rendering in `internal/dal/diagram` (core SVG package only, never `/raster`). Licence MIT. Grounded on 2026-12-09 from `https://proxy.golang.org/github.com/zkrebbekx/go-mermaid/@v/v0.1.6.info`; zero third-party core imports; OSV and GitHub advisories at v0.1.6 returned no vulnerability.|none|
 |github.com/evilmartians/lefthook/v2|v2.2.2|2026-10-13|hook tool|none|
 |github.com/golangci/golangci-lint/v2|v2.15.0|2026-10-16|lint tool|none|
 |golang.org/x/vuln|v1.10.0|2026-11-17|govulncheck tool|none|

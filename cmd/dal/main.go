@@ -19,6 +19,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/app"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/diagram"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool/search"
@@ -34,24 +35,15 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == diagram.WorkerArgument {
+		return diagram.WorkerMain(args[1:], stdin, stdout, stderr)
+	}
 	if err := config.AnchorHome(); err != nil {
 		fmt.Fprintf(stderr, "%s: %v\n", binary, err)
 		return 1
 	}
-	if len(args) > 0 {
-		switch args[0] {
-		case "__shim":
-			return runner.ShimMain(args[1:])
-		case "__search":
-			return search.Main(args[1:], stdout)
-		case "__search-index":
-			return search.BuildMain(args[1:], stdout)
-		case "failures":
-			return runFailures(ctx, config.ProductDal.Home(), args[1:], stdout, stderr)
-		case "--version":
-			fmt.Fprintf(stdout, "%s %s\n", binary, config.Version())
-			return 0
-		}
+	if code, handled := runSubcommand(ctx, args, stdout, stderr); handled {
+		return code
 	}
 	home := config.ProductDal.Home()
 	local := newInProcess(ctx, home)
@@ -66,6 +58,26 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return max(code, 1)
 	}
 	return code
+}
+
+func runSubcommand(ctx context.Context, args []string, stdout, stderr io.Writer) (int, bool) {
+	if len(args) == 0 {
+		return 0, false
+	}
+	switch args[0] {
+	case "__shim":
+		return runner.ShimMain(args[1:]), true
+	case "__search":
+		return search.Main(args[1:], stdout), true
+	case "__search-index":
+		return search.BuildMain(args[1:], stdout), true
+	case "failures":
+		return runFailures(ctx, config.ProductDal.Home(), args[1:], stdout, stderr), true
+	case "--version":
+		fmt.Fprintf(stdout, "%s %s\n", binary, config.Version())
+		return 0, true
+	}
+	return 0, false
 }
 
 type servedPipe struct {

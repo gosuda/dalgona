@@ -188,10 +188,22 @@ linters:
             - "**/internal/dal/tui/**"
           deny:
             - pkg: "github.com/gosuda/dalgona/internal/"
-              desc: tui reaches the core only through internal/dal/rpc
+              desc: tui reaches the core only through internal/dal/rpc and approved shared leaf packages
           allow:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
+            - "github.com/gosuda/dalgona/internal/dal/diagram$"
+        diagram-boundary:
+          list-mode: lax
+          files:
+            - "**/internal/dal/diagram/**"
+          deny:
+            - pkg: "github.com/gosuda/dalgona/internal/"
+              desc: internal/dal/diagram may import only internal/dal/svgrender among module-internal packages
+            - pkg: "github.com/zkrebbekx/go-mermaid/raster"
+              desc: rasterize go-mermaid SVG through internal/dal/svgrender, never go-mermaid/raster
+          allow:
+            - "github.com/gosuda/dalgona/internal/dal/svgrender$"
         svgrender-leaf:
           list-mode: lax
           files:

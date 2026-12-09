@@ -45,6 +45,7 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/superfly/sprites-go v0.2.2
 	github.com/yuin/goldmark v1.8.7
+	github.com/zkrebbekx/go-mermaid v0.1.6
 	go.starlark.net v0.0.0-20261021141710-4f4267fb140d
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.63.0
