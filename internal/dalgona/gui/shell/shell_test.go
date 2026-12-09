@@ -62,21 +62,33 @@ func TestWideWorkspaceKeepsHeaderTranscriptDockOrder(t *testing.T) {
 	}
 }
 
-func TestStackedNavigationSitsAboveTheWorkspaceWithinItsCap(t *testing.T) {
+func TestNarrowLayoutUsesCollapsibleDrawerForFullHeightConversation(t *testing.T) {
 	size := image.Pt(int(theme.ShellStackWidth), 900)
-	_, r := regionsAt(t, size)
-	nav := r[navigationLabel]
-	if nav.Min.Y != 0 || nav.Dx() != size.X {
-		t.Errorf("stacked navigation %v must span the top of a %v window", nav, size)
+	h := newHarness(t)
+	h.size = size
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	snap := connectedView(manyRows(3)...)
+	snap.Threads = []*state.ThreadView{openThread(key0, "Thread 0")}
+	v := snap.View()
+	h.settle(v)
+	h.click(v, sidebarToggleLabel)
+	h.settle(v)
+	nav := h.region(navigationLabel)
+	if nav.Min != (image.Point{}) || !nav.In(image.Rectangle{Max: size}) {
+		t.Errorf("narrow drawer %v must open at origin inside %v", nav, size)
 	}
-	if nav.Dy() > int(theme.ThreadListStackCap) {
-		t.Errorf("stacked navigation is %d tall, above the %v cap", nav.Dy(), theme.ThreadListStackCap)
+	h.click(v, "Thread 0")
+	h.settle(v)
+	if h.shell.sidebar.drawerOpen {
+		t.Fatal("selecting a thread in narrow mode did not close the drawer")
 	}
-	if r[transcriptLabel].Min.Y < nav.Max.Y {
-		t.Errorf("transcript %v starts above the navigation end %d", r[transcriptLabel], nav.Max.Y)
+	transcript := h.region(transcriptLabel)
+	dock := h.region(dockLabel)
+	if transcript.Min.Y <= 0 || transcript.Max.Y > dock.Min.Y || transcript.Dy() < size.Y/2 {
+		t.Errorf("narrow transcript %v must take full height above dock %v", transcript, dock)
 	}
-	if dock := r[dockLabel]; dock.Max.Y != size.Y || dock.Dx() != size.X {
-		t.Errorf("stacked dock %v must span the window bottom", dock)
+	if dock.Max.Y != size.Y || dock.Dx() != size.X {
+		t.Errorf("narrow dock %v must span the window bottom", dock)
 	}
 }
 
@@ -84,12 +96,12 @@ func TestStackedTallDockKeepsIdleClearance(t *testing.T) {
 	h := newHarness(t)
 	h.size = image.Pt(600, 400)
 	h.composer.height = 1000
-	key := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
 	snap := connectedView(manyRows(1)...)
-	snap.Threads = []*state.ThreadView{openThread(key, "Thread 0")}
+	snap.Threads = []*state.ThreadView{openThread(key0, "Thread 0")}
 	v := snap.View()
 	h.settle(v)
-	h.click(v, "Thread 0")
+	h.shell.Show(key0)
 	h.settle(v)
 	if dock := h.region(dockLabel); dock.Min.Y < int(theme.IdleDockClearance) {
 		t.Errorf("dock %v leaves less than %v above it", dock, theme.IdleDockClearance)

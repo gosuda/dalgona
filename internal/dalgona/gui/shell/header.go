@@ -130,7 +130,7 @@ func readEscape(gtx layout.Context) bool {
 
 func (s *Shell) header(gtx layout.Context, f frame) layout.Dimensions {
 	if s.open.Thread == "" {
-		return layout.Dimensions{}
+		return s.emptyTopBar(gtx, f)
 	}
 	compact := gtx.Constraints.Max.X <= chrome.Dp(gtx, theme.StatusCompactWidth)
 	block, inline := logical(theme.Space4), logical(theme.Space6)
@@ -188,8 +188,20 @@ func (s *Shell) titleColumn(gtx layout.Context, f frame) layout.Dimensions {
 			return s.control(gtx, f.palette, button{click: &s.backTo, label: backPrefix + s.backTitle(f)})
 		}))
 	}
+	titleRow := func(gtx layout.Context) layout.Dimensions {
+		if !s.needsSidebarToggle() {
+			return s.titleText(gtx, f)
+		}
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return s.sidebarToggleButton(gtx, f.palette)
+			}),
+			layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return s.titleText(gtx, f) }),
+		)
+	}
 	children = append(children,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.titleText(gtx, f) }),
+		layout.Rigid(titleRow),
 		layout.Rigid(layout.Spacer{Height: logical(theme.Space2)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.stateLine(gtx, f) }),
 	)

@@ -61,12 +61,14 @@ type EndpointView struct {
 }
 
 type WindowFrame struct {
-	Width     int  `json:"width"`
-	Height    int  `json:"height"`
-	X         int  `json:"x,omitzero"`
-	Y         int  `json:"y,omitzero"`
-	Placed    bool `json:"placed,omitzero"`
-	Maximized bool `json:"maximized,omitzero"`
+	Width            int  `json:"width"`
+	Height           int  `json:"height"`
+	X                int  `json:"x,omitzero"`
+	Y                int  `json:"y,omitzero"`
+	Placed           bool `json:"placed,omitzero"`
+	Maximized        bool `json:"maximized,omitzero"`
+	SidebarWidth     int  `json:"sidebarWidth,omitzero"`
+	SidebarCollapsed bool `json:"sidebarCollapsed,omitzero"`
 }
 
 type WindowView struct {
@@ -77,7 +79,7 @@ type WindowView struct {
 
 func (f WindowFrame) valid() bool {
 	inside := func(n int) bool { return -frameExtent <= n && n <= frameExtent }
-	return f.Width > 0 && f.Height > 0 && inside(f.Width) && inside(f.Height) && inside(f.X) && inside(f.Y)
+	return f.Width > 0 && f.Height > 0 && f.SidebarWidth >= 0 && inside(f.Width) && inside(f.Height) && inside(f.X) && inside(f.Y) && inside(f.SidebarWidth)
 }
 
 type Cost struct {

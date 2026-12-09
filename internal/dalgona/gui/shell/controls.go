@@ -42,6 +42,7 @@ func (v variant) chromeKind() chrome.ButtonKind {
 type button struct {
 	click      *widget.Clickable
 	label      string
+	display    string
 	variant    variant
 	busy       bool
 	still      bool
@@ -59,10 +60,11 @@ type button struct {
 func (b button) off() bool { return b.busy || b.reason != "" }
 
 func (b button) text() string {
+	base := cmp.Or(b.display, b.label)
 	if b.reason == "" {
-		return b.label
+		return base
 	}
-	return b.label + " · " + b.reason
+	return base + " · " + b.reason
 }
 
 func (b button) look(p theme.Palette) chrome.ButtonLook {

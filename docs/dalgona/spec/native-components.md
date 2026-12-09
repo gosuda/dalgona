@@ -128,7 +128,10 @@ The UI MUST preserve pending-request ownership when multiple windows or clients 
 ## C02: Thread list
 
 The list MUST merge threads from every configured endpoint into one navigation surface.
-It MUST group thread rows by endpoint lane without adding a permanent endpoint column.
+It MUST group threads by workspace directory under endpoint lane headers when multiple endpoints exist or an endpoint is not connected.
+The sidebar brand, Start thread action, Menu trigger, collapse button, thread filter input, and Waiting filter pill MUST remain pinned above the scrollable list.
+Threads needing approval or an answer, including root threads with waiting subagents, MUST never hide under search or Waiting filters.
+`Cmd/Ctrl+Shift+A` MUST jump to the next thread awaiting input across endpoints.
 Each lane header MUST show the endpoint label and phase word defined by [native design](native-design.md).
 The seven phases MUST remain independent, and `Idle` MUST NOT appear as a loss.
 

@@ -97,11 +97,7 @@ func (s *Shell) runApp(entry int) {
 }
 
 func (s *Shell) anchorAppMenu(gtx layout.Context, row image.Point, trailing int) {
-	scrolled := 0
-	if s.nav.list.Position.First == 0 {
-		scrolled = s.nav.list.Position.Offset
-	}
-	s.apps.at = image.Pt(chrome.Dp(gtx, navInline)+row.X-trailing, s.apps.ground+chrome.Dp(gtx, navBlock)-scrolled+row.Y+chrome.Dp(gtx, theme.Space1))
+	s.apps.at = image.Pt(chrome.Dp(gtx, navInline)+row.X-trailing, s.apps.ground+chrome.Dp(gtx, theme.Space4)+row.Y+chrome.Dp(gtx, theme.Space1))
 }
 
 func (s *Shell) appMenuBounds(gtx layout.Context) image.Rectangle {

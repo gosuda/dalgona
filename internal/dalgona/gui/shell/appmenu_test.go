@@ -11,6 +11,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const (
@@ -188,6 +189,10 @@ func menuFitsAndTabReachesEveryEntry(t *testing.T, size image.Point) {
 	h.size = size
 	v := connectedView().View()
 	h.settle(v)
+	if size.X <= int(theme.ShellStackWidth) {
+		h.click(v, sidebarToggleLabel)
+		h.settle(v)
+	}
 	h.click(v, appMenuLabel)
 	h.frame(v)
 	want := make([]string, 0, len(paletteDestinations)+2)

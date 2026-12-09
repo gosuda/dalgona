@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/widget"
@@ -32,17 +33,19 @@ const (
 	connectLabel    = "Connect"
 	unavailableText = "Threads unavailable"
 	newRoute        = "new"
-	navBlock        = theme.Space6
 	navInline       = theme.Space4
 )
 
 type laneRow struct {
-	key     state.ThreadKey
-	title   string
-	preview string
-	model   string
-	updated int64
-	tag     Tag
+	key       state.ThreadKey
+	title     string
+	preview   string
+	model     string
+	cwd       string
+	updated   int64
+	tag       Tag
+	attention bool
+	childWait string
 }
 
 type lane struct {
@@ -72,30 +75,69 @@ func projectLanes(v *state.View) []lane {
 		for _, key := range v.Threads() {
 			if key.Endpoint == ep.ID && !listed[key.Thread] {
 				tv, _ := v.Thread(key)
-				l.rows = append(l.rows, rowOf(key, tv.Thread, tv, ep.Phase))
+				l.rows = append(l.rows, rowOf(v, key, tv.Thread, tv, ep.Phase))
 			}
 		}
 		for _, t := range l.list.Rows {
 			key := state.ThreadKey{Endpoint: ep.ID, Thread: t.ID}
 			tv, _ := v.Thread(key)
-			l.rows = append(l.rows, rowOf(key, t, tv, ep.Phase))
+			l.rows = append(l.rows, rowOf(v, key, t, tv, ep.Phase))
 		}
 		lanes = append(lanes, l)
 	}
 	return lanes
 }
 
-func rowOf(key state.ThreadKey, t rpc.Thread, tv *state.ThreadView, phase client.Phase) laneRow {
+func rowOf(v *state.View, key state.ThreadKey, t rpc.Thread, tv *state.ThreadView, phase client.Phase) laneRow {
 	if tv != nil && tv.Thread.ID != "" {
 		t = mergeSummary(t, tv.Thread)
 	}
-	return laneRow{key: key, title: threadTitle(t), preview: t.Preview, model: t.Model, updated: t.UpdatedAt, tag: rowTag(t, tv, phase)}
+	tag := rowTag(t, tv, phase)
+	attention := tag.Word == Waiting
+	childWait := ""
+	if !attention {
+		if reason, ok := childWaitingReason(v, tv, phase, nil); ok {
+			attention = true
+			childWait = "Subagent waiting · " + reason
+		}
+	}
+	return laneRow{
+		key: key, title: threadTitle(t), preview: t.Preview, model: t.Model,
+		cwd: t.Cwd, updated: t.UpdatedAt, tag: tag, attention: attention, childWait: childWait,
+	}
+}
+
+func childWaitingReason(v *state.View, tv *state.ThreadView, phase client.Phase, seen map[state.ThreadKey]bool) (string, bool) {
+	if tv == nil || len(tv.Children) == 0 {
+		return "", false
+	}
+	if seen == nil {
+		seen = map[state.ThreadKey]bool{tv.Key: true}
+	}
+	for _, ch := range tv.Children {
+		if seen[ch.Thread] {
+			continue
+		}
+		seen[ch.Thread] = true
+		ctv, ok := v.Thread(ch.Thread)
+		if !ok {
+			continue
+		}
+		if tag := rowTag(ctv.Thread, ctv, phase); tag.Word == Waiting {
+			return cmp.Or(tag.Reason, reasonApproval), true
+		}
+		if reason, ok := childWaitingReason(v, ctv, phase, seen); ok {
+			return reason, true
+		}
+	}
+	return "", false
 }
 
 func mergeSummary(listed, live rpc.Thread) rpc.Thread {
 	listed.Name = cmp.Or(live.Name, listed.Name)
 	listed.Preview = cmp.Or(listed.Preview, live.Preview)
 	listed.Model = cmp.Or(live.Model, listed.Model)
+	listed.Cwd = cmp.Or(live.Cwd, listed.Cwd)
 	listed.UpdatedAt = max(listed.UpdatedAt, live.UpdatedAt)
 	if live.Status.Type != "" {
 		listed.Status = live.Status
@@ -120,6 +162,7 @@ type laneControls struct {
 
 type navigator struct {
 	list    layout.List
+	bar     chrome.Scrollbar
 	rows    map[state.ThreadKey]*widget.Clickable
 	lanes   map[client.EndpointID]*laneControls
 	start   widget.Clickable
@@ -163,6 +206,7 @@ func (s *Shell) updateLanes(gtx layout.Context, lanes []lane) {
 		s.updateLane(gtx, l)
 		for _, r := range l.rows {
 			if n.row(r.key).Clicked(gtx) {
+				s.sidebar.drawerOpen = false
 				s.navigate(r.key, false)
 			}
 		}
@@ -224,14 +268,26 @@ func (s *Shell) navigationList(gtx layout.Context, f frame, listCap int) layout.
 	return landmark(gtx, navigationLabel, p.Tone, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Min.X = gtx.Constraints.Max.X
 		gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, listCap)
-		inset := layout.Inset{Top: logical(navBlock), Bottom: logical(navBlock), Left: logical(navInline), Right: logical(navInline)}
-		dims := inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			entries := s.sidebarEntries(f)
-			return s.nav.list.Layout(gtx, len(entries), func(gtx layout.Context, i int) layout.Dimensions {
-				gtx.Constraints.Min.X = gtx.Constraints.Max.X
-				return access.Scrollable(gtx, &s.nav.list, i, entries[i])
-			})
-		})
+		dims := layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				inset := layout.Inset{Top: logical(theme.Space4), Bottom: logical(theme.Space3), Left: logical(navInline), Right: logical(navInline)}
+				d := inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return s.sidebarHeader(gtx, f)
+				})
+				chrome.Rule(gtx, p.Line, d.Size.X, d.Size.Y-chrome.Dp(gtx, theme.BorderWidth))
+				return d
+			}),
+			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				inset := layout.Inset{Top: logical(theme.Space2), Bottom: logical(theme.Space4), Left: logical(navInline), Right: logical(navInline)}
+				return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					entries := s.sidebarEntries(f)
+					return s.nav.bar.LayoutList(gtx, p, &s.nav.list, len(entries), func(gtx layout.Context, i int) layout.Dimensions {
+						gtx.Constraints.Min.X = gtx.Constraints.Max.X
+						return access.Scrollable(gtx, &s.nav.list, i, entries[i])
+					})
+				})
+			}),
+		)
 		dims.Size.Y = max(dims.Size.Y, gtx.Constraints.Min.Y)
 		chrome.FillRect(gtx, p.Line, image.Rect(dims.Size.X-chrome.Dp(gtx, theme.BorderWidth), 0, dims.Size.X, dims.Size.Y))
 		return dims
@@ -240,58 +296,17 @@ func (s *Shell) navigationList(gtx layout.Context, f frame, listCap int) layout.
 
 func (s *Shell) sidebarEntries(f frame) []layout.Widget {
 	n := &s.nav
-	n.entries = append(n.entries[:0], s.brand(f), s.threadHeading(f))
+	n.entries = n.entries[:0]
+	query := s.sidebar.query()
+	multi := len(f.lanes) > 1
 	for _, l := range f.lanes {
-		n.entries = append(n.entries, s.laneHeader(f, l))
-		n.entries = s.laneBody(n.entries, f, l)
+		if multi || l.endpoint.Phase != client.PhaseConnected {
+			n.entries = append(n.entries, s.laneHeader(f, l))
+		}
+		n.entries = s.laneBody(n.entries, f, l, query)
 	}
 	n.entries = append(n.entries, s.archivedEntry(f))
 	return n.entries
-}
-
-func (s *Shell) brand(f frame) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		p := f.palette
-		eyebrow := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeCaption, Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.Dim}
-		title := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeTitle, Leading: theme.LeadingCardTitle, Tracking: theme.TrackingDisplay, Color: p.Text, MaxLines: 1}
-		return layout.Inset{Bottom: logical(theme.Space8)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			trailing := 0
-			dims := layout.Flex{Axis: layout.Horizontal, Alignment: layout.End}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return chrome.DrawText(gtx, s.shaper, eyebrow, "AGENT WORKBENCH")
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.shaper, title, "dalgona") }),
-					)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					dims := s.appMenuButton(gtx, f)
-					trailing += dims.Size.X
-					return dims
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					dims := s.control(gtx, p, button{click: &s.nav.start, label: startLabel})
-					trailing += dims.Size.X
-					return dims
-				}),
-			)
-			s.anchorAppMenu(gtx, dims.Size, trailing)
-			return dims
-		})
-	}
-}
-
-func (s *Shell) threadHeading(f frame) layout.Widget {
-	return func(gtx layout.Context) layout.Dimensions {
-		p := f.palette
-		overline := chrome.TextStyle{Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeCaption, Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.Dim, MaxLines: 1}
-		dims := layout.Inset{Bottom: logical(theme.Space2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return chrome.DrawText(gtx, s.shaper, overline, "THREADS")
-		})
-		chrome.Rule(gtx, p.Line, dims.Size.X, dims.Size.Y-chrome.Dp(gtx, theme.BorderWidth))
-		return dims
-	}
 }
 
 func phaseColor(p theme.Palette, phase client.Phase) color.NRGBA {
@@ -326,17 +341,68 @@ func (s *Shell) laneHeader(f frame, l lane) layout.Widget {
 	}
 }
 
-func (s *Shell) laneBody(entries []layout.Widget, f frame, l lane) []layout.Widget {
+func (s *Shell) laneBody(entries []layout.Widget, f frame, l lane, query string) []layout.Widget {
 	if unavailable(l.endpoint.Phase) {
 		entries = append(entries, s.laneUnavailable(f, l))
 	}
-	if len(l.rows) > 0 {
-		entries = append(entries, s.rowsBlock(f, l))
+	kept := s.filteredRows(l, query)
+	if len(kept) > 0 {
+		entries = append(entries, s.groupedRowsBlock(f, l, kept))
 	}
 	if w := s.laneFooter(f, l); w != nil {
 		entries = append(entries, w)
 	}
 	return entries
+}
+
+func (s *Shell) filteredRows(l lane, query string) []laneRow {
+	if query == "" && !s.sidebar.waitingOnly {
+		return l.rows
+	}
+	kept := make([]laneRow, 0, len(l.rows))
+	for _, r := range l.rows {
+		if s.filterRowMatches(l, r, query) {
+			kept = append(kept, r)
+		}
+	}
+	return kept
+}
+
+type workspaceGroup struct {
+	cwd  string
+	rows []laneRow
+}
+
+func groupByWorkspace(rows []laneRow) ([]workspaceGroup, bool) {
+	groups := make([]workspaceGroup, 0, 4)
+	index := map[string]int{}
+	hasCwd := false
+	for _, r := range rows {
+		if r.cwd != "" {
+			hasCwd = true
+		}
+		if i, ok := index[r.cwd]; ok {
+			groups[i].rows = append(groups[i].rows, r)
+			continue
+		}
+		index[r.cwd] = len(groups)
+		groups = append(groups, workspaceGroup{cwd: r.cwd, rows: []laneRow{r}})
+	}
+	return groups, hasCwd
+}
+
+func (s *Shell) workspaceHeading(f frame, cwd string) layout.Widget {
+	label := cmp.Or(folderLabel(cwd), "Other")
+	return func(gtx layout.Context) layout.Dimensions {
+		p := f.palette
+		st := chrome.TextStyle{
+			Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeCaption,
+			Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.Dim, MaxLines: 1,
+		}
+		return layout.Inset{Top: logical(theme.Space3), Bottom: logical(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return chrome.DrawText(gtx, s.shaper, st, label)
+		})
+	}
 }
 
 func (s *Shell) laneUnavailable(f frame, l lane) layout.Widget {
@@ -407,12 +473,18 @@ func (s *Shell) laneMessage(f frame, message string, action button) layout.Widge
 	}
 }
 
-func (s *Shell) rowsBlock(f frame, l lane) layout.Widget {
+func (s *Shell) groupedRowsBlock(f frame, l lane, rows []laneRow) layout.Widget {
+	groups, hasCwd := groupByWorkspace(rows)
 	return func(gtx layout.Context) layout.Dimensions {
 		return landmark(gtx, threadListLabel+" on "+cmp.Or(l.endpoint.Label, string(l.endpoint.ID)), color.NRGBA{}, func(gtx layout.Context) layout.Dimensions {
-			children := make([]layout.FlexChild, len(l.rows))
-			for i, r := range l.rows {
-				children[i] = layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.threadRow(gtx, f, r) })
+			children := make([]layout.FlexChild, 0, len(rows)+len(groups))
+			for _, g := range groups {
+				if hasCwd {
+					children = append(children, layout.Rigid(s.workspaceHeading(f, g.cwd)))
+				}
+				for _, r := range g.rows {
+					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.threadRow(gtx, f, r) }))
+				}
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		})
@@ -434,6 +506,7 @@ func (s *Shell) threadRow(gtx layout.Context, f frame, r laneRow) layout.Dimensi
 				return s.rowContent(gtx, f, r, selected)
 			})
 		})
+		chrome.Cursor(gtx, image.Rectangle{Max: dims.Size}, pointer.CursorPointer)
 		if click.Hovered() {
 			chrome.RowHover(gtx, p, image.Rectangle{Max: dims.Size}, chrome.Dp(gtx, theme.RadiusTag), true)
 		}
@@ -449,6 +522,9 @@ func (s *Shell) threadRow(gtx layout.Context, f frame, r laneRow) layout.Dimensi
 }
 
 func rowDescription(r laneRow) string {
+	if r.childWait != "" {
+		return r.tag.Label() + " · " + r.childWait + " · " + rowMeta(r)
+	}
 	return r.tag.Label() + " · " + rowMeta(r)
 }
 
@@ -488,6 +564,13 @@ func (s *Shell) rowContent(gtx layout.Context, f frame, r laneRow, selected bool
 			func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, s.shaper, meta, rowMeta(r)) },
 		)
 	}))
+	if r.childWait != "" {
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: logical(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return attentionBadge(gtx, s.shaper, p, r.childWait)
+			})
+		}))
+	}
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 

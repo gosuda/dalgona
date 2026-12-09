@@ -224,6 +224,7 @@ func (win *window) build() error {
 	win.frame = shell.New(shell.Config{
 		Shaper: shaper, Window: win.id, Submit: win.app.owner.Submit, Announce: win.tree.Announce,
 		Clipboard: win.native.Clipboard, Wake: win.w.Invalidate, NewWindow: win.app.newWindow, CloseWindow: win.requestClose,
+		SidebarWidth: win.windowFrame.SidebarWidth, SidebarCollapsed: win.windowFrame.SidebarCollapsed, OnSidebarChange: win.persistSidebar,
 		Parts: shell.Parts{
 			Transcript: views, Composer: dock, Request: decision.NewDock(),
 			Panels: panelRoutes(win.panels, managed), Settlers: []shell.Settler{win.panels},
@@ -323,6 +324,20 @@ func (win *window) persistFrame(cfg app.Config) {
 		return
 	}
 	next := win.nextWindowFrame(cfg)
+	if next == win.windowFrame || next.Width <= 0 || next.Height <= 0 {
+		return
+	}
+	win.windowFrame = next
+	win.app.owner.Submit(state.PlaceWindow{Window: win.id, Frame: next})
+}
+
+func (win *window) persistSidebar(width int, collapsed bool) {
+	if win.app == nil || win.app.owner == nil {
+		return
+	}
+	next := win.windowFrame
+	next.SidebarWidth = width
+	next.SidebarCollapsed = collapsed
 	if next == win.windowFrame || next.Width <= 0 || next.Height <= 0 {
 		return
 	}

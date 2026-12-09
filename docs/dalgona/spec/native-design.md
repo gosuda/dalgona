@@ -186,19 +186,21 @@ No existing browser or terminal token changes in this PR.
 ## V06: Shell and responsive layout
 
 The main shell MUST follow [App.svelte](../../../web/src/lib/components/App.svelte).
-Above `shellStackWidth`, it MUST contain a sidebar and a workspace.
-The sidebar MUST merge threads from every configured endpoint into endpoint lanes.
+Above `shellStackWidth`, it MUST contain a collapsible, drag-resizable sidebar and a workspace.
+The sidebar MUST default to 272 dp (within its registered minimum and maximum widths) and clamp drag resizing between 200 dp and 420 dp.
+Sidebar width and collapsed state MUST persist alongside the window frame.
+The sidebar header, thread filter input, and Waiting filter pill MUST stay pinned above the scrollable thread list.
+Threads MUST group by workspace directory under endpoint headers when multiple endpoints exist or an endpoint is not connected.
 Each lane header MUST show the endpoint display label and its phase word.
 The phase words display sentence case for the canonical phase tokens `idle`, `connecting`, `connected`, `reconnecting`, `offline`, `incompatible`, and `failed`.
 `Idle` MUST NOT carry a warning or failure treatment.
 A lane header MUST use text roles only, with no lane fill, point, thread hue, or per-endpoint accent.
-The sidebar MUST stay between its registered minimum and maximum widths when space permits.
 The workspace MUST contain the header, transcript, and dock in that order.
 The transcript MUST scroll within its workspace column.
 
-At or below `shellStackWidth`, the shell MUST stack navigation above the workspace.
-The thread list MUST have its registered height cap.
-The transcript MUST share the workspace scroll surface in this layout.
+At or below `shellStackWidth`, the shell MUST collapse navigation into a slide-over drawer toggled from the header or `Cmd/Ctrl+B`.
+The conversation MUST receive full viewport height by default when the drawer is closed.
+The drawer MUST dismiss on backdrop scrim click, `Escape`, or thread selection and MUST settle within `motionEnter` with zero idle frames.
 The dock MUST remain reachable at the window bottom.
 Its measured height MUST reserve space after the final transcript row.
 An idle dock MUST preserve `idleDockClearance` when the available window height permits it.
