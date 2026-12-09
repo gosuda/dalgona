@@ -440,6 +440,9 @@ func (m *model) quit() {
 	m.leaving = true
 	m.quitting = true
 	m.clearActiveTimers()
+	if seq := m.kittyCleanupSequence(); seq != "" {
+		m.out.pending = append(m.out.pending, seq)
+	}
 	m.guardCommit("exit", []string{m.exitLine()})
 }
 
@@ -627,7 +630,7 @@ func (m model) liveFrame() tea.View {
 		view.ReportFocus = true
 		return view
 	case m.review != nil && m.machines == nil:
-		view := tea.NewView(m.screen.emit(m.reviewView()))
+		view := tea.NewView(m.reviewView())
 		view.AltScreen = true
 		view.ReportFocus = true
 		return view

@@ -1,6 +1,6 @@
 # TUI
 
-The TUI is a protocol client. It MUST import only `internal/dal/rpc` and `internal/dal/textinput` from this module, as [the input text decision](../decisions/text-input.md) records.
+The TUI is a protocol client. It MUST import only `internal/dal/rpc`, `internal/dal/textinput`, and `internal/dal/diagram` from this module, as [the input text decision](../decisions/text-input.md) and [the diagram package decision](../decisions/diagram-package.md) record.
 
 Text input MUST follow [input-text.md](input-text.md).
 That contract defines required changes, including text preservation, grapheme editing, limits, and the distinction between input and display.
@@ -361,7 +361,8 @@ The client cannot see a failed write to the terminal. A write that fails is ther
 `ctrl+o` MUST open the review on the newest entry. The review MUST show the full text of an entry, not its cut form. When a confirm panel is open and no decision card waits, `ctrl+o` MUST show the full confirm body in the review instead of the transcript.
 The review MUST close only on `esc`, `q`, `ctrl+o`, a quit key, or a suspend key. The first Ctrl+C MUST close the review and then act as Ctrl+C at the prompt. Ctrl+Z MUST close the review before it suspends.
 Rows that finish while the review is open MUST wait, and they MUST print after the review closes.
-In a window of three rows or more, the review header MUST show the count of waiting rows. In a window of four rows or more, the footer MUST name the scroll keys and the entry keys.
+In a window of three rows or more, the review header MUST show the count of waiting rows. In a window of four rows or more, the footer MUST name the scroll keys and the entry keys. On a diagram entry, the footer MUST also name `m` for mode cycling.
+Pressing `m` on a diagram entry MUST cycle instantly through available modes in order: box art, inline image when supported, and raw source. Mode cycling MUST NOT change the review header height, body height, or footer height.
 The review MUST have at most the larger of one row and the window height minus one rows. The review MUST keep one body row.
 A window of fewer than four rows MUST drop the review footer. A window of fewer than three rows MUST drop the review header.
 The client MUST keep the last 1000 committed rows for the review and MUST drop the oldest first.
@@ -831,19 +832,22 @@ A diff with no readable hunk header MUST show no number columns.
 
 ## Diagrams
 
-A fenced code block with info `mermaid`, `d2`, `nomnoml`, or `svg` MUST print as a diagram card, not as code lines.
+A fenced code block with info `mermaid`, `d2`, or `svg` MUST print as a diagram card, not as code lines.
 The fence MUST buffer until its closing marker before it prints.
-A mermaid, d2, or nomnoml card MUST render the source as text art under a `diagram <kind> · <n> rows` header.
-An `svg` fence or a failed render MUST print `diagram <kind>: render failed · source shown` followed by the source.
-A render that runs longer than 2 seconds MUST count as a failed render.
+A `mermaid` or `d2` card MUST default to width-fitted Unicode box art under a `diagram <kind> · <n> rows` header.
+Box art lines MUST NOT exceed the available body width.
+Mermaid box art MUST narrow with `mermaidascii` max width, and D2 box art MUST adapt its ASCII scale to fit.
+An `svg` fence, an over-wide drawing, or a failed render MUST print `diagram <kind>: render failed · source shown` followed by the source.
+Every render MUST run inside a killable `--diagram-worker` subprocess with a 2 second limit.
+When the limit expires, the client MUST kill and reap the worker subprocess so its resources are freed.
 A renderer that panics MUST count as a failed render.
-The client MUST run at most two diagram renders at a time, of every kind together.
-A render that waits for its turn MUST count the wait in its 2 second limit.
-A render past the render limit MUST keep its turn until its renderer returns.
-A d2 layout cannot be cancelled, so one that outlives the render limit keeps running to its end. The client MUST run at most one d2 layout at a time.
-A d2 render that waits for the d2 layout turn MUST NOT hold one of the two render turns.
-While a d2 layout past the render limit runs, a d2 render MUST count as a failed render without waiting.
-A source of more than 16384 bytes MUST NOT reach a renderer. It MUST print `diagram <kind>: too large to draw · source shown` followed by the source.
+The client MUST run at most two diagram workers at a time, of every kind together.
+A render that waits for a worker slot MUST count the wait in its 2 second limit.
+The client MUST cache rendered diagrams by content hash in a bounded LRU cache so repeated renders and review mode switches are instant.
+When the terminal supports Kitty graphics or iTerm2 inline images, the worker MUST also render a PNG via `go-mermaid` or `d2svg` rasterized by `internal/dal/svgrender`.
+Kitty diagram images MUST use Unicode placeholders (`U=1`) with quiet mode (`q=2`) and atomic upload. Their image IDs MUST be `10000` or greater, disjoint from the brand mark ID (`2141`).
+On exit, the client MUST emit Kitty `d=i` deletion commands for every uploaded diagram image ID.
+A source of more than 16384 bytes MUST NOT reach a worker. It MUST print `diagram <kind>: too large to draw · source shown` followed by the source.
 The client MUST run each render outside the update loop. A key, a tick, or any other message MUST NOT wait for a render.
 A row committed while a diagram renders MUST wait for the diagram card. Waiting rows MUST print once, in the order of their commit.
 A diagram card MUST print once, also when the followed thread changes before the render ends.
@@ -851,7 +855,7 @@ The review header MUST count the rows that wait behind a diagram as waiting rows
 While a diagram renders, the review MUST show its entry as `diagram <kind> · drawing` followed by the source. The review MUST show the card when the render ends.
 With a window height above 0, quit and suspend MUST wait for a diagram that renders and for the rows that wait behind it. A diagram MUST NOT hold them for longer than the 2 second render limit.
 A fenced block still open when the answer finishes MUST print its buffered lines as code.
-A diagram renderer MUST NOT write its logs to the terminal.
+A diagram worker MUST NOT write its logs to the terminal.
 
 ## Verbosity
 

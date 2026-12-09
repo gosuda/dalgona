@@ -48,9 +48,10 @@ type frameGeometry struct {
 }
 
 type entry struct {
-	key   string
-	title string
-	text  string
+	key     string
+	title   string
+	text    string
+	diagram *diagramEntry
 }
 
 type liveItem struct {
@@ -385,6 +386,14 @@ func (m *model) takeChunk(bound int) []string {
 	var rows []string
 	width := terminalWidth(m.screen.width)
 	for len(m.out.pending) > 0 && len(rows) < bound {
+		if strings.HasPrefix(m.out.pending[0], "\x1b_G") {
+			if len(rows) > 0 {
+				return rows
+			}
+			row := m.out.pending[0]
+			m.out.pending = m.out.pending[1:]
+			return []string{row}
+		}
 		wrapped := m.screen.wrap(m.out.pending[0], width)
 		m.out.pending = m.out.pending[1:]
 		room := bound - len(rows)

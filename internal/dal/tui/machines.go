@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
@@ -153,6 +154,14 @@ func (m *machineModel) Init() tea.Cmd {
 }
 
 func (m *machineModel) View() tea.View { return m.active.model.View() }
+
+func (m *machineModel) kittyCleanupSequence() string {
+	var b strings.Builder
+	for _, s := range m.sessions {
+		b.WriteString(s.model.kittyCleanupSequence())
+	}
+	return b.String()
+}
 
 func (m *machineModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var command tea.Cmd

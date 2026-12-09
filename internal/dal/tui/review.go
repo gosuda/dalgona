@@ -28,16 +28,18 @@ func (p reviewPos) after(q reviewPos) bool {
 }
 
 type reviewState struct {
-	index      int
-	text       string
-	lines      []string
-	width      int
-	height     int
-	top        reviewPos
-	wrapped    map[int][]string
-	wrapWidth  int
-	wrapMethod ansi.Method
-	live       *entry
+	index       int
+	text        string
+	lines       []string
+	rawImage    bool
+	kittyUpload string
+	width       int
+	height      int
+	top         reviewPos
+	wrapped     map[int][]string
+	wrapWidth   int
+	wrapMethod  ansi.Method
+	live        *entry
 }
 
 func (m *model) openReview() {
@@ -100,16 +102,43 @@ func (m *model) fitReview() {
 		return
 	}
 	r.index = min(r.index, len(entries)-1)
-	if text := entries[r.index].text; r.lines == nil || text != r.text {
-		r.text, r.lines = text, strings.Split(text, "\n")
-		clear(r.wrapped)
-	}
+	m.syncReviewEntry(entries[r.index])
 	r.width, r.height = terminalWidth(m.screen.width), reviewBodyRows(m.screen.height)
-	r.top.line = min(r.top.line, len(r.lines)-1)
+	r.top.line = min(r.top.line, max(0, len(r.lines)-1))
 	r.clampTop(&m.screen)
 }
 
+func (m *model) syncReviewEntry(e entry) {
+	r := m.review
+	lines, rawImage, upload := reviewEntryContent(e)
+	text := strings.Join(lines, "\n")
+	if r.lines == nil || text != r.text || r.rawImage != rawImage || r.kittyUpload != upload {
+		r.text, r.lines, r.rawImage, r.kittyUpload = text, lines, rawImage, upload
+		clear(r.wrapped)
+	}
+	if rawImage && e.diagram != nil {
+		m.trackKittyID(e.diagram.kittyID)
+	}
+}
+
+func reviewEntryContent(e entry) ([]string, bool, string) {
+	if e.diagram != nil {
+		lines := e.diagram.currentLines()
+		if len(lines) == 0 {
+			lines = []string{""}
+		}
+		if e.diagram.isImage() {
+			return lines, true, e.diagram.kittyUpload
+		}
+		return lines, false, ""
+	}
+	return strings.Split(e.text, "\n"), false, ""
+}
+
 func (r *reviewState) rowsAt(s *screenState, line int) []string {
+	if r.rawImage {
+		return []string{r.lines[line]}
+	}
 	if r.wrapped == nil || len(r.wrapped) >= reviewWrapLines || r.wrapWidth != r.width || r.wrapMethod != s.method {
 		r.wrapped = make(map[int][]string, reviewWrapLines)
 		r.wrapWidth, r.wrapMethod = r.width, s.method
@@ -188,25 +217,63 @@ func reviewBodyRows(height int) int {
 	return max(1, height-3)
 }
 
-const reviewFooter = "↑/↓ scroll · [/] entries · Esc close"
+const (
+	reviewFooter        = "↑/↓ scroll · [/] entries · Esc close"
+	reviewDiagramFooter = "↑/↓ scroll · [/] entries · m mode · Esc close"
+)
 
 func (m *model) reviewView() string {
 	r := m.review
 	entries := m.reviewEntries()
 	width := terminalWidth(m.screen.width)
-	title := cmp.Or(m.screen.fit(entries[r.index].title, reviewTitleCells), "row")
-	head := fmt.Sprintf("Review · %s · %d/%d", title, r.index+1, len(entries))
+	current := entries[r.index]
+	head := m.reviewHeader(current, r.index+1, len(entries))
+	body := r.view(&m.screen)
+	if !r.rawImage {
+		body = m.screen.emit(body)
+	}
+	rows := []string{body}
+	if m.screen.height >= reviewHeadMinHeight {
+		rows = slices.Insert(rows, 0, m.screen.emit(m.screen.theme.paint(roleText, m.screen.fit(head, width))))
+	}
+	if m.screen.height >= reviewFootMinHeight {
+		footer := reviewFooter
+		if current.diagram != nil {
+			footer = reviewDiagramFooter
+		}
+		rows = append(rows, m.screen.emit(m.screen.theme.paint(roleDim, m.screen.fit(footer, width))))
+	}
+	content := strings.Join(rows, "\n")
+	if r.rawImage && r.kittyUpload != "" {
+		return content + r.kittyUpload
+	}
+	return content
+}
+
+func (m *model) reviewHeader(current entry, pos, total int) string {
+	title := cmp.Or(m.screen.fit(current.title, reviewTitleCells), "row")
+	head := fmt.Sprintf("Review · %s · %d/%d", title, pos, total)
+	if current.diagram != nil {
+		head += " · " + current.diagram.mode.label()
+	}
 	if n := len(m.out.pending) + m.heldLines(); n > 0 {
 		head += fmt.Sprintf(" · %d waiting", n)
 	}
-	rows := []string{r.view(&m.screen)}
-	if m.screen.height >= reviewHeadMinHeight {
-		rows = slices.Insert(rows, 0, m.screen.theme.paint(roleText, m.screen.fit(head, width)))
+	return head
+}
+
+func (m *model) cycleReviewDiagramMode() {
+	r := m.review
+	if r == nil || r.index < 0 || r.index >= len(m.out.entries) {
+		return
 	}
-	if m.screen.height >= reviewFootMinHeight {
-		rows = append(rows, m.screen.theme.paint(roleDim, m.screen.fit(reviewFooter, width)))
+	if m.out.entries[r.index].diagram == nil {
+		return
 	}
-	return strings.Join(rows, "\n")
+	if m.out.entries[r.index].diagram.cycleMode() {
+		r.top = reviewPos{}
+		m.fitReview()
+	}
 }
 
 func (m *model) reviewKey(msg tea.KeyPressMsg) {
@@ -217,6 +284,8 @@ func (m *model) reviewKey(msg tea.KeyPressMsg) {
 		m.setReviewEntry(m.review.index - 1)
 	case "]":
 		m.setReviewEntry(m.review.index + 1)
+	case "m":
+		m.cycleReviewDiagramMode()
 	case "home", "g":
 		m.review.top = reviewPos{}
 	case "end", "G":

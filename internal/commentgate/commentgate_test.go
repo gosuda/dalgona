@@ -39,7 +39,7 @@ var skipAtRoot = map[string]bool{
 	".build-target": true, ".ruff_cache": true, "bin": true, "dist": true,
 }
 
-var skipPaths = []string{"internal/dal/tui/nomnomljs", "internal/dalgona/gui/figure/js", "internal/dalgona/webui/dist"}
+var skipPaths = []string{"internal/dalgona/gui/figure/js", "internal/dalgona/webui/dist"}
 
 var scanned = map[string]bool{
 	".go": true, ".ts": true, ".svelte": true, ".py": true,
