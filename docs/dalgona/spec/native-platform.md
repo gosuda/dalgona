@@ -96,6 +96,7 @@ The client MUST use the sidebar, transcript, and breakpoint values in [native de
 It MUST preserve required controls when the window reaches its minimum size.
 
 Window state MUST include restored size, maximized state, display-relative position, and selected thread.
+It MAY persist the right inspection drawer width preference, while every restart MUST begin with the inspection drawer closed.
 Restoration MUST clamp a detached display's position into a visible work area.
 It MUST not restore a modal dialog or a stale platform handle.
 A crash recovery MUST preserve drafts through the client-state contract.
@@ -325,6 +326,7 @@ Menu mnemonics and accessibility activation MUST execute the same command exactl
 The active modal owns Escape before the underlying view.
 The active IME owns composition keys before application commands.
 The focused terminal owns terminal keys except explicitly reserved application commands.
+`Cmd/Ctrl+Shift+D` toggles the inspection drawer, while active drawer text inputs and focused terminals own `?` and `Escape` before shell shortcuts.
 Closing a menu MUST restore its previous focus without sending a terminal key or composer action.
 
 Context menus MUST provide keyboard invocation.

@@ -79,6 +79,11 @@ The dock MUST contain notices, the active request, and the composer.
 The shell MUST follow the geometry and one-point rule in [native design](native-design.md).
 Auxiliary features MUST open compact panels.
 They MUST NOT add permanent dashboard columns.
+At or above `drawerDockWidth`, `Changes`, `Files`, and `Terminal` MUST dock in a collapsible non-modal right inspection drawer toggled from the header or `Cmd/Ctrl+Shift+D`.
+The drawer header MUST offer `Changes`, `Files`, and `Terminal` mode tabs, a subtle active-terminal dot when a PTY stays running, and a `Hide` control.
+Below `drawerDockWidth`, those routes MUST fall back to modal `panel.Frame` and transfer seamlessly across `drawerDockWidth` without losing live PTY or file-edit state.
+Active text inputs inside the drawer or any panel MUST suppress the global `?` shortcut.
+`Escape` MUST collapse the docked drawer unless a focused attached terminal owns `Escape` or dirty `Files` edits trigger their decision guard.
 The visible thread title MUST use at most two lines.
 Its complete value MUST remain selectable and available to accessibility.
 Activating the header thread title on a connected endpoint MUST allow inline renaming via `thread/name/set`.
@@ -427,6 +432,7 @@ The native client MUST add these compact panel commands.
 | `/remote` | Manage concurrent daemon endpoints through C45. |
 | `/runner` | Inspect runner mode and transfer files through C46. |
 | `/mcp` | Configure and authenticate MCP servers through C47. |
+| `/changes` | Inspect changed files and diffs for the open thread through C18. |
 | `/files` | Browse and edit workspace files through C48. |
 | `/terminal` | Open or attach a real terminal through C49. |
 | `/doctor` | Run selected diagnostics through C50. |
@@ -434,7 +440,7 @@ The native client MUST add these compact panel commands.
 
 The same destinations MUST be available through a compact application menu and a top-anchored command palette on `Cmd/Ctrl+K` or `Cmd/Ctrl+Shift+P`.
 The global palette MUST unify commands, quick actions, and threads with fuzzy scoring, Hangul-to-QWERTY matching, matched-character highlights, recent ranking, and keycap hints.
-Window shortcuts MUST support `Cmd/Ctrl+K`, `Cmd/Ctrl+N`, `Cmd/Ctrl+,`, `Cmd/Ctrl+B`, `Cmd/Ctrl+F`, and `Cmd/Ctrl+Shift+A` with modal precedence.
+Window shortcuts MUST support `Cmd/Ctrl+K`, `Cmd/Ctrl+N`, `Cmd/Ctrl+,`, `Cmd/Ctrl+B`, `Cmd/Ctrl+F`, `Cmd/Ctrl+Shift+A`, and `Cmd/Ctrl+Shift+D` with modal precedence.
 Disabled actions MUST state their unmet prerequisite.
 Commands MUST NOT bypass the corresponding panel's validation or confirmation.
 
@@ -708,6 +714,11 @@ An approval MUST display its supplied diffs before any decision.
 Absent content MUST NOT be reconstructed by reading an unrelated local workspace.
 Full diffs MUST remain selectable and exportable under C19.
 
+The `/changes` inspection view MUST aggregate file changes across turns of the open thread from live items or paged `changes` content.
+It MUST offer inline file filtering, `Prev` and `Next` buttons, arrow-key file cycling with a tabular `i/n` index, and `Unified` or `Split` views.
+`Quote` MUST insert a fenced diff snippet into the composer, focus the composer, and show a transient notice.
+When a thread has no file changes, `/changes` MUST display `No changed files in this thread yet.`
+
 ## C19: Full output review
 
 Open full text MUST open the complete selected row or tool group.
@@ -730,8 +741,10 @@ The viewer MUST distinguish missing content from empty output.
 Status: `internal/dalgona/gui/panel` exports `Frame`, `Content`, `Button`, `Choice`, `Check`, `ThreadContext`, and `EndpointContext`. The package implements the elevated card, pinned title, context line, `Esc` keycap, body-only scrolling, Tab trap, and unified dismiss routing. It implements the permanent Close or Cancel action and busy progress against headless tests. The shell panel host restores focus. Text fields use `platform.Editor`. The V12 composition gate stays with its hardware checks.
 
 Every modal panel MUST use one pinned header with title, context line, and `Esc` hint, a scrollable body, and a reachable footer.
-Standard form and picker modals MUST cap width at `statusCompactWidth` while wide review, code, terminal, and management modals keep `modalMaxWidth`.
+Standard form and picker modals MUST cap width at `statusCompactWidth` while wide review, changes, code, terminal, and management modals keep `modalMaxWidth`.
 Modal entry MUST scale from `enterScale` over `motionEnter` (instant under reduced motion) and MUST attach a visible scrollbar on body overflow.
+When embedded in the docked right inspection drawer, `panel.Frame` MUST render full-bleed without a scrim, outer modal margin, or enter-scale animation.
+Docked `panel.Frame` controls MUST NOT steal focus from the composer or claim the single solid point fill.
 Clicking the scrim backdrop outside a clean or read-only modal MUST route through the unified dismiss callback without affecting protected auth or terminal dialogs.
 Only the body MUST scroll when the panel exceeds the client area.
 Tab and Shift+Tab MUST remain inside the active panel.
@@ -799,6 +812,7 @@ The documented control shortcuts below MUST remain available on every supported 
 | Transcript | Ctrl+F | Open the find field. |
 | Transcript find field | Enter, Escape | Go to the next match, or close the field. |
 | Modal or full viewer | Escape | Close and restore focus. |
+| Inspection drawer | Shift+Ctrl+D | Toggle the inspection drawer. |
 | All dialogs | Tab, Shift+Tab | Traverse contained controls. |
 
 The list MUST explain that IME composition owns its candidate-selection keys.
@@ -1251,6 +1265,7 @@ Create file, create directory, rename, and remove MUST use their named workspace
 Remove MUST identify its endpoint, path, and recursive scope before confirmation.
 Watch updates MUST refresh visible metadata without replacing an unsaved buffer.
 An unsaved file MUST require Save, Discard, or Cancel before closing or changing its target.
+Docked `Files` MUST trigger that same unsaved-file guard before hiding the drawer or switching drawer tabs, and MUST preserve edits across viewport resizes.
 Closing or changing the view MUST release its local workspace interest after that decision and completion of its owned operations.
 The shared owner MUST key interests by `EndpointID` before counting them.
 It MUST call `dalgona/workspace/close` only after the final interest and terminal attachment are released on that endpoint.
@@ -1289,6 +1304,8 @@ The platform contract MUST define explicit clipboard handling.
 
 Explicitly closing the panel MUST release its attachment through `dalgona/terminal/detach` without claiming the process exited.
 Hiding a retained panel MUST keep its attachment and lease reads.
+Collapsing the docked drawer or switching to `Changes` or `Files` MUST keep the live PTY session running and show an active indicator dot.
+Explicit `Detach and close` MUST detach the active PTY session, and window closure MUST still invoke `CloseSessions`.
 The application MUST retain and renew its owned attachment while that terminal remains open.
 Stop terminal MUST explicitly close the identified terminal process through the owning endpoint server.
 Stop MUST keep the reader until both final cursors are collected, the user releases it, or output retention expires.

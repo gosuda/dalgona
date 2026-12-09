@@ -65,6 +65,7 @@ The point holder MUST follow this order.
 | Fourth | Start thread in the empty workspace. |
 
 The sidebar Start thread control MUST remain quiet.
+Controls inside a docked right inspection drawer MUST NOT claim the solid point fill while a thread is active.
 An inactive window MUST retain the same point assignment.
 Focus MUST use its own ring rather than taking the point fill.
 Thread-list hue dots MUST retain their existing identity role.
@@ -218,6 +219,11 @@ Complete values MUST remain available to selection, details, or accessible descr
 The narrow layout MUST NOT remove a required action.
 
 Files, terminals, remote management, diagnostics, and reports MUST use the common panel shell.
+At or above `drawerDockWidth`, Changes, Files, and Terminal MUST dock as a collapsible non-modal right inspection drawer beside the workspace.
+The right drawer MUST start closed on application startup and MUST NOT persist its open state across restarts.
+Its drag-resizable left edge MUST default to `drawerDefaultWidth`, clamp within `drawerMinWidth` to `drawerMaxWidth`, and preserve `workspaceMinWidth`.
+Drawer width MAY persist alongside the window frame, and drawer slide motion MUST settle within `motionEnter` with zero idle frames.
+Below `drawerDockWidth`, inspection routes MUST open in the centered modal panel shell and transfer seamlessly across `drawerDockWidth` without dropping live state.
 Opening them MUST NOT permanently add workspace columns.
 Closing a panel MUST restore the prior transcript position and composer draft.
 
@@ -250,7 +256,8 @@ The common panel MUST keep its title, context line, `Esc` hint, and footer insid
 Only its body MUST scroll when it exceeds that area.
 Thread and endpoint panels MUST display their resolved context in that pinned header.
 Panel widths MUST cap standard form and picker dialogs at `statusCompactWidth` (640 dp) with `space8` outer clearance.
-Wide review, file, terminal, and management panels MUST retain `modalMaxWidth` (1120 dp).
+Wide review, changes, file, terminal, and management panels MUST retain `modalMaxWidth` (1120 dp).
+When docked in the right inspection drawer, the common panel MUST omit the scrim, outer modal margin, and enter-scale animation.
 Modal panels MUST animate entry with `enterScale` over `motionEnter` (disabled under reduced motion) and show a scrollbar when their body overflows.
 Clicking the backdrop scrim outside a clean or read-only modal MAY dismiss it through the unified dismiss callback.
 At minimum window dimensions, clearance MUST shrink before required controls become unreachable.

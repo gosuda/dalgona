@@ -407,6 +407,8 @@ Large pasted attachments retain their normal send limits and receive a visible s
 The native client writes the manifest `restore.json` in the GUI state directory with permission 0600.
 Version 1 contains `version`, `endpoints`, `windows`, and `drafts`.
 Each window has an `id` and an ordered list of `{endpoint, thread}` views.
+A saved window frame MAY include the optional `drawerWidth` width preference for the right inspection drawer.
+Restore MUST NOT persist inspection drawer open state across restarts, so every window starts with the right drawer closed.
 Each draft reference has `endpoint`, `window`, `thread`, and `file`.
 The file name is the first 16 bytes of the SHA-256 digest of the draft key, in hexadecimal, with the suffix `.draft`.
 A draft file contains its key, its text, and its attachments.
