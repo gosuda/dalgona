@@ -213,7 +213,7 @@ func testReviewExportWake(t *testing.T) {
 		return platform.DialogResult{Files: []string{outPath}}, nil
 	}
 	withWakeTranscript(t, save, func(t *testing.T, h *harness, woke <-chan struct{}) {
-		h.keyPress("O", key.ModCtrl)
+		h.keyPress("O", key.ModShortcut)
 		h.frame()
 		drainWakes(woke)
 		h.click("Export")
@@ -230,7 +230,7 @@ func testReviewExportWake(t *testing.T) {
 
 func testReviewCopyAllWake(t *testing.T) {
 	withWakeTranscript(t, nil, func(t *testing.T, h *harness, woke <-chan struct{}) {
-		h.keyPress("O", key.ModCtrl)
+		h.keyPress("O", key.ModShortcut)
 		h.frame()
 		drainWakes(woke)
 		h.click("Copy all")
@@ -349,7 +349,7 @@ func checkCopiedOneShotTimerIdle(t *testing.T, h *harness) {
 
 func testReviewFindWake(t *testing.T) {
 	withWakeTranscript(t, nil, func(t *testing.T, h *harness, woke <-chan struct{}) {
-		h.keyPress("O", key.ModCtrl)
+		h.keyPress("O", key.ModShortcut)
 		h.frame()
 		h.keyPress("F", key.ModShortcut)
 		h.frame()

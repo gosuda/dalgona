@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"gioui.org/io/key"
@@ -115,14 +116,21 @@ func TestTranscriptCloseCancelsPendingMarkdownSave(t *testing.T) {
 	}}
 	withTranscriptDeps(t, "", deps, assistantTurn("exact\r\n"), func(t *testing.T, h *harness) {
 		started, choose = make(chan struct{}), make(chan struct{})
+		release := sync.OnceFunc(func() { close(choose) })
+		defer func() {
+			h.tr.Close()
+			release()
+			h.wait()
+		}()
 		h.click("Save Markdown")
+		h.wait()
 		select {
 		case <-started:
 		default:
 			t.Fatal("the Save Markdown dialog did not open")
 		}
 		h.tr.Close()
-		close(choose)
+		release()
 		h.wait()
 		if _, err := os.Stat(dest); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("a closed window wrote the Markdown destination: %v", err)

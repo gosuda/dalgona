@@ -640,7 +640,7 @@ func TestViewerPagesSpilledOutputAndRetriesTheFailedCursor(t *testing.T) {
 		h.d.reads = nil
 		h.d.failing[readCall{content: h.d.turns[0].Items[0].Contents[1].ContentID, offset: 256 << 10}] = true
 		h.d.mu.Unlock()
-		h.keyPress("O", key.ModCtrl)
+		h.keyPress("O", key.ModShortcut)
 		h.settle()
 		h.expect("Full text", "Close", "Copy all", "Export")
 		output := h.tr.review.fields[1]
@@ -692,7 +692,7 @@ func TestViewerDistinguishesMissingFromEmptyOutput(t *testing.T) {
 		}
 	}
 	withTranscript(t, empty, func(t *testing.T, h *harness) {
-		h.keyPress("O", key.ModCtrl)
+		h.keyPress("O", key.ModShortcut)
 		h.settle()
 		h.expect("No content was recorded for this item.")
 		h.keyPress(key.NameEscape, 0)
