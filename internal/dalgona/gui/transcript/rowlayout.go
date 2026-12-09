@@ -105,7 +105,7 @@ func (t *Transcript) rowContents(f *frame, info *placed, at image.Point, first b
 		f.stack(func(gtx layout.Context) layout.Dimensions { return t.header(gtx, f.env, f.pane, f.row) })
 	}
 	if f.ref.Block >= 0 && f.ref.Block < f.row.doc.Len() {
-		info.layout, info.split, info.text = t.text(f)
+		t.text(f, info)
 		info.text = info.text.Add(at)
 	}
 	if info.last {
@@ -155,38 +155,50 @@ func advisorEdge(p theme.Palette, severity string) color.NRGBA {
 	return p.Strong
 }
 
-func (t *Transcript) text(f *frame) (*document.RowLayout, *splitLayout, image.Point) {
+func (t *Transcript) text(f *frame, info *placed) {
 	gtx, r, ref := f.gtx, f.row, f.ref
 	b := r.doc.Block(ref.Block)
 	if ref.Row == 0 && ref.Block > 0 {
-		f.y += chrome.Dp(gtx, theme.Space2)
+		f.y += blockSpacing(gtx, b)
 	}
 	if dims, ok := t.special(f, b); ok {
 		f.y += dims.Size.Y
-		return nil, nil, image.Point{}
+		return
 	}
 	line := r.lineOf(b, ref.Row)
 	if r.sheet.source == "" && r.doc.Len() == 1 {
-		return nil, nil, image.Point{}
+		return
+	}
+	if b.Kind == document.KindCode {
+		t.paintCodeRow(f, info, b, line)
+		return
 	}
 	diff := r.diffLine(line)
 	t.textActions(f, b, diff, line)
 	if diff.pair {
-		s, at := t.paintSplit(f, b, diff)
-		return nil, s, at
+		info.split, info.text = t.paintSplit(f, b, diff)
+		return
 	}
-	rl, at := t.paintText(f, b, diff, line)
-	return rl, nil, at
+	info.layout, info.text = t.paintText(f, b, diff, line)
+}
+
+func blockSpacing(gtx layout.Context, b document.Block) int {
+	switch b.Kind {
+	case document.KindHeading:
+		if b.Level <= 2 {
+			return chrome.Dp(gtx, theme.Space4)
+		}
+		return chrome.Dp(gtx, theme.Space3)
+	case document.KindCode, document.KindTable:
+		return chrome.Dp(gtx, theme.Space3)
+	case document.KindParagraph, document.KindRule, document.KindHTML, document.KindFigure, document.KindMath, document.KindNotice, document.KindDiff:
+	}
+	return chrome.Dp(gtx, theme.Space2)
 }
 
 func (t *Transcript) textActions(f *frame, b document.Block, diff diffLine, line int) {
-	switch {
-	case b.Kind == document.KindCode && f.ref.Row == 0:
-		t.codeAction(f, b)
-	case diff.role == roleFile || diff.role == roleHunk:
-		if diff.start == b.Span.Start+b.Rows[f.ref.Row].Start {
-			t.diffToolbar(f, line)
-		}
+	if (diff.role == roleFile || diff.role == roleHunk) && diff.start == b.Span.Start+b.Rows[f.ref.Row].Start {
+		t.diffToolbar(f, line)
 	}
 }
 
@@ -239,14 +251,24 @@ func (t *Transcript) navigationLayout(gtx layout.Context, env shell.Env, p *pane
 	if d.pair {
 		return t.splitGeometry(f, b, d).flow(), 0, true
 	}
-	width := f.column - t.extrasWidth(f, line) - gutterWidth(gtx, d)
-	rl := t.shape(textContext(gtx, width), f, b, f.row.role(line))
-	for _, pl := range p.placed {
+	rl := t.shape(textContext(gtx, t.navRowWidth(f, b, d, line)), f, b, f.row.role(line))
+	return &rl.Flow, placedTextY(p.placed, i, rl), true
+}
+
+func (t *Transcript) navRowWidth(f *frame, b document.Block, d diffLine, line int) int {
+	if b.Kind == document.KindCode {
+		return max(f.column-2*chrome.Dp(f.gtx, theme.Space3), 1)
+	}
+	return f.column - t.extrasWidth(f, line) - gutterWidth(f.gtx, d)
+}
+
+func placedTextY(items []placed, i int, rl *document.RowLayout) int {
+	for _, pl := range items {
 		if pl.index == i && pl.layout == rl {
-			return &rl.Flow, pl.text.Y, true
+			return pl.text.Y
 		}
 	}
-	return &rl.Flow, 0, true
+	return 0
 }
 
 func (t *Transcript) foldNote(f *frame) {
@@ -282,9 +304,25 @@ func (t *Transcript) shape(gtx layout.Context, f *frame, b document.Block, role 
 	if role == roleFailed {
 		typo.Body.Weight = giofont.Bold
 	}
+	if b.Kind == document.KindTable {
+		typo.TableColumns = cachedTableColumns(gtx, f, b, typo)
+	}
 	rl := document.ShapeRow(gtx, f.env.Shaper, b, ref.Row, typo)
 	t.geometry.Put(key, rl, rl.Bytes())
 	return rl
+}
+
+func cachedTableColumns(gtx layout.Context, f *frame, b document.Block, typo document.Typography) []float32 {
+	ck := tableColKey{block: b.Key, fingerprint: b.Fingerprint, width: gtx.Constraints.Max.X, scale: gtx.Metric.PxPerDp, textScale: gtx.Metric.PxPerSp}
+	if cols, ok := f.row.tableCols[ck]; ok {
+		return cols
+	}
+	if f.row.tableCols == nil || len(f.row.tableCols) >= 32 {
+		f.row.tableCols = map[tableColKey][]float32{}
+	}
+	cols := document.MeasureTableColumns(gtx, f.env.Shaper, b, typo)
+	f.row.tableCols[ck] = cols
+	return cols
 }
 
 func (t *Transcript) rowSemantics(gtx layout.Context, r *row, line int, role lineRole) {
@@ -416,6 +454,9 @@ func (r *row) action(ref document.RowRef, line int, scope *document.Scope) (rowA
 	if r.synth == synthChildren && line < len(r.children) {
 		link := r.children[line]
 		return rowAction{click: &link.open, name: "Open", act: func(f *frame) { f.env.Navigate(link.key) }}, true
+	}
+	if ref.Block >= 0 && ref.Block < r.doc.Len() && r.doc.Block(ref.Block).Kind == document.KindCode {
+		return rowAction{}, false
 	}
 	return r.foldAction(ref, scope)
 }

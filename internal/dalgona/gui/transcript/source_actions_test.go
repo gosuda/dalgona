@@ -18,7 +18,7 @@ func TestTranscriptCopiesExactFenceSource(t *testing.T) {
 	const code = "\tvar name = \"exact\"  \r\n\r\n\t// keep indentation\r\n"
 	const source = "# Heading\r\n\r\n```go\r\n" + code + "```\r\n"
 	withTranscript(t, assistantTurn(source), func(t *testing.T, h *harness) {
-		h.click("Copy code")
+		h.click("Copy")
 		assertActionClipboard(t, h, code)
 	})
 }
@@ -28,7 +28,7 @@ func TestTranscriptSavesExactFenceSource(t *testing.T) {
 	const source = "# Heading\r\n\r\n```go\r\n" + code + "```\r\n"
 	dest := filepath.Join(t.TempDir(), "code.txt")
 	withTranscriptDeps(t, "", savingDeps(Deps{}, dest), assistantTurn(source), func(t *testing.T, h *harness) {
-		h.click("Save source")
+		h.click("Save")
 		h.settleUntil("Saved the code source to " + dest)
 	})
 	got, err := os.ReadFile(dest)

@@ -382,6 +382,9 @@ type placed struct {
 	text      image.Point
 	layout    *document.RowLayout
 	split     *splitLayout
+	code      *codeButtons
+	scrollX   int
+	clipWidth int
 	block     int
 	focusTags []event.Tag
 }
@@ -393,7 +396,11 @@ func (pl placed) size() image.Point {
 	if pl.layout == nil {
 		return image.Point{}
 	}
-	return pl.layout.Size()
+	size := pl.layout.Size()
+	if pl.clipWidth > 0 {
+		size.X = pl.clipWidth
+	}
+	return size
 }
 
 func (pl placed) flow() *document.Flow {
@@ -412,6 +419,9 @@ func (pl placed) hit(local f32.Point) (document.Position, bool) {
 	if pl.split != nil {
 		offset, affinity = pl.split.hit(local)
 	} else {
+		if pl.clipWidth > 0 {
+			local.X = min(max(local.X, 0), float32(pl.clipWidth)) + float32(pl.scrollX)
+		}
 		offset, affinity = pl.layout.Hit(local)
 	}
 	pos, err := pl.row.doc.At(pl.block, offset, affinity)
@@ -960,9 +970,10 @@ func (t *Transcript) scrollCaret(gtx layout.Context, env shell.Env, p *pane, mea
 	end := y + float64(p.vp.Height(i))
 	if flow, offset, ok := t.navigationLayout(gtx, env, p, i, measured); ok {
 		if s, ok := p.resolve(focus); ok {
-			_, top, bottom := flow.Caret(min(max(s.text, flow.Row.Start), flow.Row.End), focus.Affinity)
+			x, top, bottom := flow.Caret(min(max(s.text, flow.Row.Start), flow.Row.End), focus.Affinity)
 			y += float64(float32(offset)+top) / float64(p.pxPerDp)
 			end = y + float64(bottom-top)/float64(p.pxPerDp)
+			p.revealCodeX(i, x)
 		}
 	}
 	top := p.vp.Offset()
@@ -1116,22 +1127,33 @@ func (t *Transcript) handlePointer(gtx layout.Context, p *pane, tag event.Tag, e
 }
 
 func (t *Transcript) scrollPointer(p *pane, e pointer.Event) {
-	if e.Scroll.X != 0 || e.Modifiers.Contain(key.ModShift) {
-		pl, local, ok := p.placedAt(e.Position)
-		if ok && pl.split != nil {
-			side := 0
-			if local.X >= float32(pl.split.width/2) {
-				side = 1
-			}
-			dx := e.Scroll.X
-			if dx == 0 {
-				dx = e.Scroll.Y
-			}
-			pl.row.diffActions.scroll(side, dx, float32(pl.split.cells[side].width))
-			return
-		}
+	if t.scrollHorizontalTarget(p, e) {
+		return
 	}
 	p.scrolled += float64(e.Scroll.Y / p.pxPerDp)
+}
+
+func (t *Transcript) scrollHorizontalTarget(p *pane, e pointer.Event) bool {
+	if e.Scroll.X == 0 && !e.Modifiers.Contain(key.ModShift) {
+		return false
+	}
+	pl, local, ok := p.placedAt(e.Position)
+	if !ok {
+		return false
+	}
+	dx := e.Scroll.X
+	if dx == 0 {
+		dx = e.Scroll.Y
+	}
+	if pl.split != nil {
+		side := 0
+		if local.X >= float32(pl.split.width/2) {
+			side = 1
+		}
+		pl.row.diffActions.scroll(side, dx, float32(pl.split.cells[side].width))
+		return true
+	}
+	return pl.code != nil && pl.code.scrollHorizontal(dx)
 }
 
 func (p *pane) clicks(now time.Time, at f32.Point) int {

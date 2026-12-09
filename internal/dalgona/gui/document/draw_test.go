@@ -220,3 +220,58 @@ func TestInlineFormulaHitsAndCaretsAsOneCluster(t *testing.T) {
 		t.Fatalf("caret after the formula at %v, want %v", caret.X, box.X1)
 	}
 }
+
+func TestShapeRowNoWrapCodePreservesWideLineWithoutBreaking(t *testing.T) {
+	shaper := testShaper()
+	longCode := "\tresult := computeLongIdentifier(firstArgument, secondArgument, thirdArgument)\n"
+	block := markdown(t, "wide-code", "```go\n"+longCode+"```\n").Block(0)
+	typo := testTypography()
+	typo.NoWrapCode = true
+	r := ShapeRow(testContext(120, system.LTR), shaper, block, 0, typo)
+	if len(r.Lines) != 1 {
+		t.Fatalf("NoWrapCode wrapped wide line into %d lines, want 1", len(r.Lines))
+	}
+	if r.Width <= 120 {
+		t.Fatalf("NoWrapCode width = %v, want > 120", r.Width)
+	}
+	if got := r.Size().X; float32(got) < r.Width {
+		t.Fatalf("NoWrapCode size.X = %d, want >= %v", got, r.Width)
+	}
+}
+
+func TestShapeRowTableAlignsColumnsAndMatchesBoundsAcrossRows(t *testing.T) {
+	shaper := testShaper()
+	const md = "| Name | Align | Count |\n| :--- | :---: | ---: |\n| alpha | mid | 7 |\n| longer-entry | center-text | 1024 |\n"
+	block := markdown(t, "tbl", md).Block(0)
+	if block.Kind != KindTable || len(block.Rows) != 3 {
+		t.Fatalf("expected 3 table rows, got kind %d with %d rows", block.Kind, len(block.Rows))
+	}
+	typo := testTypography()
+	header := ShapeRow(testContext(600, system.LTR), shaper, block, 0, typo)
+	body1 := ShapeRow(testContext(600, system.LTR), shaper, block, 1, typo)
+	body2 := ShapeRow(testContext(600, system.LTR), shaper, block, 2, typo)
+	cols := header.TableColumns()
+	if len(cols) != 4 || !slices.Equal(cols, body1.TableColumns()) || !slices.Equal(cols, body2.TableColumns()) {
+		t.Fatalf("table columns diverged: hdr=%v b1=%v b2=%v", cols, body1.TableColumns(), body2.TableColumns())
+	}
+	assertAlignedTableRow(t, block, body1, cols)
+}
+
+func assertAlignedTableRow(t *testing.T, block Block, body1 *RowLayout, cols []float32) {
+	t.Helper()
+	row1 := block.Projection.Text[block.Rows[1].Start:block.Rows[1].End]
+	midIdx := block.Rows[1].Start + strings.Index(row1, "mid")
+	countIdx := block.Rows[1].Start + strings.Index(row1, "7")
+	midCaret, _ := body1.Caret(midIdx, After)
+	countCaret, _ := body1.Caret(countIdx, After)
+	if midCaret.X <= cols[1]+12 || midCaret.X >= cols[2]-12 {
+		t.Fatalf("centered cell caret X=%v not centered inside [%v, %v]", midCaret.X, cols[1], cols[2])
+	}
+	if countCaret.X <= (cols[2]+cols[3])/2 || countCaret.X >= cols[3] {
+		t.Fatalf("right-aligned cell caret X=%v not right-aligned inside [%v, %v]", countCaret.X, cols[2], cols[3])
+	}
+	hitOffset, _ := body1.Hit(f32.Pt(countCaret.X+2, body1.Height/2))
+	if hitOffset < countIdx {
+		t.Fatalf("hit on right-aligned cell resolved to %d, want >= %d", hitOffset, countIdx)
+	}
+}

@@ -71,7 +71,16 @@ type row struct {
 	folds          foldCache
 	images         []*userImage
 	highlights     map[document.Key]*codeHighlight
+	tableCols      map[tableColKey][]float32
 	used           uint64
+}
+
+type tableColKey struct {
+	block       document.Key
+	fingerprint uint64
+	width       int
+	scale       float32
+	textScale   float32
 }
 
 func (r *row) detachFrameSources() {

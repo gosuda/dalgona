@@ -21,6 +21,18 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
+type quietButtonSpec struct {
+	click      *widget.Clickable
+	label      string
+	semantic   string
+	tooltip    string
+	tip        *chrome.Tooltip
+	ink        color.NRGBA
+	above      bool
+	alignRight bool
+	disabled   bool
+}
+
 func prose(c color.NRGBA) chrome.TextStyle {
 	return chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingBody, Tracking: theme.TrackingBody, Color: c}
 }
@@ -62,24 +74,72 @@ func (c control) button(gtx layout.Context, click *widget.Clickable, name string
 	})
 }
 
+func (c control) quietButton(gtx layout.Context, spec quietButtonSpec) layout.Dimensions {
+	semName := spec.semantic
+	if semName == "" {
+		semName = spec.label
+	}
+	pal := c.palette
+	if spec.ink.A > 0 {
+		pal.Dim, pal.Text = spec.ink, spec.ink
+	}
+	draw := func(gtx layout.Context) layout.Dimensions {
+		return spec.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			semantic.Button.Add(gtx.Ops)
+			semantic.LabelOp(semName).Add(gtx.Ops)
+			dims := chrome.TextButtonFace(gtx, c.shaper, chrome.TextButton{
+				Click:    spec.click,
+				Label:    spec.label,
+				Kind:     chrome.ButtonQuiet,
+				Disabled: spec.disabled,
+				Still:    c.still,
+				Palette:  pal,
+				Size:     theme.SizeCaption,
+				Height:   theme.TargetMin,
+				Radius:   theme.RadiusEdit,
+				Inline:   theme.Space2,
+			})
+			access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{Role: platform.RoleButton, Name: semName, Disabled: spec.disabled, Action: "activate"}, access.Actions{Click: spec.click})
+			return dims
+		})
+	}
+	if spec.tip == nil || spec.tooltip == "" {
+		return draw(gtx)
+	}
+	return spec.tip.Layout(gtx, chrome.TooltipSpec{
+		Shaper:     c.shaper,
+		Palette:    c.palette,
+		Text:       spec.tooltip,
+		Hovered:    !spec.disabled && spec.click.Hovered(),
+		Above:      spec.above,
+		AlignRight: spec.alignRight,
+	}, draw)
+}
+
 func typography(scale float32) document.Typography {
 	return document.Typography{
-		Body:       giofont.Font{Typeface: platform.ProseFace},
-		Heading:    giofont.Font{Typeface: platform.TitleFace, Weight: platform.FontWeight(theme.WeightTitle)},
-		Mono:       giofont.Font{Typeface: platform.CodeFace},
-		Size:       unit.Sp(theme.SizeBody),
-		CodeSize:   unit.Sp(theme.SizeSmall),
-		Headings:   [6]unit.Sp{18, 16, unit.Sp(theme.SizeBody), unit.Sp(theme.SizeBody), unit.Sp(theme.SizeBody), unit.Sp(theme.SizeBody)},
-		LineHeight: theme.LeadingBody * scale,
-		TabSpaces:  4,
-		Indent:     unit.Dp(theme.Space5),
+		Body:              giofont.Font{Typeface: platform.ProseFace},
+		Heading:           giofont.Font{Typeface: platform.TitleFace, Weight: platform.FontWeight(theme.WeightTitle)},
+		Mono:              giofont.Font{Typeface: platform.CodeFace},
+		Size:              unit.Sp(theme.SizeBody),
+		CodeSize:          unit.Sp(theme.SizeSmall),
+		Headings:          [6]unit.Sp{unit.Sp(theme.SizeHeading), unit.Sp((theme.SizeHeading + theme.InputTextSize) / 2), unit.Sp(theme.InputTextSize), unit.Sp(theme.SizeBody), unit.Sp(theme.SizeLabel), unit.Sp(theme.SizeLabel)},
+		LineHeight:        theme.LeadingBody * scale,
+		HeadingLineHeight: theme.LeadingQuestion * scale,
+		TabSpaces:         4,
+		Indent:            unit.Dp(theme.Space5),
+		NoWrapCode:        true,
 	}
 }
 
 func documentPalette(p theme.Palette, text color.NRGBA) document.Palette {
 	selection := p.AccentText
 	selection.A = 0x48
-	pal := document.Palette{Text: text, Muted: p.Dim, Link: p.AccentText, Code: text, CodeBackground: p.Tone, Selection: selection, Rule: p.Line}
+	pal := document.Palette{
+		Text: text, Muted: p.Dim, Link: p.AccentText, Code: text,
+		CodeBackground: p.Tone, TableHeader: p.Tone, TableSurface: p.Surface,
+		Selection: selection, Rule: p.Line,
+	}
 	pal.Token = func(kind code.Kind) color.NRGBA { return kind.Color(p) }
 	return pal
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -35,7 +36,14 @@ type sourceActions struct {
 }
 
 type codeButtons struct {
-	copy, save widget.Clickable
+	copy, save  widget.Clickable
+	copyTip     chrome.Tooltip
+	saveTip     chrome.Tooltip
+	copiedUntil time.Time
+	scrollX     float32
+	maxWidth    float32
+	viewWidth   int
+	hbar        widget.Scrollbar
 }
 
 type diffActions struct {
@@ -344,58 +352,16 @@ func sourceReady(r *row) bool {
 	return true
 }
 
-func (t *Transcript) codeAction(f *frame, b document.Block) {
-	r := f.row
-	buttons := r.sourceActions.code[f.ref.Block]
-	if buttons == nil {
-		if r.sourceActions.code == nil {
-			r.sourceActions.code = make(map[int]*codeButtons)
-		}
-		buttons = new(codeButtons)
-		r.sourceActions.code[f.ref.Block] = buttons
-	}
-	f.addFocus(&buttons.copy)
-	f.addFocus(&buttons.save)
-	f.stack(func(gtx layout.Context) layout.Dimensions {
-		if buttons.copy.Clicked(gtx) {
-			t.copyCode(gtx, r, f.ref.Block, b)
-		}
-		if buttons.save.Clicked(gtx) {
-			t.saveCode(r, f.ref.Block, b)
-		}
-		children := []layout.FlexChild{
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return t.ctrl.button(gtx, &buttons.copy, "Copy code", false)
-			}),
-			layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space2)}.Layout),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return t.ctrl.button(gtx, &buttons.save, "Save source", false)
-			}),
-		}
-		if b.Language != "" {
-			children = append(children,
-				layout.Rigid(layout.Spacer{Width: unit.Dp(theme.Space2)}.Layout),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					st := caption(t.palette.Dim)
-					st.MaxLines = 1
-					return chrome.DrawText(gtx, f.env.Shaper, st, b.Language)
-				}),
-			)
-		}
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
-	})
-}
-
-func (t *Transcript) copyCode(gtx layout.Context, r *row, block int, b document.Block) {
+func (t *Transcript) copyCode(gtx layout.Context, r *row, block int, b document.Block) bool {
 	text, ok := t.codeSource(r, block, b, "Copy code")
 	if !ok {
-		return
+		return false
 	}
 	if len(text) > document.MaxCopyBytes {
 		t.notice = "Copy failed: the code is too large for the clipboard."
-		return
+		return false
 	}
-	t.copyExact(gtx, text, "code")
+	return t.copyExact(gtx, text, "code")
 }
 
 func (t *Transcript) saveCode(r *row, block int, b document.Block) {
@@ -469,12 +435,13 @@ func (t *Transcript) copyReviewCode(gtx layout.Context, f *viewField) {
 	t.copyExact(gtx, text, "code")
 }
 
-func (t *Transcript) copyExact(gtx layout.Context, source, kind string) {
+func (t *Transcript) copyExact(gtx layout.Context, source, kind string) bool {
 	if err := platform.WriteText(gtx.Source, source); err != nil {
 		t.notice = "Copy failed: " + err.Error()
-		return
+		return false
 	}
 	t.notice = "Copied the " + kind + "."
+	return true
 }
 
 type diffJump struct {

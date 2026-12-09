@@ -50,7 +50,7 @@ func TestVisibleToolArgumentCopyEnforcesProjectionBudget(t *testing.T) {
 				startArgumentCopy(t, h)
 				checkArgumentClipboard(t, h, wantedArguments, tc.oversize)
 				if tc.oversize {
-					h.click("Copy code")
+					h.click("Copy")
 					assertActionClipboard(t, h, "tool result")
 				}
 			})

@@ -343,7 +343,9 @@ Expanding or copying a diff MUST never approve an edit.
 Status: `internal/dalgona/gui/document` splits a patch into one block per file section.
 A section starts at a `diff` command or `diff --git` header, a unified `---` header, or a standalone `Binary files` line.
 The splitter counts hunk lines, so a changed line that starts with `---` or `+++` stays inside its hunk.
-`internal/dalgona/gui/transcript` shows the language tag of a fenced code block as a text label next to Copy code.
+`internal/dalgona/gui/document` renders bordered, column-aligned Markdown tables, distinct H1 through H4 heading sizes from registered tokens, and unwrapped code rows.
+`internal/dalgona/gui/transcript` frames code blocks in `chrome.PaintCard` with a language label header and Copy and Save actions on the right.
+Activating Copy confirms with Copied for 1.5 seconds via a one-shot deadline, and wide code blocks scroll horizontally.
 
 ## D08. Render diagrams and static SVG
 
