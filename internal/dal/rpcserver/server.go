@@ -116,7 +116,6 @@ type Extension func(ctx context.Context, params jsontext.Value) (jsontext.Value,
 type ServeOptions struct {
 	Extensions          map[string]Extension
 	OperationExtensions map[string]Extension
-	OperationResults    map[string]Extension
 	BeforeArchive       func(ctx context.Context, threadID string) error
 	Logger              *slog.Logger
 	Advisors            *advisor.Registry

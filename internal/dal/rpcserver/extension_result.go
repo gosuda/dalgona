@@ -5,10 +5,6 @@ import (
 	"encoding/json/jsontext"
 )
 
-func liveOperationResult(effect method, live Extension) method {
-	return liveOperationMethod(effect, extensionMethod(live))
-}
-
 func liveOperationMethod(effect, live method) method {
 	return func(s *server, ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
 		result, err := effect(s, ctx, params)
