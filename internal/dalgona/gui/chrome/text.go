@@ -129,11 +129,11 @@ func paintTracked(gtx layout.Context, shaper *text.Shaper, p trackedParams) layo
 		metrics.flush(gtx, shaper, material, p, line)
 	}
 	call := m.Stop()
-	vp := image.Rectangle{Min: metrics.viewport.Min.Add(metrics.padding.Min), Max: metrics.viewport.Max.Add(metrics.padding.Max)}
-	defer clip.Rect(vp).Push(gtx.Ops).Pop()
-	call.Add(gtx.Ops)
 	dims := layout.Dimensions{Size: cs.Constrain(metrics.bounds.Size())}
 	dims.Baseline = dims.Size.Y - metrics.baseline
+	vp := image.Rectangle{Min: metrics.padding.Min, Max: dims.Size.Add(metrics.padding.Max)}
+	defer clip.Rect(vp).Push(gtx.Ops).Pop()
+	call.Add(gtx.Ops)
 	return dims
 }
 
