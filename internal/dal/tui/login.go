@@ -703,21 +703,29 @@ func (m *model) applyManualSubmit(msg resultMsg) {
 	if panel == nil {
 		return
 	}
-	panel.submitting = false
 	if msg.err != nil {
+		panel.submitting = false
 		panel.err = loginError(msg.err)
 		return
 	}
 	status, ok := msg.value.(*rpc.AuthStatus)
 	if !ok {
+		panel.submitting = false
 		panel.err = "sign-in response has an unexpected shape"
 		return
 	}
 	m.input.field = textField{}
-	if status.State == rpc.AuthStateSucceeded {
+	switch status.State {
+	case rpc.AuthStateExchanging:
+		panel.submitting = true
+	case rpc.AuthStateSucceeded:
+		panel.submitting = false
 		m.closeLogin()
-	} else if !liveAuthState(status.State) {
-		m.loginRetry(cmp.Or(status.Error, "sign-in "+status.State))
+	default:
+		panel.submitting = false
+		if !liveAuthState(status.State) {
+			m.loginRetry(cmp.Or(status.Error, "sign-in "+status.State))
+		}
 	}
 }
 
@@ -801,7 +809,7 @@ func (m *model) loginRetry(text string) {
 	}
 	m.login.phase = loginMethods
 	m.login.err = sanitizeText(text)
-	m.login.txID, m.login.url, m.login.code, m.login.scroll = "", "", "", 0
+	m.login.txID, m.login.url, m.login.code, m.login.scroll, m.login.submitting = "", "", "", 0, false
 	m.login.cursor = 0
 }
 
@@ -812,5 +820,5 @@ func (m *model) loginTyping() bool {
 	if m.login.phase == loginAPIKey {
 		return true
 	}
-	return m.login.phase == loginWaiting && m.login.flow == rpc.AuthFlowManualCode && m.login.txID != ""
+	return m.login.phase == loginWaiting && m.login.flow == rpc.AuthFlowManualCode && m.login.txID != "" && !m.login.submitting
 }

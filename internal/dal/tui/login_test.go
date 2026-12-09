@@ -275,6 +275,46 @@ func TestLoginPanelManualCodeSubmitsPastedRedirectAndCode(t *testing.T) {
 	}
 }
 
+func TestLoginPanelManualCodeLocksWhileExchanging(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := openLoginPanel(t, caller, "chatgpt")
+	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m, _ = drive(t, m, resultMsg{op: "login", value: &rpc.AuthStatus{
+		TransactionID: "tx-manual",
+		State:         rpc.AuthStateWaiting,
+		Challenge:     &rpc.AuthChallenge{Kind: rpc.AuthFlowManualCode, AuthorizationURL: "https://auth.example/start"},
+	}})
+	m, _ = drive(t, m, tea.PasteMsg{Content: "code-123#s1"})
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m, _ = drive(t, m, resultMsg{op: "loginManualSubmit", value: &rpc.AuthStatus{
+		TransactionID: "tx-manual",
+		State:         rpc.AuthStateExchanging,
+	}})
+	if m.login == nil || !m.login.submitting || m.loginTyping() {
+		t.Fatalf("exchanging manualCode state: panel=%+v typing=%v, want submitting=true typing=false", m.login, m.loginTyping())
+	}
+	view := stripANSI(m.View().Content)
+	assertContains(t, view, "https://auth.example/start", loginWaitingHint)
+	if strings.Contains(view, "Code or URL: ") {
+		t.Fatalf("exchanging manualCode kept the input dock open:\n%s", view)
+	}
+	before := len(caller.calls)
+	m = typeText(t, m, "extra")
+	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
+	m = runPickCommand(t, m, command)
+	if len(caller.calls) != before {
+		t.Fatalf("enter while exchanging sent %#v, want no duplicate submit", caller.calls[before:])
+	}
+	m, command = drive(t, m, press(tea.KeyEscape, 0, ""))
+	runPickCommand(t, m, command)
+	last := caller.calls[len(caller.calls)-1]
+	if last.method != rpc.MethodAuthCancel || last.params != (rpc.AuthTransactionParams{TransactionID: "tx-manual"}) {
+		t.Fatalf("esc while exchanging sent %#v, want dalgona/auth/cancel tx-manual", last)
+	}
+}
+
 func TestLoginPanelShellProviderOffersNoMethod(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
