@@ -337,6 +337,14 @@ func thinkingBody(text string, mode Mode, expanded bool) string {
 	return ""
 }
 
+func repeatRole(text string, role lineRole) []lineRole {
+	roles := make([]lineRole, strings.Count(text, "\n")+1)
+	for i := range roles {
+		roles[i] = role
+	}
+	return roles
+}
+
 func tailSheet(s *sheet, text string, pres Presentation, ft fieldText) {
 	s.source = text
 	total := 0

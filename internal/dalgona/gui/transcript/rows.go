@@ -363,14 +363,6 @@ func reviewSheet(review *state.Review) sheet {
 	return sheet{format: document.FormatNotice, source: review.Summary, roles: repeatRole(review.Summary, role)}
 }
 
-func repeatRole(text string, role lineRole) []lineRole {
-	roles := make([]lineRole, strings.Count(text, "\n")+1)
-	for i := range roles {
-		roles[i] = role
-	}
-	return roles
-}
-
 func planSheet(steps []rpc.TurnPlanStep) sheet {
 	lines := make([]string, 0, len(steps))
 	roles := make([]lineRole, 0, len(steps))
