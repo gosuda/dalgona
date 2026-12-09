@@ -21,6 +21,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 )
 
+const decisionArmWindow = 500 * time.Millisecond
+
 func TestTerminalMachinesIsolateDelayedWorkAndCollidingDecisions(t *testing.T) {
 	t.Parallel()
 	signals := make(chan os.Signal, 1)
@@ -101,7 +103,8 @@ func assertMachineDecisions(t *testing.T, ctx context.Context, rig machineTestRu
 	rig.output.waitFor(t, ctx, "West approval")
 	east.releaseShell()
 	synctest.Wait()
-	time.Sleep(100 * time.Millisecond)
+	time.Sleep(decisionArmWindow)
+	synctest.Wait()
 	if output := rig.output.String(); strings.Contains(output, "East approval") || strings.Contains(output, "isolated-shell-output") {
 		t.Fatalf("East work surfaced while West was selected:\n%s", output)
 	}
@@ -119,7 +122,7 @@ func assertMachineDecisions(t *testing.T, ctx context.Context, rig machineTestRu
 	switchAt := len(rig.output.String())
 	rig.typeKeys(t, "\x1b[A\r")
 	rig.output.waitAfter(t, ctx, switchAt, "East approval", "isolated-shell-output", "east-draft", "── East ──")
-	rig.typeKeys(t, "n")
+	decideFromSteer(t, rig, "n")
 	if result := receive(t, ctx, eastAnswer); result.err != nil || result.decision != "decline" {
 		t.Fatalf("East decision = %+v, want decline", result)
 	}
@@ -139,11 +142,20 @@ func assertMachineReconnect(t *testing.T, ctx context.Context, rig machineTestRu
 	receive(t, ctx, east.resumed)
 	freshAnswer := requestDecision(ctx, fresh, "Decision on fresh link")
 	rig.output.waitFor(t, ctx, "Decision on fresh link")
-	rig.typeKeys(t, "y")
+	decideFromSteer(t, rig, "y")
 	if result := receive(t, ctx, freshAnswer); result.err != nil || result.decision != "accept" {
 		t.Fatalf("fresh-link decision = %+v, want accept", result)
 	}
 	return fresh
+}
+
+func decideFromSteer(t *testing.T, rig machineTestRun, key string) {
+	t.Helper()
+	rig.typeKeys(t, "\t")
+	synctest.Wait()
+	time.Sleep(decisionArmWindow)
+	synctest.Wait()
+	rig.typeKeys(t, key)
 }
 
 type decision struct {
