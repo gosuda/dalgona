@@ -175,6 +175,45 @@ func TestWindowFramePersistsAndRestoresAcrossSessions(t *testing.T) {
 	}
 }
 
+func TestWindowPersistsDrawerWidthAndStartsClosed(t *testing.T) {
+	dir := t.TempDir()
+	l, stop1, stopped1 := startStateOwner(t, dir)
+	win, err := newWindowWithFrame(l.application, "window-1", state.WindowFrame{Width: 1280, Height: 820})
+	if err != nil {
+		stop1()
+		<-stopped1
+		t.Fatal(err)
+	}
+	l.owner.Submit(state.OpenView{Window: "window-1", Thread: labThread("t-1")})
+	win.persistDrawer(520)
+	l.settled(t)
+	stop1()
+	<-stopped1
+
+	l2, stop2, stopped2 := startStateOwner(t, dir)
+	defer func() {
+		stop2()
+		<-stopped2
+	}()
+	l2.settled(t)
+	var saved state.WindowFrame
+	for _, wv := range l2.view().Windows() {
+		if wv.ID == "window-1" {
+			saved = wv.Frame
+		}
+	}
+	if saved.DrawerWidth != 520 {
+		t.Fatalf("persisted DrawerWidth = %d, want 520 (frame=%+v)", saved.DrawerWidth, saved)
+	}
+	restoredWin, err := newWindowWithFrame(l2.application, "window-1", saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if restoredWin.frame.DrawerWidth() != 520 || restoredWin.frame.DrawerOpen() {
+		t.Fatalf("restored drawer = (width=%d, open=%v), want (520, false)", restoredWin.frame.DrawerWidth(), restoredWin.frame.DrawerOpen())
+	}
+}
+
 func TestAdoptHandlesEmptyThreadsSlice(t *testing.T) {
 	a := &application{}
 	if got := a.adopt(state.WindowView{ID: "window-1", Frame: state.WindowFrame{Width: 900, Height: 700}}); got != (state.ThreadKey{}) {

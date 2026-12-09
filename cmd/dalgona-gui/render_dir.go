@@ -61,13 +61,15 @@ const (
 )
 
 type renderScene struct {
-	name         string
-	width        int
-	height       int
-	theme        theme.Name
-	modal        bool
-	decision     bool
-	paletteQuery string
+	name          string
+	width         int
+	height        int
+	theme         theme.Name
+	modal         bool
+	decision      bool
+	paletteQuery  string
+	drawer        string
+	narrowSidebar bool
 }
 
 func defaultRenderScenes() []renderScene {
@@ -79,6 +81,8 @@ func defaultRenderScenes() []renderScene {
 		{name: "decision-dark.png", width: 1280, height: 820, theme: theme.Night, decision: true},
 		{name: "wide-dark-reduced-transparency.png", width: 1280, height: 820, theme: theme.Night.WithHighContrast()},
 		{name: "palette-dark.png", width: 1280, height: 820, theme: theme.Night, paletteQuery: "se"},
+		{name: "drawer-dark.png", width: 1280, height: 820, theme: theme.Night, drawer: "changes"},
+		{name: "narrow-drawer-dark.png", width: 640, height: 820, theme: theme.Night, narrowSidebar: true},
 	}
 }
 
@@ -262,7 +266,7 @@ func newRenderRig(assets renderAssets, sc renderScene) (*renderRig, error) {
 
 func renderPanelRoutes(p *panel.Panels) map[string]shell.Panel {
 	routes := map[string]shell.Panel{}
-	for _, name := range []string{"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review"} {
+	for _, name := range []string{"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review", "changes"} {
 		routes[name] = p
 	}
 	return routes
@@ -289,6 +293,12 @@ func (r *renderRig) prepare(sc renderScene) error {
 	}
 	if sc.paletteQuery != "" {
 		return r.preparePalette(sc.paletteQuery)
+	}
+	if sc.drawer != "" {
+		return r.prepareDrawer(sc.drawer)
+	}
+	if sc.narrowSidebar {
+		return r.prepareNarrowSidebar()
 	}
 	r.settleIdle()
 	return nil
@@ -324,6 +334,28 @@ func (r *renderRig) preparePalette(query string) error {
 	r.frame.OpenPalette(query)
 	if !r.settleUntil(func() bool { return r.hasLabel("Command palette") && r.hasLabel("Settings") }) {
 		return errors.New("command palette did not settle")
+	}
+	r.settleIdle()
+	return nil
+}
+
+func (r *renderRig) prepareDrawer(tab string) error {
+	r.frame.OpenDrawer(tab)
+	if !r.settleUntil(func() bool {
+		return r.hasLabel("Inspection drawer") && r.hasLabel("internal/dalgona/gui/chrome/surface.go") && r.hasLabel("Quote")
+	}) {
+		return errors.New("inspection drawer did not settle")
+	}
+	r.settleIdle()
+	return nil
+}
+
+func (r *renderRig) prepareNarrowSidebar() error {
+	r.frame.ToggleSidebar()
+	if !r.settleUntil(func() bool {
+		return r.hasLabel("Hide sidebar") && r.hasLabel("Enable macOS and Windows PR CI")
+	}) {
+		return errors.New("narrow sidebar drawer did not settle")
 	}
 	r.settleIdle()
 	return nil
