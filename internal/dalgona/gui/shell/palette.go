@@ -31,7 +31,7 @@ import (
 const (
 	paletteTopOffset   theme.Dp = 72
 	paletteMaxWidth    theme.Dp = 620
-	paletteMaxListH    theme.Dp = 380
+	paletteMaxListH    theme.Dp = 320
 	paletteRowHeight   theme.Dp = 38
 	palettePageStep             = 8
 	paletteMaxRecent            = 12
@@ -650,8 +650,9 @@ func (s *Shell) paletteRow(gtx layout.Context, p theme.Palette, r paletteItem, i
 		if desc := paletteRowDesc(r); desc != "" {
 			semantic.DescriptionOp(desc).Add(gtx.Ops)
 		}
-		gtx.Constraints.Min = image.Pt(gtx.Constraints.Max.X, chrome.Dp(gtx, paletteRowHeight))
-		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		inner := gtx
+		inner.Constraints.Min = image.Pt(gtx.Constraints.Max.X, 0)
+		call, dims := chrome.Record(inner, func(gtx layout.Context) layout.Dimensions {
 			inset := layout.Inset{Top: logical(theme.Space2), Bottom: logical(theme.Space2), Left: logical(theme.Space3), Right: logical(theme.Space3)}
 			return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return s.paletteRowContent(gtx, p, r, disabled)
@@ -715,6 +716,7 @@ func (s *Shell) paletteRowContent(gtx layout.Context, p theme.Palette, r palette
 }
 
 func (s *Shell) paletteRowLabels(gtx layout.Context, p theme.Palette, r paletteItem, detail string, disabled bool) layout.Dimensions {
+	gtx.Constraints.Min = image.Point{}
 	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return s.paintHitText(gtx, p, r.label, r.hits, disabled)
@@ -724,11 +726,12 @@ func (s *Shell) paletteRowLabels(gtx layout.Context, p theme.Palette, r paletteI
 		children = append(children,
 			layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
 			layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				gtx.Constraints.Min = image.Point{}
 				st := chrome.TextStyle{
 					Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeCaption,
 					Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: p.Dim, MaxLines: 1,
 				}
-				return chrome.DrawText(gtx, s.shaper, st, detail)
+				return chrome.PaintText(gtx, s.shaper, st, detail)
 			}),
 		)
 	}

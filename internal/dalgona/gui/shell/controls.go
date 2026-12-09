@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/text"
 	"gioui.org/widget"
 
@@ -134,21 +135,36 @@ func row(gtx layout.Context, gap theme.Dp, items ...layout.Widget) layout.Dimens
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
+type wrappedItem struct {
+	x    int
+	dims layout.Dimensions
+	call op.CallOp
+}
+
 func wrapRow(gtx layout.Context, gap theme.Dp, items ...layout.Widget) layout.Dimensions {
 	space := chrome.Dp(gtx, gap)
 	room := gtx.Constraints.Max.X
 	child := gtx
 	child.Constraints.Min = image.Point{}
-	x, y, line, width := 0, 0, 0, 0
+	x, y, lineH, width := 0, 0, 0, 0
+	var line []wrappedItem
+	flush := func() {
+		for _, it := range line {
+			chrome.Place(gtx, image.Pt(it.x, y+(lineH-it.dims.Size.Y)/2), it.call)
+		}
+		line = line[:0]
+	}
 	for _, w := range items {
 		call, dims := chrome.Record(child, w)
 		if x > 0 && x+dims.Size.X > room {
-			x, y, line = 0, y+line+space, 0
+			flush()
+			x, y, lineH = 0, y+lineH+space, 0
 		}
-		chrome.Place(gtx, image.Pt(x, y), call)
+		line = append(line, wrappedItem{x: x, dims: dims, call: call})
 		x += dims.Size.X + space
-		line = max(line, dims.Size.Y)
+		lineH = max(lineH, dims.Size.Y)
 		width = max(width, x-space)
 	}
-	return layout.Dimensions{Size: image.Pt(width, y+line)}
+	flush()
+	return layout.Dimensions{Size: image.Pt(width, y+lineH)}
 }

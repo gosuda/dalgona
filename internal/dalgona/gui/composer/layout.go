@@ -199,7 +199,7 @@ func (d *Dock) shellModeHeader(gtx layout.Context, look dockLook) layout.Dimensi
 }
 
 func (d *Dock) editorArea(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
-	inset := layout.Inset{Top: unit.Dp(theme.Space3), Bottom: unit.Dp(theme.Space2), Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}
+	inset := layout.Inset{Top: unit.Dp(theme.Space3), Bottom: unit.Dp(theme.Space1), Left: unit.Dp(theme.Space4), Right: unit.Dp(theme.Space4)}
 	return inset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return d.editorView(gtx, env, look)
 	})
@@ -426,7 +426,7 @@ func (d *Dock) refuseShellReason(env frame) string {
 
 func (d *Dock) editorView(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
 	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	gtx.Constraints.Min.Y = chrome.Dp(gtx, theme.ControlHeight)
+	gtx.Constraints.Min.Y = chrome.Dp(gtx, theme.TagHeight)
 	gtx.Constraints.Max.Y = min(gtx.Constraints.Max.Y, chrome.Dp(gtx, theme.FieldHeight)*fieldGrowth)
 	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
 		return d.editor.Layout(gtx, platform.EditorStyle{
