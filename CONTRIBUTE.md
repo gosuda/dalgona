@@ -30,7 +30,7 @@ Live debugging: `just live-up-dal` or `just live-up-dalgona`, then follow [live-
 
 Use the versions pinned in [go.mod](go.mod) and [web/package.json](web/package.json). Do not weaken a gate, raise a limit, or exclude a failing test to make a change pass.
 
-[justfile](justfile) declares `fmt-check`, `vet`, `lint`, `test`, `vuln`, `hashline-model`, `spec-style`, `docs-links`, `web-check`, and `cf-check`. Run them together with `just verify`. `test` uses the race detector. `hashline-model` and `spec-style` run when `uv` is available. Without `uv`, they skip locally and fail when `CI=true`. Do not report those skips as a pass.
+[justfile](justfile) declares `fmt-check`, `vet`, `lint`, `test`, `vuln`, `hashline-model`, `spec-style`, `docs-links`, `web-check`, and `cf-check`. Run them together with `just verify`. `test` uses the race detector. `hashline-model` and `spec-style` require `uv` and fail when it is absent.
 
 `just verify-go` groups the five Go checks. `just verify-shared` groups the model, specification, docs links, web, and Cloudflare checks. `just verify` runs both groups. [CI](docs/dal/spec/ci.md) runs the Go checks and the shared checks as four Linux jobs on Depot runners, with Go verification also running on macOS and Windows.
 

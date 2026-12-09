@@ -6,7 +6,7 @@
 
 ## Scope
 
-This decision applies to `internal/dal/shellargs`, its importers, and the depguard `core` rule in `.golangci.yml`. That rule lists `**/internal/shellargs/**`. The importers are `internal/dal/agent` and `internal/dal/agent/rules`. `internal/dal/runner` MAY import the package for its process-kill guard.
+This decision applies to `internal/dal/shellargs`, its importers, and the depguard `core` rule in `.golangci.yml`. That rule lists `**/internal/dal/shellargs/**`. The importers are `internal/dal/agent` and `internal/dal/agent/rules`. `internal/dal/runner` MAY import the package for its process-kill guard.
 
 `Split` cuts a command into parts at the characters `;`, `|`, `&`, `(`, `)`, `{`, `}` and the newline. An operator inside quotes or after a backslash stays in its part. `Split` trims each part and drops empty parts. A part such as `''` has text, so `Split` keeps it.
 

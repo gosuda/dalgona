@@ -334,7 +334,7 @@ Dalgona also offers opt-in [edit review](docs/dal/spec/edit-review.md). It sends
 | `[herdr]` (dalgona) | `subagent_panes` |
 | `[web]` (dalgona) | `listen`, `token`, `cert_file`, `key_file` |
 
-`edit_style` accepts a style name or a table of model globs with a required `default` entry. Styles are `anchor`, `replace`, `hashline`, `hashline-light`, `hashline-enhanced`, `apply_patch`, `simple`, `balanced`, and `strict`. Model globs match in declaration order.
+`edit_style` accepts a style name or a table of model globs with a required `default` entry. Styles are `anchor`, `replace`, `hashline`, `hashline-light`, `hashline-enhanced`, `apply_patch`, `magic`, `simple`, `balanced`, and `strict`. Model globs match in declaration order.
 
 Both products default to `tool_mode = "eval-first"`. Use `"normal"` for the full tool list. Use `"eval-only"` for the restricted direct tool list. Dal rejects dalgona-only settings.
 
@@ -356,7 +356,7 @@ just build
 just verify
 ```
 
-`just verify` runs formatting checks, vet, lint, race-enabled tests, vulnerability checks, the hashline model, specification style, web checks, and Cloudflare checks.
+`just verify` runs formatting checks, vet, lint, race-enabled tests, vulnerability checks, the hashline model, specification style, documentation links, web checks, and Cloudflare checks.
 
 [CI](docs/dal/spec/ci.md) runs the Go checks and the shared checks as four Linux jobs on Depot runners.
 

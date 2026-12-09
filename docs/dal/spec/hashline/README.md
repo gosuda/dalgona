@@ -23,7 +23,7 @@ The review identifies its exact checksum and relevant physical line ranges.
 reproducible bounded range/gap checks: 109,673 cases plus eight logical regressions.
 Run `uv run --no-project --python 3.15 verify_model.py` from `docs/dal/spec/hashline`.
 
-`just hashline-model` fails when the verifier output differs from `verification.json`. When `CI` is `true` and `uv` is missing, `just hashline-model` fails. Otherwise, when `uv` is missing, `just hashline-model` prints `hashline-model: skipped, uv is not installed`. It then exits with status 0.
+`just hashline-model` fails when the verifier output differs from `verification.json` or when `uv` is missing.
 
 This is not a filesystem implementation, unrestricted proof, performance benchmark,
 or claim that the product tests pass. The conformance document distinguishes
