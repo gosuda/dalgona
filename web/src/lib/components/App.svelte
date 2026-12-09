@@ -136,7 +136,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	/>
 
 	<main id="main-content" class="workspace" data-hue={openHue}>
-		<header class="thread-head">
+		<header class="thread-head frosted-chrome">
 			<div class="thread-title">
 				<h2 title={session.activeTitle}>{session.activeTitle}</h2>
 				<StateTag
@@ -271,14 +271,16 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	}
 
 	.thread-head {
+		position: sticky;
+		inset-block-start: 0;
+		z-index: 4;
 		display: flex;
 		min-width: 0;
 		max-width: 100%;
 		align-items: flex-start;
 		flex-wrap: wrap;
 		gap: var(--space-3) var(--space-6);
-		border-block-end: 1px solid var(--line);
-		background: var(--surface);
+		border-block-end: var(--border-width) solid var(--line);
 		padding: var(--space-4) var(--space-6);
 	}
 
@@ -300,9 +302,10 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		-webkit-line-clamp: 2;
 		line-clamp: 2;
 		font-size: var(--size-heading);
-		font-weight: 650;
+		font-weight: var(--weight-control);
+		letter-spacing: var(--tracking-title);
 		line-height: 1.25;
-		text-wrap: balance;
+		text-wrap-style: stable;
 	}
 
 	.dock {
@@ -335,14 +338,31 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			position: fixed;
 			inset-inline: 0;
 			inset-block-end: 0;
+			z-index: 4;
 			max-height: calc(100dvh - 6rem);
 			overflow-y: auto;
-			background: var(--surface);
-			border-block-start: 1px solid var(--line);
+			background-color: color-mix(
+				in srgb,
+				var(--surface) calc(var(--chrome-opacity) * 100%),
+				transparent
+			);
+			backdrop-filter: blur(var(--chrome-blur));
+			-webkit-backdrop-filter: blur(var(--chrome-blur));
+			border-block-start: var(--border-width) solid var(--line);
+			padding-block-end: env(safe-area-inset-bottom, 0px);
 		}
 
 		.dock.deciding {
 			max-height: 100dvh;
+		}
+	}
+
+	@media (prefers-reduced-transparency: reduce) {
+		.thread-head,
+		.dock {
+			background-color: var(--surface);
+			backdrop-filter: none;
+			-webkit-backdrop-filter: none;
 		}
 	}
 

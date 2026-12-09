@@ -371,18 +371,18 @@ function jumpToLatest(): void {
 		margin: 0 0 var(--space-3);
 		color: var(--accent-text);
 		font-size: var(--size-caption);
-		font-weight: 650;
-		letter-spacing: 0.05em;
+		font-weight: var(--weight-control);
+		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
 	}
 
 	.empty-state h2 {
 		margin: 0;
 		font-size: var(--size-title);
-		font-weight: 600;
-		letter-spacing: -0.02em;
-		line-height: 1.15;
-		text-wrap: balance;
+		font-weight: var(--weight-title);
+		letter-spacing: var(--tracking-display);
+		line-height: var(--leading-card-title);
+		text-wrap-style: stable;
 	}
 
 	.empty-state p:last-child {
@@ -390,7 +390,7 @@ function jumpToLatest(): void {
 		margin: var(--space-4) 0 0;
 		color: var(--dim);
 		line-height: 1.6;
-		text-wrap: pretty;
+		text-wrap-style: stable;
 	}
 
 	.version {

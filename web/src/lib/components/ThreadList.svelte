@@ -160,16 +160,16 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 		margin: 0 0 var(--space-1);
 		color: var(--dim);
 		font-size: var(--size-caption);
-		font-weight: 600;
-		letter-spacing: 0.05em;
+		font-weight: var(--weight-title);
+		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
 	}
 
 	h1 {
 		margin: 0;
 		font-size: var(--size-title);
-		font-weight: 650;
-		letter-spacing: -0.02em;
+		font-weight: var(--weight-control);
+		letter-spacing: var(--tracking-display);
 		line-height: 1.1;
 	}
 
@@ -190,8 +190,8 @@ function rowKey(thread: ThreadSummary): StateKey | null {
 		margin: 0;
 		color: var(--dim);
 		font-size: var(--size-caption);
-		font-weight: 600;
-		letter-spacing: 0.05em;
+		font-weight: var(--weight-title);
+		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
 	}
 

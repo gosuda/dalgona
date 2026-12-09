@@ -4,8 +4,13 @@
 
 html {
 	font-family: var(--face-text);
+	font-optical-sizing: auto;
+	font-synthesis-weight: none;
 	-webkit-font-smoothing: antialiased;
 	-moz-osx-font-smoothing: grayscale;
+	-webkit-tap-highlight-color: transparent;
+	-webkit-text-size-adjust: 100%;
+	overscroll-behavior: none;
 }
 
 h1,
@@ -13,6 +18,8 @@ h2,
 h3 {
 	font-family: var(--face-title);
 	font-weight: var(--weight-title);
+	letter-spacing: var(--tracking-title);
+	text-wrap-style: stable;
 }
 
 body {
@@ -21,6 +28,19 @@ body {
 	color: var(--text);
 	font-size: var(--size-body);
 	line-height: var(--leading-body);
+	letter-spacing: var(--tracking-body);
+}
+
+button,
+a,
+[role="button"] {
+	touch-action: manipulation;
+}
+
+button,
+[role="button"] {
+	user-select: none;
+	-webkit-user-select: none;
 }
 
 button,
@@ -121,8 +141,8 @@ button.danger {
 }
 
 :focus-visible {
-	outline: 2px solid var(--text);
-	outline-offset: 2px;
+	outline: var(--focus-width) solid var(--text);
+	outline-offset: var(--focus-offset);
 }
 
 ::selection {
@@ -149,10 +169,16 @@ pre {
 .prose {
 	word-break: keep-all;
 	overflow-wrap: anywhere;
+	text-wrap-style: stable;
 }
 
+time,
 dd,
-.count {
+.count,
+.counts,
+.percent,
+.elapsed,
+.item-status {
 	font-variant-numeric: tabular-nums;
 }
 
@@ -199,6 +225,8 @@ dd,
 
 	button:not(.thread, .thread-choice) {
 		transition-property: background-color, border-color, color, scale;
+		transition-timing-function:
+			var(--ease), var(--ease), var(--ease), var(--ease-out-curve);
 	}
 
 	button:not(.thread, .thread-choice):active {
@@ -207,6 +235,69 @@ dd,
 
 	button:is(:disabled, [aria-disabled="true"]):active {
 		scale: none;
+	}
+}
+
+.frosted-chrome {
+	background-color: color-mix(
+		in srgb,
+		var(--surface) calc(var(--chrome-opacity) * 100%),
+		transparent
+	);
+	backdrop-filter: blur(var(--chrome-blur));
+	-webkit-backdrop-filter: blur(var(--chrome-blur));
+}
+
+dialog.panel[open] {
+	opacity: 1;
+	transform: scale(1);
+	transform-origin: center;
+}
+
+dialog.panel[open]:not(.instant) {
+	transition-property: opacity, transform;
+	transition-duration: var(--motion-enter);
+	transition-timing-function: var(--ease-out-curve);
+}
+
+dialog.panel::backdrop {
+	background: var(--canvas);
+	opacity: var(--scrim-opacity);
+}
+
+dialog.panel[open]:not(.instant)::backdrop {
+	transition-property: opacity;
+	transition-duration: var(--motion-enter);
+	transition-timing-function: var(--ease-out-curve);
+}
+
+@starting-style {
+	dialog.panel[open]:not(.instant) {
+		opacity: 0;
+		transform: scale(var(--enter-scale));
+	}
+
+	dialog.panel[open]:not(.instant)::backdrop {
+		opacity: 0;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	dialog.panel[open]:not(.instant),
+	dialog.panel[open]:not(.instant)::backdrop {
+		transition: none;
+	}
+}
+
+@media (prefers-reduced-transparency: reduce) {
+	.frosted-chrome {
+		background-color: var(--surface);
+		backdrop-filter: none;
+		-webkit-backdrop-filter: none;
+	}
+
+	dialog.panel::backdrop {
+		opacity: 1;
 	}
 }
 

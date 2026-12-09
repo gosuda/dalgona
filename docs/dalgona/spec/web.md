@@ -175,8 +175,10 @@ Titles and control labels MUST use Bricolage Grotesque.
 Body text MUST use Hanken Grotesk, and Hangul text MUST fall back to Pretendard Variable.
 Code and terminal text MUST use the reader's own monospace face.
 Pretendard MUST load only the subsets that a page uses.
-Prose MUST use `word-break: keep-all` and `overflow-wrap: anywhere`.
-Elapsed time, counts, and percentages MUST use tabular figures.
+Prose MUST use `word-break: keep-all`, `overflow-wrap: anywhere`, and `text-wrap-style: stable`.
+Headings MUST use `text-wrap-style: stable` and optical tracking tokens from `DESIGN.md`.
+The document root MUST set `font-optical-sizing: auto` and `font-synthesis-weight: none` so Pretendard Variable never faux-bolds Hangul or CJK text.
+Elapsed time, timers, counts, and percentages MUST use tabular figures.
 Nerd Font glyphs MUST come from the `Symbols Nerd Subset` font that `web/src/lib/theme/fonts.css` declares.
 The licence texts of the fonts and the icon subset MUST ship in `web/static/licenses`.
 
@@ -658,6 +660,13 @@ Each visible control MUST be at least 24 by 24 CSS pixels. A button MUST be at l
 Form text MUST be at least 16 pixels. `web/checks/input-size.js` checks this rule.
 
 Under `prefers-reduced-motion: reduce`, animations MUST stop, and the elapsed text MUST NOT change without a new item. `web/checks/reduced-motion.js` checks this rule.
+
+The sticky thread header and narrow-viewport dock MUST use translucent frosted `surface` chrome (`--chrome-opacity`, `--chrome-blur`).
+Under `@media (prefers-reduced-transparency: reduce)`, translucent chrome and modal scrims MUST fall back to solid `surface` or `canvas` with `backdrop-filter: none`.
+Discrete modal panels MUST materialize from `@starting-style` `scale(var(--enter-scale))` over `var(--motion-enter)` with `var(--ease-out-curve)`.
+Keyboard-initiated dialogs and `/` or `@` popups MUST NOT animate on entrance.
+Discrete action buttons MUST transition active press `scale(0.97)` with `var(--ease-out-curve)`.
+High-frequency list rows and disabled controls MUST NOT scale on press.
 
 Under forced colours, each state tag and the point button MUST keep a visible border. `web/checks/forced-colors.js` checks this rule.
 

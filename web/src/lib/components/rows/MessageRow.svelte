@@ -32,8 +32,8 @@ let { item, running, onRewind }: RowProps = $props();
 		margin-block-end: var(--space-2);
 		color: var(--dim);
 		font-size: var(--size-caption);
-		font-weight: 650;
-		letter-spacing: 0.05em;
+		font-weight: var(--weight-control);
+		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
 	}
 
@@ -46,9 +46,10 @@ let { item, running, onRewind }: RowProps = $props();
 	.user-message .prose {
 		max-width: 70ch;
 		margin: 0;
+		letter-spacing: var(--tracking-body);
 		line-height: 1.6;
 		white-space: pre-wrap;
-		text-wrap: pretty;
+		text-wrap-style: stable;
 	}
 
 	.agent-message {
@@ -57,8 +58,9 @@ let { item, running, onRewind }: RowProps = $props();
 
 	.agent-message .prose {
 		max-width: 70ch;
+		letter-spacing: var(--tracking-body);
 		line-height: 1.6;
-		text-wrap: pretty;
+		text-wrap-style: stable;
 	}
 
 	.keywords {

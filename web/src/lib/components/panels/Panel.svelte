@@ -9,9 +9,17 @@ interface Props {
 	readonly onClose: () => void;
 	readonly children: Snippet;
 	readonly footer?: Snippet;
+	readonly instant?: boolean;
 }
 
-let { title, open, onClose, children, footer }: Props = $props();
+let {
+	title,
+	open,
+	onClose,
+	children,
+	footer,
+	instant = false,
+}: Props = $props();
 const titleId = $props.id();
 let dialog = $state<HTMLDialogElement>();
 let opener: HTMLElement | null = null;
@@ -70,6 +78,7 @@ function onCancel(event: Event): void {
 <dialog
 	bind:this={dialog}
 	class="panel"
+	class:instant
 	aria-labelledby={titleId}
 	onkeydown={onKey}
 	onkeyup={onRelease}
@@ -108,16 +117,14 @@ function onCancel(event: Event): void {
 		flex-direction: column;
 	}
 
-	.panel::backdrop {
-		background: var(--canvas);
-		opacity: 0.8;
-	}
-
 	.panel-head h2 {
 		margin: 0 0 var(--space-3);
 		font-family: var(--face-title);
 		font-size: var(--size-title);
 		font-weight: var(--weight-title);
+		letter-spacing: var(--tracking-display);
+		line-height: var(--leading-card-title);
+		text-wrap-style: stable;
 	}
 
 	.panel-body {

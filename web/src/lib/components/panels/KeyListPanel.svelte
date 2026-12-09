@@ -56,7 +56,7 @@ const groups: readonly KeyGroup[] = [
 ];
 </script>
 
-<Panel title="Keys" {open} {onClose}>
+<Panel title="Keys" {open} {onClose} instant>
 	{#snippet children()}
 		{#each groups as group (group.title)}
 			<section class="group">

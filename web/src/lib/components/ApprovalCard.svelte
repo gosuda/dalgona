@@ -149,7 +149,7 @@ function onKeydown(event: KeyboardEvent): void {
 		color: var(--dim);
 		font-size: var(--size-caption);
 		font-weight: var(--weight-title);
-		letter-spacing: 0.05em;
+		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
 	}
 
@@ -159,8 +159,9 @@ function onKeydown(event: KeyboardEvent): void {
 		font-family: var(--face-title);
 		font-size: var(--size-title);
 		font-weight: var(--weight-title);
-		line-height: 1.25;
-		text-wrap: balance;
+		letter-spacing: var(--tracking-display);
+		line-height: var(--leading-card-title);
+		text-wrap-style: stable;
 	}
 
 	.request-body {
@@ -184,7 +185,8 @@ function onKeydown(event: KeyboardEvent): void {
 		font-family: var(--face-mono);
 		font-size: var(--size-display);
 		font-weight: var(--weight-title);
-		line-height: 1.25;
+		letter-spacing: var(--tracking-display);
+		line-height: var(--leading-command);
 		white-space: pre-wrap;
 		overflow-wrap: anywhere;
 	}
@@ -193,7 +195,8 @@ function onKeydown(event: KeyboardEvent): void {
 		margin: var(--space-4) 0 0;
 		font-family: var(--face-text);
 		font-size: var(--size-body);
-		line-height: 1.5;
+		letter-spacing: var(--tracking-body);
+		line-height: var(--leading-reason);
 		overflow-wrap: anywhere;
 	}
 
