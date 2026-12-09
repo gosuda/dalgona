@@ -673,6 +673,11 @@ func goNativeOnlyScalars() map[string]float64 {
 		"idleDockClearance":     float64(IdleDockClearance),
 		"titleBasis":            float64(TitleBasis),
 		"bandMinWidth":          float64(BandMinWidth),
+		"drawerDockWidth":       float64(DrawerDockWidth),
+		"drawerMinWidth":        float64(DrawerMinWidth),
+		"drawerDefaultWidth":    float64(DrawerDefaultWidth),
+		"drawerMaxWidth":        float64(DrawerMaxWidth),
+		"workspaceMinWidth":     float64(WorkspaceMinWidth),
 	}
 }
 

@@ -173,6 +173,11 @@ The native client MUST register these additional bindings.
 | `idleDockClearance` | 96 dp | Existing `6rem` narrow-window clearance. |
 | `titleBasis` | 256 dp | Existing `16rem` header title basis. |
 | `bandMinWidth` | 128 dp | Existing `8rem` status band minimum. |
+| `drawerDockWidth` | 1120 dp | Wide viewport threshold for docking the right inspection drawer. |
+| `drawerMinWidth` | 360 dp | Minimum drag-resized width of the docked right inspection drawer. |
+| `drawerDefaultWidth` | 440 dp | Default width of the docked right inspection drawer. |
+| `drawerMaxWidth` | 680 dp | Maximum drag-resized width of the docked right inspection drawer. |
+| `workspaceMinWidth` | 480 dp | Minimum center workspace width preserved beside the docked drawer. |
 
 The rem conversions above use the browser's 16-pixel baseline.
 Text scaling MUST NOT change those logical geometry definitions.

@@ -126,6 +126,11 @@ const (
 	IdleDockClearance     Dp = 96
 	TitleBasis            Dp = 256
 	BandMinWidth          Dp = 128
+	DrawerDockWidth       Dp = 1120
+	DrawerMinWidth        Dp = 360
+	DrawerDefaultWidth    Dp = 440
+	DrawerMaxWidth        Dp = 680
+	WorkspaceMinWidth     Dp = 480
 )
 
 const (

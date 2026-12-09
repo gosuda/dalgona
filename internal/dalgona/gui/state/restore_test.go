@@ -186,7 +186,14 @@ func TestWindowFrameSurvivesARestartAndABadSavedFrameIsDropped(t *testing.T) {
 
 func expectBadFramesDropped(t *testing.T, dir string) {
 	t.Helper()
-	for _, bad := range []string{`{"width":0,"height":700}`, `{"width":900,"height":-1}`, `{"width":40000,"height":700}`, `{"width":900,"height":700,"x":-40000,"placed":true}`} {
+	for _, bad := range []string{
+		`{"width":0,"height":700}`,
+		`{"width":900,"height":-1}`,
+		`{"width":40000,"height":700}`,
+		`{"width":900,"height":700,"x":-40000,"placed":true}`,
+		`{"width":900,"height":700,"drawerWidth":-10}`,
+		`{"width":900,"height":700,"drawerWidth":40000}`,
+	} {
 		manifest := `{"version":1,"endpoints":["local"],"windows":[{"id":"w1","threads":[{"endpoint":"local","thread":"t1"}],"frame":` + bad + `}],"drafts":[]}`
 		if err := os.WriteFile(filepath.Join(dir, manifestName), []byte(manifest), 0o600); err != nil {
 			t.Fatal(err)
@@ -195,6 +202,26 @@ func expectBadFramesDropped(t *testing.T, dir string) {
 		if ws := v.Windows(); len(ws) != 1 || ws[0].Frame != (WindowFrame{}) || !slices.Equal(ws[0].Threads, []ThreadKey{localThread}) {
 			t.Fatalf("frame %s restored as %+v, want the window without a frame", bad, ws)
 		}
+	}
+}
+
+func TestWindowFramePersistsDrawerWidthWithoutDrawerOpenState(t *testing.T) {
+	dir := t.TempDir()
+	frame := WindowFrame{Width: 1280, Height: 820, DrawerWidth: 512}
+	synctest.Test(t, func(t *testing.T) {
+		runOwner(t, dir, func(t *testing.T, p *fakePort) {
+			p.owner.Submit(OpenView{Window: "w1", Thread: localThread})
+			p.owner.Submit(PlaceWindow{Window: "w1", Frame: frame})
+			synctest.Wait()
+		})
+	})
+	saved, err := os.ReadFile(filepath.Join(dir, manifestName))
+	if err != nil || !strings.Contains(string(saved), `"drawerWidth":512`) {
+		t.Fatalf("manifest reads %s (%v), want drawerWidth 512", saved, err)
+	}
+	v, _ := restoredView(t, dir)
+	if ws := v.Windows(); len(ws) != 1 || ws[0].Frame != frame {
+		t.Fatalf("restored windows %+v, want frame %+v", ws, frame)
 	}
 }
 
