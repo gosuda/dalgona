@@ -5,6 +5,18 @@ export interface DiffLine {
 	readonly new: number | null;
 }
 
+export type SplitDiffRow =
+	| {
+			readonly kind: "wide";
+			readonly lineKind: "hunk" | "meta" | "note" | "more";
+			readonly text: string;
+	  }
+	| {
+			readonly kind: "pair";
+			readonly left: DiffLine | null;
+			readonly right: DiffLine | null;
+	  };
+
 interface Hunk {
 	old: number;
 	new: number;
@@ -63,6 +75,64 @@ export function numberDigits(lines: readonly DiffLine[]): number {
 		top = Math.max(top, line.old ?? 0, line.new ?? 0);
 	}
 	return top === 0 ? 0 : String(top).length;
+}
+
+export function toSplitDiff(
+	lines: readonly (
+		| DiffLine
+		| {
+				readonly kind: "more";
+				readonly text: string;
+				readonly old: null;
+				readonly new: null;
+		  }
+	)[],
+): readonly SplitDiffRow[] {
+	const rows: SplitDiffRow[] = [];
+	let index = 0;
+	while (index < lines.length) {
+		const line = lines[index];
+		if (line === undefined) break;
+		if (
+			line.kind === "hunk" ||
+			line.kind === "meta" ||
+			line.kind === "note" ||
+			line.kind === "more"
+		) {
+			rows.push({ kind: "wide", lineKind: line.kind, text: line.text });
+			index += 1;
+			continue;
+		}
+		if (line.kind === "context") {
+			rows.push({ kind: "pair", left: line, right: line });
+			index += 1;
+			continue;
+		}
+		if (line.kind === "del") {
+			const dels: DiffLine[] = [];
+			while (index < lines.length && lines[index]?.kind === "del") {
+				dels.push(lines[index] as DiffLine);
+				index += 1;
+			}
+			const adds: DiffLine[] = [];
+			while (index < lines.length && lines[index]?.kind === "add") {
+				adds.push(lines[index] as DiffLine);
+				index += 1;
+			}
+			const count = Math.max(dels.length, adds.length);
+			for (let offset = 0; offset < count; offset += 1) {
+				rows.push({
+					kind: "pair",
+					left: dels[offset] ?? null,
+					right: adds[offset] ?? null,
+				});
+			}
+			continue;
+		}
+		rows.push({ kind: "pair", left: null, right: line });
+		index += 1;
+	}
+	return rows;
 }
 
 function openHunk(text: string): Hunk {

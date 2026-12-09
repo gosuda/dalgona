@@ -667,3 +667,164 @@ describe("following the end", () => {
 		expect(jump()).toBeNull();
 	});
 });
+
+describe("transcript scannability, thinking blocks, turn actions, and search", () => {
+	test("collapses consecutive explore calls into a consequence-named collapsible group in default verbosity", () => {
+		const { container } = render(Transcript, {
+			props: {
+				...props([
+					{
+						id: "e1",
+						kind: "toolCall",
+						name: "read_file",
+						arguments: { path: "a.ts" },
+						output: "alpha",
+						status: "completed",
+						durationMs: 10,
+					},
+					{
+						id: "e2",
+						kind: "toolCall",
+						name: "grep",
+						arguments: { pattern: "foo" },
+						output: "match",
+						status: "completed",
+						durationMs: 15,
+					},
+				]),
+				turnStatus: "completed",
+			},
+		});
+		const rows = container.querySelectorAll(".items > li");
+		expect(rows).toHaveLength(1);
+		expect(
+			rows[0]?.querySelector(".consequence-label")?.textContent?.trim(),
+		).toBe("Explore");
+		expect(rows[0]?.querySelector(".tool-group")?.textContent).toBe(
+			"Explored 2 steps",
+		);
+		expect(rows[0]?.querySelectorAll(".group-members > li")).toHaveLength(2);
+	});
+
+	test("renders inline collapsible Thinking block with line count and duration in default verbosity", () => {
+		const { container } = render(Transcript, {
+			props: {
+				...props([
+					{
+						id: "r1",
+						kind: "reasoning",
+						text: "step one\nstep two\nstep three",
+						complete: true,
+						durationMs: 2400,
+					},
+				]),
+				turnStatus: "completed",
+			},
+		});
+		const details = container.querySelector("details.reasoning");
+		expect(details).not.toBeNull();
+		expect(details?.querySelector("summary")?.textContent).toContain(
+			"Thinking",
+		);
+		expect(details?.querySelector("summary")?.textContent).toContain("3 lines");
+		expect(details?.querySelector("summary")?.textContent).toContain("2s");
+		expect(details?.querySelector(".thinking-body")?.textContent).toContain(
+			"step two",
+		);
+	});
+
+	test("exposes Copy, Fork, and Rewind turn actions on messages", async () => {
+		const writeText = vi.fn(() => Promise.resolve());
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText },
+		});
+		const onFork = vi.fn();
+		const onRewind = vi.fn();
+		render(Transcript, {
+			props: {
+				...props([
+					{
+						id: "u1",
+						kind: "userMessage",
+						text: "Ship the change",
+						turnId: "turn-1",
+						keywords: [],
+					},
+					{
+						id: "a1",
+						kind: "agentMessage",
+						text: "Done.",
+						turnId: "turn-1",
+						complete: true,
+					},
+				]),
+				turnStatus: "completed",
+				onFork,
+				onRewind,
+			},
+		});
+		const copyButtons = screen.getAllByRole("button", { name: "Copy" });
+		expect(copyButtons).toHaveLength(2);
+		await fireEvent.click(copyButtons[0] as HTMLElement);
+		expect(writeText).toHaveBeenCalledExactlyOnceWith("Ship the change");
+
+		const forkButtons = screen.getAllByRole("button", { name: "Fork" });
+		expect(forkButtons).toHaveLength(2);
+		await fireEvent.click(forkButtons[1] as HTMLElement);
+		expect(onFork).toHaveBeenCalledExactlyOnceWith("turn-1");
+
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Rewind to here" }),
+		);
+		expect(onRewind).toHaveBeenCalledExactlyOnceWith("turn-1");
+	});
+
+	test("Cmd/Ctrl+F opens incremental search with Prev/Next navigation, i/n count, and zero live regions", async () => {
+		const { container } = render(Transcript, {
+			props: {
+				...props([
+					{
+						id: "u1",
+						kind: "userMessage",
+						text: "Inspect alpha file",
+						turnId: "turn-1",
+						keywords: [],
+					},
+					reply("a1", "Nothing here", true),
+					reply("a2", "Fixed alpha cleanly", true),
+				]),
+				turnStatus: "completed",
+			},
+		});
+		await fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+		const input = screen.getByRole("searchbox", { name: "Search transcript" });
+		expect(
+			container.querySelector(
+				"[role=log],[role=status],[role=alert],[aria-live],output",
+			),
+		).toBeNull();
+
+		await fireEvent.input(input, { target: { value: "alpha" } });
+		expect(container.querySelector(".search-count")?.textContent).toBe("1/2");
+		expect(
+			container.querySelectorAll('.items > li[data-search-match="true"]'),
+		).toHaveLength(2);
+		const firstRow = container.querySelectorAll(".items > li")[0];
+		const thirdRow = container.querySelectorAll(".items > li")[2];
+		expect(firstRow?.getAttribute("data-search-current")).toBe("true");
+
+		await fireEvent.click(screen.getByRole("button", { name: "Next" }));
+		expect(container.querySelector(".search-count")?.textContent).toBe("2/2");
+		expect(thirdRow?.getAttribute("data-search-current")).toBe("true");
+
+		await fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+		expect(container.querySelector(".search-count")?.textContent).toBe("1/2");
+		expect(firstRow?.getAttribute("data-search-current")).toBe("true");
+
+		await fireEvent.keyDown(input, { key: "Escape" });
+		expect(
+			screen.queryByRole("searchbox", { name: "Search transcript" }),
+		).toBeNull();
+	});
+});

@@ -1712,4 +1712,80 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 		expect(openDialogs()).toBe(0);
 		session.stop();
 	});
+
+	test("toggles the Changed Files drawer via header trigger and Cmd/Ctrl+Shift+D without adding live regions or extra points", async () => {
+		const { session, handlers } = connectedSession();
+		render(App, { props: { session } });
+		handlers.onNotification(
+			parsed("thread/started", {
+				thread: {
+					id: "thread-1",
+					updatedAt: 1,
+					status: { type: "idle" },
+					turns: [],
+				},
+			}),
+		);
+		handlers.onNotification(
+			parsed("turn/started", {
+				threadId: "thread-1",
+				turn: { id: "turn-1", status: "inProgress", items: [] },
+			}),
+		);
+		handlers.onNotification(
+			parsed("item/completed", {
+				threadId: "thread-1",
+				turnId: "turn-1",
+				completedAtMs: 10,
+				item: {
+					type: "fileChange",
+					id: "fc-1",
+					status: "completed",
+					changes: [
+						{
+							path: "web/src/app.css",
+							kind: { type: "update" },
+							diff: "@@ -1 +1 @@\n-old\n+new\n",
+							additions: 1,
+							deletions: 1,
+						},
+					],
+				},
+			}),
+		);
+		handlers.onNotification(
+			parsed("turn/completed", {
+				threadId: "thread-1",
+				turn: { id: "turn-1", status: "completed", items: [] },
+			}),
+		);
+		await tick();
+
+		const filesBtn = screen.getByRole("button", { name: "Files · 1" });
+		expect(filesBtn.getAttribute("aria-expanded")).toBe("false");
+		await fireEvent.click(filesBtn);
+		await tick();
+		expect(filesBtn.getAttribute("aria-expanded")).toBe("true");
+		const drawer = screen.getByRole("complementary", {
+			name: "Changed files",
+		});
+		expect(drawer.textContent).toContain("web/src/app.css");
+		expect(
+			drawer.querySelector(
+				"[role=alert],[role=status],[role=log],[aria-live],output",
+			),
+		).toBeNull();
+		expect(drawer.querySelector(".point")).toBeNull();
+
+		await fireEvent.keyDown(window, {
+			key: "D",
+			ctrlKey: true,
+			shiftKey: true,
+		});
+		await tick();
+		expect(
+			screen.queryByRole("complementary", { name: "Changed files" }),
+		).toBeNull();
+		session.stop();
+	});
 });

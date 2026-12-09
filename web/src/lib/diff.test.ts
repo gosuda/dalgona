@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type DiffLine, numberDigits, parseDiff } from "./diff.js";
+import { type DiffLine, numberDigits, parseDiff, toSplitDiff } from "./diff.js";
 
 function row(
 	kind: DiffLine["kind"],
@@ -108,5 +108,39 @@ describe("parseDiff", () => {
 
 	it("gives no lines for an empty diff", () => {
 		expect(parseDiff("")).toEqual([]);
+	});
+
+	it("pairs consecutive deletions and additions into split diff rows", () => {
+		const lines = parseDiff(
+			"@@ -1,4 +1,5 @@\n ctx\n-old1\n-old2\n+new1\n+new2\n+new3\n end\n",
+		);
+		expect(toSplitDiff(lines)).toEqual([
+			{ kind: "wide", lineKind: "hunk", text: "@@ -1,4 +1,5 @@" },
+			{
+				kind: "pair",
+				left: row("context", " ctx", 1, 1),
+				right: row("context", " ctx", 1, 1),
+			},
+			{
+				kind: "pair",
+				left: row("del", "-old1", 2, null),
+				right: row("add", "+new1", null, 2),
+			},
+			{
+				kind: "pair",
+				left: row("del", "-old2", 3, null),
+				right: row("add", "+new2", null, 3),
+			},
+			{
+				kind: "pair",
+				left: null,
+				right: row("add", "+new3", null, 4),
+			},
+			{
+				kind: "pair",
+				left: row("context", " end", 4, 5),
+				right: row("context", " end", 4, 5),
+			},
+		]);
 	});
 });

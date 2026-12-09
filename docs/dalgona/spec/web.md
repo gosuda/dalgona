@@ -229,7 +229,9 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - A `dynamicToolCall` item with tool `advisor` shows as a note card: `advisor · <severity>: <note>`. The note is the text of `contentItems`. The severity is always text. The card's inline-start border marks the severity as a second cue.
 - Other dynamic tools show their `contentItems` text as output. An output line shaped `[<path>#<tag>]` or `[<path>@<ref>]`, where `<tag>` is a hashline tag and `<ref>` is a snapshot reference, MUST NOT show.
 - `turn/plan/updated` shows the latest plan of the current turn as a checklist. Each step has a text status: `Done`, `Working`, or `Pending`. The step in progress carries `aria-current="step"`. A new turn clears the plan.
-- The reasoning row reads `Thinking`. At `high`, it is open while the turn runs. At `medium` and `low`, it is one line (see Verbosity).
+- The reasoning row reads `Thinking` inside an inline collapsible block with line count and duration in default verbosity.
+- Each message row MUST expose hover-reveal and keyboard-focusable turn actions for `Copy`, `Fork`, and `Rewind`.
+- `Cmd/Ctrl+F` on an open thread MUST toggle incremental transcript search with `Previous`, `Next`, and `i/n` match count without adding live regions.
 - Each command row MUST read `$ <command>`, show its state word, and show `exit <code>` and its duration when the server reports them.
 - Each nested call MUST be its own row, placed directly after its `eval` row.
 - The browser MUST identify each transcript item by its turn id and item id together.
@@ -251,7 +253,9 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - A diff card MUST follow the line limit and hidden-line note of its verbosity level, as Verbosity states.
 - A diff card MUST show `Diff not shown.` when the server omits the diff.
 - Rows and diffs MUST be chosen by item kind, not by tool name.
-- A diff card MUST show its lines without an inner scroll container.
+- A diff card MUST show its lines without an inner scroll container and MUST support unified and split diff views.
+- `Cmd/Ctrl+Shift+D` and the header `Files` trigger MUST toggle the Changed Files drawer with file filter and unified or split toggle.
+- Above 60rem the Changed Files drawer MUST stay non-modal beside the transcript. At 60rem or narrower it MUST open as a modal sheet.
 
 Each file change MUST show its edit review as one line under its diff cards, for every verdict. A review line MUST show the summary text that the server sends, such as `No problems found`. The turn review MUST show as one line after the last row, and MUST show only for the open turn. A `flagged` review MUST use the warning text role, an `error` review MUST use bold failed text, and other reviews MUST use dim text. Review lines MUST NOT use a background. Review lines are live only, so the history MUST NOT show a verdict.
 
@@ -260,10 +264,11 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - The setting `verbosity` takes `low`, `medium`, or `high`. The client MUST read it from `dalgona/settings/read`, and the default MUST be `medium`.
 - At `high`, every row MUST show its full text, except a failed row, which keeps its last 10 lines.
 - At `medium`, an `eval` row MUST show one line, such as `Eval · 2 lines of code · Done`.
-- At `medium`, a reasoning row MUST show one line, such as `Thinking · 3 lines · ctrl+o`. While the text streams, it MUST show its last line only.
+- At `medium`, a reasoning row MUST render an inline collapsible `Thinking` block with line count and duration. While text streams, it MUST preview its last line.
+- At `medium`, consecutive completed read-only exploration tool calls MUST collapse into a consequence-named `Explore` group that expands inline.
 - At `medium`, a command row MUST show its last 10 lines and the total line count, such as `Showing the last 10 of 40 lines`.
 - At `medium`, a diff card MUST show at most 60 lines of each file, then a line `… N more lines`.
-- At `low`, consecutive tool rows MUST join one tool group, which MUST show one summary line, such as `Ran 2 commands · called 3 tools`.
+- At `low`, consecutive tool rows MUST join one consequence-named tool group ordered by `edit > run > tool > explore` that expands inline.
 - A failed tool row MUST show its last 10 lines at every level, and it MUST end its tool group.
 - The `Open full text` control of a row MUST open the review, which MUST show the full text of the row or group.
 - `Ctrl+O` MUST open the review for the latest finished row when focus is in the transcript or the composer.

@@ -85,9 +85,16 @@ export type TranscriptItem = { readonly turnId?: string } & (
 	  }
 	| {
 			readonly id: string;
-			readonly kind: "agentMessage" | "reasoning";
+			readonly kind: "agentMessage";
 			readonly text: string;
 			readonly complete: boolean;
+	  }
+	| {
+			readonly id: string;
+			readonly kind: "reasoning";
+			readonly text: string;
+			readonly complete: boolean;
+			readonly durationMs?: number | null;
 	  }
 	| {
 			readonly id: string;

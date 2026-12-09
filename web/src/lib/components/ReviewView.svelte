@@ -23,6 +23,8 @@ let { target, readOutput, onClose }: Props = $props();
 const members = $derived(
 	target === null ? [] : isToolGroup(target) ? target.items : [target],
 );
+const hasDiffs = $derived(members.some((item) => item.kind === "fileChange"));
+let diffView = $state<"unified" | "split">("unified");
 
 let spilled = $state<Readonly<Record<string, string>>>({});
 let spillErrors = $state<Readonly<Record<string, string>>>({});
@@ -77,6 +79,22 @@ function argumentsText(value: JsonValue): string {
 
 <Panel title="Full text" open={target !== null} {onClose}>
 	{#if target !== null}
+		{#if hasDiffs}
+			<div class="diff-controls" role="group" aria-label="Diff layout">
+				<button
+					type="button"
+					class={diffView === "unified" ? undefined : "quiet"}
+					aria-pressed={diffView === "unified"}
+					onclick={() => (diffView = "unified")}
+				>Unified</button>
+				<button
+					type="button"
+					class={diffView === "split" ? undefined : "quiet"}
+					aria-pressed={diffView === "split"}
+					onclick={() => (diffView = "split")}
+				>Split</button>
+			</div>
+		{/if}
 		{#each members as item (item.id)}
 			<section class="full-item">
 				{#if item.kind === "commandExecution"}
@@ -98,7 +116,7 @@ function argumentsText(value: JsonValue): string {
 					{/if}
 				{:else if item.kind === "fileChange"}
 					{#each item.changes as change, index (`${index}:${change.path}`)}
-						<DiffCard {change} open limit={Number.POSITIVE_INFINITY} />
+						<DiffCard {change} open limit={Number.POSITIVE_INFINITY} view={diffView} />
 					{/each}
 				{:else if item.kind === "reasoning"}
 					<p class="reasoning">{item.text}</p>
@@ -116,6 +134,13 @@ function argumentsText(value: JsonValue): string {
 </Panel>
 
 <style>
+	.diff-controls {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		margin-block-end: var(--space-3);
+	}
+
 	.full-item {
 		display: grid;
 		gap: var(--space-3);

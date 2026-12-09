@@ -48,7 +48,11 @@ const groups: readonly KeyGroup[] = [
 	},
 	{
 		title: "Transcript",
-		rows: [{ keys: "Ctrl+O", action: "Open the full text of the latest row" }],
+		rows: [
+			{ keys: "Ctrl+O", action: "Open the full text of the latest row" },
+			{ keys: "Cmd/Ctrl+F", action: "Search the open transcript" },
+			{ keys: "Cmd/Ctrl+Shift+D", action: "Toggle the changed files drawer" },
+		],
 	},
 	{
 		title: "Requests",

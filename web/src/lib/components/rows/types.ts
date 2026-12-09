@@ -8,5 +8,6 @@ export interface RowProps {
 	readonly timedOutQuestions?: ReadonlySet<string>;
 	readonly presentation?: RowPresentation;
 	readonly onOpen?: () => void;
+	readonly onFork?: ((turnId: string) => void) | undefined;
 	readonly onRewind?: ((turnId: string) => void) | undefined;
 }

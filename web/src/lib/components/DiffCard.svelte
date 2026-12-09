@@ -1,5 +1,10 @@
 <script lang="ts">
-import { type DiffLine, numberDigits, parseDiff } from "#lib/diff.ts";
+import {
+	type DiffLine,
+	numberDigits,
+	parseDiff,
+	toSplitDiff,
+} from "#lib/diff.ts";
 import type { FileChange } from "#lib/types.ts";
 
 interface Props {
@@ -7,16 +12,25 @@ interface Props {
 	readonly open: boolean;
 	readonly limit?: number;
 	readonly tail?: boolean;
+	readonly view?: "unified" | "split";
 }
 
-interface DiffRow {
-	readonly kind: DiffLine["kind"] | "more";
-	readonly text: string;
-	readonly old: number | null;
-	readonly new: number | null;
-}
+type DiffRow =
+	| DiffLine
+	| {
+			readonly kind: "more";
+			readonly text: string;
+			readonly old: null;
+			readonly new: null;
+	  };
 
-let { change, open, limit = 60, tail = false }: Props = $props();
+let {
+	change,
+	open,
+	limit = 60,
+	tail = false,
+	view = "unified",
+}: Props = $props();
 
 const kindWords: Readonly<Record<string, string>> = {
 	add: "Added",
@@ -37,10 +51,11 @@ const rows = $derived.by((): readonly DiffRow[] => {
 	const more: DiffRow = { kind: "more", text: note, old: null, new: null };
 	return tail ? [more, ...kept] : [...kept, more];
 });
+const splitRows = $derived(view === "split" ? toSplitDiff(rows) : []);
 const counted = $derived(change.additions !== undefined);
 </script>
 
-<details class="file-change" open={open}>
+<details class="file-change" class:wide-card={view === "split"} open={open}>
 	<summary>
 		<span class="file-path">{change.path}</span>
 		<span class="kind">{kindWord}</span>
@@ -50,6 +65,8 @@ const counted = $derived(change.additions !== undefined);
 	</summary>
 	{#if change.diffOmitted}
 		<p class="omitted">Diff not shown.</p>
+	{:else if view === "split"}
+		<pre class="diff split" class:numbered={digits > 0} style:--diff-digits={digits}>{#each splitRows as row, index (index)}{#if row.kind === "wide"}<span class="line wide {row.lineKind}">{row.text}</span>{:else}<span class="split-row"><span class="split-cell {row.left?.kind ?? 'empty'}">{#if row.left !== null}{#if digits > 0}<span class="number" data-number={row.left.old ?? ""}></span>{/if}<svelte:element this={tags[row.left.kind] ?? "span"} class="body"><span class="sign">{row.left.text.slice(0, 1)}</span><span class="code">{row.left.text.slice(1)}</span></svelte:element>{/if}</span><span class="split-cell {row.right?.kind ?? 'empty'}">{#if row.right !== null}{#if digits > 0}<span class="number" data-number={row.right.new ?? ""}></span>{/if}<svelte:element this={tags[row.right.kind] ?? "span"} class="body"><span class="sign">{row.right.text.slice(0, 1)}</span><span class="code">{row.right.text.slice(1)}</span></svelte:element>{/if}</span></span>{/if}{/each}</pre>
 	{:else}
 		<pre class="diff" class:numbered={digits > 0} style:--diff-digits={digits}>{#each rows as row, index (index)}{#if row.kind === "hunk" || row.kind === "meta" || row.kind === "more"}<span class="line wide {row.kind}">{row.text}</span>{:else}<span class="line {row.kind}">{#if digits > 0}<span class="number" data-number={row.old ?? ""}></span><span class="number" data-number={row.new ?? ""}></span>{/if}<svelte:element this={tags[row.kind] ?? "span"} class="body"><span class="sign">{row.text.slice(0, 1)}</span><span class="code">{row.text.slice(1)}</span></svelte:element></span>{/if}{/each}</pre>
 	{/if}
@@ -62,6 +79,10 @@ const counted = $derived(change.additions !== undefined);
 		margin-block-start: var(--space-3);
 		color: var(--dim);
 		font-size: var(--size-small);
+	}
+
+	.file-change.wide-card {
+		max-width: 100%;
 	}
 
 	.file-change summary {
@@ -173,5 +194,34 @@ const counted = $derived(change.additions !== undefined);
 	.more {
 		display: block;
 		color: var(--dim);
+	}
+
+	.split-row {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: var(--space-2);
+	}
+
+	.split-cell {
+		display: grid;
+		grid-template-columns: var(--diff-sign-width) minmax(0, 1fr);
+		min-width: 0;
+	}
+
+	.diff.split.numbered .split-cell {
+		grid-template-columns:
+			max(var(--diff-number-width), calc(var(--diff-digits) * 1ch + var(--diff-padding)))
+			var(--diff-sign-width) minmax(0, 1fr);
+	}
+
+	.split-cell.empty {
+		min-height: 1em;
+	}
+
+	@media (max-width: 48rem) {
+		.split-row {
+			grid-template-columns: minmax(0, 1fr);
+			gap: 0;
+		}
 	}
 </style>

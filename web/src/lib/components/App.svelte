@@ -1,6 +1,7 @@
 <script lang="ts">
 import { MediaQuery } from "svelte/reactivity";
 import ApprovalCard from "#lib/components/ApprovalCard.svelte";
+import ChangedFilesDrawer from "#lib/components/ChangedFilesDrawer.svelte";
 import CommandPalette from "#lib/components/CommandPalette.svelte";
 import Composer from "#lib/components/Composer.svelte";
 import NoticeStack from "#lib/components/NoticeStack.svelte";
@@ -27,6 +28,7 @@ import { isQuestionRequest } from "#lib/question.ts";
 import { requestsElsewhere } from "#lib/reducer.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import { effectiveWaitingThreadIds } from "#lib/sidebar.ts";
+import { collectChangedFiles } from "#lib/transcript.ts";
 import type { TurnStatus } from "#lib/types.ts";
 
 interface Props {
@@ -38,9 +40,12 @@ const narrowViewport = new MediaQuery("(max-width: 52rem)");
 let sidebarOpen = $state(true);
 let drawerOpen = $state(false);
 let paletteOpen = $state(false);
+let filesDrawerOpen = $state(false);
 let sidebarTrigger = $state<HTMLButtonElement>();
+let filesTrigger = $state<HTMLButtonElement>();
 let dockHeight = $state(0);
 let announcement = $state("");
+const changedFiles = $derived(collectChangedFiles(session.transcript.items));
 const waitingAttention = $derived(
 	effectiveWaitingThreadIds(
 		session.threads,
@@ -135,6 +140,17 @@ function closeDrawer(restoreFocus = false): void {
 	}
 }
 
+function toggleFilesDrawer(): void {
+	filesDrawerOpen = !filesDrawerOpen;
+}
+
+function closeFilesDrawer(restoreFocus = false): void {
+	filesDrawerOpen = false;
+	if (restoreFocus) {
+		filesTrigger?.focus();
+	}
+}
+
 function selectSidebarThread(threadId: string): void {
 	if (narrowViewport.current) drawerOpen = false;
 	void session.selectThread(threadId);
@@ -163,14 +179,7 @@ function runPaletteAction(action: PaletteAction): void {
 			);
 			return;
 		case "toggleFilesDrawer":
-			window.dispatchEvent(
-				new KeyboardEvent("keydown", {
-					key: "d",
-					ctrlKey: true,
-					shiftKey: true,
-					bubbles: true,
-				}),
-			);
+			toggleFilesDrawer();
 			return;
 	}
 }
@@ -190,6 +199,16 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		}
 		if (session.panel !== null) session.closePanel();
 		paletteOpen = true;
+		return;
+	}
+	if (
+		(event.metaKey || event.ctrlKey) &&
+		!event.altKey &&
+		event.shiftKey &&
+		event.key.toLowerCase() === "d"
+	) {
+		event.preventDefault();
+		toggleFilesDrawer();
 		return;
 	}
 	if (
@@ -295,6 +314,16 @@ function onWindowKeydown(event: KeyboardEvent): void {
 					paletteOpen = true;
 				}}
 			>Commands</button>
+			{#if changedFiles.length > 0 || filesDrawerOpen}
+				<button
+					bind:this={filesTrigger}
+					type="button"
+					class="quiet files-trigger"
+					aria-expanded={filesDrawerOpen ? "true" : "false"}
+					title="Changed files (Ctrl+Shift+D)"
+					onclick={toggleFilesDrawer}
+				>Files · {changedFiles.length}</button>
+			{/if}
 			<StatusBand
 				status={session.status}
 				models={session.models}
@@ -308,31 +337,39 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			/>
 		</header>
 
-		<Transcript
-			threadId={session.activeThreadId}
-			items={session.transcript.items}
-			turnStatus={session.transcript.turnStatus}
-			error={session.transcript.error}
-			plan={session.transcript.plan}
-			turnReview={session.transcript.turnReview}
-			connected={session.connection === "connected"}
-			childThreadIds={session.transcript.childThreadIds}
-			threads={session.threads}
-			userAgent={session.userAgent}
-			starting={session.startingThread}
-			onOpenThread={(threadId) => void session.selectThread(threadId)}
-			onStart={() => void session.createThread()}
-			loading={session.loadingTranscript}
-			awaitingApproval={session.awaitingApproval}
-			timedOutQuestions={session.timedOutQuestions}
-			verbosity={session.verbosity}
-			readOutput={(itemId, offset) => session.readItemOutput(itemId, offset)}
-			onRewind={(turnId) => session.openPanel("rewind", turnId)}
-			retryRemainingMs={session.retryRemainingMs}
-			reviewNote={session.reviewNote}
-			onAnnounce={(text) => (announcement = text)}
-			panelOpen={session.panel !== null || paletteOpen}
-		/>
+		<div class="workspace-body" class:files-open={filesDrawerOpen}>
+			<Transcript
+				threadId={session.activeThreadId}
+				items={session.transcript.items}
+				turnStatus={session.transcript.turnStatus}
+				error={session.transcript.error}
+				plan={session.transcript.plan}
+				turnReview={session.transcript.turnReview}
+				connected={session.connection === "connected"}
+				childThreadIds={session.transcript.childThreadIds}
+				threads={session.threads}
+				userAgent={session.userAgent}
+				starting={session.startingThread}
+				onOpenThread={(threadId) => void session.selectThread(threadId)}
+				onStart={() => void session.createThread()}
+				loading={session.loadingTranscript}
+				awaitingApproval={session.awaitingApproval}
+				timedOutQuestions={session.timedOutQuestions}
+				verbosity={session.verbosity}
+				readOutput={(itemId, offset) => session.readItemOutput(itemId, offset)}
+				onFork={(turnId) => session.openPanel("fork", turnId)}
+				onRewind={(turnId) => session.openPanel("rewind", turnId)}
+				retryRemainingMs={session.retryRemainingMs}
+				reviewNote={session.reviewNote}
+				onAnnounce={(text) => (announcement = text)}
+				panelOpen={session.panel !== null || paletteOpen}
+			/>
+			<ChangedFilesDrawer
+				open={filesDrawerOpen}
+				files={changedFiles}
+				onClose={() => closeFilesDrawer(true)}
+			/>
+		</div>
 
 		<div class="dock" class:deciding={session.currentRequest !== null} bind:clientHeight={dockHeight}>
 			<NoticeStack
@@ -450,7 +487,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	}
 
 	.sidebar-toggle,
-	.palette-trigger {
+	.palette-trigger,
+	.files-trigger {
 		flex: none;
 	}
 
@@ -460,6 +498,24 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		min-height: 0;
 		flex-direction: column;
 		outline: none;
+	}
+
+	.workspace-body {
+		display: grid;
+		flex: 1 1 auto;
+		min-width: 0;
+		min-height: 0;
+		grid-template-columns: minmax(0, 1fr);
+	}
+
+	.workspace-body.files-open {
+		grid-template-columns: minmax(0, 1fr) minmax(20rem, 32rem);
+	}
+
+	@media (max-width: 60rem) {
+		.workspace-body.files-open {
+			grid-template-columns: minmax(0, 1fr);
+		}
 	}
 
 	.thread-head {

@@ -1,0 +1,128 @@
+import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import ChangedFilesDrawer from "#lib/components/ChangedFilesDrawer.svelte";
+import type { ChangedFileEntry } from "#lib/transcript.ts";
+
+function stubNarrowSheet(matches: boolean): () => void {
+	const original = window.matchMedia;
+	window.matchMedia = vi.fn((query: string) => ({
+		matches: query === "(max-width: 60rem)" ? matches : false,
+		media: query,
+		onchange: null,
+		addEventListener: vi.fn(),
+		removeEventListener: vi.fn(),
+		addListener: vi.fn(),
+		removeListener: vi.fn(),
+		dispatchEvent: vi.fn(),
+	})) as unknown as typeof window.matchMedia;
+	return () => {
+		window.matchMedia = original;
+	};
+}
+
+const sampleFiles: readonly ChangedFileEntry[] = [
+	{
+		path: "web/src/app.css",
+		itemId: "fc-1",
+		turnId: "turn-1",
+		editCount: 2,
+		change: {
+			path: "web/src/app.css",
+			kind: "update",
+			diff: "@@ -1,2 +1,2 @@\n-color: red;\n+color: blue;\n gap: 4px;\n",
+			additions: 1,
+			deletions: 1,
+			diffOmitted: false,
+		},
+	},
+	{
+		path: "web/src/lib/transcript.ts",
+		itemId: "fc-2",
+		turnId: "turn-2",
+		editCount: 1,
+		change: {
+			path: "web/src/lib/transcript.ts",
+			kind: "add",
+			diff: "@@ -0,0 +1,2 @@\n+export const ok = true;\n+export const count = 2;\n",
+			additions: 2,
+			deletions: 0,
+			diffOmitted: false,
+		},
+	},
+];
+
+describe("ChangedFilesDrawer", () => {
+	afterEach(cleanup);
+
+	test("renders non-modal drawer on wide viewports with filter, file selection, and unified/split toggle", async () => {
+		const restore = stubNarrowSheet(false);
+		try {
+			const onClose = vi.fn();
+			const { container } = render(ChangedFilesDrawer, {
+				props: { open: true, files: sampleFiles, onClose },
+			});
+			const drawer = screen.getByRole("complementary", {
+				name: "Changed files",
+			});
+			expect(drawer.getAttribute("aria-modal")).toBeNull();
+			expect(container.querySelector(".files-scrim")).toBeNull();
+			expect(
+				drawer.querySelector(
+					"[role=alert],[role=status],[role=log],[aria-live],output",
+				),
+			).toBeNull();
+			expect(drawer.querySelector(".point")).toBeNull();
+			expect(drawer.textContent).toContain("2 files");
+			expect(drawer.textContent).toContain("+3");
+			expect(drawer.textContent).toContain("−1");
+
+			await fireEvent.click(screen.getByRole("button", { name: "Split" }));
+			expect(container.querySelectorAll("pre.diff.split")).toHaveLength(2);
+			expect(container.querySelectorAll(".split-row").length).toBeGreaterThan(
+				0,
+			);
+
+			await fireEvent.click(screen.getByRole("button", { name: "Unified" }));
+			expect(container.querySelectorAll("pre.diff.split")).toHaveLength(0);
+
+			const filter = screen.getByRole("searchbox", {
+				name: "Filter changed files",
+			});
+			await fireEvent.input(filter, { target: { value: "transcript" } });
+			expect(container.querySelectorAll(".drawer-diff-item")).toHaveLength(1);
+			expect(drawer.textContent).toContain("web/src/lib/transcript.ts");
+			expect(drawer.textContent).not.toContain("web/src/app.css");
+
+			await fireEvent.input(filter, { target: { value: "" } });
+			expect(container.querySelectorAll(".drawer-diff-item")).toHaveLength(2);
+
+			await fireEvent.click(screen.getByTitle("web/src/app.css"));
+			expect(container.querySelectorAll(".drawer-diff-item")).toHaveLength(1);
+			await fireEvent.click(screen.getByRole("button", { name: "All files" }));
+			expect(container.querySelectorAll(".drawer-diff-item")).toHaveLength(2);
+		} finally {
+			restore();
+		}
+	});
+
+	test("falls back to a modal sheet on narrow viewports and closes on Escape or scrim tap", async () => {
+		const restore = stubNarrowSheet(true);
+		try {
+			const onClose = vi.fn();
+			const { container } = render(ChangedFilesDrawer, {
+				props: { open: true, files: sampleFiles, onClose },
+			});
+			const dialog = screen.getByRole("dialog", { name: "Changed files" });
+			expect(dialog.getAttribute("aria-modal")).toBe("true");
+			const scrim = container.querySelector(".files-scrim");
+			expect(scrim).not.toBeNull();
+			await fireEvent.pointerDown(scrim as HTMLElement);
+			expect(onClose).toHaveBeenCalledTimes(1);
+
+			await fireEvent.keyDown(window, { key: "Escape" });
+			expect(onClose).toHaveBeenCalledTimes(2);
+		} finally {
+			restore();
+		}
+	});
+});
