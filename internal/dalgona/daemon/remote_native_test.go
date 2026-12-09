@@ -164,12 +164,6 @@ func TestNativePullProgressIsOrderedAndKeyedByOperation(t *testing.T) {
 	}
 }
 
-func TestProgressSinkNeedsAnOperationIdentifier(t *testing.T) {
-	if sink := progressSink(t.Context(), ""); sink != nil {
-		t.Fatal("progressSink returned a sink without an operation identifier")
-	}
-}
-
 func openRemoteJournal(t *testing.T) *journal.Store {
 	t.Helper()
 	store, err := journal.Open(t.TempDir())

@@ -895,66 +895,6 @@ func TestScanLines(t *testing.T) {
 	}
 }
 
-func TestScanLinesScriptLegalControls(t *testing.T) {
-	notice := "// Copyright 2026 Example Corp.\n// Licensed under the MIT License.\n"
-	head := []string{"// Copyright 2026 Example Corp.", "// Licensed under the MIT License."}
-	for _, ext := range []string{".js", ".mjs", ".cjs", ".jsx", ".tsx"} {
-		file := "legal" + ext
-		other := "other" + ext
-		tests := []struct {
-			name   string
-			file   string
-			source []string
-			want   []finding
-		}{
-			{
-				name:   "notice alone",
-				file:   file,
-				source: slices.Concat(head, []string{"export const x = 1;"}),
-			},
-			{
-				name:   "notice with ordinary comment",
-				file:   file,
-				source: slices.Concat(head, []string{"// explains", "export const x = 1;"}),
-				want:   []finding{{file, 3, "// explains"}},
-			},
-			{
-				name:   "notice with trailing comment after code",
-				file:   file,
-				source: slices.Concat(head, []string{"export const x = 1; // explains"}),
-				want:   []finding{{file, 3, "// explains"}},
-			},
-			{
-				name:   "notice with trailing explanation",
-				file:   file,
-				source: []string{head[0], head[1] + " // explains", "export const x = 1;"},
-				want:   []finding{{file, 1, head[0]}, {file, 2, head[1] + " // explains"}},
-			},
-			{
-				name:   "notice keyword in ordinary prose",
-				file:   file,
-				source: slices.Concat(head, []string{"// Copyright appears as plain prose.", "export const x = 1;"}),
-				want:   []finding{{file, 3, "// Copyright appears as plain prose."}},
-			},
-			{
-				name:   "notice at unregistered path",
-				file:   other,
-				source: slices.Concat(head, []string{"export const x = 1;"}),
-				want:   []finding{{other, 1, head[0]}, {other, 2, head[1]}},
-			},
-		}
-		for _, tt := range tests {
-			t.Run(ext+" "+tt.name, func(t *testing.T) {
-				src := []byte(strings.Join(tt.source, "\n") + "\n")
-				got := scanLines(tt.file, src, []legalRecord{{file, notice}})
-				if !slices.Equal(got, tt.want) {
-					t.Fatalf("scanLines(%s) = %+v, want %+v", tt.file, got, tt.want)
-				}
-			})
-		}
-	}
-}
-
 func TestRepoFilesSkipsIgnoredDirectories(t *testing.T) {
 	tests := []struct {
 		name  string

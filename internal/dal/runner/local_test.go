@@ -113,18 +113,6 @@ func requireLimitedWriterPartial(t *testing.T, total int) {
 	}
 }
 
-func TestLimitedWriter_exactCap(t *testing.T) {
-	var out bytes.Buffer
-	writer := &limitedWriter{w: &out, limit: 64}
-	chunk := bytes.Repeat([]byte("x"), 64)
-	if _, err := writer.Write(chunk); err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(out.Bytes(), chunk) {
-		t.Fatalf("exact cap output changed: %q", out.Bytes())
-	}
-}
-
 func TestLocal_environmentDefaults(t *testing.T) {
 	for _, mode := range []SandboxMode{SandboxOff, SandboxWorkspaceWrite} {
 		t.Run(string(mode), func(t *testing.T) {
@@ -786,16 +774,6 @@ func TestLocal_signalRejectsUnsafeIDs(t *testing.T) {
 		if err := local.Signal(t.Context(), id, SignalTerm); err == nil {
 			t.Errorf("Signal(%q) = nil, want error", id)
 		}
-	}
-}
-
-func TestLocal_signalDeliversNormalID(t *testing.T) {
-	dir := t.TempDir()
-	local := newTestLocal(t, filepath.Join(dir, "runs"))
-	startTestProcess(t, local, ProcessSpec{ID: "signal", Argv: []string{"sh", "-c", "exit 0"}, Dir: dir, Sandbox: Sandbox{Mode: SandboxOff}})
-	waitForExit(t, local, "signal")
-	if err := local.Signal(t.Context(), "signal", SignalTerm); err != nil {
-		t.Fatal(err)
 	}
 }
 

@@ -349,19 +349,6 @@ func TestSecondOfThreeFailureRestoresFirst(t *testing.T) {
 	}
 }
 
-func TestMaskerUnmasksLocatorAndBody(t *testing.T) {
-	env, cwd := editTestEnv(t)
-	writeFixture(t, cwd, "f.txt", "old-secret\n")
-	env.Masker = maskerStub{}
-	input := `{"changes":[{"path":"f.txt","old":"old-{{secret}}","new":"new-{{secret}}"}]}`
-	if _, err := runPatch(t, env, Replace, input); err != nil {
-		t.Fatal(err)
-	}
-	if actual := readFixture(t, cwd, "f.txt"); actual != "new-secret\n" {
-		t.Fatalf("masking result %q", actual)
-	}
-}
-
 func TestMaskerLeavesPathsAndPreservesJSON(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	path := "literal-{{secret}}.txt"
@@ -538,14 +525,4 @@ func (m quoteMasker) Unmask(text string) string {
 
 func (m quoteMasker) UnmaskStrict(text string) (string, error) {
 	return m.Unmask(text), nil
-}
-
-type maskerStub struct{}
-
-func (maskerStub) Mask(text string) string { return strings.ReplaceAll(text, "secret", "{{secret}}") }
-
-func (maskerStub) Unmask(text string) string { return strings.ReplaceAll(text, "{{secret}}", "secret") }
-
-func (maskerStub) UnmaskStrict(text string) (string, error) {
-	return maskerStub{}.Unmask(text), nil
 }

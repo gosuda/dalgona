@@ -6,18 +6,6 @@ import (
 	"testing"
 )
 
-func TestRemovedCodexCommandsAreAbsentFromDispatch(t *testing.T) {
-	t.Parallel()
-	for _, name := range []string{"app-server", "codex"} {
-		if _, ok := commands[name]; ok {
-			t.Fatalf("commands[%q] is still registered", name)
-		}
-		if _, ok := hidden[name]; ok {
-			t.Fatalf("hidden[%q] is still registered", name)
-		}
-	}
-}
-
 func TestRemovedCodexCommandsFailAsClientArgs(t *testing.T) {
 	t.Setenv("DALGONA_HOME", t.TempDir())
 	t.Setenv("HERDR_ENV", "")

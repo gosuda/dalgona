@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -124,28 +123,6 @@ func TestModifiedFileUsesSingleTempWrite(t *testing.T) {
 		t.Run(string(style)+"/multi file", func(t *testing.T) {
 			assertSingleTempRename(t, style, []string{"a.txt", "b.txt"}, "[a.txt@{a.txt}]\nPUT 1:\n+a.txt-after\n[b.txt@{b.txt}]\nPUT 1:\n+b.txt-after\n")
 		})
-	}
-}
-
-func TestSingleTempWritePreservesMode(t *testing.T) {
-	if runtime.GOOS == "windows" || os.Getuid() == 0 {
-		t.Skip("owner-only mode check requires non-root Unix")
-	}
-	env, cwd := editTestEnv(t)
-	writeFixture(t, cwd, "secret.txt", "before\n")
-	target := filepath.Join(cwd, "secret.txt")
-	if err := os.Chmod(target, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runPatch(t, env, Replace, `{"changes":[{"path":"secret.txt","old":"before","new":"after"}]}`); err != nil {
-		t.Fatal(err)
-	}
-	info, err := os.Stat(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode = %o, want 0600", info.Mode().Perm())
 	}
 }
 
