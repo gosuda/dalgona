@@ -51,23 +51,23 @@ type harness struct {
 	changes    *Changes
 	useChanges bool
 	router     *input.Router
-	now       time.Time
-	size      image.Point
-	snap      state.Snapshot
-	calls     map[state.CallID]state.CallView
-	thread    state.ThreadKey
-	intents   []state.Intent
-	closed    int
-	navigated []state.ThreadKey
-	asking    bool
-	opened    []shell.Route
-	quotes    []string
-	docked    bool
-	announced []platform.Announcement
-	nodes     []input.SemanticNode
-	ax        *accesstest.Frame
-	dialogs   *fakeDialogs
-	outside   widgetTag
+	now        time.Time
+	size       image.Point
+	snap       state.Snapshot
+	calls      map[state.CallID]state.CallView
+	thread     state.ThreadKey
+	intents    []state.Intent
+	closed     int
+	navigated  []state.ThreadKey
+	asking     bool
+	opened     []shell.Route
+	quotes     []string
+	docked     bool
+	announced  []platform.Announcement
+	nodes      []input.SemanticNode
+	ax         *accesstest.Frame
+	dialogs    *fakeDialogs
+	outside    widgetTag
 }
 
 type widgetTag struct{ _ int }
