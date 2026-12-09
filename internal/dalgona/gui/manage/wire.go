@@ -2,8 +2,6 @@
 
 package manage
 
-import "encoding/json/jsontext"
-
 const (
 	methodOperationRead     = "dalgona/operation/read"
 	methodThreadList        = "thread/list"
@@ -17,12 +15,6 @@ const (
 	methodMCPConfigRead     = "dalgona/mcp/config/read"
 	methodMCPConfigWrite    = "dalgona/mcp/config/write"
 	methodMCPStatus         = "mcpServerStatus/list"
-	methodAuthProviders     = "dalgona/auth/providers"
-	methodAuthStart         = "dalgona/auth/start"
-	methodAuthSubmit        = "dalgona/auth/submit"
-	methodAuthStatus        = "dalgona/auth/status"
-	methodAuthCancel        = "dalgona/auth/cancel"
-	methodAuthLogout        = "dalgona/auth/logout"
 	methodWorkspaceOpen     = "dalgona/workspace/open"
 	methodWorkspaceClose    = "dalgona/workspace/close"
 	methodWorkspaceList     = "dalgona/workspace/list"
@@ -207,64 +199,6 @@ type (
 		Data          []mcpRuntime `json:"data"`
 		NextCursor    string       `json:"nextCursor,omitzero"`
 		ConfigVersion string       `json:"configVersion"`
-	}
-)
-
-type (
-	authTarget struct {
-		Kind     string `json:"kind"`
-		ID       string `json:"id,omitzero"`
-		Name     string `json:"name,omitzero"`
-		ThreadID string `json:"threadId,omitzero"`
-	}
-	authDescriptor struct {
-		Target            authTarget `json:"target"`
-		DisplayName       string     `json:"displayName"`
-		SignedIn          bool       `json:"signedIn"`
-		AccountLabel      string     `json:"accountLabel,omitzero"`
-		Flows             []string   `json:"flows"`
-		UnavailableReason string     `json:"unavailableReason,omitzero"`
-	}
-	authProviders struct {
-		Targets []authDescriptor `json:"targets"`
-	}
-	authChallenge struct {
-		Kind             string `json:"kind"`
-		AuthorizationURL string `json:"authorizationUrl,omitzero"`
-		VerificationURL  string `json:"verificationUrl,omitzero"`
-		UserCode         string `json:"userCode,omitzero"`
-		Prompt           string `json:"prompt,omitzero"`
-		ExpiresAt        string `json:"expiresAt"`
-	}
-	authStatus struct {
-		TransactionID string         `json:"transactionId"`
-		Target        authTarget     `json:"target"`
-		State         string         `json:"state"`
-		Challenge     *authChallenge `json:"challenge,omitzero"`
-		Error         jsontext.Value `json:"error,omitzero"`
-		ExpiresAt     string         `json:"expiresAt"`
-	}
-	authStartParams struct {
-		Target       authTarget `json:"target"`
-		Flow         string     `json:"flow"`
-		CallbackMode string     `json:"callbackMode,omitzero"`
-		OperationID  string     `json:"operationId"`
-	}
-	authResponse struct {
-		Kind  string `json:"kind"`
-		Value string `json:"value"`
-	}
-	authSubmitParams struct {
-		TransactionID string       `json:"transactionId"`
-		Response      authResponse `json:"response"`
-		OperationID   string       `json:"operationId"`
-	}
-	authTransaction struct {
-		TransactionID string `json:"transactionId"`
-	}
-	authLogoutParams struct {
-		Target      authTarget `json:"target"`
-		OperationID string     `json:"operationId"`
 	}
 )
 

@@ -108,7 +108,7 @@ func reportingRig(t *testing.T) *rig {
 	r := newRig(t)
 	r.connect(remoteEndpoint)
 	r.daemon.on(methodFailuresList, func(call) (any, error) { return failuresPage{}, nil })
-	r.daemon.on(methodAuthProviders, func(call) (any, error) { return authProviders{}, nil })
+	r.daemon.on(rpc.MethodAuthProviders, func(call) (any, error) { return rpc.AuthProvidersResponse{}, nil })
 	r.daemon.on(methodReportingRead, func(c call) (any, error) {
 		method := params[reportingReadParams](t, c).Method
 		return reportingState{Method: cmp.Or(method, "gh"), Available: true, ConsentText: "Send masked excerpts of " + cmp.Or(method, "gh") + " failures.", TextHash: "hash-" + cmp.Or(method, "gh"), Authorization: "ready"}, nil
@@ -181,7 +181,7 @@ func failuresRig(t *testing.T) *rig {
 	t.Helper()
 	r := newRig(t)
 	r.connect(localEndpoint, remoteEndpoint)
-	r.daemon.on(methodAuthProviders, func(call) (any, error) { return authProviders{}, nil })
+	r.daemon.on(rpc.MethodAuthProviders, func(call) (any, error) { return rpc.AuthProvidersResponse{}, nil })
 	r.daemon.on(methodReportingRead, func(call) (any, error) {
 		return reportingState{Method: "gh", Enabled: true, Available: true, Authorization: "ready"}, nil
 	})
@@ -208,7 +208,7 @@ func failuresRig(t *testing.T) *rig {
 
 func wantNoPublication(t *testing.T, r *rig) {
 	t.Helper()
-	for _, method := range []string{methodReportingEnable, methodReportingDisable, methodAuthStart} {
+	for _, method := range []string{methodReportingEnable, methodReportingDisable, rpc.MethodAuthStart} {
 		if n := len(r.daemon.sent(method)); n != 0 {
 			t.Fatalf("viewing or exporting a record sent %s %d times", method, n)
 		}
@@ -365,14 +365,14 @@ func TestFailedDisableStaysVisibleAndIsNotShownAsOff(t *testing.T) {
 	}
 }
 
-func reporterRig(t *testing.T, targets ...authDescriptor) *rig {
+func reporterRig(t *testing.T, targets ...rpc.AuthDescriptor) *rig {
 	t.Helper()
 	r := failuresRig(t)
 	p := r.panels.Failures
 	r.daemon.on(methodReportingRead, func(c call) (any, error) {
 		return reportingState{Method: cmp.Or(params[reportingReadParams](t, c).Method, "gh"), Available: true, Authorization: "required"}, nil
 	})
-	r.daemon.on(methodAuthProviders, func(call) (any, error) { return authProviders{Targets: targets}, nil })
+	r.daemon.on(rpc.MethodAuthProviders, func(call) (any, error) { return rpc.AuthProvidersResponse{Targets: targets}, nil })
 	r.mustHide("Reporter App sign-in")
 	r.click(p, "Report with app")
 	r.settle(p, &p.work)
@@ -382,24 +382,24 @@ func reporterRig(t *testing.T, targets ...authDescriptor) *rig {
 }
 
 var (
-	reporterApp   = authTarget{Kind: "reporter", ID: "failure-reporting"}
-	decoyProvider = authDescriptor{Target: authTarget{Kind: "provider", ID: "failure-reporting"}, DisplayName: "Decoy provider", Flows: []string{flowAPIKey}}
+	reporterApp   = rpc.AuthTarget{Kind: "reporter", ID: "failure-reporting"}
+	decoyProvider = rpc.AuthDescriptor{Target: rpc.AuthTarget{Kind: "provider", ID: "failure-reporting"}, DisplayName: "Decoy provider", Flows: []string{rpc.AuthFlowAPIKey}}
 )
 
 func TestReporterAppSignInBindsTheReporterTarget(t *testing.T) {
-	r := reporterRig(t, decoyProvider, authDescriptor{Target: reporterApp, DisplayName: "Reporter App", Flows: []string{flowDevice}})
+	r := reporterRig(t, decoyProvider, rpc.AuthDescriptor{Target: reporterApp, DisplayName: "Reporter App", Flows: []string{rpc.AuthFlowDeviceCode}})
 	p := r.panels.Failures
-	r.daemon.on(methodAuthStart, func(call) (any, error) {
-		return authStatus{TransactionID: "tx-1", Target: reporterApp, State: "failed"}, nil
+	r.daemon.on(rpc.MethodAuthStart, func(call) (any, error) {
+		return rpc.AuthStatus{TransactionID: "tx-1", Target: reporterApp, State: "failed"}, nil
 	})
 	r.mustHide("Sign in with API key")
 	r.click(p, "Sign in with Device code")
 	r.settle(p, &p.work)
-	starts := r.daemon.sent(methodAuthStart)
+	starts := r.daemon.sent(rpc.MethodAuthStart)
 	if len(starts) != 1 || starts[0].link.Endpoint != remoteEndpoint {
 		t.Fatalf("auth/start calls %+v; want one on builder", starts)
 	}
-	if got := params[authStartParams](t, starts[0]); got.Target != reporterApp || got.Flow != flowDevice || got.CallbackMode != "device" {
+	if got := params[rpc.AuthStartParams](t, starts[0]); got.Target != reporterApp || got.Flow != rpc.AuthFlowDeviceCode || got.CallbackMode != "device" {
 		t.Fatalf("auth/start %+v; want the reporter target with the device flow", got)
 	}
 }
@@ -408,14 +408,14 @@ func TestReporterAppSignInNeverFallsBackToAnotherTarget(t *testing.T) {
 	r := reporterRig(t, decoyProvider)
 	r.mustShow("The daemon offers no sign-in target for Reporter App.")
 	r.mustHide("Sign in with API key")
-	if n := len(r.daemon.sent(methodAuthStart)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodAuthStart)); n != 0 {
 		t.Fatalf("a missing reporter target started %d sign-ins", n)
 	}
 	p := r.panels.Failures
-	asked := len(r.daemon.sent(methodAuthProviders))
+	asked := len(r.daemon.sent(rpc.MethodAuthProviders))
 	r.settle(p, &p.work)
 	r.settle(p, &p.work)
-	if n := len(r.daemon.sent(methodAuthProviders)); n != asked {
+	if n := len(r.daemon.sent(rpc.MethodAuthProviders)); n != asked {
 		t.Fatalf("a missing reporter target asked for the providers %d more times", n-asked)
 	}
 }

@@ -9,6 +9,7 @@ import (
 
 	"gioui.org/layout"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -20,16 +21,12 @@ const openTimeout = 30 * time.Second
 
 var openURL = platform.OpenURL
 
-type providersReply struct {
-	Targets []authDescriptor `json:"targets"`
-}
-
 type loginPanel struct {
 	endpoint    client.EndpointID
 	thread      string
 	picker      endpointPicker
 	list        pending
-	targets     []authDescriptor
+	targets     []rpc.AuthDescriptor
 	loaded      bool
 	listErr     string
 	recheck     bool
@@ -57,7 +54,7 @@ type loginPanel struct {
 	openErr     string
 }
 
-func targetKey(t authTarget) string {
+func targetKey(t rpc.AuthTarget) string {
 	return t.Kind + "\x00" + t.ID + "\x00" + t.Name
 }
 
@@ -84,7 +81,7 @@ func (l *loginPanel) settle(s *scene) {
 
 func (l *loginPanel) reload(s *scene) {
 	l.listErr = ""
-	l.list.start(s, request{endpoint: l.endpoint, method: "dalgona/auth/providers", params: authProvidersParams{ThreadID: l.thread}})
+	l.list.start(s, request{endpoint: l.endpoint, method: rpc.MethodAuthProviders, params: rpc.AuthProvidersParams{ThreadID: l.thread}})
 }
 
 func (l *loginPanel) settleList(s *scene) {
@@ -92,7 +89,7 @@ func (l *loginPanel) settleList(s *scene) {
 	if !done {
 		return
 	}
-	reply, err := decodeCall[providersReply](v)
+	reply, err := decodeCall[rpc.AuthProvidersResponse](v)
 	if err != nil {
 		l.listErr = err.Error()
 		return
@@ -100,10 +97,10 @@ func (l *loginPanel) settleList(s *scene) {
 	l.targets, l.loaded, l.recheck = reply.Targets, true, false
 }
 
-func (l *loginPanel) chosen() (authDescriptor, bool) {
-	at := slices.IndexFunc(l.targets, func(d authDescriptor) bool { return targetKey(d.Target) == l.picked })
+func (l *loginPanel) chosen() (rpc.AuthDescriptor, bool) {
+	at := slices.IndexFunc(l.targets, func(d rpc.AuthDescriptor) bool { return targetKey(d.Target) == l.picked })
 	if at < 0 {
-		return authDescriptor{}, false
+		return rpc.AuthDescriptor{}, false
 	}
 	return l.targets[at], true
 }
@@ -113,15 +110,15 @@ func (l *loginPanel) local(v *state.View) bool {
 	return ep.Kind == client.EndpointLocal
 }
 
-func (l *loginPanel) offered(v *state.View, d authDescriptor) []string {
+func (l *loginPanel) offered(v *state.View, d rpc.AuthDescriptor) []string {
 	local := l.local(v)
 	return slices.DeleteFunc(slices.Clone(d.Flows), func(flow string) bool {
 		_, known := flowLabels[flow]
-		return !known || flow == flowBrowser && !local
+		return !known || flow == rpc.AuthFlowBrowserCallback && !local
 	})
 }
 
-func (l *loginPanel) currentFlow(v *state.View, d authDescriptor) string {
+func (l *loginPanel) currentFlow(v *state.View, d rpc.AuthDescriptor) string {
 	flows := l.offered(v, d)
 	if slices.Contains(flows, l.flowName) {
 		return l.flowName
@@ -173,14 +170,14 @@ func (l *loginPanel) finish(s *scene) {
 	l.handled = true
 	d, _ := l.chosen()
 	switch l.flow.status.State {
-	case authSucceeded:
+	case rpc.AuthStateSucceeded:
 		l.done = "Logged in to " + d.DisplayName + "."
 		l.key.clear()
 		l.paste.clear()
 		s.announce(platform.AnnounceCompletion, l.done)
 		s.env.Submit(state.RefreshEndpoint{Endpoint: l.endpoint})
 		l.reload(s)
-	case authCancelled, authExpired:
+	case rpc.AuthStateCancelled, rpc.AuthStateExpired:
 		l.key.clear()
 		l.paste.clear()
 	}
@@ -228,7 +225,7 @@ func (l *loginPanel) buttons(gtx layout.Context, s *scene) {
 	}
 	if l.cancel.Clicked(gtx) && l.flow.live() {
 		l.flow.abandon(s.out, &l.orphans)
-		l.flow.status.State, l.handled = authCancelled, false
+		l.flow.status.State, l.handled = rpc.AuthStateCancelled, false
 	}
 	if l.logout.run.Clicked(gtx) && !l.logout.call.running() {
 		l.signOut(s)
@@ -252,7 +249,7 @@ func (l *loginPanel) login(s *scene) {
 		return
 	}
 	flow := l.currentFlow(s.env.View, d)
-	if flow != flowAPIKey {
+	if flow != rpc.AuthFlowAPIKey {
 		if !l.flow.live() {
 			l.start(s, d, flow)
 		}
@@ -263,11 +260,11 @@ func (l *loginPanel) login(s *scene) {
 		l.key.fault = problem
 		return
 	}
-	if l.flow.live() && l.flow.flow == flowAPIKey && l.flow.status.State == authAwaiting {
-		l.flow.send(s, authResponse{Kind: flowAPIKey, Value: key})
+	if l.flow.live() && l.flow.flow == rpc.AuthFlowAPIKey && l.flow.status.State == rpc.AuthStateAwaitingInput {
+		l.flow.send(s, rpc.AuthResponse{Kind: rpc.AuthResponseAPIKey, Value: key})
 		return
 	}
-	l.start(s, d, flowAPIKey)
+	l.start(s, d, rpc.AuthFlowAPIKey)
 	l.flow.key = key
 }
 
@@ -281,14 +278,14 @@ func keyProblem(key string) string {
 	return ""
 }
 
-func (l *loginPanel) start(s *scene, d authDescriptor, flow string) {
+func (l *loginPanel) start(s *scene, d rpc.AuthDescriptor, flow string) {
 	l.done, l.handled, l.openErr, l.rechecked = "", false, "", false
 	l.flow.begin(s, l.endpoint, d.Target, flow)
 }
 
 func (l *loginPanel) sendPaste(s *scene) {
 	value := l.paste.text()
-	if !l.flow.live() || l.flow.flow != flowManual || l.flow.id == "" || l.blocked() {
+	if !l.flow.live() || l.flow.flow != rpc.AuthFlowManualCode || l.flow.id == "" || l.blocked() {
 		return
 	}
 	if err := pastePolicy.Check(value); err != nil {
@@ -299,7 +296,7 @@ func (l *loginPanel) sendPaste(s *scene) {
 		l.paste.fault = "Paste the redirect URL or the authorization code."
 		return
 	}
-	l.flow.send(s, authResponse{Kind: pasteKind(value), Value: value})
+	l.flow.send(s, rpc.AuthResponse{Kind: pasteKind(value), Value: value})
 }
 
 func (l *loginPanel) signOut(s *scene) {
@@ -309,7 +306,7 @@ func (l *loginPanel) signOut(s *scene) {
 	}
 	l.done = ""
 	l.logout.failed = "Unable to log out: "
-	l.logout.start(s, request{endpoint: l.endpoint, method: "dalgona/auth/logout", params: authTargetParams{Target: d.Target}})
+	l.logout.start(s, request{endpoint: l.endpoint, method: rpc.MethodAuthLogout, params: rpc.AuthTargetParams{Target: d.Target}})
 }
 
 func (l *loginPanel) links(gtx layout.Context) {

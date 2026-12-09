@@ -422,7 +422,7 @@ func (s *Servers) updateRowEdits(gtx layout.Context, b binding, servers []mcpSer
 func (s *Servers) updateRowSignIn(gtx layout.Context, b binding, servers []mcpServer) {
 	if at := s.signIns.picked(gtx, len(servers)); at >= 0 {
 		s.authFor = servers[at].Name
-		s.auth.bind(authTarget{Kind: "mcp", Name: servers[at].Name, ThreadID: s.target.Thread}, servers[at].Name)
+		s.auth.bind(rpc.AuthTarget{Kind: rpc.AuthKindMCP, Name: servers[at].Name, ThreadID: s.target.Thread}, servers[at].Name)
 		s.auth.load(s.hub, &s.work, b, s.target.Thread)
 	}
 }

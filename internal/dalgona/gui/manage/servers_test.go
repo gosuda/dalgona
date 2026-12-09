@@ -239,7 +239,7 @@ func checkPreserved(t *testing.T, i int, key string, v mcpEnvValue) {
 
 func checkProviders(t *testing.T, r *rig) {
 	t.Helper()
-	providers := r.daemon.sent(methodAuthProviders)
+	providers := r.daemon.sent(rpc.MethodAuthProviders)
 	if len(providers) != 1 || params[threadOnly](t, providers[0]).ThreadID != "t1" {
 		t.Fatalf("auth/providers calls %+v; want one for thread t1", providers)
 	}
@@ -250,8 +250,8 @@ func checkAuthStart(t *testing.T, start []call) {
 	if len(start) != 1 || start[0].link.Endpoint != remoteEndpoint {
 		t.Fatalf("auth/start calls %+v; want one on builder", start)
 	}
-	got := params[authStartParams](t, start[0])
-	if got.Target != zetaTarget() || got.Flow != flowManual || got.CallbackMode != "manualPaste" || got.OperationID == "" {
+	got := params[rpc.AuthStartParams](t, start[0])
+	if got.Target != zetaTarget() || got.Flow != rpc.AuthFlowManualCode || got.CallbackMode != "manualPaste" || got.OperationID == "" {
 		t.Fatalf("auth/start params %+v; want the exact MCP target, manualCode, manualPaste, and an operation id", got)
 	}
 }
@@ -261,8 +261,8 @@ func checkAuthSubmit(t *testing.T, submit []call) {
 	if len(submit) != 1 {
 		t.Fatalf("auth/submit sent %d times, want 1", len(submit))
 	}
-	sp := params[authSubmitParams](t, submit[0])
-	if sp.TransactionID != "tx-1" || sp.Response != (authResponse{Kind: "authorizationCode", Value: "code-123"}) || sp.OperationID == "" {
+	sp := params[rpc.AuthSubmitParams](t, submit[0])
+	if sp.TransactionID != "tx-1" || sp.Response != (rpc.AuthResponse{Kind: "authorizationCode", Value: "code-123"}) || sp.OperationID == "" {
 		t.Fatalf("auth/submit params %+v; want tx-1 and the exact authorization code", sp)
 	}
 }
@@ -274,13 +274,13 @@ func signInFixture() *mcpFixture {
 	}}}}
 }
 
-func zetaTarget() authTarget { return authTarget{Kind: "mcp", Name: "zeta", ThreadID: "t1"} }
+func zetaTarget() rpc.AuthTarget { return rpc.AuthTarget{Kind: "mcp", Name: "zeta", ThreadID: "t1"} }
 
 func (r *rig) mcpProviders(signedIn func() bool) {
-	r.daemon.onAt(remoteEndpoint, methodAuthProviders, func(call) (any, error) {
-		return authProviders{Targets: []authDescriptor{
-			{Target: authTarget{Kind: "provider", ID: "zeta"}, DisplayName: "Provider zeta", Flows: []string{flowAPIKey}},
-			{Target: zetaTarget(), DisplayName: "zeta", SignedIn: signedIn(), AccountLabel: "ops@example", Flows: []string{flowBrowser, flowManual, flowDevice}},
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthProviders, func(call) (any, error) {
+		return rpc.AuthProvidersResponse{Targets: []rpc.AuthDescriptor{
+			{Target: rpc.AuthTarget{Kind: "provider", ID: "zeta"}, DisplayName: "Provider zeta", Flows: []string{rpc.AuthFlowAPIKey}},
+			{Target: zetaTarget(), DisplayName: "zeta", SignedIn: signedIn(), AccountLabel: "ops@example", Flows: []string{rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode, rpc.AuthFlowDeviceCode}},
 		}}, nil
 	})
 }
@@ -290,15 +290,15 @@ func TestServerSignInUsesTheExactMCPTargetAndAReachableFlow(t *testing.T) {
 	r.mustShow("Authentication required.")
 	done := false
 	r.mcpProviders(func() bool { return done })
-	r.daemon.onAt(remoteEndpoint, methodAuthStart, func(call) (any, error) {
-		return authStatus{TransactionID: "tx-1", Target: zetaTarget(), State: "waiting", Challenge: &authChallenge{Kind: "manual", AuthorizationURL: "https://idp.example/authorize"}}, nil
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthStart, func(call) (any, error) {
+		return rpc.AuthStatus{TransactionID: "tx-1", Target: zetaTarget(), State: "waiting", Challenge: &rpc.AuthChallenge{Kind: "manual", AuthorizationURL: "https://idp.example/authorize"}}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodAuthStatus, func(call) (any, error) {
-		return authStatus{TransactionID: "tx-1", Target: zetaTarget(), State: "awaitingInput", Challenge: &authChallenge{Kind: "manual", AuthorizationURL: "https://idp.example/authorize"}}, nil
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthStatus, func(call) (any, error) {
+		return rpc.AuthStatus{TransactionID: "tx-1", Target: zetaTarget(), State: "awaitingInput", Challenge: &rpc.AuthChallenge{Kind: "manual", AuthorizationURL: "https://idp.example/authorize"}}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodAuthSubmit, func(call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthSubmit, func(call) (any, error) {
 		done = true
-		return authStatus{TransactionID: "tx-1", Target: zetaTarget(), State: "succeeded"}, nil
+		return rpc.AuthStatus{TransactionID: "tx-1", Target: zetaTarget(), State: "succeeded"}, nil
 	})
 	r.click(p, "Sign-in for zeta")
 	r.settle(p, &p.work)
@@ -307,16 +307,16 @@ func TestServerSignInUsesTheExactMCPTargetAndAReachableFlow(t *testing.T) {
 	r.mustHide("Sign in with Browser sign-in")
 	r.click(p, "Sign in with Paste the redirect or code")
 	r.settle(p, &p.work)
-	checkAuthStart(t, r.daemon.sent(methodAuthStart))
+	checkAuthStart(t, r.daemon.sent(rpc.MethodAuthStart))
 	r.mustShow("https://idp.example/authorize")
 	r.typeInto(p, "Redirect URL or authorization code", "code-123")
 	r.click(p, "Submit Redirect URL or authorization code")
 	r.settle(p, &p.work)
-	checkAuthSubmit(t, r.daemon.sent(methodAuthSubmit))
+	checkAuthSubmit(t, r.daemon.sent(rpc.MethodAuthSubmit))
 	if p.auth.input.text() != "" {
 		t.Fatal("the code field must clear when the flow ends")
 	}
-	if n := len(r.daemon.sent(methodAuthProviders)); n != 2 {
+	if n := len(r.daemon.sent(rpc.MethodAuthProviders)); n != 2 {
 		t.Fatalf("success must reload the sign-in state once; providers read %d times", n)
 	}
 	r.mustShow("zeta: signed in as ops@example.")
@@ -325,10 +325,10 @@ func TestServerSignInUsesTheExactMCPTargetAndAReachableFlow(t *testing.T) {
 func TestServerSignInCancelSendsTheTransaction(t *testing.T) {
 	r, p := serversRig(t, signInFixture())
 	r.mcpProviders(func() bool { return false })
-	r.daemon.onAt(remoteEndpoint, methodAuthStart, func(call) (any, error) {
-		return authStatus{TransactionID: "tx-7", Target: zetaTarget(), State: "awaitingInput", Challenge: &authChallenge{Kind: "manual"}}, nil
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthStart, func(call) (any, error) {
+		return rpc.AuthStatus{TransactionID: "tx-7", Target: zetaTarget(), State: "awaitingInput", Challenge: &rpc.AuthChallenge{Kind: "manual"}}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodAuthCancel, func(call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthCancel, func(call) (any, error) {
 		return struct {
 			Status string `json:"status"`
 		}{Status: "cancelled"}, nil
@@ -339,12 +339,12 @@ func TestServerSignInCancelSendsTheTransaction(t *testing.T) {
 	r.settle(p, &p.work)
 	r.click(p, "Cancel sign-in")
 	r.settle(p, &p.work)
-	cancels := r.daemon.sent(methodAuthCancel)
-	if len(cancels) != 1 || cancels[0].link.Endpoint != remoteEndpoint || params[authTransaction](t, cancels[0]).TransactionID != "tx-7" {
+	cancels := r.daemon.sent(rpc.MethodAuthCancel)
+	if len(cancels) != 1 || cancels[0].link.Endpoint != remoteEndpoint || params[rpc.AuthTransactionParams](t, cancels[0]).TransactionID != "tx-7" {
 		t.Fatalf("auth/cancel calls %+v; want tx-7 on builder", cancels)
 	}
 	r.mustShow("Sign-in cancelled; no credential changed.")
-	if n := len(r.daemon.sent(methodAuthSubmit)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodAuthSubmit)); n != 0 {
 		t.Fatalf("a cancelled sign-in submitted %d responses", n)
 	}
 }
@@ -352,8 +352,8 @@ func TestServerSignInCancelSendsTheTransaction(t *testing.T) {
 func TestServersPointOneActionWithTheEditorAndASignInOpen(t *testing.T) {
 	r, p := serversRig(t, signInFixture())
 	r.mcpProviders(func() bool { return false })
-	r.daemon.onAt(remoteEndpoint, methodAuthStart, func(call) (any, error) {
-		return authStatus{TransactionID: "tx-7", Target: zetaTarget(), State: "awaitingInput", Challenge: &authChallenge{Kind: "manual"}}, nil
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthStart, func(call) (any, error) {
+		return rpc.AuthStatus{TransactionID: "tx-7", Target: zetaTarget(), State: "awaitingInput", Challenge: &rpc.AuthChallenge{Kind: "manual"}}, nil
 	})
 	r.click(p, "Add user server")
 	r.click(p, "Sign-in for zeta")

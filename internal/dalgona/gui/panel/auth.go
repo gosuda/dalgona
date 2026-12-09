@@ -16,100 +16,35 @@ import (
 )
 
 const (
-	flowAPIKey    = "apiKey"
-	flowBrowser   = "browserCallback"
-	flowManual    = "manualCode"
-	flowDevice    = "deviceCode"
-	flowCursor    = "cursorDeepLink"
-	apiKeyLimit   = 4096
-	pastedLimit   = 16384
-	pollEvery     = time.Second
-	authSucceeded = "succeeded"
-	authFailed    = "failed"
-	authCancelled = "cancelled"
-	authExpired   = "expired"
-	authAwaiting  = "awaitingInput"
+	apiKeyLimit = 4096
+	pastedLimit = 16384
+	pollEvery   = time.Second
 )
 
 var (
-	callbackModes = map[string]string{flowBrowser: "backendLoopback", flowManual: "manualPaste", flowDevice: "device"}
-	flowLabels    = map[string]string{
-		flowAPIKey: "API key", flowBrowser: "Sign in with the browser", flowManual: "Sign in and paste the code",
-		flowDevice: "Device code", flowCursor: "Cursor app",
+	callbackModes = map[string]string{
+		rpc.AuthFlowBrowserCallback: rpc.AuthCallbackLoopback,
+		rpc.AuthFlowManualCode:      rpc.AuthCallbackManual,
+		rpc.AuthFlowDeviceCode:      rpc.AuthCallbackDevice,
+	}
+	flowLabels = map[string]string{
+		rpc.AuthFlowAPIKey:          "API key",
+		rpc.AuthFlowBrowserCallback: "Sign in with the browser",
+		rpc.AuthFlowManualCode:      "Sign in and paste the code",
+		rpc.AuthFlowDeviceCode:      "Device code",
+		rpc.AuthFlowCursorDeepLink:  "Cursor app",
 	}
 	keyPolicy   = textinput.Policy{Lines: textinput.SingleLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: apiKeyLimit}}
 	pastePolicy = textinput.Policy{Lines: textinput.SingleLine, Limit: textinput.Limit{Unit: textinput.Bytes, Max: pastedLimit}}
 )
 
-type authTarget struct {
-	Kind     string `json:"kind"`
-	ID       string `json:"id,omitzero"`
-	Name     string `json:"name,omitzero"`
-	ThreadID string `json:"threadId,omitzero"`
-}
-
-type authDescriptor struct {
-	Target            authTarget `json:"target"`
-	DisplayName       string     `json:"displayName"`
-	SignedIn          bool       `json:"signedIn"`
-	AccountLabel      string     `json:"accountLabel"`
-	Flows             []string   `json:"flows"`
-	UnavailableReason string     `json:"unavailableReason"`
-}
-
-type authChallenge struct {
-	Kind             string `json:"kind"`
-	AuthorizationURL string `json:"authorizationUrl"`
-	VerificationURL  string `json:"verificationUrl"`
-	UserCode         string `json:"userCode"`
-	Prompt           string `json:"prompt"`
-	ExpiresAt        string `json:"expiresAt"`
-}
-
-type authStatus struct {
-	TransactionID string         `json:"transactionId"`
-	Target        authTarget     `json:"target"`
-	State         string         `json:"state"`
-	Challenge     *authChallenge `json:"challenge"`
-	Error         string         `json:"error"`
-	ExpiresAt     string         `json:"expiresAt"`
-}
-
-type authStartParams struct {
-	Target       authTarget `json:"target"`
-	Flow         string     `json:"flow"`
-	CallbackMode string     `json:"callbackMode,omitzero"`
-}
-
-type authResponse struct {
-	Kind  string `json:"kind"`
-	Value string `json:"value"`
-}
-
-type authSubmitParams struct {
-	TransactionID string       `json:"transactionId"`
-	Response      authResponse `json:"response"`
-}
-
-type authTransactionParams struct {
-	TransactionID string `json:"transactionId"`
-}
-
-type authTargetParams struct {
-	Target authTarget `json:"target"`
-}
-
-type authProvidersParams struct {
-	ThreadID string `json:"threadId,omitzero"`
-}
-
 func liveAuth(state string) bool {
-	return state == authAwaiting || state == "waiting" || state == "exchanging"
+	return state == rpc.AuthStateAwaitingInput || state == rpc.AuthStateWaiting || state == rpc.AuthStateExchanging
 }
 
 type authFlow struct {
 	endpoint   client.EndpointID
-	target     authTarget
+	target     rpc.AuthTarget
 	flow       string
 	key        string
 	start      pending
@@ -117,7 +52,7 @@ type authFlow struct {
 	poll       pending
 	id         string
 	generation client.Generation
-	status     authStatus
+	status     rpc.AuthStatus
 	began      bool
 	ended      bool
 	uncertain  bool
@@ -125,11 +60,11 @@ type authFlow struct {
 	nextPoll   time.Time
 }
 
-func (f *authFlow) begin(s *scene, endpoint client.EndpointID, target authTarget, flow string) {
+func (f *authFlow) begin(s *scene, endpoint client.EndpointID, target rpc.AuthTarget, flow string) {
 	*f = authFlow{endpoint: endpoint, target: target, flow: flow, began: true}
 	f.start.start(s, request{
-		endpoint: endpoint, method: "dalgona/auth/start", operation: true,
-		params: authStartParams{Target: target, Flow: flow, CallbackMode: callbackModes[flow]},
+		endpoint: endpoint, method: rpc.MethodAuthStart, operation: true,
+		params: rpc.AuthStartParams{Target: target, Flow: flow, CallbackMode: callbackModes[flow]},
 	})
 }
 
@@ -141,11 +76,11 @@ func (f *authFlow) update(gtx layout.Context, s *scene) {
 	f.settleStart(s)
 	f.settleSubmit(s)
 	f.settlePoll(s)
-	if !f.live() || f.id == "" || f.status.State == authAwaiting {
+	if !f.live() || f.id == "" || f.status.State == rpc.AuthStateAwaitingInput {
 		return
 	}
 	if !f.poll.running() && !gtx.Now.Before(f.nextPoll) {
-		f.poll.start(s, request{endpoint: f.endpoint, method: "dalgona/auth/status", params: authTransactionParams{TransactionID: f.id}})
+		f.poll.start(s, request{endpoint: f.endpoint, method: rpc.MethodAuthStatus, params: rpc.AuthTransactionParams{TransactionID: f.id}})
 	}
 	if f.nextPoll.IsZero() || !gtx.Now.Before(f.nextPoll) {
 		f.nextPoll = gtx.Now.Add(pollEvery)
@@ -161,24 +96,24 @@ func (f *authFlow) settleStart(s *scene) {
 	if !done {
 		return
 	}
-	status, err := decodeCall[authStatus](v)
+	status, err := decodeCall[rpc.AuthStatus](v)
 	if err != nil {
 		f.ended, f.fault = true, err.Error()
 		return
 	}
 	f.id, f.generation = status.TransactionID, v.Generation
 	f.apply(status)
-	if f.flow == flowAPIKey && status.State == authAwaiting && f.key != "" {
-		f.send(s, authResponse{Kind: flowAPIKey, Value: f.key})
+	if f.flow == rpc.AuthFlowAPIKey && status.State == rpc.AuthStateAwaitingInput && f.key != "" {
+		f.send(s, rpc.AuthResponse{Kind: rpc.AuthResponseAPIKey, Value: f.key})
 		f.key = ""
 	}
 }
 
-func (f *authFlow) send(s *scene, response authResponse) {
+func (f *authFlow) send(s *scene, response rpc.AuthResponse) {
 	f.fault = ""
 	f.submit.start(s, request{
-		endpoint: f.endpoint, method: "dalgona/auth/submit", operation: true,
-		params: authSubmitParams{TransactionID: f.id, Response: response},
+		endpoint: f.endpoint, method: rpc.MethodAuthSubmit, operation: true,
+		params: rpc.AuthSubmitParams{TransactionID: f.id, Response: response},
 	})
 }
 
@@ -190,7 +125,7 @@ func (f *authFlow) settleSubmit(s *scene) {
 	if !done {
 		return
 	}
-	status, err := decodeCall[authStatus](v)
+	status, err := decodeCall[rpc.AuthStatus](v)
 	if err != nil {
 		f.fault = err.Error()
 		if data, coded := rpc.ErrorDataOf(err); coded && data.Kind == rpc.ErrorExpired {
@@ -210,7 +145,7 @@ func (f *authFlow) settlePoll(s *scene) {
 		f.ended, f.fault = true, "The connection to the endpoint changed, so this sign-in ended. Start it again."
 		return
 	}
-	status, err := decodeCall[authStatus](v)
+	status, err := decodeCall[rpc.AuthStatus](v)
 	if err != nil {
 		f.ended, f.fault = true, err.Error()
 		return
@@ -220,7 +155,7 @@ func (f *authFlow) settlePoll(s *scene) {
 	}
 }
 
-func (f *authFlow) apply(status authStatus) {
+func (f *authFlow) apply(status rpc.AuthStatus) {
 	f.status = status
 	if !liveAuth(status.State) {
 		f.ended = true
@@ -228,7 +163,7 @@ func (f *authFlow) apply(status authStatus) {
 }
 
 func (f *authFlow) succeeded() bool {
-	return f.ended && f.status.State == authSucceeded
+	return f.ended && f.status.State == rpc.AuthStateSucceeded
 }
 
 func (f *authFlow) abandon(out *[]state.Intent, orphans *[]orphan) {
@@ -252,7 +187,7 @@ type orphan struct {
 
 func cancelTransaction(out *[]state.Intent, endpoint client.EndpointID, id string) orphan {
 	call := pending{id: mint()}
-	*out = append(*out, state.Call{ID: call.id, Endpoint: endpoint, Method: "dalgona/auth/cancel", Params: authTransactionParams{TransactionID: id}})
+	*out = append(*out, state.Call{ID: call.id, Endpoint: endpoint, Method: rpc.MethodAuthCancel, Params: rpc.AuthTransactionParams{TransactionID: id}})
 	return orphan{call: call, endpoint: endpoint}
 }
 
@@ -269,7 +204,7 @@ func settleOrphans(s *scene, orphans []orphan) []orphan {
 			kept = append(kept, o)
 			continue
 		}
-		if status, err := decodeCall[authStatus](v); o.start && err == nil && liveAuth(status.State) {
+		if status, err := decodeCall[rpc.AuthStatus](v); o.start && err == nil && liveAuth(status.State) {
 			follow = append(follow, cancelTransaction(s.out, o.endpoint, status.TransactionID))
 		}
 	}
@@ -286,7 +221,7 @@ func expiry(at string) string {
 
 func pasteKind(value string) string {
 	if strings.Contains(value, "://") {
-		return "redirectUrl"
+		return rpc.AuthResponseRedirectURL
 	}
-	return "authorizationCode"
+	return rpc.AuthResponseAuthorizationCode
 }

@@ -345,7 +345,7 @@ func (f *Failures) updateReportAuth(gtx layout.Context, env scene, b binding, r 
 		return
 	}
 	if r.auth.target.ID != reporterTarget {
-		r.auth.bind(authTarget{Kind: "reporter", ID: reporterTarget}, "Reporter App")
+		r.auth.bind(rpc.AuthTarget{Kind: rpc.AuthKindReporter, ID: reporterTarget}, "Reporter App")
 	}
 	ep, _ := endpointView(env.View, f.endpoint)
 	r.auth.update(gtx, authWork{hub: f.hub, work: &f.work, view: env.View, bind: b, frame: &f.frame}, ep.Kind)

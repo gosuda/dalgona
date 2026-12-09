@@ -347,16 +347,16 @@ func TestExpiredWorkspaceReopensWithAFreshGrant(t *testing.T) {
 func TestCancelledSignInResolvesThroughAuthoritativeStatus(t *testing.T) {
 	r, p := serversRig(t, signInFixture())
 	r.mcpProviders(func() bool { return false })
-	r.daemon.onAt(remoteEndpoint, methodAuthStart, func(call) (any, error) {
-		return authStatus{TransactionID: "tx-7", Target: zetaTarget(), State: "awaitingInput", Challenge: &authChallenge{Kind: "manual"}}, nil
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthStart, func(call) (any, error) {
+		return rpc.AuthStatus{TransactionID: "tx-7", Target: zetaTarget(), State: "awaitingInput", Challenge: &rpc.AuthChallenge{Kind: "manual"}}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodAuthCancel, func(call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthCancel, func(call) (any, error) {
 		return struct {
 			Status string `json:"status"`
 		}{Status: "completed"}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodAuthStatus, func(call) (any, error) {
-		return authStatus{TransactionID: "tx-7", Target: zetaTarget(), State: "failed"}, nil
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthStatus, func(call) (any, error) {
+		return rpc.AuthStatus{TransactionID: "tx-7", Target: zetaTarget(), State: "failed"}, nil
 	})
 	r.click(p, "Sign-in for zeta")
 	r.settle(p, &p.work)
@@ -369,7 +369,7 @@ func TestCancelledSignInResolvesThroughAuthoritativeStatus(t *testing.T) {
 		t.Fatalf("a cancelled sign-in kept %q; the fields must clear", got)
 	}
 	r.mustShow("Sign-in failed")
-	if n := len(r.daemon.sent(methodAuthSubmit)); n != 0 {
+	if n := len(r.daemon.sent(rpc.MethodAuthSubmit)); n != 0 {
 		t.Fatalf("a cancelled sign-in submitted %d responses", n)
 	}
 }
@@ -380,8 +380,8 @@ func TestBrowserOpensOncePerAuthorizationChallenge(t *testing.T) {
 	r.hub.deps.Browse = func(string) error { browsed++; return nil }
 	b := bind(r.owner.View(), remoteEndpoint)
 	p.auth.bind(zetaTarget(), "zeta")
-	p.auth.flow = flowBrowser
-	st := authStatus{TransactionID: "tx-b", Target: zetaTarget(), State: "awaitingInput", Challenge: &authChallenge{Kind: "browserCallback", AuthorizationURL: "https://idp.example/device"}}
+	p.auth.flow = rpc.AuthFlowBrowserCallback
+	st := rpc.AuthStatus{TransactionID: "tx-b", Target: zetaTarget(), State: "awaitingInput", Challenge: &rpc.AuthChallenge{Kind: "browserCallback", AuthorizationURL: "https://idp.example/device"}}
 	p.auth.accept(r.hub, &p.work, b, st)
 	p.auth.accept(r.hub, &p.work, b, st)
 	if browsed != 1 {
@@ -488,12 +488,12 @@ func TestManualCodeSubmitAllowedWhileWaiting(t *testing.T) {
 	r, p := serversRig(t, signInFixture())
 	done := false
 	r.mcpProviders(func() bool { return done })
-	r.daemon.onAt(remoteEndpoint, methodAuthStart, func(call) (any, error) {
-		return authStatus{TransactionID: "tx-1", Target: zetaTarget(), State: "waiting", Challenge: &authChallenge{Kind: "manual"}}, nil
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthStart, func(call) (any, error) {
+		return rpc.AuthStatus{TransactionID: "tx-1", Target: zetaTarget(), State: "waiting", Challenge: &rpc.AuthChallenge{Kind: "manual"}}, nil
 	})
-	r.daemon.onAt(remoteEndpoint, methodAuthSubmit, func(call) (any, error) {
+	r.daemon.onAt(remoteEndpoint, rpc.MethodAuthSubmit, func(call) (any, error) {
 		done = true
-		return authStatus{TransactionID: "tx-1", Target: zetaTarget(), State: "succeeded"}, nil
+		return rpc.AuthStatus{TransactionID: "tx-1", Target: zetaTarget(), State: "succeeded"}, nil
 	})
 	r.click(p, "Sign-in for zeta")
 	r.settle(p, &p.work)
@@ -509,7 +509,7 @@ func TestManualCodeSubmitAllowedWhileWaiting(t *testing.T) {
 	r.click(p, "Submit Redirect URL or authorization code")
 	eventually(t, "the code is submitted", func() bool {
 		r.frame(p)
-		return len(r.daemon.sent(methodAuthSubmit)) == 1
+		return len(r.daemon.sent(rpc.MethodAuthSubmit)) == 1
 	})
-	checkAuthSubmit(t, r.daemon.sent(methodAuthSubmit))
+	checkAuthSubmit(t, r.daemon.sent(rpc.MethodAuthSubmit))
 }

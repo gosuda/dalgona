@@ -147,7 +147,7 @@ func TestWantReadAccessPreservesReadersAndFinalStates(t *testing.T) {
 }
 
 func TestSubmittableGatesManualCodeWaiting(t *testing.T) {
-	a := &authFlow{flow: flowManual, status: &authStatus{State: "waiting"}}
+	a := &authFlow{flow: rpc.AuthFlowManualCode, status: &rpc.AuthStatus{State: "waiting"}}
 	if !a.submittable() {
 		t.Fatal("manual-code login in waiting refuses submission")
 	}
@@ -155,7 +155,7 @@ func TestSubmittableGatesManualCodeWaiting(t *testing.T) {
 	if !a.submittable() {
 		t.Fatal("manual-code login in awaitingInput refuses submission")
 	}
-	a.flow, a.status.State = flowAPIKey, "waiting"
+	a.flow, a.status.State = rpc.AuthFlowAPIKey, "waiting"
 	if a.submittable() {
 		t.Fatal("API-key login in waiting allows submission")
 	}
@@ -163,7 +163,7 @@ func TestSubmittableGatesManualCodeWaiting(t *testing.T) {
 	if !a.submittable() {
 		t.Fatal("API-key login in awaitingInput refuses submission")
 	}
-	a.flow = flowBrowser
+	a.flow = rpc.AuthFlowBrowserCallback
 	if a.submittable() {
 		t.Fatal("browser login allows submission")
 	}

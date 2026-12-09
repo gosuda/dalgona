@@ -18,14 +18,14 @@ import (
 )
 
 var (
-	openaiTarget = authTarget{Kind: "provider", ID: "openai"}
-	chatTarget   = authTarget{Kind: "provider", ID: "chatgpt"}
+	openaiTarget = rpc.AuthTarget{Kind: "provider", ID: "openai"}
+	chatTarget   = rpc.AuthTarget{Kind: "provider", ID: "chatgpt"}
 )
 
-func providers() providersReply {
-	return providersReply{Targets: []authDescriptor{
-		{Target: openaiTarget, DisplayName: "OpenAI", Flows: []string{flowAPIKey}},
-		{Target: chatTarget, DisplayName: "ChatGPT", SignedIn: true, AccountLabel: "me@example.com", Flows: []string{flowBrowser, flowManual, flowDevice}},
+func providers() rpc.AuthProvidersResponse {
+	return rpc.AuthProvidersResponse{Targets: []rpc.AuthDescriptor{
+		{Target: openaiTarget, DisplayName: "OpenAI", Flows: []string{rpc.AuthFlowAPIKey}},
+		{Target: chatTarget, DisplayName: "ChatGPT", SignedIn: true, AccountLabel: "me@example.com", Flows: []string{rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode, rpc.AuthFlowDeviceCode}},
 	}}
 }
 
@@ -45,12 +45,12 @@ func TestAPIKeyFlowStartsWithoutCallbackAndSubmitsTheExactKey(t *testing.T) {
 	h.click("Log in")
 	start := h.call("dalgona/auth/start")
 	raw := rawParams(t, start)
-	if _, has := raw["callbackMode"]; has || raw["flow"] != flowAPIKey || !start.Operation {
+	if _, has := raw["callbackMode"]; has || raw["flow"] != rpc.AuthFlowAPIKey || !start.Operation {
 		t.Fatalf("API-key start params %v", raw)
 	}
-	h.answer(start, authStatus{TransactionID: "tx-1", Target: openaiTarget, State: authAwaiting})
-	submit := params[authSubmitParams](t, h.call("dalgona/auth/submit"))
-	if submit.TransactionID != "tx-1" || submit.Response != (authResponse{Kind: flowAPIKey, Value: "  sk-test\u00a0 "}) {
+	h.answer(start, rpc.AuthStatus{TransactionID: "tx-1", Target: openaiTarget, State: rpc.AuthStateAwaitingInput})
+	submit := params[rpc.AuthSubmitParams](t, h.call("dalgona/auth/submit"))
+	if submit.TransactionID != "tx-1" || submit.Response != (rpc.AuthResponse{Kind: rpc.AuthFlowAPIKey, Value: "  sk-test\u00a0 "}) {
 		t.Fatalf("submitted %+v, want the key unchanged", submit)
 	}
 }
@@ -60,14 +60,14 @@ func TestAPIKeyFailureStaysBesideTheFieldAndSuccessClearsTheSecret(t *testing.T)
 	h.choose("OpenAI Not signed in")
 	h.typeInto(&h.panels.login.key, "sk-bad")
 	h.click("Log in")
-	h.answer(h.call("dalgona/auth/start"), authStatus{TransactionID: "tx-1", State: authAwaiting})
+	h.answer(h.call("dalgona/auth/start"), rpc.AuthStatus{TransactionID: "tx-1", State: rpc.AuthStateAwaitingInput})
 	h.fail(h.call("dalgona/auth/submit"), "the key was rejected")
 	h.want("the key was rejected")
 	if h.closed != 0 || h.panels.login.key.text() != "sk-bad" {
 		t.Fatalf("API-key failure closed the panel or lost the field %q", h.panels.login.key.text())
 	}
 	h.click("Log in")
-	h.answer(h.call("dalgona/auth/submit"), authStatus{TransactionID: "tx-1", State: authSucceeded})
+	h.answer(h.call("dalgona/auth/submit"), rpc.AuthStatus{TransactionID: "tx-1", State: rpc.AuthStateSucceeded})
 	h.want("Logged in to OpenAI.")
 	if h.panels.login.key.text() != "" {
 		t.Fatal("the secret field kept the key after the flow ended")
@@ -91,11 +91,11 @@ func TestEmptyAPIKeyIsRefusedLocally(t *testing.T) {
 func TestRemoteEndpointOffersOnlyCallbackFreeFlows(t *testing.T) {
 	remote := loginOn(t, endpointOf(box, "box", client.PhaseConnected))
 	remote.choose("ChatGPT Signed in")
-	remote.reject(flowLabels[flowBrowser])
-	remote.want(flowLabels[flowManual], flowLabels[flowDevice])
+	remote.reject(flowLabels[rpc.AuthFlowBrowserCallback])
+	remote.want(flowLabels[rpc.AuthFlowManualCode], flowLabels[rpc.AuthFlowDeviceCode])
 	home := loginOn(t, endpointOf(local, "local", client.PhaseConnected))
 	home.choose("ChatGPT Signed in")
-	home.want(flowLabels[flowBrowser])
+	home.want(flowLabels[rpc.AuthFlowBrowserCallback])
 	home.click("Continue")
 	if p := rawParams(t, home.call("dalgona/auth/start")); p["callbackMode"] != "backendLoopback" {
 		t.Fatalf("browser flow callback %v", p["callbackMode"])
@@ -105,13 +105,13 @@ func TestRemoteEndpointOffersOnlyCallbackFreeFlows(t *testing.T) {
 func TestDeviceFlowShowsCodeAndDropsStatusFromAnotherGeneration(t *testing.T) {
 	h := loginOn(t, endpointOf(box, "box", client.PhaseConnected))
 	h.choose("ChatGPT Signed in")
-	h.choose(flowLabels[flowDevice])
+	h.choose(flowLabels[rpc.AuthFlowDeviceCode])
 	h.click("Continue")
 	start := h.call("dalgona/auth/start")
-	if p := rawParams(t, start); p["flow"] != flowDevice || p["callbackMode"] != "device" {
+	if p := rawParams(t, start); p["flow"] != rpc.AuthFlowDeviceCode || p["callbackMode"] != "device" {
 		t.Fatalf("device start %v", p)
 	}
-	h.answer(start, authStatus{TransactionID: "tx-2", State: "waiting", Challenge: &authChallenge{Kind: flowDevice, VerificationURL: "https://example.com/device", UserCode: "WXYZ-1234", ExpiresAt: "2027-01-15T08:00:00.000Z"}})
+	h.answer(start, rpc.AuthStatus{TransactionID: "tx-2", State: "waiting", Challenge: &rpc.AuthChallenge{Kind: rpc.AuthFlowDeviceCode, VerificationURL: "https://example.com/device", UserCode: "WXYZ-1234", ExpiresAt: "2027-01-15T08:00:00.000Z"}})
 	h.want("https://example.com/device", "Enter this code: WXYZ-1234", "Copy link", "Copy code", "Expires at", "Waiting for the sign-in to finish")
 	h.wait(pollEvery)
 	poll := h.call("dalgona/auth/status")
@@ -124,14 +124,14 @@ func TestDeviceFlowShowsCodeAndDropsStatusFromAnotherGeneration(t *testing.T) {
 func TestClosingTheLoginPanelCancelsItsFlow(t *testing.T) {
 	h := loginOn(t, endpointOf(box, "box", client.PhaseConnected))
 	h.choose("ChatGPT Signed in")
-	h.choose(flowLabels[flowManual])
+	h.choose(flowLabels[rpc.AuthFlowManualCode])
 	h.click("Continue")
-	h.answer(h.call("dalgona/auth/start"), authStatus{TransactionID: "tx-3", State: "waiting", Challenge: &authChallenge{Kind: flowManual, AuthorizationURL: "https://auth.example.com/a", Prompt: "Paste the redirect URL or the authorization code"}})
+	h.answer(h.call("dalgona/auth/start"), rpc.AuthStatus{TransactionID: "tx-3", State: "waiting", Challenge: &rpc.AuthChallenge{Kind: rpc.AuthFlowManualCode, AuthorizationURL: "https://auth.example.com/a", Prompt: "Paste the redirect URL or the authorization code"}})
 	h.want("Paste the redirect URL or the authorization code", "Closing this panel cancels the sign-in.")
 	h.take()
 	h.click("Close")
 	cancel := h.call("dalgona/auth/cancel")
-	if p := params[authTransactionParams](t, cancel); p.TransactionID != "tx-3" || cancel.Endpoint != box {
+	if p := params[rpc.AuthTransactionParams](t, cancel); p.TransactionID != "tx-3" || cancel.Endpoint != box {
 		t.Fatalf("close cancelled %v on %s", p, cancel.Endpoint)
 	}
 }
@@ -144,9 +144,9 @@ func TestLateStartResponseIsCancelledAfterClose(t *testing.T) {
 	h.running(start)
 	h.click("Close")
 	h.take()
-	h.answer(start, authStatus{TransactionID: "tx-late", State: "waiting"})
+	h.answer(start, rpc.AuthStatus{TransactionID: "tx-late", State: "waiting"})
 	cancel := h.call("dalgona/auth/cancel")
-	if p := params[authTransactionParams](t, cancel); p.TransactionID != "tx-late" {
+	if p := params[rpc.AuthTransactionParams](t, cancel); p.TransactionID != "tx-late" {
 		t.Fatalf("late start cancelled %v", p)
 	}
 }
@@ -155,10 +155,10 @@ func TestOAuthFailureOffersAFreshTryAgain(t *testing.T) {
 	h := loginOn(t, endpointOf(local, "local", client.PhaseConnected))
 	h.choose("ChatGPT Signed in")
 	h.click("Continue")
-	h.answer(h.call("dalgona/auth/start"), authStatus{TransactionID: "tx-4", State: authFailed, Error: "denied by the provider"})
+	h.answer(h.call("dalgona/auth/start"), rpc.AuthStatus{TransactionID: "tx-4", State: rpc.AuthStateFailed, Error: "denied by the provider"})
 	h.want("Sign-in failed: denied by the provider")
 	h.click("Try again")
-	if p := rawParams(t, h.call("dalgona/auth/start")); p["flow"] != flowBrowser {
+	if p := rawParams(t, h.call("dalgona/auth/start")); p["flow"] != rpc.AuthFlowBrowserCallback {
 		t.Fatalf("Try again started %v", p)
 	}
 }
@@ -169,7 +169,7 @@ func TestProviderDetailsShowAccountAndLogout(t *testing.T) {
 	h.want("Signed in as me@example.com.")
 	h.click("Log out")
 	call := h.call("dalgona/auth/logout")
-	if p := params[authTargetParams](t, call); p.Target != chatTarget || !call.Operation {
+	if p := params[rpc.AuthTargetParams](t, call); p.Target != chatTarget || !call.Operation {
 		t.Fatalf("logout %v", p)
 	}
 	h.answer(call, map[string]any{"signedIn": false})
@@ -186,7 +186,7 @@ type openedLink struct {
 
 func TestCursorFlowOmitsTheCallbackModeAndHandsOffToTheApplicationOnce(t *testing.T) {
 	const link = "cursor://anysphere.cursor-deeplink/login?challenge=c-7"
-	cursorTarget := authTarget{Kind: "provider", ID: "cursor"}
+	cursorTarget := rpc.AuthTarget{Kind: "provider", ID: "cursor"}
 	launches := make(chan openedLink, 4)
 	real := openURL
 	openURL = func(_ context.Context, target string, schemes ...string) error {
@@ -196,13 +196,13 @@ func TestCursorFlowOmitsTheCallbackModeAndHandsOffToTheApplicationOnce(t *testin
 	t.Cleanup(func() { openURL = real })
 	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected))
 	h.open(shell.Route{Panel: "login", Thread: state.ThreadKey{Endpoint: local}})
-	h.answer(h.call("dalgona/auth/providers"), providersReply{Targets: []authDescriptor{{Target: cursorTarget, DisplayName: "Cursor", Flows: []string{"cursorDeepLink"}}}})
+	h.answer(h.call("dalgona/auth/providers"), rpc.AuthProvidersResponse{Targets: []rpc.AuthDescriptor{{Target: cursorTarget, DisplayName: "Cursor", Flows: []string{"cursorDeepLink"}}}})
 	h.take()
 	h.choose("Cursor Not signed in")
 	h.click("Continue")
 	start := h.call("dalgona/auth/start")
 	checkCursorStart(t, start, cursorTarget)
-	h.answer(start, authStatus{TransactionID: "tx-7", Target: cursorTarget, State: "waiting", Challenge: &authChallenge{Kind: "cursorDeepLink", AuthorizationURL: link, Prompt: "Approve the sign-in in the Cursor application."}})
+	h.answer(start, rpc.AuthStatus{TransactionID: "tx-7", Target: cursorTarget, State: "waiting", Challenge: &rpc.AuthChallenge{Kind: "cursorDeepLink", AuthorizationURL: link, Prompt: "Approve the sign-in in the Cursor application."}})
 	h.want("Approve the sign-in in the Cursor application.", link, "Copy link", "Waiting for the sign-in to finish")
 	h.reject("Open in browser")
 	h.take()
@@ -225,13 +225,13 @@ func TestCursorFlowOmitsTheCallbackModeAndHandsOffToTheApplicationOnce(t *testin
 	}
 }
 
-func checkCursorStart(t *testing.T, start state.Call, target authTarget) {
+func checkCursorStart(t *testing.T, start state.Call, target rpc.AuthTarget) {
 	t.Helper()
 	raw := rawParams(t, start)
 	if _, has := raw["callbackMode"]; has || raw["flow"] != "cursorDeepLink" || !start.Operation || start.Endpoint != local {
 		t.Fatalf("Cursor start params %v on %s, want flow cursorDeepLink without callbackMode", raw, start.Endpoint)
 	}
-	if got := params[authStartParams](t, start).Target; got != target {
+	if got := params[rpc.AuthStartParams](t, start).Target; got != target {
 		t.Fatalf("Cursor start target %+v, want the listed identifier", got)
 	}
 }
@@ -251,9 +251,9 @@ func manualFlow(t *testing.T) *harness {
 	t.Helper()
 	h := loginOn(t, endpointOf(box, "box", client.PhaseConnected))
 	h.choose("ChatGPT Signed in")
-	h.choose(flowLabels[flowManual])
+	h.choose(flowLabels[rpc.AuthFlowManualCode])
 	h.click("Continue")
-	h.answer(h.call("dalgona/auth/start"), authStatus{TransactionID: "tx-3", State: "waiting", Challenge: &authChallenge{Kind: flowManual, AuthorizationURL: "https://auth.example.com/a"}})
+	h.answer(h.call("dalgona/auth/start"), rpc.AuthStatus{TransactionID: "tx-3", State: "waiting", Challenge: &rpc.AuthChallenge{Kind: rpc.AuthFlowManualCode, AuthorizationURL: "https://auth.example.com/a"}})
 	h.take()
 	return h
 }
@@ -269,8 +269,8 @@ func TestManualFlowSubmitsThePastedTextWithItsWireKind(t *testing.T) {
 			h.typeInto(&h.panels.login.paste, value)
 			h.click("Submit code")
 			call := h.call("dalgona/auth/submit")
-			got := params[authSubmitParams](t, call)
-			if got.TransactionID != "tx-3" || got.Response != (authResponse{Kind: kind, Value: value}) || call.Endpoint != box || !call.Operation {
+			got := params[rpc.AuthSubmitParams](t, call)
+			if got.TransactionID != "tx-3" || got.Response != (rpc.AuthResponse{Kind: kind, Value: value}) || call.Endpoint != box || !call.Operation {
 				t.Fatalf("submitted %+v on %s (operation %v), want kind %s with the text unchanged", got, call.Endpoint, call.Operation, kind)
 			}
 		})
@@ -303,7 +303,7 @@ func TestManualFlowRejectionKeepsThePastedText(t *testing.T) {
 	}
 	h.take()
 	h.click("Submit code")
-	if got := params[authSubmitParams](t, h.call("dalgona/auth/submit")); got.Response != (authResponse{Kind: "authorizationCode", Value: "4/0Ab-wrong"}) {
+	if got := params[rpc.AuthSubmitParams](t, h.call("dalgona/auth/submit")); got.Response != (rpc.AuthResponse{Kind: "authorizationCode", Value: "4/0Ab-wrong"}) {
 		t.Fatalf("the retry submitted %+v", got)
 	}
 }
@@ -325,7 +325,7 @@ func loseCall(t *testing.T, stage string) *harness {
 	h.typeInto(&h.panels.login.key, "sk-test")
 	h.click("Log in")
 	if stage == "dalgona/auth/submit" {
-		h.answer(h.call("dalgona/auth/start"), authStatus{TransactionID: "tx-1", Target: openaiTarget, State: authAwaiting})
+		h.answer(h.call("dalgona/auth/start"), rpc.AuthStatus{TransactionID: "tx-1", Target: openaiTarget, State: rpc.AuthStateAwaitingInput})
 	}
 	lost := h.call(stage)
 	h.take()
