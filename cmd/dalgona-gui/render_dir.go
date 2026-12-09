@@ -61,12 +61,13 @@ const (
 )
 
 type renderScene struct {
-	name     string
-	width    int
-	height   int
-	theme    theme.Name
-	modal    bool
-	decision bool
+	name         string
+	width        int
+	height       int
+	theme        theme.Name
+	modal        bool
+	decision     bool
+	paletteQuery string
 }
 
 func defaultRenderScenes() []renderScene {
@@ -77,6 +78,7 @@ func defaultRenderScenes() []renderScene {
 		{name: "modal-panel-dark.png", width: 1280, height: 820, theme: theme.Night, modal: true},
 		{name: "decision-dark.png", width: 1280, height: 820, theme: theme.Night, decision: true},
 		{name: "wide-dark-reduced-transparency.png", width: 1280, height: 820, theme: theme.Night.WithHighContrast()},
+		{name: "palette-dark.png", width: 1280, height: 820, theme: theme.Night, paletteQuery: "se"},
 	}
 }
 
@@ -276,7 +278,7 @@ func (r *renderRig) close() {
 }
 
 func (r *renderRig) prepare(sc renderScene) error {
-	if err := r.prepareBase(); err != nil {
+	if err := r.prepareBase(sc); err != nil {
 		return err
 	}
 	if sc.decision {
@@ -285,20 +287,25 @@ func (r *renderRig) prepare(sc renderScene) error {
 	if sc.modal {
 		return r.prepareModal()
 	}
+	if sc.paletteQuery != "" {
+		return r.preparePalette(sc.paletteQuery)
+	}
 	r.settleIdle()
 	return nil
 }
 
-func (r *renderRig) prepareBase() error {
+func (r *renderRig) prepareBase(sc renderScene) error {
 	key := state.ThreadKey{Endpoint: renderEndpointID, Thread: renderThreadID}
 	r.frame.Adopt(key)
 	r.owner.Submit(state.Connect{Endpoint: renderEndpointID})
 	r.owner.Submit(state.LoadThreads{Endpoint: renderEndpointID})
 	r.owner.Submit(state.OpenView{Window: renderWindowID, Thread: key})
-	r.owner.Submit(state.PutDraft{
-		Key:   state.DraftKey{Endpoint: renderEndpointID, Window: renderWindowID, Thread: renderThreadID},
-		Draft: state.Draft{Text: "Add macOS and Windows PR triggers to .github/workflows/ci.yml", Revision: 1},
-	})
+	if !sc.decision {
+		r.owner.Submit(state.PutDraft{
+			Key:   state.DraftKey{Endpoint: renderEndpointID, Window: renderWindowID, Thread: renderThreadID},
+			Draft: state.Draft{Text: "Add macOS and Windows PR triggers to .github/workflows/ci.yml", Revision: 1},
+		})
+	}
 	if !r.settleUntil(func() bool {
 		return r.hasLabel("Offscreen chrome verification") && r.hasLabel("claude-sonnet-4")
 	}) {
@@ -310,6 +317,15 @@ func (r *renderRig) prepareBase() error {
 	if !r.settleUntil(func() bool { return r.hasLabel("Context 34% used") }) {
 		return errors.New("thread annotations did not settle")
 	}
+	return nil
+}
+
+func (r *renderRig) preparePalette(query string) error {
+	r.frame.OpenPalette(query)
+	if !r.settleUntil(func() bool { return r.hasLabel("Command palette") && r.hasLabel("Settings") }) {
+		return errors.New("command palette did not settle")
+	}
+	r.settleIdle()
 	return nil
 }
 

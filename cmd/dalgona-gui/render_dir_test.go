@@ -48,6 +48,7 @@ func TestRenderDir(t *testing.T) {
 	assertScenesDiffer(t, decoded, "wide-dark.png", "modal-panel-dark.png")
 	assertScenesDiffer(t, decoded, "wide-dark.png", "decision-dark.png")
 	assertScenesDiffer(t, decoded, "wide-dark.png", "wide-dark-reduced-transparency.png")
+	assertScenesDiffer(t, decoded, "wide-dark.png", "palette-dark.png")
 }
 
 func decodeRenderedPNG(t *testing.T, path string) image.Image {
