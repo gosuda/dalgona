@@ -35,6 +35,43 @@ func renderDocked(r *rig, p shell.Panel) layout.Context {
 	return gtx
 }
 
+func assertDirtyFilesTabGuard(t *testing.T, r *rig, p *Files, nextTab shell.Route, points *int) {
+	t.Helper()
+	if !p.RequestLeave(nextTab) {
+		t.Fatal("dirty Files.RequestLeave(changes) returned false")
+	}
+	renderDocked(r, p)
+	r.mustShow("has unsaved changes")
+	if *points != 0 {
+		t.Fatalf("docked Files painted %d pointed buttons, want 0 (V03)", *points)
+	}
+	r.click(p, "Cancel")
+	renderDocked(r, p)
+	if p.doc.text.text() != "unsaved edits" || len(r.opened) != 0 {
+		t.Fatalf("Cancel lost edits or navigated: text=%q opened=%+v", p.doc.text.text(), r.opened)
+	}
+	if !p.RequestLeave(nextTab) {
+		t.Fatal("second dirty RequestLeave returned false")
+	}
+	renderDocked(r, p)
+	r.click(p, "Discard changes")
+	renderDocked(r, p)
+	if len(r.opened) != 1 || r.opened[0] != nextTab {
+		t.Fatalf("Discard changes opened %+v, want %+v", r.opened, nextTab)
+	}
+}
+
+func assertDockedFilesIdle(t *testing.T, r *rig, p *Files) {
+	t.Helper()
+	_, _ = r.router.WakeupTime()
+	for i := range 4 {
+		renderDocked(r, p)
+		if wake, woke := r.router.WakeupTime(); woke {
+			t.Fatalf("docked Files idle frame %d requested wakeup at %v", i, wake)
+		}
+	}
+}
+
 func TestFilesDockedGuardTextInputZeroPointsAndZeroIdleFrames(t *testing.T) {
 	r, p, _ := filesRig(t)
 
@@ -53,40 +90,8 @@ func TestFilesDockedGuardTextInputZeroPointsAndZeroIdleFrames(t *testing.T) {
 	if !p.TextInputFocused(gtx) {
 		t.Fatal("Files.TextInputFocused returned false while File text editor held focus")
 	}
-
-	nextTab := shell.Route{Panel: "changes", Thread: remoteThread}
-	if !p.RequestLeave(nextTab) {
-		t.Fatal("dirty Files.RequestLeave(changes) returned false")
-	}
-	renderDocked(r, p)
-	r.mustShow("has unsaved changes")
-	if points != 0 {
-		t.Fatalf("docked Files painted %d pointed buttons, want 0 (V03)", points)
-	}
-
-	r.click(p, "Cancel")
-	renderDocked(r, p)
-	if p.doc.text.text() != "unsaved edits" || len(r.opened) != 0 {
-		t.Fatalf("Cancel lost edits or navigated: text=%q opened=%+v", p.doc.text.text(), r.opened)
-	}
-
-	if !p.RequestLeave(nextTab) {
-		t.Fatal("second dirty RequestLeave returned false")
-	}
-	renderDocked(r, p)
-	r.click(p, "Discard changes")
-	renderDocked(r, p)
-	if len(r.opened) != 1 || r.opened[0] != nextTab {
-		t.Fatalf("Discard changes opened %+v, want %+v", r.opened, nextTab)
-	}
-
-	_, _ = r.router.WakeupTime()
-	for i := range 4 {
-		renderDocked(r, p)
-		if wake, woke := r.router.WakeupTime(); woke {
-			t.Fatalf("docked Files idle frame %d requested wakeup at %v", i, wake)
-		}
-	}
+	assertDirtyFilesTabGuard(t, r, p, shell.Route{Panel: "changes", Thread: remoteThread}, &points)
+	assertDockedFilesIdle(t, r, p)
 }
 
 func TestFilesDockedRequestLeaveGuardsClose(t *testing.T) {

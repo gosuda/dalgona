@@ -54,22 +54,8 @@ func openDrawerHarness(t *testing.T) (*harness, *state.View, state.ThreadKey) {
 	return h, v, key0
 }
 
-func TestInspectionDrawerStartsClosedAndDocksNonModallyOnWideWindow(t *testing.T) {
-	h, v, _ := openDrawerHarness(t)
-	if h.shell.DrawerOpen() || h.shell.DrawerWidth() != int(theme.DrawerDefaultWidth) {
-		t.Fatalf("startup drawer = (open=%v, w=%d), want (false, %d)", h.shell.DrawerOpen(), h.shell.DrawerWidth(), int(theme.DrawerDefaultWidth))
-	}
-	h.press(v, "D", key.ModShortcut|key.ModShift)
-	h.settle(v)
-	if !h.shell.DrawerOpen() || h.shell.DrawerTab() != changesRoute {
-		t.Fatalf("after Cmd/Ctrl+Shift+D: open=%v tab=%q, want true and %q", h.shell.DrawerOpen(), h.shell.DrawerTab(), changesRoute)
-	}
-	if h.shell.modal() {
-		t.Fatal("docked right inspection drawer must remain non-modal")
-	}
-	if !h.panels[changesRoute].env.Docked {
-		t.Fatal("docked drawer did not set Env.Docked=true")
-	}
+func assertDockedDrawerGeometry(t *testing.T, h *harness) {
+	t.Helper()
 	drawerRect := h.region(drawerLabel)
 	transcriptRect := h.region(transcriptLabel)
 	if drawerRect.Dx() != int(theme.DrawerDefaultWidth) {
@@ -81,6 +67,22 @@ func TestInspectionDrawerStartsClosedAndDocksNonModallyOnWideWindow(t *testing.T
 	if transcriptRect.Max.X > drawerRect.Min.X {
 		t.Fatalf("workspace %v overlaps right drawer %v", transcriptRect, drawerRect)
 	}
+}
+
+func TestInspectionDrawerStartsClosedAndDocksNonModallyOnWideWindow(t *testing.T) {
+	h, v, _ := openDrawerHarness(t)
+	if h.shell.DrawerOpen() || h.shell.DrawerWidth() != int(theme.DrawerDefaultWidth) {
+		t.Fatalf("startup drawer = (open=%v, w=%d), want (false, %d)", h.shell.DrawerOpen(), h.shell.DrawerWidth(), int(theme.DrawerDefaultWidth))
+	}
+	h.press(v, "D", key.ModShortcut|key.ModShift)
+	h.settle(v)
+	if !h.shell.DrawerOpen() || h.shell.DrawerTab() != changesRoute {
+		t.Fatalf("after Cmd/Ctrl+Shift+D: open=%v tab=%q, want true and %q", h.shell.DrawerOpen(), h.shell.DrawerTab(), changesRoute)
+	}
+	if h.shell.modal() || !h.panels[changesRoute].env.Docked {
+		t.Fatalf("docked state = (modal=%v, docked=%v), want (false, true)", h.shell.modal(), h.panels[changesRoute].env.Docked)
+	}
+	assertDockedDrawerGeometry(t, h)
 	h.focus(v, h.composer.FocusTag())
 	if !h.focused(h.composer.FocusTag()) {
 		t.Fatal("composer could not take focus while right drawer is docked")
@@ -166,30 +168,72 @@ func TestInspectionDrawerResizeClampsAndPreservesWorkspaceMinWidth(t *testing.T)
 	}
 }
 
+func assertTerminalTransferState(t *testing.T, h *harness, phase string, wantModal, wantDocked bool) {
+	t.Helper()
+	gotOpen := h.shell.DrawerOpen()
+	gotModal := h.shell.modal()
+	gotDocked := h.panels[terminalRoute].env.Docked
+	if !gotOpen || gotModal != wantModal || gotDocked != wantDocked {
+		t.Fatalf("%s: open=%v modal=%v docked=%v, want true, %v, %v", phase, gotOpen, gotModal, gotDocked, wantModal, wantDocked)
+	}
+	if opens := len(h.panels[terminalRoute].opened); opens != 1 {
+		t.Fatalf("%s: terminal Opened called %d times, want 1", phase, opens)
+	}
+}
+
 func TestInspectionDrawerTransfersSeamlesslyAcrossDockThreshold(t *testing.T) {
 	h, v, _ := openDrawerHarness(t)
 	h.shell.OpenDrawer(terminalRoute)
 	h.settle(v)
-	if len(h.panels[terminalRoute].opened) != 1 || !h.panels[terminalRoute].env.Docked || h.shell.modal() {
-		t.Fatalf("wide terminal drawer: opened=%d docked=%v modal=%v", len(h.panels[terminalRoute].opened), h.panels[terminalRoute].env.Docked, h.shell.modal())
-	}
+	assertTerminalTransferState(t, h, "wide open", false, true)
 
 	h.size = image.Pt(int(theme.DrawerDockWidth)-20, 820)
 	h.settle(v)
-	if !h.shell.DrawerOpen() || !h.shell.modal() || h.panels[terminalRoute].env.Docked {
-		t.Fatalf("narrow transfer: open=%v modal=%v docked=%v, want true, true, false", h.shell.DrawerOpen(), h.shell.modal(), h.panels[terminalRoute].env.Docked)
-	}
-	if len(h.panels[terminalRoute].opened) != 1 {
-		t.Fatalf("crossing 1120dp downward re-opened terminal (%d opens), want 1", len(h.panels[terminalRoute].opened))
-	}
+	assertTerminalTransferState(t, h, "narrow transfer", true, false)
 
 	h.size = image.Pt(1280, 820)
 	h.settle(v)
-	if !h.shell.DrawerOpen() || h.shell.modal() || !h.panels[terminalRoute].env.Docked {
-		t.Fatalf("wide transfer: open=%v modal=%v docked=%v, want true, false, true", h.shell.DrawerOpen(), h.shell.modal(), h.panels[terminalRoute].env.Docked)
+	assertTerminalTransferState(t, h, "wide transfer", false, true)
+}
+
+func assertButtonDescription(t *testing.T, h *harness, label, substr string) {
+	t.Helper()
+	btn, ok := h.button(label)
+	if !ok || !strings.Contains(btn.Desc.Description, substr) {
+		t.Fatalf("%s button missing %q: found=%v desc=%q", label, substr, ok, btn.Desc.Description)
 	}
-	if len(h.panels[terminalRoute].opened) != 1 {
-		t.Fatalf("crossing 1120dp upward re-opened terminal (%d opens), want 1", len(h.panels[terminalRoute].opened))
+}
+
+func assertDrawerLeaveGuard(t *testing.T, h *harness, v *state.View, filesPanel *richDrawerPanel) {
+	t.Helper()
+	h.click(v, "Changes")
+	if h.shell.DrawerTab() != filesRoute || len(filesPanel.leaveRoutes) != 1 || filesPanel.leaveRoutes[0].Panel != changesRoute {
+		t.Fatalf("dirty LeaveGuard did not intercept tab switch: tab=%q routes=%+v", h.shell.DrawerTab(), filesPanel.leaveRoutes)
+	}
+	h.click(v, drawerHideLabel)
+	if !h.shell.DrawerOpen() || len(filesPanel.leaveRoutes) != 2 || filesPanel.leaveRoutes[1].Panel != "" {
+		t.Fatalf("dirty LeaveGuard did not intercept drawer hide: open=%v routes=%+v", h.shell.DrawerOpen(), filesPanel.leaveRoutes)
+	}
+	filesPanel.blockLeave = false
+	h.click(v, "Changes")
+	h.settle(v)
+	if h.shell.DrawerTab() != changesRoute {
+		t.Fatalf("clean tab switch landed on %q, want %q", h.shell.DrawerTab(), changesRoute)
+	}
+}
+
+func assertQuoteIntoComposer(t *testing.T, h *harness, v *state.View, composer *quotingComposer) {
+	t.Helper()
+	h.panels[changesRoute].env.Quote("```diff\n+ok\n```")
+	h.settle(v)
+	if len(composer.quotes) != 1 || composer.quotes[0] != "```diff\n+ok\n```" {
+		t.Fatalf("composer quotes = %+v", composer.quotes)
+	}
+	if !h.focused(composer.FocusTag()) {
+		t.Fatal("Env.Quote did not focus composer")
+	}
+	if !h.has("Quoted diff in composer.") {
+		t.Fatalf("Env.Quote did not show transient notice: %v", h.labels())
 	}
 }
 
@@ -203,49 +247,15 @@ func TestInspectionDrawerSessionIndicatorLeaveGuardTextInputAndQuote(t *testing.
 	h.shell.parts.Composer = composer
 	h.settle(v)
 
-	toggle, ok := h.button(drawerToggleLabel)
-	if !ok || !strings.Contains(toggle.Desc.Description, "Terminal session active") {
-		t.Fatalf("header trigger missing active terminal description: found=%v desc=%q", ok, toggle.Desc.Description)
-	}
-
+	assertButtonDescription(t, h, drawerToggleLabel, "Terminal session active")
 	h.shell.OpenDrawer(filesRoute)
 	h.settle(v)
-	tab, ok := h.button("Terminal")
-	if !ok || !strings.Contains(tab.Desc.Description, "Terminal session active") {
-		t.Fatalf("Terminal tab missing active indicator description: found=%v desc=%q", ok, tab.Desc.Description)
-	}
+	assertButtonDescription(t, h, "Terminal", "Terminal session active")
 
 	h.press(v, "?", key.ModShift)
 	if len(h.panels[helpRoute].opened) != 0 {
 		t.Fatal("typing ? while active drawer reports TextInputFocused opened Help")
 	}
-
-	h.click(v, "Changes")
-	if h.shell.DrawerTab() != filesRoute || len(filesPanel.leaveRoutes) != 1 || filesPanel.leaveRoutes[0].Panel != changesRoute {
-		t.Fatalf("dirty LeaveGuard did not intercept tab switch: tab=%q routes=%+v", h.shell.DrawerTab(), filesPanel.leaveRoutes)
-	}
-
-	h.click(v, drawerHideLabel)
-	if !h.shell.DrawerOpen() || len(filesPanel.leaveRoutes) != 2 || filesPanel.leaveRoutes[1].Panel != "" {
-		t.Fatalf("dirty LeaveGuard did not intercept drawer hide: open=%v routes=%+v", h.shell.DrawerOpen(), filesPanel.leaveRoutes)
-	}
-
-	filesPanel.blockLeave = false
-	h.click(v, "Changes")
-	h.settle(v)
-	if h.shell.DrawerTab() != changesRoute {
-		t.Fatalf("clean tab switch landed on %q, want %q", h.shell.DrawerTab(), changesRoute)
-	}
-
-	h.panels[changesRoute].env.Quote("```diff\n+ok\n```")
-	h.settle(v)
-	if len(composer.quotes) != 1 || composer.quotes[0] != "```diff\n+ok\n```" {
-		t.Fatalf("composer quotes = %+v", composer.quotes)
-	}
-	if !h.focused(composer.FocusTag()) {
-		t.Fatal("Env.Quote did not focus composer")
-	}
-	if !h.has("Quoted diff in composer.") {
-		t.Fatalf("Env.Quote did not show transient notice: %v", h.labels())
-	}
+	assertDrawerLeaveGuard(t, h, v, filesPanel)
+	assertQuoteIntoComposer(t, h, v, composer)
 }

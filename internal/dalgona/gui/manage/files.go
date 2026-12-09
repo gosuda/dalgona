@@ -738,23 +738,27 @@ func (f *Files) finishMove(move pendingMove, env scene, b binding) {
 		}
 		f.list(b, f.nextDir, "")
 	case moveRoute:
-		route := f.nextRoute
-		f.nextRoute = shell.Route{}
-		if route.Panel != "" && route.Panel != "files" {
-			f.doc.reset()
-			if env.Open != nil {
-				env.Open(route)
-			}
-			return
-		}
-		if route.Thread == f.target {
-			f.doc.reset()
-			f.routePath = route.Context
-			return
-		}
-		f.openRoute(route)
+		f.finishMoveRoute(env)
 	case moveNone:
 	}
+}
+
+func (f *Files) finishMoveRoute(env scene) {
+	route := f.nextRoute
+	f.nextRoute = shell.Route{}
+	if route.Panel != "" && route.Panel != "files" {
+		f.doc.reset()
+		if env.Open != nil {
+			env.Open(route)
+		}
+		return
+	}
+	if route.Thread == f.target {
+		f.doc.reset()
+		f.routePath = route.Context
+		return
+	}
+	f.openRoute(route)
 }
 
 func (f *Files) visible() []rpc.WorkspaceFileMetadata {

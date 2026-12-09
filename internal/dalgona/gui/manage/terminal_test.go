@@ -803,6 +803,38 @@ func TestTerminalANSIForegroundsReachTextContrastOnTheCanvas(t *testing.T) {
 	}
 }
 
+func assertDockedTerminalCollapseKeepsSession(t *testing.T, r *rig, p *Terminal, s *termSession) {
+	t.Helper()
+	r.focus(p, &p.detachBtn)
+	renderDocked(r, p)
+	r.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
+	renderDocked(r, p)
+	if r.closed != 1 {
+		t.Fatalf("docked Terminal Escape closed %d times, want 1", r.closed)
+	}
+	if !p.ActiveSession() || p.session != s || len(r.daemon.sent(rpc.MethodTerminalDetach)) != 0 {
+		t.Fatalf("docked Terminal collapse detached session: active=%v detaches=%d", p.ActiveSession(), len(r.daemon.sent(rpc.MethodTerminalDetach)))
+	}
+}
+
+func assertTerminalResumesThenDetaches(t *testing.T, r *rig, p *Terminal, pty *ptyServer, s *termSession) {
+	t.Helper()
+	pty.emit("still-running\r\n")
+	p.Opened(shell.Route{Panel: "terminal", Thread: remoteThread})
+	eventually(t, "background output arrives while hidden and shows on resume", func() bool {
+		renderDocked(r, p)
+		s.mu.Lock()
+		next, _ := s.replica.Cursors()
+		s.mu.Unlock()
+		return p.session == s && next >= uint64(len("still-running\r\n"))
+	})
+	r.click(p, "Detach and close")
+	r.settle(p, &p.work)
+	if p.ActiveSession() || len(r.daemon.sent(rpc.MethodTerminalDetach)) != 1 {
+		t.Fatalf("explicit Detach and close left active=%v detaches=%d", p.ActiveSession(), len(r.daemon.sent(rpc.MethodTerminalDetach)))
+	}
+}
+
 func TestTerminalDockedCollapseKeepsLiveSessionAndExplicitDetachStopsIt(t *testing.T) {
 	r, p, pty := terminalRig(t)
 	points := 0
@@ -826,32 +858,7 @@ func TestTerminalDockedCollapseKeepsLiveSessionAndExplicitDetachStopsIt(t *testi
 	if !p.TextInputFocused(renderDocked(r, p)) {
 		t.Fatal("Terminal.TextInputFocused returned false while viewport held focus")
 	}
-
-	r.focus(p, &p.detachBtn)
-	renderDocked(r, p)
-	r.router.Queue(key.Event{Name: key.NameEscape, State: key.Press})
-	renderDocked(r, p)
-	if r.closed != 1 {
-		t.Fatalf("docked Terminal Escape closed %d times, want 1", r.closed)
-	}
-	if !p.ActiveSession() || p.session != s || len(r.daemon.sent(rpc.MethodTerminalDetach)) != 0 {
-		t.Fatalf("docked Terminal collapse detached session: active=%v detaches=%d", p.ActiveSession(), len(r.daemon.sent(rpc.MethodTerminalDetach)))
-	}
-
-	pty.emit("still-running\r\n")
-	p.Opened(shell.Route{Panel: "terminal", Thread: remoteThread})
-	eventually(t, "background output arrives while hidden and shows on resume", func() bool {
-		renderDocked(r, p)
-		s.mu.Lock()
-		next, _ := s.replica.Cursors()
-		s.mu.Unlock()
-		return p.session == s && next >= uint64(len("still-running\r\n"))
-	})
-
-	r.click(p, "Detach and close")
-	r.settle(p, &p.work)
-	if p.ActiveSession() || len(r.daemon.sent(rpc.MethodTerminalDetach)) != 1 {
-		t.Fatalf("explicit Detach and close left active=%v detaches=%d", p.ActiveSession(), len(r.daemon.sent(rpc.MethodTerminalDetach)))
-	}
+	assertDockedTerminalCollapseKeepsSession(t, r, p, s)
+	assertTerminalResumesThenDetaches(t, r, p, pty, s)
 	pty.check(t)
 }

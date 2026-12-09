@@ -9,6 +9,16 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
+func countPutDraftText(intents []state.Intent, want string) int {
+	puts := 0
+	for _, intent := range intents {
+		if put, ok := intent.(state.PutDraft); ok && put.Draft.Text == want {
+			puts++
+		}
+	}
+	return puts
+}
+
 func TestInsertQuoteAppliesAfterBindAdoptPushesDraftAndWakes(t *testing.T) {
 	h := newHarness(t, Host{})
 	envWakes := 0
@@ -24,21 +34,14 @@ func TestInsertQuoteAppliesAfterBindAdoptPushesDraftAndWakes(t *testing.T) {
 	}
 
 	h.frame()
-	got := h.dock.editor.Draft().Text
 	want := "Please review this:\n\n`surface.go`\n```diff\n+return border\n```\n"
-	if got != want {
+	if got := h.dock.editor.Draft().Text; got != want {
 		t.Fatalf("composer text = %q, want %q", got, want)
 	}
 	if envWakes != 1 {
 		t.Fatalf("env.Wake called %d times, want 1", envWakes)
 	}
-	puts := 0
-	for _, intent := range h.intents {
-		if put, ok := intent.(state.PutDraft); ok && put.Draft.Text == want {
-			puts++
-		}
-	}
-	if puts != 1 {
+	if puts := countPutDraftText(h.intents, want); puts != 1 {
 		t.Fatalf("PutDraft with quoted text count = %d, want 1 (intents=%+v)", puts, h.intents)
 	}
 
