@@ -50,17 +50,14 @@ func TrackingFor(size theme.Sp) float32 {
 
 func PaintText(gtx layout.Context, shaper *text.Shaper, st TextStyle, txt string) layout.Dimensions {
 	face := giofont.Font{Typeface: st.Face, Weight: platform.FontWeight(st.Weight)}
-	if st.Tracking == 0 || txt == "" {
-		l := widget.Label{MaxLines: st.MaxLines, LineHeightScale: st.Leading, Alignment: st.Align, WrapPolicy: st.Wrap}
-		return l.Layout(gtx, shaper, face, unit.Sp(st.Size), txt, Material(gtx, st.Color))
+	if st.Tracking != 0 && txt != "" {
+		pxPerEm := fixed.I(gtx.Sp(unit.Sp(st.Size)))
+		if step := fixed.Int26_6(math.Round(float64(pxPerEm) * float64(st.Tracking))); step != 0 {
+			return paintTracked(gtx, shaper, trackedParams{style: st, face: face, pxPerEm: pxPerEm, step: step, text: txt})
+		}
 	}
-	pxPerEm := fixed.I(gtx.Sp(unit.Sp(st.Size)))
-	step := fixed.Int26_6(math.Round(float64(pxPerEm) * float64(st.Tracking)))
-	if step == 0 {
-		l := widget.Label{MaxLines: st.MaxLines, LineHeightScale: st.Leading, Alignment: st.Align, WrapPolicy: st.Wrap}
-		return l.Layout(gtx, shaper, face, unit.Sp(st.Size), txt, Material(gtx, st.Color))
-	}
-	return paintTracked(gtx, shaper, trackedParams{style: st, face: face, pxPerEm: pxPerEm, step: step, text: txt})
+	l := widget.Label{MaxLines: st.MaxLines, LineHeightScale: st.Leading, Alignment: st.Align, WrapPolicy: st.Wrap}
+	return l.Layout(gtx, shaper, face, unit.Sp(st.Size), txt, Material(gtx, st.Color))
 }
 
 func DrawText(gtx layout.Context, shaper *text.Shaper, st TextStyle, txt string) layout.Dimensions {

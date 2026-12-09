@@ -18,10 +18,7 @@ type Curve struct {
 	X1, Y1, X2, Y2 float32
 }
 
-var (
-	EaseOutCurve   = Curve{X1: theme.EaseOutCurveX1, Y1: theme.EaseOutCurveY1, X2: theme.EaseOutCurveX2, Y2: theme.EaseOutCurveY2}
-	EaseInOutCurve = Curve{X1: theme.EaseInOutCurveX1, Y1: theme.EaseInOutCurveY1, X2: theme.EaseInOutCurveX2, Y2: theme.EaseInOutCurveY2}
-)
+var EaseOutCurve = Curve{X1: theme.EaseOutCurveX1, Y1: theme.EaseOutCurveY1, X2: theme.EaseOutCurveX2, Y2: theme.EaseOutCurveY2}
 
 func (c Curve) Eval(x float32) float32 {
 	if x <= 0 {
@@ -50,10 +47,6 @@ func bezierAxis(t, p1, p2 float64) float64 {
 
 func EaseOut(x float32) float32 {
 	return EaseOutCurve.Eval(x)
-}
-
-func EaseInOut(x float32) float32 {
-	return EaseInOutCurve.Eval(x)
 }
 
 func PressScale(gtx layout.Context, click *widget.Clickable, disabled, still bool) float32 {
@@ -120,14 +113,6 @@ func (m *EnterMotion) Trigger() {
 	m.start = time.Time{}
 	m.pending = true
 	m.active = true
-}
-
-func (m *EnterMotion) Reset() {
-	*m = EnterMotion{}
-}
-
-func (m *EnterMotion) Active() bool {
-	return m.active
 }
 
 func (m *EnterMotion) Scale(gtx layout.Context, still bool) float32 {
