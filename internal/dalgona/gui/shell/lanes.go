@@ -9,9 +9,11 @@ import (
 	"slices"
 	"time"
 
+	"gioui.org/gesture"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op/clip"
 	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -161,22 +163,40 @@ type laneControls struct {
 }
 
 type navigator struct {
-	list    layout.List
-	bar     chrome.Scrollbar
-	rows    map[state.ThreadKey]*widget.Clickable
-	lanes   map[client.EndpointID]*laneControls
-	start   widget.Clickable
-	loaded  map[client.EndpointID]bool
-	entries []layout.Widget
+	list     layout.List
+	bar      chrome.Scrollbar
+	rows     map[state.ThreadKey]*widget.Clickable
+	lanes    map[client.EndpointID]*laneControls
+	wsHovers map[string]*gesture.Click
+	wsTips   map[string]*chrome.Tooltip
+	start    widget.Clickable
+	loaded   map[client.EndpointID]bool
+	entries  []layout.Widget
 }
 
 func newNavigator() navigator {
 	return navigator{
-		list:   layout.List{Axis: layout.Vertical},
-		rows:   map[state.ThreadKey]*widget.Clickable{},
-		lanes:  map[client.EndpointID]*laneControls{},
-		loaded: map[client.EndpointID]bool{},
+		list:     layout.List{Axis: layout.Vertical},
+		rows:     map[state.ThreadKey]*widget.Clickable{},
+		lanes:    map[client.EndpointID]*laneControls{},
+		wsHovers: map[string]*gesture.Click{},
+		wsTips:   map[string]*chrome.Tooltip{},
+		loaded:   map[client.EndpointID]bool{},
 	}
+}
+
+func (n *navigator) wsHover(cwd string) (*gesture.Click, *chrome.Tooltip) {
+	h := n.wsHovers[cwd]
+	if h == nil {
+		h = new(gesture.Click)
+		n.wsHovers[cwd] = h
+	}
+	t := n.wsTips[cwd]
+	if t == nil {
+		t = new(chrome.Tooltip)
+		n.wsTips[cwd] = t
+	}
+	return h, t
 }
 
 func (n *navigator) row(key state.ThreadKey) *widget.Clickable {
@@ -399,8 +419,24 @@ func (s *Shell) workspaceHeading(f frame, cwd string) layout.Widget {
 			Face: platform.TitleFace, Weight: theme.WeightTitle, Size: theme.SizeCaption,
 			Leading: theme.LeadingLabel, Tracking: theme.TrackingCaption, Color: p.Dim, MaxLines: 1,
 		}
-		return layout.Inset{Top: logical(theme.Space3), Bottom: logical(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return chrome.DrawText(gtx, s.shaper, st, label)
+		hover, tip := s.nav.wsHover(cwd)
+		for {
+			if _, ok := hover.Update(gtx.Source); !ok {
+				break
+			}
+		}
+		return tip.Layout(gtx, chrome.TooltipSpec{
+			Shaper: s.shaper, Palette: p, Text: cwd, Hovered: hover.Hovered(),
+		}, func(gtx layout.Context) layout.Dimensions {
+			dims := layout.Inset{Top: logical(theme.Space3), Bottom: logical(theme.Space1)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return chrome.DrawText(gtx, s.shaper, st, label)
+			})
+			if cwd != "" {
+				stack := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
+				hover.Add(gtx.Ops)
+				stack.Pop()
+			}
+			return dims
 		})
 	}
 }

@@ -422,7 +422,9 @@ The native client MUST add these compact panel commands.
 | `/doctor` | Run selected diagnostics through C50. |
 | `/failures` | Inspect failure records and reporting consent through C51. |
 
-The same destinations MUST be available through a compact application menu.
+The same destinations MUST be available through a compact application menu and a top-anchored command palette on `Cmd/Ctrl+K` or `Cmd/Ctrl+Shift+P`.
+The global palette MUST unify commands, quick actions, and threads with fuzzy scoring, Hangul-to-QWERTY matching, matched-character highlights, recent ranking, and keycap hints.
+Window shortcuts MUST support `Cmd/Ctrl+K`, `Cmd/Ctrl+N`, `Cmd/Ctrl+,`, `Cmd/Ctrl+B`, `Cmd/Ctrl+F`, and `Cmd/Ctrl+Shift+A` with modal precedence.
 Disabled actions MUST state their unmet prerequisite.
 Commands MUST NOT bypass the corresponding panel's validation or confirmation.
 

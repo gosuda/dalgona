@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/text"
@@ -175,8 +176,10 @@ func (b bandValues) details() []string {
 }
 
 type band struct {
-	model widget.Clickable
-	items [bandItemCount]widget.Clickable
+	model    widget.Clickable
+	modelTip chrome.Tooltip
+	items    [bandItemCount]widget.Clickable
+	tips     [bandItemCount]chrome.Tooltip
 }
 
 func (b *band) update(gtx layout.Context, values bandValues, open func(string, *widget.Clickable)) {
@@ -198,7 +201,7 @@ func (b *band) layout(gtx layout.Context, s *Shell, name theme.Name, values band
 	item := func(it bandItem) layout.Widget {
 		return func(gtx layout.Context) layout.Dimensions {
 			s.focus.drawn(gtx, &b.items[it.id])
-			return b.itemWidget(s.shaper, name, it)(gtx)
+			return b.itemWidget(s.shaper, name, it, !compact)(gtx)
 		}
 	}
 	if compact {
@@ -243,33 +246,52 @@ func rightRows(gtx layout.Context, rows [][]layout.Widget) layout.Dimensions {
 }
 
 func (b *band) modelButton(gtx layout.Context, shaper *text.Shaper, name theme.Name, still bool, values bandValues) layout.Dimensions {
+	p := name.Palette()
 	label := cmp.Or(values.model, chooseModel)
-	return drawButton(gtx, shaper, name.Palette(), button{click: &b.model, label: label, busy: !values.live, still: still, note: "Model"})
+	return b.modelTip.Layout(gtx, chrome.TooltipSpec{
+		Shaper: shaper, Palette: p, Text: "Model: " + label, Hovered: b.model.Hovered(), AlignRight: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return drawButton(gtx, shaper, p, button{click: &b.model, label: label, busy: !values.live, still: still, note: "Model"})
+	})
 }
 
-func (b *band) itemWidget(shaper *text.Shaper, name theme.Name, it bandItem) layout.Widget {
+func (b *band) itemWidget(shaper *text.Shaper, name theme.Name, it bandItem, alignRight bool) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		p := name.Palette()
 		click := &b.items[it.id]
-		return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			semantic.Button.Add(gtx.Ops)
-			semantic.LabelOp(it.label).Add(gtx.Ops)
-			semantic.DescriptionOp(bandNames[it.id]).Add(gtx.Ops)
-			call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-				return bandItemContent(gtx, shaper, name, it)
+		tipText := bandTooltip(it)
+		return b.tips[it.id].Layout(gtx, chrome.TooltipSpec{
+			Shaper: shaper, Palette: p, Text: tipText, Hovered: click.Hovered(), AlignRight: alignRight,
+		}, func(gtx layout.Context) layout.Dimensions {
+			return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				semantic.Button.Add(gtx.Ops)
+				semantic.LabelOp(it.label).Add(gtx.Ops)
+				semantic.DescriptionOp(bandNames[it.id]).Add(gtx.Ops)
+				call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+					return bandItemContent(gtx, shaper, name, it)
+				})
+				box := image.Rectangle{Max: dims.Size}
+				chrome.Cursor(gtx, box, pointer.CursorPointer)
+				radius := chrome.Dp(gtx, theme.RadiusTag)
+				if click.Hovered() {
+					chrome.RowHover(gtx, p, box, radius, false)
+				}
+				call.Add(gtx.Ops)
+				access.Add(gtx, box, platform.SemanticNode{ID: platform.NodeID("status-" + bandNames[it.id]), Role: platform.RoleButton, Name: it.label, Description: bandNames[it.id], Action: "activate"}, access.Actions{Click: click})
+				if gtx.Focused(click) {
+					chrome.FocusRing(gtx, p.Text, dims.Size, radius)
+				}
+				return dims
 			})
-			radius := chrome.Dp(gtx, theme.RadiusTag)
-			if click.Hovered() {
-				chrome.RowHover(gtx, p, image.Rectangle{Max: dims.Size}, radius, false)
-			}
-			call.Add(gtx.Ops)
-			access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{ID: platform.NodeID("status-" + bandNames[it.id]), Role: platform.RoleButton, Name: it.label, Description: bandNames[it.id], Action: "activate"}, access.Actions{Click: click})
-			if gtx.Focused(click) {
-				chrome.FocusRing(gtx, p.Text, dims.Size, radius)
-			}
-			return dims
 		})
 	}
+}
+
+func bandTooltip(it bandItem) string {
+	if it.id == bandFolder && strings.HasPrefix(it.detail, "folder ") {
+		return strings.TrimPrefix(it.detail, "folder ")
+	}
+	return it.label
 }
 
 func bandItemContent(gtx layout.Context, shaper *text.Shaper, name theme.Name, it bandItem) layout.Dimensions {

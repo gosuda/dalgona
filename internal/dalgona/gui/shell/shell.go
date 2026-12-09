@@ -116,13 +116,15 @@ type Shell struct {
 	back      state.ThreadKey
 	switching switching
 
-	nav      navigator
-	sidebar  sidebarState
-	band     band
-	notices  noticeStack
-	panel    panelHost
-	focus    focusTrack
-	channels channels
+	nav         navigator
+	sidebar     sidebarState
+	palette     commandPalette
+	band        band
+	notices     noticeStack
+	panel       panelHost
+	focus       focusTrack
+	channels    channels
+	pendingFind bool
 
 	dock      layout.List
 	panelBody layout.List
@@ -221,6 +223,10 @@ func (s *Shell) Layout(gtx layout.Context, fr Frame) bool {
 		p.Settle(f.env)
 	}
 	confirmed := s.update(gtx, f)
+	if s.pendingFind {
+		f.env.FindRequested = true
+		s.pendingFind = false
+	}
 	f.env.Modal = s.modal()
 	background := gtx
 	if f.env.Modal {
@@ -246,6 +252,7 @@ func (s *Shell) update(gtx layout.Context, f frame) bool {
 	s.prune(f.lanes)
 	s.updateSidebar(gtx)
 	s.updateSidebarResize(gtx)
+	s.updatePalette(gtx, f)
 	s.updateLanes(gtx, f.lanes)
 	s.updateHeader(gtx, f)
 	s.updateAppMenu(gtx)
@@ -284,11 +291,11 @@ func usableComposer(f frame) bool {
 }
 
 func (s *Shell) textInputFocused(gtx layout.Context) bool {
-	return s.composerFocused(gtx) || s.sidebar.filterFocused(gtx)
+	return s.composerFocused(gtx) || s.sidebar.filterFocused(gtx) || s.palette.focused(gtx)
 }
 
 func (s *Shell) updateKeys(gtx layout.Context, f frame) {
-	if s.updateSidebarShortcuts(gtx, f) {
+	if s.updateGlobalShortcuts(gtx, f) {
 		return
 	}
 	if s.modal() || s.textInputFocused(gtx) {
@@ -321,7 +328,7 @@ func (s *Shell) composerFocused(gtx layout.Context) bool {
 }
 
 func (s *Shell) modal() bool {
-	return s.panel.active() || s.switching.asking() || s.close.asking()
+	return s.panel.active() || s.palette.open || s.switching.asking() || s.close.asking()
 }
 
 func (s *Shell) updateWorkspace(gtx layout.Context, f frame) {

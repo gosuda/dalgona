@@ -57,7 +57,9 @@ type sidebarState struct {
 	scrim       gesture.Click
 	guard       int
 	toggle      widget.Clickable
+	toggleTip   chrome.Tooltip
 	collapse    widget.Clickable
+	collapseTip chrome.Tooltip
 	waitingBtn  widget.Clickable
 	waitingOnly bool
 	filter      *platform.Editor
@@ -272,31 +274,48 @@ func (s *Shell) sidebarTopRow(gtx layout.Context, f frame, title chrome.TextStyl
 }
 
 func (s *Shell) sidebarStartRow(gtx layout.Context, p theme.Palette) layout.Dimensions {
-	gtx.Constraints.Min.X = gtx.Constraints.Max.X
-	return s.control(gtx, p, button{
-		click:   &s.nav.start,
-		label:   startLabel,
-		display: "+ " + startLabel,
-		variant: secondary,
-		wide:    gtx.Constraints.Max.X,
-	})
+	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return s.control(gtx, p, button{
+				click:   &s.nav.start,
+				label:   startLabel,
+				display: "+ " + startLabel,
+				variant: secondary,
+				wide:    gtx.Constraints.Max.X,
+			})
+		}),
+		layout.Rigid(layout.Spacer{Width: logical(theme.Space1)}.Layout),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return s.paletteTriggerButton(gtx, p)
+		}),
+	)
 }
 
 func (s *Shell) collapseButton(gtx layout.Context, p theme.Palette) layout.Dimensions {
-	return s.control(gtx, p, button{
-		click:   &s.sidebar.collapse,
-		label:   sidebarCollapseLabel,
-		display: "«",
-		variant: quiet,
+	tip := sidebarCollapseLabel + " (" + shortcutText("Mod+B") + ")"
+	return s.sidebar.collapseTip.Layout(gtx, chrome.TooltipSpec{
+		Shaper: s.shaper, Palette: p, Text: tip, Hovered: s.sidebar.collapse.Hovered(), AlignRight: true,
+	}, func(gtx layout.Context) layout.Dimensions {
+		return s.control(gtx, p, button{
+			click:   &s.sidebar.collapse,
+			label:   sidebarCollapseLabel,
+			display: "«",
+			variant: quiet,
+		})
 	})
 }
 
 func (s *Shell) sidebarToggleButton(gtx layout.Context, p theme.Palette) layout.Dimensions {
-	return s.control(gtx, p, button{
-		click:   &s.sidebar.toggle,
-		label:   sidebarToggleLabel,
-		display: "☰",
-		variant: quiet,
+	tip := sidebarToggleLabel + " (" + shortcutText("Mod+B") + ")"
+	return s.sidebar.toggleTip.Layout(gtx, chrome.TooltipSpec{
+		Shaper: s.shaper, Palette: p, Text: tip, Hovered: s.sidebar.toggle.Hovered(),
+	}, func(gtx layout.Context) layout.Dimensions {
+		return s.control(gtx, p, button{
+			click:   &s.sidebar.toggle,
+			label:   sidebarToggleLabel,
+			display: "☰",
+			variant: quiet,
+		})
 	})
 }
 
@@ -540,13 +559,45 @@ func (s *Shell) sidebarEscape(gtx layout.Context) bool {
 	return false
 }
 
-func (s *Shell) updateSidebarShortcuts(gtx layout.Context, f frame) bool {
-	if s.modal() {
+func (s *Shell) updateGlobalShortcuts(gtx layout.Context, f frame) bool {
+	if s.close.asking() || s.switching.asking() || s.panel.active() {
 		return false
 	}
+	if s.pollPaletteToggle(gtx) {
+		return true
+	}
+	if s.palette.open {
+		return false
+	}
+	return s.pollWindowShortcuts(gtx, f)
+}
+
+func (s *Shell) pollPaletteToggle(gtx layout.Context) bool {
 	filters := []event.Filter{
+		key.Filter{Name: "K", Required: key.ModShortcut},
+		key.Filter{Name: "P", Required: key.ModShortcut | key.ModShift},
+	}
+	for {
+		ev, ok := gtx.Event(filters...)
+		if !ok {
+			return false
+		}
+		if k, isKey := ev.(key.Event); isKey && k.State == key.Press {
+			s.togglePalette(nil)
+			return true
+		}
+	}
+}
+
+func (s *Shell) pollWindowShortcuts(gtx layout.Context, f frame) bool {
+	filters := []event.Filter{
+		key.Filter{Name: "N", Required: key.ModShortcut},
+		key.Filter{Name: ",", Required: key.ModShortcut},
 		key.Filter{Name: "B", Required: key.ModShortcut},
 		key.Filter{Name: "A", Required: key.ModShortcut | key.ModShift},
+	}
+	if s.open.Thread != "" && s.parts.Transcript != nil && !gtx.Focused(s.parts.Transcript.FocusTag()) {
+		filters = append(filters, key.Filter{Name: "F", Required: key.ModShortcut})
 	}
 	for {
 		ev, ok := gtx.Event(filters...)
@@ -557,15 +608,42 @@ func (s *Shell) updateSidebarShortcuts(gtx layout.Context, f frame) bool {
 		if !isKey || k.State != key.Press {
 			continue
 		}
-		if k.Name == "B" {
-			s.ToggleSidebar()
-			return true
-		}
-		if k.Name == "A" {
-			s.jumpNextWaiting(f)
+		if s.dispatchWindowShortcut(gtx, f, k.Name) {
 			return true
 		}
 	}
+}
+
+func (s *Shell) dispatchWindowShortcut(gtx layout.Context, f frame, name key.Name) bool {
+	switch name { //nolint:exhaustive // only registered global shortcut keys reach this switch.
+	case "N":
+		s.openPanel(s.startRoute(s.open.Endpoint), nil)
+	case ",":
+		s.openPanel(Route{Panel: settingsRoute, Thread: s.open}, nil)
+	case "B":
+		s.ToggleSidebar()
+	case "A":
+		s.jumpNextWaiting(f)
+	case "F":
+		s.triggerTranscriptFind()
+		if s.parts.Transcript != nil {
+			gtx.Execute(key.FocusCmd{Tag: s.parts.Transcript.FocusTag()})
+		}
+	default:
+		return false
+	}
+	return true
+}
+
+func (s *Shell) triggerTranscriptFind() {
+	if s.open.Thread == "" || s.parts.Transcript == nil {
+		return
+	}
+	s.pendingFind = true
+	if opener, ok := s.parts.Transcript.(FindOpener); ok {
+		opener.OpenFind()
+	}
+	s.focus.request(s.parts.Transcript.FocusTag())
 }
 
 func attentionBadge(gtx layout.Context, shaper *text.Shaper, p theme.Palette, text string) layout.Dimensions {
