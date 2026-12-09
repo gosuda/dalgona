@@ -1,9 +1,11 @@
+import { type Attachments, messageInput, NO_ATTACHMENTS } from "./attachments";
 import type { JsonValue } from "./types";
 
 export function turnSteerParams(
 	threadId: string,
 	expectedTurnId: string,
 	text: string,
+	attachments: Attachments = NO_ATTACHMENTS,
 ): JsonValue {
 	if (threadId === "") {
 		throw new Error("turnSteerParams requires a non-empty threadId");
@@ -14,6 +16,6 @@ export function turnSteerParams(
 	return {
 		threadId,
 		expectedTurnId,
-		input: [{ type: "text", text, text_elements: [] }],
+		input: messageInput(text, attachments),
 	};
 }

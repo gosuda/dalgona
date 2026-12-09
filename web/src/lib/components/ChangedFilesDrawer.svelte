@@ -1,4 +1,5 @@
 <script lang="ts">
+import { tick } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import DiffCard from "#lib/components/DiffCard.svelte";
 import { isImeKey } from "#lib/ime.ts";
@@ -12,17 +13,21 @@ import {
 
 interface Props {
 	readonly open: boolean;
+	readonly threadId?: string | null;
 	readonly files: readonly ChangedFileEntry[];
 	readonly onClose: () => void;
 }
 
-let { open, files, onClose }: Props = $props();
+let { open, threadId = null, files, onClose }: Props = $props();
 
 const narrowSheet = new MediaQuery("(max-width: 60rem)");
 let query = $state("");
 let diffView = $state<"unified" | "split">("unified");
 let selectedPath = $state<string | null>(null);
 let drawerEl = $state<HTMLElement>();
+let filterInput = $state<HTMLInputElement>();
+let closeButton = $state<HTMLButtonElement>();
+let lastThreadId = $state<string | null | undefined>(undefined);
 
 const filtered = $derived(filterChangedFiles(files, query));
 const totals = $derived(changedFilesTotals(filtered));
@@ -33,6 +38,15 @@ const visibleFiles = $derived(
 );
 
 $effect(() => {
+	const current = threadId;
+	if (lastThreadId !== undefined && current !== lastThreadId) {
+		query = "";
+		selectedPath = null;
+	}
+	lastThreadId = current;
+});
+
+$effect(() => {
 	if (!open) return;
 	if (
 		selectedPath !== null &&
@@ -40,6 +54,14 @@ $effect(() => {
 	) {
 		selectedPath = null;
 	}
+});
+
+$effect(() => {
+	if (!open || !narrowSheet.current) return;
+	void tick().then(() => {
+		const target = filterInput ?? closeButton;
+		target?.focus();
+	});
 });
 
 function basename(path: string): string {
@@ -91,7 +113,12 @@ function onWindowKeydown(event: KeyboardEvent): void {
 					</p>
 				{/if}
 			</div>
-			<button type="button" class="quiet" onclick={onClose}>Close</button>
+			<button
+				bind:this={closeButton}
+				type="button"
+				class="quiet"
+				onclick={onClose}
+			>Close</button>
 		</header>
 
 		{#if files.length === 0}
@@ -99,6 +126,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		{:else}
 			<div class="drawer-controls">
 				<input
+					bind:this={filterInput}
 					type="search"
 					class="file-filter"
 					aria-label="Filter changed files"

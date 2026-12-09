@@ -42,4 +42,30 @@ describe("turnSteerParams", () => {
 		expect(() => turnSteerParams("", "turn-1", "continue")).toThrow();
 		expect(() => turnSteerParams("thread-1", "", "continue")).toThrow();
 	});
+
+	it("includes pasted text and image attachments in steer input", () => {
+		const params = asParams(
+			turnSteerParams("thread-1", "turn-1", "", {
+				texts: ["pasted snippet"],
+				images: [
+					{
+						kind: "image",
+						id: 1,
+						name: "shot.png",
+						mime: "image/png",
+						size: 8,
+						dataUrl: "data:image/png;base64,iVBORw0KGgo=",
+					},
+				],
+			}),
+		);
+		expect(params.input).toEqual([
+			{ type: "text", text: "pasted snippet", text_elements: [] },
+			{
+				type: "image",
+				url: "data:image/png;base64,iVBORw0KGgo=",
+				name: "shot.png",
+			},
+		]);
+	});
 });

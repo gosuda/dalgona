@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import ChangedFilesDrawer from "#lib/components/ChangedFilesDrawer.svelte";
 import type { ChangedFileEntry } from "#lib/transcript.ts";
@@ -105,15 +106,17 @@ describe("ChangedFilesDrawer", () => {
 		}
 	});
 
-	test("falls back to a modal sheet on narrow viewports and closes on Escape or scrim tap", async () => {
+	test("falls back to a modal sheet on narrow viewports, moves focus inside, and closes on Escape or scrim tap", async () => {
 		const restore = stubNarrowSheet(true);
 		try {
 			const onClose = vi.fn();
 			const { container } = render(ChangedFilesDrawer, {
-				props: { open: true, files: sampleFiles, onClose },
+				props: { open: true, threadId: "t1", files: sampleFiles, onClose },
 			});
+			await tick();
 			const dialog = screen.getByRole("dialog", { name: "Changed files" });
 			expect(dialog.getAttribute("aria-modal")).toBe("true");
+			expect(dialog.contains(document.activeElement)).toBe(true);
 			const scrim = container.querySelector(".files-scrim");
 			expect(scrim).not.toBeNull();
 			await fireEvent.pointerDown(scrim as HTMLElement);
@@ -121,6 +124,40 @@ describe("ChangedFilesDrawer", () => {
 
 			await fireEvent.keyDown(window, { key: "Escape" });
 			expect(onClose).toHaveBeenCalledTimes(2);
+		} finally {
+			restore();
+		}
+	});
+
+	test("resets filter query and selected file when switching threads", async () => {
+		const restore = stubNarrowSheet(false);
+		try {
+			const view = render(ChangedFilesDrawer, {
+				props: {
+					open: true,
+					threadId: "t1",
+					files: sampleFiles,
+					onClose: vi.fn(),
+				},
+			});
+			const filter = screen.getByRole("searchbox", {
+				name: "Filter changed files",
+			}) as HTMLInputElement;
+			await fireEvent.input(filter, { target: { value: "app.css" } });
+			await fireEvent.click(screen.getByTitle("web/src/app.css"));
+			expect(filter.value).toBe("app.css");
+
+			await view.rerender({
+				open: true,
+				threadId: "t2",
+				files: sampleFiles,
+				onClose: vi.fn(),
+			});
+			await tick();
+			expect(filter.value).toBe("");
+			expect(view.container.querySelectorAll(".drawer-diff-item")).toHaveLength(
+				2,
+			);
 		} finally {
 			restore();
 		}

@@ -117,7 +117,7 @@ const tailPreview = $derived(
 	.thinking-duration {
 		color: var(--dim);
 		font-size: var(--size-caption);
-		font-weight: var(--weight-body);
+		font-weight: var(--weight-text);
 		font-variant-numeric: tabular-nums;
 	}
 
@@ -125,7 +125,7 @@ const tailPreview = $derived(
 		flex: 1 1 100%;
 		color: var(--dim);
 		font-size: var(--size-caption);
-		font-weight: var(--weight-body);
+		font-weight: var(--weight-text);
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;

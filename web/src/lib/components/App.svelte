@@ -1,4 +1,5 @@
 <script lang="ts">
+import { tick } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import ApprovalCard from "#lib/components/ApprovalCard.svelte";
 import ChangedFilesDrawer from "#lib/components/ChangedFilesDrawer.svelte";
@@ -15,6 +16,7 @@ import StateTag from "#lib/components/StateTag.svelte";
 import StatusBand from "#lib/components/StatusBand.svelte";
 import ThreadList from "#lib/components/ThreadList.svelte";
 import Transcript from "#lib/components/Transcript.svelte";
+import { messageOrTranscript } from "#lib/focus.ts";
 import { threadHue } from "#lib/hue.ts";
 import { isImeKey } from "#lib/ime.ts";
 import {
@@ -43,9 +45,16 @@ let paletteOpen = $state(false);
 let filesDrawerOpen = $state(false);
 let sidebarTrigger = $state<HTMLButtonElement>();
 let filesTrigger = $state<HTMLButtonElement>();
+let transcriptView = $state<{ openSearch: () => void }>();
 let dockHeight = $state(0);
 let announcement = $state("");
 const changedFiles = $derived(collectChangedFiles(session.transcript.items));
+
+$effect(() => {
+	if (session.activeThreadId === null) {
+		filesDrawerOpen = false;
+	}
+});
 const waitingAttention = $derived(
 	effectiveWaitingThreadIds(
 		session.threads,
@@ -141,14 +150,24 @@ function closeDrawer(restoreFocus = false): void {
 }
 
 function toggleFilesDrawer(): void {
+	if (session.activeThreadId === null) {
+		filesDrawerOpen = false;
+		return;
+	}
 	filesDrawerOpen = !filesDrawerOpen;
 }
 
 function closeFilesDrawer(restoreFocus = false): void {
 	filesDrawerOpen = false;
-	if (restoreFocus) {
-		filesTrigger?.focus();
-	}
+	if (!restoreFocus) return;
+	void tick().then(() => {
+		if (filesTrigger?.isConnected && !filesTrigger.disabled) {
+			filesTrigger.focus();
+			return;
+		}
+		const fallback = messageOrTranscript();
+		fallback?.focus({ preventScroll: fallback.id === "transcript" });
+	});
 }
 
 function selectSidebarThread(threadId: string): void {
@@ -170,13 +189,7 @@ function runPaletteAction(action: PaletteAction): void {
 			toggleSidebar();
 			return;
 		case "searchTranscript":
-			window.dispatchEvent(
-				new KeyboardEvent("keydown", {
-					key: "f",
-					ctrlKey: true,
-					bubbles: true,
-				}),
-			);
+			transcriptView?.openSearch();
 			return;
 		case "toggleFilesDrawer":
 			toggleFilesDrawer();
@@ -205,7 +218,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		(event.metaKey || event.ctrlKey) &&
 		!event.altKey &&
 		event.shiftKey &&
-		event.key.toLowerCase() === "d"
+		event.key.toLowerCase() === "d" &&
+		session.activeThreadId !== null
 	) {
 		event.preventDefault();
 		toggleFilesDrawer();
@@ -314,7 +328,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 					paletteOpen = true;
 				}}
 			>Commands</button>
-			{#if changedFiles.length > 0 || filesDrawerOpen}
+			{#if session.activeThreadId !== null && (changedFiles.length > 0 || filesDrawerOpen)}
 				<button
 					bind:this={filesTrigger}
 					type="button"
@@ -339,6 +353,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 		<div class="workspace-body" class:files-open={filesDrawerOpen}>
 			<Transcript
+				bind:this={transcriptView}
 				threadId={session.activeThreadId}
 				items={session.transcript.items}
 				turnStatus={session.transcript.turnStatus}
@@ -366,6 +381,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			/>
 			<ChangedFilesDrawer
 				open={filesDrawerOpen}
+				threadId={session.activeThreadId}
 				files={changedFiles}
 				onClose={() => closeFilesDrawer(true)}
 			/>
@@ -417,7 +433,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				fileSearchRoot={session.fileSearchRoot}
 				onFileSearch={(query) => session.searchFiles(query)}
 				onSend={(text, attachments) => void session.sendMessage(text, attachments)}
-				onSteer={(text) => void session.steerMessage(text)}
+				onSteer={(text, attachments) => void session.steerMessage(text, attachments)}
 				onFollowup={(text) => session.queueFollowup(text)}
 				onInterrupt={() => void session.interruptTurn()}
 				retrying={session.retryRemainingMs !== null}

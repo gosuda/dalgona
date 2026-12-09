@@ -774,7 +774,10 @@ export class Session {
 		return this.execShell(threadId, cwd, command);
 	}
 
-	async steerMessage(text: string): Promise<void> {
+	async steerMessage(
+		text: string,
+		attachments: Attachments = NO_ATTACHMENTS,
+	): Promise<void> {
 		const threadId = this.activeThreadId;
 		const turnId = this.transcript.turnId;
 		if (threadId === null || turnId === null) return;
@@ -783,15 +786,17 @@ export class Session {
 				.requireClient()
 				.call(
 					"turn/steer",
-					turnSteerParams(threadId, turnId, text),
+					turnSteerParams(threadId, turnId, text, attachments),
 					parseTurnSteerResponse,
 				);
-			this.sentTexts = [...this.sentTexts, text];
+			if (text !== "") {
+				this.sentTexts = [...this.sentTexts, text];
+			}
 		} catch (error) {
 			this.reportFailure(
 				"Unable to steer turn",
 				error,
-				() => void this.steerMessage(text),
+				() => void this.steerMessage(text, attachments),
 			);
 		}
 	}

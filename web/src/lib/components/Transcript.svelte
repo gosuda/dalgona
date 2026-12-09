@@ -12,7 +12,7 @@ import TextRow from "#lib/components/rows/TextRow.svelte";
 import ThinkingRow from "#lib/components/rows/ThinkingRow.svelte";
 import ToolCard from "#lib/components/rows/ToolCard.svelte";
 import type { RowProps } from "#lib/components/rows/types.ts";
-import { handoffFocus } from "#lib/focus.ts";
+import { handoffFocus, messageOrTranscript } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import {
 	type ScrollSnapshot,
@@ -253,10 +253,18 @@ function openReview(target: TranscriptEntry): void {
 	reviewTarget = target;
 }
 
-function openSearch(): void {
+function validSearchOpener(element: Element | null): HTMLElement | null {
+	if (!(element instanceof HTMLElement)) return null;
+	if (!element.isConnected || element === document.body) return null;
+	if (element.closest("dialog") !== null) return null;
+	if (element.matches(":disabled")) return null;
+	return element;
+}
+
+export function openSearch(): void {
+	if (threadId === null) return;
 	if (!searchOpen) {
-		const active = document.activeElement;
-		searchOpener = active instanceof HTMLElement ? active : null;
+		searchOpener = validSearchOpener(document.activeElement);
 		searchOpen = true;
 	}
 	void tick().then(() => {
@@ -269,9 +277,18 @@ function closeSearch(): void {
 	searchOpen = false;
 	searchQuery = "";
 	searchIndex = 0;
-	const target = searchOpener?.isConnected ? searchOpener : viewport;
+	const opener = searchOpener;
 	searchOpener = null;
-	target?.focus({ preventScroll: true });
+	if (
+		opener?.isConnected &&
+		!opener.matches(":disabled") &&
+		opener.closest("dialog:not([open])") === null
+	) {
+		opener.focus({ preventScroll: opener.id === "transcript" });
+		return;
+	}
+	const fallback = messageOrTranscript() ?? viewport;
+	fallback?.focus({ preventScroll: fallback.id === "transcript" });
 }
 
 function stepSearch(delta: number): void {
@@ -306,7 +323,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		reviewTarget === null
 	) {
 		event.preventDefault();
-		openSearch();
+		if (searchOpen) closeSearch();
+		else openSearch();
 		return;
 	}
 	if (reviewTarget !== null) return;
@@ -547,7 +565,7 @@ function jumpToLatest(): void {
 	}
 
 	.items > li[data-search-match="true"] {
-		outline: var(--border-width) solid var(--accent-line);
+		outline: var(--border-width) solid var(--strong);
 		outline-offset: var(--space-1);
 		border-radius: var(--radius-tag);
 	}

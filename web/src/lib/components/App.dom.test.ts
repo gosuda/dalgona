@@ -1788,4 +1788,89 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 		).toBeNull();
 		session.stop();
 	});
+
+	test("Cmd/Ctrl+K Search transcript opens search and Escape restores focus to the prompt instead of the closed palette", async () => {
+		const { session } = connectedSession();
+		render(App, { props: { session } });
+
+		await fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+		await tick();
+		const paletteInput = screen.getByRole("combobox", {
+			name: "Command palette",
+		});
+		await fireEvent.input(paletteInput, {
+			target: { value: "Search transcript" },
+		});
+		await tick();
+		await fireEvent.keyDown(paletteInput, { key: "Enter" });
+		await tick();
+
+		expect(openDialogs()).toBe(0);
+		const searchInput = screen.getByRole("searchbox", {
+			name: "Search transcript",
+		});
+		expect(document.activeElement).toBe(searchInput);
+
+		await fireEvent.keyDown(searchInput, { key: "Escape" });
+		await tick();
+		expect(
+			screen.queryByRole("searchbox", { name: "Search transcript" }),
+		).toBeNull();
+		expect(document.activeElement).toBe(promptField());
+		session.stop();
+	});
+
+	test("Cmd/Ctrl+Shift+D requires an active thread, closes when thread clears, and restores focus when empty drawer closes", async () => {
+		const { session } = connectedSession();
+		session.activeThreadId = null;
+		render(App, { props: { session } });
+
+		await fireEvent.keyDown(window, {
+			key: "D",
+			ctrlKey: true,
+			shiftKey: true,
+		});
+		await tick();
+		expect(
+			screen.queryByRole("complementary", { name: "Changed files" }),
+		).toBeNull();
+		expect(screen.queryByRole("button", { name: /^Files/ })).toBeNull();
+
+		session.activeThreadId = "thread-1";
+		await tick();
+		await fireEvent.keyDown(window, {
+			key: "D",
+			ctrlKey: true,
+			shiftKey: true,
+		});
+		await tick();
+		const drawer = screen.getByRole("complementary", {
+			name: "Changed files",
+		});
+		const closeBtn = within(drawer).getByRole("button", { name: "Close" });
+		closeBtn.focus();
+		await fireEvent.click(closeBtn);
+		await tick();
+		await tick();
+		expect(
+			screen.queryByRole("complementary", { name: "Changed files" }),
+		).toBeNull();
+		expect(document.activeElement).toBe(promptField());
+
+		await fireEvent.keyDown(window, {
+			key: "D",
+			ctrlKey: true,
+			shiftKey: true,
+		});
+		await tick();
+		expect(
+			screen.getByRole("complementary", { name: "Changed files" }),
+		).toBeTruthy();
+		session.activeThreadId = null;
+		await tick();
+		expect(
+			screen.queryByRole("complementary", { name: "Changed files" }),
+		).toBeNull();
+		session.stop();
+	});
 });

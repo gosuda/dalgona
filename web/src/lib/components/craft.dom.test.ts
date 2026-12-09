@@ -1,4 +1,6 @@
 import "../../app.css";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { cleanup, render } from "@testing-library/svelte";
 import { createRawSnippet } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -7,6 +9,8 @@ import KeyListPanel from "#lib/components/panels/KeyListPanel.svelte";
 import Panel from "#lib/components/panels/Panel.svelte";
 import { appliedRule } from "#lib/css-rule.ts";
 import { type RpcPort, Session } from "#lib/session.svelte.ts";
+import { palette } from "#lib/theme/palette.ts";
+import { scale } from "#lib/theme/scale.ts";
 
 function idlePort(): RpcPort {
 	return {
@@ -145,5 +149,58 @@ describe("apple and emil visual craft", () => {
 		render(KeyListPanel, { props: { open: true, onClose: vi.fn() } });
 		const keyDialog = document.querySelector<HTMLDialogElement>("dialog.panel");
 		expect(keyDialog?.classList.contains("instant")).toBe(true);
+	});
+
+	test("every var(--*) referenced in CSS resolves to a defined token", () => {
+		const srcRoot = resolve(import.meta.dirname, "../..");
+		const toToken = (name: string): string =>
+			`--${name.replace(/([A-Z0-9])/g, "-$1").toLowerCase()}`;
+		const defined = new Set<string>([
+			...Object.keys(scale).map(toToken),
+			...Object.keys(palette.night).map(toToken),
+			"--point",
+			"--on-point",
+			"--focus",
+			"--hue-0",
+			"--hue-1",
+			"--hue-2",
+			"--hue-3",
+		]);
+		const files: string[] = [];
+		const walk = (dir: string): void => {
+			for (const entry of readdirSync(dir, { withFileTypes: true })) {
+				const full = join(dir, entry.name);
+				if (entry.isDirectory()) walk(full);
+				else if (
+					entry.name.endsWith(".css") ||
+					entry.name.endsWith(".svelte")
+				) {
+					files.push(full);
+				}
+			}
+		};
+		walk(srcRoot);
+		const contents = files.map((file) => ({
+			file,
+			text: readFileSync(file, "utf8"),
+		}));
+		for (const { text } of contents) {
+			for (const match of text.matchAll(/(--[a-z0-9-]+)\s*:/g)) {
+				if (match[1]) defined.add(match[1]);
+			}
+			for (const match of text.matchAll(/style:(--[a-z0-9-]+)/g)) {
+				if (match[1]) defined.add(match[1]);
+			}
+		}
+		const missing: string[] = [];
+		for (const { file, text } of contents) {
+			for (const match of text.matchAll(/var\((--[a-z0-9-]+)/g)) {
+				const token = match[1];
+				if (token && !defined.has(token)) {
+					missing.push(`${file}: ${token}`);
+				}
+			}
+		}
+		expect(missing).toEqual([]);
 	});
 });

@@ -70,7 +70,7 @@ interface Props {
 	fileSearchRoot: string | null;
 	onFileSearch?: (query: string) => Promise<readonly FileMatch[]>;
 	onSend: (text: string, attachments: Attachments) => void;
-	onSteer: (text: string) => void;
+	onSteer: (text: string, attachments: Attachments) => void;
 	onFollowup: (text: string) => void;
 	onInterrupt: () => void;
 	threadOpen?: boolean;
@@ -270,7 +270,17 @@ function closePicker(restoreFocus = false): void {
 }
 
 function togglePicker(kind: PickerKind): void {
-	openPicker = openPicker === kind ? null : kind;
+	const next = openPicker === kind ? null : kind;
+	openPicker = next;
+	if (next === null) return;
+	void tick().then(() => {
+		const menu = pickerGroup?.querySelector<HTMLElement>('[role="menu"]');
+		const target =
+			menu?.querySelector<HTMLButtonElement>(
+				'[role="menuitemradio"][aria-checked="true"]',
+			) ?? menu?.querySelector<HTMLButtonElement>('[role="menuitemradio"]');
+		target?.focus();
+	});
 }
 
 function chooseEffort(level: string): void {
@@ -294,6 +304,10 @@ function onPickerMenuKeydown(event: KeyboardEvent): void {
 		event.preventDefault();
 		event.stopPropagation();
 		closePicker(true);
+		return;
+	}
+	if (event.key === "Tab") {
+		openPicker = null;
 		return;
 	}
 	if (
@@ -581,6 +595,26 @@ function sendDraft(): void {
 	chips = [];
 }
 
+function steerDraft(): void {
+	const typed = messageText();
+	if (typed === null) return;
+	const attachments = attachmentsOf(chips);
+	if (
+		isBlank(typed) &&
+		attachments.texts.length === 0 &&
+		attachments.images.length === 0
+	) {
+		validText();
+		return;
+	}
+	if (refused([typed, ...attachments.texts])) return;
+	if (oversized(typed, attachments)) return;
+	error = "";
+	onSteer(typed, attachments);
+	clearDraft();
+	chips = [];
+}
+
 function runShell(command: string): void {
 	if (isBlank(command)) {
 		error = "Enter a command after !.";
@@ -608,10 +642,7 @@ function submitPrimary(): void {
 		return;
 	}
 	if (running) {
-		const value = validText();
-		if (value === null) return;
-		onSteer(value);
-		clearDraft();
+		steerDraft();
 		return;
 	}
 	sendDraft();
@@ -997,7 +1028,7 @@ function onKeydown(event: KeyboardEvent): void {
 	}
 
 	.composer-card:focus-within {
-		border-color: var(--accent-line);
+		border-color: var(--accent-text);
 	}
 
 	.composer-card[data-invalid="true"] {

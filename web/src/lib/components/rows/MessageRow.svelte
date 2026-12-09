@@ -11,8 +11,13 @@ let copyTimer: ReturnType<typeof setTimeout> | undefined;
 onDestroy(() => clearTimeout(copyTimer));
 
 async function copyMessage(text: string): Promise<void> {
+	const write = navigator.clipboard?.writeText;
+	if (typeof write !== "function") {
+		copied = false;
+		return;
+	}
 	try {
-		await navigator.clipboard?.writeText(text);
+		await write.call(navigator.clipboard, text);
 		copied = true;
 		clearTimeout(copyTimer);
 		copyTimer = setTimeout(() => {

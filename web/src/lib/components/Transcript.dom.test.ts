@@ -768,6 +768,8 @@ describe("transcript scannability, thinking blocks, turn actions, and search", (
 		expect(copyButtons).toHaveLength(2);
 		await fireEvent.click(copyButtons[0] as HTMLElement);
 		expect(writeText).toHaveBeenCalledExactlyOnceWith("Ship the change");
+		await tick();
+		expect(screen.getByRole("button", { name: "Copied" })).toBeTruthy();
 
 		const forkButtons = screen.getAllByRole("button", { name: "Fork" });
 		expect(forkButtons).toHaveLength(2);
@@ -778,6 +780,31 @@ describe("transcript scannability, thinking blocks, turn actions, and search", (
 			screen.getByRole("button", { name: "Rewind to here" }),
 		);
 		expect(onRewind).toHaveBeenCalledExactlyOnceWith("turn-1");
+	});
+
+	test("does not claim Copied when navigator.clipboard is unavailable", async () => {
+		const original = navigator.clipboard;
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: undefined,
+		});
+		try {
+			render(Transcript, {
+				props: {
+					...props([reply("a1", "Plain text", true)]),
+					turnStatus: "completed",
+				},
+			});
+			await fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+			await tick();
+			expect(screen.queryByRole("button", { name: "Copied" })).toBeNull();
+			expect(screen.getByRole("button", { name: "Copy" })).toBeTruthy();
+		} finally {
+			Object.defineProperty(navigator, "clipboard", {
+				configurable: true,
+				value: original,
+			});
+		}
 	});
 
 	test("Cmd/Ctrl+F opens incremental search with Prev/Next navigation, i/n count, and zero live regions", async () => {
@@ -822,7 +849,16 @@ describe("transcript scannability, thinking blocks, turn actions, and search", (
 		expect(container.querySelector(".search-count")?.textContent).toBe("1/2");
 		expect(firstRow?.getAttribute("data-search-current")).toBe("true");
 
-		await fireEvent.keyDown(input, { key: "Escape" });
+		await fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+		expect(
+			screen.queryByRole("searchbox", { name: "Search transcript" }),
+		).toBeNull();
+
+		await fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+		const reopened = screen.getByRole("searchbox", {
+			name: "Search transcript",
+		});
+		await fireEvent.keyDown(reopened, { key: "Escape" });
 		expect(
 			screen.queryByRole("searchbox", { name: "Search transcript" }),
 		).toBeNull();

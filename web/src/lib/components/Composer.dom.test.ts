@@ -96,12 +96,32 @@ describe("running actions", () => {
 		expect(onInterrupt).toHaveBeenCalledTimes(2);
 
 		await fireEvent.click(submit);
-		expect(onSteer).toHaveBeenCalledExactlyOnceWith("change direction");
+		expect(onSteer).toHaveBeenCalledExactlyOnceWith("change direction", {
+			texts: [],
+			images: [],
+		});
 		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
 
 		const pasted = Array.from({ length: 10 }, (_, i) => `line ${i}`).join("\n");
 		await fireEvent.paste(field, { clipboardData: pastedText(pasted) });
 		expect(screen.getByRole("button", { name: "Steer" })).toBe(submit);
+		await fireEvent.click(submit);
+		expect(onSteer).toHaveBeenLastCalledWith("", {
+			texts: [pasted],
+			images: [],
+		});
+		expect(screen.queryByText("Pasted text · 10 lines")).toBeNull();
+		expect(screen.getByRole("button", { name: "Stop" })).toBe(submit);
+
+		const shot = pngFile("steer.png");
+		await fireEvent.paste(field, { clipboardData: pastedFiles([shot]) });
+		await waitFor(() => {
+			expect(screen.getByText("Image · steer.png · 8 B")).toBeTruthy();
+		});
+		expect(screen.getByRole("button", { name: "Steer" })).toBe(submit);
+		await fireEvent.click(submit);
+		expect(onSteer).toHaveBeenCalledTimes(3);
+		expect(screen.queryByText("Image · steer.png · 8 B")).toBeNull();
 	});
 
 	test("offers no Stop button while idle", () => {
@@ -409,6 +429,35 @@ describe("inline composer pickers and floating popups", () => {
 		);
 		await fireEvent.click(screen.getByRole("menuitemradio", { name: "off" }));
 		expect(onPickSandbox).toHaveBeenCalledExactlyOnceWith("off");
+	});
+
+	test("inline picker moves focus into menu and supports keyboard ArrowDown and Enter selection", async () => {
+		const onPickApproval = vi.fn();
+		render(Composer, {
+			props: {
+				...baseProps(),
+				status,
+				models: [model],
+				selectedModel: "gpt-test",
+				connected: true,
+				onPickApproval,
+			},
+		});
+		const trigger = screen.getByRole("button", { name: "Approval · auto" });
+		trigger.focus();
+		await fireEvent.click(trigger);
+		const checked = screen.getByRole("menuitemradio", { name: "auto" });
+		await waitFor(() => {
+			expect(document.activeElement).toBe(checked);
+		});
+		const menu = screen.getByRole("menu", { name: "Choose approval" });
+		await fireEvent.keyDown(menu, { key: "ArrowDown" });
+		const yolo = screen.getByRole("menuitemradio", { name: "yolo" });
+		expect(document.activeElement).toBe(yolo);
+		await fireEvent.click(yolo);
+		expect(onPickApproval).toHaveBeenCalledExactlyOnceWith("yolo");
+		expect(screen.queryByRole("menu", { name: "Choose approval" })).toBeNull();
+		expect(document.activeElement).toBe(trigger);
 	});
 
 	test("Escape closes an open inline picker without arming interrupt", async () => {
@@ -1179,7 +1228,7 @@ describe("paste chips and image paste", () => {
 		expect(screen.getByText("Pasted text · 10 lines")).toBeTruthy();
 	});
 
-	test("a steer and a follow-up keep the chips for the next send", async () => {
+	test("steer sends and clears chips while follow-up keeps chips for the next send", async () => {
 		const onSend = vi.fn();
 		const onSteer = vi.fn();
 		const onFollowup = vi.fn();
@@ -1191,14 +1240,20 @@ describe("paste chips and image paste", () => {
 		}) as HTMLTextAreaElement;
 		const ten = `${Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n")}\n`;
 		await fireEvent.paste(field, { clipboardData: pastedText(ten) });
-		await fireEvent.input(field, { target: { value: "steer now" } });
-		await fireEvent.keyDown(field, { key: "Enter" });
-		expect(onSteer).toHaveBeenCalledExactlyOnceWith("steer now");
-		expect(screen.getByText("Pasted text · 10 lines")).toBeTruthy();
 		await fireEvent.input(field, { target: { value: "after that" } });
 		await fireEvent.keyDown(field, { key: "Enter", altKey: true });
 		expect(onFollowup).toHaveBeenCalledExactlyOnceWith("after that");
 		expect(screen.getByText("Pasted text · 10 lines")).toBeTruthy();
+
+		await fireEvent.input(field, { target: { value: "steer now" } });
+		await fireEvent.keyDown(field, { key: "Enter" });
+		expect(onSteer).toHaveBeenCalledExactlyOnceWith("steer now", {
+			texts: [ten],
+			images: [],
+		});
+		expect(screen.queryByText("Pasted text · 10 lines")).toBeNull();
+
+		await fireEvent.paste(field, { clipboardData: pastedText(ten) });
 		await view.rerender({ running: false });
 		await fireEvent.input(field, { target: { value: "now send" } });
 		await fireEvent.keyDown(field, { key: "Enter" });
@@ -1348,10 +1403,13 @@ describe("escaped slash", () => {
 		}) as HTMLTextAreaElement;
 		await fireEvent.input(runningField, { target: { value: "//help" } });
 		await fireEvent.keyDown(runningField, { key: "Enter" });
-		expect(onSteer).toHaveBeenCalledWith("/help");
+		expect(onSteer).toHaveBeenCalledWith("/help", { texts: [], images: [] });
 		await fireEvent.input(runningField, { target: { value: "hello" } });
 		await fireEvent.keyDown(runningField, { key: "Enter" });
-		expect(onSteer).toHaveBeenLastCalledWith("hello");
+		expect(onSteer).toHaveBeenLastCalledWith("hello", {
+			texts: [],
+			images: [],
+		});
 		await fireEvent.input(runningField, { target: { value: "//help" } });
 		await fireEvent.keyDown(runningField, { key: "Enter", altKey: true });
 		expect(onFollowup).toHaveBeenCalledWith("/help");
@@ -1552,7 +1610,10 @@ describe("exact message text", () => {
 		render(Composer, { props });
 		await fireEvent.input(field(), { target: { value: "  steer this  " } });
 		await fireEvent.keyDown(field(), { key: "Enter" });
-		expect(props.onSteer).toHaveBeenCalledWith("  steer this  ");
+		expect(props.onSteer).toHaveBeenCalledWith("  steer this  ", {
+			texts: [],
+			images: [],
+		});
 		await fireEvent.input(field(), { target: { value: "\tqueue this\n" } });
 		await fireEvent.keyDown(field(), { key: "Enter", altKey: true });
 		expect(props.onFollowup).toHaveBeenCalledWith("\tqueue this\n");
