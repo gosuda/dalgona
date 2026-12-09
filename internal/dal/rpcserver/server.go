@@ -74,12 +74,14 @@ func init() {
 	maps.Copy(methods, failureMethods())
 	maps.Copy(methods, workspaceMethods())
 	maps.Copy(methods, terminalMethods())
+	maps.Copy(methods, authMethods())
 	coverMutations(methods)
 }
 
 type server struct {
 	host       *agent.Host
 	opts       ServeOptions
+	auth       *AuthService
 	providers  func(id string) (oauth.Provider, bool)
 	closing    bool
 	conn       *rpc.Conn
@@ -127,6 +129,7 @@ type ServeOptions struct {
 	Advisors            *advisor.Registry
 	ProviderLookup      func(id string) (oauth.Provider, bool)
 	Terminals           *TerminalHost
+	Auth                *AuthService
 }
 
 func ServeWith(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host, opts ServeOptions) error {
@@ -139,8 +142,9 @@ func ServeWith(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host, o
 	if providerLookup == nil {
 		providerLookup = oauth.ProviderByID
 	}
+	logger := cmp.Or(opts.Logger, slog.Default())
 	s := &server{
-		host: host, log: cmp.Or(opts.Logger, slog.Default()), opts: opts, providers: providerLookup,
+		host: host, log: logger, opts: opts, auth: defaultAuthService(opts, logger), providers: providerLookup,
 		watches: map[string]*watch{}, pending: map[string]context.CancelFunc{}, threads: map[string]string{}, refused: map[string]struct{}{}, logins: map[string]context.CancelFunc{},
 		ctx: ctx, connection: newHandle(),
 	}

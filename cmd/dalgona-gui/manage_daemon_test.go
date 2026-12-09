@@ -112,12 +112,6 @@ func newDaemonRig(t *testing.T) *daemonRig {
 
 func nativeServeOptions(home string) rpcserver.ServeOptions {
 	extensions := map[string]rpcserver.Extension{
-		"dalgona/auth/providers":   unconfiguredService(),
-		"dalgona/auth/start":       unconfiguredService(),
-		"dalgona/auth/submit":      unconfiguredService(),
-		"dalgona/auth/status":      unconfiguredService(),
-		"dalgona/auth/cancel":      unconfiguredService(),
-		"dalgona/auth/logout":      unconfiguredService(),
 		"dalgona/mcp/config/read":  unconfiguredService(),
 		"dalgona/mcp/config/write": unconfiguredService(),
 		"dalgona/remote/status": rpcserver.WithDeadline(rpcserver.MetadataDeadline, func(context.Context, jsontext.Value) (jsontext.Value, error) {

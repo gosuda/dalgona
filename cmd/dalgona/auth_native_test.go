@@ -31,34 +31,17 @@ type authRig struct {
 	t       *testing.T
 	home    string
 	host    *agent.Host
-	service *authService
-}
-
-type wireAuthStatus struct {
-	TransactionID string     `json:"transactionId"`
-	Target        authTarget `json:"target"`
-	State         string     `json:"state"`
-	Challenge     *struct {
-		Kind             string `json:"kind"`
-		AuthorizationURL string `json:"authorizationUrl"`
-		VerificationURL  string `json:"verificationUrl"`
-		UserCode         string `json:"userCode"`
-		ExpiresAt        string `json:"expiresAt"`
-	} `json:"challenge"`
-	Error     string `json:"error"`
-	ExpiresAt string `json:"expiresAt"`
-}
-
-type wireDescriptors struct {
-	Targets []struct {
-		Target            authTarget `json:"target"`
-		SignedIn          bool       `json:"signedIn"`
-		Flows             []string   `json:"flows"`
-		UnavailableReason string     `json:"unavailableReason"`
-	} `json:"targets"`
+	catalog *dalgonaAuthCatalog
+	clock   *shiftedClock
+	service *rpcserver.AuthService
 }
 
 func newAuthRig(t *testing.T, loopback bool, providers map[string]oauth.Provider) *authRig {
+	t.Helper()
+	return newAuthRigWithWindows(t, loopback, providers, nil)
+}
+
+func newAuthRigWithWindows(t *testing.T, loopback bool, providers map[string]oauth.Provider, windows map[string]time.Duration) *authRig {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("DALGONA_HOME", home)
@@ -67,12 +50,20 @@ func newAuthRig(t *testing.T, loopback bool, providers map[string]oauth.Provider
 		t.Fatalf("app host: %v", err)
 	}
 	t.Cleanup(func() { _ = closeHost() })
-	service := newAuthService(loopback, false, slog.New(slog.DiscardHandler))
-	service.lookup = func(id string) (oauth.Provider, bool) {
-		provider, ok := providers[id]
-		return provider, ok
-	}
-	return &authRig{t: t, home: home, host: host, service: service}
+	clock := &shiftedClock{}
+	catalog := newAuthCatalog(false, clock.now)
+	service := rpcserver.NewAuthService(rpcserver.AuthServiceOptions{
+		ProviderLookup: func(id string) (oauth.Provider, bool) {
+			provider, ok := providers[id]
+			return provider, ok
+		},
+		Catalog:  catalog,
+		Now:      clock.now,
+		Logger:   slog.New(slog.DiscardHandler),
+		Loopback: loopback,
+		Windows:  windows,
+	})
+	return &authRig{t: t, home: home, host: host, catalog: catalog, clock: clock, service: service}
 }
 
 func (r *authRig) connect() *rpc.Conn {
@@ -84,10 +75,7 @@ func (r *authRig) connectWith(handler rpc.ClientHandler) *rpc.Conn {
 	r.t.Helper()
 	serverConn, clientConn := net.Pipe()
 	done := make(chan struct{})
-	options := rpcserver.ServeOptions{
-		Extensions: r.service.extensions(r.host), OperationExtensions: r.service.operations(r.host),
-		OperationResults: r.service.operationResults(),
-	}
+	options := rpcserver.ServeOptions{Auth: r.service}
 	go func() {
 		defer close(done)
 		_ = rpcserver.ServeWith(r.t.Context(), serverConn, r.host, options)
@@ -105,11 +93,7 @@ type shiftedClock struct{ ahead atomic.Int64 }
 
 func (c *shiftedClock) now() time.Time { return time.Now().Add(time.Duration(c.ahead.Load())) }
 
-func (r *authRig) shiftClock() *shiftedClock {
-	clock := &shiftedClock{}
-	r.service.now = clock.now
-	return clock
-}
+func (r *authRig) shiftClock() *shiftedClock { return r.clock }
 
 type scriptedToken struct {
 	reply atomic.Value
@@ -167,7 +151,7 @@ func requireNoCredential(t *testing.T, home, id string) {
 	}
 }
 
-func requireFinalState(t *testing.T, peer *rpc.Conn, transactionID, want string) wireAuthStatus {
+func requireFinalState(t *testing.T, peer *rpc.Conn, transactionID, want string) rpc.AuthStatus {
 	t.Helper()
 	final := awaitAuthState(t, peer, transactionID, want)
 	if final.Challenge != nil || (want != "succeeded" && want != "cancelled" && final.Error == "") {
@@ -264,7 +248,7 @@ func TestNativeAPIKeyLoginOpensNoListener(t *testing.T) {
 		RedirectHost: "127.0.0.1", RedirectPort: reserved.Addr().(*net.TCPAddr).Port, RedirectPath: "/callback",
 	}})
 	peer := r.connect()
-	var started wireAuthStatus
+	var started rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("anthropic"), "flow": "apiKey"}, &started)
 	if started.State != "awaitingInput" || started.Challenge == nil || started.Challenge.Kind != "apiKey" || started.Challenge.AuthorizationURL != "" {
 		t.Fatalf("API-key start = %+v, want awaitingInput with an apiKey challenge and no authorization URL", started)
@@ -276,7 +260,7 @@ func TestNativeAPIKeyLoginOpensNoListener(t *testing.T) {
 	_ = authRefused(t, peer, "dalgona/auth/submit", map[string]any{
 		"transactionId": started.TransactionID, "response": map[string]any{"kind": "redirectUrl", "value": "http://127.0.0.1/callback?code=x"},
 	}, rpc.ErrorInvalidParams)
-	var still wireAuthStatus
+	var still rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/status", map[string]any{"transactionId": started.TransactionID}, &still)
 	if still.State != "awaitingInput" {
 		t.Fatalf("a refused response moved the login to %s", still.State)
@@ -286,7 +270,7 @@ func TestNativeAPIKeyLoginOpensNoListener(t *testing.T) {
 func requireAwaitingInputWithoutListener(t *testing.T, peer *rpc.Conn, transactionID string) {
 	t.Helper()
 	for deadline := time.Now().Add(500 * time.Millisecond); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
-		var current wireAuthStatus
+		var current rpc.AuthStatus
 		authOK(t, peer, "dalgona/auth/status", map[string]any{"transactionId": transactionID}, &current)
 		if current.State != "awaitingInput" || current.Challenge == nil || current.Challenge.AuthorizationURL != "" {
 			t.Fatalf("API-key login status = %+v, want awaitingInput without an authorization URL", current)
@@ -297,7 +281,7 @@ func requireAwaitingInputWithoutListener(t *testing.T, peer *rpc.Conn, transacti
 func TestNativeAPIKeySubmitStoresExactKey(t *testing.T) {
 	r := newAuthRig(t, false, nil)
 	peer := r.connect()
-	var started wireAuthStatus
+	var started rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("sandbox0"), "flow": "apiKey"}, &started)
 	refused := authRefused(t, peer, "dalgona/auth/submit", map[string]any{
 		"transactionId": started.TransactionID, "response": map[string]any{"kind": "apiKey", "value": "first\nsecond"},
@@ -309,7 +293,7 @@ func TestNativeAPIKeySubmitStoresExactKey(t *testing.T) {
 		t.Fatal("a refused key changed the credential store")
 	}
 	key := " sb0-key-7f3a "
-	var done wireAuthStatus
+	var done rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/submit", map[string]any{
 		"transactionId": started.TransactionID, "response": map[string]any{"kind": "apiKey", "value": key},
 	}, &done)
@@ -361,7 +345,7 @@ func TestNativeDeviceLoginCancelStopsPolling(t *testing.T) {
 	r := newAuthRig(t, true, map[string]oauth.Provider{"copilot": {ID: "copilot", ClientID: "client", DeviceURL: deviceServer.URL + "/device", TokenURL: deviceServer.URL + "/token"}})
 	peer, other := r.connect(), r.connect()
 	start := map[string]any{"target": providerTarget("copilot"), "flow": "deviceCode", "callbackMode": "device"}
-	var started wireAuthStatus
+	var started rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/start", start, &started)
 	if started.State != "waiting" || started.Challenge == nil || started.Challenge.UserCode != "WXYZ-1234" || started.Challenge.VerificationURL != "https://example.test/device" {
 		t.Fatalf("device start = %+v", started)
@@ -386,7 +370,7 @@ func requireDeviceLoginCancelled(t *testing.T, r *authRig, peer *rpc.Conn, trans
 	if polls.Load() != stopped {
 		t.Fatalf("device polling continued after cancel: %d polls, then %d", stopped, polls.Load())
 	}
-	var status wireAuthStatus
+	var status rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/status", map[string]any{"transactionId": transactionID}, &status)
 	if status.State != "cancelled" || status.Challenge != nil {
 		t.Fatalf("status after cancel = %+v", status)
@@ -451,7 +435,7 @@ func TestNativeAuthOffersOnlyReachableCallbacks(t *testing.T) {
 	}
 	for loopback, flows := range want {
 		peer := newAuthRig(t, loopback, providers).connect()
-		var listed wireDescriptors
+		var listed rpc.AuthProvidersResponse
 		authOK(t, peer, "dalgona/auth/providers", map[string]any{}, &listed)
 		for _, target := range listed.Targets {
 			if expected, ok := flows[target.Target.ID]; ok && !slicesEqual(target.Flows, expected) {
@@ -490,7 +474,7 @@ func TestNativeManualCodeChecksRedirectBeforeExchange(t *testing.T) {
 		RedirectHost: "127.0.0.1", RedirectPort: freePort(t), RedirectPath: "/auth/callback",
 	}})
 	peer := r.connect()
-	var started wireAuthStatus
+	var started rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("chatgpt"), "flow": "manualCode", "callbackMode": "manualPaste"}, &started)
 	if started.State != "waiting" || started.Challenge == nil {
 		t.Fatalf("manual start = %+v", started)
@@ -514,7 +498,7 @@ func TestNativeManualCodeChecksRedirectBeforeExchange(t *testing.T) {
 
 func requireManualCodeAccepted(t *testing.T, peer *rpc.Conn, submit func(string) map[string]any, redirect, state string) {
 	t.Helper()
-	var accepted wireAuthStatus
+	var accepted rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/submit", submit(redirect+"?code=good&state="+url.QueryEscape(state)), &accepted)
 	if accepted.State != "exchanging" && accepted.State != "succeeded" {
 		t.Fatalf("accepted submit = %+v", accepted)
@@ -533,11 +517,11 @@ func requireManualCodeStored(t *testing.T, r *authRig, peer *rpc.Conn, transacti
 	}
 }
 
-func awaitAuthState(t *testing.T, peer *rpc.Conn, id, want string) wireAuthStatus {
+func awaitAuthState(t *testing.T, peer *rpc.Conn, id, want string) rpc.AuthStatus {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		var status wireAuthStatus
+		var status rpc.AuthStatus
 		authOK(t, peer, "dalgona/auth/status", map[string]any{"transactionId": id}, &status)
 		if status.State == want {
 			return status
@@ -551,9 +535,9 @@ func awaitAuthState(t *testing.T, peer *rpc.Conn, id, want string) wireAuthStatu
 
 func TestNativeAuthLogoutAndReporterGate(t *testing.T) {
 	r := newAuthRig(t, true, nil)
-	r.service.homeOverridden = true
+	r.catalog.homeOverridden = true
 	peer := r.connect()
-	var started wireAuthStatus
+	var started rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("sprites"), "flow": "apiKey"}, &started)
 	authOK(t, peer, "dalgona/auth/submit", map[string]any{
 		"transactionId": started.TransactionID, "response": map[string]any{"kind": "apiKey", "value": "sprites-key"},
@@ -591,7 +575,7 @@ func TestAuthChallengeRemainsOnlyOnTheOwningConnection(t *testing.T) {
 	requireNoStoredOAuthState(t, r.home, first.Challenge.AuthorizationURL)
 	var receipt struct {
 		State  string         `json:"state"`
-		Result wireAuthStatus `json:"result"`
+		Result rpc.AuthStatus `json:"result"`
 	}
 	authOK(t, peer, "dalgona/operation/read", map[string]any{"operationId": id}, &receipt)
 	if receipt.State != "succeeded" || receipt.Result.TransactionID != first.TransactionID || receipt.Result.Challenge != nil {
@@ -600,16 +584,16 @@ func TestAuthChallengeRemainsOnlyOnTheOwningConnection(t *testing.T) {
 	requireAuthReplayPrivacy(t, first, requireAuthStart(t, peer, params), requireAuthStart(t, other, params))
 }
 
-func requireAuthStart(t *testing.T, peer *rpc.Conn, params map[string]any) wireAuthStatus {
+func requireAuthStart(t *testing.T, peer *rpc.Conn, params map[string]any) rpc.AuthStatus {
 	t.Helper()
-	var status wireAuthStatus
+	var status rpc.AuthStatus
 	if err := peer.Call(t.Context(), "dalgona/auth/start", params, &status); err != nil {
 		t.Fatal(err)
 	}
 	return status
 }
 
-func requireAuthReplayPrivacy(t *testing.T, first, replay, other wireAuthStatus) {
+func requireAuthReplayPrivacy(t *testing.T, first, replay, other rpc.AuthStatus) {
 	t.Helper()
 	if replay.TransactionID != first.TransactionID || replay.Challenge == nil || *replay.Challenge != *first.Challenge {
 		t.Fatal("the owning connection did not get its original live challenge on replay")

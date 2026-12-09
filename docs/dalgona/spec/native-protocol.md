@@ -761,8 +761,8 @@ Reporter App authorization uses its separate restricted identity.
 It requires valid reporting consent and the configured method before authorization begins.
 It cannot reuse provider, Daltoki, or ordinary GitHub credentials.
 
-The dalgona daemon registers these methods as product extensions in [auth_native.go](../../../cmd/dalgona/auth_native.go).
-A successful provider login sends `account/login/completed` on the connection.
+The RPC server registers these methods as built-in core methods in [auth.go](../../../internal/dal/rpcserver/auth.go), while [auth_native.go](../../../cmd/dalgona/auth_native.go) adds the MCP and failure-reporting target catalog for the dalgona daemon.
+A provider login termination sends `dalgona/auth/completed` (`{transactionId, target, provider, state, success, error?}`) on the owning connection after credential commit.
 
 ## R10. MCP configuration and runtime status
 

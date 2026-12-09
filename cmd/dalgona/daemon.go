@@ -110,7 +110,6 @@ func runDaemon(ctx context.Context, args []string, std stdio) int {
 	}
 	remotes := remoteExtensions(batteries)
 	logins := newAuthService(os.Getenv(boxTokenEnvironment) == "", os.Getenv("DALGONA_HOME") != "", logger)
-	loginResults := logins.operationResults()
 	mcpConfig := newMCPConfigService(batteries)
 	reporting := reportingOperations(batteries.ReloadReporter)
 	ctx, retireDaemon := context.WithCancel(ctx)
@@ -127,15 +126,13 @@ func runDaemon(ctx context.Context, args []string, std stdio) int {
 		}
 		maps.Copy(extensions, diagnosticsExtensions(cfg.Home))
 		maps.Copy(extensions, reportingExtensions())
-		maps.Copy(extensions, logins.extensions(host))
 		maps.Copy(extensions, mcpConfig.extensions(host))
 		maps.Copy(extensions, mailExtensions(batteries.Postbox))
 		operations := maps.Clone(reporting)
-		maps.Copy(operations, logins.operations(host))
 		maps.Copy(operations, mcpConfig.operations(host))
 		registerDaltoki(batteries.Daltoki(), extensions, operations)
 		options := rpcserver.ServeOptions{
-			Extensions: extensions, OperationExtensions: operations, OperationResults: loginResults,
+			Extensions: extensions, OperationExtensions: operations, Auth: logins,
 			BeforeArchive: batteries.Archive, Advisors: advisors, Terminals: terminals,
 		}
 		return rpcserver.ServeWith(ctx, conn, host, options)

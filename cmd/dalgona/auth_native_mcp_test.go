@@ -56,9 +56,9 @@ func newMCPAuthRig(t *testing.T, reply string) *mcpAuthRig {
 
 func mcpTarget() map[string]any { return map[string]any{"kind": "mcp", "name": "docs"} }
 
-func (r *mcpAuthRig) start(peer *rpc.Conn, flow, mode string) (wireAuthStatus, *url.URL) {
+func (r *mcpAuthRig) start(peer *rpc.Conn, flow, mode string) (rpc.AuthStatus, *url.URL) {
 	r.t.Helper()
-	var started wireAuthStatus
+	var started rpc.AuthStatus
 	authOK(r.t, peer, "dalgona/auth/start", map[string]any{"target": mcpTarget(), "flow": flow, "callbackMode": mode}, &started)
 	if started.State != "waiting" || started.Challenge == nil || started.Target.Kind != "mcp" || started.Target.Name != "docs" {
 		r.t.Fatalf("MCP %s start = %+v, want a waiting challenge for the docs server", flow, started)
@@ -81,7 +81,7 @@ func (r *mcpAuthRig) start(peer *rpc.Conn, flow, mode string) (wireAuthStatus, *
 
 func (r *mcpAuthRig) signedIn(peer *rpc.Conn) bool {
 	r.t.Helper()
-	var listed wireDescriptors
+	var listed rpc.AuthProvidersResponse
 	authOK(r.t, peer, "dalgona/auth/providers", map[string]any{}, &listed)
 	for _, target := range listed.Targets {
 		if target.Target.Kind == "mcp" && target.Target.Name == "docs" {
@@ -158,7 +158,7 @@ func (r *mcpAuthRig) requireForgedCallbackIgnored(peer *rpc.Conn, transactionID,
 	if status := callback(r.t, redirect, "stolen", "forged-state"); status != http.StatusBadRequest {
 		r.t.Fatalf("a callback with a forged state got status %d, want 400", status)
 	}
-	var waiting wireAuthStatus
+	var waiting rpc.AuthStatus
 	authOK(r.t, peer, "dalgona/auth/status", map[string]any{"transactionId": transactionID}, &waiting)
 	if waiting.State != "waiting" || r.exchangedCode() != "" {
 		r.t.Fatalf("after a forged callback the login is %s; want it waiting with the token endpoint unreached", waiting.State)

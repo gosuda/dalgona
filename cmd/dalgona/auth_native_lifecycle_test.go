@@ -15,13 +15,14 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 )
 
 func TestNativeAuthRefusesAFifthLiveLoginOnOneConnection(t *testing.T) {
 	r := newAuthRig(t, false, nil)
 	peer, other := r.connect(), r.connect()
 	start := func(id string) map[string]any { return map[string]any{"target": providerTarget(id), "flow": "apiKey"} }
-	var first wireAuthStatus
+	var first rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/start", start("openai"), &first)
 	for _, id := range []string{"openrouter", "sandbox0", "sprites"} {
 		authOK(t, peer, "dalgona/auth/start", start(id), nil)
@@ -29,7 +30,7 @@ func TestNativeAuthRefusesAFifthLiveLoginOnOneConnection(t *testing.T) {
 	_ = authRefused(t, peer, "dalgona/auth/start", start("cloudflare"), rpc.ErrorLimitExceeded)
 	authOK(t, other, "dalgona/auth/start", start("google"), nil)
 	authOK(t, peer, "dalgona/auth/cancel", map[string]any{"transactionId": first.TransactionID}, nil)
-	var fifth wireAuthStatus
+	var fifth rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/start", start("cloudflare"), &fifth)
 	if fifth.State != "awaitingInput" {
 		t.Fatalf("start after a cancel = %+v, want awaitingInput", fifth)
@@ -37,15 +38,13 @@ func TestNativeAuthRefusesAFifthLiveLoginOnOneConnection(t *testing.T) {
 }
 
 func TestNativeAPIKeyInputExpiresAfterItsWindow(t *testing.T) {
-	window := authWindows[authFlowAPIKey]
+	window := rpcserver.AuthWindow(rpc.AuthFlowAPIKey)
 	if window != 2*time.Minute {
 		t.Fatalf("API-key window = %s, want 2m0s", window)
 	}
-	authWindows[authFlowAPIKey] = 300 * time.Millisecond
-	t.Cleanup(func() { authWindows[authFlowAPIKey] = window })
-	r := newAuthRig(t, false, nil)
+	r := newAuthRigWithWindows(t, false, nil, map[string]time.Duration{rpc.AuthFlowAPIKey: 300 * time.Millisecond})
 	peer := r.connect()
-	var started wireAuthStatus
+	var started rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("sandbox0"), "flow": "apiKey"}, &started)
 	if started.State != "awaitingInput" {
 		t.Fatalf("API-key start = %+v, want awaitingInput", started)
@@ -60,13 +59,13 @@ func TestNativeAPIKeyInputExpiresAfterItsWindow(t *testing.T) {
 	requireNoCredential(t, r.home, "sandbox0")
 }
 
-type loginNotices chan rpc.AccountLoginCompletedNotification
+type loginNotices chan rpc.AuthCompletedNotification
 
 func (n loginNotices) Notification(method string, params jsontext.Value) {
-	if method != "account/login/completed" {
+	if method != rpc.MethodAuthCompleted {
 		return
 	}
-	var notice rpc.AccountLoginCompletedNotification
+	var notice rpc.AuthCompletedNotification
 	if err := json.Unmarshal(params, &notice); err == nil {
 		n <- notice
 	}
@@ -80,7 +79,7 @@ func TestNativeProviderLoginSuccessNotifiesItsConnection(t *testing.T) {
 	r := newAuthRig(t, false, nil)
 	notices, others := make(loginNotices, 4), make(loginNotices, 4)
 	peer, _ := r.connectWith(notices), r.connectWith(others)
-	var started wireAuthStatus
+	var started rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("sandbox0"), "flow": "apiKey"}, &started)
 	select {
 	case notice := <-notices:
@@ -92,11 +91,18 @@ func TestNativeProviderLoginSuccessNotifiesItsConnection(t *testing.T) {
 	}, &started)
 	select {
 	case notice := <-notices:
-		if !notice.Success || notice.Provider != "sandbox0" {
-			t.Fatalf("login notice = %+v, want success for sandbox0", notice)
+		want := rpc.AuthCompletedNotification{
+			TransactionID: started.TransactionID,
+			Target:        rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "sandbox0"},
+			Provider:      "sandbox0",
+			State:         rpc.AuthStateSucceeded,
+			Success:       true,
+		}
+		if notice != want {
+			t.Fatalf("login notice = %+v, want %+v", notice, want)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("no account/login/completed notification after a successful API-key login")
+		t.Fatal("no dalgona/auth/completed notification after a successful API-key login")
 	}
 	select {
 	case notice := <-others:
@@ -145,7 +151,7 @@ func TestNativeAuthConnectionCloseStopsWorkersAndListeners(t *testing.T) {
 	if pollStarts.Load() != stopped {
 		t.Fatalf("device polling continued after the connection closed: %d polls, then %d", stopped, pollStarts.Load())
 	}
-	var restarted wireAuthStatus
+	var restarted rpc.AuthStatus
 	authOK(t, other, "dalgona/auth/start", device, &restarted)
 	if restarted.State != "waiting" {
 		t.Fatalf("start after the owner closed = %+v, want a new waiting login", restarted)

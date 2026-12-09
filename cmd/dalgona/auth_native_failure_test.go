@@ -39,7 +39,7 @@ func TestNativeDeviceLoginFailuresEndWithoutACredential(t *testing.T) {
 			r := newAuthRig(t, true, map[string]oauth.Provider{"copilot": {ID: "copilot", ClientID: "client", DeviceURL: server.URL + "/device", TokenURL: server.URL + "/token"}})
 			clock := r.shiftClock()
 			peer := r.connect()
-			var started wireAuthStatus
+			var started rpc.AuthStatus
 			authOK(t, peer, "dalgona/auth/start", map[string]any{"target": providerTarget("copilot"), "flow": "deviceCode", "callbackMode": "device"}, &started)
 			if started.State != "waiting" || started.Challenge == nil {
 				t.Fatalf("device start = %+v, want a waiting challenge", started)
@@ -75,9 +75,9 @@ func TestNativeManualCodeFailuresEndWithoutACredential(t *testing.T) {
 	}
 }
 
-func startManualCode(t *testing.T, peer *rpc.Conn, target map[string]any) (wireAuthStatus, string) {
+func startManualCode(t *testing.T, peer *rpc.Conn, target map[string]any) (rpc.AuthStatus, string) {
 	t.Helper()
-	var started wireAuthStatus
+	var started rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/start", map[string]any{"target": target, "flow": "manualCode", "callbackMode": "manualPaste"}, &started)
 	if started.State != "waiting" || started.Challenge == nil {
 		t.Fatalf("manual start = %+v, want a waiting challenge", started)
@@ -100,7 +100,7 @@ func grantedRedirect(t *testing.T, authorizationURL, code string) string {
 
 func submitRedirect(t *testing.T, peer *rpc.Conn, transactionID, redirect string) {
 	t.Helper()
-	var accepted wireAuthStatus
+	var accepted rpc.AuthStatus
 	authOK(t, peer, "dalgona/auth/submit", map[string]any{
 		"transactionId": transactionID, "response": map[string]any{"kind": "redirectUrl", "value": redirect},
 	}, &accepted)
