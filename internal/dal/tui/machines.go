@@ -405,5 +405,6 @@ func (m *machineModel) selectMachine(machine Machine) tea.Cmd {
 		view.out.pending = append([]string{banner}, view.out.pending...)
 	}
 	view.emitStatus()
+	view.review.markItermDirty()
 	return m.refreshDock()
 }

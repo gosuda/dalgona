@@ -170,6 +170,7 @@ func (m *machineModel) closeMachinePanel() {
 		clear(m.panel.form.values[:])
 	}
 	m.panel, m.active.model.machines = nil, nil
+	m.active.model.review.markItermDirty()
 }
 
 func (m *machineModel) refreshMachinePanel() tea.Cmd {

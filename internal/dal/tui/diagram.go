@@ -52,6 +52,7 @@ type diagramEntry struct {
 	boxLines    []string
 	imageLines  []string
 	kittyUpload string
+	itermSeq    string
 	kittyID     uint32
 	imageProto  diagram.ImageProto
 	sourceLines []string
@@ -205,11 +206,13 @@ func (m *model) renderDiagramBlock(key string, b block) tea.Cmd {
 
 func renderDiagramResult(renderer *diagram.Renderer, req diagram.Request, b block) ([]string, *diagramEntry) {
 	res, err := renderer.Render(context.Background(), req)
+	imageLines, itermSeq := splitDiagramImage(req.Proto, res.ImageLines)
 	diag := &diagramEntry{
 		kind:        b.diagram,
 		source:      b.text,
-		imageLines:  res.ImageLines,
+		imageLines:  imageLines,
 		kittyUpload: res.KittyUpload,
+		itermSeq:    itermSeq,
 		kittyID:     res.KittyID,
 		imageProto:  req.Proto,
 	}
@@ -228,6 +231,13 @@ func renderDiagramResult(renderer *diagram.Renderer, req diagram.Request, b bloc
 	diag.sourceLines = diagramSourceCard("diagram "+b.diagram+" · source", b)
 	diag.mode = diagramModeBoxArt
 	return diag.boxLines, diag
+}
+
+func splitDiagramImage(proto diagram.ImageProto, lines []string) ([]string, string) {
+	if proto != diagram.ProtoIterm || len(lines) == 0 || lines[0] == "" {
+		return lines, ""
+	}
+	return make([]string, len(lines)), lines[0]
 }
 
 func diagramSourceCard(head string, b block) []string {

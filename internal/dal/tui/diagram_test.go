@@ -9,9 +9,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
 
 	"github.com/gosuda/dalgona/internal/dal/diagram"
@@ -276,16 +278,212 @@ func checkQuitEmitsKittyTeardown(t *testing.T, m *model) {
 func TestReviewCyclesDiagramModesItermWithoutLayoutChurn(t *testing.T) {
 	diagramMu.Lock()
 	defer diagramMu.Unlock()
-	m := setupReviewDiagramModel(t, "iterm", block{text: "x -> y\n", diagram: "d2"})
+	rendered := diagramBlockMsg(t, "iterm", block{text: "x -> y\n", diagram: "d2"})
+	if rendered.diagram == nil || !strings.Contains(rendered.diagram.itermSeq, "\x1b]1337;File=name=") {
+		t.Fatalf("iterm render produced no OSC 1337 sequence: %#v", rendered.diagram)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		out := new(recordedOutput)
+		run := startRecorded(80, 24, out)
+		defer run.stop()
+		seedItermReviewProgram(t, run, rendered)
+		verifyItermWireLifecycle(t, run, out)
+	})
+}
 
-	boxRows := lineCount(m.View().Content)
-	m = rawUpdate(t, m, press('m', 0, "m"))
-	imgView := m.View().Content
+func seedItermReviewProgram(t *testing.T, run *emulatedRun, rendered renderedMsg) {
+	t.Helper()
+	run.send(commandDone("seq 3"))
+	waitModel(t, run, "initial row settled", func(m model) bool {
+		return m.out.started && !m.out.settling && !m.out.printing && len(m.out.pending) == 0
+	})
+	run.send(func(m *model) {
+		m.screen.imgProto = "iterm"
+		e := newEntry(rendered.key, rendered.lines)
+		e.diagram = rendered.diagram
+		m.out.entries = append(m.out.entries, e)
+	})
+	run.send(press('o', tea.ModCtrl, ""))
+	waitModel(t, run, "review opened", func(m model) bool { return m.review != nil })
+	waitItermSettle()
+}
+
+func waitItermSettle() {
+	time.Sleep(2 * settleDelay)
+	synctest.Wait()
+}
+
+func assertItermWireCount(t *testing.T, step string, out *recordedOutput, want int) string {
+	t.Helper()
+	wire := out.String()
+	if got := strings.Count(wire, "\x1b]1337;File="); got != want {
+		t.Fatalf("%s: wire OSC 1337 count = %d, want %d", step, got, want)
+	}
+	return wire
+}
+
+func verifyItermWireLifecycle(t *testing.T, run *emulatedRun, out *recordedOutput) {
+	t.Helper()
+	boxView := run.read(func(m model) any { return m.View().Content }).(string)
+	boxRows := lineCount(boxView)
+	requireReviewMode(t, boxView, boxRows, "· box", "m mode")
+	assertItermWireCount(t, "initial box mode", out, 0)
+
+	run.send(press('m', 0, "m"))
+	waitItermSettle()
+	imgView := run.read(func(m model) any { return m.View().Content }).(string)
 	if lineCount(imgView) != boxRows {
 		t.Fatalf("iterm image mode changed row count from %d to %d", boxRows, lineCount(imgView))
 	}
-	if !strings.Contains(imgView, "\x1b]1337;File=name=") || !strings.Contains(imgView, ";inline=1;") {
-		t.Fatalf("iterm image mode missing OSC 1337 inline sequence")
+	if strings.Contains(imgView, "\x1b]1337;") {
+		t.Fatalf("iterm OSC 1337 must not be embedded in View().Content")
+	}
+	wire := assertItermWireCount(t, "cycle to image", out, 1)
+	assertItermSequencePlacedAfterFrame(t, wire)
+
+	run.send(press('m', 0, "m"))
+	waitItermSettle()
+	srcView := run.read(func(m model) any { return m.View().Content }).(string)
+	requireReviewMode(t, srcView, boxRows, "x -> y", "· source")
+	assertItermWireCount(t, "cycle to source", out, 1)
+
+	run.send(press('m', 0, "m"))
+	waitItermSettle()
+	assertItermWireCount(t, "cycle to box", out, 1)
+
+	run.send(press('m', 0, "m"))
+	waitItermSettle()
+	assertItermWireCount(t, "cycle back to image", out, 2)
+
+	verifyItermTransitions(t, run, out)
+}
+
+func verifyItermTransitions(t *testing.T, run *emulatedRun, out *recordedOutput) {
+	t.Helper()
+	run.send(tea.WindowSizeMsg{Width: 40, Height: 12})
+	waitItermSettle()
+	assertItermWireCount(t, "resize in image mode", out, 3)
+
+	run.send(press('[', 0, "["))
+	waitItermSettle()
+	assertItermWireCount(t, "switch away from image entry", out, 3)
+
+	run.send(press(']', 0, "]"))
+	waitItermSettle()
+	assertItermWireCount(t, "switch back to image entry", out, 4)
+
+	run.send(press(tea.KeyEscape, 0, ""))
+	waitModel(t, run, "review closed", func(m model) bool { return m.review == nil })
+	waitItermSettle()
+	assertItermWireCount(t, "close review", out, 4)
+
+	run.send(press('o', tea.ModCtrl, ""))
+	waitModel(t, run, "review reopened", func(m model) bool { return m.review != nil })
+	waitItermSettle()
+	wire := assertItermWireCount(t, "reopen review directly in image mode", out, 5)
+	run.send(press(tea.KeyEscape, 0, ""))
+	waitModel(t, run, "review closed again", func(m model) bool { return m.review == nil })
+	waitItermSettle()
+	run.stop()
+	assertNoItermOutsideAltScreen(t, wire)
+}
+
+func assertItermSequencePlacedAfterFrame(t *testing.T, wire string) {
+	t.Helper()
+	enterIdx := strings.Index(wire, "\x1b[?1049h")
+	placed := ansi.SaveCursor + "\x1b[2;1H\x1b]1337;File="
+	oscIdx := strings.Index(wire, placed)
+	if enterIdx < 0 || oscIdx < 0 || oscIdx < enterIdx {
+		t.Fatalf("OSC 1337 not placed inside alt screen: enter=%d osc=%d", enterIdx, oscIdx)
+	}
+	if !strings.Contains(wire[oscIdx:], ";inline=1;") || !strings.HasSuffix(wire, "\a"+ansi.RestoreCursor) {
+		t.Fatalf("OSC 1337 tail missing inline flag or overwritten after paint: tail=%q", wire[max(0, len(wire)-40):])
+	}
+}
+
+func assertNoItermOutsideAltScreen(t *testing.T, wire string) {
+	t.Helper()
+	rest := wire
+	for {
+		before, afterEnter, found := strings.Cut(rest, "\x1b[?1049h")
+		if strings.Contains(before, "\x1b]1337;") {
+			t.Fatalf("OSC 1337 emitted outside alternate screen")
+		}
+		if !found {
+			return
+		}
+		_, afterLeave, closed := strings.Cut(afterEnter, "\x1b[?1049l")
+		if !closed {
+			return
+		}
+		rest = afterLeave
+	}
+}
+
+func TestReviewItermRapidModeLeaveEmitsNothing(t *testing.T) {
+	diagramMu.Lock()
+	defer diagramMu.Unlock()
+	rendered := diagramBlockMsg(t, "iterm", block{text: "x -> y\n", diagram: "d2"})
+	synctest.Test(t, func(t *testing.T) {
+		out := new(recordedOutput)
+		run := startRecorded(80, 24, out)
+		defer run.stop()
+		seedItermReviewProgram(t, run, rendered)
+		run.send(press('m', 0, "m"))
+		run.send(press('m', 0, "m"))
+		waitItermSettle()
+		assertItermWireCount(t, "rapid image->source leave", out, 0)
+	})
+}
+
+func TestMachineModelForwardsItermRawMsgUnscoped(t *testing.T) {
+	diagramMu.Lock()
+	defer diagramMu.Unlock()
+	rendered := diagramBlockMsg(t, "iterm", block{text: "x -> y\n", diagram: "d2"})
+	set := testMachineCatalog{endpoints: []Machine{{ID: "local", Label: "Local", Kind: "local", Phase: "connected"}}}
+	mm, err := newMachineModel(set, Options{}, nil)
+	if err != nil {
+		t.Fatalf("newMachineModel: %v", err)
+	}
+	mm.active.model.out.started = true
+	mm.active.model.screen.width, mm.active.model.screen.height = 80, 24
+	mm.active.model.screen.imgProto = "iterm"
+	e := newEntry(rendered.key, rendered.lines)
+	e.diagram = rendered.diagram
+	mm.active.model.out.entries = append(mm.active.model.out.entries, e)
+	_, _ = mm.Update(press('o', tea.ModCtrl, ""))
+	_, _ = mm.Update(press('m', 0, "m"))
+	gen := mm.active.model.review.itermGen
+	_, cmd := mm.Update(reviewImageMsg{gen: gen})
+	if !hasItermRawMsg(commandMsgs(cmd)) {
+		t.Fatalf("machineModel did not emit unscoped tea.RawMsg with OSC 1337")
+	}
+}
+
+func hasItermRawMsg(msgs []tea.Msg) bool {
+	for _, msg := range msgs {
+		if raw, ok := msg.(tea.RawMsg); ok && strings.Contains(fmt.Sprint(raw.Msg), "\x1b]1337;File=") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestFitAndPositionReviewIterm(t *testing.T) {
+	t.Parallel()
+	seq := "\x1b]1337;File=name=ZGlhZ3JhbS5wbmc=;size=4;inline=1;preserveAspectRatio=1;width=60;height=20:AAAA\a"
+	if got := fitItermSequence(seq, 80, 24); got != seq {
+		t.Fatalf("fitItermSequence altered fitting sequence: %q", got)
+	}
+	clamped := fitItermSequence(seq, 40, 9)
+	if !strings.Contains(clamped, ";width=40;height=9:AAAA\a") {
+		t.Fatalf("fitItermSequence did not clamp dimensions: %q", clamped)
+	}
+	if got := positionReviewIterm(clamped, 24); !strings.HasPrefix(got, ansi.SaveCursor+"\x1b[2;1H") {
+		t.Fatalf("headed review should place at row 2: %q", got)
+	}
+	if got := positionReviewIterm(clamped, 2); !strings.HasPrefix(got, ansi.SaveCursor+"\x1b[1;1H") {
+		t.Fatalf("headless review should place at row 1: %q", got)
 	}
 }
 

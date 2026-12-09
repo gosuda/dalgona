@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -27,12 +29,26 @@ func (p reviewPos) after(q reviewPos) bool {
 	return p.line > q.line || p.line == q.line && p.row > q.row
 }
 
+type reviewImageMsg struct {
+	gen uint64
+}
+
+type reviewContent struct {
+	lines       []string
+	rawImage    bool
+	kittyUpload string
+	itermSeq    string
+}
+
 type reviewState struct {
 	index       int
 	text        string
 	lines       []string
 	rawImage    bool
 	kittyUpload string
+	itermSeq    string
+	itermGen    uint64
+	itermDirty  bool
 	width       int
 	height      int
 	top         reviewPos
@@ -40,6 +56,14 @@ type reviewState struct {
 	wrapWidth   int
 	wrapMethod  ansi.Method
 	live        *entry
+}
+
+func (r *reviewState) markItermDirty() {
+	if r == nil {
+		return
+	}
+	r.itermGen++
+	r.itermDirty = r.rawImage && r.itermSeq != ""
 }
 
 func (m *model) openReview() {
@@ -90,9 +114,14 @@ func (m *model) reviewEntries() []entry {
 func (m *model) setReviewEntry(index int) {
 	r := m.review
 	entries := m.reviewEntries()
-	r.index = min(max(index, 0), len(entries)-1)
+	next := min(max(index, 0), len(entries)-1)
+	switched := r.lines == nil || next != r.index
+	r.index = next
 	r.top = reviewPos{}
 	m.fitReview()
+	if switched && r.rawImage && r.itermSeq != "" {
+		r.markItermDirty()
+	}
 }
 
 func (m *model) fitReview() {
@@ -110,29 +139,111 @@ func (m *model) fitReview() {
 
 func (m *model) syncReviewEntry(e entry) {
 	r := m.review
-	lines, rawImage, upload := reviewEntryContent(e)
-	text := strings.Join(lines, "\n")
-	if r.lines == nil || text != r.text || r.rawImage != rawImage || r.kittyUpload != upload {
-		r.text, r.lines, r.rawImage, r.kittyUpload = text, lines, rawImage, upload
+	content := reviewEntryContent(e)
+	text := strings.Join(content.lines, "\n")
+	if r.contentChanged(text, content) {
+		r.text, r.lines = text, content.lines
+		r.rawImage, r.kittyUpload, r.itermSeq = content.rawImage, content.kittyUpload, content.itermSeq
 		clear(r.wrapped)
+		r.markItermDirty()
 	}
-	if rawImage && e.diagram != nil {
+	if content.rawImage && e.diagram != nil {
 		m.trackKittyID(e.diagram.kittyID)
 	}
 }
 
-func reviewEntryContent(e entry) ([]string, bool, string) {
+func (r *reviewState) contentChanged(text string, content reviewContent) bool {
+	return r.lines == nil || text != r.text || r.rawImage != content.rawImage ||
+		r.kittyUpload != content.kittyUpload || r.itermSeq != content.itermSeq
+}
+
+func reviewEntryContent(e entry) reviewContent {
 	if e.diagram != nil {
 		lines := e.diagram.currentLines()
 		if len(lines) == 0 {
 			lines = []string{""}
 		}
 		if e.diagram.isImage() {
-			return lines, true, e.diagram.kittyUpload
+			return reviewContent{
+				lines:       lines,
+				rawImage:    true,
+				kittyUpload: e.diagram.kittyUpload,
+				itermSeq:    e.diagram.itermSeq,
+			}
 		}
-		return lines, false, ""
+		return reviewContent{lines: lines}
 	}
-	return strings.Split(e.text, "\n"), false, ""
+	return reviewContent{lines: strings.Split(e.text, "\n")}
+}
+
+func (m model) reviewVisible() bool {
+	return m.review != nil && m.machines == nil && m.out.started && !m.out.printing && !m.leaving
+}
+
+func (m *model) takeReviewImage() tea.Cmd {
+	if !m.reviewVisible() {
+		return nil
+	}
+	r := m.review
+	if !r.itermDirty || !r.rawImage || r.itermSeq == "" {
+		return nil
+	}
+	r.itermDirty = false
+	gen := r.itermGen
+	return tea.Tick(settleDelay, func(time.Time) tea.Msg { return reviewImageMsg{gen: gen} })
+}
+
+func (m *model) emitReviewImage(msg reviewImageMsg) tea.Cmd {
+	if !m.reviewVisible() {
+		return nil
+	}
+	r := m.review
+	if r.itermGen != msg.gen || !r.rawImage || r.itermSeq == "" {
+		return nil
+	}
+	seq := fitItermSequence(r.itermSeq, r.width, r.height)
+	return tea.Raw(positionReviewIterm(seq, m.screen.height))
+}
+
+func positionReviewIterm(seq string, screenHeight int) string {
+	row := 1
+	if screenHeight >= reviewHeadMinHeight {
+		row = 2
+	}
+	return ansi.SaveCursor + "\x1b[" + strconv.Itoa(row) + ";1H" + seq + ansi.RestoreCursor
+}
+
+func fitItermSequence(seq string, maxCols, maxRows int) string {
+	head, payload, ok := strings.Cut(seq, ":")
+	if !ok || maxCols < 1 || maxRows < 1 {
+		return seq
+	}
+	prefix, w, h := parseItermDims(head)
+	if w < 1 || h < 1 {
+		return seq
+	}
+	if w <= maxCols && h <= maxRows {
+		return seq
+	}
+	return prefix + ";width=" + strconv.Itoa(min(w, maxCols)) +
+		";height=" + strconv.Itoa(min(h, maxRows)) + ":" + payload
+}
+
+func parseItermDims(head string) (string, int, int) {
+	prefix, dims, ok := strings.Cut(head, ";width=")
+	if !ok {
+		return "", 0, 0
+	}
+	wStr, hStr, ok := strings.Cut(dims, ";height=")
+	if !ok {
+		return "", 0, 0
+	}
+	w, errW := strconv.Atoi(wStr)
+	h, errH := strconv.Atoi(hStr)
+	if errW != nil || errH != nil {
+		return "", 0, 0
+	}
+	return prefix, w, h
 }
 
 func (r *reviewState) rowsAt(s *screenState, line int) []string {

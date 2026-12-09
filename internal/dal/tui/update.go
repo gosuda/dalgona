@@ -28,7 +28,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case uiStallCheckMsg:
 		m.handleStallCheck(msg)
 		return nil
-	case machineRefresh, hintExpiredMsg, renderedMsg:
+	case machineRefresh, hintExpiredMsg, renderedMsg, reviewImageMsg:
 		return m.handlePassiveMsg(msg)
 	default:
 		return m.handleTerminalMsg(msg)
@@ -45,6 +45,8 @@ func (m *model) handlePassiveMsg(msg tea.Msg) tea.Cmd {
 	case renderedMsg:
 		m.applyRendered(msg)
 		return nil
+	case reviewImageMsg:
+		return m.emitReviewImage(msg)
 	default:
 		return nil
 	}
@@ -73,9 +75,10 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	quit := m.finishQuit()
 	suspend := m.finishSuspend()
 	renders := m.takeRenderCommands()
+	reviewImage := m.takeReviewImage()
 	watchdog := m.watchOutputProgress()
 	m.recordUpdateTiming(entered)
-	return m, tea.Batch(command, tick, settle, printCommand, anchor, quit, suspend, renders, watchdog)
+	return m, tea.Batch(command, tick, settle, printCommand, anchor, quit, suspend, renders, reviewImage, watchdog)
 }
 
 func (m *model) reduce(msg tea.Msg) tea.Cmd {
@@ -132,6 +135,7 @@ func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
 	m.screen.height = max(msg.Height, 0)
 	m.input.composer.SetWidth(m.screen.width)
 	m.fitReview()
+	m.review.markItermDirty()
 	if p := m.settings; p != nil && p.saveErr != "" && !p.saveErrPrinted {
 		p.saveErrPrinted = m.commitOverflow(p.saveErr, p.saveErr, true)
 	}
