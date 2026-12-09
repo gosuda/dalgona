@@ -265,6 +265,7 @@ func TestFollowAccessibilityReactsToRealDBusStatusChanges(t *testing.T) {
 		<-done
 	})
 
+	awaitATGetAll(t, props, 1)
 	awaitATState(t, a, false)
 
 	props.enabled.Store(true)

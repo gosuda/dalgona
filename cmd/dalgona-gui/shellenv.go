@@ -5,7 +5,7 @@ package main
 import (
 	"context"
 	"os"
-	"path/filepath"
+	"path"
 	"strings"
 )
 
@@ -48,7 +48,7 @@ func fallbackPathDirs(home, goos string) []string {
 	if goos != "windows" {
 		dirs = append(dirs, "/usr/local/bin")
 		if home != "" {
-			dirs = append(dirs, filepath.Join(home, ".local", "bin"))
+			dirs = append(dirs, path.Join(home, ".local", "bin"))
 		}
 		dirs = append(dirs, "/usr/bin", "/bin")
 		if goos == "darwin" {

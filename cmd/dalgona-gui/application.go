@@ -483,20 +483,22 @@ func openSessionBus(ctx context.Context) (*dbus.Conn, error) {
 }
 
 func (a *application) watchAccessibilityBus(ctx context.Context, conn *dbus.Conn) {
-	readCtx, cancel := context.WithTimeout(ctx, appearanceWait)
-	active, _ := readATStatus(readCtx, conn)
-	cancel()
-	a.setATActive(active)
-	if err := conn.AddMatchSignalContext(
+	signals := make(chan *dbus.Signal, 4)
+	conn.Signal(signals)
+	defer conn.RemoveSignal(signals)
+	matchErr := conn.AddMatchSignalContext(
 		ctx,
 		dbus.WithMatchObjectPath(atBusPath),
 		dbus.WithMatchInterface(dbusPropsIface),
 		dbus.WithMatchMember(dbusPropsChange),
-	); err != nil {
+	)
+	readCtx, cancel := context.WithTimeout(ctx, appearanceWait)
+	active, _ := readATStatus(readCtx, conn)
+	cancel()
+	a.setATActive(active)
+	if matchErr != nil {
 		return
 	}
-	signals := make(chan *dbus.Signal, 4)
-	conn.Signal(signals)
 	for {
 		select {
 		case <-ctx.Done():
