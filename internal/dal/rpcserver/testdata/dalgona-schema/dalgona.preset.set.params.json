@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/preset/set params",
+  "type": "object",
+  "required": [
+    "name"
+  ],
+  "properties": {
+    "threadId": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    }
+  }
+}

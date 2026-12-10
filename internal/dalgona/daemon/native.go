@@ -1,12 +1,16 @@
 package daemon
 
 import (
+	"context"
 	"log/slog"
 	"maps"
+	"sync"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 	"github.com/gosuda/dalgona/internal/dalgona/battery"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 type NativeOptions struct {
@@ -18,12 +22,18 @@ type NativeOptions struct {
 }
 
 type Native struct {
-	home      string
-	batteries *battery.Daemon
-	remotes   map[string]rpcserver.Extension
-	logins    *rpcserver.AuthService
-	mcpConfig *mcpConfigService
-	reporting map[string]rpcserver.Extension
+	home           string
+	homeOverridden bool
+	log            *slog.Logger
+	batteries      *battery.Daemon
+	remotes        map[string]rpcserver.Extension
+	logins         *rpcserver.AuthService
+	mcpConfig      *mcpConfigService
+	reporting      map[string]rpcserver.Extension
+	lsp            *lspBridge
+	topology       *topologyTracker
+	quotasOnce     sync.Once
+	quotas         *auth.QuotaFetcher
 }
 
 func NewNative(opts NativeOptions) *Native {
@@ -32,12 +42,41 @@ func NewNative(opts NativeOptions) *Native {
 		batteries = &battery.Daemon{}
 	}
 	return &Native{
-		home:      opts.Home,
-		batteries: batteries,
-		remotes:   remoteExtensions(batteries),
-		logins:    newAuthService(opts.LoopbackAuth, opts.HomeOverridden, opts.Logger),
-		mcpConfig: newMCPConfigService(batteries),
-		reporting: reportingOperations(batteries.ReloadReporter),
+		home:           opts.Home,
+		homeOverridden: opts.HomeOverridden,
+		log:            opts.Logger,
+		batteries:      batteries,
+		remotes:        remoteExtensions(batteries),
+		logins:         newAuthService(opts.LoopbackAuth, opts.HomeOverridden, opts.Logger),
+		mcpConfig:      newMCPConfigService(batteries),
+		reporting:      reportingOperations(batteries.ReloadReporter),
+		lsp:            newLSPBridge(),
+		topology:       newTopologyTracker(),
+	}
+}
+
+func (n *Native) RecordTopology(threadID string, snap orchestrate.TopologySnapshot) {
+	n.topology.record(threadID, snap)
+}
+
+func (n *Native) ClearTopology(threadID string) {
+	n.topology.clear(threadID)
+}
+
+func (n *Native) TopologySnapshot(threadID string) (orchestrate.TopologySnapshot, bool) {
+	return n.topology.lookup(threadID)
+}
+
+func (n *Native) quotaFetcher(host *agent.Host) *auth.QuotaFetcher {
+	n.quotasOnce.Do(func() {
+		n.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{Store: host.Auth()})
+	})
+	return n.quotas
+}
+
+func (n *Native) onThreadStarted(ctx context.Context, thread *agent.Thread) {
+	if err := orchestrate.EmitSessionStart(ctx, thread, n.batteries.Scripts); err != nil && n.log != nil {
+		n.log.Warn("plugins: session_start hook failed", "thread", thread.ID(), "error", err)
 	}
 }
 
@@ -53,8 +92,28 @@ func (n *Native) Register(host *agent.Host, opts *rpcserver.ServeOptions) {
 	maps.Copy(opts.Extensions, reportingExtensions())
 	maps.Copy(opts.Extensions, n.mcpConfig.extensions(host))
 	maps.Copy(opts.Extensions, mailExtensions(n.batteries.Postbox))
+	maps.Copy(opts.Extensions, pluginExtensions(host, n.batteries))
 	maps.Copy(opts.OperationExtensions, n.reporting)
 	maps.Copy(opts.OperationExtensions, n.mcpConfig.operations(host))
 	registerDaltoki(n.batteries.Daltoki(), opts.Extensions, opts.OperationExtensions)
 	opts.Auth = n.logins
+	n.registerHooks(host, opts)
+}
+
+func (n *Native) registerHooks(host *agent.Host, opts *rpcserver.ServeOptions) {
+	if opts.Quotas == nil {
+		opts.Quotas = n.quotaFetcher(host)
+	}
+	if opts.TopologyHook == nil {
+		opts.TopologyHook = n.topology.hook
+	}
+	if opts.BugSubmit == nil {
+		opts.BugSubmit = bugBundleSubmitter(n.home, n.homeOverridden)
+	}
+	if opts.LSPQuery == nil {
+		opts.LSPQuery = n.lsp.hook(host)
+	}
+	if opts.OnThreadStarted == nil {
+		opts.OnThreadStarted = n.onThreadStarted
+	}
 }

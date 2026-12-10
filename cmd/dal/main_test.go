@@ -376,3 +376,61 @@ func TestUsageErrors(t *testing.T) {
 		t.Fatalf("stderr %q", stderr.String())
 	}
 }
+
+func TestPresetGateAndExportEndToEnd(t *testing.T) {
+	e := newDalEnv(t, sseText("preset answer"), sseText("gated fail answer"))
+	cfgTOML := "[presets.Fast]\ndefault = \"openai/gpt-test\"\nslow = \"openai/gpt-test\"\nsmol = \"openai/gpt-test\"\neffort = \"low\"\n"
+	if err := os.WriteFile(filepath.Join(e.home, "config.toml"), []byte(cfgTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	line := e.runJSON("-p", "hello preset", "--json", "--preset", "Fast", "--gate", "true", "--approval", "yolo", "-C", e.cwd)
+	requireCompletedResult(t, line)
+	if !e.api.sawBody(`"model":"gpt-test"`) {
+		t.Fatalf("preset model missing from request: %q", e.api.requests())
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	failCmd, _, failStderr := e.command(ctx, "-p", "fail gate", "--preset", "Fast", "--gate", "echo gate-boom && exit 7", "--approval", "yolo", "-C", e.cwd)
+	if err := failCmd.Run(); err == nil {
+		t.Fatal("failing --gate exited 0, want non-zero")
+	}
+	if !strings.Contains(failStderr.String(), "gate-boom") {
+		t.Fatalf("gate stderr = %q, want gate-boom", failStderr.String())
+	}
+	assertDalExportEndToEnd(t, ctx, e, line.Thread)
+}
+
+func assertDalExportEndToEnd(t *testing.T, ctx context.Context, e *dalEnv, threadID string) {
+	t.Helper()
+	mdCmd, mdOut, mdErr := e.command(ctx, "export", "--format", "markdown", threadID)
+	if err := mdCmd.Run(); err != nil {
+		t.Fatalf("dal export markdown: %v\n%s", err, mdErr)
+	}
+	if !strings.Contains(mdOut.String(), "# Thread "+threadID) || !strings.Contains(mdOut.String(), "preset answer") {
+		t.Fatalf("markdown export = %q", mdOut.String())
+	}
+	assertDalExportJSONAndUsage(t, ctx, e, threadID)
+}
+
+func assertDalExportJSONAndUsage(t *testing.T, ctx context.Context, e *dalEnv, threadID string) {
+	t.Helper()
+	jsonCmd, jsonOut, jsonErr := e.command(ctx, "export", "--format", "json", threadID)
+	if err := jsonCmd.Run(); err != nil {
+		t.Fatalf("dal export json: %v\n%s", err, jsonErr)
+	}
+	var exported struct {
+		ID    string `json:"id"`
+		Turns []struct {
+			ID string `json:"id"`
+		} `json:"turns"`
+	}
+	if err := json.Unmarshal(jsonOut.Bytes(), &exported); err != nil || exported.ID != threadID || len(exported.Turns) != 1 {
+		t.Fatalf("json export = %+v err=%v raw=%q", exported, err, jsonOut.String())
+	}
+	badCmd, _, badErr := e.command(ctx, "export", "--format", "xml", threadID)
+	if err := badCmd.Run(); err == nil || !strings.Contains(badErr.String(), "usage: dal export") {
+		t.Fatalf("bad export format: err=%v stderr=%q", err, badErr.String())
+	}
+}

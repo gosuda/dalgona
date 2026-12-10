@@ -47,7 +47,12 @@ func newMCPConfigService(batteries *battery.Daemon) *mcpConfigService {
 
 func (m *mcpConfigService) extensions(host *agent.Host) map[string]rpcserver.Extension {
 	call := mcpConfigCall{service: m, host: host}
-	return map[string]rpcserver.Extension{rpc.MethodMCPConfigRead: rpcserver.WithDeadline(rpcserver.PageDeadline, call.read)}
+	return map[string]rpcserver.Extension{
+		rpc.MethodMCPConfigRead: rpcserver.WithDeadline(rpcserver.PageDeadline, call.read),
+		methodMCPHealth:         rpcserver.WithDeadline(rpcserver.PageDeadline, call.health),
+		methodMCPToggle:         call.toggle,
+		methodMCPReconnect:      call.reconnect,
+	}
 }
 
 func (m *mcpConfigService) operations(host *agent.Host) map[string]rpcserver.Extension {

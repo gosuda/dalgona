@@ -27,7 +27,7 @@ A read that fails for another reason MUST log `rpc: read failure`. A transport t
 
 ## Schema
 
-Every response and notification in the Codex subset MUST validate against the vendored schema in `internal/dal/rpc/testdata/codex-schema` (Codex commit `c9b4267c370a755da12ec1c8648c2451163212b7`). Extension methods and notifications under `dalgona/` MUST validate against `internal/dal/rpc/testdata/dalgona-schema`. The server encodes every message with `encoding/json/jsontext` or `encoding/json/v2`.
+Every response and notification in the Codex subset MUST validate against the vendored schema in `internal/dal/rpc/testdata/codex-schema` (Codex commit `c9b4267c370a755da12ec1c8648c2451163212b7`). Extension methods and notifications under `dalgona/` MUST validate against `internal/dal/rpc/testdata/dalgona-schema` or `internal/dal/rpcserver/testdata/dalgona-schema`. The server encodes every message with `encoding/json/jsontext` or `encoding/json/v2`.
 
 ## Text inputs
 
@@ -73,6 +73,13 @@ A string anywhere inside an object or array location reports the field of that l
 |`dalgona/keywords/match`|`text`|
 |`dalgona/script/run`|`entry`, `source`, `cwd`, `args`|
 |`dalgona/daltoki/draft/edit`|`title`, `body`|
+|`dalgona/preset/set`|`name`|
+|`dalgona/symbol/search`|`cwd`, `query`|
+|`dalgona/btw/ask`|`question`|
+|`dalgona/thread/handoff`|`goal`|
+|`dalgona/bug/bundle`|`note`|
+|`dalgona/lsp/query`|`cwd`, `path`|
+|`dalgona/plugin/run`|`name`, `args`|
 
 Each location rejects NUL with `disallowed_control`.
 `response.value` also rejects a line break with `line_break_not_allowed`.
@@ -110,7 +117,7 @@ They MUST NOT silently repair a rejected value or retry an effect with modified 
 A client MAY validate every message against the schemas. A client MUST ignore an unknown member and an unknown notification method.
 
 - Every response, notification, and server request in the Codex subset MUST validate against `internal/dal/rpc/testdata/codex-schema`.
-- Every `dalgona/` message MUST validate against `internal/dal/rpc/testdata/dalgona-schema`.
+- Every `dalgona/` message MUST validate against `internal/dal/rpc/testdata/dalgona-schema` or `internal/dal/rpcserver/testdata/dalgona-schema`.
 - Every `thread/status/changed` MUST carry `seq`, an integer of at least 1.
 - Per connection and thread, `seq` MUST strictly increase. This holds after a slow-subscriber catch-up.
 - A client MUST drop a status whose `seq` is lower than the last status it applied for that thread.
@@ -176,6 +183,18 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 | `dalgona/retry/wait {threadId, turnId, remainingMs}` | Notification, not a method. Sent once a second during an attended rate-limit wait, and once with `remainingMs` 0 when the wait ends. Not journaled. |
 | `dalgona/daemon/identity` | `{build, pid, version, startedAt}`. The daemon answers it before `initialize`. `build` is the first 16 hex digits of the SHA-256 of the daemon executable. |
 | `dalgona/daemon/retire` | `{}`. The daemon cancels its run context and stops as on `SIGTERM`. The client counts the reply and the end of the stream as success. |
+| `dalgona/preset/list {threadId?}` | `{active, presets:[{name, default, slow, smol, active, builtin, roles?}]}`. Lists built-in and custom presets for authenticated providers. |
+| `dalgona/preset/set {threadId?, name}` | Updated `PresetListResult`. Persists the chosen preset and its default model and effort to `settings.toml`. An empty or unknown name MUST give `-32602`. |
+| `dalgona/usage/read {threadId?, refresh?}` | `{reservePct, totalCostUsd, threadCostUsd, models, quotas}`. Aggregates journal spend and cached provider quotas without blocking turns. |
+| `dalgona/flow/query {threadId, symbol?, path?}` | `{symbols, updated, untouched}`. Finds updated and untouched callers across the thread workspace using `internal/dal/syntax`. |
+| `dalgona/symbol/search {cwd?, query, limit?}` | `{symbols:[{name, kind, path, line, endLine}]}`. Searches workspace symbols via `internal/dal/syntax`. A negative `limit` MUST give `-32602`. |
+| `dalgona/btw/ask {threadId, question}` | `{answer, model?}`. Answers a side question using thread context without appending to the journal or calling tools. |
+| `dalgona/thread/undoFiles {threadId, dryRun?}` | `{turnId, files:[{path, restoredSha}]}`. Restores files edited in the last completed turn atomically, or previews changes when `dryRun` is `true`. Refusals return `-32600`. |
+| `dalgona/thread/handoff {threadId, goal?}` | `{newThreadId, brief}`. Creates a fresh thread seeded with a masked handoff brief from the source thread. |
+| `dalgona/topology/read {threadId}` | `{recipe?, activeCount, doneCount, failedCount, d2Source, nodes, edges}`. Returns thread topology merged with active daemon orchestration when present. |
+| `dalgona/thread/export {threadId, format?}` | `{content, filename}`. Exports the active path as `markdown` (default) or `json`. Another `format` MUST give `-32602`. |
+| `dalgona/bug/bundle {threadId?, submit?, note?}` | `{bundlePath, issueUrl?, redactedCount}`. Writes a secret-redacted and PII-redacted local bundle. When `submit` is `false`, the server MUST make no network call. |
+| `dalgona/lsp/query {cwd?, op, path, line?, col?}` | `{available, hover?, locations?, diagnostics?}`. Runs read-only `hover`, `definition`, `references`, or `diagnostics`. Returns `{available:false}` when disabled or unavailable. |
 
 `thread/revert`, `thread/fork`, `turn/start`, and `dalgona/thread/leaf/set` require an idle thread. A running thread MUST give `-32600` `thread <id> is running`.
 
@@ -248,7 +267,7 @@ Its `toolsError` is `login required: run dalgona mcp login <name>`.
 
 The server sends approval requests in three cases only. A thread in approval mode `ask` gets them. A thread whose sandbox choice is `Accept` gets one for each exec call that the choice covers, in any approval mode. An untrusted workspace gets one workspace trust prompt. An exec call uses `item/commandExecution/requestApproval`. An escalated exec call MUST set the extension member `escalated` to `true`, and a sandboxed exec call MUST omit it. An edit call uses `item/fileChange/requestApproval`. A workspace trust prompt reuses `item/commandExecution/requestApproval`. It sets `cwd` to the workspace path. It sets `command` to the server commands and env, joined by newlines. It sets `reason` to the full workspace prompt. The request `id` is the approval request id of the journal. `itemId` is the tool call id, empty for workspace trust.
 
-The server MUST send `item/fileChange/patchUpdated` for the item before an edit approval request. Its `changes` carry the unified diff and the line counts of each file that the call would change. A file over the diff limit has `diffOmitted` set and no counts.
+The server MUST send `item/fileChange/patchUpdated` for the item before an edit approval request. Its `changes` carry the unified diff and the line counts of each file that the call would change. A file over the diff limit has `diffOmitted` set and no counts. Supported languages also include an optional `astSummary` object with symbol deltas (`added`, `removed`, `signature`), imports, calls, and `collapseBody`.
 
 Decisions `accept`, `acceptForSession`, `decline`, and `cancel` map to the host replies. The decision `approved` maps to accept, `approved_for_session` maps to acceptForSession, and `abort` maps to cancel. An object decision MUST count as `accept`. Other values MUST count as `decline`. When the approval resolves, every subscriber receives `serverRequest/resolved {threadId, requestId, resolution}` and the server cancels its pending request. A resolved approval MUST report `answered` for an accept and `declined` for a decline. A cancel by the user MUST report `cancelled`, and a cancel that an interrupt caused MUST report `interrupted`. Any other close MUST report `declined`. When a client fails to answer and it is the last subscriber, the server MUST decline. A client MUST handle each server request on its own task. An open prompt MUST NOT block notification delivery. A client MUST cancel that task when the matching `serverRequest/resolved` arrives.
 
@@ -391,8 +410,10 @@ A `userMessage` item MUST carry `keywords` when its prompt fired notices. Each e
 - `--resume <id>` and `-c` select a thread.
   With no prompt or stdin, headless mode waits for recovery without starting another turn.
   Without either selector, `-p` requires a prompt or piped input.
-- `-m`, `--approval auto|ask|yolo`, `--sandbox workspace-write|off` apply to a new thread. `-C <dir>` changes the working directory first.
+- `-m`, `--preset <name>`, `--approval auto|ask|yolo`, and `--sandbox workspace-write|off` apply to a new thread. `-C <dir>` changes the working directory first.
+- `--gate <command>` runs a verification command after a completed `-p` turn and exits non-zero when it fails.
+- `--worktree` starts the turn in a detached git worktree under `.outline/worktree`.
 - In `-p` mode the client declines every approval request and refuses every question, so the model receives `declined: no client could answer this question`.
-- `login [provider] [--device-auth]`, `logout <provider>`, and `models` complete without the TUI. `login` without a provider lists the providers.
+- `login [provider] [--device-auth]`, `logout <provider>`, `models`, and `export [--format markdown|json] <thread-id>` complete without the TUI. `login` without a provider lists the providers.
 
 `app.TUIOptions.OnStatus` MUST receive `app.Status` values that `cmd/internal/tuiwire` converts from `tui.Status`. `internal/dal/app` MUST NOT import `internal/dal/tui`, so command entry points set `CLIEnv.TUI`.

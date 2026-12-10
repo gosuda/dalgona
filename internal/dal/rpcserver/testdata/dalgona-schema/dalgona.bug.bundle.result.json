@@ -1,0 +1,20 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/bug/bundle result",
+  "type": "object",
+  "required": [
+    "bundlePath",
+    "redactedCount"
+  ],
+  "properties": {
+    "bundlePath": {
+      "type": "string"
+    },
+    "issueUrl": {
+      "type": "string"
+    },
+    "redactedCount": {
+      "type": "integer"
+    }
+  }
+}

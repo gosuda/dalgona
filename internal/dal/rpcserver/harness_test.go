@@ -438,7 +438,7 @@ func validateSchema(t *testing.T, dir, path string, raw []byte) {
 	sch, ok := schemaCache[key]
 	if !ok {
 		var err error
-		sch, err = jsonschema.NewCompiler().Compile(filepath.Join("..", "rpc", "testdata", dir, path))
+		sch, err = jsonschema.NewCompiler().Compile(schemaFilePath(dir, path))
 		if err != nil {
 			schemaMu.Unlock()
 			t.Errorf("compile %s: %v", key, err)

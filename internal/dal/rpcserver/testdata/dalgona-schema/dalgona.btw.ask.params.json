@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/btw/ask params",
+  "type": "object",
+  "required": [
+    "threadId",
+    "question"
+  ],
+  "properties": {
+    "threadId": {
+      "type": "string"
+    },
+    "question": {
+      "type": "string"
+    }
+  }
+}

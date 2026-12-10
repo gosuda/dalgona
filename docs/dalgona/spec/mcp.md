@@ -103,3 +103,23 @@ When a trust request ends without an answer, the host MUST discard its pending a
 
 A workspace trust caller MUST refuse the workspace when the request returns an error, unless the reply is cancel.
 A workspace trust request MUST decline when no client subscribes to the thread.
+
+## Health, toggle, and reconnect
+
+The MCP client provides `Ping`, `Health`, `Reconnect`, and one-shot `CheckHealth` probes.
+`Ping` sends the MCP `ping` request.
+`Health` treats a successful reply or JSON-RPC `-32601` as a reachable server and records latency in milliseconds.
+`Reconnect` restarts a stdio child process or resets a Streamable HTTP transport and repeats initialization.
+
+The daemon exposes `dalgona/mcp/health`, `dalgona/mcp/toggle`, and `dalgona/mcp/reconnect`.
+`dalgona/mcp/health` reports configured, running, and disabled servers with their `enabled`, `healthy`, `runtimeStatus`, `authStatus`, and `toolCount` fields.
+When `probe` is `true`, the daemon probes enabled servers with bounded timeouts.
+A health probe MUST NOT start a network request for an OAuth server that lacks a bound token.
+
+`dalgona/mcp/toggle` disables or enables a user server stored in `settings.toml`.
+Disabling stores the server specification in `<home>/mcp-disabled.json` with mode `0600`, removes it from `settings.toml`, and reloads user MCP servers.
+Enabling restores the saved specification to `settings.toml`, removes it from `<home>/mcp-disabled.json`, and reloads user MCP servers.
+Servers defined only in `config.toml` MUST return an invalid-parameter error instead of modifying `config.toml`.
+
+`dalgona/mcp/reconnect` restarts one named user server or all user servers in `settings.toml` and returns refreshed health rows.
+Servers defined outside `settings.toml` report their name in `restartRequired`.

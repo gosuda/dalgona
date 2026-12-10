@@ -1,0 +1,19 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/flow/query params",
+  "type": "object",
+  "required": [
+    "threadId"
+  ],
+  "properties": {
+    "threadId": {
+      "type": "string"
+    },
+    "symbol": {
+      "type": "string"
+    },
+    "path": {
+      "type": "string"
+    }
+  }
+}

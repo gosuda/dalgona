@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/thread/handoff result",
+  "type": "object",
+  "required": [
+    "newThreadId",
+    "brief"
+  ],
+  "properties": {
+    "newThreadId": {
+      "type": "string"
+    },
+    "brief": {
+      "type": "string"
+    }
+  }
+}
