@@ -28,6 +28,7 @@ var x11Targets = [...]x11Target{
 	{name: "text/plain;charset=utf-8", format: ClipboardText, decode: decodeX11Text},
 	{name: "image/png", format: ClipboardImage, decode: decodeX11Image},
 	{name: "image/jpeg", format: ClipboardImage, decode: decodeX11Image},
+	{name: "image/webp", format: ClipboardImage, decode: decodeX11Image},
 }
 
 type x11Transfer struct {

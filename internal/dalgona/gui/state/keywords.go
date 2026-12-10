@@ -1,4 +1,4 @@
-package keyword
+package state
 
 import (
 	"slices"

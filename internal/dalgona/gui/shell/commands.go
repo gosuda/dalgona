@@ -43,6 +43,16 @@ var Commands = [...]Command{
 	{Name: terminalRoute, Label: "Terminal", Summary: "Open or attach a terminal", Needs: NeedsThread},
 	{Name: diagnosticsRoute, Label: "Diagnostics", Summary: "Run diagnostics"},
 	{Name: "failures", Label: "Failures", Summary: "Inspect failure records and reporting consent"},
+	{Name: "preset", Label: "Preset", Summary: "Choose a model preset"},
+	{Name: "usage", Label: "Usage", Summary: "Inspect thread spend and provider quotas"},
+	{Name: "flow", Label: "Callers", Summary: "Inspect updated and untouched callers", Needs: NeedsThread},
+	{Name: "agents", Label: "Agents", Summary: "Inspect subagent topology and status", Needs: NeedsThread},
+	{Name: "btw", Label: "Side question", Summary: "Ask a side question without writing to the journal", Needs: NeedsThread},
+	{Name: "undo-files", Label: "Undo files", Summary: "Restore files changed in the latest turn", Needs: NeedsThread | NeedsIdle},
+	{Name: "bug", Label: "Report a bug", Summary: "Generate a masked diagnostic bundle or report an issue"},
+	{Name: "handoff", Label: "Handoff", Summary: "Create a fresh thread with a compact handoff brief", Needs: NeedsThread | NeedsIdle},
+	{Name: "copy", Label: "Copy output", Summary: "Copy the latest answer, diff, or exported thread", Needs: NeedsThread},
+	{Name: "keywords", Label: "Keywords", Summary: "Inspect active prompt keywords and preview matches"},
 }
 
 func (n Needs) Unmet(open, running bool) string {

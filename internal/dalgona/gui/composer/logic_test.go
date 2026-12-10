@@ -61,7 +61,12 @@ func names(cs []command) []string {
 }
 
 func TestRankCommandsKeepsEveryRequiredCommand(t *testing.T) {
-	want := []string{"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review", "help", "remote", "runner", "mcp", "changes", "files", "terminal", "doctor", "failures"}
+	want := []string{
+		"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert",
+		"advisor", "mail", "review", "help", "remote", "runner", "mcp", "changes", "files",
+		"terminal", "doctor", "failures", "preset", "usage", "flow", "agents", "btw",
+		"undo-files", "bug", "handoff", "copy", "keywords",
+	}
 	if got := names(rankCommands("")); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("empty query lists %v, want %v", got, want)
 	}
@@ -69,7 +74,7 @@ func TestRankCommandsKeepsEveryRequiredCommand(t *testing.T) {
 
 func TestRankCommandsPutsPrefixMatchesBeforeFuzzyMatches(t *testing.T) {
 	got := names(rankCommands("Re"))
-	want := []string{"resume", "revert", "review", "remote", "tree", "failures", "runner"}
+	want := []string{"resume", "revert", "review", "remote", "tree", "failures", "preset", "runner"}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("rank(Re) = %v, want %v", got, want)
 	}

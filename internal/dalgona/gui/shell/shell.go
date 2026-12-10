@@ -124,6 +124,7 @@ type Shell struct {
 	palette     commandPalette
 	band        band
 	notices     noticeStack
+	subagents   subagentDock
 	panel       panelHost
 	focus       focusTrack
 	channels    channels
@@ -266,6 +267,9 @@ func (s *Shell) nextWakeup(now time.Time) time.Time {
 	if exp := s.notices.nextExpiry(); !exp.IsZero() && (due.IsZero() || exp.Before(due)) {
 		due = exp
 	}
+	if sub := s.subagents.nextDue(now); !sub.IsZero() && (due.IsZero() || sub.Before(due)) {
+		due = sub
+	}
 	if due.After(now) {
 		return due
 	}
@@ -286,6 +290,7 @@ func (s *Shell) update(gtx layout.Context, f frame) bool {
 	confirmed := s.updateModals(gtx)
 	s.updateKeys(gtx, f)
 	s.notices.update(gtx, s, f)
+	s.subagents.update(gtx, s, f)
 	if s.parts.Request != nil && s.parts.Request.FocusReleased() {
 		s.focus.request(s.restoreTarget())
 	}
@@ -326,7 +331,7 @@ func (s *Shell) textInputFocused(gtx layout.Context) bool {
 }
 
 func (s *Shell) partTextInputFocused(gtx layout.Context) bool {
-	return textInputOwnerFocused(gtx, s.parts.Transcript) || textInputOwnerFocused(gtx, s.parts.Request)
+	return textInputOwnerFocused(gtx, s.parts.Transcript) || textInputOwnerFocused(gtx, s.parts.Request) || textInputOwnerFocused(gtx, s.parts.Composer)
 }
 
 func (s *Shell) panelTextInputFocused(gtx layout.Context) bool {
@@ -657,8 +662,9 @@ func (s *Shell) dockContent(gtx layout.Context, f frame) layout.Dimensions {
 	laneGtx := gtx
 	laneGtx.Constraints = layout.Constraints{Min: image.Pt(laneW, 0), Max: image.Pt(laneW, laneMaxY)}
 	noticesCall, notices := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.notices.layout(gtx, s, f) })
+	subCall, sub := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.subagents.layout(gtx, s, f) })
 	requestGtx := laneGtx
-	requestGtx.Constraints.Max.Y = max(0, laneMaxY-notices.Size.Y-s.composerHeight)
+	requestGtx.Constraints.Max.Y = max(0, laneMaxY-notices.Size.Y-sub.Size.Y-s.composerHeight)
 	dockEnv := f.env
 	dockEnv.Modal = s.anyModal()
 	requestCall, request := chrome.Record(requestGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, dockEnv, s.parts.Request) })
@@ -670,6 +676,10 @@ func (s *Shell) dockContent(gtx layout.Context, f frame) layout.Dimensions {
 	y := padTop
 	chrome.Place(gtx, image.Pt(laneX, y), noticesCall)
 	y += notices.Size.Y
+	if sub.Size.Y > 0 {
+		chrome.Place(gtx, image.Pt(laneX, y), subCall)
+		y += sub.Size.Y + chrome.Dp(gtx, theme.Space2)
+	}
 	if request.Size.Y > 0 {
 		chrome.Place(gtx, image.Pt(laneX, y), requestCall)
 		y += request.Size.Y

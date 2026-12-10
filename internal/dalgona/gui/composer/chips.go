@@ -64,12 +64,24 @@ type imageFile struct {
 }
 
 func imageChip(id string, f imageFile) (state.Attachment, error) {
+	chip, _, err := buildImageChip(id, f)
+	return chip, err
+}
+
+func buildImageChip(id string, f imageFile) (state.Attachment, []byte, error) {
 	header, err := figure.InspectImage(f.data)
 	if err != nil {
-		return state.Attachment{}, err
+		return state.Attachment{}, nil, err
 	}
-	url := "data:" + header.Format.MediaType() + ";base64," + base64.StdEncoding.EncodeToString(f.data)
-	return state.Attachment{ID: id, Kind: state.AttachmentImage, Name: f.name, URL: url}, nil
+	data := f.data
+	if header.Format == figure.ImageWebP {
+		data, header, err = figure.ConvertWebPToPNG(f.data)
+		if err != nil {
+			return state.Attachment{}, nil, err
+		}
+	}
+	url := "data:" + header.Format.MediaType() + ";base64," + base64.StdEncoding.EncodeToString(data)
+	return state.Attachment{ID: id, Kind: state.AttachmentImage, Name: f.name, URL: url}, data, nil
 }
 
 func admitImage(chips []state.Attachment, next state.Attachment) error {

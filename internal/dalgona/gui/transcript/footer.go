@@ -60,7 +60,7 @@ type diffPoint struct {
 
 type diffControls struct {
 	previousFile, nextFile, previousHunk, nextHunk widget.Clickable
-	copyPatch, openFile, full, mode                widget.Clickable
+	copyPatch, openFile, callers, full, mode       widget.Clickable
 	scroll                                         [4]widget.Clickable
 }
 
@@ -482,11 +482,10 @@ func (t *Transcript) diffFileActions(f *frame, d diffLine, c *diffControls, jump
 			t.diffButton(f, &c.nextFile, "Next file", d.file+1 >= len(r.sheet.diffPaths), func() { jump(diffPoint{file: d.file + 1}) }),
 			t.diffButton(f, &c.copyPatch, "Copy patch", false, func() { t.copyFilePatch(gtx, r, d.file) }),
 			t.diffButton(f, &c.openFile, "Open file", r.sheet.diffPaths[d.file] == "", func() {
-				thread := r.entry.Thread
-				if r.field != nil {
-					thread = r.field.thread
-				}
-				f.env.Open(shell.Route{Panel: "files", Thread: thread, Context: r.sheet.diffPaths[d.file]})
+				f.env.Open(shell.Route{Panel: "files", Thread: diffRowThread(r), Context: r.sheet.diffPaths[d.file]})
+			}),
+			t.diffButton(f, &c.callers, "Callers", r.sheet.diffPaths[d.file] == "", func() {
+				f.env.Open(shell.Route{Panel: "flow", Thread: diffRowThread(r), Context: r.sheet.diffPaths[d.file]})
 			}),
 		)
 	})
@@ -514,6 +513,13 @@ func (t *Transcript) diffFileActions(f *frame, d diffLine, c *diffControls, jump
 	if r.diffActions.split {
 		t.diffScrollButtons(f, c)
 	}
+}
+
+func diffRowThread(r *row) state.ThreadKey {
+	if r.field != nil {
+		return r.field.thread
+	}
+	return r.entry.Thread
 }
 
 func (t *Transcript) diffHunkActions(f *frame, line int, c *diffControls, jump func(diffPoint)) {

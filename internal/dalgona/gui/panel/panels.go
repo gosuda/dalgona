@@ -24,28 +24,45 @@ type textInputChecker interface {
 	textInputFocused(gtx layout.Context) bool
 }
 
-var refusedWhileRunning = map[string]bool{"compact": true, "fork": true, "tree": true, "revert": true}
+var refusedWhileRunning = map[string]bool{
+	"compact":    true,
+	"fork":       true,
+	"tree":       true,
+	"revert":     true,
+	"undo-files": true,
+	"handoff":    true,
+}
 
 type Panels struct {
-	frame    Frame
-	route    shell.Route
-	current  panel
-	guard    refusal
-	checked  bool
-	out      []state.Intent
-	help     keyPanel
-	model    modelPanel
-	settings settingsPanel
-	login    loginPanel
-	resume   resumePanel
-	start    newThreadPanel
-	compact  compactPanel
-	fork     forkPanel
-	tree     treePanel
-	rewind   rewindPanel
-	advisor  advisorPanel
-	mail     mailPanel
-	review   reviewPanel
+	frame     Frame
+	route     shell.Route
+	current   panel
+	guard     refusal
+	checked   bool
+	out       []state.Intent
+	help      keyPanel
+	model     modelPanel
+	settings  settingsPanel
+	login     loginPanel
+	resume    resumePanel
+	start     newThreadPanel
+	compact   compactPanel
+	fork      forkPanel
+	tree      treePanel
+	rewind    rewindPanel
+	advisor   advisorPanel
+	mail      mailPanel
+	review    reviewPanel
+	preset    presetPanel
+	usage     usagePanel
+	flow      flowPanel
+	agents    agentsPanel
+	btw       btwPanel
+	undoFiles undoFilesPanel
+	bug       bugPanel
+	handoff   handoffPanel
+	copyOut   copyPanel
+	keywords  keywordsPanel
 }
 
 func New(notifications shell.Widget, dialogs Dialogs) *Panels {
@@ -55,11 +72,25 @@ func New(notifications shell.Widget, dialogs Dialogs) *Panels {
 	return p
 }
 
+func (p *Panels) SetOpenLink(fn func(string) error) {
+	p.bug.openLink = fn
+}
+
+func RouteNames() []string {
+	return []string{
+		"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert",
+		"advisor", "mail", "review", "preset", "usage", "flow", "agents", "btw", "undo-files",
+		"bug", "handoff", "copy", "keywords",
+	}
+}
+
 func (p *Panels) lookup(name string) panel {
 	routes := map[string]panel{
 		"help": &p.help, "model": &p.model, "settings": &p.settings, "login": &p.login, "resume": &p.resume,
 		"new": &p.start, "compact": &p.compact, "fork": &p.fork, "tree": &p.tree, "revert": &p.rewind,
-		"advisor": &p.advisor, "mail": &p.mail, "review": &p.review,
+		"advisor": &p.advisor, "mail": &p.mail, "review": &p.review, "preset": &p.preset, "usage": &p.usage,
+		"flow": &p.flow, "agents": &p.agents, "btw": &p.btw, "undo-files": &p.undoFiles, "bug": &p.bug,
+		"handoff": &p.handoff, "copy": &p.copyOut, "keywords": &p.keywords,
 	}
 	return routes[name]
 }

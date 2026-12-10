@@ -167,7 +167,11 @@ func (q *quickSelectors) applyOption(d *Dock, env frame, st selectorState, opt s
 		env.Open(shell.Route{Panel: "model", Thread: env.Thread})
 		return
 	}
-	edits := settingEdits(kind, st, opt.value)
+	q.submitSetting(d, env, st, kind, opt.value)
+}
+
+func (q *quickSelectors) submitSetting(d *Dock, env frame, st selectorState, kind selectorKind, value string) {
+	edits := settingEdits(kind, st, value)
 	if len(edits) == 0 {
 		return
 	}
@@ -182,6 +186,30 @@ func (q *quickSelectors) applyOption(d *Dock, env frame, st selectorState, opt s
 		Method:   "config/batchWrite",
 		Params:   settingBatch{Edits: edits},
 	})
+}
+
+func (q *quickSelectors) cycleMode(d *Dock, env frame) bool {
+	st := readSelectorState(env)
+	if !st.hasEp {
+		return false
+	}
+	if len(st.efforts) >= 2 {
+		idx := slices.IndexFunc(st.efforts, func(e rpc.ReasoningEffortOption) bool { return e.ReasoningEffort == st.effort })
+		next := st.efforts[(idx+1)%len(st.efforts)].ReasoningEffort
+		q.submitSetting(d, env, st, selectorEffort, next)
+		if env.Announce != nil {
+			env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: "Thinking effort set to " + next})
+		}
+		return true
+	}
+	modes := [...]string{"ask", "auto", "yolo"}
+	idx := slices.Index(modes[:], st.approval)
+	next := modes[(idx+1)%len(modes)]
+	q.submitSetting(d, env, st, selectorApproval, next)
+	if env.Announce != nil {
+		env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: "Approval mode set to " + next})
+	}
+	return true
 }
 
 func settingEdits(kind selectorKind, st selectorState, value string) []settingEdit {

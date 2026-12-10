@@ -15,18 +15,19 @@ import (
 )
 
 const (
-	followUpLimit   = 32
-	followUpBytes   = 256 << 10
-	shellTextBytes  = 64 << 10
-	noticeEmpty     = "Enter a message before sending."
-	noticeNoThread  = "Open a thread or start one with /new before sending."
-	noticeQueueFull = "The follow-up queue is full (32 messages or 256 KiB)"
-	noticeShellAlt  = "Shell commands run with Enter"
-	noticeShellNone = "Open a thread before running a shell command"
-	noticeShellText = "Enter a command after !."
-	noticeShellSize = "The command exceeds 64 KiB; shorten it."
-	noticeShellWait = "The previous command is waiting for terminal permission"
-	noticeSpace     = "A command takes no text after its name. Start with // to send a message that begins with /."
+	followUpLimit      = 32
+	followUpBytes      = 256 << 10
+	shellTextBytes     = 64 << 10
+	noticeEmpty        = "Enter a message before sending."
+	noticeNoThread     = "Open a thread or start one with /new before sending."
+	noticeQueueFull    = "The follow-up queue is full (32 messages or 256 KiB)"
+	noticeShellAlt     = "Shell commands run with Enter"
+	noticeShellNone    = "Open a thread before running a shell command"
+	noticeShellText    = "Enter a command after !."
+	noticeShellExclude = "Enter a command after !!."
+	noticeShellSize    = "The command exceeds 64 KiB; shorten it."
+	noticeShellWait    = "The previous command is waiting for terminal permission"
+	noticeSpace        = "A command takes no text after its name. Start with // to send a message that begins with /."
 )
 
 type submitKind uint8
@@ -186,7 +187,7 @@ func (d *Dock) runShell(env frame, e entry, alt bool) {
 		d.notice.fail(refusal)
 		return
 	}
-	d.shell.start(d, env, e.body)
+	d.shell.start(d, env, e.body, e.excludeContext)
 }
 
 func (d *Dock) refuseShell(env frame, e entry, alt bool) string {
@@ -197,6 +198,9 @@ func (d *Dock) refuseShell(env frame, e entry, alt bool) string {
 	case !ok || tv.Thread.Cwd == "":
 		return noticeShellNone
 	case whitespaceOnly(e.body):
+		if e.excludeContext {
+			return noticeShellExclude
+		}
 		return noticeShellText
 	case len(e.body) > shellTextBytes:
 		return noticeShellSize

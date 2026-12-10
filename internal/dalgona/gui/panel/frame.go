@@ -38,6 +38,13 @@ var wideModalTitles = map[string]bool{
 	"Runner":                 true,
 	"Archived threads":       true,
 	"Open an earlier thread": true,
+	"Usage":                  true,
+	"Callers":                true,
+	"Agents":                 true,
+	"Side question":          true,
+	"Report a bug":           true,
+	"Handoff":                true,
+	"Keywords":               true,
 }
 
 var backdropBlockedTitles = map[string]bool{

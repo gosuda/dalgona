@@ -36,10 +36,11 @@ var errNoPastedImage = errors.New("the clipboard holds no image; copy an image a
 var errNoImageClipboard = errors.New("this desktop session gives no image clipboard; attach the image with Attach image or drop the file")
 
 type Host struct {
-	PickImages func(ctx context.Context) ([]string, error)
-	Generation func() platform.Generation
-	Wake       func()
-	Figures    *figure.Hub
+	PickImages   func(ctx context.Context) ([]string, error)
+	EditExternal func(ctx context.Context, text string) (string, error)
+	Generation   func() platform.Generation
+	Wake         func()
+	Figures      *figure.Hub
 }
 
 func (h Host) generation() platform.Generation {
@@ -275,7 +276,7 @@ func (d *Dock) attachImage(env frame, f imageFile) error {
 			return errImagesRefused
 		}
 	}
-	chip, err := imageChip(d.nextChipID("image"), f)
+	chip, normalized, err := buildImageChip(d.nextChipID("image"), f)
 	if err != nil {
 		return err
 	}
@@ -284,7 +285,7 @@ func (d *Dock) attachImage(env frame, f imageFile) error {
 	}
 	d.draft.chips = append(d.draft.chips, chip)
 	if d.host.Figures != nil {
-		d.attach.images[chip.ID] = &chipImage{data: f.data}
+		d.attach.images[chip.ID] = &chipImage{data: normalized}
 	}
 	d.push(env)
 	return nil

@@ -67,6 +67,12 @@ func (c *pending) start(s *scene, r request) {
 	s.env.Submit(state.Call{ID: c.id, Endpoint: r.endpoint, Method: r.method, Params: r.params, Operation: r.operation})
 }
 
+func (c *pending) startCall(s *scene, build func(id state.CallID) state.Call) {
+	c.release(s.out)
+	c.id = mint()
+	s.env.Submit(build(c.id))
+}
+
 func (c *pending) running() bool { return c.id != "" }
 
 func (c *pending) peek(s *scene) (state.CallView, bool) {

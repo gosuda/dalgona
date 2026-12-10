@@ -43,6 +43,10 @@ func (h *panelHost) active() bool { return h.open }
 
 func (h *panelHost) showing(name string) bool { return h.open && h.route.Panel == name }
 
+func (s *Shell) OpenPanel(r Route) {
+	s.openPanel(r, nil)
+}
+
 func (s *Shell) openPanel(r Route, opener event.Tag) {
 	if isDrawerRoute(r.Panel) {
 		s.openDrawerRoute(r, opener)
