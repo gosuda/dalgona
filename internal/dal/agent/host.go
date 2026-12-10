@@ -313,7 +313,7 @@ func (h *Host) startSession(ctx context.Context, spec ThreadSpec, id string) (*T
 		return nil, err
 	}
 	if _, err = thread.appendEvents(openCtx, created); err != nil {
-		return nil, errors.Join(err, thread.Close())
+		return nil, errors.Join(cancellationCause(openCtx, err), thread.Close())
 	}
 	return thread, nil
 }
@@ -438,7 +438,7 @@ func (h *Host) waitThreadClosed(ctx context.Context, thread *Thread) error {
 	case <-h.closing:
 		return hostClosedError()
 	case <-ctx.Done():
-		return ctx.Err()
+		return context.Cause(ctx)
 	}
 }
 

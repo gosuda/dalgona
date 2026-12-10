@@ -131,6 +131,113 @@ func TestHostCloseWaitsForConcurrentStart(t *testing.T) {
 	}
 }
 
+func TestHostStartCloseDuringRunnerReturnsErrClosed(t *testing.T) {
+	t.Parallel()
+	inPrepare := make(chan struct{})
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Runner = func(ctx context.Context, _, _ string) (runner.Runner, error) {
+			close(inPrepare)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+	})
+	startErr := make(chan error, 1)
+	go func() {
+		_, err := h.host.Start(context.Background(), ThreadSpec{})
+		startErr <- err
+	}()
+	<-inPrepare
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- h.host.Close() }()
+	if err := <-startErr; !errors.Is(err, ErrClosed) {
+		t.Fatalf("Start during close = %v, want ErrClosed", err)
+	}
+	assertCloseDone(t, h.host, closeDone)
+}
+
+func TestHostResumeCloseDuringRunnerReturnsErrClosed(t *testing.T) {
+	t.Parallel()
+	inPrepare := make(chan struct{})
+	var mu sync.Mutex
+	blockResume := false
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Runner = func(ctx context.Context, id, _ string) (runner.Runner, error) {
+			mu.Lock()
+			block := blockResume
+			mu.Unlock()
+			if !block {
+				return runner.NewLocal(filepath.Join(h.home, "sessions", id, "runs"))
+			}
+			close(inPrepare)
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+	})
+	thread := h.start()
+	if err := thread.Close(); err != nil {
+		t.Fatalf("close thread before resume: %v", err)
+	}
+	mu.Lock()
+	blockResume = true
+	mu.Unlock()
+	resumeErr := make(chan error, 1)
+	go func() {
+		_, err := h.host.ResumeWith(context.Background(), thread.ID(), Overrides{})
+		resumeErr <- err
+	}()
+	<-inPrepare
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- h.host.Close() }()
+	if err := <-resumeErr; !errors.Is(err, ErrClosed) {
+		t.Fatalf("ResumeWith during close = %v, want ErrClosed", err)
+	}
+	assertCloseDone(t, h.host, closeDone)
+}
+
+func TestHostCloseOpenCtxPreservesErrClosed(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	thread := h.start()
+	if !h.host.beginOpen() {
+		t.Fatal("beginOpen returned false before Close")
+	}
+	releaseOpen := sync.OnceFunc(h.host.endOpen)
+	t.Cleanup(releaseOpen)
+
+	openCtx, stop := h.host.withClosing(context.Background())
+	defer stop()
+
+	closeDone := make(chan error, 1)
+	go func() { closeDone <- h.host.Close() }()
+	<-openCtx.Done()
+
+	if _, err := thread.appendEvents(openCtx, event.ThreadNamed{Name: "during-close"}); !errors.Is(err, ErrClosed) {
+		t.Fatalf("appendEvents during close = %v, want ErrClosed", err)
+	}
+	assertAskCancelPreservesErrClosed(t, openCtx, thread)
+	for range 32 {
+		if err := h.host.waitThreadClosed(openCtx, thread); !errors.Is(err, ErrClosed) {
+			t.Fatalf("waitThreadClosed during close = %v, want ErrClosed", err)
+		}
+	}
+
+	releaseOpen()
+	assertCloseDone(t, h.host, closeDone)
+}
+
+func assertAskCancelPreservesErrClosed(t *testing.T, ctx context.Context, thread *Thread) {
+	t.Helper()
+	releaseAsk := make(chan struct{})
+	defer close(releaseAsk)
+	_, err := ask(ctx, thread, func(*actor) struct{} {
+		<-releaseAsk
+		return struct{}{}
+	})
+	if !errors.Is(err, ErrClosed) {
+		t.Fatalf("ask during close = %v, want ErrClosed", err)
+	}
+}
+
 func TestThreadCloseDrainsWorkersAndCommitsTerminalEvents(t *testing.T) {
 	t.Parallel()
 	blocker := closeBlockingTool{started: make(chan struct{}), release: make(chan struct{})}
