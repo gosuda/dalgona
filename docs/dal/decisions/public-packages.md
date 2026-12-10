@@ -2,9 +2,9 @@
 
 ## Invariant
 
-A package MUST be public only when a named outside consumer must name its types. The consumer is dalbang (`gosuda.org/dalbang`), which drives the provider adapters and names their request, message, and stream types.
+A package MUST be public only when a named outside consumer must name its types. The consumer is dalbang (`gosuda.org/dalbang`). It drives the provider adapters and names their request, message, and stream types. Its tests run those adapters against the scripted server and name the `Script` and `Options` types of `llmstub`.
 
-Public packages MUST live under `dal/` or `llmstub/` in this module. The repository MUST NOT add a nested `go.mod`. The public packages are `dal/model`, its adapters `dal/model/openai`, `dal/model/anthropic`, and `dal/model/chatcompat`, and the scripted server `llmstub` with its command. `llmstub` moves with the adapters so that an outside module can run the scripted server against them. No dalbang import of `llmstub` exists yet. The provider siblings `antigravity`, `chatgpt`, `connectwire`, `copilot`, `cursor`, `devin`, and `google` MUST stay under `internal/dal/model` and import `dal/model`.
+Public packages MUST live under `dal/` or `llmstub/` in this module. The repository MUST NOT add a nested `go.mod`. The public packages are `dal/model`, its adapters `dal/model/openai`, `dal/model/anthropic`, and `dal/model/chatcompat`, and the scripted server `llmstub` with its command. The provider siblings `antigravity`, `chatgpt`, `connectwire`, `copilot`, `cursor`, `devin`, and `google` MUST stay under `internal/dal/model` and import `dal/model`.
 
 A public package MUST keep every import boundary it had while internal. Public `dal/` MUST NOT import `internal/dalgona`. [llmstub test support](llmstub-test-support.md) keeps `llmstub` free of module imports. A move MUST rewrite every importer. The old path MUST NOT keep an alias or a forwarding package. A move MUST NOT add an exported symbol.
 
