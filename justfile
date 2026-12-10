@@ -26,6 +26,9 @@ test:
 vuln:
     go tool govulncheck ./...
 
+driftgate:
+    go test -race -count=1 ./internal/driftgate/...
+
 hashline-model:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -479,7 +482,7 @@ desktop-deb-check deb:
         fi
     done
 
-verify-go: fmt-check vet lint test vuln
+verify-go: fmt-check vet lint test vuln driftgate
 
 verify-native-build:
     go build ./...
