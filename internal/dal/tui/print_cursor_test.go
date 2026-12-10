@@ -12,8 +12,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -27,8 +27,8 @@ func emulatedCursor(run *emulatedRun) (x, y int) {
 	return cursor.X, cursor.Y
 }
 
-func startInitialized(width, height int) (*vt.Emulator, *emulatedRun) {
-	em := vt.NewEmulator(width, height)
+func startInitialized(width, height int) (*cvt.Emulator, *emulatedRun) {
+	em := cvt.NewEmulator(width, height)
 	tmuxMode(em)
 	run := startEmulatedProgram(em, em, nil)
 	run.send(resultMsg{op: "initialize", value: &rpc.InitializeResult{UserAgent: "dalgona/test", PlatformFamily: "unix"}})
@@ -281,7 +281,7 @@ func TestDockMovedAtStartupLeavesNoCellOfTheBandMark(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				const width, height = 40, 12
-				em := vt.NewEmulator(width, height)
+				em := cvt.NewEmulator(width, height)
 				tmuxMode(em)
 				_, _ = fmt.Fprintf(em, "\x1b[%d;1H", top+1)
 				run := startEmulatedProgram(em, em, nil)
@@ -329,9 +329,9 @@ func (w *failingDockWrite) failure() (time.Time, bool) {
 	return w.at, w.failed
 }
 
-func startWithFailedDockMove(t *testing.T, width, height int) (*vt.Emulator, *emulatedRun, time.Time) {
+func startWithFailedDockMove(t *testing.T, width, height int) (*cvt.Emulator, *emulatedRun, time.Time) {
 	t.Helper()
-	em := vt.NewEmulator(width, height)
+	em := cvt.NewEmulator(width, height)
 	tmuxMode(em)
 	_, _ = fmt.Fprintf(em, "\x1b[%d;1H", 5)
 	failing := new(failingDockWrite)

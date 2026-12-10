@@ -530,3 +530,84 @@ func TestFigureStaysFinalWhenMessageGrows(t *testing.T) {
 		t.Fatal("growing tail paragraph got a final key")
 	}
 }
+
+func TestGoldmarkV2Parity(t *testing.T) {
+	checkOwnedTableCodeSpans(t)
+	checkMultilineCodeSpanTrimming(t)
+	checkHeaderOnlyTable(t)
+	checkHTMLClosure(t)
+	checkIncrementalLinkRefNoDoubleDecode(t)
+	checkEmphasisStrongAndDoubleTask(t)
+}
+
+func checkOwnedTableCodeSpans(t *testing.T) {
+	t.Helper()
+	source := "| c |\n|---|\n| ` x\\|y ` |\n| `x\\|y`**`x\\|y`** |\n| [a](https://x/`x\\|y`) `x\\|y` |\n"
+	d := markdown(t, "owned-codespan", source)
+	checkProjection(t, d)
+	checkPositions(t, d)
+	want := "c\nx|y\nx|yx|y\na x|y"
+	if got := d.Block(0).Projection.Text; got != want {
+		t.Fatalf("table projection %q, want %q", got, want)
+	}
+}
+
+func checkMultilineCodeSpanTrimming(t *testing.T) {
+	t.Helper()
+	d := markdown(t, "multiline-codespan", "`\nfoo\n` and ` \nbar \n` and `  `")
+	checkProjection(t, d)
+	checkPositions(t, d)
+	if got := d.Block(0).Projection.Text; got != "foo and  bar  and   " {
+		t.Fatalf("multiline code spans = %q, want %q", got, "foo and  bar  and   ")
+	}
+}
+
+func checkHeaderOnlyTable(t *testing.T) {
+	t.Helper()
+	tableDoc := markdown(t, "header-table", "| h1 | h2 |\n|:---|---:|\n")
+	checkProjection(t, tableDoc)
+	table := tableDoc.Block(0)
+	if table.Kind != KindTable || table.Projection.Text != "h1\th2" || len(table.Rows) != 1 ||
+		len(table.Alignments) != 2 || table.Alignments[0] != AlignLeft || table.Alignments[1] != AlignRight {
+		t.Fatalf("header-only table = %+v", table)
+	}
+}
+
+func checkHTMLClosure(t *testing.T) {
+	t.Helper()
+	htmlDoc := markdown(t, "html-closure", "<pre>\nline\n</pre>\n\n<!--\nhi\n-->\n")
+	checkProjection(t, htmlDoc)
+	if htmlDoc.Len() != 2 || htmlDoc.Block(0).Projection.Text != "<pre>\nline\n</pre>\n" ||
+		htmlDoc.Block(1).Projection.Text != "<!--\nhi\n-->\n" {
+		t.Fatalf("html blocks = %+v %+v", htmlDoc.Block(0), htmlDoc.Block(1))
+	}
+}
+
+func checkIncrementalLinkRefNoDoubleDecode(t *testing.T) {
+	t.Helper()
+	prefix := "[r]: https://r.example/?q=a&amp;amp;b \"say &amp;quot;hi&amp;quot;\"\n\nfirst\n\nsecond\n\n"
+	d := appendAll(t, openMarkdown(t, "ref-decode", prefix), "see [r]\n")
+	closed, _, err := d.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := markdown(t, "ref-decode", prefix+"see [r]\n")
+	gotLink := closed.Block(2).Links[0]
+	wantLink := whole.Block(2).Links[0]
+	if gotLink != wantLink || gotLink.Destination != "https://r.example/?q=a&amp;b" || gotLink.Title != "say &quot;hi&quot;" {
+		t.Fatalf("incremental link %+v, want %+v", gotLink, wantLink)
+	}
+}
+
+func checkEmphasisStrongAndDoubleTask(t *testing.T) {
+	t.Helper()
+	d := markdown(t, "styles", "*em* **strong**\n\n+ [x] [x]\n")
+	runs := d.Block(0).Projection.Runs
+	if len(runs) != 3 || runs[0].Style != Emphasis || runs[2].Style != Strong {
+		t.Fatalf("emphasis/strong runs = %+v", runs)
+	}
+	task := d.Block(1)
+	if task.Task != TaskDone || task.Projection.Text != "[x]" {
+		t.Fatalf("double checkbox task = %v text %q", task.Task, task.Projection.Text)
+	}
+}

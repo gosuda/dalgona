@@ -1,7 +1,7 @@
 package figure
 
 import (
-	"github.com/alecthomas/chroma/v2"
+	"github.com/alecthomas/chroma/v3"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document/code"
 )

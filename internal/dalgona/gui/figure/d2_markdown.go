@@ -6,8 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/d2lang/d2/lib/svg"
-
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
 )
 
@@ -291,7 +289,7 @@ func (p *markdownPen) columnWidths(rows [][]string) []float64 {
 }
 
 func (l *markdownLayout) write(b *strings.Builder, at vec, color string) {
-	fill := svg.EscapeText(color)
+	fill := escapeXMLText(color)
 	for _, r := range l.rects {
 		fmt.Fprintf(b, `<rect x="%.3f" y="%.3f" width="%.3f" height="%.3f" fill="%s" fill-opacity="%.3f"/>`, at.x+r.x, at.y+r.y, r.width, r.height, fill, r.alpha)
 	}
@@ -304,6 +302,6 @@ func (l *markdownLayout) write(b *strings.Builder, at vec, color string) {
 			style = "italic"
 		}
 		fmt.Fprintf(b, `<text x="%.3f" y="%.3f" fill="%s" style="font-size:%dpx;font-weight:%d;font-style:%s;font-family:%s;white-space:pre">%s</text>`,
-			at.x+r.x, at.y+r.y, fill, r.size, r.weight, style, family, svg.EscapeText(r.text))
+			at.x+r.x, at.y+r.y, fill, r.size, r.weight, style, family, escapeXMLText(r.text))
 	}
 }

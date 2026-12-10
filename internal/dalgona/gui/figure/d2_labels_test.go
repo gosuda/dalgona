@@ -10,8 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/d2lang/d2/d2compiler"
-	"github.com/d2lang/d2/lib/log"
+	"github.com/d2lang/d2/d2layouts/d2dagrelayout"
+	"github.com/d2lang/d2/d2lib"
+	"github.com/d2lang/d2/d2parser"
+	"github.com/d2lang/d2/d2target"
 )
 
 func runsWith(l *List, keep func(TextRun) bool) []TextRun {
@@ -106,6 +108,85 @@ func TestD2RendersLaTeXLabelsAsMathOutlines(t *testing.T) {
 	}
 }
 
+func requireD2LabelSubstrings(t *testing.T, l *List, wants ...string) {
+	t.Helper()
+	labels := strings.Join(l.Labels, "|")
+	for _, want := range wants {
+		if !strings.Contains(labels, want) {
+			t.Fatalf("labels %q lack %q", labels, want)
+		}
+	}
+}
+
+func requireD2ShapeLabelSize(t *testing.T, shapes []d2target.Shape, id string, wantW, wantH int) {
+	t.Helper()
+	for _, s := range shapes {
+		if s.ID != id {
+			continue
+		}
+		if s.LabelWidth != wantW || s.LabelHeight != wantH {
+			t.Fatalf("%s shape dimensions = %dx%d, want figmath %dx%d", id, s.LabelWidth, s.LabelHeight, wantW, wantH)
+		}
+		return
+	}
+	t.Fatalf("shape %q not found", id)
+}
+
+func layoutD2TestSource(t *testing.T, source string, faces *TextFaces, formulas formulaSource) *d2target.Diagram {
+	t.Helper()
+	ast, err := d2parser.Parse("figure.d2", strings.NewReader(source), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, graph, err := compileD2(context.Background(), source, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagram, _, err := layoutD2(context.Background(), source, ast, graph, newRichLabels(faces, nil, formulas))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return diagram
+}
+
+func TestD2RendersTeXBlocksWithFigmathDimensions(t *testing.T) {
+	const texSource = "f: |tex\n\\sum_{i=1}^{n} x_i^2\n|\na -> f: |latex\n\\frac{c}{d}\n|\n"
+	l, err := renderWith(t, newEngines(testFonts()), KindD2, texSource, testTheme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = l.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	requireD2LabelSubstrings(t, l, `\sum_{i=1}^{n} x_i^2`, `\frac{c}{d}`)
+
+	faces, formulas := testSources()
+	loadedFaces, err := faces.load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	diagram := layoutD2TestSource(t, texSource, loadedFaces, formulas)
+	wantFormula, err := layoutFormula(`\sum_{i=1}^{n} x_i^2`, 16, formulas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantW := int(math.Ceil(float64(wantFormula.Width)))
+	wantH := int(math.Ceil(float64(wantFormula.Ascent + wantFormula.Descent)))
+	requireD2ShapeLabelSize(t, diagram.Shapes, "f", wantW, wantH)
+}
+
+func TestD2PreservesSequenceSpanLabels(t *testing.T) {
+	const spanSource = "shape: sequence_diagram\nalice.work: Working\nalice.work -> bob.work: span\n"
+	spanList, err := renderWith(t, newEngines(testFonts()), KindD2, spanSource, testTheme)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = spanList.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	requireLabels(t, spanList, "alice", "bob", "span")
+}
+
 func glyphsAroundBar(bar Rect, glyphs []Rect) (int, int) {
 	above, below := 0, 0
 	for _, g := range glyphs {
@@ -198,11 +279,17 @@ func TestD2MeasuresHangulLabelsWithTheFacesThatDrawThem(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	graph, _, err := d2compiler.Compile("figure.d2", strings.NewReader(source), &d2compiler.CompileOptions{FS: refusedFS{}})
+	_, graph, err := d2lib.Compile(context.Background(), source, &d2lib.CompileOptions{
+		InputPath:  "figure.d2",
+		Logger:     slog.New(slog.DiscardHandler),
+		FS:         refusedFS{},
+		LayoutFunc: d2dagrelayout.DefaultLayout,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := layoutD2(log.With(context.Background(), slog.New(slog.DiscardHandler)), graph, newRichLabels(faces, nil, nil)); err != nil {
+	_, graph, err = layoutD2(context.Background(), source, nil, graph, newRichLabels(faces, nil, nil))
+	if err != nil {
 		t.Fatal(err)
 	}
 	measured := map[string]int{}

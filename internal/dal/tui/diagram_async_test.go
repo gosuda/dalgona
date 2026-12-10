@@ -14,7 +14,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 
 	"github.com/gosuda/dalgona/internal/dal/diagram"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -56,7 +56,7 @@ type diagramRun struct {
 }
 
 func startDiagramRun(t *testing.T, draw func(gate <-chan struct{}) drawFunc) *diagramRun {
-	r := &diagramRun{emulatedRun: startEmulatedProgram(vt.NewEmulator(diagramRunWidth, 24), nil, nil), gate: make(chan struct{}), feed: make(chan tea.Msg, 64)}
+	r := &diagramRun{emulatedRun: startEmulatedProgram(cvt.NewEmulator(diagramRunWidth, 24), nil, nil), gate: make(chan struct{}), feed: make(chan tea.Msg, 64)}
 	r.release = sync.OnceFunc(func() { close(r.gate) })
 	go func() {
 		for msg := range r.feed {

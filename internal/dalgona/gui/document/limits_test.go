@@ -6,8 +6,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/v2/ast"
 )
 
 func diagnosticFor(d *Document, limit Limit) (Diagnostic, bool) {
@@ -68,7 +67,7 @@ func checkCappedNesting(t *testing.T, marker, projected string) {
 func TestGoldmarkOpensAtMostOneContainerPastTheLimit(t *testing.T) {
 	for _, marker := range []string{"> ", "- ", "1) ", "> - "} {
 		source := strings.Repeat(marker, MaxNesting+3) + "text"
-		root := markdownParser.Parse(text.NewReader([]byte(source)))
+		root := markdownParser.Parse([]byte(source))
 		depth := 0
 		err := ast.Walk(root, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 			switch node.Kind() {

@@ -15,8 +15,8 @@ import (
 	"runtime/metrics"
 	"time"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/lexers"
 )
 
 const ChildArgument = "--dalgona-figure-renderer"
@@ -228,26 +228,39 @@ func highlight(ctx context.Context, env envelope, source []byte) (*jobResult, er
 	if lexer == nil {
 		return nil, fail(FailureInvalid, "no highlighter is registered for %q", env.Language)
 	}
-	it, err := lexer.Tokenise(&chroma.TokeniseOptions{State: "root"}, string(source))
+	out, err := tokeniseHighlight(ctx, lexer, source)
+	if err != nil {
+		return nil, err
+	}
+	return &jobResult{kind: resultTokens, bounds: []float64{float64(size)}, chunks: splitPayload(out)}, nil
+}
+
+func tokeniseHighlight(ctx context.Context, lexer chroma.Lexer, source []byte) (out []byte, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = nil
+			err = fail(FailureEngine, "highlighter failed: %v", r)
+		}
+	}()
+	it, err := lexer.Tokenise(string(source), chroma.WithState("root"), chroma.WithEnsureLF(false))
 	if err != nil {
 		return nil, fail(FailureEngine, "highlighter failed: %v", err)
 	}
-	var out []byte
 	offset := 0
-	for tok := it(); tok != chroma.EOF; tok = it() {
+	for tok := range it {
 		if ctx.Err() != nil {
 			return nil, fail(FailureTimeout, "highlighting stopped at its deadline")
 		}
-		end := min(offset+len(tok.Value), size)
+		end := min(offset+len(tok.Value), len(source))
 		if end > offset {
-			out = binary.LittleEndian.AppendUint32(out, uint32(offset))
-			out = binary.LittleEndian.AppendUint32(out, uint32(end))
+			out = binary.LittleEndian.AppendUint32(out, uint32(int64(offset)&math.MaxUint32))
+			out = binary.LittleEndian.AppendUint32(out, uint32(int64(end)&math.MaxUint32))
 			out = binary.LittleEndian.AppendUint32(out, uint32(int64(tok.Type)&math.MaxUint32))
 		}
 		offset = end
 	}
-	if offset != size {
-		return nil, fail(FailureEngine, "highlighter covered %d of %d source bytes", offset, size)
+	if offset != len(source) {
+		return nil, fail(FailureEngine, "highlighter covered %d of %d source bytes", offset, len(source))
 	}
-	return &jobResult{kind: resultTokens, bounds: []float64{float64(size)}, chunks: splitPayload(out)}, nil
+	return out, nil
 }

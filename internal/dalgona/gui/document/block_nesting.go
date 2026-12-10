@@ -3,44 +3,59 @@ package document
 import (
 	"bytes"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/extension"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 )
 
 func newMarkdownParser() parser.Parser {
-	blocks := parser.DefaultBlockParsers()
-	var scoped []util.PrioritizedValue
-	for i, block := range blocks {
-		switch block.Value {
-		case parser.NewListParser():
-			blocks[i].Value = depthLimitedList{BlockParser: parser.NewListParser()}
-		case parser.NewBlockquoteParser():
-			blocks[i].Value = depthLimitedContainer{BlockParser: parser.NewBlockquoteParser()}
-		case parser.NewListItemParser():
-			blocks[i].Value = depthLimitedContainer{BlockParser: parser.NewListItemParser()}
-		default:
-			if blockParser, ok := block.Value.(parser.BlockParser); ok {
-				leaf := depthLimitedLeaf{BlockParser: blockParser}
-				blocks[i].Value = leaf
-				if !blockParser.CanInterruptParagraph() {
-					scoped = append(scoped, util.Prioritized(virtualScopeLeaf{depthLimitedLeaf: leaf}, block.Priority-1))
-				}
-			}
+	blocks := []util.PrioritizedValue[parser.BlockParser]{
+		util.Prioritized[parser.BlockParser](depthLimitedList{BlockParser: parser.NewListParser()}, 300),
+		util.Prioritized[parser.BlockParser](depthLimitedContainer{BlockParser: parser.NewListItemParser()}, 400),
+		util.Prioritized[parser.BlockParser](depthLimitedContainer{BlockParser: parser.NewBlockquoteParser()}, 800),
+	}
+	for _, base := range commonMarkLeafParsers() {
+		leaf := depthLimitedLeaf{BlockParser: base.Value}
+		blocks = append(blocks, util.Prioritized[parser.BlockParser](leaf, base.Priority))
+		if !base.Value.CanInterruptParagraph() {
+			blocks = append(blocks, util.Prioritized[parser.BlockParser](virtualScopeLeaf{depthLimitedLeaf: leaf}, base.Priority-1))
 		}
 	}
-	taskLists := scopedTaskList{InlineParser: extension.NewTaskCheckBoxParser()}
-	p := parser.NewParser(
-		parser.WithBlockParsers(append(blocks, scoped...)...),
-		parser.WithInlineParsers(parser.DefaultInlineParsers()...),
-		parser.WithInlineParsers(util.Prioritized(taskLists, 0)),
-		parser.WithParagraphTransformers(parser.DefaultParagraphTransformers()...),
+	return parser.New(
+		parser.WithDefaultParsers(false),
+		parser.WithBlockParsers(blocks...),
+		parser.WithInlineParsers(
+			util.Prioritized[parser.InlineParser](scopedTaskList{}, 0),
+			util.Prioritized(parser.NewCodeSpanParser(), 100),
+			util.Prioritized(parser.NewLinkParser(), 200),
+			util.Prioritized(parser.NewAutoLinkParser(), 300),
+			util.Prioritized(parser.NewRawHTMLParser(), 400),
+			util.Prioritized(parser.NewEmphasisParser(), 500),
+		),
+		parser.WithParagraphTransformers(
+			util.Prioritized(parser.LinkReferenceParagraphTransformer, 100),
+		),
+		parser.WithExtensions(
+			extension.NewLinkifyParser(),
+			extension.NewTableParser(),
+			extension.NewStrikethroughParser(),
+			mathExtension{},
+		),
 	)
-	return goldmark.New(goldmark.WithParser(p),
-		goldmark.WithExtensions(extension.Linkify, extension.Table, extension.Strikethrough, mathExtension{})).Parser()
+}
+
+func commonMarkLeafParsers() []util.PrioritizedValue[parser.BlockParser] {
+	return []util.PrioritizedValue[parser.BlockParser]{
+		util.Prioritized(parser.NewSetextHeadingParser(), 100),
+		util.Prioritized(parser.NewThematicBreakParser(), 200),
+		util.Prioritized(parser.NewCodeBlockParser(), 500),
+		util.Prioritized(parser.NewATXHeadingParser(), 600),
+		util.Prioritized(parser.NewFencedCodeBlockParser(), 700),
+		util.Prioritized(parser.NewHTMLBlockParser(), 900),
+		util.Prioritized(parser.NewParagraphParser(), 1000),
+	}
 }
 
 type depthLimitedList struct{ parser.BlockParser }
@@ -54,7 +69,12 @@ func (p depthLimitedList) Open(parent ast.Node, reader text.Reader, pc parser.Co
 
 type depthLimitedContainer struct{ parser.BlockParser }
 
-const collapsedPrefix = "document:collapsed-container-prefix"
+var (
+	collapsedContainersKey = parser.NewContextKey()
+	scopedTaskNodesKey     = parser.NewContextKey()
+	parsedTasksKey         = parser.NewContextKey()
+	kindEmptyListLeaf      = ast.NewNodeKind("EmptyListLeaf")
+)
 
 type containerPrefix struct {
 	path           containerPath
@@ -74,19 +94,38 @@ type containerPath struct {
 const quoteStep = 0
 
 type emptyListLeaf struct {
-	ast.TextBlock
+	ast.BaseBlock
 	blank bool
 }
 
-func (n *emptyListLeaf) Pos() int { return n.BaseBlock.Pos() }
+func newEmptyListLeaf(pos int) *emptyListLeaf {
+	n := &emptyListLeaf{}
+	n.Init(n)
+	n.SetPos(pos)
+	return n
+}
 
-func collapsedContainer(node ast.Node) *containerPrefix {
+func (*emptyListLeaf) Kind() ast.NodeKind { return kindEmptyListLeaf }
+
+func (n *emptyListLeaf) Dump(_ []byte) *ast.NodeDump {
+	return ast.NewNodeDump(n, nil)
+}
+
+func collapsedContainer(pc parser.Context, node ast.Node) *containerPrefix {
 	if node == nil {
 		return nil
 	}
-	value, _ := node.AttributeString(collapsedPrefix)
-	prefix, _ := value.(*containerPrefix)
-	return prefix
+	containers, _ := pc.Get(collapsedContainersKey).(map[ast.Node]*containerPrefix)
+	return containers[node]
+}
+
+func setCollapsedContainer(pc parser.Context, node ast.Node, prefix *containerPrefix) {
+	containers, _ := pc.Get(collapsedContainersKey).(map[ast.Node]*containerPrefix)
+	if containers == nil {
+		containers = make(map[ast.Node]*containerPrefix)
+		pc.Set(collapsedContainersKey, containers)
+	}
+	containers[node] = prefix
 }
 
 func (p depthLimitedContainer) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
@@ -100,7 +139,7 @@ func (p depthLimitedContainer) Open(parent ast.Node, reader text.Reader, pc pars
 	}
 	prefix := &containerPrefix{firstTaskChild: node.Kind() == ast.KindListItem}
 	prefix.open(node, reader, nil)
-	node.SetAttributeString(collapsedPrefix, prefix)
+	setCollapsedContainer(pc, node, prefix)
 	return node, state
 }
 
@@ -109,7 +148,7 @@ func (p depthLimitedContainer) Continue(node ast.Node, reader text.Reader, pc pa
 	if state&parser.Continue == 0 {
 		return state
 	}
-	if prefix := collapsedContainer(node); prefix != nil {
+	if prefix := collapsedContainer(pc, node); prefix != nil {
 		prefix.continueAt(node, reader, pc.LastOpenedBlock().Node)
 	}
 	return state
@@ -129,7 +168,7 @@ func containerDepth(node ast.Node) int {
 type depthLimitedLeaf struct{ parser.BlockParser }
 
 func (p depthLimitedLeaf) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
-	prefix := collapsedContainer(parent)
+	prefix := collapsedContainer(pc, parent)
 	if prefix != nil && (prefix.changed || prefix.opened) {
 		pc = withoutLastBlock{Context: pc}
 	}
@@ -140,47 +179,111 @@ func (p depthLimitedLeaf) Open(parent ast.Node, reader text.Reader, pc parser.Co
 	return node, state
 }
 
-type scopedTaskList struct{ parser.InlineParser }
+type scopedTaskList struct{}
 
-var scopedTaskLines = parser.NewContextKey()
+func (scopedTaskList) Trigger() []byte {
+	return []byte{'['}
+}
 
-var scopedTaskParagraph = func() *ast.Paragraph {
-	item := ast.NewListItem(0)
-	paragraph := ast.NewParagraph()
-	item.AppendChild(item, paragraph)
-	return paragraph
-}()
-
-func (p scopedTaskList) Parse(parent ast.Node, reader text.Reader, pc parser.Context) ast.Node {
-	if collapsedContainer(parent.Parent()) == nil {
-		return p.InlineParser.Parse(parent, reader, pc)
-	}
-	lines, _ := pc.Get(scopedTaskLines).(map[*text.Segments]struct{})
-	if _, eligible := lines[parent.Lines()]; !eligible || parent.HasChildren() {
+func (scopedTaskList) Parse(parent ast.Node, reader text.Reader, pc parser.Context) ast.Node {
+	if !eligibleTaskParent(parent, pc) {
 		return nil
 	}
-	return p.InlineParser.Parse(scopedTaskParagraph, reader, pc)
+	tasks, _ := pc.Get(parsedTasksKey).(map[ast.Node]Task)
+	if _, parsed := tasks[parent]; parsed {
+		return nil
+	}
+	line, _ := reader.PeekLine()
+	value, end, ok := scanTaskCheckbox(line)
+	if !ok {
+		return nil
+	}
+	reader.Advance(end)
+	if tasks == nil {
+		tasks = make(map[ast.Node]Task)
+		pc.Set(parsedTasksKey, tasks)
+	}
+	tasks[parent] = taskState(value == 'x' || value == 'X')
+	return parser.Nil
+}
+
+func eligibleTaskParent(parent ast.Node, pc parser.Context) bool {
+	if parent == nil || parent.HasChildren() {
+		return false
+	}
+	if collapsedContainer(pc, parent.Parent()) != nil {
+		nodes, _ := pc.Get(scopedTaskNodesKey).(map[ast.Node]struct{})
+		_, eligible := nodes[parent]
+		return eligible
+	}
+	owner := parent.Parent()
+	if owner == nil || owner.FirstChild() != parent {
+		return false
+	}
+	_, isListItem := owner.(*ast.ListItem)
+	return isListItem
+}
+
+func scanTaskCheckbox(line []byte) (byte, int, bool) {
+	if len(line) < 3 || line[0] != '[' || line[2] != ']' {
+		return 0, 0, false
+	}
+	value := line[1]
+	if !util.IsSpace(value) && value != 'x' && value != 'X' {
+		return 0, 0, false
+	}
+	end := 3
+	for end < len(line) && util.IsSpace(line[end]) {
+		end++
+	}
+	return value, end, true
 }
 
 func (p *containerPrefix) addLeaf(parent, child ast.Node, pc parser.Context) {
 	p.fillEmpty(parent)
+	transferScopedTask(parent, child, pc)
 	if !p.firstTaskChild {
 		return
 	}
 	p.firstTaskChild = false
-	if child.IsRaw() {
+	if isRawBlock(child) {
 		return
 	}
-	lines, _ := pc.Get(scopedTaskLines).(map[*text.Segments]struct{})
-	if lines == nil {
-		lines = make(map[*text.Segments]struct{})
-		pc.Set(scopedTaskLines, lines)
+	nodes, _ := pc.Get(scopedTaskNodesKey).(map[ast.Node]struct{})
+	if nodes == nil {
+		nodes = make(map[ast.Node]struct{})
+		pc.Set(scopedTaskNodesKey, nodes)
 	}
-	lines[child.Lines()] = struct{}{}
+	nodes[child] = struct{}{}
+}
+
+func transferScopedTask(parent, child ast.Node, pc parser.Context) {
+	h, ok := child.(*ast.Heading)
+	if !ok || h.HeadingKind != ast.HeadingKindSetext {
+		return
+	}
+	prev := parent.LastChild()
+	if prev == nil {
+		return
+	}
+	nodes, _ := pc.Get(scopedTaskNodesKey).(map[ast.Node]struct{})
+	if _, ok := nodes[prev]; ok {
+		delete(nodes, prev)
+		nodes[child] = struct{}{}
+	}
+}
+
+func isRawBlock(node ast.Node) bool {
+	switch node.Kind() {
+	case ast.KindCodeBlock, ast.KindHTMLBlock, ast.KindLinkReferenceDefinition:
+		return true
+	default:
+		return false
+	}
 }
 
 func (p depthLimitedLeaf) Continue(node ast.Node, reader text.Reader, pc parser.Context) parser.State {
-	if prefix := collapsedContainer(node.Parent()); prefix != nil && prefix.changed && !ast.IsParagraph(node) {
+	if prefix := collapsedContainer(pc, node.Parent()); prefix != nil && prefix.changed && !ast.IsParagraph(node) {
 		return parser.Close
 	}
 	return p.BlockParser.Continue(node, reader, pc)
@@ -191,7 +294,7 @@ type virtualScopeLeaf struct{ depthLimitedLeaf }
 func (virtualScopeLeaf) CanInterruptParagraph() bool { return true }
 
 func (p virtualScopeLeaf) Open(parent ast.Node, reader text.Reader, pc parser.Context) (ast.Node, parser.State) {
-	if prefix := collapsedContainer(parent); prefix != nil && prefix.opened {
+	if prefix := collapsedContainer(pc, parent); prefix != nil && prefix.opened {
 		return p.depthLimitedLeaf.Open(parent, reader, pc)
 	}
 	return nil, parser.NoChildren
@@ -227,12 +330,15 @@ func staysRaw(container, leaf ast.Node) bool {
 	if leaf == nil || leaf.Parent() != container {
 		return false
 	}
-	return leaf.Kind() == ast.KindFencedCodeBlock || leaf.Kind() == ast.KindHTMLBlock
+	if cb, ok := leaf.(*ast.CodeBlock); ok {
+		return cb.CodeBlockKind == ast.CodeBlockKindFenced
+	}
+	return leaf.Kind() == ast.KindHTMLBlock
 }
 
 func (p *containerPrefix) fillEmpty(parent ast.Node) {
 	if p.empty != nil {
-		parent.RemoveChild(parent, p.empty)
+		parent.RemoveChild(p.empty)
 		p.empty = nil
 	}
 }
@@ -255,10 +361,9 @@ func (p *containerPrefix) open(node ast.Node, reader text.Reader, previous ast.N
 		}
 		p.path.steps = append(p.path.steps, marker.indent)
 		if marker.empty {
-			p.empty = &emptyListLeaf{}
 			_, pos := reader.Position()
-			p.empty.SetPos(pos.Start + line.at - pos.Padding)
-			node.AppendChild(node, p.empty)
+			p.empty = newEmptyListLeaf(pos.Start + line.at - pos.Padding)
+			node.AppendChild(p.empty)
 			break
 		}
 	}

@@ -3,6 +3,7 @@ package figure
 import (
 	"context"
 	"io/fs"
+	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,7 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/d2lang/d2/d2compiler"
+	"github.com/d2lang/d2/d2layouts/d2dagrelayout"
+	"github.com/d2lang/d2/d2lib"
 	"modernc.org/quickjs"
 )
 
@@ -57,7 +59,12 @@ func TestD2RefusesLocalFileImport(t *testing.T) {
 	if f := FailureOf(err); f.Span.Line != 2 || f.Span.Column != 4 {
 		t.Fatalf("import span = %+v, want line 2 column 4", f.Span)
 	}
-	_, _, err = d2compiler.Compile("figure.d2", strings.NewReader("x: @other\n"), &d2compiler.CompileOptions{FS: refusedFS{}})
+	_, _, err = d2lib.Compile(context.Background(), "x: @other\n", &d2lib.CompileOptions{
+		InputPath:  "figure.d2",
+		Logger:     slog.New(slog.DiscardHandler),
+		FS:         refusedFS{},
+		LayoutFunc: d2dagrelayout.DefaultLayout,
+	})
 	if err == nil || !strings.Contains(err.Error(), fs.ErrPermission.Error()) {
 		t.Fatalf("compiler with the refusing filesystem = %v, want a permission refusal", err)
 	}

@@ -32,6 +32,7 @@ function sanitizeSvg(svg: string): string {
 		FORBID_ATTR: ["style"],
 		RETURN_DOM_FRAGMENT: true,
 	});
+	if (!fragment) return "";
 	for (const node of fragment.querySelectorAll("*")) {
 		if (forbidElements.has(node.localName.toLowerCase())) node.remove();
 	}

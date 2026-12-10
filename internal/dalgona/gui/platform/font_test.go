@@ -152,7 +152,7 @@ func TestSourceCodeProIsTheD2FaceByteForByte(t *testing.T) {
 		style d2fonts.FontStyle
 		data  []byte
 	}{{d2fonts.FONT_STYLE_REGULAR, sourceCode400}, {d2fonts.FONT_STYLE_BOLD, sourceCode700}} {
-		want, ok := d2fonts.FontFaces.Lookup(d2fonts.SourceCodePro.Font(0, face.style))
+		want, ok := d2fonts.LookupFace(d2fonts.SourceCodePro.Font(0, face.style))
 		if !ok || !bytes.Equal(face.data, want) {
 			t.Errorf("bundled Source Code Pro %s differs from the face that D2 ships", face.style)
 		}

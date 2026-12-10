@@ -1,10 +1,13 @@
 package figure
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/d2lang/d2/d2ast"
@@ -14,7 +17,6 @@ import (
 	"github.com/d2lang/d2/lib/geo"
 	"github.com/d2lang/d2/lib/label"
 	d2shape "github.com/d2lang/d2/lib/shape"
-	"github.com/d2lang/d2/lib/svg"
 	"github.com/d2lang/d2/lib/textmeasure"
 	"github.com/go-text/typesetting/font/opentype"
 
@@ -70,7 +72,58 @@ func (r *richLabels) measure(g *d2graph.Graph) error {
 			r.measured = append(r.measured, measureD2Text(r.faces, t))
 		}
 	}
+	r.appendSpanLabels(g)
 	return nil
+}
+
+func (r *richLabels) appendSpanLabels(g *d2graph.Graph) {
+	for _, obj := range g.Objects {
+		if !isClearedSequenceSpan(obj) {
+			continue
+		}
+		base := obj.Text()
+		for _, text := range spanLabelCandidates(obj) {
+			attrs := obj.Attributes
+			attrs.Label.Value = text
+			attrs.ApplyTextTransform()
+			t := *base
+			t.Text = attrs.Label.Value
+			r.measured = append(r.measured, measureD2Text(r.faces, &t))
+		}
+	}
+}
+
+func isClearedSequenceSpan(obj *d2graph.Object) bool {
+	sd := obj.OuterSequenceDiagram()
+	return sd != nil && !sd.IsSequenceDiagramV2() && !obj.IsSequenceDiagramActor() && obj.Label.Value == ""
+}
+
+func referenceLabel(ref d2graph.Reference) string {
+	if ref.MapKey == nil || ref.Key == nil || ref.KeyPathIndex != len(ref.Key.Path)-1 {
+		return ""
+	}
+	if scalar := ref.MapKey.Primary.Unbox(); scalar != nil {
+		return scalar.ScalarString()
+	}
+	if scalar := ref.MapKey.Value.ScalarBox().Unbox(); scalar != nil {
+		return scalar.ScalarString()
+	}
+	return ""
+}
+
+func spanLabelCandidates(obj *d2graph.Object) []string {
+	candidates := appendUniqueText(nil, obj.IDVal)
+	for _, ref := range obj.References {
+		candidates = appendUniqueText(candidates, referenceLabel(ref))
+	}
+	return candidates
+}
+
+func appendUniqueText(dst []string, text string) []string {
+	if text == "" || slices.Contains(dst, text) {
+		return dst
+	}
+	return append(dst, text)
 }
 
 func measureD2Text(faces *TextFaces, t *d2target.MText) *d2target.MText {
@@ -190,6 +243,12 @@ func shapeLabelOrigin(s *d2target.Shape) vec {
 	return vec{at.X, at.Y}
 }
 
+func escapeXMLText(text string) string {
+	var buf bytes.Buffer
+	_ = xml.EscapeText(&buf, []byte(text))
+	return buf.String()
+}
+
 func (r *richLabels) overlays() map[string]Overlay {
 	out := make(map[string]Overlay, len(r.byID))
 	for id, l := range r.byID {
@@ -199,7 +258,7 @@ func (r *richLabels) overlays() map[string]Overlay {
 		} else {
 			l.markdown.write(&b, l.at, l.color)
 		}
-		out[base64.URLEncoding.EncodeToString([]byte(svg.EscapeText(id)))] = Overlay{SVG: []byte(b.String()), Label: l.semanticLabel()}
+		out[base64.URLEncoding.EncodeToString([]byte(escapeXMLText(id)))] = Overlay{SVG: []byte(b.String()), Label: l.semanticLabel()}
 	}
 	return out
 }
@@ -215,7 +274,7 @@ func (l *richLabel) writeFormula(b *strings.Builder) {
 	_ = l.formula.Paths(func(path []figmath.Segment) error {
 		b.WriteString(`<path d="`)
 		writeSegments(b, path, l.at)
-		fmt.Fprintf(b, `" fill="%s"/>`, svg.EscapeText(l.color))
+		fmt.Fprintf(b, `" fill="%s"/>`, escapeXMLText(l.color))
 		return nil
 	})
 }

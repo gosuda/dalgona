@@ -7,8 +7,8 @@ import (
 
 	"charm.land/bubbles/v2/spinner"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 )
 
 func reviewThreadStarted() notificationMsg {
@@ -357,7 +357,7 @@ func TestReviewRowVerbosity(t *testing.T) {
 
 func emulatedRowBold(t *testing.T, row string) bool {
 	t.Helper()
-	em := vt.NewEmulator(120, 3)
+	em := cvt.NewEmulator(120, 3)
 	text := strings.ReplaceAll(row, "\n", "\r\n")
 	if _, err := em.Write([]byte("\x1b[1mB\x1b[m\r\n" + text)); err != nil {
 		t.Fatal(err)

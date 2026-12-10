@@ -44,8 +44,8 @@ An indirect dependency promoted to direct use MUST receive its own row in the [d
 
 | Function | Selected implementation | Required boundary |
 |---|---|---|
-| Markdown parsing | Existing `github.com/yuin/goldmark` v1 line with GFM extensions | Consume its AST directly. Do not invoke its HTML renderer. |
-| Code highlighting | Existing `github.com/alecthomas/chroma/v2` | Consume token ranges directly. Do not create ANSI or HTML. |
+| Markdown parsing | Existing `github.com/yuin/goldmark/v2` line with GFM extensions | Consume its AST directly. Do not invoke its HTML renderer. |
+| Code highlighting | Existing `github.com/alecthomas/chroma/v3` | Consume token ranges directly. Do not create ANSI or HTML. |
 | Text shaping | Gio text shaping and its compatible Go text dependencies | Keep one pinned font and shaping revision across document and figure work. |
 | D2 | Existing `github.com/d2lang/d2` with its bundled Dagre layout | Deny filesystem imports, remote resources, and external layout plugins. |
 | Mermaid | The web client's pinned `beautiful-mermaid` bundle | Execute its synchronous SVG algorithm inside the existing pure Go QuickJS runtime. |
@@ -800,10 +800,10 @@ Fixtures of these sizes for a selection across unloaded pages and for an active 
 - [The requested Gio Context7 reference](https://context7.com/git_git_sr_ht/~eliasnaur_gio).
 - [Gio text widgets](https://pkg.go.dev/gioui.org/widget).
 - [Gio list layout](https://pkg.go.dev/gioui.org/layout#List).
-- [Goldmark v1 source](https://github.com/yuin/goldmark/tree/v1.8.2).
-- [Chroma v2 source](https://github.com/alecthomas/chroma/tree/v2.27.0).
+- [Goldmark v2 source](https://github.com/yuin/goldmark/tree/v2.1.17).
+- [Chroma v3 source](https://github.com/alecthomas/chroma/tree/v3.1.0).
 - [Beautiful Mermaid's pinned native-independent API](https://github.com/lukilabs/beautiful-mermaid/blob/v1.1.3/src/index.ts).
-- [D2 compiler](https://github.com/d2lang/d2/tree/v0.10.1/d2lib).
+- [D2 compiler](https://github.com/d2lang/d2/tree/v0.11.0/d2lib).
 - [Nomnoml's source and SVG API](https://github.com/skanaar/nomnoml).
 - [Pure Go QuickJS resource APIs](https://pkg.go.dev/modernc.org/quickjs).
 - [OpenType mathematical layout metrics](https://learn.microsoft.com/en-us/typography/opentype/spec/math).

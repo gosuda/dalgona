@@ -24,11 +24,11 @@ jobs:
   desktop:
     permissions:
       contents: read
-    runs-on: depot-ubuntu-24.04
+    runs-on: depot-ubuntu-24.04-8
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         env:
           NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
         id: go
@@ -75,7 +75,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         env:
           NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
         id: go
@@ -127,7 +127,7 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         env:
           NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
         id: go
@@ -186,15 +186,15 @@ jobs:
         include:
           - check: lint
             lane: linux-lint
-            runner: depot-ubuntu-24.04
+            runner: depot-ubuntu-24.04-8
             recipes: fmt-check vet lint
           - check: test
             lane: linux-test
-            runner: depot-ubuntu-24.04
+            runner: depot-ubuntu-24.04-8
             recipes: test
           - check: vuln
             lane: linux-vuln
-            runner: depot-ubuntu-24.04
+            runner: depot-ubuntu-24.04-4
             recipes: vuln
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -222,7 +222,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-dev libx11-xcb-dev libxcursor-dev libxfixes-dev libegl1-mesa-dev libgles2-mesa-dev libvulkan-dev pkg-config
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         env:
           NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
         id: go
@@ -241,10 +241,11 @@ jobs:
           key: go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-${{ matrix.lane }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-${{ matrix.lane }}-
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.9"
+          version: "0.13.13"
           python-version: "3.15"
+          checksum: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
           require-checksums: true
           enable-cache: false
       - run: uv python install 3.15
@@ -291,7 +292,7 @@ jobs:
           name: verified-web-assets
           path: internal/dalgona/webui/dist
           digest-mismatch: error
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         env:
           NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
         id: go
@@ -326,7 +327,7 @@ jobs:
   web:
     permissions:
       contents: read
-    runs-on: depot-ubuntu-24.04
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     defaults:
       run:
@@ -334,10 +335,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         id: checkout
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: node
         with:
-          node-version: 24
+          node-version: "26.15.0"
       - name: Activate the locked package manager
         id: corepack
         if: ${{ !cancelled() && steps.node.outcome == 'success' }}
@@ -345,12 +346,13 @@ jobs:
           corepack enable
           corepack prepare "$(node -p 'require("./web/package.json").packageManager')" --activate
           pnpm --version
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         id: python
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         with:
-          version: "0.13.9"
+          version: "0.13.13"
           python-version: "3.15"
+          checksum: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
           require-checksums: true
           enable-cache: false
       - name: Hashline model

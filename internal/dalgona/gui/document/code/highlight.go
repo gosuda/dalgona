@@ -5,8 +5,8 @@ import (
 	"image/color"
 	"unicode/utf8"
 
-	"github.com/alecthomas/chroma/v2"
-	"github.com/alecthomas/chroma/v2/lexers"
+	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v3/lexers"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
@@ -116,14 +116,19 @@ func Highlight(source, language string) (Block, error) {
 	return block, nil
 }
 
-func lexSpans(lexer chroma.Lexer, source string) ([]Span, bool) {
-	it, err := lexer.Tokenise(&chroma.TokeniseOptions{State: "root", EnsureLF: false}, source)
+func lexSpans(lexer chroma.Lexer, source string) (spans []Span, ok bool) {
+	defer func() {
+		if recover() != nil {
+			spans = plain(source)
+			ok = false
+		}
+	}()
+	it, err := lexer.Tokenise(source, chroma.WithState("root"), chroma.WithEnsureLF(false))
 	if err != nil {
 		return plain(source), false
 	}
-	var spans []Span
 	offset := 0
-	for token := it(); token != chroma.EOF; token = it() {
+	for token := range it {
 		if len(token.Value) == 0 {
 			continue
 		}

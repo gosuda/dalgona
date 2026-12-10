@@ -3,11 +3,11 @@ package document
 import (
 	"strings"
 
-	"github.com/yuin/goldmark/ast"
-	east "github.com/yuin/goldmark/extension/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	east "github.com/yuin/goldmark/v2/extension/ast"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 )
 
 var markdownParser = newMarkdownParser()
@@ -38,22 +38,25 @@ type parsed struct {
 type builder struct {
 	source     string
 	raw        []byte
+	tasks      map[ast.Node]Task
 	out        parsed
 	containers int
 	deep       bool
 	links      []Link
 	task       Task
+	codeEnd    int
 }
 
 func parseMarkdown(source string, from, to int, definitions []definition) parsed {
 	context := parser.NewContext()
 	for _, d := range definitions {
-		context.AddReference(parser.NewReference([]byte(d.label), []byte(d.destination), []byte(d.title)))
+		context.AddLinkDefinition(parser.NewLinkDefinition([]byte(d.label), []byte(d.destination), []byte(d.title)))
 	}
 	region := source[from:to]
 	raw := []byte(region)
-	root := markdownParser.Parse(text.NewReader(raw), parser.WithContext(context))
-	b := &builder{source: region, raw: raw}
+	root := markdownParser.Parse(raw, parser.WithContext(context))
+	tasks, _ := context.Get(parsedTasksKey).(map[ast.Node]Task)
+	b := &builder{source: region, raw: raw, tasks: tasks}
 	b.document(root)
 	markFirstLeaves(b.out.blocks)
 	b.out.shift(from)
@@ -91,9 +94,9 @@ func (b *builder) node(n ast.Node, containers []Container) {
 		b.list(n, containers)
 	case *ast.LinkReferenceDefinition:
 		b.out.definitions = append(b.out.definitions, definition{
-			label:       util.ToLinkReference(n.Label),
-			destination: string(n.Destination),
-			title:       string(n.Title),
+			label:       util.ToLinkReference(n.Label.Bytes(b.raw)),
+			destination: n.Destination.Str(b.raw),
+			title:       n.Title.Str(b.raw),
 			start:       b.nodeStart(n),
 		})
 	default:
@@ -144,7 +147,7 @@ func (b *builder) list(n *ast.List, containers []Container) {
 
 func (b *builder) leaf(n ast.Node, containers []Container) {
 	block := Block{Containers: containers}
-	b.links, b.task = nil, TaskNone
+	b.links, b.task, b.codeEnd = nil, b.tasks[n], 0
 	switch n := n.(type) {
 	case *ast.Heading:
 		block.Kind, block.Level = KindHeading, n.Level
@@ -152,13 +155,10 @@ func (b *builder) leaf(n ast.Node, containers []Container) {
 	case *ast.ThematicBreak:
 		block.Kind = KindRule
 	case *ast.CodeBlock:
-		block.Kind = KindCode
-		block.Projection = b.lineProjection(n.Lines(), 0)
-	case *ast.FencedCodeBlock:
-		b.fenced(n, &block)
+		b.codeBlock(n, &block)
 	case *ast.HTMLBlock:
 		block.Kind = KindHTML
-		block.Projection = b.htmlProjection(n)
+		block.Projection = b.lineProjection(n.Value.Segments(), RawMarkup)
 	case *east.Table:
 		block.Kind = KindTable
 		block.Projection, block.Rows, block.Alignments = b.tableProjection(n)
@@ -218,35 +218,45 @@ func (b *builder) paragraph(n ast.Node, block *Block) {
 	block.Projection = b.inlineProjection(n)
 }
 
-func (b *builder) fenced(n *ast.FencedCodeBlock, block *Block) {
-	block.Language = string(n.Language(b.raw))
+func (b *builder) codeBlock(n *ast.CodeBlock, block *Block) {
+	if n.CodeBlockKind == ast.CodeBlockKindFenced {
+		b.fenced(n, block)
+		return
+	}
 	block.Kind = KindCode
+	block.Projection = b.lineProjection(n.Value.Segments(), 0)
+}
+
+func (b *builder) fenced(n *ast.CodeBlock, block *Block) {
+	block.Language, _ = n.Language(b.raw)
+	block.Kind = KindCode
+	segs := n.Value.Segments()
 	if !figureLanguages[strings.ToLower(block.Language)] {
-		block.Projection = b.lineProjection(n.Lines(), 0)
+		block.Projection = b.lineProjection(segs, 0)
 		return
 	}
 	block.Kind = KindFigure
 	p := &projector{source: b.source}
-	info := Span{Start: n.Info.Segment.Start, End: n.Info.Segment.Stop}
+	infoIdx := n.Info.Index()
+	info := Span{Start: infoIdx.Start, End: infoIdx.Stop}
 	p.verbatim(info, 0, 0)
-	if n.Lines().Len() > 0 {
-		p.add(Span{Start: info.End, End: n.Lines().At(0).Start}, "\n", Break, 0, 0)
+	if len(segs) > 0 {
+		p.add(Span{Start: info.End, End: segs[0].Start}, "\n", Break, 0, 0)
 	}
 	bodyStart := p.text.Len()
-	b.lines(p, n.Lines(), 0)
+	b.lines(p, segs, 0)
 	block.Projection = p.projection()
 	block.Body = Span{Start: bodyStart, End: len(block.Projection.Text)}
 }
 
-func (b *builder) lineProjection(lines *text.Segments, style Style) Projection {
+func (b *builder) lineProjection(lines []text.Segment, style Style) Projection {
 	p := &projector{source: b.source}
 	b.lines(p, lines, style)
 	return p.projection()
 }
 
-func (b *builder) lines(p *projector, lines *text.Segments, style Style) {
-	for i := range lines.Len() {
-		segment := lines.At(i)
+func (b *builder) lines(p *projector, lines []text.Segment, style Style) {
+	for _, segment := range lines {
 		b.padding(p, segment, style)
 		p.verbatim(Span{Start: segment.Start, End: segment.Stop}, style, 0)
 	}
@@ -263,26 +273,31 @@ func (b *builder) padding(p *projector, segment text.Segment, style Style) {
 	p.add(at, strings.Repeat(" ", segment.Padding), Generated, style, 0)
 }
 
-func (b *builder) htmlProjection(n *ast.HTMLBlock) Projection {
-	p := &projector{source: b.source}
-	b.lines(p, n.Lines(), RawMarkup)
-	if n.HasClosure() {
-		p.verbatim(Span{Start: n.ClosureLine.Start, End: n.ClosureLine.Stop}, RawMarkup, 0)
-	}
-	return p.projection()
-}
-
 func (b *builder) nodeStart(n ast.Node) int {
 	if pos := n.Pos(); pos >= 0 {
 		return pos
 	}
-	if n.Type() == ast.TypeBlock && n.Lines().Len() > 0 {
-		return n.Lines().At(0).Start
+	if bn, ok := n.(ast.BlockNode); ok && len(bn.Source()) > 0 {
+		return bn.Source()[0].Start
+	}
+	if segs := rawBlockSegments(n); len(segs) > 0 {
+		return segs[0].Start
 	}
 	if n.FirstChild() != nil {
 		return b.nodeStart(n.FirstChild())
 	}
 	return 0
+}
+
+func rawBlockSegments(n ast.Node) []text.Segment {
+	switch n := n.(type) {
+	case *ast.CodeBlock:
+		return n.Value.Segments()
+	case *ast.HTMLBlock:
+		return n.Value.Segments()
+	default:
+		return nil
+	}
 }
 
 func (b *builder) leafStart(n ast.Node) int {

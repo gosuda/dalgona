@@ -9,16 +9,14 @@ import (
 	"strings"
 
 	"github.com/d2lang/d2/d2ast"
-	"github.com/d2lang/d2/d2compiler"
-	"github.com/d2lang/d2/d2exporter"
+	"github.com/d2lang/d2/d2format"
 	"github.com/d2lang/d2/d2graph"
-	"github.com/d2lang/d2/d2layouts"
 	"github.com/d2lang/d2/d2layouts/d2dagrelayout"
+	"github.com/d2lang/d2/d2lib"
 	"github.com/d2lang/d2/d2parser"
 	"github.com/d2lang/d2/d2renderers/d2svg"
 	"github.com/d2lang/d2/d2target"
 	"github.com/d2lang/d2/d2themes/d2themescatalog"
-	"github.com/d2lang/d2/lib/log"
 )
 
 type Theme struct {
@@ -63,6 +61,18 @@ type d2Request struct {
 	formulas formulaSource
 }
 
+func compileD2(ctx context.Context, source string, measured []*d2target.MText) (*d2target.Diagram, *d2graph.Graph, error) {
+	themeID := d2ThemeID
+	return d2lib.Compile(ctx, source, &d2lib.CompileOptions{
+		InputPath:     "figure.d2",
+		Logger:        slog.New(slog.DiscardHandler),
+		FS:            refusedFS{},
+		ThemeID:       &themeID,
+		MeasuredTexts: measured,
+		LayoutFunc:    d2dagrelayout.DefaultLayout,
+	})
+}
+
 func renderD2(ctx context.Context, r d2Request) (engineOutput, error) {
 	source, theme := r.source, r.theme
 	ast, err := d2parser.Parse("figure.d2", strings.NewReader(source), nil)
@@ -73,7 +83,7 @@ func renderD2(ctx context.Context, r d2Request) (engineOutput, error) {
 	if err != nil {
 		return engineOutput{}, err
 	}
-	graph, _, err := d2compiler.Compile("figure.d2", strings.NewReader(source), &d2compiler.CompileOptions{FS: refusedFS{}})
+	_, graph, err := compileD2(ctx, source, nil)
 	if err != nil {
 		return engineOutput{}, d2Failure(err)
 	}
@@ -85,7 +95,7 @@ func renderD2(ctx context.Context, r d2Request) (engineOutput, error) {
 		return engineOutput{}, err
 	}
 	labels := newRichLabels(faces, spans, r.formulas)
-	diagram, err := layoutD2(log.With(ctx, slog.New(slog.DiscardHandler)), graph, labels)
+	diagram, _, err := layoutD2(ctx, source, ast, graph, labels)
 	if err != nil {
 		return engineOutput{}, err
 	}
@@ -101,26 +111,30 @@ func renderD2(ctx context.Context, r d2Request) (engineOutput, error) {
 	return engineOutput{svg: svg, overlays: labels.overlays()}, nil
 }
 
-func layoutD2(ctx context.Context, graph *d2graph.Graph, labels *richLabels) (*d2target.Diagram, error) {
-	if err := graph.ApplyTheme(d2ThemeID); err != nil {
-		return nil, fail(FailureEngine, "D2 theme failed: %v", err)
-	}
+func layoutD2(ctx context.Context, source string, ast *d2ast.Map, graph *d2graph.Graph, labels *richLabels) (*d2target.Diagram, *d2graph.Graph, error) {
 	if err := labels.measure(graph); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if len(graph.Objects) > 0 {
-		if err := graph.SetDimensions(labels.measured, nil, nil, nil); err != nil {
-			return nil, d2Failure(err)
-		}
-		if err := d2layouts.LayoutNested(ctx, graph, d2layouts.NestedGraphInfo(graph.Root), d2dagrelayout.DefaultLayout, d2layouts.DefaultRouter); err != nil {
-			return nil, d2Failure(err)
-		}
+	if ast != nil && rewriteD2LaTeXBlocks(ast) {
+		source = d2format.Format(ast)
 	}
-	diagram, err := d2exporter.Export(ctx, graph, nil, nil)
+	diagram, compiledGraph, err := compileD2(ctx, source, labels.measured)
 	if err != nil {
-		return nil, fail(FailureEngine, "D2 could not export the figure: %v", err)
+		return nil, nil, d2Failure(err)
 	}
-	return diagram, nil
+	return diagram, compiledGraph, nil
+}
+
+func rewriteD2LaTeXBlocks(root *d2ast.Map) bool {
+	rewritten := false
+	d2ast.Walk(root, func(n d2ast.Node) bool {
+		if block, ok := n.(*d2ast.BlockString); ok && (block.Tag == "tex" || block.Tag == languageLaTeX) {
+			block.Tag = "md"
+			rewritten = true
+		}
+		return true
+	})
+	return rewritten
 }
 
 func d2Failure(err error) error {

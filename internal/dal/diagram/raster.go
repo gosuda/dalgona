@@ -51,7 +51,7 @@ func lookupD2Family(family d2fonts.FontFamily) (map[int][]byte, error) {
 	}
 	out := make(map[int][]byte, len(styles))
 	for _, s := range styles {
-		data, ok := d2fonts.FontFaces.Lookup(family.Font(0, s.style))
+		data, ok := d2fonts.LookupFace(family.Font(0, s.style))
 		if !ok || len(data) == 0 {
 			return nil, fmt.Errorf("missing bundled d2 font %s/%s", family, s.style)
 		}

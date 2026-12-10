@@ -8,39 +8,39 @@ Scope: `web/package.json` and `web/pnpm-lock.yaml`. Enforcement: `just web` inst
 
 ## Grounded pins
 
-Grounded on 2026-11-12; the rows moved by the dependency upgrade of 2026-11-19 re-grounded on that date. Each row gives an exact dependency or devDependency pin in `web/package.json`. The release date is the `time` entry of that version in `https://registry.npmjs.org/<package>`. The user-event 14.6.10 timestamp was read on 2026-11-15 and is linked below. For pins unchanged by the 2026-11-19 upgrade, the OSV column retains the result of the `POST https://api.osv.dev/v1/querybatch` request of 2026-11-15 that `dependencies.md` describes; the rows moved on 2026-11-19 carry the `none` result of the 2026-11-19 batch that `dependencies.md` describes. The svelte, @sveltejs/kit and vitest rows moved again later on 2026-11-19, to 5.58.0, 3.3.1 and 5.1.1, and re-grounded on that date; their OSV column carries the empty result of the drift batch below.
+Grounded on 2026-11-12; rows moved on 2026-11-19 and 2026-12-10 re-grounded on those dates. Each row gives an exact dependency or devDependency pin in `web/package.json`. The release date is the `time` entry of that version in `https://registry.npmjs.org/<package>`. The user-event 14.6.10 timestamp was read on 2026-11-15 and is linked below. For pins unchanged since 2026-11-15, the OSV column retains the result of the `POST https://api.osv.dev/v1/querybatch` request of 2026-11-15 that `dependencies.md` describes. Rows moved on 2026-11-19 (including the drift refresh to svelte 5.58.0, @sveltejs/kit 3.3.1, and vitest 5.1.1) and rows moved on 2026-12-10 (to the current table pins) carry `none` from the corresponding OSV batch queries documented in `## Evidence`.
 
 |Package|Pin|Released|Use|OSV batch|
 |---|---|---|---|---|
 |happy-dom|21.0.4|2026-10-20|DOM environment of the `dom` Vitest project|none|
 |@testing-library/svelte|5.4.2|2026-06-23|renders Svelte components in tests, with its `svelteTesting` Vite plugin|none|
 |@testing-library/dom|10.4.2|2026-09-13|queries that `@testing-library/svelte` uses|none|
-|@testing-library/user-event|14.6.12|2026-11-16|user input in component tests|none|
+|@testing-library/user-event|14.6.14|2026-12-02|user input in component tests|none|
 |ajv|8.20.0|2026-04-24|JSON Schema check of the parsers in the schema test|none|
-|@sveltejs/vite-plugin-svelte|7.3.1|2026-09-23|Svelte compiler plugin for the Vite build|none|
-|@fontsource-variable/bricolage-grotesque|5.3.0|2026-07-19|Bricolage Grotesque for titles and control labels|none|
-|@fontsource-variable/hanken-grotesk|5.3.0|2026-07-19|Hanken Grotesk for body text|none|
+|@sveltejs/vite-plugin-svelte|7.3.3|2026-12-03|Svelte compiler plugin for the Vite build|none|
+|@fontsource-variable/bricolage-grotesque|5.3.1|2026-12-06|Bricolage Grotesque for titles and control labels|none|
+|@fontsource-variable/hanken-grotesk|5.3.1|2026-12-06|Hanken Grotesk for body text|none|
 |pretendard|1.3.9|2023-11-05|Hangul fallback, loaded by unicode-range subset|none|
-|marked|18.2.1|2026-11-16|Markdown rendering of model text|none|
-|dompurify|3.4.18|2026-11-14|sanitizer for rendered Markdown|none|
+|marked|18.4.1|2026-12-08|Markdown rendering of model text|none|
+|dompurify|3.5.1|2026-12-02|sanitizer for rendered Markdown|none|
 |highlight.js|11.12.0|2026-08-12|syntax highlighting of code blocks, core build with a fixed language set|none|
 
-## Pins on 2026-11-11
+## Tooling and framework pins
 
-The original pins equalled the latest stable releases on that date, except pnpm and TypeScript. TypeScript stays at 6.0.3 by the invariant above. The @sveltejs/kit and @biomejs/biome rows moved with the dependency upgrade of 2026-11-19 and re-grounded on that date. pnpm 12.21.0 is pinned in `web/package.json` and `deploy/cloudflare/package.json`. The npm `latest` tag names pnpm 12.21.0, read on 2026-11-15 and again on 2026-11-16. For unchanged npm pins, the OSV column retains the result of the `POST https://api.osv.dev/v1/querybatch` request of 2026-11-15. Rows marked `supplementary query` record the exact-version queries that the evidence section describes. The Node.js row is not an npm package and was not sent to either query.
+Originally grounded on 2026-11-11 at the latest stable releases except pnpm and TypeScript; rows moved on 2026-11-19 and 2026-12-10 re-grounded on those dates. TypeScript stays at 6.0.3 by the invariant above. On 2026-12-10, `pnpm` moved from 12.21.0 to 12.28.0 in `web/package.json` and `deploy/cloudflare/package.json`, `svelte`, `@sveltejs/kit`, `svelte-check`, `vite`, `vitest`, and `@biomejs/biome` moved to their current pins, and Node.js moved to `26.15.0`. For unchanged npm pins, the OSV column retains the result of the `POST https://api.osv.dev/v1/querybatch` request of 2026-11-15. Rows marked `supplementary query` or moved on 2026-12-10 carry results from the exact-version queries recorded in `## Evidence`. The Node.js row is not an npm package and was not sent to OSV.
 
 |Package|Pin|Released|Use|OSV batch|
 |---|---|---|---|---|
-|pnpm (`web/package.json`, `deploy/cloudflare/package.json`)|12.21.0|2026-11-13|package manager|none (supplementary query)|
-|Node.js (`.latchkey/workflows/ci.yml`)|26.13.1|2026-11-10|CI runtime. `https://nodejs.org/dist/index.json` lists v26.13.1 as the newest 26.x release on 2026-11-15. The page of the 2026-11-11 Node.js security releases names v26.13.1 as the 26.x download. The CVE IDs CVE-2026-105482, CVE-2026-105483, CVE-2026-106069 and CVE-2026-111497 are not on that page, so those IDs are not confirmed fixed.|not queried|
-|svelte|5.58.0|2026-11-18|UI framework|none|
-|@sveltejs/kit|3.3.1|2026-11-17|app framework and build|none|
+|pnpm (`web/package.json`, `deploy/cloudflare/package.json`)|12.28.0|2026-12-07|package manager|none (supplementary query)|
+|Node.js (`.github/workflows/ci.yml`)|26.15.0|2026-12-09|CI Active LTS runtime. `https://nodejs.org/dist/index.json` lists v26.15.0 (`2026-12-07`, `lts: Lithium`), and the December 2026 Node.js security releases (`2026-12-09`) name v26.15.0 as fixing `CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, and `CVE-2026-143948`.|not queried|
+|svelte|5.60.2|2026-12-04|UI framework|none|
+|@sveltejs/kit|3.5.2|2026-12-08|app framework and build|none|
 |@sveltejs/adapter-static|4.0.1|2026-10-29|static build output|none|
-|svelte-check|4.7.8|2026-11-01|Svelte type check|none|
+|svelte-check|4.7.9|2026-11-30|Svelte type check|none|
 |typescript|6.0.3|2026-04-16|type check. The pin MUST stay at 6.0.3.|none|
-|vite|8.3.8|2026-11-11|bundler|none|
-|vitest|5.1.1|2026-11-18|unit tests|none|
-|@biomejs/biome|2.6.8|2026-11-15|lint and format|none|
+|vite|8.4.2|2026-12-08|bundler|none|
+|vitest|5.1.2|2026-11-25|unit tests|none|
+|@biomejs/biome|2.6.10|2026-12-03|lint and format|none|
 
 ## Evidence
 
@@ -60,6 +60,10 @@ Observed on 2026-11-08. SvelteKit 3.1.1 reads `ts.sys` at startup. TypeScript 7.
 
 Observed again on 2026-11-19. SvelteKit 3.3.0 with TypeScript 7.0.2 fails `pnpm -C web build` while `write_tsconfig` loads the user tsconfig: `TypeError: Cannot read properties of undefined (reading 'readFile')`. TypeScript 7.0.2 still does not expose `ts.sys`. The build and the full gate pass with TypeScript 6.0.3, which stays the pin. An OSV batch query for npm `typescript` 7.0.2 returned no vulnerability on 2026-11-19.
 
-The [pnpm registry metadata](https://registry.npmjs.org/pnpm) gives `time["12.21.0"]` as `2026-11-13T21:01:11.515Z` (UTC). On 2026-11-15, an exact-version `POST` to the [OSV query API](https://api.osv.dev/v1/query) for pnpm 12.21.0 returned `{}`. Earlier empty OSV results for older pnpm pins do not cover 12.21.0, so this query ran for the new pin. On 2026-11-16, the npm `latest` tag names 12.21.0. This result covers the pinned package only and does not clear the dependency tree. The audit of this refresh reports one low advisory for `deepmerge` 4.3.1, which has no patched version.
+The [pnpm registry metadata](https://registry.npmjs.org/pnpm) gives `time["12.21.0"]` as `2026-11-13T21:01:11.515Z` (UTC). On 2026-11-15, an exact-version `POST` to the [OSV query API](https://api.osv.dev/v1/query) for pnpm 12.21.0 returned `{}`. Earlier empty OSV results for older pnpm pins do not cover 12.21.0, so that query ran for the 12.21.0 pin. On 2026-11-16, the npm `latest` tag named 12.21.0. That 2026-11-15 query covered the pinned package only; the 2026-11-15 audit reported one low advisory for transitive `deepmerge` 4.3.1, which had no patched version and was later removed during the 2026-12-10 refresh.
 
 Observed on 2026-11-15. `pnpm -C web install --frozen-lockfile` passes without `web/pnpm-workspace.yaml`, and `pnpm -C web build` passes in a copy without it. The file listed `vite@8.3.8` in `minimumReleaseAgeExclude`. The repository no longer holds the file.
+
+Grounded on 2026-12-10 for Node.js `26.15.0`. `https://nodejs.org/dist/index.json` lists `v26.15.0` (`date: 2026-12-07`, `lts: Lithium`) as the newest 26.x release. `https://endoflife.date/api/v1/products/nodejs/` lists `26.15.0` as the latest Active LTS release (`2026-12-09`, `isLts: true`). The [December 2026 Node.js security releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) (`2026-12-09`) list `v26.15.0` as fixing `CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, and `CVE-2026-143948`. `.github/workflows/ci.yml` pins `node-version: "26.15.0"` for the `web` job.
+
+On 2026-12-10, the dependency refresh moved `pnpm` to `12.28.0`, 12 `web/package.json` pins, transitive `ws` to `8.23.1`, and 3 `deploy/cloudflare/package.json` pins. Official npm registry metadata read on 2026-12-10 gives these exact-version publication timestamps (UTC): `pnpm` `time["12.28.0"]` is `2026-12-07T21:14:16.544Z`; `@biomejs/biome` `time["2.6.10"]` is `2026-12-03T09:22:10.052Z`; `@fontsource-variable/bricolage-grotesque` `time["5.3.1"]` is `2026-12-06T13:30:34.051Z`; `@fontsource-variable/hanken-grotesk` `time["5.3.1"]` is `2026-12-06T13:28:40.845Z`; `@sveltejs/kit` `time["3.5.2"]` is `2026-12-08T15:13:29.859Z`; `@sveltejs/vite-plugin-svelte` `time["7.3.3"]` is `2026-12-03T08:24:46.402Z`; `@testing-library/user-event` `time["14.6.14"]` is `2026-12-02T03:04:57.204Z`; `dompurify` `time["3.5.1"]` is `2026-12-02T11:06:40.950Z`; `marked` `time["18.4.1"]` is `2026-12-08T04:21:45.955Z`; `svelte` `time["5.60.2"]` is `2026-12-04T03:05:36.947Z`; `svelte-check` `time["4.7.9"]` is `2026-11-30T20:54:06.465Z`; `vite` `time["8.4.2"]` is `2026-12-08T08:02:45.290Z`; `vitest` `time["5.1.2"]` is `2026-11-25T11:52:10.118Z`; `ws` `time["8.23.1"]` is `2026-11-27T18:19:04.388Z`; `@cloudflare/workers-types` `time["5.20261207.1"]` is `2026-12-07T22:18:16.348Z`; `@types/node` `time["26.6.11"]` is `2026-11-26T00:49:59.710Z`; and `wrangler` `time["4.172.1"]` is `2026-12-08T23:36:05.988Z`. A `POST` to the [OSV batch query API](https://api.osv.dev/v1/querybatch) on 2026-12-10 queried all 17 exact npm versions above and returned `0` vulnerabilities for each, while a positive control query for `ws` `8.18.0` returned `GHSA-37g9-w4hg-h9qr`, `GHSA-58qx-3vcg-4xpx`, and `GHSA-96hv-2xvq-fx4p`. `pnpm -C web audit --json` and `pnpm -C deploy/cloudflare audit --json` both report `0` advisories (`0` info, low, moderate, high, and critical across 165 web dependencies and 188 Cloudflare dependencies), with `deepmerge` removed from `web/pnpm-lock.yaml`.

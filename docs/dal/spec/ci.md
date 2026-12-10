@@ -17,7 +17,10 @@ Other events MUST use a group per run id so a pending run is not replaced.
 CI MUST run as one GitHub Actions workflow, `.github/workflows/ci.yml`.
 A second CI provider MUST NOT run the same jobs, because the web and Cloudflare tests run once.
 Every CI job MUST run on a Depot runner.
-Linux jobs MUST use `depot-ubuntu-24.04`, macOS jobs MUST use `depot-macos-latest`, and Windows jobs MUST use `depot-windows-2025-8`.
+Heavy Linux jobs (`desktop`, `lint`, and `test`) MUST use
+`depot-ubuntu-24.04-8`. Standard Linux jobs (`web` and `vuln`) MUST use
+`depot-ubuntu-24.04-4`. macOS jobs MUST use `depot-macos-latest`, and
+Windows jobs MUST use `depot-windows-2025-8`.
 Latchkey MUST NOT run CI.
 A job MUST NOT restore a build cache written by another branch. Depot Cache shares entries across the branches of the base repository without isolation.
 Go setup MUST disable its shared cache. Explicit cache keys and restore prefixes MUST include the current ref, runner operating system, architecture, and Go version.
@@ -113,4 +116,5 @@ The box image workflow and `just box-image` MUST use `box-dist`.
 The image workflow MUST use the same isolated Go setup preload and cache-path guard as CI.
 It MUST disable setup-go caching and unset `GOCACHEPROG` before compiling box binaries.
 The image MUST retain both Linux architectures.
-The box image publish job MUST use the GitHub Actions runner `depot-ubuntu-24.04`.
+The box image publish job MUST use the GitHub Actions runner
+`depot-ubuntu-24.04-8`.

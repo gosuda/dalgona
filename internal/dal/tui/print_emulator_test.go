@@ -12,8 +12,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -26,7 +26,7 @@ const (
 
 type lockedNewline struct {
 	mu  *sync.Mutex
-	em  *vt.Emulator
+	em  *cvt.Emulator
 	raw []byte
 }
 
@@ -85,31 +85,31 @@ func (n noInit) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 type emulatedRun struct {
 	program *tea.Program
-	em      *vt.Emulator
+	em      *cvt.Emulator
 	mu      *sync.Mutex
 	wire    *lockedNewline
 	width   int
 	done    chan struct{}
 }
 
-func tmuxMode(em *vt.Emulator) {
+func tmuxMode(em *cvt.Emulator) {
 	em.RegisterCsiHandler(ansi.Command('?', 0, 'n'), func(ansi.Params) bool { return true })
 }
 
-func muteMode(em *vt.Emulator) {
+func muteMode(em *cvt.Emulator) {
 	tmuxMode(em)
 	em.RegisterCsiHandler('n', func(ansi.Params) bool { return true })
 }
 
 func startEmulated(width, height int, inject *injection) *emulatedRun {
-	return startEmulatedProgram(vt.NewEmulator(width, height), nil, inject)
+	return startEmulatedProgram(cvt.NewEmulator(width, height), nil, inject)
 }
 
-func startEmulatedProgram(em *vt.Emulator, input io.Reader, inject *injection) *emulatedRun {
+func startEmulatedProgram(em *cvt.Emulator, input io.Reader, inject *injection) *emulatedRun {
 	return startEmulatedThrough(em, input, inject, func(wire io.Writer) io.Writer { return wire })
 }
 
-func startEmulatedThrough(em *vt.Emulator, input io.Reader, inject *injection, through func(io.Writer) io.Writer) *emulatedRun {
+func startEmulatedThrough(em *cvt.Emulator, input io.Reader, inject *injection, through func(io.Writer) io.Writer) *emulatedRun {
 	var mu sync.Mutex
 	width, height := em.Width(), em.Height()
 	var program *tea.Program
@@ -425,7 +425,7 @@ func (r *emulatedRun) altScreen() bool {
 	return r.em.IsAltScreen()
 }
 
-func dockAtBottom(history, screen string, em *vt.Emulator, height int, run *emulatedRun) bool {
+func dockAtBottom(history, screen string, em *cvt.Emulator, height int, run *emulatedRun) bool {
 	dock := run.dock()
 	if len(dock) == 0 {
 		return false
@@ -447,7 +447,7 @@ func commandPrintedOnce(history, screen string) bool {
 func TestDockAnchorsToPhysicalBottomAcrossResize(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		em := vt.NewEmulator(100, 24)
+		em := cvt.NewEmulator(100, 24)
 		tmuxMode(em)
 		run := startEmulatedProgram(em, em, nil)
 		defer run.stop()
@@ -477,7 +477,7 @@ func TestDockAnchorsToPhysicalBottomAcrossResize(t *testing.T) {
 	})
 }
 
-func bandAtBottom(t *testing.T, run *emulatedRun, em *vt.Emulator, height int, phase string) {
+func bandAtBottom(t *testing.T, run *emulatedRun, em *cvt.Emulator, height int, phase string) {
 	t.Helper()
 	run.waitFor(t, "status band at physical bottom during "+phase, func(history, screen string) bool {
 		return dockAtBottom(history, screen, em, height, run)
@@ -495,7 +495,7 @@ type streamedPart struct {
 	rows []string
 }
 
-func streamPartOnce(t *testing.T, run *emulatedRun, em *vt.Emulator, part streamedPart) {
+func streamPartOnce(t *testing.T, run *emulatedRun, em *cvt.Emulator, part streamedPart) {
 	t.Helper()
 	run.send(func(m *model) { m.commit(part.key, part.rows) })
 	run.waitFor(t, part.key+" rows printed", func(history, screen string) bool {
@@ -539,7 +539,7 @@ func rawOutputInvariant(t *testing.T, run *emulatedRun) {
 func TestDockHoldsPhysicalBottomAcrossStreamedTurn(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		em := vt.NewEmulator(100, 24)
+		em := cvt.NewEmulator(100, 24)
 		tmuxMode(em)
 		run := startEmulatedProgram(em, em, nil)
 		defer run.stop()
@@ -580,7 +580,7 @@ func TestDockHoldsPhysicalBottomAcrossStreamedTurn(t *testing.T) {
 func TestDockQueryTimeoutAbandonsArming(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		em := vt.NewEmulator(100, 24)
+		em := cvt.NewEmulator(100, 24)
 		muteMode(em)
 		run := startEmulatedProgram(em, em, nil)
 		defer run.stop()
@@ -695,7 +695,7 @@ func tabbedRowsPrintedOnce(t *testing.T, history, screen string) {
 func TestTabbedCodeRowsKeepDockOutOfHistory(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		em := vt.NewEmulator(40, 12)
+		em := cvt.NewEmulator(40, 12)
 		tmuxMode(em)
 		run := startEmulatedProgram(em, em, nil)
 		defer run.stop()
