@@ -11,7 +11,18 @@ export type PanelKind =
 	| "advisor"
 	| "mail"
 	| "review"
-	| "keys";
+	| "keys"
+	| "preset"
+	| "usage"
+	| "flow"
+	| "agents"
+	| "btw"
+	| "undo-files"
+	| "bug"
+	| "handoff"
+	| "copy"
+	| "mcp"
+	| "keywords";
 
 export interface SlashCommand {
 	readonly name: string;
@@ -46,6 +57,53 @@ export const slashCommands: readonly SlashCommand[] = [
 	},
 	{ name: "review", summary: "Review changes", panel: "review" },
 	{ name: "help", summary: "Show keys", panel: "keys" },
+	{ name: "preset", summary: "Switch a model preset", panel: "preset" },
+	{
+		name: "usage",
+		summary: "Show session spend and provider quotas",
+		panel: "usage",
+	},
+	{
+		name: "flow",
+		summary: "Inspect callers of changed symbols",
+		panel: "flow",
+	},
+	{
+		name: "agents",
+		summary: "Inspect subagent topology and lanes",
+		panel: "agents",
+	},
+	{
+		name: "btw",
+		summary: "Ask a side question without changing the thread",
+		panel: "btw",
+	},
+	{
+		name: "undo-files",
+		summary: "Restore files edited in the last turn",
+		panel: "undo-files",
+	},
+	{
+		name: "bug",
+		summary: "Prepare a redacted diagnostic bundle",
+		panel: "bug",
+	},
+	{
+		name: "handoff",
+		summary: "Start a fresh thread with a handoff brief",
+		panel: "handoff",
+	},
+	{
+		name: "copy",
+		summary: "Copy or export the current thread",
+		panel: "copy",
+	},
+	{ name: "mcp", summary: "Inspect and manage MCP servers", panel: "mcp" },
+	{
+		name: "keywords",
+		summary: "Inspect active prompt keywords",
+		panel: "keywords",
+	},
 ];
 
 export const panelsRefusedWhileRunning: Partial<Record<PanelKind, true>> = {
@@ -54,14 +112,20 @@ export const panelsRefusedWhileRunning: Partial<Record<PanelKind, true>> = {
 	fork: true,
 	tree: true,
 	rewind: true,
+	"undo-files": true,
+	handoff: true,
 };
 
-type ComposerInput =
+export type ComposerInput =
 	| { readonly kind: "message"; readonly text: string }
 	| { readonly kind: "command"; readonly query: string }
-	| { readonly kind: "shell"; readonly command: string };
+	| { readonly kind: "shell"; readonly command: string }
+	| { readonly kind: "localShell"; readonly command: string };
 
 export function parseComposerText(text: string): ComposerInput {
+	if (text.startsWith("!!")) {
+		return { kind: "localShell", command: text.slice(2) };
+	}
 	if (text.startsWith("!")) {
 		return { kind: "shell", command: text.slice(1) };
 	}

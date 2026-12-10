@@ -11,6 +11,7 @@ let {
 	awaiting,
 	presentation = fullPresentation,
 	onOpen,
+	onInspectFlow,
 }: RowProps = $props();
 </script>
 
@@ -26,7 +27,7 @@ let {
 			{/if}
 		</header>
 		{#each item.changes as change, index (`${index}:${change.path}`)}
-			<DiffCard {change} open={false} tail={item.status === "failed"} limit={presentation.mode === "full" ? Number.POSITIVE_INFINITY : presentation.tailLines} />
+			<DiffCard {change} open={false} tail={item.status === "failed"} limit={presentation.mode === "full" ? Number.POSITIVE_INFINITY : presentation.tailLines} {onInspectFlow} />
 		{/each}
 		{#if presentation.mode !== "full" && onOpen}
 			<button type="button" aria-label="Open full text" onclick={onOpen}>Open</button>

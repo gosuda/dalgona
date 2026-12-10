@@ -242,6 +242,7 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - A user message MUST show its text when its image entries hold more than 4096 bytes. The `userMessage` item carries these entries inline, so the browser reads no content reference for them.
 - The composer MUST list the keywords of the draft as words on a `Keywords:` line.
 - A subagent of the open thread MUST appear in a subagent block with an `Open` button.
+- A fixed one-row subagent dock MUST appear above the composer while subagents exist. The dock MUST coalesce status updates to 150 ms. It MUST promote `Waiting` transitions immediately without live regions.
 - A failed turn ends with `The turn failed: <message>. Send your message again to retry, or start a new thread.`
 - A turn that is retrying after an error shows `Retrying after an error: <message>`.
 - An interrupted turn shows `Turn interrupted. Send a message to continue.`
@@ -256,6 +257,8 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - A diff card MUST show `Diff not shown.` when the server omits the diff.
 - Rows and diffs MUST be chosen by item kind, not by tool name.
 - A diff card MUST show its lines without an inner scroll container and MUST support unified and split diff views.
+- When `astSummary` reports structural deltas, a diff card MUST render a structural header with a `Callers` action.
+- When `collapseBody` is true, the diff card MUST collapse raw lines behind an `Expand diff` toggle. When `collapseBody` is false, raw lines MUST render verbatim.
 - `Cmd/Ctrl+Shift+D` and the header `Files` trigger MUST toggle the Changed Files drawer with file filter and unified or split toggle.
 - Above 70rem the Changed Files drawer MUST stay non-modal beside the transcript with frosted chrome (`--chrome-opacity`, `--chrome-blur`) and no dimming scrim.
 - At 70rem or narrower the Changed Files drawer MUST open as a modal sheet along the inline-end edge.
@@ -508,7 +511,7 @@ Typing into a recalled message MUST make the edited text the draft. The caret MU
 Text of 10 or more lines pasted into the message field MUST become a chip that shows its line count. Show MUST expand the chip text in a read-only block, and Remove MUST drop the chip.
 Line counting MUST occur after the shared line-ending conversion. The chip MUST preserve the final LF and every other accepted scalar.
 Chip identities MUST remain separate from Unicode text. Expanding a chip MUST recover its exact accepted text.
-Pasted images MUST be PNG, JPEG or GIF files of at most 5 MiB. The composer MUST keep at most 10 images. The composer MUST refuse an image with `this model does not accept images` when the selected model has no image input.
+Pasted images MUST be PNG, JPEG, WebP, or GIF files of at most 5 MiB. The composer MUST keep at most 10 images. The composer MUST refuse an image with `this model does not accept images` when the selected model has no image input.
 
 Enter MUST send or steer with the typed text, then the pasted texts, then the images, as one message. A follow-up MUST keep the chips for the next send.
 An empty typed text MUST NOT add a text item to the message.
@@ -536,6 +539,14 @@ A shell command with no open thread, or in a thread with no working directory, M
 A shell command that finishes after the user opens another thread MUST NOT add its row or its chip to that thread.
 Alt+Enter MUST NOT queue a message that starts with `!`. It MUST show `Shell commands run with Enter`.
 The output fence MUST be longer than any run of backticks in the output, and MUST be at least three backticks.
+
+A message that starts with `!!` MUST run as a local shell command out of agent context.
+Local shell mode MUST label the field `Local shell command` and MUST NOT attach a shell context chip.
+Both `!` and `!!` shell drafts MUST NOT trigger prompt keyword matching.
+`Shift+Tab` in the composer MUST cycle reasoning effort when the model supports efforts, or cycle approval mode otherwise.
+`Ctrl+R` in the composer MUST open reverse prompt history search without adding live regions.
+The composer MUST persist unsent drafts per thread under `dalgona.draft:<threadId>` and clear them on submit.
+`@` completion MUST support `@folder/` prefixes, `@path:L1-L2` line ranges, and `@Symbol` results from `dalgona/symbol/search`.
 
 | Key | Caret and selection | Effect |
 |---|---|---|
@@ -599,6 +610,17 @@ That submit MUST show `No command named /<name>. Start with // to send a message
 | `/mail` | mail | Show mail and turn run-on-mail on or off |
 | `/review` | review | Review changes |
 | `/help` | keys | Show keys |
+| `/preset` | preset | Switch a model preset |
+| `/usage` | usage | Show session spend and provider quotas |
+| `/flow` | flow | Inspect callers of changed symbols |
+| `/agents` | agents | Inspect subagent topology and lanes |
+| `/btw` | btw | Ask a side question without changing the thread |
+| `/undo-files` | undo-files | Restore files edited in the last turn |
+| `/bug` | bug | Prepare a redacted diagnostic bundle |
+| `/handoff` | handoff | Start a fresh thread with a handoff brief |
+| `/copy` | copy | Copy or export the current thread |
+| `/mcp` | mcp | Inspect and manage MCP servers |
+| `/keywords` | keywords | Inspect active prompt keywords |
 
 Pressing `Cmd/Ctrl+K` MUST toggle the global command palette without entrance animation.
 The global command palette MUST fuzzy-match Commands and Threads, highlight matched characters, and display shortcut keycaps.
@@ -668,8 +690,21 @@ The mail panel MUST show run-on-mail, the pending mail count, the automatic-turn
 It MUST offer turning run-on-mail on or off with `dalgona/mail/set` and MUST show the returned status.
 The review panel MUST send `review/start` with the chosen target and MUST NOT send it with an empty branch, commit, or instructions.
 Each user message MUST show a Rewind to here control that opens the rewind panel on that turn.
-While a turn runs, `/new`, `/compact`, `/fork`, `/tree`, and `/revert` MUST NOT open a panel.
+While a turn runs, `/new`, `/compact`, `/fork`, `/tree`, `/revert`, `/undo-files`, and `/handoff` MUST NOT open a panel.
 That refusal MUST show `/<name> is unavailable while a turn is working; wait for it to finish or interrupt it first` with Interrupt and Close actions.
+
+The preset panel MUST list presets from `dalgona/preset/list` and apply selections with `dalgona/preset/set`.
+The usage panel MUST read `dalgona/usage/read`, show model spend, and display up to 24 provider quota rows with an `unavailable` fallback.
+The flow panel MUST query `dalgona/flow/query` and group callers under `Untouched callers` and `Updated callers`.
+The topology viewer (`/agents`) MUST read `dalgona/topology/read` and render a 2D pan-zoom D2 SVG canvas at 640 px and wider.
+Below 640 px or when D2 rendering fails, the topology viewer MUST fall back to a vertical lane tree.
+The `/btw` drawer MUST open as a scrim-free frosted non-modal dialog and call `dalgona/btw/ask` without mutating thread transcript or prompt history.
+The `/undo-files` panel MUST run a dry-run preview with `dalgona/thread/undoFiles` before restoring files on confirmation.
+The `/bug` panel MUST build a Tier 1 local redacted preview with `dalgona/bug/bundle` and require explicit consent before Tier 2 submission.
+The `/handoff` panel MUST call `dalgona/thread/handoff` and open the returned thread.
+The `/copy` panel MUST copy the latest assistant reply or export Markdown and JSON via `dalgona/thread/export`.
+The `/mcp` panel MUST inspect servers from `mcpServerStatus/list` and `dalgona/mcp/config/read`, reconnect with `dalgona/mcp/reconnect`, and remove editable entries with `dalgona/mcp/config/write`.
+The `/keywords` panel MUST list active keywords, test matches with `dalgona/keywords/match`, and insert keywords into the composer.
 
 ### Accessibility
 

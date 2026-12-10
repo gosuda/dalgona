@@ -81,6 +81,12 @@ const threadRequiredPanels: ReadonlySet<PanelKind> = new Set([
 	"advisor",
 	"mail",
 	"review",
+	"flow",
+	"agents",
+	"btw",
+	"undo-files",
+	"handoff",
+	"copy",
 ]);
 
 const connectionRequiredPanels: ReadonlySet<PanelKind> = new Set([
@@ -96,6 +102,17 @@ const connectionRequiredPanels: ReadonlySet<PanelKind> = new Set([
 	"advisor",
 	"mail",
 	"review",
+	"preset",
+	"usage",
+	"flow",
+	"agents",
+	"btw",
+	"undo-files",
+	"bug",
+	"handoff",
+	"copy",
+	"mcp",
+	"keywords",
 ]);
 
 const panelTitles: Readonly<Record<PanelKind, string>> = {
@@ -112,6 +129,17 @@ const panelTitles: Readonly<Record<PanelKind, string>> = {
 	mail: "Mail status",
 	review: "Review changes",
 	keys: "Show keyboard shortcuts",
+	preset: "Choose preset",
+	usage: "Usage and quotas",
+	flow: "Inspect symbol callers",
+	agents: "Subagent topology",
+	btw: "Ask a side question",
+	"undo-files": "Undo file edits",
+	bug: "Report a bug",
+	handoff: "Hand off thread",
+	copy: "Copy or export thread",
+	mcp: "MCP servers",
+	keywords: "Prompt keywords",
 };
 
 export const paletteCommands: readonly PaletteCommandSpec[] = [

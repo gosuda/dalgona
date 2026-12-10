@@ -10,4 +10,7 @@ export interface RowProps {
 	readonly onOpen?: () => void;
 	readonly onFork?: ((turnId: string) => void) | undefined;
 	readonly onRewind?: ((turnId: string) => void) | undefined;
+	readonly onInspectFlow?:
+		| ((symbol?: string, path?: string) => void)
+		| undefined;
 }

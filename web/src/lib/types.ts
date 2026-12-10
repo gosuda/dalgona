@@ -31,6 +31,26 @@ export interface RetryWait {
 	readonly remainingMs: number;
 }
 
+export interface ASTSymbolDelta {
+	readonly kind: string;
+	readonly name: string;
+	readonly change: string;
+	readonly signatureBefore?: string;
+	readonly signatureAfter?: string;
+	readonly line: number;
+}
+
+export interface ASTDiffSummary {
+	readonly path: string;
+	readonly language: string;
+	readonly changedLines: number;
+	readonly collapseBody: boolean;
+	readonly symbols: readonly ASTSymbolDelta[];
+	readonly importsAdded: readonly string[];
+	readonly importsRemoved: readonly string[];
+	readonly callsChanged: readonly string[];
+}
+
 export interface FileChange {
 	readonly path: string;
 	readonly diff: string;
@@ -38,6 +58,7 @@ export interface FileChange {
 	readonly additions?: number;
 	readonly deletions?: number;
 	readonly diffOmitted: boolean;
+	readonly astSummary?: ASTDiffSummary;
 }
 
 export type JsonValue =
@@ -557,4 +578,187 @@ export interface Notice {
 export interface WaitingElsewhere {
 	readonly count: number;
 	readonly threadId: string | null;
+}
+
+export interface PresetRoleSpec {
+	readonly model: string;
+	readonly effort?: string;
+	readonly fallbacks?: readonly string[];
+}
+
+export interface PresetItem {
+	readonly name: string;
+	readonly default: string;
+	readonly slow: string;
+	readonly smol: string;
+	readonly active: boolean;
+	readonly builtin: boolean;
+	readonly roles?: Readonly<Record<string, PresetRoleSpec>>;
+}
+
+export interface PresetListResult {
+	readonly active: string;
+	readonly presets: readonly PresetItem[];
+}
+
+export interface ProviderQuotaSnapshot {
+	readonly provider: string;
+	readonly account?: string;
+	readonly status: string;
+	readonly usedPct: number;
+	readonly remaining?: string;
+	readonly resetsAt?: string;
+	readonly cachedAt?: string;
+}
+
+export interface ModelSpendRow {
+	readonly provider: string;
+	readonly model: string;
+	readonly inputTokens: number;
+	readonly outputTokens: number;
+	readonly cachedTokens: number;
+	readonly costUsd: string;
+}
+
+export interface UsageReadResult {
+	readonly reservePct: number;
+	readonly totalCostUsd: string;
+	readonly threadCostUsd: string;
+	readonly models: readonly ModelSpendRow[];
+	readonly quotas: readonly ProviderQuotaSnapshot[];
+}
+
+export interface FlowCaller {
+	readonly path: string;
+	readonly line: number;
+	readonly symbol: string;
+	readonly updated: boolean;
+	readonly snippet: string;
+}
+
+export interface FlowQueryResult {
+	readonly symbols: readonly string[];
+	readonly updated: readonly FlowCaller[];
+	readonly untouched: readonly FlowCaller[];
+}
+
+export interface SymbolMatch {
+	readonly name: string;
+	readonly kind: string;
+	readonly path: string;
+	readonly line: number;
+	readonly endLine: number;
+}
+
+export interface BtwAskResult {
+	readonly answer: string;
+	readonly model?: string;
+}
+
+export interface UndoFileEntry {
+	readonly path: string;
+	readonly restoredSha: string;
+}
+
+export interface UndoFilesResult {
+	readonly turnId: string;
+	readonly files: readonly UndoFileEntry[];
+}
+
+export interface HandoffResult {
+	readonly newThreadId: string;
+	readonly brief: string;
+}
+
+export interface TopologyNode {
+	readonly id: string;
+	readonly label: string;
+	readonly role?: string;
+	readonly model?: string;
+	readonly state: string;
+	readonly needs?: readonly string[];
+	readonly writes?: readonly string[];
+	readonly summary?: string;
+	readonly durationMs?: number;
+}
+
+export interface TopologyEdge {
+	readonly from: string;
+	readonly to: string;
+	readonly kind: string;
+}
+
+export interface TopologyReadResult {
+	readonly recipe?: string;
+	readonly activeCount: number;
+	readonly doneCount: number;
+	readonly failedCount: number;
+	readonly d2Source: string;
+	readonly nodes: readonly TopologyNode[];
+	readonly edges: readonly TopologyEdge[];
+}
+
+export interface ThreadExportResult {
+	readonly content: string;
+	readonly filename: string;
+}
+
+export interface BugBundleResult {
+	readonly bundlePath: string;
+	readonly issueUrl?: string;
+	readonly redactedCount: number;
+}
+
+export interface LSPLocation {
+	readonly path: string;
+	readonly line: number;
+	readonly col: number;
+	readonly text?: string;
+}
+
+export interface LSPQueryResult {
+	readonly available: boolean;
+	readonly hover?: string;
+	readonly locations?: readonly LSPLocation[];
+	readonly diagnostics?: readonly string[];
+}
+
+export interface McpToolInfo {
+	readonly name: string;
+	readonly description: string;
+}
+
+export interface McpServerRuntime {
+	readonly name: string;
+	readonly source: string;
+	readonly authStatus: string;
+	readonly tools: readonly McpToolInfo[];
+	readonly runtimeStatus: string;
+	readonly toolsError?: string;
+}
+
+export interface McpStatusListResult {
+	readonly data: readonly McpServerRuntime[];
+	readonly nextCursor: string | null;
+	readonly configVersion: string | null;
+}
+
+export interface McpConfigEntry {
+	readonly name: string;
+	readonly source: string;
+	readonly editable: boolean;
+	readonly effective: boolean;
+	readonly kind: string;
+	readonly target: string;
+}
+
+export interface McpConfigInventory {
+	readonly version: string;
+	readonly servers: readonly McpConfigEntry[];
+	readonly trustedWorkspace: boolean;
+}
+
+export interface McpConfigWriteResult {
+	readonly version: string;
+	readonly restartRequiredServers: readonly string[];
 }

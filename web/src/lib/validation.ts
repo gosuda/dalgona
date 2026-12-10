@@ -3,6 +3,8 @@ import type {
 	AdvisorStatus,
 	AppNotification,
 	ApprovalRequest,
+	ASTDiffSummary,
+	ASTSymbolDelta,
 	AuthCancelStatus,
 	AuthChallenge,
 	AuthFlowKind,
@@ -10,35 +12,61 @@ import type {
 	AuthStatus,
 	AuthTarget,
 	AuthTargetKind,
+	BtwAskResult,
+	BugBundleResult,
 	CommandExecResult,
 	EditReview,
 	FileChange,
 	FileMatch,
+	FlowCaller,
+	FlowQueryResult,
+	HandoffResult,
 	InitializeInfo,
 	JsonValue,
 	KeywordDefinition,
 	KeywordMatch,
 	LoginProvider,
+	LSPLocation,
+	LSPQueryResult,
 	MailStatus,
+	McpConfigEntry,
+	McpConfigInventory,
+	McpConfigWriteResult,
+	McpServerRuntime,
+	McpStatusListResult,
+	McpToolInfo,
 	ModelOption,
 	ModelPreset,
+	ModelSpendRow,
 	PlanStep,
+	PresetItem,
+	PresetListResult,
+	PresetRoleSpec,
+	ProviderQuotaSnapshot,
 	RequestId,
 	ReviewJudge,
 	StatusInfo,
+	SymbolMatch,
 	ThreadActivity,
 	ThreadDetail,
+	ThreadExportResult,
 	ThreadListResult,
 	ThreadStartResult,
 	ThreadSummary,
 	TokenBreakdown,
 	TokenUsage,
+	TopologyEdge,
+	TopologyNode,
+	TopologyReadResult,
 	TranscriptItem,
 	TreeTurn,
 	TurnSnapshot,
 	TurnStartResult,
 	TurnStatus,
 	TurnSteerResult,
+	UndoFileEntry,
+	UndoFilesResult,
+	UsageReadResult,
 } from "./types";
 
 class InvalidPayload extends Error {
@@ -355,6 +383,7 @@ function fileChanges(value: unknown): FileChange[] {
 		) {
 			continue;
 		}
+		const astSummary = parseAstDiffSummary(entry["astSummary"]);
 		changes.push({
 			path: entry["path"],
 			diff: entry["diff"],
@@ -362,6 +391,7 @@ function fileChanges(value: unknown): FileChange[] {
 			diffOmitted: omitted === true,
 			...(additions === undefined ? {} : { additions }),
 			...(deletions === undefined ? {} : { deletions }),
+			...(astSummary === undefined ? {} : { astSummary }),
 		});
 	}
 	return changes;
@@ -1686,3 +1716,461 @@ export function parseApprovalRequest(
 const commandApprovalMethod = "item/commandExecution/requestApproval";
 const fileApprovalMethod = "item/fileChange/requestApproval";
 const approvalMembers = ["itemId", "startedAtMs", "threadId", "turnId"];
+
+function optNonEmptyString(source: Members, key: string): string | undefined {
+	const value = source[key];
+	return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function requiredBool(source: Members, key: string, label: string): boolean {
+	const value = source[key];
+	if (typeof value !== "boolean") fail(label);
+	return value;
+}
+
+function stringList(value: unknown, label: string, optional = false): string[] {
+	if (value === undefined || value === null) {
+		if (optional) return [];
+		fail(label);
+	}
+	if (!Array.isArray(value)) fail(label);
+	return value.map((item) => {
+		if (typeof item !== "string") fail(label);
+		return item;
+	});
+}
+
+function parseAstSymbolDelta(value: unknown): ASTSymbolDelta | null {
+	if (!isObject(value)) return null;
+	const kind = value["kind"];
+	const name = value["name"];
+	const change = value["change"];
+	const line = value["line"];
+	if (
+		typeof kind !== "string" ||
+		typeof name !== "string" ||
+		typeof change !== "string" ||
+		typeof line !== "number" ||
+		!Number.isFinite(line)
+	) {
+		return null;
+	}
+	const signatureBefore = optNonEmptyString(value, "signatureBefore");
+	const signatureAfter = optNonEmptyString(value, "signatureAfter");
+	return {
+		kind,
+		name,
+		change,
+		line,
+		...(signatureBefore === undefined ? {} : { signatureBefore }),
+		...(signatureAfter === undefined ? {} : { signatureAfter }),
+	};
+}
+
+export function parseAstDiffSummary(
+	value: unknown,
+): ASTDiffSummary | undefined {
+	if (value === undefined || value === null) return undefined;
+	if (!isObject(value)) return undefined;
+	const path = value["path"];
+	const language = value["language"];
+	const changedLines = value["changedLines"];
+	const collapseBody = value["collapseBody"];
+	if (
+		typeof path !== "string" ||
+		typeof language !== "string" ||
+		typeof changedLines !== "number" ||
+		typeof collapseBody !== "boolean"
+	) {
+		return undefined;
+	}
+	const rawSymbols = Array.isArray(value["symbols"]) ? value["symbols"] : [];
+	const symbols: ASTSymbolDelta[] = [];
+	for (const entry of rawSymbols) {
+		const parsed = parseAstSymbolDelta(entry);
+		if (parsed !== null) symbols.push(parsed);
+	}
+	const safeStrings = (raw: unknown): string[] =>
+		Array.isArray(raw)
+			? raw.filter((entry): entry is string => typeof entry === "string")
+			: [];
+	return {
+		path,
+		language,
+		changedLines,
+		collapseBody,
+		symbols,
+		importsAdded: safeStrings(value["importsAdded"]),
+		importsRemoved: safeStrings(value["importsRemoved"]),
+		callsChanged: safeStrings(value["callsChanged"]),
+	};
+}
+
+function parsePresetRole(value: unknown, label: string): PresetRoleSpec {
+	const row = object(value, label);
+	const effort = optNonEmptyString(row, "effort");
+	const fallbacks =
+		row["fallbacks"] === undefined
+			? undefined
+			: stringList(row["fallbacks"], label, true);
+	return {
+		model: requiredString(row, "model", label),
+		...(effort === undefined ? {} : { effort }),
+		...(fallbacks === undefined ? {} : { fallbacks }),
+	};
+}
+
+function parsePresetItem(value: unknown, label: string): PresetItem {
+	const row = object(value, label);
+	const rawRoles = row["roles"];
+	let roles: Record<string, PresetRoleSpec> | undefined;
+	if (isObject(rawRoles)) {
+		roles = {};
+		for (const key of Object.keys(rawRoles)) {
+			roles[key] = parsePresetRole(rawRoles[key], label);
+		}
+	}
+	return {
+		name: requiredString(row, "name", label),
+		default: typeof row["default"] === "string" ? row["default"] : "",
+		slow: typeof row["slow"] === "string" ? row["slow"] : "",
+		smol: typeof row["smol"] === "string" ? row["smol"] : "",
+		active: row["active"] === true,
+		builtin: row["builtin"] === true,
+		...(roles === undefined ? {} : { roles }),
+	};
+}
+
+export function parsePresetListResponse(value: unknown): PresetListResult {
+	const label = "dalgona/preset/list";
+	const body = object(value, label);
+	const presetsRaw = body["presets"];
+	if (!Array.isArray(presetsRaw)) fail(label);
+	return {
+		active: typeof body["active"] === "string" ? body["active"] : "",
+		presets: presetsRaw.map((entry) => parsePresetItem(entry, label)),
+	};
+}
+
+function parseSpendRow(value: unknown, label: string): ModelSpendRow {
+	const row = object(value, label);
+	return {
+		provider: requiredString(row, "provider", label),
+		model: requiredString(row, "model", label),
+		inputTokens: requiredNumber(row, "inputTokens", label),
+		outputTokens: requiredNumber(row, "outputTokens", label),
+		cachedTokens: requiredNumber(row, "cachedTokens", label),
+		costUsd: requiredString(row, "costUsd", label),
+	};
+}
+
+function parseQuotaSnapshot(
+	value: unknown,
+	label: string,
+): ProviderQuotaSnapshot {
+	const row = object(value, label);
+	const account = optNonEmptyString(row, "account");
+	const remaining = optNonEmptyString(row, "remaining");
+	const resetsAt = optNonEmptyString(row, "resetsAt");
+	const cachedAt = optNonEmptyString(row, "cachedAt");
+	return {
+		provider: requiredString(row, "provider", label),
+		status: requiredString(row, "status", label),
+		usedPct: requiredNumber(row, "usedPct", label),
+		...(account === undefined ? {} : { account }),
+		...(remaining === undefined ? {} : { remaining }),
+		...(resetsAt === undefined ? {} : { resetsAt }),
+		...(cachedAt === undefined ? {} : { cachedAt }),
+	};
+}
+
+export function parseUsageReadResponse(value: unknown): UsageReadResult {
+	const label = "dalgona/usage/read";
+	const body = object(value, label);
+	const rawModels = body["models"] ?? [];
+	const rawQuotas = body["quotas"] ?? [];
+	if (!Array.isArray(rawModels) || !Array.isArray(rawQuotas)) fail(label);
+	return {
+		reservePct: requiredNumber(body, "reservePct", label),
+		totalCostUsd: requiredString(body, "totalCostUsd", label),
+		threadCostUsd: requiredString(body, "threadCostUsd", label),
+		models: rawModels.map((entry) => parseSpendRow(entry, label)),
+		quotas: rawQuotas.map((entry) => parseQuotaSnapshot(entry, label)),
+	};
+}
+
+function parseFlowCaller(value: unknown, label: string): FlowCaller {
+	const row = object(value, label);
+	return {
+		path: requiredString(row, "path", label),
+		line: requiredNumber(row, "line", label),
+		symbol: requiredString(row, "symbol", label),
+		updated: requiredBool(row, "updated", label),
+		snippet: typeof row["snippet"] === "string" ? row["snippet"] : "",
+	};
+}
+
+export function parseFlowQueryResponse(value: unknown): FlowQueryResult {
+	const label = "dalgona/flow/query";
+	const body = object(value, label);
+	const rawUpdated = body["updated"] ?? [];
+	const rawUntouched = body["untouched"] ?? [];
+	if (!Array.isArray(rawUpdated) || !Array.isArray(rawUntouched)) fail(label);
+	return {
+		symbols: stringList(body["symbols"], label, true),
+		updated: rawUpdated.map((entry) => parseFlowCaller(entry, label)),
+		untouched: rawUntouched.map((entry) => parseFlowCaller(entry, label)),
+	};
+}
+
+export function parseSymbolSearchResponse(
+	value: unknown,
+): readonly SymbolMatch[] {
+	const label = "dalgona/symbol/search";
+	const body = object(value, label);
+	const raw = body["symbols"] ?? [];
+	if (!Array.isArray(raw)) fail(label);
+	return raw.map((entry) => {
+		const row = object(entry, label);
+		return {
+			name: requiredString(row, "name", label),
+			kind: requiredString(row, "kind", label),
+			path: requiredString(row, "path", label),
+			line: requiredNumber(row, "line", label),
+			endLine: requiredNumber(row, "endLine", label),
+		};
+	});
+}
+
+export function parseBtwAskResponse(value: unknown): BtwAskResult {
+	const label = "dalgona/btw/ask";
+	const body = object(value, label);
+	const model = optNonEmptyString(body, "model");
+	return {
+		answer: requiredString(body, "answer", label),
+		...(model === undefined ? {} : { model }),
+	};
+}
+
+export function parseUndoFilesResponse(value: unknown): UndoFilesResult {
+	const label = "dalgona/thread/undoFiles";
+	const body = object(value, label);
+	const rawFiles = body["files"] ?? [];
+	if (!Array.isArray(rawFiles)) fail(label);
+	const files: UndoFileEntry[] = rawFiles.map((entry) => {
+		const row = object(entry, label);
+		return {
+			path: requiredString(row, "path", label),
+			restoredSha: requiredString(row, "restoredSha", label),
+		};
+	});
+	return {
+		turnId: typeof body["turnId"] === "string" ? body["turnId"] : "",
+		files,
+	};
+}
+
+export function parseHandoffResponse(value: unknown): HandoffResult {
+	const label = "dalgona/thread/handoff";
+	const body = object(value, label);
+	return {
+		newThreadId: requiredString(body, "newThreadId", label),
+		brief: requiredString(body, "brief", label),
+	};
+}
+
+function parseTopologyNode(value: unknown, label: string): TopologyNode {
+	const row = object(value, label);
+	const role = optNonEmptyString(row, "role");
+	const model = optNonEmptyString(row, "model");
+	const summary = optNonEmptyString(row, "summary");
+	const durationMs =
+		typeof row["durationMs"] === "number" && Number.isFinite(row["durationMs"])
+			? row["durationMs"]
+			: undefined;
+	const needs =
+		row["needs"] === undefined
+			? undefined
+			: stringList(row["needs"], label, true);
+	const writes =
+		row["writes"] === undefined
+			? undefined
+			: stringList(row["writes"], label, true);
+	return {
+		id: requiredString(row, "id", label),
+		label: requiredString(row, "label", label),
+		state: requiredString(row, "state", label),
+		...(role === undefined ? {} : { role }),
+		...(model === undefined ? {} : { model }),
+		...(needs === undefined ? {} : { needs }),
+		...(writes === undefined ? {} : { writes }),
+		...(summary === undefined ? {} : { summary }),
+		...(durationMs === undefined ? {} : { durationMs }),
+	};
+}
+
+function parseTopologyEdge(value: unknown, label: string): TopologyEdge {
+	const row = object(value, label);
+	return {
+		from: requiredString(row, "from", label),
+		to: requiredString(row, "to", label),
+		kind: requiredString(row, "kind", label),
+	};
+}
+
+export function parseTopologyReadResponse(value: unknown): TopologyReadResult {
+	const label = "dalgona/topology/read";
+	const body = object(value, label);
+	const rawNodes = body["nodes"] ?? [];
+	const rawEdges = body["edges"] ?? [];
+	if (!Array.isArray(rawNodes) || !Array.isArray(rawEdges)) fail(label);
+	const recipe = optNonEmptyString(body, "recipe");
+	return {
+		...(recipe === undefined ? {} : { recipe }),
+		activeCount: requiredNumber(body, "activeCount", label),
+		doneCount: requiredNumber(body, "doneCount", label),
+		failedCount: requiredNumber(body, "failedCount", label),
+		d2Source: typeof body["d2Source"] === "string" ? body["d2Source"] : "",
+		nodes: rawNodes.map((entry) => parseTopologyNode(entry, label)),
+		edges: rawEdges.map((entry) => parseTopologyEdge(entry, label)),
+	};
+}
+
+export function parseThreadExportResponse(value: unknown): ThreadExportResult {
+	const label = "dalgona/thread/export";
+	const body = object(value, label);
+	return {
+		content: requiredString(body, "content", label),
+		filename: requiredString(body, "filename", label),
+	};
+}
+
+export function parseBugBundleResponse(value: unknown): BugBundleResult {
+	const label = "dalgona/bug/bundle";
+	const body = object(value, label);
+	const issueUrl = optNonEmptyString(body, "issueUrl");
+	return {
+		bundlePath: requiredString(body, "bundlePath", label),
+		redactedCount: requiredNumber(body, "redactedCount", label),
+		...(issueUrl === undefined ? {} : { issueUrl }),
+	};
+}
+
+export function parseLspQueryResponse(value: unknown): LSPQueryResult {
+	const label = "dalgona/lsp/query";
+	const body = object(value, label);
+	const hover = optNonEmptyString(body, "hover");
+	let locations: LSPLocation[] | undefined;
+	if (Array.isArray(body["locations"])) {
+		locations = body["locations"].map((entry) => {
+			const row = object(entry, label);
+			const text = optNonEmptyString(row, "text");
+			return {
+				path: requiredString(row, "path", label),
+				line: requiredNumber(row, "line", label),
+				col: requiredNumber(row, "col", label),
+				...(text === undefined ? {} : { text }),
+			};
+		});
+	}
+	const diagnostics =
+		body["diagnostics"] === undefined
+			? undefined
+			: stringList(body["diagnostics"], label, true);
+	return {
+		available: requiredBool(body, "available", label),
+		...(hover === undefined ? {} : { hover }),
+		...(locations === undefined ? {} : { locations }),
+		...(diagnostics === undefined ? {} : { diagnostics }),
+	};
+}
+
+export function parseMcpStatusListResponse(
+	value: unknown,
+): McpStatusListResult {
+	const label = "mcpServerStatus/list";
+	const body = object(value, label);
+	const raw = body["data"] ?? [];
+	if (!Array.isArray(raw)) fail(label);
+	const data: McpServerRuntime[] = raw.map((entry) => {
+		const row = object(entry, label);
+		const toolsMap = isObject(row["tools"]) ? row["tools"] : {};
+		const tools: McpToolInfo[] = [];
+		for (const key of Object.keys(toolsMap)) {
+			const tool = toolsMap[key];
+			if (!isObject(tool)) continue;
+			tools.push({
+				name: typeof tool["name"] === "string" ? tool["name"] : key,
+				description:
+					typeof tool["description"] === "string" ? tool["description"] : "",
+			});
+		}
+		const toolsError = optNonEmptyString(row, "toolsError");
+		return {
+			name: requiredString(row, "name", label),
+			source: typeof row["source"] === "string" ? row["source"] : "",
+			authStatus:
+				typeof row["authStatus"] === "string" ? row["authStatus"] : "unknown",
+			tools,
+			runtimeStatus:
+				typeof row["runtimeStatus"] === "string"
+					? row["runtimeStatus"]
+					: "unknown",
+			...(toolsError === undefined ? {} : { toolsError }),
+		};
+	});
+	return {
+		data,
+		nextCursor:
+			typeof body["nextCursor"] === "string" ? body["nextCursor"] : null,
+		configVersion:
+			typeof body["configVersion"] === "string" ? body["configVersion"] : null,
+	};
+}
+
+export function parseMcpConfigReadResponse(value: unknown): McpConfigInventory {
+	const label = "dalgona/mcp/config/read";
+	const body = object(value, label);
+	const raw = body["servers"] ?? [];
+	if (!Array.isArray(raw)) fail(label);
+	const servers: McpConfigEntry[] = raw.map((entry) => {
+		const row = object(entry, label);
+		const cfg = isObject(row["config"]) ? row["config"] : {};
+		const kind = typeof cfg["kind"] === "string" ? cfg["kind"] : "stdio";
+		const command = typeof cfg["command"] === "string" ? cfg["command"] : "";
+		const args = Array.isArray(cfg["args"])
+			? cfg["args"].filter((a): a is string => typeof a === "string")
+			: [];
+		const url = typeof cfg["url"] === "string" ? cfg["url"] : "";
+		const target =
+			kind === "http" ? url : [command, ...args].filter(Boolean).join(" ");
+		return {
+			name: requiredString(row, "name", label),
+			source: typeof row["source"] === "string" ? row["source"] : "",
+			editable: row["editable"] === true,
+			effective: row["effective"] === true,
+			kind,
+			target,
+		};
+	});
+	return {
+		version: requiredString(body, "version", label),
+		servers,
+		trustedWorkspace: body["trustedWorkspace"] === true,
+	};
+}
+
+export function parseMcpConfigWriteResponse(
+	value: unknown,
+): McpConfigWriteResult {
+	const label = "dalgona/mcp/config/write";
+	const body = object(value, label);
+	return {
+		version: requiredString(body, "version", label),
+		restartRequiredServers: stringList(
+			body["restartRequiredServers"],
+			label,
+			true,
+		),
+	};
+}

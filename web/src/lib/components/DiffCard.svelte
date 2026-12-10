@@ -1,5 +1,11 @@
 <script lang="ts">
 import {
+	formatAstDiffHeader,
+	formatSymbolDelta,
+	hasStructuralDelta,
+	shouldCollapseAstDiff,
+} from "#lib/ast-diff.ts";
+import {
 	type DiffLine,
 	numberDigits,
 	parseDiff,
@@ -13,6 +19,9 @@ interface Props {
 	readonly limit?: number;
 	readonly tail?: boolean;
 	readonly view?: "unified" | "split";
+	readonly onInspectFlow?:
+		| ((symbol?: string, path?: string) => void)
+		| undefined;
 }
 
 type DiffRow =
@@ -30,7 +39,20 @@ let {
 	limit = 60,
 	tail = false,
 	view = "unified",
+	onInspectFlow,
 }: Props = $props();
+
+let expandedOverride = $state<boolean | null>(null);
+const astSummary = $derived(change.astSummary);
+const showAstHeader = $derived(hasStructuralDelta(astSummary));
+const astCollapsedByDefault = $derived(shouldCollapseAstDiff(astSummary));
+const showDiffBody = $derived(
+	expandedOverride === null ? !astCollapsedByDefault : expandedOverride,
+);
+const astHeaderLine = $derived(
+	astSummary !== undefined ? formatAstDiffHeader(astSummary) : "",
+);
+const primarySymbol = $derived(astSummary?.symbols[0]?.name);
 
 const kindWords: Readonly<Record<string, string>> = {
 	add: "Added",
@@ -63,8 +85,41 @@ const counted = $derived(change.additions !== undefined);
 			<span class="counts"><span class="added">+{change.additions}</span>{#if change.deletions !== undefined}{" "}<span class="removed">−{change.deletions}</span>{/if}</span>
 		{/if}
 	</summary>
+	{#if showAstHeader && astSummary !== undefined}
+		<div class="ast-header">
+			<div class="ast-bar">
+				<span class="ast-summary">{astHeaderLine}</span>
+				<div class="ast-actions">
+					{#if onInspectFlow}
+						<button
+							type="button"
+							class="quiet ast-btn"
+							onclick={() => onInspectFlow(primarySymbol, change.path)}
+						>Callers</button>
+					{/if}
+					{#if astCollapsedByDefault && !change.diffOmitted}
+						<button
+							type="button"
+							class="quiet ast-btn"
+							aria-expanded={showDiffBody}
+							onclick={() => (expandedOverride = !showDiffBody)}
+						>{showDiffBody ? "Collapse diff" : "Expand diff"}</button>
+					{/if}
+				</div>
+			</div>
+			{#if astSummary.symbols.length > 0}
+				<ul class="ast-symbols">
+					{#each astSummary.symbols.slice(0, 6) as sym, idx (`${idx}:${sym.name}:${sym.line}`)}
+						<li><code>{formatSymbolDelta(sym)}</code></li>
+					{/each}
+				</ul>
+			{/if}
+		</div>
+	{/if}
 	{#if change.diffOmitted}
 		<p class="omitted">Diff not shown.</p>
+	{:else if !showDiffBody}
+		<p class="omitted">Structural summary shown. Expand diff for raw lines.</p>
 	{:else if view === "split"}
 		<pre class="diff split" class:numbered={digits > 0} style:--diff-digits={digits}>{#each splitRows as row, index (index)}{#if row.kind === "wide"}<span class="line wide {row.lineKind}">{row.text}</span>{:else}<span class="split-row"><span class="split-cell {row.left?.kind ?? 'empty'}">{#if row.left !== null}{#if digits > 0}<span class="number" data-number={row.left.old ?? ""}></span>{/if}<svelte:element this={tags[row.left.kind] ?? "span"} class="body"><span class="sign">{row.left.text.slice(0, 1)}</span><span class="code">{row.left.text.slice(1)}</span></svelte:element>{/if}</span><span class="split-cell {row.right?.kind ?? 'empty'}">{#if row.right !== null}{#if digits > 0}<span class="number" data-number={row.right.new ?? ""}></span>{/if}<svelte:element this={tags[row.right.kind] ?? "span"} class="body"><span class="sign">{row.right.text.slice(0, 1)}</span><span class="code">{row.right.text.slice(1)}</span></svelte:element>{/if}</span></span>{/if}{/each}</pre>
 	{:else}
@@ -127,6 +182,56 @@ const counted = $derived(change.additions !== undefined);
 		margin: var(--space-3) 0 0;
 		color: var(--dim);
 		font-size: var(--size-caption);
+	}
+
+	.ast-header {
+		margin-block-start: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border: var(--border-width) solid var(--line);
+		border-radius: var(--radius-tag);
+		background: var(--tone);
+		display: grid;
+		gap: var(--space-1);
+	}
+
+	.ast-bar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+	}
+
+	.ast-summary {
+		color: var(--text);
+		font-size: var(--size-caption);
+		font-weight: var(--weight-strong);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.ast-actions {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+
+	.ast-btn {
+		padding: 0 var(--space-2);
+		font-size: var(--size-caption);
+	}
+
+	.ast-symbols {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: var(--space-1);
+		font-size: var(--size-caption);
+		color: var(--dim);
+	}
+
+	.ast-symbols code {
+		overflow-wrap: anywhere;
 	}
 
 	.diff {
