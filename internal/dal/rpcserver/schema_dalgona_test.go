@@ -2,6 +2,7 @@ package rpcserver
 
 import (
 	json "encoding/json/v2"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,6 +27,14 @@ func dalgonaSchemaName(method, suffix string) string {
 	return strings.ReplaceAll(method, "/", ".") + suffix
 }
 
+func schemaFilePath(dir, path string) string {
+	shared := filepath.Join("..", "rpc", "testdata", dir, path)
+	if _, err := os.Stat(shared); err == nil {
+		return shared
+	}
+	return filepath.Join("testdata", dir, path)
+}
+
 func TestDalgonaMessagesHaveSchemas(t *testing.T) {
 	names := slices.Clone(dalgonaNotifications)
 	for method := range methods {
@@ -41,7 +50,7 @@ func TestDalgonaMessagesHaveSchemas(t *testing.T) {
 			files = []string{dalgonaSchemaName(method, ".json")}
 		}
 		for _, file := range files {
-			if _, err := compiler.Compile(filepath.Join("..", "rpc", "testdata", "dalgona-schema", file)); err != nil {
+			if _, err := compiler.Compile(schemaFilePath("dalgona-schema", file)); err != nil {
 				t.Errorf("%s has no usable schema: %v", method, err)
 			}
 		}
@@ -50,7 +59,7 @@ func TestDalgonaMessagesHaveSchemas(t *testing.T) {
 
 func validateDalgona(t *testing.T, path string, raw []byte) error {
 	t.Helper()
-	sch, err := jsonschema.NewCompiler().Compile(filepath.Join("..", "rpc", "testdata", "dalgona-schema", path))
+	sch, err := jsonschema.NewCompiler().Compile(schemaFilePath("dalgona-schema", path))
 	if err != nil {
 		t.Fatalf("compile %s: %v", path, err)
 	}

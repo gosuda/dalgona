@@ -248,6 +248,9 @@ func (s *server) threadStart(ctx context.Context, params jsontext.Value) (jsonte
 	if err != nil {
 		return nil, invalidRequest(err.Error())
 	}
+	if s.opts.OnThreadStarted != nil {
+		s.opts.OnThreadStarted(ctx, thread)
+	}
 	return s.announce(ctx, thread, slot)
 }
 

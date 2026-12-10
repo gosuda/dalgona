@@ -1,0 +1,17 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/thread/export result",
+  "type": "object",
+  "required": [
+    "content",
+    "filename"
+  ],
+  "properties": {
+    "content": {
+      "type": "string"
+    },
+    "filename": {
+      "type": "string"
+    }
+  }
+}

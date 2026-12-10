@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/bug/bundle params",
+  "type": "object",
+  "properties": {
+    "threadId": {
+      "type": "string"
+    },
+    "submit": {
+      "type": "boolean"
+    },
+    "note": {
+      "type": "string"
+    }
+  }
+}

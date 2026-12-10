@@ -835,6 +835,11 @@ A runtime row whose name, source, or configuration does not match its effective 
 A runtime row without a source returns `incompatible`.
 The dalgona daemon registers the configuration methods in [mcp_native.go](../../../internal/dalgona/daemon/mcp_native.go).
 
+The daemon also exposes `dalgona/mcp/health`, `dalgona/mcp/toggle`, and `dalgona/mcp/reconnect` under the `mcpManage:1` capability.
+`dalgona/mcp/health {threadId?, name?, probe?}` returns `{version, servers}` combining runtime status, disabled user servers, and optional bounded live probes.
+`dalgona/mcp/toggle {threadId?, name, enabled}` persists disabled user specifications in `<home>/mcp-disabled.json` with mode `0600` and reloads user servers.
+`dalgona/mcp/reconnect {threadId?, name?}` bounces user servers in `settings.toml` and returns `{version, reconnected, restartRequired, servers}`.
+
 ## R11. Runner-aware workspace authority
 
 Workspace operations use the thread's bound runner, including local runners.
@@ -1455,6 +1460,25 @@ All queue, privacy, rate, restriction, and uncertain-POST rules remain those of 
 Overridden homes and testing modes remain ineligible for remote reporting.
 Neither restarting nor changing authentication clears an HTTP restriction.
 The panel MUST show uncertain reports without offering an automatic duplicate submission.
+
+The daemon also wires `dalgona/bug/bundle {threadId?, submit?, note?}` through `report.SubmitBugBundle`.
+Local redacted bundle creation runs without network access when `submit` is `false`.
+Remote submission to `gosuda/dalgona` runs only when `submit` is `true` and reporting consent and home eligibility hold.
+
+## R17. Presets, usage, syntax, topology, LSP, and plugins
+
+The RPC server serves `dalgona/preset/list`, `dalgona/preset/set`, `dalgona/usage/read`, `dalgona/flow/query`, `dalgona/symbol/search`, `dalgona/btw/ask`, `dalgona/thread/undoFiles`, `dalgona/thread/handoff`, `dalgona/topology/read`, `dalgona/thread/export`, `dalgona/bug/bundle`, and `dalgona/lsp/query`.
+Every reply uses `rpc.Marshal` so empty arrays encode as `[]`.
+
+When running under the dalgona daemon, `dalgona/topology/read` merges the thread topology with any active `orchestrate.TopologySnapshot` recorded for that thread.
+The daemon wires an opt-in read-only LSP bridge in [lsp.go](../../../internal/dalgona/daemon/lsp.go) for `dalgona/lsp/query`.
+When `[lsp].enabled` is `false`, no server matches the file language, or the configured binary is missing, `dalgona/lsp/query` MUST return `{available:false}`.
+Every LSP query uses a short bounded timeout and MUST NOT block agent turns or send mutating requests.
+
+The daemon wires Starlark plugin commands and hooks at the RPC boundary in [plugin_native.go](../../../internal/dalgona/daemon/plugin_native.go).
+Starting a thread invokes `orchestrate.EmitSessionStart` when `session_start` hooks exist.
+`dalgona/plugin/commands {}` returns `{commands:[{name, description}]}` from `orchestrate.PluginCommands`.
+`dalgona/plugin/run {threadId, name, args?}` executes `orchestrate.RunPluginCommand` and returns `{status, prints, value?, error?}`.
 
 ## R16. Deadlines, cancellation, and verification
 

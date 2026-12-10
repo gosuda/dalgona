@@ -35,6 +35,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv("DALGONA_TEST_NEVER_LISTEN") != "" {
 		os.Exit(0)
 	}
+	if os.Getenv("DALGONA_TEST_FAKE_LSP") != "" {
+		runFakeLSPServer()
+		os.Exit(0)
+	}
 	os.Exit(m.Run())
 }
 

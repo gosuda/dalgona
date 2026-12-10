@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/usage/read params",
+  "type": "object",
+  "properties": {
+    "threadId": {
+      "type": "string"
+    },
+    "refresh": {
+      "type": "boolean"
+    }
+  }
+}

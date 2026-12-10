@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/lsp/query params",
+  "type": "object",
+  "required": [
+    "op",
+    "path"
+  ],
+  "properties": {
+    "cwd": {
+      "type": "string"
+    },
+    "op": {
+      "type": "string",
+      "enum": [
+        "hover",
+        "definition",
+        "references",
+        "diagnostics"
+      ]
+    },
+    "path": {
+      "type": "string"
+    },
+    "line": {
+      "type": "integer"
+    },
+    "col": {
+      "type": "integer"
+    }
+  }
+}

@@ -62,6 +62,24 @@ func LiveReporterOpener(notice io.Writer) func(context.Context, string) (*report
 	}
 }
 
+func bugBundleSubmitter(home string, homeOverridden bool) func(context.Context, rpcserver.BugSubmitRequest) (string, error) {
+	return func(ctx context.Context, req rpcserver.BugSubmitRequest) (string, error) {
+		cfg, err := config.LoadWithHome(config.ProductDalgona, home, "", config.Flags{})
+		if err != nil {
+			return "", err
+		}
+		return report.SubmitBugBundle(ctx, report.BugBundleSubmitOptions{
+			Home:           home,
+			Method:         cfg.FailureReports.Auth,
+			Version:        config.Version(),
+			Submit:         true,
+			HomeOverridden: homeOverridden,
+			Title:          req.Title,
+			Body:           req.Body,
+		})
+	}
+}
+
 func reportingConfig() (config.Config, error) {
 	cfg, err := config.Load(config.ProductDalgona, "", config.Flags{})
 	if err != nil {

@@ -17,6 +17,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/advisor"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 )
 
@@ -70,6 +71,9 @@ func init() {
 	maps.Copy(methods, workspaceMethods())
 	maps.Copy(methods, terminalMethods())
 	maps.Copy(methods, authMethods())
+	maps.Copy(methods, presetUsageMethods())
+	maps.Copy(methods, flowASTMethods())
+	maps.Copy(methods, ledgerTopologyMethods())
 	coverMutations(methods)
 }
 
@@ -95,6 +99,8 @@ type server struct {
 	native     atomic.Pointer[nativeSession]
 	workspace  workspaceTable
 	terminalMu sync.Mutex
+	quotasOnce sync.Once
+	quotas     *auth.QuotaFetcher
 }
 
 type watch struct {
@@ -122,6 +128,11 @@ type ServeOptions struct {
 	ProviderLookup      func(id string) (oauth.Provider, bool)
 	Terminals           *TerminalHost
 	Auth                *AuthService
+	Quotas              *auth.QuotaFetcher
+	TopologyHook        func(ctx context.Context, threadID string) (rpc.TopologyReadResult, bool, error)
+	BugSubmit           func(ctx context.Context, req BugSubmitRequest) (string, error)
+	LSPQuery            func(ctx context.Context, params rpc.LSPQueryParams) (rpc.LSPQueryResult, error)
+	OnThreadStarted     func(ctx context.Context, thread *agent.Thread)
 }
 
 func ServeWith(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host, opts ServeOptions) error {

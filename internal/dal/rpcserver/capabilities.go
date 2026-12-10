@@ -52,6 +52,7 @@ var nativeFeatures = []nativeFeature{
 	{name: "threadUnsubscribe", version: 1, methods: []string{"thread/unsubscribe", "dalgona/request/details/read"}},
 	{name: "auth", version: 1, methods: []string{"dalgona/auth/providers", "dalgona/auth/start", "dalgona/auth/submit", "dalgona/auth/status", "dalgona/auth/cancel", "dalgona/auth/logout"}},
 	{name: "mcpConfig", version: 1, methods: []string{"dalgona/mcp/config/read", "dalgona/mcp/config/write"}},
+	{name: "mcpManage", version: 1, methods: []string{"dalgona/mcp/health", "dalgona/mcp/toggle", "dalgona/mcp/reconnect"}},
 	{name: "workspace", version: 1, methods: []string{
 		"dalgona/workspace/open", "dalgona/workspace/close", "dalgona/workspace/list", "dalgona/workspace/exec",
 		"dalgona/workspace/search", "dalgona/workspace/stat", "dalgona/workspace/read", "dalgona/workspace/write",

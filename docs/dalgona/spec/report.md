@@ -48,3 +48,17 @@ Durable daily caps per UTC day and home are three issue-create attempts, three r
 Any 401, 403, or 429 persists a stop latch with `failure reporting stopped after HTTP <status>; review access before enabling again`. No retry, refresh, source switch, new acquisition, login, restart, or authentication change bypasses it. HTTP 404, 410, or 422 stops with `failure reporting stopped after HTTP <status>; check repository access and issue policy`. Search transport and 5xx errors wait for a later run. POST transport, 5xx, or invalid responses become `uncertain` with no second attempt.
 
 Title and body follow the shared rendering: `[dalgona-failure:v1:<fingerprint>] <product> <version> <class> <tool-or-runtime>` within 240 UTF-8 bytes, and a 32768-byte body with four-space indents and escaped markup. POST sends title and body only, never labels, assignees, milestone, project, or type. Daltoki recognizes the title marker for triage routing only. The marker proves no authorship or write permission.
+
+## Bug bundles
+
+`dalgona/bug/bundle` implements a two-tier consented diagnostic flow.
+
+Tier 1 always writes a local bundle under `<home>/bug-bundles/` with mode `0600`.
+Before writing, the server MUST redact stored credentials, secret environment values, scanned secret patterns, email addresses, bearer tokens, URL credentials, and home paths.
+The response returns `bundlePath` and `redactedCount`.
+When `submit` is `false` or omitted, the server MUST make no network call and MUST omit `issueUrl`.
+
+Tier 2 runs only when `submit` is `true`.
+The daemon calls `report.SubmitBugBundle`, which enforces explicit `submit` consent, valid failure-reporting consent, and home eligibility.
+`report.SubmitBugBundle` MUST refuse any title or body that still matches a secret pattern.
+It submits to `gosuda/dalgona` through the `reporter` policy using title and body only, and returns the created issue URL in `issueUrl`.

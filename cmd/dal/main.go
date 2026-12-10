@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -46,11 +48,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return code
 	}
 	home := config.ProductDal.Home()
-	local := newInProcess(ctx, home)
+	local := newInProcess(ctx, home, scanHostFlags(args))
 	env := app.CLIEnv{
 		Product: config.ProductDal, Home: home, Dial: local.dial,
 		Stdin: stdin, Stdout: stdout, Stderr: stderr,
-		TUI: tuiwire.Local(local.dial),
+		TUI: withPresetTUI(home, tuiwire.Local(local.dial)),
 	}
 	code := app.RunCLI(ctx, env, args)
 	if err := local.Close(); err != nil {
@@ -103,10 +105,10 @@ type inProcess struct {
 	started atomic.Pointer[localHost]
 }
 
-func newInProcess(ctx context.Context, home string) *inProcess {
+func newInProcess(ctx context.Context, home string, flags config.Flags) *inProcess {
 	p := &inProcess{}
 	p.open = sync.OnceValues(func() (localHost, error) {
-		local, err := startHost(ctx, home)
+		local, err := startHost(ctx, home, flags)
 		if err == nil {
 			p.started.Store(&local)
 		}
@@ -115,7 +117,7 @@ func newInProcess(ctx context.Context, home string) *inProcess {
 	return p
 }
 
-func startHost(ctx context.Context, home string) (localHost, error) {
+func startHost(ctx context.Context, home string, flags config.Flags) (localHost, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return localHost{}, err
@@ -125,12 +127,79 @@ func startHost(ctx context.Context, home string) (localHost, error) {
 		return localHost{}, err
 	}
 	advisors := advisor.NewRegistry()
-	host, closeHost, err := app.NewHost(ctx, app.Options{Product: config.ProductDal, Cwd: cwd, Logger: logger, Advisors: advisors, Batteries: evalBatteries})
+	host, closeHost, err := app.NewHost(ctx, app.Options{
+		Product: config.ProductDal, Cwd: cwd, Flags: flags, Logger: logger, Advisors: advisors, Batteries: evalBatteries,
+	})
 	if err != nil {
 		return localHost{}, errors.Join(err, closeLog())
 	}
 	closeAll := func() error { return errors.Join(closeHost(), closeLog()) }
 	return localHost{host: host, log: logger, advisors: advisors, close: closeAll}, nil
+}
+
+func scanHostFlags(args []string) config.Flags {
+	if len(args) == 0 || slices.Contains([]string{"login", "logout", "models", "export"}, args[0]) {
+		return config.Flags{}
+	}
+	var flags config.Flags
+	for i := 0; i < len(args); i++ {
+		if value, ok := scanFlagValue(args, &i, "preset"); ok {
+			flags.Preset = value
+		} else if value, ok := scanFlagValue(args, &i, "gate"); ok {
+			flags.Gate = value
+		}
+	}
+	return flags
+}
+
+func scanFlagValue(args []string, index *int, name string) (string, bool) {
+	arg := args[*index]
+	for _, prefix := range []string{"--" + name + "=", "-" + name + "="} {
+		if value, ok := strings.CutPrefix(arg, prefix); ok {
+			return value, true
+		}
+	}
+	if (arg == "--"+name || arg == "-"+name) && *index+1 < len(args) {
+		*index++
+		return args[*index], true
+	}
+	return "", false
+}
+
+func withPresetTUI(home string, next app.TUIBackend) app.TUIBackend {
+	return func(ctx context.Context, opts app.TUIOptions) error {
+		if opts.Preset != "" && opts.Model == "" {
+			modelID, err := resolveInteractivePreset(home, opts.Cwd, opts.Preset)
+			if err != nil {
+				return err
+			}
+			opts.Model = modelID
+		}
+		return next(ctx, opts)
+	}
+}
+
+func resolveInteractivePreset(home, cwd, name string) (string, error) {
+	cfg, err := config.LoadWithHome(config.ProductDal, home, cwd, config.Flags{Preset: name})
+	if err != nil {
+		return "", err
+	}
+	var providers []string
+	if store, loadErr := auth.Load(home); loadErr == nil {
+		for _, entry := range store.Entries() {
+			providers = append(providers, entry.ID)
+		}
+		for _, id := range auth.Providers() {
+			if _, ok := store.EnvCredential(id, ""); ok && !slices.Contains(providers, id) {
+				providers = append(providers, id)
+			}
+		}
+	}
+	spec, ok := cfg.LookupPreset(name, providers...)
+	if !ok {
+		return "", fmt.Errorf("preset %q is not defined", name)
+	}
+	return spec.Default, nil
 }
 
 func (p *inProcess) dial(ctx context.Context) (io.ReadWriteCloser, error) {

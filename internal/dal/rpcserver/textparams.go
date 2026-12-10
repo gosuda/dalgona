@@ -40,6 +40,13 @@ var methodTexts = map[string]textExtractor{
 	"dalgona/script/run":         directTexts("entry", "source", "cwd", "args"),
 	"dalgona/daltoki/draft/edit": directTexts("title", "body"),
 	methodWorkspaceExec:          locatedTexts(textLocation{path: "text", policy: workspaceExecPolicy}),
+	rpc.MethodPresetSet:          directTexts("name"),
+	rpc.MethodSymbolSearch:       directTexts("cwd", "query"),
+	rpc.MethodBtwAsk:             directTexts("question"),
+	rpc.MethodHandoff:            directTexts("goal"),
+	rpc.MethodBugBundle:          directTexts("note"),
+	rpc.MethodLSPQuery:           directTexts("cwd", "path"),
+	"dalgona/plugin/run":         directTexts("name", "args"),
 }
 
 func directTexts(paths ...string) textExtractor {
