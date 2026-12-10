@@ -29,6 +29,7 @@ type JobKind string
 const (
 	JobTriage JobKind = "triage"
 	JobFix    JobKind = "fix"
+	JobTaste  JobKind = "taste"
 )
 
 type JobState string
@@ -163,7 +164,7 @@ func (s *serviceStore) checkJob(kind string, record jobRecord) error {
 func (s *serviceStore) checkJobCreated(record jobRecord) error {
 	_, exists := s.jobs[record.ID]
 	_, repoOK := parseRepositoryName(record.Repository)
-	kindOK := record.Kind == JobTriage || record.Kind == JobFix
+	kindOK := record.Kind == JobTriage || record.Kind == JobFix || record.Kind == JobTaste
 	if exists || !repoOK || !kindOK || record.ID == "" || record.Issue <= 0 || record.State != JobQueued {
 		return errJournalDamaged
 	}
@@ -335,7 +336,52 @@ func (p webhookIssue) pullRequest() bool {
 	return len(p.Issue.PullRequest) > 0 && string(p.Issue.PullRequest) != "null"
 }
 
+type webhookPullRequest struct {
+	Action      string `json:"action"`
+	PullRequest struct {
+		Number int64  `json:"number"`
+		Title  string `json:"title"`
+		Body   string `json:"body"`
+		State  string `json:"state"`
+		Draft  bool   `json:"draft"`
+		Labels []struct {
+			Name string `json:"name"`
+		} `json:"labels"`
+	} `json:"pull_request"`
+	Sender     webhookActor `json:"sender"`
+	Repository struct {
+		FullName string `json:"full_name"`
+	} `json:"repository"`
+}
+
+func (p webhookPullRequest) eligible() bool {
+	if p.PullRequest.Number <= 0 || p.PullRequest.State != "open" || !prWebhookActionAllowed(p.Action) {
+		return false
+	}
+	return !p.PullRequest.Draft || p.hasDaltokiLabel()
+}
+
+func prWebhookActionAllowed(action string) bool {
+	return action == "opened" || action == "ready_for_review" || action == "synchronize" || action == "labeled"
+}
+
+func (p webhookPullRequest) hasDaltokiLabel() bool {
+	for _, label := range p.PullRequest.Labels {
+		if label.Name == daltokiLabel {
+			return true
+		}
+	}
+	return false
+}
+
 func envelopeTrigger(envelope Envelope, since time.Time) *trigger {
+	if envelope.Event == "pull_request" {
+		return pullRequestEnvelopeTrigger(envelope)
+	}
+	return issueEnvelopeTrigger(envelope, since)
+}
+
+func issueEnvelopeTrigger(envelope Envelope, since time.Time) *trigger {
 	var payload webhookIssue
 	if envelope.Event != "issues" || json.Unmarshal(envelope.Body, &payload) != nil {
 		return nil
@@ -348,6 +394,21 @@ func envelopeTrigger(envelope Envelope, since time.Time) *trigger {
 	return &trigger{
 		kind: kind, repo: repo, issue: payload.Issue.Number,
 		title: payload.Issue.Title, body: payload.Issue.Body, actor: payload.Sender.Login,
+	}
+}
+
+func pullRequestEnvelopeTrigger(envelope Envelope) *trigger {
+	var payload webhookPullRequest
+	if json.Unmarshal(envelope.Body, &payload) != nil || !payload.eligible() {
+		return nil
+	}
+	repo, ok := parseRepositoryName(payload.Repository.FullName)
+	if !ok {
+		return nil
+	}
+	return &trigger{
+		kind: JobTaste, repo: repo, issue: payload.PullRequest.Number,
+		title: payload.PullRequest.Title, body: payload.PullRequest.Body, actor: payload.Sender.Login,
 	}
 }
 
@@ -377,7 +438,7 @@ func (st issueState) admits(kind JobKind) bool {
 	if st.closed {
 		return false
 	}
-	return kind == JobTriage || (st.labelled && st.labeler != "")
+	return kind == JobTriage || kind == JobTaste || (st.labelled && st.labeler != "")
 }
 
 func boundedText(text string, limit int) string {
@@ -491,11 +552,26 @@ func (s *Service) jobFor(ctx context.Context, key string, found *trigger) *jobRe
 }
 
 func (s *Service) currentIssue(ctx context.Context, found *trigger) (issueState, error) {
+	if found.kind == JobTaste {
+		return s.currentPullRequest(ctx, found)
+	}
 	current, err := s.issueHistory(ctx, found)
 	if err != nil || found.kind != JobFix {
 		return current, err
 	}
 	return s.labelledIssue(ctx, found, current)
+}
+
+func (s *Service) currentPullRequest(ctx context.Context, found *trigger) (issueState, error) {
+	pr, _, err := s.deps.Client.PullRequest(ctx, found.repo, found.issue)
+	if err != nil {
+		return issueState{}, fmt.Errorf("daltoki: refetch pull request: %w", err)
+	}
+	return issueState{
+		closed: !ShouldAuditPullRequest(pr),
+		title:  pr.Title,
+		body:   pr.Body,
+	}, nil
 }
 
 func (s *Service) issueHistory(ctx context.Context, found *trigger) (issueState, error) {

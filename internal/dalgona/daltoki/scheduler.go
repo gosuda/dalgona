@@ -209,7 +209,11 @@ func acceptNode(ctx context.Context, run GraphRun, node orchestrate.Node, before
 	if err != nil {
 		return err
 	}
-	if path, outside := outsideClaims(node.Writes, before, after); outside {
+	changed := diffChangedPaths(before, after)
+	if wfPath, touched := workflowChange(changed); touched {
+		return fmt.Errorf("daltoki: fix changes workflow file %s", wfPath)
+	}
+	if path, outside := outsideClaims(node.Writes, changed); outside {
 		return fmt.Errorf("graph: node %q wrote outside its claims at %q", node.ID, path)
 	}
 	if err := checkClaims(run.Workspace, node); err != nil {
@@ -221,18 +225,22 @@ func acceptNode(ctx context.Context, run GraphRun, node orchestrate.Node, before
 	return nil
 }
 
-func outsideClaims(writes []string, before, after map[string]string) (string, bool) {
-	changed := map[string]bool{}
+func diffChangedPaths(before, after map[string]string) map[string]string {
+	changed := map[string]string{}
 	for path, digest := range after {
 		if before[path] != digest {
-			changed[path] = true
+			changed[path] = digest
 		}
 	}
 	for path := range before {
 		if _, kept := after[path]; !kept {
-			changed[path] = true
+			changed[path] = deletedDigest
 		}
 	}
+	return changed
+}
+
+func outsideClaims(writes []string, changed map[string]string) (string, bool) {
 	for _, path := range slices.Sorted(maps.Keys(changed)) {
 		if !claimed(writes, path) {
 			return path, true
