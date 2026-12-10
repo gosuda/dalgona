@@ -1,6 +1,7 @@
 package rewrite
 
 import (
+	"bytes"
 	"cmp"
 	"fmt"
 	"slices"
@@ -85,10 +86,120 @@ func apply(src []byte, edits []edit) []byte {
 	return append(out, src[pos:]...)
 }
 
-func splicesOf(edits []edit) []snapshot.Splice {
-	out := make([]snapshot.Splice, 0, len(edits))
+type lineSpan struct {
+	start int
+	end   int
+}
+
+type lineBlock struct {
+	start int
+	end   int
+	edits []edit
+}
+
+func lineSpans(trimmed []byte) []lineSpan {
+	if len(trimmed) == 0 {
+		return nil
+	}
+	var out []lineSpan
+	start := 0
+	for i, b := range trimmed {
+		if b == '\n' {
+			out = append(out, lineSpan{start: start, end: i + 1})
+			start = i + 1
+		}
+	}
+	if start < len(trimmed) {
+		out = append(out, lineSpan{start: start, end: len(trimmed)})
+	}
+	return out
+}
+
+func findLine(lines []lineSpan, offset int) int {
+	lo, hi := 0, len(lines)-1
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if offset < lines[mid].end {
+			hi = mid
+			continue
+		}
+		lo = mid + 1
+	}
+	return lo
+}
+
+func consumesLineBreak(lines []lineSpan, last, end int, replacement []byte) bool {
+	if last+1 >= len(lines) || end != lines[last].end {
+		return false
+	}
+	return len(replacement) == 0 || replacement[len(replacement)-1] != '\n'
+}
+
+func editLineRange(lines []lineSpan, shift int, e edit) (int, int) {
+	start := max(e.start-shift, 0)
+	end := max(e.end-shift, start)
+	maxOff := lines[len(lines)-1].end - 1
+	first := findLine(lines, min(start, maxOff))
+	last := first
+	if end > start {
+		last = findLine(lines, min(end-1, maxOff))
+	}
+	if consumesLineBreak(lines, last, end, e.text) {
+		last++
+	}
+	return first, last + 1
+}
+
+func countTextLines(text []byte) int {
+	if len(text) == 0 {
+		return 0
+	}
+	count := bytes.Count(text, []byte{'\n'})
+	if text[len(text)-1] != '\n' {
+		count++
+	}
+	return count
+}
+
+func blockLines(src []byte, lines []lineSpan, shift int, b lineBlock) int {
+	base := shift + lines[b.start].start
+	limit := shift + lines[b.end-1].end
+	shifted := make([]edit, len(b.edits))
+	for i, e := range b.edits {
+		shifted[i] = edit{start: max(e.start-base, 0), end: max(e.end-base, 0), text: e.text}
+	}
+	return countTextLines(apply(src[base:limit], shifted))
+}
+
+func splicesOf(src []byte, edits []edit) []snapshot.Splice {
+	if len(edits) == 0 {
+		return nil
+	}
+	trimmed, _ := snapshot.TrimBOM(src)
+	shift := len(src) - len(trimmed)
+	lines := lineSpans(trimmed)
+	if len(lines) == 0 {
+		after, _ := snapshot.TrimBOM(apply(src, edits))
+		return []snapshot.Splice{{Start: 0, End: 0, Inserted: countTextLines(after)}}
+	}
+	var blocks []lineBlock
 	for _, e := range edits {
-		out = append(out, snapshot.Splice{Start: e.start, End: e.end, Inserted: len(e.text)})
+		start, end := editLineRange(lines, shift, e)
+		if len(blocks) > 0 && start < blocks[len(blocks)-1].end {
+			last := &blocks[len(blocks)-1]
+			last.end = max(last.end, end)
+			last.edits = append(last.edits, e)
+			continue
+		}
+		blocks = append(blocks, lineBlock{start: start, end: end, edits: []edit{e}})
+	}
+	out := make([]snapshot.Splice, 0, len(blocks))
+	for _, b := range blocks {
+		out = append(out, snapshot.Splice{
+			Start:    b.start,
+			End:      b.end,
+			Inserted: blockLines(src, lines, shift, b),
+		})
 	}
 	return out
 }

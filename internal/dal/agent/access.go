@@ -58,9 +58,13 @@ func (h *Host) Keywords() []keywords.Keyword { return slices.Clone(h.keywords) }
 
 func (h *Host) Skills(cwd string) ([]prompt.Skill, error) {
 	if h.cfg.Skills == nil {
-		return nil, nil
+		return prompt.LoadSkills(h.Config().Home, cwd)
 	}
 	return h.cfg.Skills(cwd)
+}
+
+func (h *Host) PromptTemplates(cwd string) ([]prompt.Template, error) {
+	return prompt.LoadTemplates(h.Config().Home, cwd)
 }
 
 func (h *Host) MCPStatus(ctx context.Context, cwd string) []MCPServerStatus {

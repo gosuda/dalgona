@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -22,15 +23,17 @@ import (
 type Tool struct {
 	grace    time.Duration
 	killWait time.Duration
+	jobsMu   sync.Mutex
+	jobs     *jobTable
 }
 
-func New() *Tool { return &Tool{grace: 5 * time.Second} }
+func New() *Tool { return &Tool{grace: 5 * time.Second, jobs: newJobTable()} }
 
 func (t *Tool) Spec() tool.Spec {
 	return tool.Spec{
 		Name:        "exec",
-		Description: "Run a non-interactive shell command. Use escalate only after a sandbox denial. Declined calls return their reason so you can change course.",
-		Schema:      jsontext.Value(`{"type":"object","properties":{"command":{"type":"string"},"cwd":{"type":"string"},"timeout_ms":{"type":"integer"},"escalate":{"type":"boolean"},"justification":{"type":"string"}},"required":["command"]}`),
+		Description: "Run a non-interactive shell command, or manage lease-bound background jobs with background/lease_ms/action/job_id. Use escalate only after a sandbox denial. Declined calls return their reason so you can change course.",
+		Schema:      jsontext.Value(`{"type":"object","properties":{"command":{"type":"string"},"cwd":{"type":"string"},"timeout_ms":{"type":"integer"},"escalate":{"type":"boolean"},"justification":{"type":"string"},"background":{"type":"boolean"},"lease_ms":{"type":"integer"},"action":{"type":"string","enum":["start","poll","stop","list"]},"job_id":{"type":"string"}}}`),
 		Keep:        tool.KeepTail,
 	}
 }
@@ -45,11 +48,43 @@ func (t *Tool) Run(ctx context.Context, call tool.Call, env tool.Env) (tool.Resu
 	if env.Runner == nil {
 		return tool.Result{Failure: tool.FailureInternal}, errors.New("exec: runner is required")
 	}
+	if res, handled, bgErr := t.runBackgroundAction(ctx, args); handled {
+		return res, bgErr
+	}
+	spec, err := buildProcessSpec(args, call.ID, env)
+	if err != nil {
+		return tool.Result{}, err
+	}
+	if args.background {
+		return t.startBackground(ctx, env.Runner, spec, args.command, args.lease)
+	}
+	if err := env.Runner.Start(ctx, spec); err != nil {
+		return startFailure(ctx, err)
+	}
+	return t.wait(ctx, env.Runner, spec.ID, args.timeout)
+}
+
+func (t *Tool) runBackgroundAction(ctx context.Context, args arguments) (tool.Result, bool, error) {
+	switch args.action {
+	case "poll":
+		res, err := t.pollBackground(ctx, args)
+		return res, true, err
+	case "stop":
+		res, err := t.stopBackground(ctx, args.jobID)
+		return res, true, err
+	case "list":
+		return t.listBackground(), true, nil
+	default:
+		return tool.Result{}, false, nil
+	}
+}
+
+func buildProcessSpec(args arguments, callID string, env tool.Env) (runner.ProcessSpec, error) {
 	command := args.command
 	if env.Masker != nil {
 		unmasked, unmaskErr := env.Masker.UnmaskStrict(command)
 		if unmaskErr != nil {
-			return tool.Result{}, fmt.Errorf("exec: secret placeholder cannot be restored: %w", unmaskErr)
+			return runner.ProcessSpec{}, fmt.Errorf("exec: secret placeholder cannot be restored: %w", unmaskErr)
 		}
 		command = unmasked
 	}
@@ -59,18 +94,14 @@ func (t *Tool) Run(ctx context.Context, call tool.Call, env tool.Env) (tool.Resu
 	}
 	cwd, err := commandDirectory(args.cwd, env, mode)
 	if err != nil {
-		return tool.Result{}, err
+		return runner.ProcessSpec{}, err
 	}
-	spec := runner.ProcessSpec{
-		ID:      call.ID,
+	return runner.ProcessSpec{
+		ID:      effectiveJobID(args, callID),
 		Argv:    shellArgvFor(env.Runner, command),
 		Dir:     cwd,
 		Sandbox: runner.Sandbox{Mode: mode, WritableRoots: env.Sandbox.WritableRoots, DeniedSockets: env.Sandbox.DeniedSockets},
-	}
-	if err := env.Runner.Start(ctx, spec); err != nil {
-		return startFailure(ctx, err)
-	}
-	return t.wait(ctx, env.Runner, call.ID, args.timeout)
+	}, nil
 }
 
 func startFailure(ctx context.Context, err error) (tool.Result, error) {
@@ -84,10 +115,14 @@ func startFailure(ctx context.Context, err error) (tool.Result, error) {
 }
 
 type arguments struct {
-	command  string
-	cwd      string
-	timeout  time.Duration
-	escalate bool
+	command    string
+	cwd        string
+	timeout    time.Duration
+	escalate   bool
+	background bool
+	lease      time.Duration
+	action     string
+	jobID      string
 }
 
 func parseArgs(raw jsontext.Value) (arguments, error) {
@@ -117,10 +152,27 @@ func parseArgs(raw jsontext.Value) (arguments, error) {
 	if _, err := decoder.ReadToken(); err != nil {
 		return arguments{}, fmt.Errorf("exec: read argument end: %w", err)
 	}
-	if result.command == "" {
-		return arguments{}, errors.New("exec: command is required")
+	if err := validateArgs(result); err != nil {
+		return arguments{}, err
 	}
 	return result, nil
+}
+
+func validateArgs(result arguments) error {
+	switch result.action {
+	case "", "start":
+		if result.command == "" {
+			return errors.New("exec: command is required")
+		}
+	case "poll", "stop":
+		if result.jobID == "" {
+			return fmt.Errorf("exec: %s requires job_id", result.action)
+		}
+	case "list":
+	default:
+		return fmt.Errorf("exec: unknown action %q", result.action)
+	}
+	return nil
 }
 
 func applyArgField(name string, val []byte, result *arguments) error {
@@ -129,6 +181,36 @@ func applyArgField(name string, val []byte, result *arguments) error {
 		return applyExecutionField(name, val, result)
 	case "escalate", "justification":
 		return applyEscalationField(name, val, result)
+	case "background", "lease_ms", "action", "job_id":
+		return applyBackgroundField(name, val, result)
+	}
+	return nil
+}
+
+func applyBackgroundField(name string, val []byte, result *arguments) error {
+	switch name {
+	case "background":
+		flag, err := parseBool(val)
+		if err != nil {
+			return fmt.Errorf("exec: invalid background: %w", err)
+		}
+		result.background = flag
+	case "lease_ms":
+		if err := setLease(result, val); err != nil {
+			return fmt.Errorf("exec: invalid lease_ms: %w", err)
+		}
+	case "action":
+		text, err := stringValue(val)
+		if err != nil {
+			return fmt.Errorf("exec: invalid action: %w", err)
+		}
+		result.action = text
+	case "job_id":
+		text, err := stringValue(val)
+		if err != nil {
+			return fmt.Errorf("exec: invalid job_id: %w", err)
+		}
+		result.jobID = text
 	}
 	return nil
 }

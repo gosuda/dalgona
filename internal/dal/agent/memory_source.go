@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
@@ -66,10 +67,18 @@ type memoryRead struct {
 	content   string
 	err       error
 	requested uint64
+	absent    bool
+}
+
+func FileMemorySource(maxBytes int) MemorySource {
+	return func(_ context.Context, cwd string) (string, error) {
+		content, _, err := prompt.ReadProjectMemory(cwd, maxBytes)
+		return content, err
+	}
 }
 
 func (h *Host) memoryEnabled() bool {
-	return h.cfg.Product != config.ProductDal && h.cfg.MemorySource != nil
+	return h.cfg.Product != config.ProductDal
 }
 
 func (h *Host) RefreshPrompts(cwd string) {
@@ -147,8 +156,13 @@ func (w *worker) readMemory(ctx context.Context) memoryRead {
 	done := make(chan memoryRead, 1)
 	w.t.workers.Go(func() {
 		defer host.refreshes.endRead(w.t.id)
-		content, failure := host.cfg.MemorySource(readCtx, cwd)
-		done <- memoryRead{content: content, err: failure, requested: read.requested}
+		if host.cfg.MemorySource != nil {
+			content, failure := host.cfg.MemorySource(readCtx, cwd)
+			done <- memoryRead{content: content, err: failure, requested: read.requested}
+			return
+		}
+		content, exists, failure := prompt.ReadProjectMemory(cwd, prompt.DefaultProjectMemoryMaxBytes)
+		done <- memoryRead{content: content, err: failure, requested: read.requested, absent: !exists}
 	})
 	select {
 	case result := <-done:

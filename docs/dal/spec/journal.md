@@ -104,6 +104,12 @@ The agent MUST NOT append a compaction whose `tokens_after` is not smaller than 
 
 A compaction whose summary is larger than 64 KiB MUST fail with `compaction: the summary exceeds 64 KiB (<n> bytes)`. `<n>` is the byte count of the summary. This rule applies to automatic, manual, and overflow compaction. An automatic compaction that fails this way MUST fail the turn.
 
+Below 80% context occupancy, the agent MUST make zero summarizer LLM calls. It MAY project an unbounded algebraic block ledger from the active path. The block ledger MUST track read files, modified files, command exit statuses, error signatures, todos, and content-addressed blob references without truncating file lists.
+
+When overflow pruning selects inline tool outputs, the agent MUST persist each pruned output in the content-addressed blob store before appending `context.pruned`. Prompt projection MUST replace each pruned output with a 3-line stub containing the SHA-256 digest, byte count, line count, and first line. The `recall_block` tool MUST verify the SHA-256 digest before returning exact bytes.
+
+Compaction summarization MUST run a single prose pass over only the newly compacted span. The summarizer input MUST NOT re-summarize `<previous-summary>`.
+
 ## Blobs
 
 Blob names MUST contain exactly 64 lowercase SHA-256 hexadecimal characters. `Blob` MUST reject malformed names and report missing blobs.

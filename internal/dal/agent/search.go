@@ -2,10 +2,14 @@ package agent
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/journal"
+	"github.com/gosuda/dalgona/internal/dal/tool"
 )
 
 type ThreadSearch struct {
@@ -25,11 +29,14 @@ type ThreadHit struct {
 }
 
 const (
-	searchSessionCap   = 1000
-	snippetRuneLimit   = 160
-	snippetRuneLead    = 40
-	snippetEllipsis    = "…"
-	minimumSearchRunes = 3
+	searchSessionCap     = 1000
+	snippetRuneLimit     = 160
+	snippetRuneLead      = 40
+	snippetEllipsis      = "…"
+	minimumSearchRunes   = 3
+	threadSearchToolName = "thread_search"
+	threadSearchToolDesc = "Search past conversation threads by keyword query and return matching snippets."
+	threadSearchSchema   = `{"type":"object","properties":{"query":{"type":"string"},"cwd":{"type":"string"},"archived":{"type":"boolean"},"limit":{"type":"integer","minimum":1,"maximum":50},"offset":{"type":"integer","minimum":0}},"required":["query"],"additionalProperties":false}`
 )
 
 func (h *Host) SearchThreads(ctx context.Context, q ThreadSearch) ([]ThreadHit, bool, error) {
@@ -121,4 +128,67 @@ func firstTermRune(flat string, terms []string) int {
 		return -1
 	}
 	return utf8.RuneCountInString(flat[:best])
+}
+
+type threadSearchTool struct {
+	host *Host
+}
+
+type threadSearchArgs struct {
+	Query    string `json:"query"`
+	Cwd      string `json:"cwd"`
+	Archived bool   `json:"archived"`
+	Limit    int    `json:"limit"`
+	Offset   int    `json:"offset"`
+}
+
+func (threadSearchTool) Spec() tool.Spec {
+	return tool.Spec{
+		Name:        threadSearchToolName,
+		Description: threadSearchToolDesc,
+		Schema:      jsontext.Value(threadSearchSchema),
+		Keep:        tool.KeepHead,
+	}
+}
+
+func (threadSearchTool) Class() tool.Class { return tool.ClassRead }
+
+func (s threadSearchTool) Run(ctx context.Context, call tool.Call, _ tool.Env) (tool.Result, error) {
+	var args threadSearchArgs
+	if err := json.Unmarshal(call.Args, &args, json.RejectUnknownMembers(true)); err != nil {
+		return tool.Result{}, fmt.Errorf("thread_search: invalid arguments: %w", err)
+	}
+	query := strings.TrimSpace(args.Query)
+	if query == "" {
+		return tool.Result{}, fmt.Errorf("thread_search: query must not be empty")
+	}
+	limit := args.Limit
+	if limit <= 0 {
+		limit = 10
+	}
+	hits, more, err := s.host.SearchThreads(ctx, ThreadSearch{
+		Text:     query,
+		Cwd:      args.Cwd,
+		Archived: args.Archived,
+		Limit:    limit,
+		Offset:   args.Offset,
+	})
+	if err != nil {
+		return tool.Result{}, err
+	}
+	return tool.Result{Output: []byte(formatThreadHits(hits, more)), OK: true}, nil
+}
+
+func formatThreadHits(hits []ThreadHit, more bool) string {
+	if len(hits) == 0 {
+		return "No matching threads found."
+	}
+	var out strings.Builder
+	for _, hit := range hits {
+		fmt.Fprintf(&out, "- %s (seq %d, %s, matches=%d): %s\n", hit.Info.ID, hit.Seq, hit.Kind, hit.Matches, hit.Snippet)
+	}
+	if more {
+		out.WriteString("(more results available; increase offset)\n")
+	}
+	return strings.TrimRight(out.String(), "\n")
 }

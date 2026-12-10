@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gosuda/dalgona/internal/dal/agent/compact"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -158,7 +157,7 @@ func TestCompactionCutKeepsCallsWithTheirMessage(t *testing.T) {
 		v := randomHistory(random)
 		keep := random.IntN(15000) + 1
 		cv := thread.compactionView(v)
-		cut, ok := compact.Cut(cv.entries, keep, cv.prevIdx)
+		cut, ok := compactCut(cv.entries, keep, cv.prevIdx)
 		if !ok {
 			if cutPossible(cv.entries, keep*4, cv.prevIdx) {
 				t.Fatalf("iteration %d: no cut with keep %d tokens", iteration, keep)
@@ -169,14 +168,14 @@ func TestCompactionCutKeepsCallsWithTheirMessage(t *testing.T) {
 	}
 }
 
-func cutPossible(entries []compact.Entry, target, prev int) bool {
+func cutPossible(entries []compactEntry, target, prev int) bool {
 	tail := 0
 	for i := len(entries) - 1; i > prev; i-- {
 		tail += entries[i].Bytes
 		if tail < target {
 			continue
 		}
-		if entries[i].Kind != compact.UserMessage && entries[i].Kind != compact.AssistantMessage {
+		if entries[i].Kind != compactUserMessage && entries[i].Kind != compactAssistantMessage {
 			continue
 		}
 		if suffixOrphans(entries, i) {
@@ -187,7 +186,7 @@ func cutPossible(entries []compact.Entry, target, prev int) bool {
 	return false
 }
 
-func suffixOrphans(entries []compact.Entry, cut int) bool {
+func suffixOrphans(entries []compactEntry, cut int) bool {
 	issued := make(map[string]struct{})
 	for i := cut; i < len(entries); i++ {
 		for _, id := range entries[i].CallIDs {
@@ -198,7 +197,7 @@ func suffixOrphans(entries []compact.Entry, cut int) bool {
 		if entries[i].CallID == "" {
 			continue
 		}
-		if entries[i].Kind != compact.ToolStarted && entries[i].Kind != compact.ToolCompleted {
+		if entries[i].Kind != compactToolStarted && entries[i].Kind != compactToolCompleted {
 			continue
 		}
 		if _, ok := issued[entries[i].CallID]; !ok {

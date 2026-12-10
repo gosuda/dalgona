@@ -11,6 +11,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
+	"github.com/gosuda/dalgona/internal/dal/tool/webfetch"
 )
 
 var errCeilingUnavailable = errors.New("agent: child tool ceiling unavailable")
@@ -31,12 +32,16 @@ func ceilingOf(set *toolset) ([]string, error) {
 	}
 	names := []string{tool.YieldName}
 	for name, item := range set.byName {
-		if name != asktool.Name && name != taskName && name != tool.YieldName && item.Class() != tool.ClassAgent {
+		if !isParentOnlyTool(name) && name != tool.YieldName && item.Class() != tool.ClassAgent {
 			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
 	return names, nil
+}
+
+func isParentOnlyTool(name string) bool {
+	return name == asktool.Name || name == taskName || name == recallBlockToolName || name == threadSearchToolName || name == webfetch.SearchName
 }
 
 func (t *Thread) confine(ctx context.Context, tools []tool.Tool) ([]tool.Tool, error) {

@@ -28,6 +28,8 @@ The tool MUST refuse two targets that overlap. The refusal MUST name the file an
 
 The tool MUST splice replacement bytes as written. The tool MUST NOT convert line endings.
 
+The tool MUST record 0-based half-open line-indexed splices after stripping an optional UTF-8 BOM. Overlapping or same-line edits MUST coalesce into strictly non-overlapping line blocks so snapshot spans resolve across rewrites.
+
 ## Refusals
 
 A refused call MUST NOT write any file.

@@ -28,14 +28,17 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
+	"github.com/gosuda/dalgona/internal/dal/tool/webfetch"
 )
 
 const (
-	loopGuardLimit   = 4
-	loopGuardMessage = "repeated call: this exact call already ran 4 times; change approach"
-	skipInterrupted  = "the turn was interrupted"
-	skipRestarted    = "the host restarted before this call ran"
-	steerDeclineNote = "declined: interrupted by user steer"
+	loopGuardLimit    = 4
+	loopGuardMessage  = "repeated call: this exact call already ran 4 times; change approach"
+	stagnationLimit   = 3
+	stagnationMessage = "stagnation circuit breaker: this tool failed 3 consecutive times with the same error; change approach"
+	skipInterrupted   = "the turn was interrupted"
+	skipRestarted     = "the host restarted before this call ran"
+	steerDeclineNote  = "declined: interrupted by user steer"
 )
 
 var instructionsPath = regexp.MustCompile(`<instructions path="([^"]*)">`)
@@ -339,15 +342,33 @@ func (w *worker) prepare(ctx context.Context, call event.ToolCall, requestID str
 	if fail != "" {
 		return nil, w.declineCall(ctx, call, requestID, decline(by, "invalid arguments for "+call.Name+": "+fail))
 	}
-	repeated, err := w.repeated(ctx, call.Name, args)
+	guardReason, err := w.loopGuardReason(ctx, call.Name, args)
 	if err != nil {
 		return nil, err
 	}
-	if repeated {
-		return nil, w.declineCall(ctx, call, requestID, decline("rule:loop-guard", loopGuardMessage))
+	if guardReason != "" {
+		return nil, w.declineCall(ctx, call, requestID, decline("rule:loop-guard", guardReason))
 	}
 	p := &prepared{call: call, tool: item, class: item.Class(), args: args, repairs: repairs}
 	return w.admit(ctx, p, requestID)
+}
+
+func (w *worker) loopGuardReason(ctx context.Context, name string, args jsontext.Value) (string, error) {
+	repeated, err := w.repeated(ctx, name, args)
+	if err != nil {
+		return "", err
+	}
+	if repeated {
+		return loopGuardMessage, nil
+	}
+	stagnated, err := w.stagnated(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	if stagnated {
+		return stagnationMessage, nil
+	}
+	return "", nil
 }
 
 func (w *worker) admit(ctx context.Context, p *prepared, requestID string) (*prepared, error) {
@@ -1166,6 +1187,69 @@ func (s *guardScan) exceeded() bool {
 	return s.count >= loopGuardLimit
 }
 
+func (w *worker) stagnated(ctx context.Context, name string) (bool, error) {
+	v, err := w.t.view(ctx)
+	if err != nil {
+		return false, err
+	}
+	return toolStagnated(event.ActivePath(v.records), name), nil
+}
+
+type stagnationScan struct {
+	name      string
+	wantSig   string
+	streak    int
+	completed map[string]event.ToolCompleted
+}
+
+func toolStagnated(path []event.Seqd, name string) bool {
+	scan := stagnationScan{name: name, completed: make(map[string]event.ToolCompleted)}
+	for i := len(path) - 1; i >= 0; i-- {
+		stop, tripped := scan.observe(path[i].Event)
+		if tripped {
+			return true
+		}
+		if stop {
+			return false
+		}
+	}
+	return false
+}
+
+func (s *stagnationScan) observe(item event.Event) (bool, bool) {
+	switch value := item.(type) {
+	case event.UserMessage:
+		return true, false
+	case event.ToolCompleted:
+		s.completed[value.CallID] = value
+		return false, false
+	case event.ToolStarted:
+		return s.observeStarted(value)
+	default:
+		return false, false
+	}
+}
+
+func (s *stagnationScan) observeStarted(start event.ToolStarted) (bool, bool) {
+	done, ok := s.completed[start.CallID]
+	if !ok {
+		return false, false
+	}
+	if done.OK {
+		return start.Tool == s.name || start.Class == classString(tool.ClassEdit) || start.Class == classString(tool.ClassExec), false
+	}
+	if start.Tool != s.name {
+		return false, false
+	}
+	sig := normalizeErrorSignature(done.Output)
+	if sig == "" || (s.wantSig != "" && sig != s.wantSig) {
+		return true, false
+	}
+	s.wantSig = sig
+	s.streak++
+	return false, s.streak >= stagnationLimit
+}
+
 func callKey(name string, args jsontext.Value) string {
 	canonical := jsontext.Value(bytes.Clone(args))
 	if err := canonical.Canonicalize(); err != nil {
@@ -1229,4 +1313,22 @@ func (h *Host) masker() tool.Masker {
 		return identityMasker{}
 	}
 	return h.cfg.Auth
+}
+
+func (t *Thread) registerBuiltinTools(tools []tool.Tool) []tool.Tool {
+	present := make(map[string]struct{}, len(tools))
+	for _, item := range tools {
+		present[item.Spec().Name] = struct{}{}
+	}
+	builtins := []tool.Tool{
+		recallBlockTool{thread: t},
+		threadSearchTool{host: t.host},
+		webfetch.NewSearch(),
+	}
+	for _, item := range builtins {
+		if _, ok := present[item.Spec().Name]; !ok {
+			tools = append(tools, item)
+		}
+	}
+	return tools
 }

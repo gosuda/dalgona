@@ -1,7 +1,9 @@
 package rewrite
 
 import (
+	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
@@ -43,15 +45,66 @@ func TestGroupMatchesRefusesRepeatedName(t *testing.T) {
 }
 
 func TestApplyAndSplicesOf(t *testing.T) {
+	src := []byte("abc")
 	edits := []edit{
 		{start: 0, end: 1, text: []byte("X")},
 		{start: 2, end: 3, text: []byte("YY")},
 	}
-	if got := string(apply([]byte("abc"), edits)); got != "XbYY" {
+	if got := string(apply(src, edits)); got != "XbYY" {
 		t.Fatalf("apply = %q, want %q", got, "XbYY")
 	}
-	want := []snapshot.Splice{{Start: 0, End: 1, Inserted: 1}, {Start: 2, End: 3, Inserted: 2}}
-	if got := splicesOf(edits); !reflect.DeepEqual(got, want) {
+	want := []snapshot.Splice{{Start: 0, End: 1, Inserted: 1}}
+	if got := splicesOf(src, edits); !reflect.DeepEqual(got, want) {
 		t.Fatalf("splicesOf = %v, want %v", got, want)
+	}
+}
+
+func TestSplicesOfBOMAndLineMerge(t *testing.T) {
+	src := append([]byte{0xef, 0xbb, 0xbf}, []byte("alpha\nbeta\ngamma\n")...)
+	shift := 3
+	edits := []edit{{start: shift + 5, end: shift + 6, text: []byte(" ")}}
+	got := splicesOf(src, edits)
+	want := []snapshot.Splice{{Start: 0, End: 2, Inserted: 1}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("splicesOf(BOM+merge) = %v, want %v", got, want)
+	}
+	post := apply(src, edits)
+	store := snapshot.New()
+	ref := store.Put("a.go", src, []snapshot.Range{{Start: 1, End: 3}})
+	store.Record("a.go", src, post, got)
+	mapped, err := store.ResolveSpan(ref, "a.go", post, snapshot.Span{Start: 2, End: 3})
+	if err != nil || mapped != (snapshot.Span{Start: 1, End: 2}) {
+		t.Fatalf("ResolveSpan = (%+v, %v), want ({1 2}, nil)", mapped, err)
+	}
+}
+
+func TestSplicesOfMultiLineRewriteResolvesSpan(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("package demo\n\n")
+	for i := 1; i <= 28; i++ {
+		fmt.Fprintf(&b, "func f%02d() int { return %d }\n", i, i)
+	}
+	src := []byte(b.String())
+	idx1 := strings.Index(b.String(), "func f03() int { return 3 }")
+	idx2 := strings.Index(b.String(), "func f10() int { return 10 }")
+	edits := []edit{
+		{start: idx1, end: idx1 + len("func f03() int { return 3 }"), text: []byte("func f03() int {\n\tx := 3\n\treturn x\n}")},
+		{start: idx2, end: idx2 + len("func f10() int { return 10 }"), text: []byte("func f10() int {\n\treturn 100\n}")},
+	}
+	post := apply(src, edits)
+	splices := splicesOf(src, edits)
+	want := []snapshot.Splice{
+		{Start: 4, End: 5, Inserted: 4},
+		{Start: 11, End: 12, Inserted: 3},
+	}
+	if !reflect.DeepEqual(splices, want) {
+		t.Fatalf("splicesOf(30-line) = %v, want %v", splices, want)
+	}
+	store := snapshot.New()
+	ref := store.Put("demo.go", src, []snapshot.Range{{Start: 1, End: 30}})
+	store.Record("demo.go", src, post, splices)
+	mapped, err := store.ResolveSpan(ref, "demo.go", post, snapshot.Span{Start: 25, End: 28})
+	if err != nil || mapped != (snapshot.Span{Start: 30, End: 33}) {
+		t.Fatalf("ResolveSpan(25..28) = (%+v, %v), want ({30 33}, nil)", mapped, err)
 	}
 }

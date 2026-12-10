@@ -7,7 +7,6 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/gosuda/dalgona/internal/dal/agent/compact"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 )
@@ -21,7 +20,7 @@ func (a *actor) establishBase(ctx context.Context) error {
 		return err
 	}
 	window := a.t.host.promptWindow(pathSettings(a.t.created, a.records).Model)
-	if len(base)/4 >= window-compact.Reserve(window) {
+	if len(base)/4 >= window-compactReserve(window) {
 		return errors.New("agent: system prompt exceeds context window")
 	}
 	_, err = a.append(ctx, event.PromptBase{Generation: 1, Content: base})
@@ -46,16 +45,22 @@ func (a *actor) bindContext(ctx context.Context, turnID string) (requestContext,
 }
 
 func (a *actor) acceptMemory(ctx context.Context, read memoryRead) {
-	host := a.t.host
 	if errors.Is(read.err, errMemoryBusy) {
 		return
 	}
-	defer host.refreshes.serve(a.t.id, read.requested)
+	defer a.t.host.refreshes.serve(a.t.id, read.requested)
 	if read.err != nil {
 		a.memoryNotice(read.err.Error())
 		return
 	}
-	content, err := host.mask(read.content)
+	if read.absent {
+		return
+	}
+	a.applyMemoryContent(ctx, read.content)
+}
+
+func (a *actor) applyMemoryContent(ctx context.Context, raw string) {
+	content, err := a.t.host.mask(raw)
 	if err != nil {
 		a.memoryNotice(err.Error())
 		return

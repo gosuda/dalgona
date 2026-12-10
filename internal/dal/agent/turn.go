@@ -39,6 +39,8 @@ type worker struct {
 	recovering     bool
 	reviewed       bool
 	reviewFailures int
+	gateAttempts   int
+	gatePassed     bool
 	requestContext requestContext
 }
 
@@ -171,31 +173,54 @@ func (w *worker) loop(ctx context.Context) outcome {
 			return failedOutcome(ctx, err)
 		}
 		if !needsModel(messages) {
-			if waited {
-				return outcome{status: statusCompleted, head: v.head()}
+			done, nextWaited, out := w.finishIdleStep(ctx, v, waited)
+			if done {
+				return out
 			}
-			waited = w.closeReply(ctx, v)
+			waited = nextWaited
 			continue
 		}
 		waited = false
-		err = w.step(ctx, v, messages)
-		if errors.Is(err, errYielded) {
-			return outcome{status: statusCompleted, final: true}
-		}
-		if err != nil {
-			w.captureModelFailure(ctx, err)
-			return failedOutcome(ctx, err)
+		if done, out := w.runModelStep(ctx, v, messages); done {
+			return out
 		}
 	}
 }
 
-func (w *worker) closeReply(ctx context.Context, v view) bool {
+func (w *worker) finishIdleStep(ctx context.Context, v view, waited bool) (bool, bool, outcome) {
+	if waited {
+		return true, true, outcome{status: statusCompleted, head: v.head()}
+	}
+	closed, gateErr := w.closeReply(ctx, v)
+	if gateErr != nil {
+		return true, false, failedOutcome(ctx, gateErr)
+	}
+	return false, closed, outcome{}
+}
+
+func (w *worker) runModelStep(ctx context.Context, v view, messages []model.Message) (bool, outcome) {
+	err := w.step(ctx, v, messages)
+	if errors.Is(err, errYielded) {
+		return true, outcome{status: statusCompleted, final: true}
+	}
+	if err != nil {
+		w.captureModelFailure(ctx, err)
+		return true, failedOutcome(ctx, err)
+	}
+	return false, outcome{}
+}
+
+func (w *worker) closeReply(ctx context.Context, v view) (bool, error) {
 	resume, head := w.turnReview(ctx, v)
 	if resume {
-		return false
+		return false, nil
+	}
+	gateResume, err := w.verifyGate(ctx)
+	if err != nil || gateResume {
+		return false, err
 	}
 	w.boundary(ctx, BoundaryAgentEnd, head)
-	return true
+	return true, nil
 }
 
 func (w *worker) context(ctx context.Context) (view, []model.Message, error) {
@@ -228,6 +253,7 @@ func (w *worker) consumeInBandCancel(ctx context.Context) {
 
 func (w *worker) step(ctx context.Context, v view, messages []model.Message) error {
 	defer w.consumeInBandCancel(ctx)
+	w.gatePassed = false
 	compacted, err := w.autoCompact(ctx, v)
 	if err != nil || compacted {
 		return err
