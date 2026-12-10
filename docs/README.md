@@ -120,7 +120,7 @@ Each decision file states its Invariant, Scope, and Enforcement. It MAY end with
 - [Edit review](dal/decisions/edit-review.md): optional review of edit diffs without approval authority.
 - [Ask tool](dal/decisions/ask-tool.md): model questions answered by the user through the client wire.
 - [llmstub test support](dal/decisions/llmstub-test-support.md): scripted chat-completions server for tests and live sessions.
-- [Public packages](dal/decisions/public-packages.md): the model packages and llmstub that dalbang imports, their boundaries, and no forwarders.
+- [Public packages](dal/decisions/public-packages.md): the model packages and llmstub, public for dalbang, their boundaries, and no forwarders.
 - [Search index](dal/decisions/search-index.md): the grep index, its trust rule, and its rejected engines.
 - [RPC file search](dal/decisions/rpc-file-search.md): workspace file listing through search tool walker.
 - [RPC thread search](dal/decisions/rpc-thread-search.md): thread text search through the journal mirror index.
