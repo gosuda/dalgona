@@ -1,0 +1,494 @@
+package app
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/auth"
+	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
+	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/tool"
+)
+
+type countingSideEffectTool struct {
+	runs *atomic.Int32
+}
+
+func (c countingSideEffectTool) Spec() tool.Spec {
+	return tool.Spec{
+		Name:        "side_effect_probe",
+		Description: "Records one external side effect",
+		Schema:      jsontext.Value(`{"type":"object","properties":{"label":{"type":"string"}}}`),
+	}
+}
+
+func (countingSideEffectTool) Class() tool.Class { return tool.ClassEdit }
+
+func (c countingSideEffectTool) Run(context.Context, tool.Call, tool.Env) (tool.Result, error) {
+	c.runs.Add(1)
+	return tool.Result{Output: []byte(`"effect-recorded"`), OK: true}, nil
+}
+
+func TestNegativeControl1_MidStreamFailureNeverSwitchesModelsOrReplaysSideEffects(t *testing.T) {
+	clearProviderKeys(t)
+	var primaryHits, fallbackHits, sideEffects atomic.Int32
+	primarySrv := newPostDeltaDropServer(t, &primaryHits)
+	fallbackSrv := newSimpleResponseServer(t, "m2", "illegal-fallback", &fallbackHits)
+
+	host, cwd := newFallbackTestHost(t, primarySrv.URL, fallbackSrv.URL, &sideEffects)
+	seedSlots(host.Auth(), "primary", "sk-prim-slot-1", "sk-prim-slot-2")
+	seedSlots(host.Auth(), "fallback", "sk-fb-slot-1")
+
+	records := runSingleTurn(t, host, cwd, "primary/m1", "trigger tool then drop")
+	assertNegativeControl1Outcome(t, records, primaryHits.Load(), fallbackHits.Load(), sideEffects.Load())
+}
+
+func newPostDeltaDropServer(t *testing.T, hits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"m1"}]}`)
+		case "/responses":
+			hit := hits.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			if hit == 1 {
+				_, _ = io.WriteString(w, ""+
+					"data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call-se-1\",\"name\":\"side_effect_probe\"}}\n\n"+
+					"data: {\"type\":\"response.function_call_arguments.delta\",\"output_index\":0,\"delta\":\"{\\\"label\\\":\\\"once\\\"}\"}\n\n"+
+					"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"call-se-1\",\"name\":\"side_effect_probe\",\"arguments\":\"{\\\"label\\\":\\\"once\\\"}\"}}\n\n"+
+					"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+				return
+			}
+			_, _ = io.WriteString(w, ""+
+				"data: {\"type\":\"response.output_text.delta\",\"delta\":\"partial-before-drop\"}\n\n"+
+				"data: {\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"code\":429,\"message\":\"mid-stream drop\"}}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newSimpleResponseServer(t *testing.T, modelID, delta string, hits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"`+modelID+`"}]}`)
+		case "/responses":
+			hits.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\""+delta+"\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func assertNegativeControl1Outcome(t *testing.T, records []event.Seqd, primaryHits, fallbackHits, sideEffects int32) {
+	t.Helper()
+	completed := lastTurnCompleted(t, records)
+	if completed.Status != "failed" {
+		t.Fatalf("post-delta turn status = %q, want failed", completed.Status)
+	}
+	if primaryHits != 2 {
+		t.Fatalf("primary /responses hits = %d, want 2 (1 tool step + 1 failed post-delta step, 0 slot rotations)", primaryHits)
+	}
+	if fallbackHits != 0 {
+		t.Fatalf("fallback /responses hits = %d, want 0 after post-delta failure", fallbackHits)
+	}
+	if sideEffects != 1 {
+		t.Fatalf("side_effect_probe runs = %d, want 1 (0 replays)", sideEffects)
+	}
+}
+
+func TestPreDeltaFallbackRotates401429529402ExpiredCleanly(t *testing.T) {
+	clearProviderKeys(t)
+	var mu sync.Mutex
+	var seenAuth []string
+	var fallbackHits atomic.Int32
+
+	primarySrv := newPreDeltaFailureServer(t, &mu, &seenAuth)
+	fallbackSrv := newSimpleResponseServer(t, "m2", "recovered cleanly", &fallbackHits)
+
+	host, cwd := newFallbackTestHost(t, primarySrv.URL, fallbackSrv.URL, nil)
+	seedSlots(host.Auth(), "primary", "sk-slot-401", "sk-slot-429", "sk-slot-529", "sk-slot-402", "sk-slot-expired")
+	seedSlots(host.Auth(), "fallback", "sk-fb-good")
+
+	records := runSingleTurn(t, host, cwd, "primary/m1", "pre-delta failover")
+	assertPreDeltaFailoverOutcome(t, records, fallbackHits.Load(), &mu, &seenAuth)
+}
+
+var preDeltaStatusByAuth = map[string]struct {
+	code int
+	body string
+}{
+	"Bearer sk-slot-401":     {http.StatusUnauthorized, `{"error":{"type":"authentication_error","message":"unauthorized"}}`},
+	"Bearer sk-slot-429":     {http.StatusTooManyRequests, `{"error":{"type":"rate_limit_error","message":"rate limited"}}`},
+	"Bearer sk-slot-529":     {529, `{"error":{"type":"overloaded_error","message":"overloaded"}}`},
+	"Bearer sk-slot-402":     {http.StatusPaymentRequired, `{"error":{"code":"insufficient_quota","message":"quota exhausted"}}`},
+	"Bearer sk-slot-expired": {http.StatusForbidden, `{"error":{"code":"subscription_expired","message":"plan expired"}}`},
+}
+
+func newPreDeltaFailureServer(t *testing.T, mu *sync.Mutex, seenAuth *[]string) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"m1"}]}`)
+		case "/responses":
+			header := r.Header.Get("Authorization")
+			mu.Lock()
+			*seenAuth = append(*seenAuth, header)
+			mu.Unlock()
+			if reply, ok := preDeltaStatusByAuth[header]; ok {
+				http.Error(w, reply.body, reply.code)
+				return
+			}
+			http.Error(w, "unexpected auth "+header, http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func assertPreDeltaFailoverOutcome(t *testing.T, records []event.Seqd, fallbackHits int32, mu *sync.Mutex, seenAuth *[]string) {
+	t.Helper()
+	completed := lastTurnCompleted(t, records)
+	if completed.Status != "completed" {
+		t.Fatalf("pre-delta turn status = %q (%s), want completed", completed.Status, completed.Error)
+	}
+	if fallbackHits != 1 {
+		t.Fatalf("fallback hits = %d, want 1", fallbackHits)
+	}
+	mu.Lock()
+	gotAuth := append([]string(nil), (*seenAuth)...)
+	mu.Unlock()
+	if len(gotAuth) != 5 {
+		t.Fatalf("primary tried %d slots (%v), want 5 slots once each", len(gotAuth), gotAuth)
+	}
+	if text := lastAssistantText(records); text != "recovered cleanly" {
+		t.Fatalf("assistant text = %q, want %q", text, "recovered cleanly")
+	}
+}
+
+func seedSlots(store *auth.Store, provider string, keys ...string) {
+	for _, key := range keys {
+		_ = store.AddSlot(provider, auth.Credential{Type: "api_key", Key: key})
+	}
+}
+
+func runSingleTurn(t *testing.T, host *agent.Host, cwd, modelID, prompt string) []event.Seqd {
+	t.Helper()
+	thread, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: cwd, Model: modelID, Approval: config.ApprovalYolo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := thread.Subscribe()
+	defer thread.Unsubscribe(updates)
+	if submitErr := thread.Submit(t.Context(), agent.Input{Text: prompt}); submitErr != nil {
+		t.Fatal(submitErr)
+	}
+	awaitTurnCompleted(t, updates)
+	records, _, err := thread.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return records
+}
+
+func TestAppFallback401OAuthRefreshesOnceAndEnforcesReserve(t *testing.T) {
+	clearProviderKeys(t)
+	var refreshCount, primaryHits, fallbackHits atomic.Int32
+	oauthSrv := newMockOAuthRefreshServer(t, &refreshCount)
+	apiSrv := newReserveTestAPIServer(t, &primaryHits, &fallbackHits)
+	quotaSrv := newReserveTestQuotaServer(t)
+
+	reg := buildReserveTestRegistry(t, oauthSrv.URL, apiSrv.URL, quotaSrv.URL)
+	subText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-res", "subagent"), "openai", "m1")
+	if subText != "from-fallback" || primaryHits.Load() != 0 || fallbackHits.Load() != 1 {
+		t.Fatalf("subagent reserve: text=%q primary=%d fallback=%d, want from-fallback with 0 primary hits", subText, primaryHits.Load(), fallbackHits.Load())
+	}
+	userText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-res", "default"), "openai", "m1")
+	if userText != "from-primary" || refreshCount.Load() != 1 {
+		t.Fatalf("user turn 401 refresh: text=%q refreshes=%d, want from-primary and 1 refresh", userText, refreshCount.Load())
+	}
+}
+
+func newMockOAuthRefreshServer(t *testing.T, refreshCount *atomic.Int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		refreshCount.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"refreshed-tok","refresh_token":"ref-2","expires_in":3600}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newReserveTestAPIServer(t *testing.T, primaryHits, fallbackHits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/primary/responses":
+			primaryHits.Add(1)
+			if r.Header.Get("Authorization") == "Bearer stale-tok" {
+				http.Error(w, `{"error":"unauthorized"}`, http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"from-primary\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+		case "/fallback/responses":
+			fallbackHits.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"from-fallback\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newReserveTestQuotaServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/primary" {
+			_, _ = io.WriteString(w, `{"used":92,"limit":100}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"used":20,"limit":100}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func buildReserveTestRegistry(t *testing.T, oauthURL, apiURL, quotaURL string) *model.Registry {
+	t.Helper()
+	home := t.TempDir()
+	store := loadStore(t, home)
+	_ = store.AddSlot("openai", auth.Credential{Type: "oauth", Access: "stale-tok", Refresh: "ref-1", AccountID: "acct-1"})
+	_ = store.AddSlot("google", auth.Credential{Type: "api_key", Key: "sk-google-ok"})
+	lookup := func(id string) (oauth.Provider, bool) {
+		if id == "openai" {
+			return oauth.Provider{ID: "openai", TokenURL: oauthURL}, true
+		}
+		return oauth.ProviderByID(id)
+	}
+	creds := newCredentials(store, config.ProductDal, nil, lookup)
+	creds.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{
+		Store: store,
+		Endpoints: map[string]string{
+			"openai": quotaURL + "/primary",
+			"google": quotaURL + "/fallback",
+		},
+	})
+	_ = creds.quotas.FetchAll(t.Context(), []string{"openai", "google"}, true)
+	cfg := config.Config{
+		Home:               home,
+		Preset:             "res",
+		UsageReservePct:    10,
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"openai": {Wire: config.WireOpenAIResponses, BaseURL: apiURL + "/primary"},
+			"google": {Wire: config.WireOpenAIResponses, BaseURL: apiURL + "/fallback"},
+		},
+		Presets: map[string]config.PresetSpec{
+			"res": {Name: "res", Default: "openai/m1", Fallbacks: []string{"google/m2"}},
+		},
+	}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}
+
+func collectStreamText(t *testing.T, reg *model.Registry, ctx context.Context, provider, modelName string) string {
+	t.Helper()
+	stream, err := reg.Stream(ctx, provider, model.Request{Model: modelName, Messages: []model.Message{{Role: "user", Text: "hi"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	for ev := range stream.Events() {
+		switch e := ev.(type) {
+		case model.TextDelta:
+			out.WriteString(e.Text)
+		case model.Error:
+			t.Fatalf("unexpected stream error: %v", e.Err)
+		}
+	}
+	return out.String()
+}
+
+func newFallbackTestHost(t *testing.T, primaryURL, fallbackURL string, sideEffects *atomic.Int32) (*agent.Host, string) {
+	t.Helper()
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("DAL_HOME", home)
+	body := `
+preset = "resilience"
+tool_mode = "normal"
+
+[presets.resilience]
+default = "primary/m1"
+fallbacks = ["fallback/m2"]
+
+[providers.primary]
+wire = "openai-responses"
+base_url = "` + primaryURL + `"
+
+[providers.fallback]
+wire = "openai-responses"
+base_url = "` + fallbackURL + `"
+`
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{Product: config.ProductDal, Cwd: cwd}
+	if sideEffects != nil {
+		opts.Batteries = func(context.Context, Base) (Batteries, error) {
+			return Batteries{
+				Tools: func(context.Context, string) []tool.Tool {
+					return []tool.Tool{countingSideEffectTool{runs: sideEffects}}
+				},
+			}, nil
+		}
+	}
+	host, closeHost, err := NewHost(t.Context(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := closeHost(); closeErr != nil {
+			t.Errorf("close host: %v", closeErr)
+		}
+	})
+	return host, cwd
+}
+
+func lastTurnCompleted(t *testing.T, records []event.Seqd) event.TurnCompleted {
+	t.Helper()
+	for i := len(records) - 1; i >= 0; i-- {
+		if done, ok := records[i].Event.(event.TurnCompleted); ok {
+			return done
+		}
+	}
+	t.Fatal("no TurnCompleted event recorded")
+	return event.TurnCompleted{}
+}
+
+func lastAssistantText(records []event.Seqd) string {
+	for i := len(records) - 1; i >= 0; i-- {
+		if msg, ok := records[i].Event.(event.AssistantMessage); ok {
+			return msg.Text
+		}
+	}
+	return ""
+}
+
+func TestAppFallbackUsesRoleSpecificPresetFallbacks(t *testing.T) {
+	clearProviderKeys(t)
+	srv := newRoleFallbackAPIServer(t)
+	reg := buildRoleFallbackRegistry(t, srv.URL)
+
+	slowText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-role", "slow"), "primary", "m1")
+	if slowText != "slow-fb" {
+		t.Fatalf("slow role fallback text = %q, want slow-fb", slowText)
+	}
+	smolText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-role", "smol"), "primary", "m1")
+	if smolText != "smol-fb" {
+		t.Fatalf("smol role fallback text = %q, want smol-fb", smolText)
+	}
+	defText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-role", "default"), "primary", "m1")
+	if defText != "default-fb" {
+		t.Fatalf("default role fallback text = %q, want default-fb", defText)
+	}
+}
+
+func newRoleFallbackAPIServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	replies := map[string]string{
+		"/defaultfb/responses": "default-fb",
+		"/slowfb/responses":    "slow-fb",
+		"/smolfb/responses":    "smol-fb",
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/primary/responses" {
+			http.Error(w, `{"error":{"type":"rate_limit_error","message":"limit"}}`, http.StatusTooManyRequests)
+			return
+		}
+		delta, ok := replies[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\""+delta+"\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func buildRoleFallbackRegistry(t *testing.T, baseURL string) *model.Registry {
+	t.Helper()
+	home := t.TempDir()
+	store := loadStore(t, home)
+	for _, prov := range []string{"primary", "defaultfb", "slowfb", "smolfb"} {
+		_ = store.AddSlot(prov, auth.Credential{Type: "api_key", Key: "sk-" + prov})
+	}
+	creds := newCredentials(store, config.ProductDal, nil)
+	cfg := config.Config{
+		Home:               home,
+		Preset:             "roles",
+		UsageReservePct:    10,
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"primary":   {Wire: config.WireOpenAIResponses, BaseURL: baseURL + "/primary"},
+			"defaultfb": {Wire: config.WireOpenAIResponses, BaseURL: baseURL + "/defaultfb"},
+			"slowfb":    {Wire: config.WireOpenAIResponses, BaseURL: baseURL + "/slowfb"},
+			"smolfb":    {Wire: config.WireOpenAIResponses, BaseURL: baseURL + "/smolfb"},
+		},
+		Presets: map[string]config.PresetSpec{
+			"roles": {
+				Name:    "roles",
+				Default: "primary/m1",
+				Roles: map[string]config.PresetRoleSpec{
+					"default": {Model: "primary/m1", Fallbacks: []string{"defaultfb/m-def"}},
+					"slow":    {Model: "primary/m1", Fallbacks: []string{"slowfb/m-slow"}},
+					"smol":    {Model: "primary/m1", Fallbacks: []string{"smolfb/m-smol"}},
+				},
+			},
+		},
+	}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reg
+}

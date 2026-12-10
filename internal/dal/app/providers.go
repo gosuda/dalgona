@@ -20,12 +20,14 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
+	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/model/antigravity"
 	"github.com/gosuda/dalgona/internal/dal/model/chatgpt"
 	"github.com/gosuda/dalgona/internal/dal/model/copilot"
 	"github.com/gosuda/dalgona/internal/dal/model/cursor"
 	"github.com/gosuda/dalgona/internal/dal/model/devin"
+	"github.com/gosuda/dalgona/internal/dal/model/fallback"
 	"github.com/gosuda/dalgona/internal/dal/model/google"
 	"github.com/gosuda/dalgona/internal/dal/model/zai"
 )
@@ -35,8 +37,12 @@ type credentials struct {
 	product   config.Product
 	log       *slog.Logger
 	providers func(string) (oauth.Provider, bool)
+	quotas    *auth.QuotaFetcher
+	onNotice  func(string)
 	mu        sync.Mutex
 	sources   map[string]*sourceEntry
+	pool      *pool.Pool
+	router    *fallback.Router
 }
 
 type sourceEntry struct {
@@ -63,8 +69,29 @@ func newCredentials(store *auth.Store, product config.Product, logger *slog.Logg
 	}
 	return &credentials{
 		store: store, product: cmp.Or(product, config.ProductDalgona), log: cmp.Or(logger, slog.Default()),
-		providers: lookup, sources: make(map[string]*sourceEntry),
+		providers: lookup, quotas: auth.NewQuotaFetcher(auth.QuotaOptions{Store: store}), sources: make(map[string]*sourceEntry),
 	}
+}
+
+func (c *credentials) ensureRouter(cfg config.Config) *fallback.Router {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.router != nil {
+		return c.router
+	}
+	var remaining func(string, string) (int, bool)
+	if c.quotas != nil {
+		remaining = c.quotas.CachedRemainingPct
+	}
+	c.pool = pool.New(pool.Options{
+		Store:          c.store,
+		Lookup:         c.providers,
+		ReservePct:     cfg.UsageReservePct,
+		DisableReserve: cfg.UsageReservePct == 0,
+		RemainingPct:   remaining,
+	})
+	c.router = fallback.NewRouter(c.pool)
+	return c.router
 }
 
 func (c *credentials) stored(ctx context.Context, provider, env string) (auth.Credential, error) {
@@ -287,7 +314,11 @@ func (c *credentials) build(cfg config.Config, onRetry agent.RetryFunc, override
 	registry := model.NewRegistry()
 	var errs []error
 	for _, id := range slices.Sorted(maps.Keys(providers)) {
-		provider := wrapModelOverrides(providers[id], overrides[id])
+		provider := providers[id]
+		if override.key == "" {
+			provider = wrapFallbackProvider(provider, id, cfg, c, retry)
+		}
+		provider = wrapModelOverrides(provider, overrides[id])
 		if id != override.provider && !c.usable(id, envs[id]) {
 			provider = unlisted{Provider: provider, id: id, log: c.log}
 		}

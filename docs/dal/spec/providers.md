@@ -218,4 +218,16 @@ Anthropic streams MUST handle `content_block_start` events with type `fallback`.
 
 When switching to a different wire or model, the router MUST clamp requested effort to the target model's ceiling. Cross-wire projection MUST leave the caller's journal slice unmodified. It MUST strip foreign reasoning signatures and redacted thinking blocks when changing wire families. It MUST biject tool-call and tool-result ids onto `[a-zA-Z0-9_-]{1,64}` without collisions.
 
-The router MUST honor `cooldown-expiry` as the default revert mode and MAY disable revert with `never`. Fallback MUST NOT switch accounts, providers, or models after any stream delta emits. Post-delta failures MUST return terminal errors immediately.
+The router MUST honor `cooldown-expiry` as the default revert mode and MAY disable revert with `never`. Fallback MUST NOT switch accounts, providers, or models after any stream delta emits. Post-delta failures MUST return terminal errors immediately and MUST NOT replay side effects.
+
+Tier 1 and Tier 2 fallback selection MUST enforce `usage_reserve_pct` (default `10`). Subagents and background roles MUST skip slots whose cached remaining quota is at or below the reserve slice. Interactive user turns MUST stay prioritized and MAY consume the reserve slice.
+
+## Provider quota fetchers and spend ledger
+
+`internal/dal/auth` MUST provide 24 non-blocking provider quota fetchers. The first twelve cover `anthropic`, `antigravity`, `cerebras`, `chatgpt`, `chutes`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `groq`, and `kimi`. The next twelve cover `minimax`, `mistral`, `moonshot`, `muse-code`, `nanogpt`, `openai`, `openrouter`, `synthetic`, `together`, `venice`, `xai`, and `zai`.
+
+Each quota fetcher MUST cache snapshots for 60 seconds unless a caller requests a forced refresh. Concurrent callers for the same provider slot MUST share one upstream request. Batch reads MUST fan out concurrently and enforce a per-request timeout of at most 3 seconds. Quota requests MUST NOT follow redirects.
+
+Network failures, timeouts, auth refusals, missing credentials, and unexpected schemas MUST degrade that row to status `unavailable`. A failed quota fetch MUST NOT fail `/usage` or block active turns. Quota requests MUST send `User-Agent: dalgona` and documented protocol headers only, with zero identity or tool-attestation spoofing.
+
+The spend ledger in `internal/dal/app` MUST aggregate journal `assistant.message` token usage by provider, model, and thread. Spend pricing MUST use `config.ModelPrice` overrides before built-in model prices. USD totals MUST use exact integer micro-USD arithmetic formatted to four decimal places.

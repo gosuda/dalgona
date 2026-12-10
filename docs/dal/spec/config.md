@@ -215,3 +215,66 @@ Workspace trust MUST persist as the top-level `mcp_trusted_workspaces` list of w
 ```toml
 mcp_trusted_workspaces = ["/work/repo"]
 ```
+
+## Presets, reserve, memory, and LSP
+
+Both products MUST provide three built-in three-role presets named `Balanced`, `Deep`, and `Light`. Each preset maps the `default`, `slow`, and `smol` roles against authenticated providers. The top-level `preset` key selects the active preset name. The `--preset` flag MUST override the file value. An unknown preset name MUST fail configuration loading.
+
+Custom presets MAY be defined under `[presets.<name>]` tables. Each preset name MUST start with a letter and use 1 to 32 letters, digits, underscores, or hyphens.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `default` | `""` | Primary model id in `provider/model` form |
+| `slow` | `""` | Deep reasoning model id in `provider/model` form |
+| `smol` | `""` | Fast utility model id in `provider/model` form |
+| `effort` | `""` | Default reasoning effort level |
+| `fallbacks` | `[]` | Ordered fallback model ids in `provider/model` form |
+| `roles` | `{}` | Optional per-role `default`, `slow`, and `smol` overrides |
+
+Each per-role entry inside `roles` MAY set `model`, `effort`, and `fallbacks`. Model ids MUST use `provider/model` form. Effort values MUST be `low`, `medium`, `high`, `xhigh`, or `max`.
+
+The top-level `usage_reserve_pct` key sets the quota percentage reserved for interactive user turns over subagents. Its default MUST be `10`. Values outside `0` to `100` MUST fail configuration loading. A value of `0` disables the subagent reserve.
+
+```toml
+preset = "review"
+usage_reserve_pct = 10
+
+[presets.review]
+default = "anthropic/claude-opus-5-5"
+slow = "anthropic/claude-fable-5-1"
+smol = "anthropic/claude-haiku-5-5"
+effort = "high"
+fallbacks = ["openai/gpt-6.1-sol"]
+```
+
+The `[memory]` table configures project memory loading in both products.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | Enable project memory loading |
+| `max_bytes` | `65536` | Maximum memory size in bytes |
+
+`[memory].max_bytes` MUST be a positive integer. Zero or negative values MUST fail configuration loading with the file and line.
+
+```toml
+[memory]
+enabled = true
+max_bytes = 65536
+```
+
+The `[lsp]` table configures opt-in language server diagnostics.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `enabled` | `false` | Enable read-only language server diagnostics |
+| `servers` | `{}` | Map of language server definitions by name |
+
+Each server name inside `servers` MUST use 1 to 32 lowercase letters, digits, underscores, or hyphens. Each server entry MUST set a nonempty `command` and MAY set `args`, `languages`, `root_markers`, and `env`.
+
+```toml
+[lsp]
+enabled = false
+servers = { gopls = { command = "gopls", args = ["serve"], languages = ["go"] } }
+```
+
+Command flags MUST accept `--preset`, `--gate`, and `--worktree`. The `export` subcommand MUST accept `--format markdown` (default) or `--format json` and one thread id.

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 
@@ -38,6 +39,14 @@ func (env CLIEnv) headless(ctx context.Context, f cliFlags) int {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return env.exit(ctxErr)
 	}
+	cwd, err := env.prepareHeadless(ctx, &flags)
+	if err != nil {
+		return env.exit(err)
+	}
+	return env.runHeadlessSession(ctx, flags, cwd)
+}
+
+func (env CLIEnv) runHeadlessSession(ctx context.Context, flags cliFlags, cwd string) int {
 	session, err := env.connect(ctx)
 	if err != nil {
 		return env.exit(err)
@@ -46,7 +55,7 @@ func (env CLIEnv) headless(ctx context.Context, f cliFlags) int {
 	if flags.json {
 		session.book.lines.enable(env.Stdout)
 	}
-	opened, err := session.open(ctx, flags)
+	opened, err := session.open(ctx, flags, cwd)
 	if err != nil {
 		return env.exit(err)
 	}
@@ -54,7 +63,37 @@ func (env CLIEnv) headless(ctx context.Context, f cliFlags) int {
 	if err != nil {
 		return env.exit(err)
 	}
-	return env.report(&session.book.lines, opened.id, result)
+	code := env.report(&session.book.lines, opened.id, result)
+	if code == 0 && flags.gate != "" {
+		if gateErr := runGateCommand(ctx, cwd, flags.gate, env.Stderr); gateErr != nil {
+			return env.exit(gateErr)
+		}
+	}
+	return code
+}
+
+func (env CLIEnv) prepareHeadless(ctx context.Context, f *cliFlags) (string, error) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	if f.preset != "" {
+		presetModel, err := resolveCLIPresetModel(env.Product, env.Home, cwd, f.preset)
+		if err != nil {
+			return "", err
+		}
+		if f.model == "" {
+			f.model = presetModel
+		}
+	}
+	if f.worktree {
+		wtCwd, err := prepareWorktree(ctx, cwd)
+		if err != nil {
+			return "", err
+		}
+		return wtCwd, nil
+	}
+	return cwd, nil
 }
 
 func (s *cliSession) settle(ctx context.Context, opened openedThread, prompt string) (turnResult, error) {

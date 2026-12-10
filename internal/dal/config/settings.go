@@ -75,6 +75,8 @@ type settingSetter func(c *Config, value any) error
 
 var settingSetters = map[string]settingSetter{
 	"model":               textSetting("model", nil, func(c *Config, v string) { c.Model = v }),
+	"preset":              textSetting("preset", nil, func(c *Config, v string) { c.Preset = v }),
+	"usage_reserve_pct":   reservePctSetting,
 	"reasoning":           textSetting("reasoning", reasoningOptions, func(c *Config, v string) { c.Reasoning = Reasoning(v) }),
 	"approval":            textSetting("approval", optionsOf("approval"), func(c *Config, v string) { c.Approval = Approval(v) }),
 	"sandbox":             textSetting("sandbox", sandboxOptions, func(c *Config, v string) { c.Sandbox = SandboxMode(v) }),
@@ -95,6 +97,18 @@ var statusHideSetting settingSetter = func(c *Config, value any) error {
 		return err
 	}
 	c.StatusHide = slices.Clone(ids)
+	return nil
+}
+
+var reservePctSetting settingSetter = func(c *Config, value any) error {
+	pct, ok := value.(int)
+	if !ok {
+		return errors.New("usage_reserve_pct must be an integer")
+	}
+	if pct < 0 || pct > 100 {
+		return errors.New("usage_reserve_pct must be between 0 and 100")
+	}
+	c.UsageReservePct = pct
 	return nil
 }
 
@@ -143,6 +157,8 @@ func (c Config) With(edits ...SettingEdit) (Config, error) {
 
 var settingGetters = map[string]func(Config) any{
 	"model":               func(c Config) any { return c.Model },
+	"preset":              func(c Config) any { return c.Preset },
+	"usage_reserve_pct":   func(c Config) any { return c.UsageReservePct },
 	"reasoning":           func(c Config) any { return string(c.Reasoning) },
 	"approval":            func(c Config) any { return string(c.Approval) },
 	"sandbox":             func(c Config) any { return string(c.Sandbox) },

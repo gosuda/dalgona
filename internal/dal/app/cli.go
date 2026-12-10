@@ -58,6 +58,9 @@ type TUIOptions struct {
 	ThreadID       string
 	Latest         bool
 	Model          string
+	Preset         string
+	Gate           string
+	Worktree       bool
 	Approval       string
 	Sandbox        string
 	Cwd            string
@@ -73,6 +76,9 @@ type cliFlags struct {
 	resume   string
 	latest   bool
 	model    string
+	preset   string
+	gate     string
+	worktree bool
 	approval string
 	sandbox  string
 	dir      string
@@ -83,15 +89,8 @@ var errUsage = errors.New("usage")
 const loginCancelTimeout = 5 * time.Second
 
 func RunCLI(ctx context.Context, env CLIEnv, args []string) int {
-	if len(args) > 0 {
-		switch args[0] {
-		case "login":
-			return env.exit(env.login(ctx, args[1:]))
-		case "logout":
-			return env.exit(env.logout(ctx, args[1:]))
-		case "models":
-			return env.exit(env.models(ctx))
-		}
+	if code, handled := env.runSubcommand(ctx, args); handled {
+		return code
 	}
 	f, err := env.parse(args)
 	if err != nil {
@@ -106,6 +105,24 @@ func RunCLI(ctx context.Context, env CLIEnv, args []string) int {
 		return env.headless(ctx, f)
 	}
 	return env.exit(env.interactive(ctx, f))
+}
+
+func (env CLIEnv) runSubcommand(ctx context.Context, args []string) (int, bool) {
+	if len(args) == 0 {
+		return 0, false
+	}
+	switch args[0] {
+	case "login":
+		return env.exit(env.login(ctx, args[1:])), true
+	case "logout":
+		return env.exit(env.logout(ctx, args[1:])), true
+	case "models":
+		return env.exit(env.models(ctx)), true
+	case "export":
+		return env.exit(env.export(ctx, args[1:])), true
+	default:
+		return 0, false
+	}
 }
 
 func (env CLIEnv) exit(err error) int {
@@ -131,6 +148,9 @@ func (env CLIEnv) parse(args []string) (cliFlags, error) {
 	fs.StringVar(&f.resume, "resume", "", "resume thread `id`")
 	fs.BoolVar(&f.latest, "c", false, "continue the latest thread")
 	fs.StringVar(&f.model, "m", "", "model `id` for a new thread")
+	fs.StringVar(&f.preset, "preset", "", "preset `name` for a new thread")
+	fs.StringVar(&f.gate, "gate", "", "post-turn verification `command`")
+	fs.BoolVar(&f.worktree, "worktree", false, "run in an isolated git worktree")
 	fs.StringVar(&f.approval, "approval", "", "approval mode: auto, ask, or yolo")
 	fs.StringVar(&f.sandbox, "sandbox", "", "sandbox mode: workspace-write or off")
 	fs.StringVar(&f.dir, "C", "", "run in `dir`")
@@ -538,7 +558,8 @@ func (env CLIEnv) interactive(ctx context.Context, f cliFlags) error {
 	}
 	return env.TUI(ctx, TUIOptions{
 		OnStatus: env.OnStatus, OnChildSpawned: env.OnChildSpawned, Stdin: env.Stdin, Stdout: env.Stdout,
-		ThreadID: f.resume, Latest: f.latest, Model: f.model, Approval: f.approval, Sandbox: f.sandbox, Cwd: cwd, ExplicitCwd: f.dir != "",
+		ThreadID: f.resume, Latest: f.latest, Model: f.model, Preset: f.preset, Gate: f.gate, Worktree: f.worktree,
+		Approval: f.approval, Sandbox: f.sandbox, Cwd: cwd, ExplicitCwd: f.dir != "",
 	})
 }
 
@@ -636,7 +657,7 @@ type openedThread struct {
 	last   *turnResult
 }
 
-func (s *cliSession) open(ctx context.Context, f cliFlags) (openedThread, error) {
+func (s *cliSession) open(ctx context.Context, f cliFlags, cwd string) (openedThread, error) {
 	id := f.resume
 	if f.latest {
 		latest, err := s.latest(ctx)
@@ -646,13 +667,9 @@ func (s *cliSession) open(ctx context.Context, f cliFlags) (openedThread, error)
 		id = latest
 	}
 	if id == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return openedThread{}, err
-		}
 		var started rpc.ThreadStartResponse
 		params := rpc.ThreadStartParams{Model: f.model, ApprovalPolicy: approvalPolicy(f.approval), Sandbox: sandboxName(f.sandbox), Cwd: cwd}
-		err = s.client.Call(ctx, "thread/start", params, &started)
+		err := s.client.Call(ctx, "thread/start", params, &started)
 		s.book.lines.watch(started.Thread.ID)
 		return openedThread{id: started.Thread.ID}, err
 	}
