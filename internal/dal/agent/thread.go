@@ -149,7 +149,7 @@ func (h *Host) openLocked(ctx context.Context, loaded loadedSession, overrides O
 		output: outputRelay{ch: make(chan Update, outputBuffer)},
 	}
 	if err := t.prepare(ctx, loaded, overrides); err != nil {
-		return nil, errors.Join(err, t.release())
+		return nil, errors.Join(cancellationCause(ctx, err), t.release())
 	}
 	h.hostStateMu.Lock()
 	if h.closed {
@@ -173,7 +173,7 @@ func (h *Host) openLocked(ctx context.Context, loaded loadedSession, overrides O
 	err := a.resumeOpenTurn(ctx)
 	go a.loop()
 	if err != nil {
-		return nil, errors.Join(err, t.Close())
+		return nil, errors.Join(cancellationCause(ctx, err), t.Close())
 	}
 	return t, nil
 }
@@ -560,7 +560,7 @@ func ask[T any](ctx context.Context, t *Thread, fn func(*actor) T) (T, error) {
 	case <-t.stopped:
 		return zero, ErrClosed
 	case <-ctx.Done():
-		return zero, ctx.Err()
+		return zero, context.Cause(ctx)
 	}
 }
 
@@ -626,7 +626,7 @@ func (a *actor) append(ctx context.Context, events ...event.Event) (uint64, erro
 	}
 	if err != nil {
 		a.captureJournalFailure(ctx, err)
-		return a.head(), err
+		return a.head(), cancellationCause(ctx, err)
 	}
 	a.damage = fmt.Errorf("agent: append to %s: journal head %d after appending %d events at %d", a.t.id, last, len(events), a.head())
 	a.captureJournalFailure(ctx, a.damage)
