@@ -533,13 +533,34 @@ func assertStartupRawBytes(t *testing.T, raw string) {
 }
 
 func hasWelcomeLine(text, wsName string) bool {
-	for line := range strings.SplitSeq(text, "\n") {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "dal ") && strings.Contains(trimmed, "·") && strings.Contains(trimmed, wsName) {
+		if !strings.HasPrefix(trimmed, "dal ") {
+			continue
+		}
+		joined := joinWelcomeContinuation(lines[i:])
+		if strings.Contains(joined, "·") && strings.Contains(joined, wsName) {
 			return true
 		}
 	}
 	return false
+}
+
+func joinWelcomeContinuation(lines []string) string {
+	var b strings.Builder
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if i > 0 && isWelcomeStop(trimmed) {
+			break
+		}
+		b.WriteString(trimmed)
+	}
+	return b.String()
+}
+
+func isWelcomeStop(trimmed string) bool {
+	return trimmed == "" || strings.HasPrefix(trimmed, "started ") || strings.HasPrefix(trimmed, "─────")
 }
 
 func findHairlineRow(s *ptySession, cols, rows int) int {
