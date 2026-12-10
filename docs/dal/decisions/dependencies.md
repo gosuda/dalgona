@@ -42,7 +42,7 @@ This section lists the modules that `go.mod` requires directly, and the four too
 |github.com/charmbracelet/colorprofile|v0.4.3|2026-03-09|TUI colour removal below TrueColor, and the `NO_COLOR` rule.|none|
 |github.com/charmbracelet/x/term|v0.2.2|2025-10-31|terminal detection in TUI anchor output and in the interface entry point|none|
 |charm.land/cvt|v1.0.0|2026-12-04|test-only terminal emulator for the print and TUI tests, Apache-2.0 licence.|none|
-|github.com/odvcencio/gotreesitter|v0.59.0|2026-12-01|syntax package for the symbols, definition, syntax and rewrite modes, with 23 grammars. Licence MIT, per `LICENSE` at v0.59.0. Decision in `docs/dal/decisions/syntax-package.md`.|none|
+|github.com/odvcencio/gotreesitter|v0.59.0|2026-12-01|syntax package for the symbols, definition, syntax and rewrite modes, with 23 grammars. Licence MIT, per `LICENSE` at v0.59.0. Decision in `docs/dal/decisions/syntax-package.md`. Re-grounded on 2026-12-11 from `https://proxy.golang.org/github.com/odvcencio/gotreesitter/@latest` (`v0.59.0`, `2026-12-01T19:06:33Z`) and GitHub releases (`v1.0.0-rc.1` and `v1.0.0-rc.2` pre-releases dropped). OSV and GitHub security advisories at `v0.59.0` returned no vulnerability.|none|
 |github.com/coder/websocket|v1.8.16|2026-12-04|websocket|none|
 |github.com/cockroachdb/pebble/v2|v2.1.7|2026-11-17|journal mirror, pure Go|none|
 |github.com/coreequip/mermaidascii|v0.3.1|2026-11-09|mermaid fences render as text art in the TUI, a Go port of the beautiful-mermaid ASCII renderer. MIT licence.|none|

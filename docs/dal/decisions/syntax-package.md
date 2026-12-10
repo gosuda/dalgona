@@ -138,6 +138,22 @@ Setext headings give no symbol on gotreesitter v0.57.0. Observed on 2026-11-12 w
 - The row `(setext_heading heading_content: (paragraph) @name) @definition.section` avoids the conflict and gives `Heading text` at rows 8 to 10. Its span is the heading and its underline, so `definition` would print no body. It is not used. A Markdown heading's span MUST include the body of the heading, so that `definition` can print it.
 - `docs/dal/spec/search.md`, Symbols and syntax, states that setext headings give no symbol.
 
+## Grounded version set (2026-12-11)
+
+Grounded on 2026-12-11 from live release channels, support-window records, and exact-version advisory checks. Pre-release candidates are dropped in favor of the latest stable release.
+
+|Entry|Pinned version|Track|Released|End of support|Release channel|Support window source|LTS vs latest|Prior pin or floor and disposition|Maintenance context|API pattern consulted|Exact-version security applicability|
+|---|---|---|---|---|---|---|---|---|---|---|---|
+|`github.com/odvcencio/gotreesitter`|`v0.59.0`|Latest stable (no LTS track)|2026-12-01 (`2026-12-01T19:06:33Z` proxy, `2026-12-01T19:56:34Z` GitHub commit `8c3ce0473e00`)|Unconfirmed (`HTTP 404` at `https://endoflife.date/api/v1/products/gotreesitter/` on 2026-12-11; upstream publishes rolling stable tags)|`https://proxy.golang.org/github.com/odvcencio/gotreesitter/@latest` and `https://github.com/odvcencio/gotreesitter/releases/tag/v0.59.0`|`https://endoflife.date/api/v1/products/gotreesitter/` (`HTTP 404` on 2026-12-11)|No upstream LTS track exists; latest stable `v0.59.0` selected and pre-releases dropped|Exact repo pin `v0.59.0` in `go.mod` (upstream floor `go 1.22.0` satisfied by `go 1.27.0` and `go1.27.5`); kept because `v0.59.0` equals latest stable on 2026-12-11|Unarchived active repository (`archived: false`, `disabled: false`, MIT licence, 602 stars, 60 forks, pushed `2026-12-10T11:24:38Z` via `https://api.github.com/repos/odvcencio/gotreesitter`); pure-Go cgo-free runtime with 206 of 206 built-in grammars certified on `ccore` (tree-sitter C 0.27.1 parity)|`https://raw.githubusercontent.com/odvcencio/gotreesitter/v0.59.0/README.md`: `ccore` is default across all 206 grammars with no API call changes; import standalone `grammars/<lang>` packages (never the aggregate `grammars` package), construct parsers with `NewParser` + `SetParseWorkLimits`, outline via `NewOutliner` + `WithOutlineOwnerRules`, diff syntax trees via `DiffChangedRanges(oldTree, newTree)`, and release every tree with `Tree.Release()`|Zero affecting advisories at `v0.59.0`: `https://api.github.com/repos/odvcencio/gotreesitter/security-advisories` returned `[]` and `POST https://api.osv.dev/v1/querybatch` for `github.com/odvcencio/gotreesitter@v0.59.0` returned `{}` (positive control `golang.org/x/text@v0.3.0` returned `GO-2020-0015` and 7 sibling advisories)|
+|Go toolchain (`go.mod` baseline)|`go1.27.5` (`go 1.27.0` floor)|Latest stable (`isLts: false`)|2026-12-08|Active (`isMaintained: true`, `isEol: false`, `eolFrom: null`)|`https://go.dev/dl/?mode=json` and `https://go.dev/doc/go1.27`|`https://endoflife.date/api/v1/products/go/` (`HTTP 200` on 2026-12-11)|No LTS track; latest stable `1.27.5` selected|Exact toolchain pin `go1.27.5` in `go.mod`; kept at latest stable|Official Go 1.27 release track (`1.27` and `1.26` maintained; `1.25` reached EOL `2026-08-19`)|`encoding/json/jsontext`, `encoding/json/v2`, `testing/synctest`|Zero advisories at `stdlib@1.27.5` via `POST https://api.osv.dev/v1/querybatch` on 2026-12-11|
+
+### Dropped candidates
+
+|Candidate|Released|Status|Replacement|Reason|
+|---|---|---|---|---|
+|`github.com/odvcencio/gotreesitter v1.0.0-rc.2`|2026-12-03|Pre-release (`prerelease: true` at `https://github.com/odvcencio/gotreesitter/releases/tag/v1.0.0-rc.2`)|`github.com/odvcencio/gotreesitter v0.59.0`|Release candidate pre-release; excluded by Go proxy `@latest` and project pin policy|
+|`github.com/odvcencio/gotreesitter v1.0.0-rc.1`|2026-12-03|Pre-release (`prerelease: true` at `https://github.com/odvcencio/gotreesitter/releases/tag/v1.0.0-rc.1`)|`github.com/odvcencio/gotreesitter v0.59.0`|Release candidate pre-release; excluded by Go proxy `@latest` and project pin policy|
+
 ## Rejected alternatives
 
 - A wrapper that returns trees and nodes. It lost because each caller would then repeat the parser setup, the time limit and the release rule, and the library import would spread across packages.
