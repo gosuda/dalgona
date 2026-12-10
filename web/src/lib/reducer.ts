@@ -50,6 +50,93 @@ export function emptyTranscript(threadId: string | null): TranscriptState {
 		childThreadIds: [],
 		turnStartedAtMs: null,
 		turnReview: null,
+		consecutiveVerificationFailures: 0,
+		lastTurnVerified: false,
+		lastOutcomeTurnId: null,
+	};
+}
+
+function hasFailedCommand(
+	items: readonly TranscriptItem[],
+	turnId: string,
+): boolean {
+	return items.some(
+		(entry) =>
+			entry.turnId === turnId &&
+			entry.kind === "commandExecution" &&
+			(entry.status === "failed" ||
+				(entry.exitCode !== null && entry.exitCode !== 0)),
+	);
+}
+
+function hasPassedCommand(
+	items: readonly TranscriptItem[],
+	turnId: string,
+): boolean {
+	return items.some(
+		(entry) =>
+			entry.turnId === turnId &&
+			entry.kind === "commandExecution" &&
+			entry.status === "completed" &&
+			entry.exitCode === 0,
+	);
+}
+
+function reviewFailed(review: EditReview | null): boolean {
+	return review?.verdict === "error" || review?.verdict === "flagged";
+}
+
+interface TurnVerificationOutcome {
+	readonly consecutiveVerificationFailures: number;
+	readonly lastTurnVerified: boolean;
+	readonly lastOutcomeTurnId: string | null;
+}
+
+function applyTurnOutcome(
+	state: Pick<
+		TranscriptState,
+		| "items"
+		| "consecutiveVerificationFailures"
+		| "lastTurnVerified"
+		| "lastOutcomeTurnId"
+	>,
+	turnId: string,
+	status: TurnStatus,
+	review: EditReview | null,
+): TurnVerificationOutcome {
+	if (status === "inProgress") {
+		return {
+			consecutiveVerificationFailures: state.consecutiveVerificationFailures,
+			lastTurnVerified: false,
+			lastOutcomeTurnId: state.lastOutcomeTurnId,
+		};
+	}
+	if (status === "interrupted") {
+		return {
+			consecutiveVerificationFailures: state.consecutiveVerificationFailures,
+			lastTurnVerified: false,
+			lastOutcomeTurnId: turnId,
+		};
+	}
+	const alreadyCounted = state.lastOutcomeTurnId === turnId;
+	if (
+		status === "failed" ||
+		hasFailedCommand(state.items, turnId) ||
+		reviewFailed(review)
+	) {
+		return {
+			consecutiveVerificationFailures: alreadyCounted
+				? state.consecutiveVerificationFailures
+				: state.consecutiveVerificationFailures + 1,
+			lastTurnVerified: false,
+			lastOutcomeTurnId: turnId,
+		};
+	}
+	return {
+		consecutiveVerificationFailures: 0,
+		lastTurnVerified:
+			hasPassedCommand(state.items, turnId) || review?.verdict === "clean",
+		lastOutcomeTurnId: turnId,
 	};
 }
 
@@ -62,14 +149,38 @@ export function transcriptForThread(
 	let turnStatus: TurnStatus | null = null;
 	let error: string | null = null;
 	let turnStartedAtMs: number | null = null;
+	let outcome: TurnVerificationOutcome = {
+		consecutiveVerificationFailures: 0,
+		lastTurnVerified: false,
+		lastOutcomeTurnId: null,
+	};
 	for (const turn of thread.turns) {
 		turnId = turn.id;
 		turnStatus = turn.status;
 		turnStartedAtMs = turn.startedAtMs ?? null;
 		error = turn.error;
+		const placed: TranscriptItem[] = [];
+		let compacted = false;
 		for (const item of turn.items) {
-			items.push(placedItem(item, turn.id));
+			const entry = placedItem(item, turn.id);
+			if (entry.kind === "contextCompaction") compacted = true;
+			items.push(entry);
+			placed.push(entry);
 		}
+		if (compacted) {
+			outcome = {
+				consecutiveVerificationFailures: 0,
+				lastTurnVerified: false,
+				lastOutcomeTurnId: turn.id,
+			};
+			continue;
+		}
+		outcome = applyTurnOutcome(
+			{ ...outcome, items: placed },
+			turn.id,
+			turn.status,
+			null,
+		);
 	}
 	const preserved: readonly string[] = knownChildren[thread.summary.id] ?? [];
 	return {
@@ -82,6 +193,7 @@ export function transcriptForThread(
 		childThreadIds: [...preserved],
 		turnStartedAtMs,
 		turnReview: null,
+		...outcome,
 	};
 }
 
@@ -310,12 +422,24 @@ export function reduceNotification(
 					turnStart(state, notification.turn.id),
 				turnReview:
 					state.turnId === notification.turn.id ? state.turnReview : null,
+				lastTurnVerified:
+					notification.turn.status === "inProgress"
+						? false
+						: state.lastTurnVerified,
 			};
 		}
 		case "turnCompleted": {
 			if (!sameThread(state, notification.threadId)) {
 				return state;
 			}
+			const review =
+				state.turnId === notification.turn.id ? state.turnReview : null;
+			const outcome = applyTurnOutcome(
+				state,
+				notification.turn.id,
+				notification.turn.status,
+				review,
+			);
 			return {
 				...state,
 				turnId: notification.turn.id,
@@ -325,12 +449,14 @@ export function reduceNotification(
 				turnStartedAtMs:
 					notification.turn.startedAtMs ??
 					turnStart(state, notification.turn.id),
+				...outcome,
 			};
 		}
 		case "itemStarted": {
 			if (!sameThread(state, notification.threadId)) {
 				return state;
 			}
+			const compacted = notification.item.kind === "contextCompaction";
 			return {
 				...withItems(
 					state,
@@ -341,12 +467,17 @@ export function reduceNotification(
 				),
 				turnId: notification.turnId,
 				turnStartedAtMs: turnStart(state, notification.turnId),
+				consecutiveVerificationFailures: compacted
+					? 0
+					: state.consecutiveVerificationFailures,
+				lastTurnVerified: compacted ? false : state.lastTurnVerified,
 			};
 		}
 		case "itemCompleted": {
 			if (!sameThread(state, notification.threadId)) {
 				return state;
 			}
+			const compacted = notification.item.kind === "contextCompaction";
 			return {
 				...withItems(
 					state,
@@ -357,6 +488,10 @@ export function reduceNotification(
 				),
 				turnId: notification.turnId,
 				turnStartedAtMs: turnStart(state, notification.turnId),
+				consecutiveVerificationFailures: compacted
+					? 0
+					: state.consecutiveVerificationFailures,
+				lastTurnVerified: compacted ? false : state.lastTurnVerified,
 			};
 		}
 		case "delta": {
@@ -373,12 +508,26 @@ export function reduceNotification(
 			if (!sameThread(state, notification.threadId)) {
 				return state;
 			}
+			const outcome = notification.willRetry
+				? {
+						consecutiveVerificationFailures:
+							state.consecutiveVerificationFailures,
+						lastTurnVerified: state.lastTurnVerified,
+						lastOutcomeTurnId: state.lastOutcomeTurnId,
+					}
+				: applyTurnOutcome(
+						state,
+						notification.turnId,
+						"failed",
+						state.turnReview,
+					);
 			return {
 				...state,
 				turnId: notification.turnId,
 				turnStartedAtMs: turnStart(state, notification.turnId),
 				turnStatus: notification.willRetry ? state.turnStatus : "failed",
 				error: notification.message,
+				...outcome,
 			};
 		}
 		case "toolJudged": {
@@ -399,7 +548,37 @@ export function reduceNotification(
 			) {
 				return state;
 			}
-			return { ...state, turnReview: notification.review };
+			const base: TranscriptState = {
+				...state,
+				turnReview: notification.review,
+			};
+			if (state.turnStatus !== "completed") {
+				return base;
+			}
+			const failed =
+				hasFailedCommand(state.items, notification.turnId) ||
+				reviewFailed(notification.review);
+			if (failed) {
+				const alreadyFailed =
+					hasFailedCommand(state.items, notification.turnId) ||
+					reviewFailed(state.turnReview);
+				return {
+					...base,
+					consecutiveVerificationFailures: alreadyFailed
+						? state.consecutiveVerificationFailures
+						: state.consecutiveVerificationFailures + 1,
+					lastTurnVerified: false,
+					lastOutcomeTurnId: notification.turnId,
+				};
+			}
+			return {
+				...base,
+				consecutiveVerificationFailures: 0,
+				lastTurnVerified:
+					hasPassedCommand(state.items, notification.turnId) ||
+					notification.review.verdict === "clean",
+				lastOutcomeTurnId: notification.turnId,
+			};
 		}
 		default:
 			return state;
@@ -557,20 +736,198 @@ export function dropSentFollowup(queue: readonly string[]): readonly string[] {
 	return queue.slice(1);
 }
 
-export interface ScrollSnapshot {
-	readonly count: number;
-	readonly lastId: string | null;
+export type ScrollFollowMode = "following" | "scrolledBack";
+
+export interface ScrollFollowState {
+	readonly mode: ScrollFollowMode;
+	readonly disengagedByUpwardInput: boolean;
+	readonly lastScrollTop: number;
+	readonly unseen: number;
 }
 
-export function shouldAutoScrollForUpdate(
-	running: boolean,
-	previous: ScrollSnapshot,
-	next: ScrollSnapshot,
-): boolean {
-	if (!running) {
-		return true;
+export const SCROLL_BOTTOM_THRESHOLD_PX: number = 32;
+export const SCROLL_FLOOR_TOLERANCE_PX: number = 2;
+
+export function initialScrollFollow(): ScrollFollowState {
+	return {
+		mode: "following",
+		disengagedByUpwardInput: false,
+		lastScrollTop: 0,
+		unseen: 0,
+	};
+}
+
+export function onScrollUpIntent(
+	state: ScrollFollowState,
+	scrollTop: number,
+	hasOverflow: boolean,
+): ScrollFollowState {
+	if (!hasOverflow) {
+		return state;
 	}
-	return previous.count !== next.count || previous.lastId !== next.lastId;
+	return {
+		mode: "scrolledBack",
+		disengagedByUpwardInput: true,
+		lastScrollTop: scrollTop,
+		unseen: state.unseen,
+	};
+}
+
+export function onScrollPosition(
+	state: ScrollFollowState,
+	scrollTop: number,
+	distanceFromEnd: number,
+	thresholdPx: number = SCROLL_BOTTOM_THRESHOLD_PX,
+): ScrollFollowState {
+	if (state.disengagedByUpwardInput) {
+		if (distanceFromEnd >= thresholdPx) {
+			return {
+				mode: "scrolledBack",
+				disengagedByUpwardInput: false,
+				lastScrollTop: scrollTop,
+				unseen: state.unseen,
+			};
+		}
+		if (
+			distanceFromEnd <= SCROLL_FLOOR_TOLERANCE_PX &&
+			scrollTop > state.lastScrollTop
+		) {
+			return {
+				mode: "following",
+				disengagedByUpwardInput: false,
+				lastScrollTop: scrollTop,
+				unseen: 0,
+			};
+		}
+		return {
+			mode: "scrolledBack",
+			disengagedByUpwardInput: true,
+			lastScrollTop: Math.min(state.lastScrollTop, scrollTop),
+			unseen: state.unseen,
+		};
+	}
+	if (distanceFromEnd < thresholdPx) {
+		return {
+			mode: "following",
+			disengagedByUpwardInput: false,
+			lastScrollTop: scrollTop,
+			unseen: 0,
+		};
+	}
+	return {
+		mode: "scrolledBack",
+		disengagedByUpwardInput: false,
+		lastScrollTop: scrollTop,
+		unseen: state.unseen,
+	};
+}
+
+export function onTranscriptItemsAdded(
+	state: ScrollFollowState,
+	addedCount: number,
+	reengage: boolean = false,
+): ScrollFollowState {
+	if (reengage) {
+		return {
+			mode: "following",
+			disengagedByUpwardInput: false,
+			lastScrollTop: state.lastScrollTop,
+			unseen: 0,
+		};
+	}
+	if (state.mode === "following") {
+		return state;
+	}
+	return {
+		...state,
+		unseen: state.unseen + Math.max(0, addedCount),
+	};
+}
+
+export function onJumpToLatest(scrollTop: number): ScrollFollowState {
+	return {
+		mode: "following",
+		disengagedByUpwardInput: false,
+		lastScrollTop: scrollTop,
+		unseen: 0,
+	};
+}
+
+export function shouldFollowResize(
+	state: ScrollFollowState,
+	threadOpen: boolean,
+): boolean {
+	return threadOpen && state.mode === "following";
+}
+
+export type CandyState = "intact" | "hairline-crack" | "stamped-clean";
+
+export interface CandyStatus {
+	readonly state: CandyState;
+	readonly label: string;
+}
+
+export const CANDY_CONTEXT_STRAIN_PCT: number = 85;
+export const CANDY_FAILURE_STRAIN_COUNT: number = 3;
+
+export function deriveCandyStatus(
+	transcript: Pick<
+		TranscriptState,
+		"turnStatus" | "consecutiveVerificationFailures" | "lastTurnVerified"
+	>,
+	contextPct: number | null,
+): CandyStatus {
+	if (contextPct !== null && contextPct >= CANDY_CONTEXT_STRAIN_PCT) {
+		return { state: "hairline-crack", label: "High context · 85%+" };
+	}
+	if (
+		transcript.consecutiveVerificationFailures >= CANDY_FAILURE_STRAIN_COUNT
+	) {
+		return {
+			state: "hairline-crack",
+			label: `Stuck · ${transcript.consecutiveVerificationFailures} fails`,
+		};
+	}
+	if (transcript.turnStatus !== "inProgress" && transcript.lastTurnVerified) {
+		return { state: "stamped-clean", label: "Verified" };
+	}
+	return { state: "intact", label: "Ready" };
+}
+
+export interface VisualViewportSnapshot {
+	readonly height: number;
+	readonly offsetTop: number;
+}
+
+export interface VisualViewportMetrics {
+	readonly height: string;
+	readonly bottomOffset: string;
+}
+
+export function computeVisualViewportMetrics(
+	innerHeight: number,
+	viewport: VisualViewportSnapshot | null | undefined,
+): VisualViewportMetrics {
+	if (
+		viewport === null ||
+		viewport === undefined ||
+		!Number.isFinite(viewport.height) ||
+		viewport.height <= 0
+	) {
+		return { height: "100dvh", bottomOffset: "0px" };
+	}
+	const height = Math.round(viewport.height);
+	const offsetTop = Number.isFinite(viewport.offsetTop)
+		? viewport.offsetTop
+		: 0;
+	const keyboardOffset = Math.max(
+		0,
+		Math.round(innerHeight - viewport.height - offsetTop),
+	);
+	return {
+		height: `${height}px`,
+		bottomOffset: `${keyboardOffset}px`,
+	};
 }
 
 export function itemsAwaitingApproval(

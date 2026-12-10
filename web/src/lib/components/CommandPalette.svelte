@@ -459,4 +459,12 @@ function onBackdropPointerdown(event: PointerEvent): void {
 		font-size: var(--size-small);
 		text-align: center;
 	}
+
+	@media (pointer: coarse) {
+		.palette-input,
+		.palette-option {
+			min-height: var(--control-height-coarse);
+			min-width: var(--control-height-coarse);
+		}
+	}
 </style>

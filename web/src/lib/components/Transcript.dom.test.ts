@@ -666,6 +666,117 @@ describe("following the end", () => {
 		});
 		expect(jump()).toBeNull();
 	});
+
+	test("follows streaming deltas into the same item via ResizeObserver", async () => {
+		const resizeHooks: Array<() => void> = [];
+		const OriginalResizeObserver = globalThis.ResizeObserver;
+		class StubResizeObserver {
+			private readonly callback: ResizeObserverCallback;
+			constructor(callback: ResizeObserverCallback) {
+				this.callback = callback;
+			}
+			observe(target: Element): void {
+				resizeHooks.push(() => {
+					this.callback(
+						[{ target } as ResizeObserverEntry],
+						this as unknown as ResizeObserver,
+					);
+				});
+			}
+			unobserve(): void {}
+			disconnect(): void {}
+		}
+		vi.stubGlobal("ResizeObserver", StubResizeObserver);
+		try {
+			const { rerender } = render(Transcript, {
+				props: props([reply("m1", "hello", false)]),
+			});
+			const scroller = growingScroller();
+			await frames(2);
+			expect(scroller.scrollTo).toHaveBeenLastCalledWith({
+				top: 1000,
+				behavior: "auto",
+			});
+
+			scroller.grow(180);
+			await rerender({
+				...props([reply("m1", "hello world streaming more lines", false)]),
+			});
+			for (const hook of resizeHooks) hook();
+			await frames(2);
+			expect(scroller.scrollTo).toHaveBeenLastCalledWith({
+				top: 1180,
+				behavior: "auto",
+			});
+			expect(jump()).toBeNull();
+		} finally {
+			vi.stubGlobal("ResizeObserver", OriginalResizeObserver);
+		}
+	});
+
+	test("disengages immediately on upward wheel from pixel zero and never fights the user during ResizeObserver growth", async () => {
+		const resizeHooks: Array<() => void> = [];
+		const OriginalResizeObserver = globalThis.ResizeObserver;
+		class StubResizeObserver {
+			private readonly callback: ResizeObserverCallback;
+			constructor(callback: ResizeObserverCallback) {
+				this.callback = callback;
+			}
+			observe(target: Element): void {
+				resizeHooks.push(() => {
+					this.callback(
+						[{ target } as ResizeObserverEntry],
+						this as unknown as ResizeObserver,
+					);
+				});
+			}
+			unobserve(): void {}
+			disconnect(): void {}
+		}
+		vi.stubGlobal("ResizeObserver", StubResizeObserver);
+		try {
+			const { rerender } = render(Transcript, {
+				props: props([reply("m1", "first chunk", false)]),
+			});
+			const scroller = growingScroller();
+			await frames(2);
+			const initialCalls = scroller.scrollTo.mock.calls.length;
+
+			await fireEvent.wheel(scroller.element, { deltaY: -8 });
+			expect(jump()).not.toBeNull();
+
+			scroller.element.scrollTop = 492;
+			await fireEvent.scroll(scroller.element);
+			expect(jump()).not.toBeNull();
+
+			scroller.grow(240);
+			await rerender({
+				...props([reply("m1", "first chunk plus streamed output", false)]),
+			});
+			for (const hook of resizeHooks) hook();
+			await frames(2);
+			expect(scroller.scrollTo.mock.calls.length).toBe(initialCalls);
+			expect(scroller.element.scrollTop).toBe(492);
+		} finally {
+			vi.stubGlobal("ResizeObserver", OriginalResizeObserver);
+		}
+	});
+
+	test("disengages immediately on downward touch drag (scrolling content upward)", async () => {
+		render(Transcript, {
+			props: props([reply("m1", "streaming text", false)]),
+		});
+		const scroller = growingScroller();
+		await frames(2);
+
+		await fireEvent.touchStart(scroller.element, {
+			touches: [{ clientY: 200 }],
+		});
+		await fireEvent.touchMove(scroller.element, {
+			touches: [{ clientY: 212 }],
+		});
+		expect(jump()).not.toBeNull();
+	});
 });
 
 describe("transcript scannability, thinking blocks, turn actions, and search", () => {

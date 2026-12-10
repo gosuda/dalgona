@@ -175,6 +175,9 @@ export interface TranscriptState {
 	readonly childThreadIds: readonly string[];
 	readonly turnStartedAtMs: number | null;
 	readonly turnReview: EditReview | null;
+	readonly consecutiveVerificationFailures: number;
+	readonly lastTurnVerified: boolean;
+	readonly lastOutcomeTurnId: string | null;
 }
 
 export type AdvisorStatus = "idle" | "reviewing" | "halted" | "disabled";

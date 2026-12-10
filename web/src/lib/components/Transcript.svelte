@@ -15,8 +15,13 @@ import type { RowProps } from "#lib/components/rows/types.ts";
 import { handoffFocus, messageOrTranscript } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import {
-	type ScrollSnapshot,
-	shouldAutoScrollForUpdate,
+	initialScrollFollow,
+	onJumpToLatest,
+	onScrollPosition,
+	onScrollUpIntent,
+	onTranscriptItemsAdded,
+	type ScrollFollowState,
+	shouldFollowResize,
 } from "#lib/reducer.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import {
@@ -111,6 +116,7 @@ let {
 	panelOpen = false,
 }: Props = $props();
 let viewport = $state<HTMLElement>();
+let inner = $state<HTMLElement>();
 let running = $derived(turnStatus === "inProgress");
 const announcement = $derived.by(() => {
 	if (loading) return "Loading transcript…";
@@ -150,12 +156,14 @@ const searchCountText = $derived(
 );
 
 let followedThread: string | null = null;
-let following = $state(true);
-let unseen = $state(0);
+let followState = $state<ScrollFollowState>(initialScrollFollow());
+const following = $derived(followState.mode === "following");
+const unseen = $derived(followState.unseen);
 const showJump = $derived(threadId !== null && !following);
 let scrollQueued = false;
-let scrolledSnapshot: ScrollSnapshot = { count: 0, lastId: null };
+let previousItemCount = 0;
 let seen: { target: Element; height: number } | null = null;
+let lastTouchY: number | null = null;
 
 function remember(target: Element): void {
 	seen = { target, height: target.scrollHeight };
@@ -178,6 +186,79 @@ function scroller(): Element | null {
 	return document.scrollingElement;
 }
 
+function isTranscriptInputTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof Node)) return false;
+	if (target instanceof Element) {
+		if (
+			target.closest("dialog, .dock, .sidebar, .files-drawer, .thread-head") !==
+			null
+		) {
+			return false;
+		}
+	}
+	if (viewport?.contains(target)) {
+		return true;
+	}
+	return scroller() === document.scrollingElement;
+}
+
+function disengageUpward(): void {
+	if (threadId === null) return;
+	const target = scroller();
+	if (!target) return;
+	const hasOverflow =
+		target.scrollHeight > target.clientHeight || target.scrollTop > 0;
+	const next = onScrollUpIntent(
+		untrack(() => followState),
+		target.scrollTop,
+		hasOverflow,
+	);
+	if (next !== followState) {
+		followState = next;
+	}
+}
+
+function queueFollowScroll(): void {
+	if (scrollQueued) return;
+	scrollQueued = true;
+	requestAnimationFrame(() => {
+		scrollQueued = false;
+		const target = scroller();
+		if (target && shouldFollowResize(followState, threadId !== null)) {
+			target.scrollTo({ top: target.scrollHeight, behavior: "auto" });
+			remember(target);
+		}
+	});
+}
+
+function onWheel(event: WheelEvent): void {
+	if (event.deltaY >= 0) return;
+	if (!isTranscriptInputTarget(event.target)) return;
+	disengageUpward();
+}
+
+function onTouchStart(event: TouchEvent): void {
+	if (!isTranscriptInputTarget(event.target)) {
+		lastTouchY = null;
+		return;
+	}
+	lastTouchY = event.touches[0]?.clientY ?? null;
+}
+
+function onTouchMove(event: TouchEvent): void {
+	if (lastTouchY === null) return;
+	const currentY = event.touches[0]?.clientY;
+	if (currentY === undefined) return;
+	if (currentY > lastTouchY) {
+		disengageUpward();
+	}
+	lastTouchY = currentY;
+}
+
+function onTouchEnd(): void {
+	lastTouchY = null;
+}
+
 $effect(() => {
 	const text = announcement;
 	untrack(() => onAnnounce?.(text));
@@ -185,7 +266,52 @@ $effect(() => {
 
 $effect(() => {
 	document.addEventListener("scroll", trackFollowing, true);
-	return () => document.removeEventListener("scroll", trackFollowing, true);
+	document.addEventListener("wheel", onWheel, { capture: true, passive: true });
+	document.addEventListener("touchstart", onTouchStart, {
+		capture: true,
+		passive: true,
+	});
+	document.addEventListener("touchmove", onTouchMove, {
+		capture: true,
+		passive: true,
+	});
+	document.addEventListener("touchend", onTouchEnd, {
+		capture: true,
+		passive: true,
+	});
+	document.addEventListener("touchcancel", onTouchEnd, {
+		capture: true,
+		passive: true,
+	});
+	return () => {
+		document.removeEventListener("scroll", trackFollowing, true);
+		document.removeEventListener("wheel", onWheel, true);
+		document.removeEventListener("touchstart", onTouchStart, true);
+		document.removeEventListener("touchmove", onTouchMove, true);
+		document.removeEventListener("touchend", onTouchEnd, true);
+		document.removeEventListener("touchcancel", onTouchEnd, true);
+	};
+});
+
+$effect(() => {
+	const node = inner;
+	if (node === undefined || typeof ResizeObserver === "undefined") return;
+	const observer = new ResizeObserver(() => {
+		if (
+			!shouldFollowResize(
+				untrack(() => followState),
+				untrack(() => threadId !== null),
+			)
+		) {
+			return;
+		}
+		queueFollowScroll();
+	});
+	observer.observe(node);
+	return () => {
+		observer.unobserve(node);
+		observer.disconnect();
+	};
 });
 
 $effect(() => {
@@ -193,37 +319,33 @@ $effect(() => {
 	const switched = threadId !== followedThread;
 	if (switched) {
 		followedThread = threadId;
-		following = true;
-		unseen = 0;
+		followState = initialScrollFollow();
 		searchOpen = false;
 		searchQuery = "";
 		searchIndex = 0;
-		scrolledSnapshot = { count: 0, lastId: null };
+		previousItemCount = 0;
+		seen = null;
 	}
 	if (threadId === null) return;
-	const nextSnapshot: ScrollSnapshot = {
-		count: currentItems.length,
-		lastId: currentItems.at(-1)?.id ?? null,
-	};
-	const previousSnapshot = scrolledSnapshot;
-	scrolledSnapshot = nextSnapshot;
-	const followed = untrack(() => following);
-	if (!switched && !followed) {
-		unseen += Math.max(0, nextSnapshot.count - previousSnapshot.count);
+	const addedCount = Math.max(0, currentItems.length - previousItemCount);
+	const reengage =
+		!switched && addedCount > 0 && currentItems.at(-1)?.kind === "userMessage";
+	previousItemCount = currentItems.length;
+	if (!switched) {
+		followState = onTranscriptItemsAdded(
+			untrack(() => followState),
+			addedCount,
+			reengage,
+		);
 	}
-	if (!shouldAutoScrollForUpdate(running, previousSnapshot, nextSnapshot))
+	if (
+		!shouldFollowResize(
+			untrack(() => followState),
+			true,
+		)
+	)
 		return;
-	if (!followed) return;
-	if (scrollQueued) return;
-	scrollQueued = true;
-	requestAnimationFrame(() => {
-		scrollQueued = false;
-		const target = scroller();
-		if (target && following) {
-			target.scrollTo({ top: target.scrollHeight, behavior: "auto" });
-			remember(target);
-		}
-	});
+	queueFollowScroll();
 });
 
 $effect(() => {
@@ -241,12 +363,15 @@ $effect(() => {
 function trackFollowing(): void {
 	const target = scroller();
 	if (!target) return;
-	const known = following && seen?.target === target ? seen.height : Infinity;
+	const current = untrack(() => followState);
+	const known =
+		current.mode === "following" && seen?.target === target
+			? seen.height
+			: Infinity;
 	const height = Math.min(known, target.scrollHeight);
 	const distance = height - target.scrollTop - target.clientHeight;
 	remember(target);
-	following = distance < 32;
-	if (following) unseen = 0;
+	followState = onScrollPosition(current, target.scrollTop, distance);
 }
 
 function openReview(target: TranscriptEntry): void {
@@ -327,6 +452,20 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		else openSearch();
 		return;
 	}
+	if (
+		event.key === "PageUp" &&
+		threadId !== null &&
+		!panelOpen &&
+		reviewTarget === null &&
+		isTranscriptInputTarget(event.target) &&
+		!(
+			event.target instanceof HTMLElement &&
+			event.target.matches("input, textarea, select, [contenteditable]")
+		)
+	) {
+		disengageUpward();
+		return;
+	}
 	if (reviewTarget !== null) return;
 	if (!event.ctrlKey || event.key.toLowerCase() !== "o") return;
 	const focused = document.activeElement;
@@ -348,12 +487,13 @@ function lastRow(): HTMLElement | undefined {
 }
 
 function jumpToLatest(): void {
-	following = true;
-	unseen = 0;
 	const target = scroller();
 	if (target) {
 		target.scrollTo({ top: target.scrollHeight, behavior: "auto" });
 		remember(target);
+		followState = onJumpToLatest(target.scrollTop);
+	} else {
+		followState = onJumpToLatest(0);
 	}
 	lastRow()?.focus({ preventScroll: true });
 }
@@ -393,7 +533,7 @@ function jumpToLatest(): void {
 			<button type="button" class="quiet" onclick={closeSearch}>Close</button>
 		</div>
 	{/if}
-	<div class="transcript-inner">
+	<div class="transcript-inner" bind:this={inner}>
 		{#if !threadId}
 			<section class="empty-state" aria-labelledby="empty-title">
 				<Mark />
@@ -732,7 +872,7 @@ function jumpToLatest(): void {
 		.jump {
 			position: fixed;
 			inset-inline: 0;
-			inset-block-end: calc(var(--space-3) + var(--dock-height, 6rem));
+			inset-block-end: calc(var(--space-3) + var(--dock-height, 6rem) + var(--vv-offset, 0px));
 			margin-inline: auto;
 		}
 	}

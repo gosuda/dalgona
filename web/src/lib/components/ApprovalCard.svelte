@@ -135,6 +135,7 @@ function onKeydown(event: KeyboardEvent): void {
 		display: flex;
 		flex: none;
 		min-width: 0;
+		max-width: 100%;
 		flex-direction: column;
 		margin: var(--space-4) var(--space-6) 0;
 		border: var(--border-width) solid var(--line);
@@ -176,6 +177,8 @@ function onKeydown(event: KeyboardEvent): void {
 	}
 
 	.command {
+		min-width: 0;
+		max-width: 100%;
 		min-height: 7rem;
 		margin: var(--space-4) 0;
 		border-inline-start: 4px solid var(--text);
@@ -217,6 +220,13 @@ function onKeydown(event: KeyboardEvent): void {
 		background: var(--surface);
 	}
 
+	.request-actions button {
+		min-width: 0;
+		max-width: 100%;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
 	@media (max-width: 52rem) {
 		.request-card {
 			margin: var(--space-2) var(--space-4) 0;
@@ -233,6 +243,21 @@ function onKeydown(event: KeyboardEvent): void {
 
 		.request-actions {
 			margin-block-start: var(--space-2);
+		}
+	}
+
+	@media (max-width: 28rem) {
+		.request-card {
+			margin: var(--space-2) var(--space-2) 0;
+			padding: var(--space-3);
+		}
+
+		.command {
+			font-size: var(--size-heading);
+		}
+
+		.request-actions {
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 </style>

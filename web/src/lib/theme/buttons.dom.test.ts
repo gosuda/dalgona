@@ -197,12 +197,16 @@ describe("button motion", () => {
 		expect(base.style.getPropertyValue("transition-timing-function")).toBe(
 			"var(--ease)",
 		);
-		const control = motionRule("button:not(.thread, .thread-choice)");
+		const control = motionRule(
+			'button:not(.thread, .thread-choice, [role="option"])',
+		);
 		expect(control.style.getPropertyValue("transition-property")).toBe(
 			"background-color, border-color, color, scale",
 		);
-		const press = motionRule("button:not(.thread, .thread-choice):active");
-		expect(press.style.getPropertyValue("scale")).toBe("0.97");
+		const press = motionRule(
+			'button:not(.thread, .thread-choice, [role="option"]):active',
+		);
+		expect(press.style.getPropertyValue("scale")).toBe("var(--press-scale)");
 		const disabledPress = motionRule(
 			'button:is(:disabled, [aria-disabled="true"]):active',
 		);

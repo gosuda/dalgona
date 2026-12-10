@@ -1714,6 +1714,12 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 	});
 
 	test("toggles the Changed Files drawer via header trigger and Cmd/Ctrl+Shift+D without adding live regions or extra points", async () => {
+		vi.stubGlobal("matchMedia", (query: string) => ({
+			matches: false,
+			media: query,
+			addEventListener: () => undefined,
+			removeEventListener: () => undefined,
+		}));
 		const { session, handlers } = connectedSession();
 		render(App, { props: { session } });
 		handlers.onNotification(
@@ -1821,6 +1827,12 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 	});
 
 	test("Cmd/Ctrl+Shift+D requires an active thread, closes when thread clears, and restores focus when empty drawer closes", async () => {
+		vi.stubGlobal("matchMedia", (query: string) => ({
+			matches: false,
+			media: query,
+			addEventListener: () => undefined,
+			removeEventListener: () => undefined,
+		}));
 		const { session } = connectedSession();
 		session.activeThreadId = null;
 		render(App, { props: { session } });

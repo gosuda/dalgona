@@ -1,6 +1,7 @@
 <script lang="ts">
 import { tick } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
+import { contextFraction } from "#lib/band.ts";
 import ApprovalCard from "#lib/components/ApprovalCard.svelte";
 import ChangedFilesDrawer from "#lib/components/ChangedFilesDrawer.svelte";
 import CommandPalette from "#lib/components/CommandPalette.svelte";
@@ -27,7 +28,11 @@ import {
 } from "#lib/labels.ts";
 import type { PaletteAction } from "#lib/palette.ts";
 import { isQuestionRequest } from "#lib/question.ts";
-import { requestsElsewhere } from "#lib/reducer.ts";
+import {
+	computeVisualViewportMetrics,
+	deriveCandyStatus,
+	requestsElsewhere,
+} from "#lib/reducer.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import { effectiveWaitingThreadIds } from "#lib/sidebar.ts";
 import { collectChangedFiles } from "#lib/transcript.ts";
@@ -47,8 +52,31 @@ let sidebarTrigger = $state<HTMLButtonElement>();
 let filesTrigger = $state<HTMLButtonElement>();
 let transcriptView = $state<{ openSearch: () => void }>();
 let dockHeight = $state(0);
+let vvh = $state("100dvh");
+let vvOffset = $state("0px");
 let announcement = $state("");
 const changedFiles = $derived(collectChangedFiles(session.transcript.items));
+
+$effect(() => {
+	const syncViewport = (): void => {
+		const metrics = computeVisualViewportMetrics(
+			window.innerHeight,
+			window.visualViewport,
+		);
+		if (metrics.height !== vvh) vvh = metrics.height;
+		if (metrics.bottomOffset !== vvOffset) vvOffset = metrics.bottomOffset;
+	};
+	syncViewport();
+	const vv = window.visualViewport;
+	vv?.addEventListener("resize", syncViewport);
+	vv?.addEventListener("scroll", syncViewport);
+	window.addEventListener("resize", syncViewport);
+	return () => {
+		vv?.removeEventListener("resize", syncViewport);
+		vv?.removeEventListener("scroll", syncViewport);
+		window.removeEventListener("resize", syncViewport);
+	};
+});
 
 $effect(() => {
 	if (session.activeThreadId === null) {
@@ -82,6 +110,12 @@ const usage = $derived(
 		? null
 		: (session.usage[session.activeThreadId] ?? null),
 );
+const contextPct = $derived.by(() => {
+	if (usage === null) return null;
+	const fraction = contextFraction(usage);
+	return fraction === null ? null : Math.round(fraction * 100);
+});
+const candy = $derived(deriveCandyStatus(session.transcript, contextPct));
 
 const turnStates: Record<TurnStatus, StateKey> = {
 	inProgress: "inProgress",
@@ -265,6 +299,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	class:sidebar-collapsed={!sidebarOpen}
 	class:drawer-open={drawerOpen}
 	style:--dock-height="{dockHeight}px"
+	style:--vvh={vvh}
+	style:--vv-offset={vvOffset}
 >
 	{#if drawerOpen}
 		<div
@@ -347,6 +383,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				statusHide={session.statusHide}
 				folder={folder}
 				queued={session.queuedFollowups.length}
+				{candy}
 				onOpenModel={() => session.openPanel("model")}
 			/>
 		</header>
@@ -485,7 +522,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	.shell {
 		display: grid;
 		grid-template-columns: minmax(16rem, 19rem) minmax(0, 1fr);
-		height: 100dvh;
+		height: var(--vvh, 100dvh);
 		min-height: 0;
 		overflow-x: clip;
 	}
@@ -528,7 +565,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		grid-template-columns: minmax(0, 1fr) minmax(20rem, 32rem);
 	}
 
-	@media (max-width: 60rem) {
+	@media (max-width: 70rem) {
 		.workspace-body.files-open {
 			grid-template-columns: minmax(0, 1fr);
 		}
@@ -546,7 +583,10 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		flex-wrap: nowrap;
 		gap: var(--space-3);
 		border-block-end: var(--border-width) solid var(--line);
-		padding: var(--space-2) var(--space-5);
+		padding: calc(var(--space-2) + env(safe-area-inset-top, 0px))
+			calc(var(--space-5) + env(safe-area-inset-right, 0px))
+			var(--space-2)
+			calc(var(--space-5) + env(safe-area-inset-left, 0px));
 	}
 
 	.thread-title {
@@ -577,14 +617,17 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 	.dock {
 		display: flex;
-		max-height: 100dvh;
+		max-height: var(--vvh, 100dvh);
 		min-width: 0;
 		flex-direction: column;
+		padding-inline-start: env(safe-area-inset-left, 0px);
+		padding-inline-end: env(safe-area-inset-right, 0px);
+		padding-block-end: env(safe-area-inset-bottom, 0px);
 	}
 
 	.dock.deciding {
 		flex: 0 1 auto;
-		max-height: calc(100dvh - 6rem);
+		max-height: calc(var(--vvh, 100dvh) - 6rem);
 		overflow-y: auto;
 		overscroll-behavior: contain;
 	}
@@ -598,8 +641,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			grid-template-columns: minmax(0, 1fr);
 			grid-template-rows: minmax(0, 1fr);
 			height: auto;
-			min-height: 100dvh;
-			padding-block-end: var(--dock-height);
+			min-height: var(--vvh, 100dvh);
+			padding-block-end: calc(var(--dock-height) + var(--vv-offset, 0px));
 			overflow-x: clip;
 		}
 
@@ -618,7 +661,10 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			z-index: 20;
 			width: min(20rem, calc(100vw - var(--space-8)));
 			max-width: 100vw;
-			height: 100dvh;
+			height: var(--vvh, 100dvh);
+			padding-block-start: env(safe-area-inset-top, 0px);
+			padding-block-end: env(safe-area-inset-bottom, 0px);
+			padding-inline-start: env(safe-area-inset-left, 0px);
 			transform: translateX(-100%);
 			visibility: hidden;
 			pointer-events: none;
@@ -650,7 +696,9 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			}
 		}
 
-		@media (prefers-reduced-transparency: reduce) {
+		@media (prefers-reduced-transparency: reduce),
+			(prefers-contrast: more),
+			(forced-colors: active) {
 			.drawer-scrim {
 				background: var(--canvas);
 			}
@@ -659,9 +707,9 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		.dock {
 			position: fixed;
 			inset-inline: 0;
-			inset-block-end: 0;
+			inset-block-end: var(--vv-offset, 0px);
 			z-index: 4;
-			max-height: calc(100dvh - 6rem);
+			max-height: calc(var(--vvh, 100dvh) - 6rem);
 			overflow-y: auto;
 			background-color: color-mix(
 				in srgb,
@@ -671,15 +719,19 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			-webkit-backdrop-filter: blur(var(--chrome-blur));
 			backdrop-filter: blur(var(--chrome-blur));
 			border-block-start: var(--border-width) solid var(--line);
+			padding-inline-start: env(safe-area-inset-left, 0px);
+			padding-inline-end: env(safe-area-inset-right, 0px);
 			padding-block-end: env(safe-area-inset-bottom, 0px);
 		}
 
 		.dock.deciding {
-			max-height: 100dvh;
+			max-height: var(--vvh, 100dvh);
 		}
 	}
 
-	@media (prefers-reduced-transparency: reduce) {
+	@media (prefers-reduced-transparency: reduce),
+		(prefers-contrast: more),
+		(forced-colors: active) {
 		.thread-head,
 		.dock {
 			background-color: var(--surface);
@@ -693,7 +745,10 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			align-items: center;
 			flex-wrap: wrap;
 			gap: var(--space-2);
-			padding: var(--space-2) var(--space-4);
+			padding: calc(var(--space-2) + env(safe-area-inset-top, 0px))
+				calc(var(--space-4) + env(safe-area-inset-right, 0px))
+				var(--space-2)
+				calc(var(--space-4) + env(safe-area-inset-left, 0px));
 		}
 
 		.thread-title {

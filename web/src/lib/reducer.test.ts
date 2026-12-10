@@ -4,13 +4,20 @@ import {
 	acceptThreadStatus,
 	activeRequest,
 	applyOpenThreadNotification,
+	computeVisualViewportMetrics,
+	deriveCandyStatus,
 	dropSentFollowup,
 	emptyTranscript,
+	initialScrollFollow,
 	itemDisplayStatus,
 	itemsAwaitingApproval,
+	onJumpToLatest,
+	onScrollPosition,
+	onScrollUpIntent,
+	onTranscriptItemsAdded,
 	reduceNotification,
 	resolveRequest,
-	shouldAutoScrollForUpdate,
+	shouldFollowResize,
 	trackRequest,
 	transcriptForThread,
 } from "./reducer";
@@ -597,35 +604,237 @@ describe("followup queue", () => {
 	});
 });
 
-describe("transcript autoscroll", () => {
-	test("scrolls when a new item arrives while streaming", () => {
-		expect(
-			shouldAutoScrollForUpdate(
-				true,
-				{ count: 1, lastId: "a" },
-				{ count: 2, lastId: "b" },
-			),
-		).toBe(true);
+describe("transcript autoscroll state machine", () => {
+	test("follows resize while anchored to the bottom on an open thread", () => {
+		const following = initialScrollFollow();
+		expect(shouldFollowResize(following, true)).toBe(true);
+		expect(shouldFollowResize(following, false)).toBe(false);
 	});
 
-	test("skips scrolls for deltas into the same item while streaming", () => {
-		expect(
-			shouldAutoScrollForUpdate(
-				true,
-				{ count: 1, lastId: "a" },
-				{ count: 1, lastId: "a" },
-			),
-		).toBe(false);
+	test("disengages immediately on upward user input and does not snap back on small scroll delta", () => {
+		const start = initialScrollFollow();
+		const disengaged = onScrollUpIntent(start, 500, true);
+		expect(disengaged.mode).toBe("scrolledBack");
+		expect(shouldFollowResize(disengaged, true)).toBe(false);
+
+		const smallUpwardDelta = onScrollPosition(disengaged, 492, 8);
+		expect(smallUpwardDelta.mode).toBe("scrolledBack");
+		expect(smallUpwardDelta.disengagedByUpwardInput).toBe(true);
+
+		const returnedToFloor = onScrollPosition(smallUpwardDelta, 500, 0);
+		expect(returnedToFloor.mode).toBe("following");
+		expect(returnedToFloor.disengagedByUpwardInput).toBe(false);
 	});
 
-	test("scrolls again once the turn settles", () => {
+	test("ignores upward intent when the container has no overflow", () => {
+		const start = initialScrollFollow();
+		expect(onScrollUpIntent(start, 0, false)).toBe(start);
+	});
+
+	test("counts unseen items while scrolled back and resets on jump or user submit", () => {
+		const away = onScrollPosition(initialScrollFollow(), 100, 400);
+		const withNew = onTranscriptItemsAdded(away, 2);
+		expect(withNew.unseen).toBe(2);
+		expect(shouldFollowResize(withNew, true)).toBe(false);
+
+		const afterUserSubmit = onTranscriptItemsAdded(withNew, 1, true);
+		expect(afterUserSubmit.mode).toBe("following");
+		expect(afterUserSubmit.unseen).toBe(0);
+
+		const jumped = onJumpToLatest(800);
+		expect(jumped.mode).toBe("following");
+		expect(jumped.unseen).toBe(0);
+	});
+});
+
+describe("dalgona candy state machine", () => {
+	function runTurn(
+		state: ReturnType<typeof emptyTranscript>,
+		turnId: string,
+		status: "completed" | "failed",
+		exitCode: number | null,
+	) {
+		const started = reduceNotification(state, {
+			type: "turnStarted",
+			threadId: "thread-1",
+			turn: { id: turnId, status: "inProgress", items: [], error: null },
+		});
+		const withCmd =
+			exitCode === null
+				? started
+				: reduceNotification(started, {
+						type: "itemCompleted",
+						threadId: "thread-1",
+						turnId,
+						item: {
+							id: `cmd-${turnId}`,
+							kind: "commandExecution",
+							command: "just test",
+							output: exitCode === 0 ? "ok" : "fail",
+							status: exitCode === 0 ? "completed" : "failed",
+							exitCode,
+							durationMs: 100,
+						},
+					});
+		return reduceNotification(withCmd, {
+			type: "turnCompleted",
+			threadId: "thread-1",
+			turn: {
+				id: turnId,
+				status,
+				items: [],
+				error: status === "failed" ? "boom" : null,
+			},
+		});
+	}
+
+	test("transitions intact -> hairline-crack at 85% context and heals below 85%", () => {
+		const base = emptyTranscript("thread-1");
+		expect(deriveCandyStatus(base, 84)).toEqual({
+			state: "intact",
+			label: "Ready",
+		});
+		expect(deriveCandyStatus(base, 85)).toEqual({
+			state: "hairline-crack",
+			label: "High context · 85%+",
+		});
+		expect(deriveCandyStatus(base, 40)).toEqual({
+			state: "intact",
+			label: "Ready",
+		});
+	});
+
+	test("cracks after 3 consecutive failing verification turns without double-counting error plus turnCompleted", () => {
+		let state = emptyTranscript("thread-1");
+		state = runTurn(state, "t1", "completed", 1);
+		expect(state.consecutiveVerificationFailures).toBe(1);
+		expect(deriveCandyStatus(state, 20)).toEqual({
+			state: "intact",
+			label: "Ready",
+		});
+
+		state = reduceNotification(state, {
+			type: "turnStarted",
+			threadId: "thread-1",
+			turn: { id: "t2", status: "inProgress", items: [], error: null },
+		});
+		state = reduceNotification(state, {
+			type: "error",
+			threadId: "thread-1",
+			turnId: "t2",
+			message: "timeout",
+			willRetry: false,
+		});
+		state = reduceNotification(state, {
+			type: "turnCompleted",
+			threadId: "thread-1",
+			turn: { id: "t2", status: "failed", items: [], error: "timeout" },
+		});
+		expect(state.consecutiveVerificationFailures).toBe(2);
+		expect(deriveCandyStatus(state, 20).state).toBe("intact");
+
+		state = runTurn(state, "t3", "completed", 2);
+		expect(state.consecutiveVerificationFailures).toBe(3);
+		expect(deriveCandyStatus(state, 20)).toEqual({
+			state: "hairline-crack",
+			label: "Stuck · 3 fails",
+		});
+
+		const compacted = reduceNotification(state, {
+			type: "itemCompleted",
+			threadId: "thread-1",
+			turnId: "t3",
+			item: { id: "compact-1", kind: "contextCompaction" },
+		});
+		expect(deriveCandyStatus(compacted, 20)).toEqual({
+			state: "intact",
+			label: "Ready",
+		});
+
+		const healedByVerify = runTurn(state, "t4", "completed", 0);
+		expect(deriveCandyStatus(healedByVerify, 20)).toEqual({
+			state: "stamped-clean",
+			label: "Verified",
+		});
+
+		const nextSubmit = reduceNotification(healedByVerify, {
+			type: "turnStarted",
+			threadId: "thread-1",
+			turn: { id: "t5", status: "inProgress", items: [], error: null },
+		});
+		expect(deriveCandyStatus(nextSubmit, 20)).toEqual({
+			state: "intact",
+			label: "Ready",
+		});
+	});
+
+	test("reconstructs verified and strained candy states when hydrating thread history", () => {
+		const passedCmd: TranscriptItem = {
+			id: "c1",
+			kind: "commandExecution",
+			command: "go test",
+			output: "ok",
+			status: "completed",
+			exitCode: 0,
+			durationMs: 12,
+		};
+		const failedCmd: TranscriptItem = {
+			id: "c2",
+			kind: "commandExecution",
+			command: "go test",
+			output: "fail",
+			status: "failed",
+			exitCode: 1,
+			durationMs: 12,
+		};
+		const verified = transcriptForThread(
+			thread([
+				{ id: "t1", status: "completed", items: [passedCmd], error: null },
+			]),
+		);
+		expect(deriveCandyStatus(verified, 10)).toEqual({
+			state: "stamped-clean",
+			label: "Verified",
+		});
+
+		const strained = transcriptForThread(
+			thread([
+				{ id: "t1", status: "completed", items: [failedCmd], error: null },
+				{ id: "t2", status: "failed", items: [], error: "err" },
+				{ id: "t3", status: "completed", items: [failedCmd], error: null },
+			]),
+		);
+		expect(deriveCandyStatus(strained, 10)).toEqual({
+			state: "hairline-crack",
+			label: "Stuck · 3 fails",
+		});
+	});
+});
+
+describe("visualViewport mobile keyboard sync", () => {
+	test("computes keyboard height and bottom offset for iOS overlays and falls back cleanly", () => {
+		expect(computeVisualViewportMetrics(812, null)).toEqual({
+			height: "100dvh",
+			bottomOffset: "0px",
+		});
 		expect(
-			shouldAutoScrollForUpdate(
-				false,
-				{ count: 1, lastId: "a" },
-				{ count: 1, lastId: "a" },
-			),
-		).toBe(true);
+			computeVisualViewportMetrics(812, { height: 480, offsetTop: 0 }),
+		).toEqual({
+			height: "480px",
+			bottomOffset: "332px",
+		});
+		expect(
+			computeVisualViewportMetrics(812, { height: 480, offsetTop: 20 }),
+		).toEqual({
+			height: "480px",
+			bottomOffset: "312px",
+		});
+		expect(
+			computeVisualViewportMetrics(500, { height: 500, offsetTop: 0 }),
+		).toEqual({
+			height: "500px",
+			bottomOffset: "0px",
+		});
 	});
 });
 

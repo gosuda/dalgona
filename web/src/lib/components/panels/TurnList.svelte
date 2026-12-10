@@ -49,10 +49,18 @@ let { name, turns, selected, emptyText, onSelect }: Props = $props();
 
 	.turns label {
 		display: flex;
-		align-items: baseline;
+		align-items: center;
 		gap: var(--space-3);
 		min-width: 0;
+		min-height: var(--control-height);
 		cursor: pointer;
+	}
+
+	@media (pointer: coarse) {
+		.turns label {
+			min-height: var(--control-height-coarse);
+			min-width: var(--control-height-coarse);
+		}
 	}
 
 	.preview {

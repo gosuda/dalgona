@@ -1,6 +1,7 @@
 import { cleanup, render } from "@testing-library/svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import StatusBand from "#lib/components/StatusBand.svelte";
+import type { CandyStatus } from "#lib/reducer.ts";
 import type { ModelOption, StatusInfo, TokenUsage } from "#lib/types.ts";
 
 const status: StatusInfo = {
@@ -50,6 +51,7 @@ function props(
 		statusHide: readonly string[];
 		folder: string;
 		queued: number;
+		candy: CandyStatus;
 	}> = {},
 ) {
 	return {
@@ -215,5 +217,34 @@ describe("StatusBand", () => {
 			props: props({ models: [{ ...model, efforts: ["high"] }] }),
 		});
 		expect(container.querySelector('[data-item="effort"]')).toBeNull();
+	});
+
+	test("renders >=24px embedded static 3-state candy marks paired with plain status words and zero raw token counts", () => {
+		const states: readonly CandyStatus[] = [
+			{ state: "intact", label: "Ready" },
+			{ state: "hairline-crack", label: "High context · 85%+" },
+			{ state: "hairline-crack", label: "Stuck · 3 fails" },
+			{ state: "stamped-clean", label: "Verified" },
+		];
+		for (const candy of states) {
+			cleanup();
+			const { container } = render(StatusBand, { props: props({ candy }) });
+			const img = container.querySelector<HTMLImageElement>(
+				'[data-item="mark"] img.mark',
+			);
+			expect(img).not.toBeNull();
+			expect(Number(img?.getAttribute("width"))).toBeGreaterThanOrEqual(24);
+			expect(Number(img?.getAttribute("height"))).toBeGreaterThanOrEqual(24);
+			expect(img?.getAttribute("data-candy-state")).toBe(candy.state);
+			expect(img?.getAttribute("src")).toMatch(/^data:image\/svg\+xml/);
+			expect(
+				container.querySelector('[data-item="mark"] .candy-word')?.textContent,
+			).toBe(candy.label);
+			expect(container.querySelector(".candy-banner")?.textContent).toBe(
+				candy.label,
+			);
+			expect(container.textContent).not.toContain("50000");
+			expect(container.textContent).not.toContain("200000");
+		}
 	});
 });

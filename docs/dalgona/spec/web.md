@@ -153,7 +153,9 @@ No real browser or IME evidence is recorded.
 - At 52rem or narrower the transcript MUST NOT be a scroll container. Wheel input MUST scroll the document.
 - The open thread has an inline-start bar and a strong title as well as its fill, so it stays distinct under forced colours.
 - At 320px nothing MUST clip or scroll sideways. Long tokens wrap anywhere.
-- The transcript follows new output only while the reader is within 32px of its end. Opening a thread follows its end. While no thread is open the client MUST NOT scroll to follow the transcript. While the transcript follows, output that arrived after the client's last scroll or scroll event MUST NOT count as the reader leaving the end.
+- The viewport meta tag MUST include `viewport-fit=cover` and `interactive-widget=resizes-content`. The client MUST sync `--vvh` and `--vv-offset` from `window.visualViewport`. The header, dock, sidebar drawer, and overlay sheets MUST pad all four `env(safe-area-inset-*)` edges.
+- The transcript follows new output only while the reader is within 32px of its end. Opening a thread follows its end. While no thread is open the client MUST NOT scroll to follow the transcript. While following, a `ResizeObserver` on `.transcript-inner` MUST keep streaming updates anchored to the end. Output that arrived after the client's last scroll or scroll event MUST NOT count as the reader leaving the end.
+- Upward wheel input, downward touch drag, or `PageUp` on a scrollable transcript MUST disengage auto-follow immediately from pixel zero. A small upward scroll after that gesture MUST NOT snap back to the end.
 - The client MUST observe the actual scroll container: the transcript when it overflows, else its nearest scrolling ancestor, else the document. The client MUST resolve it on each scroll, so content that overflows only after it arrives is observed. Streaming MUST preserve the reader's position after scrolling away.
 - While a thread is open, the transcript MUST show Jump to latest whenever the reader is over 32px from the end. Whether a turn runs MUST NOT change that. The button MUST show appended items as `· N new`. Activating it MUST scroll to the end and focus the last row without changing that scroll position. Showing the button MUST NOT move focus.
 - At 52rem or narrower the Jump to latest button MUST sit above the dock, whatever the dock's height. The client MUST measure the dock and publish its height to the button.
@@ -206,7 +208,7 @@ The client MUST NOT render an item whose id is in `statusHide`. The client MUST 
 - Folder shows one glyph, and its title is the folder name.
 - Queue shows one glyph and the count, only when a follow-up is queued.
 - Context shows a moon gauge and the percent of the context window in use. It MUST NOT show when the window is unknown. It MUST NOT show token counts. The percent MUST use the temporary context estimate while one is present, even at zero, until a provider usage report supersedes it.
-- Mark shows the small candy mark.
+- Mark shows a static pre-baked Dalgona candy SVG at 24px or larger paired with a plain status word. The asset MUST embed without external fetches and MUST use zero animation frames. The intact state pairs with `Ready`. Context at 85 percent or above switches to `hairline-crack` with `High context · 85%+`. Three consecutive verification failures switch to `hairline-crack` with `Stuck · <n> fails`. A clean verified turn displays `stamped-clean` with `Verified`. Compaction, a new thread, or a clean verification MUST heal `hairline-crack`. The header MUST NOT show raw token counts.
 
 Each icon MUST carry an `aria-label` that states its value in words. The browser draws Nerd glyphs from its own subset font, and it ignores the `icons` setting.
 
@@ -255,7 +257,10 @@ The document title MUST be `dalgona · <title> · <state>`, with the same state 
 - Rows and diffs MUST be chosen by item kind, not by tool name.
 - A diff card MUST show its lines without an inner scroll container and MUST support unified and split diff views.
 - `Cmd/Ctrl+Shift+D` and the header `Files` trigger MUST toggle the Changed Files drawer with file filter and unified or split toggle.
-- Above 60rem the Changed Files drawer MUST stay non-modal beside the transcript. At 60rem or narrower it MUST open as a modal sheet.
+- Above 70rem the Changed Files drawer MUST stay non-modal beside the transcript with frosted chrome (`--chrome-opacity`, `--chrome-blur`) and no dimming scrim.
+- At 70rem or narrower the Changed Files drawer MUST open as a modal sheet along the inline-end edge.
+- Mobile drawer drag MUST use pointer capture, keep the grab offset, stay interruptible mid-flight, and rubber-band at bounds.
+- Releasing the mobile drawer MUST project velocity via `requestAnimationFrame` on `transform` and `opacity` only.
 
 Each file change MUST show its edit review as one line under its diff cards, for every verdict. A review line MUST show the summary text that the server sends, such as `No problems found`. The turn review MUST show as one line after the last row, and MUST show only for the open turn. A `flagged` review MUST use the warning text role, an `error` review MUST use bold failed text, and other reviews MUST use dim text. Review lines MUST NOT use a background. Review lines are live only, so the history MUST NOT show a verdict.
 
@@ -289,6 +294,9 @@ Each file change MUST show its edit review as one line under its diff cards, for
 - The renderer MUST NOT render images. An image MUST show its alternative text as `image: <text>`.
 - The sanitizer MUST drop every tag and attribute that the renderer does not produce.
 - A fenced block with info `mermaid`, `d2`, `nomnoml` or `svg` MUST render to a sanitized SVG figure.
+- Rendered diagrams MUST reuse a bounded content-hash LRU cache in `web/src/lib/diagrams.ts`.
+- Each rendered diagram MUST open an interactive 2D pan-zoom modal viewer anchored to its trigger origin.
+- Pan-zoom drag MUST use pointer capture, keep the grab offset, stay interruptible mid-flight, rubber-band at bounds, and project release velocity via `requestAnimationFrame` on `transform` only.
 - A failed diagram render MUST mark the block `diagram-error` and MUST keep the source text.
 - Diagram SVG MUST drop `style` elements and attributes and every element that loads a resource.
 
@@ -310,7 +318,7 @@ The client records subagent threads from `dalgona/thread/childSpawned`. An appro
 
 The approval card MUST show `Approval required`, a title, the request details, and the decision actions. The title MUST read `Run this command?` for a command and `Apply these changes?` for a file change. The kicker MUST add `· <n> of <total>` when more than one approval is open.
 
-The request details MUST scroll inside their own region. The decision actions MUST stay outside that region. The card MUST offer `Accept`, `Accept for session`, `Decline`, and `Cancel and interrupt`.
+The request details MUST scroll inside their own region. The decision actions MUST stay outside that region. The card MUST offer `Accept`, `Accept for session`, `Decline`, and `Cancel and interrupt`. At 28rem or narrower the decision actions MUST stack in one column with wrapped labels so 320px viewports never overflow horizontally.
 ArrowUp and ArrowDown MUST scroll the approval details by 48 px. PageUp and PageDown MUST scroll the approval details by the height of the details minus 48 px. Each PageUp and PageDown scroll MUST move at least 48 px.
 The dock MUST fit within the viewport. Approval details MUST shrink with the viewport and scroll without hiding the card header or actions.
 Approval details MUST retain a readable scroll region. The card header, actions, and composer MUST NOT overlap at any viewport size.
@@ -675,18 +683,19 @@ While the title or an action of a request card has focus, ArrowUp, ArrowDown, Pa
 Inside the details, those keys MUST keep their native meaning.
 Each thread button MUST be a native button, so Tab reaches it and the browser scrolls the thread list to it.
 
-Each visible control MUST be at least 24 by 24 CSS pixels. A button MUST be at least `--control-height` tall, and at least `--control-height-coarse` tall under a coarse pointer. `web/checks/target-size.js` checks these rules.
+Each visible control MUST be at least 24 by 24 CSS pixels. Under a fine pointer, each button and select MUST be at least `--control-height` tall. Under a coarse pointer, every visible interactive target MUST measure at least 44 by 44 CSS pixels (`--control-height-coarse`). Radio and checkbox inputs measure through their enclosing label. `web/checks/target-size.js` checks these rules.
 
 Form text MUST be at least 16 pixels. `web/checks/input-size.js` checks this rule.
 
 Under `prefers-reduced-motion: reduce`, animations MUST stop, and the elapsed text MUST NOT change without a new item. `web/checks/reduced-motion.js` checks this rule.
 
-The sticky thread header and narrow-viewport dock MUST use translucent frosted `surface` chrome (`--chrome-opacity`, `--chrome-blur`).
-Under `@media (prefers-reduced-transparency: reduce)`, translucent chrome and modal scrims MUST fall back to solid `surface` or `canvas` with `backdrop-filter: none`.
-Discrete modal panels MUST materialize from `@starting-style` `scale(var(--enter-scale))` over `var(--motion-enter)` with `var(--ease-out-curve)`.
+The sticky thread header, non-blocking Changed Files drawer, and narrow-viewport dock MUST use translucent frosted `surface` chrome (`--chrome-opacity`, `--chrome-blur`).
+Under `prefers-reduced-transparency: reduce`, `prefers-contrast: more`, or `forced-colors: active`, translucent chrome and modal scrims MUST use solid `surface` or `canvas` with `backdrop-filter: none`.
+Discrete modal panels MUST materialize along their trigger origin from `@starting-style` `scale(var(--enter-scale))` over `var(--motion-enter)` with `var(--ease-out-curve)`.
+Under `prefers-reduced-motion: reduce`, modal transitions and gesture springs MUST drop scale and spring motion.
 Keyboard-initiated dialogs and `/` or `@` popups MUST NOT animate on entrance.
-Discrete action buttons MUST transition active press `scale(0.97)` with `var(--ease-out-curve)`.
-High-frequency list rows and disabled controls MUST NOT scale on press.
+Discrete action buttons MUST transition active press `scale(var(--press-scale))` over `var(--motion-quick)` with `var(--ease-out-curve)`.
+High-frequency list rows, `[role="option"]` items, and disabled controls MUST NOT scale on press.
 
 Under forced colours, each state tag and the point button MUST keep a visible border. `web/checks/forced-colors.js` checks this rule.
 

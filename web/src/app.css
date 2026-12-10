@@ -59,10 +59,39 @@ summary {
 	min-height: var(--target-min);
 }
 
+label:has(> input[type="radio"]),
+label:has(> input[type="checkbox"]) {
+	display: flex;
+	align-items: center;
+	gap: var(--space-2);
+	min-height: var(--control-height);
+	cursor: pointer;
+}
+
+input[type="radio"],
+input[type="checkbox"] {
+	flex: none;
+	min-width: 1.25rem;
+	min-height: 1.25rem;
+}
+
 @media (pointer: coarse) {
 	button,
-	select {
+	select,
+	summary,
+	[role="option"],
+	input:not([type="radio"], [type="checkbox"]),
+	label:has(> input[type="radio"]),
+	label:has(> input[type="checkbox"]) {
 		min-height: var(--control-height-coarse);
+		min-width: var(--control-height-coarse);
+	}
+
+	a[href] {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--control-height-coarse);
+		min-width: var(--control-height-coarse);
 	}
 }
 
@@ -223,14 +252,14 @@ dd,
 		transition-timing-function: var(--ease);
 	}
 
-	button:not(.thread, .thread-choice) {
+	button:not(.thread, .thread-choice, [role="option"]) {
 		transition-property: background-color, border-color, color, scale;
 		transition-timing-function:
 			var(--ease), var(--ease), var(--ease), var(--ease-out-curve);
 	}
 
-	button:not(.thread, .thread-choice):active {
-		scale: 0.97;
+	button:not(.thread, .thread-choice, [role="option"]):active {
+		scale: var(--press-scale);
 	}
 
 	button:is(:disabled, [aria-disabled="true"]):active {
@@ -248,10 +277,14 @@ dd,
 	backdrop-filter: blur(var(--chrome-blur));
 }
 
+dialog.panel {
+	--dialog-origin: center;
+}
+
 dialog.panel[open] {
 	opacity: 1;
 	transform: scale(1);
-	transform-origin: center;
+	transform-origin: var(--dialog-origin, center);
 }
 
 dialog.panel[open]:not(.instant) {
@@ -286,10 +319,12 @@ dialog.panel[open]:not(.instant)::backdrop {
 	dialog.panel[open]:not(.instant),
 	dialog.panel[open]:not(.instant)::backdrop {
 		transition: none;
+		transform: none;
 	}
 }
 
-@media (prefers-reduced-transparency: reduce) {
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more),
+	(forced-colors: active) {
 	.frosted-chrome {
 		background-color: var(--surface);
 		-webkit-backdrop-filter: none;
@@ -406,6 +441,13 @@ select {
 	height: auto;
 	display: block;
 	margin-inline: auto;
+	cursor: zoom-in;
+}
+
+.markdown .diagram-bar {
+	display: flex;
+	justify-content: flex-end;
+	margin-block-start: var(--space-2);
 }
 
 .markdown pre.diagram-error {

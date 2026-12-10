@@ -1,4 +1,31 @@
 import DOMPurify from "dompurify";
+import {
+	appendVelocitySample,
+	clampWithRubberband,
+	DECELERATION_RATE,
+	projectVelocity,
+	RUBBERBAND_CONSTANT,
+	releaseVelocity,
+	rubberband,
+	type SpringState,
+	stepSpring,
+	type Velocity2D,
+	type VelocitySample,
+} from "./fluid";
+
+export {
+	appendVelocitySample,
+	clampWithRubberband,
+	DECELERATION_RATE,
+	projectVelocity,
+	RUBBERBAND_CONSTANT,
+	releaseVelocity,
+	rubberband,
+	type SpringState,
+	stepSpring,
+	type Velocity2D,
+	type VelocitySample,
+};
 
 const diagramLangs: Set<string> = new Set(["mermaid", "d2", "nomnoml", "svg"]);
 
@@ -41,6 +68,128 @@ function sanitizeSvg(svg: string): string {
 	return host.innerHTML;
 }
 
+const FNV_OFFSET_BASIS = 2166136261;
+const FNV_PRIME = 16777619;
+const REVERSE_SEED = 0x9e3779b9;
+
+function hashForward(text: string): number {
+	let hash = FNV_OFFSET_BASIS;
+	for (let index = 0; index < text.length; index += 1) {
+		hash ^= text.charCodeAt(index);
+		hash = Math.imul(hash, FNV_PRIME);
+	}
+	return hash >>> 0;
+}
+
+function hashReverse(text: string): number {
+	let hash = REVERSE_SEED;
+	for (let index = text.length - 1; index >= 0; index -= 1) {
+		hash ^= text.charCodeAt(index);
+		hash = Math.imul(hash, FNV_PRIME);
+	}
+	return hash >>> 0;
+}
+
+export function diagramCacheKey(lang: string, source: string): string {
+	const forward = hashForward(source).toString(16).padStart(8, "0");
+	const reverse = hashReverse(source).toString(16).padStart(8, "0");
+	return `${lang}:${forward}${reverse}:${source.length}`;
+}
+
+export const DEFAULT_DIAGRAM_CACHE_ENTRIES: number = 64;
+export const DEFAULT_DIAGRAM_CACHE_BYTES: number = 4 * 1024 * 1024;
+
+interface CacheEntry {
+	readonly lang: string;
+	readonly source: string;
+	readonly svg: string;
+	readonly bytes: number;
+}
+
+export interface DiagramCache {
+	get(lang: string, source: string): string | null;
+	set(lang: string, source: string, svg: string): void;
+	clear(): void;
+	readonly size: number;
+	readonly bytes: number;
+}
+
+export function createDiagramCache(
+	maxEntries: number = DEFAULT_DIAGRAM_CACHE_ENTRIES,
+	maxBytes: number = DEFAULT_DIAGRAM_CACHE_BYTES,
+): DiagramCache {
+	const entries = new Map<string, CacheEntry>();
+	let totalBytes = 0;
+
+	function evictOldest(): void {
+		const oldestKey = entries.keys().next().value;
+		if (oldestKey === undefined) return;
+		const oldest = entries.get(oldestKey);
+		entries.delete(oldestKey);
+		if (oldest !== undefined) {
+			totalBytes -= oldest.bytes;
+		}
+	}
+
+	return {
+		get(lang: string, source: string): string | null {
+			const key = diagramCacheKey(lang, source);
+			const hit = entries.get(key);
+			if (hit === undefined || hit.lang !== lang || hit.source !== source) {
+				return null;
+			}
+			entries.delete(key);
+			entries.set(key, hit);
+			return hit.svg;
+		},
+		set(lang: string, source: string, svg: string): void {
+			if (maxEntries <= 0 || maxBytes <= 0) return;
+			const bytes = svg.length * 2;
+			if (bytes > maxBytes) return;
+			const key = diagramCacheKey(lang, source);
+			const existing = entries.get(key);
+			if (existing !== undefined) {
+				totalBytes -= existing.bytes;
+				entries.delete(key);
+			}
+			while (
+				entries.size > 0 &&
+				(entries.size >= maxEntries || totalBytes + bytes > maxBytes)
+			) {
+				evictOldest();
+			}
+			entries.set(key, { lang, source, svg, bytes });
+			totalBytes += bytes;
+		},
+		clear(): void {
+			entries.clear();
+			totalBytes = 0;
+		},
+		get size(): number {
+			return entries.size;
+		},
+		get bytes(): number {
+			return totalBytes;
+		},
+	};
+}
+
+const defaultCache: DiagramCache = createDiagramCache();
+const inFlight = new Map<string, Promise<string>>();
+
+export function getCachedDiagram(lang: string, source: string): string | null {
+	return defaultCache.get(lang, source);
+}
+
+export function clearDiagramCache(): void {
+	defaultCache.clear();
+	inFlight.clear();
+}
+
+export function diagramCacheSize(): number {
+	return defaultCache.size;
+}
+
 async function renderMermaid(source: string): Promise<string> {
 	const { renderMermaidSVGAsync } = await import("beautiful-mermaid");
 	return renderMermaidSVGAsync(source);
@@ -74,5 +223,185 @@ export async function renderDiagram(
 ): Promise<string> {
 	const render = renderers[lang];
 	if (!render) throw new Error(`no diagram renderer for ${lang}`);
-	return sanitizeSvg(await render(source));
+	const cached = defaultCache.get(lang, source);
+	if (cached !== null) {
+		return cached;
+	}
+	const flightKey = `${lang}\0${source}`;
+	const pending = inFlight.get(flightKey);
+	if (pending !== undefined) {
+		return pending;
+	}
+	const task = render(source)
+		.then((raw) => {
+			const sanitized = sanitizeSvg(raw);
+			if (sanitized !== "") {
+				defaultCache.set(lang, source, sanitized);
+			}
+			return sanitized;
+		})
+		.finally(() => {
+			inFlight.delete(flightKey);
+		});
+	inFlight.set(flightKey, task);
+	return task;
+}
+
+export interface DiagramPoint {
+	readonly x: number;
+	readonly y: number;
+}
+
+export interface DiagramTransform {
+	readonly x: number;
+	readonly y: number;
+	readonly scale: number;
+}
+
+export const DIAGRAM_MIN_SCALE: number = 0.25;
+export const DIAGRAM_MAX_SCALE: number = 6;
+export const DIAGRAM_ZOOM_STEP: number = 1.25;
+export const IDENTITY_DIAGRAM_TRANSFORM: DiagramTransform = {
+	x: 0,
+	y: 0,
+	scale: 1,
+};
+
+export function clampDiagramScale(scale: number): number {
+	if (!Number.isFinite(scale)) return 1;
+	return Math.min(DIAGRAM_MAX_SCALE, Math.max(DIAGRAM_MIN_SCALE, scale));
+}
+
+export function panDiagram(
+	current: DiagramTransform,
+	dx: number,
+	dy: number,
+): DiagramTransform {
+	return {
+		x: current.x + dx,
+		y: current.y + dy,
+		scale: current.scale,
+	};
+}
+
+export function zoomDiagramAt(
+	current: DiagramTransform,
+	nextScale: number,
+	anchor: DiagramPoint,
+): DiagramTransform {
+	const scale = clampDiagramScale(nextScale);
+	const ratio = scale / current.scale;
+	return {
+		x: anchor.x - (anchor.x - current.x) * ratio,
+		y: anchor.y - (anchor.y - current.y) * ratio,
+		scale,
+	};
+}
+
+export function pinchDiagram(
+	current: DiagramTransform,
+	prevA: DiagramPoint,
+	prevB: DiagramPoint,
+	nextA: DiagramPoint,
+	nextB: DiagramPoint,
+): DiagramTransform {
+	const prevMid: DiagramPoint = {
+		x: (prevA.x + prevB.x) / 2,
+		y: (prevA.y + prevB.y) / 2,
+	};
+	const nextMid: DiagramPoint = {
+		x: (nextA.x + nextB.x) / 2,
+		y: (nextA.y + nextB.y) / 2,
+	};
+	const panned = panDiagram(
+		current,
+		nextMid.x - prevMid.x,
+		nextMid.y - prevMid.y,
+	);
+	const prevDist = Math.hypot(prevB.x - prevA.x, prevB.y - prevA.y);
+	const nextDist = Math.hypot(nextB.x - nextA.x, nextB.y - nextA.y);
+	if (prevDist <= 0 || nextDist <= 0) {
+		return panned;
+	}
+	return zoomDiagramAt(panned, panned.scale * (nextDist / prevDist), nextMid);
+}
+
+export interface DiagramBounds {
+	readonly minX: number;
+	readonly maxX: number;
+	readonly minY: number;
+	readonly maxY: number;
+	readonly dimX: number;
+	readonly dimY: number;
+}
+
+export function computeDiagramPanBounds(
+	stageWidth: number,
+	stageHeight: number,
+	contentWidth: number,
+	contentHeight: number,
+	scale: number,
+): DiagramBounds {
+	const dimX = Math.max(stageWidth, 0);
+	const dimY = Math.max(stageHeight, 0);
+	const limitX =
+		stageWidth > 0 && contentWidth > 0
+			? Math.max(0, (contentWidth * scale - stageWidth) / 2)
+			: Number.POSITIVE_INFINITY;
+	const limitY =
+		stageHeight > 0 && contentHeight > 0
+			? Math.max(0, (contentHeight * scale - stageHeight) / 2)
+			: Number.POSITIVE_INFINITY;
+	return {
+		minX: -limitX,
+		maxX: limitX,
+		minY: -limitY,
+		maxY: limitY,
+		dimX,
+		dimY,
+	};
+}
+
+export function panDiagramWithBounds(
+	rawX: number,
+	rawY: number,
+	scale: number,
+	bounds: DiagramBounds,
+): DiagramTransform {
+	return {
+		x: clampWithRubberband(rawX, bounds.minX, bounds.maxX, bounds.dimX),
+		y: clampWithRubberband(rawY, bounds.minY, bounds.maxY, bounds.dimY),
+		scale,
+	};
+}
+
+export function clampDiagramToBounds(
+	transform: DiagramTransform,
+	bounds: DiagramBounds,
+): DiagramTransform {
+	return {
+		x: Math.min(bounds.maxX, Math.max(bounds.minX, transform.x)),
+		y: Math.min(bounds.maxY, Math.max(bounds.minY, transform.y)),
+		scale: transform.scale,
+	};
+}
+
+export function projectDiagramTarget(
+	transform: DiagramTransform,
+	velocity: Velocity2D,
+	bounds: DiagramBounds,
+): DiagramPoint {
+	const projectedX = transform.x + projectVelocity(velocity.vx);
+	const projectedY = transform.y + projectVelocity(velocity.vy);
+	return {
+		x: Math.min(bounds.maxX, Math.max(bounds.minX, projectedX)),
+		y: Math.min(bounds.maxY, Math.max(bounds.minY, projectedY)),
+	};
+}
+
+export function formatDiagramTransform(transform: DiagramTransform): string {
+	const x = Math.round(transform.x * 100) / 100;
+	const y = Math.round(transform.y * 100) / 100;
+	const scale = Math.round(transform.scale * 1000) / 1000;
+	return `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
 }
