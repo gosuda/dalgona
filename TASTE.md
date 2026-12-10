@@ -4,7 +4,7 @@ Good defaults beat long option menus. This guide states the concrete design, int
 
 ## Opinionated defaults and bounded configuration
 
-Users should get disciplined engineering taste on their first command without tuning flags.
+Users get working defaults on their first command without tuning flags.
 
 - Pick one right answer for every decision and add no toggle just to dodge a choice ([AGENTS.md](AGENTS.md)).
 - Keep interactive configuration bounded: `7` core settings, `4` setup doors (`/login`, `/preset`, `/mcp`, `/usage`), and one read-only `Advanced` view for full resolved TOML inspection.
@@ -27,7 +27,7 @@ Every product choice aligns with these engineering and craft principles:
 
 ## Dalgona candy craft and surface restraint
 
-Brand craft adds warmth without breaking terminal or visual discipline ([DESIGN.md](DESIGN.md)):
+Brand marks stay bounded to graphic slots and fixed palette tokens ([DESIGN.md](DESIGN.md)):
 
 - **Static `>= 24px` 3-state Dalgona candy (`dalgona`):** Render pre-baked `0 FPS` static SVG and PNG assets strictly on `>= 24px` graphic slots (Web header and welcome screen, Native Gio header and welcome screen, and out-of-band `tea.Raw` Kitty graphic marks):
   - `intact`: resting and healthy active thread state.
@@ -48,21 +48,21 @@ Raw provider model tables push implementation detail onto the user.
 ## Fenced magic words and adaptive structural flow
 
 - **Restrained keyword marks:** Keep bold underline `accent-text` marks in `internal/dal/keywords` and reject 4-hue rainbow text. Exclude fenced code blocks, inline backticks, HTML tags, `[Paste #N]` attachment chips, and `!/!!` shell lines from keyword matching. Reserve constant composer dock height so activating a keyword never jumps layout.
-- **Adaptive inline diffs:** Show full verbatim unified diffs inline whenever `changedLines <= 24`, whenever an intra-function edit changes zero AST symbol, call, or import nodes (protecting subtle predicate or lock fixes), or whenever `HasGraph() == false`. Use single-file `PreBlob`/`PostBlob` AST structural headers (`<= 2` tree-sitter parses, `0` LLM calls) only on larger multi-symbol refactors, keeping full diffs one press away in `Ctrl+O` or `/flow`.
+- **Adaptive inline diffs:** Show full verbatim unified diffs inline whenever `changedLines <= 24`, when an intra-function edit changes zero AST symbol, call, or import nodes (protecting subtle predicate or lock fixes), or when `HasGraph() == false`. Use single-file `PreBlob`/`PostBlob` AST structural headers (`<= 2` tree-sitter parses, `0` LLM calls) only on larger multi-symbol refactors, keeping full diffs one press away in `Ctrl+O` or `/flow`.
 - **Zero-token algebraic memory:** Record touched paths, edited symbols, command exit codes, and `blobs/<sha256>` pointers in Go at `0` token cost on every turn. Replace aged heavy tool outputs with 3-line pointer stubs recoverable losslessly via `recall_block`, and invoke `smol` prose summarization only once live context crosses `80%`.
 
 ## Unified Starlark orchestration
 
-Reject sprawling multi-runtime persona frameworks and opaque prompt folklore.
+Use one orchestration runtime and explicit recipes instead of sprawling multi-runtime persona frameworks.
 
 - Run one `internal/dalgona/orchestrate` runtime shipping three standard Starlark recipes: `boost.star` (plan, cross-lens critique, disjoint build, independent verification), `teamwork.star` (coordinator plus typed territory workers), and `swarm.star` (shared postbox board with lease heartbeats and stagnation loop breakers).
 - Expose the same three recipes in standalone `dal` through an in-process `task` and `eval` subset without crossing the `internal/dalgona` boundary.
 - Keep live subagent progress inside one fixed-height bottom dock row coalesced at `150ms`, promoting `Waiting` states immediately with `0` idle redraws.
-- Render detailed worker DAGs inside the interactive Topology Viewer (2D pan-zoom on Web and Native Gio; width-fitted D2/SVG or Unicode lane tree below `80` columns and over plain SSH/`tmux`).
+- Render detailed worker DAGs inside the interactive topology viewer (2D pan-zoom on Web and Native Gio, or width-fitted D2/SVG and Unicode lane tree below `80` columns and over plain SSH/`tmux`).
 
 ## Daltoki PR taste guardian rubric
 
-`daltoki` applies this five-point rubric during Issue Scope Gatekeeper triage, autonomous Ready-for-Review PR taste reviews (`<!-- daltoki:taste:<pr> -->`), and the `taste-verify` node inside 3-node CAS fix graphs:
+`daltoki` applies this five-point rubric during issue scope gatekeeper triage, autonomous ready-for-review PR taste reviews (`<!-- daltoki:taste:<pr> -->`), and the `taste-verify` node inside three-node CAS fix graphs:
 
 1. **Task and scope clarity:** Does the issue or PR solve a concrete user task within the product's charter ([SOUL.md](SOUL.md)), or does it add speculative knobs, duplicate layers, or off-charter bloat?
 2. **Invariant compliance:** Does the diff uphold [INVARIANTS.md](INVARIANTS.md) (append-only journal, package boundaries, `cyclop <= 9`, `gocognit <= 14`, zero prose comments, zero compatibility shims, pin sync)?

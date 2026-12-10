@@ -1,13 +1,13 @@
 # Confirmed three-tier state-machine specification
 
-Status: Approved (`A3`) on `2026-12-10` for direct implementation in Go and TypeScript types. See [overview.md](overview.md), [provider-auth-and-fallback.md](provider-auth-and-fallback.md), and [first-principles-rebuild.md](first-principles-rebuild.md) for wave assignments.
+Status: Approved on `2026-12-10` for direct implementation in Go and TypeScript types. See [overview.md](overview.md), [provider-auth-and-fallback.md](provider-auth-and-fallback.md), and [first-principles-rebuild.md](first-principles-rebuild.md) for wave assignments.
 
 ## System boundaries and state owners
 
 Anchor: Tony Hoare, Edsger W. Dijkstra, David Parnas
 
 - **Tier 1 (Turn lifecycle and two-tier auth and model pool):** Owned by `internal/dal/agent`, `internal/dal/auth/pool`, and `internal/dal/model/fallback`.
-- **Tier 2 (Unified orchestration and Daltoki Taste Guardian):** Owned by `internal/dalgona/orchestrate` and `internal/dalgona/daltoki`.
+- **Tier 2 (Unified orchestration and Daltoki taste guardian):** Owned by `internal/dalgona/orchestrate` and `internal/dalgona/daltoki`.
 - **Tier 3 (Client surface, viewport, and candy craft):** Owned by `internal/dal/tui`, `web/src/lib`, and `internal/dalgona/gui`.
 
 ## Distinct states and entry conditions
@@ -17,7 +17,7 @@ Anchor: Tony Hoare, Edsger W. Dijkstra
 | Tier | State | Entry condition | Outgoing transitions |
 |---|---|---|---|
 | Tier 1 | `IdleThread` | Thread loaded with no active turn | `UserSubmit`, `ContextNearLimit`, `ExplicitUndoFiles` |
-| Tier 1 | `PreflightSlotSelect` | Turn submitted; `auth.lock` held and `auth.json` reloaded | `StartStream`, `AuthExpiredOrRevoked`, `SlotExhaustedOrRateLimited`, `AllTier1SlotsFailed` |
+| Tier 1 | `PreflightSlotSelect` | Turn submitted with `auth.lock` held and `auth.json` reloaded | `StartStream`, `AuthExpiredOrRevoked`, `SlotExhaustedOrRateLimited`, `AllTier1SlotsFailed` |
 | Tier 1 | `SameModelProviderFallback` | Pre-delta `401` refresh or sibling OAuth, API-key, or same-model provider hop selected | `StartStream`, `SlotExhaustedOrRateLimited`, `AllTier1SlotsFailed` |
 | Tier 1 | `CrossModelChainFallback` | All same-model provider slots exhausted and active `/preset` or fallback chain has next model | `StartStream`, `AllModelsExhausted` |
 | Tier 1 | `StreamingTurn` | HTTP response opened with `0` or more stream deltas | `FirstDeltaEmitted`, `ToolApprovalNeeded`, `TurnSettled`, `PostDeltaError`, `PreDeltaError` |
@@ -48,12 +48,12 @@ Anchor: Tony Hoare, Claude Shannon
 | `PreflightSlotSelect` | `SameModelProviderFallback` | `AuthExpiredOrRevoked` | Zero deltas emitted AND (`status == 401` OR revoked `403`) AND refresh not yet tried on slot | Force one OAuth refresh under `auth.lock` and retry once |
 | `PreflightSlotSelect` | `SameModelProviderFallback` | `SlotExhaustedOrRateLimited` | Zero deltas emitted AND (`status in {402,429,529}` OR `quota_code` OR `subscription_expired`/`plan_expired`/`invalid_grant`) | Stamp slot cooldown or expired reason, emit 1-line `dim` notice, select next Tier 1 slot or same-model provider |
 | `SameModelProviderFallback` | `CrossModelChainFallback` | `AllTier1SlotsFailed` | Zero deltas emitted AND every Tier 1 slot and provider tried `<= 1` time AND active `/preset` or chain has untried model | Re-clamp effort, project journal messages safely across wire formats, start stream on fallback model |
-| `CrossModelChainFallback` | `TerminalExhausted` | `AllModelsExhausted` | All Tier 1 slots and Tier 2 models failed for this turn | Emit per-slot summary naming rate-limited, out-of-quota, and expired slots; stop turn cleanly |
+| `CrossModelChainFallback` | `TerminalExhausted` | `AllModelsExhausted` | All Tier 1 slots and Tier 2 models failed for this turn | Emit per-slot summary naming rate-limited, out-of-quota, and expired slots and stop turn cleanly |
 | `StreamingTurn` | `TerminalExhausted` | `PostDeltaError` | At least 1 text or tool-call delta already emitted | Record stream error verbatim in journal with `0` credential or model retries |
 | `IdleThread` | `IdleThread` | `ExplicitUndoFiles` | Invoked via `/undo-files` AND `0` mutating `ClassExec` commands in span AND disk SHA-256 == `PostSHA` AND `TargetBlob.Blob == TargetSHA` | Atomically write `PreBlob` bytes to disk and record undo note |
 | `CompactingLedger` | `IdleThread` | `CompactSucceeded` | Block ledger `blobs/<sha256>` valid AND `80%` `smol` summary well-formed | Swap older prompt history for narrative summary plus 3-line `recall_block` stubs |
 | `TopologyCompiling` | `TerritoryRunning` | `CompiledValid` | DAG is acyclic AND all parallel `writes` globs are disjoint | Allocate worktrees, register `postbox` addresses, emit topology snapshot |
-| `TerritoryRunning` | `ThreeWayMerging` | `WorkerFinished` | All workers settled AND modified files stay inside declared `writes` globs | Apply diffs via `git apply --3way`; reject graph on any conflict |
+| `TerritoryRunning` | `ThreeWayMerging` | `WorkerFinished` | All workers settled AND modified files stay inside declared `writes` globs | Apply diffs via `git apply --3way` and reject graph on any conflict |
 | `DaltokiTasteAuditing` | `DaltokiAutoPostingReview` | `ReadyToPostTasteComment` | Repository allowlisted AND last host write `>= 1s` ago AND rate latch clear | `PATCH` or `POST` single `<!-- daltoki:taste:<pr> -->` `COMMENT` review |
 | `DaltokiAutoPostingReview` | `DaltokiRateLatched` | `RateLimitOrForbidden` | GitHub response HTTP `429` or `403` | Set write latch immediately, stop all further host writes, log retry header |
 | `DaltokiWaitingFixApproval` | `DaltokiTasteAuditing` | `OperatorApprovedCAS` | `expectedRevision` matches current draft SHA-256 (`state + title + body`) | Push `daltoki/<job>` with header-only token and open draft or fix PR once |
@@ -77,5 +77,5 @@ Anchor: Tony Hoare, Edsger W. Dijkstra
 1. **`StreamingTurn -> SameModelProviderFallback` or `CrossModelChainFallback` after delta emission:** Switching credentials or models after sending partial text or tool-call deltas corrupts tool-call ID continuity and accounting ledgers.
 2. **`DaltokiTasteAuditing -> GitHubFixBranchPush` skipping `DaltokiWaitingFixApproval`:** Unlike read-only PR taste `COMMENT` reviews, pushing code changes to a repository MUST pass operator `expectedRevision` SHA-256 CAS verification first.
 3. **`DaltokiRateLatched -> DaltokiAutoPostingReview` without clear:** Automatic retries or header workarounds after GitHub `429` or `403` violate host write safety limits and MUST remain blocked until cooldown expiry or explicit operator clear.
-4. **`IdleThread -> DiskOverwriteOnRewind` over `ClassExec` spans:** `/rewind` moves append-only journal pointers only; automatically overwriting disk files across a span containing shell side effects leaves half-reverted state (`/undo-files` requires `0` mutating `ClassExec` plus `PostSHA` match).
+4. **`IdleThread -> DiskOverwriteOnRewind` over `ClassExec` spans:** `/rewind` moves append-only journal pointers only. Automatically overwriting disk files across a span containing shell side effects leaves half-reverted state (`/undo-files` requires `0` mutating `ClassExec` plus `PostSHA` match).
 5. **`DockPanelOpen(/btw) -> JournalAppend`:** Side questions MUST remain tool-free and zero-journal so main thread context and prompt cache prefixes never mutate.

@@ -6,7 +6,7 @@ This document defines the mandatory engineering invariants for `dal` and `dalgon
 
 ### Append-only journal and repairable mirror
 
-- **Invariant:** Thread journals MUST remain strictly append-only under [journal.md](docs/dal/spec/journal.md). Pending tool calls on halt or restart MUST be classified under [recovery.md](docs/dal/spec/recovery.md). Damaged threads MUST stay read-only, and unknown command outcomes MUST NOT rerun automatically as unexecuted.
+- **Invariant:** Thread journals MUST remain strictly append-only under [journal.md](docs/dal/spec/journal.md). Recovery MUST classify pending tool calls on halt or restart under [recovery.md](docs/dal/spec/recovery.md). Damaged threads MUST stay read-only, and unknown command outcomes MUST NOT rerun automatically as unexecuted.
 - **Scope:** `internal/dal/journal/**`, `internal/dal/agent/**`, and Pebble `state.db` mirror projections.
 - **Enforcement:** Journal authority decision ([journal-authority-and-mirror.md](docs/dal/decisions/journal-authority-and-mirror.md)), recovery tests under `just verify`, and Pebble mirror rebuild tests.
 
@@ -24,7 +24,7 @@ This document defines the mandatory engineering invariants for `dal` and `dalgon
 
 ## Secret masking and sandbox honesty
 
-- **Invariant:** Raw secrets and `AGENTS.md` or `CLAUDE.md` snapshots MUST be masked before blob or journal storage under [secrets.md](docs/dal/spec/secrets.md). Documentation and UI copy MUST NOT describe the local harness sandbox as a hostile-code security boundary under [sandbox.md](docs/dal/spec/sandbox.md).
+- **Invariant:** The runtime MUST mask raw secrets and `AGENTS.md` or `CLAUDE.md` snapshots before blob or journal storage under [secrets.md](docs/dal/spec/secrets.md). Documentation and UI copy MUST NOT describe the local harness sandbox as a hostile-code security boundary under [sandbox.md](docs/dal/spec/sandbox.md).
 - **Scope:** `internal/dal/auth/**`, `internal/dal/agent/**`, `internal/dal/runner/**`, and all user-facing docs.
 - **Enforcement:** Secret-masking tests ([secret-masking.md](docs/dal/decisions/secret-masking.md)), sandbox boundary decision ([minimal-harness-sandbox.md](docs/dal/decisions/minimal-harness-sandbox.md)), and review checks.
 
@@ -38,9 +38,9 @@ This document defines the mandatory engineering invariants for `dal` and `dalgon
 
 ### Lock-safe multi-slot pool and pre-delta fallback
 
-- **Invariant:** Multi-slot credential reads and refreshes MUST hold `auth.lock` (`LockHome`), run `adoptExternalChanges` before slot selection, recheck token freshness under lock to avoid double-burning single-use refresh tokens, and write `auth.json` atomically with `0600` permissions. Two-tier fallback (Tier 1 same-model provider slots and alternate hosting providers, then Tier 2 assigned cross-model chain with effort re-clamping and wire projection) MUST execute strictly before the first text or tool-call delta emits. Once any stream delta emits, the runtime MUST NOT switch credentials or models mid-turn.
+- **Invariant:** Multi-slot credential reads and refreshes MUST hold `auth.lock` (`LockHome`), run `adoptExternalChanges` before slot selection, recheck token freshness under lock to avoid double-burning single-use refresh tokens, and write `auth.json` atomically with `0600` permissions. Two-tier fallback MUST execute strictly before the first text or tool-call delta emits. Tier 1 rotates same-model provider slots and alternate hosting providers. Tier 2 runs the assigned cross-model chain with effort re-clamping and wire projection. Once any stream delta emits, the runtime MUST NOT switch credentials or models mid-turn.
 - **Scope:** `internal/dal/auth/**`, `internal/dal/model/**`, and `internal/dal/agent/**`.
-- **Enforcement:** Mock-server pre-delta vs post-delta fault-injection tests with `go test -race` and the Wave 1 6-subscription verification gate.
+- **Enforcement:** Mock-server pre-delta vs post-delta fault-injection tests with `go test -race` and the six-subscription live verification gate.
 
 ## Package boundaries, codecs, and complexity
 
@@ -52,13 +52,13 @@ This document defines the mandatory engineering invariants for `dal` and `dalgon
 
 ### Serialization codecs and complexity bounds
 
-- **Invariant:** Wire, journal, and hot-path JSON MUST use `encoding/json/jsontext`. `encoding/json/v2` MUST be restricted to cold configuration data. Protobuf wire codecs MUST use `protowire`. Provider adapters MUST use direct HTTP or streaming codecs instead of vendor SDKs. Go functions MUST stay within `cyclop <= 9`, `gocognit <= 14`, and control nesting `<= 3`.
+- **Invariant:** Wire, journal, and hot-path JSON MUST use `encoding/json/jsontext`. Packages MUST restrict `encoding/json/v2` to cold configuration data. Protobuf wire codecs MUST use `protowire`. Provider adapters MUST use direct HTTP or streaming codecs instead of vendor SDKs. Go functions MUST stay within `cyclop <= 9`, `gocognit <= 14`, and control nesting `<= 3`.
 - **Scope:** All Go packages in [go.mod](go.mod).
 - **Enforcement:** [.golangci.yml](.golangci.yml) linters and `internal/pingate` synced with [dependencies.md](docs/dal/decisions/dependencies.md).
 
 ## Code hygiene, pins, and bidirectional drift gates
 
-- **Invariant:** Source files (`.go`, `.ts`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.tsx`, `.svelte`, `.py`) MUST contain zero prose comments and zero non-Go directive comments (`@ts-expect-error`, `biome-ignore`, `svelte-ignore`, `noqa`), keeping only permitted Go directives (`//go:build`, `//go:embed`, `//go:generate`, `//nolint:<linters> // <reason>`), contiguous cgo preambles, and registered legal notices. Direct `go.mod` pins MUST stay synchronized with [dependencies.md](docs/dal/decisions/dependencies.md). Bidirectional CI, config, auth, command, script-plugin, and design-token mappings MUST stay synchronized across code and documentation.
+- **Invariant:** Source files (`.go`, `.ts`, `.js`, `.mjs`, `.cjs`, `.jsx`, `.tsx`, `.svelte`, `.py`) MUST contain zero prose comments and zero non-Go directive comments (`@ts-expect-error`, `biome-ignore`, `svelte-ignore`, `noqa`). Only permitted Go directives (`//go:build`, `//go:embed`, `//go:generate`, `//nolint:<linters> // <reason>`), contiguous cgo preambles, and registered legal notices MAY remain. Direct `go.mod` pins MUST stay synchronized with [dependencies.md](docs/dal/decisions/dependencies.md). Bidirectional CI, config, auth, command, script-plugin, and design-token mappings MUST stay synchronized across code and documentation.
 - **Scope:** Entire repository.
 - **Enforcement:** `internal/commentgate`, `internal/pingate`, `internal/driftgate`, `just docs-links`, and `just spec-style` inside `just verify`.
 
@@ -84,6 +84,6 @@ This document defines the mandatory engineering invariants for `dal` and `dalgon
 
 ## Verification and commit discipline
 
-- **Invariant:** Contributors MUST run `just verify` from [justfile](justfile) before every commit, plus `just desktop-check` or `just desktop-check-static` whenever `cmd/dalgona-gui` or `internal/dalgona/gui` changes. Every new behavioral test MUST pass an uncommitted mutation probe that fails on the injected defect and passes when restored. Commits MUST keep one concern per commit, use global git identity only, carry zero agent trailers, and NEVER execute `git push`, publication, or deployment without explicit approval.
+- **Invariant:** Contributors MUST run `just verify` from [justfile](justfile) before every commit, plus `just desktop-check` or `just desktop-check-static` whenever `cmd/dalgona-gui` or `internal/dalgona/gui` changes. Every new behavioral test MUST pass an uncommitted mutation probe that fails on the injected defect and passes when restored. Commits MUST keep one concern per commit, use global git identity only, carry zero agent trailers, and MUST NOT run `git push`, publication, or deployment without explicit approval.
 - **Scope:** All repository changes.
 - **Enforcement:** [AGENTS.md](AGENTS.md), [CONTRIBUTE.md](CONTRIBUTE.md), [REVIEW.md](REVIEW.md), and CI checks in [.github/workflows/ci.yml](.github/workflows/ci.yml).

@@ -5,7 +5,7 @@
 
 ## Why this exists
 
-People say agents are "the last software." If agents really sit behind the tools engineers use every day, those tools should feel calmer, sharper, and more honest than the software that came before them.
+People say agents are "the last software." If agents sit behind the tools engineers use every day, those tools must stay calmer and more honest than the software they replace.
 
 Most coding harnesses fail in one of two ways. Either they bury engineers under hundreds of flags, noisy scrollback, and blinking terminal effects, or they over-automate past human judgment and hide broken state behind optimistic prose.
 
@@ -15,7 +15,7 @@ Most coding harnesses fail in one of two ways. Either they bury engineers under 
 
 The human sets the goal, the taste, and the boundaries. Agents carry the mechanical scale: searching codebases, wiring changes across files, running checks, and tracking history across multi-day threads.
 
-You should stay fresh as the seed of the work, never worn down by micromanaging boilerplate and never sidelined by runaway automation. Every surface favors calm care over urgency theater:
+Stay fresh as the seed of the work, never worn down by micromanaging boilerplate and never sidelined by runaway automation. Every surface stays quiet and direct:
 
 - No fear, uncertainty, or hype in errors or status lines.
 - No exclamation marks, no moon puns, and no fake praise.
@@ -35,7 +35,7 @@ Core `dal` never imports `internal/dalgona`, and headless binaries never import 
 
 The standard behind `dal` and `dalgona` comes from shipping low-level systems where crashes, wire formats, lock discipline, and clean recovery decide whether a tool survives real use.
 
-This engineering discipline is grounded in open-source systems work across [`gosuda`](https://github.com/gosuda) and [`metaphoric-dev`](https://github.com/metaphoric-dev):
+That discipline comes from open-source systems work across [`gosuda`](https://github.com/gosuda) and [`metaphoric-dev`](https://github.com/metaphoric-dev):
 
 - [`gosuda/bitcoin-rs`](https://github.com/gosuda/bitcoin-rs): an independent Bitcoin full node in Rust with native script verification, RocksDB storage, and BIP324 v2 P2P transport.
 - [`gosuda/sloplint`](https://github.com/gosuda/sloplint): a static analyzer for AI slop rules, enforced directly inside this repository.
@@ -51,7 +51,7 @@ We build `dal` and `dalgona` to handle repositories of that rigor across multi-d
 
 - **No spoofing:** Provider adapters use documented OAuth, device-code, token-minting, and API-key flows only. We never forge client identities or tool attestations.
 - **No silent mid-stream switches:** Multi-account and cross-model fallback runs strictly before the first stream delta emits, never after partial text or tool calls enter a turn.
-- **No repaint theater:** Finished terminal rows stay immutable, dock height stays fixed, and idle frame rate stays `0` across TUI, Web, and Native Gio.
+- **No repaint churn:** Finished terminal rows stay immutable, dock height stays fixed, and idle frame rate stays `0` across TUI, Web, and Native Gio.
 - **No lossy memory walls:** Deterministic facts live in append-only journals and content-addressed blobs, not inside recursive LLM summaries that forget file paths after 20 edits.
 - **No option sprawl:** We pick one strong default for every decision and expose only bounded controls that serve a named user task.
 

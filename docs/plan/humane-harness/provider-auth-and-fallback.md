@@ -13,7 +13,7 @@ Anchor: Richard Feynman, David Parnas
   - `xai` RFC 8628 device flow in `.references/oh-my-pi/packages/catalog/src/compat/rules/auth/xai-oauth.kdl` and `.references/oh-my-pi/packages/ai/src/registry/oauth/xai-oauth.ts`.
   - `zai` OAuth code exchange and key minting in `.references/oh-my-pi/packages/catalog/src/compat/rules/auth/zai-coding-plan.kdl`, `.references/oh-my-pi/packages/ai/src/registry/oauth/zai.ts`, and `.references/oh-my-pi/packages/catalog/src/compat/rules/providers/zai.kdl`.
   - `devin` identity and seat-status quota RPC in `.references/oh-my-pi/packages/ai/src/registry/oauth/devin.ts`, `.references/senpi/packages/ai/src/devin-provider.ts`, and `.references/oh-my-pi/packages/ai/src/usage/devin.ts`.
-  - Credential rotation (`a/b/c` resolver, `CredentialPool`), role presets, and cross-model fallback chains in `.references/oh-my-pi/packages/ai/src/auth-retry.ts`, `.references/oh-my-pi/packages/ai/src/auth/pool.ts`, `.references/oh-my-pi/packages/coding-agent/src/session/retry-fallback-chains.ts`, and `.references/oh-my-pi/packages/coding-agent/src/config/model-presets.ts`.
+  - Credential rotation (slot selection, refresh, and cooldown rotation in `CredentialPool`), role presets, and cross-model fallback chains in `.references/oh-my-pi/packages/ai/src/auth-retry.ts`, `.references/oh-my-pi/packages/ai/src/auth/pool.ts`, `.references/oh-my-pi/packages/coding-agent/src/session/retry-fallback-chains.ts`, and `.references/oh-my-pi/packages/coding-agent/src/config/model-presets.ts`.
 
 ## Proposed six subscription providers and custom endpoints
 
@@ -29,21 +29,21 @@ All six subscription adapters MUST use documented OAuth, device-code, token-mint
 6. **`devin`:** Connect plus PKCE (`GetUserJwt` plus `GetCliModelConfigs` plus `SeatManagementService/GetUserStatus`), keeping `GetChatMessage` frame codecs and `"dalgona"` non-spoofed metadata unless explicit documented config overrides apply, plus `DEVIN_API_KEY`.
 7. **Declarative `[[providers]]`:** User-defined endpoints selecting `wire = "openai-responses" | "chat-completions" | "anthropic-messages"`, `base_url`, `api_key_env`, and model capability and price overrides under [config.md](../../dal/spec/config.md).
 
-## Deep module 1: `internal/dal/auth/pool` and `internal/dal/model/fallback` (`oh-my-pi` two-tier fallback)
+## Credential pool and two-tier fallback (`internal/dal/auth/pool`, `internal/dal/model/fallback`)
 
 Anchor: Tony Hoare, David Parnas, John Carmack
 
-When multiple accounts or API keys are enrolled across one or more providers, fallback MUST obey the exact two-tier order selected (`A1`: provider-side first on the same model, then assigned cross-provider model fallback):
+When multiple accounts or API keys are enrolled across one or more providers, fallback MUST obey this two-tier order (provider-side slots on the same model first, then the assigned cross-provider model fallback chain):
 
 ```text
 Preflight request
    |
    +--> Tier 1 (Same model, provider-side first)
-   |      1a. Wire-native server handoff (Anthropic content_block type="fallback"; drop pre-handoff declined tool_use)
-   |      1b. auth.lock -> adoptExternalChanges -> sticky slot (a)
-   |            - Pre-delta 401 / revoked 403 -> force refresh same grant once (b)
-   |            - Pre-delta 429/529, 402/quota, or subscription_expired/plan_expired/billing_not_active/invalid_grant -> cooldown or mark slot expired + rotate next enrolled OAuth or API-key slot (c)
-   |      1c. Same canonical model ID on alternate enrolled hosting provider / `provider/*` wildcard
+   |      1. Wire-native server handoff (Anthropic content_block type="fallback"; drop pre-handoff declined tool_use)
+   |      2. auth.lock -> adoptExternalChanges -> sticky active slot
+   |           - Pre-delta 401 / revoked 403 -> force refresh same grant once
+   |           - Pre-delta 429/529, 402/quota, or subscription_expired/plan_expired/billing_not_active/invalid_grant -> cooldown or mark slot expired + rotate next enrolled OAuth or API-key slot
+   |      3. Same canonical model ID on alternate enrolled hosting provider / `provider/*` wildcard
    |
    +--> Tier 2 (Assigned multi-model / multi-provider chain)
           - Active `/preset` role fallback list (`lead`, `smol`, `advisor`) or `[retry.fallback_chains]`
@@ -55,7 +55,7 @@ Preflight request
 
 ### Hard invariants for credential and model fallback
 
-- Multi-slot storage: Extend `auth.json` backward-compatibly so each provider holds an ordered array of named OAuth account slots and API-key slots (`email`, `accountId`, `orgId`, `source`), loading legacy single-object entries cleanly during read without breaking older tools.
+- Multi-slot storage: Extend `auth.json` so each provider holds an ordered array of named OAuth account slots and API-key slots (`email`, `accountId`, `orgId`, `source`), while still reading legacy single-object entries cleanly without breaking existing files.
 - Lock discipline: Acquire `auth.lock` (`LockHome`), run `reloadAuthIfChanged` (`adoptExternalChanges`) before reading slots, refresh expired OAuth tokens under lock, recheck freshness before refreshing so concurrent `dalgona` workers never double-burn a single-use refresh token, and write atomically (`0600`).
 - One attempt per slot per turn: Each registered account and API key slot tries at most once per turn on pre-delta failures. If every enrolled Tier 1 and Tier 2 candidate fails, stop cleanly with a per-slot status summary naming which slots are rate-limited, quota-exhausted, or expired.
 - Visible quiet cue: Every fallback hop prints one `dim` status line naming the destination slot or model and reason without modal blocking or alarm text.
