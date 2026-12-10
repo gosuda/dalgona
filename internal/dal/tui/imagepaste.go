@@ -49,7 +49,7 @@ func (m *model) clipboardImage() tea.Cmd {
 		m.noticef("image paste needs wl-paste, xclip or pngpaste")
 		return nil
 	}
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || isBase64ClipboardTool(argv) {
 		return m.conn.link.scope(clipboardBase64(argv))
 	}
 	return m.conn.link.scope(clipboardBinary(argv))

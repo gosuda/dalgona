@@ -16,7 +16,10 @@ const (
 	promptCells     = 2
 )
 
-const shellPlaceholder = "Shell · enter runs · esc leaves"
+const (
+	shellPlaceholder         = "Shell · enter runs · esc leaves"
+	shellExcludedPlaceholder = "Shell (not sent to model) · enter runs · esc leaves"
+)
 
 const (
 	pasteChipLines  = 10
@@ -43,6 +46,7 @@ const (
 	inputTarget
 	inputAnswer
 	inputAPIKey
+	inputInfo
 )
 
 type textField struct {
@@ -130,6 +134,8 @@ func inputLabel(mode inputMode) string {
 		return "answer: "
 	case inputAPIKey:
 		return "API key: "
+	case inputInfo:
+		return "input: "
 	}
 	return promptText
 }
@@ -852,26 +858,48 @@ func (c *editor) prune() {
 	c.chips = kept
 }
 
-func (m *model) enterShell() {
+func (m *model) enterShell(excluded bool) {
 	m.input.mode = inputShell
+	m.input.shellExcluded = excluded
+	if excluded {
+		m.input.composer.placeholder = shellExcludedPlaceholder
+		return
+	}
 	m.input.composer.placeholder = shellPlaceholder
 }
 
 func (m *model) leaveShell() {
 	m.input.mode = inputPrompt
+	m.input.shellExcluded = false
 	m.input.composer.placeholder = placeholderText
 }
 
+func (m *model) shellBangKey(msg tea.KeyPressMsg) bool {
+	if msg.Text != "!" || !m.input.composer.empty() {
+		return false
+	}
+	if m.input.mode == inputPrompt {
+		m.enterShell(false)
+		return true
+	}
+	if m.input.mode == inputShell && !m.input.shellExcluded {
+		m.enterShell(true)
+		return true
+	}
+	return false
+}
+
 func (m *model) shellKey(key string, msg tea.KeyPressMsg) (tea.Cmd, bool) {
-	switch {
-	case m.input.mode == inputPrompt && msg.Text == "!" && m.input.composer.empty():
-		m.enterShell()
+	if m.shellBangKey(msg) {
 		return nil, true
-	case m.input.mode != inputShell:
+	}
+	if m.input.mode != inputShell {
 		return nil, false
-	case key == "enter":
+	}
+	if key == "enter" {
 		return m.runShell(), true
-	case key == "esc" && len(m.input.composer.text) == 0:
+	}
+	if key == "esc" && len(m.input.composer.text) == 0 {
 		m.leaveShell()
 		return nil, true
 	}

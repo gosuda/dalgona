@@ -2,7 +2,11 @@ package tui
 
 import (
 	"cmp"
+	"context"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -240,18 +244,129 @@ func (m *model) applyDebounce(msg debounceMsg) tea.Cmd {
 }
 
 func (m *model) searchFiles(seq int, query string) tea.Cmd {
-	client, done := m.conn.client, m.conn.done
-	params := fileSearchParams{Query: query, Roots: []string{m.workDir()}}
+	client, done, cwd := m.conn.client, m.conn.done, m.workDir()
+	base, suffix := splitAtRange(query)
+	params := fileSearchParams{Query: base, Roots: []string{cwd}}
 	return m.conn.link.scope(func() tea.Msg {
+		dirs := localDirEntries(cwd, base)
 		if client == nil {
-			return searchResultMsg{seq: seq, err: errors.New("rpc client is not connected")}
+			return offlineSearchResult(seq, dirs, suffix)
 		}
 		ctx, cancel := requestContext(done)
 		defer cancel()
 		var reply fileSearchReply
 		err := client.Call(ctx, "fuzzyFileSearch", params, &reply)
-		return searchResultMsg{seq: seq, files: reply.Files, err: err}
+		symbols := querySymbolMatches(ctx, client, cwd, base, suffix)
+		if err != nil && (len(dirs) > 0 || len(symbols) > 0) {
+			err = nil
+		}
+		return searchResultMsg{seq: seq, files: reply.Files, dirs: dirs, symbols: symbols, suffix: suffix, err: err}
 	})
+}
+
+func offlineSearchResult(seq int, dirs []string, suffix string) tea.Msg {
+	if len(dirs) > 0 {
+		return searchResultMsg{seq: seq, dirs: dirs, suffix: suffix}
+	}
+	return searchResultMsg{seq: seq, err: errors.New("rpc client is not connected")}
+}
+
+func querySymbolMatches(ctx context.Context, client caller, cwd, base, suffix string) []rpc.SymbolMatch {
+	if base == "" || suffix != "" || strings.HasSuffix(base, "/") {
+		return nil
+	}
+	var symReply rpc.SymbolSearchResult
+	if err := client.Call(ctx, rpc.MethodSymbolSearch, rpc.SymbolSearchParams{Cwd: cwd, Query: base, Limit: popupItems}, &symReply); err != nil {
+		return nil
+	}
+	return symReply.Symbols
+}
+
+func splitAtRange(query string) (string, string) {
+	idx := strings.IndexByte(query, ':')
+	if idx <= 0 {
+		return query, ""
+	}
+	tail := query[idx+1:]
+	if !isLineRangeToken(tail) {
+		return query, ""
+	}
+	return query[:idx], query[idx:]
+}
+
+func isLineRangeToken(text string) bool {
+	if text == "" {
+		return true
+	}
+	for i := 0; i < len(text); i++ {
+		if !isLineRangeByte(text[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isLineRangeByte(ch byte) bool {
+	return (ch >= '0' && ch <= '9') || ch == 'L' || ch == 'l' || ch == '-'
+}
+
+func localDirEntries(cwd, base string) []string {
+	dirRel, prefix, entries := readLocalDirQuery(cwd, base)
+	if len(entries) == 0 {
+		return nil
+	}
+	var out []string
+	for _, entry := range entries {
+		if rel, ok := matchLocalDirEntry(dirRel, prefix, entry); ok {
+			out = append(out, rel)
+			if len(out) >= popupItems {
+				break
+			}
+		}
+	}
+	return out
+}
+
+func readLocalDirQuery(cwd, base string) (string, string, []os.DirEntry) {
+	if cwd == "" || base == "" || filepath.IsAbs(base) {
+		return "", "", nil
+	}
+	dirRel, prefix := splitDirQuery(base)
+	if dirRel == "" && !strings.HasSuffix(base, "/") {
+		return "", "", nil
+	}
+	clean := filepath.Clean(dirRel)
+	if strings.HasPrefix(clean, "..") {
+		return "", "", nil
+	}
+	entries, err := os.ReadDir(filepath.Join(cwd, clean))
+	if err != nil {
+		return "", "", nil
+	}
+	return dirRel, prefix, entries
+}
+
+func matchLocalDirEntry(dirRel, prefix string, entry os.DirEntry) (string, bool) {
+	name := entry.Name()
+	if strings.HasPrefix(name, ".") && !strings.HasPrefix(prefix, ".") {
+		return "", false
+	}
+	if prefix != "" && !strings.HasPrefix(strings.ToLower(name), strings.ToLower(prefix)) {
+		return "", false
+	}
+	rel := dirRel + name
+	if entry.IsDir() {
+		rel += "/"
+	}
+	return rel, true
+}
+
+func splitDirQuery(base string) (string, string) {
+	slash := strings.LastIndexByte(base, '/')
+	if slash < 0 {
+		return "", base
+	}
+	return base[:slash+1], base[slash+1:]
 }
 
 func (m *model) applySearch(msg searchResultMsg) {
@@ -264,13 +379,74 @@ func (m *model) applySearch(msg searchResultMsg) {
 		m.fileSearchFailed(popup, msg.err)
 		return
 	}
-	for _, hit := range msg.files[:min(len(msg.files), popupItems)] {
+	popup.items = buildSearchPopupItems(msg)
+	popup.cursor = min(popup.cursor, max(0, len(popup.items)-1))
+}
+
+func buildSearchPopupItems(msg searchResultMsg) []listItem {
+	items := make([]listItem, 0, popupItems)
+	seen := make(map[string]struct{}, popupItems)
+	add := func(item listItem) {
+		if len(items) >= popupItems {
+			return
+		}
+		if _, dup := seen[item.id]; dup {
+			return
+		}
+		seen[item.id] = struct{}{}
+		items = append(items, item)
+	}
+	appendDirItems(msg.dirs, add)
+	appendFileItems(msg.files, msg.suffix, add)
+	appendSymbolItems(msg.symbols, add)
+	return items
+}
+
+func appendDirItems(dirs []string, add func(listItem)) {
+	for _, dir := range dirs {
+		if (textinput.Field{Name: "path"}).Check(dir) != nil {
+			continue
+		}
+		detail := ""
+		if strings.HasSuffix(dir, "/") {
+			detail = "folder"
+		}
+		add(listItem{id: dir, label: sanitizeText(dir), detail: detail})
+	}
+}
+
+func appendFileItems(files []fileHit, suffix string, add func(listItem)) {
+	for _, hit := range files {
 		if (textinput.Field{Name: "path"}).Check(hit.Path) != nil {
 			continue
 		}
-		popup.items = append(popup.items, listItem{id: hit.Path, label: sanitizeText(hit.Path)})
+		target := hit.Path + suffix
+		add(listItem{id: target, label: sanitizeText(target)})
 	}
-	popup.cursor = min(popup.cursor, max(0, len(popup.items)-1))
+}
+
+func appendSymbolItems(symbols []rpc.SymbolMatch, add func(listItem)) {
+	for _, sym := range symbols {
+		if sym.Name == "" || (textinput.Field{Name: "symbol"}).Check(sym.Name) != nil {
+			continue
+		}
+		add(listItem{id: sym.Name, label: sanitizeText(sym.Name), detail: symbolHitDetail(sym)})
+	}
+}
+
+func symbolHitDetail(sym rpc.SymbolMatch) string {
+	loc := sanitizeText(sym.Path)
+	if sym.Line > 0 {
+		if sym.EndLine > sym.Line {
+			loc = fmt.Sprintf("%s:L%d-%d", loc, sym.Line, sym.EndLine)
+		} else {
+			loc = fmt.Sprintf("%s:L%d", loc, sym.Line)
+		}
+	}
+	if sym.Kind != "" && loc != "" {
+		return sanitizeText(sym.Kind) + " · " + loc
+	}
+	return cmp.Or(sanitizeText(sym.Kind), loc)
 }
 
 func (m *model) fileSearchFailed(popup *completion, err error) {
@@ -364,7 +540,12 @@ func (m *model) completeFile() {
 	before := e.state()
 	defer func() { e.commit(before, false) }()
 	start, end := e.tokenAt()
-	insert := []rune("@" + popup.selected() + " ")
+	chosen := popup.selected()
+	tail := " "
+	if strings.HasSuffix(chosen, "/") {
+		tail = ""
+	}
+	insert := []rune("@" + chosen + tail)
 	first := e.chipIndex(end)
 	for i := range e.chips[first:] {
 		e.chips[first+i].at += len(insert) - (end - start)

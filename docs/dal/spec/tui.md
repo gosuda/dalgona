@@ -281,11 +281,12 @@ The input line MUST show the mode of the top panel, as the table below gives.
 | Mode | Label | Typed text | Enter | Esc |
 |---|---|---|---|---|
 | inputPrompt | `› ` | The prompt draft | Sends the prompt | Follows the Keys table |
-| inputShell | `! ` | A shell command | Runs the command | Leaves shell mode |
+| inputShell | `! ` or `!!` | A shell command (`!!` excludes output from model context) | Runs the command | Leaves shell mode |
 | inputFilter | `filter: ` | The list filter | Chooses the highlighted item | Clears the filter, then closes the list panel |
 | inputTarget | `branch: `, `commit: `, or `instructions: ` | A branch, a commit, or custom instructions | Sends the review | Clears the text and the pending target. The list stays open |
 | inputAnswer | `answer: ` | The Other text or a free-text answer | Keeps the text and moves on | Returns to the option rows, or dismisses a free-text question |
 | inputAPIKey | `API key: ` (or `Code or URL: ` for manual-code login) | The key or pasted code/redirect, shown as one `*` for each rune | Sends `dalgona/auth/start` + `dalgona/auth/submit` (or `dalgona/auth/submit` for manual code) | Clears the field, cancels any open transaction, and returns to the method rows |
+| inputInfo | `btw: ` or `goal: ` | Side question or handoff goal | Submits the modal request | Closes the modal panel |
 
 | Kind | Rows |
 |---|---|
@@ -481,12 +482,13 @@ A paste over 1 MiB of UTF-8 MUST fail atomically with a notice that names the li
 This limit counts the incoming paste. Send limits MUST count the complete serialized candidate, including expanded text chips.
 Rejection MUST preserve the draft, selection, chips, and recoverable pasted text.
 Ctrl+V MUST paste an image from the clipboard through `wl-paste`, `xclip`, `pngpaste`, or PowerShell.
-A pasted path to a PNG, JPEG, or GIF file MUST become an image chip labelled `[Image #n WxH]`.
+On WSL without `wl-paste` or `xclip`, Ctrl+V MUST fall back to `powershell.exe` base64 PNG reads.
+A pasted path to a PNG, JPEG, GIF, or WebP file MUST become an image chip labelled `[Image #n WxH]`.
 A path followed by one line break MUST also become an image chip, and the chip MUST replace that line break.
 A chip that replaces a pasted path MUST replace the text of that paste and no other text.
 When the draft no longer holds the pasted text where it was pasted, the chip MUST go in at the caret and remove no text.
 A paste with a line break before its last character MUST stay text, even when its lines joined name an image file.
-A pasted path to a WebP file MUST be refused with the notice `unsupported image type image/webp; send PNG, JPEG or GIF`.
+A pasted file with an unsupported image type MUST be refused with `unsupported image type <mime>; send PNG, JPEG, GIF or WebP`.
 An image chip MUST take one composer row.
 A prompt MUST hold at most 10 images and at most 10485760 bytes of image data.
 An image over 5242880 bytes MUST be refused with a notice that names the file and its size.
@@ -505,7 +507,10 @@ Enter MUST run a highlighted command only when the draft is only its first token
 Esc MUST close the palette and keep the draft. Typing a character MUST reopen it.
 
 The composer MUST show a file palette when the caret is in a token that starts with `@`, with no panel or review open.
-The file palette MUST search for the text after `@` 120 ms after the last keystroke, and it MUST list at most 8 paths.
+The file palette MUST search for the text after `@` 120 ms after the last keystroke, and it MUST list at most 8 matches.
+The file palette MUST support `@folder/` directory entries, `@path:L1-L2` line-range suffixes, and `@Symbol` matches via `dalgona/symbol/search`.
+Completing a directory entry ending in `/` MUST keep the caret after `/` without adding a trailing space.
+Completing a file hit with a `:L1-L2` suffix MUST preserve the line-range suffix in the inserted token.
 The file palette MUST NOT list a path that is not valid UTF-8 or that holds NUL. A row MUST show the path after the sanitizer runs.
 The file palette MUST end its token at a chip. Tab and Enter MUST replace the token with `@<path> ` and keep each chip of the draft. Esc MUST close the file palette and keep the draft.
 A change of the file query MUST clear the rows of the previous query. The palette MUST NOT insert a path from an older query.
@@ -524,6 +529,13 @@ Esc on a shell line with no typed text MUST leave shell mode.
 A shell line with only chips has no typed text. Esc on it MUST keep the chips in the prompt.
 A shell result MUST add its chip only while the draft holds no text other than shell chips. Its row MUST print in every case.
 A shell command MUST run in the open thread's directory. Before a thread opens, it MUST run in the launch directory.
+Typing a second `!` on an empty shell line MUST enter context-excluded shell mode (`!!`).
+Enter in `!!` mode MUST run `command/exec` and print a `!!` row, and MUST NOT attach a shell chip to the composer.
+Both `!` and `!!` shell drafts MUST stay fenced out of magic keyword highlights and keyword chips.
+Ctrl+G at the local prompt MUST open the draft in `$VISUAL` or `$EDITOR` via a private temporary file.
+Non-empty prompt drafts in an existing workspace MUST persist atomically per workspace and restore on the next startup.
+Submitting or clearing a draft MUST remove its saved workspace draft file.
+Shift+Tab at the prompt MUST cycle the active model's reasoning effort levels, or cycle the approval mode when fewer than two effort levels exist.
 The folder item, its help legend and the welcome details MUST show the open thread's directory.
 Before a thread opens, they MUST show the launch directory.
 
@@ -574,6 +586,18 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | `/mail on`, `/mail off` | `dalgona/mail/set` with `runOnMail`. The notice shows the returned status as `/mail` does. Any other argument MUST send nothing and MUST show `usage: /mail, /mail on, or /mail off` |
 | `/review` | `review/start`. The list `Review changes` offers `Uncommitted changes`, which starts at once. `Base branch`, `Commit`, and `Custom` take the text of the input line before Enter sends it. The review runs as a turn on the thread |
 | `/copy [code\|cmd]` | `thread/read` with turns included. `/copy` opens the list `Copy to the clipboard`. Enter sends the highlighted text to the clipboard. `/copy code` sends the newest code block and `/copy cmd` sends the newest command, with no list |
+| `/preset [name]` | `dalgona/preset/list` picker for 3-role presets, or `dalgona/preset/set` when a name is given |
+| `/usage [refresh]` | `dalgona/usage/read` panel showing thread and total USD spend plus provider quota bars |
+| `/flow [symbol\|path]` | `dalgona/flow/query` panel listing 1-hop `Untouched` and `Updated` callers |
+| `/agents` | `dalgona/topology/read` panel showing workers and opening the topology review via `o` or `Ctrl+O` |
+| `/btw [question]` | Zero-journal `dalgona/btw/ask` modal that does not alter transcript rows, scrollback, or prompt history |
+| `/undo-files` | `dalgona/thread/undoFiles` dry-run preview followed by an armed confirmation before restoring files |
+| `/bug [note]` | Two-tier `dalgona/bug/bundle` flow showing the redacted local bundle first and requiring armed Enter to submit a GitHub issue |
+| `/handoff [goal]` | `dalgona/thread/handoff` goal prompt that switches to the returned linked thread |
+| `/mcp` | `dalgona/mcp/health`, `dalgona/mcp/toggle`, and `dalgona/mcp/reconnect` panel to inspect, toggle, or reconnect MCP servers |
+| `/keywords` | Inspector showing loaded magic keywords and active matches in the current draft |
+| Ctrl+G | Opens the prompt draft in `$VISUAL` or `$EDITOR` on local sessions without machine management |
+| Shift+Tab | Cycles reasoning effort at the prompt, or cycles approval mode when fewer than two effort levels exist |
 | `//text` | Sends `/text` as a prompt. A first token that holds a second `/`, such as a path, sends the whole text as a prompt |
 
 Each item of the `/tree`, `/revert`, `/fork`, and rewind lists MUST take one row. It MUST show the turn preview after the sanitizer runs, with each run of whitespace collapsed to one space.
@@ -582,7 +606,14 @@ The `/tree` list MUST show each turn one time and MUST build its order from `par
 
 The `/copy` list MUST hold one row for each agent message and one row for each fenced code block of an agent message. It MUST also hold one row for the command of each command item. The newest row MUST be first. A row MUST read `Answer · <line>`, `Code <language> · <line>`, or `Command · <line>`, then the count of lines. `<line>` is the first line that is not blank, after the sanitizer runs. A fenced code block starts at a line of three or more backticks or tildes, indented at most three spaces. It ends at a line that holds only the same character, at least as many times, or at the end of the message. An empty code block MUST NOT make a row. The text that the TUI sends MUST be the text of the item as `thread/read` returns it. The sanitizer MUST NOT change it. The TUI MUST send the text with OSC 52 and MUST show `Sent <kind> to the terminal clipboard · <n> lines`, where `<kind>` is `answer`, `code block`, or `command`. A text of more than 1 MiB MUST NOT go to the terminal. The TUI MUST then show `<kind> is <n> bytes, over the 1 MiB clipboard limit; ask the agent to write it to a file`. With no row, `/copy` MUST show `nothing to copy yet; send a prompt first`. `/copy code` with no code block MUST show `no code block to copy yet`, and `/copy cmd` with no command MUST show `no command to copy yet`. Any other argument MUST send nothing and MUST show `usage: /copy, /copy code, or /copy cmd`. A reply for a thread that the TUI no longer follows MUST change nothing.
 
-While a turn is working or waiting, `/new`, `/resume`, `/fork`, `/compact`, `/tree`, `/revert`, and `/review` MUST NOT send a request. The TUI MUST show `/<name> is unavailable while a turn is <word>; wait for it to finish or interrupt it first`, where `<word>` is `working`, `waiting for approval`, or `waiting for an answer`.
+While a turn is working or waiting, `/new`, `/resume`, `/fork`, `/compact`, `/tree`, `/revert`, `/review`, `/undo-files`, and `/handoff` MUST NOT send a request. The TUI MUST show `/<name> is unavailable while a turn is <word>; wait for it to finish or interrupt it first`, where `<word>` is `working`, `waiting for approval`, or `waiting for an answer`.
+
+All shared slash panels MUST obey the 78-cell panel width cap and fixed panel row budget.
+`/usage` MUST degrade `unavailable`, `error`, or missing provider quotas cleanly as dim `unavailable` text without broken bars.
+`/btw` MUST NOT commit transcript rows, append prompt history, or change scrollback state.
+`/btw` MUST let the user copy the answer with `c` or insert a quote into the composer with `i`.
+`/undo-files` MUST run `dryRun: true` first and MUST NOT restore files until the user confirms an armed panel.
+`/bug` MUST create the redacted local bundle with `submit: false` first and MUST require an armed Enter before calling `submit: true`.
 
 A panel that sends one of these requests MUST refuse it in the same way when a turn starts after the panel opened. The rewind list and its confirm MUST NOT send a request while a turn is working or waiting. They MUST show `rewind is unavailable while a turn is <word>; wait for it to finish or interrupt it first`.
 
@@ -657,6 +688,14 @@ At `medium` and `high`, a finished `task` call MUST print one `Subagent` row, an
 At `low`, the `task` call MUST be counted in the open group line instead.
 The row MUST show the first line of the `data` member, or `error: <text>` from the `error` member, of the call result.
 Rows loaded from thread history MUST NOT list child IDs, because the thread read carries none.
+
+While subagents are active, the dock MUST show one fixed-height subagent summary row above the live row.
+That row MUST batch rapid worker updates on a 150 ms timer and MUST schedule zero timers when no subagent is active.
+A worker entering `Waiting` attention MUST flush immediately ahead of the 150 ms batch timer.
+Subagent dock updates MUST NOT rewrite committed transcript rows or vary dock height across ticks.
+In the `/agents` panel, pressing `o` or `Ctrl+O` MUST open the full-screen topology viewer in review.
+On local Kitty or iTerm2 terminals at least 80 columns wide, the topology viewer MUST render D2 via `internal/dal/diagram`.
+SSH, `tmux`, `screen`, narrow windows under 80 columns, and terminals without image graphics MUST use the Unicode lane-tree fallback.
 
 Decoding works as follows:
 
@@ -830,6 +869,10 @@ At `medium` and `high`, a nested tool call MUST print its own row under its `<ru
 At `medium`, an `eval` item MUST print one line with its code line count and its state word.
 At `high`, an `eval` item MUST print its first code line as its subject and its output as body lines.
 A file change MUST print one row for each file, with its added and removed counts.
+When an AST diff summary is available for a file change, the TUI MUST render an `AST · <summary>` structural header above the diff.
+When `collapseBody` is false, the TUI MUST preserve the verbatim unified diff below the AST header.
+When `collapseBody` is true outside high verbosity, the TUI MAY collapse hunk lines to symbol deltas with a `ctrl+o` hint.
+Full review via `Ctrl+O` MUST always preserve the verbatim unified diff below the AST header.
 A file change whose diff the server omitted MUST show no counts. Its body MUST be the line `diff omitted, larger than 1 MiB`.
 A diff line in a hunk MUST show the old line number, the new line number, and the sign, then its text.
 The client MUST count these numbers from the `@@ -a,b +c,d @@` header of the hunk. A count that the header does not show is 1.

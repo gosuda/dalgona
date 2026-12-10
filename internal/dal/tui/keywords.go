@@ -58,8 +58,9 @@ func (m *model) matchKind() string {
 
 func (m *model) matchKeywords() tea.Cmd {
 	m.matchSeq++
-	if m.input.mode == inputShell || len(m.input.composer.text) == 0 {
+	if m.input.mode == inputShell || len(m.input.composer.text) == 0 || draftIsShellEscape(m.input.composer.Value()) {
 		m.input.marks, m.input.marksFor = nil, ""
+		m.refreshKeywordsPanel()
 		return nil
 	}
 	seq := m.matchSeq
@@ -98,6 +99,7 @@ func (m *model) applyKeywordMatch(msg resultMsg) {
 		spans = append(spans, keywordSpan{start: match.ByteRange.Start, end: match.ByteRange.End})
 	}
 	m.input.marks, m.input.marksFor = spans, msg.text
+	m.refreshKeywordsPanel()
 }
 
 func (m *model) draftSpans() []keywordSpan {

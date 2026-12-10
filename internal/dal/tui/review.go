@@ -83,6 +83,10 @@ func (m *model) openReview() {
 	}
 	live := m.liveEntry()
 	if live == nil && len(m.out.entries) == 0 {
+		if m.live.topology != nil {
+			_ = m.openTopologyReview()
+			return
+		}
 		m.noticef("nothing to review yet")
 		return
 	}
@@ -101,7 +105,7 @@ func (m *model) closeReview() {
 func (m *model) liveEntry() *entry {
 	if len(m.approvals) > 0 {
 		open := m.approvals[0]
-		snapshot := newEntry("approval:"+open.itemID, m.approvalLines(open))
+		snapshot := newEntry("approval:"+open.itemID, m.approvalLines(open, true))
 		return &snapshot
 	}
 	for i := len(m.live.items) - 1; i >= 0; i-- {
@@ -418,13 +422,17 @@ func (m *model) reviewHeader(current entry, pos, total int) string {
 
 func (m *model) cycleReviewDiagramMode() {
 	r := m.review
-	if r == nil || r.index < 0 || r.index >= len(m.out.entries) {
+	if r == nil {
 		return
 	}
-	if m.out.entries[r.index].diagram == nil {
-		return
+	var diag *diagramEntry
+	switch {
+	case r.index >= 0 && r.index < len(m.out.entries):
+		diag = m.out.entries[r.index].diagram
+	case r.live != nil && r.index == len(m.out.entries):
+		diag = r.live.diagram
 	}
-	if m.out.entries[r.index].diagram.cycleMode() {
+	if diag != nil && diag.cycleMode() {
 		r.top = reviewPos{}
 		m.fitReview()
 	}

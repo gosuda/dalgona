@@ -16,6 +16,23 @@ import (
 
 const composerMaxRows = 6
 
+type dockPlan struct {
+	hairline bool
+	agents   bool
+	live     bool
+	band     bool
+}
+
+func (p dockPlan) total(rowCount, panelCount int) int {
+	n := rowCount + panelCount
+	for _, shown := range [...]bool{p.hairline, p.agents, p.live, p.band} {
+		if shown {
+			n++
+		}
+	}
+	return n
+}
+
 func (m *model) dock() ([]string, int, int) {
 	if m.screen.height < 2 {
 		return nil, 0, 0
@@ -25,49 +42,42 @@ func (m *model) dock() ([]string, int, int) {
 	editorLimit := min(composerMaxRows, max(1, m.screen.height-3))
 	popupLimit := min(editorLimit, max(1, budget-len(panel)))
 	rows, row, col := m.inputRows(m.screen.width, editorLimit, popupLimit)
-	showHairline, showBand, showLive := m.planDockBands(len(rows), len(panel), budget)
-	lines := make([]string, 0, dockLineTotal(len(rows), len(panel), showHairline, showBand, showLive))
-	if showHairline {
+	agentRow := m.subagentDockRow()
+	plan := planDockBands(len(rows), len(panel), agentRow != "", budget)
+	lines := make([]string, 0, plan.total(len(rows), len(panel)))
+	if plan.hairline {
 		lines = append(lines, dockHairline(&m.screen, terminalWidth(m.screen.width)))
 		row++
 	}
 	lines = append(lines, rows...)
 	lines = append(lines, panel...)
-	if showLive {
+	if plan.agents {
+		lines = append(lines, agentRow)
+	}
+	if plan.live {
 		lines = append(lines, m.liveRow())
 	}
-	if showBand {
+	if plan.band {
 		lines = append(lines, m.screen.fit(m.bandRow(), terminalWidth(m.screen.width)))
 	}
 	return guardCommitLines(lines), row, col
 }
 
-func dockLineTotal(rowCount, panelCount int, showHairline, showBand, showLive bool) int {
-	n := rowCount + panelCount
-	if showHairline {
-		n++
+func planDockBands(rowCount, panelCount int, hasAgents bool, budget int) dockPlan {
+	p := dockPlan{hairline: true, agents: hasAgents, live: true, band: true}
+	if p.total(rowCount, panelCount) > budget {
+		p.hairline = false
 	}
-	if showLive {
-		n++
+	if p.total(rowCount, panelCount) > budget {
+		p.band = false
 	}
-	if showBand {
-		n++
+	if p.total(rowCount, panelCount) > budget {
+		p.agents = false
 	}
-	return n
-}
-
-func (m *model) planDockBands(rowCount, panelCount, budget int) (bool, bool, bool) {
-	showHairline, showBand, showLive := true, true, true
-	if dockLineTotal(rowCount, panelCount, showHairline, showBand, showLive) > budget {
-		showHairline = false
+	if p.total(rowCount, panelCount) > budget {
+		p.live = false
 	}
-	if dockLineTotal(rowCount, panelCount, showHairline, showBand, showLive) > budget {
-		showBand = false
-	}
-	if dockLineTotal(rowCount, panelCount, showHairline, showBand, showLive) > budget {
-		showLive = false
-	}
-	return showHairline, showBand, showLive
+	return p
 }
 
 func (m *model) dockLines() []string {
@@ -76,7 +86,7 @@ func (m *model) dockLines() []string {
 }
 
 func (m *model) panelOpen() bool {
-	return m.machines != nil || len(m.approvals) > 0 || m.confirm != nil || m.list != nil || m.settings != nil || m.login != nil || m.help != nil
+	return m.machines != nil || len(m.approvals) > 0 || m.confirm != nil || m.list != nil || m.settings != nil || m.login != nil || m.help != nil || m.info != nil
 }
 
 func (m *model) inputRows(width, limit, popupLimit int) ([]string, int, int) {
@@ -114,11 +124,18 @@ func (m *model) textMode() inputMode {
 	if m.loginTyping() {
 		return inputAPIKey
 	}
+	if m.infoTyping() {
+		return inputInfo
+	}
 	return m.input.mode
 }
 
+func (m *model) hasStaticOverlay() bool {
+	return m.review != nil || m.confirm != nil || m.help != nil || m.settings != nil
+}
+
 func (m *model) composerInputBlocked() bool {
-	if m.review != nil || m.confirm != nil || m.help != nil || m.settings != nil {
+	if m.hasStaticOverlay() || (m.info != nil && !m.infoTyping()) {
 		return true
 	}
 	if len(m.approvals) > 0 && (m.approvals[0].card != nil || !m.canSteerApproval()) {
@@ -129,6 +146,9 @@ func (m *model) composerInputBlocked() bool {
 
 func (m *model) promptGlyph() string {
 	if m.textMode() == inputShell {
+		if m.input.shellExcluded {
+			return "!!"
+		}
 		return inputLabel(inputShell)
 	}
 	return promptText
@@ -138,7 +158,7 @@ func (m *model) panelInputLine(width int) (string, int) {
 	switch mode := m.textMode(); mode {
 	case inputPrompt, inputShell:
 		return m.draftLine(width)
-	case inputFilter, inputTarget, inputAnswer, inputAPIKey:
+	case inputFilter, inputTarget, inputAnswer, inputAPIKey, inputInfo:
 		return m.fieldLine(mode, width)
 	}
 	return m.draftLine(width)
@@ -168,6 +188,9 @@ func (m *model) fieldLabel(mode inputMode) string {
 	}
 	if mode == inputAPIKey && m.login != nil && m.login.phase == loginWaiting {
 		return "Code or URL: "
+	}
+	if mode == inputInfo && m.info != nil && m.info.inputLabel != "" {
+		return m.info.inputLabel
 	}
 	return inputLabel(mode)
 }
@@ -631,6 +654,8 @@ func (m *model) panelOverlayLines() []string {
 		return framePanel(&m.screen, m.loginPanelView(), panelRows(panelLogin, m.screen.height))
 	case m.help != nil:
 		return framePanel(&m.screen, m.helpView(), panelRows(panelHelp, m.screen.height))
+	case m.info != nil:
+		return framePanel(&m.screen, m.infoView(), panelRows(panelHelp, m.screen.height))
 	default:
 		return nil
 	}

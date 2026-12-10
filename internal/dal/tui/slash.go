@@ -40,6 +40,25 @@ func (m *model) slashArgumentCommand(name, argument string) (tea.Cmd, bool) {
 	case copyKind:
 		return m.copyCommand(argument), true
 	default:
+		return m.slashHumaneCommand(name, argument)
+	}
+}
+
+func (m *model) slashHumaneCommand(name, argument string) (tea.Cmd, bool) {
+	switch name {
+	case "preset":
+		return m.presetCommand(argument), true
+	case "usage":
+		return m.usageCommand(argument), true
+	case "flow":
+		return m.flowCommand(argument), true
+	case "btw":
+		return m.btwCommand(argument), true
+	case "bug":
+		return m.bugCommand(argument), true
+	case "handoff":
+		return m.handoffCommand(argument), true
+	default:
 		return nil, false
 	}
 }
@@ -70,11 +89,27 @@ func (m *model) slashPanelCommand(name, argument string) (tea.Cmd, bool) {
 		m.openHelp()
 		return nil, true
 	default:
+		return m.slashHumanePanelCommand(name)
+	}
+}
+
+func (m *model) slashHumanePanelCommand(name string) (tea.Cmd, bool) {
+	switch name {
+	case "agents":
+		return m.agentsCommand(), true
+	case "mcp":
+		return m.mcpCommand(), true
+	case "keywords":
+		return m.keywordsCommand(), true
+	default:
 		return nil, false
 	}
 }
 
-var busyThreadCommands = map[string]bool{"new": true, "resume": true, "compact": true, "tree": true, "revert": true, "fork": true, "review": true, confirmRewind: true}
+var busyThreadCommands = map[string]bool{
+	"new": true, "resume": true, "compact": true, "tree": true, "revert": true,
+	"fork": true, "review": true, confirmRewind: true, confirmUndoFiles: true, "handoff": true,
+}
 
 func (m *model) executeThreadCommand(name string) tea.Cmd {
 	if busyThreadCommands[name] && m.busyRefusal(name) {
@@ -85,16 +120,24 @@ func (m *model) executeThreadCommand(name string) tea.Cmd {
 		m.openNewConfirm()
 	case "compact":
 		m.openCompactConfirm()
-	case "tree":
-		return m.treeCommand("tree")
-	case "revert":
-		return m.treeCommand("revertTree")
-	case "fork":
-		return m.treeCommand("forkTree")
+	case "tree", "revert", "fork":
+		return m.executeTreeSlash(name)
 	case "review":
 		m.openReviewPanel()
+	case confirmUndoFiles:
+		return m.undoFilesCommand()
 	}
 	return nil
+}
+
+func (m *model) executeTreeSlash(name string) tea.Cmd {
+	if name == "revert" {
+		return m.treeCommand("revertTree")
+	}
+	if name == "fork" {
+		return m.treeCommand("forkTree")
+	}
+	return m.treeCommand("tree")
 }
 
 func (m *model) openNewConfirm() {
@@ -284,6 +327,16 @@ var commands = []command{
 	{name: "mail", args: "[on|off]", summary: "Show the mail status, or turn run-on-mail on or off"},
 	{name: "review", summary: "Review uncommitted changes, a branch, or a commit"},
 	{name: "copy", args: "[code|cmd]", summary: "Copy an answer, a code block, or a command"},
+	{name: "preset", args: "[name]", summary: "Choose a 3-role model preset, or set one by name"},
+	{name: "usage", args: "[refresh]", summary: "Show spend ledger and provider quotas"},
+	{name: "flow", args: "[symbol|path]", summary: "Show 1-hop callers of changed symbols"},
+	{name: "agents", summary: "Show subagent workers and open topology"},
+	{name: "btw", args: "[question]", summary: "Ask a side question without touching the transcript"},
+	{name: "undo-files", summary: "Preview and restore files from the last turn"},
+	{name: "bug", args: "[note]", summary: "Create a redacted bug bundle and optional issue"},
+	{name: "handoff", args: "[goal]", summary: "Hand off this thread to a new linked thread"},
+	{name: "mcp", summary: "Inspect, toggle, or reconnect MCP servers"},
+	{name: "keywords", summary: "Inspect active magic keywords"},
 	{name: "settings", summary: "Show settings"},
 	{name: "help", summary: "Show keys"},
 }

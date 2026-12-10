@@ -84,7 +84,7 @@ func (m *model) applyDecodedNotification(msg notificationMsg) (tea.Cmd, error) {
 	case "turn/started", "turn/completed", "turn/plan/updated", "dalgona/retry/wait":
 		return m.applyTurnNotification(msg)
 	case "item/started", "item/completed", "item/agentMessage/delta", "item/reasoning/textDelta", "item/commandExecution/outputDelta", "item/fileChange/patchUpdated":
-		return nil, m.applyItemNotification(msg)
+		return m.applyItemNotification(msg)
 	default:
 		return m.applyEventNotification(msg)
 	}
@@ -96,10 +96,10 @@ func (m *model) applyEventNotification(msg notificationMsg) (tea.Cmd, error) {
 		return nil, m.applyError(msg.params)
 	case "dalgona/thread/childSpawned":
 		return nil, m.applyChildSpawned(msg.params)
-	case "dalgona/advisor/note", "dalgona/tool/judged", "dalgona/turn/judged":
+	case "dalgona/advisor/note", "dalgona/tool/judged", "dalgona/turn/judged", "dalgona/turn/effort":
 		return nil, m.applyDalgonaNotification(msg)
-	case "dalgona/turn/effort":
-		return nil, m.applyTurnEffort(msg.params)
+	case "dalgona/topology/updated":
+		return m.applyTopologyNotification(msg.params)
 	case rpc.MethodAuthCompleted:
 		return m.applyLoginCompleted(msg.params)
 	case "warning":
@@ -117,6 +117,8 @@ func (m *model) applyDalgonaNotification(msg notificationMsg) error {
 		return m.applyToolJudged(msg.params)
 	case "dalgona/turn/judged":
 		return m.applyTurnJudged(msg.params)
+	case "dalgona/turn/effort":
+		return m.applyTurnEffort(msg.params)
 	}
 	return nil
 }
@@ -152,16 +154,16 @@ func (m *model) applyTurnNotification(msg notificationMsg) (tea.Cmd, error) {
 	}
 }
 
-func (m *model) applyItemNotification(msg notificationMsg) error {
+func (m *model) applyItemNotification(msg notificationMsg) (tea.Cmd, error) {
 	switch msg.method {
 	case "item/fileChange/patchUpdated":
-		return m.applyPatchUpdated(msg.params)
+		return nil, m.applyPatchUpdated(msg.params)
 	case "item/started":
 		return m.applyItemStarted(msg.params)
 	case "item/completed":
-		return m.applyItemCompleted(msg.completed)
+		return nil, m.applyItemCompleted(msg.completed)
 	default:
-		return m.applyDelta(msg.method, msg.params)
+		return nil, m.applyDelta(msg.method, msg.params)
 	}
 }
 
@@ -374,6 +376,7 @@ func (m *model) closeTurn(threadID, turnID string) {
 	m.markTurnEnded(turnID)
 	m.live.plan = nil
 	m.live.retryUntil = time.Time{}
+	m.clearSubagentDock()
 }
 
 func (m *model) markTurnEnded(turnID string) {
@@ -509,23 +512,23 @@ func (m *model) turnDoneCmd(notify tea.Cmd) tea.Cmd {
 	return tea.Batch(notify, m.startQueuedFollowup())
 }
 
-func (m *model) applyItemStarted(params jsontext.Value) error {
+func (m *model) applyItemStarted(params jsontext.Value) (tea.Cmd, error) {
 	event, err := decodeParams[rpc.ItemStartedNotification](params)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !m.acceptTurnEvent(event.ThreadID, event.TurnID) {
-		return nil
+		return nil, nil
 	}
 	live := m.liveItem(event.ThreadID, event.TurnID, event.Item.ID)
 	if live == nil {
-		return nil
+		return nil, nil
 	}
 	live.Item = mergeItem(sanitizeItem(event.Item), live.Item)
 	if event.Item.Type == "agentMessage" {
 		m.flushGroup()
 	}
-	return nil
+	return m.syncSubagentItem(live.Item, false), nil
 }
 
 func (m *model) applyItemCompleted(completed *itemCompletion) error {
@@ -553,6 +556,7 @@ func (m *model) applyItemCompleted(completed *itemCompletion) error {
 	children := live.children
 	item := live.settle(final)
 	m.recordCandyItem(item)
+	m.syncSubagentItem(item, true)
 	m.live.items = slices.DeleteFunc(m.live.items, func(candidate liveItem) bool { return candidate.ID == item.ID })
 	m.rebuildLiveIndex()
 	key := itemKey(event.ThreadID, event.TurnID, item.ID)
@@ -768,6 +772,8 @@ func (m *model) setThread(id string) {
 	m.live.plan = nil
 	m.live.resolved = nil
 	m.live.caughtUp = ""
+	m.live.topology = nil
+	m.clearSubagentDock()
 	m.forgetUnshownPatches()
 	m.thread.effort = ""
 	m.thread.usage = rpc.ThreadTokenUsage{}

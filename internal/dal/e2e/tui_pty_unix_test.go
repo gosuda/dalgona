@@ -6,11 +6,13 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"image/color"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,6 +29,9 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
 	"github.com/creack/pty"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/tui"
 )
 
 const (
@@ -125,6 +130,7 @@ func runPTYStartupScenario(t *testing.T, bin ptyBinaries) {
 	waitForStartupDock(t, s, filepath.Base(ws), 36)
 	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
 	assertStartupVisuals(t, s, filepath.Base(ws))
+	assertBinarySlashPaletteParity(t, s)
 
 	exitCode := s.quitCleanly(t)
 	if exitCode != 0 {
@@ -1158,4 +1164,357 @@ func findProcessesWithArg(t *testing.T, needle string) []string {
 		leaked = append(leaked, trimmed)
 	}
 	return leaked
+}
+
+func assertBinarySlashPaletteParity(t *testing.T, s *ptySession) {
+	t.Helper()
+	for _, cmd := range []string{"/btw", "/preset", "/usage", "/flow", "/agents", "/undo-files"} {
+		s.sendInput(t, cmd)
+		s.waitUntil(t, "slash palette "+cmd, ptyWaitTimeout, func(_, screen, _ string) bool {
+			return strings.Contains(screen, "● "+cmd)
+		})
+		s.sendInput(t, "\x15")
+		s.waitUntil(t, "cleared draft after "+cmd, ptyWaitTimeout, func(_, screen, _ string) bool {
+			return !strings.Contains(screen, cmd)
+		})
+	}
+}
+
+type humanePTYEnv struct {
+	session *ptySession
+	server  *rpc.Conn
+	pts     *os.File
+	cancel  context.CancelFunc
+}
+
+func startHumanePTYSession(t *testing.T, cols, rows uint16) *humanePTYEnv {
+	t.Helper()
+	ws := newPTYWorkspace(t)
+	ptmx, pts, err := pty.Open()
+	if err != nil {
+		t.Fatalf("open pty: %v", err)
+	}
+	if err := pty.Setsize(ptmx, &pty.Winsize{Rows: rows, Cols: cols}); err != nil {
+		_ = ptmx.Close()
+		_ = pts.Close()
+		t.Fatalf("set pty size: %v", err)
+	}
+	em := cvt.NewEmulator(int(cols), int(rows))
+	em.SetDefaultBackgroundColor(color.RGBA{R: 16, G: 15, B: 15, A: 255})
+	s := &ptySession{
+		ptmx:        ptmx,
+		em:          em,
+		lastOutput:  time.Now(),
+		changed:     make(chan struct{}, 1),
+		ptyReadDone: make(chan struct{}),
+		replyDone:   make(chan struct{}),
+		exitedDone:  make(chan struct{}),
+		cols:        int(cols),
+		rows:        int(rows),
+	}
+	go s.readPTYLoop()
+	go s.replyPumpLoop()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	clientPipe, serverPipe := net.Pipe()
+	serverConn := rpc.NewConn(ctx, serverPipe, humanePTYRPCHandler(ws))
+	go func() {
+		defer close(s.exitedDone)
+		_ = tui.Run(ctx, tui.Local(func(context.Context) (io.ReadWriteCloser, error) {
+			return clientPipe, nil
+		}), tui.Options{
+			Input:  pts,
+			Output: pts,
+			Cwd:    ws,
+			Width:  int(cols),
+			Height: int(rows),
+		})
+	}()
+	env := &humanePTYEnv{session: s, server: serverConn, pts: pts, cancel: cancel}
+	t.Cleanup(env.close)
+	s.waitUntil(t, "in-process PTY startup", ptyWaitTimeout, func(history, screen, _ string) bool {
+		return strings.Contains(history+"\n"+screen, "dal") && strings.Contains(screen, "local/qwen-test")
+	})
+	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	return env
+}
+
+func (e *humanePTYEnv) close() {
+	e.cancel()
+	_ = e.server.Close()
+	select {
+	case <-e.session.exitedDone:
+	case <-time.After(ptyExitTimeout):
+	}
+	_ = e.pts.Close()
+	e.session.closeIO()
+}
+
+func marshalPTYValue(v any) (jsontext.Value, error) {
+	b, err := json.Marshal(v)
+	return jsontext.Value(b), err
+}
+
+func humanePTYRPCHandler(ws string) rpc.Handler {
+	return func(_ context.Context, method string, params jsontext.Value) (jsontext.Value, error) {
+		switch method {
+		case "initialize":
+			return marshalPTYValue(rpc.InitializeResult{UserAgent: "dal/0.1-test", PlatformFamily: "unix"})
+		case "dalgona/settings/read":
+			return jsontext.Value(`{"settings":[{"key":"theme","value":"night"}]}`), nil
+		case "dalgona/keywords/list":
+			return jsontext.Value(`[{"word":"ultrathink"},{"word":"verify"}]`), nil
+		case "model/list":
+			return marshalPTYValue(rpc.ModelListResponse{Data: []rpc.Model{{ID: "local/qwen-test", DisplayName: "Qwen Test"}}})
+		case "thread/start":
+			return marshalPTYValue(rpc.ThreadStartResponse{
+				Thread:         rpc.Thread{ID: "t-pty-1", Name: "pty-harness", Status: rpc.ThreadStatus{Type: "idle"}},
+				Model:          "local/qwen-test",
+				Cwd:            ws,
+				ApprovalPolicy: "untrusted",
+				Sandbox:        rpc.SandboxPolicy{Type: "workspaceWrite"},
+			})
+		default:
+			return humanePTYFeatureHandler(method, params)
+		}
+	}
+}
+
+func humanePTYFeatureHandler(method string, params jsontext.Value) (jsontext.Value, error) {
+	switch method {
+	case rpc.MethodPresetList:
+		return rpc.Marshal(rpc.PresetListResult{
+			Active: "Balanced",
+			Presets: []rpc.PresetItem{
+				{Name: "Balanced", Default: "sonnet", Slow: "opus", Smol: "haiku", Active: true, Builtin: true},
+				{Name: "Deep", Default: "opus", Slow: "opus", Smol: "sonnet", Builtin: true},
+			},
+		})
+	case rpc.MethodPresetSet:
+		return jsontext.Value(`{}`), nil
+	case rpc.MethodUsageRead:
+		return rpc.Marshal(rpc.UsageReadResult{
+			ReservePct: 10, TotalCostUSD: "8.50", ThreadCostUSD: "0.45",
+			Models: []rpc.ModelSpendRow{{Provider: "anthropic", Model: "sonnet", InputTokens: 500, OutputTokens: 120, CostUSD: "0.45"}},
+			Quotas: []rpc.ProviderQuotaSnapshot{
+				{Provider: "anthropic", Status: "ok", UsedPct: 40, Remaining: "60% left"},
+				{Provider: "openai", Status: "unavailable"},
+			},
+		})
+	case rpc.MethodFlowQuery:
+		return rpc.Marshal(rpc.FlowQueryResult{
+			Symbols:   []string{"VerifyToken"},
+			Updated:   []rpc.FlowCaller{{Path: "auth/handler.go", Line: 42, Symbol: "Login", Updated: true}},
+			Untouched: []rpc.FlowCaller{{Path: "api/guard.go", Line: 19, Symbol: "Guard", Updated: false}},
+		})
+	case rpc.MethodTopologyRead:
+		return rpc.Marshal(rpc.TopologyReadResult{
+			Recipe: "diamond-2", ActiveCount: 1, DoneCount: 1, D2Source: "coord -> auth",
+			Nodes: []rpc.TopologyNode{
+				{ID: "auth", Label: "auth", Role: "worker", State: "running", Summary: "Editing oauth"},
+				{ID: "tui", Label: "tui", Role: "worker", State: "done", Summary: "Ready"},
+			},
+			Edges: []rpc.TopologyEdge{{From: "coord", To: "auth", Kind: "owns"}},
+		})
+	default:
+		return humanePTYModalHandler(method, params)
+	}
+}
+
+func humanePTYModalHandler(method string, params jsontext.Value) (jsontext.Value, error) {
+	switch method {
+	case rpc.MethodBtwAsk:
+		return rpc.Marshal(rpc.BtwAskResult{Answer: "Lock conn before state.", Model: "claude-haiku"})
+	case rpc.MethodUndoFiles:
+		return rpc.Marshal(rpc.UndoFilesResult{
+			TurnID: "turn-9",
+			Files:  []rpc.UndoFileEntry{{Path: "main.go", RestoredSHA: "deadbeef1234"}},
+		})
+	case rpc.MethodBugBundle:
+		var p rpc.BugBundleParams
+		_ = json.Unmarshal(params, &p)
+		return rpc.Marshal(rpc.BugBundleResult{BundlePath: "/tmp/dal-bug-e2e.tgz", IssueURL: "https://github.com/example/dal/issues/7", RedactedCount: 3})
+	case "dalgona/mcp/health":
+		return jsontext.Value(`{"version":"v1","servers":[{"name":"docs","source":"user","enabled":true,"editable":true,"healthy":true,"runtimeStatus":"connected","authStatus":"ok","toolCount":1}]}`), nil
+	case "dalgona/mcp/toggle":
+		return jsontext.Value(`{"name":"docs","enabled":false,"version":"v2","runtimeStatus":"disabled","restartRequired":false}`), nil
+	case "dalgona/mcp/reconnect":
+		return jsontext.Value(`{"version":"v2","reconnected":["docs"],"restartRequired":[],"servers":[{"name":"docs","source":"user","enabled":true,"editable":true,"healthy":true,"runtimeStatus":"connected","authStatus":"ok","toolCount":1}]}`), nil
+	case rpc.MethodMCPStatusList:
+		return marshalPTYValue(rpc.MCPStatusListResult{
+			ConfigVersion: "v1",
+			Data:          []rpc.MCPServerRuntime{{Name: "docs", Source: "user", AuthStatus: "ok", RuntimeStatus: "connected", Tools: map[string]rpc.MCPTool{"search": {Name: "search"}}}},
+		})
+	default:
+		return jsontext.Value(`{}`), nil
+	}
+}
+
+func ptyDockRowCount(s *ptySession) int {
+	for y := s.rows - 1; y >= 0; y-- {
+		row := strings.TrimSpace(s.physicalRow(y))
+		if strings.HasPrefix(row, "────") {
+			return s.rows - y
+		}
+	}
+	return 0
+}
+
+func ptyTranscriptAboveDock(s *ptySession) string {
+	history, _, _ := s.snapshot()
+	hairline := s.rows
+	for y := s.rows - 1; y >= 0; y-- {
+		if strings.HasPrefix(strings.TrimSpace(s.physicalRow(y)), "────") {
+			hairline = y
+			break
+		}
+	}
+	var above strings.Builder
+	above.WriteString(history)
+	for y := range hairline {
+		above.WriteString(strings.TrimRight(s.physicalRow(y), " "))
+		above.WriteByte('\n')
+	}
+	return strings.TrimRight(above.String(), "\n")
+}
+
+func assertPTYSlashPanels(t *testing.T, s *ptySession) {
+	t.Helper()
+	cases := []struct {
+		cmd     string
+		want    []string
+		armWait bool
+	}{
+		{"/preset ", []string{"Choose a preset", "Balanced (active)", "Deep"}, false},
+		{"/usage ", []string{"Usage & Quotas", "Thread $0.45", "unavailable"}, false},
+		{"/flow VerifyToken", []string{"Caller flow (1-hop)", "Untouched (1)", "Updated (1)"}, false},
+		{"/undo-files", []string{"Restore 1 file from last turn?", "main.go · deadbeef"}, true},
+		{"/bug dock test", []string{"Tier 1 · Redacted local bundle ready", "/tmp/dal-bug-e2e.tgz"}, false},
+		{"/mcp", []string{"MCP servers", "docs · connected"}, false},
+		{"/keywords", []string{"Magic keywords", "ultrathink"}, false},
+	}
+	for _, tc := range cases {
+		s.sendInput(t, tc.cmd+"\r")
+		s.waitUntil(t, "panel "+tc.cmd, ptyWaitTimeout, func(_, screen, _ string) bool {
+			for _, w := range tc.want {
+				if !strings.Contains(screen, w) {
+					return false
+				}
+			}
+			return true
+		})
+		if tc.armWait {
+			time.Sleep(550 * time.Millisecond)
+		}
+		s.sendInput(t, "\x1b")
+		s.waitUntil(t, "closed "+tc.cmd, ptyWaitTimeout, func(_, screen, _ string) bool {
+			return !strings.Contains(screen, tc.want[0])
+		})
+	}
+	s.sendInput(t, "/agents\r")
+	s.waitUntil(t, "agents panel", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return strings.Contains(screen, "Agents & Topology") && strings.Contains(screen, "diamond-2")
+	})
+	s.sendInput(t, "o")
+	s.waitUntil(t, "topology review alt-screen", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return s.isAltScreen() && strings.Contains(screen, "Review · Topology") && strings.Contains(screen, "[Working] auth")
+	})
+	s.sendInput(t, "q\x1b")
+	s.waitUntil(t, "agents panel closed", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return !s.isAltScreen() && !strings.Contains(screen, "Agents & Topology")
+	})
+}
+
+func assertPTYSubagentDock(t *testing.T, env *humanePTYEnv) {
+	t.Helper()
+	s := env.session
+	notify := func(method string, payload any) {
+		if err := env.server.Notify(method, payload); err != nil {
+			t.Fatalf("notify %s: %v", method, err)
+		}
+	}
+	notify("turn/started", rpc.TurnStartedNotification{
+		ThreadID: "t-pty-1", Turn: rpc.Turn{ID: "turn-1", Status: "inProgress"},
+	})
+	notify("item/completed", rpc.ItemCompletedNotification{
+		ThreadID: "t-pty-1", TurnID: "turn-1",
+		Item: rpc.Item{Type: "agentMessage", ID: "msg-1", Status: "completed", Text: "Immutable baseline transcript row."},
+	})
+	s.waitUntil(t, "committed transcript row", ptyWaitTimeout, func(history, screen, _ string) bool {
+		return strings.Contains(history+"\n"+screen, "Immutable baseline transcript row.")
+	})
+	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+
+	idleDock := ptyDockRowCount(s)
+	if idleDock != 4 {
+		t.Fatalf("idle PTY dock height = %d, want 4", idleDock)
+	}
+	notify("item/started", rpc.ItemStartedNotification{
+		ThreadID: "t-pty-1", TurnID: "turn-1",
+		Item: rpc.Item{Type: "dynamicToolCall", ID: "sub-1", Tool: "task", Status: "inProgress", Arguments: jsontext.Value(`{"prompt":"auth"}`)},
+	})
+	s.waitUntil(t, "1-row subagent dock", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return strings.Contains(screen, "[1 active · auth")
+	})
+	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	if got := ptyDockRowCount(s); got != idleDock+1 {
+		t.Fatalf("active subagent PTY dock height = %d, want %d", got, idleDock+1)
+	}
+
+	notify("dalgona/topology/updated", struct {
+		ThreadID    string             `json:"threadId"`
+		ActiveCount int                `json:"activeCount"`
+		Nodes       []rpc.TopologyNode `json:"nodes"`
+	}{
+		ThreadID:    "t-pty-1",
+		ActiveCount: 2,
+		Nodes: []rpc.TopologyNode{
+			{ID: "auth", Label: "auth", State: "running", Summary: "Editing oauth.go"},
+			{ID: "test", Label: "test", State: "running", Summary: "Running go test"},
+		},
+	})
+	s.waitUntil(t, "batched 2 active subagent dock", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return strings.Contains(screen, "[2 active · auth Editing oauth.go · test Running go test]")
+	})
+	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+	if got := ptyDockRowCount(s); got != idleDock+1 {
+		t.Fatalf("subagent PTY dock height drifted to %d, want fixed %d", got, idleDock+1)
+	}
+
+	notify("turn/completed", rpc.TurnCompletedNotification{
+		ThreadID: "t-pty-1", Turn: rpc.Turn{ID: "turn-1", Status: "completed"},
+	})
+	s.waitUntil(t, "subagent dock cleared on turn end", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return !strings.Contains(screen, "[2 active") && ptyDockRowCount(s) == idleDock
+	})
+	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+}
+
+func assertPTYBtwZeroMutation(t *testing.T, s *ptySession) {
+	t.Helper()
+	transcriptBefore := ptyTranscriptAboveDock(s)
+	s.sendInput(t, "/btw explain lock order\r")
+	s.waitUntil(t, "/btw modal answer", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return strings.Contains(screen, "Side question (/btw)") && strings.Contains(screen, "Lock conn before state.")
+	})
+	s.sendInput(t, "\x1b")
+	s.waitUntil(t, "/btw modal closed", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return !strings.Contains(screen, "Side question (/btw)")
+	})
+	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
+
+	transcriptAfter := ptyTranscriptAboveDock(s)
+	if strings.Contains(transcriptAfter, "Lock conn before state.") || strings.Contains(transcriptAfter, "explain lock order") {
+		t.Fatalf("/btw leaked into PTY transcript:\n%s", transcriptAfter)
+	}
+	if transcriptAfter != transcriptBefore {
+		t.Fatalf("/btw mutated PTY transcript above dock:\nbefore:\n%s\nafter:\n%s", transcriptBefore, transcriptAfter)
+	}
+}
+
+func TestTUIPTYHumaneHarness(t *testing.T) {
+	env := startHumanePTYSession(t, 120, 36)
+	assertPTYSubagentDock(t, env)
+	assertPTYBtwZeroMutation(t, env.session)
+	assertPTYSlashPanels(t, env.session)
 }
