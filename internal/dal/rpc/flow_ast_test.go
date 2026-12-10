@@ -147,3 +147,60 @@ func TestFlowASTEmptyAndOptionalFields(t *testing.T) {
 		t.Fatalf("empty SymbolSearchResult = %s, want %s", emptySearchRaw, want)
 	}
 }
+
+func TestFileChangeASTSummaryWireRoundTrip(t *testing.T) {
+	t.Parallel()
+	summary := &ASTDiffSummary{
+		Path:           "internal/store/store.go",
+		Language:       "go",
+		ChangedLines:   28,
+		CollapseBody:   true,
+		Symbols:        []ASTSymbolDelta{{Kind: "method", Name: "Store.Put", Change: "signature", SignatureBefore: "Put(k string)", SignatureAfter: "Put(k string, v []byte)", Line: 42}},
+		ImportsAdded:   []string{"context"},
+		ImportsRemoved: []string{"io"},
+		CallsChanged:   []string{"Write"},
+	}
+	item := Item{
+		ID:     "fc-1",
+		Type:   KindFileChange,
+		Status: StatusCompleted,
+		Changes: []FileChange{
+			{Path: "internal/store/store.go", Kind: "update", Diff: "@@ -1 +1 @@\n", Additions: 14, Deletions: 14, ASTSummary: summary},
+			{Path: "README.md", Kind: "update", Diff: "@@ -1 +1 @@\n", Additions: 1, Deletions: 1},
+		},
+	}
+	raw, err := Marshal(item)
+	if err != nil {
+		t.Fatalf("Marshal item: %v", err)
+	}
+	var decoded Item
+	if err = json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("Unmarshal item: %v", err)
+	}
+	if len(decoded.Changes) != 2 {
+		t.Fatalf("changes len = %d, want 2", len(decoded.Changes))
+	}
+	if !reflect.DeepEqual(decoded.Changes[0].ASTSummary, summary) {
+		t.Fatalf("ASTSummary = %+v, want %+v", decoded.Changes[0].ASTSummary, summary)
+	}
+	if decoded.Changes[1].ASTSummary != nil {
+		t.Fatalf("second change ASTSummary = %+v, want nil", decoded.Changes[1].ASTSummary)
+	}
+	patchNote := FileChangePatchUpdatedNotification{
+		ThreadID: "th-1",
+		TurnID:   "turn-1",
+		ItemID:   "fc-1",
+		Changes:  item.Changes,
+	}
+	noteRaw, err := Marshal(patchNote)
+	if err != nil {
+		t.Fatalf("Marshal patchUpdated: %v", err)
+	}
+	var decodedNote FileChangePatchUpdatedNotification
+	if err = json.Unmarshal(noteRaw, &decodedNote); err != nil {
+		t.Fatalf("Unmarshal patchUpdated: %v", err)
+	}
+	if !reflect.DeepEqual(decodedNote.Changes[0].ASTSummary, summary) {
+		t.Fatalf("patchUpdated ASTSummary = %+v, want %+v", decodedNote.Changes[0].ASTSummary, summary)
+	}
+}

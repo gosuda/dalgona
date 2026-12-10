@@ -179,3 +179,121 @@ func encodeFlowCallers(o *Writer, key string, callers []FlowCaller) {
 	}
 	o.CloseArray()
 }
+
+func readOptionalASTSummary(d *jsontext.Decoder, dst **ASTDiffSummary) error {
+	if d.PeekKind() == 'n' {
+		return d.SkipValue()
+	}
+	summary, err := readASTDiffSummary(d)
+	if err != nil {
+		return err
+	}
+	*dst = &summary
+	return nil
+}
+
+func readASTDiffSummary(d *jsontext.Decoder) (ASTDiffSummary, error) {
+	var out ASTDiffSummary
+	err := ReadMembers(d, func(name string, d *jsontext.Decoder) error {
+		handled, err := readASTSummaryScalar(name, d, &out)
+		if handled || err != nil {
+			return err
+		}
+		return readASTSummarySlice(name, d, &out)
+	})
+	return out, err
+}
+
+func readASTSummaryScalar(name string, d *jsontext.Decoder, out *ASTDiffSummary) (bool, error) {
+	switch name {
+	case "path":
+		v, err := ReadString(d)
+		out.Path = v
+		return true, err
+	case "language":
+		v, err := ReadString(d)
+		out.Language = v
+		return true, err
+	case "changedLines":
+		v, err := ReadInt(d)
+		out.ChangedLines = v
+		return true, err
+	case "collapseBody":
+		v, err := ReadBool(d)
+		out.CollapseBody = v
+		return true, err
+	default:
+		return false, nil
+	}
+}
+
+func readASTSummarySlice(name string, d *jsontext.Decoder, out *ASTDiffSummary) error {
+	switch name {
+	case "symbols":
+		return ReadArray(d, func() error {
+			sym, err := readASTSymbolDelta(d)
+			if err != nil {
+				return err
+			}
+			out.Symbols = append(out.Symbols, sym)
+			return nil
+		})
+	case "importsAdded":
+		return readStringSlice(d, &out.ImportsAdded)
+	case "importsRemoved":
+		return readStringSlice(d, &out.ImportsRemoved)
+	case "callsChanged":
+		return readStringSlice(d, &out.CallsChanged)
+	default:
+		return d.SkipValue()
+	}
+}
+
+func readASTSymbolDelta(d *jsontext.Decoder) (ASTSymbolDelta, error) {
+	var out ASTSymbolDelta
+	err := ReadMembers(d, func(name string, d *jsontext.Decoder) error {
+		switch name {
+		case "kind":
+			v, err := ReadString(d)
+			out.Kind = v
+			return err
+		case "name":
+			v, err := ReadString(d)
+			out.Name = v
+			return err
+		case "change":
+			v, err := ReadString(d)
+			out.Change = v
+			return err
+		case "signatureBefore":
+			v, err := ReadString(d)
+			out.SignatureBefore = v
+			return err
+		case "signatureAfter":
+			v, err := ReadString(d)
+			out.SignatureAfter = v
+			return err
+		case "line":
+			v, err := ReadInt(d)
+			out.Line = v
+			return err
+		default:
+			return d.SkipValue()
+		}
+	})
+	return out, err
+}
+
+func readStringSlice(d *jsontext.Decoder, dst *[]string) error {
+	if d.PeekKind() == 'n' {
+		return d.SkipValue()
+	}
+	return ReadArray(d, func() error {
+		v, err := ReadString(d)
+		if err != nil {
+			return err
+		}
+		*dst = append(*dst, v)
+		return nil
+	})
+}

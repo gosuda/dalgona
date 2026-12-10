@@ -109,12 +109,13 @@ type (
 		Total  int64  `json:"total"`
 	}
 	FileChange struct {
-		Path        string `json:"path"`
-		Kind        string `json:"kind"`
-		Diff        string `json:"diff"`
-		Additions   int    `json:"additions"`
-		Deletions   int    `json:"deletions"`
-		DiffOmitted bool   `json:"-"`
+		Path        string          `json:"path"`
+		Kind        string          `json:"kind"`
+		Diff        string          `json:"diff"`
+		Additions   int             `json:"additions"`
+		Deletions   int             `json:"deletions"`
+		DiffOmitted bool            `json:"-"`
+		ASTSummary  *ASTDiffSummary `json:"astSummary,omitzero"`
 	}
 	ItemImage struct {
 		Type    string
