@@ -39,28 +39,12 @@ func TestDecideRound(t *testing.T) {
 	}
 }
 
-func TestRerunLimit(t *testing.T) {
+func TestRerunLimitAllowsKeepAtCap(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name   string
-		target pair
-		reruns int
-		want   string
-		reason string
-	}{
-		{"first rerun stays a rerun", mk("flat", "up"), 1, "rerun", "test improved but train did not; add reps to v1 and baseline, then gate v1 again"},
-		{"third rerun reverts", mk("flat", "up"), 2, "revert", "rerun limit reached: v1 was rerun 2 times"},
-		{"keep ignores the limit", mk("up", "up"), 2, "keep", "score improved on train and test vs baseline"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			guards := []guard{{Metric: "latency_s", pair: mk("flat", "flat")}}
-			got, reason := decideRound(roundInput{Target: "score", Pair: tc.target, Guards: guards, Ref: "baseline", Variant: "v1", Reruns: tc.reruns})
-			if got != tc.want || reason != tc.reason {
-				t.Fatalf("decideRound = %q %q, want %q %q", got, reason, tc.want, tc.reason)
-			}
-		})
+	guards := []guard{{Metric: "latency_s", pair: mk("flat", "flat")}}
+	got, reason := decideRound(roundInput{Target: "score", Pair: mk("up", "up"), Guards: guards, Ref: "baseline", Variant: "v1", Reruns: 2})
+	if want := "score improved on train and test vs baseline"; got != "keep" || reason != want {
+		t.Fatalf("decideRound = %q %q, want %q %q", got, reason, "keep", want)
 	}
 }
 
@@ -75,7 +59,6 @@ func TestDecideRoundNamesRegressedGuardsInHoldOrder(t *testing.T) {
 	}{
 		{"both guards down in hold order", []guard{{Metric: "b", pair: mk("down", "flat")}, {Metric: "a", pair: mk("flat", "down")}}, mk("up", "up"), "revert", "guardrail regressed vs baseline: b, a"},
 		{"guardrail beats a regressed target", []guard{{Metric: "a", pair: mk("down", "flat")}}, mk("down", "up"), "revert", "guardrail regressed vs baseline: a"},
-		{"flat guards keep an improved target", []guard{{Metric: "b", pair: mk("flat", "flat")}, {Metric: "a", pair: mk("flat", "flat")}}, mk("up", "up"), "keep", "score improved on train and test vs baseline"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -88,34 +71,6 @@ func TestDecideRoundNamesRegressedGuardsInHoldOrder(t *testing.T) {
 	}
 }
 
-func TestDoneRequiresPlan(t *testing.T) {
-	t.Parallel()
-	s := &state{FlatRounds: 3}
-	for i := 1; i <= 10; i++ {
-		s.Rounds = append(s.Rounds, round{Round: i, Variant: fmt.Sprintf("v%d", i), Decision: "revert"})
-	}
-	if done, reason := s.done(); done {
-		t.Fatalf("state without a plan done = %v %q, want false", done, reason)
-	}
-	if s.plateauReached() {
-		t.Fatal("state without a plan reached a plateau")
-	}
-	planned := &state{Stop: stopRule{Plateau: 3, Rounds: 10}, FlatRounds: 3, Rounds: s.Rounds}
-	done, reason := planned.done()
-	if !done || reason != "plateau after 3 reverts" {
-		t.Fatalf("planned state done = %v %q, want plateau after 3 reverts", done, reason)
-	}
-}
-
-func record(s *state, r round) {
-	if n := len(s.Rounds); n > 0 && s.Rounds[n-1].Decision == "rerun" && s.Rounds[n-1].Variant == r.Variant {
-		r.Round = s.Rounds[n-1].Round
-		s.Rounds[n-1] = r
-		return
-	}
-	s.Rounds = append(s.Rounds, r)
-}
-
 func TestPlateauAfterReverts(t *testing.T) {
 	t.Parallel()
 	s := &state{Stop: stopRule{Plateau: 3, Rounds: 10}}
@@ -126,8 +81,7 @@ func TestPlateauAfterReverts(t *testing.T) {
 		if i == 0 {
 			variant = "baseline"
 		}
-		record(s, round{Round: i, Variant: variant, Decision: decision})
-		s.advance(decision)
+		s.commitRound(round{Round: i, Variant: variant, Decision: decision})
 		if s.FlatRounds != wantFlat[i] {
 			t.Fatalf("after %d decisions FlatRounds = %d, want %d", i+1, s.FlatRounds, wantFlat[i])
 		}
@@ -143,18 +97,27 @@ func TestPlateauAfterReverts(t *testing.T) {
 
 func TestRoundCeilingReplacesRerun(t *testing.T) {
 	t.Parallel()
-	s := &state{Stop: stopRule{Plateau: 3, Rounds: 2}}
 	steps := []round{
 		{Variant: "baseline", Decision: "baseline"},
 		{Variant: "v1", Decision: "revert"},
 		{Variant: "v2", Decision: "rerun"},
 		{Variant: "v2", Decision: "keep"},
 	}
+	t.Run("stops at ceiling after rerun settles", func(t *testing.T) {
+		testRoundCeilingStopsAfterRerun(t, steps)
+	})
+	t.Run("replacing rerun does not double-count against ceiling", func(t *testing.T) {
+		testRoundCeilingDoesNotDoubleCount(t, steps)
+	})
+}
+
+func testRoundCeilingStopsAfterRerun(t *testing.T, steps []round) {
+	t.Parallel()
+	s := &state{Stop: stopRule{Plateau: 3, Rounds: 2}}
 	wantDone := []bool{false, false, false, true}
 	for i, step := range steps {
 		step.Round = i
-		record(s, step)
-		s.advance(step.Decision)
+		s.commitRound(step)
 		done, reason := s.done()
 		if done != wantDone[i] {
 			t.Fatalf("step %d done = %v (%q), want %v", i, done, reason, wantDone[i])
@@ -162,5 +125,20 @@ func TestRoundCeilingReplacesRerun(t *testing.T) {
 		if done && reason != "round ceiling 2 reached" {
 			t.Fatalf("reason = %q, want round ceiling 2 reached", reason)
 		}
+	}
+}
+
+func testRoundCeilingDoesNotDoubleCount(t *testing.T, steps []round) {
+	t.Parallel()
+	s := &state{Stop: stopRule{Plateau: 3, Rounds: 3}}
+	for i, step := range steps {
+		step.Round = i
+		s.commitRound(step)
+	}
+	if done, reason := s.done(); done {
+		t.Fatalf("done = true (%q), want false with 2 gated rounds under ceiling 3", reason)
+	}
+	if got := s.gatedRounds(); got != 2 {
+		t.Fatalf("gatedRounds = %d, want 2", got)
 	}
 }

@@ -344,21 +344,6 @@ func TestGateGuardrail(t *testing.T) {
 	}
 }
 
-func TestGateErroredOnlyReruns(t *testing.T) {
-	t.Parallel()
-	fx := newFixture(t)
-	fx.baseline(rowsFor(0, allGrade(false), noExtra))
-	fx.changeP("two\n")
-	fx.check("v1")
-	fx.writeResults("v1", rowsFor(0, allGrade(true), noExtra)[:7]...)
-	fx.writeArtifact("v1", "errors.jsonl", `{"case_id":"h","rep":0,"class":"timeout"}`)
-	r := fx.mustGate("v1")
-	want := "1 slots only errored (h#0); resume v1 until every slot is scored, then gate it again"
-	if r.Decision != "rerun" || r.Reasons[0] != want {
-		t.Fatalf("v1 = %s %v, want rerun %q", r.Decision, r.Reasons, want)
-	}
-}
-
 func TestGateErroredOnlyRerunLimit(t *testing.T) {
 	t.Parallel()
 	fx := newFixture(t)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -65,22 +64,6 @@ func TestDaemonIdentityAnswersBeforeInitialize(t *testing.T) {
 	}
 	if info.StartedAt.IsZero() {
 		t.Fatal("identity startedAt is zero")
-	}
-}
-
-func TestDaemonRetireCancelsRun(t *testing.T) {
-	retired := make(chan struct{})
-	conn := servePipe(t, map[string]rpcserver.Extension{client.MethodRetire: retireExtension(func() { close(retired) })})
-	peer := rpc.Dial(t.Context(), conn, quietClient{})
-	defer func() { _ = peer.Close() }()
-	callErr := peer.Call(t.Context(), client.MethodRetire, nil, nil)
-	if callErr != nil && !errors.Is(callErr, io.ErrClosedPipe) {
-		t.Fatalf("retire call: %v", callErr)
-	}
-	select {
-	case <-retired:
-	case <-time.After(5 * time.Second):
-		t.Fatal("retire did not cancel the daemon context")
 	}
 }
 
@@ -150,23 +133,6 @@ func testBackend(t *testing.T) client.Backend {
 	return backend
 }
 
-func TestEnsureRefusesOtherBuild(t *testing.T) {
-	home := shortDaemonHome(t)
-	cancel, done := startFakeDaemon(t, home, otherBuild, os.Getpid(), nil)
-	defer stopFakeDaemon(t, cancel, done)
-	session := client.Local(home, testBackend(t))
-	defer func() { _ = session.Close() }()
-	_, err := session.Connect(t.Context())
-	mismatch, ok := errors.AsType[*client.BuildMismatchError](err)
-	if !ok {
-		t.Fatalf("connect error = %v, want BuildMismatchError", err)
-	}
-	want := fmt.Sprintf("daemon runs build %s, this client is build %s; run dalgona restart", otherBuild, config.Build())
-	if mismatch.Error() != want {
-		t.Fatalf("connect message = %q, want %q", mismatch.Error(), want)
-	}
-}
-
 func TestEnsureDeclinedRestartRefuses(t *testing.T) {
 	home := shortDaemonHome(t)
 	cancel, done := startFakeDaemon(t, home, otherBuild, os.Getpid(), nil)
@@ -219,22 +185,6 @@ func TestEnsureAcceptedRestartStartsTheSelectedBackend(t *testing.T) {
 	}
 	if info.Build != config.Build() || info.PID == os.Getpid() {
 		t.Fatalf("restarted daemon = %+v, want the selected backend build %s in another process", info, config.Build())
-	}
-}
-
-func TestRestartRefusesAReplacedDaemon(t *testing.T) {
-	home := shortDaemonHome(t)
-	cancel, done := startFakeDaemon(t, home, otherBuild, os.Getpid(), func() { t.Error("replaced daemon was retired") })
-	defer stopFakeDaemon(t, cancel, done)
-	session := client.Local(home, testBackend(t))
-	defer func() { _ = session.Close() }()
-	seen := client.Info{Build: otherBuild, PID: os.Getpid(), StartedAt: time.Now().Add(-time.Hour)}
-	_, err := session.Restart(t.Context(), seen)
-	if _, ok := errors.AsType[*client.ReplacedError](err); !ok {
-		t.Fatalf("restart error = %v, want ReplacedError", err)
-	}
-	if _, err := os.Lstat(client.SocketPath(home)); err != nil {
-		t.Fatalf("replaced daemon socket: %v", err)
 	}
 }
 

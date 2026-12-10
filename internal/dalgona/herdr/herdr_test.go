@@ -102,15 +102,47 @@ func TestReporterLogsFailureOnce(t *testing.T) {
 	}
 }
 
-func TestSplitPaneID(t *testing.T) {
-	got, err := splitPaneID([]byte(`{"result":{"pane":{"pane_id":"p-1"}}}`))
+func TestSubagentPaneRejectsMalformedSplitOutput(t *testing.T) {
+	requireUnixShell(t)
+	cases := map[string]string{
+		"missing pane":  `{"result":{}}`,
+		"empty pane_id": `{"result":{"pane":{"pane_id":""}}}`,
+		"non-string id": `{"result":{"pane":{"pane_id":123}}}`,
+		"not json":      `not-json`,
+	}
+	for name, payload := range cases {
+		t.Run(name, func(t *testing.T) {
+			assertMalformedSplitSkipsRun(t, payload)
+		})
+	}
+}
+
+func assertMalformedSplitSkipsRun(t *testing.T, payload string) {
+	t.Helper()
+	dir := t.TempDir()
+	record := filepath.Join(dir, "argv")
+	binary := filepath.Join(dir, "herdr")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HERDR_RECORD\"\nif [ \"$1\" = pane ] && [ \"$2\" = split ]; then\n  printf '%s\\n' \"$HERDR_SPLIT_OUT\"\nfi\n"
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HERDR_RECORD", record)
+	t.Setenv("HERDR_SPLIT_OUT", payload)
+	var logs bytes.Buffer
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	r := FromEnv(reporterEnv(binary))
+	r.SubagentPane(context.Background(), "child-1", "/workspace")
+	data, err := os.ReadFile(record)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "p-1" {
-		t.Fatalf("pane id = %q, want p-1", got)
+	want := "pane split --current --direction right --cwd /workspace --no-focus\n"
+	if string(data) != want {
+		t.Fatalf("argv = %q, want only %q", data, want)
 	}
-	if _, err := splitPaneID([]byte(`{"result":{}}`)); err == nil {
-		t.Fatal("missing pane did not fail")
+	if got := strings.Count(logs.String(), "herdr: command failed"); got != 1 {
+		t.Fatalf("failure log count = %d, want 1", got)
 	}
 }

@@ -125,19 +125,6 @@ func TestInitializeIsAnsweredWhileARecoveredTurnIsStillOpen(t *testing.T) {
 	waitForJournal(t, journal, `"turn.completed"`)
 }
 
-func TestInitializeIsAnsweredWhileTheRecoveryTaskRuns(t *testing.T) {
-	home := shortHome(t)
-	hold := make(chan struct{})
-	cancel, done := startServe(t, t.Context(), home, rpcServe, func(context.Context, *agent.Host, error) { <-hold })
-	conn, err := client.DialHome(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	initializeOn(t, conn)
-	close(hold)
-	stopRun(t, cancel, done)
-}
-
 func rpcServe(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host) error {
 	return rpcserver.ServeWith(ctx, conn, host, rpcserver.ServeOptions{})
 }

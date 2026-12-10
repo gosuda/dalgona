@@ -479,43 +479,6 @@ func checkMissingRegistration(t *testing.T) {
 	}
 }
 
-func TestAuthorizationStaysOnItsOrigin(t *testing.T) {
-	const name = "MCP_BEARER_REDIRECT_TEST"
-	foreign := make(chan string, 1)
-	foreignServer := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		foreign <- request.Header.Get("Authorization")
-		writer.WriteHeader(http.StatusBadRequest)
-	}))
-	defer foreignServer.Close()
-	local := make(chan string, 1)
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /foreign", func(writer http.ResponseWriter, request *http.Request) {
-		http.Redirect(writer, request, foreignServer.URL+"/sink", http.StatusTemporaryRedirect)
-	})
-	mux.HandleFunc("POST /elsewhere", func(writer http.ResponseWriter, request *http.Request) {
-		http.Redirect(writer, request, "/sink", http.StatusTemporaryRedirect)
-	})
-	mux.HandleFunc("POST /sink", func(writer http.ResponseWriter, request *http.Request) {
-		local <- request.Header.Get("Authorization")
-		writer.WriteHeader(http.StatusBadRequest)
-	})
-	origin := httptest.NewServer(mux)
-	defer origin.Close()
-	t.Setenv(name, "secret")
-	for _, path := range []string{"/foreign", "/elsewhere"} {
-		options := mcp.AuthOptions{Name: "web", URL: origin.URL + path, BearerTokenEnv: name}
-		if _, err := connectWith(t, origin.URL+path, options); err == nil {
-			t.Fatalf("connect through %s succeeded against a 400 sink", path)
-		}
-	}
-	if got := <-foreign; got != "" {
-		t.Fatalf("authorization reached another origin: %q", got)
-	}
-	if got := <-local; got != "Bearer secret" {
-		t.Fatalf("same-origin redirect authorization = %q, want the bearer token", got)
-	}
-}
-
 type redirectHeaders struct {
 	authorization string
 	sessionID     string

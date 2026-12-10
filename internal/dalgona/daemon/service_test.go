@@ -12,10 +12,19 @@ import (
 
 func nilRun(context.Context, string, ...string) error { return nil }
 
+func envLookup(dalgonaHome string) func(string) string {
+	return func(key string) string {
+		if key == "DALGONA_HOME" {
+			return dalgonaHome
+		}
+		return ""
+	}
+}
+
 func installLinuxUnit(t *testing.T, exe, dalgonaHome string) string {
 	t.Helper()
 	home := shortHome(t)
-	if err := installLinuxService(home, exe, dalgonaHome, nilRun); err != nil {
+	if err := InstallService(ServiceEnv{Home: home, GOOS: "linux", Run: nilRun, Env: envLookup(dalgonaHome)}, exe); err != nil {
 		t.Fatal(err)
 	}
 	unit, unitErr := os.ReadFile(filepath.Join(home, ".config", "systemd", "user", "dalgona.service"))
@@ -28,7 +37,7 @@ func installLinuxUnit(t *testing.T, exe, dalgonaHome string) string {
 func installDarwinPlist(t *testing.T, exe, dalgonaHome string) []byte {
 	t.Helper()
 	home := shortHome(t)
-	if err := installDarwinService(home, exe, dalgonaHome, nilRun); err != nil {
+	if err := InstallService(ServiceEnv{Home: home, GOOS: "darwin", Run: nilRun, Env: envLookup(dalgonaHome)}, exe); err != nil {
 		t.Fatal(err)
 	}
 	data, readErr := os.ReadFile(filepath.Join(home, "Library", "LaunchAgents", "dev.dalgona.daemon.plist"))
@@ -63,29 +72,38 @@ func TestServiceInstallQuotesAndEscapesTheExecutablePath(t *testing.T) {
 	}
 }
 
+func plistEnvValue(data []byte) (string, bool, error) {
+	var doc struct {
+		Dict struct {
+			Keys  []string `xml:"key"`
+			Dicts []struct {
+				Key   string `xml:"key"`
+				Value string `xml:"string"`
+			} `xml:"dict"`
+		} `xml:"dict"`
+	}
+	if err := xml.Unmarshal(data, &doc); err != nil {
+		return "", false, err
+	}
+	for _, entry := range doc.Dict.Dicts {
+		if entry.Key == "DALGONA_HOME" {
+			return entry.Value, true, nil
+		}
+	}
+	return "", false, nil
+}
+
 func TestServiceInstallPinsDALGONAHomeWhenSet(t *testing.T) {
-	t.Run("linux", func(t *testing.T) {
-		unit := installLinuxUnit(t, "/abs/dalgona", "/x y/home")
-		want := `Environment="DALGONA_HOME=/x y/home"`
-		if !strings.Contains(unit, want) {
-			t.Fatalf("unit %q lacks %q", unit, want)
-		}
-		plain := installLinuxUnit(t, "/abs/dalgona", "")
-		if strings.Contains(plain, "DALGONA_HOME") {
-			t.Fatalf("unit pins DALGONA_HOME without the variable set: %q", plain)
-		}
-	})
-	t.Run("darwin", func(t *testing.T) {
-		plist := installDarwinPlist(t, "/abs/dalgona", "/x y/home")
-		want := "<key>EnvironmentVariables</key><dict><key>DALGONA_HOME</key><string>/x y/home</string></dict>"
-		if !strings.Contains(string(plist), want) {
-			t.Fatalf("plist %q lacks %q", plist, want)
-		}
-		plain := installDarwinPlist(t, "/abs/dalgona", "")
-		if strings.Contains(string(plain), "EnvironmentVariables") {
-			t.Fatalf("plist pins EnvironmentVariables without the variable set: %q", plain)
-		}
-	})
+	const customHome = "/x & y/<home>"
+	plist := installDarwinPlist(t, "/abs/dalgona", customHome)
+	got, ok, err := plistEnvValue(plist)
+	if err != nil || !ok || got != customHome {
+		t.Fatalf("darwin plist DALGONA_HOME = (%q, %v, %v), want (%q, true, nil)", got, ok, err, customHome)
+	}
+	plain := installDarwinPlist(t, "/abs/dalgona", "")
+	if _, hasEnv, err := plistEnvValue(plain); err != nil || hasEnv || strings.Contains(string(plain), "EnvironmentVariables") {
+		t.Fatalf("darwin plist pins EnvironmentVariables without DALGONA_HOME set: %q, err=%v", plain, err)
+	}
 }
 
 func TestInstallServicePinsDALGONAHomeFromEnv(t *testing.T) {
@@ -191,8 +209,21 @@ func TestSystemdUnitRejectsControlCharacters(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			home := shortHome(t)
-			if err := installLinuxService(home, tc.exe, tc.home, nilRun); err == nil {
-				t.Fatalf("installLinuxService(%q, %q) = nil, want control-character error", tc.exe, tc.home)
+			called := false
+			failRun := func(context.Context, string, ...string) error {
+				called = true
+				return nil
+			}
+			env := ServiceEnv{Home: home, GOOS: "linux", Run: failRun, Env: envLookup(tc.home)}
+			if err := InstallService(env, tc.exe); err == nil {
+				t.Fatalf("InstallService(%q, %q) = nil, want control-character error", tc.exe, tc.home)
+			}
+			if called {
+				t.Fatal("InstallService invoked systemctl despite control character")
+			}
+			unitPath := filepath.Join(home, ".config", "systemd", "user", "dalgona.service")
+			if _, err := os.Stat(unitPath); !os.IsNotExist(err) {
+				t.Fatalf("InstallService wrote unit file despite control character: %v", err)
 			}
 		})
 	}

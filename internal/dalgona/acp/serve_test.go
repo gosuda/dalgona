@@ -20,12 +20,21 @@ func TestInitializeNegotiatesProtocol(t *testing.T) {
 	id := f.ed.request("initialize", map[string]any{"protocolVersion": 1, "clientCapabilities": map[string]any{}})
 	var got initializeResult
 	f.ed.result(id, &got)
-	if want := newInitializeResult(testVersion); !reflect.DeepEqual(got, want) {
+	want := initializeResult{
+		ProtocolVersion: 1,
+		AgentCapabilities: agentCapabilities{
+			LoadSession:        true,
+			PromptCapabilities: promptCapabilities{Image: true},
+		},
+		AuthMethods: []struct{}{},
+		AgentInfo:   implementation{Name: "dalgona", Title: "dalgona", Version: testVersion},
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("initialize = %+v, want %+v", got, want)
 	}
 	call := f.d.await("initialize")
 	params := paramsOf[rpc.InitializeParams](t, call)
-	if params.ClientInfo.Name != clientName || !params.Capabilities.RequiredHumanApproval {
+	if params.ClientInfo.Name != "dalgona-acp" || params.ClientInfo.Version != testVersion || !params.Capabilities.RequiredHumanApproval {
 		t.Fatalf("daemon initialize params = %+v", params)
 	}
 	if f.dials.Load() != 1 {
@@ -77,15 +86,6 @@ func TestRequestBeforeInitialize(t *testing.T) {
 	err = f.ed.failure(id)
 	if err.Code != codeInvalidRequest || err.Message != "initialize has not run" {
 		t.Fatalf("set_config_option before initialize: %+v", err)
-	}
-}
-
-func TestUnknownMethod(t *testing.T) {
-	f := newFixture(t)
-	id := f.ed.request("session/mode", map[string]any{"sessionId": "s"})
-	err := f.ed.failure(id)
-	if err.Code != codeMethodNotFound {
-		t.Fatalf("code = %d, want %d", err.Code, codeMethodNotFound)
 	}
 }
 

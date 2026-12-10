@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -446,85 +447,165 @@ func TestPollFloorOn304(t *testing.T) {
 	}
 }
 
-func newLabelledPoller(t *testing.T) *Poller {
-	t.Helper()
-	harness := newRouteHarness(t)
-	harness.labelled304 = true
-	return NewPoller(testPollClient(t, harness.server), nil, PollerConfig{
-		BaseURL: harness.server.URL,
-	}, time.Now, nil)
+func labelledIssuesURL(baseURL string) string {
+	return baseURL + "/repos/octo/repo/issues?labels=daltoki&per_page=100&state=all"
 }
 
 func TestLabelled304ReusesCachedIssueNumbers(t *testing.T) {
-	poller := newLabelledPoller(t)
-	repo := github.Repository{Owner: "octo", Name: "repo"}
-	state := poller.newScan(PollCursor{
-		Since:    time.Now().Add(-time.Hour),
-		ETags:    []EndpointETag{{URL: poller.labelledURL(repo), ETag: `"fresh"`}},
+	harness := newRouteHarness(t)
+	harness.labelled304 = true
+	store := newFakePollStore()
+	if err := store.SaveCursor(context.Background(), PollCursor{
+		Since:    time.Now().UTC().Add(-time.Hour),
+		ETags:    []EndpointETag{{URL: labelledIssuesURL(harness.server.URL), ETag: `"fresh"`}},
 		Labelled: map[string][]int64{"octo/repo": {5}, "octo/other": {9}},
-	}, true)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := testPoller(t, harness, store).Pass(context.Background())
+	if err != nil || !result.Complete {
+		t.Fatalf("Pass: complete=%v err=%v", result.Complete, err)
+	}
+	if len(findRequests(harness, "/repos/octo/repo/issues/5/events")) == 0 {
+		t.Fatal("cached issue 5 events never fetched")
+	}
+	if len(findRequests(harness, "/repos/octo/repo/issues/9/events")) != 0 {
+		t.Fatal("another repository's cached issue 9 was fetched")
+	}
+	if !slices.Equal(result.Cursor.Labelled["octo/repo"], []int64{5}) {
+		t.Fatalf("saved labelled cache = %v, want [5]", result.Cursor.Labelled["octo/repo"])
+	}
+}
 
-	numbers, listed, err := poller.labelledIssueNumbers(context.Background(), state, repo)
-	if err != nil || !listed {
-		t.Fatalf("labelledIssueNumbers: listed=%v err=%v", listed, err)
+func findLabelledRequests(harness *routeHarness) []routeRequest {
+	var out []routeRequest
+	for _, req := range findRequests(harness, "/repos/octo/repo/issues") {
+		if strings.Contains(req.query, "labels=") {
+			out = append(out, req)
+		}
 	}
-	if len(numbers) != 1 || numbers[0] != 5 {
-		t.Fatalf("304 worklist = %v, want only this repository's cached [5]", numbers)
-	}
+	return out
 }
 
 func TestLabelled304WithoutCacheRefetchesUnconditionally(t *testing.T) {
-	poller := newLabelledPoller(t)
-	repo := github.Repository{Owner: "octo", Name: "repo"}
-	state := poller.newScan(PollCursor{
-		Since: time.Now().Add(-time.Hour),
-		ETags: []EndpointETag{{URL: poller.labelledURL(repo), ETag: `"stale"`}},
-	}, true)
-
-	numbers, listed, err := poller.labelledIssueNumbers(context.Background(), state, repo)
-	if err != nil || !listed {
-		t.Fatalf("labelledIssueNumbers: listed=%v err=%v", listed, err)
+	harness := newRouteHarness(t)
+	harness.labelled304 = true
+	store := newFakePollStore()
+	if err := store.SaveCursor(context.Background(), PollCursor{
+		Since: time.Now().UTC().Add(-time.Hour),
+		ETags: []EndpointETag{{URL: labelledIssuesURL(harness.server.URL), ETag: `"stale"`}},
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if len(numbers) != 1 || numbers[0] != 7 {
-		t.Fatalf("uncached 304 worklist = %v, want refetched [7]", numbers)
+	result, err := testPoller(t, harness, store).Pass(context.Background())
+	if err != nil || !result.Complete {
+		t.Fatalf("Pass: complete=%v err=%v", result.Complete, err)
 	}
-	if got := state.cursor.Labelled["octo/repo"]; len(got) != 1 || got[0] != 7 {
-		t.Fatalf("refetch did not populate the cache: %+v", state.cursor.Labelled)
+	labelledReqs := findLabelledRequests(harness)
+	if len(labelledReqs) != 2 || labelledReqs[0].headers.Get("If-None-Match") != `"stale"` || labelledReqs[1].headers.Get("If-None-Match") != "" {
+		t.Fatalf("labelled requests = %+v, want conditional 304 followed by unconditional refetch", labelledReqs)
+	}
+	if len(findRequests(harness, "/repos/octo/repo/issues/7/events")) == 0 {
+		t.Fatal("refetched issue 7 events never fetched")
+	}
+	if !slices.Equal(result.Cursor.Labelled["octo/repo"], []int64{7}) {
+		t.Fatalf("refetch did not populate cache: %+v", result.Cursor.Labelled)
 	}
 }
 
-func TestLabelledListingCutByBudgetIsNotCached(t *testing.T) {
-	poller := newLabelledPoller(t)
-	state := poller.newScan(PollCursor{Since: time.Now().Add(-time.Hour)}, true)
-	state.pages = pollPageLimit
+func newBudgetExhaustingPollServer(t *testing.T, onLabelled func(http.ResponseWriter, *http.Request)) *httptest.Server {
+	t.Helper()
+	var mu sync.Mutex
+	issuePages := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/octo/repo/issues" && strings.Contains(r.URL.RawQuery, "labels="):
+			onLabelled(w, r)
+		case r.URL.Path == "/repos/octo/repo/issues":
+			mu.Lock()
+			issuePages++
+			page := issuePages
+			mu.Unlock()
+			if page < 98 {
+				next := fmt.Sprintf("http://%s/repos/octo/repo/issues?page=%d&per_page=100", r.Host, page+1)
+				w.Header().Set("Link", `<`+next+`>; rel="next"`)
+			}
+			writeJSON(t, w, []any{})
+		case r.URL.Path == "/repos/octo/repo/issues/comments":
+			writeJSON(t, w, []any{})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
 
-	numbers, listed, err := poller.labelledIssueNumbers(context.Background(), state, github.Repository{Owner: "octo", Name: "repo"})
-	if err != nil || listed || len(numbers) != 0 {
-		t.Fatalf("budget-cut listing = %v listed=%v err=%v, want unlisted and empty", numbers, listed, err)
+func TestLabelledListingCutByBudgetIsNotCached(t *testing.T) {
+	server := newBudgetExhaustingPollServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", `"partial-etag"`)
+		next := fmt.Sprintf("http://%s/repos/octo/repo/issues?labels=daltoki&page=2&per_page=100&state=all", r.Host)
+		w.Header().Set("Link", `<`+next+`>; rel="next"`)
+		writeJSON(t, w, []any{
+			issueItem(issueSpec{id: 107, number: 7, title: "labelled", labels: []string{"daltoki"}, updated: "2026-01-02T00:00:00Z"}),
+		})
+	})
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	store := newFakePollStore()
+	if err := store.SaveCursor(context.Background(), PollCursor{
+		Since:    start,
+		Labelled: map[string][]int64{"octo/repo": {3}},
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if len(state.cursor.Labelled) != 0 || len(state.etags) != 0 {
-		t.Fatalf("incomplete listing was cached: labelled=%v etags=%v", state.cursor.Labelled, state.etags)
+	poller := NewPoller(testPollClient(t, server), store, PollerConfig{
+		BaseURL:      server.URL,
+		Repositories: []github.Repository{{Owner: "octo", Name: "repo"}},
+		Interval:     60 * time.Second,
+	}, time.Now, nil)
+	result, err := poller.Pass(context.Background())
+	if err != nil || result.Complete {
+		t.Fatalf("Pass = complete:%v err:%v, want incomplete", result.Complete, err)
+	}
+	if !result.Cursor.Since.Equal(start) || result.Cursor.NextURL != "daltoki://events/octo/repo" {
+		t.Fatalf("cursor = %+v, want unchanged Since and events continuation", result.Cursor)
+	}
+	if !slices.Equal(result.Cursor.Labelled["octo/repo"], []int64{3}) {
+		t.Fatalf("partial listing overwrote cache: %+v", result.Cursor.Labelled)
+	}
+	for _, entry := range result.Cursor.ETags {
+		if entry.ETag == `"partial-etag"` {
+			t.Fatalf("partial listing cached first-page ETag: %+v", result.Cursor.ETags)
+		}
 	}
 }
 
 func TestEventsPhaseStaysIncompleteWhenBudgetBlocksLabelledRefetch(t *testing.T) {
-	poller := newLabelledPoller(t)
-	repo := github.Repository{Owner: "octo", Name: "repo"}
-	state := poller.newScan(PollCursor{
-		Since:   time.Now().Add(-time.Hour),
-		ETags:   []EndpointETag{{URL: poller.labelledURL(repo), ETag: `"fresh"`}},
-		NextURL: eventsContinuation(repo),
-	}, true)
-	state.pages = pollPageLimit - 1
-
-	done, err := poller.eventsPhase(context.Background(), state, repo)
-	if err != nil {
-		t.Fatalf("eventsPhase: %v", err)
+	server := newBudgetExhaustingPollServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") != "" {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		writeJSON(t, w, []any{})
+	})
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	store := newFakePollStore()
+	if err := store.SaveCursor(context.Background(), PollCursor{
+		Since: start,
+		ETags: []EndpointETag{{URL: labelledIssuesURL(server.URL), ETag: `"fresh"`}},
+	}); err != nil {
+		t.Fatal(err)
 	}
-	if done {
-		t.Fatal("events phase completed although the labelled listing never ran")
+	poller := NewPoller(testPollClient(t, server), store, PollerConfig{
+		BaseURL:      server.URL,
+		Repositories: []github.Repository{{Owner: "octo", Name: "repo"}},
+		Interval:     60 * time.Second,
+	}, time.Now, nil)
+	result, err := poller.Pass(context.Background())
+	if err != nil || result.Complete {
+		t.Fatalf("Pass = complete:%v err:%v, want incomplete", result.Complete, err)
 	}
-	if state.cursor.NextURL != eventsContinuation(repo) {
-		t.Fatalf("NextURL = %q, want the events continuation kept for the next pass", state.cursor.NextURL)
+	if !result.Cursor.Since.Equal(start) || result.Cursor.NextURL != "daltoki://events/octo/repo" {
+		t.Fatalf("cursor = %+v, want unchanged Since and events continuation", result.Cursor)
 	}
 }

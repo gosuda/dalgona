@@ -25,6 +25,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
+	"github.com/gosuda/dalgona/internal/dalgona/battery"
 )
 
 type authRig struct {
@@ -533,10 +534,54 @@ func awaitAuthState(t *testing.T, peer *rpc.Conn, id, want string) rpc.AuthStatu
 	}
 }
 
+func connectNativeAuthPeer(t *testing.T, home string, homeOverridden bool) *rpc.Conn {
+	t.Helper()
+	t.Setenv("DALGONA_HOME", home)
+	host, closeHost, err := app.NewHost(t.Context(), app.Options{Product: config.ProductDalgona})
+	if err != nil {
+		t.Fatalf("app host: %v", err)
+	}
+	t.Cleanup(func() { _ = closeHost() })
+	native := NewNative(NativeOptions{
+		Home:           home,
+		Batteries:      &battery.Daemon{},
+		Logger:         slog.New(slog.DiscardHandler),
+		LoopbackAuth:   true,
+		HomeOverridden: homeOverridden,
+	})
+	var opts rpcserver.ServeOptions
+	native.Register(host, &opts)
+	serverConn, clientConn := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = rpcserver.ServeWith(t.Context(), serverConn, host, opts)
+	}()
+	peer := rpc.Dial(t.Context(), clientConn, quietClient{})
+	t.Cleanup(func() {
+		_ = peer.Close()
+		_ = clientConn.Close()
+		<-done
+	})
+	return peer
+}
+
+func reporterProvider(t *testing.T, peer *rpc.Conn) rpc.AuthDescriptor {
+	t.Helper()
+	var list rpc.AuthProvidersResponse
+	authOK(t, peer, rpc.MethodAuthProviders, map[string]any{}, &list)
+	for _, item := range list.Targets {
+		if item.Target.Kind == rpc.AuthKindReporter && item.Target.ID == "failure-reporting" {
+			return item
+		}
+	}
+	t.Fatal("reporter target failure-reporting missing from auth/providers")
+	return rpc.AuthDescriptor{}
+}
+
 func TestNativeAuthLogoutAndReporterGate(t *testing.T) {
-	r := newAuthRig(t, true, nil)
-	r.catalog.homeOverridden = true
-	peer := r.connect()
+	home := t.TempDir()
+	peer := connectNativeAuthPeer(t, home, true)
 	var started rpc.AuthStatus
 	authOK(t, peer, rpc.MethodAuthStart, map[string]any{"target": providerTarget("sprites"), "flow": "apiKey"}, &started)
 	authOK(t, peer, rpc.MethodAuthSubmit, map[string]any{
@@ -549,13 +594,18 @@ func TestNativeAuthLogoutAndReporterGate(t *testing.T) {
 	if out.SignedIn == nil || *out.SignedIn {
 		t.Fatalf("logout = %+v, want signedIn false", out)
 	}
-	if _, saved := storedCredential(t, r.home, "sprites"); saved {
+	if _, saved := storedCredential(t, home, "sprites"); saved {
 		t.Fatal("logout left the sprites credential")
 	}
+	overridden := reporterProvider(t, peer)
+	if len(overridden.Flows) != 0 || overridden.UnavailableReason == "" {
+		t.Fatalf("overridden reporter descriptor = %+v, want empty flows and unavailable reason", overridden)
+	}
 	reporter := map[string]any{"kind": "reporter", "id": "failure-reporting"}
-	refused := authRefused(t, peer, rpc.MethodAuthStart, map[string]any{"target": reporter, "flow": "deviceCode", "callbackMode": "device"}, rpc.ErrorInvalidParams)
-	if refused.Message != "Failure reporting login is unavailable: failure reporting is off for an overridden home" {
-		t.Fatalf("reporter refusal = %q", refused.Message)
+	_ = authRefused(t, peer, rpc.MethodAuthStart, map[string]any{"target": reporter, "flow": "deviceCode", "callbackMode": "device"}, rpc.ErrorInvalidParams)
+	normal := reporterProvider(t, connectNativeAuthPeer(t, t.TempDir(), false))
+	if normal.UnavailableReason == overridden.UnavailableReason {
+		t.Fatalf("overridden home used the same reporter gate as default home: %q", overridden.UnavailableReason)
 	}
 }
 

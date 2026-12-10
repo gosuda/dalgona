@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/app"
@@ -254,29 +256,20 @@ func TestNativeStatusRefusesACursorFromAnotherLedgerRevision(t *testing.T) {
 }
 
 func TestStatusOffsetReadsOnlyACursorOfTheCurrentRevision(t *testing.T) {
-	tests := []struct {
-		cursor      string
-		wantOffset  int
-		wantKind    rpc.ErrorKind
-		wantCurrent string
-	}{
-		{cursor: ""},
-		{cursor: "0.rev"},
-		{cursor: "7.rev", wantOffset: 7},
-		{cursor: "7.other", wantKind: rpc.ErrorStaleRevision, wantCurrent: "rev"},
-		{cursor: "7.", wantKind: rpc.ErrorStaleRevision, wantCurrent: "rev"},
-		{cursor: "7", wantKind: rpc.ErrorInvalidParams},
-		{cursor: "-1.rev", wantKind: rpc.ErrorInvalidParams},
-		{cursor: "x.rev", wantKind: rpc.ErrorInvalidParams},
-		{cursor: ".rev", wantKind: rpc.ErrorInvalidParams},
-		{cursor: "99999999999999999999.rev", wantKind: rpc.ErrorInvalidParams},
+	store := openRemoteJournal(t)
+	peer, _ := progressPeer(t, store, map[string]config.RunnerSpec{"box": {Service: "fake"}})
+	current := remoteStatus(t, peer, rpc.RemoteStatusParams{Limit: 1})
+	rev := current.LedgerRevision
+	for _, cursor := range []string{"7", "-1." + rev, "x." + rev, "." + rev, "99999999999999999999." + rev} {
+		requireRemoteKind(t, peer, rpc.MethodRemoteStatus, rpc.RemoteStatusParams{Cursor: cursor}, rpc.ErrorInvalidParams)
 	}
-	for _, test := range tests {
-		offset, err := statusOffset(test.cursor, "rev")
-		data, _ := rpc.ErrorDataOf(err)
-		if offset != test.wantOffset || data.Kind != test.wantKind || data.CurrentRevision != test.wantCurrent || (err == nil) != (test.wantKind == "") {
-			t.Errorf("statusOffset(%q) = %d, %v; want offset %d, kind %q, current revision %q", test.cursor, offset, err, test.wantOffset, test.wantKind, test.wantCurrent)
-		}
+	stale := requireRemoteKind(t, peer, rpc.MethodRemoteStatus, rpc.RemoteStatusParams{Cursor: "7."}, rpc.ErrorStaleRevision)
+	if stale.CurrentRevision != rev {
+		t.Fatalf("missing-revision cursor reported %q, want %q", stale.CurrentRevision, rev)
+	}
+	first := remoteStatus(t, peer, rpc.RemoteStatusParams{Cursor: "0." + rev, Limit: 1})
+	if len(first.Runners) != 1 || first.LedgerRevision != rev {
+		t.Fatalf("cursor 0.%s = %+v, want first page at rev %q", rev, first, rev)
 	}
 }
 
@@ -292,34 +285,73 @@ func pageNames(page rpc.RemoteStatusResult) ([]string, []string) {
 	return runners, bindings
 }
 
+func rawRemoteStatus(t *testing.T, peer *rpc.Conn, params rpc.RemoteStatusParams) rpc.RemoteStatusResult {
+	t.Helper()
+	var raw map[string]jsontext.Value
+	if err := peer.Call(t.Context(), rpc.MethodRemoteStatus, params, &raw); err != nil {
+		t.Fatalf("remote status %+v: %v", params, err)
+	}
+	for _, key := range []string{"runners", "bindings"} {
+		if len(raw[key]) == 0 || raw[key][0] != '[' {
+			t.Fatalf("remote status %+v encoded %s as %s, want JSON array", params, key, raw[key])
+		}
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page rpc.RemoteStatusResult
+	if err := json.Unmarshal(encoded, &page); err != nil {
+		t.Fatal(err)
+	}
+	return page
+}
+
 func TestStatusPageCutsAcrossRunnersAndBindings(t *testing.T) {
-	status := remote.Status{
-		Runners:        []remote.RunnerStatus{{Name: "local"}, {Name: "box"}},
-		Bindings:       []remote.BindingStatus{{ThreadID: "t1"}, {ThreadID: "t2"}, {ThreadID: "t3"}},
-		LedgerRevision: "rev",
+	store := openRemoteJournal(t)
+	for _, id := range []string{"t1", "t2", "t3"} {
+		boundThread(t, store, id, "box-"+id)
 	}
-	tests := []struct {
-		offset, limit int
-		wantRunners   []string
-		wantBindings  []string
-		wantCursor    string
-	}{
-		{offset: 0, limit: 2, wantRunners: []string{"local", "box"}, wantBindings: []string{}, wantCursor: "2.rev"},
-		{offset: 1, limit: 3, wantRunners: []string{"box"}, wantBindings: []string{"t1", "t2"}, wantCursor: "4.rev"},
-		{offset: 4, limit: 1, wantRunners: []string{}, wantBindings: []string{"t3"}},
-		{offset: 0, limit: 5, wantRunners: []string{"local", "box"}, wantBindings: []string{"t1", "t2", "t3"}},
-		{offset: 5, limit: 100, wantRunners: []string{}, wantBindings: []string{}},
-		{offset: 9, limit: 100, wantRunners: []string{}, wantBindings: []string{}},
+	peer, _ := progressPeer(t, store, map[string]config.RunnerSpec{"box": {Service: "fake"}})
+	var allRunners, allBindings []string
+	cursor, rev := "", ""
+	for range 10 {
+		page := rawRemoteStatus(t, peer, rpc.RemoteStatusParams{Cursor: cursor, Limit: 2})
+		rev = page.LedgerRevision
+		r, b := pageNames(page)
+		allRunners, allBindings = append(allRunners, r...), append(allBindings, b...)
+		cursor = page.NextCursor
+		if cursor == "" {
+			break
+		}
 	}
-	for _, test := range tests {
-		page := statusPage(status, test.offset, test.limit)
-		runners, bindings := pageNames(page)
-		if !slices.Equal(runners, test.wantRunners) || !slices.Equal(bindings, test.wantBindings) || page.NextCursor != test.wantCursor || page.LedgerRevision != "rev" {
-			t.Errorf("statusPage(offset %d, limit %d) = runners %q, bindings %q, cursor %q; want %q, %q, %q", test.offset, test.limit, runners, bindings, page.NextCursor, test.wantRunners, test.wantBindings, test.wantCursor)
-		}
-		if page.Runners == nil || page.Bindings == nil {
-			t.Errorf("statusPage(offset %d, limit %d) holds a nil collection, want empty arrays on the wire", test.offset, test.limit)
-		}
+	if !slices.Equal(allRunners, []string{"local", "box"}) || !slices.Equal(allBindings, []string{"t1", "t2", "t3"}) || cursor != "" {
+		t.Fatalf("walked runners=%q bindings=%q cursor=%q", allRunners, allBindings, cursor)
+	}
+	assertStatusPageBoundaries(t, peer, rev)
+}
+
+func assertStatusPageBoundaries(t *testing.T, peer *rpc.Conn, rev string) {
+	t.Helper()
+	full := rawRemoteStatus(t, peer, rpc.RemoteStatusParams{Limit: 5})
+	rFull, bFull := pageNames(full)
+	if !slices.Equal(rFull, []string{"local", "box"}) || !slices.Equal(bFull, []string{"t1", "t2", "t3"}) || full.NextCursor != "" {
+		t.Fatalf("exact-end page = runners:%q bindings:%q cursor:%q", rFull, bFull, full.NextCursor)
+	}
+	assertStatusStraddleAndPastEnd(t, peer, rev)
+}
+
+func assertStatusStraddleAndPastEnd(t *testing.T, peer *rpc.Conn, rev string) {
+	t.Helper()
+	first := rawRemoteStatus(t, peer, rpc.RemoteStatusParams{Limit: 1})
+	straddle := rawRemoteStatus(t, peer, rpc.RemoteStatusParams{Cursor: first.NextCursor, Limit: 3})
+	rMid, bMid := pageNames(straddle)
+	if !slices.Equal(rMid, []string{"box"}) || !slices.Equal(bMid, []string{"t1", "t2"}) || straddle.NextCursor == "" {
+		t.Fatalf("straddle page = runners:%q bindings:%q cursor:%q", rMid, bMid, straddle.NextCursor)
+	}
+	pastEnd := rawRemoteStatus(t, peer, rpc.RemoteStatusParams{Cursor: "9." + rev, Limit: 100})
+	if len(pastEnd.Runners) != 0 || len(pastEnd.Bindings) != 0 || pastEnd.NextCursor != "" {
+		t.Fatalf("past-end page = %+v, want empty arrays and no cursor", pastEnd)
 	}
 }
 
@@ -376,20 +408,33 @@ func TestBoundedPathsKeepsAtMostOneThousandEntries(t *testing.T) {
 	}
 }
 
+func callNativePull(t *testing.T, peer *rpc.Conn, threadID string) rpc.RemotePullResult {
+	t.Helper()
+	var got rpc.RemotePullResult
+	if err := peer.Call(t.Context(), rpc.MethodRemotePull, rpc.RemotePullParams{ThreadID: threadID}, &got); err != nil {
+		t.Fatalf("native pull %d bytes: %v", len(threadID), err)
+	}
+	return got
+}
+
 func TestBoundedOutputKeepsAtMostSixtyFourKibibytesOfValidText(t *testing.T) {
 	const limit = 65536
-	for _, test := range []struct {
-		name  string
-		input string
-		want  string
-	}{
-		{name: "short", input: "ok", want: "ok"},
-		{name: "at the limit", input: strings.Repeat("x", limit), want: strings.Repeat("x", limit)},
-		{name: "one byte over", input: strings.Repeat("x", limit+1), want: strings.Repeat("x", limit)},
-		{name: "rune across the limit", input: strings.Repeat("x", limit-1) + "éz", want: strings.Repeat("x", limit-1)},
-	} {
-		if got := boundedOutput(test.input); got != test.want {
-			t.Errorf("%s: boundedOutput kept %d bytes ending %q, want %d bytes", test.name, len(got), got[max(len(got)-4, 0):], len(test.want))
-		}
+	store := openRemoteJournal(t)
+	peer, _ := progressPeer(t, store, nil)
+	short := callNativePull(t, peer, "short-thread")
+	if !strings.Contains(short.Output, "short-thread") || len(short.Output) >= limit {
+		t.Fatalf("short pull output = %q, want short thread ID preserved under %d bytes", short.Output, limit)
+	}
+	overASCII := callNativePull(t, peer, strings.Repeat("x", limit+1))
+	if len(overASCII.Output) != limit {
+		t.Fatalf("oversize ASCII output = %d bytes, want %d", len(overASCII.Output), limit)
+	}
+	prefixLen := strings.Index(overASCII.Output, strings.Repeat("x", 32))
+	if prefixLen < 0 || prefixLen >= limit-4 {
+		t.Fatalf("oversize output prefixLen = %d, want thread ID near start of output", prefixLen)
+	}
+	straddle := callNativePull(t, peer, strings.Repeat("x", limit-prefixLen-1)+"éz")
+	if len(straddle.Output) != limit-1 || !utf8.ValidString(straddle.Output) || strings.ContainsRune(straddle.Output, utf8.RuneError) {
+		t.Fatalf("straddle output len=%d valid=%v, want %d valid UTF-8 without replacement rune", len(straddle.Output), utf8.ValidString(straddle.Output), limit-1)
 	}
 }

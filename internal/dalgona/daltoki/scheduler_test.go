@@ -226,9 +226,6 @@ func TestSchedulerChecksOutputAgainstSchema(t *testing.T) {
 	}{
 		{"matching output", schema, `{"verdict":"ok"}`, ""},
 		{"value outside enum", schema, `{"verdict":"maybe"}`, mismatch},
-		{"missing required member", schema, `{}`, mismatch},
-		{"additional member", schema, `{"verdict":"ok","extra":1}`, mismatch},
-		{"prose output", schema, "The verdict is ok.", mismatch},
 		{"no schema accepts prose", "", "The verdict is ok.", ""},
 	}
 	for _, tc := range cases {

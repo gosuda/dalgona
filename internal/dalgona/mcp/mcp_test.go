@@ -1,6 +1,12 @@
 package mcp_test
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dalgona/mcp"
@@ -8,13 +14,51 @@ import (
 
 func TestNewValidatesConfig(t *testing.T) {
 	t.Parallel()
-	if _, err := mcp.New(t.Context(), mcp.Config{Name: "x", Command: "mcp-server", URL: "http://127.0.0.1:1"}); err == nil || err.Error() != "mcp: exactly one of command or URL is required" {
-		t.Fatalf("both transports = %v", err)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		message, err := decodeRequest(request.Body)
+		if err != nil {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if message.Method == "initialize" {
+			writeHTTPJSON(t, writer, message.ID, initResult)
+			return
+		}
+		writer.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+	marker := filepath.Join(t.TempDir(), "ran")
+	cmdPath := writeValidationCommand(t, marker)
+	cases := map[string]mcp.Config{
+		"empty name":      {URL: server.URL},
+		"both transports": {Name: "x", Command: cmdPath, URL: server.URL},
+		"no transport":    {Name: "x"},
 	}
-	if _, err := mcp.New(t.Context(), mcp.Config{URL: "http://127.0.0.1:1"}); err == nil || err.Error() != "mcp: server name is required" {
-		t.Fatalf("no name = %v", err)
+	for name, cfg := range cases {
+		if client, err := mcp.New(t.Context(), cfg); err == nil {
+			_ = client.Close()
+			t.Fatalf("%s: mcp.New succeeded, want validation error", name)
+		}
 	}
-	if _, err := mcp.New(t.Context(), mcp.Config{Name: "x"}); err == nil || err.Error() != "mcp: exactly one of command or URL is required" {
-		t.Fatalf("no transport = %v", err)
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("invalid config reached server %d times, want 0", got)
 	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("invalid config executed stdio command")
+	}
+}
+
+func writeValidationCommand(t *testing.T, marker string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return "cmd"
+	}
+	script := filepath.Join(t.TempDir(), "mcp-cmd")
+	body := "#!/bin/sh\necho ran > " + marker + "\n"
+	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return script
 }

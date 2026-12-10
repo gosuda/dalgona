@@ -1,235 +1,317 @@
-package mcp
+package mcp_test
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
-	"strings"
+	json "encoding/json/v2"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"sync"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/dal/tool"
+	"github.com/gosuda/dalgona/internal/dalgona/mcp"
 )
 
-func TestEncodeMessage(t *testing.T) {
-	t.Parallel()
-	id := uint64(7)
-	raw, err := encodeMessage(&id, "tools/list", jsontext.Value(`{"cursor":"c"}`))
-	if err != nil {
-		t.Fatalf("encode request: %v", err)
-	}
-	want := `{"jsonrpc":"2.0","id":7,"method":"tools/list","params":{"cursor":"c"}}`
-	if string(raw) != want {
-		t.Fatalf("request = %s, want %s", raw, want)
-	}
-	notification, err := encodeMessage(nil, "notifications/initialized", nil)
-	if err != nil {
-		t.Fatalf("encode notification: %v", err)
-	}
-	wantNotification := `{"jsonrpc":"2.0","method":"notifications/initialized"}`
-	if string(notification) != wantNotification {
-		t.Fatalf("notification = %s, want %s", notification, wantNotification)
-	}
-	if _, err := encodeMessage(&id, "tools/list", jsontext.Value(`{"cursor":`)); err == nil {
-		t.Fatal("encoded invalid params")
-	}
+type wireCapture struct {
+	mu       sync.Mutex
+	raws     [][]byte
+	messages []map[string]any
 }
 
-func TestEncodeInitializeParams(t *testing.T) {
-	t.Parallel()
-	raw, err := encodeInitializeParams()
-	if err != nil {
-		t.Fatalf("encode initialize params: %v", err)
-	}
-	fields, err := decodeObject(raw)
-	if err != nil {
-		t.Fatalf("decode initialize params: %v", err)
-	}
-	assertMember(t, fields, "protocolVersion", protocolVersion)
-	if _, ok := fields["capabilities"]; !ok {
-		t.Fatal("initialize params have no capabilities member")
-	}
-	clientInfo, err := decodeObject(fields["clientInfo"])
-	if err != nil {
-		t.Fatalf("decode clientInfo: %v", err)
-	}
-	assertMember(t, clientInfo, "name", clientName)
-	if _, err := decodeString(clientInfo["version"]); err != nil {
-		t.Fatalf("clientInfo version: %v", err)
-	}
-}
-
-func assertMember(t *testing.T, fields map[string]jsontext.Value, name, want string) {
+func (c *wireCapture) record(t *testing.T, body []byte) map[string]any {
 	t.Helper()
-	value, err := decodeString(fields[name])
-	if err != nil || value != want {
-		t.Fatalf("%s = %q, %v, want %q", name, value, err, want)
+	if bytes.Contains(body, []byte("\n")) {
+		t.Errorf("wire message contains embedded newline: %q", body)
 	}
+	var msg map[string]any
+	if err := json.Unmarshal(body, &msg); err != nil {
+		t.Errorf("invalid JSON wire body %q: %v", body, err)
+		return nil
+	}
+	c.mu.Lock()
+	c.raws = append(c.raws, append([]byte(nil), body...))
+	c.messages = append(c.messages, msg)
+	c.mu.Unlock()
+	return msg
 }
 
-func TestEncodeCallParams(t *testing.T) {
+func (c *wireCapture) snapshot() []map[string]any {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]map[string]any(nil), c.messages...)
+}
+
+func TestWireHandshakeFramingAndPagination(t *testing.T) {
 	t.Parallel()
-	raw, err := encodeCallParams("echo", nil)
+	var capture wireCapture
+	server := newWireCaptureServer(t, &capture)
+	client, err := mcp.New(t.Context(), mcp.Config{Name: "wire", URL: server.URL})
 	if err != nil {
-		t.Fatalf("encode call params: %v", err)
+		t.Fatalf("connect: %v", err)
 	}
-	want := `{"name":"echo","arguments":{}}`
-	if string(raw) != want {
-		t.Fatalf("call params = %s, want %s", raw, want)
+	defer func() { _ = client.Close() }()
+	tools, err := client.Tools(t.Context())
+	if err != nil || len(tools) != 2 {
+		t.Fatalf("tools = %v, err = %v", tools, err)
 	}
-	if _, err := encodeCallParams("echo", jsontext.Value(`[]`)); err == nil {
-		t.Fatal("encoded array arguments")
+	assertSchemaParsedEqual(t, tools[0].Spec().Schema)
+	result, err := tools[0].Run(t.Context(), tool.Call{}, tool.Env{})
+	if err != nil || !result.OK || string(result.Output) != "ok" {
+		t.Fatalf("nil args call = (%q, %v, %v)", result.Output, result.OK, err)
 	}
-	if _, err := encodeCallParams("echo", jsontext.Value(`{"text":`)); err == nil {
-		t.Fatal("encoded malformed arguments")
+	assertInvalidArgsSkipServer(t, tools[0], &capture)
+	assertWireSequence(t, capture.snapshot())
+}
+
+func assertInvalidArgsSkipServer(t *testing.T, fn tool.Tool, capture *wireCapture) {
+	t.Helper()
+	beforeInvalid := len(capture.snapshot())
+	for _, bad := range []jsontext.Value{jsontext.Value(`[]`), jsontext.Value(`{"text":`)} {
+		if _, err := fn.Run(t.Context(), tool.Call{Args: bad}, tool.Env{}); err == nil {
+			t.Fatalf("bad args %s succeeded", bad)
+		}
+	}
+	if len(capture.snapshot()) != beforeInvalid {
+		t.Fatal("invalid call arguments sent a request to the server")
 	}
 }
 
-func TestEncodeListParams(t *testing.T) {
+func newWireCaptureServer(t *testing.T, capture *wireCapture) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, _ := io.ReadAll(request.Body)
+		msg := capture.record(t, body)
+		if msg == nil {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var header struct {
+			ID     jsontext.Value `json:"id"`
+			Method string         `json:"method"`
+		}
+		_ = json.Unmarshal(body, &header)
+		serveWireCaptureMethod(t, writer, header.ID, header.Method, msg["params"])
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func serveWireCaptureMethod(t *testing.T, writer http.ResponseWriter, id jsontext.Value, method string, rawParams any) {
+	t.Helper()
+	switch method {
+	case "initialize":
+		writeHTTPJSON(t, writer, id, initResult)
+	case "notifications/initialized":
+		writer.WriteHeader(http.StatusAccepted)
+	case "tools/list":
+		params, _ := rawParams.(map[string]any)
+		if params["cursor"] == "page2" {
+			writeHTTPJSON(t, writer, id, `{"tools":[{"name":"second","inputSchema":{"type":"object"}}]}`)
+			return
+		}
+		padded := `{ "tools" : [ { "name" : "first" , "inputSchema" : { "type" : "object" , "required" : [ "a" , "b" ] } } ] , "nextCursor" : "page2" }`
+		writeHTTPJSON(t, writer, id, padded)
+	case "tools/call":
+		writeHTTPJSON(t, writer, id, `{"content":[{"type":"text","text":"ok"}]}`)
+	default:
+		writer.WriteHeader(http.StatusBadRequest)
+	}
+}
+
+func assertSchemaParsedEqual(t *testing.T, raw jsontext.Value) {
+	t.Helper()
+	var got, want map[string]any
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("schema %s is invalid JSON: %v", raw, err)
+	}
+	if err := json.Unmarshal([]byte(`{"type":"object","required":["a","b"]}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("schema = %#v, want %#v", got, want)
+	}
+}
+
+func assertWireMessage(t *testing.T, index int, msg map[string]any, lastID float64) float64 {
+	t.Helper()
+	if msg["jsonrpc"] != "2.0" {
+		t.Fatalf("message %d jsonrpc = %v, want 2.0", index, msg["jsonrpc"])
+	}
+	if msg["method"] == "notifications/initialized" {
+		if _, hasID := msg["id"]; hasID {
+			t.Fatalf("notification carried id: %#v", msg)
+		}
+		if _, hasParams := msg["params"]; hasParams {
+			t.Fatalf("notification carried params: %#v", msg)
+		}
+		return lastID
+	}
+	id, ok := msg["id"].(float64)
+	if !ok || id <= lastID {
+		t.Fatalf("message %d id = %v, want strictly increasing positive number > %v", index, msg["id"], lastID)
+	}
+	return id
+}
+
+func assertWireSequence(t *testing.T, messages []map[string]any) {
+	t.Helper()
+	if len(messages) != 5 {
+		t.Fatalf("recorded %d wire messages, want 5: %#v", len(messages), messages)
+	}
+	var lastID float64
+	for i, msg := range messages {
+		lastID = assertWireMessage(t, i, msg, lastID)
+	}
+	assertInitializeParams(t, messages[0]["params"])
+	assertListAndCallParams(t, messages[2]["params"], messages[3]["params"], messages[4]["params"])
+}
+
+func assertInitializeParams(t *testing.T, raw any) {
+	t.Helper()
+	params, ok := raw.(map[string]any)
+	if !ok {
+		t.Fatalf("initialize params = %#v", raw)
+	}
+	if params["protocolVersion"] != "2025-11-25" {
+		t.Fatalf("protocolVersion = %v, want 2025-11-25", params["protocolVersion"])
+	}
+	caps, ok := params["capabilities"].(map[string]any)
+	if !ok || len(caps) != 0 {
+		t.Fatalf("capabilities = %#v, want empty object", params["capabilities"])
+	}
+	info, ok := params["clientInfo"].(map[string]any)
+	if !ok || info["name"] != "dalgona" {
+		t.Fatalf("clientInfo = %#v, want name dalgona", params["clientInfo"])
+	}
+	if ver, ok := info["version"].(string); !ok || ver == "" {
+		t.Fatalf("clientInfo.version = %#v, want non-empty string", info["version"])
+	}
+}
+
+func assertListAndCallParams(t *testing.T, list1Raw, list2Raw, callRaw any) {
+	t.Helper()
+	list1, ok := list1Raw.(map[string]any)
+	if !ok {
+		t.Fatalf("list1 params = %#v", list1Raw)
+	}
+	if _, hasCursor := list1["cursor"]; hasCursor {
+		t.Fatalf("initial tools/list carried cursor: %#v", list1)
+	}
+	list2, ok := list2Raw.(map[string]any)
+	if !ok || list2["cursor"] != "page2" {
+		t.Fatalf("second tools/list params = %#v, want cursor page2", list2Raw)
+	}
+	call, ok := callRaw.(map[string]any)
+	if !ok || call["name"] != "first" {
+		t.Fatalf("tools/call params = %#v", callRaw)
+	}
+	args, ok := call["arguments"].(map[string]any)
+	if !ok || len(args) != 0 {
+		t.Fatalf("nil tool args encoded as %#v, want empty object", call["arguments"])
+	}
+}
+
+func TestWireServerRequestWithMatchingIDIsIgnored(t *testing.T) {
 	t.Parallel()
-	raw, err := encodeListParams("")
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		message, err := decodeRequest(request.Body)
+		if err != nil {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch message.Method {
+		case "initialize":
+			writeHTTPJSON(t, writer, message.ID, initResult)
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			writer.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprintf(writer, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"method\":\"sampling/createMessage\",\"params\":{}}\n\n", message.ID)
+			_, _ = fmt.Fprintf(writer, "data: %s\n\n", encodeResponse(t, message.ID, echoListResult))
+		}
+	}))
+	defer server.Close()
+	client, err := mcp.New(t.Context(), mcp.Config{Name: "sse", URL: server.URL})
 	if err != nil {
-		t.Fatalf("encode empty cursor: %v", err)
+		t.Fatalf("connect: %v", err)
 	}
-	if string(raw) != `{}` {
-		t.Fatalf("empty cursor params = %s", raw)
-	}
-	raw, err = encodeListParams("page2")
-	if err != nil {
-		t.Fatalf("encode cursor: %v", err)
-	}
-	if string(raw) != `{"cursor":"page2"}` {
-		t.Fatalf("cursor params = %s", raw)
+	defer func() { _ = client.Close() }()
+	tools, err := client.Tools(t.Context())
+	if err != nil || len(tools) != 1 || tools[0].Spec().Name != "sse__echo" {
+		t.Fatalf("tools = %v, err = %v", tools, err)
 	}
 }
 
-type matchCase struct {
-	name        string
-	raw         string
-	id          uint64
-	wantMatched bool
-	wantResult  string
-	wantErr     string
-	wantError   bool
-}
-
-func TestMatchResponse(t *testing.T) {
+func TestWireRejectsMalformedResponses(t *testing.T) {
 	t.Parallel()
-	cases := []matchCase{
-		{name: "result", raw: `{"jsonrpc":"2.0","id":1,"result":{"ok":true}}`, id: 1, wantMatched: true, wantResult: `{"ok":true}`},
-		{name: "error", raw: `{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"bad params"}}`, id: 1, wantMatched: true, wantErr: "server error -32602: bad params"},
-		{name: "id mismatch", raw: `{"jsonrpc":"2.0","id":2,"result":{}}`, id: 1},
-		{name: "notification", raw: `{"jsonrpc":"2.0","method":"notifications/message"}`, id: 1},
-		{name: "server request", raw: `{"jsonrpc":"2.0","id":1,"method":"sampling/createMessage","params":{}}`, id: 1},
-		{name: "wrong version", raw: `{"jsonrpc":"1.0","id":1,"result":{}}`, id: 1, wantErr: "invalid JSON-RPC version"},
-		{name: "missing version", raw: `{"id":1,"result":{}}`, id: 1, wantMatched: true, wantErr: "missing JSON-RPC version"},
-		{name: "missing result and error", raw: `{"jsonrpc":"2.0","id":1}`, id: 1, wantMatched: true, wantErr: "neither result nor error"},
-		{name: "result and error", raw: `{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":-32602,"message":"bad params"}}`, id: 1, wantMatched: true, wantErr: "both result and error"},
-		{name: "invalid json", raw: `{"jsonrpc":`, id: 1, wantError: true},
-		{name: "not an object", raw: `1`, id: 1, wantError: true},
+	cases := map[string]string{
+		"wrong version":            `{"jsonrpc":"1.0","id":%s,"result":{"tools":[]}}`,
+		"missing version":          `{"id":%s,"result":{"tools":[]}}`,
+		"neither result nor error": `{"jsonrpc":"2.0","id":%s}`,
+		"both result and error":    `{"jsonrpc":"2.0","id":%s,"result":{"tools":[]},"error":{"code":-32602,"message":"bad"}}`,
+		"truncated json":           `{"jsonrpc":`,
+		"not an object":            `1`,
+		"trailing json":            `{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}} trailing`,
+		"negative id":              `{"jsonrpc":"2.0","id":-1,"result":{"tools":[]}}`,
+		"string id":                `{"jsonrpc":"2.0","id":"1","result":{"tools":[]}}`,
+		"overflow id":              `{"jsonrpc":"2.0","id":18446744073709551616,"result":{"tools":[]}}`,
+		"string error code":        `{"jsonrpc":"2.0","id":%s,"error":{"code":"1","message":"bad"}}`,
+		"fractional error code":    `{"jsonrpc":"2.0","id":%s,"error":{"code":1.5,"message":"bad"}}`,
 	}
-	for _, testCase := range cases {
-		t.Run(testCase.name, func(t *testing.T) {
+	for name, bodyFmt := range cases {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			matched, result, err := matchResponse([]byte(testCase.raw), testCase.id)
-			assertMatch(t, testCase, matched, result, err)
+			assertMalformedToolsResponseFails(t, bodyFmt)
 		})
 	}
-}
-
-func assertMatch(t *testing.T, testCase matchCase, matched bool, result jsontext.Value, err error) {
-	t.Helper()
-	if testCase.wantErr != "" || testCase.wantError {
-		assertMatchError(t, testCase, err)
-		return
-	}
-	if err != nil {
-		t.Fatalf("err = %v", err)
-	}
-	assertMatchPayload(t, testCase, matched, result)
-}
-
-func assertMatchError(t *testing.T, testCase matchCase, err error) {
-	t.Helper()
-	if testCase.wantErr != "" {
-		if err == nil || !strings.Contains(err.Error(), testCase.wantErr) {
-			t.Fatalf("err = %v, want it to contain %q", err, testCase.wantErr)
+	t.Run("non-string initialize protocolVersion", func(t *testing.T) {
+		t.Parallel()
+		server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			message, _ := decodeRequest(request.Body)
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprintf(writer, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":123}}`, message.ID)
+		}))
+		defer server.Close()
+		if client, err := mcp.New(t.Context(), mcp.Config{Name: "bad", URL: server.URL}); err == nil {
+			_ = client.Close()
+			t.Fatal("non-string protocolVersion accepted")
 		}
-		return
-	}
-	if err == nil {
-		t.Fatal("expected an error")
-	}
+	})
 }
 
-func assertMatchPayload(t *testing.T, testCase matchCase, matched bool, result jsontext.Value) {
+func assertMalformedToolsResponseFails(t *testing.T, bodyFmt string) {
 	t.Helper()
-	if matched != testCase.wantMatched {
-		t.Fatalf("matched = %v, want %v", matched, testCase.wantMatched)
-	}
-	if testCase.wantResult != "" && string(result) != testCase.wantResult {
-		t.Fatalf("result = %s, want %s", result, testCase.wantResult)
-	}
-}
-
-func TestDecodeObjectPreservesRawValues(t *testing.T) {
-	t.Parallel()
-	fields, err := decodeObject([]byte(`{ "a" : [1, 2] , "b": "x" }`))
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		message, err := decodeRequest(request.Body)
+		if err != nil {
+			writer.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch message.Method {
+		case "initialize":
+			writeHTTPJSON(t, writer, message.ID, initResult)
+		case "notifications/initialized":
+			writer.WriteHeader(http.StatusAccepted)
+		case "tools/list":
+			writer.Header().Set("Content-Type", "application/json")
+			if bytes.Contains([]byte(bodyFmt), []byte("%s")) {
+				_, _ = fmt.Fprintf(writer, bodyFmt, message.ID)
+				return
+			}
+			_, _ = io.WriteString(writer, bodyFmt)
+		}
+	}))
+	defer server.Close()
+	client, err := mcp.New(t.Context(), mcp.Config{Name: "bad", URL: server.URL})
 	if err != nil {
-		t.Fatalf("decode object: %v", err)
+		t.Fatalf("connect: %v", err)
 	}
-	if string(fields["a"]) != `[1, 2]` {
-		t.Fatalf("a = %s, want [1, 2]", fields["a"])
-	}
-	if string(fields["b"]) != `"x"` {
-		t.Fatalf("b = %s, want \"x\"", fields["b"])
-	}
-	if _, err := decodeObject([]byte(`{"a":1} trailing`)); err == nil {
-		t.Fatal("decoded trailing content")
-	}
-	if _, err := decodeObject([]byte(`[1]`)); err == nil {
-		t.Fatal("decoded an array as an object")
-	}
-}
-
-func TestDecodeScalarRejectsWrongKinds(t *testing.T) {
-	t.Parallel()
-	if _, err := decodeString([]byte(`1`)); err == nil {
-		t.Fatal("decoded a number as a string")
-	}
-	if _, err := decodeBool([]byte(`"x"`)); err == nil {
-		t.Fatal("decoded a string as a boolean")
-	}
-	if _, err := decodeUint([]byte(`-1`)); err == nil {
-		t.Fatal("decoded a negative number as unsigned")
-	}
-	if _, err := decodeUint([]byte(`1 2`)); err == nil {
-		t.Fatal("decoded trailing content as unsigned")
-	}
-	if _, err := decodeInt([]byte(`"1"`)); err == nil {
-		t.Fatal("decoded a string as a number")
-	}
-	if _, err := decodeInt([]byte(`1.5`)); err == nil {
-		t.Fatal("decoded a fraction as an integer")
-	}
-	assertDecodeScalarBoundaries(t)
-}
-
-func assertDecodeScalarBoundaries(t *testing.T) {
-	t.Helper()
-	if value, err := decodeUint([]byte(`0`)); err != nil || value != 0 {
-		t.Fatalf("decode unsigned zero = %d, %v", value, err)
-	}
-	if value, err := decodeUint([]byte(`18446744073709551615`)); err != nil || value != 18446744073709551615 {
-		t.Fatalf("decode maximum unsigned integer = %d, %v", value, err)
-	}
-	if _, err := decodeUint([]byte(`18446744073709551616`)); err == nil {
-		t.Fatal("decoded overflowing unsigned integer")
-	}
-	assertDecodeSignedAndBoolBoundaries(t)
-}
-
-func assertDecodeSignedAndBoolBoundaries(t *testing.T) {
-	t.Helper()
-	if value, err := decodeInt([]byte(`-9223372036854775808`)); err != nil || value != -9223372036854775808 {
-		t.Fatalf("decode minimum signed integer = %d, %v", value, err)
-	}
-	if value, err := decodeBool([]byte(`true`)); err != nil || !value {
-		t.Fatalf("decode true = %v, %v", value, err)
+	defer func() { _ = client.Close() }()
+	if _, err := client.Tools(t.Context()); err == nil {
+		t.Fatalf("malformed tools/list response %q accepted", bodyFmt)
 	}
 }

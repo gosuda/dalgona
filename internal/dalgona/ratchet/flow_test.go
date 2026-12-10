@@ -1,8 +1,6 @@
 package ratchet
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,11 +25,6 @@ func newWorkspace(t *testing.T, files map[string]string) *flow {
 	}
 	t.Cleanup(func() { _ = f.close() })
 	return f
-}
-
-func sumOf(text string) string {
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:])
 }
 
 func TestLoadMissingFlowSaysInit(t *testing.T) {

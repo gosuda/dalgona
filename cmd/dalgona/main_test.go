@@ -6,28 +6,6 @@ import (
 	"testing"
 )
 
-func TestRemovedCodexCommandsFailAsClientArgs(t *testing.T) {
-	t.Setenv("DALGONA_HOME", t.TempDir())
-	t.Setenv("HERDR_ENV", "")
-	for _, tc := range []struct {
-		args       []string
-		wantStderr string
-	}{
-		{[]string{"app-server"}, `dalgona: unexpected argument "app-server"`},
-		{[]string{"app-server", "--listen", "stdio://"}, `dalgona: unexpected argument "app-server"`},
-		{[]string{"--config", "approval_policy=untrusted", "app-server"}, `flag provided but not defined: -config`},
-		{[]string{"-c", "model=x", "app-server"}, `dalgona: unexpected argument "model=x"`},
-		{[]string{"codex"}, `dalgona: unexpected argument "codex"`},
-		{[]string{"codex", "install"}, `dalgona: unexpected argument "codex"`},
-	} {
-		code, stdout, stderr := runCLI(t, tc.args...)
-		if code != 2 || stdout != "" || !strings.Contains(stderr, tc.wantStderr) {
-			t.Fatalf("dalgona %s: exit %d, stdout %q, stderr %q; want exit 2 and %q",
-				strings.Join(tc.args, " "), code, stdout, stderr, tc.wantStderr)
-		}
-	}
-}
-
 func TestMachineFlagsOverrideOnlyTheDefaultSelection(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

@@ -11,17 +11,12 @@ import (
 
 func TestListenSetsOwnerOnlyPermissions(t *testing.T) {
 	home := shortHome(t)
+	t.Setenv("DALGONA_HOME", home)
 	if err := os.Chmod(home, 0o755); err != nil { //nolint:gosec // deliberate loose permissions to test tightening
 		t.Fatal(err)
 	}
-	if err := client.TightenHome(home); err != nil {
-		t.Fatal(err)
-	}
-	listener, err := listen(home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = listener.Close() })
+	cancel, done := startRun(t, home)
+	defer stopRun(t, cancel, done)
 	info, err := os.Stat(client.SocketPath(home))
 	if err != nil {
 		t.Fatal(err)
