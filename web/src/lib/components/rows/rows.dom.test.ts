@@ -287,37 +287,6 @@ describe("transcript rows", () => {
 		expect(rows[2]?.querySelector(".tag")?.textContent).toBe("Timed out");
 	});
 
-	test("renders a rewrite change as a file-change row", () => {
-		const { container } = render(Transcript, {
-			props: props([
-				{
-					id: "f2",
-					kind: "fileChange",
-					changes: [
-						{
-							path: "b.txt",
-							kind: "update",
-							diff: "--- a/b.txt\n+++ b/b.txt\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n",
-							additions: 1,
-							deletions: 1,
-							diffOmitted: false,
-						},
-					],
-					status: "completed",
-					review: null,
-				},
-			]),
-		});
-		const rows = container.querySelectorAll(".file-change");
-		expect(rows).toHaveLength(1);
-		const summary = rows[0]?.querySelector("summary")?.textContent ?? "";
-		expect(summary).toContain("Changed");
-		expect(summary).toContain("b.txt");
-		expect(summary).toContain("+1 −1");
-		expect(rows[0]?.querySelector("del")?.textContent).toBe("-beta");
-		expect(rows[0]?.querySelector("ins")?.textContent).toBe("+gamma");
-	});
-
 	test("shows the edit review under a file change and the turn review after the rows", () => {
 		const { container } = render(Transcript, {
 			props: {

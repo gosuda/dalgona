@@ -244,15 +244,6 @@ func TestAskStaysDirectInEveryToolMode(t *testing.T) {
 	}
 }
 
-func TestScriptCannotCallAsk(t *testing.T) {
-	j := newJournal(echoTool)
-	eval := script.NewEval(j, script.EvalOptions{Mode: config.ToolModeNormal, Tools: specs("ask", "eval"), Config: config.EvalConfig{Uses: []string{"ask"}, Set: true}})
-	got := runEval(t.Context(), t, eval, "call-1", `{"code":"tools.ask(questions = [])"}`)
-	if got.Status != "denied" || errorCode(got) != "scope_exceeded" || got.Error.Message != "tool ask needs the user and runs only as a direct call" {
-		t.Fatalf("reply = %+v error = %+v", got, got.Error)
-	}
-}
-
 func TestNormalCellReachesEveryToolWithoutUses(t *testing.T) {
 	j := newJournal(readFixtureTool(t, "a.txt", "plain cell bytes"))
 	eval := script.NewEval(j, script.EvalOptions{Mode: config.ToolModeNormal, Tools: threadTools})

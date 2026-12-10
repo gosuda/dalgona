@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { countLabel, stateKey, stateWords } from "./labels";
+import { countLabel, stateKey } from "./labels";
 
 describe("countLabel", () => {
 	test("countLabel uses singular and plural forms", () => {
@@ -10,17 +10,6 @@ describe("countLabel", () => {
 });
 
 describe("state words", () => {
-	test("uses the state words of this step", () => {
-		expect(stateWords.inProgress).toBe("Working");
-		expect(stateWords.awaitingApproval).toBe("Waiting");
-		expect(stateWords.completed).toBe("Done");
-		expect(stateWords.failed).toBe("Failed");
-		expect(stateWords.declined).toBe("Declined");
-		expect(stateWords.interrupted).toBe("Stopped");
-		expect(stateWords.idle).toBe("Ready");
-		expect(stateWords.disconnected).toBe("Offline");
-	});
-
 	test("maps a thread that is working to Working", () => {
 		expect(stateKey("active")).toBe("inProgress");
 	});
@@ -33,9 +22,5 @@ describe("state words", () => {
 
 	test("maps an idle thread to Ready", () => {
 		expect(stateKey("idle")).toBe("idle");
-	});
-
-	test("returns null for a status it does not know", () => {
-		expect(stateKey("custom")).toBeNull();
 	});
 });

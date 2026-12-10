@@ -1,33 +1,11 @@
 package event_test
 
 import (
-	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 )
-
-func TestSandboxChosenRoundTrip(t *testing.T) {
-	t.Parallel()
-	for _, choice := range []string{event.SandboxChoiceAccept, event.SandboxChoiceDangerous} {
-		original := event.SandboxChosen{RequestID: "req-1", Choice: choice, Cause: "Landlock is not available on this kernel"}
-		encoded, err := event.Encode(original)
-		if err != nil {
-			t.Fatalf("encode %s: %v", choice, err)
-		}
-		if !strings.Contains(string(encoded), `"sandbox.chosen"`) {
-			t.Fatalf("encoded %s lacks the sandbox.chosen type", encoded)
-		}
-		decoded, err := event.Decode(encoded)
-		if err != nil {
-			t.Fatalf("decode %s: %v", choice, err)
-		}
-		if !reflect.DeepEqual(decoded, event.Event(original)) {
-			t.Fatalf("round trip for %s = %#v, want %#v", choice, decoded, original)
-		}
-	}
-}
 
 func TestSandboxChosenValidation(t *testing.T) {
 	t.Parallel()

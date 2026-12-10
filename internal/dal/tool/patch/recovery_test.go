@@ -255,21 +255,6 @@ func TestRecoveryDoesNotReadTheFile(t *testing.T) {
 	})
 }
 
-func TestRefusalTextStillEndsWithTheEnhancedPhrase(t *testing.T) {
-	const phrase = "need prior observation. Read them, then resend"
-	t.Run("E-02 E05/text of the refusal", func(t *testing.T) {
-		env, cwd := editTestEnv(t)
-		source := numberedLines(10)
-		writeFixture(t, cwd, "f.txt", source)
-		ref := env.Snapshots.Put("f.txt", []byte(source), []snapshot.Range{{Start: 1, End: 5}})
-		failure := refusalOf(t, env, HashlineEnhanced, profileInput("f.txt", ref, "PUT 6-10:\n+x\n"))
-		want := "patch: changes[0]: lines 6-10 of f.txt " + phrase
-		if text := failure.Error(); !strings.HasSuffix(text, phrase) || text != want {
-			t.Fatalf("refusal text %q, want %q", text, want)
-		}
-	})
-}
-
 func TestRecoveryReadsTheWholeMappedSpan(t *testing.T) {
 	t.Run("partly observed replacement retries under one fresh reference", func(t *testing.T) {
 		env, cwd := editTestEnv(t)

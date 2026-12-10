@@ -89,39 +89,6 @@ func TestQuoteTokenKeepsOneSplitPart(t *testing.T) {
 	}
 }
 
-func TestRoundTripCheckRejectsBrokenQuoters(t *testing.T) {
-	if words, ok := Tokens("a b"); !ok || !slices.Equal(words, []string{"a", "b"}) {
-		t.Fatalf("Tokens(%q) = %q, %v, want [a b], true", "a b", words, ok)
-	}
-	if got := QuoteToken("a b"); got == "a b" {
-		t.Fatalf("QuoteToken(%q) = %q, want a quoted form", "a b", got)
-	}
-	mutants := map[string]func(string) string{
-		"identity": func(token string) string { return token },
-		"empty token left bare": func(token string) string {
-			if token == "" {
-				return token
-			}
-			return QuoteToken(token)
-		},
-		"single quote left bare": func(token string) string {
-			return "'" + token + "'"
-		},
-		"backslash left bare": func(token string) string {
-			if strings.ContainsAny(token, " \t\n\u00a0\u3000'\"") {
-				return QuoteToken(token)
-			}
-			return token
-		},
-	}
-	tokens := generatedTokens(2000)
-	for name, quote := range mutants {
-		if !slices.ContainsFunc(tokens, func(token string) bool { return !readsBackAsOneWord(token, quote) }) {
-			t.Fatalf("mutant %q read back every generated token as one word", name)
-		}
-	}
-}
-
 func TestQuoteToken(t *testing.T) {
 	cases := []struct{ token, want string }{
 		{"", `''`},

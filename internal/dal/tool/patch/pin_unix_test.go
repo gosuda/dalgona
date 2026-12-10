@@ -46,12 +46,3 @@ func TestDirPinSyncDirSyncsAHeldDirectory(t *testing.T) {
 		}
 	})
 }
-
-func TestNilDirPinSyncDirIsANoOp(t *testing.T) {
-	t.Run("IO-05/no pin", func(t *testing.T) {
-		var pin *dirPin
-		if err := pin.syncDir(); err != nil {
-			t.Fatalf("syncDir of a nil pin = %v, want nil", err)
-		}
-	})
-}

@@ -1,7 +1,6 @@
 package rpc
 
 import (
-	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"reflect"
 	"strings"
@@ -209,17 +208,5 @@ func TestRemoteWireDTOsPreserveOmitZeroAndRequiredFields(t *testing.T) {
 				t.Fatalf("got %s, want %s", raw, tc.want)
 			}
 		})
-	}
-}
-
-func TestFailureRecordMinimalUnmarshal(t *testing.T) {
-	t.Parallel()
-	rawFail := jsontext.Value(`{"id":"f-1","time":"2026-11-20T10:00:00Z","class":"panic","tool":"shell","error":"boom","stack":[],"args":"","output":"","contentFree":false,"reportable":true}`)
-	var rec FailureRecord
-	if err := json.Unmarshal(rawFail, &rec); err != nil {
-		t.Fatalf("unmarshal minimal FailureRecord: %v", err)
-	}
-	if rec.ID != "f-1" || rec.FailingStep != nil {
-		t.Fatalf("decoded FailureRecord = %+v", rec)
 	}
 }

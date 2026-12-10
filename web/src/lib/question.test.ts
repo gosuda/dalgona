@@ -100,22 +100,40 @@ describe("question request", () => {
 		});
 	});
 
-	test("rejects a request without questions", () => {
+	test("rejects absent, non-array, empty, or malformed questions when other fields are valid", () => {
+		const validQuestion = {
+			id: "q1",
+			header: "Database",
+			question: "Which database?",
+			isOther: false,
+			options: [{ label: "SQLite", description: "Embedded." }],
+		};
+		const base = {
+			threadId: "thread-1",
+			turnId: "turn-1",
+			itemId: "call-q",
+			isBlocking: true,
+		};
 		expect(
-			parseQuestionRequest(1, {
-				threadId: "thread-1",
-				turnId: "turn-1",
-				itemId: "call-q",
-			}),
-		).toBeNull();
-		expect(
-			parseQuestionRequest(1, {
-				threadId: "thread-1",
-				turnId: "turn-1",
-				itemId: "call-q",
-				questions: [],
-			}),
-		).toBeNull();
+			parseQuestionRequest(1, { ...base, questions: [validQuestion] }),
+		).not.toBeNull();
+		const invalidPayloads: readonly unknown[] = [
+			base,
+			{ ...base, questions: null },
+			{ ...base, questions: "q1" },
+			{ ...base, questions: {} },
+			{ ...base, questions: [] },
+			{ ...base, questions: [{ ...validQuestion, id: 1 }] },
+			{ ...base, questions: [{ ...validQuestion, isOther: "no" }] },
+			{ ...base, questions: [{ ...validQuestion, options: "SQLite" }] },
+			{
+				...base,
+				questions: [{ ...validQuestion, options: [{ label: "SQLite" }] }],
+			},
+		];
+		for (const payload of invalidPayloads) {
+			expect(parseQuestionRequest(1, payload)).toBeNull();
+		}
 	});
 
 	test("orders labels then the typed text exactly as typed", () => {
@@ -156,21 +174,50 @@ describe("question request", () => {
 		},
 	);
 
-	test("maps each resolution to its notice", () => {
-		expect(resolutionNotice("answered", false)).toBe(
-			"Question answered in another window",
+	test("returns distinct notices for known resolutions, separates local and remote submission, and rejects unknown or prototype keys", () => {
+		const known = [
+			"answered",
+			"cancelled",
+			"interrupted",
+			"declined",
+			"timedOut",
+		] as const;
+		const remote = known.map((resolution) =>
+			resolutionNotice(resolution, false),
 		);
-		expect(resolutionNotice("cancelled", false)).toBe(
-			"Question dismissed in another window",
-		);
-		expect(resolutionNotice("interrupted", false)).toBe(
-			"Question closed: the turn was interrupted",
-		);
-		expect(resolutionNotice("declined", false)).toBe(
-			"Question closed: the agent continues without an answer",
-		);
+		const local = known.map((resolution) => resolutionNotice(resolution, true));
+		for (const notice of [...remote, ...local]) {
+			expect(typeof notice).toBe("string");
+			expect((notice ?? "").length).toBeGreaterThan(0);
+		}
+		expect(new Set(remote).size).toBe(known.length);
+		expect(new Set(local).size).toBe(known.length);
 		expect(resolutionNotice("timedOut", false)).toBe("Question timed out");
-		expect(resolutionNotice(null, false)).toBeNull();
+		expect(resolutionNotice("timedOut", true)).toBe("Question timed out");
+		expect(resolutionNotice("answered", true)).toBe("Question answered");
+		expect(resolutionNotice("answered", true)).not.toBe(
+			resolutionNotice("answered", false),
+		);
+		expect(resolutionNotice("cancelled", true)).not.toBe(
+			resolutionNotice("cancelled", false),
+		);
+		for (const shared of ["interrupted", "declined", "timedOut"] as const) {
+			expect(resolutionNotice(shared, true)).toBe(
+				resolutionNotice(shared, false),
+			);
+		}
+		for (const invalid of [
+			null,
+			"",
+			"unknown",
+			"toString",
+			"constructor",
+			"valueOf",
+			"hasOwnProperty",
+		]) {
+			expect(resolutionNotice(invalid, false)).toBeNull();
+			expect(resolutionNotice(invalid, true)).toBeNull();
+		}
 	});
 
 	test("does not name a window after this window submitted", () => {
@@ -199,10 +246,6 @@ describe("answer text", () => {
 		expect(answerError("bad\ud800")).toBe(
 			"Retype this answer: it holds an incomplete character.",
 		);
-	});
-
-	test("keeps whitespace-only text as an answer", () => {
-		expect(answerError(" \u3000\t")).toBeNull();
 	});
 
 	test("reads the question from a correction field", () => {

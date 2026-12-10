@@ -1,12 +1,9 @@
 package agent
 
 import (
-	"context"
-	"encoding/json/jsontext"
 	"fmt"
 	"testing"
 
-	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
@@ -70,84 +67,50 @@ func TestLoopGuardAllowsRetestAfterEdit(t *testing.T) {
 	}
 }
 
-func appendGuardHistory(t *testing.T, thread *Thread, different event.ToolStarted, differentOK *bool) {
-	t.Helper()
-	ctx := t.Context()
-	if _, err := thread.appendEvents(ctx, event.TurnStarted{TurnID: "t"}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := thread.appendEvents(ctx, event.UserMessage{ItemID: "u1", TurnID: "t", Text: "go", Kind: "prompt"}); err != nil {
-		t.Fatal(err)
-	}
-	for _, id := range []string{"r1", "r2", "r3", "r4"} {
-		started := startedCall(id, "read", "read", `{"path":"a"}`)
-		if _, err := thread.appendEvents(ctx, started); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := thread.appendEvents(ctx, event.ToolCompleted{CallID: id, OK: true, Output: "ok", Recovered: "none"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := thread.appendEvents(ctx, different); err != nil {
-		t.Fatal(err)
-	}
-	if differentOK != nil {
-		if _, err := thread.appendEvents(ctx, event.ToolCompleted{CallID: different.CallID, OK: *differentOK, Output: "out", Recovered: "none"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func guardWorker(t *testing.T, thread *Thread) *worker {
-	t.Helper()
-	w := &worker{t: thread, turnID: "t"}
-	if err := w.prime(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	return w
-}
-
 func TestLoopGuardSuccessExecResets(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
+	h := newHarness(t, withApproval(config.ApprovalYolo))
+	h.write("a", "x\n")
+	for i := range 4 {
+		h.model.push(calls(call{id: fmt.Sprintf("r%d", i+1), name: "read", args: `{"path":"a"}`}))
+	}
+	h.model.push(
+		calls(call{id: "e1", name: "exec", args: `{"command":"echo hi"}`}),
+		calls(call{id: "r5", name: "read", args: `{"path":"a"}`}),
+		text("done"),
+	)
 	thread := h.start()
-	appendGuardHistory(t, thread, startedCall("e1", "exec", "exec", `{"command":"echo hi"}`), new(true))
-	w := guardWorker(t, thread)
-	repeated, err := w.repeated(context.Background(), "read", jsontext.Value(`{"path":"a"}`))
-	if err != nil {
-		t.Fatal(err)
+	h.submit(thread, "exec resets guard")
+	h.waitIdle(thread)
+	outputs := completedOutputs(h.events(thread.ID()))
+	if !outputs["e1"].OK {
+		t.Fatalf("exec failed: %+v", outputs["e1"])
 	}
-	if repeated {
-		t.Fatal("successful exec did not reset the loop guard")
-	}
-}
-
-func TestLoopGuardReadDoesNotReset(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	thread := h.start()
-	appendGuardHistory(t, thread, startedCall("b1", "read", "read", `{"path":"b"}`), new(true))
-	w := guardWorker(t, thread)
-	repeated, err := w.repeated(context.Background(), "read", jsontext.Value(`{"path":"a"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !repeated {
-		t.Fatal("different-key read reset the loop guard")
+	if !outputs["r5"].OK {
+		t.Fatalf("successful exec did not reset the loop guard: %+v", outputs["r5"])
 	}
 }
 
 func TestLoopGuardFailedPatchDoesNotReset(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
-	thread := h.start()
-	appendGuardHistory(t, thread, startedCall("p1", "patch", "edit", `{"path":"a"}`), new(false))
-	w := guardWorker(t, thread)
-	repeated, err := w.repeated(context.Background(), "read", jsontext.Value(`{"path":"a"}`))
-	if err != nil {
-		t.Fatal(err)
+	h := newHarness(t, withApproval(config.ApprovalYolo))
+	h.write("a", "x\n")
+	for i := range 4 {
+		h.model.push(calls(call{id: fmt.Sprintf("r%d", i+1), name: "read", args: `{"path":"a"}`}))
 	}
-	if !repeated {
-		t.Fatal("failed patch reset the loop guard")
+	h.model.push(
+		calls(call{id: "p1", name: "patch", args: `{"changes":[{"path":"a","old":"missing","new":"y"}]}`}),
+		calls(call{id: "r5", name: "read", args: `{"path":"a"}`}),
+		text("done"),
+	)
+	thread := h.start()
+	h.submit(thread, "failed patch keeps guard")
+	h.waitIdle(thread)
+	outputs := completedOutputs(h.events(thread.ID()))
+	if outputs["p1"].OK {
+		t.Fatalf("patch unexpectedly succeeded: %+v", outputs["p1"])
+	}
+	if fifth := outputs["r5"]; fifth.OK || fifth.Output != loopGuardMessage {
+		t.Fatalf("failed patch reset the loop guard: %+v", fifth)
 	}
 }

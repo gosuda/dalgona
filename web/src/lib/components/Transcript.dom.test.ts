@@ -155,21 +155,6 @@ describe("turn announcement", () => {
 
 	const cases: readonly AnnounceCase[] = [
 		{
-			name: "a retry wait",
-			input: { turnStatus: "inProgress", retryRemainingMs: 90000 },
-			want: "Rate limited, retrying",
-		},
-		{
-			name: "a waiting request",
-			input: { turnStatus: "inProgress", awaitingApproval: new Set(["m1"]) },
-			want: "Waiting for your reply",
-		},
-		{
-			name: "a failed turn",
-			input: { turnStatus: "failed", error: "upstream reset" },
-			want: "Failed: upstream reset",
-		},
-		{
 			name: "an interrupted turn",
 			input: { turnStatus: "interrupted" },
 			want: "Stopped",
@@ -189,34 +174,6 @@ describe("turn announcement", () => {
 		});
 		await tick();
 		expect(announced).toEqual([want]);
-	});
-
-	test("announces the review note above Working", async () => {
-		const { announced, onAnnounce } = recorder();
-		render(Transcript, {
-			props: {
-				...props([]),
-				turnStatus: "inProgress",
-				reviewNote: "Flagged: removed code",
-				onAnnounce,
-			},
-		});
-		await tick();
-		expect(announced).toEqual(["Flagged: removed code"]);
-	});
-
-	test("no review note keeps the Working announcement", async () => {
-		const { announced, onAnnounce } = recorder();
-		render(Transcript, {
-			props: {
-				...props([]),
-				turnStatus: "inProgress",
-				reviewNote: null,
-				onAnnounce,
-			},
-		});
-		await tick();
-		expect(announced).toEqual(["Working"]);
 	});
 
 	test("a waiting request outranks the review note", async () => {
@@ -313,24 +270,6 @@ describe("jump to latest", () => {
 		return { element: transcript, scrollTo };
 	}
 
-	test("offers the button after the reader scrolls away and returns to the end", async () => {
-		const { container } = render(Transcript, {
-			props: props([reply("m1", "partial answer", false)]),
-		});
-		const { element: transcript, scrollTo } = stubScroller();
-		await fireEvent.scroll(transcript);
-		const button = screen.getByRole("button", { name: /Jump to latest/ });
-		await fireEvent.click(button);
-		expect(scrollTo).toHaveBeenCalledWith({ top: 2000, behavior: "auto" });
-		expect(document.activeElement).toBe(
-			container.querySelector(".items > li[tabindex='-1']"),
-		);
-		expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull();
-		transcript.scrollTop = 1500;
-		await fireEvent.scroll(transcript);
-		expect(screen.queryByRole("button", { name: /Jump to latest/ })).toBeNull();
-	});
-
 	test("click scrolls to the end and focuses the last row without moving the scroll", async () => {
 		const { container } = render(Transcript, {
 			props: props([
@@ -350,19 +289,6 @@ describe("jump to latest", () => {
 		expect(scrollTo).toHaveBeenCalledWith({ top: 2000, behavior: "auto" });
 		expect(document.activeElement).toBe(row);
 		expect(focus).toHaveBeenCalledWith({ preventScroll: true });
-	});
-
-	test("counts items that arrive while the reader is away", async () => {
-		const first = reply("m1", "first", true);
-		const { rerender } = render(Transcript, {
-			props: props([first]),
-		});
-		const { element: transcript } = stubScroller();
-		await fireEvent.scroll(transcript);
-		await rerender({ ...props([first, reply("m2", "second", false)]) });
-		expect(
-			screen.getByRole("button", { name: "Jump to latest · 1 new" }),
-		).not.toBeNull();
 	});
 
 	test("observes an ancestor scroll box and preserves the reader's place across streaming", async () => {

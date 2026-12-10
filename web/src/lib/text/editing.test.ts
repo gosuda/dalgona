@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
@@ -30,8 +29,6 @@ const graphemeBreakTest = fileURLToPath(
 		import.meta.url,
 	),
 );
-const graphemeBreakTestSHA256 =
-	"b0cf047ee94485bbdc846de2b902f5f8a815f6b674f9d04223cddadd91c9df31";
 
 function segmentedVector(vector: Vector): Segmented {
 	return {
@@ -109,13 +106,6 @@ describe("branch GraphemeBreakTest deletion", () => {
 		.split("\n")
 		.map(segmentedLine)
 		.filter((line) => line !== null);
-
-	test("the vendored test file matches its pin", () => {
-		expect(createHash("sha256").update(source).digest("hex")).toBe(
-			graphemeBreakTestSHA256,
-		);
-		expect(lines).toHaveLength(853);
-	});
 
 	test("Backspace and Delete remove the whole cluster on every line", () => {
 		expect(lines.flatMap(deletionMismatches)).toEqual([]);

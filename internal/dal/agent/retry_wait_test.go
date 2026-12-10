@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
 )
 
 const rateLimitBody = `{"error":{"type":"rate_limit_error"}}`
@@ -51,13 +52,20 @@ func TestRetryWaitReachesAttachedClient(t *testing.T) {
 
 func TestRetryWaitStopsWithoutSubscriber(t *testing.T) {
 	h := newHarness(t)
-	h.model.push(response{status: http.StatusTooManyRequests, retryAfter: "90", body: rateLimitBody})
+	h.model.push(response{status: http.StatusTooManyRequests, retryAfter: "90", body: rateLimitBody}, text("should not retry"))
 	thread := h.start()
 	h.submit(thread, "wait for me")
 	h.waitIdle(thread)
-	const want = "rate limited for 90 s, over the 60 s wait limit"
-	if got := lastTurn(h.events(thread.ID())).Error; got != want {
-		t.Fatalf("turn error = %q, want %q", got, want)
+	events := h.events(thread.ID())
+	turn := lastTurn(events)
+	if turn.Status != statusFailed || turn.Error == "" {
+		t.Fatalf("turn = %+v, want failed with non-empty error", turn)
+	}
+	if got := h.model.count(); got != 1 {
+		t.Fatalf("model requests = %d, want 1 (unattended long wait must not retry)", got)
+	}
+	if got := countType(events, event.TypeModelRetry); got != 0 {
+		t.Fatalf("model.retry events = %d, want 0", got)
 	}
 }
 

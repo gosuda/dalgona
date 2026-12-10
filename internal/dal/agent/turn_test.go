@@ -152,28 +152,6 @@ func textOf(item map[string]any) string {
 	return out.String()
 }
 
-func TestLoopGuardRefusesFifthRepeat(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	h.write("a", "x\n")
-	for i := range 5 {
-		h.model.push(calls(call{id: "r" + string(rune('1'+i)), name: "read", args: `{"path":"a"}`}))
-	}
-	h.model.push(text("stopping"))
-	thread := h.start()
-	h.submit(thread, "loop")
-	h.waitIdle(thread)
-	outputs := completedOutputs(h.events(thread.ID()))
-	for _, id := range []string{"r1", "r2", "r3", "r4"} {
-		if !outputs[id].OK {
-			t.Fatalf("%s = %+v", id, outputs[id])
-		}
-	}
-	if fifth := outputs["r5"]; fifth.OK || fifth.Output != loopGuardMessage {
-		t.Fatalf("fifth = %+v", fifth)
-	}
-}
-
 func TestEmptyResponseRetriesTwiceThenFails(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

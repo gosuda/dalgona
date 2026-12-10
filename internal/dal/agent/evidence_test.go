@@ -9,7 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/tool"
@@ -294,34 +293,32 @@ func TestParallelCallsShareCutoffAgentBatch(t *testing.T) {
 func TestEvidenceCutoffInBandIncludesEarlierRequest(t *testing.T) {
 	t.Parallel()
 	log := newEvidenceLog()
-	h := newHarness(t, func(h *harness) {
-		h.cfg.Tools = func(context.Context, string, string) ([]tool.Tool, error) {
-			return []tool.Tool{
-				deliverFake{name: "deliver", class: tool.ClassRead, log: log},
-				probeFake{name: "probe", of: "d1", log: log},
-			}, nil
-		}
-	})
+	h := newHarness(t,
+		withApproval(config.ApprovalYolo),
+		withCursor(t,
+			func(c *cursorConn) {
+				c.invoke(1, "d1", "deliver", "x", "1")
+				c.endTurn("first")
+			},
+			func(c *cursorConn) {
+				c.invoke(2, "p1", "probe", "x", "2")
+				c.endTurn("second")
+			},
+		),
+		func(h *harness) {
+			h.cfg.Tools = func(context.Context, string, string) ([]tool.Tool, error) {
+				return []tool.Tool{
+					deliverFake{name: "deliver", class: tool.ClassRead, log: log},
+					probeFake{name: "probe", of: "d1", log: log},
+				}, nil
+			}
+		},
+	)
 	thread := h.start()
-	startInBandTurn(t, thread)
-	tools, err := thread.toolsFor(t.Context(), "openai/gpt-test")
-	if err != nil {
-		t.Fatalf("agent: tools: %v", err)
-	}
-	w := &worker{t: thread, turnID: "turn-test", settings: Settings{Approval: config.ApprovalYolo}, tools: tools, inBand: newInBandCalls()}
-	for _, item := range []model.ToolCall{
-		{ID: "d1", Name: "deliver", Args: jsontext.Value(`{}`)},
-		{ID: "p1", Name: "probe", Args: jsontext.Value(`{}`)},
-	} {
-		status, err := thread.Status()
-		if err != nil {
-			t.Fatal(err)
-		}
-		w.inBand.begin(uint64(status.Head))
-		if _, err := w.inBandEvents(t.Context(), item); err != nil {
-			t.Fatalf("agent: in-band %s: %v", item.ID, err)
-		}
-	}
+	h.submit(thread, "deliver in band")
+	h.waitIdle(thread)
+	h.submit(thread, "probe in band")
+	h.waitIdle(thread)
 	events := h.events(thread.ID())
 	delivered := completionSeq(t, events, "d1")
 	_, cover := carrierOf(t, events, "p1")

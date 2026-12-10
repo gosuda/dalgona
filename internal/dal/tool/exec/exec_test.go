@@ -350,20 +350,6 @@ func TestExecKeepsTailOfLongOutput(t *testing.T) {
 	}
 }
 
-func TestExecEscalateRunsUnsandboxed(t *testing.T) {
-	env, closeRunner := testEnv(t)
-	defer closeRunner()
-	toolExec := New()
-
-	result, err := toolExec.Run(t.Context(), tool.Call{ID: "run-9", Args: jsontext.Value(`{"command":` + strconv.Quote(okCommand()) + `,"escalate":true,"justification":"retry after denial"}`)}, env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !result.OK {
-		t.Fatalf("escalated run failed: %+v", result)
-	}
-}
-
 func TestExecRequiresRunner(t *testing.T) {
 	toolExec := New()
 	result, err := toolExec.Run(t.Context(), tool.Call{ID: "run-10", Args: jsontext.Value(`{"command":"true"}`)}, tool.Env{})

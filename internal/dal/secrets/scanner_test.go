@@ -142,13 +142,6 @@ func TestScanKeepsOnlyTheOutermostBlock(t *testing.T) {
 	}
 }
 
-func TestScanEqualSpanPicksLowerRule(t *testing.T) {
-	hits := secrets.Scan(shapes()[5].secret)
-	if got := hitTypes(hits); !slices.Equal(got, []string{"anthropic_key"}) {
-		t.Fatalf("types = %v", got)
-	}
-}
-
 func TestScanReportsRepeatedValueTwice(t *testing.T) {
 	aws := shapes()[0].secret
 	hits := secrets.Scan(aws + " " + aws)

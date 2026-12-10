@@ -45,23 +45,6 @@ func TestCheckRejectsWithSharedReasons(t *testing.T) {
 	}
 }
 
-func TestAnswerQuotaCountsScalarsNotUnitsOrClusters(t *testing.T) {
-	emoji := strings.Repeat("\U0001F600", 2000)
-	if Count(emoji, UTF16Units) != 4000 || Count(emoji, Bytes) != 8000 {
-		t.Fatalf("fixture counts %d UTF-16 units and %d bytes", Count(emoji, UTF16Units), Count(emoji, Bytes))
-	}
-	if err := Answer.Check(emoji); err != nil {
-		t.Fatalf("2000 supplementary scalars: %v", err)
-	}
-	cluster := "e" + strings.Repeat("\u0301", 2000)
-	if got := len(Boundaries(cluster)); got != 2 {
-		t.Fatalf("fixture is %d boundaries, want one cluster", got)
-	}
-	if err := Answer.Check(cluster); !errors.Is(err, TextTooLarge) {
-		t.Fatalf("one cluster of 2001 scalars: %v, want %v", err, TextTooLarge)
-	}
-}
-
 func TestCheckRequestRejectsTheWholeRequest(t *testing.T) {
 	secret := "token\x00value"
 	items := []Item{

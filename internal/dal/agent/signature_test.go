@@ -1,72 +1,147 @@
 package agent
 
 import (
+	"context"
 	"encoding/json/jsontext"
-	"reflect"
+	"io"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/internal/dal/agent/event"
 )
 
-func TestTranscriptRebuildsSignedToolCalls(t *testing.T) {
-	b := &transcript{
-		names:       map[string]string{},
-		order:       map[string]int{},
-		outstanding: map[string]bool{},
+type signedToolProvider struct {
+	mu       sync.Mutex
+	requests []model.Request
+	turns    [][]model.Event
+}
+
+func (p *signedToolProvider) Models(context.Context) ([]model.Model, error) {
+	return []model.Model{{ID: "gpt-test"}}, nil
+}
+
+func (p *signedToolProvider) Stream(_ context.Context, req model.Request) (model.Stream, error) {
+	p.mu.Lock()
+	idx := len(p.requests)
+	p.requests = append(p.requests, req)
+	var events []model.Event
+	if idx < len(p.turns) {
+		events = p.turns[idx]
+	} else {
+		events = []model.Event{model.Done{StopReason: "end_turn"}}
 	}
-	b.assistant(event.AssistantMessage{
-		ItemID: "a", TurnID: "t",
-		ToolCalls: []event.ToolCall{{
-			ID: "c", Name: "exec", Args: jsontext.Value(`{"command":"ls"}`), Signature: "sig-abc",
-		}},
-		StopReason: "tool_calls",
-	})
-	if b.err != nil {
-		t.Fatalf("rebuild: %v", b.err)
+	p.mu.Unlock()
+	return newSliceStream(events), nil
+}
+
+func (p *signedToolProvider) snapshot() []model.Request {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return slices.Clone(p.requests)
+}
+
+type sliceStream struct {
+	events []model.Event
+	pos    int
+	ch     chan model.Event
+}
+
+func newSliceStream(events []model.Event) *sliceStream {
+	ch := make(chan model.Event, len(events))
+	for _, ev := range events {
+		ch <- ev
 	}
-	if len(b.messages) != 1 || len(b.messages[0].ToolCalls) != 1 {
-		t.Fatalf("messages = %#v", b.messages)
+	close(ch)
+	return &sliceStream{events: events, ch: ch}
+}
+
+func (s *sliceStream) Next(context.Context) (model.Event, error) {
+	if s.pos >= len(s.events) {
+		return nil, io.EOF
 	}
-	call := b.messages[0].ToolCalls[0]
-	if call.Signature != "sig-abc" {
-		t.Fatalf("signature = %q, want sig-abc", call.Signature)
+	ev := s.events[s.pos]
+	s.pos++
+	return ev, nil
+}
+
+func (s *sliceStream) Events() <-chan model.Event { return s.ch }
+
+func (*sliceStream) Err() error { return nil }
+
+func (*sliceStream) Close() error { return nil }
+
+func findSignedCall(req model.Request, callID string) (model.ToolCall, bool) {
+	for _, msg := range req.Messages {
+		if msg.Role != "assistant" {
+			continue
+		}
+		for _, tc := range msg.ToolCalls {
+			if tc.ID == callID {
+				return tc, true
+			}
+		}
+	}
+	return model.ToolCall{}, false
+}
+
+func requireSignedCall(t *testing.T, reqs []model.Request, index int, label string) {
+	t.Helper()
+	if len(reqs) != index+1 {
+		t.Fatalf("requests after %s = %d, want %d", label, len(reqs), index+1)
+	}
+	got, ok := findSignedCall(reqs[index], "c1")
+	if !ok || got.Signature != "sig-abc" || !slices.Equal(got.RedactedThinking, []string{"enc-1", "enc-2"}) {
+		t.Fatalf("%s tool call = %+v (found=%v), want Signature=sig-abc RedactedThinking=[enc-1 enc-2]", label, got, ok)
 	}
 }
 
-func TestTranscriptRebuildsRedactedThinking(t *testing.T) {
-	b := &transcript{
-		names:       map[string]string{},
-		order:       map[string]int{},
-		outstanding: map[string]bool{},
+func TestSignedAndRedactedToolCallsRoundTripAcrossTurnsAndResume(t *testing.T) {
+	t.Parallel()
+	prov := &signedToolProvider{
+		turns: [][]model.Event{
+			{
+				model.ToolCall{
+					ID:               "c1",
+					Name:             "read",
+					Args:             jsontext.Value(`{"path":"a.txt"}`),
+					Signature:        "sig-abc",
+					RedactedThinking: []string{"enc-1", "enc-2"},
+				},
+				model.Done{StopReason: "tool_calls"},
+			},
+			{
+				model.TextDelta{Text: "done1"},
+				model.Done{StopReason: "end_turn"},
+			},
+			{
+				model.TextDelta{Text: "done2"},
+				model.Done{StopReason: "end_turn"},
+			},
+		},
 	}
-	b.assistant(event.AssistantMessage{
-		ItemID: "a", TurnID: "t",
-		ToolCalls: []event.ToolCall{{
-			ID: "c", Name: "exec", Args: jsontext.Value(`{"command":"ls"}`), RedactedThinking: []string{"enc-1"},
-		}},
-		StopReason: "tool_calls",
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Providers = func(RetryFunc) (*model.Registry, error) {
+			reg := model.NewRegistry()
+			return reg, reg.Register("openai", prov)
+		}
 	})
-	if b.err != nil {
-		t.Fatalf("rebuild: %v", b.err)
-	}
-	if len(b.messages) != 1 || len(b.messages[0].ToolCalls) != 1 {
-		t.Fatalf("messages = %#v", b.messages)
-	}
-	if got := b.messages[0].ToolCalls[0].RedactedThinking; !reflect.DeepEqual(got, []string{"enc-1"}) {
-		t.Fatalf("redacted thinking = %q, want enc-1", got)
-	}
-}
+	h.write("a.txt", "hello\n")
+	thread := h.start()
+	h.submit(thread, "read it")
+	h.waitIdle(thread)
+	requireSignedCall(t, prov.snapshot(), 1, "round 2")
 
-func TestApplyKeepsRedactedThinking(t *testing.T) {
-	result := &reply{}
-	err := (&worker{}).apply(result, model.ToolCall{
-		ID: "c", Name: "read", Args: jsontext.Value(`{}`), RedactedThinking: []string{"enc-1"},
-	})
+	id := thread.ID()
+	if err := h.host.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.host = h.newHost()
+	resumed, err := h.host.Resume(t.Context(), id)
 	if err != nil {
-		t.Fatalf("apply: %v", err)
+		t.Fatalf("Resume: %v", err)
 	}
-	if len(result.calls) != 1 || !reflect.DeepEqual(result.calls[0].RedactedThinking, []string{"enc-1"}) {
-		t.Fatalf("calls = %#v, want redacted thinking enc-1", result.calls)
-	}
+	h.submit(resumed, "follow up")
+	h.waitIdle(resumed)
+	requireSignedCall(t, prov.snapshot(), 2, "resume")
 }

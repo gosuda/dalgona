@@ -4,48 +4,38 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 )
 
-func scanTempFile(t *testing.T, body string) (grepFile, []int) {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "f.txt")
-	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	entry := fileEntry{absolute: path, display: "f.txt", searchRel: "f.txt"}
-	return scanFile(entry, regexp.MustCompile("hit"))
-}
-
 func TestScanFileFindsHitsAcrossEndings(t *testing.T) {
-	file, matched := scanTempFile(t, "miss\r\nhit\r\nhit\n\nmiss")
-	if !slices.Equal(matched, []int{2, 3}) {
-		t.Fatalf("matched = %v, want [2 3]", matched)
-	}
-	if got := string(lineBytes(file.data, file.starts, 2)); got != "hit" {
-		t.Fatalf("line 2 = %q, want %q", got, "hit")
-	}
-	if len(file.starts) != 5 {
-		t.Fatalf("line count = %d, want 5", len(file.starts))
-	}
-}
+	root := t.TempDir()
+	t.Chdir(root)
+	writeSearchFixture(t, root, "f.txt", "miss\r\nhit\r\nhit\n\ntail")
 
-func TestScanFileTrailingNewlineHasNoGhostLine(t *testing.T) {
-	file, matched := scanTempFile(t, "hit\n")
-	if !slices.Equal(matched, []int{1}) {
-		t.Fatalf("matched = %v, want [1]", matched)
+	gotHit := runMain(t, `{"mode":"grep","pattern":"^hit$"}`).Text
+	wantHit := "f.txt:1- miss\nf.txt:2: hit\nf.txt:3: hit\nf.txt:4- \nf.txt:5- tail"
+	if gotHit != wantHit {
+		t.Fatalf("grep ^hit$ = %q, want %q", gotHit, wantHit)
 	}
-	if len(file.starts) != 1 {
-		t.Fatalf("line count = %d, want 1", len(file.starts))
+
+	gotTail := runMain(t, `{"mode":"grep","pattern":"^tail$"}`).Text
+	wantTail := "f.txt:1- miss\nf.txt:2- hit\nf.txt:3- hit\nf.txt:4- \nf.txt:5: tail"
+	if gotTail != wantTail {
+		t.Fatalf("grep ^tail$ = %q, want %q", gotTail, wantTail)
 	}
 }
 
 func TestScanFileEmptyHasNoLines(t *testing.T) {
-	file, matched := scanTempFile(t, "")
-	if len(matched) != 0 || len(file.starts) != 0 {
-		t.Fatalf("matched = %v starts = %v, want empty", matched, file.starts)
+	root := t.TempDir()
+	t.Chdir(root)
+	writeSearchFixture(t, root, "empty.txt", "")
+	if got := runMain(t, `{"mode":"grep","pattern":"^$","path":"empty.txt"}`).Text; got != "No matches for ^$" {
+		t.Fatalf("empty file grep ^$ = %q, want %q", got, "No matches for ^$")
+	}
+	writeSearchFixture(t, root, "blank.txt", "\n")
+	if got := runMain(t, `{"mode":"grep","pattern":"^$","path":"blank.txt"}`).Text; got != "blank.txt:1: " {
+		t.Fatalf("single blank line grep ^$ = %q, want %q", got, "blank.txt:1: ")
 	}
 }
 

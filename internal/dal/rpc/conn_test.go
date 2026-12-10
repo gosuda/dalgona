@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -629,25 +627,6 @@ func BenchmarkDeltaMerge(b *testing.B) {
 	for b.Loop() {
 		notifyDelta(b, c, "same", "y")
 	}
-}
-
-func TestDeltaMergeNotifyLatency(t *testing.T) {
-	const distinct = 1024
-	const pushes = 2000
-	c, done := newPipedConn(t)
-	defer done()
-	for i := range distinct {
-		notifyDelta(t, c, "fill-"+strconv.Itoa(i), "x")
-	}
-	lat := make([]time.Duration, 0, pushes)
-	for i := range pushes {
-		start := time.Now()
-		notifyDelta(t, c, "new-"+strconv.Itoa(i), "y")
-		lat = append(lat, time.Since(start))
-	}
-	slices.Sort(lat)
-	pct := func(p float64) time.Duration { return lat[int(p*float64(len(lat)-1))] }
-	t.Logf("notify push latency p50=%v p95=%v p99=%v max=%v", pct(0.50), pct(0.95), pct(0.99), lat[len(lat)-1])
 }
 
 func TestMergedDeltaLinePreservesUnknownMembers(t *testing.T) {

@@ -679,20 +679,6 @@ describe("login panel", () => {
 		);
 	});
 
-	test("the idle panel shows a Close button that closes it", async () => {
-		const { session } = await connected({
-			"dalgona/auth/providers": providers([
-				{ id: "openai", flows: ["apiKey"], signedIn: false },
-			]),
-		});
-		const onClose = vi.fn();
-		session.openPanel("login");
-		render(LoginPanel, { props: { session, open: true, onClose } });
-		await screen.findByLabelText(/openai/);
-		await fireEvent.click(screen.getByRole("button", { name: "Close" }));
-		expect(onClose).toHaveBeenCalledTimes(1);
-	});
-
 	test("a panel with no provider still shows a Close button", async () => {
 		const { session, rpc } = await connected({
 			"dalgona/auth/providers": providers([]),

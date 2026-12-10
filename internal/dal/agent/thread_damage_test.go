@@ -7,23 +7,43 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 )
 
+func requireNoThreadName(t *testing.T, events []event.Seqd, forbidden string) {
+	t.Helper()
+	for _, rec := range events {
+		if named, ok := rec.Event.(event.ThreadNamed); ok && named.Name == forbidden {
+			t.Fatalf("agent: forbidden thread name %q persisted in journal", forbidden)
+		}
+	}
+}
+
+func requireHealthyListedName(t *testing.T, host *Host, id, want string) {
+	t.Helper()
+	for _, item := range host.Threads() {
+		if item.ID == id && item.Name == want && !item.Damaged {
+			return
+		}
+	}
+	t.Fatalf("agent: thread %s missing healthy name %q in Host.Threads: %+v", id, want, host.Threads())
+}
+
 func TestCleanJournalFailureKeepsThreadUsable(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
+	h.model.push(text("still healthy"))
 	thread := h.start()
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(context.Canceled)
-	if _, err := thread.appendEvents(ctx, event.ThreadNamed{Name: "cancelled"}); err == nil {
-		t.Fatal("agent: cancelled append returned no error")
+	if err := thread.SetName(ctx, "cancelled"); err == nil {
+		t.Fatal("agent: cancelled SetName returned no error")
 	}
-	if _, err := thread.appendEvents(t.Context(), event.ThreadNamed{Name: "recovered"}); err != nil {
-		t.Fatalf("agent: healthy append after clean failure: %v", err)
+	requireNoThreadName(t, h.events(thread.ID()), "cancelled")
+	if err := thread.SetName(t.Context(), "recovered"); err != nil {
+		t.Fatalf("agent: healthy SetName after clean failure: %v", err)
 	}
-	status, err := thread.Status()
-	if err != nil {
-		t.Fatalf("agent: status: %v", err)
+	h.submit(thread, "hello")
+	h.waitIdle(thread)
+	if last := lastTurn(h.events(thread.ID())); last.Status != statusCompleted {
+		t.Fatalf("agent: follow-up turn status = %+v, want completed", last)
 	}
-	if status.State == event.StatusDamaged {
-		t.Fatalf("agent: thread damaged by a clean journal failure: %+v", status)
-	}
+	requireHealthyListedName(t, h.host, thread.ID(), "recovered")
 }

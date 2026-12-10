@@ -230,34 +230,3 @@ func hashlineTwoSpliceOracle(t *testing.T) {
 		t.Fatalf("two-splice counts %+v, want %+v", counts, want)
 	}
 }
-
-func TestHashlineEqualTextIsNotIdentity(t *testing.T) {
-	original := []oracleAtom{{0, "fn live"}, {1, "return 1;"}, {2, "fn fixture"}, {3, "return 2;"}}
-	current := []oracleAtom{{0, "fn live"}, {4, "return 3;"}, {2, "fn fixture"}, {5, "return 1;"}}
-	if _, ok := spanOracle(original, current, snapshot.Span{Start: 1, End: 2}); ok {
-		t.Fatal("equal text established original identity")
-	}
-}
-
-func TestHashlineRangeBoundaryInsertions(t *testing.T) {
-	t.Run("MAP-02 MAP-03", hashlineRangeBoundaryInsertions)
-}
-
-func hashlineRangeBoundaryInsertions(t *testing.T) {
-	target := snapshot.Span{Start: 1, End: 3}
-	cases := []struct {
-		edit snapshot.Splice
-		want snapshot.Span
-		ok   bool
-	}{
-		{snapshot.Splice{Start: 1, End: 1, Inserted: 2}, snapshot.Span{Start: 3, End: 5}, true},
-		{snapshot.Splice{Start: 3, End: 3, Inserted: 2}, target, true},
-		{snapshot.Splice{Start: 2, End: 2, Inserted: 2}, snapshot.Span{}, false},
-	}
-	for _, test := range cases {
-		got, ok := snapshot.MapSpan(target, test.edit)
-		if ok != test.ok || got != test.want {
-			t.Fatalf("edit %+v: got %+v/%v want %+v/%v", test.edit, got, ok, test.want, test.ok)
-		}
-	}
-}

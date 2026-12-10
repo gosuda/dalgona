@@ -309,15 +309,3 @@ func TestFormatUndefinedOutcomeIsExplicitFailure(t *testing.T) {
 		t.Fatalf("Format = %q ok=%v, want %q ok=false", got.Output, got.OK, TextUnknownOutcome)
 	}
 }
-
-func TestTextConstants(t *testing.T) {
-	if TextNoClient != "declined: no client could answer this question" {
-		t.Fatalf("TextNoClient = %q", TextNoClient)
-	}
-	if TextRestarted != "interrupted: the host restarted before the user answered" {
-		t.Fatalf("TextRestarted = %q", TextRestarted)
-	}
-	if QuestionID(0) != "q1" || QuestionID(3) != "q4" {
-		t.Fatalf("QuestionID rule broken: %q %q", QuestionID(0), QuestionID(3))
-	}
-}

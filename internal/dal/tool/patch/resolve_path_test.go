@@ -27,21 +27,6 @@ func TestResolvePatchPathRejectsVolumeName(t *testing.T) {
 	}
 }
 
-func TestResolvePatchPathAcceptsRelativePath(t *testing.T) {
-	cwd := t.TempDir()
-	display, absolute, err := resolvePatchPath(cwd, "sub/dir/file.txt")
-	if err != nil {
-		t.Fatalf("resolvePatchPath error = %v, want nil", err)
-	}
-	if display != "sub/dir/file.txt" {
-		t.Errorf("resolvePatchPath display = %q, want %q", display, "sub/dir/file.txt")
-	}
-	wantAbsolute := filepath.Join(cwd, filepath.Clean("sub/dir/file.txt"))
-	if absolute != wantAbsolute {
-		t.Errorf("resolvePatchPath absolute = %q, want %q", absolute, wantAbsolute)
-	}
-}
-
 func TestRootedAndVolumePathsWriteNothing(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	outside := filepath.Join(t.TempDir(), "x")

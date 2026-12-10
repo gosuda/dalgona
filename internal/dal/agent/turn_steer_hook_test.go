@@ -109,6 +109,9 @@ func TestLateSteerInterruptedStartsNoTurn(t *testing.T) {
 	if got := h.model.count(); got != 1 {
 		t.Fatalf("agent: model requests = %d, want 1 after interrupt", got)
 	}
+	if last := lastTurn(h.events(thread.ID())); last.Status != statusCompleted {
+		t.Fatalf("agent: last turn = %+v, want completed", last)
+	}
 }
 
 func TestLateSteerFailedStartsNoTurn(t *testing.T) {

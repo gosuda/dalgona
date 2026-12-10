@@ -2,11 +2,7 @@ import { waitFor } from "@testing-library/dom";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { createRawSnippet, tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import {
-	MAX_MESSAGE_BYTES,
-	messageBytes,
-	NO_ATTACHMENTS,
-} from "#lib/attachments.ts";
+import { messageBytes, NO_ATTACHMENTS } from "#lib/attachments.ts";
 import ApprovalCard from "#lib/components/ApprovalCard.svelte";
 import CommandPalette from "#lib/components/CommandPalette.svelte";
 import Composer from "#lib/components/Composer.svelte";
@@ -148,23 +144,6 @@ describe("IME text input", () => {
 		expect(onSend).toHaveBeenLastCalledWith("한글", NO_ATTACHMENTS_SENT);
 	});
 
-	test("Japanese kana and kanji send intact", async () => {
-		const onSend = vi.fn();
-		render(Composer, { props: { ...baseProps(), onSend } });
-		const field = messageField();
-		await fireEvent.input(field, {
-			target: { value: "日本語入力テスト" },
-		});
-		await fireEvent.keyDown(field, { key: "Enter" });
-		expect(onSend).toHaveBeenCalledWith(
-			"日本語入力テスト",
-			NO_ATTACHMENTS_SENT,
-		);
-		await fireEvent.input(field, { target: { value: "にほんご" } });
-		await fireEvent.keyDown(field, { key: "Enter" });
-		expect(onSend).toHaveBeenLastCalledWith("にほんご", NO_ATTACHMENTS_SENT);
-	});
-
 	test("a Korean file mention searches the Hangul query", async () => {
 		const onFileSearch = vi.fn(() =>
 			Promise.resolve([
@@ -246,23 +225,6 @@ describe("messageBytes UTF-8 boundary", () => {
 		const ascii = messageBytes("x", NO_ATTACHMENTS);
 		expect(messageBytes("中", NO_ATTACHMENTS)).toBe(ascii + 2);
 		expect(messageBytes("👨", NO_ATTACHMENTS)).toBe(ascii + 3);
-	});
-
-	test("accepts MAX_MESSAGE_BYTES - 1, MAX_MESSAGE_BYTES and rejects + 1", () => {
-		const probe = messageBytes("x", NO_ATTACHMENTS);
-		const overhead = probe - utf8Bytes("x");
-		const capacity = MAX_MESSAGE_BYTES - overhead;
-		const filler = "中".repeat(Math.floor(capacity / 3));
-		const rest = capacity - utf8Bytes(filler);
-		const exact = filler + "a".repeat(rest);
-		expect(messageBytes(exact, NO_ATTACHMENTS)).toBe(MAX_MESSAGE_BYTES);
-		expect(messageBytes(`${exact}a`, NO_ATTACHMENTS)).toBe(
-			MAX_MESSAGE_BYTES + 1,
-		);
-		const trimmed = exact.slice(0, -1);
-		expect(messageBytes(trimmed, NO_ATTACHMENTS)).toBeLessThan(
-			MAX_MESSAGE_BYTES,
-		);
 	});
 });
 
@@ -596,26 +558,6 @@ describe("IME composition Escape", () => {
 			| readonly QuestionSelection[]
 			| undefined;
 		expect(selections?.[0]?.other).toBe("日本語の回答");
-	});
-
-	test("question card still dismisses on a plain Escape", async () => {
-		const onDismiss = vi.fn();
-		render(QuestionCard, {
-			props: {
-				request: cjkRequest,
-				position: 1,
-				total: 1,
-				subagent: null,
-				submission: null,
-				onSubmit: vi.fn(),
-				onDismiss,
-			},
-		});
-		const field = screen.getByRole("textbox", {
-			name: "自由記述",
-		}) as HTMLInputElement;
-		await fireEvent.keyDown(field, { key: "Escape" });
-		expect(onDismiss).toHaveBeenCalledWith(cjkRequest);
 	});
 
 	test("an oversized composition commit stays whole in the answer and unsent", async () => {

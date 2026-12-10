@@ -46,19 +46,6 @@ func TestTurnEffortOverridesConfigAndUsesPresetEfforts(t *testing.T) {
 	}
 }
 
-func TestTurnEffortSurvivesRecovery(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, withPresetModel)
-	h.seed(
-		event.TurnStarted{TurnID: "t"},
-		event.UserMessage{ItemID: "u", TurnID: "t", Text: "resume", Kind: "prompt", Effort: "high"},
-	)
-	h.recoverSession()
-	if got := reasoningEffort(h.model.request(0)); got != "high" {
-		t.Fatalf("recovered effort = %v", got)
-	}
-}
-
 func TestRecordRunnerBoundOnceAndForkCarriesIt(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

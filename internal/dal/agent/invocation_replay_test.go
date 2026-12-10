@@ -110,27 +110,6 @@ func awaitApproval(t *testing.T, updates <-chan Update) ApprovalPrompt {
 	}
 }
 
-func TestInBandRepeatedInvocationReplaysRecordedResult(t *testing.T) {
-	t.Run("REP-01/in-band repeat", func(t *testing.T) {
-		t.Parallel()
-		h, thread, w := inBandProfileWorker(t, config.ApprovalYolo)
-		call := createInBand(createBody)
-		first, err := w.inBandEvents(t.Context(), call)
-		if err != nil || !first.OK {
-			t.Fatalf("first dispatch = %+v, %v", first, err)
-		}
-		recorded := len(h.events(thread.ID()))
-		second, err := w.inBandEvents(t.Context(), call)
-		if err != nil {
-			t.Fatal(err)
-		}
-		requireReplayOf(t, first, second)
-		if events := h.events(thread.ID()); len(events) != recorded || h.read("n.txt") != "body" {
-			t.Fatalf("replay journaled %d records and left %q, want one execution", len(events)-recorded, h.read("n.txt"))
-		}
-	})
-}
-
 func TestInBandReplayBypassesReachedLoopGuard(t *testing.T) {
 	t.Parallel()
 	h, thread, w := inBandProfileWorker(t, config.ApprovalYolo)

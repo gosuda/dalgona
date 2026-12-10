@@ -72,24 +72,38 @@ func requireClockValue(t *testing.T, issued map[int64]bool, label string, at tim
 }
 
 func TestStampTimesKeepsPresetValue(t *testing.T) {
+	t.Parallel()
 	now := time.Date(2026, 11, 11, 10, 0, 0, 0, time.UTC)
 	preset := now.Add(-time.Hour)
-	events := []event.Event{
+	h := newHarness(t, func(h *harness) { h.cfg.Clock = func() time.Time { return now } })
+	thread := h.start()
+	input := []event.Event{
 		event.TurnStarted{TurnID: "t", StartedAt: preset},
+		event.TurnCompleted{TurnID: "t", Status: statusCompleted},
 		event.TurnStarted{TurnID: "u"},
-		event.ToolCompleted{CallID: "c", OK: true},
+		event.TurnCompleted{TurnID: "u", Status: statusCompleted},
 	}
-	got := stampTimes(events, now)
-	if at := got[0].(event.TurnStarted).StartedAt; !at.Equal(preset) {
-		t.Fatalf("preset started_at changed to %v", at)
+	if err := thread.Append(t.Context(), input...); err != nil {
+		t.Fatalf("Append: %v", err)
 	}
-	if at := got[1].(event.TurnStarted).StartedAt; !at.Equal(now) {
-		t.Fatalf("zero started_at stamped %v, want %v", at, now)
+	if !input[2].(event.TurnStarted).StartedAt.IsZero() {
+		t.Fatal("Append modified its caller input slice")
 	}
-	if at := got[2].(event.ToolCompleted).CompletedAt; !at.Equal(now) {
-		t.Fatalf("zero completed_at stamped %v, want %v", at, now)
+	var gotT, gotU time.Time
+	for _, rec := range h.events(thread.ID()) {
+		if ts, ok := rec.Event.(event.TurnStarted); ok {
+			if ts.TurnID == "t" {
+				gotT = ts.StartedAt
+			}
+			if ts.TurnID == "u" {
+				gotU = ts.StartedAt
+			}
+		}
 	}
-	if !events[1].(event.TurnStarted).StartedAt.IsZero() {
-		t.Fatal("stampTimes modified its input slice")
+	if !gotT.Equal(preset) {
+		t.Fatalf("preset started_at = %v, want %v", gotT, preset)
+	}
+	if !gotU.Equal(now) {
+		t.Fatalf("zero started_at = %v, want %v", gotU, now)
 	}
 }

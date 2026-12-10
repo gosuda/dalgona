@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -246,18 +247,21 @@ func TestExistingThreadRefreshesToolsetAfterMCPGenerationChanges(t *testing.T) {
 			return []tool.Tool{stubTool{name: name, class: tool.ClassRemote}}, nil
 		}
 	})
+	h.model.push(text("one"), text("two"))
 	thread := h.start()
-	if err := thread.ensureTools(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, found := thread.currentTools().lookup("mcp_before"); !found {
-		t.Fatal("the initial toolset did not include the original MCP tool")
+	h.submit(thread, "before reload")
+	h.waitIdle(thread)
+	before := requestToolNames(h.model.request(0))
+	if !slices.Contains(before, "mcp_before") || slices.Contains(before, "mcp_after") {
+		t.Fatalf("initial offered tools = %v, want mcp_before only", before)
 	}
 	generation.Add(1)
-	if err := thread.ensureTools(t.Context()); err != nil {
-		t.Fatal(err)
+	h.submit(thread, "after reload")
+	h.waitIdle(thread)
+	after := requestToolNames(h.model.request(1))
+	if slices.Contains(after, "mcp_before") || !slices.Contains(after, "mcp_after") {
+		t.Fatalf("reloaded offered tools = %v, want mcp_after only", after)
 	}
-	requireRefreshedMCPTools(t, thread.currentTools())
 }
 
 func TestThreadToolsetDiscardsBuildWithStaleMCPGeneration(t *testing.T) {
@@ -273,23 +277,12 @@ func TestThreadToolsetDiscardsBuildWithStaleMCPGeneration(t *testing.T) {
 			return []tool.Tool{stubTool{name: name, class: tool.ClassRemote}}, nil
 		}
 	})
+	h.model.push(text("done"))
 	thread := h.start()
-	tools, err := thread.toolsFor(t.Context(), h.cfg.Config.Model)
-	if err != nil {
-		t.Fatal(err)
-	}
-	requireRefreshedMCPTools(t, tools)
-	if tools != thread.currentTools() {
-		t.Fatal("the returned toolset was not published")
-	}
-}
-
-func requireRefreshedMCPTools(t *testing.T, tools *toolset) {
-	t.Helper()
-	if _, found := tools.lookup("mcp_before"); found {
-		t.Fatal("the toolset still exposes the old MCP tool")
-	}
-	if _, found := tools.lookup("mcp_after"); !found {
-		t.Fatal("the toolset does not expose the MCP tool after reload")
+	h.submit(thread, "stale build")
+	h.waitIdle(thread)
+	offered := requestToolNames(h.model.request(0))
+	if slices.Contains(offered, "mcp_before") || !slices.Contains(offered, "mcp_after") {
+		t.Fatalf("offered tools after stale build = %v, want mcp_after only", offered)
 	}
 }

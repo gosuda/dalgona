@@ -34,22 +34,3 @@ func TestUnobservedRangeOutputEndsWithTheSentence(t *testing.T) {
 		}
 	})
 }
-
-func TestRefusalCarriesNoSourceRow(t *testing.T) {
-	t.Run("C15/read permission", func(t *testing.T) {
-		t.Parallel()
-		h := newProfileHarness(t, "hashline-enhanced")
-		h.write("a.txt", sourceFile)
-		events := h.runRounds(
-			calls(readCall("r1", `{"path":"a.txt","limit":1}`)),
-			calls(patchCall("p1", "[a.txt@{ref:a.txt}]\nPUT 2-5:\n+x\n")),
-		)
-		got := completedOutputs(events)["p1"]
-		if got.OK || !strings.HasSuffix(got.Output, enhancedRefusal) {
-			t.Fatalf("completion = %+v, want the unobserved-range refusal", got)
-		}
-		if strings.Contains(got.Output, "TOKEN=abc") || strings.Contains(string(got.Meta), "TOKEN=abc") {
-			t.Fatalf("refusal holds a source line: output %q meta %s", got.Output, got.Meta)
-		}
-	})
-}

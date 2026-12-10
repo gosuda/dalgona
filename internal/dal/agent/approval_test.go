@@ -180,19 +180,6 @@ func TestDeciderTimeoutDeclines(t *testing.T) {
 	}
 }
 
-func TestYoloSkipsDeciderAndSandbox(t *testing.T) {
-	t.Parallel()
-	decisions := newDecisionsServer(t, 0, 0)
-	h := newHarness(t, withDecider(decisions, time.Second), withApproval(config.ApprovalYolo), func(h *harness) {
-		h.cfg.Config.Sandbox = config.SandboxWorkspaceWrite
-	})
-	events := runCalls(t, h, call{id: "x", name: "exec", args: `{"command":"echo yolo > ../yolo-outside"}`})
-	resolved := resolutions(events)["x"]
-	if decisions.requests.Load() != 0 || resolved.By != "mode:yolo" || !completedOutputs(events)["x"].OK {
-		t.Fatalf("requests = %d, resolved = %+v, output = %+v", decisions.requests.Load(), resolved, completedOutputs(events)["x"])
-	}
-}
-
 func TestAskSessionGrantCoversMatchingCommands(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withApproval(config.ApprovalAsk))

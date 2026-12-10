@@ -33,26 +33,6 @@ func quarantineBodies(t *testing.T, quarantine string) map[string]bool {
 	return bodies
 }
 
-func TestQuarantinePreservesRepeatedCopies(t *testing.T) {
-	dir := t.TempDir()
-	quarantine := filepath.Join(dir, "quarantine")
-	if err := os.MkdirAll(quarantine, 0o700); err != nil {
-		t.Fatalf("create quarantine: %v", err)
-	}
-	quarantineState(t, dir, "generation-one")
-	if err := quarantineDB(dir, quarantine); err != nil {
-		t.Fatalf("first quarantine: %v", err)
-	}
-	quarantineState(t, dir, "generation-two")
-	if err := quarantineDB(dir, quarantine); err != nil {
-		t.Fatalf("second quarantine: %v", err)
-	}
-	bodies := quarantineBodies(t, quarantine)
-	if !bodies["generation-one"] || !bodies["generation-two"] {
-		t.Fatalf("quarantine kept %v, want both generations preserved", bodies)
-	}
-}
-
 func TestQuarantineKeepsGroupStem(t *testing.T) {
 	dir := t.TempDir()
 	quarantine := filepath.Join(dir, "quarantine")

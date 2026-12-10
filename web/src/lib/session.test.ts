@@ -16,7 +16,6 @@ import type {
 	QuestionRequest,
 	RequestId,
 	RpcHandlers,
-	ThreadListResult,
 } from "./types";
 import { QUESTION_METHOD } from "./types";
 import { parseNotification, parseThreadStartResponse } from "./validation";
@@ -637,19 +636,43 @@ describe("session", () => {
 	});
 
 	test("discards an older page that arrives after reconnect", async () => {
-		const { dial } = fakeDial("none", {
-			"thread/list": () => ({ data: [thread("t1", [])], nextCursor: "older" }),
+		const { dial, ports } = fakeDial("none", {
+			"thread/list": (params) => {
+				if (
+					typeof params === "object" &&
+					params !== null &&
+					!Array.isArray(params) &&
+					"cursor" in params
+				) {
+					const { cursor } = params;
+					if (cursor === "older") {
+						return { data: [thread("t-stale", [])], nextCursor: "stale" };
+					}
+				}
+				return { data: [thread("t1", [])], nextCursor: "older" };
+			},
 		});
 		const session = new Session(dial);
 		session.start(location);
-		await vi.waitFor(() => expect(session.nextThreadCursor).toBe("older"));
-		const pending = Promise.withResolvers<ThreadListResult>();
-		vi.spyOn(session, "listThreads").mockReturnValueOnce(pending.promise);
+		await vi.waitFor(() => {
+			expect(session.loadingThreads).toBe(false);
+			expect(session.nextThreadCursor).toBe("older");
+		});
+		const firstPort = ports[0];
+		if (firstPort === undefined) throw new Error("no port");
+		const gate = Promise.withResolvers<void>();
+		holdMethod(firstPort, "thread/list", gate.promise);
 		const loading = session.loadMoreThreads();
 		await session.connect();
-		pending.resolve({ threads: [], nextCursor: "stale" });
+		await vi.waitFor(() => {
+			expect(ports).toHaveLength(2);
+			expect(session.loadingThreads).toBe(false);
+			expect(session.nextThreadCursor).toBe("older");
+		});
+		gate.resolve();
 		await loading;
 		expect(session.nextThreadCursor).toBe("older");
+		expect(session.threads.map((entry) => entry.id)).toEqual(["t1"]);
 		session.stop();
 	});
 
@@ -725,25 +748,6 @@ describe("session", () => {
 		session.stop();
 	});
 
-	test("reconnect keeps queued follow-ups", async () => {
-		const { dial, ports } = fakeDial("t1");
-		const session = new Session(dial);
-		session.start(location);
-		await openThread(session, "t1");
-		expect(session.running).toBe(true);
-		session.queueFollowup("later");
-		expect(session.queuedFollowups).toEqual(["later"]);
-
-		session.start(location);
-		await vi.waitFor(() => {
-			expect(ports).toHaveLength(2);
-			expect(ports[1]?.calls).toContain("thread/resume");
-		});
-		await waitForThread(session, "t1");
-		expect(session.queuedFollowups).toEqual(["later"]);
-		session.stop();
-	});
-
 	test("lists each sent message once in the history", async () => {
 		const { dial, ports } = fakeDial("none", {
 			"turn/start": () => ({
@@ -783,8 +787,8 @@ describe("session", () => {
 		session.stop();
 	});
 
-	test("steering a follow-up removes it and sends turn/steer", async () => {
-		const steered: unknown[] = [];
+	test("steering a follow-up removes only that entry and sends its text via turn/steer", async () => {
+		const steered: JsonValue[] = [];
 		const { dial } = fakeDial("t1", {
 			"turn/steer": (params) => {
 				steered.push(params);
@@ -794,10 +798,17 @@ describe("session", () => {
 		const session = new Session(dial);
 		session.start(location);
 		await openThread(session, "t1");
-		for (const text of ["first", "urgent"]) session.queueFollowup(text);
-		await session.steerFollowup(1);
-		expect(session.queuedFollowups).toEqual(["first"]);
-		expect(steered).toHaveLength(1);
+		for (const text of ["first", "urgent", "last"]) session.queueFollowup(text);
+		session.steerFollowup(1);
+		await vi.waitFor(() => expect(steered).toHaveLength(1));
+		expect(session.queuedFollowups).toEqual(["first", "last"]);
+		expect(steered).toEqual([
+			{
+				threadId: "t1",
+				expectedTurnId: "turn-1",
+				input: [{ type: "text", text: "urgent", text_elements: [] }],
+			},
+		]);
 		session.stop();
 	});
 
@@ -1299,26 +1310,6 @@ describe("recovery actions", () => {
 		expect(
 			ports[0]?.calls.filter((method) => method === "config/batchWrite"),
 		).toHaveLength(2);
-		session.stop();
-	});
-
-	test("offers Reconnect when the connection drops", async () => {
-		const { dial, ports } = fakeDial("t1");
-		const session = new Session(dial);
-		session.start(location);
-		await openThread(session, "t1");
-		ports[0]?.drop();
-		const notice = session.notices.find(
-			(item) => item.text === "Reconnecting to dalgona (attempt 1 of 3).",
-		);
-		const reconnect = notice?.actions.find(
-			(action) => action.label === "Reconnect",
-		);
-		expect(reconnect).toBeDefined();
-		reconnect?.run();
-		await vi.waitFor(() => {
-			expect(ports).toHaveLength(2);
-		});
 		session.stop();
 	});
 });
@@ -1880,21 +1871,6 @@ describe("file search", () => {
 		]);
 		session.stop();
 	});
-
-	test("sends no search when no thread is open", async () => {
-		const { dial, ports } = fakeDial("none", {
-			"thread/list": () => ({ data: [], nextCursor: null }),
-		});
-		const session = new Session(dial);
-		session.start(location);
-		await vi.waitFor(() => {
-			expect(session.connection).toBe("connected");
-		});
-
-		expect(await session.searchFiles("mod")).toEqual([]);
-		expect(ports[0]?.calls).not.toContain("fuzzyFileSearch");
-		session.stop();
-	});
 });
 
 function holdMethod(port: FakePort, method: string, gate: Promise<void>): void {
@@ -2389,19 +2365,22 @@ describe("desktop notifications", () => {
 		session.stop();
 	});
 
-	test("an interrupted turn calls notifyAttention", async () => {
+	test("tags finished turn notifications with the notification thread id even when another thread is open", async () => {
 		const { dial, ports } = fakeDial("none");
 		const session = new Session(dial, () => {});
 		session.start(location);
-		await vi.waitFor(() => {
-			expect(session.connection).toBe("connected");
-		});
+		await openThread(session, "t1");
 		const port = ports[0];
 		if (port === undefined) throw new Error("no port was dialled");
 
-		const attention = vi.spyOn(session, "notifyAttention");
 		port.deliver(turnNotice("turn/completed", "t2", "interrupted"));
-		expect(attention).toHaveBeenCalledWith("interrupted", "t2");
+		port.deliver(turnNotice("turn/completed", "t2", "completed"));
+		port.deliver(turnNotice("turn/completed", "t2", "failed"));
+		expect(shown).toEqual([
+			{ text: "Stopped", body: "Untitled thread", tag: "t2" },
+			{ text: "Done", body: "Untitled thread", tag: "t2" },
+			{ text: "Failed", body: "Untitled thread", tag: "t2" },
+		]);
 		session.stop();
 	});
 

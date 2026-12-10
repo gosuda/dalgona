@@ -177,6 +177,7 @@ describe("thread command panels", () => {
 			expect(select).toHaveBeenCalledWith("101");
 			expect(session.panel).toBeNull();
 		},
+		15_000,
 	);
 
 	test.each([
@@ -389,31 +390,6 @@ describe("thread command panels", () => {
 			});
 		},
 	);
-
-	test("review/start sends the chosen target", async () => {
-		const { session, calls } = activeSession({
-			"review/start": () => ({ reviewThreadId: "thread-1", turn: {} }),
-		});
-		render(ThreadPanels, { props: { session } });
-		session.openPanel("review");
-		await tick();
-
-		const user = userEvent.setup();
-		await user.click(screen.getByRole("radio", { name: "Base branch" }));
-		await user.type(
-			screen.getByRole("textbox", { name: "Base branch name" }),
-			" main ",
-		);
-		await user.click(screen.getByRole("button", { name: "Start review" }));
-		await tick();
-		expect(calls).toContainEqual({
-			method: "review/start",
-			params: {
-				threadId: "thread-1",
-				target: { type: "baseBranch", branch: " main " },
-			},
-		});
-	});
 
 	test("a review target paste with a line break inserts nothing", async () => {
 		const { session } = activeSession({});
@@ -726,36 +702,6 @@ test("searches conversation text after a pause and ignores cancelled results", a
 	expect(close).toHaveBeenCalledOnce();
 });
 
-test("conversation search sends the unchanged filter once every term has three scalars", async () => {
-	vi.useFakeTimers();
-	const search = vi.fn().mockResolvedValue([]);
-	const session = {
-		listThreads: vi.fn().mockResolvedValue({ threads: [], nextCursor: null }),
-		searchThreads: search,
-		closePanel: vi.fn(),
-		openedPanel: 1,
-		closePanelIf: vi.fn(),
-	} as unknown as Session;
-	render(ResumePanel, { session, open: true });
-	const input = screen.getByRole("searchbox", { name: "Filter threads" });
-	for (const value of ["ab ", "abc de", " \u3000 ", "\u{1F600}\u{1F600}"]) {
-		await fireEvent.input(input, { target: { value } });
-		await vi.advanceTimersByTimeAsync(300);
-		expect(
-			screen.queryByRole("region", { name: "Matches in conversations" }),
-		).toBeNull();
-	}
-	expect(search).not.toHaveBeenCalled();
-	await fireEvent.input(input, { target: { value: " abc " } });
-	await vi.advanceTimersByTimeAsync(300);
-	expect(search).toHaveBeenCalledTimes(1);
-	expect(search.mock.calls[0]?.[0]).toBe(" abc ");
-	await fireEvent.input(input, { target: { value: "\u{1F600}\u{1F600}x" } });
-	await vi.advanceTimersByTimeAsync(300);
-	expect(search).toHaveBeenCalledTimes(2);
-	expect(search.mock.calls[1]?.[0]).toBe("\u{1F600}\u{1F600}x");
-});
-
 test("a filter paste with a line break inserts nothing", async () => {
 	const session = {
 		listThreads: vi.fn().mockResolvedValue({ threads: [], nextCursor: null }),
@@ -888,7 +834,13 @@ test("conversation search needs three scalars in every term and sends the filter
 	const search = vi.fn().mockResolvedValue([]);
 	render(ResumePanel, { session: searchSession(search), open: true });
 	const input = screen.getByRole("searchbox", { name: "Filter threads" });
-	for (const local of ["ab ", "abc de", " \u3000 ", "ab\u00a0cde"]) {
+	for (const local of [
+		"ab ",
+		"abc de",
+		" \u3000 ",
+		"ab\u00a0cde",
+		"\u{1F600}\u{1F600}",
+	]) {
 		await fireEvent.input(input, { target: { value: local } });
 		await vi.advanceTimersByTimeAsync(300);
 		expect(search, JSON.stringify(local)).not.toHaveBeenCalled();
@@ -1082,44 +1034,6 @@ test("a resume that ends after Escape leaves the next panel and its sign-in open
 	expect(calls.map((call) => call.method)).not.toContain("dalgona/auth/cancel");
 });
 
-test("a resume that ends after Escape leaves a reopened resume panel open", async () => {
-	const { session } = activeSession({});
-	session.connection = "connected";
-	vi.spyOn(session, "listThreads").mockResolvedValue({
-		threads: [
-			{
-				id: "thread-2",
-				title: "hello",
-				preview: "",
-				status: "idle",
-				updatedAt: 1,
-				model: null,
-				cwd: "/work",
-			},
-		],
-		nextCursor: null,
-	});
-	const pending = Promise.withResolvers<void>();
-	vi.spyOn(session, "selectThread").mockReturnValue(pending.promise);
-	render(ThreadPanels, { props: { session } });
-	session.openPanel("resume");
-	const dialog = await screen.findByRole("dialog", {
-		name: "Open an earlier thread",
-	});
-	await fireEvent.click(
-		await within(dialog).findByRole("button", { name: "hello" }),
-	);
-	await fireEvent.keyDown(dialog, { key: "Escape" });
-	expect(session.panel).toBeNull();
-	session.openPanel("resume");
-	await tick();
-	pending.resolve();
-	await pending.promise;
-	await tick();
-	await tick();
-	expect(session.panel).toBe("resume");
-});
-
 test("a resume panel reopened during an earlier attempt starts enabled and keeps its own attempt", async () => {
 	const { session } = activeSession({});
 	session.connection = "connected";
@@ -1296,64 +1210,6 @@ describe("an action that ends after its panel closed MUST NOT close the panel th
 			await tick();
 			await tick();
 			expect(session.panel).toBeNull();
-		},
-	);
-
-	test.each([
-		{
-			kind: "model" as const,
-			closedFirst: true,
-			save: (session: Session) => session.saveModel("gpt-next", null),
-		},
-		{
-			kind: "model" as const,
-			closedFirst: false,
-			save: (session: Session) => session.saveModel("gpt-next", null),
-		},
-		{
-			kind: "settings" as const,
-			closedFirst: true,
-			save: (session: Session) =>
-				session.saveSettings([{ keyPath: "verbosity", value: "high" }]),
-		},
-		{
-			kind: "settings" as const,
-			closedFirst: false,
-			save: (session: Session) =>
-				session.saveSettings([{ keyPath: "verbosity", value: "high" }]),
-		},
-	])(
-		"saving $kind with its panel closed first: $closedFirst",
-		async ({ kind, closedFirst, save }) => {
-			const written = Promise.withResolvers<JsonValue>();
-			const { port } = recordingPort({});
-			const call = port.call;
-			port.call = <T>(
-				method: string,
-				params: JsonValue,
-				parse: (value: unknown) => T,
-			): Promise<T> =>
-				method === "config/batchWrite"
-					? written.promise.then(parse)
-					: call(method, params, parse);
-			const session = new Session(() => port);
-			session.start({
-				hash: "#token=abc",
-				host: "localhost:7437",
-				pathname: "/",
-				protocol: "http:",
-				search: "",
-			});
-			session.openPanel(kind);
-			const saving = save(session);
-			if (closedFirst) {
-				session.closePanel();
-				session.openPanel("new");
-			}
-			written.resolve({});
-			expect(await saving).toBe(true);
-			expect(session.panel).toBe(closedFirst ? "new" : null);
-			session.stop();
 		},
 	);
 

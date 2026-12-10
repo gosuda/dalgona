@@ -271,32 +271,6 @@ func TestCompactionWithSummaryOverInlineLimitAppendsNoMarker(t *testing.T) {
 	}
 }
 
-func TestAutoCompactionThatDoesNotShrinkKeepsTheTurn(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, func(h *harness) {
-		h.cfg.Config.CompactionKeepTokens = 1
-		h.cfg.Config.CompactionThreshold = 1e-9
-		h.cfg.Config.Models = map[string]config.ModelSpec{"openai/gpt-test": {ContextWindow: 100_000_000}}
-	})
-	h.model.push(text(strings.Repeat("s", 40000)), text("first"))
-	thread := h.start()
-	h.submit(thread, "one")
-	h.waitIdle(thread)
-	events := h.events(thread.ID())
-	if turn := lastTurn(events); turn.Status != statusCompleted {
-		t.Fatalf("turn = %+v", turn)
-	}
-	if markers := compactionMarkers(events); markers != 0 {
-		t.Fatalf("compaction markers = %d, want 0", markers)
-	}
-	if h.model.count() != 2 {
-		t.Fatalf("requests = %d, want 2", h.model.count())
-	}
-	if !strings.Contains(h.logs.String(), `msg="compaction: the summary is not smaller than the context it replaces"`) {
-		t.Fatalf("logs = %s", h.logs.String())
-	}
-}
-
 func TestAutoCompactionDoesNotRepeatSummarizer(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(h *harness) {

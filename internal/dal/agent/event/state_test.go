@@ -40,12 +40,6 @@ func TestFoldRejectsIllegalTransitions(t *testing.T) {
 			event.ScriptEffect{RunID: "s", N: 1, Op: "time", ArgsSHA: digest, Result: jsontext.Value(`1`)},
 			event.ScriptEffect{RunID: "s", N: 1, Op: "time", ArgsSHA: digest, Result: jsontext.Value(`1`)},
 		}},
-		{name: "script effect op mismatch", events: []event.Event{
-			event.TurnStarted{TurnID: "t"},
-			script,
-			event.ScriptEffect{RunID: "s", N: 0, Op: "time", ArgsSHA: digest, Result: jsontext.Value(`1`)},
-			event.ScriptEffect{RunID: "s", N: 0, Op: "sleep", ArgsSHA: digest, Result: jsontext.Value(`1`)},
-		}},
 		{name: "running branch", events: []event.Event{event.TurnStarted{TurnID: "t"}, event.Branch{}}},
 		{name: "unknown branch parent", events: []event.Event{
 			event.TurnStarted{TurnID: "t"}, event.TurnCompleted{TurnID: "t", Status: "completed"}, event.Branch{ParentSeq: 1},

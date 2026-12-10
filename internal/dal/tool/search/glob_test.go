@@ -2,37 +2,53 @@ package search
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
 func TestRecursiveGlobMatchesRootAndNestedFiles(t *testing.T) {
-	matcher, err := compileGlob("**/*.go", false)
+	root := t.TempDir()
+	t.Chdir(root)
+	writeSearchFixture(t, root, "a.go", "package main\n")
+	writeSearchFixture(t, root, "src/a.go", "package src\n")
+	writeSearchFixture(t, root, "src/nested/a.go", "package nested\n")
+	writeSearchFixture(t, root, "a.txt", "text\n")
+	writeSearchFixture(t, root, "src/a.txt", "text\n")
+
+	gotFind := runMain(t, `{"mode":"find","pattern":"**/*.go"}`).Text
+	wantFind := "a.go\nsrc/a.go\nsrc/nested/a.go"
+	if gotFind != wantFind {
+		t.Fatalf("find **/*.go = %q, want %q", gotFind, wantFind)
+	}
+
+	gotSelect, err := Select(t.Context(), root, ".", "**/*.go", []string{".go", ".txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"a.go", "src/a.go", "src/nested/a.go"} {
-		if !matcher.match(path) {
-			t.Fatalf("recursive glob did not match %s", path)
-		}
-	}
-	if matcher.match("a.txt") {
-		t.Fatal("recursive glob matched wrong extension")
+	wantSelect := []string{"a.go", "src/a.go", "src/nested/a.go"}
+	if !slices.Equal(gotSelect, wantSelect) {
+		t.Fatalf("Select **/*.go = %v, want %v", gotSelect, wantSelect)
 	}
 }
 
 func TestRootAnchoredIgnoreRule(t *testing.T) {
 	root := t.TempDir()
-	stack := IgnoreRules{}
-	stack.loadFile(root, filepath.Join(root, ".gitignore"))
-	rule, ok := parseIgnoreRule(root, "/drop.log")
-	if !ok {
-		t.Fatal("rule rejected")
+	t.Chdir(root)
+	writeSearchFixture(t, root, ".gitignore", "/drop.log\n")
+	writeSearchFixture(t, root, "drop.log", "root\n")
+	writeSearchFixture(t, root, "sub/drop.log", "nested\n")
+	writeSearchFixture(t, root, "keep.log", "keep\n")
+
+	if got := runMain(t, `{"mode":"find","pattern":"*.log"}`).Text; got != "keep.log\nsub/drop.log" {
+		t.Fatalf("find with root-anchored ignore = %q, want %q", got, "keep.log\nsub/drop.log")
 	}
-	stack.rules = append(stack.rules, rule)
-	if !stack.Ignored(filepath.Join(root, "drop.log"), false) {
+
+	var rules IgnoreRules
+	rules.Add(root, "/drop.log\n")
+	if !rules.Ignored(filepath.Join(root, "drop.log"), false) {
 		t.Fatal("root file was not ignored")
 	}
-	if stack.Ignored(filepath.Join(root, "sub", "drop.log"), false) {
+	if rules.Ignored(filepath.Join(root, "sub", "drop.log"), false) {
 		t.Fatal("anchored rule ignored nested file")
 	}
 }

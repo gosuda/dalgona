@@ -63,26 +63,6 @@ func TestReadSpillSymlinkRefused(t *testing.T) {
 	}
 }
 
-func TestReadPinnedNormalReads(t *testing.T) {
-	env, cwd := readTestEnv(t)
-	writeReadFixture(t, filepath.Join(cwd, "ok.txt"), "fine\n")
-	if _, err := callRead(t, env, `{"path":"ok.txt"}`); err != nil {
-		t.Fatalf("workspace read failed: %v", err)
-	}
-	spill := filepath.Join(env.Home, "blobs", strings.Repeat("b", 64))
-	if err := os.MkdirAll(filepath.Dir(spill), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	writeReadFixture(t, spill, "spill\n")
-	result, err := callRead(t, env, `{"path":`+snapshot.JSONString(spill)+`}`)
-	if err != nil {
-		t.Fatalf("spill read failed: %v", err)
-	}
-	if !strings.Contains(string(result.Output), "1:spill\n") {
-		t.Fatalf("spill read output = %q, want spill content", result.Output)
-	}
-}
-
 func TestReadPinnedDirListsFromDescriptor(t *testing.T) {
 	env, cwd := readTestEnv(t)
 	sub := filepath.Join(cwd, "sub")

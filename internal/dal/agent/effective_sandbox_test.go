@@ -39,6 +39,7 @@ func TestEffectiveSandboxIsOffUnderYolo(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
 		h.cfg.Config.Sandbox = config.SandboxWorkspaceWrite
+		h.cfg.SandboxCause = func() string { return "" }
 	})
 	thread := h.start()
 	mode, err := thread.EffectiveSandbox()

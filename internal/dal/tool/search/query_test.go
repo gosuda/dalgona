@@ -7,11 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gosuda/dalgona/internal/dal/tool"
 )
 
 func indexedGrep(t *testing.T, ws, dir string, clock freshness, pattern string) outcome {
@@ -185,33 +186,51 @@ func TestDeletedGenerationIsNoIndex(t *testing.T) {
 }
 
 func TestFindIgnoresGeneration(t *testing.T) {
-	requireChangeTimes(t)
+	t.Run("main ignores corrupt generation args", requireMainFindIgnoresCorruptGeneration)
+	t.Run("tool run ignores corrupt CURRENT", requireToolFindIgnoresCorruptCurrent)
+}
+
+func requireMainFindIgnoresCorruptGeneration(t *testing.T) {
 	ws := t.TempDir()
-	writeBuildFiles(t, ws, map[string]string{"a.txt": "xxx\n", "b.md": "yyy\n"})
-	dir := buildTestIndex(t, ws, time.Now(), 1<<30)
-	with, err := execute(ws, args{Mode: "find", Pattern: "*.txt", Limit: 100}, dir, clockAt(time.Now()))
+	t.Chdir(ws)
+	writeBuildFiles(t, ws, map[string]string{"a.txt": "xxx\n", "b.md": "yyy\n", "sub/c.txt": "zzz\n"})
+	root := t.TempDir()
+	writeBuildFiles(t, filepath.Join(root, "gen-corrupt"), map[string]string{manifestFile: "not a manifest", trigramFile: "bad"})
+	var stdout bytes.Buffer
+	argv := []string{
+		`{"mode":"find","pattern":"*.txt","limit":100}`,
+		root,
+		"gen-corrupt",
+		strconv.FormatInt(time.Now().UnixNano(), 10),
+		strconv.FormatInt(racyWindow.Nanoseconds(), 10),
+	}
+	if code := Main(argv, &stdout); code != 0 {
+		t.Fatalf("Main exit = %d (%q), want 0", code, stdout.String())
+	}
+	got, err := decodeOutcome(stdout.Bytes())
 	if err != nil {
 		t.Fatal(err)
 	}
-	without, err := execute(ws, args{Mode: "find", Pattern: "*.txt", Limit: 100}, "", freshness{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(with, without) {
-		t.Fatalf("find with a generation = %+v, without = %+v", with, without)
+	if got.Text != "a.txt\nsub/c.txt" || got.Unindexed != 0 {
+		t.Fatalf("find outcome = %+v, want sorted txt paths and Unindexed=0", got)
 	}
 }
 
-func TestUnindexedCountsEveryUncoveredRead(t *testing.T) {
-	ws := t.TempDir()
-	writeBuildFiles(t, ws, map[string]string{"a.txt": "xxxx", "b.txt": "yyyyyy"})
-	out, err := execute(ws, args{Mode: "grep", Pattern: "zzz", Limit: 100}, "", freshness{})
+func requireToolFindIgnoresCorruptCurrent(t *testing.T) {
+	env, root := indexedEnv(t, map[string]string{"a.txt": "xxx\n", "b.md": "yyy\n", "sub/c.txt": "zzz\n"})
+	gen := currentGeneration(root)
+	if gen == "" {
+		t.Fatal("the fixture published no generation")
+	}
+	damageGeneration(t, root, gen)
+	result, err := New().Run(t.Context(), tool.Call{ID: "find-corrupt", Args: jsontext.Value(`{"mode":"find","pattern":"*.txt","limit":100}`)}, env)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Tool.Run find failed: %v", err)
 	}
-	if out.Unindexed != 10 {
-		t.Fatalf("Unindexed = %d, want 10 without an index", out.Unindexed)
+	if got := strings.TrimSpace(string(result.Output)); got != "a.txt\nsub/c.txt" {
+		t.Fatalf("find output = %q, want %q", got, "a.txt\nsub/c.txt")
 	}
+	requireCurrentIntact(t, root, gen)
 }
 
 func TestMainRejectsGenerationOutsideRoot(t *testing.T) {

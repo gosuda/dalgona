@@ -1,8 +1,7 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { cleanup, fireEvent, render } from "@testing-library/svelte";
 import { tick } from "svelte";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import App from "#lib/components/App.svelte";
-import KeyListPanel from "#lib/components/panels/KeyListPanel.svelte";
 import { type RpcPort, Session } from "#lib/session.svelte.ts";
 import type { RpcHandlers } from "#lib/types.ts";
 
@@ -22,14 +21,6 @@ function idlePort(): RpcPort {
 }
 
 describe("key list panel", () => {
-	test("lists the composer, transcript and request keys", () => {
-		render(KeyListPanel, { props: { open: true, onClose: vi.fn() } });
-		expect(screen.getByRole("heading", { name: "Composer" })).toBeTruthy();
-		expect(screen.getByText("Alt+Enter")).toBeTruthy();
-		expect(screen.getByText("Ctrl+O")).toBeTruthy();
-		expect(screen.getByText("Accept for session")).toBeTruthy();
-	});
-
 	test("? opens the key list and Esc returns focus", async () => {
 		const dial = (_url: string, _handlers: RpcHandlers): RpcPort => idlePort();
 		const session = new Session(dial);

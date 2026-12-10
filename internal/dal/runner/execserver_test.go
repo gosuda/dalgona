@@ -3,6 +3,7 @@
 package runner
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -245,11 +246,52 @@ func TestPrepareExecRoot_linksPersistentWorkspace(t *testing.T) {
 	}
 }
 
+func serveVersionMismatch(server net.Conn) error {
+	reader := bufio.NewReader(server)
+	line, err := reader.ReadBytes('\n')
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(string(line), `"initialize"`) {
+		return fmt.Errorf("unexpected handshake request: %s", line)
+	}
+	const reply = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"environmentInfo\":{\"executorVersion\":\"v0.0.0-mismatch\"}}}\n"
+	if _, writeErr := io.WriteString(server, reply); writeErr != nil {
+		return writeErr
+	}
+	rest, err := io.ReadAll(reader)
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(rest)) != 0 {
+		return fmt.Errorf("unexpected trailing bytes after mismatch: %q", rest)
+	}
+	return nil
+}
+
 func TestRemoteVersionMismatch(t *testing.T) {
-	err := versionMismatch("box-1", "v1.2.3", "v1.2.4")
-	want := "runner: box box-1 runs dalgona v1.2.3; this is v1.2.4; use the matching box image"
-	if err == nil || err.Error() != want {
-		t.Fatalf("error = %v, want %q", err, want)
+	client, server := net.Pipe()
+	defer func() { _ = server.Close() }()
+	peerClosed := make(chan error, 1)
+	go func() { peerClosed <- serveVersionMismatch(server) }()
+	remote, err := NewRemote(t.Context(), "box-1", client)
+	if err == nil {
+		_ = remote.Close()
+		t.Fatal("NewRemote accepted mismatched executor version")
+	}
+	if remote != nil {
+		t.Fatalf("remote = %v, want nil on version mismatch", remote)
+	}
+	if !strings.Contains(err.Error(), "box-1") || !strings.Contains(err.Error(), "v0.0.0-mismatch") {
+		t.Fatalf("error = %q, want box-1 and v0.0.0-mismatch", err)
+	}
+	select {
+	case readErr := <-peerClosed:
+		if readErr != nil {
+			t.Fatalf("server drain after mismatch = %v, want clean EOF", readErr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("NewRemote did not close connection on version mismatch")
 	}
 }
 

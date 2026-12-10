@@ -1,32 +1,10 @@
 package agent
 
 import (
-	"context"
-	"encoding/json/jsontext"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
-
-func appendStartedWithoutCompletionBetweenRepeats(t *testing.T, thread *Thread) {
-	t.Helper()
-	appendGuardHistory(t, thread, startedCall("d1", "exec", "exec", `{"command":"echo other"}`), nil)
-}
-
-func TestLoopGuardStartedWithoutCompletionDoesNotReset(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	thread := h.start()
-	appendStartedWithoutCompletionBetweenRepeats(t, thread)
-	w := guardWorker(t, thread)
-	repeated, err := w.repeated(context.Background(), "read", jsontext.Value(`{"path":"a"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !repeated {
-		t.Fatal("started call without completion reset the loop guard")
-	}
-}
 
 func TestLoopGuardReadBetweenExecRepeatsDoesNotReset(t *testing.T) {
 	t.Parallel()

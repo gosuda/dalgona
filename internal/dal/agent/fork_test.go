@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
 func requireNoMailRecords(t *testing.T, records []event.Seqd) {
@@ -95,18 +96,35 @@ func TestForkStartsWithEmptyMailState(t *testing.T) {
 
 func TestForkBatchResetsChildMailHop(t *testing.T) {
 	t.Parallel()
-	batch := forkBatch(event.SessionCreated{ID: "fork"}, forkSource{events: []event.Seqd{
-		{Seq: 2, Event: event.TurnStarted{TurnID: "t1", MailHop: 3}},
-		{Seq: 3, Event: event.ChildSpawned{CallID: "c1", ChildID: "child", Runner: "local", MailHop: 4}},
-	}})
-	if len(batch) != 3 {
-		t.Fatalf("batch = %#v, want session.created and two copied events", batch)
+	h := newHarness(t, func(h *harness) { h.cfg.Product = config.ProductDalgona })
+	h.model.route = func(raw []byte) (response, bool) {
+		if strings.Contains(string(raw), `"name":"yield"`) {
+			return yieldData("done", `"done"`), true
+		}
+		return response{}, false
 	}
-	if started, ok := batch[1].(event.TurnStarted); !ok || started.TurnID != "t1" || started.MailHop != 0 {
-		t.Fatalf("copied turn.started = %#v, want t1 at hop 0", batch[1])
+	h.model.push(
+		calls(call{id: "c1", name: "task", args: `{"prompt":"mail child"}`}),
+		text("handled mail"),
+	)
+	source := h.start()
+	mustSetRunOnMail(t, source, true)
+	mustMailReceive(t, source, peerMail(recipientAddress(t, source), "7", 1000, 1, "spawn child"))
+	mustRunMailTurn(t, source)
+	h.waitIdle(source)
+
+	sourceChildren := spawnedChildren(h.events(source.ID()))
+	if len(sourceChildren) != 1 || sourceChildren[0].MailHop == 0 {
+		t.Fatalf("source child.spawned = %+v, want one child with nonzero mail_hop", sourceChildren)
 	}
-	if spawned, ok := batch[2].(event.ChildSpawned); !ok || spawned.ChildID != "child" || spawned.MailHop != 0 {
-		t.Fatalf("copied child.spawned = %#v, want child at hop 0", batch[2])
+	fork, err := source.Fork(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireEmptyMailState(t, fork)
+	forkChildren := spawnedChildren(h.events(fork.ID()))
+	if len(forkChildren) != 1 || forkChildren[0].ChildID != sourceChildren[0].ChildID || forkChildren[0].MailHop != 0 {
+		t.Fatalf("fork child.spawned = %+v, want copied child %s with mail_hop 0", forkChildren, sourceChildren[0].ChildID)
 	}
 }
 

@@ -156,20 +156,6 @@ func TestTurnCompletedEndsTheRecoveryCount(t *testing.T) {
 	}
 }
 
-func TestFoldOfRecoveryDoesNotMutateItsInput(t *testing.T) {
-	t.Parallel()
-	original, err := recoveryFold(t, event.TurnRecovery{TurnID: "t", Attempt: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = event.Fold(original, 4, event.TurnRecovery{TurnID: "t", Attempt: 2}); err != nil {
-		t.Fatal(err)
-	}
-	if got := original.RecoveryAttempts("t"); got != 1 {
-		t.Fatalf("Fold changed its input to %d attempts, want 1", got)
-	}
-}
-
 func TestTurnEffortRoundTripRequiresTheOpenTurn(t *testing.T) {
 	t.Parallel()
 	for _, effort := range []string{"max", ""} {

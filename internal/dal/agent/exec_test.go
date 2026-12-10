@@ -1,13 +1,14 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -106,30 +107,88 @@ func TestCollectExecBoundsUnresponsiveRunner(t *testing.T) {
 	}
 }
 
-func TestExecReadsLiveSettingsHome(t *testing.T) {
-	h := newHarness(t)
-	moved := t.TempDir()
-	live := h.host.Config()
-	live.Home = moved
-	h.host.settingsStateMu.Lock()
-	h.host.live = live
-	h.host.settingsStateMu.Unlock()
+type hostExecCmds struct {
+	env, cap, fail, slow []string
+}
 
-	argv := []string{"sh", "-c", "exit 0"}
+func platformHostExecCmds() hostExecCmds {
 	if runtime.GOOS == "windows" {
-		argv = []string{"cmd", "/C", "exit 0"}
+		return hostExecCmds{
+			env:  []string{"cmd", "/C", `echo %DAL_SET%|%DAL_DROP%|%CD%`},
+			cap:  []string{"cmd", "/C", "echo 0123456789abcdef"},
+			fail: []string{"cmd", "/C", "exit /B 7"},
+			slow: []string{"cmd", "/C", "ping -n 6 127.0.0.1 > NUL"},
+		}
 	}
-	result, err := h.host.Exec(t.Context(), "live-home", ExecSpec{Argv: argv, Sandbox: config.SandboxOff})
+	return hostExecCmds{
+		env:  []string{"sh", "-c", `printf "%s|%s|%s\n" "$DAL_SET" "${DAL_DROP:-unset}" "$(pwd)"`},
+		cap:  []string{"sh", "-c", "printf '0123456789abcdef'"},
+		fail: []string{"sh", "-c", "exit 7"},
+		slow: []string{"sh", "-c", "sleep 5"},
+	}
+}
+
+func requireHostExecEnv(t *testing.T, h *harness, argv []string) {
+	t.Helper()
+	setVal := "present-val"
+	t.Setenv("DAL_DROP", "should-be-unset")
+	got, err := h.host.Exec(t.Context(), "env-check", ExecSpec{
+		Argv:    argv,
+		Dir:     h.cwd,
+		Env:     map[string]*string{"DAL_SET": &setVal, "DAL_DROP": nil},
+		Sandbox: config.SandboxOff,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.ExitCode != 0 {
-		t.Fatalf("exit code = %d, want 0", result.ExitCode)
+	if got.ExitCode != 0 || !strings.Contains(string(got.Output), "present-val|unset|") {
+		t.Fatalf("env result = %+v (%q)", got, got.Output)
 	}
-	if _, err := os.Stat(filepath.Join(moved, "exec")); err != nil {
-		t.Fatalf("exec runner is not under the live home: %v", err)
+	if _, statErr := os.Stat(filepath.Join(h.home, "exec")); statErr != nil {
+		t.Fatalf("exec runner dir missing under configured home: %v", statErr)
 	}
-	if _, err := os.Stat(filepath.Join(h.home, "exec")); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("stale home %s holds an exec runner: %v", h.home, err)
+}
+
+func requireHostExecCap(t *testing.T, h *harness, argv []string) {
+	t.Helper()
+	var streamed bytes.Buffer
+	got, err := h.host.Exec(t.Context(), "cap-check", ExecSpec{
+		Argv:      argv,
+		Dir:       h.cwd,
+		Sandbox:   config.SandboxOff,
+		OutputCap: 6,
+		OnOutput:  func(chunk []byte) { streamed.Write(chunk) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.CapReached || len(got.Output) != 6 || streamed.Len() == 0 {
+		t.Fatalf("cap result = %+v (%q), streamed=%q", got, got.Output, streamed.String())
+	}
+}
+
+func TestHostExecEnvCapAndTimeout(t *testing.T) {
+	h := newHarness(t)
+	cmds := platformHostExecCmds()
+	requireHostExecEnv(t, h, cmds.env)
+	requireHostExecCap(t, h, cmds.cap)
+
+	gotFail, err := h.host.Exec(t.Context(), "exit-check", ExecSpec{
+		Argv:    cmds.fail,
+		Dir:     h.cwd,
+		Sandbox: config.SandboxOff,
+	})
+	if err != nil || gotFail.ExitCode != 7 {
+		t.Fatalf("exit result = %+v, err = %v, want code 7", gotFail, err)
+	}
+
+	gotSlow, err := h.host.Exec(t.Context(), "timeout-check", ExecSpec{
+		Argv:    cmds.slow,
+		Dir:     h.cwd,
+		Sandbox: config.SandboxOff,
+		Timeout: 100 * time.Millisecond,
+	})
+	if err != nil || !gotSlow.TimedOut || gotSlow.ExitCode != execExitTimeout {
+		t.Fatalf("timeout result = %+v, err = %v, want TimedOut with code %d", gotSlow, err, execExitTimeout)
 	}
 }

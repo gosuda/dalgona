@@ -47,24 +47,61 @@ func TestDefinitionOwnerQualifiedPattern(t *testing.T) {
 }
 
 func TestSplitOwnerPatternRules(t *testing.T) {
+	const extendedFixture = ownerFixture + "\ntype RouterX struct{}\n\nfunc XHandle() {}\n"
+	root := t.TempDir()
+	t.Chdir(root)
+	writeSearchFixture(t, root, "a.go", extendedFixture)
 	cases := []struct {
-		raw         string
-		owner, name string
-		split       bool
+		name string
+		args string
+		want string
 	}{
-		{"Router.Handle", "Router", "Handle", true},
-		{`Router\.Handle`, "Router", "Handle", true},
-		{"R.n", "R", "n", true},
-		{"Router.", "", "", false},
-		{"Router.H.", "", "", false},
-		{".Handle", "", "", false},
-		{"Router.Han dle", "", "", false},
-		{"Router", "", "", false},
+		{
+			name: "escaped dot splits owner and method in definition",
+			args: `{"mode":"definition","pattern":"Router\\.Handle"}`,
+			want: "a.go:5-7: method func (r Router) Handle() bool {\na.go:5: func (r Router) Handle() bool {\na.go:6: \treturn true\na.go:7: }",
+		},
+		{
+			name: "escaped dot splits owner and method in symbols",
+			args: `{"mode":"symbols","pattern":"Router\\.Handle"}`,
+			want: "a.go:5-7: method func (r Router) Handle() bool {",
+		},
+		{
+			name: "trailing dot does not split",
+			args: `{"mode":"symbols","pattern":"Router."}`,
+			want: "a.go:15-15: type type RouterX struct{}",
+		},
+		{
+			name: "double dot trailing does not split",
+			args: `{"mode":"symbols","pattern":"Router.H."}`,
+			want: "No matches for Router.H.. Searched 1 files of supported languages.",
+		},
+		{
+			name: "leading dot does not split",
+			args: `{"mode":"symbols","pattern":".Handle"}`,
+			want: "a.go:17-17: function func XHandle() {}",
+		},
+		{
+			name: "escaped leading dot does not split",
+			args: `{"mode":"symbols","pattern":"\\.Handle"}`,
+			want: "No matches for \\.Handle. Searched 1 files of supported languages.",
+		},
+		{
+			name: "non-plain regex tail does not split",
+			args: `{"mode":"symbols","pattern":"Router.H.*"}`,
+			want: "No matches for Router.H.*. Searched 1 files of supported languages.",
+		},
+		{
+			name: "non-plain space tail does not split",
+			args: `{"mode":"symbols","pattern":"Router.Han dle"}`,
+			want: "No matches for Router.Han dle. Searched 1 files of supported languages.",
+		},
 	}
 	for _, tc := range cases {
-		owner, name, split := splitOwnerPattern(tc.raw)
-		if owner != tc.owner || name != tc.name || split != tc.split {
-			t.Fatalf("splitOwnerPattern(%q) = %q, %q, %v, want %q, %q, %v", tc.raw, owner, name, split, tc.owner, tc.name, tc.split)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runMain(t, tc.args).Text; got != tc.want {
+				t.Fatalf("%s = %q, want %q", tc.name, got, tc.want)
+			}
+		})
 	}
 }

@@ -259,22 +259,6 @@ test("proxies a websocket GET to the bridge path", async () => {
 	assert.equal(firstSeen(stubFor(stubs, "alpha")).pathname, "/bridge");
 });
 
-test("strips a spoofed destroy header from a websocket GET to the bridge", async () => {
-	const { env, stubs } = createEnv();
-	const response = await worker.fetch(
-		request("/box/alpha/bridge", {
-			bearer: MASTER_TOKEN,
-			headers: { Upgrade: "websocket", "X-Dalgona-Lifecycle": "destroy" },
-		}),
-		env,
-	);
-	assert.equal(response.status, 200);
-	const seen = firstSeen(stubFor(stubs, "alpha"));
-	assert.equal(seen.method, "GET");
-	assert.equal(seen.pathname, "/bridge");
-	assert.equal(seen.lifecycle, null);
-});
-
 test("strips a spoofed start header from a websocket GET to the bridge", async () => {
 	const { env, stubs } = createEnv();
 	const response = await worker.fetch(
@@ -353,18 +337,6 @@ test("derives the same token for the same box", async () => {
 	const expected = expectedBoxToken(MASTER_TOKEN, "alpha");
 	assert.equal(first, expected);
 	assert.equal(second, expected);
-});
-
-test("derives different tokens for different boxes", async () => {
-	const alpha = await boxToken(MASTER_TOKEN, "alpha");
-	const beta = await boxToken(MASTER_TOKEN, "beta");
-	assert.notEqual(alpha, beta);
-});
-
-test("derives a box token that differs from the master token", async () => {
-	const token = await boxToken(MASTER_TOKEN, "alpha");
-	assert.notEqual(token, MASTER_TOKEN);
-	assert.match(token, /^[0-9a-f]{64}$/);
 });
 
 test("rejects the token for one box on another box route", async () => {

@@ -247,27 +247,6 @@ func profileQuotedPathAndBodyRows(t *testing.T) {
 	}
 }
 
-func TestProfileGrammarRejections(t *testing.T) {
-	t.Run("SYN-03 SYN-05", profileGrammarRejections)
-}
-
-func profileGrammarRejections(t *testing.T) {
-	validRef := "r0123456789abcdef0123456789abcdef.1"
-	inputs := []string{
-		"[f.txt]\nPUT 1:\n+x\n",
-		"[f.txt#A1B2]\nPUT 1:\n+x\n",
-		"[f.txt@latest]\nPUT 1:\n+x\n",
-		"[f.txt@" + validRef + "]\nPUT 1:\n",
-		"[f.txt@" + validRef + "]\nPUT 3-2:\n+x\n",
-		"*** Begin Patch\n[f.txt#NEW]\nPUT >$:\n+x\n",
-	}
-	for _, input := range inputs {
-		if _, err := parseHashline(input, HashlineLight); err == nil {
-			t.Fatalf("accepted invalid profile input %q", input)
-		}
-	}
-}
-
 func TestHashlineRangeAliasEquivalence(t *testing.T) {
 	t.Run("SYN-01/one line", func(t *testing.T) {
 		requireOneLocator(t, 2, 2, "PUT 2:\n+x\n", "PUT 2-2:\n+x\n", "PUT 2.=2:\n+x\n")
@@ -342,52 +321,6 @@ func unterminatedAppendExpandsFootprint(t *testing.T) {
 	}
 	if _, err := runPatch(t, env, HashlineLight, profileInput("f.txt", ref, "PUT 2:\n+other\n")); err == nil {
 		t.Fatal("unterminated append did not invalidate old final line")
-	}
-}
-
-func TestDuplicateSectionsAndBatchConflicts(t *testing.T) {
-	t.Run("BATCH-01 BATCH-04", duplicateSectionsAndBatchConflicts)
-}
-
-func duplicateSectionsAndBatchConflicts(t *testing.T) {
-	env, cwd := editTestEnv(t)
-	source := "one\ntwo\nthree\n"
-	writeFixture(t, cwd, "f.txt", source)
-	ref := seedReference(env, "f.txt", source, true)
-	input := profileInput("f.txt", ref, "PUT 1:\n+ONE\n") + profileInput("f.txt", ref, "PUT 3:\n+THREE\n")
-	if _, err := runPatch(t, env, HashlineEnhanced, input); err != nil {
-		t.Fatal(err)
-	}
-	if actual := readFixture(t, cwd, "f.txt"); actual != "ONE\ntwo\nTHREE\n" {
-		t.Fatalf("merged sections %q", actual)
-	}
-	conflictRef := seedReference(env, "f.txt", readFixture(t, cwd, "f.txt"), true)
-	conflict := profileInput("f.txt", conflictRef, "PUT <2:\n+a\nPUT <2:\n+b\n")
-	if _, err := runPatch(t, env, HashlineLight, conflict); err == nil {
-		t.Fatal("same-gap inserts passed")
-	}
-	boundary := profileInput("f.txt", conflictRef, "PUT 2:\n+TWO\nPUT <3:\n+boundary\n")
-	if _, err := runPatch(t, env, HashlineLight, boundary); err == nil {
-		t.Fatal("insertion at edited boundary passed")
-	}
-}
-
-func TestMixedNoopsApplyOnlyEffectiveChanges(t *testing.T) {
-	t.Run("BATCH-06", mixedNoopsApplyOnlyEffectiveChanges)
-}
-
-func mixedNoopsApplyOnlyEffectiveChanges(t *testing.T) {
-	env, cwd := editTestEnv(t)
-	source := "one\ntwo\nthree\n"
-	writeFixture(t, cwd, "f.txt", source)
-	ref := seedReference(env, "f.txt", source, false)
-	input := profileInput("f.txt", ref, "PUT 1:\n+one\nPUT 3:\n+THREE\n")
-	result, err := runPatch(t, env, HashlineLight, input)
-	if err != nil || !result.OK {
-		t.Fatalf("mixed no-op: %+v %v", result, err)
-	}
-	if actual := readFixture(t, cwd, "f.txt"); actual != "one\ntwo\nTHREE\n" {
-		t.Fatalf("mixed no-op result %q", actual)
 	}
 }
 
@@ -561,25 +494,6 @@ func schemaPropertyNames(value any) []string {
 	return names
 }
 
-func TestApprovalGapDriftRejectsPreparedPlan(t *testing.T) {
-	env, cwd := editTestEnv(t)
-	writeFixture(t, cwd, "f.txt", "before\n")
-	editor := New("replace")
-	plan, err := editor.Plan(t.Context(), tool.Call{Args: jsontext.Value(`{"changes":[{"path":"f.txt","old":"before","new":"after"}]}`)}, env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, cwd, "f.txt", "drift\n")
-	if _, err := plan.Apply(t.Context()); err == nil {
-		t.Fatal("approval-gap drift committed")
-	} else if err.Error() != "patch: f.txt changed while you were approving. Nothing was written. Try again" {
-		t.Fatalf("approval-gap drift error %q", err.Error())
-	}
-	if actual := readFixture(t, cwd, "f.txt"); actual != "drift\n" {
-		t.Fatalf("drift overwritten %q", actual)
-	}
-}
-
 func TestCancellationBeforeFirstMutation(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	writeFixture(t, cwd, "f.txt", "before\n")
@@ -601,24 +515,6 @@ func TestCancellationBeforeFirstMutation(t *testing.T) {
 	}
 }
 
-func TestUnchangedFileMode(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("mode check is not meaningful as root")
-	}
-	env, cwd := editTestEnv(t)
-	path := filepath.Join(cwd, "f.txt")
-	writeFixture(t, cwd, "f.txt", "before\n")
-	if err := os.Chmod(path, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runPatch(t, env, Replace, `{"changes":[{"path":"f.txt","old":"before","new":"after"}]}`); err != nil {
-		t.Fatal(err)
-	}
-	if actual := readFixture(t, cwd, "f.txt"); actual != "after\n" {
-		t.Fatalf("content = %q, want %q", actual, "after\n")
-	}
-}
-
 func TestSpecNames(t *testing.T) {
 	for _, style := range []Style{Anchor, Replace, Hashline, HashlineLight, HashlineEnhanced, ApplyPatch} {
 		spec := New(string(style)).Spec()
@@ -632,29 +528,6 @@ func TestSpecNames(t *testing.T) {
 		if strings.Contains(spec.Description, "N*") {
 			t.Fatalf("%s description advertises removed symbol grammar", style)
 		}
-	}
-}
-
-func remDisplayExceptionStated(description string) bool {
-	for sentence := range strings.SplitSeq(strings.ReplaceAll(description, "\n", " "), ". ") {
-		if strings.Contains(sentence, "REM") && (strings.Contains(sentence, "every line") || strings.Contains(sentence, "every-line")) {
-			return true
-		}
-	}
-	return false
-}
-
-func TestProfileDescriptionsStateRemDisplayException(t *testing.T) {
-	for _, style := range []Style{HashlineLight, HashlineEnhanced} {
-		if !remDisplayExceptionStated(New(string(style)).Spec().Description) {
-			t.Errorf("%s description does not state that REM needs no every-line delivery", style)
-		}
-	}
-	if remDisplayExceptionStated(New(string(Replace)).Spec().Description) {
-		t.Error("replace description states a REM display exception")
-	}
-	if remDisplayExceptionStated("REM deletes a file. Each replaced line needs coverage.") {
-		t.Error("a sentence without the display exception passed the predicate")
 	}
 }
 

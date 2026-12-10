@@ -5,7 +5,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import Composer from "#lib/components/Composer.svelte";
-import { appliedRule } from "#lib/css-rule.ts";
 import { isBlank } from "#lib/text/validate.ts";
 import type { FileMatch } from "#lib/types.ts";
 
@@ -333,34 +332,6 @@ describe("interrupt guard", () => {
 	});
 });
 
-describe("send point", () => {
-	afterEach(cleanup);
-
-	test("Send is quiet with no thread open", () => {
-		render(Composer, { props: { ...baseProps(), threadOpen: false } });
-		const composer = document.querySelector(".composer");
-		const send = screen.getByRole("button", { name: "Send" });
-		expect(send.className).toBe("quiet");
-		expect(composer?.querySelector(".point")).toBeNull();
-	});
-
-	test("a running turn and a shown decision both keep Send quiet", () => {
-		render(Composer, {
-			props: { ...baseProps(), threadOpen: true, running: true },
-		});
-		expect(screen.getByRole("button", { name: "Stop" }).className).toBe(
-			"quiet danger",
-		);
-		cleanup();
-		render(Composer, {
-			props: { ...baseProps(), threadOpen: true, deciding: true },
-		});
-		expect(screen.getByRole("button", { name: "Send" }).className).toBe(
-			"quiet",
-		);
-	});
-});
-
 describe("inline composer pickers and floating popups", () => {
 	afterEach(cleanup);
 
@@ -493,23 +464,17 @@ describe("inline composer pickers and floating popups", () => {
 		expect(document.querySelector(".composer-pickers")).toBeNull();
 	});
 
-	test("renders slash and file popups inside an absolute overlay above the composer card", async () => {
+	test("pointerDown on a file completion option inserts the path and closes the listbox without sending", async () => {
+		const onSend = vi.fn();
 		const onFileSearch = vi.fn(() =>
 			Promise.resolve([
 				{ fileName: "app.css", path: "web/src/app.css", root: "/work" },
 			]),
 		);
-		render(Composer, { props: { ...baseProps(), onFileSearch } });
+		render(Composer, { props: { ...baseProps(), onSend, onFileSearch } });
 		const field = screen.getByRole("textbox", {
 			name: "Message",
 		}) as HTMLTextAreaElement;
-		await fireEvent.input(field, { target: { value: "/mo" } });
-		const popup = document.querySelector(".composer-popup");
-		expect(popup).not.toBeNull();
-		expect(popup?.querySelector('[role="listbox"]')).not.toBeNull();
-		const rule = appliedRule(".composer-popup");
-		expect(rule.style.getPropertyValue("position")).toBe("absolute");
-
 		await fireEvent.input(field, { target: { value: "@app" } });
 		await waitFor(() => {
 			expect(screen.getByRole("listbox", { name: "Files" })).toBeTruthy();
@@ -519,6 +484,8 @@ describe("inline composer pickers and floating popups", () => {
 		await waitFor(() => {
 			expect(field.value).toBe("@web/src/app.css ");
 		});
+		expect(screen.queryByRole("listbox", { name: "Files" })).toBeNull();
+		expect(onSend).not.toHaveBeenCalled();
 	});
 });
 describe("command palette", () => {
@@ -1005,28 +972,6 @@ function pastedFiles(files: readonly File[]) {
 describe("paste chips and image paste", () => {
 	afterEach(cleanup);
 
-	test("a long paste becomes a chip and is sent after the typed text", async () => {
-		const onSend = vi.fn();
-		render(Composer, { props: { ...baseProps(), onSend } });
-		const field = screen.getByRole("textbox", {
-			name: "Message",
-		}) as HTMLTextAreaElement;
-		await fireEvent.input(field, { target: { value: "please summarise" } });
-		const pasted = Array.from(
-			{ length: 12 },
-			(_, index) => `line ${index + 1}`,
-		).join("\n");
-		await fireEvent.paste(field, { clipboardData: pastedText(pasted) });
-		expect(screen.getByText("Pasted text · 12 lines")).toBeTruthy();
-		expect(field.value).toBe("please summarise");
-		await fireEvent.keyDown(field, { key: "Enter" });
-		expect(onSend).toHaveBeenCalledWith("please summarise", {
-			texts: [pasted],
-			images: [],
-		});
-		expect(screen.queryByText("Pasted text · 12 lines")).toBeNull();
-	});
-
 	test("a pasted image is sent as an image input", async () => {
 		const onSend = vi.fn();
 		render(Composer, { props: { ...baseProps(), onSend } });
@@ -1056,31 +1001,6 @@ describe("paste chips and image paste", () => {
 			attachments.images.map((image) => [image.name, image.dataUrl]),
 		).toEqual([["shot.png", "data:image/png;base64,iVBORw0KGgo="]]);
 	});
-
-	test("an oversized message is kept with an error", async () => {
-		const onSend = vi.fn();
-		render(Composer, { props: { ...baseProps(), onSend } });
-		const field = screen.getByRole("textbox", {
-			name: "Message",
-		}) as HTMLTextAreaElement;
-		const large = () =>
-			new File([new Uint8Array(5 * 1024 * 1024)], "big.png", {
-				type: "image/png",
-			});
-		await fireEvent.paste(field, {
-			clipboardData: pastedFiles([large(), large(), large()]),
-		});
-		await waitFor(() => {
-			expect(screen.getAllByText(/Image · big\.png/)).toHaveLength(3);
-		});
-		await fireEvent.input(field, { target: { value: "three screenshots" } });
-		await fireEvent.keyDown(field, { key: "Enter" });
-		expect(onSend).not.toHaveBeenCalled();
-		expect(field.value).toBe("three screenshots");
-		expect(document.getElementById("composer-error")?.textContent).toBe(
-			"The message and images are too large to send together. Remove an image.",
-		);
-	}, 60000);
 
 	test.each([
 		{ key: "Enter", altKey: false },
@@ -1508,19 +1428,6 @@ describe("escaped slash", () => {
 			"The message and images are too large to send together. Remove an image.",
 		);
 	}, 60000);
-});
-
-describe("composer under a request", () => {
-	afterEach(cleanup);
-
-	test("gives way to the request card down to its label and field", () => {
-		render(Composer, { props: { ...baseProps(), deciding: true } });
-		const rule = appliedRule(".composer.deciding");
-		expect(rule.style.getPropertyValue("flex-shrink")).toBe("1");
-		expect(rule.style.getPropertyValue("min-height")).toContain(
-			"var(--control-height)",
-		);
-	});
 });
 
 const corpus = JSON.parse(

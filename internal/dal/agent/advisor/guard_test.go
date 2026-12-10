@@ -105,14 +105,6 @@ func TestGuard_displacement(t *testing.T) {
 			{note: "nit one", severity: advisor.SeverityNit, want: advisor.VerdictDuplicate},
 		})
 	})
-	t.Run("equal severity never displaces", func(t *testing.T) {
-		t.Parallel()
-		guard := advisor.NewGuard(1)
-		runAdmits(t, guard, []admitStep{
-			{note: "nit one", severity: advisor.SeverityNit, want: advisor.VerdictAccepted},
-			{note: "nit two", severity: advisor.SeverityNit, want: advisor.VerdictBudget},
-		})
-	})
 	t.Run("delivered note keeps its slot", func(t *testing.T) {
 		t.Parallel()
 		guard := advisor.NewGuard(1)

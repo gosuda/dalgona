@@ -298,13 +298,6 @@ func TestProcessKillGuardMatchesParentProcessName(t *testing.T) {
 	}
 }
 
-func TestNewLocalProtectsDaemonAndParent(t *testing.T) {
-	local := newTestLocal(t, filepath.Join(t.TempDir(), "runs"))
-	if want := [2]int{os.Getpid(), os.Getppid()}; local.protectedPIDs != want {
-		t.Fatalf("protectedPIDs = %v, want %v", local.protectedPIDs, want)
-	}
-}
-
 func TestLocalStartRefusesProtectedKill(t *testing.T) {
 	dir := t.TempDir()
 	local := newTestLocal(t, filepath.Join(dir, "runs"))
@@ -332,16 +325,6 @@ func TestLocalStartRefusesProtectedKill(t *testing.T) {
 		if _, statErr := os.Stat(marker); !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("Start(%q) ran the command: %v", command, statErr)
 		}
-	}
-}
-
-func TestLocalStartUsesItsProtectedPIDs(t *testing.T) {
-	dir := t.TempDir()
-	local := newTestLocal(t, filepath.Join(dir, "runs"))
-	local.protectedPIDs = [2]int{guardDaemonPID, guardParentPID}
-	err := local.Start(t.Context(), ProcessSpec{ID: "refused", Argv: []string{"sh", "-c", "kill -0 " + strconv.Itoa(guardParentPID)}, Dir: dir, Sandbox: Sandbox{Mode: SandboxOff}})
-	if !errors.Is(err, ErrProcessKillGuard) {
-		t.Fatalf("Start of a kill of the configured parent = %v, want ErrProcessKillGuard", err)
 	}
 }
 

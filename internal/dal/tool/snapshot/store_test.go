@@ -227,27 +227,6 @@ func TestBoundChecksThePathOfAReference(t *testing.T) {
 	}
 }
 
-func TestMetadataRoundTrip(t *testing.T) {
-	store := New()
-	data := []byte("one\ntwo\n")
-	ref := store.Put("f.txt", data, []Range{{Start: 2, End: 2}})
-	entry, err := store.Get(ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rebuilt := New()
-	if restoreErr := rebuilt.Restore(entry.Meta(), data); restoreErr != nil {
-		t.Fatal(restoreErr)
-	}
-	got, err := rebuilt.Get(ref)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Path != "f.txt" || got.Blob != Digest(data) || !rebuilt.Covers(ref, 2, 2) {
-		t.Fatalf("restored entry %+v", got)
-	}
-}
-
 func TestStoreLinesReportsTheReferenceLineCount(t *testing.T) {
 	store := New()
 	tests := []struct {

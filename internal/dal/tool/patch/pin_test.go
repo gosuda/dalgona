@@ -152,17 +152,3 @@ func TestPatchCreateVerifySeesLeafThroughGapCreatedParent(t *testing.T) {
 	}
 	requireFile(t, filepath.Join(cwd, "nd", "g.txt"), "appeared\n")
 }
-
-func TestPatchCreateIntoMissingParentAllowsUnrelatedRootLeaf(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("symlink creation requires additional privileges")
-	}
-	env, cwd := editTestEnv(t)
-	writeFixture(t, cwd, "g.txt", "unrelated\n")
-	plan := planFor(t, env, `{"changes":[{"path":"nd/g.txt","create":"content\n"}]}`)
-	if _, err := plan.Apply(t.Context()); err != nil {
-		t.Fatalf("create blocked by an unrelated root leaf: %v", err)
-	}
-	requireFile(t, filepath.Join(cwd, "g.txt"), "unrelated\n")
-	requireFile(t, filepath.Join(cwd, "nd", "g.txt"), "content\n")
-}

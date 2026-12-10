@@ -1,39 +1,40 @@
 import { describe, expect, test } from "vitest";
-import {
-	approvalGlyphs,
-	contextFraction,
-	effortGlyph,
-	folderGlyph,
-	queueGlyph,
-} from "#lib/band.ts";
+import { contextFraction, effortGlyph } from "#lib/band.ts";
 import type { TokenBreakdown, TokenUsage } from "#lib/types.ts";
 
-function expectGlyph(text: string | undefined, codePoint: number): void {
-	const glyphs = [...(text ?? "")];
-	expect(glyphs).toHaveLength(1);
-	expect(glyphs[0]?.codePointAt(0)).toBe(codePoint);
-}
+describe("effortGlyph", () => {
+	test("scales ranks monotonically from empty to full gauge across level counts", () => {
+		const scale = [0, 1, 2, 3].map((rank) => effortGlyph(rank, 4));
+		for (const glyph of scale) {
+			expect([...glyph]).toHaveLength(1);
+		}
+		expect(new Set(scale).size).toBe(4);
 
-describe("band glyphs", () => {
-	test("folder glyph is the md-folder_outline code point", () => {
-		expectGlyph(folderGlyph, 0xf0256);
-	});
+		for (const levels of [2, 3, 4, 5]) {
+			const glyphs = Array.from({ length: levels }, (_, rank) =>
+				effortGlyph(rank, levels),
+			);
+			const indices = glyphs.map((glyph) => scale.indexOf(glyph));
+			for (const glyph of glyphs) {
+				expect([...glyph]).toHaveLength(1);
+			}
+			expect(glyphs[0]).toBe(scale[0]);
+			expect(glyphs[levels - 1]).toBe(scale[3]);
+			for (let i = 0; i < indices.length; i += 1) {
+				const current = indices[i] ?? -1;
+				expect(current).toBeGreaterThanOrEqual(0);
+				if (i > 0) {
+					expect(current).toBeGreaterThanOrEqual(indices[i - 1] ?? 0);
+				}
+			}
+		}
 
-	test("queue glyph is the md-timer_sand code point", () => {
-		expectGlyph(queueGlyph, 0xf051f);
-	});
-
-	test("effort glyphs run from empty to full gauge over four levels", () => {
-		expectGlyph(effortGlyph(0, 4), 0xf0873);
-		expectGlyph(effortGlyph(1, 4), 0xf0875);
-		expectGlyph(effortGlyph(2, 4), 0xf029a);
-		expectGlyph(effortGlyph(3, 4), 0xf0874);
-	});
-
-	test("approval glyphs are the ask, auto and yolo code points", () => {
-		expectGlyph(approvalGlyphs.ask, 0xf0e47);
-		expectGlyph(approvalGlyphs.auto, 0xf167a);
-		expectGlyph(approvalGlyphs.yolo, 0xf0238);
+		expect(scale.indexOf(effortGlyph(1, 3))).toBeGreaterThan(0);
+		expect(scale.indexOf(effortGlyph(1, 3))).toBeLessThan(3);
+		expect(scale.indexOf(effortGlyph(1, 5))).toBeGreaterThan(0);
+		expect(scale.indexOf(effortGlyph(3, 5))).toBeLessThan(3);
+		expect(effortGlyph(-1, 4)).toBe("");
+		expect(effortGlyph(4, 4)).toBe("");
 	});
 });
 
