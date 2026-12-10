@@ -403,7 +403,8 @@ func (q *quickSelectors) pillWidget(spec pillSpec, modal bool, st selectorState,
 
 func (q *quickSelectors) drawPill(gtx layout.Context, click *widget.Clickable, spec pillSpec, open bool, look dockLook) layout.Dimensions {
 	p := look.palette
-	return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	radius := chrome.Dp(gtx, theme.RadiusControl)
+	return chrome.Clickable(gtx, click, p.Text, radius, func(gtx layout.Context) layout.Dimensions {
 		n := platform.SemanticNode{Role: platform.RoleButton, Name: spec.semanticName, Expandable: true, Expanded: open, Action: "activate"}
 		n.Add(gtx.Ops)
 		padX := chrome.Dp(gtx, theme.Space2)
@@ -420,7 +421,6 @@ func (q *quickSelectors) drawPill(gtx layout.Context, click *widget.Clickable, s
 		})
 		size := image.Pt(txt.Size.X+2*padX, max(chrome.Dp(gtx, theme.TagHeight), txt.Size.Y+2*padY))
 		box := image.Rectangle{Max: size}
-		radius := chrome.Dp(gtx, theme.RadiusControl)
 		switch {
 		case open:
 			chrome.FillRRect(gtx, p.Tone, box, radius)
@@ -430,9 +430,6 @@ func (q *quickSelectors) drawPill(gtx layout.Context, click *widget.Clickable, s
 		}
 		chrome.Cursor(gtx, box, pointer.CursorPointer)
 		chrome.Place(gtx, image.Pt(padX, (size.Y-txt.Size.Y)/2), call)
-		if gtx.Focused(click) {
-			chrome.FocusRing(gtx, p.Text, size, radius)
-		}
 		access.Add(gtx, box, n, access.Actions{Click: click})
 		return layout.Dimensions{Size: size}
 	})

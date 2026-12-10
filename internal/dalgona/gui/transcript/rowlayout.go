@@ -137,9 +137,11 @@ func (t *Transcript) lastFocus(gtx layout.Context, p *pane, area image.Rectangle
 			break
 		}
 	}
-	defer clip.Rect(area).Push(gtx.Ops).Pop()
+	box := clip.Rect(area).Push(gtx.Ops)
 	event.Op(gtx.Ops, &p.lastTag)
+	box.Pop()
 	if gtx.Focused(&p.lastTag) {
+		defer op.Offset(area.Min).Push(gtx.Ops).Pop()
 		chrome.FocusRing(gtx, t.palette.Text, area.Size(), 0)
 	}
 }
@@ -736,7 +738,8 @@ func (t *Transcript) toggleButton(gtx layout.Context, p *pane, r *row, name stri
 		p.expanded[r.id] = expanded
 		gtx.Execute(op.InvalidateCmd{})
 	}
-	return r.toggle.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	radius := chrome.Dp(gtx, theme.RadiusEdit)
+	return chrome.Clickable(gtx, &r.toggle, t.palette.Text, radius, func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(name).Add(gtx.Ops)
 		semantic.SelectedOp(expanded).Add(gtx.Ops)
@@ -750,15 +753,11 @@ func (t *Transcript) toggleButton(gtx layout.Context, p *pane, r *row, name stri
 			return chrome.PaintText(gtx, t.env.Shaper, caption(t.palette.Text), mark+name)
 		})
 		call := macro.Stop()
-		radius := chrome.Dp(gtx, theme.RadiusEdit)
 		if r.toggle.Hovered() {
 			chrome.FillRRect(gtx, t.palette.Tone, image.Rectangle{Max: dims.Size}, radius)
 		}
 		call.Add(gtx.Ops)
 		chrome.Cursor(gtx, image.Rectangle{Max: dims.Size}, pointer.CursorPointer)
-		if gtx.Focused(&r.toggle) {
-			chrome.FocusRing(gtx, t.palette.Text, dims.Size, radius)
-		}
 		access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{Role: platform.RoleButton, Name: name, Selected: expanded, Action: "toggle"}, access.Actions{Click: &r.toggle})
 		return dims
 	})

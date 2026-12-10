@@ -237,7 +237,9 @@ func (h *harness) tab(v *state.View, mods key.Modifiers) {
 	h.frame(v)
 }
 
-func (h *harness) animating() bool { return h.woke && !h.wake.After(h.now) }
+func (h *harness) animating() bool {
+	return h.woke && !h.wake.Before(h.now) && !h.wake.After(h.now.Add(breathFrameInterval))
+}
 
 func (h *harness) focused(tag event.Tag) bool { return h.router.Source().Focused(tag) }
 

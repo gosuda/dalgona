@@ -132,6 +132,7 @@ func (s *Shell) OpenPalette(query string) {
 
 func (s *Shell) openPalette(query string, opener event.Tag) {
 	s.menu.open, s.apps.open, s.band.folderOpen = false, false, false
+	s.focus.cancelRestore()
 	ed := s.palette.ensureEditor()
 	if ed != nil {
 		_ = ed.SetDraft(textinput.Draft{Text: query, Selection: textinput.Range{Start: len(query), End: len(query)}})

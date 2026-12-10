@@ -86,7 +86,7 @@ func (b button) layout(gtx layout.Context, ps paints) layout.Dimensions {
 	if disabled {
 		gtx = gtx.Disabled()
 	}
-	return b.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return chrome.Clickable(gtx, b.click, ps.palette.Text, chrome.Dp(gtx, theme.RadiusDecision), func(gtx layout.Context) layout.Dimensions {
 		n := platform.SemanticNode{Role: platform.RoleButton, Name: b.label, Description: b.key.about, Reason: b.reason, Disabled: disabled, Action: "activate"}
 		n.Add(gtx.Ops)
 		hovered := !disabled && b.click.Hovered()
@@ -115,7 +115,7 @@ func (b button) face(gtx layout.Context, ps paints, lk chrome.ButtonLook, disabl
 		keyAt.X = labelAt.X + labelDims.Size.X + gap
 	}
 	chrome.PaintButtonBox(gtx, chrome.ButtonBox{
-		Click: b.click, Look: lk, Palette: ps.palette,
+		Click: b.click, Look: lk,
 		Size: size, Radius: chrome.Dp(gtx, theme.RadiusDecision), Disabled: disabled, Still: ps.still,
 	}, func(gtx layout.Context) {
 		if b.variant == variantQuiet {

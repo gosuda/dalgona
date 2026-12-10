@@ -261,7 +261,8 @@ Responsive drops and textual icon names MUST follow the design contract.
 ## C06: Product mark
 
 The mark MUST use the committed product assets and registered size variants.
-Its semantic description and brand colors MUST follow [native design](native-design.md#v14-product-marks-and-assets).
+Its semantic description, brand colors, and three static zero-FPS candy states paired with plain status words MUST follow [native design](native-design.md#v14-product-marks-and-assets).
+The header status band MUST render the mark at 24 logical pixels or larger.
 A decorative mark MUST NOT create an extra keyboard stop.
 
 ## C07: Notice stack
@@ -547,6 +548,7 @@ Status: `internal/dalgona/gui/composer` exports `KeywordSpans` and `KeywordWords
 User messages MUST underline every valid server-reported keyword range.
 They MUST also list keyword words on a `Keywords:` line.
 The composer MUST show draft keywords as words on the same label.
+The composer keyword line MUST reserve constant single-line height so keyword detection causes no vertical composer shift.
 The client MUST use the protocol's byte-offset definition.
 It MUST validate bounds, ordering, source revision, and UTF-8 scalar boundaries before converting ranges into Gio rune offsets.
 A valid semantic span MAY end inside a grapheme when its endpoint remains a scalar boundary.
@@ -724,6 +726,7 @@ When a thread has no file changes, `/changes` MUST display `No changed files in 
 Open full text MUST open the complete selected row or tool group.
 Ctrl+O from the composer or transcript MUST open the latest finished row.
 The viewer MUST retain its opener and restore focus on Escape or Close.
+An open review viewer MUST NOT steal keyboard focus from unrelated controls on subsequent frames.
 It MUST provide text selection, copy, search, and export for its full logical document.
 Large content MUST remain demand-paged and bounded in memory.
 
@@ -753,6 +756,7 @@ Every state MUST retain an explicit Close or Cancel action.
 Busy controls MUST expose progress and reject duplicate activation.
 
 Closing MUST return focus to the usable opener, otherwise the composer or transcript.
+Dismissing a command palette or command panel MUST restore composer focus on the next frame without waiting for extra input.
 Focus restoration MUST preserve scroll position.
 Each operation MUST declare whether closing cancels work or merely stops observing it.
 A closed panel's result MUST NOT mutate a newly opened panel.
@@ -763,11 +767,12 @@ A failed flow MUST keep the protected field for an explicit fresh start.
 
 ## C21: Thread panel routing
 
-Status: `internal/dalgona/gui/panel` resolves the target from the route. It refuses new, compact, fork, tree, and revert while a turn runs. The refusal offers Interrupt for that exact turn and Close. It keeps panel errors out of the notice stack.
+Status: `internal/dalgona/gui/panel` resolves the target from the route. It refuses compact, fork, tree, and revert while a turn runs and allows `/new` mid-turn. The refusal offers Interrupt for that exact turn and Close. It keeps panel errors out of the notice stack.
 
 Thread actions MUST resolve their target when invoked and preserve that identity during the operation.
 Changing the open thread MUST NOT redirect a pending action to another thread.
-While a turn runs, new, compact, fork, tree, and revert MUST refuse entry.
+While a turn runs, compact, fork, tree, and revert MUST refuse entry.
+Starting a new thread through `/new`, `Cmd/Ctrl+N`, or the application menu MUST remain available while a turn runs.
 The refusal MUST explain the running turn and offer Interrupt and Close.
 Interrupt MUST target that exact turn.
 The requested action MUST require a new explicit invocation after interruption completes.
@@ -1282,6 +1287,8 @@ The terminal panel MUST bind `(EndpointID, threadId)` for its invoking thread.
 It MUST provide a real terminal attached to that thread's runner through the owning endpoint session.
 It MUST use `dalgona/terminal/open`, `attach`, `read`, `write`, `resize`, `close`, and `detach` on that connection.
 The panel MUST show the endpoint, target shell, workspace root, and sandbox state before launch.
+Starting a terminal MUST acquire workspace access and open the terminal session in one user action.
+Browsing running terminals MUST remain available without starting a new process.
 After open or attach, the panel MUST show the applied shell and the applied sandbox mode from the `launch` result.
 The panel MUST refuse a result that does not report both values.
 Panel, attachment, writer-lease, and checkpoint keys MUST include `EndpointID`.
@@ -1297,6 +1304,7 @@ Ctrl+Tab MUST move focus from the viewport to the next control in the panel.
 Ctrl+Shift+Tab MUST move focus from the viewport to the previous control in the panel.
 The terminal MUST NOT send Ctrl+Tab or Ctrl+Shift+Tab to the terminal program.
 It MUST support text selection, copy, paste, scrollback, resize, and reported exit state.
+Wheel and trackpad scroll deltas MUST accumulate proportionally to terminal row height instead of fixed line jumps.
 Composer interrupt shortcuts MUST NOT intercept terminal escape sequences.
 Paste MUST preserve bracketed-paste behavior when the terminal requests it.
 Terminal control sequences MUST NOT silently authorize clipboard writes or arbitrary external URL activation.

@@ -88,7 +88,11 @@ func (b button) width(gtx layout.Context, shaper *text.Shaper, p theme.Palette) 
 }
 
 func drawButton(gtx layout.Context, shaper *text.Shaper, p theme.Palette, b button) layout.Dimensions {
-	dims := b.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	radius := b.radius
+	if radius == 0 {
+		radius = theme.RadiusControl
+	}
+	dims := chrome.Clickable(gtx, b.click, p.Text, chrome.Dp(gtx, radius), func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(b.label).Add(gtx.Ops)
 		semantic.EnabledOp(!b.off()).Add(gtx.Ops)

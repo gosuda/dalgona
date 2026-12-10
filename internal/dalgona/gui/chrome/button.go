@@ -19,7 +19,7 @@ import (
 
 const (
 	pointHoverAlpha   uint8 = 0x14
-	inlineKeycapAlpha uint8 = 0x55
+	inlineKeycapAlpha uint8 = 0xd8
 )
 
 type ButtonKind uint8
@@ -90,7 +90,6 @@ func applyButtonHover(look *ButtonLook, kind ButtonKind, p theme.Palette, hue th
 type ButtonBox struct {
 	Click    *widget.Clickable
 	Look     ButtonLook
-	Palette  theme.Palette
 	Size     image.Point
 	Radius   int
 	Disabled bool
@@ -115,9 +114,6 @@ func PaintButtonBox(gtx layout.Context, box ButtonBox, content func(gtx layout.C
 		}
 		content(gtx)
 	})
-	if box.Click != nil && gtx.Focused(box.Click) {
-		FocusRing(gtx, box.Palette.Text, box.Size, box.Radius)
-	}
 }
 
 type TextButton struct {
@@ -167,7 +163,7 @@ func TextButtonFace(gtx layout.Context, shaper *text.Shaper, spec TextButton) la
 	})
 	size := image.Pt(max(spec.MinWidth, dims.Size.X+2*pad), max(Dp(gtx, heightDp), dims.Size.Y))
 	PaintButtonBox(gtx, ButtonBox{
-		Click: spec.Click, Look: look, Palette: spec.Palette,
+		Click: spec.Click, Look: look,
 		Size: size, Radius: Dp(gtx, radiusDp), Disabled: spec.Disabled, Still: spec.Still,
 	}, func(gtx layout.Context) {
 		Place(gtx, image.Pt(pad, (size.Y-dims.Size.Y)/2), call)

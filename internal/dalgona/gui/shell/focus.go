@@ -6,6 +6,7 @@ import (
 	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/layout"
+	"gioui.org/op"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 )
@@ -47,23 +48,44 @@ func (t *focusTrack) restore(opener event.Tag) {
 	t.pending, t.opener, t.restoring = nil, opener, true
 }
 
+func (t *focusTrack) cancelRestore() {
+	t.opener, t.restoring = nil, false
+}
+
 func (t *focusTrack) usable(tag event.Tag) bool {
 	return tag != nil && t.seen[tag]
 }
 
-func (t *focusTrack) end(gtx layout.Context, fallback event.Tag) {
-	lost := t.focusedLast != nil && !t.seen[t.focusedLast] && gtx.Focused(t.focusedLast)
-	if lost && fallback != nil {
-		gtx.Execute(key.FocusCmd{Tag: fallback})
-	}
-	t.focusedLast = t.focusedNow
-	if t.restoring {
-		target := fallback
-		if t.usable(t.opener) {
-			target = t.opener
+func (t *focusTrack) end(gtx layout.Context, fallback event.Tag, modal bool) {
+	if !modal {
+		if t.focusedLast != nil && !t.seen[t.focusedLast] && gtx.Focused(t.focusedLast) && fallback != nil {
+			gtx.Execute(key.FocusCmd{Tag: fallback})
 		}
-		t.request(target)
+		t.focusedLast = t.focusedNow
 	}
+	if t.restoring {
+		t.applyRestore(gtx, fallback, modal)
+	}
+	if t.pending != nil {
+		gtx.Execute(op.InvalidateCmd{})
+	}
+}
+
+func (t *focusTrack) applyRestore(gtx layout.Context, fallback event.Tag, modal bool) {
+	target := fallback
+	if t.usable(t.opener) {
+		target = t.opener
+	}
+	t.restoring, t.opener = false, nil
+	if target == nil {
+		return
+	}
+	if !modal && t.usable(target) {
+		gtx.Execute(key.FocusCmd{Tag: target})
+		t.pending = nil
+		return
+	}
+	t.pending = target
 }
 
 type channels struct {

@@ -103,16 +103,13 @@ func (t *Transcript) paintRailMarker(gtx layout.Context, env shell.Env, p *pane,
 	mgtx.Constraints = layout.Exact(d.size)
 	name := "Jump to turn " + strconv.Itoa(d.turn.index) + ": " + d.turn.preview
 	draw := func(gtx layout.Context) layout.Dimensions {
-		return m.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.Clickable(gtx, &m.click, t.palette.Text, chrome.Dp(gtx, theme.RadiusEdit), func(gtx layout.Context) layout.Dimensions {
 			semantic.Button.Add(gtx.Ops)
 			semantic.LabelOp(name).Add(gtx.Ops)
 			semantic.SelectedOp(d.active).Add(gtx.Ops)
 			t.paintRailTick(gtx, d.size, d.active, m.click.Hovered())
 			bounds := image.Rectangle{Max: d.size}
 			chrome.Cursor(gtx, bounds, pointer.CursorPointer)
-			if gtx.Focused(&m.click) {
-				chrome.FocusRing(gtx, t.palette.Text, d.size, chrome.Dp(gtx, theme.RadiusEdit))
-			}
 			access.Add(gtx, bounds, platform.SemanticNode{Role: platform.RoleButton, Name: name, Selected: d.active, Action: "activate"}, access.Actions{Click: &m.click})
 			return layout.Dimensions{Size: d.size}
 		})

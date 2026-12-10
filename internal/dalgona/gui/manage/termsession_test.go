@@ -25,7 +25,7 @@ func secondWindowTerminal(t *testing.T, r *rig) *Terminal {
 	})
 	p.Opened(shell.Route{Panel: "terminal", Thread: remoteThread})
 	r.frame(p)
-	r.openWorkspace(p, &p.work, "Open workspace for a terminal", func() bool { return p.phase == grantOpen })
+	r.openWorkspace(p, &p.work, "Browse running terminals", func() bool { return p.phase == grantOpen })
 	return p
 }
 

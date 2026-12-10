@@ -406,6 +406,7 @@ The adapter MUST replace byte-count approximations that clip Hangul or mixed-scr
 All supported diagrams MUST fit their declared bounds without losing labels, edges, or arrowheads.
 
 Source inspection MUST remain a secondary view of a successfully rendered figure.
+A figure awaiting compilation MUST reserve vertical height and suppress raw source rows until rendering completes, fails, or the user opens source view.
 A failure MUST show its cause, source location when known, Retry, and intact source.
 Retry MUST follow the worker restart policy in D11.
 
@@ -437,7 +438,8 @@ The renderer font manifest hashes the math face and each weight of the prose, co
 Each fixture checks the labels, the edge counts, the bounds, and the paint of two themes.
 `testdata/engine-inventory.txt` lists each element, attribute, style property, at-rule, and filter primitive that the engines emit for the fixture corpus.
 A test fails when an engine emits a feature that the inventory does not list. It also fails when no fixture emits a listed feature, or when the decoder refuses a fixture.
-A `gui` build draws the display list through `Canvas`.
+A `gui` build draws the display list through `Canvas`, which caches its recorded Gio call operation across unchanged scale, list, shaper, and face inputs.
+`internal/dalgona/gui/transcript` reserves vertical height from SVG dimensions or a fixed default while a figure compiles and retains prior height across re-renders.
 `internal/dalgona/gui/transcript` gives each figure a language label and the Copy image, Zoom in, Zoom out, and Fit buttons.
 Copy image rasterizes the display list to PNG and sends it through the clipboard image job of the renderer child. A PNG of more than 5 MiB fails with a visible notice.
 Each Zoom in step doubles the figure scale, to at most eight times the fitted scale.

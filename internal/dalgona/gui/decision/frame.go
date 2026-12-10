@@ -91,7 +91,7 @@ func (d *Dock) title(gtx layout.Context, ps paints, f frame, kicker string) layo
 		st.Size, st.Leading, st.Tracking = theme.SizeHeading, theme.LeadingQuestion, theme.TrackingTitle
 	}
 	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, ps.shaper, st, heading) })
-	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 	event.Op(gtx.Ops, &c.title)
 	for {
 		if _, ok := gtx.Event(key.FocusFilter{Target: &c.title}); !ok {
@@ -106,6 +106,7 @@ func (d *Dock) title(gtx layout.Context, ps paints, f frame, kicker string) layo
 		d.wantFocus = false
 	}
 	call.Add(gtx.Ops)
+	area.Pop()
 	if gtx.Focused(&c.title) {
 		chrome.FocusRing(gtx, ps.palette.Text, dims.Size, chrome.Dp(gtx, theme.RadiusEdit))
 	}

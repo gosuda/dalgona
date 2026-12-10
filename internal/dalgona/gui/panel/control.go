@@ -61,7 +61,7 @@ func (b *Button) Layout(gtx layout.Context, f *Frame, env shell.Env, label strin
 	if !inactive {
 		f.Focusable(&b.Clickable)
 	}
-	dims := b.Clickable.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := chrome.Clickable(gtx, &b.Clickable, env.Theme.Palette().Text, chrome.Dp(gtx, theme.RadiusControl), func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(shown).Add(gtx.Ops)
 		semantic.EnabledOp(!inactive).Add(gtx.Ops)
@@ -116,7 +116,7 @@ func (c *Choice) mark(gtx layout.Context, f *Frame, env shell.Env, o Option, cla
 	if !o.Disabled {
 		f.Focusable(&c.Clickable)
 	}
-	dims := c.Clickable.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := chrome.Clickable(gtx, &c.Clickable, env.Theme.Palette().Text, chrome.Dp(gtx, theme.RadiusTag), func(gtx layout.Context) layout.Dimensions {
 		class.Add(gtx.Ops)
 		semantic.LabelOp(optionName(o)).Add(gtx.Ops)
 		semantic.SelectedOp(o.Selected).Add(gtx.Ops)
@@ -173,9 +173,6 @@ func (c *Choice) row(gtx layout.Context, env shell.Env, o Option, class semantic
 		c.drawMark(gtx, p, image.Pt(0, pad+(min(dims.Size.Y, markSize*2)-markSize)/2), markShape{size: markSize, filled: o.Selected, round: class == semantic.RadioButton})
 	}
 	chrome.Place(gtx, image.Pt(column, pad), call)
-	if gtx.Focused(&c.Clickable) {
-		chrome.FocusRing(gtx, p.Text, size, radius)
-	}
 	return layout.Dimensions{Size: size}
 }
 

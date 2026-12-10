@@ -26,11 +26,19 @@ type Faces struct {
 }
 
 type Canvas struct {
-	List   *List
-	Shaper *text.Shaper
-	Faces  Faces
-	Zoom   float32
-	images []paint.ImageOp
+	List        *List
+	Shaper      *text.Shaper
+	Faces       Faces
+	Zoom        float32
+	images      []paint.ImageOp
+	cacheOps    op.Ops
+	cacheCall   op.CallOp
+	cacheFactor float32
+	cacheList   *List
+	cacheShaper *text.Shaper
+	cacheFaces  Faces
+	cacheValid  bool
+	cacheBuilds int
 }
 
 func NewCanvas(l *List, shaper *text.Shaper, faces Faces) *Canvas {
@@ -45,8 +53,20 @@ func NewCanvas(l *List, shaper *text.Shaper, faces Faces) *Canvas {
 func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 	factor := gtx.Metric.PxPerDp * c.Zoom
 	size := image.Pt(int(c.List.Width*factor+0.5), int(c.List.Height*factor+0.5))
-	defer clip.Rect{Max: size}.Push(gtx.Ops).Pop()
-	defer op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(factor, factor))).Push(gtx.Ops).Pop()
+	if !c.cacheValid || c.cacheFactor != factor || c.cacheList != c.List || c.cacheShaper != c.Shaper || c.cacheFaces != c.Faces {
+		c.recordCache(gtx, factor, size)
+	}
+	c.cacheCall.Add(gtx.Ops)
+	return layout.Dimensions{Size: size}
+}
+
+func (c *Canvas) recordCache(gtx layout.Context, factor float32, size image.Point) {
+	c.cacheOps.Reset()
+	rec := gtx
+	rec.Ops = &c.cacheOps
+	macro := op.Record(&c.cacheOps)
+	clipStack := clip.Rect{Max: size}.Push(&c.cacheOps)
+	scaleStack := op.Affine(f32.Affine2D{}.Scale(f32.Point{}, f32.Pt(factor, factor))).Push(&c.cacheOps)
 	var stack []func()
 	for _, o := range c.List.Ops {
 		if o.Kind == OpPop {
@@ -56,14 +76,18 @@ func (c *Canvas) Layout(gtx layout.Context) layout.Dimensions {
 			}
 			continue
 		}
-		if pop := c.op(gtx, o); pop != nil {
+		if pop := c.op(rec, o); pop != nil {
 			stack = append(stack, pop)
 		}
 	}
 	for i := len(stack) - 1; i >= 0; i-- {
 		stack[i]()
 	}
-	return layout.Dimensions{Size: size}
+	scaleStack.Pop()
+	clipStack.Pop()
+	c.cacheCall = macro.Stop()
+	c.cacheFactor, c.cacheList, c.cacheShaper, c.cacheFaces, c.cacheValid = factor, c.List, c.Shaper, c.Faces, true
+	c.cacheBuilds++
 }
 
 func gioAffine(m Affine) f32.Affine2D { return f32.NewAffine2D(m.A, m.C, m.E, m.B, m.D, m.F) }

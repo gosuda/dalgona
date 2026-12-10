@@ -332,7 +332,7 @@ func (d *Dock) option(gtx layout.Context, ps paints, row choiceRow) layout.Dimen
 	if row.first {
 		about = "Recommended. " + about
 	}
-	return row.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return chrome.Clickable(gtx, row.click, ps.palette.Text, chrome.Dp(gtx, theme.RadiusTag), func(gtx layout.Context) layout.Dimensions {
 		n := platform.SemanticNode{ID: platform.NodeID(access.Path("option", row.source)), Role: row.role, Name: row.label, Description: about, Checked: row.picked, Disabled: !row.editable, Action: "select"}
 		n.Add(gtx.Ops)
 		dims := d.optionFace(gtx, ps, row)
@@ -367,9 +367,6 @@ func (d *Dock) optionFace(gtx layout.Context, ps paints, row choiceRow) layout.D
 	chrome.StrokeRRect(gtx, p.Line, bounds, radius, chrome.Dp(gtx, theme.BorderWidth))
 	optionMark(gtx, p, image.Pt(padI+(markColumn-chrome.Dp(gtx, theme.OptionMarkSize))/2, padB+chrome.Dp(gtx, theme.Space1)), row)
 	chrome.Place(gtx, image.Pt(padI+markColumn+gap, padB), textCall)
-	if gtx.Focused(row.click) {
-		chrome.FocusRing(gtx, p.Text, size, radius)
-	}
 	return layout.Dimensions{Size: size}
 }
 

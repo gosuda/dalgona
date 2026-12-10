@@ -235,6 +235,7 @@ Quiet controls MUST have no fill or edge at rest.
 Destructive controls MUST use a failed-text label and edge.
 Disabled controls MUST use `tone`, `line`, and `dim`.
 Every focusable control MUST draw the registered focus ring.
+The client MUST paint each focus ring outside its control clip boundary so focus outlines never clip.
 
 Shared native chrome MUST render through `internal/dalgona/gui/chrome`.
 Elevated cards MUST pair the `surface` fill and `line` hairline border with a top highlight edge when high contrast is inactive.
@@ -246,6 +247,7 @@ High-frequency list rows, disabled controls, and reduced-motion views MUST NOT a
 Prose, titles, labels, and captions MUST apply their V05 optical tracking tokens.
 Monospace code MUST keep zero tracking.
 Visible keyboard hints MUST use the shared keycap treatment.
+Inline keycap borders inside filled buttons MUST reach at least 3:1 contrast against their button ground.
 Overflowing native scroll containers MUST show a thin draggable scrollbar with zero idle frames.
 Scrollbars MUST use `line` at rest and `strong` when hovered or dragged.
 Interactive controls MUST emit native pointer cursors: pointer hand on buttons and rows, text beam on editors, and column resize on dividers.
@@ -317,6 +319,7 @@ An icon MUST have a textual accessible name containing its current value.
 ## V09: Motion and formatting
 
 The dot MUST use a 1.8-second cycle with an opacity floor of 0.4.
+Its redraw interval MUST throttle to 40 ms while active and emit zero frames once settled.
 The elapsed counter MUST update once each second while motion is allowed.
 Finished rows MUST NOT tick.
 Reduced motion MUST stop the dot and the elapsed timer.
@@ -419,6 +422,12 @@ The [verification contract](native-verification.md) defines the assistive-techno
 
 The client MUST use [dalgona.svg](../../../assets/brand/dalgona.svg) at 24 logical pixels and above.
 It MUST use [dalgona-small.svg](../../../assets/brand/dalgona-small.svg) below that size.
+The header band and empty workspace MUST render the mark at 24 logical pixels or larger as a static zero-FPS three-state vector.
+The three states MUST be `intact`, `hairline-crack`, and `stamped-clean`.
+Each state MUST pair with a plain status word (`Ready`, `High context · 85%+`, `Stuck · 3 fails`, or `Verified`).
+Three consecutive failed turns or context usage at 85 percent or above MUST select `hairline-crack`.
+An idle thread whose latest turn completed without error below 85 percent context MUST select `stamped-clean`.
+All other states MUST select `intact`.
 The candy face MUST retain `#DA702C`.
 Its rim MUST retain `#9D4310`.
 Its registered highlight MUST retain `#FFFCF0` at 45 percent opacity.
@@ -441,6 +450,7 @@ The [protocol contract](native-protocol.md) defines ordering and cancellation.
 A frame MUST layout visible content and the bounded overscan required by [native documents](native-documents.md).
 It MUST NOT reparse the whole transcript after each token.
 Unchanged text shaping and completed document blocks MUST be reused.
+Completed figure display lists MUST cache their recorded Gio call operations across unchanged frames.
 An idle window MUST stop requesting animation frames.
 Native resource failures MUST produce a readable error without replacing content with an empty surface.
 

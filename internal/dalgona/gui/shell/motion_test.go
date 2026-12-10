@@ -78,3 +78,20 @@ func TestAnInactiveWindowKeepsOnlyTheOncePerSecondElapsedTick(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkingTagThrottlesBreathToFortyMilliseconds(t *testing.T) {
+	running := state.TurnView{ID: "t1", Status: "inProgress", StartedAt: 1_799_999_990}
+	h, v := motionHarness(t, true, running, "t1")
+	for i := range 3 {
+		h.frame(v)
+		want := h.now.Add(breathFrameInterval)
+		if !h.woke || !h.wake.Equal(want) {
+			t.Fatalf("frame %d scheduled woke=%v at %v, want throttled %v (%v)", i, h.woke, h.wake, want, breathFrameInterval)
+		}
+	}
+	idle, iv := motionHarness(t, true, state.TurnView{ID: "t1", Status: "completed"}, "")
+	idle.frame(iv)
+	if idle.woke {
+		t.Fatalf("settled idle thread requested wakeup at %v, want 0 idle FPS", idle.wake)
+	}
+}

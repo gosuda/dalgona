@@ -453,7 +453,7 @@ func (c *changesPanel) layoutFileRow(gtx layout.Context, s *scene, idx int, item
 	click := &c.fileClicks[idx]
 	selected := idx == c.selected
 	s.frame.Focusable(click)
-	dims := click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := chrome.Clickable(gtx, click, s.env.Theme.Palette().Text, chrome.Dp(gtx, theme.RadiusTag), func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(item.path).Add(gtx.Ops)
 		semantic.SelectedOp(selected).Add(gtx.Ops)
@@ -486,9 +486,6 @@ func paintFileRow(gtx layout.Context, s *scene, click *widget.Clickable, item fi
 		chrome.RowHover(gtx, p, box, radius, false)
 	}
 	chrome.Place(gtx, image.Pt(padX, (size.Y-contentDims.Size.Y)/2), call)
-	if gtx.Focused(click) {
-		chrome.FocusRing(gtx, p.Text, size, radius)
-	}
 	return layout.Dimensions{Size: size}
 }
 

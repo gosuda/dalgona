@@ -21,6 +21,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -36,7 +37,7 @@ const (
 	chooseModel   = "Choose a model"
 	statusRoute   = "status"
 	modelRoute    = "model"
-	markBandSize  = 20
+	markBandSize  = 24
 	bandItemCount = 8
 )
 
@@ -73,6 +74,7 @@ type bandItem struct {
 	label  string
 	count  string
 	detail string
+	candy  CandyState
 }
 
 type bandValues struct {
@@ -101,7 +103,14 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	add(folderItem(tv.Thread.Cwd))
 	add(bandItem{id: bandQueue, glyph: glyphQueue, label: queueLabel(queued), count: fmt.Sprint(queued), detail: queueLabel(queued)}, queued > 0)
 	add(contextItem(tv.Usage))
-	add(bandItem{id: bandMark, label: markDescription, detail: "mark dalgona"}, true)
+	candy, candyWord := CandyStatusFor(tv)
+	add(bandItem{
+		id:     bandMark,
+		label:  markDescription,
+		count:  candyWord,
+		detail: "mark dalgona · " + candy.String() + " · " + candyWord,
+		candy:  candy,
+	}, true)
 	return b
 }
 
@@ -182,6 +191,7 @@ type band struct {
 	modelTip     chrome.Tooltip
 	items        [bandItemCount]widget.Clickable
 	tips         [bandItemCount]chrome.Tooltip
+	marks        [3]*figure.Canvas
 	folderOpen   bool
 	folderCopy   widget.Clickable
 	folderStatus widget.Clickable
@@ -289,24 +299,22 @@ func (b *band) itemWidget(s *Shell, name theme.Name, values bandValues, it bandI
 func (b *band) layoutBandButton(gtx layout.Context, shaper *text.Shaper, name theme.Name, it bandItem, active bool) layout.Dimensions {
 	p := name.Palette()
 	click := &b.items[it.id]
-	return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	radius := chrome.Dp(gtx, theme.RadiusTag)
+	return chrome.Clickable(gtx, click, p.Text, radius, func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(it.label).Add(gtx.Ops)
-		semantic.DescriptionOp(bandNames[it.id]).Add(gtx.Ops)
+		desc := bandItemDescription(it)
+		semantic.DescriptionOp(desc).Add(gtx.Ops)
 		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-			return bandItemContent(gtx, shaper, name, it)
+			return b.itemContent(gtx, shaper, name, it)
 		})
 		box := image.Rectangle{Max: dims.Size}
 		chrome.Cursor(gtx, box, pointer.CursorPointer)
-		radius := chrome.Dp(gtx, theme.RadiusTag)
 		if click.Hovered() || active {
 			chrome.RowHover(gtx, p, box, radius, false)
 		}
 		call.Add(gtx.Ops)
-		access.Add(gtx, box, platform.SemanticNode{ID: platform.NodeID("status-" + bandNames[it.id]), Role: platform.RoleButton, Name: it.label, Description: bandNames[it.id], Action: "activate"}, access.Actions{Click: click})
-		if gtx.Focused(click) {
-			chrome.FocusRing(gtx, p.Text, dims.Size, radius)
-		}
+		access.Add(gtx, box, platform.SemanticNode{ID: platform.NodeID("status-" + bandNames[it.id]), Role: platform.RoleButton, Name: it.label, Description: desc, Action: "activate"}, access.Actions{Click: click})
 		return dims
 	})
 }
@@ -360,13 +368,40 @@ func bandTooltip(it bandItem) string {
 	if it.id == bandFolder && strings.HasPrefix(it.detail, "folder ") {
 		return strings.TrimPrefix(it.detail, "folder ")
 	}
+	if it.id == bandMark && it.count != "" {
+		return it.count + " · " + it.label
+	}
 	return it.label
 }
 
-func bandItemContent(gtx layout.Context, shaper *text.Shaper, name theme.Name, it bandItem) layout.Dimensions {
+func bandItemDescription(it bandItem) string {
+	if it.id == bandMark && it.count != "" {
+		return bandNames[it.id] + " · " + it.candy.String() + " · " + it.count
+	}
+	return bandNames[it.id]
+}
+
+func (b *band) itemContent(gtx layout.Context, shaper *text.Shaper, name theme.Name, it bandItem) layout.Dimensions {
 	p := name.Palette()
 	if it.id == bandMark {
-		return drawMark(gtx, shaper, name, Mark{Size: markBandSize, Decorative: true})
+		ink := p.Dim
+		switch it.candy {
+		case CandyHairlineCrack:
+			ink = p.WarningText
+		case CandyStampedClean:
+			ink = p.AddedText
+		case CandyIntact:
+		}
+		status := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: ink, MaxLines: 1}
+		parts := []layout.Widget{
+			func(gtx layout.Context) layout.Dimensions {
+				return drawMark(gtx, shaper, name, Mark{Size: markBandSize, State: it.candy, Decorative: true}, &b.marks[it.candy])
+			},
+		}
+		if it.count != "" {
+			parts = append(parts, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, shaper, status, it.count) })
+		}
+		return row(gtx, theme.Space1, parts...)
 	}
 	icon := chrome.TextStyle{Face: platform.IconFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingTight, Color: p.Dim, MaxLines: 1}
 	count := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: p.Dim, MaxLines: 1}

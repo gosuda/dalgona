@@ -125,7 +125,7 @@ func TestApplicationMenuSendsTheIdleOnlyDestinationsToThePanelGuardWithTheRunnin
 	h.settle(v)
 	h.click(v, "Thread 0")
 	for _, d := range []struct{ label, panel string }{
-		{"New thread", "new"}, {"Compact context", "compact"}, {"Fork at a turn", "fork"}, {"Branches", "tree"}, {"Rewind", "revert"},
+		{"Compact context", "compact"}, {"Fork at a turn", "fork"}, {"Branches", "tree"}, {"Rewind", "revert"},
 	} {
 		h.click(v, appMenuLabel)
 		if n, ok := h.button(d.label); !ok || n.Desc.Disabled {
@@ -152,14 +152,14 @@ func clickStart(h *harness, v *state.View, description string) {
 	h.t.Fatalf("no %q button described %q among %v", startLabel, description, h.labels())
 }
 
-func TestEveryStartThreadButtonNamesTheRunningThreadForThePanelGuard(t *testing.T) {
+func TestEveryStartThreadButtonTargetsItsEndpointEvenWhileATurnRuns(t *testing.T) {
 	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
 	for _, c := range []struct {
 		name, button, turn string
 		want               state.ThreadKey
 	}{
-		{"sidebar while a turn runs", "", "turn-1", key0},
-		{"another lane while a turn runs", "on lab", "turn-1", key0},
+		{"sidebar while a turn runs", "", "turn-1", state.ThreadKey{Endpoint: local}},
+		{"another lane while a turn runs", "on lab", "turn-1", state.ThreadKey{Endpoint: remote}},
 		{"sidebar while idle", "", "", state.ThreadKey{Endpoint: local}},
 		{"another lane while idle", "on lab", "", state.ThreadKey{Endpoint: remote}},
 	} {
