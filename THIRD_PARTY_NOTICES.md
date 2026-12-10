@@ -2000,7 +2000,7 @@ authorization of the copyright holder.
 ```
 ## Chroma (MIT)
 
-The native desktop client links `github.com/alecthomas/chroma/v2` v2.27.0 for syntax highlighting in `internal/dalgona/gui/document/code` and `internal/dalgona/gui/figure`.
+The native desktop client links `github.com/alecthomas/chroma/v3` v3.1.0 for syntax highlighting in `internal/dalgona/gui/document/code` and `internal/dalgona/gui/figure`.
 
 ```text
 Copyright (C) 2017 Alec Thomas
