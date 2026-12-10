@@ -277,6 +277,7 @@ func (m *model) sendSteer(text string, items []rpc.InputItem) tea.Cmd {
 func (m *model) acceptComposer() {
 	m.input.composer.SetValue("")
 	m.input.history.rewind()
+	m.clearWorkspaceDraft()
 }
 
 func (m *model) promptStart(items []rpc.InputItem) rpc.TurnStartParams {
@@ -429,6 +430,9 @@ func (m *model) applyResult(msg resultMsg) tea.Cmd {
 		return cmd
 	}
 	if cmd, handled := m.applyPreludeResult(msg); handled {
+		return cmd
+	}
+	if cmd, handled := m.applyHumaneResult(msg); handled {
 		return cmd
 	}
 	if msg.err != nil {
@@ -781,6 +785,7 @@ func (m *model) applyKeywords(value any) tea.Cmd {
 		return nil
 	}
 	m.input.keywords = *keywords
+	m.refreshKeywordsPanel()
 	return nil
 }
 
@@ -838,6 +843,7 @@ func (m *model) adoptResumed(response *resumedThread) {
 	m.setState(threadState(response.Thread.Status))
 	m.live.items = nil
 	m.live.byID = nil
+	m.restoreWorkspaceDraft()
 }
 
 func (m *model) replayResumed(response *resumedThread, held []notificationMsg) tea.Cmd {
@@ -953,6 +959,7 @@ func (m *model) applyNewThread(value any) tea.Cmd {
 	m.setState(stateIdle)
 	m.out.loads++
 	m.commit(threadKey(m.thread.id, m.out.loads), []string{"started " + m.thread.title})
+	m.restoreWorkspaceDraft()
 	return nil
 }
 
@@ -1046,9 +1053,10 @@ func (m *model) runShell() tea.Cmd {
 	if m.conn.link.Endpoint != "" && m.thread.id != "" && !m.threadReady() {
 		return nil
 	}
+	excluded := m.input.shellExcluded
 	m.input.composer.keepShellChips()
 	m.input.shells++
-	return m.shellCommand(m.input.shells, command)
+	return m.shellCommand(m.input.shells, command, excluded)
 }
 
 func (c editor) shellLine() string {
@@ -1067,7 +1075,7 @@ func (c *editor) keepShellChips() {
 	c.prune()
 }
 
-func (m *model) shellCommand(n int, command string) tea.Cmd {
+func (m *model) shellCommand(n int, command string, excluded bool) tea.Cmd {
 	argv := []string{"sh", "-c", command}
 	if m.conn.platformFamily == "windows" {
 		argv = []string{"cmd", "/C", command}
@@ -1076,14 +1084,14 @@ func (m *model) shellCommand(n int, command string) tea.Cmd {
 	client, done, clock := m.conn.client, m.conn.done, m.conn.clock
 	return m.conn.link.scope(func() tea.Msg {
 		if client == nil {
-			return shellResultMsg{n: n, command: command, err: errors.New("rpc client is not connected")}
+			return shellResultMsg{n: n, command: command, excluded: excluded, err: errors.New("rpc client is not connected")}
 		}
 		ctx, cancel := boundedContext(done, shellTimeoutMS*time.Millisecond+shellMargin)
 		defer cancel()
 		started := clock()
 		var result rpc.CommandExecResponse
 		err := client.Call(ctx, "command/exec", params, &result)
-		return shellResultMsg{n: n, command: command, result: result, err: err, elapsed: clock().Sub(started)}
+		return shellResultMsg{n: n, command: command, excluded: excluded, result: result, err: err, elapsed: clock().Sub(started)}
 	})
 }
 
@@ -1091,8 +1099,12 @@ func (m *model) applyShell(msg shellResultMsg) {
 	key := "shell:" + strconv.Itoa(msg.n)
 	ms := msg.elapsed.Milliseconds()
 	command := textinput.DisplayLine(msg.command)
+	rowMark := "!"
+	if msg.excluded {
+		rowMark = "!!"
+	}
 	if msg.err != nil {
-		m.commit(key, m.renderRow(row{label: "!", subject: command, state: "Failed", duration: durationText(&ms), body: textLines(sanitizeText(msg.err.Error())), dimBody: true}))
+		m.commit(key, m.renderRow(row{label: rowMark, subject: command, state: "Failed", duration: durationText(&ms), body: textLines(sanitizeText(msg.err.Error())), dimBody: true}))
 		return
 	}
 	output := shellOutput(msg.result)
@@ -1105,9 +1117,9 @@ func (m *model) applyShell(msg shellResultMsg) {
 	}
 	item := rpc.Item{Type: "commandExecution", Command: command, Status: status, Output: output, ExitCode: &exit, DurationMs: &ms}
 	r := m.commandRow(item, m.screen.level())
-	r.mark, r.label = "", "!"
+	r.mark, r.label = "", rowMark
 	m.commit(key, m.renderRow(r))
-	if !m.draftHoldsOnlyShellOutput() {
+	if msg.excluded || !m.draftHoldsOnlyShellOutput() {
 		return
 	}
 	label := fmt.Sprintf("[Shell #%d exit %d, %s]", msg.n, exit, pluralText(len(textLines(output)), "line"))

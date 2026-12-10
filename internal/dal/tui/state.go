@@ -74,6 +74,7 @@ type model struct {
 	confirm       *confirmation
 	login         *loginPanel
 	help          *helpPanel
+	info          *infoPanel
 	machines      *machinePanel
 	matchSeq      int
 	listSeq       int
@@ -150,23 +151,27 @@ type liveState struct {
 	planN      int
 	planTurn   string
 	patches    map[patchKey][]rpc.FileChange
+	subagents  subagentDock
+	topology   *rpc.TopologyReadResult
 	resolved   map[requestKey]struct{}
 	caughtUp   string
 }
 
 type inputState struct {
-	composer    editor
-	history     history
-	keywords    []keyword
-	marks       []keywordSpan
-	marksFor    string
-	field       textField
-	mode        inputMode
-	popup       *completion
-	fileSeq     int
-	fileMissing bool
-	shells      int
-	pasting     bool
+	composer      editor
+	history       history
+	keywords      []keyword
+	marks         []keywordSpan
+	marksFor      string
+	field         textField
+	mode          inputMode
+	popup         *completion
+	fileSeq       int
+	fileMissing   bool
+	shells        int
+	shellExcluded bool
+	draftRestored string
+	pasting       bool
 }
 
 type screenState struct {
@@ -255,9 +260,12 @@ type debounceMsg struct {
 }
 
 type searchResultMsg struct {
-	seq   int
-	files []fileHit
-	err   error
+	seq     int
+	files   []fileHit
+	dirs    []string
+	symbols []rpc.SymbolMatch
+	suffix  string
+	err     error
 }
 
 type resultMsg struct {
@@ -276,11 +284,12 @@ type followup struct {
 }
 
 type shellResultMsg struct {
-	n       int
-	command string
-	result  rpc.CommandExecResponse
-	err     error
-	elapsed time.Duration
+	n        int
+	command  string
+	excluded bool
+	result   rpc.CommandExecResponse
+	err      error
+	elapsed  time.Duration
 }
 
 func newModel(client caller, opts Options, done <-chan struct{}) model {

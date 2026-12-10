@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	_ "image/gif"
@@ -97,21 +99,76 @@ func pastedImage(text string, at int, raw string) tea.Cmd {
 	}
 }
 
+const windowsClipboardScript = "$i = Get-Clipboard -Format Image; if ($i) { $m = New-Object IO.MemoryStream; $i.Save($m, [Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($m.ToArray()) }"
+
 func decodeImage(name string, data []byte) imageMsg {
 	if len(data) > imageLimit {
 		return imageMsg{err: imageError("Image %s is %d bytes, over the 5 MiB limit", name, len(data))}
 	}
-	mime := http.DetectContentType(data)
+	mime := detectImageContentType(data)
 	switch mime {
 	case "image/png", "image/jpeg", "image/gif":
+		config, _, err := image.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			return imageMsg{err: imageError("cannot read image %s: %v", name, err)}
+		}
+		return imageMsg{mime: mime, data: base64.StdEncoding.EncodeToString(data), width: config.Width, height: config.Height}
+	case "image/webp":
+		w, h, err := decodeWebPDimensions(data)
+		if err != nil {
+			return imageMsg{err: imageError("cannot read image %s: %v", name, err)}
+		}
+		return imageMsg{mime: mime, data: base64.StdEncoding.EncodeToString(data), width: w, height: h}
 	default:
-		return imageMsg{err: imageError("unsupported image type %s; send PNG, JPEG or GIF", mime)}
+		return imageMsg{err: imageError("unsupported image type %s; send PNG, JPEG, GIF or WebP", mime)}
 	}
-	config, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil {
-		return imageMsg{err: imageError("cannot read image %s: %v", name, err)}
+}
+
+func detectImageContentType(data []byte) string {
+	if len(data) >= 12 && bytes.Equal(data[:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")) {
+		return "image/webp"
 	}
-	return imageMsg{mime: mime, data: base64.StdEncoding.EncodeToString(data), width: config.Width, height: config.Height}
+	return http.DetectContentType(data)
+}
+
+func decodeWebPDimensions(data []byte) (int, int, error) {
+	if len(data) < 20 {
+		return 0, 0, errors.New("truncated WebP header")
+	}
+	switch string(data[12:16]) {
+	case "VP8 ":
+		return decodeWebPVP8(data)
+	case "VP8L":
+		return decodeWebPVP8L(data)
+	case "VP8X":
+		return decodeWebPVP8X(data)
+	default:
+		return 0, 0, errors.New("unsupported WebP chunk")
+	}
+}
+
+func decodeWebPVP8(data []byte) (int, int, error) {
+	if len(data) < 30 || data[23] != 0x9d || data[24] != 0x01 || data[25] != 0x2a {
+		return 0, 0, errors.New("malformed WebP VP8 frame")
+	}
+	return int(binary.LittleEndian.Uint16(data[26:28]) & 0x3fff), int(binary.LittleEndian.Uint16(data[28:30]) & 0x3fff), nil
+}
+
+func decodeWebPVP8L(data []byte) (int, int, error) {
+	if len(data) < 25 || data[20] != 0x2f {
+		return 0, 0, errors.New("malformed WebP VP8L frame")
+	}
+	bits := binary.LittleEndian.Uint32(data[21:25])
+	return int(bits&0x3fff) + 1, int((bits>>14)&0x3fff) + 1, nil
+}
+
+func decodeWebPVP8X(data []byte) (int, int, error) {
+	if len(data) < 30 {
+		return 0, 0, errors.New("malformed WebP VP8X header")
+	}
+	w := 1 + (int(data[24]) | int(data[25])<<8 | int(data[26])<<16)
+	h := 1 + (int(data[27]) | int(data[28])<<8 | int(data[29])<<16)
+	return w, h, nil
 }
 
 func decodedBytes(encoded string) int {
@@ -125,9 +182,20 @@ func clipboardTool(goos string, getenv func(string) string, lookPath func(string
 		_, err := lookPath("pngpaste")
 		return []string{"pngpaste", "-"}, err == nil
 	case "windows":
-		script := "$i = Get-Clipboard -Format Image; if ($i) { $m = New-Object IO.MemoryStream; $i.Save($m, [Drawing.Imaging.ImageFormat]::Png); [Convert]::ToBase64String($m.ToArray()) }"
-		return []string{"powershell", "-NoProfile", "-Command", script}, true
+		return []string{"powershell", "-NoProfile", "-Command", windowsClipboardScript}, true
 	}
+	if argv, ok := linuxDisplayClipboard(getenv, lookPath); ok {
+		return argv, true
+	}
+	if getenv("WSL_DISTRO_NAME") != "" || getenv("WSL_INTEROP") != "" {
+		if _, err := lookPath("powershell.exe"); err == nil {
+			return []string{"powershell.exe", "-NoProfile", "-Command", windowsClipboardScript}, true
+		}
+	}
+	return nil, false
+}
+
+func linuxDisplayClipboard(getenv func(string) string, lookPath func(string) (string, error)) ([]string, bool) {
 	if getenv("WAYLAND_DISPLAY") != "" {
 		if _, err := lookPath("wl-paste"); err == nil {
 			return []string{"wl-paste", "--type", "image/png"}, true
@@ -139,6 +207,14 @@ func clipboardTool(goos string, getenv func(string) string, lookPath func(string
 		}
 	}
 	return nil, false
+}
+
+func isBase64ClipboardTool(argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	name := strings.ToLower(filepath.Base(argv[0]))
+	return name == "powershell" || name == "powershell.exe"
 }
 
 func clipboardBinary(argv []string) tea.Cmd {

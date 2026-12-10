@@ -281,6 +281,7 @@ func (m *model) shownPanel() (panelKind, bool) {
 		{m.settings != nil, panelSettings},
 		{m.login != nil, panelLogin},
 		{m.help != nil, panelHelp},
+		{m.info != nil, panelHelp},
 	} {
 		if panel.shown {
 			return panel.kind, true
@@ -302,6 +303,27 @@ func (s *viewSession) composerRows(panelLen int) int {
 	return min(len(wrapped), limit)
 }
 
+func (s *viewSession) expectedDockTail(panel []string, composer int) (int, []string) {
+	m := &s.m
+	agentRow := m.subagentDockRow()
+	plan := planDockBands(composer, len(panel), agentRow != "", m.screen.height-1)
+	hairline := 0
+	if plan.hairline {
+		hairline = 1
+	}
+	want := slices.Clone(panel)
+	if plan.agents {
+		want = append(want, agentRow)
+	}
+	if plan.live {
+		want = append(want, m.liveRow())
+	}
+	if plan.band {
+		want = append(want, m.screen.fit(m.bandRow(), terminalWidth(m.screen.width)))
+	}
+	return hairline, want
+}
+
 func (s *viewSession) assertDock(msg tea.Msg, view tea.View) {
 	s.t.Helper()
 	m := &s.m
@@ -316,15 +338,9 @@ func (s *viewSession) assertDock(msg tea.Msg, view tea.View) {
 		fail("panel %d has %d rows, want %d", kind, len(panel), panelRows(kind, m.screen.height))
 	}
 	composer := s.composerRows(len(panel))
-	bands := []string{m.liveRow(), m.screen.fit(m.bandRow(), terminalWidth(m.screen.width))}
-	budget := m.screen.height - 1
-	hairline := 0
-	if composer+len(panel)+len(bands)+1 <= budget {
-		hairline = 1
-	}
-	want := slices.Concat(panel, bands[:min(2, max(0, budget-composer-len(panel)))])
+	hairline, want := s.expectedDockTail(panel, composer)
 	if len(lines) != hairline+composer+len(want) || !slices.Equal(lines[hairline+composer:], want) {
-		fail("want %d hairline, %d composer rows, then %d panel rows, then %d of the live row and the status band", hairline, composer, len(panel), len(want)-len(panel))
+		fail("want %d hairline, %d composer rows, then %d panel rows, then %d band rows", hairline, composer, len(panel), len(want)-len(panel))
 	}
 	if hairline == 1 && lines[0] != dockHairline(&m.screen, terminalWidth(m.screen.width)) {
 		fail("row 0 is %q, want dock hairline", lines[0])

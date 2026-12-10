@@ -88,6 +88,35 @@ func narrowPanelOpeners() []panelOpener {
 		openResult("list revert", "revertTree", narrowTree()),
 		openResult("list fork", "forkTree", narrowTree()),
 		openResult("list advisor", "advisorPanel", &[]rpc.AdvisorState{{Name: "advisor", Status: "disabled", Model: "gpt-test"}}),
+		openResult("list presets", "presets", &rpc.PresetListResult{Active: "Balanced", Presets: []rpc.PresetItem{{Name: "Balanced", Default: "sonnet", Active: true}}}),
+		{name: "info usage", open: func(t *testing.T, m model) model {
+			m.executeSlash("usage", "")
+			m, _ = drive(t, m, resultMsg{op: "usageRead", seq: m.info.seq, value: &rpc.UsageReadResult{TotalCostUSD: "1.20", ThreadCostUSD: "0.20", Quotas: []rpc.ProviderQuotaSnapshot{{Provider: "anthropic", Status: "ok", UsedPct: 40}, {Provider: "openai", Status: "unavailable"}}}})
+			return m
+		}},
+		{name: "info flow", open: func(t *testing.T, m model) model {
+			m.executeSlash("flow", "")
+			m, _ = drive(t, m, resultMsg{op: "flowQuery", seq: m.info.seq, value: &rpc.FlowQueryResult{Symbols: []string{"Foo"}, Untouched: []rpc.FlowCaller{{Path: "a.go", Line: 1, Symbol: "Bar"}}}})
+			return m
+		}},
+		{name: "info agents", open: func(t *testing.T, m model) model {
+			m.executeSlash("agents", "")
+			m, _ = drive(t, m, resultMsg{op: "agentsRead", seq: m.info.seq, value: &rpc.TopologyReadResult{Recipe: "r", ActiveCount: 1, Nodes: []rpc.TopologyNode{{ID: "w1", Label: "worker", State: "running"}}}})
+			return m
+		}},
+		{name: "info btw", open: openSlash("btw")},
+		{name: "info bug", open: func(t *testing.T, m model) model {
+			m.executeSlash("bug", "")
+			m, _ = drive(t, m, resultMsg{op: "bugPreview", seq: m.info.seq, value: &rpc.BugBundleResult{BundlePath: "/tmp/b.tgz", RedactedCount: 2}})
+			return m
+		}},
+		{name: "info handoff", open: openSlash("handoff")},
+		{name: "info mcp", open: func(t *testing.T, m model) model {
+			m.executeSlash("mcp", "")
+			m, _ = drive(t, m, resultMsg{op: "mcpRead", seq: m.info.seq, value: &mcpHealthResult{Version: "v1", Servers: []mcpHealthRow{{Name: "docs", Enabled: true, Editable: true, Healthy: true, RuntimeStatus: "connected", ToolCount: 1}}}})
+			return m
+		}},
+		{name: "info keywords", open: openSlash("keywords")},
 		openRequest("approval command", func() serverRequestMsg { return commandApprovalRequest(argument) }),
 		openRequest("approval file", func() serverRequestMsg { return fileApprovalRequest(argument) }),
 		openRequest("approval long command", func() serverRequestMsg {

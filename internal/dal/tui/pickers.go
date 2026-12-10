@@ -343,6 +343,8 @@ func (m *model) activateChoice() tea.Cmd {
 	switch kind {
 	case "model":
 		return m.saveModel(item)
+	case presetKind:
+		return m.savePreset(item)
 	case "advisor":
 		return m.toggleAdvisor(item)
 	case "review":

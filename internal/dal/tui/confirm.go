@@ -143,6 +143,8 @@ func (m *model) confirmed(c confirmation) tea.Cmd {
 	case confirmCompact:
 		params := rpc.ThreadCompactStartParams{ThreadID: m.thread.id}
 		return m.call("compact", "thread/compact/start", params, nil, "")
+	case confirmUndoFiles:
+		return m.executeUndoFiles()
 	}
 	return nil
 }

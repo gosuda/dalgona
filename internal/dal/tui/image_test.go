@@ -135,18 +135,61 @@ func TestImagePathPasteOverLimitNotice(t *testing.T) {
 	}
 }
 
-func TestImagePathPasteRejectsWebPWithItsType(t *testing.T) {
+func webpVP8XBytes(width, height uint32) []byte {
+	w, h := width-1, height-1
+	out := make([]byte, 30)
+	copy(out[0:4], "RIFF")
+	out[4] = 22
+	copy(out[8:12], "WEBP")
+	copy(out[12:16], "VP8X")
+	out[16] = 10
+	out[24], out[25], out[26] = byte(w&0xff), byte((w>>8)&0xff), byte((w>>16)&0xff)
+	out[27], out[28], out[29] = byte(h&0xff), byte((h>>8)&0xff), byte((h>>16)&0xff)
+	return out
+}
+
+func TestImagePathPasteAcceptsWebPAndRejectsUnsupportedTypes(t *testing.T) {
 	t.Parallel()
 	m := imageModel(t, new(fakeCaller), "text", "image")
-	path := filepath.Join(t.TempDir(), "shot.webp")
-	webp := []byte("RIFF\x00\x00\x00\x00WEBPVP8 ")
-	if err := os.WriteFile(path, webp, 0o600); err != nil {
-		t.Fatalf("write webp: %v", err)
+	dir := t.TempDir()
+	validPath := filepath.Join(dir, "shot.webp")
+	if err := os.WriteFile(validPath, webpVP8XBytes(64, 48), 0o600); err != nil {
+		t.Fatalf("write valid webp: %v", err)
 	}
-	m, command := drive(t, m, tea.PasteMsg{Content: path})
-	m = runCommand(t, m, command, "pasting a webp path started no read")
-	if want := "unsupported image type image/webp; send PNG, JPEG or GIF"; m.notice != want {
-		t.Fatalf("notice = %q, want %q", m.notice, want)
+	m, command := drive(t, m, tea.PasteMsg{Content: validPath})
+	m = runCommand(t, m, command, "pasting a valid webp path started no read")
+	if !strings.Contains(dockText(m), "[Image #1 64x48]") {
+		t.Fatalf("valid webp did not become a chip; notice %q; dock:\n%s", m.notice, dockText(m))
+	}
+	if imgs := m.input.composer.images(); len(imgs) != 1 || !strings.HasPrefix(imgs[0].image, "data:image/webp;base64,") {
+		t.Fatalf("webp chip = %#v, want data:image/webp;base64,", imgs)
+	}
+
+	m2 := imageModel(t, new(fakeCaller), "text", "image")
+	badPath := filepath.Join(dir, "bad.webp")
+	if err := os.WriteFile(badPath, []byte("BM\x00\x00\x00\x00\x00\x00\x00\x00"), 0o600); err != nil {
+		t.Fatalf("write bmp bytes: %v", err)
+	}
+	m2, command = drive(t, m2, tea.PasteMsg{Content: badPath})
+	m2 = runCommand(t, m2, command, "pasting an unsupported image started no read")
+	if want := "unsupported image type image/bmp; send PNG, JPEG, GIF or WebP"; m2.notice != want {
+		t.Fatalf("notice = %q, want %q", m2.notice, want)
+	}
+}
+
+func TestClipboardToolSupportsWSLFallback(t *testing.T) {
+	t.Parallel()
+	env := map[string]string{"WSL_DISTRO_NAME": "Ubuntu"}
+	getenv := func(key string) string { return env[key] }
+	lookPath := func(name string) (string, error) {
+		if name == "powershell.exe" {
+			return "/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe", nil
+		}
+		return "", os.ErrNotExist
+	}
+	argv, ok := clipboardTool("linux", getenv, lookPath)
+	if !ok || len(argv) < 4 || argv[0] != "powershell.exe" || !isBase64ClipboardTool(argv) {
+		t.Fatalf("WSL clipboardTool = %q, %v; want powershell.exe base64 tool", argv, ok)
 	}
 }
 
@@ -156,6 +199,8 @@ func TestClipboardToolMissingNotice(t *testing.T) {
 	}
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("DISPLAY", "")
+	t.Setenv("WSL_DISTRO_NAME", "")
+	t.Setenv("WSL_INTEROP", "")
 	m := imageModel(t, new(fakeCaller), "text", "image")
 	m, _ = drive(t, m, tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl})
 	if want := "image paste needs wl-paste, xclip or pngpaste"; m.notice != want {
@@ -313,6 +358,8 @@ func TestUnescapePasteRemovesOnlyEscapes(t *testing.T) {
 func TestClipboardImageOnlyAtPrompt(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("DISPLAY", "")
+	t.Setenv("WSL_DISTRO_NAME", "")
+	t.Setenv("WSL_INTEROP", "")
 	tests := []struct {
 		name  string
 		setup func(*model)

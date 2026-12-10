@@ -837,8 +837,21 @@ func (m *model) changeRow(change rpc.FileChange, state, level string) row {
 		return r
 	}
 	r.additions, r.deletions, r.hasCounts = change.Additions, change.Deletions, true
-	r.body = m.diffBody(change.Diff, level)
+	r.body = m.adaptiveDiffBody(change, level)
 	return r
+}
+
+func (m *model) adaptiveDiffBody(change rpc.FileChange, level string) []string {
+	if change.ASTSummary == nil {
+		return m.diffBody(change.Diff, level)
+	}
+	summary := *change.ASTSummary
+	collapsed := summary.CollapseBody && level != verbosityHigh
+	header := m.astHeaderLines(summary, collapsed)
+	if collapsed && len(header) > 0 {
+		return header
+	}
+	return append(header, m.diffBody(change.Diff, level)...)
 }
 
 func (m *model) diffBody(diff, level string) []string {

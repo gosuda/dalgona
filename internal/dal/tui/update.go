@@ -28,7 +28,7 @@ func (m *model) handleMsg(msg tea.Msg) tea.Cmd {
 	case uiStallCheckMsg:
 		m.handleStallCheck(msg)
 		return nil
-	case machineRefresh, hintExpiredMsg, renderedMsg, reviewImageMsg, approvalArmedMsg:
+	case machineRefresh, hintExpiredMsg, renderedMsg, reviewImageMsg, approvalArmedMsg, subagentDockTickMsg, topologyDiagramMsg, externalEditorMsg:
 		return m.handlePassiveMsg(msg)
 	default:
 		return m.handleTerminalMsg(msg)
@@ -47,6 +47,15 @@ func (m *model) handlePassiveMsg(msg tea.Msg) tea.Cmd {
 		return nil
 	case reviewImageMsg:
 		return m.emitReviewImage(msg)
+	case subagentDockTickMsg:
+		m.handleSubagentTick(msg)
+		return nil
+	case topologyDiagramMsg:
+		m.applyTopologyDiagram(msg)
+		return nil
+	case externalEditorMsg:
+		m.applyExternalEditor(msg)
+		return nil
 	default:
 		return nil
 	}
@@ -90,6 +99,7 @@ func (m *model) reduce(msg tea.Msg) tea.Cmd {
 	m.syncHistory()
 	command = tea.Batch(command, m.syncResumeSearch())
 	if m.input.composer.Value() != before {
+		m.saveWorkspaceDraft()
 		command = tea.Batch(command, m.matchKeywords())
 	}
 	if m.notice != notice {
@@ -107,6 +117,8 @@ func (m *model) wheel(msg tea.MouseWheelMsg) {
 		m.scrollReview(msg)
 	case m.list != nil:
 		m.wheelList(msg)
+	case m.info != nil:
+		m.wheelInfo(msg)
 	}
 }
 
@@ -249,12 +261,26 @@ func (m *model) overlayKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 		m.reviewKey(msg)
 		return nil, true
 	case key == "ctrl+o":
-		m.openReview()
-		return nil, true
+		return m.openReviewShortcut(), true
 	case len(m.approvals) > 0:
 		return m.decisionKey(msg), true
 	case m.confirm != nil:
 		return m.confirmKey(key), true
+	default:
+		return m.panelOverlayKey(msg, key)
+	}
+}
+
+func (m *model) openReviewShortcut() tea.Cmd {
+	if m.info != nil && m.info.kind == infoAgents {
+		return m.openTopologyReview()
+	}
+	m.openReview()
+	return nil
+}
+
+func (m *model) panelOverlayKey(msg tea.KeyPressMsg, key string) (tea.Cmd, bool) {
+	switch {
 	case m.list != nil:
 		return m.listKey(msg), true
 	case m.settings != nil:
@@ -264,6 +290,8 @@ func (m *model) overlayKey(msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	case m.help != nil:
 		m.helpKey(key)
 		return nil, true
+	case m.info != nil:
+		return m.infoKey(msg), true
 	}
 	return nil, false
 }
@@ -308,22 +336,36 @@ func (m *model) keyCommand(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *model) promptKey(msg tea.KeyPressMsg, key string) tea.Cmd {
+	if cmd, handled := m.promptShortcutKey(key); handled {
+		return cmd
+	}
 	switch key {
 	case "enter":
 		return m.enterPrompt()
 	case "alt+enter":
 		return m.queueFollowup()
-	case "ctrl+v":
-		return m.clipboardImage()
-	case "ctrl+r":
-		m.openHistorySearch()
-		return nil
 	case "?":
 		return m.questionKey(msg, key)
 	case "esc":
 		return m.escape()
 	default:
 		return m.composerKey(msg, key)
+	}
+}
+
+func (m *model) promptShortcutKey(key string) (tea.Cmd, bool) {
+	switch key {
+	case "ctrl+v":
+		return m.clipboardImage(), true
+	case "ctrl+r":
+		m.openHistorySearch()
+		return nil, true
+	case "ctrl+g":
+		return m.openExternalEditor(), true
+	case "shift+tab":
+		return m.cyclePromptMode(), true
+	default:
+		return nil, false
 	}
 }
 
@@ -377,6 +419,7 @@ func (m *model) exitKey() tea.Cmd {
 		hint = "Draft saved to history, images dropped · Ctrl+C again to exit"
 	}
 	m.input.composer.SetValue("")
+	m.clearWorkspaceDraft()
 	return m.setHint(hint, "exit")
 }
 
@@ -569,7 +612,7 @@ func (m *model) pasteField(text string) bool {
 		if m.typeIntoField(text) {
 			m.list.cursor, m.list.scroll = 0, 0
 		}
-	case inputTarget, inputAnswer, inputAPIKey:
+	case inputTarget, inputAnswer, inputAPIKey, inputInfo:
 		m.typeIntoField(text)
 	case inputPrompt, inputShell:
 		return m.refuseComposerText(text)
@@ -588,6 +631,7 @@ func (m *model) refuseComposerText(text string) bool {
 var fieldNames = map[inputMode]string{
 	inputPrompt: "Prompt", inputShell: "Shell command", inputFilter: "Filter",
 	inputTarget: "Review target", inputAnswer: "Answer", inputAPIKey: "API key",
+	inputInfo: "Input",
 }
 
 func (m *model) typeIntoField(text string) bool {
@@ -653,7 +697,7 @@ func (m model) liveFrame() tea.View {
 
 func (m model) withFrameMeta(view tea.View) tea.View {
 	view.MouseMode = tea.MouseModeNone
-	if !m.leaving && (m.review != nil || m.list != nil) {
+	if !m.leaving && (m.review != nil || m.list != nil || m.info != nil) {
 		view.MouseMode = tea.MouseModeCellMotion
 	}
 	view.ReportFocus = true

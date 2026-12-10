@@ -92,7 +92,7 @@ func (m *model) composerHasDraft() bool {
 }
 
 func (m *model) canSteerApproval() bool {
-	return m.review == nil && m.confirm == nil && m.list == nil && m.help == nil && m.settings == nil && m.login == nil
+	return m.review == nil && m.confirm == nil && m.list == nil && m.help == nil && m.settings == nil && m.login == nil && m.info == nil
 }
 
 func (m *model) approvalSteerable() bool {
@@ -125,6 +125,7 @@ func (m *model) applyRequest(msg serverRequestMsg) tea.Cmd {
 		m.armDecision(&request)
 	}
 	m.approvals = append(m.approvals, request)
+	m.noteSubagentWaiting(request.threadID, true)
 	return m.awaitDecision(request.threadID, request.turnID, stateAwaitingApproval, "Waiting for approval")
 }
 
@@ -160,10 +161,16 @@ func (m *model) applyPatchUpdated(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
+	changes := sanitizeItem(rpc.Item{Changes: event.Changes}).Changes
 	if m.live.patches == nil {
 		m.live.patches = make(map[patchKey][]rpc.FileChange)
 	}
-	m.live.patches[patchKey{event.ThreadID, event.ItemID}] = sanitizeItem(rpc.Item{Changes: event.Changes}).Changes
+	m.live.patches[patchKey{event.ThreadID, event.ItemID}] = changes
+	if event.ThreadID == m.thread.id {
+		if index, ok := m.live.byID[event.ItemID]; ok {
+			m.live.items[index].Changes = changes
+		}
+	}
 	return nil
 }
 
@@ -227,6 +234,7 @@ func (m *model) dropApproval(index int) {
 	open := m.approvals[index]
 	m.approvals = slices.Delete(m.approvals, index, index+1)
 	delete(m.live.patches, patchKey{open.threadID, open.itemID})
+	m.noteSubagentWaiting(open.threadID, false)
 	if index == 0 {
 		m.handOverField(open)
 		if len(m.approvals) > 0 {
@@ -332,7 +340,7 @@ func (m *model) approvalPanel() panelView {
 	if current.steer && m.canSteerApproval() {
 		actions = steerApprovalChoices(&m.screen, threadHue(m.thread.id))
 	}
-	return panelView{kind: "approval", id: current.itemID, layout: panelApproval, decision: true, title: title, body: m.approvalLines(current), actions: actions, cursor: -1, scroll: current.scroll}
+	return panelView{kind: "approval", id: current.itemID, layout: panelApproval, decision: true, title: title, body: m.approvalLines(current, false), actions: actions, cursor: -1, scroll: current.scroll}
 }
 
 func approvalKind(method string) string {
@@ -342,7 +350,7 @@ func approvalKind(method string) string {
 	return "Run command"
 }
 
-func (m *model) approvalLines(current approval) []string {
+func (m *model) approvalLines(current approval, full bool) []string {
 	var lines []string
 	if current.threadID != m.thread.id {
 		lines = append(lines, "From thread "+textinput.Escaped(current.threadID))
@@ -352,7 +360,7 @@ func (m *model) approvalLines(current approval) []string {
 	}
 	lines = append(lines, approvalDetails(current)...)
 	for _, change := range m.approvalChanges(current) {
-		lines = append(lines, m.approvalChangeLines(change)...)
+		lines = append(lines, m.approvalChangeLinesMode(change, full)...)
 	}
 	return lines
 }
@@ -385,11 +393,24 @@ func (m *model) approvalChanges(current approval) []rpc.FileChange {
 }
 
 func (m *model) approvalChangeLines(change rpc.FileChange) []string {
+	return m.approvalChangeLinesMode(change, false)
+}
+
+func (m *model) approvalChangeLinesMode(change rpc.FileChange, full bool) []string {
 	header := changeLabel(change.Kind) + " " + change.Path
 	if change.DiffOmitted {
 		return []string{header, "diff omitted, larger than 1 MiB"}
 	}
 	lines := []string{fmt.Sprintf("%s +%d −%d", header, change.Additions, change.Deletions)}
+	if change.ASTSummary != nil {
+		summary := *change.ASTSummary
+		collapsed := !full && summary.CollapseBody
+		astLines := m.astHeaderLines(summary, collapsed)
+		lines = append(lines, astLines...)
+		if collapsed && len(astLines) > 0 {
+			return lines
+		}
+	}
 	rows := parseDiff(change.Diff)
 	width := numberWidth(rows)
 	first := slices.IndexFunc(rows, func(r diffRow) bool { return r.kind == diffHunk })
