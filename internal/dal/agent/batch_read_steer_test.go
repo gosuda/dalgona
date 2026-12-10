@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -325,33 +326,41 @@ func (c countedReadTool) Run(_ context.Context, call tool.Call, _ tool.Env) (too
 	return tool.Result{Output: []byte("ok " + call.ID), OK: true}, nil
 }
 
-func TestDeclineCallCancelledContextAndEmptyCallID(t *testing.T) {
+type cancelDirectExt struct {
+	baseExtension
+	thread *Thread
+	target string
+	reason string
+}
+
+func (e cancelDirectExt) Direct(name string) error {
+	if name != e.target {
+		return nil
+	}
+	e.thread.Interrupt()
+	_, _ = e.thread.Status()
+	return errors.New(e.reason)
+}
+
+func TestDeclineCallPersistsOnCancelledTurn(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Extension = func(th *Thread) Extension {
+			return cancelDirectExt{thread: th, target: "read", reason: "steered"}
+		}
+	})
+	h.model.push(calls(call{id: "c1", name: "read", args: `{"path":"a.txt"}`}), text("done"))
 	thread := h.start()
-	if err := thread.Append(t.Context(),
-		event.TurnStarted{TurnID: "t1"},
-		event.UserMessage{ItemID: "u1", TurnID: "t1", Kind: "prompt", Text: "go"},
-		event.AssistantMessage{ItemID: "m1", TurnID: "t1", ToolCalls: []event.ToolCall{{ID: "c1", Name: "read", Args: jsontext.Value(`{}`)}}, StopReason: "tool_calls"},
-	); err != nil {
-		t.Fatal(err)
+	h.submit(thread, "go")
+	h.waitIdle(thread)
+	events := h.events(thread.ID())
+	req := callApprovalRequests(events)["c1"]
+	res := resolutions(events)["c1"]
+	done := completedOutputs(events)["c1"]
+	if req.Class != "read" || res.Decision != "decline" || done.Output != "steered" || done.Recovered != "none" {
+		t.Fatalf("declined call req=%+v res=%+v done=%+v", req, res, done)
 	}
-	tools, err := thread.toolsFor(t.Context(), "openai/gpt-test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	w := &worker{t: thread, turnID: "t1", settings: Settings{Approval: config.ApprovalAuto}, tools: tools}
-	if err := w.declineCall(t.Context(), event.ToolCall{Name: "read"}, "", verdict{}); err == nil {
-		t.Fatal("declineCall with empty call ID succeeded")
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	cancel()
-	if err := w.declineCall(ctx, event.ToolCall{ID: "c1", Name: "read"}, "", verdict{reason: "steered"}); err != nil {
-		t.Fatalf("declineCall on cancelled ctx = %v", err)
-	}
-	req := callApprovalRequests(h.events(thread.ID()))["c1"]
-	done := completedOutputs(h.events(thread.ID()))["c1"]
-	if req.Class != "read" || done.Output != "steered" || done.Recovered != "none" {
-		t.Fatalf("declined call req=%+v done=%+v", req, done)
+	if status := lastTurn(events).Status; status != statusInterrupted {
+		t.Fatalf("turn status = %q, want interrupted", status)
 	}
 }

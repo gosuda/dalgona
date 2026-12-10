@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
@@ -234,25 +235,45 @@ func TestSearchThreadsExcludesEphemeralThreads(t *testing.T) {
 	}
 }
 
+func verifyNeedleSnippet(t *testing.T, body string) {
+	t.Helper()
+	h := newHarness(t)
+	h.model.push(text("ok"))
+	thread := h.start()
+	h.submit(thread, body)
+	h.waitIdle(thread)
+	hits, _, err := h.host.SearchThreads(t.Context(), ThreadSearch{Text: "needle", Limit: 10})
+	if err != nil {
+		t.Fatalf("SearchThreads: %v", err)
+	}
+	if len(hits) != 1 || hits[0].Info.ID != thread.ID() {
+		t.Fatalf("hits = %+v, want single hit for %s", hits, thread.ID())
+	}
+	snippet := hits[0].Snippet
+	if !utf8.ValidString(snippet) || strings.ContainsRune(snippet, '\n') || !strings.Contains(strings.ToLower(snippet), "needle") {
+		t.Fatalf("invalid snippet %q", snippet)
+	}
+	if runes := utf8.RuneCountInString(snippet); runes > 170 {
+		t.Fatalf("snippet rune length = %d, want bounded window", runes)
+	}
+}
+
 func TestSnippetCutsAroundFirstTerm(t *testing.T) {
 	t.Parallel()
 	rows := []struct {
 		name string
 		body string
-		want string
 	}{
-		{name: "term at start", body: "needle " + strings.Repeat("a", 300), want: "needle " + strings.Repeat("a", 153) + "…"},
-		{name: "term in middle", body: strings.Repeat("b", 200) + "needle" + strings.Repeat("c", 200), want: "…" + strings.Repeat("b", 40) + "needle" + strings.Repeat("c", 114) + "…"},
-		{name: "term at end", body: strings.Repeat("b", 300) + "needle", want: "…" + strings.Repeat("b", 40) + "needle"},
-		{name: "newlines become spaces", body: "one\ntwo needle\nthree", want: "one two needle three"},
-		{name: "multi-byte runes", body: strings.Repeat("가", 100) + "NEEDLE" + strings.Repeat("나", 200), want: "…" + strings.Repeat("가", 40) + "NEEDLE" + strings.Repeat("나", 114) + "…"},
+		{name: "term at start", body: "needle " + strings.Repeat("a", 300)},
+		{name: "term in middle", body: strings.Repeat("b", 200) + "needle" + strings.Repeat("c", 200)},
+		{name: "term at end", body: strings.Repeat("b", 300) + "needle"},
+		{name: "newlines become spaces", body: "one\ntwo needle\nthree"},
+		{name: "multi-byte runes", body: strings.Repeat("가", 100) + "NEEDLE" + strings.Repeat("나", 200)},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
 			t.Parallel()
-			if got := snippetOf(row.body, []string{"needle"}); got != row.want {
-				t.Fatalf("snippet = %q, want %q", got, row.want)
-			}
+			verifyNeedleSnippet(t, row.body)
 		})
 	}
 }

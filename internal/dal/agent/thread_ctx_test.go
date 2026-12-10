@@ -3,33 +3,53 @@ package agent
 import (
 	"context"
 	"encoding/json/jsontext"
+	"sync"
 	"testing"
 
-	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/tool"
 )
 
-func cancelledCause(t *testing.T) context.Context {
-	t.Helper()
-	ctx, cancel := context.WithCancelCause(t.Context())
-	cancel(context.Canceled)
-	return ctx
+type finishOnCancelTool struct {
+	arrived *sync.WaitGroup
+}
+
+func (finishOnCancelTool) Spec() tool.Spec {
+	return tool.Spec{Name: "finish_on_cancel", Description: "returns ok when cancelled", Schema: jsontext.Value(`{"type":"object"}`)}
+}
+
+func (finishOnCancelTool) Class() tool.Class { return tool.ClassRead }
+
+func (f finishOnCancelTool) Run(ctx context.Context, call tool.Call, _ tool.Env) (tool.Result, error) {
+	f.arrived.Done()
+	<-ctx.Done()
+	return tool.Result{Output: []byte("finished " + call.ID), OK: true}, nil
 }
 
 func TestCompletedResultsSurviveCancelledContext(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t)
+	var arrived sync.WaitGroup
+	arrived.Add(2)
+	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
+		h.extraTools = []tool.Tool{finishOnCancelTool{arrived: &arrived}}
+	})
+	h.model.push(
+		calls(
+			call{id: "c1", name: "finish_on_cancel", args: `{}`},
+			call{id: "c2", name: "finish_on_cancel", args: `{}`},
+		),
+		text("done"),
+	)
 	thread := h.start()
-	w := &worker{t: thread}
-	if _, err := thread.appendEvents(t.Context(), event.TurnStarted{TurnID: "turn-test"}, event.ToolStarted{CallID: "c1", TurnID: "turn-test", Tool: "exec", Class: "exec", Args: jsontext.Value(`{}`)}); err != nil {
-		t.Fatalf("agent: record tool.started: %v", err)
-	}
-	ctx := cancelledCause(t)
-	if err := w.appendResults(ctx, []event.ToolCompleted{{CallID: "c1", Output: "hi", OK: true, Recovered: "none"}}); err != nil {
-		t.Fatalf("agent: completed batch dropped on cancelled context: %v", err)
-	}
+	h.submit(thread, "batch cancel")
+	arrived.Wait()
+	thread.Interrupt()
+	h.waitIdle(thread)
 	outputs := completedOutputs(h.events(thread.ID()))
-	completed, ok := outputs["c1"]
-	if !ok || string(completed.Output) != "hi" {
-		t.Fatalf("agent: completed result missing after cancelled append: %v", outputs)
+	for _, id := range []string{"c1", "c2"} {
+		completed, ok := outputs[id]
+		if !ok || !completed.OK || completed.Output != "finished "+id {
+			t.Fatalf("agent: completed %s missing or wrong after cancelled append: %+v", id, outputs)
+		}
 	}
 }

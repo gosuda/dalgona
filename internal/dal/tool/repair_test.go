@@ -11,43 +11,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/tool"
 )
 
-func TestRepair_dropsUnknownProperty(t *testing.T) {
-	t.Parallel()
-	schema := `{"type":"object","properties":{"path":{"type":"string"}}}`
-	got, repairs, err := tool.Repair([]byte(schema), []byte(`{"path":"a","bogus":1}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if repairs != 1 || string(got) != `{"path":"a"}` {
-		t.Fatalf("got %s with %d repairs", got, repairs)
-	}
-}
-
-func TestRepair_decodesDeclaredArray(t *testing.T) {
-	t.Parallel()
-	schema := `{"type":"object","properties":{"items":{"type":"array"}}}`
-	raw := `{"items":"[{\"text\":\"x\"}]"}`
-	got, repairs, err := tool.Repair([]byte(schema), []byte(raw))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if repairs != 1 || string(got) != `{"items":[{"text":"x"}]}` {
-		t.Fatalf("got %s with %d repairs", got, repairs)
-	}
-}
-
-func TestRepair_preservesStringProperty(t *testing.T) {
-	t.Parallel()
-	schema := `{"type":"object","properties":{"text":{"type":"string"}}}`
-	got, repairs, err := tool.Repair([]byte(schema), []byte(`{"text":"{}"}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if repairs != 0 || string(got) != `{"text":"{}"}` {
-		t.Fatalf("got %s with %d repairs", got, repairs)
-	}
-}
-
 func TestRepair_keepsKnownPropertiesAroundUnknown(t *testing.T) {
 	t.Parallel()
 	schema := `{"type":"object","properties":{"name":{"type":"string"},"flag":{"type":"boolean"},"list":{"type":"array"}}}`

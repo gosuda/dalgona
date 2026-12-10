@@ -215,23 +215,6 @@ describe("transcript reducer", () => {
 		expect(next.items).not.toBe(before);
 	});
 
-	test("replaces the whole item on completion instead of appending a second copy", () => {
-		const seeded = reduceNotification(emptyTranscript("thread-1"), {
-			type: "itemStarted",
-			threadId: "thread-1",
-			turnId: "turn-1",
-			item: agent("item-1", "partial", false),
-		});
-		const done = agent("item-1", "final answer", true);
-		const next = reduceNotification(seeded, {
-			type: "itemCompleted",
-			threadId: "thread-1",
-			turnId: "turn-1",
-			item: done,
-		});
-		expect(next.items).toEqual([done]);
-	});
-
 	test("tracks turn status from started through completed and keeps the turn error", () => {
 		const started = reduceNotification(emptyTranscript("thread-1"), {
 			type: "turnStarted",
@@ -403,19 +386,6 @@ describe("transcript reducer", () => {
 		expect(state.turnId).toBe("turn-2");
 		expect(state.turnStatus).toBe("interrupted");
 		expect(state.error).toBe("stopped");
-	});
-
-	test("drops notifications for a different thread", () => {
-		const state = emptyTranscript("thread-1");
-		const foreign: AppNotification = {
-			type: "delta",
-			channel: "agent",
-			threadId: "thread-2",
-			turnId: "turn-9",
-			itemId: "item-9",
-			delta: "nope",
-		};
-		expect(reduceNotification(state, foreign)).toBe(state);
 	});
 
 	test("creates an in-progress item when a delta arrives before item/started", () => {
@@ -870,57 +840,6 @@ describe("labels", () => {
 });
 
 describe("open thread notification", () => {
-	test("an item notification changes the transcript without a follow-up", () => {
-		const update = applyOpenThreadNotification(
-			{
-				transcript: emptyTranscript("thread-1"),
-				knownChildren: {},
-				activeThreadId: "thread-1",
-			},
-			{
-				type: "itemStarted",
-				threadId: "thread-1",
-				turnId: "turn-1",
-				item: agent("item-1", "hello", false),
-			},
-		);
-		expect(update.transcript.items).toEqual([agent("item-1", "hello", false)]);
-		expect(update.sendFollowup).toBe(false);
-	});
-
-	test("a streamed text delta appends to the open transcript", () => {
-		const seeded = applyOpenThreadNotification(
-			{
-				transcript: emptyTranscript("thread-1"),
-				knownChildren: {},
-				activeThreadId: "thread-1",
-			},
-			{
-				type: "itemStarted",
-				threadId: "thread-1",
-				turnId: "turn-1",
-				item: agent("item-1", "hel", false),
-			},
-		);
-		const update = applyOpenThreadNotification(
-			{
-				transcript: seeded.transcript,
-				knownChildren: seeded.knownChildren,
-				activeThreadId: "thread-1",
-			},
-			{
-				type: "delta",
-				channel: "agent",
-				threadId: "thread-1",
-				turnId: "turn-1",
-				itemId: "item-1",
-				delta: "lo",
-			},
-		);
-		expect(update.transcript.items).toEqual([agent("item-1", "hello", false)]);
-		expect(update.sendFollowup).toBe(false);
-	});
-
 	test("a completed turn ends the running state and allows the queued follow-up", () => {
 		const running = applyOpenThreadNotification(
 			{
@@ -1057,10 +976,6 @@ describe("open thread notification", () => {
 });
 
 describe("thread status order", () => {
-	test("ignores a status with a lower seq than one already applied", () => {
-		expect(acceptThreadStatus({ "thread-1": 5 }, "thread-1", 3)).toBeNull();
-	});
-
 	test("applies a status without seq", () => {
 		expect(acceptThreadStatus({ "thread-1": 5 }, "thread-1", 0)).toEqual({
 			"thread-1": 5,

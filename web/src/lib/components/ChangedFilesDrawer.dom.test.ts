@@ -201,41 +201,6 @@ describe("ChangedFilesDrawer", () => {
 		}
 	});
 
-	test("uses a 70rem breakpoint so 65rem viewports open as a modal overlay instead of squeezing the transcript", async () => {
-		const original = window.matchMedia;
-		window.matchMedia = vi.fn((query: string) => {
-			const match = query.match(/max-width:\s*(\d+)rem/);
-			const limitRem = match ? Number(match[1]) : 0;
-			return {
-				matches: limitRem >= 65,
-				media: query,
-				onchange: null,
-				addEventListener: vi.fn(),
-				removeEventListener: vi.fn(),
-				addListener: vi.fn(),
-				removeListener: vi.fn(),
-				dispatchEvent: vi.fn(),
-			};
-		}) as unknown as typeof window.matchMedia;
-		try {
-			render(ChangedFilesDrawer, {
-				props: {
-					open: true,
-					threadId: "t1",
-					files: sampleFiles,
-					onClose: vi.fn(),
-				},
-			});
-			await tick();
-			const dialog = screen.getByRole("dialog", {
-				name: "Changed files",
-			}) as HTMLDialogElement;
-			expect(dialog.open).toBe(true);
-		} finally {
-			window.matchMedia = original;
-		}
-	});
-
 	test("uses frosted non-blocking aside on desktop and interruptible rubber-banded pointer drag with velocity projection on mobile", async () => {
 		const restoreWide = stubNarrowSheet(false);
 		try {

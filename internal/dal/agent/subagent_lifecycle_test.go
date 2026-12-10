@@ -14,27 +14,64 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/tool"
 )
 
+type holdAfterCancelTool struct {
+	entered     chan struct{}
+	interrupted chan struct{}
+	release     chan struct{}
+}
+
+func (h holdAfterCancelTool) Spec() tool.Spec {
+	return tool.Spec{Name: "hold_after_cancel", Description: "holds until released after cancel", Schema: jsontext.Value(`{"type":"object"}`)}
+}
+
+func (holdAfterCancelTool) Class() tool.Class { return tool.ClassRead }
+
+func (h holdAfterCancelTool) Run(ctx context.Context, _ tool.Call, _ tool.Env) (tool.Result, error) {
+	close(h.entered)
+	<-ctx.Done()
+	close(h.interrupted)
+	<-h.release
+	return tool.Result{}, ctx.Err()
+}
+
 func TestSpawnChildTimeoutHoldsThenEvictsSlot(t *testing.T) {
 	t.Parallel()
-	started := make(chan struct{})
+	entered := make(chan struct{})
+	interrupted := make(chan struct{})
 	release := make(chan struct{})
-	var gateOnce sync.Once
-	h := newHarness(t)
+	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
+		h.extraTools = []tool.Tool{holdAfterCancelTool{entered: entered, interrupted: interrupted, release: release}}
+	})
+	var slowCalls sync.Once
 	h.model.route = func(raw []byte) (response, bool) {
 		if strings.Contains(string(raw), "slow subagent") {
-			gateOnce.Do(func() { close(started) })
-			return response{body: sseText("late"), gate: release}, true
+			called := false
+			slowCalls.Do(func() { called = true })
+			if called {
+				return calls(call{id: "h1", name: "hold_after_cancel", args: `{}`}), true
+			}
+			return text("late"), true
 		}
 		return response{}, false
 	}
 	parent := h.start()
 	seedSpawnCalls(t, h, parent, "to", 2)
 
-	timeoutCtx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
-	defer cancel()
-	_, err := parent.spawnChild(timeoutCtx, "to-0", TaskRequest{Prompt: "slow subagent"})
-	if !errors.Is(err, context.DeadlineExceeded) {
+	timeoutCtx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := parent.spawnChild(timeoutCtx, "to-0", TaskRequest{Prompt: "slow subagent"})
+		errCh <- err
+	}()
+	<-entered
+	cancel(context.DeadlineExceeded)
+	if err := <-errCh; !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("timed out spawn err = %v, want context.DeadlineExceeded", err)
+	}
+	<-interrupted
+	if got := runningChildren(parent); got != 1 {
+		t.Fatalf("running children while cancelled child still drains = %d, want 1", got)
 	}
 	close(release)
 	h.host.slots.join()

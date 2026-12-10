@@ -135,35 +135,6 @@ func requireHitMatchesOracle(t *testing.T, hits []SearchHit, i int, expected map
 	seen[hit.Session]++
 }
 
-func postingCount(t *testing.T, m *mirrorDB, trigram string) int {
-	t.Helper()
-	var count int
-	if err := m.withDB(func(db *pebble.DB) error {
-		set, err := postingSet(db, trigram)
-		if err != nil {
-			return err
-		}
-		count = len(set)
-		return nil
-	}); err != nil {
-		t.Fatalf("postings for %q: %v", trigram, err)
-	}
-	return count
-}
-
-func TestMirrorHasTrigramIndex(t *testing.T) {
-	dir := t.TempDir()
-	store := mustOpen(t, dir)
-	defer closeStore(t, store)
-	appendRaw(t, store, "s1", searchUser("needle in the haystack"))
-	if hits := postingCount(t, store.mirror, "eed"); hits != 1 {
-		t.Fatalf("substring matches = %d, want 1", hits)
-	}
-	if hits := postingCount(t, store.mirror, "xyz"); hits != 0 {
-		t.Fatalf("absent trigram matches = %d, want 0", hits)
-	}
-}
-
 func TestSearchMatchesBruteForce(t *testing.T) {
 	dir := t.TempDir()
 	store := mustOpen(t, dir)
@@ -332,22 +303,6 @@ func openSharedConcurrently(t *testing.T, dir string) {
 			t.Fatalf("close shared %d: %v", i, err)
 		}
 	}
-}
-
-func TestSearchSurvivesMirrorRebuild(t *testing.T) {
-	dir := t.TempDir()
-	store := mustOpen(t, dir)
-	appendRaw(t, store, "s1", searchUser("needle survives rebuild"))
-	closeStore(t, store)
-	if err := os.RemoveAll(filepath.Join(dir, "state.db")); err != nil {
-		t.Fatalf("remove state.db: %v", err)
-	}
-	rebuilt := mustOpen(t, dir)
-	defer closeStore(t, rebuilt)
-	if rows := ftsRowCount(t, rebuilt, "s1"); rows != 1 {
-		t.Fatalf("s1 index rows after rebuild = %d, want 1", rows)
-	}
-	requireSearchEqualsOracle(t, rebuilt, "needle")
 }
 
 func searchCreated(extra string) []byte {

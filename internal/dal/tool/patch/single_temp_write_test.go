@@ -126,24 +126,74 @@ func TestModifiedFileUsesSingleTempWrite(t *testing.T) {
 	}
 }
 
+type swapTargetOnStageContext struct {
+	context.Context
+	dir    string
+	target string
+	fired  bool
+	err    error
+}
+
+func (c *swapTargetOnStageContext) Err() error {
+	if c.fired {
+		return nil
+	}
+	temps, err := filepath.Glob(filepath.Join(c.dir, c.target+".dalgona-tmp-*"))
+	if err != nil || len(temps) == 0 {
+		return nil
+	}
+	c.fired = true
+	path := filepath.Join(c.dir, c.target)
+	if removeErr := os.Remove(path); removeErr != nil {
+		c.err = removeErr
+		return nil
+	}
+	c.err = os.Mkdir(path, 0o755)
+	return nil
+}
+
+func applyWithTargetSwap(t *testing.T, cwd string, plan tool.Plan) error {
+	t.Helper()
+	ctx := &swapTargetOnStageContext{Context: t.Context(), dir: cwd, target: "b.txt"}
+	_, err := plan.Apply(ctx)
+	if !ctx.fired || ctx.err != nil {
+		t.Fatalf("target swap during staging failed: fired=%v err=%v", ctx.fired, ctx.err)
+	}
+	if err == nil || !strings.Contains(err.Error(), "commit failed at b.txt") {
+		t.Fatalf("apply error = %v, want commit failure at b.txt", err)
+	}
+	if got := readFixture(t, cwd, "a.txt"); got != "a.txt-before\n" {
+		t.Fatalf("a.txt = %q after pinned rollback, want a.txt-before\\n", got)
+	}
+	return err
+}
+
 func TestSingleTempWriteRollsBackOnFailure(t *testing.T) {
-	env, cwd := editTestEnv(t)
-	writeFixture(t, cwd, "a.txt", "a-before\n")
-	writeFixture(t, cwd, "b.txt", "b-before\n")
-	refA := seedReference(env, "a.txt", "a-before\n", true)
-	refB := seedReference(env, "b.txt", "b-before\n", true)
-	plan := planProfile(t, env, HashlineLight, "[a.txt@"+refA+"]\nPUT 1:\n+a-after\n[b.txt@"+refB+"]\nPUT 1:\n+b-after\n")
-	if err := os.Remove(filepath.Join(cwd, "b.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(filepath.Join(cwd, "b.txt"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := plan.Apply(t.Context()); err == nil {
-		t.Fatal("apply over directory succeeded")
-	}
-	if got := readFixture(t, cwd, "a.txt"); got != "a-before\n" {
-		t.Fatalf("a.txt = %q after rollback, want a-before\\n", got)
-	}
-	requireNoResidue(t, cwd)
+	t.Run("replace", func(t *testing.T) {
+		cwd, plan := prepareSingleTempPlan(
+			t,
+			Replace,
+			[]string{"a.txt", "b.txt"},
+			`{"changes":[{"path":"a.txt","old":"a.txt-before","new":"a.txt-after"},{"path":"b.txt","old":"b.txt-before","new":"b.txt-after"}]}`,
+		)
+		err := applyWithTargetSwap(t, cwd, plan)
+		requireNoOutcome(t, err)
+		requireNoResidue(t, cwd)
+	})
+	t.Run("hashline-light", func(t *testing.T) {
+		cwd, plan := prepareSingleTempPlan(
+			t,
+			HashlineLight,
+			[]string{"a.txt", "b.txt"},
+			"[a.txt@{a.txt}]\nPUT 1:\n+a.txt-after\n[b.txt@{b.txt}]\nPUT 1:\n+b.txt-after\n",
+		)
+		err := applyWithTargetSwap(t, cwd, plan)
+		requireWrappedOutcome(t, err, HashlineLight, withPaths(commitUnknown, "a.txt", "before", "b.txt", "unknown"))
+		requireBackupHolds(t, err.Error(), "a.txt", "a.txt-before\n")
+		for _, marker := range []string{".dalgona-tmp-", ".dalgona-restore-"} {
+			if left := scratchFiles(t, cwd, marker); len(left) != 0 {
+				t.Fatalf("pinned rollback left %s residue: %v", marker, left)
+			}
+		}
+	})
 }

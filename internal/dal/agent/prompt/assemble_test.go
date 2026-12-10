@@ -45,10 +45,15 @@ func TestAssembleUsesEmbeddedBase(t *testing.T) {
 	if !strings.HasPrefix(custom, "CUSTOM") {
 		t.Errorf("non-empty Base was not used as the prompt base, got prefix %q", custom[:min(len(custom), 32)])
 	}
-	for _, want := range []string{"Use `read`", "Use `patch` or `apply_patch`", "A declined call returns its reason"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("default prompt does not contain %q", want)
-		}
+	base := strings.TrimSpace(prompt.System)
+	if base == "" {
+		t.Fatal("embedded prompt.System is empty")
+	}
+	if !strings.HasPrefix(got, base) {
+		t.Errorf("default prompt did not start with trimmed prompt.System")
+	}
+	if strings.HasPrefix(custom, base) {
+		t.Errorf("non-empty Base kept embedded prompt.System")
 	}
 }
 

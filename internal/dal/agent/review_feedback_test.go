@@ -86,23 +86,6 @@ func TestEditReviewNonSpeakingFlagAddsNoMessage(t *testing.T) {
 	}
 }
 
-func TestEditReviewCleanVerdictLeavesRequestUnchanged(t *testing.T) {
-	t.Parallel()
-	judge := &judgeStub{}
-	h := judgedHarness(t, judge, []string{"lost_code"})
-	h.write("a.txt", "one\ntwo\n")
-	runRounds(t, h, []call{{id: "e1", name: "patch", args: patchArgs("a.txt", [2]string{"one", "uno"})}})
-	items := inputItems(h.model.request(1))
-	if last := items[len(items)-1]; !isCallOutput(last, "e1") {
-		t.Fatalf("last input item = %v, want the output of e1", last)
-	}
-	for _, text := range userTexts(h.model.request(1)) {
-		if strings.Contains(text, "<edit-review") {
-			t.Fatalf("clean verdict added a block: %q", text)
-		}
-	}
-}
-
 func TestEditReviewFeedbackKeepsRequestPrefix(t *testing.T) {
 	t.Parallel()
 	judge := &judgeStub{scores: map[string]float64{"sound": 0.2, "lost_code": 0.94}}

@@ -79,15 +79,24 @@ func TestPatchKeepsPlaceholderAlreadyInFile(t *testing.T) {
 
 func TestPatchAcceptsOrdinaryEllipsisComments(t *testing.T) {
 	dots := omissionDots()
-	source := "package a\n\n// wait for the server" + dots + "\n// TODO " + dots + "\n// etcd config " + dots + "\nfunc f() {\n\treturn\n}\n"
+	const source = "package a\n\nfunc f() {\n\treturn\n}\n"
 	env, cwd := editTestEnv(t)
 	writeFixture(t, cwd, "a.go", source)
-	if _, err := runPatch(t, env, Replace, replaceArgs(t, "a.go", "return", "return 1")); err != nil {
+	added := "// wait for the server" + dots + "\n\t// TODO " + dots + "\n\t// etcd config " + dots + "\n\treturn 1"
+	if _, err := runPatch(t, env, Replace, replaceArgs(t, "a.go", "return", added)); err != nil {
 		t.Fatalf("ordinary ellipsis comments: %v", err)
+	}
+	wantGo := strings.Replace(source, "return", added, 1)
+	if got := readFixture(t, cwd, "a.go"); got != wantGo {
+		t.Fatalf("a.go = %q, want %q", got, wantGo)
 	}
 	writeFixture(t, cwd, "notes.md", "# Notes\nold line\n")
 	fenced := "```go\n// " + dots + " existing code " + dots + "\n```"
 	if _, err := runPatch(t, env, Replace, replaceArgs(t, "notes.md", "old line", fenced)); err != nil {
 		t.Fatalf("fenced placeholder in a prose file: %v", err)
+	}
+	wantMD := "# Notes\n" + fenced + "\n"
+	if got := readFixture(t, cwd, "notes.md"); got != wantMD {
+		t.Fatalf("notes.md = %q, want %q", got, wantMD)
 	}
 }

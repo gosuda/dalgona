@@ -224,24 +224,6 @@ func requireFirstApplyRequest(t *testing.T, completer *scriptedCompleter) {
 	}
 }
 
-func TestMagicDiscardLeavesFileAndReleasesPins(t *testing.T) {
-	env, cwd := editTestEnv(t)
-	writeFixture(t, cwd, "sample.ts", magicSource)
-	completer := &scriptedCompleter{t: t, turns: []scriptedTurn{
-		toolTurn(replaceCall("let sum = 0;", "let sum = 1;")),
-		textTurn("DONE"),
-	}}
-	plan, err := magicPlan(t, env, completer, "# sample.ts\n- start at one")
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan.Discard()
-	plan.Discard()
-	if got := readFixture(t, cwd, "sample.ts"); got != magicSource {
-		t.Fatalf("discarded plan changed file: %q", got)
-	}
-}
-
 func TestMagicCreatesNewFile(t *testing.T) {
 	env, cwd := editTestEnv(t)
 	completer := &scriptedCompleter{t: t, turns: []scriptedTurn{

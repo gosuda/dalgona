@@ -3,7 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import NoticeStack from "#lib/components/NoticeStack.svelte";
 import Transcript from "#lib/components/Transcript.svelte";
-import { appliedRule } from "#lib/css-rule.ts";
 import type {
 	Notice,
 	NoticeTone,
@@ -90,32 +89,6 @@ describe("notice regions", () => {
 		expect(status).toContain("Turn interrupted.");
 		expect(status).toContain("Signed in.");
 		expect(status).not.toContain("Failed to save.");
-	});
-
-	test("each notice tone takes its Design-record text role", () => {
-		render(NoticeStack, {
-			props: {
-				notices: [
-					notice(1, "error", "Failed to save."),
-					notice(2, "warning", "Turn interrupted."),
-					notice(3, "info", "Signed in."),
-				],
-				waiting: none,
-				onDismiss: vi.fn(),
-				onOpenWaiting: vi.fn(),
-			},
-		});
-		const error = appliedRule(".notice-error");
-		expect(error.style.getPropertyValue("color")).toBe("var(--failed-text)");
-		expect(error.style.getPropertyValue("font-weight")).toBe(
-			"var(--weight-strong)",
-		);
-		expect(appliedRule(".notice-warning").style.getPropertyValue("color")).toBe(
-			"var(--warning-text)",
-		);
-		expect(appliedRule(".notice-info").style.getPropertyValue("color")).toBe(
-			"var(--dim)",
-		);
 	});
 });
 

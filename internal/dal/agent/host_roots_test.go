@@ -25,8 +25,17 @@ func TestWritableRootsResolveLongestExistingPrefix(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := filepath.Join(realResolved, "new")
-	roots := writableRoots(config.Config{SandboxWritableRoots: []string{filepath.Join(link, "new")}})
-	if !slices.Contains(roots, want) {
-		t.Fatalf("writable roots %q do not contain %q", roots, want)
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.Sandbox = config.SandboxWorkspaceWrite
+		h.cfg.Config.SandboxWritableRoots = []string{filepath.Join(link, "new")}
+		h.cfg.SandboxCause = func() string { return "" }
+	})
+	thread := h.start()
+	sandbox, err := thread.ExecSandbox()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(sandbox.WritableRoots, want) {
+		t.Fatalf("writable roots %q do not contain %q", sandbox.WritableRoots, want)
 	}
 }

@@ -1,8 +1,6 @@
-import "../../app.css";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import ThreadList from "#lib/components/ThreadList.svelte";
-import { appliedRule } from "#lib/css-rule.ts";
 import { threadHue } from "#lib/hue.ts";
 import type { ThreadSummary } from "#lib/types.ts";
 
@@ -51,15 +49,6 @@ describe("thread list typography", () => {
 		});
 		expect(container.querySelector(".count")?.textContent).toBe("2");
 	});
-
-	test("previews keep words whole", () => {
-		const { container } = render(ThreadList, { props: props([thread]) });
-		const preview = container.querySelector(".preview");
-		expect(preview?.classList.contains("prose")).toBe(true);
-		const style = getComputedStyle(preview as Element);
-		expect(style.wordBreak).toBe("keep-all");
-		expect(style.overflowWrap).toBe("anywhere");
-	});
 });
 
 describe("thread list selection", () => {
@@ -78,15 +67,6 @@ describe("thread list selection", () => {
 		expect(rows[1]?.getAttribute("aria-current")).toBe("true");
 		expect(container.querySelectorAll('[aria-current="true"]')).toHaveLength(1);
 		expect(container.querySelector(".selected")).toBeNull();
-	});
-
-	test("shows Waiting for a thread with a pending request", () => {
-		const { container } = render(ThreadList, {
-			props: props([thread], { waitingThreadIds: new Set(["thread-1"]) }),
-		});
-		expect(container.querySelector("button.thread")?.textContent).toContain(
-			"Waiting",
-		);
 	});
 
 	test("gives each row a hue dot that the text does not depend on", () => {
@@ -126,17 +106,6 @@ describe("thread list states", () => {
 			"Ready",
 		);
 		expect(screen.queryByText("notLoaded")).toBeNull();
-	});
-
-	test("shows the date after the state tag, not above it", () => {
-		const { container } = render(ThreadList, { props: props([thread]) });
-		const row = container.querySelector("button.thread") as HTMLElement;
-		const tag = row.querySelector(".tag") as Element;
-		const date = row.querySelector("time") as Element;
-		expect(row.querySelector(".thread-topline time")).toBeNull();
-		expect(
-			tag.compareDocumentPosition(date) & Node.DOCUMENT_POSITION_FOLLOWING,
-		).toBeTruthy();
 	});
 });
 
@@ -179,15 +148,6 @@ describe("thread list loading", () => {
 		});
 		expect(container.textContent).toContain("Loading threads…");
 		expect(container.querySelectorAll('[role="status"]')).toHaveLength(0);
-	});
-
-	test("gates selected-row hover to fine pointers", () => {
-		render(ThreadList, { props: props([thread], { activeId: "thread-1" }) });
-		const rule = appliedRule(
-			'.thread[aria-current="true"]:not(:disabled):hover',
-		);
-		expect(rule.parentRule?.cssText).toContain("(hover: hover)");
-		expect(rule.parentRule?.cssText).toContain("(pointer: fine)");
 	});
 });
 

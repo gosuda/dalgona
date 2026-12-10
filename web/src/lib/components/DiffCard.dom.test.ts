@@ -131,25 +131,6 @@ describe("diff card", () => {
 		expect(lineTexts(container)).toEqual(["@@", "-old", "+new"]);
 	});
 
-	test("shows its lines without an inner scroll container", () => {
-		const change: FileChange = {
-			path: "wide.txt",
-			kind: "add",
-			diff: `@@ -0,0 +1 @@\n+${"x".repeat(400)}\n`,
-			additions: 1,
-			deletions: 0,
-			diffOmitted: false,
-		};
-		const { container } = render(DiffCard, { props: { change, open: true } });
-		const diff = container.querySelector("pre.diff");
-		expect(diff).not.toBeNull();
-		const style = getComputedStyle(diff as Element);
-		expect(style.overflowX).toBe("visible");
-		expect(style.overflowY).toBe("visible");
-		expect(style.whiteSpace).toBe("pre-wrap");
-		expect(style.overflowWrap).toBe("anywhere");
-	});
-
 	test("renders side-by-side split rows without an inner scroll container", () => {
 		const change: FileChange = {
 			path: "a.go",

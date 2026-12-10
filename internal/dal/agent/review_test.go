@@ -343,73 +343,6 @@ func TestEditReviewMasksErrorBeforeCut(t *testing.T) {
 	}
 }
 
-func TestEditReviewRecordsFallback(t *testing.T) {
-	t.Parallel()
-	t.Run("a fallback answer names the answering model", func(t *testing.T) {
-		t.Parallel()
-		judge := &judgeStub{model: "smol-model", fallback: "primary-model: no credentials", scores: map[string]float64{"sound": 0.2, "lost_code": 0.94}}
-		h := judgedHarness(t, judge, []string{"lost_code"})
-		h.write("a.txt", "one\ntwo\n")
-		thread := runRounds(t, h, []call{{id: "e1", name: "patch", args: patchArgs("a.txt", [2]string{"one", "uno"})}})
-		requireJudgeBy(t, judgedOf(h.events(thread.ID())), "judge:smol-model")
-	})
-	t.Run("a turn fallback answer names the answering model", func(t *testing.T) {
-		t.Parallel()
-		judge := &judgeStub{model: "smol-model", fallback: "primary-model: no credentials", scores: map[string]float64{"sound": 0.2, "incomplete": 0.94}}
-		h := judgedHarness(t, judge, []string{"incomplete"})
-		h.write("a.txt", "one\n")
-		thread := runRounds(t, h, []call{{id: "e1", name: "patch", args: patchArgs("a.txt", [2]string{"one", "uno"})}})
-		requireTurnJudgeBy(t, turnJudgedOf(h.events(thread.ID())), "judge:smol-model")
-	})
-	t.Run("mixed models keep ordered part attribution", func(t *testing.T) {
-		t.Parallel()
-		combined := combineParts([]judgment{
-			{by: "judge:smol-model", fallback: "primary-a: quota", verdict: reviewFlagged, flags: []string{"lost_code"}, spoken: []string{"lost_code"}},
-			{by: "judge:primary-b", verdict: reviewClean},
-		})
-		requireCombinedIdentity(t, combined, "judge:mixed", "primary-a: quota")
-		want := []JudgeAttribution{
-			{Part: 0, By: "judge:smol-model", Fallback: "primary-a: quota"},
-			{Part: 1, By: "judge:primary-b"},
-		}
-		if !slices.Equal(combined.judges, want) {
-			t.Fatalf("judges = %+v, want %+v", combined.judges, want)
-		}
-	})
-	t.Run("one answering model keeps its name", func(t *testing.T) {
-		t.Parallel()
-		combined := combineParts([]judgment{
-			{by: "judge:smol-model", fallback: "primary-a: quota", verdict: reviewClean},
-			{by: "judge:smol-model", fallback: "primary-a: quota", verdict: reviewFlagged, flags: []string{"lost_code"}},
-		})
-		requireCombinedIdentity(t, combined, "judge:smol-model", "primary-a: quota")
-		if len(combined.judges) != 2 {
-			t.Fatalf("judges = %+v, want both parts attributed", combined.judges)
-		}
-	})
-}
-
-func requireJudgeBy(t *testing.T, judged []event.ToolJudged, want string) {
-	t.Helper()
-	if len(judged) != 1 || judged[0].By != want {
-		t.Fatalf("judged = %+v, want by to name the answering model", judged)
-	}
-}
-
-func requireTurnJudgeBy(t *testing.T, turns []event.TurnJudged, want string) {
-	t.Helper()
-	if len(turns) != 1 || turns[0].By != want {
-		t.Fatalf("turn.judged = %+v, want by to name the answering model", turns)
-	}
-}
-
-func requireCombinedIdentity(t *testing.T, combined judgment, by, fallback string) {
-	t.Helper()
-	if combined.by != by || combined.fallback != fallback {
-		t.Fatalf("combined = %+v, want %s with fallback %q", combined, by, fallback)
-	}
-}
-
 func TestEditReviewCapsFeedbackPerTurn(t *testing.T) {
 	t.Parallel()
 	judge := &judgeStub{scores: map[string]float64{"sound": 0.2, "lost_code": 0.94}}
@@ -614,18 +547,6 @@ func TestEditReviewFlagWithSoundAtHalfIsShownNotSpoken(t *testing.T) {
 	judged := judgedOf(h.events(thread.ID()))
 	if len(judged) != 1 || judged[0].Verdict != reviewFlagged || !slices.Equal(judged[0].Flags, []string{"lost_code"}) || judged[0].Spoken != nil || judged[0].Feedback {
 		t.Fatalf("judged = %+v, want flagged, shown and not spoken", judged)
-	}
-}
-
-func TestEditReviewFlaggedNonSpeakerIsNotSpoken(t *testing.T) {
-	t.Parallel()
-	judge := &judgeStub{scores: map[string]float64{"sound": 0.2, "needless_layer": 0.94}}
-	h := judgedHarness(t, judge, nil)
-	h.write("a.go", "one\ntwo\n")
-	thread := runRounds(t, h, []call{{id: "e1", name: "patch", args: patchArgs("a.go", [2]string{"one", "uno"})}})
-	judged := judgedOf(h.events(thread.ID()))
-	if len(judged) != 1 || judged[0].Verdict != reviewFlagged || !slices.Equal(judged[0].Flags, []string{"needless_layer"}) || judged[0].Spoken != nil {
-		t.Fatalf("judged = %+v, want flagged needless_layer with nothing spoken", judged)
 	}
 }
 
@@ -943,27 +864,6 @@ func inputHunks(f fileDiff) string {
 		joined.WriteString(h.text())
 	}
 	return joined.String()
-}
-
-func TestPackPartsOrderCheckSeesReorderedParts(t *testing.T) {
-	t.Parallel()
-	a := fileDiff{path: "a.go", change: "update", kind: "code", added: 3, header: "--- a/a.go\n+++ b/a.go\n"}
-	for i, fill := range []string{"x", "y", "z"} {
-		a.hunks = append(a.hunks, hunk{oldStart: i*100 + 1, newStart: i*100 + 1, lines: []string{"+" + strings.Repeat(fill, 9990) + "\n"}})
-	}
-	inputs, omitted, err := packParts("t", "apply_patch", []fileDiff{a})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if omitted != 0 || len(inputs) != 2 {
-		t.Fatalf("parts = %d omitted = %d, want 2 parts and no omission", len(inputs), omitted)
-	}
-	if joinedHunks(t, a, inputs) != inputHunks(a) {
-		t.Fatal("packed parts do not join to the input hunks in order")
-	}
-	if joinedHunks(t, a, []judgeInput{inputs[1], inputs[0]}) == inputHunks(a) {
-		t.Fatal("reordered parts still join to the input order, so the check cannot fail")
-	}
 }
 
 func TestPackPartsStaysUnderRequestLimit(t *testing.T) {

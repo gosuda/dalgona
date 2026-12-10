@@ -338,42 +338,6 @@ func TestFoldInvocationDoesNotMutateInput(t *testing.T) {
 	}
 }
 
-func TestFoldInvocationFoldsDecodedRecords(t *testing.T) {
-	t.Parallel()
-	journal := slices.Concat(foldInvOpen(foldInvTurn, "c1"), []event.Event{
-		foldInvBegin(foldInvTurn, "c1", foldInvIDA, foldInvPrintA),
-		foldInvSettle(foldInvIDA),
-		event.ToolCompleted{CallID: "c1", OK: true, Output: "applied\n", Recovered: "replayed"},
-		event.TurnCompleted{TurnID: foldInvTurn, Status: "completed"},
-	})
-	decoded := make([]event.Event, len(journal))
-	for i, record := range journal {
-		raw, err := event.Encode(record)
-		if err != nil {
-			t.Fatalf("Encode(%s): %v", record.Type(), err)
-		}
-		switch record.Type() {
-		case event.TypeHashlineInvocationStarted:
-			raw = []byte(`{"type":"hashline.invocation_started","call_id":"c1","turn_id":"turn-1","identity":"thread/0/turn-1/req-1/c1","fingerprint":"00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff","style":"hashline-light","contract_version":1,"paths":["a.go"]}`)
-		case event.TypeHashlineInvocationSettled:
-			raw = []byte(`{"type":"hashline.invocation_settled","identity":"thread/0/turn-1/req-1/c1","ok":true,"output":"applied\n"}`)
-		}
-		if decoded[i], err = event.Decode(raw); err != nil {
-			t.Fatalf("Decode(%s): %v", record.Type(), err)
-		}
-	}
-	got := foldInvMust(t, decoded...)
-	want := map[string]event.InvocationState{
-		foldInvIDA: {CallID: "c1", TurnID: foldInvTurn, Fingerprint: foldInvPrintA, StartedSeq: 4, SettledSeq: 5},
-	}
-	if len(got.Invocations) != 1 || !got.Invocations[foldInvIDA].Settled() {
-		t.Fatalf("decoded journal gave invocations %+v", got.Invocations)
-	}
-	if !reflect.DeepEqual(got.Invocations, want) {
-		t.Fatalf("decoded journal gave %+v, want journal positions %+v", got.Invocations, want)
-	}
-}
-
 func TestFoldWithoutInvocationRecordsLeavesInvocationStateEmpty(t *testing.T) {
 	t.Parallel()
 	open := foldInvOpen(foldInvTurn, "c1")

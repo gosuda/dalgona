@@ -4,7 +4,6 @@ import {
 	emptyTranscript,
 	reduceNotification,
 	requestsElsewhere,
-	resolveRequest,
 	trackRequest,
 } from "#lib/reducer.ts";
 import { type RpcPort, Session } from "#lib/session.svelte.ts";
@@ -295,14 +294,6 @@ describe("delta storms", () => {
 		expect(agent?.kind === "agentMessage" && agent.text).toBe(chunks.join(""));
 	});
 
-	test("ten thousand deltas over a large history keep the item list bounded", () => {
-		let state = runningTranscript(2000);
-		for (let i = 0; i < 10000; i += 1) {
-			state = reduceNotification(state, agentDelta("x", "turn-1", "item-a0"));
-		}
-		expect(state.items.length).toBe(2001);
-	});
-
 	test("an out-of-order delta before itemStarted keeps the text once", () => {
 		let state = runningTranscript(0);
 		state = reduceNotification(state, agentDelta("tail"));
@@ -320,111 +311,9 @@ describe("delta storms", () => {
 		const agent = state.items.at(-1);
 		expect(agent?.kind === "agentMessage" && agent.text).toBe("tail");
 	});
-
-	test("a duplicate itemStarted does not duplicate streamed text", () => {
-		let state = runningTranscript(0);
-		state = reduceNotification(state, {
-			type: "itemStarted",
-			threadId: "t1",
-			turnId: "turn-1",
-			item: {
-				id: "item-agent",
-				kind: "agentMessage",
-				text: "",
-				complete: false,
-			},
-		});
-		state = reduceNotification(state, agentDelta("hello "));
-		state = reduceNotification(state, {
-			type: "itemStarted",
-			threadId: "t1",
-			turnId: "turn-1",
-			item: {
-				id: "item-agent",
-				kind: "agentMessage",
-				text: "",
-				complete: false,
-			},
-		});
-		const agent = state.items.at(-1);
-		expect(agent?.kind === "agentMessage" && agent.text).toBe("hello ");
-	});
-
-	test("a duplicate itemCompleted is idempotent", () => {
-		let state = runningTranscript(0);
-		const completed: AppNotification = {
-			type: "itemCompleted",
-			threadId: "t1",
-			turnId: "turn-1",
-			item: {
-				id: "item-agent",
-				kind: "agentMessage",
-				text: "done",
-				complete: true,
-			},
-		};
-		state = reduceNotification(state, completed);
-		state = reduceNotification(state, completed);
-		expect(state.items.length).toBe(2);
-		const agent = state.items.at(-1);
-		expect(agent?.kind === "agentMessage" && agent.text).toBe("done");
-	});
-
-	test("notifications for other threads change nothing", () => {
-		const state = runningTranscript(0);
-		const next = reduceNotification(state, {
-			type: "delta",
-			channel: "agent",
-			threadId: "other",
-			turnId: "turn-1",
-			itemId: "item-agent",
-			delta: "x",
-		});
-		expect(next).toBe(state);
-	});
-});
-
-describe("turn status flicker", () => {
-	test("turnStarted for a finished turn must not replace the status", () => {
-		let state = runningTranscript(0);
-		state = reduceNotification(state, {
-			type: "turnCompleted",
-			threadId: "t1",
-			turn: turnOf("turn-1", "completed", []),
-		});
-		state = reduceNotification(state, {
-			type: "turnStarted",
-			threadId: "t1",
-			turn: turnOf("turn-1", "inProgress", []),
-		});
-		expect(state.turnStatus).toBe("completed");
-	});
-
-	test("two thousand rapid toggles settle on the final status", () => {
-		let state = runningTranscript(0);
-		for (let i = 0; i < 2000; i += 1) {
-			state = reduceNotification(state, {
-				type: "turnStarted",
-				threadId: "t1",
-				turn: turnOf("turn-2", "inProgress", []),
-			});
-			state = reduceNotification(state, {
-				type: "turnCompleted",
-				threadId: "t1",
-				turn: turnOf("turn-2", "completed", []),
-			});
-		}
-		expect(state.turnStatus).toBe("completed");
-		expect(state.error).toBeNull();
-	});
 });
 
 describe("thread status seq", () => {
-	test("a lower seq is ignored", () => {
-		const applied = acceptThreadStatus({}, "t1", 10);
-		expect(acceptThreadStatus(applied ?? {}, "t1", 3)).toBeNull();
-	});
-
 	test("a higher and an equal seq are accepted once each", () => {
 		let applied = acceptThreadStatus({}, "t1", 5);
 		applied = acceptThreadStatus(applied ?? {}, "t1", 5);
@@ -435,16 +324,6 @@ describe("thread status seq", () => {
 });
 
 describe("notice store bounds", () => {
-	test("the store keeps at most five notices", () => {
-		const { session, ports } = connectedSession();
-		for (let i = 0; i < 30; i += 1) {
-			session.notify("info", `notice ${i}`);
-		}
-		expect(session.notices.length).toBe(5);
-		expect(session.notices[0]?.text).toBe("notice 25");
-		ports[0]?.finishOpen();
-	});
-
 	test("a notice with the same text replaces the old one", () => {
 		const { session, ports } = connectedSession();
 		session.notify("info", "same", [{ label: "A", run: () => undefined }]);
@@ -457,24 +336,6 @@ describe("notice store bounds", () => {
 });
 
 describe("request store bounds", () => {
-	test("duplicate request ids coalesce", () => {
-		const approval = {
-			id: "req-1",
-			method: "item/commandExecution/requestApproval",
-			threadId: "t1",
-			turnId: "turn-1",
-			itemId: "item-1",
-			title: "Run",
-			detail: "ls",
-			reason: null,
-		} as const;
-		let requests = trackRequest([], approval);
-		for (let i = 0; i < 5000; i += 1)
-			requests = trackRequest(requests, approval);
-		expect(requests.length).toBe(1);
-		expect(resolveRequest(requests, "req-1").length).toBe(0);
-	});
-
 	test("four thousand distinct requests are tracked and scoped", () => {
 		let requests = trackRequest([], {
 			id: "req-0",

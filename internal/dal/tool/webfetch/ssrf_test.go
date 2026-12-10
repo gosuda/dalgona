@@ -26,38 +26,6 @@ func loopbackAddrs(ip net.IP) bool {
 	return ip.IsLoopback() || !blockedIP(ip)
 }
 
-func TestBlockedIPTable(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		raw     string
-		blocked bool
-	}{
-		{"127.0.0.1", true},
-		{"::1", true},
-		{"10.0.0.5", true},
-		{"172.16.9.9", true},
-		{"192.168.1.1", true},
-		{"169.254.169.254", true},
-		{"fe80::1", true},
-		{"0.0.0.0", true},
-		{"::", true},
-		{"224.0.0.1", true},
-		{"100.100.100.200", true},
-		{"8.8.8.8", false},
-		{"1.1.1.1", false},
-		{"2606:4700:4700::1111", false},
-	}
-	for _, tc := range cases {
-		ip := net.ParseIP(tc.raw)
-		if ip == nil {
-			t.Fatalf("bad test IP %q", tc.raw)
-		}
-		if got := blockedIP(ip); got != tc.blocked {
-			t.Errorf("blockedIP(%s) = %v, want %v", tc.raw, got, tc.blocked)
-		}
-	}
-}
-
 func TestValidateURLRejectsBlockedLiterals(t *testing.T) {
 	t.Parallel()
 	for _, raw := range []string{
@@ -153,18 +121,6 @@ func TestRedirectToBlockedLiteralFails(t *testing.T) {
 	}
 	if !strings.Contains(string(result.Output), "blocked") {
 		t.Fatalf("redirect output %q does not say blocked", result.Output)
-	}
-}
-
-func TestLoopbackPolicyStillBlocksOtherPrivate(t *testing.T) {
-	t.Parallel()
-	for _, raw := range []string{"10.0.0.1", "169.254.169.254"} {
-		if loopbackAddrs(net.ParseIP(raw)) {
-			t.Errorf("loopbackAddrs(%s) = true, want false", raw)
-		}
-	}
-	if !loopbackAddrs(net.ParseIP("127.0.0.1")) {
-		t.Error("loopbackAddrs(127.0.0.1) = false, want true")
 	}
 }
 

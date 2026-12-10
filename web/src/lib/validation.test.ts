@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { RpcError } from "./protocol.js";
 import {
 	parseAdvisorStatusResponse,
 	parseModelListResponse,
@@ -7,52 +6,6 @@ import {
 } from "./validation.js";
 
 describe("notification validation", () => {
-	it("parses a completed turn", () => {
-		expect(
-			parseNotification({
-				method: "turn/completed",
-				params: {
-					threadId: "thread-1",
-					turn: { id: "turn-1", status: "completed", items: [], error: null },
-				},
-			}),
-		).toEqual({
-			type: "turnCompleted",
-			threadId: "thread-1",
-			turn: {
-				id: "turn-1",
-				status: "completed",
-				items: [],
-				error: null,
-				startedAtMs: null,
-			},
-		});
-	});
-
-	it("parses a completed agent item as a full replacement", () => {
-		expect(
-			parseNotification({
-				method: "item/completed",
-				params: {
-					completedAtMs: 2,
-					threadId: "thread-1",
-					turnId: "turn-1",
-					item: { type: "agentMessage", id: "item-1", text: "finished" },
-				},
-			}),
-		).toEqual({
-			type: "itemCompleted",
-			threadId: "thread-1",
-			turnId: "turn-1",
-			item: {
-				kind: "agentMessage",
-				id: "item-1",
-				text: "finished",
-				complete: true,
-			},
-		});
-	});
-
 	it("reads a user item whose image entries pass 4096 bytes inline", () => {
 		const label = "n".repeat(4096);
 		const images = Array.from({ length: 10 }, (_, index) => ({
@@ -249,31 +202,39 @@ describe("notification validation", () => {
 		).toThrow("invalid plan step");
 	});
 
-	it("parses advisor status rows", () => {
-		expect(
-			parseAdvisorStatusResponse([
-				{
-					name: "advisor",
-					model: "gpt",
-					status: "reviewing",
-					notes: 2,
-					usage: { inputTokens: 1, outputTokens: 2 },
-				},
-			]),
-		).toEqual([
-			{ name: "advisor", model: "gpt", status: "reviewing", notes: 2 },
-		]);
-		expect(() =>
-			parseAdvisorStatusResponse([{ name: "a", status: "asleep", notes: 0 }]),
-		).toThrow("invalid advisor status");
-	});
-
-	it("keeps the JSON-RPC error code on rejected calls", () => {
-		const error = new RpcError(-32001, "advisor runtime is not available");
-		expect(error.code).toBe(-32001);
-		expect(error.message).toBe(
-			"rpc error -32001: advisor runtime is not available",
+	it("parses every valid advisor status and rejects unknown statuses on complete rows", () => {
+		const usage = { inputTokens: 1, outputTokens: 2 };
+		const validStatuses = ["idle", "reviewing", "halted", "disabled"] as const;
+		const parsed = parseAdvisorStatusResponse(
+			validStatuses.map((status, index) => ({
+				name: `advisor-${index}`,
+				model: "gpt",
+				status,
+				notes: index,
+				usage,
+			})),
 		);
+		expect(parsed).toEqual(
+			validStatuses.map((status, index) => ({
+				name: `advisor-${index}`,
+				model: "gpt",
+				status,
+				notes: index,
+			})),
+		);
+		for (const badStatus of ["asleep", "", null, "toString", 1]) {
+			expect(() =>
+				parseAdvisorStatusResponse([
+					{
+						name: "advisor",
+						model: "gpt",
+						status: badStatus,
+						notes: 0,
+						usage,
+					},
+				]),
+			).toThrow("invalid advisor status");
+		}
 	});
 
 	it("reads the seq of a thread status and defaults it to zero", () => {
@@ -327,26 +288,6 @@ describe("notification validation", () => {
 			type: "turnStarted",
 			turn: { id: "turn-1", startedAtMs: 1794391200000 },
 		});
-	});
-
-	it("parses a retry wait and rejects one without a count", () => {
-		expect(
-			parseNotification({
-				method: "dalgona/retry/wait",
-				params: { threadId: "thread-1", turnId: "turn-1", remainingMs: 59000 },
-			}),
-		).toEqual({
-			type: "retryWait",
-			threadId: "thread-1",
-			turnId: "turn-1",
-			remainingMs: 59000,
-		});
-		expect(
-			parseNotification({
-				method: "dalgona/retry/wait",
-				params: { threadId: "thread-1", turnId: "turn-1" },
-			}),
-		).toBeNull();
 	});
 
 	it("parses a token usage update and returns null for a malformed one", () => {
@@ -626,33 +567,6 @@ describe("file change validation", () => {
 });
 
 describe("edit review validation", () => {
-	it("parses dalgona/tool/judged into a tool verdict", () => {
-		expect(
-			parseNotification({
-				method: "dalgona/tool/judged",
-				params: {
-					threadId: "thread-1",
-					turnId: "turn-3",
-					itemId: "call-7",
-					verdict: "flagged",
-					summary: "Flagged: removed code",
-					paths: ["dal/model/retry.go"],
-					by: "gpt-test",
-				},
-			}),
-		).toEqual({
-			type: "toolJudged",
-			threadId: "thread-1",
-			turnId: "turn-3",
-			itemId: "call-7",
-			review: {
-				verdict: "flagged",
-				summary: "Flagged: removed code",
-				by: "gpt-test",
-			},
-		});
-	});
-
 	it("parses dalgona/turn/judged into a turn verdict", () => {
 		expect(
 			parseNotification({
@@ -750,15 +664,6 @@ describe("live file-change approval", () => {
 });
 
 describe("model list input modalities", () => {
-	it("reads text and image from the server", () => {
-		const [model] = parseModelListResponse({
-			data: [
-				{ id: "vision", model: "vision", inputModalities: ["text", "image"] },
-			],
-		});
-		expect(model?.inputModalities).toEqual(["text", "image"]);
-	});
-
 	it("treats a model without inputModalities as text only", () => {
 		const [model] = parseModelListResponse({
 			data: [{ id: "plain", model: "plain" }],

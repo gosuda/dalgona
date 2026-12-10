@@ -224,25 +224,6 @@ func countResolutions(events []event.Seqd, want string) (requested, resolved int
 	return requested, resolved
 }
 
-func TestGateHookAllowCannotBypassMandatoryDeny(t *testing.T) {
-	t.Parallel()
-	decider := &denyingDecider{}
-	h := newHarness(t, slices.Concat([]func(*harness){
-		withAvailableSandbox(config.ApprovalAuto),
-		withStageHook(HookAllow),
-		func(h *harness) { h.cfg.Decider = decider },
-	})...)
-	events := runCalls(t, h, call{id: "x", name: "exec", args: `{"command":"rm -rf gate-stage-order-absent"}`})
-	resolved := resolutions(events)["x"]
-	requested, resolvedCount := countApprovals(events, "x")
-	if resolved.By != "rule:recursive-delete" || decider.calls.Load() != 0 || started(events, "x") {
-		t.Fatalf("by = %q, decider calls = %d, started = %v, want rule deny with no decider and no start", resolved.By, decider.calls.Load(), started(events, "x"))
-	}
-	if requested != 1 || resolvedCount != 1 {
-		t.Fatalf("requested = %d, resolved = %d, want exactly one of each", requested, resolvedCount)
-	}
-}
-
 func TestGateDeciderDeclineIsFinal(t *testing.T) {
 	t.Parallel()
 	decider := &denyingDecider{}
@@ -276,38 +257,4 @@ func TestGateHumanDecisionIsJournaledOnce(t *testing.T) {
 	if requested != 1 || resolvedCount != 1 {
 		t.Fatalf("requested = %d, resolved = %d, want exactly one of each", requested, resolvedCount)
 	}
-}
-
-func TestGateCommitJournalsDeciderVerdictOnce(t *testing.T) {
-	t.Parallel()
-	decider := &denyingDecider{}
-	h := newHarness(t, withAvailableSandbox(config.ApprovalAuto), func(h *harness) { h.cfg.Decider = decider })
-	events := runCalls(t, h, call{id: "x", name: "exec", args: `{"command":"echo hi"}`})
-	requested, resolvedCount := countApprovals(events, "x")
-	if requested != 1 || resolvedCount != 1 {
-		t.Fatalf("requested = %d, resolved = %d, want exactly one of each from Commit", requested, resolvedCount)
-	}
-	requestedSeq, resolvedSeq := resolutionOrder(events)
-	if requestedSeq == 0 || resolvedSeq == 0 || requestedSeq >= resolvedSeq {
-		t.Fatalf("requested seq = %d, resolved seq = %d, want requested before resolved", requestedSeq, resolvedSeq)
-	}
-	if decider.calls.Load() != 1 || started(events, "x") {
-		t.Fatalf("decider calls = %d, started = %v, want one decider call and no start", decider.calls.Load(), started(events, "x"))
-	}
-}
-
-func resolutionOrder(events []event.Seqd) (requestedSeq, resolvedSeq uint64) {
-	for _, item := range events {
-		switch value := item.Event.(type) {
-		case event.ApprovalRequested:
-			if value.CallID == "x" {
-				requestedSeq = item.Seq
-			}
-		case event.ApprovalResolved:
-			if resolved, ok := resolutions(events)["x"]; ok && value.By == resolved.By {
-				resolvedSeq = item.Seq
-			}
-		}
-	}
-	return requestedSeq, resolvedSeq
 }

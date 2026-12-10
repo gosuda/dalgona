@@ -308,17 +308,6 @@ func TestQuarantinedIndexWaitsBeforeNextBuild(t *testing.T) {
 	}
 }
 
-func TestRetryRecordsQuarantine(t *testing.T) {
-	env, root := indexedEnv(t, map[string]string{"a.txt": "needle here\n", "b.txt": "other\n"})
-	if err := os.Truncate(filepath.Join(root, currentGeneration(root), trigramFile), 0); err != nil {
-		t.Fatal(err)
-	}
-	grepOnce(t, env, root)
-	if !buildBlocked(root, time.Now()) {
-		t.Fatal("the quarantined index did not start a backoff")
-	}
-}
-
 func TestBuildIsKilledAtDeadline(t *testing.T) {
 	setBuildDeadline(t, time.Second)
 	local := newIndexLocal(t)

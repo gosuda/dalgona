@@ -10,21 +10,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/journal"
 )
 
-func journalHead(t *testing.T, h *harness, id string) uint64 {
-	t.Helper()
-	heads, err := h.journal.Sessions()
-	if err != nil {
-		t.Fatalf("agent: sessions: %v", err)
-	}
-	for _, item := range heads {
-		if item.ID == id {
-			return item.HeadSeq
-		}
-	}
-	t.Fatalf("agent: session %s missing from journal index", id)
-	return 0
-}
-
 func corruptJournal(t *testing.T, h *harness, id string) {
 	t.Helper()
 	path := filepath.Join(h.home, "sessions", id, "journal.jsonl")
@@ -38,43 +23,66 @@ func corruptJournal(t *testing.T, h *harness, id string) {
 	}
 }
 
+func findThreadInfo(threads []ThreadInfo, id string) (ThreadInfo, bool) {
+	for _, item := range threads {
+		if item.ID == id {
+			return item, true
+		}
+	}
+	return ThreadInfo{}, false
+}
+
 func TestSessionInfoKeepsUndecodableSession(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	thread := h.start()
-	id := thread.ID()
-	head := journalHead(t, h, id)
-	corruptJournal(t, h, id)
-	info, err := h.host.sessionInfo(journal.SessionHead{ID: id, HeadSeq: head})
-	if err != nil {
-		t.Fatalf("agent: sessionInfo dropped undecodable session: %v", err)
+	framedID := h.start().ID()
+	undecodableID := h.start().ID()
+	if _, err := h.journal.Append(t.Context(), undecodableID, []byte(`{"type":"user.message"}`)); err != nil {
+		t.Fatalf("agent: append undecodable event: %v", err)
 	}
-	if !info.Damaged {
-		t.Fatalf("agent: undecodable session not marked damaged: %+v", info)
+	corruptJournal(t, h, framedID)
+	if err := h.host.Close(); err != nil {
+		t.Fatal(err)
 	}
-	if info.ID != id {
-		t.Fatalf("agent: session id = %s, want %s", info.ID, id)
+	h.host = h.newHost()
+	listed := h.host.AllThreads()
+	for _, tc := range []struct {
+		name string
+		id   string
+	}{
+		{"framing damage", framedID},
+		{"undecodable event", undecodableID},
+	} {
+		info, ok := findThreadInfo(listed, tc.id)
+		if !ok {
+			t.Fatalf("agent: %s session %s dropped from AllThreads", tc.name, tc.id)
+		}
+		if !info.Damaged {
+			t.Fatalf("agent: %s session %s not marked damaged: %+v", tc.name, tc.id, info)
+		}
 	}
 }
 
 func TestSessionInfoPropagatesJournalIOError(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	thread := h.start()
-	id := thread.ID()
-	head := journalHead(t, h, id)
-	if err := h.journal.Close(); err != nil {
-		t.Fatalf("agent: close journal: %v", err)
-	}
+	id := h.start().ID()
 	path := filepath.Join(h.home, "sessions", id, "journal.jsonl")
 	if err := os.Remove(path); err != nil {
 		t.Fatalf("agent: remove journal: %v", err)
 	}
-	_, err := h.host.sessionInfo(journal.SessionHead{ID: id, HeadSeq: head})
-	if err == nil {
-		t.Fatal("agent: sessionInfo hid journal I/O error as damaged")
+	reopened, err := NewHost(h.cfg)
+	if err != nil {
+		t.Fatalf("agent: NewHost: %v", err)
 	}
-	if _, damaged := errors.AsType[*journal.DamageError](err); damaged || errors.Is(err, errFoldDamaged) {
-		t.Fatalf("agent: sessionInfo reported journal I/O error as damage: %v", err)
+	if info, ok := findThreadInfo(reopened.AllThreads(), id); ok {
+		t.Fatalf("agent: unreadable session listed as %+v instead of skipped", info)
+	}
+	_, err = reopened.Resume(t.Context(), id)
+	if err == nil {
+		t.Fatal("agent: Resume hid missing journal I/O error")
+	}
+	if _, damaged := errors.AsType[*journal.DamageError](err); damaged {
+		t.Fatalf("agent: Resume reported journal I/O error as DamageError: %v", err)
 	}
 }

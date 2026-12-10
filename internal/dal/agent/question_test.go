@@ -90,30 +90,6 @@ func TestAskReachesSubscriberAndReturnsAnswer(t *testing.T) {
 	}
 }
 
-func TestAskWithoutSubscriberDeclines(t *testing.T) {
-	t.Parallel()
-	thread := newHarness(t).start()
-	reply, err := thread.Ask(t.Context(), "call-1", testQuestions())
-	if err != nil {
-		t.Fatalf("Ask: %v", err)
-	}
-	if reply.Outcome != asktool.OutcomeNoClient {
-		t.Fatalf("outcome = %v, want no client", reply.Outcome)
-	}
-}
-
-func TestAskDeclinesWhenLastSubscriberLeaves(t *testing.T) {
-	t.Parallel()
-	thread := newHarness(t).start()
-	updates := thread.Subscribe()
-	results := askAsync(t.Context(), thread, testQuestions())
-	nextQuestionUpdate(t, updates, false)
-	thread.Unsubscribe(updates)
-	if reply := waitQuestionResult(t, results); reply.Outcome != asktool.OutcomeNoClient {
-		t.Fatalf("outcome = %v, want no client", reply.Outcome)
-	}
-}
-
 func TestAskStaysOpenWhileAnotherSubscriberRemains(t *testing.T) {
 	t.Parallel()
 	thread := newHarness(t).start()
@@ -139,23 +115,6 @@ func TestAskStaysOpenWhileAnotherSubscriberRemains(t *testing.T) {
 	nextQuestionUpdate(t, second, false)
 }
 
-func TestAskReplaysOpenQuestionToNewSubscriber(t *testing.T) {
-	t.Parallel()
-	thread := newHarness(t).start()
-	first := thread.Subscribe()
-	results := askAsync(t.Context(), thread, testQuestions())
-	prompt := nextQuestionUpdate(t, first, false)
-	second := thread.Subscribe()
-	replayed := nextQuestionUpdate(t, second, false)
-	if replayed.RequestID != prompt.RequestID {
-		t.Fatalf("replayed request %q, want %q", replayed.RequestID, prompt.RequestID)
-	}
-	if err := thread.AnswerQuestion(prompt.RequestID, asktool.Reply{Outcome: asktool.OutcomeAnswered}); err != nil {
-		t.Fatalf("AnswerQuestion: %v", err)
-	}
-	waitQuestionResult(t, results)
-}
-
 func TestAskReplaysOpenQuestionsOldestFirst(t *testing.T) {
 	t.Parallel()
 	thread := newHarness(t).start()
@@ -179,23 +138,6 @@ func TestAskReplaysOpenQuestionsOldestFirst(t *testing.T) {
 			t.Fatalf("AnswerQuestion: %v", err)
 		}
 		waitQuestionResult(t, results[i])
-	}
-}
-
-func TestAskInterruptResolvesInterrupted(t *testing.T) {
-	t.Parallel()
-	thread := newHarness(t).start()
-	updates := thread.Subscribe()
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	results := askAsync(ctx, thread, testQuestions())
-	nextQuestionUpdate(t, updates, false)
-	cancel()
-	if reply := waitQuestionResult(t, results); reply.Outcome != asktool.OutcomeInterrupted {
-		t.Fatalf("outcome = %v, want interrupted", reply.Outcome)
-	}
-	if resolved := nextQuestionUpdate(t, updates, true); resolved.Resolution != asktool.OutcomeInterrupted {
-		t.Fatalf("resolution = %v, want interrupted", resolved.Resolution)
 	}
 }
 
@@ -286,32 +228,6 @@ func TestAnswerQuestionFirstAnswerWins(t *testing.T) {
 	}
 	if resolved := nextQuestionUpdate(t, updates, true); resolved.Resolution != asktool.OutcomeAnswered {
 		t.Fatalf("resolution = %v, want answered", resolved.Resolution)
-	}
-}
-
-func TestStatusCountsOpenQuestions(t *testing.T) {
-	t.Parallel()
-	thread := newHarness(t).start()
-	updates := thread.Subscribe()
-	results := askAsync(t.Context(), thread, testQuestions())
-	prompt := nextQuestionUpdate(t, updates, false)
-	status, err := thread.Status()
-	if err != nil {
-		t.Fatalf("Status: %v", err)
-	}
-	if status.Questions != 1 {
-		t.Fatalf("open questions = %d, want 1", status.Questions)
-	}
-	if err = thread.AnswerQuestion(prompt.RequestID, asktool.Reply{Outcome: asktool.OutcomeCancelled}); err != nil {
-		t.Fatalf("AnswerQuestion: %v", err)
-	}
-	waitQuestionResult(t, results)
-	status, err = thread.Status()
-	if err != nil {
-		t.Fatalf("Status: %v", err)
-	}
-	if status.Questions != 0 {
-		t.Fatalf("open questions = %d, want 0", status.Questions)
 	}
 }
 

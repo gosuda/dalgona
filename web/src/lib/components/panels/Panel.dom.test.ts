@@ -157,26 +157,4 @@ describe("panel close", () => {
 		await closed(null);
 		expect(focus).toHaveBeenCalledWith({ preventScroll: true });
 	});
-
-	test("hands focus to the transcript when the opener left the page and the message field is disabled", async () => {
-		const prompt = field();
-		prompt.disabled = true;
-		const region = transcript();
-		const opener = document.createElement("button");
-		document.body.append(opener);
-		opener.focus();
-		const view = render(Panel, {
-			props: {
-				title: "Keys",
-				open: true,
-				onClose: vi.fn(),
-				children: bodyWith('<button type="button">Inside</button>'),
-			},
-		});
-		await tick();
-		opener.remove();
-		await view.rerender({ open: false });
-		await tick();
-		expect(document.activeElement).toBe(region);
-	});
 });

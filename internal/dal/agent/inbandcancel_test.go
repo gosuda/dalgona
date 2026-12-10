@@ -1,12 +1,11 @@
 package agent
 
 import (
-	"encoding/json/jsontext"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/model/cursor/wire"
@@ -94,96 +93,93 @@ func checkInBandCancel(t *testing.T, h *harness, thread *Thread, stdout <-chan s
 
 func TestInBandSecondCallDeclinedAfterCancel(t *testing.T) {
 	t.Parallel()
-	h, thread, w := inBandHarness(t)
-	ctx := t.Context()
-	first, err := w.inBandEvents(ctx, model.ToolCall{ID: "c1", Name: "durable", Args: jsontext.Value(`{}`)})
-	if err != nil {
-		t.Fatalf("first in-band call failed: %v", err)
+	var prompts atomic.Int32
+	secondOut := make(chan string, 1)
+	thirdOut := make(chan string, 1)
+	h := newHarness(t, withCursor(t,
+		func(c *cursorConn) {
+			c.send(&wire.AgentServerMessage{Exec: &wire.ExecServerMessage{
+				ID: 1, ExecIDView: []byte("exec-1"), Shell: &wire.ShellArgs{CommandView: []byte("echo first"), ToolCallIDView: []byte("call-1")},
+			}})
+			mustAwaitExecStdout(c)
+			c.send(&wire.AgentServerMessage{Exec: &wire.ExecServerMessage{
+				ID: 2, ExecIDView: []byte("exec-2"), Shell: &wire.ShellArgs{CommandView: []byte("echo cancel"), ToolCallIDView: []byte("call-2")},
+			}})
+			secondOut <- awaitExecStdout(c)
+			c.send(&wire.AgentServerMessage{Exec: &wire.ExecServerMessage{
+				ID: 3, ExecIDView: []byte("exec-3"), Shell: &wire.ShellArgs{CommandView: []byte("echo after"), ToolCallIDView: []byte("call-3")},
+			}})
+			thirdOut <- awaitExecStdout(c)
+			c.endTurn("")
+		},
+		func(c *cursorConn) {
+			c.send(&wire.AgentServerMessage{Exec: &wire.ExecServerMessage{
+				ID: 4, ExecIDView: []byte("exec-4"), Shell: &wire.ShellArgs{CommandView: []byte("echo later"), ToolCallIDView: []byte("call-4")},
+			}})
+			mustAwaitExecStdout(c)
+			c.endTurn("kept going")
+		},
+	), withApproval(config.ApprovalAsk))
+	thread := h.start()
+	client := answerApprovals(t, thread, func(p ApprovalPrompt) Reply {
+		prompts.Add(1)
+		if p.CallID == "call-2" {
+			return ReplyCancel
+		}
+		return ReplyAccept
+	})
+	h.submit(thread, "cancel mid stream")
+	h.waitIdle(thread)
+	checkDeclinedAfterCancel(t, h.events(thread.ID()), <-secondOut, <-thirdOut, prompts.Load())
+
+	h.submit(thread, "next turn after cancel")
+	h.waitIdle(thread)
+	client.stop()
+	checkLaterCursorTurn(t, h, thread)
+}
+
+func checkCancelledCallsSkipped(t *testing.T, events []event.Seqd) {
+	t.Helper()
+	if !started(events, "call-1") || started(events, "call-2") || started(events, "call-3") {
+		t.Fatalf("started flags: call-1=%t call-2=%t call-3=%t", started(events, "call-1"), started(events, "call-2"), started(events, "call-3"))
 	}
-	if !first.OK {
-		t.Fatalf("first in-band call not accepted: %+v", first)
+	done := completedOutputs(events)["call-3"]
+	if done.OK || !strings.Contains(done.Output, "cancelled by user") {
+		t.Fatalf("call-3 completion = %+v, want cancellation", done)
 	}
-	w.inBand.markCancel()
-	second, err := w.inBandEvents(ctx, model.ToolCall{ID: "c2", Name: "durable", Args: jsontext.Value(`{}`)})
-	if err != nil {
-		t.Fatalf("second in-band call failed: %v", err)
-	}
-	if second.OK {
-		t.Fatalf("second in-band call ran after a cancel: %+v", second)
-	}
-	if !strings.Contains(second.Output, "cancelled by user") {
-		t.Fatalf("second in-band output = %q, want cancellation", second.Output)
-	}
-	events := h.events(thread.ID())
-	if started(events, "c2") {
-		t.Fatal("second in-band call reached tool.started after a cancel")
-	}
-	if got := resolutions(events)["c2"]; got.Decision != "cancel" {
-		t.Fatalf("second in-band resolution = %+v, want cancel", got)
+	if got := resolutions(events)["call-3"]; got.Decision != "cancel" {
+		t.Fatalf("call-3 resolution = %+v, want cancel", got)
 	}
 }
 
-func runEmptyCursorStep(t *testing.T, w *worker) {
+func checkDeclinedAfterCancel(t *testing.T, events []event.Seqd, secondOut, thirdOut string, prompts int32) {
 	t.Helper()
-	ctx := t.Context()
-	v, messages, ctxErr := w.context(ctx)
-	if ctxErr != nil {
-		t.Fatalf("worker context: %v", ctxErr)
+	if secondOut != "" || thirdOut != "" {
+		t.Fatalf("cancelled calls ran shell: second=%q third=%q", secondOut, thirdOut)
 	}
-	if stepErr := w.step(ctx, v, messages); stepErr != nil {
-		t.Fatalf("step with empty reply failed: %v", stepErr)
+	if prompts != 2 {
+		t.Fatalf("approval prompts = %d, want 2 (call-3 must not prompt)", prompts)
+	}
+	checkCancelledCallsSkipped(t, events)
+	if status := lastTurn(events).Status; status != statusInterrupted {
+		t.Fatalf("turn status = %q, want interrupted", status)
 	}
 }
 
 func checkLaterCursorTurn(t *testing.T, h *harness, thread *Thread) {
 	t.Helper()
 	events := h.events(thread.ID())
-	if !started(events, "call-1") {
+	if !started(events, "call-4") {
 		t.Fatal("later in-band call never reached tool.started")
 	}
-	out := completedOutputs(events)["call-1"]
+	out := completedOutputs(events)["call-4"]
 	if !out.OK {
 		t.Fatalf("later in-band completion = %+v, want OK", out)
 	}
-	if got := resolutions(events)["call-1"]; got.Decision == "cancel" {
+	if got := resolutions(events)["call-4"]; got.Decision == "cancel" {
 		t.Fatalf("later in-band resolution = %+v, want accept", got)
 	}
 	if status := lastTurn(events).Status; status != statusCompleted {
 		t.Fatalf("later turn status = %q, want completed", status)
 	}
-}
-
-func TestInBandCancelConsumedOnEmptyReply(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, withCursor(t,
-		func(c *cursorConn) { c.endTurn("empty") },
-		func(c *cursorConn) {
-			c.send(&wire.AgentServerMessage{Exec: &wire.ExecServerMessage{
-				ID: 9, ExecIDView: []byte("exec-1"), Shell: &wire.ShellArgs{CommandView: []byte("echo kept"), ToolCallIDView: []byte("call-1")},
-			}})
-			mustAwaitExecStdout(c)
-			c.endTurn("kept going")
-		},
-	))
-	thread := h.start()
-	ctx := t.Context()
-	if _, appendErr := thread.appendEvents(ctx, event.TurnStarted{TurnID: "turn-test"}); appendErr != nil {
-		t.Fatalf("start turn: %v", appendErr)
-	}
-	w := &worker{t: thread, turnID: "turn-test"}
-	if primeErr := w.prime(ctx); primeErr != nil {
-		t.Fatalf("prime worker: %v", primeErr)
-	}
-	w.inBand = newInBandCalls()
-	w.inBand.markCancel()
-	runEmptyCursorStep(t, w)
-	if w.inBand.takeCancel() {
-		t.Fatal("cancel flag survived a step with an empty reply")
-	}
-	if _, endErr := thread.appendEvents(ctx, event.TurnCompleted{TurnID: "turn-test", Status: statusInterrupted}); endErr != nil {
-		t.Fatalf("end turn: %v", endErr)
-	}
-	h.submit(thread, "run it in band")
-	h.waitIdle(thread)
-	checkLaterCursorTurn(t, h, thread)
 }

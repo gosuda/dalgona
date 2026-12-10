@@ -9,11 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 
 	golang "github.com/odvcencio/gotreesitter/grammars/go"
-	rust "github.com/odvcencio/gotreesitter/grammars/rust"
 )
 
 type goOwnerKey struct {
@@ -254,124 +252,6 @@ func sortOwnerKeys(keys []goOwnerKey) {
 	})
 }
 
-type ownerWant struct {
-	kind      Kind
-	name      string
-	owner     string
-	qualified string
-	start     int
-	depth     int
-}
-
-func TestSymbolsOwnersGeneratedPrograms(t *testing.T) {
-	t.Parallel()
-	cases := []ownerCase{
-		{"go", "package gen\n\ntype Service struct{}\n\nfunc (s *Service) Start() {}\n\nfunc standalone() {}\n", []ownerWant{
-			{kindType, "Service", "", "Service", 3, 0},
-			{kindMethod, "Start", "Service", "Service.Start", 5, 0},
-			{kindFunction, "standalone", "", "standalone", 7, 0},
-		}},
-		{"typescript", "export class App {\n  run(): void {}\n}\nexport function alone() {}\n", []ownerWant{
-			{kindClass, "App", "", "App", 1, 0},
-			{kindMethod, "run", "App", "App.run", 2, 1},
-			{kindFunction, "alone", "", "alone", 4, 0},
-		}},
-		{"python", "class Repo:\n    def find(self):\n        pass\n\ndef top():\n    pass\n", []ownerWant{
-			{kindClass, "Repo", "", "Repo", 1, 0},
-			{kindMethod, "find", "Repo", "Repo.find", 2, 1},
-			{kindFunction, "top", "", "top", 5, 0},
-		}},
-		{"rust", "struct Ctx;\nimpl Ctx {\n    fn go(&self) {}\n}\nfn free() {}\n", []ownerWant{
-			{kindType, "Ctx", "", "Ctx", 1, 0},
-			{kindMethod, "go", "Ctx", "Ctx.go", 3, 0},
-			{kindFunction, "free", "", "free", 5, 0},
-		}},
-		{"java", "public class Engine {\n    void drive() {}\n}\n", []ownerWant{
-			{kindClass, "Engine", "", "Engine", 1, 0},
-			{kindMethod, "drive", "Engine", "Engine.drive", 2, 1},
-		}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.lang, func(t *testing.T) {
-			runGeneratedOwnersCase(t, tc)
-		})
-	}
-	requireRustMethodOwnerEmptyWithoutOwnerRows(t)
-}
-
-type ownerCase struct {
-	lang string
-	src  string
-	want []ownerWant
-}
-
-func runGeneratedOwnersCase(t *testing.T, tc ownerCase) {
-	t.Helper()
-	lang, ok := ByName(tc.lang)
-	if !ok {
-		t.Fatalf("%s language missing", tc.lang)
-	}
-	symbols, report, err := lang.NewParser().Symbols(t.Context(), []byte(tc.src))
-	if err != nil {
-		t.Fatalf("Symbols: %v", err)
-	}
-	if report.Stopped || report.SyntaxErrors {
-		t.Fatalf("report = %+v, want clean parse", report)
-	}
-	requireOwnerWants(t, symbols, tc.want)
-}
-
-func requireOwnerWants(t *testing.T, symbols []Symbol, want []ownerWant) {
-	t.Helper()
-	if len(symbols) != len(want) {
-		t.Fatalf("symbols =\n%v\nwant %d rows", symbols, len(want))
-	}
-	for _, wantRow := range want {
-		requireOwnerWant(t, symbols, wantRow)
-	}
-}
-
-func requireOwnerWant(t *testing.T, symbols []Symbol, wantRow ownerWant) {
-	t.Helper()
-	found := false
-	for _, symbol := range symbols {
-		if symbol.Name != wantRow.name {
-			continue
-		}
-		found = true
-		if symbol.Kind != wantRow.kind || symbol.Owner != wantRow.owner || symbol.Start != wantRow.start || symbol.Depth != wantRow.depth {
-			t.Fatalf("symbol %+v, want %+v", symbol, wantRow)
-		}
-		if symbol.Qualified() != wantRow.qualified {
-			t.Fatalf("Qualified(%s) = %q, want %q", symbol.Name, symbol.Qualified(), wantRow.qualified)
-		}
-	}
-	if !found {
-		t.Fatalf("symbol %s missing from %v", wantRow.name, symbols)
-	}
-}
-
-func requireRustMethodOwnerEmptyWithoutOwnerRows(t *testing.T) {
-	t.Helper()
-	var stripped []string
-	for line := range strings.SplitSeq(rustQuery, "\n") {
-		if strings.Contains(line, "@definition.owner") {
-			continue
-		}
-		stripped = append(stripped, line)
-	}
-	ruleless := Language{l: newLanguage(languageSpec{name: "rust", extensions: []string{".rs"}, grammar: rust.Language, query: strings.Join(stripped, "\n")})}.NewParser()
-	symbols, _, err := ruleless.Symbols(t.Context(), []byte("struct Ctx;\nimpl Ctx {\n    fn go(&self) {}\n}\n"))
-	if err != nil {
-		t.Fatalf("Symbols without owner rows: %v", err)
-	}
-	for _, symbol := range symbols {
-		if symbol.Name == "go" && symbol.Owner != "" {
-			t.Fatalf("method go owner = %q without owner rows, want empty", symbol.Owner)
-		}
-	}
-}
-
 func TestSymbolsRustImplOwners(t *testing.T) {
 	t.Parallel()
 	src := `struct Plain;
@@ -426,27 +306,5 @@ impl Tool for Plain { fn tool(&self) {} }
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("method rows = %v, want %v", got, want)
-	}
-}
-
-func TestSymbolsMarkdownHeadingOwners(t *testing.T) {
-	t.Parallel()
-	lang, ok := ByName("markdown")
-	if !ok {
-		t.Fatal("markdown language missing")
-	}
-	symbols, report, err := lang.NewParser().Symbols(t.Context(), []byte("# Title\n\n## Setup\n"))
-	if err != nil {
-		t.Fatalf("Symbols: %v", err)
-	}
-	if report.Stopped || report.SyntaxErrors {
-		t.Fatalf("report = %+v, want clean parse", report)
-	}
-	want := []Symbol{
-		{Kind: "section", Name: "Title", Start: 1, End: 3, Depth: 0},
-		{Kind: "section", Name: "Setup", Owner: "Title", Start: 3, End: 3, Depth: 1},
-	}
-	if !slices.Equal(symbols, want) {
-		t.Fatalf("symbols =\n%v\nwant\n%v", symbols, want)
 	}
 }

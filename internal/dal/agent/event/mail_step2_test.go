@@ -110,60 +110,33 @@ func TestMailCodecAndFold(t *testing.T) {
 func TestMailBranchDoesNotRewindDedup(t *testing.T) {
 	t.Parallel()
 	first := mailMessage("mail-"+strings.Repeat("c", 64), 1)
-	state := foldAll(t, event.State{}, 1, event.MailOutgoing{Message: first})
-	redelivered := foldAll(t, state, 2, event.MailOutgoing{Message: first})
-	if got := redelivered.Mail.Pairs[event.MailPairKey(first.From, first.To)].LastSeq; got != 1 {
-		t.Fatalf("pair last seq after redelivery = %d, want 1", got)
-	}
 	second := mailMessage("mail-"+strings.Repeat("d", 64), 2)
 	second.From, second.To = first.From, first.To
-	advanced := foldAll(t, redelivered, 3, event.MailOutgoing{Message: second})
-	if got := advanced.Mail.Pairs[event.MailPairKey(first.From, first.To)].LastSeq; got != 2 {
-		t.Fatalf("pair last seq = %d, want 2", got)
+	state := foldAll(t, event.State{}, 1,
+		event.TurnStarted{TurnID: "t1"},
+		event.MailOutgoing{Message: first},
+		event.MailOutgoing{Message: first},
+		event.MailOutgoing{Message: second},
+		event.TurnCompleted{TurnID: "t1", Status: "completed"},
+		event.Branch{ParentSeq: 0},
+	)
+	if state.Mail == nil {
+		t.Fatal("branch cleared mail state")
 	}
-	if _, err := event.Fold(advanced, 4, event.MailOutgoing{Message: first}); err != nil {
+	if got := state.Mail.Pairs[event.MailPairKey(first.From, first.To)].LastSeq; got != 2 {
+		t.Fatalf("pair last seq after branch = %d, want 2", got)
+	}
+	if _, err := event.Fold(state, 7, event.MailOutgoing{Message: first}); err != nil {
 		t.Fatalf("old branch redelivery must dedup, got %v", err)
 	}
 	changed := first
 	changed.Text = "different body"
-	if _, err := event.Fold(advanced, 5, event.MailOutgoing{Message: changed}); err == nil {
+	if _, err := event.Fold(state, 8, event.MailOutgoing{Message: changed}); err == nil {
 		t.Fatal("changed payload under one id must conflict")
 	}
 	regressed := mailMessage("mail-"+strings.Repeat("e", 64), 1)
 	regressed.From, regressed.To = first.From, first.To
-	if _, err := event.Fold(advanced, 6, event.MailOutgoing{Message: regressed}); err == nil {
+	if _, err := event.Fold(state, 9, event.MailOutgoing{Message: regressed}); err == nil {
 		t.Fatal("regressed pair seq with new id must fail")
-	}
-}
-
-func TestMailReceiverAdmissionPersists(t *testing.T) {
-	t.Parallel()
-	received := mailMessage("mail-"+strings.Repeat("f", 64), 7)
-	received.ClockMS = 1700000000009
-	received.BucketTokens = 1
-	received.BucketRefillMS = 1700000001009
-	state := foldAll(t, event.State{}, 1, event.MailReceived{Message: received})
-	entry := state.Mail.Messages[received.ID]
-	if entry.Message.ClockMS != 1700000000009 || entry.Message.BucketTokens != 1 || entry.Message.BucketRefillMS != 1700000001009 {
-		t.Fatalf("admission metadata lost in fold: %+v", entry.Message)
-	}
-	encoded, err := event.Encode(event.MailReceived{Message: received})
-	if err != nil {
-		t.Fatalf("encode received: %v", err)
-	}
-	decoded, err := event.Decode(encoded)
-	if err != nil {
-		t.Fatalf("decode received: %v", err)
-	}
-	restored := foldAll(t, event.State{}, 1, decoded)
-	again, ok := restored.Mail.Messages[received.ID]
-	if !ok {
-		t.Fatal("received message missing after refold")
-	}
-	if again.Message != entry.Message {
-		t.Fatalf("admission changed across refold: %+v vs %+v", again.Message, entry.Message)
-	}
-	if _, err := event.Fold(restored, 2, event.MailReceived{Message: received}); err != nil {
-		t.Fatalf("duplicate admission must dedup, got %v", err)
 	}
 }

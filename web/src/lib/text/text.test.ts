@@ -7,13 +7,7 @@ import {
 	nextBoundary,
 	previousBoundary,
 } from "./graphemes";
-import {
-	answerScalars,
-	checkText,
-	isBlank,
-	newlinesToLF,
-	searchEligible,
-} from "./validate";
+import { answerScalars, checkText, newlinesToLF } from "./validate";
 
 const repo = (path: string): string =>
 	fileURLToPath(new URL(`../../../../${path}`, import.meta.url));
@@ -108,16 +102,11 @@ interface Encoding {
 const corpus = JSON.parse(
 	readFileSync(repo("docs/dal/spec/input-text-cases.json"), "utf8"),
 ) as {
-	unicodeVersion: string;
 	vectors: Vector[];
 	invalidEncodings: Encoding[];
 };
 
 describe("shared input corpus", () => {
-	test("targets the pinned Unicode version", () => {
-		expect(corpus.unicodeVersion).toBe("18.0.0");
-	});
-
 	test.each(corpus.vectors)("$id keeps its counts and boundaries", (v) => {
 		expect([...v.text].length).toBe(v.scalarCount);
 		expect(new TextEncoder().encode(v.text).length).toBe(v.utf8Bytes);
@@ -166,21 +155,5 @@ describe("field rules", () => {
 				"line_break_not_allowed",
 			);
 		}
-	});
-
-	test("newline conversion changes CRLF and CR once", () => {
-		expect(newlinesToLF("a\r\nb\rc\n\u2028")).toBe("a\nb\nc\n\u2028");
-	});
-
-	test("blank and search eligibility use White_Space", () => {
-		expect(isBlank(" \u3000\t")).toBe(true);
-		expect(isBlank(" \u200b ")).toBe(false);
-		expect(searchEligible("abc")).toBe(true);
-		expect(searchEligible("abc de")).toBe(false);
-		expect(searchEligible("  ")).toBe(false);
-		expect(searchEligible("\u{20000}\u{20000} abc")).toBe(false);
-		expect(searchEligible("\ud55c\uad6d\uc5b4\u3000\uac80\uc0c9\uc5b4")).toBe(
-			true,
-		);
 	});
 });

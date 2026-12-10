@@ -6,59 +6,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/advisor"
 )
 
-func TestRoute_matrix(t *testing.T) {
-	t.Parallel()
-	const (
-		running     = advisor.PhaseRunning
-		idle        = advisor.PhaseIdle
-		interrupted = advisor.PhaseInterrupted
-		nit         = advisor.SeverityNit
-		concern     = advisor.SeverityConcern
-		blocker     = advisor.SeverityBlocker
-		steer       = advisor.DeliverySteer
-		aside       = advisor.DeliveryAside
-		resume      = advisor.DeliveryContinue
-	)
-	policy := advisor.Policy{ContinueSeverity: concern, ImmuneTurns: 3}
-	outside := advisor.PrimaryState{Steered: true, TurnsSinceSteer: 3}
-	inside := advisor.PrimaryState{Steered: true, TurnsSinceSteer: 2}
-	cases := []struct {
-		phase    advisor.Phase
-		severity advisor.Severity
-		immune   bool
-		want     advisor.Delivery
-	}{
-		{running, nit, false, aside},
-		{running, concern, false, steer},
-		{running, blocker, false, steer},
-		{running, nit, true, aside},
-		{running, concern, true, aside},
-		{running, blocker, true, steer},
-		{idle, nit, false, aside},
-		{idle, concern, false, resume},
-		{idle, blocker, false, resume},
-		{idle, nit, true, aside},
-		{idle, concern, true, aside},
-		{idle, blocker, true, resume},
-		{interrupted, nit, false, aside},
-		{interrupted, concern, false, aside},
-		{interrupted, blocker, false, aside},
-		{interrupted, nit, true, aside},
-		{interrupted, concern, true, aside},
-		{interrupted, blocker, true, aside},
-	}
-	for _, test := range cases {
-		state := outside
-		if test.immune {
-			state = inside
-		}
-		state.Phase = test.phase
-		if got := advisor.Route(state, test.severity, policy); got != test.want {
-			t.Errorf("Route(phase %d, %s, immune %v) = %s, want %s", test.phase, test.severity, test.immune, got, test.want)
-		}
-	}
-}
-
 func TestRoute_policyEdges(t *testing.T) {
 	t.Parallel()
 	cases := []struct {

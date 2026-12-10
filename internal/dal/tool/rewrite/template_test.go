@@ -1,69 +1,49 @@
 package rewrite
 
-import (
-	"reflect"
-	"testing"
-)
+import "testing"
 
 func TestParseTemplate(t *testing.T) {
-	const lone = "rewrite: replace has a lone @ at byte "
-	cases := []struct {
-		name  string
-		in    string
-		want  template
-		names []string
-		err   string
+	const src = "package a\n\nvar s = \"Hi\"\n"
+	valid := []struct {
+		name    string
+		pattern string
+		target  string
+		replace string
+		want    string
 	}{
-		{name: "escaped at", in: "a@@b", want: template{{text: "a@b"}}},
-		{name: "plain capture", in: "@name", want: template{{capture: "name"}}, names: []string{"name"}},
-		{name: "capture then dot", in: "x@name.y", want: template{{text: "x"}, {capture: "name"}, {text: ".y"}}, names: []string{"name"}},
-		{name: "braced dotted capture", in: "@{definition.function}", want: template{{capture: "definition.function"}}, names: []string{"definition.function"}},
-		{name: "trailing dot", in: "@name.", want: template{{capture: "name"}, {text: "."}}, names: []string{"name"}},
-		{name: "escape before capture", in: "@@name", want: template{{text: "@name"}}},
-		{name: "lone at with space", in: "@ x", err: lone + "0; write @@ for a literal @"},
-		{name: "empty braces", in: "@{}", err: lone + "0; write @@ for a literal @"},
-		{name: "unclosed braces", in: "@{name", err: lone + "0; write @@ for a literal @"},
-		{name: "lone at mid text", in: "a @ b", err: lone + "2; write @@ for a literal @"},
+		{name: "escaped at", pattern: "(interpreted_string_literal_content) @name", target: "name", replace: "a@@b", want: "a@b"},
+		{name: "capture then dot", pattern: "(interpreted_string_literal_content) @name", target: "name", replace: "x@name.y", want: "xHi.y"},
+		{name: "braced dotted capture", pattern: "(interpreted_string_literal_content) @definition.function", target: "definition.function", replace: "x@{definition.function}y", want: "xHiy"},
+		{name: "trailing dot", pattern: "(interpreted_string_literal_content) @name", target: "name", replace: "@name.", want: "Hi."},
+		{name: "escape before capture", pattern: "(interpreted_string_literal_content) @name", target: "name", replace: "@@name", want: "@name"},
 	}
-	for _, tc := range cases {
+	for _, tc := range valid {
 		t.Run(tc.name, func(t *testing.T) {
-			checkParseTemplate(t, tc.in, tc.want, tc.names, tc.err)
+			env := setup(t, map[string]string{"a.go": src})
+			if _, err := run(t, env, goCall(tc.pattern, tc.target, tc.replace)); err != nil {
+				t.Fatalf("run(%q): %v", tc.replace, err)
+			}
+			wantFile := "package a\n\nvar s = \"" + tc.want + "\"\n"
+			if got := readFile(t, env, "a.go"); got != wantFile {
+				t.Fatalf("a.go = %q, want %q", got, wantFile)
+			}
 		})
 	}
-}
-
-func checkParseTemplate(t *testing.T, in string, want template, names []string, wantErr string) {
-	t.Helper()
-	got, err := parseTemplate(in)
-	if wantErr != "" {
-		if err == nil || err.Error() != wantErr {
-			t.Fatalf("parseTemplate(%q) error = %v, want %q", in, err, wantErr)
-		}
-		return
+	const lone = "rewrite: replace has a lone @ at byte "
+	invalid := []struct {
+		name    string
+		replace string
+		wantErr string
+	}{
+		{name: "lone at with space", replace: "@ x", wantErr: lone + "0; write @@ for a literal @"},
+		{name: "empty braces", replace: "@{}", wantErr: lone + "0; write @@ for a literal @"},
+		{name: "unclosed braces", replace: "@{name", wantErr: lone + "0; write @@ for a literal @"},
+		{name: "unclosed braces mid text", replace: "x@{name", wantErr: lone + "1; write @@ for a literal @"},
 	}
-	if err != nil {
-		t.Fatalf("parseTemplate(%q) error = %v", in, err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("parseTemplate(%q) = %#v, want %#v", in, got, want)
-	}
-	if !reflect.DeepEqual(got.captures(), names) {
-		t.Fatalf("parseTemplate(%q) captures = %v, want %v", in, got.captures(), names)
-	}
-}
-
-func TestExpandCaptureAndLiteralAt(t *testing.T) {
-	src := []byte("func Hi() {}")
-	g := group{line: 1, spans: map[string]span{"name": {start: 5, end: 7}}}
-	tmpl, err := parseTemplate("@name@@")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := expand(tmpl, src, g)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(got) != "Hi@" {
-		t.Fatalf("expand = %q, want %q", got, "Hi@")
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			env := setup(t, map[string]string{"a.go": src})
+			wantErr(t, env, goCall("(interpreted_string_literal_content) @name", "name", tc.replace), tc.wantErr)
+		})
 	}
 }

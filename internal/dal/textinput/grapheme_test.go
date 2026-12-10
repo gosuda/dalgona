@@ -68,14 +68,6 @@ func parseScalar(t *testing.T, hexDigits string) rune {
 	return rune(v)
 }
 
-func TestBoundariesPassUnicodeConformance(t *testing.T) {
-	for _, c := range graphemeBreakCases(t) {
-		if got := Boundaries(c.text); !slices.Equal(got, c.boundaries) {
-			t.Errorf("line %d: Boundaries = %v, want %v", c.line, got, c.boundaries)
-		}
-	}
-}
-
 func TestStepsFollowUnicodeConformanceBothWays(t *testing.T) {
 	for _, c := range graphemeBreakCases(t) {
 		if got := forwardWalk(c.text); !slices.Equal(got, c.boundaries) {

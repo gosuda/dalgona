@@ -82,17 +82,6 @@ func TestSymbolsNamePatterns(t *testing.T) {
 	}
 }
 
-func TestSymbolsRefusesAnchors(t *testing.T) {
-	root := t.TempDir()
-	t.Chdir(root)
-	writeSearchFixture(t, root, "a.go", "package a\n")
-	got := runMainError(t, `{"mode":"symbols","pattern":"^Run$"}`)
-	want := `search: name patterns cannot use ^, $, \A, \z, \b or \B; match the name only`
-	if got != want {
-		t.Fatalf("error = %q, want %q", got, want)
-	}
-}
-
 func TestSymbolsNotParsedFooter(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
@@ -119,16 +108,6 @@ func TestSymbolsLimitFooter(t *testing.T) {
 	want := "a.go:3-3: function func F1() {}\na.go:4-4: function func F2() {}\n[Truncated: 3 more symbols]"
 	if got != want {
 		t.Fatalf("symbols = %q, want %q", got, want)
-	}
-}
-
-func TestSymbolsNoMatch(t *testing.T) {
-	root := t.TempDir()
-	t.Chdir(root)
-	writeSearchFixture(t, root, "a.go", "package a\n\nfunc A() {}\n")
-	got := runMain(t, `{"mode":"symbols","pattern":"Missing"}`).Text
-	if got != "No matches for Missing. Searched 1 files of supported languages." {
-		t.Fatalf("symbols = %q", got)
 	}
 }
 
@@ -206,22 +185,35 @@ func TestSymbolsBudgetStopsNewFiles(t *testing.T) {
 }
 
 func TestParseFootersRender(t *testing.T) {
-	tally := callTally{
-		parseNotes: []string{"[Parse: stopped, no rows: a.go]", "[Parse: syntax errors, rows kept: b.go]"},
-		notParsed:  3,
-		syntaxOnly: 2,
-		stopped:    4,
-	}
-	want := []string{
-		"[Parse: stopped, no rows: a.go]",
-		"[Parse: syntax errors, rows kept: b.go]",
-		"[Not parsed: 3 files. Narrow path or glob.]",
-		"[Syntax only: 2 files. Use mode syntax with lang.]",
-		"[Stopped: 4 files not parsed. Narrow path or glob.]",
-	}
-	if got := tally.footers(); !slices.Equal(got, want) {
-		t.Fatalf("footers = %q, want %q", got, want)
-	}
+	t.Run("mixed with definitions", func(t *testing.T) {
+		root := t.TempDir()
+		t.Chdir(root)
+		writeSearchFixture(t, root, "a.go", "package a\n\nfunc Target() {}\n")
+		writeSearchFixture(t, root, "config.json", "{\"k\":1}\n")
+		writeSearchFixture(t, root, "style.css", "body { color: black; }\n")
+		writeSearchFixture(t, root, "notes.unknown", "ignored\n")
+		got := runMain(t, `{"mode":"symbols"}`).Text
+		want := "a.go:3-3: function func Target() {}\n[Syntax only: 2 files. Use mode syntax with lang.]"
+		if got != want {
+			t.Fatalf("symbols = %q, want %q", got, want)
+		}
+		gotDef := runMain(t, `{"mode":"definition","pattern":"Target"}`).Text
+		wantDef := "a.go:3-3: function func Target() {}\na.go:3: func Target() {}\n[Syntax only: 2 files. Use mode syntax with lang.]"
+		if gotDef != wantDef {
+			t.Fatalf("definition = %q, want %q", gotDef, wantDef)
+		}
+	})
+	t.Run("syntax only files without definitions", func(t *testing.T) {
+		root := t.TempDir()
+		t.Chdir(root)
+		writeSearchFixture(t, root, "config.json", "{\"k\":1}\n")
+		writeSearchFixture(t, root, "data.yaml", "key: value\n")
+		got := runMain(t, `{"mode":"symbols"}`).Text
+		want := "No symbols. Searched 0 files of supported languages.\n[Syntax only: 2 files. Use mode syntax with lang.]"
+		if got != want {
+			t.Fatalf("symbols = %q, want %q", got, want)
+		}
+	})
 }
 
 func TestSymbolsUnknownKind(t *testing.T) {

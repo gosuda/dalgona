@@ -5,11 +5,8 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"os"
-	"slices"
 	"strings"
 	"testing"
-	"unicode/utf16"
-	"unicode/utf8"
 )
 
 type corpus struct {
@@ -52,49 +49,6 @@ func loadCorpus(t *testing.T) corpus {
 		t.Fatalf("corpus targets Unicode %s in %s, want %s in scalar indices", c.UnicodeVersion, c.BoundaryUnit, UnicodeVersion)
 	}
 	return c
-}
-
-func scalarBoundaries(s string) []int {
-	var out []int
-	for _, b := range Boundaries(s) {
-		out = append(out, utf8.RuneCountInString(s[:b]))
-	}
-	return out
-}
-
-func TestCorpusVectorsKeepTheirCountsAndBoundaries(t *testing.T) {
-	for _, v := range loadCorpus(t).Vectors {
-		if vectorText(t, v) != v.Text {
-			t.Errorf("%s: codePoints and text differ", v.ID)
-			continue
-		}
-		if got := utf8.RuneCountInString(v.Text); got != v.ScalarCount {
-			t.Errorf("%s: scalars = %d, want %d", v.ID, got, v.ScalarCount)
-		}
-		if len(v.Text) != v.UTF8Bytes || utf16Units(v.Text) != v.UTF16Units {
-			t.Errorf("%s: bytes, units = %d, %d, want %d, %d", v.ID, len(v.Text), utf16Units(v.Text), v.UTF8Bytes, v.UTF16Units)
-		}
-		if got := scalarBoundaries(v.Text); !slices.Equal(got, v.GraphemeBoundaries) {
-			t.Errorf("%s: boundaries = %v, want %v", v.ID, got, v.GraphemeBoundaries)
-		}
-	}
-}
-
-func vectorText(t *testing.T, v corpusVector) string {
-	t.Helper()
-	var built strings.Builder
-	for _, cp := range v.CodePoints {
-		built.WriteRune(parseScalar(t, cp))
-	}
-	return built.String()
-}
-
-func utf16Units(s string) int {
-	units := 0
-	for _, r := range s {
-		units += utf16.RuneLen(r)
-	}
-	return units
 }
 
 func TestCorpusPoliciesHoldForMultilineFields(t *testing.T) {

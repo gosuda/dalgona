@@ -1,4 +1,5 @@
 import { cleanup, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import App from "#lib/components/App.svelte";
 import { type RpcPort, Session } from "#lib/session.svelte.ts";
@@ -555,7 +556,7 @@ describe("delta storms", () => {
 		expect(document.querySelectorAll("*").length).toBe(nodesBefore);
 	});
 
-	test("mutations per burst stay bounded", async () => {
+	test("coalesces multi-tick streaming deltas within one animation frame", async () => {
 		installDockHeight();
 		const made = await appWithThread();
 		const port = made.ports[0] as StressPort;
@@ -563,6 +564,18 @@ describe("delta storms", () => {
 		await frame();
 		const transcript = document.getElementById("transcript");
 		expect(transcript).not.toBeNull();
+		const queuedFrames: FrameRequestCallback[] = [];
+		let nextFrameId = 1;
+		vi.stubGlobal(
+			"requestAnimationFrame",
+			(callback: FrameRequestCallback): number => {
+				queuedFrames.push(callback);
+				const id = nextFrameId;
+				nextFrameId += 1;
+				return id;
+			},
+		);
+		vi.stubGlobal("cancelAnimationFrame", () => {});
 		let mutations = 0;
 		const observer = new MutationObserver((records) => {
 			mutations += records.length;
@@ -572,15 +585,28 @@ describe("delta storms", () => {
 			characterData: true,
 			subtree: true,
 		});
-		deliver(
-			port,
-			Array.from({ length: 5000 }, (_, i) => agentDelta(i)),
-		);
-		await settle();
-		await frame();
+		const count = 50;
+		const chunks: string[] = [];
+		for (let i = 0; i < count; i += 1) {
+			chunks.push(`${i}|`);
+			port.deliver(agentDelta(i));
+			await tick();
+		}
+		await Promise.resolve();
+		expect(mutations).toBeLessThanOrEqual(4);
+		expect(queuedFrames.length).toBeGreaterThanOrEqual(1);
+		expect(queuedFrames.length).toBeLessThanOrEqual(2);
+		const pending = queuedFrames.splice(0);
+		for (const callback of pending) callback(performance.now());
+		await tick();
+		await Promise.resolve();
 		observer.disconnect();
 		expect(mutations).toBeGreaterThan(0);
-		expect(mutations).toBeLessThanOrEqual(2 * 5000 + 100);
+		expect(
+			document
+				.querySelector(".agent-message .prose")
+				?.textContent?.replace(/\n/g, ""),
+		).toBe(chunks.join(""));
 	});
 });
 

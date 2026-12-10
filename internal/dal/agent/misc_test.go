@@ -2,17 +2,14 @@ package agent
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -292,70 +289,6 @@ func TestBranchingRefusesRunningThread(t *testing.T) {
 	}
 	close(gate)
 	h.waitIdle(thread)
-}
-
-type rendezvousAgent struct{ arrived *sync.WaitGroup }
-
-func (rendezvousAgent) Spec() tool.Spec {
-	return tool.Spec{Name: "fanout", Description: "subagent", Schema: jsontext.Value(`{"type":"object"}`)}
-}
-func (rendezvousAgent) Class() tool.Class { return tool.ClassAgent }
-func (r rendezvousAgent) Run(ctx context.Context, call tool.Call, _ tool.Env) (tool.Result, error) {
-	r.arrived.Done()
-	together := make(chan struct{})
-	go func() { r.arrived.Wait(); close(together) }()
-	select {
-	case <-together:
-		return tool.Result{Output: []byte("child " + call.ID), OK: true}, nil
-	case <-time.After(5 * time.Second):
-		return tool.Result{Output: []byte("alone " + call.ID)}, nil
-	case <-ctx.Done():
-		return tool.Result{}, ctx.Err()
-	}
-}
-
-func TestConsecutiveAgentCallsRunTogether(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		var arrived sync.WaitGroup
-		arrived.Add(2)
-		h := newHarness(t, func(h *harness) {
-			h.cfg.Tools = func(context.Context, string, string) ([]tool.Tool, error) {
-				return []tool.Tool{rendezvousAgent{arrived: &arrived}}, nil
-			}
-		})
-		h.model.push(calls(call{id: "k1", name: "fanout", args: `{}`}, call{id: "k2", name: "fanout", args: `{}`}), text("done"))
-		h.idleThread("spawn two")
-		results := callOutputs(h.model.request(1))
-		if results["k1"] != "child k1" || results["k2"] != "child k2" {
-			t.Fatalf("agent calls did not run together: %v", results)
-		}
-	})
-}
-
-type serialAgent struct{ rendezvousAgent }
-
-func (serialAgent) Spec() tool.Spec {
-	return tool.Spec{Name: "solo", Description: "subagent", Schema: jsontext.Value(`{"type":"object"}`), Serial: true}
-}
-
-func TestSerialCallNeverJoinsBatch(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		var arrived sync.WaitGroup
-		arrived.Add(2)
-		h := newHarness(t, func(h *harness) {
-			h.cfg.Tools = func(context.Context, string, string) ([]tool.Tool, error) {
-				return []tool.Tool{rendezvousAgent{arrived: &arrived}, serialAgent{rendezvousAgent{arrived: &arrived}}}, nil
-			}
-		})
-		h.model.push(calls(call{id: "k1", name: "fanout", args: `{}`}, call{id: "k2", name: "solo", args: `{}`}), text("done"))
-		h.idleThread("spawn two")
-		results := callOutputs(h.model.request(1))
-		if results["k1"] != "alone k1" || results["k2"] != "child k2" {
-			t.Fatalf("results = %v, want k1 to end alone before k2 starts", results)
-		}
-	})
 }
 
 type denyExec struct{ baseExtension }

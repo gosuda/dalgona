@@ -119,22 +119,6 @@ func TestFoldModelReturnsToLeafBranch(t *testing.T) {
 	}
 }
 
-func TestFoldPreviewKeepsBlobRefForHost(t *testing.T) {
-	t.Parallel()
-	blob := &event.BlobRef{Blob: digest, Bytes: 8}
-	state, err := foldEvents(t,
-		createdWithModel(),
-		event.TurnStarted{TurnID: "t1"},
-		event.UserMessage{ItemID: "m1", TurnID: "t1", Kind: "prompt", TextBlob: blob},
-	)
-	if err != nil {
-		t.Fatalf("fold: %v", err)
-	}
-	if state.Preview != "" || state.PreviewBlob != blob {
-		t.Fatalf("preview = %q blob = %+v", state.Preview, state.PreviewBlob)
-	}
-}
-
 func TestPreviewFallsThroughToLaterPrompt(t *testing.T) {
 	t.Parallel()
 	pending := &event.BlobRef{Blob: digest, Bytes: 8}

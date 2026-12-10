@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -16,29 +17,36 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
-func TestPageEndCutsBinaryAtTheByteLimit(t *testing.T) {
-	chunk := bytes.Repeat([]byte{0x80}, 2*outputPageLimit)
-	if got := pageEnd(chunk); got != outputPageLimit {
-		t.Fatalf("pageEnd of binary output = %d, want %d", got, outputPageLimit)
-	}
-}
-
-func TestPageEndTable(t *testing.T) {
+func TestReadOutputPageBoundaries(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name  string
 		chunk []byte
 		want  int
 	}{
+		{name: "binary cuts at the byte limit", chunk: bytes.Repeat([]byte{0x80}, 2*outputPageLimit), want: outputPageLimit},
 		{name: "short chunk is one page", chunk: []byte("abc"), want: 3},
 		{name: "line break inside the window ends after it", chunk: append(append(bytes.Repeat([]byte("a"), 100), '\n'), bytes.Repeat([]byte("b"), 2*outputPageLimit)...), want: 101},
 		{name: "line break at the last window byte ends the page", chunk: lineAt(outputPageLimit-1, 2*outputPageLimit), want: outputPageLimit},
 		{name: "line break after the window is not used", chunk: lineAt(outputPageLimit, 2*outputPageLimit), want: outputPageLimit},
 		{name: "rune split at the limit moves back to its start", chunk: runeAt(outputPageLimit-1, 2*outputPageLimit), want: outputPageLimit - 1},
 	}
-	for _, tc := range tests {
+	h := newHarness(t)
+	thread := h.start()
+	for i, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := pageEnd(tc.chunk); got != tc.want {
-				t.Fatalf("pageEnd = %d, want %d", got, tc.want)
+			ref, err := thread.PutBlob(tc.chunk)
+			if err != nil {
+				t.Fatal(err)
+			}
+			callID := "page-" + strconv.Itoa(i)
+			recordOutputSpill(t, thread, callID, &event.Spill{Path: "blobs/" + ref.Blob, Bytes: ref.Bytes, SHA256: ref.Blob})
+			page, err := thread.ReadOutput(t.Context(), callID, 0)
+			if err != nil {
+				t.Fatalf("ReadOutput: %v", err)
+			}
+			if page.Offset != 0 || page.Next != int64(tc.want) || page.Total != int64(len(tc.chunk)) || page.Text != string(tc.chunk[:tc.want]) {
+				t.Fatalf("ReadOutput = offset %d next %d total %d len(text) %d, want next %d total %d", page.Offset, page.Next, page.Total, len(page.Text), tc.want, len(tc.chunk))
 			}
 		})
 	}

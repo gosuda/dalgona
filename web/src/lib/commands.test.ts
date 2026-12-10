@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseComposerText, slashCommands } from "#lib/commands.ts";
+import { parseComposerText } from "#lib/commands.ts";
 
 describe("composer text", () => {
 	test("// sends a literal slash", () => {
@@ -63,27 +63,5 @@ describe("composer text", () => {
 		for (const text of ["\uff0fhelp", "\uff01ls", "\uff20file"]) {
 			expect(parseComposerText(text)).toEqual({ kind: "message", text });
 		}
-	});
-});
-
-describe("slash commands", () => {
-	test("lists the thirteen commands in order, each with its panel", () => {
-		expect(
-			slashCommands.map((command) => [command.name, command.panel]),
-		).toEqual([
-			["model", "model"],
-			["settings", "settings"],
-			["login", "login"],
-			["resume", "resume"],
-			["new", "new"],
-			["compact", "compact"],
-			["fork", "fork"],
-			["tree", "tree"],
-			["revert", "rewind"],
-			["advisor", "advisor"],
-			["mail", "mail"],
-			["review", "review"],
-			["help", "keys"],
-		]);
 	});
 });

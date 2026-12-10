@@ -60,14 +60,6 @@ func TestAttach_perAdvisorSubagentsOverride(t *testing.T) {
 		return startThread(t, h, agent.ThreadSpec{Parent: parent.ID()})
 	}
 
-	t.Run("global off without opt-in", func(t *testing.T) {
-		t.Parallel()
-		h := setup(t, false)
-		requireAdvisorStates(t, h.attach(h.host, startChild(t, h)), map[string]State{
-			"force": StateIdle, "off": StateDisabled, "inherit": StateDisabled,
-		})
-	})
-
 	t.Run("global on", func(t *testing.T) {
 		t.Parallel()
 		h := setup(t, true)

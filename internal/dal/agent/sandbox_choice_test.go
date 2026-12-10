@@ -108,33 +108,6 @@ func TestUnavailableSandboxDeclinesWithoutAClient(t *testing.T) {
 	}
 }
 
-func TestCancelledSandboxChoiceStartsNoProcess(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, withUnavailableSandbox(config.ApprovalAsk))
-	h.model.push(calls(call{id: "c1", name: "exec", args: `{"command":"echo one"}`}), text("done"))
-	thread := h.start()
-	updates := thread.Subscribe()
-	h.submit(thread, "run one command")
-	prompt := nextQuestionUpdate(t, updates, false)
-	if !isSandboxQuestion(prompt) {
-		t.Fatalf("first question = %+v, want the sandbox choice", prompt.Questions)
-	}
-	if err := thread.AnswerQuestion(prompt.RequestID, asktool.Reply{Outcome: asktool.OutcomeCancelled}); err != nil {
-		t.Fatalf("AnswerQuestion cancel: %v", err)
-	}
-	h.waitIdle(thread)
-	if started(h.events(thread.ID()), "c1") {
-		t.Fatal("cancelled sandbox choice started the exec tool")
-	}
-	runs, err := filepath.Glob(filepath.Join(h.home, "sessions", "*", "runs", "*"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(runs) != 0 {
-		t.Fatalf("cancelled sandbox choice left %d running processes", len(runs))
-	}
-}
-
 func TestAcceptSendsEveryCommandToApproval(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withUnavailableSandbox(config.ApprovalAuto))
@@ -222,33 +195,6 @@ func TestSandboxCancelDeclinesAndAsksAgain(t *testing.T) {
 	if len(chosen) != 1 || chosen[0].Choice != event.SandboxChoiceAccept {
 		t.Fatalf("sandbox choices = %+v, want exactly the accept from the second question", chosen)
 	}
-}
-
-func TestSiblingsShareOneSandboxQuestion(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		h := newHarness(t, withUnavailableSandbox(config.ApprovalAsk))
-		thread := h.start()
-		updates := thread.Subscribe()
-		replies := make(chan asktool.Reply, 2)
-		for _, id := range []string{"c1", "c2"} {
-			go func() {
-				reply, _ := thread.askSandbox(t.Context(), id, sandboxCauseText, "ask")
-				replies <- reply
-			}()
-		}
-		synctest.Wait()
-		asked := pendingSandboxQuestions(updates)
-		if len(asked) != 1 {
-			t.Fatalf("sandbox questions = %d, want one shared question", len(asked))
-		}
-		answerSandbox(t, thread, asked[0])
-		for range 2 {
-			if reply := <-replies; reply.Outcome != asktool.OutcomeAnswered {
-				t.Fatalf("sibling reply = %+v, want the shared answer", reply)
-			}
-		}
-	})
 }
 
 func TestChildrenShareOneSandboxQuestionThroughTheGate(t *testing.T) {

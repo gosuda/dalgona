@@ -130,23 +130,6 @@ func TestTurnReviewRunsOnceAndTurnGoesOn(t *testing.T) {
 	if last := lastTurn(events); last.Status != statusCompleted {
 		t.Fatalf("turn status = %q, want completed", last.Status)
 	}
-}
-
-func TestTurnReviewSecondEndIsNotReviewed(t *testing.T) {
-	t.Parallel()
-	judge := &judgeStub{scores: map[string]float64{"sound": 0.2, "incomplete": 0.94}}
-	h := judgedHarness(t, judge, []string{"incomplete"})
-	h.write("a.txt", "one\n")
-	h.model.push(calls(call{id: "e1", name: "patch", args: patchArgs("a.txt", [2]string{"one", "uno"})}), text("first"), text("second"))
-	thread := h.start()
-	h.submit(thread, "fix it")
-	h.waitIdle(thread)
-	if n := len(turnStatesOf(judge)); n != 1 {
-		t.Fatalf("turn judge calls = %d, want 1", n)
-	}
-	if n := len(turnJudgedOf(h.events(thread.ID()))); n != 1 {
-		t.Fatalf("turn.judged events = %d, want 1", n)
-	}
 	if n := h.model.count(); n != 3 {
 		t.Fatalf("model requests = %d, want 3", n)
 	}
@@ -255,19 +238,29 @@ func lineEditRecords(t *testing.T, thread *Thread, pre, post string) []event.Seq
 func TestTurnReviewNeedsEligibleEdit(t *testing.T) {
 	t.Parallel()
 	judge := &judgeStub{}
-	h := judgedHarness(t, judge, nil)
-	h.model.push(text("done"))
+	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
+		h.cfg.EditJudge = judgeFor(judge)
+		h.cfg.Config.EditReview.Enabled = false
+	})
+	h.write("a.txt", "one\n")
+	var reqs atomic.Int32
+	h.model.route = func([]byte) (response, bool) {
+		if reqs.Add(1) == 1 {
+			return calls(call{id: "e1", name: "patch", args: patchArgs("a.txt", [2]string{"one", "uno"})}), true
+		}
+		if err := h.host.WriteSettings(config.SettingEdit{Key: "edit_review.enabled", Value: true}); err != nil {
+			t.Errorf("WriteSettings: %v", err)
+		}
+		return text("done"), true
+	}
 	thread := h.start()
 	h.submit(thread, "fix it")
 	h.waitIdle(thread)
-	records := lineEditRecords(t, thread, "one\n", "uno\n")
-	w := &worker{t: thread, turnID: "t"}
-	if _, wanted := w.turnReviewWanted(view{records: records}); wanted {
-		t.Fatal("turn review wanted without an eligible edit")
+	if n := len(turnJudgedOf(h.events(thread.ID()))); n != 0 {
+		t.Fatalf("turn.judged = %d, want 0 without an eligible edit", n)
 	}
-	w.eligible = true
-	if _, wanted := w.turnReviewWanted(view{records: records}); !wanted {
-		t.Fatal("turn review not wanted with an eligible edit and a task")
+	if n := len(turnStatesOf(judge)); n != 0 {
+		t.Fatalf("turn judge calls = %d, want 0 without an eligible edit", n)
 	}
 }
 

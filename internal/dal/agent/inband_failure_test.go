@@ -20,6 +20,9 @@ func TestInBandEventsSurviveStreamFailure(t *testing.T) {
 	h.submit(thread, "run it in band")
 	h.waitIdle(thread)
 	events := h.events(thread.ID())
+	if resolved := resolutions(events)["call-1"]; resolved.Decision != "accept" || resolved.By != "mode:yolo" {
+		t.Fatalf("agent: in-band approval lost on stream failure: %+v", resolved)
+	}
 	if !started(events, "call-1") {
 		t.Fatalf("agent: in-band tool.started lost on stream failure: %v", h.types(thread.ID()))
 	}

@@ -192,18 +192,69 @@ func TestRemoteRunnerGetsNoIndexArguments(t *testing.T) {
 }
 
 func TestLocalGrepPassesGeneration(t *testing.T) {
-	_, root := indexedEnv(t, map[string]string{"a.txt": "needle\n"})
-	raw := jsontext.Value(`{"mode":"grep","pattern":"needle"}`)
+	env, root := indexedEnv(t, map[string]string{"a.txt": "needle\n"})
 	ref := explicitRef(root)
 	if ref.gen == "" {
 		t.Fatal("the fixture published no generation")
 	}
+	requireGrepPassesGenerationArgv(t, env, ref)
+	requireFindIgnoresCorruptGeneration(t, env, root, ref.gen)
+}
+
+func requireGrepPassesGenerationArgv(t *testing.T, env tool.Env, ref indexRef) {
+	t.Helper()
+	rec := &recordingRunner{Runner: env.Runner}
+	env.Runner = rec
+	raw := jsontext.Value(`{"mode":"grep","pattern":"needle"}`)
 	before := time.Now()
-	argv := searchArgs(raw, ref, time.Now())
+	if _, err := grepWithIndex(t.Context(), env, ref, "call-grep", raw); err != nil {
+		t.Fatal(err)
+	}
 	after := time.Now()
-	requireGrepArgv(t, argv, ref, before, after)
-	if find := searchArgs(jsontext.Value(`{"mode":"find","pattern":"*"}`), indexRef{}, before); len(find) != 3 {
-		t.Fatalf("find argv = %q, want three elements", find)
+	if len(rec.argv) != 1 {
+		t.Fatalf("grep starts = %d, want 1", len(rec.argv))
+	}
+	requireGrepArgv(t, rec.argv[0], ref, before, after)
+}
+
+func requireFindIgnoresCorruptGeneration(t *testing.T, env tool.Env, root, gen string) {
+	t.Helper()
+	damageGeneration(t, root, gen)
+	setRebuildThreshold(t, 0)
+	builds := newBuildLog(t, nil)
+	t.Cleanup(buildWG.Wait)
+	result, err := New().Run(t.Context(), tool.Call{ID: "call-find", Args: jsontext.Value(`{"mode":"find","pattern":"*"}`)}, env)
+	if err != nil {
+		t.Fatalf("find over corrupt generation failed: %v", err)
+	}
+	if got := strings.TrimSpace(string(result.Output)); got != "a.txt" {
+		t.Fatalf("find output = %q, want %q", got, "a.txt")
+	}
+	buildWG.Wait()
+	if builds.count() != 0 {
+		t.Fatalf("find triggered %d index builds, want 0", builds.count())
+	}
+	requireCurrentIntact(t, root, gen)
+}
+
+func damageGeneration(t *testing.T, root, gen string) {
+	t.Helper()
+	genDir := filepath.Join(root, gen)
+	if err := os.WriteFile(filepath.Join(genDir, manifestFile), []byte("not a manifest"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(genDir, trigramFile), []byte("corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func requireCurrentIntact(t *testing.T, root, gen string) {
+	t.Helper()
+	if currentGeneration(root) != gen {
+		t.Fatal("CURRENT changed or cleared")
+	}
+	if _, err := os.Stat(filepath.Join(root, backoffFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unexpected backoff file: %v", err)
 	}
 }
 
@@ -343,18 +394,6 @@ func TestRunRetriesWithoutIndexOnStatusOne(t *testing.T) {
 	})
 }
 
-func TestTruncatedIndexRetriesToTodaysOutput(t *testing.T) {
-	requireRetryMatchesScan(t, func(trigram string) {
-		info, err := os.Stat(trigram)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err = os.Truncate(trigram, info.Size()-1); err != nil {
-			t.Fatal(err)
-		}
-	})
-}
-
 func TestRetryUsesFreshProcessID(t *testing.T) {
 	env, _ := indexedEnv(t, map[string]string{"a.txt": "needle\n"})
 	recording := &recordingRunner{Runner: env.Runner}
@@ -372,17 +411,59 @@ func TestRetryUsesFreshProcessID(t *testing.T) {
 	}
 }
 
+type statusExitingRunner struct {
+	runner.Runner
+	code   int
+	output string
+	starts int
+}
+
+func (r *statusExitingRunner) Start(context.Context, runner.ProcessSpec) error {
+	r.starts++
+	return nil
+}
+
+func (r *statusExitingRunner) Read(context.Context, string, int64) (runner.Output, error) {
+	return runner.Output{Data: []byte(r.output), Next: int64(len(r.output)), Exit: &runner.Exit{Code: r.code}}, nil
+}
+
+func (r *statusExitingRunner) Signal(context.Context, string, runner.Signal) error { return nil }
+
 func TestOutcomeOfIndexFailureIsStatusOne(t *testing.T) {
-	err := exitError{code: indexFailedStatus, output: []byte("search: index unusable: trigram size")}
-	if !isIndexFailure(errors.Join(errors.New("wrapped"), err)) {
-		t.Fatal("an index failure inside a joined error was not recognised")
+	cases := []struct {
+		name   string
+		code   int
+		output string
+	}{
+		{name: "status 2 index unusable", code: 2, output: "search: index unusable: trigram size"},
+		{name: "status 2 corrupt index", code: 2, output: "corrupt index"},
+		{name: "status 3 index unusable", code: 3, output: "search: index unusable: trigram size"},
+		{name: "status 3 corrupt index", code: 3, output: "corrupt index"},
 	}
-	if isIndexFailure(exitError{code: 2, output: []byte("usage")}) {
-		t.Fatal("status 2 was treated as an index failure")
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			requireNonStatusOneNotIndexFailure(t, tc.code, tc.output)
+		})
 	}
-	if !strings.Contains(err.Error(), "subprocess exited 1") {
-		t.Fatalf("exit error text %q", err.Error())
+}
+
+func requireNonStatusOneNotIndexFailure(t *testing.T, code int, output string) {
+	t.Helper()
+	env, root := indexedEnv(t, map[string]string{"a.txt": "needle here\n"})
+	gen := currentGeneration(root)
+	if gen == "" {
+		t.Fatal("the fixture published no generation")
 	}
+	fake := &statusExitingRunner{Runner: env.Runner, code: code, output: output}
+	env.Runner = fake
+	raw := jsontext.Value(`{"mode":"grep","pattern":"needle","limit":100}`)
+	if _, err := grepWithIndex(t.Context(), env, indexRef{root: root, gen: gen}, "call-1", raw); err == nil {
+		t.Fatalf("status %d with %q succeeded, want error", code, output)
+	}
+	if fake.starts != 1 {
+		t.Fatalf("starts = %d, want 1: non-status-1 exit must not retry", fake.starts)
+	}
+	requireCurrentIntact(t, root, gen)
 }
 
 func TestGenerationRemovedBeforeTrigramReadFallsBackToScan(t *testing.T) {

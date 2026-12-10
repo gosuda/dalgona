@@ -224,10 +224,15 @@ func TestRewriteSyntaxBreakLeavesFilesUnchanged(t *testing.T) {
 }
 
 func TestRewriteStoppedParseIsRefused(t *testing.T) {
-	err := checkStopped("a.go", syntax.Report{Stopped: true})
-	if err == nil || err.Error() != "rewrite: parse stopped for a.go; nothing was written." {
-		t.Fatalf("error = %v", err)
-	}
+	heavy := strings.Repeat("var _ = 1\n", 40000)
+	t.Run("before rewrite", func(t *testing.T) {
+		env := setup(t, map[string]string{"a.go": "package a\n" + heavy})
+		wantErr(t, env, goCall(funcName, "name", "Renamed"), "rewrite: parse stopped for a.go; nothing was written.")
+	})
+	t.Run("after rewrite", func(t *testing.T) {
+		env := setup(t, map[string]string{"a.go": "package a\n\nvar _ = 0\n"})
+		wantErr(t, env, goCall("(var_declaration) @v", "v", heavy), "rewrite: parse stopped for a.go; nothing was written.")
+	})
 }
 
 func TestRewriteRefusesOversizeFile(t *testing.T) {

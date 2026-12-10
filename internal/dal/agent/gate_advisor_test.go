@@ -1,12 +1,9 @@
 package agent
 
 import (
-	"context"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	exectool "github.com/gosuda/dalgona/internal/dal/tool/exec"
@@ -15,35 +12,40 @@ import (
 func TestAdvisorAskExecFallsBackToDecider(t *testing.T) {
 	t.Parallel()
 	counter := &countingDecider{}
-	h := newHarness(t, withApproval(config.ApprovalAsk), func(h *harness) { h.cfg.Decider = counter })
+	h := newHarness(t, withApproval(config.ApprovalAsk), func(h *harness) {
+		h.cfg.Decider = counter
+		h.cfg.Config.Sandbox = config.SandboxOff
+	})
+	h.model.push(calls(call{id: "c", name: "exec", args: `{"command":"echo ok"}`}), text("done"))
 	parent := h.start()
-	child, err := h.host.Start(h.t.Context(), ThreadSpec{
+	child, err := h.host.Start(t.Context(), ThreadSpec{
 		Parent: parent.ID(), Advisor: "advisor", Tools: []tool.Tool{exectool.New()}, System: "advisor",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	updates := child.Subscribe()
-	defer child.Unsubscribe(updates)
-	w := &worker{t: child, turnID: "t", settings: Settings{Approval: config.ApprovalAsk, Sandbox: config.SandboxOff}}
-	ctx, cancel := context.WithTimeout(h.t.Context(), 2*time.Second)
-	defer cancel()
-	v := w.decide(ctx, gateCall{
-		call: event.ToolCall{ID: "c", Name: "exec"}, class: tool.ClassExec, command: "go version",
-	}, "req-1")
-	if !v.allow {
-		t.Fatalf("verdict = %+v", v)
-	}
+	h.submit(child, "check command")
+	h.waitIdle(child)
+	events := h.events(child.ID())
 	if counter.calls.Load() != 1 {
 		t.Fatalf("decider calls = %d, want 1", counter.calls.Load())
+	}
+	if !completedOutputs(events)["c"].OK {
+		t.Fatalf("advisor exec completion = %+v, want OK", completedOutputs(events)["c"])
+	}
+	if res := resolutions(events)["c"]; res.Decision != "accept" {
+		t.Fatalf("advisor exec resolution = %+v, want accept", res)
 	}
 }
 
 func TestAdvisorAskExecDeclinesWithoutDecider(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, withApproval(config.ApprovalAsk))
+	h := newHarness(t, withApproval(config.ApprovalAsk), func(h *harness) {
+		h.cfg.Config.Sandbox = config.SandboxOff
+	})
+	h.model.push(calls(call{id: "c", name: "exec", args: `{"command":"echo ok"}`}), text("done"))
 	parent := h.start()
-	child, err := h.host.Start(h.t.Context(), ThreadSpec{
+	child, err := h.host.Start(t.Context(), ThreadSpec{
 		Parent: parent.ID(), Advisor: "advisor", Tools: []tool.Tool{exectool.New()}, System: "advisor",
 	})
 	if err != nil {
@@ -52,14 +54,15 @@ func TestAdvisorAskExecDeclinesWithoutDecider(t *testing.T) {
 	childUpdates, parentUpdates := child.Subscribe(), parent.Subscribe()
 	defer child.Unsubscribe(childUpdates)
 	defer parent.Unsubscribe(parentUpdates)
-	w := &worker{t: child, turnID: "t", settings: Settings{Approval: config.ApprovalAsk, Sandbox: config.SandboxOff}}
-	ctx, cancel := context.WithTimeout(h.t.Context(), 2*time.Second)
-	defer cancel()
-	v := w.decide(ctx, gateCall{
-		call: event.ToolCall{ID: "c", Name: "exec"}, class: tool.ClassExec, command: "go version",
-	}, "req-1")
-	if v.allow || v.by != "decider" || !strings.Contains(v.reason, "no decider is configured") {
-		t.Fatalf("verdict = %+v, want a decline by the missing decider", v)
+	h.submit(child, "check command")
+	h.waitIdle(child)
+	events := h.events(child.ID())
+	if started(events, "c") {
+		t.Fatal("advisor exec started without decider")
+	}
+	res := resolutions(events)["c"]
+	if res.Decision != "decline" || res.By != "decider" || !strings.Contains(res.Reason, "no decider is configured") {
+		t.Fatalf("resolution = %+v, want decline by missing decider", res)
 	}
 	requireNoApprovalPrompt(t, "advisor thread", childUpdates)
 	requireNoApprovalPrompt(t, "parent thread", parentUpdates)
@@ -67,14 +70,16 @@ func TestAdvisorAskExecDeclinesWithoutDecider(t *testing.T) {
 
 func requireNoApprovalPrompt(t *testing.T, who string, updates <-chan Update) {
 	t.Helper()
-	quiet := time.After(100 * time.Millisecond)
 	for {
 		select {
-		case update := <-updates:
+		case update, ok := <-updates:
+			if !ok {
+				return
+			}
 			if update.Kind == UpdateApproval {
 				t.Fatalf("%s received an approval prompt: %+v", who, update)
 			}
-		case <-quiet:
+		default:
 			return
 		}
 	}

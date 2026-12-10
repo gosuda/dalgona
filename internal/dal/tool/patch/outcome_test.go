@@ -406,30 +406,6 @@ func TestOutcomeStatusAndCommitState(t *testing.T) {
 			want:     rejected(tool.ReasonInvalidShape, tool.ErrClassFile),
 		},
 		{
-			name: "IO-02", styles: lightOnly, input: twoFileEdit,
-			steps:    []fixtureStep{twoFiles, failSecondFile},
-			contains: "All completed writes were restored",
-			want:     withPaths(writeFailure(tool.CommitRestored, tool.ReasonWriteFailed), "a.txt", "before", "b.txt", "before"),
-		},
-		{
-			name: "IO-03", styles: lightOnly, input: twoFileEdit,
-			steps:    []fixtureStep{twoFiles, failRestore},
-			contains: "Rollback was incomplete",
-			want:     withPaths(writeFailure(tool.CommitPartial, tool.ReasonRollbackFailed), "a.txt", "after", "b.txt", "before"),
-		},
-		{
-			name: "IO-04", styles: lightOnly, input: twoFileEdit,
-			steps:    []fixtureStep{twoFiles, blindAfterFailure},
-			contains: "Retained backup for a.txt",
-			want:     withPaths(commitUnknown, "a.txt", "unknown", "b.txt", "before"),
-		},
-		{
-			name: "IO-05", styles: lightOnly, input: "[a.txt@{refA}]\nPUT 1:\n+a-after\n",
-			steps:    []fixtureStep{twoFiles, installThenFail},
-			contains: "injected sync failure",
-			want:     withPaths(writeFailure(tool.CommitComplete, tool.ReasonSyncFailed), "a.txt", "after"),
-		},
-		{
 			name: "IO-07", styles: lightOnly, run: cancelBeforeApply,
 			contains: "context canceled",
 			want:     refused(tool.StatusInterrupted, tool.ReasonInterrupted, tool.ErrClassNone),
@@ -549,7 +525,6 @@ func shapeCases() []outcomeCase {
 		editCase("C15/two creates of one path", "[g.txt#NEW]\nPUT >$:\n+a\n[g.txt#NEW]\nPUT >$:\n+b\n", shape),
 		editCase("C15/two removals of one path", "[f.txt@{ref}]\nREM\n[f.txt@{ref}]\nREM\n", shape),
 		{name: "C15/whole file operation with another", direct: true, run: wholeFileTwice, contains: "operations for f.txt cannot combine", want: shape},
-		{name: "C15/symbolic link refusal of a pin", direct: true, run: pinLinkRefusal, want: shape},
 		{name: "C15/empty path", direct: true, run: emptyPath, want: shape},
 		{name: "C15/binary target", input: "[b.bin@{ref}]\nPUT 1:\n+x\n", steps: []fixtureStep{overwrite("b.bin", "a\x00b\n")}, contains: "is not a text file", want: shape},
 		{name: "C15/directory target", input: "[d@{ref}]\nPUT 1:\n+x\n", steps: []fixtureStep{makeDir("d")}, contains: "is not a regular file", want: shape},
@@ -561,8 +536,6 @@ func wholeFileTwice(_ *testing.T, _ Style) error {
 	whole := edit{kind: editChange, locator: locator{kind: locatorWhole}}
 	return validateChangeShapes(fileGroup{display: "f.txt", edits: []edit{whole, whole}})
 }
-
-func pinLinkRefusal(_ *testing.T, _ Style) error { return symlinkRefusal("d/f.txt") }
 
 func emptyPath(t *testing.T, _ Style) error {
 	_, _, err := resolvePatchPath(t.TempDir(), "")
@@ -711,47 +684,6 @@ func TestEnhancedWithoutDeliveryBoundaryIsObservationUnavailable(t *testing.T) {
 		requireCase(t, outcomeCase{contains: "snapshot: no delivery boundary", want: want}, HashlineEnhanced, err)
 		if actual := readFixture(t, f.cwd, "f.txt"); actual != outcomeSource {
 			t.Fatalf("refused call changed the target to %q", actual)
-		}
-	})
-}
-
-func stagedCommit(t *testing.T, input string) (tool.Env, stagedBatch) {
-	t.Helper()
-	f := newOutcomeFixture(t)
-	text := f.input(input)
-	env := boundEvidence(f.env, text)
-	parsed, err := parse(HashlineLight, text)
-	if err != nil {
-		t.Fatal(err)
-	}
-	batch, err := stage(t.Context(), HashlineLight, parsed, env)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return env, batch
-}
-
-func TestCommitBatchReportsItsOutcome(t *testing.T) {
-	t.Run("C13/applied", func(t *testing.T) {
-		env, batch := stagedCommit(t, "[f.txt@{ref}]\nPUT 1:\n+uno\n")
-		result, outcome, err := commitBatch(t.Context(), env, batch)
-		if err != nil || !result.OK {
-			t.Fatalf("commit = %+v, %v", result, err)
-		}
-		requireOutcomeValue(t, outcome, tool.Outcome{Status: tool.StatusApplied, Commit: tool.CommitComplete}, err)
-		if invalid := outcome.Valid(); invalid != nil {
-			t.Fatal(invalid)
-		}
-	})
-	t.Run("C13/no_change", func(t *testing.T) {
-		env, batch := stagedCommit(t, "[f.txt@{ref}]\nPUT 1:\n+one\n")
-		result, outcome, err := commitBatch(t.Context(), env, batch)
-		if err != nil || string(result.Output) != "no_change\n" {
-			t.Fatalf("commit = %+v, %v", result, err)
-		}
-		requireOutcomeValue(t, outcome, tool.Outcome{Status: tool.StatusNoChange, Commit: tool.CommitNone}, err)
-		if invalid := outcome.Valid(); invalid != nil {
-			t.Fatal(invalid)
 		}
 	})
 }

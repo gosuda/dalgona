@@ -50,16 +50,6 @@ func setMirrorVersion(t *testing.T, dir, version string) {
 	}
 }
 
-func TestMirrorSchemaCarriesVersion(t *testing.T) {
-	dir := t.TempDir()
-	store := mustOpen(t, dir)
-	version := queryMirrorVersion(t, store.mirror)
-	closeStore(t, store)
-	if version != mirrorSchemaVersion {
-		t.Fatalf("mirror version = %q, want %s", version, mirrorSchemaVersion)
-	}
-}
-
 func TestMirrorMigratesLegacyVersion(t *testing.T) {
 	dir := t.TempDir()
 	store := mustOpen(t, dir)

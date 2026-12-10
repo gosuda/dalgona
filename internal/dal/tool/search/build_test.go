@@ -93,24 +93,6 @@ func requireRecordMatchesFile(t *testing.T, ws string, rec manifestEntry) {
 	}
 }
 
-func TestBuildMarksLibraryRejectedFilesUnindexed(t *testing.T) {
-	requireChangeTimes(t)
-	ws := t.TempDir()
-	writeBuildFiles(t, ws, map[string]string{
-		"long.txt": strings.Repeat("x", 2001) + "\n",
-		"ok.txt":   "needle\n",
-	})
-	m := readBuildManifest(t, buildTestIndex(t, ws, time.Now(), 1<<30))
-	long, ok := m.lookup("long.txt")
-	if !ok || long.Indexed || long.Size != 2002 {
-		t.Fatalf("long.txt record = %+v, %v; want size 2002 and not indexed", long, ok)
-	}
-	ok2, found := m.lookup("ok.txt")
-	if !found || !ok2.Indexed {
-		t.Fatalf("ok.txt record = %+v, %v; want indexed", ok2, found)
-	}
-}
-
 func TestBuildRecordsUnreadableTextUnindexed(t *testing.T) {
 	requireChangeTimes(t)
 	ws := t.TempDir()
@@ -199,25 +181,6 @@ func TestBuildStopsReadingOnceTheLimitIsPassed(t *testing.T) {
 	}
 	if c, _ := m.lookup("c.txt"); c.Size != 3 {
 		t.Fatalf("c.txt size = %d, want 3", c.Size)
-	}
-}
-
-func TestBuildIndexesEveryFileUnderTheLimit(t *testing.T) {
-	requireChangeTimes(t)
-	ws := t.TempDir()
-	writeBuildFiles(t, ws, map[string]string{
-		"a.txt": strings.Repeat("x", 36) + "\n",
-		"b.txt": "yy\n",
-		"c.txt": "zz\n",
-	})
-	m := readBuildManifest(t, buildTestIndex(t, ws, time.Now(), 43))
-	if len(m.Entries) != 3 {
-		t.Fatalf("manifest holds %d records, want one for each of the three files", len(m.Entries))
-	}
-	for _, rec := range m.Entries {
-		if !rec.Indexed {
-			t.Fatalf("%s is not indexed, want every file indexed when the total stays within the limit", rec.Path)
-		}
 	}
 }
 

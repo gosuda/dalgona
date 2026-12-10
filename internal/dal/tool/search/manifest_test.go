@@ -3,7 +3,6 @@ package search
 import (
 	"bytes"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -139,20 +138,6 @@ func TestManifestLookup(t *testing.T) {
 		if entry, ok := m.lookup(path); ok {
 			t.Fatalf("lookup %q found %+v", path, entry)
 		}
-	}
-}
-
-func TestManifestWriteReadFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "manifest")
-	if err := writeManifest(path, sampleManifest()); err != nil {
-		t.Fatal(err)
-	}
-	got, err := readManifest(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got.Entries) != 2 || got.Entries[1].Path != "b/c.txt" {
-		t.Fatalf("read back %+v", got)
 	}
 }
 

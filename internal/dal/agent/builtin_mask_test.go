@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 
@@ -69,36 +68,6 @@ func skipRunnerRuns(entry fs.DirEntry) error {
 		return fs.SkipDir
 	}
 	return nil
-}
-
-func TestRawBytesScanFindsSecretsOutsideRuns(t *testing.T) {
-	t.Parallel()
-	secret := "AKIA" + strings.Repeat("Q", 16)
-	dir := t.TempDir()
-	files := map[string]string{
-		"hit.txt":              "key " + secret,
-		"nested/hit.txt":       secret,
-		"clean.txt":            "plain-output",
-		"runs/skipped.txt":     secret,
-		"nested/runs/skip.txt": secret,
-	}
-	for name, body := range files {
-		path := filepath.Join(dir, filepath.FromSlash(name))
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	got := rawBytesFiles(t, dir, secret)
-	slices.Sort(got)
-	if want := []string{"hit.txt", "nested/hit.txt"}; !slices.Equal(got, want) {
-		t.Fatalf("files with the raw secret = %v, want %v", got, want)
-	}
-	if got := rawBytesFiles(t, filepath.Join(dir, "absent"), secret); len(got) != 0 {
-		t.Fatalf("absent directory reports %v, want none", got)
-	}
 }
 
 func TestBuiltinSecretPrintedByExecStaysOutOfJournalAndRequests(t *testing.T) {

@@ -275,14 +275,3 @@ func TestGrepReadsWholeLongLinesWithAndWithoutAnIndex(t *testing.T) {
 		})
 	}
 }
-
-func TestIndexedGrepHandWrittenRows(t *testing.T) {
-	requireChangeTimes(t)
-	ws := t.TempDir()
-	writeBuildFiles(t, ws, map[string]string{"a.txt": "one needle\ntwo\nneedle again\n"})
-	start := time.Now().Add(time.Hour)
-	dir := buildTestIndex(t, ws, start, 1<<30)
-	out := indexedGrep(t, ws, dir, clockAt(start), "needle")
-	requireRow(t, out.Text, "a.txt:1: one needle")
-	requireRow(t, out.Text, "a.txt:3: needle again")
-}

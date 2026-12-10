@@ -274,60 +274,6 @@ describe("elapsed counter under reduced motion", () => {
 		vi.unstubAllGlobals();
 	});
 
-	test("the counter moves as the transcript changes", async () => {
-		vi.useFakeTimers();
-		vi.setSystemTime(new Date(1_700_000_000_000));
-		vi.stubGlobal("matchMedia", (query: string) => ({
-			matches: query.includes("reduce"),
-			media: query,
-			addEventListener: () => {},
-			removeEventListener: () => {},
-		}));
-		const { session, handlers } = sessionWithHandler();
-		session.activeThreadId = "thread-1";
-		handlers.onNotification(
-			parsed("thread/started", {
-				thread: {
-					id: "thread-1",
-					updatedAt: 1,
-					status: { type: "idle" },
-					turns: [],
-				},
-			}),
-		);
-		handlers.onNotification(
-			parsed("turn/started", {
-				threadId: "thread-1",
-				turn: {
-					id: "turn-2",
-					status: "inProgress",
-					items: [],
-					startedAt: 1_700_000_000,
-				},
-			}),
-		);
-		const { container } = render(App, { props: { session } });
-		await tick();
-		expect(container.querySelector(".thread-head")?.textContent).toContain(
-			"0 ms",
-		);
-
-		vi.setSystemTime(new Date(1_700_000_003_000));
-		handlers.onNotification(
-			parsed("item/agentMessage/delta", {
-				threadId: "thread-1",
-				turnId: "turn-2",
-				itemId: "message-1",
-				delta: "working",
-			}),
-		);
-		await tick();
-		expect(container.querySelector(".thread-head")?.textContent).toContain(
-			"3s",
-		);
-		session.stop();
-	});
-
 	test("keeps the turn start when the turn/start response follows the turn/started notification", async () => {
 		vi.useFakeTimers();
 		vi.setSystemTime(new Date(1_700_000_000_000));

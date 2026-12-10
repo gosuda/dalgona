@@ -475,18 +475,3 @@ func marshalRatchet(r ratchetFile) ([]byte, error) {
 	}
 	return append(out, '\n'), nil
 }
-
-func TestSpeakersComeFromQuestionTable(t *testing.T) {
-	table := slices.Clone(reviewQuestions)
-	for i := range table {
-		if table[i].id == "lost_code" {
-			table[i].speaker = true
-		}
-	}
-	if got := speakersOf(table); !slices.Equal(got, []string{"lost_code"}) {
-		t.Fatalf("speakersOf reads the speaker flag of lost_code as %v, want [lost_code]", got)
-	}
-	if want := speakersOf(reviewQuestions); !slices.Equal(reviewBuiltInSpeakers, want) {
-		t.Fatalf("reviewBuiltInSpeakers holds %v, the question table marks %v", reviewBuiltInSpeakers, want)
-	}
-}

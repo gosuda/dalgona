@@ -22,38 +22,30 @@ func indexTestRecords(filler int) []event.Seqd {
 	return records
 }
 
-func TestEffectCacheMatchesFullScan(t *testing.T) {
-	records := indexTestRecords(500)
-	cached := newEffectCache()
-	for _, n := range []int{1, 2, 3} {
-		want := traceEffect(records, "r", n)
-		got := cached.trace(records, "r", n)
-		if (want.effect == nil) != (got.effect == nil) || (want.started == nil) != (got.started == nil) || (want.completed == nil) != (got.completed == nil) {
-			t.Fatalf("n=%d mismatch: want %+v got %+v", n, want, got)
-		}
-	}
-	if _, ok := cached.start(records, "r"); !ok {
-		t.Fatalf("cached start missed run r")
-	}
-	if _, ok := cached.start(records, "missing"); ok {
-		t.Fatalf("cached start hit missing run")
-	}
-}
-
 func TestEffectCacheIndexesOnlyNewSuffix(t *testing.T) {
-	records := indexTestRecords(100)
-	cached := newEffectCache()
-	cached.trace(records, "r", 2)
-	if cached.head != len(records) {
-		t.Fatalf("head = %d, want %d", cached.head, len(records))
+	base := []event.Seqd{
+		{Seq: 1, Event: event.TurnStarted{TurnID: "t1"}},
+		{Seq: 2, Event: event.ScriptStarted{RunID: "r"}},
+		{Seq: 3, Event: event.ToolStarted{CallID: "r/1", Tool: "read"}},
 	}
-	extra := make([]event.Seqd, len(records)+1)
-	copy(extra, records)
-	extra[len(records)] = event.Seqd{Seq: uint64(len(records)) + 1, Event: event.ToolCompleted{CallID: "r/2", OK: false, Output: "boom"}}
-	got := cached.trace(extra, "r", 2)
-	want := traceEffect(extra, "r", 2)
-	if got.completed == nil || want.completed == nil || got.completed.Output != "boom" || want.completed.Output != "boom" {
-		t.Fatalf("last completed wins: want %+v got %+v", want.completed, got.completed)
+	cached := newEffectCache()
+	first := cached.trace(base, "r", 1)
+	if first.started == nil || first.started.Tool != "read" || first.completed != nil {
+		t.Fatalf("initial trace = %+v, want started read without completion", first)
+	}
+	grown := append([]event.Seqd(nil), base...)
+	grown[2] = event.Seqd{Seq: 3, Event: event.ToolStarted{CallID: "r/1", Tool: "mutated"}}
+	grown = append(grown, event.Seqd{Seq: 4, Event: event.ToolCompleted{CallID: "r/1", OK: true, Output: "fresh"}})
+	second := cached.trace(grown, "r", 1)
+	if second.started == nil || second.started.Tool != "read" {
+		t.Fatalf("cache rescanned prefix: started = %+v, want original read", second.started)
+	}
+	if second.completed == nil || second.completed.Output != "fresh" {
+		t.Fatalf("cache missed appended suffix: completed = %+v, want fresh", second.completed)
+	}
+	grown = append(grown, event.Seqd{Seq: 5, Event: event.TurnStarted{TurnID: "t2"}})
+	if _, ok := cached.start(grown, "r"); ok {
+		t.Fatal("cache kept prior-turn script start across new turn")
 	}
 }
 

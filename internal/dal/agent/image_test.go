@@ -584,66 +584,65 @@ func TestImageBlobReadOncePerThread(t *testing.T) {
 	if turn := lastTurn(h.events(thread.ID())); turn.Status != statusCompleted {
 		t.Fatalf("turn status = %q, want completed", turn.Status)
 	}
-	thread.images.stateMu.Lock()
-	loads := thread.images.loads
-	thread.images.stateMu.Unlock()
-	if loads != 1 {
-		t.Fatalf("journal blob reads = %d, want 1 for two model steps", loads)
+}
+
+func firstStoredImage(t *testing.T, events []event.Seqd) event.Image {
+	t.Helper()
+	for _, item := range events {
+		if msg, ok := item.Event.(event.UserMessage); ok && len(msg.Images) == 1 {
+			return msg.Images[0]
+		}
+	}
+	t.Fatal("first prompt did not store an image record")
+	return event.Image{}
+}
+
+func runTamperedImageCacheHit(t *testing.T, data []byte, mutate func(event.Image) event.Image) {
+	t.Helper()
+	var rec *requestRecorder
+	h := newHarness(t, func(h *harness) {
+		rec = recordRequests(h)
+	})
+	h.model.push(text("first"))
+	thread := h.start()
+	if err := thread.Submit(t.Context(), Input{
+		Kind: InputPrompt, Text: "warm cache",
+		Images: []Image{{Mime: "image/png", Data: data}},
+	}); err != nil {
+		t.Fatalf("submit warm: %v", err)
+	}
+	h.waitIdle(thread)
+	tampered := mutate(firstStoredImage(t, h.events(thread.ID())))
+	if err := thread.Append(t.Context(),
+		event.TurnStarted{TurnID: "t-tampered"},
+		event.UserMessage{ItemID: "u-tampered", TurnID: "t-tampered", Text: "replay", Kind: "prompt", Images: []event.Image{tampered}},
+		event.TurnCompleted{TurnID: "t-tampered", Status: statusCompleted},
+	); err != nil {
+		t.Fatalf("append tampered: %v", err)
+	}
+	h.submit(thread, "after tamper")
+	h.waitIdle(thread)
+	turn := lastTurn(h.events(thread.ID()))
+	if turn.Status != statusFailed || !strings.Contains(turn.Error, "does not match its journal record") {
+		t.Fatalf("turn = %+v, want failed journal record mismatch", turn)
+	}
+	if got := len(rec.snapshot()); got != 1 {
+		t.Fatalf("model requests = %d, want 1 (tampered turn must fail closed)", got)
 	}
 }
 
 func TestImageRecordCheckedOnCacheHit(t *testing.T) {
 	data := []byte("\x89PNG\r\n\x1a\nabc")
-	h := newHarness(t)
-	sha, err := h.journal.PutBlob(data)
-	if err != nil {
-		t.Fatal(err)
-	}
-	thread := h.start()
-	record := event.Image{Mime: "image/png", Blob: event.BlobRef{Blob: sha, Bytes: int64(len(data))}}
-	if _, err := thread.verifiedImage(record); err != nil {
-		t.Fatalf("load: %v", err)
-	}
 	for _, tc := range []struct {
-		name  string
-		image event.Image
+		name   string
+		mutate func(event.Image) event.Image
 	}{
-		{"mime", event.Image{Mime: "image/jpeg", Blob: record.Blob}},
-		{"bytes", event.Image{Mime: "image/png", Blob: event.BlobRef{Blob: sha, Bytes: record.Blob.Bytes + 1}}},
+		{"mime", func(img event.Image) event.Image { img.Mime = "image/jpeg"; return img }},
+		{"bytes", func(img event.Image) event.Image { img.Blob.Bytes++; return img }},
 	} {
-		if _, err := thread.verifiedImage(tc.image); err == nil || !strings.Contains(err.Error(), "does not match its journal record") {
-			t.Errorf("%s mismatch on a cache hit: err = %v, want a journal record mismatch", tc.name, err)
-		}
-	}
-}
-
-func TestTextOnlyModelRefusesCurrentTurnImage(t *testing.T) {
-	h := newHarness(t, func(h *harness) {
-		h.cfg.Providers = func(onRetry RetryFunc) (*model.Registry, error) {
-			provider, err := openaiProvider(h, onRetry)
-			if err != nil {
-				return nil, err
-			}
-			registry := model.NewRegistry()
-			return registry, registry.Register("openai", &requestRecorder{provider: provider})
-		}
-	})
-	thread := h.start()
-	err := thread.Submit(t.Context(), Input{
-		Kind: InputPrompt, Text: "what is this",
-		Images: []Image{{Mime: "image/png", Data: []byte("\x89PNG\r\n\x1a\nabc")}},
-	})
-	if err != nil {
-		t.Fatalf("submit: %v", err)
-	}
-	h.waitIdle(thread)
-	turn := lastTurn(h.events(thread.ID()))
-	want := "this model does not accept images"
-	if turn.Status != statusFailed || turn.Error != want {
-		t.Fatalf("turn = %q %q, want failed with %q", turn.Status, turn.Error, want)
-	}
-	if n := h.model.count(); n != 0 {
-		t.Fatalf("refused turn sent %d model requests, want 0", n)
+		t.Run(tc.name, func(t *testing.T) {
+			runTamperedImageCacheHit(t, data, tc.mutate)
+		})
 	}
 }
 

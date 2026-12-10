@@ -4,7 +4,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/gosuda/dalgona/internal/dal/syntax"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )
 
@@ -17,27 +16,10 @@ func mustTemplate(t *testing.T, text string) template {
 	return tmpl
 }
 
-func TestEditsOfReplacesTargetOnly(t *testing.T) {
-	src := []byte("func A() {}\nfunc B() {}\n")
-	groups := []group{
-		{line: 1, spans: map[string]span{"name": {start: 5, end: 6}}},
-		{line: 2, spans: map[string]span{"name": {start: 17, end: 18}}},
-	}
-	edits, err := editsOf("a.go", src, groups, "name", mustTemplate(t, "X"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := string(apply(src, edits)); got != "func X() {}\nfunc X() {}\n" {
-		t.Fatalf("apply = %q", got)
-	}
-}
-
 func TestEditsOfRefusesAbsentTarget(t *testing.T) {
-	groups := []group{{line: 3, spans: map[string]span{"other": {start: 0, end: 1}}}}
-	_, err := editsOf("a.go", []byte("x"), groups, "name", mustTemplate(t, "X"))
-	if err == nil || err.Error() != "rewrite: target name is not in the match at line 3" {
-		t.Fatalf("editsOf error = %v", err)
-	}
+	env := setup(t, map[string]string{"a.go": "package a\n\nvar v = 1\n"})
+	pattern := "[(function_declaration name: (identifier) @name) (var_spec name: (identifier) @other)]"
+	wantErr(t, env, goCall(pattern, "name", "X"), "rewrite: target name is not in the match at line 3")
 }
 
 func TestEditsOfRefusesZeroWidthTarget(t *testing.T) {
@@ -48,51 +30,16 @@ func TestEditsOfRefusesZeroWidthTarget(t *testing.T) {
 	}
 }
 
-func TestEditsOfRefusesOverlap(t *testing.T) {
-	groups := []group{
-		{line: 1, spans: map[string]span{"name": {start: 0, end: 10}}},
-		{line: 1, spans: map[string]span{"name": {start: 5, end: 15}}},
-	}
-	_, err := editsOf("a.go", make([]byte, 20), groups, "name", mustTemplate(t, "X"))
-	if err == nil || err.Error() != "rewrite: targets overlap in a.go at line 1" {
-		t.Fatalf("editsOf error = %v", err)
-	}
-}
-
 func TestEditsOfRefusesAbsentCapture(t *testing.T) {
-	groups := []group{{line: 3, spans: map[string]span{"name": {start: 0, end: 1}}}}
-	_, err := editsOf("a.go", []byte("x"), groups, "name", mustTemplate(t, "@other"))
-	if err == nil || err.Error() != "rewrite: @other is not in the match at line 3" {
-		t.Fatalf("editsOf error = %v", err)
-	}
+	env := setup(t, map[string]string{"a.go": "package a\n\nfunc F() {}\n"})
+	pattern := "[(function_declaration name: (identifier) @name) (type_spec name: (type_identifier) @name type: (type_identifier) @other)]"
+	wantErr(t, env, goCall(pattern, "name", "@other"), "rewrite: @other is not in the match at line 3")
 }
 
 func TestGroupMatchesRefusesRepeatedName(t *testing.T) {
-	captures := []syntax.Capture{
-		{Name: "name", Line: 1, StartByte: 0, EndByte: 1, Match: 0},
-		{Name: "name", Line: 1, StartByte: 2, EndByte: 3, Match: 0},
-	}
-	_, err := groupMatches(captures)
-	if err == nil || err.Error() != "rewrite: @name occurs twice in one match at line 1" {
-		t.Fatalf("groupMatches error = %v", err)
-	}
-}
-
-func TestGroupMatchesSplitsByMatch(t *testing.T) {
-	captures := []syntax.Capture{
-		{Name: "name", Line: 1, StartByte: 0, EndByte: 1, Match: 0},
-		{Name: "name", Line: 2, StartByte: 5, EndByte: 6, Match: 1},
-	}
-	groups, err := groupMatches(captures)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(groups) != 2 || groups[0].line != 1 || groups[1].line != 2 {
-		t.Fatalf("groupMatches lines = %#v, want two groups at lines 1 and 2", groups)
-	}
-	if groups[1].spans["name"] != (span{start: 5, end: 6}) {
-		t.Fatalf("second group span = %v", groups[1].spans["name"])
-	}
+	env := setup(t, map[string]string{"a.go": "package a\n\nvar z = a + b\n"})
+	pattern := "(binary_expression left: (identifier) @name right: (identifier) @name)"
+	wantErr(t, env, goCall(pattern, "name", "x"), "rewrite: @name occurs twice in one match at line 3")
 }
 
 func TestApplyAndSplicesOf(t *testing.T) {

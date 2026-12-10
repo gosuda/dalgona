@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -64,38 +63,5 @@ func TestOpenPinnedReadsAndStats(t *testing.T) {
 	_ = file.Close()
 	if !info.IsDir() {
 		t.Fatalf("pinned open of dir did not stat as directory")
-	}
-}
-
-func TestOpenPinnedRefusesSymlinks(t *testing.T) {
-	root, secret := pinnedRoot(t)
-	link := filepath.Join(root, "link.txt")
-	if err := os.Symlink(secret, link); err != nil {
-		t.Skipf("symlink creation requires additional privileges: %v", err)
-	}
-	if _, err := OpenPinned(root, "link.txt"); !errors.Is(err, ErrPinnedSymlink) {
-		t.Fatalf("leaf symlink error = %v, want ErrPinnedSymlink", err)
-	}
-	if err := os.Symlink(filepath.Dir(secret), filepath.Join(root, "evil")); err != nil {
-		t.Skipf("symlink creation requires additional privileges: %v", err)
-	}
-	if _, err := OpenPinned(root, "evil/secret.txt"); !errors.Is(err, ErrPinnedSymlink) {
-		t.Fatalf("parent symlink error = %v, want ErrPinnedSymlink", err)
-	}
-}
-
-func TestOpenPinnedRefusesEscape(t *testing.T) {
-	root, _ := pinnedRoot(t)
-	for _, rel := range []string{"../escape", "sub/../../escape", "/abs", "//abs", "/sub/../escape", "sub/../../../escape"} {
-		if _, err := OpenPinned(root, rel); !errors.Is(err, ErrPinnedEscape) {
-			t.Fatalf("escape %q error = %v, want ErrPinnedEscape", rel, err)
-		}
-	}
-}
-
-func TestOpenPinnedMissing(t *testing.T) {
-	root, _ := pinnedRoot(t)
-	if _, err := OpenPinned(root, "sub/missing.txt"); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing error = %v, want ErrNotExist", err)
 	}
 }

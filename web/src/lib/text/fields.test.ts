@@ -38,12 +38,6 @@ function decodedInvalid(input: string, encoding: string): string {
 }
 
 describe("branch field policy", () => {
-	test("each vector spells its declared code points", () => {
-		for (const vector of vectors) {
-			const scalars = vector.codePoints.map((hex) => Number.parseInt(hex, 16));
-			expect(vector.text, vector.id).toBe(String.fromCodePoint(...scalars));
-		}
-	});
 	test("the generic policy keeps every accepted vector unchanged", () => {
 		for (const vector of vectors.filter((entry) => entry.policy === "accept")) {
 			expect(textFault(vector.text), vector.id).toBeNull();

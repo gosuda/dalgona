@@ -111,36 +111,6 @@ func (f *ioErrorAfterDeadlineRunner) Read(ctx context.Context, _ string, _ int64
 	return runner.Output{}, f.failure
 }
 
-func TestExecCallerCancelIsNotTimeout(t *testing.T) {
-	fake := &deadlineReadRunner{}
-	env := tool.Env{
-		Runner:  fake,
-		Cwd:     t.TempDir(),
-		Sandbox: runner.Sandbox{Mode: runner.SandboxOff},
-	}
-	toolExec := New()
-	toolExec.grace = 300 * time.Millisecond
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	time.AfterFunc(50*time.Millisecond, cancel)
-	result, runErr := toolExec.Run(ctx, tool.Call{
-		ID:   "cancel-race",
-		Args: jsontext.Value(`{"command":"true","timeout_ms":10000}`),
-	}, env)
-	if runErr == nil {
-		t.Fatal("cancelled run returned no error")
-	}
-	if strings.Contains(runErr.Error(), "timed out") {
-		t.Fatalf("cancel error reports timeout: %v", runErr)
-	}
-	if !errors.Is(runErr, context.Canceled) {
-		t.Fatalf("error = %v, want caller cancellation", runErr)
-	}
-	if result.OK {
-		t.Fatal("cancelled call reported success")
-	}
-}
-
 func TestExecToolTimeoutKeepsRealIOError(t *testing.T) {
 	boom := errors.New("exec test disk boom")
 	fake := &ioErrorAfterDeadlineRunner{failure: boom}

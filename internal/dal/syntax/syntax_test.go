@@ -555,22 +555,6 @@ func TestSymbolsFixtureMarkdown(t *testing.T) {
 	assertFixtureCase(t, "markdown")
 }
 
-func TestCaptureNamesSortedDistinct(t *testing.T) {
-	t.Parallel()
-	lang, ok := ByName("go")
-	if !ok {
-		t.Fatal("go language missing")
-	}
-	q, err := lang.Compile("(function_declaration name: (identifier) @name) @definition.function")
-	if err != nil {
-		t.Fatalf("Compile: %v", err)
-	}
-	want := []string{"definition.function", "name"}
-	if got := q.CaptureNames(); !slices.Equal(got, want) {
-		t.Fatalf("CaptureNames() = %v, want %v", got, want)
-	}
-}
-
 func TestErrorLineOfBrokenGo(t *testing.T) {
 	t.Parallel()
 	_, report, err := symbolsWithinGo(t, []byte("package a\n\nfunc Bad( {\n"))

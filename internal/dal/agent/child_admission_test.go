@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
 func TestChildDepthGuardOwnsBothEntryPoints(t *testing.T) {
@@ -42,19 +42,6 @@ func TestRunWideSubagentStartBudgetExhaustion(t *testing.T) {
 	}
 	assertBudgetResults(t, results)
 	assertBudgetReuse(t, h, parent)
-}
-
-func admitBudgetBatch(t *testing.T, parent *Thread) []error {
-	t.Helper()
-	results := make([]error, 6)
-	var group sync.WaitGroup
-	for i := range results {
-		group.Go(func() {
-			_, results[i] = parent.journalChild(t.Context(), fmt.Sprintf("budget-%d", i), fmt.Sprintf("child-%d", i), ThreadSpec{Runner: "local"})
-		})
-	}
-	group.Wait()
-	return results
 }
 
 func assertBudgetResults(t *testing.T, results []error) {
@@ -105,25 +92,63 @@ func TestInvalidChildPromptConsumesNoStart(t *testing.T) {
 	}
 }
 
+func requireFirstTurnBudget(t *testing.T, h *harness, parent *Thread) {
+	t.Helper()
+	firstOut := completedOutputs(h.events(parent.ID()))
+	succeeded, exhausted := 0, 0
+	for _, id := range []string{"b0", "b1", "b2"} {
+		switch {
+		case firstOut[id].OK:
+			succeeded++
+		case strings.Contains(firstOut[id].Output, "subagent budget exhausted: 2 of 2 starts used"):
+			exhausted++
+		default:
+			t.Fatalf("%s = %+v", id, firstOut[id])
+		}
+	}
+	if succeeded != 2 || exhausted != 1 {
+		t.Fatalf("first turn succeeded/exhausted = %d/%d, want 2/1", succeeded, exhausted)
+	}
+	if got := len(spawnedChildren(h.events(parent.ID()))); got != 2 {
+		t.Fatalf("durable starts after first turn = %d, want 2", got)
+	}
+}
+
 func TestNewRootTurnResetsSubagentBudget(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(h *harness) { h.cfg.Config.MaxSubagentStarts = 2 })
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Product = config.ProductDalgona
+		h.cfg.Config.MaxSubagentStarts = 2
+	})
+	h.model.route = func(raw []byte) (response, bool) {
+		if strings.Contains(string(raw), `"name":"yield"`) {
+			return yieldData("done", `"done"`), true
+		}
+		return response{}, false
+	}
+	h.model.push(
+		calls(
+			call{id: "b0", name: "task", args: `{"prompt":"child task 0"}`},
+			call{id: "b1", name: "task", args: `{"prompt":"child task 1"}`},
+			call{id: "b2", name: "task", args: `{"prompt":"child task 2"}`},
+		),
+		text("first done"),
+		calls(call{id: "n0", name: "task", args: `{"prompt":"child task next"}`}),
+		text("second done"),
+	)
 	parent := h.start()
-	seedSpawnCalls(t, h, parent, "budget", 6)
-	assertBudgetResults(t, admitBudgetBatch(t, parent))
-	completed := make([]event.Event, 0, 7)
-	for i := range 6 {
-		completed = append(completed, event.ToolCompleted{CallID: fmt.Sprintf("budget-%d", i), OK: true, Recovered: "none"})
+	h.submit(parent, "first turn")
+	h.waitIdle(parent)
+	requireFirstTurnBudget(t, h, parent)
+
+	h.submit(parent, "second turn")
+	h.waitIdle(parent)
+	secondOut := completedOutputs(h.events(parent.ID()))
+	if !secondOut["n0"].OK {
+		t.Fatalf("first start of new root turn failed: %+v", secondOut["n0"])
 	}
-	completed = append(completed, event.TurnCompleted{TurnID: "turn-seed", Status: "completed"})
-	if err := parent.Append(t.Context(), completed...); err != nil {
-		t.Fatal(err)
-	}
-	if err := parent.Append(t.Context(), event.TurnStarted{TurnID: "next"}, event.ToolStarted{CallID: "next-call", TurnID: "next", Tool: "task", Class: "agent", Args: []byte(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := parent.journalChild(t.Context(), "next-call", "next-child", ThreadSpec{Runner: "local"}); err != nil {
-		t.Fatalf("first start of new root turn = %v", err)
+	if got := len(spawnedChildren(h.events(parent.ID()))); got != 3 {
+		t.Fatalf("durable starts after second turn = %d, want 3", got)
 	}
 }
 
