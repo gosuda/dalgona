@@ -1,6 +1,6 @@
 # Documentation
 
-Use [the project README](../README.md) for installation and the product command surface. Use [CONTRIBUTE.md](../CONTRIBUTE.md) for changes and [REVIEW.md](../REVIEW.md) for review rules. Use [DESIGN.md](../DESIGN.md) for the visual system.
+Use [the project README](../README.md) for installation and the product command surface. Use [AGENTS.md](../AGENTS.md) for coding-agent rules, [CONTRIBUTE.md](../CONTRIBUTE.md) for changes, and [REVIEW.md](../REVIEW.md) for review rules. Use [DESIGN.md](../DESIGN.md) for the visual system, [SOUL.md](../SOUL.md) for product purpose, [INVARIANTS.md](../INVARIANTS.md) for mandatory engineering invariants, and [TASTE.md](../TASTE.md) for craft rules.
 
 The specifications define required behavior. They do not certify that each command or integration has passed its acceptance checks. The decisions state invariants, scope, and enforcement. RFC 2119 keywords such as MUST and SHOULD carry their normative meaning in these documents.
 
@@ -94,7 +94,10 @@ Use one name for each thing in user-facing text and new specifications.
 
 ## Plan
 
-- [Completion plan](plan/README.md): the plan that stabilized and completed both products, stored as one fragment per section. It records intended work and certifies nothing. The live run records the status of each check in `/tmp/dg-dal/report.md` and `/tmp/dg-dalgona/report.md` in the [report format](dal/spec/live-debug.md#report). What cannot be proven here is in the [Not proven list](dal/spec/live-debug.md#not-provable-here).
+- [Humane harness plans](plan/README.md): active [overview](plan/humane-harness/overview.md), [provider auth and fallback](plan/humane-harness/provider-auth-and-fallback.md), [first-principles rebuild](plan/humane-harness/first-principles-rebuild.md), and [three-tier state machine](plan/humane-harness/state-machine-workflow.md) plans for both products.
+- [Origin dialogue](origin-dialogue.md): distilled product charter dialogue behind the humane harness direction.
+- [TUI flow and block compaction research](../research/tui-flow-and-block-compaction.md): cited technical research on terminal repaint discipline, adaptive AST diffs, and algebraic block compaction.
+- [TUI flow and block architecture ideation](ideation/tui-flow-and-block-architecture.md): full 116-candidate ideation pool with 17 survivors and 99 rejections.
 
 ## Decisions
 
