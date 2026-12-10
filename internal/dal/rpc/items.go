@@ -111,6 +111,10 @@ func (c FileChange) Encode(o *Writer) {
 		o.Int("additions", int64(c.Additions))
 		o.Int("deletions", int64(c.Deletions))
 	}
+	if c.ASTSummary != nil {
+		o.Key("astSummary")
+		c.ASTSummary.Encode(o)
+	}
 	o.Close()
 }
 
@@ -470,6 +474,8 @@ func (it *Item) readChange(d *jsontext.Decoder) error {
 				change.Kind = v
 				return err
 			})
+		case "astSummary":
+			return readOptionalASTSummary(d, &change.ASTSummary)
 		}
 		return d.SkipValue()
 	})
