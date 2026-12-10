@@ -312,6 +312,9 @@ func (h *Host) startSession(ctx context.Context, spec ThreadSpec, id string) (*T
 	if err != nil {
 		return nil, err
 	}
+	if cmd := cmp.Or(spec.GateCommand, h.cfg.GateCommand); cmd != "" {
+		thread.SetGateCommand(cmd)
+	}
 	if _, err = thread.appendEvents(openCtx, created); err != nil {
 		return nil, errors.Join(cancellationCause(openCtx, err), thread.Close())
 	}

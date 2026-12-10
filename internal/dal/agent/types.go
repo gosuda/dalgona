@@ -118,6 +118,7 @@ type HostConfig struct {
 	ShellEnv         *runner.ShellEnvSnapshot
 	Failures         *failure.Store
 	FailureSink      func(failure.Record)
+	GateCommand      string
 }
 
 type Overrides struct {
@@ -126,16 +127,17 @@ type Overrides struct {
 }
 
 type ThreadSpec struct {
-	Cwd      string
-	Model    string
-	Approval config.Approval
-	Sandbox  config.SandboxMode
-	Effort   config.Reasoning
-	Runner   string
-	Parent   string
-	Advisor  string
-	ReadOnly bool
-	Profile  string
+	Cwd         string
+	Model       string
+	Approval    config.Approval
+	Sandbox     config.SandboxMode
+	Effort      config.Reasoning
+	Runner      string
+	Parent      string
+	Advisor     string
+	ReadOnly    bool
+	Profile     string
+	GateCommand string
 	Overrides
 }
 

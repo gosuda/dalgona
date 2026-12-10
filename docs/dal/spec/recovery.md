@@ -107,3 +107,11 @@ Recovery MUST start at most one worker per thread. A second resume of a thread t
 - Recovery MUST NOT open the path of an image.
 - A blob MUST match its SHA-256, its byte count, and its image type before the server sends it.
 - A failed blob check MUST fail the turn with `agent: image blob <sha> does not match its journal record`.
+
+## Undo files
+
+- `Thread.UndoFiles` MUST inspect only the last completed turn on the active path.
+- `Thread.UndoFiles` MUST refuse when any `exec` class tool started in that turn.
+- Before writing any file, `Thread.UndoFiles` MUST verify every target file's live on-disk SHA-256 equals `post_sha` and every `pre_blob` matches `pre_sha`.
+- On any drift, missing pre-image, or masked pre-image, `Thread.UndoFiles` MUST refuse atomically with zero partial writes.
+- A dry run MUST run all checks and write no files.

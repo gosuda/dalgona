@@ -10,9 +10,8 @@ import (
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )
-
-const prunedOutput = "[output pruned to fit the context window]"
 
 type transcript struct {
 	host        *Host
@@ -260,13 +259,28 @@ func (b *transcript) result(e event.ToolCompleted) {
 	}
 	output := e.Output
 	if b.pruned[e.CallID] {
-		output = prunedOutput
+		output = b.prunedStub(e)
 	}
 	b.results = append(b.results, model.ToolResult{ID: e.CallID, Name: b.names[e.CallID], Output: jsonString(output), IsError: !e.OK})
 	delete(b.outstanding, e.CallID)
 	if len(b.outstanding) == 0 {
 		b.flushResults()
 	}
+}
+
+func (b *transcript) prunedStub(e event.ToolCompleted) string {
+	toolName := b.names[e.CallID]
+	if e.Spill != nil && e.Spill.SHA256 != "" {
+		text := e.Output
+		if b.host != nil && b.host.journal != nil {
+			if raw, err := b.host.journal.Blob(e.Spill.SHA256); err == nil {
+				text = string(raw)
+			}
+		}
+		return formatPrunedStub(toolName, e.Spill.SHA256, e.Spill.Bytes, countOutputLines(text), firstOutputLine(text))
+	}
+	raw := []byte(e.Output)
+	return formatPrunedStub(toolName, snapshot.Digest(raw), int64(len(raw)), countOutputLines(e.Output), firstOutputLine(e.Output))
 }
 
 func (b *transcript) flushResults() {

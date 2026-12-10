@@ -78,7 +78,7 @@ func (Tool) Run(ctx context.Context, call tool.Call, env tool.Env) (tool.Result,
 	if err != nil {
 		return tool.Result{}, err
 	}
-	return render(data, display, parsed, env.Snapshots), nil
+	return renderFileOrImage(data, display, parsed, env.Snapshots)
 }
 
 func loadCheckedFile(ctx context.Context, env tool.Env, path, display string, info runner.FileInfo) ([]byte, error) {
@@ -91,9 +91,6 @@ func loadCheckedFile(ctx context.Context, env tool.Env, path, display string, in
 	}
 	if len(data) > maxFileBytes {
 		return nil, fmt.Errorf("read: %s is a %d-byte text file; the limit is 16 MiB", display, len(data))
-	}
-	if binary(data) {
-		return nil, fmt.Errorf("read: %s is a binary file (%d bytes)", display, len(data))
 	}
 	return data, nil
 }
@@ -126,7 +123,17 @@ func readPinnedFile(ctx context.Context, env tool.Env, path, display string, par
 	if err != nil {
 		return tool.Result{}, err
 	}
-	return render(data, display, parsed, env.Snapshots), nil
+	return renderFileOrImage(data, display, parsed, env.Snapshots)
+}
+
+func renderFileOrImage(data []byte, display string, parsed args, store *snapshot.Store) (tool.Result, error) {
+	if result, isImg, err := renderImage(data, display); isImg {
+		return result, err
+	}
+	if binary(data) {
+		return tool.Result{}, fmt.Errorf("read: %s is a binary file (%d bytes)", display, len(data))
+	}
+	return render(data, display, parsed, store), nil
 }
 
 func readPinnedContents(file *os.File, size int64, display string) ([]byte, error) {
@@ -139,9 +146,6 @@ func readPinnedContents(file *os.File, size int64, display string) ([]byte, erro
 	}
 	if int64(len(data)) > maxFileBytes {
 		return nil, fmt.Errorf("read: %s is a %d-byte text file; the limit is 16 MiB", display, len(data))
-	}
-	if binary(data) {
-		return nil, fmt.Errorf("read: %s is a binary file (%d bytes)", display, len(data))
 	}
 	return data, nil
 }

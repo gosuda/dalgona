@@ -300,7 +300,7 @@ func summarise(files []changed) (string, []patch.ReplacedFile) {
 	fmt.Fprintf(&summary, "rewrite: %d replacements in %d files\n", total, len(files))
 	for _, file := range files {
 		fmt.Fprintf(&summary, "%s: %d replacements\n", file.path, len(file.edits))
-		replaced = append(replaced, patch.ReplacedFile{Path: file.path, Before: file.src, After: file.post, Splices: splicesOf(file.edits)})
+		replaced = append(replaced, patch.ReplacedFile{Path: file.path, Before: file.src, After: file.post, Splices: splicesOf(file.src, file.edits)})
 	}
 	return summary.String(), replaced
 }

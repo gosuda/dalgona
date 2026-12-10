@@ -16,32 +16,36 @@ const (
 )
 
 func Instructions(home, cwd string) string {
-	homeRoot, homeErr := filepath.EvalSymlinks(filepath.Clean(home))
-	resolvedCWD, cwdErr := filepath.EvalSymlinks(filepath.Clean(cwd))
-	if cwdErr != nil {
-		resolvedCWD = filepath.Clean(cwd)
+	resolvedCWD := resolveClean(cwd)
+	wsRoot := resolveClean(repositoryRoot(resolvedCWD))
+	paths := collectInstructionPaths(home, wsRoot, resolvedCWD)
+	rendered := renderInstructionFiles(paths, instructionLimit)
+	return joinNonEmptySections(rendered, alwaysOnRules(home, wsRoot, resolvedCWD))
+}
+
+func resolveClean(path string) string {
+	clean := filepath.Clean(path)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return resolved
 	}
-	root := repositoryRoot(resolvedCWD)
-	wsRoot, wsErr := filepath.EvalSymlinks(root)
-	if wsErr != nil {
-		wsRoot = filepath.Clean(root)
-	}
+	return clean
+}
+
+func collectInstructionPaths(home, wsRoot, resolvedCWD string) []string {
 	paths := make([]string, 0, 3)
 	homeFile := ""
-	if homeErr == nil {
+	if homeRoot, err := filepath.EvalSymlinks(filepath.Clean(home)); err == nil {
 		if resolved, ok := regularWorkspaceFile(homeRoot, filepath.Join(homeRoot, "AGENTS.md")); ok {
 			paths = append(paths, resolved)
 			homeFile = resolved
 		}
 	}
 	for _, dir := range directoriesDown(wsRoot, resolvedCWD) {
-		resolved, ok := firstInstruction(wsRoot, dir)
-		if !ok || resolved == homeFile {
-			continue
+		if resolved, ok := firstInstruction(wsRoot, dir); ok && resolved != homeFile {
+			paths = append(paths, resolved)
 		}
-		paths = append(paths, resolved)
 	}
-	return renderInstructionFiles(paths, instructionLimit)
+	return paths
 }
 
 func Nested(cwd, readPath string, seen map[string]bool) (string, []string) {
@@ -49,18 +53,37 @@ func Nested(cwd, readPath string, seen map[string]bool) (string, []string) {
 	if !ok {
 		return "", nil
 	}
-	rel, err := filepath.Rel(root, filepath.Dir(resolved))
-	if err != nil || rel == "." || outsidePath(rel) {
+	relFile, err := filepath.Rel(root, resolved)
+	if err != nil || outsidePath(relFile) {
 		return "", nil
 	}
-	candidates := nestedInstructionPaths(root, rel)
-	kept := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		if resolved, ok := regularWorkspaceFile(root, candidate); ok {
-			kept = append(kept, resolved)
+	nestedText, added := renderNewInstructions(collectNestedInstructionFiles(root, relFile), seen)
+	ruleText, ruleAdded := matchedPathRules(root, relFile, seen)
+	return joinNonEmptySections(nestedText, ruleText), append(added, ruleAdded...)
+}
+
+func collectNestedInstructionFiles(root, relFile string) []string {
+	relDir := filepath.Dir(relFile)
+	if relDir == "." || outsidePath(relDir) {
+		return nil
+	}
+	var kept []string
+	for _, candidate := range nestedInstructionPaths(root, relDir) {
+		if target, found := regularWorkspaceFile(root, candidate); found {
+			kept = append(kept, target)
 		}
 	}
-	return renderNewInstructions(kept, seen)
+	return kept
+}
+
+func joinNonEmptySections(left, right string) string {
+	if left == "" {
+		return right
+	}
+	if right == "" {
+		return left
+	}
+	return left + "\n\n" + right
 }
 
 func repositoryRoot(cwd string) string {

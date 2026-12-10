@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"runtime"
@@ -42,7 +43,10 @@ type Thread struct {
 	created        event.SessionCreated
 	fixedTools     []tool.Tool
 	toolsStateMu   sync.Mutex
+	closers        []io.Closer
 	sandboxStateMu sync.Mutex
+	gateStateMu    sync.Mutex
+	gateCommand    string
 	sandboxPending *sandboxAsk
 	toolset        *toolset
 	ext            Extension
@@ -146,7 +150,8 @@ func (h *Host) openLocked(ctx context.Context, loaded loadedSession, overrides O
 		host: h, id: loaded.created.ID, created: loaded.created, snapshots: snapshot.New(), openGeneration: uint64(len(loaded.records)),
 		inbox: make(chan func(*actor)), closing: make(chan struct{}), quit: make(chan struct{}), stopped: make(chan struct{}), closed: make(chan struct{}),
 		ext: baseExtension{}, release: release,
-		output: outputRelay{ch: make(chan Update, outputBuffer)},
+		gateCommand: h.cfg.GateCommand,
+		output:      outputRelay{ch: make(chan Update, outputBuffer)},
 	}
 	if err := t.prepare(ctx, loaded, overrides); err != nil {
 		return nil, errors.Join(cancellationCause(ctx, err), t.release())
@@ -331,7 +336,17 @@ func (t *Thread) publishToolset(built *toolset) *toolset {
 		return t.toolset
 	}
 	t.toolset = built
+	t.trackClosers(built)
 	return built
+}
+
+func (t *Thread) trackClosers(set *toolset) {
+	for _, item := range set.byName {
+		closer, ok := item.(io.Closer)
+		if ok && !slices.Contains(t.closers, closer) {
+			t.closers = append(t.closers, closer)
+		}
+	}
 }
 
 func (t *Thread) reuses(set *toolset, modelID string, generation uint64) bool {
@@ -407,10 +422,8 @@ func (t *Thread) systemPrompt(override string) (string, error) {
 		ToolNotes: t.host.cfg.ToolNotes, Instructions: instructions, CWD: t.created.Cwd,
 		OS: runtime.GOOS, Shell: shellName(),
 	}
-	if t.host.cfg.Product == config.ProductDalgona {
-		if in.Skills, err = t.host.Skills(t.created.Cwd); err != nil {
-			return "", fmt.Errorf("agent: skills for %s: %w", t.created.Cwd, err)
-		}
+	if in.Skills, err = t.host.Skills(t.created.Cwd); err != nil {
+		return "", fmt.Errorf("agent: skills for %s: %w", t.created.Cwd, err)
 	}
 	return prompt.Assemble(in), nil
 }
@@ -575,11 +588,29 @@ func (t *Thread) Close() error {
 		t.workers.Wait()
 		close(t.quit)
 		<-t.stopped
-		t.closeErr = errors.Join(t.runner.Close(), t.release())
+		t.closeErr = errors.Join(t.closeTools(), t.runner.Close(), t.release())
 		t.host.forget(t.id)
 		close(t.closed)
 	})
 	return t.closeErr
+}
+
+func (t *Thread) closeTools() error {
+	t.toolsStateMu.Lock()
+	closers := slices.Clone(t.closers)
+	t.closers = nil
+	t.toolsStateMu.Unlock()
+	for _, item := range t.fixedTools {
+		closer, ok := item.(io.Closer)
+		if ok && !slices.Contains(closers, closer) {
+			closers = append(closers, closer)
+		}
+	}
+	var errs []error
+	for _, closer := range closers {
+		errs = append(errs, closer.Close())
+	}
+	return errors.Join(errs...)
 }
 
 type appendResult struct {

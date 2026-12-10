@@ -6,11 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/internal/dal/agent/compact"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 )
@@ -25,7 +23,6 @@ const (
 	pruneMinBytes          = 2000
 	pruneMaxCount          = 20
 	pruneTargetTokens      = 20000
-	fileListLimit          = 20
 	renderedOutputLimit    = 2000
 	nothingToSummarizeText = "compaction: nothing to summarize"
 )
@@ -40,7 +37,7 @@ var ErrCompactionSummaryTooLarge = errors.New("compaction: the summary exceeds 6
 
 type compactionView struct {
 	path       []event.Seqd
-	entries    []compact.Entry
+	entries    []compactEntry
 	events     []event.Event
 	prevIdx    int
 	summary    string
@@ -75,20 +72,20 @@ func (t *Thread) compactionView(v view) compactionView {
 	return out
 }
 
-func entryFor(item event.Seqd, size int) compact.Entry {
-	entry := compact.Entry{Seq: item.Seq, Kind: compact.Other, Bytes: size}
+func entryFor(item event.Seqd, size int) compactEntry {
+	entry := compactEntry{Seq: item.Seq, Kind: compactOther, Bytes: size}
 	switch value := item.Event.(type) {
 	case event.UserMessage:
-		entry.Kind = compact.UserMessage
+		entry.Kind = compactUserMessage
 	case event.AssistantMessage:
-		entry.Kind = compact.AssistantMessage
+		entry.Kind = compactAssistantMessage
 		for _, call := range value.ToolCalls {
 			entry.CallIDs = append(entry.CallIDs, call.ID)
 		}
 	case event.ToolStarted:
-		entry.Kind, entry.CallID = compact.ToolStarted, value.CallID
+		entry.Kind, entry.CallID = compactToolStarted, value.CallID
 	case event.ToolCompleted:
-		entry.Kind, entry.CallID, entry.OutputBytes = compact.ToolCompleted, value.CallID, len(value.Output)
+		entry.Kind, entry.CallID, entry.OutputBytes = compactToolCompleted, value.CallID, len(value.Output)
 	default:
 		entry.CallID, entry.RunID = scopeIDs(item.Event)
 	}
@@ -138,7 +135,7 @@ func (w *worker) autoCompact(ctx context.Context, v view) (bool, error) {
 	caps := w.t.host.capabilities(ctx, w.registry, w.settings.Model)
 	cv := w.t.compactionView(v)
 	threshold := cmp.Or(w.t.host.Config().CompactionThreshold, defaultThreshold)
-	if !compact.ShouldCompact(caps.Context, usedTokens(cv), threshold) || w.t.skipped.matches(cv) {
+	if !shouldCompact(caps.Context, usedTokens(cv), threshold) || w.t.skipped.matches(cv) {
 		return false, nil
 	}
 	err := w.compact(ctx, compactAuto)
@@ -158,8 +155,11 @@ func (w *worker) recoverOverflow(ctx context.Context) error {
 		return err
 	}
 	cv := w.t.compactionView(v)
-	ids := compact.PruneSelect(cv.entries, pruneProtectTokens, pruneMinBytes, pruneMaxCount, pruneTargetTokens)
+	ids := pruneSelect(cv.entries, pruneProtectTokens, pruneMinBytes, pruneMaxCount, pruneTargetTokens)
 	if len(ids) > 0 {
+		if err = w.persistPrunedOutputs(cv, ids); err != nil {
+			return err
+		}
 		if _, err = w.t.appendEvents(ctx, event.ContextPruned{TurnID: w.turnID, CallIDs: ids}); err != nil {
 			return err
 		}
@@ -169,6 +169,26 @@ func (w *worker) recoverOverflow(ctx context.Context) error {
 		return nil
 	}
 	return err
+}
+
+func (w *worker) persistPrunedOutputs(cv compactionView, ids []string) error {
+	selected := make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		selected[id] = struct{}{}
+	}
+	for _, item := range cv.events {
+		completed, ok := item.(event.ToolCompleted)
+		if !ok || completed.Output == "" || completed.Spill != nil {
+			continue
+		}
+		if _, wanted := selected[completed.CallID]; !wanted {
+			continue
+		}
+		if _, err := w.t.host.journal.PutBlob([]byte(completed.Output)); err != nil {
+			return fmt.Errorf("compaction: store pruned output %s: %w", completed.CallID, err)
+		}
+	}
+	return nil
 }
 
 func (w *worker) compact(ctx context.Context, method string) error {
@@ -181,7 +201,7 @@ func (w *worker) compact(ctx context.Context, method string) error {
 	}
 	cv := w.t.compactionView(v)
 	keep := cmp.Or(w.t.host.Config().CompactionKeepTokens, defaultKeepTokens)
-	cut, ok := compact.Cut(cv.entries, keep, cv.prevIdx)
+	cut, ok := compactCut(cv.entries, keep, cv.prevIdx)
 	if !ok {
 		w.t.host.logOnce(fmt.Sprintf("%s\x00%s\x00%d", nothingToSummarizeText, w.t.id, cv.lastMarker), nothingToSummarizeText, "thread", w.t.id)
 		return ErrNothingToSummarize
@@ -229,10 +249,15 @@ func (w *worker) summarize(ctx context.Context, cv compactionView, cut int, stat
 	if err != nil {
 		return "", err
 	}
-	if strings.TrimSpace(text) == "" {
+	prose := strings.TrimSpace(text)
+	if prose == "" {
 		return "", errEmptyResponse
 	}
-	return strings.TrimSpace(text) + w.todoText(state), nil
+	ledger := BuildBlockLedger(eventsBeforeSeq(cv.path, cv.entries[cut].Seq), state.Todos).Render()
+	if ledger == "" {
+		return prose, nil
+	}
+	return prose + "\n\n" + ledger, nil
 }
 
 func collectText(ctx context.Context, stream model.Stream) (string, error) {
@@ -256,18 +281,16 @@ func collectText(ctx context.Context, stream model.Stream) (string, error) {
 
 func (w *worker) renderSpan(cv compactionView, cut int) string {
 	var out strings.Builder
-	if cv.summary != "" {
-		out.WriteString("<previous-summary>\n" + cv.summary + "\n</previous-summary>\n\n")
-	}
 	out.WriteString("<conversation>\n")
-	var read, changed []string
-	for _, item := range cv.events[cv.prevIdx:cut] {
-		w.renderEvent(&out, item)
-		read, changed = trackFiles(item, read, changed)
+	span := make([]event.Seqd, 0, cut-cv.prevIdx)
+	for i := cv.prevIdx; i < cut; i++ {
+		w.renderEvent(&out, cv.events[i])
+		span = append(span, event.Seqd{Seq: cv.entries[i].Seq, Event: cv.events[i]})
 	}
 	out.WriteString("</conversation>\n")
-	writeFileList(&out, "read-files", read)
-	writeFileList(&out, "modified-files", changed)
+	ledger := BuildBlockLedger(span, nil)
+	writeLedgerTagList(&out, "read-files", ledger.ReadFiles)
+	writeLedgerTagList(&out, "modified-files", ledger.ModifiedFiles)
 	return out.String()
 }
 
@@ -295,47 +318,4 @@ func (w *worker) logLoad(err error) {
 	if err != nil {
 		w.t.host.log.Warn("agent: load text for compaction", "thread", w.t.id, "error", err)
 	}
-}
-
-func trackFiles(item event.Event, read, changed []string) ([]string, []string) {
-	started, ok := item.(event.ToolStarted)
-	if !ok {
-		return read, changed
-	}
-	for _, file := range started.Files {
-		changed = appendUnique(changed, file.Path)
-	}
-	if started.Class == "read" {
-		if fields, err := readArgFields(started.Args); err == nil && fields.path != "" {
-			read = appendUnique(read, fields.path)
-		}
-	}
-	return read, changed
-}
-
-func appendUnique(list []string, value string) []string {
-	if slices.Contains(list, value) || len(list) >= fileListLimit {
-		return list
-	}
-	return append(list, value)
-}
-
-func writeFileList(out *strings.Builder, tag string, files []string) {
-	if len(files) == 0 {
-		return
-	}
-	out.WriteString("<" + tag + ">\n" + strings.Join(files, "\n") + "\n</" + tag + ">\n")
-}
-
-func (w *worker) todoText(state event.State) string {
-	if len(state.Todos) == 0 {
-		return ""
-	}
-	var out strings.Builder
-	out.WriteString("\n\n<todo>\n")
-	for _, item := range state.Todos {
-		out.WriteString("- [" + item.Status + "] " + item.Text + "\n")
-	}
-	out.WriteString("</todo>")
-	return out.String()
 }
