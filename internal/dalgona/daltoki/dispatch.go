@@ -1,8 +1,12 @@
 package daltoki
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
+	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,9 +24,9 @@ const (
 	workflowsDir      = ".github/workflows/"
 	interruptedRun    = "daltoki: run was interrupted"
 	interruptedSend   = "daltoki: send was interrupted"
-	triageInstruction = "Triage the GitHub issue below in this checkout. Read the code it concerns. " +
-		"Do not change any file. Reply with the comment a maintainer would post: the likely cause, " +
-		"the affected files, and the next step. Reply with the comment text only."
+	triageInstruction = "Triage the GitHub issue below in this checkout against SOUL.md, INVARIANTS.md, and TASTE.md. " +
+		"Read the code it concerns and do not change any file or mutate GitHub state. " +
+		"Classify scope as in_scope, needs_clarification, or out_of_scope, or reply with the maintainer comment text naming likely cause, affected files, and next step."
 	planInstruction = "Investigate the GitHub issue below in this checkout. Do not change any file. " +
 		"Name the root cause and the smallest change that fixes it, with the files and functions to edit."
 	fixInstruction = "Fix the GitHub issue below in this checkout with the smallest correct change, " +
@@ -137,20 +141,16 @@ func fixBranch(job string) string {
 }
 
 func (s *Service) execute(ctx context.Context, job Job) jobOutcome {
-	info, _, err := s.deps.Client.Repository(ctx, job.Repository)
+	request, graph, err := s.prepareJobExecution(ctx, job)
 	if err != nil {
-		return s.settle(ctx, job.Usage, fmt.Errorf("daltoki: read repository: %w", err))
-	}
-	request := WorktreeRequest{JobID: job.ID, Repository: job.Repository, Base: info.DefaultBranch}
-	if job.Kind == JobFix {
-		request.Branch = fixBranch(job.ID)
+		return s.settle(ctx, job.Usage, err)
 	}
 	tree, err := s.deps.Worktrees.Prepare(ctx, request)
 	if err != nil {
 		return s.settle(ctx, job.Usage, err)
 	}
 	result, err := s.deps.Graphs.Run(ctx, GraphRun{
-		JobID: job.ID, Graph: jobGraph(job, s.cfg.Profile), Workspace: tree.Dir, Model: s.cfg.Model,
+		JobID: job.ID, Graph: graph, Workspace: tree.Dir, Model: s.cfg.Model,
 		Limit: s.budgetLimits().Job, Spent: job.Usage,
 		Thread: func(ctx context.Context, node, thread string) error {
 			return s.store.RecordThread(ctx, job.ID, node, thread)
@@ -160,10 +160,60 @@ func (s *Service) execute(ctx context.Context, job Job) jobOutcome {
 	if err != nil {
 		return s.settle(ctx, result.Usage, err)
 	}
-	if job.Kind == JobTriage {
-		return s.triaged(job, result)
+	return s.settleJobOutcome(ctx, job, tree, result)
+}
+
+func (s *Service) prepareJobExecution(ctx context.Context, job Job) (WorktreeRequest, orchestrate.Graph, error) {
+	if job.Kind == JobTaste {
+		return s.prepareTasteJob(ctx, job)
 	}
-	return s.fixed(ctx, job, tree, result)
+	info, _, err := s.deps.Client.Repository(ctx, job.Repository)
+	if err != nil {
+		return WorktreeRequest{}, orchestrate.Graph{}, fmt.Errorf("daltoki: read repository: %w", err)
+	}
+	request := WorktreeRequest{JobID: job.ID, Repository: job.Repository, Base: info.DefaultBranch}
+	if job.Kind == JobFix {
+		request.Branch = fixBranch(job.ID)
+	}
+	return request, jobGraph(job, s.cfg.Profile), nil
+}
+
+func (s *Service) prepareTasteJob(ctx context.Context, job Job) (WorktreeRequest, orchestrate.Graph, error) {
+	pr, _, err := s.deps.Client.PullRequest(ctx, job.Repository, job.Issue)
+	if err != nil {
+		return WorktreeRequest{}, orchestrate.Graph{}, fmt.Errorf("daltoki: read pull request: %w", err)
+	}
+	reviewReq := TasteReviewRequest{
+		Repository:  job.Repository,
+		PullRequest: job.Issue,
+		Title:       cmp.Or(pr.Title, job.Title),
+		Body:        cmp.Or(pr.Body, job.Body),
+		Base:        pr.Base.Ref,
+		Head:        pr.Head.Ref,
+		HeadSHA:     pr.Head.SHA,
+	}
+	request := WorktreeRequest{
+		JobID:       job.ID,
+		Repository:  job.Repository,
+		Base:        pr.Base.Ref,
+		PullRequest: job.Issue,
+		HeadSHA:     pr.Head.SHA,
+	}
+	graph := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "taste-review", Prompt: tasteReviewInstruction + pullRequestBrief(reviewReq)}}}
+	return request, graph, nil
+}
+
+func (s *Service) settleJobOutcome(ctx context.Context, job Job, tree Worktree, result GraphResult) jobOutcome {
+	switch job.Kind {
+	case JobTriage:
+		return s.triaged(job, result)
+	case JobTaste:
+		return s.tasted(ctx, job, result)
+	case JobFix:
+		return s.fixed(ctx, job, tree, result)
+	default:
+		return jobOutcome{state: JobFailed, reason: "daltoki: unsupported job kind", usage: result.Usage}
+	}
 }
 
 func issueBrief(job Job) string {
@@ -173,13 +223,23 @@ func issueBrief(job Job) string {
 
 func jobGraph(job Job, profile string) orchestrate.Graph {
 	brief := issueBrief(job)
-	if job.Kind == JobTriage {
+	switch job.Kind {
+	case JobTriage:
 		return orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "triage", Prompt: triageInstruction + brief}}}
+	case JobTaste:
+		return orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "taste-review", Prompt: tasteReviewInstruction + brief}}}
+	case JobFix:
+		plan, err := BuildFixGraph(brief, profile)
+		if err == nil {
+			return plan.Graph
+		}
+		return orchestrate.Graph{Nodes: []orchestrate.Node{
+			{ID: "plan", Prompt: planInstruction + brief},
+			{ID: "fix", Needs: []string{"plan"}, Profile: profile, Prompt: fixInstruction + brief, Writes: []string{"."}},
+		}}
+	default:
+		return orchestrate.Graph{}
 	}
-	return orchestrate.Graph{Nodes: []orchestrate.Node{
-		{ID: "plan", Prompt: planInstruction + brief},
-		{ID: "fix", Needs: []string{"plan"}, Profile: profile, Prompt: fixInstruction + brief, Writes: []string{"."}},
-	}}
 }
 
 func (s *Service) discard(ctx context.Context, job Job) {
@@ -193,17 +253,65 @@ func (s *Service) triaged(job Job, result GraphResult) jobOutcome {
 	if reply == "" {
 		return jobOutcome{state: JobFailed, reason: "daltoki: triage produced no reply", usage: result.Usage}
 	}
+	if eval, err := ParseScopeVerdict(reply); err == nil {
+		reply = FormatScopeDraft(eval)
+	}
 	draft := &draftRecord{ID: draftID(job.ID), JobID: job.ID, Kind: DraftComment, Body: reply}
 	return jobOutcome{state: JobWaitingApproval, usage: result.Usage, draft: draft}
 }
 
+func (s *Service) tasted(ctx context.Context, job Job, result GraphResult) jobOutcome {
+	body, err := formatTasteResult(job.Issue, result.Final)
+	if err != nil {
+		return jobOutcome{state: JobFailed, reason: err.Error(), usage: result.Usage}
+	}
+	if _, err := s.UpsertTasteComment(ctx, TasteCommentRequest{
+		Repository: job.Repository, PullRequest: job.Issue, Body: body,
+	}); err != nil {
+		return s.settle(ctx, result.Usage, err)
+	}
+	return jobOutcome{state: JobCompleted, usage: result.Usage}
+}
+
+func isWorkflowPath(raw string) bool {
+	normalized := strings.ReplaceAll(strings.TrimSpace(raw), "\\", "/")
+	cleaned := strings.TrimPrefix(path.Clean(normalized), "./")
+	lower := strings.ToLower(cleaned)
+	return lower == ".github/workflows" || strings.HasPrefix(lower, workflowsDir)
+}
+
 func workflowChange(changes map[string]string) (string, bool) {
-	for path := range changes {
-		if strings.HasPrefix(strings.ToLower(path), workflowsDir) {
-			return path, true
+	for _, changed := range slices.Sorted(maps.Keys(changes)) {
+		if isWorkflowPath(changed) {
+			return changed, true
 		}
 	}
 	return "", false
+}
+
+func verifyFixTaste(result GraphResult) error {
+	raw, hasNode := result.Outputs["taste-verify"]
+	if hasNode {
+		audit, err := ParseTasteVerifyOutput(raw)
+		if err != nil {
+			return err
+		}
+		if audit.Verdict != TastePass {
+			return fmt.Errorf("daltoki: taste-verify failed: %s", audit.Summary)
+		}
+		return nil
+	}
+	if audit, err := ParseTasteVerifyOutput(result.Final); err == nil && audit.Verdict != TastePass {
+		return fmt.Errorf("daltoki: taste-verify failed: %s", audit.Summary)
+	}
+	return nil
+}
+
+func fixSummaryText(result GraphResult) string {
+	if fixOut := strings.TrimSpace(result.Outputs["fix"]); fixOut != "" {
+		return boundedText(fixOut, draftBodyLimit)
+	}
+	return boundedText(strings.TrimSpace(result.Final), draftBodyLimit)
 }
 
 func (s *Service) fixed(ctx context.Context, job Job, tree Worktree, result GraphResult) jobOutcome {
@@ -214,15 +322,18 @@ func (s *Service) fixed(ctx context.Context, job Job, tree Worktree, result Grap
 	if len(changes) == 0 {
 		return jobOutcome{state: JobCompleted, reason: "daltoki: fix produced no change", usage: result.Usage}
 	}
-	if path, touched := workflowChange(changes); touched {
-		return jobOutcome{state: JobFailed, reason: "daltoki: fix changes workflow file " + path, usage: result.Usage}
+	if wfPath, touched := workflowChange(changes); touched {
+		return jobOutcome{state: JobFailed, reason: "daltoki: fix changes workflow file " + wfPath, usage: result.Usage}
+	}
+	if tasteErr := verifyFixTaste(result); tasteErr != nil {
+		return jobOutcome{state: JobFailed, reason: tasteErr.Error(), usage: result.Usage}
 	}
 	issue := "#" + strconv.FormatInt(job.Issue, 10)
 	commit, err := s.deps.Worktrees.Commit(ctx, tree.Dir, "Fix "+issue+": "+job.Title)
 	if err != nil {
 		return s.settle(ctx, result.Usage, err)
 	}
-	summary := boundedText(strings.TrimSpace(result.Final), draftBodyLimit)
+	summary := fixSummaryText(result)
 	draft := &draftRecord{
 		ID: draftID(job.ID), JobID: job.ID, Kind: DraftPullRequest,
 		Title: boundedText("Fix "+issue+": "+job.Title, pullTitleLimit),

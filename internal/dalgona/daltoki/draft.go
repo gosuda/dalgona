@@ -23,16 +23,22 @@ var (
 	ErrUnknownDraft    = errors.New("daltoki: unknown draft")
 	ErrDraftState      = errors.New("daltoki: draft state does not allow this change")
 	ErrEmptyDraft      = errors.New("daltoki: draft body is empty")
+	ErrStaleRevision   = errors.New("daltoki: stale_revision")
 	ErrServiceDisabled = errors.New("daltoki: service is disabled")
 	ErrServiceStopped  = errors.New("daltoki: service is not running")
 )
 
 type StaleDraftError struct {
-	Current string
+	Expected string
+	Current  string
 }
 
 func (e *StaleDraftError) Error() string {
-	return "daltoki: draft changed since it was read"
+	return "daltoki: stale_revision: draft changed since it was read"
+}
+
+func (e *StaleDraftError) Unwrap() error {
+	return ErrStaleRevision
 }
 
 type DraftKind string
@@ -62,37 +68,39 @@ var draftSources = map[string][]DraftState{
 }
 
 type Draft struct {
-	ID         string
-	JobID      string
-	Kind       DraftKind
-	Repository github.Repository
-	Issue      int64
-	Title      string
-	Body       string
-	Head       string
-	Base       string
-	Commit     string
-	State      DraftState
-	Reason     string
-	Sent       bool
-	SendingAt  time.Time
-	ReceiptID  int64
-	URL        string
+	ID              string
+	JobID           string
+	Kind            DraftKind
+	Repository      github.Repository
+	Issue           int64
+	Title           string
+	Body            string
+	Head            string
+	Base            string
+	Commit          string
+	ExpectedHeadSHA string
+	State           DraftState
+	Reason          string
+	Sent            bool
+	SendingAt       time.Time
+	ReceiptID       int64
+	URL             string
 }
 
 type draftRecord struct {
-	ID        string     `json:"id"`
-	JobID     string     `json:"jobId,omitempty"`
-	Kind      DraftKind  `json:"kind,omitempty"`
-	Title     string     `json:"title,omitempty"`
-	Body      string     `json:"body,omitempty"`
-	Head      string     `json:"head,omitempty"`
-	Base      string     `json:"base,omitempty"`
-	Commit    string     `json:"commit,omitempty"`
-	Decision  DraftState `json:"decision,omitempty"`
-	Reason    string     `json:"reason,omitempty"`
-	ReceiptID int64      `json:"receiptId,omitempty"`
-	URL       string     `json:"url,omitempty"`
+	ID              string     `json:"id"`
+	JobID           string     `json:"jobId,omitempty"`
+	Kind            DraftKind  `json:"kind,omitempty"`
+	Title           string     `json:"title,omitempty"`
+	Body            string     `json:"body,omitempty"`
+	Head            string     `json:"head,omitempty"`
+	Base            string     `json:"base,omitempty"`
+	Commit          string     `json:"commit,omitempty"`
+	ExpectedHeadSHA string     `json:"expectedHeadSha,omitempty"`
+	Decision        DraftState `json:"decision,omitempty"`
+	Reason          string     `json:"reason,omitempty"`
+	ReceiptID       int64      `json:"receiptId,omitempty"`
+	URL             string     `json:"url,omitempty"`
 }
 
 type draftReceipt struct {
@@ -166,7 +174,7 @@ func (s *serviceStore) applyDraft(kind string, record draftRecord, at time.Time)
 		s.drafts[record.ID] = &Draft{
 			ID: record.ID, JobID: record.JobID, Kind: record.Kind, Repository: job.Repository, Issue: job.Issue,
 			Title: record.Title, Body: record.Body, Head: record.Head, Base: record.Base, Commit: record.Commit,
-			State: DraftPending,
+			ExpectedHeadSHA: record.ExpectedHeadSHA, State: DraftPending,
 		}
 		s.draftOrder = append(s.draftOrder, record.ID)
 		return
@@ -224,7 +232,7 @@ func (s *serviceStore) changeable(id, revision, kind string) (*Draft, error) {
 		return nil, ErrUnknownDraft
 	}
 	if current := draft.Revision(); current != revision {
-		return nil, &StaleDraftError{Current: current}
+		return nil, &StaleDraftError{Expected: revision, Current: current}
 	}
 	if !slices.Contains(draftSources[kind], draft.State) {
 		return nil, ErrDraftState
@@ -258,6 +266,22 @@ func (s *serviceStore) DecideDraft(ctx context.Context, id, revision string, dec
 	return s.commit(ctx, records...)
 }
 
+func (s *serviceStore) verifyRevision(id, revision string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	draft, ok := s.drafts[id]
+	if !ok {
+		return ErrUnknownDraft
+	}
+	if current := draft.Revision(); current != revision {
+		return &StaleDraftError{Expected: revision, Current: current}
+	}
+	if draft.State != DraftApproved {
+		return ErrDraftState
+	}
+	return nil
+}
+
 func (s *serviceStore) MarkSending(ctx context.Context, id, revision string) (*Draft, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -266,7 +290,7 @@ func (s *serviceStore) MarkSending(ctx context.Context, id, revision string) (*D
 		return nil, ErrUnknownDraft
 	}
 	if current := draft.Revision(); current != revision {
-		return nil, &StaleDraftError{Current: current}
+		return nil, &StaleDraftError{Expected: revision, Current: current}
 	}
 	if draft.State != DraftApproved {
 		return nil, ErrDraftState
@@ -411,20 +435,27 @@ func (s *Service) publishApproved(ctx context.Context) {
 	}
 }
 
-func (s *Service) publish(ctx context.Context, draft Draft) error {
+func (s *Service) preflightPublish(ctx context.Context, draft Draft) (bool, error) {
 	if !s.publicationOpen() {
-		return errPublicationClosed
+		return false, errPublicationClosed
+	}
+	if latch, latched := s.WriteLatch(); latched {
+		return false, &github.WriteLatchedError{Latch: latch}
 	}
 	settled, err := s.settledSentDraft(ctx, draft)
-	if err != nil {
+	if err != nil || settled {
+		return settled, err
+	}
+	return false, s.store.verifyRevision(draft.ID, draft.Revision())
+}
+
+func (s *Service) publish(ctx context.Context, draft Draft) error {
+	settled, err := s.preflightPublish(ctx, draft)
+	if err != nil || settled {
 		return err
 	}
-	if settled {
-		return nil
-	}
 	if draft.Kind == DraftPullRequest {
-		pushErr := s.pushDraft(ctx, draft)
-		if pushErr != nil {
+		if pushErr := s.pushDraft(ctx, draft); pushErr != nil {
 			return pushErr
 		}
 	}
@@ -433,11 +464,8 @@ func (s *Service) publish(ctx context.Context, draft Draft) error {
 		return err
 	}
 	resettled, err := s.settledSentDraft(ctx, *admitted)
-	if err != nil {
+	if err != nil || resettled {
 		return err
-	}
-	if resettled {
-		return nil
 	}
 	return s.sendAdmitted(ctx, *admitted)
 }
@@ -469,7 +497,12 @@ func (s *Service) pushDraft(ctx context.Context, draft Draft) error {
 			return err
 		}
 	}
-	err := s.deps.Worktrees.Push(ctx, PushIntent{Repository: job.Repository, Branch: push.Branch, Commit: push.Commit})
+	err := s.deps.Worktrees.Push(ctx, PushIntent{
+		Repository:      job.Repository,
+		Branch:          push.Branch,
+		Commit:          push.Commit,
+		ExpectedHeadSHA: draft.ExpectedHeadSHA,
+	})
 	if err == nil || ctx.Err() != nil {
 		return err
 	}

@@ -47,7 +47,30 @@ type Client struct {
 	rate         rateState
 	sleeper      func(context.Context, time.Duration) error
 	now          func() time.Time
-	lastMutation time.Time
+	lastMutation map[string]time.Time
+	writeLatches map[string]WriteLatchState
+}
+
+var ErrWriteLatched = errors.New("github: host writes latched after rate limit or forbidden response")
+
+type WriteLatchState struct {
+	Host    string
+	Status  int
+	RetryAt time.Time
+	Message string
+	At      time.Time
+}
+
+type WriteLatchedError struct {
+	Latch WriteLatchState
+}
+
+func (e *WriteLatchedError) Error() string {
+	return fmt.Sprintf("github: writes to %s latched after status %d", e.Latch.Host, e.Latch.Status)
+}
+
+func (e *WriteLatchedError) Unwrap() error {
+	return ErrWriteLatched
 }
 
 type APIError struct {
@@ -93,6 +116,8 @@ func NewClient(cfg ClientConfig, credential Credential, transport *http.Client) 
 		credential:   credential,
 		sleeper:      sleepContext,
 		now:          time.Now,
+		lastMutation: map[string]time.Time{},
+		writeLatches: map[string]WriteLatchState{},
 	}
 	client.http = client.buildHTTPClient(transport)
 	return client, nil
@@ -218,19 +243,57 @@ func (c *Client) checkRepository(repo Repository) error {
 	return nil
 }
 
+func (c *Client) hostKey() string {
+	return strings.ToLower(c.baseURL.Host)
+}
+
+func (c *Client) WriteLatch() (WriteLatchState, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	latch, ok := c.writeLatches[c.hostKey()]
+	return latch, ok
+}
+
+func (c *Client) ClearWriteLatch() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.writeLatches, c.hostKey())
+}
+
+func (c *Client) checkWriteLatch() error {
+	if latch, latched := c.WriteLatch(); latched {
+		return &WriteLatchedError{Latch: latch}
+	}
+	return nil
+}
+
+func (c *Client) tripWriteLatch(result roundResult) {
+	host := c.hostKey()
+	c.mu.Lock()
+	c.writeLatches[host] = WriteLatchState{
+		Host:    host,
+		Status:  result.meta.Status,
+		RetryAt: retryAt(result.meta),
+		Message: apiMessage(result.data),
+		At:      c.now().UTC(),
+	}
+	c.mu.Unlock()
+}
+
 func (c *Client) spaceMutation(ctx context.Context) error {
 	if c.policy != policyBot {
 		return nil
 	}
+	host := c.hostKey()
 	c.mu.Lock()
 	wait := time.Duration(0)
-	if !c.lastMutation.IsZero() {
-		wait = mutationSpacing - c.now().Sub(c.lastMutation)
+	if last := c.lastMutation[host]; !last.IsZero() {
+		wait = mutationSpacing - c.now().Sub(last)
 		if wait < 0 {
 			wait = 0
 		}
 	}
-	c.lastMutation = c.now().Add(wait)
+	c.lastMutation[host] = c.now().Add(wait)
 	c.mu.Unlock()
 	if wait > 0 {
 		return c.sleeper(ctx, wait)
@@ -273,7 +336,6 @@ type roundResult struct {
 
 type botProgress struct {
 	refreshed         bool
-	rateRetried       bool
 	transportAttempts int
 	rateAttempts      int
 }
@@ -359,6 +421,9 @@ func (c *Client) doReporter(ctx context.Context, spec requestSpec) (roundResult,
 
 func (c *Client) doBot(ctx context.Context, spec requestSpec) (roundResult, error) {
 	if spec.mutate {
+		if err := c.checkWriteLatch(); err != nil {
+			return roundResult{}, err
+		}
 		if err := c.spaceMutation(ctx); err != nil {
 			return roundResult{}, err
 		}
@@ -412,16 +477,25 @@ func (c *Client) botStatus(ctx context.Context, spec requestSpec, progress *botP
 	if status >= 200 && status < 300 {
 		return result, false, nil
 	}
+	if spec.mutate {
+		return c.botMutationStatus(spec, result)
+	}
 	if isRateLimited(status, result.meta, result.data, c.now()) {
 		return c.botRateLimited(ctx, spec, progress, result)
 	}
 	return c.botSettledStatus(ctx, spec, progress, result)
 }
 
-func (c *Client) botSettledStatus(ctx context.Context, spec requestSpec, progress *botProgress, result roundResult) (roundResult, bool, error) {
-	if spec.mutate {
-		return c.botMutationError(spec, result)
+func (c *Client) botMutationStatus(spec requestSpec, result roundResult) (roundResult, bool, error) {
+	status := result.meta.Status
+	if status == http.StatusTooManyRequests || status == http.StatusForbidden {
+		c.tripWriteLatch(result)
+		return result, false, botAPIError(spec.operation, result, result.data)
 	}
+	return c.botMutationError(spec, result)
+}
+
+func (c *Client) botSettledStatus(ctx context.Context, spec requestSpec, progress *botProgress, result roundResult) (roundResult, bool, error) {
 	if isTransient(result.meta.Status) && progress.transportAttempts < maxReadRetries {
 		if err := c.sleeper(ctx, retryDelay(progress.transportAttempts)); err != nil {
 			return result, false, err
@@ -445,16 +519,10 @@ func (c *Client) botRateLimited(ctx context.Context, spec requestSpec, progress 
 	c.mu.Lock()
 	wait := rateWait(result.meta, &c.rate, c.now())
 	c.mu.Unlock()
-	switch {
-	case spec.mutate && progress.rateRetried:
-		return result, false, botAPIError(spec.operation, result, result.data)
-	case spec.mutate:
-		progress.rateRetried = true
-	case progress.rateAttempts >= maxReadRetries:
+	if progress.rateAttempts >= maxReadRetries {
 		return result, false, errors.New("github: rate limit retry budget exceeded")
-	default:
-		progress.rateAttempts++
 	}
+	progress.rateAttempts++
 	if err := c.sleeper(ctx, wait); err != nil {
 		return result, false, err
 	}

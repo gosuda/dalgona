@@ -258,25 +258,30 @@ func (c *Client) Events(ctx context.Context, request EventsRequest) (EventsPage,
 	return page, result.meta, nil
 }
 
-func (c *Client) CreateComment(ctx context.Context, request CreateCommentRequest) (Comment, ResponseMeta, error) {
+type commentMutation struct {
+	repo      Repository
+	method    string
+	path      string
+	body      string
+	operation string
+}
+
+func (c *Client) mutateComment(ctx context.Context, req commentMutation) (Comment, ResponseMeta, error) {
 	var comment Comment
-	if err := c.checkRepository(request.Repository); err != nil {
+	if err := c.checkRepository(req.repo); err != nil {
 		return comment, ResponseMeta{}, err
 	}
-	if request.Number == 0 || request.Body == "" {
-		return comment, ResponseMeta{}, errors.New("github: invalid request")
-	}
-	payload, err := json.Marshal(commentPayload{Body: request.Body})
+	payload, err := json.Marshal(commentPayload{Body: req.body})
 	if err != nil {
 		return comment, ResponseMeta{}, err
 	}
 	result, err := c.do(ctx, requestSpec{
-		method:    http.MethodPost,
-		url:       c.apiURL(repoPath(request.Repository) + "/issues/" + strconv.FormatInt(request.Number, 10) + "/comments"),
+		method:    req.method,
+		url:       c.apiURL(req.path),
 		body:      payload,
 		mutate:    true,
-		repo:      request.Repository,
-		operation: "create comment",
+		repo:      req.repo,
+		operation: req.operation,
 	})
 	if err != nil {
 		return comment, result.meta, err
@@ -285,9 +290,41 @@ func (c *Client) CreateComment(ctx context.Context, request CreateCommentRequest
 		return comment, result.meta, nil
 	}
 	if err := json.Unmarshal(result.data, &comment); err != nil {
-		return comment, result.meta, &AmbiguousWriteError{Operation: "create comment", RequestID: result.requestID}
+		return comment, result.meta, &AmbiguousWriteError{Operation: req.operation, RequestID: result.requestID}
 	}
 	return comment, result.meta, nil
+}
+
+func (c *Client) CreateComment(ctx context.Context, request CreateCommentRequest) (Comment, ResponseMeta, error) {
+	if err := c.checkRepository(request.Repository); err != nil {
+		return Comment{}, ResponseMeta{}, err
+	}
+	if request.Number <= 0 || request.Body == "" {
+		return Comment{}, ResponseMeta{}, errors.New("github: invalid request")
+	}
+	return c.mutateComment(ctx, commentMutation{
+		repo:      request.Repository,
+		method:    http.MethodPost,
+		path:      repoPath(request.Repository) + "/issues/" + strconv.FormatInt(request.Number, 10) + "/comments",
+		body:      request.Body,
+		operation: "create comment",
+	})
+}
+
+func (c *Client) UpdateComment(ctx context.Context, request UpdateCommentRequest) (Comment, ResponseMeta, error) {
+	if err := c.checkRepository(request.Repository); err != nil {
+		return Comment{}, ResponseMeta{}, err
+	}
+	if request.CommentID <= 0 || request.Body == "" {
+		return Comment{}, ResponseMeta{}, errors.New("github: invalid request")
+	}
+	return c.mutateComment(ctx, commentMutation{
+		repo:      request.Repository,
+		method:    http.MethodPatch,
+		path:      repoPath(request.Repository) + "/issues/comments/" + strconv.FormatInt(request.CommentID, 10),
+		body:      request.Body,
+		operation: "update comment",
+	})
 }
 
 func parseLabelReceipt(data []byte) LabelReceipt {
@@ -370,6 +407,29 @@ func (c *Client) CreatePullRequest(ctx context.Context, request CreatePullReques
 	}
 	if err := json.Unmarshal(result.data, &pr); err != nil {
 		return pr, result.meta, &AmbiguousWriteError{Operation: "create pull request", RequestID: result.requestID}
+	}
+	return pr, result.meta, nil
+}
+
+func (c *Client) PullRequest(ctx context.Context, repo Repository, number int64) (PullRequest, ResponseMeta, error) {
+	var pr PullRequest
+	if err := c.checkRepository(repo); err != nil {
+		return pr, ResponseMeta{}, err
+	}
+	if number <= 0 {
+		return pr, ResponseMeta{}, errors.New("github: invalid request")
+	}
+	result, err := c.do(ctx, requestSpec{
+		method:    http.MethodGet,
+		url:       c.apiURL(repoPath(repo) + "/pulls/" + strconv.FormatInt(number, 10)),
+		repo:      repo,
+		operation: "pull request",
+	})
+	if err != nil {
+		return pr, result.meta, err
+	}
+	if err := json.Unmarshal(result.data, &pr); err != nil {
+		return pr, result.meta, fmt.Errorf("github: pull request: decode response: %w", err)
 	}
 	return pr, result.meta, nil
 }
@@ -609,6 +669,9 @@ var validReactionContents = map[string]bool{
 }
 
 func (c *Client) ReactIssue(ctx context.Context, input IssueReaction) (ResponseMeta, error) {
+	if c.policy == policyBot {
+		return ResponseMeta{}, errors.New("github: reactions are disabled for bot policy")
+	}
 	repo := Repository{Owner: input.Owner, Name: input.Repo}
 	if err := c.checkRepository(repo); err != nil {
 		return ResponseMeta{}, err

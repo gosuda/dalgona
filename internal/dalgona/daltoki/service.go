@@ -29,6 +29,7 @@ type Status struct {
 	Enabled           bool
 	Running           bool
 	PublicationPaused bool
+	WriteLatched      bool
 	LastError         string
 }
 
@@ -237,7 +238,8 @@ func (s *Service) Status() Status {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	running := s.running && !s.closed
-	status := Status{Enabled: s.cfg.Enabled, Running: running, PublicationPaused: running && !s.publishing}
+	_, latched := s.WriteLatch()
+	status := Status{Enabled: s.cfg.Enabled, Running: running, PublicationPaused: running && !s.publishing, WriteLatched: latched}
 	if s.startupErr != nil {
 		status.LastError = s.startupErr.Error()
 	} else if s.closeErr != nil {

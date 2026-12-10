@@ -4,7 +4,7 @@
 
 A `Keyword` MUST contain a word, a hue range, an optional required-tool list, an effort, a notice, and an enabled state.
 
-`Builtins("dal")` MUST return `ultrathink`, `decide` and `simplify`. `Builtins("dalgona")` MUST return every built-in in table order.
+`Builtins("dal")` MUST return `ultrathink`, `decide`, and `simplify`. `Builtins("dalgona")` MUST return every built-in in table order.
 
 | Word | Hue | Required tools | Effort |
 | --- | --- | --- | --- |
@@ -16,7 +16,7 @@ A `Keyword` MUST contain a word, a hue range, an optional required-tool list, an
 | `decide` | `[200, 250]` | none | `default` |
 | `simplify` | `[90, 140]` | none | `default` |
 
-The package MUST embed every notice from `notices/*.md`. Every built-in MUST start enabled for its supported product. Each built-in MUST read `notices/<word>.md`. A missing or empty notice MUST stop the program when the table is built. Every file in `notices/` MUST belong to a built-in.
+The package MUST embed every notice from `notices/*.md`. Every built-in MUST start enabled for its supported product. Each built-in MUST read `notices/<word>.md`. A missing or empty notice MUST stop the program during table construction. Every file in `notices/` MUST belong to a built-in.
 
 ## Custom keywords
 
@@ -30,7 +30,7 @@ A disabled entry MUST NOT appear in the merged table. This rule MUST allow `[key
 
 The prompt MUST satisfy [Input text](input-text.md) before matching.
 The matcher MUST NOT apply Unicode normalization, case folding, confusable substitution, or format-character removal to create a match.
-The lowercase eligibility rule above remains unchanged.
+Keywords MUST match in lowercase only.
 Search indexes MAY derive normalized keys under their own contract, but those keys MUST NOT activate a keyword.
 
 The matcher MUST hide non-prose regions without changing rune positions. It MUST preserve newlines. It MUST support these regions:
@@ -53,14 +53,14 @@ Each span MUST give UTF-8 byte offsets, with the end offset exclusive.
 
 Offsets MUST refer to the exact original prompt passed to `Spans`, before prose masking.
 Masking MUST retain a mapping back to that source even when a replacement space uses fewer UTF-8 bytes.
-A result for one text revision MUST NOT be applied to another revision.
+Consumers MUST NOT apply a result from one text revision to another revision.
 
 For a span `[start, end)`, both endpoints MUST be Unicode scalar boundaries within that source.
 The range MUST satisfy `0 <= start < end <= len(sourceUTF8)`.
 A consumer MUST reject an invalid range and show the text without that highlight.
 It MUST NOT clamp, guess, or reinterpret byte offsets as UTF-16 units, runes, graphemes, or terminal cells.
 
-The existing matching boundaries below remain the semantic activation rule.
+The boundary rules in the next section define semantic activation.
 A match MAY end inside an extended grapheme cluster, such as a keyword followed by a combining mark.
 A renderer MUST expand only its paint range to include the complete cluster.
 It MUST preserve the original semantic byte range and text.
@@ -70,7 +70,7 @@ Copy, selection, deletion, and replacement MUST follow the editing contract in [
 
 The rune before a match MUST NOT be a Unicode letter, a Unicode digit, `_`, `.`, `/`, `\`, or `-`. The two runes before a match MUST NOT be `::`.
 
-The rune after a match MUST NOT be a Unicode letter, a Unicode digit, `_`, `/`, `\`, `-`, or `(`. A following `.` MUST NOT itself be followed by a Unicode letter, a Unicode digit, `_`, or `-`. Other punctuation MAY surround a match. Start and end of input MUST follow the same rules through an empty boundary rune.
+The rune after a match MUST NOT be a Unicode letter, a Unicode digit, `_`, `/`, `\`, `-`, or `(`. A following `.` MUST NOT precede a Unicode letter, a Unicode digit, `_`, or `-`. Other punctuation MAY surround a match. Start and end of input MUST follow the same rules through an empty boundary rune.
 
 ## Notices
 
@@ -84,4 +84,4 @@ Each sentence MUST use plain verbs and carry one instruction or fact. The notice
 - `orchestrate`: decompose into `task` calls, require `yield`, verify each phase, and continue until no work remains.
 - `ratchet`: build the eval through the `ratchet` actions in order, and get each approval from the user. Run the runner with `exec`, and give the analyzer only the train view through `tools.task(...)` in an `eval` cell. Follow each gate decision, and stop at `done`.
 - `decide`: name the options, recommend one with the deciding reason, and state what would change the recommendation.
-- `simplify`: delete first, and keep validation, error paths and evidence.
+- `simplify`: delete first, and keep validation, error paths, and evidence.

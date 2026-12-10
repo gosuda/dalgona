@@ -1,140 +1,143 @@
-# dalgona (/dal)
+# dalgona
 
 <img src="assets/brand/dalgona.svg" width="80" align="right" alt="The dalgona mark: a caramel candy stamped with a crescent moon and a rabbit.">
 
-Terminal coding agents, with or without a daemon.
+[![CI](https://github.com/gosuda/dalgona/actions/workflows/ci.yml/badge.svg)](https://github.com/gosuda/dalgona/actions/workflows/ci.yml)
+[![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)
 
-`dal` runs the agent host inside your terminal process and needs no daemon. `dalgona` connects terminal, editor, and browser clients to a per-user daemon and adds a web interface, remote runners, MCP tools, an Agent Client Protocol endpoint, and durable Starlark workflows. Both commands share one agent core and keep their own homes and threads, so you can start with `dal` and adopt `dalgona` when you need it.
+**The last software, made humane.**
+Forged on hardcore systems. Tailored by nerd, crafted for humans.
 
-[![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev?utm_source=gosuda)
+`dal` is a standalone local coding CLI and terminal interface that runs inside your process with no daemon. `dalgona` builds on the same core and adds a per-user daemon, a desktop and mobile Web UI, a native Gio desktop client, Starlark orchestration workflows, remote runners, MCP tools, an Agent Client Protocol endpoint, and the `daltoki` GitHub coordinator. Both products keep separate homes and thread journals, so you can start with `dal` and move to `dalgona` when you want multi-client or remote execution.
 
-## Quick start
-
-Install both commands with the Go toolchain declared in [go.mod](go.mod):
-
-```sh
-go install github.com/gosuda/dalgona/cmd/dal@latest github.com/gosuda/dalgona/cmd/dalgona@latest
-dal --version
-# dal v0.0.0-<timestamp>-<commit>
-```
-
-With no release tag, `@latest` resolves to the head of the default branch. Pin an exact build with `@<commit-hash>`.
-
-The commands land in the Go binary directory (`$GOBIN` when set, otherwise the `bin` directory under the first entry of `go env GOPATH`). If that directory is not on `PATH`, the install succeeds but `dal --version` fails; add it to `PATH` before continuing.
-
-Open the terminal interface from the directory you want the agent to work in:
-
-```sh
-dal
-```
-
-In the terminal interface:
-
-1. Enter `/login` and choose a provider.
-2. Complete its sign-in flow.
-3. Enter `/model` and choose an offered model.
-4. Type a task and press Enter.
-
-API-key providers (`openai`, `anthropic`, `google`, `openrouter`) take a pasted key in the sign-in panel and also read their provider environment variables. In the panel, only `chatgpt` offers a browser link or a device code. `anthropic` takes an API key there and runs OAuth in a shell (`dal login anthropic`). `copilot`, `cursor`, `devin`, and `antigravity` sign in only in a shell (`dal login <provider>`).
-
-To use the daemon-backed product instead, run:
-
-```sh
-dalgona
-```
-
-It starts the per-user daemon when needed. Sign in and choose a model there too, because the products use separate homes.
-
-## Features
-
-- Work in the terminal with either product, in a browser with `dalgona web`, or through an editor with `dalgona acp`.
-- Resume recorded threads and inspect their tool outcomes. Threads use an append-only JSONL journal with a Pebble mirror, and [recovery](docs/dal/spec/recovery.md) reuses recorded tool outcomes after an interruption.
-- Extend `dalgona` with Starlark. Plugins from `<home>/plugins/*.star` add tools, hooks, and commands; `dalgona run` executes durable workflows. See the [Starlark contract](docs/dal/spec/starlark.md).
-- Choose how actions are approved: static rules plus an automated decider with `auto`, human approval with `ask`, or `yolo`. An optional advisor reviews a thread and sends notes without approving actions.
-- Run `dalgona` tools and subagents in a remote box while the orchestrator stays local, or move the whole daemon into a box. See [remote runners](docs/dalgona/spec/runners.md).
-- On `dalgona`, attach MCP servers, sign in to OAuth MCP servers, and check the whole setup with `dalgona doctor`.
+Built on the systems engineering discipline behind [`gosuda`](https://github.com/gosuda) ([`bitcoin-rs`](https://github.com/gosuda/bitcoin-rs), [`sloplint`](https://github.com/gosuda/sloplint), [`LoGOs`](https://github.com/gosuda/LoGOs), [`portal-tunnel`](https://github.com/gosuda/portal-tunnel), [`gglint`](https://github.com/gosuda/gglint), and [`gvx-serverless-actions-runner`](https://github.com/gosuda/gvx-serverless-actions-runner)) and [`metaphoric-dev`](https://github.com/metaphoric-dev). Project home: [dalgona.si](https://dalgona.si).
 
 ## Install
 
-The `go install` commands in [Quick start](#quick-start) are the only install step for the terminal products. For a fresh copy:
+Install these prerequisites before building from source:
+
+- Go toolchain `1.27.5` (`go 1.27.4` with `toolchain go1.27.5` in [go.mod](go.mod))
+- `just` to run repository tasks in [justfile](justfile)
+- For the Web UI: Node.js `26.15.0` (Node 26 LTS in [ci.yml](.github/workflows/ci.yml)) and `pnpm` `12.28.0` ([web/package.json](web/package.json))
+
+Clone the repository and build both terminal binaries into `bin/`:
 
 ```sh
 git clone https://github.com/gosuda/dalgona.git
 cd dalgona
-export GOBIN="$PWD/bin"
-go install ./cmd/...
-export PATH="$GOBIN:$PATH"
+just build
 ```
 
-From the root of a checkout you already have, skip the clone:
+To install `dal` and `dalgona` directly into your Go binary directory (`$GOBIN` or `$(go env GOPATH)/bin`):
 
 ```sh
-export GOBIN="$PWD/bin"
-go install ./cmd/...
-export PATH="$GOBIN:$PATH"
+go install github.com/gosuda/dalgona/cmd/dal@latest github.com/gosuda/dalgona/cmd/dalgona@latest
 ```
 
-This installs both commands into that checkout's `bin/` directory. A build from a checkout reports `(devel)` as its version; a `go install @latest` build reports the module pseudo-version. Keep the install directory on `PATH` in later shells.
-
-The terminal commands do not need the web build. To include the web interface, install `just`, Node.js (the version in [CI](.github/workflows/ci.yml)), and the pnpm version declared in [web/package.json](web/package.json). Then build the assets and reinstall:
+To include the embedded Web UI assets in `dalgona`, build the web bundle first and rebuild the binaries:
 
 ```sh
 just web
-go install ./cmd/...
+just build
 ```
 
-Without built assets, `dalgona web` serves a message that the web UI is not built.
+Without built web assets, `dalgona web` serves a message stating that the Web UI is not built.
+
+To build the native Gio desktop client (`bin/dalgona-gui`), run:
+
+```sh
+just desktop-build
+```
+
+## Quick start
+
+Build the binaries, sign in to a provider, and start a terminal session in your project directory:
+
+```sh
+just build
+bin/dal --version
+bin/dal login
+bin/dal login anthropic
+bin/dal --preset Balanced
+```
+
+Inside the terminal interface, type a task and press Enter. You can also run a single non-interactive turn from the shell:
+
+```sh
+bin/dal -p "Explain this repository"
+```
+
+To use the daemon-backed suite instead, sign in and launch `dalgona`:
+
+```sh
+bin/dalgona login
+bin/dalgona --preset Balanced
+```
+
+`dalgona` starts its per-user daemon automatically. Sign in separately for `dal` and `dalgona`, because each product keeps its own home (`~/.dal` and `~/.dalgona`).
+
+## Features
+
+- **Subscription OAuth and pre-delta two-tier fallback:** Six primary subscription OAuth flows (`anthropic`, `chatgpt`, `muse-code`, `xai`, `zai`, and `devin`, alongside `antigravity`, `copilot`, and `cursor`) plus API-key providers. Lock-safe multi-slot rotation (`internal/dal/auth/pool`) and cross-model fallback (`internal/dal/model/fallback`) run strictly before the first stream delta emits.
+- **Role presets and transparent usage:** Built-in three-role ensembles (`Balanced`, `Deep`, `Light`) and custom `[presets.<name>]` definitions via `/preset`, paired with journal spend and cached provider quota bars via `/usage`.
+- **Adaptive AST diffs and structural flow:** Single-file tree-sitter diff headers (`internal/dal/syntax`) on large multi-symbol edits, verbatim unified diffs on edits of 24 lines or fewer and on intra-function logic changes, and cross-file caller impact via `/flow`.
+- **Append-only journal and zero-token block ledger:** Crash-safe JSONL thread journals with repairable Pebble mirrors, deterministic turn metadata recorded at zero token cost, and lossless blob recovery through `recall_block`.
+- **Unified Starlark orchestration:** One runtime (`internal/dalgona/orchestrate`) shipping built-in `boost`, `teamwork`, and `swarm` recipes with compile-time disjoint `writes` checks, isolated git worktrees, and atomic `git apply --3way` merges.
+- **TUI, Web, and native Gio parity:** Shared protocol across terminal, desktop and mobile browsers, and native Gio (`cmd/dalgona-gui`) with immutable finished rows, fixed bottom dock height, zero idle redraws, and the static three-state Dalgona candy mark.
+- **Humane recovery and support tools:** Zero-journal tool-free `/btw` side questions, explicit `ClassExec`-guarded `/undo-files` file restoration separate from journal-only `/rewind` and `/tree`, and secret-masked `/bug` diagnostic bundles.
+- **`daltoki` PR Taste Guardian:** Issue scope gatekeeper against [SOUL.md](SOUL.md), [INVARIANTS.md](INVARIANTS.md), and [TASTE.md](TASTE.md). Auto-posts one idempotent `<!-- daltoki:taste:<pr> -->` PR review summary with 1s per-host write spacing and immediate HTTP 429/403 halt latching. Runs three-node `plan -> fix -> taste-verify` fix graphs with a `.github/workflows` denylist and `expectedRevision` head-SHA compare-and-swap before push.
 
 ## Usage
 
-### Work in the terminal
+### Run local coding sessions with `dal`
 
-Use `/resume` to select a recorded thread and `/new` to start another. Press Esc twice to interrupt a turn. The [terminal contract](docs/dal/spec/tui.md) lists the commands and keys.
-
-Resume a thread by its identifier:
+Start `dal` inside any workspace, select a preset, run in an isolated git worktree, or enforce a post-turn verification gate:
 
 ```sh
-dalgona --resume <thread-id>
+bin/dal --preset Deep
+bin/dal --worktree --gate "just test"
+bin/dal --resume <thread-id>
+bin/dal -c
+bin/dal export --format markdown <thread-id>
 ```
 
-Both products also accept `-c` to continue the latest thread. Do not combine it with `--resume`.
+Press Esc twice to interrupt a running turn. Use `/resume` to open an earlier thread and `/new` to start a fresh one. See [docs/dal/spec/tui.md](docs/dal/spec/tui.md) for all terminal keys.
 
-After choosing a model, run a single prompt without the terminal interface:
+### Run the daemon, Web UI, ACP, and Starlark workflows with `dalgona`
+
+Run the per-user daemon directly or register it at login:
 
 ```sh
-dal -p "Explain this repository"
-dalgona -p "Explain this repository"
+bin/dalgona daemon
+bin/dalgona service install
+bin/dalgona service uninstall
 ```
 
-Use `dal login` or `dalgona login` to list sign-in targets, and `dal models` or `dalgona models` to list offered models.
-
-### Connect an ACP editor
+Serve the built Web UI and open the printed URL:
 
 ```sh
-dalgona acp
+bin/dalgona web
 ```
 
-It serves the [Agent Client Protocol](docs/dalgona/spec/daemon.md) on standard input and output for editors that speak ACP. Each ACP session maps to one daemon thread.
+Configure the web listener, token, and TLS files in `[web]` inside `~/.dalgona/config.toml`. See [docs/dalgona/spec/web.md](docs/dalgona/spec/web.md).
 
-### Keep the daemon running at login
+Run durable Starlark workflows or attach an ACP-compatible editor:
 
 ```sh
-dalgona service install
+bin/dalgona run workflow.star --arg target=main
+bin/dalgona acp
 ```
 
-Use `dalgona service uninstall` to remove login-time startup. The [daemon contract](docs/dalgona/spec/daemon.md) describes the platform service rules.
-
-### Open the web interface
-
-After building the web assets and reinstalling the binaries, run:
+Check local configuration, sandbox status, MCP servers, and optional online provider checks:
 
 ```sh
-dalgona web
+bin/dalgona doctor
+bin/dalgona doctor --online
 ```
 
-Open the URL that the server prints. Configure its listener, token, and TLS files in `[web]`, not command-line flags. See the [web access rules](docs/dalgona/spec/web.md).
+### Run the native Gio desktop client
 
-### Build the desktop client
+After building the backend and GUI binaries, launch the desktop client:
 
 ```sh
 just build
@@ -142,244 +145,164 @@ just desktop-build
 bin/dalgona-gui
 ```
 
-`dalgona-gui` is a native desktop client built with Gio. It uses the `dalgona` executable beside it as its backend; set `DALGONA_GUI_BACKEND` to use another one. On Linux, the build leaves out a window backend or the Vulkan renderer when its development packages are missing, and says so.
+`dalgona-gui` launches the `dalgona` binary beside it by default. Set `DALGONA_GUI_BACKEND` to point to another binary path. See [docs/dalgona/spec/native.md](docs/dalgona/spec/native.md) and [docs/dalgona/spec/native-platform.md](docs/dalgona/spec/native-platform.md) for platform status.
 
-The client is not a finished release. The [native client specification](docs/dalgona/spec/native.md) defines it, and [native platform integration](docs/dalgona/spec/native-platform.md#implementation-status) records what each platform still lacks.
+### Run remote thread boxes and cloud daemons
 
-### Keep the orchestrator local
-
-Add a named runner to dalgona's configuration:
-
-```toml
-runner = "devbox"
-
-[runners.devbox]
-service = "docker"
-```
-
-The runner uploads the workspace, records its baseline, and runs tools and subagents in the box. A fork shares its parent's box. Archiving a thread keeps a box that another thread still uses.
-
-Use `dalgona pull <thread-id>` to apply the box's changes locally. In a Git work tree, pull uses `git apply --3way`. Conflicts return exit code 1 and list affected files. Outside a Git work tree, pull uses `git apply`.
-
-`dalgona runner gc` lists unused boxes without deleting them. Use `dalgona runner gc --yes` to delete them. The [runner contract](docs/dalgona/spec/runners.md) lists supported services and persistence rules.
-
-### Run the whole daemon in a box
-
-Configure `[remotes.<name>]` with a supported service, then replace `<name>` below with that entry's name:
+Run tools inside a remote runner box while keeping orchestration local, then pull changes back with three-way merge checks:
 
 ```sh
-dalgona cloud up <name>
-dalgona --remote <name>
-dalgona cloud pull <name>
-dalgona cloud down <name>
+bin/dalgona pull <thread-id>
+bin/dalgona runner gc
+bin/dalgona runner gc --yes
 ```
 
-Whole-daemon mode accepts the services in [runners.md](docs/dalgona/spec/runners.md) except Cloudflare. Cloudflare cannot keep a durable daemon home across container stops.
-
-`cloud up` copies the whole local `auth.json`, including stored API keys, only with `--copy-auth`. Without that flag, use `dalgona --remote <name> login` for API-key providers and `chatgpt`. For `antigravity`, `cursor`, or `devin`, sign in locally, then run `dalgona cloud up <name> --copy-auth`.
-
-Remote service and box identifiers live in `[remotes.<name>]` in `settings.toml`. Use `--remote <name>` with the terminal client or `web` to connect through the box's bridge.
-
-> `cloud down` destroys the box and every thread in it after confirmation. Pull any changes you need first. Its `--yes` flag skips confirmation.
-
-See the [sandbox service decision](docs/dalgona/decisions/sandbox-services.md) and [exec-server contract](docs/dal/spec/exec-server.md) for transport and persistence details.
-
-### Check the setup
+Or move the entire daemon into a configured remote box:
 
 ```sh
-dalgona doctor
-# ok home: /home/<you>/.dalgona
-# ok config: valid
-# ok sandbox: Landlock
-# ok tls: system roots
-# ok mcp: none configured
-# ok plugins: 0 loaded
+bin/dalgona cloud up <name>
+bin/dalgona --remote <name>
+bin/dalgona cloud pull <name>
+bin/dalgona cloud down <name>
 ```
 
-Each check prints one `ok`, `warn`, or `fail` row. `--online` reads one model list per credentialed provider doctor can list: most providers answer one live request, `antigravity` reports its bundled catalog with no request, and a credentialed provider doctor cannot list (such as `copilot`) gives a `warn` row with no request. A `[providers.<id>]` entry replaces the built-in adapter, so with such an entry `doctor --online` sends one live request to that entry's `base_url`, or to OpenAI's endpoint (`https://api.openai.com/v1`) when the entry sets no `base_url`, including for `antigravity` or `copilot`. See the [doctor contract](docs/dalgona/spec/doctor.md) for the full row list.
-
-### Use an outer sandbox
-
-Run dalgona inside a container, microVM, or cloud sandbox runner when you need an outer boundary. The local harness sandbox limits accidental writes. It is not a security boundary.
-
-Windows has no harness confinement. Linux has none when Landlock is unavailable. macOS has none when `sandbox-exec` is unavailable. With `workspace-write`, an agent call first asks how to proceed without confinement. Without a client to answer, it declines.
-
-On Linux, the daemon refuses peers with `no_new_privs` unless it has that mark itself. On macOS, the harness profile denies access to the daemon socket. A daemon started with `no_new_privs` warns that sandboxed commands can still reach it.
-
-A remote box supplies the sandbox instead of the local write policy. See [sandbox.md](docs/dal/spec/sandbox.md) for limits and fallback rules.
+Pass `--copy-auth` to `cloud up` only when you intentionally want to copy local `auth.json` credentials into the remote box. The local harness sandbox limits accidental writes and is not a hostile-code security boundary. Use a container, microVM, or remote runner box when you need outer isolation ([docs/dal/spec/sandbox.md](docs/dal/spec/sandbox.md)).
 
 ## Commands and options
 
-### Shared client commands
+### Shared client commands and flags
 
-Prefix these commands and flags with `dal` or `dalgona`.
+Prefix these commands and flags with `dal` or `dalgona`:
 
 | Command or flag | Purpose |
 | --- | --- |
-| No arguments | Open the terminal interface. It needs a terminal on stdout; use `-p` otherwise. |
-| `login [provider]` | List providers or sign in to one. |
-| `logout <provider>` | Remove a stored credential. |
-| `models` | List offered models. |
-| `-p <prompt>` | Run one turn and exit. |
-| `--json` | With `-p`, print one JSON line for each completed item and one result line. |
-| `--resume <thread-id>` | Resume a recorded thread. |
-| `-c` | Continue the latest thread. |
-| `-m <model-id>` | Select the model for a new thread. |
+| No arguments | Open the terminal interface (requires a TTY on stdout, or use `-p`). |
+| `login [provider] [--api-key key] [--device-auth]` | List providers or sign in to one (`--device-auth` is for `chatgpt`). |
+| `logout <provider>` | Remove stored credentials for one provider. |
+| `models` | List offered models for configured providers. |
+| `export [--format markdown\|json] <thread-id>` | Export a recorded thread as Markdown (default) or JSON. |
+| `-p <prompt>` | Run one headless turn and exit. |
+| `--json` | With `-p`, emit one JSON line per completed item and one result line. |
+| `--resume <thread-id>` | Resume a recorded thread by id. |
+| `-c` | Continue the latest thread (cannot be combined with `--resume`). |
+| `-m <model-id>` | Select a single model for a new thread. |
+| `--preset <name>` | Select a built-in (`Balanced`, `Deep`, `Light`) or custom preset. |
+| `--gate <command>` | Run a post-turn verification command. |
+| `--worktree` | Start the thread in an isolated git worktree under `.outline/worktree/`. |
 | `--approval auto\|ask\|yolo` | Set the approval mode. |
-| `--sandbox workspace-write\|off` | Set the harness sandbox mode. |
-| `-C <directory>` | Change the working directory. |
-| `--help`, `--version` | Print client flag help or the build version. |
+| `--sandbox workspace-write\|off` | Set the local harness sandbox mode. |
+| `-C <dir>` | Change the working directory before starting. |
+| `--help`, `--version` | Print usage help or build version. |
 
-Dalgona also accepts `--remote <name>` to select a configured remote instead of the local daemon. A leading `--local` selects the local daemon when the configuration names a default `remote`. The two flags cannot be combined.
+`dal failures [id]` lists or formats local failure records. `dalgona` also accepts `--remote <name>` and `--local` to pick a daemon endpoint.
 
-`dal failures` lists the failures that `dal` recorded. `dal failures <id>` prints one as a report you can file by hand.
-
-### Dalgona commands
+### Dalgona subcommands
 
 | Command | Purpose |
 | --- | --- |
 | `dalgona daemon` | Run the per-user daemon. |
-| `dalgona restart` | Restart the running daemon, for example after a build mismatch. |
-| `dalgona acp` | Serve the Agent Client Protocol on standard input and output. |
-| `dalgona service install\|uninstall` | Add or remove login-time daemon startup. |
-| `dalgona pull <thread-id>` | Apply a thread box's changes locally. |
-| `dalgona runner gc [--yes]` | List unused boxes, or delete them with `--yes`. |
-| `dalgona cloud up <name> [--copy-auth]` | Create or attach a whole-daemon box. |
-| `dalgona cloud pull <name>` | Apply a whole-daemon box's workspace changes locally. |
-| `dalgona cloud down <name> [--yes]` | Destroy a whole-daemon box. |
-| `dalgona web` | Serve the built web interface. |
-| `dalgona run <file.star> [--arg k=v ...]` | Run a durable Starlark workflow. |
-| `dalgona exec-server [--listen <address>] [--root <directory>] [--data <directory>]` | Serve process and filesystem operations inside a box. |
-| `dalgona bridge` | Connect standard input and output to the local daemon, starting it if needed. |
-| `dalgona mcp login <name>` | Sign in to an OAuth MCP server and store its token. |
-| `dalgona failures reporting on\|off\|login` | Consent to, disable, or authorize automatic failure reports. |
-| `dalgona onboard ssh <name> <host> [--artifact <path>]` | Add an SSH machine as the remote `<name>`. `<host>` is an OpenSSH host alias or `user@host`. `--artifact` installs the named local `dalgona` binary on the machine. |
-| `dalgona pair issue <https-origin> --trust-account` | Print a pairing card and a separate one-use code for another device. It needs `[web]` `cert_file` and `key_file`. |
-| `dalgona pair join <name> <device-label> --trust-account` | Read a pairing card and its code from standard input, and add that machine as the remote `<name>`. |
-| `dalgona pair list` | List the paired devices of the local daemon. |
-| `dalgona pair revoke <device-id>` | Reject a paired device's credential and close its connections. |
-| `dalgona doctor [--online]` | Print one `ok`, `warn` or `fail` row for each setup check. `--online` adds one model-list request for each provider with a credential that has a model list to read. |
+| `dalgona restart` | Restart the running daemon. |
+| `dalgona service install\|uninstall` | Manage login-time daemon startup. |
+| `dalgona web` | Serve the built Web UI. |
+| `dalgona run <file.star> [--arg k=v ...]` | Execute a durable Starlark workflow. |
+| `dalgona acp` | Serve Agent Client Protocol over stdio. |
+| `dalgona pull <thread-id>` | Apply remote thread box changes locally via `git apply --3way`. |
+| `dalgona runner gc [--yes]` | List or delete unused runner boxes. |
+| `dalgona cloud up\|pull\|down <name>` | Manage a whole-daemon remote box (`--copy-auth`, `--yes`). |
+| `dalgona exec-server [--listen addr] [--root dir] [--data dir]` | Serve process and file operations inside a box. |
+| `dalgona bridge` | Bridge stdio to the local daemon. |
+| `dalgona mcp login <name>` | Sign in to an OAuth MCP server. |
+| `dalgona failures reporting on\|off\|login` | Manage consented failure reporting. |
+| `dalgona onboard ssh <name> <host> [--artifact path]` | Register an SSH machine remote. |
+| `dalgona pair issue\|join\|list\|revoke` | Pair or revoke remote devices (`--trust-account`). |
+| `dalgona doctor [--online]` | Print `ok`, `warn`, or `fail` rows for setup checks. |
 
-Workflow arguments use JSON when the value is valid JSON. Other values become strings.
+### Interactive slash commands
 
-`exec-server` defaults to `--listen stdio:// --root /workspace`. Its WebSocket listener accepts `ws://IP:PORT` and requires `DALGONA_BOX_TOKEN` with at least 32 characters. `--data` selects a persistent data directory.
-
-`bridge` and `exec-server` run where you invoke them. `--remote` does not redirect them.
-
-A paired device gets full access to the daemon account, so `pair issue` and `pair join` require `--trust-account`. `pair` uses the local home and refuses `--remote`. Revoking a device does not undo what it did.
+| Command | Purpose |
+| --- | --- |
+| `/preset` | Switch built-in (`Balanced`, `Deep`, `Light`) or custom role presets. |
+| `/model [id]` | Choose or override a single model and reasoning effort. |
+| `/usage` | Inspect journal USD spend and cached provider quota bars. |
+| `/login [provider]` | Sign in to a provider. |
+| `/resume [id]`, `/new` | Open an earlier thread or start a new one. |
+| `/compact`, `/fork`, `/tree`, `/revert` | Compact context, fork, switch journal branches, or rewind journal pointers. |
+| `/undo-files` | Restore verified `PreBlob` snapshots when zero mutating shell commands ran in the span. |
+| `/btw` | Ask a zero-journal, tool-free side question without mutating prompt cache prefixes. |
+| `/flow` | Inspect cross-file AST symbol and caller impact. |
+| `/advisor [status\|reset]`, `/review` | Inspect advisor state or review diffs and commits. |
+| `/mail [on\|off]` | Check postbox mail status or toggle run-on-mail. |
+| `/bug` | Build a secret-masked diagnostic bundle for bug reports. |
+| `/settings`, `/help` | Inspect or update interactive settings and keybindings. |
 
 ## Configuration
 
-### Choose a home
+Each product loads `<home>/config.toml` first and `<home>/settings.toml` second. Interactive UI writes update `settings.toml` only and keep hand-edited `config.toml` intact. Command flags override both files, and unknown keys fail loading with file and line numbers.
 
-| Product | Home override | Default home |
+| Product | Override variable | Default home |
 | --- | --- | --- |
 | `dal` | `DAL_HOME` | `~/.dal` |
 | `dalgona` | `DALGONA_HOME` | `~/.dalgona` |
 
-Put user configuration in `<home>/config.toml`. The program stores mutable settings in `<home>/settings.toml`.
-
-Settings override configuration, which overrides defaults. Client flags such as `-m`, `--approval`, and `--sandbox` set thread options. Dalgona's `--remote` overrides the configured `remote`. Unknown configuration keys fail loading.
-
-On Windows, each host protects its home for the current user, SYSTEM, and Administrators. Dalgona resets that access list on the home and its contents at daemon start. Its client refuses to start when it cannot protect the home. See [configuration](docs/dal/spec/config.md) and [daemon.md](docs/dalgona/spec/daemon.md) for the exact rules.
-
-### Set approval and review
-
-Both products accept:
+Example `~/.dal/config.toml` or `~/.dalgona/config.toml`:
 
 ```toml
+preset = "review"
+usage_reserve_pct = 10
 approval = "auto"
 sandbox = "workspace-write"
 
-[approval_decider]
-decider = "decisions:typesafe/jev-1.14"
-threshold = 0.9
+[presets.review]
+default = "anthropic/claude-opus-5-5"
+slow = "anthropic/claude-fable-5-1"
+smol = "anthropic/claude-haiku-5-5"
+effort = "high"
+fallbacks = ["openai/gpt-6.1-sol"]
 
-[advisor]
+[memory]
+enabled = true
+max_bytes = 65536
+
+[lsp]
 enabled = false
+servers = { gopls = { command = "gopls", args = ["serve"], languages = ["go"] } }
+
+[[providers]]
+id = "local"
+wire = "chat-completions"
+base_url = "http://127.0.0.1:8080/v1"
+api_key_env = "LOCAL_API_KEY"
 ```
 
-- `auto` uses static rules and an automated decider. A missing or failed decider declines actions that need its decision.
-- `ask` requests human approval.
-- `yolo` bypasses the decider and turns off harness confinement.
-
-Use `[approval_decider]`, not `[approval]`. TOML cannot use `approval` as both a scalar and a table.
-
-Set `[advisor] enabled = true` to request transcript reviews. Use `[advisors.<name>]` for named reviewers. There is no `--advisor` flag. The [advisor contract](docs/dal/spec/advisor.md) defines model selection, timing, and note delivery.
-
-Dalgona also offers opt-in [edit review](docs/dal/spec/edit-review.md). It sends masked edit diffs to the review model. The feature is off by default.
-
-### Configuration keys
-
-| Scope | Keys |
-| --- | --- |
-| Both products, top level | `model`, `reasoning`, `approval`, `tool_mode`, `sandbox`, `sandbox_writable_roots`, `edit_style`, `compaction_threshold`, `compaction_keep_tokens`, `stream_start_timeout`, `stream_idle_timeout`, `tls_ca_file` |
-| `[providers.<name>]` | `base_url`, `api_key_env` |
-| `[models.<name>]` | `context_window`, `input_usd_per_mtok`, `output_usd_per_mtok`, `cache_read_usd_per_mtok`, `cache_write_usd_per_mtok` |
-| `[approval_decider]` | `decider`, `threshold` |
-| `[roles]` | `smol`, `slow`, `advisor` |
-| `[advisor]` | `enabled`, `review`, `interval`, `sync`, `continue_severity`, `immune_turns`, `max_notes`, `tools`, `subagents` |
-| `[advisors.<name>]` | `model`, `instructions`, `review`, `interval`, `sync`, `tools`, `subagents`, `enabled` |
-| `[secrets]` | `patterns`, `builtin` |
-| `[limits]` | `max_subagent_starts` |
-| `[keywords.<name>]` | `notice`, `text`, `hue`, `effort`, `requires`, `enabled` |
-| `[eval]` | `uses` |
-| Dalgona only, top level | `runner`, `remote` |
-| `[runners.<name>]` (dalgona) | `service`, `image`, `template`, `url` |
-| `[remotes.<name>]` (dalgona) | `service`, `image`, `template`, `url`, `box_id` |
-| `[mcp_servers.<name>]` (dalgona) | `command`, `args`, `env`, `url`, `bearer_token_env`, `oauth`, `oauth_scopes`, `oauth_client_id`, `oauth_callback_port` |
-| `[daltoki]` (dalgona) | `enabled`, `app_id`, `private_key_file`, `repositories`, `model`, `profile`, `poll_interval_seconds`, `concurrency`, `jobs_per_day`, token and cost limits, relay keys |
-| `[discovery]` (dalgona) | `sources` |
-| `[edit_review]` (dalgona) | `enabled`, `feedback` |
-| `[herdr]` (dalgona) | `subagent_panes` |
-| `[web]` (dalgona) | `listen`, `token`, `cert_file`, `key_file` |
-
-`edit_style` accepts a style name or a table of model globs with a required `default` entry. Styles are `anchor`, `replace`, `hashline`, `hashline-light`, `hashline-enhanced`, `apply_patch`, `magic`, `simple`, `balanced`, and `strict`. Model globs match in declaration order.
-
-Both products default to `tool_mode = "eval-first"`. Use `"normal"` for the full tool list. Use `"eval-only"` for the restricted direct tool list. Dal rejects dalgona-only settings.
-
-See [config.md](docs/dal/spec/config.md) for all settings, including verbosity and themes. The [Starlark contract](docs/dal/spec/starlark.md) defines tool visibility and which calls need a direct user interaction.
-
-## Documentation
-
-The [documentation index](docs/README.md) links every specification and decision. Start with [journal](docs/dal/spec/journal.md), [recovery](docs/dal/spec/recovery.md), and [protocol](docs/dal/spec/protocol.md) for the core contracts, and [runners](docs/dalgona/spec/runners.md) and [daemon](docs/dalgona/spec/daemon.md) for the dalgona batteries.
+Dalgona-only tables such as `[daltoki]`, `[runners.<name>]`, `[remotes.<name>]`, `[mcp_servers.<name>]`, `[web]`, and `[edit_review]` load only in `~/.dalgona/config.toml`. `dal` rejects them on load. Read [docs/dal/spec/config.md](docs/dal/spec/config.md) for every configuration key and validation bound, and [docs/dalgona/spec/daltoki.md](docs/dalgona/spec/daltoki.md) for `daltoki` coordinator settings.
 
 ## Development
 
-Use the Go toolchain in [go.mod](go.mod), the Node.js version declared in [CI](.github/workflows/ci.yml), and the pnpm version declared in [web/package.json](web/package.json). Install `just` and `uv` for the checks.
-
-From the checkout root:
+Install Go `1.27.5`, `just`, `uv` (for Python 3.15 style and hashline model checks), Node.js `26.15.0`, and `pnpm` `12.28.0`. Run the verification suites from the repository root:
 
 ```sh
 just web
 just build
 just verify
+just web-check
+just desktop-check-static
+just live-tui-e2e
 ```
 
-`just verify` runs formatting checks, vet, lint, race-enabled tests, vulnerability checks, the hashline model, specification style, documentation links, web checks, and Cloudflare checks.
+Core charter, design, and specification documents:
 
-[CI](docs/dal/spec/ci.md) runs the Go checks and the shared checks as four Linux jobs on Depot runners.
+- [docs/README.md](docs/README.md): full specification and decision index
+- [SOUL.md](SOUL.md): product charter and explicit refusals
+- [INVARIANTS.md](INVARIANTS.md): mandatory engineering invariants and enforcement gates
+- [TASTE.md](TASTE.md): interface, orchestration, and `daltoki` review rubric
+- [DESIGN.md](DESIGN.md): palettes, typography, spacing tokens, and surface physics
 
-Without `uv`, `hashline-model` and `spec-style` fail.
+### Contributing
 
-| Command | Purpose |
-| --- | --- |
-| `just build` | Build both commands for the host into `bin/`. |
-| `just dal [args...]` | Rebuild `dal` and run it with the given arguments. |
-| `just dalgona [args...]` | Rebuild `dalgona` and run it with the given arguments. |
-| `just dalgona --version` | Rebuild `dalgona` and print its version. |
-| `just web` | Install locked web dependencies and build the web assets. |
-| `just desktop-build` | Build the desktop client `bin/dalgona-gui` with the `gui` build tag. |
-| `just dist` | Build release binaries for Linux, macOS, and Windows on amd64 and arm64. |
-| `just box-dist` | Build the Linux amd64 and arm64 binaries for the remote box image. |
-| `just box-image` | Build the box binaries and remote box image with Docker Buildx. |
-
-## Contributing
-
-Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code and [REVIEW.md](REVIEW.md) before reviewing it. [AGENTS.md](AGENTS.md) contains repository instructions for coding agents. [justfile](justfile) declares the checks.
+Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code, [REVIEW.md](REVIEW.md) before reviewing changes, and [AGENTS.md](AGENTS.md) for repository agent rules. Run `just verify` before every commit.
 
 ## License
 
-The project uses the [Sustainable Use License, Version 1.0](LICENSE.md). It permits internal business, non-commercial, and personal use under its stated limits. Read the full license before distributing the software.
+`dal` and `dalgona` are distributed under the **Sustainable Use License, Version 1.0** in [LICENSE.md](LICENSE.md). This is a source-available, fair-code license that allows internal business, non-commercial, and personal use under its stated limitations. Read [LICENSE.md](LICENSE.md) before distributing modified or unmodified copies.
 
-Third-party components retain their own licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the font terms in [LICENSE.md](LICENSE.md).
+Third-party components keep their original licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the GNU Unifont 18.0.01 (SIL Open Font License, Version 1.1) section in [LICENSE.md](LICENSE.md).

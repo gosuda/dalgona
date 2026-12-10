@@ -1245,3 +1245,145 @@ func TestNewClientValidation(t *testing.T) {
 		t.Fatal("non-loopback http accepted")
 	}
 }
+
+func newUpdateAndPRServer(t *testing.T, methods *[]string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		*methods = append(*methods, r.Method+" "+r.URL.Path)
+		switch {
+		case r.Method == http.MethodPatch && r.URL.Path == "/repos/octo/repo/issues/comments/88":
+			fmt.Fprint(w, `{"id":88,"body":"updated","html_url":"https://github.test/c/88"}`)
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/octo/repo/pulls/12":
+			fmt.Fprint(w, `{"id":9,"number":12,"state":"open","draft":false,"title":"Fix","labels":[{"name":"daltoki"}],"head":{"ref":"feat","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"ref":"main","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+}
+
+func TestUpdateCommentAndPullRequestSurface(t *testing.T) {
+	var methods []string
+	server := newUpdateAndPRServer(t, &methods)
+	defer server.Close()
+	client := testClient(t, server, policyBot, &stubCredential{tokens: []string{"tok"}})
+	assertUpdatedComment(t, client)
+	assertFetchedPullRequest(t, client)
+	want := "PATCH /repos/octo/repo/issues/comments/88;GET /repos/octo/repo/pulls/12"
+	if strings.Join(methods, ";") != want {
+		t.Fatalf("methods = %v, want %s", methods, want)
+	}
+}
+
+func assertUpdatedComment(t *testing.T, client *Client) {
+	t.Helper()
+	comment, _, err := client.UpdateComment(context.Background(), UpdateCommentRequest{Repository: repo(), CommentID: 88, Body: "updated"})
+	if err != nil || comment.ID != 88 || comment.Body != "updated" {
+		t.Fatalf("UpdateComment = %+v, err=%v", comment, err)
+	}
+}
+
+func assertFetchedPullRequest(t *testing.T, client *Client) {
+	t.Helper()
+	pr, _, err := client.PullRequest(context.Background(), repo(), 12)
+	if err != nil || pr.Number != 12 || pr.Head.SHA != strings.Repeat("a", 40) || !pr.HasLabel("daltoki") {
+		t.Fatalf("PullRequest = %+v, err=%v", pr, err)
+	}
+}
+
+func TestBotWriteLatchHaltsOn429And403(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"429 rate limit", http.StatusTooManyRequests, `{"message":"API rate limit exceeded"}`},
+		{"403 ip or secondary limit", http.StatusForbidden, `{"message":"You have exceeded a secondary rate limit"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assertWriteLatchOnStatus(t, tc.status, tc.body)
+		})
+	}
+}
+
+func assertWriteLatchOnStatus(t *testing.T, status int, body string) {
+	t.Helper()
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(status)
+			fmt.Fprint(w, body)
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		fmt.Fprint(w, `{"id":55,"body":"ok","html_url":"https://github.test/c/55"}`)
+	}))
+	defer server.Close()
+	client := testClient(t, server, policyBot, &stubCredential{tokens: []string{"tok"}})
+	clock := newFakeClock()
+	clock.install(client)
+	_, _, err := client.CreateComment(context.Background(), CreateCommentRequest{Repository: repo(), Number: 1, Body: "first"})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != status {
+		t.Fatalf("first error = %v, want status %d", err, status)
+	}
+	if calls != 1 || len(clock.sleeps) != 0 {
+		t.Fatalf("calls=%d sleeps=%v, want 1 call and 0 retries", calls, clock.sleeps)
+	}
+	assertLatchedWriteRefused(t, client, status, &calls)
+}
+
+func assertLatchedWriteRefused(t *testing.T, client *Client, status int, calls *int) {
+	t.Helper()
+	latch, latched := client.WriteLatch()
+	if !latched || latch.Status != status {
+		t.Fatalf("latch = %+v latched=%v", latch, latched)
+	}
+	_, _, err := client.UpdateComment(context.Background(), UpdateCommentRequest{Repository: repo(), CommentID: 55, Body: "second"})
+	if !errors.Is(err, ErrWriteLatched) {
+		t.Fatalf("latched write error = %v, want ErrWriteLatched", err)
+	}
+	if *calls != 1 {
+		t.Fatalf("latched write hit network: calls=%d", *calls)
+	}
+	client.ClearWriteLatch()
+	if _, _, err := client.CreateComment(context.Background(), CreateCommentRequest{Repository: repo(), Number: 1, Body: "after clear"}); err != nil {
+		t.Fatalf("write after ClearWriteLatch: %v", err)
+	}
+	if *calls != 2 {
+		t.Fatalf("calls after clear = %d, want 2", *calls)
+	}
+}
+
+func TestBotDisablesReactions(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("bot reaction must not hit network")
+	}))
+	defer server.Close()
+	client := testClient(t, server, policyBot, &stubCredential{tokens: []string{"tok"}})
+	if _, err := client.ReactIssue(context.Background(), IssueReaction{Owner: "octo", Repo: "repo", Number: 1, Content: "eyes"}); err == nil {
+		t.Fatal("bot ReactIssue succeeded")
+	}
+}
+
+func TestMutationSpacingAcrossCreateAndUpdate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprint(w, `{"id":7,"body":"x","html_url":"u"}`)
+	}))
+	defer server.Close()
+	client := testClient(t, server, policyBot, &stubCredential{tokens: []string{"tok"}})
+	clock := newFakeClock()
+	clock.install(client)
+	if _, _, err := client.CreateComment(context.Background(), CreateCommentRequest{Repository: repo(), Number: 1, Body: "a"}); err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+	if _, _, err := client.UpdateComment(context.Background(), UpdateCommentRequest{Repository: repo(), CommentID: 7, Body: "b"}); err != nil {
+		t.Fatalf("UpdateComment: %v", err)
+	}
+	if len(clock.sleeps) != 1 || clock.sleeps[0] != time.Second {
+		t.Fatalf("clock.sleeps = %v, want [1s]", clock.sleeps)
+	}
+}

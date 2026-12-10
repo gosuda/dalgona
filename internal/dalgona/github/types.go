@@ -173,6 +173,12 @@ type CreateCommentRequest struct {
 	Body       string
 }
 
+type UpdateCommentRequest struct {
+	Repository Repository
+	CommentID  int64
+	Body       string
+}
+
 type ChangeLabelRequest struct {
 	Repository Repository
 	Number     int64
@@ -202,6 +208,7 @@ type PullRequest struct {
 	Body      string    `json:"body"`
 	State     string    `json:"state"`
 	Draft     bool      `json:"draft"`
+	Labels    []ghLabel `json:"labels"`
 	Head      ghRef     `json:"head"`
 	Base      ghRef     `json:"base"`
 	User      ghActor   `json:"user"`
@@ -209,8 +216,18 @@ type PullRequest struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+func (p PullRequest) HasLabel(name string) bool {
+	for _, label := range p.Labels {
+		if label.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 type ghRef struct {
 	Ref string `json:"ref"`
+	SHA string `json:"sha"`
 }
 
 type PullRequestsRequest struct {

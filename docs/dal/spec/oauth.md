@@ -1,9 +1,8 @@
 # OAuth flows
 
-The `chatgpt` entry MUST take its client values from Codex `codex-rs/login/src/server.rs`. The `anthropic` entry MUST take its client values from `pi`'s `packages/ai/src/auth/oauth/anthropic.ts`. The `antigravity` entry MUST take its values from `oh-my-pi`'s `packages/catalog/src/compat/rules/auth/google-antigravity.kdl`. The `devin` entry MUST take its values from `oh-my-pi`'s `packages/catalog/src/compat/rules/auth/devin.kdl`. The `cursor` entry MUST take its values from `oh-my-pi`'s `packages/ai/src/registry/oauth/cursor.ts`. The `muse-code`, `xai`, and `zai` entries MUST take their values from `oh-my-pi`'s `muse-code.kdl`, `xai-oauth.kdl`, and `zai-coding-plan.kdl`.
+The `chatgpt` entry MUST take its client values from Codex `codex-rs/login/src/server.rs`. The `anthropic` entry MUST take its client values from pi `packages/ai/src/auth/oauth/anthropic.ts`. The `antigravity` entry MUST take its values from oh-my-pi `packages/catalog/src/compat/rules/auth/google-antigravity.kdl`. The `devin` entry MUST take its values from oh-my-pi `packages/catalog/src/compat/rules/auth/devin.kdl`. The `cursor` entry MUST take its values from oh-my-pi `packages/ai/src/registry/oauth/cursor.ts`. The `muse-code`, `xai`, and `zai` entries MUST take their values from oh-my-pi `muse-code.kdl`, `xai-oauth.kdl`, and `zai-coding-plan.kdl`. The `copilot` entry MUST take its client values from jcode `crates/jcode-base/src/auth/copilot.rs`.
 
 The OAuth package (`internal/dal/auth/oauth`) MUST expose provider-neutral authorization flows. It MUST NOT import `internal/dal/auth`. `ProviderByID` MUST return entries for ChatGPT, Claude, Google Antigravity, Devin, Cursor, Copilot, Muse Code, xAI Grok, and Z.AI. Each entry MUST use the client identifiers, scopes, endpoints, and parameter names of its named donor.
-The `copilot` entry takes its client values from jcode's `crates/jcode-base/src/auth/copilot.rs`.
 
 `Provider` describes authorization, token, device, poll, key-exchange, identity, and refresh endpoints. It also describes client credentials, scopes, loopback binding, advertised redirect URIs, port fallback, custom headers, and extra parameters. `PollURL` and `RefreshURL` MAY differ from `TokenURL`.
 
@@ -22,13 +21,13 @@ Each entry MUST take its client identifiers, scopes, endpoints, and parameter na
 | Browser login methods plus paste normalization | `senpi` subscription login and provider modules |
 | Muse Code, xAI Grok, Z.AI, and Devin seat identity flows | `oh-my-pi` catalog auth rules and OAuth registry |
 
-Senpi provides browser login methods plus paste normalization. It MUST NOT imply a Senpi subscription OAuth flow. No provider entry MAY depend on a Claude subprocess.
+Senpi provides browser login methods plus paste normalization. It MUST NOT imply a Senpi subscription OAuth flow. Provider entries MUST NOT depend on a Claude subprocess.
 
 `THIRD_PARTY_NOTICES.md` MUST carry MIT sections for `pi`, `senpi`, and `oh-my-pi`. Each section MUST copy the full donor license text and all copyright lines.
 
 ## Authorization code with PKCE
 
-`PKCE` MUST generate a random verifier with at least 256 bits of entropy. It MUST derive the challenge as unpadded base64url of SHA-256 of the verifier. It MUST send `code_challenge_method=S256`. It MUST generate a random state. Claude MUST use the verifier as the state, as its donor requires.
+`PKCE` MUST generate a random verifier with at least 256 bits of entropy. It MUST derive the challenge as unpadded base64url of SHA-256 of the verifier. It MUST send `code_challenge_method=S256`. It MUST generate a random state. Claude MUST use the verifier as its state parameter.
 
 The callback listener MUST bind the configured host and primary port. It MUST try the configured fallback port when the primary bind fails. Claude MUST try an ephemeral port as its fallback. The advertised redirect URI MUST use `RedirectHost`, the bound port, and `RedirectPath`. ChatGPT MUST use `/auth/callback`. If every callback port fails to bind, the flow MUST fail with an `oauth callback listen` error.
 
@@ -36,7 +35,7 @@ The package MUST open the authorization URL after the listener starts. The loopb
 
 The paste path MUST accept a complete redirect URL, a `code#state` value, a query string, or a bare code. A pasted state MUST match when present. A bare code carries no state and MUST follow the donor's manual-code path. An empty pasted code MUST fail. The authorization wait MUST time out after two minutes. Context cancellation MUST stop the wait and the callback server.
 
-The callback server MUST complete each response that it started before it closes. It MUST stop this drain after five seconds and close each remaining connection. `PKCE` MUST return only after the callback listener has closed.
+The callback server MUST finish each started response before closing. It MUST stop this drain after five seconds and close each remaining connection. `PKCE` MUST return only after the callback listener has closed.
 
 ## Token responses
 
@@ -44,11 +43,11 @@ The callback server MUST complete each response that it started before it closes
 
 After Devin code exchange, the flow MUST query `SeatManagementService/GetUserStatus` to populate email, account id, and organization metadata. The request MUST send non-spoofed `dalgona` client metadata.
 
-ChatGPT account extraction MUST read `chatgpt_account_id` below the `https://api.openai.com/auth` claim in the ID token payload. The package MAY decode the unsigned JWT payload with base64url and `jsontext`. This read extracts metadata only. It MUST NOT count as signature, issuer, audience, or expiry validation. The provider access token remains the authority. For a token without `chatgpt_account_id`, the account MUST fall back to the ID token `email` claim, then to `sub`.
+ChatGPT account extraction MUST read `chatgpt_account_id` below the `https://api.openai.com/auth` claim in the ID token payload. The package MAY decode the unsigned JWT payload with base64url and `jsontext`. This read extracts metadata only. This read MUST NOT validate signature, issuer, audience, or expiry. The provider access token remains the authority. For a token without `chatgpt_account_id`, the account MUST fall back to the ID token `email` claim, then to `sub`.
 
 Token exchanges MUST reject non-success HTTP status codes, malformed JSON, non-object JSON, trailing JSON values, missing access tokens, and responses larger than 1 MiB. Each HTTP request MUST time out after 30 seconds. TLS certificate verification MUST remain enabled.
 
-ChatGPT and Antigravity MUST use form-encoded authorization-code exchanges. Claude MUST use a JSON exchange that includes `state`. Devin MUST use a JSON exchange containing only `code` and `code_verifier`. Devin MUST read `token` as both tokens when no separate refresh token exists. Antigravity MUST include its donor client secret.
+ChatGPT and Antigravity MUST use form-encoded authorization-code exchanges. Claude MUST use a JSON exchange that includes `state`. Devin MUST use a JSON exchange containing only `code` and `code_verifier`. Devin MUST store `token` as both access and refresh tokens when no separate refresh token is present. Antigravity MUST include its donor client secret.
 
 `Refresh` MUST use the refresh-token grant. ChatGPT, Claude, and Cursor MUST send JSON refresh requests. Other providers MUST send form-encoded refresh requests. Cursor MUST use `RefreshURL`, not `PollURL`. Cursor MUST reject a response with `shouldLogout=true`, including an HTTP 200 response.
 
@@ -80,11 +79,11 @@ Z.AI MUST use the authorization-code flow without PKCE using client id `client_P
 
 `auth.json` MUST accept either a single credential object or an ordered array of credential slots per provider. Each slot MAY record `email`, `account_id`, `org_id`, `org_name`, and `source`. Readers MUST also accept camelCase `accountId`, `orgId`, and `orgName` keys. Writing one slot MUST keep a single object for backward compatibility. Writing two or more slots MUST write a JSON array with mode 0600. Secret masking MUST redact every slot secret.
 
-`Store.AdoptExternalChanges` MUST reload `auth.json` when its size, modification time, or file identity changes. `Store.RefreshSlotUnderLock` MUST acquire the store lock before `auth.lock`. Under `auth.lock`, it MUST reload disk state and reuse a sibling process's fresh token instead of refreshing twice.
+`Store.AdoptExternalChanges` MUST reload `auth.json` when its size, modification time, or file identity changes. `Store.RefreshSlotUnderLock` MUST acquire the store lock before `auth.lock`. Under `auth.lock`, it MUST reload disk state and reuse a fresh token from a sibling process instead of refreshing twice.
 
 `internal/dal/auth/pool` MUST resolve credentials in `a/b/c` order. It MUST call `AdoptExternalChanges` before slot selection. Before any stream delta, a 401 or revoked 403 MUST refresh the current slot once before rotating to a sibling slot. Pre-delta 429, 529, 402, quota exhaustion, `subscription_expired`, `plan_expired`, `billing_not_active`, and `invalid_grant` responses MUST mark the slot cooled down or expired and rotate.
 
-Each slot MUST attempt at most once per turn. Exhausted pools MUST return a per-slot status summary without raw secrets. Non-lead roles MUST respect a 10 percent `usage_reserve_pct` reserve on the lead slot. External re-login of a cooled-down slot MUST clear its block automatically. Rotation MUST NOT occur after any stream delta emits.
+The pool MUST attempt each slot at most once per turn. Exhausted pools MUST return a per-slot status summary without raw secrets. Non-lead roles MUST respect a 10 percent `usage_reserve_pct` reserve on the lead slot. External re-login of a cooled-down slot MUST clear its block automatically. Rotation MUST NOT occur after any stream delta emits.
 
 ## Cursor deep link
 
@@ -116,7 +115,7 @@ Without a configured client identifier, a server without registration support MU
 
 The authorization request, code exchange, and refresh MUST carry the canonical resource URL.
 Configured scopes override resource metadata scopes.
-Neither source means that requests omit scope.
+When neither source provides scopes, requests MUST omit scope.
 MCP credentials use `mcp-<name>` in the auth store.
 Their account MUST equal the canonical resource URL.
 Registration metadata lives in `mcp-oauth.json` with mode 0600.
