@@ -185,6 +185,14 @@ async function save(): Promise<void> {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
+		min-height: var(--control-height);
+	}
+
+	@media (pointer: coarse) {
+		label {
+			min-height: var(--control-height-coarse);
+			min-width: var(--control-height-coarse);
+		}
 	}
 
 	.option {

@@ -165,6 +165,13 @@ async function save(): Promise<void> {
 		min-height: var(--control-height);
 	}
 
+	@media (pointer: coarse) {
+		label {
+			min-height: var(--control-height-coarse);
+			min-width: var(--control-height-coarse);
+		}
+	}
+
 	.single {
 		justify-content: flex-start;
 	}

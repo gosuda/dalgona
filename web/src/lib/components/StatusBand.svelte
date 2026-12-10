@@ -9,6 +9,7 @@ import {
 } from "#lib/band.ts";
 import Mark from "#lib/components/Mark.svelte";
 import { countLabel } from "#lib/labels.ts";
+import type { CandyStatus } from "#lib/reducer.ts";
 import type { ModelOption, StatusInfo, TokenUsage } from "#lib/types.ts";
 
 interface Props {
@@ -20,6 +21,7 @@ interface Props {
 	statusHide: readonly string[];
 	folder: string;
 	queued: number;
+	candy?: CandyStatus;
 	onOpenModel: () => void;
 }
 
@@ -32,6 +34,7 @@ let {
 	statusHide,
 	folder,
 	queued,
+	candy = { state: "intact", label: "Ready" },
 	onOpenModel,
 }: Props = $props();
 
@@ -151,14 +154,29 @@ const thirdRow = $derived(shown.context || shown.mark);
 					</div>
 				{/if}
 				{#if shown.mark}
-					<div class="item mark-item" data-item="mark">
+					<div class="item mark-item" data-item="mark" data-candy-state={candy.state}>
 						<dt class="sr-only">Mark</dt>
-						<dd><Mark size={20} /></dd>
+						<dd>
+							<span
+								class="candy-word"
+								class:strained={candy.state === "hairline-crack"}
+								class:verified={candy.state === "stamped-clean"}
+							>{candy.label}</span>
+							<Mark size={24} state={candy.state} />
+						</dd>
 					</div>
 				{/if}
 			</dl>
 		{/if}
 	</div>
+	{#if shown.mark}
+		<p
+			class="candy-banner"
+			data-candy-state={candy.state}
+			class:strained={candy.state === "hairline-crack"}
+			class:verified={candy.state === "stamped-clean"}
+		>{candy.label}</p>
+	{/if}
 	<details class="band-more" class:on={statusHide.length > 0}>
 		<summary>Status</summary>
 		<ul>
@@ -169,7 +187,7 @@ const thirdRow = $derived(shown.context || shown.mark);
 			{#if shown.folder}<li>folder {folder}</li>{/if}
 			{#if shown.queue}<li>{queueLabel}</li>{/if}
 			{#if shown.context}<li>context {percent}% used</li>{/if}
-			{#if shown.mark}<li>mark dalgona</li>{/if}
+			{#if shown.mark}<li>mark dalgona · {candy.label}</li>{/if}
 		</ul>
 	</details>
 </div>
@@ -233,6 +251,31 @@ const thirdRow = $derived(shown.context || shown.mark);
 	}
 
 	.item :global(.mark) {
+		margin: 0;
+	}
+
+	.candy-word,
+	.candy-banner {
+		color: var(--dim);
+		font-size: var(--size-caption);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+
+	.candy-word.strained,
+	.candy-banner.strained {
+		color: var(--warning-text);
+		font-weight: var(--weight-title);
+	}
+
+	.candy-word.verified,
+	.candy-banner.verified {
+		color: var(--added-text);
+		font-weight: var(--weight-title);
+	}
+
+	.candy-banner {
+		display: none;
 		margin: 0;
 	}
 
@@ -300,6 +343,15 @@ const thirdRow = $derived(shown.context || shown.mark);
 			display: block;
 		}
 
+		.band .candy-word {
+			display: none;
+		}
+
+		.candy-banner {
+			display: block;
+			padding-inline: var(--space-1);
+		}
+
 		@container band (max-width: 30rem) {
 			[data-item="folder"] {
 				display: none;
@@ -320,6 +372,10 @@ const thirdRow = $derived(shown.context || shown.mark);
 
 		@container band (max-width: 12rem) {
 			[data-item="mark"] {
+				display: none;
+			}
+
+			.candy-banner {
 				display: none;
 			}
 		}

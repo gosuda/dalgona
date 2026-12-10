@@ -7,7 +7,7 @@ import type { ChangedFileEntry } from "#lib/transcript.ts";
 function stubNarrowSheet(matches: boolean): () => void {
 	const original = window.matchMedia;
 	window.matchMedia = vi.fn((query: string) => ({
-		matches: query === "(max-width: 60rem)" ? matches : false,
+		matches: query === "(max-width: 70rem)" ? matches : false,
 		media: query,
 		onchange: null,
 		addEventListener: vi.fn(),
@@ -198,6 +198,187 @@ describe("ChangedFilesDrawer", () => {
 			);
 		} finally {
 			restore();
+		}
+	});
+
+	test("uses a 70rem breakpoint so 65rem viewports open as a modal overlay instead of squeezing the transcript", async () => {
+		const original = window.matchMedia;
+		window.matchMedia = vi.fn((query: string) => {
+			const match = query.match(/max-width:\s*(\d+)rem/);
+			const limitRem = match ? Number(match[1]) : 0;
+			return {
+				matches: limitRem >= 65,
+				media: query,
+				onchange: null,
+				addEventListener: vi.fn(),
+				removeEventListener: vi.fn(),
+				addListener: vi.fn(),
+				removeListener: vi.fn(),
+				dispatchEvent: vi.fn(),
+			};
+		}) as unknown as typeof window.matchMedia;
+		try {
+			render(ChangedFilesDrawer, {
+				props: {
+					open: true,
+					threadId: "t1",
+					files: sampleFiles,
+					onClose: vi.fn(),
+				},
+			});
+			await tick();
+			const dialog = screen.getByRole("dialog", {
+				name: "Changed files",
+			}) as HTMLDialogElement;
+			expect(dialog.open).toBe(true);
+		} finally {
+			window.matchMedia = original;
+		}
+	});
+
+	test("uses frosted non-blocking aside on desktop and interruptible rubber-banded pointer drag with velocity projection on mobile", async () => {
+		const restoreWide = stubNarrowSheet(false);
+		try {
+			const wideView = render(ChangedFilesDrawer, {
+				props: {
+					open: true,
+					threadId: "t1",
+					files: sampleFiles,
+					onClose: vi.fn(),
+				},
+			});
+			const aside = screen.getByRole("complementary", {
+				name: "Changed files",
+			});
+			expect(aside.classList.contains("frosted-chrome")).toBe(true);
+			wideView.unmount();
+		} finally {
+			restoreWide();
+		}
+
+		const restoreNarrow = stubNarrowSheet(true);
+		const onClose = vi.fn();
+		const flushFrame = async (): Promise<void> => {
+			const { promise, resolve } = Promise.withResolvers<void>();
+			requestAnimationFrame(() => resolve());
+			await promise;
+		};
+		try {
+			const { container } = render(ChangedFilesDrawer, {
+				props: {
+					open: true,
+					threadId: "t1",
+					files: sampleFiles,
+					onClose,
+				},
+			});
+			await tick();
+			const dialog = screen.getByRole("dialog", {
+				name: "Changed files",
+			}) as HTMLDialogElement;
+			const surface = container.querySelector<HTMLDivElement>(".sheet-surface");
+			expect(surface).not.toBeNull();
+			if (surface === null) return;
+
+			const setCapture = vi.fn();
+			const releaseCapture = vi.fn();
+			Object.defineProperty(dialog, "setPointerCapture", {
+				configurable: true,
+				value: setCapture,
+			});
+			Object.defineProperty(dialog, "hasPointerCapture", {
+				configurable: true,
+				value: () => true,
+			});
+			Object.defineProperty(dialog, "releasePointerCapture", {
+				configurable: true,
+				value: releaseCapture,
+			});
+			Object.defineProperty(dialog, "getBoundingClientRect", {
+				configurable: true,
+				value: () => ({
+					left: 40,
+					top: 0,
+					width: 360,
+					height: 800,
+					right: 400,
+					bottom: 800,
+					x: 40,
+					y: 0,
+					toJSON: () => ({}),
+				}),
+			});
+
+			const header = container.querySelector(".drawer-head") as HTMLElement;
+			await fireEvent.pointerDown(header, {
+				pointerId: 3,
+				pointerType: "touch",
+				clientX: 120,
+				clientY: 24,
+			});
+			expect(setCapture).toHaveBeenCalledWith(3);
+
+			await fireEvent.pointerMove(surface, {
+				pointerId: 3,
+				pointerType: "touch",
+				clientX: 20,
+				clientY: 24,
+			});
+			await flushFrame();
+			const expectedLeftRubber =
+				Math.round(((-100 * 360 * 0.55) / (360 + 55)) * 100) / 100;
+			expect(dialog.style.transform).toBe(
+				`translate3d(${expectedLeftRubber}px, 0px, 0)`,
+			);
+
+			await fireEvent.pointerMove(surface, {
+				pointerId: 3,
+				pointerType: "touch",
+				clientX: 330,
+				clientY: 24,
+			});
+			await flushFrame();
+			expect(dialog.style.transform).toBe("translate3d(210px, 0px, 0)");
+			expect(Number(dialog.style.opacity)).toBeLessThan(1);
+
+			await fireEvent.pointerUp(surface, {
+				pointerId: 3,
+				pointerType: "touch",
+			});
+			expect(releaseCapture).toHaveBeenCalledWith(3);
+			await flushFrame();
+			const midMatch = dialog.style.transform.match(
+				/translate3d\(([-\d.]+)px,/,
+			);
+			const midX = Number(midMatch?.[1] ?? Number.NaN);
+			expect(Number.isFinite(midX)).toBe(true);
+			expect(midX).toBeGreaterThan(210);
+
+			await fireEvent.pointerDown(header, {
+				pointerId: 4,
+				pointerType: "touch",
+				clientX: 280,
+				clientY: 24,
+			});
+			await flushFrame();
+			const caughtMatch = dialog.style.transform.match(
+				/translate3d\(([-\d.]+)px,/,
+			);
+			expect(Number(caughtMatch?.[1])).toBeCloseTo(midX, 1);
+			expect(onClose).not.toHaveBeenCalled();
+
+			await fireEvent.pointerMove(surface, {
+				pointerId: 4,
+				pointerType: "touch",
+				clientX: 200,
+				clientY: 24,
+			});
+			await fireEvent.pointerUp(surface, {
+				pointerId: 4,
+				pointerType: "touch",
+			});
+		} finally {
+			restoreNarrow();
 		}
 	});
 });

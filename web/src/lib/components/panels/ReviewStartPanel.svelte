@@ -111,6 +111,20 @@ async function start(): Promise<void> {
 		color: var(--dim);
 	}
 
+	label {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: var(--control-height);
+	}
+
+	@media (pointer: coarse) {
+		label {
+			min-height: var(--control-height-coarse);
+			min-width: var(--control-height-coarse);
+		}
+	}
+
 	.error {
 		color: var(--failed-text);
 		font-weight: var(--weight-strong);

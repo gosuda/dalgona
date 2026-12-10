@@ -241,3 +241,19 @@ function close(): void {
 		<button type="button" class="quiet" onclick={close}>Close</button>
 	{/snippet}
 </Panel>
+
+<style>
+	label {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-height: var(--control-height);
+	}
+
+	@media (pointer: coarse) {
+		label {
+			min-height: var(--control-height-coarse);
+			min-width: var(--control-height-coarse);
+		}
+	}
+</style>

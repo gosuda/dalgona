@@ -54,11 +54,20 @@ let { id, label, items, active, onSelect }: Props = $props();
 
 	li {
 		display: flex;
+		align-items: center;
 		flex-wrap: wrap;
+		min-height: var(--control-height);
 		gap: var(--space-2) var(--space-3);
 		padding: var(--space-2) var(--space-3);
 		font-size: var(--size-small);
 		cursor: pointer;
+	}
+
+	@media (pointer: coarse) {
+		li {
+			min-height: var(--control-height-coarse);
+			min-width: var(--control-height-coarse);
+		}
 	}
 
 	li.active {

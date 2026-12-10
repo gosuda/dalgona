@@ -2,6 +2,16 @@
 import { tick } from "svelte";
 import { MediaQuery } from "svelte/reactivity";
 import DiffCard from "#lib/components/DiffCard.svelte";
+import {
+	appendVelocitySample,
+	clampWithRubberband,
+	decideSheetDismiss,
+	prefersReducedMotion,
+	releaseVelocity,
+	sheetOpacity,
+	stepSpring,
+	type VelocitySample,
+} from "#lib/fluid.ts";
 import { isImeKey } from "#lib/ime.ts";
 import { countLabel } from "#lib/labels.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
@@ -20,7 +30,7 @@ interface Props {
 
 let { open, threadId = null, files, onClose }: Props = $props();
 
-const narrowSheet = new MediaQuery("(max-width: 60rem)");
+const narrowSheet = new MediaQuery("(max-width: 70rem)");
 let query = $state("");
 let diffView = $state<"unified" | "split">("unified");
 let selectedPath = $state<string | null>(null);
@@ -32,6 +42,23 @@ let composing = $state(false);
 let heldEscape = false;
 let lastThreadId = $state<string | null | undefined>(undefined);
 
+let sheetOffsetX = 0;
+let sheetWidth = 360;
+let sheetRestLeft = 0;
+let grabOffsetX = 0;
+let dragStartX = 0;
+let dragStartY = 0;
+let dragPointerId: number | null = null;
+let dragging = false;
+let dragRafId = 0;
+let springRafId = 0;
+let springLastMs = 0;
+let springVx = 0;
+let springTarget = 0;
+let springDismiss = false;
+let springDamping = 1;
+let velocitySamples: VelocitySample[] = [];
+
 const filtered = $derived(filterChangedFiles(files, query));
 const totals = $derived(changedFilesTotals(filtered));
 const visibleFiles = $derived(
@@ -39,6 +66,158 @@ const visibleFiles = $derived(
 		? filtered.filter((entry) => entry.path === selectedPath)
 		: filtered,
 );
+
+function flushSheetStyle(): void {
+	dragRafId = 0;
+	if (!sheetDialog) return;
+	const rounded = Math.round(sheetOffsetX * 100) / 100;
+	sheetDialog.style.transform = `translate3d(${rounded}px, 0px, 0)`;
+	sheetDialog.style.opacity = String(sheetOpacity(sheetOffsetX, sheetWidth));
+}
+
+function scheduleSheetStyle(): void {
+	if (dragRafId !== 0) return;
+	dragRafId = requestAnimationFrame(flushSheetStyle);
+}
+
+function cancelSheetSpring(): void {
+	if (springRafId !== 0) {
+		cancelAnimationFrame(springRafId);
+		springRafId = 0;
+	}
+	springVx = 0;
+	springDismiss = false;
+}
+
+function resetSheetMotion(): void {
+	cancelSheetSpring();
+	if (dragRafId !== 0) {
+		cancelAnimationFrame(dragRafId);
+		dragRafId = 0;
+	}
+	dragPointerId = null;
+	dragging = false;
+	sheetOffsetX = 0;
+	velocitySamples = [];
+	if (sheetDialog) {
+		sheetDialog.style.transform = "";
+		sheetDialog.style.opacity = "";
+	}
+}
+
+function stepSheetSpring(nowMs: number): void {
+	springRafId = 0;
+	const dtSec = springLastMs === 0 ? 1 / 60 : (nowMs - springLastMs) / 1000;
+	springLastMs = nowMs;
+	const next = stepSpring(
+		sheetOffsetX,
+		springVx,
+		springTarget,
+		dtSec,
+		springDamping,
+		0.3,
+	);
+	sheetOffsetX = next.position;
+	springVx = next.velocity;
+	flushSheetStyle();
+	if (!next.settled) {
+		springRafId = requestAnimationFrame(stepSheetSpring);
+		return;
+	}
+	const shouldClose = springDismiss;
+	resetSheetMotion();
+	if (shouldClose) {
+		onClose();
+	}
+}
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+	return (
+		target instanceof Element &&
+		target.closest("button, input, textarea, select, a, summary") !== null
+	);
+}
+
+function onSurfacePointerdown(event: PointerEvent): void {
+	if (!sheetDialog) return;
+	if (event.pointerType === "mouse" && event.button !== 0) return;
+	if (isInteractiveTarget(event.target)) return;
+	const interrupted = springRafId !== 0;
+	cancelSheetSpring();
+	const rect = sheetDialog.getBoundingClientRect();
+	sheetWidth = rect.width > 0 ? rect.width : 360;
+	grabOffsetX = event.clientX - rect.left;
+	sheetRestLeft = rect.left - sheetOffsetX;
+	dragPointerId = event.pointerId;
+	dragStartX = event.clientX;
+	dragStartY = event.clientY;
+	const insideScrollBody =
+		event.target instanceof Element &&
+		event.target.closest(".drawer-diffs") !== null;
+	dragging = interrupted || !insideScrollBody;
+	if (dragging) {
+		sheetDialog.setPointerCapture?.(event.pointerId);
+	}
+	const now = event.timeStamp > 0 ? event.timeStamp : performance.now();
+	velocitySamples = [{ x: sheetOffsetX, y: 0, timeMs: now }];
+}
+
+function onSurfacePointermove(event: PointerEvent): void {
+	if (event.pointerId !== dragPointerId || !sheetDialog) {
+		return;
+	}
+	if (!dragging) {
+		const dx = event.clientX - dragStartX;
+		const dy = event.clientY - dragStartY;
+		if (Math.abs(dy) >= 8 && Math.abs(dy) >= Math.abs(dx)) {
+			dragPointerId = null;
+			return;
+		}
+		if (Math.abs(dx) < 8) return;
+		const rect = sheetDialog.getBoundingClientRect();
+		sheetWidth = rect.width > 0 ? rect.width : 360;
+		grabOffsetX = event.clientX - rect.left;
+		sheetRestLeft = rect.left - sheetOffsetX;
+		dragging = true;
+		sheetDialog.setPointerCapture?.(event.pointerId);
+	}
+	const rawOffset = event.clientX - grabOffsetX - sheetRestLeft;
+	sheetOffsetX = clampWithRubberband(rawOffset, 0, sheetWidth, sheetWidth);
+	const now = event.timeStamp > 0 ? event.timeStamp : performance.now();
+	velocitySamples = appendVelocitySample(velocitySamples, sheetOffsetX, 0, now);
+	scheduleSheetStyle();
+}
+
+function onSurfacePointerend(event: PointerEvent): void {
+	if (event.pointerId !== dragPointerId) return;
+	dragPointerId = null;
+	if (sheetDialog?.hasPointerCapture?.(event.pointerId)) {
+		sheetDialog.releasePointerCapture(event.pointerId);
+	}
+	if (!dragging) return;
+	dragging = false;
+	const velocity =
+		event.type === "pointercancel"
+			? { vx: 0, vy: 0 }
+			: releaseVelocity(velocitySamples);
+	velocitySamples = [];
+	const shouldDismiss =
+		event.type !== "pointercancel" &&
+		decideSheetDismiss(sheetOffsetX, velocity.vx, sheetWidth);
+	if (prefersReducedMotion()) {
+		resetSheetMotion();
+		if (shouldDismiss) {
+			onClose();
+		}
+		return;
+	}
+	springTarget = shouldDismiss ? sheetWidth : 0;
+	springDismiss = shouldDismiss;
+	springVx = velocity.vx;
+	springDamping = Math.abs(velocity.vx) > 150 ? 0.8 : 1;
+	springLastMs = performance.now();
+	springRafId = requestAnimationFrame(stepSheetSpring);
+}
 
 $effect(() => {
 	const current = threadId;
@@ -61,11 +240,12 @@ $effect(() => {
 
 $effect(() => {
 	const node = sheetDialog;
-	if (node === undefined) return;
+	if (!node) return;
 	const modalOpen = open && narrowSheet.current;
 	if (modalOpen && !node.open) {
 		composing = false;
 		heldEscape = false;
+		resetSheetMotion();
 		node.showModal();
 		void tick().then(() => {
 			if (!open || !narrowSheet.current || !node.open) return;
@@ -75,6 +255,7 @@ $effect(() => {
 	} else if (!modalOpen && node.open) {
 		composing = false;
 		heldEscape = false;
+		resetSheetMotion();
 		node.close();
 	}
 });
@@ -82,6 +263,7 @@ $effect(() => {
 $effect(() => {
 	const node = sheetDialog;
 	return () => {
+		resetSheetMotion();
 		if (node?.open) {
 			node.close();
 		}
@@ -129,7 +311,9 @@ function onSheetCancel(event: Event): void {
 function onSheetPointerdown(event: PointerEvent): void {
 	if (event.target === sheetDialog) {
 		onClose();
+		return;
 	}
+	onSurfacePointerdown(event);
 }
 </script>
 
@@ -238,6 +422,9 @@ function onSheetPointerdown(event: PointerEvent): void {
 		onkeyup={onSheetKeyup}
 		oncancel={onSheetCancel}
 		onpointerdown={onSheetPointerdown}
+		onpointermove={onSurfacePointermove}
+		onpointerup={onSurfacePointerend}
+		onpointercancel={onSurfacePointerend}
 		oncompositionstart={() => (composing = true)}
 		oncompositionend={() => (composing = false)}
 	>
@@ -250,7 +437,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 {:else if open}
 	<aside
 		bind:this={drawerEl}
-		class="files-drawer"
+		class="files-drawer frosted-chrome"
 		aria-label="Changed files"
 	>
 		{@render drawerBody()}
@@ -267,6 +454,20 @@ function onSheetPointerdown(event: PointerEvent): void {
 		background: var(--surface);
 		color: var(--text);
 		overflow: hidden;
+		transform-origin: right center;
+	}
+
+	aside.files-drawer {
+		background-color: color-mix(
+			in srgb,
+			var(--surface) calc(var(--chrome-opacity) * 100%),
+			transparent
+		);
+		-webkit-backdrop-filter: blur(var(--chrome-blur));
+		backdrop-filter: blur(var(--chrome-blur));
+		transition-property: transform, opacity;
+		transition-duration: var(--motion-enter);
+		transition-timing-function: var(--ease-out-curve);
 	}
 
 	dialog.files-drawer.sheet {
@@ -280,23 +481,65 @@ function onSheetPointerdown(event: PointerEvent): void {
 		border-inline-start: var(--border-width) solid var(--strong);
 		width: min(36rem, 100vw);
 		max-width: 100vw;
-		height: 100dvh;
-		max-height: 100dvh;
+		height: var(--vvh, 100dvh);
+		max-height: var(--vvh, 100dvh);
 		box-sizing: border-box;
 		display: none;
+		transform-origin: right center;
 	}
 
 	dialog.files-drawer.sheet[open] {
 		display: flex;
 		flex-direction: column;
+		opacity: 1;
+		transform: translate3d(0, 0, 0);
+		transition-property: transform, opacity;
+		transition-duration: var(--motion-enter);
+		transition-timing-function: var(--ease-out-curve);
 	}
 
 	dialog.files-drawer.sheet::backdrop {
 		background: var(--canvas);
 		opacity: var(--scrim-opacity);
+		transition-property: opacity;
+		transition-duration: var(--motion-enter);
+		transition-timing-function: var(--ease-out-curve);
 	}
 
-	@media (prefers-reduced-transparency: reduce) {
+	@starting-style {
+		aside.files-drawer {
+			opacity: 0;
+			transform: translate3d(var(--space-6), 0, 0);
+		}
+
+		dialog.files-drawer.sheet[open] {
+			opacity: 0;
+			transform: translate3d(100%, 0, 0);
+		}
+
+		dialog.files-drawer.sheet[open]::backdrop {
+			opacity: 0;
+		}
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		aside.files-drawer,
+		dialog.files-drawer.sheet[open],
+		dialog.files-drawer.sheet::backdrop {
+			transition: none;
+			transform: none;
+		}
+	}
+
+	@media (prefers-reduced-transparency: reduce),
+		(prefers-contrast: more),
+		(forced-colors: active) {
+		aside.files-drawer {
+			background-color: var(--surface);
+			-webkit-backdrop-filter: none;
+			backdrop-filter: none;
+		}
+
 		dialog.files-drawer.sheet::backdrop {
 			opacity: 1;
 		}
@@ -309,6 +552,11 @@ function onSheetPointerdown(event: PointerEvent): void {
 		height: 100%;
 		min-width: 0;
 		min-height: 0;
+		touch-action: pan-y;
+		padding-block-start: env(safe-area-inset-top, 0px);
+		padding-inline-end: env(safe-area-inset-right, 0px);
+		padding-block-end: env(safe-area-inset-bottom, 0px);
+		padding-inline-start: env(safe-area-inset-left, 0px);
 	}
 
 	.drawer-head {
@@ -322,7 +570,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 
 	.drawer-title {
 		display: grid;
-		gap: 2px;
+		gap: var(--space-1);
 		min-width: 0;
 	}
 
@@ -342,6 +590,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 		margin: 0;
 		color: var(--dim);
 		font-size: var(--size-caption);
+		letter-spacing: var(--tracking-caption);
 		font-variant-numeric: tabular-nums;
 	}
 
@@ -401,6 +650,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 		margin-inline-start: var(--space-2);
 		font-family: var(--face-mono);
 		font-size: var(--size-caption);
+		letter-spacing: var(--tracking-caption);
 		font-variant-numeric: tabular-nums;
 	}
 

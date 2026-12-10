@@ -229,4 +229,40 @@ describe("approval card in the dock", () => {
 		const rule = appliedRule(".request-card");
 		expect(rule.style.getPropertyValue("flex-shrink")).toBe("0");
 	});
+
+	test("stacks decision actions into one column at 28rem or narrower and wraps button labels cleanly", () => {
+		const { container } = render(ApprovalCard, {
+			props: props(commandRequest),
+		});
+		const accept = within(container).getByRole("button", { name: "Accept" });
+		const style = getComputedStyle(accept);
+		expect(Number.parseFloat(style.minWidth)).toBe(0);
+		expect(style.whiteSpace).toBe("normal");
+		expect(style.overflowWrap).toBe("anywhere");
+
+		let stackedAt28Rem = false;
+		for (const sheet of Array.from(document.styleSheets)) {
+			for (const rule of Array.from(sheet.cssRules)) {
+				if (
+					rule instanceof CSSMediaRule &&
+					rule.conditionText.includes("max-width: 28rem")
+				) {
+					for (const nested of Array.from(rule.cssRules)) {
+						if (
+							nested instanceof CSSStyleRule &&
+							nested.selectorText
+								.replace(/:where\(\.svelte-[a-z0-9-]+\)/g, "")
+								.replace(/\.svelte-[a-z0-9-]+/g, "")
+								.trim() === ".request-actions" &&
+							nested.style.getPropertyValue("grid-template-columns") ===
+								"minmax(0, 1fr)"
+						) {
+							stackedAt28Rem = true;
+						}
+					}
+				}
+			}
+		}
+		expect(stackedAt28Rem).toBe(true);
+	});
 });
