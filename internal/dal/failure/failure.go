@@ -714,6 +714,17 @@ const (
 
 var moduleDirs = [...]string{"internal/dal/", "internal/dalgona/", "llmstub/", "internal/commentgate/", "internal/pingate/", "cmd/", "assets/", "dal/"}
 
+var moduleRoot = buildModuleRoot()
+
+func buildModuleRoot() string {
+	_, file, _, ok := runtime.Caller(0)
+	root, found := strings.CutSuffix(file, "internal/dal/failure/failure.go")
+	if !ok || !found || !isAbsolutePath(root) {
+		return ""
+	}
+	return root
+}
+
 func mapFailureFile(path string) string {
 	if path == "" || strings.HasPrefix(path, stdPrefix) || strings.HasPrefix(path, externalPrefix) {
 		return path
@@ -735,10 +746,8 @@ func externalFile(path string) string {
 }
 
 func mapAbsoluteFile(path string) string {
-	for _, dir := range moduleDirs {
-		if index := strings.Index(path, "/"+dir); index >= 0 {
-			return path[index+1:]
-		}
+	if rel, inModule := strings.CutPrefix(path, moduleRoot); inModule && moduleRoot != "" {
+		return rel
 	}
 	if goroot := runtime.GOROOT(); goroot != "" { //nolint:staticcheck // build-time GOROOT matches embedded stack paths
 		if rel, err := filepath.Rel(filepath.Join(goroot, "src"), path); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

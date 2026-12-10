@@ -77,7 +77,7 @@ Post-mask UTF-8 limits are 4096 bytes for error and output, 2048 for arguments, 
 
 Masking failure or no masker MUST discard every detail. The fallback sets `ContentFree` true with error `failure details withheld: masking failed`. It keeps empty arguments and output with no frames. Its `FailingStep` carries only schema version 1, `unavailable` status, and reason `failure case unavailable: masking failed`. It retains only validated metadata, id, time, and class. It MUST NOT include the masking error.
 
-Frames normalize by removing headers, arguments, offsets, receiver addresses, and compiler generic shape arguments. Runtime and failure-package frames drop out. Order is preserved with the first 16 remaining frames. Module files are relative to `github.com/gosuda/dalgona`. Standard library files use `std/<package>/<base>`. Other files use `[external]/<base>`.
+Frames normalize by removing headers, arguments, offsets, receiver addresses, and compiler generic shape arguments. Runtime and failure-package frames drop out. Order is preserved with the first 16 remaining frames. Module files are relative to `github.com/gosuda/dalgona`. An absolute file is a module file only under the module root of the build, the checkout that holds the failure package source. A folder name such as `dal` or `cmd` elsewhere in the path does not make it one. Standard library files use `std/<package>/<base>`. Other files use `[external]/<base>`.
 
 ## Fingerprint
 

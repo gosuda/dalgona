@@ -20,7 +20,7 @@ This decision covers `dal/model`, `dal/model/openai`, `dal/model/anthropic`, `da
 
 The `core` rule matches `**/dal/model/**`, which covers the public packages and the internal siblings. The `product-boundary` rule matches `**/dal/model/**` and rejects `internal/dalgona`. The `clients` rule rejects `github.com/gosuda/dalgona/dal/` beside the internal core packages. Each rule that rejects `github.com/gosuda/dalgona/internal/` also rejects `github.com/gosuda/dalgona/dal/` and `github.com/gosuda/dalgona/llmstub$`, so a leaf or wire package cannot reach the moved packages. `just lint` runs these rules.
 
-`moduleDirs` lists `dal/` after `cmd/`, so `cmd/dal/main.go` keeps its path. It lists `llmstub/` before `cmd/`, so `llmstub/cmd/llmstub/main.go` keeps its path. `TestModuleFilesKeepRelativePath` in `internal/dal/failure` walks every module file and fails when a file under `dal/` or `llmstub/` maps to `std/` or `[external]/`. `go list -deps ./cmd/dal` MUST show no `internal/dalgona` package.
+`moduleDirs` lists `dal/` and `llmstub/`, so a relative frame file under them stays module-relative. An absolute frame file is module-relative only under the module root of the build, so a `dal` or `llmstub` folder outside the checkout maps to `[external]/`. `TestModuleFilesKeepRelativePath` in `internal/dal/failure` walks every module file and fails when a file under `dal/` or `llmstub/` maps to `std/` or `[external]/`. `TestOutsideFilesMapToExternalBase` fails when an outside file with a `dal`, `llmstub`, `cmd`, or `assets` folder keeps its folders. `go list -deps ./cmd/dal` MUST show no `internal/dalgona` package.
 
 ## Rejected alternatives
 
