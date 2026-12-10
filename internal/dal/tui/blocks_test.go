@@ -35,17 +35,17 @@ func TestBlockSplitterFenceSpansDeltas(t *testing.T) {
 	t.Parallel()
 	var s blockSplitter
 	final, tail := feedAll(&s, "```go\nx := 1\n")
-	want := []block{{text: "```go", code: true, fence: fenceOpen}, {text: "x := 1", code: true}}
-	if !reflect.DeepEqual(final, want) || tail != "" {
-		t.Fatalf("fence open: final %#v tail %q", final, tail)
+	if final != nil || tail != "x := 1" {
+		t.Fatalf("fence open: final %#v tail %q, want nil and %q", final, tail, "x := 1")
 	}
 	final, tail = feedAll(&s, "``")
 	if final != nil || tail != "``" {
 		t.Fatalf("partial fence marker: final %#v tail %q", final, tail)
 	}
 	final, tail = feedAll(&s, "`\n")
-	if !reflect.DeepEqual(final, []block{{text: "```", code: true, fence: fenceClose}}) || tail != "" {
-		t.Fatalf("fence close: final %#v tail %q", final, tail)
+	want := []block{{text: "```go\nx := 1\n```", code: true, fence: fenceBlock}}
+	if !reflect.DeepEqual(final, want) || tail != "" {
+		t.Fatalf("fence close: final %#v tail %q, want %#v", final, tail, want)
 	}
 }
 
@@ -352,8 +352,36 @@ func TestBlockSplitterUnclosedDiagramFenceShowsSource(t *testing.T) {
 	var s blockSplitter
 	final, _ := feedAll(&s, "```d2\nx -> y\n")
 	got := s.Close()
-	want := []block{{text: "```d2", code: true, fence: fenceOpen}, {text: "x -> y", code: true}}
+	want := []block{{text: "```d2\nx -> y", code: true, fence: fenceOpen}}
 	if !reflect.DeepEqual(append(final, got...), want) {
 		t.Fatalf("unclosed diagram fence: %#v", append(final, got...))
+	}
+}
+
+func TestStreamingCodeBlockStaysSingleMutableBlockAndImmutableWhenClosed(t *testing.T) {
+	t.Parallel()
+	m := answerThread(t)
+	m = rawUpdate(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"intro\n\n`+"```go"+`\nline1\n"}`)))
+	if len(m.out.entries) != 1 || !strings.Contains(ansi.Strip(m.out.entries[0].text), "intro") {
+		t.Fatalf("entries while code block open = %+v, want only closed intro block", m.out.entries)
+	}
+	introSnapshot := m.out.entries[0].text
+	assertLiveAnswerTail(t, &m, "line1")
+	m = rawUpdate(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"line2\n"}`)))
+	if len(m.out.entries) != 1 {
+		t.Fatalf("streaming line2 inside open fence committed %d entries, want 1", len(m.out.entries))
+	}
+	assertLiveAnswerTail(t, &m, "line2")
+	m = rawUpdate(t, m, newNotification("item/agentMessage/delta", []byte(`{"threadId":"t1","turnId":"turn-1","itemId":"a1","delta":"`+"```"+`\n"}`)))
+	if len(m.out.entries) != 2 || m.out.entries[0].text != introSnapshot {
+		t.Fatalf("closing fence entries = %d (intro unchanged=%v), want 2", len(m.out.entries), m.out.entries[0].text == introSnapshot)
+	}
+	assertContains(t, ansi.Strip(m.out.entries[1].text), "  ```go", "  line1", "  line2", "  ```")
+}
+
+func assertLiveAnswerTail(t *testing.T, m *model, want string) {
+	t.Helper()
+	if tail := m.liveItem("t1", "turn-1", "a1").tail(); tail != want {
+		t.Fatalf("live tail = %q, want %q", tail, want)
 	}
 }

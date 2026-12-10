@@ -287,25 +287,10 @@ func TestBandFieldsKeepColumns(t *testing.T) {
 	second.thread.usage.Last.InputTokens = 200000
 	second.thread.effort = "low"
 	second.queue = make([]followup, 12)
-	col := func(m model, marker string) int {
-		row := bandRowOf(m)
-		before, _, found := strings.Cut(row, marker)
-		if !found {
-			t.Fatalf("marker %q missing from band row %q", marker, row)
-		}
-		return m.screen.cells(before)
-	}
 	markers := map[string]string{"approval": "✓", "sandbox": "⊡", "queue": "+", "context": "%", "mark": "dalgona"}
 	for name, marker := range markers {
-		want := col(first, marker)
-		if name == "context" {
-			want -= 3
-		}
-		got := col(second, marker)
-		if name == "context" {
-			got -= 3
-		}
-		if got != want {
+		want := bandMarkerColumn(t, first, name, marker)
+		if got := bandMarkerColumn(t, second, name, marker); got != want {
 			t.Errorf("%s starts at column %d, want %d", name, got, want)
 		}
 	}
@@ -323,6 +308,23 @@ func TestBandFieldsKeepColumns(t *testing.T) {
 	if got, want := tight.screen.cells(percent)-tight.screen.cells(queue), 4+1+3; got != want {
 		t.Errorf("percent sits %d cells after the count field, want %d", got, want)
 	}
+}
+
+func bandMarkerColumn(t *testing.T, m model, name, marker string) int {
+	t.Helper()
+	row := bandRowOf(m)
+	at := strings.Index(row, marker)
+	if marker == "%" {
+		at = strings.LastIndex(row, marker)
+	}
+	if at < 0 {
+		t.Fatalf("marker %q missing from band row %q", marker, row)
+	}
+	col := m.screen.cells(row[:at])
+	if name == "context" {
+		col -= 3
+	}
+	return col
 }
 
 func TestStatusBandFolderCutsAtSixteen(t *testing.T) {
@@ -640,4 +642,96 @@ func TestCostItemUpdatesFromUsage(t *testing.T) {
 	if row := bandRowOf(m); strings.Contains(row, "$99.00") || !strings.Contains(row, "$12.35+") {
 		t.Fatalf("another thread's cost changed the band: %q", row)
 	}
+}
+
+func TestCandyStateMachineTransitionsAndPlainStatusWords(t *testing.T) {
+	t.Parallel()
+	m := bandModel("/work/ws")
+	m.queue = nil
+	m.screen.width = 120
+	assertCandyBand(t, m, "initial", candyIntact, "Ready")
+	m, _ = drive(t, m, newNotification("thread/tokenUsage/updated", []byte(`{"threadId":"t1","turnId":"turn-1","tokenUsage":{"last":{"inputTokens":170000,"totalTokens":170000},"total":{"totalTokens":170000},"modelContextWindow":200000}}`)))
+	assertCandyBand(t, m, "high context", candyHairlineCrack, "High context · 85%+")
+	m, _ = drive(t, m, newNotification("item/completed", []byte(`{"threadId":"t1","turnId":"turn-1","completedAtMs":5,"item":{"type":"contextCompaction","id":"cmp1","text":"compacted"}}`)))
+	assertCandyBand(t, m, "after compaction", candyIntact, "Ready")
+	for i := 1; i <= candyFailLimit; i++ {
+		m = driveCandyTurn(t, m, fmt.Sprintf("fail-%d", i), "failed", 1)
+	}
+	assertCandyBand(t, m, "after 3 failing turns", candyHairlineCrack, "Stuck · 3 fails")
+	m = driveCandyTurn(t, m, "pass-1", "completed", 0)
+	assertCandyBand(t, m, "after verified pass", candyStampedClean, "Verified")
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"next-1","items":[],"status":"inProgress"}}`)))
+	assertCandyBand(t, m, "next turn start", candyIntact, "Ready")
+}
+
+func driveCandyTurn(t *testing.T, m model, turnID, status string, exitCode int) model {
+	t.Helper()
+	m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"`+turnID+`","items":[],"status":"inProgress"}}`)))
+	m, _ = drive(t, m, newNotification("item/completed", []byte(fmt.Sprintf(`{"threadId":"t1","turnId":%q,"completedAtMs":1,"item":{"type":"commandExecution","id":"c-%s","command":"go test","status":%q,"exitCode":%d}}`, turnID, turnID, status, exitCode))))
+	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"`+turnID+`","items":[],"status":"`+status+`"}}`)))
+	return m
+}
+
+func assertCandyBand(t *testing.T, m model, label string, wantState candyState, wantWord string) {
+	t.Helper()
+	if m.candyState() != wantState || m.candyStatusWord() != wantWord {
+		t.Fatalf("%s candy = (%v, %q), want (%v, %q)", label, m.candyState(), m.candyStatusWord(), wantState, wantWord)
+	}
+	if row := bandRowOf(m); !strings.Contains(row, wantWord) {
+		t.Fatalf("%s band missing %q: %q", label, wantWord, row)
+	}
+	if strings.Contains(wantWord, "!") || strings.Contains(strings.ToLower(wantWord), "moon") {
+		t.Fatalf("%s status word %q violates plain status wording", label, wantWord)
+	}
+}
+
+func TestCandyFailStreakSurvivesPassingCommandInSameTurn(t *testing.T) {
+	t.Parallel()
+	for _, passFirst := range []bool{true, false} {
+		m := bandModel("/work/ws")
+		m.queue = nil
+		m.screen.width = 120
+		m = driveCandyTurn(t, m, "fail-1", "failed", 1)
+		m = driveCandyTurn(t, m, "fail-2", "failed", 1)
+		m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"fail-3","items":[],"status":"inProgress"}}`)))
+		m = driveCandyCommandPair(t, m, "fail-3", passFirst)
+		m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"fail-3","items":[],"status":"failed"}}`)))
+		if m.thread.candyFails != candyFailLimit {
+			t.Fatalf("passFirst=%v candyFails = %d, want %d", passFirst, m.thread.candyFails, candyFailLimit)
+		}
+		assertCandyBand(t, m, fmt.Sprintf("passFirst=%v turn 3", passFirst), candyHairlineCrack, "Stuck · 3 fails")
+	}
+}
+
+func driveCandyCommandPair(t *testing.T, m model, turnID string, passFirst bool) model {
+	t.Helper()
+	passPayload := []byte(fmt.Sprintf(`{"threadId":"t1","turnId":%q,"completedAtMs":1,"item":{"type":"commandExecution","id":"c-pass","command":"git status","status":"completed","exitCode":0}}`, turnID))
+	failPayload := []byte(fmt.Sprintf(`{"threadId":"t1","turnId":%q,"completedAtMs":2,"item":{"type":"commandExecution","id":"c-fail","command":"go test","status":"failed","exitCode":1}}`, turnID))
+	first, second := failPayload, passPayload
+	if passFirst {
+		first, second = passPayload, failPayload
+	}
+	m, _ = drive(t, m, newNotification("item/completed", first))
+	m, _ = drive(t, m, newNotification("item/completed", second))
+	return m
+}
+
+func TestCandyErrorAndTurnCompletedCountOncePerTurn(t *testing.T) {
+	t.Parallel()
+	m := bandModel("/work/ws")
+	m.queue = nil
+	m.screen.width = 120
+	for i := 1; i <= candyFailLimit; i++ {
+		turnID := fmt.Sprintf("err-%d", i)
+		m, _ = drive(t, m, newNotification("turn/started", []byte(`{"threadId":"t1","turn":{"id":"`+turnID+`","items":[],"status":"inProgress"}}`)))
+		m, _ = drive(t, m, newNotification("error", []byte(`{"threadId":"t1","turnId":"`+turnID+`","willRetry":false,"error":{"message":"turn failed"}}`)))
+		m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"`+turnID+`","items":[],"status":"failed"}}`)))
+		if m.thread.candyFails != i {
+			t.Fatalf("after %s candyFails = %d, want %d", turnID, m.thread.candyFails, i)
+		}
+		if i < candyFailLimit {
+			assertCandyBand(t, m, turnID, candyIntact, "Ready")
+		}
+	}
+	assertCandyBand(t, m, "after 3 error+completed turns", candyHairlineCrack, "Stuck · 3 fails")
 }

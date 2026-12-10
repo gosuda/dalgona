@@ -37,15 +37,20 @@ type reviewContent struct {
 	lines       []string
 	rawImage    bool
 	kittyUpload string
+	kittyID     uint32
+	kittyGen    uint64
 	itermSeq    string
 }
 
 type reviewState struct {
+	entryKey    string
 	index       int
 	text        string
 	lines       []string
 	rawImage    bool
 	kittyUpload string
+	kittyID     uint32
+	kittyGen    uint64
 	itermSeq    string
 	itermGen    uint64
 	itermDirty  bool
@@ -53,6 +58,8 @@ type reviewState struct {
 	height      int
 	top         reviewPos
 	wrapped     map[int][]string
+	wrapOrder   []int
+	wrapKey     string
 	wrapWidth   int
 	wrapMethod  ansi.Method
 	live        *entry
@@ -84,7 +91,11 @@ func (m *model) openReview() {
 }
 
 func (m *model) closeReview() {
+	if m.review == nil {
+		return
+	}
 	m.review = nil
+	m.out.markEpoch++
 }
 
 func (m *model) liveEntry() *entry {
@@ -115,8 +126,10 @@ func (m *model) setReviewEntry(index int) {
 	r := m.review
 	entries := m.reviewEntries()
 	next := min(max(index, 0), len(entries)-1)
-	switched := r.lines == nil || next != r.index
+	nextKey := entries[next].key
+	switched := r.lines == nil || nextKey != r.entryKey
 	r.index = next
+	r.entryKey = nextKey
 	r.top = reviewPos{}
 	m.fitReview()
 	if switched && r.rawImage && r.itermSeq != "" {
@@ -130,7 +143,13 @@ func (m *model) fitReview() {
 	if r == nil || len(entries) == 0 {
 		return
 	}
-	r.index = min(r.index, len(entries)-1)
+	if r.entryKey != "" {
+		if idx := slices.IndexFunc(entries, func(e entry) bool { return e.key == r.entryKey }); idx >= 0 {
+			r.index = idx
+		}
+	}
+	r.index = min(max(r.index, 0), len(entries)-1)
+	r.entryKey = entries[r.index].key
 	m.syncReviewEntry(entries[r.index])
 	r.width, r.height = terminalWidth(m.screen.width), reviewBodyRows(m.screen.height)
 	r.top.line = min(r.top.line, max(0, len(r.lines)-1))
@@ -141,10 +160,11 @@ func (m *model) syncReviewEntry(e entry) {
 	r := m.review
 	content := reviewEntryContent(e)
 	text := strings.Join(content.lines, "\n")
-	if r.contentChanged(text, content) {
+	if r.contentChanged(e.key, text, content) {
+		r.entryKey = e.key
 		r.text, r.lines = text, content.lines
-		r.rawImage, r.kittyUpload, r.itermSeq = content.rawImage, content.kittyUpload, content.itermSeq
-		clear(r.wrapped)
+		r.rawImage, r.kittyUpload, r.kittyID, r.kittyGen, r.itermSeq = content.rawImage, content.kittyUpload, content.kittyID, content.kittyGen, content.itermSeq
+		r.resetWrapCache()
 		r.markItermDirty()
 	}
 	if content.rawImage && e.diagram != nil {
@@ -152,9 +172,15 @@ func (m *model) syncReviewEntry(e entry) {
 	}
 }
 
-func (r *reviewState) contentChanged(text string, content reviewContent) bool {
-	return r.lines == nil || text != r.text || r.rawImage != content.rawImage ||
-		r.kittyUpload != content.kittyUpload || r.itermSeq != content.itermSeq
+func (r *reviewState) contentChanged(key, text string, content reviewContent) bool {
+	return r.lines == nil || key != r.entryKey || text != r.text || r.rawImage != content.rawImage ||
+		r.kittyUpload != content.kittyUpload || r.kittyID != content.kittyID || r.kittyGen != content.kittyGen || r.itermSeq != content.itermSeq
+}
+
+func (r *reviewState) resetWrapCache() {
+	clear(r.wrapped)
+	r.wrapOrder = r.wrapOrder[:0]
+	r.wrapKey = r.entryKey
 }
 
 func reviewEntryContent(e entry) reviewContent {
@@ -168,6 +194,8 @@ func reviewEntryContent(e entry) reviewContent {
 				lines:       lines,
 				rawImage:    true,
 				kittyUpload: e.diagram.kittyUpload,
+				kittyID:     e.diagram.kittyID,
+				kittyGen:    e.diagram.kittyGen,
 				itermSeq:    e.diagram.itermSeq,
 			}
 		}
@@ -185,12 +213,20 @@ func (m *model) takeReviewImage() tea.Cmd {
 		return nil
 	}
 	r := m.review
-	if !r.itermDirty || !r.rawImage || r.itermSeq == "" {
-		return nil
+	var cmds []tea.Cmd
+	if r.rawImage && r.kittyUpload != "" {
+		key := kittyUploadKey{id: r.kittyID, gen: r.kittyGen}
+		if !m.hasKittyUpload(key) {
+			m.recordKittyUpload(key)
+			cmds = append(cmds, tea.Raw(r.kittyUpload))
+		}
 	}
-	r.itermDirty = false
-	gen := r.itermGen
-	return tea.Tick(settleDelay, func(time.Time) tea.Msg { return reviewImageMsg{gen: gen} })
+	if r.itermDirty && r.rawImage && r.itermSeq != "" {
+		r.itermDirty = false
+		gen := r.itermGen
+		cmds = append(cmds, tea.Tick(settleDelay, func(time.Time) tea.Msg { return reviewImageMsg{gen: gen} }))
+	}
+	return tea.Batch(cmds...)
 }
 
 func (m *model) emitReviewImage(msg reviewImageMsg) tea.Cmd {
@@ -250,15 +286,22 @@ func (r *reviewState) rowsAt(s *screenState, line int) []string {
 	if r.rawImage {
 		return []string{r.lines[line]}
 	}
-	if r.wrapped == nil || len(r.wrapped) >= reviewWrapLines || r.wrapWidth != r.width || r.wrapMethod != s.method {
+	if r.wrapped == nil || r.wrapKey != r.entryKey || r.wrapWidth != r.width || r.wrapMethod != s.method {
 		r.wrapped = make(map[int][]string, reviewWrapLines)
-		r.wrapWidth, r.wrapMethod = r.width, s.method
+		r.wrapOrder = make([]int, 0, reviewWrapLines)
+		r.wrapKey, r.wrapWidth, r.wrapMethod = r.entryKey, r.width, s.method
 	}
-	rows, ok := r.wrapped[line]
-	if !ok {
-		rows = s.wrap(r.lines[line], r.width)
-		r.wrapped[line] = rows
+	if rows, ok := r.wrapped[line]; ok {
+		return rows
 	}
+	if len(r.wrapOrder) >= reviewWrapLines {
+		delete(r.wrapped, r.wrapOrder[0])
+		copy(r.wrapOrder, r.wrapOrder[1:])
+		r.wrapOrder = r.wrapOrder[:len(r.wrapOrder)-1]
+	}
+	rows := s.wrap(r.lines[line], r.width)
+	r.wrapped[line] = rows
+	r.wrapOrder = append(r.wrapOrder, line)
 	return rows
 }
 
@@ -358,11 +401,7 @@ func (m *model) reviewView() string {
 		}
 		rows = append(rows, m.screen.emit(m.screen.theme.paint(roleDim, alignFooterMeta(&m.screen, footer, pos, width))))
 	}
-	content := strings.Join(rows, "\n")
-	if r.rawImage && r.kittyUpload != "" {
-		return content + r.kittyUpload
-	}
-	return content
+	return strings.Join(rows, "\n")
 }
 
 func (m *model) reviewHeader(current entry, pos, total int) string {

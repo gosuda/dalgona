@@ -84,7 +84,7 @@ When the connection of `dal` ends, the TUI MUST enter `disconnected` and show `c
 
 The status band is one row of fixed fields at the bottom of the dock.
 
-The band MUST show these items in this order: `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `cost`, `context`, and `mark`. The left group holds `model` through `queue`. The right group holds `cost`, `context`, and `mark`.
+The band MUST show these items in this order: `model`, `effort`, `approval`, `sandbox`, `folder`, `queue`, `status`, `cost`, `context`, and `mark`. The left group holds `model` through `status`. The right group holds `cost`, `context`, and `mark`.
 
 - `model` shows the model name as text. The client MUST NOT hide it.
 - `effort` shows one glyph for the effort rank. It is hidden when the model has fewer than two effort levels.
@@ -92,6 +92,7 @@ The band MUST show these items in this order: `model`, `effort`, `approval`, `sa
 - `sandbox` shows one glyph for `workspace-write` or `off`. When the harness sandbox is unavailable, the server reports `dangerFullAccess`, and the client MUST show the `off` glyph.
 - `folder` shows the folder name, cut to 16 cells with `...`.
 - `queue` shows `+` and the count of queued follow-ups. It is shown only when a follow-up is queued.
+- `status` shows plain state words paired with the candy state: `Ready`, `High context · 85%+`, `Stuck · <n> fails`, or `Verified`. The client MUST NOT hide it.
 - `cost` shows the thread cost in US dollars, with no glyph. It is shown only when `tokenUsage.costUsdMicros` is present.
 - `context` shows the percent of the context window in use. In `nerd` mode, a moon gauge comes before the percent.
 - `mark` shows the product name.
@@ -112,7 +113,7 @@ A `thread/resume` request MUST supersede an earlier `thread/fork` request.
 A superseded `thread/start` or `thread/fork` result or error MUST NOT change the client.
 If the buffer exceeds its limit, the resume MUST fail and keep the current thread.
 
-The setting `status_hide` lists items to hide. Its default is empty. The client MUST NOT hide `model`.
+The setting `status_hide` lists items to hide. Its default is empty. The client MUST NOT hide `model` or `status`.
 
 The percent of `context` MUST keep four cells, and the count of `queue` MUST keep three cells. The text of `cost` MUST keep seven cells, aligned to the right. A changed value MUST NOT move any other item.
 
@@ -122,7 +123,7 @@ The next provider usage report MUST replace the estimate.
 
 The client MUST round the cost to whole cents, half up, before it picks the form of the text. Below 100 dollars, the text MUST read `$<d>.<cc>`. From 100 dollars to below 10000 dollars, it MUST read `$<whole>`. From 10000 dollars, it MUST read `$9999+`. A partial cost MUST add `+` to the first two forms.
 
-When the row is too narrow, the client MUST drop whole items in this order: `folder`, `queue`, `cost`, `effort`, and `mark`. It MUST NOT drop `model`, `context`, `approval`, or `sandbox`, except as the `machine` rule below states. When those still do not fit, it MUST cut the `model` text with `...`. The `machine` item of [Machines](#machines) outranks every other item. When the row still does not fit after that cut, the client MUST show the `machine` item alone, cut to the row.
+When the row is too narrow, the client MUST drop whole items in this order: `status`, `folder`, `queue`, `cost`, `effort`, and `mark`. It MUST NOT drop `model`, `context`, `approval`, or `sandbox`, except as the `machine` rule below states. When those still do not fit, it MUST cut the `model` text with `...`. The `machine` item of [Machines](#machines) outranks every other item. When the row still does not fit after that cut, the client MUST show the `machine` item alone, cut to the row.
 
 ## Machines
 
@@ -183,7 +184,7 @@ The dock MUST keep its height. Only a key press, a paste, the opening or closing
 
 The dock MUST have at most the window height minus one rows. The client MUST show no dock row in a window of fewer than two rows.
 
-The composer MUST show at most six rows, or one row while a panel is open. With no panel open, the composer MUST also show at most the window height minus three rows, and at least one row. Thus the live row and the status band keep their rows from window height 4. A panel MUST have a fixed height for its kind, capped at the window height minus four rows. That cap MUST NOT leave the approval panel or the question card fewer than three rows from window height 5. At window height 4, each MUST have two rows.
+The composer MUST show at most six rows, or one row while a modal panel is open. While a `/` or `@` popup is open, the composer MUST preserve multiline rows up to the dock height budget minus the popup rows. With no panel open, the composer MUST also show at most the window height minus three rows, and at least one row. Thus the live row and the status band keep their rows from window height 4. A panel MUST have a fixed height for its kind, capped at the window height minus four rows. That cap MUST NOT leave the approval panel or the question card fewer than three rows from window height 5. At window height 4, each MUST have two rows.
 
 When the dock is too tall, the client MUST drop the hairline first, then the status band, then the live row. The input line MUST NOT drop.
 
@@ -192,6 +193,8 @@ Every dock row MUST be at most the window width minus one cell. In a window of o
 After a geometry change settles, the client MUST request the terminal cursor position.
 A valid reply MUST place the dock at the physical bottom with relative cursor moves and line erases.
 That placement MUST erase each dock row before it repaints that row.
+Dock relocation MUST wrap output in DEC synchronized updates (`?2026`) and disable autowrap (`?7l`) until restoration (`?7h`).
+When `TMUX` is set, terminal writes MUST chunk segments at 16 KiB.
 The client MUST NOT print blank history rows to place the dock.
 A stale reply or a changed frame MUST NOT move the dock.
 While a turn is live, a dock that shrinks MUST stay where it stands.
@@ -211,7 +214,7 @@ The dock can then return to the bottom after the window had one row.
 After a committed print, the client MUST reject row-one reports before column 17 and request the position again.
 After the client rejects a reply that is not a row-one report, it MUST wait one second before it requests the position again.
 A geometry change or a committed print MUST end that wait.
-After a committed print, the client MUST return the terminal cursor to the caret within 100 ms.
+After a committed print, the client MUST hide the terminal cursor while landing and return it to the caret within 100 ms.
 A cursor query or dock move in flight MAY delay that return until it ends.
 Modified F3 key events MUST remain available to the composer.
 A relocation MUST finish its output write before the client prints another committed row.
@@ -230,7 +233,7 @@ On a terminal that does not answer, input and output remain available, but physi
 
 A list panel MUST show its title in the first row and its hint in the last row.
 A panel frame MUST use rounded faint rails (`╭─ `, `│`, and `╰─ `).
-A panel width MUST cap at 78 cells and shrink to the window width minus one cell on narrower windows.
+A panel width MUST cap at 78 cells and shrink to the window width minus one cell on narrower windows. Header, body, and footer rows MUST obey that cap.
 A scrollable panel MUST right-align a dim `i/n` position counter on the header row when room permits, adding no row.
 A panel title MUST use sentence case.
 Every panel body row MUST start after the rail and a two-cell marker slot.
@@ -366,6 +369,7 @@ The review MUST close only on `esc`, `q`, `ctrl+o`, a quit key, or a suspend key
 Rows that finish while the review is open MUST wait, and they MUST print after the review closes.
 In a window of three rows or more, the review header MUST show the count of waiting rows. In a window of four rows or more, the footer MUST name the scroll keys and the entry keys. When room permits, the review footer MUST right-align a dim `i/n` line counter without cutting `Esc close`. On a diagram entry, the footer MUST also name `m` for mode cycling.
 Pressing `m` on a diagram entry MUST cycle instantly through available modes in order: box art, inline image when supported, and raw source. Mode cycling MUST NOT change the review header height, body height, or footer height.
+Kitty review diagram uploads MUST emit once per `(kittyID, gen)` through out-of-band `tea.Raw` instead of `View.Content`. Review state and bounded FIFO wrap caches MUST key by stable entry identifier.
 The review MUST have at most the larger of one row and the window height minus one rows. The review MUST keep one body row.
 A window of fewer than four rows MUST drop the review footer. A window of fewer than three rows MUST drop the review header.
 The client MUST keep the last 1000 committed rows for the review and MUST drop the oldest first.
@@ -528,11 +532,13 @@ Before a thread opens, they MUST show the launch directory.
 When the terminal supports an inline image protocol, the client MUST paint the product's trademark logo.
 The mark MUST sit at the lower right of the screen, under text, at reduced opacity.
 The client MUST use the kitty graphics protocol on kitty, ghostty, and WezTerm, and the iTerm2 inline image on iTerm2.
-A `dalgona` session MUST show `assets/brand/dalgona` and a `dal` session MUST show `assets/brand/dal` tinted to the accent colour.
+A `dalgona` session MUST show static three-state candy assets (`intact`, `hairline-crack`, `stamped-clean`) on graphic slots of at least 24 px. Core `dal` MUST retain its one-color moon-and-rabbit mark tinted to the accent colour.
+The candy state MUST switch to `hairline-crack` at 85 percent context or three consecutive failing verification turns. Compaction, `/new`, or a passing verification command MUST heal `hairline-crack`. A verified passing turn MUST show `stamped-clean` until the next turn starts.
 The mark MUST be translucent so text stays readable over it. Kitty MUST draw the mark below text with a negative z index.
 TMUX or STY set selects no logo. A terminal without image support MUST show the product name through the band `mark` item instead.
 Kitty emission MUST hold the cursor with `C=1`, reuse one image id across repaints, and chunk base64 at 4096 bytes.
-The mark MUST preserve the source aspect ratio and MUST repaint at the lower right on every frame.
+The mark MUST preserve the source aspect ratio and anchor at the lower right.
+Brand marks MUST emit out-of-band through `tea.Raw` only when product, state, theme, geometry, print count, or screen epoch changes, at 0 FPS while idle. Graphic marks MUST never render inside `1x1` ASCII cells.
 The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `width` and `height`.
 
 ## Keys and commands
@@ -801,7 +807,7 @@ The rendered text of a Markdown block MUST NOT begin or end with a blank row.
 A rendered Markdown row MUST NOT end with a space.
 One blank row MUST follow the rendered text of each Markdown block.
 With colour on, Markdown MUST use only the text, dim, faint, and accent-text roles. It MUST NOT paint a background.
-A fenced code block MUST print each row after the gutter, as typed. Each code row MUST wrap inside the rest of the row. Opening fence delimiters MUST be faint (dim without colour), info languages MUST be dim, and closing fences MUST be faint.
+An open fenced code block MUST stay in one mutable streaming block until its closing fence or answer end. Finished code blocks MUST remain immutable and print each row after the gutter as typed. Each code row MUST wrap inside the rest of the row. Opening fence delimiters MUST be faint (dim without colour), info languages MUST be dim, and closing fences MUST be faint.
 One blank row MUST follow the closing fence row.
 Every other transcript row MUST also start after the gutter of two cells.
 This applies to item rows, plan rows, group lines, advisor cards, review rows, question entries, notice rows, and diagram cards.
@@ -850,7 +856,7 @@ A renderer that panics MUST count as a failed render.
 The client MUST run at most two diagram workers at a time, of every kind together.
 A render that waits for a worker slot MUST count the wait in its 2 second limit.
 The client MUST cache rendered diagrams by content hash in a bounded LRU cache so repeated renders and review mode switches are instant.
-When the terminal supports Kitty graphics or iTerm2 inline images, the worker MUST also render a PNG via `go-mermaid` or `d2svg` rasterized by `internal/dal/svgrender`.
+When the terminal supports Kitty graphics or iTerm2 inline images, the worker MUST rasterize PNGs at `20x40` HiDPI cell geometry through `internal/dal/svgrender`. Mermaid and D2 renders MUST map strictly to the four active design palettes (`night`, `soft-night`, `day`, `soft-day`) with no purple or mauve fallback.
 Kitty diagram images MUST use Unicode placeholders (`U=1`) with quiet mode (`q=2`) and atomic upload. Their image IDs MUST be `10000` or greater, disjoint from the brand mark ID (`2141`).
 On exit, the client MUST emit Kitty `d=i` deletion commands for every uploaded diagram image ID.
 A source of more than 16384 bytes MUST NOT reach a worker. It MUST print `diagram <kind>: too large to draw · source shown` followed by the source.
@@ -930,7 +936,7 @@ The close of a block that is one line of 4 MiB still occurs in the update loop a
 
 The server finds keywords. The TUI MUST NOT match keywords itself. The rules are in [keywords.md](keywords.md).
 
-Each change to a non-empty draft MUST start one 120 ms timer. The timer MUST NOT join the motion tick chain. A timer that fires after a newer change MUST send nothing. A timer that fires for the newest change MUST send `dalgona/keywords/match` once with the draft. A change that empties the draft MUST send nothing. The TUI MUST NOT send a draft over 64 KiB, which the server refuses under [protocol.md](protocol.md). The request kind MUST be `steer` while a turn runs or awaits approval, and `prompt` otherwise.
+Each change to a non-empty draft MUST start one 120 ms timer. The timer MUST NOT join the motion tick chain. A timer that fires after a newer change MUST send nothing. A timer that fires for the newest change MUST send `dalgona/keywords/match` once with the draft. A change that empties the draft MUST send nothing. Shell input mode MUST skip keyword matching and highlights. The TUI MUST NOT send a draft over 64 KiB, which the server refuses under [protocol.md](protocol.md). The request kind MUST be `steer` while a turn runs or awaits approval, and `prompt` otherwise.
 
 The composer MUST show marks only for the draft that the newest accepted `dalgona/keywords/match` reply matched. A reply MUST be dropped when it is not the newest request or its text differs from the draft.
 

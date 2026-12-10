@@ -241,7 +241,13 @@ func TestPairingFailureNeverShowsTheCode(t *testing.T) {
 			t.Fatalf("the pairing code is shown after a failed pairing:\n%s", text)
 		}
 	}
-	assertContains(t, shown[0], "Could not add machine: pair https://loopback.invalid?code=[redacted]: the server refused [redacted]")
+	flatPanel := strings.Join(strings.Fields(stripANSI(shown[0])), " ")
+	assertContains(t, flatPanel, "Could not add machine: pair https://loopback.invalid?code=[redacted]: the server refused [redacted]")
+	for _, line := range m.active.model.panelLines() {
+		if cells := m.active.model.screen.cells(line); cells > panelRowCells {
+			t.Fatalf("machine panel row exceeds %d cells (%d): %q", panelRowCells, cells, stripANSI(line))
+		}
+	}
 }
 
 func TestDalgonaMachineGoingOfflineNamesTheMachineAndTheCause(t *testing.T) {

@@ -283,9 +283,8 @@ func (s *screenState) appendPanelFooter(lines, preview, actions []string, width 
 	for _, line := range preview {
 		lines = append(lines, s.fit(panelRowPrefix(rowTheme, false)+rowTheme.paint(roleDim, line), width))
 	}
-	actionWidth := terminalWidth(s.width)
 	for i, action := range actions {
-		lines = append(lines, panelFooterLine(s, panelActionPrefix(s, i), action, actionWidth))
+		lines = append(lines, panelFooterLine(s, panelActionPrefix(s, i), action, width))
 	}
 	return lines
 }

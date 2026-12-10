@@ -165,7 +165,7 @@ func (m *model) legendLine(seg segment) string {
 func (m *model) legendIconValue(seg segment) (string, string) {
 	icons := m.iconSet()
 	switch seg.id {
-	case "machine", "model", "mark", "cost":
+	case "machine", "model", "mark", "cost", "status":
 		return "", strings.TrimSpace(seg.text)
 	case "effort":
 		return seg.text, m.thread.effort

@@ -76,8 +76,8 @@ func TestResizeDuringPrintPreservesFrameGuards(t *testing.T) {
 		m.out.printing = true
 		m.out.anchor = &dockAnchor{landing: true}
 		m = rawUpdate(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
-		if m.out.frozen.Cursor == nil || m.out.frozen.Cursor.X != 0 || m.out.frozen.Cursor.Y != 0 {
-			t.Fatalf("caret landing lost on frozen resize: %#v", m.out.frozen.Cursor)
+		if m.out.frozen.Cursor != nil {
+			t.Fatalf("caret landing must stay hidden on frozen resize, got %#v", m.out.frozen.Cursor)
 		}
 	})
 }

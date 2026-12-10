@@ -57,17 +57,16 @@ func TestCodeRowsKeepTheAnswerGutterAndWidth(t *testing.T) {
 	m, _ = drive(t, m, answerDelta("a1", "```go\nfunc f() {\n"+long+"\n}\n```\nafter the code\n"))
 	m, _ = drive(t, m, rawNote("item/completed", `{"threadId":"t1","turnId":"turn-1","item":{"type":"agentMessage","id":"a1","text":""}}`))
 	code := codeEntries(m)
-	if len(code) != 5 {
-		t.Fatalf("code entries = %q, want 5", code)
+	if len(code) != 1 {
+		t.Fatalf("code entries = %q, want 1", code)
 	}
-	for _, rows := range code {
-		assertCodeRows(t, rows, width)
+	rows := code[0]
+	assertCodeRows(t, rows, width)
+	if len(rows) < 7 || !strings.Contains(strings.Join(rows, ""), strings.Repeat("y", 10)) {
+		t.Fatalf("code block rows = %q, want long line wrapped inside the width", rows)
 	}
-	if rows := code[2]; len(rows) < 3 || !strings.Contains(strings.Join(rows, ""), strings.Repeat("y", 10)) {
-		t.Fatalf("long code line rows = %q, want it wrapped inside the width", rows)
-	}
-	if last := code[4]; len(last) != 2 || strings.TrimSpace(ansi.Strip(last[0])) != "```" || last[1] != "" {
-		t.Fatalf("closing fence rows = %q, want the fence and one blank spacer", last)
+	if strings.TrimSpace(ansi.Strip(rows[len(rows)-2])) != "```" || rows[len(rows)-1] != "" {
+		t.Fatalf("closing fence tail = %q, want the fence and one blank spacer", rows[len(rows)-2:])
 	}
 }
 

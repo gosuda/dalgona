@@ -147,6 +147,17 @@ func TestMatchBoundariesAndMasks(t *testing.T) {
 		{name: "indented fence", prompt: "   ```go\nultrathink\n   ```"},
 		{name: "long closing fence", prompt: "````\n```\nultrathink\n```\n````"},
 		{name: "unclosed fence", prompt: "```\nultrathink"},
+		{name: "paste chip", prompt: "[Paste #1 +12 lines ultrathink]"},
+		{name: "paste chip bare", prompt: "[Paste #42] ultrathink", want: []string{"ultrathink"}},
+		{name: "paste chip unclosed", prompt: "[Paste #1 ultrathink", want: []string{"ultrathink"}},
+		{name: "shell chip", prompt: "[Shell #1 exit 0, ultrathink]"},
+		{name: "bang shell chip", prompt: "[!echo ultrathink]"},
+		{name: "double bang shell chip", prompt: "[!!make ultrathink]"},
+		{name: "bang shell line", prompt: "!echo ultrathink"},
+		{name: "double bang shell line", prompt: "!!git commit -m ultrathink"},
+		{name: "indented bang shell line", prompt: "  !go test -run ultrathink"},
+		{name: "prose after bang shell line", prompt: "!echo simplify\nultrathink", want: []string{"ultrathink"}},
+		{name: "midline exclamation stays prose", prompt: "Wait! ultrathink", want: []string{"ultrathink"}},
 		{name: "unmatched inline delimiter", prompt: "`broken\nultrathink", want: []string{"ultrathink"}},
 		{name: "XML section", prompt: "<b>ultrathink</b>"},
 		{name: "nested XML section", prompt: "<b>one <b>ultrathink</b> two</b>"},
@@ -225,7 +236,8 @@ func TestMatchAgainstUnicodeReference(t *testing.T) {
 	table := []keywords.Keyword{{Word: "ultrathink", Enabled: true}}
 	alphabet := []rune(" abcdefghijklmnopqrstuvwxyz0123456789,.:/_\\-()!?é界١🙂")
 	for range 2000 {
-		prose := randomText(rng, alphabet, rng.IntN(25)) + "ultrathink" + randomText(rng, alphabet, rng.IntN(25))
+		prefix := strings.TrimLeft(randomText(rng, alphabet, rng.IntN(25)), " !")
+		prose := prefix + "ultrathink" + randomText(rng, alphabet, rng.IntN(25))
 		prompt := prose
 		for range 4 {
 			prompt = randomMaskedSegment(rng) + "\n" + prompt
@@ -238,22 +250,23 @@ func TestMatchAgainstUnicodeReference(t *testing.T) {
 	}
 }
 
+var maskedTemplates = [][2]string{
+	{"`", "`"},
+	{"``", "``"},
+	{"```text\n", "\n```"},
+	{"~~~\n", "\n~~~"},
+	{"<section>", "</section>"},
+	{"<!-- ", " -->"},
+	{"[Paste #1 +12 lines ", "]"},
+	{"[!", "]"},
+	{"[!!", "]"},
+	{"!!", ""},
+}
+
 func randomMaskedSegment(rng *rand.Rand) string {
 	content := "ultrathink" + randomText(rng, []rune(" abc<~é"), rng.IntN(12))
-	switch rng.IntN(6) {
-	case 0:
-		return "`" + content + "`"
-	case 1:
-		return "``" + content + "``"
-	case 2:
-		return "```text\n" + content + "\n```"
-	case 3:
-		return "~~~\n" + content + "\n~~~"
-	case 4:
-		return "<section>" + content + "</section>"
-	default:
-		return "<!-- " + content + " -->"
-	}
+	pair := maskedTemplates[rng.IntN(len(maskedTemplates))]
+	return pair[0] + content + pair[1]
 }
 
 func keywordWords(table []keywords.Keyword) []string {

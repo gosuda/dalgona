@@ -252,6 +252,9 @@ func (m *model) applyJudged(r judgedReport) {
 	if r.targetID != "" {
 		key += ":" + r.targetID
 	}
+	if r.verdict == "error" || r.verdict == "flagged" {
+		m.thread.turnFailed = true
+	}
 	m.printReview(key, r.verdict, r.summary, r.paths, r.attribution)
 }
 
@@ -334,9 +337,18 @@ func (m *model) applyTurnStarted(params jsontext.Value) error {
 		m.thread.turnStartedAt = m.now()
 	}
 	m.thread.turnSent = false
+	m.resetCandyTurn()
 	m.noticef("")
 	m.setState(stateRunning)
 	return nil
+}
+
+func (m *model) resetCandyTurn() {
+	m.thread.turnHasVerify = false
+	m.thread.turnFailed = false
+	if m.thread.candy == candyStampedClean {
+		m.thread.candy = candyIntact
+	}
 }
 
 func (m *model) trackTurn(threadID, turnID string) {
@@ -401,6 +413,7 @@ func (m *model) applyTurnCompleted(params jsontext.Value) (tea.Cmd, error) {
 	m.thread.turnEffort = nil
 	m.thread.turnRevision++
 	m.recordCompletedTurn(event.Turn)
+	m.recordCandyTurnEnd(event.Turn.ID, event.Turn.Status)
 	m.setState(turnState(event.Turn.Status))
 	notify := m.notify(m.notifyLine(turnWord(event.Turn.Status)))
 	if m.thread.state == stateInterrupted {
@@ -450,6 +463,40 @@ func (m *model) recordCompletedTurn(turn rpc.Turn) {
 		m.thread.lastTurn = m.now().Sub(m.thread.turnStartedAt)
 	}
 	m.thread.turnStartedAt = time.Time{}
+}
+
+func (m *model) recordCandyTurnEnd(turnID, status string) {
+	hasVerify, failed := m.thread.turnHasVerify, m.thread.turnFailed
+	m.thread.turnHasVerify = false
+	m.thread.turnFailed = false
+	if turnID != "" {
+		if m.thread.candyLastTurn == turnID {
+			return
+		}
+		m.thread.candyLastTurn = turnID
+	}
+	switch {
+	case status == "failed" || failed:
+		m.thread.candyFails++
+		m.thread.candy = candyIntact
+	case status != "interrupted" && hasVerify:
+		m.thread.candyFails = 0
+		m.thread.candy = candyStampedClean
+	}
+}
+
+func (m *model) recordCandyItem(item rpc.Item) {
+	switch item.Type {
+	case "commandExecution":
+		m.thread.turnHasVerify = true
+		if item.Status == "failed" || (item.ExitCode != nil && *item.ExitCode != 0) {
+			m.thread.turnFailed = true
+		}
+	case "contextCompaction":
+		m.thread.candyFails = 0
+		m.thread.candy = candyIntact
+		m.thread.compacted = true
+	}
 }
 
 func (m *model) turnDoneCmd(notify tea.Cmd) tea.Cmd {
@@ -505,6 +552,7 @@ func (m *model) applyItemCompleted(completed *itemCompletion) error {
 	}
 	children := live.children
 	item := live.settle(final)
+	m.recordCandyItem(item)
 	m.live.items = slices.DeleteFunc(m.live.items, func(candidate liveItem) bool { return candidate.ID == item.ID })
 	m.rebuildLiveIndex()
 	key := itemKey(event.ThreadID, event.TurnID, item.ID)
@@ -687,6 +735,7 @@ func (m *model) applyError(params jsontext.Value) error {
 	m.flushGroup()
 	m.endLiveItems(event.ThreadID)
 	m.live.plan = nil
+	m.recordCandyTurnEnd(cmp.Or(event.TurnID, m.thread.turnID), "failed")
 	m.setState(stateFailed)
 	m.errorf("error: %s; retry the turn, %s, or /new", event.Error.Message, m.resumeHint())
 	return nil
@@ -722,6 +771,12 @@ func (m *model) setThread(id string) {
 	m.forgetUnshownPatches()
 	m.thread.effort = ""
 	m.thread.usage = rpc.ThreadTokenUsage{}
+	m.thread.candy = candyIntact
+	m.thread.candyFails = 0
+	m.thread.candyLastTurn = ""
+	m.thread.turnHasVerify = false
+	m.thread.turnFailed = false
+	m.thread.compacted = false
 	m.setState(stateIdle)
 	m.noticeRetry = false
 	m.clearHint()
@@ -736,6 +791,7 @@ func (m *model) applyTokenUsage(params jsontext.Value) error {
 		return nil
 	}
 	m.thread.usage = event.TokenUsage
+	m.thread.compacted = false
 	return nil
 }
 

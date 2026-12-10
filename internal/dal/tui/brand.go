@@ -16,6 +16,37 @@ var dalPNG []byte
 //go:embed brand/dalgona.png
 var dalgonaPNG []byte
 
+//go:embed brand/dalgona-hairline-crack.png
+var dalgonaHairlineCrackPNG []byte
+
+//go:embed brand/dalgona-stamped-clean.png
+var dalgonaStampedCleanPNG []byte
+
+type candyState uint8
+
+const (
+	candyIntact candyState = iota
+	candyHairlineCrack
+	candyStampedClean
+)
+
+const (
+	candyFailLimit      = 3
+	candyHighContextPct = 85
+)
+
+func (s candyState) String() string {
+	switch s {
+	case candyIntact:
+		return "intact"
+	case candyHairlineCrack:
+		return "hairline-crack"
+	case candyStampedClean:
+		return "stamped-clean"
+	}
+	return "intact"
+}
+
 func detectImageProto(getenv func(string) string) string {
 	term := getenv("TERM")
 	if term == "" || term == "dumb" || getenv("TMUX") != "" || getenv("STY") != "" {
@@ -36,6 +67,10 @@ func kittyTerminal(getenv func(string) string, term string) bool {
 }
 
 func brandPNG(product string, t theme) []byte {
+	return brandCandyPNG(product, candyIntact, t)
+}
+
+func brandCandyPNG(product string, state candyState, t theme) []byte {
 	switch product {
 	case "dal":
 		if tinted, err := tintPNG(dalPNG, paletteHex(t, roleAccentText)); err == nil {
@@ -43,9 +78,21 @@ func brandPNG(product string, t theme) []byte {
 		}
 		return dalPNG
 	case "dalgona":
-		return dalgonaPNG
+		return dalgonaStatePNG(state)
 	}
 	return nil
+}
+
+func dalgonaStatePNG(state candyState) []byte {
+	switch state {
+	case candyIntact:
+		return dalgonaPNG
+	case candyHairlineCrack:
+		return dalgonaHairlineCrackPNG
+	case candyStampedClean:
+		return dalgonaStampedCleanPNG
+	}
+	return dalgonaPNG
 }
 
 func tintPNG(src []byte, hex string) ([]byte, error) {

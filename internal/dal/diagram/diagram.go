@@ -56,12 +56,20 @@ const (
 	ProtoIterm ImageProto = "iterm"
 )
 
+const (
+	PaletteNight     = "night"
+	PaletteSoftNight = "soft-night"
+	PaletteDay       = "day"
+	PaletteSoftDay   = "soft-day"
+)
+
 type Request struct {
 	Kind      Kind
 	Source    string
 	MaxCols   int
 	MaxRows   int
 	Dark      bool
+	Palette   string
 	Proto     ImageProto
 	WantImage bool
 }
@@ -84,8 +92,26 @@ func (r Request) normalized() Request {
 	if r.MaxRows <= 0 {
 		r.MaxRows = DefaultMaxRows
 	}
+	r.Palette, r.Dark = normalizePalette(r.Palette, r.Dark)
 	if r.Proto == ProtoNone {
 		r.WantImage = false
 	}
 	return r
+}
+
+func normalizePalette(name string, dark bool) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case PaletteNight:
+		return PaletteNight, true
+	case PaletteSoftNight:
+		return PaletteSoftNight, true
+	case PaletteDay:
+		return PaletteDay, false
+	case PaletteSoftDay:
+		return PaletteSoftDay, false
+	}
+	if dark {
+		return PaletteNight, true
+	}
+	return PaletteDay, false
 }

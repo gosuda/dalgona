@@ -121,17 +121,46 @@ func trimPadding(row string) string {
 }
 
 func (m *model) renderBlock(b block) []string {
-	switch {
-	case !b.code:
+	if !b.code {
 		return append(textLines(m.renderMarkdown(b.text)), "")
-	case b.fence == fenceNone && b.text == "":
-		return []string{""}
-	case b.fence == fenceNone:
-		return m.codeRows(b.text, nil)
-	case b.fence == fenceOpen:
-		return m.openFenceRows(b.text)
 	}
-	return append(m.codeRows(b.text, m.subtleText), "")
+	switch b.fence {
+	case fenceBlock:
+		return m.renderFencedBlock(b.text, true)
+	case fenceOpen:
+		if strings.ContainsRune(b.text, '\n') {
+			return m.renderFencedBlock(b.text, false)
+		}
+		return m.openFenceRows(b.text)
+	case fenceClose:
+		return append(m.codeRows(b.text, m.subtleText), "")
+	case fenceNone:
+		if b.text == "" {
+			return []string{""}
+		}
+		return m.codeRows(b.text, nil)
+	}
+	return nil
+}
+
+func (m *model) renderFencedBlock(text string, closed bool) []string {
+	lines := strings.Split(text, "\n")
+	out := m.openFenceRows(lines[0])
+	bodyEnd := len(lines)
+	if closed && len(lines) > 1 {
+		bodyEnd--
+	}
+	for _, line := range lines[1:bodyEnd] {
+		if line == "" {
+			out = append(out, "")
+		} else {
+			out = append(out, m.codeRows(line, nil)...)
+		}
+	}
+	if closed && len(lines) > 1 {
+		out = append(out, m.codeRows(lines[len(lines)-1], m.subtleText)...)
+	}
+	return append(out, "")
 }
 
 func (m *model) commitMarkdown(key string, b block) {

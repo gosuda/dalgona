@@ -83,6 +83,9 @@ func (m *model) caretLanded(msg dockLandedMsg) tea.Cmd {
 		return m.landCaret()
 	}
 	anchor.landing = false
+	if anchor.needed {
+		return m.armSettle()
+	}
 	return nil
 }
 
@@ -133,7 +136,7 @@ func (m *model) anchorDock() tea.Cmd {
 }
 
 func (m *model) dockBusy() bool {
-	return m.out.printing || m.out.settling || m.review != nil || m.leaving
+	return m.out.printing || m.out.settling || m.caretLanding() || m.review != nil || m.leaving
 }
 
 func (m *model) dockBlocked(anchor *dockAnchor) bool {
@@ -236,6 +239,8 @@ func (m *model) moveExpired(msg dockMoveTimeoutMsg) {
 
 func relocateDock(content string, position dockPosition, distance int) string {
 	var output strings.Builder
+	output.WriteString(ansi.SetModeSynchronizedOutput)
+	output.WriteString(ansi.ResetModeAutoWrap)
 	output.WriteString(ansi.HideCursor)
 	output.WriteByte('\r')
 	if position.row > 0 {
@@ -257,5 +262,7 @@ func relocateDock(content string, position dockPosition, distance int) string {
 		output.WriteString(ansi.CursorForward(position.column))
 	}
 	output.WriteString(ansi.ShowCursor)
+	output.WriteString(ansi.SetModeAutoWrap)
+	output.WriteString(ansi.ResetModeSynchronizedOutput)
 	return output.String()
 }

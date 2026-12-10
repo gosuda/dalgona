@@ -424,7 +424,7 @@ func (p *machinePanel) view(screen *screenState) panelView {
 	}
 	actions := []string{"↑/↓ choose · Enter select · C connect · D disconnect", "A add SSH · P pair device · Esc close"}
 	if p.err != "" {
-		actions = append(screen.wrap(p.err, max(1, terminalWidth(screen.width)-3)), actions...)
+		actions = append(screen.wrap(p.err, max(1, panelRowWidth(screen)-3)), actions...)
 	}
 	return panelView{kind: "machines", layout: panelSettings, title: "Machines", body: p.rows, actions: actions, cursor: p.cursor}
 }

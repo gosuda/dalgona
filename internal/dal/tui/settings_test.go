@@ -534,3 +534,31 @@ func TestSettingsDetailShowsTheIconLegendOnlyOnIcons(t *testing.T) {
 		t.Fatalf("row %s shows detail %q, want none", m.focusedRow().key, m.settingsDetail())
 	}
 }
+
+func TestSettingsStatusItemsMatchConfigContract(t *testing.T) {
+	t.Parallel()
+	wantIDs := []string{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark"}
+	if !slices.Equal(statusItemIDs, wantIDs) {
+		t.Fatalf("statusItemIDs = %q, want %q", statusItemIDs, wantIDs)
+	}
+	caller := new(fakeCaller)
+	m := openSettingsPanel(t, newTestModel(caller, Options{}), "auto")
+	for range 4 {
+		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	for range len(statusItemIDs) {
+		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeySpace}, tea.KeyPressMsg{Code: tea.KeyRight})
+	}
+	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	runPickCommand(t, m, command)
+	edits := batchEdits(caller)
+	if len(edits) != 1 || edits[0].KeyPath != "statusHide" || !reflect.DeepEqual(edits[0].Value, wantIDs) {
+		t.Fatalf("statusHide batch edits = %#v, want %q", edits, wantIDs)
+	}
+	bm := bandModel("/work/ws")
+	bm.screen.width = 120
+	bm, _ = drive(t, bm, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "statusHide", Value: []any{"status", "mark"}}}}})
+	if row := bandRowOf(bm); !strings.Contains(row, "Ready") {
+		t.Fatalf("status word was hidden by statusHide: %q", row)
+	}
+}

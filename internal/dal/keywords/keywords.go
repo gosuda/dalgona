@@ -200,6 +200,7 @@ type fenceMark struct {
 func mask(input []rune) []rune {
 	hidden := make([]bool, len(input))
 	maskFences(input, hidden)
+	maskShellLines(input, hidden)
 	maskInlineAndTags(input, hidden)
 	out := slices.Clone(input)
 	for i, hide := range hidden {
@@ -208,6 +209,24 @@ func mask(input []rune) []rune {
 		}
 	}
 	return out
+}
+
+func maskShellLines(input []rune, hidden []bool) {
+	for start := 0; start < len(input); {
+		end := lineEnd(input, start)
+		if !hidden[start] && isShellLine(input[start:end]) {
+			blank(hidden, start, end)
+		}
+		start = end + 1
+	}
+}
+
+func isShellLine(line []rune) bool {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	return i < len(line) && line[i] == '!'
 }
 
 func maskFences(input []rune, hidden []bool) {
@@ -299,10 +318,95 @@ func maskInlineAndTags(input []rune, hidden []bool) {
 			i = maskInlineAt(input, hidden, i)
 		case '<':
 			i = maskTagAt(input, hidden, i)
+		case '[':
+			i = maskChipAt(input, hidden, i)
 		default:
 			i++
 		}
 	}
+}
+
+func maskChipAt(input []rune, hidden []bool, start int) int {
+	end := chipEnd(input, start)
+	if end < 0 {
+		return start + 1
+	}
+	blank(hidden, start, end)
+	return end
+}
+
+func chipEnd(input []rune, start int) int {
+	if end := numberedChipEnd(input, start, "[Paste #"); end >= 0 {
+		return end
+	}
+	if end := numberedChipEnd(input, start, "[Shell #"); end >= 0 {
+		return end
+	}
+	return shellChipEnd(input, start)
+}
+
+func numberedChipEnd(input []rune, start int, prefix string) int {
+	if !hasRunePrefix(input[start:], prefix) {
+		return -1
+	}
+	digits := start + len(prefix)
+	i := digitRunEnd(input, digits)
+	if i == digits || i >= len(input) {
+		return -1
+	}
+	if input[i] == ']' {
+		return i + 1
+	}
+	if input[i] != ' ' && input[i] != '\t' {
+		return -1
+	}
+	return findSameLineClose(input, i+1)
+}
+
+func digitRunEnd(input []rune, start int) int {
+	i := start
+	for i < len(input) && input[i] >= '0' && input[i] <= '9' {
+		i++
+	}
+	return i
+}
+
+func shellChipEnd(input []rune, start int) int {
+	if start+2 >= len(input) || input[start] != '[' || input[start+1] != '!' {
+		return -1
+	}
+	body := start + 2
+	if body < len(input) && input[body] == '!' {
+		body++
+	}
+	if body >= len(input) || input[body] == ']' || input[body] == '\n' {
+		return -1
+	}
+	return findSameLineClose(input, body)
+}
+
+func hasRunePrefix(input []rune, prefix string) bool {
+	if len(input) < len(prefix) {
+		return false
+	}
+	for i := range len(prefix) {
+		if input[i] != rune(prefix[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func findSameLineClose(input []rune, start int) int {
+	for i := start; i < len(input); i++ {
+		if input[i] == '\n' {
+			return -1
+		}
+		if input[i] == ']' {
+			return i + 1
+		}
+	}
+	return -1
 }
 
 func maskInlineAt(input []rune, hidden []bool, start int) int {

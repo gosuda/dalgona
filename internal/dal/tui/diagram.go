@@ -54,6 +54,7 @@ type diagramEntry struct {
 	kittyUpload string
 	itermSeq    string
 	kittyID     uint32
+	kittyGen    uint64
 	imageProto  diagram.ImageProto
 	sourceLines []string
 	mode        diagramMode
@@ -182,7 +183,8 @@ func (m *model) commitDiagram(key string, b block) {
 func (m *model) diagramRequest(b block) diagram.Request {
 	maxCols := max(20, terminalWidth(m.screen.width)-len(rowGutter))
 	maxRows := reviewBodyRows(max(12, m.screen.height))
-	dark := !m.screen.hasDark || m.screen.dark
+	themeName := m.screen.dockTheme().name
+	dark := themeName == themeNight || themeName == themeSoftNight
 	proto := diagram.ImageProto(m.screen.imgProto)
 	return diagram.Request{
 		Kind:      diagram.Kind(b.diagram),
@@ -190,6 +192,7 @@ func (m *model) diagramRequest(b block) diagram.Request {
 		MaxCols:   maxCols,
 		MaxRows:   maxRows,
 		Dark:      dark,
+		Palette:   string(themeName),
 		Proto:     proto,
 		WantImage: proto != diagram.ProtoNone,
 	}
@@ -271,6 +274,10 @@ func (m *model) applyRendered(msg renderedMsg) {
 	}
 	m.out.held[i] = heldCommit{lines: msg.lines}
 	if j := slices.IndexFunc(m.out.entries, func(e entry) bool { return e.key == msg.key }); j >= 0 {
+		if msg.diagram != nil && msg.diagram.kittyUpload != "" {
+			m.out.kittyGen++
+			msg.diagram.kittyGen = m.out.kittyGen
+		}
 		updated := newEntry(msg.key, msg.lines)
 		updated.diagram = msg.diagram
 		m.out.entries[j] = updated
@@ -301,7 +308,20 @@ func (m *model) trackKittyID(id uint32) {
 	m.out.kittyIDs = append(m.out.kittyIDs, id)
 }
 
+func (m *model) hasKittyUpload(key kittyUploadKey) bool {
+	_, ok := m.out.kittyUploaded[key]
+	return ok
+}
+
+func (m *model) recordKittyUpload(key kittyUploadKey) {
+	if m.out.kittyUploaded == nil {
+		m.out.kittyUploaded = make(map[kittyUploadKey]struct{})
+	}
+	m.out.kittyUploaded[key] = struct{}{}
+}
+
 func (m *model) kittyCleanupSequence() string {
+	clear(m.out.kittyUploaded)
 	if len(m.out.kittyIDs) == 0 {
 		return ""
 	}

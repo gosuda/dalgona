@@ -155,7 +155,7 @@ func (r *Renderer) runSubprocess(ctx context.Context, req Request, kittyID uint3
 	}
 	payload, err := encodeWireRequest(wireRequest{
 		Kind: string(req.Kind), Source: req.Source, MaxCols: req.MaxCols, MaxRows: req.MaxRows,
-		Dark: req.Dark, Proto: string(req.Proto), WantImage: req.WantImage, KittyID: kittyID,
+		Dark: req.Dark, Palette: req.Palette, Proto: string(req.Proto), WantImage: req.WantImage, KittyID: kittyID,
 	})
 	if err != nil {
 		return Result{}, err
@@ -243,6 +243,7 @@ func renderSafely(wreq wireRequest) (res Result) {
 		MaxCols:   wreq.MaxCols,
 		MaxRows:   wreq.MaxRows,
 		Dark:      wreq.Dark,
+		Palette:   wreq.Palette,
 		Proto:     ImageProto(wreq.Proto),
 		WantImage: wreq.WantImage,
 	}.normalized()

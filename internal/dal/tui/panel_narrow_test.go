@@ -209,3 +209,21 @@ func TestResponsivePanelWidthCapAcrossViewports(t *testing.T) {
 		})
 	}
 }
+
+func TestPanelFooterCappedAt78CellsOnWideViewports(t *testing.T) {
+	t.Parallel()
+	s := screenState{width: 120, height: 36, color: true, theme: newTheme(themeNight, true)}
+	longAction := strings.Repeat("action-hint ", 12)
+	lines := framePanel(&s, panelView{
+		kind:    "confirm",
+		layout:  panelConfirm,
+		title:   "Confirm",
+		body:    []string{"body line"},
+		actions: []string{longAction},
+		cursor:  -1,
+	}, 6)
+	footer := stripANSI(lines[len(lines)-1])
+	if got := s.cells(footer); got > panelRowCells {
+		t.Fatalf("panel footer has %d cells on 120-col viewport, want at most %d: %q", got, panelRowCells, footer)
+	}
+}

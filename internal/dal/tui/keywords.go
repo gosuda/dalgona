@@ -58,7 +58,7 @@ func (m *model) matchKind() string {
 
 func (m *model) matchKeywords() tea.Cmd {
 	m.matchSeq++
-	if len(m.input.composer.text) == 0 {
+	if m.input.mode == inputShell || len(m.input.composer.text) == 0 {
 		m.input.marks, m.input.marksFor = nil, ""
 		return nil
 	}

@@ -40,6 +40,13 @@ func TestSpansBoundariesAndMasking(t *testing.T) {
 		{name: "after code", prompt: "`code` ultrathink", want: true},
 		{name: "unicode before", prompt: "éultrathink"},
 		{name: "unicode separated", prompt: "é ultrathink", want: true},
+		{name: "paste chip", prompt: "[Paste #1 +12 lines ultrathink]"},
+		{name: "after paste chip", prompt: "[Paste #1 +12 lines] ultrathink", want: true},
+		{name: "shell chip bang", prompt: "[!echo ultrathink]"},
+		{name: "shell chip double bang", prompt: "[!!make ultrathink]"},
+		{name: "shell line bang", prompt: "!echo ultrathink"},
+		{name: "shell line double bang", prompt: "!!make ultrathink"},
+		{name: "after shell line", prompt: "!echo ultrathink\nultrathink", want: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -49,6 +56,19 @@ func TestSpansBoundariesAndMasking(t *testing.T) {
 				t.Errorf("Spans(%q) matched = %v, want %v", test.prompt, got, test.want)
 			}
 		})
+	}
+}
+
+func TestSpansPreserveByteOffsetsAfterMaskedChipsAndShellLines(t *testing.T) {
+	t.Parallel()
+	table := []Keyword{{Word: "ultrathink"}, {Word: "decide"}}
+	prompt := "!echo 한글 ultrathink\n[Paste #2 +4 lines 한글 decide] [!cmd ultrathink] ultrathink and decide"
+	got := Spans(prompt, table)
+	if len(got) != 2 {
+		t.Fatalf("Spans = %+v, want 2 spans", got)
+	}
+	if prompt[got[0].Start:got[0].End] != "ultrathink" || prompt[got[1].Start:got[1].End] != "decide" {
+		t.Fatalf("byte offsets sliced %q and %q", prompt[got[0].Start:got[0].End], prompt[got[1].Start:got[1].End])
 	}
 }
 

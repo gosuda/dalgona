@@ -18,6 +18,7 @@ type wireRequest struct {
 	MaxCols   int
 	MaxRows   int
 	Dark      bool
+	Palette   string
 	Proto     string
 	WantImage bool
 	KittyID   uint32
@@ -63,6 +64,7 @@ func encodeWireRequest(req wireRequest) ([]byte, error) {
 		func() error { return writeIntField(enc, "maxCols", int64(req.MaxCols)) },
 		func() error { return writeIntField(enc, "maxRows", int64(req.MaxRows)) },
 		func() error { return writeBoolField(enc, "dark", req.Dark) },
+		func() error { return writeStringField(enc, "palette", req.Palette) },
 		func() error { return writeStringField(enc, "proto", req.Proto) },
 		func() error { return writeBoolField(enc, "wantImage", req.WantImage) },
 		func() error { return writeUintField(enc, "kittyId", uint64(req.KittyID)) },
@@ -107,8 +109,17 @@ func assignRequestField(dec *jsontext.Decoder, key string, req *wireRequest) err
 		return readInt(dec, &req.MaxCols)
 	case "maxRows":
 		return readInt(dec, &req.MaxRows)
+	default:
+		return assignRequestMeta(dec, key, req)
+	}
+}
+
+func assignRequestMeta(dec *jsontext.Decoder, key string, req *wireRequest) error {
+	switch key {
 	case "dark":
 		return readBool(dec, &req.Dark)
+	case "palette":
+		return readString(dec, &req.Palette)
 	case "proto":
 		return readString(dec, &req.Proto)
 	case "wantImage":

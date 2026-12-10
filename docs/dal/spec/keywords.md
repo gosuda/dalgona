@@ -41,6 +41,8 @@ The matcher MUST hide non-prose regions without changing rune positions. It MUST
 - Inline code spans delimited by equal-length backtick runs. An unmatched run MUST remain literal text.
 - XML and HTML comments, tags, and balanced element sections. Tag names MUST match without case sensitivity. Quoted `>` characters MUST NOT close a tag. An unclosed element MUST hide only its opening tag. An unclosed comment MUST hide the rest of the prompt.
 - If another `<` appears before the tag ends, the first `<` MUST stay plain text.
+- Attachment and shell chips delimited by `[Paste #<n>...]`, `[Shell #<n>...]`, `[!<cmd>]`, and `[!!<cmd>]` on one line. An unclosed chip MUST remain plain text.
+- Shell command lines that start with `!` or `!!` after optional leading spaces or tabs. A `!` later on a line MUST remain plain text.
 
 `Match` MUST NOT return a keyword when a required tool is absent. `Match` MUST return each matching keyword at most once. Results MUST follow table order.
 

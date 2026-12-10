@@ -77,9 +77,10 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	suspend := m.finishSuspend()
 	renders := m.takeRenderCommands()
 	reviewImage := m.takeReviewImage()
+	markOverlay := m.takeMarkOverlay()
 	watchdog := m.watchOutputProgress()
 	m.recordUpdateTiming(entered)
-	return m, tea.Batch(command, tick, arm, settle, printCommand, anchor, quit, suspend, renders, reviewImage, watchdog)
+	return m, tea.Batch(command, tick, arm, settle, printCommand, anchor, quit, suspend, renders, reviewImage, markOverlay, watchdog)
 }
 
 func (m *model) reduce(msg tea.Msg) tea.Cmd {
@@ -190,6 +191,7 @@ func (m *model) updateFrame(msg tea.Msg) bool {
 		}
 	case tea.ResumeMsg:
 		m.leaving = false
+		m.out.markEpoch++
 	default:
 		return false
 	}
@@ -642,9 +644,9 @@ func (m model) liveFrame() tea.View {
 	default:
 		view := m.dockView()
 		if m.caretLanding() {
-			view.Cursor.X, view.Cursor.Y = 0, 0
+			view.Cursor = nil
 		}
-		view.Content = guardInlineOutput(m.screen.emit(view.Content)) + m.markOverlay()
+		view.Content = guardInlineOutput(m.screen.emit(view.Content))
 		return view
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 const (
@@ -29,26 +31,75 @@ var (
 
 type markKey struct {
 	proto, product, accent string
+	state                  candyState
 	width, height          int
 }
 
-func (m model) markOverlay() string {
+type markEmitKey struct {
+	key    markKey
+	prints uint64
+	epoch  uint64
+}
+
+func (m model) currentMarkKey() markKey {
 	proto := m.screen.imgProto
 	if proto != "kitty" && proto != "iterm" {
-		return ""
+		return markKey{}
+	}
+	state := candyIntact
+	if m.conn.product == "dalgona" {
+		state = m.candyState()
 	}
 	t := m.screen.dockTheme()
-	key := markKey{proto: proto, product: m.conn.product, accent: paletteHex(t, roleAccentText), width: m.screen.width, height: m.screen.height}
+	return markKey{
+		proto:   proto,
+		product: m.conn.product,
+		accent:  paletteHex(t, roleAccentText),
+		state:   state,
+		width:   m.screen.width,
+		height:  m.screen.height,
+	}
+}
+
+func (m model) markOverlay() string {
+	key := m.currentMarkKey()
+	if key.proto == "" {
+		return ""
+	}
 	if cached, ok := markCache.Load(key); ok {
 		return cached.(string)
 	}
-	overlay := m.encodeMark(markPixels(m.conn.product, t))
+	overlay := m.encodeMark(markCandyPixels(key.product, key.state, m.screen.dockTheme()))
 	if markCacheSize.Add(1) > markCacheLimit {
 		markCache.Clear()
 		markCacheSize.Store(1)
 	}
 	markCache.Store(key, overlay)
 	return overlay
+}
+
+func (m *model) markOverlayBlocked() bool {
+	return m.leaving || !m.out.started || m.out.printing || m.out.settling || m.review != nil || m.machines != nil || m.anchorState().moving
+}
+
+func (m *model) takeMarkOverlay() tea.Cmd {
+	if m.markOverlayBlocked() {
+		return nil
+	}
+	key := m.currentMarkKey()
+	if key.proto == "" {
+		return nil
+	}
+	overlay := m.markOverlay()
+	if overlay == "" {
+		return nil
+	}
+	emit := markEmitKey{key: key, prints: m.anchorState().prints, epoch: m.out.markEpoch}
+	if m.out.markEmitted == emit {
+		return nil
+	}
+	m.out.markEmitted = emit
+	return tea.Raw(overlay)
 }
 
 func (m model) encodeMark(data []byte) string {
@@ -86,11 +137,19 @@ func markAnchor(data []byte, width, height int) (markPlacement, bool) {
 }
 
 func markPixels(product string, t theme) []byte {
-	key := product + "|" + paletteHex(t, roleAccentText)
+	return markCandyPixels(product, candyIntact, t)
+}
+
+func markCandyPixels(product string, state candyState, t theme) []byte {
+	key := product + "|" + state.String() + "|" + paletteHex(t, roleAccentText)
 	if cached, ok := markPixelCache.Load(key); ok {
 		return cached.([]byte)
 	}
-	data := fadePNG(brandPNG(product, t), markAlpha)
+	raw := brandCandyPNG(product, state, t)
+	if len(raw) == 0 {
+		return nil
+	}
+	data := fadePNG(raw, markAlpha)
 	if cached, loaded := markPixelCache.LoadOrStore(key, data); loaded {
 		return cached.([]byte)
 	}
