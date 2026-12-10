@@ -10,7 +10,7 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
-	"github.com/gosuda/dalgona/internal/dalgona/graph"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 const (
@@ -171,12 +171,12 @@ func issueBrief(job Job) string {
 		"\nTitle: " + job.Title + "\n\n" + job.Body
 }
 
-func jobGraph(job Job, profile string) graph.Graph {
+func jobGraph(job Job, profile string) orchestrate.Graph {
 	brief := issueBrief(job)
 	if job.Kind == JobTriage {
-		return graph.Graph{Nodes: []graph.Node{{ID: "triage", Prompt: triageInstruction + brief}}}
+		return orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "triage", Prompt: triageInstruction + brief}}}
 	}
-	return graph.Graph{Nodes: []graph.Node{
+	return orchestrate.Graph{Nodes: []orchestrate.Node{
 		{ID: "plan", Prompt: planInstruction + brief},
 		{ID: "fix", Needs: []string{"plan"}, Profile: profile, Prompt: fixInstruction + brief, Writes: []string{"."}},
 	}}

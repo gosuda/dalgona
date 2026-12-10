@@ -9,9 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gosuda/dalgona/cmd/internal/tuiwire/dalgonawire"
+	"github.com/gosuda/dalgona/cmd/internal/tuiwire"
 	"github.com/gosuda/dalgona/internal/dal/app"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/tui"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/herdr"
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc/registry"
@@ -41,12 +42,30 @@ func runClient(ctx context.Context, args []string, std stdio) int {
 	env := app.CLIEnv{
 		Product: config.ProductDalgona, Home: cfg.Home, Remote: initial,
 		Dial: dial, Stdin: std.in, Stdout: std.out, Stderr: std.errOut,
-		TUI: dalgonawire.Launch(cfg, initial, openRemotes),
+		TUI: launchTUI(cfg, initial, openRemotes),
 	}
 	release := attachHerdr(ctx, &env, cfg.Herdr, os.Getenv)
 	code := app.RunCLI(ctx, env, args)
 	release()
 	return code
+}
+
+func launchTUI(cfg config.Config, initial string, openRemotes func() (*client.Remotes, error)) app.TUIBackend {
+	return tuiwire.Launch(initial, func(events tui.MachineEvents) (tui.Machines, error) {
+		backend, err := client.CurrentBackend()
+		if err != nil {
+			return nil, err
+		}
+		remotes, err := openRemotes()
+		if err != nil {
+			return nil, err
+		}
+		set, err := client.NewEndpointSet(remotes, client.ConfiguredEndpoints(cfg, backend, remotes), observer{events: events}, client.ProtocolTUI)
+		if err != nil {
+			return nil, err
+		}
+		return machines{set: set}, nil
+	})
 }
 
 func headlessDial(cfg config.Config, std stdio) (func(context.Context) (io.ReadWriteCloser, error), func()) {

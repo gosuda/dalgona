@@ -14,13 +14,12 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc"
-	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc/fake"
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc/registry"
 )
 
 type cloudFixture struct {
 	home     string
-	svc      *fake.Service
+	svc      *sandboxsvc.FakeService
 	remotes  *Remotes
 	uploads  int
 	built    int
@@ -32,7 +31,7 @@ func newCloudFixture(t *testing.T, specs map[string]config.RemoteSpec) *cloudFix
 	t.Helper()
 	runs := t.TempDir()
 	f := &cloudFixture{home: t.TempDir()}
-	f.svc = fake.New(func(conn net.Conn) {
+	f.svc = sandboxsvc.NewFake(func(conn net.Conn) {
 		local, err := runner.NewLocal(runs)
 		if err != nil {
 			t.Error(err)
@@ -217,7 +216,7 @@ func TestRecordedBoxDestroysTheBoxWhenTheRecordFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := NewRemotes(config.Config{Home: home.Name()}, nil)
-	svc := fake.New()
+	svc := sandboxsvc.NewFake()
 	if _, err := r.recordedBox(t.Context(), svc, "mote", config.RemoteSpec{Service: "docker"}); err == nil {
 		t.Fatal("recordedBox error = nil, want settings write error")
 	}

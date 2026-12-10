@@ -97,6 +97,7 @@ Service commands MUST be injectable in tests. Installation errors MUST be return
 
 `dalgona` without a command, `-p`, `--resume`, `-c`, and `models` MUST reach the core only through a daemon connection from `Ensure`.
 The client MUST accept `-m <model>`, `--approval auto|ask|yolo`, `--sandbox workspace-write|off`, and `-C <directory>`.
+`cmd/dalgona` MUST pass `--preset <name>` and `--worktree` flags through to the client CLI alongside machine selection flags.
 `--resume` and `-c` MUST exclude each other.
 
 With `-p --json`, stdout MUST contain one JSONL line for each completed item of the selected thread.

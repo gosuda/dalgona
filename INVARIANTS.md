@@ -73,7 +73,7 @@ This document defines the mandatory engineering invariants for `dal` and `dalgon
 ### Disjoint workspace orchestration
 
 - **Invariant:** Unified orchestration graphs (`boost`, `teamwork`, `swarm`) MUST reject cyclic `needs` dependencies and overlapping parallel `writes` globs at compile time. Parallel worker patches MUST stay inside declared `writes` globs and MUST apply through atomic `git apply --3way`, rejecting the merge cleanly on any conflict.
-- **Scope:** `internal/dalgona/orchestrate/**`, `internal/dalgona/graph/**`, `internal/dalgona/postbox/**`, and `internal/dalgona/script/**`.
+- **Scope:** `internal/dalgona/orchestrate/**`.
 - **Enforcement:** Compile-time overlap and cycle negative controls and `git apply --3way` conflict refusal tests.
 
 ### Bounded `daltoki` outward writes

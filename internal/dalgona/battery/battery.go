@@ -25,23 +25,21 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/discovery"
 	"github.com/gosuda/dalgona/internal/dalgona/github"
 	"github.com/gosuda/dalgona/internal/dalgona/mcp"
-	"github.com/gosuda/dalgona/internal/dalgona/postbox"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 	"github.com/gosuda/dalgona/internal/dalgona/remote"
 	"github.com/gosuda/dalgona/internal/dalgona/report"
-	batteryscript "github.com/gosuda/dalgona/internal/dalgona/script"
-	batteryscripthost "github.com/gosuda/dalgona/internal/dalgona/scripthost"
 )
 
 var mcpStartTimeout = 30 * time.Second
 
 type Daemon struct {
 	Remote            remote.Options
-	Scripts           batteryscripthost.Config
+	Scripts           orchestrate.Config
 	WorkspaceApprover WorkspaceApprover
 	ReporterOpener    func(ctx context.Context, home string) (*report.Reporter, error)
 	binder            *remote.Binder
 	daltoki           *daltoki.Service
-	postboxSvc        atomic.Pointer[postbox.Service]
+	postboxSvc        atomic.Pointer[orchestrate.Postbox]
 	postboxCancel     context.CancelFunc
 	postboxMu         sync.Mutex
 	reportMu          sync.Mutex
@@ -66,7 +64,7 @@ func (d *Daemon) Load(ctx context.Context, base app.Base) (app.Batteries, error)
 	if err != nil {
 		return app.Batteries{}, fmt.Errorf("user home: %w", err)
 	}
-	plugins, err := batteryscript.LoadPlugins(base.Config.Home)
+	plugins, err := orchestrate.LoadPlugins(base.Config.Home)
 	if err != nil {
 		logger.Error("plugins: some files did not load", "error", err)
 	}
@@ -83,7 +81,7 @@ func (d *Daemon) Load(ctx context.Context, base app.Base) (app.Batteries, error)
 	d.Remote = remote.Options{Config: base.Config, Auth: base.Auth, Journal: base.Journal, Local: base.Local, Logger: logger}
 	d.binder = remote.NewBinder(d.Remote)
 	d.openReporter(ctx, base.Config.Home, logger)
-	d.Scripts = batteryscripthost.Config{
+	d.Scripts = orchestrate.Config{
 		Core:    corescripthost.Config{Judge: base.Judge, Mode: base.Config.ToolMode, Eval: base.Config.Eval, Logger: logger},
 		Plugins: plugins,
 	}
@@ -95,11 +93,11 @@ func (d *Daemon) Load(ctx context.Context, base app.Base) (app.Batteries, error)
 	return app.Batteries{
 		Tools: func(ctx context.Context, cwd string) []tool.Tool {
 			out := append(projects.tools(ctx, cwd), ratchetTools(ctx)...)
-			return append(out, postbox.Tools(ctx, d.postboxSvc.Load())...)
+			return append(out, orchestrate.PostboxTools(ctx, d.postboxSvc.Load())...)
 		},
 		ToolsGeneration: projects.toolEpoch.Load,
 		Skills:          projects.skills, Runner: d.binder.Runner,
-		Extension: batteryscripthost.New(d.Scripts),
+		Extension: orchestrate.NewExtension(d.Scripts),
 		Attach: func(h *agent.Host) {
 			d.binder.SetRecorder(h)
 			if daltokiSvc != nil {
@@ -186,7 +184,7 @@ func (d *Daemon) attachPostbox(h *agent.Host) {
 		d.postboxCancel = nil
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	service, err := postbox.New(ctx, postbox.Options{
+	service, err := orchestrate.NewPostbox(ctx, orchestrate.PostboxOptions{
 		Host: h, Sessions: true, UserID: daemonUID(),
 		ContinueForMail: func(ctx context.Context, threadID string) error {
 			thread, err := h.Resume(ctx, threadID)
@@ -204,7 +202,7 @@ func (d *Daemon) attachPostbox(h *agent.Host) {
 	d.postboxSvc.Store(service)
 }
 
-func (d *Daemon) Postbox() *postbox.Service {
+func (d *Daemon) Postbox() *orchestrate.Postbox {
 	return d.postboxSvc.Load()
 }
 

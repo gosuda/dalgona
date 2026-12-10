@@ -6,12 +6,11 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc"
-	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc/fake"
 )
 
 func TestDestroy_treatsGoneBoxAsDestroyed(t *testing.T) {
 	b := NewBinder(Options{Config: config.Config{Home: t.TempDir()}})
-	svc := fake.New()
+	svc := sandboxsvc.NewFake()
 	b.services = registryOf(func(context.Context, config.RunnerSpec) (sandboxsvc.Service, error) {
 		return svc, nil
 	})

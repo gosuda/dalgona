@@ -15,8 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 	corescript "github.com/gosuda/dalgona/internal/dal/script"
 	"github.com/gosuda/dalgona/internal/dalgona/battery"
-	batteryscript "github.com/gosuda/dalgona/internal/dalgona/script"
-	batteryscripthost "github.com/gosuda/dalgona/internal/dalgona/scripthost"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 const runUsage = "run <file.star> [--arg k=v ...]"
@@ -96,14 +95,14 @@ func scriptExtension(host *agent.Host, d *battery.Daemon) rpcserver.Extension {
 	}
 }
 
-func runOnThread(ctx context.Context, host *agent.Host, scripts batteryscripthost.Config, run scriptRun) (_ jsontext.Value, err error) {
+func runOnThread(ctx context.Context, host *agent.Host, scripts orchestrate.Config, run scriptRun) (_ jsontext.Value, err error) {
 	thread, err := host.Start(ctx, agent.ThreadSpec{Cwd: run.Cwd})
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, thread.Close()) }()
-	workflow := batteryscript.Workflow{ID: thread.ID(), Entry: run.Entry, Source: []byte(run.Source), Args: run.Args}
-	outcome, err := batteryscripthost.RunWorkflow(ctx, thread, scripts, workflow)
+	workflow := orchestrate.Workflow{ID: thread.ID(), Entry: run.Entry, Source: []byte(run.Source), Args: run.Args}
+	outcome, err := orchestrate.RunThreadWorkflow(ctx, thread, scripts, workflow)
 	if err != nil {
 		return nil, err
 	}

@@ -25,33 +25,90 @@ func (s machineSelection) remoteName(configured string) string {
 	return cmp.Or(s.remote, configured)
 }
 
+type machineFlagParser struct {
+	selection     machineSelection
+	remoteSet     bool
+	sawPositional bool
+	rest          []string
+}
+
 func splitMachineFlags(args []string) (machineSelection, []string, error) {
-	var selection machineSelection
-	var remoteSet bool
-	rest := make([]string, 0, len(args))
+	p := machineFlagParser{rest: make([]string, 0, len(args))}
 	for i := 0; i < len(args); i++ {
-		if value, ok := strings.CutPrefix(args[i], "--remote="); ok {
-			selection.remote, remoteSet = value, true
-			continue
+		if args[i] == "--" {
+			p.rest = append(p.rest, args[i:]...)
+			break
 		}
-		if args[i] == "--remote" {
-			if i+1 == len(args) {
-				return machineSelection{}, nil, errors.New("--remote needs a name")
-			}
-			selection.remote, remoteSet = args[i+1], true
-			i++
-			continue
+		next, err := p.step(args, i)
+		if err != nil {
+			return machineSelection{}, nil, err
 		}
-		if args[i] == "--local" && len(rest) == 0 {
-			selection.local = true
-			continue
-		}
-		rest = append(rest, args[i])
+		i = next
 	}
-	if selection.local && remoteSet {
+	if p.selection.local && p.remoteSet {
 		return machineSelection{}, nil, errors.New("--local cannot be combined with --remote")
 	}
-	return selection, rest, nil
+	return p.selection, p.rest, nil
+}
+
+func (p *machineFlagParser) step(args []string, i int) (int, error) {
+	arg := args[i]
+	if value, ok := strings.CutPrefix(arg, "--remote="); ok {
+		p.selection.remote, p.remoteSet = value, true
+		return i, nil
+	}
+	if arg == "--remote" {
+		if i+1 == len(args) {
+			return i, errors.New("--remote needs a name")
+		}
+		p.selection.remote, p.remoteSet = args[i+1], true
+		return i + 1, nil
+	}
+	if arg == "--local" && !p.sawPositional {
+		p.selection.local = true
+		return i, nil
+	}
+	return p.passthrough(args, i)
+}
+
+func (p *machineFlagParser) passthrough(args []string, i int) (int, error) {
+	arg := args[i]
+	if next, handled, err := p.valueFlag(args, i); handled || err != nil {
+		return next, err
+	}
+	if isInlinePassthroughFlag(arg) {
+		p.rest = append(p.rest, arg)
+		return i, nil
+	}
+	if !strings.HasPrefix(arg, "-") {
+		p.sawPositional = true
+	}
+	p.rest = append(p.rest, arg)
+	return i, nil
+}
+
+func (p *machineFlagParser) valueFlag(args []string, i int) (int, bool, error) {
+	var missing string
+	switch args[i] {
+	case "--preset":
+		missing = "--preset needs a name"
+	case "--gate":
+		missing = "--gate needs a command"
+	default:
+		return i, false, nil
+	}
+	if i+1 == len(args) {
+		return i, true, errors.New(missing)
+	}
+	p.rest = append(p.rest, args[i], args[i+1])
+	return i + 1, true, nil
+}
+
+func isInlinePassthroughFlag(arg string) bool {
+	return strings.HasPrefix(arg, "--preset=") ||
+		strings.HasPrefix(arg, "--gate=") ||
+		arg == "--worktree" ||
+		strings.HasPrefix(arg, "--worktree=")
 }
 
 func authStore(cfg config.Config) (*auth.Store, error) {

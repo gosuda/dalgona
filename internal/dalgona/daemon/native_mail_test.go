@@ -15,7 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
-	"github.com/gosuda/dalgona/internal/dalgona/postbox"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 type mailRig struct {
@@ -42,11 +42,11 @@ func newMailRig(t *testing.T, running bool) *mailRig {
 		t.Fatalf("start thread: %v", err)
 	}
 	rig.thread = thread.ID()
-	service, err := postbox.New(t.Context(), postbox.Options{Host: host, Sessions: true, UserID: "test", ContinueForMail: rig.wake})
+	service, err := orchestrate.NewPostbox(t.Context(), orchestrate.PostboxOptions{Host: host, Sessions: true, UserID: "test", ContinueForMail: rig.wake})
 	if err != nil {
 		t.Fatalf("postbox: %v", err)
 	}
-	current := func() *postbox.Service {
+	current := func() *orchestrate.Postbox {
 		if running {
 			return service
 		}

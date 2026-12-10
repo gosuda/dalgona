@@ -13,7 +13,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
-	"github.com/gosuda/dalgona/internal/dalgona/graph"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 type fakeWorkspace struct {
@@ -73,7 +73,7 @@ func newScriptedNodes() *scriptedNodes {
 	return &scriptedNodes{space: &fakeWorkspace{files: map[string]string{}}, writes: map[string][]string{}, prompts: map[string]string{}}
 }
 
-func graphRun(nodes *scriptedNodes, value graph.Graph, threads *[]string) GraphRun {
+func graphRun(nodes *scriptedNodes, value orchestrate.Graph, threads *[]string) GraphRun {
 	return GraphRun{
 		JobID: "j-1", Graph: value, Workspace: "/work", Model: "model",
 		Limit:   Usage{Tokens: 1000, CostUSDMicros: 1000},
@@ -88,7 +88,7 @@ func graphRun(nodes *scriptedNodes, value graph.Graph, threads *[]string) GraphR
 func TestSchedulerRunsNeedsBeforeDependents(t *testing.T) {
 	nodes := newScriptedNodes()
 	var threads []string
-	value := graph.Graph{Nodes: []graph.Node{
+	value := orchestrate.Graph{Nodes: []orchestrate.Node{
 		{ID: "report", Needs: []string{"scan"}, Prompt: "Write the report."},
 		{ID: "scan", Prompt: "Scan the code."},
 	}}
@@ -124,7 +124,7 @@ func TestSchedulerRefusesWritesOutsideClaims(t *testing.T) {
 			nodes := newScriptedNodes()
 			nodes.writes["work"] = tc.writes
 			var threads []string
-			value := graph.Graph{Nodes: []graph.Node{{ID: "work", Prompt: "Work.", Writes: tc.claims}}}
+			value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "work", Prompt: "Work.", Writes: tc.claims}}}
 			run := graphRun(nodes, value, &threads)
 			run.Workspace = t.TempDir()
 			_, err := NewScheduler(nodes).Run(context.Background(), run)
@@ -176,7 +176,7 @@ func TestSchedulerRefusesClaimThroughEscapingSymlink(t *testing.T) {
 		t.Run(tc.claim, func(t *testing.T) {
 			nodes := newScriptedNodes()
 			var threads []string
-			value := graph.Graph{Nodes: []graph.Node{{ID: "work", Prompt: "Work.", Writes: []string{tc.claim}}}}
+			value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "work", Prompt: "Work.", Writes: []string{tc.claim}}}}
 			run := graphRun(nodes, value, &threads)
 			run.Workspace = workspace
 			_, err := NewScheduler(nodes).Run(context.Background(), run)
@@ -203,7 +203,7 @@ func TestSchedulerRefusesClaimTurnedIntoEscapingSymlink(t *testing.T) {
 		}
 	}
 	var threads []string
-	value := graph.Graph{Nodes: []graph.Node{{ID: "work", Prompt: "Work.", Writes: []string{"src"}}}}
+	value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "work", Prompt: "Work.", Writes: []string{"src"}}}}
 	run := graphRun(nodes, value, &threads)
 	run.Workspace = workspace
 	result, err := NewScheduler(nodes).Run(context.Background(), run)
@@ -233,7 +233,7 @@ func TestSchedulerChecksOutputAgainstSchema(t *testing.T) {
 			nodes := newScriptedNodes()
 			nodes.texts = map[string]string{"work": tc.output}
 			var threads []string
-			value := graph.Graph{Nodes: []graph.Node{{ID: "work", Prompt: "Work.", Schema: jsontext.Value(tc.schema)}}}
+			value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "work", Prompt: "Work.", Schema: jsontext.Value(tc.schema)}}}
 			result, err := NewScheduler(nodes).Run(context.Background(), graphRun(nodes, value, &threads))
 			got := ""
 			if err != nil {
@@ -253,7 +253,7 @@ func TestSchedulerStopsAtJobBudget(t *testing.T) {
 	nodes := newScriptedNodes()
 	nodes.usage = Usage{Tokens: 400, CostUSDMicros: 1}
 	var threads []string
-	value := graph.Graph{Nodes: []graph.Node{
+	value := orchestrate.Graph{Nodes: []orchestrate.Node{
 		{ID: "first", Prompt: "One."},
 		{ID: "second", Needs: []string{"first"}, Prompt: "Two."},
 	}}
@@ -273,7 +273,7 @@ func TestSchedulerCancelAllStopsRunsAndRefusesNewOnes(t *testing.T) {
 	nodes.block = true
 	scheduler := NewScheduler(nodes)
 	var threads []string
-	value := graph.Graph{Nodes: []graph.Node{{ID: "work", Prompt: "Work."}}}
+	value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "work", Prompt: "Work."}}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := scheduler.Run(context.Background(), graphRun(nodes, value, &threads))

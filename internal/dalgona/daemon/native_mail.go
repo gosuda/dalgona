@@ -7,11 +7,11 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
-	"github.com/gosuda/dalgona/internal/dalgona/postbox"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 type mailSurface struct {
-	postbox func() *postbox.Service
+	postbox func() *orchestrate.Postbox
 }
 
 type mailChange struct {
@@ -19,7 +19,7 @@ type mailChange struct {
 	runOnMail *bool
 }
 
-func mailExtensions(postboxes func() *postbox.Service) map[string]rpcserver.Extension {
+func mailExtensions(postboxes func() *orchestrate.Postbox) map[string]rpcserver.Extension {
 	surface := mailSurface{postbox: postboxes}
 	return map[string]rpcserver.Extension{
 		rpc.MethodMailStatus: rpcserver.WithDeadline(rpcserver.MetadataDeadline, surface.status),
@@ -57,7 +57,7 @@ func (m mailSurface) set(ctx context.Context, params jsontext.Value) (jsontext.V
 	return m.read(ctx, service, change.threadID)
 }
 
-func (m mailSurface) service() (*postbox.Service, error) {
+func (m mailSurface) service() (*orchestrate.Postbox, error) {
 	service := m.postbox()
 	if service == nil {
 		return nil, nativeFailure(rpc.ErrorUnavailable, "mail is unavailable: the postbox is not running")
@@ -65,7 +65,7 @@ func (m mailSurface) service() (*postbox.Service, error) {
 	return service, nil
 }
 
-func (mailSurface) read(ctx context.Context, service *postbox.Service, threadID string) (jsontext.Value, error) {
+func (mailSurface) read(ctx context.Context, service *orchestrate.Postbox, threadID string) (jsontext.Value, error) {
 	status, err := service.Status(ctx, threadID)
 	if err != nil {
 		return nil, mailFailure(err)
@@ -98,7 +98,7 @@ func decodeMailChange(params jsontext.Value) (mailChange, error) {
 }
 
 func mailFailure(err error) error {
-	if errors.Is(err, postbox.ErrNoMailbox) {
+	if errors.Is(err, orchestrate.ErrNoMailbox) {
 		return nativeFailure(rpc.ErrorNotFound, err.Error())
 	}
 	return err
