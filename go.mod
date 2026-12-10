@@ -12,7 +12,7 @@ tool (
 )
 
 require (
-	charm.land/bubbles/v2 v2.2.1
+	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.1.2
 	charm.land/glamour/v2 v2.0.1
 	charm.land/lipgloss/v2 v2.1.1
@@ -27,7 +27,7 @@ require (
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/charmbracelet/x/vt v0.1.0
 	github.com/cockroachdb/pebble/v2 v2.1.7
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/containerd/errdefs v1.0.0
 	github.com/coreequip/mermaidascii v0.3.1
 	github.com/creack/pty v1.1.24
@@ -43,10 +43,10 @@ require (
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/sandbox0-ai/sdk-go v0.10.6
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
-	github.com/superfly/sprites-go v0.2.2
+	github.com/superfly/sprites-go v0.2.4
 	github.com/yuin/goldmark v1.8.7
 	github.com/zkrebbekx/go-mermaid v0.1.6
-	go.starlark.net v0.0.0-20261021141710-4f4267fb140d
+	go.starlark.net v0.0.0-20261204002516-d911e04ae551
 	golang.org/x/image v0.48.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sync v0.25.0
@@ -248,7 +248,7 @@ require (
 	github.com/matoous/godox v1.1.0 // indirect
 	github.com/mattn/go-colorable v0.1.16 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
-	github.com/mattn/go-runewidth v0.0.30 // indirect
+	github.com/mattn/go-runewidth v0.0.31 // indirect
 	github.com/mattn/go-tty v0.0.8 // indirect
 	github.com/mazznoer/csscolorparser v0.2.0 // indirect
 	github.com/mgechev/revive v1.17.1 // indirect
@@ -285,7 +285,7 @@ require (
 	github.com/quasilyte/stdinfo v0.0.0-20220114132959-f7386bf02567 // indirect
 	github.com/raeperd/recvcheck v0.3.1 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
-	github.com/rivo/uniseg v0.4.7 // indirect
+	github.com/rivo/uniseg v0.4.8-0.20261110175422-3a370411ca06 // indirect
 	github.com/rogpeppe/go-internal v1.16.0 // indirect
 	github.com/russross/blackfriday/v2 v2.1.0 // indirect
 	github.com/ryancurrah/gomodguard v1.4.1 // indirect
@@ -313,7 +313,7 @@ require (
 	github.com/stretchr/objx v0.5.3 // indirect
 	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/subosito/gotenv v1.4.1 // indirect
-	github.com/superfly/client-signals/go v0.4.4 // indirect
+	github.com/superfly/client-signals/go v0.5.0 // indirect
 	github.com/tc-hib/go-winres v0.3.3 // indirect
 	github.com/tc-hib/winres v0.2.1 // indirect
 	github.com/tetafro/godot v1.5.6 // indirect

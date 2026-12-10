@@ -15,11 +15,11 @@ Grounded on 2026-11-12; the rows moved by the dependency upgrade of 2026-11-19 r
 |happy-dom|21.0.4|2026-10-20|DOM environment of the `dom` Vitest project|none|
 |@testing-library/svelte|5.4.2|2026-06-23|renders Svelte components in tests, with its `svelteTesting` Vite plugin|none|
 |@testing-library/dom|10.4.2|2026-09-13|queries that `@testing-library/svelte` uses|none|
-|@testing-library/user-event|14.6.12|2026-11-16|user input in component tests|none|
+|@testing-library/user-event|14.6.14|2026-12-02|user input in component tests|none|
 |ajv|8.20.0|2026-04-24|JSON Schema check of the parsers in the schema test|none|
-|@sveltejs/vite-plugin-svelte|7.3.1|2026-09-23|Svelte compiler plugin for the Vite build|none|
-|@fontsource-variable/bricolage-grotesque|5.3.0|2026-07-19|Bricolage Grotesque for titles and control labels|none|
-|@fontsource-variable/hanken-grotesk|5.3.0|2026-07-19|Hanken Grotesk for body text|none|
+|@sveltejs/vite-plugin-svelte|7.3.3|2026-12-03|Svelte compiler plugin for the Vite build|none|
+|@fontsource-variable/bricolage-grotesque|5.3.1|2026-12-06|Bricolage Grotesque for titles and control labels|none|
+|@fontsource-variable/hanken-grotesk|5.3.1|2026-12-06|Hanken Grotesk for body text|none|
 |pretendard|1.3.9|2023-11-05|Hangul fallback, loaded by unicode-range subset|none|
 |marked|18.2.1|2026-11-16|Markdown rendering of model text|none|
 |dompurify|3.4.18|2026-11-14|sanitizer for rendered Markdown|none|
@@ -36,11 +36,11 @@ The original pins equalled the latest stable releases on that date, except pnpm 
 |svelte|5.58.0|2026-11-18|UI framework|none|
 |@sveltejs/kit|3.3.1|2026-11-17|app framework and build|none|
 |@sveltejs/adapter-static|4.0.1|2026-10-29|static build output|none|
-|svelte-check|4.7.8|2026-11-01|Svelte type check|none|
+|svelte-check|4.7.9|2026-11-30|Svelte type check|none|
 |typescript|6.0.3|2026-04-16|type check. The pin MUST stay at 6.0.3.|none|
 |vite|8.3.8|2026-11-11|bundler|none|
-|vitest|5.1.1|2026-11-18|unit tests|none|
-|@biomejs/biome|2.6.8|2026-11-15|lint and format|none|
+|vitest|5.1.2|2026-11-25|unit tests|none|
+|@biomejs/biome|2.6.10|2026-12-03|lint and format|none|
 
 ## Evidence
 

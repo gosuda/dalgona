@@ -24,7 +24,7 @@ This section lists the modules that `go.mod` requires directly, and the four too
 |---|---|---|---|---|
 |Go toolchain|go1.27.5|2026-12-08|newest supported major. CI reads it from go.mod. Grounded on 2026-12-09 from `https://go.dev/dl/?mode=json` and the `stdlib` `1.27.5` OSV query.|none|
 |charm.land/bubbletea/v2|v2.1.2|2026-11-18|TUI|none|
-|charm.land/bubbles/v2|v2.2.1|2026-08-24|TUI spinner, key bindings and viewport|none|
+|charm.land/bubbles/v2|v2.2.2|2026-11-20|TUI spinner, key bindings and viewport|none|
 |charm.land/glamour/v2|v2.0.1|2026-06-12|TUI markdown|none|
 |charm.land/lipgloss/v2|v2.1.1|2026-11-15|TUI|none|
 |codeberg.org/readeck/go-readability/v2|v2.1.3|2026-09-30|webfetch article extraction. MIT licence.|none|
@@ -43,7 +43,7 @@ This section lists the modules that `go.mod` requires directly, and the four too
 |github.com/charmbracelet/x/term|v0.2.2|2025-10-31|terminal detection in TUI anchor output and in the interface entry point|none|
 |github.com/charmbracelet/x/vt|v0.1.0|2026-10-12|test-only terminal emulator for the print test, MIT licence.|none|
 |github.com/odvcencio/gotreesitter|v0.57.0|2026-11-08|syntax package for the symbols, definition, syntax and rewrite modes, with 23 grammars. Licence MIT, per `LICENSE` at v0.57.0. Decision in `docs/dal/decisions/syntax-package.md`.|none|
-|github.com/coder/websocket|v1.8.15|2026-06-15|websocket|none|
+|github.com/coder/websocket|v1.8.16|2026-12-04|websocket|none|
 |github.com/cockroachdb/pebble/v2|v2.1.7|2026-11-17|journal mirror, pure Go|none|
 |github.com/coreequip/mermaidascii|v0.3.1|2026-11-09|mermaid fences render as text art in the TUI, a Go port of the beautiful-mermaid ASCII renderer. MIT licence.|none|
 |github.com/containerd/errdefs|v1.0.0|2024-10-08|Docker runner error types|none|
@@ -54,8 +54,8 @@ This section lists the modules that `go.mod` requires directly, and the four too
 |github.com/pelletier/go-toml/v2|v2.4.3|2026-07-05|config|none|
 |github.com/sandbox0-ai/sdk-go|v0.10.6|2026-11-15|Sandbox0 runner|none|
 |github.com/santhosh-tekuri/jsonschema/v6|v6.0.3|2026-06-28|protocol schema tests only|none|
-|github.com/superfly/sprites-go|v0.2.2|2026-10-20|Sprites runner|none|
-|go.starlark.net|v0.0.0-20261021141710-4f4267fb140d|2026-10-21|scripts, dal eval|none|
+|github.com/superfly/sprites-go|v0.2.4|2026-12-04|Sprites runner|none|
+|go.starlark.net|v0.0.0-20261204002516-d911e04ae551|2026-12-04|scripts, dal eval|none|
 |golang.org/x/net|v0.63.0|2026-11-17|HTML tokenizing in web fetch|none|
 |golang.org/x/sync|v0.25.0|2026-10-15|errgroup and singleflight|none|
 |golang.org/x/sys|v0.50.0|2026-11-06|OS calls|none|
