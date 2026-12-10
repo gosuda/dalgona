@@ -245,6 +245,7 @@ jobs:
         with:
           version: "0.13.13"
           python-version: "3.15"
+          checksum: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
           require-checksums: true
           enable-cache: false
       - run: uv python install 3.15
@@ -351,6 +352,7 @@ jobs:
         with:
           version: "0.13.13"
           python-version: "3.15"
+          checksum: "f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
           require-checksums: true
           enable-cache: false
       - name: Hashline model
