@@ -21,5 +21,5 @@ Copilot advertises no image capability and has no static role preset. The first 
 ## Rejected alternatives
 
 - Automatic login after an exchange refusal: it cannot determine the account restriction safely.
-- Pretending to be another editor after a refusal: it bypasses the declared identity rather than diagnosing access.
+- Pretending to be another editor after a refusal: it bypasses the declared identity instead of diagnosing access.
 - Static model lists: they do not reflect the subscriber's offered models.

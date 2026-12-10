@@ -1,6 +1,6 @@
 # Native client protocol
 
-This document specifies required extensions for the Gio client. These extensions do not exist merely because this specification names them.
+This document specifies required extensions for the Gio client. Naming an extension here does not establish its implementation.
 The source baseline is `2c036c60b379e7718255a23ebd2c5079d76ec50c`.
 
 The existing [core protocol](../../dal/spec/protocol.md) remains authoritative for unchanged methods.
@@ -173,7 +173,7 @@ The new `dalgona/capabilities/read {}` method returns:
 `workspace:1` includes explicit workspace release. `terminal:1` includes resize replay, final-output retention, and attachment detach.
 All listed feature versions are required for the complete native release.
 A missing feature or unsupported checkpoint version makes that endpoint incompatible.
-The GUI MUST mark only that endpoint incompatible and offer its backend update, leaving other endpoint sessions unchanged.
+The GUI MUST mark only that endpoint incompatible and offer its backend update. Other endpoint sessions MUST stay unchanged.
 
 Negotiation applies to one connection only.
 Clients that omit the native capability retain existing notifications and response schemas.
@@ -215,7 +215,7 @@ Parameters are `{method, details, dalgonaEvent:{streamId, ordinal, threadId}}`.
 `details` is `{requestId, total, digest}` for the immutable original parameter JSON.
 This header is at most 4096 bytes.
 The session worker processes request headers in the same ordinal order as notifications.
-It fetches the original parameters through R06 before exposing actionable decisions.
+It fetches the original parameters through R06 before enabling user decisions.
 Its response still answers the original identifier with the original response schema.
 Legacy clients retain the unwrapped original server request.
 
@@ -377,7 +377,7 @@ Large image entries MUST NOT close the native stream.
 
 Snapshot references bind the frozen snapshot and item revision.
 Live references bind the connection stream, subscribed thread, originating ordinal, source revision, byte length, and digest.
-An item reference additionally binds its turn, item, and field.
+An item reference also binds its turn, item, and field.
 Both source kinds identify immutable bytes.
 A live reference MUST NOT follow later appends or silently resolve to the item's newer revision.
 Only the single content-read method serves both kinds.
@@ -411,7 +411,7 @@ The decoder MUST tolerate UTF-8 sequences split between pages.
 Zero-length content has `offset`, `next`, and `total` equal to `"0"`.
 
 Cursors bind the snapshot, connection, thread, endpoint, and path revision.
-Content identifiers additionally obey their selected source's ownership and lifetime.
+Content identifiers also obey their selected source's ownership and lifetime.
 They MUST NOT reveal an arbitrary file or blob address.
 Foreign, malformed, or expired cursors fail before storage access.
 Handles expire after five minutes without a successful history request.
@@ -523,7 +523,7 @@ Native clients MUST NOT assume older backends honor an ignored operation identif
 The server reserves an operation identifier and canonical parameter digest durably before dispatching its external effect.
 The server receipt key remains scoped to the authenticated product home.
 The client MUST mint each operation identifier as a new UUIDv7.
-Thus a client receipt and unknown-outcome index MAY use the operation identifier alone.
+A client receipt and unknown-outcome index MAY use the operation identifier alone.
 Each entry in that index MUST keep the `EndpointID` that sent the operation.
 Receipt inspection MUST use the connection owned by the same `EndpointID`.
 The method and parameter digest of a reservation cannot change.
@@ -658,7 +658,7 @@ The wire projects them as `name` and `altText`.
 Empty values keep the existing Path-basename then `Image N` fallback.
 The decoder rejects dimensions beyond 16384 pixels per side or 32000000 pixels total.
 Decoding runs in the bounded worker and cannot exceed 128 MiB of decoded allocation.
-Animated images additionally obey the document decoder budget.
+Animated images also obey the document decoder budget.
 The GUI keeps outgoing JSON messages within 15 MiB, below the transport framing ceiling.
 
 Decoder failure produces a visible attachment error without affecting the transcript.
@@ -809,14 +809,14 @@ Configuration changes MUST NOT start an untrusted workspace command.
 Existing workspace trust requests retain command, arguments, environment-key disclosure, and approval semantics.
 
 Runtime status uses existing `mcpServerStatus/list` with the selected thread and a negotiated source extension.
-The required `mcpConfig:1` capability includes this extension as well as the configuration methods.
+The required `mcpConfig:1` capability includes this extension and the configuration methods.
 On that connection, requests MUST include `configVersion` from the inventory being displayed.
 Responses MUST include the same `configVersion`, and every `data` row MUST include its registered `source`.
 Existing name, tools, authentication, runtime status, and error fields retain their meanings.
 Unnegotiated clients retain the existing request and response shape.
 The vendored [status parameters](../../../internal/dal/rpc/testdata/codex-schema/v2/ListMcpServerStatusParams.json) permit additional members.
 The [response schema](../../../internal/dal/rpc/testdata/codex-schema/v2/ListMcpServerStatusResponse.json) also permits them on its envelope and each status row.
-The native decoder MUST validate these negotiated fields in addition to the unchanged base schema.
+The native decoder MUST validate these negotiated fields alongside the unchanged base schema.
 
 Status pages and cursors MUST bind the same thread and inventory version.
 A changed version, or runtime registration inconsistent with that inventory, returns `stale_revision` before returning rows.
@@ -1009,7 +1009,7 @@ The synchronous result is `{exitCode, signal?, durationMs, outputBase64, outputT
 `termination` is `exited`, `timedOut`, or `cancelled`.
 The command has a 120-second execution deadline and retains at most 64 KiB of merged raw output.
 Additional output is drained and sets `outputTruncated:true`.
-The native request deadline is 125 seconds, allowing bounded termination and final receipt persistence.
+The native request deadline is 125 seconds to allow bounded termination and final receipt persistence.
 
 There are at most four concurrent one-shot commands per connection.
 Their output is unmasked, user-requested data and never enters the transcript journal automatically.
@@ -1187,8 +1187,7 @@ It cannot serialize only the visible grid and claim equivalent continuation.
 
 The daemon and GUI MUST use the same pinned VT engine and checkpoint schema.
 The checkpoint adapter belongs outside the GUI package so the daemon never imports Gio.
-The current `x/vt` dependency does not supply a complete public checkpoint import/export contract.
-Implementing and validating that adapter is required work.
+`internal/dalgona/vtstate` owns the shared VT processor and canonical checkpoint import/export adapter on `github.com/charmbracelet/x/ansi`.
 A mismatch of the checkpoint version or the engine version returns `incompatible` before input is accepted.
 
 The daemon's authoritative VT processor alone generates automatic terminal protocol replies.

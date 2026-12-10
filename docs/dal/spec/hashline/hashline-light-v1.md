@@ -52,7 +52,7 @@ PUT 100-180:
 +}
 ```
 
-The omitted rows never become observed. Light simply waives their coverage check.
+The omitted rows never become observed. Light waives their coverage check.
 A recorded change at source line 140 conflicts. An unrecorded external mutation
 ends the usable history even if the old endpoint text survives elsewhere.
 
@@ -64,7 +64,7 @@ limits follow the common contract. The parser refuses `N*` operations with `patc
 REM retains the explicit-file-delete observation exemption common to both profiles.
 It still requires an unchanged complete source reference and normal authorization.
 A valid no-op returns no_change without file writes or fabricated coverage. Invalid
-or stale requests cannot become no-ops merely because desired text already exists.
+or stale requests cannot become no-ops when desired text already exists.
 
 Light can remove important code the caller never inspected. That is its deliberate
 risk. Snapshot validity does not establish that the chosen edit is appropriate.

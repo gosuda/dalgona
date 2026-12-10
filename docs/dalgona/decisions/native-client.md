@@ -61,7 +61,7 @@ Two complete process arrangements were compared against the current source.
 The selected arrangement is shared Go lifecycle code with direct IPC.
 This choice avoids adding a permanent proxy process solely for the desktop and gives the GUI typed restart, trust, compatibility, and connection failures.
 
-The alternative contributes a constraint rather than an extra mode.
+The alternative adds a design constraint, not a second mode.
 The desktop does not offer a setting to select between both arrangements.
 
 The daemon remains a separate process in both arrangements.
@@ -93,16 +93,16 @@ The implementation must update `.golangci.yml` in the same change that introduce
 The `lifecycle-client` rule keeps `client` free of the agent core, journal, tools, server handlers, the daemon runtime, and thread runner binding.
 Core packages must continue to reject presentation imports.
 The GUI must not import journal or agent internals to bypass the wire.
-The `gui-imports` rule holds `internal/dalgona/gui` to `internal/dal/rpc`, `client`, `textinput`, and the GUI packages.
+The `gui-imports` rule holds `internal/dalgona/gui` to `internal/dal/rpc`, `client`, `textinput`, `svgrender`, and the GUI packages, denying other `internal/`, `dal/`, and `llmstub` imports.
 The `gui-terminal-imports` rule also lets `internal/dalgona/gui/terminal` and the `manage` tests import `internal/dalgona/vtstate`.
 The `gui-root-imports` rule also lets `cmd/dalgona-gui` import `internal/dal/config` and `internal/dalgona/doctor`.
 The `gui-root-test-imports` rule also lets the `cmd/dalgona-gui` tests import `internal/dal/app` and `internal/dal/rpcserver` to start a daemon in the same process.
-The `vtstate-leaf` rule keeps `internal/dalgona/vtstate` free of other internal packages.
+The `vtstate-leaf` rule keeps `internal/dalgona/vtstate` free of `internal/`, `dal/`, and `llmstub` imports.
 Only the shared lifecycle package may select and start the backend.
 
 The existing headless build and remote box build remain free of GUI dependencies.
 A dedicated desktop build target must compile all supported targets.
-Desktop CI must exercise the tagged files, not merely exclude them from the ordinary checks.
+Desktop CI must run tests on the tagged files, not skip them in ordinary checks.
 
 The [component inventory](../spec/native-components.md) covers every existing web component.
 The [verification contract](../spec/native-verification.md) binds those components to observable tests.

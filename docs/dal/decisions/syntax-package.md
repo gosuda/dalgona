@@ -120,11 +120,11 @@ Parse throughput (`Parser.Symbols`, `GOMAXPROCS=1`, 30 samples per row, times in
 
 All 30 samples of every 1 MiB row stopped early. The 4 KB and 64 KB rows have no syntax errors. One 64 KB markdown sample stopped early, and the slowest sample of that row took 2.05 s.
 
-First use of a grammar in a new process. The run measured 30 child processes for each language, and the timed call includes `NewParser`. In milliseconds: go p50 152.5, p95 310.7, p99 379.4, max 379.4; python p50 99.2, p95 145.6, p99 150.3, max 150.3; cpp p50 711.7, p95 1074.2, p99 1143.6, max 1143.6. With 30 samples, p99 is the largest sample.
+First use of a grammar in a new process. The run measured 30 child processes for each language, and the timed call includes `NewParser`. In milliseconds: go p50 152.5, p95 310.7, p99 379.4, max 379.4. Python p50 99.2, p95 145.6, p99 150.3, max 150.3. Cpp p50 711.7, p95 1074.2, p99 1143.6, max 1143.6. With 30 samples, p99 is the largest sample.
 
-Symbols mode over 200,000 files of 512 bytes in 2,000 directories, with a literal name in three files (`BenchmarkSymbolsWalkNarrowing`, `-cpu 8`, three runs of three iterations): three files parsed per call, and a median call of about 10.0 s (p50 10.01 s, 10.01 s and 10.66 s across the three runs). A call walks and reads every file, so this figure is the walk and read cost, not the parse cost.
+Symbols mode over 200,000 files of 512 bytes in 2,000 directories, with a literal name in three files (`BenchmarkSymbolsWalkNarrowing`, `-cpu 8`, three runs of three iterations). Three files parsed per call, with a median call near 10.0 s (p50 10.01 s, 10.01 s, and 10.66 s across the three runs). A call walks and reads every file, so this figure measures walk and read cost, not parse cost.
 
-Parse worker count (`BenchmarkSymbolsWorkers`, 64 files of 64 KiB, median of ten runs of one call, seconds): 1 worker 1.85, 4 workers 0.85, 8 workers 0.87, 80 workers 0.53. The 1 MiB per-call byte cap parses only 16 of the 64 files, so the worker count spreads 16 parses, not 64.
+Parse worker count (`BenchmarkSymbolsWorkers`, 64 files of 64 KiB, median of ten runs of one call, seconds). Results: 1 worker 1.85, 4 workers 0.85, 8 workers 0.87, 80 workers 0.53. The 1 MiB per-call byte cap parses only 16 of the 64 files, so the worker count spreads 16 parses, not 64.
 
 Child peak resident set (`BenchmarkSymbolsChildPeakRSS`, 64 files of 256 KiB, three runs): 72152, 74212 and 63792 KiB, with 60 files reported as not parsed in each run. The 1 MiB per-call byte cap parses four of the 64 files. An earlier single run of the same benchmark, in the same session, measured 301276 KiB, so the peak varies with the collector and the load.
 

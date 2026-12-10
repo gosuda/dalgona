@@ -6,7 +6,7 @@ The scripted server in `llmstub` MUST use only the standard library. It MUST NOT
 
 ## Scope
 
-This decision covers `llmstub`, its command in `llmstub/cmd/llmstub`, the test file `dal/model/chatcompat/llmstub_test.go`, which imports the package to check the chat-completions decoder against the stub's frames, the end-to-end packages `internal/dal/e2e` and `internal/dalgona/e2e`, which drive the stub from the product fixtures in their own `testdata` directories, the test file `internal/dal/app/edit_judge_test.go`, which runs one patch turn on a `dal` host and on a `dalgona` host against the stub, the test file `internal/dal/app/failure_log_test.go`, which records tool failures on both hosts against the stub, and the test file `internal/dal/e2e/tui_pty_unix_test.go`, which builds the command for the terminal tests. [Public packages](public-packages.md) places the package at the module root.
+This decision covers `llmstub`, its command `llmstub/cmd/llmstub`, and every test file that imports it. `dal/model/chatcompat/llmstub_test.go` checks the chat-completions decoder against stub frames. `internal/dal/e2e` and `internal/dalgona/e2e` drive the stub from fixtures in their `testdata` directories. `internal/dal/app/edit_judge_test.go` runs one patch turn on `dal` and `dalgona` hosts against the stub, and `internal/dal/app/failure_log_test.go` records tool failures on both hosts. `internal/dal/e2e/tui_pty_unix_test.go` builds the command for terminal tests. [Public packages](public-packages.md) places the package at the module root.
 
 ## Enforcement
 
@@ -16,5 +16,5 @@ The `llmstub-leaf` depguard rule in `.golangci.yml` rejects every module import 
 
 ## Rejected alternatives
 
-- An exported test constructor in `dal/model/chatcompat`. It lost because the decoder test would then depend on an exported surface that no product uses, and the stub would remain a second copy of the frame format.
+- An exported test constructor in `dal/model/chatcompat`. It lost because the decoder test would depend on an unused exported surface while leaving a second copy of the frame format.
 - Fake stream bodies copied into each test file. It lost because every copy has to follow the decoder, and the copies drift when the decoder changes.

@@ -37,7 +37,7 @@ Runtime diagnostics MUST record periodic and on-demand memory and goroutine samp
 | Menus and notifications | Platform APIs | Native command routing, permissions, activation, and lifecycle. |
 | Interactive terminal | Native PTY and ConPTY APIs | The daemon protocol and runner implementation specified separately. |
 
-The implementation MUST not report a capability as complete merely because a dependency exposes related types.
+The implementation MUST NOT report a capability as complete because a dependency exposes related types.
 The [verification specification](native-verification.md) defines release evidence.
 
 ## P02. Use the current Gio event lifecycle
@@ -66,7 +66,7 @@ Frame delivery MUST not be the condition for draining transport queues.
 The frame owner consumes published view snapshots rather than taking ownership of that reducer.
 
 Gio MUST retain ownership of its GPU renderer.
-The implementation MUST not enable `CustomRenderer(true)` merely to obtain native handles.
+The implementation MUST NOT enable `CustomRenderer(true)` to obtain native handles.
 That option disables Gio's normal GPU rendering path.
 
 ## P03. Bind platform handles to their lifetime
@@ -113,7 +113,7 @@ Resulting subscriber loss MUST preserve the server's existing approval and quest
 Closing active user terminals MUST follow P13 and the protocol's explicit close contract.
 
 Renderer loss MUST preserve application state and reconnect the drawing resources when the backend permits recovery.
-An unrecoverable graphics failure MUST show a native error and an actionable diagnostic path.
+An unrecoverable graphics failure MUST show a native error and a clear diagnostic path.
 It MUST not leave an invisible process holding the window open.
 
 ## P05. Finish text input and IME integration
@@ -133,7 +133,7 @@ The implementation MUST verify them against its pinned Gio version.
 | API | Unit |
 |---|---|
 | `Len`, `SelectionLen` | Rune counts. |
-| `Selection`, `SetCaret` | Rune offsets, preserving selection direction. |
+| `Selection`, `SetCaret` | Rune offsets that preserve selection direction. |
 | `Regions(start, end, ...)` | Half-open rune range. |
 | `MoveCaret(startDelta, endDelta)` | Grapheme-cluster deltas. |
 | `Delete(graphemeClusters)` argument | Grapheme count with direction. A selected range counts as one requested cluster. |
@@ -316,7 +316,7 @@ System title-bar menus MUST remain native.
 
 The menus MUST expose thread creation, folder choice, document export, Find, clipboard actions, zoom, settings, diagnostics, and window closure.
 Their items MUST reflect the focused field, selected document, active terminal, and current connection state.
-Disabled actions MUST retain their label and reason when the reason is actionable.
+Disabled actions MUST retain their label and a clear reason when the user can resolve it.
 
 macOS MUST use Command for standard editing and application shortcuts.
 Windows and Linux MUST use Control for the corresponding standard actions.
@@ -552,13 +552,13 @@ The six target pairs appear in Go's [supported target table](https://go.dev/doc/
 That compiler support MUST not substitute for the native Gio and platform acceptance gates.
 The GUI dependency boundary MUST preserve headless CLI and daemon builds.
 The implementation MUST update dependency rules and build targets without requiring a display for ordinary headless commands.
-Native smoke tests MUST run on actual display sessions in addition to compile checks.
+Native smoke tests MUST run on actual display sessions alongside compile checks.
 
 ### Required build targets
 
 The implementation MUST register the `gui` build tag for the desktop command and files that import Gio or native GUI adapters.
 Pure state, protocol, parser, and document-position code MUST remain testable without that tag or a display.
-Display-dependent tests MUST additionally require the `guiintegration` tag.
+Display-dependent tests MUST also require the `guiintegration` tag.
 Excluding those tests from a headless run MUST NOT count as passing native acceptance.
 
 | Target | Required behavior |
@@ -637,7 +637,7 @@ Each row is required on its applicable operating systems and architectures.
 | Packaging | Install, offline launch, upgrade, launch from system menus, and uninstall pass on clean supported systems. |
 
 Core screen-reader tasks MUST include sign-in, thread creation, message entry, approval, question answering, review, file selection, terminal use, and error recovery.
-The evidence MUST include real assistive software, not only semantic-tree snapshots.
+The evidence MUST include real assistive software along with semantic-tree snapshots.
 Passing keyboard navigation alone MUST not count as passing screen-reader support.
 
 The implementation MUST record each missing bridge behavior against its owning package and this specification's identifier.
@@ -709,7 +709,7 @@ It does not report P02, P09, or P13.
 | P12 | `ReducedMotion`, `HighContrast`, and `PrefersDark` read the settings portal on Linux, `SystemParametersInfoW` and the `AppsUseLightTheme` value on Windows, and `NSWorkspace` and the global `AppleInterfaceStyle` on macOS. `WatchAppearance` reports changes through the portal `SettingChanged` signal, `WM_SETTINGCHANGE` on a hidden window, and appearance observation on macOS. The application rereads all three after each change and when a window gains focus. | The Windows and macOS watchers have not compiled against their SDKs. |
 | P15 | `EvidenceRecord` defines and validates the record format. It accepts the `authentication` gate and T01 to T26 identifiers. `desktop-smoke` writes it. The `guiintegration` tests check the handle lifecycle and an exact clipboard round trip on a real display. | No other gate has a check. The smoke tests have not run on a release target. |
 | P10 | `Notifier` uses the freedesktop notification service on Linux, WinRT toasts with the `Gosuda.Dalgona` application identity on Windows, and UserNotifications on macOS. A notice with the same tag replaces the older one, and each click reports its tag. On Windows, each toast carries its tag as the `launch` argument. The notification thread registers the COM activator `{4C824C81-04CD-4609-A755-D11526E6CDFE}`, and a click that reaches both the activator and the toast event reports once. `OpenLink` opens only `https`, `http`, and `mailto`. `OpenURL`, `OpenPath`, and `RevealPath` use the OpenURI portal, `ShellExecuteW`, and `NSWorkspace`. | No Windows click has run, with or without a running dalgona. The macOS notifier has not compiled against the Apple SDK. |
-| P01 | `cmd/dalgona-gui` resolves login-shell `PATH` via a bounded shell probe on Unix and registry `Path` entries on Windows, with standard fallback directories. Startup configures an adaptive `GOMEMLIMIT` bounded to 256 MiB through 4 GiB from host memory limits, preserving explicit `GOMEMLIMIT`. Host memory uses `/proc/meminfo` and cgroups on Linux, `sysctl` on macOS, or a 1 GiB fallback. `stats.log` writes bounded JSON Lines runtime samples on a timer and on demand. | Unix non-standard shells fall back to `/bin/sh`. Login-shell path probing on macOS and Windows registry probing did not run on release hosts. |
+| P01 | `cmd/dalgona-gui` resolves login-shell `PATH` via a bounded shell probe on Unix and registry `Path` entries on Windows, with standard fallback directories. Startup sets an adaptive `GOMEMLIMIT` from 256 MiB to 4 GiB from host memory limits without overriding explicit `GOMEMLIMIT`. Host memory uses `/proc/meminfo` and cgroups on Linux, `sysctl` on macOS, or a 1 GiB fallback. `stats.log` writes bounded JSON Lines runtime samples on a timer and on demand. | Unix non-standard shells fall back to `/bin/sh`. Login-shell path probing on macOS and Windows registry probing did not run on release hosts. |
 | P04 | `cmd/dalgona-gui` persists `WindowFrame` size and maximized state on `app.ConfigEvent` via `state.PlaceWindow` and restores clamped dimensions and maximized options on launch. Multi-display sanitization clamps oversized or detached frames onto the nearest active work area in `sanitizeWindowFrame`. | Gio `app.Window` exposes neither window coordinates nor monitor work areas, so live multi-display clamping awaits display geometry hooks from `desktop`. |
 | P11 | `cmd/dalgona-gui` watches `org.a11y.Status` (`IsEnabled` and `ScreenReaderEnabled`) on the Linux D-Bus session bus and skips `semantics.Begin`, `Focus`, and `Publish` frames while no assistive client is active. | Linux detection relies on `org.a11y.Bus`, while Windows and macOS retain eager tree publication until `platform` exports client-listening state. |
 | P14 | `just desktop-package` dispatches per host OS. On macOS, `deploy/desktop/package-macos.sh` and `Info.plist` assemble a signed and notarized universal app and DMG. On Windows, `deploy/desktop/package-windows.ps1` and `dalgona.wxs` assemble signed native x64 and Arm64 per-machine MSIs. They include the Start menu AUMID and quoted `HKLM` toast activator registration. The Linux `.deb` recipe is unchanged. | Native DMG/MSI assembly, signing, and notarization did not run. The T24 install, upgrade, launch, uninstall, and retention matrix did not run. Neither native package assembly nor that matrix is proven. Only Linux static checks ran: `bash -n`, `xmllint`, `actionlint`, `just --show desktop-package`, and missing-input refusal. No artifact was signed or published. Owner: NativePackaging recipes. This table records status only. |

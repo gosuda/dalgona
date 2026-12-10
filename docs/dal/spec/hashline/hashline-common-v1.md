@@ -196,8 +196,8 @@ foreign-context data.
 ## C06. Revision continuity and authoritative footprints
 
 Check revision and epoch before any digest-equality fast path. Known modification
-followed by restoration MUST remain a target conflict. A history gap cannot be
-healed merely by restoring equal bytes.
+followed by restoration MUST remain a target conflict. Restoring equal bytes cannot
+heal a history gap.
 
 Each Chain edge records source/destination revisions, full digests, and the actual
 effective splices committed by the engine. Do not infer preserved occurrences from

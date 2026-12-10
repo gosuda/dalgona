@@ -6,7 +6,7 @@ JSONL MUST be the event authority. The mirror MUST remain repairable from JSONL.
 
 Repair MUST use verified records. A damaged thread MUST retain its valid prefix and remain read-only. The store MUST quarantine damaged bytes. It MUST NOT discard a committed event without reporting the damage.
 
-Persistent Pebble mirror operations (`pebble.Open`, queries, batch writes, and `Close`) MUST execute on one runner goroutine created outside any caller `testing/synctest` bubble because Pebble's internal `wal-sync` goroutine coordinates with writers via `sync.WaitGroup`.
+Persistent Pebble mirror operations (`pebble.Open`, queries, batch writes, and `Close`) MUST run on one runner goroutine created outside any `testing/synctest` bubble. Pebble's internal `wal-sync` goroutine coordinates with writers through `sync.WaitGroup`.
 
 ## Scope
 

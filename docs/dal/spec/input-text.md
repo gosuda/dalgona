@@ -177,7 +177,7 @@ A valid field count MUST NOT bypass a smaller enclosing budget.
 Count complete encoded UTF-8 bytes. Do not estimate them from JavaScript string length or glyph count.
 
 Rejection MUST leave the previous canonical text, selection, attachments, and pending request identity intact.
-The field MUST show an actionable error without sending a truncated prefix.
+The field MUST show an error explaining the limit without sending a truncated prefix.
 An over-limit candidate MUST remain recoverable within bounded intake storage, or through its unchanged original source.
 Recovery MUST NOT require unlimited buffering or write credential contents to diagnostics or ordinary draft storage.
 The user MUST be able to reduce or replace the candidate deliberately.
