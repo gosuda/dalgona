@@ -1,8 +1,11 @@
 package daemon
 
 import (
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 )
 
@@ -10,21 +13,27 @@ func TestRunCommandSurfacesStderrSoNotLoadedIsDetected(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("sh is unavailable on windows")
 	}
-	err := runCommand(t.Context(), "sh", "-c", "echo 'Failed to disable unit: Unit file dalgona.service not found.' >&2; exit 1")
-	if err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("runCommand error = %v, want the not-loaded stderr surfaced", err)
+	binDir := t.TempDir()
+	script := "#!/bin/sh\necho 'Failed to disable unit: Unit file dalgona.service not found.' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(binDir, "systemctl"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if tolerated := tolerateNotLoaded(err); tolerated != nil {
-		t.Fatalf("tolerateNotLoaded(%v) = %v, want nil", err, tolerated)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	home := shortHome(t)
+	unitPath := writeServiceStub(t, home, "linux")
+	if err := UninstallService(ServiceEnv{Home: home, GOOS: "linux"}); err != nil {
+		t.Fatalf("UninstallService with not-loaded stderr = %v, want nil", err)
+	}
+	if _, statErr := os.Stat(unitPath); !os.IsNotExist(statErr) {
+		t.Fatalf("service unit remains after uninstall: %v", statErr)
 	}
 }
 
 func TestNotLoadedToleranceStillReportsAMissingExecutable(t *testing.T) {
-	err := runCommand(t.Context(), "dalgona-missing-binary-xyz")
-	if err == nil {
-		t.Fatal("missing binary reported no error")
-	}
-	if tolerated := tolerateNotLoaded(err); tolerated == nil {
-		t.Fatalf("tolerateNotLoaded(%v) = nil, want a missing executable reported", err)
+	t.Setenv("PATH", t.TempDir())
+	home := shortHome(t)
+	err := UninstallService(ServiceEnv{Home: home, GOOS: "linux"})
+	if !errors.Is(err, exec.ErrNotFound) {
+		t.Fatalf("UninstallService without systemctl = %v, want exec.ErrNotFound", err)
 	}
 }

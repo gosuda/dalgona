@@ -1257,18 +1257,20 @@ func TestRecoverRequeuesWhenThreadsAreGone(t *testing.T) {
 }
 
 func TestThreadUsageSumsAssistantMessages(t *testing.T) {
-	price := model.Price{InputMicros: 1000000, OutputMicros: 1000000, CacheReadMicros: 1000000, CacheWriteMicros: 1000000}
+	price := model.Price{
+		InputMicros:      1_000_000,
+		OutputMicros:     2_000_000,
+		CacheReadMicros:  3_000_000,
+		CacheWriteMicros: 5_000_000,
+	}
 	records := []event.Seqd{
 		{Seq: 1, Event: event.TurnStarted{TurnID: "t"}},
-		{Seq: 2, Event: event.AssistantMessage{TurnID: "t", Usage: event.Usage{Input: 3, Output: 1}}},
+		{Seq: 2, Event: event.AssistantMessage{TurnID: "t", Usage: event.Usage{Input: 3, Output: 4}}},
 		{Seq: 3, Event: event.TurnCompleted{TurnID: "t", Status: "interrupted"}},
-		{Seq: 4, Event: event.AssistantMessage{TurnID: "t", Usage: event.Usage{CacheRead: 2}}},
+		{Seq: 4, Event: event.AssistantMessage{TurnID: "t", Usage: event.Usage{CacheRead: 5, CacheWrite: 7}}},
 	}
 	got := threadUsage(records, price)
-	if got.Tokens != 6 {
-		t.Fatalf("tokens = %d, want 6", got.Tokens)
-	}
-	if got.CostUSDMicros <= 0 {
-		t.Fatalf("cost not priced: %+v", got)
+	if got.Tokens != 19 || got.CostUSDMicros != 61 {
+		t.Fatalf("usage = %+v, want Tokens=19 CostUSDMicros=61", got)
 	}
 }

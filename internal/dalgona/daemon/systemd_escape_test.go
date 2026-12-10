@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestSystemdUnitEscapesPercentAndDollar(t *testing.T) {
+func TestInstallServiceEscapesSystemdSpecifiers(t *testing.T) {
 	unit := installLinuxUnit(t, "/opt/%app$/dalgona", "/home/%user%$x")
 	if want := `ExecStart="/opt/%%app$/dalgona" daemon`; !strings.Contains(unit, want) {
 		t.Fatalf("unit %q lacks escaped ExecStart %q", unit, want)

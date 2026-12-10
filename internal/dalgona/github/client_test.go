@@ -18,6 +18,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -342,65 +344,98 @@ func TestRateLimitBudgetExhausted(t *testing.T) {
 	}
 }
 
-func TestRateWait(t *testing.T) {
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	cases := []struct {
-		name string
-		meta ResponseMeta
-		want time.Duration
-	}{
-		{
-			name: "retry after wins",
-			meta: ResponseMeta{RetryAfter: now.Add(45 * time.Second)},
-			want: 45 * time.Second,
-		},
-		{
-			name: "maximum of retry after and reset",
-			meta: ResponseMeta{RetryAfter: now.Add(45 * time.Second), Reset: now.Add(100 * time.Second)},
-			want: 101 * time.Second,
-		},
-		{
-			name: "reset plus one second",
-			meta: ResponseMeta{Reset: now.Add(100 * time.Second)},
-			want: 101 * time.Second,
-		},
-		{
-			name: "past reset falls back to secondary",
-			meta: ResponseMeta{Reset: now.Add(-time.Hour)},
-			want: 60 * time.Second,
-		},
-		{
-			name: "no headers uses secondary",
-			meta: ResponseMeta{},
-			want: 60 * time.Second,
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var state rateState
-			if got := rateWait(tc.meta, &state, now); got != tc.want {
-				t.Fatalf("rateWait = %v, want %v", got, tc.want)
-			}
-		})
-	}
-	t.Run("secondary escalates", func(t *testing.T) {
-		var state rateState
-		want := []time.Duration{60 * time.Second, 120 * time.Second, 240 * time.Second, 240 * time.Second}
-		for i, w := range want {
-			if got := rateWait(ResponseMeta{}, &state, now); got != w {
-				t.Fatalf("wait %d = %v, want %v", i, got, w)
-			}
-		}
+func TestRateWaitResetAndSecondaryEscalation(t *testing.T) {
+	t.Run("reset plus one and retry after maximum", func(t *testing.T) {
+		assertRateWaitFromHeaders(t, 100*time.Second, "45", 101*time.Second)
 	})
-	t.Run("not rate limited without markers", func(t *testing.T) {
-		meta := ResponseMeta{Limit: 5000, Remaining: 4999, Reset: now.Add(time.Minute)}
-		if isRateLimited(http.StatusForbidden, meta, []byte(`{"message":"forbidden"}`), now) {
-			t.Fatal("ordinary 403 classified as rate limited")
-		}
-		if !isRateLimited(http.StatusTooManyRequests, meta, nil, now) {
-			t.Fatal("429 not classified as rate limited")
-		}
+	t.Run("reset plus one alone", func(t *testing.T) {
+		assertRateWaitFromHeaders(t, 100*time.Second, "", 101*time.Second)
 	})
+	t.Run("past reset falls back to secondary", func(t *testing.T) {
+		assertRateWaitFromHeaders(t, -time.Hour, "", 60*time.Second)
+	})
+	t.Run("secondary escalates and caps at 240s", assertSecondaryRateCap)
+	t.Run("ordinary 403 does not sleep or retry", assertOrdinaryForbiddenNotRateLimited)
+}
+
+func assertRateWaitFromHeaders(t *testing.T, resetDelta time.Duration, retryAfter string, want time.Duration) {
+	t.Helper()
+	clock := newFakeClock()
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.Header().Set("X-RateLimit-Limit", "5000")
+			w.Header().Set("X-RateLimit-Remaining", "0")
+			w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(clock.now.Add(resetDelta).Unix(), 10))
+			if retryAfter != "" {
+				w.Header().Set("Retry-After", retryAfter)
+			}
+			w.WriteHeader(http.StatusForbidden)
+			fmt.Fprint(w, `{"message":"API rate limit exceeded"}`)
+			return
+		}
+		fmt.Fprint(w, `{"id":1,"full_name":"octo/repo","default_branch":"main","clone_url":"x"}`)
+	}))
+	defer server.Close()
+	client := testClient(t, server, policyBot, &stubCredential{tokens: []string{"tok"}})
+	clock.install(client)
+	if _, _, err := client.Repository(context.Background(), repo()); err != nil {
+		t.Fatalf("Repository: %v", err)
+	}
+	if calls != 2 || !slices.Equal(clock.sleeps, []time.Duration{want}) {
+		t.Fatalf("calls=%d sleeps=%v, want 2 and [%v]", calls, clock.sleeps, want)
+	}
+}
+
+func assertSecondaryRateCap(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 3 || calls == 6 {
+			fmt.Fprint(w, `{"id":1,"full_name":"octo/repo","default_branch":"main","clone_url":"x"}`)
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"You have exceeded a secondary rate limit"}`)
+	}))
+	defer server.Close()
+	client := testClient(t, server, policyBot, &stubCredential{tokens: []string{"tok"}})
+	clock := newFakeClock()
+	clock.install(client)
+	for range 2 {
+		if _, _, err := client.Repository(context.Background(), repo()); err != nil {
+			t.Fatalf("Repository: %v", err)
+		}
+	}
+	want := []time.Duration{60 * time.Second, 120 * time.Second, 240 * time.Second, 240 * time.Second}
+	if !slices.Equal(clock.sleeps, want) {
+		t.Fatalf("sleeps = %v, want %v", clock.sleeps, want)
+	}
+}
+
+func assertOrdinaryForbiddenNotRateLimited(t *testing.T) {
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.Header().Set("X-RateLimit-Remaining", "4999")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Date(2026, 1, 1, 0, 1, 0, 0, time.UTC).Unix(), 10))
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprint(w, `{"message":"forbidden"}`)
+	}))
+	defer server.Close()
+	client := testClient(t, server, policyBot, &stubCredential{tokens: []string{"tok"}})
+	clock := newFakeClock()
+	clock.install(client)
+	_, _, err := client.Repository(context.Background(), repo())
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != http.StatusForbidden {
+		t.Fatalf("err = %v, want 403 APIError", err)
+	}
+	if calls != 1 || len(clock.sleeps) != 0 {
+		t.Fatalf("calls=%d sleeps=%v, want 1 call and 0 sleeps", calls, clock.sleeps)
+	}
 }
 
 func assertMutationTransportAmbiguity(t *testing.T) {
@@ -969,32 +1004,13 @@ func writeKeyFile(t *testing.T, pemBytes []byte, perm os.FileMode) string {
 	return path
 }
 
-func testCredentialWithKey(t *testing.T, appID int64) (*InstallationCredential, *rsa.PrivateKey) {
-	t.Helper()
-	key, pemBytes := generateTestKey(t)
-	keyPath := writeKeyFile(t, pemBytes, 0o600)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	t.Cleanup(server.Close)
-	cred, err := NewInstallationCredential(context.Background(), InstallationConfig{
-		AppID:          appID,
-		PrivateKeyFile: keyPath,
-		Repositories:   []Repository{repo()},
-	}, server.Client())
-	if err != nil {
-		t.Fatalf("NewInstallationCredential: %v", err)
-	}
-	return cred, key
-}
-
-func splitTestJWT(t *testing.T, jwt string) (signingInput string, signature, claimsJSON []byte) {
+func splitTestJWT(t *testing.T, jwt string) (headerJSON, claimsJSON, signature []byte) {
 	t.Helper()
 	parts := strings.Split(jwt, ".")
 	if len(parts) != 3 {
 		t.Fatalf("jwt parts = %d", len(parts))
 	}
-	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	header, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1002,7 +1018,33 @@ func splitTestJWT(t *testing.T, jwt string) (signingInput string, signature, cla
 	if err != nil {
 		t.Fatal(err)
 	}
-	return parts[0] + "." + parts[1], sig, claims
+	sig, err := base64.RawURLEncoding.DecodeString(parts[2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return header, claims, sig
+}
+
+func assertVerifiedTestJWT(t *testing.T, key *rsa.PrivateKey, authHeader, issuer string, lifetime int64) {
+	t.Helper()
+	token, ok := strings.CutPrefix(authHeader, "Bearer ")
+	if !ok {
+		t.Fatalf("authorization = %q, want Bearer JWT", authHeader)
+	}
+	headerJSON, claimsJSON, sig := splitTestJWT(t, token)
+	var header map[string]string
+	if err := json.Unmarshal(headerJSON, &header); err != nil {
+		t.Fatal(err)
+	}
+	if header["alg"] != "RS256" || header["typ"] != "JWT" {
+		t.Fatalf("jwt header = %v, want alg=RS256 typ=JWT", header)
+	}
+	parts := strings.Split(token, ".")
+	digest := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err := rsa.VerifyPKCS1v15(&key.PublicKey, crypto.SHA256, digest[:], sig); err != nil {
+		t.Fatalf("signature verify: %v", err)
+	}
+	assertTestClaims(t, claimsJSON, issuer, lifetime)
 }
 
 func assertTestClaims(t *testing.T, claimsJSON []byte, issuer string, lifetime int64) {
@@ -1019,20 +1061,57 @@ func assertTestClaims(t *testing.T, claimsJSON []byte, issuer string, lifetime i
 	if expires-issued != lifetime {
 		t.Fatalf("exp-iat = %d", expires-issued)
 	}
+	if issued > time.Now().Unix()+5 {
+		t.Fatalf("iat = %d is in the future", issued)
+	}
+}
+
+func newJWTTestServer(t *testing.T) (*httptest.Server, func(string) string) {
+	t.Helper()
+	var mu sync.Mutex
+	headers := map[string]string{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		headers[r.Method+" "+r.URL.Path] = r.Header.Get("Authorization")
+		mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/repos/octo/repo/installation":
+			fmt.Fprint(w, `{"id":777}`)
+		case r.Method == http.MethodPost && r.URL.Path == "/app/installations/777/access_tokens":
+			w.WriteHeader(http.StatusCreated)
+			fmt.Fprint(w, `{"token":"ghs_signed","expires_at":"2999-01-01T00:00:00Z"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server, func(endpoint string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		return headers[endpoint]
+	}
 }
 
 func TestJWTSignature(t *testing.T) {
-	cred, key := testCredentialWithKey(t, 999)
-	token, err := cred.appJWT()
+	key, pemBytes := generateTestKey(t)
+	keyPath := writeKeyFile(t, pemBytes, 0o600)
+	server, authHeader := newJWTTestServer(t)
+	cred, err := NewInstallationCredential(context.Background(), InstallationConfig{
+		AppID:          999,
+		PrivateKeyFile: keyPath,
+		Repositories:   []Repository{repo()},
+	}, server.Client())
 	if err != nil {
-		t.Fatalf("appJWT: %v", err)
+		t.Fatalf("NewInstallationCredential: %v", err)
 	}
-	signingInput, sig, claimsJSON := splitTestJWT(t, token)
-	digest := sha256.Sum256([]byte(signingInput))
-	if verifyErr := rsa.VerifyPKCS1v15(&key.PublicKey, crypto.SHA256, digest[:], sig); verifyErr != nil {
-		t.Fatalf("signature verify: %v", verifyErr)
+	cred.setBaseURLForTest(server.URL)
+	tok, err := cred.Token(context.Background(), CredentialRequest{Repository: repo()})
+	if err != nil || tok.Value != "ghs_signed" {
+		t.Fatalf("Token = %+v, err = %v", tok, err)
 	}
-	assertTestClaims(t, claimsJSON, "999", 600)
+	for _, endpoint := range []string{"GET /repos/octo/repo/installation", "POST /app/installations/777/access_tokens"} {
+		assertVerifiedTestJWT(t, key, authHeader(endpoint), "999", 600)
+	}
 }
 
 type rejectedKeyCase struct {

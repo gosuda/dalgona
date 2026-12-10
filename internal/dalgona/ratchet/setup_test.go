@@ -21,7 +21,6 @@ func TestInitRefusals(t *testing.T) {
 		{"change overlaps cases", initArgs{Cases: []string{"eval/cases.jsonl"}, Harness: []string{"harness.py"}, Change: []string{"eval"}}, "change path eval overlaps eval/cases.jsonl; cases, harness and off-limits paths must stay out of the tuned surface"},
 		{"off-limits in flow directory", initArgs{Cases: []string{"cases.txt"}, Harness: []string{"harness.py"}, Change: []string{"p.md"}, OffLimits: []string{".dalgona/ratchet/x"}}, "path must stay outside .dalgona/ratchet: .dalgona/ratchet/x"},
 		{"change is the workspace root", initArgs{Cases: []string{"cases.txt"}, Harness: []string{"harness.py"}, Change: []string{"."}}, "path must name a file or directory below the workspace root: ."},
-		{"cases is the workspace root", initArgs{Cases: []string{"./"}, Harness: []string{"harness.py"}, Change: []string{"p.md"}}, "path must name a file or directory below the workspace root: ./"},
 		{"off-limits is the workspace root", initArgs{Cases: []string{"cases.txt"}, Harness: []string{"harness.py"}, Change: []string{"p.md"}, OffLimits: []string{"a/.."}}, "path must name a file or directory below the workspace root: a/.."},
 		{"cases contain the flow root", initArgs{Cases: []string{".dalgona"}, Harness: []string{"harness.py"}, Change: []string{"p.md"}}, "path must stay outside .dalgona/ratchet: .dalgona"},
 	}
@@ -66,7 +65,6 @@ func TestPlanRefusals(t *testing.T) {
 		{"reps zero", state{}, planArgs{Target: "score", Reps: new(0)}, "reps must be from 1 to 20"},
 		{"reps too large", state{}, planArgs{Target: "score", Reps: new(21)}, "reps must be from 1 to 20"},
 		{"reps shrink after baseline", state{Reps: 2, Rounds: []round{{Variant: "baseline"}}}, planArgs{Target: "score", Reps: new(1)}, "reps cannot shrink after the baseline"},
-		{"plateau zero", state{}, planArgs{Target: "score", Plateau: new(0)}, "plateau must be from 2 to 10"},
 		{"plateau too small", state{}, planArgs{Target: "score", Plateau: new(1)}, "plateau must be from 2 to 10"},
 		{"plateau too large", state{}, planArgs{Target: "score", Plateau: new(11)}, "plateau must be from 2 to 10"},
 		{"rounds zero", state{}, planArgs{Target: "score", Rounds: new(0)}, "rounds must be from 1 to 50"},

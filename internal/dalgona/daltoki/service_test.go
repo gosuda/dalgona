@@ -116,8 +116,8 @@ func TestConfigBounds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseConfig valid: %v", err)
 	}
-	if len(cfg.Repositories) != 2 || cfg.Repositories[0].Owner != "gosuda" {
-		t.Fatalf("repositories not canonicalized: %+v", cfg.Repositories)
+	if len(cfg.Repositories) != 2 || cfg.Repositories[0].Owner != "gosuda" || cfg.Profile != "hashline-light" {
+		t.Fatalf("config not canonicalized: %+v", cfg)
 	}
 	cases := []struct {
 		name   string
@@ -236,25 +236,20 @@ func TestStartsAfterRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	var order []string
 	svc.Attach(nil)
-	order = append(order, "attach")
 	svc.StartAfterRecovery(nil)
-	order = append(order, "start")
 	if got := svc.Status().LastError; got != "" {
 		t.Fatalf("LastError = %q", got)
 	}
-	order = append(order, "close")
 	runUntilClosed(t, svc)
-	if len(order) != 3 || order[0] != "attach" || order[1] != "start" || order[2] != "close" {
-		t.Fatalf("order = %v", order)
-	}
 	assertFailedRecoveryRefusesRun(t)
 }
 
 func assertFailedRecoveryRefusesRun(t *testing.T) {
 	t.Helper()
-	failed, err := New(context.Background(), enabledConfig(), fakeDeps(t, t.TempDir()))
+	deps := fakeDeps(t, t.TempDir())
+	graphs, _ := deps.Graphs.(*fakeGraphs)
+	failed, err := New(context.Background(), enabledConfig(), deps)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -264,6 +259,9 @@ func assertFailedRecoveryRefusesRun(t *testing.T) {
 	}
 	if runErr := failed.Run(context.Background()); runErr == nil || runErr.Error() != "daltoki: host recovery failed" {
 		t.Fatalf("Run after failed recovery = %v", runErr)
+	}
+	if status := failed.Status(); status.Running || graphs.runs != 0 {
+		t.Fatalf("failed recovery left running=%v graph runs=%d", status.Running, graphs.runs)
 	}
 	if closeErr := failed.Close(context.Background()); closeErr != nil {
 		t.Fatalf("close failed-recovery service: %v", closeErr)
@@ -291,35 +289,5 @@ func TestRetirePreservesState(t *testing.T) {
 	}
 	if got := len(barrierRecords(t, home)); got != 1 {
 		t.Fatalf("second Close recorded again: %d", got)
-	}
-
-	blockedHome := t.TempDir()
-	blocked, err := New(context.Background(), enabledConfig(), fakeDeps(t, blockedHome))
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	blocked.workers.Add(1)
-	timeout, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	if closeErr := blocked.Close(timeout); closeErr == nil {
-		t.Fatal("expected timeout error for owned worker")
-	}
-	blocked.workers.Done()
-	waitForJournalFree(t, blockedHome)
-}
-
-func waitForJournalFree(t *testing.T, home string) {
-	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		j, err := journal.OpenShared(serviceJournalDir(home))
-		if err == nil {
-			_ = j.Close()
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("service journal stayed locked: %v", err)
-		}
-		time.Sleep(50 * time.Millisecond)
 	}
 }

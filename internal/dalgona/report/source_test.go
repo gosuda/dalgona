@@ -3,6 +3,9 @@ package report
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -24,9 +27,23 @@ func TestGHTokenParse(t *testing.T) {
 		"oversized":    {strings.Repeat("a", ghTokenMaxBytes+1) + "\n", "", false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := parseGHToken(tc.raw)
-			if tc.ok != (err == nil) || got != tc.want {
-				t.Fatalf("parseGHToken(%q) = %q, %v; want %q, ok=%v", tc.raw, got, err, tc.want, tc.ok)
+			calls := 0
+			source := &GHSource{
+				lookPath: func(string) (string, error) { return "/bin/gh", nil },
+				run: func(context.Context, string) ([]byte, error) {
+					calls++
+					return []byte(tc.raw), nil
+				},
+			}
+			got, err := source.Credential(context.Background())
+			if tc.ok != (err == nil) || got.Access != tc.want {
+				t.Fatalf("Credential(%q) = %q, %v; want %q, ok=%v", tc.raw, got.Access, err, tc.want, tc.ok)
+			}
+			if !tc.ok {
+				_, _ = source.Credential(context.Background())
+				if calls != 2 {
+					t.Fatalf("rejected token cached: calls = %d, want 2", calls)
+				}
 			}
 		})
 	}
@@ -62,24 +79,92 @@ func TestGHSourceCachesWithinRun(t *testing.T) {
 	}
 }
 
-func TestGHSourceEnvStripped(t *testing.T) {
-	env := strippedGHEnv([]string{"GH_TOKEN=x", "GITHUB_TOKEN=y", "GH_ENTERPRISE_TOKEN=z", "PATH=/bin", "HOME=/h"})
-	joined := strings.Join(env, "|")
-	for _, leaked := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"} {
-		if strings.Contains(joined, leaked+"=") {
-			t.Fatalf("env leaked %s: %v", leaked, env)
+func TestGHSourceEnvStrippedAndCapped(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test")
+	}
+	dir := t.TempDir()
+	argvFile, envFile := filepath.Join(dir, "argv"), filepath.Join(dir, "env")
+	script := "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$TEST_GH_ARGV\"\nenv > \"$TEST_GH_ENV\"\nprintf '%s' \"$TEST_GH_OUT\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TEST_GH_ARGV", argvFile)
+	t.Setenv("TEST_GH_ENV", envFile)
+	for _, key := range []string{"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"} {
+		t.Setenv(key, "leaked-"+key)
+	}
+	t.Setenv("TEST_GH_OUT", "tok-live\n")
+	cred, err := NewGHSource().Credential(context.Background())
+	if err != nil || cred.Access != "tok-live" {
+		t.Fatalf("Credential = %+v, err = %v", cred, err)
+	}
+	assertFakeGHInvocation(t, argvFile, envFile)
+	t.Setenv("TEST_GH_OUT", strings.Repeat("z", ghTokenMaxBytes+2)+"\n")
+	if _, err := NewGHSource().Credential(context.Background()); err == nil {
+		t.Fatal("oversized gh stdout accepted")
+	}
+}
+
+func assertFakeGHInvocation(t *testing.T, argvFile, envFile string) {
+	t.Helper()
+	argv, err := os.ReadFile(argvFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(argv)); got != "auth token --hostname github.com --no-refresh" {
+		t.Fatalf("gh argv = %q", got)
+	}
+	envData, err := os.ReadFile(envFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	envText := string(envData)
+	for _, leaked := range []string{"GH_TOKEN=", "GITHUB_TOKEN=", "GH_ENTERPRISE_TOKEN=", "GITHUB_ENTERPRISE_TOKEN="} {
+		if strings.Contains(envText, leaked) {
+			t.Fatalf("child env leaked %s", leaked)
 		}
 	}
-	if !strings.Contains(joined, "PATH=/bin") {
-		t.Fatal("env lost PATH")
+	if !strings.Contains(envText, "PATH=") {
+		t.Fatal("child env lost PATH")
+	}
+}
+
+func mustWriteCredential(t *testing.T, home, access string, expires time.Time) {
+	t.Helper()
+	if err := writeCredential(home, access, expires); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertAppCredentialExpired(t *testing.T, source *AppSource, label string) {
+	t.Helper()
+	if _, err := source.Credential(context.Background()); err == nil || !strings.Contains(err.Error(), "failure reporting authorization expired; run dalgona failures reporting login") {
+		t.Fatalf("%s error = %v", label, err)
 	}
 }
 
 func TestAppSourceExpired(t *testing.T) {
-	source := &AppSource{access: "", now: time.Now}
-	_, err := source.Credential(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "failure reporting authorization expired; run dalgona failures reporting login") {
-		t.Fatalf("error = %v, want expired message", err)
+	home := t.TempDir()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	mustWriteCredential(t, home, "expired-tok", now)
+	source, err := NewAppSource(home, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertAppCredentialExpired(t, source, "expired on-disk credential")
+	mustWriteCredential(t, home, "live-tok", now.Add(time.Hour))
+	cred, err := source.Credential(context.Background())
+	if err != nil || cred.Access != "live-tok" {
+		t.Fatalf("before expiry = %+v, err = %v", cred, err)
+	}
+	now = now.Add(time.Hour)
+	assertAppCredentialExpired(t, source, "after clock advance")
+	mustWriteCredential(t, home, "fresh-tok", now.Add(2*time.Hour))
+	cred, err = source.Credential(context.Background())
+	if err != nil || cred.Access != "fresh-tok" {
+		t.Fatalf("after fresh login = %+v, err = %v", cred, err)
 	}
 }
 

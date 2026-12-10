@@ -393,44 +393,63 @@ func countSettled(t *testing.T, sender *Sender, outcome string) int {
 	return count
 }
 
-func TestPostArgShapes(t *testing.T) {
-	t.Parallel()
-	long := strings.Repeat("t", 193)
-	valid := `{"to":"main","text":"hi"}`
-	if _, err := parsePostArgs(jsonValue(t, valid)); err != nil {
-		t.Fatalf("valid args: %v", err)
+func TestPostToolValidatesArgsAtPublicSeam(t *testing.T) {
+	fx := testFixture(t)
+	ctx := context.Background()
+	if got := Tools(ctx, nil); got != nil {
+		t.Fatalf("Tools(nil) = %v, want nil", got)
 	}
-	cases := map[string]string{
-		"unknown field":   `{"to":"main","text":"hi","extra":1}`,
-		"missing text":    `{"to":"main"}`,
-		"missing to":      `{"text":"hi"}`,
-		"non-string text": `{"to":"main","text":["x"]}`,
-		"bad reply_to":    `{"to":"main","text":"hi","reply_to":"nope"}`,
-		"empty reply_to":  `{"to":"main","text":"hi","reply_to":""}`,
-		"long to":         `{"to":"` + long + `","text":"hi"}`,
-		"empty text":      `{"to":"main","text":""}`,
-		"array":           `[]`,
-		"string":          `"hi"`,
-		"duplicate":       `{"to":"a","to":"b","text":"hi"}`,
+	if got := Tools(ctx, fx.svc); got != nil {
+		t.Fatalf("Tools(without thread) = %v, want nil", got)
 	}
-	for name, raw := range cases {
-		args, err := parsePostArgs(jsonValue(t, raw))
-		if err == nil {
-			t.Fatalf("%s: unexpectedly accepted %+v", name, args)
-		}
-		if name == "unknown field" {
-			if err.Error() != `post: unknown field "extra"` {
-				t.Fatalf("%s err = %v", name, err)
-			}
-			continue
-		}
-		if err.Error() != "post: invalid arguments" {
-			t.Fatalf("%s err = %v, want invalid arguments", name, err)
+	tools := Tools(agent.ContextWithThread(ctx, fx.a), fx.svc)
+	if len(tools) != 1 || tools[0].Spec().Name != "post" {
+		t.Fatalf("Tools = %v, want single post tool", tools)
+	}
+	post := tools[0]
+	assertPostArgRejections(t, ctx, post)
+	assertPostArgAcceptances(t, ctx, post)
+}
+
+func assertPostArgRejections(t *testing.T, ctx context.Context, post tool.Tool) {
+	t.Helper()
+	longTo := strings.Repeat("t", 193)
+	longText := strings.Repeat("x", 16385)
+	cases := map[string]struct {
+		raw  string
+		want string
+	}{
+		"unknown field":   {`{"to":"main","text":"hi","extra":1}`, `post: unknown field "extra"`},
+		"missing text":    {`{"to":"main"}`, "post: invalid arguments"},
+		"missing to":      {`{"text":"hi"}`, "post: invalid arguments"},
+		"non-string text": {`{"to":"main","text":["x"]}`, "post: invalid arguments"},
+		"bad reply_to":    {`{"to":"main","text":"hi","reply_to":"nope"}`, "post: invalid arguments"},
+		"empty reply_to":  {`{"to":"main","text":"hi","reply_to":""}`, "post: invalid arguments"},
+		"long to":         {`{"to":"` + longTo + `","text":"hi"}`, "post: invalid arguments"},
+		"long text":       {`{"to":"main","text":"` + longText + `"}`, "post: invalid arguments"},
+		"empty text":      {`{"to":"main","text":""}`, "post: invalid arguments"},
+		"array":           {`[]`, "post: invalid arguments"},
+		"string":          {`"hi"`, "post: invalid arguments"},
+		"duplicate":       {`{"to":"a","to":"b","text":"hi"}`, "post: invalid arguments"},
+	}
+	for name, tc := range cases {
+		res, err := post.Run(ctx, tool.Call{ID: "call-" + name, Name: "post", Args: jsontext.Value(tc.raw)}, tool.Env{})
+		if err != nil || res.OK || string(res.Output) != tc.want {
+			t.Fatalf("%s: res=%+v output=%q err=%v, want OK=false output=%q", name, res, res.Output, err, tc.want)
 		}
 	}
 }
 
-func jsonValue(t *testing.T, raw string) jsontext.Value {
+func assertPostArgAcceptances(t *testing.T, ctx context.Context, post tool.Tool) {
 	t.Helper()
-	return jsontext.Value(raw)
+	validReply := "mail-" + strings.Repeat("a", 64)
+	for name, raw := range map[string]string{
+		"basic":         `{"to":"main","text":"hi"}`,
+		"with reply_to": `{"to":"main","text":"hi","reply_to":"` + validReply + `"}`,
+	} {
+		res, err := post.Run(ctx, tool.Call{ID: "ok-" + name, Name: "post", Args: jsontext.Value(raw)}, tool.Env{})
+		if err != nil || res.OK || string(res.Output) != "post: no mail turn bound" {
+			t.Fatalf("%s: res=%+v output=%q err=%v, want arg acceptance reaching mail binding gate", name, res, res.Output, err)
+		}
+	}
 }

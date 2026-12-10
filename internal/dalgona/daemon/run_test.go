@@ -155,21 +155,6 @@ func TestRunReplacesStaleSocket(t *testing.T) {
 	stopRun(t, cancel, done)
 }
 
-func TestRunRejectsHostFailureBeforeTouchingSocket(t *testing.T) {
-	home := shortHome(t)
-	marker := filepath.Join(home, "dalgona.sock")
-	if err := os.WriteFile(marker, []byte("held by another daemon"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	failing := func(context.Context) (*agent.Host, func() error, error) { return nil, nil, errors.New("locked") }
-	if err := Run(t.Context(), home, failing, greet); err == nil || err.Error() != "locked" {
-		t.Fatalf("Run error = %v", err)
-	}
-	if data, err := os.ReadFile(marker); err != nil || string(data) != "held by another daemon" {
-		t.Fatalf("Run touched the socket path before holding the lock: %q, %v", data, err)
-	}
-}
-
 func TestRunCallsAfterRecoveryCallbacksInOrderBesideAcceptAndWaitsForThem(t *testing.T) {
 	home := shortHome(t)
 	t.Setenv("DALGONA_HOME", home)

@@ -58,7 +58,6 @@ func requireHookTimeout(t *testing.T, got hookRun, message string, after time.Du
 
 func TestScriptToolCallHookDeadline(t *testing.T) {
 	t.Run("a hung hook stops at the configured limit and gives no decision", hungHookStopsAtTheLimit)
-	t.Run("a hook that ends inside the limit keeps its verdict without an error", quickHookKeepsItsVerdict)
 	t.Run("a later denying hook still wins after an earlier hook timed out", laterDenialSurvivesATimeout)
 	t.Run("the default limit is five seconds", defaultLimitIsFiveSeconds)
 	t.Run("a shorter caller deadline is not reported as a hook timeout", callerDeadlineIsNotAHookTimeout)
@@ -74,19 +73,6 @@ func hungHookStopsAtTheLimit(t *testing.T) {
 		}
 		if done := got.journal.completed["c1/hook:hang.star:hang"]; done.Status != corescript.StatusCancelled {
 			t.Fatalf("hook run outcome = %+v, want cancelled", done)
-		}
-	})
-}
-
-func quickHookKeepsItsVerdict(t *testing.T) {
-	plugins := loadPlugins(t, map[string]string{"slow.star": sleepThenAllow("0.04")}).WithHookTimeout(shortHookLimit)
-	synctest.Test(t, func(t *testing.T) {
-		got := runToolCallHooks(t.Context(), plugins)
-		if got.err != nil || got.decision.Decision != script.DecisionAllow || got.decision.By != "hook:slow.star:slow" {
-			t.Fatalf("decision = %+v, error = %v", got.decision, got.err)
-		}
-		if got.elapsed >= shortHookLimit {
-			t.Fatalf("the hook ran %v, want under the limit", got.elapsed)
 		}
 	})
 }

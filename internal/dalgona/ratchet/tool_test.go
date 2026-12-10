@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -325,39 +326,23 @@ func TestApproveRefusesPreviewOverRoom(t *testing.T) {
 	files := map[string]string{"cases1.txt": "c1\n", "cases2.txt": "c2\n", "run.sh": "r\n", "p.md": "one\n", "notes.md": "n\n"}
 	initTwoCases := `{"action":"init","flow":"x","cases":["cases1.txt","cases2.txt"],"harness":["run.sh"],"change":["p.md"],"off_limits":["notes.md"]}`
 	preview := strings.Repeat(`case 12\n`, 37) + `case 12`
-	t.Run("preview over the room left by the host facts", func(t *testing.T) {
-		t.Parallel()
-		ws := makeWorkspace(t, files)
-		env := toolEnv(t, ws)
-		asker := &fakeAsker{}
-		tl := New(asker)
-		mustCall(t, tl, env, "c1", initTwoCases)
-		before := stateJSON(t, ws)
-		_, err := callTool(t, tl, env, "c2", `{"action":"approve","flow":"x","stage":"inputs","question":"Approve the cases?","preview":"`+preview+`"}`)
-		want := "ratchet approve: preview is 38 lines and 303 characters; the room after the host facts is 33 lines and 1871 characters"
-		if err == nil || err.Error() != want {
-			t.Fatalf("error = %v, want %q", err, want)
-		}
-		if asker.calls != 0 {
-			t.Fatalf("asker calls = %d, want 0", asker.calls)
-		}
-		if after := stateJSON(t, ws); !bytes.Equal(before, after) {
-			t.Fatal("refused approve changed state.json")
-		}
-	})
-	t.Run("a short preview asks", func(t *testing.T) {
-		t.Parallel()
-		ws := makeWorkspace(t, files)
-		env := toolEnv(t, ws)
-		asker := &fakeAsker{answer: Answer{Label: "Abort"}}
-		tl := New(asker)
-		mustCall(t, tl, env, "c1", initTwoCases)
-		short := strings.Repeat(`case 12\n`, 9) + `case 12`
-		mustCall(t, tl, env, "c2", `{"action":"approve","flow":"x","stage":"inputs","question":"Approve the cases?","preview":"`+short+`"}`)
-		if asker.calls != 1 {
-			t.Fatalf("asker calls = %d, want 1", asker.calls)
-		}
-	})
+	ws := makeWorkspace(t, files)
+	env := toolEnv(t, ws)
+	asker := &fakeAsker{}
+	tl := New(asker)
+	mustCall(t, tl, env, "c1", initTwoCases)
+	before := stateJSON(t, ws)
+	_, err := callTool(t, tl, env, "c2", `{"action":"approve","flow":"x","stage":"inputs","question":"Approve the cases?","preview":"`+preview+`"}`)
+	want := "ratchet approve: preview is 38 lines and 303 characters; the room after the host facts is 33 lines and 1871 characters"
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	if asker.calls != 0 {
+		t.Fatalf("asker calls = %d, want 0", asker.calls)
+	}
+	if after := stateJSON(t, ws); !bytes.Equal(before, after) {
+		t.Fatal("refused approve changed state.json")
+	}
 }
 
 func TestApproveRefusesFactsOverLimit(t *testing.T) {
@@ -427,8 +412,22 @@ func TestSplitSeedFromCallID(t *testing.T) {
 	args := `{"action":"split","flow":"x","strata":{"a":"t","b":"t","c":"t","d":"t"},"test_fraction":0.5}`
 	first := mustCall(t, tl, env, "c1", args)
 	second := mustCall(t, tl, env, "c1", args)
+	other := mustCall(t, tl, env, "c2", args)
 	if first != second {
 		t.Fatalf("split with the same call id = %q then %q, want equal results", first, second)
+	}
+	var res1, res2 struct {
+		Seed uint64 `json:"seed"`
+	}
+	if err := json.Unmarshal([]byte(first), &res1); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(other), &res2); err != nil {
+		t.Fatal(err)
+	}
+	const seedCap uint64 = 1<<53 - 1
+	if res1.Seed == res2.Seed || res1.Seed > seedCap || res2.Seed > seedCap {
+		t.Fatalf("derived seeds = %d, %d; want distinct values <= %d", res1.Seed, res2.Seed, seedCap)
 	}
 }
 

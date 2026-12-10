@@ -19,13 +19,14 @@ func checkOptional(t *testing.T, name string, got, want *float64) {
 
 func TestMeanAndHalfAndVerdict(t *testing.T) {
 	t.Parallel()
-	thirtyTwo := make([]float64, 0, 32)
+	thirtyOne := make([]float64, 0, 31)
 	for range 16 {
-		thirtyTwo = append(thirtyTwo, 1)
+		thirtyOne = append(thirtyOne, 1)
 	}
-	for range 16 {
-		thirtyTwo = append(thirtyTwo, 0)
+	for range 15 {
+		thirtyOne = append(thirtyOne, 0)
 	}
+	thirtyTwo := append(append([]float64(nil), thirtyOne...), 0)
 	cases := []struct {
 		name      string
 		values    []float64
@@ -35,6 +36,7 @@ func TestMeanAndHalfAndVerdict(t *testing.T) {
 		half      *float64
 		verdict   string
 	}{
+		{"two values use t(1)", []float64{1, 0}, "higher", 2, new(0.5), new(6.353), "flat"},
 		{"mixed is flat", []float64{1, 1, 1, 0}, "higher", 4, new(0.75), new(0.7955), "flat"},
 		{"mostly up", []float64{1, 1, 1, 1, 0, 1}, "higher", 6, new(0.83333), new(0.42850), "up"},
 		{"constant is up", []float64{0.5, 0.5, 0.5}, "higher", 3, new(0.5), new(0.0), "up"},
@@ -43,6 +45,7 @@ func TestMeanAndHalfAndVerdict(t *testing.T) {
 		{"single value has no half", []float64{1}, "higher", 1, new(1.0), nil, "flat"},
 		{"zeros are flat", []float64{0, 0, 0}, "higher", 3, new(0.0), new(0.0), "flat"},
 		{"empty has no mean", nil, "higher", 0, nil, nil, "flat"},
+		{"thirty-one values use t(30)", thirtyOne, "higher", 31, new(0.51613), new(0.18631), "up"},
 		{"thirty-two values use the normal value", thirtyTwo, "higher", 32, new(0.5), new(0.17601), "up"},
 	}
 	for _, tc := range cases {
@@ -59,13 +62,6 @@ func TestMeanAndHalfAndVerdict(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestTCritical(t *testing.T) {
-	t.Parallel()
-	checkOptional(t, "t(1)", new(tCritical(1)), new(12.706))
-	checkOptional(t, "t(30)", new(tCritical(30)), new(2.042))
-	checkOptional(t, "t(31)", new(tCritical(31)), new(1.96))
 }
 
 func TestPairedSkipsUnpaired(t *testing.T) {

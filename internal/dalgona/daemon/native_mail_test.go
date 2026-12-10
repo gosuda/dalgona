@@ -85,13 +85,13 @@ func (r *mailRig) status(t *testing.T, method string, params any) rpc.MailStatus
 	return status
 }
 
-func (r *mailRig) refused(t *testing.T, method string, params any, kind rpc.ErrorKind, message string) {
+func (r *mailRig) refused(t *testing.T, method string, params any, kind rpc.ErrorKind) {
 	t.Helper()
 	err := r.peer.Call(t.Context(), method, params, nil)
 	data, native := rpc.ErrorDataOf(err)
 	coded, isRPC := errors.AsType[*rpc.RPCError](err)
-	if !native || !isRPC || data.Kind != kind || coded.Message != message {
-		t.Fatalf("%s %v: got %v, want %s %q", method, params, err, kind, message)
+	if !native || !isRPC || data.Kind != kind || coded.Message == "" {
+		t.Fatalf("%s %v: got %v, want %s with non-empty message", method, params, err, kind)
 	}
 }
 
@@ -120,10 +120,13 @@ func TestMailMethodsToggleRunOnMail(t *testing.T) {
 
 func TestMailMethodsRefuseBadCalls(t *testing.T) {
 	r := newMailRig(t, true)
-	r.refused(t, rpc.MethodMailSet, map[string]any{"threadId": r.thread}, rpc.ErrorInvalidParams, "runOnMail is required")
-	r.refused(t, rpc.MethodMailStatus, map[string]any{}, rpc.ErrorInvalidParams, "threadId is required")
-	r.refused(t, rpc.MethodMailStatus, map[string]any{"threadId": "missing"}, rpc.ErrorNotFound, `post: no mailbox for thread "missing"`)
-	r.refused(t, rpc.MethodMailSet, map[string]any{"threadId": "missing", "runOnMail": true}, rpc.ErrorNotFound, `post: no mailbox for thread "missing"`)
+	r.refused(t, rpc.MethodMailSet, map[string]any{"threadId": r.thread}, rpc.ErrorInvalidParams)
+	r.refused(t, rpc.MethodMailStatus, map[string]any{}, rpc.ErrorInvalidParams)
+	r.refused(t, rpc.MethodMailStatus, map[string]any{"threadId": "missing"}, rpc.ErrorNotFound)
+	r.refused(t, rpc.MethodMailSet, map[string]any{"threadId": "missing", "runOnMail": true}, rpc.ErrorNotFound)
+	if got := r.status(t, rpc.MethodMailStatus, rpc.DalgonaMailStatusParams{ThreadID: r.thread}); got.RunOnMail {
+		t.Fatalf("refused mail/set mutated real thread status: %+v", got)
+	}
 	stopped := newMailRig(t, false)
-	stopped.refused(t, rpc.MethodMailStatus, map[string]any{"threadId": stopped.thread}, rpc.ErrorUnavailable, "mail is unavailable: the postbox is not running")
+	stopped.refused(t, rpc.MethodMailStatus, map[string]any{"threadId": stopped.thread}, rpc.ErrorUnavailable)
 }

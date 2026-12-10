@@ -187,7 +187,6 @@ func rejectCases(manyNodes, sixtyFiveNeeds, sixtyFiveWrites []string, deepSchema
 		{"nodes null", `{"nodes":null}`, "graph: invalid value"},
 		{"nodes not array", `{"nodes":{}}`, "graph: invalid value"},
 		{"node not object", `{"nodes":[1]}`, "graph: invalid value"},
-		{"duplicate top member", `{"nodes":[],"nodes":[]}`, "graph: duplicate member \"nodes\""},
 		{"duplicate top member nodes", `{"nodes":[` + nodeJSON("a") + `],"nodes":[` + nodeJSON("b") + `]}`, "graph: duplicate member \"nodes\""},
 		{"unknown top member", `{"nodes":[` + nodeJSON("a") + `],"extra":1}`, "graph: unknown member \"extra\""},
 		{"duplicate node member", `{"nodes":[{"id":"a","id":"b","prompt":"x"}]}`, "graph: duplicate member \"id\""},
