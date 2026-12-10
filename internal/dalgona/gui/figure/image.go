@@ -12,6 +12,8 @@ import (
 	"image/jpeg"
 	"image/png"
 	"math"
+
+	"golang.org/x/image/webp"
 )
 
 type ImageFormat uint8
@@ -20,6 +22,7 @@ const (
 	ImagePNG ImageFormat = iota + 1
 	ImageJPEG
 	ImageGIF
+	ImageWebP
 )
 
 const (
@@ -48,8 +51,8 @@ var (
 )
 
 var (
-	imageFormatNames      = [...]string{ImagePNG: "png", ImageJPEG: "jpeg", ImageGIF: "gif"}
-	imageFormatMediaTypes = [...]string{ImagePNG: "image/png", ImageJPEG: "image/jpeg", ImageGIF: "image/gif"}
+	imageFormatNames      = [...]string{ImagePNG: "png", ImageJPEG: "jpeg", ImageGIF: "gif", ImageWebP: "webp"}
+	imageFormatMediaTypes = [...]string{ImagePNG: "image/png", ImageJPEG: "image/jpeg", ImageGIF: "image/gif", ImageWebP: "image/webp"}
 )
 
 var (
@@ -57,6 +60,8 @@ var (
 	jpegSignature  = []byte{0xFF, 0xD8, 0xFF}
 	gif87Signature = []byte("GIF87a")
 	gif89Signature = []byte("GIF89a")
+	riffSignature  = []byte("RIFF")
+	webpSignature  = []byte("WEBP")
 	jfifIdentifier = []byte("JFIF\x00")
 	adobeIdentity  = []byte("Adobe")
 )
@@ -122,8 +127,57 @@ func inspectImageFormat(data []byte) (ImageHeader, error) {
 		return inspectJPEG(data)
 	case bytes.HasPrefix(data, gif87Signature), bytes.HasPrefix(data, gif89Signature):
 		return inspectGIF(data)
+	case isWebPSignature(data):
+		return inspectWebP(data)
 	}
-	return ImageHeader{}, fmt.Errorf("%w: the file does not start with a PNG, JPEG, or GIF signature; attach a PNG, JPEG, or GIF image", ErrImageFormat)
+	return ImageHeader{}, fmt.Errorf("%w: the file does not start with a PNG, JPEG, GIF, or WebP signature; attach a supported image", ErrImageFormat)
+}
+
+func isWebPSignature(data []byte) bool {
+	return len(data) >= 12 && bytes.Equal(data[:4], riffSignature) && bytes.Equal(data[8:12], webpSignature)
+}
+
+func inspectWebP(data []byte) (ImageHeader, error) {
+	riffSize := uint64(binary.LittleEndian.Uint32(data[4:8]))
+	if riffSize < 4 || riffSize+8 > uint64(len(data)) {
+		return ImageHeader{}, fmt.Errorf("%w: the WebP container is truncated; export the image again", ErrImageHeader)
+	}
+	cfg, err := webp.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return ImageHeader{}, fmt.Errorf("%w: the WebP header is malformed (%w); export the image again", ErrImageHeader, err)
+	}
+	width, height := int64(cfg.Width), int64(cfg.Height)
+	if width <= 0 || height <= 0 {
+		return ImageHeader{}, fmt.Errorf("%w: the WebP declares %dx%d pixels; export the image again", ErrImageHeader, width, height)
+	}
+	if err := inspectImageSides(width, height); err != nil {
+		return ImageHeader{}, err
+	}
+	return ImageHeader{
+		Format:      ImageWebP,
+		Width:       cfg.Width,
+		Height:      cfg.Height,
+		Frames:      1,
+		PixelBytes:  imageProduct(imageProduct(width, height), rgbaPixelBytes),
+		Orientation: 1,
+	}, nil
+}
+
+func ConvertWebPToPNG(data []byte) ([]byte, ImageHeader, error) {
+	img, _, err := DecodeImage(data)
+	if err != nil {
+		return nil, ImageHeader{}, err
+	}
+	var out bytes.Buffer
+	if encErr := png.Encode(&out, img); encErr != nil {
+		return nil, ImageHeader{}, fmt.Errorf("%w: encoding WebP as PNG failed (%w)", ErrImageDecode, encErr)
+	}
+	encoded := out.Bytes()
+	header, err := InspectImage(encoded)
+	if err != nil {
+		return nil, ImageHeader{}, err
+	}
+	return encoded, header, nil
 }
 
 func inspectImageSides(width, height int64) error {
@@ -525,6 +579,8 @@ func decodeFirstFrame(format ImageFormat, data []byte) (image.Image, error) {
 		return jpeg.Decode(source)
 	case ImageGIF:
 		return gif.Decode(source)
+	case ImageWebP:
+		return webp.Decode(source)
 	}
 	return nil, fmt.Errorf("%w: format %d has no decoder", ErrImageFormat, format)
 }

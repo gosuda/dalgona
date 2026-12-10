@@ -212,13 +212,14 @@ func (win *window) build() error {
 		return fmt.Errorf("parse the bundled figure faces: %w", err)
 	}
 	dock, err := composer.New(composer.Host{
-		PickImages: win.dialogs.images, Generation: win.native.Generation, Wake: win.w.Invalidate, Figures: win.app.figures,
+		PickImages: win.dialogs.images, EditExternal: platform.EditExternal, Generation: win.native.Generation, Wake: win.w.Invalidate, Figures: win.app.figures,
 	})
 	if err != nil {
 		return fmt.Errorf("create the composer: %w", err)
 	}
 	win.composer = dock
 	win.panels = panel.New(win.app.attention.Row(), win.dialogs)
+	win.panels.SetOpenLink(win.openLink)
 	views := transcript.New(transcript.Deps{
 		Figures: win.app.figures, Math: mathFont, MathText: mathText, FigureText: figureText,
 		Save: win.dialogs.choose, OpenLink: win.openLink, Wake: win.w.Invalidate, CopyImage: win.native.ImageClipboard,
@@ -262,7 +263,7 @@ func panelRoutes(p *panel.Panels, m *manage.Panels) map[string]shell.Panel {
 		"doctor": m.Diagnostics, "failures": m.Failures, "rename": m.Rename, "archive": m.Archive, "archived": m.Archived,
 		"changes": panel.NewChanges(),
 	}
-	for _, name := range []string{"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review"} {
+	for _, name := range panel.RouteNames() {
 		routes[name] = p
 	}
 	return routes
@@ -554,7 +555,7 @@ func (d *dialogRouter) choose(ctx context.Context, req platform.DialogRequest) (
 }
 
 func (d *dialogRouter) images(ctx context.Context) ([]string, error) {
-	req := platform.DialogRequest{Kind: platform.DialogOpenFiles, Title: "Attach images", Filters: []platform.FileFilter{{Name: "Images", Extensions: []string{"png", "jpg", "jpeg", "gif"}}}}
+	req := platform.DialogRequest{Kind: platform.DialogOpenFiles, Title: "Attach images", Filters: []platform.FileFilter{{Name: "Images", Extensions: []string{"png", "jpg", "jpeg", "gif", "webp"}}}}
 	result, err := d.choose(ctx, req)
 	return result.Files, err
 }

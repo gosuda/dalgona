@@ -15,6 +15,9 @@ var titles = map[string]string{
 	"resume": "Open an earlier thread", "new": "Start a new thread", "compact": "Compact the context",
 	"fork": "Fork at a turn", "tree": "Move to another branch", "revert": "Rewind to a turn",
 	"advisor": "Advisor", "mail": "Mail", "review": "Review changes", "changes": "Changes",
+	"preset": "Preset", "usage": "Usage", "flow": "Callers", "agents": "Agents",
+	"btw": "Side question", "undo-files": "Undo files", "bug": "Report a bug",
+	"handoff": "Handoff", "copy": "Copy output", "keywords": "Keywords",
 }
 
 type refusal struct {

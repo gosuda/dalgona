@@ -16,12 +16,15 @@ const (
 )
 
 type entry struct {
-	kind entryKind
-	body string
+	kind           entryKind
+	body           string
+	excludeContext bool
 }
 
 func parseEntry(text string) entry {
 	switch {
+	case strings.HasPrefix(text, "!!"):
+		return entry{kind: entryShell, body: text[2:], excludeContext: true}
 	case strings.HasPrefix(text, "!"):
 		return entry{kind: entryShell, body: text[1:]}
 	case strings.HasPrefix(text, "//"):

@@ -240,6 +240,7 @@ The client MUST paint each focus ring outside its control clip boundary so focus
 Shared native chrome MUST render through `internal/dalgona/gui/chrome`.
 Elevated cards MUST pair the `surface` fill and `line` hairline border with a top highlight edge when high contrast is inactive.
 Frosted chrome bars MUST apply `chromeOpacity` over `surface` and MUST fall back to opaque `surface` with `0` blur under reduced transparency or high contrast.
+The `/btw` zero-journal side modal MUST render its header and controls through `chrome.FrostedBar` under those same fallback rules.
 Hover highlights on buttons and rows MUST preserve V13 contrast without adding fills outside the registered palette.
 Nested rounded controls MUST derive concentric inner corner radii by subtracting their inset from the enclosing radius.
 Discrete action buttons MAY apply `pressScale` while pressed.
@@ -300,7 +301,8 @@ It MUST show model, effort, approval, sandbox, folder, queue, context, and mark.
 It MUST NOT add terminal-only cost text to the compact header.
 Complete registered status values MUST remain available through a compact details panel.
 Token counts MUST NOT appear outside the existing design exception.
-The native client MUST NOT add a cost or usage dashboard.
+The native client MUST NOT add a permanent cost or usage dashboard.
+Spend and provider quotas MUST open only on demand through the compact `/usage` sheet.
 Model MUST never be hidden.
 Queue MUST appear only when follow-ups exist.
 Context MUST show a percentage only when the context window is known.
@@ -328,6 +330,8 @@ An inactive window MUST keep the elapsed update at once each second.
 A data update MAY refresh the displayed elapsed value under reduced motion.
 Resuming motion MUST show the current elapsed value immediately.
 Animations MUST request frames only while their visible content changes.
+The 1-row subagent dock MUST coalesce non-urgent updates over 150 ms with a one-shot timer and emit zero idle frames.
+The `/agents` 2D pan-zoom topology viewer MUST cache its recorded operations and emit zero idle frames.
 Discrete button press feedback MUST animate over `motionQuick` using `easeOutCurve`, MUST settle with zero idle invalidation frames, and MUST stop under reduced motion.
 
 | Duration | Display |

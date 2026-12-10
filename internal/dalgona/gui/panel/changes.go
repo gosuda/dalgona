@@ -98,28 +98,31 @@ type changesPanel struct {
 	nextBtn    Button
 	unifiedBtn Button
 	splitBtn   Button
+	callersBtn Button
 	quoteBtn   Button
 	fileClicks []widget.Clickable
 	asked      map[state.ContentKey]bool
 }
 
 type fileDiffEntry struct {
-	path      string
-	kind      string
-	diff      string
-	omitted   bool
-	additions int
-	deletions int
-	counted   bool
+	path       string
+	kind       string
+	diff       string
+	omitted    bool
+	additions  int
+	deletions  int
+	counted    bool
+	astSummary *rpc.ASTDiffSummary
 }
 
 type wireFileChange struct {
-	Path        string         `json:"path"`
-	Kind        jsontext.Value `json:"kind"`
-	Diff        string         `json:"diff"`
-	DiffOmitted bool           `json:"diffOmitted"`
-	Additions   *int           `json:"additions"`
-	Deletions   *int           `json:"deletions"`
+	Path        string              `json:"path"`
+	Kind        jsontext.Value      `json:"kind"`
+	Diff        string              `json:"diff"`
+	DiffOmitted bool                `json:"diffOmitted"`
+	Additions   *int                `json:"additions"`
+	Deletions   *int                `json:"deletions"`
+	ASTSummary  *rpc.ASTDiffSummary `json:"astSummary"`
 }
 
 type diffLineKind uint8
@@ -216,10 +219,16 @@ func (c *changesPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	n, row := rows(rowsWidgets)
 	var actions []layout.Widget
 	if len(filtered) > 0 {
-		actions = append(actions, func(gtx layout.Context) layout.Dimensions {
-			c.quoteBtn.Disabled = s.env.Quote == nil
-			return c.quoteBtn.Layout(gtx, s.frame, s.env, "Quote", Secondary)
-		})
+		actions = append(actions,
+			func(gtx layout.Context) layout.Dimensions {
+				c.callersBtn.Disabled = s.env.Open == nil
+				return c.callersBtn.Layout(gtx, s.frame, s.env, "Callers", Quiet)
+			},
+			func(gtx layout.Context) layout.Dimensions {
+				c.quoteBtn.Disabled = s.env.Quote == nil
+				return c.quoteBtn.Layout(gtx, s.frame, s.env, "Quote", Secondary)
+			},
+		)
 	}
 	return s.show(gtx, Content{
 		Title:   titles["changes"],
@@ -252,6 +261,9 @@ func (c *changesPanel) handleControls(gtx layout.Context, s *scene, filtered []f
 		c.split = true
 	}
 	c.handleFileNav(gtx, s, len(filtered))
+	if len(filtered) > 0 && c.callersBtn.Clicked(gtx) && s.env.Open != nil {
+		s.env.Open(shell.Route{Panel: "flow", Thread: c.thread, Context: filtered[c.selected].path})
+	}
 	if len(filtered) > 0 && c.quoteBtn.Clicked(gtx) && s.env.Quote != nil {
 		s.env.Quote(formatDiffQuote(filtered[c.selected]))
 	}
@@ -536,15 +548,58 @@ func drawChangeCounts(gtx layout.Context, s *scene, p theme.Palette, item fileDi
 
 func (c *changesPanel) layoutDiffCard(gtx layout.Context, s *scene, item fileDiffEntry) layout.Dimensions {
 	p := s.env.Theme.Palette()
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	children := []layout.FlexChild{
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return layoutFileSummaryRow(gtx, s, p, item, true)
 		}),
+	}
+	if item.astSummary != nil {
+		children = append(children,
+			layout.Rigid(layout.Spacer{Height: dpUnit(theme.Space1)}.Layout),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return chrome.DrawText(gtx, s.env.Shaper, noteText(p), formatChangesASTHeader(item.astSummary))
+			}),
+		)
+	}
+	children = append(children,
 		layout.Rigid(layout.Spacer{Height: dpUnit(theme.Space2)}.Layout),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			return c.layoutDiffBox(gtx, s, p, item)
 		}),
 	)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func changesSymbolChangeLabel(change string) string {
+	if change == "signature" {
+		return "signature changed"
+	}
+	return change
+}
+
+func formatChangesASTHeader(sum *rpc.ASTDiffSummary) string {
+	parts := []string{"AST"}
+	if sum.Language != "" {
+		parts = append(parts, sum.Language)
+	}
+	if len(sum.Symbols) > 0 {
+		names := make([]string, 0, min(len(sum.Symbols), 3))
+		for i := range min(len(sum.Symbols), 3) {
+			names = append(names, changesSymbolChangeLabel(sum.Symbols[i].Change)+" "+sum.Symbols[i].Name)
+		}
+		symText := strings.Join(names, ", ")
+		if len(sum.Symbols) > 3 {
+			symText += fmt.Sprintf(" +%d more", len(sum.Symbols)-3)
+		}
+		parts = append(parts, symText)
+	}
+	if n := len(sum.ImportsAdded) + len(sum.ImportsRemoved); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d import edits", n))
+	}
+	if len(sum.CallsChanged) > 0 {
+		parts = append(parts, fmt.Sprintf("%d calls", len(sum.CallsChanged)))
+	}
+	return strings.Join(parts, " · ")
 }
 
 func (c *changesPanel) layoutDiffBox(gtx layout.Context, s *scene, p theme.Palette, item fileDiffEntry) layout.Dimensions {
@@ -812,7 +867,7 @@ func liveFileDiffs(changes []rpc.FileChange) []fileDiffEntry {
 		}
 		out = append(out, fileDiffEntry{
 			path: ch.Path, kind: ch.Kind, diff: ch.Diff, omitted: ch.DiffOmitted,
-			additions: adds, deletions: dels, counted: counted,
+			additions: adds, deletions: dels, counted: counted, astSummary: ch.ASTSummary,
 		})
 	}
 	return out
@@ -826,7 +881,7 @@ func decodeWireChanges(raw []byte) ([]fileDiffEntry, error) {
 	out := make([]fileDiffEntry, 0, len(wire))
 	for _, w := range wire {
 		entry := fileDiffEntry{
-			path: w.Path, kind: parseChangeKind(w.Kind), diff: w.Diff, omitted: w.DiffOmitted,
+			path: w.Path, kind: parseChangeKind(w.Kind), diff: w.Diff, omitted: w.DiffOmitted, astSummary: w.ASTSummary,
 		}
 		applyWireCounts(&entry, w)
 		out = append(out, entry)

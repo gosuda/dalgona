@@ -22,7 +22,6 @@ const (
 
 var (
 	tuiOnlyCommands = map[string]bool{
-		"copy":     true,
 		"machines": true,
 		"rename":   true,
 	}
@@ -32,7 +31,6 @@ var (
 		"doctor":   true,
 		"failures": true,
 		"files":    true,
-		"mcp":      true,
 		"remote":   true,
 		"runner":   true,
 		"terminal": true,

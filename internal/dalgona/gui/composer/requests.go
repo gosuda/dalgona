@@ -56,15 +56,22 @@ type shellChipKey struct {
 }
 
 type shellState struct {
-	ticket  uint64
-	textGen uint64
-	chipped map[shellChipKey]bool
-	shown   map[uint64]bool
-	rows    shellRows
+	ticket   uint64
+	textGen  uint64
+	chipped  map[shellChipKey]bool
+	excluded map[shellChipKey]bool
+	shown    map[uint64]bool
+	rows     shellRows
 }
 
-func (s *shellState) start(d *Dock, env frame, command string) {
+func (s *shellState) start(d *Dock, env frame, command string, excludeContext bool) {
 	s.ticket, s.textGen = d.nextTicket(), d.draft.textGen
+	if excludeContext {
+		if s.excluded == nil {
+			s.excluded = map[shellChipKey]bool{}
+		}
+		s.excluded[shellChipKey{key: d.key, ticket: s.ticket}] = true
+	}
 	env.Submit(state.RunShell{Key: d.key, Command: command, Ticket: s.ticket})
 }
 
@@ -120,6 +127,9 @@ func (s *shellState) chip(d *Dock, env frame, r state.ShellRun) {
 		return
 	}
 	s.chipped[id] = true
+	if s.excluded[id] {
+		return
+	}
 	output, lines := shellOutput(r.Output)
 	d.draft.chips = append(d.draft.chips, state.Attachment{
 		ID:   d.nextChipID("shell"),

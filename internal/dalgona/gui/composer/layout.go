@@ -61,7 +61,7 @@ func (d *Dock) handleClicks(gtx layout.Context, env frame) {
 	}
 	if i, ok := d.files.rows.clicked(gtx); ok {
 		d.files.active = i
-		d.files.insert(d)
+		d.files.insert(d, env)
 		gtx.Execute(focusEditor(d))
 	}
 	d.actionClicks(gtx, env)
@@ -175,6 +175,7 @@ func (d *Dock) cardBody(gtx layout.Context, env frame, look dockLook) layout.Dim
 	isShell := d.entry().kind == entryShell
 	parts := []layout.Widget{
 		d.part(hasQueue, func(gtx layout.Context) layout.Dimensions { return d.queue.layout(gtx, d, env, look) }),
+		d.part(d.search.open, func(gtx layout.Context) layout.Dimensions { return d.search.layout(gtx, look) }),
 		d.part(isShell, func(gtx layout.Context) layout.Dimensions { return d.shellModeHeader(gtx, look) }),
 		d.part(hasShell, func(gtx layout.Context) layout.Dimensions {
 			return d.cardInset(gtx, func(gtx layout.Context) layout.Dimensions { return d.shell.layout(gtx, d, env, look) })
@@ -193,10 +194,14 @@ func (d *Dock) cardInset(gtx layout.Context, w layout.Widget) layout.Dimensions 
 }
 
 func (d *Dock) shellModeHeader(gtx layout.Context, look dockLook) layout.Dimensions {
+	title := labelShell
+	if d.entry().excludeContext {
+		title = "Local shell (excluded from context)"
+	}
 	return d.cardInset(gtx, func(gtx layout.Context) layout.Dimensions {
 		st := caption(look.palette.AccentText)
 		st.Weight = theme.WeightStrong
-		return chrome.PaintText(gtx, look.shaper, st, labelShell)
+		return chrome.PaintText(gtx, look.shaper, st, title)
 	})
 }
 
@@ -304,6 +309,9 @@ func (d *Dock) help(gtx layout.Context, env frame) string {
 	case d.guard.armed(gtx.Now) && running(env):
 		return helpArmed
 	case d.entry().kind == entryShell:
+		if d.entry().excludeContext {
+			return "Enter runs the command locally in " + d.shellRoot(env) + ". Output is excluded from agent context."
+		}
 		return "Enter runs the command in " + d.shellRoot(env) + ". It is not sent to the agent."
 	case running(env):
 		return helpRunning
@@ -349,7 +357,7 @@ func (d *Dock) paletteView(gtx layout.Context, env frame, look dockLook) layout.
 func (d *Dock) filesView(gtx layout.Context, env frame, look dockLook) layout.Dimensions {
 	status := d.files.status(env)
 	list := func(gtx layout.Context) layout.Dimensions {
-		return d.files.rows.layout(gtx, look, labelFiles, fileRows(d.files.shown), min(d.files.active, len(d.files.shown)-1))
+		return d.files.rows.layout(gtx, look, labelFiles, completionRows(d.files.shown), min(d.files.active, len(d.files.shown)-1))
 	}
 	note := func(gtx layout.Context) layout.Dimensions {
 		return d.popupNoteCard(gtx, look, status)

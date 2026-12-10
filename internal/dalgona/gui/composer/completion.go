@@ -3,43 +3,71 @@
 package composer
 
 import (
+	json "encoding/json/v2"
 	"fmt"
 	"path"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"gioui.org/layout"
 	"gioui.org/op"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
-const fileRowLimit = 20
+const (
+	fileRowLimit   = 20
+	symbolRowLimit = 8
+)
 
 type fileRequest struct {
 	key     state.DraftKey
 	cwd     string
 	query   string
+	spec    mentionSpec
 	span    textinput.Range
 	textGen uint64
 	ticket  uint64
 }
 
+type completionItem struct {
+	primary   string
+	secondary string
+	insert    string
+}
+
 type completion struct {
-	request fileRequest
-	due     time.Time
-	active  int
-	closed  bool
-	shown   []string
-	rows    choiceList
+	request    fileRequest
+	due        time.Time
+	active     int
+	closed     bool
+	shown      []completionItem
+	symbolCall state.CallID
+	symbols    []rpc.SymbolMatch
+	rows       choiceList
 }
 
-func (c *completion) reset() {
-	c.request, c.due, c.active, c.closed, c.shown = fileRequest{}, time.Time{}, 0, false, nil
+func (c *completion) cancelSymbols(env frame) {
+	if c.symbolCall == "" {
+		return
+	}
+	env.Submit(state.CancelCall{ID: c.symbolCall})
+	c.symbolCall = ""
 }
 
-func (c *completion) dismiss() { c.closed, c.shown = true, nil }
+func (c *completion) reset(env frame) {
+	c.cancelSymbols(env)
+	c.request, c.due, c.active, c.closed, c.shown, c.symbols = fileRequest{}, time.Time{}, 0, false, nil, nil
+}
+
+func (c *completion) dismiss(env frame) {
+	c.cancelSymbols(env)
+	c.closed, c.shown, c.symbols = true, nil, nil
+}
 
 func (c *completion) requested() bool { return c.request.query != "" && !c.closed }
 
@@ -59,16 +87,20 @@ func (d *Dock) mention(env frame) (mention, string, bool) {
 func (c *completion) advance(gtx layout.Context, d *Dock, env frame) {
 	m, cwd, ok := d.mention(env)
 	if !ok {
-		c.reset()
+		c.reset(env)
 		return
 	}
-	next := fileRequest{key: d.key, cwd: cwd, query: m.query, span: m.span, textGen: d.draft.textGen}
-	if next != (fileRequest{key: c.request.key, cwd: c.request.cwd, query: c.request.query, span: c.request.span, textGen: c.request.textGen}) {
-		c.request, c.active, c.closed, c.shown = next, 0, false, nil
+	spec := parseMentionQuery(m.query)
+	next := fileRequest{key: d.key, cwd: cwd, query: m.query, spec: spec, span: m.span, textGen: d.draft.textGen}
+	cur := fileRequest{key: c.request.key, cwd: c.request.cwd, query: c.request.query, spec: c.request.spec, span: c.request.span, textGen: c.request.textGen}
+	if next != cur {
+		c.cancelSymbols(env)
+		c.request, c.active, c.closed, c.shown, c.symbols = next, 0, false, nil, nil
 		c.due = gtx.Now.Add(settleDelay)
 	}
 	c.submit(gtx, d, env)
-	c.shown = c.paths(env)
+	c.settleSymbols(env)
+	c.shown = c.items(env)
 }
 
 func (c *completion) submit(gtx layout.Context, d *Dock, env frame) {
@@ -80,7 +112,34 @@ func (c *completion) submit(gtx layout.Context, d *Dock, env frame) {
 		return
 	}
 	c.request.ticket = d.nextTicket()
-	env.Submit(state.SearchFiles{Key: c.request.key, Query: c.request.query, Ticket: c.request.ticket})
+	env.Submit(state.SearchFiles{Key: c.request.key, Query: c.request.spec.fileQuery, Ticket: c.request.ticket})
+	if c.request.spec.wantSymbols {
+		id := state.CallID("composer-sym-" + strconv.FormatUint(c.request.ticket, 10))
+		c.symbolCall = id
+		env.Submit(state.SymbolSearchCall(id, c.request.key.Endpoint, rpc.SymbolSearchParams{
+			Cwd:   c.request.cwd,
+			Query: c.request.spec.fileQuery,
+			Limit: symbolRowLimit,
+		}))
+	}
+}
+
+func (c *completion) settleSymbols(env frame) {
+	if c.symbolCall == "" {
+		return
+	}
+	cv, ok := env.view.Call(c.symbolCall)
+	if !ok || cv.State == state.CallRunning {
+		return
+	}
+	c.cancelSymbols(env)
+	if cv.State != state.CallSucceeded || len(cv.Result) == 0 {
+		return
+	}
+	var res rpc.SymbolSearchResult
+	if json.Unmarshal(cv.Result, &res) == nil {
+		c.symbols = res.Symbols
+	}
 }
 
 func (c *completion) result(env frame) (state.FileSearch, bool) {
@@ -88,15 +147,91 @@ func (c *completion) result(env frame) (state.FileSearch, bool) {
 		return state.FileSearch{}, false
 	}
 	fs := env.view.FileSearch(c.request.key)
-	return fs, fs.Ticket == c.request.ticket && fs.Query == c.request.query
+	return fs, fs.Ticket == c.request.ticket && fs.Query == c.request.spec.fileQuery
 }
 
-func (c *completion) paths(env frame) []string {
+func (c *completion) items(env frame) []completionItem {
+	var out []completionItem
 	fs, ok := c.result(env)
-	if !ok || fs.Phase != state.SearchDone {
-		return nil
+	if ok && fs.Phase == state.SearchDone {
+		out = appendFileCompletionItems(out, fs.Paths, c.request.spec)
 	}
-	return fs.Paths[:min(len(fs.Paths), fileRowLimit)]
+	if c.request.spec.wantSymbols && len(c.symbols) > 0 {
+		out = appendSymbolCompletionItems(out, c.symbols)
+	}
+	return out[:min(len(out), fileRowLimit)]
+}
+
+func appendFileCompletionItems(out []completionItem, paths []string, spec mentionSpec) []completionItem {
+	if spec.folderOnly {
+		for _, dir := range matchingFolders(paths, spec.fileQuery) {
+			out = append(out, completionItem{primary: dir, secondary: "folder", insert: dir})
+		}
+	}
+	for _, p := range paths {
+		if len(out) >= fileRowLimit {
+			break
+		}
+		target := p + spec.lineSuffix
+		out = append(out, completionItem{
+			primary:   path.Base(strings.ReplaceAll(p, `\`, "/")) + spec.lineSuffix,
+			secondary: target,
+			insert:    target,
+		})
+	}
+	return out
+}
+
+func matchingFolders(paths []string, query string) []string {
+	var dirs []string
+	for _, p := range paths {
+		norm := strings.ReplaceAll(p, `\`, "/")
+		dir := path.Dir(norm)
+		if dir == "." || dir == "/" {
+			continue
+		}
+		dir += "/"
+		if strings.HasPrefix(dir, query) && !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	slices.Sort(dirs)
+	return dirs
+}
+
+func appendSymbolCompletionItems(out []completionItem, symbols []rpc.SymbolMatch) []completionItem {
+	for _, sym := range symbols {
+		if len(out) >= fileRowLimit {
+			break
+		}
+		out = append(out, completionItem{
+			primary:   sym.Name,
+			secondary: formatSymbolSecondary(sym),
+			insert:    formatSymbolInsert(sym),
+		})
+	}
+	return out
+}
+
+func formatSymbolSecondary(sym rpc.SymbolMatch) string {
+	loc := formatSymbolInsert(sym)
+	if sym.Kind == "" {
+		return loc
+	}
+	return sym.Kind + " · " + loc
+}
+
+func formatSymbolInsert(sym rpc.SymbolMatch) string {
+	if sym.Path == "" {
+		return sym.Name
+	}
+	if sym.Line <= 0 {
+		return sym.Path
+	}
+	if sym.EndLine > sym.Line {
+		return fmt.Sprintf("%s:L%d-L%d", sym.Path, sym.Line, sym.EndLine)
+	}
+	return fmt.Sprintf("%s:L%d", sym.Path, sym.Line)
 }
 
 func (c *completion) open(d *Dock) bool {
@@ -119,7 +254,7 @@ func (c *completion) move(step int) {
 	c.active = (min(c.active, count-1) + step + count) % count
 }
 
-func (c *completion) insert(d *Dock) {
+func (c *completion) insert(d *Dock, env frame) {
 	if len(c.shown) == 0 {
 		return
 	}
@@ -131,17 +266,17 @@ func (c *completion) insert(d *Dock) {
 		d.notice.fail("The text changed before the file was chosen; choose it again.")
 		return
 	}
-	if err := d.editor.Replace(c.request.span, insertedPath(chosen)); err != nil {
+	if err := d.editor.Replace(c.request.span, insertedPath(chosen.insert)); err != nil {
 		d.notice.reject(rejectionText(err), d.editor.TakeRejected())
 		return
 	}
-	c.reset()
+	c.reset(env)
 }
 
-func fileRows(paths []string) []listRow {
-	rows := make([]listRow, len(paths))
-	for i, p := range paths {
-		rows[i] = listRow{primary: path.Base(strings.ReplaceAll(p, `\`, "/")), secondary: p}
+func completionRows(items []completionItem) []listRow {
+	rows := make([]listRow, len(items))
+	for i, it := range items {
+		rows[i] = listRow{primary: it.primary, secondary: it.secondary}
 	}
 	return rows
 }
@@ -152,7 +287,13 @@ func (c *completion) status(env frame) string {
 	}
 	fs, ok := c.result(env)
 	if !ok {
+		if len(c.shown) > 0 {
+			return ""
+		}
 		return "Searching files…"
+	}
+	if len(c.shown) > 0 && !fs.Incomplete {
+		return ""
 	}
 	return searchStatus(fs, c.request.query)
 }

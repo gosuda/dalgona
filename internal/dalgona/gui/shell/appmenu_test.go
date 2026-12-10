@@ -45,6 +45,16 @@ var paletteDestinations = []struct{ label, panel string }{
 	{"Terminal", "terminal"},
 	{"Diagnostics", "doctor"},
 	{"Failures", "failures"},
+	{"Preset", "preset"},
+	{"Usage", "usage"},
+	{"Callers", "flow"},
+	{"Agents", "agents"},
+	{"Side question", "btw"},
+	{"Undo files", "undo-files"},
+	{"Report a bug", "bug"},
+	{"Handoff", "handoff"},
+	{"Copy output", "copy"},
+	{"Keywords", "keywords"},
 }
 
 func menuView(key0 state.ThreadKey, activeTurn string) *state.View {
@@ -57,7 +67,7 @@ func menuView(key0 state.ThreadKey, activeTurn string) *state.View {
 
 func TestApplicationMenuOpensEveryPaletteDestinationForTheOpenThread(t *testing.T) {
 	h := newHarness(t)
-	h.size = image.Pt(1280, 1200)
+	h.size = image.Pt(1280, 1600)
 	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
 	v := menuView(key0, "")
 	h.settle(v)
@@ -76,7 +86,7 @@ func TestApplicationMenuOpensEveryPaletteDestinationForTheOpenThread(t *testing.
 
 func TestApplicationMenuStatesTheMissingThreadAndOpensNothing(t *testing.T) {
 	h := newHarness(t)
-	h.size = image.Pt(1280, 1200)
+	h.size = image.Pt(1280, 1600)
 	v := connectedView().View()
 	h.settle(v)
 	h.click(v, appMenuLabel)
@@ -92,6 +102,12 @@ func TestApplicationMenuStatesTheMissingThreadAndOpensNothing(t *testing.T) {
 		{"Changes", "changes"},
 		{"Files", "files"},
 		{"Terminal", "terminal"},
+		{"Callers", "flow"},
+		{"Agents", "agents"},
+		{"Side question", "btw"},
+		{"Undo files", "undo-files"},
+		{"Handoff", "handoff"},
+		{"Copy output", "copy"},
 	} {
 		checkNeedsThread(t, h, d.label)
 		h.click(v, d.label)
@@ -99,7 +115,7 @@ func TestApplicationMenuStatesTheMissingThreadAndOpensNothing(t *testing.T) {
 			t.Fatalf("%q opened %s without a thread", d.label, d.panel)
 		}
 	}
-	for _, label := range []string{"Model", "Settings", "Log in", "Earlier threads", "New thread", "Keyboard shortcuts", "Endpoints", "MCP servers", "Diagnostics", "Failures", newWindowEntry, closeWindowEntry} {
+	for _, label := range []string{"Model", "Settings", "Log in", "Earlier threads", "New thread", "Keyboard shortcuts", "Endpoints", "MCP servers", "Diagnostics", "Failures", "Preset", "Usage", "Report a bug", "Keywords", newWindowEntry, closeWindowEntry} {
 		if n, ok := h.button(label); !ok || n.Desc.Disabled {
 			t.Fatalf("%q without a thread: found %v, disabled %v, want an enabled entry", label, ok, n.Desc.Disabled)
 		}
@@ -119,13 +135,13 @@ func checkNeedsThread(t *testing.T, h *harness, label string) {
 
 func TestApplicationMenuSendsTheIdleOnlyDestinationsToThePanelGuardWithTheRunningThread(t *testing.T) {
 	h := newHarness(t)
-	h.size = image.Pt(1280, 1200)
+	h.size = image.Pt(1280, 1600)
 	key0 := state.ThreadKey{Endpoint: local, Thread: "thread-0"}
 	v := menuView(key0, "turn-1")
 	h.settle(v)
 	h.click(v, "Thread 0")
 	for _, d := range []struct{ label, panel string }{
-		{"Compact context", "compact"}, {"Fork at a turn", "fork"}, {"Branches", "tree"}, {"Rewind", "revert"},
+		{"Compact context", "compact"}, {"Fork at a turn", "fork"}, {"Branches", "tree"}, {"Rewind", "revert"}, {"Undo files", "undo-files"}, {"Handoff", "handoff"},
 	} {
 		h.click(v, appMenuLabel)
 		if n, ok := h.button(d.label); !ok || n.Desc.Disabled {
@@ -252,7 +268,7 @@ func TestApplicationMenuOpensTheKeyListForTheTranscriptItLeft(t *testing.T) {
 
 func TestApplicationMenuRunsTheWindowActionsOnce(t *testing.T) {
 	h := newHarness(t)
-	h.size = image.Pt(1280, 1200)
+	h.size = image.Pt(1280, 1600)
 	v := connectedView().View()
 	h.settle(v)
 	h.click(v, appMenuLabel)

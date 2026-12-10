@@ -69,6 +69,8 @@ type renderScene struct {
 	decision      bool
 	paletteQuery  string
 	drawer        string
+	panel         string
+	panelLabel    string
 	narrowSidebar bool
 }
 
@@ -83,6 +85,10 @@ func defaultRenderScenes() []renderScene {
 		{name: "palette-dark.png", width: 1280, height: 820, theme: theme.Night, paletteQuery: "se"},
 		{name: "drawer-dark.png", width: 1280, height: 820, theme: theme.Night, drawer: "changes"},
 		{name: "narrow-drawer-dark.png", width: 640, height: 820, theme: theme.Night, narrowSidebar: true},
+		{name: "preset-dark.png", width: 1280, height: 820, theme: theme.Night, panel: "preset", panelLabel: "balanced"},
+		{name: "usage-dark.png", width: 1280, height: 820, theme: theme.Night, panel: "usage", panelLabel: "Provider quotas (24)"},
+		{name: "agents-topology-dark.png", width: 1280, height: 820, theme: theme.Night, panel: "agents", panelLabel: "Recipe: diamond"},
+		{name: "btw-dark.png", width: 1280, height: 820, theme: theme.Night, panel: "btw", panelLabel: "Answers stay outside the thread journal."},
 	}
 }
 
@@ -268,7 +274,7 @@ func renderPanelRoutes(p *panel.Panels) map[string]shell.Panel {
 	routes := map[string]shell.Panel{
 		"changes": panel.NewChanges(),
 	}
-	for _, name := range []string{"help", "model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert", "advisor", "mail", "review"} {
+	for _, name := range panel.RouteNames() {
 		routes[name] = p
 	}
 	return routes
@@ -298,6 +304,9 @@ func (r *renderRig) prepare(sc renderScene) error {
 	}
 	if sc.drawer != "" {
 		return r.prepareDrawer(sc.drawer)
+	}
+	if sc.panel != "" {
+		return r.preparePanel(sc.panel, sc.panelLabel)
 	}
 	if sc.narrowSidebar {
 		return r.prepareNarrowSidebar()
@@ -380,6 +389,16 @@ func (r *renderRig) prepareModal() error {
 	}
 	if !r.settleUntil(func() bool { return r.hasLabel("Claude Sonnet 4") && !r.hasLabel("Loading models…") }) {
 		return errors.New("model modal did not finish loading")
+	}
+	r.settleIdle()
+	return nil
+}
+
+func (r *renderRig) preparePanel(name, wantLabel string) error {
+	key := state.ThreadKey{Endpoint: renderEndpointID, Thread: renderThreadID}
+	r.frame.OpenPanel(shell.Route{Panel: name, Thread: key})
+	if !r.settleUntil(func() bool { return r.hasLabel(wantLabel) }) {
+		return fmt.Errorf("%s panel did not settle with label %q", name, wantLabel)
 	}
 	r.settleIdle()
 	return nil
@@ -657,6 +676,12 @@ func (p *renderPort) makeDiffItem() (rpc.ItemHeader, error) {
 		"additions": 4,
 		"deletions": 1,
 		"diff":      patch,
+		"astSummary": rpc.ASTDiffSummary{
+			Path:         "internal/dalgona/gui/chrome/surface.go",
+			Language:     "go",
+			ChangedLines: 5,
+			Symbols:      []rpc.ASTSymbolDelta{{Kind: "func", Name: "barSheenY", Change: "signature", Line: 124}},
+		},
 	}}
 	raw, err := json.Marshal(changes)
 	if err != nil {
@@ -753,27 +778,108 @@ func (p *renderPort) Call(_ context.Context, _ client.Link, method string, param
 func (p *renderPort) answer(method string, in map[string]any) (any, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if ans, ok := p.answerCore(method); ok {
+		return ans, nil
+	}
+	if method == "dalgona/history/content/read" {
+		return p.readChunk(in)
+	}
+	if method == "dalgona/request/details/read" {
+		in["contentId"] = in["requestId"]
+		return p.readChunk(in)
+	}
+	if ans, ok := fixtureHumaneAnswer(method); ok {
+		return ans, nil
+	}
+	return map[string]string{}, nil
+}
+
+func (p *renderPort) answerCore(method string) (any, bool) {
 	switch method {
 	case "thread/list":
-		return rpc.ThreadListResponse{Data: slices.Clone(p.threads)}, nil
+		return rpc.ThreadListResponse{Data: slices.Clone(p.threads)}, true
 	case "model/list":
-		return rpc.ModelListResponse{Data: fixtureModels()}, nil
+		return rpc.ModelListResponse{Data: fixtureModels()}, true
 	case "config/read":
-		return rpc.ConfigReadResponse{Config: fixtureConfig()}, nil
+		return rpc.ConfigReadResponse{Config: fixtureConfig()}, true
 	case "dalgona/history/open":
 		return rpc.HistorySnapshot{
 			HistoryID: renderHistoryID, Thread: p.threads[0], PathRevision: renderPathRev,
 			StreamID: renderStreamID, CutOrdinal: "0",
-		}, nil
+		}, true
 	case "dalgona/history/page":
-		return rpc.HistoryPage{Turns: slices.Clone(p.turns), PathRevision: renderPathRev}, nil
-	case "dalgona/history/content/read":
-		return p.readChunk(in)
-	case "dalgona/request/details/read":
-		in["contentId"] = in["requestId"]
-		return p.readChunk(in)
+		return rpc.HistoryPage{Turns: slices.Clone(p.turns), PathRevision: renderPathRev}, true
 	}
-	return map[string]string{}, nil
+	return nil, false
+}
+
+func fixtureHumaneAnswer(method string) (any, bool) {
+	answers := map[string]any{
+		rpc.MethodPresetList: rpc.PresetListResult{
+			Active: "balanced",
+			Presets: []rpc.PresetItem{
+				{Name: "balanced", Default: "claude-sonnet-4", Slow: "gpt-5.4", Smol: "claude-haiku-4", Active: true, Builtin: true},
+				{Name: "deep", Default: "claude-opus-4", Slow: "o3", Smol: "claude-sonnet-4", Builtin: true},
+			},
+		},
+		rpc.MethodUsageRead: fixtureUsageResult(),
+		rpc.MethodFlowQuery: rpc.FlowQueryResult{
+			Symbols:   []string{"barSheenY"},
+			Updated:   []rpc.FlowCaller{{Path: "internal/dalgona/gui/chrome/surface.go", Line: 92, Symbol: "barSheenY", Updated: true, Snippet: "y := barSheenY(style.Edge, border)"}},
+			Untouched: []rpc.FlowCaller{{Path: "internal/dalgona/gui/shell/shell.go", Line: 451, Symbol: "FrostedBar", Updated: false, Snippet: "chrome.FrostedBar(gtx, style, fn)"}},
+		},
+		rpc.MethodTopologyRead:  fixtureTopologyResult(),
+		rpc.MethodBtwAsk:        rpc.BtwAskResult{Answer: "FrostedBar blends Surface at 95% opacity over the canvas.", Model: "claude-sonnet-4"},
+		rpc.MethodUndoFiles:     rpc.UndoFilesResult{TurnID: "turn-1", Files: []rpc.UndoFileEntry{{Path: "internal/dalgona/gui/chrome/surface.go", RestoredSHA: "b0c531dc68da"}}},
+		rpc.MethodBugBundle:     rpc.BugBundleResult{BundlePath: "/tmp/dalgona-bug-bundle.json", IssueURL: "https://github.com/gosuda/dalgona/issues/new", RedactedCount: 2},
+		rpc.MethodThreadExport:  rpc.ThreadExportResult{Content: "# Thread export\n", Filename: "thread-gui-polish.md"},
+		"dalgona/keywords/list": []rpc.Keyword{{Word: "verify", Hue: [2]int{30, 50}}},
+	}
+	ans, ok := answers[method]
+	return ans, ok
+}
+
+func fixtureUsageResult() rpc.UsageReadResult {
+	quotas := make([]rpc.ProviderQuotaSnapshot, 24)
+	for i := range quotas {
+		status := "ok"
+		if i == 2 {
+			status = "warning"
+		}
+		quotas[i] = rpc.ProviderQuotaSnapshot{
+			Provider:  fmt.Sprintf("provider-%02d", i+1),
+			Status:    status,
+			UsedPct:   float64((i * 4) % 96),
+			Remaining: "140 req",
+		}
+	}
+	return rpc.UsageReadResult{
+		ReservePct:    24,
+		TotalCostUSD:  "2.18",
+		ThreadCostUSD: "0.42",
+		Models: []rpc.ModelSpendRow{
+			{Provider: "anthropic", Model: "claude-sonnet-4", InputTokens: 48200, OutputTokens: 6100, CachedTokens: 19400, CostUSD: "0.42"},
+		},
+		Quotas: quotas,
+	}
+}
+
+func fixtureTopologyResult() rpc.TopologyReadResult {
+	return rpc.TopologyReadResult{
+		Recipe:      "diamond",
+		ActiveCount: 1,
+		DoneCount:   2,
+		D2Source:    "direction: right\nplan: \"Planner [done]\"\nbuild: \"Builder [working]\"\nverify: \"Verifier [done]\"\nplan -> build: needs\nbuild -> verify: checks\n",
+		Nodes: []rpc.TopologyNode{
+			{ID: "plan", Label: "Planner", Role: "plan", State: "done", Model: "claude-sonnet-4"},
+			{ID: "build", Label: "Builder", Role: "code", State: "working", Model: "gpt-5.4"},
+			{ID: "verify", Label: "Verifier", Role: "verify", State: "done", Model: "claude-sonnet-4"},
+		},
+		Edges: []rpc.TopologyEdge{
+			{From: "plan", To: "build", Kind: "needs"},
+			{From: "build", To: "verify", Kind: "checks"},
+		},
+	}
 }
 
 func (p *renderPort) readChunk(in map[string]any) (rpc.ContentChunk, error) {

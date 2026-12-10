@@ -346,6 +346,9 @@ The splitter counts hunk lines, so a changed line that starts with `---` or `+++
 `internal/dalgona/gui/document` renders bordered, column-aligned Markdown tables, distinct H1 through H4 heading sizes from registered tokens, and unwrapped code rows.
 `internal/dalgona/gui/transcript` frames code blocks in `chrome.PaintCard` with a language label header and Copy and Save actions on the right.
 Activating Copy confirms with Copied for 1.5 seconds via a one-shot deadline, and wide code blocks scroll horizontally.
+`internal/dalgona/gui/transcript` and `internal/dalgona/gui/panel` render one-line adaptive AST diff headers when `astSummary` arrives.
+Raw hunks collapse only when `CollapseBody` is set, changed lines exceed 24, and a structural symbol delta exists.
+Edits of 24 lines or fewer and zero-symbol-delta edits stay expanded verbatim.
 
 ## D08. Render diagrams and static SVG
 
@@ -444,6 +447,8 @@ A `gui` build draws the display list through `Canvas`, which caches its recorded
 Copy image rasterizes the display list to PNG and sends it through the clipboard image job of the renderer child. A PNG of more than 5 MiB fails with a visible notice.
 Each Zoom in step doubles the figure scale, to at most eight times the fitted scale.
 A figure wider than its column gets the Pan left and Pan right buttons.
+`figure.TopologyViewer` compiles D2 topology graphs with registered theme roles and decodes SVG via `internal/dal/svgrender`.
+It supports 2D drag panning, wheel zooming, and zero idle frames, with a Unicode lane-tree fallback below 480 dp.
 
 ## D09. Render mathematical notation
 
@@ -568,7 +573,8 @@ Image decoding MUST use the renderer child and the D11 deadlines.
 No image decoder MAY block the frame handler.
 Screen readers MUST receive meaningful names, dimensions, attachment order, and control labels.
 
-Status: `internal/dalgona/gui/figure` finds the image format from magic bytes and reads PNG, JPEG, and GIF headers.
+Status: `internal/dalgona/gui/figure` finds the image format from magic bytes and reads PNG, JPEG, GIF, and WebP headers.
+WebP clipboard and file inputs convert to PNG through `figure.ConvertWebPToPNG` before entering attachment chips under the same byte limits.
 It applies the size, side, pixel, and pixel-byte limits before a decoder allocates pixels.
 The renderer child decodes the first frame, applies the EXIF orientation, and returns preview tiles.
 The `Supervisor` admits every received preview tile into its `PixelCache`. The `PixelCache` is a 64 MiB least-recently-used cache. It is keyed by the image SHA-256 digest, the preview side, and the tile origin.

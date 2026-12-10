@@ -23,7 +23,7 @@ func assertQuiescentFrames(t *testing.T, h *harness, v *state.View, label string
 	for i := range 4 {
 		h.frame(v)
 		if h.woke {
-			t.Fatalf("%s frame %d requested unexpected wakeup", label, i)
+			t.Fatalf("%s frame %d requested unexpected wakeup at %v (now=%v)", label, i, h.wake, h.now)
 		}
 	}
 }

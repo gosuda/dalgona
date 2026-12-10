@@ -15,6 +15,43 @@ import (
 
 const pasteKey key.Name = "V"
 
+func (d *Dock) handlePowerShortcuts(gtx layout.Context, env frame) {
+	if env.Modal || d.editor.Composing() || d.search.open {
+		return
+	}
+	for {
+		ev, ok := gtx.Event(
+			key.Filter{Focus: d.editor.Tag(), Name: "G", Required: key.ModCtrl},
+			key.Filter{Focus: d.editor.Tag(), Name: "G", Required: key.ModShortcut},
+			key.Filter{Focus: d.editor.Tag(), Name: "R", Required: key.ModCtrl},
+			key.Filter{Focus: d.editor.Tag(), Name: "R", Required: key.ModShortcut},
+			key.Filter{Focus: d.editor.Tag(), Name: key.NameTab, Required: key.ModShift},
+		)
+		if !ok {
+			return
+		}
+		k, isKey := ev.(key.Event)
+		if !isKey || k.State != key.Press {
+			continue
+		}
+		d.dispatchPowerShortcut(gtx, env, k)
+	}
+}
+
+func (d *Dock) dispatchPowerShortcut(gtx layout.Context, env frame, k key.Event) {
+	if k.Name == "G" {
+		d.external.start(d)
+		return
+	}
+	if k.Name == "R" {
+		d.search.trigger(gtx, d, env)
+		return
+	}
+	if k.Name == key.NameTab && !d.palette.open(d) && !d.files.open(d) {
+		d.selectors.cycleMode(d, env)
+	}
+}
+
 func (d *Dock) handleQueueRecall(gtx layout.Context, env frame) {
 	if len(env.view.FollowUps(d.key)) == 0 || d.editor.Composing() {
 		return
@@ -88,7 +125,7 @@ func (d *Dock) listTakesEnter(env frame) bool {
 	case d.palette.open(d):
 		d.openSelected(env)
 	case d.files.open(d):
-		d.files.insert(d)
+		d.files.insert(d, env)
 	case d.files.pending(env):
 	default:
 		return false
@@ -103,7 +140,7 @@ func (d *Dock) escape(gtx layout.Context, env frame) {
 	case d.palette.open(d):
 		d.palette.closed = true
 	case d.files.open(d) || d.files.pending(env):
-		d.files.dismiss()
+		d.files.dismiss(env)
 	case running(env):
 		if d.guard.escape(gtx.Now, rateLimited(env)) {
 			d.interrupt(env)

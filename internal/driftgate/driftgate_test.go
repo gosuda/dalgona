@@ -229,6 +229,7 @@ var commands = []command{
 	{name: "model"},
 	{name: "new"},
 	{name: "copy"},
+	{name: "mcp"},
 	{name: "machines"},
 	{name: "rename"},
 }
@@ -236,6 +237,8 @@ var commands = []command{
 	webSrc := `export const slashCommands: readonly SlashCommand[] = [
 	{ name: "model", panel: "model" },
 	{ name: "new", panel: "new" },
+	{ name: "copy", panel: "copy" },
+	{ name: "mcp", panel: "mcp" },
 ];
 `
 	gioConsts := `package shell
@@ -251,9 +254,10 @@ const (
 var Commands = [...]Command{
 	{Name: "model"},
 	{Name: newRoute},
+	{Name: "copy"},
+	{Name: "mcp"},
 	{Name: "remote"},
 	{Name: "runner"},
-	{Name: "mcp"},
 	{Name: changesRoute},
 	{Name: filesRoute},
 	{Name: terminalRoute},
@@ -277,13 +281,29 @@ var Commands = [...]Command{
 		root := t.TempDir()
 		writeFixture(t, root, map[string]string{
 			tuiSlashRel:                       tuiSrc,
-			webCommandsRel:                    `export const slashCommands = [{ name: "model", panel: "model" }];`,
+			webCommandsRel:                    `export const slashCommands = [{ name: "model", panel: "model" }, { name: "copy", panel: "copy" }, { name: "mcp", panel: "mcp" }];`,
 			gioCommandsRel:                    gioCmds,
 			"internal/dalgona/gui/shell/c.go": gioConsts,
 		})
 		got := CheckCommandParity(root)
 		if len(got) != 1 || got[0].File != webCommandsRel || got[0].Symbol != "/new" {
 			t.Fatalf("got %+v, want missing /new in web commands", got)
+		}
+	})
+	t.Run("copy and mcp are enforced across all three surfaces", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, map[string]string{
+			tuiSlashRel:                       `package tui` + "\n" + `var commands = []command{{name: "model"}, {name: "new"}, {name: "copy"}, {name: "machines"}, {name: "rename"}}`,
+			webCommandsRel:                    `export const slashCommands = [{ name: "model", panel: "model" }, { name: "new", panel: "new" }];`,
+			gioCommandsRel:                    `package shell` + "\n" + `var Commands = [...]Command{{Name: "model"}, {Name: newRoute}, {Name: "mcp"}, {Name: "remote"}, {Name: "runner"}, {Name: changesRoute}, {Name: filesRoute}, {Name: terminalRoute}, {Name: diagnosticsRoute}, {Name: "failures"}}`,
+			"internal/dalgona/gui/shell/c.go": gioConsts,
+		})
+		got := CheckCommandParity(root)
+		want := []string{"/copy", "/copy", "/mcp", "/mcp"}
+		syms := findingSymbols(got)
+		slices.Sort(syms)
+		if !slices.Equal(syms, want) {
+			t.Fatalf("got symbols %v (%+v), want %v", syms, got, want)
 		}
 	})
 }

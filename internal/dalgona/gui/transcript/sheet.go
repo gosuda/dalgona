@@ -10,7 +10,6 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/document"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/keyword"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
@@ -295,7 +294,7 @@ func userImages(in sheetInput, s *sheet) []attachment {
 }
 
 func keywordMarks(text string, matches []rpc.KeywordMatch) ([]document.Span, string) {
-	spans, ok := keyword.Spans(text, matches)
+	spans, ok := state.Spans(text, matches)
 	if !ok || len(spans) == 0 {
 		return nil, ""
 	}
@@ -305,7 +304,7 @@ func keywordMarks(text string, matches []rpc.KeywordMatch) ([]document.Span, str
 		marks[i] = document.Span{Start: s.Paint.Start, End: s.Paint.End}
 		words[i] = s.Word
 	}
-	return marks, keyword.Label(words)
+	return marks, state.Label(words)
 }
 
 func thinkingSheet(in sheetInput) sheet {
@@ -542,7 +541,7 @@ func changeSheet(in sheetInput) sheet {
 }
 
 func diffSheet(s sheet, changes []change, in sheetInput) sheet {
-	view := diffView{tail: in.entry.Failed(), split: in.diffSplit}
+	view := diffView{tail: in.entry.Failed(), split: in.diffSplit, expandAST: in.diffFull || in.diffSplit}
 	if in.pres.Mode == ModeTail && !in.diffFull && !in.diffSplit {
 		view.limit = in.pres.Tail
 	}

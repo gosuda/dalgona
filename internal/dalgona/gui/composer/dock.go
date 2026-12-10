@@ -39,6 +39,8 @@ type Dock struct {
 	attach        attachments
 	queue         followUpQueue
 	selectors     quickSelectors
+	external      externalEditor
+	search        historySearch
 	dragOver      bool
 	pendingQuotes []string
 	ui            dockWidgets
@@ -64,18 +66,23 @@ func New(host Host) (*Dock, error) {
 	}
 	pasteCtx, stopPaste := context.WithCancel(context.Background())
 	d := &Dock{
-		host:   host,
-		editor: ed,
-		sent:   map[state.ThreadKey][]string{},
-		recall: recall{browsing: -1},
-		shell:  shellState{chipped: map[shellChipKey]bool{}, shown: map[uint64]bool{}},
-		attach: attachments{arrivals: make(chan arrival, arrivalQueue), ctx: pasteCtx, stop: stopPaste, shown: map[string]bool{}, images: map[string]*chipImage{}},
-		queue:  followUpQueue{steer: map[uint64]*clickable{}, edit: map[uint64]*clickable{}, remove: map[uint64]*clickable{}},
+		host:     host,
+		editor:   ed,
+		sent:     map[state.ThreadKey][]string{},
+		recall:   recall{browsing: -1},
+		shell:    shellState{chipped: map[shellChipKey]bool{}, excluded: map[shellChipKey]bool{}, shown: map[uint64]bool{}},
+		attach:   attachments{arrivals: make(chan arrival, arrivalQueue), ctx: pasteCtx, stop: stopPaste, shown: map[string]bool{}, images: map[string]*chipImage{}},
+		external: externalEditor{results: make(chan externalEditResult, 2)},
+		queue:    followUpQueue{steer: map[uint64]*clickable{}, edit: map[uint64]*clickable{}, remove: map[uint64]*clickable{}},
 	}
 	return d, nil
 }
 
 func (d *Dock) FocusTag() event.Tag { return d.editor.Tag() }
+
+func (d *Dock) TextInputFocused(gtx layout.Context) bool {
+	return gtx.Focused(d.editor.Tag()) || d.search.focused(gtx)
+}
 
 func (d *Dock) SetDragging(over bool) { d.dragOver = over }
 
@@ -122,8 +129,11 @@ func (d *Dock) render(gtx layout.Context, env frame) layout.Dimensions {
 	d.bind(env)
 	d.adopt(env)
 	d.applyPendingQuotes(env)
+	d.external.drain(d, env)
 	d.attach.drain(gtx, d, env)
 	d.handleClicks(gtx, env)
+	d.search.update(gtx, d, env)
+	d.handlePowerShortcuts(gtx, env)
 	d.handleQueueRecall(gtx, env)
 	d.handleEditor(gtx, env)
 	d.observeText(env)
@@ -149,9 +159,10 @@ func (d *Dock) bind(env frame) {
 	d.bound, d.key = true, key
 	d.guard = interruptGuard{}
 	d.notice = fieldNotice{}
-	d.files.reset()
+	d.files.reset(env)
 	d.keywords = keywordRequest{}
 	d.selectors.close()
+	d.search.close()
 	d.load(env.view.Draft(key))
 }
 

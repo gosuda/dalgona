@@ -151,7 +151,9 @@ Required component scenarios include the following cases.
 - Keep a stale file-completion result from accepting or sending a different token.
 - Report unknown commands locally while preserving literal paths and escaped slash input.
 - Keep each operation's endpoint and workspace visible during remote operations.
-- Require explicit consent before sending the previewed failure report.
+- Require explicit consent before sending the previewed failure report or tier-2 `/bug` bundle.
+- Verify `/preset`, `/usage`, `/flow`, `/agents`, `/btw`, `/undo-files`, `/bug`, `/handoff`, `/copy`, and `/keywords` against typed RPC payloads.
+- Verify Power Pack composer actions (`Ctrl+G`, `!!cmd`, `Shift+Tab`, `Ctrl+R`, WebP paste, `@folder/`, `@path:L1-L2`, and `@Symbol`).
 
 T09. Keyboard tests MUST cover each shortcut at the correct focus owner.
 Global shortcuts MUST NOT consume text editing, terminal input, or active IME composition.
@@ -289,6 +291,8 @@ The application MUST NOT fetch a font when it first displays Hangul.
 
 T20. Reduced-motion tests MUST stop the breathing dot and elapsed-time tick as the native design requires.
 An unchanged inactive window MUST not schedule a permanent redraw loop.
+The 1-row subagent dock and `/agents` `TopologyViewer` MUST emit zero idle frames once settled.
+Headless `TestRenderDir` in `cmd/dalgona-gui` MUST exercise desktop scenes including `/preset`, `/usage`, `/agents` topology, and `/btw`.
 A caret, active interaction, or declared animation MAY request frames while it is active.
 Repeated invalidation requests MUST not create an unbounded work queue.
 

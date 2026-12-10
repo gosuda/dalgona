@@ -72,10 +72,11 @@ Those additions are explicit requirements, not claims of existing web parity.
 |Read rich output|Render Markdown, code, Mermaid, D2, nomnoml, SVG, math, images, and unified diffs.|[Documents](native-documents.md)|
 |Inspect execution|Read complete command and tool output without loading it all into memory.|[Documents](native-documents.md), [protocol](native-protocol.md)|
 |Make a decision|Approve or refuse an action and answer a question once across connected clients.|[Components](native-components.md), [protocol](native-protocol.md)|
-|Navigate delegated work|Open child threads, inspect plans, and follow the active branch.|[Components](native-components.md)|
-|Change conversation history|Compact, fork, and rewind with an accurate statement of file effects.|[Components](native-components.md)|
-|Review changes|Choose each supported review target, inspect diffs, and read advisor results.|[Components](native-components.md)|
-|Configure inference|Select models, effort, providers, credentials, and supported settings.|[Components](native-components.md), [protocol](native-protocol.md)|
+|Navigate delegated work|Open child threads, inspect subagent dock and 2D topology, inspect plans, and follow the active branch.|[Components](native-components.md)|
+|Change conversation history|Compact, fork, rewind, hand off, and explicitly restore turn files with clear file-effect labels.|[Components](native-components.md)|
+|Review changes|Choose each supported review target, inspect adaptive AST diffs, inspect callers, and read advisor results.|[Components](native-components.md)|
+|Configure inference|Select models, presets, effort, providers, credentials, usage quotas, keywords, and supported settings.|[Components](native-components.md), [protocol](native-protocol.md)|
+|Ask a side question|Ask zero-journal side questions in a frosted modal and copy or quote answers.|[Components](native-components.md)|
 |Use remote execution|Select, create, inspect, pull, and remove configured boxes with explicit scope.|[Architecture](native-architecture.md), [components](native-components.md)|
 |Use MCP|Inspect connection state and tools, authenticate, and manage supported configuration.|[Components](native-components.md), [protocol](native-protocol.md)|
 |Inspect workspace files|Browse and edit the actual thread workspace with explicit conflict and authority checks.|[Protocol](native-protocol.md)|

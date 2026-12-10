@@ -7,7 +7,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
-	"github.com/gosuda/dalgona/internal/dalgona/gui/keyword"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
 const keywordMatchLimit = 64 << 10
@@ -20,7 +20,7 @@ type KeywordSpan struct {
 }
 
 func KeywordSpans(text string, matches []rpc.KeywordMatch) ([]KeywordSpan, bool) {
-	valid, ok := keyword.Spans(text, matches)
+	valid, ok := state.Spans(text, matches)
 	if !ok {
 		return nil, false
 	}
@@ -59,5 +59,5 @@ func KeywordWords(spans []KeywordSpan) string {
 	for i, s := range spans {
 		words[i] = s.Word
 	}
-	return keyword.Label(words)
+	return state.Label(words)
 }

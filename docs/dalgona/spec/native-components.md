@@ -315,7 +315,7 @@ The [platform contract](native-platform.md) defines platform delivery and activa
 
 ## C09: Composer
 
-Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue, interrupt guard, recall, and `!` shell entry. The state owner runs each command from a `RunShell` intent and reports it in `ShellRuns`.
+Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue, interrupt guard, recall, and `!` and `!!` shell entry. It also implements `Ctrl+G` external editing, `Shift+Tab` mode cycling, and `Ctrl+R` reverse history search. The state owner runs each command from a `RunShell` intent and reports it in `ShellRuns`.
 
 The composer MUST present a unified rounded surface card with visible placeholder text, an inline footer toolbar, and a compact help line.
 Its primary control MUST retain focus identity while its label changes.
@@ -344,6 +344,9 @@ An invalid or oversized candidate MUST remain recoverable without modifying comm
 | Escape twice | Within that guard | Interrupt the turn. |
 | Escape | Rate-limit wait | Interrupt immediately. |
 | Escape | Idle thread | Leave the draft unchanged. |
+| Ctrl+G | Message field | Edit the draft in `$VISUAL` or `$EDITOR` and restore the draft on error. |
+| Shift+Tab | Message field | Cycle reasoning effort, or cycle approval mode when the model has one effort. |
+| Ctrl+R | Message field | Open reverse prompt history search and step through older matches. |
 
 Recall MUST place the caret at the recalled text's start.
 Editing recalled text MUST make it the current draft.
@@ -361,6 +364,7 @@ An uncertain send MUST retain its payload and expose the protocol's outcome-reco
 ### Shell input
 
 A leading `!` MUST change the field label to `Shell command`.
+A leading `!!` MUST label the field `Local shell (excluded from context)` and MUST skip attaching an output chip to the next message.
 The trigger MUST be ASCII `!`. Removing that marker MUST preserve every remaining command scalar, including whitespace.
 The help MUST say `Enter runs the command in <cwd>. It is not sent to the agent.`
 The displayed directory MUST be the granted runner workspace root.
@@ -438,6 +442,16 @@ The native client MUST add these compact panel commands.
 | `/terminal` | Open or attach a real terminal through C49. |
 | `/doctor` | Run selected diagnostics through C50. |
 | `/failures` | Inspect failure records and reporting consent through C51. |
+| `/preset` | Choose a model preset through `dalgona/preset/list` and `dalgona/preset/set`. |
+| `/usage` | Inspect thread spend and 24-provider quotas through `dalgona/usage/read`. |
+| `/flow` | Inspect updated and untouched callers through `dalgona/flow/query`. |
+| `/agents` | Inspect subagent topology and status through `dalgona/topology/read` and C43. |
+| `/btw` | Ask a zero-journal side question through `chrome.FrostedBar` and `dalgona/btw/ask`. |
+| `/undo-files` | Preview and explicitly restore changed files through `dalgona/undo/files`. |
+| `/bug` | Create a local secret-masked bundle or submit with consent through `dalgona/bug/bundle`. |
+| `/handoff` | Create a fresh thread with a compact brief through `dalgona/handoff`. |
+| `/copy` | Copy the latest reply, diff, or exported thread through `dalgona/thread/export`. |
+| `/keywords` | Inspect active keywords and preview matches through `dalgona/keywords/list` and `dalgona/keywords/match`. |
 
 The same destinations MUST be available through a compact application menu and a top-anchored command palette on `Cmd/Ctrl+K` or `Cmd/Ctrl+Shift+P`.
 The global palette MUST unify commands, quick actions, and threads with fuzzy scoring, Hangul-to-QWERTY matching, matched-character highlights, recent ranking, and keycap hints.
@@ -463,6 +477,7 @@ Missing authority MUST remain a visible permission state rather than an empty su
 The list MUST show at most 20 files with name and path.
 Arrow keys MUST remain within those rows.
 Enter or Tab MUST insert `@<path>` and a trailing space without sending.
+Trailing `/`, `:L<start>-L<end>`, and symbol queries MUST support `@folder/`, `@path:L1-L2`, and `@Symbol` completion via `dalgona/symbol/search`.
 Query edits MUST clear old results immediately.
 Enter or Tab during a pending current query MUST NOT send.
 Caret movement inside the same word MUST NOT trigger another search.
@@ -490,6 +505,7 @@ Show on an image chip MUST open a preview that fits the column width.
 Hide and Remove MUST release the pixels of that preview.
 Image input MUST support file selection, clipboard paste, and drag-and-drop through [native platform](native-platform.md).
 Each image MUST be PNG, JPEG, or GIF and at most 5 MiB.
+WebP clipboard and file inputs MUST convert to PNG before entering attachment chips and MUST satisfy the same byte limits.
 The draft MUST contain at most ten images.
 Combined image-file bytes MUST remain within 10 MiB after base64 decoding.
 This transport limit MUST NOT be interpreted as a decoded-pixel memory budget.
@@ -543,7 +559,7 @@ The status-band count MUST match the remaining queue.
 
 ## C14: Keywords
 
-Status: `internal/dalgona/gui/composer` exports `KeywordSpans` and `KeywordWords` and shows draft keywords.
+Status: `internal/dalgona/gui/state` validates keyword spans (`Span`, `Spans`, `Label`), `internal/dalgona/gui/composer` shows draft keywords, and `/keywords` inspects keywords and previews matches.
 
 User messages MUST underline every valid server-reported keyword range.
 They MUST also list keyword words on a `Keywords:` line.
@@ -718,6 +734,9 @@ Full diffs MUST remain selectable and exportable under C19.
 
 The `/changes` inspection view MUST aggregate file changes across turns of the open thread from live items or paged `changes` content.
 It MUST offer inline file filtering, `Prev` and `Next` buttons, arrow-key file cycling with a tabular `i/n` index, and `Unified` or `Split` views.
+When `astSummary` arrives on a diff, the card MUST render a one-line structural summary header and a `Callers` button that opens `/flow`.
+Raw hunks MUST collapse only when `CollapseBody` is set, changed lines exceed 24, and a structural symbol delta exists.
+Edits of 24 lines or fewer and zero-symbol-delta edits MUST remain expanded verbatim.
 `Quote` MUST insert a fenced diff snippet into the composer, focus the composer, and show a transient notice.
 When a thread has no file changes, `/changes` MUST display `No changed files in this thread yet.`
 
@@ -767,11 +786,11 @@ A failed flow MUST keep the protected field for an explicit fresh start.
 
 ## C21: Thread panel routing
 
-Status: `internal/dalgona/gui/panel` resolves the target from the route. It refuses compact, fork, tree, and revert while a turn runs and allows `/new` mid-turn. The refusal offers Interrupt for that exact turn and Close. It keeps panel errors out of the notice stack.
+Status: `internal/dalgona/gui/panel` resolves the target from the route. It refuses compact, fork, tree, revert, undo-files, and handoff while a turn runs and allows `/new` mid-turn. The refusal offers Interrupt for that exact turn and Close. It keeps panel errors out of the notice stack.
 
 Thread actions MUST resolve their target when invoked and preserve that identity during the operation.
 Changing the open thread MUST NOT redirect a pending action to another thread.
-While a turn runs, compact, fork, tree, and revert MUST refuse entry.
+While a turn runs, compact, fork, tree, revert, undo-files, and handoff MUST refuse entry.
 Starting a new thread through `/new`, `Cmd/Ctrl+N`, or the application menu MUST remain available while a turn runs.
 The refusal MUST explain the running turn and offer Interrupt and Close.
 Interrupt MUST target that exact turn.
@@ -806,6 +825,10 @@ The documented control shortcuts below MUST remain available on every supported 
 |---|---|---|
 | Composer | Enter, Shift+Enter, Alt+Enter | Send or steer, newline, queue. |
 | Composer | ArrowUp, ArrowDown | Recall at the documented caret positions. |
+| Composer | Ctrl+G | Edit the draft in `$VISUAL` or `$EDITOR`. |
+| Composer | Ctrl+R | Open reverse prompt history search. |
+| Composer | Shift+Tab | Cycle reasoning effort or approval mode. |
+| Composer | `!!<command>` | Run a local shell command excluded from agent context. |
 | Composer | Escape twice | Interrupt within two seconds. |
 | Rate-limit wait | Escape | Interrupt immediately. |
 | Command or completion list | Arrows, Enter, Tab, Escape | Select, accept, or close. |
@@ -842,6 +865,8 @@ It MUST NOT modify the open thread's approval or sandbox.
 A failed save MUST retain the selections and show a save notice.
 A model list without entries MUST explain authentication and offer Log in.
 Model changes MUST revalidate attached images under C12.
+The `/preset` panel MUST list and activate named presets through `dalgona/preset/list` and `dalgona/preset/set`.
+The `/usage` panel MUST display thread spend, total spend, reserve percentage, and 24-provider quotas through `dalgona/usage/read`.
 
 ## C25: Settings panel
 
@@ -1119,6 +1144,11 @@ Opening a child MUST preserve a route back to its parent.
 Parent-approved child requests MUST retain the child's request identifier and thread identity.
 Watching both parent and child MUST NOT duplicate requests or transcript updates.
 The behavior MUST follow [delegation graph](delegation-graph.md) and [native protocol](native-protocol.md).
+When a thread has children, the shell MUST render a one-row subagent dock above the composer that coalesces non-urgent updates over 150 ms.
+A child entering `Waiting` MUST promote immediately without waiting for the coalescing window.
+The subagent dock MUST emit zero idle frames and MUST expose child navigation chips and an `Agents` button opening `/agents`.
+The `/agents` panel MUST render a 2D pan-zoom `TopologyViewer` from D2 source through `internal/dal/svgrender` with zero idle frames.
+Below 480 dp, `/agents` MUST render a compact Unicode lane tree instead of the 2D canvas.
 
 ## C44: Thread management
 
@@ -1381,6 +1411,8 @@ It MUST state that already published GitHub issues remain published.
 Failures MUST remain visible and MUST NOT be presented as successful disabling.
 This native consent flow explicitly replaces the existing terminal-only enablement gate for this client.
 No unrelated setting, login, diagnostic, or startup action MAY enable reporting.
+The `/bug` panel MUST separate local masked bundle creation (`submit: false`) from consented issue submission (`submit: true`).
+Creating a local bundle MUST offer opening the pre-filled issue draft URL and linking to `/failures`.
 
 ## C52: Mail
 
