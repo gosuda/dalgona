@@ -128,7 +128,7 @@ Login without a provider MUST list providers. The daemon's credential store MUST
 
 A conditional credential writer MUST reload `auth.json` under `<home>/auth.lock`, MUST write only on a match, and MUST report whether it wrote.
 
-The API-key login targets are `anthropic`, `google`, `openai`, `openrouter`, `cloudflare`, `sandbox0`, and `sprites`. With `--api-key <key>`, login MUST store the key without a prompt. The `--api-key` option works only for the API-key login targets. For another provider, login fails with `login <provider>: --api-key works only for <targets>`.
+The API-key login targets are `anthropic`, `google`, `muse-code`, `openai`, `openrouter`, `xai`, `zai`, `cloudflare`, `sandbox0`, and `sprites`. With `--api-key <key>`, login MUST store the key without a prompt. The `--api-key` option works only for the API-key login targets. For another provider, login fails with `login <provider>: --api-key works only for <targets>`.
 
 Without `--api-key` and without `--remote`, `login anthropic` MUST start the OAuth code flow with PKCE in the client.
 

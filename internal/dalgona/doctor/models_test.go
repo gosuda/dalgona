@@ -166,3 +166,38 @@ func TestOnlineSkipsAProviderWithoutAModelList(t *testing.T) {
 	expectLines(t, only(got, "provider-models"), []string{"warn provider-models: openrouter: not configured; no request made"})
 	expectCode(t, code, 0)
 }
+
+func TestOnlineDeclarativeProviderSelectsConfiguredWire(t *testing.T) {
+	home := newHome(t)
+	var seenAnthropicHeader string
+	anthServer := newListServer(t, func(w http.ResponseWriter, r *http.Request) {
+		seenAnthropicHeader = r.Header.Get("x-api-key")
+		modelsOf(2)(w, r)
+	})
+	respServer := newListServer(t, modelsOf(4))
+	cfg := fmt.Sprintf("[[providers]]\nid = \"anth\"\nwire = \"anthropic-messages\"\nbase_url = %q\napi_key_env = \"ANTH_KEY\"\n\n[[providers]]\nid = \"resp\"\nwire = \"openai-responses\"\nbase_url = %q\napi_key_env = \"RESP_KEY\"\n", anthServer.URL, respServer.URL)
+	t.Setenv("ANTH_KEY", "")
+	t.Setenv("RESP_KEY", "")
+	writeFile(t, filepath.Join(home, "config.toml"), cfg)
+	store := storeOf(t, home)
+	if err := store.SetAPIKey("anth", stubKey+"-anth"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetAPIKey("resp", stubKey+"-resp"); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, home)
+	h.in.env.Online = true
+	got, code := h.run(t)
+	expectLines(t, only(got, "provider-models"), []string{
+		"ok provider-models: anth: 2 models",
+		"ok provider-models: resp: 4 models",
+	})
+	expectCode(t, code, 0)
+	if seenAnthropicHeader != stubKey+"-anth" {
+		t.Fatalf("anthropic x-api-key = %q, want %q", seenAnthropicHeader, stubKey+"-anth")
+	}
+	if auths := respServer.authorizations(); len(auths) != 1 || auths[0] != "Bearer "+stubKey+"-resp" {
+		t.Fatalf("responses authorizations = %q", auths)
+	}
+}

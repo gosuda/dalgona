@@ -771,3 +771,94 @@ func TestListedModelCarriesSupportsImages(t *testing.T) {
 		t.Fatal("devin must not claim image input for a model outside its listing")
 	}
 }
+
+func TestDefaultMetadataUsesNonSpoofedDalgonaIdentity(t *testing.T) {
+	seen := map[string]*wire.Metadata{}
+	server := httptest.NewServer(metadataCaptureHandler(t, seen))
+	t.Cleanup(server.Close)
+
+	var retries atomic.Int32
+	provider := newProvider(server, &retries)
+	if _, err := provider.Models(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if out := drain(t, provider, model.Request{Model: "swe-1-6", Messages: []model.Message{{Role: "user", Text: "hi"}}}); out.text != "ok" {
+		t.Fatalf("summary = %+v", out)
+	}
+	for _, label := range []string{"jwt", "models", "chat"} {
+		meta := seen[label]
+		if meta == nil || string(meta.IdeNameView) != "dalgona" || string(meta.ExtensionNameView) != "dalgona" {
+			t.Fatalf("%s metadata = %+v, want non-spoofed dalgona identity", label, meta)
+		}
+	}
+}
+
+func metadataCaptureHandler(t *testing.T, seen map[string]*wire.Metadata) http.HandlerFunc {
+	t.Helper()
+	return func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		switch r.URL.Path {
+		case "/exa.auth_pb.AuthService/GetUserJwt":
+			var req wire.GetUserJWTRequest
+			if err := wire.ConsumeGetUserJWTRequest(body, &req); err != nil {
+				t.Errorf("decode jwt: %v", err)
+			}
+			seen["jwt"] = req.Metadata
+			_, _ = w.Write(wire.AppendGetUserJWTResponse(nil, &wire.GetUserJWTResponse{UserJWTView: []byte(testJWT(1, time.Hour))}))
+		case "/exa.api_server_pb.ApiServerService/GetCliModelConfigs":
+			var req wire.GetCliModelConfigsRequest
+			if err := wire.ConsumeModelConfigRequest(body, &req); err != nil {
+				t.Errorf("decode models: %v", err)
+			}
+			seen["models"] = req.Metadata
+			serveModels(w)
+		case "/exa.api_server_pb.ApiServerService/GetChatMessage":
+			req, _ := decodeChatRequest(t, body)
+			seen["chat"] = req.Metadata
+			w.Header().Set("Content-Type", "application/connect+proto")
+			textTurn(w)
+		default:
+			http.NotFound(w, r)
+		}
+	}
+}
+
+func TestSeatStatusDecodesIdentity(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/exa.seat_management_pb.SeatManagementService/GetUserStatus" {
+			http.NotFound(w, r)
+			return
+		}
+		var devinInfo []byte
+		devinInfo = protowire.AppendTag(devinInfo, 4, protowire.BytesType)
+		devinInfo = protowire.AppendString(devinInfo, "org-dev-1")
+		devinInfo = protowire.AppendTag(devinInfo, 8, protowire.BytesType)
+		devinInfo = protowire.AppendString(devinInfo, "Acme Dev")
+		var planInfo []byte
+		planInfo = protowire.AppendTag(planInfo, 2, protowire.BytesType)
+		planInfo = protowire.AppendString(planInfo, "Pro")
+		planInfo = protowire.AppendTag(planInfo, 33, protowire.BytesType)
+		planInfo = protowire.AppendBytes(planInfo, devinInfo)
+		var userStatus []byte
+		userStatus = protowire.AppendTag(userStatus, 7, protowire.BytesType)
+		userStatus = protowire.AppendString(userStatus, "alice@devin.example")
+		userStatus = protowire.AppendTag(userStatus, 36, protowire.BytesType)
+		userStatus = protowire.AppendString(userStatus, "uid-7")
+		var resp []byte
+		resp = protowire.AppendTag(resp, 1, protowire.BytesType)
+		resp = protowire.AppendBytes(resp, userStatus)
+		resp = protowire.AppendTag(resp, 2, protowire.BytesType)
+		resp = protowire.AppendBytes(resp, planInfo)
+		_, _ = w.Write(resp)
+	}))
+	t.Cleanup(server.Close)
+
+	var retries atomic.Int32
+	identity, err := newProvider(server, &retries).SeatStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.Email != "alice@devin.example" || identity.Account != "uid-7" || identity.OrgID != "org-dev-1" || identity.OrgName != "Acme Dev" || identity.PlanName != "Pro" {
+		t.Fatalf("identity = %+v", identity)
+	}
+}

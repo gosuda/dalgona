@@ -16,21 +16,27 @@ import (
 )
 
 const (
-	ideName          = "devin-cli"
-	ideType          = "chisel"
-	ideVersion       = "3000.11.3"
-	sessionPrefix    = "devin-session-token$"
-	connectUserAgent = "connect-go/1.18.1 (go1.26.3)"
-	requestCascade   = 5
-	plannerDefault   = 1
-	cacheEphemeral   = 1
-	sourceUser       = 1
-	sourceAssistant  = 2
-	sourceTool       = 4
-	toolCallIDMax    = 40
+	defaultClientName    = "dalgona"
+	defaultClientType    = "dalgona"
+	defaultClientVersion = "0.0.0-dev"
+	sessionPrefix        = "devin-session-token$"
+	connectUserAgent     = "dalgona/0.0.0-dev"
+	requestCascade       = 5
+	plannerDefault       = 1
+	cacheEphemeral       = 1
+	sourceUser           = 1
+	sourceAssistant      = 2
+	sourceTool           = 4
+	toolCallIDMax        = 40
 )
 
 var discoveryDisplays = []int32{3, 4, 6, 7, 8}
+
+type clientInfo struct {
+	name    string
+	kind    string
+	version string
+}
 
 type credentials struct {
 	wireKey string
@@ -39,6 +45,7 @@ type credentials struct {
 
 type chatInput struct {
 	credentials
+	client    clientInfo
 	cascade   string
 	execution string
 	maxTokens int
@@ -60,13 +67,13 @@ func sessionToken(key string) string {
 	return sessionPrefix + key
 }
 
-func metadata(wireKey, jwt string) *wire.Metadata {
+func metadata(info clientInfo, wireKey, jwt string) *wire.Metadata {
 	return &wire.Metadata{
-		IdeNameView:          []byte(ideName),
-		IdeVersionView:       []byte(ideVersion),
-		IdeTypeView:          []byte(ideType),
-		ExtensionNameView:    []byte(ideType),
-		ExtensionVersionView: []byte(ideVersion),
+		IdeNameView:          []byte(info.name),
+		IdeVersionView:       []byte(info.version),
+		IdeTypeView:          []byte(info.kind),
+		ExtensionNameView:    []byte(info.kind),
+		ExtensionVersionView: []byte(info.version),
 		APIKeyView:           []byte(wireKey),
 		LocaleView:           []byte("en"),
 		OSView:               []byte(devinOS(runtime.GOOS)),
@@ -74,12 +81,12 @@ func metadata(wireKey, jwt string) *wire.Metadata {
 	}
 }
 
-func discoveryMetadata(key string) *wire.Metadata {
+func discoveryMetadata(info clientInfo, key string) *wire.Metadata {
 	return &wire.Metadata{
-		IdeNameView:            []byte(ideType),
-		IdeVersionView:         []byte("0.0.0-dev"),
-		ExtensionNameView:      []byte(ideType),
-		ExtensionVersionView:   []byte("0.0.0-dev"),
+		IdeNameView:            []byte(info.name),
+		IdeVersionView:         []byte(info.version),
+		ExtensionNameView:      []byte(info.kind),
+		ExtensionVersionView:   []byte(info.version),
 		APIKeyView:             []byte(sessionToken(key)),
 		LocaleView:             []byte("en"),
 		OSView:                 []byte(devinOS(runtime.GOOS)),
@@ -97,7 +104,7 @@ func encodeChat(req model.Request, input chatInput) ([]byte, error) {
 		return nil, err
 	}
 	message := wire.GetChatMessageRequest{
-		Metadata:           metadata(input.wireKey, input.jwt),
+		Metadata:           metadata(input.client, input.wireKey, input.jwt),
 		PromptView:         []byte(req.System),
 		Prompts:            prompts,
 		RequestType:        requestCascade,

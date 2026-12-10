@@ -25,7 +25,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/keywords"
 )
 
-type fileDoc struct {
+type fileDocBase struct {
 	Model                *string                `toml:"model"`
 	Reasoning            *string                `toml:"reasoning"`
 	ApprovalValue        *string                `toml:"approval"`
@@ -47,7 +47,6 @@ type fileDoc struct {
 	Runner               *string                `toml:"runner"`
 	Remote               *string                `toml:"remote"`
 	TLSCAFile            *string                `toml:"tls_ca_file"`
-	Providers            map[string]providerDoc `toml:"providers"`
 	Models               map[string]modelDoc    `toml:"models"`
 	Runners              map[string]runnerDoc   `toml:"runners"`
 	Remotes              map[string]remoteDoc   `toml:"remotes"`
@@ -66,6 +65,12 @@ type fileDoc struct {
 	Advisors             map[string]advisorsDoc `toml:"advisors"`
 	Daltoki              daltokiDoc             `toml:"daltoki"`
 	FailureReports       failureReportsDoc      `toml:"failure_reports"`
+}
+
+type fileDoc struct {
+	fileDocBase
+	Providers            map[string]providerDoc
+	DeclarativeProviders []declarativeProviderDoc
 }
 
 type limitsDoc struct {
@@ -171,11 +176,24 @@ func tomlKey(node *unstable.Node) string {
 
 type (
 	providerDoc struct {
-		BaseURL   string `toml:"base_url"`
-		APIKeyEnv string `toml:"api_key_env"`
+		Wire      string              `toml:"wire"`
+		BaseURL   string              `toml:"base_url"`
+		APIKeyEnv string              `toml:"api_key_env"`
+		Models    map[string]modelDoc `toml:"models"`
+	}
+	declarativeProviderDoc struct {
+		ID        string              `toml:"id"`
+		Wire      string              `toml:"wire"`
+		BaseURL   string              `toml:"base_url"`
+		APIKeyEnv string              `toml:"api_key_env"`
+		Models    map[string]modelDoc `toml:"models"`
 	}
 	modelDoc struct {
 		ContextWindow        *int     `toml:"context_window"`
+		MaxOutput            *int     `toml:"max_output"`
+		Efforts              []string `toml:"efforts"`
+		Images               *bool    `toml:"images"`
+		ToolChoice           *bool    `toml:"tool_choice"`
 		InputUSDPerMTok      *float64 `toml:"input_usd_per_mtok"`
 		OutputUSDPerMTok     *float64 `toml:"output_usd_per_mtok"`
 		CacheReadUSDPerMTok  *float64 `toml:"cache_read_usd_per_mtok"`
@@ -287,6 +305,9 @@ func (c *Config) merge(current layer) error {
 		}
 		c.MaxSubagentStarts = *value
 	}
+	if err := c.mergeProviders(current); err != nil {
+		return err
+	}
 	c.mergeMaps(current.doc)
 	if err := c.mergeMCPServers(current); err != nil {
 		return err
@@ -294,6 +315,7 @@ func (c *Config) merge(current layer) error {
 	c.mergeTables(current.doc)
 	c.mergeAdvisor(current.doc)
 	maps.Copy(c.lines, lineMap(current.path, current.raw))
+	maps.Copy(c.lines, providerLineOrigins(current.path, current.raw))
 	return nil
 }
 
@@ -363,9 +385,6 @@ func (c *Config) mergeDurations(current layer) error {
 }
 
 func (c *Config) mergeMaps(doc *fileDoc) {
-	for name, value := range doc.Providers {
-		c.Providers[name] = ProviderSpec(value)
-	}
 	c.mergeModels(doc)
 	c.mergeBoxes(doc)
 	for word, value := range doc.Keywords {
@@ -494,6 +513,8 @@ func (c *Config) validate() error {
 	errs = append(errs, c.validateAdvisors()...)
 	errs = append(errs, c.validateStatusHideList()...)
 	errs = append(errs, c.validateTLSCAFile()...)
+	errs = append(errs, c.validateProviders()...)
+	errs = append(errs, c.validateModelCapabilities()...)
 	errs = append(errs, c.validatePrices()...)
 	if !one(c.FailureReports.Auth, "app", "gh") {
 		errs = append(errs, errors.New("config: failure_reports.auth must be one of app, gh"))

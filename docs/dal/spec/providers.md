@@ -106,7 +106,7 @@ Antigravity MUST resolve its project once per provider and reuse it. A configure
 
 The `devin` provider MUST use Connect on `https://server.codeium.com`. The credential is `DEVIN_API_KEY` or the Devin OAuth token. `GetUserJwt` MUST first send the credential with the `devin-session-token$` prefix. After an HTTP 401 it MUST send the raw credential. The provider MUST cache the JWT until 60 seconds before its `exp` claim. A JWT without `exp` MUST stay cached until a chat request returns 401. After a 401 from a cached JWT, the provider MUST exchange a new JWT and repeat the request once.
 
-Devin chat MUST send one gzip-compressed Connect frame to `GetChatMessage`. The request MUST use request type 5 and planner mode 1. The request MUST set tool choice `auto`, an ephemeral system prompt cache, and `DisableToolCalls` to true. The metadata MUST identify `devin-cli` `3000.11.3` with IDE type `chisel` and MUST carry the JWT. User text MUST use source 1. Assistant turns MUST use source 2, with reasoning text placed before the visible text. Tool results MUST use source 4 and precede user text of the same message. In a tool call id, each character outside `[A-Za-z0-9_-]` MUST become `_`. The id MUST then be cut to 40 characters. On collision, the id MUST gain a `_dupN` suffix, where `N` starts at 2. The provider MUST cut the id so that the id with its suffix has at most 40 characters. A call and its result MUST map to the same wire id.
+Devin chat MUST send one gzip-compressed Connect frame to `GetChatMessage`. The request MUST use request type 5 and planner mode 1. The request MUST set tool choice `auto`, an ephemeral system prompt cache, and `DisableToolCalls` to true. Default metadata MUST identify `dalgona` with non-spoofed client name, type, and version unless explicit configuration overrides them. Metadata MUST carry the JWT. `SeatStatus` MUST query `SeatManagementService/GetUserStatus` to read account and organization metadata. User text MUST use source 1. Assistant turns MUST use source 2, with reasoning text placed before the visible text. Tool results MUST use source 4 and precede user text of the same message. In a tool call id, each character outside `[A-Za-z0-9_-]` MUST become `_`. The id MUST then be cut to 40 characters. On collision, the id MUST gain a `_dupN` suffix, where `N` starts at 2. The provider MUST cut the id so that the id with its suffix has at most 40 characters. A call and its result MUST map to the same wire id.
 The Devin adapter MUST send each image in the `Images` field of its user prompt.
 
 Devin response frames MAY be gzip-compressed. A decompressed frame larger than 16 MiB MUST fail. Tool call deltas MUST join by id. A delta without an id MUST extend the most recent call. A delta that repeats the previous arguments as its prefix MUST replace them. The decoder MUST emit tool calls only after a clean end of stream. Usage counters MUST keep their maximum over the stream. Stop reason 3 MUST map to `length`. Any tool call MUST map to `toolUse`. Reasons 0, 2, and 10 MUST map to `stop`. Other reasons MUST fail. An end-of-stream trailer with an error MUST fail with the HTTP status of its Connect code. A stream that ends without an end-of-stream frame and without a stop reason MUST fail. `Models` MUST call `GetCliModelConfigs` and MUST skip disabled, duplicate, and router models.
@@ -132,6 +132,18 @@ The provider MUST answer each interaction query with an interaction response tha
 Text and reasoning updates MUST produce text and reasoning deltas. The turn-ended update MUST produce usage and `Done{stop}` and MUST end the attempt. Turn input usage MUST exclude cache reads and writes. An error trailer MUST fail with the HTTP status of its Connect code. A stream that ends before turn-ended MUST fail with status 503. An attempt that started an in-band call MUST NOT retry. `Models` MUST call `GetUsableModels` and MUST skip empty and duplicate ids.
 
 Cursor conversation state MUST live in the caller's `StateDir`, one directory per thread. The directory MUST hold `conversation-id`, `checkpoint`, and `blobs/<hex id>`. The provider MUST create a missing conversation id as a random UUID. The provider MUST write each file to a temporary file, rename it, and give it mode 0600. An empty `StateDir` MUST use a new conversation id per stream and keep state in memory only.
+
+### Muse Code, xAI Grok, and Z.AI
+
+The `muse-code` provider MUST send OpenAI Responses requests to `https://api.meta.ai/v1` using `META_API_KEY` or its minted OAuth key. It MUST send freeform tools such as `apply_patch` as plain `type:function` tools without `_` name-prefix evasion. It MUST omit `tool_choice` and report `ToolChoice:false` on listed models.
+
+The `xai` provider MUST send OpenAI Responses requests to `https://api.x.ai/v1` using `XAI_API_KEY`, `XAI_OAUTH_TOKEN`, or its refreshing OAuth token. It MUST omit `reasoning.summary` while keeping `reasoning.effort` and `reasoning.encrypted_content`.
+
+The `zai` provider MUST accept `ZAI_API_KEY` or the minted `dalgona` OAuth key. It MUST route `glm-5.2`, `glm-5.3`, and `glm-5.4` to Anthropic Messages at `https://api.z.ai/api/anthropic/v1`. It MUST route `glm-5.3-flash` and other coding models to Chat Completions at `https://api.z.ai/api/coding/paas/v4`.
+
+Declarative providers configured under `[providers.<id>]` or `[[providers]]` MUST select their adapter from `wire`. `openai-responses` MUST use OpenAI Responses. `anthropic-messages` MUST use Anthropic Messages. `chat-completions` or an empty value MUST use Chat Completions.
+
+No provider adapter MAY forge client-identity headers, billing attestation hashes, impersonation prompts, or tool-name evasion prefixes.
 
 ## Streams
 
@@ -192,3 +204,18 @@ The first-event deadline MUST cover connection, response headers, and the first 
 An HTTP failure error MUST read `<provider>: status <n>`. When the response has a body, the error MUST add `: <detail>`, and the detail MUST be one line. A JSON body gives the detail `<code>: <message>`. The members `code`, `type`, `message`, and `status` MAY sit at the top level or inside an `error` member. An `error` member that is a string gives the message. The `<code>` is the first non-empty value of `code`, `type`, and `status`. A `code` that equals `<n>` MUST NOT count. The detail MUST drop a part that the body lacks.
 
 A body that is not JSON, or that gives no code and no message, gives its whole text as the detail. Each run of white space MUST become one space. The detail MUST end after 400 characters with `...`. The failure MUST keep the raw body, and classification MUST read the raw body and never the detail.
+
+## Two-tier fallback and wire projection
+
+Anthropic streams MUST handle `content_block_start` events with type `fallback`. On handoff, the decoder MUST drop unfinished pre-handoff `tool_use` blocks, clear pre-handoff thinking signatures, and emit `model.Handoff`.
+
+`internal/dal/model/fallback` MUST execute fallback in strict two-tier order.
+
+1. Honor a wire-native server handoff event before switching accounts.
+2. Rotate eligible credential slots on the primary provider through `internal/dal/auth/pool`.
+3. Try alternate enrolled providers hosting the same canonical model id.
+4. Walk the configured cross-provider fallback chain in declared order.
+
+When switching to a different wire or model, the router MUST clamp requested effort to the target model's ceiling. Cross-wire projection MUST leave the caller's journal slice unmodified. It MUST strip foreign reasoning signatures and redacted thinking blocks when changing wire families. It MUST biject tool-call and tool-result ids onto `[a-zA-Z0-9_-]{1,64}` without collisions.
+
+The router MUST honor `cooldown-expiry` as the default revert mode and MAY disable revert with `never`. Fallback MUST NOT switch accounts, providers, or models after any stream delta emits. Post-delta failures MUST return terminal errors immediately.

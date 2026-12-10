@@ -70,7 +70,7 @@ func oauthLogin(ctx context.Context, provider string, lines *bufio.Reader, out i
 	if provider == "cursor" {
 		return oauth.CursorPoll(ctx, definition, open, nil)
 	}
-	if provider == "copilot" {
+	if provider == "copilot" || provider == "muse-code" || provider == "xai" {
 		return oauth.DeviceCode(ctx, definition, func(code, url string) { printDeviceCode(out, provider, url, code) })
 	}
 	paste := func(ctx context.Context) (string, error) {

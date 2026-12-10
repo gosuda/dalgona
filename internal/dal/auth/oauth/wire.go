@@ -26,12 +26,12 @@ type wireResponse struct {
 type object map[string]json.Value
 
 func formTokenRequest(ctx context.Context, provider Provider, endpoint string, values url.Values) (object, error) {
-	response, err := postForm(ctx, endpoint, values)
+	response, err := postFormWithHeaders(ctx, endpoint, provider.ExtraHeaders, values)
 	return decodeTokenResponse(provider, response, err)
 }
 
 func jsonTokenRequest(ctx context.Context, provider Provider, endpoint string, values url.Values) (object, error) {
-	response, err := postJSON(ctx, endpoint, values)
+	response, err := postJSONWithHeaders(ctx, endpoint, provider.ExtraHeaders, values)
 	return decodeTokenResponse(provider, response, err)
 }
 
@@ -49,26 +49,53 @@ func decodeTokenResponse(provider Provider, response wireResponse, requestErr er
 	return decoded, nil
 }
 
-func postForm(ctx context.Context, endpoint string, values url.Values) (wireResponse, error) {
-	return post(ctx, endpoint, "application/x-www-form-urlencoded", []byte(values.Encode()))
+func postFormWithHeaders(ctx context.Context, endpoint string, headers map[string]string, values url.Values) (wireResponse, error) {
+	return postWithHeaders(ctx, endpoint, "application/x-www-form-urlencoded", headers, []byte(values.Encode()))
 }
 
 func postJSON(ctx context.Context, endpoint string, values url.Values) (wireResponse, error) {
+	return postJSONWithHeaders(ctx, endpoint, nil, values)
+}
+
+func postJSONWithHeaders(ctx context.Context, endpoint string, headers map[string]string, values url.Values) (wireResponse, error) {
 	body, err := encodeObject(values)
 	if err != nil {
 		return wireResponse{}, fmt.Errorf("encode oauth request: %w", err)
 	}
-	return post(ctx, endpoint, "application/json", body)
+	return postWithHeaders(ctx, endpoint, "application/json", headers, body)
 }
 
-func post(ctx context.Context, endpoint, contentType string, body []byte) (wireResponse, error) {
+func postWithHeaders(ctx context.Context, endpoint, contentType string, headers map[string]string, body []byte) (wireResponse, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return wireResponse{}, fmt.Errorf("create oauth request: %w", err)
 	}
 	request.Header.Set("Content-Type", contentType)
 	request.Header.Set("Accept", "application/json")
+	applyHeaders(request.Header, headers)
 	return do(request)
+}
+
+func applyHeaders(target http.Header, headers map[string]string) {
+	for key, value := range headers {
+		target.Set(key, value)
+	}
+}
+
+func rejectRedirect(*http.Request, []*http.Request) error {
+	return errors.New("oauth endpoint redirect is not permitted")
+}
+
+func noRedirectClient(base *http.Client, timeout time.Duration) *http.Client {
+	if base == nil {
+		return &http.Client{Timeout: timeout, CheckRedirect: rejectRedirect}
+	}
+	copied := *base
+	if copied.Timeout == 0 {
+		copied.Timeout = timeout
+	}
+	copied.CheckRedirect = rejectRedirect
+	return &copied
 }
 
 func get(ctx context.Context, endpoint string) (wireResponse, error) {
@@ -81,7 +108,7 @@ func get(ctx context.Context, endpoint string) (wireResponse, error) {
 }
 
 func do(request *http.Request) (wireResponse, error) {
-	return doWith(&http.Client{Timeout: 30 * time.Second}, request)
+	return doWith(noRedirectClient(nil, 30*time.Second), request)
 }
 
 func doWith(client *http.Client, request *http.Request) (wireResponse, error) {
@@ -295,6 +322,7 @@ func tokenFromObject(decoded object, previousRefresh string) (Token, error) {
 	token := Token{
 		Access: fields.access, Refresh: cmp.Or(fields.refresh, previousRefresh, fields.token),
 		Account: jwtAccount(fields.idToken),
+		Email:   jwtEmail(fields.idToken),
 	}
 	if fields.expiresIn > 0 {
 		token.Expires = time.Now().Add(time.Duration(fields.expiresIn) * time.Second)
@@ -320,6 +348,24 @@ func jwtAccount(raw string) string {
 	}
 	account, _ := claims.firstString("email", "sub")
 	return account
+}
+
+func jwtEmail(raw string) string {
+	claims := jwtClaims(raw)
+	if len(claims) == 0 {
+		return ""
+	}
+	email, _ := claims.string("email")
+	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func jwtSubject(raw string) string {
+	claims := jwtClaims(raw)
+	if len(claims) == 0 {
+		return ""
+	}
+	sub, _ := claims.string("sub")
+	return strings.TrimSpace(sub)
 }
 
 func jwtExpiry(raw string) time.Time {

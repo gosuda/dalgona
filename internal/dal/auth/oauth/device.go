@@ -37,9 +37,15 @@ func DeviceCode(ctx context.Context, provider Provider, show func(string, string
 }
 
 func rfcDeviceCode(ctx context.Context, provider Provider, show func(string, string)) (Token, error) {
-	response, reqErr := postForm(ctx, provider.DeviceURL, url.Values{
-		"client_id": {provider.ClientID}, "scope": {strings.Join(provider.Scopes, " ")},
-	})
+	tokenEndpoint, err := resolveDeviceTokenEndpoint(ctx, provider)
+	if err != nil {
+		return Token{}, err
+	}
+	requestValues := url.Values{"client_id": {provider.ClientID}}
+	if len(provider.Scopes) > 0 {
+		requestValues.Set("scope", strings.Join(provider.Scopes, " "))
+	}
+	response, reqErr := postFormWithHeaders(ctx, provider.DeviceURL, provider.ExtraHeaders, requestValues)
 	grant, err := requestDeviceGrant(provider, response, reqErr, "device_code")
 	if err != nil {
 		return Token{}, err
@@ -54,23 +60,50 @@ func rfcDeviceCode(ctx context.Context, provider Provider, show func(string, str
 	for key, value := range provider.DevicePollParams {
 		values.Set(key, value)
 	}
+	token, err := pollRFCDeviceLoop(ctx, provider, tokenEndpoint, values, grant.interval)
+	if err != nil {
+		return Token{}, err
+	}
+	return finishDeviceToken(ctx, provider, token)
+}
+
+func resolveDeviceTokenEndpoint(ctx context.Context, provider Provider) (string, error) {
+	if provider.ID == "xai" && provider.IssuerURL != "" {
+		return DiscoverXAITokenEndpoint(ctx, nil, provider.IssuerURL)
+	}
+	return provider.TokenURL, nil
+}
+
+func pollRFCDeviceLoop(ctx context.Context, provider Provider, tokenEndpoint string, values url.Values, interval time.Duration) (Token, error) {
 	for {
-		if waitErr := wait(ctx, grant.interval); waitErr != nil {
+		if waitErr := wait(ctx, interval); waitErr != nil {
 			return Token{}, waitErr
 		}
-		token, code, pollErr := pollRFCDevice(ctx, provider, values)
+		token, code, pollErr := pollRFCDevice(ctx, provider, tokenEndpoint, values)
 		if pollErr != nil {
 			return Token{}, pollErr
 		}
 		if code == "" {
 			return token, nil
 		}
-		interval, intervalErr := nextDeviceInterval(code, grant.interval)
+		nextInterval, intervalErr := nextDeviceInterval(code, interval)
 		if intervalErr != nil {
 			return Token{}, intervalErr
 		}
-		grant.interval = interval
+		interval = nextInterval
 	}
+}
+
+func finishDeviceToken(ctx context.Context, provider Provider, token Token) (Token, error) {
+	switch provider.ID {
+	case "muse-code":
+		if provider.KeyExchangeURL != "" {
+			return ExchangeMuseCodeKey(ctx, provider, token.Access, true)
+		}
+	case "xai":
+		return attachXAIIdentity(ctx, provider, token), nil
+	}
+	return token, nil
 }
 
 func nextDeviceInterval(code string, current time.Duration) (time.Duration, error) {
@@ -84,8 +117,8 @@ func nextDeviceInterval(code string, current time.Duration) (time.Duration, erro
 	}
 }
 
-func pollRFCDevice(ctx context.Context, provider Provider, values url.Values) (Token, string, error) {
-	response, err := postForm(ctx, provider.TokenURL, values)
+func pollRFCDevice(ctx context.Context, provider Provider, tokenEndpoint string, values url.Values) (Token, string, error) {
+	response, err := postFormWithHeaders(ctx, tokenEndpoint, provider.ExtraHeaders, values)
 	if err != nil {
 		return Token{}, "", fmt.Errorf("oauth device poll: %w", err)
 	}

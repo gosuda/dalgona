@@ -192,7 +192,13 @@ remotes.<n>.token_file <path>: larger than 4096 bytes
 remotes.<n>.token_file <path>: holds no token
 ```
 
-A `[models."<provider>/<model>"]` table sets values for one model. Its keys are `context_window`, `input_usd_per_mtok`, `output_usd_per_mtok`, `cache_read_usd_per_mtok`, and `cache_write_usd_per_mtok`. Each key MUST merge across layers on its own. An absent key MUST keep the earlier value.
+## Declarative providers and model overrides
+
+User-defined providers MAY use either `[providers.<id>]` tables or `[[providers]]` arrays of tables in a configuration file. Each `[[providers]]` entry MUST set a non-empty unique `id` and a valid `http` or `https` `base_url`. `wire` MAY be `chat-completions` (default), `openai-responses`, or `anthropic-messages`. `api_key_env` MAY name an environment variable matching `^[A-Za-z_][A-Za-z0-9_]*$`.
+
+Nested `[providers.models.<model>]` or `[providers.<id>.models.<model>]` tables MAY override model capabilities and prices for `<id>/<model>`. Duplicate ids, unknown keys, invalid wires, invalid URLs, invalid environment variable names, and invalid model fields MUST fail with the file and 1-based line.
+
+A `[models."<provider>/<model>"]` table sets values for one model. Its keys are `context_window`, `max_output`, `efforts`, `images`, `tool_choice`, `input_usd_per_mtok`, `output_usd_per_mtok`, `cache_read_usd_per_mtok`, and `cache_write_usd_per_mtok`. Each key MUST merge across layers on its own. An absent key MUST keep the earlier value. `context_window` and `max_output` MUST NOT be negative. Each entry in `efforts` MUST be `low`, `medium`, `high`, `xhigh`, or `max`.
 
 The four price keys are TOML numbers in US dollars per million tokens. `Load` MUST round each price to a whole micro-USD per million tokens. A price MUST be between 0 and 10000. The error names the table and the key, as in `[models."<id>"] <key> must be between 0 and 10000`.
 

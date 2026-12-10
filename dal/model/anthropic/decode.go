@@ -42,11 +42,13 @@ type messageStart struct {
 }
 
 type block struct {
-	Type  string
-	ID    string
-	Name  string
-	Input jsontext.Value
-	Data  string
+	Type      string
+	ID        string
+	Name      string
+	Input     jsontext.Value
+	Data      string
+	FromModel string
+	ToModel   string
 }
 
 type delta struct {
@@ -121,6 +123,10 @@ func (s *responseState) handleContent(value responseEvent) error {
 }
 
 func (s *responseState) startBlock(index int, block block) {
+	if block.Type == "fallback" {
+		s.applyHandoff(block.FromModel, block.ToModel)
+		return
+	}
 	if block.Type == "redacted_thinking" {
 		s.redacted = append(s.redacted, block.Data)
 		return
@@ -136,6 +142,15 @@ func (s *responseState) startBlock(index int, block block) {
 		tool.Args = block.Input
 	}
 	s.sawTool = true
+}
+
+func (s *responseState) applyHandoff(fromModel, toModel string) {
+	clear(s.tools)
+	s.signature = ""
+	s.redacted = nil
+	if fromModel != "" || toModel != "" {
+		s.stream.Emit(model.Handoff{From: fromModel, To: toModel})
+	}
 }
 
 func (s *responseState) contentDelta(index int, delta delta) error {
@@ -330,11 +345,31 @@ func readBlock(decoder *jsontext.Decoder, block *block) error {
 			block.Input, err = model.ReadValue(decoder)
 		case "data":
 			block.Data, err = model.ReadString(decoder)
+		case "from":
+			block.FromModel, err = readModelRef(decoder)
+		case "to":
+			block.ToModel, err = readModelRef(decoder)
 		default:
 			err = decoder.SkipValue()
 		}
 		return err
 	})
+}
+
+func readModelRef(decoder *jsontext.Decoder) (string, error) {
+	if decoder.PeekKind() == '"' {
+		return model.ReadString(decoder)
+	}
+	var modelID string
+	err := model.ReadObjectFields(decoder, func(key string) error {
+		if key != "model" {
+			return decoder.SkipValue()
+		}
+		var readErr error
+		modelID, readErr = model.ReadString(decoder)
+		return readErr
+	})
+	return modelID, err
 }
 
 func readDelta(decoder *jsontext.Decoder, delta *delta) error {

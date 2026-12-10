@@ -189,17 +189,18 @@ func isAuthPlaceholder(inner string) bool {
 	if !ok || rest == "" {
 		return false
 	}
-	provider, kind, found := strings.Cut(rest, ":")
+	provider, tail, found := strings.Cut(rest, ":")
 	if !isProviderID(provider) {
 		return false
 	}
-	if !found {
-		return true
+	return !found || isAuthPlaceholderTail(tail)
+}
+
+func isAuthPlaceholderTail(tail string) bool {
+	if head, sub, hasSub := strings.Cut(tail, ":"); hasSub {
+		return isDecimalDigits(head) && (sub == "access" || sub == "refresh")
 	}
-	if strings.Contains(kind, ":") {
-		return false
-	}
-	return kind == "access" || kind == "refresh"
+	return tail == "access" || tail == "refresh" || isDecimalDigits(tail)
 }
 
 func isEnvPlaceholder(inner string) bool {
@@ -582,9 +583,11 @@ func invertReplacements(items []replacement) []replacement {
 }
 
 func (s *Store) credentialReplacements() []replacement {
-	items := make([]replacement, 0, len(s.data)+8)
-	for _, provider := range sortedCredentialIDs(s.data) {
-		items = append(items, providerReplacements(provider, s.data[provider])...)
+	items := make([]replacement, 0, len(s.slots)+8)
+	for _, provider := range sortedSlotIDs(s.slots) {
+		for index, credential := range s.slots[provider] {
+			items = append(items, providerSlotReplacements(provider, index, credential)...)
+		}
 	}
 	for _, entry := range os.Environ() {
 		name, value, ok := strings.Cut(entry, "=")
@@ -595,8 +598,11 @@ func (s *Store) credentialReplacements() []replacement {
 	return items
 }
 
-func providerReplacements(provider string, credential Credential) []replacement {
+func providerSlotReplacements(provider string, slotIndex int, credential Credential) []replacement {
 	base := "{{secret:auth:" + provider
+	if slotIndex > 0 {
+		base += ":" + strconv.Itoa(slotIndex)
+	}
 	keySuff, accSuff, refSuff := "}}", ":access}}", ":refresh}}"
 	if credential.Key == "" {
 		accSuff = "}}"

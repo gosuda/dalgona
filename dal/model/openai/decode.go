@@ -15,6 +15,7 @@ var errTerminalEvent = errors.New("openai: terminal response event")
 
 type responseState struct {
 	stream     *model.EventStream
+	freeform   map[string]bool
 	tools      map[int]*model.ToolCall
 	sawTool    bool
 	sawContent bool
@@ -172,17 +173,34 @@ func (s *responseState) finishTool(index int, item responseItem) error {
 	if item.Input != "" {
 		tool.Args = jsontext.Value(item.Input)
 	}
-	if !tool.Freeform {
-		if len(bytes.TrimSpace(tool.Args)) == 0 {
-			tool.Args = jsontext.Value(`{}`)
-		}
-		if !tool.Args.IsValid() {
-			return fmt.Errorf("openai: tool %s arguments are invalid JSON", tool.Name)
-		}
+	if err := s.normalizeFunctionTool(tool); err != nil {
+		return err
 	}
 	s.sawTool = true
 	s.stream.Emit(*tool)
 	delete(s.tools, index)
+	return nil
+}
+
+func (s *responseState) normalizeFunctionTool(tool *model.ToolCall) error {
+	if tool.Freeform {
+		return nil
+	}
+	if len(bytes.TrimSpace(tool.Args)) == 0 {
+		tool.Args = jsontext.Value(`{}`)
+	}
+	if !tool.Args.IsValid() {
+		return fmt.Errorf("openai: tool %s arguments are invalid JSON", tool.Name)
+	}
+	if !s.freeform[tool.Name] {
+		return nil
+	}
+	input, err := model.DecodeFreeformInput(tool.Args)
+	if err != nil {
+		return fmt.Errorf("openai: tool %s freeform input: %w", tool.Name, err)
+	}
+	tool.Args = input
+	tool.Freeform = true
 	return nil
 }
 

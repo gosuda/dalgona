@@ -6,11 +6,11 @@ import (
 )
 
 func APIKeyProviders() []string {
-	return []string{"anthropic", "google", "openai", "openrouter"}
+	return []string{"anthropic", "google", "muse-code", "openai", "openrouter", "xai", "zai"}
 }
 
 func OAuthProviders() []string {
-	return []string{"antigravity", "anthropic", "chatgpt", "copilot", "cursor", "devin"}
+	return []string{"antigravity", "anthropic", "chatgpt", "copilot", "cursor", "devin", "muse-code", "xai", "zai"}
 }
 
 func RunnerServices() []string {

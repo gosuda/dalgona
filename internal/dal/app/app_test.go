@@ -299,9 +299,108 @@ func TestLoginRejectsUnknownAndEmpty(t *testing.T) {
 
 func TestProviderIDsIncludeConfiguredEndpoints(t *testing.T) {
 	ids := providerIDs(config.Config{Providers: map[string]config.ProviderSpec{"OpenRouter": {BaseURL: "https://openrouter.ai/api/v1"}, "openai": {}}})
-	want := []string{"anthropic", "antigravity", "chatgpt", "copilot", "cursor", "devin", "google", "openai", "openrouter"}
+	want := []string{"anthropic", "antigravity", "chatgpt", "copilot", "cursor", "devin", "google", "muse-code", "openai", "openrouter", "xai", "zai"}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("provider ids = %q, want %q", ids, want)
+	}
+}
+
+func TestDeclarativeProvidersSelectConfiguredWireAndCapabilities(t *testing.T) {
+	clearProviderKeys(t)
+	var seenResponses, seenAnthropic bool
+	responsesServer := httptest.NewServer(responsesWireHandler(&seenResponses))
+	t.Cleanup(responsesServer.Close)
+	anthropicServer := httptest.NewServer(anthropicWireHandler(&seenAnthropic))
+	t.Cleanup(anthropicServer.Close)
+
+	t.Setenv("ACME_RESP_KEY", "resp-secret")
+	t.Setenv("ACME_ANTH_KEY", "anth-secret")
+	home := t.TempDir()
+	store := loadStore(t, home)
+	falseVal := false
+	cfg := config.Config{
+		Home: home,
+		Providers: map[string]config.ProviderSpec{
+			"acme-resp": {Wire: config.WireOpenAIResponses, BaseURL: responsesServer.URL, APIKeyEnv: "ACME_RESP_KEY"},   //nolint:gosec // G101: environment variable name in test config
+			"acme-anth": {Wire: config.WireAnthropicMessages, BaseURL: anthropicServer.URL, APIKeyEnv: "ACME_ANTH_KEY"}, //nolint:gosec // G101: environment variable name in test config
+		},
+		Models: map[string]config.ModelSpec{
+			"acme-resp/acme-coder": {ContextWindow: 262144, MaxOutput: 32768, Efforts: []string{"low", "high"}, ToolChoice: &falseVal},
+		},
+	}
+	reg, err := newCredentials(store, config.ProductDalgona, nil).registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkDeclarativeModelMetadata(t, reg)
+	drainDeclarativeStream(t, reg, "acme-resp", "acme-coder")
+	drainDeclarativeStream(t, reg, "acme-anth", "claude-proxy-1")
+	if !seenResponses || !seenAnthropic {
+		t.Fatalf("wire dispatch seenResponses=%v seenAnthropic=%v, want both true", seenResponses, seenAnthropic)
+	}
+}
+
+func responsesWireHandler(seen *bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"acme-coder"}]}`)
+		case "/responses":
+			*seen = true
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"resp\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}
+}
+
+func anthropicWireHandler(seen *bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"claude-proxy-1"}]}`)
+		case "/messages":
+			*seen = true
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, ""+
+				"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1}}}\n\n"+
+				"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"+
+				"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"anth\"}}\n\n"+
+				"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"+
+				"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":1}}\n\n"+
+				"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}
+}
+
+func checkDeclarativeModelMetadata(t *testing.T, reg *model.Registry) {
+	t.Helper()
+	respProvider, ok := reg.Provider("acme-resp")
+	if !ok {
+		t.Fatal("missing provider acme-resp")
+	}
+	listed, err := respProvider.Models(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 1 || listed[0].ID != "acme-coder" || listed[0].Context != 262144 || listed[0].MaxOutput != 32768 || !slices.Equal(listed[0].Efforts, []string{"low", "high"}) || listed[0].ToolChoice {
+		t.Fatalf("acme-coder metadata = %+v", listed)
+	}
+}
+
+func drainDeclarativeStream(t *testing.T, reg *model.Registry, providerName, modelName string) {
+	t.Helper()
+	stream, err := reg.Stream(t.Context(), providerName, model.Request{Model: modelName, Messages: []model.Message{{Role: "user", Text: "hi"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for event := range stream.Events() {
+		if fail, ok := event.(model.Error); ok {
+			t.Fatalf("stream %s/%s error: %v", providerName, modelName, fail.Err)
+		}
 	}
 }
 
