@@ -13,8 +13,8 @@ import (
 
 	json "encoding/json/v2"
 
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
-	"github.com/gosuda/dalgona/internal/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/model/chatgpt"
 )
 

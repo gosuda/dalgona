@@ -6,7 +6,7 @@
 
 ## Scope
 
-The package `internal/dal/tool/ask` holds the tool, its argument parser, its cleaning rules, and its result text. This decision permits the imports `internal/dal/agent` to `internal/dal/tool/ask`, `internal/dal/rpc` to `internal/dal/tool/ask`, and `internal/dal/script` to `internal/dal/tool/ask`. The package itself imports only `internal/dal/tool` and `internal/dal/model`.
+The package `internal/dal/tool/ask` holds the tool, its argument parser, its cleaning rules, and its result text. This decision permits the imports `internal/dal/agent` to `internal/dal/tool/ask`, `internal/dal/rpc` to `internal/dal/tool/ask`, and `internal/dal/script` to `internal/dal/tool/ask`. The package itself imports only `internal/dal/tool` and `dal/model`.
 
 The `core` depguard rule is a deny list, not an allow list for these imports.
 

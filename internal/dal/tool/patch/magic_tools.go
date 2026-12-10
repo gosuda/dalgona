@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/gosuda/dalgona/internal/dal/model"
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/syntax"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 )

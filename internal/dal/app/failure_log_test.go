@@ -14,7 +14,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/failure"
 	"github.com/gosuda/dalgona/internal/dal/tool"
-	"github.com/gosuda/dalgona/internal/llmstub"
+	"github.com/gosuda/dalgona/llmstub"
 )
 
 const failureProbeKey = "failure-probe-key"

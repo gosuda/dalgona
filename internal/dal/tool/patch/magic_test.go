@@ -11,7 +11,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gosuda/dalgona/internal/dal/model"
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )

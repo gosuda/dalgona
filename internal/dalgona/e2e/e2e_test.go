@@ -16,7 +16,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dalgona/ratchet"
-	"github.com/gosuda/dalgona/internal/llmstub"
+	"github.com/gosuda/dalgona/llmstub"
 )
 
 const (

@@ -25,7 +25,7 @@ It MUST NOT keep its own line-break sets, grapheme-boundary loops, quota counts,
 This decision applies to `internal/dal/textinput`, `web/src/lib/text`, their importers, and the depguard rules in `.golangci.yml`.
 The `core` rule lists `**/internal/dal/textinput/**`.
 The `tui-imports-only-rpc` rule allows `internal/dal/textinput` beside `internal/dal/rpc`.
-The `text-input-leaf` rule denies every module-internal import from the package.
+The `text-input-leaf` rule denies every import of a package of this module under `internal/`, `dal/`, or `llmstub` from the package.
 The `gui-imports`, `gui-terminal-imports`, `gui-root-imports`, and `gui-root-test-imports` rules allow `internal/dal/textinput` for the desktop client.
 The TUI adoption covers `paste_routes.go`, `input.go`, `dock.go`, `pickers.go`, `question.go`, `resume_search.go`, `update.go`, `commands.go`, and `login.go`.
 
