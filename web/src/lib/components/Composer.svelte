@@ -23,6 +23,15 @@ import AttachmentChips from "#lib/components/AttachmentChips.svelte";
 import CompletionList from "#lib/components/CompletionList.svelte";
 import FollowupQueue from "#lib/components/FollowupQueue.svelte";
 import SlashMenu from "#lib/components/SlashMenu.svelte";
+import {
+	buildMentionCandidates,
+	clearLocalDraft,
+	loadLocalDraft,
+	type MentionCandidate,
+	parseMentionQuery,
+	saveLocalDraft,
+	searchHistoryReverse,
+} from "#lib/composer-power.ts";
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
@@ -32,6 +41,7 @@ import type {
 	KeywordMatch,
 	ModelOption,
 	StatusInfo,
+	SymbolMatch,
 } from "#lib/types.ts";
 
 const INTERRUPT_GUARD_MS = 2000;
@@ -69,6 +79,7 @@ interface Props {
 	onMatch?: (text: string) => Promise<readonly KeywordMatch[]>;
 	fileSearchRoot: string | null;
 	onFileSearch?: (query: string) => Promise<readonly FileMatch[]>;
+	onSymbolSearch?: (query: string) => Promise<readonly SymbolMatch[]>;
 	onSend: (text: string, attachments: Attachments) => void;
 	onSteer: (text: string, attachments: Attachments) => void;
 	onFollowup: (text: string) => void;
@@ -81,6 +92,10 @@ interface Props {
 	acceptsImages?: boolean;
 	cwd?: string;
 	onShell?: (command: string) => Promise<ShellRun | null> | null;
+	onLocalShell?: (command: string) => Promise<void> | null;
+	onCycleMode?: () => void;
+	draftKey?: string | null;
+	insertion?: { readonly id: number; readonly text: string } | null;
 	status?: StatusInfo;
 	models?: readonly ModelOption[];
 	selectedModel?: string;
@@ -101,6 +116,7 @@ let {
 	onMatch,
 	fileSearchRoot,
 	onFileSearch,
+	onSymbolSearch,
 	onSend,
 	onSteer,
 	onFollowup,
@@ -113,6 +129,10 @@ let {
 	acceptsImages = true,
 	cwd = "",
 	onShell,
+	onLocalShell,
+	onCycleMode,
+	draftKey = null,
+	insertion = null,
 	status,
 	models = [],
 	selectedModel = "",
@@ -176,8 +196,21 @@ let fileResult = $state<{
 	root: string;
 	query: string;
 	matches: readonly FileMatch[];
+	symbols: readonly SymbolMatch[];
 } | null>(null);
 let fileSeq = 0;
+let historySearchOpen = $state(false);
+let historySearchQuery = $state("");
+let historySearchIndex = $state(0);
+let historySearchInput = $state<HTMLInputElement>();
+let lastDraftKey = $state<string | null | undefined>(undefined);
+let lastInsertionId = 0;
+const reverseHistoryMatches = $derived(
+	historySearchOpen ? searchHistoryReverse(history, historySearchQuery) : [],
+);
+const activeReverseMatch = $derived(
+	reverseHistoryMatches[historySearchIndex] ?? null,
+);
 const fileListId = "file-completion";
 const mention = $derived(
 	parsed.kind === "command"
@@ -196,11 +229,18 @@ const currentFileResult = $derived(
 		? fileResult
 		: null,
 );
-const shownFileMatches = $derived(
-	currentFileResult?.matches.slice(0, FILE_LIMIT) ?? [],
+const shownMentionCandidates = $derived(
+	currentFileResult === null
+		? []
+		: buildMentionCandidates(
+				currentFileResult.query,
+				currentFileResult.matches,
+				currentFileResult.symbols,
+				FILE_LIMIT,
+			),
 );
 const fileOpen = $derived(
-	!paletteOpen && !mentionClosed && shownFileMatches.length > 0,
+	!paletteOpen && !mentionClosed && shownMentionCandidates.length > 0,
 );
 const filePending = $derived(
 	!paletteOpen &&
@@ -208,14 +248,14 @@ const filePending = $derived(
 		searchRoot !== null &&
 		mentionQuery !== null &&
 		mentionQuery !== "" &&
-		onFileSearch !== undefined &&
+		(onFileSearch !== undefined || onSymbolSearch !== undefined) &&
 		currentFileResult === null,
 );
 const fileItems = $derived(
-	shownFileMatches.map((match) => ({
-		id: match.path,
-		primary: match.fileName,
-		secondary: match.path,
+	shownMentionCandidates.map((candidate) => ({
+		id: candidate.id,
+		primary: candidate.primary,
+		secondary: candidate.secondary,
 	})),
 );
 const completionId = $derived(
@@ -230,8 +270,7 @@ function disarm(): void {
 }
 
 function openPanel(kind: PanelKind): void {
-	text = "";
-	browsing = null;
+	clearDraft();
 	error = "";
 	onOpenPanel?.(kind);
 }
@@ -372,9 +411,40 @@ function onWindowKeydown(event: KeyboardEvent): void {
 }
 
 $effect(() => {
+	const key = draftKey;
+	if (key === lastDraftKey) return;
+	lastDraftKey = key;
+	const restored = loadLocalDraft(key);
+	if (restored !== "") {
+		text = restored;
+		caret = restored.length;
+	}
+});
+
+$effect(() => {
+	const next = insertion;
+	if (next === null || next.id === lastInsertionId) return;
+	lastInsertionId = next.id;
+	const prefix = text.length > 0 && !/\s$/.test(text) ? `${text} ` : text;
+	text = `${prefix}${next.text}`;
+	caret = text.length;
+	saveLocalDraft(draftKey, text);
+	void tick().then(() => {
+		textarea?.focus();
+		textarea?.setSelectionRange(text.length, text.length);
+	});
+});
+
+$effect(() => {
 	const draft = text;
 	const seq = ++matchSeq;
-	if (!onMatch || isBlank(draft) || checkText(draft) !== undefined) {
+	if (
+		!onMatch ||
+		isBlank(draft) ||
+		parsed.kind === "shell" ||
+		parsed.kind === "localShell" ||
+		checkText(draft) !== undefined
+	) {
 		matches = [];
 		return;
 	}
@@ -401,20 +471,39 @@ $effect(() => {
 	fileResult = null;
 	fileActive = 0;
 	const search = untrack(() => onFileSearch);
-	if (!root || !search || !query) return;
+	const symbolSearch = untrack(() => onSymbolSearch);
+	if (!root || (!search && !symbolSearch) || !query) return;
 	if (checkText(query) !== undefined) {
-		fileResult = { root, query, matches: [] };
+		fileResult = { root, query, matches: [], symbols: [] };
 		return;
 	}
+	const parsedMention = parseMentionQuery(query);
 	const isCurrent = () =>
 		seq === fileSeq && root === searchRoot && query === mentionQuery;
-	const receive = (matches: readonly FileMatch[]): void => {
+	const receive = (
+		matches: readonly FileMatch[],
+		symbols: readonly SymbolMatch[],
+	): void => {
 		if (!isCurrent()) return;
-		fileResult = { root, query, matches };
+		fileResult = { root, query, matches, symbols };
 	};
 	const timer = setTimeout(() => {
 		if (!isCurrent()) return;
-		search(query).then(receive, () => receive([]));
+		const fileTask =
+			search && parsedMention.fileQuery !== ""
+				? search(parsedMention.fileQuery).catch(
+						() => [] as readonly FileMatch[],
+					)
+				: Promise.resolve([] as readonly FileMatch[]);
+		const symbolTask =
+			symbolSearch && parsedMention.symbolQuery !== null
+				? symbolSearch(parsedMention.symbolQuery).catch(
+						() => [] as readonly SymbolMatch[],
+					)
+				: Promise.resolve([] as readonly SymbolMatch[]);
+		void Promise.all([fileTask, symbolTask]).then(([files, symbols]) =>
+			receive(files, symbols),
+		);
 	}, FILE_SEARCH_DEBOUNCE_MS);
 	return () => clearTimeout(timer);
 });
@@ -424,7 +513,7 @@ function syncCaret(field: HTMLTextAreaElement): void {
 }
 
 function onFileKey(event: KeyboardEvent): boolean {
-	const count = shownFileMatches.length;
+	const count = shownMentionCandidates.length;
 	if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 		if (count === 0) return false;
 		const step = event.key === "ArrowDown" ? 1 : -1;
@@ -441,15 +530,16 @@ function onFileKey(event: KeyboardEvent): boolean {
 		!event.shiftKey &&
 		!event.altKey;
 	if (!accepts) return false;
-	insertFile(shownFileMatches[fileActive]);
+	insertCandidate(shownMentionCandidates[fileActive]);
 	return true;
 }
 
-function insertFile(match: FileMatch | undefined): void {
+function insertCandidate(candidate: MentionCandidate | undefined): void {
 	const current = mention;
 	const field = textarea;
-	if (match === undefined || current === null || field === undefined) return;
-	const insert = `@${match.path} `;
+	if (candidate === undefined || current === null || field === undefined)
+		return;
+	const insert = candidate.insertText;
 	field.focus();
 	field.setSelectionRange(current.start, current.end);
 	if (document.execCommand("insertText", false, insert)) return;
@@ -507,6 +597,7 @@ function refused(parts: readonly string[]): boolean {
 function clearDraft(): void {
 	text = "";
 	browsing = null;
+	clearLocalDraft(draftKey);
 }
 
 function imageCount(): number {
@@ -523,7 +614,7 @@ async function attachImage(file: File): Promise<void> {
 		return;
 	}
 	if (!IMAGE_TYPES.includes(file.type)) {
-		error = `unsupported image type ${file.type}; send PNG, JPEG or GIF`;
+		error = `unsupported image type ${file.type}; send PNG, JPEG, WebP or GIF`;
 		return;
 	}
 	if (file.size > MAX_IMAGE_BYTES) {
@@ -631,7 +722,22 @@ function runShell(command: string): void {
 	});
 }
 
+function runLocalShell(command: string): void {
+	if (isBlank(command)) {
+		error = "Enter a command after !!.";
+		return;
+	}
+	error = "";
+	const run = onLocalShell?.(command);
+	if (run === undefined || run === null) return;
+	clearDraft();
+}
+
 function submitPrimary(): void {
+	if (parsed.kind === "localShell") {
+		runLocalShell(parsed.command);
+		return;
+	}
 	if (parsed.kind === "shell") {
 		void runShell(parsed.command);
 		return;
@@ -649,7 +755,7 @@ function submitPrimary(): void {
 }
 
 function queueFollowup(): void {
-	if (parsed.kind === "shell") {
+	if (parsed.kind === "shell" || parsed.kind === "localShell") {
 		error = "Shell commands run with Enter";
 		return;
 	}
@@ -708,9 +814,87 @@ function recallFromKey(event: KeyboardEvent): boolean {
 	return false;
 }
 
+function openHistorySearch(): void {
+	if (historySearchOpen) {
+		if (reverseHistoryMatches.length > 0) {
+			historySearchIndex =
+				(historySearchIndex + 1) % reverseHistoryMatches.length;
+		}
+		return;
+	}
+	historySearchOpen = true;
+	historySearchQuery = "";
+	historySearchIndex = 0;
+	void tick().then(() => historySearchInput?.focus());
+}
+
+function closeHistorySearch(apply: boolean): void {
+	const chosen = apply ? activeReverseMatch : null;
+	historySearchOpen = false;
+	historySearchQuery = "";
+	historySearchIndex = 0;
+	if (chosen !== null) {
+		text = chosen;
+		caret = chosen.length;
+		paletteClosed = false;
+		saveLocalDraft(draftKey, chosen);
+	}
+	void tick().then(() => textarea?.focus());
+}
+
+function onHistorySearchKeydown(event: KeyboardEvent): void {
+	if (isImeKey(event)) return;
+	if (
+		event.ctrlKey &&
+		!event.metaKey &&
+		!event.altKey &&
+		event.key.toLowerCase() === "r"
+	) {
+		event.preventDefault();
+		if (reverseHistoryMatches.length > 0) {
+			historySearchIndex =
+				(historySearchIndex + 1) % reverseHistoryMatches.length;
+		}
+		return;
+	}
+	if (event.key === "Escape") {
+		event.preventDefault();
+		event.stopPropagation();
+		closeHistorySearch(false);
+		return;
+	}
+	if (event.key === "Enter") {
+		event.preventDefault();
+		closeHistorySearch(true);
+	}
+}
+
 function onKeydown(event: KeyboardEvent): void {
 	if (event.defaultPrevented) return;
 	if (isImeKey(event)) return;
+	if (
+		event.ctrlKey &&
+		!event.metaKey &&
+		!event.altKey &&
+		!event.shiftKey &&
+		event.key.toLowerCase() === "r"
+	) {
+		event.preventDefault();
+		openHistorySearch();
+		return;
+	}
+	if (
+		event.key === "Tab" &&
+		event.shiftKey &&
+		!event.ctrlKey &&
+		!event.metaKey &&
+		!event.altKey &&
+		onCycleMode !== undefined
+	) {
+		event.preventDefault();
+		onCycleMode();
+		return;
+	}
 	if (
 		(event.metaKey || event.ctrlKey) &&
 		!event.altKey &&
@@ -754,7 +938,41 @@ function onKeydown(event: KeyboardEvent): void {
 			submitPrimary();
 		}}
 	>
-		<label for="prompt">{parsed.kind === "shell" ? "Shell command" : "Message"}</label>
+		<label for="prompt">
+			{parsed.kind === "localShell"
+				? "Local shell command"
+				: parsed.kind === "shell"
+					? "Shell command"
+					: "Message"}
+		</label>
+		{#if historySearchOpen}
+			<div class="history-search" aria-label="Reverse prompt history search">
+				<input
+					bind:this={historySearchInput}
+					type="search"
+					class="history-search-input"
+					aria-label="Search prompt history"
+					placeholder="Search sent prompts…"
+					bind:value={historySearchQuery}
+					oninput={() => (historySearchIndex = 0)}
+					onkeydown={onHistorySearchKeydown}
+				/>
+				<span class="history-preview">
+					{activeReverseMatch ?? "No matching prompt"}
+				</span>
+				<button
+					type="button"
+					class="quiet"
+					aria-disabled={activeReverseMatch === null ? "true" : undefined}
+					onclick={() => closeHistorySearch(true)}
+				>Use</button>
+				<button
+					type="button"
+					class="quiet"
+					onclick={() => closeHistorySearch(false)}
+				>Close</button>
+			</div>
+		{/if}
 		<div class="composer-card-wrap">
 			{#if paletteOpen || fileOpen}
 				<div class="composer-popup">
@@ -774,7 +992,7 @@ function onKeydown(event: KeyboardEvent): void {
 							label="Files"
 							items={fileItems}
 							active={fileActive}
-							onSelect={(index) => insertFile(shownFileMatches[index])}
+							onSelect={(index) => insertCandidate(shownMentionCandidates[index])}
 						/>
 					{/if}
 				</div>
@@ -813,6 +1031,7 @@ function onKeydown(event: KeyboardEvent): void {
 						browsing = null;
 						paletteClosed = false;
 						dismissedFileRoot = null;
+						saveLocalDraft(draftKey, event.currentTarget.value);
 					}}
 					onkeyup={(event) => syncCaret(event.currentTarget)}
 					onclick={(event) => syncCaret(event.currentTarget)}
@@ -975,6 +1194,8 @@ function onKeydown(event: KeyboardEvent): void {
 			<p id="composer-help">
 				{#if interruptArmed}
 					Esc again to interrupt
+				{:else if parsed.kind === "localShell"}
+					Enter runs locally in {cwd}. Output stays out of agent context.
 				{:else if parsed.kind === "shell"}
 					Enter runs the command in {cwd}. It is not sent to the agent.
 				{:else}
@@ -1007,6 +1228,39 @@ function onKeydown(event: KeyboardEvent): void {
 
 	.composer-card-wrap {
 		position: relative;
+	}
+
+	.history-search {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		margin-block-end: var(--space-2);
+		padding: var(--space-2) var(--space-3);
+		border: var(--border-width) solid var(--strong);
+		border-radius: var(--radius-tag);
+		background: var(--canvas);
+	}
+
+	.history-search-input {
+		flex: 1 1 10rem;
+		min-width: 0;
+		min-height: var(--control-height);
+		padding: 0 var(--space-3);
+		border: var(--border-width) solid var(--line);
+		border-radius: var(--radius-control);
+		background: var(--surface);
+		color: var(--text);
+	}
+
+	.history-preview {
+		flex: 2 1 12rem;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: var(--size-caption);
+		color: var(--dim);
 	}
 
 	.composer-popup {

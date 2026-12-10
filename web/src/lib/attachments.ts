@@ -7,6 +7,7 @@ export const MAX_MESSAGE_BYTES: number = 15 * 1024 * 1024;
 export const IMAGE_TYPES: readonly string[] = [
 	"image/png",
 	"image/jpeg",
+	"image/webp",
 	"image/gif",
 ];
 

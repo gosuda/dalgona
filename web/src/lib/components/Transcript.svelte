@@ -74,6 +74,7 @@ interface Props {
 	reviewNote?: string | null;
 	onAnnounce?: (text: string) => void;
 	panelOpen?: boolean;
+	onInspectFlow?: (symbol?: string, path?: string) => void;
 }
 
 const rowComponents: Record<TranscriptItem["kind"], Component<RowProps>> = {
@@ -114,6 +115,7 @@ let {
 	reviewNote = null,
 	onAnnounce,
 	panelOpen = false,
+	onInspectFlow,
 }: Props = $props();
 let viewport = $state<HTMLElement>();
 let inner = $state<HTMLElement>();
@@ -583,6 +585,7 @@ function jumpToLatest(): void {
 												{timedOutQuestions}
 												presentation={presentRow(member, "medium", isLiveItem(member))}
 												onOpen={() => openReview(member)}
+												{onInspectFlow}
 											/>
 										</li>
 									{/each}
@@ -609,6 +612,7 @@ function jumpToLatest(): void {
 									onOpen={() => openReview(entry)}
 									{onFork}
 									{onRewind}
+									{onInspectFlow}
 								/>
 							</li>
 						{/if}

@@ -1064,12 +1064,12 @@ describe("paste chips and image paste", () => {
 			"this model does not accept images",
 		],
 		[
-			"a WebP file",
+			"a BMP file",
 			true,
-			"shot.webp",
-			"image/webp",
+			"shot.bmp",
+			"image/bmp",
 			8,
-			"unsupported image type image/webp; send PNG, JPEG or GIF",
+			"unsupported image type image/bmp; send PNG, JPEG, WebP or GIF",
 		],
 		[
 			"a file one byte over 5 MiB",
@@ -1584,5 +1584,136 @@ describe("exact message text", () => {
 			texts: [`${pasted.replaceAll("\r\n", "\n")}\ntail\n`],
 			images: [],
 		});
+	});
+
+	test("accepts pasted WebP images", async () => {
+		const onSend = vi.fn();
+		render(Composer, {
+			props: { ...baseProps(), onSend, acceptsImages: true },
+		});
+		const webp = new File([new Uint8Array([1, 2, 3, 4])], "diagram.webp", {
+			type: "image/webp",
+		});
+		await fireEvent.paste(field(), { clipboardData: pastedFiles([webp]) });
+		expect(await screen.findByText(/Image · diagram\.webp/)).toBeTruthy();
+		expect(document.getElementById("composer-error")?.textContent).toBe("");
+	});
+
+	test("runs !!cmd via onLocalShell without adding a chip or calling onMatch", async () => {
+		const onLocalShell = vi.fn(() => Promise.resolve());
+		const onShell = vi.fn();
+		const onMatch = vi.fn(() => Promise.resolve([]));
+		render(Composer, {
+			props: {
+				...baseProps(),
+				onLocalShell,
+				onShell,
+				onMatch,
+				cwd: "/repo",
+			},
+		});
+		const el = field();
+		await fireEvent.input(el, { target: { value: "!!git status" } });
+		expect(screen.getByRole("textbox", { name: "Local shell command" })).toBe(
+			el,
+		);
+		expect(onMatch).not.toHaveBeenCalled();
+		await fireEvent.keyDown(el, { key: "Enter" });
+		expect(onLocalShell).toHaveBeenCalledExactlyOnceWith("git status");
+		expect(onShell).not.toHaveBeenCalled();
+		expect(el.value).toBe("");
+	});
+
+	test("Shift+Tab invokes onCycleMode and Ctrl+R searches prompt history in reverse", async () => {
+		const onCycleMode = vi.fn();
+		render(Composer, {
+			props: {
+				...baseProps(),
+				history: ["first task", "second build fix", "third test"],
+				onCycleMode,
+			},
+		});
+		await fireEvent.keyDown(field(), { key: "Tab", shiftKey: true });
+		expect(onCycleMode).toHaveBeenCalledTimes(1);
+
+		await fireEvent.keyDown(field(), { key: "r", ctrlKey: true });
+		const search = await screen.findByLabelText("Search prompt history");
+		await fireEvent.input(search, { target: { value: "build" } });
+		await fireEvent.keyDown(search, { key: "Enter" });
+		expect(field().value).toBe("second build fix");
+	});
+
+	test("persists and restores local drafts per thread key and completes @folder/, @path:L1-L2, and @Symbol", async () => {
+		const store = new Map<string, string>();
+		vi.stubGlobal("localStorage", {
+			getItem: (k: string) => store.get(k) ?? null,
+			setItem: (k: string, v: string) => {
+				store.set(k, v);
+			},
+			removeItem: (k: string) => {
+				store.delete(k);
+			},
+		});
+		try {
+			store.set("dalgona.draft:t-restore", "saved work");
+			const onFileSearch = vi.fn((query: string) =>
+				Promise.resolve(
+					query.includes("diff")
+						? [{ fileName: "diff.ts", path: "src/lib/diff.ts", root: "/work" }]
+						: [],
+				),
+			);
+			const onSymbolSearch = vi.fn(() =>
+				Promise.resolve([
+					{
+						name: "ParseDiff",
+						kind: "function",
+						path: "src/lib/diff.ts",
+						line: 10,
+						endLine: 30,
+					},
+				]),
+			);
+			render(Composer, {
+				props: {
+					...baseProps(),
+					draftKey: "t-restore",
+					onFileSearch,
+					onSymbolSearch,
+				},
+			});
+			expect(field().value).toBe("saved work");
+
+			const el = field();
+			await fireEvent.input(el, { target: { value: "@ParseDiff" } });
+			el.setSelectionRange(el.value.length, el.value.length);
+			await fireEvent.keyUp(el);
+			await waitFor(() => {
+				expect(
+					screen.getByRole("listbox", { name: "Files" }).textContent,
+				).toContain("ParseDiff");
+			});
+			await fireEvent.keyDown(el, { key: "Enter" });
+			await waitFor(() => {
+				expect(el.value).toBe("@ParseDiff ");
+			});
+
+			await fireEvent.input(el, {
+				target: { value: "@src/lib/diff.ts:L1-L9" },
+			});
+			el.setSelectionRange(el.value.length, el.value.length);
+			await fireEvent.keyUp(el);
+			await waitFor(() => {
+				expect(
+					screen.getByRole("listbox", { name: "Files" }).textContent,
+				).toContain("src/lib/diff.ts:L1-L9");
+			});
+			await fireEvent.keyDown(el, { key: "Enter" });
+			await waitFor(() => {
+				expect(el.value).toBe("@src/lib/diff.ts:L1-L9 ");
+			});
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });

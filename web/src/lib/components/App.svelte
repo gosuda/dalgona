@@ -15,6 +15,7 @@ import ThreadPanels from "#lib/components/panels/ThreadPanels.svelte";
 import QuestionCard from "#lib/components/QuestionCard.svelte";
 import StateTag from "#lib/components/StateTag.svelte";
 import StatusBand from "#lib/components/StatusBand.svelte";
+import SubagentDock from "#lib/components/SubagentDock.svelte";
 import ThreadList from "#lib/components/ThreadList.svelte";
 import Transcript from "#lib/components/Transcript.svelte";
 import { messageOrTranscript } from "#lib/focus.ts";
@@ -415,12 +416,14 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				reviewNote={session.reviewNote}
 				onAnnounce={(text) => (announcement = text)}
 				panelOpen={session.panel !== null || paletteOpen}
+				onInspectFlow={(symbol, path) => session.openFlow(symbol, path)}
 			/>
 			<ChangedFilesDrawer
 				open={filesDrawerOpen}
 				threadId={session.activeThreadId}
 				files={changedFiles}
 				onClose={() => closeFilesDrawer(true)}
+				onInspectFlow={(symbol, path) => session.openFlow(symbol, path)}
 			/>
 		</div>
 
@@ -455,6 +458,16 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				/>
 			{/if}
 
+			{#if session.transcript.childThreadIds.length > 0}
+				<SubagentDock
+					childIds={session.transcript.childThreadIds}
+					threads={session.threads}
+					waitingThreadIds={waitingThreadIds}
+					onOpenTopology={() => session.openPanel("agents")}
+					onOpenThread={(threadId) => void session.selectThread(threadId)}
+				/>
+			{/if}
+
 			<Composer
 				threadOpen={session.activeThreadId !== null}
 				deciding={session.currentRequest !== null}
@@ -469,6 +482,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				onMatch={(text) => session.matchKeywords(text)}
 				fileSearchRoot={session.fileSearchRoot}
 				onFileSearch={(query) => session.searchFiles(query)}
+				onSymbolSearch={(query) => session.searchSymbols(query).catch(() => [])}
 				onSend={(text, attachments) => void session.sendMessage(text, attachments)}
 				onSteer={(text, attachments) => void session.steerMessage(text, attachments)}
 				onFollowup={(text) => session.queueFollowup(text)}
@@ -478,6 +492,10 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				onOpenPanel={(kind) => session.openPanel(kind)}
 				cwd={activeThread?.cwd ?? ""}
 				onShell={(command) => session.runShell(command)}
+				onLocalShell={(command) => session.runLocalShell(command)}
+				onCycleMode={() => void session.cycleComposerMode()}
+				draftKey={session.activeThreadId}
+				insertion={session.composerInsertion}
 				status={session.status}
 				models={session.models}
 				selectedModel={session.selectedModel}

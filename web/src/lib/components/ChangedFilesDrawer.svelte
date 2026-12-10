@@ -26,9 +26,10 @@ interface Props {
 	readonly threadId?: string | null;
 	readonly files: readonly ChangedFileEntry[];
 	readonly onClose: () => void;
+	readonly onInspectFlow?: (symbol?: string, path?: string) => void;
 }
 
-let { open, threadId = null, files, onClose }: Props = $props();
+let { open, threadId = null, files, onClose, onInspectFlow }: Props = $props();
 
 const narrowSheet = new MediaQuery("(max-width: 70rem)");
 let query = $state("");
@@ -405,6 +406,7 @@ function onSheetPointerdown(event: PointerEvent): void {
 							open
 							limit={Number.POSITIVE_INFINITY}
 							view={diffView}
+							{onInspectFlow}
 						/>
 					</div>
 				{/each}

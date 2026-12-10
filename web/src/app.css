@@ -50,6 +50,12 @@ select {
 	font: inherit;
 }
 
+input,
+textarea,
+select {
+	font-size: max(1rem, var(--size-body));
+}
+
 button,
 select {
 	min-height: var(--control-height);
@@ -106,16 +112,6 @@ button {
 	text-box: trim-both cap alphabetic;
 }
 
-button:not(.thread, .thread-choice, .model-button, .request-actions button) {
-	display: inline-flex;
-	align-items: center;
-	justify-content: center;
-	font-size: var(--size-label);
-	font-weight: var(--weight-control);
-	line-height: var(--leading-tight);
-	white-space: nowrap;
-}
-
 button,
 .tag,
 .point {
@@ -126,6 +122,16 @@ button:is(:disabled, [aria-disabled="true"]) {
 	cursor: not-allowed;
 	color: var(--dim);
 	border-color: var(--line);
+}
+
+button:not(.thread, .thread-choice, .model-button, .request-actions button) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: var(--size-label);
+	font-weight: var(--weight-control);
+	line-height: var(--leading-tight);
+	white-space: nowrap;
 }
 
 select:disabled,
@@ -334,12 +340,6 @@ dialog.panel[open]:not(.instant)::backdrop {
 	dialog.panel::backdrop {
 		opacity: 1;
 	}
-}
-
-input,
-textarea,
-select {
-	font-size: max(1rem, var(--size-body));
 }
 
 @media (forced-colors: active) {

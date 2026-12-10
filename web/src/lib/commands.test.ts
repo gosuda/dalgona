@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseComposerText } from "#lib/commands.ts";
+import { parseComposerText, slashCommands } from "#lib/commands.ts";
 
 describe("composer text", () => {
 	test("// sends a literal slash", () => {
@@ -52,6 +52,13 @@ describe("composer text", () => {
 		});
 	});
 
+	test("a leading !! is a local shell escape that keeps its exact text", () => {
+		expect(parseComposerText("!!git status -sb")).toEqual({
+			kind: "localShell",
+			command: "git status -sb",
+		});
+	});
+
 	test("removing the // escape keeps the rest exactly", () => {
 		expect(parseComposerText("// help \n")).toEqual({
 			kind: "message",
@@ -62,6 +69,25 @@ describe("composer text", () => {
 	test("fullwidth lookalikes stay message text", () => {
 		for (const text of ["\uff0fhelp", "\uff01ls", "\uff20file"]) {
 			expect(parseComposerText(text)).toEqual({ kind: "message", text });
+		}
+	});
+
+	test("registers all 11 humane-harness shared slash commands", () => {
+		const names = new Set(slashCommands.map((entry) => entry.name));
+		for (const required of [
+			"preset",
+			"usage",
+			"flow",
+			"agents",
+			"btw",
+			"undo-files",
+			"bug",
+			"handoff",
+			"copy",
+			"mcp",
+			"keywords",
+		]) {
+			expect(names.has(required), required).toBe(true);
 		}
 	});
 });

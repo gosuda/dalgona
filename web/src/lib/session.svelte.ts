@@ -40,7 +40,6 @@ import {
 	trackRequest,
 	transcriptForThread,
 } from "./reducer";
-import { turnSteerParams } from "./requests";
 import {
 	ConnectionDriver,
 	errorMessage,
@@ -64,6 +63,7 @@ import {
 	deliverAttentionNotification,
 	type Effects,
 	isEffectKind,
+	newOperationId,
 	nextRetryWaits,
 	pushNoticeList,
 	runShellCommand,
@@ -90,20 +90,29 @@ import type {
 	ApprovalDecision,
 	ApprovalRequest,
 	AuthFlowKind,
+	BtwAskResult,
+	BugBundleResult,
 	ConnectionState,
 	FileChange,
 	FileMatch,
+	FlowQueryResult,
+	HandoffResult,
 	JsonValue,
 	KeywordDefinition,
 	KeywordMatch,
 	LoginFlow,
 	LoginProvider,
+	LSPQueryResult,
 	MailStatus,
+	McpConfigInventory,
+	McpConfigWriteResult,
+	McpStatusListResult,
 	ModelOption,
 	Notice,
 	NoticeAction,
 	NoticeTone,
 	OutputPage,
+	PresetListResult,
 	QuestionRequest,
 	QuestionSelection,
 	QuestionSubmission,
@@ -113,33 +122,51 @@ import type {
 	RpcHandlers,
 	ServerRequest,
 	StatusInfo,
+	SymbolMatch,
 	ThreadDetail,
+	ThreadExportResult,
 	ThreadListResult,
 	ThreadSummary,
 	TokenUsage,
+	TopologyReadResult,
 	TranscriptState,
 	TreeTurn,
+	UndoFilesResult,
+	UsageReadResult,
 	WaitingElsewhere,
 } from "./types";
-import { newOperationId } from "./uuidv7";
 import type { SettingValue, ThreadSearchHit } from "./validation";
 import {
 	parseAuthCancelResponse,
 	parseAuthLogoutResponse,
 	parseAuthStatusResponse,
+	parseBtwAskResponse,
+	parseBugBundleResponse,
 	parseConfigReadResponse,
+	parseFlowQueryResponse,
+	parseHandoffResponse,
 	parseKeywordMatches,
 	parseKeywordsResponse,
 	parseLoginProvidersResponse,
+	parseLspQueryResponse,
 	parseMailStatusResponse,
+	parseMcpConfigReadResponse,
+	parseMcpConfigWriteResponse,
+	parseMcpStatusListResponse,
 	parseModelListResponse,
 	parseOutputReadResponse,
+	parsePresetListResponse,
 	parseSettingsReadResponse,
+	parseSymbolSearchResponse,
+	parseThreadExportResponse,
 	parseThreadReadResponse,
 	parseThreadStartResponse,
 	parseThreadTreeResponse,
+	parseTopologyReadResponse,
 	parseTurnStartResponse,
 	parseTurnSteerResponse,
+	parseUndoFilesResponse,
+	parseUsageReadResponse,
 	parseVoidResponse,
 } from "./validation";
 import type { Verbosity } from "./verbosity";
@@ -155,6 +182,7 @@ export class Session {
 	private selectionGeneration = 0;
 	private panelGeneration = 0;
 	private noticeSeq = 0;
+	private insertSeq = 0;
 	private openCwd: string | null = $state(null);
 
 	connection: ConnectionState = $state("idle");
@@ -196,9 +224,14 @@ export class Session {
 	verbosity: Verbosity = $state("medium");
 	settingValues: readonly SettingValue[] = $state([]);
 	panel: PanelKind | null = $state(null);
+	openedPanels: Partial<Record<PanelKind, true>> = $state({});
 	loginProviders: readonly LoginProvider[] = $state([]);
 	login: LoginFlow | null = $state.raw(null);
 	panelTurnId: string | null = $state(null);
+	flowTarget: { readonly symbol?: string; readonly path?: string } | null =
+		$state(null);
+	composerInsertion: { readonly id: number; readonly text: string } | null =
+		$state(null);
 	desktopNotifications: DesktopNotifications = $state(
 		desktopState(notificationPermission()),
 	);
@@ -433,6 +466,9 @@ export class Session {
 		if (this.panel === "login" && kind !== "login") this.cancelLogin();
 		this.panelGeneration += 1;
 		this.panel = kind;
+		if (this.openedPanels[kind] !== true) {
+			this.openedPanels[kind] = true;
+		}
 		this.panelTurnId = turnId;
 		if (kind === "login") {
 			this.loadLoginProviders().catch((error: unknown) =>
@@ -448,6 +484,20 @@ export class Session {
 		this.panelGeneration += 1;
 		this.panel = null;
 		this.panelTurnId = null;
+		this.flowTarget = null;
+	}
+
+	openFlow(symbol?: string, path?: string): void {
+		this.flowTarget = {
+			...(symbol ? { symbol } : {}),
+			...(path ? { path } : {}),
+		};
+		this.openPanel("flow");
+	}
+
+	insertIntoComposer(text: string): void {
+		if (text === "") return;
+		this.composerInsertion = { id: ++this.insertSeq, text };
 	}
 
 	closePanelIf(generation: number): void {
@@ -634,6 +684,230 @@ export class Session {
 			.call("dalgona/keywords/match", params, parseKeywordMatches);
 	}
 
+	async listPresets(): Promise<PresetListResult> {
+		const params: JsonValue =
+			this.activeThreadId === null ? {} : { threadId: this.activeThreadId };
+		return this.conn
+			.requireClient()
+			.call("dalgona/preset/list", params, parsePresetListResponse);
+	}
+
+	async setPreset(name: string): Promise<boolean> {
+		const generation = this.conn.generation;
+		const params: JsonValue =
+			this.activeThreadId === null
+				? { name }
+				: { threadId: this.activeThreadId, name };
+		await this.conn
+			.requireClient()
+			.call("dalgona/preset/set", params, parseVoidResponse);
+		await this.loadConfig(generation).catch(() => undefined);
+		await this.loadModels(generation).catch(() => undefined);
+		return true;
+	}
+
+	async readUsage(refresh: boolean = false): Promise<UsageReadResult> {
+		const params: JsonValue = {
+			...(this.activeThreadId === null
+				? {}
+				: { threadId: this.activeThreadId }),
+			...(refresh ? { refresh: true } : {}),
+		};
+		return this.conn
+			.requireClient()
+			.call("dalgona/usage/read", params, parseUsageReadResponse);
+	}
+
+	async queryFlow(symbol?: string, path?: string): Promise<FlowQueryResult> {
+		const threadId = this.requireThread();
+		const params: JsonValue = {
+			threadId,
+			...(symbol ? { symbol } : {}),
+			...(path ? { path } : {}),
+		};
+		return this.conn
+			.requireClient()
+			.call("dalgona/flow/query", params, parseFlowQueryResponse);
+	}
+
+	async searchSymbols(
+		query: string,
+		limit: number = 12,
+	): Promise<readonly SymbolMatch[]> {
+		const params: JsonValue = {
+			query,
+			limit,
+			...(this.fileSearchRoot === null ? {} : { cwd: this.fileSearchRoot }),
+		};
+		return this.conn
+			.requireClient()
+			.call("dalgona/symbol/search", params, parseSymbolSearchResponse);
+	}
+
+	async askBtw(question: string): Promise<BtwAskResult> {
+		const threadId = this.requireThread();
+		return this.conn
+			.requireClient()
+			.call("dalgona/btw/ask", { threadId, question }, parseBtwAskResponse);
+	}
+
+	async undoFiles(dryRun: boolean): Promise<UndoFilesResult> {
+		const threadId = this.requireThread();
+		const params: JsonValue = {
+			threadId,
+			...(dryRun ? { dryRun: true } : {}),
+		};
+		const result = await this.conn
+			.requireClient()
+			.call("dalgona/thread/undoFiles", params, parseUndoFilesResponse);
+		if (!dryRun) {
+			await this.selectThread(threadId);
+		}
+		return result;
+	}
+
+	async handoffThread(goal: string = ""): Promise<HandoffResult> {
+		const threadId = this.requireThread();
+		const trimmed = goal.trim();
+		const params: JsonValue = {
+			threadId,
+			...(trimmed !== "" ? { goal: trimmed } : {}),
+		};
+		const result = await this.conn
+			.requireClient()
+			.call("dalgona/thread/handoff", params, parseHandoffResponse);
+		await this.loadThreads(this.conn.generation).catch(() => undefined);
+		await this.selectThread(result.newThreadId);
+		return result;
+	}
+
+	async readTopology(threadId?: string): Promise<TopologyReadResult> {
+		const target = threadId ?? this.requireThread();
+		return this.conn
+			.requireClient()
+			.call(
+				"dalgona/topology/read",
+				{ threadId: target },
+				parseTopologyReadResponse,
+			);
+	}
+
+	async exportThread(
+		format: "markdown" | "json" = "markdown",
+	): Promise<ThreadExportResult> {
+		const threadId = this.requireThread();
+		return this.conn
+			.requireClient()
+			.call(
+				"dalgona/thread/export",
+				{ threadId, format },
+				parseThreadExportResponse,
+			);
+	}
+
+	async createBugBundle(options?: {
+		readonly submit?: boolean;
+		readonly note?: string;
+	}): Promise<BugBundleResult> {
+		const trimmed = options?.note?.trim() ?? "";
+		const params: JsonValue = {
+			...(this.activeThreadId === null
+				? {}
+				: { threadId: this.activeThreadId }),
+			...(options?.submit ? { submit: true } : {}),
+			...(trimmed !== "" ? { note: trimmed } : {}),
+		};
+		return this.conn
+			.requireClient()
+			.call("dalgona/bug/bundle", params, parseBugBundleResponse);
+	}
+
+	async queryLsp(
+		op: string,
+		path: string,
+		line?: number,
+		col?: number,
+	): Promise<LSPQueryResult> {
+		const params: JsonValue = {
+			op,
+			path,
+			...(this.fileSearchRoot === null ? {} : { cwd: this.fileSearchRoot }),
+			...(line !== undefined && line > 0 ? { line } : {}),
+			...(col !== undefined && col > 0 ? { col } : {}),
+		};
+		return this.conn
+			.requireClient()
+			.call("dalgona/lsp/query", params, parseLspQueryResponse);
+	}
+
+	async listMcpStatus(configVersion?: string): Promise<McpStatusListResult> {
+		const params: JsonValue = {
+			...(this.activeThreadId === null
+				? {}
+				: { threadId: this.activeThreadId }),
+			...(configVersion ? { configVersion } : {}),
+		};
+		return this.conn
+			.requireClient()
+			.call("mcpServerStatus/list", params, parseMcpStatusListResponse);
+	}
+
+	async readMcpConfig(): Promise<McpConfigInventory> {
+		const params: JsonValue =
+			this.activeThreadId === null ? {} : { threadId: this.activeThreadId };
+		return this.conn
+			.requireClient()
+			.call("dalgona/mcp/config/read", params, parseMcpConfigReadResponse);
+	}
+
+	async writeMcpConfig(
+		expectedVersion: string,
+		edits: readonly JsonValue[],
+	): Promise<McpConfigWriteResult> {
+		return this.conn.requireClient().call(
+			"dalgona/mcp/config/write",
+			{
+				expectedVersion,
+				edits,
+				operationId: newOperationId(),
+			},
+			parseMcpConfigWriteResponse,
+		);
+	}
+
+	async reloadMcpServers(name?: string): Promise<void> {
+		const params: JsonValue = {
+			...(this.activeThreadId === null
+				? {}
+				: { threadId: this.activeThreadId }),
+			...(name ? { name } : {}),
+		};
+		await this.conn
+			.requireClient()
+			.call("dalgona/mcp/reconnect", params, parseVoidResponse);
+	}
+
+	async cycleComposerMode(): Promise<void> {
+		const model = this.models.find((entry) => entry.id === this.selectedModel);
+		if (model !== undefined && model.efforts.length > 0) {
+			const currentIndex =
+				this.status.effort === null
+					? -1
+					: model.efforts.indexOf(this.status.effort);
+			const nextEffort =
+				model.efforts[(currentIndex + 1) % model.efforts.length] ?? null;
+			const saved = await this.saveModel(model.id, nextEffort);
+			if (saved && nextEffort !== null) {
+				this.notify("info", `Effort set to ${nextEffort}`);
+			}
+			return;
+		}
+		const cycle = ["auto", "ask", "yolo"] as const;
+		const idx = cycle.indexOf(this.status.approval as (typeof cycle)[number]);
+		const nextApproval = cycle[(idx + 1) % cycle.length] ?? "auto";
+		await this.saveSettings([{ keyPath: "approval", value: nextApproval }]);
+	}
+
 	async selectThread(threadId: string): Promise<void> {
 		const selection = ++this.selectionGeneration;
 		this.loadingTranscript = true;
@@ -774,21 +1048,40 @@ export class Session {
 		return this.execShell(threadId, cwd, command);
 	}
 
+	runLocalShell(command: string): Promise<void> | null {
+		const threadId = this.activeThreadId;
+		const cwd = this.threads.find((thread) => thread.id === threadId)?.cwd;
+		if (threadId === null || !cwd) {
+			this.notify("info", "Open a thread before running a shell command");
+			return null;
+		}
+		return this.execShell(threadId, cwd, command).then(() => undefined);
+	}
+
 	async steerMessage(
 		text: string,
 		attachments: Attachments = NO_ATTACHMENTS,
 	): Promise<void> {
 		const threadId = this.activeThreadId;
 		const turnId = this.transcript.turnId;
-		if (threadId === null || turnId === null) return;
+		if (
+			threadId === null ||
+			threadId === "" ||
+			turnId === null ||
+			turnId === ""
+		) {
+			return;
+		}
 		try {
-			await this.conn
-				.requireClient()
-				.call(
-					"turn/steer",
-					turnSteerParams(threadId, turnId, text, attachments),
-					parseTurnSteerResponse,
-				);
+			await this.conn.requireClient().call(
+				"turn/steer",
+				{
+					threadId,
+					expectedTurnId: turnId,
+					input: messageInput(text, attachments),
+				},
+				parseTurnSteerResponse,
+			);
 			if (text !== "") {
 				this.sentTexts = [...this.sentTexts, text];
 			}
