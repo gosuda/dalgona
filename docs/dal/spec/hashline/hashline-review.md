@@ -108,7 +108,7 @@ C04-C05 state the rule. REF-01 through REF-06 test it.
 ### High: Light was weaker than necessary
 
 The early tagless Light trusted whatever currently occupied old line numbers.
-That discarded target protection, not just observation requirements.
+That discarded target protection along with observation requirements.
 
 Revision: both profiles remain snapshot-bound. Light alone waives prior coverage
 for effective destructive edits. Changed targets still reject. C01 states the rule. L02/E02 test it.

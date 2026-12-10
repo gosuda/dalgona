@@ -12,7 +12,7 @@ The generated files are build outputs, like `internal/dalgona/webui/dist`. `.git
 
 ## Enforcement
 
-`internal/dalgona/gui/cmd/winicon/main_test.go` decodes the ICO directory and each PNG image. It checks each side, the plane and bit counts, a clear corner and the opaque #DA702C face at 256 pixels, the small mark below 24 pixels, and the refusal of a side outside 1 to 256. `deploy/desktop/package-windows.ps1` extracts the resources of the built `dalgona-gui.exe` with `go tool go-winres extract`. It fails when the executable has no icon. `TestDependencyTableMatchesGoMod` in `internal/pingate` fails when the tool has no row in [dependencies.md](dependencies.md). `just test` runs the Go tests.
+`internal/dalgona/gui/cmd/winicon/main_test.go` decodes the ICO directory and each PNG image. It checks each side, plane and bit counts, a clear corner, and the opaque `#DA702C` face at 256 pixels. It also checks the small mark below 24 pixels and refusal of any side outside 1 to 256. `deploy/desktop/package-windows.ps1` extracts the resources of the built `dalgona-gui.exe` with `go tool go-winres extract`. It fails when the executable has no icon. `TestDependencyTableMatchesGoMod` in `internal/pingate` fails when the tool has no row in [dependencies.md](dependencies.md). `just test` runs the Go tests.
 
 ## Rejected alternatives
 

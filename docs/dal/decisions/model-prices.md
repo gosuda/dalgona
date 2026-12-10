@@ -34,7 +34,7 @@ The read date of every page below is 2026-11-15. Each value is US dollars per mi
 | `anthropic/claude-fable-5-1` | 10.00 | 50.00 | 0.25 | 12.50 |
 | `google/gemini-3.8-flash` | 0.75 | 3.75 | 0.075 | 0.75 |
 | `google/gemini-3.5-flash-lite` | 0.30 | 2.50 | 0.03 | 0.30 |
-| `google/gemini-4-argon` | 2.00 | 10.00 | 0.10 | 2.00 |
+| `google/gemini-4-argon` | 4.00 | 20.00 | 0.20 | 4.00 |
 
 | Provider | Page | Rows read |
 | --- | --- | --- |
@@ -43,11 +43,11 @@ The read date of every page below is 2026-11-15. Each value is US dollars per mi
 | Anthropic | [Pricing](https://platform.claude.com/docs/en/about-claude/pricing), model pricing table | Base input, 5 minute cache write, cache hit, and output. The adapter sends the default cache lifetime. |
 | Google | [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing), Standard paid tier | Input, output, and context caching. Implicit caching has no write charge, so the write rate is the input rate. |
 
-Two Google rows change on a known date. `google/gemini-4-argon` costs 4.00 input, 20.00 output, and 0.20 cache read from 2026-12-01. `google/gemini-3.8-flash` costs 1.50 input, 7.50 output, and 0.15 cache read from 2027-01-01. A user MAY override a row with `[models."<id>"]` before the owner updates the table.
+Two Google rows had dated rate changes on the 2026-11-15 pricing page. `google/gemini-4-argon` moved from 2.00 input, 10.00 output, and 0.10 cache read to 4.00 input, 20.00 output, and 0.20 cache read on 2026-12-01, and `presetPrices` applies that rate. `google/gemini-3.8-flash` changes to 1.50 input, 7.50 output, and 0.15 cache read on 2027-01-01. A user MAY override a row with `[models."<id>"]` before the owner updates the table.
 
 ## Enforcement
 
-`TestCostMicros`, `TestCostMicrosRoundsHalfUpOnce`, and `TestCostMicrosSaturatesInsteadOfWrapping` in `dal/model/price_test.go` check the arithmetic. `TestPresetPricesNameKnownPresetModels` in the same file checks that each row names a preset model.
+`TestCostMicros`, `TestCostMicrosRoundsHalfUpOnce`, and `TestCostMicrosSaturatesInsteadOfWrapping` in `dal/model/price_test.go` check the arithmetic. `TestPresetPricesNameKnownPresetModels` and `TestPresetPriceFollowsTheDatedArgonChange` in the same file check preset membership and the 2026-12-01 Argon rate.
 
 `TestConfigPriceErrors` and `TestConfigPriceAcceptsBoundariesAndLoadsMicros` in `internal/dal/config/price_test.go` check the keys and the rounding. `TestUsageCostPartial` and `TestTokenUsageCarriesCostOnEveryWirePath` in `internal/dal/rpcserver/cost_test.go` check the wire. `just test` runs these tests.
 

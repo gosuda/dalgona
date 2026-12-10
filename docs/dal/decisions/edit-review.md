@@ -6,7 +6,7 @@ The edit review MUST stay off unless `[edit_review] enabled` is true. The judge 
 
 ## Scope
 
-The edit unit and its judge goroutine live in `internal/dal/agent/review.go`. The judge is the decider named by `[approval_decider]`. The decider provider receives the masked content of each reviewed edit. The approval decider receives only action fields, so the edit review is the first path that sends file content to the decider. Masking is best effort. A residual secret detected after masking fails the unit with `errReviewSecret`; an undetected secret is not caught. The edit review runs only for the Dalgona product; other products set no edit judge, and `edit_review` is a Dalgona-only config key. The behavioural contract is [edit-review.md](../spec/edit-review.md).
+The edit unit and its judge goroutine live in `internal/dal/agent/review.go`. The judge is the decider named by `[approval_decider]`. The decider provider receives the masked content of each reviewed edit. The approval decider receives only action fields, so the edit review is the first path that sends file content to the decider. Masking is best effort. A residual secret detected after masking fails the unit with `errReviewSecret`. An undetected secret is not caught. The edit review runs only for Dalgona. Other products set no edit judge, and `edit_review` is a Dalgona-only config key. The behavioural contract is [edit-review.md](../spec/edit-review.md).
 
 ## Enforcement
 

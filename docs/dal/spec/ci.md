@@ -83,9 +83,10 @@ One `web` job run then lists every failing check that does not depend on a faile
 
 ## Native lanes
 
-macOS and Windows Go and desktop jobs MUST run only on scheduled, manual, and tag runs.
-Routine pull requests and merge queue groups MUST run the Linux desktop job and all four Linux verification lanes.
-The weekly native runs supply operating system checks that routine pull request and merge-queue runs do not execute.
+The macOS and Windows Go jobs MUST run only on scheduled, manual, and tag runs.
+The Linux, macOS, and Windows desktop jobs MUST run on pull requests, merge queue groups, scheduled, manual, and tag runs.
+Routine pull requests and merge queue groups MUST also run all four Linux verification lanes.
+The weekly native Go runs supply macOS and Windows host checks that routine pull request and merge-queue runs omit.
 Windows desktop static checks, GUI tests, packaging validation, and the binary build MUST share one job and one dependency setup.
 The `web` job uploads its `dist` artifact for the native jobs to download before Go verification.
 Each native Go host MUST run vet, build, and tests.

@@ -19,7 +19,7 @@ The following table distinguishes existing behavior from required implementation
 | Startup | Every local client opens a `client.Session` with a `client.Backend` and calls `Connect`. | Pass the bundled or selected backend instead of the GUI executable. |
 | Build identity | `client.ResolveBackend` hashes the selected backend file, and `Connect` compares the daemon against it. | Keep the GUI executable out of the comparison. |
 | Remote transport | `client.Remotes` owns the remote table and box bridge. `remote.Binder` keeps thread runner binding. | Add box bridges, daemon relays, endpoint management, and cloud operations to the lifecycle owner. |
-| Desktop | `cmd/dalgona-gui` builds with the `gui` tag. It shows the shell regions and asks before a close drops pending decisions. It has no daemon connection yet. | Connect the window through the lifecycle owner and complete every required component. |
+| Desktop | `cmd/dalgona-gui` builds with the `gui` tag. It shows the shell regions, connects through `internal/dalgona/client`, and asks before a close drops pending decisions. | Complete every required component and platform acceptance gate. |
 | History | Pages can require a complete journal read. | Add bounded indexed snapshots and an ordered event stream. |
 | Files | Client-facing `fs/*` is removed in favor of `dalgona/workspace/*` methods. | Keep thread runner routing and explicit workspace authority. |
 | Terminal | `command/exec` rejects TTY, stdin streaming, and size. | Add real PTY sessions through the bound runner. |
@@ -88,7 +88,7 @@ An offline remote MUST NOT fall back to the local file system.
 
 Drafts and preferences belong to the GUI. Credentials, provider sessions, and workspace authority belong to their backend owners.
 The GUI MUST NOT persist bearer credentials, OAuth codes, terminal input, approval answers, or any token in its restore state. Tokens MUST NOT enter logs.
-Windows do not share a mutable composer draft merely because they display the same thread.
+Windows do not share a mutable composer draft when they display the same thread.
 Each send intent carries an immutable draft revision from its owning window.
 
 ## A04. Package boundaries
@@ -216,7 +216,7 @@ Each session MUST have at most one live transport in `connecting`, `connected`, 
 Those three phases count against the transport cap.
 The application MUST hold at most eight live transports.
 Windows share their endpoint sessions through the application owner.
-A window MUST NOT open an additional daemon connection merely to display the same thread.
+A window MUST NOT open another daemon connection to display the same thread.
 
 When a ninth transport is required, the set MUST close the least-recently-used eligible connected session.
 An eligible session MUST have no attachments and no calls in flight.
@@ -449,7 +449,7 @@ The web client shares protocol fixtures and behavioral requirements, not Gio sta
 
 ## A11. Acceptance requirements
 
-All sections above are release gates. Acceptance MUST additionally prove the following outcomes.
+All sections above are release gates. Acceptance MUST also prove the following outcomes.
 
 | Requirement | Required evidence |
 | --- | --- |
