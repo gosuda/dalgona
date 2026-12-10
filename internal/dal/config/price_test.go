@@ -3,8 +3,8 @@ package config_test
 import (
 	"testing"
 
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/dal/model"
 )
 
 func TestConfigPriceErrors(t *testing.T) {

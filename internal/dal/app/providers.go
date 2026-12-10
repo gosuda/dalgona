@@ -13,20 +13,20 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/dal/model/anthropic"
+	"github.com/gosuda/dalgona/dal/model/chatcompat"
+	"github.com/gosuda/dalgona/dal/model/openai"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/dal/model"
-	"github.com/gosuda/dalgona/internal/dal/model/anthropic"
 	"github.com/gosuda/dalgona/internal/dal/model/antigravity"
-	"github.com/gosuda/dalgona/internal/dal/model/chatcompat"
 	"github.com/gosuda/dalgona/internal/dal/model/chatgpt"
 	"github.com/gosuda/dalgona/internal/dal/model/copilot"
 	"github.com/gosuda/dalgona/internal/dal/model/cursor"
 	"github.com/gosuda/dalgona/internal/dal/model/devin"
 	"github.com/gosuda/dalgona/internal/dal/model/google"
-	"github.com/gosuda/dalgona/internal/dal/model/openai"
 )
 
 type credentials struct {

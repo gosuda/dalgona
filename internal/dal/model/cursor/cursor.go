@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gosuda/dalgona/internal/dal/model"
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/model/connectwire"
 	"github.com/gosuda/dalgona/internal/dal/model/cursor/wire"
 )

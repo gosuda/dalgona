@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/dal/model/chatcompat"
 	"github.com/gosuda/dalgona/internal/dal/decide"
-	"github.com/gosuda/dalgona/internal/dal/model"
-	"github.com/gosuda/dalgona/internal/dal/model/chatcompat"
 )
 
 func TestLLMAskDecodesDirectAnswers(t *testing.T) {

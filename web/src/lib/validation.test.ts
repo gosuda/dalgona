@@ -636,7 +636,7 @@ describe("edit review validation", () => {
 					itemId: "call-7",
 					verdict: "flagged",
 					summary: "Flagged: removed code",
-					paths: ["internal/dal/model/retry.go"],
+					paths: ["dal/model/retry.go"],
 					by: "gpt-test",
 				},
 			}),

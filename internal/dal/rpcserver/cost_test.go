@@ -6,10 +6,10 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/dal/model"
 )
 
 type costSink struct{ usages []rpc.ThreadTokenUsage }

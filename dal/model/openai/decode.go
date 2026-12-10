@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/gosuda/dalgona/internal/dal/model"
+	"github.com/gosuda/dalgona/dal/model"
 )
 
 var errTerminalEvent = errors.New("openai: terminal response event")
