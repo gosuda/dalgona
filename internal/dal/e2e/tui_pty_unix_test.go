@@ -674,7 +674,7 @@ func buildPTYBinaries(t *testing.T) ptyBinaries {
 	root := ptyRepoRoot(t)
 	ctx, cancel := context.WithTimeout(t.Context(), ptyBuildTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", dir+string(filepath.Separator), "./cmd/dal", "./internal/llmstub/cmd/llmstub")
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", dir+string(filepath.Separator), "./cmd/dal", "./llmstub/cmd/llmstub")
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if err != nil {

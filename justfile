@@ -511,7 +511,7 @@ live-up-dal:
     #!/usr/bin/env bash
     set -euo pipefail
     w={{quote(live_root_dal)}}
-    source internal/llmstub/live-workspace.sh
+    source llmstub/live-workspace.sh
     git config --global user.name >/dev/null 2>&1 || { echo "live-up-dal: git global user.name is not set; run git config --global user.name <name>" >&2; exit 1; }
     git config --global user.email >/dev/null 2>&1 || { echo "live-up-dal: git global user.email is not set; run git config --global user.email <email>" >&2; exit 1; }
     prepare_live_workspace "$w" dal
@@ -520,7 +520,7 @@ live-up-dal:
     trap 'exit 143' TERM
     mkdir -p "$w/bin" "$w/dal" "$w/fakehome" "$w/ws"
     chmod 700 "$w/dal"
-    go build -trimpath -o "$w/bin/" ./cmd/dal ./internal/llmstub/cmd/llmstub
+    go build -trimpath -o "$w/bin/" ./cmd/dal ./llmstub/cmd/llmstub
     cp -R internal/dal/e2e/testdata/workspace/. "$w/ws/"
     git -C "$w/ws" init -q
     git -C "$w/ws" add -A
@@ -541,7 +541,7 @@ live-up-dalgona:
     #!/usr/bin/env bash
     set -euo pipefail
     w={{quote(live_root_dalgona)}}
-    source internal/llmstub/live-workspace.sh
+    source llmstub/live-workspace.sh
     git config --global user.name >/dev/null 2>&1 || { echo "live-up-dalgona: git global user.name is not set; run git config --global user.name <name>" >&2; exit 1; }
     git config --global user.email >/dev/null 2>&1 || { echo "live-up-dalgona: git global user.email is not set; run git config --global user.email <email>" >&2; exit 1; }
     prepare_live_workspace "$w" dalgona
@@ -550,7 +550,7 @@ live-up-dalgona:
     trap 'exit 143' TERM
     mkdir -p "$w/bin" "$w/dalgona" "$w/fakehome" "$w/ws"
     chmod 700 "$w/dalgona"
-    go build -trimpath -o "$w/bin/" ./cmd/dalgona ./internal/llmstub/cmd/llmstub
+    go build -trimpath -o "$w/bin/" ./cmd/dalgona ./llmstub/cmd/llmstub
     cp -R internal/dalgona/e2e/testdata/workspace/. "$w/ws/"
     git -C "$w/ws" init -q
     git -C "$w/ws" add -A
@@ -581,14 +581,14 @@ live-up-dalgona:
 live-down-dal:
     #!/usr/bin/env bash
     set -uo pipefail
-    source internal/llmstub/live-workspace.sh
+    source llmstub/live-workspace.sh
     stop_live_pids dal {{quote(live_root_dal)}} llmstub
 
 live-down-dalgona:
     #!/usr/bin/env bash
     set -uo pipefail
     w={{quote(live_root_dalgona)}}
-    source internal/llmstub/live-workspace.sh
+    source llmstub/live-workspace.sh
     status=0
     stop_live_pids dalgona "$w" web daemon llmstub || status=1
     pkill -TERM -x -f "$w/bin/dalgona daemon" || true
@@ -601,7 +601,7 @@ live-check-dal:
     #!/usr/bin/env bash
     set -euo pipefail
     w={{quote(live_root_dal)}}
-    source internal/llmstub/live-workspace.sh
+    source llmstub/live-workspace.sh
     start_live_check "$w" dal
     source "$w/env"
     (cd "$w/ws" && "$w/bin/dal" -p "read a.txt" --json </dev/null) > "$w/check-dal.json"
@@ -615,7 +615,7 @@ live-check-dalgona:
     #!/usr/bin/env bash
     set -euo pipefail
     w={{quote(live_root_dalgona)}}
-    source internal/llmstub/live-workspace.sh
+    source llmstub/live-workspace.sh
     start_live_check "$w" dalgona
     source "$w/env"
     (cd "$w/ws" && "$w/bin/dalgona" -p "read a.txt" --json </dev/null) > "$w/check-dalgona.json"

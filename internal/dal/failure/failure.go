@@ -712,7 +712,7 @@ const (
 	stdPrefix        = "std/"
 )
 
-var moduleDirs = [...]string{"internal/dal/", "internal/dalgona/", "internal/llmstub/", "internal/commentgate/", "internal/pingate/", "cmd/", "assets/", "dal/"}
+var moduleDirs = [...]string{"internal/dal/", "internal/dalgona/", "llmstub/", "internal/commentgate/", "internal/pingate/", "cmd/", "assets/", "dal/"}
 
 func mapFailureFile(path string) string {
 	if path == "" || strings.HasPrefix(path, stdPrefix) || strings.HasPrefix(path, externalPrefix) {

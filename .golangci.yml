@@ -193,6 +193,8 @@ linters:
               desc: tui reaches the core only through internal/dal/rpc and approved shared leaf packages
             - pkg: "github.com/gosuda/dalgona/dal/"
               desc: tui reaches the core only through internal/dal/rpc and approved shared leaf packages
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
+              desc: tui reaches the core only through internal/dal/rpc and approved shared leaf packages
           allow:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
@@ -205,6 +207,8 @@ linters:
             - pkg: "github.com/gosuda/dalgona/internal/"
               desc: internal/dal/diagram may import only internal/dal/svgrender among module-internal packages
             - pkg: "github.com/gosuda/dalgona/dal/"
+              desc: internal/dal/diagram may import only internal/dal/svgrender among module-internal packages
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
               desc: internal/dal/diagram may import only internal/dal/svgrender among module-internal packages
             - pkg: "github.com/zkrebbekx/go-mermaid/raster"
               desc: rasterize go-mermaid SVG through internal/dal/svgrender, never go-mermaid/raster
@@ -219,6 +223,8 @@ linters:
               desc: internal/dal/svgrender is a leaf package and must not import other internal packages
             - pkg: "github.com/gosuda/dalgona/dal/"
               desc: internal/dal/svgrender is a leaf package and must not import other internal packages
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
+              desc: internal/dal/svgrender is a leaf package and must not import other internal packages
             - pkg: "gioui.org"
               desc: internal/dal/svgrender is a headless pure-Go rasterizer and must not import Gio
         gui-imports:
@@ -231,6 +237,8 @@ linters:
             - pkg: "github.com/gosuda/dalgona/internal/"
               desc: the desktop reaches the daemon only through internal/dal/rpc, the lifecycle client and approved shared state contracts
             - pkg: "github.com/gosuda/dalgona/dal/"
+              desc: the desktop reaches the daemon only through internal/dal/rpc, the lifecycle client and approved shared state contracts
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
               desc: the desktop reaches the daemon only through internal/dal/rpc, the lifecycle client and approved shared state contracts
           allow:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
@@ -248,6 +256,8 @@ linters:
               desc: terminal cells read the shared VTStateV1 model from internal/dalgona/vtstate and otherwise follow gui-imports
             - pkg: "github.com/gosuda/dalgona/dal/"
               desc: terminal cells read the shared VTStateV1 model from internal/dalgona/vtstate and otherwise follow gui-imports
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
+              desc: terminal cells read the shared VTStateV1 model from internal/dalgona/vtstate and otherwise follow gui-imports
           allow:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
             - "github.com/gosuda/dalgona/internal/dalgona/client$"
@@ -263,6 +273,8 @@ linters:
             - pkg: "github.com/gosuda/dalgona/internal/"
               desc: the desktop composition root adds only configuration loading and doctor checks to gui-imports
             - pkg: "github.com/gosuda/dalgona/dal/"
+              desc: the desktop composition root adds only configuration loading and doctor checks to gui-imports
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
               desc: the desktop composition root adds only configuration loading and doctor checks to gui-imports
           allow:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
@@ -280,6 +292,8 @@ linters:
               desc: desktop integration tests may start an in-process daemon through internal/dal/app and internal/dal/rpcserver
             - pkg: "github.com/gosuda/dalgona/dal/"
               desc: desktop integration tests may start an in-process daemon through internal/dal/app and internal/dal/rpcserver
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
+              desc: desktop integration tests may start an in-process daemon through internal/dal/app and internal/dal/rpcserver
           allow:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
             - "github.com/gosuda/dalgona/internal/dalgona/client$"
@@ -296,6 +310,8 @@ linters:
             - pkg: "github.com/gosuda/dalgona/internal/"
               desc: the VTStateV1 model is a leaf shared by the daemon terminal and the desktop terminal cells
             - pkg: "github.com/gosuda/dalgona/dal/"
+              desc: the VTStateV1 model is a leaf shared by the daemon terminal and the desktop terminal cells
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
               desc: the VTStateV1 model is a leaf shared by the daemon terminal and the desktop terminal cells
         headless-graphics:
           files:
@@ -319,6 +335,8 @@ linters:
               desc: the text input package holds Unicode tables, segmentation, and field checks only
             - pkg: "github.com/gosuda/dalgona/dal/"
               desc: the text input package holds Unicode tables, segmentation, and field checks only
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
+              desc: the text input package holds Unicode tables, segmentation, and field checks only
         fsutil-leaf:
           files:
             - "**/internal/dal/fsutil/**"
@@ -326,6 +344,8 @@ linters:
             - pkg: "github.com/gosuda/dalgona/internal/"
               desc: shared filesystem helpers stay a leaf with no module-internal imports
             - pkg: "github.com/gosuda/dalgona/dal/"
+              desc: shared filesystem helpers stay a leaf with no module-internal imports
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
               desc: shared filesystem helpers stay a leaf with no module-internal imports
         rpc-wire:
           files:
@@ -335,6 +355,27 @@ linters:
               desc: the wire package holds framing, wire types, codecs and the connection only
             - pkg: "github.com/gosuda/dalgona/dal/"
               desc: the wire package holds framing, wire types, codecs and the connection only
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
+              desc: the wire package holds framing, wire types, codecs and the connection only
+        llmstub-leaf:
+          list-mode: lax
+          files:
+            - "**/llmstub/*.go"
+            - "**/llmstub/cmd/llmstub/*.go"
+            - "!**/llmstub/*_test.go"
+          deny:
+            - pkg: "github.com/gosuda/dalgona/"
+              desc: the scripted server uses only the standard library and imports no product package
+          allow:
+            - "github.com/gosuda/dalgona/llmstub$"
+        llmstub-tests-only:
+          files:
+            - $all
+            - "!**/*_test.go"
+            - "!**/llmstub/cmd/llmstub/**"
+          deny:
+            - pkg: "github.com/gosuda/dalgona/llmstub$"
+              desc: llmstub serves tests and live sessions; only test files and its command import it
         lifecycle-client:
           files:
             - "**/internal/dalgona/client/**"

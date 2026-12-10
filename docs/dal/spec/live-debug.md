@@ -4,7 +4,7 @@ This runbook defines the scripted chat-completions server and the manual termina
 
 ## Scripted server
 
-The `internal/llmstub` package MUST serve `POST /v1/chat/completions` and `GET /v1/models`. Any other path MUST return HTTP 404. A known path with another method MUST return HTTP 405.
+The `llmstub` package MUST serve `POST /v1/chat/completions` and `GET /v1/models`. Any other path MUST return HTTP 404. A known path with another method MUST return HTTP 405.
 
 Both endpoints MUST require `Authorization: Bearer <key>`. A missing or wrong token MUST return HTTP 401 with the code `llmstub_auth`.
 
@@ -64,7 +64,7 @@ A `delay_ms` step MUST end when the client cancels the request.
 
 ## Command
 
-The command `internal/llmstub/cmd/llmstub` MUST accept the flags `-listen`, `-script`, `-key`, and `-record`.
+The command `llmstub/cmd/llmstub` MUST accept the flags `-listen`, `-script`, `-key`, and `-record`.
 
 The `-listen` flag MUST default to `127.0.0.1:18080`.
 
@@ -229,7 +229,7 @@ The feature checks run once at 1280 px in `day`. The layout matrix runs every wi
 1. Freeze the evidence: the `screen` or screenshot, `raw` tail, the matching `requests.jsonl` lines, the product `llmstub.log`, and the check id. Add `/tmp/dg-dalgona/daemon.stderr` for a daemon row.
 2. Name the contract the observation breaks: a sentence in `docs/dal/spec/<topic>.md` or `docs/dalgona/spec/<topic>.md`, `DESIGN.md`, or the Codex schema in `internal/dal/rpc/testdata/codex-schema`. If no contract covers it, write the spec sentence first in the same commit.
 3. Pick the lowest layer that shows the defect:
-   - Provider framing: a test in `dal/model/chatcompat` built on `internal/llmstub`.
+   - Provider framing: a test in `dal/model/chatcompat` built on `llmstub`.
    - Protocol data: `internal/dal/rpcserver` serve tests.
    - Terminal render or keys: `internal/dal/tui` (the whole-program pattern in `internal/dal/tui/run_test.go`, with `Width` and `Height` set to 40 or 100).
    - Web: a Vitest file next to the component under `web/src`.
@@ -238,10 +238,10 @@ The feature checks run once at 1280 px in `day`. The layout matrix runs every wi
 5. Fix, rerun the test, rerun the live check id, then `just verify`. One commit holds the test, the fix and the spec line.
 6. Add any script turn the defect needed to the product fixture, `internal/dal/e2e/testdata/live.json` or `internal/dalgona/e2e/testdata/live.json`, in the same commit. `TestLiveScriptParses` in each end-to-end package parses that fixture and runs the script validators. `TestLiveScriptRoutesScriptedRequests` loads and parses that file, then checks representative request routing. `TestLiveSubagentTurnYields` also loads it and checks the subagent's yield step. None of these tests executes the manual matrix.
 
-The dal package checks the missing direction only: every turn that a Dal session row names exists in the dal fixture. The dalgona package checks both directions: every turn that a Dalgona row names exists in the dalgona fixture, and every fixture turn has a row. The tests are not behavioural proof of any row. `TestLiveSessionDriftNamesMissingAndUnrowedTurns` is the negative control in `internal/llmstub`. It shows that the check reports a missing turn and a turn with no row.
+The dal package checks the missing direction only: every turn that a Dal session row names exists in the dal fixture. The dalgona package checks both directions: every turn that a Dalgona row names exists in the dalgona fixture, and every fixture turn has a row. The tests are not behavioural proof of any row. `TestLiveSessionDriftNamesMissingAndUnrowedTurns` is the negative control in `llmstub`. It shows that the check reports a missing turn and a turn with no row.
 
 `TestLiveWorkspaceFailOutputIsExecutable` and `TestLiveWorkspaceFailOutputFollowsTheT12Contract` in `internal/dal/e2e` check the fixture script that row T12 runs.
-`TestLiveModelListAnswersTheOpenAIKeyCheck` in `internal/llmstub` checks that the `openai` adapter reads the scripted model list with the `/login` key. The adapter gets 401 for another key.
+`TestLiveModelListAnswersTheOpenAIKeyCheck` in `llmstub` checks that the `openai` adapter reads the scripted model list with the `/login` key. The adapter gets 401 for another key.
 The recipe wiring of that key stays a live check on T19 and W14.
 
 ## Not provable here
