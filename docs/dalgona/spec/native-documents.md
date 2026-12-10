@@ -803,7 +803,7 @@ Fixtures of these sizes for a selection across unloaded pages and for an active 
 - [Goldmark v1 source](https://github.com/yuin/goldmark/tree/v1.8.2).
 - [Chroma v2 source](https://github.com/alecthomas/chroma/tree/v2.27.0).
 - [Beautiful Mermaid's pinned native-independent API](https://github.com/lukilabs/beautiful-mermaid/blob/v1.1.3/src/index.ts).
-- [D2 compiler](https://github.com/d2lang/d2/tree/v0.10.1/d2lib).
+- [D2 compiler](https://github.com/d2lang/d2/tree/v0.11.0/d2lib).
 - [Nomnoml's source and SVG API](https://github.com/skanaar/nomnoml).
 - [Pure Go QuickJS resource APIs](https://pkg.go.dev/modernc.org/quickjs).
 - [OpenType mathematical layout metrics](https://learn.microsoft.com/en-us/typography/opentype/spec/math).

@@ -73,6 +73,7 @@ d2 filter feGaussianBlur
 d2 filter feOffset
 d2 style display
 d2 style fill
+d2 style fill-opacity
 d2 style font-family
 d2 style font-size
 d2 style mix-blend-mode
@@ -83,6 +84,7 @@ d2 style stroke
 d2 style stroke-dasharray
 d2 style stroke-linecap
 d2 style stroke-linejoin
+d2 style stroke-opacity
 d2 style stroke-width
 d2 style text-anchor
 mermaid at-rule import
