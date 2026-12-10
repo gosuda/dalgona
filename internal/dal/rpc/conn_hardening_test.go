@@ -404,9 +404,30 @@ func testResponseBeforeImmediateEOF(t *testing.T) {
 	}
 }
 
+func testAwaitRoundTripDeliversBufferedResponseAfterClose(t *testing.T) {
+	t.Helper()
+	for i := range 100 {
+		c := &Conn{
+			pending:  make(map[string]*pendingCall),
+			closed:   make(chan struct{}),
+			received: make(chan struct{}),
+		}
+		pc := &pendingCall{ch: make(chan response, 1), done: make(chan struct{})}
+		pc.ch <- response{result: jsontext.Value(`"ok"`)}
+		close(c.received)
+		close(c.closed)
+		var got string
+		_, err := c.awaitRoundTrip(t.Context(), jsontext.Value("1"), "1", pc, &got)
+		if err != nil || got != "ok" {
+			t.Fatalf("iter %d awaitRoundTrip = (%q, %v), want (ok, nil)", i, got, err)
+		}
+	}
+}
+
 func TestNonBlockingResponseDecodingAndPeerEOF(t *testing.T) {
 	t.Run("concurrent call finishes while earlier decode blocks", testConcurrentCallUnblockedByDecode)
 	t.Run("response immediately before peer EOF is delivered", testResponseBeforeImmediateEOF)
+	t.Run("buffered response delivered when closed and received are ready", testAwaitRoundTripDeliversBufferedResponseAfterClose)
 }
 
 func makeDeltaQueued(t *testing.T, itemID, text string) queuedDelta {
