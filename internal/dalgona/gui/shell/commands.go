@@ -26,7 +26,7 @@ var Commands = [...]Command{
 	{Name: settingsRoute, Label: "Settings", Summary: "Change theme, verbosity, approval, status items, edit review, and notifications"},
 	{Name: "login", Label: "Log in", Summary: "Log in to a provider"},
 	{Name: "resume", Label: "Earlier threads", Summary: "Open an earlier thread"},
-	{Name: newRoute, Label: "New thread", Summary: "Start a new thread", Needs: NeedsIdle},
+	{Name: newRoute, Label: "New thread", Summary: "Start a new thread"},
 	{Name: "compact", Label: "Compact context", Summary: "Compact this thread", Needs: NeedsThread | NeedsIdle},
 	{Name: "fork", Label: "Fork at a turn", Summary: "Fork this thread at a turn", Needs: NeedsThread | NeedsIdle},
 	{Name: "tree", Label: "Branches", Summary: "Move to another branch of this thread", Needs: NeedsThread | NeedsIdle},

@@ -8,6 +8,7 @@ import (
 	giofont "gioui.org/font"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/unit"
 	"gioui.org/widget"
@@ -101,7 +102,7 @@ func button(gtx layout.Context, env scene, a action) layout.Dimensions {
 	if pointShown != nil && a.variant == pointed && !a.off {
 		pointShown(gtx, a)
 	}
-	return a.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return chrome.Clickable(gtx, a.click, p.Text, chrome.Dp(gtx, theme.RadiusControl), func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(a.label).Add(gtx.Ops)
 		semantic.EnabledOp(!a.off).Add(gtx.Ops)
@@ -199,13 +200,13 @@ func (t *toggle) layout(gtx layout.Context, env scene, label string, off bool) l
 	if !off {
 		env.owner.frame.Focusable(&t.click)
 	}
-	return t.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	radius := chrome.Dp(gtx, theme.RadiusEdit)
+	return chrome.Clickable(gtx, &t.click, p.Text, radius, func(gtx layout.Context) layout.Dimensions {
 		semantic.CheckBox.Add(gtx.Ops)
 		semantic.LabelOp(label).Add(gtx.Ops)
 		semantic.SelectedOp(t.on).Add(gtx.Ops)
 		semantic.EnabledOp(!off).Add(gtx.Ops)
 		box := chrome.Dp(gtx, theme.OptionMarkSize)
-		radius := chrome.Dp(gtx, theme.RadiusEdit)
 		mark := image.Rectangle{Max: image.Pt(box, box)}
 		chrome.StrokeRRect(gtx, p.Strong, mark, radius, chrome.Dp(gtx, theme.BorderWidth))
 		if t.on {
@@ -218,9 +219,6 @@ func (t *toggle) layout(gtx layout.Context, env scene, label string, off bool) l
 		chrome.Place(gtx, image.Pt(box+gap, (height-dims.Size.Y)/2), call)
 		size := image.Pt(box+gap+dims.Size.X, height)
 		access.Add(gtx, image.Rectangle{Max: size}, platform.SemanticNode{Role: platform.RoleCheckBox, Name: label, Checked: t.on, Disabled: off, Action: "toggle"}, access.Actions{Click: &t.click})
-		if gtx.Focused(&t.click) {
-			chrome.FocusRing(gtx, p.Text, size, radius)
-		}
 		return layout.Dimensions{Size: size}
 	})
 }
@@ -311,19 +309,26 @@ func refusalText(err error) string {
 func (f *field) layout(gtx layout.Context, env scene, label string, off bool) layout.Dimensions {
 	p := env.Theme.Palette()
 	gtx.Constraints.Min = image.Point{}
-	call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-		return stack(gtx, theme.Space1,
-			func(gtx layout.Context) layout.Dimensions {
-				return chrome.PaintText(gtx, env.Shaper, styleFor(p, toneDim), label)
-			},
-			func(gtx layout.Context) layout.Dimensions { return f.box(gtx, env, p, off) })
+	labelCall, labelDims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		return chrome.PaintText(gtx, env.Shaper, styleFor(p, toneDim), label)
 	})
+	boxCall, boxDims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+		return f.box(gtx, env, p, off)
+	})
+	boxY := labelDims.Size.Y + chrome.Dp(gtx, theme.Space1)
+	total := image.Pt(max(labelDims.Size.X, boxDims.Size.X), boxY+boxDims.Size.Y)
 	field := func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+		area := clip.Rect{Max: total}.Push(gtx.Ops)
 		semantic.LabelOp(label).Add(gtx.Ops)
-		call.Add(gtx.Ops)
-		f.registerField(gtx, dims.Size, label, off)
-		return dims
+		labelCall.Add(gtx.Ops)
+		chrome.Place(gtx, image.Pt(0, boxY), boxCall)
+		f.registerField(gtx, total, label, off)
+		area.Pop()
+		if f.editor != nil && gtx.Focused(f.editor.Tag()) {
+			defer op.Offset(image.Pt(0, boxY)).Push(gtx.Ops).Pop()
+			chrome.FocusRing(gtx, p.Text, boxDims.Size, chrome.Dp(gtx, theme.RadiusControl))
+		}
+		return layout.Dimensions{Size: total}
 	}
 	return stack(gtx, theme.Space1, field, f.refusalLine(env))
 }
@@ -376,9 +381,6 @@ func (f *field) box(gtx layout.Context, env scene, p theme.Palette, off bool) la
 	chrome.FillRRect(gtx, p.Surface, bounds, radius)
 	chrome.StrokeRRect(gtx, p.Strong, bounds, radius, chrome.Dp(gtx, theme.BorderWidth))
 	chrome.Place(gtx, image.Pt(inline, (size.Y-dims.Size.Y)/2), call)
-	if gtx.Focused(e.Tag()) {
-		chrome.FocusRing(gtx, p.Text, size, radius)
-	}
 	return layout.Dimensions{Size: size}
 }
 
@@ -414,7 +416,8 @@ func option(gtx layout.Context, env scene, spec optionSpec) layout.Dimensions {
 	p := env.Theme.Palette()
 	gtx.Constraints.Min = image.Point{}
 	env.owner.frame.Focusable(spec.click)
-	return spec.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	radius := chrome.Dp(gtx, theme.RadiusEdit)
+	return chrome.Clickable(gtx, spec.click, p.Text, radius, func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(spec.label).Add(gtx.Ops)
 		semantic.SelectedOp(spec.selected).Add(gtx.Ops)
@@ -423,7 +426,6 @@ func option(gtx layout.Context, env scene, spec optionSpec) layout.Dimensions {
 		inner.Constraints.Max.X = max(0, gtx.Constraints.Max.X-2*pad)
 		call, dims := chrome.Record(inner, spec.content)
 		size := image.Pt(gtx.Constraints.Max.X, max(dims.Size.Y+2*pad, chrome.Dp(gtx, theme.TargetMin)))
-		radius := chrome.Dp(gtx, theme.RadiusEdit)
 		switch {
 		case spec.selected:
 			chrome.FillRRect(gtx, p.Tone, image.Rectangle{Max: size}, radius)
@@ -434,9 +436,6 @@ func option(gtx layout.Context, env scene, spec optionSpec) layout.Dimensions {
 		chrome.Place(gtx, image.Pt(pad, pad), call)
 		n := platform.SemanticNode{ID: platform.NodeID(access.Path("option", spec.label)), Role: platform.RoleButton, Name: spec.label, Selectable: true, Selected: spec.selected, Action: "select"}
 		access.Add(gtx, image.Rectangle{Max: size}, n, access.Actions{Click: spec.click})
-		if gtx.Focused(spec.click) {
-			chrome.FocusRing(gtx, p.Text, size, radius)
-		}
 		return layout.Dimensions{Size: size}
 	})
 }

@@ -154,6 +154,7 @@ func (s *Shell) openDrawerRoute(r Route, opener event.Tag) {
 		return
 	}
 	s.menu.open, s.apps.open, s.palette.open, s.band.folderOpen = false, false, false, false
+	s.focus.cancelRestore()
 	if s.panel.open {
 		s.panel.open, s.panel.panel = false, nil
 	}
@@ -455,7 +456,7 @@ func (s *Shell) drawerTabButton(gtx layout.Context, p theme.Palette, spec drawer
 	if spec.showDot {
 		desc = "Terminal session active"
 	}
-	dims := click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := chrome.Clickable(gtx, click, p.Text, chrome.Dp(gtx, theme.RadiusTag), func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(spec.label).Add(gtx.Ops)
 		semantic.SelectedOp(spec.active).Add(gtx.Ops)
@@ -509,9 +510,6 @@ func (s *Shell) paintDrawerTab(gtx layout.Context, p theme.Palette, click *widge
 		barH := chrome.Dp(gtx, theme.SelectionBarWidth)
 		chrome.FillRect(gtx, p.AccentText, image.Rect(padX, size.Y-barH, size.X-padX, size.Y))
 	}
-	if gtx.Focused(click) {
-		chrome.FocusRing(gtx, p.Text, size, radius)
-	}
 	return layout.Dimensions{Size: size}
 }
 
@@ -556,7 +554,7 @@ func (s *Shell) paintDrawerToggle(gtx layout.Context, p theme.Palette, activePTY
 	if activePTY {
 		note = "Toggle inspection drawer · Terminal session active"
 	}
-	dims := click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	dims := chrome.Clickable(gtx, click, p.Text, chrome.Dp(gtx, theme.RadiusControl), func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(drawerToggleLabel).Add(gtx.Ops)
 		semantic.DescriptionOp(note).Add(gtx.Ops)
@@ -606,9 +604,6 @@ func (s *Shell) drawDrawerToggleFace(gtx layout.Context, p theme.Palette, kind c
 	dotX := padX + textDims.Size.X + dotGap
 	dotY := (size.Y - dotSize) / 2
 	chrome.FillRRect(gtx, p.AccentText, image.Rect(dotX, dotY, dotX+dotSize, dotY+dotSize), dotSize/2)
-	if gtx.Focused(&s.drawer.toggle) {
-		chrome.FocusRing(gtx, p.Text, size, radius)
-	}
 	return layout.Dimensions{Size: size}
 }
 

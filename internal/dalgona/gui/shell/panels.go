@@ -50,6 +50,7 @@ func (s *Shell) openPanel(r Route, opener event.Tag) {
 	}
 	if r.Panel == statusRoute {
 		s.menu.open, s.apps.open, s.palette.open, s.band.folderOpen = false, false, false, false
+		s.focus.cancelRestore()
 		s.panel = panelHost{route: r, opener: opener, open: true, folder: s.panel.folder}
 		s.panel.enter.Trigger()
 		s.focus.request(&s.panel.done)
@@ -61,6 +62,7 @@ func (s *Shell) openPanel(r Route, opener event.Tag) {
 		return
 	}
 	s.menu.open, s.apps.open, s.palette.open, s.band.folderOpen = false, false, false, false
+	s.focus.cancelRestore()
 	s.panel = panelHost{route: r, panel: p, opener: opener, open: true, folder: s.panel.folder}
 	p.Opened(r)
 }

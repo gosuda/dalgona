@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"image"
 	"image/color"
 	"math"
 	"slices"
@@ -292,7 +293,7 @@ func terminalRig(t *testing.T) (*rig, *Terminal, *ptyServer) {
 	})
 	p.Opened(shell.Route{Panel: "terminal", Thread: remoteThread})
 	r.frame(p)
-	r.openWorkspace(p, &p.work, "Open workspace for a terminal", func() bool { return p.phase == grantOpen })
+	r.openWorkspace(p, &p.work, "Browse running terminals", func() bool { return p.phase == grantOpen })
 	return r, p, pty
 }
 
@@ -876,4 +877,57 @@ func TestTerminalDockedCollapseKeepsLiveSessionAndExplicitDetachStopsIt(t *testi
 	assertDockedTerminalCollapseKeepsSession(t, r, p, s)
 	assertTerminalResumesThenDetaches(t, r, p, pty, s)
 	pty.check(t)
+}
+
+func TestTerminalStartsInOneClickWithoutPreOpeningWorkspace(t *testing.T) {
+	r := newRig(t)
+	r.daemon.thread(remoteThread, "Remote name", "", "/work/remote")
+	r.connect(localEndpoint, remoteEndpoint)
+	r.open(remoteThread)
+	r.thread = remoteThread
+	pty := newPTY()
+	pty.install(r.daemon)
+	p := r.panels.Terminal
+	t.Cleanup(func() {
+		close(pty.done)
+		if s := p.session; s != nil {
+			s.stopReading()
+			<-s.readerDone
+		}
+	})
+	p.Opened(shell.Route{Panel: "terminal", Thread: remoteThread})
+	r.frame(p)
+	if p.phase != grantClosed {
+		t.Fatalf("initial phase = %v, want grantClosed", p.phase)
+	}
+	r.openWorkspace(p, &p.work, "Start terminal", func() bool { return p.session != nil })
+	checkTerminalGrant(t, r)
+	checkTerminalStart(t, r)
+	pty.check(t)
+}
+
+func assertTerminalScroll(t *testing.T, p *Terminal, wantTop int64, wantFollow bool, label string) {
+	t.Helper()
+	if p.top != wantTop || p.follow != wantFollow {
+		t.Fatalf("%s: top=%d follow=%v, want %d and %v", label, p.top, p.follow, wantTop, wantFollow)
+	}
+}
+
+func TestTerminalScrollAccumulatesFractionalDeltasProportionally(t *testing.T) {
+	p := &Terminal{top: 50, follow: true, cell: image.Pt(8, 16)}
+	for range 3 {
+		p.scroll(-4)
+		assertTerminalScroll(t, p, 50, true, "sub-row delta")
+	}
+	p.scroll(-4)
+	assertTerminalScroll(t, p, 49, false, "accumulated 1 row delta")
+	p.scroll(-80)
+	assertTerminalScroll(t, p, 44, false, "5-row wheel delta")
+	p.scroll(-24)
+	assertTerminalScroll(t, p, 43, false, "1.5-row delta")
+	p.scroll(-8)
+	assertTerminalScroll(t, p, 42, false, "remaining 0.5-row delta")
+	p.scroll(-8)
+	p.scroll(16)
+	assertTerminalScroll(t, p, 43, true, "direction reversal after negative carry")
 }

@@ -37,6 +37,12 @@ const figureTextureLimit = 64 << 20
 
 const zoomLevelLimit = 3
 
+const (
+	figureReserveDefaultHeight theme.Dp = 180
+	figureReserveMinHeight     theme.Dp = 64
+	figureReserveMaxHeight     theme.Dp = 480
+)
+
 type Deps struct {
 	Figures    *figure.Hub
 	Math       *gmath.Font
@@ -49,23 +55,24 @@ type Deps struct {
 }
 
 type figureState struct {
-	key     string
-	job     uint64
-	err     error
-	canvas  *figure.Canvas
-	source  bool
-	waiting bool
-	seen    uint64
-	toggle  widget.Clickable
-	copy    widget.Clickable
-	svg     widget.Clickable
-	png     widget.Clickable
-	save    widget.Clickable
-	retry   widget.Clickable
-	resume  widget.Clickable
-	image   widget.Clickable
-	zoom    zoomView
-	formula *gmath.Layout
+	key            string
+	job            uint64
+	err            error
+	canvas         *figure.Canvas
+	source         bool
+	waiting        bool
+	seen           uint64
+	reservedHeight int
+	toggle         widget.Clickable
+	copy           widget.Clickable
+	svg            widget.Clickable
+	png            widget.Clickable
+	save           widget.Clickable
+	retry          widget.Clickable
+	resume         widget.Clickable
+	image          widget.Clickable
+	zoom           zoomView
+	formula        *gmath.Layout
 }
 
 type zoomView struct {
@@ -112,6 +119,10 @@ func figureTheme(p theme.Palette) figure.Theme {
 	return figure.Theme{Canvas: c(p.Canvas), Surface: c(p.Surface), Tone: c(p.Tone), Line: c(p.Line), Strong: c(p.Strong), Text: c(p.Text), Dim: c(p.Dim), Accent: c(p.AccentText)}
 }
 
+func (s *figureState) showSource() bool {
+	return s.source || s.err != nil || s.waiting
+}
+
 func (t *Transcript) figure(f *frame, b document.Block) (layout.Dimensions, bool) {
 	kind, known := figure.ParseKind(strings.ToLower(b.Language))
 	if !known || b.Key.Provisional || t.deps.Figures == nil {
@@ -120,14 +131,141 @@ func (t *Transcript) figure(f *frame, b document.Block) (layout.Dimensions, bool
 	s := t.figureState(b)
 	source := b.Projection.Text[b.Body.Start:b.Body.End]
 	if f.ref.Row > 0 {
-		return layout.Dimensions{}, s.canvas != nil && !s.source
+		return layout.Dimensions{}, !s.showSource()
 	}
 	t.renderFigure(f, s, kind, source, false)
-	if s.canvas == nil || s.source {
+	if s.canvas != nil && !s.source {
+		dims := t.drawFigure(f, s, kind, source)
+		s.reservedHeight = dims.Size.Y
+		return dims, true
+	}
+	if s.showSource() {
 		t.figureStatus(f, s, kind, source)
 		return layout.Dimensions{}, false
 	}
-	return t.drawFigure(f, s, kind, source), true
+	return t.drawFigurePlaceholder(f, s, kind, source), true
+}
+
+func (t *Transcript) drawFigurePlaceholder(f *frame, s *figureState, kind figure.Kind, source string) layout.Dimensions {
+	height := t.figureReserveHeight(f, s, kind, source)
+	size := image.Pt(f.column, height)
+	box := image.Rectangle{Max: size}
+	radius := chrome.Dp(f.gtx, theme.RadiusCard)
+	pad := chrome.Dp(f.gtx, theme.Space3)
+	stack := op.Offset(image.Pt(0, f.y)).Push(f.gtx.Ops)
+	chrome.FillRRect(f.gtx, t.palette.Surface, box, radius)
+	chrome.StrokeRRect(f.gtx, t.palette.Line, box, radius, chrome.Dp(f.gtx, theme.BorderWidth))
+	textGtx := f.gtx
+	textGtx.Constraints = layout.Constraints{Max: image.Pt(max(0, f.column-2*pad), max(0, height-2*pad))}
+	textStack := op.Offset(image.Pt(pad, pad)).Push(f.gtx.Ops)
+	chrome.DrawText(textGtx, f.env.Shaper, caption(t.palette.Dim), "Rendering the "+kind.String()+" figure")
+	textStack.Pop()
+	stack.Pop()
+	return layout.Dimensions{Size: size}
+}
+
+func (t *Transcript) figureReserveHeight(f *frame, s *figureState, kind figure.Kind, source string) int {
+	if s.reservedHeight > 0 {
+		return s.reservedHeight
+	}
+	minH := chrome.Dp(f.gtx, figureReserveMinHeight)
+	maxH := chrome.Dp(f.gtx, figureReserveMaxHeight)
+	if kind == figure.KindSVG {
+		if h, ok := svgReserveHeight(f, source); ok {
+			return min(max(h, minH), maxH)
+		}
+	}
+	return chrome.Dp(f.gtx, figureReserveDefaultHeight)
+}
+
+func svgReserveHeight(f *frame, source string) (int, bool) {
+	w, h, ok := parseSVGDimensions(source)
+	if !ok || h <= 0 {
+		return 0, false
+	}
+	pxPerDp := max(f.gtx.Metric.PxPerDp, 1)
+	naturalW := w * pxPerDp
+	scale := pxPerDp
+	if naturalW > float32(f.column) && naturalW > 0 {
+		scale *= float32(f.column) / naturalW
+	}
+	actions := chrome.Dp(f.gtx, theme.TargetMin) * 2
+	return int(h*scale+0.5) + actions, true
+}
+
+func parseSVGDimensions(source string) (float32, float32, bool) {
+	start := strings.Index(source, "<svg")
+	if start < 0 {
+		return 0, 0, false
+	}
+	rest := source[start:]
+	end := strings.IndexByte(rest, '>')
+	if end < 0 {
+		return 0, 0, false
+	}
+	tag := rest[:end]
+	w, okW := parseSVGAttrFloat(tag, "width")
+	h, okH := parseSVGAttrFloat(tag, "height")
+	if okW && okH {
+		return w, h, true
+	}
+	return parseSVGViewBox(tag)
+}
+
+func parseSVGAttrFloat(tag, name string) (float32, bool) {
+	for _, quote := range []byte{'"', '\''} {
+		prefix := name + "=" + string(quote)
+		idx := strings.Index(tag, prefix)
+		if idx < 0 {
+			continue
+		}
+		val := tag[idx+len(prefix):]
+		stop := strings.IndexByte(val, quote)
+		if stop <= 0 {
+			continue
+		}
+		raw := strings.TrimSuffix(strings.TrimSpace(val[:stop]), "px")
+		if v, err := strconv.ParseFloat(raw, 32); err == nil && v > 0 {
+			return float32(v), true
+		}
+	}
+	return 0, false
+}
+
+func parseSVGViewBox(tag string) (float32, float32, bool) {
+	raw, ok := parseQuotedAttr(tag, "viewBox")
+	if !ok {
+		return 0, 0, false
+	}
+	fields := strings.FieldsFunc(raw, func(r rune) bool { return r == ' ' || r == ',' || r == '\t' })
+	if len(fields) != 4 {
+		return 0, 0, false
+	}
+	return parsePositivePair(fields[2], fields[3])
+}
+
+func parseQuotedAttr(tag, name string) (string, bool) {
+	for _, quote := range []byte{'"', '\''} {
+		prefix := name + "=" + string(quote)
+		idx := strings.Index(tag, prefix)
+		if idx < 0 {
+			continue
+		}
+		val := tag[idx+len(prefix):]
+		if stop := strings.IndexByte(val, quote); stop > 0 {
+			return val[:stop], true
+		}
+	}
+	return "", false
+}
+
+func parsePositivePair(ws, hs string) (float32, float32, bool) {
+	w, errW := strconv.ParseFloat(ws, 32)
+	h, errH := strconv.ParseFloat(hs, 32)
+	if errW != nil || errH != nil || w <= 0 || h <= 0 {
+		return 0, 0, false
+	}
+	return float32(w), float32(h), true
 }
 
 func (t *Transcript) renderFigure(f *frame, s *figureState, kind figure.Kind, source string, retry bool) {

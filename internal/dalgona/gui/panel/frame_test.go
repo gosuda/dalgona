@@ -132,7 +132,7 @@ func (h *harness) nodeLabel(label string) (input.SemanticNode, bool) {
 }
 
 func TestRunningTurnRefusesGuardedPanelsWithInterruptAndClose(t *testing.T) {
-	for _, panel := range []string{"new", "compact", "fork", "tree", "revert"} {
+	for _, panel := range []string{"compact", "fork", "tree", "revert"} {
 		h := newHarness(t)
 		h.thread = threadA
 		h.snap.Threads = []*state.ThreadView{runningThread(threadA, "Parser work", "turn-9")}
@@ -153,6 +153,17 @@ func TestRunningTurnRefusesGuardedPanelsWithInterruptAndClose(t *testing.T) {
 		if _, ok := h.button("Close"); !ok {
 			t.Fatalf("%s refusal has no Close", panel)
 		}
+	}
+}
+
+func TestNewThreadOpensWhileAnotherTurnRuns(t *testing.T) {
+	h := newHarness(t)
+	h.thread = threadA
+	h.snap.Threads = []*state.ThreadView{runningThread(threadA, "Parser work", "turn-9")}
+	h.open(shell.Route{Panel: "new", Thread: threadA})
+	h.want("Start a new thread")
+	if _, ok := h.button("Interrupt"); ok {
+		t.Fatal("/new was refused while another turn ran")
 	}
 }
 

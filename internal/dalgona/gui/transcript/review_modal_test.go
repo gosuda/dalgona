@@ -8,6 +8,7 @@ import (
 	"gioui.org/f32"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
+	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
@@ -117,4 +118,46 @@ func checkReviewRestored(t *testing.T, h *harness, id platform.NodeID, tag event
 	if got := h.ax.Tree.Snapshot().Focus(); got != id {
 		t.Fatalf("accessibility focus after dismissal = %q, want %q", got, id)
 	}
+}
+
+func bindExternalFocusTag(gtx layout.Context, tag event.Tag, request *bool) {
+	event.Op(gtx.Ops, tag)
+	for {
+		if _, ok := gtx.Event(key.FocusFilter{Target: tag}); !ok {
+			break
+		}
+	}
+	if *request {
+		gtx.Execute(key.FocusCmd{Tag: tag})
+		*request = false
+	}
+}
+
+func TestFullTextReviewDoesNotStealExternalFocus(t *testing.T) {
+	turn := func(d *daemon) []rpc.HistoryTurn {
+		return []rpc.HistoryTurn{frozenTurn("u", rpc.StatusCompleted, d.header("cmd", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}))}
+	}
+	withTranscript(t, turn, func(t *testing.T, h *harness) {
+		h.frame()
+		h.click("Open full text")
+		h.frame()
+		if !h.tr.review.active() || !h.router.Source().Focused(&h.tr.review.focus) {
+			t.Fatal("review did not open and acquire initial focus")
+		}
+		var externalTag struct{ _ byte }
+		focusNow := true
+		h.after = func(gtx layout.Context) {
+			bindExternalFocusTag(gtx, &externalTag, &focusNow)
+		}
+		h.frame()
+		if !h.router.Source().Focused(&externalTag) {
+			t.Fatal("external tag did not acquire focus")
+		}
+		for i := range 3 {
+			h.frame()
+			if !h.router.Source().Focused(&externalTag) {
+				t.Fatalf("frame %d: review stole external focus back to dialog", i)
+			}
+		}
+	})
 }

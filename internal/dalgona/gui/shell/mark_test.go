@@ -4,14 +4,21 @@ package shell
 
 import (
 	"image"
+	"os"
+	"runtime"
+	"strings"
 	"testing"
 
+	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/text"
 	"gioui.org/unit"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
@@ -20,8 +27,8 @@ func TestBothCommittedMarksDecode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if marks.large.Width != 120 || marks.small.Width != 120 {
-		t.Fatalf("mark canvases %vx / %vx, want the 120-unit viewBox", marks.large.Width, marks.small.Width)
+	if marks.large.Width != 120 || marks.hairline.Width != 120 || marks.stampedClean.Width != 120 || marks.small.Width != 120 {
+		t.Fatalf("mark canvases %vx / %vx / %vx / %vx, want the 120-unit viewBox", marks.large.Width, marks.hairline.Width, marks.stampedClean.Width, marks.small.Width)
 	}
 }
 
@@ -54,5 +61,164 @@ func TestMarkDescribesTheCandyUnlessDecorative(t *testing.T) {
 		if n.Desc.Label != "" {
 			t.Errorf("a decorative mark exposes %q", n.Desc.Label)
 		}
+	}
+}
+
+func TestCandyStatusStateMachineTransitions(t *testing.T) {
+	if markBandSize < markSmallBelow {
+		t.Fatalf("markBandSize = %d, want >= %d", markBandSize, markSmallBelow)
+	}
+	high := 850
+	low := 400
+	cases := []struct {
+		name      string
+		tv        *state.ThreadView
+		wantState CandyState
+		wantWord  string
+	}{
+		{name: "nil thread", tv: nil, wantState: CandyIntact, wantWord: candyWordReady},
+		{name: "empty thread", tv: &state.ThreadView{}, wantState: CandyIntact, wantWord: candyWordReady},
+		{
+			name: "context at 85 percent cracks",
+			tv: &state.ThreadView{
+				Usage: &rpc.ThreadTokenUsage{ModelContextWindow: 1000, EstimatedContextTokens: &high},
+				Turns: []state.TurnView{{ID: "t1", Status: "completed"}},
+			},
+			wantState: CandyHairlineCrack,
+			wantWord:  candyWordHighContext,
+		},
+		{
+			name: "compacted context heals to verified",
+			tv: &state.ThreadView{
+				Usage: &rpc.ThreadTokenUsage{ModelContextWindow: 1000, EstimatedContextTokens: &low},
+				Turns: []state.TurnView{{ID: "t1", Status: "completed"}},
+			},
+			wantState: CandyStampedClean,
+			wantWord:  candyWordVerified,
+		},
+		{
+			name: "two failures stay intact",
+			tv: &state.ThreadView{
+				Turns: []state.TurnView{{ID: "t1", Status: "failed"}, {ID: "t2", Status: "failed"}},
+			},
+			wantState: CandyIntact,
+			wantWord:  candyWordReady,
+		},
+		{
+			name: "three consecutive failures crack",
+			tv: &state.ThreadView{
+				Turns: []state.TurnView{{ID: "t1", Status: "failed"}, {ID: "t2", Status: "failed"}, {ID: "t3", Status: "failed"}},
+			},
+			wantState: CandyHairlineCrack,
+			wantWord:  candyWordStuck,
+		},
+		{
+			name: "clean turn after failures heals to stamped clean",
+			tv: &state.ThreadView{
+				Turns: []state.TurnView{
+					{ID: "t1", Status: "failed"},
+					{ID: "t2", Status: "failed"},
+					{ID: "t3", Status: "failed"},
+					{ID: "t4", Status: "completed"},
+				},
+			},
+			wantState: CandyStampedClean,
+			wantWord:  candyWordVerified,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotState, gotWord := CandyStatusFor(tc.tv)
+			if gotState != tc.wantState || gotWord != tc.wantWord {
+				t.Fatalf("CandyStatusFor = (%v, %q), want (%v, %q)", gotState, gotWord, tc.wantState, tc.wantWord)
+			}
+		})
+	}
+}
+
+func TestThreeStateCandyMarksRenderDistinctlyAtZeroFPS(t *testing.T) {
+	if runtime.GOOS == "linux" && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+		if os.Getenv("EGL_PLATFORM") == "" {
+			t.Setenv("EGL_PLATFORM", "surfaceless")
+		}
+		if os.Getenv("LIBGL_ALWAYS_SOFTWARE") == "" {
+			t.Setenv("LIBGL_ALWAYS_SOFTWARE", "1")
+		}
+	}
+	shaper, err := platform.NewShaper()
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := []CandyState{CandyIntact, CandyHairlineCrack, CandyStampedClean}
+	renders := make(map[CandyState]*image.RGBA, len(states))
+	for _, st := range states {
+		renders[st] = renderCandyMark(t, shaper, st, 24)
+	}
+	assertImagesDiffer(t, "intact vs hairline-crack", renders[CandyIntact], renders[CandyHairlineCrack])
+	assertImagesDiffer(t, "intact vs stamped-clean", renders[CandyIntact], renders[CandyStampedClean])
+	assertImagesDiffer(t, "hairline-crack vs stamped-clean", renders[CandyHairlineCrack], renders[CandyStampedClean])
+}
+
+func renderCandyMark(t *testing.T, shaper *text.Shaper, st CandyState, size theme.Dp) *image.RGBA {
+	t.Helper()
+	router := new(input.Router)
+	ops := new(op.Ops)
+	px := int(size)
+	gtx := layout.Context{
+		Ops:         ops,
+		Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+		Constraints: layout.Exact(image.Pt(px, px)),
+		Source:      router.Source(),
+	}
+	dims := Mark{Size: size, State: st, Status: st.String()}.Layout(gtx, Env{Theme: theme.Night, Shaper: shaper})
+	if dims.Size != image.Pt(px, px) {
+		t.Fatalf("state %v size = %v, want %dx%d", st, dims.Size, px, px)
+	}
+	router.Frame(ops)
+	if _, woke := router.WakeupTime(); woke {
+		t.Fatalf("state %v requested idle frame, want 0 FPS", st)
+	}
+	w, err := headless.NewWindow(px, px)
+	if err != nil {
+		t.Fatalf("headless.NewWindow: %v", err)
+	}
+	defer w.Release()
+	if err := w.Frame(ops); err != nil {
+		t.Fatalf("headless.Frame: %v", err)
+	}
+	img := image.NewRGBA(image.Rectangle{Max: image.Pt(px, px)})
+	if err := w.Screenshot(img); err != nil {
+		t.Fatalf("headless.Screenshot: %v", err)
+	}
+	return img
+}
+
+func assertImagesDiffer(t *testing.T, label string, a, b *image.RGBA) {
+	t.Helper()
+	diff := 0
+	for i := range a.Pix {
+		if a.Pix[i] != b.Pix[i] {
+			diff++
+		}
+	}
+	if diff == 0 {
+		t.Fatalf("%s rendered identical pixels", label)
+	}
+}
+
+func TestBandPairsCandyStateWithPlainStatusWord(t *testing.T) {
+	high := 900
+	usage := &rpc.ThreadTokenUsage{ModelContextWindow: 1000, EstimatedContextTokens: &high}
+	snap, _ := bandSnapshot(nil, []string{"low", "high"}, usage)
+	h, _ := openBand(t, snap, image.Pt(1600, 800))
+	n, ok := h.button(markDescription)
+	if !ok {
+		t.Fatalf("band lacks candy mark button: %v", h.labels())
+	}
+	if !strings.Contains(n.Desc.Description, CandyHairlineCrack.String()) || !strings.Contains(n.Desc.Description, candyWordHighContext) {
+		t.Fatalf("band candy mark description = %q, want state %q and %q", n.Desc.Description, CandyHairlineCrack, candyWordHighContext)
+	}
+	if n.Desc.Bounds.Dy() < int(markBandSize) {
+		t.Fatalf("band candy height = %d, want >= %d", n.Desc.Bounds.Dy(), markBandSize)
 	}
 }

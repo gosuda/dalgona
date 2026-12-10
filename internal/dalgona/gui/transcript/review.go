@@ -37,31 +37,32 @@ type job struct {
 }
 
 type reviewer struct {
-	t       *Transcript
-	opened  bool
-	opener  event.Tag
-	mount   *reviewMount
-	thread  state.ThreadKey
-	link    any
-	fields  []*viewField
-	pane    *pane
-	focus   struct{ _ byte }
-	bridge  bridge
-	close   widget.Clickable
-	copyAll widget.Clickable
-	export  widget.Clickable
-	search  widget.Clickable
-	find    *platform.Editor
-	tags    []event.Tag
-	refocus bool
-	mu      sync.Mutex
-	jobs    []*job
-	gen     uint64
-	status  string
-	copied  *reviewCopy
-	spill   *pane
-	copyErr error
-	match   *matchSpot
+	t         *Transcript
+	opened    bool
+	opener    event.Tag
+	mount     *reviewMount
+	thread    state.ThreadKey
+	link      any
+	fields    []*viewField
+	pane      *pane
+	focus     struct{ _ byte }
+	bridge    bridge
+	close     widget.Clickable
+	copyAll   widget.Clickable
+	export    widget.Clickable
+	search    widget.Clickable
+	find      *platform.Editor
+	tags      []event.Tag
+	lastFocus event.Tag
+	refocus   bool
+	mu        sync.Mutex
+	jobs      []*job
+	gen       uint64
+	status    string
+	copied    *reviewCopy
+	spill     *pane
+	copyErr   error
+	match     *matchSpot
 }
 
 type reviewMount struct {
@@ -113,7 +114,7 @@ func (t *Transcript) openReview(gtx layout.Context, target *row, opener event.Ta
 	r.mu.Unlock()
 	r.opened, r.opener, r.thread = true, opener, target.entry.Thread
 	r.spill = nil
-	r.find, r.refocus = find, false
+	r.find, r.refocus, r.lastFocus = find, false, nil
 	r.pane = newPane(target.entry.Thread)
 	r.pane.pinTop = true
 	r.fields = nil
@@ -148,7 +149,7 @@ func (r *reviewer) shut(gtx layout.Context) {
 	if pending := r.t.pendingCopy; pending != nil && pending.pane == r.pane {
 		r.t.pendingCopy = nil
 	}
-	r.opened, r.refocus = false, true
+	r.opened, r.refocus, r.lastFocus = false, true, nil
 	r.mount = nil
 	r.fields, r.pane, r.find = nil, nil, nil
 	clear(r.tags)
@@ -428,9 +429,18 @@ func (r *reviewer) focusOrder(gtx layout.Context) {
 		r.tags = append(r.tags, placed.focusTags...)
 	}
 	r.tags = append(r.tags, &r.copyAll, &r.export)
-	if gtx.Enabled() && !slices.ContainsFunc(r.tags, gtx.Focused) {
-		gtx.Execute(key.FocusCmd{Tag: &r.focus})
+	focused := event.Tag(nil)
+	for _, tag := range r.tags {
+		if gtx.Focused(tag) {
+			focused = tag
+			break
+		}
 	}
+	if focused == nil && gtx.Enabled() && r.lastFocus != nil && !slices.Contains(r.tags, r.lastFocus) && gtx.Focused(r.lastFocus) {
+		gtx.Execute(key.FocusCmd{Tag: &r.focus})
+		focused = &r.focus
+	}
+	r.lastFocus = focused
 }
 
 func (r *reviewer) tab(gtx layout.Context, mods key.Modifiers) {

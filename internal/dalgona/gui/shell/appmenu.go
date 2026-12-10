@@ -58,9 +58,6 @@ func (s *Shell) appReason(entry int) string {
 }
 
 func (s *Shell) startRoute(endpoint client.EndpointID) Route {
-	if tv, ok := s.view.Thread(s.open); ok && tv.ActiveTurn != "" {
-		return Route{Panel: newRoute, Thread: s.open}
-	}
 	return Route{Panel: newRoute, Thread: state.ThreadKey{Endpoint: endpoint}}
 }
 

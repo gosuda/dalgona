@@ -156,3 +156,55 @@ func TestClosingAPanelWithoutItsOpenerFocusesTheComposerOrTheTranscript(t *testi
 		}
 	}
 }
+
+func TestDismissingCommandPaletteAndCommandPanelRestoresComposerFocus(t *testing.T) {
+	snap, key0 := bandSnapshot(nil, []string{"low", "medium"}, nil)
+	h, v := openBand(t, snap, image.Pt(1600, 800))
+	h.focus(v, h.composer.FocusTag())
+	if !h.focused(h.composer.FocusTag()) {
+		t.Fatal("composer did not acquire initial focus")
+	}
+	h.press(v, "K", key.ModShortcut)
+	h.frame(v)
+	if !h.shell.palette.open {
+		t.Fatal("command palette did not open on Mod+K")
+	}
+	h.press(v, key.NameEscape, 0)
+	if h.shell.palette.open {
+		t.Fatal("Escape did not close the command palette")
+	}
+	if !h.focused(h.composer.FocusTag()) {
+		t.Fatal("dismissing command palette did not restore composer focus on the dismissal frame")
+	}
+	h.shell.openPanel(Route{Panel: "model", Thread: key0}, nil)
+	h.settle(v)
+	h.click(v, "Close model")
+	if !h.woke {
+		t.Fatal("closing a modal panel opened from composer did not schedule deterministic focus restore frame")
+	}
+	h.frame(v)
+	if !h.focused(h.composer.FocusTag()) {
+		t.Fatal("dismissing a slash command panel did not restore composer focus")
+	}
+}
+
+func TestRunningPaletteCommandDoesNotStealFocusBackToComposer(t *testing.T) {
+	snap, _ := bandSnapshot(nil, []string{"low", "medium"}, nil)
+	h, v := openBand(t, snap, image.Pt(1600, 800))
+	h.focus(v, h.composer.FocusTag())
+	h.press(v, "K", key.ModShortcut)
+	h.frame(v)
+	h.click(v, "Model")
+	h.settle(v)
+	if !h.shell.panel.showing("model") {
+		t.Fatal("selecting Model from palette did not open the model panel")
+	}
+	if h.focused(h.composer.FocusTag()) {
+		t.Fatal("opening Model from palette left stale restore state that stole focus back to composer")
+	}
+	h.click(v, "Close model")
+	h.frame(v)
+	if !h.focused(h.composer.FocusTag()) {
+		t.Fatal("closing Model opened via palette did not restore composer focus")
+	}
+}

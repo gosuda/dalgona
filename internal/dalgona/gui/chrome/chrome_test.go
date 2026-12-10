@@ -6,12 +6,16 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"os"
+	"runtime"
 	"slices"
 	"testing"
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/gpu/headless"
 	"gioui.org/io/input"
+	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -606,5 +610,118 @@ func TestScrollbarScrollsOverflowListWithoutIdleFrames(t *testing.T) {
 	}
 	if list.Position.First == 0 && list.Position.Offset == 0 {
 		t.Fatalf("scrollbar drag did not advance list position: %+v", list.Position)
+	}
+}
+
+func TestInlineKeycapBorderMeetsWCAGContrast(t *testing.T) {
+	if inlineKeycapAlpha < 0xd8 {
+		t.Fatalf("inlineKeycapAlpha = 0x%x, want >= 0xd8", inlineKeycapAlpha)
+	}
+	kinds := []ButtonKind{ButtonQuiet, ButtonSecondary, ButtonPoint, ButtonDestructive, ButtonDecision}
+	threads := []string{"a", "b", "c", "d", "thread-0", "thread-1", "thread-2", "thread-3"}
+	for _, name := range allThemes {
+		p := name.Palette()
+		for _, id := range threads {
+			hue := name.Point(id)
+			for _, kind := range kinds {
+				checkInlineKeycapContrast(t, name, kind, p, hue)
+			}
+		}
+	}
+}
+
+func checkInlineKeycapContrast(t *testing.T, name theme.Name, kind ButtonKind, p theme.Palette, hue theme.Hue) {
+	t.Helper()
+	for _, hovered := range []bool{false, true} {
+		look := ResolveButtonLook(kind, false, hovered, p, hue)
+		bg := buttonGround(p.Surface, look)
+		edge := look.Ink
+		edge.A = inlineKeycapAlpha
+		blended := compositeOver(edge, bg)
+		if cr := contrastRatio(blended, bg); cr < 3.0 {
+			t.Errorf("theme %d kind %d hovered=%v: inline keycap border contrast %.2f < 3.0", name, kind, hovered, cr)
+		}
+	}
+}
+
+func configureHeadlessTestEnv(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" || os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "" {
+		return
+	}
+	if os.Getenv("EGL_PLATFORM") == "" {
+		t.Setenv("EGL_PLATFORM", "surfaceless")
+	}
+	if os.Getenv("LIBGL_ALWAYS_SOFTWARE") == "" {
+		t.Setenv("LIBGL_ALWAYS_SOFTWARE", "1")
+	}
+}
+
+func renderHeadless(t *testing.T, size image.Point, ops *op.Ops) *image.RGBA {
+	t.Helper()
+	w, err := headless.NewWindow(size.X, size.Y)
+	if err != nil {
+		t.Fatalf("headless.NewWindow: %v", err)
+	}
+	defer w.Release()
+	if err := w.Frame(ops); err != nil {
+		t.Fatalf("headless.Frame: %v", err)
+	}
+	img := image.NewRGBA(image.Rectangle{Max: size})
+	if err := w.Screenshot(img); err != nil {
+		t.Fatalf("headless.Screenshot: %v", err)
+	}
+	return img
+}
+
+func TestClickableFocusRingPaintsOutsideClipBoundary(t *testing.T) {
+	configureHeadlessTestEnv(t)
+	r := newRig(t)
+	r.size = image.Pt(180, 96)
+	p := theme.Night.Palette()
+	var click widget.Clickable
+	origin := image.Pt(24, 24)
+	radius := int(theme.RadiusControl)
+	render := func(focus bool) (*image.RGBA, layout.Dimensions) {
+		ops := new(op.Ops)
+		gtx := layout.Context{
+			Ops:         ops,
+			Now:         r.now,
+			Metric:      unit.Metric{PxPerDp: 1, PxPerSp: 1},
+			Constraints: layout.Exact(r.size),
+			Source:      r.router.Source(),
+		}
+		if focus {
+			gtx.Execute(key.FocusCmd{Tag: &click})
+		}
+		FillRect(gtx, p.Canvas, image.Rectangle{Max: r.size})
+		stack := op.Offset(origin).Push(gtx.Ops)
+		child := gtx
+		child.Constraints = layout.Constraints{Max: r.size.Sub(origin)}
+		dims := Clickable(child, &click, p.Text, radius, func(gtx layout.Context) layout.Dimensions {
+			return TextButtonFace(gtx, r.shaper, TextButton{
+				Click: &click, Label: "Save", Kind: ButtonSecondary, Still: true, Palette: p,
+			})
+		})
+		stack.Pop()
+		r.router.Frame(ops)
+		return renderHeadless(t, r.size, ops), dims
+	}
+	unfocused, dims := render(false)
+	render(true)
+	focused, _ := render(true)
+	ringOffset := int(theme.FocusOffset) + int(theme.FocusWidth)/2
+	midX := origin.X + dims.Size.X/2
+	midY := origin.Y + dims.Size.Y/2
+	probes := []image.Point{
+		{X: midX, Y: origin.Y - ringOffset},
+		{X: midX, Y: origin.Y + dims.Size.Y + ringOffset - 1},
+		{X: origin.X - ringOffset, Y: midY},
+		{X: origin.X + dims.Size.X + ringOffset - 1, Y: midY},
+	}
+	for _, pt := range probes {
+		if unfocused.RGBAAt(pt.X, pt.Y) == focused.RGBAAt(pt.X, pt.Y) {
+			t.Fatalf("focus ring pixel at %v outside button %v did not paint (got %v)", pt, image.Rectangle{Min: origin, Max: origin.Add(dims.Size)}, focused.RGBAAt(pt.X, pt.Y))
+		}
 	}
 }

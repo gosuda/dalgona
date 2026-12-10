@@ -75,7 +75,11 @@ func region(gtx layout.Context, label string, call op.CallOp, dims layout.Dimens
 }
 
 func (c control) layout(gtx layout.Context, look dockLook) layout.Dimensions {
-	return c.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	radius := c.radius
+	if radius == 0 {
+		radius = theme.RadiusControl
+	}
+	return chrome.Clickable(gtx, c.click, look.palette.Text, chrome.Dp(gtx, radius), func(gtx layout.Context) layout.Dimensions {
 		n := platform.SemanticNode{Role: platform.RoleButton, Name: c.label, Description: c.describe, Reason: c.reason, Disabled: c.reason != "", Action: "activate"}
 		n.Add(gtx.Ops)
 		dims := chrome.TextButtonFace(gtx, look.shaper, chrome.TextButton{

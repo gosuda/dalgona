@@ -926,3 +926,37 @@ func TestModalClosesQuickSelectorsAndSuppressesFloatingPopups(t *testing.T) {
 		t.Fatal("floating composer popups must not render while env.Modal is true")
 	}
 }
+
+func TestSlashNewOpensWhileTurnIsRunning(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.threads[testThreadKey].ActiveTurn = "turn-1"
+	h.typeText("/new")
+	h.press(key.NameReturn, 0)
+	if len(h.routes) != 1 || h.routes[0] != (shell.Route{Panel: "new", Thread: testThreadKey}) {
+		t.Fatalf("routes = %+v, want /new route while turn runs", h.routes)
+	}
+	if h.text() != "" {
+		t.Fatalf("opening /new mid-turn did not clear the field: %q", h.text())
+	}
+}
+
+func TestKeywordActivationDoesNotShiftDockHeight(t *testing.T) {
+	h := newHarness(t, Host{})
+	h.ax = accesstest.New()
+	h.view.openThread("")
+	h.focus()
+	h.typeText("fix the parser")
+	before := h.ax.Find(t, "Composer", platform.RoleDocument)
+	h.view.keywords[testKey] = state.DraftKeywords{
+		Text:    "fix the parser",
+		Matches: []rpc.KeywordMatch{{Word: "parser", ByteRange: rpc.ByteRange{Start: 8, End: 14}}},
+	}
+	h.frame()
+	if !h.shows("Keywords: parser") {
+		t.Fatal("draft keywords did not appear")
+	}
+	after := h.ax.Find(t, "Composer", platform.RoleDocument)
+	if before.Bounds.Dy() != after.Bounds.Dy() {
+		t.Fatalf("composer dock height shifted from %d to %d when keywords activated", before.Bounds.Dy(), after.Bounds.Dy())
+	}
+}

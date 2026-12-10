@@ -17,6 +17,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
+const breathFrameInterval = 40 * time.Millisecond
+
 func (t Tag) Layout(gtx layout.Context, env Env) layout.Dimensions {
 	return drawTag(gtx, tagDraw{shaper: env.Shaper, name: env.Theme, hue: env.Theme.Point(env.Thread.Thread), tag: t, still: env.Still, inactive: env.Inactive})
 }
@@ -79,7 +81,7 @@ func liveContent(gtx layout.Context, st chrome.TextStyle, a tagDraw) layout.Dime
 			gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(time.Second)})
 		}
 	default:
-		gtx.Execute(op.InvalidateCmd{})
+		gtx.Execute(op.InvalidateCmd{At: gtx.Now.Add(breathFrameInterval)})
 		alpha = breath(gtx.Now)
 	}
 	return row(gtx, theme.Space2,

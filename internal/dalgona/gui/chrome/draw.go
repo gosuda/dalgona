@@ -12,6 +12,7 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
@@ -91,4 +92,12 @@ func FocusRing(gtx layout.Context, c color.NRGBA, size image.Point, radius int) 
 	grow := offset + width/2
 	r := image.Rectangle{Min: image.Pt(-grow, -grow), Max: size.Add(image.Pt(grow, grow))}
 	StrokeRRect(gtx, c, r, OuterRadius(radius, grow), width)
+}
+
+func Clickable(gtx layout.Context, click *widget.Clickable, ring color.NRGBA, radius int, w layout.Widget) layout.Dimensions {
+	dims := click.Layout(gtx, w)
+	if gtx.Focused(click) {
+		FocusRing(gtx, ring, dims.Size, radius)
+	}
+	return dims
 }

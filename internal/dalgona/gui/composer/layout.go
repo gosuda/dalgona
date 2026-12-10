@@ -114,7 +114,7 @@ func (d *Dock) layout(gtx layout.Context, env frame) layout.Dimensions {
 	look := dockLook{theme: env.Theme, shaper: env.Shaper, palette: env.Theme.Palette(), point: env.Theme.Point(env.Thread.Thread), still: env.Still}
 	parts := []layout.Widget{
 		func(gtx layout.Context) layout.Dimensions { return d.composerCard(gtx, env, look) },
-		d.textPart(env, d.keywordLine(env), caption(look.palette.Dim)),
+		d.keywordPart(env, look),
 		d.textPart(env, d.help(gtx, env), caption(look.palette.Dim)),
 		d.noticePart(env, look),
 	}
@@ -256,6 +256,24 @@ func (d *Dock) part(shown bool, w layout.Widget) layout.Widget {
 		return nil
 	}
 	return w
+}
+
+func (d *Dock) keywordPart(env frame, look dockLook) layout.Widget {
+	st := caption(look.palette.Dim)
+	txt := d.keywordLine(env)
+	return func(gtx layout.Context) layout.Dimensions {
+		measure := gtx
+		measure.Constraints.Min = image.Point{}
+		_, line := chrome.Record(measure, func(gtx layout.Context) layout.Dimensions {
+			return chrome.PaintText(gtx, env.Shaper, st, "Keywords")
+		})
+		if txt == "" {
+			return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, line.Size.Y)}
+		}
+		dims := chrome.PaintText(gtx, env.Shaper, st, txt)
+		dims.Size.Y = max(dims.Size.Y, line.Size.Y)
+		return dims
+	}
 }
 
 func (d *Dock) textPart(env frame, txt string, st chrome.TextStyle) layout.Widget {

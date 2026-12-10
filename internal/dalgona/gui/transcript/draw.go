@@ -54,7 +54,7 @@ type control struct {
 }
 
 func (c control) button(gtx layout.Context, click *widget.Clickable, name string, busy bool) layout.Dimensions {
-	return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	return chrome.Clickable(gtx, click, c.palette.Text, chrome.Dp(gtx, theme.RadiusControl), func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(name).Add(gtx.Ops)
 		if busy {
@@ -86,29 +86,7 @@ func (c control) quietButton(gtx layout.Context, spec quietButtonSpec) layout.Di
 		pal.Dim, pal.Text = spec.ink, spec.ink
 	}
 	draw := func(gtx layout.Context) layout.Dimensions {
-		return spec.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			semantic.Button.Add(gtx.Ops)
-			semantic.LabelOp(semName).Add(gtx.Ops)
-			macro := op.Record(gtx.Ops)
-			dims := chrome.TextButtonFace(gtx, c.shaper, chrome.TextButton{
-				Click:    spec.click,
-				Label:    spec.label,
-				Kind:     chrome.ButtonQuiet,
-				Disabled: spec.disabled,
-				Still:    c.still || spec.hidden,
-				Palette:  pal,
-				Size:     theme.SizeCaption,
-				Height:   theme.TargetMin,
-				Radius:   theme.RadiusEdit,
-				Inline:   theme.Space2,
-			})
-			call := macro.Stop()
-			if !spec.hidden {
-				call.Add(gtx.Ops)
-			}
-			access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{Role: platform.RoleButton, Name: semName, Disabled: spec.disabled, Action: "activate"}, access.Actions{Click: spec.click})
-			return dims
-		})
+		return c.drawQuietButton(gtx, spec, semName, pal)
 	}
 	if spec.tip == nil || spec.tooltip == "" || spec.hidden {
 		return draw(gtx)
@@ -121,6 +99,36 @@ func (c control) quietButton(gtx layout.Context, spec quietButtonSpec) layout.Di
 		Above:      spec.above,
 		AlignRight: spec.alignRight,
 	}, draw)
+}
+
+func (c control) drawQuietButton(gtx layout.Context, spec quietButtonSpec, semName string, pal theme.Palette) layout.Dimensions {
+	dims := spec.click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		semantic.Button.Add(gtx.Ops)
+		semantic.LabelOp(semName).Add(gtx.Ops)
+		macro := op.Record(gtx.Ops)
+		dims := chrome.TextButtonFace(gtx, c.shaper, chrome.TextButton{
+			Click:    spec.click,
+			Label:    spec.label,
+			Kind:     chrome.ButtonQuiet,
+			Disabled: spec.disabled,
+			Still:    c.still || spec.hidden,
+			Palette:  pal,
+			Size:     theme.SizeCaption,
+			Height:   theme.TargetMin,
+			Radius:   theme.RadiusEdit,
+			Inline:   theme.Space2,
+		})
+		call := macro.Stop()
+		if !spec.hidden {
+			call.Add(gtx.Ops)
+		}
+		access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{Role: platform.RoleButton, Name: semName, Disabled: spec.disabled, Action: "activate"}, access.Actions{Click: spec.click})
+		return dims
+	})
+	if !spec.hidden && gtx.Focused(spec.click) {
+		chrome.FocusRing(gtx, pal.Text, dims.Size, chrome.Dp(gtx, theme.RadiusEdit))
+	}
+	return dims
 }
 
 func typography(scale float32) document.Typography {

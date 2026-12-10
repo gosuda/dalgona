@@ -528,7 +528,8 @@ func (s *Shell) threadRow(gtx layout.Context, f frame, r laneRow) layout.Dimensi
 	p := f.palette
 	click := s.nav.row(r.key)
 	selected := r.key == s.open
-	return click.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+	s.focus.drawn(gtx, click)
+	return chrome.Clickable(gtx, click, p.Text, chrome.Dp(gtx, theme.RadiusControl), func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
 		semantic.LabelOp(r.title).Add(gtx.Ops)
 		semantic.SelectedOp(selected).Add(gtx.Ops)
@@ -547,7 +548,6 @@ func (s *Shell) threadRow(gtx layout.Context, f frame, r laneRow) layout.Dimensi
 		if selected {
 			chrome.FillRect(gtx, p.Text, image.Rect(0, 0, chrome.Dp(gtx, theme.SelectionBarWidth), dims.Size.Y))
 		}
-		s.mark(gtx, click, p.Text, dims.Size)
 		id := platform.NodeID(access.Path("thread", string(r.key.Endpoint), r.key.Thread))
 		access.Add(gtx, image.Rectangle{Max: dims.Size}, platform.SemanticNode{ID: id, Role: platform.RoleButton, Name: r.title, Description: rowDescription(r), Action: "open", Selectable: true, Selected: selected}, access.Actions{Click: click})
 		return dims

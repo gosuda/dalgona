@@ -20,6 +20,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
@@ -130,6 +131,7 @@ type Shell struct {
 
 	dock      layout.List
 	panelBody layout.List
+	emptyMark *figure.Canvas
 	titleBtn  widget.Clickable
 	titleTip  chrome.Tooltip
 	renaming  bool
@@ -251,7 +253,7 @@ func (s *Shell) Layout(gtx layout.Context, fr Frame) bool {
 	}
 	s.drawerEscape(gtx)
 	s.overlay(gtx, f)
-	s.focus.end(gtx, s.restoreTarget())
+	s.focus.end(gtx, s.restoreTarget(), f.env.Modal)
 	s.flushAnnouncements()
 	if due := s.nextWakeup(gtx.Now); due.After(gtx.Now) {
 		gtx.Execute(op.InvalidateCmd{At: due})
@@ -500,11 +502,14 @@ func (s *Shell) transcript(gtx layout.Context, f frame) layout.Dimensions {
 		return dims
 	}
 	if s.open.Thread != "" && s.parts.Transcript != nil {
+		if !f.env.Modal {
+			s.focus.drawn(gtx, s.parts.Transcript.FocusTag())
+		}
 		dims := s.parts.Transcript.Layout(gtx, f.env)
 		dims.Size = gtx.Constraints.Constrain(dims.Size)
 		return dims
 	}
-	dims := s.workspaceText(gtx, f, workspaceNote{kicker: "NO THREAD OPEN", title: "Pick a thread or start a new one", explanation: emptyExplanation(f), actions: func(gtx layout.Context) layout.Dimensions { return s.emptyActions(gtx, f) }})
+	dims := s.workspaceText(gtx, f, workspaceNote{kicker: "NO THREAD OPEN", title: "Pick a thread or start a new one", explanation: emptyExplanation(f), showMark: true, actions: func(gtx layout.Context) layout.Dimensions { return s.emptyActions(gtx, f) }})
 	dims.Size = gtx.Constraints.Constrain(dims.Size)
 	return dims
 }
@@ -529,8 +534,11 @@ func (s *Shell) skipLink(gtx layout.Context, f frame) layout.Dimensions {
 
 type workspaceNote struct {
 	kicker, title, explanation string
+	showMark                   bool
 	actions                    layout.Widget
 }
+
+const emptyMarkSize theme.Dp = 48
 
 func (s *Shell) workspaceText(gtx layout.Context, f frame, n workspaceNote) layout.Dimensions {
 	p := f.palette
@@ -541,11 +549,27 @@ func (s *Shell) workspaceText(gtx layout.Context, f frame, n workspaceNote) layo
 	return layout.Inset{Top: logical(theme.Space8), Left: inline, Right: inline}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		gtx.Constraints.Max.X = min(gtx.Constraints.Max.X, chrome.Dp(gtx, theme.TranscriptMaxWidth))
 		gtx.Constraints.Min.X = min(gtx.Constraints.Min.X, gtx.Constraints.Max.X)
-		children := []layout.FlexChild{
+		var children []layout.FlexChild
+		if n.showMark {
+			children = append(children,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return row(gtx, theme.Space3,
+						func(gtx layout.Context) layout.Dimensions {
+							return drawMark(gtx, s.shaper, f.theme, Mark{Size: emptyMarkSize, State: CandyIntact, Status: candyWordReady}, &s.emptyMark)
+						},
+						func(gtx layout.Context) layout.Dimensions {
+							return chrome.PaintText(gtx, s.shaper, note, candyWordReady)
+						},
+					)
+				}),
+				layout.Rigid(layout.Spacer{Height: logical(theme.Space4)}.Layout),
+			)
+		}
+		children = append(children,
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.shaper, kicker, n.kicker) }),
 			layout.Rigid(layout.Spacer{Height: logical(theme.Space3)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions { return chrome.DrawText(gtx, s.shaper, heading, n.title) }),
-		}
+		)
 		if n.actions != nil {
 			children = append(children,
 				layout.Rigid(layout.Spacer{Height: logical(theme.Space4)}.Layout),
@@ -639,6 +663,9 @@ func (s *Shell) dockContent(gtx layout.Context, f frame) layout.Dimensions {
 	dockEnv.Modal = s.anyModal()
 	requestCall, request := chrome.Record(requestGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, dockEnv, s.parts.Request) })
 	composerCall, composer := chrome.Record(laneGtx, func(gtx layout.Context) layout.Dimensions { return s.layoutPart(gtx, dockEnv, s.parts.Composer) })
+	if s.parts.Composer != nil && !dockEnv.Modal {
+		s.focus.drawn(gtx, s.parts.Composer.FocusTag())
+	}
 	s.composerHeight = composer.Size.Y
 	y := padTop
 	chrome.Place(gtx, image.Pt(laneX, y), noticesCall)
@@ -666,11 +693,4 @@ func (s *Shell) control(gtx layout.Context, p theme.Palette, b button) layout.Di
 	b.still = s.still
 	s.focus.drawn(gtx, b.click)
 	return drawButton(gtx, s.shaper, p, b)
-}
-
-func (s *Shell) mark(gtx layout.Context, tag *widget.Clickable, ink color.NRGBA, size image.Point) {
-	s.focus.drawn(gtx, tag)
-	if gtx.Focused(tag) {
-		chrome.FocusRing(gtx, ink, size, chrome.Dp(gtx, theme.RadiusControl))
-	}
 }

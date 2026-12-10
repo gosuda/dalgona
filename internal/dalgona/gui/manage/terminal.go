@@ -41,7 +41,6 @@ const (
 	terminalRows   = 24
 	terminalSize   = 13
 	pasteLimit     = 1 << 20
-	scrollStep     = 3
 	terminalTarget = "the runner's interactive shell: $SHELL or /bin/sh on Unix, %ComSpec% on Windows"
 )
 
@@ -104,6 +103,7 @@ type Terminal struct {
 	painter     terminal.Painter
 	view        terminal.View
 	top         int64
+	scrollCarry float32
 	follow      bool
 	sel         *terminal.Selection
 	viewport    int
@@ -148,6 +148,7 @@ func (t *Terminal) Opened(route shell.Route) {
 	t.releaseLease()
 	t.startGen++
 	t.target, t.phase, t.openErr, t.listing, t.listErr, t.startErr, t.notice = route.Thread, grantClosed, nil, nil, nil, nil, ""
+	t.scrollCarry = 0
 	t.starting.state, t.starting.err = outcomeIdle, nil
 	t.stopping.state, t.stopping.err = outcomeIdle, nil
 	t.retried = client.Link{}
@@ -200,10 +201,21 @@ func (t *Terminal) footer(gate string) []action {
 			{click: &t.hideBtn, label: "Hide", variant: quiet},
 		}
 	}
-	if t.phase == grantOpen {
-		return []action{{click: &t.startBtn, label: "Start terminal", variant: pointed, off: gate != "" || t.starting.running()}}
+	actions := []action{{
+		click:   &t.startBtn,
+		label:   "Start terminal",
+		variant: pointed,
+		off:     gate != "" || t.phase == grantOpening || t.starting.running(),
+	}}
+	if t.phase != grantOpen {
+		actions = append(actions, action{
+			click:   &t.openBtn,
+			label:   "Browse running terminals",
+			variant: quiet,
+			off:     gate != "" || t.phase == grantOpening,
+		})
 	}
-	return []action{{click: &t.openBtn, label: "Open workspace for a terminal", variant: pointed, off: gate != "" || t.phase == grantOpening}}
+	return actions
 }
 
 func (t *Terminal) updateLaunch(gtx layout.Context, b binding, gate string) {
@@ -231,8 +243,12 @@ func (t *Terminal) launchList(gtx layout.Context, b binding) {
 }
 
 func (t *Terminal) launchStart(gtx layout.Context, b binding, gate string) {
-	if clicked(gtx, &t.startBtn, gate != "" || t.phase != grantOpen || t.starting.running() || t.session != nil) {
-		t.open(b)
+	if clicked(gtx, &t.startBtn, gate != "" || t.phase == grantOpening || t.starting.running() || t.session != nil) {
+		if t.phase == grantOpen {
+			t.open(b)
+			return
+		}
+		t.acquire(b, func() { t.open(b) })
 	}
 }
 
@@ -335,7 +351,7 @@ func (t *Terminal) started(gen uint64, id string, s *termSession, err error) {
 		})
 	}
 	t.adoptRejoin(s)
-	t.session, t.follow, t.sel, t.asked, t.stopping.state = s, true, nil, image.Point{}, outcomeIdle
+	t.session, t.follow, t.scrollCarry, t.sel, t.asked, t.stopping.state = s, true, 0, nil, image.Point{}, outcomeIdle
 	t.announce(platform.AnnounceCompletion, "Terminal attached on "+string(t.target.Endpoint))
 }
 
@@ -579,7 +595,7 @@ func (t *Terminal) launchInfo(env scene) []layout.Widget {
 func (t *Terminal) launchState(env scene) []layout.Widget {
 	switch t.phase {
 	case grantClosed:
-		return []layout.Widget{sayer(env, toneBody, "Opening the workspace asks you to allow terminal access to this thread's runner.")}
+		return []layout.Widget{sayer(env, toneBody, "Starting a terminal asks you to allow workspace terminal access for this thread's runner.")}
 	case grantOpening:
 		return []layout.Widget{sayer(env, toneDim, "Waiting for your workspace decision…")}
 	case grantFailed:
@@ -800,10 +816,11 @@ func (t *Terminal) viewportWidget(gtx layout.Context, env scene, s *termSession,
 		t.cell = image.Pt(max(1, dims.Size.X/snap.columns), max(1, dims.Size.Y/len(t.view.Lines)))
 	}
 	t.resizeTo(s, snap)
-	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	area := clip.Rect{Max: dims.Size}.Push(gtx.Ops)
 	semantic.LabelOp("Terminal " + snap.identity.TerminalID).Add(gtx.Ops)
 	event.Op(gtx.Ops, &t.viewport)
 	call.Add(gtx.Ops)
+	area.Pop()
 	env.owner.frame.Focusable(&t.viewport)
 	t.registerTerminal(gtx, s, snap.identity.TerminalID, dims.Size)
 	if gtx.Focused(&t.viewport) {
@@ -1011,13 +1028,35 @@ func (t *Terminal) selectAt(gtx layout.Context, at terminal.Point, kind pointer.
 	}
 }
 
+func (t *Terminal) scrollRowHeight() float32 {
+	if t.cell.Y > 0 {
+		return float32(t.cell.Y)
+	}
+	return float32(terminalSize)
+}
+
 func (t *Terminal) scroll(dy float32) {
-	switch {
-	case dy < 0:
-		t.top -= scrollStep
+	if dy == 0 {
+		return
+	}
+	if (dy < 0 && t.scrollCarry > 0) || (dy > 0 && t.scrollCarry < 0) {
+		t.scrollCarry = 0
+	}
+	t.scrollCarry += dy / t.scrollRowHeight()
+	steps := int64(t.scrollCarry)
+	if steps == 0 {
+		return
+	}
+	t.scrollCarry -= float32(steps)
+	t.top += steps
+	if t.session != nil {
+		first, end := t.session.history()
+		maxTop := max(first, end-int64(len(t.view.Lines)))
+		t.top = min(max(t.top, first), maxTop)
+	}
+	if steps < 0 {
 		t.follow = false
-	case dy > 0:
-		t.top += scrollStep
+	} else {
 		t.follow = t.atBottom()
 	}
 }

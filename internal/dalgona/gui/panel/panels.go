@@ -24,7 +24,7 @@ type textInputChecker interface {
 	textInputFocused(gtx layout.Context) bool
 }
 
-var refusedWhileRunning = map[string]bool{"new": true, "compact": true, "fork": true, "tree": true, "revert": true}
+var refusedWhileRunning = map[string]bool{"compact": true, "fork": true, "tree": true, "revert": true}
 
 type Panels struct {
 	frame    Frame
