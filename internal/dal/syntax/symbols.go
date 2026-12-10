@@ -83,6 +83,8 @@ func kindOf(library string) (Kind, error) {
 type outlinedSymbol struct {
 	symbol     Symbol
 	start, end int
+	startByte  uint32
+	endByte    uint32
 }
 
 type treeOutline struct {
@@ -179,8 +181,10 @@ func appendKept(out *[]outlinedSymbol, s gotreesitter.OutlineSymbol, depth int, 
 			End:   lastLine(s.Range),
 			Depth: depth,
 		},
-		start: int(s.Range.StartByte),
-		end:   int(s.Range.EndByte),
+		start:     int(s.Range.StartByte),
+		end:       int(s.Range.EndByte),
+		startByte: s.Range.StartByte,
+		endByte:   s.Range.EndByte,
 	})
 	if !containerKinds[kind] {
 		return checkKinds(s.Children)
