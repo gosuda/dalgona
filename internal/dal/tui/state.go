@@ -131,6 +131,12 @@ type threadInfo struct {
 	usage           rpc.ThreadTokenUsage
 	levels          map[string][]string
 	inputModalities map[string][]string
+	candy           candyState
+	candyFails      int
+	candyLastTurn   string
+	turnHasVerify   bool
+	turnFailed      bool
+	compacted       bool
 }
 
 type liveState struct {
@@ -190,24 +196,33 @@ type screenState struct {
 }
 
 type outState struct {
-	markdown map[mdKey]*glamour.TermRenderer
-	printed  map[string]struct{}
-	entries  []entry
-	pending  []string
-	printing bool
-	frozen   tea.View
-	geometry frameGeometry
-	started  bool
-	settling bool
-	settleN  int
-	anchor   *dockAnchor
-	seq      int
-	loads    int
-	draw     drawFunc
-	diagrams *diagram.Renderer
-	kittyIDs []uint32
-	held     []heldCommit
-	launch   []tea.Cmd
+	markdown      map[mdKey]*glamour.TermRenderer
+	printed       map[string]struct{}
+	entries       []entry
+	pending       []string
+	printing      bool
+	frozen        tea.View
+	geometry      frameGeometry
+	started       bool
+	settling      bool
+	settleN       int
+	anchor        *dockAnchor
+	seq           int
+	loads         int
+	draw          drawFunc
+	diagrams      *diagram.Renderer
+	kittyIDs      []uint32
+	kittyGen      uint64
+	kittyUploaded map[kittyUploadKey]struct{}
+	markEmitted   markEmitKey
+	markEpoch     uint64
+	held          []heldCommit
+	launch        []tea.Cmd
+}
+
+type kittyUploadKey struct {
+	id  uint32
+	gen uint64
 }
 
 type notificationMsg struct {

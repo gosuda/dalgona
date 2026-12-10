@@ -46,7 +46,7 @@ func TestHelpStatusLegendPerShownItem(t *testing.T) {
 		m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyPgDown})
 	}
 	view := m.View().Content
-	assertContains(t, view, "Status", "model gpt-test", "effort high", "approval auto", "sandbox workspace-write", "queue 2", "context 25%", "mark dalgona")
+	assertContains(t, view, "Status", "model gpt-test", "effort high", "approval auto", "sandbox workspace-write", "queue 2", "status Ready", "context 25%", "mark dalgona")
 	if strings.Contains(view, "folder") {
 		t.Fatalf("hidden folder item has a legend line:\n%s", view)
 	}
@@ -55,8 +55,8 @@ func TestHelpStatusLegendPerShownItem(t *testing.T) {
 	if start < 0 {
 		t.Fatalf("help body has no Status header:\n%s", strings.Join(body, "\n"))
 	}
-	if got := len(body) - start - 1; got != 7 {
-		t.Fatalf("status legend has %d lines, want 7:\n%s", got, strings.Join(body[start+1:], "\n"))
+	if got := len(body) - start - 1; got != 8 {
+		t.Fatalf("status legend has %d lines, want 8:\n%s", got, strings.Join(body[start+1:], "\n"))
 	}
 }
 

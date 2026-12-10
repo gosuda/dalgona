@@ -147,3 +147,35 @@ func TestDockOutputRecoversAfterBadMarker(t *testing.T) {
 		t.Fatalf("wire = %q, want plainframetail", wire.String())
 	}
 }
+
+type chunkRecorder struct {
+	chunks []int
+	buf    bytes.Buffer
+}
+
+func (r *chunkRecorder) Write(p []byte) (int, error) {
+	r.chunks = append(r.chunks, len(p))
+	return r.buf.Write(p)
+}
+
+func TestDockOutputChunksAt16KiBUnderTMUX(t *testing.T) {
+	t.Parallel()
+	rec := new(chunkRecorder)
+	written := make(chan dockWrittenMsg, 1)
+	output := newDockOutputWithLimit(rec, nil, func(msg dockWrittenMsg) { written <- msg }, tmuxWriteChunk)
+	body := bytes.Repeat([]byte("A"), 40<<10)
+	payload := append(append([]byte(nil), body...), dockWriteMarker(3)...)
+	n, err := output.Write(payload)
+	if err != nil || n != len(payload) {
+		t.Fatalf("Write = (%d, %v), want (%d, nil)", n, err, len(payload))
+	}
+	if msg := <-written; msg.revision != 3 {
+		t.Fatalf("receipt = %v, want revision 3", msg)
+	}
+	if !bytes.Equal(rec.buf.Bytes(), body) {
+		t.Fatalf("output len = %d, want %d", rec.buf.Len(), len(body))
+	}
+	if len(rec.chunks) != 3 || rec.chunks[0] != tmuxWriteChunk || rec.chunks[1] != tmuxWriteChunk || rec.chunks[2] != 8<<10 {
+		t.Fatalf("tmux chunks = %v, want [16384 16384 8192]", rec.chunks)
+	}
+}

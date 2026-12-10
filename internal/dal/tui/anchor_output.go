@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"sync"
 
@@ -17,6 +18,8 @@ const dockQueryMarker = dockMarkerPrefix + "query\x00"
 
 const dockQueryColumn = 17
 
+const tmuxWriteChunk = 16 << 10
+
 var dockQuery = ansi.SaveCursor + ansi.CursorHorizontalAbsolute(dockQueryColumn) + ansi.RequestCursorPositionReport + ansi.RestoreCursor
 
 type dockWrittenMsg struct {
@@ -24,12 +27,13 @@ type dockWrittenMsg struct {
 }
 
 type dockOutput struct {
-	writer  io.Writer
-	written func(dockWrittenMsg)
-	mu      sync.Mutex
-	marker  [64]byte
-	markerN int
-	queries bool
+	writer     io.Writer
+	written    func(dockWrittenMsg)
+	mu         sync.Mutex
+	marker     [64]byte
+	markerN    int
+	queries    bool
+	chunkLimit int
 }
 
 type terminalDockOutput struct {
@@ -41,8 +45,19 @@ func (output terminalDockOutput) Write(p []byte) (int, error) {
 	return output.dock.Write(p)
 }
 
+func tmuxChunkLimit() int {
+	if os.Getenv("TMUX") != "" {
+		return tmuxWriteChunk
+	}
+	return 0
+}
+
 func newDockOutput(writer io.Writer, input io.Reader, written func(dockWrittenMsg)) io.Writer {
-	output := &dockOutput{writer: writer, written: written, queries: input != nil}
+	return newDockOutputWithLimit(writer, input, written, tmuxChunkLimit())
+}
+
+func newDockOutputWithLimit(writer io.Writer, input io.Reader, written func(dockWrittenMsg), chunkLimit int) io.Writer {
+	output := &dockOutput{writer: writer, written: written, queries: input != nil, chunkLimit: chunkLimit}
 	if terminal, ok := writer.(term.File); ok {
 		return terminalDockOutput{File: terminal, dock: output}
 	}
@@ -92,13 +107,20 @@ func (output *dockOutput) write(p []byte) (consumed int, revision uint64, err er
 
 func (output *dockOutput) writeSegment(p []byte, consumed int) (int, error) {
 	segment, _, _ := bytes.Cut(p[consumed:], []byte{0})
-	n, writeErr := output.writer.Write(segment)
-	consumed += n
-	if writeErr != nil {
-		return consumed, writeErr
-	}
-	if n != len(segment) {
-		return consumed, io.ErrShortWrite
+	for len(segment) > 0 {
+		chunk := segment
+		if output.chunkLimit > 0 && len(chunk) > output.chunkLimit {
+			chunk = chunk[:output.chunkLimit]
+		}
+		n, writeErr := output.writer.Write(chunk)
+		consumed += n
+		if writeErr != nil {
+			return consumed, writeErr
+		}
+		if n != len(chunk) {
+			return consumed, io.ErrShortWrite
+		}
+		segment = segment[n:]
 	}
 	return consumed, nil
 }

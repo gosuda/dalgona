@@ -256,6 +256,7 @@ func (m *model) sendPrompt(text string, items []rpc.InputItem) tea.Cmd {
 	}
 	m.acceptComposer()
 	m.input.history.add(text, "")
+	m.resetCandyTurn()
 	m.setState(stateRunning)
 	m.thread.turnStartedAt = m.now()
 	m.thread.turnSent = true
@@ -390,6 +391,7 @@ func (m *model) startQueuedFollowup() tea.Cmd {
 	m.queue = m.queue[1:]
 	m.input.history.add(next.text, "")
 	m.syncQueue()
+	m.resetCandyTurn()
 	m.setState(stateRunning)
 	m.thread.turnStartedAt = m.now()
 	m.thread.turnSent = true
@@ -1098,6 +1100,8 @@ func (m *model) applyShell(msg shellResultMsg) {
 	status := "completed"
 	if exit != 0 {
 		status = "failed"
+	} else {
+		m.thread.candyFails = 0
 	}
 	item := rpc.Item{Type: "commandExecution", Command: command, Status: status, Output: output, ExitCode: &exit, DurationMs: &ms}
 	r := m.commandRow(item, m.screen.level())

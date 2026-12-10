@@ -424,3 +424,51 @@ func TestReviewRowsFitTheScreenWidthMethod(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewStaysPinnedByEntryKeyAcrossEvictions(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(new(fakeCaller), Options{})
+	m = rawUpdate(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	for i := range maxReviewEntries {
+		m.commit(fmt.Sprintf("item:%04d", i), []string{fmt.Sprintf("body-%04d", i)})
+	}
+	m = settleFrames(m)
+	m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
+	m.setReviewEntry(500)
+	if m.review.entryKey != "item:0500" || !strings.Contains(m.reviewView(), "body-0500") {
+		t.Fatalf("initial entryKey=%q view=%q", m.review.entryKey, m.reviewView())
+	}
+	for i := maxReviewEntries; i < maxReviewEntries+25; i++ {
+		m.commit(fmt.Sprintf("item:%04d", i), []string{fmt.Sprintf("body-%04d", i)})
+	}
+	m.fitReview()
+	if m.review.entryKey != "item:0500" || m.review.index != 475 {
+		t.Fatalf("after eviction shift: entryKey=%q index=%d, want item:0500 at index 475", m.review.entryKey, m.review.index)
+	}
+	if !strings.Contains(m.reviewView(), "body-0500") {
+		t.Fatalf("review drifted to another entry:\n%s", m.reviewView())
+	}
+}
+
+func TestReviewWrapCacheEvictsFIFOWithoutClearingVisibleLines(t *testing.T) {
+	t.Parallel()
+	m := reviewModel(t, 40, reviewWrapLines+40)
+	m = rawUpdate(t, m, press('o', tea.ModCtrl, ""))
+	r := m.review
+	for i := range reviewWrapLines + 5 {
+		_ = r.rowsAt(&m.screen, i)
+	}
+	if len(r.wrapped) != reviewWrapLines || len(r.wrapOrder) != reviewWrapLines {
+		t.Fatalf("wrap cache size = (%d, %d), want %d", len(r.wrapped), len(r.wrapOrder), reviewWrapLines)
+	}
+	for evicted := range 5 {
+		if _, ok := r.wrapped[evicted]; ok {
+			t.Fatalf("oldest line %d was not evicted by FIFO", evicted)
+		}
+	}
+	for kept := 5; kept < reviewWrapLines+5; kept++ {
+		if _, ok := r.wrapped[kept]; !ok {
+			t.Fatalf("recent line %d was dropped from FIFO wrap cache", kept)
+		}
+	}
+}

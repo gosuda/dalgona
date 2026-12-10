@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/cvt"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func anchorTestModel() model {
@@ -337,5 +338,19 @@ func TestDockWaitsLastOneSecond(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestRelocateDockWrapsSyncUpdateAndAutoWrapGuards(t *testing.T) {
+	t.Parallel()
+	pos := dockPosition{geometry: frameGeometry{rows: 3}, column: 2, row: 1}
+	got := relocateDock("row1\nrow2\nrow3", pos, 4)
+	wantHead := ansi.SetModeSynchronizedOutput + ansi.ResetModeAutoWrap
+	wantTail := ansi.SetModeAutoWrap + ansi.ResetModeSynchronizedOutput
+	if !strings.HasPrefix(got, wantHead) {
+		t.Fatalf("relocateDock head = %q, want %q", got[:min(len(got), 24)], wantHead)
+	}
+	if !strings.HasSuffix(got, wantTail) {
+		t.Fatalf("relocateDock tail = %q, want %q", got[max(0, len(got)-24):], wantTail)
 	}
 }

@@ -40,6 +40,7 @@ func CacheKey(req Request) [32]byte {
 	writeHashInt(h, req.MaxCols)
 	writeHashInt(h, req.MaxRows)
 	writeHashBool(h, req.Dark)
+	writeHashString(h, req.Palette)
 	writeHashString(h, string(req.Proto))
 	writeHashBool(h, req.WantImage)
 	var sum [32]byte

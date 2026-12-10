@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 func markModel(proto string, width, height int) model {
@@ -254,5 +256,66 @@ func TestMarkCacheStaysBounded(t *testing.T) {
 		if entries == 0 || entries > markCacheLimit {
 			t.Fatalf("the mark cache holds %d entries after the mark of width %d, want 1 to %d", entries, width, markCacheLimit)
 		}
+	}
+}
+
+func TestMarkOverlayOutOfBandZeroFPSAndThreeCandyStates(t *testing.T) {
+	t.Parallel()
+	for _, proto := range []string{"kitty", "iterm"} {
+		t.Run(proto, func(t *testing.T) {
+			t.Parallel()
+			checkMarkOverlayLifecycle(t, proto)
+		})
+	}
+}
+
+func checkMarkOverlayLifecycle(t *testing.T, proto string) {
+	t.Helper()
+	m := markModel(proto, 80, 24)
+	m.out.started = true
+	if content := m.View().Content; strings.Contains(content, "\x1b_G") || strings.Contains(content, "\x1b]1337;") {
+		t.Fatalf("%s brand mark leaked into View().Content", proto)
+	}
+	first := mustTakeRawMark(t, &m, proto+" initial")
+	if m.takeMarkOverlay() != nil {
+		t.Fatalf("%s idle takeMarkOverlay re-emitted mark instead of 0 FPS", proto)
+	}
+	m.thread.candyFails = candyFailLimit
+	cracked := mustTakeRawMark(t, &m, proto+" hairline-crack")
+	if first == cracked {
+		t.Fatalf("%s hairline-crack mark payload matched intact payload", proto)
+	}
+	m.thread.candyFails = 0
+	m.thread.candy = candyStampedClean
+	stamped := mustTakeRawMark(t, &m, proto+" stamped-clean")
+	if stamped == first || stamped == cracked {
+		t.Fatalf("%s stamped-clean mark payload collided with intact or hairline-crack", proto)
+	}
+	if m.takeMarkOverlay() != nil {
+		t.Fatalf("%s steady stamped-clean state re-emitted mark", proto)
+	}
+}
+
+func mustTakeRawMark(t *testing.T, m *model, label string) any {
+	t.Helper()
+	cmd := m.takeMarkOverlay()
+	if cmd == nil {
+		t.Fatalf("%s emitted no tea.Raw mark", label)
+	}
+	raw, ok := cmd().(tea.RawMsg)
+	if !ok {
+		t.Fatalf("%s returned %T, want tea.RawMsg", label, cmd())
+	}
+	return raw.Msg
+}
+
+func TestDalRetainsSingleBrandMarkAcrossCandyStates(t *testing.T) {
+	t.Parallel()
+	th := newTheme(themeNight, true)
+	intact := brandCandyPNG("dal", candyIntact, th)
+	cracked := brandCandyPNG("dal", candyHairlineCrack, th)
+	stamped := brandCandyPNG("dal", candyStampedClean, th)
+	if !bytes.Equal(intact, cracked) || !bytes.Equal(intact, stamped) {
+		t.Fatal("dal brand mark changed across dalgona candy states")
 	}
 }

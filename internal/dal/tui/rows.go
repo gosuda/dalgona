@@ -322,6 +322,10 @@ func (m *model) settle() tea.Cmd {
 	anchor.yielded = m.yieldsDock(geometry)
 	anchor.needed = anchor.needed || !anchor.yielded
 	m.out.geometry = geometry
+	return m.armSettle()
+}
+
+func (m *model) armSettle() tea.Cmd {
 	m.out.settling = true
 	m.out.settleN++
 	n := m.out.settleN

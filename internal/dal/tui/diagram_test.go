@@ -240,13 +240,31 @@ func TestReviewCyclesDiagramModesKittyWithoutLayoutChurn(t *testing.T) {
 	boxRows := lineCount(boxView)
 	requireReviewMode(t, boxView, boxRows, "· box", "m mode")
 
-	m = rawUpdate(t, m, press('m', 0, "m"))
+	var cmd tea.Cmd
+	m, cmd = updateWithCommand(t, m, press('m', 0, "m"))
 	imgView := m.View().Content
 	if lineCount(imgView) != boxRows {
 		t.Fatalf("image mode changed row count from %d to %d", boxRows, lineCount(imgView))
 	}
-	if !strings.Contains(imgView, "a=T,U=1,f=100,q=2,i=10000") || !strings.ContainsRune(imgView, kitty.Placeholder) {
-		t.Fatalf("kitty image mode missing U=1 upload or placeholders:\n%q", imgView[:min(len(imgView), 200)])
+	if strings.Contains(imgView, "\x1b_G") {
+		t.Fatalf("kitty upload leaked into View().Content:\n%q", imgView[:min(len(imgView), 200)])
+	}
+	if !strings.ContainsRune(imgView, kitty.Placeholder) {
+		t.Fatalf("kitty image mode missing placeholders:\n%q", imgView[:min(len(imgView), 200)])
+	}
+	if count := kittyRawUploads(commandMsgs(cmd), "a=T,U=1,f=100,q=2,i=10000"); count != 1 {
+		t.Fatalf("first image mode emitted %d kitty tea.Raw uploads, want 1", count)
+	}
+	for _, msg := range []tea.Msg{
+		press('j', 0, "j"),
+		press('k', 0, "k"),
+		tea.MouseWheelMsg{Button: tea.MouseWheelDown},
+		tea.MouseWheelMsg{Button: tea.MouseWheelUp},
+	} {
+		m, cmd = updateWithCommand(t, m, msg)
+		if count := kittyRawUploads(commandMsgs(cmd), "a=T,U=1"); count != 0 {
+			t.Fatalf("scroll %T re-emitted %d kitty uploads, want 0", msg, count)
+		}
 	}
 
 	m = rawUpdate(t, m, press('m', 0, "m"))
@@ -255,8 +273,50 @@ func TestReviewCyclesDiagramModesKittyWithoutLayoutChurn(t *testing.T) {
 	m = rawUpdate(t, m, press('m', 0, "m"))
 	requireReviewMode(t, m.View().Content, boxRows, "· box")
 
+	m, cmd = updateWithCommand(t, m, press('m', 0, "m"))
+	if count := kittyRawUploads(commandMsgs(cmd), "a=T,U=1"); count != 0 {
+		t.Fatalf("re-entering same kitty image gen emitted %d uploads, want 0", count)
+	}
+
 	m.quit()
 	checkQuitEmitsKittyTeardown(t, &m)
+}
+
+func kittyRawUploads(msgs []tea.Msg, needle string) int {
+	n := 0
+	for _, msg := range msgs {
+		if raw, ok := msg.(tea.RawMsg); ok && strings.Contains(fmt.Sprint(raw.Msg), needle) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestDiagramRequestPassesConcreteDesignPalette(t *testing.T) {
+	t.Parallel()
+	b := block{text: "a -> b\n", diagram: "d2"}
+	for _, tc := range []struct {
+		setting string
+		dark    bool
+		want    string
+	}{
+		{"night", true, "night"},
+		{"soft-night", true, "soft-night"},
+		{"day", false, "day"},
+		{"soft-day", false, "soft-day"},
+		{"auto-soft", true, "soft-night"},
+		{"auto-soft", false, "soft-day"},
+	} {
+		m := newTestModel(nil, Options{})
+		m.screen.themeSetting = tc.setting
+		m.screen.dark = tc.dark
+		m.screen.hasDark = true
+		m.screen.setTheme()
+		req := m.diagramRequest(b)
+		if req.Palette != tc.want {
+			t.Errorf("setting %q dark=%v: Palette = %q, want %q", tc.setting, tc.dark, req.Palette, tc.want)
+		}
+	}
 }
 
 func checkQuitEmitsKittyTeardown(t *testing.T, m *model) {

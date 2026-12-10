@@ -21,9 +21,10 @@ func (m *model) dock() ([]string, int, int) {
 		return nil, 0, 0
 	}
 	panel := m.panelLines()
-	editorLimit := min(composerMaxRows, max(1, m.screen.height-3))
-	rows, row, col := m.inputRows(m.screen.width, editorLimit)
 	budget := m.screen.height - 1
+	editorLimit := min(composerMaxRows, max(1, m.screen.height-3))
+	popupLimit := min(editorLimit, max(1, budget-len(panel)))
+	rows, row, col := m.inputRows(m.screen.width, editorLimit, popupLimit)
 	showHairline, showBand, showLive := m.planDockBands(len(rows), len(panel), budget)
 	lines := make([]string, 0, dockLineTotal(len(rows), len(panel), showHairline, showBand, showLive))
 	if showHairline {
@@ -78,13 +79,13 @@ func (m *model) panelOpen() bool {
 	return m.machines != nil || len(m.approvals) > 0 || m.confirm != nil || m.list != nil || m.settings != nil || m.login != nil || m.help != nil
 }
 
-func (m *model) inputRows(width, limit int) ([]string, int, int) {
+func (m *model) inputRows(width, limit, popupLimit int) ([]string, int, int) {
 	if m.machines != nil {
 		text, cursor := m.machineInput(width)
 		return []string{text}, 0, cursor
 	}
 	if m.popupShown() {
-		return m.editorRows(width, 1)
+		return m.editorRows(width, popupLimit)
 	}
 	if !m.panelOpen() {
 		return m.editorRows(width, limit)

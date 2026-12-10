@@ -618,3 +618,26 @@ func TestFileCompletionInsertsThePathScalarsUnchanged(t *testing.T) {
 		t.Fatalf("enter gave %q, want %q", got, "@"+path+" ")
 	}
 }
+
+func TestMultilineComposerPreservedWhenPopupsOpen(t *testing.T) {
+	t.Parallel()
+	caller := &fileSearchCaller{hits: []fileHit{{Path: "pkg/model.go"}}}
+	m := newTestModel(caller, Options{Cwd: "/work"})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = typeKeys(t, m, "first line")
+	m, _ = drive(t, m, press('j', tea.ModCtrl, ""))
+	m = typeKeys(t, m, "second line")
+	m, _ = drive(t, m, press('j', tea.ModCtrl, ""))
+	m, cmd := typeCommand(t, m, "@mod")
+	m = runFileSearch(t, m, cmd)
+	if !m.popupShown() {
+		t.Fatal("file popup did not open on multiline draft")
+	}
+	dock := dockText(m)
+	for _, want := range []string{"first line", "second line", "@mod", "pkg/model.go"} {
+		if !strings.Contains(dock, want) {
+			t.Fatalf("multiline composer collapsed with popup open, missing %q:\n%s", want, dock)
+		}
+	}
+	assertFrame(t, m.dockLines(), 80, 24)
+}

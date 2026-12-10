@@ -346,3 +346,134 @@ func TestSourceLimitAndUnsupportedKind(t *testing.T) {
 		t.Fatalf("rejected requests invoked worker %d times", runs.Load())
 	}
 }
+
+func TestFitImageGridUsesHiDPI20x40Geometry(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name             string
+		w, h             float64
+		maxCols, maxRows int
+		wantCols         int
+		wantRows         int
+		wantPxW          int
+		wantPxH          int
+	}{
+		{"small", 120, 60, 80, 24, 12, 3, 240, 120},
+		{"medium", 400, 200, 80, 24, 40, 10, 800, 400},
+		{"wide-clamped", 1600, 800, 80, 24, 80, 20, 1600, 800},
+		{"tight", 400, 200, 20, 10, 20, 5, 400, 200},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cols, rows, scale := fitImageGrid(tc.w, tc.h, tc.maxCols, tc.maxRows)
+			if cols != tc.wantCols || rows != tc.wantRows {
+				t.Fatalf("fitImageGrid(%v,%v) grid = %dx%d, want %dx%d", tc.w, tc.h, cols, rows, tc.wantCols, tc.wantRows)
+			}
+			gotW, gotH := int(tc.w*float64(scale)), int(tc.h*float64(scale))
+			if gotW != tc.wantPxW || gotH != tc.wantPxH {
+				t.Fatalf("fitImageGrid(%v,%v) pixels = %dx%d (scale=%v), want %dx%d (20x40 per cell)", tc.w, tc.h, gotW, gotH, scale, tc.wantPxW, tc.wantPxH)
+			}
+		})
+	}
+	assertRasterized20x40SVG(t)
+}
+
+func assertRasterized20x40SVG(t *testing.T) {
+	t.Helper()
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"><rect width="120" height="60" fill="#18191b"/></svg>`
+	img, err := rasterizeSVG([]byte(svg), 0, 80, 24)
+	if err != nil {
+		t.Fatalf("rasterizeSVG: %v", err)
+	}
+	cfg, err := png.DecodeConfig(bytes.NewReader(img.png))
+	if err != nil {
+		t.Fatalf("png.DecodeConfig: %v", err)
+	}
+	if cfg.Width != 240 || cfg.Height != 120 || img.cols != 12 || img.rows != 3 {
+		t.Fatalf("rasterized 120x60 SVG = %dx%d over %dx%d cells, want 240x120 over 12x3 cells", cfg.Width, cfg.Height, img.cols, img.rows)
+	}
+}
+
+type paletteExpectation struct {
+	name     string
+	expected []string
+}
+
+func TestDiagramsUseAllFourDesignPalettesWithoutPurple(t *testing.T) {
+	t.Parallel()
+	palettes := []paletteExpectation{
+		{PaletteNight, []string{"#111113", "#18191b", "#cecdc3", "#da702c"}},
+		{PaletteSoftNight, []string{"#212225", "#272a2d", "#cecdc3", "#ec8b49"}},
+		{PaletteDay, []string{"#fffcf0", "#e6e4d9", "#100f0f", "#71320d"}},
+		{PaletteSoftDay, []string{"#e6e4d9", "#fffcf0", "#100f0f", "#71320d"}},
+	}
+	kinds := []struct {
+		kind   Kind
+		source string
+	}{
+		{KindMermaid, "graph LR\n  A[Alpha] --> B[Beta]\n"},
+		{KindD2, "a: Alpha -> b: Beta\n"},
+	}
+	for _, kind := range kinds {
+		for _, pal := range palettes {
+			t.Run(string(kind.kind)+"/"+pal.name, func(t *testing.T) {
+				t.Parallel()
+				checkDiagramPalette(t, kind.kind, kind.source, pal)
+			})
+		}
+	}
+}
+
+func checkDiagramPalette(t *testing.T, kind Kind, source string, pal paletteExpectation) {
+	t.Helper()
+	forbidden := []string{"#cba6f7", "#1e1e2e", "#313244", "#ececff", "#9370db", "#2b2b40", "#1f2020"}
+	req := Request{Kind: kind, Source: source, MaxCols: 80, MaxRows: 24, Palette: pal.name}
+	svg, profile, err := renderDiagramSVG(context.Background(), req, nil)
+	if err != nil {
+		t.Fatalf("renderDiagramSVG: %v", err)
+	}
+	assertPaletteSVGColors(t, string(kind)+"/"+pal.name, strings.ToLower(string(svg)), pal.expected, forbidden)
+	img, err := rasterizeSVG(svg, profile, req.MaxCols, req.MaxRows)
+	if err != nil {
+		t.Fatalf("rasterizeSVG: %v", err)
+	}
+	if cfg, err := png.DecodeConfig(bytes.NewReader(img.png)); err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		t.Fatalf("invalid PNG %+v err=%v", cfg, err)
+	}
+}
+
+func assertPaletteSVGColors(t *testing.T, label, lower string, expected, forbidden []string) {
+	t.Helper()
+	for _, want := range expected {
+		if !strings.Contains(lower, want) {
+			t.Fatalf("%s SVG missing design hex %s", label, want)
+		}
+	}
+	for _, bad := range forbidden {
+		if strings.Contains(lower, bad) {
+			t.Fatalf("%s SVG contains forbidden purple/mauve hex %s", label, bad)
+		}
+	}
+}
+
+func TestPaletteCacheKeyAndWireRoundTrip(t *testing.T) {
+	t.Parallel()
+	keys := make(map[[32]byte]string, 4)
+	for _, pal := range []string{PaletteNight, PaletteSoftNight, PaletteDay, PaletteSoftDay} {
+		req := Request{Kind: KindD2, Source: "a -> b", Palette: pal}
+		key := CacheKey(req)
+		if prev, dup := keys[key]; dup {
+			t.Fatalf("palette %q shares cache key with %q", pal, prev)
+		}
+		keys[key] = pal
+		encoded, err := encodeWireRequest(wireRequest{Kind: string(req.Kind), Source: req.Source, Palette: pal})
+		if err != nil {
+			t.Fatalf("encodeWireRequest(%s): %v", pal, err)
+		}
+		decoded, err := decodeWireRequest(encoded)
+		if err != nil || decoded.Palette != pal {
+			t.Fatalf("decodeWireRequest(%s) = %q, err=%v", pal, decoded.Palette, err)
+		}
+	}
+}

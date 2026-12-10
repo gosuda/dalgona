@@ -289,13 +289,17 @@ func (m *model) shownPanel() (panelKind, bool) {
 	return 0, false
 }
 
-func (s *viewSession) composerRows(open bool) int {
-	if open {
+func (s *viewSession) composerRows(panelLen int) int {
+	m := &s.m
+	if m.panelOpen() {
 		return 1
 	}
-	m := &s.m
 	wrapped, _, _ := m.input.composer.layout(&m.screen, m.screen.width, nil, m.screen.dockTheme())
-	return min(len(wrapped), composerMaxRows, max(1, m.screen.height-3))
+	limit := min(composerMaxRows, max(1, m.screen.height-3))
+	if m.popupShown() {
+		limit = min(limit, max(1, m.screen.height-1-panelLen))
+	}
+	return min(len(wrapped), limit)
 }
 
 func (s *viewSession) assertDock(msg tea.Msg, view tea.View) {
@@ -311,7 +315,7 @@ func (s *viewSession) assertDock(msg tea.Msg, view tea.View) {
 	if open && len(panel) != panelRows(kind, m.screen.height) {
 		fail("panel %d has %d rows, want %d", kind, len(panel), panelRows(kind, m.screen.height))
 	}
-	composer := s.composerRows(open)
+	composer := s.composerRows(len(panel))
 	bands := []string{m.liveRow(), m.screen.fit(m.bandRow(), terminalWidth(m.screen.width))}
 	budget := m.screen.height - 1
 	hairline := 0
@@ -332,13 +336,13 @@ func (s *viewSession) assertDock(msg tea.Msg, view tea.View) {
 }
 
 func (s *viewSession) assertDockCaret(fail func(string, ...any), cursor *tea.Cursor, hairline, composer int) {
-	if cursor == nil {
+	if s.m.caretLanding() {
+		if cursor != nil {
+			fail("landing caret visible at %d,%d, want hidden", cursor.X, cursor.Y)
+		}
 		return
 	}
-	if s.m.caretLanding() {
-		if cursor.X != 0 || cursor.Y != 0 {
-			fail("landing caret at %d,%d, want 0,0", cursor.X, cursor.Y)
-		}
+	if cursor == nil {
 		return
 	}
 	if !s.caretInside(cursor.X, cursor.Y, hairline, composer) {

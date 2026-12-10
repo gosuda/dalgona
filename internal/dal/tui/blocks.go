@@ -15,6 +15,7 @@ const (
 	fenceNone fenceMark = iota
 	fenceOpen
 	fenceClose
+	fenceBlock
 )
 
 type block struct {
@@ -79,9 +80,7 @@ func (s *blockSplitter) Close() []block {
 		s.rest = nil
 	}
 	if s.fenceBuf != nil {
-		for i, text := range s.fenceBuf {
-			final = append(final, block{text: text, code: true, fence: fenceOf(i == 0, fenceOpen)})
-		}
+		final = append(final, block{text: strings.Join(s.fenceBuf, "\n"), code: true, fence: fenceOpen})
 		s.fenceBuf = nil
 		s.fence = ""
 		s.fenceLang = ""
@@ -92,6 +91,9 @@ func (s *blockSplitter) Close() []block {
 func (s *blockSplitter) tail() string {
 	if len(s.rest) > 0 {
 		return capTailBytes(s.rest)
+	}
+	if len(s.fenceBuf) > 0 && s.fenceLang == "" {
+		return capTailString(s.fenceBuf[len(s.fenceBuf)-1])
 	}
 	if len(s.open) > 0 {
 		return capTailString(s.open[len(s.open)-1])
@@ -133,42 +135,33 @@ func (s *blockSplitter) line(text string) []block {
 	}
 	if marker, ok := fenceOpener(text); ok {
 		s.fence = marker
+		s.fenceBuf = []string{text}
 		lang := strings.Fields(strings.TrimSpace(text[strings.Index(text, marker)+len(marker):]))
 		if len(lang) > 0 && isDiagramLang(lang[0]) {
 			s.fenceLang = strings.ToLower(lang[0])
-			s.fenceBuf = []string{text}
-			return s.flush()
 		}
-		return append(s.flush(), block{text: text, code: true, fence: fenceOpen})
+		return s.flush()
 	}
 	return s.join(text)
 }
 
 func (s *blockSplitter) fenceLine(text string) []block {
 	closing := closesFence(text, s.fence)
-	if s.fenceBuf != nil {
-		s.fenceBuf = append(s.fenceBuf, text)
-		if !closing {
-			return nil
-		}
+	s.fenceBuf = append(s.fenceBuf, text)
+	if !closing {
+		return nil
+	}
+	var out block
+	if s.fenceLang != "" {
 		source := strings.Join(s.fenceBuf[1:len(s.fenceBuf)-1], "\n")
-		out := block{text: source, code: true, diagram: s.fenceLang}
-		s.fence = ""
-		s.fenceLang = ""
-		s.fenceBuf = nil
-		return []block{out}
+		out = block{text: source, code: true, diagram: s.fenceLang}
+	} else {
+		out = block{text: strings.Join(s.fenceBuf, "\n"), code: true, fence: fenceBlock}
 	}
-	if closing {
-		s.fence = ""
-	}
-	return []block{{text: text, code: true, fence: fenceOf(closing, fenceClose)}}
-}
-
-func fenceOf(is bool, mark fenceMark) fenceMark {
-	if is {
-		return mark
-	}
-	return fenceNone
+	s.fence = ""
+	s.fenceLang = ""
+	s.fenceBuf = nil
+	return []block{out}
 }
 
 func (s *blockSplitter) blank() []block {
