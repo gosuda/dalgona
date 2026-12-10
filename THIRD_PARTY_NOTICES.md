@@ -296,10 +296,10 @@ FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ## svelte runtime (MIT)
 
-The embedded web build ships the `svelte` 5.58.0 runtime. Its licence text follows.
+The embedded web build ships the `svelte` 5.60.2 runtime. Its licence text follows.
 
 ```text
-Copyright (c) 2016-2025 [Svelte Contributors](https://github.com/sveltejs/svelte/graphs/contributors)
+Copyright (c) 2016-2026 [Svelte Contributors](https://github.com/sveltejs/svelte/graphs/contributors)
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -310,7 +310,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ## marked (MIT)
 
-The embedded web build ships `marked` 18.2.1, the Markdown parser of `web/src/lib/markdown.ts`. Its licence text follows.
+The embedded web build ships `marked` 18.4.1, the Markdown parser of `web/src/lib/markdown.ts`. Its licence text follows.
 
 ```text
 # License information
@@ -361,7 +361,7 @@ This software is provided by the copyright holders and contributors “as is” 
 
 ## dompurify (Apache-2.0)
 
-The embedded web build ships `dompurify` 3.4.18, the HTML sanitiser of `web/src/lib/markdown.ts`. Its licence offers `MPL-2.0 OR Apache-2.0`, and this project takes the Apache-2.0 option because it copies no MPL-licensed source file and Apache-2.0 matches the other permissive notices. The Apache-2.0 licence text follows.
+The embedded web build ships `dompurify` 3.5.1, the HTML sanitiser of `web/src/lib/markdown.ts`. Its licence offers `MPL-2.0 OR Apache-2.0`, and this project takes the Apache-2.0 option because it copies no MPL-licensed source file and Apache-2.0 matches the other permissive notices. The Apache-2.0 licence text follows.
 
 ```text
 
@@ -606,7 +606,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## Bricolage Grotesque (OFL-1.1)
 
-The embedded web build ships the Bricolage Grotesque font through `@fontsource-variable/bricolage-grotesque` 5.3.0, imported by `web/src/lib/theme/fonts.css`. Its licence text follows.
+The embedded web build ships the Bricolage Grotesque font through `@fontsource-variable/bricolage-grotesque` 5.3.1, imported by `web/src/lib/theme/fonts.css`. Its licence text follows.
 
 The native desktop client embeds static instances in `internal/dalgona/gui/platform/fontfaces`. Their source is `ofl/bricolagegrotesque/BricolageGrotesque[opsz,wdth,wght].ttf` at google/fonts commit `6ce172f74aa355ea43eb964fa4a91570a4d3064d`, font version 1.001, SHA-256 `413e7357809ddd12fd80a96a8a396de0e401638d4acd3cb3e37532f0472ac682`. `just desktop-fonts` makes the weights 600, 650, and 700 at optical size 14 and width 100 with fontTools 4.68.0. `fontfaces/SHA256SUMS` records the digest of each instance.
 
@@ -708,7 +708,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Hanken Grotesk (OFL-1.1)
 
-The embedded web build ships the Hanken Grotesk font through `@fontsource-variable/hanken-grotesk` 5.3.0, imported by `web/src/lib/theme/fonts.css`. Its licence text follows.
+The embedded web build ships the Hanken Grotesk font through `@fontsource-variable/hanken-grotesk` 5.3.1, imported by `web/src/lib/theme/fonts.css`. Its licence text follows.
 
 The native desktop client embeds static instances in `internal/dalgona/gui/platform/fontfaces`. Their source is `ofl/hankengrotesk/HankenGrotesk[wght].ttf` at google/fonts commit `c1eda9233c33ad7775b27efd794f931095cf6133`, font version 3.013, SHA-256 `813b3f8fa0965405669a89b38e51bbefd95eef6b8e20d1cb2d8c10cce062662f`. `just desktop-fonts` makes the weights 400, 600, and 700 with fontTools 4.68.0. `fontfaces/SHA256SUMS` records the digest of each instance.
 
@@ -1260,7 +1260,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 ## gotreesitter (MIT)
 
-The module `github.com/odvcencio/gotreesitter` v0.57.0 is required by go.mod and imported by `internal/dal/syntax`. Its licence text follows.
+The module `github.com/odvcencio/gotreesitter` v0.59.0 is required by go.mod and imported by `internal/dal/syntax`. Its licence text follows.
 
 MIT License
 
@@ -2153,7 +2153,7 @@ SOFTWARE.
 
 ## Go image packages (BSD-3-Clause)
 
-The native desktop client links `golang.org/x/image` v0.48.0 for font and image decoding in `internal/dalgona/gui`.
+The native desktop client links `golang.org/x/image` v0.49.0 for font and image decoding in `internal/dalgona/gui`.
 
 ```text
 Copyright 2009 The Go Authors.
