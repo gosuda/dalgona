@@ -4,7 +4,7 @@
 
 `internal/dal/fsutil` MUST hold the module's shared low-level filesystem primitives for pinned path traversal, non-blocking regular-file verification, exclusive synced file creation, and Windows transient rename retries with read-only target handling.
 Callers in `internal/dal/journal`, `internal/dal/runner`, and `internal/dal/tool/patch` MUST NOT keep duplicate copies of the Windows sharing-violation retry loop, read-only clear/restore logic, `openat` component walking, or `O_NONBLOCK` regular-file open checks.
-The package MUST remain a pure leaf: it MUST import only the Go standard library and `golang.org/x/sys`, and MUST NOT import any `github.com/gosuda/dalgona/internal/` package.
+The package MUST remain a pure leaf: it MUST import only the Go standard library and `golang.org/x/sys`, and MUST NOT import any package of this module under `github.com/gosuda/dalgona/internal/`, `github.com/gosuda/dalgona/dal/`, or `github.com/gosuda/dalgona/llmstub`.
 
 ## Scope
 
@@ -17,7 +17,7 @@ This decision applies to `internal/dal/fsutil`, the `fsutil-leaf` depguard rule 
 
 ## Enforcement
 
-`just lint` enforces `fsutil-leaf` via `depguard`, failing if any file under `internal/dal/fsutil/**` imports a `github.com/gosuda/dalgona/internal/` package.
+`just lint` enforces `fsutil-leaf` via `depguard`, failing if any file under `internal/dal/fsutil/**` imports `github.com/gosuda/dalgona/llmstub` or a package under `github.com/gosuda/dalgona/internal/` or `github.com/gosuda/dalgona/dal/`.
 `internal/dal/fsutil` tests verify `CleanRelative` boundary escapes, symlink and trailing-symlink `ENOTDIR` refusals, `O_NONBLOCK` FIFO rejection, `WriteExclusiveAt`/`WriteExclusiveRoot` atomicity, and `synctest`-driven Windows exponential backoff (`1ms` through `50ms`) and one-second deadline boundaries.
 Caller tests in `internal/dal/journal`, `internal/dal/runner`, and `internal/dal/tool/patch` exercise `RetryRename`, `ReplaceFile`, `ReplaceInRoot`, `OpenPinned`, `OpenNoFollow`, `OpenRootDir`, `ReadRegularAt`/`ReadRegularRoot`, and `WriteExclusiveAt`/`WriteExclusiveRoot` through each package's public seam.
 
