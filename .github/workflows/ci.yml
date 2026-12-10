@@ -24,7 +24,7 @@ jobs:
   desktop:
     permissions:
       contents: read
-    runs-on: depot-ubuntu-24.04
+    runs-on: depot-ubuntu-24.04-8
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -186,15 +186,15 @@ jobs:
         include:
           - check: lint
             lane: linux-lint
-            runner: depot-ubuntu-24.04
+            runner: depot-ubuntu-24.04-8
             recipes: fmt-check vet lint
           - check: test
             lane: linux-test
-            runner: depot-ubuntu-24.04
+            runner: depot-ubuntu-24.04-8
             recipes: test
           - check: vuln
             lane: linux-vuln
-            runner: depot-ubuntu-24.04
+            runner: depot-ubuntu-24.04-4
             recipes: vuln
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -327,7 +327,7 @@ jobs:
   web:
     permissions:
       contents: read
-    runs-on: depot-ubuntu-24.04
+    runs-on: depot-ubuntu-24.04-4
     timeout-minutes: 30
     defaults:
       run:
