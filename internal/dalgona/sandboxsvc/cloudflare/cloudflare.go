@@ -111,7 +111,7 @@ func (s *Service) request(ctx context.Context, method, id string) (*http.Request
 	if s.baseURL == "" {
 		return nil, errors.New("cloudflare: empty worker URL")
 	}
-	u, err := s.boxURL(id)
+	u, err := s.boxURL(id, "")
 	if err != nil {
 		return nil, err
 	}
@@ -126,11 +126,7 @@ func (s *Service) request(ctx context.Context, method, id string) (*http.Request
 }
 
 func (s *Service) websocketURL(id, suffix string) (string, error) {
-	var elem []string
-	if suffix != "/" {
-		elem = []string{suffix}
-	}
-	u, err := s.boxURL(id, elem...)
+	u, err := s.boxURL(id, suffix)
 	if err != nil {
 		return "", err
 	}
@@ -150,16 +146,19 @@ func (s *Service) websocketURL(id, suffix string) (string, error) {
 	return parsed.String(), nil
 }
 
-func (s *Service) boxURL(id string, elem ...string) (string, error) {
+func (s *Service) boxURL(id, suffix string) (string, error) {
 	if !boxName.MatchString(id) {
 		return "", fmt.Errorf("cloudflare: invalid box name %q: must match %s", id, boxName)
 	}
-	parts := make([]string, 0, 2+len(elem))
-	parts = append(parts, "box", url.PathEscape(id))
-	for _, e := range elem {
-		parts = append(parts, url.PathEscape(strings.TrimPrefix(e, "/")))
+	var (
+		u   string
+		err error
+	)
+	if trimmed := strings.TrimPrefix(suffix, "/"); trimmed != "" {
+		u, err = url.JoinPath(s.baseURL, "box", url.PathEscape(id), url.PathEscape(trimmed))
+	} else {
+		u, err = url.JoinPath(s.baseURL, "box", url.PathEscape(id))
 	}
-	u, err := url.JoinPath(s.baseURL, parts...)
 	if err != nil {
 		return "", fmt.Errorf("cloudflare: build URL: %w", err)
 	}

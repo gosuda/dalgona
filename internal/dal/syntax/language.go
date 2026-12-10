@@ -42,7 +42,6 @@ const (
 	parseTimeout           = 2 * time.Second
 	parseMemoryBudgetBytes = 256 << 20
 	parseIterationLimit    = 200_000
-	parseStackDepthLimit   = 8_192
 	parseNodeLimit         = 1_000_000
 )
 
@@ -138,10 +137,32 @@ var goOwnerRules = []gotreesitter.OutlineOwnerRule{{
 	NameTypes:  []string{"type_identifier"},
 }}
 
+var ccoreInitMu sync.RWMutex
+
+func warmGrammar(name string, grammar *gotreesitter.Language) {
+	p := gotreesitter.NewParser(grammar)
+	var tree *gotreesitter.Tree
+	if factory := tokenSourceFactory(name, grammar); factory != nil {
+		tree, _ = p.ParseWithTokenSourceFactory(nil, factory)
+	} else {
+		tree, _ = p.Parse(nil)
+	}
+	if tree != nil {
+		tree.Release()
+	}
+}
+
 func newLanguage(spec languageSpec) *language {
-	l := &language{name: spec.name, extensions: spec.extensions, grammar: spec.grammar, query: spec.query, graph: spec.graph}
+	l := &language{name: spec.name, extensions: spec.extensions, query: spec.query, graph: spec.graph}
+	l.grammar = sync.OnceValue(func() *gotreesitter.Language {
+		g := spec.grammar()
+		ccoreInitMu.Lock()
+		defer ccoreInitMu.Unlock()
+		warmGrammar(spec.name, g)
+		return g
+	})
 	l.outliner = sync.OnceValues(func() (*gotreesitter.Outliner, error) {
-		return gotreesitter.NewOutliner(spec.grammar(), spec.query, gotreesitter.WithOutlineOwnerRules(spec.ownerRules))
+		return gotreesitter.NewOutliner(l.grammar(), spec.query, gotreesitter.WithOutlineOwnerRules(spec.ownerRules))
 	})
 	l.graphQuery = sync.OnceValues(func() (*Query, error) {
 		return Language{l: l}.Compile(spec.graph)
@@ -257,9 +278,8 @@ func newParser(lang *language, timeout time.Duration) *Parser {
 	parser.SetTimeoutMicros(uint64(micros))
 	parser.SetMemoryBudgetBytes(parseMemoryBudgetBytes)
 	parser.SetParseWorkLimits(gotreesitter.ParseWorkLimits{
-		IterationLimit:  parseIterationLimit,
-		StackDepthLimit: parseStackDepthLimit,
-		NodeLimit:       parseNodeLimit,
+		IterationLimit: parseIterationLimit,
+		NodeLimit:      parseNodeLimit,
 	})
 	return &Parser{lang: lang, grammar: grammar, parser: parser, timeout: timeout}
 }
@@ -281,6 +301,8 @@ func (p *Parser) parse(ctx context.Context, src []byte) (*gotreesitter.Tree, Rep
 	if p.timeout > 0 && p.timeout < time.Microsecond {
 		return nil, Report{Stopped: true}, nil
 	}
+	ccoreInitMu.RLock()
+	defer ccoreInitMu.RUnlock()
 	began := time.Now()
 	var tree *gotreesitter.Tree
 	var err error

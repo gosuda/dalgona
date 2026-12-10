@@ -21,8 +21,8 @@ Grounded on 2026-11-12; the rows moved by the dependency upgrade of 2026-11-19 r
 |@fontsource-variable/bricolage-grotesque|5.3.1|2026-12-06|Bricolage Grotesque for titles and control labels|none|
 |@fontsource-variable/hanken-grotesk|5.3.1|2026-12-06|Hanken Grotesk for body text|none|
 |pretendard|1.3.9|2023-11-05|Hangul fallback, loaded by unicode-range subset|none|
-|marked|18.2.1|2026-11-16|Markdown rendering of model text|none|
-|dompurify|3.4.18|2026-11-14|sanitizer for rendered Markdown|none|
+|marked|18.4.1|2026-12-08|Markdown rendering of model text|none|
+|dompurify|3.5.1|2026-12-02|sanitizer for rendered Markdown|none|
 |highlight.js|11.12.0|2026-08-12|syntax highlighting of code blocks, core build with a fixed language set|none|
 
 ## Pins on 2026-11-11
@@ -31,14 +31,14 @@ The original pins equalled the latest stable releases on that date, except pnpm 
 
 |Package|Pin|Released|Use|OSV batch|
 |---|---|---|---|---|
-|pnpm (`web/package.json`, `deploy/cloudflare/package.json`)|12.21.0|2026-11-13|package manager|none (supplementary query)|
+|pnpm (`web/package.json`, `deploy/cloudflare/package.json`)|12.28.0|2026-12-07|package manager|none (supplementary query)|
 |Node.js (`.latchkey/workflows/ci.yml`)|26.13.1|2026-11-10|CI runtime. `https://nodejs.org/dist/index.json` lists v26.13.1 as the newest 26.x release on 2026-11-15. The page of the 2026-11-11 Node.js security releases names v26.13.1 as the 26.x download. The CVE IDs CVE-2026-105482, CVE-2026-105483, CVE-2026-106069 and CVE-2026-111497 are not on that page, so those IDs are not confirmed fixed.|not queried|
-|svelte|5.58.0|2026-11-18|UI framework|none|
-|@sveltejs/kit|3.3.1|2026-11-17|app framework and build|none|
+|svelte|5.60.2|2026-12-04|UI framework|none|
+|@sveltejs/kit|3.5.2|2026-12-08|app framework and build|none|
 |@sveltejs/adapter-static|4.0.1|2026-10-29|static build output|none|
 |svelte-check|4.7.9|2026-11-30|Svelte type check|none|
 |typescript|6.0.3|2026-04-16|type check. The pin MUST stay at 6.0.3.|none|
-|vite|8.3.8|2026-11-11|bundler|none|
+|vite|8.4.2|2026-12-08|bundler|none|
 |vitest|5.1.2|2026-11-25|unit tests|none|
 |@biomejs/biome|2.6.10|2026-12-03|lint and format|none|
 

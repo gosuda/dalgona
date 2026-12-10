@@ -360,7 +360,7 @@ desktop-fonts:
     cp "$d2fonts/SourceCodePro-Regular.ttf" "$out/SourceCodePro-400.ttf"
     cp "$d2fonts/SourceCodePro-Bold.ttf" "$out/SourceCodePro-700.ttf"
     chmod 644 "$out/SourceCodePro-400.ttf" "$out/SourceCodePro-700.ttf"
-    uv run --no-project --python 3.15 --with 'fonttools[woff]==4.68.0' python - "$work/bricolage.ttf" "$work/hanken.ttf" "$out" web/src/lib/theme/symbols-nerd-subset.woff2 <<'EOF'
+    uv run --no-project --python 3.15 --with 'fonttools[woff]==4.69.1' python - "$work/bricolage.ttf" "$work/hanken.ttf" "$out" web/src/lib/theme/symbols-nerd-subset.woff2 <<'EOF'
     import sys
     from pathlib import Path
     from fontTools.ttLib import TTFont

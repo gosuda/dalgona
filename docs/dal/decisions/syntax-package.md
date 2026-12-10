@@ -52,7 +52,6 @@ The bounds of the symbols mode are unchanged by this record. Each value below is
 |parse timeout|2 s|`parseTimeout`, `internal/dal/syntax/language.go`|
 |parse memory budget|256 MiB|`parseMemoryBudgetBytes`|
 |parse iteration limit|200000|`parseIterationLimit`|
-|parse stack depth limit|8192|`parseStackDepthLimit`|
 |parse node limit|1000000|`parseNodeLimit`|
 |files per call|256|`parseMaxFiles`, `internal/dal/tool/search/parse.go`|
 |bytes per file|256 KiB|`parseMaxFileBytes`|
