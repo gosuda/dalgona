@@ -241,18 +241,21 @@ func (c *Conn) awaitRoundTrip(ctx context.Context, idv jsontext.Value, key strin
 		c.cancelRemotely(idv)
 		return true, ctx.Err()
 	case <-c.closed:
-		c.removePending(key)
-		return true, io.ErrClosedPipe
+		return c.finishClosedRoundTrip(key, pc, result)
 	case <-c.received:
-		c.removePending(key)
-		select {
-		case r := <-pc.ch:
-			return decodeResponse(r, result)
-		default:
-			return true, io.ErrClosedPipe
-		}
+		return c.finishClosedRoundTrip(key, pc, result)
 	case r := <-pc.ch:
 		return decodeResponse(r, result)
+	}
+}
+
+func (c *Conn) finishClosedRoundTrip(key string, pc *pendingCall, result any) (bool, error) {
+	c.removePending(key)
+	select {
+	case r := <-pc.ch:
+		return decodeResponse(r, result)
+	default:
+		return true, io.ErrClosedPipe
 	}
 }
 
