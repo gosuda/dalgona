@@ -1,11 +1,11 @@
 # OAuth flows
 
-The `chatgpt` entry MUST take its client values from Codex `codex-rs/login/src/server.rs`. The `anthropic` entry MUST take its client values from `pi`'s `packages/ai/src/auth/oauth/anthropic.ts`. The `antigravity` entry MUST take its values from `oh-my-pi`'s `packages/catalog/src/compat/rules/auth/google-antigravity.kdl`. The `devin` entry MUST take its values from `oh-my-pi`'s `packages/catalog/src/compat/rules/auth/devin.kdl`. The `cursor` entry MUST take its values from `oh-my-pi`'s `packages/ai/src/registry/oauth/cursor.ts`.
+The `chatgpt` entry MUST take its client values from Codex `codex-rs/login/src/server.rs`. The `anthropic` entry MUST take its client values from `pi`'s `packages/ai/src/auth/oauth/anthropic.ts`. The `antigravity` entry MUST take its values from `oh-my-pi`'s `packages/catalog/src/compat/rules/auth/google-antigravity.kdl`. The `devin` entry MUST take its values from `oh-my-pi`'s `packages/catalog/src/compat/rules/auth/devin.kdl`. The `cursor` entry MUST take its values from `oh-my-pi`'s `packages/ai/src/registry/oauth/cursor.ts`. The `muse-code`, `xai`, and `zai` entries MUST take their values from `oh-my-pi`'s `muse-code.kdl`, `xai-oauth.kdl`, and `zai-coding-plan.kdl`.
 
-The OAuth package (`internal/dal/auth/oauth`) MUST expose provider-neutral authorization flows. It MUST NOT import `internal/dal/auth`. `ProviderByID` MUST return an entry for ChatGPT, Claude, Google Antigravity, Devin, Cursor, and Copilot. Each entry MUST use the client identifiers, scopes, endpoints, and parameter names of its named donor.
+The OAuth package (`internal/dal/auth/oauth`) MUST expose provider-neutral authorization flows. It MUST NOT import `internal/dal/auth`. `ProviderByID` MUST return entries for ChatGPT, Claude, Google Antigravity, Devin, Cursor, Copilot, Muse Code, xAI Grok, and Z.AI. Each entry MUST use the client identifiers, scopes, endpoints, and parameter names of its named donor.
 The `copilot` entry takes its client values from jcode's `crates/jcode-base/src/auth/copilot.rs`.
 
-`Provider` describes authorization, token, device, poll, and refresh endpoints. It also describes client credentials, scopes, loopback binding, advertised redirect URIs, port fallback, and extra authorization parameters. `PollURL` and `RefreshURL` MAY differ from `TokenURL`.
+`Provider` describes authorization, token, device, poll, key-exchange, identity, and refresh endpoints. It also describes client credentials, scopes, loopback binding, advertised redirect URIs, port fallback, custom headers, and extra parameters. `PollURL` and `RefreshURL` MAY differ from `TokenURL`.
 
 ## Donor provenance
 
@@ -20,6 +20,7 @@ Each entry MUST take its client identifiers, scopes, endpoints, and parameter na
 | Anthropic request authentication, compatibility headers, system identity, and billing | `oh-my-pi` provider modules for headers, fingerprint, and Anthropic |
 | Antigravity client values, identity, project, discovery, headers, and envelope | `oh-my-pi` catalog rules, OAuth registry, discovery, and wire modules |
 | Browser login methods plus paste normalization | `senpi` subscription login and provider modules |
+| Muse Code, xAI Grok, Z.AI, and Devin seat identity flows | `oh-my-pi` catalog auth rules and OAuth registry |
 
 Senpi provides browser login methods plus paste normalization. It MUST NOT imply a Senpi subscription OAuth flow. No provider entry MAY depend on a Claude subprocess.
 
@@ -39,7 +40,9 @@ The callback server MUST complete each response that it started before it closes
 
 ## Token responses
 
-`Token` contains access and refresh tokens, an expiry time, and an account identifier. A refresh response without a refresh token MUST retain the previous refresh token. An `expires_in` value MUST set the expiry relative to the exchange time. A token without an `expires_in` field MAY take its expiry from the JWT `exp` claim.
+`Token` contains access and refresh tokens, an expiry time, an account identifier, email, organization id, and organization name. A refresh response without a refresh token MUST retain the previous refresh token. An `expires_in` value MUST set the expiry relative to the exchange time. A token without an `expires_in` field MAY take its expiry from the JWT `exp` claim.
+
+After Devin code exchange, the flow MUST query `SeatManagementService/GetUserStatus` to populate email, account id, and organization metadata. The request MUST send non-spoofed `dalgona` client metadata.
 
 ChatGPT account extraction MUST read `chatgpt_account_id` below the `https://api.openai.com/auth` claim in the ID token payload. The package MAY decode the unsigned JWT payload with base64url and `jsontext`. This read extracts metadata only. It MUST NOT count as signature, issuer, audience, or expiry validation. The provider access token remains the authority. For a token without `chatgpt_account_id`, the account MUST fall back to the ID token `email` claim, then to `sub`.
 
@@ -66,6 +69,22 @@ A GitHub token without an expiry MUST NOT refresh.
 The `--device-auth` flag remains exclusive to ChatGPT.
 
 ChatGPT MUST use its donor device endpoints instead of the RFC grant. The initial JSON request MUST contain `client_id`. The poll JSON request MUST contain `device_auth_id` and `user_code`. HTTP 403 and 404 poll responses MUST mean pending. A successful poll MUST supply an authorization code and verifier. The package MUST exchange them at `TokenURL` with `DeviceRedirectURL`.
+
+Muse Code MUST use the RFC device flow with public client id `1031625952748946`. Its device and token endpoints MUST use `https://auth.meta.com/oidc/device/` with header `x-api-version: 1.0.0`. After device authorization, login MUST post `{"onboard":true}` to `https://api.meta.ai/muse-code/key` and store the minted subscription key. Inactive subscriptions MUST fail with `invalid_grant`. Stored Muse Code keys MUST be reused without re-minting on refresh.
+
+xAI Grok MUST use the RFC device flow with public client id `b1a00492-073a-47ea-816f-4c329264a828`. Its scopes MUST be `openid`, `profile`, `email`, `offline_access`, `grok-cli:access`, and `api:access`. OIDC discovery MUST accept only HTTPS endpoints on `x.ai` or subdomains of `x.ai`. Billing endpoints MUST accept only HTTPS endpoints on `grok.com` or subdomains of `grok.com`. Refresh MUST discover `token_endpoint` from `https://auth.x.ai` when `RefreshURL` is unset.
+
+Z.AI MUST use the authorization-code flow without PKCE using client id `client_P8X5CMWmlaRO9gyO-KSqtg`. Its default redirect URI MUST be `zcode://zai-auth/callback` and MAY be overridden by `ZAI_OAUTH_REDIRECT_URI`. Login MUST exchange the code at `https://zcode.z.ai/api/v1/oauth/token` and perform business login at `https://api.z.ai/api/auth/z/login`. Login MUST reuse or create an API key named `dalgona` and copy its secret as `<apiKey>.<secretKey>`. Z.AI minted keys MUST NOT refresh. HTTP requests in Muse Code, xAI, Z.AI, and Devin identity flows MUST NOT follow redirects.
+
+## Multi-slot credentials and rotation pool
+
+`auth.json` MUST accept either a single credential object or an ordered array of credential slots per provider. Each slot MAY record `email`, `account_id`, `org_id`, `org_name`, and `source`. Readers MUST also accept camelCase `accountId`, `orgId`, and `orgName` keys. Writing one slot MUST keep a single object for backward compatibility. Writing two or more slots MUST write a JSON array with mode 0600. Secret masking MUST redact every slot secret.
+
+`Store.AdoptExternalChanges` MUST reload `auth.json` when its size, modification time, or file identity changes. `Store.RefreshSlotUnderLock` MUST acquire the store lock before `auth.lock`. Under `auth.lock`, it MUST reload disk state and reuse a sibling process's fresh token instead of refreshing twice.
+
+`internal/dal/auth/pool` MUST resolve credentials in `a/b/c` order. It MUST call `AdoptExternalChanges` before slot selection. Before any stream delta, a 401 or revoked 403 MUST refresh the current slot once before rotating to a sibling slot. Pre-delta 429, 529, 402, quota exhaustion, `subscription_expired`, `plan_expired`, `billing_not_active`, and `invalid_grant` responses MUST mark the slot cooled down or expired and rotate.
+
+Each slot MUST attempt at most once per turn. Exhausted pools MUST return a per-slot status summary without raw secrets. Non-lead roles MUST respect a 10 percent `usage_reserve_pct` reserve on the lead slot. External re-login of a cooled-down slot MUST clear its block automatically. Rotation MUST NOT occur after any stream delta emits.
 
 ## Cursor deep link
 

@@ -50,14 +50,32 @@ func (p priceKeys) isSet() bool {
 
 func (c *Config) mergeModels(doc *fileDoc) {
 	for name, value := range doc.Models {
-		spec := c.Models[name]
-		if value.ContextWindow != nil {
-			spec.ContextWindow = *value.ContextWindow
-		}
-		c.Models[name] = spec
-		if keys := priceKeysOf(value); keys.isSet() {
-			c.priceEntries[name] = c.priceEntries[name].overlay(keys)
-		}
+		c.mergeModelEntry(name, value)
+	}
+}
+
+func (c *Config) mergeModelEntry(name string, value modelDoc) {
+	spec := c.Models[name]
+	if value.ContextWindow != nil {
+		spec.ContextWindow = *value.ContextWindow
+	}
+	if value.MaxOutput != nil {
+		spec.MaxOutput = *value.MaxOutput
+	}
+	if value.Efforts != nil {
+		spec.Efforts = slices.Clone(value.Efforts)
+	}
+	if value.Images != nil {
+		v := *value.Images
+		spec.Images = &v
+	}
+	if value.ToolChoice != nil {
+		v := *value.ToolChoice
+		spec.ToolChoice = &v
+	}
+	c.Models[name] = spec
+	if keys := priceKeysOf(value); keys.isSet() {
+		c.priceEntries[name] = c.priceEntries[name].overlay(keys)
 	}
 }
 

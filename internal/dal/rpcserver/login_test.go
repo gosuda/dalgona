@@ -300,10 +300,13 @@ func TestAuthProvidersListFlowsAndSignedIn(t *testing.T) {
 		"cursor":      {rpc.AuthFlowCursorDeepLink},
 		"devin":       {rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode},
 		"google":      {rpc.AuthFlowAPIKey},
+		"muse-code":   {rpc.AuthFlowAPIKey, rpc.AuthFlowDeviceCode},
 		"openai":      {rpc.AuthFlowAPIKey},
 		"openrouter":  {rpc.AuthFlowAPIKey},
 		"sandbox0":    {rpc.AuthFlowAPIKey},
 		"sprites":     {rpc.AuthFlowAPIKey},
+		"xai":         {rpc.AuthFlowAPIKey, rpc.AuthFlowDeviceCode},
+		"zai":         {rpc.AuthFlowAPIKey, rpc.AuthFlowManualCode},
 	}
 	if !reflect.DeepEqual(flows, want) {
 		t.Fatalf("flows = %v, want %v", flows, want)

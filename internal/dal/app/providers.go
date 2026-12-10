@@ -27,6 +27,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/model/cursor"
 	"github.com/gosuda/dalgona/internal/dal/model/devin"
 	"github.com/gosuda/dalgona/internal/dal/model/google"
+	"github.com/gosuda/dalgona/internal/dal/model/zai"
 )
 
 type credentials struct {
@@ -177,8 +178,34 @@ func (o keyOverride) anthropicKey(c *credentials) func(context.Context) (string,
 	}
 }
 
+func (o keyOverride) xaiKey(c *credentials) func(context.Context) (string, error) {
+	if o.key != "" && o.provider == "xai" {
+		return func(context.Context) (string, error) { return o.key, nil }
+	}
+	return func(ctx context.Context) (string, error) {
+		credential, err := c.stored(ctx, "xai", "")
+		if err != nil {
+			return "", err
+		}
+		if credential.Type == "oauth" && credential.Refresh != "" {
+			return c.source(ctx, "xai").Access(ctx)
+		}
+		if key := cmp.Or(credential.Key, credential.Access); key != "" {
+			return key, nil
+		}
+		return "", fmt.Errorf("xai credential has no key; run %s login xai", c.product)
+	}
+}
+
 func tokenFrom(credential auth.Credential) (oauth.Token, error) {
-	token := oauth.Token{Access: cmp.Or(credential.Access, credential.Key), Refresh: credential.Refresh, Account: credential.Account}
+	token := oauth.Token{
+		Access:  cmp.Or(credential.Access, credential.Key),
+		Refresh: credential.Refresh,
+		Account: cmp.Or(credential.AccountID, credential.Account),
+		Email:   credential.Email,
+		OrgID:   credential.OrgID,
+		OrgName: credential.OrgName,
+	}
 	if credential.Expires == "" {
 		return token, nil
 	}
@@ -191,7 +218,15 @@ func tokenFrom(credential auth.Credential) (oauth.Token, error) {
 }
 
 func credentialFrom(token oauth.Token) auth.Credential {
-	credential := auth.Credential{Type: "oauth", Access: token.Access, Refresh: token.Refresh, Account: token.Account}
+	credential := auth.Credential{
+		Type:    "oauth",
+		Access:  token.Access,
+		Refresh: token.Refresh,
+		Account: token.Account,
+		Email:   token.Email,
+		OrgID:   token.OrgID,
+		OrgName: token.OrgName,
+	}
 	if !token.Expires.IsZero() {
 		credential.Expires = token.Expires.UTC().Format(time.RFC3339)
 	}
@@ -239,19 +274,20 @@ func (c *credentials) build(cfg config.Config, onRetry agent.RetryFunc, override
 		"antigravity": antigravity.New(antigravity.Config{Token: c.access("antigravity"), Retry: retry, ContextWindows: windows["antigravity"]}),
 		"cursor":      cursor.New(cursor.Config{Token: c.access("cursor"), Retry: retry, ContextWindows: windows["cursor"]}),
 		"devin":       devin.New(devin.Config{APIKey: c.devinKey, Retry: retry, ContextWindows: windows["devin"]}),
+		"muse-code":   openai.New(openai.Config{BaseURL: "https://api.meta.ai/v1", APIKey: override.apiKey(c, "muse-code", ""), DisableCustomTools: true, OmitToolChoice: true, Retry: retry, ContextWindows: windows["muse-code"]}),
+		"xai":         openai.New(openai.Config{BaseURL: "https://api.x.ai/v1", APIKey: override.xaiKey(c), OmitReasoningSummary: true, Retry: retry, ContextWindows: windows["xai"]}),
+		"zai":         zai.New(zai.Config{APIKey: override.apiKey(c, "zai", ""), Retry: retry, ContextWindows: windows["zai"]}),
 	}
 	envs := make(map[string]string, len(cfg.Providers))
 	for id, spec := range cfg.Providers {
 		envs[id] = spec.APIKeyEnv
-		providers[id] = chatcompat.New(chatcompat.Config{
-			BaseURL: spec.BaseURL, APIKey: override.apiKey(c, id, spec.APIKeyEnv), APIKeyEnv: spec.APIKeyEnv,
-			Retry: retry, ContextWindows: windows[id],
-		})
+		providers[id] = buildDeclarativeProvider(spec, override.apiKey(c, id, spec.APIKeyEnv), retry, windows[id])
 	}
+	overrides := modelCapabilityOverrides(cfg.Models)
 	registry := model.NewRegistry()
 	var errs []error
 	for _, id := range slices.Sorted(maps.Keys(providers)) {
-		provider := providers[id]
+		provider := wrapModelOverrides(providers[id], overrides[id])
 		if id != override.provider && !c.usable(id, envs[id]) {
 			provider = unlisted{Provider: provider, id: id, log: c.log}
 		}
@@ -263,8 +299,92 @@ func (c *credentials) build(cfg config.Config, onRetry agent.RetryFunc, override
 	return registry, nil
 }
 
+func buildDeclarativeProvider(spec config.ProviderSpec, apiKey func(context.Context) (string, error), retry model.RetryOptions, windows map[string]int) model.Provider {
+	switch spec.Wire {
+	case config.WireOpenAIResponses:
+		return openai.New(openai.Config{BaseURL: spec.BaseURL, APIKey: apiKey, Retry: retry, ContextWindows: windows})
+	case config.WireAnthropicMessages:
+		return anthropic.New(anthropic.Config{BaseURL: spec.BaseURL, APIKey: apiKey, Retry: retry, ContextWindows: windows})
+	default:
+		return chatcompat.New(chatcompat.Config{BaseURL: spec.BaseURL, APIKey: apiKey, APIKeyEnv: spec.APIKeyEnv, Retry: retry, ContextWindows: windows})
+	}
+}
+
+type configuredModels struct {
+	model.Provider
+	overrides map[string]config.ModelSpec
+}
+
+type configuredImageModels struct {
+	configuredModels
+	sender model.ImageSender
+}
+
+func (c configuredImageModels) SendsImages() bool { return c.sender.SendsImages() }
+
+func (c configuredModels) Models(ctx context.Context) ([]model.Model, error) {
+	items, err := c.Provider.Models(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for index := range items {
+		if spec, ok := c.overrides[items[index].ID]; ok {
+			items[index] = applyModelSpec(items[index], spec)
+		}
+	}
+	return items, nil
+}
+
+func wrapModelOverrides(provider model.Provider, overrides map[string]config.ModelSpec) model.Provider {
+	if len(overrides) == 0 {
+		return provider
+	}
+	wrapped := configuredModels{Provider: provider, overrides: overrides}
+	if sender, ok := provider.(model.ImageSender); ok {
+		return configuredImageModels{configuredModels: wrapped, sender: sender}
+	}
+	return wrapped
+}
+
+func applyModelSpec(item model.Model, spec config.ModelSpec) model.Model {
+	if spec.ContextWindow > 0 {
+		item.Context = spec.ContextWindow
+	}
+	if spec.MaxOutput > 0 {
+		item.MaxOutput = spec.MaxOutput
+	}
+	if len(spec.Efforts) > 0 {
+		item.Efforts = slices.Clone(spec.Efforts)
+	}
+	if spec.Images != nil {
+		item.Images = *spec.Images
+	}
+	if spec.ToolChoice != nil {
+		item.ToolChoice = *spec.ToolChoice
+	}
+	return item
+}
+
+func modelCapabilityOverrides(models map[string]config.ModelSpec) map[string]map[string]config.ModelSpec {
+	out := make(map[string]map[string]config.ModelSpec)
+	for id, spec := range models {
+		if spec.MaxOutput <= 0 && len(spec.Efforts) == 0 && spec.Images == nil && spec.ToolChoice == nil {
+			continue
+		}
+		provider, name, err := model.ParseModelID(id)
+		if err != nil {
+			continue
+		}
+		if out[provider] == nil {
+			out[provider] = make(map[string]config.ModelSpec)
+		}
+		out[provider][name] = spec
+	}
+	return out
+}
+
 func providerIDs(cfg config.Config) []string {
-	ids := []string{"anthropic", "antigravity", "chatgpt", "copilot", "cursor", "devin", "google", "openai"}
+	ids := []string{"anthropic", "antigravity", "chatgpt", "copilot", "cursor", "devin", "google", "muse-code", "openai", "xai", "zai"}
 	for id := range cfg.Providers {
 		ids = append(ids, strings.ToLower(strings.TrimSpace(id)))
 	}

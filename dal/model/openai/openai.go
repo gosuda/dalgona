@@ -17,11 +17,14 @@ import (
 )
 
 type Config struct {
-	BaseURL        string
-	APIKey         func(context.Context) (string, error)
-	Client         *http.Client
-	Retry          model.RetryOptions
-	ContextWindows map[string]int
+	BaseURL              string
+	APIKey               func(context.Context) (string, error)
+	Client               *http.Client
+	Retry                model.RetryOptions
+	ContextWindows       map[string]int
+	DisableCustomTools   bool
+	OmitReasoningSummary bool
+	OmitToolChoice       bool
 }
 
 type Provider struct {
@@ -61,7 +64,7 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	if err != nil {
 		return model.AttemptResult{Status: http.StatusUnauthorized, Err: err}
 	}
-	body, err := encodeRequest(req)
+	body, err := encodeRequestWith(req, p.cfg)
 	if err != nil {
 		return model.AttemptResult{Err: err}
 	}
@@ -83,7 +86,11 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return model.HTTPFailure("openai", resp)
 	}
-	state := responseState{stream: stream}
+	var freeform map[string]bool
+	if p.cfg.DisableCustomTools {
+		freeform = model.FreeformToolNames(req.Tools)
+	}
+	state := responseState{stream: stream, freeform: freeform}
 	return state.consume(gateCtx, gate, resp.Body, p.cfg.Retry)
 }
 
@@ -94,7 +101,7 @@ func (p *Provider) key(ctx context.Context) (string, error) {
 	return APIKeyFromEnv(ctx)
 }
 
-func encodeRequest(req model.Request) ([]byte, error) {
+func encodeRequestWith(req model.Request, cfg Config) ([]byte, error) {
 	var buffer bytes.Buffer
 	encoder := model.NewJSONEncoder(&buffer)
 	encoder.BeginObject()
@@ -104,15 +111,18 @@ func encodeRequest(req model.Request) ([]byte, error) {
 	}
 	encoder.Key("input")
 	encoder.BeginArray()
-	customIDs := customToolCallIDs(req)
+	var customIDs map[string]bool
+	if !cfg.DisableCustomTools {
+		customIDs = customToolCallIDs(req)
+	}
 	for _, message := range req.Messages {
-		encodeMessage(encoder, message, customIDs)
+		encodeMessage(encoder, message, customIDs, cfg.DisableCustomTools)
 	}
 	encoder.EndArray()
-	encodeTools(encoder, req.Tools)
+	encodeTools(encoder, req.Tools, cfg.DisableCustomTools)
 	encoder.BoolKey("stream", true)
 	encoder.BoolKey("store", false)
-	encodeReasoning(encoder, req.Reasoning)
+	encodeReasoning(encoder, req.Reasoning, cfg.OmitReasoningSummary)
 	encoder.EndObject()
 	if err := encoder.Err(); err != nil {
 		return nil, fmt.Errorf("openai: encode request: %w", err)
@@ -133,9 +143,9 @@ func customToolCallIDs(req model.Request) map[string]bool {
 	return ids
 }
 
-func encodeMessage(encoder *model.JSONEncoder, message model.Message, customIDs map[string]bool) {
+func encodeMessage(encoder *model.JSONEncoder, message model.Message, customIDs map[string]bool, disableCustom bool) {
 	if message.Role == "assistant" {
-		encodeAssistant(encoder, message)
+		encodeAssistant(encoder, message, disableCustom)
 	} else if message.Text != "" || len(message.Images) > 0 || len(message.ToolResults) == 0 && message.Role != "" {
 		encodeTextMessage(encoder, message.Role, message.Text, "input_text", message.Images)
 	}
@@ -155,7 +165,7 @@ func toolOutputType(custom bool) string {
 	return "function_call_output"
 }
 
-func encodeAssistant(encoder *model.JSONEncoder, message model.Message) {
+func encodeAssistant(encoder *model.JSONEncoder, message model.Message, disableCustom bool) {
 	if message.Text != "" {
 		encoder.BeginObject()
 		encoder.StringKey("type", "message")
@@ -171,7 +181,7 @@ func encodeAssistant(encoder *model.JSONEncoder, message model.Message) {
 		encoder.EndObject()
 	}
 	for _, call := range message.ToolCalls {
-		encodeAssistantCall(encoder, call)
+		encodeAssistantCall(encoder, call, disableCustom)
 	}
 }
 
@@ -201,21 +211,33 @@ func encodeInputImage(encoder *model.JSONEncoder, image model.Image) {
 	encoder.EndObject()
 }
 
-func encodeAssistantCall(encoder *model.JSONEncoder, call model.ToolCall) {
+func encodeAssistantCall(encoder *model.JSONEncoder, call model.ToolCall, disableCustom bool) {
 	encoder.BeginObject()
-	if call.Freeform {
+	if call.Freeform && !disableCustom {
 		encoder.StringKey("type", "custom_tool_call")
 		encoder.StringKey("input", string(call.Args))
 	} else {
 		encoder.StringKey("type", "function_call")
-		encoder.StringKey("arguments", string(call.Args))
+		encoder.StringKey("arguments", functionCallArguments(call))
 	}
 	encoder.StringKey("call_id", call.ID)
 	encoder.StringKey("name", call.Name)
 	encoder.EndObject()
 }
 
-func encodeTools(encoder *model.JSONEncoder, tools []model.Tool) {
+func functionCallArguments(call model.ToolCall) string {
+	if !call.Freeform {
+		return string(call.Args)
+	}
+	var buffer bytes.Buffer
+	encoder := model.NewJSONEncoder(&buffer)
+	encoder.BeginObject()
+	encoder.StringKey("input", string(call.Args))
+	encoder.EndObject()
+	return strings.TrimSuffix(buffer.String(), "\n")
+}
+
+func encodeTools(encoder *model.JSONEncoder, tools []model.Tool, disableCustom bool) {
 	if len(tools) == 0 {
 		return
 	}
@@ -223,12 +245,17 @@ func encodeTools(encoder *model.JSONEncoder, tools []model.Tool) {
 	encoder.BeginArray()
 	for _, tool := range tools {
 		encoder.BeginObject()
-		if tool.Freeform {
+		if tool.Freeform && !disableCustom {
 			encoder.StringKey("type", "custom")
 		} else {
 			encoder.StringKey("type", "function")
 			encoder.BoolKey("strict", false)
-			encoder.ValueKey("parameters", tool.JSONSchema())
+			if tool.Freeform {
+				encoder.Key("parameters")
+				encoder.FreeformSchema()
+			} else {
+				encoder.ValueKey("parameters", tool.JSONSchema())
+			}
 		}
 		encoder.StringKey("name", tool.Name)
 		if tool.Description != "" {
@@ -239,14 +266,16 @@ func encodeTools(encoder *model.JSONEncoder, tools []model.Tool) {
 	encoder.EndArray()
 }
 
-func encodeReasoning(encoder *model.JSONEncoder, effort string) {
+func encodeReasoning(encoder *model.JSONEncoder, effort string, omitSummary bool) {
 	if effort == "" || effort == "default" {
 		return
 	}
 	encoder.Key("reasoning")
 	encoder.BeginObject()
 	encoder.StringKey("effort", effort)
-	encoder.StringKey("summary", "auto")
+	if !omitSummary {
+		encoder.StringKey("summary", "auto")
+	}
 	encoder.EndObject()
 	encoder.Key("include")
 	encoder.BeginArray()
@@ -285,7 +314,7 @@ func (p *Provider) Models(ctx context.Context) ([]model.Model, error) {
 	}
 	models := make([]model.Model, 0, len(payload.Data))
 	for _, item := range payload.Data {
-		models = append(models, model.Model{ID: item.ID, Context: model.ContextWindow(item.ID, 0, p.cfg.ContextWindows), ToolChoice: true, Images: true})
+		models = append(models, model.Model{ID: item.ID, Context: model.ContextWindow(item.ID, 0, p.cfg.ContextWindows), ToolChoice: !p.cfg.OmitToolChoice, Images: true})
 	}
 	return models, nil
 }

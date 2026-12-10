@@ -54,6 +54,13 @@ type Done struct{ StopReason string }
 
 func (Done) event() {}
 
+type Handoff struct {
+	From string
+	To   string
+}
+
+func (Handoff) event() {}
+
 type Error struct {
 	Err     error
 	Message string

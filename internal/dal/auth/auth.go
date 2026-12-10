@@ -2,7 +2,10 @@ package auth
 
 import (
 	"bytes"
+	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
@@ -25,22 +28,34 @@ var providerEnvKeys = map[string]string{
 	"google":     "GEMINI_API_KEY",
 	"openrouter": "OPENROUTER_API_KEY",
 	"devin":      "DEVIN_API_KEY",
+	"muse-code":  "META_API_KEY",
+	"xai":        "XAI_API_KEY",
+	"zai":        "ZAI_API_KEY",
 	"sandbox0":   "SANDBOX0_TOKEN",
+}
+
+var providerOAuthEnvKeys = map[string]string{
+	"xai": "XAI_OAUTH_TOKEN",
 }
 
 type (
 	Credential struct {
-		Type    string `json:"type"`
-		Key     string `json:"key,omitempty"`
-		Access  string `json:"access,omitempty"`
-		Refresh string `json:"refresh,omitempty"`
-		Expires string `json:"expires,omitempty"`
-		Account string `json:"account,omitempty"`
+		Type      string `json:"type"`
+		Key       string `json:"key,omitempty"`
+		Access    string `json:"access,omitempty"`
+		Refresh   string `json:"refresh,omitempty"`
+		Expires   string `json:"expires,omitempty"`
+		Account   string `json:"account,omitempty"`
+		Email     string `json:"email,omitempty"`
+		AccountID string `json:"account_id,omitempty"`
+		OrgID     string `json:"org_id,omitempty"`
+		OrgName   string `json:"org_name,omitempty"`
+		Source    string `json:"source,omitempty"`
 	}
 	Store struct {
 		mu           sync.Mutex
 		dir          string
-		data         map[string]Credential
+		slots        map[string][]Credential
 		raw          map[string]jsontext.Value
 		authInfo     os.FileInfo
 		env          func(string) string
@@ -52,6 +67,31 @@ type (
 	}
 )
 
+func (c Credential) IdentityKey() string {
+	if c.Type == "api_key" || (c.Key != "" && c.Access == "" && c.Refresh == "") {
+		sum := sha256.Sum256([]byte(c.Key))
+		return "api_key:" + hex.EncodeToString(sum[:8])
+	}
+	account := strings.TrimSpace(cmp.Or(c.AccountID, c.Account))
+	email := strings.ToLower(strings.TrimSpace(c.Email))
+	orgID := strings.TrimSpace(c.OrgID)
+	if account != "" || email != "" || orgID != "" {
+		return "oauth:" + account + "|" + orgID + "|" + email
+	}
+	sum := sha256.Sum256([]byte(cmp.Or(c.Refresh, c.Access)))
+	return "oauth:tok:" + hex.EncodeToString(sum[:8])
+}
+
+func (c Credential) DisplayLabel(index int) string {
+	if label := cmp.Or(c.Email, c.AccountID, c.Account, c.OrgName, c.OrgID); label != "" {
+		return label
+	}
+	if c.Type == "api_key" {
+		return fmt.Sprintf("api-key-%d", index+1)
+	}
+	return fmt.Sprintf("slot-%d", index+1)
+}
+
 func Load(home string) (*Store, error) { return NewWithPatterns(home, nil) }
 
 type Option func(*Store)
@@ -62,7 +102,7 @@ func WithBuiltinPatterns(enabled bool) Option {
 
 func NewWithPatterns(home string, patterns []string, options ...Option) (*Store, error) {
 	store := &Store{
-		dir: home, data: map[string]Credential{}, raw: map[string]jsontext.Value{},
+		dir: home, slots: map[string][]Credential{}, raw: map[string]jsontext.Value{},
 		env: os.Getenv, secrets: map[string]string{}, builtin: true,
 	}
 	for _, option := range options {
@@ -89,14 +129,16 @@ func (s *Store) loadAuth() error {
 	if err != nil {
 		return err
 	}
-	data, rawEntries := map[string]Credential{}, map[string]jsontext.Value{}
+	slots, rawEntries := map[string][]Credential{}, map[string]jsontext.Value{}
 	if raw != nil {
 		err = readObject(raw, func(provider string, value jsontext.Value) error {
-			credential, decodeErr := decodeCredential(value)
+			decoded, decodeErr := decodeCredentialSlots(value)
 			if decodeErr != nil {
 				return fmt.Errorf("provider %q: %w", provider, decodeErr)
 			}
-			data[provider] = credential
+			if len(decoded) > 0 {
+				slots[provider] = decoded
+			}
 			rawEntries[provider] = value
 			return nil
 		})
@@ -104,8 +146,14 @@ func (s *Store) loadAuth() error {
 	if err != nil {
 		return fmt.Errorf("auth.json: %w", err)
 	}
-	s.data, s.raw, s.authInfo = data, rawEntries, info
+	s.slots, s.raw, s.authInfo = slots, rawEntries, info
 	return nil
+}
+
+func (s *Store) AdoptExternalChanges() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reloadAuthIfChanged()
 }
 
 func (s *Store) reloadAuthIfChanged() error {
@@ -221,33 +269,101 @@ func readObject(raw []byte, visit func(string, jsontext.Value) error) error {
 	return nil
 }
 
+func decodeCredentialSlots(raw jsontext.Value) ([]Credential, error) {
+	if raw.Kind() != '[' {
+		credential, err := decodeCredential(raw)
+		if err != nil {
+			return nil, err
+		}
+		return []Credential{credential}, nil
+	}
+	decoder := jsontext.NewDecoder(bytes.NewReader(raw))
+	if _, err := decoder.ReadToken(); err != nil {
+		return nil, fmt.Errorf("read slots array start: %w", err)
+	}
+	var slots []Credential
+	for decoder.PeekKind() != ']' {
+		item, err := decoder.ReadValue()
+		if err != nil {
+			return nil, fmt.Errorf("read slot %d: %w", len(slots), err)
+		}
+		credential, err := decodeCredential(bytes.Clone(item))
+		if err != nil {
+			return nil, fmt.Errorf("slot %d: %w", len(slots), err)
+		}
+		slots = append(slots, credential)
+	}
+	if _, err := decoder.ReadToken(); err != nil {
+		return nil, fmt.Errorf("read slots array end: %w", err)
+	}
+	if _, err := decoder.ReadToken(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("unexpected data after credential array")
+	}
+	return slots, nil
+}
+
 func decodeCredential(raw jsontext.Value) (Credential, error) {
 	var c Credential
 	err := readObject(raw, func(name string, value jsontext.Value) error {
-		switch name {
-		case "type", "key", "access", "refresh", "expires", "account":
-			text, err := jsonString(value)
-			if err != nil {
-				return fmt.Errorf("field %q: %w", name, err)
-			}
-			switch name {
-			case "type":
-				c.Type = text
-			case "key":
-				c.Key = text
-			case "access":
-				c.Access = text
-			case "refresh":
-				c.Refresh = text
-			case "expires":
-				c.Expires = text
-			case "account":
-				c.Account = text
-			}
-		}
-		return nil
+		return assignCredentialField(&c, name, value)
 	})
 	return c, err
+}
+
+func assignCredentialField(c *Credential, name string, value jsontext.Value) error {
+	target := credentialFieldPointer(c, name)
+	if target == nil {
+		return nil
+	}
+	text, err := jsonString(value)
+	if err != nil {
+		return fmt.Errorf("field %q: %w", name, err)
+	}
+	*target = text
+	return nil
+}
+
+func credentialFieldPointer(c *Credential, name string) *string {
+	if target := coreFieldPointer(c, name); target != nil {
+		return target
+	}
+	return metadataFieldPointer(c, name)
+}
+
+func coreFieldPointer(c *Credential, name string) *string {
+	switch name {
+	case "type":
+		return &c.Type
+	case "key":
+		return &c.Key
+	case "access":
+		return &c.Access
+	case "refresh":
+		return &c.Refresh
+	case "expires":
+		return &c.Expires
+	case "account":
+		return &c.Account
+	default:
+		return nil
+	}
+}
+
+func metadataFieldPointer(c *Credential, name string) *string {
+	switch name {
+	case "email":
+		return &c.Email
+	case "account_id", "accountId":
+		return &c.AccountID
+	case "org_id", "orgId":
+		return &c.OrgID
+	case "org_name", "orgName":
+		return &c.OrgName
+	case "source":
+		return &c.Source
+	default:
+		return nil
+	}
 }
 
 func jsonString(raw jsontext.Value) (string, error) {
@@ -292,30 +408,60 @@ func (s *Store) Token(ctx context.Context, provider string) (Credential, error) 
 	if err := ctx.Err(); err != nil {
 		return Credential{}, fmt.Errorf("read %s credential: %w", provider, err)
 	}
-	if key := envKey(provider, ""); key != "" {
-		if value := s.env(key); value != "" {
-			return Credential{Type: "api_key", Key: value}, nil
-		}
+	if cred, ok := s.EnvCredential(provider, ""); ok {
+		return cred, nil
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.reloadAuthIfChanged(); err != nil {
 		return Credential{}, fmt.Errorf("read %s credential: %w", provider, err)
 	}
-	credential, ok := s.data[provider]
-	if !ok {
+	list := s.slots[provider]
+	if len(list) == 0 {
 		return Credential{}, fmt.Errorf("%w for %s", ErrNoCredential, provider)
 	}
-	return credential, nil
+	return list[0], nil
 }
 
 func (s *Store) TokenWithEnv(ctx context.Context, provider, apiEnv string) (Credential, error) {
-	if apiEnv != "" {
-		if value := s.env(apiEnv); value != "" {
-			return Credential{Type: "api_key", Key: value}, nil
-		}
+	if err := ctx.Err(); err != nil {
+		return Credential{}, fmt.Errorf("read %s credential: %w", provider, err)
+	}
+	if cred, ok := s.EnvCredential(provider, apiEnv); ok {
+		return cred, nil
 	}
 	return s.Token(ctx, provider)
+}
+
+func (s *Store) EnvCredential(provider, apiEnv string) (Credential, bool) {
+	if apiEnv != "" {
+		if value := s.env(apiEnv); value != "" {
+			return Credential{Type: "api_key", Key: value, Source: "env"}, true
+		}
+	}
+	if oauthEnv, ok := providerOAuthEnvKeys[provider]; ok {
+		if value := s.env(oauthEnv); value != "" {
+			return Credential{Type: "oauth", Access: value, Source: "env"}, true
+		}
+	}
+	if key := envKey(provider, ""); key != "" {
+		if value := s.env(key); value != "" {
+			return Credential{Type: "api_key", Key: value, Source: "env"}, true
+		}
+	}
+	return Credential{}, false
+}
+
+func (s *Store) StoredSlots(ctx context.Context, provider string) ([]Credential, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("read %s slots: %w", provider, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.reloadAuthIfChanged(); err != nil {
+		return nil, fmt.Errorf("read %s slots: %w", provider, err)
+	}
+	return slices.Clone(s.slots[provider]), nil
 }
 
 func envKey(provider, custom string) string {
@@ -336,11 +482,64 @@ func (s *Store) SetCredential(provider string, c Credential) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err := s.updateAuth(func() {
-		s.data[provider] = c
+		s.slots[provider] = []Credential{c}
 		delete(s.raw, provider)
 	})
 	if err != nil {
 		return fmt.Errorf("store %s credential: %w", provider, err)
+	}
+	return nil
+}
+
+func (s *Store) AddSlot(provider string, c Credential) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	err := s.updateAuth(func() {
+		existing := slices.Clone(s.slots[provider])
+		identity := c.IdentityKey()
+		replaced := false
+		for index, item := range existing {
+			if item.IdentityKey() == identity {
+				existing[index] = c
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			existing = append(existing, c)
+		}
+		s.slots[provider] = existing
+		delete(s.raw, provider)
+	})
+	if err != nil {
+		return fmt.Errorf("store %s credential slot: %w", provider, err)
+	}
+	return nil
+}
+
+func (s *Store) RemoveSlot(provider string, index int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var rangeErr error
+	err := s.updateAuth(func() {
+		existing := s.slots[provider]
+		if index < 0 || index >= len(existing) {
+			rangeErr = fmt.Errorf("slot %d out of range for %s", index, provider)
+			return
+		}
+		next := slices.Delete(slices.Clone(existing), index, index+1)
+		if len(next) == 0 {
+			delete(s.slots, provider)
+		} else {
+			s.slots[provider] = next
+		}
+		delete(s.raw, provider)
+	})
+	if rangeErr != nil {
+		return rangeErr
+	}
+	if err != nil {
+		return fmt.Errorf("remove %s credential slot: %w", provider, err)
 	}
 	return nil
 }
@@ -350,10 +549,20 @@ func (s *Store) SetCredentialIfUnchanged(provider string, previous, next Credent
 	defer s.mu.Unlock()
 	written := false
 	err := s.updateAuth(func() {
-		if s.data[provider] != previous {
+		var current Credential
+		if len(s.slots[provider]) > 0 {
+			current = s.slots[provider][0]
+		}
+		if current != previous {
 			return
 		}
-		s.data[provider] = next
+		updated := slices.Clone(s.slots[provider])
+		if len(updated) == 0 {
+			updated = []Credential{next}
+		} else {
+			updated[0] = next
+		}
+		s.slots[provider] = updated
 		delete(s.raw, provider)
 		written = true
 	})
@@ -363,11 +572,63 @@ func (s *Store) SetCredentialIfUnchanged(provider string, previous, next Credent
 	return written, nil
 }
 
+func (s *Store) RefreshSlotUnderLock(ctx context.Context, provider, identityKey string, refresh func(context.Context, Credential) (Credential, bool, error)) (Credential, error) {
+	if err := ctx.Err(); err != nil {
+		return Credential{}, fmt.Errorf("refresh %s slot: %w", provider, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock, err := LockHome(s.dir)
+	if err != nil {
+		return Credential{}, err
+	}
+	result, refreshErr := s.refreshSlotLocked(ctx, provider, identityKey, refresh)
+	return result, errors.Join(refreshErr, unlock())
+}
+
+func (s *Store) refreshSlotLocked(ctx context.Context, provider, identityKey string, refresh func(context.Context, Credential) (Credential, bool, error)) (Credential, error) {
+	if err := s.loadAuth(); err != nil {
+		return Credential{}, err
+	}
+	list := s.slots[provider]
+	slotIndex := findSlotIndex(list, identityKey)
+	if slotIndex < 0 {
+		return Credential{}, fmt.Errorf("%w for %s slot %q", ErrNoCredential, provider, identityKey)
+	}
+	next, changed, err := refresh(ctx, list[slotIndex])
+	if err != nil || !changed {
+		return next, err
+	}
+	updated := slices.Clone(list)
+	updated[slotIndex] = next
+	s.slots[provider] = updated
+	delete(s.raw, provider)
+	if err := WriteSecure(s.authPath(), s.encodeAuth); err != nil {
+		if loadErr := s.loadAuth(); loadErr != nil {
+			s.authInfo = nil
+		}
+		return Credential{}, err
+	}
+	if info, statErr := os.Lstat(s.authPath()); statErr == nil {
+		s.authInfo = info
+	}
+	return next, nil
+}
+
+func findSlotIndex(list []Credential, identityKey string) int {
+	for index, item := range list {
+		if item.IdentityKey() == identityKey {
+			return index
+		}
+	}
+	return -1
+}
+
 func (s *Store) Logout(provider string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	err := s.updateAuth(func() {
-		delete(s.data, provider)
+		delete(s.slots, provider)
 		delete(s.raw, provider)
 	})
 	if err != nil {
@@ -379,20 +640,25 @@ func (s *Store) Logout(provider string) error {
 type ProviderEntry struct {
 	ID         string
 	Credential Credential
+	Slots      []Credential
 }
 
 func (s *Store) Entries() []ProviderEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reloadForMask()
-	entries := make([]ProviderEntry, 0, len(s.data))
-	for _, id := range sortedCredentialIDs(s.data) {
-		entries = append(entries, ProviderEntry{ID: id, Credential: s.data[id]})
+	entries := make([]ProviderEntry, 0, len(s.slots))
+	for _, id := range sortedSlotIDs(s.slots) {
+		list := slices.Clone(s.slots[id])
+		if len(list) == 0 {
+			continue
+		}
+		entries = append(entries, ProviderEntry{ID: id, Credential: list[0], Slots: list})
 	}
 	return entries
 }
 
-func sortedCredentialIDs(credentials map[string]Credential) []string {
+func sortedSlotIDs(credentials map[string][]Credential) []string {
 	return slices.Sorted(maps.Keys(credentials))
 }
 
@@ -400,11 +666,18 @@ func (s *Store) encodeAuth(encoder *jsontext.Encoder) error {
 	if err := encoder.WriteToken(jsontext.BeginObject); err != nil {
 		return fmt.Errorf("write auth object: %w", err)
 	}
-	for _, provider := range sortedCredentialIDs(s.data) {
+	keys := make(map[string]struct{}, len(s.slots)+len(s.raw))
+	for id := range s.slots {
+		keys[id] = struct{}{}
+	}
+	for id := range s.raw {
+		keys[id] = struct{}{}
+	}
+	for _, provider := range slices.Sorted(maps.Keys(keys)) {
 		if err := encoder.WriteToken(jsontext.String(provider)); err != nil {
 			return fmt.Errorf("write provider name: %w", err)
 		}
-		if err := writeAuthValue(encoder, s.raw[provider], s.data[provider]); err != nil {
+		if err := writeAuthValue(encoder, s.raw[provider], s.slots[provider]); err != nil {
 			return fmt.Errorf("write provider %s: %w", provider, err)
 		}
 	}
@@ -414,15 +687,30 @@ func (s *Store) encodeAuth(encoder *jsontext.Encoder) error {
 	return nil
 }
 
-func writeAuthValue(encoder *jsontext.Encoder, raw jsontext.Value, credential Credential) error {
+func writeAuthValue(encoder *jsontext.Encoder, raw jsontext.Value, list []Credential) error {
 	if raw != nil {
 		if err := encoder.WriteValue(raw); err != nil {
 			return fmt.Errorf("write raw credential: %w", err)
 		}
 		return nil
 	}
-	if err := writeCredential(encoder, credential); err != nil {
-		return fmt.Errorf("write typed credential: %w", err)
+	if len(list) == 1 {
+		return writeCredential(encoder, list[0])
+	}
+	return writeCredentialSlots(encoder, list)
+}
+
+func writeCredentialSlots(encoder *jsontext.Encoder, list []Credential) error {
+	if err := encoder.WriteToken(jsontext.BeginArray); err != nil {
+		return fmt.Errorf("write credential slots: %w", err)
+	}
+	for _, c := range list {
+		if err := writeCredential(encoder, c); err != nil {
+			return err
+		}
+	}
+	if err := encoder.WriteToken(jsontext.EndArray); err != nil {
+		return fmt.Errorf("finish credential slots: %w", err)
 	}
 	return nil
 }
@@ -438,6 +726,11 @@ func writeCredential(encoder *jsontext.Encoder, c Credential) error {
 		{"refresh", c.Refresh},
 		{"expires", c.Expires},
 		{"account", c.Account},
+		{"email", c.Email},
+		{"account_id", c.AccountID},
+		{"org_id", c.OrgID},
+		{"org_name", c.OrgName},
+		{"source", c.Source},
 	}
 	for _, f := range fields {
 		if f.val == "" {

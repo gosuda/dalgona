@@ -1,7 +1,6 @@
 package config
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -212,6 +211,12 @@ func onlyGlobStars(pattern []rune) bool {
 	return true
 }
 
+const (
+	WireChatCompletions   = "chat-completions"
+	WireOpenAIResponses   = "openai-responses"
+	WireAnthropicMessages = "anthropic-messages"
+)
+
 type (
 	KeywordSpec struct {
 		Notice, Text string
@@ -225,9 +230,13 @@ type (
 		Kind, Service, Image, Template, URL, BoxID, TokenFile            string
 		MachineID, PublicKeyPin, SSHDestination, SSHPlatform, SSHInstall string
 	}
-	ProviderSpec struct{ BaseURL, APIKeyEnv string }
+	ProviderSpec struct{ Wire, BaseURL, APIKeyEnv string }
 	ModelSpec    struct {
 		ContextWindow int
+		MaxOutput     int
+		Efforts       []string
+		Images        *bool
+		ToolChoice    *bool
 		Price         *model.Price
 	}
 	MCPServerSpec struct {
@@ -416,12 +425,11 @@ func readLayer(path string) layer {
 }
 
 func decodeLayer(path string, raw []byte) layer {
-	var doc fileDoc
-	decoder := toml.NewDecoder(bytes.NewReader(raw)).DisallowUnknownFields().EnableUnmarshalerInterface()
-	if err := decoder.Decode(&doc); err != nil {
-		return layer{path: path, err: formatDecode(path, err)}
+	doc, err := decodeTOMLDocument(path, raw)
+	if err != nil {
+		return layer{path: path, err: err}
 	}
-	return layer{path: path, doc: &doc, raw: raw}
+	return layer{path: path, doc: doc, raw: raw}
 }
 
 func formatDecode(path string, err error) error {

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/model/devin/wire"
 )
 
@@ -26,6 +27,7 @@ const (
 	chatPath         = "/exa.api_server_pb.ApiServerService/GetChatMessage"
 	modelsPath       = "/exa.api_server_pb.ApiServerService/GetCliModelConfigs"
 	jwtPath          = "/exa.auth_pb.AuthService/GetUserJwt"
+	seatStatusPath   = "/exa.seat_management_pb.SeatManagementService/GetUserStatus"
 	defaultMaxTokens = 32000
 	jwtMargin        = time.Minute
 )
@@ -36,6 +38,9 @@ type Config struct {
 	Client         *http.Client
 	Retry          model.RetryOptions
 	ContextWindows map[string]int
+	ClientName     string
+	ClientType     string
+	ClientVersion  string
 }
 
 type Provider struct {
@@ -115,6 +120,7 @@ func (p *Provider) chat(ctx context.Context, stream *model.EventStream, req mode
 	}
 	input.execution = execution
 	input.maxTokens = p.maxTokens(req.Model)
+	input.client = p.clientMeta()
 	body, err := encodeChat(req, input)
 	if err != nil {
 		return model.AttemptResult{Err: err}
@@ -249,7 +255,7 @@ func (p *Provider) exchange(ctx context.Context, key string) (credentials, error
 }
 
 func (p *Provider) requestJWT(ctx context.Context, wireKey string) (string, error) {
-	body := wire.AppendGetUserJWTRequest(nil, &wire.GetUserJWTRequest{Metadata: metadata(wireKey, "")})
+	body := wire.AppendGetUserJWTRequest(nil, &wire.GetUserJWTRequest{Metadata: metadata(p.clientMeta(), wireKey, "")})
 	payload, err := p.unary(ctx, jwtPath, body)
 	if err != nil {
 		return "", err
@@ -303,7 +309,7 @@ func (p *Provider) Models(ctx context.Context) ([]model.Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	body := wire.AppendModelConfigRequest(nil, &wire.GetCliModelConfigsRequest{Metadata: discoveryMetadata(key)})
+	body := wire.AppendModelConfigRequest(nil, &wire.GetCliModelConfigsRequest{Metadata: discoveryMetadata(p.clientMeta(), key)})
 	payload, err := p.unary(ctx, modelsPath, body)
 	if err != nil {
 		return nil, err
@@ -349,4 +355,20 @@ func (p *Provider) listedModel(config *wire.ClientModelConfig, seen map[string]b
 		Images:     config.SupportsImages,
 		ToolChoice: true,
 	}, true
+}
+
+func (p *Provider) SeatStatus(ctx context.Context) (oauth.DevinIdentity, error) {
+	key, err := p.key(ctx)
+	if err != nil {
+		return oauth.DevinIdentity{}, err
+	}
+	return oauth.FetchDevinIdentity(ctx, p.client, p.cfg.BaseURL+seatStatusPath, key)
+}
+
+func (p *Provider) clientMeta() clientInfo {
+	return clientInfo{
+		name:    cmp.Or(p.cfg.ClientName, defaultClientName),
+		kind:    cmp.Or(p.cfg.ClientType, defaultClientType),
+		version: cmp.Or(p.cfg.ClientVersion, defaultClientVersion),
+	}
 }

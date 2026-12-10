@@ -61,10 +61,13 @@ var (
 		"cursor":      "Cursor",
 		"devin":       "Devin",
 		"google":      "Google Gemini",
+		"muse-code":   "Muse Code",
 		"openai":      "OpenAI",
 		"openrouter":  "OpenRouter",
 		"sandbox0":    "sandbox0",
 		"sprites":     "Sprites",
+		"xai":         "xAI Grok",
+		"zai":         "Z.AI",
 	}
 )
 
@@ -388,12 +391,12 @@ func saveProviderKey(host *agent.Host, store *auth.Store, id string) func(contex
 
 func (a *AuthService) oauthRuns(definition oauth.Provider) map[string]oauthRun {
 	runs := map[string]oauthRun{}
-	if definition.RedirectHost != "" {
+	if definition.RedirectHost != "" || definition.RedirectURI != "" {
 		pkce := func(ctx context.Context, prompt AuthPrompt) (oauth.Token, error) {
 			return oauth.PKCE(ctx, definition, prompt.Open, prompt.Paste)
 		}
 		runs[rpc.AuthFlowManualCode] = pkce
-		if a.loopback {
+		if a.loopback && definition.RedirectHost != "" {
 			runs[rpc.AuthFlowBrowserCallback] = pkce
 		}
 	}
@@ -416,7 +419,15 @@ func commitProvider(store *auth.Store, id string, run oauthRun) AuthWork {
 		if err != nil {
 			return err
 		}
-		credential := auth.Credential{Type: "oauth", Access: token.Access, Refresh: token.Refresh, Account: token.Account}
+		credential := auth.Credential{
+			Type:    "oauth",
+			Access:  token.Access,
+			Refresh: token.Refresh,
+			Account: token.Account,
+			Email:   token.Email,
+			OrgID:   token.OrgID,
+			OrgName: token.OrgName,
+		}
 		if !token.Expires.IsZero() {
 			credential.Expires = token.Expires.UTC().Format(time.RFC3339)
 		}
@@ -800,7 +811,7 @@ func providerTargetIDs() []string {
 func providerAccount(store *auth.Store, id string) (bool, string) {
 	for _, entry := range store.Entries() {
 		if entry.ID == id {
-			return true, entry.Credential.Account
+			return true, cmp.Or(entry.Credential.Email, entry.Credential.AccountID, entry.Credential.Account)
 		}
 	}
 	return false, ""

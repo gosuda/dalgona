@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,15 +25,22 @@ type Provider struct {
 	ID                    string
 	AuthorizeURL          string
 	TokenURL              string
+	IssuerURL             string
+	UserInfoURL           string
+	KeyExchangeURL        string
+	BusinessBaseURL       string
+	SeatStatusURL         string
 	ClientID              string
 	ClientSecret          string
 	Scopes                []string
+	RedirectURI           string
 	RedirectHost          string
 	BindHost              string
 	RedirectPort          int
 	FallbackPort          int
 	AllowPortFallback     bool
 	RedirectPath          string
+	NoPKCE                bool
 	DeviceURL             string
 	DeviceTokenURL        string
 	DeviceVerificationURL string
@@ -40,6 +48,7 @@ type Provider struct {
 	PollURL               string
 	RefreshURL            string
 	ExtraAuthParams       map[string]string
+	ExtraHeaders          map[string]string
 	DevicePollParams      map[string]string
 	Resource              string
 }
@@ -55,6 +64,9 @@ type Token struct {
 	Refresh string
 	Expires time.Time
 	Account string
+	Email   string
+	OrgID   string
+	OrgName string
 }
 
 const (
@@ -65,57 +77,103 @@ const (
 	antigravityPublicKey = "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"
 	cursorPublicID       = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB"
 	copilotPublicID      = "Iv1.b507a08c87ecfe98"
+	museCodePublicID     = "1031625952748946"
+	xaiPublicID          = "b1a00492-073a-47ea-816f-4c329264a828"
+	zaiPublicID          = "client_P8X5CMWmlaRO9gyO-KSqtg"
 	openAIEndpoint       = "https://auth.openai.com/oauth/token"
 	claudeEndpoint       = "https://platform.claude.com/v1/oauth/token"
 	googleEndpoint       = "https://oauth2.googleapis.com/token"
 	devinEndpoint        = "https://api.devin.ai/auth/cli/token"
+	devinSeatStatusURL   = "https://server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus"
 	openAIDeviceEndpoint = "https://auth.openai.com/api/accounts/deviceauth/token"
 )
 
 func ProviderByID(id string) (Provider, bool) {
+	if provider, ok := primaryProviderByID(id); ok {
+		return cloneProvider(provider), true
+	}
+	if provider, ok := subscriptionProviderByID(id); ok {
+		return cloneProvider(provider), true
+	}
+	return Provider{}, false
+}
+
+func primaryProviderByID(id string) (Provider, bool) {
 	switch id {
 	case "chatgpt":
-		return cloneProvider(Provider{
+		return Provider{
 			ID: "chatgpt", AuthorizeURL: "https://auth.openai.com/oauth/authorize", TokenURL: openAIEndpoint,
 			ClientID: chatGPTPublicID, Scopes: []string{"openid", "profile", "email", "offline_access", "api.connectors.read", "api.connectors.invoke"},
 			RedirectHost: "127.0.0.1", RedirectPort: 1455, FallbackPort: 1457, RedirectPath: "/auth/callback",
 			DeviceURL: "https://auth.openai.com/api/accounts/deviceauth/usercode", DeviceTokenURL: openAIDeviceEndpoint,
 			DeviceVerificationURL: "https://auth.openai.com/codex/device", DeviceRedirectURL: "https://auth.openai.com/deviceauth/callback",
 			ExtraAuthParams: map[string]string{"id_token_add_organizations": "true", "codex_cli_simplified_flow": "true", "originator": "codex_cli_rs"},
-		}), true
+		}, true
 	case "anthropic":
-		return cloneProvider(Provider{
+		return Provider{
 			ID: "anthropic", AuthorizeURL: "https://claude.ai/oauth/authorize", TokenURL: claudeEndpoint,
 			ClientID: anthropicPublicID, Scopes: []string{"org:create_api_key", "user:profile", "user:inference", "user:sessions:claude_code", "user:mcp_servers", "user:file_upload"},
 			RedirectHost: "localhost", BindHost: "127.0.0.1", RedirectPort: 53692, AllowPortFallback: true, RedirectPath: "/callback",
 			ExtraAuthParams: map[string]string{"code": "true"},
-		}), true
+		}, true
 	case "antigravity":
-		return cloneProvider(Provider{
+		return Provider{
 			ID: "antigravity", AuthorizeURL: "https://accounts.google.com/o/oauth2/v2/auth", TokenURL: googleEndpoint,
 			ClientID: antigravityPublicID, ClientSecret: antigravityPublicKey,
 			Scopes:       []string{"https://www.googleapis.com/auth/cloud-platform", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile", "https://www.googleapis.com/auth/cclog", "https://www.googleapis.com/auth/experimentsandconfigs", "https://www.googleapis.com/auth/aicode"},
 			RedirectHost: "127.0.0.1", RedirectPort: 51121, RedirectPath: "/oauth-callback",
 			ExtraAuthParams: map[string]string{"access_type": "offline", "prompt": "consent"},
-		}), true
+		}, true
 	case "devin":
-		return cloneProvider(Provider{
+		return Provider{
 			ID: "devin", AuthorizeURL: "https://app.devin.ai/auth/cli/continue", TokenURL: devinEndpoint,
-			RedirectHost: "127.0.0.1", RedirectPort: 59653, RedirectPath: "/callback", ExtraAuthParams: map[string]string{"prompt": "select_account"},
-		}), true
+			SeatStatusURL: devinSeatStatusURL, RedirectHost: "127.0.0.1", RedirectPort: 59653, RedirectPath: "/callback",
+			ExtraAuthParams: map[string]string{"prompt": "select_account"},
+		}, true
 	case "cursor":
-		return cloneProvider(Provider{
+		return Provider{
 			ID: "cursor", AuthorizeURL: "https://cursor.com/loginDeepControl", ClientID: cursorPublicID,
 			PollURL: "https://api2.cursor.sh/auth/poll", RefreshURL: "https://api2.cursor.sh/oauth/token", ExtraAuthParams: map[string]string{},
-		}), true
+		}, true
+	default:
+		return Provider{}, false
+	}
+}
+
+func subscriptionProviderByID(id string) (Provider, bool) {
+	switch id {
 	case "copilot":
-		return cloneProvider(Provider{ //nolint:gosec // G101: public OAuth client ID published by GitHub for Copilot CLI
+		return Provider{ //nolint:gosec // G101: public OAuth client ID published by GitHub for Copilot CLI
 			ID: "copilot", ClientID: copilotPublicID, Scopes: []string{"read:user"},
 			DeviceURL: "https://github.com/login/device/code", DeviceVerificationURL: "https://github.com/login/device",
 			TokenURL: "https://github.com/login/oauth/access_token",
-		}), true
+		}, true
+	case "muse-code":
+		return Provider{ //nolint:gosec // G101: public OAuth client ID and device endpoints for Meta Muse Code
+			ID: "muse-code", ClientID: museCodePublicID,
+			DeviceURL: "https://auth.meta.com/oidc/device/authorization/", TokenURL: "https://auth.meta.com/oidc/device/token/",
+			KeyExchangeURL: "https://api.meta.ai/muse-code/key", ExtraHeaders: map[string]string{"x-api-version": "1.0.0"},
+		}, true
+	case "xai":
+		return Provider{ //nolint:gosec // G101: public OAuth client ID and OIDC endpoints for xAI Grok
+			ID: "xai", ClientID: xaiPublicID,
+			Scopes:    []string{"openid", "profile", "email", "offline_access", "grok-cli:access", "api:access"},
+			IssuerURL: "https://auth.x.ai", DeviceURL: "https://auth.x.ai/oauth2/device/code",
+			TokenURL: "https://auth.x.ai/oauth2/token", UserInfoURL: "https://auth.x.ai/oauth2/userinfo",
+		}, true
+	case "zai":
+		return Provider{
+			ID: "zai", ClientID: cmp.Or(os.Getenv("ZAI_OAUTH_CLIENT_ID"), zaiPublicID),
+			AuthorizeURL:    cmp.Or(os.Getenv("ZAI_OAUTH_AUTHORIZE_URL"), "https://chat.z.ai/api/oauth/authorize"),
+			TokenURL:        cmp.Or(os.Getenv("ZAI_OAUTH_TOKEN_URL"), "https://zcode.z.ai/api/v1/oauth/token"),
+			RedirectURI:     cmp.Or(os.Getenv("ZAI_OAUTH_REDIRECT_URI"), "zcode://zai-auth/callback"),
+			KeyExchangeURL:  cmp.Or(os.Getenv("ZAI_BUSINESS_LOGIN_URL"), "https://api.z.ai/api/auth/z/login"),
+			BusinessBaseURL: cmp.Or(os.Getenv("ZAI_BIZ_BASE"), "https://api.z.ai"),
+			NoPKCE:          true,
+		}, true
+	default:
+		return Provider{}, false
 	}
-	return Provider{}, false
 }
 
 func cloneProvider(provider Provider) Provider {
@@ -124,6 +182,12 @@ func cloneProvider(provider Provider) Provider {
 	}
 	if provider.ExtraAuthParams != nil {
 		provider.ExtraAuthParams = maps.Clone(provider.ExtraAuthParams)
+	}
+	if provider.ExtraHeaders != nil {
+		provider.ExtraHeaders = maps.Clone(provider.ExtraHeaders)
+	}
+	if provider.DevicePollParams != nil {
+		provider.DevicePollParams = maps.Clone(provider.DevicePollParams)
 	}
 	return provider
 }
@@ -232,12 +296,14 @@ func PKCE(ctx context.Context, provider Provider, open func(string) error, paste
 	if err != nil {
 		return Token{}, err
 	}
-	callback, err := startCallback(provider, parameters.state)
+	callback, redirect, err := beginRedirect(provider, parameters.state, paste)
 	if err != nil {
 		return Token{}, err
 	}
-	defer func() { _ = callback.Close(ctx) }()
-	authURL, err := authorizationURL(provider, callback.redirect, parameters.challenge, parameters.state)
+	if callback != nil {
+		defer func() { _ = callback.Close(ctx) }()
+	}
+	authURL, err := authorizationURL(provider, redirect, parameters.challenge, parameters.state)
 	if err != nil {
 		return Token{}, err
 	}
@@ -255,7 +321,21 @@ func PKCE(ctx context.Context, provider Provider, open func(string) error, paste
 		return Token{}, errors.New("missing authorization code")
 	}
 	exchangeGrant := authorization{code: grant.code, state: parameters.state}
-	return exchange(flowContext, provider, exchangeGrant, parameters.verifier, callback.redirect)
+	return exchange(flowContext, provider, exchangeGrant, parameters.verifier, redirect)
+}
+
+func beginRedirect(provider Provider, expectedState string, paste func(context.Context) (string, error)) (*callbackServer, string, error) {
+	if provider.RedirectHost == "" && provider.BindHost == "" && provider.RedirectURI != "" {
+		if paste == nil {
+			return nil, "", errors.New("oauth manual code input is required")
+		}
+		return nil, provider.RedirectURI, nil
+	}
+	callback, err := startCallback(provider, expectedState)
+	if err != nil {
+		return nil, "", err
+	}
+	return callback, callback.redirect, nil
 }
 
 func newPKCEParameters(provider Provider) (pkceParameters, error) {
@@ -281,8 +361,10 @@ func authorizationURL(provider Provider, redirect, challenge, state string) (str
 	query := authURL.Query()
 	query.Set("response_type", "code")
 	query.Set("redirect_uri", redirect)
-	query.Set("code_challenge", challenge)
-	query.Set("code_challenge_method", "S256")
+	if !provider.NoPKCE {
+		query.Set("code_challenge", challenge)
+		query.Set("code_challenge_method", "S256")
+	}
 	query.Set("state", state)
 	if provider.ClientID != "" {
 		query.Set("client_id", provider.ClientID)
@@ -299,37 +381,50 @@ func authorizationURL(provider Provider, redirect, challenge, state string) (str
 }
 
 func waitAuthorization(ctx context.Context, callback *callbackServer, paste func(context.Context) (string, error)) (authorization, error) {
-	var pasted chan authorization
-	if paste != nil {
-		pasted = make(chan authorization, 1)
-		go func() {
-			value, err := paste(ctx)
-			if err != nil {
-				pasted <- authorization{pasted: true, err: err}
-				return
-			}
-			code, state := parseInput(value)
-			pasted <- authorization{code: code, state: state, pasted: true}
-		}()
+	pasted := startPasteWait(ctx, paste)
+	var callbackResults <-chan callbackResult
+	if callback != nil {
+		callbackResults = callback.result
 	}
 	timer := time.NewTimer(2 * time.Minute)
 	defer timer.Stop()
 	select {
-	case result := <-callback.result:
+	case result := <-callbackResults:
 		return authorization{code: result.code, state: result.state}, nil
 	case result := <-pasted:
-		if result.err != nil {
-			return authorization{}, fmt.Errorf("oauth paste: %w", result.err)
-		}
-		if result.code == "" {
-			return authorization{}, errors.New("oauth paste returned no authorization code")
-		}
-		return result, nil
+		return validatePastedAuthorization(result)
 	case <-timer.C:
 		return authorization{}, errors.New("oauth callback timed out")
 	case <-ctx.Done():
 		return authorization{}, fmt.Errorf("oauth authorization: %w", ctx.Err())
 	}
+}
+
+func startPasteWait(ctx context.Context, paste func(context.Context) (string, error)) <-chan authorization {
+	if paste == nil {
+		return nil
+	}
+	pasted := make(chan authorization, 1)
+	go func() {
+		value, err := paste(ctx)
+		if err != nil {
+			pasted <- authorization{pasted: true, err: err}
+			return
+		}
+		code, state := parseInput(value)
+		pasted <- authorization{code: code, state: state, pasted: true}
+	}()
+	return pasted
+}
+
+func validatePastedAuthorization(result authorization) (authorization, error) {
+	if result.err != nil {
+		return authorization{}, fmt.Errorf("oauth paste: %w", result.err)
+	}
+	if result.code == "" {
+		return authorization{}, errors.New("oauth paste returned no authorization code")
+	}
+	return result, nil
 }
 
 func checkState(grant authorization, expected string) error {
@@ -363,14 +458,14 @@ func parseInput(input string) (string, string) {
 	value := strings.TrimSpace(input)
 	parsed, parseErr := url.Parse(value)
 	if parseErr == nil && parsed.Query().Get("code") != "" {
-		return parsed.Query().Get("code"), parsed.Query().Get("state")
+		return parsed.Query().Get("code"), cmp.Or(parsed.Query().Get("state"), parsed.Fragment)
 	}
 	if strings.Contains(value, "#") {
 		parts := strings.SplitN(value, "#", 2)
 		return parts[0], parts[1]
 	}
 	if strings.Contains(value, "code=") {
-		query, queryErr := url.ParseQuery(value)
+		query, queryErr := url.ParseQuery(strings.TrimPrefix(value, "?"))
 		if queryErr == nil {
 			return query.Get("code"), query.Get("state")
 		}
@@ -379,6 +474,9 @@ func parseInput(input string) (string, string) {
 }
 
 func exchange(ctx context.Context, provider Provider, grant authorization, verifier, redirect string) (Token, error) {
+	if provider.ID == "zai" {
+		return ExchangeZAI(ctx, provider, grant.code, redirect, grant.state)
+	}
 	values := exchangeValues(provider, grant, verifier, redirect)
 	var response object
 	var err error
@@ -390,7 +488,18 @@ func exchange(ctx context.Context, provider Provider, grant authorization, verif
 	if err != nil {
 		return Token{}, err
 	}
-	return tokenFromObject(response, "")
+	token, err := tokenFromObject(response, "")
+	if err != nil {
+		return Token{}, err
+	}
+	return enrichExchangedToken(ctx, provider, token), nil
+}
+
+func enrichExchangedToken(ctx context.Context, provider Provider, token Token) Token {
+	if provider.ID == "devin" && provider.SeatStatusURL != "" {
+		return attachDevinIdentity(ctx, provider, token)
+	}
+	return token
 }
 
 func exchangeValues(provider Provider, grant authorization, verifier, redirect string) url.Values {
@@ -414,7 +523,39 @@ func exchangeValues(provider Provider, grant authorization, verifier, redirect s
 }
 
 func Refresh(ctx context.Context, provider Provider, refresh string) (Token, error) {
-	endpoint := cmp.Or(provider.RefreshURL, provider.TokenURL)
+	if err := checkRefreshSupported(provider.ID); err != nil {
+		return Token{}, err
+	}
+	endpoint, err := resolveRefreshEndpoint(ctx, provider)
+	if err != nil {
+		return Token{}, err
+	}
+	response, err := sendRefreshRequest(ctx, provider, endpoint, refreshValues(provider, refresh))
+	if err != nil {
+		return Token{}, err
+	}
+	if logoutErr := checkLogoutMarker(response); logoutErr != nil {
+		return Token{}, logoutErr
+	}
+	token, err := tokenFromObject(response, refresh)
+	if err != nil {
+		return Token{}, err
+	}
+	return enrichRefreshedToken(ctx, provider, token), nil
+}
+
+func checkRefreshSupported(id string) error {
+	switch id {
+	case "muse-code":
+		return errors.New("muse-code uses a minted subscription key and does not refresh")
+	case "zai":
+		return errors.New("zai uses a durable minted key and does not refresh")
+	default:
+		return nil
+	}
+}
+
+func refreshValues(provider Provider, refresh string) url.Values {
 	values := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}}
 	if provider.ClientID != "" {
 		values.Set("client_id", provider.ClientID)
@@ -423,24 +564,39 @@ func Refresh(ctx context.Context, provider Provider, refresh string) (Token, err
 		values.Set("client_secret", provider.ClientSecret)
 	}
 	provider.setResource(values)
-	var response object
-	var err error
+	return values
+}
+
+func sendRefreshRequest(ctx context.Context, provider Provider, endpoint string, values url.Values) (object, error) {
 	if jsonRefresh(provider.ID) {
-		response, err = jsonTokenRequest(ctx, provider, endpoint, values)
-	} else {
-		response, err = formTokenRequest(ctx, provider, endpoint, values)
+		return jsonTokenRequest(ctx, provider, endpoint, values)
 	}
+	return formTokenRequest(ctx, provider, endpoint, values)
+}
+
+func checkLogoutMarker(response object) error {
+	shouldLogout, err := response.boolean("shouldLogout")
 	if err != nil {
-		return Token{}, err
-	}
-	shouldLogout, boolErr := response.boolean("shouldLogout")
-	if boolErr != nil {
-		return Token{}, fmt.Errorf("decode oauth logout marker: %w", boolErr)
+		return fmt.Errorf("decode oauth logout marker: %w", err)
 	}
 	if shouldLogout {
-		return Token{}, errors.New("invalid_grant: Cursor ended this session; run /login cursor again")
+		return errors.New("invalid_grant: Cursor ended this session; run /login cursor again")
 	}
-	return tokenFromObject(response, refresh)
+	return nil
+}
+
+func resolveRefreshEndpoint(ctx context.Context, provider Provider) (string, error) {
+	if provider.ID == "xai" && provider.IssuerURL != "" && provider.RefreshURL == "" {
+		return DiscoverXAITokenEndpoint(ctx, nil, provider.IssuerURL)
+	}
+	return cmp.Or(provider.RefreshURL, provider.TokenURL), nil
+}
+
+func enrichRefreshedToken(ctx context.Context, provider Provider, token Token) Token {
+	if provider.ID == "xai" {
+		return attachXAIIdentity(ctx, provider, token)
+	}
+	return token
 }
 
 func jsonCodeExchange(id string) bool {
