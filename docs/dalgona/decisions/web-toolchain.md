@@ -32,7 +32,7 @@ The original pins equalled the latest stable releases on that date, except pnpm 
 |Package|Pin|Released|Use|OSV batch|
 |---|---|---|---|---|
 |pnpm (`web/package.json`, `deploy/cloudflare/package.json`)|12.28.0|2026-12-07|package manager|none (supplementary query)|
-|Node.js (`.latchkey/workflows/ci.yml`)|26.13.1|2026-11-10|CI runtime. `https://nodejs.org/dist/index.json` lists v26.13.1 as the newest 26.x release on 2026-11-15. The page of the 2026-11-11 Node.js security releases names v26.13.1 as the 26.x download. The CVE IDs CVE-2026-105482, CVE-2026-105483, CVE-2026-106069 and CVE-2026-111497 are not on that page, so those IDs are not confirmed fixed.|not queried|
+|Node.js (`.github/workflows/ci.yml`)|26.15.0|2026-12-09|CI Active LTS runtime. `https://nodejs.org/dist/index.json` lists v26.15.0 (`2026-12-07`, `lts: Lithium`), and the December 2026 Node.js security releases (`2026-12-09`) name v26.15.0 as fixing `CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, and `CVE-2026-143948`.|not queried|
 |svelte|5.60.2|2026-12-04|UI framework|none|
 |@sveltejs/kit|3.5.2|2026-12-08|app framework and build|none|
 |@sveltejs/adapter-static|4.0.1|2026-10-29|static build output|none|
@@ -63,3 +63,5 @@ Observed again on 2026-11-19. SvelteKit 3.3.0 with TypeScript 7.0.2 fails `pnpm 
 The [pnpm registry metadata](https://registry.npmjs.org/pnpm) gives `time["12.21.0"]` as `2026-11-13T21:01:11.515Z` (UTC). On 2026-11-15, an exact-version `POST` to the [OSV query API](https://api.osv.dev/v1/query) for pnpm 12.21.0 returned `{}`. Earlier empty OSV results for older pnpm pins do not cover 12.21.0, so this query ran for the new pin. On 2026-11-16, the npm `latest` tag names 12.21.0. This result covers the pinned package only and does not clear the dependency tree. The audit of this refresh reports one low advisory for `deepmerge` 4.3.1, which has no patched version.
 
 Observed on 2026-11-15. `pnpm -C web install --frozen-lockfile` passes without `web/pnpm-workspace.yaml`, and `pnpm -C web build` passes in a copy without it. The file listed `vite@8.3.8` in `minimumReleaseAgeExclude`. The repository no longer holds the file.
+
+Grounded on 2026-12-10 for Node.js `26.15.0`. `https://nodejs.org/dist/index.json` lists `v26.15.0` (`date: 2026-12-07`, `lts: Lithium`) as the newest 26.x release. `https://endoflife.date/api/v1/products/nodejs/` lists `26.15.0` as the latest Active LTS release (`2026-12-09`, `isLts: true`). The [December 2026 Node.js security releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) (`2026-12-09`) list `v26.15.0` as fixing `CVE-2026-143941`, `CVE-2026-143942`, `CVE-2026-143943`, and `CVE-2026-143948`. `.github/workflows/ci.yml` pins `node-version: "26.15.0"` for the `web` job.
