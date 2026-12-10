@@ -11,8 +11,6 @@ EXCLUDED = {
     "dist", ".gitkeep",
 }
 
-PRESERVED = pathlib.PurePosixPath("docs/plan")
-
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 REF_RE = re.compile(r"(?m)^\[[^\]]+\]:\s*(\S+)")
 
@@ -47,11 +45,7 @@ def iter_markdown(root: pathlib.Path) -> Iterator[pathlib.Path]:
         for name in sorted(filenames):
             if not name.endswith(".md"):
                 continue
-            path = dir_path / name
-            posix = pathlib.PurePosixPath(path.as_posix())
-            if PRESERVED in posix.parents and posix != PRESERVED / "README.md":
-                continue
-            yield path
+            yield dir_path / name
 
 
 def prose_lines(path: pathlib.Path) -> list[str]:

@@ -13,13 +13,13 @@ The design started from one tension: coding agents already copy strong features 
 
 ## 2. Hardcore systems grounding and hero voice
 
-When choosing the public voice, the dialogue rejected soft wellness clichés and generic AI marketing in favor of calm craft backed by real systems engineering.
+When choosing the public voice, the dialogue rejected vague wellness slogans and generic AI marketing in favor of calm craft backed by real systems engineering.
 
 - **Hero catch:** `"The last software, made humane."` (reclaiming "Agents are the last software" with restraint).
 - **Sub-catch:** `"Forged on hardcore systems. Tailored by nerd, crafted for humans."`
 - **Real-world proof:** Ground the claim in concrete systems repositories built by [`gosuda`](https://github.com/gosuda) (`bitcoin-rs`, `sloplint`, `LoGOs`, `portal-tunnel`, `gglint`, `gvx-serverless-actions-runner`) and [`metaphoric-dev`](https://github.com/metaphoric-dev) ("이거 괜찮아보이면 metaphoric-dev 계정이랑 gosuda org에서 하고있는 내용 예시로 넣자").
 
-## 3. Exciting TUI without slop or visual clutter
+## 3. Alive TUI craft without slop or visual clutter
 
 The user asked to make the terminal feel alive and rewarding during multi-day, multi-thousand-line coding runs while rejecting decorative clutter:
 
@@ -37,14 +37,14 @@ Rather than blindly porting external ecosystems or shipping an empty shell, the 
 
 ## 5. Settled first-principles architecture decisions
 
-Following technical research ([research/technical-tui-codebase-flow-and-agent-block-compaction-2026-12-10.md](../research/technical-tui-codebase-flow-and-agent-block-compaction-2026-12-10.md)) and a 116-candidate multi-agent ideation audit ([ideation/exciting-tui-codebase-flow-and-agent-block-architecture.md](ideation/exciting-tui-codebase-flow-and-agent-block-architecture.md)), the dialogue locked six simplifying cuts into the implementation plan ([plan/humane-harness/overview.md](plan/humane-harness/overview.md)):
+Following technical research ([research/tui-flow-and-block-compaction.md](../research/tui-flow-and-block-compaction.md)) and a 116-candidate multi-agent ideation audit ([ideation/tui-flow-and-block-architecture.md](ideation/tui-flow-and-block-architecture.md)), the dialogue locked six simplifying cuts into the implementation plan ([plan/humane-harness/overview.md](plan/humane-harness/overview.md)):
 
 1. **Single-file AST diff with verbatim small-edit fallback:** Parse `PreBlob` and `PostBlob` only for `> 24`-line multi-symbol edits in graph-capable languages; keep `<= 24`-line edits and zero-symbol-delta intra-function fixes verbatim inline so subtle logic bugs never hide behind collapsed headers.
 2. **Zero-token Go algebraic block ledger:** Track touched files, symbols, command exits, and `blobs/<sha256>` handles deterministically at `0` token cost per turn, use 3-line stubs plus lossless `recall_block`, and call `smol` prose summarization only at `80%` context.
 3. **One orchestration runtime plus three Starlark recipes:** Replace fragmented orchestration layers with `internal/dalgona/orchestrate` running `boost.star`, `teamwork.star`, and `swarm.star`, mirrored as an in-process subset for standalone `dal`.
 4. **Fenced `accent-text` keywords:** Keep single-role `accent-text` underlines in `internal/dal/keywords`, reject 4-hue rainbow prose, and mask `[Paste #N]` attachment chips plus `!/!!` shell prefixes.
 5. **Safe history commands:** Keep `/btw` zero-journal, keep `/rewind` and `/tree` journal-only beside explicit `ClassExec`-guarded `/undo-files`, and ship a 2-tier `/bug` diagnostic flow.
-6. **Bounded `daltoki` PR Taste Guardian:** Add Issue Scope Gatekeeper triage, autonomous idempotent Ready-for-Review PR taste comments (`<!-- daltoki:taste:<pr> -->`, `>= 1s` host spacing, HTTP `429`/`403` latch), and a 3-node CAS Fix Graph (`plan -> fix -> taste-verify`) requiring operator `expectedRevision` SHA-256 approval before any branch push.
+6. **Bounded `daltoki` PR taste guardian:** Add issue scope gatekeeper triage, autonomous idempotent ready-for-review PR taste comments (`<!-- daltoki:taste:<pr> -->`, `>= 1s` host spacing, HTTP `429`/`403` latch), and a three-node CAS fix graph (`plan -> fix -> taste-verify`) requiring operator `expectedRevision` SHA-256 approval before any branch push.
 
 ## Related documents
 
