@@ -14,6 +14,7 @@ tool (
 require (
 	charm.land/bubbles/v2 v2.2.2
 	charm.land/bubbletea/v2 v2.3.0
+	charm.land/cvt v1.0.0
 	charm.land/glamour/v2 v2.1.0
 	charm.land/lipgloss/v2 v2.1.1
 	codeberg.org/readeck/go-readability/v2 v2.1.3
@@ -25,7 +26,6 @@ require (
 	github.com/charmbracelet/x/ansi v0.12.0
 	github.com/charmbracelet/x/conpty v0.2.0
 	github.com/charmbracelet/x/term v0.2.2
-	github.com/charmbracelet/x/vt v0.1.0
 	github.com/cockroachdb/pebble/v2 v2.1.7
 	github.com/coder/websocket v1.8.16
 	github.com/containerd/errdefs v1.0.0

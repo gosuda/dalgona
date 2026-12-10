@@ -7,8 +7,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -63,7 +63,7 @@ func acceptedExecApproval(t *testing.T, think time.Duration) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		const height = 24
-		em := vt.NewEmulator(100, height)
+		em := cvt.NewEmulator(100, height)
 		tmuxMode(em)
 		run := startEmulatedProgram(em, em, nil)
 		defer run.stop()

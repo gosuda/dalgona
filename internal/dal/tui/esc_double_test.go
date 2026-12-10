@@ -9,7 +9,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -51,7 +51,7 @@ func TestDoubleEscInterruptsHoweverTheBytesArrive(t *testing.T) {
 			t.Parallel()
 			var interrupts []rpc.TurnInterruptParams
 			synctest.Test(t, func(t *testing.T) {
-				em := vt.NewEmulator(100, 24)
+				em := cvt.NewEmulator(100, 24)
 				tmuxMode(em)
 				run := startEmulatedProgram(em, em, nil)
 				caller := new(lockedCaller)

@@ -8,8 +8,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -129,7 +129,7 @@ func TestFailedTurnPrintsThePartialAnswerBeforeTheError(t *testing.T) {
 func TestOneRowWindowHoldsRowsUntilTheWindowGrows(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		em := vt.NewEmulator(20, 1)
+		em := cvt.NewEmulator(20, 1)
 		tmuxMode(em)
 		run := startEmulatedProgram(em, em, nil)
 		defer run.stop()
@@ -160,7 +160,7 @@ func TestInterruptedExecAfterApprovalFillsTheFreedRows(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const height = 24
-		em := vt.NewEmulator(140, height)
+		em := cvt.NewEmulator(140, height)
 		tmuxMode(em)
 		run := startEmulatedProgram(em, em, nil)
 		defer run.stop()

@@ -8,10 +8,10 @@ import (
 	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/colorprofile"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 )
 
 const (
@@ -56,7 +56,7 @@ type renderedStyle struct {
 	bold, reverse bool
 }
 
-func renderedStyleAt(em *vt.Emulator, x, y int) renderedStyle {
+func renderedStyleAt(em *cvt.Emulator, x, y int) renderedStyle {
 	style := em.CellAt(x, y).Style
 	return renderedStyle{bg: style.Bg, fg: style.Fg, bold: style.Attrs&emulatorBold != 0, reverse: style.Attrs&emulatorReverse != 0}
 }
@@ -75,7 +75,7 @@ func outsideCellFault(got renderedStyle, fill color.Color) string {
 	return ""
 }
 
-func markerPosition(t *testing.T, em *vt.Emulator, marker string) (top, left int) {
+func markerPosition(t *testing.T, em *cvt.Emulator, marker string) (top, left int) {
 	t.Helper()
 	for y, line := range strings.Split(em.String(), "\n") {
 		if before, _, found := strings.Cut(line, marker); found {
@@ -88,7 +88,7 @@ func markerPosition(t *testing.T, em *vt.Emulator, marker string) (top, left int
 
 func assertNoPointFill(t *testing.T, view string, fill color.Color) {
 	t.Helper()
-	em := vt.NewEmulator(80, 24)
+	em := cvt.NewEmulator(80, 24)
 	if _, err := em.WriteString(strings.ReplaceAll(view, "\n", "\r\n")); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func assertNoPointFill(t *testing.T, view string, fill color.Color) {
 
 func assertPoint(t *testing.T, view, marker string, fill, ink color.Color) {
 	t.Helper()
-	em := vt.NewEmulator(80, 24)
+	em := cvt.NewEmulator(80, 24)
 	if _, err := em.WriteString(strings.ReplaceAll(view, "\n", "\r\n")); err != nil {
 		t.Fatal(err)
 	}

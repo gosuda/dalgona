@@ -8,8 +8,8 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/charmbracelet/x/vt"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -188,7 +188,7 @@ type rejectingTerminal struct {
 	answer int
 }
 
-func rejectCursorQueries(em *vt.Emulator, answer int) *rejectingTerminal {
+func rejectCursorQueries(em *cvt.Emulator, answer int) *rejectingTerminal {
 	terminal := &rejectingTerminal{answer: answer}
 	em.RegisterCsiHandler('n', func(params ansi.Params) bool {
 		if n, _, ok := params.Param(0, 1); !ok || n != 6 {
@@ -213,7 +213,7 @@ func TestFiftyRejectedRepliesQueryAtMostOncePerSecond(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const answered = 50
-		em := vt.NewEmulator(40, 12)
+		em := cvt.NewEmulator(40, 12)
 		tmuxMode(em)
 		terminal := rejectCursorQueries(em, answered)
 		run := startEmulatedProgram(em, em, nil)

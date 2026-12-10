@@ -23,9 +23,9 @@ import (
 	"testing"
 	"time"
 
+	"charm.land/cvt"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/ansi/kitty"
-	"github.com/charmbracelet/x/vt"
 	"github.com/creack/pty"
 )
 
@@ -74,7 +74,7 @@ type ptyLaunchOpts struct {
 type ptySession struct {
 	cmd         *exec.Cmd
 	ptmx        *os.File
-	em          *vt.Emulator
+	em          *cvt.Emulator
 	mu          sync.Mutex
 	writeMu     sync.Mutex
 	raw         bytes.Buffer
@@ -805,7 +805,7 @@ func startPTYSession(t *testing.T, opts ptyLaunchOpts) *ptySession {
 	writePTYConfig(t, dalHome, opts.baseURL)
 
 	cols, rows := int(opts.cols), int(opts.rows)
-	em := vt.NewEmulator(cols, rows)
+	em := cvt.NewEmulator(cols, rows)
 	em.SetDefaultBackgroundColor(color.RGBA{R: 16, G: 15, B: 15, A: 255})
 
 	envExtras := append([]string{

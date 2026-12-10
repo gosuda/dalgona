@@ -8,7 +8,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/vt"
+	"charm.land/cvt"
 )
 
 func anchorTestModel() model {
@@ -72,7 +72,7 @@ func TestUnansweredCursorQueryDoesNotBlockPrinting(t *testing.T) {
 
 func TestRelocateDockClearsRestoredRowsWithoutScrolling(t *testing.T) {
 	t.Parallel()
-	em := vt.NewEmulator(40, 12)
+	em := cvt.NewEmulator(40, 12)
 	defer em.Close()
 	_, _ = em.WriteString("\x1b[1;1Htranscript\x1b[5;1Hold dock\x1b[9;1Hrestored dock\x1b[5;3H")
 	position := dockPosition{geometry: frameGeometry{rows: 3}, column: 2}
@@ -108,13 +108,13 @@ func relocateRows() map[string][]string {
 	}
 }
 
-func paintAbsolute(em *vt.Emulator, rows []string, top int) {
+func paintAbsolute(em *cvt.Emulator, rows []string, top int) {
 	for i, row := range rows {
 		_, _ = fmt.Fprintf(em, "\x1b[%d;1H%s", top+i+1, row)
 	}
 }
 
-func cellText(em *vt.Emulator, x, y int) string {
+func cellText(em *cvt.Emulator, x, y int) string {
 	cell := em.CellAt(x, y)
 	if cell == nil || cell.IsZero() {
 		return ""
@@ -122,12 +122,12 @@ func cellText(em *vt.Emulator, x, y int) string {
 	return fmt.Sprintf("%q %v", cell.Content, cell.Style)
 }
 
-func relocatedAndCleanScreens(rows []string, caretRow, distance int) (relocated, clean *vt.Emulator, stream string) {
+func relocatedAndCleanScreens(rows []string, caretRow, distance int) (relocated, clean *cvt.Emulator, stream string) {
 	const transcript = "\x1b[1;1Htranscript one\x1b[2;1Htranscript two"
 	const column = 2
-	relocated = vt.NewEmulator(relocateWidth, relocateHeight)
-	clean = vt.NewEmulator(relocateWidth, relocateHeight)
-	for _, screen := range []*vt.Emulator{relocated, clean} {
+	relocated = cvt.NewEmulator(relocateWidth, relocateHeight)
+	clean = cvt.NewEmulator(relocateWidth, relocateHeight)
+	for _, screen := range []*cvt.Emulator{relocated, clean} {
 		_, _ = screen.WriteString(transcript)
 	}
 	paintAbsolute(relocated, rows, relocateTop)
@@ -140,7 +140,7 @@ func relocatedAndCleanScreens(rows []string, caretRow, distance int) (relocated,
 	return relocated, clean, stream
 }
 
-func assertSameCells(t *testing.T, got, want *vt.Emulator) {
+func assertSameCells(t *testing.T, got, want *cvt.Emulator) {
 	t.Helper()
 	for y := range relocateHeight {
 		for x := range relocateWidth {
