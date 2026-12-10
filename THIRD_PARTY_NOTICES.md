@@ -2125,7 +2125,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## goldmark (MIT)
 
-The native desktop client links `github.com/yuin/goldmark` v1.8.7 to parse Markdown in `internal/dalgona/gui/document`.
+The native desktop client links `github.com/yuin/goldmark/v2` v2.1.17 to parse Markdown in `internal/dalgona/gui/document`.
 
 ```text
 MIT License

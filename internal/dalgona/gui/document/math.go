@@ -3,11 +3,10 @@ package document
 import (
 	"bytes"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/parser"
-	"github.com/yuin/goldmark/text"
-	"github.com/yuin/goldmark/util"
+	"github.com/yuin/goldmark/v2/ast"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/text"
+	"github.com/yuin/goldmark/v2/util"
 )
 
 const mathSpace = " \t\r\n"
@@ -24,18 +23,26 @@ type mathNode struct {
 	delimited Span
 }
 
+func newMathNode(display bool, start int) *mathNode {
+	n := &mathNode{display: display, delimited: Span{Start: start}}
+	n.Init(n)
+	return n
+}
+
 func (n *mathNode) Kind() ast.NodeKind {
 	return kindMath
 }
 
-func (n *mathNode) Dump(source []byte, level int) {
-	ast.DumpHelper(n, source, level, nil, nil)
+func (n *mathNode) Dump(_ []byte) *ast.NodeDump {
+	return ast.NewNodeDump(n, nil)
 }
 
 type mathExtension struct{}
 
-func (mathExtension) Extend(m goldmark.Markdown) {
-	m.Parser().AddOptions(parser.WithInlineParsers(util.Prioritized(mathParser{}, 150)))
+func (mathExtension) ParserOptions(_ *parser.Config) []parser.Option {
+	return []parser.Option{
+		parser.WithInlineParsers(util.Prioritized[parser.InlineParser](mathParser{}, 150)),
+	}
 }
 
 type mathParser struct{}
@@ -70,7 +77,7 @@ func (mathParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) a
 	}
 	delimiter := mathDelimiters[kind]
 	block.Advance(len(delimiter.open))
-	node := &mathNode{display: delimiter.display, delimited: Span{Start: opening.Start}}
+	node := newMathNode(delimiter.display, opening.Start)
 	for {
 		line, segment := block.PeekLine()
 		if line == nil {
@@ -101,7 +108,7 @@ func markUnclosed(pc parser.Context, parent ast.Node, kind int) {
 
 func nonBlankMath(node *mathNode, source []byte) ast.Node {
 	for _, segment := range node.segments {
-		if len(bytes.TrimSpace(segment.Value(source))) > 0 {
+		if len(bytes.TrimSpace(segment.Bytes(source))) > 0 {
 			return node
 		}
 	}
