@@ -17,8 +17,8 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/dal/model"
 )
 
 const loginKeyText = "sk-live-7f3a9c"

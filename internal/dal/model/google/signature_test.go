@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gosuda/dalgona/internal/dal/model"
+	"github.com/gosuda/dalgona/dal/model"
 )
 
 func TestStreamCarriesThoughtSignature(t *testing.T) {

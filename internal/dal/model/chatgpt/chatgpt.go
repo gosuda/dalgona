@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/dal/model/openai"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
-	"github.com/gosuda/dalgona/internal/dal/model"
-	"github.com/gosuda/dalgona/internal/dal/model/openai"
 )
 
 const (

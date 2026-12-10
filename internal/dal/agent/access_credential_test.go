@@ -13,10 +13,10 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/dal/model/openai"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/dal/model"
-	"github.com/gosuda/dalgona/internal/dal/model/openai"
 )
 
 const credentialTestProvider = "openai"

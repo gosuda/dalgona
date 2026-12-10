@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/gosuda/dalgona/internal/llmstub"
+	"github.com/gosuda/dalgona/llmstub"
 )
 
 const (

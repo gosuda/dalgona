@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"net/http"
 
+	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/dal/model/chatcompat"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/dal/model"
-	"github.com/gosuda/dalgona/internal/dal/model/chatcompat"
 )
 
 const (

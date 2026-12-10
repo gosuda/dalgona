@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gosuda/dalgona/internal/dal/model"
+	"github.com/gosuda/dalgona/dal/model"
 )
 
 type Named struct {

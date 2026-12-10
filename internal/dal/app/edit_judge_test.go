@@ -15,7 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/llmstub"
+	"github.com/gosuda/dalgona/llmstub"
 )
 
 const editJudgeKey = "edit-judge-key"
