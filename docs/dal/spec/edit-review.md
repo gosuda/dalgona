@@ -19,7 +19,7 @@ The review MUST NOT judge a call that recovery runs or replays.
 
 ## Diff
 
-The package `internal/dal/textdiff` holds one function, `Unified`. `Unified(oldName, newName string, pre, post []byte, context int)` returns the diff text, a `Stats` value, and an error. `Stats` holds `Added` and `Removed`. `Added` counts the `+` lines of all hunks. `Removed` counts the `-` lines of all hunks.
+The package `internal/dal/textdiff` exposes `Unified` for raw unified diffs and `Adaptive` for structural AST diffs. `Unified(oldName, newName string, pre, post []byte, context int)` returns the diff text, a `Stats` value, and an error. `Stats` holds `Added` and `Removed`. `Added` counts the `+` lines of all hunks. `Removed` counts the `-` lines of all hunks.
 
 The package is built on `github.com/aymanbagabas/go-udiff v0.4.2`. The diff text starts with `--- <old label>` and `+++ <new label>`. Callers MUST pass `a/<path>`, `b/<path>`, or `/dev/null` as the labels. Each hunk starts with a `@@` header. Equal inputs return an empty text and a zero `Stats`.
 
@@ -28,6 +28,24 @@ The library writes `\ No newline at end of file` after a line without a final ne
 `textdiff.Limit` is `1 << 20` bytes. A side above `textdiff.Limit` MUST NOT be diffed. The caller MUST skip that file.
 
 The edit unit MUST pass 3 for `context`. The turn unit of the edit review MUST pass 0.
+
+## Adaptive structural diff
+
+`textdiff.Adaptive` runs `Unified` and calls `syntax.DiffFile` on `PreBlob` and `PostBlob` to compute a structural summary. Only `internal/dal/syntax` MUST import `github.com/odvcencio/gotreesitter`.
+
+`syntax.DiffFile` MUST run at most 2 tree-sitter parses per file and 0 model calls. Equal inputs, unknown extensions, and languages where `HasGraph()` is false MUST run 0 parses.
+
+`CollapseBody` MUST stay false when changed lines are at most 24. It MUST stay false when `HasGraph()` is false. It MUST stay false when parsing stops or reports syntax errors. It MUST stay false when symbols, imports, and calls all have zero delta.
+
+When `CollapseBody` is false, `AdaptiveResult.Render()` MUST return the full verbatim unified diff. When `CollapseBody` is true, `AdaptiveResult.Render()` returns the one-line header from `FormatHeader`, while `Unified` retains the full diff for expansion.
+
+## Flow cone and symbol search
+
+`syntax.QueryFlow` computes the bounded one-hop reverse caller and type-reference cone for target symbols across workspace files whose language supports `HasGraph()`. It MUST skip symlinks and ignored dependency directories. It MUST partition matches into `Updated` paths inside the modified set and `Untouched` paths outside it, sorted deterministically.
+
+`syntax.SearchSymbols` locates workspace symbol definitions across languages where `HasDefinitions()` is true. Results MUST rank exact matches before prefix matches, and prefix matches before substring matches, capped by `Limit`.
+
+Wire types in `internal/dal/rpc` define `dalgona/flow/query`, `dalgona/symbol/search`, and `ASTDiffSummary` with `encoding/json/jsontext` encoders and zero module-internal imports.
 
 ## Judging the edit unit
 
