@@ -15,12 +15,11 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc"
-	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc/fake"
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc/registry"
 )
 
 type fakeBox struct {
-	svc      *fake.Service
+	svc      *sandboxsvc.FakeService
 	uploads  int
 	logs     *logCapture
 	binder   *Binder
@@ -32,7 +31,7 @@ func newFakeBinder(t *testing.T, store *journal.Store) (*Binder, *fakeBox) {
 	t.Helper()
 	runs := t.TempDir()
 	box := &fakeBox{logs: &logCapture{}, store: store, recorder: &journalRecorder{store: store, closed: map[string]bool{}}}
-	box.svc = fake.New(func(conn net.Conn) {
+	box.svc = sandboxsvc.NewFake(func(conn net.Conn) {
 		local, err := runner.NewLocal(runs)
 		if err != nil {
 			t.Error(err)
@@ -145,13 +144,13 @@ func TestCreateRecoversBoxLeftByCrash(t *testing.T) {
 	}
 }
 
-type duplicateRefusing struct{ *fake.Service }
+type duplicateRefusing struct{ *sandboxsvc.FakeService }
 
 func (d duplicateRefusing) Create(ctx context.Context, spec sandboxsvc.Spec) (string, error) {
 	if _, err := d.Attach(ctx, spec.Name); err == nil {
 		return "", os.ErrExist
 	}
-	return d.Service.Create(ctx, spec)
+	return d.FakeService.Create(ctx, spec)
 }
 
 func TestReplacementUpdatesEveryThreadOnTheBox(t *testing.T) {
@@ -160,7 +159,7 @@ func TestReplacementUpdatesEveryThreadOnTheBox(t *testing.T) {
 	b, box := newFakeBinder(t, store)
 	_, err := box.svc.Create(ctx, sandboxsvc.Spec{Name: "box-x"})
 	must(t, err)
-	replacing := &replacingService{Service: box.svc, from: "box-x", to: "box-x-2"}
+	replacing := &replacingService{FakeService: box.svc, from: "box-x", to: "box-x-2"}
 	b.services = registryOf(func(context.Context, config.RunnerSpec) (sandboxsvc.Service, error) { return replacing, nil })
 	old := event.RunnerBound{Runner: "box", Service: "fake", BoxID: "box-x", Baseline: "base"}
 	for _, thread := range []string{"thread-a", "thread-b", "thread-c"} {
@@ -185,14 +184,14 @@ func TestReplacementUpdatesEveryThreadOnTheBox(t *testing.T) {
 }
 
 type replacingService struct {
-	*fake.Service
+	*sandboxsvc.FakeService
 	from, to     string
 	replacements int
 }
 
 func (s *replacingService) Attach(ctx context.Context, id string) (string, error) {
 	if id != s.from {
-		return s.Service.Attach(ctx, id)
+		return s.FakeService.Attach(ctx, id)
 	}
 	s.replacements++
 	return s.Create(ctx, sandboxsvc.Spec{Name: s.to})

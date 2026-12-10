@@ -17,7 +17,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/dalgona/graph"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 const needOutputLimit = 16384
@@ -36,7 +36,7 @@ type GraphScheduler interface {
 
 type GraphRun struct {
 	JobID     string
-	Graph     graph.Graph
+	Graph     orchestrate.Graph
 	Workspace string
 	Model     string
 	Limit     Usage
@@ -52,7 +52,7 @@ type GraphResult struct {
 }
 
 type NodeRun struct {
-	Node      graph.Node
+	Node      orchestrate.Node
 	Prompt    string
 	Workspace string
 	Model     string
@@ -122,7 +122,7 @@ func (s *Scheduler) end(jobID string) {
 
 func (s *Scheduler) Run(ctx context.Context, run GraphRun) (GraphResult, error) {
 	result := GraphResult{Outputs: map[string]string{}, Usage: run.Spent}
-	if err := graph.Validate(run.Graph); err != nil {
+	if err := orchestrate.Validate(run.Graph); err != nil {
 		return result, err
 	}
 	runCtx, host, err := s.begin(ctx, run.JobID)
@@ -138,9 +138,9 @@ func (s *Scheduler) Run(ctx context.Context, run GraphRun) (GraphResult, error) 
 	return result, nil
 }
 
-func executionOrder(nodes []graph.Node) []graph.Node {
+func executionOrder(nodes []orchestrate.Node) []orchestrate.Node {
 	done := make(map[string]bool, len(nodes))
-	order := make([]graph.Node, 0, len(nodes))
+	order := make([]orchestrate.Node, 0, len(nodes))
 	for len(order) < len(nodes) {
 		for _, node := range nodes {
 			if done[node.ID] || !allDone(node.Needs, done) {
@@ -163,7 +163,7 @@ func allDone(needs []string, done map[string]bool) bool {
 	return true
 }
 
-func composePrompt(node graph.Node, outputs map[string]string) string {
+func composePrompt(node orchestrate.Node, outputs map[string]string) string {
 	var prompt strings.Builder
 	prompt.WriteString(node.Prompt)
 	for _, need := range node.Needs {
@@ -173,7 +173,7 @@ func composePrompt(node graph.Node, outputs map[string]string) string {
 	return prompt.String()
 }
 
-func (s *Scheduler) runNode(ctx context.Context, host *agent.Host, run GraphRun, node graph.Node, result *GraphResult) error {
+func (s *Scheduler) runNode(ctx context.Context, host *agent.Host, run GraphRun, node orchestrate.Node, result *GraphResult) error {
 	remaining := Usage{Tokens: run.Limit.Tokens - result.Usage.Tokens, CostUSDMicros: run.Limit.CostUSDMicros - result.Usage.CostUSDMicros}
 	if remaining.Tokens <= 0 || remaining.CostUSDMicros <= 0 {
 		return errJobBudget
@@ -204,7 +204,7 @@ func (s *Scheduler) runNode(ctx context.Context, host *agent.Host, run GraphRun,
 	return nil
 }
 
-func acceptNode(ctx context.Context, run GraphRun, node graph.Node, before map[string]string, output string) error {
+func acceptNode(ctx context.Context, run GraphRun, node orchestrate.Node, before map[string]string, output string) error {
 	after, err := run.Changes(ctx, run.Workspace)
 	if err != nil {
 		return err
@@ -215,7 +215,7 @@ func acceptNode(ctx context.Context, run GraphRun, node graph.Node, before map[s
 	if err := checkClaims(run.Workspace, node); err != nil {
 		return err
 	}
-	if len(node.Schema) > 0 && !graph.OutputMatches(node.Schema, output) {
+	if len(node.Schema) > 0 && !orchestrate.OutputMatches(node.Schema, output) {
 		return fmt.Errorf("graph: node %q output does not match its schema", node.ID)
 	}
 	return nil
@@ -242,15 +242,10 @@ func outsideClaims(writes []string, before, after map[string]string) (string, bo
 }
 
 func claimed(writes []string, path string) bool {
-	for _, claim := range writes {
-		if claim == "." || path == claim || strings.HasPrefix(path, claim+"/") {
-			return true
-		}
-	}
-	return false
+	return orchestrate.ClaimedByWrites(writes, path)
 }
 
-func checkClaims(workspace string, node graph.Node) error {
+func checkClaims(workspace string, node orchestrate.Node) error {
 	root := ""
 	for _, claim := range node.Writes {
 		if claim == "." {

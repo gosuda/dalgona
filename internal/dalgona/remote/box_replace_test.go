@@ -16,7 +16,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc"
-	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc/fake"
 )
 
 const replacedLine = "box box-x was replaced; unpulled box changes are lost"
@@ -119,7 +118,7 @@ func (test reconcileCase) run(t *testing.T) {
 const cutMarker = "cut-probe"
 
 type cuttingService struct {
-	*fake.Service
+	sandboxsvc.Service
 	attaches atomic.Int32
 	attempts atomic.Int32
 	cuts     atomic.Int32

@@ -23,7 +23,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/remote"
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc"
-	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc/fake"
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc/registry"
 )
 
@@ -52,7 +51,7 @@ func progressPeer(t *testing.T, store *journal.Store, runners map[string]config.
 		t.Fatalf("app host: %v", err)
 	}
 	services := registry.New(registry.Options{Build: func(context.Context, config.RunnerSpec) (sandboxsvc.Service, error) {
-		return fake.New(), nil
+		return sandboxsvc.NewFake(), nil
 	}})
 	batteries := &battery.Daemon{Remote: remote.Options{Config: config.Config{Home: home, Runners: runners}, Journal: store, Services: services}}
 	extensions := remoteExtensions(batteries)

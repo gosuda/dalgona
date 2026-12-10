@@ -289,7 +289,7 @@ var Commands = [...]Command{
 }
 
 func TestCheckStarlarkPluginSurface(t *testing.T) {
-	pluginSrc := `package script
+	pluginSrc := `package orchestrate
 const (
 	EventSessionStart = "session_start"
 	EventToolCall     = "tool_call"
@@ -303,30 +303,47 @@ func (p *Plugins) RunCommand() {}
 func (p *Plugins) Emit(ev string) {}
 func (p *Plugins) ToolCall() { _ = EventToolCall }
 `
-	wiredHost := `package scripthost
-import "github.com/gosuda/dalgona/internal/dalgona/script"
-func wire(p *script.Plugins) {
+	wiredHost := `package orchestrate
+func wire(p *Plugins) {
 	p.Tools()
 	p.Commands()
 	p.RunCommand()
 	p.ToolCall()
-	p.Emit(script.EventSessionStart)
-	p.Emit(script.EventTurnEnd)
+	p.Emit(EventSessionStart)
+	p.Emit(EventTurnEnd)
 }
 `
-	unwiredHost := `package scripthost
-import "github.com/gosuda/dalgona/internal/dalgona/script"
-func wire(p *script.Plugins) {
+	unwiredHost := `package orchestrate
+func wire(p *Plugins) {
 	p.Tools()
 	p.ToolCall()
-	p.Emit(script.EventTurnEnd)
+	p.Emit(EventTurnEnd)
 }
 `
-	t.Run("all hooks and commands wired pass", func(t *testing.T) {
+	externalRouter := `package main
+import "github.com/gosuda/dalgona/internal/dalgona/orchestrate"
+func route(p *orchestrate.Plugins) {
+	p.Commands()
+	p.RunCommand()
+	p.Emit(orchestrate.EventSessionStart)
+}
+`
+	t.Run("all hooks and commands wired in same package pass", func(t *testing.T) {
 		root := t.TempDir()
 		writeFixture(t, root, map[string]string{
 			pluginFileRel: pluginSrc,
 			scripthostRel: wiredHost,
+		})
+		if got := CheckStarlarkPluginSurface(root); len(got) != 0 {
+			t.Fatalf("got findings %v, want none", got)
+		}
+	})
+	t.Run("external consumer importing orchestrate satisfies selectors", func(t *testing.T) {
+		root := t.TempDir()
+		writeFixture(t, root, map[string]string{
+			pluginFileRel:      pluginSrc,
+			scripthostRel:      unwiredHost,
+			"cmd/dalgona/r.go": externalRouter,
 		})
 		if got := CheckStarlarkPluginSurface(root); len(got) != 0 {
 			t.Fatalf("got findings %v, want none", got)
@@ -401,7 +418,6 @@ func assertSortedEqual(t *testing.T, label string, got, raw []string) {
 
 func TestRepoDriftGateChecks(t *testing.T) {
 	root := repoRoot(t)
-	wave3Pending := []string{"Commands", "EventSessionStart", "RunCommand"}
 	t.Run("ci toolchain", func(t *testing.T) {
 		assertNoFindings(t, CheckCIToolchain(root))
 	})
@@ -418,13 +434,13 @@ func TestRepoDriftGateChecks(t *testing.T) {
 	t.Run("command parity", func(t *testing.T) {
 		assertNoFindings(t, CheckCommandParity(root))
 	})
-	t.Run("starlark plugin surface wave 3 ratchet", func(t *testing.T) {
-		assertExactSymbols(t, CheckStarlarkPluginSurface(root), wave3Pending)
+	t.Run("starlark plugin surface", func(t *testing.T) {
+		assertNoFindings(t, CheckStarlarkPluginSurface(root))
 	})
 	t.Run("design token bijection", func(t *testing.T) {
 		assertNoFindings(t, CheckDesignTokenBijection(root))
 	})
 	t.Run("check all aggregates deterministically", func(t *testing.T) {
-		assertExactSymbols(t, CheckAll(root), wave3Pending)
+		assertNoFindings(t, CheckAll(root))
 	})
 }

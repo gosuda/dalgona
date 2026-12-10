@@ -28,8 +28,8 @@ Each migration MUST remove the displaced connection implementation in the same c
 `client.Session` owns startup, reconnect, restart, and close for one endpoint.
 `client.EndpointSet` MUST own simultaneous endpoint sessions and their admission limits.
 The TUI launch adapter MUST supply that owner without adding backend implementation imports to the TUI.
-The Dalgona-only TUI adapter MUST live in `cmd/internal/tuiwire/dalgonawire`.
-Shared `cmd/internal/tuiwire` code and `cmd/dal` MUST NOT import that adapter.
+The Dalgona-only TUI adapter MUST live in `cmd/dalgona`.
+Shared `cmd/internal/tuiwire` code and `cmd/dal` MUST NOT import `cmd/dalgona`.
 `client.Remotes` owns the `[remotes]` table, SSH onboarding, device pairing, and remote transports.
 `internal/dalgona/daemon` imports `client` for the home, socket, and peer checks it shares with dialing.
 `internal/dalgona/remote` imports `client.Remotes` for cloud up, down, and pull.

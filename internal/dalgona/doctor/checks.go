@@ -17,7 +17,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
-	batteryscript "github.com/gosuda/dalgona/internal/dalgona/script"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 const notChecked = "not checked; the config did not load"
@@ -345,7 +345,7 @@ func (in *inspector) checkPlugins(context.Context) []row {
 	if err != nil {
 		return []row{failRow("plugins", fmt.Sprintf("list plugins: %v", err))}
 	}
-	_, loadErr := batteryscript.LoadPlugins(in.env.Home)
+	_, loadErr := orchestrate.LoadPlugins(in.env.Home)
 	failures := loadFailures(loadErr)
 	if len(failures) == 0 {
 		return []row{okRow("plugins", fmt.Sprintf("%d loaded", len(files)))}

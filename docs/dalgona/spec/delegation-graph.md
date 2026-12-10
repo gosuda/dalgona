@@ -1,6 +1,6 @@
 # Delegation graph value
 
-A `Graph` is strict JSON with one `nodes` array. `Parse` MUST decode raw JSON and reject duplicate and unknown members. `Validate` MUST check every bound below and report shape errors first. Parsing, traversal, and saved-file loading stay outside the core value.
+A `Graph` is strict JSON with one `nodes` array in `internal/dalgona/orchestrate`. `Parse` MUST decode raw JSON and reject duplicate and unknown members. `Validate` MUST check every bound below and report shape errors first. `Compile`, `Run`, and `TopologySnapshot` execute built-in Starlark recipes (`boost`, `teamwork`, `swarm`) and validated graphs.
 
 ```go
 type Graph struct {
@@ -28,11 +28,11 @@ Node ids MUST match `[a-z][a-z0-9_-]{0,47}`. Profile names use the same grammar.
 
 ## Writes and isolation
 
-Each node MUST have at most 64 distinct write claims. Each claim MUST be at most 1024 UTF-8 bytes. A claim is a literal workspace-relative path or the whole-workspace value `.`. No glob syntax is interpreted.
+Each node MUST have at most 64 distinct write claims. Each claim MUST be at most 1024 UTF-8 bytes. A claim is a workspace-relative path, a glob (`*`, `?`, `**`, `[...]`), or the whole-workspace value `.`. Malformed glob classes MUST fail validation.
 
-Claims MUST reject absolute paths, backslashes, NUL, control characters, drive prefixes, empty components, dot and traversal components, and case-insensitive `.git` components. The sole dot exception is the whole-workspace value. Claims cover the named path and descendants. Existing ancestors resolve against the canonical workspace at admission and merge. Symlink escape MUST fail. A symlink without a target MUST fail. Missing leaf paths are valid.
+Claims MUST reject absolute paths, backslashes, NUL, control characters, drive prefixes, empty components, dot and traversal components, and case-insensitive `.git` components. The sole dot exception is the whole-workspace value. Literal claims cover the named path and descendants. Glob claims match workspace-relative paths segment by segment. Existing ancestors resolve against the canonical workspace at admission and merge. Symlink escape MUST fail. A symlink without a target MUST fail. Missing leaf paths are valid.
 
-Empty writes mean no writes. An empty-writes node MUST force a read-only authority intersection with enforced read-only confinement. A writing profile MUST NOT override it. Nonempty writes require isolated execution. Actual patch paths, including rename sources and destinations, MUST remain inside the claims.
+Empty writes mean no writes. An empty-writes node MUST force a read-only authority intersection with enforced read-only confinement. A writing profile MUST NOT override it. Nonempty writes MUST run in isolated `git worktree` sandboxes. Actual patch paths, including rename sources and destinations, MUST remain inside the claims. Parallel wave patches MUST merge through atomic `git apply --3way` and reject conflicts with zero partial workspace corruption.
 
 An omitted schema accepts any output text. With a schema, the node output MUST be one valid JSON value that matches the schema. Whitespace around the value is permitted. An `integer` is a number without a fractional part. The check MUST use the exact decimal value of the number, not a rounded binary value. An `enum` member matches by canonical JSON value. An explicit null schema is invalid. Schemas consume the shared 16384-byte, depth-16 keyword subset with no references and no external resolution.
 

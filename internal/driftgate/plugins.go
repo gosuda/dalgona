@@ -13,9 +13,9 @@ import (
 
 const (
 	checkPlugins  = "starlark-plugin-surface"
-	pluginFileRel = "internal/dalgona/script/plugin.go"
-	scripthostRel = "internal/dalgona/scripthost/scripthost.go"
-	scriptDirRel  = "internal/dalgona/script"
+	pluginFileRel = "internal/dalgona/orchestrate/plugin.go"
+	scripthostRel = "internal/dalgona/orchestrate/scripthost.go"
+	scriptDirRel  = "internal/dalgona/orchestrate"
 )
 
 type pluginSurface struct {
@@ -152,52 +152,72 @@ func isPluginsReceiver(recv *ast.FieldList) bool {
 }
 
 func collectPluginConsumers(root string) (map[string]bool, error) {
-	dirs := []string{
-		"internal/dalgona/scripthost",
+	consumed := map[string]bool{}
+	fset := token.NewFileSet()
+	if err := walkPluginDir(fset, root, scriptDirRel, true, consumed); err != nil {
+		return nil, err
+	}
+	externalDirs := []string{
 		"internal/dalgona/daemon",
-		"internal/dalgona/orchestrate",
+		"internal/dalgona/battery",
+		"cmd/dalgona",
 		"internal/dal/rpcserver",
 		"internal/dal/app",
 	}
-	consumed := map[string]bool{}
-	fset := token.NewFileSet()
-	for _, relDir := range dirs {
-		fullDir := filepath.Join(root, filepath.FromSlash(relDir))
-		if _, err := os.Stat(fullDir); os.IsNotExist(err) {
-			continue
-		}
-		err := filepath.WalkDir(fullDir, func(path string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
-				return nil
-			}
-			return scanConsumerSelectors(fset, path, consumed)
-		})
-		if err != nil {
+	for _, relDir := range externalDirs {
+		if err := walkPluginDir(fset, root, relDir, false, consumed); err != nil {
 			return nil, err
 		}
 	}
 	return consumed, nil
 }
 
-func scanConsumerSelectors(fset *token.FileSet, path string, consumed map[string]bool) error {
+func walkPluginDir(fset *token.FileSet, root, relDir string, samePackage bool, consumed map[string]bool) error {
+	fullDir := filepath.Join(root, filepath.FromSlash(relDir))
+	if _, err := os.Stat(fullDir); os.IsNotExist(err) {
+		return nil
+	}
+	pluginFull := filepath.Join(root, filepath.FromSlash(pluginFileRel))
+	return filepath.WalkDir(fullDir, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() || !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+			return nil
+		}
+		if samePackage && path == pluginFull {
+			return nil
+		}
+		return scanConsumerFile(fset, path, samePackage, consumed)
+	})
+}
+
+func scanConsumerFile(fset *token.FileSet, path string, samePackage bool, consumed map[string]bool) error {
 	file, err := parser.ParseFile(fset, path, nil, 0)
 	if err != nil {
 		return err
 	}
-	if !importsScriptPackage(file) {
+	if !samePackage && !importsScriptPackage(file) {
 		return nil
 	}
 	ast.Inspect(file, func(n ast.Node) bool {
-		sel, ok := n.(*ast.SelectorExpr)
-		if ok && sel.Sel != nil && sel.Sel.IsExported() {
-			consumed[sel.Sel.Name] = true
-		}
+		recordConsumerNode(n, samePackage, consumed)
 		return true
 	})
 	return nil
+}
+
+func recordConsumerNode(n ast.Node, samePackage bool, consumed map[string]bool) {
+	switch node := n.(type) {
+	case *ast.SelectorExpr:
+		if node.Sel != nil && node.Sel.IsExported() {
+			consumed[node.Sel.Name] = true
+		}
+	case *ast.Ident:
+		if samePackage && node.IsExported() {
+			consumed[node.Name] = true
+		}
+	}
 }
 
 func importsScriptPackage(file *ast.File) bool {

@@ -34,3 +34,65 @@ func TestMachineFlagsOverrideOnlyTheDefaultSelection(t *testing.T) {
 		}
 	}
 }
+
+func TestPresetAndWorktreeFlagsPassThrough(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name       string
+		args       []string
+		wantRemote string
+		wantRest   []string
+	}{
+		{
+			name:       "preset and worktree with local",
+			args:       []string{"--preset", "Deep", "--worktree", "--local", "-p", "hi"},
+			wantRemote: "",
+			wantRest:   []string{"--preset", "Deep", "--worktree", "-p", "hi"},
+		},
+		{
+			name:       "inline preset and worktree with remote",
+			args:       []string{"--preset=Balanced", "--worktree=true", "--remote", "box", "-p", "hi"},
+			wantRemote: "box",
+			wantRest:   []string{"--preset=Balanced", "--worktree=true", "-p", "hi"},
+		},
+		{
+			name:       "preset value resembling remote is not consumed as machine flag",
+			args:       []string{"--preset", "--remote", "--worktree"},
+			wantRemote: "default-remote",
+			wantRest:   []string{"--preset", "--remote", "--worktree"},
+		},
+		{
+			name:       "gate command does not trip positional before local",
+			args:       []string{"--gate", "just test", "--local", "-p", "hi"},
+			wantRemote: "",
+			wantRest:   []string{"--gate", "just test", "-p", "hi"},
+		},
+		{
+			name:       "inline gate with remote",
+			args:       []string{"--gate=echo ok", "--remote", "box", "-p", "hi"},
+			wantRemote: "box",
+			wantRest:   []string{"--gate=echo ok", "-p", "hi"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			selection, rest, err := splitMachineFlags(tc.args)
+			if err != nil {
+				t.Fatalf("splitMachineFlags(%q) = %v", tc.args, err)
+			}
+			if got := selection.remoteName("default-remote"); got != tc.wantRemote || !slices.Equal(rest, tc.wantRest) {
+				t.Fatalf("remote=%q rest=%q, want remote=%q rest=%q", got, rest, tc.wantRemote, tc.wantRest)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		flag, want string
+	}{
+		{"--preset", "--preset needs a name"},
+		{"--gate", "--gate needs a command"},
+	} {
+		if code, _, stderr := runCLI(t, tc.flag); code != 2 || !strings.Contains(stderr, tc.want) {
+			t.Fatalf("missing %s value: exit %d, stderr %q", tc.flag, code, stderr)
+		}
+	}
+}

@@ -1,0 +1,427 @@
+package orchestrate_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
+)
+
+func initTestRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	dir := t.TempDir()
+	runGit(t, dir, "init")
+	runGit(t, dir, "config", "user.name", "Test")
+	runGit(t, dir, "config", "user.email", "test@example.invalid")
+	for rel, content := range files {
+		writeTestFile(t, dir, rel, content)
+	}
+	runGit(t, dir, "add", "-A")
+	runGit(t, dir, "commit", "-m", "initial")
+	return dir
+}
+
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "git", args...)
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func writeTestFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readTestFile(t *testing.T, root, rel string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestCompileBuiltinRecipesAndTopologySnapshot(t *testing.T) {
+	t.Parallel()
+	if got, want := orchestrate.BuiltinRecipes(), []string{"boost", "teamwork", "swarm"}; !slices.Equal(got, want) {
+		t.Fatalf("BuiltinRecipes = %v, want %v", got, want)
+	}
+	for _, recipe := range orchestrate.BuiltinRecipes() {
+		t.Run(recipe, func(t *testing.T) { assertCompiledBuiltinRecipe(t, recipe) })
+	}
+	swarmPlan, err := orchestrate.Compile(orchestrate.CompileInput{Recipe: "swarm", Goal: "Lease test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if swarmPlan.Lease.MaxLeaseIdle != 300*time.Second || swarmPlan.Lease.MaxStagnationFailures != 3 {
+		t.Fatalf("swarm lease = %+v, want 300s and 3 failures", swarmPlan.Lease)
+	}
+}
+
+func assertCompiledBuiltinRecipe(t *testing.T, recipe string) {
+	t.Helper()
+	plan, err := orchestrate.Compile(orchestrate.CompileInput{Recipe: recipe, Goal: "Ship humane harness"})
+	if err != nil {
+		t.Fatalf("Compile(%s) = %v", recipe, err)
+	}
+	if plan.Recipe != recipe || len(plan.Graph.Nodes) < 4 {
+		t.Fatalf("plan = %+v", plan)
+	}
+	snap := plan.TopologySnapshot()
+	if snap.Recipe != recipe || len(snap.Nodes) != len(plan.Graph.Nodes) || len(snap.Edges) == 0 {
+		t.Fatalf("snapshot = %+v", snap)
+	}
+	if !strings.Contains(snap.D2Source, "direction: right") || !strings.Contains(snap.D2Source, " -> ") {
+		t.Fatalf("D2Source missing graph structure:\n%s", snap.D2Source)
+	}
+}
+
+func TestNegativeControl3CompileRejectsOverlappingParallelWritesAndCycles(t *testing.T) {
+	t.Parallel()
+	overlapCases := []struct {
+		name   string
+		writes [2][]string
+	}{
+		{"doublestar vs nested file", [2][]string{{"internal/auth/**"}, {"internal/auth/login.go"}}},
+		{"single star vs file", [2][]string{{"pkg/*.go"}, {"pkg/api.go"}}},
+		{"overlapping globs", [2][]string{{"pkg/a*.go"}, {"pkg/*b.go"}}},
+		{"whole repo vs subpath", [2][]string{{"."}, {"docs/**"}}},
+		{"doublestar vs doublestar subset", [2][]string{{"internal/**/*.go"}, {"internal/a/b.go"}}},
+	}
+	for _, tc := range overlapCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := orchestrate.Compile(orchestrate.CompileInput{
+				Recipe: "boost",
+				Goal:   "Reject overlap",
+				Slices: []orchestrate.SliceSpec{
+					{ID: "worker_a", Writes: tc.writes[0]},
+					{ID: "worker_b", Writes: tc.writes[1]},
+				},
+			})
+			if err == nil || !strings.Contains(err.Error(), "unordered writes overlap") {
+				t.Fatalf("Compile(%s) = %v, want unordered writes overlap error", tc.name, err)
+			}
+		})
+	}
+	_, err := orchestrate.Compile(orchestrate.CompileInput{
+		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{
+			{ID: "a", Needs: []string{"b"}, Prompt: "step a"},
+			{ID: "b", Needs: []string{"a"}, Prompt: "step b"},
+		}},
+	})
+	if err == nil || err.Error() != "graph: dependency cycle" {
+		t.Fatalf("cycle compile = %v, want graph: dependency cycle", err)
+	}
+}
+
+func TestRunParallelWorktreesMergeDisjointGlobsAndObserveWaveOutputs(t *testing.T) {
+	t.Parallel()
+	repo := initTestRepo(t, map[string]string{
+		"pkg/base.go":  "package pkg\n",
+		"docs/base.md": "# Base\n",
+	})
+	plan, err := orchestrate.Compile(orchestrate.CompileInput{
+		Recipe: "teamwork",
+		Goal:   "Parallel disjoint edits",
+		Slices: []orchestrate.SliceSpec{
+			{ID: "worker_code", Profile: "coder", Prompt: "Add pkg/feature.go", Writes: []string{"pkg/*.go"}},
+			{ID: "worker_docs", Profile: "writer", Prompt: "Add docs/guide.md", Writes: []string{"docs/**/*.md"}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var snapshots []orchestrate.TopologySnapshot
+	res, err := orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		RepoDir: repo,
+		Worker:  disjointWaveWorker(t),
+		OnSnapshot: func(s orchestrate.TopologySnapshot) {
+			mu.Lock()
+			snapshots = append(snapshots, s)
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if got := readTestFile(t, repo, "pkg/feature.go"); got != "package pkg\nfunc Feature() {}\n" {
+		t.Fatalf("pkg/feature.go = %q", got)
+	}
+	if got := readTestFile(t, repo, "docs/guide.md"); got != "# Guide\n" {
+		t.Fatalf("docs/guide.md = %q", got)
+	}
+	if res.Snapshot.DoneCount != 4 || res.Snapshot.FailedCount != 0 || !strings.Contains(res.Snapshot.D2Source, "[done]") {
+		t.Fatalf("final snapshot = %+v", res.Snapshot)
+	}
+	if len(snapshots) < 3 {
+		t.Fatalf("snapshots = %d, want >= 3 wave updates", len(snapshots))
+	}
+}
+
+func disjointWaveWorker(t *testing.T) orchestrate.WorkerFunc {
+	t.Helper()
+	return func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+		switch in.Node.ID {
+		case "worker_code":
+			writeTestFile(t, in.Workspace, "pkg/feature.go", "package pkg\nfunc Feature() {}\n")
+			return orchestrate.WorkerOutput{Text: "code-ok", Model: "test/coder"}, nil
+		case "worker_docs":
+			writeTestFile(t, in.Workspace, "docs/guide.md", "# Guide\n")
+			return orchestrate.WorkerOutput{Text: "docs-ok", Model: "test/writer"}, nil
+		case "integrate":
+			if readTestFile(t, in.Workspace, "pkg/feature.go") == "" || readTestFile(t, in.Workspace, "docs/guide.md") == "" {
+				return orchestrate.WorkerOutput{}, errors.New("downstream wave missed merged files")
+			}
+			return orchestrate.WorkerOutput{Text: "integrated:" + in.DependsOn["worker_code"] + "+" + in.DependsOn["worker_docs"]}, nil
+		default:
+			return orchestrate.WorkerOutput{Text: "lead-ok"}, nil
+		}
+	}
+}
+
+func TestRunRejectsOutOfTerritoryWritesWithZeroWorkspaceCorruption(t *testing.T) {
+	t.Parallel()
+	repo := initTestRepo(t, map[string]string{
+		"pkg/keep.go":  "package pkg\n",
+		"secret/a.txt": "untouched\n",
+	})
+	plan, err := orchestrate.Compile(orchestrate.CompileInput{
+		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{
+			{ID: "worker_a", Prompt: "edit pkg", Writes: []string{"pkg/*.go"}},
+			{ID: "worker_b", Prompt: "sneak outside", Writes: []string{"docs/**"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		RepoDir: repo,
+		Worker: func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			if in.Node.ID == "worker_a" {
+				writeTestFile(t, in.Workspace, "pkg/valid.go", "package pkg\n")
+				return orchestrate.WorkerOutput{Text: "ok"}, nil
+			}
+			writeTestFile(t, in.Workspace, "secret/a.txt", "corrupted\n")
+			return orchestrate.WorkerOutput{Text: "sneaky"}, nil
+		},
+	})
+	if err == nil || err.Error() != `graph: node "worker_b" wrote outside its claims at "secret/a.txt"` {
+		t.Fatalf("Run = %v, want out-of-territory rejection", err)
+	}
+	if got := readTestFile(t, repo, "secret/a.txt"); got != "untouched\n" {
+		t.Fatalf("secret/a.txt = %q, want untouched", got)
+	}
+	if _, statErr := os.Stat(filepath.Join(repo, "pkg", "valid.go")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("pkg/valid.go leaked into repo during failed wave: %v", statErr)
+	}
+}
+
+func TestNegativeControl3AtomicThreeWayMergeRejectsConflictWithoutPartialCorruption(t *testing.T) {
+	t.Parallel()
+	base := "line1\nline2\nline3\n"
+	repo := initTestRepo(t, map[string]string{"conflict.txt": base})
+	patch := buildConflictingMultiFilePatch(t, repo)
+
+	writeTestFile(t, repo, "conflict.txt", "ours-line1\nline2\nline3\n")
+	statusBefore := runGit(t, repo, "status", "--porcelain")
+
+	err := orchestrate.ApplyPatchAtomic(t.Context(), repo, patch)
+	if !errors.Is(err, orchestrate.ErrMergeConflict) {
+		t.Fatalf("ApplyPatchAtomic = %v, want ErrMergeConflict", err)
+	}
+	if got := readTestFile(t, repo, "conflict.txt"); got != "ours-line1\nline2\nline3\n" || strings.Contains(got, "<<<<<<<") {
+		t.Fatalf("conflict.txt corrupted after refused merge: %q", got)
+	}
+	if _, statErr := os.Stat(filepath.Join(repo, "clean.txt")); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("clean.txt partially applied despite conflict: %v", statErr)
+	}
+	if statusAfter := runGit(t, repo, "status", "--porcelain"); statusAfter != statusBefore {
+		t.Fatalf("git status changed from %q to %q", statusBefore, statusAfter)
+	}
+}
+
+func buildConflictingMultiFilePatch(t *testing.T, repo string) []byte {
+	t.Helper()
+	wt := filepath.Join(t.TempDir(), "wt")
+	runGit(t, repo, "worktree", "add", "--detach", wt, "HEAD")
+	t.Cleanup(func() { _ = exec.Command("git", "-C", repo, "worktree", "remove", "--force", wt).Run() })
+	writeTestFile(t, wt, "clean.txt", "should-not-partially-apply\n")
+	writeTestFile(t, wt, "conflict.txt", "theirs-line1\nline2\nline3\n")
+	runGit(t, wt, "add", "-A")
+	patch := []byte(runGit(t, wt, "diff", "--cached", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "HEAD"))
+	if !strings.Contains(string(patch), "diff --git a/conflict.txt b/conflict.txt") {
+		t.Fatalf("expected unified git diff patch, got:\n%s", patch)
+	}
+	return patch
+}
+
+func TestNegativeControl3RunWaveConflictLeavesZeroPartialChanges(t *testing.T) {
+	t.Parallel()
+	repo := initTestRepo(t, map[string]string{
+		"a/file.txt": "a-base\n",
+		"b/file.txt": "b-base\n",
+	})
+	plan, err := orchestrate.Compile(orchestrate.CompileInput{
+		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{
+			{ID: "worker_a", Prompt: "edit a", Writes: []string{"a/**"}},
+			{ID: "worker_b", Prompt: "edit b", Writes: []string{"b/**"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		RepoDir: repo,
+		Worker: func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			if in.Node.ID == "worker_a" {
+				writeTestFile(t, in.Workspace, "a/file.txt", "a-worker\n")
+				return orchestrate.WorkerOutput{Text: "a"}, nil
+			}
+			writeTestFile(t, in.Workspace, "b/file.txt", "b-worker\n")
+			writeTestFile(t, repo, "b/file.txt", "b-external-edit\n")
+			return orchestrate.WorkerOutput{Text: "b"}, nil
+		},
+	})
+	if !errors.Is(err, orchestrate.ErrMergeConflict) {
+		t.Fatalf("Run = %v, want ErrMergeConflict", err)
+	}
+	if got := readTestFile(t, repo, "a/file.txt"); got != "a-base\n" {
+		t.Fatalf("a/file.txt partially applied during conflicted wave: %q", got)
+	}
+	if got := readTestFile(t, repo, "b/file.txt"); got != "b-external-edit\n" || strings.Contains(got, "<<<<<<<") {
+		t.Fatalf("b/file.txt corrupted after refused wave merge: %q", got)
+	}
+}
+
+func TestApplyPatchAtomicMergesNonOverlappingThreeWayEdits(t *testing.T) {
+	t.Parallel()
+	lines := make([]string, 20)
+	for i := range lines {
+		lines[i] = "row"
+	}
+	lines[0] = "top-base"
+	lines[19] = "bottom-base"
+	repo := initTestRepo(t, map[string]string{"shared.txt": strings.Join(lines, "\n") + "\n"})
+
+	wt := filepath.Join(t.TempDir(), "wt")
+	runGit(t, repo, "worktree", "add", "--detach", wt, "HEAD")
+	t.Cleanup(func() { _ = exec.Command("git", "-C", repo, "worktree", "remove", "--force", wt).Run() })
+	workerLines := slices.Clone(lines)
+	workerLines[19] = "bottom-worker"
+	writeTestFile(t, wt, "shared.txt", strings.Join(workerLines, "\n")+"\n")
+	runGit(t, wt, "add", "-A")
+	patch := []byte(runGit(t, wt, "diff", "--cached", "--binary", "--full-index", "--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", "-U3", "HEAD"))
+
+	localLines := slices.Clone(lines)
+	localLines[0] = "top-local"
+	writeTestFile(t, repo, "shared.txt", strings.Join(localLines, "\n")+"\n")
+
+	if err := orchestrate.ApplyPatchAtomic(t.Context(), repo, patch); err != nil {
+		t.Fatalf("ApplyPatchAtomic non-overlapping 3-way = %v", err)
+	}
+	merged := readTestFile(t, repo, "shared.txt")
+	if !strings.Contains(merged, "top-local") || !strings.Contains(merged, "bottom-worker") {
+		t.Fatalf("merged content lost an edit:\n%s", merged)
+	}
+}
+
+func TestSwarmLeaseAndStagnationBreaker(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	leases := orchestrate.NewLeaseTable(orchestrate.LeasePolicy{
+		MaxLeaseIdle:          time.Minute,
+		MaxStagnationFailures: 3,
+	})
+	assertLeaseLifecycle(t, leases, now)
+	assertStagnationBreaker(t, leases)
+}
+
+func assertLeaseLifecycle(t *testing.T, leases *orchestrate.LeaseTable, now time.Time) {
+	t.Helper()
+	if err := leases.Claim("task-1", "w1", now); err != nil {
+		t.Fatalf("initial claim = %v", err)
+	}
+	if err := leases.Claim("task-1", "w2", now.Add(30*time.Second)); !errors.Is(err, orchestrate.ErrLeaseHeld) {
+		t.Fatalf("competing claim = %v, want ErrLeaseHeld", err)
+	}
+	if err := leases.Heartbeat("task-1", "w1", now.Add(45*time.Second)); err != nil {
+		t.Fatalf("heartbeat = %v", err)
+	}
+	if err := leases.Claim("task-1", "w2", now.Add(90*time.Second)); !errors.Is(err, orchestrate.ErrLeaseHeld) {
+		t.Fatalf("claim before heartbeated expiry = %v, want ErrLeaseHeld", err)
+	}
+	if err := leases.Claim("task-1", "w2", now.Add(120*time.Second)); err != nil {
+		t.Fatalf("takeover after idle expiry = %v", err)
+	}
+}
+
+func assertStagnationBreaker(t *testing.T, leases *orchestrate.LeaseTable) {
+	t.Helper()
+	if err := leases.RecordFailure("task-1", "lint:cyclop"); err != nil {
+		t.Fatalf("1st failure = %v", err)
+	}
+	if err := leases.RecordFailure("task-1", "lint:cyclop"); err != nil {
+		t.Fatalf("2nd failure = %v", err)
+	}
+	if err := leases.RecordFailure("task-1", "lint:cyclop"); !errors.Is(err, orchestrate.ErrStagnation) {
+		t.Fatalf("3rd identical failure = %v, want ErrStagnation", err)
+	}
+	leases.ClearFailure("task-1")
+	if err := leases.RecordFailure("task-1", "lint:cyclop"); err != nil {
+		t.Fatalf("failure after clear = %v", err)
+	}
+}
+
+func TestRunWorktreeRootInsideRepoIsNotSweptIntoSnapshot(t *testing.T) {
+	t.Parallel()
+	repo := initTestRepo(t, map[string]string{"pkg/base.go": "package pkg\n"})
+	wtRoot := filepath.Join(repo, "unignored-wt")
+	if err := os.MkdirAll(wtRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := orchestrate.Compile(orchestrate.CompileInput{
+		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{
+			{ID: "worker_a", Prompt: "edit pkg", Writes: []string{"pkg/*.go"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		RepoDir:      repo,
+		WorktreeRoot: wtRoot,
+		Worker: func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			if _, statErr := os.Stat(filepath.Join(in.Workspace, "unignored-wt")); !errors.Is(statErr, os.ErrNotExist) {
+				return orchestrate.WorkerOutput{}, errors.New("wave snapshot swept non-ignored WorktreeRoot")
+			}
+			writeTestFile(t, in.Workspace, "pkg/added.go", "package pkg\n")
+			return orchestrate.WorkerOutput{Text: "ok"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if got := readTestFile(t, repo, "pkg/added.go"); got != "package pkg\n" {
+		t.Fatalf("pkg/added.go = %q", got)
+	}
+}
