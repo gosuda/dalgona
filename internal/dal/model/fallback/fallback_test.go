@@ -294,3 +294,67 @@ func TestRouterForwardsRetryAfterToPoolCooldown(t *testing.T) {
 	}
 	t.Fatalf("api-key-1 not found in summaries: %+v", summaries)
 }
+
+func TestRouterEnforcesSubagentReserveAcrossTier1AndTier2(t *testing.T) {
+	remaining := map[string]int{"anthropic": 8, "openrouter": 9, "openai": 55}
+	router, plan := newReserveRouterFixture(t, remaining)
+	var opened []string
+	opener := func(ctx context.Context, target fallback.Candidate, _ pool.Lease, _ model.Request) (model.Stream, error) {
+		opened = append(opened, target.Selector())
+		return scriptedStream(ctx, model.TextDelta{Text: target.Provider}, model.Done{StopReason: "stop"}), nil
+	}
+
+	subPlan := plan
+	subPlan.Role = "subagent"
+	assertRouterOutcome(t, router, subPlan, opener, fallback.Outcome{ServingProvider: "openai", IsFallback: true})
+	if strings.Join(opened, ",") != "openai/gpt-6.1-sol" {
+		t.Fatalf("subagent opened %v, want only unreserved openai", opened)
+	}
+
+	opened = nil
+	leadPlan := plan
+	leadPlan.Role = "default"
+	assertRouterOutcome(t, router, leadPlan, opener, fallback.Outcome{ServingProvider: "anthropic", IsFallback: false})
+
+	opened = nil
+	remaining["openai"] = 5
+	_, err := router.Execute(t.Context(), subPlan, model.Request{Model: "claude-opus-5-5"}, fallback.Callbacks{Open: opener})
+	if err == nil || !strings.Contains(err.Error(), "reserved-for-lead") || len(opened) != 0 {
+		t.Fatalf("subagent when all reserved = (%v, opened=%v), want reserved-for-lead exhaustion with 0 opens", err, opened)
+	}
+
+	zero := 0
+	subPlan.ReservePct = &zero
+	assertRouterOutcome(t, router, subPlan, opener, fallback.Outcome{ServingProvider: "anthropic", IsFallback: false})
+}
+
+func newReserveRouterFixture(t *testing.T, remaining map[string]int) (*fallback.Router, fallback.Plan) {
+	t.Helper()
+	credPool := pool.New(pool.Options{
+		Store:      seedFallbackStore(t),
+		ReservePct: 10,
+		RemainingPct: func(provider, _ string) (int, bool) {
+			pct, ok := remaining[provider]
+			return pct, ok
+		},
+	})
+	plan := fallback.Plan{
+		SessionID: "sess-reserve",
+		Primary:   fallback.Candidate{Provider: "anthropic", Model: "claude-opus-5-5", Wire: "anthropic-messages"},
+		SameModelAlternates: []fallback.Candidate{
+			{Provider: "openrouter", Model: "claude-opus-5-5", Wire: "chat-completions"},
+		},
+		FallbackChain: []fallback.Candidate{
+			{Provider: "openai", Model: "gpt-6.1-sol", Wire: "openai-responses"},
+		},
+	}
+	return fallback.NewRouter(credPool), plan
+}
+
+func assertRouterOutcome(t *testing.T, router *fallback.Router, plan fallback.Plan, opener fallback.StreamOpener, want fallback.Outcome) {
+	t.Helper()
+	outcome, err := router.Execute(t.Context(), plan, model.Request{Model: "claude-opus-5-5"}, fallback.Callbacks{Open: opener})
+	if err != nil || outcome.ServingProvider != want.ServingProvider || outcome.IsFallback != want.IsFallback {
+		t.Fatalf("outcome = (%+v, %v), want provider=%s fallback=%v", outcome, err, want.ServingProvider, want.IsFallback)
+	}
+}

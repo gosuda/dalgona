@@ -128,3 +128,15 @@ func (c *Config) resolvePrices() {
 func usdToMicros(usd float64) int64 {
 	return int64(math.Round(usd * microsPerUSD))
 }
+
+func (c Config) ModelPrice(modelID string) (model.Price, bool) {
+	var configured map[string]model.Price
+	if spec, ok := c.Models[modelID]; ok && spec.Price != nil {
+		configured = map[string]model.Price{modelID: *spec.Price}
+	}
+	return model.PriceFor(modelID, configured)
+}
+
+func ModelPrice(cfg Config, modelID string) (model.Price, bool) {
+	return cfg.ModelPrice(modelID)
+}

@@ -62,11 +62,7 @@ func productHome(product Product) (string, error) {
 	return home, nil
 }
 
-func newConfig(product Product, cwd string) (Config, error) {
-	home, err := productHome(product)
-	if err != nil {
-		return Config{}, err
-	}
+func newConfigWithHome(product Product, home, cwd string) Config {
 	cfg := defaultConfigWithHome(product, home, cwd)
 	if cfg.Cwd == "" {
 		cfg.Cwd = "."
@@ -74,12 +70,14 @@ func newConfig(product Product, cwd string) (Config, error) {
 			cfg.Cwd = directory
 		}
 	}
-	return cfg, nil
+	return cfg
 }
 
 type (
 	Flags struct {
 		Model, Reasoning, Approval, ToolMode, Sandbox, Runner, Remote, Cwd string
+		Preset, Gate                                                       string
+		Worktree                                                           bool
 	}
 	Reasoning string
 )
@@ -303,6 +301,10 @@ type Config struct {
 	Product                               Product
 	Cwd                                   string
 	Model                                 string
+	Preset                                string
+	UsageReservePct                       int
+	Gate                                  string
+	Worktree                              bool
 	Reasoning                             Reasoning
 	Approval                              Approval
 	ToolMode                              ToolMode
@@ -337,6 +339,9 @@ type Config struct {
 	Herdr                                 HerdrConfig
 	Web                                   WebConfig
 	Roles                                 RolesConfig
+	Presets                               map[string]PresetSpec
+	Memory                                MemoryConfig
+	LSP                                   LSPConfig
 	Advisor                               AdvisorConfig
 	Advisors                              map[string]AdvisorSpec
 	advisorEntries                        map[string]advisorsDoc
@@ -347,7 +352,8 @@ type Config struct {
 func defaultConfigWithHome(product Product, home, cwd string) Config {
 	return Config{
 		Home: home, Product: product, Cwd: cwd,
-		Reasoning: ReasoningDefault, Approval: ApprovalAuto, ToolMode: ToolModeEvalFirst,
+		UsageReservePct: DefaultUsageReservePct,
+		Reasoning:       ReasoningDefault, Approval: ApprovalAuto, ToolMode: ToolModeEvalFirst,
 		Sandbox: SandboxWorkspaceWrite, Runner: "local", ShellEnv: ShellEnvSnapshot,
 		Verbosity: VerbosityMedium, Theme: ThemeAuto, Icons: IconsAuto, StatusHide: []string{}, Notifications: true,
 		EditStyle: EditStyleSpec{Default: "anchor"}, CompactionThreshold: .8,
@@ -357,6 +363,9 @@ func defaultConfigWithHome(product Product, home, cwd string) Config {
 		Web: WebConfig{Listen: "127.0.0.1:7437"}, Secrets: SecretsConfig{Builtin: true}, Providers: map[string]ProviderSpec{},
 		Models: map[string]ModelSpec{}, Runners: map[string]RunnerSpec{}, Remotes: map[string]RemoteSpec{},
 		MCPServers: map[string]MCPServerSpec{}, Keywords: map[string]KeywordSpec{},
+		Presets:        map[string]PresetSpec{},
+		Memory:         MemoryConfig{Enabled: true, MaxBytes: DefaultMemoryMaxBytes},
+		LSP:            LSPConfig{Enabled: false, Servers: map[string]LSPServerSpec{}},
 		FailureReports: FailureReportsConfig{Auth: "app"},
 		Daltoki: DaltokiConfig{
 			PollIntervalSeconds: 60, Concurrency: 2, JobsPerDay: 20, Profile: "hashline-light",
@@ -368,27 +377,20 @@ func defaultConfigWithHome(product Product, home, cwd string) Config {
 }
 
 func Load(product Product, cwd string, flags Flags) (Config, error) {
-	cfg, err := newConfig(product, cwd)
+	home, err := productHome(product)
 	if err != nil {
 		return Config{}, err
 	}
-	for _, name := range []string{"config.toml", "settings.toml"} {
-		layer := readLayer(filepath.Join(cfg.Home, name))
-		if layer.err != nil {
-			return Config{}, layer.err
-		}
-		if layer.doc == nil {
-			continue
-		}
-		if err := validateProductLayer(product, layer); err != nil {
-			return Config{}, err
-		}
-		if err := validateTrustedWorkspaces(layer); err != nil {
-			return Config{}, err
-		}
-		if err := cfg.merge(layer); err != nil {
-			return Config{}, err
-		}
+	return LoadWithHome(product, home, cwd, flags)
+}
+
+func LoadWithHome(product Product, home, cwd string, flags Flags) (Config, error) {
+	if home == "" {
+		return Load(product, cwd, flags)
+	}
+	cfg := newConfigWithHome(product, home, cwd)
+	if err := loadConfigLayers(&cfg, product); err != nil {
+		return Config{}, err
 	}
 	cfg.applyFlags(flags)
 	if err := cfg.validate(); err != nil {
@@ -397,6 +399,28 @@ func Load(product Product, cwd string, flags Flags) (Config, error) {
 	cfg.resolveAdvisors()
 	cfg.resolvePrices()
 	return cfg, nil
+}
+
+func loadConfigLayers(cfg *Config, product Product) error {
+	for _, name := range []string{"config.toml", "settings.toml"} {
+		layer := readLayer(filepath.Join(cfg.Home, name))
+		if layer.err != nil {
+			return layer.err
+		}
+		if layer.doc == nil {
+			continue
+		}
+		if err := validateProductLayer(product, layer); err != nil {
+			return err
+		}
+		if err := validateTrustedWorkspaces(layer); err != nil {
+			return err
+		}
+		if err := cfg.merge(layer); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateTrustedWorkspaces(l layer) error {

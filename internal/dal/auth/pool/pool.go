@@ -97,12 +97,13 @@ func (e *ExhaustedError) Error() string {
 func (e *ExhaustedError) Unwrap() error { return ErrExhausted }
 
 type Options struct {
-	Store        *auth.Store
-	Lookup       func(string) (oauth.Provider, bool)
-	Refresh      func(context.Context, oauth.Provider, string) (oauth.Token, error)
-	Now          func() time.Time
-	ReservePct   int
-	RemainingPct func(provider, slotID string) (int, bool)
+	Store          *auth.Store
+	Lookup         func(string) (oauth.Provider, bool)
+	Refresh        func(context.Context, oauth.Provider, string) (oauth.Token, error)
+	Now            func() time.Time
+	ReservePct     int
+	DisableReserve bool
+	RemainingPct   func(provider, slotID string) (int, bool)
 }
 
 type Lease struct {
@@ -115,11 +116,12 @@ type Lease struct {
 }
 
 type ResolveRequest struct {
-	SessionID string
-	Provider  string
-	APIKeyEnv string
-	Role      string
-	Tried     map[string]bool
+	SessionID  string
+	Provider   string
+	APIKeyEnv  string
+	Role       string
+	ReservePct *int
+	Tried      map[string]bool
 }
 
 type RecoverRequest struct {
@@ -140,8 +142,9 @@ type Recovery struct {
 }
 
 type sessionKey struct {
-	session  string
-	provider string
+	session     string
+	provider    string
+	interactive bool
 }
 
 type slotState struct {
@@ -185,7 +188,9 @@ func New(opts Options) *Pool {
 		now = time.Now
 	}
 	reservePct := opts.ReservePct
-	if reservePct <= 0 {
+	if opts.DisableReserve {
+		reservePct = 0
+	} else if reservePct <= 0 {
 		reservePct = DefaultReservePct
 	}
 	return &Pool{
@@ -218,7 +223,7 @@ func (p *Pool) Resolve(ctx context.Context, req ResolveRequest) (Lease, error) {
 	for _, item := range candidates {
 		lease, summary, ok := p.tryCandidate(ctx, req, item)
 		if ok {
-			p.pinSticky(req.SessionID, req.Provider, lease.SlotID)
+			p.pinSticky(req.SessionID, req.Provider, isInteractiveLeadRole(req.Role), lease.SlotID)
 			return lease, nil
 		}
 		summaries = append(summaries, summary)
@@ -307,15 +312,15 @@ func (p *Pool) orderedCandidates(ctx context.Context, req ResolveRequest) ([]can
 			})
 		}
 	}
-	return p.prioritizeSticky(req.SessionID, req.Provider, items), nil
+	return p.prioritizeSticky(req.SessionID, req.Provider, isInteractiveLeadRole(req.Role), items), nil
 }
 
-func (p *Pool) prioritizeSticky(sessionID, provider string, items []candidate) []candidate {
+func (p *Pool) prioritizeSticky(sessionID, provider string, interactive bool, items []candidate) []candidate {
 	if len(items) < 2 {
 		return items
 	}
 	p.mu.Lock()
-	stickyID := p.sticky[sessionKey{session: sessionID, provider: provider}]
+	stickyID := p.sticky[sessionKey{session: sessionID, provider: provider, interactive: interactive}]
 	p.mu.Unlock()
 	if stickyID == "" {
 		return items
@@ -384,15 +389,23 @@ func (p *Pool) checkBlocked(provider string, item candidate, now time.Time) (boo
 	}
 }
 
+func isInteractiveLeadRole(role string) bool {
+	return role == "" || role == "lead" || role == "default"
+}
+
 func (p *Pool) checkReserve(req ResolveRequest, item candidate) (bool, SlotSummary) {
-	if p.remainingPct == nil || req.Role == "" || req.Role == "lead" {
+	limit := p.reservePct
+	if req.ReservePct != nil {
+		limit = *req.ReservePct
+	}
+	if p.remainingPct == nil || limit <= 0 || isInteractiveLeadRole(req.Role) {
 		return false, SlotSummary{}
 	}
 	remaining, ok := p.remainingPct(req.Provider, item.slotID)
-	if !ok || remaining > p.reservePct {
+	if !ok || remaining > limit {
 		return false, SlotSummary{}
 	}
-	reason := fmt.Sprintf("%d%% remaining <= %d%% lead reserve", remaining, p.reservePct)
+	reason := fmt.Sprintf("%d%% remaining <= %d%% lead reserve", remaining, limit)
 	return true, SlotSummary{
 		Provider: req.Provider,
 		SlotID:   item.slotID,
@@ -556,10 +569,10 @@ func (p *Pool) clearState(slotID string) {
 	delete(p.states, slotID)
 }
 
-func (p *Pool) pinSticky(sessionID, provider, slotID string) {
+func (p *Pool) pinSticky(sessionID, provider string, interactive bool, slotID string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.sticky[sessionKey{session: sessionID, provider: provider}] = slotID
+	p.sticky[sessionKey{session: sessionID, provider: provider, interactive: interactive}] = slotID
 }
 
 func needsProactiveRefresh(cred auth.Credential, now time.Time) bool {

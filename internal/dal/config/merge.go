@@ -27,6 +27,8 @@ import (
 
 type fileDocBase struct {
 	Model                *string                `toml:"model"`
+	Preset               *string                `toml:"preset"`
+	UsageReservePct      *int                   `toml:"usage_reserve_pct"`
 	Reasoning            *string                `toml:"reasoning"`
 	ApprovalValue        *string                `toml:"approval"`
 	ToolMode             *string                `toml:"tool_mode"`
@@ -61,6 +63,9 @@ type fileDocBase struct {
 	Herdr                herdrDoc               `toml:"herdr"`
 	Web                  webDoc                 `toml:"web"`
 	Roles                rolesDoc               `toml:"roles"`
+	Presets              map[string]presetDoc   `toml:"presets"`
+	Memory               memoryDoc              `toml:"memory"`
+	LSP                  lspDoc                 `toml:"lsp"`
 	Advisor              advisorDoc             `toml:"advisor"`
 	Advisors             map[string]advisorsDoc `toml:"advisors"`
 	Daltoki              daltokiDoc             `toml:"daltoki"`
@@ -322,6 +327,8 @@ func (c *Config) merge(current layer) error {
 func (c *Config) mergeScalars(current layer) error {
 	doc := current.doc
 	set(doc.Model, &c.Model)
+	set(doc.Preset, &c.Preset)
+	set(doc.UsageReservePct, &c.UsageReservePct)
 	set(doc.Reasoning, (*string)(&c.Reasoning))
 	set(doc.ApprovalValue, (*string)(&c.Approval))
 	set(doc.ToolMode, (*string)(&c.ToolMode))
@@ -387,6 +394,7 @@ func (c *Config) mergeDurations(current layer) error {
 func (c *Config) mergeMaps(doc *fileDoc) {
 	c.mergeModels(doc)
 	c.mergeBoxes(doc)
+	c.mergePresets(doc)
 	for word, value := range doc.Keywords {
 		keyword := KeywordSpec{Notice: value.Notice, Text: value.Text, Effort: value.Effort, Requires: value.Requires}
 		if len(value.Hue) == 2 {
@@ -440,6 +448,8 @@ func (c *Config) mergeTables(doc *fileDoc) {
 	set(doc.Roles.Smol, &c.Roles.Smol)
 	set(doc.Roles.Slow, &c.Roles.Slow)
 	set(doc.Roles.Advisor, &c.Roles.Advisor)
+	mergeMemory(&c.Memory, doc.Memory)
+	mergeLSP(&c.LSP, doc.LSP)
 	mergeDaltoki(&c.Daltoki, doc.Daltoki)
 	set(doc.FailureReports.Enabled, &c.FailureReports.Enabled)
 	set(doc.FailureReports.Auth, &c.FailureReports.Auth)
@@ -481,6 +491,12 @@ func mergeWeb(target *WebConfig, source webDoc) {
 
 func (c *Config) applyFlags(flags Flags) {
 	c.setFlag(flags.Model, &c.Model, "model")
+	c.setFlag(flags.Preset, &c.Preset, "preset")
+	c.setFlag(flags.Gate, &c.Gate, "gate")
+	if flags.Worktree {
+		c.Worktree = true
+		c.lines["worktree"] = origin{file: "flags", line: 0}
+	}
 	c.setFlag(flags.Reasoning, (*string)(&c.Reasoning), "reasoning")
 	c.setFlag(flags.Approval, (*string)(&c.Approval), "approval")
 	c.setFlag(flags.ToolMode, (*string)(&c.ToolMode), "tool_mode")
@@ -516,6 +532,10 @@ func (c *Config) validate() error {
 	errs = append(errs, c.validateProviders()...)
 	errs = append(errs, c.validateModelCapabilities()...)
 	errs = append(errs, c.validatePrices()...)
+	errs = append(errs, c.validatePresets()...)
+	errs = append(errs, c.validateUsageReservePct()...)
+	errs = append(errs, c.validateMemory()...)
+	errs = append(errs, c.validateLSP()...)
 	if !one(c.FailureReports.Auth, "app", "gh") {
 		errs = append(errs, errors.New("config: failure_reports.auth must be one of app, gh"))
 	}
@@ -960,6 +980,9 @@ func validateSettings(home, path string, raw []byte) error {
 	}
 	cfg := defaultConfigWithHome(ProductDalgona, "", "")
 	cfg.Home = home
+	if base := readLayer(filepath.Join(home, "config.toml")); base.err == nil && base.doc != nil {
+		cfg.mergePresets(base.doc)
+	}
 	if err := cfg.merge(parsed); err != nil {
 		return fmt.Errorf("validate settings.toml: %w", err)
 	}

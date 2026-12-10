@@ -46,6 +46,7 @@ func (c Candidate) Selector() string {
 type Plan struct {
 	SessionID           string
 	Role                string
+	ReservePct          *int
 	Primary             Candidate
 	SameModelAlternates []Candidate
 	FallbackChain       []Candidate
@@ -213,11 +214,12 @@ type attemptResult struct {
 func (r *Router) runCandidate(ctx context.Context, plan Plan, target Candidate, req model.Request, cb Callbacks) (Outcome, bool, error) {
 	tried := make(map[string]bool)
 	resolveReq := pool.ResolveRequest{
-		SessionID: plan.SessionID,
-		Provider:  target.Provider,
-		APIKeyEnv: target.APIKeyEnv,
-		Role:      plan.Role,
-		Tried:     tried,
+		SessionID:  plan.SessionID,
+		Provider:   target.Provider,
+		APIKeyEnv:  target.APIKeyEnv,
+		Role:       plan.Role,
+		ReservePct: plan.ReservePct,
+		Tried:      tried,
 	}
 	lease, err := r.pool.Resolve(ctx, resolveReq)
 	if err != nil {
@@ -304,7 +306,15 @@ func applyStreamEvent(event model.Event, state *attemptResult) {
 		if e.To != "" {
 			state.outcome.ServingModel = e.To
 		}
-	case model.TextDelta, model.ReasoningDelta, model.ToolCall:
+	case model.TextDelta:
+		if e.Text != "" {
+			state.postDelta = true
+		}
+	case model.ReasoningDelta:
+		if e.Text != "" {
+			state.postDelta = true
+		}
+	case model.ToolCall:
 		state.postDelta = true
 	}
 }
