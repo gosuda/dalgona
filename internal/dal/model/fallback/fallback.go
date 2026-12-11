@@ -47,6 +47,31 @@ func (c Candidate) Selector() string {
 	return c.Provider + "/" + c.Model
 }
 
+const allowUnlistedProviders = false
+
+var ErrUnlistedProvider = errors.New("fallback: provider is not in allowlist")
+
+func AllowUnlistedProviders() bool {
+	return allowUnlistedProviders
+}
+
+type fallbackContextKey struct{}
+
+type FallbackContext struct {
+	SessionID string
+	Role      string
+	OnNotice  func(string)
+}
+
+func WithFallbackContext(ctx context.Context, fc FallbackContext) context.Context {
+	return context.WithValue(ctx, fallbackContextKey{}, fc)
+}
+
+func FallbackContextOf(ctx context.Context) FallbackContext {
+	v, _ := ctx.Value(fallbackContextKey{}).(FallbackContext)
+	return v
+}
+
 type Plan struct {
 	SessionID           string
 	Role                string
@@ -54,6 +79,7 @@ type Plan struct {
 	Primary             Candidate
 	SameModelAlternates []Candidate
 	FallbackChain       []Candidate
+	AllowedProviders    []string
 	RevertPolicy        RevertPolicy
 }
 
@@ -68,13 +94,19 @@ type Outcome struct {
 }
 
 type CandidateFailure struct {
-	Candidate Candidate
-	Summary   string
-	Failure   model.Error
+	Candidate     Candidate
+	Summary       string
+	Failure       model.Error
+	CooldownUntil time.Time
+	RetryAfter    time.Duration
+	cause         error
 }
 
 type ExhaustedError struct {
-	Failures []CandidateFailure
+	Failures         []CandidateFailure
+	EarliestProvider string
+	EarliestETA      time.Duration
+	RecoveryCommand  string
 }
 
 func (e *ExhaustedError) Error() string {
@@ -82,14 +114,35 @@ func (e *ExhaustedError) Error() string {
 	for _, failure := range e.Failures {
 		parts = append(parts, failure.Candidate.Selector()+": "+failure.Summary)
 	}
-	return "fallback: all Tier 1 slots and Tier 2 models exhausted: " + strings.Join(parts, "; ")
+	msg := "fallback: all Tier 1 slots and Tier 2 models exhausted: " + strings.Join(parts, "; ")
+	if hint := e.recoveryHint(); hint != "" {
+		return msg + " (" + hint + ")"
+	}
+	return msg
+}
+
+func (e *ExhaustedError) recoveryHint() string {
+	var items []string
+	if e.EarliestETA > 0 && e.EarliestProvider != "" {
+		items = append(items, "next provider ready: "+e.EarliestProvider+" in "+formatCooldownETA(e.EarliestETA))
+	} else if e.EarliestETA > 0 {
+		items = append(items, "next retry in "+formatCooldownETA(e.EarliestETA))
+	}
+	recovery := cmp.Or(e.RecoveryCommand, recoveryCommandFor(e.Failures, e.EarliestProvider))
+	if recovery != "" {
+		items = append(items, "recover: "+recovery)
+	}
+	return strings.Join(items, "; ")
 }
 
 func (e *ExhaustedError) Unwrap() []error {
-	errs := make([]error, 0, len(e.Failures))
+	errs := make([]error, 0, len(e.Failures)*2)
 	for _, failure := range e.Failures {
 		if failure.Failure.Err != nil {
 			errs = append(errs, failure.Failure.Err)
+		}
+		if failure.cause != nil && !errors.Is(failure.Failure.Err, failure.cause) {
+			errs = append(errs, failure.cause)
 		}
 	}
 	return errs
@@ -129,17 +182,64 @@ type pinKey struct {
 }
 
 type Router struct {
-	pool *pool.Pool
+	pool             *pool.Pool
+	breaker          *FallbackCircuitBreaker
+	now              func() time.Time
+	allowedProviders map[string]bool
 
 	mu     sync.Mutex
 	pinned map[pinKey]Candidate
 }
 
-func NewRouter(credentialPool *pool.Pool) *Router {
-	return &Router{
+type RouterOption func(*Router)
+
+func WithCircuitBreaker(breaker *FallbackCircuitBreaker) RouterOption {
+	return func(r *Router) {
+		if breaker != nil {
+			r.breaker = breaker
+		}
+	}
+}
+
+func WithClock(now func() time.Time) RouterOption {
+	return func(r *Router) {
+		if now != nil {
+			r.now = now
+		}
+	}
+}
+
+func WithAllowedProviders(providers ...string) RouterOption {
+	return func(r *Router) {
+		allowed := make(map[string]bool, len(providers))
+		for _, provider := range providers {
+			if provider != "" {
+				allowed[provider] = true
+			}
+		}
+		r.allowedProviders = allowed
+	}
+}
+
+func NewRouter(credentialPool *pool.Pool, opts ...RouterOption) *Router {
+	r := &Router{
 		pool:   credentialPool,
+		now:    time.Now,
 		pinned: make(map[pinKey]Candidate),
 	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(r)
+		}
+	}
+	if r.breaker == nil {
+		r.breaker = NewCircuitBreaker(CircuitBreakerConfig{Now: r.now})
+	}
+	return r
+}
+
+func (r *Router) CircuitBreaker() *FallbackCircuitBreaker {
+	return r.breaker
 }
 
 type Callbacks struct {
@@ -151,28 +251,154 @@ type Callbacks struct {
 	SkipTransientRetry bool
 }
 
+type targetExec struct {
+	plan    Plan
+	req     model.Request
+	target  Candidate
+	idx     int
+	isTier2 bool
+	cb      Callbacks
+}
+
+type targetResult struct {
+	outcome Outcome
+	failure CandidateFailure
+	done    bool
+	err     error
+}
+
 func (r *Router) Execute(ctx context.Context, plan Plan, req model.Request, cb Callbacks) (Outcome, error) {
+	plan, cb = applyFallbackContext(ctx, plan, cb)
 	targets, fallbackIndex := r.buildTargets(plan)
 	var failures []CandidateFailure
 	for idx, target := range targets {
-		isTier2 := idx >= fallbackIndex
-		adapted := adaptRequest(req, plan.Primary, target)
-		if idx > 0 {
-			notifyHop(cb.OnNotice, target, isTier2)
+		res := r.executeTarget(ctx, targetExec{
+			plan:    plan,
+			req:     req,
+			target:  target,
+			idx:     idx,
+			isTier2: idx >= fallbackIndex,
+			cb:      cb,
+		})
+		if res.done {
+			return res.outcome, res.err
 		}
-		res, err := r.runCandidate(ctx, plan, target, adapted, cb)
-		if err == nil {
-			res.outcome.IsFallback = target.Selector() != plan.Primary.Selector()
-			r.updatePin(plan, target, res.outcome.IsFallback)
-			return res.outcome, nil
-		}
-		if res.postDelta || ctx.Err() != nil {
-			res.outcome.State = StateTerminalExhausted
-			return res.outcome, err
-		}
-		failures = append(failures, CandidateFailure{Candidate: target, Summary: err.Error(), Failure: res.failure})
+		failures = append(failures, res.failure)
 	}
-	return Outcome{State: StateTerminalExhausted}, &ExhaustedError{Failures: failures}
+	exhausted := buildExhaustedError(failures, r.now())
+	notify(cb.OnNotice, "warning: "+exhausted.Error())
+	return Outcome{State: StateTerminalExhausted}, exhausted
+}
+
+func applyFallbackContext(ctx context.Context, plan Plan, cb Callbacks) (Plan, Callbacks) {
+	fctx := FallbackContextOf(ctx)
+	plan.SessionID = cmp.Or(plan.SessionID, fctx.SessionID)
+	plan.Role = cmp.Or(plan.Role, fctx.Role)
+	if cb.OnNotice == nil {
+		cb.OnNotice = fctx.OnNotice
+	}
+	return plan, cb
+}
+
+func (r *Router) executeTarget(ctx context.Context, exec targetExec) targetResult {
+	if !r.isProviderAllowed(exec.plan, exec.target.Provider) {
+		return unlistedTargetResult(exec.target, exec.cb.OnNotice)
+	}
+	probe, cbErr := r.breaker.Acquire(exec.target.Provider)
+	if cbErr != nil {
+		return r.circuitOpenTargetResult(exec.target, cbErr, exec.cb.OnNotice)
+	}
+	defer probe.Release()
+	if exec.idx > 0 {
+		notifyHop(exec.cb.OnNotice, exec.target, exec.isTier2)
+	}
+	adapted := adaptRequest(exec.req, exec.plan.Primary, exec.target)
+	res, err := r.runCandidate(ctx, exec.plan, exec.target, adapted, exec.cb)
+	if err == nil {
+		probe.RecordSuccess()
+		res.outcome.IsFallback = exec.target.Selector() != exec.plan.Primary.Selector()
+		r.updatePin(exec.plan, exec.target, res.outcome.IsFallback)
+		return targetResult{outcome: res.outcome, done: true}
+	}
+	if res.postDelta || ctx.Err() != nil {
+		res.outcome.State = StateTerminalExhausted
+		return targetResult{outcome: res.outcome, done: true, err: err}
+	}
+	return targetResult{failure: r.recordCandidateFailure(exec, probe, res, err)}
+}
+
+func (r *Router) isProviderAllowed(plan Plan, provider string) bool {
+	if provider == "" {
+		return false
+	}
+	if r.allowedProviders != nil && !r.allowedProviders[provider] {
+		return allowUnlistedProviders
+	}
+	if plan.AllowedProviders != nil && !slices.Contains(plan.AllowedProviders, provider) {
+		return allowUnlistedProviders
+	}
+	return true
+}
+
+func unlistedTargetResult(target Candidate, onNotice func(string)) targetResult {
+	unlistedErr := fmt.Errorf("%w: %s", ErrUnlistedProvider, target.Provider)
+	notify(onNotice, "warning: skipped unlisted provider "+target.Provider+" ("+target.Selector()+")")
+	return targetResult{
+		failure: CandidateFailure{
+			Candidate: target,
+			Summary:   unlistedErr.Error(),
+			Failure:   model.Error{Err: unlistedErr, Message: unlistedErr.Error()},
+			cause:     unlistedErr,
+		},
+	}
+}
+
+func (r *Router) circuitOpenTargetResult(target Candidate, cbErr error, onNotice func(string)) targetResult {
+	notify(onNotice, "warning: "+cbErr.Error())
+	var retryAfter time.Duration
+	var until time.Time
+	if openErr, ok := errors.AsType[*CircuitOpenError](cbErr); ok && openErr.RetryAfter > 0 {
+		retryAfter = openErr.RetryAfter
+		until = r.now().Add(retryAfter)
+	}
+	return targetResult{
+		failure: CandidateFailure{
+			Candidate:     target,
+			Summary:       cbErr.Error(),
+			Failure:       extractModelError(cbErr),
+			CooldownUntil: until,
+			RetryAfter:    retryAfter,
+			cause:         cbErr,
+		},
+	}
+}
+
+func (r *Router) recordCandidateFailure(exec targetExec, probe *ProbeLease, res candidateOutcome, err error) CandidateFailure {
+	now := r.now()
+	cooldown := failureCooldown(err, res.failure, now)
+	if shouldTripBreaker(res.failure, err) {
+		if probe.RecordFailure(cooldown) {
+			rem := r.breaker.CooldownRemaining(exec.target.Provider)
+			notify(exec.cb.OnNotice, "warning: circuit opened for "+exec.target.Provider+" (retry in "+formatCooldownETA(rem)+")")
+			if cooldown == 0 {
+				cooldown = rem
+			}
+		}
+	} else {
+		probe.RecordTransient()
+	}
+	var until time.Time
+	if cooldown > 0 {
+		until = now.Add(cooldown)
+	}
+	return CandidateFailure{
+		Candidate:     exec.target,
+		Summary:       err.Error(),
+		Failure:       res.failure,
+		CooldownUntil: until,
+		RetryAfter:    cooldown,
+		cause:         err,
+	}
 }
 
 func (r *Router) buildTargets(plan Plan) ([]Candidate, int) {
@@ -189,12 +415,21 @@ func (r *Router) buildTargets(plan Plan) ([]Candidate, int) {
 func buildPinnedTargets(plan Plan, pinned Candidate) ([]Candidate, int) {
 	seen := map[string]bool{plan.Primary.Selector(): true, pinned.Selector(): true}
 	targets := []Candidate{pinned}
-	if pinned.Model == plan.Primary.Model {
+	if isSameModelTarget(plan, pinned) {
 		targets = appendCandidates(targets, plan.SameModelAlternates, seen)
 	}
 	tier2Start := len(targets)
 	targets = appendCandidates(targets, plan.FallbackChain, seen)
 	return targets, tier2Start
+}
+
+func isSameModelTarget(plan Plan, candidate Candidate) bool {
+	if candidate.Model == plan.Primary.Model {
+		return true
+	}
+	return slices.ContainsFunc(plan.SameModelAlternates, func(alt Candidate) bool {
+		return alt.Selector() == candidate.Selector()
+	})
 }
 
 func appendCandidates(targets, incoming []Candidate, seen map[string]bool) []Candidate {
@@ -240,15 +475,18 @@ func adaptRequest(req model.Request, primary, target Candidate) model.Request {
 	return adapted
 }
 
+func notify(onNotice func(string), msg string) {
+	if onNotice != nil && msg != "" {
+		onNotice(msg)
+	}
+}
+
 func notifyHop(onNotice func(string), target Candidate, isTier2 bool) {
-	if onNotice == nil {
-		return
-	}
 	if isTier2 {
-		onNotice("fallback model " + target.Selector())
+		notify(onNotice, "warning: fallback model "+target.Selector())
 		return
 	}
-	onNotice("fallback provider " + target.Selector())
+	notify(onNotice, "warning: fallback provider "+target.Selector())
 }
 
 type attemptResult struct {
@@ -333,8 +571,8 @@ func (r *Router) advanceCandidate(ctx context.Context, cr candidateRecovery) (*p
 		RefreshedCurrent: cr.refreshedCurrent,
 	})
 	if recErr == nil {
-		if cr.cb.OnNotice != nil && recovery.Notice != "" {
-			cr.cb.OnNotice(recovery.Notice)
+		if recovery.Notice != "" {
+			notify(cr.cb.OnNotice, "warning: "+recovery.Notice)
 		}
 		return &recovery.Lease, recovery.Action == pool.ActionRefreshSame, nil
 	}
