@@ -25,7 +25,7 @@ func (m *model) flowCommand(argument string) tea.Cmd {
 		flowArg: arg,
 	})
 	params := flowQueryParams(m.thread.id, arg)
-	return m.infoCall("flowQuery", rpc.MethodFlowQuery, params, new(rpc.FlowQueryResult), seq)
+	return m.callSeq(seq, "flowQuery", rpc.MethodFlowQuery, params, new(rpc.FlowQueryResult))
 }
 
 func flowQueryParams(threadID, arg string) rpc.FlowQueryParams {
@@ -49,20 +49,10 @@ func (m *model) flowKey(key string) tea.Cmd {
 }
 
 func (m *model) applyFlowQuery(msg resultMsg) {
-	if m.info == nil || m.info.kind != infoFlow || (msg.seq != 0 && msg.seq != m.info.seq) {
-		return
-	}
-	m.info.loading = false
-	if msg.err != nil {
-		m.info.err = sanitizeText(fmt.Sprintf("Flow query failed: %v", msg.err))
-		return
-	}
-	result, ok := msg.value.(*rpc.FlowQueryResult)
+	result, ok := decodeInfoReply[rpc.FlowQueryResult](m, infoFlow, msg, "Flow query failed", "Flow")
 	if !ok {
-		m.info.err = "Flow response has an unexpected shape"
 		return
 	}
-	m.info.err = ""
 	m.info.body = m.renderFlowBody(result)
 	m.info.scroll = 0
 }

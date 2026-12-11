@@ -249,8 +249,8 @@ func TestResolveCLIPresetModelRespectsHomeAndAuth(t *testing.T) {
 
 func assertCLIPresetModel(t *testing.T, home, preset, want string) {
 	t.Helper()
-	got, err := resolveCLIPresetModel(config.ProductDal, home, t.TempDir(), preset)
+	got, err := ResolvePresetModel(config.ProductDal, home, t.TempDir(), preset)
 	if err != nil || got != want {
-		t.Fatalf("resolveCLIPresetModel(home=%q, preset=%q) = (%q, %v), want %q", home, preset, got, err, want)
+		t.Fatalf("ResolvePresetModel(home=%q, preset=%q) = (%q, %v), want %q", home, preset, got, err, want)
 	}
 }

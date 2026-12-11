@@ -111,27 +111,21 @@ func (m *model) sendBtwQuestion(question string) tea.Cmd {
 	}
 	m.info.actions = []string{"Esc close"}
 	params := rpc.BtwAskParams{ThreadID: m.thread.id, Question: q}
-	return m.infoCall("btwAsk", rpc.MethodBtwAsk, params, new(rpc.BtwAskResult), seq)
+	return m.callSeq(seq, "btwAsk", rpc.MethodBtwAsk, params, new(rpc.BtwAskResult))
 }
 
 func (m *model) applyBtwAsk(msg resultMsg) {
-	if m.info == nil || m.info.kind != infoBtw || (msg.seq != 0 && msg.seq != m.info.seq) {
+	if m.staleInfoReply(infoBtw, msg.seq) {
 		return
 	}
-	m.info.loading = false
-	if msg.err != nil {
-		m.info.err = sanitizeText(fmt.Sprintf("Side question failed: %v", msg.err))
-		m.info.actions = []string{"a ask again · Esc close"}
-		return
-	}
-	result, ok := msg.value.(*rpc.BtwAskResult)
+	result, ok := decodeInfoReply[rpc.BtwAskResult](m, infoBtw, msg, "Side question failed", "Side question")
 	if !ok {
-		m.info.err = "Side question response has an unexpected shape"
+		if msg.err != nil {
+			m.info.actions = []string{"a ask again · Esc close"}
+		}
 		return
 	}
-	m.info.err = ""
 	m.info.btwAnswer = result.Answer
-	m.info.btwModel = sanitizeText(result.Model)
 	m.info.body = m.renderBtwBody(m.info.btwQuestion, result.Answer, result.Model)
 	m.info.scroll = 0
 	m.info.actions = []string{"c copy · i insert quote · a ask again · Esc close"}
@@ -250,24 +244,14 @@ func (m *model) bugCommand(argument string) tea.Cmd {
 		bugNote: note,
 	})
 	params := rpc.BugBundleParams{ThreadID: m.thread.id, Submit: false, Note: note}
-	return m.infoCall("bugPreview", rpc.MethodBugBundle, params, new(rpc.BugBundleResult), seq)
+	return m.callSeq(seq, "bugPreview", rpc.MethodBugBundle, params, new(rpc.BugBundleResult))
 }
 
 func (m *model) applyBugResult(msg resultMsg) {
-	if m.info == nil || m.info.kind != infoBug || (msg.seq != 0 && msg.seq != m.info.seq) {
-		return
-	}
-	m.info.loading = false
-	if msg.err != nil {
-		m.info.err = sanitizeText(fmt.Sprintf("Bug bundle failed: %v", msg.err))
-		return
-	}
-	result, ok := msg.value.(*rpc.BugBundleResult)
+	result, ok := decodeInfoReply[rpc.BugBundleResult](m, infoBug, msg, "Bug bundle failed", "Bug bundle")
 	if !ok {
-		m.info.err = "Bug bundle response has an unexpected shape"
 		return
 	}
-	m.info.err = ""
 	m.info.bugResult = *result
 	m.info.bugSubmitted = msg.op == "bugSubmit"
 	m.info.armedAt = m.now()
@@ -328,7 +312,7 @@ func (m *model) bugKey(key string) tea.Cmd {
 		p.seq, p.loading, p.err = seq, true, ""
 		p.status = "Submitting GitHub issue…"
 		params := rpc.BugBundleParams{ThreadID: m.thread.id, Submit: true, Note: p.bugNote}
-		return m.infoCall("bugSubmit", rpc.MethodBugBundle, params, new(rpc.BugBundleResult), seq)
+		return m.callSeq(seq, "bugSubmit", rpc.MethodBugBundle, params, new(rpc.BugBundleResult))
 	}
 	return nil
 }
@@ -427,17 +411,8 @@ func mcpHealthFromStatus(status rpc.MCPStatusListResult) *mcpHealthResult {
 }
 
 func (m *model) applyMCPRead(msg resultMsg) {
-	if m.info == nil || m.info.kind != infoMCP || (msg.seq != 0 && msg.seq != m.info.seq) {
-		return
-	}
-	m.info.loading = false
-	if msg.err != nil {
-		m.info.err = sanitizeText(fmt.Sprintf("MCP status failed: %v", msg.err))
-		return
-	}
-	res, ok := msg.value.(*mcpHealthResult)
+	res, ok := decodeInfoReply[mcpHealthResult](m, infoMCP, msg, "MCP status failed", "MCP")
 	if !ok {
-		m.info.err = "MCP response has an unexpected shape"
 		return
 	}
 	m.setMCPRows(res.Servers)
@@ -445,31 +420,16 @@ func (m *model) applyMCPRead(msg resultMsg) {
 
 func (m *model) setMCPRows(rows []mcpHealthRow) {
 	m.info.err = ""
-	entries := make([]mcpEntry, 0, len(rows))
-	for _, row := range rows {
-		entries = append(entries, mcpEntry{
-			name:          row.Name,
-			source:        row.Source,
-			enabled:       row.Enabled,
-			editable:      row.Editable,
-			healthy:       row.Healthy,
-			runtimeStatus: cmp.Or(row.RuntimeStatus, "unknown"),
-			authStatus:    row.AuthStatus,
-			toolsCount:    row.ToolCount,
-			toolsError:    row.Error,
-			latencyMs:     row.LatencyMs,
-		})
-	}
-	m.info.mcpItems = entries
-	m.info.body = m.renderMCPBody(entries)
-	if len(entries) == 0 {
+	m.info.mcpItems = slices.Clone(rows)
+	m.info.body = m.renderMCPBody(m.info.mcpItems)
+	if len(m.info.mcpItems) == 0 {
 		m.info.cursor = -1
 		return
 	}
-	m.info.cursor = min(max(m.info.cursor, 0), len(entries)-1)
+	m.info.cursor = min(max(m.info.cursor, 0), len(m.info.mcpItems)-1)
 }
 
-func (m *model) renderMCPBody(entries []mcpEntry) []string {
+func (m *model) renderMCPBody(entries []mcpHealthRow) []string {
 	th := m.screen.dockTheme()
 	if len(entries) == 0 {
 		return []string{th.paint(roleDim, "No MCP servers configured.")}
@@ -481,28 +441,28 @@ func (m *model) renderMCPBody(entries []mcpEntry) []string {
 	return lines
 }
 
-func (m *model) renderMCPLine(e mcpEntry) string {
+func (m *model) renderMCPLine(e mcpHealthRow) string {
 	th := m.screen.dockTheme()
-	status := cmp.Or(sanitizeText(e.runtimeStatus), "unknown")
+	status := cmp.Or(sanitizeText(e.RuntimeStatus), "unknown")
 	tone := mcpStatusRole(e, status)
-	parts := []string{pluralText(e.toolsCount, "tool")}
-	if e.authStatus != "" && e.authStatus != "unsupported" {
-		parts = append(parts, sanitizeText(e.authStatus))
+	parts := []string{pluralText(e.ToolCount, "tool")}
+	if e.AuthStatus != "" && e.AuthStatus != "unsupported" {
+		parts = append(parts, sanitizeText(e.AuthStatus))
 	}
-	if e.latencyMs > 0 {
-		parts = append(parts, fmt.Sprintf("%dms", e.latencyMs))
+	if e.LatencyMs > 0 {
+		parts = append(parts, fmt.Sprintf("%dms", e.LatencyMs))
 	}
-	if e.toolsError != "" {
-		parts = append(parts, sanitizeText(e.toolsError))
+	if e.Error != "" {
+		parts = append(parts, sanitizeText(e.Error))
 	}
-	return th.paintBold(roleText, sanitizeText(e.name)) + " · " + th.paint(tone, status) + " · " + th.paint(roleDim, strings.Join(parts, " · "))
+	return th.paintBold(roleText, sanitizeText(e.Name)) + " · " + th.paint(tone, status) + " · " + th.paint(roleDim, strings.Join(parts, " · "))
 }
 
-func mcpStatusRole(e mcpEntry, status string) role {
+func mcpStatusRole(e mcpHealthRow, status string) role {
 	switch {
-	case e.toolsError != "" || status == "failed" || status == "error":
+	case e.Error != "" || status == "failed" || status == "error":
 		return roleFailedText
-	case !e.enabled || status == "disabled" || status == "disconnected" || status == "stopped":
+	case !e.Enabled || status == "disabled" || status == "disconnected" || status == "stopped":
 		return roleDim
 	default:
 		return roleAddedText
@@ -525,15 +485,15 @@ func (m *model) toggleMCPSelected() tea.Cmd {
 		return nil
 	}
 	item := p.mcpItems[p.cursor]
-	if !item.editable {
-		p.status = sanitizeText(item.name) + " is managed outside user settings"
+	if !item.Editable {
+		p.status = sanitizeText(item.Name) + " is managed outside user settings"
 		return nil
 	}
-	params := mcpToggleParams{ThreadID: m.thread.id, Name: item.name, Enabled: !item.enabled}
+	params := mcpToggleParams{ThreadID: m.thread.id, Name: item.Name, Enabled: !item.Enabled}
 	seq := m.nextInfoSeq()
 	p.seq, p.loading, p.err = seq, true, ""
-	p.status = "Updating " + sanitizeText(item.name) + "…"
-	return m.callRPC(methodMCPToggle, params, resultMsg{op: "mcpToggle", seq: seq, text: item.name, value: new(mcpToggleResult)})
+	p.status = "Updating " + sanitizeText(item.Name) + "…"
+	return m.callRPC(methodMCPToggle, params, resultMsg{op: "mcpToggle", seq: seq, text: item.Name, value: new(mcpToggleResult)})
 }
 
 func (m *model) reconnectMCP() tea.Cmd {
@@ -546,18 +506,8 @@ func (m *model) reconnectMCP() tea.Cmd {
 }
 
 func (m *model) applyMCPToggle(msg resultMsg) tea.Cmd {
-	if m.info == nil || m.info.kind != infoMCP || (msg.seq != 0 && msg.seq != m.info.seq) {
-		return nil
-	}
-	if msg.err != nil {
-		m.info.loading = false
-		m.info.err = sanitizeText(fmt.Sprintf("MCP toggle failed: %v", msg.err))
-		return nil
-	}
-	res, ok := msg.value.(*mcpToggleResult)
+	res, ok := decodeInfoReply[mcpToggleResult](m, infoMCP, msg, "MCP toggle failed", "MCP toggle")
 	if !ok {
-		m.info.loading = false
-		m.info.err = "MCP toggle response has an unexpected shape"
 		return nil
 	}
 	verb := "Disabled "
@@ -568,21 +518,13 @@ func (m *model) applyMCPToggle(msg resultMsg) tea.Cmd {
 	if res.RestartRequired {
 		m.info.status += " (restart required)"
 	}
+	m.info.loading = true
 	return m.fetchMCPHealth(m.info.seq)
 }
 
 func (m *model) applyMCPReconnect(msg resultMsg) {
-	if m.info == nil || m.info.kind != infoMCP || (msg.seq != 0 && msg.seq != m.info.seq) {
-		return
-	}
-	m.info.loading = false
-	if msg.err != nil {
-		m.info.err = sanitizeText(fmt.Sprintf("MCP reconnect failed: %v", msg.err))
-		return
-	}
-	res, ok := msg.value.(*mcpReconnectResult)
+	res, ok := decodeInfoReply[mcpReconnectResult](m, infoMCP, msg, "MCP reconnect failed", "MCP reconnect")
 	if !ok {
-		m.info.err = "MCP reconnect response has an unexpected shape"
 		return
 	}
 	m.setMCPRows(res.Servers)

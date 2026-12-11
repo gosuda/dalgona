@@ -256,7 +256,7 @@ func writeMarkdownItem(b *strings.Builder, item rpc.Item) {
 	}
 }
 
-func resolveCLIPresetModel(product config.Product, home, cwd, presetName string) (string, error) {
+func ResolvePresetModel(product config.Product, home, cwd, presetName string) (string, error) {
 	if presetName == "" {
 		return "", nil
 	}

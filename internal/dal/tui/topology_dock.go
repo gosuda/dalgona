@@ -231,12 +231,13 @@ func (m *model) syncSubagentsFromTopology(topo *rpc.TopologyReadResult) tea.Cmd 
 		if !topologyNodeActive(node.State) {
 			continue
 		}
-		waiting := isWaitingState(node.State)
+		word := topologyStateWord(node.State)
+		waiting := word == "Waiting"
 		hasWaiting = hasWaiting || waiting
 		entry := subagentEntry{
 			id:      node.ID,
 			label:   cmp.Or(sanitizeText(node.Label), sanitizeText(node.ID)),
-			state:   topologyStateWord(node.State),
+			state:   word,
 			summary: sanitizeText(node.Summary),
 			waiting: waiting,
 		}
@@ -260,14 +261,6 @@ func (m *model) syncSubagentsFromTopology(topo *rpc.TopologyReadResult) tea.Cmd 
 func topologyNodeActive(state string) bool {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "running", "working", "inprogress", "in_progress", "pending", "waiting", "awaiting", "blocked":
-		return true
-	}
-	return false
-}
-
-func isWaitingState(state string) bool {
-	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "waiting", "awaiting", "blocked":
 		return true
 	}
 	return false
@@ -345,7 +338,7 @@ func (m *model) agentsCommand() tea.Cmd {
 		seq:     seq,
 	})
 	params := rpc.TopologyReadParams{ThreadID: m.thread.id}
-	return m.infoCall("agentsRead", rpc.MethodTopologyRead, params, new(rpc.TopologyReadResult), seq)
+	return m.callSeq(seq, "agentsRead", rpc.MethodTopologyRead, params, new(rpc.TopologyReadResult))
 }
 
 func (m *model) agentsKey(key string) tea.Cmd {
@@ -359,20 +352,10 @@ func (m *model) agentsKey(key string) tea.Cmd {
 }
 
 func (m *model) applyAgentsRead(msg resultMsg) tea.Cmd {
-	if m.info == nil || m.info.kind != infoAgents || (msg.seq != 0 && msg.seq != m.info.seq) {
-		return nil
-	}
-	m.info.loading = false
-	if msg.err != nil {
-		m.info.err = sanitizeText(fmt.Sprintf("Topology unavailable: %v", msg.err))
-		return nil
-	}
-	result, ok := msg.value.(*rpc.TopologyReadResult)
+	result, ok := decodeInfoReply[rpc.TopologyReadResult](m, infoAgents, msg, "Topology unavailable", "Topology")
 	if !ok {
-		m.info.err = "Topology response has an unexpected shape"
 		return nil
 	}
-	m.info.err = ""
 	m.info.topology = result
 	m.info.body = m.renderAgentsBody(result)
 	m.info.scroll = 0
@@ -443,7 +426,7 @@ func (m *model) openTopologyReview() tea.Cmd {
 	}
 	key := "topology:" + m.thread.id
 	laneLines := renderTopologyLaneTree(topo)
-	sourceLines := topologySourceLines(topo)
+	sourceLines := topologySourceLines(topo.D2Source, laneLines)
 	diag := &diagramEntry{
 		kind:        "d2",
 		source:      topo.D2Source,
@@ -483,13 +466,7 @@ func (m *model) inRemoteOrMux() bool {
 
 func (m *model) envValue(key string) string {
 	if len(m.screen.env) > 0 {
-		prefix := key + "="
-		for _, entry := range m.screen.env {
-			if value, ok := strings.CutPrefix(entry, prefix); ok {
-				return value
-			}
-		}
-		return ""
+		return m.screen.env.Getenv(key)
 	}
 	return os.Getenv(key)
 }
@@ -537,11 +514,11 @@ func (m *model) applyTopologyDiagram(msg topologyDiagramMsg) {
 	m.fitReview()
 }
 
-func topologySourceLines(topo *rpc.TopologyReadResult) []string {
-	if strings.TrimSpace(topo.D2Source) == "" {
-		return renderTopologyLaneTree(topo)
+func topologySourceLines(d2Source string, fallback []string) []string {
+	if strings.TrimSpace(d2Source) == "" {
+		return fallback
 	}
-	return gutterCard(append([]string{"topology d2 · source"}, strings.Split(topo.D2Source, "\n")...))
+	return gutterCard(append([]string{"topology d2 · source"}, strings.Split(d2Source, "\n")...))
 }
 
 func renderTopologyLaneTree(topo *rpc.TopologyReadResult) []string {

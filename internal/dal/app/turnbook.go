@@ -78,7 +78,7 @@ func (env CLIEnv) prepareHeadless(ctx context.Context, f *cliFlags) (string, err
 		return "", err
 	}
 	if f.preset != "" {
-		presetModel, err := resolveCLIPresetModel(env.Product, env.Home, cwd, f.preset)
+		presetModel, err := ResolvePresetModel(env.Product, env.Home, cwd, f.preset)
 		if err != nil {
 			return "", err
 		}
