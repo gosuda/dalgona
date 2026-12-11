@@ -105,19 +105,27 @@ builtin = false
 
 The interactive settings MUST use the keys in the table below.
 
-| Key | Values | Default | Wire name |
-|---|---|---|---|
-| `verbosity` | `low`, `medium`, `high` | `medium` | `verbosity` |
-| `theme` | `auto`, `auto-soft`, `night`, `soft-night`, `day`, `soft-day` | `auto` | `theme` |
-| `icons` | `auto`, `unicode`, `nerd` | `auto` | `icons` |
-| `status_hide` | `effort`, `approval`, `sandbox`, `folder`, `queue`, `cost`, `context`, `mark` | `[]` | `statusHide` |
-| `notifications` | `true`, `false` | `true` | `notifications` |
-| `edit_review.enabled` | `true`, `false` | `false` | `editReview` |
+| Key | Values | Default | Wire name | Products |
+|---|---|---|---|---|
+| `approval` | `auto`, `yolo`, `ask` | `auto` | `approval` | `dal`, `dalgona` |
+| `sandbox` | `workspace-write`, `off` | `workspace-write` | `sandbox` | `dal`, `dalgona` |
+| `tool_mode` | `normal`, `eval-first`, `eval-only` | `eval-first` | `tool_mode` | `dal`, `dalgona` |
+| `edit_style` | `anchor`, `magic`, `hashline` | `anchor` | `edit_style` | `dal`, `dalgona` |
+| `shell_env` | `snapshot`, `inherit` | `snapshot` | `shell_env` | `dal`, `dalgona` |
+| `usage_reserve_pct` | `0`, `5`, `10`, `15`, `20`, `25`, `30`, `50` (`0` to `100` on write) | `10` | `usage_reserve_pct` | `dal`, `dalgona` |
+| `verbosity` | `low`, `medium`, `high` | `medium` | `verbosity` | `dal`, `dalgona` |
+| `theme` | `auto`, `auto-soft`, `night`, `soft-night`, `day`, `soft-day` | `auto` | `theme` | `dal`, `dalgona` |
+| `icons` | `auto`, `unicode`, `nerd` | `auto` | `icons` | `dal`, `dalgona` |
+| `status_hide` | `effort`, `approval`, `sandbox`, `folder`, `queue`, `cost`, `context`, `mark` | `[]` | `statusHide` | `dal`, `dalgona` |
+| `edit_review.enabled` | `true`, `false` | `false` | `editReview` | `dalgona` |
+| `memory.enabled` | `true`, `false` | `true` | `memory.enabled` | `dalgona` |
+| `lsp.enabled` | `true`, `false` | `false` | `lsp.enabled` | `dal`, `dalgona` |
+| `notifications` | `true`, `false` | `true` | `notifications` | `dal`, `dalgona` |
 
 The `auto` theme MUST follow the system and use `night` or `day`. The `auto-soft` theme MUST follow the system and use `soft-night` or `soft-day`. The `status_hide` key MUST NOT name `model`.
 
 `Host.WriteSettings` MUST apply each interactive setting to the running host at once. A rejected edit MUST leave the running settings and `settings.toml` unchanged. A saved `approval` or `sandbox` MUST NOT change a thread that is already running. Each thread keeps the values that its journal records.
-Live setting writes MUST apply the same product restrictions as file loading. `dal` MUST reject dalgona-only roots before persistence, including `edit_review.enabled`.
+Live setting writes MUST apply product restrictions before persistence. `dal` MUST reject dalgona-only roots and dalgona-only interactive settings, including `edit_review.enabled` and `memory.enabled`. File loading in `dal` still accepts `[memory]` for compatibility.
 
 When no layer sets `[approval_decider] threshold`, its value MUST be `0.9`.
 
@@ -208,7 +216,7 @@ Edit styles MUST be one of anchor, replace, hashline, hashline-light, hashline-e
 
 A custom keyword name MUST match `^[a-z][a-z0-9_-]{1,31}$`. A custom keyword MUST set exactly one of `notice` or `text`. A notice path MUST be relative to the product home and MUST name an existing regular file. A built-in keyword override MAY set only selected fields, including `enabled = false`.
 
-`WriteSettings` MUST update only `settings.toml`. It MUST apply all of its edits, or none. It MUST preserve `config.toml`. It MUST preserve the source order of existing `edit_style` rows. It MUST decode and validate the new document before replacing the file. Invalid keys and values MUST leave the prior file unchanged. It MUST write through a temporary file and rename it into place.
+`WriteSettings` MUST update only `settings.toml`. It MUST apply all of its edits, or none. It MUST preserve `config.toml`. It MUST preserve the source order of existing `edit_style` rows. When `settings.toml` holds an `[edit_style]` table, a string edit for `edit_style` MUST update `default` and keep existing model rows. It MUST decode and validate the new document before replacing the file. Invalid keys and values MUST leave the prior file unchanged. It MUST write through a temporary file and rename it into place.
 
 Workspace trust MUST persist as the top-level `mcp_trusted_workspaces` list of workspace paths in `settings.toml`. Only `WriteSettings` and `TrustWorkspace` write this key. An empty list means no workspace is trusted. Every entry MUST be a nonempty workspace path. `TrustWorkspace` MUST store the workspace it adds in canonical form (`filepath.Abs` plus `EvalSymlinks`, falling back to `Clean`). `dal` MUST reject the key as dalgona-only.
 

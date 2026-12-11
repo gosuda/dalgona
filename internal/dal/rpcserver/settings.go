@@ -154,7 +154,7 @@ func (s *server) settingsRead(context.Context, jsontext.Value) (jsontext.Value, 
 func settingsReadResponse(cfg config.Config) rpc.SettingsReadResponse {
 	response := rpc.SettingsReadResponse{Settings: make([]rpc.Setting, 0, len(config.InteractiveSettings))}
 	for _, spec := range config.InteractiveSettings {
-		if cfg.Product == config.ProductDal && spec.Key == "edit_review.enabled" {
+		if !spec.Available(cfg.Product) {
 			continue
 		}
 		response.Settings = append(response.Settings, rpc.Setting{

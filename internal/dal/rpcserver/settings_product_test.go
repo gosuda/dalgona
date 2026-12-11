@@ -14,11 +14,18 @@ func TestSettingsReadRespectsProductBoundary(t *testing.T) {
 	}{
 		{
 			product: config.ProductDal,
-			keys:    []string{"approval", "verbosity", "theme", "icons", "statusHide", "notifications"},
+			keys: []string{
+				"approval", "sandbox", "tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
+				"verbosity", "theme", "icons", "statusHide", "lsp.enabled", "notifications",
+			},
 		},
 		{
 			product: config.ProductDalgona,
-			keys:    []string{"approval", "verbosity", "theme", "icons", "statusHide", "editReview", "notifications"},
+			keys: []string{
+				"approval", "sandbox", "tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
+				"verbosity", "theme", "icons", "statusHide",
+				"editReview", "memory.enabled", "lsp.enabled", "notifications",
+			},
 		},
 	} {
 		t.Run(string(test.product), func(t *testing.T) {

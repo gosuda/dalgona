@@ -8,9 +8,14 @@ import (
 )
 
 type SettingSpec struct {
-	Key     string
-	Default any
-	Options []any
+	Key         string
+	Default     any
+	Options     []any
+	DalgonaOnly bool
+}
+
+func (s SettingSpec) Available(product Product) bool {
+	return !s.DalgonaOnly || product != ProductDal
 }
 
 type SettingValue any
@@ -22,19 +27,32 @@ type SettingEdit struct {
 
 var statusItems = []string{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark"}
 
-var (
-	reasoningOptions = []string{"default", "low", "medium", "high", "xhigh", "max"}
-	sandboxOptions   = []string{"workspace-write", "off"}
-)
+var reasoningOptions = []string{"default", "low", "medium", "high", "xhigh", "max"}
 
 var InteractiveSettings = []SettingSpec{
 	{Key: "approval", Default: "auto", Options: anys("auto", "yolo", "ask")},
+	{Key: "sandbox", Default: "workspace-write", Options: anys("workspace-write", "off")},
+	{Key: "tool_mode", Default: "eval-first", Options: anys("normal", "eval-first", "eval-only")},
+	{Key: "edit_style", Default: "anchor", Options: anys("anchor", "magic", "hashline")},
+	{Key: "shell_env", Default: "snapshot", Options: anys("snapshot", "inherit")},
+	{Key: "usage_reserve_pct", Default: DefaultUsageReservePct, Options: anys(0, 5, 10, 15, 20, 25, 30, 50)},
 	{Key: "verbosity", Default: "medium", Options: anys("low", "medium", "high")},
 	{Key: "theme", Default: "auto", Options: anys("auto", "auto-soft", "night", "soft-night", "day", "soft-day")},
 	{Key: "icons", Default: "auto", Options: anys("auto", "unicode", "nerd")},
 	{Key: "status_hide", Default: []string{}, Options: anys(statusItems...)},
-	{Key: "edit_review.enabled", Default: false, Options: anys(true, false)},
+	{Key: "edit_review.enabled", Default: false, Options: anys(true, false), DalgonaOnly: true},
+	{Key: "memory.enabled", Default: true, Options: anys(true, false), DalgonaOnly: true},
+	{Key: "lsp.enabled", Default: false, Options: anys(true, false)},
 	{Key: "notifications", Default: true, Options: anys(true, false)},
+}
+
+func LookupInteractiveSetting(key string) (SettingSpec, bool) {
+	for _, spec := range InteractiveSettings {
+		if spec.Key == key {
+			return spec, true
+		}
+	}
+	return SettingSpec{}, false
 }
 
 func anys[T any](values ...T) []any {
@@ -79,12 +97,17 @@ var settingSetters = map[string]settingSetter{
 	"usage_reserve_pct":   reservePctSetting,
 	"reasoning":           textSetting("reasoning", reasoningOptions, func(c *Config, v string) { c.Reasoning = Reasoning(v) }),
 	"approval":            textSetting("approval", optionsOf("approval"), func(c *Config, v string) { c.Approval = Approval(v) }),
-	"sandbox":             textSetting("sandbox", sandboxOptions, func(c *Config, v string) { c.Sandbox = SandboxMode(v) }),
+	"sandbox":             textSetting("sandbox", optionsOf("sandbox"), func(c *Config, v string) { c.Sandbox = SandboxMode(v) }),
+	"tool_mode":           textSetting("tool_mode", optionsOf("tool_mode"), func(c *Config, v string) { c.ToolMode = ToolMode(v) }),
+	"edit_style":          textSetting("edit_style", optionsOf("edit_style"), func(c *Config, v string) { c.EditStyle.Default = v }),
+	"shell_env":           textSetting("shell_env", optionsOf("shell_env"), func(c *Config, v string) { c.ShellEnv = ShellEnvMode(v) }),
 	"verbosity":           textSetting("verbosity", optionsOf("verbosity"), func(c *Config, v string) { c.Verbosity = Verbosity(v) }),
 	"theme":               textSetting("theme", optionsOf("theme"), func(c *Config, v string) { c.Theme = Theme(v) }),
 	"icons":               textSetting("icons", optionsOf("icons"), func(c *Config, v string) { c.Icons = Icons(v) }),
 	"status_hide":         statusHideSetting,
 	"edit_review.enabled": flagSetting("edit_review.enabled", func(c *Config, v bool) { c.EditReview.Enabled = v }),
+	"memory.enabled":      flagSetting("memory.enabled", func(c *Config, v bool) { c.Memory.Enabled = v }),
+	"lsp.enabled":         flagSetting("lsp.enabled", func(c *Config, v bool) { c.LSP.Enabled = v }),
 	"notifications":       flagSetting("notifications", func(c *Config, v bool) { c.Notifications = v }),
 }
 
@@ -141,7 +164,7 @@ func (c Config) With(edits ...SettingEdit) (Config, error) {
 	next := c
 	for _, edit := range edits {
 		root, _, _ := strings.Cut(edit.Key, ".")
-		if c.Product == ProductDal && dalgonaOnlyKeys[root] {
+		if c.rejectDalgonaSetting(edit.Key, root) {
 			return Config{}, fmt.Errorf("%s is a dalgona setting", root)
 		}
 		setter, ok := settingSetters[edit.Key]
@@ -155,6 +178,17 @@ func (c Config) With(edits ...SettingEdit) (Config, error) {
 	return next, nil
 }
 
+func (c Config) rejectDalgonaSetting(key, root string) bool {
+	if c.Product != ProductDal {
+		return false
+	}
+	if dalgonaOnlyKeys[root] {
+		return true
+	}
+	spec, ok := LookupInteractiveSetting(key)
+	return ok && !spec.Available(c.Product)
+}
+
 var settingGetters = map[string]func(Config) any{
 	"model":               func(c Config) any { return c.Model },
 	"preset":              func(c Config) any { return c.Preset },
@@ -162,11 +196,16 @@ var settingGetters = map[string]func(Config) any{
 	"reasoning":           func(c Config) any { return string(c.Reasoning) },
 	"approval":            func(c Config) any { return string(c.Approval) },
 	"sandbox":             func(c Config) any { return string(c.Sandbox) },
+	"tool_mode":           func(c Config) any { return string(c.ToolMode) },
+	"edit_style":          func(c Config) any { return c.EditStyle.Default },
+	"shell_env":           func(c Config) any { return string(c.ShellEnv) },
 	"verbosity":           func(c Config) any { return string(c.Verbosity) },
 	"theme":               func(c Config) any { return string(c.Theme) },
 	"icons":               func(c Config) any { return string(c.Icons) },
 	"status_hide":         func(c Config) any { return slices.Clone(c.StatusHide) },
 	"edit_review.enabled": func(c Config) any { return c.EditReview.Enabled },
+	"memory.enabled":      func(c Config) any { return c.Memory.Enabled },
+	"lsp.enabled":         func(c Config) any { return c.LSP.Enabled },
 	"notifications":       func(c Config) any { return c.Notifications },
 }
 

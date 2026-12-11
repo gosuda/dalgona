@@ -583,21 +583,16 @@ func (c *Config) validateEnums() []error {
 		options []string
 	}{
 		{"approval", string(c.Approval), optionsOf("approval")},
-		{"sandbox", string(c.Sandbox), sandboxOptions},
-		{"shell_env", string(c.ShellEnv), []string{string(ShellEnvSnapshot), string(ShellEnvInherit)}},
+		{"sandbox", string(c.Sandbox), optionsOf("sandbox")},
+		{"tool_mode", string(c.ToolMode), optionsOf("tool_mode")},
+		{"shell_env", string(c.ShellEnv), optionsOf("shell_env")},
 		{"reasoning", string(c.Reasoning), reasoningOptions},
+		{"verbosity", string(c.Verbosity), optionsOf("verbosity")},
+		{"theme", string(c.Theme), optionsOf("theme")},
+		{"icons", string(c.Icons), optionsOf("icons")},
 	} {
 		if !one(choice.value, choice.options...) {
 			errs = append(errs, c.valueError(choice.key, choice.key+" must be one of "+strings.Join(choice.options, ", ")))
-		}
-	}
-	if !one(string(c.ToolMode), "normal", "eval-first", "eval-only") {
-		errs = append(errs, c.valueError("tool_mode", "tool_mode must be one of normal, eval-first, eval-only"))
-	}
-	for _, choice := range []struct{ key, value string }{{"verbosity", string(c.Verbosity)}, {"theme", string(c.Theme)}, {"icons", string(c.Icons)}} {
-		options := optionsOf(choice.key)
-		if !one(choice.value, options...) {
-			errs = append(errs, c.valueError(choice.key, choice.key+" must be one of "+strings.Join(options, ", ")))
 		}
 	}
 	return errs
@@ -817,13 +812,39 @@ func WriteSettingsIf(home, expectedVersion string, edits ...SettingEdit) (string
 
 func applySettingEdits(doc map[string]any, edits []SettingEdit) error {
 	for _, edit := range edits {
-		parts, err := splitSettingKey(edit.Key)
-		if err != nil {
+		if err := applySettingEdit(doc, edit); err != nil {
 			return err
 		}
-		setNested(doc, parts, edit.Value)
 	}
 	return nil
+}
+
+func applySettingEdit(doc map[string]any, edit SettingEdit) error {
+	if updateEditStyleDefault(doc, edit) {
+		return nil
+	}
+	parts, err := splitSettingKey(edit.Key)
+	if err != nil {
+		return err
+	}
+	setNested(doc, parts, edit.Value)
+	return nil
+}
+
+func updateEditStyleDefault(doc map[string]any, edit SettingEdit) bool {
+	if edit.Key != "edit_style" {
+		return false
+	}
+	style, ok := edit.Value.(string)
+	if !ok {
+		return false
+	}
+	styles, ok := doc["edit_style"].(map[string]any)
+	if !ok {
+		return false
+	}
+	styles["default"] = style
+	return true
 }
 
 func persistSettingsDocument(home, path string, doc map[string]any, original *fileDoc) (string, error) {

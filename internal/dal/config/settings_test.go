@@ -142,3 +142,187 @@ func TestWriteSettingsIsAllOrNothing(t *testing.T) {
 		t.Fatalf("settings.toml changed: %q", raw)
 	}
 }
+
+func TestInteractiveSettingsRegistryMatchesDefaultsAndOrder(t *testing.T) {
+	wantKeys := []string{
+		"approval", "sandbox", "tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
+		"verbosity", "theme", "icons", "status_hide",
+		"edit_review.enabled", "memory.enabled", "lsp.enabled", "notifications",
+	}
+	gotKeys := make([]string, 0, len(config.InteractiveSettings))
+	for _, spec := range config.InteractiveSettings {
+		gotKeys = append(gotKeys, spec.Key)
+	}
+	if !slices.Equal(gotKeys, wantKeys) {
+		t.Fatalf("InteractiveSettings keys = %v, want %v", gotKeys, wantKeys)
+	}
+	requireInteractiveProductAvailability(t)
+	cfg, err := loadConfig(t, config.ProductDalgona, "", "", config.Flags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range config.InteractiveSettings {
+		requireSettingMatchesDefault(t, cfg, spec)
+	}
+}
+
+func requireInteractiveProductAvailability(t *testing.T) {
+	t.Helper()
+	var dalgonaOnly []string
+	var dalCount int
+	for _, spec := range config.InteractiveSettings {
+		if spec.DalgonaOnly {
+			dalgonaOnly = append(dalgonaOnly, spec.Key)
+		}
+		if spec.Available(config.ProductDal) {
+			dalCount++
+		}
+		if !spec.Available(config.ProductDalgona) {
+			t.Fatalf("setting %s unavailable for dalgona", spec.Key)
+		}
+	}
+	if !slices.Equal(dalgonaOnly, []string{"edit_review.enabled", "memory.enabled"}) || dalCount != 12 {
+		t.Fatalf("dalgonaOnly = %v, dalCount = %d, want [edit_review.enabled memory.enabled] and 12", dalgonaOnly, dalCount)
+	}
+}
+
+func requireSettingMatchesDefault(t *testing.T, cfg config.Config, spec config.SettingSpec) {
+	t.Helper()
+	got := cfg.Setting(spec.Key)
+	if wantSlice, ok := spec.Default.([]string); ok {
+		gotSlice, isSlice := got.([]string)
+		if !isSlice || !slices.Equal(gotSlice, wantSlice) {
+			t.Fatalf("Setting(%s) = %#v, want %#v", spec.Key, got, wantSlice)
+		}
+		return
+	}
+	if got != spec.Default {
+		t.Fatalf("Setting(%s) = %#v, want %#v", spec.Key, got, spec.Default)
+	}
+}
+
+func TestConfigWithAppliesExpandedInteractiveSettings(t *testing.T) {
+	base := config.Config{
+		Product: config.ProductDalgona,
+		EditStyle: config.EditStyleSpec{
+			Default: "anchor",
+			Rows:    []config.EditStyleRow{{Glob: "openai/*", Style: "replace"}},
+		},
+	}
+	cfg, err := base.With(
+		config.SettingEdit{Key: "approval", Value: "yolo"},
+		config.SettingEdit{Key: "sandbox", Value: "off"},
+		config.SettingEdit{Key: "tool_mode", Value: "eval-only"},
+		config.SettingEdit{Key: "edit_style", Value: "magic"},
+		config.SettingEdit{Key: "shell_env", Value: "inherit"},
+		config.SettingEdit{Key: "usage_reserve_pct", Value: 37},
+		config.SettingEdit{Key: "verbosity", Value: "high"},
+		config.SettingEdit{Key: "theme", Value: "soft-night"},
+		config.SettingEdit{Key: "icons", Value: "nerd"},
+		config.SettingEdit{Key: "status_hide", Value: []string{"cost"}},
+		config.SettingEdit{Key: "edit_review.enabled", Value: true},
+		config.SettingEdit{Key: "memory.enabled", Value: false},
+		config.SettingEdit{Key: "lsp.enabled", Value: true},
+		config.SettingEdit{Key: "notifications", Value: false},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireConfigValue(t, cfg.ToolMode, config.ToolModeEvalOnly)
+	requireConfigValue(t, cfg.EditStyle.Default, "magic")
+	requireConfigValue(t, cfg.EditStyle.EditStyle("openai/gpt-6"), "replace")
+	requireConfigValue(t, cfg.ShellEnv, config.ShellEnvInherit)
+	requireConfigValue(t, cfg.UsageReservePct, 37)
+	requireConfigValue(t, cfg.Memory.Enabled, false)
+	requireConfigValue(t, cfg.LSP.Enabled, true)
+	requireConfigValue(t, cfg.Setting("tool_mode"), "eval-only")
+	requireConfigValue(t, cfg.Setting("edit_style"), "magic")
+	requireConfigValue(t, cfg.Setting("shell_env"), "inherit")
+	requireConfigValue(t, cfg.Setting("usage_reserve_pct"), 37)
+	requireConfigValue(t, cfg.Setting("memory.enabled"), false)
+	requireConfigValue(t, cfg.Setting("lsp.enabled"), true)
+	for _, tc := range []struct {
+		edit config.SettingEdit
+		want string
+	}{
+		{edit: config.SettingEdit{Key: "tool_mode", Value: "fast"}, want: "tool_mode must be one of normal, eval-first, eval-only"},
+		{edit: config.SettingEdit{Key: "edit_style", Value: "replace"}, want: "edit_style must be one of anchor, magic, hashline"},
+		{edit: config.SettingEdit{Key: "shell_env", Value: "clean"}, want: "shell_env must be one of snapshot, inherit"},
+		{edit: config.SettingEdit{Key: "usage_reserve_pct", Value: -1}, want: "usage_reserve_pct must be between 0 and 100"},
+		{edit: config.SettingEdit{Key: "usage_reserve_pct", Value: 101}, want: "usage_reserve_pct must be between 0 and 100"},
+		{edit: config.SettingEdit{Key: "memory.enabled", Value: "yes"}, want: "memory.enabled must be a boolean"},
+		{edit: config.SettingEdit{Key: "lsp.enabled", Value: 1}, want: "lsp.enabled must be a boolean"},
+	} {
+		_, err := (config.Config{Product: config.ProductDalgona}).With(tc.edit)
+		if err == nil || err.Error() != tc.want {
+			t.Fatalf("With(%s=%v) error = %v, want %q", tc.edit.Key, tc.edit.Value, err, tc.want)
+		}
+	}
+}
+
+func TestDalRejectsMemoryInteractiveEditWhileLoadingMemoryFile(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		cfg := config.Config{Product: config.ProductDal, Theme: config.ThemeAuto}
+		_, err := cfg.With(
+			config.SettingEdit{Key: "theme", Value: "night"},
+			config.SettingEdit{Key: "memory.enabled", Value: enabled},
+		)
+		if err == nil || err.Error() != "memory is a dalgona setting" {
+			t.Fatalf("With(memory.enabled=%v) error = %v, want %q", enabled, err, "memory is a dalgona setting")
+		}
+		if cfg.Theme != config.ThemeAuto {
+			t.Fatalf("rejected edit changed theme: %v", cfg.Theme)
+		}
+	}
+	loaded, err := loadConfig(t, config.ProductDal, "[memory]\nenabled = false\n", "", config.Flags{})
+	if err != nil {
+		t.Fatalf("dal rejected [memory] during file load: %v", err)
+	}
+	requireConfigValue(t, loaded.Memory.Enabled, false)
+	edited, err := loaded.With(config.SettingEdit{Key: "lsp.enabled", Value: true})
+	if err != nil {
+		t.Fatalf("dal rejected lsp.enabled: %v", err)
+	}
+	requireConfigValue(t, edited.LSP.Enabled, true)
+}
+
+func TestWriteSettingsPreservesEditStyleTableRows(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		initial   string
+		wantFirst string
+		wantOrder []config.EditStyleRow
+	}{
+		{
+			name:      "table",
+			initial:   "[edit_style]\ndefault = \"anchor\"\n\"openai/*\" = \"replace\"\n\"openai/gpt-?\" = \"hashline\"\n",
+			wantFirst: "replace",
+			wantOrder: []config.EditStyleRow{{Glob: "openai/*", Style: "replace"}, {Glob: "openai/gpt-?", Style: "hashline"}},
+		},
+		{
+			name:      "inline table",
+			initial:   "edit_style = { default = \"anchor\", \"openai/gpt-?\" = \"hashline\", \"openai/*\" = \"replace\" }\n",
+			wantFirst: "hashline",
+			wantOrder: []config.EditStyleRow{{Glob: "openai/gpt-?", Style: "hashline"}, {Glob: "openai/*", Style: "replace"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			writeConfigFile(t, home, "settings.toml", tc.initial)
+			if err := config.WriteSettings(home, config.SettingEdit{Key: "edit_style", Value: "magic"}); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("DALGONA_HOME", home)
+			cfg, err := config.Load(config.ProductDalgona, t.TempDir(), config.Flags{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireConfigValue(t, cfg.EditStyle.Default, "magic")
+			requireConfigValue(t, cfg.EditStyle.EditStyle("anthropic/claude"), "magic")
+			requireConfigValue(t, cfg.EditStyle.EditStyle("openai/gpt-6"), tc.wantFirst)
+			if !slices.Equal(cfg.EditStyle.Rows, tc.wantOrder) {
+				t.Fatalf("edit_style rows = %+v, want %+v", cfg.EditStyle.Rows, tc.wantOrder)
+			}
+		})
+	}
+}
