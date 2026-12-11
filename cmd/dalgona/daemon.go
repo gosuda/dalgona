@@ -124,7 +124,7 @@ func runDaemon(ctx context.Context, args []string, std stdio) int {
 	openPairing := sync.OnceValues(func() (*daemon.Pairing, error) { return daemon.OpenPairing(cfg.Home) })
 	serveRPC := func(ctx context.Context, conn io.ReadWriteCloser, host *agent.Host) error {
 		extensions := map[string]rpcserver.Extension{
-			rpc.MethodScriptRun:   scriptExtension(host, batteries),
+			rpc.MethodScriptRun:   scriptExtension(host, batteries, native),
 			client.MethodIdentity: identityExtension(build, startedAt),
 		}
 		if !daemon.PairedConnection(ctx) {

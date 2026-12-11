@@ -164,3 +164,32 @@ func TestTopologySnapshotBuildsNodesEdgesAndD2(t *testing.T) {
 		t.Fatalf("edges=%+v d2=%q", snap.Edges, snap.D2Source)
 	}
 }
+
+func TestHandoffPreservesActivePathSettings(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.model.push(text("override accepted"))
+	parent, err := h.host.Start(t.Context(), ThreadSpec{Effort: config.ReasoningHigh})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err = parent.Submit(t.Context(), Input{
+		Kind:     InputPrompt,
+		Text:     "use overridden settings",
+		Model:    "openai/gpt-alt",
+		Approval: config.ApprovalAuto,
+		Sandbox:  config.SandboxOff,
+	}); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	h.waitIdle(parent)
+
+	res, err := parent.Handoff(t.Context(), "keep active settings")
+	if err != nil {
+		t.Fatalf("Handoff: %v", err)
+	}
+	got := res.Thread.created
+	if got.Model != "openai/gpt-alt" || got.Approval != string(config.ApprovalAuto) || got.Sandbox != string(config.SandboxOff) || got.Effort != string(config.ReasoningHigh) {
+		t.Fatalf("handoff created = %+v", got)
+	}
+}

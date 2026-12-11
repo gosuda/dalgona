@@ -104,6 +104,7 @@ type RunSpec struct {
 	WorktreeRoot string
 	Worker       WorkerFunc
 	Postbox      *Postbox
+	Leases       *LeaseTable
 	MaxParallel  int
 	OnSnapshot   func(TopologySnapshot)
 }
@@ -301,6 +302,7 @@ type runState struct {
 	mu       sync.Mutex
 	plan     CompiledPlan
 	spec     RunSpec
+	leases   *LeaseTable
 	snap     TopologySnapshot
 	nodeIdx  map[string]int
 	outputs  map[string]string
@@ -348,9 +350,14 @@ func newRunState(plan CompiledPlan, spec RunSpec) *runState {
 	for i, n := range snap.Nodes {
 		idx[n.ID] = i
 	}
+	leases := spec.Leases
+	if leases == nil {
+		leases = NewLeaseTable(plan.Lease)
+	}
 	return &runState{
 		plan:    plan,
 		spec:    spec,
+		leases:  leases,
 		snap:    snap,
 		nodeIdx: idx,
 		outputs: make(map[string]string, len(snap.Nodes)),
@@ -481,21 +488,72 @@ func (st *runState) runWaveWorkers(ctx context.Context, wave []Node, baseCommit 
 
 func (st *runState) runOneNode(ctx context.Context, node Node, baseCommit string) waveOutcome {
 	start := time.Now()
+	releaseLease, err := st.acquireNodeLease(ctx, node.ID)
+	if err != nil {
+		return st.failNodeOutcome(node, start, err)
+	}
+	defer releaseLease()
 	workspace, cleanup, err := st.nodeWorkspace(ctx, node, baseCommit)
 	if err != nil {
-		return waveOutcome{node: node, elapsed: time.Since(start), err: err}
+		return st.failNodeOutcome(node, start, err)
 	}
 	defer cleanup()
 	in := st.buildWorkerInput(node, workspace)
 	out, err := st.spec.Worker(ctx, in)
 	if err != nil {
-		return waveOutcome{node: node, elapsed: time.Since(start), err: fmt.Errorf("orchestrate: node %s: %w", node.ID, err)}
+		return st.failNodeOutcome(node, start, fmt.Errorf("orchestrate: node %s: %w", node.ID, err))
 	}
 	if len(node.Schema) > 0 && !OutputMatches(node.Schema, out.Text) {
-		return waveOutcome{node: node, elapsed: time.Since(start), err: fmt.Errorf("graph: node %q output does not match its schema", node.ID)}
+		return st.failNodeOutcome(node, start, fmt.Errorf("graph: node %q output does not match its schema", node.ID))
 	}
 	patch, err := st.captureNodePatch(ctx, workspace, baseCommit, node)
-	return waveOutcome{node: node, output: out, patch: patch, elapsed: time.Since(start), err: err}
+	if err != nil {
+		return st.failNodeOutcome(node, start, err)
+	}
+	st.leases.ClearFailure(node.ID)
+	return waveOutcome{node: node, output: out, patch: patch, elapsed: time.Since(start)}
+}
+
+func (st *runState) acquireNodeLease(ctx context.Context, nodeID string) (func(), error) {
+	holder := "node:" + nodeID
+	if err := st.leases.Claim(nodeID, holder, time.Now()); err != nil {
+		return nil, err
+	}
+	hbCtx, cancelHB := context.WithCancel(ctx)
+	hbDone := make(chan struct{})
+	interval := st.leases.policy.HeartbeatInterval
+	if interval <= 0 {
+		close(hbDone)
+		return func() {
+			cancelHB()
+			st.leases.Release(nodeID, holder)
+		}, nil
+	}
+	go func() {
+		defer close(hbDone)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-hbCtx.Done():
+				return
+			case now := <-ticker.C:
+				_ = st.leases.Heartbeat(nodeID, holder, now)
+			}
+		}
+	}()
+	return func() {
+		cancelHB()
+		<-hbDone
+		st.leases.Release(nodeID, holder)
+	}, nil
+}
+
+func (st *runState) failNodeOutcome(node Node, start time.Time, err error) waveOutcome {
+	if stagErr := st.leases.RecordFailure(node.ID, err.Error()); stagErr != nil {
+		err = errors.Join(err, stagErr)
+	}
+	return waveOutcome{node: node, elapsed: time.Since(start), err: err}
 }
 
 func (st *runState) nodeWorkspace(ctx context.Context, node Node, baseCommit string) (string, func(), error) {

@@ -34,11 +34,16 @@ func (t *Thread) Handoff(ctx context.Context, goal string) (HandoffResult, error
 	if len(maskedBrief) > event.MaxInlineBytes {
 		maskedBrief = truncate(maskedBrief, event.MaxInlineBytes)
 	}
+	active := pathSettings(t.created, v.records)
 	created := t.created
 	created.ID = t.host.newThreadID()
 	created.ForkOf = t.id
 	created.Parent = ""
 	created.Advisor = ""
+	created.Model = active.Model
+	created.Approval = string(active.Approval)
+	created.Sandbox = string(active.Sandbox)
+	created.Effort = string(active.Effort)
 	created.CreatedAt = t.host.clock().UTC()
 	created.Operation = operationOf(ctx)
 	child, err := t.host.openThread(ctx, loadedSession{created: created}, Overrides{})

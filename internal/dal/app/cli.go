@@ -552,14 +552,14 @@ func (env CLIEnv) interactive(ctx context.Context, f cliFlags) error {
 	if env.TUI == nil {
 		return errors.New("app: interactive terminal is not wired")
 	}
-	cwd, err := os.Getwd()
+	cwd, err := env.prepareWorkspace(ctx, &f)
 	if err != nil {
 		return err
 	}
 	return env.TUI(ctx, TUIOptions{
 		OnStatus: env.OnStatus, OnChildSpawned: env.OnChildSpawned, Stdin: env.Stdin, Stdout: env.Stdout,
 		ThreadID: f.resume, Latest: f.latest, Model: f.model, Preset: f.preset, Gate: f.gate, Worktree: f.worktree,
-		Approval: f.approval, Sandbox: f.sandbox, Cwd: cwd, ExplicitCwd: f.dir != "",
+		Approval: f.approval, Sandbox: f.sandbox, Cwd: cwd, ExplicitCwd: f.dir != "" || f.worktree,
 	})
 }
 

@@ -12,6 +12,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 func TestMain(m *testing.M) {
@@ -146,5 +147,29 @@ func TestRunRejectsMalformedArguments(t *testing.T) {
 		if code := runWorkflow(t.Context(), args, stdio{out: &out, errOut: &errOut}); code != 2 {
 			t.Fatalf("args %q: exit = %d, stderr = %q", args, code, errOut.String())
 		}
+	}
+}
+
+func TestWorkflowTopologySnapshotBuildsValidNodeAndEdge(t *testing.T) {
+	t.Parallel()
+	snap := workflowTopologySnapshot("th-1", "flow.star")
+	if snap.Recipe != "flow.star" || snap.ActiveCount != 1 {
+		t.Fatalf("snapshot header = %+v", snap)
+	}
+	assertWorkflowTopologyNode(t, snap.Nodes)
+	assertWorkflowTopologyEdge(t, snap.Edges, snap.D2Source)
+}
+
+func assertWorkflowTopologyNode(t *testing.T, nodes []orchestrate.TopologyNode) {
+	t.Helper()
+	if len(nodes) != 1 || nodes[0].ID != "flow.star" || nodes[0].Role != "workflow" || nodes[0].State != "running" {
+		t.Fatalf("nodes = %+v", nodes)
+	}
+}
+
+func assertWorkflowTopologyEdge(t *testing.T, edges []orchestrate.TopologyEdge, d2 string) {
+	t.Helper()
+	if len(edges) != 1 || edges[0].From != "th-1" || edges[0].To != "flow.star" || !strings.Contains(d2, "th-1 -> flow.star") {
+		t.Fatalf("edges = %+v d2 = %q", edges, d2)
 	}
 }

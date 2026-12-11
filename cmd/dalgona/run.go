@@ -15,6 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 	corescript "github.com/gosuda/dalgona/internal/dal/script"
 	"github.com/gosuda/dalgona/internal/dalgona/battery"
+	"github.com/gosuda/dalgona/internal/dalgona/daemon"
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
@@ -85,22 +86,26 @@ func writeArg(encoder *jsontext.Encoder, pair string) error {
 	return encoder.WriteToken(jsontext.String(value))
 }
 
-func scriptExtension(host *agent.Host, d *battery.Daemon) rpcserver.Extension {
+func scriptExtension(host *agent.Host, d *battery.Daemon, native *daemon.Native) rpcserver.Extension {
 	return func(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
 		var run scriptRun
 		if err := json.Unmarshal(params, &run); err != nil || run.Entry == "" {
 			return nil, &rpc.RPCError{Code: -32602, Message: "invalid params: " + rpc.MethodScriptRun + " needs entry and source"}
 		}
-		return runOnThread(ctx, host, d.Scripts, run)
+		return runOnThread(ctx, host, d.Scripts, native, run)
 	}
 }
 
-func runOnThread(ctx context.Context, host *agent.Host, scripts orchestrate.Config, run scriptRun) (_ jsontext.Value, err error) {
+func runOnThread(ctx context.Context, host *agent.Host, scripts orchestrate.Config, native *daemon.Native, run scriptRun) (_ jsontext.Value, err error) {
 	thread, err := host.Start(ctx, agent.ThreadSpec{Cwd: run.Cwd})
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, thread.Close()) }()
+	if native != nil {
+		native.RecordTopology(thread.ID(), workflowTopologySnapshot(thread.ID(), run.Entry))
+		defer native.ClearTopology(thread.ID())
+	}
 	workflow := orchestrate.Workflow{ID: thread.ID(), Entry: run.Entry, Source: []byte(run.Source), Args: run.Args}
 	outcome, err := orchestrate.RunThreadWorkflow(ctx, thread, scripts, workflow)
 	if err != nil {
@@ -108,6 +113,23 @@ func runOnThread(ctx context.Context, host *agent.Host, scripts orchestrate.Conf
 	}
 	code, output := outcomeText(outcome)
 	return rpc.Marshal(rpc.CommandResult{ExitCode: code, Output: output})
+}
+
+func workflowTopologySnapshot(threadID, entry string) orchestrate.TopologySnapshot {
+	snap := orchestrate.TopologySnapshot{
+		Recipe:      entry,
+		ActiveCount: 1,
+		Nodes: []orchestrate.TopologyNode{{
+			ID:    entry,
+			Label: entry,
+			Role:  "workflow",
+			State: "running",
+			Needs: []string{threadID},
+		}},
+		Edges: []orchestrate.TopologyEdge{{From: threadID, To: entry, Kind: "needs"}},
+	}
+	snap.D2Source = orchestrate.RenderTopologyD2(snap)
+	return snap
 }
 
 func outcomeText(outcome corescript.Outcome) (int, string) {

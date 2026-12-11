@@ -128,11 +128,14 @@ func findLine(lines []lineSpan, offset int) int {
 	return lo
 }
 
-func consumesLineBreak(lines []lineSpan, last, end int, replacement []byte) bool {
-	if last+1 >= len(lines) || end != lines[last].end {
+func consumesLineBreak(lines []lineSpan, lineRange, edited span, replacement []byte) bool {
+	if lineRange.end+1 >= len(lines) || edited.end != lines[lineRange.end].end {
 		return false
 	}
-	return len(replacement) == 0 || replacement[len(replacement)-1] != '\n'
+	if len(replacement) == 0 {
+		return edited.start > lines[lineRange.start].start
+	}
+	return replacement[len(replacement)-1] != '\n'
 }
 
 func editLineRange(lines []lineSpan, shift int, e edit) (int, int) {
@@ -144,7 +147,7 @@ func editLineRange(lines []lineSpan, shift int, e edit) (int, int) {
 	if end > start {
 		last = findLine(lines, min(end-1, maxOff))
 	}
-	if consumesLineBreak(lines, last, end, e.text) {
+	if consumesLineBreak(lines, span{start: first, end: last}, span{start: start, end: end}, e.text) {
 		last++
 	}
 	return first, last + 1
