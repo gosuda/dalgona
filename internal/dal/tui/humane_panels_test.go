@@ -256,17 +256,16 @@ func TestSubagentDockFixedHeight150msBatchingAndWaitingPromotion(t *testing.T) {
 func assertSubagentBurstBatch(t *testing.T, m model, idleHeight int) model {
 	t.Helper()
 	m, _ = drive(t, m, newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","item":{"type":"dynamicToolCall","id":"sub-1","tool":"task","status":"inProgress","arguments":{"prompt":"auth worker"}}}`)))
-	activeHeight := len(m.dockLines())
-	if activeHeight != idleHeight+1 {
-		t.Fatalf("active subagent dock height = %d, want %d", activeHeight, idleHeight+1)
+	if got := len(m.dockLines()); got != idleHeight {
+		t.Fatalf("active subagent dock height = %d, want %d", got, idleHeight)
 	}
-	assertContains(t, dockText(m), "[1 active · auth worker")
+	assertContains(t, dockText(m), "Agents · 1 working")
 
 	m, cmd2 := drive(t, m, newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","item":{"type":"dynamicToolCall","id":"sub-2","tool":"task","status":"inProgress","arguments":{"prompt":"test worker"}}}`)))
 	if !m.live.subagents.timerActive || cmd2 == nil {
 		t.Fatal("second burst update did not arm 150ms batch timer")
 	}
-	if len(m.dockLines()) != activeHeight || strings.Contains(dockText(m), "test worker") {
+	if len(m.dockLines()) != idleHeight || strings.Contains(dockText(m), "2 working") {
 		t.Fatalf("burst update changed height or painted before 150ms tick:\n%s", dockText(m))
 	}
 
@@ -276,10 +275,10 @@ func assertSubagentBurstBatch(t *testing.T, m model, idleHeight int) model {
 		t.Fatalf("third burst reset pending batch timer: seq %d != %d", m.live.subagents.tickSeq, tickSeq)
 	}
 	m, _ = drive(t, m, subagentDockTickMsg{seq: tickSeq})
-	if m.live.subagents.timerActive || len(m.dockLines()) != activeHeight {
-		t.Fatalf("post-tick subagent dock invalid: timer=%v height=%d want=%d", m.live.subagents.timerActive, len(m.dockLines()), activeHeight)
+	if m.live.subagents.timerActive || len(m.dockLines()) != idleHeight {
+		t.Fatalf("post-tick subagent dock invalid: timer=%v height=%d want=%d", m.live.subagents.timerActive, len(m.dockLines()), idleHeight)
 	}
-	assertContains(t, dockText(m), "3 active", "test worker", "lint worker")
+	assertContains(t, dockText(m), "Agents · 3 working")
 	return m
 }
 
@@ -290,7 +289,7 @@ func assertSubagentWaitingAndReset(t *testing.T, m model, idleHeight int, entrie
 		method: "item/commandExecution/requestApproval", requestID: "req-child", answer: answer,
 		params: []byte(`{"threadId":"child-auth","turnId":"turn-1","itemId":"cmd1","command":"go test"}`),
 	})
-	if !strings.Contains(dockText(m), "1 waiting") {
+	if !strings.Contains(dockText(m), "Agents · 1 waiting · 3 working") {
 		t.Fatalf("waiting subagent did not promote immediately:\n%s", dockText(m))
 	}
 	if !slices.Equal(m.out.entries, entriesBefore) {

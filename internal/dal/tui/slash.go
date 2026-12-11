@@ -58,6 +58,8 @@ func (m *model) slashHumaneCommand(name, argument string) (tea.Cmd, bool) {
 		return m.bugCommand(argument), true
 	case "handoff":
 		return m.handoffCommand(argument), true
+	case "run":
+		return m.runCommand(argument), true
 	default:
 		return nil, false
 	}
@@ -108,7 +110,7 @@ func (m *model) slashHumanePanelCommand(name string) (tea.Cmd, bool) {
 
 var busyThreadCommands = map[string]bool{
 	"new": true, "resume": true, "compact": true, "tree": true, "revert": true,
-	"fork": true, "review": true, confirmRewind: true, confirmUndoFiles: true, "handoff": true,
+	"fork": true, "review": true, confirmRewind: true, confirmUndoFiles: true, "handoff": true, "run": true,
 }
 
 func (m *model) executeThreadCommand(name string) tea.Cmd {
@@ -228,6 +230,47 @@ func (m *model) renameCommand(title string) tea.Cmd {
 	return m.call("rename", "thread/name/set", params, nil, title)
 }
 
+func (m *model) runCommand(argument string) tea.Cmd {
+	if m.busyRefusal("run") {
+		return nil
+	}
+	target, prompt, ok := parseRunArgs(argument)
+	if !ok || !validRunTarget(target) {
+		m.noticef("usage: /run <boost|teamwork|swarm|path.star> [prompt]")
+		return nil
+	}
+	if !m.threadReady() {
+		return nil
+	}
+	params := rpc.RecipeRunParams{
+		ThreadID: m.thread.id,
+		Target:   target,
+		Prompt:   prompt,
+		Cwd:      m.workDir(),
+	}
+	return m.call("recipeRun", rpc.MethodRecipeRun, params, new(rpc.RecipeRunResult), target)
+}
+
+func parseRunArgs(argument string) (target, prompt string, ok bool) {
+	trimmed := strings.TrimSpace(argument)
+	if trimmed == "" {
+		return "", "", false
+	}
+	idx := strings.IndexFunc(trimmed, textinput.IsWhiteSpace)
+	if idx < 0 {
+		return trimmed, "", true
+	}
+	return trimmed[:idx], strings.TrimSpace(trimmed[idx:]), true
+}
+
+func validRunTarget(target string) bool {
+	switch target {
+	case "boost", "teamwork", "swarm":
+		return true
+	}
+	return strings.HasSuffix(target, ".star") && len(target) > len(".star")
+}
+
 func (m *model) resumeCommand(argument string) tea.Cmd {
 	if m.busyRefusal("resume") {
 		return nil
@@ -331,6 +374,7 @@ var commands = []command{
 	{name: "usage", args: "[refresh]", summary: "Show spend ledger and provider quotas"},
 	{name: "flow", args: "[symbol|path]", summary: "Show 1-hop callers of changed symbols"},
 	{name: "agents", summary: "Show subagent workers and open topology"},
+	{name: "run", args: "<target> [prompt]", summary: "Run a recipe (boost, teamwork, swarm, or path.star)"},
 	{name: "btw", args: "[question]", summary: "Ask a side question without touching the transcript"},
 	{name: "undo-files", summary: "Preview and restore files from the last turn"},
 	{name: "bug", args: "[note]", summary: "Create a redacted bug bundle and optional issue"},

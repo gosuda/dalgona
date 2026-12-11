@@ -380,10 +380,10 @@ func TestLoginViewsSanitizeProviderID(t *testing.T) {
 		phase:     loginProviders,
 	}
 	providers := m.loginProvidersView()
-	if len(providers.body) != 1 {
-		t.Fatalf("providers body = %#v, want one row", providers.body)
+	if len(providers.body) != 2 {
+		t.Fatalf("providers body = %#v, want header and one row", providers.body)
 	}
-	assertSanitizedID(t, "providers row", providers.body[0])
+	assertSanitizedID(t, "providers row", providers.body[1])
 	m.login.phase = loginMethods
 	methods := m.loginPanelView()
 	if len(methods.body) != 1 {

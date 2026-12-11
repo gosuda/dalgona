@@ -46,7 +46,7 @@ func (m *model) dock() ([]string, int, int) {
 	plan := planDockBands(len(rows), len(panel), agentRow != "", budget)
 	lines := make([]string, 0, plan.total(len(rows), len(panel)))
 	if plan.hairline {
-		lines = append(lines, dockHairline(&m.screen, terminalWidth(m.screen.width)))
+		lines = append(lines, m.dockHeaderRow(terminalWidth(m.screen.width)))
 		row++
 	}
 	lines = append(lines, rows...)
@@ -83,6 +83,33 @@ func planDockBands(rowCount, panelCount int, hasAgents bool, budget int) dockPla
 func (m *model) dockLines() []string {
 	lines, _, _ := m.dock()
 	return lines
+}
+
+func (m *model) dockHeaderRow(width int) string {
+	if m.thread.parentID == "" {
+		return dockHairline(&m.screen, width)
+	}
+	return childBackHeaderRow(&m.screen, cmp.Or(m.thread.parentTitle, m.thread.parentID), width)
+}
+
+func childBackHeaderRow(s *screenState, parent string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	th := s.dockTheme()
+	label := "Back to " + sanitizeText(parent) + " · Alt+B"
+	lead := strings.Repeat(dockHairlineChar, 2) + " "
+	leadCells := s.cells(lead)
+	if width <= leadCells+2 {
+		return s.fit(th.paint(roleDim, s.fit(label, width)), width)
+	}
+	shown := s.fit(label, width-leadCells)
+	tail := ""
+	if rem := width - leadCells - s.cells(shown); rem >= 2 {
+		unit := max(1, s.cells(dockHairlineChar))
+		tail = " " + th.paintSubtle(strings.Repeat(dockHairlineChar, (rem-1)/unit))
+	}
+	return s.fit(th.paintSubtle(lead)+th.paint(roleDim, shown)+tail, width)
 }
 
 func (m *model) panelOpen() bool {

@@ -20,6 +20,10 @@ func decodeParams[T any](params jsontext.Value) (T, error) {
 	return out, nil
 }
 
+func decodeTopologyUpdated(params jsontext.Value) (rpc.TopologyUpdatedNotification, error) {
+	return decodeParams[rpc.TopologyUpdatedNotification](params)
+}
+
 func newNotification(method string, params jsontext.Value) notificationMsg {
 	msg := notificationMsg{method: method, params: params.Clone(), threadID: notifyThreadID(params)}
 	if method == "item/completed" {

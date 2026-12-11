@@ -1058,3 +1058,14 @@ A question request that the TUI accepts MUST send a desktop notification `<produ
 At expiry the card closes and the notice says `Question timed out`. The row `<header>: Timed out` is written once. Unsent typed text is lost.
 
 The sandbox choice is an ask card with the options Accept and Dangerously accept, and no Other row.
+
+## Presets, usage, agents, and run
+
+- `/login` MUST group rows under `Signed in`, `Providers`, and `Runners`.
+- `/model` MUST select a single model and reasoning effort without duplicating Presets.
+- `/preset` MUST support `global` and `thread` scopes, with `Reset` restoring `Inherited` global values.
+- `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.
+- `/run <target> [prompt]` and `dal run` MUST start built-in recipes (`boost`, `teamwork`, `swarm`) or workspace `.star` files.
+- The agent loop MUST enforce a deterministic 64-call `loop_guard` ring (`loopRingCap = 64`).
+- The bottom subagent dock MUST hold a fixed-slot `Agents · N waiting · M working` capsule. Viewing a child thread MUST show a `Back to <parent>` navigation bar.
+- `/agents` MUST show Wave-grouped agent cards and an opt-in 4-palette D2 `Graph` tab.

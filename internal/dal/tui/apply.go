@@ -98,7 +98,7 @@ func (m *model) applyEventNotification(msg notificationMsg) (tea.Cmd, error) {
 		return nil, m.applyChildSpawned(msg.params)
 	case "dalgona/advisor/note", "dalgona/tool/judged", "dalgona/turn/judged", "dalgona/turn/effort":
 		return nil, m.applyDalgonaNotification(msg)
-	case "dalgona/topology/updated":
+	case rpc.MethodTopologyUpdated:
 		return m.applyTopologyNotification(msg.params)
 	case rpc.MethodAuthCompleted:
 		return m.applyLoginCompleted(msg.params)
@@ -176,6 +176,8 @@ func (m *model) applyThreadStarted(params jsontext.Value) error {
 		return nil
 	}
 	m.thread.title = threadTitle(event.Thread)
+	m.rememberThreadTitle(event.Thread.ID, m.thread.title)
+	m.setThreadParent(event.Thread.ParentThreadID)
 	m.setState(threadState(event.Thread.Status))
 	return nil
 }
@@ -203,8 +205,10 @@ func (m *model) applyThreadName(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
+	name := sanitizeText(cmp.Or(event.ThreadName, event.ThreadID))
+	m.rememberThreadTitle(event.ThreadID, name)
 	if m.acceptThread(event.ThreadID) {
-		m.thread.title = sanitizeText(cmp.Or(event.ThreadName, event.ThreadID))
+		m.thread.title = name
 	}
 	return nil
 }
@@ -762,6 +766,8 @@ func (m *model) setThread(id string) {
 	}
 	m.flushGroup()
 	m.thread.id = id
+	m.thread.parentID = ""
+	m.thread.parentTitle = ""
 	m.thread.turnID = ""
 	m.thread.turnEffort = nil
 	m.thread.turnRevision++
@@ -773,6 +779,7 @@ func (m *model) setThread(id string) {
 	m.live.resolved = nil
 	m.live.caughtUp = ""
 	m.live.topology = nil
+	m.live.agentsTab = agentsTabCards
 	m.clearSubagentDock()
 	m.forgetUnshownPatches()
 	m.thread.effort = ""
