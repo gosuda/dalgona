@@ -138,32 +138,64 @@ func startHost(ctx context.Context, home string, flags config.Flags) (localHost,
 }
 
 func scanHostFlags(args []string) config.Flags {
-	if len(args) == 0 || slices.Contains([]string{"login", "logout", "models", "export"}, args[0]) {
+	if isSubcommand(args) {
 		return config.Flags{}
 	}
 	var flags config.Flags
 	for i := 0; i < len(args); i++ {
-		if value, ok := scanFlagValue(args, &i, "preset"); ok {
-			flags.Preset = value
-		} else if value, ok := scanFlagValue(args, &i, "gate"); ok {
-			flags.Gate = value
+		if stopScanningFlags(args[i]) {
+			break
 		}
+		name, value, ok := consumeFlagArg(args, &i)
+		if !ok {
+			break
+		}
+		applyHostFlag(&flags, name, value)
 	}
 	return flags
 }
 
-func scanFlagValue(args []string, index *int, name string) (string, bool) {
-	arg := args[*index]
-	for _, prefix := range []string{"--" + name + "=", "-" + name + "="} {
-		if value, ok := strings.CutPrefix(arg, prefix); ok {
-			return value, true
-		}
+func isSubcommand(args []string) bool {
+	return len(args) == 0 || slices.Contains([]string{"login", "logout", "models", "export"}, args[0])
+}
+
+func stopScanningFlags(arg string) bool {
+	return arg == "--" || arg == "-" || !strings.HasPrefix(arg, "-")
+}
+
+func consumeFlagArg(args []string, index *int) (string, string, bool) {
+	name, value, hasEq := splitFlagArg(args[*index])
+	if hasEq || !flagTakesValue(name) {
+		return name, value, true
 	}
-	if (arg == "--"+name || arg == "-"+name) && *index+1 < len(args) {
-		*index++
-		return args[*index], true
+	if *index+1 >= len(args) {
+		return "", "", false
 	}
-	return "", false
+	*index++
+	return name, args[*index], true
+}
+
+func splitFlagArg(arg string) (string, string, bool) {
+	trimmed := strings.TrimPrefix(arg, "-")
+	trimmed = strings.TrimPrefix(trimmed, "-")
+	return strings.Cut(trimmed, "=")
+}
+
+func flagTakesValue(name string) bool {
+	switch name {
+	case "p", "resume", "m", "preset", "gate", "approval", "sandbox", "C":
+		return true
+	}
+	return false
+}
+
+func applyHostFlag(flags *config.Flags, name, value string) {
+	switch name {
+	case "preset":
+		flags.Preset = value
+	case "gate":
+		flags.Gate = value
+	}
 }
 
 func (p *inProcess) dial(ctx context.Context) (io.ReadWriteCloser, error) {
