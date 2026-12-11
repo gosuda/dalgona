@@ -30,7 +30,6 @@ type Native struct {
 	logins         *rpcserver.AuthService
 	mcpConfig      *mcpConfigService
 	reporting      map[string]rpcserver.Extension
-	lsp            *lspBridge
 	topology       *topologyTracker
 	quotasOnce     sync.Once
 	quotas         *auth.QuotaFetcher
@@ -50,7 +49,6 @@ func NewNative(opts NativeOptions) *Native {
 		logins:         newAuthService(opts.LoopbackAuth, opts.HomeOverridden, opts.Logger),
 		mcpConfig:      newMCPConfigService(batteries),
 		reporting:      reportingOperations(batteries.ReloadReporter),
-		lsp:            newLSPBridge(),
 		topology:       newTopologyTracker(),
 	}
 }
@@ -111,7 +109,7 @@ func (n *Native) registerHooks(host *agent.Host, opts *rpcserver.ServeOptions) {
 		opts.BugSubmit = bugBundleSubmitter(n.home, n.homeOverridden)
 	}
 	if opts.LSPQuery == nil {
-		opts.LSPQuery = n.lsp.hook(host)
+		opts.LSPQuery = lspQueryHook(host)
 	}
 	if opts.OnThreadStarted == nil {
 		opts.OnThreadStarted = n.onThreadStarted

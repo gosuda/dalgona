@@ -142,12 +142,8 @@ func (p *Plugins) registered(reg registration) bool {
 	if reg.kind == kindHook {
 		return false
 	}
-	for _, file := range p.files {
-		if slices.ContainsFunc(file.regs, func(other registration) bool { return other.kind == reg.kind && other.name == reg.name }) {
-			return true
-		}
-	}
-	return false
+	_, _, found := p.find(reg.kind, reg.name)
+	return found
 }
 
 func load(r *corescript.Runtime, name string, src []byte, env starlark.StringDict) ([]registration, error) {

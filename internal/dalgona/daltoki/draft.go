@@ -269,31 +269,16 @@ func (s *serviceStore) DecideDraft(ctx context.Context, id, revision string, dec
 func (s *serviceStore) verifyRevision(id, revision string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	draft, ok := s.drafts[id]
-	if !ok {
-		return ErrUnknownDraft
-	}
-	if current := draft.Revision(); current != revision {
-		return &StaleDraftError{Expected: revision, Current: current}
-	}
-	if draft.State != DraftApproved {
-		return ErrDraftState
-	}
-	return nil
+	_, err := s.changeable(id, revision, kindDraftSending)
+	return err
 }
 
 func (s *serviceStore) MarkSending(ctx context.Context, id, revision string) (*Draft, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	draft, ok := s.drafts[id]
-	if !ok {
-		return nil, ErrUnknownDraft
-	}
-	if current := draft.Revision(); current != revision {
-		return nil, &StaleDraftError{Expected: revision, Current: current}
-	}
-	if draft.State != DraftApproved {
-		return nil, ErrDraftState
+	draft, err := s.changeable(id, revision, kindDraftSending)
+	if err != nil {
+		return nil, err
 	}
 	job, ok := s.jobs[draft.JobID]
 	if !ok || job.State != JobWaitingApproval {

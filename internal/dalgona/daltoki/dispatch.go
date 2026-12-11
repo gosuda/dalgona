@@ -175,32 +175,21 @@ func (s *Service) prepareJobExecution(ctx context.Context, job Job) (WorktreeReq
 	if job.Kind == JobFix {
 		request.Branch = fixBranch(job.ID)
 	}
-	return request, jobGraph(job, s.cfg.Profile), nil
+	graph, err := jobGraph(job, s.cfg.Profile)
+	if err != nil {
+		return WorktreeRequest{}, orchestrate.Graph{}, err
+	}
+	return request, graph, nil
 }
 
 func (s *Service) prepareTasteJob(ctx context.Context, job Job) (WorktreeRequest, orchestrate.Graph, error) {
-	pr, _, err := s.deps.Client.PullRequest(ctx, job.Repository, job.Issue)
+	resolved, err := s.hydrateTasteReview(ctx, TasteReviewRequest{Repository: job.Repository, PullRequest: job.Issue})
 	if err != nil {
-		return WorktreeRequest{}, orchestrate.Graph{}, fmt.Errorf("daltoki: read pull request: %w", err)
+		return WorktreeRequest{}, orchestrate.Graph{}, err
 	}
-	reviewReq := TasteReviewRequest{
-		Repository:  job.Repository,
-		PullRequest: job.Issue,
-		Title:       cmp.Or(pr.Title, job.Title),
-		Body:        cmp.Or(pr.Body, job.Body),
-		Base:        pr.Base.Ref,
-		Head:        pr.Head.Ref,
-		HeadSHA:     pr.Head.SHA,
-	}
-	request := WorktreeRequest{
-		JobID:       job.ID,
-		Repository:  job.Repository,
-		Base:        pr.Base.Ref,
-		PullRequest: job.Issue,
-		HeadSHA:     pr.Head.SHA,
-	}
-	graph := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "taste-review", Prompt: tasteReviewInstruction + pullRequestBrief(reviewReq)}}}
-	return request, graph, nil
+	resolved.Title = cmp.Or(resolved.Title, job.Title)
+	resolved.Body = cmp.Or(resolved.Body, job.Body)
+	return tasteWorktreeRequest(job.ID, resolved), tasteReviewGraph(resolved), nil
 }
 
 func (s *Service) settleJobOutcome(ctx context.Context, job Job, tree Worktree, result GraphResult) jobOutcome {
@@ -221,24 +210,18 @@ func issueBrief(job Job) string {
 		"\nTitle: " + job.Title + "\n\n" + job.Body
 }
 
-func jobGraph(job Job, profile string) orchestrate.Graph {
+func jobGraph(job Job, profile string) (orchestrate.Graph, error) {
 	brief := issueBrief(job)
 	switch job.Kind {
 	case JobTriage:
-		return orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "triage", Prompt: triageInstruction + brief}}}
-	case JobTaste:
-		return orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "taste-review", Prompt: tasteReviewInstruction + brief}}}
+		return orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "triage", Prompt: triageInstruction + brief}}}, nil
 	case JobFix:
 		plan, err := BuildFixGraph(brief, profile)
-		if err == nil {
-			return plan.Graph
-		}
-		return orchestrate.Graph{Nodes: []orchestrate.Node{
-			{ID: "plan", Prompt: planInstruction + brief},
-			{ID: "fix", Needs: []string{"plan"}, Profile: profile, Prompt: fixInstruction + brief, Writes: []string{"."}},
-		}}
+		return plan.Graph, err
+	case JobTaste:
+		return orchestrate.Graph{}, fmt.Errorf("daltoki: unsupported job kind %q", job.Kind)
 	default:
-		return orchestrate.Graph{}
+		return orchestrate.Graph{}, fmt.Errorf("daltoki: unsupported job kind %q", job.Kind)
 	}
 }
 

@@ -51,9 +51,9 @@ type (
 		Servers []mcpHealthRow
 	}
 	mcpToggleParams struct {
-		ThreadID string
-		Name     string
-		Enabled  *bool
+		ThreadID string `json:"threadId"`
+		Name     string `json:"name"`
+		Enabled  *bool  `json:"enabled"`
 	}
 	mcpToggleResult struct {
 		Name            string
@@ -63,8 +63,8 @@ type (
 		RestartRequired bool
 	}
 	mcpReconnectParams struct {
-		ThreadID string
-		Name     string
+		ThreadID string `json:"threadId"`
+		Name     string `json:"name"`
 	}
 	mcpReconnectResult struct {
 		Version         string
@@ -297,27 +297,9 @@ func (c mcpConfigCall) toggle(ctx context.Context, params jsontext.Value) (jsont
 }
 
 func decodeMCPToggleParams(params jsontext.Value) (mcpToggleParams, error) {
-	var p mcpToggleParams
-	err := decodeMembers(params, func(name string, d *jsontext.Decoder) error {
-		switch name {
-		case "threadId":
-			v, readErr := rpc.ReadString(d)
-			p.ThreadID = v
-			return readErr
-		case "name":
-			v, readErr := rpc.ReadString(d)
-			p.Name = v
-			return readErr
-		case "enabled":
-			v, readErr := rpc.ReadBool(d)
-			p.Enabled = &v
-			return readErr
-		default:
-			return d.SkipValue()
-		}
-	})
+	p, err := decodeNative[mcpToggleParams](params)
 	if err != nil {
-		return p, invalidNative(err.Error())
+		return p, err
 	}
 	if err = checkServerName(p.Name); err != nil {
 		return p, err
@@ -330,9 +312,9 @@ func decodeMCPToggleParams(params jsontext.Value) (mcpToggleParams, error) {
 
 func (c mcpConfigCall) disableServer(ctx context.Context, cwd, name string) (jsontext.Value, error) {
 	home := c.host.Config().Home
-	inventory, user, err := c.service.batteries.MCPConfigSnapshot(cwd)
+	inventory, user, err := c.snapshot(cwd)
 	if err != nil {
-		return nil, nativeFailure(rpc.ErrorUnavailable, "read the MCP configuration: "+err.Error())
+		return nil, err
 	}
 	disabled, err := readDisabledMCPServers(home)
 	if err != nil {
@@ -370,9 +352,9 @@ func (c mcpConfigCall) persistDisabledServer(home, name string, user config.User
 
 func (c mcpConfigCall) enableServer(ctx context.Context, cwd, name string) (jsontext.Value, error) {
 	home := c.host.Config().Home
-	inventory, user, err := c.service.batteries.MCPConfigSnapshot(cwd)
+	inventory, user, err := c.snapshot(cwd)
 	if err != nil {
-		return nil, nativeFailure(rpc.ErrorUnavailable, "read the MCP configuration: "+err.Error())
+		return nil, err
 	}
 	if _, active := user.Servers[name]; active {
 		status := runtimeStatusOf(c.host.MCPStatus(ctx, cwd), name)
@@ -421,19 +403,20 @@ func runtimeStatusOf(statuses []agent.MCPServerStatus, name string) string {
 }
 
 func (c mcpConfigCall) reconnect(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
-	p, err := decodeMCPReconnectParams(params)
+	p, err := decodeNative[mcpReconnectParams](params)
 	if err != nil {
 		return nil, err
 	}
+	p.Name = strings.TrimSpace(p.Name)
 	cwd, err := c.workspace(p.ThreadID)
 	if err != nil {
 		return nil, err
 	}
 	c.service.write.Lock()
 	defer c.service.write.Unlock()
-	inventory, user, err := c.service.batteries.MCPConfigSnapshot(cwd)
+	inventory, user, err := c.snapshot(cwd)
 	if err != nil {
-		return nil, nativeFailure(rpc.ErrorUnavailable, "read the MCP configuration: "+err.Error())
+		return nil, err
 	}
 	targets, restart, err := selectReconnectTargets(inventory, user, p.Name)
 	if err != nil {
@@ -457,27 +440,6 @@ func (c mcpConfigCall) reconnect(ctx context.Context, params jsontext.Value) (js
 		RestartRequired: restart,
 		Servers:         rows,
 	})
-}
-
-func decodeMCPReconnectParams(params jsontext.Value) (mcpReconnectParams, error) {
-	var p mcpReconnectParams
-	err := decodeMembers(params, func(name string, d *jsontext.Decoder) error {
-		var readErr error
-		switch name {
-		case "threadId":
-			p.ThreadID, readErr = rpc.ReadString(d)
-		case "name":
-			p.Name, readErr = rpc.ReadString(d)
-		default:
-			readErr = d.SkipValue()
-		}
-		return readErr
-	})
-	if err != nil {
-		return p, invalidNative(err.Error())
-	}
-	p.Name = strings.TrimSpace(p.Name)
-	return p, nil
 }
 
 func selectReconnectTargets(inventory agent.MCPInventory, user config.UserMCPServers, name string) ([]string, []string, error) {

@@ -612,8 +612,7 @@ func checkSchemaType(raw jsontext.Value) error {
 	if err != nil {
 		return errors.New("graph: invalid value")
 	}
-	switch s {
-	case "object", "array", "string", "number", "integer", "boolean", "null":
+	if _, ok := typeKinds[s]; ok {
 		return nil
 	}
 	return errors.New("graph: invalid value")
@@ -675,26 +674,7 @@ func decodeStringArrayBytes(raw jsontext.Value, out *[]string) error {
 	if len(raw) == 0 {
 		return errors.New("not an array")
 	}
-	decoder := jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowDuplicateNames(true))
-	token, err := decoder.ReadToken()
-	if err != nil || token.Kind() != jsontext.KindBeginArray {
-		return errors.New("not an array")
-	}
-	for decoder.PeekKind() != jsontext.KindEndArray {
-		value, err := decoder.ReadValue()
-		if err != nil {
-			return err
-		}
-		str, err := decodeJSONString(value)
-		if err != nil {
-			return err
-		}
-		*out = append(*out, str)
-	}
-	if _, err := decoder.ReadToken(); err != nil {
-		return err
-	}
-	return nil
+	return decodeStringArray(jsontext.NewDecoder(bytes.NewReader(raw), jsontext.AllowDuplicateNames(true)), out)
 }
 
 func checkSchemaEnum(raw jsontext.Value) error {

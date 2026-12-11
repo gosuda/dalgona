@@ -101,29 +101,46 @@ func segMatches(pat, seg string) bool {
 	return err == nil && ok
 }
 
-func segmentsOverlap(a, b []string) bool {
+type overlapMatcher[T any] struct {
+	a, b   []T
+	dp     [][]bool
+	isStar func(T) bool
+	match  func(T, T) bool
+}
+
+func dpOverlap[T any](a, b []T, isStar func(T) bool, match func(T, T) bool) bool {
 	n, m := len(a), len(b)
 	dp := make([][]bool, n+1)
 	for i := range dp {
 		dp[i] = make([]bool, m+1)
 	}
 	dp[n][m] = true
+	om := overlapMatcher[T]{a: a, b: b, dp: dp, isStar: isStar, match: match}
 	for i := n; i >= 0; i-- {
 		for j := m; j >= 0; j-- {
 			if i < n || j < m {
-				dp[i][j] = overlapSegCell(a, b, dp, i, j)
+				dp[i][j] = om.cell(i, j)
 			}
 		}
 	}
 	return dp[0][0]
 }
 
-func isDoubleStar(s []string, i int) bool {
-	return i < len(s) && s[i] == "**"
+func (om overlapMatcher[T]) cell(i, j int) bool {
+	if i < len(om.a) && om.isStar(om.a[i]) {
+		return matchStarCellA(om.dp, i, j, len(om.b))
+	}
+	if j < len(om.b) && om.isStar(om.b[j]) {
+		return matchStarCellB(om.dp, i, j, len(om.a))
+	}
+	if i == len(om.a) || j == len(om.b) {
+		return false
+	}
+	return om.dp[i+1][j+1] && om.match(om.a[i], om.b[j])
 }
 
-func isStarAtom(s []globAtom, i int) bool {
-	return i < len(s) && s[i].kind == atomStar
+func segmentsOverlap(a, b []string) bool {
+	return dpOverlap(a, b, func(s string) bool { return s == "**" }, singleSegmentOverlap)
 }
 
 func matchStarCellA(dp [][]bool, i, j, limitB int) bool {
@@ -140,19 +157,6 @@ func matchStarCellB(dp [][]bool, i, j, limitA int) bool {
 	return i < limitA && dp[i+1][j]
 }
 
-func overlapSegCell(a, b []string, dp [][]bool, i, j int) bool {
-	if isDoubleStar(a, i) {
-		return matchStarCellA(dp, i, j, len(b))
-	}
-	if isDoubleStar(b, j) {
-		return matchStarCellB(dp, i, j, len(a))
-	}
-	if i == len(a) || j == len(b) {
-		return false
-	}
-	return dp[i+1][j+1] && singleSegmentOverlap(a[i], b[j])
-}
-
 func singleSegmentOverlap(p1, p2 string) bool {
 	g1, g2 := hasGlobMeta(p1), hasGlobMeta(p2)
 	if !g1 && !g2 {
@@ -164,7 +168,7 @@ func singleSegmentOverlap(p1, p2 string) bool {
 	if !g2 {
 		return segMatches(p1, p2)
 	}
-	return atomsOverlap(parseGlobAtoms(p1), parseGlobAtoms(p2))
+	return dpOverlap(parseGlobAtoms(p1), parseGlobAtoms(p2), func(a globAtom) bool { return a.kind == atomStar }, singleAtomOverlap)
 }
 
 func parseGlobAtoms(pat string) []globAtom {
@@ -207,36 +211,6 @@ func scanGlobClass(pat string, start int) int {
 		return len(pat) - 1
 	}
 	return j
-}
-
-func atomsOverlap(a, b []globAtom) bool {
-	n, m := len(a), len(b)
-	dp := make([][]bool, n+1)
-	for i := range dp {
-		dp[i] = make([]bool, m+1)
-	}
-	dp[n][m] = true
-	for i := n; i >= 0; i-- {
-		for j := m; j >= 0; j-- {
-			if i < n || j < m {
-				dp[i][j] = overlapAtomCell(a, b, dp, i, j)
-			}
-		}
-	}
-	return dp[0][0]
-}
-
-func overlapAtomCell(a, b []globAtom, dp [][]bool, i, j int) bool {
-	if isStarAtom(a, i) {
-		return matchStarCellA(dp, i, j, len(b))
-	}
-	if isStarAtom(b, j) {
-		return matchStarCellB(dp, i, j, len(a))
-	}
-	if i == len(a) || j == len(b) {
-		return false
-	}
-	return dp[i+1][j+1] && singleAtomOverlap(a[i], b[j])
 }
 
 func singleAtomOverlap(a, b globAtom) bool {

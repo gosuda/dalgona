@@ -242,26 +242,35 @@ func (s *Service) hydrateTasteReview(ctx context.Context, req TasteReviewRequest
 	return req, nil
 }
 
+func tasteWorktreeRequest(jobID string, req TasteReviewRequest) WorktreeRequest {
+	return WorktreeRequest{
+		JobID:       jobID,
+		Repository:  req.Repository,
+		Base:        req.Base,
+		PullRequest: req.PullRequest,
+		HeadSHA:     req.HeadSHA,
+	}
+}
+
+func tasteReviewGraph(req TasteReviewRequest) orchestrate.Graph {
+	return orchestrate.Graph{
+		Nodes: []orchestrate.Node{{ID: "taste-review", Prompt: tasteReviewInstruction + pullRequestBrief(req)}},
+	}
+}
+
 func (s *Service) runTasteAudit(ctx context.Context, req TasteReviewRequest) (string, error) {
 	resolved, err := s.hydrateTasteReview(ctx, req)
 	if err != nil {
 		return "", err
 	}
 	jobID := fmt.Sprintf("taste-%d", resolved.PullRequest)
-	tree, err := s.deps.Worktrees.Prepare(ctx, WorktreeRequest{
-		JobID:       jobID,
-		Repository:  resolved.Repository,
-		Base:        resolved.Base,
-		PullRequest: resolved.PullRequest,
-		HeadSHA:     resolved.HeadSHA,
-	})
+	tree, err := s.deps.Worktrees.Prepare(ctx, tasteWorktreeRequest(jobID, resolved))
 	if err != nil {
 		return "", err
 	}
 	defer func() { _ = s.deps.Worktrees.Remove(context.WithoutCancel(ctx), resolved.Repository, jobID) }()
-	prompt := tasteReviewInstruction + pullRequestBrief(resolved)
 	result, err := s.deps.Graphs.Run(ctx, GraphRun{
-		JobID: jobID, Graph: orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "taste-review", Prompt: prompt}}},
+		JobID: jobID, Graph: tasteReviewGraph(resolved),
 		Workspace: tree.Dir, Model: s.cfg.Model, Limit: s.budgetLimits().Job,
 		Thread:  func(context.Context, string, string) error { return nil },
 		Changes: s.deps.Worktrees.Changes,

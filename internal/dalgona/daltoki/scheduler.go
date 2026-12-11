@@ -242,15 +242,11 @@ func diffChangedPaths(before, after map[string]string) map[string]string {
 
 func outsideClaims(writes []string, changed map[string]string) (string, bool) {
 	for _, path := range slices.Sorted(maps.Keys(changed)) {
-		if !claimed(writes, path) {
+		if !orchestrate.ClaimedByWrites(writes, path) {
 			return path, true
 		}
 	}
 	return "", false
-}
-
-func claimed(writes []string, path string) bool {
-	return orchestrate.ClaimedByWrites(writes, path)
 }
 
 func checkClaims(workspace string, node orchestrate.Node) error {

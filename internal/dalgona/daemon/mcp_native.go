@@ -132,10 +132,18 @@ func (c mcpConfigCall) write(ctx context.Context, params jsontext.Value) (jsonte
 	return c.apply(ctx, cwd, user, p.Edits)
 }
 
-func (c mcpConfigCall) expected(cwd, version string) (config.UserMCPServers, error) {
+func (c mcpConfigCall) snapshot(cwd string) (agent.MCPInventory, config.UserMCPServers, error) {
 	inventory, user, err := c.service.batteries.MCPConfigSnapshot(cwd)
 	if err != nil {
-		return config.UserMCPServers{}, nativeFailure(rpc.ErrorUnavailable, "read the MCP configuration: "+err.Error())
+		return agent.MCPInventory{}, config.UserMCPServers{}, nativeFailure(rpc.ErrorUnavailable, "read the MCP configuration: "+err.Error())
+	}
+	return inventory, user, nil
+}
+
+func (c mcpConfigCall) expected(cwd, version string) (config.UserMCPServers, error) {
+	inventory, user, err := c.snapshot(cwd)
+	if err != nil {
+		return config.UserMCPServers{}, err
 	}
 	if inventory.Version != version {
 		return config.UserMCPServers{}, staleMCPConfig(inventory.Version, "the MCP configuration changed; read dalgona/mcp/config/read again and reapply the edits")

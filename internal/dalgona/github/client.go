@@ -414,7 +414,7 @@ func (c *Client) doReporter(ctx context.Context, spec requestSpec) (roundResult,
 		if spec.mutate && result.meta.Status >= 500 {
 			return result, &AmbiguousWriteError{Operation: spec.operation, RequestID: result.requestID}
 		}
-		return result, reporterAPIError(spec.operation, result, result.data)
+		return result, newAPIError(spec.operation, result)
 	}
 	return result, nil
 }
@@ -490,9 +490,12 @@ func (c *Client) botMutationStatus(spec requestSpec, result roundResult) (roundR
 	status := result.meta.Status
 	if status == http.StatusTooManyRequests || status == http.StatusForbidden {
 		c.tripWriteLatch(result)
-		return result, false, botAPIError(spec.operation, result, result.data)
+		return result, false, newAPIError(spec.operation, result)
 	}
-	return c.botMutationError(spec, result)
+	if status >= 500 {
+		return result, false, &AmbiguousWriteError{Operation: spec.operation, RequestID: result.requestID}
+	}
+	return result, false, newAPIError(spec.operation, result)
 }
 
 func (c *Client) botSettledStatus(ctx context.Context, spec requestSpec, progress *botProgress, result roundResult) (roundResult, bool, error) {
@@ -503,7 +506,7 @@ func (c *Client) botSettledStatus(ctx context.Context, spec requestSpec, progres
 		progress.transportAttempts++
 		return roundResult{}, true, nil
 	}
-	return result, false, botAPIError(spec.operation, result, result.data)
+	return result, false, newAPIError(spec.operation, result)
 }
 
 func (c *Client) maybeRefreshCredential(ctx context.Context, spec requestSpec, progress *botProgress, status int) bool {
@@ -527,13 +530,6 @@ func (c *Client) botRateLimited(ctx context.Context, spec requestSpec, progress 
 		return result, false, err
 	}
 	return roundResult{}, true, nil
-}
-
-func (c *Client) botMutationError(spec requestSpec, result roundResult) (roundResult, bool, error) {
-	if result.meta.Status >= 500 {
-		return result, false, &AmbiguousWriteError{Operation: spec.operation, RequestID: result.requestID}
-	}
-	return result, false, botAPIError(spec.operation, result, result.data)
 }
 
 func (c *Client) refreshCredential(ctx context.Context, spec requestSpec) {
@@ -570,22 +566,12 @@ func apiMessage(data []byte) string {
 	return ""
 }
 
-func botAPIError(operation string, result roundResult, data []byte) error {
+func newAPIError(operation string, result roundResult) error {
 	return &APIError{
 		Operation: operation,
 		Status:    result.meta.Status,
 		RequestID: result.requestID,
-		Message:   apiMessage(data),
-		RetryAt:   retryAt(result.meta),
-	}
-}
-
-func reporterAPIError(operation string, result roundResult, data []byte) error {
-	return &APIError{
-		Operation: operation,
-		Status:    result.meta.Status,
-		RequestID: result.requestID,
-		Message:   apiMessage(data),
+		Message:   apiMessage(result.data),
 		RetryAt:   retryAt(result.meta),
 	}
 }

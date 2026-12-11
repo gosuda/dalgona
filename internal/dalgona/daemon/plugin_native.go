@@ -24,9 +24,9 @@ type (
 		Commands []orchestrate.Command
 	}
 	pluginRunParams struct {
-		ThreadID string
-		Name     string
-		Args     string
+		ThreadID string `json:"threadId"`
+		Name     string `json:"name"`
+		Args     string `json:"args"`
 	}
 	pluginRunResult struct {
 		Status string
@@ -95,23 +95,9 @@ func runPluginCommandRPC(ctx context.Context, host *agent.Host, scripts orchestr
 }
 
 func decodePluginRunParams(params jsontext.Value) (pluginRunParams, error) {
-	var p pluginRunParams
-	err := decodeMembers(params, func(name string, d *jsontext.Decoder) error {
-		var readErr error
-		switch name {
-		case "threadId":
-			p.ThreadID, readErr = rpc.ReadString(d)
-		case "name":
-			p.Name, readErr = rpc.ReadString(d)
-		case "args":
-			p.Args, readErr = rpc.ReadString(d)
-		default:
-			readErr = d.SkipValue()
-		}
-		return readErr
-	})
+	p, err := decodeNative[pluginRunParams](params)
 	if err != nil {
-		return p, invalidNative(err.Error())
+		return p, err
 	}
 	p.Name = strings.TrimSpace(p.Name)
 	if p.ThreadID == "" {
