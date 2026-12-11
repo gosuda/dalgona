@@ -30,11 +30,13 @@ An unstamped binary MUST use `(devel)` as its version.
 
 ### Process methods
 
-`process/start` params contain `processId`, `argv`, `cwd`, `env`, and `sandbox`. `env` is an object. `sandbox` contains `mode` and `writableRoots`. The server MUST pass these values to `Local.Start`. `Remote.Start` MUST send sandbox mode `off`, because the box is the sandbox. A repeated `processId` MUST NOT start a second process. A request on the websocket box channel MUST NOT weaken the sandbox below the server start mode. When the server floor is `workspace-write`, `process/start` with any other mode MUST fail with `-32602`. The floor is `off` when `DALGONA_SANDBOX_MODE` is empty or `off`. Any other value sets the floor to `workspace-write`. When the floor is `off`, the box is the sandbox, so `process/start` MAY use mode `off`.
+`process/start` params contain `processId`, `argv`, `cwd`, `env`, and `sandbox`. `env` is an object. `sandbox` contains `mode` and `writableRoots`. `process/start` params MAY also contain integer `leaseMs`. A negative `leaseMs` MUST fail with `-32602`. `Remote.Start` MUST send `leaseMs` when `ProcessSpec.Lease` is positive. The server MUST pass these values to `Local.Start`. `Remote.Start` MUST send sandbox mode `off`, because the box is the sandbox. A repeated `processId` MUST NOT start a second process. A request on the websocket box channel MUST NOT weaken the sandbox below the server start mode. When the server floor is `workspace-write`, `process/start` with any other mode MUST fail with `-32602`. The floor is `off` when `DALGONA_SANDBOX_MODE` is empty or `off`. Any other value sets the floor to `workspace-write`. When the floor is `off`, the box is the sandbox, so `process/start` MAY use mode `off`.
 
 `process/read` params contain `processId`, `offset`, and `limit`. The result contains `dataBase64`, `next`, `exit`, `alive`, and `path`. A non-null `exit` contains `code`, `signal`, and `endedAtMs`. The server MUST return at most `limit` bytes. The default `limit` is 1 MiB when `limit` is missing or out of range. That keeps each response line within the 16 MiB framing cap. The client MUST send `limit` and MUST keep reading from `next` while a page is full.
 
 `process/signal` params contain `processId` and `signal`. The signal MUST be `term` or `kill`.
+
+`process/renewLease` params contain `processId` and `leaseMs`. `leaseMs` MUST be a positive integer, or the server MUST fail with `-32602`. The server MUST call `Local.RenewLease` and return an empty object.
 
 `process/terminate` params contain `processId`. It MUST send `kill`. The result MUST contain `running`.
 

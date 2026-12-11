@@ -26,6 +26,7 @@ type ProcessSpec struct {
 	Env         []string
 	EnvResolved bool
 	Sandbox     Sandbox
+	Lease       time.Duration
 }
 
 type Exit struct {
@@ -78,6 +79,16 @@ func ReadProcessPage(ctx context.Context, run Processes, id string, offset, limi
 		out.Next = offset + limit
 	}
 	return out, err
+}
+
+func RenewProcessLease(ctx context.Context, run Processes, id string, lease time.Duration) error {
+	type leaseRenewer interface {
+		RenewLease(context.Context, string, time.Duration) error
+	}
+	if renewer, ok := run.(leaseRenewer); ok {
+		return renewer.RenewLease(ctx, id, lease)
+	}
+	return nil
 }
 
 type Files interface {
