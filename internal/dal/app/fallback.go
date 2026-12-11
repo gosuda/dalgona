@@ -161,9 +161,19 @@ func (p *fallbackProvider) executeStream(ctx context.Context, job fallbackStream
 		SkipTransientRetry: true,
 	})
 	if err != nil && !emittedError {
-		job.out.Emit(model.Error{Err: err, Message: err.Error()})
+		job.out.Emit(streamErrorOf(err))
 	}
 	job.out.Finish(nil)
+}
+
+func streamErrorOf(err error) model.Error {
+	if exhausted, ok := errors.AsType[*fallback.ExhaustedError](err); ok {
+		return exhausted.ModelError()
+	}
+	if httpErr, ok := errors.AsType[*model.HTTPError](err); ok {
+		return model.Error{Err: err, Message: err.Error(), Status: httpErr.Status}
+	}
+	return model.Error{Err: err, Message: err.Error()}
 }
 
 func (p *fallbackProvider) needsRouter(ctx context.Context, cfg config.Config, plan fallback.Plan) bool {

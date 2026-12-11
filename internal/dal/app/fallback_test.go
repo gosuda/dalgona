@@ -810,3 +810,177 @@ func TestHostSharesQuotaFetcherAndTriggerRefreshEnforcesReserve(t *testing.T) {
 func storeHome(store *auth.Store) string {
 	return store.Dir()
 }
+
+func TestAppFallbackExhaustionPreservesOverflowStatusAndBodyForRecovery(t *testing.T) {
+	clearProviderKeys(t)
+	overflowBody := `{"error":{"code":"context_length_exceeded","message":"prompt exceeds maximum context length"}}`
+	var primaryHits, fallbackHits atomic.Int32
+	srv := newOverflowFallbackServer(t, overflowBody, &primaryHits, &fallbackHits)
+
+	assertDirectFallbackOverflowError(t, srv.URL, overflowBody)
+	primaryHits.Store(0)
+	fallbackHits.Store(0)
+
+	host, cwd := newOverflowRecoveryHost(t, srv.URL)
+	seedSlots(host.Auth(), "primary", "sk-prim")
+	seedSlots(host.Auth(), "fallback", "sk-fb")
+	records := runOverflowRecoveryTurns(t, host, cwd)
+	assertOverflowRecoverySucceeded(t, records, primaryHits.Load(), fallbackHits.Load())
+}
+
+func runOverflowRecoveryTurns(t *testing.T, host *agent.Host, cwd string) []event.Seqd {
+	t.Helper()
+	thread, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: cwd, Model: "primary/m1", Approval: config.ApprovalYolo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := thread.Subscribe()
+	defer thread.Unsubscribe(updates)
+	if submitErr := thread.Submit(t.Context(), agent.Input{Text: strings.Repeat("history ", 40)}); submitErr != nil {
+		t.Fatal(submitErr)
+	}
+	awaitTurnCompleted(t, updates)
+	if submitErr := thread.Submit(t.Context(), agent.Input{Text: "trigger overflow recovery"}); submitErr != nil {
+		t.Fatal(submitErr)
+	}
+	awaitTurnCompleted(t, updates)
+	records, _, err := thread.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return records
+}
+
+func newOverflowFallbackServer(t *testing.T, overflowBody string, primaryHits, fallbackHits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/primary/models", "/fallback/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"m1"}]}`)
+		case "/primary/responses":
+			serveOverflowPrimary(w, r, overflowBody, primaryHits)
+		case "/fallback/responses":
+			fallbackHits.Add(1)
+			http.Error(w, overflowBody, http.StatusBadRequest)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func serveOverflowPrimary(w http.ResponseWriter, r *http.Request, overflowBody string, primaryHits *atomic.Int32) {
+	body, _ := io.ReadAll(r.Body)
+	text := string(body)
+	if strings.Contains(text, `"big"`) || (strings.Contains(text, "trigger overflow recovery") && primaryHits.Add(1) == 1) {
+		http.Error(w, overflowBody, http.StatusBadRequest)
+		return
+	}
+	if strings.Contains(text, "history ") && !strings.Contains(text, "trigger overflow recovery") {
+		writeOverflowTextSSE(w, strings.Repeat("reply ", 40))
+		return
+	}
+	writeOverflowTextSSE(w, "brief summary")
+}
+
+func writeOverflowTextSSE(w http.ResponseWriter, delta string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\""+delta+"\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+}
+
+func assertDirectFallbackOverflowError(t *testing.T, baseURL, overflowBody string) {
+	t.Helper()
+	home := t.TempDir()
+	store := loadStore(t, home)
+	_ = store.AddSlot("primary", auth.Credential{Type: "api_key", Key: "sk-prim"})
+	_ = store.AddSlot("fallback", auth.Credential{Type: "api_key", Key: "sk-fb"})
+	creds := newCredentials(store, config.ProductDal, nil)
+	defer creds.close()
+	cfg := config.Config{
+		Home:               home,
+		Preset:             "ov",
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"primary":  {Wire: config.WireOpenAIResponses, BaseURL: baseURL + "/primary"},
+			"fallback": {Wire: config.WireOpenAIResponses, BaseURL: baseURL + "/fallback"},
+		},
+		Presets: map[string]config.PresetSpec{
+			"ov": {Name: "ov", Default: "primary/m1", Fallbacks: []string{"fallback/m1"}},
+		},
+	}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := reg.Stream(t.Context(), "primary", model.Request{Model: "m1", Messages: []model.Message{{Role: "user", Text: "big"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var gotErr *model.Error
+	for ev := range stream.Events() {
+		if e, ok := ev.(model.Error); ok {
+			copyErr := e
+			gotErr = &copyErr
+		}
+	}
+	if gotErr == nil {
+		t.Fatal("expected model.Error event from exhausted fallback stream")
+	}
+	if gotErr.Status != http.StatusBadRequest || !strings.Contains(string(gotErr.Body), "context_length_exceeded") {
+		t.Fatalf("emitted model.Error = status:%d body:%q, want 400 with %q", gotErr.Status, gotErr.Body, overflowBody)
+	}
+	if verdict := model.Classify(gotErr.Status, gotErr.Body); verdict != model.Overflow {
+		t.Fatalf("model.Classify(%d, %q) = %v, want Overflow", gotErr.Status, gotErr.Body, verdict)
+	}
+}
+
+func newOverflowRecoveryHost(t *testing.T, baseURL string) (*agent.Host, string) {
+	t.Helper()
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("DAL_HOME", home)
+	body := `
+preset = "ov"
+tool_mode = "normal"
+compaction_keep_tokens = 1
+
+[presets.ov]
+default = "primary/m1"
+fallbacks = ["fallback/m1"]
+
+[providers.primary]
+wire = "openai-responses"
+base_url = "` + baseURL + `/primary"
+
+[providers.fallback]
+wire = "openai-responses"
+base_url = "` + baseURL + `/fallback"
+`
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host, closeHost, err := NewHost(t.Context(), Options{Product: config.ProductDal, Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closeHost() })
+	return host, cwd
+}
+
+func assertOverflowRecoverySucceeded(t *testing.T, records []event.Seqd, primaryHits, fallbackHits int32) {
+	t.Helper()
+	completed := lastTurnCompleted(t, records)
+	if completed.Status != "completed" {
+		t.Fatalf("overflow turn status = %q (%s), want completed after overflow recovery (primary=%d fallback=%d)", completed.Status, completed.Error, primaryHits, fallbackHits)
+	}
+	compacted := false
+	for _, rec := range records {
+		if _, ok := rec.Event.(event.Compaction); ok {
+			compacted = true
+		}
+	}
+	if !compacted {
+		t.Fatalf("expected event.Compaction during overflow recovery, got records=%d", len(records))
+	}
+}

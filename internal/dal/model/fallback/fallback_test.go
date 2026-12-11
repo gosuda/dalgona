@@ -414,3 +414,44 @@ func TestRouterRetriesPreDeltaTransientErrorsAndStopsPostDelta(t *testing.T) {
 		t.Fatalf("post-delta 503 = (%v, attempts=%d), want failure in 1 attempt", postErr, postAttempts)
 	}
 }
+
+func TestRouterExhaustionPreservesStructuredOverflowModelError(t *testing.T) {
+	store := seedFallbackStore(t)
+	router := fallback.NewRouter(pool.New(pool.Options{Store: store}))
+	overflowBody := []byte(`{"error":{"code":"context_length_exceeded","message":"prompt too long"}}`)
+	plan := fallback.Plan{
+		Primary:       fallback.Candidate{Provider: "anthropic", Model: "claude-opus-5-5"},
+		FallbackChain: []fallback.Candidate{{Provider: "openai", Model: "gpt-6.1-sol"}},
+	}
+	opener := func(ctx context.Context, target fallback.Candidate, _ pool.Lease, _ model.Request) (model.Stream, error) {
+		if target.Provider == "anthropic" {
+			return scriptedStream(ctx, model.Error{
+				Status:  http.StatusBadRequest,
+				Body:    overflowBody,
+				Err:     errors.New("anthropic overflow"),
+				Message: "anthropic overflow",
+			}), nil
+		}
+		return scriptedStream(ctx, model.Error{
+			Status:  http.StatusTooManyRequests,
+			Body:    []byte(`{"error":{"type":"rate_limit_error"}}`),
+			Err:     errors.New("openai rate limit"),
+			Message: "openai rate limit",
+		}), nil
+	}
+	_, err := router.Execute(t.Context(), plan, model.Request{Model: "claude-opus-5-5"}, fallback.Callbacks{Open: opener})
+	exhausted, ok := errors.AsType[*fallback.ExhaustedError](err)
+	if !ok {
+		t.Fatalf("Execute err = %v, want *fallback.ExhaustedError", err)
+	}
+	if len(exhausted.Failures) != 2 || exhausted.Failures[0].Failure.Status != http.StatusBadRequest {
+		t.Fatalf("exhausted failures = %+v, want 2 failures with primary status 400", exhausted.Failures)
+	}
+	got := exhausted.ModelError()
+	if got.Status != http.StatusBadRequest || string(got.Body) != string(overflowBody) {
+		t.Fatalf("ModelError() = status:%d body:%q, want 400 / %q", got.Status, got.Body, overflowBody)
+	}
+	if verdict := model.Classify(got.Status, got.Body); verdict != model.Overflow {
+		t.Fatalf("Classify = %v, want Overflow", verdict)
+	}
+}
