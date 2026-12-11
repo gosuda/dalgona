@@ -148,8 +148,8 @@ func (t *Thread) StartChild(ctx context.Context, callID string, req TaskRequest)
 	if t.created.Parent != "" {
 		return "", errNestedSpawn
 	}
-	if req.Prompt == "" {
-		return "", errors.New("task needs a prompt")
+	if err := validateTaskRequest(req); err != nil {
+		return "", err
 	}
 	id, err := t.childID(ctx, callID)
 	if err != nil {
@@ -169,6 +169,9 @@ func (t *Thread) StartChild(ctx context.Context, callID string, req TaskRequest)
 }
 
 func (t *Thread) launchChild(ctx context.Context, callID, id string, req TaskRequest) (*Thread, error) {
+	if err := validateTaskRequest(req); err != nil {
+		return nil, err
+	}
 	child, err := t.childFor(ctx, callID, id, req)
 	if err != nil {
 		return nil, err

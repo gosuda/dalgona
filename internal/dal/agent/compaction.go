@@ -224,7 +224,7 @@ func (w *worker) compact(ctx context.Context, method string) error {
 }
 
 func (w *worker) summarize(ctx context.Context, cv compactionView, cut int, state event.State) (string, error) {
-	resolved, err := w.t.host.ResolveRole(ctx, "smol", w.settings.Model)
+	resolved, err := w.t.host.ResolveRoleForThread(ctx, w.t.id, "smol", w.settings.Model)
 	if err != nil {
 		return "", err
 	}
@@ -238,7 +238,7 @@ func (w *worker) summarize(ctx context.Context, cv compactionView, cut int, stat
 		SessionID: w.t.id,
 		Role:      "smol",
 		OnNotice: func(msg string) {
-			w.t.host.log.Info("agent: model fallback", "thread", w.t.id, "role", "smol", "notice", msg)
+			w.t.emitFallbackNotice("smol", msg)
 		},
 	})
 	stream, err := w.registry.Stream(sumCtx, provider, req)

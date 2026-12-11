@@ -107,7 +107,7 @@ type liveThreadState struct {
 
 func (t *Thread) liveState(ctx context.Context) (liveThreadState, bool) {
 	st, err := ask(ctx, t, func(a *actor) liveThreadState {
-		settings := pathSettings(a.t.created, a.records)
+		settings := a.t.host.effectiveSettings(a.t.created, a.records, a.t.host.Config())
 		return liveThreadState{
 			status: Status{
 				State:         a.state.Status,
@@ -129,7 +129,7 @@ func (t *Thread) liveState(ctx context.Context) (liveThreadState, bool) {
 
 func (h *Host) buildTopologySnapshot(ctx context.Context, threadID string, created event.SessionCreated, v topologyView) (TopologySnapshot, error) {
 	path := event.ActivePath(v.records)
-	settings := pathSettings(created, v.records)
+	settings := h.effectiveSettings(created, v.records, h.Config())
 	openChildren, meta := h.topologyChildInputs(threadID, spawnedChildIDs(path))
 	live, err := collectLiveThreadStates(ctx, openChildren)
 	if err != nil {

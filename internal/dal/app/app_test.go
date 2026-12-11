@@ -197,9 +197,16 @@ func TestOAuthReloginInAnotherProcessReplacesCachedToken(t *testing.T) {
 
 func clearProviderKeys(t *testing.T) {
 	t.Helper()
+	for _, id := range auth.Providers() {
+		for _, envName := range auth.ProviderEnvNames(id) {
+			t.Setenv(envName, "")
+		}
+	}
 	for _, key := range []string{
-		"OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY", "DEVIN_API_KEY", "OPENROUTER_API_KEY",
 		"CHATGPT_API_KEY", "ANTIGRAVITY_API_KEY", "CURSOR_API_KEY", "GOOGLE_API_KEY",
+		"OPENAI_BASE_URL", "XAI_BASE_URL", "OPENROUTER_BASE_URL", "DEEPSEEK_BASE_URL",
+		"OPENCODE_BASE_URL", "COMMAND_CODE_BASE_URL", "MINIMAX_BASE_URL", "QWEN_BASE_URL",
+		"KIMI_BASE_URL", "KIMI_OAUTH_HOST", "KIMI_CODE_OAUTH_HOST", "MOONSHOT_BASE_URL", "ZAI_BASE_URL",
 	} {
 		t.Setenv(key, "")
 	}
@@ -299,8 +306,12 @@ func TestLoginRejectsUnknownAndEmpty(t *testing.T) {
 }
 
 func TestProviderIDsIncludeConfiguredEndpoints(t *testing.T) {
-	ids := providerIDs(config.Config{Providers: map[string]config.ProviderSpec{"OpenRouter": {BaseURL: "https://openrouter.ai/api/v1"}, "openai": {}}})
-	want := []string{"anthropic", "antigravity", "chatgpt", "copilot", "cursor", "devin", "google", "muse-code", "openai", "openrouter", "xai", "zai"}
+	ids := providerIDs(config.Config{Providers: map[string]config.ProviderSpec{"OpenRouter": {BaseURL: "https://openrouter.ai/api/v1"}, "openai": {}, "custom-edge": {}}})
+	want := []string{
+		"anthropic", "antigravity", "chatgpt", "commandcode", "copilot", "cursor", "custom-edge",
+		"deepseek", "devin", "google", "kimi", "minimax", "moonshot", "muse-code",
+		"openai", "opencode-go", "openrouter", "qwen", "xai", "zai",
+	}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("provider ids = %q, want %q", ids, want)
 	}

@@ -129,8 +129,8 @@ func threadInfo(host *agent.Host, id string) (agent.ThreadInfo, bool) {
 
 func (r *Runtime) newAdvisor(ctx context.Context, host *agent.Host, info agent.ThreadInfo, cfg config.Config, name string) (*advisor, error) {
 	spec := cfg.Advisors[name]
-	role := cmp.Or(spec.Model, cfg.Roles.Configured("advisor"), "advisor")
-	resolved, err := host.ResolveRole(ctx, role, info.Model)
+	role := cmp.Or(spec.Model, "advisor")
+	resolved, err := host.ResolveRoleForThread(ctx, info.ID, role, info.Model)
 	if err != nil {
 		return nil, fmt.Errorf("advisor: resolve model for %s: %w", name, err)
 	}

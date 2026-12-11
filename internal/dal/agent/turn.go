@@ -42,10 +42,18 @@ type worker struct {
 	gateAttempts   int
 	gatePassed     bool
 	requestContext requestContext
+	turnPinned     bool
+	turnOverlay    settingsOverlay
 }
 
 func pathSettings(created event.SessionCreated, records []event.Seqd) Settings {
-	out := Settings{Model: created.Model, Approval: config.Approval(created.Approval), Sandbox: config.SandboxMode(created.Sandbox), Effort: config.Reasoning(created.Effort)}
+	out := Settings{
+		Model:     created.Model,
+		Approval:  config.Approval(created.Approval),
+		Sandbox:   config.SandboxMode(created.Sandbox),
+		Effort:    config.Reasoning(created.Effort),
+		EditStyle: created.Profile,
+	}
 	for _, item := range event.ActivePath(records) {
 		if message, ok := item.Event.(event.UserMessage); ok {
 			out.Model = cmp.Or(message.Model, out.Model)
@@ -56,8 +64,25 @@ func pathSettings(created event.SessionCreated, records []event.Seqd) Settings {
 	return out
 }
 
+func (w *worker) activeConfig() config.Config {
+	if w.turnPinned {
+		return w.turnOverlay.cfg
+	}
+	return w.t.host.Config()
+}
+
 func (w *worker) use(ctx context.Context, v view) error {
-	w.settings = pathSettings(w.t.created, v.records)
+	if !w.turnPinned {
+		overrides, resetDefault := resolvePathOverrides(v.records)
+		w.turnOverlay = settingsOverlay{
+			cfg:           w.t.host.Config(),
+			authProviders: w.t.host.authenticatedProviders(),
+			overrides:     overrides,
+			resetDefault:  resetDefault,
+		}
+		w.turnPinned = true
+	}
+	w.settings = effectiveSettingsWith(w.t.created, v.records, w.turnOverlay)
 	tools, err := w.t.toolsFor(ctx, w.settings.Model)
 	if err != nil {
 		return err

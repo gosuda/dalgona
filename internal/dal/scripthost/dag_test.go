@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -384,5 +385,79 @@ func TestSuperviseYieldDirect(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("RunExternalTurn = %v", err)
+	}
+}
+
+func TestStandaloneDalThreadPropagatesEditStyle(t *testing.T) {
+	t.Parallel()
+	var (
+		mu   sync.Mutex
+		reqs []agent.TaskRequest
+	)
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Product = config.ProductDal
+		h.cfg.Config.Product = config.ProductDal
+		h.cfg.Config.Advisor.Enabled = true
+		h.cfg.Config.Advisor.Subagents = true
+		h.cfg.OnChildStarted = func(_ *agent.Thread, req agent.TaskRequest) {
+			mu.Lock()
+			reqs = append(reqs, req)
+			mu.Unlock()
+		}
+	})
+	h.model.routes["Plan edit style"] = []reply{yield("yp", `"plan-ok"`)}
+	h.model.routes["Build edit style\n\nResult of plan:\nplan-ok"] = []reply{yield("yb", `"build-ok"`)}
+
+	thread, err := h.host.Start(t.Context(), agent.ThreadSpec{Cwd: h.cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Recipe: "custom",
+		Graph: &scripthost.Graph{Nodes: []scripthost.Node{
+			{ID: "plan", Role: "lead", Prompt: "Plan edit style"},
+			{ID: "build", Role: "builder", EditStyle: "hashline-enhanced", Needs: []string{"plan"}, Prompt: "Build edit style", Writes: []string{"pkg/**"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scripthost.Run(t.Context(), thread, h.scripts, plan, scripthost.RunSpec{}); err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reqs) != 2 {
+		t.Fatalf("OnChildStarted count = %d, want 2", len(reqs))
+	}
+	assertChildTaskRequest(t, "plan", reqs[0], "lead", "")
+	assertChildTaskRequest(t, "build", reqs[1], "builder", "hashline-enhanced")
+}
+
+func assertChildTaskRequest(t *testing.T, nodeID string, got agent.TaskRequest, wantModel, wantEditStyle string) {
+	t.Helper()
+	if got.Model != wantModel || got.EditStyle != wantEditStyle {
+		t.Fatalf("%s TaskRequest = %+v, want Model=%q EditStyle=%q", nodeID, got, wantModel, wantEditStyle)
+	}
+}
+
+func TestScripthostHasZeroDalgonaDeps(t *testing.T) {
+	t.Parallel()
+	cmd := exec.CommandContext(t.Context(), "go", "list", "-deps", "github.com/gosuda/dalgona/internal/dal/scripthost")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -deps failed: %v\n%s", err, out)
+	}
+	sawDal := false
+	for dep := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+		if strings.Contains(dep, "internal/dalgona") {
+			t.Fatalf("internal/dal/scripthost unexpectedly depends on %q", dep)
+		}
+		if strings.HasPrefix(dep, "github.com/gosuda/dalgona/internal/dal/") {
+			sawDal = true
+		}
+	}
+	if !sawDal {
+		t.Fatalf("go list -deps returned no internal/dal packages:\n%s", out)
 	}
 }

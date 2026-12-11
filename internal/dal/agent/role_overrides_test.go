@@ -1,0 +1,427 @@
+package agent
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/auth"
+	"github.com/gosuda/dalgona/internal/dal/config"
+)
+
+func testPresetConfig(h *harness) {
+	h.cfg.Config.Model = "openai/gpt-test"
+	h.cfg.Config.Presets = map[string]config.PresetSpec{
+		"Focus": {
+			Name:    "Focus",
+			Default: "openai/gpt-6-astra",
+			Slow:    "openai/gpt-focus-slow",
+			Smol:    "openai/gpt-focus-smol",
+			Advisor: "openai/gpt-focus-advisor",
+			Effort:  "high",
+		},
+		"Speed": {
+			Name:    "Speed",
+			Default: "openai/gpt-6-luna",
+			Slow:    "openai/gpt-speed-slow",
+			Smol:    "openai/gpt-speed-smol",
+			Advisor: "openai/gpt-speed-advisor",
+			Effort:  "low",
+		},
+		"Calm": {
+			Name:    "Calm",
+			Default: "openai/gpt-6.1-sol",
+			Slow:    "openai/gpt-calm-slow",
+			Smol:    "openai/gpt-calm-smol",
+			Advisor: "openai/gpt-calm-advisor",
+			Effort:  "low",
+		},
+	}
+}
+
+func assertResolvedRoles(t *testing.T, host *Host, threadID, fallback string, want map[string]string) {
+	t.Helper()
+	for _, role := range []string{"default", "slow", "smol", "advisor"} {
+		got, err := host.ResolveRoleForThread(t.Context(), threadID, role, fallback)
+		if err != nil {
+			t.Fatalf("ResolveRoleForThread(%q, %q): %v", threadID, role, err)
+		}
+		if got != want[role] {
+			t.Fatalf("ResolveRoleForThread(%q, %q) = %q, want %q", threadID, role, got, want[role])
+		}
+	}
+}
+
+func TestThreadPresetAndRoleBranchIsolationAcrossForkRevertAndResume(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testPresetConfig)
+	h.model.models = []string{"gpt-test", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"}
+	thread := h.start()
+	h.submit(thread, "turn one")
+	h.waitIdle(thread)
+
+	if err := thread.SetPreset(t.Context(), "Focus", false, "op-focus"); err != nil {
+		t.Fatalf("SetPreset(Focus): %v", err)
+	}
+	if err := thread.SetRole(t.Context(), RoleOverride{Role: "advisor", Model: "openai/adv-branch-a", Effort: "high", Operation: "op-adv-a"}); err != nil {
+		t.Fatalf("SetRole(advisor): %v", err)
+	}
+	h.submit(thread, "turn two on branch A")
+	h.waitIdle(thread)
+
+	branchATurn := turnIDs(h.events(thread.ID()))[1]
+	if got := h.model.request(1)["model"]; got != "gpt-6-astra" {
+		t.Fatalf("branch A request model = %v, want gpt-6-astra", got)
+	}
+	wantA := map[string]string{
+		"default": "openai/gpt-6-astra",
+		"slow":    "openai/gpt-focus-slow",
+		"smol":    "openai/gpt-focus-smol",
+		"advisor": "openai/adv-branch-a",
+	}
+	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", wantA)
+
+	assertBranchBRevertAndSwitch(t, h, thread, branchATurn)
+	assertBranchForkAndResume(t, h, thread, branchATurn, wantA)
+}
+
+func assertBranchBRevertAndSwitch(t *testing.T, h *harness, thread *Thread, branchATurn string) {
+	t.Helper()
+	if err := thread.Revert(t.Context(), branchATurn); err != nil {
+		t.Fatalf("Revert: %v", err)
+	}
+	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", map[string]string{
+		"default": "openai/gpt-test",
+		"slow":    "openai/gpt-6-astra",
+		"smol":    "openai/gpt-6-luna",
+		"advisor": "openai/gpt-6-astra",
+	})
+	if err := thread.SetPreset(t.Context(), "Speed", false, "op-speed"); err != nil {
+		t.Fatalf("SetPreset(Speed): %v", err)
+	}
+	if err := thread.SetRole(t.Context(), RoleOverride{Role: "smol", Model: "openai/smol-branch-b", Effort: "low", Operation: "op-smol-b"}); err != nil {
+		t.Fatalf("SetRole(smol): %v", err)
+	}
+	h.submit(thread, "turn three on branch B")
+	h.waitIdle(thread)
+	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", map[string]string{
+		"default": "openai/gpt-6-luna",
+		"slow":    "openai/gpt-speed-slow",
+		"smol":    "openai/smol-branch-b",
+		"advisor": "openai/gpt-speed-advisor",
+	})
+	if err := thread.SetLeaf(t.Context(), branchATurn); err != nil {
+		t.Fatalf("SetLeaf(branch A): %v", err)
+	}
+}
+
+func assertBranchForkAndResume(t *testing.T, h *harness, thread *Thread, branchATurn string, wantA map[string]string) {
+	t.Helper()
+	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", wantA)
+	forked, err := thread.Fork(t.Context(), branchATurn)
+	if err != nil {
+		t.Fatalf("Fork: %v", err)
+	}
+	defer closeThread(t, forked)
+	assertResolvedRoles(t, h.host, forked.ID(), "openai/gpt-test", wantA)
+	if err = forked.SetRole(t.Context(), RoleOverride{Role: "advisor", Model: "openai/adv-fork", Effort: "medium", Operation: "op-adv-fork"}); err != nil {
+		t.Fatalf("fork SetRole: %v", err)
+	}
+	if got, rerr := h.host.ResolveRoleForThread(t.Context(), thread.ID(), "advisor", "openai/gpt-test"); rerr != nil || got != "openai/adv-branch-a" {
+		t.Fatalf("parent advisor after fork edit = %q, %v", got, rerr)
+	}
+	if got, rerr := h.host.ResolveRoleForThread(t.Context(), forked.ID(), "advisor", "openai/gpt-test"); rerr != nil || got != "openai/adv-fork" {
+		t.Fatalf("fork advisor = %q, %v", got, rerr)
+	}
+	id := thread.ID()
+	closeThread(t, thread)
+	assertResolvedRoles(t, h.host, id, "openai/gpt-test", wantA)
+	resumed := resumeOrFail(t, h.host, id)
+	defer closeThread(t, resumed)
+	assertResolvedRoles(t, h.host, resumed.ID(), "openai/gpt-test", wantA)
+}
+
+func TestResetRestoresInheritedWithoutMutatingRunningTurn(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testPresetConfig)
+	h.write("a.txt", "hello\n")
+	gate := make(chan struct{})
+	h.model.push(
+		response{body: sseCalls(call{id: "r1", name: "read", args: `{"path":"a.txt"}`}), gate: gate},
+		text("turn one complete"),
+		text("turn two complete"),
+	)
+	thread := h.start()
+	if err := thread.SetPreset(t.Context(), "Focus", false, "op-focus"); err != nil {
+		t.Fatalf("SetPreset(Focus): %v", err)
+	}
+	h.submit(thread, "read a.txt")
+	h.waitRequests(1)
+
+	if err := thread.SetPreset(t.Context(), "", true, "op-reset"); err != nil {
+		t.Fatalf("SetPreset(reset): %v", err)
+	}
+	if err := h.host.WriteSettings(
+		config.SettingEdit{Key: "model", Value: "openai/gpt-6.1-sol"},
+		config.SettingEdit{Key: "reasoning", Value: "low"},
+	); err != nil {
+		t.Fatalf("WriteSettings: %v", err)
+	}
+	close(gate)
+	h.waitIdle(thread)
+
+	assertRequestModelAndEffort(t, h.model.request(0), "gpt-6-astra", "high")
+	assertRequestModelAndEffort(t, h.model.request(1), "gpt-6-astra", "high")
+
+	h.submit(thread, "next turn after reset")
+	h.waitIdle(thread)
+	assertRequestModelAndEffort(t, h.model.request(2), "gpt-6.1-sol", "low")
+}
+
+func assertRequestModelAndEffort(t *testing.T, req map[string]any, wantModel, wantEffort string) {
+	t.Helper()
+	if req["model"] != wantModel {
+		t.Fatalf("request model = %v, want %q", req["model"], wantModel)
+	}
+	reasoning, _ := req["reasoning"].(map[string]any)
+	if reasoning["effort"] != wantEffort {
+		t.Fatalf("request effort = %v, want %q", reasoning["effort"], wantEffort)
+	}
+}
+
+func TestResolveRoleForThreadPrecedenceAndValidation(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testPresetConfig, func(h *harness) {
+		h.cfg.Config.Preset = "Calm"
+		h.cfg.Config.Roles.Slow = "openai/global-slow"
+		h.cfg.Config.Roles.Advisor = "openai/global-advisor"
+	})
+	thread := h.start()
+
+	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", map[string]string{
+		"default": "openai/gpt-6.1-sol",
+		"slow":    "openai/global-slow",
+		"smol":    "openai/gpt-calm-smol",
+		"advisor": "openai/global-advisor",
+	})
+
+	if err := thread.SetRole(t.Context(), RoleOverride{Role: "default", Effort: "xhigh", Operation: "op-effort-only"}); err != nil {
+		t.Fatalf("effort-only SetRole: %v", err)
+	}
+	if got, err := h.host.ResolveRoleForThread(t.Context(), thread.ID(), "default", "openai/gpt-test"); err != nil || got != "openai/gpt-6.1-sol" {
+		t.Fatalf("default after effort-only override = %q, %v", got, err)
+	}
+	if got, err := h.host.ResolveRoleForThread(t.Context(), thread.ID(), "anthropic/claude-opus-5-5", "openai/gpt-test"); err != nil || got != "anthropic/claude-opus-5-5" {
+		t.Fatalf("explicit model = %q, %v", got, err)
+	}
+
+	assertInvalidOverrideRejections(t, h.host, thread)
+}
+
+func assertInvalidOverrideRejections(t *testing.T, host *Host, thread *Thread) {
+	t.Helper()
+	if err := thread.SetPreset(t.Context(), "", false, ""); err == nil {
+		t.Fatal("SetPreset empty name succeeded")
+	}
+	if err := thread.SetPreset(t.Context(), "Focus", true, ""); err == nil {
+		t.Fatal("SetPreset reset with name succeeded")
+	}
+	if err := thread.SetPreset(t.Context(), "NoSuchPreset", false, ""); err == nil {
+		t.Fatal("SetPreset unknown preset succeeded")
+	}
+	invalidRoles := []RoleOverride{
+		{Role: "wizard", Model: "openai/gpt-test"},
+		{Role: "advisor"},
+		{Role: "advisor", Model: "openai/gpt-test", Reset: true},
+		{Role: "advisor", Model: "no-slash"},
+		{Role: "advisor", Model: "openai/gpt-test", Effort: "bogus"},
+	}
+	for _, tc := range invalidRoles {
+		if err := thread.SetRole(t.Context(), tc); err == nil {
+			t.Fatalf("SetRole(%+v) succeeded, want error", tc)
+		}
+	}
+	if _, err := host.ResolveRoleForThread(t.Context(), "missing-thread-id", "advisor", "openai/gpt-test"); err == nil {
+		t.Fatal("ResolveRoleForThread on unknown thread succeeded")
+	}
+}
+
+func TestTaskRequestEditStylePropagationAndNegativeControls(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.model.route = func([]byte) (response, bool) { return yieldData("done", `"ok"`), true }
+	parent := h.start()
+
+	assertInvalidEditStyleRejected(t, h, parent)
+	seedSpawnCalls(t, h, parent, "style", 2)
+
+	childID, err := parent.StartChild(t.Context(), "style-0", TaskRequest{
+		Prompt:    "use hashline-light",
+		EditStyle: "hashline-light",
+	})
+	if err != nil {
+		t.Fatalf("StartChild: %v", err)
+	}
+	if _, err = parent.ChildText(t.Context(), childID); err != nil {
+		t.Fatalf("ChildText: %v", err)
+	}
+	assertChildEditStyle(t, h.host, childID, "hashline-light")
+
+	res, err := parent.spawnChild(t.Context(), "style-1", TaskRequest{
+		Prompt:    "use hashline-enhanced",
+		EditStyle: "hashline-enhanced",
+	})
+	if err != nil || !res.OK {
+		t.Fatalf("spawnChild = %+v, %v", res, err)
+	}
+	spawnedID := spawnedChildByCall(t, h, parent.ID(), "style-1")
+	assertChildEditStyle(t, h.host, spawnedID, "hashline-enhanced")
+
+	parsed, err := parseTask(jsontext.Value(`{"prompt":"hi","edit_style":"anchor"}`))
+	if err != nil || parsed.EditStyle != "anchor" {
+		t.Fatalf("parseTask = %+v, %v", parsed, err)
+	}
+	if _, err := parseTask(jsontext.Value(`{"prompt":"hi","edit_style":"bogus"}`)); err == nil {
+		t.Fatal("parseTask accepted invalid edit_style")
+	}
+}
+
+func assertInvalidEditStyleRejected(t *testing.T, h *harness, parent *Thread) {
+	t.Helper()
+	bad := TaskRequest{Prompt: "work", EditStyle: "not-a-style"}
+	if _, err := parent.StartChild(t.Context(), "bad-start", bad); err == nil {
+		t.Fatal("StartChild accepted invalid EditStyle")
+	}
+	if _, err := parent.spawnChild(t.Context(), "bad-spawn", bad); err == nil {
+		t.Fatal("spawnChild accepted invalid EditStyle")
+	}
+	if _, err := parent.launchChild(t.Context(), "bad-launch", "unused-id", bad); err == nil {
+		t.Fatal("launchChild accepted invalid EditStyle")
+	}
+	if len(spawnedChildren(h.events(parent.ID()))) != 0 || runningChildren(parent) != 0 {
+		t.Fatal("invalid EditStyle consumed a slot or journaled child.spawned")
+	}
+}
+
+func assertChildEditStyle(t *testing.T, host *Host, childID, wantStyle string) {
+	t.Helper()
+	child := resumeOrFail(t, host, childID)
+	defer closeThread(t, child)
+	settings, err := child.Settings()
+	if err != nil {
+		t.Fatalf("child.Settings: %v", err)
+	}
+	if settings.EditStyle != wantStyle {
+		t.Fatalf("child Settings.EditStyle = %q, want %q", settings.EditStyle, wantStyle)
+	}
+	if child.created.Profile != wantStyle {
+		t.Fatalf("child created.Profile = %q, want %q", child.created.Profile, wantStyle)
+	}
+	set, err := child.toolsFor(t.Context(), settings.Model)
+	if err != nil {
+		t.Fatalf("child toolsFor: %v", err)
+	}
+	item, ok := set.lookup("patch")
+	if !ok {
+		t.Fatal("child missing patch tool")
+	}
+	profile, named := profileOf(item)
+	if !named || profile.Style != wantStyle {
+		t.Fatalf("child patch profile = %+v (named=%v), want %q", profile, named, wantStyle)
+	}
+}
+
+func spawnedChildByCall(t *testing.T, h *harness, parentID, callID string) string {
+	t.Helper()
+	for _, child := range spawnedChildren(h.events(parentID)) {
+		if child.CallID == callID {
+			return child.ChildID
+		}
+	}
+	t.Fatalf("missing child.spawned for call %s", callID)
+	return ""
+}
+
+type noticeProvider struct {
+	mu      sync.Mutex
+	notices []string
+}
+
+func (p *noticeProvider) Models(context.Context) ([]model.Model, error) {
+	return []model.Model{{ID: "gpt-test"}}, nil
+}
+
+func (p *noticeProvider) Stream(ctx context.Context, _ model.Request) (model.Stream, error) {
+	fc := FallbackContextOf(ctx)
+	p.mu.Lock()
+	notices := append([]string(nil), p.notices...)
+	p.mu.Unlock()
+	if fc.OnNotice != nil {
+		for _, notice := range notices {
+			fc.OnNotice(notice)
+		}
+	}
+	stream := model.NewEventStream(ctx, 4)
+	stream.Emit(model.TextDelta{Text: "ok"})
+	stream.Emit(model.Done{StopReason: "stop"})
+	stream.Finish(nil)
+	return stream, nil
+}
+
+func TestFallbackContextOnNoticeEmitsThreadWarningAndLogs(t *testing.T) {
+	t.Parallel()
+	const secret = "secret-fb123456"
+	store, err := auth.NewWithPatterns(t.TempDir(), []string{`secret-[a-z0-9]{8}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	provider := &noticeProvider{notices: []string{"   ", "fallback to openai/gpt-6-luna (" + secret + ")"}}
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Auth = store
+		h.cfg.Providers = func(RetryFunc) (*model.Registry, error) {
+			reg := model.NewRegistry()
+			return reg, reg.Register("openai", provider)
+		}
+	})
+	thread := h.start()
+	updates := thread.Subscribe()
+	defer thread.Unsubscribe(updates)
+
+	h.submit(thread, "trigger fallback notice")
+	h.waitIdle(thread)
+
+	warnings := collectFallbackWarnings(updates)
+	if len(warnings) != 1 {
+		t.Fatalf("warnings = %q, want exactly 1 warning (blank notice ignored)", warnings)
+	}
+	if !strings.Contains(warnings[0], "fallback to openai/gpt-6-luna") || strings.Contains(warnings[0], secret) {
+		t.Fatalf("warning = %q, want masked fallback notice", warnings[0])
+	}
+	logged := h.logs.String()
+	if !strings.Contains(logged, "agent: model fallback") || !strings.Contains(logged, "fallback to openai/gpt-6-luna") || strings.Contains(logged, secret) {
+		t.Fatalf("logs = %s, want masked fallback notice", logged)
+	}
+}
+
+func collectFallbackWarnings(updates <-chan Update) []string {
+	var out []string
+	timer := time.NewTimer(50 * time.Millisecond)
+	defer timer.Stop()
+	for {
+		select {
+		case item, ok := <-updates:
+			if !ok {
+				return out
+			}
+			if item.Kind == UpdateWarning {
+				out = append(out, item.Warning)
+			}
+		case <-timer.C:
+			return out
+		}
+	}
+}

@@ -56,8 +56,8 @@ func (t *Thread) spawnChild(ctx context.Context, callID string, req TaskRequest)
 	if t.created.Parent != "" {
 		return tool.Result{}, errNestedSpawn
 	}
-	if req.Prompt == "" {
-		return tool.Result{}, errors.New("task needs a prompt")
+	if err := validateTaskRequest(req); err != nil {
+		return tool.Result{}, err
 	}
 	id, err := t.childID(ctx, callID)
 	if err != nil {
@@ -129,7 +129,7 @@ func (t *Thread) childFor(ctx context.Context, callID, id string, req TaskReques
 	if err != nil {
 		return nil, err
 	}
-	spec, err := t.childSpec(ctx, req, pathSettings(t.created, v.records))
+	spec, err := t.childSpec(ctx, req, t.host.effectiveSettings(t.created, v.records, t.host.Config()))
 	if err != nil {
 		return nil, err
 	}
@@ -216,15 +216,19 @@ func childOf(state event.State, callID string) (string, bool) {
 }
 
 func (t *Thread) childSpec(ctx context.Context, req TaskRequest, current Settings) (ThreadSpec, error) {
+	if err := validateTaskEditStyle(req.EditStyle); err != nil {
+		return ThreadSpec{}, err
+	}
 	spec := ThreadSpec{
 		Cwd: t.created.Cwd, Model: current.Model, Approval: current.Approval,
 		Sandbox: current.Sandbox, Runner: cmp.Or(req.Runner, t.created.Runner), Parent: t.id,
 		DisableThreadSearch: t.created.DisableThreadSearch,
+		Profile:             cmp.Or(req.EditStyle, current.EditStyle, t.created.Profile),
 	}
 	if req.Model == "" {
 		return spec, nil
 	}
-	resolved, err := t.host.ResolveRole(ctx, req.Model, current.Model)
+	resolved, err := t.host.ResolveRoleForThread(ctx, t.id, req.Model, current.Model)
 	if err != nil {
 		return spec, fmt.Errorf("agent: task model %q: %w", req.Model, err)
 	}

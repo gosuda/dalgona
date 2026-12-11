@@ -2,6 +2,10 @@ package app
 
 import (
 	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -10,82 +14,152 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
-func newSaveTestCredentials(t *testing.T, stored auth.Credential) (*credentials, *sourceEntry, string) {
-	t.Helper()
+func TestLockedPoolEnsureFreshPersistsRefreshAndMetadata(t *testing.T) {
+	clearProviderKeys(t)
+	var refreshes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refreshes.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"fresh-tok","refresh_token":"fresh-ref","expires_in":3600}`)
+	}))
+	t.Cleanup(srv.Close)
+
 	home := t.TempDir()
-	store, err := auth.Load(home)
-	if err != nil {
-		t.Fatalf("store: %v", err)
+	store := loadStore(t, home)
+	expired := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	seeded := auth.Credential{
+		Type:      "oauth",
+		Access:    "stale-tok",
+		Refresh:   "stale-ref",
+		Expires:   expired,
+		Account:   "acct-1",
+		AccountID: "acct-1",
+		Email:     "user@example.com",
+		OrgID:     "org-1",
+		OrgName:   "Acme",
 	}
-	if setErr := store.SetCredential("cursor", stored); setErr != nil {
-		t.Fatalf("seed: %v", setErr)
+	if err := store.SetCredential("chatgpt", seeded); err != nil {
+		t.Fatal(err)
 	}
-	creds := &credentials{store: store, product: config.ProductDalgona, providers: oauth.ProviderByID, sources: map[string]*sourceEntry{}}
-	return creds, &sourceEntry{stored: stored}, home
-}
+	lookup := func(id string) (oauth.Provider, bool) {
+		p, ok := oauth.ProviderByID(id)
+		if id == "chatgpt" && ok {
+			p.TokenURL = srv.URL
+		}
+		return p, ok
+	}
+	creds := newCredentials(store, config.ProductDalgona, nil, lookup)
+	defer creds.close()
 
-func TestCredentialsSavePersistsRefresh(t *testing.T) {
-	t.Setenv("CURSOR_API_KEY", "")
-	expires := time.Now().Add(time.Hour).Format(time.RFC3339)
-	stored := auth.Credential{Type: "oauth", Access: "a1", Refresh: "r1", Expires: expires}
-	creds, entry, home := newSaveTestCredentials(t, stored)
-	fresh := auth.Credential{Type: "oauth", Access: "a2", Refresh: "r2", Expires: expires}
-	if saveErr := creds.saveCredential(entry, "cursor", fresh); saveErr != nil {
-		t.Fatalf("save: %v", saveErr)
-	}
-	if entry.stored != fresh {
-		t.Fatalf("entry.stored = %+v, want %+v", entry.stored, fresh)
-	}
-	reloaded, err := auth.Load(home)
+	got, err := creds.ensureFreshPrimary(t.Context(), "chatgpt")
 	if err != nil {
-		t.Fatalf("reload: %v", err)
+		t.Fatal(err)
 	}
-	got, err := reloaded.Token(context.Background(), "cursor")
-	if err != nil || got != fresh {
-		t.Fatalf("stored = %+v (err %v), want %+v", got, err, fresh)
-	}
-}
-
-func TestCredentialsSaveKeepsNewerLogin(t *testing.T) {
-	t.Setenv("CURSOR_API_KEY", "")
-	expires := time.Now().Add(time.Hour).Format(time.RFC3339)
-	stored := auth.Credential{Type: "oauth", Access: "a1", Refresh: "r1", Expires: expires}
-	creds, entry, home := newSaveTestCredentials(t, stored)
-	fresh := auth.Credential{Type: "oauth", Access: "a2", Refresh: "r2", Expires: expires}
-	if saveErr := creds.saveCredential(entry, "cursor", fresh); saveErr != nil {
-		t.Fatalf("save: %v", saveErr)
-	}
-	newer := auth.Credential{Type: "oauth", Access: "a9", Refresh: "r9", Expires: expires}
-	if loginErr := creds.store.SetCredential("cursor", newer); loginErr != nil {
-		t.Fatalf("newer login: %v", loginErr)
-	}
-	stale := auth.Credential{Type: "oauth", Access: "a3", Refresh: "r3", Expires: expires}
-	if saveErr := creds.saveCredential(entry, "cursor", stale); saveErr != nil {
-		t.Fatalf("stale save: %v", saveErr)
-	}
-	if entry.stored != fresh {
-		t.Fatalf("stale save mutated entry.stored to %+v", entry.stored)
-	}
-	reloaded, err := auth.Load(home)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	got, err := reloaded.Token(context.Background(), "cursor")
-	if err != nil || got != newer {
-		t.Fatalf("stored = %+v (err %v), want newer %+v", got, err, newer)
+	assertRefreshedChatGPTCredential(t, got, refreshes.Load())
+	second, err := creds.ensureFreshPrimary(t.Context(), "chatgpt")
+	if err != nil || second.Access != "fresh-tok" || refreshes.Load() != 1 {
+		t.Fatalf("second ensureFreshPrimary = %+v, err=%v, refreshes=%d (want reuse)", second, err, refreshes.Load())
 	}
 }
 
-func TestSourceReusesEntryWithMatchingSave(t *testing.T) {
-	t.Setenv("CURSOR_API_KEY", "")
-	expires := time.Now().Add(time.Hour).Format(time.RFC3339)
-	stored := auth.Credential{Type: "oauth", Access: "a1", Refresh: "r1", Expires: expires}
-	creds, entry, _ := newSaveTestCredentials(t, stored)
-	entry.source = oauth.NewSource(oauth.Provider{ID: "cursor"}, nil, nil)
-	entry.saving = stored
-	creds.sources["cursor"] = entry
-	if got := creds.source(context.Background(), "cursor"); got != entry.source {
-		t.Fatal("source rebuilt while its save was in flight")
+func assertRefreshedChatGPTCredential(t *testing.T, got auth.Credential, refreshes int32) {
+	t.Helper()
+	if got.Access != "fresh-tok" || got.Refresh != "fresh-ref" || refreshes != 1 {
+		t.Fatalf("ensureFreshPrimary = %+v (refreshes=%d)", got, refreshes)
+	}
+	if got.Email != "user@example.com" || got.OrgID != "org-1" || got.OrgName != "Acme" {
+		t.Fatalf("metadata dropped on refresh: %+v", got)
+	}
+}
+
+func TestLockedPoolEnsureFreshAdoptsExternalRefresh(t *testing.T) {
+	clearProviderKeys(t)
+	var refreshes atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refreshes.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"access_token":"unexpected","refresh_token":"r2","expires_in":3600}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	home := t.TempDir()
+	storeA := loadStore(t, home)
+	storeB := loadStore(t, home)
+	expired := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	if err := storeA.SetCredential("chatgpt", auth.Credential{
+		Type: "oauth", Access: "stale", Refresh: "r1", Expires: expired, Account: "acct-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(id string) (oauth.Provider, bool) {
+		p, ok := oauth.ProviderByID(id)
+		if id == "chatgpt" && ok {
+			p.TokenURL = srv.URL
+		}
+		return p, ok
+	}
+	creds := newCredentials(storeA, config.ProductDalgona, nil, lookup)
+	defer creds.close()
+
+	freshExp := time.Now().Add(2 * time.Hour).UTC().Format(time.RFC3339)
+	if err := storeB.SetCredential("chatgpt", auth.Credential{
+		Type: "oauth", Access: "ext-fresh", Refresh: "ext-ref", Expires: freshExp, Account: "acct-1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := creds.ensureFreshPrimary(t.Context(), "chatgpt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Access != "ext-fresh" || refreshes.Load() != 0 {
+		t.Fatalf("got = %+v, refreshes=%d, want ext-fresh with 0 refreshes", got, refreshes.Load())
+	}
+}
+
+func TestQuotaFetcherRefreshUsesLockedPoolEnsureFresh(t *testing.T) {
+	clearProviderKeys(t)
+	var refreshes atomic.Int32
+	var seenQuotaAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/token" {
+			refreshes.Add(1)
+			_, _ = io.WriteString(w, `{"access_token":"quota-fresh-tok","refresh_token":"ref-2","expires_in":3600}`)
+			return
+		}
+		seenQuotaAuth = r.Header.Get("Authorization")
+		_, _ = io.WriteString(w, `{"rate_limit":{"primary_window":{"used_percent":25}}}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	home := t.TempDir()
+	store := loadStore(t, home)
+	expired := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
+	if err := store.SetCredential("chatgpt", auth.Credential{
+		Type: "oauth", Access: "quota-stale-tok", Refresh: "ref-1", Expires: expired, AccountID: "acct-q",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(id string) (oauth.Provider, bool) {
+		p, ok := oauth.ProviderByID(id)
+		if id == "chatgpt" && ok {
+			p.TokenURL = srv.URL + "/token"
+		}
+		return p, ok
+	}
+	creds := newCredentials(store, config.ProductDalgona, nil, lookup)
+	defer creds.close()
+	creds.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{
+		Store:     store,
+		Refresh:   creds.refreshQuotaCredential,
+		Endpoints: map[string]string{"chatgpt": srv.URL + "/usage"},
+	})
+	snaps := creds.quotas.FetchAll(t.Context(), []string{"chatgpt"}, true)
+	if len(snaps) != 1 || snaps[0].Status != auth.QuotaStatusOK || refreshes.Load() != 1 {
+		t.Fatalf("snaps = %+v, refreshes=%d", snaps, refreshes.Load())
+	}
+	if seenQuotaAuth != "Bearer quota-fresh-tok" {
+		t.Fatalf("quota request auth = %q, want Bearer quota-fresh-tok", seenQuotaAuth)
 	}
 }
 

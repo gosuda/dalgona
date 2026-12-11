@@ -367,7 +367,7 @@ func (st *runState) superviseChildNode(ctx context.Context, work scheduledNode, 
 		Op:      "spawn",
 		ArgsSHA: script.ArgsSHA(quoteJSON(work.node.ID + "\n" + prompt)),
 	}
-	req := agent.TaskRequest{Prompt: prompt, Model: work.node.Role}
+	req := agent.TaskRequest{Prompt: prompt, Model: work.node.Role, EditStyle: work.node.EditStyle}
 	childID, err := superviseSpawn(ctx, st.fx, slot, req)
 	if err != nil {
 		return "", err

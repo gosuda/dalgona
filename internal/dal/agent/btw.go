@@ -42,7 +42,7 @@ func (t *Thread) prepareSideRequest(ctx context.Context, question string) (sideP
 	if err != nil {
 		return sidePrepared{}, err
 	}
-	settings := pathSettings(t.created, v.records)
+	settings := t.host.effectiveSettings(t.created, v.records, t.host.Config())
 	provider, modelID, err := model.ParseModelID(settings.Model)
 	if err != nil {
 		return sidePrepared{}, err
@@ -85,7 +85,7 @@ func (t *Thread) runSideRequest(ctx context.Context, provider string, req model.
 		SessionID: t.id,
 		Role:      "lead",
 		OnNotice: func(msg string) {
-			t.host.log.Info("agent: model fallback", "thread", t.id, "role", "lead", "notice", msg)
+			t.emitFallbackNotice("lead", msg)
 		},
 	})
 	stream, err := registry.Stream(btwCtx, provider, req)

@@ -554,6 +554,35 @@ func TestRuntime_entryModelAdvisorResolvesThroughConfiguredRoles(t *testing.T) {
 	}
 }
 
+func TestRuntime_threadAdvisorRoleOverrideWinsOverGlobalRoles(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) {
+		cfg.Model = "openai/gpt-6.1-sol"
+		cfg.Roles = config.RolesConfig{Advisor: "openai/gpt-6-luna", Slow: "openai/gpt-6-astra"}
+		cfg.Advisors = map[string]config.AdvisorSpec{config.DefaultAdvisorName: {
+			Model: "advisor", Review: config.AdvisorReviewAgentEnd, Interval: 1, Sync: config.AdvisorSyncOff, Enabled: true,
+		}}
+	})
+	h.model.models = []string{"gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna", "gpt-6-terra"}
+	thread, err := h.host.Start(t.Context(), agent.ThreadSpec{Cwd: h.cwd, Model: h.cfg.Model})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = thread.SetRole(t.Context(), agent.RoleOverride{Role: "advisor", Model: "openai/gpt-6-terra", Effort: "high", Operation: "op-adv"}); err != nil {
+		t.Fatalf("SetRole(advisor): %v", err)
+	}
+	rt, err := Attach(t.Context(), h.host, thread, h.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rt.Close() })
+	h.submit(thread, "review with thread override")
+	h.model.waitRequests(roleAdvisor, 1)
+	h.waitIdle(thread)
+	if got := h.model.request(roleAdvisor, 0)["model"]; got != "gpt-6-terra" {
+		t.Fatalf("advisor model = %v, want gpt-6-terra", got)
+	}
+}
+
 func effort(request map[string]any) string {
 	reasoning, _ := request["reasoning"].(map[string]any)
 	value, _ := reasoning["effort"].(string)

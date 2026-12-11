@@ -261,7 +261,7 @@ func (t *Thread) Settings() (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	return pathSettings(t.created, v.records), nil
+	return t.host.effectiveSettings(t.created, v.records, t.host.Config()), nil
 }
 
 func (t *Thread) currentTools() *toolset {
@@ -286,7 +286,7 @@ func (t *Thread) ensureTools(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = t.toolsFor(ctx, pathSettings(t.created, v.records).Model)
+	_, err = t.toolsFor(ctx, t.host.effectiveSettings(t.created, v.records, t.host.Config()).Model)
 	return err
 }
 

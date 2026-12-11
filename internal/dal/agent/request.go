@@ -315,7 +315,7 @@ func (w *worker) inferredEffort(prompt event.UserMessage, caps model.Model) stri
 func (w *worker) configuredEffort() string {
 	configured := string(w.settings.Effort)
 	if w.t.TopLevel() {
-		configured = cmp.Or(configured, string(w.t.host.Config().Reasoning))
+		configured = cmp.Or(configured, string(w.activeConfig().Reasoning))
 	}
 	if configured == string(config.ReasoningDefault) {
 		configured = ""
@@ -359,7 +359,7 @@ func (w *worker) stream(ctx context.Context, req model.Request, contextSeq uint6
 		SessionID: w.t.id,
 		Role:      role,
 		OnNotice: func(msg string) {
-			w.t.host.log.Info("agent: model fallback", "thread", w.t.id, "role", role, "notice", msg)
+			w.t.emitFallbackNotice(role, msg)
 		},
 	})
 	stream, err := w.openStream(streamCtx, provider, req, contextSeq)
@@ -595,23 +595,5 @@ func (h *Host) contextOverrides() map[string]int {
 }
 
 func (h *Host) ResolveRole(ctx context.Context, role, threadModel string) (string, error) {
-	role = cmp.Or(h.Config().Roles.Configured(role), role)
-	provider, _, err := model.ParseModelID(threadModel)
-	if err != nil {
-		return "", err
-	}
-	registry, err := h.cfg.Providers(nil)
-	if err != nil {
-		return "", err
-	}
-	models := h.providerModels(ctx, registry, provider)
-	offered := make([]string, 0, len(models))
-	for _, item := range models {
-		offered = append(offered, provider+"/"+item.ID)
-	}
-	resolved, message := model.ResolveRole(role, threadModel, offered)
-	if message != "" {
-		h.logOnce(message, message)
-	}
-	return resolved, nil
+	return h.ResolveRoleForThread(ctx, "", role, threadModel)
 }

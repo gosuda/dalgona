@@ -216,13 +216,15 @@ Anthropic streams MUST handle `content_block_start` events with type `fallback`.
 
 When switching to a different wire or model, the router MUST clamp requested effort to the target model's ceiling. Cross-wire projection MUST leave the caller's journal slice unmodified. It MUST strip foreign reasoning signatures and redacted thinking blocks when changing wire families. It MUST biject tool-call and tool-result ids onto `[a-zA-Z0-9_-]{1,64}` without collisions.
 
-The router MUST honor `cooldown-expiry` as the default revert mode and MAY disable revert with `never`. Fallback MUST NOT switch accounts, providers, or models after any stream delta emits. Post-delta failures MUST return terminal errors immediately and MUST NOT replay side effects.
+The router MUST honor `cooldown-expiry` as the default revert mode and MAY disable revert with `never`. `FallbackCircuitBreaker` MUST track open, half-open, and closed states per provider and report the remaining cooldown ETA. Fallback MUST NOT switch accounts, providers, or models after any stream delta emits. Post-delta failures MUST return terminal errors immediately and MUST NOT replay side effects.
 
 Tier 1 and Tier 2 fallback selection MUST enforce `usage_reserve_pct` (default `10`). Subagents and background roles MUST skip slots whose cached remaining quota is at or below the reserve slice. Interactive user turns MUST stay prioritized and MAY consume the reserve slice.
 
 ## Provider quota fetchers and spend ledger
 
-`internal/dal/auth` MUST provide non-blocking provider quota fetchers for built-in providers. The first twelve cover `anthropic`, `antigravity`, `cerebras`, `chatgpt`, `chutes`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `groq`, and `kimi`. The next twelve cover `minimax`, `mistral`, `moonshot`, `muse-code`, `nanogpt`, `openai`, `openrouter`, `synthetic`, `together`, `venice`, `xai`, and `zai`. Built-in Tier-2 fetchers also cover `opencode-go` and `commandcode`. The `qwen` and `openai` providers MUST classify quota as `localOnly` and MUST NOT scrape browser cookies or remote consoles.
+`internal/dal/auth` MUST provide 19 built-in model providers. The providers are `anthropic`, `antigravity`, `chatgpt`, `commandcode`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `kimi`, `minimax`, `moonshot`, `muse-code`, `openai`, `opencode-go`, `openrouter`, `qwen`, `xai`, `zai`. `login` MUST accept `--api-key -` for secret-safe stdin or TTY input and `--add` for multi-slot enrollment. `logout` MUST accept `--slot <n>` to remove one slot.
+
+`internal/dal/auth` MUST provide non-blocking provider quota fetchers for built-in providers. Each `/usage` row MUST use one of four kinds: `windows`, `balance`, `localOnly`, or `unavailable`. `/usage` MUST display zero raw token counts. The `qwen` and `openai` providers MUST classify quota as `localOnly` and MUST NOT scrape browser cookies or remote consoles.
 
 Each quota fetcher MUST cache snapshots for 60 seconds unless a caller requests a forced refresh. Concurrent callers for the same provider slot MUST share one upstream request. Batch reads MUST fan out concurrently and enforce a per-request timeout of at most 3 seconds. Quota requests MUST NOT follow redirects.
 

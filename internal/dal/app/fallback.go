@@ -7,24 +7,16 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/anthropic"
-	"github.com/gosuda/dalgona/dal/model/openai"
 	"github.com/gosuda/dalgona/internal/dal/agent"
-	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/dal/model/antigravity"
-	"github.com/gosuda/dalgona/internal/dal/model/chatgpt"
-	"github.com/gosuda/dalgona/internal/dal/model/copilot"
-	"github.com/gosuda/dalgona/internal/dal/model/cursor"
-	"github.com/gosuda/dalgona/internal/dal/model/devin"
+	"github.com/gosuda/dalgona/internal/dal/model/compat"
 	"github.com/gosuda/dalgona/internal/dal/model/fallback"
-	"github.com/gosuda/dalgona/internal/dal/model/google"
-	"github.com/gosuda/dalgona/internal/dal/model/zai"
 )
 
 type fallbackContextKey struct{}
@@ -132,14 +124,16 @@ func (p *fallbackProvider) Stream(ctx context.Context, req model.Request) (model
 	if cfg.UsageReservePct > 0 && p.creds != nil {
 		p.creds.triggerQuotaRefresh(cfg)
 	}
+	fctx := fallbackContextOf(ctx)
 	plan := p.buildPlan(ctx, cfg, req.Model)
 	if !p.needsRouter(ctx, cfg, plan) {
-		return p.Provider.Stream(ctx, req)
+		sessionCtx := compat.WithSessionID(ctx, cmp.Or(fctx.sessionID, p.id))
+		return p.Provider.Stream(sessionCtx, req)
 	}
 	router := p.creds.ensureRouter(cfg)
 	onNotice := p.onNotice
-	if ctxNotice := fallbackContextOf(ctx).onNotice; ctxNotice != nil {
-		onNotice = ctxNotice
+	if fctx.onNotice != nil {
+		onNotice = fctx.onNotice
 	}
 	out := model.NewEventStream(ctx, 32)
 	go p.executeStream(ctx, fallbackStream{router: router, plan: plan, req: req, onNotice: onNotice, out: out})
@@ -193,16 +187,48 @@ func (p *fallbackProvider) buildPlan(ctx context.Context, cfg config.Config, mod
 	primary := p.candidateFor(cfg, p.id, modelName)
 	role := cmp.Or(fctx.role, "default")
 	return fallback.Plan{
-		SessionID:     cmp.Or(fctx.sessionID, p.id),
-		Role:          role,
-		ReservePct:    &reserve,
-		Primary:       primary,
-		FallbackChain: p.presetFallbackCandidates(cfg, primary, role),
-		RevertPolicy:  fallback.RevertCooldownExpiry,
+		SessionID:           cmp.Or(fctx.sessionID, p.id),
+		Role:                role,
+		ReservePct:          &reserve,
+		Primary:             primary,
+		SameModelAlternates: p.sameModelAlternates(cfg, primary, role),
+		FallbackChain:       p.presetFallbackCandidates(cfg, primary, role),
+		AllowedProviders:    providerIDs(cfg),
+		RevertPolicy:        fallback.RevertCooldownExpiry,
 	}
 }
 
-func (p *fallbackProvider) presetFallbackCandidates(cfg config.Config, primary fallback.Candidate, role string) []fallback.Candidate {
+func (p *fallbackProvider) sameModelAlternates(cfg config.Config, primary fallback.Candidate, role string) []fallback.Candidate {
+	var out []fallback.Candidate
+	seen := map[string]bool{primary.Provider: true}
+	for _, selector := range p.roleFallbackSelectors(cfg, role) {
+		prov, mod, err := model.ParseModelID(selector)
+		if err != nil || mod != "*" || seen[prov] {
+			continue
+		}
+		seen[prov] = true
+		out = append(out, p.candidateFor(cfg, prov, primary.Model))
+	}
+	for _, alt := range authenticatedProvidersOf(p.creds.store) {
+		if seen[alt] {
+			continue
+		}
+		if altModel, ok := p.hostEquivalentModel(cfg, primary, alt); ok {
+			seen[alt] = true
+			out = append(out, p.candidateFor(cfg, alt, altModel))
+		}
+	}
+	return out
+}
+
+func (p *fallbackProvider) hostEquivalentModel(cfg config.Config, primary fallback.Candidate, altProvider string) (string, bool) {
+	if _, ok := cfg.Models[altProvider+"/"+primary.Model]; ok {
+		return primary.Model, true
+	}
+	return canonicalAlternateModel(primary.Provider, primary.Model, altProvider)
+}
+
+func (p *fallbackProvider) roleFallbackSelectors(cfg config.Config, role string) []string {
 	if cfg.Preset == "" {
 		return nil
 	}
@@ -210,11 +236,15 @@ func (p *fallbackProvider) presetFallbackCandidates(cfg config.Config, primary f
 	if !ok {
 		return nil
 	}
-	rawList := roleFallbacksFor(preset, role)
+	return roleFallbacksFor(preset, role)
+}
+
+func (p *fallbackProvider) presetFallbackCandidates(cfg config.Config, primary fallback.Candidate, role string) []fallback.Candidate {
+	rawList := p.roleFallbackSelectors(cfg, role)
 	var out []fallback.Candidate
 	for _, selector := range rawList {
 		prov, mod, err := model.ParseModelID(selector)
-		if err != nil || (prov == primary.Provider && mod == primary.Model) {
+		if err != nil || mod == "*" || (prov == primary.Provider && mod == primary.Model) {
 			continue
 		}
 		out = append(out, p.candidateFor(cfg, prov, mod))
@@ -256,18 +286,26 @@ func (p *fallbackProvider) candidateFor(cfg config.Config, providerID, modelName
 
 func defaultWireFor(providerID string) string {
 	switch providerID {
-	case "anthropic":
+	case "anthropic", "minimax", "zai":
 		return config.WireAnthropicMessages
 	case "openai", "chatgpt", "muse-code", "xai":
 		return config.WireOpenAIResponses
+	case "google", "antigravity":
+		return "google"
+	case "devin", "cursor":
+		return providerID
 	default:
 		return config.WireChatCompletions
 	}
 }
 
 func (p *fallbackProvider) openLeaseStream(ctx context.Context, target fallback.Candidate, lease pool.Lease, req model.Request) (model.Stream, error) {
-	provider := p.buildLeasedProviderWithRetry(target.Provider, lease, leaseRetryOptions(p.retry))
-	return provider.Stream(ctx, req)
+	provider, err := p.buildLeasedProviderWithRetry(target.Provider, lease, leaseRetryOptions(p.retry), fallbackContextOf(ctx).sessionID)
+	if err != nil {
+		return nil, err
+	}
+	sessionCtx := compat.WithSessionID(ctx, cmp.Or(fallbackContextOf(ctx).sessionID, p.id))
+	return provider.Stream(sessionCtx, req)
 }
 
 func leaseRetryOptions(base model.RetryOptions) model.RetryOptions {
@@ -317,76 +355,151 @@ func sleepRetryWait(ctx context.Context, delay time.Duration) error {
 	}
 }
 
-type leasedProviderSpec struct {
-	lease    pool.Lease
-	tokenFn  func(context.Context) (string, error)
-	retry    model.RetryOptions
-	windows  map[string]int
-	cacheDir string
-}
-
-type leasedProviderBuilder func(leasedProviderSpec) model.Provider
-
-var builtinLeasedBuilders = map[string]leasedProviderBuilder{
-	"openai": func(s leasedProviderSpec) model.Provider {
-		return openai.New(openai.Config{APIKey: s.tokenFn, Retry: s.retry, ContextWindows: s.windows})
-	},
-	"anthropic": func(s leasedProviderSpec) model.Provider {
-		if s.lease.Credential.Type == "oauth" && s.lease.Credential.Access != "" {
-			return anthropic.New(anthropic.Config{Token: s.tokenFn, Retry: s.retry, ContextWindows: s.windows})
-		}
-		return anthropic.New(anthropic.Config{APIKey: s.tokenFn, Retry: s.retry, ContextWindows: s.windows})
-	},
-	"google": func(s leasedProviderSpec) model.Provider {
-		return google.New(google.Config{APIKey: s.tokenFn, Retry: s.retry, ContextWindows: s.windows})
-	},
-	"muse-code": func(s leasedProviderSpec) model.Provider {
-		return openai.New(openai.Config{BaseURL: "https://api.meta.ai/v1", APIKey: s.tokenFn, DisableCustomTools: true, OmitToolChoice: true, Retry: s.retry, ContextWindows: s.windows})
-	},
-	"xai": func(s leasedProviderSpec) model.Provider {
-		return openai.New(openai.Config{BaseURL: "https://api.x.ai/v1", APIKey: s.tokenFn, OmitReasoningSummary: true, Retry: s.retry, ContextWindows: s.windows})
-	},
-	"zai": func(s leasedProviderSpec) model.Provider {
-		return zai.New(zai.Config{APIKey: s.tokenFn, Retry: s.retry, ContextWindows: s.windows})
-	},
-	"copilot": func(s leasedProviderSpec) model.Provider {
-		return copilot.New(copilot.Config{Token: s.tokenFn, Retry: s.retry, ContextWindows: s.windows})
-	},
-	"antigravity": func(s leasedProviderSpec) model.Provider {
-		return antigravity.New(antigravity.Config{Token: s.tokenFn, Retry: s.retry, ContextWindows: s.windows})
-	},
-	"cursor": func(s leasedProviderSpec) model.Provider {
-		return cursor.New(cursor.Config{Token: s.tokenFn, Retry: s.retry, ContextWindows: s.windows})
-	},
-	"devin": func(s leasedProviderSpec) model.Provider {
-		return devin.New(devin.Config{APIKey: s.tokenFn, Retry: s.retry, ContextWindows: s.windows})
-	},
-	"chatgpt": func(s leasedProviderSpec) model.Provider {
-		tok := oauth.Token{Access: s.lease.Bearer, Account: cmp.Or(s.lease.Credential.AccountID, s.lease.Credential.Account)}
-		return chatgpt.New(chatgpt.Config{
-			Token:          func(context.Context) (oauth.Token, error) { return tok, nil },
-			Retry:          s.retry,
-			ContextWindows: s.windows,
-			CacheDir:       s.cacheDir,
-		})
-	},
-}
-
-func (p *fallbackProvider) buildLeasedProviderWithRetry(providerID string, lease pool.Lease, retry model.RetryOptions) model.Provider {
+func (p *fallbackProvider) buildLeasedProviderWithRetry(providerID string, lease pool.Lease, retry model.RetryOptions, sessionID string) (model.Provider, error) {
 	cfg := p.currentConfig()
-	tokenFn := func(context.Context) (string, error) { return lease.Bearer, nil }
-	windows := contextWindows(cfg.Models)[providerID]
-	if spec, ok := cfg.Providers[providerID]; ok {
-		return buildDeclarativeProvider(spec, tokenFn, retry, windows)
+	return buildProvider(providerBuildSpec{
+		id:        providerID,
+		cfg:       cfg,
+		creds:     p.creds,
+		retry:     retry,
+		windows:   contextWindows(cfg.Models)[providerID],
+		cacheDir:  p.cacheDir,
+		sessionID: cmp.Or(sessionID, p.id),
+		lease:     &lease,
+	})
+}
+
+var vendorAliasMap = map[string]string{
+	"x-ai":       "xai",
+	"meta":       "muse-code",
+	"moonshotai": "moonshot",
+	"zai-org":    "zai",
+	"z-ai":       "zai",
+	"minimaxai":  "minimax",
+}
+
+func canonicalAlternateModel(primaryProvider, primaryModel, altProvider string) (string, bool) {
+	vendor, bare := splitCanonicalModel(primaryProvider, primaryModel)
+	if vendor == "" || bare == "" {
+		return "", false
 	}
-	if builder, ok := builtinLeasedBuilders[providerID]; ok {
-		return builder(leasedProviderSpec{
-			lease:    lease,
-			tokenFn:  tokenFn,
-			retry:    retry,
-			windows:  windows,
-			cacheDir: p.cacheDir,
-		})
+	if altProvider == vendor {
+		return bare, true
 	}
-	return openai.New(openai.Config{APIKey: tokenFn, Retry: retry, ContextWindows: windows})
+	return alternateHostModel(vendor, bare, altProvider)
+}
+
+func splitCanonicalModel(provider, modelID string) (string, string) {
+	if prefix, bare, ok := strings.Cut(modelID, "/"); ok {
+		norm := strings.ToLower(strings.TrimSpace(prefix))
+		if mapped, exists := vendorAliasMap[norm]; exists {
+			norm = mapped
+		}
+		return norm, bare
+	}
+	if inferred := inferVendorFromModel(modelID); inferred != "" {
+		return inferred, modelID
+	}
+	switch provider {
+	case "chatgpt":
+		return "openai", modelID
+	case "antigravity":
+		return "google", modelID
+	case "kimi":
+		return "moonshot", modelID
+	default:
+		return "", modelID
+	}
+}
+
+var modelVendorPrefixes = []struct {
+	prefix string
+	vendor string
+}{
+	{"claude-", "anthropic"},
+	{"gpt-", "openai"},
+	{"o1", "openai"},
+	{"o3", "openai"},
+	{"o4", "openai"},
+	{"codex-", "openai"},
+	{"gemini-", "google"},
+	{"grok-", "xai"},
+	{"deepseek-", "deepseek"},
+	{"muse-", "muse-code"},
+	{"glm-", "zai"},
+	{"minimax-", "minimax"},
+	{"qwen", "qwen"},
+	{"kimi-", "moonshot"},
+}
+
+func inferVendorFromModel(modelID string) string {
+	lower := strings.ToLower(strings.TrimSpace(modelID))
+	for _, entry := range modelVendorPrefixes {
+		if strings.HasPrefix(lower, entry.prefix) {
+			return entry.vendor
+		}
+	}
+	return ""
+}
+
+var (
+	openRouterPrefixes = map[string]string{
+		"openai":    "openai/",
+		"anthropic": "anthropic/",
+		"google":    "google/",
+		"deepseek":  "deepseek/",
+		"xai":       "x-ai/",
+	}
+	commandCodePrefixes = map[string]string{
+		"openai":    "",
+		"anthropic": "",
+		"deepseek":  "deepseek/",
+		"google":    "google/",
+		"xai":       "xai/",
+		"muse-code": "meta/",
+		"moonshot":  "moonshotai/",
+		"zai":       "zai-org/",
+		"minimax":   "minimaxai/",
+		"qwen":      "qwen/",
+	}
+	openCodeGoHosted = map[string]bool{
+		"kimi-k2.7-code":             true,
+		"deepseek-v4-pro":            true,
+		"deepseek-flash":             true,
+		"deepseek-v4-flash":          true,
+		"gemini-4-argon":             true,
+		"claude-haiku-5-5":           true,
+		"muse-spark-1.3-contributor": true,
+		"minimax-m3":                 true,
+		"grok-4.6":                   true,
+		"gpt-5.6-luna":               true,
+		"gpt-6-luna":                 true,
+	}
+	mirrorHostVendor = map[string]string{
+		"chatgpt":     "openai",
+		"antigravity": "google",
+	}
+)
+
+func alternateHostModel(vendor, bare, altProvider string) (string, bool) {
+	if wantVendor, ok := mirrorHostVendor[altProvider]; ok {
+		return bare, vendor == wantVendor
+	}
+	switch altProvider {
+	case "kimi":
+		return bare, vendor == "moonshot" && strings.EqualFold(bare, "kimi-k2.7-code")
+	case "openrouter":
+		prefix, ok := openRouterPrefixes[vendor]
+		return prefix + bare, ok
+	case "commandcode":
+		prefix, ok := commandCodePrefixes[vendor]
+		return prefix + bare, ok
+	case "opencode-go":
+		return bare, openCodeGoHosted[strings.ToLower(bare)]
+	case "copilot", "cursor":
+		_, ok := model.Capabilities(altProvider, bare)
+		return bare, ok
+	default:
+		return "", false
+	}
 }
