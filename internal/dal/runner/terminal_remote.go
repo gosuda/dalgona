@@ -76,10 +76,18 @@ func decodeTerminalLaunch(fields map[string]jsontext.Value) (TerminalLaunch, err
 		return TerminalLaunch{}, err
 	}
 	mode := SandboxMode(sandbox)
-	if shell == "" || (mode != SandboxWorkspaceWrite && mode != SandboxOff) {
+	if shell == "" || !validTerminalSandbox(mode) {
 		return TerminalLaunch{}, fmt.Errorf("runner: remote terminal reported shell %q under sandbox %q", shell, sandbox)
 	}
 	return TerminalLaunch{Shell: shell, Sandbox: mode}, nil
+}
+
+func validTerminalSandbox(mode SandboxMode) bool {
+	switch mode {
+	case SandboxWorkspaceWrite, SandboxReadOnly, SandboxOff:
+		return true
+	}
+	return false
 }
 
 func (t *remoteTerminal) Launch() TerminalLaunch { return t.launch }

@@ -5,19 +5,23 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
 type execPolicy struct {
-	boxChannel bool
-	floor      SandboxMode
+	floor SandboxMode
+	root  string
 }
+
+var errRootEscape = rpcStatusError{code: rpcInvalidParams, msg: "runner: path escapes exec-server root"}
 
 func trustedExecPolicy() execPolicy { return execPolicy{} }
 
@@ -74,10 +78,8 @@ func dispatchRPC(ctx context.Context, writer rpcWriter, local *Local, line []byt
 }
 
 func callMethod(ctx context.Context, local *Local, method string, params jsontext.Value, policy execPolicy) (jsontext.Value, error) {
-	if method == "process/start" && policy.boxChannel {
-		if err := checkSandboxFloor(params, policy.floor); err != nil {
-			return nil, err
-		}
+	if err := checkExecPolicy(method, params, policy); err != nil {
+		return nil, err
 	}
 	handler, ok := rpcMethods[method]
 	if !ok {
@@ -86,18 +88,258 @@ func callMethod(ctx context.Context, local *Local, method string, params jsontex
 	return handler(ctx, local, params)
 }
 
-func checkSandboxFloor(params jsontext.Value, floor SandboxMode) error {
-	if floor == SandboxOff {
+func sandboxModeRank(mode SandboxMode) (int, bool) {
+	switch mode {
+	case SandboxOff:
+		return 0, true
+	case SandboxWorkspaceWrite:
+		return 1, true
+	case SandboxReadOnly:
+		return 2, true
+	}
+	return 0, false
+}
+
+func meetsSandboxFloor(requested, floor SandboxMode) bool {
+	if floor == "" || floor == SandboxOff {
+		return true
+	}
+	reqRank, reqOK := sandboxModeRank(requested)
+	floorRank, floorOK := sandboxModeRank(floor)
+	return reqOK && floorOK && reqRank >= floorRank
+}
+
+var policyCheckers = map[string]func(jsontext.Value, execPolicy) error{
+	"process/start":    checkProcessStartPolicy,
+	"terminal/open":    checkTerminalOpenPolicy,
+	"fs/writeFile":     mutatingFSChecker(decodeWritePath),
+	"fs/rename":        checkRenamePolicy,
+	"fs/remove":        mutatingFSChecker(requirePath),
+	"fs/readFile":      readOnlyFSChecker(decodeReadFilePath),
+	"fs/getMetadata":   readOnlyFSChecker(requirePath),
+	"fs/readDirectory": readOnlyFSChecker(requirePath),
+	"workspace/open":   checkWorkspaceOpenPolicy,
+	"workspace/call":   checkWorkspaceCallPolicy,
+}
+
+func checkExecPolicy(method string, params jsontext.Value, policy execPolicy) error {
+	if check, ok := policyCheckers[method]; ok {
+		return check(params, policy)
+	}
+	return nil
+}
+
+func mutatingFSChecker(extract func(jsontext.Value) (string, error)) func(jsontext.Value, execPolicy) error {
+	return func(params jsontext.Value, policy execPolicy) error {
+		return checkMutatingFSPath(params, policy, extract)
+	}
+}
+
+func readOnlyFSChecker(extract func(jsontext.Value) (string, error)) func(jsontext.Value, execPolicy) error {
+	return func(params jsontext.Value, policy execPolicy) error {
+		return checkReadOnlyFSPath(params, policy, extract)
+	}
+}
+
+func checkWorkspaceOpenPolicy(params jsontext.Value, policy execPolicy) error {
+	if policy.root == "" {
+		return nil
+	}
+	var req workspaceOpenParams
+	if err := json.Unmarshal(params, &req); err != nil || req.Root == "" {
+		return errInvalidParams
+	}
+	return clampPathInsideRoot(policy.root, req.Root)
+}
+
+func checkWorkspaceCallPolicy(params jsontext.Value, policy execPolicy) error {
+	if policy.floor == "" && policy.root == "" {
+		return nil
+	}
+	var req WorkspaceRequest
+	if err := json.Unmarshal(params, &req); err != nil {
+		return errInvalidParams
+	}
+	if policy.floor == SandboxReadOnly && req.Op.mutates() {
+		return ErrSandboxDowngrade
+	}
+	if policy.root != "" && req.Token == "" {
+		return clampPathInsideRoot(policy.root, req.Root)
+	}
+	return nil
+}
+
+func checkProcessStartPolicy(params jsontext.Value, policy execPolicy) error {
+	if policy.floor == "" && policy.root == "" {
 		return nil
 	}
 	spec, err := decodeProcessSpec(params)
 	if err != nil {
 		return err
 	}
-	if spec.Sandbox.Mode == SandboxWorkspaceWrite {
+	if !meetsSandboxFloor(spec.Sandbox.Mode, policy.floor) {
+		return ErrSandboxDowngrade
+	}
+	return clampSpecPaths(policy.root, spec.Dir, spec.Sandbox.WritableRoots)
+}
+
+func checkTerminalOpenPolicy(params jsontext.Value, policy execPolicy) error {
+	if policy.floor == "" && policy.root == "" {
 		return nil
 	}
-	return ErrSandboxDowngrade
+	spec, err := decodeTerminalSpec(params)
+	if err != nil {
+		return err
+	}
+	if !meetsSandboxFloor(spec.Sandbox.Mode, policy.floor) {
+		return ErrSandboxDowngrade
+	}
+	return clampSpecPaths(policy.root, spec.Dir, spec.Sandbox.WritableRoots)
+}
+
+func clampSpecPaths(root, dir string, writableRoots []string) error {
+	if root == "" {
+		return nil
+	}
+	if dir != "" {
+		if err := clampPathInsideRoot(root, dir); err != nil {
+			return err
+		}
+	}
+	for _, entry := range writableRoots {
+		if err := clampPathInsideRoot(root, entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkMutatingFSPath(params jsontext.Value, policy execPolicy, extract func(jsontext.Value) (string, error)) error {
+	if policy.floor == SandboxReadOnly {
+		return ErrSandboxDowngrade
+	}
+	return checkReadOnlyFSPath(params, policy, extract)
+}
+
+func checkReadOnlyFSPath(params jsontext.Value, policy execPolicy, extract func(jsontext.Value) (string, error)) error {
+	if policy.root == "" {
+		return nil
+	}
+	path, err := extract(params)
+	if err != nil {
+		return err
+	}
+	return clampPathInsideRoot(policy.root, path)
+}
+
+func checkRenamePolicy(params jsontext.Value, policy execPolicy) error {
+	if policy.floor == SandboxReadOnly {
+		return ErrSandboxDowngrade
+	}
+	if policy.root == "" {
+		return nil
+	}
+	from, to, err := decodeRenameParams(params)
+	if err != nil {
+		return err
+	}
+	if err := clampPathInsideRoot(policy.root, from); err != nil {
+		return err
+	}
+	return clampPathInsideRoot(policy.root, to)
+}
+
+func decodeWritePath(params jsontext.Value) (string, error) {
+	write, err := decodeWriteFile(params)
+	if err != nil {
+		return "", err
+	}
+	return write.path, nil
+}
+
+func decodeReadFilePath(params jsontext.Value) (string, error) {
+	page, err := decodeReadFileParams(params)
+	if err != nil {
+		return "", err
+	}
+	return page.path, nil
+}
+
+func clampPathInsideRoot(rootDir, target string) error {
+	if strings.TrimSpace(target) == "" {
+		return errRootEscape
+	}
+	canonicalRoot, err := filepath.EvalSymlinks(rootDir)
+	if err != nil {
+		return errRootEscape
+	}
+	canonicalRoot = filepath.Clean(canonicalRoot)
+	rel, err := relativeToRoot(rootDir, canonicalRoot, target)
+	if err != nil {
+		return errRootEscape
+	}
+	root, err := os.OpenRoot(canonicalRoot)
+	if err != nil {
+		return errRootEscape
+	}
+	defer func() { _ = root.Close() }()
+	return verifyRootContainment(root, rel)
+}
+
+func relativeToRoot(rawRoot, canonicalRoot, target string) (string, error) {
+	if !filepath.IsAbs(target) {
+		rel := filepath.Clean(target)
+		if escapesRelative(rel) {
+			return "", errRootEscape
+		}
+		return rel, nil
+	}
+	cleaned := filepath.Clean(target)
+	if rel, err := filepath.Rel(canonicalRoot, cleaned); err == nil && !escapesRelative(rel) {
+		return rel, nil
+	}
+	rawClean := filepath.Clean(rawRoot)
+	if rawClean != canonicalRoot {
+		if rel, err := filepath.Rel(rawClean, cleaned); err == nil && !escapesRelative(rel) {
+			return rel, nil
+		}
+	}
+	return "", errRootEscape
+}
+
+func escapesRelative(rel string) bool {
+	return rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func verifyRootContainment(root *os.Root, rel string) error {
+	if rel == "." {
+		return nil
+	}
+	cur := rel
+	for {
+		info, err := root.Lstat(cur)
+		if err == nil {
+			return verifyRootLeaf(root, cur, info)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return errRootEscape
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur || parent == "." {
+			return nil
+		}
+		cur = parent
+	}
+}
+
+func verifyRootLeaf(root *os.Root, rel string, info fs.FileInfo) error {
+	if info.Mode()&os.ModeSymlink == 0 {
+		return nil
+	}
+	if _, err := root.Stat(rel); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errRootEscape
+	}
+	return nil
 }
 
 func rpcStatus(err error) (int, string) {

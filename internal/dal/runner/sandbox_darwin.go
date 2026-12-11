@@ -3,6 +3,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,60 +12,71 @@ import (
 
 const sandboxExec = "/usr/bin/sandbox-exec"
 
-func UnavailableCause() string {
+func detectHostCapabilities() Capabilities {
+	outer, outerReason := DetectOuterSandbox()
 	info, err := os.Stat(sandboxExec)
 	if err != nil || info.IsDir() || info.Mode()&0o111 == 0 {
-		return "/usr/bin/sandbox-exec is missing"
+		return Capabilities{
+			Backend:            "seatbelt",
+			Available:          false,
+			UnavailableCause:   "/usr/bin/sandbox-exec is missing",
+			NetworkEnforcement: "none",
+			OuterSandbox:       outer,
+			OuterSandboxReason: outerReason,
+			Detail:             "/usr/bin/sandbox-exec is missing",
+		}
 	}
-	return ""
+	return Capabilities{
+		Backend:            "seatbelt",
+		Available:          true,
+		Modes:              []SandboxMode{SandboxWorkspaceWrite, SandboxReadOnly, SandboxOff},
+		NetworkEnforcement: "full",
+		NetworkDetail:      "Seatbelt (deny network*)",
+		SocketIsolation:    "seatbelt-unix-socket",
+		OuterSandbox:       outer,
+		OuterSandboxReason: outerReason,
+		Detail:             sandboxExec,
+	}
 }
 
-func configureSandbox(cmd *exec.Cmd, dir string, sandbox Sandbox) error {
-	if sandbox.Mode != SandboxWorkspaceWrite || UnavailableCause() != "" {
+func configureSandbox(cmd *exec.Cmd, _ string, sandbox Sandbox) error {
+	switch sandbox.Mode {
+	case SandboxOff:
 		return nil
+	case SandboxReadOnly, SandboxWorkspaceWrite:
+		return wrapSeatbelt(cmd, sandbox)
 	}
-	roots, err := resolveRoots(sandbox.WritableRoots)
+	return fmt.Errorf("unsupported macOS sandbox mode %q", sandbox.Mode)
+}
+
+func wrapSeatbelt(cmd *exec.Cmd, sandbox Sandbox) error {
+	network, err := normalizeNetworkMode(sandbox.Network)
 	if err != nil {
 		return err
+	}
+	if !HostCapabilities().Available {
+		if network == NetworkDeny {
+			return errors.New("network deny requires Seatbelt")
+		}
+		return nil
 	}
 	denied, err := deniedSocketSpellings(sandbox.DeniedSockets, filepath.EvalSymlinks)
 	if err != nil {
 		return err
 	}
-	args := []string{sandboxExec, "-p", seatbeltProfile(roots, denied), "--"}
+	profile, err := buildSeatbeltProfile(sandbox, denied)
+	if err != nil {
+		return err
+	}
+	args := []string{sandboxExec, "-p", profile, "--"}
 	args = append(args, cmd.Args...)
 	cmd.Path = sandboxExec
 	cmd.Args = args
 	return nil
 }
 
-func execSandboxed(dir string, argv []string) error {
+func execSandboxed(_ string, _ []string) error {
 	return fmt.Errorf("runner: unexpected nested shim on macOS")
-}
-
-func resolveRoots(input []string) ([]string, error) {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return nil, fmt.Errorf("resolve user cache: %w", err)
-	}
-	if err := os.MkdirAll(cache, 0o700); err != nil {
-		return nil, fmt.Errorf("create user cache: %w", err)
-	}
-	paths := make([]string, 0, len(input)+2)
-	paths = append(paths, input...)
-	paths = append(paths, os.TempDir(), cache)
-	roots := make([]string, 0, len(paths))
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return nil, fmt.Errorf("resolve writable root %s: %w", path, err)
-		}
-		roots = append(roots, resolved)
-	}
-	return roots, nil
 }
 
 func syncFilesystem(string) error { return nil }

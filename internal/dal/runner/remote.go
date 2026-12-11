@@ -7,11 +7,13 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -27,6 +29,7 @@ type Remote struct {
 	done       chan struct{}
 	readerDone chan struct{}
 	shutdown   func()
+	caps       Capabilities
 }
 
 type rpcResult struct {
@@ -59,7 +62,7 @@ func NewRemote(ctx context.Context, boxID string, conn io.ReadWriteCloser) (*Rem
 	}
 	remote.shutdown = sync.OnceFunc(remote.stop)
 	go remote.readLoop()
-	version, err := remote.initialize(ctx)
+	version, caps, err := remote.initialize(ctx)
 	if err != nil {
 		_ = remote.Close()
 		return nil, err
@@ -69,7 +72,14 @@ func NewRemote(ctx context.Context, boxID string, conn io.ReadWriteCloser) (*Rem
 		_ = remote.Close()
 		return nil, versionMismatch(boxID, version, local)
 	}
+	remote.caps = caps
 	return remote, nil
+}
+
+func (r *Remote) Capabilities() Capabilities {
+	caps := r.caps
+	caps.Modes = slices.Clone(caps.Modes)
+	return caps
 }
 
 func versionMismatch(boxID, remoteVersion, localVersion string) error {
@@ -84,16 +94,16 @@ func binaryVersion() string {
 	return info.Main.Version
 }
 
-func (r *Remote) initialize(ctx context.Context) (string, error) {
+func (r *Remote) initialize(ctx context.Context) (string, Capabilities, error) {
 	params, err := encodeClientName()
 	if err != nil {
-		return "", err
+		return "", Capabilities{}, err
 	}
 	result, err := r.call(ctx, "initialize", params)
 	if err != nil {
-		return "", err
+		return "", Capabilities{}, err
 	}
-	return executorVersion(result)
+	return decodeInitializeResult(result)
 }
 
 func encodeClientName() (jsontext.Value, error) {
@@ -111,20 +121,30 @@ func encodeClientName() (jsontext.Value, error) {
 	return buf.Bytes(), nil
 }
 
-func executorVersion(raw jsontext.Value) (string, error) {
+func decodeInitializeResult(raw jsontext.Value) (string, Capabilities, error) {
 	fields, err := objectFields(raw)
 	if err != nil {
-		return "", err
+		return "", Capabilities{}, err
 	}
 	info, ok := fields["environmentInfo"]
 	if !ok {
-		return "", errors.New("runner: missing executor version")
+		return "", Capabilities{}, errors.New("runner: missing executor version")
 	}
 	nested, err := objectFields(info)
 	if err != nil {
-		return "", err
+		return "", Capabilities{}, err
 	}
-	return fieldString(nested, "executorVersion")
+	version, err := fieldString(nested, "executorVersion")
+	if err != nil {
+		return "", Capabilities{}, err
+	}
+	var caps Capabilities
+	if rawCaps, hasCaps := fields["capabilities"]; hasCaps && rawCaps.Kind() != jsontext.KindNull {
+		if err := json.Unmarshal(rawCaps, &caps); err != nil {
+			return "", Capabilities{}, fmt.Errorf("runner: decode capabilities: %w", err)
+		}
+	}
+	return version, caps, nil
 }
 
 var ErrResolvedEnvironment = errors.New("runner: remote start: environment resolved on another host")

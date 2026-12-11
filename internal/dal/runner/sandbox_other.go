@@ -3,16 +3,44 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"runtime"
 )
 
-func UnavailableCause() string { return runtime.GOOS + " has no harness sandbox" }
+func detectHostCapabilities() Capabilities {
+	outer, outerReason := DetectOuterSandbox()
+	cause := runtime.GOOS + " has no harness sandbox"
+	return Capabilities{
+		Backend:            "none",
+		Available:          false,
+		UnavailableCause:   cause,
+		NetworkEnforcement: "none",
+		OuterSandbox:       outer,
+		OuterSandboxReason: outerReason,
+		Detail:             cause,
+	}
+}
 
-func configureSandbox(cmd *exec.Cmd, dir string, sandbox Sandbox) error { return nil }
+func configureSandbox(_ *exec.Cmd, _ string, sandbox Sandbox) error {
+	switch sandbox.Mode {
+	case SandboxOff:
+		return nil
+	case SandboxReadOnly, SandboxWorkspaceWrite:
+		network, err := normalizeNetworkMode(sandbox.Network)
+		if err != nil {
+			return err
+		}
+		if network == NetworkDeny {
+			return errors.New(runtime.GOOS + " has no network sandbox")
+		}
+		return nil
+	}
+	return fmt.Errorf("unsupported sandbox mode %q", sandbox.Mode)
+}
 
-func execSandboxed(dir string, argv []string) error {
+func execSandboxed(_ string, _ []string) error {
 	return fmt.Errorf("runner: nested sandbox exec is unsupported")
 }
 

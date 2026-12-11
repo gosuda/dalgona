@@ -7,24 +7,85 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
+	"strconv"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
 	landsyscall "github.com/landlock-lsm/go-landlock/landlock/syscall"
 	"golang.org/x/sys/unix"
 )
 
-func UnavailableCause() string {
-	version, err := landsyscall.LandlockGetABIVersion()
-	if err == nil && version > 0 {
-		return ""
+func detectHostCapabilities() Capabilities {
+	outer, outerReason := DetectOuterSandbox()
+	abi, err := landsyscall.LandlockGetABIVersion()
+	if err != nil || abi <= 0 {
+		return Capabilities{
+			Backend:            "landlock",
+			Available:          false,
+			UnavailableCause:   "Landlock is not available on this kernel",
+			NetworkEnforcement: "none",
+			SocketIsolation:    "peer-pid-registry",
+			OuterSandbox:       outer,
+			OuterSandboxReason: outerReason,
+			Detail:             "Landlock ABI unavailable",
+		}
 	}
-	return "Landlock is not available on this kernel"
+	netEnforcement, netDetail := landlockNetworkCapability(abi)
+	socketIsolation := "peer-pid-registry"
+	if abi >= 6 {
+		socketIsolation = "landlock-scoped+peer-pid-registry"
+	}
+	return Capabilities{
+		Backend:            "landlock",
+		Available:          true,
+		Modes:              []SandboxMode{SandboxWorkspaceWrite, SandboxReadOnly, SandboxOff},
+		NetworkEnforcement: netEnforcement,
+		NetworkDetail:      netDetail,
+		SocketIsolation:    socketIsolation,
+		OuterSandbox:       outer,
+		OuterSandboxReason: outerReason,
+		Detail:             "Landlock ABI v" + strconv.Itoa(abi),
+	}
+}
+
+func landlockNetworkCapability(abi int) (string, string) {
+	v := strconv.Itoa(abi)
+	if abi >= 10 {
+		return "full", "Landlock ABI v" + v + " denies TCP and UDP (MPTCP not covered)"
+	}
+	if abi >= 4 {
+		return "tcp-only", "Landlock ABI v" + v + " denies TCP only (UDP requires ABI v10+; MPTCP not covered)"
+	}
+	return "none", "Landlock ABI v" + v + " does not enforce network rules (requires ABI v4+)"
 }
 
 func configureSandbox(cmd *exec.Cmd, dir string, sandbox Sandbox) error {
-	if sandbox.Mode != SandboxWorkspaceWrite || UnavailableCause() != "" {
+	switch sandbox.Mode {
+	case SandboxOff:
 		return nil
+	case SandboxReadOnly, SandboxWorkspaceWrite:
+		return wrapLinuxShim(cmd, dir, sandbox)
+	}
+	return fmt.Errorf("unsupported Linux sandbox mode %q", sandbox.Mode)
+}
+
+func wrapLinuxShim(cmd *exec.Cmd, dir string, sandbox Sandbox) error {
+	network, err := normalizeNetworkMode(sandbox.Network)
+	if err != nil {
+		return err
+	}
+	if !HostCapabilities().Available {
+		if network == NetworkDeny {
+			return errors.New("network deny requires Landlock")
+		}
+		return nil
+	}
+	rootsJSON, err := encodeRoots(sandbox.WritableRoots)
+	if err != nil {
+		return err
+	}
+	deniedJSON, err := encodeRoots(sandbox.DeniedSockets)
+	if err != nil {
+		return err
 	}
 	self, err := selfExe()
 	if err != nil {
@@ -35,15 +96,23 @@ func configureSandbox(cmd *exec.Cmd, dir string, sandbox Sandbox) error {
 	cmd.Path = self
 	cmd.Args = args
 	cmd.Env = append(cmd.Env,
-		"DALGONA_SANDBOX_MODE="+string(sandbox.Mode),
-		"DALGONA_SANDBOX_ROOTS="+encodeRoots(sandbox.WritableRoots),
+		sandboxModeEnvironment+"="+string(sandbox.Mode),
+		sandboxNetworkEnvironment+"="+string(network),
+		sandboxProfileEnvironment+"="+string(sandbox.Profile),
+		sandboxRootsEnvironment+"="+rootsJSON,
+		sandboxDeniedEnvironment+"="+deniedJSON,
+		sandboxCacheEnvironment+"="+sandbox.CacheDir,
 		shimExecEnvironment+"=1",
 	)
 	return nil
 }
 
-func execSandboxed(dir string, argv []string) error {
-	if err := applySandbox(currentSandbox()); err != nil {
+func execSandboxed(_ string, argv []string) error {
+	sandbox, err := currentSandbox()
+	if err != nil {
+		return fmt.Errorf("read sandbox policy: %w", err)
+	}
+	if err := applySandbox(sandbox); err != nil {
 		return fmt.Errorf("apply sandbox: %w", err)
 	}
 	env := commandEnvironment(os.Environ())
@@ -54,42 +123,119 @@ func execSandboxed(dir string, argv []string) error {
 }
 
 func applySandbox(sandbox Sandbox) error {
-	if sandbox.Mode != SandboxWorkspaceWrite || UnavailableCause() != "" {
+	network, active, err := validateLinuxSandbox(sandbox)
+	if err != nil || !active {
+		return err
+	}
+	abi, err := landsyscall.LandlockGetABIVersion()
+	if err != nil || abi <= 0 {
+		if network == NetworkDeny {
+			return errors.New("network deny requires Landlock ABI v4+")
+		}
 		return nil
 	}
-	roots, err := resolveRoots(sandbox.WritableRoots)
+	cfg, err := buildLandlockConfig(abi, network)
 	if err != nil {
 		return err
 	}
-	if err := landlock.V3.BestEffort().RestrictPaths(landlock.RODirs("/"), landlock.RWDirs(roots...), landlock.RWDirs("/dev")); err != nil {
-		return fmt.Errorf("restrict paths: %w", err)
+	rules := buildLandlockRules(abi, sandbox)
+	if restrictErr := cfg.Restrict(rules...); restrictErr != nil {
+		return fmt.Errorf("restrict landlock: %w", restrictErr)
 	}
 	return nil
 }
 
-func resolveRoots(input []string) ([]string, error) {
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return nil, fmt.Errorf("resolve user cache: %w", err)
-	}
-	if err := os.MkdirAll(cache, 0o700); err != nil {
-		return nil, fmt.Errorf("create user cache: %w", err)
-	}
-	paths := make([]string, 0, len(input)+2)
-	paths = append(paths, input...)
-	paths = append(paths, os.TempDir(), cache)
-	roots := make([]string, 0, len(paths))
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-		resolved, err := filepath.EvalSymlinks(path)
+func validateLinuxSandbox(sandbox Sandbox) (NetworkMode, bool, error) {
+	switch sandbox.Mode {
+	case SandboxOff:
+		return NetworkAllow, false, nil
+	case SandboxReadOnly:
+		network, err := normalizeNetworkMode(sandbox.Network)
+		return network, err == nil, err
+	case SandboxWorkspaceWrite:
+		network, err := normalizeNetworkMode(sandbox.Network)
 		if err != nil {
-			return nil, fmt.Errorf("resolve writable root %s: %w", path, err)
+			return "", false, err
 		}
-		roots = append(roots, resolved)
+		if rootErr := validateCanonicalRoots(sandbox.WritableRoots); rootErr != nil {
+			return "", false, rootErr
+		}
+		return network, true, nil
 	}
-	return roots, nil
+	return "", false, fmt.Errorf("unsupported Linux sandbox mode %q", sandbox.Mode)
+}
+
+func buildLandlockConfig(abi int, network NetworkMode) (landlock.Config, error) {
+	cfg := landlock.Config{HandledAccessFS: landlockAccessFS(abi)}
+	if abi >= 6 {
+		cfg.Scoped = landlock.V6.Scoped
+	}
+	netMask, err := landlockAccessNet(abi, network)
+	if err != nil {
+		return landlock.Config{}, err
+	}
+	cfg.HandledAccessNet = netMask
+	return cfg, nil
+}
+
+func landlockAccessFS(abi int) landlock.AccessFSSet {
+	switch {
+	case abi >= 5:
+		return landlock.V5.HandledAccessFS
+	case abi >= 3:
+		return landlock.V3.HandledAccessFS
+	case abi == 2:
+		return landlock.V2.HandledAccessFS
+	default:
+		return landlock.V1.HandledAccessFS
+	}
+}
+
+func landlockAccessNet(abi int, network NetworkMode) (landlock.AccessNetSet, error) {
+	switch network {
+	case NetworkAllow:
+		return 0, nil
+	case NetworkDeny:
+		if abi < 4 {
+			return 0, fmt.Errorf("network deny requires Landlock ABI v4+ (kernel supports v%d)", abi)
+		}
+		if abi >= 10 {
+			return landlock.V10.HandledAccessNet, nil
+		}
+		return landlock.V4.HandledAccessNet, nil
+	}
+	return 0, fmt.Errorf("unsupported network mode %q", network)
+}
+
+func buildLandlockRules(abi int, sandbox Sandbox) []landlock.Rule {
+	rules := make([]landlock.Rule, 0, 6)
+	rules = append(rules,
+		landlock.RODirs("/"),
+		landlock.RWFiles("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom").IgnoreIfMissing(),
+	)
+	ttyFiles := landlock.RWFiles("/dev/tty", "/dev/ptmx").IgnoreIfMissing()
+	ptsDir := landlock.RWDirs("/dev/pts").IgnoreIfMissing()
+	if abi >= 5 {
+		ttyFiles = ttyFiles.WithIoctlDev()
+		ptsDir = ptsDir.WithIoctlDev()
+	}
+	rules = append(rules, ttyFiles, ptsDir)
+	if sandbox.Mode != SandboxWorkspaceWrite {
+		return rules
+	}
+	shmDir := landlock.RWDirs("/dev/shm").IgnoreIfMissing()
+	if abi >= 2 {
+		shmDir = shmDir.WithRefer()
+	}
+	rules = append(rules, shmDir)
+	if len(sandbox.WritableRoots) > 0 {
+		rw := landlock.RWDirs(sandbox.WritableRoots...)
+		if abi >= 2 {
+			rw = rw.WithRefer()
+		}
+		rules = append(rules, rw)
+	}
+	return rules
 }
 
 func syncFilesystem(path string) error {

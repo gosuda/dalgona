@@ -46,7 +46,7 @@ func verifyDialedPeer(conn net.Conn) error {
 	return checkUID(got, os.Getuid())
 }
 
-func VerifyAcceptedPeer(conn net.Conn, daemonMarked bool) error {
+func VerifyAcceptedPeer(conn net.Conn, daemonMarked bool, confined ...ConfinedPIDCheck) error {
 	uc, ok := conn.(*net.UnixConn)
 	if !ok {
 		return errors.New("daemon: peer requires unix connection")
@@ -55,6 +55,7 @@ func VerifyAcceptedPeer(conn net.Conn, daemonMarked bool) error {
 	if rawErr != nil {
 		return rawErr
 	}
+	confinedCheck := resolveConfinedCheck(confined)
 	var result error
 	if ctlErr := raw.Control(func(fd uintptr) {
 		uid, pid, credErr := peerCredsFromFD(int(fd))
@@ -66,11 +67,40 @@ func VerifyAcceptedPeer(conn net.Conn, daemonMarked bool) error {
 			result = idErr
 			return
 		}
-		result = checkPeerSandbox(int(fd), pid, daemonMarked)
+		result = checkPeerSandbox(int(fd), pid, daemonMarked, confinedCheck)
 	}); ctlErr != nil {
 		return ctlErr
 	}
 	return result
+}
+
+func resolveConfinedCheck(checks []ConfinedPIDCheck) ConfinedPIDCheck {
+	var first ConfinedPIDCheck
+	for i, fn := range checks {
+		if fn == nil {
+			continue
+		}
+		if first == nil {
+			first = fn
+			continue
+		}
+		return joinConfinedChecks(first, checks[i:])
+	}
+	return first
+}
+
+func joinConfinedChecks(first ConfinedPIDCheck, rest []ConfinedPIDCheck) ConfinedPIDCheck {
+	return func(pid int) bool {
+		if first(pid) {
+			return true
+		}
+		for _, fn := range rest {
+			if fn != nil && fn(pid) {
+				return true
+			}
+		}
+		return false
+	}
 }
 
 func VerifyHome(home string) error {

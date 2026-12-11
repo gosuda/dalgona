@@ -6,12 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/iotest"
@@ -24,6 +26,10 @@ import (
 const probeSockName = "dalgona.sock"
 
 func serveGuarded(sock string, refused chan<- error, served *atomic.Int32) (net.Listener, error) {
+	return serveGuardedPolicy(sock, false, nil, refused, served)
+}
+
+func serveGuardedPolicy(sock string, daemonMarked bool, confined ConfinedPIDCheck, refused chan<- error, served *atomic.Int32) (net.Listener, error) {
 	listener, err := net.Listen("unix", sock)
 	if err != nil {
 		return nil, err
@@ -34,7 +40,7 @@ func serveGuarded(sock string, refused chan<- error, served *atomic.Int32) (net.
 			if err != nil {
 				return
 			}
-			if perr := VerifyAcceptedPeer(conn, false); perr != nil {
+			if perr := VerifyAcceptedPeer(conn, daemonMarked, confined); perr != nil {
 				select {
 				case refused <- perr:
 				default:
@@ -239,6 +245,12 @@ func dispatchDialProbe() (bool, int) {
 	if len(os.Args) > 1 && os.Args[1] == "__shim" {
 		return true, runner.ShimMain(os.Args[2:])
 	}
+	if os.Getenv("DALGONA_TEST_HOLD_SOCK") != "" {
+		return true, runHoldSockProbe()
+	}
+	if os.Getenv("DALGONA_TEST_SPAWN_DIAL") != "" {
+		return true, runSpawnDialProbe()
+	}
 	if os.Getenv("DALGONA_TEST_DIAL") == "" {
 		return false, 0
 	}
@@ -246,6 +258,39 @@ func dispatchDialProbe() (bool, int) {
 		return true, runNNPProbe()
 	}
 	return true, runFileProbe()
+}
+
+func runSpawnDialProbe() int {
+	exe, err := os.Executable()
+	if err != nil {
+		return 2
+	}
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), "DALGONA_TEST_SPAWN_DIAL=", "DALGONA_TEST_DIAL=1")
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if runErr := cmd.Run(); runErr != nil {
+		if exitErr, ok := errors.AsType[*exec.ExitError](runErr); ok {
+			return exitErr.ExitCode()
+		}
+		return 2
+	}
+	return 0
+}
+
+func runHoldSockProbe() int {
+	sock, err := probeSockFromCwd()
+	if err != nil {
+		return 2
+	}
+	conn, dialErr := dialPeer(sock)
+	if dialErr != nil {
+		return 3
+	}
+	defer func() { _ = conn.Close() }()
+	var buf [1]byte
+	_, _ = conn.Read(buf[:])
+	return 0
 }
 
 func runNNPProbe() int {
@@ -391,5 +436,123 @@ func TestSandboxedClientAfterDataEOFRemainsEOF(t *testing.T) {
 	_ = conn.Close()
 	if serveErr := <-served; serveErr != nil {
 		t.Fatalf("server: %v", serveErr)
+	}
+}
+
+func startGuardedPolicy(t *testing.T, daemonMarked bool, confined ConfinedPIDCheck) (string, chan error, *atomic.Int32) {
+	t.Helper()
+	sock := probeRendezvous(t)
+	refused := make(chan error, 4)
+	var served atomic.Int32
+	listener, err := serveGuardedPolicy(sock, daemonMarked, confined, refused, &served)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	return sock, refused, &served
+}
+
+func TestConfinedDaemonRefusesConfinedDescendantPeer(t *testing.T) {
+	selfPID := os.Getpid()
+	cases := []struct {
+		name        string
+		confinedPID int
+		env         []string
+		wantCode    int
+		wantServed  int32
+	}{
+		{
+			name:        "marked parent refuses nnp child",
+			confinedPID: selfPID,
+			env:         []string{"DALGONA_TEST_DIAL=1", "DALGONA_TEST_NNP=1"},
+			wantCode:    4,
+			wantServed:  0,
+		},
+		{
+			name:        "marked grandparent refuses nnp grandchild",
+			confinedPID: selfPID,
+			env:         []string{"DALGONA_TEST_SPAWN_DIAL=1", "DALGONA_TEST_NNP=1"},
+			wantCode:    4,
+			wantServed:  0,
+		},
+		{
+			name:        "unmarked parent accepts nnp child when daemon marked",
+			confinedPID: math.MaxInt32,
+			env:         []string{"DALGONA_TEST_DIAL=1", "DALGONA_TEST_NNP=1"},
+			wantCode:    0,
+			wantServed:  1,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			sock, refused, served := startGuardedPolicy(t, true, func(pid int) bool { return pid == tc.confinedPID })
+			cmd := childWithEnv(t, tc.env...)
+			cmd.Dir = filepath.Dir(sock)
+			code, out := childExitCode(t, cmd)
+			if code != tc.wantCode {
+				t.Fatalf("child exit = %d, want %d: %s", code, tc.wantCode, out)
+			}
+			if tc.wantServed == 0 {
+				awaitSandboxedRefusal(t, refused)
+			} else {
+				assertNoRefusal(t, refused)
+			}
+			if got := served.Load(); got != tc.wantServed {
+				t.Fatalf("served = %d, want %d", got, tc.wantServed)
+			}
+		})
+	}
+}
+
+func TestConfinedAncestryWalkDetectsDeadPeerViaPidfd(t *testing.T) {
+	pair, err := unix.Socketpair(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidfd, pidfdErr := unix.GetsockoptInt(pair[0], unix.SOL_SOCKET, unix.SO_PEERPIDFD)
+	_, _ = unix.Close(pair[0]), unix.Close(pair[1])
+	if errors.Is(pidfdErr, unix.ENOPROTOOPT) {
+		t.Skip("kernel lacks SO_PEERPIDFD")
+	}
+	if pidfdErr != nil {
+		t.Fatal(pidfdErr)
+	}
+	_ = unix.Close(pidfd)
+
+	sock := probeRendezvous(t)
+	listener, listenErr := net.Listen("unix", sock)
+	if listenErr != nil {
+		t.Fatal(listenErr)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	cmd := childWithEnv(t, "DALGONA_TEST_HOLD_SOCK=1")
+	cmd.Dir = filepath.Dir(sock)
+	if startErr := cmd.Start(); startErr != nil {
+		t.Fatal(startErr)
+	}
+	var waitOnce sync.Once
+	killAndReap := func() {
+		waitOnce.Do(func() {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		})
+	}
+	t.Cleanup(killAndReap)
+
+	conn, acceptErr := listener.Accept()
+	if acceptErr != nil {
+		t.Fatal(acceptErr)
+	}
+	defer func() { _ = conn.Close() }()
+
+	selfPID := os.Getpid()
+	verr := VerifyAcceptedPeer(conn, true, func(pid int) bool {
+		if pid == selfPID {
+			killAndReap()
+		}
+		return false
+	})
+	if !errors.Is(verr, unix.ESRCH) {
+		t.Fatalf("verify dead peer = %v, want ESRCH", verr)
 	}
 }

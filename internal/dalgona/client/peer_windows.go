@@ -8,7 +8,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth"
 )
 
-func VerifyAcceptedPeer(net.Conn, bool) error {
+func VerifyAcceptedPeer(net.Conn, bool, ...ConfinedPIDCheck) error {
 	return nil
 }
 
@@ -26,6 +26,6 @@ func verifySocket(string) error {
 
 func DaemonMarked() bool { return false }
 
-func LogConfinedDaemon(bool) {}
+func LogConfinedDaemon(bool, ...ConfinedPIDCheck) {}
 
 func annotateSandboxedClient(conn net.Conn) net.Conn { return conn }

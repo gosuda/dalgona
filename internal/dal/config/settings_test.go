@@ -43,6 +43,24 @@ func TestInteractiveSettingsDefaultsAndValidation(t *testing.T) {
 	requireLoadFailure(t, "verbosity = \"loud\"\n", "verbosity must be one of low, medium, high")
 	requireLoadFailure(t, "status_hide = [\"model\"]\n", "status_hide: model cannot be hidden")
 	requireLoadFailure(t, "status_hide = [\"nope\"]\n", "status_hide: unsupported item nope")
+
+	wantKeys := []string{
+		"approval", "verbosity", "theme", "icons", "status_hide", "edit_review.enabled", "notifications",
+		"sandbox.mode", "sandbox.writable_roots", "sandbox.network", "sandbox.on_unavailable",
+	}
+	gotKeys := make([]string, 0, len(config.InteractiveSettings))
+	for _, spec := range config.InteractiveSettings {
+		gotKeys = append(gotKeys, spec.Key)
+		if spec.Options == nil {
+			t.Fatalf("InteractiveSettings[%q].Options is nil, want non-nil slice", spec.Key)
+		}
+	}
+	if !slices.Equal(gotKeys, wantKeys) {
+		t.Fatalf("InteractiveSettings keys = %v, want %v", gotKeys, wantKeys)
+	}
+	if got := cfg.Setting("sandbox.writable_roots"); !slices.Equal(got.([]string), []string{}) || got.([]string) == nil {
+		t.Fatalf("Setting(sandbox.writable_roots) = %#v, want non-nil empty slice", got)
+	}
 }
 
 func TestStatusHideAcceptsCost(t *testing.T) {

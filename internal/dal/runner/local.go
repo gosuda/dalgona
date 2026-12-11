@@ -117,42 +117,96 @@ func (l *Local) spawn(runDir string, spec ProcessSpec) error {
 	if err != nil {
 		return fmt.Errorf("runner: executable: %w", err)
 	}
-	runID, err := newRunID()
+	runID, err := prepareRunID(runDir)
 	if err != nil {
 		removeRunDir(runDir)
 		return err
 	}
-	if err = writeRunID(runDir, runID); err != nil {
+	args := buildShimArgs(self, runDir, spec.Argv)
+	stamped, confined, err := prepareSpawnEnv(spec, runID)
+	if err != nil {
 		removeRunDir(runDir)
 		return err
 	}
-	argv := slices.Clone(spec.Argv)
-	if argv[0] == "@self" {
-		argv[0] = self
-	}
-	args := []string{"__shim", "--dir", runDir, "--"}
-	args = append(args, argv...)
-	mode := cmp.Or(spec.Sandbox.Mode, SandboxWorkspaceWrite)
-	spec.Env = stampRunEnvironment(spec.Env, spec.Dir, Sandbox{
-		Mode:          mode,
-		WritableRoots: slices.Clone(spec.Sandbox.WritableRoots),
-		DeniedSockets: slices.Clone(spec.Sandbox.DeniedSockets),
-	}, runID)
+	spec.Env = stamped
 	cmd, err := startDetached(context.Background(), self, args, spec)
 	if err != nil {
 		removeRunDir(runDir)
 		return err
 	}
-	writeErr := writeSpawnPIDFunc(runDir, cmd.Process.Pid)
-	if writeErr != nil {
-		return errors.Join(writeErr, abortSpawn(runDir, cmd))
+	return trackSpawnProcess(runDir, cmd, confined)
+}
+
+func prepareRunID(runDir string) (string, error) {
+	runID, err := newRunID()
+	if err != nil {
+		return "", err
 	}
-	go func() {
-		if err := cmd.Wait(); err != nil {
-			slog.Debug("runner: shim exited without a clean status", "error", err)
+	if err = writeRunID(runDir, runID); err != nil {
+		return "", err
+	}
+	return runID, nil
+}
+
+func buildShimArgs(self, runDir string, specArgv []string) []string {
+	argv := slices.Clone(specArgv)
+	if argv[0] == "@self" {
+		argv[0] = self
+	}
+	args := make([]string, 0, 4+len(argv))
+	args = append(args, "__shim", "--dir", runDir, "--")
+	return append(args, argv...)
+}
+
+func prepareSpawnEnv(spec ProcessSpec, runID string) ([]string, bool, error) {
+	baseEnv := spec.Env
+	if len(baseEnv) == 0 {
+		baseEnv = os.Environ()
+	}
+	mode := cmp.Or(spec.Sandbox.Mode, SandboxWorkspaceWrite)
+	compiled, err := CompilePolicy(PolicyInput{
+		Mode:          mode,
+		Network:       spec.Sandbox.Network,
+		Profile:       spec.Sandbox.Profile,
+		Cwd:           spec.Dir,
+		ExtraRoots:    spec.Sandbox.WritableRoots,
+		DeniedSockets: spec.Sandbox.DeniedSockets,
+		Env:           baseEnv,
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	env := overlayEnvironment(baseEnv, compiled.EnvOverrides)
+	stamped, err := stampRunEnvironment(env, spec.Dir, compiled.Sandbox(), runID)
+	if err != nil {
+		return nil, false, err
+	}
+	return stamped, compiled.Mode != SandboxOff, nil
+}
+
+func trackSpawnProcess(runDir string, cmd *exec.Cmd, confined bool) error {
+	pid := cmd.Process.Pid
+	if confined {
+		RegisterConfinedShimPID(pid)
+	}
+	if writeErr := writeSpawnPIDFunc(runDir, pid); writeErr != nil {
+		abortErr := abortSpawn(runDir, cmd)
+		if confined {
+			UnregisterConfinedShimPID(pid)
 		}
-	}()
+		return errors.Join(writeErr, abortErr)
+	}
+	go waitSpawnProcess(cmd, pid, confined)
 	return nil
+}
+
+func waitSpawnProcess(cmd *exec.Cmd, pid int, confined bool) {
+	if confined {
+		defer UnregisterConfinedShimPID(pid)
+	}
+	if err := cmd.Wait(); err != nil {
+		slog.Debug("runner: shim exited without a clean status", "error", err)
+	}
 }
 
 func newRunID() (string, error) {
@@ -277,17 +331,28 @@ func writeAbortMarker(runDir string) error {
 	return nil
 }
 
-func stampRunEnvironment(base []string, dir string, sandbox Sandbox, runID string) []string {
-	env := runnerEnvironment(base, dir, sandbox)
+func stampRunEnvironment(base []string, dir string, sandbox Sandbox, runID string) ([]string, error) {
+	env, err := runnerEnvironment(base, dir, sandbox)
+	if err != nil {
+		return nil, err
+	}
 	if runID != "" {
 		env = append(env, runIDEnvironment+"="+runID)
 	}
-	return env
+	return env, nil
 }
 
-func runnerEnvironment(base []string, dir string, sandbox Sandbox) []string {
+func runnerEnvironment(base []string, dir string, sandbox Sandbox) ([]string, error) {
 	if len(base) == 0 {
 		base = os.Environ()
+	}
+	rootsJSON, err := encodeRoots(sandbox.WritableRoots)
+	if err != nil {
+		return nil, err
+	}
+	deniedJSON, err := encodeRoots(sandbox.DeniedSockets)
+	if err != nil {
+		return nil, err
 	}
 	env := withoutRunnerEnvironment(base)
 	if sandbox.Mode != SandboxOff {
@@ -295,12 +360,15 @@ func runnerEnvironment(base []string, dir string, sandbox Sandbox) []string {
 	}
 	env = append(env,
 		"DALGONA_RUN_CWD="+dir,
-		"DALGONA_SANDBOX_MODE="+string(sandbox.Mode),
-		"DALGONA_SANDBOX_ROOTS="+encodeRoots(sandbox.WritableRoots),
-		sandboxDeniedEnvironment+"="+encodeRoots(sandbox.DeniedSockets),
-		"DALGONA_SHIM_EXEC=0",
+		sandboxModeEnvironment+"="+string(sandbox.Mode),
+		sandboxNetworkEnvironment+"="+string(sandbox.Network),
+		sandboxProfileEnvironment+"="+string(sandbox.Profile),
+		sandboxRootsEnvironment+"="+rootsJSON,
+		sandboxDeniedEnvironment+"="+deniedJSON,
+		sandboxCacheEnvironment+"="+sandbox.CacheDir,
+		shimExecEnvironment+"=0",
 	)
-	return env
+	return env, nil
 }
 
 func withoutHomeEnvironment(env []string) []string {
@@ -315,12 +383,15 @@ func withoutHomeEnvironment(env []string) []string {
 	return result
 }
 
-func encodeRoots(roots []string) string {
+func encodeRoots(roots []string) (string, error) {
+	if len(roots) == 0 {
+		return "[]", nil
+	}
 	data, err := json.Marshal(roots)
 	if err != nil {
-		return "[]"
+		return "", fmt.Errorf("runner: encode sandbox roots: %w", err)
 	}
-	return string(data)
+	return string(data), nil
 }
 
 func withoutRunnerEnvironment(env []string) []string {

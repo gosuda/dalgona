@@ -32,14 +32,13 @@ type fileDocBase struct {
 	Reasoning            *string                `toml:"reasoning"`
 	ApprovalValue        *string                `toml:"approval"`
 	ToolMode             *string                `toml:"tool_mode"`
-	Sandbox              *string                `toml:"sandbox"`
+	Sandbox              sandboxDoc             `toml:"sandbox"`
 	ShellEnv             *string                `toml:"shell_env"`
 	Verbosity            *string                `toml:"verbosity"`
 	Theme                *string                `toml:"theme"`
 	Icons                *string                `toml:"icons"`
 	StatusHide           *[]string              `toml:"status_hide"`
 	Notifications        *bool                  `toml:"notifications"`
-	SandboxWritableRoots []string               `toml:"sandbox_writable_roots"`
 	EditStyle            editStyleDoc           `toml:"edit_style"`
 	CompactionThreshold  *float64               `toml:"compaction_threshold"`
 	CompactionKeepTokens *int                   `toml:"compaction_keep_tokens"`
@@ -238,6 +237,12 @@ type (
 	discoveryDoc struct {
 		Sources []string `toml:"sources"`
 	}
+	sandboxDoc struct {
+		Mode          *string   `toml:"mode"`
+		WritableRoots *[]string `toml:"writable_roots"`
+		Network       *string   `toml:"network"`
+		OnUnavailable *string   `toml:"on_unavailable"`
+	}
 	approvalDeciderDoc struct {
 		Decider   *string  `toml:"decider"`
 		Threshold *float64 `toml:"threshold"`
@@ -332,7 +337,6 @@ func (c *Config) mergeScalars(current layer) error {
 	set(doc.Reasoning, (*string)(&c.Reasoning))
 	set(doc.ApprovalValue, (*string)(&c.Approval))
 	set(doc.ToolMode, (*string)(&c.ToolMode))
-	set(doc.Sandbox, (*string)(&c.Sandbox))
 	set(doc.ShellEnv, (*string)(&c.ShellEnv))
 	set(doc.Verbosity, (*string)(&c.Verbosity))
 	set(doc.Theme, (*string)(&c.Theme))
@@ -344,9 +348,6 @@ func (c *Config) mergeScalars(current layer) error {
 	set(doc.TLSCAFile, &c.TLSCAFile)
 	if c.TLSCAFile != "" && !filepath.IsAbs(c.TLSCAFile) {
 		c.TLSCAFile = filepath.Join(c.Home, c.TLSCAFile)
-	}
-	if doc.SandboxWritableRoots != nil {
-		c.SandboxWritableRoots = doc.SandboxWritableRoots
 	}
 	if doc.EditStyle.Set {
 		c.EditStyle = doc.EditStyle.Spec
@@ -421,6 +422,7 @@ func (c *Config) mergeBoxes(doc *fileDoc) {
 }
 
 func (c *Config) mergeTables(doc *fileDoc) {
+	mergeSandbox(&c.Sandbox, doc.Sandbox)
 	if doc.Discovery.Sources != nil {
 		c.Discovery.Sources = doc.Discovery.Sources
 	}
@@ -482,6 +484,15 @@ func mergeDaltoki(target *DaltokiConfig, source daltokiDoc) {
 	}
 }
 
+func mergeSandbox(target *SandboxConfig, source sandboxDoc) {
+	set(source.Mode, (*string)(&target.Mode))
+	if source.WritableRoots != nil {
+		target.WritableRoots = slices.Clone(*source.WritableRoots)
+	}
+	set(source.Network, (*string)(&target.Network))
+	set(source.OnUnavailable, (*string)(&target.OnUnavailable))
+}
+
 func mergeWeb(target *WebConfig, source webDoc) {
 	set(source.Listen, &target.Listen)
 	set(source.Token, &target.Token)
@@ -500,7 +511,7 @@ func (c *Config) applyFlags(flags Flags) {
 	c.setFlag(flags.Reasoning, (*string)(&c.Reasoning), "reasoning")
 	c.setFlag(flags.Approval, (*string)(&c.Approval), "approval")
 	c.setFlag(flags.ToolMode, (*string)(&c.ToolMode), "tool_mode")
-	c.setFlag(flags.Sandbox, (*string)(&c.Sandbox), "sandbox")
+	c.setFlag(flags.Sandbox, (*string)(&c.Sandbox.Mode), "sandbox.mode")
 	c.setFlag(flags.Runner, &c.Runner, "runner")
 	c.setFlag(flags.Remote, &c.Remote, "remote")
 	c.setFlag(flags.Cwd, &c.Cwd, "cwd")
@@ -583,7 +594,9 @@ func (c *Config) validateEnums() []error {
 		options []string
 	}{
 		{"approval", string(c.Approval), optionsOf("approval")},
-		{"sandbox", string(c.Sandbox), sandboxOptions},
+		{"sandbox.mode", string(c.Sandbox.Mode), sandboxModeOptions},
+		{"sandbox.network", string(c.Sandbox.Network), sandboxNetworkOptions},
+		{"sandbox.on_unavailable", string(c.Sandbox.OnUnavailable), sandboxUnavailableOptions},
 		{"shell_env", string(c.ShellEnv), []string{string(ShellEnvSnapshot), string(ShellEnvInherit)}},
 		{"reasoning", string(c.Reasoning), reasoningOptions},
 	} {
@@ -690,12 +703,51 @@ func (c *Config) originFile(key string) string {
 func (c *Config) valueError(key, message string) error {
 	location, ok := c.lines[key]
 	if !ok {
+		if root, _, hasDot := strings.Cut(key, "."); hasDot {
+			location, ok = c.lines[root]
+		}
+	}
+	if !ok {
 		location = origin{file: "config.toml", line: 1}
 	}
 	if location.line == 0 {
 		return fmt.Errorf("%s: %s", location.file, message)
 	}
 	return fmt.Errorf("%s:%d: %s", location.file, location.line, message)
+}
+
+func rejectLegacySandboxKeys(path string, raw []byte) error {
+	section := ""
+	var parser unstable.Parser
+	parser.Reset(raw)
+	for parser.NextExpression() {
+		expression := parser.Expression()
+		if expression.Kind == unstable.Table || expression.Kind == unstable.ArrayTable {
+			section = tomlKey(expression)
+			continue
+		}
+		if section != "" || expression.Kind != unstable.KeyValue {
+			continue
+		}
+		if err := legacySandboxKeyError(path, raw, expression); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func legacySandboxKeyError(path string, raw []byte, expression *unstable.Node) error {
+	key := tomlKey(expression)
+	line := tomlKeyLine(raw, expression)
+	if key == "sandbox" {
+		if value := expression.Value(); value != nil && value.Kind != unstable.InlineTable {
+			return fmt.Errorf("%s:%d: top-level key \"sandbox\" was removed; move it to [sandbox] mode", filepath.Base(path), line)
+		}
+	}
+	if key == "sandbox_writable_roots" {
+		return fmt.Errorf("%s:%d: top-level key \"sandbox_writable_roots\" was removed; move it to [sandbox] writable_roots", filepath.Base(path), line)
+	}
+	return nil
 }
 
 func one(value string, allowed ...string) bool {

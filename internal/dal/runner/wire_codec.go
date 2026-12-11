@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"io/fs"
 	"maps"
@@ -21,10 +22,21 @@ func encodeInitialize() (jsontext.Value, error) {
 	if err := writeEnvironment(enc); err != nil {
 		return nil, err
 	}
+	if err := writeCapabilities(enc); err != nil {
+		return nil, err
+	}
 	if err := enc.WriteToken(jsontext.EndObject); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+func writeCapabilities(enc *jsontext.Encoder) error {
+	raw, err := json.Marshal(HostCapabilities())
+	if err != nil {
+		return err
+	}
+	return writeRaw(enc, "capabilities", raw)
 }
 
 func writeEnvironment(enc *jsontext.Encoder) error {
@@ -280,6 +292,16 @@ func writeSandbox(enc *jsontext.Encoder, sandbox Sandbox) error {
 	}
 	if err := writeString(enc, "mode", string(sandbox.Mode)); err != nil {
 		return err
+	}
+	if sandbox.Network != "" {
+		if err := writeString(enc, "network", string(sandbox.Network)); err != nil {
+			return err
+		}
+	}
+	if sandbox.Profile != "" {
+		if err := writeString(enc, "profile", string(sandbox.Profile)); err != nil {
+			return err
+		}
 	}
 	if err := writeStringArray(enc, "writableRoots", sandbox.WritableRoots); err != nil {
 		return err
@@ -698,9 +720,22 @@ func decodeSandbox(raw jsontext.Value) (Sandbox, error) {
 	if err != nil {
 		return Sandbox{}, err
 	}
+	network, err := optionalString(fields, "network")
+	if err != nil {
+		return Sandbox{}, err
+	}
+	profile, err := optionalString(fields, "profile")
+	if err != nil {
+		return Sandbox{}, err
+	}
 	roots, err := optionalStrings(fields, "writableRoots")
 	if err != nil {
 		return Sandbox{}, err
 	}
-	return Sandbox{Mode: SandboxMode(mode), WritableRoots: roots}, nil
+	return Sandbox{
+		Mode:          SandboxMode(mode),
+		Network:       NetworkMode(network),
+		Profile:       SandboxProfile(profile),
+		WritableRoots: roots,
+	}, nil
 }

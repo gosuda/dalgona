@@ -5,6 +5,8 @@ import (
 	"fmt"
 )
 
+type ConfinedPIDCheck func(pid int) bool
+
 var errUntrusted = errors.New("daemon: untrusted socket")
 
 func checkUID(got, want int) error {
