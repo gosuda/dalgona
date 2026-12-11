@@ -59,6 +59,9 @@ func snapshotTreeCommit(ctx context.Context, repoDir, tmpDir string) (string, er
 	}
 	headSHA := strings.TrimSpace(string(headRaw))
 	env := snapshotEnv(filepath.Join(tmpDir, "snapshot.index"))
+	if _, err = gitRun(ctx, repoDir, env, "read-tree", "HEAD"); err != nil {
+		return "", err
+	}
 	if _, err = gitRun(ctx, repoDir, env, "add", "-A"); err != nil {
 		return "", err
 	}
