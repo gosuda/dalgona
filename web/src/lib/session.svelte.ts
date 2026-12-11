@@ -116,6 +116,7 @@ import type {
 	NoticeTone,
 	OutputPage,
 	PresetListResult,
+	PresetScope,
 	QuestionRequest,
 	QuestionSelection,
 	QuestionSubmission,
@@ -159,6 +160,8 @@ import {
 	parseModelListResponse,
 	parseOutputReadResponse,
 	parsePresetListResponse,
+	parseRecipeRunResponse,
+	parseRoleSetResponse,
 	parseSettingsReadResponse,
 	parseSymbolSearchResponse,
 	parseThreadExportResponse,
@@ -208,6 +211,7 @@ export class Session {
 		effort: null,
 	});
 	usage: Readonly<Record<string, TokenUsage>> = $state.raw({});
+	topologies: Readonly<Record<string, TopologyReadResult>> = $state.raw({});
 	statusHide: readonly string[] = $state.raw([]);
 	userAgent: string | null = $state(null);
 	keywords: readonly KeywordDefinition[] = $state.raw([]);
@@ -247,6 +251,11 @@ export class Session {
 	);
 
 	running: boolean = $derived(this.transcript.turnStatus === "inProgress");
+	topology: TopologyReadResult | null = $derived(
+		this.activeThreadId === null
+			? null
+			: (this.topologies[this.activeThreadId] ?? null),
+	);
 	retryRemainingMs: number | null = $derived.by(() => {
 		const wait =
 			this.activeThreadId === null
@@ -463,6 +472,12 @@ export class Session {
 			},
 			loginCompleted: (notification) => {
 				this.handleLoginCompleted(notification);
+			},
+			topologyUpdated: (notification) => {
+				this.topologies = {
+					...this.topologies,
+					[notification.threadId]: notification.topology,
+				};
 			},
 			fileChangesUpdated: (notification) => {
 				this.patchChanges = recordPatchChanges(
@@ -746,18 +761,62 @@ export class Session {
 			.call("dalgona/preset/list", params, parsePresetListResponse);
 	}
 
-	async setPreset(name: string): Promise<boolean> {
+	async setPreset(
+		name: string,
+		scope: PresetScope = this.activeThreadId === null ? "global" : "thread",
+		reset: boolean = false,
+	): Promise<boolean> {
 		const generation = this.conn.generation;
-		const params: JsonValue =
-			this.activeThreadId === null
-				? { name }
-				: { threadId: this.activeThreadId, name };
+		const threadId = scope === "thread" ? this.requireThread() : undefined;
+		const params: JsonValue = reset
+			? {
+					...(threadId === undefined ? {} : { threadId }),
+					scope,
+					reset: true,
+				}
+			: {
+					...(threadId === undefined ? {} : { threadId }),
+					name,
+					scope,
+				};
 		await this.conn
 			.requireClient()
 			.call("dalgona/preset/set", params, parseVoidResponse);
 		await this.loadConfig(generation).catch(() => undefined);
 		await this.loadModels(generation).catch(() => undefined);
 		return true;
+	}
+
+	async setRole(
+		role: string,
+		model: string,
+		effort: string,
+		scope: PresetScope,
+		reset: boolean = false,
+	): Promise<void> {
+		const generation = this.conn.generation;
+		const threadId = scope === "thread" ? this.requireThread() : undefined;
+		const trimmedModel = model.trim();
+		const trimmedEffort = effort.trim();
+		const params: JsonValue = reset
+			? {
+					...(threadId === undefined ? {} : { threadId }),
+					scope,
+					role,
+					reset: true,
+				}
+			: {
+					...(threadId === undefined ? {} : { threadId }),
+					scope,
+					role,
+					...(trimmedModel === "" ? {} : { model: trimmedModel }),
+					...(trimmedEffort === "" ? {} : { effort: trimmedEffort }),
+				};
+		await this.conn
+			.requireClient()
+			.call("dalgona/role/set", params, parseRoleSetResponse);
+		await this.loadConfig(generation).catch(() => undefined);
+		await this.loadModels(generation).catch(() => undefined);
 	}
 
 	async readUsage(refresh: boolean = false): Promise<UsageReadResult> {
@@ -837,13 +896,40 @@ export class Session {
 
 	async readTopology(threadId?: string): Promise<TopologyReadResult> {
 		const target = threadId ?? this.requireThread();
-		return this.conn
+		const result = await this.conn
 			.requireClient()
 			.call(
 				"dalgona/topology/read",
 				{ threadId: target },
 				parseTopologyReadResponse,
 			);
+		this.topologies = { ...this.topologies, [target]: result };
+		return result;
+	}
+
+	async runRecipe(target: string, prompt?: string): Promise<void> {
+		if (this.running) {
+			this.refuseCommandWhileRunning("run");
+			return;
+		}
+		const trimmedTarget = target.trim();
+		if (trimmedTarget === "") return;
+		const trimmedPrompt = prompt?.trim() ?? "";
+		const params: JsonValue = {
+			target: trimmedTarget,
+			...(this.activeThreadId === null
+				? {}
+				: { threadId: this.activeThreadId }),
+			...(this.openCwd !== null && this.openCwd !== ""
+				? { cwd: this.openCwd }
+				: {}),
+			...(trimmedPrompt === "" ? {} : { prompt: trimmedPrompt }),
+			operationId: newOperationId(),
+		};
+		const result = await this.conn
+			.requireClient()
+			.call("dalgona/recipe/run", params, parseRecipeRunResponse);
+		this.notify("info", `Started ${result.target} (${result.status})`);
 	}
 
 	async exportThread(
@@ -1505,15 +1591,18 @@ export class Session {
 		}
 	}
 
-	async logoutProvider(provider: string): Promise<void> {
+	async logoutProvider(provider: string, slotId?: string): Promise<void> {
 		try {
+			const params: JsonValue =
+				slotId !== undefined && slotId !== ""
+					? {
+							target: { kind: "provider", id: provider, name: slotId },
+							operationId: newOperationId(),
+						}
+					: authLogoutParams(provider, newOperationId());
 			await this.conn
 				.requireClient()
-				.call(
-					"dalgona/auth/logout",
-					authLogoutParams(provider, newOperationId()),
-					parseAuthLogoutResponse,
-				);
+				.call("dalgona/auth/logout", params, parseAuthLogoutResponse);
 			this.notify("info", `Signed out of ${provider}`);
 			this.reloadModels();
 			await this.loadLoginProviders();
@@ -1750,6 +1839,10 @@ export class Session {
 	private refuseWhileRunning(kind: PanelKind): void {
 		const name =
 			slashCommands.find((command) => command.panel === kind)?.name ?? kind;
+		this.refuseCommandWhileRunning(name);
+	}
+
+	private refuseCommandWhileRunning(name: string): void {
 		const text = `/${name} is unavailable while a turn is working; wait for it to finish or interrupt it first`;
 		this.notify("warning", text, [
 			{ label: "Interrupt", run: () => void this.interruptTurn() },

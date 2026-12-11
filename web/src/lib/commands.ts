@@ -100,6 +100,11 @@ export const slashCommands: readonly SlashCommand[] = [
 	},
 	{ name: "mcp", summary: "Inspect and manage MCP servers", panel: "mcp" },
 	{
+		name: "run",
+		summary: "Run a recipe or workflow",
+		panel: "agents",
+	},
+	{
 		name: "keywords",
 		summary: "Inspect active prompt keywords",
 		panel: "keywords",

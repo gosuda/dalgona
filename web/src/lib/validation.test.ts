@@ -6,12 +6,15 @@ import {
 	parseBugBundleResponse,
 	parseFlowQueryResponse,
 	parseHandoffResponse,
+	parseLoginProvidersResponse,
 	parseMcpConfigReadResponse,
 	parseMcpConfigWriteResponse,
 	parseMcpStatusListResponse,
 	parseModelListResponse,
 	parseNotification,
 	parsePresetListResponse,
+	parseRecipeRunResponse,
+	parseRoleSetResponse,
 	parseSymbolSearchResponse,
 	parseThreadExportResponse,
 	parseTopologyReadResponse,
@@ -965,6 +968,30 @@ describe("humane panel response parsers", () => {
 			version: "v4",
 			restartRequiredServers: ["remote"],
 		});
+
+		const roleSet = parseRoleSetResponse({
+			scope: "global",
+			role: "advisor",
+			model: "claude-opus-4-6",
+			effort: "high",
+			inherited: false,
+			active: "balanced",
+		});
+		expect(roleSet.role).toBe("advisor");
+		expect(roleSet.inherited).toBe(false);
+
+		const runResult = parseRecipeRunResponse({
+			runId: "run-9",
+			threadId: "thread-9",
+			target: "audit",
+			status: "running",
+		});
+		expect(runResult).toEqual({
+			runId: "run-9",
+			threadId: "thread-9",
+			target: "audit",
+			status: "running",
+		});
 	});
 
 	it.each([
@@ -1050,6 +1077,122 @@ describe("humane panel response parsers", () => {
 				parseMcpConfigWriteResponse({
 					version: "v1",
 					restartRequiredServers: [42],
+				}),
+		],
+		[
+			"auth/providers group",
+			() =>
+				parseLoginProvidersResponse({
+					targets: [
+						{
+							target: { kind: "provider", id: "openai" },
+							displayName: "OpenAI",
+							signedIn: false,
+							flows: ["apiKey"],
+							group: "other",
+						},
+					],
+				}),
+		],
+		[
+			"auth/providers slot label",
+			() =>
+				parseLoginProvidersResponse({
+					targets: [
+						{
+							target: { kind: "provider", id: "openai" },
+							displayName: "OpenAI",
+							signedIn: true,
+							flows: ["apiKey"],
+							slots: [{ index: 0, label: "" }],
+						},
+					],
+				}),
+		],
+		[
+			"preset/list scope",
+			() =>
+				parsePresetListResponse({
+					active: "fast",
+					presets: [],
+					scope: "workspace",
+				}),
+		],
+		[
+			"preset/list invalid role override key",
+			() =>
+				parsePresetListResponse({
+					active: "fast",
+					presets: [],
+					roles: { custom: { role: "default", inherited: true } },
+				}),
+		],
+		[
+			"role/set effort",
+			() =>
+				parseRoleSetResponse({
+					scope: "thread",
+					role: "slow",
+					effort: "turbo",
+					inherited: false,
+				}),
+		],
+		[
+			"usage/read kind",
+			() =>
+				parseUsageReadResponse({
+					reservePct: 10,
+					totalCostUsd: "0",
+					threadCostUsd: "0",
+					quotas: [
+						{ provider: "openai", status: "ok", usedPct: 0, kind: "raw" },
+					],
+				}),
+		],
+		[
+			"usage/read window",
+			() =>
+				parseUsageReadResponse({
+					reservePct: 10,
+					totalCostUsd: "0",
+					threadCostUsd: "0",
+					quotas: [
+						{
+							provider: "openai",
+							status: "ok",
+							usedPct: 0,
+							kind: "windows",
+							windows: [{ label: "" }],
+						},
+					],
+				}),
+		],
+		[
+			"usage/read balance",
+			() =>
+				parseUsageReadResponse({
+					reservePct: 10,
+					totalCostUsd: "0",
+					threadCostUsd: "0",
+					quotas: [
+						{
+							provider: "openrouter",
+							status: "ok",
+							usedPct: 0,
+							kind: "balance",
+							balance: { amount: "10" },
+						},
+					],
+				}),
+		],
+		[
+			"recipe/run status",
+			() =>
+				parseRecipeRunResponse({
+					runId: "r1",
+					threadId: "t1",
+					target: "review",
+					status: "queued",
 				}),
 		],
 	])("rejects malformed %s payload", (_name, parse) => {

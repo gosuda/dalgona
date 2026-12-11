@@ -36,6 +36,7 @@ import {
 } from "#lib/reducer.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import { effectiveWaitingThreadIds } from "#lib/sidebar.ts";
+import { resolveParentThread } from "#lib/subagent-dock.ts";
 import type { TurnStatus } from "#lib/types.ts";
 
 interface Props {
@@ -94,6 +95,13 @@ const waitingThreadIds = $derived(waitingAttention.waiting);
 const bubbledWaitingIds = $derived(waitingAttention.bubbled);
 const activeThread = $derived(
 	session.threads.find((thread) => thread.id === session.activeThreadId),
+);
+const parentThread = $derived(
+	resolveParentThread(
+		session.activeThreadId,
+		session.knownChildren,
+		session.threads,
+	),
 );
 const openHue = $derived(
 	session.activeThreadId === null
@@ -413,6 +421,19 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			/>
 		</header>
 
+		{#if parentThread !== null}
+			<nav class="parent-bar" aria-label="Parent thread">
+				<button
+					type="button"
+					class="quiet parent-back"
+					onclick={() => void session.selectThread(parentThread.id)}
+				>
+					<span aria-hidden="true">←</span>
+					<span class="parent-back-label">Back to {parentThread.title}</span>
+				</button>
+			</nav>
+		{/if}
+
 		<div class="workspace-body" class:files-open={filesDrawerOpen}>
 			<Transcript
 				bind:this={transcriptView}
@@ -482,11 +503,12 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				/>
 			{/if}
 
-			{#if session.transcript.childThreadIds.length > 0}
+			{#if session.activeThreadId !== null}
 				<SubagentDock
 					childIds={session.transcript.childThreadIds}
 					threads={session.threads}
 					waitingThreadIds={waitingThreadIds}
+					topology={session.topology}
 					onOpenTopology={() => session.openPanel("agents")}
 					onOpenThread={(threadId) => void session.selectThread(threadId)}
 				/>
@@ -514,6 +536,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				retrying={session.retryRemainingMs !== null}
 				acceptsImages={session.modelAcceptsImages}
 				onOpenPanel={(kind) => session.openPanel(kind)}
+				onRunRecipe={(target, prompt) => void session.runRecipe(target, prompt)}
 				cwd={activeThread?.cwd ?? ""}
 				onShell={(command) => session.runShell(command)}
 				onLocalShell={(command) => session.runLocalShell(command)}
@@ -656,6 +679,47 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		letter-spacing: var(--tracking-title);
 		line-height: 1.25;
 		text-wrap-style: stable;
+	}
+
+	.parent-bar {
+		display: flex;
+		flex: none;
+		align-items: center;
+		min-width: 0;
+		min-height: var(--control-height);
+		border-block-end: var(--border-width) solid var(--line);
+		background: var(--surface);
+		padding: 0 calc(var(--space-5) + env(safe-area-inset-right, 0px)) 0
+			calc(var(--space-5) + env(safe-area-inset-left, 0px));
+	}
+
+	.parent-back {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		min-width: var(--control-height);
+		max-width: 100%;
+		min-height: var(--control-height);
+		padding: 0 var(--space-2);
+		color: var(--dim);
+		font-size: var(--size-small);
+	}
+
+	.parent-back-label {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	@media (pointer: coarse) {
+		.parent-bar {
+			min-height: var(--control-height-coarse);
+		}
+
+		.parent-back {
+			min-width: var(--control-height-coarse);
+			min-height: var(--control-height-coarse);
+		}
 	}
 
 	.dock {

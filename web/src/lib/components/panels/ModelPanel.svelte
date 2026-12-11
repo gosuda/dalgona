@@ -2,7 +2,7 @@
 import { untrack } from "svelte";
 import Panel from "#lib/components/panels/Panel.svelte";
 import type { Session } from "#lib/session.svelte.ts";
-import type { ModelOption, ModelPreset } from "#lib/types.ts";
+import type { ModelOption } from "#lib/types.ts";
 
 interface Props {
 	readonly session: Session;
@@ -12,21 +12,12 @@ interface Props {
 
 let { session, open, onClose }: Props = $props();
 const groupName = $props.id();
-const presetOrder: readonly ModelPreset[] = ["default", "smol", "slow"];
 let model = $state("");
 let effort = $state("");
-let preset = $state("");
 let problem: string | null = $state(null);
 let saving = $state(false);
 
 const visible = $derived(session.models.filter((entry) => !entry.hidden));
-const presetRows = $derived(
-	presetOrder.flatMap((name) =>
-		visible
-			.filter((entry) => entry.presets.includes(name))
-			.map((entry) => ({ name, entry, key: `${name}:${entry.id}` })),
-	),
-);
 const chosen = $derived(visible.find((entry) => entry.id === model));
 const levels = $derived(chosen?.efforts ?? []);
 
@@ -38,32 +29,17 @@ $effect(() => {
 		);
 		model = session.selectedModel;
 		effort = session.status.effort ?? current?.defaultEffort ?? "";
-		preset = "";
 		problem = null;
 	});
 });
-
-function presetText(name: ModelPreset, entry: ModelOption): string {
-	return [name, entry.label, entry.defaultEffort]
-		.filter((part): part is string => part !== null && part !== "")
-		.join(" · ");
-}
 
 function fallbackEffort(entry: ModelOption): string {
 	return entry.defaultEffort ?? entry.efforts[0] ?? "";
 }
 
-function pickPreset(entry: ModelOption, key: string): void {
-	model = entry.id;
-	effort = fallbackEffort(entry);
-	preset = key;
-	problem = null;
-}
-
 function pickModel(entry: ModelOption): void {
 	model = entry.id;
 	if (!entry.efforts.includes(effort)) effort = fallbackEffort(entry);
-	preset = "";
 	problem = null;
 }
 
@@ -100,23 +76,6 @@ async function save(): Promise<void> {
 						void save();
 					}}
 				>
-					{#if presetRows.length > 0}
-						<fieldset>
-							<legend>Presets</legend>
-							{#each presetRows as row (row.key)}
-								<label>
-									<input
-										type="radio"
-										name="{groupName}-preset"
-										value={row.key}
-										checked={preset === row.key}
-										onchange={() => pickPreset(row.entry, row.key)}
-									/>
-									{presetText(row.name, row.entry)}
-								</label>
-							{/each}
-						</fieldset>
-					{/if}
 					<fieldset>
 						<legend>Models</legend>
 						{#each visible as entry (entry.id)}

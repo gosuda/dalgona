@@ -2566,3 +2566,169 @@ describe("newOperationId", () => {
 		expect(seen.size).toBe(64);
 	});
 });
+
+describe("Stage 2B session RPCs and live topology", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.stubGlobal("history", { replaceState: vi.fn() });
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	test("runRecipe refuses when active thread is running and calls dalgona/recipe/run when idle", async () => {
+		const calls: { method: string; params: JsonValue }[] = [];
+		const { dial, ports } = fakeDial("t1", {
+			"dalgona/recipe/run": (params) => {
+				calls.push({ method: "dalgona/recipe/run", params });
+				return {
+					runId: "run-1",
+					threadId: "t2",
+					target: "review",
+					status: "started",
+				};
+			},
+		});
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.selectThread("t1");
+		expect(session.running).toBe(true);
+
+		await session.runRecipe("review", "audit auth");
+		expect(calls).toHaveLength(0);
+		expect(
+			session.notices.some(
+				(entry) =>
+					entry.tone === "warning" &&
+					entry.text.includes("/run is unavailable"),
+			),
+		).toBe(true);
+
+		portAt(ports, 0).deliver(completion("t1", "turn-1"));
+		expect(session.running).toBe(false);
+
+		await session.runRecipe("review", "  audit auth  ");
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.params).toMatchObject({
+			target: "review",
+			prompt: "audit auth",
+			threadId: "t1",
+			cwd: "/work",
+		});
+		expect(
+			session.notices.some(
+				(entry) =>
+					entry.tone === "info" &&
+					entry.text.includes("Started review (started)"),
+			),
+		).toBe(true);
+		session.stop();
+	});
+
+	test("setPreset and setRole send scoped params and reset payloads", async () => {
+		const sent: { method: string; params: JsonValue }[] = [];
+		const { dial } = fakeDial("none", {
+			"dalgona/preset/set": (params) => {
+				sent.push({ method: "dalgona/preset/set", params });
+				return {};
+			},
+			"dalgona/role/set": (params) => {
+				sent.push({ method: "dalgona/role/set", params });
+				return {
+					scope:
+						asObject<{ scope?: JsonValue }>(params) && params.scope === "global"
+							? "global"
+							: "thread",
+					role: "advisor",
+					model: "gpt-5-pro",
+					effort: "high",
+					inherited: false,
+				};
+			},
+		});
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.selectThread("t2");
+
+		await session.setPreset("fast", "global");
+		await session.setPreset("", "thread", true);
+		await session.setRole("advisor", "gpt-5-pro", "high", "thread");
+		await session.setRole("advisor", "", "", "global", true);
+
+		expect(sent).toEqual([
+			{
+				method: "dalgona/preset/set",
+				params: { name: "fast", scope: "global" },
+			},
+			{
+				method: "dalgona/preset/set",
+				params: { threadId: "t2", scope: "thread", reset: true },
+			},
+			{
+				method: "dalgona/role/set",
+				params: {
+					threadId: "t2",
+					scope: "thread",
+					role: "advisor",
+					model: "gpt-5-pro",
+					effort: "high",
+				},
+			},
+			{
+				method: "dalgona/role/set",
+				params: { scope: "global", role: "advisor", reset: true },
+			},
+		]);
+		session.stop();
+	});
+
+	test("flat dalgona/topology/updated updates live session topology state", async () => {
+		const { dial, ports } = fakeDial("none");
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.selectThread("t2");
+		expect(session.topology).toBeNull();
+
+		const notice = parseNotification({
+			method: "dalgona/topology/updated",
+			params: {
+				threadId: "t2",
+				recipe: "fanout",
+				activeCount: 1,
+				doneCount: 1,
+				failedCount: 0,
+				d2Source: "a -> b",
+				nodes: [{ id: "a", label: "Worker", state: "working" }],
+				edges: [],
+			},
+		});
+		expect(notice).not.toBeNull();
+		if (notice !== null) portAt(ports, 0).deliver(notice);
+
+		const threadKey = "t2";
+		expect(session.topologies[threadKey]?.recipe).toBe("fanout");
+		expect(session.topology?.activeCount).toBe(1);
+		expect(session.topology?.nodes[0]?.id).toBe("a");
+		session.stop();
+	});
+
+	test("logoutProvider targets optional slotId via target.name", async () => {
+		const sent: JsonValue[] = [];
+		const { dial } = fakeDial("none", {
+			"dalgona/auth/logout": (params) => {
+				sent.push(params);
+				return { signedIn: true };
+			},
+			"dalgona/auth/providers": () => ({ targets: [] }),
+		});
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.logoutProvider("openai", "slot-2");
+		expect(sent[0]).toMatchObject({
+			target: { kind: "provider", id: "openai", name: "slot-2" },
+		});
+		session.stop();
+	});
+});

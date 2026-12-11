@@ -19,6 +19,9 @@ import {
 	parseModelListResponse,
 	parseNotification,
 	parseOutputReadResponse,
+	parsePresetListResponse,
+	parseRecipeRunResponse,
+	parseRoleSetResponse,
 	parseSettingsReadResponse,
 	parseThreadListResponse,
 	parseThreadReadResponse,
@@ -27,6 +30,7 @@ import {
 	parseThreadTreeResponse,
 	parseTurnStartResponse,
 	parseTurnSteerResponse,
+	parseUsageReadResponse,
 } from "./validation.js";
 
 interface Rows {
@@ -53,12 +57,15 @@ const codexSchemas = Object.values(
 	),
 ) as Schema[];
 
-const dalgonaSchemas = Object.values(
-	import.meta.glob("../../../internal/dal/rpc/testdata/dalgona-schema/*.json", {
+const dalgonaSchemaFiles = import.meta.glob(
+	"../../../internal/dal/rpc/testdata/dalgona-schema/*.json",
+	{
 		eager: true,
 		import: "default",
-	}),
-) as Schema[];
+	},
+) as Record<string, Schema>;
+
+const dalgonaSchemas = Object.values(dalgonaSchemaFiles);
 
 const ajv = new Ajv({ strict: false, validateFormats: false });
 const validators = new Map<string, ValidateFunction>();
@@ -767,6 +774,32 @@ describe("dalgona schema conformance", () => {
 				error: "openai did not accept the API key; it was not saved",
 			},
 		},
+		{
+			title: "dalgona/topology/updated",
+			fixture: {
+				threadId: "thread-1",
+				recipe: "fanout",
+				activeCount: 1,
+				doneCount: 2,
+				failedCount: 0,
+				d2Source: "a -> b",
+				nodes: [{ id: "a", label: "Worker A", state: "working" }],
+				edges: [{ from: "a", to: "b", kind: "needs" }],
+			},
+			parsed: {
+				type: "topologyUpdated",
+				threadId: "thread-1",
+				topology: {
+					recipe: "fanout",
+					activeCount: 1,
+					doneCount: 2,
+					failedCount: 0,
+					d2Source: "a -> b",
+					nodes: [{ id: "a", label: "Worker A", state: "working" }],
+					edges: [{ from: "a", to: "b", kind: "needs" }],
+				},
+			},
+		},
 	];
 
 	it("parses each dalgona notification and rejects one missing a required member", () => {
@@ -785,6 +818,45 @@ describe("dalgona schema conformance", () => {
 				).toBeNull();
 			}
 		}
+	});
+
+	it("rejects nested topology fallback in dalgona/topology/updated", () => {
+		const nested: JsonObject = {
+			threadId: "thread-1",
+			topology: {
+				recipe: "fanout",
+				activeCount: 1,
+				doneCount: 0,
+				failedCount: 0,
+				d2Source: "a -> b",
+				nodes: [],
+				edges: [],
+			},
+		};
+		expect(
+			validatorFor(dalgonaSchemas, "dalgona/topology/updated")(nested),
+		).toBe(false);
+		expect(
+			parseNotification({
+				method: "dalgona/topology/updated",
+				params: nested,
+			}),
+		).toBeNull();
+		expect(
+			parseNotification({
+				method: "dalgona/topology/updated",
+				params: {
+					threadId: "thread-1",
+					activeCount: 0,
+					doneCount: 0,
+					failedCount: 0,
+					d2Source: "",
+					nodes: [],
+					edges: [],
+					topology: {},
+				},
+			}),
+		).toBeNull();
 	});
 
 	it("rejects non-terminal states and empty identifiers in dalgona/auth/completed", () => {
@@ -1042,6 +1114,64 @@ describe("dalgona schema conformance", () => {
 			parse: parseAuthLogoutResponse,
 			parsed: false,
 		},
+		{
+			title: "dalgona/role/set result",
+			rows: null,
+			fixture: {
+				scope: "thread",
+				threadId: "thread-1",
+				role: "slow",
+				model: "gpt-5-pro",
+				effort: "high",
+				inherited: false,
+				active: "balanced",
+				roles: {
+					slow: {
+						role: "slow",
+						model: "gpt-5-pro",
+						effort: "high",
+						inherited: false,
+						scope: "thread",
+					},
+				},
+			},
+			parse: parseRoleSetResponse,
+			parsed: {
+				scope: "thread",
+				threadId: "thread-1",
+				role: "slow",
+				model: "gpt-5-pro",
+				effort: "high",
+				inherited: false,
+				active: "balanced",
+				roles: {
+					slow: {
+						role: "slow",
+						model: "gpt-5-pro",
+						effort: "high",
+						inherited: false,
+						scope: "thread",
+					},
+				},
+			},
+		},
+		{
+			title: "dalgona/recipe/run result",
+			rows: null,
+			fixture: {
+				runId: "run-1",
+				threadId: "thread-1",
+				target: "review",
+				status: "started",
+			},
+			parse: parseRecipeRunResponse,
+			parsed: {
+				runId: "run-1",
+				threadId: "thread-1",
+				target: "review",
+				status: "started",
+			},
+		},
 	];
 
 	function firstRow(list: JsonValue | undefined, title: string): JsonObject {
@@ -1088,5 +1218,195 @@ describe("dalgona schema conformance", () => {
 				).toMatchObject({ name: "InvalidPayload" });
 			}
 		}
+	});
+
+	it("validates grouped auth providers, four-kind usage, and scoped presets against dalgona schemas", () => {
+		const authPayload: JsonObject = {
+			targets: [
+				{
+					target: { kind: "provider", id: "openai" },
+					displayName: "OpenAI",
+					signedIn: true,
+					accountLabel: "work",
+					flows: ["browserCallback", "apiKey"],
+					group: "signedIn",
+					order: 0,
+					aliases: ["chatgpt", "codex"],
+					slots: [
+						{
+							id: "slot-1",
+							index: 0,
+							label: "work@example.com",
+							kind: "oauth",
+							source: "store",
+							status: "active",
+							active: true,
+						},
+					],
+				},
+			],
+		};
+		expect(
+			validatorFor(
+				dalgonaSchemas,
+				"dalgona/auth/providers result",
+			)(authPayload),
+		).toBe(true);
+		expect(parseLoginProvidersResponse(authPayload)).toEqual([
+			{
+				id: "openai",
+				displayName: "OpenAI",
+				signedIn: true,
+				accountLabel: "work",
+				flows: ["browserCallback", "apiKey"],
+				unavailableReason: null,
+				group: "signedIn",
+				order: 0,
+				aliases: ["chatgpt", "codex"],
+				slots: [
+					{
+						id: "slot-1",
+						index: 0,
+						label: "work@example.com",
+						kind: "oauth",
+						source: "store",
+						status: "active",
+						active: true,
+					},
+				],
+			},
+		]);
+
+		const usagePayload: JsonObject = {
+			reservePct: 40,
+			totalCostUsd: "4.20",
+			threadCostUsd: "0.75",
+			models: [
+				{
+					provider: "openai",
+					model: "gpt-5",
+					inputTokens: 1000,
+					outputTokens: 250,
+					cachedTokens: 100,
+					costUsd: "0.75",
+				},
+			],
+			quotas: [
+				{
+					provider: "openai",
+					kind: "windows",
+					status: "ok",
+					plan: "Pro",
+					usedPct: 45,
+					windows: [
+						{
+							id: "5h",
+							label: "5h",
+							usedPct: 45,
+							hasUsedPct: true,
+							used: 45,
+							limit: 100,
+							remaining: 55,
+							unit: "%",
+							resetsAt: "2027-01-01T05:00:00Z",
+							exhausted: false,
+						},
+						{
+							id: "7d",
+							label: "7d",
+							usedPct: 20,
+							hasUsedPct: true,
+							resetsAt: "2027-01-07T00:00:00Z",
+						},
+					],
+				},
+				{
+					provider: "openrouter",
+					kind: "balance",
+					status: "ok",
+					usedPct: 25,
+					balance: {
+						amount: 15,
+						used: 5,
+						limit: 20,
+						hasLimit: true,
+						currency: "USD",
+						unit: "usd",
+						formatted: "$15.00",
+					},
+				},
+				{
+					provider: "ollama",
+					kind: "localOnly",
+					status: "local",
+					usedPct: 0,
+				},
+				{
+					provider: "anthropic",
+					kind: "unavailable",
+					status: "auth_required",
+					usedPct: 0,
+				},
+			],
+		};
+		expect(
+			validatorFor(dalgonaSchemas, "dalgona/usage/read result")(usagePayload),
+		).toBe(true);
+		expect(parseUsageReadResponse(usagePayload)).toMatchObject({
+			reservePct: 40,
+			totalCostUsd: "4.20",
+			threadCostUsd: "0.75",
+		});
+
+		const presetPayload: JsonObject = {
+			active: "balanced",
+			scope: "thread",
+			globalActive: "fast",
+			threadPreset: "balanced",
+			presetInherited: false,
+			advisor: "gpt-5-pro",
+			presets: [
+				{
+					name: "balanced",
+					default: "gpt-5",
+					slow: "gpt-5-pro",
+					smol: "gpt-5-mini",
+					advisor: "gpt-5-pro",
+					active: true,
+					builtin: true,
+				},
+			],
+			roles: {
+				default: {
+					role: "default",
+					model: "gpt-5",
+					effort: "medium",
+					inherited: true,
+					scope: "global",
+				},
+				advisor: {
+					role: "advisor",
+					model: "gpt-5-pro",
+					inherited: false,
+					scope: "thread",
+				},
+			},
+		};
+		const presetSchema =
+			dalgonaSchemaFiles[
+				"../../../internal/dal/rpc/testdata/dalgona-schema/dalgona.preset.list.result.json"
+			];
+		if (presetSchema === undefined) {
+			throw new Error("missing dalgona.preset.list.result.json schema");
+		}
+		expect(ajv.compile(presetSchema)(presetPayload)).toBe(true);
+		expect(parsePresetListResponse(presetPayload)).toMatchObject({
+			active: "balanced",
+			scope: "thread",
+			globalActive: "fast",
+			threadPreset: "balanced",
+			presetInherited: false,
+			advisor: "gpt-5-pro",
+		});
 	});
 });

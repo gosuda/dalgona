@@ -85,6 +85,7 @@ describe("composer text", () => {
 			"handoff",
 			"copy",
 			"mcp",
+			"run",
 			"keywords",
 		]) {
 			expect(names.has(required), required).toBe(true);

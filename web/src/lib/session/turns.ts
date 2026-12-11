@@ -40,6 +40,7 @@ export const effectKinds = [
 	"tokenUsage",
 	"fileChangesUpdated",
 	"loginCompleted",
+	"topologyUpdated",
 ] as const;
 
 export type EffectKind = (typeof effectKinds)[number];
