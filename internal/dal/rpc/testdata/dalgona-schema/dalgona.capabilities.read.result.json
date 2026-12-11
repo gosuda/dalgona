@@ -76,6 +76,53 @@
         "type": "integer",
         "minimum": 1
       }
+    },
+    "sandbox": {
+      "type": "object",
+      "required": [
+        "backend",
+        "available",
+        "networkEnforcement"
+      ],
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "available": {
+          "type": "boolean"
+        },
+        "unavailableCause": {
+          "type": "string"
+        },
+        "modes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "networkEnforcement": {
+          "enum": [
+            "full",
+            "tcp-only",
+            "none"
+          ]
+        },
+        "networkDetail": {
+          "type": "string"
+        },
+        "socketIsolation": {
+          "type": "string"
+        },
+        "outerSandbox": {
+          "type": "boolean"
+        },
+        "outerSandboxReason": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        }
+      }
     }
   }
 }

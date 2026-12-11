@@ -182,6 +182,7 @@ func (p ToolRequestUserInputParams) Encode(o *Writer) {
 func (q ToolRequestUserInputQuestion) Encode(o *Writer) {
 	o.Open()
 	o.Str("id", q.ID)
+	o.OptStr("kind", q.Kind)
 	o.Str("header", q.Header)
 	o.Str("question", q.Question)
 	o.Bool("isOther", q.IsOther)
@@ -202,6 +203,7 @@ func (q ToolRequestUserInputQuestion) Encode(o *Writer) {
 
 func (p ToolRequestUserInputOption) Encode(o *Writer) {
 	o.Open()
+	o.OptStr("id", p.ID)
 	o.Str("label", p.Label)
 	o.Str("description", p.Description)
 	o.OptStr("preview", p.Preview)

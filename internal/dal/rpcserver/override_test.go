@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
@@ -15,6 +17,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dal/tool/exec"
 	"github.com/gosuda/dalgona/internal/dal/tool/patch"
@@ -215,4 +218,71 @@ func TestTurnStartRejectsUnknownOverrides(t *testing.T) {
 		rpc.CodeInvalidParams, "unsupported sandboxPolicy externalSandbox")
 	c.fails("turn/start", map[string]any{"threadId": threadID, "input": input, "approvalPolicy": map[string]any{"rules": true}},
 		rpc.CodeInvalidParams, "approvalPolicy: an approval policy object must be granular")
+}
+
+func TestTurnStartLiveSandboxSwitchingDoesNotMutateSettings(t *testing.T) {
+	r := newSandboxInspectionRig(t)
+	c := r.connect()
+	var cfgRead rpc.ConfigReadResponse
+	c.ok("config/read", map[string]any{}, &cfgRead)
+	expect(t, cfgRead.Config.SandboxMode == "workspace-write" && cfgRead.Config.SandboxNetwork == "deny", "config/read sandbox", cfgRead.Config)
+	expect(t, len(cfgRead.Config.SandboxSkippedRoots) == 1 && cfgRead.Config.SandboxOuter, "config/read skipped roots and outer", cfgRead.Config)
+
+	threadID := startThread(t, r, c, nil)
+	for _, tc := range []liveSandboxCase{
+		{"readOnly", "readOnly", "read-only"},
+		{"dangerFullAccess", "dangerFullAccess", "off"},
+		{"workspaceWrite", "workspaceWrite", "workspace-write"},
+	} {
+		assertLiveSandboxSwitch(t, c, threadID, tc)
+	}
+	if _, err := os.Stat(filepath.Join(r.home, "settings.toml")); !os.IsNotExist(err) {
+		t.Fatalf("turn/start sandbox switching mutated settings.toml: %v", err)
+	}
+}
+
+type liveSandboxCase struct {
+	wire     string
+	wantType string
+	wantMode string
+}
+
+func newSandboxInspectionRig(t *testing.T) *rig {
+	t.Helper()
+	r := newRig(t, config.ApprovalAuto)
+	r.cfg.SandboxCapabilities = func() runner.Capabilities {
+		return runner.Capabilities{
+			Backend:            "landlock",
+			Available:          true,
+			Modes:              []runner.SandboxMode{runner.SandboxWorkspaceWrite, runner.SandboxReadOnly, runner.SandboxOff},
+			NetworkEnforcement: "tcp-only",
+			NetworkDetail:      "TCP only",
+			OuterSandbox:       true,
+			OuterSandboxReason: "/.dockerenv",
+		}
+	}
+	r.cfg.Config.Sandbox = config.SandboxConfig{
+		Mode:          config.SandboxWorkspaceWrite,
+		Network:       config.SandboxNetworkDeny,
+		OnUnavailable: config.SandboxUnavailableAdaptive,
+		WritableRoots: []string{filepath.Join(r.home, "missing-root")},
+	}
+	r.openHost()
+	return r
+}
+
+func assertLiveSandboxSwitch(t *testing.T, c *wireClient, threadID string, tc liveSandboxCase) {
+	t.Helper()
+	overrideTurn(t, c, map[string]any{
+		"threadId":      threadID,
+		"input":         []rpc.InputItem{{Type: "text", Text: "hi"}},
+		"sandboxPolicy": map[string]any{"type": tc.wire},
+	})
+	var resumed rpc.ThreadResumeResponse
+	c.ok("thread/resume", map[string]any{"threadId": threadID}, &resumed)
+	expect(t, resumed.Sandbox.Type == tc.wantType && resumed.EffectiveSandbox != nil, "resumed sandbox", resumed.Sandbox)
+	expect(t, resumed.EffectiveSandbox.Mode == tc.wantMode && resumed.EffectiveSandbox.OuterSandbox, "resumed effectiveSandbox", resumed.EffectiveSandbox)
+	var read rpc.ThreadReadResponse
+	c.ok("thread/read", map[string]any{"threadId": threadID}, &read)
+	expect(t, read.EffectiveSandbox != nil && read.EffectiveSandbox.Mode == tc.wantMode, "thread/read effectiveSandbox", read.EffectiveSandbox)
 }

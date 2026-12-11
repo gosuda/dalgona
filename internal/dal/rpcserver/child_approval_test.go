@@ -52,7 +52,7 @@ func prepareDalgonaRig(t *testing.T, tools ...tool.Tool) *rig {
 	r.cfg = agent.HostConfig{
 		Journal: store, Auth: credentials, ProviderIDs: []string{"openai"},
 		Config: config.Config{
-			Home: r.home, Cwd: r.cwd, Model: "openai/gpt-test", Approval: config.ApprovalAsk, Sandbox: config.SandboxOff,
+			Home: r.home, Cwd: r.cwd, Model: "openai/gpt-test", Approval: config.ApprovalAsk, Sandbox: config.SandboxConfig{Mode: config.SandboxOff},
 			Product: config.ProductDalgona, Reasoning: config.ReasoningDefault,
 		},
 		Providers: r.providers,

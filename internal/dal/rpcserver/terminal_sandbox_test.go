@@ -68,8 +68,10 @@ func requireThreadSandbox(t *testing.T, spec runner.TerminalSpec, want runner.Sa
 func newPolicyTerminalRig(t *testing.T, approval config.Approval, sandbox config.SandboxMode, cause string) (*terminalRig, chan runner.TerminalSpec) {
 	t.Helper()
 	r := newRig(t, approval)
-	r.cfg.Config.Sandbox = sandbox
-	r.cfg.SandboxCause = func() string { return cause }
+	r.cfg.Config.Sandbox = config.SandboxConfig{Mode: sandbox}
+	r.cfg.SandboxCapabilities = func() runner.Capabilities {
+		return runner.Capabilities{Backend: "test", Available: cause == "", UnavailableCause: cause, NetworkEnforcement: "none"}
+	}
 	specs := make(chan runner.TerminalSpec, 1)
 	r.cfg.Runner = func(_ context.Context, id, _ string) (runner.Runner, error) {
 		local, err := runner.NewLocal(filepath.Join(r.home, "sessions", id, "runs"))

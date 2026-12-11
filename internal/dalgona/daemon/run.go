@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 )
 
@@ -31,7 +32,7 @@ func Run(ctx context.Context, home string, newHost HostFactory, serve ServeFunc,
 		return chmodErr
 	}
 	marked := client.DaemonMarked()
-	client.LogConfinedDaemon(marked)
+	client.LogConfinedDaemon(marked, runner.IsConfinedShimPID)
 	host, closeHost, err := newHost(ctx)
 	if err != nil {
 		return err
@@ -97,7 +98,7 @@ func accept(ctx context.Context, listener net.Listener, tasks *sync.WaitGroup, m
 			}
 			return fmt.Errorf("daemon accept: %w", err)
 		}
-		if perr := client.VerifyAcceptedPeer(conn, marked); perr != nil {
+		if perr := client.VerifyAcceptedPeer(conn, marked, runner.IsConfinedShimPID); perr != nil {
 			_ = conn.Close()
 			slog.Warn("daemon: refusing connection", "error", perr)
 			continue

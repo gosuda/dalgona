@@ -25,6 +25,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 )
 
@@ -87,8 +88,15 @@ func newHarness(t *testing.T, home string) *harness {
 	t.Helper()
 	out := &bytes.Buffer{}
 	in := newInspector(Env{Home: home, Dial: noDaemon, Own: own, Now: fixedNow, Out: out})
-	in.sandboxCause = func() string { return "" }
-	in.goos = "linux"
+	in.sandboxCaps = func() runner.Capabilities {
+		return runner.Capabilities{
+			Backend:            "landlock",
+			Available:          true,
+			NetworkEnforcement: "tcp-only",
+			NetworkDetail:      "Landlock ABI v5 denies TCP only",
+			Detail:             "Landlock ABI v5",
+		}
+	}
 	return &harness{in: in, out: out}
 }
 
@@ -132,18 +140,32 @@ func TestRowsOfAHealthyHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, code := newHarness(t, home).run(t)
-	expectLines(t, got, []string{
+	expectLines(t, only(got, "home", "config", "daemon", "build", "threads", "providers", "tls", "mcp", "plugins"), []string{
 		"ok home: " + home,
 		"ok config: valid",
 		"ok daemon: not running; it starts on demand",
 		"ok build: " + own,
 		"ok threads: 0 threads",
 		"ok providers: stub: api key set",
-		"ok sandbox: Landlock",
 		"ok tls: system roots",
 		"ok mcp: none configured",
 		"ok plugins: 0 loaded",
 	})
+	sandboxRows := only(got, "sandbox")
+	if len(sandboxRows) < 5 {
+		t.Fatalf("sandbox rows = %q, want at least 5 rows", sandboxRows)
+	}
+	expectLines(t, sandboxRows[:3], []string{
+		"ok sandbox: Landlock ABI v5 (mode workspace-write)",
+		"ok sandbox: outer sandbox: none",
+		"ok sandbox: network: tcp-only (Landlock ABI v5 denies TCP only)",
+	})
+	if !strings.HasPrefix(sandboxRows[3], "ok sandbox: writable roots: ") {
+		t.Fatalf("writable roots row = %q", sandboxRows[3])
+	}
+	if !strings.HasPrefix(sandboxRows[4], "ok sandbox: scoped cache: ") {
+		t.Fatalf("scoped cache row = %q", sandboxRows[4])
+	}
 	expectCode(t, code, 0)
 }
 
@@ -394,25 +416,140 @@ func TestNoCredentialWarnsOnce(t *testing.T) {
 }
 
 func TestSandboxRows(t *testing.T) {
-	home := newHome(t)
-	unavailable := func() string { return "Landlock is not available on this kernel" }
+	t.Run("unavailable-adaptive", func(t *testing.T) {
+		home := newHome(t)
+		h := newHarness(t, home)
+		h.in.sandboxCaps = func() runner.Capabilities {
+			return runner.Capabilities{
+				Backend:            "landlock",
+				Available:          false,
+				UnavailableCause:   "Landlock is not available on this kernel",
+				NetworkEnforcement: "none",
+			}
+		}
+		got, code := h.run(t)
+		expectLines(t, only(got, "sandbox")[:3], []string{
+			"warn sandbox: Landlock is not available on this kernel; on_unavailable=adaptive",
+			"ok sandbox: outer sandbox: none",
+			"ok sandbox: network: none",
+		})
+		expectCode(t, code, 0)
+	})
 
-	h := newHarness(t, home)
-	h.in.sandboxCause = unavailable
-	got, code := h.run(t)
-	expectLines(t, only(got, "sandbox"), []string{"warn sandbox: Landlock is not available on this kernel; commands ask for a sandbox choice"})
-	expectCode(t, code, 0)
+	t.Run("unavailable-fail-policy", func(t *testing.T) {
+		home := newHome(t)
+		writeFile(t, filepath.Join(home, "config.toml"), "[sandbox]\non_unavailable = \"fail\"\nnetwork = \"deny\"\n")
+		h := newHarness(t, home)
+		h.in.sandboxCaps = func() runner.Capabilities {
+			return runner.Capabilities{
+				Backend:            "landlock",
+				Available:          false,
+				UnavailableCause:   "Landlock is not available on this kernel",
+				NetworkEnforcement: "none",
+			}
+		}
+		got, code := h.run(t)
+		expectLines(t, only(got, "sandbox")[:3], []string{
+			"fail sandbox: Landlock is not available on this kernel; on_unavailable=fail",
+			"ok sandbox: outer sandbox: none",
+			"warn sandbox: network: none; configured deny cannot be enforced",
+		})
+		expectCode(t, code, 1)
+	})
 
-	h = newHarness(t, home)
-	h.in.goos = "darwin"
-	got, _ = h.run(t)
-	expectLines(t, only(got, "sandbox"), []string{"ok sandbox: sandbox-exec"})
+	t.Run("windows-wxc-fallback-and-available", func(t *testing.T) {
+		home := newHome(t)
+		h := newHarness(t, home)
+		h.in.sandboxCaps = func() runner.Capabilities {
+			return runner.Capabilities{
+				Backend:            "wxc-exec",
+				Available:          false,
+				UnavailableCause:   "wxc-exec.exe is not installed (Windows ProcessContainer sandbox unavailable)",
+				NetworkEnforcement: "none",
+				OuterSandbox:       true,
+				OuterSandboxReason: "container",
+			}
+		}
+		got, code := h.run(t)
+		expectLines(t, only(got, "sandbox")[:3], []string{
+			"warn sandbox: wxc-exec.exe is not installed (Windows ProcessContainer sandbox unavailable); zero-NTFS-mutation fallback (adaptive)",
+			"ok sandbox: outer sandbox: container",
+			"ok sandbox: network: none",
+		})
+		expectCode(t, code, 0)
 
-	writeFile(t, filepath.Join(home, "config.toml"), "sandbox = \"off\"\n")
-	h = newHarness(t, home)
-	h.in.sandboxCause = unavailable
-	got, _ = h.run(t)
-	expectLines(t, only(got, "sandbox"), []string{"ok sandbox: off by configuration"})
+		h = newHarness(t, home)
+		h.in.sandboxCaps = func() runner.Capabilities {
+			return runner.Capabilities{
+				Backend:            "wxc-exec",
+				Available:          true,
+				NetworkEnforcement: "full",
+				NetworkDetail:      "Windows ProcessContainer network policy",
+				Detail:             "wxc-exec ProcessContainer 1.2.0",
+			}
+		}
+		got, code = h.run(t)
+		expectLines(t, only(got, "sandbox")[:3], []string{
+			"ok sandbox: wxc-exec ProcessContainer 1.2.0 (mode workspace-write)",
+			"ok sandbox: outer sandbox: none",
+			"ok sandbox: network: full (Windows ProcessContainer network policy)",
+		})
+		expectCode(t, code, 0)
+	})
+
+	t.Run("read-only-and-off", func(t *testing.T) {
+		home := newHome(t)
+		writeFile(t, filepath.Join(home, "config.toml"), "[sandbox]\nmode = \"read-only\"\n")
+		h := newHarness(t, home)
+		h.in.sandboxCaps = func() runner.Capabilities {
+			return runner.Capabilities{
+				Backend:            "seatbelt",
+				Available:          true,
+				NetworkEnforcement: "full",
+				NetworkDetail:      "Seatbelt (deny network*)",
+				Detail:             "/usr/bin/sandbox-exec",
+			}
+		}
+		got, code := h.run(t)
+		expectLines(t, only(got, "sandbox"), []string{
+			"ok sandbox: seatbelt (/usr/bin/sandbox-exec) (mode read-only)",
+			"ok sandbox: outer sandbox: none",
+			"ok sandbox: network: full (Seatbelt (deny network*))",
+			"ok sandbox: writable roots: none (read-only)",
+			"ok sandbox: scoped cache: none (read-only)",
+		})
+		expectCode(t, code, 0)
+
+		writeFile(t, filepath.Join(home, "config.toml"), "[sandbox]\nmode = \"off\"\n")
+		h = newHarness(t, home)
+		h.in.sandboxCaps = func() runner.Capabilities {
+			return runner.Capabilities{Backend: "landlock", Available: false, UnavailableCause: "missing"}
+		}
+		got, code = h.run(t)
+		expectLines(t, only(got, "sandbox"), []string{"ok sandbox: off by configuration"})
+		expectCode(t, code, 0)
+	})
+
+	t.Run("writable-roots-and-scoped-cache", func(t *testing.T) {
+		home := newHome(t)
+		extraRoot := filepath.Join(t.TempDir(), "extra")
+		if err := os.Mkdir(extraRoot, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(home, "config.toml"), fmt.Sprintf("[sandbox]\nwritable_roots = [%q]\n", extraRoot))
+		got, code := newHarness(t, home).run(t)
+		rows := only(got, "sandbox")
+		if len(rows) < 5 {
+			t.Fatalf("sandbox rows = %q", rows)
+		}
+		if !strings.Contains(rows[3], extraRoot) {
+			t.Fatalf("writable roots row = %q, want %q", rows[3], extraRoot)
+		}
+		if !strings.Contains(rows[4], "sandbox-cache") {
+			t.Fatalf("scoped cache row = %q, want sandbox-cache", rows[4])
+		}
+		expectCode(t, code, 0)
+	})
 }
 
 func writeCertificates(t *testing.T, path string, count int) {

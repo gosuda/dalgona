@@ -110,7 +110,7 @@ func TestRunWorkflowExecsTwiceThroughTheDaemon(t *testing.T) {
 	t.Setenv("HOME", userHome)
 	t.Setenv("USERPROFILE", userHome)
 	t.Setenv("DALGONA_HOME", home)
-	config := "model = \"openai/gpt-test\"\napproval = \"yolo\"\nsandbox = \"off\"\n"
+	config := "model = \"openai/gpt-test\"\napproval = \"yolo\"\n\n[sandbox]\nmode = \"off\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}

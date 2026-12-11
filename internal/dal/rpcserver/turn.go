@@ -83,7 +83,9 @@ func sandboxPolicyMode(kind string) (config.SandboxMode, error) {
 		return "", nil
 	case "dangerFullAccess":
 		return config.SandboxOff, nil
-	case "workspaceWrite", "readOnly":
+	case "readOnly":
+		return config.SandboxReadOnly, nil
+	case "workspaceWrite":
 		return config.SandboxWorkspaceWrite, nil
 	}
 	return "", invalidParams("unsupported sandboxPolicy " + kind)

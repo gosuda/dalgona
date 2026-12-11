@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -47,15 +46,14 @@ type configured struct {
 }
 
 type inspector struct {
-	env          Env
-	cfg          config.Config
-	cfgLoaded    bool
-	store        *auth.Store
-	storeErr     error
-	configured   []configured
-	sandboxCause func() string
-	goos         string
-	timeout      time.Duration
+	env         Env
+	cfg         config.Config
+	cfgLoaded   bool
+	store       *auth.Store
+	storeErr    error
+	configured  []configured
+	sandboxCaps func() runner.Capabilities
+	timeout     time.Duration
 }
 
 func Run(ctx context.Context, env Env) int {
@@ -82,7 +80,7 @@ func newInspector(env Env) *inspector {
 	if env.Out == nil {
 		env.Out = io.Discard
 	}
-	in := &inspector{env: env, sandboxCause: runner.UnavailableCause, goos: runtime.GOOS, timeout: modelsTimeout}
+	in := &inspector{env: env, sandboxCaps: runner.HostCapabilities, timeout: modelsTimeout}
 	in.store, in.storeErr = auth.Load(env.Home)
 	return in
 }

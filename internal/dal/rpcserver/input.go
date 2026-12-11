@@ -198,15 +198,29 @@ func resolutionName(outcome asktool.Outcome) string {
 }
 
 func userInputParams(threadID, turnID string, prompt agent.QuestionPrompt) rpc.ToolRequestUserInputParams {
-	questions := make([]rpc.ToolRequestUserInputQuestion, len(prompt.Questions))
-	for i, question := range prompt.Questions {
+	typed := prompt.TypedQuestions
+	if len(typed) == 0 {
+		typed = make([]agent.Question, len(prompt.Questions))
+		for i, question := range prompt.Questions {
+			opts := make([]agent.QuestionOption, len(question.Options))
+			for j, option := range question.Options {
+				opts[j] = agent.QuestionOption{Label: option.Label, Description: option.Description, Preview: option.Preview}
+			}
+			typed[i] = agent.Question{
+				Header: question.Header, Text: question.Text, Options: opts,
+				MultiSelect: question.MultiSelect, NoOther: question.NoOther,
+			}
+		}
+	}
+	questions := make([]rpc.ToolRequestUserInputQuestion, len(typed))
+	for i, question := range typed {
 		item := rpc.ToolRequestUserInputQuestion{
-			ID: asktool.QuestionID(i), Header: question.Header, Question: question.Text,
+			ID: asktool.QuestionID(i), Kind: question.Kind, Header: question.Header, Question: question.Text,
 			IsOther: len(question.Options) > 0 && !question.NoOther, MultiSelect: question.MultiSelect,
 		}
 		for _, option := range question.Options {
 			item.Options = append(item.Options, rpc.ToolRequestUserInputOption{
-				Label: option.Label, Description: option.Description, Preview: option.Preview,
+				ID: option.ID, Label: option.Label, Description: option.Description, Preview: option.Preview,
 			})
 		}
 		questions[i] = item

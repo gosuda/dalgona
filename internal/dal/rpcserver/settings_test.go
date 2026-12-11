@@ -180,6 +180,10 @@ func TestSettingsReadListsInteractiveSettings(t *testing.T) {
 		{Key: "statusHide", Value: []any{}, DefaultValue: []any{}, Options: []any{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark"}},
 		{Key: "editReview", Value: false, DefaultValue: false, Options: []any{true, false}},
 		{Key: "notifications", Value: true, DefaultValue: true, Options: []any{true, false}},
+		{Key: "sandbox.mode", Value: "off", DefaultValue: "workspace-write", Options: []any{"read-only", "workspace-write", "off"}},
+		{Key: "sandbox.writable_roots", Value: []any{}, DefaultValue: []any{}, Options: []any{}},
+		{Key: "sandbox.network", Value: "allow", DefaultValue: "allow", Options: []any{"allow", "deny"}},
+		{Key: "sandbox.on_unavailable", Value: "adaptive", DefaultValue: "adaptive", Options: []any{"adaptive", "ask", "prompt-each", "allow", "fail"}},
 	}
 	if len(result.Settings) != len(want) {
 		t.Fatalf("settings = %d entries, want %d", len(result.Settings), len(want))
@@ -194,6 +198,20 @@ func TestSettingsReadListsInteractiveSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	validateSchema(t, "dalgona-schema", "dalgona.settings.read.result.json", raw)
+
+	c.ok("config/batchWrite", map[string]any{"edits": []any{
+		batchEdit("sandbox.mode", "read-only"),
+		batchEdit("sandbox.writable_roots", []string{"/tmp"}),
+		batchEdit("sandbox.network", "deny"),
+		batchEdit("sandbox.on_unavailable", "fail"),
+	}}, nil)
+	values := readSettings(t, c)
+	if values["sandbox.mode"] != "read-only" || values["sandbox.network"] != "deny" || values["sandbox.on_unavailable"] != "fail" {
+		t.Fatalf("updated sandbox settings = %+v", values)
+	}
+	if !reflect.DeepEqual(values["sandbox.writable_roots"], []any{"/tmp"}) {
+		t.Fatalf("updated sandbox.writable_roots = %#v, want [/tmp]", values["sandbox.writable_roots"])
+	}
 }
 
 func TestDalSettingWritesRejectEditReviewBeforePersistence(t *testing.T) {

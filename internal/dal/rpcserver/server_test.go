@@ -25,6 +25,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
 type textInput struct {
@@ -457,7 +458,9 @@ func TestServeTurnApprovalNeverLowersThread(t *testing.T) {
 
 func turnApprovalReachesClient(t *testing.T, threadParams map[string]any, turnPolicy string) {
 	r := newRig(t, config.ApprovalAuto)
-	r.cfg.SandboxCause = func() string { return "" }
+	r.cfg.SandboxCapabilities = func() runner.Capabilities {
+		return runner.Capabilities{Backend: "test", Available: true, NetworkEnforcement: "full"}
+	}
 	reopen(t, r)
 	r.llm.push(llmReply{body: sseCall("call-t", "exec", `{"command":"echo turn"}`)}, llmReply{body: sseText("after")})
 	c := r.connect()
@@ -523,8 +526,17 @@ func checkDirectSettingKey(t *testing.T, keyPath, input, wantKey, wantValue stri
 func TestSettingKeyAcceptsDirectKeys(t *testing.T) {
 	checkDirectSettingKey(t, "model", "openai/gpt-x", "model", "openai/gpt-x")
 	checkDirectSettingKey(t, "approval", "yolo", "approval", "yolo")
-	checkDirectSettingKey(t, "sandbox", "off", "sandbox", string(config.SandboxOff))
+	checkDirectSettingKey(t, "sandbox.mode", "off", "sandbox.mode", string(config.SandboxOff))
+	checkDirectSettingKey(t, "sandbox.mode", "read-only", "sandbox.mode", string(config.SandboxReadOnly))
+	checkDirectSettingKey(t, "sandbox.network", "deny", "sandbox.network", string(config.SandboxNetworkDeny))
+	checkDirectSettingKey(t, "sandbox.on_unavailable", "adaptive", "sandbox.on_unavailable", string(config.SandboxUnavailableAdaptive))
 	checkDirectSettingKey(t, "reasoning", "low", "reasoning", "low")
+	if _, _, err := settingKey("sandbox", "off"); err == nil {
+		t.Fatal("removed top-level key sandbox was accepted")
+	}
+	if _, _, err := settingKey("sandbox_writable_roots", []any{"/tmp"}); err == nil {
+		t.Fatal("removed top-level key sandbox_writable_roots was accepted")
+	}
 }
 
 func TestConfigWriteRejectsUnsupportedKeepsFile(t *testing.T) {
