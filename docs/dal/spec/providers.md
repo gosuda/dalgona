@@ -106,7 +106,7 @@ Antigravity MUST resolve its project once per provider and reuse it. A configure
 
 The `devin` provider MUST use Connect on `https://server.codeium.com`. The credential is `DEVIN_API_KEY` or the Devin OAuth token. `GetUserJwt` MUST first send the credential with the `devin-session-token$` prefix. After an HTTP 401 it MUST send the raw credential. The provider MUST cache the JWT until 60 seconds before its `exp` claim. A JWT without `exp` MUST stay cached until a chat request returns 401. After a 401 from a cached JWT, the provider MUST exchange a new JWT and repeat the request once.
 
-Devin chat MUST send one gzip-compressed Connect frame to `GetChatMessage`. The request MUST use request type 5 and planner mode 1. The request MUST set tool choice `auto`, an ephemeral system prompt cache, and `DisableToolCalls` to true. Default metadata MUST identify `dalgona` with non-spoofed client name, type, and version unless explicit configuration overrides them. Metadata MUST carry the JWT. `SeatStatus` MUST query `SeatManagementService/GetUserStatus` to read account and organization metadata. User text MUST use source 1. Assistant turns MUST use source 2, with reasoning text placed before the visible text. Tool results MUST use source 4 and precede user text of the same message. In a tool call id, each character outside `[A-Za-z0-9_-]` MUST become `_`. The id MUST then be cut to 40 characters. On collision, the id MUST gain a `_dupN` suffix, where `N` starts at 2. The provider MUST cut the id so that the id with its suffix has at most 40 characters. A call and its result MUST map to the same wire id.
+Devin chat MUST send one gzip-compressed Connect frame to `GetChatMessage`. The request MUST use request type 5 and planner mode 1. The request MUST set tool choice `auto`, an ephemeral system prompt cache, and `DisableToolCalls` to true. Default metadata MUST identify `dalgona` with its client name, type, and version unless explicit configuration overrides them. Metadata MUST carry the JWT. `SeatStatus` MUST query `SeatManagementService/GetUserStatus` to read account and organization metadata. User text MUST use source 1. Assistant turns MUST use source 2, with reasoning text placed before the visible text. Tool results MUST use source 4 and precede user text of the same message. In a tool call id, each character outside `[A-Za-z0-9_-]` MUST become `_`. The id MUST then be cut to 40 characters. On collision, the id MUST gain a `_dupN` suffix, where `N` starts at 2. The provider MUST cut the id so that the id with its suffix has at most 40 characters. A call and its result MUST map to the same wire id.
 The Devin adapter MUST send each image in the `Images` field of its user prompt.
 
 Devin response frames MAY be gzip-compressed. A decompressed frame larger than 16 MiB MUST fail. Tool call deltas MUST join by id. A delta without an id MUST extend the most recent call. A delta that repeats the previous arguments as its prefix MUST replace them. The decoder MUST emit tool calls only after a clean end of stream. Usage counters MUST keep their maximum over the stream. Stop reason 3 MUST map to `length`. Any tool call MUST map to `toolUse`. Reasons 0, 2, and 10 MUST map to `stop`. Other reasons MUST fail. An end-of-stream trailer with an error MUST fail with the HTTP status of its Connect code. A stream that ends without an end-of-stream frame and without a stop reason MUST fail. `Models` MUST call `GetCliModelConfigs` and MUST skip disabled, duplicate, and router models.
@@ -135,15 +135,13 @@ Cursor conversation state MUST live in the caller's `StateDir`, one directory pe
 
 ### Muse Code, xAI Grok, and Z.AI
 
-The `muse-code` provider MUST send OpenAI Responses requests to `https://api.meta.ai/v1` using `META_API_KEY` or its minted OAuth key. It MUST send freeform tools such as `apply_patch` as plain `type:function` tools without `_` name-prefix evasion. It MUST omit `tool_choice` and report `ToolChoice:false` on listed models.
+The `muse-code` provider MUST send OpenAI Responses requests to `https://api.meta.ai/v1` using `META_API_KEY` or its minted OAuth key. It MUST send freeform tools such as `apply_patch` as plain `type:function` tools. It MUST omit `tool_choice` and report `ToolChoice:false` on listed models.
 
 The `xai` provider MUST send OpenAI Responses requests to `https://api.x.ai/v1` using `XAI_API_KEY`, `XAI_OAUTH_TOKEN`, or its refreshing OAuth token. It MUST omit `reasoning.summary` while keeping `reasoning.effort` and `reasoning.encrypted_content`.
 
 The `zai` provider MUST accept `ZAI_API_KEY` or the minted `dalgona` OAuth key. It MUST route `glm-5.2`, `glm-5.3`, and `glm-5.4` to Anthropic Messages at `https://api.z.ai/api/anthropic/v1`. It MUST route `glm-5.3-flash` and other coding models to Chat Completions at `https://api.z.ai/api/coding/paas/v4`.
 
 Declarative providers configured under `[providers.<id>]` or `[[providers]]` MUST select their adapter from `wire`. `openai-responses` MUST use OpenAI Responses. `anthropic-messages` MUST use Anthropic Messages. `chat-completions` or an empty value MUST use Chat Completions.
-
-No provider adapter MAY forge client-identity headers, billing attestation hashes, impersonation prompts, or tool-name evasion prefixes.
 
 ## Streams
 
@@ -228,6 +226,6 @@ Tier 1 and Tier 2 fallback selection MUST enforce `usage_reserve_pct` (default `
 
 Each quota fetcher MUST cache snapshots for 60 seconds unless a caller requests a forced refresh. Concurrent callers for the same provider slot MUST share one upstream request. Batch reads MUST fan out concurrently and enforce a per-request timeout of at most 3 seconds. Quota requests MUST NOT follow redirects.
 
-Network failures, timeouts, auth refusals, missing credentials, and unexpected schemas MUST degrade that row to status `unavailable`. A failed quota fetch MUST NOT fail `/usage` or block active turns. Quota requests MUST send `User-Agent: dalgona` and documented protocol headers only, with zero identity or tool-attestation spoofing.
+Network failures, timeouts, auth refusals, missing credentials, and unexpected schemas MUST degrade that row to status `unavailable`. A failed quota fetch MUST NOT fail `/usage` or block active turns. Quota requests MUST send `User-Agent: dalgona` and required protocol headers.
 
 The spend ledger in `internal/dal/app` MUST aggregate journal `assistant.message` token usage by provider, model, and thread. Spend pricing MUST use `config.ModelPrice` overrides before built-in model prices. USD totals MUST use exact integer micro-USD arithmetic formatted to four decimal places.

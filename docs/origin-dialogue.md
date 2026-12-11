@@ -33,7 +33,7 @@ Rather than blindly porting external ecosystems or shipping an empty shell, the 
 
 - **Parity rule:** Cover the real workflows engineers expect from reference harnesses, shaped to `dal` and `dalgona`'s own architecture and invariants ("남들이 지원하는건 우리도 해야해, 하지만 우리 식으로").
 - **Humane `/preset` ensembles:** Model presets are essential, yet raw technical model matrices feel unfriendly ("Model Preset은 꼭 필요해 보여. ... 근데 얘내들껀 humane하지가 않아. 우리 식으로 만들어봐 모델 프리셋도."). Separate three-role `/preset` ensembles (`Balanced`, `Deep`, `Light`, plus custom TOML) cleanly from raw `/model` overrides.
-- **Uninterrupted multi-account fallback:** When an account's subscription expires or hits its usage limit and multiple accounts or API keys are enrolled, fall back automatically instead of halting cold ("그리고 계정에서 구독이 갱신이 안됐거나 사용량이 만료된 경우는 일단 fallback을 시도해. 그냥 멈추지 말고. (다계정 또는 다 API키가 등록되었을때)"). Enforce strict two-tier fallback (same-model provider slots and alternate hosts first, then assigned cross-model chain) strictly before the first stream delta emits, with zero spoofing.
+- **Uninterrupted multi-account fallback:** When an account's subscription expires or hits its usage limit and multiple accounts or API keys are enrolled, fall back automatically instead of halting cold ("그리고 계정에서 구독이 갱신이 안됐거나 사용량이 만료된 경우는 일단 fallback을 시도해. 그냥 멈추지 말고. (다계정 또는 다 API키가 등록되었을때)"). Enforce strict two-tier fallback (same-model provider slots and alternate hosts first, then assigned cross-model chain) strictly before the first stream delta emits.
 
 ## 5. Settled first-principles architecture decisions
 

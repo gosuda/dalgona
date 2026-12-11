@@ -41,7 +41,7 @@ The callback server MUST finish each started response before closing. It MUST st
 
 `Token` contains access and refresh tokens, an expiry time, an account identifier, email, organization id, and organization name. A refresh response without a refresh token MUST retain the previous refresh token. An `expires_in` value MUST set the expiry relative to the exchange time. A token without an `expires_in` field MAY take its expiry from the JWT `exp` claim.
 
-After Devin code exchange, the flow MUST query `SeatManagementService/GetUserStatus` to populate email, account id, and organization metadata. The request MUST send non-spoofed `dalgona` client metadata.
+After Devin code exchange, the flow MUST query `SeatManagementService/GetUserStatus` to populate email, account id, and organization metadata. The request MUST send `dalgona` client metadata.
 
 ChatGPT account extraction MUST read `chatgpt_account_id` below the `https://api.openai.com/auth` claim in the ID token payload. The package MAY decode the unsigned JWT payload with base64url and `jsontext`. This read extracts metadata only. This read MUST NOT validate signature, issuer, audience, or expiry. The provider access token remains the authority. For a token without `chatgpt_account_id`, the account MUST fall back to the ID token `email` claim, then to `sub`.
 

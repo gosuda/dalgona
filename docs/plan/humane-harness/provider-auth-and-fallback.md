@@ -19,14 +19,14 @@ Anchor: Richard Feynman, David Parnas
 
 Anchor: David Parnas, Tony Hoare, John Carmack
 
-All six subscription adapters MUST use documented OAuth, device-code, token-minting, or API-key flows only, with zero client-identity spoofing and zero tool-attestation spoofing:
+Subscription adapters cover these six flows plus declarative custom endpoints:
 
 1. **`anthropic`:** PKCE authorization code flow (paste normalization accepting redirect URL, `code#state`, query string, or bare code), plus `ANTHROPIC_API_KEY` multi-key support.
 2. **`chatgpt` / `openai`:** Codex PKCE plus `--device-auth` code flow (`chatgpt-account-id` JWT payload metadata extraction), plus `OPENAI_API_KEY` and `OPENROUTER_API_KEY`.
 3. **`muse-code`:** RFC 8628 device authorization using public client ID `1031625952748946` against `https://auth.meta.com/oidc/device/{authorization,token}/` (`x-api-version: 1.0.0`), exchanging the token via `POST https://api.meta.ai/muse-code/key` with `{onboard: true}` during interactive login, reusing the minted subscription key without re-minting on refresh, talking `openai-responses` to `https://api.meta.ai/v1` (omitting `tool_choice` and keeping `apply-patch` as a function tool rather than `custom`), plus `META_API_KEY`.
 4. **`xai`:** RFC 8628 device authorization using public client ID `b1a00492-073a-47ea-816f-4c329264a828` on `https://auth.x.ai` (OIDC discovery verified strictly on `*.x.ai`, billing usage on `cli-chat-proxy.grok.com/v1/billing`), scopes `openid profile email offline_access grok-cli:access api:access`, plus `XAI_OAUTH_TOKEN` and `XAI_API_KEY`.
 5. **`zai`:** Authorization-code flow using `client_P8X5CMWmlaRO9gyO-KSqtg` (`https://chat.z.ai/api/oauth/authorize` -> `https://zcode.z.ai/api/v1/oauth/token`, `zcode://zai-auth/callback` capture with manual paste fallback and `ZAI_OAUTH_REDIRECT_URI` override), `https://api.z.ai/api/auth/z/login` biz-token exchange minting or reusing a key named `"dalgona"` (`${apiKey}.${secretKey}`), GLM `5.2`/`5.3`/`5.4` Anthropic and coding routes, plus `ZAI_API_KEY`.
-6. **`devin`:** Connect plus PKCE (`GetUserJwt` plus `GetCliModelConfigs` plus `SeatManagementService/GetUserStatus`), keeping `GetChatMessage` frame codecs and `"dalgona"` non-spoofed metadata unless explicit documented config overrides apply, plus `DEVIN_API_KEY`.
+6. **`devin`:** Connect plus PKCE (`GetUserJwt` plus `GetCliModelConfigs` plus `SeatManagementService/GetUserStatus`), keeping `GetChatMessage` frame codecs and default `"dalgona"` metadata unless explicit configuration overrides apply, plus `DEVIN_API_KEY`.
 7. **Declarative `[[providers]]`:** User-defined endpoints selecting `wire = "openai-responses" | "chat-completions" | "anthropic-messages"`, `base_url`, `api_key_env`, and model capability and price overrides under [config.md](../../dal/spec/config.md).
 
 ## Credential pool and two-tier fallback (`internal/dal/auth/pool`, `internal/dal/model/fallback`)

@@ -35,7 +35,6 @@ Full normative rules with scope and enforcement live in [INVARIANTS.md](../../..
 - Journal integrity: Thread history MUST remain append-only under [journal.md](../../dal/spec/journal.md) and [recovery.md](../../dal/spec/recovery.md).
 - Side questions: `/btw` MUST write `0` journal entries and mutate `0` prompt-cache prefixes.
 - File rewind safety: `/rewind` and `/tree` MUST move journal branch pointers only. Explicit `/undo-files` MAY restore `PreBlob` snapshots only when `0` mutating `ClassExec` commands ran in the span, current disk SHA-256 equals `PostSHA`, and `TargetBlob.Blob == TargetSHA`.
-- Provider honesty: OAuth and API-key adapters MUST use documented flows only, with `0` client-identity spoofing and `0` tool-attestation spoofing.
 - Two-tier fallback safety: Credential and model rotation MUST happen pre-delta only, never mid-stream after text or tool-call deltas emit.
 - Package boundaries: `internal/dal/**`, `dal/model/**`, and `cmd/dal/**` MUST NOT import `internal/dalgona/**`, and headless binaries `cmd/dal` and `cmd/dalgona` MUST NOT import `gioui.org/**` ([.golangci.yml](../../../.golangci.yml)). Complexity limits stay `cyclop <= 9` and `gocognit <= 14`.
 - Zero prose comments: Source files MUST pass `internal/commentgate` and new direct `go.mod` pins MUST pass `internal/pingate` sync with [dependencies.md](../../dal/decisions/dependencies.md).
@@ -131,7 +130,7 @@ Anchor: Richard Feynman, Tony Hoare, Herbert Simon
 
 Stop and re-plan immediately if any condition below occurs:
 
-- Any OAuth provider (`muse-code`, `xai`, `zai`, `devin`, `anthropic`, `chatgpt`) requires browser CAPTCHA, undocumented binary attestation, or spoofed headers to obtain tokens (stop under security guidelines, document the exact HTTP error, and fall back to documented API-key auth).
+- Any OAuth provider (`muse-code`, `xai`, `zai`, `devin`, `anthropic`, `chatgpt`) requires a browser CAPTCHA to obtain tokens (stop under security guidelines, document the exact HTTP error, and fall back to documented API-key auth).
 - Cross-provider message replay fails HTTP `400` on a live Wave 1 subscription stream due to thinking-signature or tool-ID rules not covered in the wire projection table.
 - Any shared core feature in `internal/dal/**` cannot satisfy requirements without importing `internal/dalgona/**` or `gioui.org/**`.
 - Bubble Tea v2 (`v2.3.0`) `tea.Raw` escapes fail inside `tmux` passthrough during `just live-tui-e2e` (fall back cleanly to text mark and Unicode Box Art without corrupting terminal cursor state).
