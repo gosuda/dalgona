@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -491,4 +492,148 @@ func buildRoleFallbackRegistry(t *testing.T, baseURL string) *model.Registry {
 		t.Fatal(err)
 	}
 	return reg
+}
+
+func TestAppFallbackReadsAgentContextRoleSessionAndNotice(t *testing.T) {
+	clearProviderKeys(t)
+	srv := newRoleFallbackAPIServer(t)
+	reg := buildRoleFallbackRegistry(t, srv.URL)
+
+	var notices []string
+	var mu sync.Mutex
+	ctx := agent.WithFallbackContext(t.Context(), agent.FallbackContext{
+		SessionID: "thread-agent-1",
+		Role:      "slow",
+		OnNotice: func(msg string) {
+			mu.Lock()
+			notices = append(notices, msg)
+			mu.Unlock()
+		},
+	})
+	got := collectStreamText(t, reg, ctx, "primary", "m1")
+	if got != "slow-fb" {
+		t.Fatalf("agent FallbackContext text = %q, want slow-fb", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(notices) == 0 {
+		t.Fatal("expected fallback hop notice via agent.FallbackContext.OnNotice")
+	}
+}
+
+type noticeCaptureHandler struct {
+	mu   *sync.Mutex
+	msgs *[]string
+}
+
+func (h noticeCaptureHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h noticeCaptureHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	*h.msgs = append(*h.msgs, r.Message)
+	return nil
+}
+func (h noticeCaptureHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h noticeCaptureHandler) WithGroup(string) slog.Handler      { return h }
+
+func TestHostLivePresetUpdatesNextTurnAndLogsNotice(t *testing.T) {
+	clearProviderKeys(t)
+	srv := newLiveSwitchServer(t)
+	var mu sync.Mutex
+	var logs []string
+	host, cwd := newLivePresetTestHost(t, srv.URL, slog.New(noticeCaptureHandler{mu: &mu, msgs: &logs}))
+	seedSlots(host.Auth(), "primary", "sk-p")
+	seedSlots(host.Auth(), "fallback", "sk-f1")
+	seedSlots(host.Auth(), "defaultfb", "sk-f2")
+
+	rec1 := runSingleTurn(t, host, cwd, "primary/m1", "first")
+	if got := lastAssistantText(rec1); got != "fb-one" {
+		t.Fatalf("initial preset text = %q, want fb-one", got)
+	}
+	if _, err := host.WriteSettingsIf("", config.SettingEdit{Key: "preset", Value: "two"}, config.SettingEdit{Key: "usage_reserve_pct", Value: 15}); err != nil {
+		t.Fatal(err)
+	}
+	rec2 := runSingleTurn(t, host, cwd, "primary/m1", "second")
+	if got := lastAssistantText(rec2); got != "fb-two" {
+		t.Fatalf("live-updated preset text = %q, want fb-two", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !containsMessage(logs, "agent: model fallback") {
+		t.Fatalf("expected agent fallback notice log, got %v", logs)
+	}
+}
+
+func containsMessage(items []string, want string) bool {
+	for _, s := range items {
+		if s == want {
+			return true
+		}
+	}
+	return false
+}
+
+func newLiveSwitchServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/primary/models", "/one/models", "/two/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"m1"}]}`)
+		case "/primary/responses":
+			http.Error(w, `{"error":{"type":"rate_limit_error","message":"busy"}}`, http.StatusTooManyRequests)
+		case "/one/responses":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"fb-one\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+		case "/two/responses":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"fb-two\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newLivePresetTestHost(t *testing.T, baseURL string, logger *slog.Logger) (*agent.Host, string) {
+	t.Helper()
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("DAL_HOME", home)
+	body := `
+preset = "one"
+tool_mode = "normal"
+
+[presets.one]
+default = "primary/m1"
+fallbacks = ["fallback/m1"]
+
+[presets.two]
+default = "primary/m1"
+fallbacks = ["defaultfb/m1"]
+
+[providers.primary]
+wire = "openai-responses"
+base_url = "` + baseURL + `/primary"
+
+[providers.fallback]
+wire = "openai-responses"
+base_url = "` + baseURL + `/one"
+
+[providers.defaultfb]
+wire = "openai-responses"
+base_url = "` + baseURL + `/two"
+`
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host, closeHost, err := NewHost(t.Context(), Options{Product: config.ProductDal, Cwd: cwd, Logger: logger})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if closeErr := closeHost(); closeErr != nil {
+			t.Errorf("close host: %v", closeErr)
+		}
+	})
+	return host, cwd
 }

@@ -81,7 +81,14 @@ func (t *Thread) runSideRequest(ctx context.Context, provider string, req model.
 	if err != nil {
 		return "", err
 	}
-	stream, err := registry.Stream(ctx, provider, req)
+	btwCtx := WithFallbackContext(ctx, FallbackContext{
+		SessionID: t.id,
+		Role:      "lead",
+		OnNotice: func(msg string) {
+			t.host.log.Info("agent: model fallback", "thread", t.id, "role", "lead", "notice", msg)
+		},
+	})
+	stream, err := registry.Stream(btwCtx, provider, req)
 	if err != nil {
 		return "", err
 	}

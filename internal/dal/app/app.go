@@ -76,6 +76,10 @@ func NewHost(ctx context.Context, opts Options) (*agent.Host, func() error, erro
 	}
 	product := cmp.Or(opts.Product, cfg.Product)
 	creds, roles := newCredentials(store, product, opts.Logger), &roleResolver{}
+	creds.onNotice = func(msg string) {
+		cmp.Or(opts.Logger, slog.Default()).Info("app: model fallback", "notice", msg)
+	}
+	liveConfig := func() config.Config { return roles.config(cfg) }
 	judges, err := newJudges(ctx, cfg, creds, roles)
 	if err != nil {
 		return nil, nil, err
@@ -99,9 +103,11 @@ func NewHost(ctx context.Context, opts Options) (*agent.Host, func() error, erro
 	failures := openFailureLog(ctx, cfg.Home, product, store, opts.Logger)
 	host, err := agent.NewHost(agent.HostConfig{
 		Journal: journalStore, Config: cfg, Auth: store, Tools: toolSet(cfg, extra.Tools, patch.WithMagicCompleter(newMagicCompleter(cfg, creds, roles))),
-		Providers:        func(onRetry agent.RetryFunc) (*model.Registry, error) { return creds.registry(cfg, onRetry) },
-		ProvidersWithKey: func(provider, key string) (*model.Registry, error) { return creds.registryWithKey(cfg, provider, key) },
-		ProviderIDs:      providerIDs(cfg), Decider: judges.decider(), EditJudge: editJudge, Extension: extra.Extension, EditFeedback: cfg.EditReview.Feedback,
+		Providers: func(onRetry agent.RetryFunc) (*model.Registry, error) { return creds.registryLive(liveConfig, onRetry) },
+		ProvidersWithKey: func(provider, key string) (*model.Registry, error) {
+			return creds.registryWithKey(liveConfig(), provider, key)
+		},
+		ProviderIDs: providerIDs(cfg), Decider: judges.decider(), EditJudge: editJudge, Extension: extra.Extension, EditFeedback: cfg.EditReview.Feedback,
 		Runner: extra.Runner, Product: product, Logger: opts.Logger, Skills: extra.Skills,
 		ToolsGeneration: extra.ToolsGeneration,
 		MCPStatus:       extra.MCPStatus,

@@ -261,11 +261,15 @@ func credentialFrom(token oauth.Token) auth.Credential {
 }
 
 func (c *credentials) registry(cfg config.Config, onRetry agent.RetryFunc) (*model.Registry, error) {
-	return c.build(cfg, onRetry, keyOverride{})
+	return c.build(cfg, nil, onRetry, keyOverride{})
+}
+
+func (c *credentials) registryLive(cfgFn func() config.Config, onRetry agent.RetryFunc) (*model.Registry, error) {
+	return c.build(cfgFn(), cfgFn, onRetry, keyOverride{})
 }
 
 func (c *credentials) registryWithKey(cfg config.Config, provider, key string) (*model.Registry, error) {
-	return c.build(cfg, nil, keyOverride{provider: provider, key: key})
+	return c.build(cfg, nil, nil, keyOverride{provider: provider, key: key})
 }
 
 type keyOverride struct {
@@ -287,7 +291,7 @@ func (o keyOverride) apiKey(c *credentials, provider, env string) func(context.C
 	return func(context.Context) (string, error) { return o.key, nil }
 }
 
-func (c *credentials) build(cfg config.Config, onRetry agent.RetryFunc, override keyOverride) (*model.Registry, error) {
+func (c *credentials) build(cfg config.Config, cfgFn func() config.Config, onRetry agent.RetryFunc, override keyOverride) (*model.Registry, error) {
 	retry := model.DefaultRetryOptions()
 	retry.StartTimeout, retry.IdleTimeout, retry.OnRetry = cfg.StreamStartTimeout, cfg.StreamIdleTimeout, onRetry
 	windows := contextWindows(cfg.Models)
@@ -316,7 +320,7 @@ func (c *credentials) build(cfg config.Config, onRetry agent.RetryFunc, override
 	for _, id := range slices.Sorted(maps.Keys(providers)) {
 		provider := providers[id]
 		if override.key == "" {
-			provider = wrapFallbackProvider(provider, id, cfg, c, retry)
+			provider = wrapFallbackProvider(provider, fallbackWrap{id: id, cfg: cfg, cfgFn: cfgFn, creds: c, retry: retry})
 		}
 		provider = wrapModelOverrides(provider, overrides[id])
 		if id != override.provider && !c.usable(id, envs[id]) {
