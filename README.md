@@ -6,7 +6,6 @@
 Forged on hardcore systems. Tailored by nerd, crafted for humans.
 
 [![CI](https://github.com/gosuda/dalgona/actions/workflows/ci.yml/badge.svg)](https://github.com/gosuda/dalgona/actions/workflows/ci.yml)
-[![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)
 
 `dal` and `dalgona` give you a coding harness that keeps thread history append-only, terminal scrollback stable, and model fallback safe before any token streams. `dal` runs in-process without a daemon for local terminal, SSH, and `tmux` work. `dalgona` adds a per-user daemon, a desktop and mobile Web UI, a native Gio desktop client, Starlark orchestration workflows, remote runners, MCP tools, an Agent Client Protocol endpoint, and the `daltoki` GitHub coordinator. Both products keep separate homes and thread journals, so you can start with `dal` and adopt `dalgona` when you need multi-client or remote sessions.
 
@@ -326,3 +325,7 @@ Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code, [REVIEW.md](REVIEW.md)
 `dal` and `dalgona` are distributed under the **Sustainable Use License, Version 1.0** in [LICENSE.md](LICENSE.md). This is a source-available, fair-code license that permits internal business, non-commercial, and personal use under its stated limitations. Read [LICENSE.md](LICENSE.md) before distributing modified or unmodified copies.
 
 Third-party components keep their original licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the GNU Unifont 18.0.01 (SIL Open Font License, Version 1.1) section in [LICENSE.md](LICENSE.md).
+
+
+
+[![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)
