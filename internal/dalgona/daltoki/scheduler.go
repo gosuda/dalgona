@@ -289,7 +289,7 @@ type HostNodes struct{}
 func nodeThreadSpec(run NodeRun) agent.ThreadSpec {
 	return agent.ThreadSpec{
 		Cwd: run.Workspace, Model: run.Model, Approval: config.ApprovalAuto, Sandbox: config.SandboxWorkspaceWrite,
-		ReadOnly: len(run.Node.Writes) == 0, Profile: run.Node.Profile,
+		ReadOnly: len(run.Node.Writes) == 0, DisableThreadSearch: true, Profile: run.Node.Profile,
 	}
 }
 

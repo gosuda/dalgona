@@ -16,7 +16,7 @@ Calls that fail before the gate MUST complete through a declined resolution:
 
 - An unknown tool: `Tool <name> not found`, by `mode:<mode>`.
 - Arguments that `tool.Repair` rejects: `invalid arguments for <name>: <error>`, by `mode:<mode>`.
-- The loop guard: `repeated call: this exact call already ran 4 times; change approach`, by `rule:loop-guard`. The key is the tool name plus the arguments in RFC 8785 canonical form. Four earlier `tool.started` records with the same key trigger the guard. Counting stops at the most recent `user.message`. Counting also stops at the most recent `tool.started` record with a different key when that record is class `edit` or `exec` and completed with `ok=true`. A failed or unfinished state-changing call MUST NOT reset the count. Other calls between repeats MUST NOT reset the count.
+- The loop guard: `repeated call: this exact call already ran 4 times; change approach`, by `rule:loop-guard`. The key is the tool name plus the arguments in RFC 8785 canonical form. Four earlier `tool.started` records with the same key trigger the guard. Counting stops at the most recent `user.message`. Counting also stops at the most recent `tool.started` record with a different key when that record is class `edit` or `exec` and completed with `ok=true`. A failed or unfinished state-changing call MUST NOT reset the count. Other calls between repeats MUST NOT reset the count. Background `exec` calls with `action` set to `poll` are exempt from this guard.
 
 ## Gate order
 
@@ -30,7 +30,7 @@ The gate MUST run these stages in order. A decline is final. A positive candidat
 6. `GateDecider` selects automated approval or the human path.
 7. `GateCommit` journals the resolution before dispatch.
 
-A read-only thread is a thread whose `session.created` sets `read_only` to `true`. Between `GatePrepare` and `GateMandatory`, a read-only thread MUST decline each call whose class is not `read` or whose spec sets `Network`. The decline is by `read-only` with reason `read-only thread refused <name>`. Rules, hooks, yolo, grants, and human replies MUST NOT override this decline. The decider MUST NOT see the call.
+A read-only thread is a thread whose `session.created` sets `read_only` to `true`. Between `GatePrepare` and `GateMandatory`, a read-only thread MUST decline each call whose class is not `read` or whose spec sets `Network`. The decline is by `read-only` with reason `read-only thread refused <name>`. Rules, hooks, yolo, grants, and human replies MUST NOT override this decline. The decider MUST NOT see the call. A thread MUST omit `thread_search` when `session.created` sets `read_only` or `disable_thread_search` to `true`.
 
 Static rules match wrapped command parts, as [approval-rules.md](approval-rules.md) defines. For `remote` calls, semantic deny rules check each decoded JSON string value. Shell-syntax rules never see raw JSON. A match declines by `rule:<name>` with reason `declined by rule <name>: <command part>`. The part keeps its original wrappers. Hooks, yolo, grants, and human replies MUST NOT override this decline. The decider MUST NOT see the call.
 

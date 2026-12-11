@@ -334,15 +334,16 @@ func (h *Host) sessionCreated(spec ThreadSpec, id string) (event.SessionCreated,
 	cfg := h.Config()
 	created := event.SessionCreated{
 		ID: id, Parent: spec.Parent, Advisor: spec.Advisor, CreatedAt: h.clock().UTC(),
-		Cwd:                cmp.Or(spec.Cwd, cfg.Cwd),
-		Model:              cmp.Or(spec.Model, cfg.Model),
-		Approval:           string(cmp.Or(spec.Approval, cfg.Approval, config.ApprovalAuto)),
-		Sandbox:            string(cmp.Or(spec.Sandbox, cfg.Sandbox, config.SandboxWorkspaceWrite)),
-		Effort:             string(spec.Effort),
-		Runner:             cmp.Or(spec.Runner, cfg.Runner, "local"),
-		ReadOnly:           spec.ReadOnly,
-		UntrustedWorkspace: spec.UntrustedWorkspace,
-		Profile:            spec.Profile,
+		Cwd:                 cmp.Or(spec.Cwd, cfg.Cwd),
+		Model:               cmp.Or(spec.Model, cfg.Model),
+		Approval:            string(cmp.Or(spec.Approval, cfg.Approval, config.ApprovalAuto)),
+		Sandbox:             string(cmp.Or(spec.Sandbox, cfg.Sandbox, config.SandboxWorkspaceWrite)),
+		Effort:              string(spec.Effort),
+		Runner:              cmp.Or(spec.Runner, cfg.Runner, "local"),
+		ReadOnly:            spec.ReadOnly,
+		UntrustedWorkspace:  spec.UntrustedWorkspace,
+		DisableThreadSearch: spec.DisableThreadSearch,
+		Profile:             spec.Profile,
 	}
 	if created.Model == "" {
 		return created, errors.New("agent: no model is configured; pick one with /model")

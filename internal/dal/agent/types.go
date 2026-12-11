@@ -128,18 +128,19 @@ type Overrides struct {
 }
 
 type ThreadSpec struct {
-	Cwd                string
-	Model              string
-	Approval           config.Approval
-	Sandbox            config.SandboxMode
-	Effort             config.Reasoning
-	Runner             string
-	Parent             string
-	Advisor            string
-	ReadOnly           bool
-	UntrustedWorkspace bool
-	Profile            string
-	GateCommand        string
+	Cwd                 string
+	Model               string
+	Approval            config.Approval
+	Sandbox             config.SandboxMode
+	Effort              config.Reasoning
+	Runner              string
+	Parent              string
+	Advisor             string
+	ReadOnly            bool
+	UntrustedWorkspace  bool
+	DisableThreadSearch bool
+	Profile             string
+	GateCommand         string
 	Overrides
 }
 

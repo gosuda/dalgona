@@ -1135,11 +1135,17 @@ func (w *worker) seenInstructions(ctx context.Context) (map[string]bool, error) 
 }
 
 func (w *worker) repeated(ctx context.Context, name string, args jsontext.Value) (bool, error) {
+	if isExecPoll(name, args) {
+		return false, nil
+	}
 	v, err := w.t.view(ctx)
 	if err != nil {
 		return false, err
 	}
-	path := event.ActivePath(v.records)
+	return w.repeatedInPath(event.ActivePath(v.records), name, args)
+}
+
+func (w *worker) repeatedInPath(path []event.Seqd, name string, args jsontext.Value) (bool, error) {
 	scan := guardScan{key: callKey(name, args), ok: make(map[string]struct{})}
 	for i := len(path) - 1; i >= 0 && scan.count < loopGuardLimit; i-- {
 		switch value := path[i].Event.(type) {
@@ -1158,6 +1164,14 @@ func (w *worker) repeated(ctx context.Context, name string, args jsontext.Value)
 		}
 	}
 	return scan.exceeded(), nil
+}
+
+func isExecPoll(name string, args jsontext.Value) bool {
+	if name != "exec" {
+		return false
+	}
+	fields, err := readArgFields(args)
+	return err == nil && fields.action == "poll"
 }
 
 type guardScan struct {
@@ -1266,6 +1280,7 @@ type argFields struct {
 	cwd           string
 	justification string
 	path          string
+	action        string
 	escalate      bool
 }
 
@@ -1283,6 +1298,8 @@ func readArgFields(args jsontext.Value) (argFields, error) {
 			out.justification, err = model.ReadString(decoder)
 		case "path":
 			out.path, err = model.ReadString(decoder)
+		case "action":
+			out.action, err = model.ReadString(decoder)
 		case "escalate":
 			out.escalate, err = model.ReadBool(decoder)
 		default:
@@ -1323,11 +1340,11 @@ func (t *Thread) registerBuiltinTools(tools []tool.Tool) []tool.Tool {
 	for _, item := range tools {
 		present[item.Spec().Name] = struct{}{}
 	}
-	builtins := []tool.Tool{
-		recallBlockTool{thread: t},
-		threadSearchTool{host: t.host},
-		webfetch.NewSearch(),
+	builtins := []tool.Tool{recallBlockTool{thread: t}}
+	if !t.created.ReadOnly && !t.created.DisableThreadSearch {
+		builtins = append(builtins, threadSearchTool{host: t.host})
 	}
+	builtins = append(builtins, webfetch.NewSearch())
 	for _, item := range builtins {
 		if _, ok := present[item.Spec().Name]; !ok {
 			tools = append(tools, item)

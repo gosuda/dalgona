@@ -112,6 +112,48 @@ func TestCodecScriptEffectDeniedOmitted(t *testing.T) {
 	}
 }
 
+func TestCodecSessionCreatedDisableThreadSearchRoundTrip(t *testing.T) {
+	t.Parallel()
+	disabled := event.SessionCreated{
+		ID: "s1", Cwd: "/work", Model: "openai/gpt-test", Approval: "auto",
+		Sandbox: "workspace-write", Runner: "local", DisableThreadSearch: true,
+	}
+	encoded, err := event.Encode(disabled)
+	if err != nil {
+		t.Fatalf("Encode disabled: %v", err)
+	}
+	if !strings.Contains(string(encoded), `"disable_thread_search":true`) {
+		t.Fatalf("encoded = %s, want disable_thread_search member", encoded)
+	}
+	decoded, err := event.Decode(encoded)
+	if err != nil {
+		t.Fatalf("Decode disabled: %v", err)
+	}
+	if !reflect.DeepEqual(decoded, event.Event(disabled)) {
+		t.Fatalf("round trip mismatch: got %#v want %#v", decoded, disabled)
+	}
+	assertDisableThreadSearchOmittedAndLegacy(t, disabled)
+}
+
+func assertDisableThreadSearchOmittedAndLegacy(t *testing.T, base event.SessionCreated) {
+	t.Helper()
+	base.DisableThreadSearch = false
+	plainEncoded, err := event.Encode(base)
+	if err != nil {
+		t.Fatalf("Encode plain: %v", err)
+	}
+	if strings.Contains(string(plainEncoded), `"disable_thread_search"`) {
+		t.Fatalf("plain encoding = %s, must omit disable_thread_search", plainEncoded)
+	}
+	legacy, err := event.Decode([]byte(`{"type":"session.created","id":"s1","cwd":"/work","model":"openai/gpt-test","approval":"auto","sandbox":"workspace-write","runner":"local"}`))
+	if err != nil {
+		t.Fatalf("Decode legacy: %v", err)
+	}
+	if got, ok := legacy.(event.SessionCreated); !ok || got.DisableThreadSearch {
+		t.Fatalf("legacy session.created = %#v, want DisableThreadSearch false", legacy)
+	}
+}
+
 func TestDecodeRejectsUnknownAndMalformedEvents(t *testing.T) {
 	t.Parallel()
 	inputs := []string{
@@ -145,7 +187,7 @@ func randomEvents(r *rand.Rand) []event.Event {
 			ID: text(r), Parent: text(r), ForkOf: text(r), Cwd: text(r), Model: text(r),
 			Approval: pick(r, "auto", "yolo", "ask"), Sandbox: pick(r, "workspace-write", "off"),
 			Runner: text(r), InstructionsBlob: optionalBlob(r),
-			ReadOnly: r.IntN(2) == 0, UntrustedWorkspace: r.IntN(2) == 0,
+			ReadOnly: r.IntN(2) == 0, UntrustedWorkspace: r.IntN(2) == 0, DisableThreadSearch: r.IntN(2) == 0,
 		},
 		event.RunnerBound{Runner: text(r), Service: text(r), BoxID: text(r), Baseline: text(r)},
 		event.TurnStarted{TurnID: text(r)},

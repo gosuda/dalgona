@@ -52,14 +52,29 @@ func (w *worker) verifyGate(ctx context.Context) (bool, error) {
 		return false, nil
 	}
 	w.gateAttempts++
-	masked, err := w.t.host.mask(truncate(strings.TrimSpace(output), gateOutputLimit))
+	return w.handleGateFailure(ctx, cmd, exitCode, output)
+}
+
+func (w *worker) handleGateFailure(ctx context.Context, cmd string, exitCode int, output string) (bool, error) {
+	maskedCmd, err := w.t.host.mask(cmd)
+	if err != nil {
+		return false, err
+	}
+	maskedOutput, err := w.t.host.mask(truncate(strings.TrimSpace(output), gateOutputLimit))
 	if err != nil {
 		return false, err
 	}
 	if w.gateAttempts >= maxGateAttempts {
-		return false, fmt.Errorf("gate command %q failed after %d attempts (exit %d): %s", cmd, w.gateAttempts, exitCode, singleLinePreview(masked, stubFirstLineLimit))
+		msg, maskErr := w.t.host.mask(fmt.Sprintf("gate command %q failed after %d attempts (exit %d): %s", maskedCmd, w.gateAttempts, exitCode, singleLinePreview(maskedOutput, stubFirstLineLimit)))
+		if maskErr != nil {
+			return false, maskErr
+		}
+		return false, errors.New(msg)
 	}
-	feedback := gateFailureFeedback(cmd, exitCode, w.gateAttempts, masked)
+	feedback, err := w.t.host.mask(gateFailureFeedback(maskedCmd, exitCode, w.gateAttempts, maskedOutput))
+	if err != nil {
+		return false, err
+	}
 	msg := event.UserMessage{ItemID: newID("gate-"), TurnID: w.turnID, Text: feedback, Kind: string(InputSteer)}
 	if _, err := w.t.appendEvents(ctx, msg); err != nil {
 		return false, err
