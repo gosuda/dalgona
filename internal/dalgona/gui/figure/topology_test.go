@@ -110,3 +110,23 @@ func checkTopologyViewerPanZoom(t *testing.T, viewer *TopologyViewer, router *in
 		t.Fatalf("ResetView zoom = %v, want %v", viewer.Zoom(), initialZoom)
 	}
 }
+
+func TestTopologyViewerBorderScalesWithDp(t *testing.T) {
+	for _, scale := range []float32{1, 2, 3} {
+		gtx := layout.Context{Metric: unit.Metric{PxPerDp: scale, PxPerSp: scale}}
+		if got := borderWidth(gtx); got != scale {
+			t.Fatalf("borderWidth(PxPerDp=%v) = %v, want %v", scale, got, scale)
+		}
+	}
+	var viewer TopologyViewer
+	router := new(input.Router)
+	ops := new(op.Ops)
+	gtx := layout.Context{
+		Ops: ops, Metric: unit.Metric{PxPerDp: 2, PxPerSp: 2},
+		Constraints: layout.Exact(image.Pt(320, 180)), Source: router.Source(),
+	}
+	dims := viewer.Layout(gtx, color.NRGBA{A: 0xFF}, color.NRGBA{R: 0x44, G: 0x44, B: 0x44, A: 0xFF})
+	if dims.Size != image.Pt(320, 180) {
+		t.Fatalf("Layout size = %v, want 320x180", dims.Size)
+	}
+}

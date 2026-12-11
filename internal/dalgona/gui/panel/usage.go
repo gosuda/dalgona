@@ -5,14 +5,19 @@ package panel
 import (
 	"cmp"
 	"fmt"
+	"image"
+	"image/color"
+	"math"
 	"strings"
 
 	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 type usagePanel struct {
@@ -105,8 +110,8 @@ func (u *usagePanel) modelRows(s *scene) []layout.Widget {
 		return append(out, s.note("No model spend recorded yet."))
 	}
 	for _, m := range u.data.Models {
-		line := fmt.Sprintf("%s/%s · %s · %d in / %d out / %d cached",
-			cmp.Or(m.Provider, "provider"), m.Model, formatUSD(m.CostUSD), m.InputTokens, m.OutputTokens, m.CachedTokens)
+		line := fmt.Sprintf("%s/%s · %s",
+			cmp.Or(m.Provider, "provider"), m.Model, formatUSD(m.CostUSD))
 		out = append(out, s.code(line))
 	}
 	return out
@@ -118,9 +123,50 @@ func (u *usagePanel) quotaRows(s *scene) []layout.Widget {
 		return append(out, s.note("No provider quota snapshots available."))
 	}
 	for _, q := range u.data.Quotas {
-		out = append(out, s.code(formatQuotaLine(q)))
+		out = append(out, u.quotaRow(s, q))
 	}
 	return out
+}
+
+func (u *usagePanel) quotaRow(s *scene, q rpc.ProviderQuotaSnapshot) layout.Widget {
+	line := s.code(formatQuotaLine(q))
+	if quotaUnavailable(q) {
+		return line
+	}
+	bar := quotaBar(s.env.Theme.Palette(), q)
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+			layout.Rigid(line),
+			layout.Rigid(layout.Spacer{Height: dpUnit(theme.Space1)}.Layout),
+			layout.Rigid(bar),
+		)
+	}
+}
+
+func quotaBarColors(p theme.Palette, _ rpc.ProviderQuotaSnapshot) (track, fill, border color.NRGBA) {
+	return p.Surface, p.Tone, p.Line
+}
+
+func quotaBar(p theme.Palette, q rpc.ProviderQuotaSnapshot) layout.Widget {
+	pct := clampQuotaPct(q.UsedPct)
+	track, fill, border := quotaBarColors(p, q)
+	return func(gtx layout.Context) layout.Dimensions {
+		width := gtx.Constraints.Max.X
+		height := chrome.Dp(gtx, theme.Space2)
+		if width <= 0 || height <= 0 {
+			return layout.Dimensions{}
+		}
+		radius := chrome.Dp(gtx, theme.RadiusEdit)
+		box := image.Rectangle{Max: image.Pt(width, height)}
+		chrome.FillRRect(gtx, track, box, radius)
+		fillWidth := int(math.Round(float64(width) * pct / 100))
+		if fillWidth > 0 {
+			fillBox := image.Rectangle{Max: image.Pt(min(fillWidth, width), height)}
+			chrome.FillRRect(gtx, fill, fillBox, radius)
+		}
+		chrome.StrokeRRect(gtx, border, box, radius, chrome.Dp(gtx, theme.BorderWidth))
+		return layout.Dimensions{Size: image.Pt(width, height)}
+	}
 }
 
 func formatUSD(v string) string {
@@ -134,12 +180,42 @@ func formatUSD(v string) string {
 	return "$" + trimmed
 }
 
+func quotaUnavailable(q rpc.ProviderQuotaSnapshot) bool {
+	if math.IsNaN(q.UsedPct) || math.IsInf(q.UsedPct, 0) {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(q.Status)) {
+	case "ok", "healthy", "active", "warn", "warning", "low", "exhausted", "limited", "exceeded":
+		return false
+	default:
+		return true
+	}
+}
+
+func clampQuotaPct(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0
+	}
+	return min(100, max(0, v))
+}
+
 func formatQuotaLine(q rpc.ProviderQuotaSnapshot) string {
 	head := q.Provider
 	if q.Account != "" {
 		head += " (" + q.Account + ")"
 	}
-	parts := []string{head, quotaStatusWord(q.Status), fmt.Sprintf("%.0f%% used", q.UsedPct)}
+	if quotaUnavailable(q) {
+		parts := []string{head, "unavailable"}
+		if q.Remaining != "" {
+			parts = append(parts, q.Remaining+" remaining")
+		}
+		if q.ResetsAt != "" {
+			parts = append(parts, "resets "+q.ResetsAt)
+		}
+		return strings.Join(parts, " · ")
+	}
+	pct := clampQuotaPct(q.UsedPct)
+	parts := []string{head, quotaStatusWord(q.Status), fmt.Sprintf("%.0f%% used", pct)}
 	if q.Remaining != "" {
 		parts = append(parts, q.Remaining+" remaining")
 	}
@@ -157,10 +233,6 @@ func quotaStatusWord(status string) string {
 		return "Warning"
 	case "exhausted", "limited", "exceeded":
 		return "Exhausted"
-	case "error", "failed":
-		return "Failed"
-	case "":
-		return "Unknown"
 	default:
 		return status
 	}
