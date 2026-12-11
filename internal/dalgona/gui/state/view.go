@@ -125,6 +125,7 @@ type ThreadView struct {
 	Cut             uint64
 	Notes           []AdvisorNote
 	Children        []Child
+	Topology        *rpc.TopologyReadResult
 	Sandbox         string
 	Warning         string
 	Applied         uint64
@@ -412,7 +413,7 @@ func (m *machine) threadView(ep *endpointState, ts *threadState) *ThreadView {
 		t.HistoryID, t.Thread, t.ActiveTurn, t.Usage, t.Cost = p.historyID, p.thread, p.activeTurn, p.usage, costOf(p.usage)
 		t.HistoryComplete, t.Cut, t.Applied = p.complete, p.cut, p.applied
 		t.Turns = turnViews(p)
-		t.Notes, t.Children, t.Sandbox, t.Warning = p.notes, childViews(ts.key, p.children), p.sandbox, p.warning
+		t.Notes, t.Children, t.Topology, t.Sandbox, t.Warning = p.notes, childViews(ts.key, p.children), cloneTopology(p.topology), p.sandbox, p.warning
 		t.Requests = requestViews(ep, ts, live)
 		t.Resolved = resolvedViews(ts.key.Endpoint, p.resolved)
 	}

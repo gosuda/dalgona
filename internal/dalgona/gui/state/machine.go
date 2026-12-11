@@ -251,7 +251,14 @@ func (m *machine) use(ep *endpointState) {
 
 func (m *machine) notified(msg notifyMsg) {
 	ep, ok := m.endpoints[msg.link.Endpoint]
-	if !ok || !ep.live || ep.link != msg.link || msg.method != rpc.MethodEvent {
+	if !ok || !ep.live || ep.link != msg.link {
+		return
+	}
+	if msg.method == rpc.MethodTopologyUpdated {
+		m.applyDirectTopology(ep, msg.params)
+		return
+	}
+	if msg.method != rpc.MethodEvent {
 		return
 	}
 	ev, err := rpc.ParseEvent(ep.stream, msg.params)
@@ -260,6 +267,19 @@ func (m *machine) notified(msg notifyMsg) {
 		return
 	}
 	m.intake(ep, envelope{first: ev.First, last: ev.Last, thread: ev.ThreadID, method: ev.Method, params: ev.Params, content: ev.ParamsContent, at: msg.at})
+}
+
+func (m *machine) applyDirectTopology(ep *endpointState, raw jsontext.Value) {
+	note, err := DecodeTopologyUpdated(raw)
+	if err != nil || note.ThreadID == "" {
+		return
+	}
+	ts, ok := ep.threads[note.ThreadID]
+	if !ok || ts.proj == nil {
+		return
+	}
+	ts.proj.topology = topologyFromNotification(note)
+	m.touch(ts)
 }
 
 func (m *machine) arrived(msg arrivalMsg) {

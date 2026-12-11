@@ -53,6 +53,7 @@ var Commands = [...]Command{
 	{Name: "handoff", Label: "Handoff", Summary: "Create a fresh thread with a compact handoff brief", Needs: NeedsThread | NeedsIdle},
 	{Name: "copy", Label: "Copy output", Summary: "Copy the latest answer, diff, or exported thread", Needs: NeedsThread},
 	{Name: "keywords", Label: "Keywords", Summary: "Inspect active prompt keywords and preview matches"},
+	{Name: "run", Label: "Run recipe", Summary: "Run boost, teamwork, swarm, or a .star recipe", Needs: NeedsThread | NeedsIdle},
 }
 
 func (n Needs) Unmet(open, running bool) string {

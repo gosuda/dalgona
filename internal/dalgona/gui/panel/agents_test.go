@@ -5,6 +5,7 @@ package panel
 import (
 	"context"
 	"errors"
+	"image"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -23,8 +24,8 @@ func sampleTopologyResult(d2 string) rpc.TopologyReadResult {
 		DoneCount:   1,
 		D2Source:    d2,
 		Nodes: []rpc.TopologyNode{
-			{ID: "plan", Label: "Planner", State: "done", Model: "claude-sonnet-4"},
-			{ID: "build", Label: "Builder", State: "working", Model: "gpt-5.4"},
+			{ID: "plan", Label: "Planner", Role: "plan", State: "done", Model: "claude-sonnet-4", DurationMs: 12_000, Summary: "Spec ready"},
+			{ID: "build", Label: "Builder", Role: "code", State: "working", Model: "gpt-5.4", Needs: []string{"plan"}, Writes: []string{"a.go"}, DurationMs: 95_000, Summary: "Editing"},
 		},
 		Edges: []rpc.TopologyEdge{{From: "plan", To: "build", Kind: "needs"}},
 	}
@@ -42,6 +43,13 @@ func openAgentsWithResult(t *testing.T, fn compileTopologyFn, res rpc.TopologyRe
 	return h
 }
 
+func openAgentsGraphWithResult(t *testing.T, fn compileTopologyFn, res rpc.TopologyReadResult) *harness {
+	t.Helper()
+	h := openAgentsWithResult(t, fn, res)
+	h.click("Graph")
+	return h
+}
+
 func assertZeroIdleWakeups(t *testing.T, h *harness, frames int) {
 	t.Helper()
 	h.wait(theme.MotionEnter)
@@ -52,6 +60,114 @@ func assertZeroIdleWakeups(t *testing.T, h *harness, frames int) {
 			t.Fatalf("settled frame %d requested an idle wakeup at %v (now=%v)", i, wake, h.now)
 		}
 	}
+}
+
+func TestAgentsPanelDefaultCardsTabIsWaveGroupedAndZeroFPS(t *testing.T) {
+	var compileCalls atomic.Int32
+	fn := func(context.Context, string, figure.Theme) (*figure.List, error) {
+		compileCalls.Add(1)
+		return &figure.List{Width: 120, Height: 80}, nil
+	}
+	res := rpc.TopologyReadResult{
+		Recipe:      "swarm",
+		ActiveCount: 2,
+		DoneCount:   2,
+		FailedCount: 1,
+		D2Source:    "a -> b\n",
+		Nodes: []rpc.TopologyNode{
+			{ID: "n1", Label: "Scout", Role: "research", Model: "claude-haiku-4", State: "completed", DurationMs: 450, Summary: "Mapped tree"},
+			{ID: "n2", Label: "Planner", Role: "plan", Model: "claude-sonnet-4", State: "working", Needs: []string{"n1"}, DurationMs: 12_000, Summary: "Drafting"},
+			{ID: "n3", Label: "Tester", Role: "verify", Model: "gpt-5.4", State: "error", Needs: []string{"n2"}, Writes: []string{"a_test.go"}, DurationMs: 95_000, Summary: "Race detected"},
+			{ID: "n4", Label: "Waiter", State: "pending", Needs: []string{"n2"}, DurationMs: 3_720_000},
+			{ID: "n5", Label: "StoppedNode", State: "cancelled"},
+			{ID: "n6", Label: "OfflineNode", State: "offline"},
+			{ID: "n7", Label: "DeclinedNode", State: "declined"},
+			{ID: "n8", Label: "ReadyNode", State: "idle"},
+		},
+	}
+	h := openAgentsWithResult(t, fn, res)
+	if compileCalls.Load() != 0 {
+		t.Fatalf("default Cards tab compiled D2 %d times, want 0", compileCalls.Load())
+	}
+	h.want(
+		"Wave 1 (5)",
+		"Wave 2 (1)",
+		"Wave 3 (2)",
+		"Done · 450 ms",
+		"Working · 12s",
+		"Failed · 1m 35s",
+		"Waiting · 1h 02m",
+		"Stopped",
+		"Offline",
+		"Declined",
+		"Ready",
+		"needs n2 · writes a_test.go",
+	)
+	assertZeroIdleWakeups(t, h, 3)
+}
+
+func TestAgentsPanelNarrowGraphTabUsesUnicodeWaveLaneFallback(t *testing.T) {
+	var compileCalls atomic.Int32
+	fn := func(context.Context, string, figure.Theme) (*figure.List, error) {
+		compileCalls.Add(1)
+		return &figure.List{Width: 120, Height: 80}, nil
+	}
+	h := newHarness(t)
+	h.size = image.Pt(400, 1600)
+	h.snap.Threads = []*state.ThreadView{idleThread(threadA, "Main")}
+	h.thread = threadA
+	h.panels.agents.compile = fn
+	h.open(shell.Route{Panel: "agents", Thread: threadA})
+	h.answer(h.call(rpc.MethodTopologyRead), sampleTopologyResult("plan -> build\n"))
+	h.click("Graph")
+
+	if compileCalls.Load() != 0 {
+		t.Fatalf("narrow <480dp viewport compiled D2 %d times, want 0", compileCalls.Load())
+	}
+	h.want("Graph view requires at least 480dp width; showing wave lanes.", "W1 └─ [Done] Planner", "W2 └─ [Working] Builder")
+	assertZeroIdleWakeups(t, h, 3)
+}
+
+func TestAgentsPanelGraphUsesFourDesignPalettes(t *testing.T) {
+	gotCh := make(chan figure.Theme, 4)
+	fn := func(_ context.Context, _ string, pal figure.Theme) (*figure.List, error) {
+		gotCh <- pal
+		return &figure.List{Width: 120, Height: 80}, nil
+	}
+	themes := []theme.Name{theme.Night, theme.SoftNight, theme.Day, theme.SoftDay}
+	palettes := make([]figure.Theme, 0, len(themes))
+	for _, name := range themes {
+		h := openAgentsWithResult(t, fn, sampleTopologyResult("plan -> build\n"))
+		h.panels.agents.tab = agentsTabGraph
+		h.panels.agents.startCompile(h.testSceneFor(name), "k-"+nameString(name), "plan -> build\n")
+		select {
+		case pal := <-gotCh:
+			if pal != figurePalette(name.Palette()) {
+				t.Fatalf("palette mismatch for %v: got %+v", name, pal)
+			}
+			palettes = append(palettes, pal)
+		case <-time.After(2 * time.Second):
+			t.Fatalf("compile did not run for %v", name)
+		}
+		h.panels.agents.compiler.wg.Wait()
+	}
+	for i := range palettes {
+		for j := i + 1; j < len(palettes); j++ {
+			if palettes[i] == palettes[j] {
+				t.Fatalf("palettes %d and %d are not distinct", i, j)
+			}
+		}
+	}
+}
+
+func nameString(n theme.Name) string {
+	return string(rune('0' + n))
+}
+
+func (h *harness) testSceneFor(name theme.Name) *scene {
+	env := h.env()
+	env.Theme = name
+	return &scene{env: env, frame: &h.panels.frame, out: &h.panels.out}
 }
 
 func TestAgentsPanelBackgroundCompileShowsPlaceholderAndWakesOnce(t *testing.T) {
@@ -67,14 +183,14 @@ func TestAgentsPanelBackgroundCompileShowsPlaceholderAndWakesOnce(t *testing.T) 
 		return &figure.List{Width: 120, Height: 80}, nil
 	}
 
-	h := openAgentsWithResult(t, fn, sampleTopologyResult("direction: right\nplan -> build: needs\n"))
+	h := openAgentsGraphWithResult(t, fn, sampleTopologyResult("direction: right\nplan -> build: needs\n"))
 
 	select {
 	case <-started:
 	case <-time.After(2 * time.Second):
 		t.Fatal("background compile did not start")
 	}
-	h.want(topologyRenderingMsg, "Planner", "Builder")
+	h.want(topologyRenderingMsg)
 	if h.panels.agents.viewer.Ready() {
 		t.Fatal("viewer became ready before background compile completed")
 	}
@@ -106,7 +222,7 @@ func TestAgentsPanelSingleWakeAndIdleAfterCompletion(t *testing.T) {
 		return &figure.List{Width: 120, Height: 80}, nil
 	}
 
-	h := openAgentsWithResult(t, fn, sampleTopologyResult("a -> b\n"))
+	h := openAgentsGraphWithResult(t, fn, sampleTopologyResult("a -> b\n"))
 	select {
 	case <-started:
 	case <-time.After(2 * time.Second):
@@ -149,7 +265,7 @@ func assertCancelsInFlightCompile(t *testing.T, route shell.Route) {
 		}
 		return nil, ctx.Err()
 	}
-	h := openAgentsWithResult(t, fn, sampleTopologyResult("a -> b\n"))
+	h := openAgentsGraphWithResult(t, fn, sampleTopologyResult("a -> b\n"))
 	select {
 	case <-started:
 	case <-time.After(2 * time.Second):
@@ -186,11 +302,11 @@ func TestAgentsPanelCompileErrorShowsFallbackAndStaysIdle(t *testing.T) {
 	fn := func(context.Context, string, figure.Theme) (*figure.List, error) {
 		return nil, errors.New("bad d2 graph")
 	}
-	h := openAgentsWithResult(t, fn, sampleTopologyResult("a -> b\n"))
+	h := openAgentsGraphWithResult(t, fn, sampleTopologyResult("a -> b\n"))
 	if !h.waitFrame(2*time.Second, func() bool { return h.panels.agents.compileErr != "" }) {
 		t.Fatal("compile error did not surface")
 	}
-	h.want("Topology diagram fallback active: bad d2 graph")
+	h.want("Topology diagram fallback active: bad d2 graph", "W1 └─ [Done] Planner", "W2 └─ [Working] Builder")
 	if h.panels.agents.viewer.Ready() {
 		t.Fatal("viewer ready despite compile error")
 	}

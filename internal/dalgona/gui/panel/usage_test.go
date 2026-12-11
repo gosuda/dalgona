@@ -3,8 +3,10 @@
 package panel
 
 import (
+	"image"
 	"image/color"
 	"testing"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
@@ -12,11 +14,14 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
-func TestUsagePanelStripsRawTokensAndRendersUnavailableAndQuotaBars(t *testing.T) {
+func TestUsagePanelFourKindSnapshotsStripRawTokensAndFormatRelativeResets(t *testing.T) {
 	h := newHarness(t)
 	h.snap.Threads = []*state.ThreadView{idleThread(threadA, "Main")}
 	h.thread = threadA
 	h.open(shell.Route{Panel: "usage", Thread: threadA})
+
+	reset5h := h.now.Add(2*time.Hour + 30*time.Minute + 30*time.Second).UTC().Format(time.RFC3339)
+	reset7d := h.now.Add(3*24*time.Hour + 4*time.Hour + 30*time.Second).UTC().Format(time.RFC3339)
 
 	call := h.call(rpc.MethodUsageRead)
 	h.answer(call, rpc.UsageReadResult{
@@ -34,25 +39,106 @@ func TestUsagePanelStripsRawTokensAndRendersUnavailableAndQuotaBars(t *testing.T
 			},
 		},
 		Quotas: []rpc.ProviderQuotaSnapshot{
-			{Provider: "anthropic", Account: "work", Status: "ok", UsedPct: 45, Remaining: "55% left", ResetsAt: "18:00"},
-			{Provider: "openai", Status: "unavailable", UsedPct: 0},
-			{Provider: "google", Status: "", UsedPct: 0},
-			{Provider: "qwen", Status: "localOnly", UsedPct: 0},
-			{Provider: "bedrock", Status: "warning", UsedPct: 80},
-			{Provider: "azure", Status: "exhausted", UsedPct: 100},
+			{
+				Provider: "chatgpt",
+				Account:  "ada@example.com",
+				Kind:     rpc.QuotaKindWindows,
+				Status:   "ok",
+				Plan:     "Pro",
+				UsedPct:  42,
+				Windows: []rpc.QuotaWindow{
+					{ID: "5h", Label: "5h", UsedPct: 42, HasUsedPct: true, ResetsAt: reset5h},
+					{ID: "7d", Label: "7d", UsedPct: 0, HasUsedPct: true, ResetsAt: reset7d},
+				},
+			},
+			{
+				Provider: "openrouter",
+				Kind:     rpc.QuotaKindBalance,
+				Status:   "ok",
+				Balance: &rpc.QuotaBalance{
+					Amount:    16,
+					Currency:  "USD",
+					Formatted: "$16.00 remaining",
+				},
+			},
+			{
+				Provider: "qwen",
+				Kind:     rpc.QuotaKindLocalOnly,
+				Status:   "localOnly",
+				Plan:     "Bailian",
+			},
+			{
+				Provider: "openai",
+				Kind:     rpc.QuotaKindUnavailable,
+				Status:   "unavailable",
+			},
+			{
+				Provider: "google",
+				Status:   "",
+			},
+			{
+				Provider: "bedrock",
+				Status:   "warning",
+				UsedPct:  80,
+			},
+			{
+				Provider: "azure",
+				Status:   "exhausted",
+				UsedPct:  100,
+			},
 		},
 	})
 
 	h.want(
 		"anthropic/claude-sonnet-4 · $0.42",
-		"anthropic (work) · OK · 45% used · 55% left remaining · resets 18:00",
+		"chatgpt (ada@example.com) · Pro · OK",
+		"5h · 42% · resets in 2h 30m",
+		"7d · 0% · resets in 3d 4h",
+		"openrouter · OK · $16.00 remaining",
+		"qwen · Bailian · local-only",
 		"openai · unavailable",
 		"google · unavailable",
-		"qwen · unavailable",
-		"bedrock · Warning · 80% used",
-		"azure · Exhausted · 100% used",
+		"bedrock · Warning · 80%",
+		"azure · Exhausted · 100%",
 	)
-	h.reject("12345", "678", "90", "in /", "out /", "cached", "· 0% used", "localOnly")
+	h.reject("12345", "678", "90", "in /", "out /", "cached", "0% used", "localOnly")
+}
+
+func TestUsagePanelPairedWindowsReflowAtNarrowWidthWithZeroIdleFrames(t *testing.T) {
+	h := newHarness(t)
+	h.size = image.Pt(400, 1600)
+	h.snap.Threads = []*state.ThreadView{idleThread(threadA, "Main")}
+	h.thread = threadA
+	h.open(shell.Route{Panel: "usage", Thread: threadA})
+
+	call := h.call(rpc.MethodUsageRead)
+	h.answer(call, rpc.UsageReadResult{
+		ReservePct:    10,
+		ThreadCostUSD: "0.00",
+		TotalCostUSD:  "0.00",
+		Quotas: []rpc.ProviderQuotaSnapshot{
+			{
+				Provider: "anthropic",
+				Kind:     rpc.QuotaKindWindows,
+				Status:   "warning",
+				UsedPct:  82,
+				Windows: []rpc.QuotaWindow{
+					{ID: "5h", Label: "5h", UsedPct: 82, HasUsedPct: true},
+					{ID: "7d", Label: "7d", UsedPct: 35, HasUsedPct: true},
+				},
+			},
+		},
+	})
+
+	h.want("5h · 82%", "7d · 35%")
+	h.wait(theme.MotionEnter)
+	_, _ = h.router.WakeupTime()
+	for i := range 3 {
+		h.frame()
+		if wake, woke := h.router.WakeupTime(); woke {
+			t.Fatalf("usage narrow frame %d requested wakeup at %v", i, wake)
+		}
+	}
 }
 
 func TestQuotaBarUsesOnlyAllowedDesignFills(t *testing.T) {

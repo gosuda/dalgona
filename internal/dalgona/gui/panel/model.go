@@ -14,8 +14,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
 
-var presetOrder = [...]string{"default", "smol", "slow"}
-
 type settingEdit struct {
 	KeyPath       string `json:"keyPath"`
 	Value         any    `json:"value"`
@@ -30,11 +28,6 @@ func replaceEdit(path string, value any) settingEdit {
 	return settingEdit{KeyPath: path, Value: value, MergeStrategy: "replace"}
 }
 
-type presetRow struct {
-	name  string
-	model rpc.Model
-}
-
 type modelPanel struct {
 	endpoint client.EndpointID
 	picker   endpointPicker
@@ -47,8 +40,6 @@ type modelPanel struct {
 	retry    Button
 	model    string
 	effort   string
-	preset   int
-	presets  []Choice
 	choices  []Choice
 	efforts  []Choice
 	login    Button
@@ -56,7 +47,7 @@ type modelPanel struct {
 }
 
 func (m *modelPanel) open(r shell.Route) {
-	*m = modelPanel{endpoint: r.Thread.Endpoint, preset: -1, picker: m.picker}
+	*m = modelPanel{endpoint: r.Thread.Endpoint, picker: m.picker}
 }
 
 func (m *modelPanel) release(out *[]state.Intent) {
@@ -129,36 +120,17 @@ func (m *modelPanel) pick(model rpc.Model) {
 	}
 }
 
-func (m *modelPanel) presetRows() []presetRow {
-	var out []presetRow
-	for _, name := range presetOrder {
-		for _, model := range m.models {
-			if slices.Contains(model.Presets, name) {
-				out = append(out, presetRow{name: name, model: model})
-			}
-		}
-	}
-	return out
-}
-
 func (m *modelPanel) choose(gtx layout.Context) {
-	presets := m.presetRows()
-	for i := range min(len(m.presets), len(presets)) {
-		if m.presets[i].Clicked(gtx) {
-			m.model, m.effort, m.preset, m.op.err = presets[i].model.ID, fallbackEffort(presets[i].model), i, ""
-		}
-	}
 	for i := range min(len(m.choices), len(m.models)) {
 		if m.choices[i].Clicked(gtx) {
 			m.pick(m.models[i])
-			m.preset = -1
 		}
 	}
 	model, _ := m.chosen()
 	levels := efforts(model)
 	for i := range min(len(m.efforts), len(levels)) {
 		if m.efforts[i].Clicked(gtx) {
-			m.effort, m.preset, m.op.err = levels[i], -1, ""
+			m.effort, m.op.err = levels[i], ""
 		}
 	}
 }
@@ -212,7 +184,7 @@ func (m *modelPanel) update(gtx layout.Context, s *scene) {
 	m.endpoint = defaultEndpoint(s.env, m.endpoint)
 	if id, changed := m.picker.update(gtx, s.env.View.Endpoints(), m.endpoint); changed {
 		m.release(s.out)
-		*m = modelPanel{endpoint: id, preset: -1, picker: m.picker}
+		*m = modelPanel{endpoint: id, picker: m.picker}
 	}
 	if m.retry.Clicked(gtx) || !m.list.running() && !m.listed && m.loadErr == "" {
 		m.load(s)
@@ -241,9 +213,7 @@ func (m *modelPanel) body(s *scene) []layout.Widget {
 	case len(m.models) == 0:
 		return []layout.Widget{s.para("No models. Log in to a provider to list its models.")}
 	}
-	var out []layout.Widget
-	out = append(out, m.presetWidgets(s)...)
-	out = append(out, s.legend("Models"))
+	out := []layout.Widget{s.legend("Models")}
 	for len(m.choices) < len(m.models) {
 		m.choices = append(m.choices, Choice{})
 	}
@@ -259,26 +229,6 @@ func modelLabel(model rpc.Model) string {
 		return model.DisplayName
 	}
 	return model.ID
-}
-
-func (m *modelPanel) presetWidgets(s *scene) []layout.Widget {
-	presets := m.presetRows()
-	if len(presets) == 0 {
-		return nil
-	}
-	for len(m.presets) < len(presets) {
-		m.presets = append(m.presets, Choice{})
-	}
-	out := []layout.Widget{s.legend("Presets")}
-	for i, p := range presets {
-		label := p.name + " · " + modelLabel(p.model)
-		if effort := fallbackEffort(p.model); effort != "" {
-			label += " · " + effort
-		}
-		o := Option{Label: label, Selected: m.preset == i}
-		out = append(out, func(gtx layout.Context) layout.Dimensions { return m.presets[i].Layout(gtx, s.frame, s.env, o) })
-	}
-	return out
 }
 
 func (m *modelPanel) effortWidgets(s *scene) []layout.Widget {

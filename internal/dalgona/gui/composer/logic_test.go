@@ -65,7 +65,7 @@ func TestRankCommandsKeepsEveryRequiredCommand(t *testing.T) {
 		"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert",
 		"advisor", "mail", "review", "help", "remote", "runner", "mcp", "changes", "files",
 		"terminal", "doctor", "failures", "preset", "usage", "flow", "agents", "btw",
-		"undo-files", "bug", "handoff", "copy", "keywords",
+		"undo-files", "bug", "handoff", "copy", "keywords", "run",
 	}
 	if got := names(rankCommands("")); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("empty query lists %v, want %v", got, want)
@@ -381,5 +381,29 @@ func TestShellTextFenceExceedsEveryBacktickRun(t *testing.T) {
 	}
 	if got := shellChipName(4, 0, 12, true); got != "[Shell #4 exit 0, 12 lines] · output truncated at 64 KiB" {
 		t.Fatalf("truncated chip name = %q", got)
+	}
+}
+
+func TestCommandPartsAndRunArgParsing(t *testing.T) {
+	name, args, hasSpace := parseEntry("/run boost fix all tests").commandParts()
+	if name != "run" || args != "boost fix all tests" || !hasSpace {
+		t.Fatalf("commandParts = (%q, %q, %v)", name, args, hasSpace)
+	}
+	target, prompt, ok := parseRunArgs(args)
+	if !ok || target != "boost" || prompt != "fix all tests" {
+		t.Fatalf("parseRunArgs = (%q, %q, %v)", target, prompt, ok)
+	}
+}
+
+func TestValidRunTarget(t *testing.T) {
+	for _, good := range []string{"boost", "teamwork", "swarm", "recipes/audit.star"} {
+		if !validRunTarget(good) {
+			t.Fatalf("validRunTarget(%q) = false, want true", good)
+		}
+	}
+	for _, bad := range []string{"", ".star", "unknown", "boost.txt"} {
+		if validRunTarget(bad) {
+			t.Fatalf("validRunTarget(%q) = true, want false", bad)
+		}
 	}
 }

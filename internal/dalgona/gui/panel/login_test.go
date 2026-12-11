@@ -5,13 +5,13 @@ package panel
 import (
 	"context"
 	"errors"
+	"image"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
-
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -354,4 +354,80 @@ func TestUncertainCompletionRefreshesProvidersBeforeAnotherSubmission(t *testing
 			}
 		})
 	}
+}
+
+func groupedProviders() rpc.AuthProvidersResponse {
+	return rpc.AuthProvidersResponse{Targets: []rpc.AuthDescriptor{
+		{
+			Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "anthropic"},
+			DisplayName: "Anthropic",
+			Flows:       []string{rpc.AuthFlowAPIKey, rpc.AuthFlowBrowserCallback},
+			Group:       rpc.AuthGroupProviders,
+			Order:       2,
+			Aliases:     []string{"claude"},
+		},
+		{
+			Target:       rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "chatgpt"},
+			DisplayName:  "ChatGPT",
+			SignedIn:     true,
+			AccountLabel: "ada@example.com",
+			Flows:        []string{rpc.AuthFlowBrowserCallback, rpc.AuthFlowDeviceCode},
+			Group:        rpc.AuthGroupSignedIn,
+			Order:        1,
+			Aliases:      []string{"codex"},
+			Slots: []rpc.AuthSlotSummary{
+				{ID: "slot-1", Index: 0, Label: "ada@example.com", Kind: "oauth", Source: "stored", Status: "available", Active: true},
+				{ID: "slot-2", Index: 1, Label: "team@example.com", Kind: "oauth", Source: "stored", Status: "cooldown"},
+			},
+		},
+		{
+			Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cloudflare"},
+			DisplayName: "Cloudflare",
+			Flows:       []string{rpc.AuthFlowAPIKey},
+			Group:       rpc.AuthGroupRunners,
+			Order:       10,
+		},
+	}}
+}
+
+func TestLoginPanelGroupsFiltersBinaryToggleAndSlots(t *testing.T) {
+	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected))
+	h.open(shell.Route{Panel: "login", Thread: state.ThreadKey{Endpoint: local}})
+	h.answer(h.call(rpc.MethodAuthProviders), groupedProviders())
+	h.want("Signed in", "Providers", "Runners", "ChatGPT", "Anthropic", "Cloudflare", "2 slots")
+
+	h.typeInto(&h.panels.login.filter, "claude")
+	h.want("Anthropic")
+	h.reject("Cloudflare")
+
+	h.choose("Anthropic Not signed in")
+	h.want("Sign in", "API key")
+	h.click("Sign in")
+	h.click("Continue")
+	if got := params[rpc.AuthStartParams](t, h.call(rpc.MethodAuthStart)); got.Flow != rpc.AuthFlowBrowserCallback {
+		t.Fatalf("Sign in started %+v, want browserCallback", got)
+	}
+
+	h.open(shell.Route{Panel: "login", Thread: state.ThreadKey{Endpoint: local}})
+	h.answer(h.call(rpc.MethodAuthProviders), groupedProviders())
+	h.choose("ChatGPT Signed in")
+	h.want("Slots (2)", "#1 · ada@example.com · oauth · stored · available · Active", "#2 · team@example.com · oauth · stored · cooldown", "Add slot")
+	h.click("Add slot")
+	h.want("Adding another credential slot for ChatGPT.")
+	h.take()
+	h.click("Remove")
+	logoutCall := h.call(rpc.MethodAuthLogout)
+	if got := params[rpc.AuthTargetParams](t, logoutCall); got.Target.ID != "chatgpt" {
+		t.Fatalf("slot Remove sent %+v", got)
+	}
+}
+
+func TestLoginPanelNarrowLayoutStacksWithoutIdleWakeups(t *testing.T) {
+	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected))
+	h.size = image.Pt(420, 1600)
+	h.open(shell.Route{Panel: "login", Thread: state.ThreadKey{Endpoint: local}})
+	h.answer(h.call(rpc.MethodAuthProviders), groupedProviders())
+	h.choose("Anthropic Not signed in")
+	h.want("Signed in", "Providers", "Runners", "API key")
+	assertZeroIdleWakeups(t, h, 3)
 }
