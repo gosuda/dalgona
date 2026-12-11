@@ -17,10 +17,14 @@ function start(): void {
 
 <Panel title="Start a new thread?" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<p>The new thread uses the selected model.</p>
+		{#if open}
+			<p>The new thread uses the selected model.</p>
+		{/if}
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="point" onclick={start}>Start thread</button>
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+		{#if open}
+			<button type="button" class="point" onclick={start}>Start thread</button>
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+		{/if}
 	{/snippet}
 </Panel>

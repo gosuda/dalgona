@@ -170,3 +170,25 @@ func TestContextGaugeNeedsAKnownWindow(t *testing.T) {
 		t.Errorf("overfull context = %q %U", full.label, []rune(full.glyph))
 	}
 }
+
+func TestHiddenOrNarrowMarkKeepsPlainCandyStatusWord(t *testing.T) {
+	high := 900
+	usage := &rpc.ThreadTokenUsage{ModelContextWindow: 1000, EstimatedContextTokens: &high}
+	snapHidden, _ := bandSnapshot([]string{"mark"}, []string{"low", "high"}, usage)
+	hiddenHarness, _ := openBand(t, snapHidden, image.Pt(1600, 800))
+	if _, ok := hiddenHarness.button(markDescription); ok {
+		t.Error("status_hide=[mark] did not hide mark item")
+	}
+	if _, ok := hiddenHarness.button("Status " + candyWordHighContext); !ok {
+		t.Fatalf("status_hide=[mark] dropped plain status word: %v", hiddenHarness.labels())
+	}
+
+	snapNarrow, _ := bandSnapshot(nil, []string{"low", "high"}, usage)
+	narrowHarness, _ := openBand(t, snapNarrow, image.Pt(180, 900))
+	if _, ok := narrowHarness.button(markDescription); ok {
+		t.Error("narrow 180dp band did not drop mark item")
+	}
+	if _, ok := narrowHarness.button("Status " + candyWordHighContext); !ok {
+		t.Fatalf("narrow 180dp band dropped plain status word: %v", narrowHarness.labels())
+	}
+}

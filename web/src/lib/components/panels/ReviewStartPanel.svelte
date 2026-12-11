@@ -68,31 +68,35 @@ async function start(): Promise<void> {
 
 <Panel title="Review changes" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<fieldset
-			onchange={(event) => {
-				if (event.target instanceof HTMLInputElement && event.target.type === "radio") error = "";
-			}}
-		>
-			<legend>Review target</legend>
-			<label><input type="radio" name="review-target" value="uncommittedChanges" bind:group={kind} /> Uncommitted changes</label>
-			<label><input type="radio" name="review-target" value="baseBranch" bind:group={kind} /> Base branch</label>
-			{#if kind === "baseBranch"}
-				<input type="text" bind:value={branch} aria-label="Base branch name" aria-invalid={error === "" ? undefined : "true"} aria-describedby="{uid}-error" oninput={() => (error = "")} {@attach oneLine((message) => (error = message))} {@attach clusterDeletion} />
-			{/if}
-			<label><input type="radio" name="review-target" value="commit" bind:group={kind} /> Commit</label>
-			{#if kind === "commit"}
-				<input type="text" bind:value={sha} aria-label="Commit id" aria-invalid={error === "" ? undefined : "true"} aria-describedby="{uid}-error" oninput={() => (error = "")} {@attach oneLine((message) => (error = message))} {@attach clusterDeletion} />
-			{/if}
-			<label><input type="radio" name="review-target" value="custom" bind:group={kind} /> Custom</label>
-			{#if kind === "custom"}
-				<textarea bind:value={instructions} aria-label="Review instructions" aria-invalid={error === "" ? undefined : "true"} aria-describedby="{uid}-error" oninput={() => (error = "")} {@attach clusterDeletion}></textarea>
-			{/if}
-		</fieldset>
+		{#if open}
+			<fieldset
+				onchange={(event) => {
+					if (event.target instanceof HTMLInputElement && event.target.type === "radio") error = "";
+				}}
+			>
+				<legend>Review target</legend>
+				<label><input type="radio" name="review-target" value="uncommittedChanges" bind:group={kind} /> Uncommitted changes</label>
+				<label><input type="radio" name="review-target" value="baseBranch" bind:group={kind} /> Base branch</label>
+				{#if kind === "baseBranch"}
+					<input type="text" bind:value={branch} aria-label="Base branch name" aria-invalid={error === "" ? undefined : "true"} aria-describedby="{uid}-error" oninput={() => (error = "")} {@attach oneLine((message) => (error = message))} {@attach clusterDeletion} />
+				{/if}
+				<label><input type="radio" name="review-target" value="commit" bind:group={kind} /> Commit</label>
+				{#if kind === "commit"}
+					<input type="text" bind:value={sha} aria-label="Commit id" aria-invalid={error === "" ? undefined : "true"} aria-describedby="{uid}-error" oninput={() => (error = "")} {@attach oneLine((message) => (error = message))} {@attach clusterDeletion} />
+				{/if}
+				<label><input type="radio" name="review-target" value="custom" bind:group={kind} /> Custom</label>
+				{#if kind === "custom"}
+					<textarea bind:value={instructions} aria-label="Review instructions" aria-invalid={error === "" ? undefined : "true"} aria-describedby="{uid}-error" oninput={() => (error = "")} {@attach clusterDeletion}></textarea>
+				{/if}
+			</fieldset>
+		{/if}
 		<p id="{uid}-error" class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="point" aria-disabled={busy ? "true" : undefined} onclick={() => void start()}>Start review</button>
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+		{#if open}
+			<button type="button" class="point" aria-disabled={busy ? "true" : undefined} onclick={() => void start()}>Start review</button>
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+		{/if}
 	{/snippet}
 </Panel>
 

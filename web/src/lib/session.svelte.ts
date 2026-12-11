@@ -186,11 +186,11 @@ export class Session {
 	private openCwd: string | null = $state(null);
 
 	connection: ConnectionState = $state("idle");
-	threads: readonly ThreadSummary[] = $state([]);
+	threads: readonly ThreadSummary[] = $state.raw([]);
 	activeThreadId: string | null = $state(null);
-	transcript: TranscriptState = $state(emptyTranscript(null));
+	transcript: TranscriptState = $state.raw(emptyTranscript(null));
 	transcriptRevision: number = $state(0);
-	models: readonly ModelOption[] = $state([]);
+	models: readonly ModelOption[] = $state.raw([]);
 	selectedModel: string = $state("");
 	status: StatusInfo = $state({
 		model: "Default",
@@ -198,34 +198,34 @@ export class Session {
 		sandbox: "workspace-write",
 		effort: null,
 	});
-	usage: Readonly<Record<string, TokenUsage>> = $state({});
-	statusHide: readonly string[] = $state([]);
+	usage: Readonly<Record<string, TokenUsage>> = $state.raw({});
+	statusHide: readonly string[] = $state.raw([]);
 	userAgent: string | null = $state(null);
-	keywords: readonly KeywordDefinition[] = $state([]);
+	keywords: readonly KeywordDefinition[] = $state.raw([]);
 	advisor: AdvisorSummary = $state({ kind: "unknown" });
-	requests: readonly ServerRequest[] = $state([]);
-	timedOutQuestions: ReadonlySet<string> = $state(new Set());
+	requests: readonly ServerRequest[] = $state.raw([]);
+	timedOutQuestions: ReadonlySet<string> = $state.raw(new Set());
 	questionSubmissions: ReadonlyMap<RequestId, QuestionSubmission> = $state.raw(
 		new Map(),
 	);
-	patchChanges: PatchChanges = $state({});
-	knownChildren: KnownChildThreads = $state({});
-	queuedFollowups: readonly string[] = $state([]);
-	sentTexts: readonly string[] = $state([]);
+	patchChanges: PatchChanges = $state.raw({});
+	knownChildren: KnownChildThreads = $state.raw({});
+	queuedFollowups: readonly string[] = $state.raw([]);
+	sentTexts: readonly string[] = $state.raw([]);
 	loadingThreads: boolean = $state(false);
 	nextThreadCursor: string | null = $state(null);
 	loadingTranscript: boolean = $state(false);
 	startingThread: boolean = $state(false);
-	notices: readonly Notice[] = $state([]);
-	statusSeq: Readonly<Record<string, number>> = $state({});
-	retryWaits: Readonly<Record<string, RetryWait>> = $state({});
+	notices: readonly Notice[] = $state.raw([]);
+	statusSeq: Readonly<Record<string, number>> = $state.raw({});
+	retryWaits: Readonly<Record<string, RetryWait>> = $state.raw({});
 	reviewNote: string | null = $state(null);
-	completedThreadIds: ReadonlySet<string> = $state(new Set());
+	completedThreadIds: ReadonlySet<string> = $state.raw(new Set());
 	verbosity: Verbosity = $state("medium");
-	settingValues: readonly SettingValue[] = $state([]);
+	settingValues: readonly SettingValue[] = $state.raw([]);
 	panel: PanelKind | null = $state(null);
 	openedPanels: Partial<Record<PanelKind, true>> = $state({});
-	loginProviders: readonly LoginProvider[] = $state([]);
+	loginProviders: readonly LoginProvider[] = $state.raw([]);
 	login: LoginFlow | null = $state.raw(null);
 	panelTurnId: string | null = $state(null);
 	flowTarget: { readonly symbol?: string; readonly path?: string } | null =

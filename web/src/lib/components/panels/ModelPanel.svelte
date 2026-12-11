@@ -86,80 +86,82 @@ async function save(): Promise<void> {
 
 <Panel title="/model" {open} {onClose}>
 	{#snippet children()}
-		{#if visible.length === 0}
-			<p>No models. Log in to a provider to list its models.</p>
-			<div class="actions">
-				<button type="button" class="point" onclick={() => session.openPanel("login")}>Log in</button>
-			</div>
-		{:else}
-			<form
-				class="model"
-				onsubmit={(event) => {
-					event.preventDefault();
-					void save();
-				}}
-			>
-				{#if presetRows.length > 0}
-					<fieldset>
-						<legend>Presets</legend>
-						{#each presetRows as row (row.key)}
-							<label>
-								<input
-									type="radio"
-									name="{groupName}-preset"
-									value={row.key}
-									checked={preset === row.key}
-									onchange={() => pickPreset(row.entry, row.key)}
-								/>
-								{presetText(row.name, row.entry)}
-							</label>
-						{/each}
-					</fieldset>
-				{/if}
-				<fieldset>
-					<legend>Models</legend>
-					{#each visible as entry (entry.id)}
-						<div class="option">
-							<label>
-								<input
-									type="radio"
-									name="{groupName}-model"
-									value={entry.id}
-									checked={model === entry.id}
-									onchange={() => pickModel(entry)}
-								/>
-								{entry.label}
-							</label>
-							{#if entry.description !== ""}
-								<p class="note">{entry.description}</p>
-							{/if}
-						</div>
-					{/each}
-				</fieldset>
-				{#if levels.length > 0}
-					<fieldset>
-						<legend>Effort</legend>
-						{#each levels as level (level)}
-							<label>
-								<input
-									type="radio"
-									name="{groupName}-effort"
-									value={level}
-									checked={effort === level}
-									onchange={() => (effort = level)}
-								/>
-								{level}
-							</label>
-						{/each}
-					</fieldset>
-				{/if}
-				<p class="problem" role="alert">{problem ?? ""}</p>
+		{#if open}
+			{#if visible.length === 0}
+				<p>No models. Log in to a provider to list its models.</p>
 				<div class="actions">
-					<button type="button" class="quiet" onclick={() => onClose()}>Cancel</button>
-					<button type="submit" class="point" aria-disabled={saving ? "true" : undefined}>Use model</button>
+					<button type="button" class="point" onclick={() => session.openPanel("login")}>Log in</button>
 				</div>
-			</form>
+			{:else}
+				<form
+					class="model"
+					onsubmit={(event) => {
+						event.preventDefault();
+						void save();
+					}}
+				>
+					{#if presetRows.length > 0}
+						<fieldset>
+							<legend>Presets</legend>
+							{#each presetRows as row (row.key)}
+								<label>
+									<input
+										type="radio"
+										name="{groupName}-preset"
+										value={row.key}
+										checked={preset === row.key}
+										onchange={() => pickPreset(row.entry, row.key)}
+									/>
+									{presetText(row.name, row.entry)}
+								</label>
+							{/each}
+						</fieldset>
+					{/if}
+					<fieldset>
+						<legend>Models</legend>
+						{#each visible as entry (entry.id)}
+							<div class="option">
+								<label>
+									<input
+										type="radio"
+										name="{groupName}-model"
+										value={entry.id}
+										checked={model === entry.id}
+										onchange={() => pickModel(entry)}
+									/>
+									{entry.label}
+								</label>
+								{#if entry.description !== ""}
+									<p class="note">{entry.description}</p>
+								{/if}
+							</div>
+						{/each}
+					</fieldset>
+					{#if levels.length > 0}
+						<fieldset>
+							<legend>Effort</legend>
+							{#each levels as level (level)}
+								<label>
+									<input
+										type="radio"
+										name="{groupName}-effort"
+										value={level}
+										checked={effort === level}
+										onchange={() => (effort = level)}
+									/>
+									{level}
+								</label>
+							{/each}
+						</fieldset>
+					{/if}
+					<div class="actions">
+						<button type="button" class="quiet" onclick={() => onClose()}>Cancel</button>
+						<button type="submit" class="point" aria-disabled={saving ? "true" : undefined}>Use model</button>
+					</div>
+				</form>
+			{/if}
 		{/if}
+		<p class="problem" role="alert">{problem ?? ""}</p>
 	{/snippet}
 </Panel>
 

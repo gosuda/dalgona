@@ -20,6 +20,7 @@ class RecordingObserver implements ResizeObserver {
 	readonly callback: ResizeObserverCallback;
 	disconnected = false;
 	deliveries = 0;
+	private readonly targets = new Set<Element>();
 
 	constructor(callback: ResizeObserverCallback) {
 		this.callback = callback;
@@ -27,6 +28,8 @@ class RecordingObserver implements ResizeObserver {
 	}
 
 	observe(target: Element): void {
+		this.disconnected = false;
+		this.targets.add(target);
 		RecordingObserver.observed.set(
 			target,
 			(RecordingObserver.observed.get(target) ?? 0) + 1,
@@ -34,6 +37,7 @@ class RecordingObserver implements ResizeObserver {
 	}
 
 	unobserve(target: Element): void {
+		this.targets.delete(target);
 		const count = RecordingObserver.observed.get(target) ?? 0;
 		if (count <= 1) RecordingObserver.observed.delete(target);
 		else RecordingObserver.observed.set(target, count - 1);
@@ -41,9 +45,11 @@ class RecordingObserver implements ResizeObserver {
 
 	disconnect(): void {
 		this.disconnected = true;
+		this.targets.clear();
 	}
 
 	flood(target: Element, times: number): void {
+		if (this.disconnected || !this.targets.has(target)) return;
 		for (let i = 0; i < times; i += 1) {
 			this.deliveries += 1;
 			this.callback([{ target } as ResizeObserverEntry], this);

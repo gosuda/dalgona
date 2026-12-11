@@ -59,83 +59,87 @@ async function save(): Promise<void> {
 				void save();
 			}}
 		>
-			<fieldset>
-				<legend>Approval</legend>
-				{#each approvalOptions as option (option.value)}
-					<label>
-						<input
-							type="radio"
-							name="{groupName}-approval"
-							value={option.value}
-							bind:group={draft.approval}
-						/>
-						{option.label}
-					</label>
-				{/each}
-			</fieldset>
-			<fieldset>
-				<legend>Verbosity</legend>
-				{#each verbosityOptions as option (option.value)}
-					<label>
-						<input
-							type="radio"
-							name="{groupName}-verbosity"
-							value={option.value}
-							bind:group={draft.verbosity}
-						/>
-						{option.label}
-					</label>
-				{/each}
-			</fieldset>
-			<fieldset>
-				<legend>Theme</legend>
-				{#each themeOptions as option (option.value)}
-					<label>
-						<input
-							type="radio"
-							name="{groupName}-theme"
-							value={option.value}
-							bind:group={draft.theme}
-						/>
-						{option.label}
-					</label>
-				{/each}
-			</fieldset>
-			<fieldset>
-				<legend>Hidden status items</legend>
-				{#each hideableItemOptions as option (option.value)}
-					<label>
-						<input
-							type="checkbox"
-							value={option.value}
-							bind:group={draft.statusHide}
-						/>
-						{option.label}
-					</label>
-				{/each}
-			</fieldset>
-			<label class="single">
-				<input
-					type="checkbox"
-					bind:checked={draft.editReview}
-					aria-describedby={reviewRecipientId}
+			{#if open}
+				<fieldset>
+					<legend>Approval</legend>
+					{#each approvalOptions as option (option.value)}
+						<label>
+							<input
+								type="radio"
+								name="{groupName}-approval"
+								value={option.value}
+								bind:group={draft.approval}
+							/>
+							{option.label}
+						</label>
+					{/each}
+				</fieldset>
+				<fieldset>
+					<legend>Verbosity</legend>
+					{#each verbosityOptions as option (option.value)}
+						<label>
+							<input
+								type="radio"
+								name="{groupName}-verbosity"
+								value={option.value}
+								bind:group={draft.verbosity}
+							/>
+							{option.label}
+						</label>
+					{/each}
+				</fieldset>
+				<fieldset>
+					<legend>Theme</legend>
+					{#each themeOptions as option (option.value)}
+						<label>
+							<input
+								type="radio"
+								name="{groupName}-theme"
+								value={option.value}
+								bind:group={draft.theme}
+							/>
+							{option.label}
+						</label>
+					{/each}
+				</fieldset>
+				<fieldset>
+					<legend>Hidden status items</legend>
+					{#each hideableItemOptions as option (option.value)}
+						<label>
+							<input
+								type="checkbox"
+								value={option.value}
+								bind:group={draft.statusHide}
+							/>
+							{option.label}
+						</label>
+					{/each}
+				</fieldset>
+				<label class="single">
+					<input
+						type="checkbox"
+						bind:checked={draft.editReview}
+						aria-describedby={reviewRecipientId}
+					/>
+					Review edits
+				</label>
+				<p id={reviewRecipientId} class="describe">
+					Sends each edit's masked diff to the decider model.
+				</p>
+				<DesktopNotifications
+					value={session.desktopNotifications}
+					onAllow={() => void session.requestDesktopNotifications()}
 				/>
-				Review edits
-			</label>
-			<p id={reviewRecipientId} class="describe">
-				Sends each edit's masked diff to the decider model.
-			</p>
-			<DesktopNotifications
-				value={session.desktopNotifications}
-				onAllow={() => void session.requestDesktopNotifications()}
-			/>
+			{/if}
 			<p class="problem" role="alert">{problem ?? ""}</p>
-			<div class="actions">
-				<button type="button" class="quiet" onclick={() => onClose()}>
-					Cancel
-				</button>
-				<button type="submit" class="point" aria-disabled={saving ? "true" : undefined}>Save</button>
-			</div>
+			{#if open}
+				<div class="actions">
+					<button type="button" class="quiet" onclick={() => onClose()}>
+						Cancel
+					</button>
+					<button type="submit" class="point" aria-disabled={saving ? "true" : undefined}>Save</button>
+				</div>
+			{/if}
 		</form>
 	{/snippet}
 </Panel>

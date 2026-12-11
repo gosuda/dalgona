@@ -47,29 +47,33 @@ async function run(action: () => Promise<void>): Promise<void> {
 
 <Panel title="Advisor" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		{#if session.advisor.kind === "unknown"}
-			<p class="empty">Reading advisor status.</p>
-		{:else if session.advisor.kind === "unavailable"}
-			<p class="empty">The advisor status could not be read.</p>
-		{:else if advisors.length === 0}
-			<p class="empty">No advisor is attached to this thread.</p>
-		{:else}
-			<ul class="advisors">
-				{#each advisors as advisor (advisor.name)}
-					<li>
-						<span>{advisor.name} · {advisor.model}</span>
-						<span class="status">{advisorLabel({ kind: "loaded", advisors: [advisor] })}</span>
-					</li>
-				{/each}
-			</ul>
+		{#if open}
+			{#if session.advisor.kind === "unknown"}
+				<p class="empty">Reading advisor status.</p>
+			{:else if session.advisor.kind === "unavailable"}
+				<p class="empty">The advisor status could not be read.</p>
+			{:else if advisors.length === 0}
+				<p class="empty">No advisor is attached to this thread.</p>
+			{:else}
+				<ul class="advisors">
+					{#each advisors as advisor (advisor.name)}
+						<li>
+							<span>{advisor.name} · {advisor.model}</span>
+							<span class="status">{advisorLabel({ kind: "loaded", advisors: [advisor] })}</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 		{/if}
 		<p class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="point" aria-disabled={busy ? "true" : undefined} onclick={() => void run(() => session.setAdvisor(!enabled))}>
-			{enabled ? "Turn advisor off" : "Turn advisor on"}
-		</button>
-		<button type="button" class="quiet" aria-disabled={busy ? "true" : undefined} onclick={() => void run(() => session.resetAdvisor())}>Reset advisor</button>
+		{#if open}
+			<button type="button" class="point" aria-disabled={busy ? "true" : undefined} onclick={() => void run(() => session.setAdvisor(!enabled))}>
+				{enabled ? "Turn advisor off" : "Turn advisor on"}
+			</button>
+			<button type="button" class="quiet" aria-disabled={busy ? "true" : undefined} onclick={() => void run(() => session.resetAdvisor())}>Reset advisor</button>
+		{/if}
 	{/snippet}
 </Panel>
 

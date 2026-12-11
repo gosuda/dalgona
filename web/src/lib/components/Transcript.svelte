@@ -177,11 +177,9 @@ function scroller(): Element | null {
 		element;
 		element = element.parentElement ?? undefined
 	) {
+		if (element.scrollHeight <= element.clientHeight) continue;
 		const overflow = getComputedStyle(element).overflowY;
-		if (
-			(overflow === "auto" || overflow === "scroll") &&
-			element.scrollHeight > element.clientHeight
-		) {
+		if (overflow === "auto" || overflow === "scroll") {
 			return element;
 		}
 	}
@@ -299,6 +297,7 @@ $effect(() => {
 	const node = inner;
 	if (node === undefined || typeof ResizeObserver === "undefined") return;
 	const observer = new ResizeObserver(() => {
+		if (scrollQueued) return;
 		if (
 			!shouldFollowResize(
 				untrack(() => followState),

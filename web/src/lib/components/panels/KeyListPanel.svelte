@@ -72,19 +72,21 @@ const groups: readonly KeyGroup[] = [
 
 <Panel title="Keys" {open} {onClose} instant>
 	{#snippet children()}
-		{#each groups as group (group.title)}
-			<section class="group">
-				<h3>{group.title}</h3>
-				<dl>
-					{#each group.rows as row (row.keys)}
-						<div class="row">
-							<dt><kbd>{row.keys}</kbd></dt>
-							<dd>{row.action}</dd>
-						</div>
-					{/each}
-				</dl>
-			</section>
-		{/each}
+		{#if open}
+			{#each groups as group (group.title)}
+				<section class="group">
+					<h3>{group.title}</h3>
+					<dl>
+						{#each group.rows as row (row.keys)}
+							<div class="row">
+								<dt><kbd>{row.keys}</kbd></dt>
+								<dd>{row.action}</dd>
+							</div>
+						{/each}
+					</dl>
+				</section>
+			{/each}
+		{/if}
 	{/snippet}
 </Panel>
 

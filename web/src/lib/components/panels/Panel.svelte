@@ -79,20 +79,22 @@ function onCancel(event: Event): void {
 	bind:this={dialog}
 	class="panel"
 	class:instant
-	aria-labelledby={titleId}
+	aria-labelledby={open ? titleId : undefined}
 	onkeydown={onKey}
 	onkeyup={onRelease}
 	oncancel={onCancel}
 	oncompositionstart={() => (composing = true)}
 	oncompositionend={() => (composing = false)}
 >
-	<header class="panel-head">
-		<h2 id={titleId}>{title}</h2>
-	</header>
+	{#if open}
+		<header class="panel-head">
+			<h2 id={titleId}>{title}</h2>
+		</header>
+	{/if}
 	<div class="panel-body">
 		{@render children()}
 	</div>
-	{#if footer}
+	{#if open && footer}
 		<footer class="panel-foot">
 			{@render footer()}
 		</footer>

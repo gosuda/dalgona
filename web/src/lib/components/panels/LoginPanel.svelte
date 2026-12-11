@@ -136,109 +136,113 @@ function close(): void {
 
 <Panel title="Log in" {open} onClose={close}>
 	{#snippet children()}
-		{#if flow !== null && flow.method !== "apiKey"}
-			{#if flow.method === "deviceCode"}
-				{#if flow.verificationUrl !== null && flow.userCode !== null}
-					<p>Open <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer">{flow.verificationUrl}</a> and enter this code:</p>
-					<p><code>{flow.userCode}</code> <button type="button" class="quiet" onclick={copyCode}>Copy code</button></p>
+		{#if open}
+			{#if flow !== null && flow.method !== "apiKey"}
+				{#if flow.method === "deviceCode"}
+					{#if flow.verificationUrl !== null && flow.userCode !== null}
+						<p>Open <a href={flow.verificationUrl} target="_blank" rel="noopener noreferrer">{flow.verificationUrl}</a> and enter this code:</p>
+						<p><code>{flow.userCode}</code> <button type="button" class="quiet" onclick={copyCode}>Copy code</button></p>
+					{:else}
+						<p>Starting sign-in…</p>
+					{/if}
+				{:else if flow.authorizationUrl !== null}
+					<p><a href={flow.authorizationUrl} target="_blank" rel="noopener noreferrer">{flow.method === "cursorDeepLink" ? "Open Cursor" : "Open sign-in page"}</a></p>
+					{#if flow.method === "manualCode" && flow.transactionId !== null}
+						<form onsubmit={submitManual}>
+							<label for="{uid}-code">Redirect URL or authorization code</label>
+							<input
+								id="{uid}-code"
+								type="password"
+								autocomplete="off"
+								spellcheck="false"
+								bind:value={pastedCode}
+								readonly={manualBusy}
+								aria-describedby="{uid}-code-error"
+								oninput={() => (formError = null)}
+								{@attach oneLine((message) => (formError = message))}
+								{@attach clusterDeletion}
+							/>
+							<p id="{uid}-code-error" class="field-error" role="alert">{formError ?? manualError ?? ""}</p>
+							<button type="submit" class="point" aria-disabled={manualBusy ? "true" : undefined}>Submit code</button>
+						</form>
+					{/if}
 				{:else}
 					<p>Starting sign-in…</p>
 				{/if}
-			{:else if flow.authorizationUrl !== null}
-				<p><a href={flow.authorizationUrl} target="_blank" rel="noopener noreferrer">{flow.method === "cursorDeepLink" ? "Open Cursor" : "Open sign-in page"}</a></p>
-				{#if flow.method === "manualCode" && flow.transactionId !== null}
-					<form onsubmit={submitManual}>
-						<label for="{uid}-code">Redirect URL or authorization code</label>
-						<input
-							id="{uid}-code"
-							type="password"
-							autocomplete="off"
-							spellcheck="false"
-							bind:value={pastedCode}
-							readonly={manualBusy}
-							aria-describedby="{uid}-code-error"
-							oninput={() => (formError = null)}
-							{@attach oneLine((message) => (formError = message))}
-							{@attach clusterDeletion}
-						/>
-						<p id="{uid}-code-error" class="field-error" role="alert">{formError ?? manualError ?? ""}</p>
-						<button type="submit" class="point" aria-disabled={manualBusy ? "true" : undefined}>Submit code</button>
-					</form>
-				{/if}
+				<p>Waiting for sign-in…</p>
+				<button type="button" class="quiet" id="{uid}-cancel" onclick={() => session.cancelLogin()}>Cancel</button>
 			{:else}
-				<p>Starting sign-in…</p>
-			{/if}
-			<p>Waiting for sign-in…</p>
-			<button type="button" class="quiet" id="{uid}-cancel" onclick={() => session.cancelLogin()}>Cancel</button>
-		{:else}
-			<fieldset>
-				<legend>Provider</legend>
-				{#each session.loginProviders as provider (provider.id)}
-					<label>
-						<input
-							type="radio"
-							name="{uid}-provider"
-							value={provider.id}
-							checked={picked === provider.id}
-							onchange={() => selectProvider(provider.id)}
-						/>
-						<span>{provider.id}</span>
-						<span>{provider.signedIn ? "Signed in" : "Not signed in"}</span>
-					</label>
-				{/each}
-			</fieldset>
-			{#if chosen !== null}
-				{#if chosen.flows.length > 1}
-					<fieldset>
-						<legend>Method</legend>
-						{#each chosen.flows as method (method)}
-							<label>
-								<input
-									type="radio"
-									name="{uid}-method"
-									value={method}
-									checked={activeMethod === method}
-									onchange={() => {
-										pickedFlow = method;
-										formError = null;
-									}}
-								/>
-								<span>{flowLabels[method]}</span>
-							</label>
-						{/each}
-					</fieldset>
-				{/if}
-				{#if activeMethod === "apiKey"}
-					<form onsubmit={submitKey}>
-						<label for="{uid}-key">API key for {chosen.id}</label>
-						<input
-							id="{uid}-key"
-							type="password"
-							autocomplete="off"
-							spellcheck="false"
-							bind:value={apiKey}
-							readonly={keyBusy}
-							aria-describedby="{uid}-error"
-							oninput={() => (formError = null)}
-							{@attach oneLine((message) => (formError = message))}
-							{@attach clusterDeletion}
-						/>
-						<p id="{uid}-error" class="field-error" role="alert">{formError ?? keyError ?? ""}</p>
-						<button type="submit" class="point" aria-disabled={keyBusy ? "true" : undefined}>Log in</button>
-					</form>
-				{:else if activeMethod !== null}
-					<button type="button" class="point" onclick={() => startSelected(chosen.id, activeMethod)}>Continue</button>
-				{:else}
-					<p>{chosen.unavailableReason ?? `${product} login ${chosen.id}`}</p>
-				{/if}
-				{#if chosen.signedIn}
-					<button type="button" class="quiet" onclick={() => void session.logoutProvider(chosen.id)}>Sign out</button>
+				<fieldset>
+					<legend>Provider</legend>
+					{#each session.loginProviders as provider (provider.id)}
+						<label>
+							<input
+								type="radio"
+								name="{uid}-provider"
+								value={provider.id}
+								checked={picked === provider.id}
+								onchange={() => selectProvider(provider.id)}
+							/>
+							<span>{provider.id}</span>
+							<span>{provider.signedIn ? "Signed in" : "Not signed in"}</span>
+						</label>
+					{/each}
+				</fieldset>
+				{#if chosen !== null}
+					{#if chosen.flows.length > 1}
+						<fieldset>
+							<legend>Method</legend>
+							{#each chosen.flows as method (method)}
+								<label>
+									<input
+										type="radio"
+										name="{uid}-method"
+										value={method}
+										checked={activeMethod === method}
+										onchange={() => {
+											pickedFlow = method;
+											formError = null;
+										}}
+									/>
+									<span>{flowLabels[method]}</span>
+								</label>
+							{/each}
+						</fieldset>
+					{/if}
+					{#if activeMethod === "apiKey"}
+						<form onsubmit={submitKey}>
+							<label for="{uid}-key">API key for {chosen.id}</label>
+							<input
+								id="{uid}-key"
+								type="password"
+								autocomplete="off"
+								spellcheck="false"
+								bind:value={apiKey}
+								readonly={keyBusy}
+								aria-describedby="{uid}-error"
+								oninput={() => (formError = null)}
+								{@attach oneLine((message) => (formError = message))}
+								{@attach clusterDeletion}
+							/>
+							<p id="{uid}-error" class="field-error" role="alert">{formError ?? keyError ?? ""}</p>
+							<button type="submit" class="point" aria-disabled={keyBusy ? "true" : undefined}>Log in</button>
+						</form>
+					{:else if activeMethod !== null}
+						<button type="button" class="point" onclick={() => startSelected(chosen.id, activeMethod)}>Continue</button>
+					{:else}
+						<p>{chosen.unavailableReason ?? `${product} login ${chosen.id}`}</p>
+					{/if}
+					{#if chosen.signedIn}
+						<button type="button" class="quiet" onclick={() => void session.logoutProvider(chosen.id)}>Sign out</button>
+					{/if}
 				{/if}
 			{/if}
 		{/if}
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="quiet" onclick={close}>Close</button>
+		{#if open}
+			<button type="button" class="quiet" onclick={close}>Close</button>
+		{/if}
 	{/snippet}
 </Panel>
 
