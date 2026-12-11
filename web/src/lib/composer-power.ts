@@ -101,6 +101,15 @@ function parentFolders(path: string): readonly string[] {
 	return out;
 }
 
+function formatSymbolInsert(sym: SymbolMatch): string {
+	if (sym.path === "") return `@${sym.name} `;
+	if (sym.line <= 0) return `@${sym.path} `;
+	if (sym.endLine > sym.line) {
+		return `@${sym.path}:L${sym.line}-L${sym.endLine} `;
+	}
+	return `@${sym.path}:L${sym.line} `;
+}
+
 export function buildMentionCandidates(
 	rawQuery: string,
 	files: readonly FileMatch[],
@@ -144,7 +153,7 @@ export function buildMentionCandidates(
 		kind: "symbol",
 		primary: sym.name,
 		secondary: `${sym.kind} · ${sym.path}:${sym.line}`,
-		insertText: `@${sym.name} `,
+		insertText: formatSymbolInsert(sym),
 	}));
 
 	const ordered = parsed.fileQuery.endsWith("/")
