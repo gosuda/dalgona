@@ -30,7 +30,7 @@ The gate MUST run these stages in order. A decline is final. A positive candidat
 6. `GateDecider` selects automated approval or the human path.
 7. `GateCommit` journals the resolution before dispatch.
 
-A read-only thread is a thread whose `session.created` sets `read_only` to `true`. Between `GatePrepare` and `GateMandatory`, a read-only thread MUST decline each call whose class is not `read`. The decline is by `read-only` with reason `read-only thread refused <name>`. Rules, hooks, yolo, grants, and human replies MUST NOT override this decline. The decider MUST NOT see the call.
+A read-only thread is a thread whose `session.created` sets `read_only` to `true`. Between `GatePrepare` and `GateMandatory`, a read-only thread MUST decline each call whose class is not `read` or whose spec sets `Network`. The decline is by `read-only` with reason `read-only thread refused <name>`. Rules, hooks, yolo, grants, and human replies MUST NOT override this decline. The decider MUST NOT see the call.
 
 Static rules match wrapped command parts, as [approval-rules.md](approval-rules.md) defines. For `remote` calls, semantic deny rules check each decoded JSON string value. Shell-syntax rules never see raw JSON. A match declines by `rule:<name>` with reason `declined by rule <name>: <command part>`. The part keeps its original wrappers. Hooks, yolo, grants, and human replies MUST NOT override this decline. The decider MUST NOT see the call.
 

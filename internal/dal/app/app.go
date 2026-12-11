@@ -95,19 +95,18 @@ func NewHost(ctx context.Context, opts Options) (*agent.Host, func() error, erro
 		return nil, nil, errors.Join(err, journalStore.Close())
 	}
 	advisors := newAdvisors(opts.Advisors, opts.Logger)
-	release := func() error { return errors.Join(extra.Close(), journalStore.Close()) }
-	var editJudge agent.ClientFactory
-	if product == config.ProductDalgona {
-		editJudge = judges.resolve
+	release := func() error {
+		creds.close()
+		return errors.Join(extra.Close(), journalStore.Close())
 	}
 	failures := openFailureLog(ctx, cfg.Home, product, store, opts.Logger)
 	host, err := agent.NewHost(agent.HostConfig{
-		Journal: journalStore, Config: cfg, Auth: store, Tools: toolSet(cfg, extra.Tools, patch.WithMagicCompleter(newMagicCompleter(cfg, creds, roles))),
+		Journal: journalStore, Config: cfg, Auth: store, Quotas: creds.quotas, Tools: toolSet(cfg, extra.Tools, patch.WithMagicCompleter(newMagicCompleter(cfg, creds, roles))),
 		Providers: func(onRetry agent.RetryFunc) (*model.Registry, error) { return creds.registryLive(liveConfig, onRetry) },
 		ProvidersWithKey: func(provider, key string) (*model.Registry, error) {
 			return creds.registryWithKey(liveConfig(), provider, key)
 		},
-		ProviderIDs: providerIDs(cfg), Decider: judges.decider(), EditJudge: editJudge, Extension: extra.Extension, EditFeedback: cfg.EditReview.Feedback,
+		ProviderIDs: providerIDs(cfg), Decider: judges.decider(), EditJudge: editJudgeFor(product, judges.resolve), Extension: extra.Extension, EditFeedback: cfg.EditReview.Feedback,
 		Runner: extra.Runner, Product: product, Logger: opts.Logger, Skills: extra.Skills,
 		ToolsGeneration: extra.ToolsGeneration,
 		MCPStatus:       extra.MCPStatus,
@@ -116,6 +115,7 @@ func NewHost(ctx context.Context, opts Options) (*agent.Host, func() error, erro
 		ShellEnv:        shellEnv,
 		Failures:        failures,
 		FailureSink:     extra.FailureSink,
+		GateCommand:     cfg.Gate,
 	})
 	if err != nil {
 		return nil, nil, errors.Join(err, release())
@@ -123,8 +123,22 @@ func NewHost(ctx context.Context, opts Options) (*agent.Host, func() error, erro
 	roles.set(host)
 	advisors.host.Store(host)
 	extra.Attach(host)
+	startQuotaRefreshIfReserved(creds, cfg)
 	closeAll := sync.OnceValue(func() error { return errors.Join(advisors.close(), host.Close(), release()) })
 	return host, closeAll, nil
+}
+
+func editJudgeFor(product config.Product, resolve agent.ClientFactory) agent.ClientFactory {
+	if product == config.ProductDalgona {
+		return resolve
+	}
+	return nil
+}
+
+func startQuotaRefreshIfReserved(creds *credentials, cfg config.Config) {
+	if cfg.UsageReservePct > 0 {
+		creds.triggerQuotaRefresh(cfg)
+	}
 }
 
 func loadConfig(opts Options) (config.Config, error) {

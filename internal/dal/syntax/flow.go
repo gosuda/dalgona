@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -135,7 +137,10 @@ func symbolsFromTargetPath(ctx context.Context, absRoot, targetPath string) ([]s
 		return nil, nil
 	}
 	absPath := filepath.Join(absRoot, filepath.FromSlash(rel))
-	data, ok := readBoundedRegular(absPath, defaultWorkspaceMaxFileBytes)
+	if pathErr := checkPathWithinRoot(absRoot, absPath); pathErr != nil {
+		return nil, pathErr
+	}
+	data, ok := readBoundedWithinRoot(absRoot, absPath, defaultWorkspaceMaxFileBytes)
 	if !ok {
 		return nil, nil
 	}
@@ -148,6 +153,27 @@ func symbolsFromTargetPath(ctx context.Context, absRoot, targetPath string) ([]s
 		out = append(out, sym.Qualified())
 	}
 	return out, nil
+}
+
+func checkPathWithinRoot(absRoot, absPath string) error {
+	cur := absPath
+	for {
+		realPath, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			if !withinWorkspaceRoot(absRoot, realPath) {
+				return fmt.Errorf("syntax: path %q escapes workspace root", absPath)
+			}
+			return nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return nil
+		}
+		cur = parent
+	}
 }
 
 func cleanWorkspaceRel(absRoot, path string) (string, error) {

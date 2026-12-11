@@ -15,8 +15,11 @@ const (
 )
 
 func Instructions(home, cwd string) string {
-	resolvedCWD := resolveClean(cwd)
-	wsRoot := resolveClean(repositoryRoot(resolvedCWD))
+	var wsRoot, resolvedCWD string
+	if cwd != "" {
+		resolvedCWD = resolveClean(cwd)
+		wsRoot = resolveClean(repositoryRoot(resolvedCWD))
+	}
 	paths := collectInstructionPaths(home, wsRoot, resolvedCWD)
 	rendered := renderInstructionFiles(paths, instructionLimit)
 	return joinNonEmptySections(rendered, alwaysOnRules(home, wsRoot, resolvedCWD))
@@ -38,6 +41,9 @@ func collectInstructionPaths(home, wsRoot, resolvedCWD string) []string {
 			paths = append(paths, resolved)
 			homeFile = resolved
 		}
+	}
+	if wsRoot == "" {
+		return paths
 	}
 	for _, dir := range directoriesDown(wsRoot, resolvedCWD) {
 		if resolved, ok := firstInstruction(wsRoot, dir); ok && resolved != homeFile {

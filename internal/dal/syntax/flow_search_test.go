@@ -312,3 +312,29 @@ func TestSearchSymbolsSkipsSymlinksAndHandlesEmptyQuery(t *testing.T) {
 		t.Fatalf("all = %+v, want only Alpha in a.go", all)
 	}
 }
+
+func TestQueryFlowAndSearchSymbolsRejectSymlinkedSubdirEscape(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeWorkspaceFiles(t, root, map[string]string{
+		"caller.go": "package app\n\nfunc Target() {}\n\nfunc Run() {\n\tTarget()\n}\n",
+	})
+	writeWorkspaceFiles(t, outside, map[string]string{
+		"secret.go": "package secret\n\nfunc SecretLeak() {\n\tTarget()\n}\n",
+	})
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+
+	if res, err := QueryFlow(t.Context(), FlowQuery{Root: root, TargetPath: "escape/secret.go"}); err == nil {
+		t.Fatalf("QueryFlow on symlinked subdir returned %+v, want error", res)
+	}
+	matches, err := SearchSymbols(t.Context(), SymbolQuery{Root: root, Query: "SecretLeak"})
+	if err != nil {
+		t.Fatalf("SearchSymbols: %v", err)
+	}
+	if len(matches) != 0 {
+		t.Fatalf("SearchSymbols leaked symlinked subdir matches = %+v", matches)
+	}
+}

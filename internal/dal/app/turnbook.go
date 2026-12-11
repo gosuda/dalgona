@@ -63,13 +63,7 @@ func (env CLIEnv) runHeadlessSession(ctx context.Context, flags cliFlags, cwd st
 	if err != nil {
 		return env.exit(err)
 	}
-	code := env.report(&session.book.lines, opened.id, result)
-	if code == 0 && flags.gate != "" {
-		if gateErr := runGateCommand(ctx, cwd, flags.gate, env.Stderr); gateErr != nil {
-			return env.exit(gateErr)
-		}
-	}
-	return code
+	return env.report(&session.book.lines, opened.id, result)
 }
 
 func (env CLIEnv) prepareWorkspace(ctx context.Context, f *cliFlags) (string, error) {

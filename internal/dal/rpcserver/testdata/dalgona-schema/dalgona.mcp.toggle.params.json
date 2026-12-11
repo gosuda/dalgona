@@ -1,0 +1,21 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/mcp/toggle params",
+  "type": "object",
+  "required": [
+    "name",
+    "enabled"
+  ],
+  "properties": {
+    "threadId": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1
+    },
+    "enabled": {
+      "type": "boolean"
+    }
+  }
+}

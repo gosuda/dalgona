@@ -413,7 +413,7 @@ func (w *worker) admit(ctx context.Context, p *prepared, requestID string) (*pre
 }
 
 func (w *worker) gateCall(ctx context.Context, p *prepared, requestID string) (gateCall, error) {
-	gc := gateCall{call: p.call, args: p.args, class: p.class, requestID: requestID}
+	gc := gateCall{call: p.call, args: p.args, class: p.class, network: p.tool.Spec().Network, requestID: requestID}
 	if p.class == tool.ClassExec {
 		fields, err := readArgFields(p.args)
 		if err != nil {
@@ -534,11 +534,11 @@ func planRefusalMeta(cause error) jsontext.Value {
 	return outcomeMeta(refused.Outcome)
 }
 
-func (w *worker) readOnlyRefusal(class tool.Class, name string) (verdict, bool) {
-	if !w.t.created.ReadOnly || class == tool.ClassRead {
+func (w *worker) readOnlyRefusal(class tool.Class, spec tool.Spec) (verdict, bool) {
+	if !w.t.created.ReadOnly || (class == tool.ClassRead && !spec.Network) {
 		return verdict{}, false
 	}
-	return decline("read-only", "read-only thread refused "+name), true
+	return decline("read-only", "read-only thread refused "+spec.Name), true
 }
 
 func declineOutcome(v verdict) tool.Outcome {
@@ -1096,6 +1096,9 @@ func readCaptureRef(decoder *jsontext.Decoder, refs *[]string) error {
 }
 
 func (w *worker) nestedInstructions(ctx context.Context, args jsontext.Value) string {
+	if w.t.created.UntrustedWorkspace {
+		return ""
+	}
 	fields, err := readArgFields(args)
 	if err != nil || fields.path == "" {
 		return ""

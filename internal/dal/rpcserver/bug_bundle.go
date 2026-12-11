@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json/jsontext"
 	"fmt"
@@ -43,6 +45,13 @@ type BugSubmitRequest struct {
 	ThreadID   string
 }
 
+type bugBundleDraft struct {
+	path          string
+	body          string
+	redactedCount int
+	digest        string
+}
+
 func (s *server) bugBundle(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
 	p, err := decodeBugBundleParams(params)
 	if err != nil {
@@ -52,43 +61,110 @@ func (s *server) bugBundle(ctx context.Context, params jsontext.Value) (jsontext
 		return nil, err
 	}
 	cfg := s.host.Config()
-	raw := s.buildRawBugBundle(ctx, cfg, p)
-	redacted, redactedCount, err := redactBugBundle(raw, s.host.Auth(), cfg)
-	if err != nil {
-		return nil, internalError(err)
+	if p.Submit && s.opts.BugSubmit == nil {
+		return nil, invalidRequest("bug submission requires dalgona daemon with failure reporting configured")
 	}
-	bundlePath, err := writeBugBundleFile(cfg.Home, redacted)
+	draft, err := s.prepareBugBundleDraft(ctx, cfg, p)
 	if err != nil {
-		return nil, internalError(err)
+		return nil, err
 	}
 	if !p.Submit {
 		return rpc.Marshal(rpc.BugBundleResult{
-			BundlePath:    bundlePath,
-			RedactedCount: redactedCount,
+			BundlePath:    draft.path,
+			RedactedCount: draft.redactedCount,
+			Digest:        draft.digest,
 		})
 	}
-	return s.submitBugBundle(ctx, p, bundlePath, redacted, redactedCount)
+	return s.submitBugBundle(ctx, p, draft)
 }
 
-func (s *server) submitBugBundle(ctx context.Context, p rpc.BugBundleParams, bundlePath, redacted string, redactedCount int) (jsontext.Value, error) {
-	if s.opts.BugSubmit == nil {
-		return nil, invalidRequest("bug submission requires dalgona daemon with failure reporting configured")
+func (s *server) prepareBugBundleDraft(ctx context.Context, cfg config.Config, p rpc.BugBundleParams) (bugBundleDraft, error) {
+	if p.Submit && (p.BundlePath != "" || p.Digest != "") {
+		return readVerifiedBugBundle(cfg.Home, p.BundlePath, p.Digest)
 	}
-	title := bugBundleTitle(s.host.Config(), s.host.Auth(), p.Note, redactedCount)
+	raw := s.buildRawBugBundle(ctx, cfg, p)
+	redacted, redactedCount, err := redactBugBundle(raw, s.host.Auth(), cfg)
+	if err != nil {
+		return bugBundleDraft{}, internalError(err)
+	}
+	bundlePath, err := writeBugBundleFile(cfg.Home, redacted)
+	if err != nil {
+		return bugBundleDraft{}, internalError(err)
+	}
+	return bugBundleDraft{
+		path:          bundlePath,
+		body:          redacted,
+		redactedCount: redactedCount,
+		digest:        bugBundleDigest(redacted),
+	}, nil
+}
+
+func (s *server) submitBugBundle(ctx context.Context, p rpc.BugBundleParams, draft bugBundleDraft) (jsontext.Value, error) {
+	title := bugBundleTitle(s.host.Config(), s.host.Auth(), p.Note, draft.redactedCount)
 	issueURL, err := s.opts.BugSubmit(ctx, BugSubmitRequest{
 		Title:      title,
-		Body:       redacted,
-		BundlePath: bundlePath,
+		Body:       draft.body,
+		BundlePath: draft.path,
 		ThreadID:   p.ThreadID,
 	})
 	if err != nil {
 		return nil, internalError(err)
 	}
 	return rpc.Marshal(rpc.BugBundleResult{
-		BundlePath:    bundlePath,
+		BundlePath:    draft.path,
 		IssueURL:      issueURL,
-		RedactedCount: redactedCount,
+		RedactedCount: draft.redactedCount,
+		Digest:        draft.digest,
 	})
+}
+
+func readVerifiedBugBundle(home, rawPath, wantDigest string) (bugBundleDraft, error) {
+	trimmedDigest := strings.ToLower(strings.TrimSpace(wantDigest))
+	if trimmedDigest == "" {
+		return bugBundleDraft{}, invalidParams("bundlePath and digest are required together")
+	}
+	targetReal, err := verifyBugBundlePath(home, rawPath)
+	if err != nil {
+		return bugBundleDraft{}, err
+	}
+	data, err := os.ReadFile(targetReal)
+	if err != nil {
+		return bugBundleDraft{}, internalError(err)
+	}
+	gotDigest := bugBundleDigest(string(data))
+	if !digestsEqual(gotDigest, trimmedDigest) {
+		return bugBundleDraft{}, invalidParams("bug bundle digest mismatch")
+	}
+	return bugBundleDraft{path: targetReal, body: string(data), digest: gotDigest}, nil
+}
+
+func verifyBugBundlePath(home, rawPath string) (string, error) {
+	trimmedPath := strings.TrimSpace(rawPath)
+	if trimmedPath == "" {
+		return "", invalidParams("bundlePath and digest are required together")
+	}
+	dirReal, err := evalAbsPath(filepath.Join(home, bugBundleDirName))
+	if err != nil {
+		return "", invalidParams("bug bundle directory unavailable")
+	}
+	info, err := os.Lstat(trimmedPath)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", invalidParams("invalid bundlePath")
+	}
+	targetReal, err := evalAbsPath(trimmedPath)
+	if err != nil || !withinAuthorizedRoot(dirReal, targetReal) {
+		return "", invalidParams("bundlePath must be inside bug-bundles")
+	}
+	return targetReal, nil
+}
+
+func digestsEqual(got, want string) bool {
+	return len(got) == len(want) && subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+func bugBundleDigest(content string) string {
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:])
 }
 
 func decodeBugBundleParams(params jsontext.Value) (rpc.BugBundleParams, error) {
@@ -102,6 +178,10 @@ func decodeBugBundleParams(params jsontext.Value) (rpc.BugBundleParams, error) {
 			p.Submit, readErr = rpc.ReadBool(d)
 		case "note":
 			p.Note, readErr = rpc.ReadString(d)
+		case "bundlePath":
+			p.BundlePath, readErr = rpc.ReadString(d)
+		case "digest":
+			p.Digest, readErr = rpc.ReadString(d)
 		default:
 			readErr = d.SkipValue()
 		}

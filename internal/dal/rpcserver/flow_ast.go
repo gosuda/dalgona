@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -148,7 +149,10 @@ func (s *server) symbolSearch(ctx context.Context, params jsontext.Value) (jsont
 	if limit > maxSymbolSearchLimit {
 		limit = maxSymbolSearchLimit
 	}
-	cwd := cmp.Or(strings.TrimSpace(p.Cwd), s.host.Config().Cwd)
+	cwd, err := s.resolveAuthorizedCwd(p.Cwd)
+	if err != nil {
+		return nil, err
+	}
 	matches, err := syntax.SearchSymbols(ctx, syntax.SymbolQuery{
 		Root:  cwd,
 		Query: p.Query,
@@ -187,4 +191,52 @@ func decodeSymbolSearchParams(params jsontext.Value) (rpc.SymbolSearchParams, er
 		return readErr
 	})
 	return p, err
+}
+
+func (s *server) resolveAuthorizedCwd(requested string) (string, error) {
+	raw := cmp.Or(strings.TrimSpace(requested), s.host.Config().Cwd)
+	if raw == "" {
+		return "", invalidParams("cwd is required")
+	}
+	resolved, err := evalAbsPath(raw)
+	if err != nil {
+		return "", invalidParams("invalid cwd: " + err.Error())
+	}
+	if s.isAuthorizedWorkspace(resolved) {
+		return resolved, nil
+	}
+	return "", invalidParams("cwd must be inside an authorized workspace")
+}
+
+func (s *server) isAuthorizedWorkspace(resolved string) bool {
+	if hostCwd := s.host.Config().Cwd; hostCwd != "" {
+		if root, err := evalAbsPath(hostCwd); err == nil && withinAuthorizedRoot(root, resolved) {
+			return true
+		}
+	}
+	for _, info := range s.host.AllThreads() {
+		if info.Cwd == "" {
+			continue
+		}
+		if root, err := evalAbsPath(info.Cwd); err == nil && withinAuthorizedRoot(root, resolved) {
+			return true
+		}
+	}
+	return false
+}
+
+func evalAbsPath(raw string) (string, error) {
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(abs)
+}
+
+func withinAuthorizedRoot(root, target string) bool {
+	rel, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }

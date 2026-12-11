@@ -28,7 +28,7 @@ var (
 )
 
 var methodTexts = map[string]textExtractor{
-	"thread/start":               directTexts("cwd", "model", "modelProvider"),
+	"thread/start":               directTexts("cwd", "gate", "model", "modelProvider"),
 	"thread/name/set":            directTexts("name"),
 	"turn/start":                 turnTexts,
 	"turn/steer":                 turnTexts,
@@ -44,7 +44,7 @@ var methodTexts = map[string]textExtractor{
 	rpc.MethodSymbolSearch:       directTexts("cwd", "query"),
 	rpc.MethodBtwAsk:             directTexts("question"),
 	rpc.MethodHandoff:            directTexts("goal"),
-	rpc.MethodBugBundle:          directTexts("note"),
+	rpc.MethodBugBundle:          directTexts("note", "bundlePath", "digest"),
 	rpc.MethodLSPQuery:           directTexts("cwd", "path"),
 	"dalgona/plugin/run":         directTexts("name", "args"),
 }

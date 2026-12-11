@@ -100,6 +100,9 @@ func sessionCreatedMembers(e SessionCreated) []member {
 	if e.ReadOnly {
 		fields = append(fields, field("read_only", boolValue(true)))
 	}
+	if e.UntrustedWorkspace {
+		fields = append(fields, field("untrusted_workspace", boolValue(true)))
+	}
 	if !e.CreatedAt.IsZero() {
 		fields = append(fields, field("created_at", stringValue(e.CreatedAt.UTC().Format(time.RFC3339Nano))))
 	}

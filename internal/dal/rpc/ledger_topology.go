@@ -78,14 +78,17 @@ type (
 		Filename string `json:"filename"`
 	}
 	BugBundleParams struct {
-		ThreadID string `json:"threadId,omitzero"`
-		Submit   bool   `json:"submit,omitzero"`
-		Note     string `json:"note,omitzero"`
+		ThreadID   string `json:"threadId,omitzero"`
+		Submit     bool   `json:"submit,omitzero"`
+		Note       string `json:"note,omitzero"`
+		BundlePath string `json:"bundlePath,omitzero"`
+		Digest     string `json:"digest,omitzero"`
 	}
 	BugBundleResult struct {
 		BundlePath    string `json:"bundlePath"`
 		IssueURL      string `json:"issueUrl,omitzero"`
 		RedactedCount int    `json:"redactedCount"`
+		Digest        string `json:"digest,omitzero"`
 	}
 	LSPQueryParams struct {
 		Cwd  string `json:"cwd,omitzero"`

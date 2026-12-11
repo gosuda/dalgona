@@ -668,7 +668,7 @@ func (s *cliSession) open(ctx context.Context, f cliFlags, cwd string) (openedTh
 	}
 	if id == "" {
 		var started rpc.ThreadStartResponse
-		params := rpc.ThreadStartParams{Model: f.model, ApprovalPolicy: approvalPolicy(f.approval), Sandbox: sandboxName(f.sandbox), Cwd: cwd}
+		params := rpc.ThreadStartParams{Model: f.model, ApprovalPolicy: approvalPolicy(f.approval), Sandbox: sandboxName(f.sandbox), Cwd: cwd, Gate: f.gate}
 		err := s.client.Call(ctx, "thread/start", params, &started)
 		s.book.lines.watch(started.Thread.ID)
 		return openedThread{id: started.Thread.ID}, err

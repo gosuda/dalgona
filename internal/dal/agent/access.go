@@ -54,6 +54,10 @@ func (h *Host) WriteSettingsIf(expectedVersion string, edits ...config.SettingEd
 
 func (h *Host) Auth() *auth.Store { return h.cfg.Auth }
 
+func (h *Host) Quotas() *auth.QuotaFetcher { return h.cfg.Quotas }
+
+func (h *Host) SpendCache() *SpendCache { return h.spend }
+
 func (h *Host) Keywords() []keywords.Keyword { return slices.Clone(h.keywords) }
 
 func (h *Host) Skills(cwd string) ([]prompt.Skill, error) {

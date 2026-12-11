@@ -292,3 +292,95 @@ func assertMuseRefreshAndMultiSlotLabels(t *testing.T, snaps []auth.QuotaSnapsho
 		t.Fatalf("openrouter slot labels = [%q, %q], want [api-key-1, api-key-2]", snaps[1].Account, snaps[2].Account)
 	}
 }
+
+var balanceOnlyPayloads = map[string]string{
+	"/deepseek":   `{"balance_infos":[{"currency":"USD","total_balance":"0.00"}]}`,
+	"/moonshot":   `{"data":{"available_balance":0}}`,
+	"/openrouter": `{"data":{"limit_remaining":0}}`,
+	"/xai":        `{"remaining":0}`,
+	"/venice":     `{"data":{"balances":{"USD":0}}}`,
+}
+
+func startBalanceOnlyQuotaServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, ok := balanceOnlyPayloads[r.URL.Path]
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(body))
+	}))
+}
+
+func TestQuotaFetcherBalanceOnlyDoesNotReport100PctRemaining(t *testing.T) {
+	srv := startBalanceOnlyQuotaServer(t)
+	defer srv.Close()
+
+	store, err := auth.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoints := make(map[string]string)
+	for _, provider := range []string{"deepseek", "moonshot", "openrouter", "xai", "venice"} {
+		_ = store.AddSlot(provider, auth.Credential{Type: "api_key", Key: "k-" + provider})
+		endpoints[provider] = srv.URL + "/" + provider
+	}
+	fetcher := auth.NewQuotaFetcher(auth.QuotaOptions{Store: store, Endpoints: endpoints})
+	snaps := fetcher.FetchAll(t.Context(), []string{"deepseek", "moonshot", "openrouter", "xai", "venice"}, false)
+	for _, snap := range snaps {
+		if snap.Status != auth.QuotaStatusOK || snap.HasUsedPct {
+			t.Fatalf("%s snap = %+v, want ok with HasUsedPct=false", snap.Provider, snap)
+		}
+		if rem, ok := fetcher.CachedRemainingPct(snap.Provider, ""); ok {
+			t.Fatalf("CachedRemainingPct(%s) = (%d, true), want (0, false) for balance-only adapter", snap.Provider, rem)
+		}
+	}
+}
+
+func TestQuotaFetcherCanceledContextDoesNotCacheUnavailable(t *testing.T) {
+	var mode atomic.Int32
+	started := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if mode.Load() == 0 {
+			select {
+			case started <- struct{}{}:
+			default:
+			}
+			time.Sleep(300 * time.Millisecond)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":{"usage":1,"limit":10}}`))
+	}))
+	defer srv.Close()
+
+	store, err := auth.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = store.AddSlot("openrouter", auth.Credential{Type: "api_key", Key: "sk-or-cancel"})
+	clock := time.Date(2026, 12, 10, 17, 0, 0, 0, time.UTC)
+	fetcher := auth.NewQuotaFetcher(auth.QuotaOptions{
+		Store:     store,
+		Now:       func() time.Time { return clock },
+		CacheTTL:  60 * time.Second,
+		Timeout:   2 * time.Second,
+		Endpoints: map[string]string{"openrouter": srv.URL},
+	})
+
+	reqCtx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-started
+		cancel()
+	}()
+	canceledSnap := fetcher.FetchProvider(reqCtx, "openrouter", false)
+	if canceledSnap.Status != auth.QuotaStatusUnavailable {
+		t.Fatalf("canceled snap = %+v, want unavailable", canceledSnap)
+	}
+
+	mode.Store(1)
+	freshSnap := fetcher.FetchProvider(t.Context(), "openrouter", false)
+	if freshSnap.Status != auth.QuotaStatusOK || freshSnap.UsedPct != 10 {
+		t.Fatalf("post-cancel snap = %+v, want fresh ok 10%% instead of cached unavailable", freshSnap)
+	}
+}

@@ -279,7 +279,7 @@ func (s *server) spec(p rpc.ThreadStartParams) (agent.ThreadSpec, error) {
 	return agent.ThreadSpec{
 		Cwd: cwd, Model: qualifiedModel(p.Model, p.ModelProvider, current.Model),
 		Approval: cmp.Or(approval, current.Approval), Sandbox: cmp.Or(sandbox, current.Sandbox),
-		Effort: effort,
+		Effort: effort, GateCommand: p.Gate,
 	}, nil
 }
 
@@ -328,6 +328,8 @@ func threadStartMember(p *rpc.ThreadStartParams) rpc.MemberFunc {
 			target = &p.Sandbox
 		case "cwd":
 			target = &p.Cwd
+		case "gate":
+			target = &p.Gate
 		case "modelProvider":
 			target = &p.ModelProvider
 		default:

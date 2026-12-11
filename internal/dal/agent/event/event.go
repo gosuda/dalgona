@@ -155,21 +155,22 @@ type TodoItem struct {
 }
 
 type SessionCreated struct {
-	ID               string
-	Parent           string
-	ForkOf           string
-	Cwd              string
-	Model            string
-	Approval         string
-	Sandbox          string
-	Effort           string
-	Runner           string
-	InstructionsBlob *BlobRef
-	Advisor          string
-	CreatedAt        time.Time
-	Operation        string
-	ReadOnly         bool
-	Profile          string
+	ID                 string
+	Parent             string
+	ForkOf             string
+	Cwd                string
+	Model              string
+	Approval           string
+	Sandbox            string
+	Effort             string
+	Runner             string
+	InstructionsBlob   *BlobRef
+	Advisor            string
+	CreatedAt          time.Time
+	Operation          string
+	ReadOnly           bool
+	UntrustedWorkspace bool
+	Profile            string
 }
 
 func (SessionCreated) Type() string { return TypeSessionCreated }

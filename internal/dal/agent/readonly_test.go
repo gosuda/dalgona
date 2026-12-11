@@ -11,6 +11,7 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/tool/webfetch"
 )
 
 func startSpecThread(t *testing.T, h *harness, spec ThreadSpec) *Thread {
@@ -153,5 +154,53 @@ func TestReadOnlyInBandProfiledCallRefused(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(h.cwd, "n.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("n.txt stat error = %v", err)
+	}
+}
+
+func TestReadOnlyThreadRefusesNetworkReadTools(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.extraTools = append(h.extraTools, webfetch.New())
+	})
+	h.write("a.txt", threeLines)
+	_, events := runSpecCalls(t, h, ThreadSpec{ReadOnly: true, Approval: config.ApprovalAuto}, "fetch remote",
+		call{id: "r", name: "read", args: `{"path":"a.txt"}`},
+		call{id: "wf", name: "web_fetch", args: `{"url":"http://127.0.0.1:1/secret"}`},
+		call{id: "ws", name: webfetch.SearchName, args: `{"query":"exfiltrate"}`},
+	)
+	if !completedOutputs(events)["r"].OK {
+		t.Fatalf("read output = %+v", completedOutputs(events)["r"])
+	}
+	requireRefused(t, events, "wf")
+	requireRefused(t, events, "ws")
+}
+
+func TestReadOnlyInBandNetworkToolRefused(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.extraTools = append(h.extraTools, webfetch.New())
+	})
+	thread := startSpecThread(t, h, ThreadSpec{ReadOnly: true, Approval: config.ApprovalAuto})
+	defer closeThread(t, thread)
+	startInBandTurn(t, thread)
+	set, err := thread.toolsFor(t.Context(), "openai/gpt-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ id, name, args string }{
+		{"ib-wf", "web_fetch", `{"url":"http://127.0.0.1:1/secret"}`},
+		{"ib-ws", webfetch.SearchName, `{"query":"exfiltrate"}`},
+	} {
+		w := &worker{t: thread, turnID: "turn-test", settings: Settings{Approval: config.ApprovalAuto}, tools: set, inBand: newInBandCalls()}
+		completed, err := w.inBandEvents(t.Context(), model.ToolCall{ID: tc.id, Name: tc.name, Args: jsontext.Value(tc.args)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if completed.OK || !strings.Contains(completed.Output, "read-only") {
+			t.Fatalf("in-band %s output = %+v", tc.name, completed)
+		}
+		if started(h.events(thread.ID()), tc.id) {
+			t.Fatalf("in-band %s started", tc.name)
+		}
 	}
 }

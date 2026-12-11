@@ -15,6 +15,9 @@
     },
     "redactedCount": {
       "type": "integer"
+    },
+    "digest": {
+      "type": "string"
     }
   }
 }

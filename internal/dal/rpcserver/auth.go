@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/netip"
 	"net/url"
 	"os"
 	"slices"
@@ -664,7 +665,7 @@ func (tx *authTransaction) prompt() AuthPrompt {
 }
 
 func (tx *authTransaction) open(link string) error {
-	advertised, err := url.Parse(link)
+	advertised, err := parseAllowedAuthURL(link)
 	if err != nil {
 		return fmt.Errorf("parse authorization URL: %w", err)
 	}
@@ -677,7 +678,55 @@ func (tx *authTransaction) open(link string) error {
 }
 
 func (tx *authTransaction) show(code, verification string) {
+	if verification != "" {
+		if _, err := parseAllowedAuthURL(verification); err != nil {
+			tx.failUnsafeChallenge(err)
+			return
+		}
+	}
 	tx.present(&rpc.AuthChallenge{Kind: tx.flow, VerificationURL: verification, UserCode: code}, nil)
+}
+
+func (tx *authTransaction) failUnsafeChallenge(err error) {
+	if tx.work != nil {
+		tx.finish(err)
+		tx.stop()
+		return
+	}
+	tx.mu.Lock()
+	tx.state = rpc.AuthStateFailed
+	tx.failure = err.Error()
+	tx.challenge = nil
+	tx.mu.Unlock()
+}
+
+func parseAllowedAuthURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if parsed.Host == "" {
+		return nil, errors.New("URL must include a host")
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "https":
+		return parsed, nil
+	case "http":
+		if isLoopbackAuthHost(parsed.Hostname()) {
+			return parsed, nil
+		}
+		return nil, errors.New("non-loopback http URLs are not allowed")
+	default:
+		return nil, errors.New("URL scheme must be https or loopback http")
+	}
+}
+
+func isLoopbackAuthHost(host string) bool {
+	if strings.EqualFold(host, "localhost") || strings.EqualFold(host, "localhost.localdomain") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.IsLoopback()
 }
 
 func (tx *authTransaction) present(challenge *rpc.AuthChallenge, advertised *url.URL) {

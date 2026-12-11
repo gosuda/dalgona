@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -100,9 +103,12 @@ func NewRouter(credentialPool *pool.Pool) *Router {
 }
 
 type Callbacks struct {
-	Open     StreamOpener
-	Emit     func(model.Event)
-	OnNotice func(string)
+	Open               StreamOpener
+	Emit               func(model.Event)
+	OnNotice           func(string)
+	Sleep              func(context.Context, time.Duration) error
+	Random             func() float64
+	SkipTransientRetry bool
 }
 
 func (r *Router) Execute(ctx context.Context, plan Plan, req model.Request, cb Callbacks) (Outcome, error) {
@@ -228,6 +234,7 @@ func (r *Router) runCandidate(ctx context.Context, plan Plan, target Candidate, 
 	tried[lease.SlotID] = true
 	refreshedCurrent := false
 
+	attempts := 0
 	for {
 		result, err := consumeAttempt(ctx, target, lease, req, cb)
 		if err == nil {
@@ -236,25 +243,113 @@ func (r *Router) runCandidate(ctx context.Context, plan Plan, target Candidate, 
 		if result.postDelta || ctx.Err() != nil {
 			return result.outcome, true, err
 		}
-		recovery, recErr := r.pool.Recover(ctx, pool.RecoverRequest{
-			ResolveRequest:   resolveReq,
-			Current:          lease,
-			Status:           result.failure.Status,
-			Body:             result.failure.Body,
-			Err:              err,
-			RetryAfter:       extractRetryAfter(err, result.failure.Err),
-			EmittedDelta:     false,
-			RefreshedCurrent: refreshedCurrent,
+		nextLease, refreshed, retryErr := r.advanceCandidate(ctx, candidateRecovery{
+			resolveReq:       resolveReq,
+			lease:            lease,
+			refreshedCurrent: refreshedCurrent,
+			attempts:         attempts,
+			result:           result,
+			err:              err,
+			cb:               cb,
 		})
-		if recErr != nil {
-			return Outcome{State: StateSameModelProviderFallback}, false, recErr
+		if retryErr != nil {
+			return Outcome{State: StateSameModelProviderFallback}, false, retryErr
 		}
-		if cb.OnNotice != nil && recovery.Notice != "" {
-			cb.OnNotice(recovery.Notice)
+		if nextLease == nil {
+			attempts++
+			continue
 		}
-		lease = recovery.Lease
+		lease = *nextLease
 		tried[lease.SlotID] = true
-		refreshedCurrent = recovery.Action == pool.ActionRefreshSame
+		refreshedCurrent = refreshed
+	}
+}
+
+type candidateRecovery struct {
+	resolveReq       pool.ResolveRequest
+	lease            pool.Lease
+	refreshedCurrent bool
+	attempts         int
+	result           attemptResult
+	err              error
+	cb               Callbacks
+}
+
+func (r *Router) advanceCandidate(ctx context.Context, cr candidateRecovery) (*pool.Lease, bool, error) {
+	recovery, recErr := r.pool.Recover(ctx, pool.RecoverRequest{
+		ResolveRequest:   cr.resolveReq,
+		Current:          cr.lease,
+		Status:           cr.result.failure.Status,
+		Body:             cr.result.failure.Body,
+		Err:              cr.err,
+		RetryAfter:       extractRetryAfter(cr.err, cr.result.failure.Err),
+		EmittedDelta:     false,
+		RefreshedCurrent: cr.refreshedCurrent,
+	})
+	if recErr == nil {
+		if cr.cb.OnNotice != nil && recovery.Notice != "" {
+			cr.cb.OnNotice(recovery.Notice)
+		}
+		return &recovery.Lease, recovery.Action == pool.ActionRefreshSame, nil
+	}
+	if retryErr, retried := waitTransientCandidateRetry(ctx, cr.cb, cr.attempts, cr.result, cr.err); retried {
+		return nil, cr.refreshedCurrent, retryErr
+	}
+	return nil, false, recErr
+}
+
+func waitTransientCandidateRetry(ctx context.Context, cb Callbacks, attempts int, result attemptResult, err error) (error, bool) {
+	if !shouldRetryTransient(cb, attempts, result, err) {
+		return nil, false
+	}
+	delay := model.RetryDelay(attempts, extractRetryAfter(err, result.failure.Err), cb.Random)
+	return sleepRetry(ctx, cb.Sleep, delay), true
+}
+
+func shouldRetryTransient(cb Callbacks, attempts int, result attemptResult, err error) bool {
+	if cb.SkipTransientRetry || attempts >= 3 {
+		return false
+	}
+	if !isTransientRetryError(result.failure.Status, err) {
+		return false
+	}
+	return pool.ClassifyFailure(result.failure.Status, result.failure.Body, err) == pool.FailureNone
+}
+
+func isTransientRetryError(status int, err error) bool {
+	if status == http.StatusRequestTimeout || (status >= 500 && status <= 599 && status != 529) {
+		return true
+	}
+	if status != 0 {
+		return false
+	}
+	return isTransientTransportErr(err)
+}
+
+func isTransientTransportErr(err error) bool {
+	for _, target := range []error{model.ErrStreamStartTimeout, model.ErrStreamIdleTimeout, io.ErrUnexpectedEOF, io.ErrClosedPipe} {
+		if errors.Is(err, target) {
+			return true
+		}
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr != nil {
+		return true
+	}
+	_, isSyscall := errors.AsType[*os.SyscallError](err)
+	return isSyscall
+}
+
+func sleepRetry(ctx context.Context, sleep func(context.Context, time.Duration) error, delay time.Duration) error {
+	if sleep != nil {
+		return sleep(ctx, delay)
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 }
 

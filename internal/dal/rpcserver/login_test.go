@@ -5,8 +5,11 @@ import (
 	"context"
 	json "encoding/json/v2"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,10 +17,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
@@ -325,5 +330,67 @@ func TestAuthProvidersOmitsBrowserCallbackWithoutLoopback(t *testing.T) {
 		if slices.Contains(item.Flows, rpc.AuthFlowBrowserCallback) {
 			t.Fatalf("provider %s offered browserCallback without loopback: %v", item.Target.ID, item.Flows)
 		}
+	}
+}
+
+func newTestAuthTx(flow string) *authTransaction {
+	return &authTransaction{
+		flow:  flow,
+		state: rpc.AuthStateWaiting,
+		now:   time.Now,
+		ready: make(chan struct{}),
+		emit:  func(rpc.AuthCompletedNotification) {},
+		stop:  func() {},
+	}
+}
+
+func TestAuthChallengeRejectsUnsafeURLs(t *testing.T) {
+	tx := newTestAuthTx(rpc.AuthFlowManualCode)
+	for _, bad := range []string{"javascript:alert(1)", "data:text/html,xss", "http://evil.example/cb"} {
+		if err := tx.open(bad); err == nil {
+			t.Fatalf("tx.open(%q) succeeded, want rejection", bad)
+		}
+	}
+	for _, good := range []string{"https://auth.example/oauth", "http://localhost:8484/cb"} {
+		if err := tx.open(good); err != nil {
+			t.Fatalf("tx.open(%q) failed: %v", good, err)
+		}
+	}
+
+	deviceTx := newTestAuthTx(rpc.AuthFlowDeviceCode)
+	deviceTx.show("ABCD-1234", "javascript:alert(1)")
+	if snap := deviceTx.snapshot(); snap.Challenge != nil && snap.Challenge.VerificationURL != "" {
+		t.Fatalf("tx.show stored unsafe VerificationURL: %+v", snap.Challenge)
+	}
+	assertDeviceFlowRejectsJavascriptURI(t)
+}
+
+func assertDeviceFlowRejectsJavascriptURI(t *testing.T) {
+	t.Helper()
+	deviceSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"device_auth_id":"dev-1","user_code":"ABCD-1234","verification_uri":"javascript:alert(1)","interval":60}`)
+	}))
+	t.Cleanup(deviceSrv.Close)
+	lookup := func(id string) (oauth.Provider, bool) {
+		provider, ok := oauth.ProviderByID(id)
+		if id == "chatgpt" && ok {
+			provider.DeviceURL = deviceSrv.URL
+		}
+		return provider, ok
+	}
+	r := newRig(t, config.ApprovalAuto)
+	c := r.connectWith(ServeOptions{ProviderLookup: lookup})
+	var started rpc.AuthStatus
+	c.ok(rpc.MethodAuthStart, rpc.AuthStartParams{
+		Target:       rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "chatgpt"},
+		Flow:         rpc.AuthFlowDeviceCode,
+		CallbackMode: rpc.AuthCallbackDevice,
+		OperationID:  rpc.NewOperationID(),
+	}, &started)
+	note := c.await(rpc.MethodAuthCompleted, nil)
+	var completed rpc.AuthCompletedNotification
+	mustUnmarshal(t, note.Params, &completed)
+	if completed.Success || completed.State != rpc.AuthStateFailed {
+		t.Fatalf("device flow with javascript URI = %+v, want failed", completed)
 	}
 }

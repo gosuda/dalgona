@@ -55,6 +55,7 @@ type Host struct {
 
 	slots    childSlots
 	failures *failureLog
+	spend    *SpendCache
 }
 
 func sandboxCauseOf(cause func() string) func() string {
@@ -77,6 +78,7 @@ func NewHost(cfg HostConfig) (*Host, error) {
 		logged: make(map[string]bool), models: make(map[string]modelCache),
 		reviewTimeout: reviewTimeout, reviewSlots: make(chan struct{}, reviewHostRequests),
 		slots: childSlots{groups: make(map[string]*slotGroup)},
+		spend: NewSpendCache(),
 	}
 	if h.clock == nil {
 		h.clock = time.Now
@@ -332,14 +334,15 @@ func (h *Host) sessionCreated(spec ThreadSpec, id string) (event.SessionCreated,
 	cfg := h.Config()
 	created := event.SessionCreated{
 		ID: id, Parent: spec.Parent, Advisor: spec.Advisor, CreatedAt: h.clock().UTC(),
-		Cwd:      cmp.Or(spec.Cwd, cfg.Cwd),
-		Model:    cmp.Or(spec.Model, cfg.Model),
-		Approval: string(cmp.Or(spec.Approval, cfg.Approval, config.ApprovalAuto)),
-		Sandbox:  string(cmp.Or(spec.Sandbox, cfg.Sandbox, config.SandboxWorkspaceWrite)),
-		Effort:   string(spec.Effort),
-		Runner:   cmp.Or(spec.Runner, cfg.Runner, "local"),
-		ReadOnly: spec.ReadOnly,
-		Profile:  spec.Profile,
+		Cwd:                cmp.Or(spec.Cwd, cfg.Cwd),
+		Model:              cmp.Or(spec.Model, cfg.Model),
+		Approval:           string(cmp.Or(spec.Approval, cfg.Approval, config.ApprovalAuto)),
+		Sandbox:            string(cmp.Or(spec.Sandbox, cfg.Sandbox, config.SandboxWorkspaceWrite)),
+		Effort:             string(spec.Effort),
+		Runner:             cmp.Or(spec.Runner, cfg.Runner, "local"),
+		ReadOnly:           spec.ReadOnly,
+		UntrustedWorkspace: spec.UntrustedWorkspace,
+		Profile:            spec.Profile,
 	}
 	if created.Model == "" {
 		return created, errors.New("agent: no model is configured; pick one with /model")
@@ -353,20 +356,31 @@ func (h *Host) sessionCreated(spec ThreadSpec, id string) (event.SessionCreated,
 	if spec.System != "" {
 		return created, nil
 	}
-	instructions := prompt.Instructions(cfg.Home, created.Cwd)
+	if err := h.attachSessionInstructions(spec, cfg, &created); err != nil {
+		return created, err
+	}
+	return created, nil
+}
+
+func (h *Host) attachSessionInstructions(spec ThreadSpec, cfg config.Config, created *event.SessionCreated) error {
+	instCWD := created.Cwd
+	if spec.UntrustedWorkspace {
+		instCWD = ""
+	}
+	instructions := prompt.Instructions(cfg.Home, instCWD)
 	if instructions == "" {
-		return created, nil
+		return nil
 	}
 	masked, err := h.mask(instructions)
 	if err != nil {
-		return created, fmt.Errorf("agent: mask instructions: %w", err)
+		return fmt.Errorf("agent: mask instructions: %w", err)
 	}
 	sha, err := h.journal.PutBlob([]byte(masked))
 	if err != nil {
-		return created, fmt.Errorf("agent: store instructions: %w", err)
+		return fmt.Errorf("agent: store instructions: %w", err)
 	}
 	created.InstructionsBlob = &event.BlobRef{Blob: sha, Bytes: int64(len(masked))}
-	return created, nil
+	return nil
 }
 
 func (h *Host) Resume(ctx context.Context, id string) (*Thread, error) {

@@ -2,8 +2,10 @@ package rpcserver
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -450,4 +453,115 @@ func readFileText(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(raw)
+}
+
+type authorizedWorkspaceFixture struct {
+	client   *wireClient
+	rootCwd  string
+	outside  string
+	thread   string
+	lspCalls *atomic.Int32
+}
+
+func setupAuthorizedWorkspaceTest(t *testing.T) authorizedWorkspaceFixture {
+	t.Helper()
+	r := newRig(t, config.ApprovalYolo)
+	outside := t.TempDir()
+	writeTestFile(t, outside, "secret.go", "package secret\n\nfunc SecretOutside() {}\n")
+	writeTestFile(t, r.cwd, "inside.go", "package inside\n\nfunc InsideSym() {}\n")
+	if err := os.Symlink(outside, filepath.Join(r.cwd, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	threadDir := filepath.Join(r.cwd, "sub")
+	if err := os.MkdirAll(threadDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, threadDir, "sub.go", "package sub\n\nfunc SubSym() {}\n")
+	var lspCalls atomic.Int32
+	c := r.connectWith(ServeOptions{
+		LSPQuery: func(_ context.Context, p rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
+			lspCalls.Add(1)
+			return rpc.LSPQueryResult{Available: true, Hover: p.Cwd}, nil
+		},
+	})
+	_ = startThread(t, r, c, map[string]any{"cwd": threadDir})
+	return authorizedWorkspaceFixture{client: c, rootCwd: r.cwd, outside: outside, thread: threadDir, lspCalls: &lspCalls}
+}
+
+func TestSymbolSearchAndLSPQueryConfineCwdToAuthorizedRoots(t *testing.T) {
+	fx := setupAuthorizedWorkspaceTest(t)
+
+	for _, bad := range []string{fx.outside, filepath.Join(fx.rootCwd, "escape")} {
+		symErr := fx.client.call(rpc.MethodSymbolSearch, map[string]any{"cwd": bad, "query": "Secret"})
+		if symErr.Error == nil || symErr.Error.Code != rpc.CodeInvalidParams {
+			t.Fatalf("symbolSearch(%q) = %+v, want -32602", bad, symErr)
+		}
+		lspErr := fx.client.call(rpc.MethodLSPQuery, map[string]any{"cwd": bad, "op": "hover", "path": "secret.go", "line": 1, "col": 1})
+		if lspErr.Error == nil || lspErr.Error.Code != rpc.CodeInvalidParams {
+			t.Fatalf("lspQuery(%q) = %+v, want -32602", bad, lspErr)
+		}
+	}
+	if fx.lspCalls.Load() != 0 {
+		t.Fatalf("LSPQuery hook ran %d times on unauthorized cwd, want 0", fx.lspCalls.Load())
+	}
+
+	var okSearch rpc.SymbolSearchResult
+	fx.client.ok(rpc.MethodSymbolSearch, map[string]any{"cwd": fx.thread, "query": "SubSym"}, &okSearch)
+	if len(okSearch.Symbols) != 1 || okSearch.Symbols[0].Name != "SubSym" {
+		t.Fatalf("authorized subdir symbolSearch = %+v, want SubSym", okSearch.Symbols)
+	}
+}
+
+func TestDeadlinesEnforcedOnBtwUndoHandoffAndPresetSet(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	s := &server{host: r.host, ctx: t.Context(), log: slog.New(slog.DiscardHandler)}
+	cancelledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	cases := []struct {
+		name   string
+		params string
+	}{
+		{rpc.MethodBtwAsk, `{"threadId":"missing","question":"hi"}`},
+		{rpc.MethodUndoFiles, `{"threadId":"missing"}`},
+		{rpc.MethodHandoff, `{"threadId":"missing"}`},
+		{rpc.MethodPresetSet, `{"name":"DoesNotExist"}`},
+	}
+	for _, tc := range cases {
+		h, ok := methods[tc.name]
+		if !ok {
+			t.Fatalf("method %s not registered", tc.name)
+		}
+		_, err := h(s, cancelledCtx, jsontext.Value(tc.params))
+		data, native := rpc.ErrorDataOf(err)
+		if !native || data.Kind != rpc.ErrorCancelled {
+			t.Fatalf("%s with cancelled ctx returned (%#v, native=%v data=%+v), want deadline wrapper native cancelled", tc.name, err, native, data)
+		}
+	}
+}
+
+func TestBtwAskCancelRequestStopsSlowStream(t *testing.T) {
+	gate := make(chan struct{})
+	t.Cleanup(func() {
+		select {
+		case <-gate:
+		default:
+			close(gate)
+		}
+	})
+	r := newRig(t, config.ApprovalYolo)
+	r.llm.push(llmReply{body: sseText("main")}, llmReply{gate: gate, body: sseText("late")})
+	c := r.connect()
+	threadID := startThread(t, r, c, nil)
+	startTurn(t, c, threadID, "hello")
+	c.await("turn/completed", nil)
+
+	s := &server{host: r.host, ctx: t.Context(), log: slog.New(slog.DiscardHandler)}
+	cancelCtx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	_, err := methods[rpc.MethodBtwAsk](s, cancelCtx, jsontext.Value(`{"threadId":"`+threadID+`","question":"slow"}`))
+	data, native := rpc.ErrorDataOf(err)
+	if !native || data.Kind != rpc.ErrorCancelled {
+		t.Fatalf("btw/ask timed-out/cancelled error = %#v native=%v data=%+v, want native cancelled", err, native, data)
+	}
 }

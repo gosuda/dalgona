@@ -83,6 +83,7 @@ type actor struct {
 	seededSubs         map[chan Update]*atomic.Bool
 	activeDeltas       activeDeltas
 	busy               bool
+	undoing            bool
 	closing            bool
 	cancel             context.CancelCauseFunc
 	approvals          map[string]*pendingApproval
@@ -422,8 +423,14 @@ func (t *Thread) systemPrompt(override string) (string, error) {
 		ToolNotes: t.host.cfg.ToolNotes, Instructions: instructions, CWD: t.created.Cwd,
 		OS: runtime.GOOS, Shell: shellName(),
 	}
-	if in.Skills, err = t.host.Skills(t.created.Cwd); err != nil {
-		return "", fmt.Errorf("agent: skills for %s: %w", t.created.Cwd, err)
+	if t.created.UntrustedWorkspace {
+		if in.Skills, err = prompt.LoadSkills(t.host.Config().Home, ""); err != nil {
+			return "", fmt.Errorf("agent: skills for home: %w", err)
+		}
+	} else {
+		if in.Skills, err = t.host.Skills(t.created.Cwd); err != nil {
+			return "", fmt.Errorf("agent: skills for %s: %w", t.created.Cwd, err)
+		}
 	}
 	return prompt.Assemble(in), nil
 }

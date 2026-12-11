@@ -46,15 +46,52 @@ type undoPlan struct {
 	data        []byte
 	perm        fs.FileMode
 	restoredSHA string
+	liveExisted bool
+	liveData    []byte
+	livePerm    fs.FileMode
+}
+
+type undoStart struct {
+	view view
+	err  error
+}
+
+func (t *Thread) idleView(ctx context.Context) (view, error) {
+	return t.beginUndo(ctx, false)
+}
+
+func (t *Thread) beginUndo(ctx context.Context, reserve bool) (view, error) {
+	res, err := ask(ctx, t, func(a *actor) undoStart {
+		if a.closing {
+			return undoStart{err: ErrClosed}
+		}
+		if a.busy || a.undoing || a.state.Status == event.StatusTurnRunning || a.state.Status == event.StatusAwaitingApproval {
+			return undoStart{err: runningError(t.id)}
+		}
+		if reserve {
+			a.undoing = true
+		}
+		return undoStart{view: view{records: a.records, sizes: a.sizes, state: a.state}}
+	})
+	if err != nil {
+		return view{}, err
+	}
+	return res.view, res.err
+}
+
+func (t *Thread) endUndo() {
+	if err := t.do(context.Background(), func(a *actor) { a.undoing = false }); err != nil {
+		t.host.log.Debug("agent: clear undo reservation after close", "thread", t.id)
+	}
 }
 
 func (t *Thread) UndoFiles(ctx context.Context, dryRun bool) (UndoFilesResult, error) {
-	v, err := t.view(ctx)
+	v, err := t.beginUndo(ctx, !dryRun)
 	if err != nil {
 		return UndoFilesResult{}, err
 	}
-	if v.state.Status == event.StatusTurnRunning || v.state.Status == event.StatusAwaitingApproval {
-		return UndoFilesResult{}, runningError(t.id)
+	if !dryRun {
+		defer t.endUndo()
 	}
 	turnID, turnEvents, ok := lastCompletedTurnEvents(event.ActivePath(v.records))
 	if !ok {
@@ -182,17 +219,30 @@ func (t *Thread) verifyUndoTargets(ctx context.Context, targets []undoTarget) ([
 	return plans, entries, nil
 }
 
+type liveUndoState struct {
+	data    []byte
+	existed bool
+	perm    fs.FileMode
+}
+
 func (t *Thread) verifySingleUndoTarget(ctx context.Context, target undoTarget) (undoPlan, error) {
 	absPath, err := resolveUndoPath(t.created.Cwd, target.path)
 	if err != nil {
 		return undoPlan{}, err
 	}
-	perm, err := t.verifyLivePostSHA(ctx, absPath, target.path, target.lastPostSHA)
+	live, err := t.verifyLivePostSHA(ctx, absPath, target.path, target.lastPostSHA)
 	if err != nil {
 		return undoPlan{}, err
 	}
 	if target.firstPreSHA == "" {
-		return undoPlan{relPath: target.path, absPath: absPath, remove: true}, nil
+		return undoPlan{
+			relPath:     target.path,
+			absPath:     absPath,
+			remove:      true,
+			liveExisted: live.existed,
+			liveData:    live.data,
+			livePerm:    live.perm,
+		}, nil
 	}
 	preBytes, err := t.loadVerifiedPreBlob(target)
 	if err != nil {
@@ -202,31 +252,34 @@ func (t *Thread) verifySingleUndoTarget(ctx context.Context, target undoTarget) 
 		relPath:     target.path,
 		absPath:     absPath,
 		data:        preBytes,
-		perm:        perm,
+		perm:        live.perm,
 		restoredSHA: target.firstPreSHA,
+		liveExisted: live.existed,
+		liveData:    live.data,
+		livePerm:    live.perm,
 	}, nil
 }
 
-func (t *Thread) verifyLivePostSHA(ctx context.Context, absPath, relPath, wantPostSHA string) (fs.FileMode, error) {
+func (t *Thread) verifyLivePostSHA(ctx context.Context, absPath, relPath, wantPostSHA string) (liveUndoState, error) {
 	if wantPostSHA == "" {
 		_, err := t.runner.Stat(ctx, absPath)
 		if errors.Is(err, os.ErrNotExist) {
-			return 0o644, nil
+			return liveUndoState{perm: 0o644}, nil
 		}
-		return 0, fmt.Errorf("%w: %s", ErrUndoFileDrift, relPath)
+		return liveUndoState{}, fmt.Errorf("%w: %s", ErrUndoFileDrift, relPath)
 	}
 	live, err := t.runner.ReadFile(ctx, absPath)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %s: %w", ErrUndoFileDrift, relPath, err)
+		return liveUndoState{}, fmt.Errorf("%w: %s: %w", ErrUndoFileDrift, relPath, err)
 	}
 	if snapshot.Digest(live) != wantPostSHA {
-		return 0, fmt.Errorf("%w: %s", ErrUndoFileDrift, relPath)
+		return liveUndoState{}, fmt.Errorf("%w: %s", ErrUndoFileDrift, relPath)
 	}
 	perm := fs.FileMode(0o644)
 	if info, statErr := t.runner.Stat(ctx, absPath); statErr == nil && info.Mode.Perm() != 0 {
 		perm = info.Mode.Perm()
 	}
-	return perm, nil
+	return liveUndoState{data: live, existed: true, perm: perm}, nil
 }
 
 func (t *Thread) loadVerifiedPreBlob(target undoTarget) ([]byte, error) {
@@ -244,20 +297,45 @@ func (t *Thread) loadVerifiedPreBlob(target undoTarget) ([]byte, error) {
 }
 
 func (t *Thread) applyUndoPlans(ctx context.Context, plans []undoPlan) error {
+	applied := make([]undoPlan, 0, len(plans))
 	for _, plan := range plans {
-		if plan.remove {
-			if err := t.runner.Remove(ctx, plan.absPath); err != nil {
-				return fmt.Errorf("undo-files: remove %s: %w", plan.relPath, err)
-			}
-			t.snapshots.Invalidate(plan.relPath)
-			continue
+		if err := t.applySingleUndoPlan(ctx, plan); err != nil {
+			rbErr := t.rollbackUndoPlans(context.WithoutCancel(ctx), applied)
+			return errors.Join(err, rbErr)
 		}
-		if err := t.runner.WriteFile(ctx, plan.absPath, plan.data, plan.perm); err != nil {
-			return fmt.Errorf("undo-files: write %s: %w", plan.relPath, err)
+		t.snapshots.Invalidate(plan.relPath)
+		applied = append(applied, plan)
+	}
+	return nil
+}
+
+func (t *Thread) applySingleUndoPlan(ctx context.Context, plan undoPlan) error {
+	if plan.remove {
+		if err := t.runner.Remove(ctx, plan.absPath); err != nil {
+			return fmt.Errorf("undo-files: remove %s: %w", plan.relPath, err)
+		}
+		return nil
+	}
+	if err := t.runner.WriteFile(ctx, plan.absPath, plan.data, plan.perm); err != nil {
+		return fmt.Errorf("undo-files: write %s: %w", plan.relPath, err)
+	}
+	return nil
+}
+
+func (t *Thread) rollbackUndoPlans(ctx context.Context, applied []undoPlan) error {
+	var errs []error
+	for i := len(applied) - 1; i >= 0; i-- {
+		plan := applied[i]
+		if !plan.liveExisted {
+			if err := t.runner.Remove(ctx, plan.absPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, fmt.Errorf("undo-files: rollback remove %s: %w", plan.relPath, err))
+			}
+		} else if err := t.runner.WriteFile(ctx, plan.absPath, plan.liveData, plan.livePerm); err != nil {
+			errs = append(errs, fmt.Errorf("undo-files: rollback write %s: %w", plan.relPath, err))
 		}
 		t.snapshots.Invalidate(plan.relPath)
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func resolveUndoPath(cwd, target string) (string, error) {

@@ -3,8 +3,12 @@ package app
 import (
 	"cmp"
 	"context"
+	"errors"
+	"net/http"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
+	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/dal/model/anthropic"
@@ -125,6 +129,9 @@ func shouldWrapFallback(id string, cfg config.Config, creds *credentials, live b
 
 func (p *fallbackProvider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
 	cfg := p.currentConfig()
+	if cfg.UsageReservePct > 0 && p.creds != nil {
+		p.creds.triggerQuotaRefresh(cfg)
+	}
 	plan := p.buildPlan(ctx, cfg, req.Model)
 	if !p.needsRouter(ctx, cfg, plan) {
 		return p.Provider.Stream(ctx, req)
@@ -148,9 +155,10 @@ func (p *fallbackProvider) executeStream(ctx context.Context, job fallbackStream
 		job.out.Emit(ev)
 	}
 	_, err := job.router.Execute(ctx, job.plan, job.req, fallback.Callbacks{
-		Open:     p.openLeaseStream,
-		Emit:     emit,
-		OnNotice: job.onNotice,
+		Open:               p.openLeaseStream,
+		Emit:               emit,
+		OnNotice:           job.onNotice,
+		SkipTransientRetry: true,
 	})
 	if err != nil && !emittedError {
 		job.out.Emit(model.Error{Err: err, Message: err.Error()})
@@ -248,11 +256,55 @@ func defaultWireFor(providerID string) string {
 }
 
 func (p *fallbackProvider) openLeaseStream(ctx context.Context, target fallback.Candidate, lease pool.Lease, req model.Request) (model.Stream, error) {
-	provider := p.buildLeasedProvider(target.Provider, lease)
-	singleAttemptCtx := model.WithRetryWatch(ctx, model.RetryWatch{
-		ReplaySafe: func() bool { return false },
-	})
-	return provider.Stream(singleAttemptCtx, req)
+	provider := p.buildLeasedProviderWithRetry(target.Provider, lease, leaseRetryOptions(p.retry))
+	return provider.Stream(ctx, req)
+}
+
+func leaseRetryOptions(base model.RetryOptions) model.RetryOptions {
+	var skip atomic.Bool
+	var slotStatus atomic.Int32
+	var slotDelay atomic.Int64
+	origOnRetry := base.OnRetry
+	origSleep := base.Sleep
+	out := base
+	out.OnRetry = func(attempt int, verdict model.Verdict, status int, delay time.Duration) {
+		if status == http.StatusTooManyRequests || status == 529 {
+			skip.Store(true)
+			slotStatus.Store(int32(status))
+			if attempt == 1 && delay >= 1500*time.Millisecond {
+				slotDelay.Store(int64(delay))
+			}
+			return
+		}
+		if origOnRetry != nil {
+			origOnRetry(attempt, verdict, status, delay)
+		}
+	}
+	out.Sleep = func(sleepCtx context.Context, delay time.Duration) error {
+		if skip.Load() {
+			return &model.HTTPError{
+				Status:     int(slotStatus.Load()),
+				RetryAfter: time.Duration(slotDelay.Load()),
+				Err:        errors.New("slot rotation"),
+			}
+		}
+		if origSleep != nil {
+			return origSleep(sleepCtx, delay)
+		}
+		return sleepRetryWait(sleepCtx, delay)
+	}
+	return out
+}
+
+func sleepRetryWait(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 type leasedProviderSpec struct {
@@ -310,21 +362,21 @@ var builtinLeasedBuilders = map[string]leasedProviderBuilder{
 	},
 }
 
-func (p *fallbackProvider) buildLeasedProvider(providerID string, lease pool.Lease) model.Provider {
+func (p *fallbackProvider) buildLeasedProviderWithRetry(providerID string, lease pool.Lease, retry model.RetryOptions) model.Provider {
 	cfg := p.currentConfig()
 	tokenFn := func(context.Context) (string, error) { return lease.Bearer, nil }
 	windows := contextWindows(cfg.Models)[providerID]
 	if spec, ok := cfg.Providers[providerID]; ok {
-		return buildDeclarativeProvider(spec, tokenFn, p.retry, windows)
+		return buildDeclarativeProvider(spec, tokenFn, retry, windows)
 	}
 	if builder, ok := builtinLeasedBuilders[providerID]; ok {
 		return builder(leasedProviderSpec{
 			lease:    lease,
 			tokenFn:  tokenFn,
-			retry:    p.retry,
+			retry:    retry,
 			windows:  windows,
 			cacheDir: p.cacheDir,
 		})
 	}
-	return openai.New(openai.Config{APIKey: tokenFn, Retry: p.retry, ContextWindows: windows})
+	return openai.New(openai.Config{APIKey: tokenFn, Retry: retry, ContextWindows: windows})
 }

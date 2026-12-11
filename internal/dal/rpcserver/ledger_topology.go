@@ -8,16 +8,19 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
+const btwAskDeadline = 60 * time.Second
+
 func ledgerTopologyMethods() map[string]method {
 	return map[string]method{
-		rpc.MethodBtwAsk:       (*server).btwAsk,
-		rpc.MethodUndoFiles:    (*server).undoFiles,
-		rpc.MethodHandoff:      (*server).handoff,
+		rpc.MethodBtwAsk:       deadline(btwAskDeadline, (*server).btwAsk),
+		rpc.MethodUndoFiles:    deadline(PageDeadline, (*server).undoFiles),
+		rpc.MethodHandoff:      deadline(PageDeadline, (*server).handoff),
 		rpc.MethodTopologyRead: deadline(MetadataDeadline, (*server).topologyRead),
 		rpc.MethodThreadExport: deadline(PageDeadline, (*server).threadExport),
 		rpc.MethodBugBundle:    deadline(PageDeadline, (*server).bugBundle),
@@ -392,7 +395,11 @@ func (s *server) lspQuery(ctx context.Context, params jsontext.Value) (jsontext.
 	if err = validateLSPQuery(p); err != nil {
 		return nil, err
 	}
-	p.Cwd = cmp.Or(strings.TrimSpace(p.Cwd), s.host.Config().Cwd)
+	cwd, err := s.resolveAuthorizedCwd(p.Cwd)
+	if err != nil {
+		return nil, err
+	}
+	p.Cwd = cwd
 	if s.opts.LSPQuery == nil {
 		return rpc.Marshal(rpc.LSPQueryResult{Available: false})
 	}

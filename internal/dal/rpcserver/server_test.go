@@ -625,3 +625,31 @@ func TestInitializeIgnoresClientHomeAndInitializedIsSilent(t *testing.T) {
 		t.Fatalf("messages after initialized %+v, want only the dalgona/auth/providers response", after)
 	}
 }
+
+func TestServeThreadStartGateRunsServerSide(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	r.llm.push(
+		llmReply{body: sseText("first")},
+		llmReply{body: sseText("second")},
+		llmReply{body: sseText("third")},
+	)
+	c := r.connect()
+	threadID := startThread(t, r, c, map[string]any{"gate": "echo gate-err >&2; exit 2"})
+	startTurn(t, c, threadID, "do work")
+	var completed rpc.TurnCompletedNotification
+	for _, note := range c.collect() {
+		if note.Method == "turn/completed" {
+			if err := json.Unmarshal(note.Params, &completed); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if completed.Turn.Status != rpc.StatusFailed || completed.Turn.Error == nil || !strings.Contains(completed.Turn.Error.Message, "gate") {
+		t.Fatalf("completed turn = %+v, want failed gate error", completed.Turn)
+	}
+	r.llm.push(llmReply{body: sseText("ok")})
+	passThread := startThread(t, r, c, map[string]any{"gate": "true"})
+	startTurn(t, c, passThread, "do work")
+	log := readTurn(t, c.collect())
+	expect(t, log.status == rpc.StatusCompleted, "passing gate turn", log.status)
+}

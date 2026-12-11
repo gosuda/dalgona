@@ -41,6 +41,7 @@ type (
 		ApprovalPolicy string             `json:"approvalPolicy,omitzero"`
 		Sandbox        string             `json:"sandbox,omitzero"`
 		Cwd            string             `json:"cwd,omitzero"`
+		Gate           string             `json:"gate,omitzero"`
 		Config         *ThreadStartConfig `json:"config,omitzero"`
 	}
 	ThreadStartConfig struct {

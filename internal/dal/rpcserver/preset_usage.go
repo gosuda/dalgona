@@ -2,20 +2,20 @@ package rpcserver
 
 import (
 	"bufio"
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
+	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"maps"
-	"math"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -27,7 +27,7 @@ const maxJournalScanBytes = 16 << 20
 func presetUsageMethods() map[string]method {
 	return map[string]method{
 		rpc.MethodPresetList: deadline(MetadataDeadline, (*server).presetList),
-		rpc.MethodPresetSet:  (*server).presetSet,
+		rpc.MethodPresetSet:  deadline(MetadataDeadline, (*server).presetSet),
 		rpc.MethodUsageRead:  deadline(PageDeadline, (*server).usageRead),
 	}
 }
@@ -36,6 +36,10 @@ func (s *server) quotaFetcher() *auth.QuotaFetcher {
 	s.quotasOnce.Do(func() {
 		if s.opts.Quotas != nil {
 			s.quotas = s.opts.Quotas
+			return
+		}
+		if q := s.host.Quotas(); q != nil {
+			s.quotas = q
 			return
 		}
 		s.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{Store: s.host.Auth()})
@@ -154,12 +158,16 @@ func (s *server) usageRead(ctx context.Context, params jsontext.Value) (jsontext
 		return nil, err
 	}
 	cfg := s.host.Config()
-	spend := s.aggregateSpend(cfg, p.ThreadID)
+	spend, err := s.aggregateSpend(cfg, p.ThreadID)
+	if err != nil {
+		s.log.Warn("rpc: read usage", "error", err)
+		return nil, internalError(err)
+	}
 	quotas := fetchQuotasRPC(ctx, s.quotaFetcher(), p.Refresh)
 	return rpc.Marshal(rpc.UsageReadResult{
 		ReservePct:    cfg.UsageReservePct,
-		TotalCostUSD:  formatCostUSD(spend.totalMicros),
-		ThreadCostUSD: formatCostUSD(spend.threadMicros),
+		TotalCostUSD:  agent.FormatCostUSD(spend.totalMicros),
+		ThreadCostUSD: agent.FormatCostUSD(spend.threadMicros),
 		Models:        spend.rows,
 		Quotas:        quotas,
 	})
@@ -216,181 +224,88 @@ type spendSummary struct {
 	rows         []rpc.ModelSpendRow
 }
 
-type spendKey struct {
-	provider string
-	model    string
-}
-
-type spendRow struct {
-	provider     string
-	model        string
-	inputTokens  int64
-	outputTokens int64
-	cachedTokens int64
-	costMicros   int64
-}
-
-type spendCollector struct {
-	cfg      config.Config
-	byModel  map[spendKey]*spendRow
-	byThread map[string]int64
-	total    int64
-}
-
-func (s *server) aggregateSpend(cfg config.Config, threadID string) spendSummary {
-	col := &spendCollector{
-		cfg:      cfg,
-		byModel:  map[spendKey]*spendRow{},
-		byThread: map[string]int64{},
+func (s *server) aggregateSpend(cfg config.Config, threadID string) (spendSummary, error) {
+	threads := s.host.AllThreads()
+	cache := s.host.SpendCache()
+	sessions := make(map[string]*agent.CachedSessionSpend, len(threads))
+	for _, info := range threads {
+		path := filepath.Join(cfg.Home, "sessions", info.ID, "journal.jsonl")
+		entry, err := cache.GetOrLoad(info.ID, info.Head, func() ([]event.Seqd, error) {
+			return scanSessionEvents(path, info.ID)
+		})
+		if err != nil {
+			return spendSummary{}, err
+		}
+		sessions[info.ID] = entry
 	}
-	for _, info := range s.host.AllThreads() {
-		col.scanSessionFile(filepath.Join(cfg.Home, "sessions", info.ID, "journal.jsonl"), info.ID)
+	ledger := agent.ReduceSpend(sessions, cfg, threadID)
+	wire := make([]rpc.ModelSpendRow, 0, len(ledger.Models))
+	for _, row := range ledger.Models {
+		wire = append(wire, rpc.ModelSpendRow{
+			Provider:     row.Provider,
+			Model:        row.Model,
+			InputTokens:  row.InputTokens,
+			OutputTokens: row.OutputTokens,
+			CachedTokens: row.CachedTokens,
+			CostUSD:      agent.FormatCostUSD(row.CostMicros),
+		})
 	}
-	return col.finish(threadID)
+	return spendSummary{
+		totalMicros:  ledger.TotalMicros,
+		threadMicros: ledger.ThreadMicros,
+		rows:         wire,
+	}, nil
 }
 
-func (c *spendCollector) scanSessionFile(path, sessionID string) {
+func scanSessionEvents(path, sessionID string) ([]event.Seqd, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("usage: open %s: %w", sessionID, err)
 	}
 	defer func() { _ = file.Close() }()
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64<<10), maxJournalScanBytes)
-	currentModel := ""
+	var records []event.Seqd
+	var fallbackSeq uint64
 	for scanner.Scan() {
-		c.scanLine(sessionID, &currentModel, scanner.Bytes())
+		fallbackSeq++
+		if rec, ok := scanSessionLine(scanner.Bytes(), fallbackSeq); ok {
+			records = append(records, rec)
+		}
 	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("usage: scan %s: %w", sessionID, err)
+	}
+	return records, nil
 }
 
-func (c *spendCollector) scanLine(sessionID string, currentModel *string, line []byte) {
-	rawEv := extractJournalEvent(line)
+func scanSessionLine(line []byte, fallbackSeq uint64) (event.Seqd, bool) {
+	seq, rawEv := extractJournalRecord(line)
 	if len(rawEv) == 0 {
-		return
+		return event.Seqd{}, false
 	}
 	ev, err := event.Decode(rawEv)
 	if err != nil {
-		return
+		return event.Seqd{}, false
 	}
-	c.applyEvent(sessionID, currentModel, ev)
+	if seq == 0 {
+		seq = fallbackSeq
+	}
+	return event.Seqd{Seq: seq, Event: ev}, true
 }
 
-func extractJournalEvent(line []byte) jsontext.Value {
-	dec := jsontext.NewDecoder(bytes.NewReader(line))
-	tok, err := dec.ReadToken()
-	if err != nil || tok.Kind() != '{' {
-		return nil
-	}
-	for dec.PeekKind() != '}' {
-		key, keyErr := dec.ReadToken()
-		if keyErr != nil || key.Kind() != '"' {
-			return nil
-		}
-		if key.String() == "ev" {
-			val, valErr := dec.ReadValue()
-			if valErr != nil {
-				return nil
-			}
-			return val
-		}
-		if err = dec.SkipValue(); err != nil {
-			return nil
-		}
-	}
-	return nil
+type journalLineEnvelope struct {
+	Seq uint64         `json:"seq"`
+	Ev  jsontext.Value `json:"ev"`
 }
 
-func (c *spendCollector) applyEvent(sessionID string, currentModel *string, ev event.Event) {
-	switch e := ev.(type) {
-	case event.SessionCreated:
-		*currentModel = e.Model
-	case event.UserMessage:
-		if e.Model != "" {
-			*currentModel = e.Model
-		}
-	case event.AssistantMessage:
-		if e.Usage != (event.Usage{}) {
-			c.recordUsage(sessionID, *currentModel, e.Usage)
-		}
+func extractJournalRecord(line []byte) (uint64, jsontext.Value) {
+	var env journalLineEnvelope
+	if err := json.Unmarshal(line, &env); err != nil {
+		return 0, nil
 	}
-}
-
-func (c *spendCollector) recordUsage(sessionID, modelID string, usage event.Usage) {
-	prov, bare := splitSpendModel(modelID)
-	key := spendKey{provider: prov, model: bare}
-	row := c.byModel[key]
-	if row == nil {
-		row = &spendRow{provider: prov, model: bare}
-		c.byModel[key] = row
-	}
-	row.inputTokens += int64(usage.Input)
-	row.outputTokens += int64(usage.Output)
-	row.cachedTokens += int64(usage.CacheRead) + int64(usage.CacheWrite)
-	price, ok := config.ModelPrice(c.cfg, modelID)
-	if !ok {
-		return
-	}
-	counts := model.TokenCounts{
-		Input: usage.Input, Output: usage.Output,
-		CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite,
-	}
-	micros := price.CostMicros(counts)
-	row.costMicros = addMicros(row.costMicros, micros)
-	c.total = addMicros(c.total, micros)
-	c.byThread[sessionID] = addMicros(c.byThread[sessionID], micros)
-}
-
-func (c *spendCollector) finish(threadID string) spendSummary {
-	rows := make([]*spendRow, 0, len(c.byModel))
-	for _, row := range c.byModel {
-		rows = append(rows, row)
-	}
-	slices.SortFunc(rows, func(a, b *spendRow) int {
-		return cmp.Or(cmp.Compare(a.provider, b.provider), cmp.Compare(a.model, b.model))
-	})
-	wire := make([]rpc.ModelSpendRow, 0, len(rows))
-	for _, row := range rows {
-		wire = append(wire, rpc.ModelSpendRow{
-			Provider:     row.provider,
-			Model:        row.model,
-			InputTokens:  row.inputTokens,
-			OutputTokens: row.outputTokens,
-			CachedTokens: row.cachedTokens,
-			CostUSD:      formatCostUSD(row.costMicros),
-		})
-	}
-	return spendSummary{
-		totalMicros:  c.total,
-		threadMicros: c.byThread[threadID],
-		rows:         wire,
-	}
-}
-
-func splitSpendModel(id string) (string, string) {
-	prov, bare, err := model.ParseModelID(id)
-	if err != nil {
-		return "unknown", cmp.Or(id, "unknown")
-	}
-	return prov, bare
-}
-
-func addMicros(a, b int64) int64 {
-	if b <= 0 {
-		return a
-	}
-	if a > math.MaxInt64-b {
-		return math.MaxInt64
-	}
-	return a + b
-}
-
-func formatCostUSD(micros int64) string {
-	if micros <= 0 {
-		return "0.0000"
-	}
-	units := micros / 100
-	if micros%100 >= 50 && units < math.MaxInt64 {
-		units++
-	}
-	return fmt.Sprintf("%d.%04d", units/10000, units%10000)
+	return env.Seq, env.Ev
 }

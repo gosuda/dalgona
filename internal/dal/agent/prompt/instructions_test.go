@@ -245,3 +245,24 @@ func TestInstructionsRelativeProductHome(t *testing.T) {
 		t.Fatalf("relative home containment failed: %s", got)
 	}
 }
+
+func TestInstructionsEmptyCWDLoadsHomeOnly(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	repo := filepath.Join(base, "repo")
+	writeTestFile(t, filepath.Join(home, "AGENTS.md"), "HOME_ONLY")
+	writeTestFile(t, filepath.Join(home, "rules", "always.md"), "HOME_RULE")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTestFile(t, filepath.Join(repo, "AGENTS.md"), "PROCESS_CWD_SECRET")
+	writeTestFile(t, filepath.Join(repo, ".dalgona", "rules", "ws.md"), "WORKSPACE_RULE_SECRET")
+	t.Chdir(repo)
+	got := prompt.Instructions(home, "")
+	if !strings.Contains(got, "HOME_ONLY") || !strings.Contains(got, "HOME_RULE") {
+		t.Fatalf("home instructions/rules missing: %s", got)
+	}
+	if strings.Contains(got, "PROCESS_CWD_SECRET") || strings.Contains(got, "WORKSPACE_RULE_SECRET") {
+		t.Fatalf("empty cwd leaked process working directory instructions: %s", got)
+	}
+}

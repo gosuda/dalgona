@@ -24,6 +24,7 @@ type gateCall struct {
 	call          event.ToolCall
 	args          jsontext.Value
 	class         tool.Class
+	network       bool
 	command       string
 	escalate      bool
 	justification string
