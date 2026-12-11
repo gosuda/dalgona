@@ -1,6 +1,5 @@
 
 <script lang="ts">
-import type { PanelKind } from "#lib/commands.ts";
 import AdvisorPanel from "#lib/components/panels/AdvisorPanel.svelte";
 import BtwDrawer from "#lib/components/panels/BtwDrawer.svelte";
 import BugPanel from "#lib/components/panels/BugPanel.svelte";
@@ -28,10 +27,6 @@ interface Props {
 }
 
 let { session }: Props = $props();
-
-function isMounted(kind: PanelKind): boolean {
-	return session.panel === kind || session.openedPanels[kind] === true;
-}
 </script>
 
 <ResumePanel {session} open={session.panel === "resume"} />
@@ -43,36 +38,14 @@ function isMounted(kind: PanelKind): boolean {
 <AdvisorPanel {session} open={session.panel === "advisor"} />
 <MailPanel {session} open={session.panel === "mail"} />
 <ReviewStartPanel {session} open={session.panel === "review"} />
-{#if isMounted("preset")}
-	<PresetPanel {session} open={session.panel === "preset"} />
-{/if}
-{#if isMounted("usage")}
-	<UsagePanel {session} open={session.panel === "usage"} />
-{/if}
-{#if isMounted("flow")}
-	<FlowPanel {session} open={session.panel === "flow"} />
-{/if}
-{#if isMounted("agents")}
-	<TopologyViewer {session} open={session.panel === "agents"} />
-{/if}
-{#if isMounted("btw")}
-	<BtwDrawer {session} open={session.panel === "btw"} />
-{/if}
-{#if isMounted("undo-files")}
-	<UndoFilesPanel {session} open={session.panel === "undo-files"} />
-{/if}
-{#if isMounted("bug")}
-	<BugPanel {session} open={session.panel === "bug"} />
-{/if}
-{#if isMounted("handoff")}
-	<HandoffPanel {session} open={session.panel === "handoff"} />
-{/if}
-{#if isMounted("copy")}
-	<CopyPanel {session} open={session.panel === "copy"} />
-{/if}
-{#if isMounted("mcp")}
-	<McpPanel {session} open={session.panel === "mcp"} />
-{/if}
-{#if isMounted("keywords")}
-	<KeywordsPanel {session} open={session.panel === "keywords"} />
-{/if}
+<PresetPanel {session} open={session.panel === "preset"} />
+<UsagePanel {session} open={session.panel === "usage"} />
+<FlowPanel {session} open={session.panel === "flow"} />
+<TopologyViewer {session} open={session.panel === "agents"} />
+<BtwDrawer {session} open={session.panel === "btw"} />
+<UndoFilesPanel {session} open={session.panel === "undo-files"} />
+<BugPanel {session} open={session.panel === "bug"} />
+<HandoffPanel {session} open={session.panel === "handoff"} />
+<CopyPanel {session} open={session.panel === "copy"} />
+<McpPanel {session} open={session.panel === "mcp"} />
+<KeywordsPanel {session} open={session.panel === "keywords"} />

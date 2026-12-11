@@ -1,4 +1,5 @@
 import { cleanup, render } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, describe, expect, test } from "vitest";
 import FileChangeRow from "#lib/components/rows/FileChangeRow.svelte";
 import type { FileChange, TranscriptItem } from "#lib/types.ts";
@@ -7,7 +8,7 @@ import { presentRow } from "#lib/verbosity.ts";
 afterEach(cleanup);
 
 describe("file change row", () => {
-	test("at medium shows 60 diff lines and says how many it hides", () => {
+	test("at medium shows 60 diff lines and says how many it hides", async () => {
 		const body = Array.from({ length: 80 }, (_, index) => `+line ${index + 1}`);
 		const change: FileChange = {
 			path: "long.txt",
@@ -32,6 +33,10 @@ describe("file change row", () => {
 				presentation: presentRow(item, "medium", false),
 			},
 		});
+		expect(container.querySelector("pre.diff")).toBeNull();
+		const summary = container.querySelector("summary");
+		summary?.click();
+		await tick();
 		const rows = Array.from(
 			container.querySelectorAll("pre.diff > .line"),
 			(line) => line.textContent ?? "",

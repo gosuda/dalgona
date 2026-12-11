@@ -116,78 +116,84 @@ function insertAnswer(text: string): void {
 <dialog
 	bind:this={dialog}
 	class="btw-drawer frosted-chrome"
-	aria-labelledby={titleId}
+	aria-labelledby={open ? titleId : undefined}
 	onkeydown={onKey}
 	onkeyup={onRelease}
 	oncancel={onCancel}
 	oncompositionstart={() => (composing = true)}
 	oncompositionend={() => (composing = false)}
 >
-	<header class="btw-head">
-		<div>
-			<h2 id={titleId}>Side question (/btw)</h2>
-			<p class="dim">Answers stay out of thread history.</p>
-		</div>
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>
-			Close
-		</button>
-	</header>
+	{#if open}
+		<header class="btw-head">
+			<div>
+				<h2 id={titleId}>Side question (/btw)</h2>
+				<p class="dim">Answers stay out of thread history.</p>
+			</div>
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>
+				Close
+			</button>
+		</header>
+	{/if}
 
 	<div class="btw-body">
-		{#if entries.length === 0}
-			<p class="dim">Ask a quick question while reading the thread.</p>
-		{:else}
-			<ol class="btw-list">
-				{#each entries as entry (entry.id)}
-					<li class="btw-item">
-						<p class="btw-q">{entry.question}</p>
-						<div class="btw-a prose">{entry.answer}</div>
-						<div class="btw-meta">
-							{#if entry.model}
-								<span class="dim">{entry.model}</span>
-							{/if}
-							<div class="btw-actions">
-								<button
-									type="button"
-									class="quiet"
-									onclick={() => void copyAnswer(entry.answer)}
-								>Copy</button>
-								<button
-									type="button"
-									class="quiet"
-									onclick={() => insertAnswer(entry.answer)}
-								>Insert</button>
+		{#if open}
+			{#if entries.length === 0}
+				<p class="dim">Ask a quick question while reading the thread.</p>
+			{:else}
+				<ol class="btw-list">
+					{#each entries as entry (entry.id)}
+						<li class="btw-item">
+							<p class="btw-q">{entry.question}</p>
+							<div class="btw-a prose">{entry.answer}</div>
+							<div class="btw-meta">
+								{#if entry.model}
+									<span class="dim">{entry.model}</span>
+								{/if}
+								<div class="btw-actions">
+									<button
+										type="button"
+										class="quiet"
+										onclick={() => void copyAnswer(entry.answer)}
+									>Copy</button>
+									<button
+										type="button"
+										class="quiet"
+										onclick={() => insertAnswer(entry.answer)}
+									>Insert</button>
+								</div>
 							</div>
-						</div>
-					</li>
-				{/each}
-			</ol>
+						</li>
+					{/each}
+				</ol>
+			{/if}
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{open ? error : ""}</p>
 	</div>
 
-	<form
-		class="btw-form"
-		onsubmit={(event) => {
-			event.preventDefault();
-			void submitQuestion();
-		}}
-	>
-		<input
-			bind:this={input}
-			type="text"
-			aria-label="Side question"
-			placeholder="Ask without modifying the thread…"
-			bind:value={question}
-		/>
-		<button
-			type="submit"
-			class="point"
-			aria-disabled={busy || question.trim() === "" ? "true" : undefined}
+	{#if open}
+		<form
+			class="btw-form"
+			onsubmit={(event) => {
+				event.preventDefault();
+				void submitQuestion();
+			}}
 		>
-			{busy ? "Asking…" : "Ask"}
-		</button>
-	</form>
+			<input
+				bind:this={input}
+				type="text"
+				aria-label="Side question"
+				placeholder="Ask without modifying the thread…"
+				bind:value={question}
+			/>
+			<button
+				type="submit"
+				class="point"
+				aria-disabled={busy || question.trim() === "" ? "true" : undefined}
+			>
+				{busy ? "Asking…" : "Ask"}
+			</button>
+		</form>
+	{/if}
 </dialog>
 
 <style>

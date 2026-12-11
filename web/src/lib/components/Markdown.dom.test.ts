@@ -3,21 +3,27 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import Markdown from "#lib/components/Markdown.svelte";
 
 const failure = vi.hoisted(() => ({ message: null as string | null }));
+const calls = vi.hoisted(() => ({
+	rendered: [] as Array<{ lang: string; source: string }>,
+}));
 
 vi.mock("#lib/diagrams.ts", async (importOriginal) => {
 	const real = await importOriginal<typeof import("#lib/diagrams.ts")>();
 	return {
 		...real,
-		renderDiagram: (lang: string, source: string): Promise<string> =>
-			failure.message === null
+		renderDiagram: (lang: string, source: string): Promise<string> => {
+			calls.rendered.push({ lang, source });
+			return failure.message === null
 				? real.renderDiagram(lang, source)
-				: Promise.reject(new Error(failure.message)),
+				: Promise.reject(new Error(failure.message));
+		},
 	};
 });
 
 afterEach(() => {
 	cleanup();
 	failure.message = null;
+	calls.rendered = [];
 });
 
 function fence(lang: string, source: string): string {
@@ -61,4 +67,27 @@ describe("diagram fences in a message", () => {
 			expect(container.querySelector(".diagram-rendered")).toBeNull();
 		},
 	);
+
+	test("skips diagram rendering while a diagram fence is unclosed and streaming", async () => {
+		const { container, rerender } = render(Markdown, {
+			props: {
+				text: "```svg\n<svg><rect width='4' height='4'/></svg>\n",
+				streaming: true,
+			},
+		});
+		expect(
+			container.querySelector("pre.diagram.diagram-pending.language-svg"),
+		).not.toBeNull();
+		await Promise.resolve();
+		expect(calls.rendered).toEqual([]);
+
+		await rerender({
+			text: fence("svg", "<svg><rect width='4' height='4'/></svg>"),
+			streaming: true,
+		});
+		await vi.waitFor(() => {
+			expect(container.querySelector("div.diagram-rendered")).not.toBeNull();
+		});
+		expect(calls.rendered).toHaveLength(1);
+	});
 });

@@ -1,4 +1,5 @@
 <script lang="ts">
+import { untrack } from "svelte";
 import {
 	formatAstDiffHeader,
 	formatSymbolDelta,
@@ -43,6 +44,10 @@ let {
 }: Props = $props();
 
 let expandedOverride = $state<boolean | null>(null);
+let disclosed = $state(untrack(() => open));
+$effect(() => {
+	disclosed = open;
+});
 const astSummary = $derived(change.astSummary);
 const showAstHeader = $derived(hasStructuralDelta(astSummary));
 const astCollapsedByDefault = $derived(shouldCollapseAstDiff(astSummary));
@@ -61,8 +66,9 @@ const kindWords: Readonly<Record<string, string>> = {
 };
 const tags: Readonly<Record<string, string>> = { add: "ins", del: "del" };
 const kindWord = $derived(kindWords[change.kind] ?? change.kind);
-const lines = $derived(parseDiff(change.diff));
-const digits = $derived(numberDigits(lines));
+const parseNeeded = $derived(disclosed && !change.diffOmitted && showDiffBody);
+const lines = $derived(parseNeeded ? parseDiff(change.diff) : []);
+const digits = $derived(parseNeeded ? numberDigits(lines) : 0);
 const kept = $derived(
 	tail ? lines.slice(Math.max(0, lines.length - limit)) : lines.slice(0, limit),
 );
@@ -77,7 +83,7 @@ const splitRows = $derived(view === "split" ? toSplitDiff(rows) : []);
 const counted = $derived(change.additions !== undefined);
 </script>
 
-<details class="file-change" class:wide-card={view === "split"} open={open}>
+<details class="file-change" class:wide-card={view === "split"} bind:open={disclosed}>
 	<summary>
 		<span class="file-path">{change.path}</span>
 		<span class="kind">{kindWord}</span>
@@ -120,9 +126,9 @@ const counted = $derived(change.additions !== undefined);
 		<p class="omitted">Diff not shown.</p>
 	{:else if !showDiffBody}
 		<p class="omitted">Structural summary shown. Expand diff for raw lines.</p>
-	{:else if view === "split"}
+	{:else if disclosed && view === "split"}
 		<pre class="diff split" class:numbered={digits > 0} style:--diff-digits={digits}>{#each splitRows as row, index (index)}{#if row.kind === "wide"}<span class="line wide {row.lineKind}">{row.text}</span>{:else}<span class="split-row"><span class="split-cell {row.left?.kind ?? 'empty'}">{#if row.left !== null}{#if digits > 0}<span class="number" data-number={row.left.old ?? ""}></span>{/if}<svelte:element this={tags[row.left.kind] ?? "span"} class="body"><span class="sign">{row.left.text.slice(0, 1)}</span><span class="code">{row.left.text.slice(1)}</span></svelte:element>{/if}</span><span class="split-cell {row.right?.kind ?? 'empty'}">{#if row.right !== null}{#if digits > 0}<span class="number" data-number={row.right.new ?? ""}></span>{/if}<svelte:element this={tags[row.right.kind] ?? "span"} class="body"><span class="sign">{row.right.text.slice(0, 1)}</span><span class="code">{row.right.text.slice(1)}</span></svelte:element>{/if}</span></span>{/if}{/each}</pre>
-	{:else}
+	{:else if disclosed}
 		<pre class="diff" class:numbered={digits > 0} style:--diff-digits={digits}>{#each rows as row, index (index)}{#if row.kind === "hunk" || row.kind === "meta" || row.kind === "more"}<span class="line wide {row.kind}">{row.text}</span>{:else}<span class="line {row.kind}">{#if digits > 0}<span class="number" data-number={row.old ?? ""}></span><span class="number" data-number={row.new ?? ""}></span>{/if}<svelte:element this={tags[row.kind] ?? "span"} class="body"><span class="sign">{row.text.slice(0, 1)}</span><span class="code">{row.text.slice(1)}</span></svelte:element></span>{/if}{/each}</pre>
 	{/if}
 </details>

@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import Transcript from "#lib/components/Transcript.svelte";
 import type { ThreadSummary, TranscriptItem } from "#lib/types.ts";
@@ -332,7 +333,7 @@ describe("transcript rows", () => {
 		).toBeTruthy();
 	});
 
-	test("a failed file change keeps the last ten diff lines", () => {
+	test("a failed file change keeps the last ten diff lines", async () => {
 		const body = Array.from({ length: 25 }, (_, index) => `+line ${index + 1}`);
 		const { container } = render(Transcript, {
 			props: props([
@@ -354,6 +355,10 @@ describe("transcript rows", () => {
 				},
 			]),
 		});
+		expect(container.querySelector(".file-change pre.diff")).toBeNull();
+		const summary = container.querySelector(".file-change summary");
+		if (summary instanceof HTMLElement) summary.click();
+		await tick();
 		const rows = Array.from(
 			container.querySelectorAll(".file-change pre.diff > .line"),
 			(line) => line.textContent ?? "",

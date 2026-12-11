@@ -1,5 +1,6 @@
 import "../../app.css";
 import { cleanup, render } from "@testing-library/svelte";
+import { tick } from "svelte";
 import { afterEach, describe, expect, test } from "vitest";
 import DiffCard from "#lib/components/DiffCard.svelte";
 import type { FileChange } from "#lib/types.ts";
@@ -152,5 +153,27 @@ describe("diff card", () => {
 		const style = getComputedStyle(diff as Element);
 		expect(style.overflowX).toBe("visible");
 		expect(style.overflowY).toBe("visible");
+	});
+
+	test("defers rendering diff body until disclosure opens", async () => {
+		const change: FileChange = {
+			path: "lazy.ts",
+			kind: "update",
+			diff: "@@ -1 +1 @@\n-before\n+after\n",
+			additions: 1,
+			deletions: 1,
+			diffOmitted: false,
+		};
+		const { container } = render(DiffCard, {
+			props: { change, open: false },
+		});
+		const details = container.querySelector("details");
+		expect(details?.open).toBe(false);
+		expect(container.querySelector("pre.diff")).toBeNull();
+		const summary = container.querySelector("summary");
+		summary?.click();
+		await tick();
+		expect(details?.open).toBe(true);
+		expect(lineTexts(container)).toEqual(["@@ -1 +1 @@", "-before", "+after"]);
 	});
 });

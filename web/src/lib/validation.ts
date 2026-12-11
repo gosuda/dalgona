@@ -69,7 +69,7 @@ import type {
 	UsageReadResult,
 } from "./types";
 
-class InvalidPayload extends Error {
+export class InvalidPayload extends Error {
 	constructor(label: string) {
 		super(`invalid ${label}`);
 		this.name = "InvalidPayload";
@@ -1406,12 +1406,36 @@ function parseAuthFlowKind(value: unknown, label: string): AuthFlowKind {
 	return flow;
 }
 
+const AUTH_URL_SCHEMES: readonly string[] = ["https:", "http:"];
+const CURSOR_URL_SCHEMES: readonly string[] = ["https:", "http:", "cursor:"];
+
+function parseAllowedUrl(
+	value: unknown,
+	schemes: readonly string[],
+): string | null | undefined {
+	if (value === undefined) return undefined;
+	if (typeof value !== "string" || value.length === 0) return null;
+	let parsed: URL;
+	try {
+		parsed = new URL(value);
+	} catch {
+		return null;
+	}
+	return schemes.includes(parsed.protocol) ? value : null;
+}
+
 function parseAuthChallenge(value: unknown, label: string): AuthChallenge {
 	const raw = object(value, label);
 	const kind = parseAuthFlowKind(raw["kind"], label);
 	const expiresAt = requiredString(raw, "expiresAt", label);
-	const authorizationUrl = optionalString(raw["authorizationUrl"]);
-	const verificationUrl = optionalString(raw["verificationUrl"]);
+	const authorizationUrl = parseAllowedUrl(
+		raw["authorizationUrl"],
+		kind === "cursorDeepLink" ? CURSOR_URL_SCHEMES : AUTH_URL_SCHEMES,
+	);
+	const verificationUrl = parseAllowedUrl(
+		raw["verificationUrl"],
+		AUTH_URL_SCHEMES,
+	);
 	const userCode = optionalString(raw["userCode"]);
 	const prompt = optionalString(raw["prompt"]);
 	if (
@@ -2048,7 +2072,9 @@ export function parseThreadExportResponse(value: unknown): ThreadExportResult {
 export function parseBugBundleResponse(value: unknown): BugBundleResult {
 	const label = "dalgona/bug/bundle";
 	const body = object(value, label);
-	const issueUrl = optNonEmptyString(body, "issueUrl");
+	const rawIssueUrl = optNonEmptyString(body, "issueUrl");
+	const issueUrl = parseAllowedUrl(rawIssueUrl, AUTH_URL_SCHEMES);
+	if (issueUrl === null) fail(label);
 	return {
 		bundlePath: requiredString(body, "bundlePath", label),
 		redactedCount: requiredNumber(body, "redactedCount", label),

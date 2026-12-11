@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
 	cleanup,
 	fireEvent,
@@ -616,5 +618,15 @@ describe("question answer text", () => {
 			screen.queryByRole("region", { name: "Question details" }),
 		).toBeNull();
 		expect(respond).toHaveBeenCalledTimes(2);
+	});
+
+	test("defines narrow-viewport reflow rules for 320px viewports matching ApprovalCard", () => {
+		const source = readFileSync(
+			resolve(import.meta.dirname, "QuestionCard.svelte"),
+			"utf8",
+		);
+		expect(source).toContain("@media (max-width: 52rem)");
+		expect(source).toContain("@media (max-width: 28rem)");
+		expect(source).toContain("grid-template-columns: minmax(0, 1fr)");
 	});
 });

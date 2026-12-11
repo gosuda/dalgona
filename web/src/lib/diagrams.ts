@@ -1,4 +1,4 @@
-import DOMPurify from "dompurify";
+import DOMPurify, { type DOMPurify as Purifier } from "dompurify";
 import { clampWithRubberband, projectVelocity, type Velocity2D } from "./fluid";
 
 const diagramLangs: Set<string> = new Set(["mermaid", "d2", "nomnoml", "svg"]);
@@ -25,17 +25,80 @@ const forbidElements = new Set([
 	"meta",
 	"form",
 	"input",
+	"foreignobject",
+	"mpath",
+	"animate",
+	"animatecolor",
+	"animatemotion",
+	"animatetransform",
+	"set",
+	"a",
 ]);
 
+const forbidTagList = Array.from(forbidElements);
+const forbidContentsList = [
+	"foreignobject",
+	"mpath",
+	"animate",
+	"animatecolor",
+	"animatemotion",
+	"animatetransform",
+	"set",
+	"a",
+];
+const LOCAL_FRAGMENT_URI = /^#[A-Za-z0-9_.:-]+$/;
+const SVG_ALLOWED_URI = /^(?!\/\/)(?:[^a-z:]|[a-z+.-]+(?:[^a-z+.-:]|$))/i;
+const URI_ATTRS = new Set([
+	"href",
+	"xlink:href",
+	"src",
+	"action",
+	"formaction",
+	"poster",
+	"data",
+	"cite",
+	"background",
+]);
+
+let svgPurifier: Purifier | null = null;
+
+function getSvgPurifier(): Purifier {
+	if (svgPurifier !== null) return svgPurifier;
+	const instance = DOMPurify(window);
+	instance.addHook("uponSanitizeAttribute", (_node, data) => {
+		if (!URI_ATTRS.has(data.attrName.toLowerCase())) return;
+		if (!LOCAL_FRAGMENT_URI.test(data.attrValue.trim())) {
+			data.keepAttr = false;
+		}
+	});
+	svgPurifier = instance;
+	return instance;
+}
+
 function sanitizeSvg(svg: string): string {
-	const fragment = DOMPurify.sanitize(svg, {
-		USE_PROFILES: { svg: true, svgFilters: true, html: true },
+	const fragment = getSvgPurifier().sanitize(svg, {
+		USE_PROFILES: { svg: true, svgFilters: true },
+		ADD_TAGS: ["use"],
+		FORBID_TAGS: forbidTagList,
+		ADD_FORBID_CONTENTS: forbidContentsList,
 		FORBID_ATTR: ["style"],
+		ALLOWED_URI_REGEXP: SVG_ALLOWED_URI,
 		RETURN_DOM_FRAGMENT: true,
 	});
 	if (!fragment) return "";
 	for (const node of fragment.querySelectorAll("*")) {
-		if (forbidElements.has(node.localName.toLowerCase())) node.remove();
+		const tag = node.localName.toLowerCase();
+		if (forbidElements.has(tag)) {
+			node.remove();
+			continue;
+		}
+		if (tag === "use") {
+			const href =
+				node.getAttribute("href") ?? node.getAttribute("xlink:href") ?? "";
+			if (!LOCAL_FRAGMENT_URI.test(href.trim())) {
+				node.remove();
+			}
+		}
 	}
 	const host = document.createElement("div");
 	host.append(fragment);
@@ -169,13 +232,45 @@ async function renderMermaid(source: string): Promise<string> {
 	return renderMermaidSVGAsync(source);
 }
 
+type D2Instance = InstanceType<typeof import("@d2lang/d2").D2>;
+
+let d2Pool: Promise<D2Instance> | null = null;
+
+async function acquireD2(): Promise<D2Instance> {
+	if (d2Pool === null) {
+		d2Pool = import("@d2lang/d2")
+			.then(({ D2 }) => new D2())
+			.catch((error: unknown) => {
+				d2Pool = null;
+				throw error;
+			});
+	}
+	return d2Pool;
+}
+
+export async function disposeD2(): Promise<void> {
+	const current = d2Pool;
+	d2Pool = null;
+	if (current === null) return;
+	const instance = await current.catch(() => null);
+	if (instance !== null) {
+		await instance.dispose();
+	}
+}
+
 export async function renderD2(source: string): Promise<string> {
-	const { D2 } = await import("@d2lang/d2");
-	const d2 = new D2();
+	const d2 = await acquireD2();
 	try {
 		return await d2.renderSVG(source);
-	} finally {
-		await d2.dispose();
+	} catch (error) {
+		if (
+			error instanceof Error &&
+			(error.message.includes("has been disposed") ||
+				error.message.includes("worker encountered an error"))
+		) {
+			d2Pool = null;
+		}
+		throw error;
 	}
 }
 

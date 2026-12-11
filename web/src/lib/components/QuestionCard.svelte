@@ -442,4 +442,41 @@ function onKeydown(event: KeyboardEvent): void {
 		gap: var(--space-2);
 		margin-block-start: var(--space-6);
 	}
+
+	.request-actions button {
+		min-width: 0;
+		max-width: 100%;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+
+	@media (max-width: 52rem) {
+		.question-card {
+			margin: var(--space-2) var(--space-4) 0;
+			padding: var(--space-3);
+		}
+
+		h2 {
+			font-size: var(--size-heading);
+		}
+
+		.question-body {
+			margin-block-start: var(--space-2);
+		}
+
+		.request-actions {
+			margin-block-start: var(--space-2);
+		}
+	}
+
+	@media (max-width: 28rem) {
+		.question-card {
+			margin: var(--space-2) var(--space-2) 0;
+			padding: var(--space-3);
+		}
+
+		.request-actions {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
 </style>

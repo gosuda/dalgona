@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import {
 	type Attachments,
 	messageInput,
@@ -84,6 +85,7 @@ import {
 } from "./session/workspace";
 import type { SettingEdit } from "./settings";
 import { parseThemeSetting, type ThemeSetting } from "./theme/theme";
+import { type ChangedFileEntry, collectChangedFiles } from "./transcript";
 import type {
 	AdvisorSummary,
 	AppNotification,
@@ -185,10 +187,16 @@ export class Session {
 	private insertSeq = 0;
 	private openCwd: string | null = $state(null);
 
+	private _transcript: TranscriptState = $state.raw(emptyTranscript(null));
+	private transcriptStructureRevision: number = $state(0);
+	private cachedHistoryRev = -1;
+	private cachedHistorySent: readonly string[] | null = null;
+	private cachedHistory: readonly string[] = [];
+	private cachedFilesRev = -1;
+	private cachedFiles: readonly ChangedFileEntry[] = [];
 	connection: ConnectionState = $state("idle");
 	threads: readonly ThreadSummary[] = $state.raw([]);
 	activeThreadId: string | null = $state(null);
-	transcript: TranscriptState = $state.raw(emptyTranscript(null));
 	transcriptRevision: number = $state(0);
 	models: readonly ModelOption[] = $state.raw([]);
 	selectedModel: string = $state("");
@@ -289,9 +297,50 @@ export class Session {
 		);
 		return thread === undefined ? "No thread selected" : threadTitle(thread);
 	});
-	history: readonly string[] = $derived(
-		collectHistoryTexts(this.transcript, this.sentTexts),
-	);
+	history: readonly string[] = $derived.by(() => {
+		const rev = this.transcriptStructureRevision;
+		const sent = this.sentTexts;
+		if (rev === this.cachedHistoryRev && sent === this.cachedHistorySent) {
+			return this.cachedHistory;
+		}
+		this.cachedHistoryRev = rev;
+		this.cachedHistorySent = sent;
+		this.cachedHistory = collectHistoryTexts(
+			untrack(() => this._transcript),
+			sent,
+		);
+		return this.cachedHistory;
+	});
+	changedFiles: readonly ChangedFileEntry[] = $derived.by(() => {
+		const rev = this.transcriptStructureRevision;
+		if (rev === this.cachedFilesRev) {
+			return this.cachedFiles;
+		}
+		this.cachedFilesRev = rev;
+		this.cachedFiles = collectChangedFiles(
+			untrack(() => this._transcript.items),
+		);
+		return this.cachedFiles;
+	});
+
+	get transcript(): TranscriptState {
+		return this._transcript;
+	}
+
+	set transcript(next: TranscriptState) {
+		this.assignTranscript(next, true);
+	}
+
+	private assignTranscript(next: TranscriptState, structural: boolean): void {
+		const previous = this._transcript;
+		this._transcript = next;
+		if (
+			structural &&
+			(next.threadId !== previous.threadId || next.items !== previous.items)
+		) {
+			this.transcriptStructureRevision += 1;
+		}
+	}
 
 	constructor(
 		dial: (url: string, handlers: RpcHandlers) => RpcPort,
@@ -1770,7 +1819,11 @@ export class Session {
 		);
 		const applied = update.transcript !== previous;
 		if (applied) this.transcriptRevision += 1;
-		this.transcript = update.transcript;
+		const structural =
+			applied &&
+			(notification.type !== "delta" ||
+				update.transcript.items.length !== previous.items.length);
+		this.assignTranscript(update.transcript, structural);
 		this.knownChildren = update.knownChildren;
 		if (update.transcript.turnStatus !== previous.turnStatus) {
 			this.reviewNote = null;

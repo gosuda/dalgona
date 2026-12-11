@@ -27,9 +27,9 @@ import { clusterDeletion } from "#lib/text/editing.ts";
 import {
 	consequenceGroupSummary,
 	consequenceLabels,
+	createTranscriptGrouper,
 	findTranscriptMatches,
 	groupConsequence,
-	smartGroupTranscript,
 	transcriptEntryKey,
 } from "#lib/transcript.ts";
 import type {
@@ -132,7 +132,8 @@ const announcement = $derived.by(() => {
 	if (turnStatus === "inProgress") return "Working";
 	return "";
 });
-const entries = $derived(smartGroupTranscript(items, verbosity));
+const groupTranscript = createTranscriptGrouper();
+const entries = $derived(groupTranscript(items, verbosity));
 let reviewTarget = $state<TranscriptEntry | null>(null);
 let searchOpen = $state(false);
 let searchQuery = $state("");

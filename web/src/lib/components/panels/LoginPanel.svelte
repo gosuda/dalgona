@@ -157,12 +157,11 @@ function close(): void {
 								spellcheck="false"
 								bind:value={pastedCode}
 								readonly={manualBusy}
-								aria-describedby="{uid}-code-error"
+								aria-describedby="{uid}-error"
 								oninput={() => (formError = null)}
 								{@attach oneLine((message) => (formError = message))}
 								{@attach clusterDeletion}
 							/>
-							<p id="{uid}-code-error" class="field-error" role="alert">{formError ?? manualError ?? ""}</p>
 							<button type="submit" class="point" aria-disabled={manualBusy ? "true" : undefined}>Submit code</button>
 						</form>
 					{/if}
@@ -224,7 +223,6 @@ function close(): void {
 								{@attach oneLine((message) => (formError = message))}
 								{@attach clusterDeletion}
 							/>
-							<p id="{uid}-error" class="field-error" role="alert">{formError ?? keyError ?? ""}</p>
 							<button type="submit" class="point" aria-disabled={keyBusy ? "true" : undefined}>Log in</button>
 						</form>
 					{:else if activeMethod !== null}
@@ -238,6 +236,7 @@ function close(): void {
 				{/if}
 			{/if}
 		{/if}
+		<p id="{uid}-error" class="field-error" role="alert">{open ? (formError ?? manualError ?? keyError ?? "") : ""}</p>
 	{/snippet}
 	{#snippet footer()}
 		{#if open}
@@ -252,6 +251,15 @@ function close(): void {
 		align-items: center;
 		gap: var(--space-2);
 		min-height: var(--control-height);
+	}
+
+	.field-error {
+		color: var(--failed-text);
+		font-weight: var(--weight-strong);
+	}
+
+	.field-error:empty {
+		position: absolute;
 	}
 
 	@media (pointer: coarse) {

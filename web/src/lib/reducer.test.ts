@@ -10,6 +10,7 @@ import {
 	emptyTranscript,
 	initialScrollFollow,
 	itemDisplayStatus,
+	itemKey,
 	itemsAwaitingApproval,
 	onJumpToLatest,
 	onScrollPosition,
@@ -1106,5 +1107,41 @@ describe("edit review", () => {
 				turn: { ...turn, id: "turn-2" },
 			}).turnReview,
 		).toBeNull();
+	});
+
+	test("maintains O(1) itemIndex across appends, streaming deltas, and completed replacements", () => {
+		const started: TranscriptItem = {
+			id: "msg-1",
+			kind: "agentMessage",
+			text: "hi",
+			complete: false,
+		};
+		const s1 = reduceNotification(emptyTranscript("thread-1"), {
+			type: "itemStarted",
+			threadId: "thread-1",
+			turnId: "turn-1",
+			item: started,
+		});
+		expect(s1.itemIndex?.get(itemKey("turn-1", "msg-1"))).toBe(0);
+
+		const s2 = reduceNotification(s1, {
+			type: "delta",
+			threadId: "thread-1",
+			turnId: "turn-1",
+			itemId: "msg-1",
+			channel: "agent",
+			delta: " there",
+		});
+		expect(s2.itemIndex).toBe(s1.itemIndex);
+		expect(s2.items[0]).toMatchObject({ id: "msg-1", text: "hi there" });
+
+		const s3 = reduceNotification(s2, {
+			type: "itemCompleted",
+			threadId: "thread-1",
+			turnId: "turn-1",
+			item: { ...started, text: "hi there!", complete: true },
+		});
+		expect(s3.itemIndex).toBe(s2.itemIndex);
+		expect(s3.items[0]).toMatchObject({ text: "hi there!", complete: true });
 	});
 });

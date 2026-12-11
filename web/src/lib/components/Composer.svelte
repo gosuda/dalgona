@@ -46,6 +46,7 @@ import type {
 
 const INTERRUPT_GUARD_MS = 2000;
 const FILE_SEARCH_DEBOUNCE_MS = 120;
+const KEYWORD_MATCH_DEBOUNCE_MS = 120;
 const FILE_LIMIT = 20;
 const APPROVAL_CHOICES = ["ask", "auto", "yolo"] as const;
 const SANDBOX_CHOICES = ["workspace-write", "off"] as const;
@@ -204,6 +205,7 @@ let historySearchQuery = $state("");
 let historySearchIndex = $state(0);
 let historySearchInput = $state<HTMLInputElement>();
 let lastDraftKey = $state<string | null | undefined>(undefined);
+let draftEpoch = 0;
 let lastInsertionId = 0;
 const reverseHistoryMatches = $derived(
 	historySearchOpen ? searchHistoryReverse(history, historySearchQuery) : [],
@@ -414,11 +416,23 @@ $effect(() => {
 	const key = draftKey;
 	if (key === lastDraftKey) return;
 	lastDraftKey = key;
+	draftEpoch += 1;
 	const restored = loadLocalDraft(key);
-	if (restored !== "") {
-		text = restored;
-		caret = restored.length;
-	}
+	text = restored;
+	caret = restored.length;
+	chips = [];
+	error = "";
+	browsing = null;
+	savedDraft = "";
+	openPicker = null;
+	historySearchOpen = false;
+	historySearchQuery = "";
+	historySearchIndex = 0;
+	paletteClosed = false;
+	paletteActive = 0;
+	fileActive = 0;
+	fileResult = null;
+	pendingReads = 0;
 });
 
 $effect(() => {
@@ -436,10 +450,12 @@ $effect(() => {
 });
 
 $effect(() => {
+	void draftKey;
 	const draft = text;
 	const seq = ++matchSeq;
+	const match = untrack(() => onMatch);
 	if (
-		!onMatch ||
+		!match ||
 		isBlank(draft) ||
 		parsed.kind === "shell" ||
 		parsed.kind === "localShell" ||
@@ -448,14 +464,18 @@ $effect(() => {
 		matches = [];
 		return;
 	}
-	onMatch(draft).then(
-		(found) => {
-			if (seq === matchSeq) matches = found;
-		},
-		() => {
-			if (seq === matchSeq) matches = [];
-		},
-	);
+	const timer = setTimeout(() => {
+		if (seq !== matchSeq) return;
+		match(draft).then(
+			(found) => {
+				if (seq === matchSeq) matches = found;
+			},
+			() => {
+				if (seq === matchSeq) matches = [];
+			},
+		);
+	}, KEYWORD_MATCH_DEBOUNCE_MS);
+	return () => clearTimeout(timer);
 });
 
 $effect(() => {
@@ -625,10 +645,13 @@ async function attachImage(file: File): Promise<void> {
 		error = "At most 10 images per message.";
 		return;
 	}
+	const targetKey = draftKey;
+	const targetEpoch = draftEpoch;
 	error = "";
 	pendingReads += 1;
 	try {
 		const dataUrl = await readDataUrl(file);
+		if (draftKey !== targetKey || draftEpoch !== targetEpoch) return;
 		chips = [
 			...chips,
 			{
@@ -641,9 +664,12 @@ async function attachImage(file: File): Promise<void> {
 			},
 		];
 	} catch (failure) {
+		if (draftKey !== targetKey || draftEpoch !== targetEpoch) return;
 		error = `Cannot read image: ${failure instanceof Error ? failure.message : String(failure)}`;
 	} finally {
-		pendingReads -= 1;
+		if (draftKey === targetKey && draftEpoch === targetEpoch) {
+			pendingReads = Math.max(0, pendingReads - 1);
+		}
 	}
 }
 
@@ -714,8 +740,11 @@ function runShell(command: string): void {
 	error = "";
 	const run = onShell?.(command);
 	if (run === undefined || run === null) return;
+	const targetKey = draftKey;
+	const targetEpoch = draftEpoch;
 	clearDraft();
 	void run.then((finished) => {
+		if (draftKey !== targetKey || draftEpoch !== targetEpoch) return;
 		if (finished !== null) {
 			chips = [...chips, { kind: "shell", id: ++nextChipId, ...finished }];
 		}

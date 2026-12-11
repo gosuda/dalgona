@@ -53,107 +53,111 @@ $effect(() => {
 
 <Panel title="Callers and flow" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<form
-			class="flow-form"
-			onsubmit={(event) => {
-				event.preventDefault();
-				void loadFlow(symbol, path);
-			}}
-		>
-			<label class="field">
-				<span>Symbol</span>
-				<input
-					type="text"
-					bind:value={symbol}
-					placeholder="Optional symbol name"
-				/>
-			</label>
-			<label class="field">
-				<span>File path</span>
-				<input
-					type="text"
-					bind:value={path}
-					placeholder="Optional file path"
-				/>
-			</label>
-			<button type="submit" class="point" aria-disabled={loading ? "true" : undefined}>
-				{loading ? "Checking…" : "Check callers"}
-			</button>
-		</form>
+		{#if open}
+			<form
+				class="flow-form"
+				onsubmit={(event) => {
+					event.preventDefault();
+					void loadFlow(symbol, path);
+				}}
+			>
+				<label class="field">
+					<span>Symbol</span>
+					<input
+						type="text"
+						bind:value={symbol}
+						placeholder="Optional symbol name"
+					/>
+				</label>
+				<label class="field">
+					<span>File path</span>
+					<input
+						type="text"
+						bind:value={path}
+						placeholder="Optional file path"
+					/>
+				</label>
+				<button type="submit" class="point" aria-disabled={loading ? "true" : undefined}>
+					{loading ? "Checking…" : "Check callers"}
+				</button>
+			</form>
 
-		{#if result !== null}
-			{#if result.symbols.length > 0}
-				<p class="symbols-line">
-					Changed symbols:
-					{#each result.symbols as sym (sym)}
-						<button
-							type="button"
-							class="quiet sym-chip"
-							onclick={() => {
-								symbol = sym;
-								void loadFlow(sym, path);
-							}}
-						><code>{sym}</code></button>
-					{/each}
-				</p>
+			{#if result !== null}
+				{#if result.symbols.length > 0}
+					<p class="symbols-line">
+						Changed symbols:
+						{#each result.symbols as sym (sym)}
+							<button
+								type="button"
+								class="quiet sym-chip"
+								onclick={() => {
+									symbol = sym;
+									void loadFlow(sym, path);
+								}}
+							><code>{sym}</code></button>
+						{/each}
+					</p>
+				{/if}
+
+				<section class="caller-group" aria-label="Untouched callers">
+					<h3>
+						Untouched callers
+						<span class="count untouched-count">{result.untouched.length}</span>
+					</h3>
+					{#if result.untouched.length === 0}
+						<p class="dim">No untouched callers detected.</p>
+					{:else}
+						<ul class="caller-list">
+							{#each result.untouched as caller (`u:${caller.path}:${caller.line}:${caller.symbol}`)}
+								<li class="caller-row untouched">
+									<div class="caller-head">
+										<span class="file-path">{caller.path}:{caller.line}</span>
+										<span class="caller-sym">{caller.symbol}</span>
+									</div>
+									{#if caller.snippet}
+										<pre class="caller-snippet">{caller.snippet}</pre>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</section>
+
+				<section class="caller-group" aria-label="Updated callers">
+					<h3>
+						Updated callers
+						<span class="count updated-count">{result.updated.length}</span>
+					</h3>
+					{#if result.updated.length === 0}
+						<p class="dim">No updated callers in this turn.</p>
+					{:else}
+						<ul class="caller-list">
+							{#each result.updated as caller (`c:${caller.path}:${caller.line}:${caller.symbol}`)}
+								<li class="caller-row updated">
+									<div class="caller-head">
+										<span class="file-path">{caller.path}:{caller.line}</span>
+										<span class="caller-sym">{caller.symbol}</span>
+									</div>
+									{#if caller.snippet}
+										<pre class="caller-snippet">{caller.snippet}</pre>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</section>
+			{:else if loading}
+				<p class="dim">Analyzing callers…</p>
 			{/if}
-
-			<section class="caller-group" aria-label="Untouched callers">
-				<h3>
-					Untouched callers
-					<span class="count untouched-count">{result.untouched.length}</span>
-				</h3>
-				{#if result.untouched.length === 0}
-					<p class="dim">No untouched callers detected.</p>
-				{:else}
-					<ul class="caller-list">
-						{#each result.untouched as caller (`u:${caller.path}:${caller.line}:${caller.symbol}`)}
-							<li class="caller-row untouched">
-								<div class="caller-head">
-									<span class="file-path">{caller.path}:{caller.line}</span>
-									<span class="caller-sym">{caller.symbol}</span>
-								</div>
-								{#if caller.snippet}
-									<pre class="caller-snippet">{caller.snippet}</pre>
-								{/if}
-							</li>
-						{/each}
-					</ul>
-				{/if}
-			</section>
-
-			<section class="caller-group" aria-label="Updated callers">
-				<h3>
-					Updated callers
-					<span class="count updated-count">{result.updated.length}</span>
-				</h3>
-				{#if result.updated.length === 0}
-					<p class="dim">No updated callers in this turn.</p>
-				{:else}
-					<ul class="caller-list">
-						{#each result.updated as caller (`c:${caller.path}:${caller.line}:${caller.symbol}`)}
-							<li class="caller-row updated">
-								<div class="caller-head">
-									<span class="file-path">{caller.path}:{caller.line}</span>
-									<span class="caller-sym">{caller.symbol}</span>
-								</div>
-								{#if caller.snippet}
-									<pre class="caller-snippet">{caller.snippet}</pre>
-								{/if}
-							</li>
-						{/each}
-					</ul>
-				{/if}
-			</section>
-		{:else if loading}
-			<p class="dim">Analyzing callers…</p>
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{open ? error : ""}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>
-			Close
-		</button>
+		{#if open}
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>
+				Close
+			</button>
+		{/if}
 	{/snippet}
 </Panel>
 

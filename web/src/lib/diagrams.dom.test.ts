@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest";
+import { renderMarkdown } from "#lib/markdown.ts";
 import {
 	clampDiagramScale,
 	clearDiagramCache,
@@ -88,6 +89,11 @@ describe("renderDiagram svg sanitization", () => {
 		"picture",
 		"source",
 		"track",
+		"foreignObject",
+		"mpath",
+		"animate",
+		"set",
+		"a",
 	])("drops the %s element", async (tag) => {
 		const svg = (
 			await renderDiagram(
@@ -95,8 +101,64 @@ describe("renderDiagram svg sanitization", () => {
 				`x<svg><rect></rect></svg><${tag} href="https://evil.test/y"></${tag}>`,
 			)
 		).toLowerCase();
-		expect(svg.includes(`<${tag}`)).toBe(false);
+		expect(svg.includes(`<${tag.toLowerCase()}`)).toBe(false);
 		expect(svg.includes("<rect")).toBe(true);
+	});
+
+	test("drops foreignObject HTML payloads, animated hrefs, and SVG anchor links", async () => {
+		const svg = (
+			await renderDiagram(
+				"svg",
+				`<svg viewBox="0 0 10 10"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml"><button>trap</button></div></foreignObject><animate attributeName="href" to="https://evil.test/a"/><set attributeName="xlink:href" to="javascript:alert(1)"/><mpath href="#p"/><a href="javascript:alert(1)"><text>click</text></a><rect width="4" height="4"/></svg>`,
+			)
+		).toLowerCase();
+		expect(svg.includes("foreignobject")).toBe(false);
+		expect(svg.includes("<button")).toBe(false);
+		expect(svg.includes("trap")).toBe(false);
+		expect(svg.includes("<animate")).toBe(false);
+		expect(svg.includes("<set")).toBe(false);
+		expect(svg.includes("<mpath")).toBe(false);
+		expect(svg.includes("<a")).toBe(false);
+		expect(svg.includes("evil.test")).toBe(false);
+		expect(svg.includes("javascript:")).toBe(false);
+		expect(svg.includes('<rect width="4" height="4"')).toBe(true);
+	});
+
+	test("allows local #fragment references on <use> and blocks external, relative, data, and script URIs", async () => {
+		const safe = await renderDiagram(
+			"svg",
+			`<svg viewBox="0 0 10 10"><defs><rect id="node" width="4" height="4"/></defs><use href="#node"></use><use xlink:href="#node"></use></svg>`,
+		);
+		expect(safe).toContain('<use href="#node"');
+		expect(safe.toLowerCase()).toContain('xlink:href="#node"');
+
+		for (const bad of [
+			`<svg><use href="https://evil.test/sprite.svg#a"></use><rect width="2" height="2"/></svg>`,
+			`<svg><use xlink:href="https://evil.test/sprite.svg#a"></use><rect width="2" height="2"/></svg>`,
+			`<svg><use href="https://evil.test/a"><use xlink:href="https://evil.test/b"></use></use><rect width="2" height="2"/></svg>`,
+			`<svg><use href="http://evil.test/sprite.svg#a"></use><rect width="2" height="2"/></svg>`,
+			`<svg><use href="//evil.test/sprite.svg#a"></use><rect width="2" height="2"/></svg>`,
+			`<svg><use href="/api/secret#a"></use><rect width="2" height="2"/></svg>`,
+			`<svg><use href="data:image/svg+xml,<svg/>"></use><rect width="2" height="2"/></svg>`,
+			`<svg><use href="javascript:alert(1)"></use><rect width="2" height="2"/></svg>`,
+		]) {
+			const sanitized = (await renderDiagram("svg", bad)).toLowerCase();
+			expect(sanitized.includes("<use"), bad).toBe(false);
+			expect(sanitized.includes("evil.test"), bad).toBe(false);
+			expect(sanitized.includes("/api/secret"), bad).toBe(false);
+			expect(sanitized.includes("javascript:"), bad).toBe(false);
+			expect(sanitized.includes("data:"), bad).toBe(false);
+			expect(sanitized.includes("<rect"), bad).toBe(true);
+		}
+	});
+
+	test("isolates markdown DOMPurify attribute hooks from SVG sanitization", async () => {
+		renderMarkdown("[site](https://example.com)");
+		const svg = await renderDiagram(
+			"svg",
+			`<svg viewBox="0 0 10 10"><rect class="d2-svg fill-N7" width="10" height="10"/></svg>`,
+		);
+		expect(svg).toContain('class="d2-svg fill-N7"');
 	});
 });
 

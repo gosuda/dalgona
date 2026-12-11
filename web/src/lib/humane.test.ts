@@ -21,6 +21,7 @@ import {
 	SUBAGENT_DOCK_THROTTLE_MS,
 } from "./subagent-dock";
 import type {
+	AppNotification,
 	ASTDiffSummary,
 	JsonValue,
 	RpcHandlers,
@@ -596,6 +597,370 @@ describe("Session humane-harness RPC integration", () => {
 		expect(called.filter((entry) => entry.method.includes("mcp"))).toEqual([
 			{ method: "dalgona/mcp/reconnect", params: { threadId: "t1" } },
 		]);
+		session.stop();
+	});
+
+	test("routes all 13 humane RPC methods through RpcPort, preserves projections during deltas, and propagates errors", async () => {
+		const called: { method: string; params: JsonValue }[] = [];
+		const ports: { deliver: (n: AppNotification) => void }[] = [];
+		let failUndo = false;
+		const dial = (_url: string, handlers: RpcHandlers): RpcPort => {
+			ports.push({
+				deliver: (notification) => handlers.onNotification(notification),
+			});
+			return {
+				open(): Promise<void> {
+					handlers.onStateChange("connected");
+					return Promise.resolve();
+				},
+				notify() {},
+				call<T>(
+					method: string,
+					params: JsonValue,
+					parse: (value: unknown) => T,
+				): Promise<T> {
+					called.push({ method, params });
+					switch (method) {
+						case "initialize":
+							return Promise.resolve(
+								parse({
+									userAgent: "dalgona/0.1",
+									codexHome: "/home",
+									platformFamily: "unix",
+									platformOs: "linux",
+								}),
+							);
+						case "thread/list":
+							return Promise.resolve(
+								parse({
+									data: [
+										{
+											id: "t1",
+											updatedAt: 1,
+											status: { type: "idle" },
+											turns: [],
+											cwd: "/repo",
+										},
+										{
+											id: "t2",
+											updatedAt: 2,
+											status: { type: "idle" },
+											turns: [],
+											cwd: "/repo",
+										},
+									],
+									nextCursor: null,
+								}),
+							);
+						case "thread/resume": {
+							const threadId = (params as { threadId: string }).threadId;
+							return Promise.resolve(
+								parse({
+									thread: {
+										id: threadId,
+										updatedAt: 2,
+										status: { type: "idle" },
+										turns: [],
+										cwd: "/repo",
+									},
+									model: "gpt-5",
+									approvalsReviewer: "user",
+									modelProvider: "openai",
+									approvalPolicy: "on-request",
+									sandbox: "workspace-write",
+									cwd: "/repo",
+								}),
+							);
+						}
+						case "thread/read": {
+							const threadId = (params as { threadId: string }).threadId;
+							return Promise.resolve(
+								parse({
+									thread: {
+										id: threadId,
+										updatedAt: 2,
+										status: { type: "idle" },
+										turns: [
+											{
+												id: "turn-0",
+												status: "completed",
+												error: null,
+												items: [
+													{
+														type: "userMessage",
+														id: "u-0",
+														content: [{ type: "text", text: "prior prompt" }],
+													},
+													{
+														type: "fileChange",
+														id: "fc-0",
+														status: "completed",
+														changes: [
+															{
+																path: "src/app.ts",
+																kind: { type: "update" },
+																diff: "@@ -1 +1 @@\n-a\n+b\n",
+															},
+														],
+													},
+												],
+											},
+										],
+										cwd: "/repo",
+									},
+								}),
+							);
+						}
+						case "model/list":
+							return Promise.resolve(parse({ data: [] }));
+						case "config/read":
+							return Promise.resolve(parse({ config: {}, origins: {} }));
+						case "dalgona/keywords/list":
+							return Promise.resolve(parse([]));
+						case "dalgona/settings/read":
+							return Promise.resolve(parse({ settings: [] }));
+						case "dalgona/advisor/status":
+							return Promise.resolve(parse([]));
+						case "dalgona/preset/list":
+							return Promise.resolve(
+								parse({
+									active: "balanced",
+									presets: [
+										{
+											name: "balanced",
+											default: "gpt-5",
+											slow: "gpt-5-pro",
+											smol: "gpt-5-mini",
+											active: true,
+											builtin: true,
+										},
+									],
+								}),
+							);
+						case "dalgona/preset/set":
+							return Promise.resolve(parse({}));
+						case "dalgona/usage/read":
+							return Promise.resolve(
+								parse({
+									reservePct: 80,
+									totalCostUsd: "1.00",
+									threadCostUsd: "0.25",
+									models: [],
+									quotas: [],
+								}),
+							);
+						case "dalgona/flow/query":
+							return Promise.resolve(
+								parse({ symbols: ["Build"], updated: [], untouched: [] }),
+							);
+						case "dalgona/symbol/search":
+							return Promise.resolve(
+								parse({
+									symbols: [
+										{
+											name: "Build",
+											kind: "func",
+											path: "main.go",
+											line: 5,
+											endLine: 18,
+										},
+									],
+								}),
+							);
+						case "dalgona/thread/undoFiles":
+							if (failUndo) return Promise.reject(new Error("undo failed"));
+							return Promise.resolve(
+								parse({
+									turnId: "turn-0",
+									files: [{ path: "src/app.ts", restoredSha: "abc123" }],
+								}),
+							);
+						case "dalgona/thread/handoff":
+							return Promise.resolve(
+								parse({ newThreadId: "t2", brief: "Handed off" }),
+							);
+						case "dalgona/topology/read":
+							return Promise.resolve(
+								parse({
+									recipe: "fanout",
+									activeCount: 1,
+									doneCount: 0,
+									failedCount: 0,
+									d2Source: "a -> b",
+									nodes: [],
+									edges: [],
+								}),
+							);
+						case "dalgona/thread/export":
+							return Promise.resolve(
+								parse({ content: "# Transcript", filename: "t1.md" }),
+							);
+						case "dalgona/bug/bundle":
+							return Promise.resolve(
+								parse({
+									bundlePath: "/tmp/bug.zip",
+									redactedCount: 2,
+									issueUrl: "https://github.com/gosuda/dalgona/issues/9",
+								}),
+							);
+						case "mcpServerStatus/list":
+							return Promise.resolve(
+								parse({ data: [], nextCursor: null, configVersion: "v1" }),
+							);
+						case "dalgona/mcp/config/read":
+							return Promise.resolve(
+								parse({ version: "v1", trustedWorkspace: true, servers: [] }),
+							);
+						case "dalgona/mcp/config/write":
+							return Promise.resolve(
+								parse({ version: "v2", restartRequiredServers: ["docs"] }),
+							);
+						default:
+							return Promise.resolve(parse({}));
+					}
+				},
+				respond() {},
+				close() {},
+			};
+		};
+
+		const session = new Session(dial, () => {});
+		await expect(session.queryFlow("Build")).rejects.toThrow(
+			"No thread is open.",
+		);
+		session.start(location);
+		await vi.waitFor(() => {
+			expect(session.connection).toBe("connected");
+		});
+		expect((await session.listPresets()).active).toBe("balanced");
+		expect((await session.readUsage()).reservePct).toBe(80);
+		expect(
+			(await session.createBugBundle({ note: "  help  " })).bundlePath,
+		).toBe("/tmp/bug.zip");
+
+		await session.selectThread("t1");
+		const historyBeforeDelta = session.history;
+		const filesBeforeDelta = session.changedFiles;
+		expect(historyBeforeDelta).toEqual(["prior prompt"]);
+		expect(filesBeforeDelta.map((entry) => entry.path)).toEqual(["src/app.ts"]);
+
+		ports[0]?.deliver({
+			type: "itemStarted",
+			threadId: "t1",
+			turnId: "turn-1",
+			item: { id: "a1", kind: "agentMessage", text: "", complete: false },
+		});
+		const historyAfterStart = session.history;
+		const filesAfterStart = session.changedFiles;
+
+		ports[0]?.deliver({
+			type: "delta",
+			threadId: "t1",
+			turnId: "turn-1",
+			itemId: "a1",
+			channel: "agent",
+			delta: "chunk-1",
+		});
+		ports[0]?.deliver({
+			type: "delta",
+			threadId: "t1",
+			turnId: "turn-1",
+			itemId: "a1",
+			channel: "agent",
+			delta: " chunk-2",
+		});
+		expect(session.history).toBe(historyAfterStart);
+		expect(session.changedFiles).toBe(filesAfterStart);
+
+		ports[0]?.deliver({
+			type: "itemCompleted",
+			threadId: "t1",
+			turnId: "turn-1",
+			item: {
+				id: "fc-1",
+				kind: "fileChange",
+				status: "completed",
+				changes: [
+					{
+						path: "src/next.ts",
+						kind: "add",
+						diff: "@@ -0,0 +1 @@\n+export {};\n",
+						diffOmitted: false,
+					},
+				],
+				review: null,
+			},
+		});
+		expect(session.changedFiles).not.toBe(filesAfterStart);
+		expect(session.changedFiles.map((entry) => entry.path)).toEqual([
+			"src/app.ts",
+			"src/next.ts",
+		]);
+
+		expect(await session.setPreset("balanced")).toBe(true);
+		expect(called.some((entry) => entry.method === "dalgona/preset/set")).toBe(
+			true,
+		);
+		expect((await session.readUsage(true)).totalCostUsd).toBe("1.00");
+		expect((await session.queryFlow("Build", "main.go")).symbols).toEqual([
+			"Build",
+		]);
+		expect((await session.searchSymbols("Build", 8))[0]?.name).toBe("Build");
+
+		const dryRun = await session.undoFiles(true);
+		expect(dryRun.files[0]?.restoredSha).toBe("abc123");
+		const resumeBeforeApply = called.filter(
+			(entry) => entry.method === "thread/resume",
+		).length;
+		await session.undoFiles(false);
+		expect(
+			called.filter((entry) => entry.method === "thread/resume").length,
+		).toBe(resumeBeforeApply + 1);
+
+		failUndo = true;
+		await expect(session.undoFiles(true)).rejects.toThrow("undo failed");
+
+		expect((await session.readTopology()).recipe).toBe("fanout");
+		expect((await session.exportThread("json")).filename).toBe("t1.md");
+		expect(
+			(
+				await session.createBugBundle({
+					submit: true,
+					note: "crash log",
+				})
+			).issueUrl,
+		).toBe("https://github.com/gosuda/dalgona/issues/9");
+		expect((await session.listMcpStatus("v1")).configVersion).toBe("v1");
+		expect((await session.readMcpConfig()).version).toBe("v1");
+		const wrote = await session.writeMcpConfig("v1", [
+			{ op: "add", name: "x" },
+		]);
+		expect(wrote).toEqual({ version: "v2", restartRequiredServers: ["docs"] });
+
+		const handoff = await session.handoffThread("  finish tests ");
+		expect(handoff.newThreadId).toBe("t2");
+		expect(session.activeThreadId).toBe("t2");
+
+		const writeCall = called.find(
+			(entry) => entry.method === "dalgona/mcp/config/write",
+		);
+		expect(writeCall?.params).toMatchObject({
+			expectedVersion: "v1",
+			edits: [{ op: "add", name: "x" }],
+		});
+		expect(
+			called.find((entry) => entry.method === "dalgona/flow/query")?.params,
+		).toEqual({ threadId: "t1", symbol: "Build", path: "main.go" });
+		expect(
+			called.find((entry) => entry.method === "dalgona/symbol/search")?.params,
+		).toEqual({ query: "Build", limit: 8, cwd: "/repo" });
+		expect(
+			called.find((entry) => entry.method === "dalgona/thread/export")?.params,
+		).toEqual({ threadId: "t1", format: "json" });
+		expect(
+			called.find((entry) => entry.method === "dalgona/thread/handoff")?.params,
+		).toEqual({ threadId: "t1", goal: "finish tests" });
+
 		session.stop();
 	});
 });

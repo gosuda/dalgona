@@ -1,7 +1,7 @@
 <script lang="ts">
 import DiagramViewer from "#lib/components/DiagramViewer.svelte";
 import { renderDiagram } from "#lib/diagrams.ts";
-import { renderMarkdown } from "#lib/markdown.ts";
+import { createStreamingMarkdown } from "#lib/markdown.ts";
 
 interface Props {
 	readonly text: string;
@@ -15,13 +15,16 @@ interface InspectableDiagram {
 }
 
 let { text, streaming }: Props = $props();
+const streamRenderer = createStreamingMarkdown();
 let frameHtml = $state<string | null>(null);
 let latest = "";
 let frame = 0;
 let host: HTMLDivElement | null = $state(null);
 let inspecting = $state<InspectableDiagram | null>(null);
 const html = $derived(
-	streaming ? (frameHtml ?? renderMarkdown(text)) : renderMarkdown(text),
+	streaming
+		? (frameHtml ?? streamRenderer.render(text, true))
+		: streamRenderer.render(text, false),
 );
 
 function originForElement(element: Element): string {
@@ -36,10 +39,14 @@ function originForElement(element: Element): string {
 
 $effect(() => {
 	latest = text;
-	if (!streaming || frame !== 0) return;
+	if (!streaming) {
+		frameHtml = null;
+		return;
+	}
+	if (frame !== 0) return;
 	frame = requestAnimationFrame(() => {
 		frame = 0;
-		frameHtml = renderMarkdown(latest);
+		frameHtml = streamRenderer.render(latest, true);
 	});
 });
 
@@ -54,7 +61,7 @@ $effect(() => {
 	if (!root) return;
 	let cancelled = false;
 	for (const block of root.querySelectorAll<HTMLElement>(
-		"pre.diagram[class*=language-]",
+		"pre.diagram[class*=language-]:not(.diagram-pending)",
 	)) {
 		const lang = block.className.match(/language-([a-z0-9+#-]+)/i)?.[1] ?? "";
 		const source = block.textContent ?? "";

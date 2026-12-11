@@ -191,6 +191,7 @@ export interface TranscriptState {
 	readonly turnId: string | null;
 	readonly turnStatus: TurnStatus | null;
 	readonly items: readonly TranscriptItem[];
+	readonly itemIndex?: ReadonlyMap<string, number>;
 	readonly error: string | null;
 	readonly plan: TurnPlan | null;
 	readonly childThreadIds: readonly string[];
