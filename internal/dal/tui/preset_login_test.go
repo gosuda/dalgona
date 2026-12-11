@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -237,5 +238,73 @@ func TestModelPickerHasNoDuplicatePresetsSection(t *testing.T) {
 	}
 	if !slices.ContainsFunc(list.items, func(it listItem) bool { return it.id == "openai/gpt-5" && it.active }) {
 		t.Fatalf("active model not marked active: %+v", list.items)
+	}
+}
+
+type slotLogoutCaller struct {
+	fakeCaller
+	signedIn bool
+}
+
+func (c *slotLogoutCaller) Call(ctx context.Context, method string, params, result any) error {
+	if out, ok := result.(*rpc.AuthLogoutResponse); ok && method == rpc.MethodAuthLogout {
+		c.calls = append(c.calls, callRecord{method: method, params: params})
+		out.SignedIn = c.signedIn
+		return nil
+	}
+	return c.fakeCaller.Call(ctx, method, params, result)
+}
+
+func openMultiSlotLogin(t *testing.T, caller *slotLogoutCaller) model {
+	t.Helper()
+	m := newTestModel(caller, Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 100, Height: 28})
+	m.executeSlash("login", "")
+	m, _ = drive(t, m, resultMsg{op: "providers", value: &rpc.AuthProvidersResponse{
+		Targets: []rpc.AuthDescriptor{
+			{
+				Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"},
+				DisplayName: "OpenAI",
+				SignedIn:    true,
+				Group:       rpc.AuthGroupSignedIn,
+				Flows:       []string{rpc.AuthFlowAPIKey},
+				Slots: []rpc.AuthSlotSummary{
+					{ID: "slot-0", Index: 0, Label: "zero@example.com", Kind: "apiKey", Active: true},
+					{ID: "slot-1", Index: 1, Label: "one@example.com", Kind: "apiKey"},
+				},
+			},
+		},
+	}})
+	return m
+}
+
+func TestLoginRemoveSlotPreservesRemainingAndFinalSlotSignsOut(t *testing.T) {
+	t.Parallel()
+	caller := &slotLogoutCaller{signedIn: true}
+	m := openMultiSlotLogin(t, caller)
+
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	m, cmd := drive(t, m, press(tea.KeyEnter, 0, ""))
+	m = runCommand(t, m, cmd, "remove slot 1 produced no command")
+
+	got := m.login.providers[0]
+	if !got.SignedIn || got.Group != rpc.AuthGroupSignedIn || len(got.Slots) != 1 || got.Slots[0].ID != "slot-0" {
+		t.Fatalf("after removing slot-1, provider = %+v, want SignedIn=true Group=signedIn Slots=[slot-0]", got)
+	}
+	if strings.Contains(m.notice, "Signed out of") {
+		t.Fatalf("single-slot removal emitted full sign-out notice: %q", m.notice)
+	}
+
+	caller.signedIn = false
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	m, cmd = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m = runCommand(t, m, cmd, "sign out final slot produced no command")
+
+	got = m.login.providers[0]
+	if got.SignedIn || got.Group != rpc.AuthGroupProviders || len(got.Slots) != 0 {
+		t.Fatalf("after removing final slot, provider = %+v, want SignedIn=false Group=providers Slots=[]", got)
 	}
 }

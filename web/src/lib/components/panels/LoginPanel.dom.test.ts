@@ -1142,6 +1142,53 @@ describe("login panel", () => {
 			"Try again",
 		]);
 	});
+
+	test("groups unsigned runner services under Runners when provider group is omitted", async () => {
+		const { session } = await connected({
+			"dalgona/auth/providers": providers([
+				{
+					id: "openai",
+					displayName: "OpenAI",
+					flows: ["apiKey"],
+					signedIn: false,
+				},
+				{
+					id: "cloudflare",
+					displayName: "Cloudflare",
+					flows: ["apiKey"],
+					signedIn: false,
+				},
+				{
+					id: "sandbox0",
+					displayName: "Sandbox0",
+					flows: ["apiKey"],
+					signedIn: false,
+				},
+				{
+					id: "sprites",
+					displayName: "Sprites",
+					flows: ["apiKey"],
+					signedIn: false,
+				},
+			]),
+		});
+		session.openPanel("login");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		await screen.findByLabelText(/Cloudflare/);
+
+		const headings = screen.getAllByRole("heading", { level: 3 });
+		expect(headings.map((el) => el.textContent?.trim())).toEqual([
+			"Providers",
+			"Runners",
+		]);
+		const runnersGroup = headings[1]?.closest("section");
+		expect(runnersGroup?.textContent).toContain("Cloudflare");
+		expect(runnersGroup?.textContent).toContain("Sandbox0");
+		expect(runnersGroup?.textContent).toContain("Sprites");
+		expect(runnersGroup?.textContent).not.toContain("OpenAI");
+	});
 });
 
 function cancelCalls(rpc: FakeRpc): readonly Call[] {

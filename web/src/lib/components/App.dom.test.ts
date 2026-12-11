@@ -2000,6 +2000,59 @@ describe("/run recipe wiring, fixed-slot dock capsule, and child back-bar", () =
 		session.stop();
 	});
 
+	test("catches rejected dalgona/recipe/run RPC without unhandled rejection and surfaces error notice", async () => {
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => {
+			unhandled.push(reason);
+		};
+		process.on("unhandledRejection", onUnhandled);
+		try {
+			const { session } = sessionWithHandler(() => ({
+				open: () => Promise.resolve(),
+				call: (method) => {
+					if (method === "dalgona/recipe/run") {
+						return Promise.reject(new Error("recipe file missing"));
+					}
+					return new Promise(() => {});
+				},
+				notify: () => {},
+				respond: () => {},
+				close: () => {},
+			}));
+			session.connection = "connected";
+			session.threads = [threadSummary("idle", [])];
+			session.activeThreadId = "thread-1";
+			session.transcript = { ...session.transcript, threadId: "thread-1" };
+
+			render(App, { props: { session } });
+			const input = screen.getByRole("textbox", {
+				name: "Message",
+			}) as HTMLTextAreaElement;
+			await fireEvent.input(input, {
+				target: { value: "/run workflows/check.star audit" },
+			});
+			await fireEvent.keyDown(input, { key: "Enter" });
+
+			await vi.waitFor(() => {
+				expect(
+					session.notices.some(
+						(entry) =>
+							entry.tone === "error" &&
+							entry.text.includes("workflows/check.star") &&
+							entry.text.includes("recipe file missing"),
+					),
+				).toBe(true);
+			});
+			expect(
+				screen.getByText(/workflows\/check\.star.*recipe file missing/),
+			).toBeTruthy();
+			expect(unhandled).toEqual([]);
+			session.stop();
+		} finally {
+			process.off("unhandledRejection", onUnhandled);
+		}
+	});
+
 	test("renders parent-resolved Back to <parent> bar only on child threads and navigates back", async () => {
 		const { session } = sessionWithHandler();
 		session.connection = "connected";

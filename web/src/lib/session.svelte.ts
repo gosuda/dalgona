@@ -926,10 +926,17 @@ export class Session {
 			...(trimmedPrompt === "" ? {} : { prompt: trimmedPrompt }),
 			operationId: newOperationId(),
 		};
-		const result = await this.conn
-			.requireClient()
-			.call("dalgona/recipe/run", params, parseRecipeRunResponse);
-		this.notify("info", `Started ${result.target} (${result.status})`);
+		try {
+			const result = await this.conn
+				.requireClient()
+				.call("dalgona/recipe/run", params, parseRecipeRunResponse);
+			this.notify("info", `Started ${result.target} (${result.status})`);
+		} catch (error) {
+			this.notify(
+				"error",
+				`Could not run ${trimmedTarget}: ${errorMessage(error)}`,
+			);
+		}
 	}
 
 	async exportThread(

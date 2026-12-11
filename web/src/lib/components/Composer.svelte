@@ -92,6 +92,17 @@ function parseRunCommand(
 	};
 }
 
+function isValidRunTarget(target: string): boolean {
+	if (target === "boost" || target === "teamwork" || target === "swarm") {
+		return true;
+	}
+	return (
+		target.endsWith(".star") &&
+		target.length > ".star".length &&
+		!/\s/.test(target)
+	);
+}
+
 interface Props {
 	disabled: boolean;
 	running: boolean;
@@ -315,10 +326,21 @@ function submitRunCommand(command: ParsedRunCommand | "missingTarget"): void {
 		error = "Usage: /run <boost|teamwork|swarm|path.star> [prompt]";
 		return;
 	}
+	if (!isValidRunTarget(command.target)) {
+		error = `Unknown recipe "${command.target}". Usage: /run <boost|teamwork|swarm|path.star> [prompt]`;
+		return;
+	}
 	error = "";
 	const prompt = command.prompt === "" ? undefined : command.prompt;
 	clearDraft();
-	void onRunRecipe?.(command.target, prompt);
+	void Promise.resolve(onRunRecipe?.(command.target, prompt)).catch(
+		(cause: unknown) => {
+			error =
+				cause instanceof Error && cause.message.trim() !== ""
+					? cause.message
+					: `Could not run "${command.target}".`;
+		},
+	);
 }
 
 function submitCommand(query: string): void {
@@ -1431,7 +1453,7 @@ function onKeydown(event: KeyboardEvent): void {
 		z-index: 14;
 		display: grid;
 		justify-items: stretch;
-		gap: 2px;
+		gap: var(--space-1);
 		min-width: 10rem;
 		border: var(--border-width) solid var(--strong);
 		border-radius: var(--radius-control);

@@ -431,3 +431,39 @@ func TestLoginPanelNarrowLayoutStacksWithoutIdleWakeups(t *testing.T) {
 	h.want("Signed in", "Providers", "Runners", "API key")
 	assertZeroIdleWakeups(t, h, 3)
 }
+
+func TestDescriptorGroupMapsUnsetMCPAndReporterToRunners(t *testing.T) {
+	cases := []struct {
+		name string
+		desc rpc.AuthDescriptor
+		want string
+	}{
+		{
+			name: "unset mcp",
+			desc: rpc.AuthDescriptor{Target: rpc.AuthTarget{Kind: rpc.AuthKindMCP, ID: "linear"}},
+			want: rpc.AuthGroupRunners,
+		},
+		{
+			name: "unset reporter",
+			desc: rpc.AuthDescriptor{Target: rpc.AuthTarget{Kind: rpc.AuthKindReporter, ID: "sentry"}},
+			want: rpc.AuthGroupRunners,
+		},
+		{
+			name: "unset provider",
+			desc: rpc.AuthDescriptor{Target: rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"}},
+			want: rpc.AuthGroupProviders,
+		},
+		{
+			name: "signed in mcp",
+			desc: rpc.AuthDescriptor{Target: rpc.AuthTarget{Kind: rpc.AuthKindMCP, ID: "linear"}, SignedIn: true},
+			want: rpc.AuthGroupSignedIn,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := descriptorGroup(tc.desc); got != tc.want {
+				t.Fatalf("descriptorGroup(%+v) = %q, want %q", tc.desc, got, tc.want)
+			}
+		})
+	}
+}

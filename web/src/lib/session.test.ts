@@ -2627,6 +2627,32 @@ describe("Stage 2B session RPCs and live topology", () => {
 		session.stop();
 	});
 
+	test("runRecipe catches RPC failures and reports an error notice without rejecting", async () => {
+		const { dial, ports } = fakeDial("t1", {
+			"dalgona/recipe/run": () => {
+				throw new Error("recipe syntax error");
+			},
+		});
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.selectThread("t1");
+		portAt(ports, 0).deliver(completion("t1", "turn-1"));
+		expect(session.running).toBe(false);
+
+		await expect(
+			session.runRecipe("workflows/check.star", "audit"),
+		).resolves.toBeUndefined();
+		expect(
+			session.notices.some(
+				(entry) =>
+					entry.tone === "error" &&
+					entry.text.includes("workflows/check.star") &&
+					entry.text.includes("recipe syntax error"),
+			),
+		).toBe(true);
+		session.stop();
+	});
+
 	test("setPreset and setRole send scoped params and reset payloads", async () => {
 		const sent: { method: string; params: JsonValue }[] = [];
 		const { dial } = fakeDial("none", {

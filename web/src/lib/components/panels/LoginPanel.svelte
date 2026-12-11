@@ -55,9 +55,12 @@ const filteredProviders = $derived.by(() => {
 	});
 });
 
+const runnerProviderIds = new Set(["cloudflare", "sandbox0", "sprites"]);
+
 function resolveGroup(provider: LoginProvider): AuthGroup {
 	if (provider.group !== undefined) return provider.group;
-	return provider.signedIn ? "signedIn" : "providers";
+	if (provider.signedIn) return "signedIn";
+	return runnerProviderIds.has(provider.id) ? "runners" : "providers";
 }
 
 function compareProviders(a: LoginProvider, b: LoginProvider): number {

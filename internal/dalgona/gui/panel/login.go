@@ -203,6 +203,9 @@ func descriptorGroup(d rpc.AuthDescriptor) string {
 	if d.SignedIn {
 		return rpc.AuthGroupSignedIn
 	}
+	if d.Target.Kind == rpc.AuthKindMCP || d.Target.Kind == rpc.AuthKindReporter {
+		return rpc.AuthGroupRunners
+	}
 	return rpc.AuthGroupProviders
 }
 

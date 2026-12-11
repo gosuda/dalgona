@@ -43,23 +43,24 @@ type loginMethod struct {
 }
 
 type loginPanel struct {
-	phase      loginPhase
-	loading    bool
-	want       string
-	filter     string
-	providers  []rpc.AuthDescriptor
-	provider   rpc.AuthDescriptor
-	methods    []loginMethod
-	cursor     int
-	err        string
-	flow       string
-	txID       string
-	pendingKey string
-	submitting bool
-	url        string
-	code       string
-	scroll     int
-	cancelled  bool
+	phase             loginPhase
+	loading           bool
+	want              string
+	filter            string
+	providers         []rpc.AuthDescriptor
+	provider          rpc.AuthDescriptor
+	methods           []loginMethod
+	cursor            int
+	err               string
+	flow              string
+	txID              string
+	pendingKey        string
+	pendingLogoutSlot string
+	submitting        bool
+	url               string
+	code              string
+	scroll            int
+	cancelled         bool
 }
 
 func (p *loginPanel) move(delta, count int) {
@@ -599,9 +600,11 @@ func (m *model) startLogin(method loginMethod) tea.Cmd {
 	case removeSlotKind:
 		target := panel.provider.Target
 		target.Name = method.slotID
+		panel.pendingLogoutSlot = method.slotID
 		params := rpc.AuthTargetParams{Target: target, OperationID: rpc.NewOperationID()}
-		return m.call("logout", rpc.MethodAuthLogout, params, new(rpc.AuthLogoutResponse), panel.provider.Target.ID)
+		return m.call("logoutSlot", rpc.MethodAuthLogout, params, new(rpc.AuthLogoutResponse), panel.provider.Target.ID)
 	case signOutKind:
+		panel.pendingLogoutSlot = ""
 		params := rpc.AuthTargetParams{Target: panel.provider.Target, OperationID: rpc.NewOperationID()}
 		return m.call("logout", rpc.MethodAuthLogout, params, new(rpc.AuthLogoutResponse), panel.provider.Target.ID)
 	}
@@ -699,7 +702,7 @@ func (m *model) applyLoginResult(msg resultMsg) (tea.Cmd, bool) {
 		m.applyManualSubmit(msg)
 	case "login":
 		return m.applyLoginStart(msg), true
-	case "loginCancel", "logout":
+	case "loginCancel", "logout", "logoutSlot":
 		m.applyLoginEndResult(msg)
 	default:
 		return nil, false
@@ -708,7 +711,7 @@ func (m *model) applyLoginResult(msg resultMsg) (tea.Cmd, bool) {
 }
 
 func (m *model) applyLoginEndResult(msg resultMsg) {
-	if msg.op == "logout" {
+	if msg.op == "logout" || msg.op == "logoutSlot" {
 		m.applyLogout(msg)
 		return
 	}
@@ -717,30 +720,123 @@ func (m *model) applyLoginEndResult(msg resultMsg) {
 	}
 }
 
+type logoutUpdate struct {
+	providerID    string
+	isSlotRemoval bool
+	slotID        string
+	resp          *rpc.AuthLogoutResponse
+}
+
 func (m *model) applyLogout(msg resultMsg) {
 	panel := m.login
+	isSlotRemoval := msg.op == "logoutSlot"
 	if msg.err != nil {
-		if panel == nil {
-			m.errorf("Sign out failed: %v; run /login to retry", msg.err)
-			return
-		}
-		panel.err = "Sign out failed: " + loginError(msg.err)
+		m.applyLogoutError(panel, isSlotRemoval, msg.err)
 		return
 	}
-	m.noticef("Signed out of %s. Run /login to sign in again", msg.text)
+	resp, _ := msg.value.(*rpc.AuthLogoutResponse)
 	if panel == nil {
+		m.emitLogoutNotice(msg.text, isSlotRemoval && resp != nil && resp.SignedIn)
 		return
 	}
-	for i := range panel.providers {
-		if panel.providers[i].Target.ID == msg.text {
-			panel.providers[i].SignedIn = false
-			panel.providers[i].Group = rpc.AuthGroupProviders
-			panel.providers[i].Slots = nil
+	u := logoutUpdate{
+		providerID:    msg.text,
+		isSlotRemoval: isSlotRemoval,
+		slotID:        panel.pendingLogoutSlot,
+		resp:          resp,
+	}
+	panel.pendingLogoutSlot = ""
+	stillSignedIn, updated, found := applyLogoutToProviders(panel.providers, u)
+	stillSignedIn = logoutStillSignedIn(found, stillSignedIn, u)
+	m.emitLogoutNotice(msg.text, isSlotRemoval && stillSignedIn)
+	m.syncLoginAfterLogout(panel, u, stillSignedIn, found, updated)
+}
+
+func logoutStillSignedIn(found, stillSignedIn bool, u logoutUpdate) bool {
+	if found {
+		return stillSignedIn
+	}
+	return u.isSlotRemoval && u.resp != nil && u.resp.SignedIn
+}
+
+func (m *model) applyLogoutError(panel *loginPanel, isSlotRemoval bool, err error) {
+	if panel == nil {
+		m.errorf("Sign out failed: %v; run /login to retry", err)
+		return
+	}
+	if isSlotRemoval {
+		panel.pendingLogoutSlot = ""
+	}
+	panel.err = "Sign out failed: " + loginError(err)
+}
+
+func (m *model) emitLogoutNotice(providerID string, slotRemovedOnly bool) {
+	if slotRemovedOnly {
+		m.noticef("Removed slot from %s.", providerID)
+		return
+	}
+	m.noticef("Signed out of %s. Run /login to sign in again", providerID)
+}
+
+func (m *model) syncLoginAfterLogout(panel *loginPanel, u logoutUpdate, stillSignedIn, found bool, updated rpc.AuthDescriptor) {
+	if panel.phase != loginMethods || panel.provider.Target.ID != u.providerID {
+		return
+	}
+	if !stillSignedIn {
+		m.backToProviders()
+		return
+	}
+	if found {
+		panel.provider = updated
+	} else {
+		applyLogoutToDescriptor(&panel.provider, u)
+	}
+	panel.methods = loginMethodsFor(panel.provider)
+	panel.cursor = min(panel.cursor, max(0, len(panel.methods)-1))
+}
+
+func applyLogoutToProviders(providers []rpc.AuthDescriptor, u logoutUpdate) (bool, rpc.AuthDescriptor, bool) {
+	var (
+		stillSignedIn bool
+		updated       rpc.AuthDescriptor
+		found         bool
+	)
+	for i := range providers {
+		if providers[i].Target.ID != u.providerID {
+			continue
+		}
+		stillSignedIn = applyLogoutToDescriptor(&providers[i], u)
+		updated = providers[i]
+		found = true
+	}
+	return stillSignedIn, updated, found
+}
+
+func applyLogoutToDescriptor(d *rpc.AuthDescriptor, u logoutUpdate) bool {
+	if u.isSlotRemoval {
+		remaining := removeAuthSlot(d.Slots, u.slotID)
+		if (u.resp != nil && u.resp.SignedIn) || len(remaining) > 0 {
+			d.SignedIn = true
+			d.Group = rpc.AuthGroupSignedIn
+			d.Slots = remaining
+			return true
 		}
 	}
-	if panel.phase == loginMethods && panel.provider.Target.ID == msg.text {
-		m.backToProviders()
+	d.SignedIn = false
+	d.Group = rpc.AuthGroupProviders
+	d.Slots = nil
+	return false
+}
+
+func removeAuthSlot(slots []rpc.AuthSlotSummary, slotID string) []rpc.AuthSlotSummary {
+	out := make([]rpc.AuthSlotSummary, 0, len(slots))
+	for _, slot := range slots {
+		if cmp.Or(slot.ID, slot.Label) == slotID {
+			continue
+		}
+		out = append(out, slot)
 	}
+	return out
 }
 
 func (p *loginPanel) setProviders(response *rpc.AuthProvidersResponse) bool {
