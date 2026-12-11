@@ -53,22 +53,13 @@ var extToLanguage = map[string]string{
 	".svelte": "svelte",
 }
 
-type lspBridge struct {
-	lookPath func(string) (string, error)
-	timeout  time.Duration
-}
-
-func newLSPBridge() *lspBridge {
-	return &lspBridge{lookPath: exec.LookPath, timeout: defaultLSPTimeout}
-}
-
-func (b *lspBridge) hook(host *agent.Host) func(context.Context, rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
+func lspQueryHook(host *agent.Host) func(context.Context, rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
 	return func(ctx context.Context, p rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
-		return b.query(ctx, host.Config().LSP, p)
+		return queryLSP(ctx, host.Config().LSP, p)
 	}
 }
 
-func (b *lspBridge) query(ctx context.Context, cfg config.LSPConfig, p rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
+func queryLSP(ctx context.Context, cfg config.LSPConfig, p rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
 	if !cfg.Enabled {
 		return rpc.LSPQueryResult{Available: false}, nil
 	}
@@ -80,7 +71,7 @@ func (b *lspBridge) query(ctx context.Context, cfg config.LSPConfig, p rpc.LSPQu
 	if !ok {
 		return rpc.LSPQueryResult{Available: false}, nil
 	}
-	exe, err := b.resolveExe(spec.Command)
+	exe, err := exec.LookPath(spec.Command)
 	if err != nil {
 		return rpc.LSPQueryResult{Available: false}, nil
 	}
@@ -88,7 +79,7 @@ func (b *lspBridge) query(ctx context.Context, cfg config.LSPConfig, p rpc.LSPQu
 	if err != nil {
 		return rpc.LSPQueryResult{}, invalidNative(err.Error())
 	}
-	return b.runQuery(ctx, lspRunSpec{
+	return runLSPQuery(ctx, lspRunSpec{
 		exe: exe, spec: spec, root: root, absPath: absPath, language: lang, source: source, params: p,
 	})
 }
@@ -103,20 +94,8 @@ type lspRunSpec struct {
 	params   rpc.LSPQueryParams
 }
 
-func (b *lspBridge) resolveExe(command string) (string, error) {
-	look := b.lookPath
-	if look == nil {
-		look = exec.LookPath
-	}
-	return look(command)
-}
-
-func (b *lspBridge) runQuery(ctx context.Context, run lspRunSpec) (rpc.LSPQueryResult, error) {
-	timeout := b.timeout
-	if timeout <= 0 {
-		timeout = defaultLSPTimeout
-	}
-	qctx, cancel := context.WithTimeout(ctx, timeout)
+func runLSPQuery(ctx context.Context, run lspRunSpec) (rpc.LSPQueryResult, error) {
+	qctx, cancel := context.WithTimeout(ctx, defaultLSPTimeout)
 	defer cancel()
 	sess, err := startLSPSession(qctx, run.exe, run.spec, run.root)
 	if err != nil {
@@ -466,14 +445,16 @@ func matchesLSPID(raw jsontext.Value, want int64) bool {
 	return false
 }
 
+type lspRange struct {
+	Start struct {
+		Line      int `json:"line"`
+		Character int `json:"character"`
+	} `json:"start"`
+}
+
 type lspDiagnosticItem struct {
-	Range struct {
-		Start struct {
-			Line      int `json:"line"`
-			Character int `json:"character"`
-		} `json:"start"`
-	} `json:"range"`
-	Message string `json:"message"`
+	Range   lspRange `json:"range"`
+	Message string   `json:"message"`
 }
 
 func (s *lspSession) recordPublishedDiagnostics(params jsontext.Value) {
@@ -548,20 +529,10 @@ func hoverContentsText(raw jsontext.Value) string {
 }
 
 type lspWireLocation struct {
-	URI       string `json:"uri"`
-	TargetURI string `json:"targetUri"`
-	Range     struct {
-		Start struct {
-			Line      int `json:"line"`
-			Character int `json:"character"`
-		} `json:"start"`
-	} `json:"range"`
-	TargetRange struct {
-		Start struct {
-			Line      int `json:"line"`
-			Character int `json:"character"`
-		} `json:"start"`
-	} `json:"targetSelectionRange"`
+	URI         string   `json:"uri"`
+	TargetURI   string   `json:"targetUri"`
+	Range       lspRange `json:"range"`
+	TargetRange lspRange `json:"targetSelectionRange"`
 }
 
 func parseLSPLocations(root string, raw jsontext.Value) []rpc.LSPLocation {

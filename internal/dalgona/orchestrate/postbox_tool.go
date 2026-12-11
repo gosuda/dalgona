@@ -160,16 +160,7 @@ func checkPostLengths(out postArgs) error {
 }
 
 func validReplyTo(value string) bool {
-	if len(value) != 69 || !strings.HasPrefix(value, "mail-") {
-		return false
-	}
-	for i := 5; i < len(value); i++ {
-		c := value[i]
-		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
-			return false
-		}
-	}
-	return true
+	return len(value) == 69 && strings.HasPrefix(value, "mail-") && isLowerHex(value[5:])
 }
 
 type postReceiptJSON struct {

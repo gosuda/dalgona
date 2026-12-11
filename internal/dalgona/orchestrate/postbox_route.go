@@ -48,7 +48,7 @@ func isPrintableAddress(raw string) bool {
 }
 
 func parseGraphAddress(raw, head, tail string) (parsedAddress, error) {
-	if !validGraphID(head) || !validNodeID(tail) {
+	if !validGraphID(head) || !validName(tail) {
 		return parsedAddress{}, errInvalidAddress(raw)
 	}
 	return parsedAddress{raw: raw, graphID: head, nodeID: tail}, nil
@@ -88,25 +88,6 @@ func isLowerHex(digits string) bool {
 
 func isNotLowerHex(c byte) bool {
 	return (c < '0' || c > '9') && (c < 'a' || c > 'f')
-}
-
-func validNodeID(id string) bool {
-	if len(id) < 1 || len(id) > 48 {
-		return false
-	}
-	if id[0] < 'a' || id[0] > 'z' {
-		return false
-	}
-	for i := 1; i < len(id); i++ {
-		if !isNodeChar(id[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func isNodeChar(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'
 }
 
 type resolvedRecipient struct {
@@ -196,7 +177,7 @@ func (s *Postbox) sendLocked(pending routedPost, recipient resolvedRecipient) (P
 func (s *Postbox) resolveLocked(ctx context.Context, parsed parsedAddress, senderRoot string) (resolvedRecipient, error) {
 	switch {
 	case parsed.main:
-		return s.resolveMain(ctx, senderRoot)
+		return s.resolveMainRecipient(ctx, senderRoot, "main")
 	case parsed.graphID != "":
 		return resolvedRecipient{}, fmt.Errorf("post: unknown recipient %q", parsed.raw)
 	default:
@@ -204,19 +185,19 @@ func (s *Postbox) resolveLocked(ctx context.Context, parsed parsedAddress, sende
 	}
 }
 
-func (s *Postbox) resolveMain(ctx context.Context, root string) (resolvedRecipient, error) {
-	thread, err := s.host.Resume(ctx, root)
+func (s *Postbox) resolveMainRecipient(ctx context.Context, threadID, label string) (resolvedRecipient, error) {
+	thread, err := s.host.Resume(ctx, threadID)
 	if err != nil {
-		return resolvedRecipient{}, fmt.Errorf("post: unknown recipient %q", "main")
+		return resolvedRecipient{}, fmt.Errorf("post: unknown recipient %q", label)
 	}
-	state, err := s.endpointStateLocked(root)
+	state, err := s.endpointStateLocked(threadID)
 	if err != nil {
 		return resolvedRecipient{}, err
 	}
 	return resolvedRecipient{
-		threadID: root,
+		threadID: threadID,
 		thread:   thread,
-		address:  event.MailAddress{SessionID: root, AgentID: "main"},
+		address:  event.MailAddress{SessionID: threadID, AgentID: "main"},
 		state:    state,
 	}, nil
 }
@@ -235,20 +216,7 @@ func (s *Postbox) resolveExternal(ctx context.Context, threadID string) (resolve
 	if !top {
 		return resolvedRecipient{}, fmt.Errorf("post: unknown recipient %q", threadID)
 	}
-	thread, err := s.host.Resume(ctx, threadID)
-	if err != nil {
-		return resolvedRecipient{}, fmt.Errorf("post: unknown recipient %q", threadID)
-	}
-	state, err := s.endpointStateLocked(threadID)
-	if err != nil {
-		return resolvedRecipient{}, err
-	}
-	return resolvedRecipient{
-		threadID: threadID,
-		thread:   thread,
-		address:  event.MailAddress{SessionID: threadID, AgentID: "main"},
-		state:    state,
-	}, nil
+	return s.resolveMainRecipient(ctx, threadID, threadID)
 }
 
 func (s *Postbox) endpointStateLocked(threadID string) (string, error) {

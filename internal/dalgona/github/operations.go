@@ -51,11 +51,19 @@ func (c *Client) fetchList(ctx context.Context, query listQuery) (roundResult, e
 	})
 }
 
-func listBody(result roundResult) ([]byte, bool) {
-	if result.meta.NotModified || len(result.data) == 0 {
-		return nil, false
+func fetchListItems[T any](ctx context.Context, c *Client, query listQuery) ([]T, ResponseMeta, error) {
+	result, err := c.fetchList(ctx, query)
+	if err != nil {
+		return nil, result.meta, err
 	}
-	return result.data, true
+	if result.meta.NotModified || len(result.data) == 0 {
+		return nil, result.meta, nil
+	}
+	var decoded []T
+	if err := json.Unmarshal(result.data, &decoded); err != nil {
+		return nil, result.meta, fmt.Errorf("github: %s: decode response: %w", query.operation, err)
+	}
+	return decoded, result.meta, nil
 }
 
 func setSinceParam(params url.Values, since time.Time) {
@@ -162,38 +170,23 @@ func (c *Client) Permission(ctx context.Context, repo Repository, login string) 
 }
 
 func (c *Client) Issues(ctx context.Context, request IssuesRequest) (IssuesPage, ResponseMeta, error) {
-	var page IssuesPage
 	params := url.Values{}
 	params.Set("state", "all")
 	if len(request.Labels) > 0 {
 		params.Set("labels", strings.Join(request.Labels, ","))
 	}
 	setSinceParam(params, request.Since)
-	fallback := c.apiURL(issuesQuery(params, request.Repository))
-	result, err := c.fetchList(ctx, listQuery{
+	items, meta, err := fetchListItems[IssueItem](ctx, c, listQuery{
 		repository: request.Repository,
 		nextURL:    request.NextURL,
 		etag:       request.ETag,
-		fallback:   fallback,
+		fallback:   c.apiURL(issuesQuery(params, request.Repository)),
 		operation:  "issues",
 	})
-	if err != nil {
-		return page, result.meta, err
-	}
-	data, ok := listBody(result)
-	if !ok {
-		return page, result.meta, nil
-	}
-	var decoded []IssueItem
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return page, result.meta, fmt.Errorf("github: issues: decode response: %w", err)
-	}
-	page.Items = decoded
-	return page, result.meta, nil
+	return IssuesPage{Items: items}, meta, err
 }
 
 func (c *Client) Comments(ctx context.Context, request CommentsRequest) (CommentsPage, ResponseMeta, error) {
-	var page CommentsPage
 	var fallback string
 	if request.NextURL == "" {
 		params := url.Values{}
@@ -205,57 +198,32 @@ func (c *Client) Comments(ctx context.Context, request CommentsRequest) (Comment
 		}
 		fallback = c.apiURL(path + "?" + params.Encode())
 	}
-	result, err := c.fetchList(ctx, listQuery{
+	items, meta, err := fetchListItems[Comment](ctx, c, listQuery{
 		repository: request.Repository,
 		nextURL:    request.NextURL,
 		etag:       request.ETag,
 		fallback:   fallback,
 		operation:  "comments",
 	})
-	if err != nil {
-		return page, result.meta, err
-	}
-	data, ok := listBody(result)
-	if !ok {
-		return page, result.meta, nil
-	}
-	var decoded []Comment
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return page, result.meta, fmt.Errorf("github: comments: decode response: %w", err)
-	}
-	page.Items = decoded
-	return page, result.meta, nil
+	return CommentsPage{Items: items}, meta, err
 }
 
 func (c *Client) Events(ctx context.Context, request EventsRequest) (EventsPage, ResponseMeta, error) {
-	var page EventsPage
 	var fallback string
 	if request.NextURL == "" {
 		if request.Number == 0 {
-			return page, ResponseMeta{}, errors.New("github: invalid request")
+			return EventsPage{}, ResponseMeta{}, errors.New("github: invalid request")
 		}
 		fallback = c.apiURL(repoPath(request.Repository) + "/issues/" + strconv.FormatInt(request.Number, 10) + "/events?per_page=100")
 	}
-	result, err := c.fetchList(ctx, listQuery{
+	items, meta, err := fetchListItems[Event](ctx, c, listQuery{
 		repository: request.Repository,
 		nextURL:    request.NextURL,
 		etag:       request.ETag,
 		fallback:   fallback,
 		operation:  "events",
 	})
-	if err != nil {
-		return page, result.meta, err
-	}
-	data, ok := listBody(result)
-	if !ok {
-		return page, result.meta, nil
-	}
-	var decoded []Event
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return page, result.meta, fmt.Errorf("github: events: decode response: %w", err)
-	}
-	page.Items = decoded
-	return page, result.meta, nil
+	return EventsPage{Items: items}, meta, err
 }
 
 type commentMutation struct {
@@ -268,9 +236,6 @@ type commentMutation struct {
 
 func (c *Client) mutateComment(ctx context.Context, req commentMutation) (Comment, ResponseMeta, error) {
 	var comment Comment
-	if err := c.checkRepository(req.repo); err != nil {
-		return comment, ResponseMeta{}, err
-	}
 	payload, err := json.Marshal(commentPayload{Body: req.body})
 	if err != nil {
 		return comment, ResponseMeta{}, err
@@ -435,7 +400,6 @@ func (c *Client) PullRequest(ctx context.Context, repo Repository, number int64)
 }
 
 func (c *Client) PullRequests(ctx context.Context, request PullRequestsRequest) (PullRequestsPage, ResponseMeta, error) {
-	var page PullRequestsPage
 	var fallback string
 	if request.NextURL == "" {
 		params := url.Values{}
@@ -446,26 +410,14 @@ func (c *Client) PullRequests(ctx context.Context, request PullRequestsRequest) 
 		}
 		fallback = c.apiURL(repoPath(request.Repository) + "/pulls?" + params.Encode())
 	}
-	result, err := c.fetchList(ctx, listQuery{
+	items, meta, err := fetchListItems[PullRequest](ctx, c, listQuery{
 		repository: request.Repository,
 		nextURL:    request.NextURL,
 		etag:       request.ETag,
 		fallback:   fallback,
 		operation:  "pull requests",
 	})
-	if err != nil {
-		return page, result.meta, err
-	}
-	data, ok := listBody(result)
-	if !ok {
-		return page, result.meta, nil
-	}
-	var decoded []PullRequest
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		return page, result.meta, fmt.Errorf("github: pull requests: decode response: %w", err)
-	}
-	page.Items = decoded
-	return page, result.meta, nil
+	return PullRequestsPage{Items: items}, meta, err
 }
 
 func (c *Client) firstRepository() (Repository, error) {
@@ -510,7 +462,7 @@ func clampPerPage(perPage, fallback int) int {
 	return min(perPage, 100)
 }
 
-type searchItem struct {
+type wireIssue struct {
 	ID            int64      `json:"id"`
 	Number        int64      `json:"number"`
 	Title         string     `json:"title"`
@@ -534,12 +486,12 @@ func searchItemRepositoryName(rawURL string) string {
 }
 
 type searchResponse struct {
-	TotalCount        int          `json:"total_count"`
-	IncompleteResults bool         `json:"incomplete_results"`
-	Items             []searchItem `json:"items"`
+	TotalCount        int         `json:"total_count"`
+	IncompleteResults bool        `json:"incomplete_results"`
+	Items             []wireIssue `json:"items"`
 }
 
-func toIssue(item searchItem) Issue {
+func toIssue(item wireIssue, repository string) Issue {
 	labels := make([]string, 0, len(item.Labels))
 	for _, label := range item.Labels {
 		labels = append(labels, label.Name)
@@ -547,7 +499,7 @@ func toIssue(item searchItem) Issue {
 	return Issue{
 		ID:          item.ID,
 		Number:      item.Number,
-		Repository:  searchItemRepositoryName(item.RepositoryURL),
+		Repository:  repository,
 		Title:       item.Title,
 		Body:        item.Body,
 		URL:         item.HTMLURL,
@@ -588,7 +540,7 @@ func (c *Client) SearchIssues(ctx context.Context, query IssueSearch) (SearchRes
 	result.Incomplete = decoded.IncompleteResults
 	result.Items = make([]Issue, 0, len(decoded.Items))
 	for _, item := range decoded.Items {
-		result.Items = append(result.Items, toIssue(item))
+		result.Items = append(result.Items, toIssue(item, searchItemRepositoryName(item.RepositoryURL)))
 	}
 	return result, res.meta, nil
 }
@@ -621,46 +573,12 @@ func (c *Client) CreateIssue(ctx context.Context, input CreateIssue) (Issue, Res
 	if err != nil {
 		return issue, result.meta, err
 	}
-	var decoded createdIssue
+	var decoded wireIssue
 	if err := json.Unmarshal(result.data, &decoded); err != nil {
 		return issue, result.meta, &AmbiguousWriteError{Operation: "create issue", RequestID: result.requestID}
 	}
-	issue = toCreatedIssue(decoded, input.Owner+"/"+input.Repo)
+	issue = toIssue(decoded, input.Owner+"/"+input.Repo)
 	return issue, result.meta, nil
-}
-
-type createdIssue struct {
-	ID          int64      `json:"id"`
-	Number      int64      `json:"number"`
-	Title       string     `json:"title"`
-	Body        string     `json:"body"`
-	HTMLURL     string     `json:"html_url"`
-	PullRequest *ghPullRef `json:"pull_request"`
-	Labels      []ghLabel  `json:"labels"`
-	User        ghActor    `json:"user"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
-}
-
-func toCreatedIssue(decoded createdIssue, repository string) Issue {
-	labels := make([]string, 0, len(decoded.Labels))
-	for _, label := range decoded.Labels {
-		labels = append(labels, label.Name)
-	}
-	return Issue{
-		ID:          decoded.ID,
-		Number:      decoded.Number,
-		Repository:  repository,
-		Title:       decoded.Title,
-		Body:        decoded.Body,
-		URL:         decoded.HTMLURL,
-		PullRequest: decoded.PullRequest != nil,
-		Labels:      labels,
-		Actor:       decoded.User.Login,
-		ActorType:   decoded.User.Type,
-		CreatedAt:   decoded.CreatedAt,
-		UpdatedAt:   decoded.UpdatedAt,
-	}
 }
 
 var validReactionContents = map[string]bool{

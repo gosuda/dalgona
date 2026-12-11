@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -156,8 +155,8 @@ func cloneGraph(g Graph) Graph {
 	for i, n := range g.Nodes {
 		n.Needs = slices.Clone(n.Needs)
 		n.Writes = slices.Clone(n.Writes)
-		sort.Strings(n.Needs)
-		sort.Strings(n.Writes)
+		slices.Sort(n.Needs)
+		slices.Sort(n.Writes)
 		nodes[i] = n
 	}
 	return Graph{Nodes: nodes}
@@ -565,7 +564,7 @@ func (st *runState) settleWave(ctx context.Context, outcomes []waveOutcome) erro
 	var firstErr error
 	for _, o := range outcomes {
 		if o.err != nil {
-			st.recordFailure(o)
+			st.markFailed(o)
 			if firstErr == nil {
 				firstErr = o.err
 			}
@@ -581,7 +580,7 @@ func (st *runState) settleWave(ctx context.Context, outcomes []waveOutcome) erro
 	}
 	if len(patches) > 0 {
 		if err := ApplyPatchesAtomic(ctx, st.spec.RepoDir, patches); err != nil {
-			st.markOutcomesFailed(outcomes)
+			st.markFailed(outcomes...)
 			st.emitSnapshot()
 			return err
 		}
@@ -599,15 +598,7 @@ func (st *runState) markNodes(nodes []Node, state string) {
 	}
 }
 
-func (st *runState) recordFailure(o waveOutcome) {
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	idx := st.nodeIdx[o.node.ID]
-	st.snap.Nodes[idx].State = nodeStateFailed
-	st.snap.Nodes[idx].DurationMs = o.elapsed.Milliseconds()
-}
-
-func (st *runState) markOutcomesFailed(outcomes []waveOutcome) {
+func (st *runState) markFailed(outcomes ...waveOutcome) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for _, o := range outcomes {
