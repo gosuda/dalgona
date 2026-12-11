@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/app"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
@@ -112,5 +113,43 @@ func requireNativeSurfaces(t *testing.T, peer *rpc.Conn) {
 	err := peer.Call(t.Context(), rpc.MethodMailStatus, rpc.DalgonaMailStatusParams{ThreadID: "t1"}, nil)
 	if data, ok := rpc.ErrorDataOf(err); !ok || data.Kind != rpc.ErrorNotFound {
 		t.Fatalf("mail/status for missing thread = %v, want not_found", err)
+	}
+}
+
+func TestNativeRegisterSharesHostQuotaFetcher(t *testing.T) {
+	home, userHome := t.TempDir(), t.TempDir()
+	t.Setenv("DALGONA_HOME", home)
+	t.Setenv("HOME", userHome)
+	t.Setenv("USERPROFILE", userHome)
+	batteries := &battery.Daemon{}
+	host, closeHost, err := app.NewHost(t.Context(), app.Options{
+		Product:   config.ProductDalgona,
+		Logger:    slog.New(slog.DiscardHandler),
+		Batteries: batteries.Load,
+	})
+	if err != nil {
+		t.Fatalf("app host: %v", err)
+	}
+	t.Cleanup(func() { _ = closeHost() })
+	native := NewNative(NativeOptions{
+		Home:           home,
+		Batteries:      batteries,
+		Logger:         slog.New(slog.DiscardHandler),
+		LoopbackAuth:   true,
+		HomeOverridden: true,
+	})
+	var opts rpcserver.ServeOptions
+	native.Register(host, &opts)
+	if host.Quotas() == nil {
+		t.Fatal("host.Quotas() = nil")
+	}
+	if opts.Quotas != host.Quotas() {
+		t.Fatalf("native registered separate QuotaFetcher %p, want shared host.Quotas() %p", opts.Quotas, host.Quotas())
+	}
+	custom := auth.NewQuotaFetcher(auth.QuotaOptions{Store: host.Auth()})
+	customOpts := rpcserver.ServeOptions{Quotas: custom}
+	native.Register(host, &customOpts)
+	if customOpts.Quotas != custom {
+		t.Fatalf("native overwrote explicit opts.Quotas %p with %p", custom, customOpts.Quotas)
 	}
 }
