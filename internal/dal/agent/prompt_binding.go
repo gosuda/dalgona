@@ -11,6 +11,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 )
 
+const maxMemoryInjectionTokens = 15000
+
 func (a *actor) establishBase(ctx context.Context) error {
 	if a.state.CurrentBaseGeneration != 0 {
 		return nil
@@ -67,7 +69,7 @@ func (a *actor) applyMemoryContent(ctx context.Context, raw string) {
 	}
 	content = strings.TrimSpace(content)
 	suffix := prompt.MemorySuffix(content)
-	if !utf8.ValidString(content) || len(suffix) > event.MaxMemoryBytes || (len(suffix)+3)/4 > 15000 {
+	if !utf8.ValidString(content) || len(suffix) > event.MaxMemoryBytes || (len(suffix)+3)/4 > maxMemoryInjectionTokens {
 		a.memoryNotice("memory: source exceeds injection bounds")
 		return
 	}

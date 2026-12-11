@@ -124,7 +124,7 @@ func gateShellArgv(cmd string) []string {
 
 func gateFailureFeedback(cmd string, exitCode, attempt int, output string) string {
 	return fmt.Sprintf(
-		"<verification-gate attempt=%q max=%q exit=%q command=%q>\n%s\n</verification-gate>\nThe pre-completion verification gate failed. Fix the failure before completing the turn.",
-		fmt.Sprint(attempt), fmt.Sprint(maxGateAttempts), fmt.Sprint(exitCode), cmd, output,
+		"<verification-gate attempt=\"%d\" max=\"%d\" exit=\"%d\" command=%q>\n%s\n</verification-gate>\nThe pre-completion verification gate failed. Fix the failure before completing the turn.",
+		attempt, maxGateAttempts, exitCode, cmd, output,
 	)
 }

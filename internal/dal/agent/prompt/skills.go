@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -55,7 +54,6 @@ func scanSkillRoot(root string, seen map[string]struct{}, limit int) ([]Skill, e
 	if err != nil || len(entries) == 0 {
 		return nil, err
 	}
-	slices.SortFunc(entries, func(a, b os.DirEntry) int { return cmp.Compare(a.Name(), b.Name()) })
 	out := make([]Skill, 0, min(len(entries), limit))
 	for _, entry := range entries {
 		if len(out) >= limit {

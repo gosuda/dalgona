@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"unicode/utf8"
 )
 
 const (
@@ -208,11 +207,7 @@ func readCapped(path string, limit int) (string, bool) {
 }
 
 func truncateInstruction(data []byte, limit int) string {
-	end := limit
-	for end > 0 && !utf8.RuneStart(data[end]) {
-		end--
-	}
-	text := string(data[:end])
+	text := truncateUTF8Bytes(data, limit)
 	if !strings.HasSuffix(text, "\n") {
 		text += "\n"
 	}

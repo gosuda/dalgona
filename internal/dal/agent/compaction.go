@@ -94,10 +94,6 @@ func entryFor(item event.Seqd, size int) compactEntry {
 
 func scopeIDs(item event.Event) (string, string) {
 	switch value := item.(type) {
-	case event.ToolStarted:
-		return value.CallID, ""
-	case event.ToolCompleted:
-		return value.CallID, ""
 	case event.ScriptStarted:
 		return "", value.RunID
 	case event.ScriptEffect:

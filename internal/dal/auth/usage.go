@@ -236,7 +236,7 @@ func (f *QuotaFetcher) targetsFromStore(ctx context.Context) []quotaTarget {
 	if f.store != nil {
 		for _, entry := range f.store.Entries() {
 			id := strings.ToLower(strings.TrimSpace(entry.ID))
-			if !hasQuotaAdapter(id) {
+			if _, ok := quotaAdapters[id]; !ok {
 				continue
 			}
 			seen[id] = true
@@ -333,7 +333,7 @@ func waitQuotaCall(ctx context.Context, call *quotaCall, provider, account strin
 
 func (f *QuotaFetcher) fetchUncached(ctx context.Context, provider, account string, cred Credential) QuotaSnapshot {
 	now := f.now()
-	adapter, ok := quotaAdapterFor(provider)
+	adapter, ok := quotaAdapters[provider]
 	if !ok {
 		return unavailableSnapshot(provider, account, now)
 	}
@@ -405,9 +405,6 @@ func adapterBody(adapter quotaAdapter, cred Credential) ([]byte, error) {
 }
 
 var quotaAuthAppliers = map[string]func(*http.Request, Credential, string){
-	"bearer": func(req *http.Request, _ Credential, secret string) {
-		req.Header.Set("Authorization", "Bearer "+secret)
-	},
 	"token": func(req *http.Request, _ Credential, secret string) {
 		req.Header.Set("Authorization", "token "+secret)
 	},
@@ -426,9 +423,6 @@ var quotaAuthAppliers = map[string]func(*http.Request, Credential, string){
 		if acct := cmp.Or(cred.AccountID, cred.Account); acct != "" {
 			req.Header.Set("chatgpt-account-id", acct)
 		}
-	},
-	"muse": func(req *http.Request, _ Credential, secret string) {
-		req.Header.Set("Authorization", "Bearer "+secret)
 	},
 	"devin": func(*http.Request, Credential, string) {},
 }

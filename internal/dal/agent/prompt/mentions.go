@@ -2,12 +2,10 @@ package prompt
 
 import (
 	"bytes"
-	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -156,8 +154,8 @@ type treeWalker struct {
 }
 
 func loadDirectoryMention(root, token string) (Mention, bool) {
-	resolved, ok := workspaceDirectory(root, token)
-	if !ok {
+	resolved, info, ok := statWorkspaceEntry(root, token)
+	if !ok || !info.IsDir() {
 		return Mention{}, false
 	}
 	walker := &treeWalker{root: root}
@@ -175,9 +173,6 @@ func (w *treeWalker) walk(dir, prefix string, depth int) bool {
 	if err != nil {
 		return false
 	}
-	slices.SortFunc(entries, func(a, b os.DirEntry) int {
-		return cmp.Compare(a.Name(), b.Name())
-	})
 	for _, entry := range entries {
 		if w.visit(dir, prefix, depth, entry) {
 			return true
@@ -233,34 +228,23 @@ func containedWorkspaceEntry(root, candidate string) (string, bool) {
 	return resolved, true
 }
 
-func workspaceDirectory(root, path string) (string, bool) {
+func statWorkspaceEntry(root, path string) (string, os.FileInfo, bool) {
 	candidate := path
 	if !filepath.IsAbs(candidate) {
 		candidate = filepath.Join(root, candidate)
 	}
 	resolved, ok := containedWorkspaceEntry(root, candidate)
 	if !ok {
-		return "", false
+		return "", nil, false
 	}
 	info, err := os.Stat(resolved)
-	if err != nil || !info.IsDir() {
-		return "", false
+	if err != nil {
+		return "", nil, false
 	}
-	return resolved, true
+	return resolved, info, true
 }
 
 func regularWorkspaceFile(root, path string) (string, bool) {
-	candidate := path
-	if !filepath.IsAbs(candidate) {
-		candidate = filepath.Join(root, candidate)
-	}
-	resolved, ok := containedWorkspaceEntry(root, candidate)
-	if !ok {
-		return "", false
-	}
-	info, err := os.Stat(resolved)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false
-	}
-	return resolved, true
+	resolved, info, ok := statWorkspaceEntry(root, path)
+	return resolved, ok && info.Mode().IsRegular()
 }

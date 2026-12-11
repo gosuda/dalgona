@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
@@ -267,7 +268,7 @@ func resolveUndoPath(cwd, target string) (string, error) {
 		return filepath.Clean(target), nil
 	}
 	clean := filepath.Clean(filepath.FromSlash(target))
-	if clean == ".." || filepath.IsAbs(clean) || (len(clean) >= 3 && clean[:3] == ".."+string(filepath.Separator)) {
+	if clean == ".." || filepath.IsAbs(clean) || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
 		return "", fmt.Errorf("%w: %s", ErrUndoUnsafePath, target)
 	}
 	return filepath.Join(cwd, clean), nil

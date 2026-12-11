@@ -281,8 +281,7 @@ func (j *jobTable) remove(id string) {
 	j.mu.Unlock()
 }
 
-func (j *jobTable) snapshotSorted() []*bgJob {
-	j.mu.Lock()
+func (j *jobTable) allLocked() []*bgJob {
 	list := make([]*bgJob, 0, len(j.active)+len(j.expired))
 	for _, job := range j.active {
 		list = append(list, job)
@@ -290,6 +289,12 @@ func (j *jobTable) snapshotSorted() []*bgJob {
 	for _, job := range j.expired {
 		list = append(list, job)
 	}
+	return list
+}
+
+func (j *jobTable) snapshotSorted() []*bgJob {
+	j.mu.Lock()
+	list := j.allLocked()
 	j.mu.Unlock()
 	slices.SortFunc(list, func(a, b *bgJob) int { return cmp.Compare(a.id, b.id) })
 	return list
@@ -297,13 +302,7 @@ func (j *jobTable) snapshotSorted() []*bgJob {
 
 func (j *jobTable) drainAll() []*bgJob {
 	j.mu.Lock()
-	list := make([]*bgJob, 0, len(j.active)+len(j.expired))
-	for _, job := range j.active {
-		list = append(list, job)
-	}
-	for _, job := range j.expired {
-		list = append(list, job)
-	}
+	list := j.allLocked()
 	clear(j.active)
 	clear(j.expired)
 	j.expiredOrder = nil
