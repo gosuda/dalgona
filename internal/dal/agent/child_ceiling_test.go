@@ -164,6 +164,41 @@ func TestParentToolCeilingPassesEveryToolButAskAndTask(t *testing.T) {
 	}
 }
 
+func TestParentToolCeilingExemptsPostButStripsTask(t *testing.T) {
+	t.Parallel()
+	tools := []tool.Tool{
+		stubTool{name: "read", class: tool.ClassRead},
+		stubTool{name: "post", class: tool.ClassAgent},
+		stubTool{name: "delegate", class: tool.ClassAgent},
+	}
+	probe := calls(
+		call{id: "cp", name: "post", args: `{}`},
+		call{id: "cd", name: "delegate", args: `{}`},
+		call{id: "ct", name: "task", args: `{"prompt":"nested"}`},
+	)
+	got := runUnderCeiling(t, tools, tools, probe)
+	want := []string{"post", "read", "yield"}
+	if !slices.Equal(got.recorded, want) {
+		t.Fatalf("child.spawned tools = %v, want %v", got.recorded, want)
+	}
+	if offered := sortedCopy(got.offered); !slices.Equal(offered, want) {
+		t.Fatalf("child model tool list = %v, want %v", offered, want)
+	}
+	for _, withheld := range []string{"task", "delegate"} {
+		if slices.Contains(got.offered, withheld) {
+			t.Fatalf("child model tool list %v offers %s", got.offered, withheld)
+		}
+	}
+	if out := got.outputs["cp"]; !strings.Contains(out, "post ran") {
+		t.Fatalf("post tool call returned %q, want post ran", out)
+	}
+	for _, id := range []string{"cd", "ct"} {
+		if out := got.outputs[id]; !strings.Contains(out, "not found") {
+			t.Fatalf("stripped agent tool %s returned %q, want not found", id, out)
+		}
+	}
+}
+
 func TestChildToolCeilingRecovery(t *testing.T) {
 	t.Parallel()
 	crashed := newHarness(t)

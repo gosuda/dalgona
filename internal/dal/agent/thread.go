@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -147,11 +148,15 @@ func (h *Host) openThreadLocked(ctx context.Context, loaded loadedSession, overr
 }
 
 func (h *Host) openLocked(ctx context.Context, loaded loadedSession, overrides Overrides, release func() error) (*Thread, error) {
+	gateCmd := ""
+	if !loaded.created.ReadOnly {
+		gateCmd = strings.TrimSpace(h.cfg.GateCommand)
+	}
 	t := &Thread{
 		host: h, id: loaded.created.ID, created: loaded.created, snapshots: snapshot.New(), openGeneration: uint64(len(loaded.records)),
 		inbox: make(chan func(*actor)), closing: make(chan struct{}), quit: make(chan struct{}), stopped: make(chan struct{}), closed: make(chan struct{}),
 		ext: baseExtension{}, release: release,
-		gateCommand: h.cfg.GateCommand,
+		gateCommand: gateCmd,
 		output:      outputRelay{ch: make(chan Update, outputBuffer)},
 	}
 	if err := t.prepare(ctx, loaded, overrides); err != nil {
