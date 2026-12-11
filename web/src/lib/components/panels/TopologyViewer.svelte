@@ -11,6 +11,7 @@ import {
 	renderDiagram,
 	zoomDiagramAt,
 } from "#lib/diagrams.ts";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import type { TopologyReadResult } from "#lib/types.ts";
 
@@ -36,12 +37,10 @@ const showGraph = $derived(
 	!narrowViewport.current && !preferTree && !d2Failed && svg !== "",
 );
 const zoomPercent = $derived(Math.round(transform.scale * 100));
-
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
+let loadSeq = 0;
 
 async function loadTopology(): Promise<void> {
+	const seq = ++loadSeq;
 	loading = true;
 	error = "";
 	d2Failed = false;
@@ -49,55 +48,31 @@ async function loadTopology(): Promise<void> {
 	transform = IDENTITY_DIAGRAM_TRANSFORM;
 	try {
 		const next = await session.readTopology();
+		if (seq !== loadSeq) return;
 		data = next;
 		if (next.d2Source.trim() !== "") {
 			try {
-				svg = await renderDiagram("d2", next.d2Source);
+				const rendered = await renderDiagram("d2", next.d2Source);
+				if (seq === loadSeq) svg = rendered;
 			} catch {
-				d2Failed = true;
+				if (seq === loadSeq) d2Failed = true;
 			}
 		}
 	} catch (failure) {
-		data = null;
-		error = message(failure);
+		if (seq === loadSeq) {
+			data = null;
+			error = errorMessage(failure);
+		}
 	} finally {
-		loading = false;
+		if (seq === loadSeq) loading = false;
 	}
 }
 
 $effect(() => {
 	if (!open) return;
-	let cancelled = false;
-	loading = true;
-	error = "";
-	d2Failed = false;
-	svg = "";
-	transform = IDENTITY_DIAGRAM_TRANSFORM;
-	session
-		.readTopology()
-		.then(async (next) => {
-			if (cancelled) return;
-			data = next;
-			if (next.d2Source.trim() !== "") {
-				try {
-					const rendered = await renderDiagram("d2", next.d2Source);
-					if (!cancelled) svg = rendered;
-				} catch {
-					if (!cancelled) d2Failed = true;
-				}
-			}
-		})
-		.catch((failure: unknown) => {
-			if (!cancelled) {
-				data = null;
-				error = message(failure);
-			}
-		})
-		.finally(() => {
-			if (!cancelled) loading = false;
-		});
+	void loadTopology();
 	return () => {
-		cancelled = true;
+		loadSeq += 1;
 	};
 });
 

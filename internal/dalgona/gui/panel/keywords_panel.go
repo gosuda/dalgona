@@ -67,7 +67,7 @@ func (k *keywordsPanel) release(out *[]state.Intent) {
 }
 
 func (k *keywordsPanel) textInputFocused(gtx layout.Context) bool {
-	return k.sampleField.editor != nil && gtx.Focused(k.sampleField.editor.Tag())
+	return k.sampleField.focused(gtx)
 }
 
 func (k *keywordsPanel) load(s *scene) {

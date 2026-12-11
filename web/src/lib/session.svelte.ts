@@ -1049,13 +1049,8 @@ export class Session {
 	}
 
 	runLocalShell(command: string): Promise<void> | null {
-		const threadId = this.activeThreadId;
-		const cwd = this.threads.find((thread) => thread.id === threadId)?.cwd;
-		if (threadId === null || !cwd) {
-			this.notify("info", "Open a thread before running a shell command");
-			return null;
-		}
-		return this.execShell(threadId, cwd, command).then(() => undefined);
+		const pending = this.runShell(command);
+		return pending === null ? null : pending.then(() => undefined);
 	}
 
 	async steerMessage(

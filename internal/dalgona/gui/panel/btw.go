@@ -40,7 +40,7 @@ func (b *btwPanel) release(out *[]state.Intent) {
 }
 
 func (b *btwPanel) textInputFocused(gtx layout.Context) bool {
-	return b.question.editor != nil && gtx.Focused(b.question.editor.Tag())
+	return b.question.focused(gtx)
 }
 
 func (b *btwPanel) ask(s *scene) {

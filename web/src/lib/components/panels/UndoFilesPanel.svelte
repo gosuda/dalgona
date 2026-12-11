@@ -1,5 +1,7 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
+import { countLabel } from "#lib/labels.ts";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import type { UndoFilesResult } from "#lib/types.ts";
 
@@ -14,10 +16,6 @@ let loading = $state(false);
 let applying = $state(false);
 let error = $state("");
 
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
-
 $effect(() => {
 	if (!open) return;
 	let cancelled = false;
@@ -30,7 +28,7 @@ $effect(() => {
 			if (!cancelled) preview = result;
 		})
 		.catch((failure: unknown) => {
-			if (!cancelled) error = message(failure);
+			if (!cancelled) error = errorMessage(failure);
 		})
 		.finally(() => {
 			if (!cancelled) loading = false;
@@ -48,11 +46,11 @@ async function confirmRestore(): Promise<void> {
 		const restored = await session.undoFiles(false);
 		session.notify(
 			"info",
-			`Restored ${restored.files.length} ${restored.files.length === 1 ? "file" : "files"}`,
+			`Restored ${countLabel(restored.files.length, "file", "files")}`,
 		);
 		session.closePanel();
 	} catch (failure) {
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
 		applying = false;
 	}

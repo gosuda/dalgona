@@ -49,7 +49,7 @@ func (b *bugPanel) release(out *[]state.Intent) {
 }
 
 func (b *bugPanel) textInputFocused(gtx layout.Context) bool {
-	return b.note.editor != nil && gtx.Focused(b.note.editor.Tag())
+	return b.note.focused(gtx)
 }
 
 func (b *bugPanel) runBundle(s *scene, submit bool) {

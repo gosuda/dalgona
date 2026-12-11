@@ -1,31 +1,5 @@
 import DOMPurify from "dompurify";
-import {
-	appendVelocitySample,
-	clampWithRubberband,
-	DECELERATION_RATE,
-	projectVelocity,
-	RUBBERBAND_CONSTANT,
-	releaseVelocity,
-	rubberband,
-	type SpringState,
-	stepSpring,
-	type Velocity2D,
-	type VelocitySample,
-} from "./fluid";
-
-export {
-	appendVelocitySample,
-	clampWithRubberband,
-	DECELERATION_RATE,
-	projectVelocity,
-	RUBBERBAND_CONSTANT,
-	releaseVelocity,
-	rubberband,
-	type SpringState,
-	stepSpring,
-	type Velocity2D,
-	type VelocitySample,
-};
+import { clampWithRubberband, projectVelocity, type Velocity2D } from "./fluid";
 
 const diagramLangs: Set<string> = new Set(["mermaid", "d2", "nomnoml", "svg"]);
 

@@ -289,5 +289,5 @@ func TestChangesPanelForwardsLiveASTSummaryAndSignatureLabel(t *testing.T) {
 	h.snap.Threads = []*state.ThreadView{tv}
 	h.thread = threadA
 	h.open(shell.Route{Panel: "changes", Thread: threadA})
-	h.want("internal/a.go", "AST · go · signature changed Parse · 1 calls")
+	h.want("internal/a.go", "AST · go · signature changed Parse · 1 call")
 }

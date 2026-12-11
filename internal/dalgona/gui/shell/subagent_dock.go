@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"image"
 	"image/color"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	giofont "gioui.org/font"
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
@@ -153,34 +155,49 @@ func (d *subagentDock) layoutRow(gtx layout.Context, s *Shell, p theme.Palette, 
 		children = append(children,
 			layout.Rigid(layout.Spacer{Width: logical(theme.Space2)}.Layout),
 			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return d.layoutBadge(gtx, s, p, &d.chipClicks[idx], badge)
+				return d.layoutChip(gtx, s, p, &d.chipClicks[idx], subagentChip{
+					id:    access.Path("subagent", badge.key.Thread),
+					label: badge.title + " · " + wordText[badge.word],
+					face:  platform.ProseFace,
+					color: subagentWordColor(p, badge.word),
+				})
 			}),
 		)
 	}
 	children = append(children,
 		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return layout.Dimensions{} }),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return d.layoutOpenAgents(gtx, s, p)
+			return d.layoutChip(gtx, s, p, &d.openBtn, subagentChip{
+				id:    "subagent-open-topology",
+				label: "Agents",
+				face:  platform.TitleFace,
+				color: p.AccentText,
+			})
 		}),
 	)
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
-func (d *subagentDock) layoutBadge(gtx layout.Context, s *Shell, p theme.Palette, click *widget.Clickable, b subagentBadge) layout.Dimensions {
-	label := b.title + " · " + wordText[b.word]
+type subagentChip struct {
+	id    string
+	label string
+	face  giofont.Typeface
+	color color.NRGBA
+}
+
+func (d *subagentDock) layoutChip(gtx layout.Context, s *Shell, p theme.Palette, click *widget.Clickable, chip subagentChip) layout.Dimensions {
 	radius := chrome.Dp(gtx, theme.RadiusTag)
 	s.focus.drawn(gtx, click)
 	return chrome.Clickable(gtx, click, p.Text, radius, func(gtx layout.Context) layout.Dimensions {
 		semantic.Button.Add(gtx.Ops)
-		semantic.LabelOp(label).Add(gtx.Ops)
+		semantic.LabelOp(chip.label).Add(gtx.Ops)
 		st := chrome.TextStyle{
-			Face: platform.ProseFace, Weight: theme.WeightControl, Size: theme.SizeCaption,
-			Leading: theme.LeadingTight, Tracking: theme.TrackingCaption, Color: subagentWordColor(p, b.word), MaxLines: 1,
+			Face: chip.face, Weight: theme.WeightControl, Size: theme.SizeCaption,
+			Leading: theme.LeadingTight, Tracking: theme.TrackingCaption, Color: chip.color, MaxLines: 1,
 		}
-		padX := chrome.Dp(gtx, theme.Space2)
-		padY := chrome.Dp(gtx, theme.Space1)
+		padX, padY := chrome.Dp(gtx, theme.Space2), chrome.Dp(gtx, theme.Space1)
 		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-			return chrome.PaintText(gtx, s.shaper, st, label)
+			return chrome.PaintText(gtx, s.shaper, st, chip.label)
 		})
 		size := image.Pt(dims.Size.X+2*padX, dims.Size.Y+2*padY)
 		box := image.Rectangle{Max: size}
@@ -190,37 +207,8 @@ func (d *subagentDock) layoutBadge(gtx layout.Context, s *Shell, p theme.Palette
 		chrome.Cursor(gtx, box, pointer.CursorPointer)
 		chrome.Place(gtx, image.Pt(padX, padY), call)
 		access.Add(gtx, box, platform.SemanticNode{
-			ID: platform.NodeID(access.Path("subagent", b.key.Thread)), Role: platform.RoleButton, Name: label, Action: "open",
+			ID: platform.NodeID(chip.id), Role: platform.RoleButton, Name: chip.label, Action: "open",
 		}, access.Actions{Click: click})
-		return layout.Dimensions{Size: size}
-	})
-}
-
-func (d *subagentDock) layoutOpenAgents(gtx layout.Context, s *Shell, p theme.Palette) layout.Dimensions {
-	const label = "Agents"
-	radius := chrome.Dp(gtx, theme.RadiusTag)
-	s.focus.drawn(gtx, &d.openBtn)
-	return chrome.Clickable(gtx, &d.openBtn, p.Text, radius, func(gtx layout.Context) layout.Dimensions {
-		semantic.Button.Add(gtx.Ops)
-		semantic.LabelOp(label).Add(gtx.Ops)
-		st := chrome.TextStyle{
-			Face: platform.TitleFace, Weight: theme.WeightControl, Size: theme.SizeCaption,
-			Leading: theme.LeadingTight, Tracking: theme.TrackingCaption, Color: p.AccentText, MaxLines: 1,
-		}
-		padX, padY := chrome.Dp(gtx, theme.Space2), chrome.Dp(gtx, theme.Space1)
-		call, dims := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
-			return chrome.PaintText(gtx, s.shaper, st, label)
-		})
-		size := image.Pt(dims.Size.X+2*padX, dims.Size.Y+2*padY)
-		box := image.Rectangle{Max: size}
-		if d.openBtn.Hovered() {
-			chrome.RowHover(gtx, p, box, radius, false)
-		}
-		chrome.Cursor(gtx, box, pointer.CursorPointer)
-		chrome.Place(gtx, image.Pt(padX, padY), call)
-		access.Add(gtx, box, platform.SemanticNode{
-			ID: platform.NodeID("subagent-open-topology"), Role: platform.RoleButton, Name: label, Action: "open",
-		}, access.Actions{Click: &d.openBtn})
 		return layout.Dimensions{Size: size}
 	})
 }
@@ -317,14 +305,7 @@ func subagentStatusWord(status rpc.ThreadStatus) Word {
 }
 
 func compareSubagentBadges(a, b subagentBadge) int {
-	pa, pb := subagentPriority(a.word), subagentPriority(b.word)
-	if pa < pb {
-		return -1
-	}
-	if pa > pb {
-		return 1
-	}
-	return 0
+	return cmp.Compare(subagentPriority(a.word), subagentPriority(b.word))
 }
 
 func subagentPriority(w Word) int {

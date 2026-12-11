@@ -35,7 +35,6 @@ type agentsPanel struct {
 	readErr    string
 	compileErr string
 	cacheKey   string
-	compiled   *figure.List
 	viewer     figure.TopologyViewer
 	zoomInBtn  Button
 	zoomOutBtn Button
@@ -81,7 +80,7 @@ func (a *agentsPanel) ensureCompiled(s *scene) {
 	}
 	d2 := figure.TopologyD2(a.data)
 	if d2 == "" {
-		a.compiled, a.compileErr = nil, ""
+		a.compileErr = ""
 		a.viewer.Set("", nil, s.env.Shaper, topologyFaces())
 		return
 	}
@@ -94,11 +93,11 @@ func (a *agentsPanel) ensureCompiled(s *scene) {
 	defer cancel()
 	list, err := figure.CompileTopologyD2(ctx, d2, figurePalette(s.env.Theme.Palette()))
 	if err != nil {
-		a.compiled, a.compileErr = nil, err.Error()
+		a.compileErr = err.Error()
 		a.viewer.Set("", nil, s.env.Shaper, topologyFaces())
 		return
 	}
-	a.compiled, a.compileErr = list, ""
+	a.compileErr = ""
 	a.viewer.Set(key, list, s.env.Shaper, topologyFaces())
 }
 

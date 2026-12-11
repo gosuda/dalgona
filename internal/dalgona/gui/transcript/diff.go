@@ -322,11 +322,8 @@ func formatASTSummaryHeader(s *rpc.ASTDiffSummary) string {
 }
 
 func astSymbolChangeLabel(change string) string {
-	switch change {
-	case "signature":
+	if change == "signature" {
 		return "signature changed"
-	case "added", "removed":
-		return change
 	}
 	return change
 }
