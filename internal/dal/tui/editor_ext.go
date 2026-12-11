@@ -217,37 +217,85 @@ func (m *model) cyclePromptMode() tea.Cmd {
 	return m.cycleApprovalMode()
 }
 
+type modeCycleState struct {
+	kind          string
+	threadID      string
+	priorApproval string
+	priorSandbox  string
+	priorEffort   string
+	nextApproval  string
+	nextSandbox   string
+	nextEffort    string
+}
+
+func (m *model) captureModeCycle(kind string) modeCycleState {
+	return modeCycleState{
+		kind:          kind,
+		threadID:      m.thread.id,
+		priorApproval: m.thread.approvalMode,
+		priorSandbox:  m.thread.sandbox,
+		priorEffort:   m.thread.effort,
+	}
+}
+
 func (m *model) cyclePromptEffort(levels []string) tea.Cmd {
+	state := m.captureModeCycle("effort")
 	idx := slices.Index(levels, m.thread.effort)
 	next := levels[(idx+1)%len(levels)]
 	m.thread.effort = next
+	state.nextEffort = next
 	m.noticef("effort set to %s", next)
 	if m.conn.client == nil {
 		return nil
 	}
 	params := rpc.ConfigValueWriteParams{KeyPath: "model_reasoning_effort", MergeStrategy: "replace", Value: next}
-	return m.call("modeCycle", "config/value/write", params, nil, "effort:"+next)
+	return m.callState("modeCycle", "config/value/write", params, state, "effort:"+next)
 }
 
 func (m *model) cycleApprovalMode() tea.Cmd {
+	state := m.captureModeCycle("approval")
 	idx := slices.Index(approvalCycleOrder, m.thread.approvalMode)
 	next := approvalCycleOrder[(idx+1)%len(approvalCycleOrder)]
-	m.thread.approvalMode = next
+	sandbox := "workspace-write"
 	if next == "yolo" {
-		m.thread.sandbox = "off"
-	} else {
-		m.thread.sandbox = "workspace-write"
+		sandbox = "off"
 	}
+	m.thread.approvalMode = next
+	m.thread.sandbox = sandbox
+	state.nextApproval = next
+	state.nextSandbox = sandbox
 	m.noticef("mode set to %s", next)
 	if m.conn.client == nil {
 		return nil
 	}
-	params := rpc.ConfigValueWriteParams{KeyPath: "approval_policy", MergeStrategy: "replace", Value: approvalPolicy(next)}
-	return m.call("modeCycle", "config/value/write", params, nil, "mode:"+next)
+	params := settingsBatch{Edits: []settingEdit{
+		{KeyPath: "approval_policy", Value: approvalPolicy(next), MergeStrategy: "replace"},
+		{KeyPath: "sandbox_mode", Value: sandboxPolicy(sandbox), MergeStrategy: "replace"},
+	}}
+	return m.callState("modeCycle", "config/batchWrite", params, state, "mode:"+next)
 }
 
 func (m *model) applyModeCycleResult(msg resultMsg) {
+	state, hasState := msg.value.(modeCycleState)
 	if msg.err != nil {
+		if hasState && m.thread.id == state.threadID {
+			m.rollbackModeCycle(state)
+		}
 		m.errorf("mode change failed: %v", msg.err)
+		return
+	}
+	if hasState && state.kind == "approval" && (m.thread.id != state.threadID || m.thread.approvalMode == state.nextApproval) {
+		m.setPref("approval", state.nextApproval)
+	}
+}
+
+func (m *model) rollbackModeCycle(state modeCycleState) {
+	if state.kind == "effort" && m.thread.effort == state.nextEffort {
+		m.thread.effort = state.priorEffort
+		return
+	}
+	if state.kind == "approval" && m.thread.approvalMode == state.nextApproval && m.thread.sandbox == state.nextSandbox {
+		m.thread.approvalMode = state.priorApproval
+		m.thread.sandbox = state.priorSandbox
 	}
 }

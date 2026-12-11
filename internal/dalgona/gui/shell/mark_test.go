@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"encoding/json/jsontext"
 	"image"
 	"os"
 	"runtime"
@@ -64,11 +65,37 @@ func TestMarkDescribesTheCandyUnlessDecorative(t *testing.T) {
 	}
 }
 
+func passedCommandItem() state.ItemView {
+	return state.ItemView{
+		Header: rpc.ItemHeader{
+			Type: rpc.KindCommand,
+			Metadata: map[string]jsontext.Value{
+				"status":   jsontext.Value(`"completed"`),
+				"exitCode": jsontext.Value(`0`),
+			},
+		},
+	}
+}
+
+func failedCommandItem() state.ItemView {
+	return state.ItemView{
+		Header: rpc.ItemHeader{
+			Type: rpc.KindCommand,
+			Metadata: map[string]jsontext.Value{
+				"status":   jsontext.Value(`"failed"`),
+				"exitCode": jsontext.Value(`1`),
+			},
+		},
+	}
+}
+
 func TestCandyStatusStateMachineTransitions(t *testing.T) {
 	if markBandSize < markSmallBelow {
 		t.Fatalf("markBandSize = %d, want >= %d", markBandSize, markSmallBelow)
 	}
 	high := 850
+	roundUp := 846
+	roundDown := 844
 	low := 400
 	cases := []struct {
 		name      string
@@ -79,10 +106,43 @@ func TestCandyStatusStateMachineTransitions(t *testing.T) {
 		{name: "nil thread", tv: nil, wantState: CandyIntact, wantWord: candyWordReady},
 		{name: "empty thread", tv: &state.ThreadView{}, wantState: CandyIntact, wantWord: candyWordReady},
 		{
+			name: "plain completed turn without verification stays ready",
+			tv: &state.ThreadView{
+				Turns: []state.TurnView{{ID: "t1", Status: rpc.StatusCompleted}},
+			},
+			wantState: CandyIntact,
+			wantWord:  candyWordReady,
+		},
+		{
+			name: "context below 85 percent rounded stays intact",
+			tv: &state.ThreadView{
+				Usage: &rpc.ThreadTokenUsage{ModelContextWindow: 1000, EstimatedContextTokens: &roundDown},
+			},
+			wantState: CandyIntact,
+			wantWord:  candyWordReady,
+		},
+		{
+			name: "context rounding to 85 percent cracks",
+			tv: &state.ThreadView{
+				Usage: &rpc.ThreadTokenUsage{ModelContextWindow: 1000, EstimatedContextTokens: &roundUp},
+			},
+			wantState: CandyHairlineCrack,
+			wantWord:  candyWordHighContext,
+		},
+		{
 			name: "context at 85 percent cracks",
 			tv: &state.ThreadView{
 				Usage: &rpc.ThreadTokenUsage{ModelContextWindow: 1000, EstimatedContextTokens: &high},
-				Turns: []state.TurnView{{ID: "t1", Status: "completed"}},
+				Turns: []state.TurnView{{ID: "t1", Status: rpc.StatusCompleted, Items: []state.ItemView{passedCommandItem()}}},
+			},
+			wantState: CandyHairlineCrack,
+			wantWord:  candyWordHighContext,
+		},
+		{
+			name: "high context takes precedence over failure streak",
+			tv: &state.ThreadView{
+				Usage: &rpc.ThreadTokenUsage{ModelContextWindow: 1000, EstimatedContextTokens: &high},
+				Turns: []state.TurnView{{ID: "t1", Status: rpc.StatusFailed}, {ID: "t2", Status: rpc.StatusFailed}, {ID: "t3", Status: rpc.StatusFailed}},
 			},
 			wantState: CandyHairlineCrack,
 			wantWord:  candyWordHighContext,
@@ -91,15 +151,39 @@ func TestCandyStatusStateMachineTransitions(t *testing.T) {
 			name: "compacted context heals to verified",
 			tv: &state.ThreadView{
 				Usage: &rpc.ThreadTokenUsage{ModelContextWindow: 1000, EstimatedContextTokens: &low},
-				Turns: []state.TurnView{{ID: "t1", Status: "completed"}},
+				Turns: []state.TurnView{{ID: "t1", Status: rpc.StatusCompleted, Items: []state.ItemView{passedCommandItem()}}},
 			},
 			wantState: CandyStampedClean,
 			wantWord:  candyWordVerified,
 		},
 		{
+			name: "clean turn review marks verified",
+			tv: &state.ThreadView{
+				Turns: []state.TurnView{{ID: "t1", Status: rpc.StatusCompleted, Review: &state.Review{Verdict: "clean"}}},
+			},
+			wantState: CandyStampedClean,
+			wantWord:  candyWordVerified,
+		},
+		{
+			name: "clean item review marks verified",
+			tv: &state.ThreadView{
+				Turns: []state.TurnView{{ID: "t1", Status: rpc.StatusCompleted, Items: []state.ItemView{{Review: &state.Review{Verdict: "clean"}}}}},
+			},
+			wantState: CandyStampedClean,
+			wantWord:  candyWordVerified,
+		},
+		{
+			name: "command passed and failed in same turn is not verified",
+			tv: &state.ThreadView{
+				Turns: []state.TurnView{{ID: "t1", Status: rpc.StatusCompleted, Items: []state.ItemView{passedCommandItem(), failedCommandItem()}}},
+			},
+			wantState: CandyIntact,
+			wantWord:  candyWordReady,
+		},
+		{
 			name: "two failures stay intact",
 			tv: &state.ThreadView{
-				Turns: []state.TurnView{{ID: "t1", Status: "failed"}, {ID: "t2", Status: "failed"}},
+				Turns: []state.TurnView{{ID: "t1", Status: rpc.StatusFailed}, {ID: "t2", Status: rpc.StatusFailed}},
 			},
 			wantState: CandyIntact,
 			wantWord:  candyWordReady,
@@ -107,27 +191,53 @@ func TestCandyStatusStateMachineTransitions(t *testing.T) {
 		{
 			name: "three consecutive failures crack",
 			tv: &state.ThreadView{
-				Turns: []state.TurnView{{ID: "t1", Status: "failed"}, {ID: "t2", Status: "failed"}, {ID: "t3", Status: "failed"}},
+				Turns: []state.TurnView{{ID: "t1", Status: rpc.StatusFailed}, {ID: "t2", Status: rpc.StatusFailed}, {ID: "t3", Status: rpc.StatusFailed}},
 			},
 			wantState: CandyHairlineCrack,
 			wantWord:  "Stuck · 3 fails",
 		},
 		{
+			name: "three failed command turns separated by interrupted crack",
+			tv: &state.ThreadView{
+				Turns: []state.TurnView{
+					{ID: "t1", Status: rpc.StatusCompleted, Items: []state.ItemView{failedCommandItem()}},
+					{ID: "t2", Status: "interrupted"},
+					{ID: "t3", Status: rpc.StatusCompleted, Review: &state.Review{Verdict: "flagged"}},
+					{ID: "t4", Status: rpc.StatusCompleted, Items: []state.ItemView{failedCommandItem()}},
+				},
+			},
+			wantState: CandyHairlineCrack,
+			wantWord:  "Stuck · 3 fails",
+		},
+		{
+			name: "compaction resets failure streak and stays intact",
+			tv: &state.ThreadView{
+				Turns: []state.TurnView{
+					{ID: "t1", Status: rpc.StatusFailed},
+					{ID: "t2", Status: rpc.StatusFailed},
+					{ID: "t3", Status: rpc.StatusCompleted, Items: []state.ItemView{{Header: rpc.ItemHeader{Type: rpc.KindCompaction}}, passedCommandItem()}},
+					{ID: "t4", Status: rpc.StatusFailed},
+				},
+			},
+			wantState: CandyIntact,
+			wantWord:  candyWordReady,
+		},
+		{
 			name: "four consecutive failures show exact count",
 			tv: &state.ThreadView{
-				Turns: []state.TurnView{{ID: "t1", Status: "failed"}, {ID: "t2", Status: "failed"}, {ID: "t3", Status: "failed"}, {ID: "t4", Status: "failed"}},
+				Turns: []state.TurnView{{ID: "t1", Status: rpc.StatusFailed}, {ID: "t2", Status: rpc.StatusFailed}, {ID: "t3", Status: rpc.StatusFailed}, {ID: "t4", Status: rpc.StatusFailed}},
 			},
 			wantState: CandyHairlineCrack,
 			wantWord:  "Stuck · 4 fails",
 		},
 		{
-			name: "clean turn after failures heals to stamped clean",
+			name: "clean verified turn after failures heals to stamped clean",
 			tv: &state.ThreadView{
 				Turns: []state.TurnView{
-					{ID: "t1", Status: "failed"},
-					{ID: "t2", Status: "failed"},
-					{ID: "t3", Status: "failed"},
-					{ID: "t4", Status: "completed"},
+					{ID: "t1", Status: rpc.StatusFailed},
+					{ID: "t2", Status: rpc.StatusFailed},
+					{ID: "t3", Status: rpc.StatusFailed},
+					{ID: "t4", Status: rpc.StatusCompleted, Items: []state.ItemView{passedCommandItem()}},
 				},
 			},
 			wantState: CandyStampedClean,

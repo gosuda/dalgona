@@ -5,6 +5,7 @@ package panel
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"gioui.org/io/semantic"
 
@@ -112,9 +113,11 @@ func TestAgentsPanelCompilesTopologyD2WithZeroIdleFrames(t *testing.T) {
 		Edges: []rpc.TopologyEdge{{From: "plan", To: "build", Kind: "needs"}},
 	})
 	h.want("Recipe: diamond", "Working 1 · Done 1 · Failed 0", "Planner", "Builder")
-	if !h.panels.agents.viewer.Ready() {
+	if !h.waitFrame(5*time.Second, h.panels.agents.viewer.Ready) {
 		t.Fatal("TopologyViewer did not compile D2 via svgrender")
 	}
+	h.want("Zoom out", "Zoom in", "Fit", "Drag to pan")
+	h.reject(topologyRenderingMsg)
 	h.wait(theme.MotionEnter)
 	_, _ = h.router.WakeupTime()
 	for i := range 3 {

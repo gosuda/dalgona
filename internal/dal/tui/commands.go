@@ -55,7 +55,15 @@ func (m *model) callPrompt(op, method string, params, result any, prompt followu
 	return m.callRPC(method, params, resultMsg{op: op, value: result, text: prompt.text, verbatim: prompt.verbatim})
 }
 
+func (m *model) callState(op, method string, params, state any, text string) tea.Cmd {
+	return m.callRPCResult(method, params, nil, resultMsg{op: op, value: state, text: text})
+}
+
 func (m *model) callRPC(method string, params any, reply resultMsg) tea.Cmd {
+	return m.callRPCResult(method, params, reply.value, reply)
+}
+
+func (m *model) callRPCResult(method string, params, decodeTarget any, reply resultMsg) tea.Cmd {
 	client, done := m.conn.client, m.conn.done
 	return m.conn.link.scope(func() tea.Msg {
 		if client == nil {
@@ -64,7 +72,7 @@ func (m *model) callRPC(method string, params any, reply resultMsg) tea.Cmd {
 		}
 		ctx, cancel := requestContext(done)
 		defer cancel()
-		reply.err = client.Call(ctx, method, params, reply.value)
+		reply.err = client.Call(ctx, method, params, decodeTarget)
 		return reply
 	})
 }
@@ -280,8 +288,32 @@ func (m *model) acceptComposer() {
 	m.clearWorkspaceDraft()
 }
 
+func turnSandboxPolicy(mode string) *rpc.SandboxPolicy {
+	switch mode {
+	case "off":
+		return &rpc.SandboxPolicy{Type: "dangerFullAccess"}
+	case "workspace-write":
+		return &rpc.SandboxPolicy{Type: "workspaceWrite"}
+	}
+	return nil
+}
+
+func turnEffort(effort string) string {
+	if effort == "default" {
+		return ""
+	}
+	return effort
+}
+
 func (m *model) promptStart(items []rpc.InputItem) rpc.TurnStartParams {
-	return rpc.TurnStartParams{ThreadID: m.thread.id, Input: items, Model: m.thread.modelName}
+	return rpc.TurnStartParams{
+		ThreadID:       m.thread.id,
+		Input:          items,
+		Model:          m.thread.modelName,
+		Effort:         turnEffort(m.thread.effort),
+		ApprovalPolicy: approvalPolicy(m.thread.approvalMode),
+		SandboxPolicy:  turnSandboxPolicy(m.thread.sandbox),
+	}
 }
 
 func (m *model) promptFits(method string, params any, items []rpc.InputItem) bool {

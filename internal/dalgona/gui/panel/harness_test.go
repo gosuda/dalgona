@@ -67,6 +67,7 @@ type harness struct {
 	nodes      []input.SemanticNode
 	ax         *accesstest.Frame
 	dialogs    *fakeDialogs
+	wakes      chan struct{}
 	outside    widgetTag
 }
 
@@ -101,7 +102,7 @@ func newHarness(t *testing.T, endpoints ...state.EndpointView) *harness {
 	}
 	h := &harness{
 		t: t, router: new(input.Router), now: time.Unix(1_800_000_000, 0), size: image.Pt(1000, 4000),
-		calls: map[state.CallID]state.CallView{}, dialogs: &fakeDialogs{},
+		calls: map[state.CallID]state.CallView{}, dialogs: &fakeDialogs{}, wakes: make(chan struct{}, 8),
 		snap: state.Snapshot{Endpoints: endpoints, Lanes: map[client.EndpointID]state.LaneView{}},
 	}
 	h.panels = New(nil, h.dialogs)
@@ -138,7 +139,30 @@ func (h *harness) env() shell.Env {
 		Close:    func() { h.closed++ },
 		Quote:    func(s string) { h.quotes = append(h.quotes, s) },
 		Announce: func(a platform.Announcement) { h.announced = append(h.announced, a) },
+		Wake:     h.wake,
 	}
+}
+
+func (h *harness) wake() {
+	select {
+	case h.wakes <- struct{}{}:
+	default:
+	}
+}
+
+func (h *harness) waitFrame(timeout time.Duration, ready func() bool) bool {
+	h.t.Helper()
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for !ready() {
+		select {
+		case <-h.wakes:
+			h.frame()
+		case <-deadline.C:
+			return ready()
+		}
+	}
+	return true
 }
 
 func (h *harness) navigate(k state.ThreadKey) {

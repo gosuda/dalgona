@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"strings"
+	"sync"
 	"time"
 
 	"gioui.org/layout"
@@ -25,7 +26,128 @@ const (
 	topologyNarrowCutoff theme.Dp = 480
 	topologyCanvasHeight theme.Dp = 280
 	topologyCompileLimit          = 2 * time.Second
+	topologyRenderingMsg          = "Rendering topology diagram…"
 )
+
+type compileTopologyFn func(context.Context, string, figure.Theme) (*figure.List, error)
+
+type compileJob struct {
+	key     string
+	d2      string
+	palette figure.Theme
+	fn      compileTopologyFn
+	wake    func()
+}
+
+type topologyCompiler struct {
+	mu         sync.Mutex
+	wg         sync.WaitGroup
+	key        string
+	gen        uint64
+	cancel     context.CancelFunc
+	compiling  bool
+	resultKey  string
+	resultList *figure.List
+	resultErr  string
+	hasResult  bool
+}
+
+func (c *topologyCompiler) cancelAll() {
+	c.mu.Lock()
+	c.gen++
+	cancel := c.cancel
+	c.cancel = nil
+	c.key = ""
+	c.compiling = false
+	c.hasResult = false
+	c.resultKey = ""
+	c.resultList = nil
+	c.resultErr = ""
+	c.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (c *topologyCompiler) pending() bool {
+	if c == nil {
+		return false
+	}
+	c.mu.Lock()
+	pending := c.compiling || c.hasResult
+	c.mu.Unlock()
+	return pending
+}
+
+func (c *topologyCompiler) takeResult(key string) (*figure.List, string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.hasResult || c.resultKey != key {
+		return nil, "", false
+	}
+	list, errMsg := c.resultList, c.resultErr
+	c.hasResult = false
+	c.resultKey = ""
+	c.resultList = nil
+	c.resultErr = ""
+	return list, errMsg, true
+}
+
+func (c *topologyCompiler) start(job compileJob) bool {
+	c.mu.Lock()
+	if c.compiling && c.key == job.key {
+		c.mu.Unlock()
+		return false
+	}
+	c.gen++
+	gen := c.gen
+	prevCancel := c.cancel
+	ctx, cancel := context.WithTimeout(context.Background(), topologyCompileLimit)
+	c.key = job.key
+	c.cancel = cancel
+	c.compiling = true
+	c.hasResult = false
+	c.resultKey = ""
+	c.resultList = nil
+	c.resultErr = ""
+	c.wg.Add(1)
+	c.mu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+	}
+	go c.run(ctx, cancel, gen, job)
+	return true
+}
+
+func (c *topologyCompiler) run(ctx context.Context, cancel context.CancelFunc, gen uint64, job compileJob) {
+	defer c.wg.Done()
+	defer cancel()
+	list, err := job.fn(ctx, job.d2, job.palette)
+	c.finish(gen, job, list, err)
+}
+
+func (c *topologyCompiler) finish(gen uint64, job compileJob, list *figure.List, err error) {
+	c.mu.Lock()
+	if gen != c.gen {
+		c.mu.Unlock()
+		return
+	}
+	c.compiling = false
+	c.cancel = nil
+	c.hasResult = true
+	c.resultKey = job.key
+	if err != nil {
+		c.resultErr = err.Error()
+		c.resultList = nil
+	} else {
+		c.resultErr = ""
+		c.resultList = list
+	}
+	c.mu.Unlock()
+	if job.wake != nil {
+		job.wake()
+	}
+}
 
 type agentsPanel struct {
 	thread     state.ThreadKey
@@ -36,6 +158,8 @@ type agentsPanel struct {
 	compileErr string
 	cacheKey   string
 	viewer     figure.TopologyViewer
+	compiler   *topologyCompiler
+	compile    compileTopologyFn
 	zoomInBtn  Button
 	zoomOutBtn Button
 	fitBtn     Button
@@ -43,12 +167,23 @@ type agentsPanel struct {
 	nodeClicks []Button
 }
 
+func (a *agentsPanel) cancelCompile() {
+	if a.compiler == nil {
+		return
+	}
+	a.compiler.cancelAll()
+	a.compiler = nil
+}
+
 func (a *agentsPanel) open(r shell.Route) {
-	*a = agentsPanel{thread: r.Thread}
+	a.cancelCompile()
+	compile := a.compile
+	*a = agentsPanel{thread: r.Thread, compile: compile}
 }
 
 func (a *agentsPanel) release(out *[]state.Intent) {
 	a.call.release(out)
+	a.cancelCompile()
 }
 
 func (a *agentsPanel) load(s *scene) {
@@ -80,25 +215,58 @@ func (a *agentsPanel) ensureCompiled(s *scene) {
 	}
 	d2 := figure.TopologyD2(a.data)
 	if d2 == "" {
+		a.cancelCompile()
+		a.cacheKey = ""
 		a.compileErr = ""
 		a.viewer.Set("", nil, s.env.Shaper, topologyFaces())
 		return
 	}
 	key := string(s.env.Theme) + "\x00" + d2
+	if a.drainCompileResult(s, key) {
+		return
+	}
 	if key == a.cacheKey {
 		return
 	}
+	a.startCompile(s, key, d2)
+}
+
+func (a *agentsPanel) drainCompileResult(s *scene, key string) bool {
+	if a.compiler == nil {
+		return false
+	}
+	list, errMsg, ok := a.compiler.takeResult(key)
+	if !ok {
+		return false
+	}
 	a.cacheKey = key
-	ctx, cancel := context.WithTimeout(context.Background(), topologyCompileLimit)
-	defer cancel()
-	list, err := figure.CompileTopologyD2(ctx, d2, figurePalette(s.env.Theme.Palette()))
-	if err != nil {
-		a.compileErr = err.Error()
+	if errMsg != "" {
+		a.compileErr = errMsg
 		a.viewer.Set("", nil, s.env.Shaper, topologyFaces())
-		return
+		return true
 	}
 	a.compileErr = ""
 	a.viewer.Set(key, list, s.env.Shaper, topologyFaces())
+	return true
+}
+
+func (a *agentsPanel) startCompile(s *scene, key, d2 string) {
+	if a.compiler == nil {
+		a.compiler = &topologyCompiler{}
+	}
+	fn := a.compile
+	if fn == nil {
+		fn = figure.CompileTopologyD2
+	}
+	if a.compiler.start(compileJob{
+		key:     key,
+		d2:      d2,
+		palette: figurePalette(s.env.Theme.Palette()),
+		fn:      fn,
+		wake:    s.env.Wake,
+	}) {
+		a.compileErr = ""
+	}
 }
 
 func (a *agentsPanel) handleClicks(gtx layout.Context, s *scene) {
@@ -169,6 +337,9 @@ func (a *agentsPanel) body(gtx layout.Context, s *scene) []layout.Widget {
 		out = append(out, a.toolbarWidget(s), a.canvasWidget(s))
 	} else if a.compileErr != "" {
 		out = append(out, s.note("Topology diagram fallback active: "+a.compileErr))
+	}
+	if !narrow && a.compiler.pending() {
+		out = append(out, s.note(topologyRenderingMsg))
 	}
 	out = append(out, a.treeWidgets(s)...)
 	return out
