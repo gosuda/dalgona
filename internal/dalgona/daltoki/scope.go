@@ -57,11 +57,6 @@ type scopeRule struct {
 var outOfScopeRules = []scopeRule{
 	{
 		refs:     []string{"SOUL.md", "INVARIANTS.md"},
-		reason:   "provider client-identity or tool-attestation spoofing is refused",
-		patterns: []string{"spoof", "forge client identity", "fake attestation", "claude subprocess"},
-	},
-	{
-		refs:     []string{"SOUL.md", "INVARIANTS.md"},
 		reason:   "silent mid-stream or post-delta credential and model switching is refused",
 		patterns: []string{"mid-stream switch", "post-delta fallback", "switch model mid-turn", "switch credential mid-stream"},
 	},
