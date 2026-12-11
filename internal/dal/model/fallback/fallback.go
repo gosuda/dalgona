@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -69,6 +70,7 @@ type Outcome struct {
 type CandidateFailure struct {
 	Candidate Candidate
 	Summary   string
+	Failure   model.Error
 }
 
 type ExhaustedError struct {
@@ -81,6 +83,44 @@ func (e *ExhaustedError) Error() string {
 		parts = append(parts, failure.Candidate.Selector()+": "+failure.Summary)
 	}
 	return "fallback: all Tier 1 slots and Tier 2 models exhausted: " + strings.Join(parts, "; ")
+}
+
+func (e *ExhaustedError) Unwrap() []error {
+	errs := make([]error, 0, len(e.Failures))
+	for _, failure := range e.Failures {
+		if failure.Failure.Err != nil {
+			errs = append(errs, failure.Failure.Err)
+		}
+	}
+	return errs
+}
+
+func (e *ExhaustedError) ModelError() model.Error {
+	selected := selectExhaustedFailure(e.Failures)
+	selected.Err = e
+	selected.Message = e.Error()
+	return selected
+}
+
+func selectExhaustedFailure(failures []CandidateFailure) model.Error {
+	var structured model.Error
+	hasStructured := false
+	for _, item := range failures {
+		failure := item.Failure
+		if model.Classify(failure.Status, failure.Body) == model.Overflow {
+			return cloneModelError(failure)
+		}
+		if !hasStructured && (failure.Status != 0 || len(failure.Body) > 0) {
+			structured = cloneModelError(failure)
+			hasStructured = true
+		}
+	}
+	return structured
+}
+
+func cloneModelError(failure model.Error) model.Error {
+	failure.Body = slices.Clone(failure.Body)
+	return failure
 }
 
 type pinKey struct {
@@ -120,17 +160,17 @@ func (r *Router) Execute(ctx context.Context, plan Plan, req model.Request, cb C
 		if idx > 0 {
 			notifyHop(cb.OnNotice, target, isTier2)
 		}
-		outcome, postDelta, err := r.runCandidate(ctx, plan, target, adapted, cb)
+		res, err := r.runCandidate(ctx, plan, target, adapted, cb)
 		if err == nil {
-			outcome.IsFallback = target.Selector() != plan.Primary.Selector()
-			r.updatePin(plan, target, outcome.IsFallback)
-			return outcome, nil
+			res.outcome.IsFallback = target.Selector() != plan.Primary.Selector()
+			r.updatePin(plan, target, res.outcome.IsFallback)
+			return res.outcome, nil
 		}
-		if postDelta || ctx.Err() != nil {
-			outcome.State = StateTerminalExhausted
-			return outcome, err
+		if res.postDelta || ctx.Err() != nil {
+			res.outcome.State = StateTerminalExhausted
+			return res.outcome, err
 		}
-		failures = append(failures, CandidateFailure{Candidate: target, Summary: err.Error()})
+		failures = append(failures, CandidateFailure{Candidate: target, Summary: err.Error(), Failure: res.failure})
 	}
 	return Outcome{State: StateTerminalExhausted}, &ExhaustedError{Failures: failures}
 }
@@ -217,7 +257,13 @@ type attemptResult struct {
 	postDelta bool
 }
 
-func (r *Router) runCandidate(ctx context.Context, plan Plan, target Candidate, req model.Request, cb Callbacks) (Outcome, bool, error) {
+type candidateOutcome struct {
+	outcome   Outcome
+	failure   model.Error
+	postDelta bool
+}
+
+func (r *Router) runCandidate(ctx context.Context, plan Plan, target Candidate, req model.Request, cb Callbacks) (candidateOutcome, error) {
 	tried := make(map[string]bool)
 	resolveReq := pool.ResolveRequest{
 		SessionID:  plan.SessionID,
@@ -229,7 +275,7 @@ func (r *Router) runCandidate(ctx context.Context, plan Plan, target Candidate, 
 	}
 	lease, err := r.pool.Resolve(ctx, resolveReq)
 	if err != nil {
-		return Outcome{State: StatePreflightSlotSelect}, false, err
+		return candidateOutcome{outcome: Outcome{State: StatePreflightSlotSelect}, failure: extractModelError(err)}, err
 	}
 	tried[lease.SlotID] = true
 	refreshedCurrent := false
@@ -238,10 +284,10 @@ func (r *Router) runCandidate(ctx context.Context, plan Plan, target Candidate, 
 	for {
 		result, err := consumeAttempt(ctx, target, lease, req, cb)
 		if err == nil {
-			return result.outcome, false, nil
+			return candidateOutcome{outcome: result.outcome}, nil
 		}
 		if result.postDelta || ctx.Err() != nil {
-			return result.outcome, true, err
+			return candidateOutcome{outcome: result.outcome, failure: result.failure, postDelta: true}, err
 		}
 		nextLease, refreshed, retryErr := r.advanceCandidate(ctx, candidateRecovery{
 			resolveReq:       resolveReq,
@@ -253,7 +299,7 @@ func (r *Router) runCandidate(ctx context.Context, plan Plan, target Candidate, 
 			cb:               cb,
 		})
 		if retryErr != nil {
-			return Outcome{State: StateSameModelProviderFallback}, false, retryErr
+			return candidateOutcome{outcome: Outcome{State: StateSameModelProviderFallback}, failure: result.failure}, retryErr
 		}
 		if nextLease == nil {
 			attempts++
