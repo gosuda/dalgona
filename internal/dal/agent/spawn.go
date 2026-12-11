@@ -137,9 +137,33 @@ func (t *Thread) childFor(ctx context.Context, callID, id string, req TaskReques
 	if err != nil {
 		return nil, err
 	}
-	child, err := t.host.openChild(ctx, spec, id)
+	child, err := t.host.openChild(ctx, spec, id, inheritedSandboxEvents(t.id, v)...)
 	t.notifyChildStarted(child, req, err)
 	return child, err
+}
+
+func inheritedSandboxEvents(parentID string, v view) []event.Event {
+	var out []event.Event
+	if v.state.SandboxChoice.Choice != "" {
+		out = append(out, v.state.SandboxChoice)
+	}
+	if len(v.state.SandboxRoots) == 0 {
+		return out
+	}
+	byRoot := make(map[string]event.SandboxRootGranted, len(v.state.SandboxRoots))
+	for _, item := range v.records {
+		if grant, ok := item.Event.(event.SandboxRootGranted); ok {
+			byRoot[grant.Root] = grant
+		}
+	}
+	for _, root := range v.state.SandboxRoots {
+		if grant, ok := byRoot[root]; ok {
+			out = append(out, grant)
+			continue
+		}
+		out = append(out, event.SandboxRootGranted{RequestID: "inherited:" + parentID, Root: root})
+	}
+	return out
 }
 
 func (t *Thread) journalChild(ctx context.Context, callID, id string, spec ThreadSpec) (string, error) {
@@ -232,14 +256,14 @@ func (t *Thread) childSpec(ctx context.Context, req TaskRequest, current Setting
 	return spec, nil
 }
 
-func (h *Host) openChild(ctx context.Context, spec ThreadSpec, id string) (*Thread, error) {
+func (h *Host) openChild(ctx context.Context, spec ThreadSpec, id string, inherited ...event.Event) (*Thread, error) {
 	h.hostStateMu.Lock()
 	_, exists := h.sessions[id]
 	h.hostStateMu.Unlock()
 	if exists {
 		return h.Resume(ctx, id)
 	}
-	return h.startSession(ctx, spec, id)
+	return h.startSessionWith(ctx, spec, id, inherited...)
 }
 
 func (t *Thread) supervise(ctx context.Context, child *Thread, prompt string) (tool.Result, error) {

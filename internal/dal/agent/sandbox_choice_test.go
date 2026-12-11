@@ -16,7 +16,7 @@ const sandboxCauseText = "Landlock is not available on this kernel"
 func withUnavailableSandbox(approval config.Approval) func(*harness) {
 	return func(h *harness) {
 		h.cfg.Config.Approval = approval
-		h.cfg.Config.Sandbox = config.SandboxWorkspaceWrite
+		h.cfg.Config.Sandbox.Mode = config.SandboxWorkspaceWrite
 		h.cfg.SandboxCause = func() string { return sandboxCauseText }
 	}
 }
@@ -89,7 +89,7 @@ func TestUnavailableSandboxDeclinesWithoutAClient(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withUnavailableSandbox(config.ApprovalAsk))
 	events := runCalls(t, h, call{id: "c1", name: "exec", args: `{"command":"echo one"}`})
-	want := "declined: no client could choose how to run without a sandbox (" + sandboxCauseText + "); set sandbox = \"off\" to run without one"
+	want := "declined: no client could choose how to run without a sandbox (" + sandboxCauseText + "); set [sandbox] mode = \"off\" to run without one"
 	if got := callOutputs(h.model.request(1))["c1"]; !strings.Contains(got, want) {
 		t.Fatalf("exec output = %q, want it to contain %q", got, want)
 	}
@@ -146,7 +146,7 @@ func TestSandboxQuestionKeepsEscapeLookingCallID(t *testing.T) {
 
 func TestExplicitSandboxOffNeverAsks(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, withUnavailableSandbox(config.ApprovalAsk), func(h *harness) { h.cfg.Config.Sandbox = config.SandboxOff })
+	h := newHarness(t, withUnavailableSandbox(config.ApprovalAsk), func(h *harness) { h.cfg.Config.Sandbox.Mode = config.SandboxOff })
 	h.model.push(calls(call{id: "c1", name: "exec", args: `{"command":"echo one"}`}), text("done"))
 	thread := h.start()
 	updates := thread.Subscribe()
@@ -307,7 +307,7 @@ func TestRecoverOpenSandboxQuestionAsksAgain(t *testing.T) {
 		event.ApprovalRequested{RequestID: "r-c1", CallID: "c1", Summary: "echo one", Class: "exec"},
 	})...)
 	events := h.recoverSession()
-	want := "declined: no client could choose how to run without a sandbox (" + sandboxCauseText + "); set sandbox = \"off\" to run without one"
+	want := "declined: no client could choose how to run without a sandbox (" + sandboxCauseText + "); set [sandbox] mode = \"off\" to run without one"
 	if got := completedOutputs(events)["c1"].Output; got != want {
 		t.Fatalf("recovered output = %q, want %q", got, want)
 	}

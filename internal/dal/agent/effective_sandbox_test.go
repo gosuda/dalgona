@@ -22,7 +22,7 @@ func TestEffectiveSandboxReportsNoHarness(t *testing.T) {
 func TestEffectiveSandboxReportsWorkspaceWrite(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(h *harness) {
-		h.cfg.Config.Sandbox = config.SandboxWorkspaceWrite
+		h.cfg.Config.Sandbox.Mode = config.SandboxWorkspaceWrite
 		h.cfg.SandboxCause = func() string { return "" }
 	})
 	thread := h.start()
@@ -38,7 +38,7 @@ func TestEffectiveSandboxReportsWorkspaceWrite(t *testing.T) {
 func TestEffectiveSandboxIsOffUnderYolo(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
-		h.cfg.Config.Sandbox = config.SandboxWorkspaceWrite
+		h.cfg.Config.Sandbox.Mode = config.SandboxWorkspaceWrite
 		h.cfg.SandboxCause = func() string { return "" }
 	})
 	thread := h.start()

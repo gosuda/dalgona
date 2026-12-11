@@ -46,7 +46,11 @@ func BuildMain(argv []string, stdout io.Writer) int {
 		_, _ = fmt.Fprint(stdout, err)
 		return 1
 	}
-	if err := buildIndex(cwd, filepath.Join(args.root, args.gen), args.start, maxBuildBytes); err != nil {
+	genDir := filepath.Join(args.root, args.gen)
+	for _, key := range []string{"TMPDIR", "TEMP", "TMP"} {
+		_ = os.Setenv(key, genDir)
+	}
+	if err := buildIndex(cwd, genDir, args.start, maxBuildBytes); err != nil {
 		_, _ = fmt.Fprint(stdout, err)
 		return 1
 	}

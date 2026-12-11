@@ -98,6 +98,7 @@ type State struct {
 	Name            string
 	Archived        bool
 	SandboxChoice   SandboxChosen
+	SandboxRoots    []string
 	Invocations     map[string]InvocationState
 	Mail            *MailState
 	recovery        recoveryCount
@@ -153,6 +154,7 @@ func (s State) Clone() State {
 	s.MemoryVersions = maps.Clone(s.MemoryVersions)
 	s.PromptBindings = maps.Clone(s.PromptBindings)
 	s.Todos = slices.Clone(s.Todos)
+	s.SandboxRoots = slices.Clone(s.SandboxRoots)
 	s.TodoBlob = cloneBlob(s.TodoBlob)
 	s.modelMarks = slices.Clone(s.modelMarks)
 	if s.Runner != nil {
@@ -232,7 +234,7 @@ func foldEventCore(s *State, seq uint64, e Event) (error, bool) {
 
 func foldEventRest(s *State, seq uint64, e Event) error {
 	switch e.Type() {
-	case TypeAdvisorNote, TypeThreadNamed, TypeThreadArchived, TypeSandboxChosen:
+	case TypeAdvisorNote, TypeThreadNamed, TypeThreadArchived, TypeSandboxChosen, TypeSandboxRootGranted:
 		return foldMetadata(s, seq, e)
 	case TypeHashlineInvocationStarted, TypeHashlineInvocationSettled:
 		return foldInvocationEvent(s, seq, e)
@@ -939,6 +941,11 @@ func foldMetadata(s *State, seq uint64, e Event) error {
 		return nil
 	case SandboxChosen:
 		s.SandboxChoice = value
+		return nil
+	case SandboxRootGranted:
+		if !slices.Contains(s.SandboxRoots, value.Root) {
+			s.SandboxRoots = append(s.SandboxRoots, value.Root)
+		}
 		return nil
 	default:
 		return foldAdvisorNote(s, seq, e)

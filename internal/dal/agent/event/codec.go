@@ -93,6 +93,7 @@ var requiredMembers = map[string][]string{
 	TypeSessionCreated:            {"id", "cwd", "model", "approval", "sandbox", "runner"},
 	TypeRunnerBound:               {"runner", "service", "box_id", "baseline"},
 	TypeSandboxChosen:             {"request_id", "choice", "cause"},
+	TypeSandboxRootGranted:        {"request_id", "root"},
 	TypePromptBase:                {"generation", "content"},
 	TypeMemoryUpdated:             {"generation", "content"},
 	TypePromptBound:               {"turn_id", "base_generation", "memory_generation"},
@@ -192,7 +193,7 @@ func decodeByTypeCore(kind string, reader *objectReader) (Event, bool, error) {
 
 func decodeByTypeMail(kind string, reader *objectReader) (Event, error) {
 	switch kind {
-	case TypeAdvisorNote, TypeThreadNamed, TypeThreadArchived, TypeSandboxChosen:
+	case TypeAdvisorNote, TypeThreadNamed, TypeThreadArchived, TypeSandboxChosen, TypeSandboxRootGranted:
 		return decodeMetadataEvent(kind, reader), nil
 	case TypeHashlineInvocationStarted, TypeHashlineInvocationSettled:
 		return decodeInvocationEvent(kind, reader), nil
@@ -213,6 +214,8 @@ func decodeMetadataEvent(kind string, reader *objectReader) Event {
 		return ThreadArchived{Archived: reader.boolean("archived"), Operation: reader.str("operation_id")}
 	case TypeSandboxChosen:
 		return SandboxChosen{RequestID: reader.str("request_id"), Choice: reader.str("choice"), Cause: reader.str("cause")}
+	case TypeSandboxRootGranted:
+		return SandboxRootGranted{RequestID: reader.str("request_id"), Root: reader.str("root"), Reason: reader.str("reason")}
 	default:
 		return AdvisorNote{
 			Advisor: reader.str("advisor"), Severity: reader.str("severity"), Note: reader.str("note"),

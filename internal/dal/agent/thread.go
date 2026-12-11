@@ -38,24 +38,25 @@ type loadedSession struct {
 }
 
 type Thread struct {
-	host           *Host
-	id             string
-	created        event.SessionCreated
-	fixedTools     []tool.Tool
-	toolsStateMu   sync.Mutex
-	closers        []io.Closer
-	sandboxStateMu sync.Mutex
-	gateStateMu    sync.Mutex
-	gateCommand    string
-	sandboxPending *sandboxAsk
-	toolset        *toolset
-	ext            Extension
-	system         string
-	runner         runner.Runner
-	snapshots      *snapshot.Store
-	restoredRefs   map[string]struct{}
-	openGeneration uint64
-	release        func() error
+	host              *Host
+	id                string
+	created           event.SessionCreated
+	fixedTools        []tool.Tool
+	toolsStateMu      sync.Mutex
+	closers           []io.Closer
+	sandboxStateMu    sync.Mutex
+	gateStateMu       sync.Mutex
+	gateCommand       string
+	sandboxPending    *sandboxAsk
+	outerSandboxNoted bool
+	toolset           *toolset
+	ext               Extension
+	system            string
+	runner            runner.Runner
+	snapshots         *snapshot.Store
+	restoredRefs      map[string]struct{}
+	openGeneration    uint64
+	release           func() error
 
 	inbox          chan func(*actor)
 	closing        chan struct{}

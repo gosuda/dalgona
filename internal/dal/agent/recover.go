@@ -305,7 +305,11 @@ func (w *worker) replanEdit(ctx context.Context, p *prepared) error {
 	if !ok {
 		return w.finishRecovered(ctx, p)
 	}
-	plan, err := editor.Plan(ctx, p.toolCall(), w.env(p.verdict))
+	env, err := w.env(p.verdict)
+	if err != nil {
+		return w.completeRecovered(ctx, p.call.ID, err.Error(), recoveredReplay)
+	}
+	plan, err := editor.Plan(ctx, p.toolCall(), env)
 	if err != nil {
 		return w.completeRecovered(ctx, p.call.ID, err.Error(), recoveredReplay)
 	}

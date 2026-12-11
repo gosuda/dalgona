@@ -10,9 +10,7 @@ import (
 	"html"
 	"io"
 	"net/url"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -24,7 +22,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
-	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
@@ -55,10 +52,14 @@ type prepared struct {
 	evidence   snapshot.Evidence
 	invocation string
 	claim      *invocationClaim
+	execID     string
 	execOutput *outputTee
 }
 
 func (p *prepared) processID() string {
+	if p.execID != "" {
+		return p.execID
+	}
 	return url.PathEscape(p.call.ID)
 }
 
@@ -354,6 +355,13 @@ func (w *worker) prepare(ctx context.Context, call event.ToolCall, requestID str
 }
 
 func (w *worker) loopGuardReason(ctx context.Context, name string, args jsontext.Value) (string, error) {
+	aborted, err := w.sandboxDenialRetryAborted(ctx, name, args)
+	if err != nil {
+		return "", err
+	}
+	if aborted {
+		return sandboxRetryAbortMessage, nil
+	}
 	repeated, err := w.repeated(ctx, name, args)
 	if err != nil {
 		return "", err
@@ -438,7 +446,7 @@ func (w *worker) gateCall(ctx context.Context, p *prepared, requestID string) (g
 	for _, file := range plan.Files {
 		gc.paths = append(gc.paths, file.Path)
 	}
-	gc.outside = w.t.host.outsideRoots(w.t.created.Cwd, gc.paths)
+	gc.outside = w.outsideRoots(gc.paths)
 	return gc, nil
 }
 
@@ -794,6 +802,13 @@ func (w *worker) run(ctx context.Context, p *prepared) (tool.Result, error) {
 	tee := w.t.teeOutput(env.Runner, p.processID(), p.call.ID)
 	env.Runner = tee
 	result, err := p.tool.Run(withWorker(ctx, w), p.toolCall(), env)
+	if err == nil && !result.OK {
+		recovered, retryTee, retryErr := w.recoverExecDenial(ctx, p, env, result)
+		if retryTee != nil {
+			tee = retryTee
+			result, err = recovered, retryErr
+		}
+	}
 	if w.t.host.cfg.Auth == nil {
 		tee.flush()
 	} else {
@@ -803,21 +818,22 @@ func (w *worker) run(ctx context.Context, p *prepared) (tool.Result, error) {
 	return result, err
 }
 
-func (w *worker) env(v verdict) tool.Env {
-	mode := runner.SandboxWorkspaceWrite
-	if v.unsandboxed || w.settings.Sandbox == config.SandboxOff || w.sandboxChoice() == event.SandboxChoiceDangerous || w.t.host.cfg.SandboxCause() != "" {
-		mode = runner.SandboxOff
+func (w *worker) env(v verdict) (tool.Env, error) {
+	compiled, err := w.compileWorkerSandbox(v, nil)
+	if err != nil {
+		return tool.Env{}, err
 	}
-	roots := append([]string{w.t.created.Cwd}, w.t.host.roots...)
-	home := w.t.host.Config().Home
 	return tool.Env{
-		Runner: w.t.runner, Cwd: w.t.created.Cwd, Home: home,
-		Sandbox: deniedSocketSandbox(mode, roots, home), Masker: w.t.host.masker(), Snapshots: w.t.snapshots,
-	}
+		Runner: w.t.runner, Cwd: w.t.created.Cwd, Home: w.t.host.Config().Home,
+		Sandbox: compiled.Sandbox(), Masker: w.t.host.masker(), Snapshots: w.t.snapshots,
+	}, nil
 }
 
 func (w *worker) envFor(ctx context.Context, p *prepared) (tool.Env, error) {
-	env := w.env(p.verdict)
+	env, err := w.env(p.verdict)
+	if err != nil {
+		return tool.Env{}, err
+	}
 	if !p.evidence.Bounded() {
 		evidence, err := w.evidenceFor(ctx, p.call.ID)
 		if err != nil {
@@ -891,15 +907,6 @@ func headerRef(line string) (string, bool) {
 	}
 	_, ref, found := strings.CutLast(body, "@")
 	return ref, found && snapshot.ValidRef(ref)
-}
-
-func deniedSocketSandbox(mode runner.SandboxMode, roots []string, home string) runner.Sandbox {
-	sandbox := runner.Sandbox{Mode: mode, WritableRoots: roots}
-	if mode == runner.SandboxOff || home == "" || runtime.GOOS == "windows" {
-		return sandbox
-	}
-	sandbox.DeniedSockets = []string{filepath.Join(home, "dalgona.sock")}
-	return sandbox
 }
 
 func (w *worker) completion(ctx context.Context, p *prepared, result tool.Result, runErr error) (event.ToolCompleted, error) {
