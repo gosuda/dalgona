@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
 const asDal = "DAL_TEST_RUN_AS_DAL"
@@ -432,5 +434,29 @@ func assertDalExportJSONAndUsage(t *testing.T, ctx context.Context, e *dalEnv, t
 	badCmd, _, badErr := e.command(ctx, "export", "--format", "xml", threadID)
 	if err := badCmd.Run(); err == nil || !strings.Contains(badErr.String(), "usage: dal export") {
 		t.Fatalf("bad export format: err=%v stderr=%q", err, badErr.String())
+	}
+}
+
+func TestScanHostFlagsSkipsOptionValuesAndStopsAtTerminator(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		want config.Flags
+	}{
+		{name: "prompt holding preset flag", args: []string{"-p", "--preset=NotAnActualPreset"}, want: config.Flags{}},
+		{name: "prompt holding gate flag", args: []string{"-p", "--gate=echo boom"}, want: config.Flags{}},
+		{name: "value flags holding flag-like values", args: []string{"-m", "--preset=Fake", "-C", "--gate=Fake", "--approval", "--preset=Fake", "--sandbox", "--gate=Fake", "--resume", "--preset=Fake"}, want: config.Flags{}},
+		{name: "equals prompt holding preset", args: []string{"-p=--preset=NotAnActualPreset"}, want: config.Flags{}},
+		{name: "stops at double dash", args: []string{"--", "--preset", "Fast", "--gate", "true"}, want: config.Flags{}},
+		{name: "bool flags do not eat preset", args: []string{"-json", "-c", "--worktree", "--preset", "Fast", "--gate=go test ./..."}, want: config.Flags{Preset: "Fast", Gate: "go test ./..."}},
+		{name: "preset before double dash kept", args: []string{"-p", "hello", "--preset=Fast", "--", "--preset", "Ignored"}, want: config.Flags{Preset: "Fast"}},
+		{name: "subcommand skipped", args: []string{"export", "--preset", "Fast"}, want: config.Flags{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := scanHostFlags(tc.args); got != tc.want {
+				t.Fatalf("scanHostFlags(%q) = %+v, want %+v", tc.args, got, tc.want)
+			}
+		})
 	}
 }
