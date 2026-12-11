@@ -24,10 +24,17 @@ type Tool struct {
 	grace    time.Duration
 	killWait time.Duration
 	jobsMu   sync.Mutex
-	jobs     *jobTable
+	jobs     *JobTable
 }
 
-func New() *Tool { return &Tool{grace: 5 * time.Second, jobs: newJobTable()} }
+func New() *Tool { return NewWithJobs(NewJobTable()) }
+
+func NewWithJobs(jobs *JobTable) *Tool {
+	if jobs == nil {
+		jobs = NewJobTable()
+	}
+	return &Tool{grace: 5 * time.Second, jobs: jobs}
+}
 
 func (t *Tool) Spec() tool.Spec {
 	return tool.Spec{
