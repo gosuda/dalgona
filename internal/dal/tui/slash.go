@@ -37,6 +37,8 @@ func (m *model) slashArgumentCommand(name, argument string) (tea.Cmd, bool) {
 		return m.resumeCommand(argument), true
 	case "rename":
 		return m.renameCommand(argument), true
+	case "sandbox":
+		return m.sandboxCommand(argument), true
 	case copyKind:
 		return m.copyCommand(argument), true
 	default:
@@ -258,9 +260,9 @@ func (m *model) resumeThread(id string) tea.Cmd {
 			return resultMsg{op: "resumed", seq: seq, err: err}
 		}
 		return resultMsg{op: "resumed", seq: seq, value: &resumedThread{
-			ThreadReadResponse: rpc.ThreadReadResponse{Thread: resumed.Thread},
+			ThreadReadResponse: rpc.ThreadReadResponse{Thread: resumed.Thread, EffectiveSandbox: resumed.EffectiveSandbox},
 			effort:             resumed.ReasoningEffort, turnEffort: resumed.TurnEffort, turnRevision: &revision,
-			approval: resumed.ApprovalPolicy, sandbox: resumed.Sandbox.Type, model: resumed.Model, cwd: resumed.Cwd, resumeSeq: seq,
+			approval: resumed.ApprovalPolicy, sandbox: resumed.Sandbox.Type, sandboxFallback: resumed.SandboxFallback, model: resumed.Model, cwd: resumed.Cwd, resumeSeq: seq,
 		}}
 	})
 }
@@ -337,6 +339,7 @@ var commands = []command{
 	{name: "handoff", args: "[goal]", summary: "Hand off this thread to a new linked thread"},
 	{name: "mcp", summary: "Inspect, toggle, or reconnect MCP servers"},
 	{name: "keywords", summary: "Inspect active magic keywords"},
+	{name: "sandbox", args: "[read-only|workspace-write|off]", summary: "Inspect or switch thread sandbox mode"},
 	{name: "settings", summary: "Show settings"},
 	{name: "help", summary: "Show keys"},
 }

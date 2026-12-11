@@ -356,7 +356,7 @@ func iconDetail() []string {
 	rows = append(rows,
 		fmt.Sprintf("%-15s%-18s%s", "Effort", strings.Join(unicodeIcons.effort[:], " "), strings.Join(nerdIcons.effort[:], " ")),
 		fmt.Sprintf("%-15s%-18s%s", "Approval", unicodeIcons.approval["ask"]+" "+unicodeIcons.approval["auto"]+" "+unicodeIcons.approval["yolo"], nerdIcons.approval["ask"]+" "+nerdIcons.approval["auto"]+" "+nerdIcons.approval["yolo"]),
-		fmt.Sprintf("%-15s%-18s%s", "Sandbox", unicodeIcons.sandbox["workspace-write"]+" "+unicodeIcons.sandbox["off"], nerdIcons.sandbox["workspace-write"]+" "+nerdIcons.sandbox["off"]),
+		fmt.Sprintf("%-15s%-18s%s", "Sandbox", unicodeIcons.sandbox["read-only"]+" "+unicodeIcons.sandbox["workspace-write"]+" "+unicodeIcons.sandbox["off"], nerdIcons.sandbox["read-only"]+" "+nerdIcons.sandbox["workspace-write"]+" "+nerdIcons.sandbox["off"]),
 		fmt.Sprintf("%-15s%-18s%s", "Folder", unicodeIcons.folder, nerdIcons.folder),
 		fmt.Sprintf("%-15s%-18s%s", "Queue", unicodeIcons.queue+"N", nerdIcons.queue+" N"),
 		fmt.Sprintf("%-15s%-18s%s", "Context", "25%", string(moonGlyphs[int(0.25*moonSteps+0.5)])+" 25%"),

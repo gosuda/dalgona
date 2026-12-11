@@ -7,8 +7,12 @@ import {
 	approvalOptions,
 	draftFromSettings,
 	draftProblem,
+	hasSandboxSettings,
 	hideableItemOptions,
 	type SettingsDraft,
+	sandboxModeOptions,
+	sandboxNetworkOptions,
+	sandboxOnUnavailableOptions,
 	settingEdits,
 	themeOptions,
 	verbosityOptions,
@@ -25,21 +29,39 @@ type EditableDraft = { -readonly [K in keyof SettingsDraft]: SettingsDraft[K] };
 let { session, open, onClose }: Props = $props();
 const groupName = $props.id();
 const reviewRecipientId = `${groupName}-review-recipient`;
+const writableRootsId = `${groupName}-sandbox-writable-roots`;
 let draft: EditableDraft = $state(draftFromSettings([]));
+let writableRootsText = $state("");
 let problem: string | null = $state(null);
 let saving = $state(false);
+const showSandboxSettings = $derived(hasSandboxSettings(session.settingValues));
+
+function parseWritableRoots(text: string): string[] {
+	return text
+		.split(/\r?\n/)
+		.map((entry) => entry.trim())
+		.filter((entry) => entry !== "");
+}
 
 $effect(() => {
 	if (!open) return;
-	draft = draftFromSettings(untrack(() => session.settingValues));
+	const next = draftFromSettings(untrack(() => session.settingValues));
+	draft = next;
+	writableRootsText = next.sandboxWritableRoots.join("\n");
 	problem = null;
 });
 
 async function save(): Promise<void> {
 	if (saving) return;
-	problem = draftProblem(draft);
+	const nextDraft: SettingsDraft = showSandboxSettings
+		? { ...draft, sandboxWritableRoots: parseWritableRoots(writableRootsText) }
+		: draft;
+	problem = draftProblem(nextDraft);
 	if (problem !== null) return;
-	const edits = settingEdits(draftFromSettings(session.settingValues), draft);
+	const edits = settingEdits(
+		draftFromSettings(session.settingValues),
+		nextDraft,
+	);
 	if (edits.length === 0) {
 		onClose();
 		return;
@@ -74,6 +96,62 @@ async function save(): Promise<void> {
 						</label>
 					{/each}
 				</fieldset>
+				{#if showSandboxSettings}
+					<fieldset>
+						<legend>Sandbox mode</legend>
+						{#each sandboxModeOptions as option (option.value)}
+							<label>
+								<input
+									type="radio"
+									name="{groupName}-sandbox-mode"
+									value={option.value}
+									bind:group={draft.sandboxMode}
+								/>
+								{option.label}
+							</label>
+						{/each}
+					</fieldset>
+					<fieldset>
+						<legend>Sandbox network</legend>
+						{#each sandboxNetworkOptions as option (option.value)}
+							<label>
+								<input
+									type="radio"
+									name="{groupName}-sandbox-network"
+									value={option.value}
+									bind:group={draft.sandboxNetwork}
+								/>
+								{option.label}
+							</label>
+						{/each}
+					</fieldset>
+					<fieldset>
+						<legend>When sandbox is unavailable</legend>
+						{#each sandboxOnUnavailableOptions as option (option.value)}
+							<label>
+								<input
+									type="radio"
+									name="{groupName}-sandbox-on-unavailable"
+									value={option.value}
+									bind:group={draft.sandboxOnUnavailable}
+								/>
+								{option.label}
+							</label>
+						{/each}
+					</fieldset>
+					<fieldset>
+						<legend>Sandbox writable roots</legend>
+						<label class="roots-label" for={writableRootsId}>
+							One path per line
+						</label>
+						<textarea
+							id={writableRootsId}
+							class="roots-input"
+							rows={3}
+							bind:value={writableRootsText}
+						></textarea>
+					</fieldset>
+				{/if}
 				<fieldset>
 					<legend>Verbosity</legend>
 					{#each verbosityOptions as option (option.value)}
@@ -184,6 +262,26 @@ async function save(): Promise<void> {
 		margin: 0;
 		color: var(--dim);
 		font-size: var(--size-small);
+	}
+
+	.roots-label {
+		min-height: 0;
+		color: var(--dim);
+		font-size: var(--size-small);
+	}
+
+	.roots-input {
+		width: 100%;
+		min-width: 0;
+		border: var(--border-width) solid var(--strong);
+		border-radius: var(--radius-control);
+		background: var(--surface);
+		color: var(--text);
+		padding: var(--space-2) var(--space-3);
+		font-family: var(--face-mono);
+		font-size: var(--size-small);
+		line-height: var(--leading-code);
+		resize: vertical;
 	}
 
 	.problem {

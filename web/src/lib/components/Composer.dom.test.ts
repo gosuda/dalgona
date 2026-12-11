@@ -1862,4 +1862,87 @@ describe("exact message text", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	test("sandbox switcher exposes read-only, workspace-write, and off and shows outer-sandbox indicator only when active", async () => {
+		const onPickSandbox = vi.fn();
+		const status = {
+			model: "gpt-test",
+			approval: "auto",
+			sandbox: "workspace-write",
+			effort: null,
+		};
+		const { unmount } = render(Composer, {
+			props: {
+				...baseProps(),
+				status,
+				selectedModel: "gpt-test",
+				connected: true,
+				onPickSandbox,
+				sandboxCapabilities: {
+					backend: "landlock",
+					available: true,
+					networkEnforcement: "best-effort",
+					outerSandbox: true,
+					outerSandboxReason: "running inside container",
+				},
+			},
+		});
+
+		const indicator = screen.getByText("Outer sandbox");
+		expect(indicator.getAttribute("data-outer-sandbox")).toBe("true");
+		expect(indicator.getAttribute("title")).toBe("running inside container");
+
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Sandbox · workspace-write" }),
+		);
+		expect(
+			screen.getByRole("menuitemradio", { name: "read-only" }),
+		).toBeTruthy();
+		expect(
+			screen.getByRole("menuitemradio", { name: "workspace-write" }),
+		).toBeTruthy();
+		expect(screen.getByRole("menuitemradio", { name: "off" })).toBeTruthy();
+		await fireEvent.click(
+			screen.getByRole("menuitemradio", { name: "read-only" }),
+		);
+		expect(onPickSandbox).toHaveBeenCalledExactlyOnceWith("read-only");
+		unmount();
+
+		render(Composer, {
+			props: {
+				...baseProps(),
+				status,
+				selectedModel: "gpt-test",
+				connected: true,
+				sandboxCapabilities: {
+					backend: "landlock",
+					available: true,
+					networkEnforcement: "best-effort",
+					outerSandbox: false,
+				},
+			},
+		});
+		expect(screen.queryByText("Outer sandbox")).toBeNull();
+	});
+
+	test("handles /sandbox with mode argument and /sandbox inspect command", async () => {
+		const onPickSandbox = vi.fn();
+		const onOpenPanel = vi.fn();
+		render(Composer, {
+			props: {
+				...baseProps(),
+				onPickSandbox,
+				onOpenPanel,
+			},
+		});
+		const field = screen.getByRole("textbox", { name: "Message" });
+		await fireEvent.input(field, { target: { value: "/sandbox read-only" } });
+		await fireEvent.keyDown(field, { key: "Enter" });
+		expect(onPickSandbox).toHaveBeenCalledExactlyOnceWith("read-only");
+		expect(onOpenPanel).not.toHaveBeenCalled();
+
+		await fireEvent.input(field, { target: { value: "/sandbox" } });
+		await fireEvent.keyDown(field, { key: "Enter" });
+		expect(onOpenPanel).toHaveBeenCalledExactlyOnceWith("sandbox");
+	});
 });

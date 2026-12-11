@@ -99,3 +99,43 @@ func TestSettingsFailureKeepsValuesAndLinksOpenTheirPanels(t *testing.T) {
 		}
 	}
 }
+
+func sampleSandboxSettings() map[string]any {
+	return map[string]any{"settings": []settingRow{
+		{Key: "approval", Value: "auto", Options: []any{"auto", "yolo", "ask"}},
+		{Key: "sandbox.mode", Value: "workspace-write", Options: []any{"read-only", "workspace-write", "off"}},
+		{Key: "sandbox.writable_roots", Value: []string{}, Options: nil},
+		{Key: "sandbox.network", Value: "deny", Options: []any{"allow", "deny"}},
+		{Key: "sandbox.on_unavailable", Value: "adaptive", Options: []any{"adaptive", "ask", "prompt-each", "allow", "fail"}},
+		{Key: "verbosity", Value: "medium", Options: []any{"low", "medium", "high"}},
+		{Key: "theme", Value: "auto", Options: []any{"auto", "auto-soft", "night", "soft-night", "day", "soft-day"}},
+		{Key: "icons", Value: "auto", Options: []any{"auto", "unicode", "nerd"}},
+		{Key: "statusHide", Value: []string{"cost"}, Options: []any{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark", "model"}},
+		{Key: "editReview", Value: false, Options: []any{true, false}},
+	}}
+}
+
+func TestSettingsFourKeySandboxSettings(t *testing.T) {
+	h := newHarness(t)
+	h.open(shell.Route{Panel: "settings"})
+	h.answer(h.call("dalgona/settings/read"), sampleSandboxSettings())
+	h.want("Sandbox mode", "Read-only", "Workspace write", "Sandbox network", "When sandbox is unavailable", "Adaptive", "Additional writable roots")
+	h.choose("Read-only")
+	h.choose("Allow")
+	h.choose("Fail")
+	h.typeInto(&h.panels.settings.roots, "/tmp/extra, /var/cache")
+	h.click("Save")
+	call := h.call("config/batchWrite")
+	edits := params[batchWrite](t, call).Edits
+	got := map[string]any{}
+	for _, e := range edits {
+		got[e.KeyPath] = e.Value
+	}
+	if got["sandbox.mode"] != "read-only" || got["sandbox.network"] != "allow" || got["sandbox.on_unavailable"] != "fail" {
+		t.Fatalf("saved sandbox enums = %+v", got)
+	}
+	roots, _ := got["sandbox.writable_roots"].([]any)
+	if len(roots) != 2 || roots[0] != "/tmp/extra" || roots[1] != "/var/cache" {
+		t.Fatalf("saved sandbox.writable_roots = %#v", got["sandbox.writable_roots"])
+	}
+}

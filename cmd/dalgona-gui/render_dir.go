@@ -910,7 +910,7 @@ func (p *renderPort) readChunk(in map[string]any) (rpc.ContentChunk, error) {
 
 func (p *renderPort) emitAnnotations() error {
 	if err := p.emitEvent("dalgona/sandbox/chosen", rpc.SandboxChosenNotification{
-		ThreadID: renderThreadID, Cause: "default", Choice: "workspace",
+		ThreadID: renderThreadID, Cause: "default", Choice: "workspace-write",
 	}); err != nil {
 		return err
 	}
@@ -1017,7 +1017,7 @@ func fixtureConfig() rpc.ConfigValues {
 		Model:                "claude-sonnet-4",
 		ModelProvider:        "anthropic",
 		ApprovalPolicy:       "ask",
-		SandboxMode:          "workspace",
+		SandboxMode:          "workspace-write",
 		ModelReasoningEffort: "high",
 	}
 }

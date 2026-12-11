@@ -110,34 +110,37 @@ type connInfo struct {
 	version        string
 	platformFamily string
 	lost           string
+	sandboxCaps    *rpc.SandboxCapabilities
 }
 
 type threadInfo struct {
-	id              string
-	cwd             string
-	turnID          string
-	state           string
-	seq             uint64
-	completedTurns  map[string]struct{}
-	title           string
-	modelName       string
-	approvalMode    string
-	sandbox         string
-	turnStartedAt   time.Time
-	turnSent        bool
-	lastTurn        time.Duration
-	effort          string
-	turnEffort      *string
-	turnRevision    uint64
-	usage           rpc.ThreadTokenUsage
-	levels          map[string][]string
-	inputModalities map[string][]string
-	candy           candyState
-	candyFails      int
-	candyLastTurn   string
-	turnHasVerify   bool
-	turnFailed      bool
-	compacted       bool
+	id               string
+	cwd              string
+	turnID           string
+	state            string
+	seq              uint64
+	completedTurns   map[string]struct{}
+	title            string
+	modelName        string
+	approvalMode     string
+	sandbox          string
+	effectiveSandbox *rpc.EffectiveSandbox
+	sandboxFallback  *rpc.SandboxFallback
+	turnStartedAt    time.Time
+	turnSent         bool
+	lastTurn         time.Duration
+	effort           string
+	turnEffort       *string
+	turnRevision     uint64
+	usage            rpc.ThreadTokenUsage
+	levels           map[string][]string
+	inputModalities  map[string][]string
+	candy            candyState
+	candyFails       int
+	candyLastTurn    string
+	turnHasVerify    bool
+	turnFailed       bool
+	compacted        bool
 }
 
 type liveState struct {

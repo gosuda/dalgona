@@ -192,3 +192,28 @@ func TestHiddenOrNarrowMarkKeepsPlainCandyStatusWord(t *testing.T) {
 		t.Fatalf("narrow 180dp band dropped plain status word: %v", narrowHarness.labels())
 	}
 }
+
+func TestSandboxItemGlyphsAndOuterIndicator(t *testing.T) {
+	cases := []struct {
+		mode      string
+		outer     bool
+		wantGlyph string
+		wantLabel string
+		wantCount string
+	}{
+		{"read-only", false, glyphReadOnly, "Sandbox read-only", ""},
+		{"workspace-write", false, glyphSandbox, "Sandbox workspace-write", ""},
+		{"off", false, glyphNoBox, "Sandbox off", ""},
+		{"accept", false, glyphNoBox, "Sandbox off", ""},
+		{"dangerously_accept", false, glyphNoBox, "Sandbox off", ""},
+		{"dangerouslyAccept", false, glyphNoBox, "Sandbox off", ""},
+		{"read-only", true, glyphReadOnly, "Sandbox read-only · outer sandbox", "outer"},
+	}
+	for _, tc := range cases {
+		got := sandboxItem(tc.mode, tc.outer)
+		if got.glyph != tc.wantGlyph || got.label != tc.wantLabel || got.count != tc.wantCount {
+			t.Errorf("sandboxItem(%q, %v) = {glyph:%q label:%q count:%q}, want {glyph:%q label:%q count:%q}",
+				tc.mode, tc.outer, got.glyph, got.label, got.count, tc.wantGlyph, tc.wantLabel, tc.wantCount)
+		}
+	}
+}

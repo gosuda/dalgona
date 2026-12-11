@@ -227,7 +227,11 @@ func TestFileApprovalWithholdsAcceptUntilItsChangesArrive(t *testing.T) {
 	}
 }
 
-const sandboxParams = `{"threadId":"t1","turnId":"u1","itemId":"c7","isBlocking":true,"questions":[{"id":"q1","header":"Sandbox","question":"The harness sandbox is not available: Landlock is not available on this kernel. How should commands in this thread run?","isOther":false,"isSecret":false,"multiSelect":false,"options":[{"label":"Accept","description":"Run without a sandbox. Every command asks for your approval first."},{"label":"Dangerously accept","description":"Run without a sandbox under approval mode auto."}]}]}`
+const sandboxParams = `{"threadId":"t1","turnId":"u1","itemId":"c7","isBlocking":true,"questions":[{"id":"q1","kind":"sandbox_choice","header":"Sandbox","question":"The harness sandbox is not available: Landlock is not available on this kernel. How should commands in this thread run?","isOther":false,"isSecret":false,"multiSelect":false,"options":[{"id":"accept","label":"Accept","description":"Run without a sandbox. Every command asks for your approval first."},{"id":"dangerously_accept","label":"Dangerously accept","description":"Run without a sandbox under approval mode auto."}]}]}`
+
+const untypedSandboxLabelParams = `{"threadId":"t1","turnId":"u1","itemId":"c7","isBlocking":true,"questions":[{"id":"q1","header":"Sandbox","question":"Legacy label prompt","isOther":false,"isSecret":false,"multiSelect":false,"options":[{"label":"Accept","description":"One."},{"label":"Dangerously accept","description":"Two."}]}]}`
+
+const rootGrantParams = `{"threadId":"t1","turnId":"u1","itemId":"c8","isBlocking":true,"questions":[{"id":"q1","kind":"sandbox_root_grant","header":"Directory","question":"Allow writing to /tmp/shared?","isOther":false,"isSecret":false,"multiSelect":false,"options":[{"id":"deny","label":"Block write","description":"Reject this write."},{"id":"grant_thread","label":"Allow for thread","description":"Add /tmp/shared to thread roots."},{"id":"grant_once","label":"Allow once","description":"Permit this single command."}]}]}`
 
 func TestSandboxChoiceIsItsOwnCardWithDistinctChoices(t *testing.T) {
 	h := newHarness(t)
@@ -243,7 +247,7 @@ func TestSandboxChoiceIsItsOwnCardWithDistinctChoices(t *testing.T) {
 	h.click("Dangerously accept", semantic.Button)
 	h.frame(sc)
 	got := answersOf(t, h.onlyAnswer().Result)
-	if len(got) != 1 || len(got["q1"]) != 1 || got["q1"][0] != "Dangerously accept" {
+	if len(got) != 1 || len(got["q1"]) != 1 || got["q1"][0] != "dangerously_accept" {
 		t.Fatalf("Dangerously accept sent %v", got)
 	}
 }
@@ -267,6 +271,31 @@ func TestSandboxCardEscapesHiddenScalarsInItsCause(t *testing.T) {
 	h.must("Run commands without a sandbox?", semantic.Unknown)
 	if !h.shows("Landlock<U+202E> is not available") {
 		t.Fatalf("the sandbox cause shows a raw bidirectional control; labels %q", h.labels())
+	}
+}
+
+func TestSandboxChoiceIgnoresEnglishLabelsWithoutTypedKind(t *testing.T) {
+	h := newHarness(t)
+	h.frame(sceneWith(thread(request("q", methodQuestion, 1, untypedSandboxLabelParams))))
+	h.must("Answer this question", semantic.Unknown)
+	if h.shows("Run commands without a sandbox?") || h.shows("Sandbox choice required") {
+		t.Fatalf("untyped question matched English labels; labels %q", h.labels())
+	}
+}
+
+func TestSandboxRootGrantMatchesTypedKindAndIDs(t *testing.T) {
+	h := newHarness(t)
+	sc := sceneWith(thread(request("q", methodQuestion, 1, rootGrantParams)))
+	h.frame(sc)
+	h.must("Allow access to this directory?", semantic.Unknown)
+	if !h.shows("Directory access required") || !h.shows("Allow writing to /tmp/shared?") {
+		t.Fatalf("root grant card missing title/kicker/question; labels %q", h.labels())
+	}
+	h.click("Allow for thread", semantic.Button)
+	h.frame(sc)
+	got := answersOf(t, h.onlyAnswer().Result)
+	if len(got) != 1 || len(got["q1"]) != 1 || got["q1"][0] != "grant_thread" {
+		t.Fatalf("grant_thread sent %v", got)
 	}
 }
 

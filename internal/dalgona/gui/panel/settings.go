@@ -6,9 +6,11 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"slices"
+	"strings"
 
 	"gioui.org/layout"
 
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
@@ -16,25 +18,40 @@ import (
 )
 
 const (
-	keyApproval   = "approval"
-	keyVerbosity  = "verbosity"
-	keyTheme      = "theme"
-	keyStatusHide = "statusHide"
-	keyEditReview = "editReview"
-	hiddenModel   = "model"
+	keyApproval           = "approval"
+	keySandboxMode        = "sandbox.mode"
+	keySandboxRoots       = "sandbox.writable_roots"
+	keySandboxNetwork     = "sandbox.network"
+	keySandboxUnavailable = "sandbox.on_unavailable"
+	keyVerbosity          = "verbosity"
+	keyTheme              = "theme"
+	keyStatusHide         = "statusHide"
+	keyEditReview         = "editReview"
+	hiddenModel           = "model"
 )
 
 var settingWords = map[string]string{
 	"ask": "Ask", "auto": "Auto", "yolo": "Yolo", "low": "Low", "medium": "Medium", "high": "High",
+	"read-only": "Read-only", "workspace-write": "Workspace write", "off": "Off",
+	"allow": "Allow", "deny": "Deny",
+	"adaptive": "Adaptive", "prompt-each": "Prompt each", "fail": "Fail",
 	"auto-soft": "Auto soft", "day": "Day", "soft-day": "Soft day", "night": "Night", "soft-night": "Soft night",
 	"effort": "Effort", "sandbox": "Sandbox", "folder": "Folder", "queue": "Queue", "cost": "Cost",
 	"context": "Context", "mark": "Product mark",
 }
 
-var enumFields = [...]struct{ key, legend, problem string }{
-	{keyApproval, "Approval", "Choose a policy for approvals."},
-	{keyVerbosity, "Verbosity", "Choose a level of detail."},
-	{keyTheme, "Theme", "Choose a theme."},
+type enumFieldSpec struct {
+	key, legend, problem string
+	optional             bool
+}
+
+var enumFields = [...]enumFieldSpec{
+	{key: keyApproval, legend: "Approval", problem: "Choose a policy for approvals."},
+	{key: keySandboxMode, legend: "Sandbox mode", problem: "Choose a sandbox mode.", optional: true},
+	{key: keySandboxNetwork, legend: "Sandbox network", problem: "Choose a sandbox network policy.", optional: true},
+	{key: keySandboxUnavailable, legend: "When sandbox is unavailable", problem: "Choose how to handle an unavailable sandbox.", optional: true},
+	{key: keyVerbosity, legend: "Verbosity", problem: "Choose a level of detail."},
+	{key: keyTheme, legend: "Theme", problem: "Choose a theme."},
 }
 
 type wireSetting struct {
@@ -48,9 +65,10 @@ type settingsReply struct {
 }
 
 type settingsDraft struct {
-	enums      map[string]string
-	statusHide []string
-	editReview bool
+	enums         map[string]string
+	writableRoots []string
+	statusHide    []string
+	editReview    bool
 }
 
 type settingsPanel struct {
@@ -61,10 +79,12 @@ type settingsPanel struct {
 	loaded        bool
 	readErr       string
 	retry         Button
+	present       map[string]bool
 	options       map[string][]string
 	saved         settingsDraft
 	draft         settingsDraft
 	enumChoices   map[string][]Choice
+	roots         field
 	hide          []Check
 	review        Check
 	links         [3]Button
@@ -87,16 +107,21 @@ func wordFor(value string) string {
 	return value
 }
 
-func parseSettings(reply settingsReply) (settingsDraft, map[string][]string) {
+func parseSettings(reply settingsReply) (settingsDraft, map[string][]string, map[string]bool) {
 	draft := settingsDraft{enums: map[string]string{}}
 	options := map[string][]string{}
+	present := map[string]bool{}
 	for _, s := range reply.Settings {
+		present[s.Key] = true
 		var text string
 		var list []string
 		switch s.Key {
-		case keyApproval, keyVerbosity, keyTheme:
+		case keyApproval, keySandboxMode, keySandboxNetwork, keySandboxUnavailable, keyVerbosity, keyTheme:
 			_ = json.Unmarshal(s.Value, &text)
 			draft.enums[s.Key] = text
+		case keySandboxRoots:
+			_ = json.Unmarshal(s.Value, &list)
+			draft.writableRoots = list
 		case keyStatusHide:
 			_ = json.Unmarshal(s.Value, &list)
 			draft.statusHide = slices.DeleteFunc(list, func(v string) bool { return v == hiddenModel })
@@ -105,7 +130,7 @@ func parseSettings(reply settingsReply) (settingsDraft, map[string][]string) {
 		}
 		options[s.Key] = stringOptions(s.Options)
 	}
-	return draft, options
+	return draft, options, present
 }
 
 func stringOptions(raw []jsontext.Value) []string {
@@ -120,7 +145,12 @@ func stringOptions(raw []jsontext.Value) []string {
 }
 
 func (d settingsDraft) clone() settingsDraft {
-	c := settingsDraft{enums: map[string]string{}, statusHide: slices.Clone(d.statusHide), editReview: d.editReview}
+	c := settingsDraft{
+		enums:         map[string]string{},
+		writableRoots: slices.Clone(d.writableRoots),
+		statusHide:    slices.Clone(d.statusHide),
+		editReview:    d.editReview,
+	}
 	for k, v := range d.enums {
 		c.enums[k] = v
 	}
@@ -137,13 +167,23 @@ func (p *settingsPanel) settleRead(s *scene) {
 		p.readErr = err.Error()
 		return
 	}
-	p.saved, p.options = parseSettings(reply)
+	p.saved, p.options, p.present = parseSettings(reply)
 	p.draft, p.loaded = p.saved.clone(), true
+	if p.present[keySandboxRoots] {
+		p.roots = newField("Additional writable roots", linePolicy)
+		if e := p.roots.ensure(); e != nil && len(p.draft.writableRoots) > 0 {
+			_ = e.SetDraft(textinput.Draft{Text: strings.Join(p.draft.writableRoots, ", ")})
+		}
+	}
+}
+
+func (p *settingsPanel) enumActive(f enumFieldSpec) bool {
+	return !f.optional || p.present[f.key]
 }
 
 func (p *settingsPanel) problem() string {
 	for _, f := range enumFields {
-		if !slices.Contains(p.options[f.key], p.draft.enums[f.key]) {
+		if p.enumActive(f) && !slices.Contains(p.options[f.key], p.draft.enums[f.key]) {
 			return f.problem
 		}
 	}
@@ -154,12 +194,29 @@ func sameItems(a, b []string) bool {
 	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
+func splitRoots(raw string) []string {
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 func (p *settingsPanel) edits() []settingEdit {
 	var out []settingEdit
 	for _, f := range enumFields {
-		if p.draft.enums[f.key] != p.saved.enums[f.key] {
+		if p.enumActive(f) && p.draft.enums[f.key] != p.saved.enums[f.key] {
 			out = append(out, replaceEdit(f.key, p.draft.enums[f.key]))
 		}
+	}
+	if p.present[keySandboxRoots] && !slices.Equal(p.draft.writableRoots, p.saved.writableRoots) {
+		roots := slices.Clone(p.draft.writableRoots)
+		if roots == nil {
+			roots = []string{}
+		}
+		out = append(out, replaceEdit(keySandboxRoots, roots))
 	}
 	if !sameItems(p.draft.statusHide, p.saved.statusHide) {
 		out = append(out, replaceEdit(keyStatusHide, slices.Clone(p.draft.statusHide)))
@@ -185,12 +242,10 @@ func (p *settingsPanel) save(s *scene) {
 }
 
 func (p *settingsPanel) choose(gtx layout.Context, s *scene) {
-	for _, f := range enumFields {
-		choices := p.enumChoices[f.key]
-		for i, value := range p.options[f.key] {
-			if i < len(choices) && choices[i].Clicked(gtx) {
-				p.draft.enums[f.key], p.op.err = value, ""
-			}
+	p.chooseEnums(gtx)
+	if p.present[keySandboxRoots] {
+		if ev := p.roots.update(gtx, s.frame); ev.changed {
+			p.draft.writableRoots, p.op.err = splitRoots(p.roots.text()), ""
 		}
 	}
 	items := p.options[keyStatusHide]
@@ -203,6 +258,20 @@ func (p *settingsPanel) choose(gtx layout.Context, s *scene) {
 		p.draft.editReview = !p.draft.editReview
 	}
 	p.follow(gtx, s)
+}
+
+func (p *settingsPanel) chooseEnums(gtx layout.Context) {
+	for _, f := range enumFields {
+		if !p.enumActive(f) {
+			continue
+		}
+		choices := p.enumChoices[f.key]
+		for i, value := range p.options[f.key] {
+			if i < len(choices) && choices[i].Clicked(gtx) {
+				p.draft.enums[f.key], p.op.err = value, ""
+			}
+		}
+	}
 }
 
 func (p *settingsPanel) follow(gtx layout.Context, s *scene) {
@@ -280,10 +349,16 @@ func (p *settingsPanel) body(s *scene) []layout.Widget {
 	}
 	var out []layout.Widget
 	for _, f := range enumFields {
+		if !p.enumActive(f) {
+			continue
+		}
 		out = append(out, p.enumRows(s, f.key, f.legend)...)
 		if f.key == keyApproval && p.draft.enums[keyApproval] != p.saved.enums[keyApproval] {
 			out = append(out, s.note("Open threads keep their existing approval and sandbox."))
 		}
+	}
+	if p.present[keySandboxRoots] {
+		out = append(out, func(gtx layout.Context) layout.Dimensions { return p.roots.layout(gtx, s) })
 	}
 	out = append(out, p.hideRows(s)...)
 	review := Option{Label: "Review edits", Selected: p.draft.editReview, Description: "Sends each edit's masked diff to the decider model."}

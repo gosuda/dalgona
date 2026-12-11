@@ -46,8 +46,23 @@ const rank = $derived(effort === null ? -1 : levels.indexOf(effort));
 const fraction = $derived(usage === null ? null : contextFraction(usage));
 const percent = $derived(fraction === null ? 0 : Math.round(fraction * 100));
 const sandboxGlyph = $derived(
-	status.sandbox === "off" ? "\u{F002A}" : "\u{F03D7}",
+	status.sandbox === "read-only"
+		? "\u{F0341}"
+		: status.sandbox === "workspace-write"
+			? "\u{F03D7}"
+			: "\u{F002A}",
 );
+const sandboxAriaLabel = $derived.by(() => {
+	const fb = status.sandboxFallback;
+	if (!fb) return `Sandbox ${status.sandbox}`;
+	const detail =
+		fb.cause && fb.choice
+			? `${fb.cause} (${fb.choice})`
+			: fb.cause || fb.choice || "";
+	return detail === ""
+		? `Sandbox ${status.sandbox}`
+		: `Sandbox ${status.sandbox} · fallback: ${detail}`;
+});
 const queueLabel = $derived(
 	`${countLabel(queued, "follow-up", "follow-ups")} queued`,
 );
@@ -113,7 +128,7 @@ const thirdRow = $derived(shown.context || shown.mark);
 					<div class="item" data-item="sandbox">
 						<dt class="sr-only">Sandbox</dt>
 						<dd>
-							<span class="glyph" role="img" aria-label="Sandbox {status.sandbox}"
+							<span class="glyph" role="img" aria-label={sandboxAriaLabel}
 								>{sandboxGlyph}</span
 							>
 						</dd>

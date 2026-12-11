@@ -30,12 +30,14 @@ import (
 const (
 	glyphFolder   = "\U000F0256"
 	glyphQueue    = "\U000F051F"
+	glyphReadOnly = "\U000F0341"
 	glyphSandbox  = "\U000F03D7"
 	glyphNoBox    = "\U000F002A"
 	moonFirst     = 0xE38D
 	moonSteps     = 14
 	chooseModel   = "Choose a model"
 	statusRoute   = "status"
+	sandboxRoute  = "sandbox"
 	modelRoute    = "model"
 	markBandSize  = 24
 	bandItemCount = 9
@@ -100,7 +102,8 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	}
 	add(effortItem(ep.Models, model, tv.Effort))
 	add(bandItem{id: bandApproval, glyph: cmp.Or(approvalGlyphs[tv.Approval], tv.Approval), label: "Approval " + tv.Approval, detail: "approval " + tv.Approval}, tv.Approval != "")
-	add(sandboxItem(tv.Sandbox), tv.Sandbox != "")
+	outer := ep.Capabilities.Sandbox != nil && ep.Capabilities.Sandbox.OuterSandbox
+	add(sandboxItem(tv.Sandbox, outer), tv.Sandbox != "")
 	add(folderItem(tv.Thread.Cwd))
 	add(bandItem{id: bandQueue, glyph: glyphQueue, label: queueLabel(queued), count: fmt.Sprint(queued), detail: queueLabel(queued)}, queued > 0)
 	add(contextItem(tv.Usage))
@@ -139,12 +142,33 @@ func effortItem(models []rpc.Model, model, effort string) (bandItem, bool) {
 	return bandItem{id: bandEffort, glyph: glyph, label: "Effort " + effort, detail: "effort " + effort}, true
 }
 
-func sandboxItem(mode string) bandItem {
-	glyph := glyphSandbox
-	if mode == "off" {
-		glyph = glyphNoBox
+func normalizeSandboxMode(mode string) string {
+	switch mode {
+	case "read-only", "readOnly":
+		return "read-only"
+	case "workspace-write", "workspaceWrite", "workspace":
+		return "workspace-write"
+	default:
+		return "off"
 	}
-	return bandItem{id: bandSandbox, glyph: glyph, label: "Sandbox " + mode, detail: "sandbox " + mode}
+}
+
+func sandboxItem(mode string, outer bool) bandItem {
+	normalized := normalizeSandboxMode(mode)
+	glyph := glyphNoBox
+	switch normalized {
+	case "read-only":
+		glyph = glyphReadOnly
+	case "workspace-write":
+		glyph = glyphSandbox
+	}
+	item := bandItem{id: bandSandbox, glyph: glyph, label: "Sandbox " + normalized, detail: "sandbox " + normalized}
+	if outer {
+		item.count = "outer"
+		item.label += " · outer sandbox"
+		item.detail += " · outer sandbox"
+	}
+	return item
 }
 
 func folderItem(cwd string) (bandItem, bool) {

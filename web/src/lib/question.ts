@@ -6,11 +6,14 @@ import type {
 	QuestionRequest,
 	QuestionSelection,
 	RequestId,
+	SandboxOptionId,
+	SandboxQuestionKind,
 	ServerRequest,
 } from "./types";
 import { QUESTION_METHOD } from "./types";
 
 interface RawOption {
+	readonly id?: unknown;
 	readonly label?: unknown;
 	readonly description?: unknown;
 	readonly preview?: unknown;
@@ -18,6 +21,7 @@ interface RawOption {
 
 interface RawQuestion {
 	readonly id?: unknown;
+	readonly kind?: unknown;
 	readonly header?: unknown;
 	readonly question?: unknown;
 	readonly isOther?: unknown;
@@ -61,8 +65,9 @@ function isRecord<T extends object>(value: unknown): value is T {
 
 function parseOption(value: unknown): QuestionOption | null {
 	if (!isRecord<RawOption>(value)) return null;
-	const { label, description, preview } = value;
+	const { id, label, description, preview } = value;
 	if (typeof label !== "string" || typeof description !== "string") return null;
+	if (id !== undefined && id !== null && typeof id !== "string") return null;
 	if (
 		preview !== undefined &&
 		preview !== null &&
@@ -71,6 +76,7 @@ function parseOption(value: unknown): QuestionOption | null {
 		return null;
 	}
 	return {
+		...(typeof id === "string" && id !== "" ? { id } : {}),
 		label,
 		description,
 		preview: typeof preview === "string" ? preview : null,
@@ -91,7 +97,7 @@ function parseOptions(value: unknown): readonly QuestionOption[] | null {
 
 function parseQuestion(value: unknown): QuestionItem | null {
 	if (!isRecord<RawQuestion>(value)) return null;
-	const { id, header, question, isOther, multiSelect } = value;
+	const { id, kind, header, question, isOther, multiSelect } = value;
 	if (
 		typeof id !== "string" ||
 		typeof header !== "string" ||
@@ -100,12 +106,16 @@ function parseQuestion(value: unknown): QuestionItem | null {
 	) {
 		return null;
 	}
+	if (kind !== undefined && kind !== null && typeof kind !== "string") {
+		return null;
+	}
 	if (multiSelect !== undefined && typeof multiSelect !== "boolean")
 		return null;
 	const options = parseOptions(value.options);
 	if (options === null) return null;
 	return {
 		id,
+		...(typeof kind === "string" && kind !== "" ? { kind } : {}),
 		header,
 		question,
 		options,
@@ -150,6 +160,70 @@ export function isQuestionRequest(
 	request: ServerRequest,
 ): request is QuestionRequest {
 	return request.method === QUESTION_METHOD;
+}
+
+const SANDBOX_CHOICE_IDS = new Set<string>(["accept", "dangerously_accept"]);
+const SANDBOX_ROOT_GRANT_IDS = new Set<string>([
+	"grant_once",
+	"grant_thread",
+	"deny",
+]);
+
+export function sandboxQuestionKind(
+	question: QuestionItem,
+): SandboxQuestionKind | null {
+	if (question.kind === "sandbox_choice") return "sandbox_choice";
+	if (question.kind === "sandbox_root_grant") return "sandbox_root_grant";
+	return null;
+}
+
+export function sandboxOptionId(
+	question: QuestionItem,
+	option: QuestionOption,
+): SandboxOptionId | null {
+	const kind = sandboxQuestionKind(question);
+	if (kind === null || option.id === undefined) return null;
+	if (kind === "sandbox_choice" && SANDBOX_CHOICE_IDS.has(option.id)) {
+		return option.id as SandboxOptionId;
+	}
+	if (kind === "sandbox_root_grant" && SANDBOX_ROOT_GRANT_IDS.has(option.id)) {
+		return option.id as SandboxOptionId;
+	}
+	return null;
+}
+
+export function questionKicker(request: QuestionRequest): string {
+	for (const question of request.questions) {
+		const kind = sandboxQuestionKind(question);
+		if (kind === "sandbox_choice") return "Sandbox unavailable";
+		if (kind === "sandbox_root_grant") return "Sandbox write access";
+	}
+	return "Question required";
+}
+
+export function isRecommendedQuestionOption(
+	question: QuestionItem,
+	option: QuestionOption,
+	index: number,
+): boolean {
+	const kind = sandboxQuestionKind(question);
+	if (kind === "sandbox_choice") {
+		return sandboxOptionId(question, option) === "accept";
+	}
+	if (kind === "sandbox_root_grant") {
+		return sandboxOptionId(question, option) === "grant_once";
+	}
+	return index === 0;
+}
+
+export function isCautionQuestionOption(
+	question: QuestionItem,
+	option: QuestionOption,
+): boolean {
+	return (
+		sandboxQuestionKind(question) === "sandbox_choice" &&
+		sandboxOptionId(question, option) === "dangerously_accept"
+	);
 }
 
 function answerTexts(

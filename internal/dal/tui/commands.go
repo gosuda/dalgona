@@ -85,6 +85,10 @@ func clientVersion() string {
 	return cmp.Or(info.Main.Version, "(devel)")
 }
 
+func (m *model) readCapabilities() tea.Cmd {
+	return m.call("capabilities", "dalgona/capabilities/read", struct{}{}, new(rpc.Capabilities), "")
+}
+
 func (m *model) loadKeywords() tea.Cmd {
 	var keywords []keyword
 	return m.call("keywords", "dalgona/keywords/list", rpc.DalgonaKeywordsListParams{}, &keywords, "")
@@ -196,10 +200,14 @@ func approvalFromPolicy(policy string) string {
 }
 
 func sandboxPolicy(mode string) string {
-	if mode == "off" {
+	switch mode {
+	case "off":
 		return "danger-full-access"
+	case "read-only":
+		return "read-only"
+	default:
+		return "workspace-write"
 	}
-	return "workspace-write"
 }
 
 func (m *model) submitPrompt() tea.Cmd {
@@ -292,6 +300,8 @@ func turnSandboxPolicy(mode string) *rpc.SandboxPolicy {
 	switch mode {
 	case "off":
 		return &rpc.SandboxPolicy{Type: "dangerFullAccess"}
+	case "read-only":
+		return &rpc.SandboxPolicy{Type: "readOnly"}
 	case "workspace-write":
 		return &rpc.SandboxPolicy{Type: "workspaceWrite"}
 	}
@@ -478,6 +488,13 @@ func (m *model) applyPreludeResult(msg resultMsg) (tea.Cmd, bool) {
 	case msg.op == "levels":
 		m.applyLevels(msg)
 		return nil, true
+	case msg.op == "capabilities":
+		m.applyCapabilities(msg)
+		return nil, true
+	case msg.op == "sandboxInspect":
+		m.applyCapabilities(msg)
+		m.commitSandboxInspect()
+		return nil, true
 	case strings.HasPrefix(msg.op, "advisor"):
 		return m.applyAdvisorResult(msg), true
 	case msg.op == "mailStatus" || msg.op == "mailSet":
@@ -594,14 +611,15 @@ func (m *model) applyLevels(msg resultMsg) {
 
 type resumedThread struct {
 	rpc.ThreadReadResponse
-	effort       string
-	turnEffort   *string
-	turnRevision *uint64
-	approval     string
-	sandbox      string
-	model        string
-	cwd          string
-	resumeSeq    int
+	effort          string
+	turnEffort      *string
+	turnRevision    *uint64
+	approval        string
+	sandbox         string
+	sandboxFallback *rpc.SandboxFallback
+	model           string
+	cwd             string
+	resumeSeq       int
 }
 
 func (m *model) applyDataResult(msg resultMsg) tea.Cmd {
@@ -868,6 +886,11 @@ func (m *model) adoptResumed(response *resumedThread) {
 	m.thread.cwd = response.cwd
 	m.thread.approvalMode = approvalFromPolicy(response.approval)
 	m.thread.sandbox = serverSandbox(response.sandbox, m.thread.sandbox)
+	m.thread.effectiveSandbox = response.EffectiveSandbox
+	m.thread.sandboxFallback = response.sandboxFallback
+	if response.EffectiveSandbox != nil && response.EffectiveSandbox.Mode != "" {
+		m.thread.sandbox = response.EffectiveSandbox.Mode
+	}
 	m.thread.effort = response.effort
 	m.thread.modelName = response.model
 	m.thread.title = threadTitle(response.Thread)
@@ -986,6 +1009,11 @@ func (m *model) applyNewThread(value any) tea.Cmd {
 	m.thread.title = threadTitle(response.Thread)
 	m.noticeMoved(m.thread.title)
 	m.thread.sandbox = serverSandbox(response.Sandbox.Type, m.thread.sandbox)
+	m.thread.effectiveSandbox = response.EffectiveSandbox
+	m.thread.sandboxFallback = response.SandboxFallback
+	if response.EffectiveSandbox != nil && response.EffectiveSandbox.Mode != "" {
+		m.thread.sandbox = response.EffectiveSandbox.Mode
+	}
 	m.live.items = nil
 	m.live.byID = nil
 	m.setState(stateIdle)
@@ -1010,7 +1038,7 @@ func serverSandbox(serverType, fallback string) string {
 	case "workspaceWrite":
 		return "workspace-write"
 	case "readOnly":
-		return "workspace-write"
+		return "read-only"
 	default:
 		return fallback
 	}

@@ -61,7 +61,11 @@ func newQuestionCard(params rpc.ToolRequestUserInputParams, requestID string, an
 }
 
 func projectQuestion(q rpc.ToolRequestUserInputQuestion) questionText {
-	shown := questionText{header: textinput.DisplayLine(q.Header), question: textinput.DisplayLine(q.Question)}
+	header := textinput.DisplayLine(q.Header)
+	if header == "" {
+		header = defaultQuestionHeader(q.Kind)
+	}
+	shown := questionText{header: header, question: textinput.DisplayLine(q.Question)}
 	labels := make([]string, len(q.Options))
 	for j, o := range q.Options {
 		labels[j] = o.Label
@@ -249,7 +253,7 @@ func (c *questionCard) answersOf(q int) []string {
 	answers := []string{}
 	for j, option := range c.params.Questions[q].Options {
 		if c.picked[q][j] {
-			answers = append(answers, option.Label)
+			answers = append(answers, cmp.Or(option.ID, option.Label))
 		}
 	}
 	if c.typed[q] != "" {
@@ -293,6 +297,17 @@ func (c *questionCard) response() rpc.ToolRequestUserInputResponse {
 
 func cancelledResponse() rpc.ToolRequestUserInputResponse {
 	return rpc.ToolRequestUserInputResponse{Answers: map[string]rpc.ToolRequestUserInputAnswer{}}
+}
+
+func defaultQuestionHeader(kind string) string {
+	switch kind {
+	case "sandbox_choice":
+		return "Sandbox"
+	case "sandbox_root_grant":
+		return "Sandbox access"
+	default:
+		return ""
+	}
 }
 
 func (c *questionCard) entryKey(kind string) string {

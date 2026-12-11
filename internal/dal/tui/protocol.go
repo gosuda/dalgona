@@ -151,7 +151,7 @@ func decodeApproval(method string, params jsontext.Value) (approval, error) {
 		request, err := decodeParams[rpc.CommandExecutionRequestApprovalParams](params)
 		return approval{
 			method: method, threadID: request.ThreadID, turnID: request.TurnID, itemID: request.ItemID,
-			command: request.Command, cwd: request.Cwd, reason: request.Reason,
+			command: request.Command, cwd: request.Cwd, reason: request.Reason, escalated: request.Escalated,
 		}, err
 	case "item/fileChange/requestApproval":
 		request, err := decodeParams[rpc.FileChangeRequestApprovalParams](params)

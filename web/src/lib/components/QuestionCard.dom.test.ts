@@ -629,4 +629,125 @@ describe("question answer text", () => {
 		expect(source).toContain("@media (max-width: 28rem)");
 		expect(source).toContain("grid-template-columns: minmax(0, 1fr)");
 	});
+
+	test("renders typed sandbox_choice and sandbox_root_grant questions using kind/id without English label matching", async () => {
+		const onSubmit = vi.fn();
+		const typedChoice: QuestionRequest = {
+			id: "req-typed-choice",
+			method: "item/tool/requestUserInput",
+			threadId: "thread-1",
+			turnId: "turn-1",
+			itemId: "sandbox-choice-1",
+			questions: [
+				{
+					id: "sandbox",
+					kind: "sandbox_choice",
+					header: "샌드박스",
+					question: "샌드박스 없이 실행할까요?",
+					isOther: false,
+					multiSelect: false,
+					options: [
+						{
+							id: "dangerously_accept",
+							label: "자동 계속",
+							description: "자동 승인",
+							preview: null,
+						},
+						{
+							id: "accept",
+							label: "확인 후 계속",
+							description: "매번 확인",
+							preview: null,
+						},
+					],
+				},
+			],
+		};
+		const { container, unmount } = render(QuestionCard, {
+			props: props(typedChoice, onSubmit, vi.fn()),
+		});
+		expect(screen.getByText("Sandbox unavailable")).toBeTruthy();
+		expect(
+			container.querySelector('[data-question-kind="sandbox_choice"]'),
+		).toBeTruthy();
+		const dangerousOption = container.querySelector(
+			'[data-sandbox-option="dangerously_accept"]',
+		);
+		const acceptOption = container.querySelector(
+			'[data-sandbox-option="accept"]',
+		);
+		expect(dangerousOption?.classList.contains("caution")).toBe(true);
+		expect(acceptOption?.textContent).toContain("Recommended");
+		expect(dangerousOption?.textContent).not.toContain("Recommended");
+
+		await fireEvent.click(screen.getByRole("radio", { name: /확인 후 계속/ }));
+		await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+		expect(onSubmit).toHaveBeenCalledWith(typedChoice, [
+			{ picked: ["accept"], other: "" },
+		]);
+		unmount();
+
+		const onSubmitGrant = vi.fn();
+		const typedGrant: QuestionRequest = {
+			id: "req-typed-grant",
+			method: "item/tool/requestUserInput",
+			threadId: "thread-1",
+			turnId: "turn-1",
+			itemId: "sandbox-grant-1",
+			questions: [
+				{
+					id: "root_grant",
+					kind: "sandbox_root_grant",
+					header: "Root access",
+					question: "Allow writing to /tmp/build?",
+					isOther: false,
+					multiSelect: false,
+					options: [
+						{
+							id: "grant_once",
+							label: "Once",
+							description: "Allow this command.",
+							preview: null,
+						},
+						{
+							id: "grant_thread",
+							label: "This thread",
+							description: "Allow for this thread.",
+							preview: null,
+						},
+						{
+							id: "deny",
+							label: "No",
+							description: "Keep blocked.",
+							preview: null,
+						},
+					],
+				},
+			],
+		};
+		const grantView = render(QuestionCard, {
+			props: props(typedGrant, onSubmitGrant, vi.fn()),
+		});
+		expect(screen.getByText("Sandbox write access")).toBeTruthy();
+		expect(
+			grantView.container.querySelector(
+				'[data-question-kind="sandbox_root_grant"]',
+			),
+		).toBeTruthy();
+		expect(
+			grantView.container.querySelector('[data-sandbox-option="grant_once"]')
+				?.textContent,
+		).toContain("Recommended");
+		expect(
+			grantView.container.querySelector('[data-sandbox-option="grant_thread"]'),
+		).toBeTruthy();
+		expect(
+			grantView.container.querySelector('[data-sandbox-option="deny"]'),
+		).toBeTruthy();
+		await fireEvent.click(screen.getByRole("radio", { name: /This thread/ }));
+		await fireEvent.click(screen.getByRole("button", { name: "Submit" }));
+		expect(onSubmitGrant).toHaveBeenCalledWith(typedGrant, [
+			{ picked: ["grant_thread"], other: "" },
+		]);
+	});
 });

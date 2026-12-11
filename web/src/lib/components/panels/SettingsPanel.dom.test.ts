@@ -285,4 +285,54 @@ describe("settings panel", () => {
 		).toBeTruthy();
 		expect(batchCalls(ports[0])).toHaveLength(0);
 	});
+
+	test("reads and saves the 4-key sandbox settings under sandbox.* keys", async () => {
+		const { ports } = await openSettings({
+			...baseline,
+			"sandbox.mode": "workspace-write",
+			"sandbox.writable_roots": ["/tmp/cache"],
+			"sandbox.network": "deny",
+			"sandbox.on_unavailable": "adaptive",
+		});
+		await fireEvent.click(screen.getByLabelText("Read-only"));
+		await fireEvent.click(
+			screen.getByLabelText("Allow", {
+				selector: 'input[name*="sandbox-network"]',
+			}),
+		);
+		await fireEvent.click(screen.getByLabelText("Fail"));
+		await fireEvent.input(screen.getByLabelText("One path per line"), {
+			target: { value: "/tmp/cache\n/var/tmp/out\n" },
+		});
+		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await vi.waitFor(() => {
+			expect(batchCalls(ports[0])).toHaveLength(1);
+		});
+		expect(batchCalls(ports[0])).toEqual([
+			{
+				edits: [
+					{
+						keyPath: "sandbox.mode",
+						value: "read-only",
+						mergeStrategy: "replace",
+					},
+					{
+						keyPath: "sandbox.writable_roots",
+						value: ["/tmp/cache", "/var/tmp/out"],
+						mergeStrategy: "replace",
+					},
+					{
+						keyPath: "sandbox.network",
+						value: "allow",
+						mergeStrategy: "replace",
+					},
+					{
+						keyPath: "sandbox.on_unavailable",
+						value: "fail",
+						mergeStrategy: "replace",
+					},
+				],
+			},
+		]);
+	});
 });

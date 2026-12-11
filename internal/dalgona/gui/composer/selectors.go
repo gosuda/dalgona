@@ -167,6 +167,14 @@ func (q *quickSelectors) applyOption(d *Dock, env frame, st selectorState, opt s
 		env.Open(shell.Route{Panel: "model", Thread: env.Thread})
 		return
 	}
+	if kind == selectorSandbox {
+		target := env.Thread
+		if target.Endpoint == "" {
+			target.Endpoint = st.ep.ID
+		}
+		env.Submit(state.SetThreadSandbox{Thread: target, Mode: opt.value})
+		return
+	}
 	q.submitSetting(d, env, st, kind, opt.value)
 }
 
@@ -227,9 +235,7 @@ func settingEdits(kind selectorKind, st selectorState, value string) []settingEd
 		return []settingEdit{replace("model_reasoning_effort", value)}
 	case selectorApproval:
 		return []settingEdit{replace("approval", value)}
-	case selectorSandbox:
-		return []settingEdit{replace("sandbox", value)}
-	case selectorNone:
+	case selectorSandbox, selectorNone:
 	}
 	return nil
 }
@@ -263,7 +269,7 @@ func readSelectorState(env frame) selectorState {
 	}
 	st.model = cmp.Or(st.model, ep.Config.Model)
 	st.approval = normalizeApproval(cmp.Or(st.approval, ep.Approval, ep.Config.ApprovalPolicy))
-	st.sandbox = normalizeSandbox(cmp.Or(st.sandbox, ep.Config.SandboxMode))
+	st.sandbox = normalizeSandbox(cmp.Or(st.sandbox, ep.DraftSandbox, ep.Config.SandboxMode))
 	if m, found := findModel(st.models, st.model); found {
 		st.efforts = m.SupportedReasoningEfforts
 		st.effort = cmp.Or(st.effort, ep.Config.ModelReasoningEffort, m.DefaultReasoningEffort)
@@ -316,19 +322,25 @@ func normalizeApproval(v string) string {
 
 func normalizeSandbox(v string) string {
 	switch v {
-	case "danger-full-access", "off":
+	case "danger-full-access", "dangerFullAccess", "off", "accept", "dangerously_accept", "dangerouslyAccept":
 		return "off"
-	case "workspace", "workspace-write", "read-only":
+	case "workspace", "workspace-write", "workspaceWrite":
 		return "workspace-write"
+	case "read-only", "readOnly":
+		return "read-only"
 	}
 	return v
 }
 
 func sandboxDisplay(v string) string {
-	if v == "off" {
+	switch normalizeSandbox(v) {
+	case "workspace-write":
+		return "workspace"
+	case "read-only":
+		return "read-only"
+	default:
 		return "sandbox off"
 	}
-	return "workspace"
 }
 
 func selectorOptions(kind selectorKind, st selectorState) []selectorOption {
@@ -383,7 +395,8 @@ func approvalSelectorOptions(current string) []selectorOption {
 
 func sandboxSelectorOptions(current string) []selectorOption {
 	return []selectorOption{
-		{label: "workspace", detail: "Restrict writes to workspace", value: "workspace-write", active: current == "workspace-write"},
+		{label: "read-only", detail: "Allow reads only; block writes", value: "read-only", active: current == "read-only"},
+		{label: "workspace-write", detail: "Restrict writes to workspace", value: "workspace-write", active: current == "workspace-write"},
 		{label: "off", detail: "Run without harness sandbox", value: "off", active: current == "off"},
 	}
 }
@@ -400,22 +413,47 @@ func (q *quickSelectors) widgets(env frame, look dockLook) []layout.Widget {
 	if !st.hasEp {
 		return nil
 	}
+	out := q.selectorPills(st, env.Modal, look)
+	if sb := st.ep.Capabilities.Sandbox; sb != nil && sb.OuterSandbox {
+		out = append(out, outerSandboxIndicator(sb, look))
+	}
+	return out
+}
+
+func (q *quickSelectors) selectorPills(st selectorState, modal bool, look dockLook) []layout.Widget {
 	var out []layout.Widget
 	if st.model != "" || len(st.models) > 0 {
 		label := cmp.Or(st.model, "Model")
-		out = append(out, q.pillWidget(pillSpec{selectorModel, 0, label, "Model: " + label}, env.Modal, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorModel, 0, label, "Model: " + label}, modal, st, look))
 	}
 	if len(st.efforts) >= 2 && st.effort != "" {
-		out = append(out, q.pillWidget(pillSpec{selectorEffort, 1, st.effort, "Effort: " + st.effort}, env.Modal, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorEffort, 1, st.effort, "Effort: " + st.effort}, modal, st, look))
 	}
 	if st.approval != "" {
-		out = append(out, q.pillWidget(pillSpec{selectorApproval, 2, st.approval, "Approval: " + st.approval}, env.Modal, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorApproval, 2, st.approval, "Approval: " + st.approval}, modal, st, look))
 	}
 	if st.sandbox != "" {
 		shown := sandboxDisplay(st.sandbox)
-		out = append(out, q.pillWidget(pillSpec{selectorSandbox, 3, shown, "Sandbox: " + shown}, env.Modal, st, look))
+		out = append(out, q.pillWidget(pillSpec{selectorSandbox, 3, shown, "Sandbox: " + shown}, modal, st, look))
 	}
 	return out
+}
+
+func outerSandboxIndicator(sb *rpc.SandboxCapabilities, look dockLook) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		n := platform.SemanticNode{Role: platform.RoleStatus, Name: "Outer sandbox", Description: sb.OuterSandboxReason}
+		n.Add(gtx.Ops)
+		padX := chrome.Dp(gtx, theme.Space2)
+		padY := chrome.Dp(gtx, theme.Space1)
+		st := caption(look.palette.Dim)
+		st.MaxLines = 1
+		call, txt := chrome.Record(gtx, func(gtx layout.Context) layout.Dimensions {
+			return chrome.PaintText(gtx, look.shaper, st, "Outer sandbox")
+		})
+		size := image.Pt(txt.Size.X+2*padX, max(chrome.Dp(gtx, theme.TagHeight), txt.Size.Y+2*padY))
+		chrome.Place(gtx, image.Pt(padX, (size.Y-txt.Size.Y)/2), call)
+		return layout.Dimensions{Size: size}
+	}
 }
 
 func (q *quickSelectors) pillWidget(spec pillSpec, modal bool, st selectorState, look dockLook) layout.Widget {

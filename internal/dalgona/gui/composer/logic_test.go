@@ -65,7 +65,7 @@ func TestRankCommandsKeepsEveryRequiredCommand(t *testing.T) {
 		"model", "settings", "login", "resume", "new", "compact", "fork", "tree", "revert",
 		"advisor", "mail", "review", "help", "remote", "runner", "mcp", "changes", "files",
 		"terminal", "doctor", "failures", "preset", "usage", "flow", "agents", "btw",
-		"undo-files", "bug", "handoff", "copy", "keywords",
+		"undo-files", "bug", "handoff", "copy", "keywords", "sandbox",
 	}
 	if got := names(rankCommands("")); strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Fatalf("empty query lists %v, want %v", got, want)

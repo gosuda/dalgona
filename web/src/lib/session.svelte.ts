@@ -83,7 +83,7 @@ import {
 	resolveLoginCompletion,
 	settingsBatchEdits,
 } from "./session/workspace";
-import type { SettingEdit } from "./settings";
+import { type SettingEdit, sandboxPolicyForMode } from "./settings";
 import { parseThemeSetting, type ThemeSetting } from "./theme/theme";
 import { type ChangedFileEntry, collectChangedFiles } from "./transcript";
 import type {
@@ -122,6 +122,8 @@ import type {
 	RetryWait,
 	ReviewTarget,
 	RpcHandlers,
+	SandboxCapabilities,
+	SandboxMode,
 	ServerRequest,
 	StatusInfo,
 	SymbolMatch,
@@ -144,6 +146,7 @@ import {
 	parseAuthStatusResponse,
 	parseBtwAskResponse,
 	parseBugBundleResponse,
+	parseCapabilitiesReadResponse,
 	parseConfigReadResponse,
 	parseFlowQueryResponse,
 	parseHandoffResponse,
@@ -188,6 +191,9 @@ export class Session {
 	private openCwd: string | null = $state(null);
 
 	private _transcript: TranscriptState = $state.raw(emptyTranscript(null));
+	private threadSandboxOverrides: Readonly<Record<string, SandboxMode>> =
+		$state.raw({});
+	private draftSandboxMode: SandboxMode | null = null;
 	private transcriptStructureRevision: number = $state(0);
 	private cachedHistoryRev = -1;
 	private cachedHistorySent: readonly string[] | null = null;
@@ -206,6 +212,7 @@ export class Session {
 		sandbox: "workspace-write",
 		effort: null,
 	});
+	sandboxCapabilities: SandboxCapabilities | null = $state.raw(null);
 	usage: Readonly<Record<string, TokenUsage>> = $state.raw({});
 	statusHide: readonly string[] = $state.raw([]);
 	userAgent: string | null = $state(null);
@@ -363,6 +370,7 @@ export class Session {
 				this.loadingThreads = false;
 				this.requests = [];
 				this.questionSubmissions = new Map();
+				this.sandboxCapabilities = null;
 			},
 			bumpSelection: () => {
 				this.selectionGeneration += 1;
@@ -936,6 +944,18 @@ export class Session {
 			.call("dalgona/mcp/reconnect", params, parseVoidResponse);
 	}
 
+	setThreadSandboxMode(mode: SandboxMode): void {
+		if (this.activeThreadId !== null) {
+			this.threadSandboxOverrides = {
+				...this.threadSandboxOverrides,
+				[this.activeThreadId]: mode,
+			};
+		} else {
+			this.draftSandboxMode = mode;
+		}
+		this.status = { ...this.status, sandbox: mode };
+	}
+
 	async cycleComposerMode(): Promise<void> {
 		const model = this.models.find((entry) => entry.id === this.selectedModel);
 		if (model !== undefined && model.efforts.length > 0) {
@@ -978,7 +998,11 @@ export class Session {
 			this.transcript = transcriptForThread(result.thread, this.knownChildren);
 			this.advisor = { kind: "unknown" };
 			this.clearErrors();
-			this.status = result.status;
+			const sandboxOverride = this.threadSandboxOverrides[threadId];
+			this.status =
+				sandboxOverride === undefined
+					? result.status
+					: { ...result.status, sandbox: sandboxOverride };
 			if (result.usage !== null) {
 				this.usage = { ...this.usage, [threadId]: result.usage };
 			}
@@ -1008,6 +1032,7 @@ export class Session {
 
 	async createThread(): Promise<void> {
 		const selection = ++this.selectionGeneration;
+		const draftSandbox = this.draftSandboxMode;
 		this.startingThread = true;
 		try {
 			const result = await this.conn
@@ -1020,10 +1045,20 @@ export class Session {
 			if (selection !== this.selectionGeneration) return;
 			this.loadingTranscript = false;
 			this.upsertThread(result.thread);
-			this.activeThreadId = result.thread.summary.id;
+			const threadId = result.thread.summary.id;
+			this.activeThreadId = threadId;
 			this.openCwd = result.cwd;
 			this.transcript = transcriptForThread(result.thread);
-			this.status = result.status;
+			if (draftSandbox !== null) {
+				this.draftSandboxMode = null;
+				this.threadSandboxOverrides = {
+					...this.threadSandboxOverrides,
+					[threadId]: draftSandbox,
+				};
+				this.status = { ...result.status, sandbox: draftSandbox };
+			} else {
+				this.status = result.status;
+			}
 			if (result.usage !== null) {
 				this.usage = {
 					...this.usage,
@@ -1051,6 +1086,11 @@ export class Session {
 	): Promise<boolean> {
 		const threadId = this.activeThreadId;
 		if (threadId === null) return false;
+		const sandboxOverride = this.threadSandboxOverrides[threadId];
+		const sandboxPolicy =
+			sandboxOverride === undefined
+				? undefined
+				: sandboxPolicyForMode(sandboxOverride);
 		try {
 			const result = await this.conn.requireClient().call(
 				"turn/start",
@@ -1058,6 +1098,9 @@ export class Session {
 					threadId,
 					input: messageInput(text, attachments),
 					model: this.selectedModel || null,
+					...(sandboxPolicy === undefined
+						? {}
+						: { sandboxPolicy: { type: sandboxPolicy.type } }),
 				},
 				parseTurnStartResponse,
 			);
@@ -1251,7 +1294,7 @@ export class Session {
 			);
 		}
 		const approvalEdit = edits.find((edit) => edit.keyPath === "approval");
-		const sandboxEdit = edits.find((edit) => edit.keyPath === "sandbox");
+		const sandboxEdit = edits.find((edit) => edit.keyPath === "sandbox.mode");
 		if (this.activeThreadId === null) {
 			this.status = {
 				...this.status,
@@ -1608,7 +1651,21 @@ export class Session {
 			),
 			safeLoad("Unable to load keywords", () => this.loadKeywords(generation)),
 			safeLoad("Unable to load settings", () => this.loadSettings(generation)),
+			this.loadCapabilities(generation),
 		]);
+	}
+
+	private async loadCapabilities(generation: number): Promise<void> {
+		try {
+			const result = await this.conn
+				.requireClient()
+				.call("dalgona/capabilities/read", {}, parseCapabilitiesReadResponse);
+			if (generation !== this.conn.generation) return;
+			this.sandboxCapabilities = result.sandbox;
+		} catch {
+			if (generation !== this.conn.generation) return;
+			this.sandboxCapabilities = null;
+		}
 	}
 
 	private async loadThreads(

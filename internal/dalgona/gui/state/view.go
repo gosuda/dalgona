@@ -57,6 +57,7 @@ type EndpointView struct {
 	Approval     string
 	Verbosity    string
 	StatusHide   []string
+	DraftSandbox string
 	SettingsErr  error
 }
 
@@ -347,7 +348,7 @@ func (m *machine) view() *View {
 	}
 	for _, id := range slices.Sorted(maps.Keys(m.endpoints)) {
 		ep := m.endpoints[id]
-		v.endpoints = append(v.endpoints, endpointView(ep))
+		v.endpoints = append(v.endpoints, m.endpointView(ep))
 		v.lanes[id] = ep.lane.view()
 		for _, ts := range m.sortedThreads(ep) {
 			v.threads[ts.key] = m.threadView(ep, ts)
@@ -385,12 +386,12 @@ func (m *machine) composerViews(v *View) {
 	}
 }
 
-func endpointView(ep *endpointState) EndpointView {
+func (m *machine) endpointView(ep *endpointState) EndpointView {
 	return EndpointView{
 		ID: ep.id, Label: ep.label, Kind: ep.kind, Phase: ep.phase, Link: ep.link, Live: ep.live, Offline: ep.lost, Err: ep.err,
 		Capabilities: ep.caps, Threads: len(ep.threads), Models: ep.shared.models, Config: ep.shared.config,
 		Settings: ep.shared.settings, Approval: ep.shared.text("approval"), Verbosity: ep.shared.text("verbosity"),
-		StatusHide: ep.shared.list("statusHide"), SettingsErr: ep.shared.err,
+		StatusHide: ep.shared.list("statusHide"), DraftSandbox: m.meta[ThreadKey{Endpoint: ep.id}].sandbox, SettingsErr: ep.shared.err,
 	}
 }
 
@@ -405,19 +406,28 @@ func (m *machine) threadView(ep *endpointState, ts *threadState) *ThreadView {
 	}
 	t.contents, t.images = ts.pages.views()
 	m.describe(ep, ts, t)
-	if p := ts.proj; p != nil {
-		if live {
-			t.Link = ep.link
-		}
-		t.HistoryID, t.Thread, t.ActiveTurn, t.Usage, t.Cost = p.historyID, p.thread, p.activeTurn, p.usage, costOf(p.usage)
-		t.HistoryComplete, t.Cut, t.Applied = p.complete, p.cut, p.applied
-		t.Turns = turnViews(p)
-		t.Notes, t.Children, t.Sandbox, t.Warning = p.notes, childViews(ts.key, p.children), p.sandbox, p.warning
-		t.Requests = requestViews(ep, ts, live)
-		t.Resolved = resolvedViews(ts.key.Endpoint, p.resolved)
+	applyProjectionView(ep, ts, t, live)
+	if meta := m.meta[ts.key]; meta.sandbox != "" {
+		t.Sandbox = meta.sandbox
 	}
 	m.cache[ts.key] = cachedThread{version: ts.version, endpoint: ep.version, view: t}
 	return t
+}
+
+func applyProjectionView(ep *endpointState, ts *threadState, t *ThreadView, live bool) {
+	p := ts.proj
+	if p == nil {
+		return
+	}
+	if live {
+		t.Link = ep.link
+	}
+	t.HistoryID, t.Thread, t.ActiveTurn, t.Usage, t.Cost = p.historyID, p.thread, p.activeTurn, p.usage, costOf(p.usage)
+	t.HistoryComplete, t.Cut, t.Applied = p.complete, p.cut, p.applied
+	t.Turns = turnViews(p)
+	t.Notes, t.Children, t.Sandbox, t.Warning = p.notes, childViews(ts.key, p.children), p.sandbox, p.warning
+	t.Requests = requestViews(ep, ts, live)
+	t.Resolved = resolvedViews(ts.key.Endpoint, p.resolved)
 }
 
 func (m *machine) describe(ep *endpointState, ts *threadState, t *ThreadView) {

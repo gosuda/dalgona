@@ -14,6 +14,7 @@ import type {
 	AuthTargetKind,
 	BtwAskResult,
 	BugBundleResult,
+	CapabilitiesReadResult,
 	CommandExecResult,
 	EditReview,
 	FileChange,
@@ -45,6 +46,7 @@ import type {
 	ProviderQuotaSnapshot,
 	RequestId,
 	ReviewJudge,
+	SandboxCapabilities,
 	StatusInfo,
 	SymbolMatch,
 	ThreadActivity,
@@ -237,13 +239,23 @@ function approvalLabel(value: unknown): string {
 }
 
 function sandboxLabel(value: unknown): string {
-	if (value === "danger-full-access" || value === "dangerFullAccess") {
+	if (
+		value === "danger-full-access" ||
+		value === "dangerFullAccess" ||
+		value === "off"
+	) {
 		return "off";
 	}
 	if (value === "workspace-write" || value === "workspaceWrite") {
 		return "workspace-write";
 	}
+	if (value === "read-only" || value === "readOnly") {
+		return "read-only";
+	}
 	if (isObject(value)) {
+		if (value["mode"] !== undefined) {
+			return sandboxLabel(value["mode"]);
+		}
 		return sandboxLabel(value["type"]);
 	}
 	if (typeof value === "string") {
@@ -665,20 +677,33 @@ export function parseThreadStartResponse(value: unknown): ThreadStartResult {
 	) {
 		fail("thread/start");
 	}
+	const sandboxFallback = parseSandboxFallback(body["sandboxFallback"]);
+	const status = statusInfo(
+		body["model"],
+		body["approvalPolicy"],
+		body["sandbox"],
+		body["reasoningEffort"],
+	);
 	return {
 		cwd: requiredString(body, "cwd", "thread/start"),
 		thread: threadDetail(body["thread"]),
-		status: statusInfo(
-			body["model"],
-			body["approvalPolicy"],
-			body["sandbox"],
-			body["reasoningEffort"],
-		),
+		status: sandboxFallback === null ? status : { ...status, sandboxFallback },
 		usage:
 			body["tokenUsage"] === undefined
 				? null
 				: tokenUsage(body["tokenUsage"], "thread/start"),
 	};
+}
+
+function parseSandboxFallback(
+	value: unknown,
+): { readonly cause: string; readonly choice: string | null } | null {
+	if (value === undefined || value === null) return null;
+	if (!isObject(value)) return null;
+	const cause = typeof value["cause"] === "string" ? value["cause"] : "";
+	const choice = typeof value["choice"] === "string" ? value["choice"] : null;
+	if (cause === "" && choice === null) return null;
+	return { cause, choice };
 }
 
 export function parseThreadReadResponse(value: unknown): ThreadDetail {
@@ -729,10 +754,11 @@ export function parseConfigReadResponse(value: unknown): StatusInfo {
 	const body = object(value, "config/read");
 	if (!hasMembers(body, ["config", "origins"])) fail("config/read");
 	const config = object(body["config"], "config");
+	const sandboxValue = config["sandbox.mode"] ?? config["sandbox_mode"];
 	return statusInfo(
 		config["model"],
 		config["approval_policy"],
-		config["sandbox_mode"],
+		sandboxValue,
 		config["model_reasoning_effort"],
 	);
 }
@@ -814,6 +840,83 @@ function keywordMatches(value: unknown): readonly KeywordMatch[] {
 export interface SettingValue {
 	readonly key: string;
 	readonly value: JsonValue;
+}
+
+function optionalStringList(
+	source: { readonly [key: string]: unknown },
+	key: string,
+	label: string,
+): readonly string[] | undefined {
+	const value = source[key];
+	if (value === undefined || value === null) return undefined;
+	if (!Array.isArray(value)) fail(label);
+	return value.map((entry) => {
+		if (typeof entry !== "string") fail(label);
+		return entry;
+	});
+}
+
+function optionalStringField(
+	source: { readonly [key: string]: unknown },
+	key: string,
+	label: string,
+): string | undefined {
+	const value = source[key];
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "string") fail(label);
+	return value;
+}
+
+function optionalBooleanField(
+	source: { readonly [key: string]: unknown },
+	key: string,
+	label: string,
+): boolean | undefined {
+	const value = source[key];
+	if (value === undefined || value === null) return undefined;
+	if (typeof value !== "boolean") fail(label);
+	return value;
+}
+
+function parseSandboxCapabilities(value: unknown): SandboxCapabilities {
+	const label = "dalgona/capabilities/read";
+	const raw = object(value, label);
+	const available = raw["available"];
+	if (typeof available !== "boolean") fail(label);
+	const unavailableCause = optionalStringField(raw, "unavailableCause", label);
+	const modes = optionalStringList(raw, "modes", label);
+	const networkDetail = optionalStringField(raw, "networkDetail", label);
+	const socketIsolation = optionalStringField(raw, "socketIsolation", label);
+	const outerSandbox = optionalBooleanField(raw, "outerSandbox", label);
+	const outerSandboxReason = optionalStringField(
+		raw,
+		"outerSandboxReason",
+		label,
+	);
+	const detail = optionalStringField(raw, "detail", label);
+	return {
+		backend: requiredString(raw, "backend", label),
+		available,
+		networkEnforcement: requiredString(raw, "networkEnforcement", label),
+		...(unavailableCause === undefined ? {} : { unavailableCause }),
+		...(modes === undefined ? {} : { modes }),
+		...(networkDetail === undefined ? {} : { networkDetail }),
+		...(socketIsolation === undefined ? {} : { socketIsolation }),
+		...(outerSandbox === undefined ? {} : { outerSandbox }),
+		...(outerSandboxReason === undefined ? {} : { outerSandboxReason }),
+		...(detail === undefined ? {} : { detail }),
+	};
+}
+
+export function parseCapabilitiesReadResponse(
+	value: unknown,
+): CapabilitiesReadResult {
+	const body = object(value, "dalgona/capabilities/read");
+	const sandbox = body["sandbox"];
+	if (sandbox === undefined || sandbox === null) {
+		return { sandbox: null };
+	}
+	return { sandbox: parseSandboxCapabilities(sandbox) };
 }
 
 export function parseSettingsReadResponse(
@@ -1723,6 +1826,7 @@ export function parseApprovalRequest(
 			title: "Run command?",
 			detail: command,
 			reason,
+			escalated: body["escalated"] === true,
 		};
 	}
 	return {

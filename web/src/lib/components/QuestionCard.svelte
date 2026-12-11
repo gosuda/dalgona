@@ -8,6 +8,11 @@ import {
 	answerError,
 	correctedQuestion,
 	correctionText,
+	isCautionQuestionOption,
+	isRecommendedQuestionOption,
+	questionKicker,
+	sandboxOptionId,
+	sandboxQuestionKind,
 } from "#lib/question.ts";
 import { distinctLines, projectBlock, projectLine } from "#lib/text/display.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
@@ -56,6 +61,7 @@ const title = $derived(
 		? "Answer these questions"
 		: "Answer this question",
 );
+const kicker = $derived(questionKicker(request));
 const awaiting = $derived(submission?.correction === null);
 const sentText = "Answer sent. Waiting for the question to close.";
 const correction = $derived(submission?.correction ?? null);
@@ -155,7 +161,8 @@ function previewOf(
 ): string | null {
 	const chosen = question.options.filter(
 		(option) =>
-			selection.picked.includes(option.label) && option.preview !== null,
+			selection.picked.includes(option.id ?? option.label) &&
+			option.preview !== null,
 	);
 	return chosen.at(-1)?.preview ?? null;
 }
@@ -214,7 +221,7 @@ function onKeydown(event: KeyboardEvent): void {
 	{@attach handoffFocus(() => document.getElementById("prompt") ?? undefined)}
 >
 	<p class="kicker">
-		Question required{total > 1 ? ` · ${position} of ${total}` : ""}
+		{kicker}{total > 1 ? ` · ${position} of ${total}` : ""}
 	</p>
 	<h2 id="question-title" tabindex="-1" bind:this={heading}>{title}</h2>
 	<div
@@ -230,28 +237,42 @@ function onKeydown(event: KeyboardEvent): void {
 			{@const selection = selectionAt(index)}
 			{@const error = refusal?.id === question.id ? refusal.message : errorFor(index, question)}
 			{@const labels = distinctLines(question.options.map((option) => option.label))}
-			<fieldset class="question" disabled={awaiting} aria-describedby={`question-prompt-${question.id}`}>
+			{@const questionKind = sandboxQuestionKind(question)}
+			<fieldset
+				class="question"
+				data-question-kind={questionKind ?? undefined}
+				disabled={awaiting}
+				aria-describedby={`question-prompt-${question.id}`}
+			>
 				<legend><EscapedText text={projectLine(question.header)} /></legend>
 				<p class="prompt" id={`question-prompt-${question.id}`}><EscapedText text={projectLine(question.question)} /></p>
-				{#each question.options as option, optionIndex (option.label)}
-					<div class="option" class:selected={selection.picked.includes(option.label)}>
+				{#each question.options as option, optionIndex (option.id ?? option.label)}
+					{@const optionValue = option.id ?? option.label}
+					{@const optionId = sandboxOptionId(question, option)}
+					{@const caution = isCautionQuestionOption(question, option)}
+					<div
+						class="option"
+						class:selected={selection.picked.includes(optionValue)}
+						class:caution
+						data-sandbox-option={optionId ?? undefined}
+					>
 						<label>
 							{#if question.multiSelect}
 								<input
 									type="checkbox"
-									checked={selection.picked.includes(option.label)}
-									onchange={() => choose(index, question, option.label)}
+									checked={selection.picked.includes(optionValue)}
+									onchange={() => choose(index, question, optionValue)}
 								/>
 							{:else}
 								<input
 									type="radio"
 									name={`${request.id}-${question.id}`}
-									checked={selection.picked.includes(option.label)}
-									onchange={() => choose(index, question, option.label)}
+									checked={selection.picked.includes(optionValue)}
+									onchange={() => choose(index, question, optionValue)}
 								/>
 							{/if}
 							<span class="choice"><EscapedText text={labels[optionIndex] ?? ""} /></span>
-							{#if optionIndex === 0}
+							{#if isRecommendedQuestionOption(question, option, optionIndex)}
 								<span class="recommended">Recommended</span>
 							{/if}
 						</label>
@@ -379,6 +400,10 @@ function onKeydown(event: KeyboardEvent): void {
 		font-family: var(--face-title);
 		font-size: 14px;
 		font-weight: var(--weight-title);
+	}
+
+	.option.caution .choice {
+		color: var(--warning-text);
 	}
 
 	.recommended {

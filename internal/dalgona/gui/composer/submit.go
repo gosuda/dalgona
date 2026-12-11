@@ -10,6 +10,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
@@ -155,6 +156,10 @@ func (d *Dock) commit(env frame, kind submitKind, typed string) {
 }
 
 func (d *Dock) submitCommand(env frame, e entry) {
+	if word, rest := firstWord(e.body); word == "sandbox" && rest {
+		d.runSandboxCommand(env, strings.TrimSpace(e.body[len(word):]))
+		return
+	}
 	query, ok := e.commandQuery()
 	if !ok {
 		d.notice.fail(noticeSpace)
@@ -166,6 +171,30 @@ func (d *Dock) submitCommand(env frame, e entry) {
 		return
 	}
 	d.openCommand(env, c)
+}
+
+func (d *Dock) runSandboxCommand(env frame, arg string) {
+	switch arg {
+	case "":
+		d.clearField(env)
+		d.notice.clear()
+		env.Open(shell.Route{Panel: "sandbox", Thread: env.Thread})
+	case "read-only", "workspace-write", "off":
+		target := env.Thread
+		if target.Endpoint == "" {
+			if ep, ok := activeEndpoint(env); ok {
+				target.Endpoint = ep.ID
+			}
+		}
+		d.clearField(env)
+		d.notice.clear()
+		env.Submit(state.SetThreadSandbox{Thread: target, Mode: arg})
+		if env.Announce != nil {
+			env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: "Sandbox set to " + arg + " for this thread"})
+		}
+	default:
+		d.notice.fail("Unknown sandbox mode " + arg + "; use read-only, workspace-write, or off")
+	}
 }
 
 func (d *Dock) openCommand(env frame, c command) {
