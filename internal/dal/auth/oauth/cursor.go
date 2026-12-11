@@ -1,13 +1,34 @@
 package oauth
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
+)
+
+const (
+	cursorKeyExchangeURL  = "https://api2.cursor.sh/auth/exchange_user_api_key"
+	cursorRefreshEndpoint = "https://api2.cursor.sh/oauth/token"
+	cursorDPoPPrefix      = "session_rt_"
+	cursorDashboardPrefix = "crsr_"
+	cursorFallbackExpiry  = 55 * time.Minute
+)
+
+type cursorPollState uint8
+
+const (
+	cursorPollComplete cursorPollState = iota
+	cursorPollPending
+	cursorPollRateLimited
+	cursorPollRejected
+	cursorPollTransient
 )
 
 func CursorPoll(ctx context.Context, provider Provider, open func(string) error, _ func(context.Context) (string, error)) (Token, error) {
@@ -35,6 +56,62 @@ func CursorPoll(ctx context.Context, provider Provider, open func(string) error,
 	return pollCursor(ctx, provider, identifier, verifier)
 }
 
+func CursorRefresh(ctx context.Context, provider Provider, refresh string) (Token, error) {
+	if refresh == "" {
+		return Token{}, errors.New("cursor token refresh failed: no refresh token stored; run login again")
+	}
+	if strings.HasPrefix(refresh, cursorDashboardPrefix) {
+		return refreshCursorDashboardKey(ctx, provider, refresh)
+	}
+	if strings.HasPrefix(refresh, cursorDPoPPrefix) {
+		return Token{}, errors.New("invalid_grant: Cursor DPoP-bound refresh token cannot renew; run /login cursor again")
+	}
+	return refreshCursorSession(ctx, provider, refresh)
+}
+
+func refreshCursorDashboardKey(ctx context.Context, provider Provider, refresh string) (Token, error) {
+	endpoint := cmp.Or(provider.KeyExchangeURL, cursorKeyExchangeURL)
+	headers := maps.Clone(provider.ExtraHeaders)
+	if headers == nil {
+		headers = make(map[string]string, 1)
+	}
+	headers["Authorization"] = "Bearer " + refresh
+	response, err := postWithHeaders(ctx, endpoint, "application/json", headers, []byte("{}"))
+	decoded, err := decodeTokenResponse(provider, response, err)
+	if err != nil {
+		return Token{}, err
+	}
+	return finishCursorRefresh(decoded, refresh)
+}
+
+func refreshCursorSession(ctx context.Context, provider Provider, refresh string) (Token, error) {
+	endpoint := cmp.Or(provider.RefreshURL, provider.TokenURL, cursorRefreshEndpoint)
+	provider.ClientID = cmp.Or(provider.ClientID, cursorPublicID)
+	decoded, err := jsonTokenRequest(ctx, provider, endpoint, refreshValues(provider, refresh))
+	if err != nil {
+		return Token{}, err
+	}
+	return finishCursorRefresh(decoded, refresh)
+}
+
+func finishCursorRefresh(decoded object, refresh string) (Token, error) {
+	if logoutErr := checkLogoutMarker(decoded); logoutErr != nil {
+		return Token{}, logoutErr
+	}
+	token, err := tokenFromObject(decoded, refresh)
+	if err != nil {
+		return Token{}, err
+	}
+	return applyCursorFallbackExpiry(token), nil
+}
+
+func applyCursorFallbackExpiry(token Token) Token {
+	if token.Expires.IsZero() {
+		token.Expires = time.Now().Add(cursorFallbackExpiry)
+	}
+	return token
+}
+
 func cursorUUID() (string, error) {
 	buffer := make([]byte, 16)
 	if _, err := rand.Read(buffer); err != nil {
@@ -49,33 +126,35 @@ func cursorUUID() (string, error) {
 func pollCursor(ctx context.Context, provider Provider, identifier, verifier string) (Token, error) {
 	delay := time.Second
 	consecutiveErrors := 0
-	var lastErr error
 	for range 150 {
 		if waitErr := wait(ctx, delay); waitErr != nil {
 			return Token{}, waitErr
 		}
-		token, pending, err := cursorPollAttempt(ctx, provider, identifier, verifier)
-		if err == nil && !pending {
+		token, state, err := cursorPollAttempt(ctx, provider, identifier, verifier)
+		switch state {
+		case cursorPollComplete:
 			return token, nil
-		}
-		if pending {
+		case cursorPollPending:
 			consecutiveErrors = 0
 			delay = min(delay*6/5, 10*time.Second)
-			continue
-		}
-		consecutiveErrors++
-		lastErr = err
-		if consecutiveErrors >= 3 {
-			return Token{}, fmt.Errorf("too many consecutive errors during Cursor auth polling: %w", lastErr)
+		case cursorPollRateLimited:
+			delay = min(delay*6/5, 10*time.Second)
+		case cursorPollRejected:
+			return Token{}, err
+		case cursorPollTransient:
+			consecutiveErrors++
+			if consecutiveErrors >= 3 {
+				return Token{}, fmt.Errorf("too many consecutive errors during Cursor auth polling: %w", err)
+			}
 		}
 	}
 	return Token{}, errors.New("cursor authentication polling timeout")
 }
 
-func cursorPollAttempt(ctx context.Context, provider Provider, identifier, verifier string) (Token, bool, error) {
+func cursorPollAttempt(ctx context.Context, provider Provider, identifier, verifier string) (Token, cursorPollState, error) {
 	endpoint, err := url.Parse(provider.PollURL)
 	if err != nil {
-		return Token{}, false, fmt.Errorf("parse Cursor poll URL: %w", err)
+		return Token{}, cursorPollRejected, fmt.Errorf("parse Cursor poll URL: %w", err)
 	}
 	query := endpoint.Query()
 	query.Set("uuid", identifier)
@@ -83,21 +162,30 @@ func cursorPollAttempt(ctx context.Context, provider Provider, identifier, verif
 	endpoint.RawQuery = query.Encode()
 	response, err := get(ctx, endpoint.String())
 	if err != nil {
-		return Token{}, false, err
+		return Token{}, cursorPollTransient, err
 	}
-	if response.status == http.StatusNotFound {
-		return Token{}, true, nil
+	return classifyCursorPollResponse(response)
+}
+
+func classifyCursorPollResponse(response wireResponse) (Token, cursorPollState, error) {
+	switch response.status {
+	case http.StatusNotFound:
+		return Token{}, cursorPollPending, nil
+	case http.StatusTooManyRequests:
+		return Token{}, cursorPollRateLimited, nil
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusGone:
+		return Token{}, cursorPollRejected, fmt.Errorf("cursor login rejected: %w", response.requireSuccess())
 	}
 	if statusErr := response.requireSuccess(); statusErr != nil {
-		return Token{}, false, statusErr
+		return Token{}, cursorPollTransient, statusErr
 	}
 	decoded, err := response.object()
 	if err != nil {
-		return Token{}, false, err
+		return Token{}, cursorPollTransient, err
 	}
 	token, err := tokenFromObject(decoded, "")
 	if err != nil {
-		return Token{}, false, err
+		return Token{}, cursorPollTransient, err
 	}
-	return token, false, nil
+	return applyCursorFallbackExpiry(token), cursorPollComplete, nil
 }
