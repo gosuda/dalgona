@@ -5,22 +5,22 @@
 **The last software, made humane.**
 Forged on hardcore systems. Tailored by nerd, crafted for humans.
 
-[![CI](https://github.com/gosuda/dalgona/actions/workflows/ci.yml/badge.svg)](https://github.com/gosuda/dalgona/actions/workflows/ci.yml)
+[![CI](https://github.com/gosuda/dalgona/actions/workflows/ci.yml/badge.svg)](https://github.com/gosuda/dalgona/actions/workflows/ci.yml) [![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)
 
 `dal` and `dalgona` give you a coding harness that keeps thread history append-only, terminal scrollback stable, and model fallback safe before any token streams. `dal` runs in-process without a daemon for local terminal, SSH, and `tmux` work. `dalgona` adds a per-user daemon, a desktop and mobile Web UI, a native Gio desktop client, Starlark orchestration workflows, remote runners, MCP tools, an Agent Client Protocol endpoint, and the `daltoki` GitHub coordinator. Both products keep separate homes and thread journals, so you can start with `dal` and adopt `dalgona` when you need multi-client or remote sessions.
 
 Built on the systems engineering discipline behind [`gosuda`](https://github.com/gosuda) ([`bitcoin-rs`](https://github.com/gosuda/bitcoin-rs), [`sloplint`](https://github.com/gosuda/sloplint), [`LoGOs`](https://github.com/gosuda/LoGOs), [`portal-tunnel`](https://github.com/gosuda/portal-tunnel), [`gglint`](https://github.com/gosuda/gglint), and [`gvx-serverless-actions-runner`](https://github.com/gosuda/gvx-serverless-actions-runner)) and [`metaphoric-dev`](https://github.com/metaphoric-dev). Project home: [dalgona.si](https://dalgona.si).
 
 - **Two binaries:** `dal` runs standalone in your process under `~/.dal`; `dalgona` runs the daemon, Web UI, Gio desktop client, remote boxes, and `daltoki` under `~/.dalgona` while isolating core `dal` packages from UI dependencies.
-- **Pre-delta fallback:** Supports 11 built-in model providers (`anthropic`, `antigravity`, `chatgpt`, `copilot`, `cursor`, `devin`, `google`, `muse-code`, `openai`, `xai`, `zai`), `openrouter` or custom `[[providers]]`, and 5 runner services (`docker`, `sprites`, `modal`, `sandbox0`, `cloudflare`), switching accounts or models only before the first delta emits.
+- **Pre-delta fallback:** Supports 19 built-in model providers (`anthropic`, `antigravity`, `chatgpt`, `commandcode`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `kimi`, `minimax`, `moonshot`, `muse-code`, `openai`, `opencode-go`, `openrouter`, `qwen`, `xai`, `zai`), custom `[[providers]]`, and 5 runner services (`docker`, `sprites`, `modal`, `sandbox0`, `cloudflare`), rotating accounts or models only before the first stream delta emits.
 - **Zero idle frames:** Locks committed terminal rows, holds fixed bottom dock height per panel, enforces `44x44px` coarse touch targets, and pairs 24px static 3-state candy marks with plain status words across TUI, Web, and Gio.
-- **Append-only journal:** Records crash-safe JSONL journals with Pebble mirrors, preserves full unified diffs on edits up to 24 lines or intra-function changes, skips LLM compaction below 80% occupancy before running one `smol` pass at 80% (`autoCompact`) and deterministic `pruneSelect` pruning on overflow, and restores SHA-256 snapshots via `recall_block`.
-- **Unified orchestration:** Compiles built-in `boost`, `teamwork`, and `swarm` Starlark workflows in one engine with compile-time disjoint `writes` checks, isolated git worktrees, and atomic `git apply --3way` merges.
+- **Append-only journal:** Records crash-safe JSONL journals with Pebble mirrors, preserves full unified diffs on edits up to 24 lines or intra-function changes, runs zero LLM compaction below 80% occupancy before one `smol` pass at 80%, and restores SHA-256 snapshots via `recall_block`.
+- **Unified orchestration:** Compiles built-in `boost`, `teamwork`, and `swarm` Starlark workflows in one shared engine with compile-time disjoint `writes` checks, isolated git worktrees, and atomic `git apply --3way` merges.
 
 ```sh
 just build
 bin/dal --version
-# e.g. dal v0.0.0-<timestamp>-<commit>
+# dal v0.0.0-20261211043212-19f738725ed9
 bin/dal login | head -n 3
 # anthropic
 # antigravity
@@ -80,28 +80,27 @@ just desktop-build
 
 ## Quick start
 
-Build both binaries, verify your setup with local health checks, and run the end-to-end smoke check against the bundled stub backend:
+Build both binaries, list available providers, and run the end-to-end smoke check against the bundled stub backend:
 
 ```sh
 just build
 bin/dal --version
 bin/dal login
-bin/dalgona doctor
 just live-check-dal
 ```
 
-To use a live provider, sign in with `bin/dal login <provider>` or `bin/dalgona login <provider>`, then launch `bin/dal --preset Balanced` or `bin/dalgona --preset Balanced` in any workspace. Because each product keeps its own home (`~/.dal` and `~/.dalgona`), sign in for each binary you plan to run. See [Usage](#usage) for provider sessions, daemon startup, and remote boxes.
+To use a live provider, sign in with `bin/dal login <provider>` or `bin/dalgona login <provider>`, verify your setup with `bin/dalgona doctor`, and launch `bin/dal --preset Balanced` or `bin/dalgona --preset Balanced` in any workspace. Because each product keeps its own home (`~/.dal` and `~/.dalgona`), sign in for each binary you plan to run. See [Usage](#usage) for provider sessions, daemon startup, and remote boxes.
 
 ## Features
 
-- Subscription OAuth and pre-delta fallback: supports nine OAuth providers (`anthropic`, `antigravity`, `chatgpt`, `copilot`, `cursor`, `devin`, `muse-code`, `xai`, `zai`) plus API-key providers, rotating multi-slot credentials and cross-model preset chains strictly before the first stream delta emits.
-- Role presets and live usage: provides built-in `Balanced`, `Deep`, and `Light` role ensembles alongside custom `[presets.<name>]` definitions through `/preset`, plus journal spend and 60s-cached provider quota bars through `/usage`.
-- Adaptive AST diffs and structural flow: summarizes multi-symbol edits per file, preserves full unified diffs for edits up to 24 lines and intra-function logic changes, and shows cross-file callers on demand through `/flow`.
-- Append-only journal and zero-token block ledger: persists JSONL thread journals with repairable Pebble mirrors, makes zero LLM calls below 80% occupancy, runs one `smol` summary pass at 80% occupancy (`autoCompact`) with deterministic `pruneSelect` pruning on overflow, and recovers original file blobs with `recall_block`.
-- Unified Starlark orchestration: runs `boost`, `teamwork`, and `swarm` recipes cleanly with compile-time disjoint `writes` checks, isolated git worktrees, live topology graphs through `/agents`, and atomic `git apply --3way` merges.
-- TUI, Web, and native Gio parity: shares one protocol across terminal, desktop and mobile browsers, and native Gio (`cmd/dalgona-gui`) with immutable committed rows, fixed dock height, zero idle redraws, and 24px static three-state candy marks (`intact`, `hairline-crack`, `stamped-clean`) paired with words.
-- Safe recovery and diagnostics: offers zero-journal tool-free `/btw` side questions, `ClassExec`-guarded `/undo-files` file restoration separate from journal-only `/revert` and `/tree`, and secret-masked `/bug` diagnostic bundles.
-- `daltoki` PR taste guardian: checks issues and PRs against [SOUL.md](SOUL.md), [INVARIANTS.md](INVARIANTS.md), and [TASTE.md](TASTE.md), updates one idempotent `<!-- daltoki:taste:<pr> -->` summary with 1s per-host spacing and HTTP 429/403 latching, and guards `plan -> fix -> taste-verify` fix graphs with compare-and-swap head SHA checks.
+- Sign in with 11 OAuth providers (`antigravity`, `anthropic`, `chatgpt`, `copilot`, `cursor`, `devin`, `kimi`, `muse-code`, `openrouter`, `xai`, `zai`) or 15 API-key providers, add multi-slot credentials with `--add`, and rotate slots or cross-model fallback chains before the first stream delta emits.
+- Switch between built-in `Balanced`, `Deep`, and `Light` 4-role presets (`default`, `slow`, `smol`, `advisor`) or custom `[presets.<name>]` ensembles with `/preset`, and inspect live quota bars, balance, or local-only status with `/usage`.
+- Review compact AST summaries on multi-symbol refactors while keeping full unified diffs inline for edits up to 24 lines and intra-function logic changes, or inspect cross-file callers with `/flow`.
+- Keep thread history in append-only JSONL journals with repairable Pebble mirrors, avoid background LLM compaction below 80% context occupancy, and restore original file snapshots with `recall_block`.
+- Run `boost`, `teamwork`, and `swarm` Starlark workflows in isolated git worktrees with compile-time disjoint `writes` checks, live `/agents` topology views, and atomic `git apply --3way` merges.
+- Work across TUI, desktop and mobile Web UI, and native Gio (`cmd/dalgona-gui`) with immutable committed rows, fixed dock height, zero idle redraws, and 24px static three-state candy marks paired with plain status words.
+- Ask zero-journal, tool-free side questions with `/btw`, restore verified file snapshots with `ClassExec`-guarded `/undo-files` separate from journal-only `/revert` and `/tree`, and collect secret-masked diagnostic bundles with `/bug`.
+- Triage issues and review pull requests with `daltoki` against [SOUL.md](SOUL.md), [INVARIANTS.md](INVARIANTS.md), and [TASTE.md](TASTE.md) using idempotent `<!-- daltoki:taste:<pr> -->` comments, 1s per-host spacing, HTTP 429/403 latching, and compare-and-swap head SHA checks.
 
 ## Usage
 
@@ -191,9 +190,10 @@ Prefix these commands and flags with `dal` or `dalgona`:
 | Command or flag | Purpose |
 | --- | --- |
 | No arguments | Open the terminal interface (requires a TTY on stdout, or pass `-p`). |
-| `login [provider] [--api-key key] [--device-auth]` | List providers or sign in to one (`--device-auth` is for `chatgpt`). |
-| `logout <provider>` | Remove stored credentials for one provider. |
+| `login [provider] [--api-key key\|-] [--add] [--device-auth]` | List providers or sign in (`-` reads key from stdin or prompt; `--add` adds a slot; `--device-auth` is for `chatgpt`). |
+| `logout <provider> [--slot N]` | Remove stored credentials for one provider or one slot index. |
 | `models` | List offered models for configured providers. |
+| `run <target> [--arg k=v ...]` | Execute a built-in recipe (`boost`, `teamwork`, `swarm`) or `.star` file. |
 | `export [--format markdown\|json] <thread-id>` | Export a recorded thread as Markdown (default) or JSON. |
 | `-p <prompt>` | Run one headless turn and exit. |
 | `--json` | With `-p`, emit one JSON line per completed item and one result line. |
@@ -235,12 +235,13 @@ Prefix these commands and flags with `dal` or `dalgona`:
 
 | Command | Purpose |
 | --- | --- |
-| `/preset [name]` | Switch built-in (`Balanced`, `Deep`, `Light`) or custom role presets. |
+| `/preset [name]` | Switch built-in (`Balanced`, `Deep`, `Light`) or custom 4-role presets and thread overrides. |
 | `/model [id]` | Choose or set a single model and reasoning effort. |
-| `/usage [refresh]` | Inspect journal USD spend and 60s-cached provider quota bars. |
-| `/login [provider]` | Sign in to a provider. |
+| `/usage [refresh]` | Inspect provider quota bars, balance, or local-only status. |
+| `/login [provider]` | Open grouped sign-in (`Signed in`, `Providers`, `Runners`) or sign in to a provider. |
 | `/resume [id]`, `/new` | Search or open an earlier thread, or start a new one. |
 | `/rename <title>` | Name the active TUI thread. |
+| `/run <target> [prompt]` | Run a built-in recipe (`boost`, `teamwork`, `swarm`) or `.star` workflow. |
 | `/compact`, `/fork`, `/tree`, `/revert` | Compact context, fork, switch journal branches, or rewind journal pointers. |
 | `/undo-files` | Restore verified `PreBlob` snapshots when zero mutating shell commands ran in the span. |
 | `/btw [question]` | Ask a zero-journal, tool-free side question without mutating prompt cache prefixes. |
@@ -322,10 +323,6 @@ Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code, [REVIEW.md](REVIEW.md)
 
 ## License
 
-`dal` and `dalgona` are distributed under the **Sustainable Use License, Version 1.0** in [LICENSE.md](LICENSE.md). This is a source-available, fair-code license that permits internal business, non-commercial, and personal use under its stated limitations. Read [LICENSE.md](LICENSE.md) before distributing modified or unmodified copies.
+`dal` and `dalgona` are distributed under the Sustainable Use License, Version 1.0 in [LICENSE.md](LICENSE.md). This is a source-available, fair-code license that permits internal business, non-commercial, and personal use under its stated limitations. Read [LICENSE.md](LICENSE.md) before distributing modified or unmodified copies.
 
 Third-party components keep their original licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the GNU Unifont 18.0.01 (SIL Open Font License, Version 1.1) section in [LICENSE.md](LICENSE.md).
-
-
-
-[![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)
