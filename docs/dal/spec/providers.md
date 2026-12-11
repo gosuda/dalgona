@@ -179,7 +179,7 @@ A provider that does not implement image input MUST refuse a turn that carries a
 
 ## Cost
 
-The server MUST price each `assistant.message` that carries usage. It MUST use the model of the thread at that message. That model starts as `session.created.model` and then follows each `user.message.model`.
+The server MUST price each `assistant.message` that carries usage. It MUST use `assistant.message.model` when present, and otherwise the model of the thread at that message. That thread model starts as `session.created.model` and then follows each `user.message.model`.
 
 The price MUST come from `[models."<id>"]` in [config.md](config.md) first. Without that table, the price MUST come from the built-in table in [model-prices.md](../decisions/model-prices.md). A model with neither has no price.
 
@@ -214,7 +214,7 @@ Anthropic streams MUST handle `content_block_start` events with type `fallback`.
 3. Try alternate enrolled providers hosting the same canonical model id.
 4. Walk the configured cross-provider fallback chain in declared order.
 
-When switching to a different wire or model, the router MUST clamp requested effort to the target model's ceiling. Cross-wire projection MUST leave the caller's journal slice unmodified. It MUST strip foreign reasoning signatures and redacted thinking blocks when changing wire families. It MUST biject tool-call and tool-result ids onto `[a-zA-Z0-9_-]{1,64}` without collisions.
+When switching to a different wire or model, the router MUST clamp requested effort to the target model's ceiling. Switching to a fallback target model with no declared effort tiers MUST clear requested effort. Cross-wire projection MUST leave the caller's journal slice unmodified. It MUST strip foreign reasoning signatures and redacted thinking blocks when changing wire families. It MUST biject tool-call and tool-result ids onto `[a-zA-Z0-9_-]{1,64}` without collisions.
 
 The router MUST honor `cooldown-expiry` as the default revert mode and MAY disable revert with `never`. Fallback MUST NOT switch accounts, providers, or models after any stream delta emits. Post-delta failures MUST return terminal errors immediately and MUST NOT replay side effects.
 
