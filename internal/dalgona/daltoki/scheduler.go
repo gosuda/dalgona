@@ -35,14 +35,15 @@ type GraphScheduler interface {
 }
 
 type GraphRun struct {
-	JobID     string
-	Graph     orchestrate.Graph
-	Workspace string
-	Model     string
-	Limit     Usage
-	Spent     Usage
-	Thread    func(ctx context.Context, node, thread string) error
-	Changes   func(ctx context.Context, dir string) (map[string]string, error)
+	JobID              string
+	Graph              orchestrate.Graph
+	Workspace          string
+	Model              string
+	Limit              Usage
+	Spent              Usage
+	UntrustedWorkspace bool
+	Thread             func(ctx context.Context, node, thread string) error
+	Changes            func(ctx context.Context, dir string) (map[string]string, error)
 }
 
 type GraphResult struct {
@@ -52,12 +53,13 @@ type GraphResult struct {
 }
 
 type NodeRun struct {
-	Node      orchestrate.Node
-	Prompt    string
-	Workspace string
-	Model     string
-	Remaining Usage
-	Started   func(ctx context.Context, thread string) error
+	Node               orchestrate.Node
+	Prompt             string
+	Workspace          string
+	Model              string
+	Remaining          Usage
+	UntrustedWorkspace bool
+	Started            func(ctx context.Context, thread string) error
 }
 
 type NodeResult struct {
@@ -188,7 +190,8 @@ func (s *Scheduler) runNode(ctx context.Context, host *agent.Host, run GraphRun,
 	out, err := s.nodes.RunNode(ctx, host, NodeRun{
 		Node: node, Prompt: composePrompt(node, result.Outputs),
 		Workspace: run.Workspace, Model: run.Model, Remaining: remaining,
-		Started: func(ctx context.Context, thread string) error { return run.Thread(ctx, node.ID, thread) },
+		UntrustedWorkspace: run.UntrustedWorkspace,
+		Started:            func(ctx context.Context, thread string) error { return run.Thread(ctx, node.ID, thread) },
 	})
 	result.Usage = result.Usage.plus(out.Usage)
 	if err != nil {
@@ -289,7 +292,8 @@ type HostNodes struct{}
 func nodeThreadSpec(run NodeRun) agent.ThreadSpec {
 	return agent.ThreadSpec{
 		Cwd: run.Workspace, Model: run.Model, Approval: config.ApprovalAuto, Sandbox: config.SandboxWorkspaceWrite,
-		ReadOnly: len(run.Node.Writes) == 0, DisableThreadSearch: true, Profile: run.Node.Profile,
+		ReadOnly: len(run.Node.Writes) == 0, UntrustedWorkspace: run.UntrustedWorkspace || run.Node.ID == tasteReviewNodeID,
+		DisableThreadSearch: true, Profile: run.Node.Profile,
 	}
 }
 

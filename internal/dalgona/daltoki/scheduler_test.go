@@ -34,21 +34,23 @@ func (w *fakeWorkspace) write(path, content string) {
 }
 
 type scriptedNodes struct {
-	mu      sync.Mutex
-	space   *fakeWorkspace
-	writes  map[string][]string
-	usage   Usage
-	block   bool
-	order   []string
-	prompts map[string]string
-	texts   map[string]string
-	effect  func()
+	mu        sync.Mutex
+	space     *fakeWorkspace
+	writes    map[string][]string
+	usage     Usage
+	block     bool
+	order     []string
+	prompts   map[string]string
+	untrusted map[string]bool
+	texts     map[string]string
+	effect    func()
 }
 
 func (n *scriptedNodes) RunNode(ctx context.Context, _ *agent.Host, run NodeRun) (NodeResult, error) {
 	n.mu.Lock()
 	n.order = append(n.order, run.Node.ID)
 	n.prompts[run.Node.ID] = run.Prompt
+	n.untrusted[run.Node.ID] = run.UntrustedWorkspace
 	n.mu.Unlock()
 	if err := run.Started(ctx, "thread-"+run.Node.ID); err != nil {
 		return NodeResult{}, err
@@ -70,7 +72,12 @@ func (n *scriptedNodes) RunNode(ctx context.Context, _ *agent.Host, run NodeRun)
 }
 
 func newScriptedNodes() *scriptedNodes {
-	return &scriptedNodes{space: &fakeWorkspace{files: map[string]string{}}, writes: map[string][]string{}, prompts: map[string]string{}}
+	return &scriptedNodes{
+		space:     &fakeWorkspace{files: map[string]string{}},
+		writes:    map[string][]string{},
+		prompts:   map[string]string{},
+		untrusted: map[string]bool{},
+	}
 }
 
 func graphRun(nodes *scriptedNodes, value orchestrate.Graph, threads *[]string) GraphRun {
@@ -313,5 +320,19 @@ func TestTurnFailureRejectsFailedTurn(t *testing.T) {
 	}
 	if err := turnFailure(nil); err != nil {
 		t.Fatalf("empty records = %v", err)
+	}
+}
+
+func TestSchedulerForwardsUntrustedWorkspace(t *testing.T) {
+	nodes := newScriptedNodes()
+	var threads []string
+	value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "review", Prompt: "Inspect."}}}
+	run := graphRun(nodes, value, &threads)
+	run.UntrustedWorkspace = true
+	if _, err := NewScheduler(nodes).Run(context.Background(), run); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !nodes.untrusted["review"] {
+		t.Fatal("Scheduler did not propagate UntrustedWorkspace to NodeRun")
 	}
 }

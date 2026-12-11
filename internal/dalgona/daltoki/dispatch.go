@@ -130,7 +130,7 @@ func (s *Service) runJob(ctx context.Context, job Job) {
 }
 
 func (s *Service) settle(ctx context.Context, usage Usage, err error) jobOutcome {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || s.isClosed() {
 		return jobOutcome{state: JobUncertain, reason: interruptedRun, usage: usage}
 	}
 	return jobOutcome{state: JobFailed, reason: err.Error(), usage: usage}
@@ -152,6 +152,7 @@ func (s *Service) execute(ctx context.Context, job Job) jobOutcome {
 	result, err := s.deps.Graphs.Run(ctx, GraphRun{
 		JobID: job.ID, Graph: graph, Workspace: tree.Dir, Model: s.cfg.Model,
 		Limit: s.budgetLimits().Job, Spent: job.Usage,
+		UntrustedWorkspace: job.Kind == JobTaste,
 		Thread: func(ctx context.Context, node, thread string) error {
 			return s.store.RecordThread(ctx, job.ID, node, thread)
 		},
@@ -247,6 +248,9 @@ func (s *Service) tasted(ctx context.Context, job Job, result GraphResult) jobOu
 	body, err := formatTasteResult(job.Issue, result.Final)
 	if err != nil {
 		return jobOutcome{state: JobFailed, reason: err.Error(), usage: result.Usage}
+	}
+	if !s.publicationOpen() {
+		return s.settle(ctx, result.Usage, errPublicationClosed)
 	}
 	if _, err := s.UpsertTasteComment(ctx, TasteCommentRequest{
 		Repository: job.Repository, PullRequest: job.Issue, Body: body,

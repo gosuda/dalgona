@@ -72,7 +72,13 @@ func New(ctx context.Context, cfg Config, deps Dependencies) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Service{cfg: cfg, deps: deps, store: store, wakeup: make(chan struct{}, 1)}, nil
+	return &Service{cfg: cfg, deps: deps, store: store, publishing: !store.ShutdownHeld(), wakeup: make(chan struct{}, 1)}, nil
+}
+
+func (s *Service) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
 }
 
 func requireDependencies(deps Dependencies) error {

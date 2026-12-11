@@ -388,7 +388,10 @@ func (s *Service) Resume(ctx context.Context) error {
 func (s *Service) publicationOpen() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.publishing
+	if s.closed || !s.publishing {
+		return false
+	}
+	return s.store == nil || !s.store.ShutdownHeld()
 }
 
 func (s *Service) admitPublication(record func() error) error {
