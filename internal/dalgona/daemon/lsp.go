@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
@@ -26,11 +27,12 @@ import (
 )
 
 const (
-	defaultLSPTimeout    = 5 * time.Second
-	defaultLSPWaitDelay  = 2 * time.Second
-	maxLSPFileBytes      = 1 << 20
-	maxLSPFrameBytes     = 4 << 20
-	lspMethodNotFoundErr = -32601
+	defaultLSPTimeout     = 5 * time.Second
+	defaultLSPDiagTimeout = 1500 * time.Millisecond
+	defaultLSPWaitDelay   = 2 * time.Second
+	maxLSPFileBytes       = 1 << 20
+	maxLSPFrameBytes      = 4 << 20
+	lspMethodNotFoundErr  = -32601
 )
 
 var extToLanguage = map[string]string{
@@ -199,9 +201,32 @@ func serverMatchesLanguage(languages []string, lang, ext string) bool {
 type lspSession struct {
 	cmd         *exec.Cmd
 	stdin       io.WriteCloser
+	stdout      io.Closer
 	reader      *bufio.Reader
+	diagWait    time.Duration
+	mu          sync.Mutex
 	nextID      int64
 	diagnostics map[string][]string
+	diagSignals map[string]chan struct{}
+	pending     map[int64]chan lspMessage
+	readErr     error
+	readerDone  chan struct{}
+}
+
+func newLSPSession(cmd *exec.Cmd, stdin io.WriteCloser, stdout io.ReadCloser) *lspSession {
+	sess := &lspSession{
+		cmd:         cmd,
+		stdin:       stdin,
+		stdout:      stdout,
+		reader:      bufio.NewReaderSize(stdout, 64<<10),
+		diagWait:    defaultLSPDiagTimeout,
+		diagnostics: map[string][]string{},
+		diagSignals: map[string]chan struct{}{},
+		pending:     map[int64]chan lspMessage{},
+		readerDone:  make(chan struct{}),
+	}
+	go sess.readLoop()
+	return sess
 }
 
 func startLSPSession(ctx context.Context, exe string, spec config.LSPServerSpec, root string) (*lspSession, error) {
@@ -213,22 +238,21 @@ func startLSPSession(ctx context.Context, exe string, spec config.LSPServerSpec,
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
 		_ = stdin.Close()
 		return nil, err
 	}
+	cmd.Stdout = stdoutW
 	cmd.Stderr = io.Discard
 	if err = cmd.Start(); err != nil {
 		_ = stdin.Close()
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
 		return nil, err
 	}
-	return &lspSession{
-		cmd:         cmd,
-		stdin:       stdin,
-		reader:      bufio.NewReaderSize(stdout, 64<<10),
-		diagnostics: map[string][]string{},
-	}, nil
+	_ = stdoutW.Close()
+	return newLSPSession(cmd, stdin, stdoutR), nil
 }
 
 func mergeLSPEnv(extra map[string]string) []string {
@@ -243,8 +267,17 @@ func (s *lspSession) close() {
 	if s.stdin != nil {
 		_ = s.stdin.Close()
 	}
-	if s.cmd != nil && s.cmd.Process != nil {
+	hasProc := s.cmd != nil && s.cmd.Process != nil
+	if hasProc {
 		_ = s.cmd.Process.Kill()
+	}
+	if s.stdout != nil {
+		_ = s.stdout.Close()
+	}
+	if s.readerDone != nil {
+		<-s.readerDone
+	}
+	if hasProc {
 		_ = s.cmd.Wait()
 	}
 }
@@ -316,15 +349,71 @@ func (s *lspSession) queryLocations(ctx context.Context, root, method string, pa
 
 func (s *lspSession) queryDiagnostics(ctx context.Context, uri string) (rpc.LSPQueryResult, error) {
 	raw, err := s.call(ctx, "textDocument/diagnostic", map[string]any{"textDocument": map[string]string{"uri": uri}})
-	var diags []string
 	if err == nil {
-		diags = append(diags, parsePullDiagnostics(raw)...)
-	} else if !isLSPMethodNotFound(err) {
+		pushed, _ := s.publishedDiagnostics(uri)
+		return mergeDiagnosticsResult(parsePullDiagnostics(raw), pushed), nil
+	}
+	if !isLSPMethodNotFound(err) {
 		return rpc.LSPQueryResult{}, err
 	}
-	diags = append(diags, s.diagnostics[uri]...)
+	pushed, ok := s.waitPublishedDiagnostics(ctx, uri)
+	if !ok {
+		return rpc.LSPQueryResult{Available: false}, nil
+	}
+	return mergeDiagnosticsResult(nil, pushed), nil
+}
+
+func mergeDiagnosticsResult(pull, pushed []string) rpc.LSPQueryResult {
+	diags := append(slices.Clone(pull), pushed...)
 	slices.Sort(diags)
-	return rpc.LSPQueryResult{Available: true, Diagnostics: slices.Compact(diags)}, nil
+	return rpc.LSPQueryResult{Available: true, Diagnostics: slices.Compact(diags)}
+}
+
+func (s *lspSession) waitPublishedDiagnostics(ctx context.Context, uri string) ([]string, bool) {
+	ch, diags, ok := s.subscribeDiagnostics(uri)
+	if ok {
+		return diags, true
+	}
+	timeout := s.diagWait
+	if timeout <= 0 {
+		timeout = defaultLSPDiagTimeout
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-ch:
+		return s.publishedDiagnostics(uri)
+	case <-s.readerDone:
+		return s.publishedDiagnostics(uri)
+	case <-timer.C:
+		return nil, false
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+func (s *lspSession) subscribeDiagnostics(uri string) (<-chan struct{}, []string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if diags, ok := s.diagnostics[uri]; ok {
+		return nil, slices.Clone(diags), true
+	}
+	ch, ok := s.diagSignals[uri]
+	if !ok {
+		ch = make(chan struct{})
+		s.diagSignals[uri] = ch
+	}
+	return ch, nil, false
+}
+
+func (s *lspSession) publishedDiagnostics(uri string) ([]string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	diags, ok := s.diagnostics[uri]
+	if !ok {
+		return nil, false
+	}
+	return slices.Clone(diags), true
 }
 
 type lspRPCError struct {
@@ -359,8 +448,17 @@ func (s *lspSession) notify(method string, params any) error {
 }
 
 func (s *lspSession) call(ctx context.Context, method string, params any) (jsontext.Value, error) {
+	ch := make(chan lspMessage, 1)
+	s.mu.Lock()
 	s.nextID++
 	id := s.nextID
+	s.pending[id] = ch
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.pending, id)
+		s.mu.Unlock()
+	}()
 	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 	if err != nil {
 		return nil, err
@@ -368,7 +466,29 @@ func (s *lspSession) call(ctx context.Context, method string, params any) (jsont
 	if err = s.writeFrame(raw); err != nil {
 		return nil, err
 	}
-	return s.readResponse(ctx, id)
+	select {
+	case msg := <-ch:
+		return unwrapLSPResponse(msg)
+	case <-s.readerDone:
+		select {
+		case msg := <-ch:
+			return unwrapLSPResponse(msg)
+		default:
+			s.mu.Lock()
+			readErr := s.readErr
+			s.mu.Unlock()
+			return nil, cmp.Or(readErr, io.EOF)
+		}
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func unwrapLSPResponse(msg lspMessage) (jsontext.Value, error) {
+	if msg.Error != nil {
+		return nil, msg.Error
+	}
+	return msg.Result, nil
 }
 
 func (s *lspSession) writeFrame(payload []byte) error {
@@ -380,14 +500,15 @@ func (s *lspSession) writeFrame(payload []byte) error {
 	return err
 }
 
-func (s *lspSession) readResponse(ctx context.Context, wantID int64) (jsontext.Value, error) {
+func (s *lspSession) readLoop() {
+	defer close(s.readerDone)
 	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		frame, err := readLSPFrame(s.reader)
 		if err != nil {
-			return nil, err
+			s.mu.Lock()
+			s.readErr = err
+			s.mu.Unlock()
+			return
 		}
 		var msg lspMessage
 		if err = json.Unmarshal(frame, &msg); err != nil {
@@ -397,12 +518,23 @@ func (s *lspSession) readResponse(ctx context.Context, wantID int64) (jsontext.V
 			s.recordPublishedDiagnostics(msg.Params)
 			continue
 		}
-		if matchesLSPID(msg.ID, wantID) {
-			if msg.Error != nil {
-				return nil, msg.Error
-			}
-			return msg.Result, nil
+		if msg.Method == "" {
+			s.deliverResponse(msg)
 		}
+	}
+}
+
+func (s *lspSession) deliverResponse(msg lspMessage) {
+	id, ok := parseLSPID(msg.ID)
+	if !ok {
+		return
+	}
+	s.mu.Lock()
+	ch := s.pending[id]
+	delete(s.pending, id)
+	s.mu.Unlock()
+	if ch != nil {
+		ch <- msg
 	}
 }
 
@@ -434,15 +566,15 @@ func readLSPFrame(r *bufio.Reader) ([]byte, error) {
 	return buf, nil
 }
 
-func matchesLSPID(raw jsontext.Value, want int64) bool {
+func parseLSPID(raw jsontext.Value) (int64, bool) {
 	if len(raw) == 0 {
-		return false
+		return 0, false
 	}
 	var id int64
 	if err := json.Unmarshal(raw, &id); err == nil {
-		return id == want
+		return id, true
 	}
-	return false
+	return 0, false
 }
 
 type lspRange struct {
@@ -465,7 +597,14 @@ func (s *lspSession) recordPublishedDiagnostics(params jsontext.Value) {
 	if err := json.Unmarshal(params, &payload); err != nil || payload.URI == "" {
 		return
 	}
-	s.diagnostics[payload.URI] = formatLSPDiagnostics(payload.Diagnostics)
+	diags := formatLSPDiagnostics(payload.Diagnostics)
+	s.mu.Lock()
+	s.diagnostics[payload.URI] = diags
+	if ch, ok := s.diagSignals[payload.URI]; ok {
+		delete(s.diagSignals, payload.URI)
+		close(ch)
+	}
+	s.mu.Unlock()
 }
 
 func parsePullDiagnostics(raw jsontext.Value) []string {
