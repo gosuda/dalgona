@@ -1,5 +1,10 @@
-import { describe, expect, test } from "vitest";
-import { renderMarkdown, sanitizeHtml } from "#lib/markdown.ts";
+import hljs from "highlight.js/lib/core";
+import { describe, expect, test, vi } from "vitest";
+import {
+	createStreamingMarkdown,
+	renderMarkdown,
+	sanitizeHtml,
+} from "#lib/markdown.ts";
 
 function parse(source: string): HTMLElement {
 	const root = document.createElement("div");
@@ -118,5 +123,25 @@ describe("diagram fences", () => {
 		const root = parse("```go\nx := 1\n```");
 		expect(root.querySelector("pre.diagram")).toBeNull();
 		expect(root.querySelector("code.language-go")).not.toBeNull();
+	});
+
+	test("memoizes completed blocks during streaming and resolves late reference links", () => {
+		const highlightSpy = vi.spyOn(hljs, "highlight");
+		try {
+			const stream = createStreamingMarkdown();
+			const prefix = "# Title\n\n```go\nfunc main() {}\n```\n\n";
+			const first = stream.render(`${prefix}Start`, true);
+			expect(highlightSpy).toHaveBeenCalledTimes(1);
+
+			const second = stream.render(`${prefix}Start more words`, true);
+			expect(highlightSpy).toHaveBeenCalledTimes(1);
+			expect(second).toBe(renderMarkdown(`${prefix}Start more words`));
+			expect(first).not.toBe(second);
+
+			const withRef = `${prefix}See [guide].\n\n[guide]: https://example.com`;
+			expect(stream.render(withRef, false)).toBe(renderMarkdown(withRef));
+		} finally {
+			highlightSpy.mockRestore();
+		}
 	});
 });

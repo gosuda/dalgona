@@ -36,7 +36,6 @@ import {
 } from "#lib/reducer.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import { effectiveWaitingThreadIds } from "#lib/sidebar.ts";
-import { collectChangedFiles } from "#lib/transcript.ts";
 import type { TurnStatus } from "#lib/types.ts";
 
 interface Props {
@@ -56,7 +55,7 @@ let dockHeight = $state(0);
 let vvh = $state("100dvh");
 let vvOffset = $state("0px");
 let announcement = $state("");
-const changedFiles = $derived(collectChangedFiles(session.transcript.items));
+const changedFiles = $derived(session.changedFiles);
 
 $effect(() => {
 	const syncViewport = (): void => {

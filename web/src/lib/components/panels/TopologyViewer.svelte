@@ -132,128 +132,132 @@ function openNodeThread(nodeId: string): void {
 
 <Panel title="Subagent topology" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		{#if data !== null}
-			<div class="topo-head">
-				<div class="topo-counts">
-					{#if data.recipe}
-						<span class="recipe">{data.recipe}</span>
+		{#if open}
+			{#if data !== null}
+				<div class="topo-head">
+					<div class="topo-counts">
+						{#if data.recipe}
+							<span class="recipe">{data.recipe}</span>
+						{/if}
+						<span>{data.activeCount} active</span>
+						<span>{data.doneCount} done</span>
+						<span>{data.failedCount} failed</span>
+					</div>
+					{#if !narrowViewport.current && svg !== "" && !d2Failed}
+						<div class="topo-controls" role="group" aria-label="Topology view">
+							<button
+								type="button"
+								class={!preferTree ? undefined : "quiet"}
+								aria-pressed={!preferTree}
+								onclick={() => (preferTree = false)}
+							>Graph</button>
+							<button
+								type="button"
+								class={preferTree ? undefined : "quiet"}
+								aria-pressed={preferTree}
+								onclick={() => (preferTree = true)}
+							>Lane tree</button>
+						</div>
 					{/if}
-					<span>{data.activeCount} active</span>
-					<span>{data.doneCount} done</span>
-					<span>{data.failedCount} failed</span>
 				</div>
-				{#if !narrowViewport.current && svg !== "" && !d2Failed}
-					<div class="topo-controls" role="group" aria-label="Topology view">
-						<button
-							type="button"
-							class={!preferTree ? undefined : "quiet"}
-							aria-pressed={!preferTree}
-							onclick={() => (preferTree = false)}
-						>Graph</button>
-						<button
-							type="button"
-							class={preferTree ? undefined : "quiet"}
-							aria-pressed={preferTree}
-							onclick={() => (preferTree = true)}
-						>Lane tree</button>
-					</div>
-				{/if}
-			</div>
 
-			{#if showGraph}
-				<div class="graph-toolbar">
-					<button
-						type="button"
-						class="quiet"
-						aria-label="Zoom out"
-						onclick={() => zoomBy(1 / DIAGRAM_ZOOM_STEP)}
-					>−</button>
-					<span class="zoom-readout">{zoomPercent}%</span>
-					<button
-						type="button"
-						class="quiet"
-						aria-label="Zoom in"
-						onclick={() => zoomBy(DIAGRAM_ZOOM_STEP)}
-					>+</button>
-					<button type="button" class="quiet" onclick={resetView}>Reset</button>
-				</div>
-				<div
-					bind:this={stageEl}
-					class="topo-stage"
-					role="application"
-					aria-label="Subagent graph canvas"
-					onpointerdown={onPointerDown}
-					onpointermove={onPointerMove}
-					onpointerup={onPointerEnd}
-					onpointercancel={onPointerEnd}
-					onwheel={onWheel}
-				>
-					<div
-						class="topo-canvas"
-						style:transform={formatDiagramTransform(transform)}
-					>
-						{@html svg}
+				{#if showGraph}
+					<div class="graph-toolbar">
+						<button
+							type="button"
+							class="quiet"
+							aria-label="Zoom out"
+							onclick={() => zoomBy(1 / DIAGRAM_ZOOM_STEP)}
+						>−</button>
+						<span class="zoom-readout">{zoomPercent}%</span>
+						<button
+							type="button"
+							class="quiet"
+							aria-label="Zoom in"
+							onclick={() => zoomBy(DIAGRAM_ZOOM_STEP)}
+						>+</button>
+						<button type="button" class="quiet" onclick={resetView}>Reset</button>
 					</div>
-				</div>
-			{:else if data.nodes.length === 0}
-				<p class="dim">No subagents are running for this thread.</p>
-			{:else}
-				<ul class="lane-tree" aria-label="Subagent lanes">
-					{#each data.nodes as node (node.id)}
-						{@const hasThread = session.threads.some((entry) => entry.id === node.id)}
-						{@const outgoing = data.edges.filter((edge) => edge.from === node.id)}
-						<li class="lane-node" data-state={node.state}>
-							<div class="lane-row">
-								<span class="lane-title">{node.label}</span>
-								<span class="lane-state">{node.state}</span>
-								{#if hasThread}
-									<button
-										type="button"
-										class="quiet lane-open"
-										onclick={() => openNodeThread(node.id)}
-									>Open</button>
+					<div
+						bind:this={stageEl}
+						class="topo-stage"
+						role="application"
+						aria-label="Subagent graph canvas"
+						onpointerdown={onPointerDown}
+						onpointermove={onPointerMove}
+						onpointerup={onPointerEnd}
+						onpointercancel={onPointerEnd}
+						onwheel={onWheel}
+					>
+						<div
+							class="topo-canvas"
+							style:transform={formatDiagramTransform(transform)}
+						>
+							{@html svg}
+						</div>
+					</div>
+				{:else if data.nodes.length === 0}
+					<p class="dim">No subagents are running for this thread.</p>
+				{:else}
+					<ul class="lane-tree" aria-label="Subagent lanes">
+						{#each data.nodes as node (node.id)}
+							{@const hasThread = session.threads.some((entry) => entry.id === node.id)}
+							{@const outgoing = data.edges.filter((edge) => edge.from === node.id)}
+							<li class="lane-node" data-state={node.state}>
+								<div class="lane-row">
+									<span class="lane-title">{node.label}</span>
+									<span class="lane-state">{node.state}</span>
+									{#if hasThread}
+										<button
+											type="button"
+											class="quiet lane-open"
+											onclick={() => openNodeThread(node.id)}
+										>Open</button>
+									{/if}
+								</div>
+								<div class="lane-meta">
+									{#if node.role}<span>Role: {node.role}</span>{/if}
+									{#if node.model}<span>Model: <code>{node.model}</code></span>{/if}
+									{#if node.durationMs}<span>{Math.round(node.durationMs / 1000)}s</span>{/if}
+								</div>
+								{#if node.summary}
+									<p class="lane-summary">{node.summary}</p>
 								{/if}
-							</div>
-							<div class="lane-meta">
-								{#if node.role}<span>Role: {node.role}</span>{/if}
-								{#if node.model}<span>Model: <code>{node.model}</code></span>{/if}
-								{#if node.durationMs}<span>{Math.round(node.durationMs / 1000)}s</span>{/if}
-							</div>
-							{#if node.summary}
-								<p class="lane-summary">{node.summary}</p>
-							{/if}
-							{#if node.needs && node.needs.length > 0}
-								<p class="lane-detail">Needs: {node.needs.join(", ")}</p>
-							{/if}
-							{#if node.writes && node.writes.length > 0}
-								<p class="lane-detail">Writes: {node.writes.join(", ")}</p>
-							{/if}
-							{#if outgoing.length > 0}
-								<p class="lane-detail">
-									Edges: {outgoing.map((edge) => `${edge.kind} -> ${edge.to}`).join(", ")}
-								</p>
-							{/if}
-						</li>
-					{/each}
-				</ul>
+								{#if node.needs && node.needs.length > 0}
+									<p class="lane-detail">Needs: {node.needs.join(", ")}</p>
+								{/if}
+								{#if node.writes && node.writes.length > 0}
+									<p class="lane-detail">Writes: {node.writes.join(", ")}</p>
+								{/if}
+								{#if outgoing.length > 0}
+									<p class="lane-detail">
+										Edges: {outgoing.map((edge) => `${edge.kind} -> ${edge.to}`).join(", ")}
+									</p>
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			{:else if loading}
+				<p class="dim">Loading topology…</p>
 			{/if}
-		{:else if loading}
-			<p class="dim">Loading topology…</p>
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{open ? error : ""}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button
-			type="button"
-			class="quiet"
-			aria-disabled={loading ? "true" : undefined}
-			onclick={() => void loadTopology()}
-		>
-			{loading ? "Refreshing…" : "Refresh"}
-		</button>
-		<button type="button" class="point" onclick={() => session.closePanel()}>
-			Done
-		</button>
+		{#if open}
+			<button
+				type="button"
+				class="quiet"
+				aria-disabled={loading ? "true" : undefined}
+				onclick={() => void loadTopology()}
+			>
+				{loading ? "Refreshing…" : "Refresh"}
+			</button>
+			<button type="button" class="point" onclick={() => session.closePanel()}>
+				Done
+			</button>
+		{/if}
 	{/snippet}
 </Panel>
 

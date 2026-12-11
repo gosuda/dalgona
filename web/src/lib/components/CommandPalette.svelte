@@ -63,6 +63,9 @@ const groups = $derived(
 );
 
 const flatEntries = $derived(groups.flatMap((group) => group.entries));
+const flatIndexByEntry = $derived(
+	new Map(flatEntries.map((entry, index) => [entry, index])),
+);
 const clampedIndex = $derived(
 	flatEntries.length === 0 ? 0 : Math.min(activeIndex, flatEntries.length - 1),
 );
@@ -108,10 +111,6 @@ $effect(() => {
 		skipRestoreFocus = false;
 	}
 });
-
-function indexOfEntry(target: PaletteEntry): number {
-	return flatEntries.indexOf(target);
-}
 
 function move(step: number): void {
 	const count = flatEntries.length;
@@ -226,7 +225,7 @@ function onBackdropPointerdown(event: PointerEvent): void {
 				<div class="palette-group" role="group" aria-labelledby="{uid}-{group.id}">
 					<p id="{uid}-{group.id}" class="palette-group-title">{group.label}</p>
 					{#each group.entries as entry (entry.id)}
-						{@const flatIndex = indexOfEntry(entry)}
+						{@const flatIndex = flatIndexByEntry.get(entry) ?? -1}
 						{@const selected = flatIndex === clampedIndex}
 						{@const blocked = entry.kind === "command" && entry.precondition !== null}
 						<div

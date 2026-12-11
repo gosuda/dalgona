@@ -66,64 +66,68 @@ async function applyPreset(): Promise<void> {
 
 <Panel title="Presets" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		{#if loading}
-			<p class="dim">Loading presets…</p>
-		{:else if presets.length === 0 && error === ""}
-			<p class="dim">No model presets are configured.</p>
-		{:else if presets.length > 0}
-			<ul class="preset-list">
-				{#each presets as preset (preset.name)}
-					{@const isSelected = selected === preset.name}
-					{@const isActive = activeName === preset.name || preset.active}
-					<li>
-						<button
-							type="button"
-							class="preset-row"
-							aria-pressed={isSelected}
-							onclick={() => (selected = preset.name)}
-						>
-							<span class="preset-head">
-								<span class="preset-name">{preset.name}</span>
-								<span class="preset-badges">
-									{#if isActive}
-										<span class="tag active-tag">Active</span>
-									{/if}
-									<span class="tag">{preset.builtin ? "Built-in" : "Custom"}</span>
+		{#if open}
+			{#if loading}
+				<p class="dim">Loading presets…</p>
+			{:else if presets.length === 0 && error === ""}
+				<p class="dim">No model presets are configured.</p>
+			{:else if presets.length > 0}
+				<ul class="preset-list">
+					{#each presets as preset (preset.name)}
+						{@const isSelected = selected === preset.name}
+						{@const isActive = activeName === preset.name || preset.active}
+						<li>
+							<button
+								type="button"
+								class="preset-row"
+								aria-pressed={isSelected}
+								onclick={() => (selected = preset.name)}
+							>
+								<span class="preset-head">
+									<span class="preset-name">{preset.name}</span>
+									<span class="preset-badges">
+										{#if isActive}
+											<span class="tag active-tag">Active</span>
+										{/if}
+										<span class="tag">{preset.builtin ? "Built-in" : "Custom"}</span>
+									</span>
 								</span>
-							</span>
-							<span class="preset-models">
-								<span>Default: <code>{preset.default || "unset"}</code></span>
-								<span>Slow: <code>{preset.slow || "unset"}</code></span>
-								<span>Smol: <code>{preset.smol || "unset"}</code></span>
-							</span>
-							{#if preset.roles && Object.keys(preset.roles).length > 0}
-								<span class="preset-roles">
-									{#each Object.entries(preset.roles) as [role, spec] (role)}
-										<span class="role-chip">
-											{role}: <code>{spec.model}</code>{#if spec.effort} ({spec.effort}){/if}
-										</span>
-									{/each}
+								<span class="preset-models">
+									<span>Default: <code>{preset.default || "unset"}</code></span>
+									<span>Slow: <code>{preset.slow || "unset"}</code></span>
+									<span>Smol: <code>{preset.smol || "unset"}</code></span>
 								</span>
-							{/if}
-						</button>
-					</li>
-				{/each}
-			</ul>
+								{#if preset.roles && Object.keys(preset.roles).length > 0}
+									<span class="preset-roles">
+										{#each Object.entries(preset.roles) as [role, spec] (role)}
+											<span class="role-chip">
+												{role}: <code>{spec.model}</code>{#if spec.effort} ({spec.effort}){/if}
+											</span>
+										{/each}
+									</span>
+								{/if}
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{open ? error : ""}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>
-			Cancel
-		</button>
-		<button
-			type="button"
-			class="point"
-			aria-disabled={saving || selected === "" ? "true" : undefined}
-			onclick={() => void applyPreset()}
-		>
-			{saving ? "Applying…" : "Apply preset"}
-		</button>
+		{#if open}
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>
+				Cancel
+			</button>
+			<button
+				type="button"
+				class="point"
+				aria-disabled={saving || selected === "" ? "true" : undefined}
+				onclick={() => void applyPreset()}
+			>
+				{saving ? "Applying…" : "Apply preset"}
+			</button>
+		{/if}
 	{/snippet}
 </Panel>
 

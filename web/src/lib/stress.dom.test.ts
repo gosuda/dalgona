@@ -27,6 +27,10 @@ class RecordingObserver implements ResizeObserver {
 		RecordingObserver.instances.push(this);
 	}
 
+	observes(target: Element): boolean {
+		return this.targets.has(target);
+	}
+
 	observe(target: Element): void {
 		this.disconnected = false;
 		this.targets.add(target);
@@ -332,6 +336,7 @@ function deliver(port: StressPort, list: readonly AppNotification[]): void {
 
 beforeEach(() => {
 	vi.stubGlobal("ResizeObserver", RecordingObserver);
+	RecordingObserver.instances = [];
 	RecordingObserver.observed = new Map();
 });
 
@@ -441,9 +446,26 @@ describe("resize and observer storms", () => {
 			window.innerWidth = widths[i % widths.length] ?? 0;
 			window.dispatchEvent(new Event("resize"));
 		}
+		const inner = document.querySelector<HTMLElement>(".transcript-inner");
+		expect(inner).not.toBeNull();
+		expect(inner !== null && RecordingObserver.observed.has(inner)).toBe(true);
+		let flooded = 0;
 		for (const observer of RecordingObserver.instances) {
-			if (dock) observer.flood(dock, 20000);
+			if (dock && observer.observes(dock)) {
+				observer.flood(dock, 20000);
+				flooded += 1;
+			}
+			if (inner && observer.observes(inner)) {
+				observer.flood(inner, 20000);
+				flooded += 1;
+			}
 		}
+		expect(flooded).toBe(1);
+		const deliveries = RecordingObserver.instances.reduce(
+			(sum, observer) => sum + observer.deliveries,
+			0,
+		);
+		expect(deliveries).toBe(20000);
 		await settle();
 		expect(screen.getByText("Jump to latest · 3 new")).toBeTruthy();
 		expect(shell?.style.getPropertyValue("--dock-height")).toBe("240px");

@@ -4,6 +4,7 @@ import { waitFor } from "@testing-library/dom";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import { tick } from "svelte";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import type { ShellRun } from "#lib/attachments.ts";
 import Composer from "#lib/components/Composer.svelte";
 import { isBlank } from "#lib/text/validate.ts";
 import type { FileMatch } from "#lib/types.ts";
@@ -1714,6 +1715,151 @@ describe("exact message text", () => {
 			});
 		} finally {
 			vi.unstubAllGlobals();
+		}
+	});
+
+	test("resets draft text, chips, error, recall state, pickers, and history search when draftKey changes", async () => {
+		const store = new Map<string, string>();
+		vi.stubGlobal("localStorage", {
+			getItem: (k: string) => store.get(k) ?? null,
+			setItem: (k: string, v: string) => {
+				store.set(k, v);
+			},
+			removeItem: (k: string) => {
+				store.delete(k);
+			},
+		});
+		try {
+			const props = {
+				...baseProps(),
+				draftKey: "thread-a",
+				history: ["prior prompt"],
+				status: {
+					model: "gpt-5",
+					approval: "auto",
+					sandbox: "workspace-write",
+					effort: "medium",
+				},
+			};
+			const { rerender } = render(Composer, { props });
+			await fireEvent.input(field(), { target: { value: "unsent draft" } });
+			const pasted = Array.from(
+				{ length: 12 },
+				(_, index) => `line ${index}`,
+			).join("\n");
+			await fireEvent.paste(field(), { clipboardData: pastedText(pasted) });
+			expect(screen.getByText(/Pasted text · 12 lines/)).toBeTruthy();
+
+			field().setSelectionRange(0, 0);
+			await fireEvent.keyDown(field(), { key: "ArrowUp" });
+			expect(field().value).toBe("prior prompt");
+
+			await fireEvent.keyDown(field(), { key: "r", ctrlKey: true });
+			expect(screen.getByLabelText("Search prompt history")).toBeTruthy();
+
+			await fireEvent.click(screen.getByRole("button", { name: /^Approval/ }));
+			expect(screen.getByRole("menu")).toBeTruthy();
+
+			await rerender({ ...props, draftKey: "thread-b" });
+			await tick();
+			expect(field().value).toBe("");
+			expect(screen.queryByText(/Pasted text · 12 lines/)).toBeNull();
+			expect(screen.queryByLabelText("Search prompt history")).toBeNull();
+			expect(screen.queryByRole("menu")).toBeNull();
+			expect(document.getElementById("composer-error")?.textContent).toBe("");
+
+			await fireEvent.keyDown(field(), { key: "ArrowDown" });
+			expect(field().value).toBe("");
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	test("ignores stale attachImage and runShell completions after draftKey changes", async () => {
+		const shellGate = Promise.withResolvers<ShellRun | null>();
+		const onShell = vi.fn(() => shellGate.promise);
+		const readers: Array<{
+			result: string | null;
+			listeners: Map<string, () => void>;
+		}> = [];
+		class DeferredReader {
+			result: string | null = null;
+			error: Error | null = null;
+			listeners = new Map<string, () => void>();
+			constructor() {
+				readers.push(this);
+			}
+			addEventListener(type: string, cb: () => void): void {
+				this.listeners.set(type, cb);
+			}
+			readAsDataURL(): void {}
+		}
+		vi.stubGlobal("FileReader", DeferredReader);
+		try {
+			const props = {
+				...baseProps(),
+				draftKey: "thread-a",
+				acceptsImages: true,
+				onShell,
+			};
+			const { rerender } = render(Composer, { props });
+
+			const input = field();
+			const png = new File([new Uint8Array([1, 2, 3])], "stale.png", {
+				type: "image/png",
+			});
+			await fireEvent.paste(input, { clipboardData: pastedFiles([png]) });
+
+			await fireEvent.input(input, { target: { value: "!echo hi" } });
+			await fireEvent.keyDown(input, { key: "Enter" });
+			expect(onShell).toHaveBeenCalledWith("echo hi");
+
+			await rerender({ ...props, draftKey: "thread-b" });
+			await tick();
+
+			shellGate.resolve({
+				n: 1,
+				exitCode: 0,
+				lines: 1,
+				text: "Output of `echo hi` (exit 0):\n```\nhi\n```",
+			});
+			const reader = readers[0];
+			if (!reader) throw new Error("expected FileReader instance");
+			reader.result = "data:image/png;base64,AA==";
+			reader.listeners.get("load")?.();
+			await tick();
+			await Promise.resolve();
+
+			expect(screen.queryByText(/stale\.png/)).toBeNull();
+			expect(screen.queryByText(/Shell ·/)).toBeNull();
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
+
+	test("debounces onMatch by 120ms across rapid keystrokes", async () => {
+		vi.useFakeTimers();
+		try {
+			const onMatch = vi.fn(() =>
+				Promise.resolve([
+					{ word: "ultrathink", byteRange: { start: 0, end: 10 } },
+				]),
+			);
+			render(Composer, { props: { ...baseProps(), onMatch } });
+			await fireEvent.input(field(), { target: { value: "u" } });
+			await vi.advanceTimersByTimeAsync(60);
+			await fireEvent.input(field(), { target: { value: "ultra" } });
+			await vi.advanceTimersByTimeAsync(60);
+			await fireEvent.input(field(), { target: { value: "ultrathink" } });
+			expect(onMatch).not.toHaveBeenCalled();
+
+			await vi.advanceTimersByTimeAsync(119);
+			expect(onMatch).not.toHaveBeenCalled();
+
+			await vi.advanceTimersByTimeAsync(1);
+			expect(onMatch).toHaveBeenCalledExactlyOnceWith("ultrathink");
+		} finally {
+			vi.useRealTimers();
 		}
 	});
 });

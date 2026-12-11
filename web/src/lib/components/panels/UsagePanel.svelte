@@ -57,103 +57,107 @@ $effect(() => {
 
 <Panel title="Usage and quotas" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		{#if data !== null}
-			<dl class="usage-kpis">
-				<div>
-					<dt>Thread spend</dt>
-					<dd>${data.threadCostUsd}</dd>
-				</div>
-				<div>
-					<dt>Session spend</dt>
-					<dd>${data.totalCostUsd}</dd>
-				</div>
-				<div>
-					<dt>Context reserve</dt>
-					<dd>{data.reservePct}%</dd>
-				</div>
-			</dl>
-
-			<section class="usage-section" aria-label="Model spend">
-				<h3>Model spend</h3>
-				{#if data.models.length === 0}
-					<p class="dim">No model spend recorded yet.</p>
-				{:else}
-					<div class="table-wrap">
-						<table class="usage-table">
-							<thead>
-								<tr>
-									<th>Provider</th>
-									<th>Model</th>
-									<th>Spend</th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each data.models as row (`${row.provider}:${row.model}`)}
-									<tr>
-										<td>{row.provider}</td>
-										<td><code>{row.model}</code></td>
-										<td class="num">${row.costUsd}</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
+		{#if open}
+			{#if data !== null}
+				<dl class="usage-kpis">
+					<div>
+						<dt>Thread spend</dt>
+						<dd>${data.threadCostUsd}</dd>
 					</div>
-				{/if}
-			</section>
+					<div>
+						<dt>Session spend</dt>
+						<dd>${data.totalCostUsd}</dd>
+					</div>
+					<div>
+						<dt>Context reserve</dt>
+						<dd>{data.reservePct}%</dd>
+					</div>
+				</dl>
 
-			<section class="usage-section" aria-label="Provider quotas">
-				<h3>Provider quotas</h3>
-				{#if data.quotas.length === 0}
-					<p class="dim">No provider quota snapshots available.</p>
-				{:else}
-					<ul class="quota-list">
-						{#each data.quotas as quota (`${quota.provider}:${quota.account ?? ""}`)}
-							{@const pct = clampPct(quota.usedPct)}
-							{@const tone = quotaTone(quota)}
-							<li class="quota-row" data-tone={tone}>
-								<div class="quota-top">
-									<span class="quota-name">
-										{quota.provider}{#if quota.account} <span class="dim">({quota.account})</span>{/if}
-									</span>
-									{#if quota.status === "ok"}
-										<span class="quota-val">{pct}% used</span>
-									{:else}
-										<span class="quota-unavailable">{quota.status || "unavailable"}</span>
-									{/if}
-								</div>
-								{#if quota.status === "ok"}
-									<div class="quota-track" aria-hidden="true">
-										<span class="quota-fill" style:width={`${pct}%`}></span>
+				<section class="usage-section" aria-label="Model spend">
+					<h3>Model spend</h3>
+					{#if data.models.length === 0}
+						<p class="dim">No model spend recorded yet.</p>
+					{:else}
+						<div class="table-wrap">
+							<table class="usage-table">
+								<thead>
+									<tr>
+										<th>Provider</th>
+										<th>Model</th>
+										<th>Spend</th>
+									</tr>
+								</thead>
+								<tbody>
+									{#each data.models as row (`${row.provider}:${row.model}`)}
+										<tr>
+											<td>{row.provider}</td>
+											<td><code>{row.model}</code></td>
+											<td class="num">${row.costUsd}</td>
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					{/if}
+				</section>
+
+				<section class="usage-section" aria-label="Provider quotas">
+					<h3>Provider quotas</h3>
+					{#if data.quotas.length === 0}
+						<p class="dim">No provider quota snapshots available.</p>
+					{:else}
+						<ul class="quota-list">
+							{#each data.quotas as quota (`${quota.provider}:${quota.account ?? ""}`)}
+								{@const pct = clampPct(quota.usedPct)}
+								{@const tone = quotaTone(quota)}
+								<li class="quota-row" data-tone={tone}>
+									<div class="quota-top">
+										<span class="quota-name">
+											{quota.provider}{#if quota.account} <span class="dim">({quota.account})</span>{/if}
+										</span>
+										{#if quota.status === "ok"}
+											<span class="quota-val">{pct}% used</span>
+										{:else}
+											<span class="quota-unavailable">{quota.status || "unavailable"}</span>
+										{/if}
 									</div>
-								{/if}
-								{#if quota.remaining || quota.resetsAt}
-									<p class="quota-meta">
-										{#if quota.remaining}<span>{quota.remaining}</span>{/if}
-										{#if quota.resetsAt}<span>Resets {quota.resetsAt}</span>{/if}
-									</p>
-								{/if}
-							</li>
-						{/each}
-					</ul>
-				{/if}
-			</section>
-		{:else if loading}
-			<p class="dim">Loading usage and provider quotas…</p>
+									{#if quota.status === "ok"}
+										<div class="quota-track" aria-hidden="true">
+											<span class="quota-fill" style:width={`${pct}%`}></span>
+										</div>
+									{/if}
+									{#if quota.remaining || quota.resetsAt}
+										<p class="quota-meta">
+											{#if quota.remaining}<span>{quota.remaining}</span>{/if}
+											{#if quota.resetsAt}<span>Resets {quota.resetsAt}</span>{/if}
+										</p>
+									{/if}
+								</li>
+							{/each}
+						</ul>
+					{/if}
+				</section>
+			{:else if loading}
+				<p class="dim">Loading usage and provider quotas…</p>
+			{/if}
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{open ? error : ""}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button
-			type="button"
-			class="quiet"
-			aria-disabled={loading ? "true" : undefined}
-			onclick={() => void loadUsage(true)}
-		>
-			{loading ? "Refreshing…" : "Refresh quotas"}
-		</button>
-		<button type="button" class="point" onclick={() => session.closePanel()}>
-			Done
-		</button>
+		{#if open}
+			<button
+				type="button"
+				class="quiet"
+				aria-disabled={loading ? "true" : undefined}
+				onclick={() => void loadUsage(true)}
+			>
+				{loading ? "Refreshing…" : "Refresh quotas"}
+			</button>
+			<button type="button" class="point" onclick={() => session.closePanel()}>
+				Done
+			</button>
+		{/if}
 	{/snippet}
 </Panel>
 

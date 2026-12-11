@@ -54,7 +54,7 @@ const config: UserConfig = defineConfig({
 					sequence: { groupOrder: 1 },
 					setupFiles: ["src/dom-setup.ts"],
 					css: {
-						include: [/DiffCard\.svelte/],
+						include: [/DiffCard\.svelte/, /StatusBand\.svelte/],
 					},
 					include: ["src/lib/**/*.dom.test.ts"],
 				},

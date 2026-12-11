@@ -73,63 +73,67 @@ function downloadExport(): void {
 
 <Panel title="Copy and export" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<div class="copy-actions">
-			<button
-				type="button"
-				class="point"
-				aria-disabled={lastReply === "" ? "true" : undefined}
-				onclick={() => void copyText(lastReply, "last reply")}
-			>
-				Copy last reply
-			</button>
-			<button
-				type="button"
-				class="quiet"
-				aria-disabled={loading ? "true" : undefined}
-				onclick={() => void runExport("markdown")}
-			>
-				Export Markdown
-			</button>
-			<button
-				type="button"
-				class="quiet"
-				aria-disabled={loading ? "true" : undefined}
-				onclick={() => void runExport("json")}
-			>
-				Export JSON
-			</button>
-		</div>
-
-		{#if lastReply === ""}
-			<p class="dim">No assistant reply is available in this thread yet.</p>
-		{/if}
-
-		{#if loading}
-			<p class="dim">Exporting thread…</p>
-		{:else if exported !== null}
-			<div class="export-bar">
-				<code>{exported.filename}</code>
-				<div class="export-buttons">
-					<button
-						type="button"
-						class="quiet"
-						onclick={() => void copyText(exported?.content ?? "", exported?.filename ?? "export")}
-					>
-						Copy export
-					</button>
-					<button type="button" class="quiet" onclick={downloadExport}>
-						Download
-					</button>
-				</div>
+		{#if open}
+			<div class="copy-actions">
+				<button
+					type="button"
+					class="point"
+					aria-disabled={lastReply === "" ? "true" : undefined}
+					onclick={() => void copyText(lastReply, "last reply")}
+				>
+					Copy last reply
+				</button>
+				<button
+					type="button"
+					class="quiet"
+					aria-disabled={loading ? "true" : undefined}
+					onclick={() => void runExport("markdown")}
+				>
+					Export Markdown
+				</button>
+				<button
+					type="button"
+					class="quiet"
+					aria-disabled={loading ? "true" : undefined}
+					onclick={() => void runExport("json")}
+				>
+					Export JSON
+				</button>
 			</div>
-			<pre class="export-preview">{exported.content.slice(0, 4000)}</pre>
+
+			{#if lastReply === ""}
+				<p class="dim">No assistant reply is available in this thread yet.</p>
+			{/if}
+
+			{#if loading}
+				<p class="dim">Exporting thread…</p>
+			{:else if exported !== null}
+				<div class="export-bar">
+					<code>{exported.filename}</code>
+					<div class="export-buttons">
+						<button
+							type="button"
+							class="quiet"
+							onclick={() => void copyText(exported?.content ?? "", exported?.filename ?? "export")}
+						>
+							Copy export
+						</button>
+						<button type="button" class="quiet" onclick={downloadExport}>
+							Download
+						</button>
+					</div>
+				</div>
+				<pre class="export-preview">{exported.content.slice(0, 4000)}</pre>
+			{/if}
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{open ? error : ""}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>
-			Close
-		</button>
+		{#if open}
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>
+				Close
+			</button>
+		{/if}
 	{/snippet}
 </Panel>
 

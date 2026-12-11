@@ -1,8 +1,22 @@
 import { describe, expect, it } from "vitest";
 import {
+	InvalidPayload,
 	parseAdvisorStatusResponse,
+	parseAuthStatusResponse,
+	parseBugBundleResponse,
+	parseFlowQueryResponse,
+	parseHandoffResponse,
+	parseMcpConfigReadResponse,
+	parseMcpConfigWriteResponse,
+	parseMcpStatusListResponse,
 	parseModelListResponse,
 	parseNotification,
+	parsePresetListResponse,
+	parseSymbolSearchResponse,
+	parseThreadExportResponse,
+	parseTopologyReadResponse,
+	parseUndoFilesResponse,
+	parseUsageReadResponse,
 } from "./validation.js";
 
 describe("notification validation", () => {
@@ -669,5 +683,376 @@ describe("model list input modalities", () => {
 			data: [{ id: "plain", model: "plain" }],
 		});
 		expect(model?.inputModalities).toEqual(["text"]);
+	});
+});
+
+describe("URL scheme validation", () => {
+	const authBase = {
+		transactionId: "tx-1",
+		target: { kind: "provider", id: "openai" },
+		state: "waiting",
+		expiresAt: "2027-01-15T08:01:00.000Z",
+	};
+
+	it("accepts https, http, and cursor deep links only for cursorDeepLink", () => {
+		expect(
+			parseAuthStatusResponse({
+				...authBase,
+				challenge: {
+					kind: "browserCallback",
+					authorizationUrl: "https://auth.example/start",
+					expiresAt: "2027-01-15T08:00:00.000Z",
+				},
+			}).challenge?.authorizationUrl,
+		).toBe("https://auth.example/start");
+
+		expect(
+			parseAuthStatusResponse({
+				...authBase,
+				challenge: {
+					kind: "deviceCode",
+					verificationUrl: "http://127.0.0.1:8080/verify",
+					userCode: "ABCD-1234",
+					expiresAt: "2027-01-15T08:00:00.000Z",
+				},
+			}).challenge?.verificationUrl,
+		).toBe("http://127.0.0.1:8080/verify");
+
+		expect(
+			parseAuthStatusResponse({
+				...authBase,
+				challenge: {
+					kind: "cursorDeepLink",
+					authorizationUrl: "cursor://anysphere.cursor-retrieval/login?p=1",
+					expiresAt: "2027-01-15T08:00:00.000Z",
+				},
+			}).challenge?.authorizationUrl,
+		).toBe("cursor://anysphere.cursor-retrieval/login?p=1");
+	});
+
+	it.each([
+		["browserCallback", "authorizationUrl", "javascript:alert(1)"],
+		[
+			"browserCallback",
+			"authorizationUrl",
+			"data:text/html,<script>1</script>",
+		],
+		["browserCallback", "authorizationUrl", "cursor://evil/open"],
+		["browserCallback", "authorizationUrl", "/relative/login"],
+		["browserCallback", "authorizationUrl", ""],
+		["deviceCode", "verificationUrl", "javascript:alert(1)"],
+		["deviceCode", "verificationUrl", "data:text/plain,code"],
+		["deviceCode", "verificationUrl", "cursor://evil/device"],
+		["cursorDeepLink", "verificationUrl", "cursor://evil/device"],
+	] as const)("rejects %s %s with disallowed URL %s", (kind, field, url) => {
+		expect(() =>
+			parseAuthStatusResponse({
+				...authBase,
+				challenge: {
+					kind,
+					[field]: url,
+					expiresAt: "2027-01-15T08:00:00.000Z",
+				},
+			}),
+		).toThrow(InvalidPayload);
+	});
+
+	it("validates issueUrl scheme in parseBugBundleResponse", () => {
+		expect(
+			parseBugBundleResponse({
+				bundlePath: "/tmp/bundle.zip",
+				redactedCount: 2,
+				issueUrl: "https://github.com/gosuda/dalgona/issues/42",
+			}).issueUrl,
+		).toBe("https://github.com/gosuda/dalgona/issues/42");
+		expect(
+			parseBugBundleResponse({
+				bundlePath: "/tmp/bundle.zip",
+				redactedCount: 2,
+				issueUrl: "",
+			}).issueUrl,
+		).toBeUndefined();
+		for (const bad of [
+			"javascript:alert(1)",
+			"data:text/html,xss",
+			"cursor://open",
+			"file:///etc/passwd",
+			"/relative/issue",
+		]) {
+			expect(() =>
+				parseBugBundleResponse({
+					bundlePath: "/tmp/bundle.zip",
+					redactedCount: 2,
+					issueUrl: bad,
+				}),
+			).toThrow(InvalidPayload);
+		}
+	});
+});
+
+describe("humane panel response parsers", () => {
+	it("parses valid payloads and optional fields across all 12 humane response parsers", () => {
+		const presets = parsePresetListResponse({
+			active: "fast",
+			presets: [
+				{
+					name: "fast",
+					default: "gpt-5",
+					slow: "gpt-5-pro",
+					smol: "gpt-5-mini",
+					active: true,
+					builtin: true,
+					roles: {
+						worker: {
+							model: "gpt-5",
+							effort: "low",
+							fallbacks: ["gpt-5-mini"],
+						},
+					},
+				},
+			],
+		});
+		expect(presets.active).toBe("fast");
+		const workerKey = "worker";
+		expect(presets.presets[0]?.roles?.[workerKey]?.fallbacks).toEqual([
+			"gpt-5-mini",
+		]);
+
+		const usage = parseUsageReadResponse({
+			reservePct: 75,
+			totalCostUsd: "2.10",
+			threadCostUsd: "0.50",
+			models: [
+				{
+					provider: "openai",
+					model: "gpt-5",
+					inputTokens: 100,
+					outputTokens: 50,
+					cachedTokens: 20,
+					costUsd: "0.50",
+				},
+			],
+			quotas: [
+				{
+					provider: "openai",
+					status: "ok",
+					usedPct: 25,
+					account: "acct-1",
+					remaining: "75%",
+					resetsAt: "2027-01-01T00:00:00Z",
+					cachedAt: "2027-01-01T00:00:00Z",
+				},
+			],
+		});
+		expect(usage.quotas[0]?.account).toBe("acct-1");
+
+		const flow = parseFlowQueryResponse({
+			symbols: ["Run"],
+			updated: [
+				{
+					path: "a.go",
+					line: 10,
+					symbol: "Run",
+					updated: true,
+					snippet: "Run(1)",
+				},
+			],
+			untouched: [{ path: "b.go", line: 20, symbol: "Run", updated: false }],
+		});
+		expect(flow.untouched[0]?.snippet).toBe("");
+
+		expect(
+			parseSymbolSearchResponse({
+				symbols: [
+					{ name: "Run", kind: "func", path: "a.go", line: 1, endLine: 8 },
+				],
+			}),
+		).toHaveLength(1);
+		expect(parseSymbolSearchResponse({})).toEqual([]);
+
+		expect(
+			parseUndoFilesResponse({
+				files: [{ path: "a.go", restoredSha: "deadbeef" }],
+			}),
+		).toEqual({
+			turnId: "",
+			files: [{ path: "a.go", restoredSha: "deadbeef" }],
+		});
+
+		expect(
+			parseHandoffResponse({ newThreadId: "t-2", brief: "Carry on" }),
+		).toEqual({ newThreadId: "t-2", brief: "Carry on" });
+
+		const topo = parseTopologyReadResponse({
+			recipe: "fanout",
+			activeCount: 1,
+			doneCount: 2,
+			failedCount: 0,
+			nodes: [
+				{
+					id: "n1",
+					label: "Worker",
+					state: "working",
+					role: "impl",
+					model: "gpt-5",
+					needs: ["seed"],
+					writes: ["a.ts"],
+					summary: "editing",
+					durationMs: 42,
+				},
+			],
+			edges: [{ from: "seed", to: "n1", kind: "needs" }],
+		});
+		expect(topo.d2Source).toBe("");
+		expect(topo.nodes[0]?.durationMs).toBe(42);
+
+		expect(
+			parseThreadExportResponse({ content: "# Notes", filename: "out.md" }),
+		).toEqual({ content: "# Notes", filename: "out.md" });
+
+		expect(
+			parseBugBundleResponse({
+				bundlePath: "/tmp/b.zip",
+				redactedCount: 3,
+				issueUrl: "http://localhost:8080/issues/1",
+			}),
+		).toEqual({
+			bundlePath: "/tmp/b.zip",
+			redactedCount: 3,
+			issueUrl: "http://localhost:8080/issues/1",
+		});
+
+		const mcpStatus = parseMcpStatusListResponse({
+			data: [
+				{
+					name: "github",
+					tools: {
+						search: { name: "search", description: "find" },
+						ignored: "bad-entry",
+					},
+					toolsError: "rate limit",
+				},
+			],
+			nextCursor: "c1",
+			configVersion: "v3",
+		});
+		expect(mcpStatus.data[0]?.tools).toEqual([
+			{ name: "search", description: "find" },
+		]);
+		expect(mcpStatus.data[0]?.toolsError).toBe("rate limit");
+
+		const mcpRead = parseMcpConfigReadResponse({
+			version: "v3",
+			trustedWorkspace: true,
+			servers: [
+				{
+					name: "remote",
+					source: "workspace",
+					editable: false,
+					effective: true,
+					config: { kind: "http", url: "https://mcp.example/sse" },
+				},
+			],
+		});
+		expect(mcpRead.servers[0]?.target).toBe("https://mcp.example/sse");
+
+		expect(
+			parseMcpConfigWriteResponse({
+				version: "v4",
+				restartRequiredServers: ["remote"],
+			}),
+		).toEqual({
+			version: "v4",
+			restartRequiredServers: ["remote"],
+		});
+	});
+
+	it.each([
+		["preset/list", () => parsePresetListResponse({ presets: "bad" })],
+		[
+			"preset/list role",
+			() =>
+				parsePresetListResponse({ presets: [{ name: "x", roles: { r: {} } }] }),
+		],
+		[
+			"usage/read",
+			() =>
+				parseUsageReadResponse({
+					reservePct: Number.NaN,
+					totalCostUsd: "0",
+					threadCostUsd: "0",
+				}),
+		],
+		[
+			"usage/read models",
+			() =>
+				parseUsageReadResponse({
+					reservePct: 1,
+					totalCostUsd: "0",
+					threadCostUsd: "0",
+					models: "bad",
+				}),
+		],
+		["flow/query", () => parseFlowQueryResponse({ symbols: [123] })],
+		[
+			"flow/query caller",
+			() =>
+				parseFlowQueryResponse({
+					symbols: [],
+					updated: [{ path: "a.go", line: 1, symbol: "x", updated: "yes" }],
+				}),
+		],
+		[
+			"symbol/search",
+			() =>
+				parseSymbolSearchResponse({
+					symbols: [{ name: "x", kind: "fn", path: "a.go", line: 1 }],
+				}),
+		],
+		["undoFiles", () => parseUndoFilesResponse({ files: [{ path: "a.go" }] })],
+		["handoff", () => parseHandoffResponse({ newThreadId: "t2" })],
+		[
+			"topology/read",
+			() =>
+				parseTopologyReadResponse({
+					activeCount: "1",
+					doneCount: 0,
+					failedCount: 0,
+				}),
+		],
+		[
+			"topology/read edge",
+			() =>
+				parseTopologyReadResponse({
+					activeCount: 0,
+					doneCount: 0,
+					failedCount: 0,
+					edges: [{ from: "a", to: "b" }],
+				}),
+		],
+		["thread/export", () => parseThreadExportResponse({ content: "ok" })],
+		[
+			"bug/bundle",
+			() =>
+				parseBugBundleResponse({
+					bundlePath: "/tmp/a.zip",
+					redactedCount: "none",
+				}),
+		],
+		["mcpServerStatus/list", () => parseMcpStatusListResponse({ data: [{}] })],
+		[
+			"mcp/config/read",
+			() => parseMcpConfigReadResponse({ version: 1, servers: [] }),
+		],
+		[
+			"mcp/config/write",
+			() =>
+				parseMcpConfigWriteResponse({
+					version: "v1",
+					restartRequiredServers: [42],
+				}),
+		],
+	])("rejects malformed %s payload", (_name, parse) => {
+		expect(parse).toThrow(InvalidPayload);
 	});
 });

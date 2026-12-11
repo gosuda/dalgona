@@ -199,6 +199,8 @@ describe("file completion across threads", () => {
 				}
 			},
 		}));
+		localStorage.setItem("dalgona.draft:same", "@mod");
+		localStorage.setItem("dalgona.draft:new", "@mod");
 		try {
 			render(App, { props: { session } });
 			const sidebar = within(
@@ -262,6 +264,7 @@ describe("file completion across threads", () => {
 				cancellationToken: "composer",
 			});
 		} finally {
+			localStorage.clear();
 			session.stop();
 		}
 	});
@@ -1454,6 +1457,54 @@ describe("page live regions", () => {
 			button: null,
 			shown: "Unable to list threads: no call in this test",
 		},
+		{
+			kind: "preset",
+			turnId: null,
+			button: null,
+			shown: "no call in this test",
+		},
+		{
+			kind: "usage",
+			turnId: null,
+			button: null,
+			shown: "no call in this test",
+		},
+		{
+			kind: "flow",
+			turnId: null,
+			button: null,
+			shown: "no call in this test",
+		},
+		{
+			kind: "agents",
+			turnId: null,
+			button: null,
+			shown: "no call in this test",
+		},
+		{
+			kind: "undo-files",
+			turnId: null,
+			button: null,
+			shown: "no call in this test",
+		},
+		{
+			kind: "bug",
+			turnId: null,
+			button: "Build redacted preview",
+			shown: "no call in this test",
+		},
+		{
+			kind: "handoff",
+			turnId: null,
+			button: "Create handoff thread",
+			shown: "no call in this test",
+		},
+		{
+			kind: "mcp",
+			turnId: null,
+			button: null,
+			shown: "no call in this test",
+		},
 	];
 
 	test.each(panelErrors)(
@@ -1501,6 +1552,36 @@ describe("page live regions", () => {
 		await screen.findByText("Searching conversations…");
 
 		expect(panelRegions()).toEqual([["status", "Searching conversations…"]]);
+		requireMountedBefore(mounted);
+		expect(session.notices).toHaveLength(0);
+		requireNoticeRegionsOnly();
+		session.stop();
+	});
+
+	test("the login panel keeps its alert region mounted before opening or switching flows", async () => {
+		const { session } = connectedSession();
+		vi.spyOn(session, "loadLoginProviders").mockResolvedValue(undefined);
+		session.loginProviders = [
+			{
+				id: "openai",
+				displayName: "OpenAI",
+				signedIn: false,
+				accountLabel: null,
+				flows: ["apiKey", "manualCode"],
+				unavailableReason: null,
+			},
+		];
+		render(App, { props: { session } });
+		await tick();
+		const mounted = new Set(liveNodes());
+
+		session.openPanel("login");
+		await tick();
+		await fireEvent.click(screen.getByLabelText(/openai/));
+		await fireEvent.click(screen.getByRole("button", { name: "Log in" }));
+		await screen.findByText("Enter the API key.");
+
+		expect(panelRegions()).toEqual([["alert", "Enter the API key."]]);
 		requireMountedBefore(mounted);
 		expect(session.notices).toHaveLength(0);
 		requireNoticeRegionsOnly();

@@ -45,6 +45,7 @@ export function emptyTranscript(threadId: string | null): TranscriptState {
 		turnId: null,
 		turnStatus: null,
 		items: [],
+		itemIndex: new Map(),
 		error: null,
 		plan: null,
 		childThreadIds: [],
@@ -188,6 +189,7 @@ export function transcriptForThread(
 		turnId,
 		turnStatus,
 		items,
+		itemIndex: buildItemIndex(items),
 		error,
 		plan: null,
 		childThreadIds: [...preserved],
@@ -195,6 +197,43 @@ export function transcriptForThread(
 		turnReview: null,
 		...outcome,
 	};
+}
+
+function buildItemIndex(
+	items: readonly TranscriptItem[],
+): ReadonlyMap<string, number> {
+	const map = new Map<string, number>();
+	for (let i = 0; i < items.length; i += 1) {
+		const entry = items[i];
+		if (entry !== undefined) {
+			map.set(itemKey(entry.turnId, entry.id), i);
+		}
+	}
+	return map;
+}
+
+function resolveItemIndex(
+	state: TranscriptState,
+	id: string,
+	turnId: string | undefined,
+): { readonly index: number; readonly indexMap: ReadonlyMap<string, number> } {
+	const key = itemKey(turnId, id);
+	const cached = state.itemIndex;
+	if (cached !== undefined && (cached.size > 0 || state.items.length === 0)) {
+		const found = cached.get(key);
+		if (found === undefined) {
+			if (cached.size === state.items.length) {
+				return { index: -1, indexMap: cached };
+			}
+		} else {
+			const entry = state.items[found];
+			if (entry !== undefined && entry.id === id && entry.turnId === turnId) {
+				return { index: found, indexMap: cached };
+			}
+		}
+	}
+	const rebuilt = buildItemIndex(state.items);
+	return { index: rebuilt.get(key) ?? -1, indexMap: rebuilt };
 }
 
 function placedItem(item: TranscriptItem, turnId: string): TranscriptItem {
@@ -207,13 +246,6 @@ function sameThread(state: TranscriptState, threadId: string): boolean {
 
 function turnStart(state: TranscriptState, turnId: string): number | null {
 	return state.turnId === turnId ? state.turnStartedAtMs : null;
-}
-
-function withItems(
-	state: TranscriptState,
-	items: readonly TranscriptItem[],
-): TranscriptState {
-	return { ...state, items };
 }
 
 function mergeStartedItem(
@@ -238,33 +270,41 @@ function mergeStartedItem(
 }
 
 function appendItem(
-	items: readonly TranscriptItem[],
+	state: TranscriptState,
 	item: TranscriptItem,
-): TranscriptItem[] {
-	const index = items.findIndex(
-		(entry) => entry.id === item.id && entry.turnId === item.turnId,
-	);
-	if (index < 0) return [...items, item];
-	const next = items.slice();
+): {
+	readonly items: TranscriptItem[];
+	readonly itemIndex: ReadonlyMap<string, number>;
+} {
+	const { index, indexMap } = resolveItemIndex(state, item.id, item.turnId);
+	if (index < 0) {
+		const nextMap = new Map(indexMap);
+		nextMap.set(itemKey(item.turnId, item.id), state.items.length);
+		return { items: [...state.items, item], itemIndex: nextMap };
+	}
+	const next = state.items.slice();
 	const existing = next[index];
-	if (existing === undefined) return next;
+	if (existing === undefined) return { items: next, itemIndex: indexMap };
 	next[index] = mergeStartedItem(existing, item);
-	return next;
+	return { items: next, itemIndex: indexMap };
 }
 
 function replaceItem(
-	items: readonly TranscriptItem[],
+	state: TranscriptState,
 	item: TranscriptItem,
-): TranscriptItem[] {
-	const index = items.findIndex(
-		(entry) => entry.id === item.id && entry.turnId === item.turnId,
-	);
+): {
+	readonly items: TranscriptItem[];
+	readonly itemIndex: ReadonlyMap<string, number>;
+} {
+	const { index, indexMap } = resolveItemIndex(state, item.id, item.turnId);
 	if (index < 0) {
-		return [...items, item];
+		const nextMap = new Map(indexMap);
+		nextMap.set(itemKey(item.turnId, item.id), state.items.length);
+		return { items: [...state.items, item], itemIndex: nextMap };
 	}
-	const next = items.slice();
+	const next = state.items.slice();
 	next[index] = item;
-	return next;
+	return { items: next, itemIndex: indexMap };
 }
 
 function appendDelta(
@@ -310,22 +350,32 @@ function applyDelta(
 	state: TranscriptState,
 	notification: Extract<AppNotification, { type: "delta" }>,
 ): TranscriptState {
-	const index = state.items.findIndex(
-		(entry) =>
-			entry.id === notification.itemId && entry.turnId === notification.turnId,
+	const { index, indexMap } = resolveItemIndex(
+		state,
+		notification.itemId,
+		notification.turnId,
 	);
 	if (index < 0) {
-		return withItems(state, [
-			...state.items,
-			placedItem(
-				placeholder(
-					notification.channel,
-					notification.itemId,
-					notification.delta,
+		const nextMap = new Map(indexMap);
+		nextMap.set(
+			itemKey(notification.turnId, notification.itemId),
+			state.items.length,
+		);
+		return {
+			...state,
+			items: [
+				...state.items,
+				placedItem(
+					placeholder(
+						notification.channel,
+						notification.itemId,
+						notification.delta,
+					),
+					notification.turnId,
 				),
-				notification.turnId,
-			),
-		]);
+			],
+			itemIndex: nextMap,
+		};
 	}
 	const current = state.items[index];
 	if (current === undefined) {
@@ -333,7 +383,7 @@ function applyDelta(
 	}
 	const next = state.items.slice();
 	next[index] = appendDelta(current, notification.channel, notification.delta);
-	return withItems(state, next);
+	return { ...state, items: next, itemIndex: indexMap };
 }
 
 function withToolReview(
@@ -342,19 +392,14 @@ function withToolReview(
 	turnId: string,
 	review: EditReview,
 ): TranscriptState {
-	const index = state.items.findIndex(
-		(entry) =>
-			entry.id === itemId &&
-			entry.turnId === turnId &&
-			entry.kind === "fileChange",
-	);
+	const { index, indexMap } = resolveItemIndex(state, itemId, turnId);
 	const current = state.items[index];
 	if (current?.kind !== "fileChange") {
 		return state;
 	}
 	const next = state.items.slice();
 	next[index] = { ...current, review };
-	return withItems(state, next);
+	return { ...state, items: next, itemIndex: indexMap };
 }
 
 export function reduceNotification(
@@ -457,14 +502,13 @@ export function reduceNotification(
 				return state;
 			}
 			const compacted = notification.item.kind === "contextCompaction";
+			const updated = appendItem(
+				state,
+				placedItem(notification.item, notification.turnId),
+			);
 			return {
-				...withItems(
-					state,
-					appendItem(
-						state.items,
-						placedItem(notification.item, notification.turnId),
-					),
-				),
+				...state,
+				...updated,
 				turnId: notification.turnId,
 				turnStartedAtMs: turnStart(state, notification.turnId),
 				consecutiveVerificationFailures: compacted
@@ -478,14 +522,13 @@ export function reduceNotification(
 				return state;
 			}
 			const compacted = notification.item.kind === "contextCompaction";
+			const updated = replaceItem(
+				state,
+				placedItem(notification.item, notification.turnId),
+			);
 			return {
-				...withItems(
-					state,
-					replaceItem(
-						state.items,
-						placedItem(notification.item, notification.turnId),
-					),
-				),
+				...state,
+				...updated,
 				turnId: notification.turnId,
 				turnStartedAtMs: turnStart(state, notification.turnId),
 				consecutiveVerificationFailures: compacted

@@ -3,6 +3,7 @@ import {
 	changedFilesTotals,
 	collectChangedFiles,
 	consequenceGroupSummary,
+	createTranscriptGrouper,
 	filterChangedFiles,
 	findTranscriptMatches,
 	groupConsequence,
@@ -285,5 +286,25 @@ describe("transcript search and changed files", () => {
 		expect(updated[0]?.itemId).toBe("fc-5");
 		expect(updated[0]?.editCount).toBe(2);
 		expect(updated[0]?.change).toEqual(laterConfirmedEdit.changes[0]);
+	});
+
+	test("createTranscriptGrouper preserves ToolGroup object identity across streaming deltas", () => {
+		const grouper = createTranscriptGrouper();
+		const r1 = readCall("r1");
+		const r2 = readCall("r2", "grep");
+		const msg1: TranscriptItem = {
+			id: "m1",
+			kind: "agentMessage",
+			text: "Hello",
+			complete: false,
+		};
+		const first = grouper([r1, r2, msg1], "medium");
+		expect(first).toHaveLength(2);
+
+		const msg2: TranscriptItem = { ...msg1, text: "Hello world" };
+		const second = grouper([r1, r2, msg2], "medium");
+		expect(second).toHaveLength(2);
+		expect(second[0]).toBe(first[0]);
+		expect(second[1]).toBe(msg2);
 	});
 });

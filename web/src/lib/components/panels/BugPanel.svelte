@@ -53,77 +53,81 @@ async function submitBundle(): Promise<void> {
 
 <Panel title="Bug report" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<p class="dim">
-			Tier 1 writes a redacted bundle locally and uploads nothing. Tier 2 submits only after explicit consent.
-		</p>
+		{#if open}
+			<p class="dim">
+				Tier 1 writes a redacted bundle locally and uploads nothing. Tier 2 submits only after explicit consent.
+			</p>
 
-		<label class="field">
-			<span>What went wrong? (optional)</span>
-			<textarea
-				rows="3"
-				bind:value={note}
-				placeholder="Describe the steps or symptom…"
-			></textarea>
-		</label>
+			<label class="field">
+				<span>What went wrong? (optional)</span>
+				<textarea
+					rows="3"
+					bind:value={note}
+					placeholder="Describe the steps or symptom…"
+				></textarea>
+			</label>
 
-		{#if preview !== null}
-			<section class="bundle-card" aria-label="Redacted preview">
-				<dl class="bundle-facts">
-					<div>
-						<dt>Local bundle</dt>
-						<dd><code>{preview.bundlePath}</code></dd>
-					</div>
-					<div>
-						<dt>Redacted values</dt>
-						<dd>{preview.redactedCount}</dd>
-					</div>
-					{#if preview.issueUrl}
+			{#if preview !== null}
+				<section class="bundle-card" aria-label="Redacted preview">
+					<dl class="bundle-facts">
 						<div>
-							<dt>Issue draft</dt>
-							<dd>
-								<a href={preview.issueUrl} target="_blank" rel="noreferrer">{preview.issueUrl}</a>
-							</dd>
+							<dt>Local bundle</dt>
+							<dd><code>{preview.bundlePath}</code></dd>
 						</div>
-					{/if}
-				</dl>
-				<label class="consent-row">
-					<input type="checkbox" bind:checked={consent} />
-					<span>I reviewed the redacted bundle and want to submit this report.</span>
-				</label>
-			</section>
+						<div>
+							<dt>Redacted values</dt>
+							<dd>{preview.redactedCount}</dd>
+						</div>
+						{#if preview.issueUrl}
+							<div>
+								<dt>Issue draft</dt>
+								<dd>
+									<a href={preview.issueUrl} target="_blank" rel="noreferrer">{preview.issueUrl}</a>
+								</dd>
+							</div>
+						{/if}
+					</dl>
+					<label class="consent-row">
+						<input type="checkbox" bind:checked={consent} />
+						<span>I reviewed the redacted bundle and want to submit this report.</span>
+					</label>
+				</section>
+			{/if}
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{open ? error : ""}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>
-			Close
-		</button>
-		{#if preview === null}
-			<button
-				type="button"
-				class="point"
-				aria-disabled={busy ? "true" : undefined}
-				onclick={() => void buildPreview()}
-			>
-				{busy ? "Preparing…" : "Build redacted preview"}
+		{#if open}
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>
+				Close
 			</button>
-		{:else}
-			<button
-				type="button"
-				class="quiet"
-				aria-disabled={busy ? "true" : undefined}
-				onclick={() => void buildPreview()}
-			>
-				Rebuild preview
-			</button>
-			<button
-				type="button"
-				class="point"
-				aria-disabled={busy || !consent ? "true" : undefined}
-				onclick={() => void submitBundle()}
-			>
-				{busy ? "Submitting…" : "Submit report"}
-			</button>
+			{#if preview === null}
+				<button
+					type="button"
+					class="point"
+					aria-disabled={busy ? "true" : undefined}
+					onclick={() => void buildPreview()}
+				>
+					{busy ? "Preparing…" : "Build redacted preview"}
+				</button>
+			{:else}
+				<button
+					type="button"
+					class="quiet"
+					aria-disabled={busy ? "true" : undefined}
+					onclick={() => void buildPreview()}
+				>
+					Rebuild preview
+				</button>
+				<button
+					type="button"
+					class="point"
+					aria-disabled={busy || !consent ? "true" : undefined}
+					onclick={() => void submitBundle()}
+				>
+					{busy ? "Submitting…" : "Submit report"}
+				</button>
+			{/if}
 		{/if}
 	{/snippet}
 </Panel>

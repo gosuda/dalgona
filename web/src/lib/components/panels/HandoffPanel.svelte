@@ -37,31 +37,35 @@ async function startHandoff(): Promise<void> {
 
 <Panel title="Hand off thread" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<p class="dim">
-			Summarize the current thread into a clean brief and open a fresh thread with full context room.
-		</p>
-		<label class="field">
-			<span>Next goal (optional)</span>
-			<textarea
-				rows="3"
-				bind:value={goal}
-				placeholder="What should the new thread focus on next?"
-			></textarea>
-		</label>
-		<p class="error" role="alert">{error}</p>
+		{#if open}
+			<p class="dim">
+				Summarize the current thread into a clean brief and open a fresh thread with full context room.
+			</p>
+			<label class="field">
+				<span>Next goal (optional)</span>
+				<textarea
+					rows="3"
+					bind:value={goal}
+					placeholder="What should the new thread focus on next?"
+				></textarea>
+			</label>
+		{/if}
+		<p class="error" role="alert">{open ? error : ""}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>
-			Cancel
-		</button>
-		<button
-			type="button"
-			class="point"
-			aria-disabled={busy ? "true" : undefined}
-			onclick={() => void startHandoff()}
-		>
-			{busy ? "Creating…" : "Create handoff thread"}
-		</button>
+		{#if open}
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>
+				Cancel
+			</button>
+			<button
+				type="button"
+				class="point"
+				aria-disabled={busy ? "true" : undefined}
+				onclick={() => void startHandoff()}
+			>
+				{busy ? "Creating…" : "Create handoff thread"}
+			</button>
+		{/if}
 	{/snippet}
 </Panel>
 

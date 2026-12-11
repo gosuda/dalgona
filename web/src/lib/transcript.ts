@@ -181,6 +181,76 @@ export function smartGroupTranscript(
 	return entries;
 }
 
+type ToolGroupEntry = { readonly items: readonly TranscriptItem[] };
+
+function sameGroupItems(
+	left: readonly TranscriptItem[],
+	right: readonly TranscriptItem[],
+): boolean {
+	if (left.length !== right.length) return false;
+	for (let index = 0; index < left.length; index += 1) {
+		if (left[index] !== right[index]) return false;
+	}
+	return true;
+}
+
+export function createTranscriptGrouper(): (
+	items: readonly TranscriptItem[],
+	verbosity: Verbosity,
+) => readonly TranscriptEntry[] {
+	let prevItems: readonly TranscriptItem[] | null = null;
+	let prevVerbosity: Verbosity | null = null;
+	let prevEntries: readonly TranscriptEntry[] = [];
+	let prevGroups = new Map<string, ToolGroupEntry>();
+
+	return (items, verbosity) => {
+		if (items === prevItems && verbosity === prevVerbosity) {
+			return prevEntries;
+		}
+		const raw = smartGroupTranscript(items, verbosity);
+		if (verbosity === "high") {
+			prevItems = items;
+			prevVerbosity = verbosity;
+			prevEntries = raw;
+			prevGroups = new Map();
+			return raw;
+		}
+		const nextGroups = new Map<string, ToolGroupEntry>();
+		if (prevVerbosity !== verbosity || prevGroups.size === 0) {
+			for (const entry of raw) {
+				if (isToolGroup(entry)) {
+					nextGroups.set(transcriptEntryKey(entry), entry);
+				}
+			}
+			prevItems = items;
+			prevVerbosity = verbosity;
+			prevEntries = raw;
+			prevGroups = nextGroups;
+			return raw;
+		}
+		const stabilized: TranscriptEntry[] = [];
+		for (const entry of raw) {
+			if (!isToolGroup(entry)) {
+				stabilized.push(entry);
+				continue;
+			}
+			const key = transcriptEntryKey(entry);
+			const existing = prevGroups.get(key);
+			const picked =
+				existing !== undefined && sameGroupItems(existing.items, entry.items)
+					? existing
+					: entry;
+			nextGroups.set(key, picked);
+			stabilized.push(picked);
+		}
+		prevItems = items;
+		prevVerbosity = verbosity;
+		prevEntries = stabilized;
+		prevGroups = nextGroups;
+		return stabilized;
+	};
+}
+
 export function transcriptEntryKey(entry: TranscriptEntry): string {
 	if (isToolGroup(entry)) {
 		const first = entry.items[0];

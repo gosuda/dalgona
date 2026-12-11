@@ -89,64 +89,68 @@ const mergedNames = $derived.by(() => {
 
 <Panel title="MCP servers" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		{#if loading && mergedNames.length === 0}
-			<p class="dim">Loading MCP servers…</p>
-		{:else if mergedNames.length === 0 && error === ""}
-			<p class="dim">No MCP servers configured for this workspace.</p>
-		{:else if mergedNames.length > 0}
-			<ul class="mcp-list">
-				{#each mergedNames as name (name)}
-					{@const runtime = runtimes.find((entry) => entry.name === name)}
-					{@const cfg = inventory?.servers.find((entry) => entry.name === name)}
-					<li class="mcp-card">
-						<div class="mcp-head">
-							<span class="mcp-name">{name}</span>
-							<span class="mcp-badges">
-								{#if runtime}
-									<span class="tag">{runtime.runtimeStatus}</span>
-									<span class="tag">{runtime.tools.length} tools</span>
-								{/if}
-								{#if cfg?.source || runtime?.source}
-									<span class="tag">{cfg?.source || runtime?.source}</span>
-								{/if}
-							</span>
-						</div>
-						{#if cfg?.target}
-							<p class="mcp-target"><code>{cfg.kind}: {cfg.target}</code></p>
-						{/if}
-						{#if runtime?.toolsError}
-							<p class="mcp-err">{runtime.toolsError}</p>
-						{/if}
-						{#if cfg?.editable}
-							<div class="mcp-actions">
-								<button
-									type="button"
-									class="quiet danger"
-									aria-disabled={busy ? "true" : undefined}
-									onclick={() => void removeServer(name)}
-								>
-									Remove
-								</button>
+		{#if open}
+			{#if loading && mergedNames.length === 0}
+				<p class="dim">Loading MCP servers…</p>
+			{:else if mergedNames.length === 0 && error === ""}
+				<p class="dim">No MCP servers configured for this workspace.</p>
+			{:else if mergedNames.length > 0}
+				<ul class="mcp-list">
+					{#each mergedNames as name (name)}
+						{@const runtime = runtimes.find((entry) => entry.name === name)}
+						{@const cfg = inventory?.servers.find((entry) => entry.name === name)}
+						<li class="mcp-card">
+							<div class="mcp-head">
+								<span class="mcp-name">{name}</span>
+								<span class="mcp-badges">
+									{#if runtime}
+										<span class="tag">{runtime.runtimeStatus}</span>
+										<span class="tag">{runtime.tools.length} tools</span>
+									{/if}
+									{#if cfg?.source || runtime?.source}
+										<span class="tag">{cfg?.source || runtime?.source}</span>
+									{/if}
+								</span>
 							</div>
-						{/if}
-					</li>
-				{/each}
-			</ul>
+							{#if cfg?.target}
+								<p class="mcp-target"><code>{cfg.kind}: {cfg.target}</code></p>
+							{/if}
+							{#if runtime?.toolsError}
+								<p class="mcp-err">{runtime.toolsError}</p>
+							{/if}
+							{#if cfg?.editable}
+								<div class="mcp-actions">
+									<button
+										type="button"
+										class="quiet danger"
+										aria-disabled={busy ? "true" : undefined}
+										onclick={() => void removeServer(name)}
+									>
+										Remove
+									</button>
+								</div>
+							{/if}
+						</li>
+					{/each}
+				</ul>
+			{/if}
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{open ? error : ""}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button
-			type="button"
-			class="quiet"
-			aria-disabled={busy || loading ? "true" : undefined}
-			onclick={() => void reconnectAll()}
-		>
-			{busy ? "Reconnecting…" : "Reconnect servers"}
-		</button>
-		<button type="button" class="point" onclick={() => session.closePanel()}>
-			Done
-		</button>
+		{#if open}
+			<button
+				type="button"
+				class="quiet"
+				aria-disabled={busy || loading ? "true" : undefined}
+				onclick={() => void reconnectAll()}
+			>
+				{busy ? "Reconnecting…" : "Reconnect servers"}
+			</button>
+			<button type="button" class="point" onclick={() => session.closePanel()}>
+				Done
+			</button>
+		{/if}
 	{/snippet}
 </Panel>
 

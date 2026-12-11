@@ -44,64 +44,68 @@ function insertKeyword(word: string): void {
 
 <Panel title="Prompt keywords" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<p class="dim">
-			Keywords underline with accent text in prompt prose. Code fences, attachment chips, and shell lines stay fenced out.
-		</p>
-
-		{#if session.keywords.length === 0}
-			<p class="dim">No prompt keywords are active.</p>
-		{:else}
-			<ul class="kw-list">
-				{#each session.keywords as item (item.word)}
-					<li>
-						<code class="kw-word">{item.word}</code>
-						<button
-							type="button"
-							class="quiet"
-							onclick={() => insertKeyword(item.word)}
-						>
-							Insert
-						</button>
-					</li>
-				{/each}
-			</ul>
-		{/if}
-
-		<form
-			class="kw-test"
-			onsubmit={(event) => {
-				event.preventDefault();
-				void testSample();
-			}}
-		>
-			<label class="field">
-				<span>Test prompt matching</span>
-				<input
-					type="text"
-					bind:value={sample}
-					placeholder="Type sample text to preview matches…"
-				/>
-			</label>
-			<button
-				type="submit"
-				class="quiet"
-				aria-disabled={testing || sample.trim() === "" ? "true" : undefined}
-			>
-				{testing ? "Testing…" : "Test"}
-			</button>
-		</form>
-
-		{#if matches.length > 0}
-			<p class="match-summary">
-				Matched: {matches.map((entry) => entry.word).join(", ")}
+		{#if open}
+			<p class="dim">
+				Keywords underline with accent text in prompt prose. Code fences, attachment chips, and shell lines stay fenced out.
 			</p>
+
+			{#if session.keywords.length === 0}
+				<p class="dim">No prompt keywords are active.</p>
+			{:else}
+				<ul class="kw-list">
+					{#each session.keywords as item (item.word)}
+						<li>
+							<code class="kw-word">{item.word}</code>
+							<button
+								type="button"
+								class="quiet"
+								onclick={() => insertKeyword(item.word)}
+							>
+								Insert
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+
+			<form
+				class="kw-test"
+				onsubmit={(event) => {
+					event.preventDefault();
+					void testSample();
+				}}
+			>
+				<label class="field">
+					<span>Test prompt matching</span>
+					<input
+						type="text"
+						bind:value={sample}
+						placeholder="Type sample text to preview matches…"
+					/>
+				</label>
+				<button
+					type="submit"
+					class="quiet"
+					aria-disabled={testing || sample.trim() === "" ? "true" : undefined}
+				>
+					{testing ? "Testing…" : "Test"}
+				</button>
+			</form>
+
+			{#if matches.length > 0}
+				<p class="match-summary">
+					Matched: {matches.map((entry) => entry.word).join(", ")}
+				</p>
+			{/if}
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{open ? error : ""}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="point" onclick={() => session.closePanel()}>
-			Done
-		</button>
+		{#if open}
+			<button type="button" class="point" onclick={() => session.closePanel()}>
+				Done
+			</button>
+		{/if}
 	{/snippet}
 </Panel>
 

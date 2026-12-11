@@ -59,40 +59,44 @@ async function confirmRestore(): Promise<void> {
 
 <Panel title="Undo file edits" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		{#if loading}
-			<p class="dim">Checking files edited in the last turn…</p>
-		{:else if preview !== null}
-			{#if preview.files.length === 0}
-				<p class="dim">No edited files are available to restore.</p>
-			{:else}
-				<p>
-					Dry-run preview for turn <code>{preview.turnId || "latest"}</code>.
-					Confirming restores these files on disk:
-				</p>
-				<ul class="undo-list">
-					{#each preview.files as entry (entry.path)}
-						<li>
-							<span class="file-path">{entry.path}</span>
-							<code class="sha">{entry.restoredSha.slice(0, 10)}</code>
-						</li>
-					{/each}
-				</ul>
+		{#if open}
+			{#if loading}
+				<p class="dim">Checking files edited in the last turn…</p>
+			{:else if preview !== null}
+				{#if preview.files.length === 0}
+					<p class="dim">No edited files are available to restore.</p>
+				{:else}
+					<p>
+						Dry-run preview for turn <code>{preview.turnId || "latest"}</code>.
+						Confirming restores these files on disk:
+					</p>
+					<ul class="undo-list">
+						{#each preview.files as entry (entry.path)}
+							<li>
+								<span class="file-path">{entry.path}</span>
+								<code class="sha">{entry.restoredSha.slice(0, 10)}</code>
+							</li>
+						{/each}
+					</ul>
+				{/if}
 			{/if}
 		{/if}
-		<p class="error" role="alert">{error}</p>
+		<p class="error" role="alert">{open ? error : ""}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>
-			Cancel
-		</button>
-		<button
-			type="button"
-			class="point"
-			aria-disabled={applying || loading || preview === null || preview.files.length === 0 ? "true" : undefined}
-			onclick={() => void confirmRestore()}
-		>
-			{applying ? "Restoring…" : "Restore files"}
-		</button>
+		{#if open}
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>
+				Cancel
+			</button>
+			<button
+				type="button"
+				class="point"
+				aria-disabled={applying || loading || preview === null || preview.files.length === 0 ? "true" : undefined}
+				onclick={() => void confirmRestore()}
+			>
+				{applying ? "Restoring…" : "Restore files"}
+			</button>
+		{/if}
 	{/snippet}
 </Panel>
 

@@ -174,14 +174,20 @@ export function collectHistoryTexts(
 	sentTexts: readonly string[],
 ): readonly string[] {
 	const texts: string[] = [];
-	const prompts = transcript.items.flatMap((item) =>
-		item.kind === "userMessage" ? [item.text] : [],
-	);
-	for (const text of prompts) {
-		if (text !== "" && texts[texts.length - 1] !== text) texts.push(text);
+	const seen = new Set<string>();
+	for (const item of transcript.items) {
+		if (item.kind !== "userMessage") continue;
+		const text = item.text;
+		if (text !== "" && texts[texts.length - 1] !== text) {
+			texts.push(text);
+			seen.add(text);
+		}
 	}
 	for (const text of sentTexts) {
-		if (text !== "" && !texts.includes(text)) texts.push(text);
+		if (text !== "" && !seen.has(text)) {
+			seen.add(text);
+			texts.push(text);
+		}
 	}
 	return texts;
 }

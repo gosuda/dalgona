@@ -200,9 +200,11 @@ describe("StatusBand", () => {
 			expect(
 				container.querySelector('[data-item="mark"] .candy-word')?.textContent,
 			).toBe(candy.label);
-			expect(container.querySelector(".candy-banner")?.textContent).toBe(
-				candy.label,
-			);
+			const banner = container.querySelector(".candy-banner");
+			expect(banner?.textContent).toBe(candy.label);
+			expect(
+				banner instanceof Element ? getComputedStyle(banner).display : "",
+			).toBe("none");
 			expect(container.textContent).not.toContain("50000");
 			expect(container.textContent).not.toContain("200000");
 		}
@@ -221,6 +223,9 @@ describe("StatusBand", () => {
 			const banner = container.querySelector(".candy-banner.visible");
 			expect(banner?.textContent).toBe(candy.label);
 			expect(banner?.getAttribute("data-candy-state")).toBe(candy.state);
+			expect(
+				banner instanceof Element ? getComputedStyle(banner).display : "",
+			).toBe("block");
 		}
 	});
 });
