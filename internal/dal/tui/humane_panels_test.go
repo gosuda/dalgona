@@ -412,6 +412,72 @@ func assertBtwActions(t *testing.T, m model, entries []entry, pending []string) 
 	}
 }
 
+func TestBtwInlineRequiresThreadReady(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		setup func(*model)
+	}{
+		{
+			name:  "empty thread id",
+			setup: func(m *model) { m.thread.id = "" },
+		},
+		{
+			name: "remote thread not open",
+			setup: func(m *model) {
+				m.thread.id = "t1"
+				m.conn.link.Endpoint = "remote"
+				m.conn.threadOpen = false
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			caller := &humaneCaller{btw: rpc.BtwAskResult{Answer: "should not run"}}
+			m := humaneModel(t, caller, "")
+			tc.setup(&m)
+
+			m, cmd := submitSlash(t, m, "/btw what is the lock order?")
+			if cmd != nil {
+				m = runCommand(t, m, cmd, "")
+			}
+			if m.info != nil {
+				t.Fatalf("inline /btw opened modal when thread was not ready: %#v", m.info)
+			}
+			if !strings.Contains(m.notice, "thread is not ready") {
+				t.Fatalf("notice = %q, want thread is not ready", m.notice)
+			}
+			if len(caller.calls) != 0 {
+				t.Fatalf("calls = %q, want no RPC calls", callMethods(caller.calls))
+			}
+		})
+	}
+}
+
+func TestBtwInteractiveSubmitChecksEndpointOpen(t *testing.T) {
+	t.Parallel()
+	caller := &humaneCaller{btw: rpc.BtwAskResult{Answer: "should not run"}}
+	m := humaneModel(t, caller, "")
+	m.conn.link.Endpoint = "remote"
+	m.conn.threadOpen = false
+
+	m, _ = submitSlash(t, m, "/btw")
+	if m.info == nil || m.info.kind != infoBtw || !m.infoTyping() {
+		t.Fatalf("bare /btw info = %#v, want active btw prompt", m.info)
+	}
+	m = typeText(t, m, "status?")
+	m, cmd := drive(t, m, press(tea.KeyEnter, 0, ""))
+	if cmd != nil {
+		m = runCommand(t, m, cmd, "")
+	}
+	if m.info.err != "Thread is not ready" {
+		t.Fatalf("info.err = %q, want Thread is not ready", m.info.err)
+	}
+	if len(caller.calls) != 0 {
+		t.Fatalf("calls = %q, want no RPC calls", callMethods(caller.calls))
+	}
+}
+
 func TestUndoFilesDryRunPreviewAndArmedConfirm(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)

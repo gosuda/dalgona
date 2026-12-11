@@ -428,25 +428,42 @@ func TestRunWorktreeRootInsideRepoIsNotSweptIntoSnapshot(t *testing.T) {
 
 func TestRunReleasesLeasesAndSurfacesStagnation(t *testing.T) {
 	t.Parallel()
+	assertHeartbeatRenewsLeasePastMaxIdle(t)
+	assertStaleHeartbeatAllowsTakeover(t)
+	assertRunSurfacesStagnation(t)
+}
+
+func compileSingleStepPlan(t *testing.T, policy orchestrate.LeasePolicy) orchestrate.CompiledPlan {
+	t.Helper()
 	plan, err := orchestrate.Compile(orchestrate.CompileInput{
 		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "step", Prompt: "run step"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan.Lease = orchestrate.LeasePolicy{
-		MaxLeaseIdle:          500 * time.Millisecond,
+	plan.Lease = policy
+	return plan
+}
+
+func assertHeartbeatRenewsLeasePastMaxIdle(t *testing.T) {
+	t.Helper()
+	policy := orchestrate.LeasePolicy{
+		MaxLeaseIdle:          200 * time.Millisecond,
 		HeartbeatInterval:     10 * time.Millisecond,
 		MaxStagnationFailures: 2,
 	}
-	leases := orchestrate.NewLeaseTable(plan.Lease)
+	plan := compileSingleStepPlan(t, policy)
+	leases := orchestrate.NewLeaseTable(policy)
 	spec := orchestrate.RunSpec{
 		Leases: leases,
 		Worker: func(_ context.Context, _ orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
 			if claimErr := leases.Claim("step", "rival", time.Now()); !errors.Is(claimErr, orchestrate.ErrLeaseHeld) {
-				return orchestrate.WorkerOutput{}, errors.New("expected active node lease while running")
+				return orchestrate.WorkerOutput{}, errors.New("expected active node lease before sleep")
 			}
-			time.Sleep(25 * time.Millisecond)
+			time.Sleep(450 * time.Millisecond)
+			if claimErr := leases.Claim("step", "rival", time.Now()); !errors.Is(claimErr, orchestrate.ErrLeaseHeld) {
+				return orchestrate.WorkerOutput{}, errors.New("expected background heartbeat to renew lease past MaxLeaseIdle")
+			}
 			return orchestrate.WorkerOutput{Text: "ok"}, nil
 		},
 	}
@@ -457,7 +474,42 @@ func TestRunReleasesLeasesAndSurfacesStagnation(t *testing.T) {
 		t.Fatalf("Claim after completed Run = %v, want released lease", claimErr)
 	}
 	leases.Release("step", "rival")
+}
 
+func assertStaleHeartbeatAllowsTakeover(t *testing.T) {
+	t.Helper()
+	policy := orchestrate.LeasePolicy{
+		MaxLeaseIdle:          40 * time.Millisecond,
+		HeartbeatInterval:     2 * time.Second,
+		MaxStagnationFailures: 2,
+	}
+	plan := compileSingleStepPlan(t, policy)
+	leases := orchestrate.NewLeaseTable(policy)
+	spec := orchestrate.RunSpec{
+		Leases: leases,
+		Worker: func(_ context.Context, _ orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			time.Sleep(120 * time.Millisecond)
+			if claimErr := leases.Claim("step", "rival", time.Now()); claimErr != nil {
+				return orchestrate.WorkerOutput{}, errors.New("expected rival takeover when heartbeat exceeds MaxLeaseIdle")
+			}
+			return orchestrate.WorkerOutput{Text: "ok"}, nil
+		},
+	}
+	if _, err := orchestrate.Run(t.Context(), plan, spec); err != nil {
+		t.Fatalf("stale heartbeat Run = %v", err)
+	}
+	leases.Release("step", "rival")
+}
+
+func assertRunSurfacesStagnation(t *testing.T) {
+	t.Helper()
+	policy := orchestrate.LeasePolicy{
+		MaxLeaseIdle:          500 * time.Millisecond,
+		HeartbeatInterval:     10 * time.Millisecond,
+		MaxStagnationFailures: 2,
+	}
+	plan := compileSingleStepPlan(t, policy)
+	leases := orchestrate.NewLeaseTable(policy)
 	failSpec := orchestrate.RunSpec{
 		Leases: leases,
 		Worker: func(_ context.Context, _ orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {

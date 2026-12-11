@@ -68,6 +68,9 @@ type (
 
 func (m *model) btwCommand(argument string) tea.Cmd {
 	question := strings.TrimSpace(argument)
+	if question != "" && !m.threadReady() {
+		return nil
+	}
 	seq := m.nextInfoSeq()
 	panel := &infoPanel{
 		kind:        infoBtw,
@@ -92,7 +95,7 @@ func (m *model) sendBtwQuestion(question string) tea.Cmd {
 		m.info.err = "Enter a question first"
 		return nil
 	}
-	if m.thread.id == "" {
+	if m.thread.id == "" || (m.conn.link.Endpoint != "" && !m.conn.threadOpen) {
 		m.info.err = "Thread is not ready"
 		return nil
 	}

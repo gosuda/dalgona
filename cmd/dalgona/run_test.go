@@ -3,16 +3,19 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
-	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 func TestMain(m *testing.M) {
@@ -150,26 +153,167 @@ func TestRunRejectsMalformedArguments(t *testing.T) {
 	}
 }
 
-func TestWorkflowTopologySnapshotBuildsValidNodeAndEdge(t *testing.T) {
-	t.Parallel()
-	snap := workflowTopologySnapshot("th-1", "flow.star")
-	if snap.Recipe != "flow.star" || snap.ActiveCount != 1 {
-		t.Fatalf("snapshot header = %+v", snap)
-	}
-	assertWorkflowTopologyNode(t, snap.Nodes)
-	assertWorkflowTopologyEdge(t, snap.Edges, snap.D2Source)
+func TestWorkflowTopologyRecordedAndClearedThroughDaemon(t *testing.T) {
+	work, peer := setupWorkflowTopologyDaemon(t)
+	seen := map[string]bool{}
+	verifyDaemonWorkflowTopology(t, daemonWorkflowCase{
+		peer: peer, work: work, entry: "flow.star",
+		started: "started-ok", release: "release-ok",
+		body:     "{\"ok\": True}\n",
+		wantCode: 0,
+	}, seen)
+	verifyDaemonWorkflowTopology(t, daemonWorkflowCase{
+		peer: peer, work: work, entry: "fail.star",
+		started: "started-fail", release: "release-fail",
+		body:     "fail(\"boom\")\n",
+		wantCode: 1,
+	}, seen)
 }
 
-func assertWorkflowTopologyNode(t *testing.T, nodes []orchestrate.TopologyNode) {
+type daemonWorkflowCase struct {
+	peer     *rpc.Conn
+	work     string
+	entry    string
+	started  string
+	release  string
+	body     string
+	wantCode int
+}
+
+type workflowRunResult struct {
+	code   int
+	out    string
+	errOut string
+}
+
+func setupWorkflowTopologyDaemon(t *testing.T) (string, *rpc.Conn) {
 	t.Helper()
-	if len(nodes) != 1 || nodes[0].ID != "flow.star" || nodes[0].Role != "workflow" || nodes[0].State != "running" {
-		t.Fatalf("nodes = %+v", nodes)
+	home, work := shortDaemonHome(t), t.TempDir()
+	userHome := t.TempDir()
+	t.Setenv("HOME", userHome)
+	t.Setenv("USERPROFILE", userHome)
+	t.Setenv("DALGONA_HOME", home)
+	cfg := "model = \"openai/gpt-test\"\napproval = \"yolo\"\nsandbox = \"off\"\n"
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(work)
+	startDaemon(t, home)
+	conn, err := net.DialTimeout("unix", client.SocketPath(home), 5*time.Second)
+	if err != nil {
+		t.Fatalf("dial daemon: %v", err)
+	}
+	peer := rpc.Dial(t.Context(), conn, quietClient{})
+	t.Cleanup(func() { _ = peer.Close() })
+	var initialized rpc.InitializeResult
+	initParams := rpc.InitializeParams{ClientInfo: rpc.ClientInfo{Name: "test", Version: config.Version()}}
+	if err := peer.Initialize(t.Context(), initParams, &initialized); err != nil {
+		t.Fatalf("initialize daemon peer: %v", err)
+	}
+	return work, peer
+}
+
+func verifyDaemonWorkflowTopology(t *testing.T, tc daemonWorkflowCase, seen map[string]bool) {
+	t.Helper()
+	script := "ctx.tools.exec(command = \"printf ok > " + tc.started + " && while [ ! -f " + tc.release + " ]; do sleep 0.02; done\")\n" + tc.body
+	if err := os.WriteFile(filepath.Join(tc.work, tc.entry), []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	releasePath := filepath.Join(tc.work, tc.release)
+	done := make(chan workflowRunResult, 1)
+	go func() {
+		var out, errOut bytes.Buffer
+		code := run(t.Context(), []string{"run", tc.entry}, stdio{in: strings.NewReader(""), out: &out, errOut: &errOut})
+		done <- workflowRunResult{code: code, out: out.String(), errOut: errOut.String()}
+	}()
+	defer func() { _ = os.WriteFile(releasePath, []byte("go"), 0o600) }()
+
+	waitForWorkflowFile(t, filepath.Join(tc.work, tc.started), done)
+	threadID := nextDaemonThreadID(t, tc.peer, seen)
+	active := readDaemonTopology(t, tc.peer, threadID)
+	assertActiveWorkflowTopology(t, active, threadID, tc.entry)
+
+	if err := os.WriteFile(releasePath, []byte("go"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res := <-done
+	if res.code != tc.wantCode {
+		t.Fatalf("%s exit = %d, want %d (stdout=%q stderr=%q)", tc.entry, res.code, tc.wantCode, res.out, res.errOut)
+	}
+	cleared := readDaemonTopology(t, tc.peer, threadID)
+	assertClearedWorkflowTopology(t, cleared, threadID, tc.entry)
+}
+
+func waitForWorkflowFile(t *testing.T, path string, done <-chan workflowRunResult) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(path); err == nil {
+			return
+		}
+		select {
+		case res := <-done:
+			t.Fatalf("workflow exited before creating %s: exit=%d stdout=%q stderr=%q", path, res.code, res.out, res.errOut)
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	t.Fatalf("timed out waiting for %s", path)
+}
+
+func nextDaemonThreadID(t *testing.T, peer *rpc.Conn, seen map[string]bool) string {
+	t.Helper()
+	var list rpc.ThreadListResponse
+	if err := peer.Call(t.Context(), "thread/list", rpc.ThreadListParams{}, &list); err != nil {
+		t.Fatalf("thread/list: %v", err)
+	}
+	for _, th := range list.Data {
+		if !seen[th.ID] {
+			seen[th.ID] = true
+			return th.ID
+		}
+	}
+	t.Fatalf("no new workflow thread in thread/list: %+v", list.Data)
+	return ""
+}
+
+func readDaemonTopology(t *testing.T, peer *rpc.Conn, threadID string) rpc.TopologyReadResult {
+	t.Helper()
+	var topo rpc.TopologyReadResult
+	if err := peer.Call(t.Context(), rpc.MethodTopologyRead, rpc.TopologyReadParams{ThreadID: threadID}, &topo); err != nil {
+		t.Fatalf("dalgona/topology/read(%s): %v", threadID, err)
+	}
+	return topo
+}
+
+func assertActiveWorkflowTopology(t *testing.T, topo rpc.TopologyReadResult, threadID, entry string) {
+	t.Helper()
+	if topo.Recipe != entry || topo.ActiveCount != 1 {
+		t.Fatalf("active topology header = %+v, want recipe=%q activeCount=1", topo, entry)
+	}
+	hasNode := slices.ContainsFunc(topo.Nodes, func(n rpc.TopologyNode) bool {
+		return n.ID == entry && n.Role == "workflow" && n.State == "running"
+	})
+	if !hasNode {
+		t.Fatalf("active topology missing workflow node %q: %+v", entry, topo.Nodes)
+	}
+	wantEdge := rpc.TopologyEdge{From: threadID, To: entry, Kind: "needs"}
+	if !slices.Contains(topo.Edges, wantEdge) {
+		t.Fatalf("active topology missing edge %+v: %+v", wantEdge, topo.Edges)
+	}
+	if !strings.Contains(topo.D2Source, threadID) || !strings.Contains(topo.D2Source, entry) {
+		t.Fatalf("active topology d2Source = %q, want %q and %q", topo.D2Source, threadID, entry)
 	}
 }
 
-func assertWorkflowTopologyEdge(t *testing.T, edges []orchestrate.TopologyEdge, d2 string) {
+func assertClearedWorkflowTopology(t *testing.T, topo rpc.TopologyReadResult, threadID, entry string) {
 	t.Helper()
-	if len(edges) != 1 || edges[0].From != "th-1" || edges[0].To != "flow.star" || !strings.Contains(d2, "th-1 -> flow.star") {
-		t.Fatalf("edges = %+v d2 = %q", edges, d2)
+	if topo.Recipe != "" || topo.ActiveCount != 0 {
+		t.Fatalf("cleared topology header = %+v, want empty recipe and activeCount=0", topo)
+	}
+	if slices.ContainsFunc(topo.Nodes, func(n rpc.TopologyNode) bool { return n.ID == entry }) {
+		t.Fatalf("cleared topology still contains workflow node %q: %+v", entry, topo.Nodes)
+	}
+	if len(topo.Nodes) != 1 || topo.Nodes[0].ID != threadID || len(topo.Edges) != 0 {
+		t.Fatalf("cleared topology = %+v, want root node %q only", topo, threadID)
 	}
 }

@@ -97,7 +97,7 @@ The implementation MUST retain one Go module and the shared core defined by [two
 The executable belongs at `cmd/dalgona-gui`.
 Application code belongs under `internal/dalgona/gui`.
 Its `document`, `figure`, `terminal`, and `platform` children own their named rendering or operating system decisions.
-`internal/dalgona/gui/state` owns validated keyword spans (`Span`, `Spans`, `Label`) and typed `dalgona/*` RPC client wrappers (`RPCClient`).
+`internal/dalgona/gui/state` owns validated keyword spans (`Span`, `Spans`, `Label`) and typed `dalgona/*` `Call` builders.
 There is no separate `internal/dalgona/gui/keyword` package.
 
 | Package | Required responsibility | Forbidden dependency |
