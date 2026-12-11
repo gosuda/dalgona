@@ -37,7 +37,7 @@ type bgJob struct {
 	exit     *runner.Exit
 }
 
-type jobTable struct {
+type JobTable struct {
 	mu           sync.Mutex
 	active       map[string]*bgJob
 	expired      map[string]*bgJob
@@ -45,19 +45,19 @@ type jobTable struct {
 	usedIDs      map[string]struct{}
 }
 
-func newJobTable() *jobTable {
-	return &jobTable{
+func NewJobTable() *JobTable {
+	return &JobTable{
 		active:  make(map[string]*bgJob),
 		expired: make(map[string]*bgJob),
 		usedIDs: make(map[string]struct{}),
 	}
 }
 
-func (t *Tool) ensureJobs() *jobTable {
+func (t *Tool) ensureJobs() *JobTable {
 	t.jobsMu.Lock()
 	defer t.jobsMu.Unlock()
 	if t.jobs == nil {
-		t.jobs = newJobTable()
+		t.jobs = NewJobTable()
 	}
 	return t.jobs
 }
@@ -138,7 +138,7 @@ func (t *Tool) pollBackground(ctx context.Context, args arguments) (tool.Result,
 	if err != nil {
 		return tool.Result{}, fmt.Errorf("exec: poll %s: %w", id, err)
 	}
-	result, shouldRemove := finishPoll(job, out)
+	result, shouldRemove := finishPoll(job, offset, out)
 	if shouldRemove {
 		table.remove(id)
 	}
@@ -154,21 +154,29 @@ func beginPoll(job *bgJob, lease time.Duration) (runner.Runner, string, int64) {
 	return job.run, job.id, job.offset
 }
 
-func finishPoll(job *bgJob, out runner.Output) (tool.Result, bool) {
+func finishPoll(job *bgJob, readOffset int64, out runner.Output) (tool.Result, bool) {
 	job.mu.Lock()
 	defer job.mu.Unlock()
-	job.offset = max(out.Next, job.offset+int64(len(out.Data)))
-	if out.Exit != nil {
-		job.exit = out.Exit
+	next := max(out.Next, readOffset+int64(len(out.Data)))
+	more := len(out.Data) == runner.MaxProcessPageBytes && next > readOffset
+	job.offset = max(job.offset, next)
+	applyPollTransition(job, out.Exit, more)
+	return formatPollResult(job, out.Data), job.done && !more
+}
+
+func applyPollTransition(job *bgJob, exit *runner.Exit, more bool) {
+	if exit != nil && !more {
+		job.exit = exit
 		job.done = true
 		if job.timer != nil {
 			job.timer.Stop()
 		}
-	} else if !job.expired && !job.stopped && job.timer != nil {
+		return
+	}
+	if !job.expired && !job.stopped && job.timer != nil {
 		job.deadline = time.Now().Add(job.lease)
 		job.timer.Reset(job.lease)
 	}
-	return formatPollResult(job, out.Data), job.done
 }
 
 func (t *Tool) stopBackground(ctx context.Context, jobID string) (tool.Result, error) {
@@ -215,7 +223,7 @@ func (t *Tool) listBackground() tool.Result {
 	return tool.Result{Output: []byte(strings.Join(lines, "\n")), OK: true}
 }
 
-func (j *jobTable) reserve(id string, job *bgJob) error {
+func (j *JobTable) reserve(id string, job *bgJob) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if _, used := j.usedIDs[id]; used {
@@ -229,14 +237,14 @@ func (j *jobTable) reserve(id string, job *bgJob) error {
 	return nil
 }
 
-func (j *jobTable) releaseFailed(id string) {
+func (j *JobTable) releaseFailed(id string) {
 	j.mu.Lock()
 	delete(j.active, id)
 	delete(j.usedIDs, id)
 	j.mu.Unlock()
 }
 
-func (j *jobTable) markExpired(id string, job *bgJob) {
+func (j *JobTable) markExpired(id string, job *bgJob) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if _, ok := j.active[id]; !ok {
@@ -252,7 +260,7 @@ func (j *jobTable) markExpired(id string, job *bgJob) {
 	}
 }
 
-func (j *jobTable) lookup(id string) (*bgJob, bool) {
+func (j *JobTable) lookup(id string) (*bgJob, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if job, ok := j.active[id]; ok {
@@ -262,7 +270,7 @@ func (j *jobTable) lookup(id string) (*bgJob, bool) {
 	return job, ok
 }
 
-func (j *jobTable) take(id string) (*bgJob, bool) {
+func (j *JobTable) take(id string) (*bgJob, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if job, ok := j.active[id]; ok {
@@ -274,14 +282,14 @@ func (j *jobTable) take(id string) (*bgJob, bool) {
 	return job, ok
 }
 
-func (j *jobTable) remove(id string) {
+func (j *JobTable) remove(id string) {
 	j.mu.Lock()
 	delete(j.active, id)
 	delete(j.expired, id)
 	j.mu.Unlock()
 }
 
-func (j *jobTable) allLocked() []*bgJob {
+func (j *JobTable) allLocked() []*bgJob {
 	list := make([]*bgJob, 0, len(j.active)+len(j.expired))
 	for _, job := range j.active {
 		list = append(list, job)
@@ -292,7 +300,7 @@ func (j *jobTable) allLocked() []*bgJob {
 	return list
 }
 
-func (j *jobTable) snapshotSorted() []*bgJob {
+func (j *JobTable) snapshotSorted() []*bgJob {
 	j.mu.Lock()
 	list := j.allLocked()
 	j.mu.Unlock()
@@ -300,7 +308,7 @@ func (j *jobTable) snapshotSorted() []*bgJob {
 	return list
 }
 
-func (j *jobTable) drainAll() []*bgJob {
+func (j *JobTable) drainAll() []*bgJob {
 	j.mu.Lock()
 	list := j.allLocked()
 	clear(j.active)

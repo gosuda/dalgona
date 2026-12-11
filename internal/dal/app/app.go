@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
+	"weak"
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
@@ -195,14 +197,45 @@ func loadBatteries(ctx context.Context, opts Options, base Base) (Batteries, err
 	return extra, nil
 }
 
+type threadExecJobs struct {
+	mu     sync.Mutex
+	tables map[weak.Pointer[agent.Thread]]*exec.JobTable
+}
+
+func newThreadExecJobs() *threadExecJobs {
+	return &threadExecJobs{tables: make(map[weak.Pointer[agent.Thread]]*exec.JobTable)}
+}
+
+func (j *threadExecJobs) forContext(ctx context.Context) *exec.JobTable {
+	thread, ok := agent.ThreadFromContext(ctx)
+	if !ok || thread == nil {
+		return exec.NewJobTable()
+	}
+	wp := weak.Make(thread)
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if table, exists := j.tables[wp]; exists {
+		return table
+	}
+	table := exec.NewJobTable()
+	j.tables[wp] = table
+	runtime.AddCleanup(thread, func(key weak.Pointer[agent.Thread]) {
+		j.mu.Lock()
+		delete(j.tables, key)
+		j.mu.Unlock()
+	}, wp)
+	return table
+}
+
 func toolSet(cfg config.Config, extra func(ctx context.Context, cwd string) []tool.Tool, opts ...patch.Option) agent.ToolSet {
+	execJobs := newThreadExecJobs()
 	return func(ctx context.Context, modelID, cwd string) ([]tool.Tool, error) {
 		patchOpts := make([]patch.Option, 0, len(opts)+1)
 		patchOpts = append(patchOpts, patch.WithThreadModel(modelID))
 		patchOpts = append(patchOpts, opts...)
 		tools := []tool.Tool{
 			read.New(), search.New(), patch.New(cfg.EditStyle.EditStyle(modelID), patchOpts...), rewrite.New(),
-			exec.New(), todo.New(), webfetch.New(),
+			exec.NewWithJobs(execJobs.forContext(ctx)), todo.New(), webfetch.New(),
 		}
 		return append(tools, extra(ctx, cwd)...), nil
 	}

@@ -22,6 +22,7 @@ import (
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -689,5 +690,112 @@ func TestNewHostForwardsGateCommand(t *testing.T) {
 	}
 	if thread.GateCommand() != "go test ./..." {
 		t.Fatalf("thread.GateCommand() = %q, want %q", thread.GateCommand(), "go test ./...")
+	}
+}
+
+func TestBackgroundJobSurvivesModelSwitchOnSameThread(t *testing.T) {
+	clearProviderKeys(t)
+	srv := newModelSwitchExecServer(t)
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("DAL_HOME", home)
+	body := `
+tool_mode = "normal"
+
+[providers.primary]
+wire = "openai-responses"
+base_url = "` + srv.URL + `"
+`
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host, closeHost, err := NewHost(t.Context(), Options{Product: config.ProductDal, Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closeHost() })
+	_ = host.Auth().AddSlot("primary", auth.Credential{Type: "api_key", Key: "sk-switch"})
+
+	thread, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: cwd, Model: "primary/model-a", Approval: config.ApprovalYolo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := thread.Subscribe()
+	defer thread.Unsubscribe(updates)
+
+	if submitErr := thread.Submit(t.Context(), agent.Input{Text: "start job", Model: "primary/model-a"}); submitErr != nil {
+		t.Fatal(submitErr)
+	}
+	awaitTurnCompleted(t, updates)
+	if submitErr := thread.Submit(t.Context(), agent.Input{Text: "poll job on model b", Model: "primary/model-b"}); submitErr != nil {
+		t.Fatal(submitErr)
+	}
+	awaitTurnCompleted(t, updates)
+
+	records, _, err := thread.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertModelSwitchJobRecords(t, records)
+}
+
+func newModelSwitchExecServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	var step atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"model-a"},{"id":"model-b"}]}`)
+		case "/responses":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, modelSwitchReply(step.Add(1)))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func modelSwitchReply(n int32) string {
+	switch n {
+	case 1:
+		return execCallSSE("call-start", `{"command":"echo switch-marker; sleep 60","background":true,"job_id":"job-switch","lease_ms":60000}`)
+	case 2:
+		return textSSE("started")
+	case 3:
+		return execCallSSE("call-poll", `{"action":"poll","job_id":"job-switch"}`)
+	case 4:
+		return execCallSSE("call-stop", `{"action":"stop","job_id":"job-switch"}`)
+	default:
+		return textSSE("stopped")
+	}
+}
+
+func execCallSSE(callID, args string) string {
+	quotedArgs, _ := json.Marshal(args)
+	return "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"" + callID + "\",\"name\":\"exec\"}}\n\n" +
+		"data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"" + callID + "\",\"name\":\"exec\",\"arguments\":" + string(quotedArgs) + "}}\n\n" +
+		"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+}
+
+func textSSE(text string) string {
+	return "data: {\"type\":\"response.output_text.delta\",\"delta\":\"" + text + "\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n"
+}
+
+func assertModelSwitchJobRecords(t *testing.T, records []event.Seqd) {
+	t.Helper()
+	outputs := map[string]event.ToolCompleted{}
+	for _, rec := range records {
+		if done, ok := rec.Event.(event.ToolCompleted); ok {
+			outputs[done.CallID] = done
+		}
+	}
+	poll := outputs["call-poll"]
+	if !poll.OK || !strings.Contains(poll.Output, "job_id=job-switch") {
+		t.Fatalf("poll after model switch = %+v, want OK with job_id=job-switch", poll)
+	}
+	stop := outputs["call-stop"]
+	if !stop.OK || !strings.Contains(stop.Output, "status=stopped") {
+		t.Fatalf("stop after model switch = %+v, want OK with status=stopped", stop)
 	}
 }

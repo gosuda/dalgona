@@ -1,8 +1,11 @@
 package exec
 
 import (
+	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"fmt"
+	"io/fs"
 	"strings"
 	"sync"
 	"testing"
@@ -168,5 +171,121 @@ func TestExecForegroundIgnoresJobIDAndExpiredReleasesActiveSlot(t *testing.T) {
 	polled := mustExecCall(t, et, env, "poll-short", `{"action":"poll","job_id":"short-bg"}`)
 	if !strings.Contains(string(polled.Output), "status=expired") {
 		t.Fatalf("polled expired = %q, want status=expired", polled.Output)
+	}
+}
+
+type pagedExitedRunner struct {
+	mu      sync.Mutex
+	outputs map[string][]byte
+	exits   map[string]*runner.Exit
+}
+
+func newPagedExitedRunner() *pagedExitedRunner {
+	return &pagedExitedRunner{
+		outputs: make(map[string][]byte),
+		exits:   make(map[string]*runner.Exit),
+	}
+}
+
+func (r *pagedExitedRunner) Start(_ context.Context, _ runner.ProcessSpec) error { return nil }
+
+func (r *pagedExitedRunner) Read(ctx context.Context, id string, offset int64) (runner.Output, error) {
+	return r.ReadPage(ctx, id, offset, runner.MaxProcessPageBytes)
+}
+
+func (r *pagedExitedRunner) ReadPage(_ context.Context, id string, offset, limit int64) (runner.Output, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	data := r.outputs[id]
+	if offset >= int64(len(data)) {
+		return runner.Output{Next: int64(len(data)), Exit: r.exits[id]}, nil
+	}
+	end := min(offset+limit, int64(len(data)))
+	chunk := bytes.Clone(data[offset:end])
+	return runner.Output{Data: chunk, Next: end, Exit: r.exits[id]}, nil
+}
+
+func (r *pagedExitedRunner) Signal(_ context.Context, _ string, _ runner.Signal) error { return nil }
+
+func (r *pagedExitedRunner) ReadFile(_ context.Context, _ string) ([]byte, error) {
+	return nil, fs.ErrNotExist
+}
+
+func (r *pagedExitedRunner) WriteFile(_ context.Context, _ string, _ []byte, _ fs.FileMode) error {
+	return nil
+}
+
+func (r *pagedExitedRunner) Stat(_ context.Context, _ string) (runner.FileInfo, error) {
+	return runner.FileInfo{}, fs.ErrNotExist
+}
+
+func (r *pagedExitedRunner) ReadDir(_ context.Context, _ string) ([]runner.FileInfo, error) {
+	return nil, nil
+}
+func (r *pagedExitedRunner) Remove(_ context.Context, _ string) error { return nil }
+func (r *pagedExitedRunner) Close() error                             { return nil }
+
+func TestExecBackgroundExitedJobDrainsMultiplePagesBeforeRemoval(t *testing.T) {
+	fake := newPagedExitedRunner()
+	page := int(runner.MaxProcessPageBytes)
+	payload := append(bytes.Repeat([]byte("A"), page), bytes.Repeat([]byte("B"), page)...)
+	payload = append(payload, []byte("TAIL-MARKER-12345")...)
+	fake.outputs["multi"] = payload
+	fake.exits["multi"] = &runner.Exit{Code: 7}
+	fake.outputs["exact"] = bytes.Repeat([]byte("E"), page)
+	fake.exits["exact"] = &runner.Exit{Code: 0}
+
+	et := New()
+	t.Cleanup(func() { _ = et.Close() })
+	env := tool.Env{Runner: fake, Cwd: t.TempDir(), Sandbox: runner.Sandbox{Mode: runner.SandboxOff}}
+
+	assertMultiPageDrain(t, et, env, multiPageExpect{jobID: "multi", want: payload, exitCode: 7})
+	assertExactBoundaryDrain(t, et, env, "exact", page)
+}
+
+type multiPageExpect struct {
+	jobID    string
+	want     []byte
+	exitCode int
+}
+
+func assertMultiPageDrain(t *testing.T, et *Tool, env tool.Env, exp multiPageExpect) {
+	t.Helper()
+	_ = mustExecCall(t, et, env, exp.jobID, `{"command":"gen","background":true,"job_id":"`+exp.jobID+`","lease_ms":5000}`)
+	var collected bytes.Buffer
+	var last tool.Result
+	for i := range 3 {
+		last = mustExecCall(t, et, env, fmt.Sprintf("p-%d", i), `{"action":"poll","job_id":"`+exp.jobID+`"}`)
+		header, body, _ := strings.Cut(string(last.Output), "\n")
+		collected.WriteString(body)
+		if i < 2 && strings.Contains(header, "status=exited") {
+			t.Fatalf("page %d reported exited before draining remaining bytes: %q", i, header)
+		}
+	}
+	if !bytes.Equal(collected.Bytes(), exp.want) {
+		t.Fatalf("drained %d bytes, want %d", collected.Len(), len(exp.want))
+	}
+	if last.ExitCode == nil || *last.ExitCode != exp.exitCode || last.OK {
+		t.Fatalf("final page result = %+v, want exit_code=%d OK=false", last, exp.exitCode)
+	}
+	if _, err := et.Run(t.Context(), tool.Call{ID: "after", Args: jsontext.Value(`{"action":"poll","job_id":"` + exp.jobID + `"}`)}, env); err == nil {
+		t.Fatal("poll after full drain succeeded, want unknown background job error")
+	}
+}
+
+func assertExactBoundaryDrain(t *testing.T, et *Tool, env tool.Env, jobID string, page int) {
+	t.Helper()
+	_ = mustExecCall(t, et, env, jobID, `{"command":"gen-exact","background":true,"job_id":"`+jobID+`","lease_ms":5000}`)
+	first := mustExecCall(t, et, env, "e-1", `{"action":"poll","job_id":"`+jobID+`"}`)
+	_, body, _ := strings.Cut(string(first.Output), "\n")
+	if len(body) != page {
+		t.Fatalf("exact page 1 len = %d, want %d", len(body), page)
+	}
+	second := mustExecCall(t, et, env, "e-2", `{"action":"poll","job_id":"`+jobID+`"}`)
+	if !strings.Contains(string(second.Output), "status=exited exit_code=0") || !second.OK {
+		t.Fatalf("exact page 2 = %+v, want status=exited exit_code=0 OK=true", second)
+	}
+	if _, err := et.Run(t.Context(), tool.Call{ID: "e-3", Args: jsontext.Value(`{"action":"poll","job_id":"` + jobID + `"}`)}, env); err == nil {
+		t.Fatal("poll after exact-boundary drain succeeded, want unknown background job error")
 	}
 }
