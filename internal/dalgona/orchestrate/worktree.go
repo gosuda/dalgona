@@ -23,12 +23,44 @@ var (
 
 const worktreeCleanupTimeout = 10 * time.Second
 
+func HardenedGitEnv(base, extraEnv []string, extraConfig ...[2]string) []string {
+	if base == nil {
+		base = os.Environ()
+	}
+	settings := make([][2]string, 0, 3+len(extraConfig))
+	settings = append(settings,
+		[2]string{"credential.helper", ""},
+		[2]string{"core.hooksPath", os.DevNull},
+		[2]string{"commit.gpgSign", "false"},
+	)
+	settings = append(settings, extraConfig...)
+
+	env := make([]string, 0, len(base)+len(extraEnv)+4+2*len(settings))
+	for _, entry := range base {
+		if !strings.HasPrefix(entry, "GIT_") {
+			env = append(env, entry)
+		}
+	}
+	env = append(env,
+		"GIT_TERMINAL_PROMPT=0",
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_CONFIG_COUNT="+strconv.Itoa(len(settings)),
+	)
+	for i, setting := range settings {
+		index := strconv.Itoa(i)
+		env = append(env,
+			"GIT_CONFIG_KEY_"+index+"="+setting[0],
+			"GIT_CONFIG_VALUE_"+index+"="+setting[1],
+		)
+	}
+	return append(env, extraEnv...)
+}
+
 func gitRun(ctx context.Context, dir string, extraEnv []string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
-	if len(extraEnv) > 0 {
-		cmd.Env = append(os.Environ(), extraEnv...)
-	}
+	cmd.Env = HardenedGitEnv(os.Environ(), extraEnv)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

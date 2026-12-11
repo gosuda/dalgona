@@ -83,3 +83,79 @@ func TestApplyPatchAtomicModifiesForceAddedIgnoredFile(t *testing.T) {
 		t.Fatalf("tracked.secret = %q, want %q", string(data), "patched-secret\n")
 	}
 }
+
+func envMap(entries []string) map[string]string {
+	out := make(map[string]string, len(entries))
+	for _, entry := range entries {
+		k, v, ok := strings.Cut(entry, "=")
+		if ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func TestHardenedGitEnvSanitizesAndAppendsConfig(t *testing.T) {
+	t.Parallel()
+	base := []string{
+		"PATH=/usr/bin",
+		"HOME=/tmp/home",
+		"GIT_DIR=/evil/git",
+		"GIT_WORK_TREE=/evil/wt",
+		"GIT_INDEX_FILE=/evil/idx",
+		"GIT_CONFIG_GLOBAL=/evil/cfg",
+		"GIT_CONFIG_PARAMETERS='core.hooksPath=/evil'",
+		"GIT_SSH_COMMAND=evil-ssh",
+	}
+	extraEnv := []string{"GIT_INDEX_FILE=/tmp/snap.index", "GIT_AUTHOR_NAME=dalgona"}
+	extraCfg := [2]string{"http.https://example.invalid.extraHeader", "Authorization: Basic abc"}
+	got := envMap(HardenedGitEnv(base, extraEnv, extraCfg))
+
+	for _, stripped := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_PARAMETERS", "GIT_SSH_COMMAND"} {
+		if _, ok := got[stripped]; ok {
+			t.Fatalf("HardenedGitEnv leaked %s=%q", stripped, got[stripped])
+		}
+	}
+	want := map[string]string{
+		"PATH":                "/usr/bin",
+		"HOME":                "/tmp/home",
+		"GIT_TERMINAL_PROMPT": "0",
+		"GIT_CONFIG_NOSYSTEM": "1",
+		"GIT_CONFIG_GLOBAL":   os.DevNull,
+		"GIT_CONFIG_COUNT":    "4",
+		"GIT_CONFIG_KEY_0":    "credential.helper",
+		"GIT_CONFIG_VALUE_0":  "",
+		"GIT_CONFIG_KEY_1":    "core.hooksPath",
+		"GIT_CONFIG_VALUE_1":  os.DevNull,
+		"GIT_CONFIG_KEY_2":    "commit.gpgSign",
+		"GIT_CONFIG_VALUE_2":  "false",
+		"GIT_CONFIG_KEY_3":    extraCfg[0],
+		"GIT_CONFIG_VALUE_3":  extraCfg[1],
+		"GIT_INDEX_FILE":      "/tmp/snap.index",
+		"GIT_AUTHOR_NAME":     "dalgona",
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("HardenedGitEnv[%s] = %q, want %q", k, got[k], v)
+		}
+	}
+}
+
+func TestWorktreeGitRunDisablesRepoHooks(t *testing.T) {
+	t.Parallel()
+	dir := initIgnoredTrackedRepo(t)
+	marker := filepath.Join(t.TempDir(), "hook-ran")
+	hookPath := filepath.Join(dir, ".git", "hooks", "post-checkout")
+	script := "#!/bin/sh\necho ran > " + marker + "\n"
+	if err := os.WriteFile(hookPath, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	wtDir := filepath.Join(t.TempDir(), "wt")
+	if err := createWorktree(t.Context(), dir, wtDir, "HEAD"); err != nil {
+		t.Fatalf("createWorktree: %v", err)
+	}
+	t.Cleanup(func() { removeWorktree(dir, wtDir) })
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("post-checkout hook executed despite HardenedGitEnv")
+	}
+}
