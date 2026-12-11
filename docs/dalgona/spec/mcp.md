@@ -119,7 +119,10 @@ A health probe MUST NOT start a network request for an OAuth server that lacks a
 `dalgona/mcp/toggle` disables or enables a user server stored in `settings.toml`.
 Disabling stores the server specification in `<home>/mcp-disabled.json` with mode `0600`, removes it from `settings.toml`, and reloads user MCP servers.
 Enabling restores the saved specification to `settings.toml`, removes it from `<home>/mcp-disabled.json`, and reloads user MCP servers.
+If `<home>/mcp-disabled.json` cleanup fails during enable, the daemon MUST roll back `settings.toml` and return `unavailable`.
+A concurrent `settings.toml` edit during toggle MUST return `stale_revision` (`-32012`) with `currentRevision`.
+Toggle MUST propagate reload failures and return the actual post-reload `runtimeStatus`.
 Servers defined only in `config.toml` MUST return an invalid-parameter error instead of modifying `config.toml`.
 
-`dalgona/mcp/reconnect` restarts one named user server or all user servers in `settings.toml` and returns refreshed health rows.
-Servers defined outside `settings.toml` report their name in `restartRequired`.
+`dalgona/mcp/reconnect` reconnects one named user server or all user servers in memory without modifying `settings.toml` and returns refreshed health rows.
+Non-user servers report their name in `restartRequired`.

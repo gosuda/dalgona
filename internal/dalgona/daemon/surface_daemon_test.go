@@ -27,9 +27,22 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
+type fakeLSPState struct {
+	writer    io.Writer
+	openedURI string
+	docText   string
+	logPath   string
+	echoMode  bool
+}
+
 func runFakeLSPServer() {
 	reader := bufio.NewReader(os.Stdin)
-	state := &fakeLSPState{writer: os.Stdout}
+	state := &fakeLSPState{
+		writer:   os.Stdout,
+		logPath:  os.Getenv("DALGONA_TEST_FAKE_LSP_LOG"),
+		echoMode: os.Getenv("DALGONA_TEST_FAKE_LSP_ECHO") == "1",
+	}
+	state.logEvent(fmt.Sprintf("start:%d", os.Getpid()))
 	for {
 		frame, err := readLSPFrame(reader)
 		if err != nil {
@@ -45,9 +58,16 @@ func runFakeLSPServer() {
 	}
 }
 
-type fakeLSPState struct {
-	writer    io.Writer
-	openedURI string
+func (f *fakeLSPState) logEvent(line string) {
+	if f.logPath == "" {
+		return
+	}
+	file, err := os.OpenFile(f.logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	_, _ = fmt.Fprintln(file, line)
+	_ = file.Close()
 }
 
 func (f *fakeLSPState) send(payload any) {
@@ -61,11 +81,32 @@ func (f *fakeLSPState) send(payload any) {
 func (f *fakeLSPState) handle(msg lspMessage) bool {
 	switch msg.Method {
 	case "initialize":
+		f.logEvent("initialize")
 		f.send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"capabilities": map[string]any{"hoverProvider": true}}})
 	case "textDocument/didOpen":
 		f.handleDidOpen(msg.Params)
+	case "textDocument/didChange":
+		f.handleDidChange(msg.Params)
+	case "shutdown":
+		f.logEvent("shutdown")
+		f.send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": nil})
+	case "exit":
+		f.logEvent("exit")
+		return false
+	default:
+		f.handleQuery(msg)
+	}
+	return true
+}
+
+func (f *fakeLSPState) handleQuery(msg lspMessage) {
+	switch msg.Method {
 	case "textDocument/hover":
-		f.send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"contents": map[string]any{"kind": "markdown", "value": "func Helper() int"}}})
+		hover := "func Helper() int"
+		if f.echoMode {
+			hover = fmt.Sprintf("pid=%d text=%s", os.Getpid(), strings.TrimSpace(f.docText))
+		}
+		f.send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"contents": map[string]any{"kind": "markdown", "value": hover}}})
 	case "textDocument/definition":
 		f.send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"uri": f.openedURI, "range": map[string]any{"start": map[string]int{"line": 0, "character": 5}}}})
 	case "textDocument/references":
@@ -81,22 +122,21 @@ func (f *fakeLSPState) handle(msg lspMessage) bool {
 				},
 			},
 		})
-	case "shutdown":
-		f.send(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": nil})
-	case "exit":
-		return false
 	}
-	return true
 }
 
 func (f *fakeLSPState) handleDidOpen(params jsontext.Value) {
 	var open struct {
 		TextDocument struct {
-			URI string `json:"uri"`
+			URI     string `json:"uri"`
+			Version int    `json:"version"`
+			Text    string `json:"text"`
 		} `json:"textDocument"`
 	}
 	_ = json.Unmarshal(params, &open)
 	f.openedURI = open.TextDocument.URI
+	f.docText = open.TextDocument.Text
+	f.logEvent(fmt.Sprintf("didOpen:%d:%s", open.TextDocument.Version, strings.TrimSpace(open.TextDocument.Text)))
 	f.send(map[string]any{
 		"jsonrpc": "2.0",
 		"method":  "textDocument/publishDiagnostics",
@@ -107,6 +147,24 @@ func (f *fakeLSPState) handleDidOpen(params jsontext.Value) {
 			},
 		},
 	})
+}
+
+func (f *fakeLSPState) handleDidChange(params jsontext.Value) {
+	var change struct {
+		TextDocument struct {
+			URI     string `json:"uri"`
+			Version int    `json:"version"`
+		} `json:"textDocument"`
+		ContentChanges []struct {
+			Text string `json:"text"`
+		} `json:"contentChanges"`
+	}
+	_ = json.Unmarshal(params, &change)
+	f.openedURI = change.TextDocument.URI
+	if len(change.ContentChanges) > 0 {
+		f.docText = change.ContentChanges[len(change.ContentChanges)-1].Text
+	}
+	f.logEvent(fmt.Sprintf("didChange:%d:%s", change.TextDocument.Version, strings.TrimSpace(f.docText)))
 }
 
 type daemonSurfaceRig struct {

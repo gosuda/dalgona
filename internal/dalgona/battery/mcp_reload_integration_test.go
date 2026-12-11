@@ -3,9 +3,14 @@ package battery_test
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
+	json "encoding/json/v2"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,5 +125,198 @@ func submitAndReadModelRequest(t *testing.T, thread *agent.Thread, requests <-ch
 		case <-ctx.Done():
 			t.Fatal("turn did not complete", ctx.Err())
 		}
+	}
+}
+
+func TestBatteryReconnectUserMCPRecoversFailedAndLiveServers(t *testing.T) {
+	var failInit atomic.Bool
+	var initHits atomic.Int32
+	failInit.Store(true)
+	srv := newFlakyMCPHTTPServer(t, &failInit, &initHits)
+	home, _ := trustEnv(t, "")
+	if err := config.WriteSettings(home, config.SettingEdit{
+		Key:   "mcp_servers.flaky",
+		Value: map[string]any{"url": srv.URL},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := &battery.Daemon{}
+	cwd := t.TempDir()
+	cfg, err := config.LoadWithHome(config.ProductDalgona, home, cwd, config.Flags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, closeHost, err := app.NewHost(t.Context(), app.Options{Product: config.ProductDalgona, Config: &cfg, Batteries: d.Load})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closeHost() })
+
+	waitForMCPServerStatus(t, host, cwd, "flaky", "failed")
+	failInit.Store(false)
+	reconnected, err := d.ReconnectUserMCP(t.Context(), []string{"flaky"})
+	if err != nil || !slices.Equal(reconnected, []string{"flaky"}) {
+		t.Fatalf("first ReconnectUserMCP = %v, %v; want [flaky], nil", reconnected, err)
+	}
+	waitForMCPServerStatus(t, host, cwd, "flaky", "connected")
+
+	beforeLive := initHits.Load()
+	reconnected, err = d.ReconnectUserMCP(t.Context(), []string{"flaky"})
+	if err != nil || !slices.Equal(reconnected, []string{"flaky"}) {
+		t.Fatalf("second ReconnectUserMCP = %v, %v; want [flaky], nil", reconnected, err)
+	}
+	if initHits.Load() <= beforeLive {
+		t.Fatalf("live reconnect initHits = %d, want > %d", initHits.Load(), beforeLive)
+	}
+}
+
+func newFlakyMCPHTTPServer(t *testing.T, failInit *atomic.Bool, initHits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var req struct {
+			ID     jsontext.Value `json:"id"`
+			Method string         `json:"method"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		if req.Method == "notifications/initialized" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if req.Method == "initialize" && failInit.Load() {
+			http.Error(w, "server unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch req.Method {
+		case "initialize":
+			initHits.Add(1)
+			w.Header().Set("Mcp-Session-Id", "sess-flaky")
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,"result":{"protocolVersion":"2025-11-25","capabilities":{}}}`))
+		case "tools/list":
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,"result":{"tools":[]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(req.ID) + `,"error":{"code":-32601,"message":"Method not found"}}`))
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func waitForMCPServerStatus(t *testing.T, host *agent.Host, cwd, name, want string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		for _, st := range host.MCPStatus(t.Context(), cwd) {
+			if st.Name == name && st.Status == want {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("MCP status for %q did not reach %q (got %+v)", name, want, host.MCPStatus(t.Context(), cwd))
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}
+
+func TestBatteryReconnectUserMCPConcurrentWithReloadRace(t *testing.T) {
+	var holdInit atomic.Bool
+	srv := newBlockingMCPHTTPServer(t, &holdInit)
+	home, _ := trustEnv(t, "")
+	if err := config.WriteSettings(home, config.SettingEdit{
+		Key:   "mcp_servers.flaky",
+		Value: map[string]any{"url": srv.URL},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	d := &battery.Daemon{}
+	cwd := t.TempDir()
+	cfg, err := config.LoadWithHome(config.ProductDalgona, home, cwd, config.Flags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, closeHost, err := app.NewHost(t.Context(), app.Options{Product: config.ProductDalgona, Config: &cfg, Batteries: d.Load})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closeHost() })
+	waitForMCPServerStatus(t, host, cwd, "flaky", "connected")
+
+	holdInit.Store(true)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 5 {
+				ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+				_, _ = d.ReconnectUserMCP(ctx, []string{"flaky"})
+				cancel()
+			}
+		}()
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for range 5 {
+			_, _ = d.ReloadUserMCP()
+			time.Sleep(5 * time.Millisecond)
+		}
+	}()
+	wg.Wait()
+}
+
+func newBlockingMCPHTTPServer(t *testing.T, holdInit *atomic.Bool) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		raw, _ := io.ReadAll(r.Body)
+		var req struct {
+			ID     jsontext.Value `json:"id"`
+			Method string         `json:"method"`
+		}
+		_ = json.Unmarshal(raw, &req)
+		if req.Method == "notifications/initialized" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		if req.Method == "initialize" && !waitBlockingInit(r.Context(), holdInit.Load()) {
+			return
+		}
+		writeTestMCPResponse(w, req.Method, req.ID)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func waitBlockingInit(ctx context.Context, hold bool) bool {
+	if !hold {
+		return true
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(15 * time.Millisecond):
+		return true
+	}
+}
+
+func writeTestMCPResponse(w http.ResponseWriter, method string, id jsontext.Value) {
+	w.Header().Set("Content-Type", "application/json")
+	switch method {
+	case "initialize":
+		w.Header().Set("Mcp-Session-Id", "sess-race")
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(id) + `,"result":{"protocolVersion":"2025-11-25","capabilities":{}}}`))
+	case "tools/list":
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(id) + `,"result":{"tools":[]}}`))
+	default:
+		_, _ = w.Write([]byte(`{"jsonrpc":"2.0","id":` + string(id) + `,"error":{"code":-32601,"message":"Method not found"}}`))
 	}
 }

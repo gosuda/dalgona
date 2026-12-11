@@ -31,6 +31,7 @@ type Native struct {
 	mcpConfig      *mcpConfigService
 	reporting      map[string]rpcserver.Extension
 	topology       *topologyTracker
+	lsp            *lspPool
 	quotasOnce     sync.Once
 	quotas         *auth.QuotaFetcher
 }
@@ -40,17 +41,27 @@ func NewNative(opts NativeOptions) *Native {
 	if batteries == nil {
 		batteries = &battery.Daemon{}
 	}
+	lsp := newLSPPool(defaultLSPIdleTTL, defaultMaxLSPSessions)
+	batteries.OnClose(lsp.close)
 	return &Native{
 		home:           opts.Home,
 		homeOverridden: opts.HomeOverridden,
 		log:            opts.Logger,
 		batteries:      batteries,
 		remotes:        remoteExtensions(batteries),
-		logins:         newAuthService(opts.LoopbackAuth, opts.HomeOverridden, opts.Logger),
+		logins:         newAuthService(opts.Home, opts.LoopbackAuth, opts.HomeOverridden, opts.Logger),
 		mcpConfig:      newMCPConfigService(batteries),
 		reporting:      reportingOperations(batteries.ReloadReporter),
 		topology:       newTopologyTracker(),
+		lsp:            lsp,
 	}
+}
+
+func (n *Native) Close() error {
+	if n.lsp == nil {
+		return nil
+	}
+	return n.lsp.close()
 }
 
 func (n *Native) RecordTopology(threadID string, snap orchestrate.TopologySnapshot) {
@@ -114,7 +125,7 @@ func (n *Native) registerHooks(host *agent.Host, opts *rpcserver.ServeOptions) {
 		opts.BugSubmit = bugBundleSubmitter(n.home, n.homeOverridden)
 	}
 	if opts.LSPQuery == nil {
-		opts.LSPQuery = lspQueryHook(host)
+		opts.LSPQuery = n.lsp.queryHook(host)
 	}
 	if opts.OnThreadStarted == nil {
 		opts.OnThreadStarted = n.onThreadStarted

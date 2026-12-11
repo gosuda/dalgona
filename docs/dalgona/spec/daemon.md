@@ -82,6 +82,8 @@ Daltoki starts through this seam. Its battery callback runs post-`Recover` and s
 `internal/dalgona/daemon` owns the native management RPC handlers for authentication targets, MCP configuration, remote operations, diagnostics, failure reporting, mail, and Daltoki.
 
 `daemon.NewNative` constructs the shared handler state once per daemon process. `(*daemon.Native).Register` wires those handlers onto each connection's `rpcserver.ServeOptions`.
+The native authentication catalog MUST load configuration from the configured native or host home rather than global environment defaults.
+Pooled LSP sessions owned by `daemon.Native` MUST close cleanly when the daemon host closes.
 
 `cmd/dalgona` keeps CLI dispatch, daemon startup composition, identity and retire endpoints, workflow execution, and terminal host setup.
 
