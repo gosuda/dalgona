@@ -49,7 +49,6 @@ We build `dal` and `dalgona` to handle repositories of that rigor across multi-d
 
 ## What we refuse to build
 
-- **No spoofing:** Provider adapters use documented OAuth, device-code, token-minting, and API-key flows only. We never forge client identities or tool attestations.
 - **No silent mid-stream switches:** Multi-account and cross-model fallback runs strictly before the first stream delta emits, never after partial text or tool calls enter a turn.
 - **No repaint churn:** Finished terminal rows stay immutable, dock height stays fixed, and idle frame rate stays `0` across TUI, Web, and Native Gio.
 - **No lossy memory walls:** Deterministic facts live in append-only journals and content-addressed blobs, not inside recursive LLM summaries that forget file paths after 20 edits.

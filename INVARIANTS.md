@@ -28,15 +28,7 @@ This document defines the mandatory engineering invariants for `dal` and `dalgon
 - **Scope:** `internal/dal/auth/**`, `internal/dal/agent/**`, `internal/dal/runner/**`, and all user-facing docs.
 - **Enforcement:** Secret-masking tests ([secret-masking.md](docs/dal/decisions/secret-masking.md)), sandbox boundary decision ([minimal-harness-sandbox.md](docs/dal/decisions/minimal-harness-sandbox.md)), and review checks.
 
-## Provider honesty and two-tier fallback
-
-### Zero spoofing
-
-- **Invariant:** All OAuth, device-code, token-minting, and API-key provider adapters MUST use documented flows only. Adapters MUST perform `0` client-identity spoofing and `0` tool-attestation spoofing.
-- **Scope:** `internal/dal/auth/**`, `dal/model/**`, `internal/dal/model/**`, and declarative `[[providers]]` endpoints.
-- **Enforcement:** [providers.md](docs/dal/spec/providers.md), [oauth.md](docs/dal/spec/oauth.md), and negative-control HTTP wire inspection tests.
-
-### Lock-safe multi-slot pool and pre-delta fallback
+## Credential pool and pre-delta fallback
 
 - **Invariant:** Multi-slot credential reads and refreshes MUST hold `auth.lock` (`LockHome`), run `adoptExternalChanges` before slot selection, recheck token freshness under lock to avoid double-burning single-use refresh tokens, and write `auth.json` atomically with `0600` permissions. Two-tier fallback MUST execute strictly before the first text or tool-call delta emits. Tier 1 rotates same-model provider slots and alternate hosting providers. Tier 2 runs the assigned cross-model chain with effort re-clamping and wire projection. Once any stream delta emits, the runtime MUST NOT switch credentials or models mid-turn.
 - **Scope:** `internal/dal/auth/**`, `internal/dal/model/**`, and `internal/dal/agent/**`.
