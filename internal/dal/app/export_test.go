@@ -151,6 +151,9 @@ func TestCLIFlagsPresetGateAndWorktree(t *testing.T) {
 
 func checkInteractiveFlagForwarding(t *testing.T) {
 	t.Helper()
+	clearProviderKeys(t)
+	repo := initTempGitRepo(t)
+	t.Chdir(repo)
 	var captured TUIOptions
 	env := CLIEnv{
 		Product: config.ProductDal,
@@ -164,8 +167,27 @@ func checkInteractiveFlagForwarding(t *testing.T) {
 	if code := RunCLI(t.Context(), env, []string{"--preset", "Deep", "--gate", "true", "--worktree"}); code != 0 {
 		t.Fatalf("interactive flags exit = %d", code)
 	}
-	if captured.Preset != "Deep" || captured.Gate != "true" || !captured.Worktree {
-		t.Fatalf("captured TUIOptions = %+v", captured)
+	assertInteractiveWorktreeOpts(t, repo, captured)
+	checkInteractiveNonGitWorktree(t, env)
+}
+
+func assertInteractiveWorktreeOpts(t *testing.T, repo string, captured TUIOptions) {
+	t.Helper()
+	if captured.Model == "" || captured.Preset != "Deep" || captured.Gate != "true" {
+		t.Fatalf("captured preset/gate opts = %+v", captured)
+	}
+	if !captured.Worktree || !captured.ExplicitCwd || !strings.HasPrefix(captured.Cwd, filepath.Join(repo, ".outline", "worktree")) {
+		t.Fatalf("captured worktree opts = %+v", captured)
+	}
+}
+
+func checkInteractiveNonGitWorktree(t *testing.T, env CLIEnv) {
+	t.Helper()
+	t.Chdir(t.TempDir())
+	var errOut bytes.Buffer
+	env.Stderr = &errOut
+	if code := RunCLI(t.Context(), env, []string{"--worktree"}); code == 0 || !strings.Contains(errOut.String(), "--worktree requires a git repository") {
+		t.Fatalf("non-git --worktree exit = %d stderr = %q", code, errOut.String())
 	}
 }
 

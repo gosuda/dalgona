@@ -52,7 +52,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	env := app.CLIEnv{
 		Product: config.ProductDal, Home: home, Dial: local.dial,
 		Stdin: stdin, Stdout: stdout, Stderr: stderr,
-		TUI: withPresetTUI(home, tuiwire.Local(local.dial)),
+		TUI: tuiwire.Local(local.dial),
 	}
 	code := app.RunCLI(ctx, env, args)
 	if err := local.Close(); err != nil {
@@ -164,19 +164,6 @@ func scanFlagValue(args []string, index *int, name string) (string, bool) {
 		return args[*index], true
 	}
 	return "", false
-}
-
-func withPresetTUI(home string, next app.TUIBackend) app.TUIBackend {
-	return func(ctx context.Context, opts app.TUIOptions) error {
-		if opts.Preset != "" && opts.Model == "" {
-			modelID, err := app.ResolvePresetModel(config.ProductDal, home, opts.Cwd, opts.Preset)
-			if err != nil {
-				return err
-			}
-			opts.Model = modelID
-		}
-		return next(ctx, opts)
-	}
 }
 
 func (p *inProcess) dial(ctx context.Context) (io.ReadWriteCloser, error) {

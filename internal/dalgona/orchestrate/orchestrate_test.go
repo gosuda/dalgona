@@ -425,3 +425,49 @@ func TestRunWorktreeRootInsideRepoIsNotSweptIntoSnapshot(t *testing.T) {
 		t.Fatalf("pkg/added.go = %q", got)
 	}
 }
+
+func TestRunReleasesLeasesAndSurfacesStagnation(t *testing.T) {
+	t.Parallel()
+	plan, err := orchestrate.Compile(orchestrate.CompileInput{
+		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "step", Prompt: "run step"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.Lease = orchestrate.LeasePolicy{
+		MaxLeaseIdle:          500 * time.Millisecond,
+		HeartbeatInterval:     10 * time.Millisecond,
+		MaxStagnationFailures: 2,
+	}
+	leases := orchestrate.NewLeaseTable(plan.Lease)
+	spec := orchestrate.RunSpec{
+		Leases: leases,
+		Worker: func(_ context.Context, _ orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			if claimErr := leases.Claim("step", "rival", time.Now()); !errors.Is(claimErr, orchestrate.ErrLeaseHeld) {
+				return orchestrate.WorkerOutput{}, errors.New("expected active node lease while running")
+			}
+			time.Sleep(25 * time.Millisecond)
+			return orchestrate.WorkerOutput{Text: "ok"}, nil
+		},
+	}
+	if _, err := orchestrate.Run(t.Context(), plan, spec); err != nil {
+		t.Fatalf("successful Run = %v", err)
+	}
+	if claimErr := leases.Claim("step", "rival", time.Now()); claimErr != nil {
+		t.Fatalf("Claim after completed Run = %v, want released lease", claimErr)
+	}
+	leases.Release("step", "rival")
+
+	failSpec := orchestrate.RunSpec{
+		Leases: leases,
+		Worker: func(_ context.Context, _ orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			return orchestrate.WorkerOutput{}, errors.New("boom")
+		},
+	}
+	if _, err := orchestrate.Run(t.Context(), plan, failSpec); err == nil || errors.Is(err, orchestrate.ErrStagnation) {
+		t.Fatalf("first failed Run = %v, want non-stagnation error", err)
+	}
+	if _, err := orchestrate.Run(t.Context(), plan, failSpec); !errors.Is(err, orchestrate.ErrStagnation) {
+		t.Fatalf("second identical Run = %v, want ErrStagnation", err)
+	}
+}

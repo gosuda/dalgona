@@ -108,3 +108,38 @@ func TestSplicesOfMultiLineRewriteResolvesSpan(t *testing.T) {
 		t.Fatalf("ResolveSpan(25..28) = (%+v, %v), want ({30 33}, nil)", mapped, err)
 	}
 }
+
+func TestSplicesOfWholeLineDeletionAndTrailingLineBreak(t *testing.T) {
+	cases := []struct {
+		name      string
+		src       string
+		find      string
+		rep       string
+		want      snapshot.Splice
+		preSpan   snapshot.Span
+		wantAfter snapshot.Span
+	}{
+		{name: "single whole line delete", src: "a\nb\nc\n", find: "b\n", want: snapshot.Splice{Start: 1, End: 2, Inserted: 0}, preSpan: snapshot.Span{Start: 2, End: 3}, wantAfter: snapshot.Span{Start: 1, End: 2}},
+		{name: "multi line whole delete", src: "a\nb\nc\nd\n", find: "b\nc\n", want: snapshot.Splice{Start: 1, End: 3, Inserted: 0}, preSpan: snapshot.Span{Start: 3, End: 4}, wantAfter: snapshot.Span{Start: 1, End: 2}},
+		{name: "mid line through eol delete", src: "a\nxxb\nc\nd\n", find: "b\n", want: snapshot.Splice{Start: 1, End: 3, Inserted: 1}, preSpan: snapshot.Span{Start: 3, End: 4}, wantAfter: snapshot.Span{Start: 2, End: 3}},
+		{name: "whole line non-newline replace", src: "a\nb\nc\nd\n", find: "b\n", rep: "X", want: snapshot.Splice{Start: 1, End: 3, Inserted: 1}, preSpan: snapshot.Span{Start: 3, End: 4}, wantAfter: snapshot.Span{Start: 2, End: 3}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			idx := strings.Index(tc.src, tc.find)
+			edits := []edit{{start: idx, end: idx + len(tc.find), text: []byte(tc.rep)}}
+			splices := splicesOf([]byte(tc.src), edits)
+			if !reflect.DeepEqual(splices, []snapshot.Splice{tc.want}) {
+				t.Fatalf("splicesOf = %+v, want [%+v]", splices, tc.want)
+			}
+			post := apply([]byte(tc.src), edits)
+			store := snapshot.New()
+			ref := store.Put("f.go", []byte(tc.src), []snapshot.Range{{Start: 1, End: countTextLines([]byte(tc.src)) + 1}})
+			store.Record("f.go", []byte(tc.src), post, splices)
+			mapped, err := store.ResolveSpan(ref, "f.go", post, tc.preSpan)
+			if err != nil || mapped != tc.wantAfter {
+				t.Fatalf("ResolveSpan(%+v) = (%+v, %v), want (%+v, nil)", tc.preSpan, mapped, err, tc.wantAfter)
+			}
+		})
+	}
+}

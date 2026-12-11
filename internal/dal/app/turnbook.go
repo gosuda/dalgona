@@ -39,7 +39,7 @@ func (env CLIEnv) headless(ctx context.Context, f cliFlags) int {
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return env.exit(ctxErr)
 	}
-	cwd, err := env.prepareHeadless(ctx, &flags)
+	cwd, err := env.prepareWorkspace(ctx, &flags)
 	if err != nil {
 		return env.exit(err)
 	}
@@ -72,7 +72,7 @@ func (env CLIEnv) runHeadlessSession(ctx context.Context, flags cliFlags, cwd st
 	return code
 }
 
-func (env CLIEnv) prepareHeadless(ctx context.Context, f *cliFlags) (string, error) {
+func (env CLIEnv) prepareWorkspace(ctx context.Context, f *cliFlags) (string, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return "", err
