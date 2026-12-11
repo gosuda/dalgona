@@ -389,3 +389,68 @@ func TestTextParamsRejectsControlBytesForRoleSetAndRecipeRun(t *testing.T) {
 		t.Fatalf("accepted runId = %q", accepted.RunID)
 	}
 }
+
+func TestRoleSetGlobalUpdatesLiveConfigAndResolvesWithoutRestart(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	c := r.connect()
+	var setRes rpc.RoleSetResult
+	c.ok(rpc.MethodRoleSet, map[string]any{
+		"scope": rpc.PresetScopeGlobal,
+		"role":  rpc.PresetRoleAdvisor,
+		"model": "anthropic/claude-opus-4-6",
+	}, &setRes)
+	if got := r.host.Config().Roles.Advisor; got != "anthropic/claude-opus-4-6" {
+		t.Fatalf("host.Config().Roles.Advisor = %q, want %q", got, "anthropic/claude-opus-4-6")
+	}
+	resolved, err := r.host.ResolveRoleForThread(t.Context(), "", rpc.PresetRoleAdvisor, "")
+	if err != nil || resolved != "anthropic/claude-opus-4-6" {
+		t.Fatalf("ResolveRoleForThread(advisor) = %q, %v; want %q", resolved, err, "anthropic/claude-opus-4-6")
+	}
+	var resetRes rpc.RoleSetResult
+	c.ok(rpc.MethodRoleSet, map[string]any{
+		"scope": rpc.PresetScopeGlobal,
+		"role":  rpc.PresetRoleAdvisor,
+		"reset": true,
+	}, &resetRes)
+	if got := r.host.Config().Roles.Advisor; got != "" {
+		t.Fatalf("host.Config().Roles.Advisor after reset = %q, want empty", got)
+	}
+}
+
+func TestScriptRunPermitsBuiltinEntriesDespiteOutsideSymlink(t *testing.T) {
+	r, outside := setupConfinedWorkspaceRig(t)
+	builtins := []string{"boost", "teamwork", "swarm"}
+	for _, name := range builtins {
+		if err := os.Symlink(outside, filepath.Join(r.cwd, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var scriptHooks atomic.Int32
+	c := r.connectWith(ServeOptions{
+		Extensions: map[string]Extension{
+			rpc.MethodScriptRun: func(context.Context, jsontext.Value) (jsontext.Value, error) {
+				scriptHooks.Add(1)
+				return rpc.Marshal(rpc.CommandResult{ExitCode: 0, Output: "ok"})
+			},
+		},
+	})
+	for i, name := range builtins {
+		var out rpc.CommandResult
+		c.ok(rpc.MethodScriptRun, map[string]any{
+			"entry":  name,
+			"source": "print(1)",
+			"cwd":    r.cwd,
+		}, &out)
+		if out.Output != "ok" || int(scriptHooks.Load()) != i+1 {
+			t.Fatalf("script/run(%s) calls=%d out=%+v, want ok", name, scriptHooks.Load(), out)
+		}
+	}
+	bad := c.call(rpc.MethodScriptRun, map[string]any{
+		"entry":  "boost",
+		"source": "print(1)",
+		"cwd":    outside,
+	})
+	if bad.Error == nil || bad.Error.Code != rpc.CodeInvalidParams {
+		t.Fatalf("script/run(boost, outside cwd) = %+v, want -32602", bad)
+	}
+}

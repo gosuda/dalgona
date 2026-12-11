@@ -326,3 +326,39 @@ func TestWriteSettingsPreservesEditStyleTableRows(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigWithAndSettingGlobalRoles(t *testing.T) {
+	base := config.Config{Product: config.ProductDalgona}
+	cfg, err := base.With(
+		config.SettingEdit{Key: "roles.slow", Value: "openai/gpt-6"},
+		config.SettingEdit{Key: "roles.smol", Value: "openai/gpt-6-mini"},
+		config.SettingEdit{Key: "roles.advisor", Value: "anthropic/claude-opus-4-6"},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireConfigValue(t, cfg.Roles.Slow, "openai/gpt-6")
+	requireConfigValue(t, cfg.Roles.Smol, "openai/gpt-6-mini")
+	requireConfigValue(t, cfg.Roles.Advisor, "anthropic/claude-opus-4-6")
+	requireConfigValue(t, cfg.Setting("roles.slow"), "openai/gpt-6")
+	requireConfigValue(t, cfg.Setting("roles.smol"), "openai/gpt-6-mini")
+	requireConfigValue(t, cfg.Setting("roles.advisor"), "anthropic/claude-opus-4-6")
+
+	cleared, err := cfg.With(
+		config.SettingEdit{Key: "roles.slow", Value: ""},
+		config.SettingEdit{Key: "roles.smol", Value: ""},
+		config.SettingEdit{Key: "roles.advisor", Value: ""},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireConfigValue(t, cleared.Setting("roles.slow"), "")
+	requireConfigValue(t, cleared.Setting("roles.smol"), "")
+	requireConfigValue(t, cleared.Setting("roles.advisor"), "")
+
+	for _, key := range []string{"roles.slow", "roles.smol", "roles.advisor"} {
+		if _, err := base.With(config.SettingEdit{Key: key, Value: 42}); err == nil || err.Error() != key+" must be a string" {
+			t.Fatalf("With(%s=42) error = %v, want %q", key, err, key+" must be a string")
+		}
+	}
+}

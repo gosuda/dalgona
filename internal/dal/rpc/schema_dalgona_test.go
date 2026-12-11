@@ -182,7 +182,12 @@ func TestExtensionSchemasHoldTheSpecShapes(t *testing.T) {
 		{
 			"dalgona.auth.logout.result.json",
 			`{"signedIn":false}`,
-			[]string{`{}`, `{"signedIn":true}`},
+			[]string{`{}`, `{"signedIn":"false"}`},
+		},
+		{
+			"dalgona.auth.logout.result.json",
+			`{"signedIn":true}`,
+			[]string{`{}`, `{"signedIn":"false"}`},
 		},
 		{
 			"dalgona.auth.completed.json",

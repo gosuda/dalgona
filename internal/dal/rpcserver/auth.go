@@ -123,7 +123,6 @@ type (
 		Target       *rpc.AuthTarget `json:"target"`
 		Flow         string          `json:"flow"`
 		CallbackMode jsontext.Value  `json:"callbackMode"`
-		Add          bool            `json:"add"`
 	}
 	rawAuthSubmitParams struct {
 		TransactionID string            `json:"transactionId"`
@@ -365,7 +364,19 @@ func (s *server) authLogout(ctx context.Context, params jsontext.Value) (jsontex
 	if err := s.forgetAuthTarget(ctx, *p.Target, entry, selector); err != nil {
 		return nil, err
 	}
-	return encodeNative(rpc.AuthLogoutResponse{SignedIn: false})
+	return encodeNative(rpc.AuthLogoutResponse{SignedIn: s.providerSignedIn(*p.Target)})
+}
+
+func (s *server) providerSignedIn(target rpc.AuthTarget) bool {
+	if target.Kind != rpc.AuthKindProvider {
+		return false
+	}
+	store := s.host.Auth()
+	if store == nil {
+		return false
+	}
+	signedIn, _, _ := providerAccount(store, target.ID)
+	return signedIn
 }
 
 func (s *server) forgetAuthTarget(ctx context.Context, target rpc.AuthTarget, entry AuthTargetEntry, selector authSlotSelector) error {

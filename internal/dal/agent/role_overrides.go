@@ -19,6 +19,7 @@ type threadOverrideState struct {
 	overrides    event.ThreadOverrides
 	resetDefault bool
 	baseModel    string
+	path         []event.Seqd
 }
 
 func (t *Thread) SetPreset(ctx context.Context, name string, reset bool, op string) error {
@@ -113,10 +114,70 @@ func (h *Host) ResolveRoleForThread(ctx context.Context, threadID, role, fallbac
 }
 
 func resolveThreadAndGlobalRole(cfg config.Config, authProviders []string, state threadOverrideState, role string) (string, bool) {
+	if role == "default" {
+		if resolved, ok := resolveThreadDefaultModel(presetLookup{cfg: cfg, authProviders: authProviders}, state.path); ok {
+			return resolved, true
+		}
+		return resolveGlobalRoleOverride(cfg, authProviders, role)
+	}
 	if resolved, ok := resolveThreadRoleOverride(cfg, authProviders, state.overrides, role); ok {
 		return resolved, true
 	}
 	return resolveGlobalRoleOverride(cfg, authProviders, role)
+}
+
+type presetLookup struct {
+	cfg           config.Config
+	authProviders []string
+}
+
+func (l presetLookup) defaultRole(preset string) (config.PresetRoleSpec, bool) {
+	if preset == "" {
+		return config.PresetRoleSpec{}, false
+	}
+	spec, ok := l.cfg.LookupPreset(preset, l.authProviders...)
+	if !ok {
+		return config.PresetRoleSpec{}, false
+	}
+	return spec.ResolveRole("default")
+}
+
+func (l presetLookup) defaultModel(preset string) string {
+	rs, ok := l.defaultRole(preset)
+	if !ok {
+		return ""
+	}
+	return rs.Model
+}
+
+func resolveThreadDefaultModel(lookup presetLookup, path []event.Seqd) (string, bool) {
+	var activePreset, resolved string
+	for _, item := range path {
+		activePreset, resolved = stepThreadDefaultModel(lookup, activePreset, resolved, item.Event)
+	}
+	return resolved, resolved != ""
+}
+
+func stepThreadDefaultModel(lookup presetLookup, activePreset, current string, ev event.Event) (string, string) {
+	switch value := ev.(type) {
+	case event.UserMessage:
+		return activePreset, cmp.Or(value.Model, current)
+	case event.ThreadPresetSet:
+		if value.Reset {
+			return "", ""
+		}
+		return value.Preset, cmp.Or(lookup.defaultModel(value.Preset), current)
+	case event.ThreadRoleSet:
+		if value.Role != "default" {
+			return activePreset, current
+		}
+		if value.Reset {
+			return activePreset, lookup.defaultModel(activePreset)
+		}
+		return activePreset, cmp.Or(value.Model, current)
+	default:
+		return activePreset, current
+	}
 }
 
 func resolveThreadRoleOverride(cfg config.Config, authProviders []string, overrides event.ThreadOverrides, role string) (string, bool) {
@@ -220,6 +281,7 @@ func buildThreadOverrideState(created event.SessionCreated, records []event.Seqd
 		overrides:    overrides,
 		resetDefault: resetDefault,
 		baseModel:    pathSettings(created, records).Model,
+		path:         event.ActivePath(records),
 	}
 }
 
@@ -278,38 +340,139 @@ type settingsOverlay struct {
 	resetDefault  bool
 }
 
-func effectiveSettingsWith(created event.SessionCreated, records []event.Seqd, overlay settingsOverlay) Settings {
-	out := pathSettings(created, records)
-	applyPresetSettings(&out, overlay)
-	if ov, ok := overlay.overrides.Roles["default"]; ok {
-		out.Model = cmp.Or(ov.Model, out.Model)
-		out.Effort = cmp.Or(config.Reasoning(ov.Effort), out.Effort)
-	}
-	return out
+type pathSettingsFold struct {
+	created      event.SessionCreated
+	overlay      settingsOverlay
+	lookup       presetLookup
+	cur          Settings
+	pinned       Settings
+	overrides    event.ThreadOverrides
+	resetDefault bool
+	matched      bool
 }
 
-func applyPresetSettings(out *Settings, overlay settingsOverlay) {
-	if overlay.overrides.Preset != "" {
-		spec, ok := overlay.cfg.LookupPreset(overlay.overrides.Preset, overlay.authProviders...)
-		if !ok {
-			return
+func effectiveSettingsWith(created event.SessionCreated, records []event.Seqd, overlay settingsOverlay) Settings {
+	fold := pathSettingsFold{
+		created: created,
+		overlay: overlay,
+		lookup:  presetLookup{cfg: overlay.cfg, authProviders: overlay.authProviders},
+		cur: Settings{
+			Model:     created.Model,
+			Approval:  config.Approval(created.Approval),
+			Sandbox:   config.SandboxMode(created.Sandbox),
+			Effort:    config.Reasoning(created.Effort),
+			EditStyle: created.Profile,
+		},
+	}
+	fold.captureIfMatched()
+	for _, item := range event.ActivePath(records) {
+		fold.apply(item.Event)
+	}
+	if fold.matched {
+		return fold.pinned
+	}
+	return fold.cur
+}
+
+func (f *pathSettingsFold) apply(ev event.Event) {
+	switch value := ev.(type) {
+	case event.UserMessage:
+		f.applyUserMessage(value)
+	case event.ThreadPresetSet:
+		f.applyPresetSet(value)
+	case event.ThreadRoleSet:
+		f.applyRoleSet(value)
+	}
+	f.captureIfMatched()
+}
+
+func (f *pathSettingsFold) applyUserMessage(msg event.UserMessage) {
+	applyUserMessageSettings(&f.cur, msg)
+	if f.matched {
+		applyUserMessageSettings(&f.pinned, msg)
+	}
+	if msg.Model != "" {
+		f.resetDefault = false
+	}
+}
+
+func applyUserMessageSettings(out *Settings, msg event.UserMessage) {
+	out.Model = cmp.Or(msg.Model, out.Model)
+	out.Approval = cmp.Or(config.Approval(msg.Approval), out.Approval)
+	out.Sandbox = cmp.Or(config.SandboxMode(msg.Sandbox), out.Sandbox)
+}
+
+func (f *pathSettingsFold) applyPresetSet(value event.ThreadPresetSet) {
+	if value.Reset {
+		f.overrides.Preset = ""
+		f.resetDefault = true
+		f.applyGlobalDefault()
+		return
+	}
+	f.overrides.Preset = value.Preset
+	f.resetDefault = false
+	if rs, ok := f.lookup.defaultRole(value.Preset); ok {
+		f.cur.Model = cmp.Or(rs.Model, f.cur.Model)
+		f.cur.Effort = cmp.Or(config.Reasoning(rs.Effort), f.cur.Effort)
+	}
+}
+
+func (f *pathSettingsFold) applyRoleSet(value event.ThreadRoleSet) {
+	updateRoleOverrideMap(&f.overrides, value)
+	if value.Role != "default" {
+		return
+	}
+	f.resetDefault = value.Reset
+	if value.Reset {
+		f.restoreDefaultRole()
+		return
+	}
+	f.cur.Model = cmp.Or(value.Model, f.cur.Model)
+	f.cur.Effort = cmp.Or(config.Reasoning(value.Effort), f.cur.Effort)
+}
+
+func (f *pathSettingsFold) restoreDefaultRole() {
+	if rs, ok := f.lookup.defaultRole(f.overrides.Preset); ok {
+		f.cur.Model = cmp.Or(rs.Model, f.overlay.cfg.Model, f.created.Model, f.cur.Model)
+		f.cur.Effort = cmp.Or(config.Reasoning(rs.Effort), f.overlay.cfg.Reasoning, config.Reasoning(f.created.Effort))
+		return
+	}
+	f.applyGlobalDefault()
+}
+
+func (f *pathSettingsFold) applyGlobalDefault() {
+	if rs, ok := f.overlay.cfg.ResolvePresetRole("default", f.overlay.authProviders...); ok {
+		f.cur.Model = cmp.Or(rs.Model, f.overlay.cfg.Model, f.created.Model, f.cur.Model)
+		f.cur.Effort = cmp.Or(config.Reasoning(rs.Effort), f.overlay.cfg.Reasoning, config.Reasoning(f.created.Effort))
+		return
+	}
+	f.cur.Model = cmp.Or(f.overlay.cfg.Model, f.created.Model, f.cur.Model)
+	f.cur.Effort = cmp.Or(f.overlay.cfg.Reasoning, config.Reasoning(f.created.Effort))
+}
+
+func (f *pathSettingsFold) captureIfMatched() {
+	if f.resetDefault == f.overlay.resetDefault && overridesEqual(f.overrides, f.overlay.overrides) {
+		f.pinned = f.cur
+		f.matched = true
+	}
+}
+
+func overridesEqual(a, b event.ThreadOverrides) bool {
+	return a.Preset == b.Preset && maps.Equal(a.Roles, b.Roles)
+}
+
+func updateRoleOverrideMap(overrides *event.ThreadOverrides, value event.ThreadRoleSet) {
+	if value.Reset {
+		delete(overrides.Roles, value.Role)
+		if len(overrides.Roles) == 0 {
+			overrides.Roles = nil
 		}
-		if rs, ok := spec.ResolveRole("default"); ok {
-			out.Model = cmp.Or(rs.Model, out.Model)
-			out.Effort = cmp.Or(config.Reasoning(rs.Effort), out.Effort)
-		}
 		return
 	}
-	if !overlay.resetDefault {
-		return
+	if overrides.Roles == nil {
+		overrides.Roles = make(map[string]event.ThreadRoleOverride)
 	}
-	if rs, ok := overlay.cfg.ResolvePresetRole("default", overlay.authProviders...); ok {
-		out.Model = cmp.Or(rs.Model, overlay.cfg.Model, out.Model)
-		out.Effort = cmp.Or(config.Reasoning(rs.Effort), overlay.cfg.Reasoning, out.Effort)
-		return
-	}
-	out.Model = cmp.Or(overlay.cfg.Model, out.Model)
-	out.Effort = cmp.Or(overlay.cfg.Reasoning, out.Effort)
+	overrides.Roles[value.Role] = event.ThreadRoleOverride{Model: value.Model, Effort: value.Effort}
 }
 
 func (t *Thread) emitFallbackNotice(role, msg string) {

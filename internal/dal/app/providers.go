@@ -38,7 +38,6 @@ type credentials struct {
 	store       *auth.Store
 	product     config.Product
 	log         *slog.Logger
-	providers   func(string) (oauth.Provider, bool)
 	quotas      *auth.QuotaFetcher
 	onNotice    func(string)
 	baseURLs    map[string]string
@@ -74,7 +73,6 @@ func newCredentials(store *auth.Store, product config.Product, logger *slog.Logg
 		store:       store,
 		product:     cmp.Or(product, config.ProductDalgona),
 		log:         cmp.Or(logger, slog.Default()),
-		providers:   lookup,
 		quotaCtx:    quotaCtx,
 		cancelQuota: cancelQuota,
 	}
@@ -108,7 +106,7 @@ func (c *credentials) refreshQuotaCredential(ctx context.Context, provider strin
 	targetKey := cred.IdentityKey()
 	for idx, slot := range slots {
 		if slot.IdentityKey() == targetKey {
-			return c.ensurePool(config.Config{}).EnsureFresh(ctx, provider, idx)
+			return c.pool.EnsureFresh(ctx, provider, idx)
 		}
 	}
 	if !isQuotaExpired(cred, time.Now()) {
@@ -166,30 +164,13 @@ func (c *credentials) triggerQuotaRefresh(cfg config.Config) {
 	}()
 }
 
-func (c *credentials) ensurePool(cfg config.Config) *pool.Pool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.pool != nil {
-		return c.pool
-	}
-	c.pool = pool.New(pool.Options{
-		Store:          c.store,
-		Lookup:         c.providers,
-		ReservePct:     cfg.UsageReservePct,
-		DisableReserve: cfg.UsageReservePct == 0,
-		RemainingPct:   c.cachedRemainingPct,
-	})
-	return c.pool
-}
-
 func (c *credentials) ensureRouter(cfg config.Config) *fallback.Router {
-	credPool := c.ensurePool(cfg)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.router != nil {
 		return c.router
 	}
-	c.router = fallback.NewRouter(credPool, fallback.WithAllowedProviders(providerIDs(cfg)...))
+	c.router = fallback.NewRouter(c.pool, fallback.WithAllowedProviders(providerIDs(cfg)...))
 	return c.router
 }
 
@@ -208,7 +189,7 @@ func (c *credentials) ensureFreshPrimary(ctx context.Context, provider string) (
 	if cred, ok := c.store.EnvCredential(provider, ""); ok {
 		return cred, nil
 	}
-	cred, err := c.ensurePool(config.Config{}).EnsureFresh(ctx, provider, 0)
+	cred, err := c.pool.EnsureFresh(ctx, provider, 0)
 	if errors.Is(err, auth.ErrNoCredential) {
 		return auth.Credential{}, fmt.Errorf("%w for %s; run %s login %s", auth.ErrNoCredential, provider, c.product, provider)
 	}

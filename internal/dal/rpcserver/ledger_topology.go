@@ -539,6 +539,10 @@ func (s *server) checkScriptRunConfinement(params jsontext.Value) error {
 	if err != nil {
 		return err
 	}
+	switch strings.TrimSpace(entry) {
+	case "boost", "teamwork", "swarm":
+		return nil
+	}
 	if _, _, err := confineWorkspacePath(cwd, entry); err != nil {
 		return invalidParams("entry " + err.Error())
 	}

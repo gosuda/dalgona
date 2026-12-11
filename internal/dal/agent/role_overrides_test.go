@@ -425,3 +425,106 @@ func collectFallbackWarnings(updates <-chan Update) []string {
 		}
 	}
 }
+
+func assertDefaultModelAndSettings(t *testing.T, h *harness, thread *Thread, wantModel string, wantEffort config.Reasoning) {
+	t.Helper()
+	gotSettings, err := thread.Settings()
+	if err != nil {
+		t.Fatalf("thread.Settings: %v", err)
+	}
+	if gotSettings.Model != wantModel || gotSettings.Effort != wantEffort {
+		t.Fatalf("thread.Settings() = (%q, %q), want (%q, %q)", gotSettings.Model, gotSettings.Effort, wantModel, wantEffort)
+	}
+	eff := h.host.effectiveSettings(thread.created, h.events(thread.ID()), h.host.Config())
+	if eff.Model != wantModel || eff.Effort != wantEffort {
+		t.Fatalf("effectiveSettings = (%q, %q), want (%q, %q)", eff.Model, eff.Effort, wantModel, wantEffort)
+	}
+	gotDefault, err := h.host.ResolveRoleForThread(t.Context(), thread.ID(), "default", "openai/gpt-test")
+	if err != nil || gotDefault != wantModel {
+		t.Fatalf("ResolveRoleForThread(default) = (%q, %v), want %q", gotDefault, err, wantModel)
+	}
+}
+
+func submitWithModel(t *testing.T, h *harness, thread *Thread, text, modelID string) {
+	t.Helper()
+	if err := thread.Submit(t.Context(), Input{Kind: InputPrompt, Text: text, Model: modelID}); err != nil {
+		t.Fatalf("Submit(%q, %q): %v", text, modelID, err)
+	}
+	h.waitIdle(thread)
+}
+
+func TestEffectiveSettingsAndDefaultRoleFollowSequenceOrder(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testPresetConfig)
+	h.model.models = []string{"gpt-test", "gpt-5", "gpt-6-astra", "gpt-6-luna"}
+	thread := h.start()
+
+	if err := thread.SetPreset(t.Context(), "Focus", false, "op-focus"); err != nil {
+		t.Fatalf("SetPreset(Focus): %v", err)
+	}
+	submitWithModel(t, h, thread, "turn with gpt-5", "openai/gpt-5")
+	if got := h.model.request(0)["model"]; got != "gpt-5" {
+		t.Fatalf("request 0 model = %v, want gpt-5", got)
+	}
+	assertDefaultModelAndSettings(t, h, thread, "openai/gpt-5", config.ReasoningHigh)
+	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", map[string]string{
+		"default": "openai/gpt-5",
+		"slow":    "openai/gpt-focus-slow",
+		"smol":    "openai/gpt-focus-smol",
+		"advisor": "openai/gpt-focus-advisor",
+	})
+
+	if err := thread.SetRole(t.Context(), RoleOverride{Role: "default", Model: "openai/gpt-6-luna", Effort: "low", Operation: "op-role-luna"}); err != nil {
+		t.Fatalf("SetRole(default luna): %v", err)
+	}
+	submitWithModel(t, h, thread, "turn overrides role default", "openai/gpt-5")
+	if got := h.model.request(1)["model"]; got != "gpt-5" {
+		t.Fatalf("request 1 model = %v, want gpt-5", got)
+	}
+	assertDefaultModelAndSettings(t, h, thread, "openai/gpt-5", config.ReasoningLow)
+
+	if err := thread.SetRole(t.Context(), RoleOverride{Role: "default", Model: "anthropic/claude-sonnet-4-6", Operation: "op-role-claude"}); err != nil {
+		t.Fatalf("SetRole(default claude): %v", err)
+	}
+	assertDefaultModelAndSettings(t, h, thread, "anthropic/claude-sonnet-4-6", config.ReasoningLow)
+
+	if err := thread.SetRole(t.Context(), RoleOverride{Role: "default", Reset: true, Operation: "op-role-reset"}); err != nil {
+		t.Fatalf("SetRole(default reset): %v", err)
+	}
+	assertDefaultModelAndSettings(t, h, thread, "openai/gpt-6-astra", config.ReasoningHigh)
+
+	if err := thread.SetPreset(t.Context(), "", true, "op-preset-reset"); err != nil {
+		t.Fatalf("SetPreset(reset): %v", err)
+	}
+	assertDefaultModelAndSettings(t, h, thread, "openai/gpt-test", config.ReasoningDefault)
+}
+
+func TestInactiveBranchEventsDoNotAffectEffectiveSettingsOrDefaultRole(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testPresetConfig)
+	h.model.models = []string{"gpt-test", "gpt-5", "gpt-6-astra", "gpt-6-luna"}
+	thread := h.start()
+
+	h.submit(thread, "base turn")
+	h.waitIdle(thread)
+	if err := thread.SetPreset(t.Context(), "Focus", false, "op-focus"); err != nil {
+		t.Fatalf("SetPreset(Focus): %v", err)
+	}
+	submitWithModel(t, h, thread, "branch A gpt-5", "openai/gpt-5")
+	branchATurn := turnIDs(h.events(thread.ID()))[1]
+	assertDefaultModelAndSettings(t, h, thread, "openai/gpt-5", config.ReasoningHigh)
+
+	if err := thread.Revert(t.Context(), branchATurn); err != nil {
+		t.Fatalf("Revert(branch A): %v", err)
+	}
+	if err := thread.SetRole(t.Context(), RoleOverride{Role: "default", Model: "anthropic/claude-sonnet-4-6", Operation: "op-branch-b-role"}); err != nil {
+		t.Fatalf("SetRole(branch B): %v", err)
+	}
+	submitWithModel(t, h, thread, "branch B luna", "openai/gpt-6-luna")
+	assertDefaultModelAndSettings(t, h, thread, "openai/gpt-6-luna", "")
+
+	if err := thread.SetLeaf(t.Context(), branchATurn); err != nil {
+		t.Fatalf("SetLeaf(branch A): %v", err)
+	}
+	assertDefaultModelAndSettings(t, h, thread, "openai/gpt-5", config.ReasoningHigh)
+}

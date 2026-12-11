@@ -484,13 +484,13 @@ func TestAuthMultiSlotAddAndSlotTargetedLogout(t *testing.T) {
 	assertTwoDistinctSlots(t, oai.Slots)
 	assertInvalidSlotLogoutsRefused(t, c, oai.Slots[0].ID)
 
-	logoutSlotByIndex(t, c, "openai", 0)
+	logoutSlotByIndex(t, c, "openai", 0, true)
 	remaining := lookupAuthDescriptor(t, c, "openai")
 	if !remaining.SignedIn || len(remaining.Slots) != 1 || remaining.Slots[0].ID != oai.Slots[1].ID {
 		t.Fatalf("remaining slots = %+v, want signedIn with second slot %q", remaining, oai.Slots[1].ID)
 	}
 
-	logoutSlotByTargetName(t, c, "openai", remaining.Slots[0].ID)
+	logoutSlotByTargetName(t, c, "openai", remaining.Slots[0].ID, false)
 	final := lookupAuthDescriptor(t, c, "openai")
 	if final.SignedIn || final.Group != rpc.AuthGroupProviders || len(final.Slots) != 0 {
 		t.Fatalf("openai after removing all slots = %+v, want signed out in providers group", final)
@@ -507,7 +507,7 @@ func assertTwoDistinctSlots(t *testing.T, slots []rpc.AuthSlotSummary) {
 	}
 }
 
-func logoutSlotByIndex(t *testing.T, c *wireClient, provider string, index int) {
+func logoutSlotByIndex(t *testing.T, c *wireClient, provider string, index int, wantSignedIn bool) {
 	t.Helper()
 	var out rpc.AuthLogoutResponse
 	c.ok(rpc.MethodAuthLogout, map[string]any{
@@ -515,20 +515,20 @@ func logoutSlotByIndex(t *testing.T, c *wireClient, provider string, index int) 
 		"slot":        index,
 		"operationId": rpc.NewOperationID(),
 	}, &out)
-	if out.SignedIn {
-		t.Fatalf("slot %d logout signedIn = true, want false per schema", index)
+	if out.SignedIn != wantSignedIn {
+		t.Fatalf("slot %d logout signedIn = %v, want %v", index, out.SignedIn, wantSignedIn)
 	}
 }
 
-func logoutSlotByTargetName(t *testing.T, c *wireClient, provider, slotID string) {
+func logoutSlotByTargetName(t *testing.T, c *wireClient, provider, slotID string, wantSignedIn bool) {
 	t.Helper()
 	var out rpc.AuthLogoutResponse
 	c.ok(rpc.MethodAuthLogout, rpc.AuthTargetParams{
 		Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: provider, Name: slotID},
 		OperationID: rpc.NewOperationID(),
 	}, &out)
-	if out.SignedIn {
-		t.Fatalf("slot %s logout signedIn = true, want false per schema", slotID)
+	if out.SignedIn != wantSignedIn {
+		t.Fatalf("slot %s logout signedIn = %v, want %v", slotID, out.SignedIn, wantSignedIn)
 	}
 }
 

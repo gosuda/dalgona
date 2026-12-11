@@ -109,6 +109,9 @@ var settingSetters = map[string]settingSetter{
 	"memory.enabled":      flagSetting("memory.enabled", func(c *Config, v bool) { c.Memory.Enabled = v }),
 	"lsp.enabled":         flagSetting("lsp.enabled", func(c *Config, v bool) { c.LSP.Enabled = v }),
 	"notifications":       flagSetting("notifications", func(c *Config, v bool) { c.Notifications = v }),
+	"roles.slow":          textSetting("roles.slow", nil, func(c *Config, v string) { c.Roles.Slow = v }),
+	"roles.smol":          textSetting("roles.smol", nil, func(c *Config, v string) { c.Roles.Smol = v }),
+	"roles.advisor":       textSetting("roles.advisor", nil, func(c *Config, v string) { c.Roles.Advisor = v }),
 }
 
 var statusHideSetting settingSetter = func(c *Config, value any) error {
@@ -207,6 +210,9 @@ var settingGetters = map[string]func(Config) any{
 	"memory.enabled":      func(c Config) any { return c.Memory.Enabled },
 	"lsp.enabled":         func(c Config) any { return c.LSP.Enabled },
 	"notifications":       func(c Config) any { return c.Notifications },
+	"roles.slow":          func(c Config) any { return c.Roles.Slow },
+	"roles.smol":          func(c Config) any { return c.Roles.Smol },
+	"roles.advisor":       func(c Config) any { return c.Roles.Advisor },
 }
 
 func (c Config) Setting(key string) any {

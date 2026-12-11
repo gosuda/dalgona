@@ -20,7 +20,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
-	toml "github.com/pelletier/go-toml/v2"
 )
 
 const maxJournalScanBytes = 16 << 20
@@ -329,10 +328,8 @@ func (s *server) applyGlobalRoleSet(req validatedRoleSet) error {
 	if req.reset {
 		value = ""
 	}
-	if err := config.WriteSettings(s.host.Config().Home, config.SettingEdit{Key: "roles." + req.role, Value: value}); err != nil {
-		return invalidParams(err.Error())
-	}
-	return nil
+	_, err := s.writeEdits("", config.SettingEdit{Key: "roles." + req.role, Value: value})
+	return err
 }
 
 func (s *server) globalDefaultRoleEdits(req validatedRoleSet) []config.SettingEdit {
@@ -405,7 +402,7 @@ func (s *server) requireOptionalThread(threadID string) error {
 }
 
 func (s *server) buildPresetList(ctx context.Context, threadID string) (rpc.PresetListResult, error) {
-	cfg := overlaySettingsRoles(s.host.Config())
+	cfg := s.host.Config()
 	providers := auth.AuthenticatedProviders(s.host.Auth())
 	resolved := cfg.ResolvedPresets(providers...)
 	globalActive := cmp.Or(cfg.Preset, config.PresetBalanced)
@@ -532,36 +529,6 @@ func explicitGlobalRoleModel(roles config.RolesConfig, role string) string {
 	default:
 		return ""
 	}
-}
-
-func overlaySettingsRoles(cfg config.Config) config.Config {
-	if cfg.Home == "" {
-		return cfg
-	}
-	raw, err := os.ReadFile(filepath.Join(cfg.Home, "settings.toml"))
-	if err != nil {
-		return cfg
-	}
-	var doc struct {
-		Roles struct {
-			Slow    *string `toml:"slow"`
-			Smol    *string `toml:"smol"`
-			Advisor *string `toml:"advisor"`
-		} `toml:"roles"`
-	}
-	if err := toml.Unmarshal(raw, &doc); err != nil {
-		return cfg
-	}
-	if doc.Roles.Slow != nil {
-		cfg.Roles.Slow = *doc.Roles.Slow
-	}
-	if doc.Roles.Smol != nil {
-		cfg.Roles.Smol = *doc.Roles.Smol
-	}
-	if doc.Roles.Advisor != nil {
-		cfg.Roles.Advisor = *doc.Roles.Advisor
-	}
-	return cfg
 }
 
 func presetItemOf(spec config.PresetSpec, active bool) rpc.PresetItem {
