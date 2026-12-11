@@ -1696,7 +1696,7 @@ describe("exact message text", () => {
 			});
 			await fireEvent.keyDown(el, { key: "Enter" });
 			await waitFor(() => {
-				expect(el.value).toBe("@ParseDiff ");
+				expect(el.value).toBe("@src/lib/diff.ts:L10-L30 ");
 			});
 
 			await fireEvent.input(el, {

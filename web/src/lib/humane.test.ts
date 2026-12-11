@@ -211,13 +211,64 @@ describe("Power Pack composer helpers", () => {
 					line: 12,
 					endLine: 44,
 				},
+				{
+					name: "MaxDiffBytes",
+					kind: "const",
+					path: "src/lib/diff.ts",
+					line: 7,
+					endLine: 7,
+				},
+				{
+					name: "DiffHeader",
+					kind: "type",
+					path: "src/lib/diff.ts",
+					line: 3,
+					endLine: 0,
+				},
+				{
+					name: "DiffModule",
+					kind: "module",
+					path: "src/lib/diff.ts",
+					line: 0,
+					endLine: 0,
+				},
+				{
+					name: "VirtualSym",
+					kind: "function",
+					path: "",
+					line: 5,
+					endLine: 9,
+				},
 			],
 			20,
 		);
-		expect(symbolCandidates[0]).toMatchObject({
-			kind: "symbol",
-			insertText: "@ParseDiff ",
-		});
+		expect(symbolCandidates).toMatchObject([
+			{
+				kind: "symbol",
+				primary: "ParseDiff",
+				insertText: "@src/lib/diff.ts:L12-L44 ",
+			},
+			{
+				kind: "symbol",
+				primary: "MaxDiffBytes",
+				insertText: "@src/lib/diff.ts:L7 ",
+			},
+			{
+				kind: "symbol",
+				primary: "DiffHeader",
+				insertText: "@src/lib/diff.ts:L3 ",
+			},
+			{
+				kind: "symbol",
+				primary: "DiffModule",
+				insertText: "@src/lib/diff.ts ",
+			},
+			{
+				kind: "symbol",
+				primary: "VirtualSym",
+				insertText: "@VirtualSym ",
+			},
+		]);
 	});
 
 	test("searches prompt history newest-first and deduplicates", () => {
