@@ -198,10 +198,21 @@ func checkHeadlessPresetAndGate(t *testing.T) {
 	if code != 0 || stderr != "" {
 		t.Fatalf("headless --preset --gate true: exit %d stderr %q", code, stderr)
 	}
-	daemonFail := newScriptedDaemon(t, itemNote("th-1", "u1", `{"type":"agentMessage","id":"a","text":"ok"}`), completedTurn())
+	starts := daemonPass.startedParams()
+	if len(starts) != 1 || starts[0].Gate != "true" {
+		t.Fatalf("headless --gate thread/start params = %+v, want Gate=true", starts)
+	}
+	daemonFail := newScriptedDaemon(t,
+		itemNote("th-1", "u1", `{"type":"agentMessage","id":"a","text":"ok"}`),
+		scriptedNote{method: "turn/completed", params: `{"threadId":"th-1","turn":{"id":"u1","items":[],"status":"failed","error":{"message":"gate command failed: exit status 3"}}}`},
+	)
 	code, _, stderr = runHeadless(t, daemonFail, nil, "-p", "check", "--gate", "exit 3")
 	if code != 1 || !strings.Contains(stderr, "gate command failed") {
 		t.Fatalf("headless --gate fail: exit %d stderr %q", code, stderr)
+	}
+	starts = daemonFail.startedParams()
+	if len(starts) != 1 || starts[0].Gate != "exit 3" {
+		t.Fatalf("headless --gate fail thread/start params = %+v, want Gate=exit 3", starts)
 	}
 }
 

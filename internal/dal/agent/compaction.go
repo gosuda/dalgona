@@ -282,8 +282,37 @@ func collectText(ctx context.Context, stream model.Stream) (string, error) {
 	}
 }
 
+func stripSummaryLedger(summary string) string {
+	trimmed := strings.TrimSpace(summary)
+	start := strings.LastIndex(trimmed, "<ledger>\n")
+	if start < 0 {
+		return trimmed
+	}
+	end := strings.Index(trimmed[start:], "</ledger>")
+	if end < 0 {
+		return trimmed
+	}
+	tail := strings.TrimSpace(trimmed[start+end+len("</ledger>"):])
+	if tail != "" && tail != "</handoff>" {
+		return trimmed
+	}
+	before := strings.TrimRight(trimmed[:start], "\r\n")
+	if before == "" {
+		return tail
+	}
+	if tail == "" {
+		return before
+	}
+	return before + "\n" + tail
+}
+
 func (w *worker) renderSpan(cv compactionView, cut int) string {
 	var out strings.Builder
+	if prior := stripSummaryLedger(cv.summary); prior != "" {
+		out.WriteString("<prior-summary>\n")
+		out.WriteString(prior)
+		out.WriteString("\n</prior-summary>\n")
+	}
 	out.WriteString("<conversation>\n")
 	span := make([]event.Seqd, 0, cut-cv.prevIdx)
 	for i := cv.prevIdx; i < cut; i++ {

@@ -108,7 +108,7 @@ Below 80% context occupancy, the agent MUST make zero summarizer LLM calls. It M
 
 When overflow pruning selects inline tool outputs, the agent MUST persist each pruned output in the content-addressed blob store before appending `context.pruned`. Prompt projection MUST replace each pruned output with a 3-line stub containing the SHA-256 digest, byte count, line count, and first line. The `recall_block` tool MUST verify the SHA-256 digest before returning exact bytes.
 
-Compaction summarization MUST run a single prose pass over only the newly compacted span. The summarizer input MUST NOT re-summarize `<previous-summary>`.
+Compaction summarization MUST fold stripped prior prose and handoff briefs with the newly compacted span. The summarizer input MUST strip any trailing block ledger.
 
 ## Blobs
 

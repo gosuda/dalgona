@@ -3,13 +3,15 @@ package rpcserver
 import (
 	json "encoding/json/v2"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
-
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
 func TestTokenUsageCarriesContextWindowAndSurvivesResume(t *testing.T) {
@@ -315,5 +317,79 @@ func requireEstimateClearedByNextUsage(t *testing.T, r *rig, c *wireClient, thre
 	})
 	if cleared.TokenUsage.EstimatedContextTokens != nil {
 		t.Fatalf("estimate after next real usage = %v, want absent", *cleared.TokenUsage.EstimatedContextTokens)
+	}
+}
+
+func usageReply(text string) llmReply {
+	return llmReply{
+		body: sseEvent("response.output_text.delta", `{"type":"response.output_text.delta","output_index":0,"delta":`+quoted(text)+`}`) +
+			sseEvent("response.completed", `{"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":50000,"output_tokens":25000}}}`),
+	}
+}
+
+func appendOversizedJournalLine(t *testing.T, home, threadID string) {
+	t.Helper()
+	journalPath := filepath.Join(home, "sessions", threadID, "journal.jsonl")
+	f, err := os.OpenFile(journalPath, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, writeErr := f.WriteString(strings.Repeat("x", maxJournalScanBytes+1024) + "\n")
+	_ = f.Close()
+	if writeErr != nil {
+		t.Fatal(writeErr)
+	}
+}
+
+func assertRevertedForkUsage(t *testing.T, c *wireClient, parentID, childID string) {
+	t.Helper()
+	var parentUsage rpc.UsageReadResult
+	c.ok(rpc.MethodUsageRead, map[string]any{"threadId": parentID}, &parentUsage)
+	if parentUsage.ThreadCostUSD != "0.1000" || parentUsage.TotalCostUSD != "0.2000" {
+		t.Fatalf("parent usage = thread:%s total:%s, want 0.1000 / 0.2000", parentUsage.ThreadCostUSD, parentUsage.TotalCostUSD)
+	}
+	if len(parentUsage.Models) != 1 || parentUsage.Models[0].InputTokens != 100000 || parentUsage.Models[0].CostUSD != "0.2000" {
+		t.Fatalf("parent usage models = %+v, want 100000/0.2000", parentUsage.Models)
+	}
+	var childUsage rpc.UsageReadResult
+	c.ok(rpc.MethodUsageRead, map[string]any{"threadId": childID}, &childUsage)
+	if childUsage.ThreadCostUSD != "0.2000" || childUsage.TotalCostUSD != "0.2000" {
+		t.Fatalf("child usage = thread:%s total:%s, want 0.2000 / 0.2000", childUsage.ThreadCostUSD, childUsage.TotalCostUSD)
+	}
+}
+
+func TestUsageReadExcludesRevertedAndInheritedForkSpendAndChecksScannerErr(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	r.cfg.Config.Models = map[string]config.ModelSpec{
+		"openai/gpt-test": {Price: &model.Price{InputMicros: 1_000_000, OutputMicros: 2_000_000}},
+	}
+	reopen(t, r)
+	c := r.connect()
+
+	parentID := startThread(t, r, c, nil)
+	r.llm.push(usageReply("turn-1"), usageReply("turn-2-reverted"))
+	t1 := startTurn(t, c, parentID, "keep me")
+	c.await("turn/completed", nil)
+	t2 := startTurn(t, c, parentID, "revert me")
+	c.await("turn/completed", nil)
+
+	var forked rpc.ThreadForkResponse
+	c.ok("thread/fork", map[string]any{"threadId": parentID, "lastTurnId": t1}, &forked)
+	r.llm.push(usageReply("child-own"))
+	startTurn(t, c, forked.Thread.ID, "child work")
+	c.await("turn/completed", nil)
+	c.ok("thread/revert", map[string]any{"threadId": parentID, "beforeTurnId": t2}, nil)
+
+	assertRevertedForkUsage(t, c, parentID, forked.Thread.ID)
+	hits, misses := r.host.SpendCache().Stats()
+	if hits != 2 || misses != 2 {
+		t.Fatalf("SpendCache stats = hits:%d misses:%d, want 2 hits and 2 misses", hits, misses)
+	}
+
+	bigThread := startThread(t, r, c, nil)
+	appendOversizedJournalLine(t, r.home, bigThread)
+	res := c.call(rpc.MethodUsageRead, map[string]any{})
+	if res.Error == nil {
+		t.Fatalf("usage/read with oversized journal line succeeded (%s), want error from scanner.Err()", res.Result)
 	}
 }

@@ -11,6 +11,12 @@
     },
     "note": {
       "type": "string"
+    },
+    "bundlePath": {
+      "type": "string"
+    },
+    "digest": {
+      "type": "string"
     }
   }
 }

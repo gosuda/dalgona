@@ -25,13 +25,14 @@ const (
 )
 
 type QuotaSnapshot struct {
-	Provider  string
-	Account   string
-	Status    string
-	UsedPct   float64
-	Remaining string
-	ResetsAt  string
-	CachedAt  time.Time
+	Provider   string
+	Account    string
+	Status     string
+	UsedPct    float64
+	HasUsedPct bool
+	Remaining  string
+	ResetsAt   string
+	CachedAt   time.Time
 }
 
 type QuotaOptions struct {
@@ -172,14 +173,14 @@ func (f *QuotaFetcher) fetchTarget(ctx context.Context, target quotaTarget, refr
 		return snap
 	}
 	snap := f.fetchUncached(ctx, id, account, target.cred)
-	f.finishInflight(key, call, snap)
+	f.finishInflight(key, call, snap, snap.Status == QuotaStatusOK || ctx.Err() == nil)
 	return snap
 }
 
 func (f *QuotaFetcher) CachedRemainingPct(provider, slotID string) (int, bool) {
 	id := strings.ToLower(strings.TrimSpace(provider))
 	identity := strings.TrimPrefix(slotID, id+":")
-	if snap, ok := f.cachedFresh(quotaCacheKey(id, identity)); ok && snap.Status == QuotaStatusOK {
+	if snap, ok := f.cachedFresh(quotaCacheKey(id, identity)); ok && snap.Status == QuotaStatusOK && snap.HasUsedPct {
 		return remainingPctOf(snap.UsedPct), true
 	}
 	return f.cachedProviderFallbackPct(id, identity)
@@ -193,7 +194,7 @@ func (f *QuotaFetcher) cachedProviderFallbackPct(id, identity string) (int, bool
 	matches := 0
 	var matched QuotaSnapshot
 	for key, snap := range f.cache {
-		if strings.HasPrefix(key, prefix) && snap.Status == QuotaStatusOK && now.Sub(snap.CachedAt) < f.ttl {
+		if strings.HasPrefix(key, prefix) && snap.Status == QuotaStatusOK && snap.HasUsedPct && now.Sub(snap.CachedAt) < f.ttl {
 			matched = snap
 			matches++
 		}
@@ -311,9 +312,11 @@ func (f *QuotaFetcher) joinInflight(key string) (*quotaCall, bool) {
 	return call, true
 }
 
-func (f *QuotaFetcher) finishInflight(key string, call *quotaCall, snap QuotaSnapshot) {
+func (f *QuotaFetcher) finishInflight(key string, call *quotaCall, snap QuotaSnapshot, cacheResult bool) {
 	f.mu.Lock()
-	f.cache[key] = snap
+	if cacheResult {
+		f.cache[key] = snap
+	}
 	if f.inflight[key] == call {
 		delete(f.inflight, key)
 	}
@@ -361,13 +364,14 @@ func (f *QuotaFetcher) fetchUncached(ctx context.Context, provider, account stri
 		return unavailableSnapshot(provider, account, now)
 	}
 	return QuotaSnapshot{
-		Provider:  provider,
-		Account:   account,
-		Status:    QuotaStatusOK,
-		UsedPct:   clampPct(parsed.usedPct),
-		Remaining: parsed.remaining,
-		ResetsAt:  parsed.resetsAt,
-		CachedAt:  now.UTC(),
+		Provider:   provider,
+		Account:    account,
+		Status:     QuotaStatusOK,
+		UsedPct:    clampPct(parsed.usedPct),
+		HasUsedPct: parsed.hasUsedPct,
+		Remaining:  parsed.remaining,
+		ResetsAt:   parsed.resetsAt,
+		CachedAt:   now.UTC(),
 	}
 }
 

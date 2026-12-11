@@ -175,3 +175,94 @@ func assertPresetListItems(t *testing.T, list rpc.PresetListResult) {
 		t.Fatalf("custom preset item = %+v", list.Presets[3])
 	}
 }
+
+func seedRevertedAndForkedSpendJournal(t *testing.T, home string) *journal.Store {
+	t.Helper()
+	jStore, err := journal.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = jStore.Close() })
+
+	appendJournalEvent(t, jStore, "parent", event.SessionCreated{
+		ID: "parent", Cwd: home, Model: "openai/gpt-6.1-sol", Approval: "auto", Sandbox: "workspace-write", Runner: "local",
+	})
+	appendJournalTurnUsage(t, jStore, "parent", turnUsageSeed{turnID: "u-1", itemID: "a-1", input: 1_000_000})
+	seqBeforeRevert, err := jStore.Append(t.Context(), "parent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendJournalTurnUsage(t, jStore, "parent", turnUsageSeed{turnID: "u-2", itemID: "a-2", input: 2_000_000})
+	appendJournalEvent(t, jStore, "parent", event.Branch{ParentSeq: seqBeforeRevert})
+
+	appendJournalEvent(t, jStore, "child", event.SessionCreated{
+		ID: "child", ForkOf: "parent", Cwd: home, Model: "openai/gpt-6.1-sol", Approval: "auto", Sandbox: "workspace-write", Runner: "local",
+	})
+	appendJournalTurnUsage(t, jStore, "child", turnUsageSeed{turnID: "u-1", itemID: "a-1", input: 1_000_000})
+	appendJournalTurnUsage(t, jStore, "child", turnUsageSeed{turnID: "u-3", itemID: "a-3", input: 1_000_000})
+	return jStore
+}
+
+type turnUsageSeed struct {
+	turnID string
+	itemID string
+	input  int
+}
+
+func appendJournalTurnUsage(t *testing.T, store *journal.Store, sessionID string, seed turnUsageSeed) {
+	t.Helper()
+	appendJournalEvent(t, store, sessionID, event.TurnStarted{TurnID: seed.turnID})
+	appendJournalEvent(t, store, sessionID, event.UserMessage{ItemID: "um-" + seed.itemID, TurnID: seed.turnID, Kind: "prompt", Text: seed.itemID})
+	appendJournalEvent(t, store, sessionID, event.AssistantMessage{
+		ItemID: seed.itemID, TurnID: seed.turnID, Text: "ok", StopReason: "stop",
+		Usage: event.Usage{Input: seed.input},
+	})
+}
+
+func TestAggregateSpendExcludesRevertedAndInheritedForkSpend(t *testing.T) {
+	home := t.TempDir()
+	jStore := seedRevertedAndForkedSpendJournal(t, home)
+
+	price := model.Price{InputMicros: 1_000_000}
+	cfg := config.Config{
+		Home:   home,
+		Models: map[string]config.ModelSpec{"openai/gpt-6.1-sol": {Price: &price}},
+	}
+	assertRevertedAndForkedLedgers(t, jStore, cfg)
+
+	svc := NewUsageService(jStore, cfg, nil)
+	first, err := svc.Read(t.Context(), rpc.UsageReadParams{ThreadID: "parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits1, misses1 := svc.spend.Stats()
+	second, err := svc.Read(t.Context(), rpc.UsageReadParams{ThreadID: "child"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hits2, misses2 := svc.spend.Stats()
+	if first.TotalCostUSD != "2.0000" || second.TotalCostUSD != "2.0000" {
+		t.Fatalf("cached Read totals = %s / %s, want 2.0000", first.TotalCostUSD, second.TotalCostUSD)
+	}
+	if misses1 != 2 || misses2 != misses1 || hits1 != 0 || hits2 != 2 {
+		t.Fatalf("cache stats hits=(%d->%d) misses=(%d->%d), want (0->2) and (2->2)", hits1, hits2, misses1, misses2)
+	}
+}
+
+func assertRevertedAndForkedLedgers(t *testing.T, jStore *journal.Store, cfg config.Config) {
+	t.Helper()
+	ledger, err := AggregateSpend(jStore, cfg, "parent")
+	if err != nil {
+		t.Fatalf("AggregateSpend: %v", err)
+	}
+	if ledger.ThreadMicros != 1_000_000 || ledger.TotalMicros != 2_000_000 {
+		t.Fatalf("parent ledger = thread:%d total:%d, want 1000000 / 2000000", ledger.ThreadMicros, ledger.TotalMicros)
+	}
+	childLedger, err := AggregateSpend(jStore, cfg, "child")
+	if err != nil {
+		t.Fatalf("AggregateSpend child: %v", err)
+	}
+	if childLedger.ThreadMicros != 2_000_000 || childLedger.TotalMicros != 2_000_000 {
+		t.Fatalf("child ledger = thread:%d total:%d, want 2000000 / 2000000", childLedger.ThreadMicros, childLedger.TotalMicros)
+	}
+}

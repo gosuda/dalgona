@@ -304,20 +304,3 @@ func prepareWorktree(ctx context.Context, cwd string) (string, error) {
 	}
 	return wtDir, nil
 }
-
-func runGateCommand(ctx context.Context, cwd, command string, stderr io.Writer) error {
-	if strings.TrimSpace(command) == "" {
-		return nil
-	}
-	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	cmd.Dir = cwd
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		detail := strings.TrimSpace(string(out))
-		if detail != "" {
-			fmt.Fprintf(stderr, "gate output:\n%s\n", detail)
-		}
-		return fmt.Errorf("gate command failed: %w", err)
-	}
-	return nil
-}

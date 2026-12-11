@@ -100,7 +100,11 @@ func resolveWorkspaceRoot(root string) (string, error) {
 	if !info.IsDir() {
 		return "", fmt.Errorf("syntax: %s is not a directory", abs)
 	}
-	return abs, nil
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", fmt.Errorf("syntax: resolve root: %w", err)
+	}
+	return resolved, nil
 }
 
 func collectWorkspaceJobs(ctx context.Context, scan workspaceScan) ([]workspaceJob, bool, error) {
@@ -194,7 +198,7 @@ func admitWorkspaceJobs(ctx context.Context, candidates []workspaceCandidate, sc
 		if err := ctx.Err(); err != nil {
 			return nil, false, fmt.Errorf("syntax: %w", err)
 		}
-		data, ok := readBoundedRegular(cand.abs, scan.budget.maxFileBytes)
+		data, ok := readBoundedWithinRoot(scan.root, cand.abs, scan.budget.maxFileBytes)
 		if !ok || (scan.match != nil && !scan.match(data)) {
 			continue
 		}
@@ -212,6 +216,26 @@ func isBoundedRegularInfo(info fs.FileInfo, maxBytes int64) bool {
 		return false
 	}
 	return info.Size() <= maxBytes
+}
+
+func readBoundedWithinRoot(absRoot, path string, maxBytes int64) ([]byte, bool) {
+	info, err := os.Lstat(path)
+	if err != nil || !isBoundedRegularInfo(info, maxBytes) {
+		return nil, false
+	}
+	realPath, err := filepath.EvalSymlinks(path)
+	if err != nil || !withinWorkspaceRoot(absRoot, realPath) {
+		return nil, false
+	}
+	return readBoundedRegular(realPath, maxBytes)
+}
+
+func withinWorkspaceRoot(absRoot, target string) bool {
+	rel, err := filepath.Rel(absRoot, target)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func readBoundedRegular(path string, maxBytes int64) ([]byte, bool) {

@@ -43,7 +43,7 @@ var coveredMutations = []string{
 	"thread/start", "thread/name/set", "thread/archive", "thread/unarchive", "thread/compact/start", "thread/revert", "thread/fork",
 	"turn/start", "turn/steer", "turn/interrupt", "review/start", "dalgona/thread/leaf/set", "dalgona/advisor/set", "dalgona/advisor/reset", "dalgona/mail/set",
 	"config/value/write", "config/batchWrite", "dalgona/remote/pull", "dalgona/remote/gc",
-	rpc.MethodPresetSet, rpc.MethodUndoFiles, rpc.MethodHandoff, "dalgona/mcp/toggle", "dalgona/mcp/reconnect",
+	rpc.MethodPresetSet, rpc.MethodUndoFiles, rpc.MethodHandoff, rpc.MethodBugBundle, "dalgona/mcp/toggle", "dalgona/mcp/reconnect",
 }
 
 var (
@@ -105,6 +105,7 @@ var journalBindings = map[string]journalBinding{
 	"turn/steer":              {journaledAs(event.TypeUserMessage), turnSteered},
 	"turn/interrupt":          {journaledAs(event.TypeTurnCompleted), emptyResult},
 	"review/start":            {journaledAs(event.TypeUserMessage), reviewStarted},
+	rpc.MethodHandoff:         {journaledAs(event.TypeSessionCreated), (*server).handoffResult},
 }
 
 func journaledAs(kind string) func(event.Event) bool {
@@ -185,7 +186,7 @@ func receiptCovered(name string, m method) method {
 		if err != nil {
 			return nil, err
 		}
-		if op.id == "" {
+		if op.id == "" || (name == rpc.MethodBugBundle && !isBugBundleSubmit(params)) {
 			return m(s, ctx, params)
 		}
 		if s.native.Load() == nil {
@@ -193,6 +194,19 @@ func receiptCovered(name string, m method) method {
 		}
 		return s.runOperation(ctx, op, func(ctx context.Context) (jsontext.Value, error) { return m(s, ctx, params) })
 	}
+}
+
+func isBugBundleSubmit(params jsontext.Value) bool {
+	var submit bool
+	err := decodeParams(params, func(name string, d *jsontext.Decoder) error {
+		if name != "submit" {
+			return d.SkipValue()
+		}
+		value, readErr := rpc.ReadBool(d)
+		submit = value
+		return readErr
+	})
+	return err == nil && submit
 }
 
 func (s *server) extension(name string) (method, bool) {
@@ -310,7 +324,7 @@ func (s *server) journaledOutcome(rec receipt) (receipt, bool) {
 }
 
 func (s *server) locateEffect(rec receipt) (journaledEffect, bool, error) {
-	if rec.Method == methodThreadStart || rec.Method == methodThreadFork {
+	if rec.Method == methodThreadStart || rec.Method == methodThreadFork || rec.Method == rpc.MethodHandoff {
 		return s.createdThread(rec.OperationID)
 	}
 	if rec.ThreadID == "" {
@@ -370,6 +384,29 @@ func (s *server) threadResult(effect journaledEffect) (jsontext.Value, error) {
 		return nil, unknownThread(effect.thread.ID())
 	}
 	return rpc.Marshal(rpc.ThreadReadResponse{Thread: s.threadObject(info, threadStatus(effect.thread), nil)})
+}
+
+func (s *server) handoffResult(effect journaledEffect) (jsontext.Value, error) {
+	records, _, err := effect.thread.Records()
+	if err != nil {
+		return nil, err
+	}
+	created, _ := effect.event.(event.SessionCreated)
+	brief := ""
+	for _, rec := range records {
+		comp, ok := rec.Event.(event.Compaction)
+		if !ok {
+			continue
+		}
+		if created.Operation == "" || comp.Operation == created.Operation {
+			brief = comp.Summary
+			break
+		}
+		if brief == "" {
+			brief = comp.Summary
+		}
+	}
+	return rpc.Marshal(rpc.HandoffResult{NewThreadID: effect.thread.ID(), Brief: brief})
 }
 
 func effectIn(records []event.Seqd, operationID string) (event.Event, bool) {

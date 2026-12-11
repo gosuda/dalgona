@@ -52,6 +52,7 @@ func (t *Tool) Spec() tool.Spec {
 		Description: "Fetch an HTTP or HTTPS URL. HTML is converted to Markdown: the main article is extracted, links resolve against the final URL, and only HTTP and HTTPS links stay. A page that needs a browser to render fails with a message that names the URL. Other textual content is returned unchanged. The response body is capped by max_bytes.",
 		Schema:      jsontext.Value(`{"type":"object","properties":{"url":{"type":"string"},"max_bytes":{"type":"integer","minimum":1,"maximum":16777216}},"required":["url"],"additionalProperties":false}`),
 		Keep:        tool.KeepHead,
+		Network:     true,
 	}
 }
 

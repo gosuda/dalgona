@@ -306,7 +306,9 @@ func (w *worker) prepareInBand(toolCall event.ToolCall) (*prepared, *inBandDenia
 	if !ok {
 		return nil, &inBandDenial{tool.ClassRemote, "", decline(by, "Tool "+toolCall.Name+" not found")}
 	}
-	if refusal, refused := w.readOnlyRefusal(item.Class(), toolCall.Name); refused {
+	spec := item.Spec()
+	spec.Name = toolCall.Name
+	if refusal, refused := w.readOnlyRefusal(item.Class(), spec); refused {
 		return nil, &inBandDenial{item.Class(), "", refusal}
 	}
 	if err := w.t.ext.Direct(toolCall.Name); err != nil {

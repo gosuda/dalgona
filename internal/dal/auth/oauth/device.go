@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -218,21 +219,64 @@ func readDeviceGrant(decoded object, provider Provider, idField string) (deviceG
 	if err != nil {
 		return deviceGrant{}, fmt.Errorf("decode oauth verification URL: %w", err)
 	}
-	seconds, err := decoded.integer("interval")
-	if err != nil {
-		return deviceGrant{}, fmt.Errorf("decode oauth device interval: %w", err)
-	}
 	if deviceCode == "" || userCode == "" {
 		return deviceGrant{}, errors.New("oauth device response is missing its codes")
 	}
-	interval := time.Duration(seconds) * time.Second
-	if _, present := decoded["interval"]; !present && provider.ID != "chatgpt" {
-		interval = 5 * time.Second
+	interval, err := devicePollInterval(decoded, provider)
+	if err != nil {
+		return deviceGrant{}, err
+	}
+	resolvedURL := cmp.Or(verifyURL, provider.DeviceVerificationURL)
+	if resolvedURL != "" {
+		if err := validateDeviceVerifyURL(resolvedURL); err != nil {
+			return deviceGrant{}, err
+		}
 	}
 	return deviceGrant{
-		deviceCode: deviceCode, userCode: userCode, verifyURL: cmp.Or(verifyURL, provider.DeviceVerificationURL),
+		deviceCode: deviceCode, userCode: userCode, verifyURL: resolvedURL,
 		interval: interval,
 	}, nil
+}
+
+func devicePollInterval(decoded object, provider Provider) (time.Duration, error) {
+	seconds, err := decoded.integer("interval")
+	if err != nil {
+		return 0, fmt.Errorf("decode oauth device interval: %w", err)
+	}
+	if _, present := decoded["interval"]; !present && provider.ID != "chatgpt" {
+		return 5 * time.Second, nil
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
+func validateDeviceVerifyURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid oauth verification URL: %w", err)
+	}
+	if isAllowedChallengeURL(parsed) {
+		return nil
+	}
+	return errors.New("oauth verification URL must use https or loopback http")
+}
+
+func isAllowedChallengeURL(u *url.URL) bool {
+	if u == nil || u.Host == "" {
+		return false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return true
+	case "http":
+		host := u.Hostname()
+		if strings.EqualFold(host, "localhost") || strings.EqualFold(host, "localhost.localdomain") {
+			return true
+		}
+		ip, err := netip.ParseAddr(host)
+		return err == nil && ip.IsLoopback()
+	default:
+		return false
+	}
 }
 
 func wait(ctx context.Context, delay time.Duration) error {

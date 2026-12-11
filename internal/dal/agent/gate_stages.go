@@ -19,7 +19,7 @@ type gateRun struct {
 
 func (w *worker) decide(ctx context.Context, gc gateCall, requestID string) verdict {
 	run := w.gatePrepare(gc, requestID)
-	if refusal, refused := w.readOnlyRefusal(run.gc.class, run.gc.call.Name); refused {
+	if refusal, refused := w.readOnlyRefusal(run.gc.class, tool.Spec{Name: run.gc.call.Name, Network: run.gc.network}); refused {
 		return refusal
 	}
 	if v, ok := gateMandatory(run); ok {

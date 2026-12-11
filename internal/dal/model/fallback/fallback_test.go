@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -356,5 +357,60 @@ func assertRouterOutcome(t *testing.T, router *fallback.Router, plan fallback.Pl
 	outcome, err := router.Execute(t.Context(), plan, model.Request{Model: "claude-opus-5-5"}, fallback.Callbacks{Open: opener})
 	if err != nil || outcome.ServingProvider != want.ServingProvider || outcome.IsFallback != want.IsFallback {
 		t.Fatalf("outcome = (%+v, %v), want provider=%s fallback=%v", outcome, err, want.ServingProvider, want.IsFallback)
+	}
+}
+
+type transientNetErr struct{}
+
+func (transientNetErr) Error() string   { return "connection reset by peer" }
+func (transientNetErr) Timeout() bool   { return true }
+func (transientNetErr) Temporary() bool { return true }
+
+var _ net.Error = transientNetErr{}
+
+func transientPreDeltaOpener(attempts *int) func(context.Context, fallback.Candidate, pool.Lease, model.Request) (model.Stream, error) {
+	replies := [][]model.Event{
+		{model.Error{Status: http.StatusServiceUnavailable, Err: &model.HTTPError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}}},
+		{model.Error{Status: http.StatusRequestTimeout, Err: &model.HTTPError{Status: http.StatusRequestTimeout, Err: errors.New("408")}}},
+		{model.Error{Err: transientNetErr{}}},
+		{model.TextDelta{Text: "recovered"}, model.Done{StopReason: "stop"}},
+	}
+	return func(ctx context.Context, _ fallback.Candidate, _ pool.Lease, _ model.Request) (model.Stream, error) {
+		idx := *attempts
+		*attempts++
+		return scriptedStream(ctx, replies[min(idx, len(replies)-1)]...), nil
+	}
+}
+
+func TestRouterRetriesPreDeltaTransientErrorsAndStopsPostDelta(t *testing.T) {
+	store := seedFallbackStore(t)
+	router := fallback.NewRouter(pool.New(pool.Options{Store: store}))
+	attempts := 0
+	plan := fallback.Plan{Primary: fallback.Candidate{Provider: "anthropic", Model: "claude-opus-5-5"}}
+	var got string
+	outcome, err := router.Execute(t.Context(), plan, model.Request{Model: "claude-opus-5-5"}, fallback.Callbacks{
+		Open: transientPreDeltaOpener(&attempts),
+		Sleep: func(context.Context, time.Duration) error {
+			return nil
+		},
+		Emit: func(e model.Event) {
+			if d, ok := e.(model.TextDelta); ok {
+				got += d.Text
+			}
+		},
+	})
+	if err != nil || got != "recovered" || attempts != 4 || outcome.ServingProvider != "anthropic" {
+		t.Fatalf("pre-delta transient retry = (%+v, %v) text=%q attempts=%d, want 4 attempts and recovered", outcome, err, got, attempts)
+	}
+
+	postAttempts := 0
+	_, postErr := router.Execute(t.Context(), plan, model.Request{Model: "claude-opus-5-5"}, fallback.Callbacks{
+		Open: func(ctx context.Context, _ fallback.Candidate, _ pool.Lease, _ model.Request) (model.Stream, error) {
+			postAttempts++
+			return scriptedStream(ctx, model.TextDelta{Text: "partial"}, model.Error{Status: http.StatusServiceUnavailable, Err: errors.New("503")}), nil
+		},
+	})
+	if postErr == nil || postAttempts != 1 {
+		t.Fatalf("post-delta 503 = (%v, attempts=%d), want failure in 1 attempt", postErr, postAttempts)
 	}
 }

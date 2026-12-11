@@ -17,9 +17,10 @@ import (
 )
 
 type quotaParsed struct {
-	usedPct   float64
-	remaining string
-	resetsAt  string
+	usedPct    float64
+	hasUsedPct bool
+	remaining  string
+	resetsAt   string
 }
 
 type quotaAdapter struct {
@@ -276,7 +277,7 @@ func parseOpenRouterQuota(status int, _ http.Header, body []byte) (quotaParsed, 
 	limit, okL := nestedFloat(obj, "data", "limit")
 	if okU && okL && limit > 0 {
 		rem := max(limit-used, 0)
-		return quotaParsed{usedPct: (used / limit) * 100, remaining: fmt.Sprintf("$%.2f", rem)}, true
+		return quotaParsed{usedPct: (used / limit) * 100, hasUsedPct: true, remaining: fmt.Sprintf("$%.2f", rem)}, true
 	}
 	if rem, ok := nestedFloat(obj, "data", "limit_remaining"); ok {
 		return quotaParsed{remaining: fmt.Sprintf("$%.2f", max(rem, 0))}, true
@@ -362,7 +363,7 @@ func parseMuseQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) 
 		return quotaParsed{}, false
 	}
 	if !active {
-		return quotaParsed{usedPct: 100, remaining: "inactive"}, true
+		return quotaParsed{usedPct: 100, hasUsedPct: true, remaining: "inactive"}, true
 	}
 	if used, ok := nestedFloat(obj, "used_pct"); ok {
 		reset, _ := nestedString(obj, "resets_at")
@@ -626,9 +627,10 @@ func quotaFromUsedPct(usedPct float64, resetsAt string) quotaParsed {
 	clamped := clampPct(usedPct)
 	rem := clampPct(100 - clamped)
 	return quotaParsed{
-		usedPct:   clamped,
-		remaining: fmt.Sprintf("%.1f%%", rem),
-		resetsAt:  resetsAt,
+		usedPct:    clamped,
+		hasUsedPct: true,
+		remaining:  fmt.Sprintf("%.1f%%", rem),
+		resetsAt:   resetsAt,
 	}
 }
 

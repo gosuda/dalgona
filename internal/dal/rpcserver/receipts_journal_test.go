@@ -2,9 +2,14 @@ package rpcserver
 
 import (
 	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	json "encoding/json/v2"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -148,5 +153,78 @@ func TestInterruptedThreadStartSettlesFromTheJournal(t *testing.T) {
 	}
 	if data, ok := rpc.ErrorDataOf(record.Error); !ok || data.Kind != rpc.ErrorCancelled {
 		t.Fatalf("unjournaled thread/start error = %+v, want cancelled", record.Error)
+	}
+}
+
+func TestInterruptedHandoffSettlesFromTheJournal(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	c := r.connectNative(ServeOptions{})
+	source := c.startThread(r)
+	thread, err := r.host.Resume(t.Context(), source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handedOp := rpc.NewOperationID()
+	res, err := thread.Handoff(agent.WithOperation(t.Context(), handedOp), "verify handoff recovery")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeInterruptedReceipt(t, r.home, receipt{OperationID: handedOp, Method: rpc.MethodHandoff, State: stateRunning})
+	record := c.operation(handedOp)
+	var recovered rpc.HandoffResult
+	if err := json.Unmarshal(record.Result, &recovered); err != nil || record.State != stateSucceeded {
+		t.Fatalf("handoff receipt = %+v (%v), want succeeded", record, err)
+	}
+	if recovered.NewThreadID != res.NewThreadID || !strings.Contains(recovered.Brief, "verify handoff recovery") {
+		t.Fatalf("recovered handoff = %+v, want thread %s with brief", recovered, res.NewThreadID)
+	}
+}
+
+func TestBugBundleOperationIdempotencyAndTOCTOU(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	var submitCalls atomic.Int32
+	var submittedBody string
+	c := r.connectNative(ServeOptions{
+		BugSubmit: func(_ context.Context, req BugSubmitRequest) (string, error) {
+			submitCalls.Add(1)
+			submittedBody = req.Body
+			return "https://github.com/gosuda/dalgona/issues/42", nil
+		},
+	})
+	var preview rpc.BugBundleResult
+	c.ok(rpc.MethodBugBundle, map[string]any{"note": "initial-note", "submit": false}, &preview)
+	raw, err := os.ReadFile(preview.BundlePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	digest := hex.EncodeToString(sum[:])
+
+	badDigest := c.call(rpc.MethodBugBundle, map[string]any{
+		"submit":     true,
+		"note":       "initial-note",
+		"bundlePath": preview.BundlePath,
+		"digest":     strings.Repeat("0", 64),
+	})
+	if badDigest.Error == nil || badDigest.Error.Code != rpc.CodeInvalidParams {
+		t.Fatalf("wrong digest bug/bundle = %+v, want -32602", badDigest)
+	}
+	if submitCalls.Load() != 0 {
+		t.Fatalf("bad digest invoked BugSubmit %d times", submitCalls.Load())
+	}
+
+	opID := rpc.NewOperationID()
+	req := map[string]any{
+		"submit":            true,
+		"note":              "initial-note",
+		"bundlePath":        preview.BundlePath,
+		"digest":            digest,
+		rpc.OperationMember: opID,
+	}
+	var first, second rpc.BugBundleResult
+	c.ok(rpc.MethodBugBundle, req, &first)
+	c.ok(rpc.MethodBugBundle, req, &second)
+	if submitCalls.Load() != 1 || first.IssueURL != second.IssueURL || submittedBody != string(raw) {
+		t.Fatalf("idempotent submit calls=%d first=%+v second=%+v", submitCalls.Load(), first, second)
 	}
 }

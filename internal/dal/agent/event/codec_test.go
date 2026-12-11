@@ -145,6 +145,7 @@ func randomEvents(r *rand.Rand) []event.Event {
 			ID: text(r), Parent: text(r), ForkOf: text(r), Cwd: text(r), Model: text(r),
 			Approval: pick(r, "auto", "yolo", "ask"), Sandbox: pick(r, "workspace-write", "off"),
 			Runner: text(r), InstructionsBlob: optionalBlob(r),
+			ReadOnly: r.IntN(2) == 0, UntrustedWorkspace: r.IntN(2) == 0,
 		},
 		event.RunnerBound{Runner: text(r), Service: text(r), BoxID: text(r), Baseline: text(r)},
 		event.TurnStarted{TurnID: text(r)},

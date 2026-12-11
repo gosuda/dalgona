@@ -140,7 +140,7 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 
 | Method | Result |
 |---|---|
-| `thread/start {model?, modelProvider?, cwd?, approvalPolicy?, sandbox?, config?}` | `ThreadStartResponse`. The server also sends `thread/started`. A missing `model` takes the model from the current settings. A `model` without `/` is a Codex bare id: the server prefixes it with `modelProvider`, or else with the provider of the current settings model. A missing `approvalPolicy` or `sandbox` takes the current settings value. `config.model_reasoning_effort` sets the thread's default reasoning effort: every turn of the thread that sends no `effort` uses it, and a turn's own `effort` wins. It is journaled with the thread, so `thread/resume` and `thread/fork` keep it, and the response reports it as `reasoningEffort`. A non-empty value outside `low`, `medium`, `high`, `xhigh`, `max` MUST give `-32602` `unsupported model_reasoning_effort <value>`. A value outside the declared levels of the thread's model MUST give `-32602` `unsupported reasoning effort: <value>` before the server creates a thread. A model that declares no level MUST accept the value and send each request without one. |
+| `thread/start {model?, modelProvider?, cwd?, approvalPolicy?, sandbox?, gate?, config?}` | `ThreadStartResponse`. The server also sends `thread/started`. A missing `model` takes the model from the current settings. A `model` without `/` is a Codex bare id: the server prefixes it with `modelProvider`, or else with the provider of the current settings model. A missing `approvalPolicy` or `sandbox` takes the current settings value. `config.model_reasoning_effort` sets the thread's default reasoning effort: every turn of the thread that sends no `effort` uses it, and a turn's own `effort` wins. It is journaled with the thread, so `thread/resume` and `thread/fork` keep it, and the response reports it as `reasoningEffort`. A non-empty value outside `low`, `medium`, `high`, `xhigh`, `max` MUST give `-32602` `unsupported model_reasoning_effort <value>`. A value outside the declared levels of the thread's model MUST give `-32602` `unsupported reasoning effort: <value>` before the server creates a thread. A model that declares no level MUST accept the value and send each request without one. An optional `gate` command runs on the server after each completed turn. |
 | `thread/resume {threadId, excludeTurns?}` | `ThreadResumeResponse` with all turns of the active path. The snapshot MUST replay the full active path, including history before a compaction marker. When `excludeTurns` is `true`, `thread.turns` MUST be `[]`. The `tokenUsage` member MUST still hold the totals of the full active path. |
 | `thread/list {cursor?, limit?, archived?}` | Threads ordered by `updatedAt`, newest first. `archived` selects archived threads. `limit` defaults to 50. `nextCursor` is the offset of the next page. |
 | `thread/read {threadId, includeTurns?}` | `{thread}`. Turns are present only with `includeTurns`. |
@@ -193,8 +193,13 @@ A client MAY validate every message against the schemas. A client MUST ignore an
 | `dalgona/thread/handoff {threadId, goal?}` | `{newThreadId, brief}`. Creates a fresh thread seeded with a masked handoff brief from the source thread. |
 | `dalgona/topology/read {threadId}` | `{recipe?, activeCount, doneCount, failedCount, d2Source, nodes, edges}`. Returns thread topology merged with active daemon orchestration when present. |
 | `dalgona/thread/export {threadId, format?}` | `{content, filename}`. Exports the active path as `markdown` (default) or `json`. Another `format` MUST give `-32602`. |
-| `dalgona/bug/bundle {threadId?, submit?, note?}` | `{bundlePath, issueUrl?, redactedCount}`. Writes a secret-redacted and PII-redacted local bundle. When `submit` is `false`, the server MUST make no network call. |
+| `dalgona/bug/bundle {threadId?, submit?, note?, bundlePath?, digest?}` | `{bundlePath, issueUrl?, redactedCount, digest?}`. Writes a secret-redacted and PII-redacted local bundle. When `submit` is `false`, the server MUST make no network call. When `bundlePath` and `digest` are set on submit, the server verifies the digest before submission. |
 | `dalgona/lsp/query {cwd?, op, path, line?, col?}` | `{available, hover?, locations?, diagnostics?}`. Runs read-only `hover`, `definition`, `references`, or `diagnostics`. Returns `{available:false}` when disabled or unavailable. |
+| `dalgona/mcp/health {threadId?, name?, probe?}` | `{version, servers}`. Reports MCP server configuration, auth status, health, tool count, and optional live probe latency. |
+| `dalgona/mcp/toggle {threadId?, name, enabled}` | `{name, enabled, version, runtimeStatus, restartRequired}`. Enables or disables a user-configured MCP server in settings. |
+| `dalgona/mcp/reconnect {threadId?, name?}` | `{version, reconnected, restartRequired, servers}`. Reconnects one or all configured MCP servers and reports refreshed health rows. |
+| `dalgona/plugin/commands {}` | `{commands}`. Lists registered Starlark plugin commands with their names and descriptions. |
+| `dalgona/plugin/run {threadId, name, args?}` | `{status, prints, value?, error?}`. Runs a named Starlark plugin command against a thread and returns its output. |
 
 `thread/revert`, `thread/fork`, `turn/start`, and `dalgona/thread/leaf/set` require an idle thread. A running thread MUST give `-32600` `thread <id> is running`.
 
@@ -411,7 +416,7 @@ A `userMessage` item MUST carry `keywords` when its prompt fired notices. Each e
   With no prompt or stdin, headless mode waits for recovery without starting another turn.
   Without either selector, `-p` requires a prompt or piped input.
 - `-m`, `--preset <name>`, `--approval auto|ask|yolo`, and `--sandbox workspace-write|off` apply to a new thread. `-C <dir>` changes the working directory first.
-- `--gate <command>` runs a verification command after a completed `-p` turn and exits non-zero when it fails.
+- `--gate <command>` forwards a post-turn verification command on `thread/start` and exits non-zero when it fails.
 - `--worktree` starts the turn in a detached git worktree under `.outline/worktree`.
 - In `-p` mode the client declines every approval request and refuses every question, so the model receives `declined: no client could answer this question`.
 - `login [provider] [--device-auth]`, `logout <provider>`, `models`, and `export [--format markdown|json] <thread-id>` complete without the TUI. `login` without a provider lists the providers.

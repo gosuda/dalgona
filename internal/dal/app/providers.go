@@ -33,16 +33,22 @@ import (
 )
 
 type credentials struct {
-	store     *auth.Store
-	product   config.Product
-	log       *slog.Logger
-	providers func(string) (oauth.Provider, bool)
-	quotas    *auth.QuotaFetcher
-	onNotice  func(string)
-	mu        sync.Mutex
-	sources   map[string]*sourceEntry
-	pool      *pool.Pool
-	router    *fallback.Router
+	store       *auth.Store
+	product     config.Product
+	log         *slog.Logger
+	providers   func(string) (oauth.Provider, bool)
+	quotas      *auth.QuotaFetcher
+	onNotice    func(string)
+	mu          sync.Mutex
+	sources     map[string]*sourceEntry
+	pool        *pool.Pool
+	router      *fallback.Router
+	quotaCtx    context.Context
+	cancelQuota context.CancelFunc
+	quotaWG     sync.WaitGroup
+	quotaMu     sync.Mutex
+	quotaActive bool
+	quotaNext   time.Time
 }
 
 type sourceEntry struct {
@@ -67,10 +73,50 @@ func newCredentials(store *auth.Store, product config.Product, logger *slog.Logg
 	if len(lookups) > 0 && lookups[0] != nil {
 		lookup = lookups[0]
 	}
+	quotaCtx, cancelQuota := context.WithCancel(context.Background())
 	return &credentials{
 		store: store, product: cmp.Or(product, config.ProductDalgona), log: cmp.Or(logger, slog.Default()),
 		providers: lookup, quotas: auth.NewQuotaFetcher(auth.QuotaOptions{Store: store}), sources: make(map[string]*sourceEntry),
+		quotaCtx: quotaCtx, cancelQuota: cancelQuota,
 	}
+}
+
+func (c *credentials) close() {
+	if c == nil {
+		return
+	}
+	if c.cancelQuota != nil {
+		c.cancelQuota()
+	}
+	c.quotaWG.Wait()
+}
+
+func (c *credentials) triggerQuotaRefresh(cfg config.Config) {
+	if c == nil || cfg.UsageReservePct <= 0 || c.quotas == nil || c.quotaCtx == nil {
+		return
+	}
+	now := time.Now()
+	c.quotaMu.Lock()
+	if c.quotaActive || now.Before(c.quotaNext) || c.quotaCtx.Err() != nil {
+		c.quotaMu.Unlock()
+		return
+	}
+	c.quotaActive = true
+	quotas := c.quotas
+	c.quotaWG.Add(1)
+	c.quotaMu.Unlock()
+	go func() {
+		defer c.quotaWG.Done()
+		defer func() {
+			c.quotaMu.Lock()
+			c.quotaActive = false
+			c.quotaNext = time.Now().Add(auth.DefaultQuotaCacheTTL)
+			c.quotaMu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(c.quotaCtx, auth.DefaultQuotaTimeout*2)
+		defer cancel()
+		_ = quotas.FetchAll(ctx, nil, false)
+	}()
 }
 
 func (c *credentials) ensureRouter(cfg config.Config) *fallback.Router {

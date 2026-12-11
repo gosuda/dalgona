@@ -69,6 +69,7 @@ func (*SearchTool) Spec() tool.Spec {
 		Description: "Search the web for a query and return matching titles, URLs, and snippets in Markdown. Optional allowed_domains filters results to listed hosts.",
 		Schema:      jsontext.Value(`{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":1,"maximum":20},"allowed_domains":{"type":"array","items":{"type":"string"}}},"required":["query"],"additionalProperties":false}`),
 		Keep:        tool.KeepHead,
+		Network:     true,
 	}
 }
 

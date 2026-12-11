@@ -176,13 +176,15 @@ func assertThreeLinePrunedStub(t *testing.T, stub, original, wantSHA string) {
 	}
 }
 
-func TestSecondCompactionNeverReSummarizesPreviousSummary(t *testing.T) {
+func TestSecondCompactionFoldsPriorSummaryWithoutLedgerDuplication(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(h *harness) {
 		h.cfg.Config.CompactionKeepTokens = 1
 		h.cfg.Config.Models = map[string]config.ModelSpec{"openai/gpt-test": {ContextWindow: 100_000_000}}
 	})
+	h.write("ledger.txt", "data\n")
 	h.model.push(
+		calls(call{id: "r1", name: "read", args: `{"path":"ledger.txt"}`}),
 		textWithInput("first reply", 50000),
 		textWithInput("second reply", 50000),
 		text("FIRST_GEN_SUMMARY"),
@@ -202,22 +204,37 @@ func TestSecondCompactionNeverReSummarizesPreviousSummary(t *testing.T) {
 	if err := thread.Compact(t.Context()); err != nil {
 		t.Fatalf("second compact: %v", err)
 	}
-	foundSecond := false
+	assertSecondCompactionInput(t, h)
+	ledger, err := thread.Ledger(t.Context())
+	if err != nil {
+		t.Fatalf("Ledger: %v", err)
+	}
+	if !slices.Contains(ledger.ReadFiles, "ledger.txt") {
+		t.Fatalf("ReadFiles = %v, want ledger.txt preserved across compactions", ledger.ReadFiles)
+	}
+}
+
+func assertSecondCompactionInput(t *testing.T, h *harness) {
+	t.Helper()
+	var inputs []string
 	for i := range h.model.count() {
 		req := h.model.request(i)
-		if req["instructions"] != prompt.Compaction {
-			continue
-		}
-		raw := h.model.raw(i)
-		if strings.Contains(raw, "<previous-summary>") || strings.Contains(raw, "FIRST_GEN_SUMMARY") {
-			t.Fatalf("compaction request %d re-summarized previous summary: %s", i, raw)
-		}
-		if strings.Contains(raw, "turn three") {
-			foundSecond = true
+		if req["instructions"] == prompt.Compaction {
+			inputs = append(inputs, strings.Join(userTexts(req), "\n"))
 		}
 	}
-	if !foundSecond {
-		t.Fatal("expected second compaction request covering turn three")
+	if len(inputs) != 2 {
+		t.Fatalf("compaction request count = %d, want 2", len(inputs))
+	}
+	second := inputs[1]
+	if !strings.Contains(second, "turn three") {
+		t.Fatalf("second compaction input missed turn three: %s", second)
+	}
+	if !strings.Contains(second, "<prior-summary>") || !strings.Contains(second, "FIRST_GEN_SUMMARY") {
+		t.Fatalf("second compaction input dropped prior summary: %s", second)
+	}
+	if strings.Contains(second, "<ledger>") || strings.Contains(second, "</ledger>") {
+		t.Fatalf("second compaction input duplicated prior ledger block: %s", second)
 	}
 }
 

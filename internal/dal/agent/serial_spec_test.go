@@ -14,16 +14,18 @@ import (
 func TestSpecSerialMarksOnlyStatefulReadTools(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
-		tool   tool.Tool
-		name   string
-		serial bool
+		tool    tool.Tool
+		name    string
+		serial  bool
+		network bool
 	}{
 		{tool: todo.New(), name: "todo", serial: true},
 		{tool: asktool.New(nil), name: asktool.Name, serial: true},
 		{tool: yieldTool{}, name: tool.YieldName, serial: true},
 		{tool: read.New(), name: "read"},
 		{tool: search.New(), name: "search"},
-		{tool: webfetch.New(), name: "web_fetch"},
+		{tool: webfetch.New(), name: "web_fetch", network: true},
+		{tool: webfetch.NewSearch(), name: webfetch.SearchName, network: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -37,6 +39,9 @@ func TestSpecSerialMarksOnlyStatefulReadTools(t *testing.T) {
 			}
 			if spec.Serial != tc.serial {
 				t.Fatalf("%s Serial = %t, want %t", tc.name, spec.Serial, tc.serial)
+			}
+			if spec.Network != tc.network {
+				t.Fatalf("%s Network = %t, want %t", tc.name, spec.Network, tc.network)
 			}
 		})
 	}

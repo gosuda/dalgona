@@ -36,6 +36,7 @@ type scriptedDaemon struct {
 	mu          sync.Mutex
 	dials       int
 	methods     []string
+	starts      []rpc.ThreadStartParams
 	inputs      []string
 }
 
@@ -65,6 +66,13 @@ func (d *scriptedDaemon) handle(conn *rpc.Conn, method string, params jsontext.V
 	case "initialize":
 		return jsontext.Value(`{}`), nil
 	case "thread/start":
+		var start rpc.ThreadStartParams
+		if err := json.Unmarshal(params, &start); err != nil {
+			return nil, fmt.Errorf("decode thread/start: %w", err)
+		}
+		d.mu.Lock()
+		d.starts = append(d.starts, start)
+		d.mu.Unlock()
 		return jsontext.Value(`{"thread":{"id":"th-1"}}`), nil
 	case "thread/resume":
 		return jsontext.Value(d.resumeReply), d.send(conn, d.resumeNotes)
@@ -106,6 +114,12 @@ func (d *scriptedDaemon) submitted() []string {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return slices.Clone(d.inputs)
+}
+
+func (d *scriptedDaemon) startedParams() []rpc.ThreadStartParams {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.starts)
 }
 
 func itemNote(thread, turn, item string) scriptedNote {

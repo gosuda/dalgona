@@ -17,12 +17,9 @@ type HandoffResult struct {
 }
 
 func (t *Thread) Handoff(ctx context.Context, goal string) (HandoffResult, error) {
-	v, err := t.view(ctx)
+	v, err := t.idleView(ctx)
 	if err != nil {
 		return HandoffResult{}, err
-	}
-	if v.state.Status == event.StatusTurnRunning || v.state.Status == event.StatusAwaitingApproval {
-		return HandoffResult{}, runningError(t.id)
 	}
 	path := event.ActivePath(v.records)
 	ledger := BuildBlockLedger(path, v.state.Todos)

@@ -637,3 +637,176 @@ base_url = "` + baseURL + `/two"
 	})
 	return host, cwd
 }
+
+func startTransientFallbackServer(t *testing.T, slot1Hits, slot2Hits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/responses" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer sk-slot-1" {
+			slot2Hits.Add(1)
+			http.Error(w, "unexpected slot 2 hit", http.StatusBadRequest)
+			return
+		}
+		writeTransientSlot1Response(w, slot1Hits.Add(1))
+	}))
+}
+
+func writeTransientSlot1Response(w http.ResponseWriter, hit int32) {
+	switch hit {
+	case 1:
+		w.Header().Set("Retry-After", "65")
+		http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+	case 2:
+		http.Error(w, "gateway timeout", http.StatusRequestTimeout)
+	case 3:
+		http.Error(w, "internal error", http.StatusInternalServerError)
+	default:
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"recovered-transient\"}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}\n\n")
+	}
+}
+
+func TestFallbackProviderPreservesRetryWatchAndRetriesTransientPreDelta(t *testing.T) {
+	clearProviderKeys(t)
+	var slot1Hits, slot2Hits, retryEvents atomic.Int32
+	srv := startTransientFallbackServer(t, &slot1Hits, &slot2Hits)
+	defer srv.Close()
+
+	home := t.TempDir()
+	store := loadStore(t, home)
+	_ = store.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-slot-1"})
+	_ = store.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-slot-2"})
+	creds := newCredentials(store, config.ProductDal, nil)
+	cfg := config.Config{
+		Home:               home,
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"openai": {Wire: config.WireOpenAIResponses, BaseURL: srv.URL},
+		},
+	}
+	reg, err := creds.registry(cfg, func(int, model.Verdict, int, time.Duration) {
+		retryEvents.Add(1)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disableProviderRetrySleep(reg, "openai")
+
+	var attendedCalls, tickCalls atomic.Int32
+	ctx := model.WithRetryWatch(t.Context(), model.RetryWatch{
+		Attended:   func() bool { attendedCalls.Add(1); return true },
+		Tick:       func(time.Duration) { tickCalls.Add(1) },
+		ReplaySafe: func() bool { return true },
+	})
+	got := collectStreamText(t, reg, ctx, "openai", "m1")
+	if got != "recovered-transient" {
+		t.Fatalf("stream text = %q, want recovered-transient", got)
+	}
+	if slot1Hits.Load() != 4 || slot2Hits.Load() != 0 {
+		t.Fatalf("hits slot1=%d slot2=%d, want 4 and 0", slot1Hits.Load(), slot2Hits.Load())
+	}
+	if attendedCalls.Load() == 0 || tickCalls.Load() == 0 || retryEvents.Load() != 3 {
+		t.Fatalf("RetryWatch/OnRetry callbacks attended=%d ticks=%d retries=%d, want >0, >0, 3", attendedCalls.Load(), tickCalls.Load(), retryEvents.Load())
+	}
+}
+
+func disableProviderRetrySleep(reg *model.Registry, providerID string) {
+	orig, ok := reg.Provider(providerID)
+	if !ok {
+		return
+	}
+	switch fp := orig.(type) {
+	case *fallbackProvider:
+		fp.retry.Sleep = func(context.Context, time.Duration) error { return nil }
+	case fallbackImageProvider:
+		fp.retry.Sleep = func(context.Context, time.Duration) error { return nil }
+	}
+}
+
+func startReserveQuotaServer(t *testing.T, quotaHits *atomic.Int32) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		quotaHits.Add(1)
+		if r.URL.Path == "/primary" {
+			_, _ = io.WriteString(w, `{"used":95,"limit":100}`)
+			return
+		}
+		_, _ = io.WriteString(w, `{"used":10,"limit":100}`)
+	}))
+}
+
+func waitCachedQuota(t *testing.T, quotas *auth.QuotaFetcher, provider string, quotaHits *atomic.Int32) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, ok := quotas.CachedRemainingPct(provider, ""); ok {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("background quota refresh did not populate cache (hits=%d)", quotaHits.Load())
+}
+
+func TestHostSharesQuotaFetcherAndTriggerRefreshEnforcesReserve(t *testing.T) {
+	clearProviderKeys(t)
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("DAL_HOME", home)
+	host, closeHost, err := NewHost(t.Context(), Options{Product: config.ProductDal, Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = closeHost() }()
+	if host.Quotas() == nil {
+		t.Fatal("host.Quotas() = nil, want shared QuotaFetcher from app.NewHost")
+	}
+
+	var quotaHits, primaryHits, fallbackHits atomic.Int32
+	quotaSrv := startReserveQuotaServer(t, &quotaHits)
+	defer quotaSrv.Close()
+	apiSrv := newReserveTestAPIServer(t, &primaryHits, &fallbackHits)
+
+	store := loadStore(t, t.TempDir())
+	_ = store.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-prim"})
+	_ = store.AddSlot("google", auth.Credential{Type: "api_key", Key: "sk-goog"})
+	creds := newCredentials(store, config.ProductDal, nil)
+	defer creds.close()
+	creds.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{
+		Store: store,
+		Endpoints: map[string]string{
+			"openai": quotaSrv.URL + "/primary",
+			"google": quotaSrv.URL + "/fallback",
+		},
+	})
+	cfg := config.Config{
+		Home:               storeHome(store),
+		Preset:             "res",
+		UsageReservePct:    10,
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"openai": {Wire: config.WireOpenAIResponses, BaseURL: apiSrv.URL + "/primary"},
+			"google": {Wire: config.WireOpenAIResponses, BaseURL: apiSrv.URL + "/fallback"},
+		},
+		Presets: map[string]config.PresetSpec{
+			"res": {Name: "res", Default: "openai/m1", Fallbacks: []string{"google/m2"}},
+		},
+	}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds.triggerQuotaRefresh(cfg)
+	waitCachedQuota(t, creds.quotas, "openai", &quotaHits)
+	subText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-auto-refresh", "subagent"), "openai", "m1")
+	if subText != "from-fallback" || primaryHits.Load() != 0 || fallbackHits.Load() != 1 {
+		t.Fatalf("auto-refreshed reserve: text=%q primary=%d fallback=%d, want from-fallback with 0 primary hits", subText, primaryHits.Load(), fallbackHits.Load())
+	}
+}
+
+func storeHome(store *auth.Store) string {
+	return store.Dir()
+}

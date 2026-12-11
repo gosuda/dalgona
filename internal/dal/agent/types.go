@@ -97,6 +97,7 @@ type HostConfig struct {
 	EditJudge        ClientFactory
 	EditFeedback     []string
 	Auth             *auth.Store
+	Quotas           *auth.QuotaFetcher
 	Providers        ProviderFactory
 	ProvidersWithKey func(provider, key string) (*model.Registry, error)
 	Tools            ToolSet
@@ -127,17 +128,18 @@ type Overrides struct {
 }
 
 type ThreadSpec struct {
-	Cwd         string
-	Model       string
-	Approval    config.Approval
-	Sandbox     config.SandboxMode
-	Effort      config.Reasoning
-	Runner      string
-	Parent      string
-	Advisor     string
-	ReadOnly    bool
-	Profile     string
-	GateCommand string
+	Cwd                string
+	Model              string
+	Approval           config.Approval
+	Sandbox            config.SandboxMode
+	Effort             config.Reasoning
+	Runner             string
+	Parent             string
+	Advisor            string
+	ReadOnly           bool
+	UntrustedWorkspace bool
+	Profile            string
+	GateCommand        string
 	Overrides
 }
 

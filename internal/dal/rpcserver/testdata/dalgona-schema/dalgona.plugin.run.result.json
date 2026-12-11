@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/plugin/run result",
+  "type": "object",
+  "required": [
+    "status",
+    "prints"
+  ],
+  "properties": {
+    "status": {
+      "type": "string"
+    },
+    "prints": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "value": {},
+    "error": {
+      "type": "string"
+    }
+  }
+}

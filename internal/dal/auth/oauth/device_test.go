@@ -214,3 +214,41 @@ func TestDeviceCodeCancellationStopsPolling(t *testing.T) {
 		t.Fatalf("canceled flow polled %d times", polls.Load())
 	}
 }
+
+func TestDeviceCodeRejectsUnsafeVerificationURL(t *testing.T) {
+	for _, badURL := range []string{"javascript:alert(1)", "data:text/html,hi", "http://evil.example/verify"} {
+		server := scopedServer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+			writer.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(writer, `{"device_code":"device","user_code":"user","verification_uri":`+fmt.Sprintf("%q", badURL)+`,"interval":0}`)
+		}))
+		shown := false
+		_, err := oauth.DeviceCode(context.Background(), oauth.Provider{
+			ID: "test", DeviceURL: server.URL + "/device", TokenURL: server.URL + "/token",
+		}, func(string, string) { shown = true })
+		server.Close()
+		if err == nil {
+			t.Fatalf("verification_uri %q succeeded, want error", badURL)
+		}
+		if shown {
+			t.Fatalf("verification_uri %q invoked show callback", badURL)
+		}
+	}
+
+	var polls atomic.Int32
+	loopbackSrv := scopedServer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		if request.URL.Path == "/device" {
+			_, _ = io.WriteString(writer, `{"device_code":"device","user_code":"user","verification_uri":"http://127.0.0.1:8080/verify","interval":0}`)
+			return
+		}
+		polls.Add(1)
+		_, _ = io.WriteString(writer, `{"access_token":"ok"}`)
+	}))
+	defer loopbackSrv.Close()
+	token, err := oauth.DeviceCode(context.Background(), oauth.Provider{
+		ID: "test", DeviceURL: loopbackSrv.URL + "/device", TokenURL: loopbackSrv.URL + "/token",
+	}, nil)
+	if err != nil || token.Access != "ok" {
+		t.Fatalf("loopback http verification_uri failed: token=%+v err=%v", token, err)
+	}
+}

@@ -667,3 +667,27 @@ func decodeString(t *testing.T, v jsontext.Value) string {
 	}
 	return s
 }
+
+func TestNewHostForwardsGateCommand(t *testing.T) {
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("DAL_HOME", home)
+	host, closeHost, err := NewHost(t.Context(), Options{
+		Product: config.ProductDal,
+		Cwd:     cwd,
+		Flags:   config.Flags{Model: "openai/gpt-test", Gate: "go test ./..."},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = closeHost() }()
+	if host.Config().Gate != "go test ./..." {
+		t.Fatalf("host.Config().Gate = %q, want %q", host.Config().Gate, "go test ./...")
+	}
+	thread, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: cwd, Model: "openai/gpt-test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if thread.GateCommand() != "go test ./..." {
+		t.Fatalf("thread.GateCommand() = %q, want %q", thread.GateCommand(), "go test ./...")
+	}
+}

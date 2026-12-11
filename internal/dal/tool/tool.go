@@ -36,6 +36,7 @@ type Spec struct {
 	Freeform    bool
 	Keep        Keep
 	Serial      bool
+	Network     bool
 }
 
 type Call struct {

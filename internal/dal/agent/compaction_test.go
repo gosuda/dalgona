@@ -321,3 +321,92 @@ func compactionMarkers(events []event.Seqd) int {
 	}
 	return markers
 }
+
+func lastSummarizerInput(h *harness) string {
+	for i := h.model.count() - 1; i >= 0; i-- {
+		req := h.model.request(i)
+		if req["instructions"] == prompt.Compaction {
+			if texts := userTexts(req); len(texts) > 0 {
+				return texts[0]
+			}
+		}
+	}
+	return ""
+}
+
+func TestCompactionPreservesPriorSummaryAcrossRounds(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.CompactionKeepTokens = 1
+		h.cfg.Config.Models = map[string]config.ModelSpec{"openai/gpt-test": {ContextWindow: 100_000_000}}
+	})
+	h.write("a.txt", "data\n")
+	h.model.push(
+		calls(call{id: "r1", name: "read", args: `{"path":"a.txt"}`}),
+		textWithInput(strings.Repeat("alpha ", 120), 10_000),
+		textWithInput(strings.Repeat("beta ", 120), 10_000),
+		text("SUMMARY_ROUND_ONE"),
+		textWithInput(strings.Repeat("gamma ", 120), 10_000),
+		textWithInput(strings.Repeat("delta ", 120), 10_000),
+		text("SUMMARY_ROUND_TWO"),
+	)
+	thread := h.start()
+	h.submit(thread, "turn 1")
+	h.waitIdle(thread)
+	h.submit(thread, "turn 2")
+	h.waitIdle(thread)
+	if err := thread.Compact(t.Context()); err != nil {
+		t.Fatalf("first compact: %v", err)
+	}
+	h.submit(thread, "turn 3")
+	h.waitIdle(thread)
+	h.submit(thread, "turn 4")
+	h.waitIdle(thread)
+	if err := thread.Compact(t.Context()); err != nil {
+		t.Fatalf("second compact: %v", err)
+	}
+	promptInput := lastSummarizerInput(h)
+	if !strings.Contains(promptInput, "SUMMARY_ROUND_ONE") {
+		t.Fatalf("second summarizer input lost prior summary:\n%s", promptInput)
+	}
+	if strings.Contains(promptInput, "<ledger>") {
+		t.Fatalf("second summarizer input duplicated prior block ledger:\n%s", promptInput)
+	}
+}
+
+func TestCompactionAfterHandoffPreservesHandoffBrief(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.CompactionKeepTokens = 1
+		h.cfg.Config.Models = map[string]config.ModelSpec{"openai/gpt-test": {ContextWindow: 100_000_000}}
+	})
+	h.write("notes.txt", "handoff state\n")
+	h.model.push(
+		calls(call{id: "r1", name: "read", args: `{"path":"notes.txt"}`}),
+		text("STATE_SNAPSHOT_88"),
+		textWithInput(strings.Repeat("child-one ", 120), 10_000),
+		textWithInput(strings.Repeat("child-two ", 120), 10_000),
+		text("SUMMARY_AFTER_HANDOFF"),
+	)
+	parent := h.start()
+	h.submit(parent, "inspect")
+	h.waitIdle(parent)
+	res, err := parent.Handoff(t.Context(), "GOAL_KEEP_ME")
+	if err != nil {
+		t.Fatalf("Handoff: %v", err)
+	}
+	h.submit(res.Thread, "c1")
+	h.waitIdle(res.Thread)
+	h.submit(res.Thread, "c2")
+	h.waitIdle(res.Thread)
+	if err := res.Thread.Compact(t.Context()); err != nil {
+		t.Fatalf("child compact: %v", err)
+	}
+	promptInput := lastSummarizerInput(h)
+	if !strings.Contains(promptInput, "GOAL_KEEP_ME") || !strings.Contains(promptInput, "STATE_SNAPSHOT_88") {
+		t.Fatalf("child summarizer input lost handoff context:\n%s", promptInput)
+	}
+	if !strings.Contains(promptInput, "</handoff>") || strings.Contains(promptInput, "<ledger>") {
+		t.Fatalf("child summarizer input malformed handoff wrapper or retained ledger:\n%s", promptInput)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
@@ -72,17 +73,22 @@ func TestHandoffCreatesLinkedThreadSeededWithLedgerAndGoal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handoff: %v", err)
 	}
-	assertHandoffMetadata(t, parent.ID(), res)
+	assertHandoffMetadata(t, h, parent.ID(), res)
 	assertHandoffFirstRequest(t, h, res.Thread)
 }
 
-func assertHandoffMetadata(t *testing.T, parentID string, res HandoffResult) {
+func assertHandoffMetadata(t *testing.T, h *harness, parentID string, res HandoffResult) {
 	t.Helper()
 	if res.Thread == nil || res.NewThreadID == "" || res.NewThreadID == parentID {
 		t.Fatalf("Handoff result = %+v", res)
 	}
-	if res.Thread.created.ForkOf != parentID {
-		t.Fatalf("ForkOf = %q, want %q", res.Thread.created.ForkOf, parentID)
+	events := h.events(res.NewThreadID)
+	if len(events) == 0 {
+		t.Fatal("handoff child has no journal events")
+	}
+	created, ok := events[0].Event.(event.SessionCreated)
+	if !ok || created.ForkOf != parentID {
+		t.Fatalf("ForkOf = %+v, want %q", events[0].Event, parentID)
 	}
 	if !strings.Contains(res.Brief, "finish migration") || !strings.Contains(res.Brief, "notes.txt") {
 		t.Fatalf("Brief = %q, want goal and read file", res.Brief)
@@ -168,15 +174,24 @@ func TestTopologySnapshotBuildsNodesEdgesAndD2(t *testing.T) {
 func TestHandoffPreservesActivePathSettings(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	h.model.push(text("override accepted"))
-	parent, err := h.host.Start(t.Context(), ThreadSpec{Effort: config.ReasoningHigh})
+	h.write("target.txt", "before\n")
+	h.model.push(
+		text("override accepted"),
+		calls(call{id: "p1", name: "patch", args: patchArgs("target.txt", [2]string{"before", "after"})}),
+		text("follow up complete"),
+	)
+	parent, err := h.host.Start(t.Context(), ThreadSpec{
+		Effort:   config.ReasoningHigh,
+		Approval: config.ApprovalAsk,
+		Sandbox:  config.SandboxWorkspaceWrite,
+	})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	if err = parent.Submit(t.Context(), Input{
 		Kind:     InputPrompt,
 		Text:     "use overridden settings",
-		Model:    "openai/gpt-alt",
+		Model:    "openai/gpt-6.1-sol",
 		Approval: config.ApprovalAuto,
 		Sandbox:  config.SandboxOff,
 	}); err != nil {
@@ -188,8 +203,48 @@ func TestHandoffPreservesActivePathSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Handoff: %v", err)
 	}
-	got := res.Thread.created
-	if got.Model != "openai/gpt-alt" || got.Approval != string(config.ApprovalAuto) || got.Sandbox != string(config.SandboxOff) || got.Effort != string(config.ReasoningHigh) {
-		t.Fatalf("handoff created = %+v", got)
+	assertHandoffSettings(t, res.Thread, Settings{
+		Model:    "openai/gpt-6.1-sol",
+		Approval: config.ApprovalAuto,
+		Sandbox:  config.SandboxOff,
+		Effort:   config.ReasoningHigh,
+	})
+	closeThread(t, res.Thread)
+
+	resumed, err := h.host.Resume(t.Context(), res.NewThreadID)
+	if err != nil {
+		t.Fatalf("Resume handoff thread: %v", err)
+	}
+	defer closeThread(t, resumed)
+	assertHandoffSettings(t, resumed, Settings{
+		Model:    "openai/gpt-6.1-sol",
+		Approval: config.ApprovalAuto,
+		Sandbox:  config.SandboxOff,
+		Effort:   config.ReasoningHigh,
+	})
+
+	h.submit(resumed, "edit file under preserved approval")
+	h.waitIdle(resumed)
+	if got := h.read("target.txt"); got != "after\n" {
+		t.Fatalf("target.txt = %q, want after\\n from preserved auto-approval turn", got)
+	}
+	req := h.model.request(h.model.count() - 1)
+	if req["model"] != "gpt-6.1-sol" {
+		t.Fatalf("follow-up request model = %v, want gpt-6.1-sol", req["model"])
+	}
+	reasoning, _ := req["reasoning"].(map[string]any)
+	if reasoning["effort"] != string(config.ReasoningHigh) {
+		t.Fatalf("follow-up request reasoning = %v, want high", req["reasoning"])
+	}
+}
+
+func assertHandoffSettings(t *testing.T, thread *Thread, want Settings) {
+	t.Helper()
+	got, err := thread.Settings()
+	if err != nil {
+		t.Fatalf("Settings: %v", err)
+	}
+	if got != want {
+		t.Fatalf("Settings() = %+v, want %+v", got, want)
 	}
 }

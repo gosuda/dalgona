@@ -1,0 +1,64 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/mcp/health result",
+  "type": "object",
+  "required": [
+    "version",
+    "servers"
+  ],
+  "properties": {
+    "version": {
+      "type": "string"
+    },
+    "servers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "source",
+          "enabled",
+          "editable",
+          "healthy",
+          "runtimeStatus",
+          "authStatus",
+          "toolCount"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "editable": {
+            "type": "boolean"
+          },
+          "healthy": {
+            "type": "boolean"
+          },
+          "runtimeStatus": {
+            "type": "string"
+          },
+          "authStatus": {
+            "type": "string"
+          },
+          "toolCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error": {
+            "type": "string"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    }
+  }
+}

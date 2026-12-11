@@ -23,6 +23,14 @@ var dalgonaNotifications = []string{
 	"dalgona/auth/completed",
 }
 
+var dalgonaExtensionMethods = []string{
+	"dalgona/mcp/health",
+	"dalgona/mcp/toggle",
+	"dalgona/mcp/reconnect",
+	"dalgona/plugin/commands",
+	"dalgona/plugin/run",
+}
+
 func dalgonaSchemaName(method, suffix string) string {
 	return strings.ReplaceAll(method, "/", ".") + suffix
 }
@@ -35,21 +43,33 @@ func schemaFilePath(dir, path string) string {
 	return filepath.Join("testdata", dir, path)
 }
 
-func TestDalgonaMessagesHaveSchemas(t *testing.T) {
+func allDalgonaSchemaMethods() []string {
 	names := slices.Clone(dalgonaNotifications)
 	for method := range methods {
 		if strings.HasPrefix(method, "dalgona/") && !slices.Contains(names, method) {
 			names = append(names, method)
 		}
 	}
-	slices.Sort(names)
-	compiler := jsonschema.NewCompiler()
-	for _, method := range names {
-		files := []string{dalgonaSchemaName(method, ".params.json"), dalgonaSchemaName(method, ".result.json")}
-		if slices.Contains(dalgonaNotifications, method) {
-			files = []string{dalgonaSchemaName(method, ".json")}
+	for _, method := range dalgonaExtensionMethods {
+		if !slices.Contains(names, method) {
+			names = append(names, method)
 		}
-		for _, file := range files {
+	}
+	slices.Sort(names)
+	return names
+}
+
+func expectedDalgonaSchemaFiles(method string) []string {
+	if slices.Contains(dalgonaNotifications, method) {
+		return []string{dalgonaSchemaName(method, ".json")}
+	}
+	return []string{dalgonaSchemaName(method, ".params.json"), dalgonaSchemaName(method, ".result.json")}
+}
+
+func TestDalgonaMessagesHaveSchemas(t *testing.T) {
+	compiler := jsonschema.NewCompiler()
+	for _, method := range allDalgonaSchemaMethods() {
+		for _, file := range expectedDalgonaSchemaFiles(method) {
 			if _, err := compiler.Compile(schemaFilePath("dalgona-schema", file)); err != nil {
 				t.Errorf("%s has no usable schema: %v", method, err)
 			}
