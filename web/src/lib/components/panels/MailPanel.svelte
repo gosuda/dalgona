@@ -48,26 +48,30 @@ async function toggle(): Promise<void> {
 
 <Panel title="Mail" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		{#if status !== null}
-			<p>{status.runOnMail ? "Run-on-mail is on" : "Run-on-mail is off"}</p>
-			<p class="dim">
-				{countLabel(status.pending, "message pending", "messages pending")} · {countLabel(status.autoTurns, "automatic turn", "automatic turns")}
-			</p>
-			{#if status.heldReason !== ""}
-				<p>{status.heldReason}</p>
+		{#if open}
+			{#if status !== null}
+				<p>{status.runOnMail ? "Run-on-mail is on" : "Run-on-mail is off"}</p>
+				<p class="dim">
+					{countLabel(status.pending, "message pending", "messages pending")} · {countLabel(status.autoTurns, "automatic turn", "automatic turns")}
+				</p>
+				{#if status.heldReason !== ""}
+					<p>{status.heldReason}</p>
+				{/if}
+			{:else if error === ""}
+				<p class="dim">Reading mail status.</p>
 			{/if}
-		{:else if error === ""}
-			<p class="dim">Reading mail status.</p>
+			<p class="dim">
+				With run-on-mail on, mail from session peers starts a turn while the thread is idle. Your next message always takes the pending mail.
+			</p>
 		{/if}
-		<p class="dim">
-			With run-on-mail on, mail from session peers starts a turn while the thread is idle. Your next message always takes the pending mail.
-		</p>
 		<p class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="point" aria-disabled={busy || status === null ? "true" : undefined} onclick={() => void toggle()}>
-			{status?.runOnMail ? "Turn run-on-mail off" : "Turn run-on-mail on"}
-		</button>
+		{#if open}
+			<button type="button" class="point" aria-disabled={busy || status === null ? "true" : undefined} onclick={() => void toggle()}>
+				{status?.runOnMail ? "Turn run-on-mail off" : "Turn run-on-mail on"}
+			</button>
+		{/if}
 	{/snippet}
 </Panel>
 

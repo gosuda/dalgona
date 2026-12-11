@@ -169,14 +169,13 @@ const thirdRow = $derived(shown.context || shown.mark);
 			</dl>
 		{/if}
 	</div>
-	{#if shown.mark}
-		<p
-			class="candy-banner"
-			data-candy-state={candy.state}
-			class:strained={candy.state === "hairline-crack"}
-			class:verified={candy.state === "stamped-clean"}
-		>{candy.label}</p>
-	{/if}
+	<p
+		class="candy-banner"
+		data-candy-state={candy.state}
+		class:visible={!shown.mark}
+		class:strained={candy.state === "hairline-crack"}
+		class:verified={candy.state === "stamped-clean"}
+	>{candy.label}</p>
 	<details class="band-more" class:on={statusHide.length > 0}>
 		<summary>Status</summary>
 		<ul>
@@ -279,6 +278,10 @@ const thirdRow = $derived(shown.context || shown.mark);
 		margin: 0;
 	}
 
+	.candy-banner.visible {
+		display: block;
+	}
+
 	.item.model .model-button {
 		max-width: 20rem;
 		min-width: 0;
@@ -372,10 +375,6 @@ const thirdRow = $derived(shown.context || shown.mark);
 
 		@container band (max-width: 12rem) {
 			[data-item="mark"] {
-				display: none;
-			}
-
-			.candy-banner {
 				display: none;
 			}
 		}

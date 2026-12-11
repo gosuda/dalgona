@@ -38,7 +38,7 @@ const (
 	statusRoute   = "status"
 	modelRoute    = "model"
 	markBandSize  = 24
-	bandItemCount = 8
+	bandItemCount = 9
 )
 
 var (
@@ -57,9 +57,10 @@ const (
 	bandQueue
 	bandContext
 	bandMark
+	bandStatus
 )
 
-var bandNames = [...]string{"model", "effort", "approval", "sandbox", "folder", "queue", "context", "mark"}
+var bandNames = [...]string{"model", "effort", "approval", "sandbox", "folder", "queue", "context", "mark", "status"}
 
 var bandDrops = map[bandID]theme.Dp{
 	bandFolder: theme.StatusDropFolderWidth,
@@ -111,6 +112,15 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 		detail: "mark dalgona · " + candy.String() + " · " + candyWord,
 		candy:  candy,
 	}, true)
+	statusItem := bandItem{
+		id:     bandStatus,
+		label:  "Status " + candyWord,
+		count:  candyWord,
+		detail: "status " + candy.String() + " · " + candyWord,
+		candy:  candy,
+	}
+	b.items = append(b.items, statusItem)
+	b.detailOf[bandStatus] = statusItem.detail
 	return b
 }
 
@@ -375,33 +385,32 @@ func bandTooltip(it bandItem) string {
 }
 
 func bandItemDescription(it bandItem) string {
-	if it.id == bandMark && it.count != "" {
+	if (it.id == bandMark || it.id == bandStatus) && it.count != "" {
 		return bandNames[it.id] + " · " + it.candy.String() + " · " + it.count
 	}
 	return bandNames[it.id]
 }
 
+func statusWordStyle(p theme.Palette, c CandyState) chrome.TextStyle {
+	ink := p.Dim
+	switch c {
+	case CandyHairlineCrack:
+		ink = p.WarningText
+	case CandyStampedClean:
+		ink = p.AddedText
+	case CandyIntact:
+	}
+	return chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: ink, MaxLines: 1}
+}
+
 func (b *band) itemContent(gtx layout.Context, shaper *text.Shaper, name theme.Name, it bandItem) layout.Dimensions {
 	p := name.Palette()
-	if it.id == bandMark {
-		ink := p.Dim
-		switch it.candy {
-		case CandyHairlineCrack:
-			ink = p.WarningText
-		case CandyStampedClean:
-			ink = p.AddedText
-		case CandyIntact:
-		}
-		status := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: ink, MaxLines: 1}
-		parts := []layout.Widget{
-			func(gtx layout.Context) layout.Dimensions {
-				return drawMark(gtx, shaper, name, Mark{Size: markBandSize, State: it.candy, Decorative: true}, &b.marks[it.candy])
-			},
-		}
-		if it.count != "" {
-			parts = append(parts, func(gtx layout.Context) layout.Dimensions { return chrome.PaintText(gtx, shaper, status, it.count) })
-		}
-		return row(gtx, theme.Space1, parts...)
+	switch it.id {
+	case bandMark:
+		return drawMark(gtx, shaper, name, Mark{Size: markBandSize, State: it.candy, Decorative: true}, &b.marks[it.candy])
+	case bandStatus:
+		return chrome.PaintText(gtx, shaper, statusWordStyle(p, it.candy), it.count)
+	case bandModel, bandEffort, bandApproval, bandSandbox, bandFolder, bandQueue, bandContext:
 	}
 	icon := chrome.TextStyle{Face: platform.IconFace, Weight: theme.WeightText, Size: theme.SizeBody, Leading: theme.LeadingTight, Color: p.Dim, MaxLines: 1}
 	count := chrome.TextStyle{Face: platform.ProseFace, Weight: theme.WeightText, Size: theme.SizeSmall, Leading: theme.LeadingTight, Tracking: theme.TrackingBody, Color: p.Dim, MaxLines: 1}

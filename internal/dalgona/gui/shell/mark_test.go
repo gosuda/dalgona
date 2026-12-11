@@ -110,7 +110,15 @@ func TestCandyStatusStateMachineTransitions(t *testing.T) {
 				Turns: []state.TurnView{{ID: "t1", Status: "failed"}, {ID: "t2", Status: "failed"}, {ID: "t3", Status: "failed"}},
 			},
 			wantState: CandyHairlineCrack,
-			wantWord:  candyWordStuck,
+			wantWord:  "Stuck · 3 fails",
+		},
+		{
+			name: "four consecutive failures show exact count",
+			tv: &state.ThreadView{
+				Turns: []state.TurnView{{ID: "t1", Status: "failed"}, {ID: "t2", Status: "failed"}, {ID: "t3", Status: "failed"}, {ID: "t4", Status: "failed"}},
+			},
+			wantState: CandyHairlineCrack,
+			wantWord:  "Stuck · 4 fails",
 		},
 		{
 			name: "clean turn after failures heals to stamped clean",

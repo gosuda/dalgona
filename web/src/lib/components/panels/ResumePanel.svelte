@@ -31,7 +31,7 @@ const filterError = $derived.by(() => {
 	const fault = textFault(filter);
 	return fault === null ? pasteError : faultNotices[fault];
 });
-let filterField: HTMLInputElement;
+let filterField = $state<HTMLInputElement>();
 let error = $state("");
 let hits = $state<readonly ThreadSearchHit[]>([]);
 let searchError = $state("");
@@ -138,45 +138,49 @@ async function choose(threadId: string): Promise<void> {
 
 <Panel title="Open an earlier thread" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<input
-			type="search" bind:this={filterField} bind:value={filter} placeholder="Filter threads" aria-label="Filter threads"
-			aria-invalid={filterError === "" ? undefined : "true"}
-			aria-describedby="{uid}-error"
-			oninput={() => (pasteError = "")}
-			{@attach oneLine((message) => (pasteError = message))}
-			{@attach clusterDeletion}
-		/>
+		{#if open}
+			<input
+				type="search" bind:this={filterField} bind:value={filter} placeholder="Filter threads" aria-label="Filter threads"
+				aria-invalid={filterError === "" ? undefined : "true"}
+				aria-describedby="{uid}-error"
+				oninput={() => (pasteError = "")}
+				{@attach oneLine((message) => (pasteError = message))}
+				{@attach clusterDeletion}
+			/>
+		{/if}
 		<p id="{uid}-error" class="error" role="alert">{filterError}</p>
 		<p role="status">{opening ? "Opening thread…" : ""}</p>
 		<p class="error" role="alert">{error === "" ? "" : `Unable to list threads: ${error}`}</p>
-		{#if shown.length === 0 && !loading && error === ""}
-			<p class="empty">{threads.length === 0 ? "No threads yet." : "No threads match this filter."}</p>
-		{:else if shown.length > 0}
-			<ul class="threads">
-				{#each shown as thread (thread.id)}
-					<li>
-						<button type="button" class="thread-choice" aria-disabled={opening ? "true" : undefined} onclick={() => void choose(thread.id)}>
-							<span class="title">{threadTitle(thread)}</span>
-						</button>
-					</li>
-				{/each}
-			</ul>
+		{#if open}
+			{#if shown.length === 0 && !loading && error === ""}
+				<p class="empty">{threads.length === 0 ? "No threads yet." : "No threads match this filter."}</p>
+			{:else if shown.length > 0}
+				<ul class="threads">
+					{#each shown as thread (thread.id)}
+						<li>
+							<button type="button" class="thread-choice" aria-disabled={opening ? "true" : undefined} onclick={() => void choose(thread.id)}>
+								<span class="title">{threadTitle(thread)}</span>
+							</button>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if nextCursor !== null || error !== ""}
+				<button
+					type="button" class="quiet"
+					aria-disabled={canLoadPage ? undefined : "true"}
+					onclick={() => { if (canLoadPage) void load(nextCursor); }}
+					{@attach handoffFocus(() => filterField)}
+				>{error === "" ? "Load more threads" : "Try again"}</button>
+			{/if}
 		{/if}
-		{#if nextCursor !== null || error !== ""}
-			<button
-				type="button" class="quiet"
-				aria-disabled={canLoadPage ? undefined : "true"}
-				onclick={() => { if (canLoadPage) void load(nextCursor); }}
-				{@attach handoffFocus(() => filterField)}
-			>{error === "" ? "Load more threads" : "Try again"}</button>
-		{/if}
-		<section aria-label={searchable ? "Matches in conversations" : undefined} aria-busy={searching}>
-			{#if searchable}
+		<section aria-label={open && searchable ? "Matches in conversations" : undefined} aria-busy={searching}>
+			{#if open && searchable}
 				<h3>Matches in conversations</h3>
 			{/if}
 			<p role="status">{searching ? "Searching conversations…" : ""}</p>
 			<p class="error" role="alert">{searchError === "" ? "" : `Search failed: ${searchError}.`}</p>
-			{#if searchable && !searching}
+			{#if open && searchable && !searching}
 				{#if searchError !== ""}
 					<button type="button" class="quiet" onclick={() => retry += 1}>Try again</button>
 				{:else if hits.length === 0}

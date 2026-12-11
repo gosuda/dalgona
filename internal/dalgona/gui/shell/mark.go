@@ -4,6 +4,7 @@ package shell
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"sync"
 
@@ -46,7 +47,6 @@ const (
 	candyStrainFailLimit   = 3
 	candyWordReady         = "Ready"
 	candyWordHighContext   = "High context · 85%+"
-	candyWordStuck         = "Stuck · 3 fails"
 	candyWordVerified      = "Verified"
 
 	candyCrackOverlay = `<path d="M84.5 23.5L74.8 39.2L79.8 47.4L67.8 60.4L71.8 71.4L62.0 86.2L66.0 98.2" fill="none" stroke="#FFFCF0" stroke-opacity=".45" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M83.2 23.0L73.5 38.8L78.5 47.0L66.5 60.0L70.5 71.0L60.8 85.8L64.8 97.8" fill="none" stroke="#9D4310" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`
@@ -100,8 +100,8 @@ func CandyStatusFor(tv *state.ThreadView) (CandyState, string) {
 	if tv == nil {
 		return CandyIntact, candyWordReady
 	}
-	if consecutiveFailedTurns(tv.Turns) >= candyStrainFailLimit {
-		return CandyHairlineCrack, candyWordStuck
+	if fails := consecutiveFailedTurns(tv.Turns); fails >= candyStrainFailLimit {
+		return CandyHairlineCrack, fmt.Sprintf("Stuck · %d fails", fails)
 	}
 	if frac, ok := contextFraction(tv.Usage); ok && frac >= candyStrainContextRate {
 		return CandyHairlineCrack, candyWordHighContext

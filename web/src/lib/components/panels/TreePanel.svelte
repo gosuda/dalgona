@@ -47,19 +47,23 @@ async function move(): Promise<void> {
 
 <Panel title="Move to another branch" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<p>Choose the turn that the thread continues from.</p>
-		<TurnList
-			name="tree-turn"
-			{turns}
-			{selected}
-			emptyText="This thread has no branches yet."
-			onSelect={(turnId) => (selected = turnId)}
-		/>
+		{#if open}
+			<p>Choose the turn that the thread continues from.</p>
+			<TurnList
+				name="tree-turn"
+				{turns}
+				{selected}
+				emptyText="This thread has no branches yet."
+				onSelect={(turnId) => (selected = turnId)}
+			/>
+		{/if}
 		<p class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="point" disabled={selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void move()}>Switch branch</button>
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+		{#if open}
+			<button type="button" class="point" disabled={selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void move()}>Switch branch</button>
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+		{/if}
 	{/snippet}
 </Panel>
 

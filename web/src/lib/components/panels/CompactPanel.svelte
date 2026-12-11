@@ -29,12 +29,16 @@ async function compact(): Promise<void> {
 
 <Panel title="Compact the context" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<p>Compact this thread? Earlier turns stay in the journal.</p>
+		{#if open}
+			<p>Compact this thread? Earlier turns stay in the journal.</p>
+		{/if}
 		<p class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="point" aria-disabled={busy ? "true" : undefined} onclick={() => void compact()}>Compact</button>
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+		{#if open}
+			<button type="button" class="point" aria-disabled={busy ? "true" : undefined} onclick={() => void compact()}>Compact</button>
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>Cancel</button>
+		{/if}
 	{/snippet}
 </Panel>
 

@@ -50,14 +50,16 @@ let opener: HTMLElement | null = null;
 let skipRestoreFocus = false;
 
 const groups = $derived(
-	buildPaletteGroups(query, {
-		connected,
-		activeThreadId,
-		running,
-		threads,
-		waitingThreadIds,
-		completedThreadIds,
-	}),
+	open
+		? buildPaletteGroups(query, {
+				connected,
+				activeThreadId,
+				running,
+				threads,
+				waitingThreadIds,
+				completedThreadIds,
+			})
+		: [],
 );
 
 const flatEntries = $derived(groups.flatMap((group) => group.entries));

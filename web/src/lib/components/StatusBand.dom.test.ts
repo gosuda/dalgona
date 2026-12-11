@@ -207,4 +207,20 @@ describe("StatusBand", () => {
 			expect(container.textContent).not.toContain("200000");
 		}
 	});
+
+	test("keeps the plain candy status word visible when statusHide hides the mark", () => {
+		for (const candy of [
+			{ state: "hairline-crack", label: "High context · 85%+" },
+			{ state: "hairline-crack", label: "Stuck · 4 fails" },
+		] satisfies readonly CandyStatus[]) {
+			cleanup();
+			const { container } = render(StatusBand, {
+				props: props({ statusHide: ["mark"], candy }),
+			});
+			expect(container.querySelector('[data-item="mark"]')).toBeNull();
+			const banner = container.querySelector(".candy-banner.visible");
+			expect(banner?.textContent).toBe(candy.label);
+			expect(banner?.getAttribute("data-candy-state")).toBe(candy.state);
+		}
+	});
 });

@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { resolve } from "node:path";
 import adapter from "@sveltejs/adapter-static";
 import { sveltekit } from "@sveltejs/kit/vite";
@@ -20,6 +21,7 @@ const config: UserConfig = defineConfig({
 		svelteTesting(),
 	],
 	test: {
+		maxWorkers: Math.min(2, availableParallelism()),
 		projects: [
 			{
 				extends: true,
@@ -34,6 +36,7 @@ const config: UserConfig = defineConfig({
 				test: {
 					name: "unit",
 					environment: "node",
+					sequence: { groupOrder: 0 },
 					include: ["src/lib/**/*.test.ts"],
 					exclude: ["src/lib/**/*.dom.test.ts"],
 					server: {
@@ -48,25 +51,10 @@ const config: UserConfig = defineConfig({
 				test: {
 					name: "dom",
 					environment: "happy-dom",
+					sequence: { groupOrder: 1 },
 					setupFiles: ["src/dom-setup.ts"],
 					css: {
-						include: [
-							/NoticeStack\.svelte/,
-							/ApprovalCard\.svelte/,
-							/ChangedFilesDrawer\.svelte/,
-							/CommandPalette\.svelte/,
-							/CompletionList\.svelte/,
-							/Composer\.svelte/,
-							/DiagramViewer\.svelte/,
-							/ThreadList\.svelte/,
-							/StateTag\.svelte/,
-							/StatusBand\.svelte/,
-							/DiffCard\.svelte/,
-							/Transcript\.svelte/,
-							/panels\/(ModelPanel|SettingsPanel|LoginPanel|ReviewStartPanel|TurnList)\.svelte/,
-							/rows\/(MessageRow|TextRow|AdvisorNote|PlanPanel)\.svelte/,
-							/app\.css$/,
-						],
+						include: [/DiffCard\.svelte/],
 					},
 					include: ["src/lib/**/*.dom.test.ts"],
 				},

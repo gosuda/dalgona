@@ -49,21 +49,25 @@ async function rewind(): Promise<void> {
 
 <Panel title="Rewind to a turn" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
-		<TurnList
-			name="rewind-turn"
-			turns={active}
-			{selected}
-			emptyText="No turn on the active path can be rewound."
-			onSelect={(turnId) => (selected = turnId)}
-		/>
-		<p class="confirm">
-			Rewind to before this turn? Later turns leave the active path. Files changed by later turns are not reverted.
-		</p>
+		{#if open}
+			<TurnList
+				name="rewind-turn"
+				turns={active}
+				{selected}
+				emptyText="No turn on the active path can be rewound."
+				onSelect={(turnId) => (selected = turnId)}
+			/>
+			<p class="confirm">
+				Rewind to before this turn? Later turns leave the active path. Files changed by later turns are not reverted.
+			</p>
+		{/if}
 		<p class="error" role="alert">{error}</p>
 	{/snippet}
 	{#snippet footer()}
-		<button type="button" class="point" disabled={selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void rewind()}>Rewind</button>
-		<button type="button" class="quiet" onclick={() => session.closePanel()}>Keep</button>
+		{#if open}
+			<button type="button" class="point" disabled={selected === null} aria-disabled={busy ? "true" : undefined} onclick={() => void rewind()}>Rewind</button>
+			<button type="button" class="quiet" onclick={() => session.closePanel()}>Keep</button>
+		{/if}
 	{/snippet}
 </Panel>
 
