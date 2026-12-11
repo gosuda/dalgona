@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
@@ -78,7 +79,16 @@ func FileMemorySource(maxBytes int) MemorySource {
 }
 
 func (h *Host) memoryEnabled() bool {
-	return h.cfg.Product != config.ProductDal
+	return h.cfg.Product != config.ProductDal && h.cfg.Config.Memory.Enabled
+}
+
+func (h *Host) memoryMaxBytes() int {
+	ceiling := min(event.MaxMemoryBytes, maxMemoryInjectionTokens*4) - len(prompt.MemoryHeading)
+	configured := h.cfg.Config.Memory.MaxBytes
+	if configured <= 0 {
+		configured = prompt.DefaultProjectMemoryMaxBytes
+	}
+	return min(configured, ceiling)
 }
 
 func (h *Host) RefreshPrompts(cwd string) {
@@ -161,7 +171,7 @@ func (w *worker) readMemory(ctx context.Context) memoryRead {
 			done <- memoryRead{content: content, err: failure, requested: read.requested}
 			return
 		}
-		content, exists, failure := prompt.ReadProjectMemory(cwd, prompt.DefaultProjectMemoryMaxBytes)
+		content, exists, failure := prompt.ReadProjectMemory(cwd, host.memoryMaxBytes())
 		done <- memoryRead{content: content, err: failure, requested: read.requested, absent: !exists}
 	})
 	select {

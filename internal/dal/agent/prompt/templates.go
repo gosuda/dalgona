@@ -64,7 +64,6 @@ func scanTemplateDir(root, dir string, seen map[string]struct{}, limit int) []Te
 	if err != nil {
 		return nil
 	}
-	slices.SortFunc(entries, func(a, b os.DirEntry) int { return cmp.Compare(a.Name(), b.Name()) })
 	out := make([]Template, 0, min(len(entries), limit))
 	for _, entry := range entries {
 		if len(out) >= limit {
@@ -102,21 +101,17 @@ func loadTemplateEntry(root, dir string, entry os.DirEntry, seen map[string]stru
 }
 
 func parseTemplateDoc(raw string) (string, string) {
-	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
-	if !strings.HasPrefix(normalized, "---\n") {
-		return "", strings.TrimSpace(normalized)
-	}
-	header, body, found := strings.Cut(normalized[4:], "\n---\n")
-	if !found {
-		return "", strings.TrimSpace(normalized)
+	header, body, ok := splitFrontmatter(raw)
+	if !ok {
+		return "", body
 	}
 	var desc string
 	for line := range strings.SplitSeq(header, "\n") {
-		if key, val, ok := strings.Cut(strings.TrimSpace(line), ":"); ok && strings.EqualFold(strings.TrimSpace(key), "description") {
+		if key, val, found := strings.Cut(strings.TrimSpace(line), ":"); found && strings.EqualFold(strings.TrimSpace(key), "description") {
 			desc = cleanFrontmatterScalar(val)
 		}
 	}
-	return desc, strings.TrimSpace(body)
+	return desc, body
 }
 
 func ExpandTemplate(body, args string) string {

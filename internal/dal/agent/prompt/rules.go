@@ -1,11 +1,9 @@
 package prompt
 
 import (
-	"cmp"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -93,9 +91,6 @@ func loadRulesDir(root, dir string) []ruleDoc {
 	if err != nil {
 		return nil
 	}
-	slices.SortFunc(entries, func(a, b os.DirEntry) int {
-		return cmp.Compare(a.Name(), b.Name())
-	})
 	docs := make([]ruleDoc, 0, min(len(entries), maxRuleFiles))
 	for _, entry := range entries {
 		if len(docs) >= maxRuleFiles || !strings.HasSuffix(strings.ToLower(entry.Name()), ".md") {
@@ -118,17 +113,24 @@ func loadRulesDir(root, dir string) []ruleDoc {
 	return docs
 }
 
-func parseRuleDocument(raw string) ([]string, string) {
+func splitFrontmatter(raw string) (string, string, bool) {
 	normalized := strings.ReplaceAll(raw, "\r\n", "\n")
 	if !strings.HasPrefix(normalized, "---\n") {
-		return nil, strings.TrimSpace(normalized)
+		return "", strings.TrimSpace(normalized), false
 	}
-	rest := normalized[4:]
-	header, body, found := strings.Cut(rest, "\n---\n")
+	header, body, found := strings.Cut(normalized[4:], "\n---\n")
 	if !found {
-		return nil, strings.TrimSpace(normalized)
+		return "", strings.TrimSpace(normalized), false
 	}
-	return parseRuleGlobs(header), strings.TrimSpace(body)
+	return header, strings.TrimSpace(body), true
+}
+
+func parseRuleDocument(raw string) ([]string, string) {
+	header, body, ok := splitFrontmatter(raw)
+	if !ok {
+		return nil, body
+	}
+	return parseRuleGlobs(header), body
 }
 
 func parseRuleGlobs(header string) []string {

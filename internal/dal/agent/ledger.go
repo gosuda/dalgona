@@ -8,6 +8,7 @@ import (
 	json "encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -78,10 +79,10 @@ func BuildBlockLedger(path []event.Seqd, todos []event.TodoItem) BlockLedger {
 		b.observe(item.Event)
 	}
 	return BlockLedger{
-		ReadFiles:       sortedMapKeys(b.readSet),
-		ModifiedFiles:   sortedMapKeys(b.modSet),
+		ReadFiles:       slices.Sorted(maps.Keys(b.readSet)),
+		ModifiedFiles:   slices.Sorted(maps.Keys(b.modSet)),
 		Commands:        b.commands,
-		ErrorSignatures: sortedMapKeys(b.errSet),
+		ErrorSignatures: slices.Sorted(maps.Keys(b.errSet)),
 		Todos:           slices.Clone(todos),
 		BlobRefs:        b.blobs,
 	}
@@ -261,18 +262,6 @@ func writeLedgerTodos(out *strings.Builder, todos []event.TodoItem) {
 	out.WriteString("</todo>\n")
 }
 
-func sortedMapKeys(set map[string]struct{}) []string {
-	if len(set) == 0 {
-		return nil
-	}
-	out := make([]string, 0, len(set))
-	for key := range set {
-		out = append(out, key)
-	}
-	slices.Sort(out)
-	return out
-}
-
 func mergeSortedUnique(left, right []string) []string {
 	set := make(map[string]struct{}, len(left)+len(right))
 	for _, item := range left {
@@ -281,7 +270,7 @@ func mergeSortedUnique(left, right []string) []string {
 	for _, item := range right {
 		set[item] = struct{}{}
 	}
-	return sortedMapKeys(set)
+	return slices.Sorted(maps.Keys(set))
 }
 
 func mergeCommandOutcomes(left, right []CommandOutcome) []CommandOutcome {

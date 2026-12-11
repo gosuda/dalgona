@@ -2,10 +2,13 @@ package agent
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
@@ -71,5 +74,143 @@ func TestDalNeverReadsProjectMemory(t *testing.T) {
 	}
 	if system, _ := h.model.request(0)["instructions"].(string); strings.Contains(system, "## Project memory") {
 		t.Fatal("dal request includes project memory")
+	}
+}
+
+func loadMemoryConfigForTest(t *testing.T, home, cwd, tomlBody string) config.MemoryConfig {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(tomlBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadWithHome(config.ProductDalgona, home, cwd, config.Flags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cfg.Memory
+}
+
+func TestMemoryConfigDisabledSkipsReads(t *testing.T) {
+	t.Parallel()
+	var reads atomic.Int32
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.Memory = loadMemoryConfigForTest(t, h.home, h.cwd, "[memory]\nenabled = false\n")
+		h.cfg.MemorySource = func(context.Context, string) (string, error) {
+			reads.Add(1)
+			return "must not load", nil
+		}
+	})
+	thread := h.start()
+	h.host.RefreshPrompts(h.cwd)
+	h.submit(thread, "hello")
+	h.waitIdle(thread)
+	if reads.Load() != 0 {
+		t.Fatalf("memory source read %d times when disabled, want 0", reads.Load())
+	}
+	if system, _ := h.model.request(0)["instructions"].(string); strings.Contains(system, "## Project memory") {
+		t.Fatalf("disabled memory entered instructions: %q", system)
+	}
+}
+
+func TestMemoryConfigDisabledSkipsDiskMemory(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.Memory = loadMemoryConfigForTest(t, h.home, h.cwd, "[memory]\nenabled = false\n")
+	})
+	mustWriteDisk(t, filepath.Join(h.cwd, ".dalgona", "MEMORY.md"), "disabled disk memory")
+	thread := h.start()
+	h.submit(thread, "hello")
+	h.waitIdle(thread)
+	if system, _ := h.model.request(0)["instructions"].(string); strings.Contains(system, "disabled disk memory") {
+		t.Fatalf("disabled disk memory entered instructions: %q", system)
+	}
+}
+
+func TestMemoryConfigMaxBytesCapsDiskRead(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.Memory = loadMemoryConfigForTest(t, h.home, h.cwd, "[memory]\nmax_bytes = 12\n")
+	})
+	mustWriteDisk(t, filepath.Join(h.cwd, ".dalgona", "MEMORY.md"), "0123456789ABCDEFGH")
+	thread := h.start()
+	h.submit(thread, "hello")
+	h.waitIdle(thread)
+	system, _ := h.model.request(0)["instructions"].(string)
+	if !strings.HasSuffix(system, "\n\n## Project memory\n\n0123456789AB") {
+		t.Fatalf("instructions did not cap project memory to max_bytes: %q", system)
+	}
+}
+
+func TestDalIgnoresEnabledMemoryConfig(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Product = config.ProductDal
+		h.cfg.Config.Product = config.ProductDal
+		h.cfg.Config.Memory = loadMemoryConfigForTest(t, h.home, h.cwd, "[memory]\nenabled = true\nmax_bytes = 1024\n")
+	})
+	mustWriteDisk(t, filepath.Join(h.cwd, ".dalgona", "MEMORY.md"), "dalgona only memory")
+	thread := h.start()
+	h.submit(thread, "hello")
+	h.waitIdle(thread)
+	if system, _ := h.model.request(0)["instructions"].(string); strings.Contains(system, "dalgona only memory") {
+		t.Fatalf("dal request includes project memory: %q", system)
+	}
+}
+
+func assertNoMemoryBoundsWarning(t *testing.T, updates <-chan Update) {
+	t.Helper()
+	for {
+		select {
+		case update, ok := <-updates:
+			if !ok {
+				return
+			}
+			if update.Kind == UpdateWarning && strings.Contains(update.Warning, "exceeds injection bounds") {
+				t.Fatalf("unexpected memory bounds warning: %q", update.Warning)
+			}
+		default:
+			return
+		}
+	}
+}
+
+func TestMemoryConfigDefaultMaxBytesLoadsLargeDiskMemory(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.Memory = loadMemoryConfigForTest(t, h.home, h.cwd, "")
+	})
+	mustWriteDisk(t, filepath.Join(h.cwd, ".dalgona", "MEMORY.md"), strings.Repeat("m", 70000))
+	thread := h.start()
+	updates := thread.Subscribe()
+	defer thread.Unsubscribe(updates)
+	h.submit(thread, "hello")
+	h.waitIdle(thread)
+	assertNoMemoryBoundsWarning(t, updates)
+	system, _ := h.model.request(0)["instructions"].(string)
+	wantTail := prompt.MemoryHeading + strings.Repeat("m", maxMemoryInjectionTokens*4-len(prompt.MemoryHeading))
+	if !strings.HasSuffix(system, wantTail) {
+		t.Fatalf("instructions did not inject clamped default memory (len=%d)", len(system))
+	}
+}
+
+func TestProgrammaticZeroMemoryConfigDisablesReads(t *testing.T) {
+	t.Parallel()
+	var reads atomic.Int32
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.Memory = config.MemoryConfig{Enabled: false}
+		h.cfg.MemorySource = func(context.Context, string) (string, error) {
+			reads.Add(1)
+			return "must not load", nil
+		}
+	})
+	mustWriteDisk(t, filepath.Join(h.cwd, ".dalgona", "MEMORY.md"), "disk memory")
+	thread := h.start()
+	h.host.RefreshPrompts(h.cwd)
+	h.submit(thread, "hello")
+	h.waitIdle(thread)
+	if reads.Load() != 0 {
+		t.Fatalf("memory source read %d times for zero-value disabled config, want 0", reads.Load())
+	}
+	if system, _ := h.model.request(0)["instructions"].(string); strings.Contains(system, "## Project memory") {
+		t.Fatalf("disabled memory entered instructions: %q", system)
 	}
 }

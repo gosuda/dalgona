@@ -247,14 +247,14 @@ effort = "high"
 fallbacks = ["openai/gpt-6.1-sol"]
 ```
 
-The `[memory]` table configures project memory loading in both products.
+The `[memory]` table configures project memory loading in `dalgona`. `dal` does not load project memory.
 
 | Key | Default | Meaning |
 |---|---|---|
 | `enabled` | `true` | Enable project memory loading |
 | `max_bytes` | `65536` | Maximum memory size in bytes |
 
-`[memory].max_bytes` MUST be a positive integer. Zero or negative values MUST fail configuration loading with the file and line.
+`[memory].max_bytes` MUST be a positive integer. Zero or negative values MUST fail configuration loading with the file and line. Disk reads clamp to the prompt injection ceiling so oversized files truncate cleanly.
 
 ```toml
 [memory]

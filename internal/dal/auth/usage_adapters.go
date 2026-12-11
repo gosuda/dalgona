@@ -151,16 +151,6 @@ func QuotaProviders() []string {
 	return slices.Sorted(maps.Keys(quotaAdapters))
 }
 
-func hasQuotaAdapter(id string) bool {
-	_, ok := quotaAdapters[id]
-	return ok
-}
-
-func quotaAdapterFor(id string) (quotaAdapter, bool) {
-	adapter, ok := quotaAdapters[id]
-	return adapter, ok
-}
-
 func isHTTPSuccess(status int) bool {
 	return status >= http.StatusOK && status < http.StatusMultipleChoices
 }

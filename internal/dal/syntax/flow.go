@@ -171,12 +171,12 @@ func cleanWorkspaceRel(absRoot, path string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
-func flowNeedles(symbols []string) (map[string]struct{}, [][]byte) {
-	set := make(map[string]struct{}, len(symbols)*2)
+func flowNeedles(symbols []string) (map[string]bool, [][]byte) {
+	set := make(map[string]bool, len(symbols)*2)
 	for _, sym := range symbols {
-		set[sym] = struct{}{}
+		set[sym] = true
 		if idx := strings.LastIndexByte(sym, '.'); idx >= 0 && idx+1 < len(sym) {
-			set[sym[idx+1:]] = struct{}{}
+			set[sym[idx+1:]] = true
 		}
 	}
 	raw := make([][]byte, 0, len(set))
@@ -198,7 +198,7 @@ func normalizeModifiedPaths(absRoot string, paths []string) map[string]bool {
 	return set
 }
 
-func collectFlowCallers(jobs []workspaceJob, graphs []flowFileGraph, needles map[string]struct{}, modified map[string]bool) ([]FlowCaller, []FlowCaller) {
+func collectFlowCallers(jobs []workspaceJob, graphs []flowFileGraph, needles map[string]bool, modified map[string]bool) ([]FlowCaller, []FlowCaller) {
 	var updated, untouched []FlowCaller
 	for i, job := range jobs {
 		if graphs[i].report.Stopped {
@@ -217,12 +217,12 @@ func collectFlowCallers(jobs []workspaceJob, graphs []flowFileGraph, needles map
 	return updated, untouched
 }
 
-func extractFileCallers(job workspaceJob, graph Graph, needles map[string]struct{}, isUpdated bool) []FlowCaller {
+func extractFileCallers(job workspaceJob, graph Graph, needles map[string]bool, isUpdated bool) []FlowCaller {
 	var lines []string
 	seen := make(map[flowCallerKey]struct{})
 	var out []FlowCaller
 	for _, ref := range graph.Refs {
-		if (ref.Kind != RefCall && ref.Kind != RefType) || !hasNeedle(needles, ref.Name) {
+		if (ref.Kind != RefCall && ref.Kind != RefType) || !needles[ref.Name] {
 			continue
 		}
 		enclosing := enclosingSymbolName(graph.Symbols, ref.Scope)
@@ -243,11 +243,6 @@ func extractFileCallers(job workspaceJob, graph Graph, needles map[string]struct
 		})
 	}
 	return out
-}
-
-func hasNeedle(needles map[string]struct{}, name string) bool {
-	_, ok := needles[name]
-	return ok
 }
 
 func enclosingSymbolName(symbols []Symbol, scope int) string {

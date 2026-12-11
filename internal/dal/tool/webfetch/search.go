@@ -185,18 +185,13 @@ func parseHTMLSearch(body []byte) ([]SearchHit, error) {
 		return nil, fmt.Errorf("parse search html: %w", err)
 	}
 	var hits []SearchHit
-	walkSearchHTML(doc, &hits)
+	for node := range doc.Descendants() {
+		if node.Type == html.ElementNode {
+			recordSearchAnchor(node, &hits)
+			recordSearchSnippet(node, &hits)
+		}
+	}
 	return hits, nil
-}
-
-func walkSearchHTML(node *html.Node, hits *[]SearchHit) {
-	if node.Type == html.ElementNode {
-		recordSearchAnchor(node, hits)
-		recordSearchSnippet(node, hits)
-	}
-	for child := node.FirstChild; child != nil; child = child.NextSibling {
-		walkSearchHTML(child, hits)
-	}
 }
 
 func recordSearchAnchor(node *html.Node, hits *[]SearchHit) {
@@ -204,7 +199,7 @@ func recordSearchAnchor(node *html.Node, hits *[]SearchHit) {
 		return
 	}
 	target := unwrapRedirectURL(attrValue(node, "href"))
-	title := collapseSpace(textContent(node))
+	title := normalizeSpace(nodeText(node))
 	if target != "" && title != "" {
 		*hits = append(*hits, SearchHit{Title: title, URL: target})
 	}
@@ -216,7 +211,7 @@ func recordSearchSnippet(node *html.Node, hits *[]SearchHit) {
 	}
 	last := &(*hits)[len(*hits)-1]
 	if last.Snippet == "" {
-		last.Snippet = collapseSpace(textContent(node))
+		last.Snippet = normalizeSpace(nodeText(node))
 	}
 }
 
@@ -259,25 +254,6 @@ func unwrapRedirectURL(raw string) string {
 		return uddg
 	}
 	return trimmed
-}
-
-func textContent(node *html.Node) string {
-	var out strings.Builder
-	var walk func(*html.Node)
-	walk = func(cur *html.Node) {
-		if cur.Type == html.TextNode {
-			out.WriteString(cur.Data)
-		}
-		for child := cur.FirstChild; child != nil; child = child.NextSibling {
-			walk(child)
-		}
-	}
-	walk(node)
-	return out.String()
-}
-
-func collapseSpace(text string) string {
-	return strings.Join(strings.Fields(text), " ")
 }
 
 func filterSearchHits(hits []SearchHit, allowed []string, limit int) []SearchHit {
