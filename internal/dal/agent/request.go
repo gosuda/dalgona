@@ -293,6 +293,17 @@ func (w *worker) stream(ctx context.Context, req model.Request, contextSeq uint6
 	guard := &attemptGuard{}
 	w.attempt = guard
 	streamCtx := model.WithRetryWatch(ctx, w.retryWatchFor(guard))
+	role := "default"
+	if !w.t.TopLevel() {
+		role = "subagent"
+	}
+	streamCtx = WithFallbackContext(streamCtx, FallbackContext{
+		SessionID: w.t.id,
+		Role:      role,
+		OnNotice: func(msg string) {
+			w.t.host.log.Info("agent: model fallback", "thread", w.t.id, "role", role, "notice", msg)
+		},
+	})
 	stream, err := w.openStream(streamCtx, provider, req, contextSeq)
 	if err != nil {
 		return nil, err

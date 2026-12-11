@@ -234,7 +234,14 @@ func (w *worker) summarize(ctx context.Context, cv compactionView, cut int, stat
 	}
 	input := w.renderSpan(cv, cut)
 	req := model.Request{Model: modelID, System: prompt.Compaction, Messages: []model.Message{{Role: "user", Text: input}}}
-	stream, err := w.registry.Stream(ctx, provider, req)
+	sumCtx := WithFallbackContext(ctx, FallbackContext{
+		SessionID: w.t.id,
+		Role:      "smol",
+		OnNotice: func(msg string) {
+			w.t.host.log.Info("agent: model fallback", "thread", w.t.id, "role", "smol", "notice", msg)
+		},
+	})
+	stream, err := w.registry.Stream(sumCtx, provider, req)
 	if err != nil {
 		return "", err
 	}

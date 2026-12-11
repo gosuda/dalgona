@@ -9,6 +9,7 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/dal/model/anthropic"
 	"github.com/gosuda/dalgona/dal/model/openai"
+	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -27,6 +28,7 @@ type fallbackContextKey struct{}
 type fallbackContext struct {
 	sessionID string
 	role      string
+	onNotice  func(string)
 }
 
 func WithFallbackContext(ctx context.Context, sessionID, role string) context.Context {
@@ -34,19 +36,33 @@ func WithFallbackContext(ctx context.Context, sessionID, role string) context.Co
 }
 
 func fallbackContextOf(ctx context.Context) fallbackContext {
-	v, _ := ctx.Value(fallbackContextKey{}).(fallbackContext)
-	return v
+	if v, ok := ctx.Value(fallbackContextKey{}).(fallbackContext); ok {
+		if af := agent.FallbackContextOf(ctx); af.OnNotice != nil && v.onNotice == nil {
+			v.onNotice = af.OnNotice
+		}
+		return v
+	}
+	af := agent.FallbackContextOf(ctx)
+	return fallbackContext{sessionID: af.SessionID, role: af.Role, onNotice: af.OnNotice}
 }
 
 type fallbackProvider struct {
 	model.Provider
 	id       string
 	cfg      config.Config
+	cfgFn    func() config.Config
 	creds    *credentials
 	retry    model.RetryOptions
 	windows  map[string]map[string]int
 	cacheDir string
 	onNotice func(string)
+}
+
+func (p *fallbackProvider) currentConfig() config.Config {
+	if p.cfgFn != nil {
+		return p.cfgFn()
+	}
+	return p.cfg
 }
 
 type fallbackImageProvider struct {
@@ -56,19 +72,36 @@ type fallbackImageProvider struct {
 
 func (p fallbackImageProvider) SendsImages() bool { return p.sender.SendsImages() }
 
-func wrapFallbackProvider(base model.Provider, id string, cfg config.Config, creds *credentials, retry model.RetryOptions) model.Provider {
-	if !shouldWrapFallback(id, cfg, creds) {
+type fallbackWrap struct {
+	id    string
+	cfg   config.Config
+	cfgFn func() config.Config
+	creds *credentials
+	retry model.RetryOptions
+}
+
+type fallbackStream struct {
+	router   *fallback.Router
+	plan     fallback.Plan
+	req      model.Request
+	onNotice func(string)
+	out      *model.EventStream
+}
+
+func wrapFallbackProvider(base model.Provider, spec fallbackWrap) model.Provider {
+	if !shouldWrapFallback(spec.id, spec.cfg, spec.creds, spec.cfgFn != nil && spec.id != "cursor") {
 		return base
 	}
 	fp := &fallbackProvider{
 		Provider: base,
-		id:       id,
-		cfg:      cfg,
-		creds:    creds,
-		retry:    retry,
-		windows:  contextWindows(cfg.Models),
-		cacheDir: filepath.Join(cfg.Home, "cache"),
-		onNotice: creds.onNotice,
+		id:       spec.id,
+		cfg:      spec.cfg,
+		cfgFn:    spec.cfgFn,
+		creds:    spec.creds,
+		retry:    spec.retry,
+		windows:  contextWindows(spec.cfg.Models),
+		cacheDir: filepath.Join(spec.cfg.Home, "cache"),
+		onNotice: spec.creds.onNotice,
 	}
 	if sender, ok := base.(model.ImageSender); ok {
 		return fallbackImageProvider{fallbackProvider: fp, sender: sender}
@@ -76,7 +109,10 @@ func wrapFallbackProvider(base model.Provider, id string, cfg config.Config, cre
 	return fp
 }
 
-func shouldWrapFallback(id string, cfg config.Config, creds *credentials) bool {
+func shouldWrapFallback(id string, cfg config.Config, creds *credentials, live bool) bool {
+	if live && creds != nil && creds.store != nil {
+		return true
+	}
 	if cfg.Preset != "" || cfg.UsageReservePct > 0 {
 		return true
 	}
@@ -88,36 +124,41 @@ func shouldWrapFallback(id string, cfg config.Config, creds *credentials) bool {
 }
 
 func (p *fallbackProvider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
-	plan := p.buildPlan(ctx, req.Model)
-	if !p.needsRouter(ctx, plan) {
+	cfg := p.currentConfig()
+	plan := p.buildPlan(ctx, cfg, req.Model)
+	if !p.needsRouter(ctx, cfg, plan) {
 		return p.Provider.Stream(ctx, req)
 	}
-	router := p.creds.ensureRouter(p.cfg)
+	router := p.creds.ensureRouter(cfg)
+	onNotice := p.onNotice
+	if ctxNotice := fallbackContextOf(ctx).onNotice; ctxNotice != nil {
+		onNotice = ctxNotice
+	}
 	out := model.NewEventStream(ctx, 32)
-	go p.executeStream(ctx, router, plan, req, out)
+	go p.executeStream(ctx, fallbackStream{router: router, plan: plan, req: req, onNotice: onNotice, out: out})
 	return out, nil
 }
 
-func (p *fallbackProvider) executeStream(ctx context.Context, router *fallback.Router, plan fallback.Plan, req model.Request, out *model.EventStream) {
+func (p *fallbackProvider) executeStream(ctx context.Context, job fallbackStream) {
 	emittedError := false
 	emit := func(ev model.Event) {
 		if _, isErr := ev.(model.Error); isErr {
 			emittedError = true
 		}
-		out.Emit(ev)
+		job.out.Emit(ev)
 	}
-	_, err := router.Execute(ctx, plan, req, fallback.Callbacks{
+	_, err := job.router.Execute(ctx, job.plan, job.req, fallback.Callbacks{
 		Open:     p.openLeaseStream,
 		Emit:     emit,
-		OnNotice: p.onNotice,
+		OnNotice: job.onNotice,
 	})
 	if err != nil && !emittedError {
-		out.Emit(model.Error{Err: err, Message: err.Error()})
+		job.out.Emit(model.Error{Err: err, Message: err.Error()})
 	}
-	out.Finish(nil)
+	job.out.Finish(nil)
 }
 
-func (p *fallbackProvider) needsRouter(ctx context.Context, plan fallback.Plan) bool {
+func (p *fallbackProvider) needsRouter(ctx context.Context, cfg config.Config, plan fallback.Plan) bool {
 	if len(plan.SameModelAlternates) > 0 || len(plan.FallbackChain) > 0 {
 		return true
 	}
@@ -125,29 +166,29 @@ func (p *fallbackProvider) needsRouter(ctx context.Context, plan fallback.Plan) 
 	if err == nil && len(slots) > 1 {
 		return true
 	}
-	return plan.Role != "" && plan.Role != "lead" && plan.Role != "default" && p.cfg.UsageReservePct > 0
+	return plan.Role != "" && plan.Role != "lead" && plan.Role != "default" && cfg.UsageReservePct > 0
 }
 
-func (p *fallbackProvider) buildPlan(ctx context.Context, modelName string) fallback.Plan {
+func (p *fallbackProvider) buildPlan(ctx context.Context, cfg config.Config, modelName string) fallback.Plan {
 	fctx := fallbackContextOf(ctx)
-	reserve := p.cfg.UsageReservePct
-	primary := p.candidateFor(p.id, modelName)
+	reserve := cfg.UsageReservePct
+	primary := p.candidateFor(cfg, p.id, modelName)
 	role := cmp.Or(fctx.role, "default")
 	return fallback.Plan{
 		SessionID:     cmp.Or(fctx.sessionID, p.id),
 		Role:          role,
 		ReservePct:    &reserve,
 		Primary:       primary,
-		FallbackChain: p.presetFallbackCandidates(primary, role),
+		FallbackChain: p.presetFallbackCandidates(cfg, primary, role),
 		RevertPolicy:  fallback.RevertCooldownExpiry,
 	}
 }
 
-func (p *fallbackProvider) presetFallbackCandidates(primary fallback.Candidate, role string) []fallback.Candidate {
-	if p.cfg.Preset == "" {
+func (p *fallbackProvider) presetFallbackCandidates(cfg config.Config, primary fallback.Candidate, role string) []fallback.Candidate {
+	if cfg.Preset == "" {
 		return nil
 	}
-	preset, ok := p.cfg.LookupPreset(p.cfg.Preset, authenticatedProvidersOf(p.creds.store)...)
+	preset, ok := cfg.LookupPreset(cfg.Preset, authenticatedProvidersOf(p.creds.store)...)
 	if !ok {
 		return nil
 	}
@@ -158,7 +199,7 @@ func (p *fallbackProvider) presetFallbackCandidates(primary fallback.Candidate, 
 		if err != nil || (prov == primary.Provider && mod == primary.Model) {
 			continue
 		}
-		out = append(out, p.candidateFor(prov, mod))
+		out = append(out, p.candidateFor(cfg, prov, mod))
 	}
 	return out
 }
@@ -177,11 +218,11 @@ func roleFallbacksFor(preset config.PresetSpec, role string) []string {
 	return preset.Fallbacks
 }
 
-func (p *fallbackProvider) candidateFor(providerID, modelName string) fallback.Candidate {
-	spec := p.cfg.Providers[providerID]
+func (p *fallbackProvider) candidateFor(cfg config.Config, providerID, modelName string) fallback.Candidate {
+	spec := cfg.Providers[providerID]
 	wire := cmp.Or(spec.Wire, defaultWireFor(providerID))
 	var efforts []string
-	if modelSpec, ok := p.cfg.Models[providerID+"/"+modelName]; ok && len(modelSpec.Efforts) > 0 {
+	if modelSpec, ok := cfg.Models[providerID+"/"+modelName]; ok && len(modelSpec.Efforts) > 0 {
 		efforts = slices.Clone(modelSpec.Efforts)
 	} else if caps, ok := model.Capabilities(providerID, modelName); ok {
 		efforts = caps.Efforts
@@ -270,9 +311,10 @@ var builtinLeasedBuilders = map[string]leasedProviderBuilder{
 }
 
 func (p *fallbackProvider) buildLeasedProvider(providerID string, lease pool.Lease) model.Provider {
+	cfg := p.currentConfig()
 	tokenFn := func(context.Context) (string, error) { return lease.Bearer, nil }
-	windows := p.windows[providerID]
-	if spec, ok := p.cfg.Providers[providerID]; ok {
+	windows := contextWindows(cfg.Models)[providerID]
+	if spec, ok := cfg.Providers[providerID]; ok {
 		return buildDeclarativeProvider(spec, tokenFn, p.retry, windows)
 	}
 	if builder, ok := builtinLeasedBuilders[providerID]; ok {

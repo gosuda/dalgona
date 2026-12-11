@@ -58,6 +58,16 @@ func (r *roleResolver) threadModel(threadID, fallback string) string {
 	return fallback
 }
 
+func (r *roleResolver) config(fallback config.Config) config.Config {
+	r.mu.Lock()
+	host := r.host
+	r.mu.Unlock()
+	if host == nil {
+		return fallback
+	}
+	return host.Config()
+}
+
 type judges struct {
 	cfg       config.Config
 	creds     *credentials
@@ -162,7 +172,7 @@ func (j *judges) buildClient(ctx context.Context, spec decide.Spec, threadModel 
 	if err != nil {
 		return nil, "", fmt.Errorf("judge model %s: %w", resolved, err)
 	}
-	registry, err := j.creds.registry(j.cfg, nil)
+	registry, err := j.creds.registry(j.roles.config(j.cfg), nil)
 	if err != nil {
 		return nil, "", err
 	}
