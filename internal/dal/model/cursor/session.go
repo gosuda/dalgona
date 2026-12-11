@@ -30,17 +30,18 @@ var (
 )
 
 type session struct {
-	stream     *model.EventStream
-	conv       *conversation
-	inBand     func(context.Context, model.ToolCall) (model.ToolResult, error)
-	tools      []wire.McpToolDefinition
-	writer     *frameWriter
-	body       *model.IdleBody
-	frames     *frameReader
-	sawTool    bool
-	sawContent bool
-	aborted    []uint32
-	failed     []byte
+	stream        *model.EventStream
+	conv          *conversation
+	inBand        func(context.Context, model.ToolCall) (model.ToolResult, error)
+	tools         []wire.McpToolDefinition
+	writer        *frameWriter
+	body          *model.IdleBody
+	frames        *frameReader
+	sawTool       bool
+	sawContent    bool
+	sawTokenDelta bool
+	aborted       []uint32
+	failed        []byte
 }
 
 func (s *session) consume(ctx context.Context, gate *model.StartGate, body *model.IdleBody) model.AttemptResult {
@@ -149,10 +150,14 @@ func (s *session) interaction(update *wire.InteractionUpdate) bool {
 	switch {
 	case update.Text != nil && len(update.Text.TextView) != 0:
 		s.sawContent = true
+		s.sawTokenDelta = true
 		s.stream.Emit(model.TextDelta{Text: string(update.Text.TextView)})
 	case update.Thinking != nil && len(update.Thinking.TextView) != 0:
 		s.sawContent = true
+		s.sawTokenDelta = true
 		s.stream.Emit(model.ReasoningDelta{Text: string(update.Thinking.TextView)})
+	case update.TokenDelta != nil && update.TokenDelta.Tokens > 0:
+		s.sawTokenDelta = true
 	case update.Ended != nil:
 		s.stream.Emit(turnUsage(update.Ended))
 		s.stream.Emit(model.Done{StopReason: "stop"})

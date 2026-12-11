@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -39,8 +40,10 @@ type StreamOptions struct {
 }
 
 type Provider struct {
-	cfg    Config
-	client *http.Client
+	cfg     Config
+	client  *http.Client
+	mu      sync.RWMutex
+	catalog map[string]modelMeta
 }
 
 func New(cfg Config) *Provider {
@@ -84,7 +87,7 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, curre
 	if err != nil {
 		return model.AttemptResult{Status: http.StatusUnauthorized, Err: err}
 	}
-	payload, err := buildRun(current.req, current.conv)
+	payload, err := buildRun(current.req, current.conv, p.lookupMeta(current.req.Model), p.cfg.ContextWindows)
 	if err != nil {
 		return model.AttemptResult{Err: err}
 	}
@@ -118,10 +121,45 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, curre
 		stopBeats()
 	}()
 	if resp.StatusCode != http.StatusOK {
-		return model.HTTPFailure("cursor", resp)
+		return p.maybeRotateConversation(current.conv, false, model.HTTPFailure("cursor", resp))
 	}
 	run := &session{stream: stream, conv: current.conv, inBand: current.options.InBand, tools: tools, writer: writer}
-	return run.consume(gateCtx, gate, model.WatchIdle(resp.Body, p.cfg.Retry.IdleTimeout))
+	result := run.consume(gateCtx, gate, model.WatchIdle(resp.Body, p.cfg.Retry.IdleTimeout))
+	return p.maybeRotateConversation(current.conv, run.sawTokenDelta, result)
+}
+
+func (p *Provider) lookupMeta(modelID string) *modelMeta {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	if meta, ok := p.catalog[modelID]; ok {
+		return &meta
+	}
+	return nil
+}
+
+func (p *Provider) maybeRotateConversation(conv *conversation, sawTokenDelta bool, result model.AttemptResult) model.AttemptResult {
+	if result.Err == nil || result.SawTool || result.SawContent || sawTokenDelta {
+		return result
+	}
+	if !isZeroTokenResourceExhausted(result.Err, result.Status, result.Body) {
+		return result
+	}
+	rotated, poisonErr := conv.recordZeroTokenPoison()
+	if !rotated {
+		return model.AttemptResult{Err: poisonErr}
+	}
+	return result
+}
+
+func isZeroTokenResourceExhausted(err error, status int, body []byte) bool {
+	if connectErr, ok := errors.AsType[*connectwire.ConnectError](err); ok && connectErr.Code == "resource_exhausted" {
+		return true
+	}
+	if status == http.StatusTooManyRequests {
+		return true
+	}
+	lower := strings.ToLower(err.Error() + " " + string(body))
+	return strings.Contains(lower, "resource_exhausted") || strings.Contains(lower, "resource exhausted")
 }
 
 func (p *Provider) newRequest(ctx context.Context, path string, body io.Reader, token string) (*http.Request, error) {
@@ -190,15 +228,9 @@ func unaryPayload(payload []byte) []byte {
 }
 
 func (p *Provider) listModels(details []wire.ModelDetails) []model.Model {
-	models := make([]model.Model, 0, len(details))
-	seen := make(map[string]bool, len(details))
-	for index := range details {
-		id := strings.TrimSpace(string(details[index].ModelIDView))
-		if id == "" || seen[id] {
-			continue
-		}
-		seen[id] = true
-		models = append(models, model.Model{ID: id, Context: model.ContextWindow(id, 0, p.cfg.ContextWindows), ToolChoice: true})
-	}
+	models, metaMap := normalizeUsableCatalog(details, p.cfg.ContextWindows)
+	p.mu.Lock()
+	p.catalog = metaMap
+	p.mu.Unlock()
 	return models
 }

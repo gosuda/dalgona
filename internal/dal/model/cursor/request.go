@@ -21,7 +21,7 @@ const (
 
 var droppedSchemaKeys = map[string]bool{"oneOf": true, "anyOf": true, "allOf": true}
 
-func buildRun(req model.Request, conv *conversation) ([]byte, error) {
+func buildRun(req model.Request, conv *conversation, meta *modelMeta, overrides map[string]int) ([]byte, error) {
 	system := cmp.Or(req.System, defaultSystemPrompt)
 	systemID, err := conv.storeJSON(func(encoder *model.JSONEncoder) {
 		encoder.BeginObject()
@@ -41,12 +41,13 @@ func buildRun(req model.Request, conv *conversation) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	requestedModel, modelDetails := resolveRequestedModel(req.Model, req.Reasoning, meta, overrides)
 	run := wire.AgentRunRequest{
 		Conversation:       conversationState(conv, systemID, roots),
 		Action:             action,
-		ModelDetails:       &wire.ModelDetails{ModelIDView: []byte(req.Model), DisplayModelIDView: []byte(req.Model)},
-		RequestedModel:     &wire.RequestedModel{ModelIDView: []byte(req.Model)},
-		ConversationIDView: []byte(conv.id),
+		ModelDetails:       modelDetails,
+		RequestedModel:     requestedModel,
+		ConversationIDView: []byte(conv.currentID()),
 	}
 	return wire.AppendAgentClientMessage(nil, &wire.AgentClientMessage{Run: &run}), nil
 }
@@ -80,7 +81,8 @@ func conversationAction(active string) (*wire.ConversationAction, error) {
 
 func conversationState(conv *conversation, systemID []byte, roots [][]byte) *wire.ConversationState {
 	var state wire.ConversationState
-	if len(conv.checkpoint) != 0 && wire.ConsumeConversationState(conv.checkpoint, &state) == nil &&
+	checkpoint := conv.currentCheckpoint()
+	if len(checkpoint) != 0 && wire.ConsumeConversationState(checkpoint, &state) == nil &&
 		len(state.RootPromptMessages) != 0 && bytes.Equal(state.RootPromptMessages[0], systemID) {
 		state.RootPromptMessages, state.Turns = roots, nil
 		return &state
