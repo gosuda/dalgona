@@ -57,9 +57,16 @@ func (f *fakeDevin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/exa.api_server_pb.ApiServerService/GetChatMessage":
 		f.serveChat(w, r, body)
 	case "/exa.api_server_pb.ApiServerService/GetCliModelConfigs":
-		serveModels(w)
+		f.serveModels(w, body)
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+func assertDefaultDalgonaMetadata(t *testing.T, label string, meta *wire.Metadata) {
+	t.Helper()
+	if meta == nil || string(meta.IdeNameView) != "dalgona" || string(meta.ExtensionNameView) != "dalgona" {
+		t.Errorf("%s metadata = %+v, want dalgona identity", label, meta)
 	}
 }
 
@@ -69,6 +76,7 @@ func (f *fakeDevin) serveJWT(w http.ResponseWriter, body []byte) {
 		f.t.Errorf("decode jwt request: %v", err)
 		return
 	}
+	assertDefaultDalgonaMetadata(f.t, "jwt", request.Metadata)
 	key := string(request.Metadata.APIKeyView)
 	f.exchangeKeys = append(f.exchangeKeys, key)
 	if f.rejectPrefix && strings.HasPrefix(key, sessionPrefix) {
@@ -93,6 +101,7 @@ func (f *fakeDevin) serveChat(w http.ResponseWriter, r *http.Request, body []byt
 		f.t.Errorf("chat headers = %v", r.Header)
 	}
 	request, raw := decodeChatRequest(f.t, body)
+	assertDefaultDalgonaMetadata(f.t, "chat", request.Metadata)
 	f.chats = append(f.chats, chatSeen{
 		apiKey: string(request.Metadata.APIKeyView), jwt: string(request.Metadata.UserJWTView),
 		system: string(request.PromptView), model: string(request.ChatModelUIDView), cascade: string(request.ConversationIDView),
@@ -187,6 +196,16 @@ func sentPromptImages(t *testing.T, raw []byte) [][]sentImage {
 		out = append(out, images)
 	}
 	return out
+}
+
+func (f *fakeDevin) serveModels(w http.ResponseWriter, body []byte) {
+	var request wire.GetCliModelConfigsRequest
+	if err := wire.ConsumeModelConfigRequest(body, &request); err != nil {
+		f.t.Errorf("decode models request: %v", err)
+		return
+	}
+	assertDefaultDalgonaMetadata(f.t, "models", request.Metadata)
+	serveModels(w)
 }
 
 func serveModels(w http.ResponseWriter) {
@@ -769,57 +788,6 @@ func TestListedModelCarriesSupportsImages(t *testing.T) {
 	}
 	if _, ok := any(provider).(model.ImageSender); ok {
 		t.Fatal("devin must not claim image input for a model outside its listing")
-	}
-}
-
-func TestDefaultMetadataUsesNonSpoofedDalgonaIdentity(t *testing.T) {
-	seen := map[string]*wire.Metadata{}
-	server := httptest.NewServer(metadataCaptureHandler(t, seen))
-	t.Cleanup(server.Close)
-
-	var retries atomic.Int32
-	provider := newProvider(server, &retries)
-	if _, err := provider.Models(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if out := drain(t, provider, model.Request{Model: "swe-1-6", Messages: []model.Message{{Role: "user", Text: "hi"}}}); out.text != "ok" {
-		t.Fatalf("summary = %+v", out)
-	}
-	for _, label := range []string{"jwt", "models", "chat"} {
-		meta := seen[label]
-		if meta == nil || string(meta.IdeNameView) != "dalgona" || string(meta.ExtensionNameView) != "dalgona" {
-			t.Fatalf("%s metadata = %+v, want non-spoofed dalgona identity", label, meta)
-		}
-	}
-}
-
-func metadataCaptureHandler(t *testing.T, seen map[string]*wire.Metadata) http.HandlerFunc {
-	t.Helper()
-	return func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		switch r.URL.Path {
-		case "/exa.auth_pb.AuthService/GetUserJwt":
-			var req wire.GetUserJWTRequest
-			if err := wire.ConsumeGetUserJWTRequest(body, &req); err != nil {
-				t.Errorf("decode jwt: %v", err)
-			}
-			seen["jwt"] = req.Metadata
-			_, _ = w.Write(wire.AppendGetUserJWTResponse(nil, &wire.GetUserJWTResponse{UserJWTView: []byte(testJWT(1, time.Hour))}))
-		case "/exa.api_server_pb.ApiServerService/GetCliModelConfigs":
-			var req wire.GetCliModelConfigsRequest
-			if err := wire.ConsumeModelConfigRequest(body, &req); err != nil {
-				t.Errorf("decode models: %v", err)
-			}
-			seen["models"] = req.Metadata
-			serveModels(w)
-		case "/exa.api_server_pb.ApiServerService/GetChatMessage":
-			req, _ := decodeChatRequest(t, body)
-			seen["chat"] = req.Metadata
-			w.Header().Set("Content-Type", "application/connect+proto")
-			textTurn(w)
-		default:
-			http.NotFound(w, r)
-		}
 	}
 }
 
