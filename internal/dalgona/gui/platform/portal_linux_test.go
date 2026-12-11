@@ -33,12 +33,9 @@ const portalTestBusConfig = `<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-B
 
 func startPortalTestBus(t *testing.T) string {
 	t.Helper()
-	daemon, err := exec.LookPath("dbus-daemon")
-	if err != nil {
-		t.Skip("dbus-daemon is not installed; the portal tests need a private session bus")
-	}
+	daemon := requireTestBinary(t, "dbus-daemon", "dbus-daemon is not installed; the portal tests need a private session bus")
 	config := filepath.Join(t.TempDir(), "bus.conf")
-	if err = os.WriteFile(config, []byte(portalTestBusConfig), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(portalTestBusConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(daemon, "--config-file="+config, "--nofork", "--print-address")

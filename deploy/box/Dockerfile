@@ -11,6 +11,7 @@ RUN apt-get update \
     && ln -s /data/workspace /workspace
 
 COPY --chown=dalgona:dalgona dist/dalgona-linux-${TARGETARCH} /usr/local/bin/dalgona
+COPY LICENSE.md THIRD_PARTY_NOTICES.md /usr/local/share/doc/dalgona/
 
 USER dalgona
 EXPOSE 7438

@@ -57,7 +57,7 @@ web:
     pnpm -C web build
     touch internal/dalgona/webui/dist/.gitkeep
 
-web-check:
+web-check: web
     pnpm -C web exec biome ci
     pnpm -C web exec vitest run
     pnpm -C web exec svelte-check
@@ -109,17 +109,46 @@ cf-pin tag:
 cf-deploy-check:
     grep -Eq '"image": "ghcr.io/gosuda/dalgona-box@sha256:[0-9a-f]{64}"' {{justfile_directory()}}/deploy/cloudflare/wrangler.jsonc || (echo "cf-deploy-check: wrangler.jsonc image must be a digest pin; run: just cf-pin <tag>" >&2; exit 1)
 
-dist:
+[private]
+require-web-dist:
     #!/usr/bin/env bash
     set -euo pipefail
+    dist_dir={{quote(justfile_directory())}}/internal/dalgona/webui/dist
+    if [ ! -f "$dist_dir/index.html" ] || [ -z "$(find "$dist_dir" -mindepth 1 -maxdepth 1 ! -name '.gitkeep' -print -quit)" ]; then
+        echo "webui: internal/dalgona/webui/dist has no built web assets; run just web" >&2
+        exit 1
+    fi
+
+dist: web require-web-dist
+    #!/usr/bin/env bash
+    set -euo pipefail
+    overlay_dir=""
+    trap '[ -z "$overlay_dir" ] || rm -rf -- "$overlay_dir"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     mkdir -p dist
-    cp THIRD_PARTY_NOTICES.md dist/
+    cp LICENSE.md THIRD_PARTY_NOTICES.md dist/
     overlay_args=()
     if [ -n "${DALGONA_REPORT_CLIENT_ID:-}" ]; then
         overlay_dir="$(mktemp -d)"
-        printf 'package report\n\nconst reportAppClientID = "%s"\n' "$DALGONA_REPORT_CLIENT_ID" > "$overlay_dir/clientid.go"
-        clientid_path="$(cd "{{justfile_directory()}}/internal/dalgona/report" && pwd)/clientid.go"
-        printf '{"Replace": {"%s": "%s"}}\n' "$clientid_path" "$overlay_dir/clientid.go" > "$overlay_dir/overlay.json"
+        clientid_path="$(cd {{quote(justfile_directory())}}/internal/dalgona/report && pwd)/clientid.go"
+        python3 - "$clientid_path" "$overlay_dir" <<'EOF'
+    import json
+    import os
+    import re
+    import sys
+
+    clientid_path, overlay_dir = sys.argv[1], sys.argv[2]
+    client_id = os.environ["DALGONA_REPORT_CLIENT_ID"]
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", client_id):
+        raise SystemExit("dist: DALGONA_REPORT_CLIENT_ID must contain only [A-Za-z0-9._-]")
+    overlay_go = os.path.join(overlay_dir, "clientid.go")
+    with open(overlay_go, "w", encoding="utf-8") as f:
+        f.write(f"package report\n\nconst reportAppClientID = {json.dumps(client_id)}\n")
+    with open(os.path.join(overlay_dir, "overlay.json"), "w", encoding="utf-8") as f:
+        json.dump({"Replace": {clientid_path: overlay_go}}, f)
+        f.write("\n")
+    EOF
         overlay_args+=(-overlay "$overlay_dir/overlay.json")
     fi
     for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
@@ -132,11 +161,11 @@ dist:
         done
     done
 
-box-dist:
+box-dist: require-web-dist
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p dist
-    cp THIRD_PARTY_NOTICES.md dist/
+    cp LICENSE.md THIRD_PARTY_NOTICES.md dist/
     for arch in amd64 arm64; do
         CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "dist/dalgona-linux-$arch" ./cmd/dalgona
     done
