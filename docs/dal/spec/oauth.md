@@ -1,8 +1,10 @@
 # OAuth flows
 
-The `chatgpt` entry MUST take its client values from Codex `codex-rs/login/src/server.rs`. The `anthropic` entry MUST take its client values from pi `packages/ai/src/auth/oauth/anthropic.ts`. The `antigravity` entry MUST take its values from oh-my-pi `packages/catalog/src/compat/rules/auth/google-antigravity.kdl`. The `devin` entry MUST take its values from oh-my-pi `packages/catalog/src/compat/rules/auth/devin.kdl`. The `cursor` entry MUST take its values from oh-my-pi `packages/ai/src/registry/oauth/cursor.ts`. The `muse-code`, `xai`, and `zai` entries MUST take their values from oh-my-pi `muse-code.kdl`, `xai-oauth.kdl`, and `zai-coding-plan.kdl`. The `copilot` entry MUST take its client values from jcode `crates/jcode-base/src/auth/copilot.rs`.
+The `chatgpt` entry MUST take its client values from Codex `codex-rs/login/src/server.rs`. The `anthropic` entry MUST take its client values from pi `packages/ai/src/auth/oauth/anthropic.ts`. The `antigravity` entry MUST take its values from oh-my-pi `packages/catalog/src/compat/rules/auth/google-antigravity.kdl`. The `devin` entry MUST take its values from oh-my-pi `packages/catalog/src/compat/rules/auth/devin.kdl`. The `cursor` entry MUST take its values from oh-my-pi `packages/ai/src/registry/oauth/cursor.ts`. The `muse-code`, `xai`, `zai`, `openrouter`, and `kimi` entries MUST take their values from oh-my-pi `muse-code.kdl`, `xai-oauth.kdl`, `zai-coding-plan.kdl`, `openrouter.ts`, and `kimi.ts`. The `copilot` entry MUST take its client values from jcode `crates/jcode-base/src/auth/copilot.rs`.
 
-The OAuth package (`internal/dal/auth/oauth`) MUST expose provider-neutral authorization flows. It MUST NOT import `internal/dal/auth`. `ProviderByID` MUST return entries for ChatGPT, Claude, Google Antigravity, Devin, Cursor, Copilot, Muse Code, xAI Grok, and Z.AI. Each entry MUST use the client identifiers, scopes, endpoints, and parameter names of its named donor.
+The OAuth package (`internal/dal/auth/oauth`) MUST expose provider-neutral authorization flows. It MUST NOT import `internal/dal/auth`. `ProviderByID` MUST return entries for ChatGPT, Claude, Google Antigravity, Devin, Cursor, Copilot, Muse Code, xAI Grok, Z.AI, OpenRouter, and Kimi Code. Each entry MUST use the client identifiers, scopes, endpoints, and parameter names of its named donor.
+
+The built-in LLM roster (`Providers`) MUST contain 19 providers. Those providers are `antigravity`, `anthropic`, `chatgpt`, `commandcode`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `kimi`, `minimax`, `moonshot`, `muse-code`, `openai`, `opencode-go`, `openrouter`, `qwen`, `xai`, and `zai`. `RunnerServices` MUST return `cloudflare`, `sandbox0`, and `sprites`.
 
 `Provider` describes authorization, token, device, poll, key-exchange, identity, and refresh endpoints. It also describes client credentials, scopes, loopback binding, advertised redirect URIs, port fallback, custom headers, and extra parameters. `PollURL` and `RefreshURL` MAY differ from `TokenURL`.
 
@@ -21,7 +23,7 @@ Each entry MUST take its client identifiers, scopes, endpoints, and parameter na
 | Browser login methods plus paste normalization | `senpi` subscription login and provider modules |
 | Muse Code, xAI Grok, Z.AI, and Devin seat identity flows | `oh-my-pi` catalog auth rules and OAuth registry |
 
-Senpi provides browser login methods plus paste normalization. It MUST NOT imply a Senpi subscription OAuth flow. Provider entries MUST NOT depend on a Claude subprocess.
+Senpi provides browser login methods plus paste normalization. It MUST NOT imply a Senpi subscription OAuth flow. `dal/model/anthropic` and `internal/dal/auth/oauth` MUST remain pure-Go HTTP without subprocesses for API keys and `sk-ant-oat01-` setup-tokens. Anthropic subscription sign-in MUST route through the isolated `internal/dal/model/claudesub` bridge. That bridge uses `claude auth login --claudeai` in a `0700` `CLAUDE_CONFIG_DIR`, `claude --print --output-format stream-json`, and an ephemeral `127.0.0.1:0` per-turn-nonce HTTP JSON-RPC MCP tool bridge. `/login` MUST expose at most one `Sign in` action and one `API key` action per provider.
 
 `THIRD_PARTY_NOTICES.md` MUST carry MIT sections for `pi`, `senpi`, and `oh-my-pi`. Each section MUST copy the full donor license text and all copyright lines.
 
@@ -47,7 +49,9 @@ ChatGPT account extraction MUST read `chatgpt_account_id` below the `https://api
 
 Token exchanges MUST reject non-success HTTP status codes, malformed JSON, non-object JSON, trailing JSON values, missing access tokens, and responses larger than 1 MiB. Each HTTP request MUST time out after 30 seconds. TLS certificate verification MUST remain enabled.
 
-ChatGPT and Antigravity MUST use form-encoded authorization-code exchanges. Claude MUST use a JSON exchange that includes `state`. Devin MUST use a JSON exchange containing only `code` and `code_verifier`. Devin MUST store `token` as both access and refresh tokens when no separate refresh token is present. Antigravity MUST include its donor client secret.
+ChatGPT and Antigravity MUST use form-encoded authorization-code exchanges. Claude MUST use a JSON exchange that includes `state`. Devin MUST use a JSON exchange containing only `code` and `code_verifier`. Devin MUST set `NoRefresh: true` (`refresh: "none"`), store `token` as both access and refresh tokens when no separate refresh token is present, and support `DEVIN_API_KEY` in `APIKeyProviders`. Antigravity MUST include its donor client secret.
+
+OpenRouter MUST use PKCE `S256` without `state` at `https://openrouter.ai/auth`, binding `127.0.0.1` port `54549` `/callback` with ephemeral port fallback. OpenRouter MUST exchange the code at `https://openrouter.ai/api/v1/auth/keys` for a durable API key and set `NoRefresh: true`.
 
 `Refresh` MUST use the refresh-token grant. ChatGPT, Claude, and Cursor MUST send JSON refresh requests. Other providers MUST send form-encoded refresh requests. Cursor MUST use `RefreshURL`, not `PollURL`. Cursor MUST reject a response with `shouldLogout=true`, including an HTTP 200 response.
 
@@ -71,7 +75,9 @@ ChatGPT MUST use its donor device endpoints instead of the RFC grant. The initia
 
 Muse Code MUST use the RFC device flow with public client id `1031625952748946`. Its device and token endpoints MUST use `https://auth.meta.com/oidc/device/` with header `x-api-version: 1.0.0`. After device authorization, login MUST post `{"onboard":true}` to `https://api.meta.ai/muse-code/key` and store the minted subscription key. Inactive subscriptions MUST fail with `invalid_grant`. Stored Muse Code keys MUST be reused without re-minting on refresh.
 
-xAI Grok MUST use the RFC device flow with public client id `b1a00492-073a-47ea-816f-4c329264a828`. Its scopes MUST be `openid`, `profile`, `email`, `offline_access`, `grok-cli:access`, and `api:access`. OIDC discovery MUST accept only HTTPS endpoints on `x.ai` or subdomains of `x.ai`. Billing endpoints MUST accept only HTTPS endpoints on `grok.com` or subdomains of `grok.com`. Refresh MUST discover `token_endpoint` from `https://auth.x.ai` when `RefreshURL` is unset.
+xAI Grok MUST keep one unified `"xai"` provider ID for both `XAI_OAUTH_TOKEN` and `XAI_API_KEY`. It MUST use the RFC device flow with public client id `b1a00492-073a-47ea-816f-4c329264a828` and scopes `openid`, `profile`, `email`, `offline_access`, `grok-cli:access`, and `api:access`. OIDC discovery MUST accept only HTTPS endpoints on `x.ai` or subdomains of `x.ai`. Billing endpoints MUST accept only HTTPS endpoints on `grok.com` or subdomains of `grok.com`, using OAuth-only `X-XAI-Token-Auth: xai-grok-cli` headers. `XAI_BASE_URL` MUST pin OAuth JWTs to `https://*.x.ai` hosts, and `xai` MUST set `DisableCustomTools: true`. Refresh MUST discover `token_endpoint` from `https://auth.x.ai` when `RefreshURL` is unset.
+
+Kimi Code MUST use the RFC 8628 device flow with public client id `17e5f671-d194-4dfb-9706-5516cb48c098`. It MUST default to `https://auth.kimi.ai` and honor `KIMI_OAUTH_HOST` for China (`https://auth.kimi.com`). Kimi requests MUST send `KimiCLI/1.0` and `X-Msh-*` headers with a persisted `0600` `kimi-device-id`.
 
 Z.AI MUST use the authorization-code flow without PKCE using client id `client_P8X5CMWmlaRO9gyO-KSqtg`. Its default redirect URI MUST be `zcode://zai-auth/callback` and MAY be overridden by `ZAI_OAUTH_REDIRECT_URI`. Login MUST exchange the code at `https://zcode.z.ai/api/v1/oauth/token` and perform business login at `https://api.z.ai/api/auth/z/login`. Login MUST reuse or create an API key named `dalgona` and copy its secret as `<apiKey>.<secretKey>`. Z.AI minted keys MUST NOT refresh. HTTP requests in Muse Code, xAI, Z.AI, and Devin identity flows MUST NOT follow redirects.
 

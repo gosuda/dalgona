@@ -204,6 +204,20 @@ remotes.<n>.token_file <path>: holds no token
 
 User-defined providers MAY use either `[providers.<id>]` tables or `[[providers]]` arrays of tables in a configuration file. Each `[[providers]]` entry MUST set a non-empty unique `id` and a valid `http` or `https` `base_url`. `wire` MAY be `chat-completions` (default), `openai-responses`, or `anthropic-messages`. `api_key_env` MAY name an environment variable matching `^[A-Za-z_][A-Za-z0-9_]*$`.
 
+Built-in Tier-2 providers MUST use their environment keys and `*_BASE_URL` overrides for regional routing instead of duplicate provider entries.
+
+| Provider | API key environment variables | Base URL override and default |
+|---|---|---|
+| `openrouter` | `OPENROUTER_API_KEY` | `OPENROUTER_BASE_URL` (`https://openrouter.ai/api/v1`) |
+| `deepseek` | `DEEPSEEK_API_KEY` | `DEEPSEEK_BASE_URL` (`https://api.deepseek.com`) |
+| `opencode-go` | `OPENCODE_API_KEY` | `OPENCODE_BASE_URL` (`https://opencode.ai/inference/go`) |
+| `commandcode` | `COMMAND_CODE_API_KEY`, `COMMANDCODE_API_KEY` | `COMMAND_CODE_BASE_URL` (`https://api.commandcode.ai/provider`) |
+| `minimax` | `MINIMAX_CODE_API_KEY`, `MINIMAX_API_KEY` | `MINIMAX_BASE_URL` (`https://api.minimax.io/anthropic`) |
+| `zai` | `ZAI_API_KEY` | `ZAI_BASE_URL` (`https://api.z.ai/api/anthropic/v1`) |
+| `qwen` | `ALIBABA_TOKEN_PLAN_API_KEY`, `BAILIAN_TOKEN_PLAN_API_KEY`, `DASHSCOPE_API_KEY` | `QWEN_BASE_URL` (inferred from key env when unset) |
+| `kimi` | `KIMI_API_KEY` | `KIMI_BASE_URL` (`https://api.kimi.ai/coding/v1`) and `KIMI_OAUTH_HOST` (`https://auth.kimi.ai`) |
+| `moonshot` | `MOONSHOT_API_KEY` | `MOONSHOT_BASE_URL` (`https://api.moonshot.ai/v1`) |
+
 Nested `[providers.models.<model>]` or `[providers.<id>.models.<model>]` tables MAY override model capabilities and prices for `<id>/<model>`. Duplicate ids, unknown keys, invalid wires, invalid URLs, invalid environment variable names, and invalid model fields MUST fail with the file and 1-based line.
 
 A `[models."<provider>/<model>"]` table sets values for one model. Its keys are `context_window`, `max_output`, `efforts`, `images`, `tool_choice`, `input_usd_per_mtok`, `output_usd_per_mtok`, `cache_read_usd_per_mtok`, and `cache_write_usd_per_mtok`. Each key MUST merge across layers on its own. An absent key MUST keep the earlier value. `context_window` and `max_output` MUST NOT be negative. Each entry in `efforts` MUST be `low`, `medium`, `high`, `xhigh`, or `max`.
@@ -226,7 +240,7 @@ mcp_trusted_workspaces = ["/work/repo"]
 
 ## Presets, reserve, memory, and LSP
 
-Both products MUST provide three built-in three-role presets named `Balanced`, `Deep`, and `Light`. Each preset maps the `default`, `slow`, and `smol` roles against authenticated providers. The top-level `preset` key selects the active preset name. The `--preset` flag MUST override the file value. An unknown preset name MUST fail configuration loading.
+Both products MUST provide three built-in four-role presets named `Balanced`, `Deep`, and `Light`. Each preset maps the `default`, `slow`, `smol`, and `advisor` roles against authenticated providers. The top-level `preset` key selects the active preset name and MUST default to `""` when unset. The `--preset` flag MUST override the file value. An unknown preset name MUST fail configuration loading.
 
 Custom presets MAY be defined under `[presets.<name>]` tables. Each preset name MUST start with a letter and use 1 to 32 letters, digits, underscores, or hyphens.
 
@@ -235,9 +249,10 @@ Custom presets MAY be defined under `[presets.<name>]` tables. Each preset name 
 | `default` | `""` | Primary model id in `provider/model` form |
 | `slow` | `""` | Deep reasoning model id in `provider/model` form |
 | `smol` | `""` | Fast utility model id in `provider/model` form |
+| `advisor` | `""` | Advisor model id in `provider/model` form |
 | `effort` | `""` | Default reasoning effort level |
 | `fallbacks` | `[]` | Ordered fallback model ids in `provider/model` form |
-| `roles` | `{}` | Optional per-role `default`, `slow`, and `smol` overrides |
+| `roles` | `{}` | Optional per-role `default`, `slow`, `smol`, and `advisor` overrides |
 
 Each per-role entry inside `roles` MAY set `model`, `effort`, and `fallbacks`. Model ids MUST use `provider/model` form. Effort values MUST be `low`, `medium`, `high`, `xhigh`, or `max`.
 

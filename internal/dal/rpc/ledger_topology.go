@@ -3,13 +3,22 @@ package rpc
 import "encoding/json/jsontext"
 
 const (
-	MethodBtwAsk       = "dalgona/btw/ask"
-	MethodUndoFiles    = "dalgona/thread/undoFiles"
-	MethodHandoff      = "dalgona/thread/handoff"
-	MethodTopologyRead = "dalgona/topology/read"
-	MethodThreadExport = "dalgona/thread/export"
-	MethodBugBundle    = "dalgona/bug/bundle"
-	MethodLSPQuery     = "dalgona/lsp/query"
+	MethodBtwAsk          = "dalgona/btw/ask"
+	MethodUndoFiles       = "dalgona/thread/undoFiles"
+	MethodHandoff         = "dalgona/thread/handoff"
+	MethodTopologyRead    = "dalgona/topology/read"
+	MethodTopologyUpdated = "dalgona/topology/updated"
+	MethodRecipeRun       = "dalgona/recipe/run"
+	MethodThreadExport    = "dalgona/thread/export"
+	MethodBugBundle       = "dalgona/bug/bundle"
+	MethodLSPQuery        = "dalgona/lsp/query"
+)
+
+const (
+	RecipeRunStatusStarted   = "started"
+	RecipeRunStatusRunning   = "running"
+	RecipeRunStatusCompleted = "completed"
+	RecipeRunStatusFailed    = "failed"
 )
 
 type (
@@ -68,6 +77,30 @@ type (
 		D2Source    string         `json:"d2Source"`
 		Nodes       []TopologyNode `json:"nodes"`
 		Edges       []TopologyEdge `json:"edges"`
+	}
+	TopologyUpdatedNotification struct {
+		ThreadID    string         `json:"threadId"`
+		Recipe      string         `json:"recipe,omitzero"`
+		ActiveCount int            `json:"activeCount"`
+		DoneCount   int            `json:"doneCount"`
+		FailedCount int            `json:"failedCount"`
+		D2Source    string         `json:"d2Source"`
+		Nodes       []TopologyNode `json:"nodes"`
+		Edges       []TopologyEdge `json:"edges"`
+	}
+	RecipeRunParams struct {
+		ThreadID    string         `json:"threadId,omitzero"`
+		Target      string         `json:"target"`
+		Prompt      string         `json:"prompt,omitzero"`
+		Args        jsontext.Value `json:"args,omitzero"`
+		Cwd         string         `json:"cwd,omitzero"`
+		OperationID string         `json:"operationId,omitzero"`
+	}
+	RecipeRunResult struct {
+		RunID    string `json:"runId"`
+		ThreadID string `json:"threadId"`
+		Target   string `json:"target"`
+		Status   string `json:"status"`
 	}
 	ThreadExportParams struct {
 		ThreadID string `json:"threadId"`
@@ -219,6 +252,33 @@ func (r TopologyReadResult) Encode(o *Writer) {
 	o.Str("d2Source", r.D2Source)
 	encodeSlice(o, "nodes", r.Nodes)
 	encodeSlice(o, "edges", r.Edges)
+	o.Close()
+}
+
+func (p RecipeRunParams) MarshalJSONTo(enc *jsontext.Encoder) error { return marshalTo(enc, p) }
+
+func (p RecipeRunParams) Encode(o *Writer) {
+	o.Open()
+	o.OptStr("threadId", p.ThreadID)
+	o.Str("target", p.Target)
+	o.OptStr("prompt", p.Prompt)
+	if len(p.Args) > 0 {
+		o.Key("args")
+		o.Value(p.Args)
+	}
+	o.OptStr("cwd", p.Cwd)
+	o.OptStr("operationId", p.OperationID)
+	o.Close()
+}
+
+func (r RecipeRunResult) MarshalJSONTo(enc *jsontext.Encoder) error { return marshalTo(enc, r) }
+
+func (r RecipeRunResult) Encode(o *Writer) {
+	o.Open()
+	o.Str("runId", r.RunID)
+	o.Str("threadId", r.ThreadID)
+	o.Str("target", r.Target)
+	o.Str("status", r.Status)
 	o.Close()
 }
 
