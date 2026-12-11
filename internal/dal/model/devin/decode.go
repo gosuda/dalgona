@@ -10,6 +10,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/model/connectwire"
@@ -33,21 +34,46 @@ type usageMax struct {
 	input, output, cacheRead, cacheWrite int
 }
 
-type chatState struct {
-	stream     *model.EventStream
-	freeform   map[string]bool
-	inflate    inflater
-	calls      []openCall
-	active     int
-	stop       int32
-	usage      usageMax
-	sawTool    bool
-	sawContent bool
-	failed     []byte
+type chatStateConfig struct {
+	stream       *model.EventStream
+	tools        []model.Tool
+	sigCache     *signatureCache
+	reqModel     string
+	chatModelUID string
+	historyBytes int
 }
 
-func newChatState(stream *model.EventStream, tools []model.Tool) *chatState {
-	return &chatState{stream: stream, freeform: model.FreeformToolNames(tools), active: -1}
+type chatState struct {
+	stream        *model.EventStream
+	freeform      map[string]bool
+	sigCache      *signatureCache
+	reqModel      string
+	chatModelUID  string
+	historyBytes  int
+	inflate       inflater
+	calls         []openCall
+	active        int
+	stop          int32
+	usage         usageMax
+	sawTool       bool
+	sawContent    bool
+	failed        []byte
+	signature     strings.Builder
+	signatureType string
+	text          strings.Builder
+	thinking      strings.Builder
+}
+
+func newChatState(cfg chatStateConfig) *chatState {
+	return &chatState{
+		stream:       cfg.stream,
+		freeform:     model.FreeformToolNames(cfg.tools),
+		sigCache:     cfg.sigCache,
+		reqModel:     cfg.reqModel,
+		chatModelUID: cfg.chatModelUID,
+		historyBytes: cfg.historyBytes,
+		active:       -1,
+	}
 }
 
 func (s *chatState) consume(ctx context.Context, gate *model.StartGate, idle *model.IdleBody) model.AttemptResult {
@@ -55,7 +81,11 @@ func (s *chatState) consume(ctx context.Context, gate *model.StartGate, idle *mo
 	idle.Stop()
 	err = gate.Error(ctx, err)
 	if err != nil {
-		return model.AttemptResult{Status: connectStatus(err, http.StatusOK), SawTool: s.sawTool, SawContent: s.sawContent, Body: s.failed, Err: err}
+		status := connectStatus(err, http.StatusOK)
+		if !s.sawContent && !s.sawTool && isLargeHistoryInvalidArg(err, s.historyBytes) {
+			status = http.StatusRequestEntityTooLarge
+		}
+		return model.AttemptResult{Status: status, SawTool: s.sawTool, SawContent: s.sawContent, Body: s.failed, Err: err}
 	}
 	return model.AttemptResult{Status: http.StatusOK, SawTool: s.sawTool, SawContent: s.sawContent}
 }
@@ -91,14 +121,8 @@ func (s *chatState) apply(payload []byte) error {
 	if err := wire.ConsumeGetChatMessageResponse(payload, &message); err != nil {
 		return fmt.Errorf("devin: decode chat message: %w", err)
 	}
-	if len(message.DeltaThinkingView) != 0 {
-		s.sawContent = true
-		s.stream.Emit(model.ReasoningDelta{Text: string(message.DeltaThinkingView)})
-	}
-	if len(message.DeltaTextView) != 0 {
-		s.sawContent = true
-		s.stream.Emit(model.TextDelta{Text: string(message.DeltaTextView)})
-	}
+	s.applyTextAndThinking(&message)
+	s.applySignature(&message)
 	for index := range message.ToolCalls {
 		s.toolDelta(&message.ToolCalls[index])
 	}
@@ -109,6 +133,30 @@ func (s *chatState) apply(payload []byte) error {
 		s.usage.merge(message.Usage)
 	}
 	return nil
+}
+
+func (s *chatState) applyTextAndThinking(message *wire.GetChatMessageResponse) {
+	if len(message.DeltaThinkingView) != 0 {
+		s.sawContent = true
+		chunk := string(message.DeltaThinkingView)
+		s.thinking.WriteString(chunk)
+		s.stream.Emit(model.ReasoningDelta{Text: chunk})
+	}
+	if len(message.DeltaTextView) != 0 {
+		s.sawContent = true
+		chunk := string(message.DeltaTextView)
+		s.text.WriteString(chunk)
+		s.stream.Emit(model.TextDelta{Text: chunk})
+	}
+}
+
+func (s *chatState) applySignature(message *wire.GetChatMessageResponse) {
+	if len(message.DeltaSignatureView) != 0 {
+		s.signature.Write(message.DeltaSignatureView)
+	}
+	if len(message.SignatureTypeView) != 0 {
+		s.signatureType = string(message.SignatureTypeView)
+	}
 }
 
 func (s *chatState) toolDelta(delta *wire.ChatToolCall) {
@@ -175,14 +223,25 @@ func (s *chatState) finish() error {
 	if err != nil {
 		return err
 	}
+	envelope := s.signatureEnvelope()
+	if envelope != "" && len(s.calls) == 0 && s.sigCache != nil {
+		s.sigCache.put(s.reqModel, s.thinking.String(), s.text.String(), envelope)
+	}
 	for _, call := range s.calls {
-		if err := s.emitCall(call); err != nil {
+		if err := s.emitCall(call, envelope); err != nil {
 			return err
 		}
 	}
 	s.stream.Emit(model.Usage{Input: s.usage.input, Output: s.usage.output, CacheRead: s.usage.cacheRead, CacheWrite: s.usage.cacheWrite})
 	s.stream.Emit(model.Done{StopReason: reason})
 	return nil
+}
+
+func (s *chatState) signatureEnvelope() string {
+	if s.signature.Len() == 0 {
+		return ""
+	}
+	return encodeThoughtSignature(s.signature.String(), s.signatureType, s.chatModelUID)
 }
 
 func (s *chatState) stopReason() (string, error) {
@@ -198,7 +257,7 @@ func (s *chatState) stopReason() (string, error) {
 	}
 }
 
-func (s *chatState) emitCall(call openCall) error {
+func (s *chatState) emitCall(call openCall, signature string) error {
 	args := jsontext.Value(call.args)
 	if len(args) == 0 {
 		args = jsontext.Value(`{}`)
@@ -206,7 +265,7 @@ func (s *chatState) emitCall(call openCall) error {
 	if !args.IsValid() {
 		return fmt.Errorf("devin: tool %s arguments are not valid JSON", call.name)
 	}
-	tool := model.ToolCall{ID: call.id, Name: call.name, Args: args, Freeform: s.freeform[call.name]}
+	tool := model.ToolCall{ID: call.id, Name: call.name, Args: args, Freeform: s.freeform[call.name], Signature: signature}
 	if tool.Freeform {
 		input, err := model.DecodeFreeformInput(args)
 		if err != nil {

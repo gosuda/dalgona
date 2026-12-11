@@ -63,10 +63,17 @@ func (f *fakeDevin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func assertDefaultDalgonaMetadata(t *testing.T, label string, meta *wire.Metadata) {
+func assertReleasedMetadata(t *testing.T, label string, meta *wire.Metadata) {
 	t.Helper()
-	if meta == nil || string(meta.IdeNameView) != "dalgona" || string(meta.ExtensionNameView) != "dalgona" {
-		t.Errorf("%s metadata = %+v, want dalgona identity", label, meta)
+	if meta == nil || string(meta.IdeNameView) != "devin-cli" || string(meta.IdeTypeView) != "chisel" || string(meta.ExtensionNameView) != "chisel" || string(meta.IdeVersionView) != "3000.12.57" {
+		t.Errorf("%s metadata = %+v, want released devin-cli/chisel identity", label, meta)
+	}
+}
+
+func assertDiscoveryMetadata(t *testing.T, label string, meta *wire.Metadata) {
+	t.Helper()
+	if meta == nil || string(meta.IdeNameView) != "chisel" || string(meta.ExtensionNameView) != "chisel" || string(meta.IdeVersionView) != "0.0.0-dev" || len(meta.IdeTypeView) != 0 {
+		t.Errorf("%s metadata = %+v, want dev chisel discovery identity", label, meta)
 	}
 }
 
@@ -76,7 +83,7 @@ func (f *fakeDevin) serveJWT(w http.ResponseWriter, body []byte) {
 		f.t.Errorf("decode jwt request: %v", err)
 		return
 	}
-	assertDefaultDalgonaMetadata(f.t, "jwt", request.Metadata)
+	assertReleasedMetadata(f.t, "jwt", request.Metadata)
 	key := string(request.Metadata.APIKeyView)
 	f.exchangeKeys = append(f.exchangeKeys, key)
 	if f.rejectPrefix && strings.HasPrefix(key, sessionPrefix) {
@@ -101,7 +108,7 @@ func (f *fakeDevin) serveChat(w http.ResponseWriter, r *http.Request, body []byt
 		f.t.Errorf("chat headers = %v", r.Header)
 	}
 	request, raw := decodeChatRequest(f.t, body)
-	assertDefaultDalgonaMetadata(f.t, "chat", request.Metadata)
+	assertReleasedMetadata(f.t, "chat", request.Metadata)
 	f.chats = append(f.chats, chatSeen{
 		apiKey: string(request.Metadata.APIKeyView), jwt: string(request.Metadata.UserJWTView),
 		system: string(request.PromptView), model: string(request.ChatModelUIDView), cascade: string(request.ConversationIDView),
@@ -204,17 +211,17 @@ func (f *fakeDevin) serveModels(w http.ResponseWriter, body []byte) {
 		f.t.Errorf("decode models request: %v", err)
 		return
 	}
-	assertDefaultDalgonaMetadata(f.t, "models", request.Metadata)
+	assertDiscoveryMetadata(f.t, "models", request.Metadata)
 	serveModels(w)
 }
 
 func serveModels(w http.ResponseWriter) {
 	response := wire.GetCliModelConfigsResponse{Models: []wire.ClientModelConfig{
-		{ModelUIDView: []byte("swe-1-6"), LabelView: []byte("SWE-1.6"), ContextWindow: 200000, SupportsImages: true, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000}},
-		{ModelUIDView: []byte("router"), ModelInfo: &wire.ModelInfo{ModelRouter: true}},
+		{ModelUIDView: []byte("swe-1-7"), LabelView: []byte("SWE-1.7"), ContextWindow: 200000, SupportsImages: true, ModelInfo: &wire.ModelInfo{MaxOutputTokens: 64000}},
+		{ModelUIDView: []byte("quick-review"), ModelInfo: &wire.ModelInfo{DisplayOption: 4}},
 		{ModelUIDView: []byte("old"), Disabled: true},
-		{ModelUIDView: []byte("swe-1-6"), ContextWindow: 1},
-		{ModelUIDView: []byte("swe-1-6-fast")},
+		{ModelUIDView: []byte("swe-1-7"), ContextWindow: 1},
+		{ModelUIDView: []byte("swe-1-6"), SupportsImages: true},
 	}}
 	_, _ = w.Write(wire.AppendModelConfigResponse(nil, &response))
 }
@@ -359,7 +366,7 @@ func checkSummaryText(t *testing.T, out summary) {
 func checkChat(t *testing.T, seen chatSeen) {
 	t.Helper()
 	envelope := [...]string{seen.apiKey, seen.jwt[:4], seen.system, seen.model, strconv.Itoa(int(seen.requestType))}
-	if envelope != [...]string{sessionPrefix + "user-key", "e30.", "be brief", "swe-1-6", "5"} || seen.cascade == "" {
+	if envelope != [...]string{"user-key", "e30.", "be brief", "swe-1-6", "5"} || seen.cascade == "" {
 		t.Fatalf("chat = %+v", seen)
 	}
 	if len(seen.tools) != 1 || seen.tools[0].Strict {
@@ -444,14 +451,14 @@ func TestJWTIsCachedThenRenewedAfterExpiryAndRejection(t *testing.T) {
 	}
 }
 
-func TestExchangeFallsBackToRawKey(t *testing.T) {
+func TestExchangeSendsNonJWTKeyBareWithoutPrefixedProbe(t *testing.T) {
 	var retries atomic.Int32
 	fake, server := newFake(t, textTurn)
 	fake.rejectPrefix = true
 	out := drain(t, newProvider(server, &retries), model.Request{Model: "swe-1-6", Messages: []model.Message{{Role: "user", Text: "hi"}}})
 	fake.mu.Lock()
 	defer fake.mu.Unlock()
-	if out.text != "ok" || strings.Join(fake.exchangeKeys, ",") != sessionPrefix+"user-key,user-key" || fake.chats[0].apiKey != "user-key" {
+	if out.text != "ok" || strings.Join(fake.exchangeKeys, ",") != "user-key" || fake.chats[0].apiKey != "user-key" {
 		t.Fatalf("summary = %+v, exchange keys = %q, chat = %+v", out, fake.exchangeKeys, fake.chats)
 	}
 }
@@ -749,14 +756,14 @@ func TestTerminalTrailerFailsWithStatus(t *testing.T) {
 	}
 }
 
-func TestModelsSkipRoutersDisabledAndDuplicates(t *testing.T) {
+func TestModelsSkipFilteredDisabledAndDuplicates(t *testing.T) {
 	var retries atomic.Int32
 	_, server := newFake(t, textTurn)
 	models, err := newProvider(server, &retries).Models(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(models) != 2 || models[0].ID != "swe-1-6" || models[0].Context != 200000 || models[0].MaxOutput != 64000 || models[1].Context != 128000 {
+	if len(models) != 2 || models[0].ID != "swe-1-6" || models[0].Context != 128000 || models[1].ID != "swe-1-7" || models[1].Context != 200000 || models[1].MaxOutput != 64000 {
 		t.Fatalf("models = %+v", models)
 	}
 }
@@ -783,8 +790,8 @@ func TestListedModelCarriesSupportsImages(t *testing.T) {
 	if len(models) != 2 {
 		t.Fatalf("models = %d, want 2", len(models))
 	}
-	if !models[0].Images || models[1].Images {
-		t.Fatalf("images = %v %v, want swe-1-6 true and swe-1-6-fast false", models[0].Images, models[1].Images)
+	if models[0].Images || !models[1].Images {
+		t.Fatalf("images = %v %v, want swe-1-6 false (image-blind) and swe-1-7 true", models[0].Images, models[1].Images)
 	}
 	if _, ok := any(provider).(model.ImageSender); ok {
 		t.Fatal("devin must not claim image input for a model outside its listing")
