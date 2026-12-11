@@ -237,6 +237,21 @@ function onWindowKeydown(event: KeyboardEvent): void {
 		(event.metaKey || event.ctrlKey) &&
 		!event.altKey &&
 		!event.shiftKey &&
+		event.key === ","
+	) {
+		event.preventDefault();
+		if (session.panel === "settings") {
+			session.closePanel();
+			return;
+		}
+		paletteOpen = false;
+		session.openPanel("settings");
+		return;
+	}
+	if (
+		(event.metaKey || event.ctrlKey) &&
+		!event.altKey &&
+		!event.shiftKey &&
 		event.key.toLowerCase() === "k"
 	) {
 		event.preventDefault();
@@ -364,6 +379,16 @@ function onWindowKeydown(event: KeyboardEvent): void {
 					paletteOpen = true;
 				}}
 			>Commands</button>
+			<button
+				type="button"
+				class="quiet settings-trigger"
+				aria-haspopup="dialog"
+				title="Settings (Ctrl+,)"
+				onclick={() => {
+					paletteOpen = false;
+					session.openPanel("settings");
+				}}
+			>Settings</button>
 			{#if session.activeThreadId !== null && (changedFiles.length > 0 || filesDrawerOpen)}
 				<button
 					bind:this={filesTrigger}
@@ -558,6 +583,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 
 	.sidebar-toggle,
 	.palette-trigger,
+	.settings-trigger,
 	.files-trigger {
 		flex: none;
 	}

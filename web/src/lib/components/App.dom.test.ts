@@ -1913,3 +1913,45 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 		session.stop();
 	});
 });
+
+describe("settings trigger and shortcut", () => {
+	afterEach(() => {
+		cleanup();
+		document.body.replaceChildren();
+	});
+
+	test("header Settings button opens settings and Escape restores focus", async () => {
+		const { session } = connectedSession();
+		render(App, { props: { session } });
+		const button = screen.getByRole("button", { name: "Settings" });
+		button.focus();
+		await fireEvent.click(button);
+		await tick();
+		expect(session.panel).toBe("settings");
+		const dialog = document.querySelector<HTMLElement>("dialog[open]");
+		expect(dialog?.textContent).toContain("/settings");
+		await fireEvent.keyDown(dialog as HTMLElement, { key: "Escape" });
+		await tick();
+		expect(session.panel).toBeNull();
+		expect(document.activeElement).toBe(button);
+		session.stop();
+	});
+
+	test("Cmd/Ctrl+, opens and toggles the settings panel", async () => {
+		const { session } = connectedSession();
+		render(App, { props: { session } });
+
+		await fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+		await tick();
+		expect(session.panel).toBe("settings");
+
+		await fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+		await tick();
+		expect(session.panel).toBeNull();
+
+		await fireEvent.keyDown(window, { key: ",", metaKey: true });
+		await tick();
+		expect(session.panel).toBe("settings");
+		session.stop();
+	});
+});

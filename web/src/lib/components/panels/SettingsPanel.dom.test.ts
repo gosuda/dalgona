@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@testing-library/svelte";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -111,7 +113,10 @@ function savedSettings(
 
 async function openSettings(
 	initial: Record<string, JsonValue>,
-	options: { readonly staleRead?: boolean } = {},
+	options: {
+		readonly staleRead?: boolean;
+		readonly desktopNotifications?: "off" | "on" | "blocked" | "unsupported";
+	} = {},
 ): Promise<{
 	readonly session: Session;
 	readonly ports: RecordingPort[];
@@ -127,6 +132,9 @@ async function openSettings(
 		return port;
 	};
 	const session = new Session(dial, (setting) => applied.push(setting));
+	if (options.desktopNotifications !== undefined) {
+		session.desktopNotifications = options.desktopNotifications;
+	}
 	session.start({
 		hash: "#token=test",
 		host: "127.0.0.1:1",
@@ -148,12 +156,36 @@ async function openSettings(
 	return { session, ports, applied };
 }
 
-const baseline: Record<string, JsonValue> = {
+const dalgonaBaseline: Record<string, JsonValue> = {
 	approval: "auto",
+	sandbox: "workspace-write",
+	tool_mode: "eval-first",
+	edit_style: "anchor",
+	shell_env: "snapshot",
+	usage_reserve_pct: 15,
 	verbosity: "medium",
 	theme: "auto",
+	icons: "auto",
 	statusHide: [],
 	editReview: false,
+	"memory.enabled": true,
+	"lsp.enabled": false,
+	notifications: true,
+};
+
+const dalBaseline: Record<string, JsonValue> = {
+	approval: "auto",
+	sandbox: "workspace-write",
+	tool_mode: "eval-first",
+	edit_style: "anchor",
+	shell_env: "snapshot",
+	usage_reserve_pct: 15,
+	verbosity: "medium",
+	theme: "auto",
+	icons: "auto",
+	statusHide: [],
+	"lsp.enabled": false,
+	notifications: true,
 };
 
 function batchCalls(port: RecordingPort | undefined): JsonValue[] {
@@ -162,10 +194,71 @@ function batchCalls(port: RecordingPort | undefined): JsonValue[] {
 		.map((call) => call.params);
 }
 
+function renderedSettingKeys(): string[] {
+	return Array.from(
+		document.querySelectorAll<HTMLElement>("[data-setting-row]"),
+	).map((node) => node.getAttribute("data-setting-row") ?? "");
+}
+
 describe("settings panel", () => {
+	test("renders all 14 dalgona settings in server order with notifications and desktop notifications last", async () => {
+		await openSettings(dalgonaBaseline, { desktopNotifications: "off" });
+		const keys = renderedSettingKeys();
+		expect(keys).toEqual([
+			"approval",
+			"sandbox",
+			"tool_mode",
+			"edit_style",
+			"shell_env",
+			"usage_reserve_pct",
+			"verbosity",
+			"theme",
+			"icons",
+			"statusHide",
+			"editReview",
+			"memory.enabled",
+			"lsp.enabled",
+			"notifications",
+		]);
+		const lastRow = document.querySelector<HTMLElement>(
+			'[data-setting-row="notifications"]',
+		);
+		expect(lastRow?.querySelector(".desktop-notifications")).not.toBeNull();
+		expect(
+			screen.getByRole("button", { name: "Allow desktop notifications" }),
+		).toBeTruthy();
+	});
+
+	test("renders all 12 dal settings omitting editReview and memory.enabled", async () => {
+		await openSettings(dalBaseline, { desktopNotifications: "off" });
+		const keys = renderedSettingKeys();
+		expect(keys).toEqual([
+			"approval",
+			"sandbox",
+			"tool_mode",
+			"edit_style",
+			"shell_env",
+			"usage_reserve_pct",
+			"verbosity",
+			"theme",
+			"icons",
+			"statusHide",
+			"lsp.enabled",
+			"notifications",
+		]);
+		expect(screen.queryByLabelText("Review edits")).toBeNull();
+		expect(screen.queryByLabelText("Memory")).toBeNull();
+		expect(screen.getByLabelText("Language server")).toBeTruthy();
+		expect(
+			screen.getByRole("checkbox", { name: "Notifications" }),
+		).toBeTruthy();
+	});
+
 	test("saves only changed keys", async () => {
-		const { session, ports } = await openSettings(baseline);
-		await fireEvent.click(screen.getByLabelText("Yolo"));
+		const { session, ports } = await openSettings(dalgonaBaseline);
+		await fireEvent.change(screen.getByRole("combobox", { name: "Approval" }), {
+			target: { value: "yolo" },
+		});
 		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		await vi.waitFor(() => {
 			expect(batchCalls(ports[0])).toHaveLength(1);
@@ -180,9 +273,61 @@ describe("settings panel", () => {
 		expect(session.panel).toBeNull();
 	});
 
+	test("writes usage_reserve_pct as an integer and updates expanded settings keys", async () => {
+		const { ports } = await openSettings(dalgonaBaseline);
+		await fireEvent.change(screen.getByLabelText("Tool mode"), {
+			target: { value: "eval-only" },
+		});
+		await fireEvent.change(screen.getByLabelText("Edit style"), {
+			target: { value: "hashline" },
+		});
+		await fireEvent.change(screen.getByLabelText("Shell environment"), {
+			target: { value: "inherit" },
+		});
+		await fireEvent.input(screen.getByLabelText("Usage reserve"), {
+			target: { value: "25" },
+		});
+		await fireEvent.click(screen.getByLabelText("Memory"));
+		await fireEvent.click(screen.getByLabelText("Language server"));
+		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await vi.waitFor(() => {
+			expect(batchCalls(ports[0])).toHaveLength(1);
+		});
+		const edits = editsOf(batchCalls(ports[0])[0] ?? null);
+		const reserve = edits.find((edit) => edit.keyPath === "usage_reserve_pct");
+		expect(typeof reserve?.value).toBe("number");
+		expect(Number.isInteger(reserve?.value)).toBe(true);
+		expect(reserve?.value).toBe(25);
+		expect(edits).toEqual([
+			{ keyPath: "tool_mode", value: "eval-only" },
+			{ keyPath: "edit_style", value: "hashline" },
+			{ keyPath: "shell_env", value: "inherit" },
+			{ keyPath: "usage_reserve_pct", value: 25 },
+			{ keyPath: "memory.enabled", value: false },
+			{ keyPath: "lsp.enabled", value: true },
+		]);
+	});
+
+	test("rejects non-integer or out-of-range usage_reserve_pct without saving", async () => {
+		const { ports } = await openSettings(dalgonaBaseline);
+		const input = screen.getByLabelText("Usage reserve");
+		for (const bad of ["12.5", "101", "-5", ""]) {
+			await fireEvent.input(input, { target: { value: bad } });
+			await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+			expect(
+				await screen.findByText(
+					"Enter a whole number from 0 to 100 for usage reserve.",
+				),
+			).toBeTruthy();
+			expect(batchCalls(ports[0])).toHaveLength(0);
+		}
+	});
+
 	test("Save stays focusable and reports aria-disabled while the settings save", async () => {
-		const { session, ports } = await openSettings(baseline);
-		await fireEvent.click(screen.getByLabelText("Yolo"));
+		const { session, ports } = await openSettings(dalgonaBaseline);
+		await fireEvent.change(screen.getByRole("combobox", { name: "Approval" }), {
+			target: { value: "yolo" },
+		});
 		const port = ports[0];
 		if (port === undefined) throw new Error("no port");
 		const answer = Promise.withResolvers<void>();
@@ -213,10 +358,12 @@ describe("settings panel", () => {
 	});
 
 	test("applies the theme after save", async () => {
-		const { ports, applied } = await openSettings(baseline, {
+		const { ports, applied } = await openSettings(dalgonaBaseline, {
 			staleRead: true,
 		});
-		await fireEvent.click(screen.getByLabelText("Night"));
+		await fireEvent.change(screen.getByLabelText("Theme"), {
+			target: { value: "night" },
+		});
 		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		await vi.waitFor(() => {
 			expect(applied).toContain("night");
@@ -229,7 +376,7 @@ describe("settings panel", () => {
 	});
 
 	test("hides a status item under the statusHide wire key", async () => {
-		const { ports } = await openSettings(baseline);
+		const { ports } = await openSettings(dalgonaBaseline);
 		await fireEvent.click(screen.getByLabelText("Folder"));
 		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		await vi.waitFor(() => {
@@ -249,7 +396,7 @@ describe("settings panel", () => {
 	});
 
 	test("turns review edits on under the editReview wire key", async () => {
-		const { ports } = await openSettings(baseline);
+		const { ports } = await openSettings(dalgonaBaseline);
 		await fireEvent.click(screen.getByLabelText("Review edits"));
 		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		await vi.waitFor(() => {
@@ -265,7 +412,7 @@ describe("settings panel", () => {
 	});
 
 	test("names the review recipient as the checkbox description", async () => {
-		await openSettings(baseline);
+		await openSettings(dalgonaBaseline);
 		const review = screen.getByLabelText("Review edits");
 		const describedBy = review.getAttribute("aria-describedby") ?? "";
 		expect(describedBy).not.toBe("");
@@ -278,11 +425,36 @@ describe("settings panel", () => {
 	});
 
 	test("rejects an empty choice with a message", async () => {
-		const { ports } = await openSettings({ ...baseline, approval: "" });
+		const { ports } = await openSettings({ ...dalgonaBaseline, approval: "" });
 		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
 		expect(
 			await screen.findByText("Choose a policy for approvals."),
 		).toBeTruthy();
 		expect(batchCalls(ports[0])).toHaveLength(0);
+	});
+
+	test("constrains statusHide checkbox grid to reflow cleanly inside narrow 320px viewports", async () => {
+		await openSettings(dalgonaBaseline);
+		const control = document.querySelector<HTMLElement>(
+			'.settings-list [data-setting-row="statusHide"] .settings-row-control',
+		);
+		expect(control).not.toBeNull();
+		if (control === null) return;
+		const checks = control.querySelector<HTMLElement>(".checks");
+		expect(checks).not.toBeNull();
+		const source = readFileSync(
+			resolve(import.meta.dirname, "SettingsPanel.svelte"),
+			"utf8",
+		);
+		const styleMatch = source.match(/<style>([\s\S]*?)<\/style>/);
+		expect(styleMatch).not.toBeNull();
+		const css = styleMatch?.[1] ?? "";
+		expect(css).toMatch(
+			/\.settings-list\s+:global\(\.settings-row-control\)\s*\{[^}]*min-width:\s*0;[^}]*max-width:\s*100%;/s,
+		);
+		expect(css).not.toContain("repeat(2, minmax(8rem, 1fr))");
+		expect(css).toMatch(
+			/\.checks\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(8rem,\s*100%\),\s*1fr\)\);[^}]*max-width:\s*100%;[^}]*min-width:\s*0;/s,
+		);
 	});
 });
