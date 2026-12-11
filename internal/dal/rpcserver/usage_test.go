@@ -393,3 +393,59 @@ func TestUsageReadExcludesRevertedAndInheritedForkSpendAndChecksScannerErr(t *te
 		t.Fatalf("usage/read with oversized journal line succeeded (%s), want error from scanner.Err()", res.Result)
 	}
 }
+
+func TestUsageReadTotalCostUnchangedAfterThreadFork(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	r.cfg.Config.Models = map[string]config.ModelSpec{
+		"openai/gpt-test": {Price: &model.Price{InputMicros: 1_000_000, OutputMicros: 2_000_000}},
+	}
+	reopen(t, r)
+	c := r.connect()
+
+	parentID := startThread(t, r, c, nil)
+	r.llm.push(usageReply("parent-turn"))
+	t1 := startTurn(t, c, parentID, "hello")
+	c.await("turn/completed", nil)
+
+	var before rpc.UsageReadResult
+	c.ok(rpc.MethodUsageRead, map[string]any{"threadId": parentID}, &before)
+	if before.TotalCostUSD != "0.1000" || before.ThreadCostUSD != "0.1000" {
+		t.Fatalf("usage before fork = total:%s thread:%s, want 0.1000 / 0.1000", before.TotalCostUSD, before.ThreadCostUSD)
+	}
+
+	var child rpc.ThreadForkResponse
+	c.ok("thread/fork", map[string]any{"threadId": parentID, "lastTurnId": t1}, &child)
+	assertForkUsageDeduplicated(t, c, parentID, child.Thread.ID, before.TotalCostUSD)
+
+	var grandchild rpc.ThreadForkResponse
+	c.ok("thread/fork", map[string]any{"threadId": child.Thread.ID, "lastTurnId": t1}, &grandchild)
+	assertForkUsageDeduplicated(t, c, parentID, grandchild.Thread.ID, before.TotalCostUSD)
+
+	r.llm.push(usageReply("child-extra"))
+	startTurn(t, c, child.Thread.ID, "more")
+	c.await("turn/completed", nil)
+
+	var afterChild rpc.UsageReadResult
+	c.ok(rpc.MethodUsageRead, map[string]any{"threadId": child.Thread.ID}, &afterChild)
+	if afterChild.TotalCostUSD != "0.2000" || afterChild.ThreadCostUSD != "0.2000" {
+		t.Fatalf("usage after child turn = total:%s thread:%s, want 0.2000 / 0.2000", afterChild.TotalCostUSD, afterChild.ThreadCostUSD)
+	}
+}
+
+func assertForkUsageDeduplicated(t *testing.T, c *wireClient, parentID, forkedID, wantTotal string) {
+	t.Helper()
+	var global rpc.UsageReadResult
+	c.ok(rpc.MethodUsageRead, map[string]any{}, &global)
+	if global.TotalCostUSD != wantTotal || len(global.Models) != 1 || global.Models[0].InputTokens != 50000 {
+		t.Fatalf("global usage after fork = total:%s models:%+v, want %s / 50000 input tokens", global.TotalCostUSD, global.Models, wantTotal)
+	}
+	var parentUsage, forkedUsage rpc.UsageReadResult
+	c.ok(rpc.MethodUsageRead, map[string]any{"threadId": parentID}, &parentUsage)
+	c.ok(rpc.MethodUsageRead, map[string]any{"threadId": forkedID}, &forkedUsage)
+	if parentUsage.TotalCostUSD != wantTotal || forkedUsage.TotalCostUSD != wantTotal {
+		t.Fatalf("totalCostUsd changed after fork: parent=%s forked=%s, want %s", parentUsage.TotalCostUSD, forkedUsage.TotalCostUSD, wantTotal)
+	}
+	if forkedUsage.ThreadCostUSD != wantTotal {
+		t.Fatalf("forked threadCostUsd = %s, want %s", forkedUsage.ThreadCostUSD, wantTotal)
+	}
+}

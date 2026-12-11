@@ -66,6 +66,11 @@ func (n *Native) TopologySnapshot(threadID string) (orchestrate.TopologySnapshot
 }
 
 func (n *Native) quotaFetcher(host *agent.Host) *auth.QuotaFetcher {
+	if host != nil {
+		if quotas := host.Quotas(); quotas != nil {
+			return quotas
+		}
+	}
 	n.quotasOnce.Do(func() {
 		n.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{Store: host.Auth()})
 	})
