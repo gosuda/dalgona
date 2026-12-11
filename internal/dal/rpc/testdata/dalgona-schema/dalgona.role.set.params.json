@@ -1,0 +1,93 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/role/set params",
+  "type": "object",
+  "required": [
+    "role"
+  ],
+  "properties": {
+    "threadId": {
+      "type": "string"
+    },
+    "scope": {
+      "enum": [
+        "thread",
+        "global"
+      ]
+    },
+    "role": {
+      "enum": [
+        "default",
+        "slow",
+        "smol",
+        "advisor"
+      ]
+    },
+    "model": {
+      "type": "string"
+    },
+    "effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "reset": {
+      "type": "boolean"
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "reset": {
+          "const": false
+        }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "model"
+          ],
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        {
+          "required": [
+            "effort"
+          ]
+        }
+      ]
+    },
+    {
+      "required": [
+        "reset"
+      ],
+      "properties": {
+        "reset": {
+          "const": true
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "model"
+            ]
+          },
+          {
+            "required": [
+              "effort"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

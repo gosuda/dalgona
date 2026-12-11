@@ -35,6 +35,9 @@
           "smol": {
             "type": "string"
           },
+          "advisor": {
+            "type": "string"
+          },
           "active": {
             "type": "boolean"
           },
@@ -63,6 +66,67 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "scope": {
+      "enum": [
+        "thread",
+        "global"
+      ]
+    },
+    "globalActive": {
+      "type": "string"
+    },
+    "threadPreset": {
+      "type": "string"
+    },
+    "presetInherited": {
+      "type": "boolean"
+    },
+    "advisor": {
+      "type": "string"
+    },
+    "roles": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "default",
+          "slow",
+          "smol",
+          "advisor"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "role",
+          "inherited"
+        ],
+        "properties": {
+          "role": {
+            "enum": [
+              "default",
+              "slow",
+              "smol",
+              "advisor"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "inherited": {
+            "type": "boolean"
+          },
+          "scope": {
+            "enum": [
+              "thread",
+              "global"
+            ]
           }
         }
       }

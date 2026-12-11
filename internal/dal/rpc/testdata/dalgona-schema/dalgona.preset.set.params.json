@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/preset/set params",
+  "type": "object",
+  "properties": {
+    "threadId": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "scope": {
+      "enum": [
+        "thread",
+        "global"
+      ]
+    },
+    "reset": {
+      "type": "boolean"
+    }
+  },
+  "oneOf": [
+    {
+      "required": [
+        "name"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "reset": {
+          "const": false
+        }
+      }
+    },
+    {
+      "required": [
+        "reset"
+      ],
+      "properties": {
+        "reset": {
+          "const": true
+        },
+        "name": {
+          "maxLength": 0
+        }
+      }
+    }
+  ]
+}

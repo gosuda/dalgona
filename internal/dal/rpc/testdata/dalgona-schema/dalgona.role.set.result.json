@@ -1,0 +1,90 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/role/set result",
+  "type": "object",
+  "required": [
+    "scope",
+    "role",
+    "inherited"
+  ],
+  "properties": {
+    "scope": {
+      "enum": [
+        "thread",
+        "global"
+      ]
+    },
+    "threadId": {
+      "type": "string"
+    },
+    "role": {
+      "enum": [
+        "default",
+        "slow",
+        "smol",
+        "advisor"
+      ]
+    },
+    "model": {
+      "type": "string"
+    },
+    "effort": {
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    "inherited": {
+      "type": "boolean"
+    },
+    "active": {
+      "type": "string"
+    },
+    "roles": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "default",
+          "slow",
+          "smol",
+          "advisor"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "role",
+          "inherited"
+        ],
+        "properties": {
+          "role": {
+            "enum": [
+              "default",
+              "slow",
+              "smol",
+              "advisor"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "inherited": {
+            "type": "boolean"
+          },
+          "scope": {
+            "enum": [
+              "thread",
+              "global"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

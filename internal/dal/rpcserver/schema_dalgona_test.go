@@ -2,7 +2,6 @@ package rpcserver
 
 import (
 	json "encoding/json/v2"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -36,11 +35,7 @@ func dalgonaSchemaName(method, suffix string) string {
 }
 
 func schemaFilePath(dir, path string) string {
-	shared := filepath.Join("..", "rpc", "testdata", dir, path)
-	if _, err := os.Stat(shared); err == nil {
-		return shared
-	}
-	return filepath.Join("testdata", dir, path)
+	return filepath.Join("..", "rpc", "testdata", dir, path)
 }
 
 func allDalgonaSchemaMethods() []string {
