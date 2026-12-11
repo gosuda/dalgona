@@ -4,7 +4,9 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -28,12 +30,24 @@ type settingRow struct {
 
 var settingRows = []settingRow{
 	{key: "approval", label: "Approval", options: []string{"ask", "auto", "yolo"}},
+	{key: "sandbox", label: "Sandbox", options: []string{"workspace-write", "off"}},
+	{key: "tool_mode", label: "Tool mode", options: []string{"normal", "eval-first", "eval-only"}},
+	{key: "edit_style", label: "Edit style", options: []string{"anchor", "magic", "hashline"}},
+	{key: "shell_env", label: "Shell env", options: []string{"snapshot", "inherit"}},
+	{key: "usage_reserve_pct", label: "Usage reserve"},
 	{key: "verbosity", label: "Verbosity", options: []string{"low", "medium", "high"}},
 	{key: "theme", label: "Theme", options: []string{"auto", "auto-soft", "day", "soft-day", "night", "soft-night"}},
 	{key: "icons", label: "Icons", options: []string{"auto", "unicode", "nerd"}},
 	{key: "statusHide", label: "Status"},
 	{key: "editReview", label: "Edit review", options: []string{"off", "on"}},
+	{key: "memory.enabled", label: "Memory", options: []string{"on", "off"}},
+	{key: "lsp.enabled", label: "LSP", options: []string{"off", "on"}},
 	{key: "notifications", label: "Notifications", options: []string{"on", "off"}},
+}
+
+var prefSettingKeys = []string{
+	"approval", "sandbox", "tool_mode", "edit_style", "shell_env",
+	"usage_reserve_pct", "editReview", "memory.enabled", "lsp.enabled", "notifications",
 }
 
 var statusItemIDs = []string{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark"}
@@ -42,6 +56,7 @@ type settingsPanel struct {
 	rows           []settingRow
 	focus          int
 	statusItem     int
+	reserveEditing bool
 	saved          map[string]string
 	preview        map[string]string
 	saveErr        string
@@ -82,13 +97,51 @@ func (m *model) setPref(key, text string) {
 
 func (m *model) rememberSetting(setting settingValue) {
 	switch setting.Key {
-	case "approval":
+	case "approval", "sandbox", "tool_mode", "edit_style", "shell_env":
 		if text, ok := setting.Value.(string); ok {
-			m.setPref("approval", text)
+			m.setPref(setting.Key, text)
 		}
-	case "editReview", "notifications":
-		m.setPref(setting.Key, flagText(setting.Value))
+	case "usage_reserve_pct":
+		if pct, ok := reservePctValue(setting.Value); ok {
+			m.setPref(setting.Key, strconv.Itoa(pct))
+		}
+	case "editReview", "memory.enabled", "lsp.enabled", "notifications":
+		if text := flagText(setting.Value); text != "" {
+			m.setPref(setting.Key, text)
+		}
 	}
+}
+
+func reservePctValue(value any) (int, bool) {
+	switch typed := value.(type) {
+	case int:
+		return validReservePct(typed)
+	case int64:
+		return validReservePct(int(typed))
+	case float64:
+		if math.IsInf(typed, 0) || math.Trunc(typed) != typed {
+			return 0, false
+		}
+		return validReservePct(int(typed))
+	default:
+		return 0, false
+	}
+}
+
+func validReservePct(pct int) (int, bool) {
+	return pct, pct >= 0 && pct <= 100
+}
+
+func clampReservePct(pct int) int {
+	return min(max(pct, 0), 100)
+}
+
+func parseReservePct(text string) int {
+	pct, err := strconv.Atoi(text)
+	if err != nil {
+		return 10
+	}
+	return clampReservePct(pct)
 }
 
 func flagText(value any) string {
@@ -123,7 +176,9 @@ func wireSettingValue(key, text string) any {
 	switch key {
 	case "statusHide":
 		return hiddenIDs(text)
-	case "editReview", "notifications":
+	case "usage_reserve_pct":
+		return parseReservePct(text)
+	case "editReview", "memory.enabled", "lsp.enabled", "notifications":
 		return text == "on"
 	}
 	return text
@@ -131,13 +186,20 @@ func wireSettingValue(key, text string) any {
 
 func (m *model) savedSettings() map[string]string {
 	return map[string]string{
-		"approval":      cmp.Or(m.prefs["approval"], "auto"),
-		"verbosity":     cmp.Or(m.screen.verbosity, "medium"),
-		"theme":         cmp.Or(m.screen.themeSetting, "auto"),
-		"icons":         cmp.Or(m.screen.iconsSetting, "auto"),
-		"statusHide":    hiddenText(m.screen.statusHide),
-		"editReview":    cmp.Or(m.prefs["editReview"], "off"),
-		"notifications": cmp.Or(m.prefs["notifications"], "on"),
+		"approval":          cmp.Or(m.prefs["approval"], "auto"),
+		"sandbox":           cmp.Or(m.prefs["sandbox"], "workspace-write"),
+		"tool_mode":         cmp.Or(m.prefs["tool_mode"], "eval-first"),
+		"edit_style":        cmp.Or(m.prefs["edit_style"], "anchor"),
+		"shell_env":         cmp.Or(m.prefs["shell_env"], "snapshot"),
+		"usage_reserve_pct": cmp.Or(m.prefs["usage_reserve_pct"], "10"),
+		"verbosity":         cmp.Or(m.screen.verbosity, "medium"),
+		"theme":             cmp.Or(m.screen.themeSetting, "auto"),
+		"icons":             cmp.Or(m.screen.iconsSetting, "auto"),
+		"statusHide":        hiddenText(m.screen.statusHide),
+		"editReview":        cmp.Or(m.prefs["editReview"], "off"),
+		"memory.enabled":    cmp.Or(m.prefs["memory.enabled"], "on"),
+		"lsp.enabled":       cmp.Or(m.prefs["lsp.enabled"], "off"),
+		"notifications":     cmp.Or(m.prefs["notifications"], "on"),
 	}
 }
 
@@ -145,7 +207,9 @@ func (m *model) openSettings() {
 	values := m.savedSettings()
 	rows := settingRows
 	if m.conn.product == "dal" {
-		rows = slices.DeleteFunc(slices.Clone(rows), func(row settingRow) bool { return row.key == "editReview" })
+		rows = slices.DeleteFunc(slices.Clone(rows), func(row settingRow) bool {
+			return row.key == "editReview" || row.key == "memory.enabled"
+		})
 	}
 	m.settings = &settingsPanel{rows: rows, saved: values, preview: maps.Clone(values)}
 }
@@ -180,23 +244,41 @@ func (m *model) closeSettings() {
 
 func (m *model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
 	p := m.settings
-	switch msg.String() {
-	case "up":
-		p.focus = max(p.focus-1, 0)
-	case "down":
-		p.focus = min(p.focus+1, len(p.rows)-1)
-	case "left":
-		m.stepSetting(-1)
-	case "right":
-		m.stepSetting(1)
+	switch key := msg.String(); key {
+	case "up", "down":
+		p.moveFocus(key)
+	case "left", "right":
+		p.reserveEditing = false
+		m.stepSetting(settingStep(key))
 	case "space":
+		p.reserveEditing = false
 		m.toggleSetting()
 	case "enter":
 		return m.saveSettings()
 	case "esc":
 		m.closeSettings()
+	default:
+		if m.focusedRow().key == "usage_reserve_pct" {
+			m.editReservePct(key)
+		}
 	}
 	return nil
+}
+
+func (p *settingsPanel) moveFocus(key string) {
+	p.reserveEditing = false
+	if key == "up" {
+		p.focus = max(p.focus-1, 0)
+		return
+	}
+	p.focus = min(p.focus+1, len(p.rows)-1)
+}
+
+func settingStep(key string) int {
+	if key == "left" {
+		return -1
+	}
+	return 1
 }
 
 func (m *model) focusedRow() settingRow {
@@ -205,11 +287,43 @@ func (m *model) focusedRow() settingRow {
 
 func (m *model) stepSetting(step int) {
 	p := m.settings
-	if m.focusedRow().key == "statusHide" {
+	switch m.focusedRow().key {
+	case "statusHide":
 		p.statusItem = (p.statusItem + step + len(statusItemIDs)) % len(statusItemIDs)
+	case "usage_reserve_pct":
+		m.stepReservePct(step)
+	default:
+		m.cycleValue(m.focusedRow(), step)
+	}
+}
+
+func (m *model) stepReservePct(step int) {
+	next := clampReservePct(parseReservePct(m.settings.preview["usage_reserve_pct"]) + step)
+	m.settings.preview["usage_reserve_pct"] = strconv.Itoa(next)
+}
+
+func (m *model) editReservePct(key string) {
+	p := m.settings
+	if key == "backspace" {
+		cur := p.preview["usage_reserve_pct"]
+		if len(cur) > 1 {
+			p.preview["usage_reserve_pct"] = cur[:len(cur)-1]
+		} else {
+			p.preview["usage_reserve_pct"] = "0"
+		}
+		p.reserveEditing = true
 		return
 	}
-	m.cycleValue(m.focusedRow(), step)
+	if len(key) != 1 || key[0] < '0' || key[0] > '9' {
+		return
+	}
+	if !p.reserveEditing || p.preview["usage_reserve_pct"] == "0" {
+		p.preview["usage_reserve_pct"] = key
+		p.reserveEditing = true
+		return
+	}
+	next := clampReservePct(parseReservePct(p.preview["usage_reserve_pct"] + key))
+	p.preview["usage_reserve_pct"] = strconv.Itoa(next)
 }
 
 func (m *model) cycleValue(row settingRow, step int) {
@@ -222,7 +336,12 @@ func (m *model) cycleValue(row settingRow, step int) {
 
 func (m *model) toggleSetting() {
 	p := m.settings
-	if m.focusedRow().key != "statusHide" {
+	switch m.focusedRow().key {
+	case "usage_reserve_pct":
+		m.stepReservePct(5)
+		return
+	case "statusHide":
+	default:
 		m.cycleValue(m.focusedRow(), 1)
 		return
 	}
@@ -258,10 +377,11 @@ func (m *model) applySettingsSaved(msg resultMsg) tea.Cmd {
 		return nil
 	}
 	m.showSettings(saved.preview)
-	for _, key := range []string{"approval", "editReview", "notifications"} {
+	for _, key := range prefSettingKeys {
 		m.setPref(key, saved.preview[key])
 	}
-	if saved.preview["approval"] != saved.saved["approval"] {
+	m.applyNotifications(settingValue{Key: "notifications", Value: saved.preview["notifications"] == "on"})
+	if saved.preview["approval"] != saved.saved["approval"] || saved.preview["sandbox"] != saved.saved["sandbox"] {
 		m.noticef("saved; open threads keep their approval and sandbox")
 		return nil
 	}
@@ -295,26 +415,30 @@ func (m *model) settingsFailed(msg resultMsg) bool {
 
 func (m *model) settingsView() panelView {
 	p := m.settings
-	body := make([]string, 0, len(p.rows)+1+detailRows)
+	body := make([]string, 0, len(p.rows))
 	for i, row := range p.rows {
 		body = append(body, m.settingLine(row, i == p.focus, p.preview[row.key] != p.saved[row.key]))
 	}
-	body = append(body, "")
-	for _, line := range m.settingsDetail() {
-		body = append(body, m.screen.dockTheme().paint(roleDim, line))
+	var preview []string
+	if panelRows(panelSettings, m.screen.height)-2 > detailRows {
+		preview = m.settingsDetail()
 	}
-	return panelView{kind: "settings", layout: panelSettings, title: "Settings", body: body, actions: []string{settingsHint}, cursor: p.focus}
+	return panelView{kind: "settings", layout: panelSettings, title: "Settings", body: body, preview: preview, actions: []string{settingsHint}, cursor: p.focus}
 }
 
 func (m *model) settingValue(row settingRow) string {
 	value := m.settings.preview[row.key]
-	if row.key != "statusHide" {
+	switch row.key {
+	case "usage_reserve_pct":
+		return value + "%"
+	case "statusHide":
+		if len(hiddenIDs(value)) == 0 {
+			return "all shown"
+		}
+		return fmt.Sprintf("%d hidden", len(hiddenIDs(value)))
+	default:
 		return value
 	}
-	if len(hiddenIDs(value)) == 0 {
-		return "all shown"
-	}
-	return fmt.Sprintf("%d hidden", len(hiddenIDs(value)))
 }
 
 func (m *model) settingLine(row settingRow, focused, changed bool) string {
@@ -346,6 +470,10 @@ func (m *model) settingsDetail() []string {
 	case "editReview":
 		rows := make([]string, detailRows)
 		rows[0] = "Sends each edit's masked diff to the decider model."
+		return rows
+	case "usage_reserve_pct":
+		rows := make([]string, detailRows)
+		rows[0] = "Reserve percentage of usage quota (0-100). Use ←/→ or digits 0-9."
 		return rows
 	}
 	return make([]string, detailRows)

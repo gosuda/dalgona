@@ -285,8 +285,8 @@ func TestScrollingLoginAndSettingsPanelsShowCounter(t *testing.T) {
 	settings, _ = drive(t, settings, tea.WindowSizeMsg{Width: 80, Height: 12})
 	settings.executeSlash("settings", "")
 	before := len(settings.dockLines())
-	if head := panelHeadRow(settings); !strings.HasSuffix(head, " 1/15") {
-		t.Fatalf("scrolling settings header = %q, want 1/15 counter", head)
+	if head := panelHeadRow(settings); !strings.HasSuffix(head, " 1/14") {
+		t.Fatalf("scrolling settings header = %q, want 1/14 counter", head)
 	}
 	if len(settings.dockLines()) != before {
 		t.Fatalf("settings counter changed dock height")
