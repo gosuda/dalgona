@@ -192,3 +192,25 @@ func TestTokenUsageHasNoCostWithoutAPrice(t *testing.T) {
 		t.Fatalf("resumed usage = %+v, want usage without cost", resumed.TokenUsage)
 	}
 }
+
+func TestUsageCostUsesAssistantServingModel(t *testing.T) {
+	prices := map[string]model.Price{
+		"primary/m1":  {InputMicros: 100_000_000, OutputMicros: 100_000_000},
+		"fallback/m2": {InputMicros: 2_000_000, OutputMicros: 10_000_000},
+	}
+	tr, sink := costTracker(prices, "primary/m1")
+	tr.apply(2, event.UserMessage{ItemID: "u-1", TurnID: "turn-1", Text: "hi"})
+	tr.apply(3, event.AssistantMessage{
+		ItemID: "a-1", TurnID: "turn-1", Model: "fallback/m2", StopReason: "stop",
+		Usage: event.Usage{Input: 1000, Output: 10},
+	})
+	tr.apply(4, event.AssistantMessage{
+		ItemID: "a-2", TurnID: "turn-1", StopReason: "stop",
+		Usage: event.Usage{Input: 500, Output: 20},
+	})
+	if len(sink.usages) != 2 {
+		t.Fatalf("usages = %d, want 2", len(sink.usages))
+	}
+	requireCost(t, "fallback turn", sink.usages[0], 2100, false)
+	requireCost(t, "subsequent primary turn", sink.usages[1], 54100, false)
+}
