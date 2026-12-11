@@ -308,7 +308,7 @@ func (s *server) threadExport(ctx context.Context, params jsontext.Value) (jsont
 		return nil, err
 	}
 	wireThread := s.threadObject(info, threadStatus(thread), snap.turns)
-	content, ext, err := renderThreadExport(wireThread, format)
+	content, ext, err := RenderThreadExport(wireThread, format)
 	if err != nil {
 		return nil, internalError(err)
 	}
@@ -316,61 +316,6 @@ func (s *server) threadExport(ctx context.Context, params jsontext.Value) (jsont
 		Content:  content,
 		Filename: safeExportName(p.ThreadID) + ext,
 	})
-}
-
-func renderThreadExport(thread rpc.Thread, format string) (string, string, error) {
-	if format == "json" {
-		raw, err := rpc.Marshal(thread)
-		if err != nil {
-			return "", "", err
-		}
-		return string(raw) + "\n", ".json", nil
-	}
-	return formatMarkdownTranscript(thread), ".md", nil
-}
-
-func formatMarkdownTranscript(thread rpc.Thread) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Thread %s\n", thread.ID)
-	writeExportMeta(&b, "Name", thread.Name)
-	writeExportMeta(&b, "Model", thread.Model)
-	writeExportMeta(&b, "Cwd", thread.Cwd)
-	for _, turn := range thread.Turns {
-		fmt.Fprintf(&b, "\n## Turn %s (%s)\n", turn.ID, cmp.Or(turn.Status, "unknown"))
-		for _, item := range turn.Items {
-			writeExportItem(&b, item)
-		}
-		if turn.Error != nil && turn.Error.Message != "" {
-			fmt.Fprintf(&b, "\n> Error: %s\n", turn.Error.Message)
-		}
-	}
-	return b.String()
-}
-
-func writeExportMeta(b *strings.Builder, label, value string) {
-	if value != "" {
-		fmt.Fprintf(b, "- %s: %s\n", label, value)
-	}
-}
-
-func writeExportItem(b *strings.Builder, item rpc.Item) {
-	switch item.Type {
-	case rpc.KindUser:
-		fmt.Fprintf(b, "\n### User\n\n%s\n", item.Text)
-	case rpc.KindAgent:
-		fmt.Fprintf(b, "\n### Assistant\n\n%s\n", item.Text)
-	case rpc.KindReasoning:
-		fmt.Fprintf(b, "\n### Reasoning\n\n%s\n", item.Text)
-	case rpc.KindCommand:
-		fmt.Fprintf(b, "\n### Command: `%s`\n\n```text\n%s\n```\n", item.Command, strings.TrimRight(item.Output, "\n"))
-	case rpc.KindFileChange:
-		fmt.Fprintf(b, "\n### File Changes\n")
-		for _, ch := range item.Changes {
-			fmt.Fprintf(b, "- %s (%s +%d -%d)\n", ch.Path, ch.Kind, ch.Additions, ch.Deletions)
-		}
-	case rpc.KindMCP, rpc.KindDynamic:
-		fmt.Fprintf(b, "\n### Tool: `%s`\n\n%s\n", item.Tool, item.Output)
-	}
 }
 
 func safeExportName(threadID string) string {
