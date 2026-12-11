@@ -1,5 +1,6 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import type { ProviderQuotaSnapshot, UsageReadResult } from "#lib/types.ts";
 
@@ -12,10 +13,7 @@ let { session, open }: Props = $props();
 let data = $state<UsageReadResult | null>(null);
 let loading = $state(false);
 let error = $state("");
-
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
+let loadSeq = 0;
 
 function clampPct(value: number): number {
 	if (!Number.isFinite(value)) return 0;
@@ -31,43 +29,28 @@ function quotaTone(
 	return "ok";
 }
 
-function loadUsage(refresh: boolean): void {
+async function loadUsage(refresh: boolean): Promise<void> {
+	const seq = ++loadSeq;
 	loading = true;
 	error = "";
-	session
-		.readUsage(refresh)
-		.then((result) => {
-			data = result;
-		})
-		.catch((failure: unknown) => {
-			error = message(failure);
-		})
-		.finally(() => {
-			loading = false;
-		});
+	try {
+		const result = await session.readUsage(refresh);
+		if (seq === loadSeq) data = result;
+	} catch (failure) {
+		if (seq === loadSeq) {
+			if (!refresh) data = null;
+			error = errorMessage(failure);
+		}
+	} finally {
+		if (seq === loadSeq) loading = false;
+	}
 }
 
 $effect(() => {
 	if (!open) return;
-	let cancelled = false;
-	loading = true;
-	error = "";
-	session
-		.readUsage(false)
-		.then((result) => {
-			if (!cancelled) data = result;
-		})
-		.catch((failure: unknown) => {
-			if (!cancelled) {
-				data = null;
-				error = message(failure);
-			}
-		})
-		.finally(() => {
-			if (!cancelled) loading = false;
-		});
+	void loadUsage(false);
 	return () => {
-		cancelled = true;
+		loadSeq += 1;
 	};
 });
 </script>
@@ -164,7 +147,7 @@ $effect(() => {
 			type="button"
 			class="quiet"
 			aria-disabled={loading ? "true" : undefined}
-			onclick={() => loadUsage(true)}
+			onclick={() => void loadUsage(true)}
 		>
 			{loading ? "Refreshing…" : "Refresh quotas"}
 		</button>

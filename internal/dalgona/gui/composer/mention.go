@@ -17,7 +17,6 @@ type mention struct {
 }
 
 type mentionSpec struct {
-	raw         string
 	fileQuery   string
 	lineSuffix  string
 	folderOnly  bool
@@ -52,7 +51,6 @@ func parseMentionQuery(query string) mentionSpec {
 	folderOnly := strings.HasSuffix(base, "/")
 	wantSymbols := base != "" && !folderOnly && suffix == ""
 	return mentionSpec{
-		raw:         query,
 		fileQuery:   base,
 		lineSuffix:  suffix,
 		folderOnly:  folderOnly,

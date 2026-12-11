@@ -1,6 +1,5 @@
 <script lang="ts">
 import {
-	appendVelocitySample,
 	clampDiagramToBounds,
 	computeDiagramPanBounds,
 	DIAGRAM_ZOOM_STEP,
@@ -13,12 +12,15 @@ import {
 	panDiagramWithBounds,
 	pinchDiagram,
 	projectDiagramTarget,
+	zoomDiagramAt,
+} from "#lib/diagrams.ts";
+import {
+	appendVelocitySample,
+	prefersReducedMotion,
 	releaseVelocity,
 	stepSpring,
 	type VelocitySample,
-	zoomDiagramAt,
-} from "#lib/diagrams.ts";
-import { prefersReducedMotion } from "#lib/fluid.ts";
+} from "#lib/fluid.ts";
 import { messageOrTranscript } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 

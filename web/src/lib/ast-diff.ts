@@ -1,3 +1,4 @@
+import { countLabel } from "./labels";
 import type { ASTDiffSummary, ASTSymbolDelta } from "./types";
 
 export function hasStructuralDelta(
@@ -18,10 +19,6 @@ export function shouldCollapseAstDiff(
 	return hasStructuralDelta(summary) && summary.collapseBody;
 }
 
-function plural(count: number, one: string, many: string): string {
-	return `${count} ${count === 1 ? one : many}`;
-}
-
 export function formatAstDiffHeader(summary: ASTDiffSummary): string {
 	let added = 0;
 	let removed = 0;
@@ -34,23 +31,27 @@ export function formatAstDiffHeader(summary: ASTDiffSummary): string {
 		else bodyChanged += 1;
 	}
 	const parts: string[] = [];
-	if (added > 0) parts.push(`+${plural(added, "symbol", "symbols")}`);
-	if (sigChanged > 0) parts.push(`~${plural(sigChanged, "sig", "sigs")}`);
-	if (bodyChanged > 0) parts.push(`~${plural(bodyChanged, "body", "bodies")}`);
-	if (removed > 0) parts.push(`-${plural(removed, "symbol", "symbols")}`);
+	if (added > 0) parts.push(`+${countLabel(added, "symbol", "symbols")}`);
+	if (sigChanged > 0) parts.push(`~${countLabel(sigChanged, "sig", "sigs")}`);
+	if (bodyChanged > 0) {
+		parts.push(`~${countLabel(bodyChanged, "body", "bodies")}`);
+	}
+	if (removed > 0) parts.push(`-${countLabel(removed, "symbol", "symbols")}`);
 	if (summary.importsAdded.length > 0) {
-		parts.push(`+${plural(summary.importsAdded.length, "import", "imports")}`);
+		parts.push(
+			`+${countLabel(summary.importsAdded.length, "import", "imports")}`,
+		);
 	}
 	if (summary.importsRemoved.length > 0) {
 		parts.push(
-			`-${plural(summary.importsRemoved.length, "import", "imports")}`,
+			`-${countLabel(summary.importsRemoved.length, "import", "imports")}`,
 		);
 	}
 	if (summary.callsChanged.length > 0) {
-		parts.push(`${plural(summary.callsChanged.length, "call", "calls")}`);
+		parts.push(countLabel(summary.callsChanged.length, "call", "calls"));
 	}
 	if (parts.length === 0) {
-		return plural(summary.changedLines, "changed line", "changed lines");
+		return countLabel(summary.changedLines, "changed line", "changed lines");
 	}
 	return parts.join(" · ");
 }

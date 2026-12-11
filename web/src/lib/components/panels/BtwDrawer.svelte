@@ -1,6 +1,7 @@
 <script lang="ts">
 import { messageOrTranscript } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 
 interface BtwEntry {
@@ -27,10 +28,6 @@ let entries = $state<readonly BtwEntry[]>([]);
 let busy = $state(false);
 let error = $state("");
 let seq = 0;
-
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
 
 $effect(() => {
 	const node = dialog;
@@ -95,7 +92,7 @@ async function submitQuestion(): Promise<void> {
 		];
 		question = "";
 	} catch (failure) {
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
 		busy = false;
 	}

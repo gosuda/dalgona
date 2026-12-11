@@ -1,5 +1,6 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import type { McpConfigInventory, McpServerRuntime } from "#lib/types.ts";
 
@@ -14,12 +15,10 @@ let inventory = $state<McpConfigInventory | null>(null);
 let loading = $state(false);
 let busy = $state(false);
 let error = $state("");
-
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
+let loadSeq = 0;
 
 async function refresh(): Promise<void> {
+	const seq = ++loadSeq;
 	loading = true;
 	error = "";
 	try {
@@ -27,42 +26,24 @@ async function refresh(): Promise<void> {
 			session.listMcpStatus(),
 			session.readMcpConfig().catch(() => null),
 		]);
+		if (seq !== loadSeq) return;
 		runtimes = statusResult.data;
 		inventory = configResult;
 	} catch (failure) {
+		if (seq !== loadSeq) return;
 		runtimes = [];
 		inventory = null;
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
-		loading = false;
+		if (seq === loadSeq) loading = false;
 	}
 }
 
 $effect(() => {
 	if (!open) return;
-	let cancelled = false;
-	loading = true;
-	error = "";
-	Promise.all([
-		session.listMcpStatus(),
-		session.readMcpConfig().catch(() => null),
-	])
-		.then(([statusResult, configResult]) => {
-			if (cancelled) return;
-			runtimes = statusResult.data;
-			inventory = configResult;
-		})
-		.catch((failure: unknown) => {
-			if (cancelled) return;
-			runtimes = [];
-			inventory = null;
-			error = message(failure);
-		})
-		.finally(() => {
-			if (!cancelled) loading = false;
-		});
+	void refresh();
 	return () => {
-		cancelled = true;
+		loadSeq += 1;
 	};
 });
 
@@ -75,7 +56,7 @@ async function reconnectAll(): Promise<void> {
 		session.notify("info", "MCP servers reconnected");
 		await refresh();
 	} catch (failure) {
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
 		busy = false;
 	}
@@ -92,7 +73,7 @@ async function removeServer(name: string): Promise<void> {
 		session.notify("info", `Removed MCP server ${name}`);
 		await refresh();
 	} catch (failure) {
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
 		busy = false;
 	}

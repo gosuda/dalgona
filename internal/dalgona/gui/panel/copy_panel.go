@@ -15,15 +15,14 @@ import (
 )
 
 type copyPanel struct {
-	thread      state.ThreadKey
-	export      pending
-	pendingCopy string
-	status      string
-	errText     string
-	replyBtn    Button
-	diffBtn     Button
-	mdBtn       Button
-	jsonBtn     Button
+	thread   state.ThreadKey
+	export   pending
+	status   string
+	errText  string
+	replyBtn Button
+	diffBtn  Button
+	mdBtn    Button
+	jsonBtn  Button
 }
 
 func (c *copyPanel) open(r shell.Route) {
@@ -99,11 +98,6 @@ func (c *copyPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	}
 	c.settle(gtx, s)
 	c.handleClicks(gtx, s)
-	if c.pendingCopy != "" {
-		text := c.pendingCopy
-		c.pendingCopy = ""
-		c.writeClipboard(gtx, s, text, "export")
-	}
 	c.mdBtn.Busy, c.jsonBtn.Busy = "", ""
 	if c.export.running() {
 		c.mdBtn.Busy = "Exporting"

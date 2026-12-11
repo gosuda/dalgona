@@ -38,7 +38,7 @@ func (f *flowPanel) release(out *[]state.Intent) {
 }
 
 func (f *flowPanel) textInputFocused(gtx layout.Context) bool {
-	return f.filter.editor != nil && gtx.Focused(f.filter.editor.Tag())
+	return f.filter.focused(gtx)
 }
 
 func (f *flowPanel) load(s *scene) {

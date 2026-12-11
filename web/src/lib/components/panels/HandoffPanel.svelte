@@ -1,5 +1,6 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 
 interface Props {
@@ -11,10 +12,6 @@ let { session, open }: Props = $props();
 let goal = $state("");
 let busy = $state(false);
 let error = $state("");
-
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
 
 $effect(() => {
 	if (!open) return;
@@ -31,7 +28,7 @@ async function startHandoff(): Promise<void> {
 		session.notify("info", "Started handoff thread");
 		session.closePanel();
 	} catch (failure) {
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
 		busy = false;
 	}

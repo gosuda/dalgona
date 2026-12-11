@@ -577,6 +577,13 @@ func changesSymbolChangeLabel(change string) string {
 	return change
 }
 
+func pluralCount(n int, singular, plural string) string {
+	if n == 1 {
+		return "1 " + singular
+	}
+	return fmt.Sprintf("%d %s", n, plural)
+}
+
 func formatChangesASTHeader(sum *rpc.ASTDiffSummary) string {
 	parts := []string{"AST"}
 	if sum.Language != "" {
@@ -594,10 +601,10 @@ func formatChangesASTHeader(sum *rpc.ASTDiffSummary) string {
 		parts = append(parts, symText)
 	}
 	if n := len(sum.ImportsAdded) + len(sum.ImportsRemoved); n > 0 {
-		parts = append(parts, fmt.Sprintf("%d import edits", n))
+		parts = append(parts, pluralCount(n, "import edit", "import edits"))
 	}
 	if len(sum.CallsChanged) > 0 {
-		parts = append(parts, fmt.Sprintf("%d calls", len(sum.CallsChanged)))
+		parts = append(parts, pluralCount(len(sum.CallsChanged), "call", "calls"))
 	}
 	return strings.Join(parts, " · ")
 }

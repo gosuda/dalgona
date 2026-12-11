@@ -1,5 +1,6 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import type { BugBundleResult } from "#lib/types.ts";
 
@@ -15,10 +16,6 @@ let consent = $state(false);
 let busy = $state(false);
 let error = $state("");
 
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
-
 $effect(() => {
 	if (!open) return;
 	consent = false;
@@ -33,7 +30,7 @@ async function buildPreview(): Promise<void> {
 	try {
 		preview = await session.createBugBundle({ submit: false, note });
 	} catch (failure) {
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
 		busy = false;
 	}
@@ -47,7 +44,7 @@ async function submitBundle(): Promise<void> {
 		preview = await session.createBugBundle({ submit: true, note });
 		session.notify("info", "Diagnostic issue bundle prepared");
 	} catch (failure) {
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
 		busy = false;
 	}

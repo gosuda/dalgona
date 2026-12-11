@@ -1,4 +1,4 @@
-import { stateKey, threadTitle } from "./labels";
+import { countLabel, stateKey, threadTitle } from "./labels";
 import type { ThreadSummary, TopologyReadResult } from "./types";
 
 export const SUBAGENT_DOCK_THROTTLE_MS = 150;
@@ -110,7 +110,7 @@ export function formatDockSummary(snapshot: SubagentDockSnapshot): string {
 	if (snapshot.failed > 0) parts.push(`${snapshot.failed} failed`);
 	if (snapshot.done > 0) parts.push(`${snapshot.done} done`);
 	if (parts.length === 0) {
-		return `${snapshot.entries.length} ${snapshot.entries.length === 1 ? "agent" : "agents"}`;
+		return countLabel(snapshot.entries.length, "agent", "agents");
 	}
 	return parts.join(" · ");
 }

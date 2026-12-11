@@ -247,3 +247,58 @@ func TestDockedChangesArrowsRequireFocusInsideDrawer(t *testing.T) {
 	h.press(key.NameRightArrow, 0)
 	h.want("1/2")
 }
+
+func TestFormatChangesASTHeaderPluralization(t *testing.T) {
+	tests := []struct {
+		name string
+		sum  *rpc.ASTDiffSummary
+		want string
+	}{
+		{
+			name: "singular import edit and singular call",
+			sum: &rpc.ASTDiffSummary{
+				Language:     "go",
+				Symbols:      []rpc.ASTSymbolDelta{{Name: "Parse", Change: "signature"}},
+				ImportsAdded: []string{"context"},
+				CallsChanged: []string{"Parse"},
+			},
+			want: "AST · go · signature changed Parse · 1 import edit · 1 call",
+		},
+		{
+			name: "singular removed import only",
+			sum: &rpc.ASTDiffSummary{
+				Language:       "go",
+				ImportsRemoved: []string{"fmt"},
+			},
+			want: "AST · go · 1 import edit",
+		},
+		{
+			name: "plural import edits and plural calls with overflow symbols",
+			sum: &rpc.ASTDiffSummary{
+				Language: "ts",
+				Symbols: []rpc.ASTSymbolDelta{
+					{Name: "A", Change: "added"},
+					{Name: "B", Change: "removed"},
+					{Name: "C", Change: "signature"},
+					{Name: "D", Change: "body"},
+				},
+				ImportsAdded:   []string{"a"},
+				ImportsRemoved: []string{"b"},
+				CallsChanged:   []string{"A", "B", "C"},
+			},
+			want: "AST · ts · added A, removed B, signature changed C +1 more · 2 import edits · 3 calls",
+		},
+		{
+			name: "zero imports and calls omitted",
+			sum:  &rpc.ASTDiffSummary{Language: "go"},
+			want: "AST · go",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatChangesASTHeader(tc.sum); got != tc.want {
+				t.Fatalf("formatChangesASTHeader() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

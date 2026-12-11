@@ -81,6 +81,10 @@ func (f *field) ensure() *platform.Editor {
 	return editor
 }
 
+func (f *field) focused(gtx layout.Context) bool {
+	return f.editor != nil && gtx.Focused(f.editor.Tag())
+}
+
 func (f *field) text() string {
 	if f.editor == nil {
 		return ""

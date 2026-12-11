@@ -1,5 +1,6 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import type { ThreadExportResult } from "#lib/types.ts";
 
@@ -24,10 +25,6 @@ const lastReply = $derived.by(() => {
 	return "";
 });
 
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
-
 $effect(() => {
 	if (!open) return;
 	exported = null;
@@ -41,7 +38,7 @@ async function copyText(text: string, label: string): Promise<void> {
 		await navigator.clipboard?.writeText(text);
 		session.notify("info", `Copied ${label}`);
 	} catch (failure) {
-		error = message(failure);
+		error = errorMessage(failure);
 	}
 }
 
@@ -53,7 +50,7 @@ async function runExport(nextFormat: "markdown" | "json"): Promise<void> {
 		exported = await session.exportThread(nextFormat);
 	} catch (failure) {
 		exported = null;
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
 		loading = false;
 	}

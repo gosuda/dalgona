@@ -38,7 +38,7 @@ func (h *handoffPanel) release(out *[]state.Intent) {
 }
 
 func (h *handoffPanel) textInputFocused(gtx layout.Context) bool {
-	return h.goal.editor != nil && gtx.Focused(h.goal.editor.Tag())
+	return h.goal.focused(gtx)
 }
 
 func (h *handoffPanel) create(s *scene) {

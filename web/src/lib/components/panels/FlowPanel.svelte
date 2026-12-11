@@ -1,5 +1,6 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import type { FlowQueryResult } from "#lib/types.ts";
 
@@ -14,51 +15,38 @@ let path = $state("");
 let result = $state<FlowQueryResult | null>(null);
 let loading = $state(false);
 let error = $state("");
+let loadSeq = 0;
 
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
-
-async function runQuery(): Promise<void> {
+async function loadFlow(nextSymbol: string, nextPath: string): Promise<void> {
+	const seq = ++loadSeq;
 	loading = true;
 	error = "";
 	try {
-		result = await session.queryFlow(
-			symbol.trim() || undefined,
-			path.trim() || undefined,
+		const next = await session.queryFlow(
+			nextSymbol.trim() || undefined,
+			nextPath.trim() || undefined,
 		);
+		if (seq === loadSeq) result = next;
 	} catch (failure) {
-		result = null;
-		error = message(failure);
+		if (seq === loadSeq) {
+			result = null;
+			error = errorMessage(failure);
+		}
 	} finally {
-		loading = false;
+		if (seq === loadSeq) loading = false;
 	}
 }
 
 $effect(() => {
 	if (!open) return;
 	const target = session.flowTarget;
-	symbol = target?.symbol ?? "";
-	path = target?.path ?? "";
-	let cancelled = false;
-	loading = true;
-	error = "";
-	session
-		.queryFlow(symbol || undefined, path || undefined)
-		.then((next) => {
-			if (!cancelled) result = next;
-		})
-		.catch((failure: unknown) => {
-			if (!cancelled) {
-				result = null;
-				error = message(failure);
-			}
-		})
-		.finally(() => {
-			if (!cancelled) loading = false;
-		});
+	const nextSymbol = target?.symbol ?? "";
+	const nextPath = target?.path ?? "";
+	symbol = nextSymbol;
+	path = nextPath;
+	void loadFlow(nextSymbol, nextPath);
 	return () => {
-		cancelled = true;
+		loadSeq += 1;
 	};
 });
 </script>
@@ -69,7 +57,7 @@ $effect(() => {
 			class="flow-form"
 			onsubmit={(event) => {
 				event.preventDefault();
-				void runQuery();
+				void loadFlow(symbol, path);
 			}}
 		>
 			<label class="field">
@@ -103,7 +91,7 @@ $effect(() => {
 							class="quiet sym-chip"
 							onclick={() => {
 								symbol = sym;
-								void runQuery();
+								void loadFlow(sym, path);
 							}}
 						><code>{sym}</code></button>
 					{/each}

@@ -1,5 +1,6 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import type { PresetItem } from "#lib/types.ts";
 
@@ -15,10 +16,6 @@ let selected = $state("");
 let loading = $state(false);
 let saving = $state(false);
 let error = $state("");
-
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
 
 $effect(() => {
 	if (!open) return;
@@ -40,7 +37,7 @@ $effect(() => {
 		.catch((failure: unknown) => {
 			if (cancelled) return;
 			presets = [];
-			error = message(failure);
+			error = errorMessage(failure);
 		})
 		.finally(() => {
 			if (!cancelled) loading = false;
@@ -60,7 +57,7 @@ async function applyPreset(): Promise<void> {
 		session.notify("info", `Preset switched to ${selected}`);
 		session.closePanel();
 	} catch (failure) {
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
 		saving = false;
 	}

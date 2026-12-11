@@ -1,5 +1,6 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
+import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import type { KeywordMatch } from "#lib/types.ts";
 
@@ -13,10 +14,6 @@ let sample = $state("");
 let matches = $state<readonly KeywordMatch[]>([]);
 let testing = $state(false);
 let error = $state("");
-
-function message(failure: unknown): string {
-	return failure instanceof Error ? failure.message : String(failure);
-}
 
 $effect(() => {
 	if (!open) return;
@@ -33,7 +30,7 @@ async function testSample(): Promise<void> {
 		matches = await session.matchKeywords(sample);
 	} catch (failure) {
 		matches = [];
-		error = message(failure);
+		error = errorMessage(failure);
 	} finally {
 		testing = false;
 	}
