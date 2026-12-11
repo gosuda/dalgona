@@ -69,7 +69,7 @@ let waitingText = $derived(
 		flex-wrap: wrap;
 		gap: var(--space-3);
 		margin: 0 var(--space-6) var(--space-3);
-		border-inline-start: 2px solid currentColor;
+		border-inline-start: var(--selection-bar-width) solid currentColor;
 		padding: var(--space-3);
 		font-size: var(--size-small);
 	}

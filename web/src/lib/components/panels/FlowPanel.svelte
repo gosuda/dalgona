@@ -243,7 +243,7 @@ $effect(() => {
 	.caller-row {
 		padding: var(--space-2) var(--space-3);
 		border: var(--border-width) solid var(--line);
-		border-inline-start-width: 3px;
+		border-inline-start-width: var(--selection-bar-width);
 		border-radius: var(--radius-tag);
 		background: var(--canvas);
 		display: grid;

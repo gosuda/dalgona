@@ -101,7 +101,7 @@ let retry = $derived(retryUntil === null ? "" : formatRetryWait(retryLeft));
 	}
 	@media (forced-colors: active) {
 		.tag.point {
-			border: 1px solid CanvasText;
+			border: var(--border-width) solid CanvasText;
 		}
 	}
 

@@ -363,13 +363,13 @@ function onKeydown(event: KeyboardEvent): void {
 		min-height: 54px;
 		margin-block-end: var(--space-2);
 		border: var(--border-width) solid var(--line);
-		border-radius: 8px;
+		border-radius: var(--radius-tag);
 		padding: var(--space-2) var(--space-3);
 	}
 
 	.option.selected {
 		background: var(--tone);
-		border-inline-start: 2px solid var(--text);
+		border-inline-start: var(--selection-bar-width) solid var(--text);
 	}
 
 	.option label {

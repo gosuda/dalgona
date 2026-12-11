@@ -38,6 +38,7 @@ import {
 	recordThreadTurn,
 	requestsElsewhere,
 	resolveRequest,
+	selectActiveRequest,
 	trackRequest,
 	transcriptForThread,
 } from "./reducer";
@@ -212,6 +213,7 @@ export class Session {
 	keywords: readonly KeywordDefinition[] = $state.raw([]);
 	advisor: AdvisorSummary = $state({ kind: "unknown" });
 	requests: readonly ServerRequest[] = $state.raw([]);
+	shownRequestId: RequestId | null = $state(null);
 	timedOutQuestions: ReadonlySet<string> = $state.raw(new Set());
 	questionSubmissions: ReadonlyMap<RequestId, QuestionSubmission> = $state.raw(
 		new Map(),
@@ -260,6 +262,7 @@ export class Session {
 			this.requests,
 			this.activeThreadId,
 			this.transcript.childThreadIds,
+			this.shownRequestId,
 		),
 	);
 	waitingElsewhere: WaitingElsewhere = $derived.by(() => {
@@ -362,6 +365,7 @@ export class Session {
 				this.nextThreadCursor = null;
 				this.loadingThreads = false;
 				this.requests = [];
+				this.shownRequestId = null;
 				this.questionSubmissions = new Map();
 			},
 			bumpSelection: () => {
@@ -371,6 +375,7 @@ export class Session {
 			onNotification: (notification) => this.handleNotification(notification),
 			onRequest: (request) => {
 				this.requests = trackRequest(this.requests, request);
+				this.syncShownRequest();
 				this.notifyAttention("waiting", request.threadId);
 			},
 		});
@@ -976,6 +981,7 @@ export class Session {
 			this.activeThreadId = threadId;
 			this.openCwd = result.cwd;
 			this.transcript = transcriptForThread(result.thread, this.knownChildren);
+			this.syncShownRequest();
 			this.advisor = { kind: "unknown" };
 			this.clearErrors();
 			this.status = result.status;
@@ -997,6 +1003,7 @@ export class Session {
 				if (error instanceof RpcError && error.code === -32602) {
 					this.activeThreadId = null;
 					this.transcript = emptyTranscript(null);
+					this.syncShownRequest();
 				}
 			}
 		} finally {
@@ -1023,6 +1030,7 @@ export class Session {
 			this.activeThreadId = result.thread.summary.id;
 			this.openCwd = result.cwd;
 			this.transcript = transcriptForThread(result.thread);
+			this.syncShownRequest();
 			this.status = result.status;
 			if (result.usage !== null) {
 				this.usage = {
@@ -1695,6 +1703,7 @@ export class Session {
 		);
 		if (selection === this.selectionGeneration) {
 			this.transcript = transcriptForThread(thread, this.knownChildren);
+			this.syncShownRequest();
 		}
 	}
 
@@ -1797,8 +1806,18 @@ export class Session {
 		);
 	}
 
+	private syncShownRequest(): void {
+		this.shownRequestId = selectActiveRequest(
+			this.requests,
+			this.activeThreadId,
+			this.transcript.childThreadIds,
+			this.shownRequestId,
+		).shownID;
+	}
+
 	private settleRequest(request: ServerRequest): void {
 		this.requests = resolveRequest(this.requests, request.id);
+		this.syncShownRequest();
 		this.patchChanges = forgetPatchChanges(this.patchChanges, request);
 		if (this.questionSubmissions.has(request.id)) {
 			const submissions = new Map(this.questionSubmissions);
@@ -1825,6 +1844,9 @@ export class Session {
 				update.transcript.items.length !== previous.items.length);
 		this.assignTranscript(update.transcript, structural);
 		this.knownChildren = update.knownChildren;
+		if (update.transcript.childThreadIds !== previous.childThreadIds) {
+			this.syncShownRequest();
+		}
 		if (update.transcript.turnStatus !== previous.turnStatus) {
 			this.reviewNote = null;
 		}

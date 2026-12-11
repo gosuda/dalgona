@@ -20,12 +20,36 @@ function clampPct(value: number): number {
 	return Math.max(0, Math.min(100, Math.round(value)));
 }
 
+function normalizedQuotaStatus(quota: ProviderQuotaSnapshot): string {
+	return quota.status.trim().toLowerCase();
+}
+
+function hasQuotaBar(quota: ProviderQuotaSnapshot): boolean {
+	const status = normalizedQuotaStatus(quota);
+	return (
+		(status === "ok" || status === "warning" || status === "exhausted") &&
+		Number.isFinite(quota.usedPct)
+	);
+}
+
+function quotaStatusLabel(quota: ProviderQuotaSnapshot): string | null {
+	switch (normalizedQuotaStatus(quota)) {
+		case "warning":
+			return "Warning";
+		case "exhausted":
+			return "Exhausted";
+		default:
+			return null;
+	}
+}
+
 function quotaTone(
 	quota: ProviderQuotaSnapshot,
 ): "ok" | "warn" | "high" | "off" {
-	if (quota.status !== "ok") return "off";
-	if (quota.usedPct >= 90) return "high";
-	if (quota.usedPct >= 75) return "warn";
+	if (!hasQuotaBar(quota)) return "off";
+	const status = normalizedQuotaStatus(quota);
+	if (status === "exhausted" || quota.usedPct >= 90) return "high";
+	if (status === "warning" || quota.usedPct >= 75) return "warn";
 	return "ok";
 }
 
@@ -111,18 +135,22 @@ $effect(() => {
 							{#each data.quotas as quota (`${quota.provider}:${quota.account ?? ""}`)}
 								{@const pct = clampPct(quota.usedPct)}
 								{@const tone = quotaTone(quota)}
+								{@const showBar = hasQuotaBar(quota)}
+								{@const statusLabel = quotaStatusLabel(quota)}
 								<li class="quota-row" data-tone={tone}>
 									<div class="quota-top">
 										<span class="quota-name">
 											{quota.provider}{#if quota.account} <span class="dim">({quota.account})</span>{/if}
 										</span>
-										{#if quota.status === "ok"}
-											<span class="quota-val">{pct}% used</span>
+										{#if showBar}
+											<span class="quota-val">
+												{#if statusLabel}<span class="quota-status">{statusLabel}</span> · {/if}{pct}% used
+											</span>
 										{:else}
 											<span class="quota-unavailable">{quota.status || "unavailable"}</span>
 										{/if}
 									</div>
-									{#if quota.status === "ok"}
+									{#if showBar}
 										<div class="quota-track" aria-hidden="true">
 											<span class="quota-fill" style:width={`${pct}%`}></span>
 										</div>
@@ -241,7 +269,7 @@ $effect(() => {
 	.quota-row {
 		padding: var(--space-2) var(--space-3);
 		border: var(--border-width) solid var(--line);
-		border-inline-start-width: 3px;
+		border-inline-start-width: var(--selection-bar-width);
 		border-radius: var(--radius-tag);
 		background: var(--canvas);
 		display: grid;
@@ -304,7 +332,7 @@ $effect(() => {
 		display: block;
 		height: 100%;
 		background: var(--tone);
-		border-inline-end: 2px solid var(--strong);
+		border-inline-end: var(--selection-bar-width) solid var(--strong);
 	}
 
 	.quota-row[data-tone="warn"] .quota-fill {

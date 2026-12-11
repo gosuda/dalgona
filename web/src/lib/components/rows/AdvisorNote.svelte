@@ -14,7 +14,7 @@ let { item }: RowProps = $props();
 <style>
 	.advisor-note {
 		max-width: 70ch;
-		border-inline-start: 2px solid var(--strong);
+		border-inline-start: var(--selection-bar-width) solid var(--strong);
 		padding: var(--space-1) var(--space-3);
 		color: var(--dim);
 		font-size: var(--size-small);

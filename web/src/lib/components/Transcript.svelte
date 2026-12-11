@@ -788,7 +788,7 @@ function jumpToLatest(): void {
 	}
 
 	.turn-outcome.failed {
-		border-inline-start: 2px solid var(--failed-text);
+		border-inline-start: var(--selection-bar-width) solid var(--failed-text);
 		background: var(--surface);
 		color: var(--text);
 		padding: var(--space-2) var(--space-3);

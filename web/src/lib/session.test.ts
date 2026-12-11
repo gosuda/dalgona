@@ -2439,6 +2439,71 @@ describe("desktop notifications", () => {
 	});
 });
 
+describe("request pinning", () => {
+	beforeEach(() => {
+		vi.stubGlobal("history", { replaceState: vi.fn() });
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test("pins shownRequestId at runtime so newly visible child or arriving requests never hijack currentRequest", async () => {
+		const { dial, ports } = fakeDial("t1");
+		const session = new Session(dial, () => undefined);
+		session.start(location);
+		await vi.waitFor(() => {
+			expect(session.connection).toBe("connected");
+		});
+		await session.selectThread("t1");
+		const client = ports[0];
+		if (client === undefined) throw new Error("missing client");
+
+		client.request({
+			...approval("req-child"),
+			threadId: "child-1",
+			itemId: "call-child",
+		});
+		expect(session.currentRequest).toBeNull();
+
+		client.request(approval("req-parent"));
+		expect(session.currentRequest?.id).toBe("req-parent");
+
+		client.deliver({
+			type: "childSpawned",
+			threadId: "t1",
+			childId: "child-1",
+		});
+		expect(session.currentRequest?.id).toBe("req-parent");
+
+		client.question(question("req-question"));
+		expect(session.currentRequest?.id).toBe("req-parent");
+
+		client.deliver({
+			type: "requestResolved",
+			requestId: "req-parent",
+			resolution: "responded",
+		});
+		expect(session.currentRequest?.id).toBe("req-child");
+
+		client.deliver({
+			type: "requestResolved",
+			requestId: "req-child",
+			resolution: "responded",
+		});
+		expect(session.currentRequest?.id).toBe("req-question");
+
+		client.deliver({
+			type: "requestResolved",
+			requestId: "req-question",
+			resolution: "responded",
+		});
+		expect(session.currentRequest).toBeNull();
+
+		session.stop();
+	});
+});
+
 function approval(id: string): ApprovalRequest {
 	return {
 		id,
