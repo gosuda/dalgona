@@ -96,23 +96,66 @@ func (w *worker) callModel(ctx context.Context, v view, messages []model.Message
 	overflowed := false
 	for {
 		result, err := w.requestWithEmptyRetries(ctx, v, messages)
+		if trip, ok := errors.AsType[*ttsrTripError](err); ok {
+			v, messages, err = w.handleTTSRTrip(ctx, v, result, trip)
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
 		if !isOverflow(err) {
 			return result, err
 		}
-		if w.attempt.committed() {
-			return nil, err
-		}
-		if overflowed {
-			return nil, errOverflowTwice
-		}
-		overflowed = true
-		if err = w.recoverOverflow(ctx); err != nil {
-			return nil, err
-		}
-		if v, messages, err = w.context(ctx); err != nil {
+		v, messages, err = w.handleModelOverflow(ctx, &overflowed, err)
+		if err != nil {
 			return nil, err
 		}
 	}
+}
+
+func (w *worker) handleModelOverflow(ctx context.Context, overflowed *bool, cause error) (view, []model.Message, error) {
+	if w.attempt.committed() {
+		return view{}, nil, cause
+	}
+	if *overflowed {
+		return view{}, nil, errOverflowTwice
+	}
+	*overflowed = true
+	if err := w.recoverOverflow(ctx); err != nil {
+		return view{}, nil, err
+	}
+	return w.context(ctx)
+}
+
+func (w *worker) handleTTSRTrip(ctx context.Context, v view, partial *reply, trip *ttsrTripError) (view, []model.Message, error) {
+	if partial != nil {
+		partial.calls = nil
+		partial.stop = ttsrStopReason
+		if err := w.journalAssistant(context.WithoutCancel(ctx), partial); err != nil {
+			return view{}, nil, err
+		}
+	}
+	eligible := !w.attempt.hasSideEffects() && streamRecoveryCount(event.ActivePath(v.records)) < 1
+	w.t.publish(Update{Kind: UpdateWarning, Thread: w.t.id, Warning: ttsrStatusNotice(trip, eligible)})
+	w.t.host.log.Warn("agent: ttsr aborted stream", "thread", w.t.id, "turn", w.turnID, "rule", trip.rule, "recovering", eligible)
+	if !eligible {
+		return view{}, nil, trip
+	}
+	action := event.GuardAction{
+		TurnID: w.turnID,
+		Kind:   event.GuardActionStreamRecovery,
+		Rule:   trip.rule,
+		Reason: event.CutText(trip.Error(), event.MaxInlineBytes),
+	}
+	if _, err := w.t.appendEvents(context.WithoutCancel(ctx), action); err != nil {
+		return view{}, nil, err
+	}
+	nextView, nextMessages, err := w.context(ctx)
+	if err != nil {
+		return view{}, nil, err
+	}
+	nextMessages = append(nextMessages, model.Message{Role: "user", Text: ttsrCorrectivePrompt(trip)})
+	return nextView, nextMessages, nil
 }
 
 func (w *worker) requestWithEmptyRetries(ctx context.Context, v view, messages []model.Message) (*reply, error) {
@@ -173,10 +216,25 @@ func (w *worker) request(ctx context.Context, v view, messages []model.Message) 
 	if err != nil {
 		return model.Request{}, err
 	}
+	system, tools, err := applyWrapupRequest(v, w.snapshot(v).system(), w.tools.specs)
+	if err != nil {
+		return model.Request{}, err
+	}
 	return model.Request{
-		Model: modelID, System: w.snapshot(v).system(), Messages: messages, Tools: w.tools.specs,
+		Model: modelID, System: system, Messages: messages, Tools: tools,
 		Reasoning: reasoning,
 	}, nil
+}
+
+func applyWrapupRequest(v view, system string, tools []model.Tool) (string, []model.Tool, error) {
+	wrapup, postWrapups := loopWrapupStatus(event.ActivePath(v.records))
+	if !wrapup {
+		return system, tools, nil
+	}
+	if postWrapups >= 1 {
+		return "", nil, errLoopWrapupExhausted
+	}
+	return system + "\n\n" + loopFinalDirective, nil, nil
 }
 
 func ValidateReasoningEffort(requested string, supported []string) error {
@@ -317,17 +375,51 @@ func (w *worker) stream(ctx context.Context, req model.Request, contextSeq uint6
 }
 
 func (w *worker) consume(ctx context.Context, stream model.Stream, result *reply) error {
+	watchCtx, cancelWatch := context.WithCancelCause(ctx)
+	defer cancelWatch(nil)
+	watchdog := startSemanticWatchdog(semanticProgressTimeout(ctx), w.inBand, cancelWatch)
+	defer watchdog.stop()
+	guard := newTTSRGuard()
 	for {
-		next, err := stream.Next(ctx)
+		next, err := stream.Next(watchCtx)
+		if errors.Is(context.Cause(watchCtx), errStreamSemanticStall) {
+			return errStreamSemanticStall
+		}
 		if errors.Is(err, io.EOF) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if err := w.apply(result, next); err != nil {
+		if isSemanticProgress(next) {
+			watchdog.markProgress()
+		}
+		if err := w.applyWithTTSR(result, next, guard); err != nil {
 			return err
 		}
+	}
+}
+
+func (w *worker) applyWithTTSR(result *reply, next model.Event, guard *ttsrGuard) error {
+	switch value := next.(type) {
+	case model.TextDelta:
+		w.markDelta(value.Text)
+		if trip := guard.feedText(value.Text); trip != nil {
+			return trip
+		}
+		result.text.WriteString(value.Text)
+		w.t.publish(Update{Kind: UpdateTextDelta, ItemID: result.itemID, Delta: value.Text})
+		return nil
+	case model.ReasoningDelta:
+		w.markDelta(value.Text)
+		if trip := guard.feedReasoning(value.Text); trip != nil {
+			return trip
+		}
+		result.reasoning.WriteString(value.Text)
+		w.t.publish(Update{Kind: UpdateReasoningDelta, ItemID: result.itemID, Delta: value.Text})
+		return nil
+	default:
+		return w.apply(result, next)
 	}
 }
 

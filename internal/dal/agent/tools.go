@@ -44,18 +44,19 @@ const (
 var instructionsPath = regexp.MustCompile(`<instructions path="([^"]*)">`)
 
 type prepared struct {
-	call       event.ToolCall
-	tool       tool.Tool
-	class      tool.Class
-	args       jsontext.Value
-	repairs    int
-	plan       *tool.Plan
-	files      []event.FileChange
-	verdict    verdict
-	evidence   snapshot.Evidence
-	invocation string
-	claim      *invocationClaim
-	execOutput *outputTee
+	call        event.ToolCall
+	tool        tool.Tool
+	class       tool.Class
+	args        jsontext.Value
+	repairs     int
+	plan        *tool.Plan
+	files       []event.FileChange
+	verdict     verdict
+	evidence    snapshot.Evidence
+	invocation  string
+	claim       *invocationClaim
+	execOutput  *outputTee
+	loopWarning string
 }
 
 func (p *prepared) processID() string {
@@ -342,33 +343,15 @@ func (w *worker) prepare(ctx context.Context, call event.ToolCall, requestID str
 	if fail != "" {
 		return nil, w.declineCall(ctx, call, requestID, decline(by, "invalid arguments for "+call.Name+": "+fail))
 	}
-	guardReason, err := w.loopGuardReason(ctx, call.Name, args)
+	guard, err := w.applyLoopGuard(ctx, call.Name, args)
 	if err != nil {
 		return nil, err
 	}
-	if guardReason != "" {
-		return nil, w.declineCall(ctx, call, requestID, decline("rule:loop-guard", guardReason))
+	if guard.stage >= loopStageBlock {
+		return nil, w.declineCall(ctx, call, requestID, decline("rule:loop-guard", guard.reason))
 	}
-	p := &prepared{call: call, tool: item, class: item.Class(), args: args, repairs: repairs}
+	p := &prepared{call: call, tool: item, class: item.Class(), args: args, repairs: repairs, loopWarning: loopWarnText(guard)}
 	return w.admit(ctx, p, requestID)
-}
-
-func (w *worker) loopGuardReason(ctx context.Context, name string, args jsontext.Value) (string, error) {
-	repeated, err := w.repeated(ctx, name, args)
-	if err != nil {
-		return "", err
-	}
-	if repeated {
-		return loopGuardMessage, nil
-	}
-	stagnated, err := w.stagnated(ctx, name)
-	if err != nil {
-		return "", err
-	}
-	if stagnated {
-		return stagnationMessage, nil
-	}
-	return "", nil
 }
 
 func (w *worker) admit(ctx context.Context, p *prepared, requestID string) (*prepared, error) {
@@ -759,6 +742,7 @@ func (w *worker) execute(ctx context.Context, p *prepared) (event.ToolCompleted,
 	if err != nil {
 		return completed, err
 	}
+	appendLoopWarningOutput(&completed, p.loopWarning)
 	w.notifyToolResult(ctx, p, completed)
 	if p.invocation == "" {
 		return completed, nil
@@ -1134,82 +1118,12 @@ func (w *worker) seenInstructions(ctx context.Context) (map[string]bool, error) 
 	return seen, nil
 }
 
-func (w *worker) repeated(ctx context.Context, name string, args jsontext.Value) (bool, error) {
-	if isExecPoll(name, args) {
-		return false, nil
-	}
-	v, err := w.t.view(ctx)
-	if err != nil {
-		return false, err
-	}
-	return w.repeatedInPath(event.ActivePath(v.records), name, args)
-}
-
-func (w *worker) repeatedInPath(path []event.Seqd, name string, args jsontext.Value) (bool, error) {
-	scan := guardScan{key: callKey(name, args), ok: make(map[string]struct{})}
-	for i := len(path) - 1; i >= 0 && scan.count < loopGuardLimit; i-- {
-		switch value := path[i].Event.(type) {
-		case event.UserMessage:
-			return false, nil
-		case event.ToolCompleted:
-			scan.observeCompleted(value)
-		case event.ToolStarted:
-			startedArgs, err := w.t.host.loadRaw(value.Args, value.ArgsBlob)
-			if err != nil {
-				return false, err
-			}
-			if scan.observeStarted(value, startedArgs) {
-				return false, nil
-			}
-		}
-	}
-	return scan.exceeded(), nil
-}
-
 func isExecPoll(name string, args jsontext.Value) bool {
 	if name != "exec" {
 		return false
 	}
 	fields, err := readArgFields(args)
 	return err == nil && fields.action == "poll"
-}
-
-type guardScan struct {
-	key   string
-	count int
-	ok    map[string]struct{}
-}
-
-func (s *guardScan) observeCompleted(completed event.ToolCompleted) {
-	if completed.OK {
-		s.ok[completed.CallID] = struct{}{}
-	}
-}
-
-func (s *guardScan) observeStarted(start event.ToolStarted, args jsontext.Value) bool {
-	if callKey(start.Tool, args) == s.key {
-		s.count++
-		return false
-	}
-	if start.Class != classString(tool.ClassEdit) && start.Class != classString(tool.ClassExec) {
-		return false
-	}
-	if _, good := s.ok[start.CallID]; !good {
-		return false
-	}
-	return true
-}
-
-func (s *guardScan) exceeded() bool {
-	return s.count >= loopGuardLimit
-}
-
-func (w *worker) stagnated(ctx context.Context, name string) (bool, error) {
-	v, err := w.t.view(ctx)
-	if err != nil {
-		return false, err
-	}
-	return toolStagnated(event.ActivePath(v.records), name), nil
 }
 
 type stagnationScan struct {

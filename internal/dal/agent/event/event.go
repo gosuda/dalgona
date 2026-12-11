@@ -853,13 +853,24 @@ func OperationOf(e Event) string {
 		return value.Operation
 	case TurnCompleted:
 		return value.Operation
-	case ThreadNamed:
-		return value.Operation
 	case Compaction:
 		return value.Operation
 	case Branch:
 		return value.Operation
+	default:
+		return threadOperationOf(e)
+	}
+}
+
+func threadOperationOf(e Event) string {
+	switch value := e.(type) {
+	case ThreadNamed:
+		return value.Operation
 	case ThreadArchived:
+		return value.Operation
+	case ThreadPresetSet:
+		return value.Operation
+	case ThreadRoleSet:
 		return value.Operation
 	}
 	return ""

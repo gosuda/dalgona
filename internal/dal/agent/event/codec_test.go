@@ -232,6 +232,28 @@ func randomEvents(r *rand.Rand) []event.Event {
 		randomScriptEffect(r),
 		randomScriptCompleted(r),
 		event.SandboxChosen{RequestID: text(r), Choice: pick(r, event.SandboxChoiceAccept, event.SandboxChoiceDangerous), Cause: text(r)},
+		event.GuardAction{TurnID: text(r), Kind: pick(r, event.GuardActionLoopWrapup, event.GuardActionStreamRecovery), Rule: text(r), Reason: text(r)},
+		randomThreadPresetSet(r),
+		randomThreadRoleSet(r),
+	}
+}
+
+func randomThreadPresetSet(r *rand.Rand) event.ThreadPresetSet {
+	if r.IntN(2) == 0 {
+		return event.ThreadPresetSet{Reset: true, Operation: text(r)}
+	}
+	return event.ThreadPresetSet{Preset: text(r), Operation: text(r)}
+}
+
+func randomThreadRoleSet(r *rand.Rand) event.ThreadRoleSet {
+	role := pick(r, "default", "slow", "smol", "advisor")
+	if r.IntN(2) == 0 {
+		return event.ThreadRoleSet{Role: role, Reset: true, Operation: text(r)}
+	}
+	return event.ThreadRoleSet{
+		Role: role, Model: text(r),
+		Effort:    pick(r, "", "low", "medium", "high", "xhigh", "max"),
+		Operation: text(r),
 	}
 }
 

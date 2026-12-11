@@ -59,6 +59,9 @@ var requiredMemberRows = []struct {
 	{`{"type":"mail.human_reset","turn_id":"t"}`, []string{"turn_id"}},
 	{`{"type":"mail.hop_advanced","turn_id":"t","hop":1}`, []string{"turn_id", "hop"}},
 	{`{"type":"mail.held","reason":"Mail held: 4 automatic mail turns reached; send a message to continue"}`, []string{"reason"}},
+	{`{"type":"guard.action","turn_id":"t","kind":"loop_wrapup"}`, []string{"turn_id", "kind"}},
+	{`{"type":"thread.preset_set","preset":"Focus","reset":false}`, []string{"preset", "reset"}},
+	{`{"type":"thread.role_set","role":"advisor","model":"openai/gpt-6-astra","reset":false}`, []string{"role", "reset"}},
 }
 
 func withoutMember(t *testing.T, raw, name string) string {

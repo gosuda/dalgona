@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
@@ -16,13 +17,47 @@ import (
 )
 
 type inBandCalls struct {
-	stateMu sync.Mutex
-	calls   map[string]event.ToolCall
-	events  map[string][]event.Event
-	cancel  bool
-	request uint64
-	owners  map[string]*invocationOwner
-	reviews *reviewRound
+	stateMu     sync.Mutex
+	calls       map[string]event.ToolCall
+	events      map[string][]event.Event
+	cancel      bool
+	request     uint64
+	owners      map[string]*invocationOwner
+	reviews     *reviewRound
+	activeCalls atomic.Int32
+	onLeave     func()
+}
+
+func (c *inBandCalls) setOnLeave(fn func()) {
+	if c == nil {
+		return
+	}
+	c.stateMu.Lock()
+	c.onLeave = fn
+	c.stateMu.Unlock()
+}
+
+func (c *inBandCalls) enter() {
+	if c != nil {
+		c.activeCalls.Add(1)
+	}
+}
+
+func (c *inBandCalls) leave() {
+	if c == nil {
+		return
+	}
+	c.activeCalls.Add(-1)
+	c.stateMu.Lock()
+	cb := c.onLeave
+	c.stateMu.Unlock()
+	if cb != nil {
+		cb()
+	}
+}
+
+func (c *inBandCalls) active() bool {
+	return c != nil && c.activeCalls.Load() > 0
 }
 
 func newInBandCalls() *inBandCalls {
@@ -150,6 +185,8 @@ func (w *worker) openStream(ctx context.Context, providerID string, req model.Re
 }
 
 func (w *worker) runInBand(ctx context.Context, call model.ToolCall) (model.ToolResult, error) {
+	w.inBand.enter()
+	defer w.inBand.leave()
 	completed, err := w.inBandEvents(ctx, call)
 	if err != nil {
 		return model.ToolResult{}, err
@@ -210,13 +247,14 @@ func (w *worker) dispatchInBand(ctx context.Context, p *prepared, requestID stri
 }
 
 func (w *worker) runInBandCall(ctx context.Context, p *prepared, requestID string) (event.ToolCompleted, error) {
-	repeated, err := w.repeated(ctx, p.call.Name, p.args)
+	loop, err := w.applyLoopGuard(ctx, p.call.Name, p.args)
 	if err != nil {
 		return event.ToolCompleted{}, err
 	}
-	if repeated {
-		return w.denyInBand(ctx, p.call, requestID, inBandDenial{p.class, "", decline("rule:loop-guard", loopGuardMessage)})
+	if loop.stage >= loopStageBlock {
+		return w.denyInBand(ctx, p.call, requestID, inBandDenial{p.class, "", decline("rule:loop-guard", loop.reason)})
 	}
+	p.loopWarning = loopWarnText(loop)
 	guard, err := w.guardInBand(ctx, p, requestID)
 	if err != nil {
 		return event.ToolCompleted{}, err
