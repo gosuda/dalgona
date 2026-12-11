@@ -184,12 +184,12 @@ func checkRemoteLogout(t *testing.T, run func(...string) int, stderr *bytes.Buff
 func checkRemoteDevinLoginRefused(t *testing.T, run func(...string) int, stderr *bytes.Buffer, box *servedBox) {
 	t.Helper()
 	before := box.dials
-	if code := run("login", "devin"); code != 1 {
-		t.Fatalf("remote devin login exit %d", code)
+	if code := run("login", "antigravity"); code != 1 {
+		t.Fatalf("remote antigravity login exit %d", code)
 	}
-	want := "dalgona: login devin cannot run inside remote box; run `dalgona login devin` here, then `dalgona cloud up box --copy-auth`\n"
+	want := "dalgona: login antigravity cannot run inside remote box; run `dalgona login antigravity` here, then `dalgona cloud up box --copy-auth`\n"
 	if stderr.String() != want || box.dials != before {
-		t.Fatalf("remote devin login stderr %q after %d dials, want %q without a dial", stderr.String(), box.dials-before, want)
+		t.Fatalf("remote antigravity login stderr %q after %d dials, want %q without a dial", stderr.String(), box.dials-before, want)
 	}
 }
 

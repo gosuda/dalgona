@@ -8,26 +8,63 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"os"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 )
 
+type QuotaKind string
+
+const (
+	QuotaKindWindows     QuotaKind = "windows"
+	QuotaKindBalance     QuotaKind = "balance"
+	QuotaKindLocalOnly   QuotaKind = "localOnly"
+	QuotaKindUnavailable QuotaKind = "unavailable"
+)
+
 const (
 	QuotaStatusOK          = "ok"
+	QuotaStatusLocalOnly   = "localOnly"
 	QuotaStatusUnavailable = "unavailable"
 	DefaultQuotaCacheTTL   = 60 * time.Second
 	DefaultQuotaTimeout    = 3 * time.Second
+	quotaRefreshLeadMargin = time.Minute
 	maxQuotaResponseBytes  = 512 << 10
 	quotaUserAgent         = "dalgona"
 )
 
+type QuotaWindow struct {
+	ID         string
+	Label      string
+	UsedPct    float64
+	HasUsedPct bool
+	Used       float64
+	Limit      float64
+	Remaining  float64
+	Unit       string
+	ResetsAt   string
+	Exhausted  bool
+}
+
+type QuotaBalance struct {
+	Amount    float64
+	Used      float64
+	Limit     float64
+	HasLimit  bool
+	Currency  string
+	Unit      string
+	Formatted string
+}
+
 type QuotaSnapshot struct {
 	Provider   string
 	Account    string
+	Kind       QuotaKind
 	Status     string
+	Plan       string
+	Windows    []QuotaWindow
+	Balance    *QuotaBalance
 	UsedPct    float64
 	HasUsedPct bool
 	Remaining  string
@@ -42,6 +79,7 @@ type QuotaOptions struct {
 	CacheTTL  time.Duration
 	Timeout   time.Duration
 	Endpoints map[string]string
+	Refresh   func(ctx context.Context, provider string, cred Credential) (Credential, error)
 }
 
 type quotaCall struct {
@@ -56,6 +94,7 @@ type QuotaFetcher struct {
 	ttl       time.Duration
 	timeout   time.Duration
 	endpoints map[string]string
+	refresh   func(ctx context.Context, provider string, cred Credential) (Credential, error)
 
 	mu       sync.Mutex
 	cache    map[string]QuotaSnapshot
@@ -86,6 +125,7 @@ func NewQuotaFetcher(opts QuotaOptions) *QuotaFetcher {
 		ttl:       ttl,
 		timeout:   timeout,
 		endpoints: endpoints,
+		refresh:   opts.Refresh,
 		cache:     make(map[string]QuotaSnapshot),
 		inflight:  make(map[string]*quotaCall),
 	}
@@ -173,7 +213,7 @@ func (f *QuotaFetcher) fetchTarget(ctx context.Context, target quotaTarget, refr
 		return snap
 	}
 	snap := f.fetchUncached(ctx, id, account, target.cred)
-	f.finishInflight(key, call, snap, snap.Status == QuotaStatusOK || ctx.Err() == nil)
+	f.finishInflight(key, call, snap, snap.Status != QuotaStatusUnavailable || ctx.Err() == nil)
 	return snap
 }
 
@@ -248,8 +288,8 @@ func (f *QuotaFetcher) targetsFromStore(ctx context.Context) []quotaTarget {
 		if seen[id] {
 			continue
 		}
-		if cred, ok := f.envCredential(id); ok {
-			targets = append(targets, quotaTarget{provider: id, account: cred.DisplayLabel(0), cred: cred, hasCred: true})
+		for idx, cred := range f.envCredentials(id) {
+			targets = append(targets, quotaTarget{provider: id, account: cred.DisplayLabel(idx), cred: cred, hasCred: true})
 		}
 	}
 	return targets
@@ -259,18 +299,40 @@ func (f *QuotaFetcher) targetsForOne(ctx context.Context, provider string) []quo
 	if f.store == nil {
 		return []quotaTarget{{provider: provider}}
 	}
+	envCreds := f.store.EnvCredentials(provider, "")
 	slots, err := f.store.StoredSlots(ctx, provider)
-	if err == nil && len(slots) > 0 {
-		out := make([]quotaTarget, 0, len(slots))
-		for idx, cred := range slots {
-			out = append(out, quotaTarget{provider: provider, account: cred.DisplayLabel(idx), cred: cred, hasCred: true})
+	if err != nil {
+		slots = nil
+	}
+	merged := mergeUniqueCredentials(envCreds, slots)
+	if len(merged) == 0 {
+		return []quotaTarget{{provider: provider}}
+	}
+	return targetsFromCredentials(provider, merged)
+}
+
+func mergeUniqueCredentials(primary, secondary []Credential) []Credential {
+	out := make([]Credential, 0, len(primary)+len(secondary))
+	seen := make(map[string]struct{}, len(primary)+len(secondary))
+	for _, list := range [][]Credential{primary, secondary} {
+		for _, cred := range list {
+			key := cred.IdentityKey()
+			if _, dup := seen[key]; dup {
+				continue
+			}
+			seen[key] = struct{}{}
+			out = append(out, cred)
 		}
-		return out
 	}
-	if cred, ok := f.store.EnvCredential(provider, ""); ok {
-		return []quotaTarget{{provider: provider, account: cred.DisplayLabel(0), cred: cred, hasCred: true}}
+	return out
+}
+
+func targetsFromCredentials(provider string, creds []Credential) []quotaTarget {
+	out := make([]quotaTarget, 0, len(creds))
+	for idx, cred := range creds {
+		out = append(out, quotaTarget{provider: provider, account: cred.DisplayLabel(idx), cred: cred, hasCred: true})
 	}
-	return []quotaTarget{{provider: provider}}
+	return out
 }
 
 func (f *QuotaFetcher) primaryCredential(ctx context.Context, provider string) (Credential, bool) {
@@ -284,11 +346,11 @@ func (f *QuotaFetcher) primaryCredential(ctx context.Context, provider string) (
 	return cred, true
 }
 
-func (f *QuotaFetcher) envCredential(provider string) (Credential, bool) {
+func (f *QuotaFetcher) envCredentials(provider string) []Credential {
 	if f.store == nil {
-		return Credential{}, false
+		return nil
 	}
-	return f.store.EnvCredential(provider, "")
+	return f.store.EnvCredentials(provider, "")
 }
 
 func (f *QuotaFetcher) cachedFresh(key string) (QuotaSnapshot, bool) {
@@ -298,7 +360,7 @@ func (f *QuotaFetcher) cachedFresh(key string) (QuotaSnapshot, bool) {
 	if !ok || f.now().Sub(snap.CachedAt) >= f.ttl {
 		return QuotaSnapshot{}, false
 	}
-	return snap, true
+	return cloneQuotaSnapshot(snap), true
 }
 
 func (f *QuotaFetcher) joinInflight(key string) (*quotaCall, bool) {
@@ -313,25 +375,37 @@ func (f *QuotaFetcher) joinInflight(key string) (*quotaCall, bool) {
 }
 
 func (f *QuotaFetcher) finishInflight(key string, call *quotaCall, snap QuotaSnapshot, cacheResult bool) {
+	stored := cloneQuotaSnapshot(snap)
 	f.mu.Lock()
 	if cacheResult {
-		f.cache[key] = snap
+		f.cache[key] = stored
 	}
 	if f.inflight[key] == call {
 		delete(f.inflight, key)
 	}
 	f.mu.Unlock()
-	call.snap = snap
+	call.snap = stored
 	close(call.done)
 }
 
 func waitQuotaCall(ctx context.Context, call *quotaCall, provider, account string, now time.Time) QuotaSnapshot {
 	select {
 	case <-call.done:
-		return call.snap
+		return cloneQuotaSnapshot(call.snap)
 	case <-ctx.Done():
 		return unavailableSnapshot(provider, account, now)
 	}
+}
+
+func cloneQuotaSnapshot(snap QuotaSnapshot) QuotaSnapshot {
+	if len(snap.Windows) > 0 {
+		snap.Windows = slices.Clone(snap.Windows)
+	}
+	if snap.Balance != nil {
+		bal := *snap.Balance
+		snap.Balance = &bal
+	}
+	return snap
 }
 
 func (f *QuotaFetcher) fetchUncached(ctx context.Context, provider, account string, cred Credential) QuotaSnapshot {
@@ -340,33 +414,140 @@ func (f *QuotaFetcher) fetchUncached(ctx context.Context, provider, account stri
 	if !ok {
 		return unavailableSnapshot(provider, account, now)
 	}
-	endpoint := cmp.Or(f.endpoints[provider], adapter.endpoint)
-	if endpoint == "" {
-		return unavailableSnapshot(provider, account, now)
+	if adapter.localOnly || (adapter.supports != nil && !adapter.supports(cred)) {
+		return localOnlySnapshot(provider, account, now)
 	}
 	reqCtx, cancel := context.WithTimeout(ctx, f.timeout)
 	defer cancel()
-	req, err := buildQuotaRequest(reqCtx, adapter, endpoint, cred)
-	if err != nil {
+	refreshedCred, ready := f.prepareCredential(reqCtx, provider, cred, now)
+	if !ready {
 		return unavailableSnapshot(provider, account, now)
+	}
+	endpoint := f.resolveEndpoint(provider, adapter)
+	if endpoint == "" {
+		return unavailableSnapshot(provider, account, now)
+	}
+	parsed, ok := f.executeAdapter(reqCtx, adapter, endpoint, refreshedCred)
+	if !ok {
+		return unavailableSnapshot(provider, account, now)
+	}
+	return snapshotFromParsed(provider, account, parsed, now)
+}
+
+func (f *QuotaFetcher) prepareCredential(ctx context.Context, provider string, cred Credential, now time.Time) (Credential, bool) {
+	if !needsQuotaRefresh(cred, now) {
+		return cred, true
+	}
+	if f.refresh != nil {
+		refreshed, err := f.refresh(ctx, provider, cred)
+		if err != nil {
+			return Credential{}, false
+		}
+		return refreshed, true
+	}
+	if isQuotaCredentialExpired(cred, now) {
+		return Credential{}, false
+	}
+	return cred, true
+}
+
+func needsQuotaRefresh(cred Credential, now time.Time) bool {
+	if cred.Type != "oauth" || cred.Expires == "" {
+		return false
+	}
+	expires, err := time.Parse(time.RFC3339, cred.Expires)
+	if err != nil {
+		return false
+	}
+	return expires.Sub(now) <= quotaRefreshLeadMargin
+}
+
+func isQuotaCredentialExpired(cred Credential, now time.Time) bool {
+	if cred.Type != "oauth" || cred.Expires == "" {
+		return false
+	}
+	expires, err := time.Parse(time.RFC3339, cred.Expires)
+	if err != nil {
+		return false
+	}
+	return !expires.After(now)
+}
+
+func (f *QuotaFetcher) resolveEndpoint(provider string, adapter quotaAdapter) string {
+	if explicit := f.endpoints[provider]; explicit != "" {
+		return explicit
+	}
+	if adapter.resolveEndpoint != nil {
+		if resolved := adapter.resolveEndpoint(); resolved != "" {
+			return resolved
+		}
+	}
+	return adapter.endpoint
+}
+
+type quotaHTTPResponse struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+func (f *QuotaFetcher) executeAdapter(ctx context.Context, adapter quotaAdapter, endpoint string, cred Credential) (quotaParsed, bool) {
+	if adapter.customFetch != nil {
+		return adapter.customFetch(ctx, f, adapter, endpoint, cred)
+	}
+	resp, err := f.doQuotaRequest(ctx, adapter, endpoint, cred)
+	if err != nil {
+		return quotaParsed{}, false
+	}
+	return adapter.parse(resp.status, resp.header, resp.body)
+}
+
+func (f *QuotaFetcher) doQuotaRequest(ctx context.Context, adapter quotaAdapter, endpoint string, cred Credential) (quotaHTTPResponse, error) {
+	req, err := f.buildQuotaRequest(ctx, adapter, endpoint, cred)
+	if err != nil {
+		return quotaHTTPResponse{}, err
 	}
 	resp, err := f.client.Do(req)
 	if err != nil {
-		return unavailableSnapshot(provider, account, now)
+		return quotaHTTPResponse{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := readBoundedBody(resp.Body, maxQuotaResponseBytes)
 	if err != nil {
-		return unavailableSnapshot(provider, account, now)
+		return quotaHTTPResponse{}, err
 	}
-	parsed, ok := adapter.parse(resp.StatusCode, resp.Header, body)
-	if !ok {
-		return unavailableSnapshot(provider, account, now)
+	return quotaHTTPResponse{status: resp.StatusCode, header: resp.Header, body: body}, nil
+}
+
+func (f *QuotaFetcher) storeDir() string {
+	if f.store == nil {
+		return ""
+	}
+	return f.store.Dir()
+}
+
+func snapshotFromParsed(provider, account string, parsed quotaParsed, now time.Time) QuotaSnapshot {
+	kind := parsed.kind
+	if kind == "" {
+		kind = inferQuotaKind(parsed)
+	}
+	status := QuotaStatusOK
+	switch kind {
+	case QuotaKindWindows, QuotaKindBalance:
+		status = QuotaStatusOK
+	case QuotaKindLocalOnly:
+		status = QuotaStatusLocalOnly
+	case QuotaKindUnavailable:
+		status = QuotaStatusUnavailable
 	}
 	return QuotaSnapshot{
 		Provider:   provider,
 		Account:    account,
-		Status:     QuotaStatusOK,
+		Kind:       kind,
+		Status:     status,
+		Plan:       parsed.plan,
+		Windows:    slices.Clone(parsed.windows),
+		Balance:    cloneBalance(parsed.balance),
 		UsedPct:    clampPct(parsed.usedPct),
 		HasUsedPct: parsed.hasUsedPct,
 		Remaining:  parsed.remaining,
@@ -375,7 +556,25 @@ func (f *QuotaFetcher) fetchUncached(ctx context.Context, provider, account stri
 	}
 }
 
-func buildQuotaRequest(ctx context.Context, adapter quotaAdapter, endpoint string, cred Credential) (*http.Request, error) {
+func inferQuotaKind(parsed quotaParsed) QuotaKind {
+	if len(parsed.windows) > 0 || parsed.hasUsedPct {
+		return QuotaKindWindows
+	}
+	if parsed.balance != nil {
+		return QuotaKindBalance
+	}
+	return QuotaKindUnavailable
+}
+
+func cloneBalance(bal *QuotaBalance) *QuotaBalance {
+	if bal == nil {
+		return nil
+	}
+	copied := *bal
+	return &copied
+}
+
+func (f *QuotaFetcher) buildQuotaRequest(ctx context.Context, adapter quotaAdapter, endpoint string, cred Credential) (*http.Request, error) {
 	bodyBytes, err := adapterBody(adapter, cred)
 	if err != nil {
 		return nil, err
@@ -392,7 +591,7 @@ func buildQuotaRequest(ctx context.Context, adapter quotaAdapter, endpoint strin
 	for k, v := range adapter.headers {
 		req.Header.Set(k, v)
 	}
-	if err := applyQuotaAuth(req, adapter.authScheme, cred); err != nil {
+	if err := applyQuotaAuth(req, adapter.authScheme, cred, f.storeDir()); err != nil {
 		return nil, err
 	}
 	return req, nil
@@ -408,36 +607,46 @@ func adapterBody(adapter quotaAdapter, cred Credential) ([]byte, error) {
 	return nil, nil
 }
 
-var quotaAuthAppliers = map[string]func(*http.Request, Credential, string){
-	"token": func(req *http.Request, _ Credential, secret string) {
+var quotaAuthAppliers = map[string]func(*http.Request, Credential, string, string){
+	"raw": func(req *http.Request, _ Credential, secret, _ string) {
+		req.Header.Set("Authorization", secret)
+	},
+	"token": func(req *http.Request, _ Credential, secret, _ string) {
 		req.Header.Set("Authorization", "token "+secret)
 	},
-	"x-api-key": func(req *http.Request, _ Credential, secret string) {
+	"x-api-key": func(req *http.Request, _ Credential, secret, _ string) {
 		req.Header.Set("x-api-key", secret)
 	},
-	"anthropic": func(req *http.Request, cred Credential, secret string) {
-		if cred.Type == "oauth" && cred.Access != "" {
-			req.Header.Set("Authorization", "Bearer "+cred.Access)
-			return
-		}
-		req.Header.Set("x-api-key", secret)
+	"anthropic": func(req *http.Request, _ Credential, secret, _ string) {
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("anthropic-beta", "oauth-2025-04-20")
 	},
-	"chatgpt": func(req *http.Request, cred Credential, secret string) {
+	"xai_oauth": func(req *http.Request, _ Credential, secret, _ string) {
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("X-XAI-Token-Auth", "xai-grok-cli")
+	},
+	"chatgpt": func(req *http.Request, cred Credential, secret, _ string) {
 		req.Header.Set("Authorization", "Bearer "+secret)
 		if acct := cmp.Or(cred.AccountID, cred.Account); acct != "" {
 			req.Header.Set("chatgpt-account-id", acct)
 		}
 	},
-	"devin": func(*http.Request, Credential, string) {},
+	"kimi": func(req *http.Request, _ Credential, secret, storeDir string) {
+		for k, v := range kimiQuotaHeaders(storeDir) {
+			req.Header.Set(k, v)
+		}
+		req.Header.Set("Authorization", "Bearer "+secret)
+	},
+	"devin": func(*http.Request, Credential, string, string) {},
 }
 
-func applyQuotaAuth(req *http.Request, scheme string, cred Credential) error {
+func applyQuotaAuth(req *http.Request, scheme string, cred Credential, storeDir string) error {
 	secret := quotaSecretFor(scheme, cred)
 	if secret == "" {
 		return errors.New("missing credential")
 	}
 	if apply, ok := quotaAuthAppliers[scheme]; ok {
-		apply(req, cred, secret)
+		apply(req, cred, secret, storeDir)
 		return nil
 	}
 	req.Header.Set("Authorization", "Bearer "+secret)
@@ -445,24 +654,30 @@ func applyQuotaAuth(req *http.Request, scheme string, cred Credential) error {
 }
 
 func quotaSecretFor(scheme string, cred Credential) string {
-	if scheme == "muse" {
+	switch scheme {
+	case "muse":
 		return cmp.Or(cred.Refresh, cred.Access, cred.Key)
+	case "xai_oauth":
+		if cred.Type != "oauth" {
+			return ""
+		}
+		return strings.TrimSpace(cred.Access)
+	case "anthropic":
+		return anthropicOAuthSecret(cred)
+	default:
+		return quotaSecretOf(cred)
 	}
-	return quotaSecretOf(cred)
 }
 
-func EnvAuthenticatedProviders() []string {
-	var out []string
-	for _, id := range Providers() {
-		if oauthEnv, ok := providerOAuthEnvKeys[id]; ok && os.Getenv(oauthEnv) != "" {
-			out = append(out, id)
-			continue
-		}
-		if key := envKey(id, ""); key != "" && os.Getenv(key) != "" {
-			out = append(out, id)
-		}
+func anthropicOAuthSecret(cred Credential) string {
+	if cred.Type == "oauth" && strings.TrimSpace(cred.Access) != "" {
+		return strings.TrimSpace(cred.Access)
 	}
-	return out
+	secret := strings.TrimSpace(quotaSecretOf(cred))
+	if strings.HasPrefix(secret, "sk-ant-oat01-") {
+		return secret
+	}
+	return ""
 }
 
 func quotaSecretOf(cred Credential) string {
@@ -483,10 +698,21 @@ func readBoundedBody(r io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
+func localOnlySnapshot(provider, account string, now time.Time) QuotaSnapshot {
+	return QuotaSnapshot{
+		Provider: provider,
+		Account:  account,
+		Kind:     QuotaKindLocalOnly,
+		Status:   QuotaStatusLocalOnly,
+		CachedAt: now.UTC(),
+	}
+}
+
 func unavailableSnapshot(provider, account string, now time.Time) QuotaSnapshot {
 	return QuotaSnapshot{
 		Provider: provider,
 		Account:  account,
+		Kind:     QuotaKindUnavailable,
 		Status:   QuotaStatusUnavailable,
 		CachedAt: now.UTC(),
 	}

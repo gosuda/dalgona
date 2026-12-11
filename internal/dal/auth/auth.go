@@ -22,22 +22,6 @@ import (
 
 var ErrNoCredential = errors.New("auth: no credential")
 
-var providerEnvKeys = map[string]string{
-	"openai":     "OPENAI_API_KEY",
-	"anthropic":  "ANTHROPIC_API_KEY",
-	"google":     "GEMINI_API_KEY",
-	"openrouter": "OPENROUTER_API_KEY",
-	"devin":      "DEVIN_API_KEY",
-	"muse-code":  "META_API_KEY",
-	"xai":        "XAI_API_KEY",
-	"zai":        "ZAI_API_KEY",
-	"sandbox0":   "SANDBOX0_TOKEN",
-}
-
-var providerOAuthEnvKeys = map[string]string{
-	"xai": "XAI_OAUTH_TOKEN",
-}
-
 type (
 	Credential struct {
 		Type      string `json:"type"`
@@ -434,22 +418,65 @@ func (s *Store) TokenWithEnv(ctx context.Context, provider, apiEnv string) (Cred
 }
 
 func (s *Store) EnvCredential(provider, apiEnv string) (Credential, bool) {
-	if apiEnv != "" {
-		if value := s.env(apiEnv); value != "" {
-			return Credential{Type: "api_key", Key: value, Source: "env"}, true
-		}
+	creds := s.EnvCredentials(provider, apiEnv)
+	if len(creds) == 0 {
+		return Credential{}, false
 	}
-	if oauthEnv, ok := providerOAuthEnvKeys[provider]; ok {
-		if value := s.env(oauthEnv); value != "" {
-			return Credential{Type: "oauth", Access: value, Source: "env"}, true
-		}
+	return creds[0], true
+}
+
+func (s *Store) EnvCredentials(provider, apiEnv string) []Credential {
+	return resolveEnvCredentials(s.env, provider, apiEnv)
+}
+
+func resolveEnvCredentials(lookup func(string) string, provider, apiEnv string) []Credential {
+	if lookup == nil {
+		return nil
 	}
-	if key := envKey(provider, ""); key != "" {
-		if value := s.env(key); value != "" {
-			return Credential{Type: "api_key", Key: value, Source: "env"}, true
-		}
+	id := strings.ToLower(strings.TrimSpace(provider))
+	seen := make(map[string]struct{}, 4)
+	var out []Credential
+	if name := strings.TrimSpace(apiEnv); name != "" {
+		out = appendEnvAPIKey(out, seen, lookup, name)
 	}
-	return Credential{}, false
+	if spec, ok := providerEnvRegistry[id]; ok {
+		for _, name := range spec.oauthEnvs {
+			out = appendEnvOAuth(out, seen, lookup, name)
+		}
+		for _, name := range spec.apiKeyEnvs {
+			out = appendEnvAPIKey(out, seen, lookup, name)
+		}
+		return out
+	}
+	if id != "" {
+		out = appendEnvAPIKey(out, seen, lookup, synthesizedEnvKey(id))
+	}
+	return out
+}
+
+func appendEnvOAuth(out []Credential, seen map[string]struct{}, lookup func(string) string, envName string) []Credential {
+	value := strings.TrimSpace(lookup(envName))
+	if value == "" {
+		return out
+	}
+	return appendUniqueEnvCred(out, seen, Credential{Type: "oauth", Access: value, Source: "env"})
+}
+
+func appendEnvAPIKey(out []Credential, seen map[string]struct{}, lookup func(string) string, envName string) []Credential {
+	value := strings.TrimSpace(lookup(envName))
+	if value == "" {
+		return out
+	}
+	return appendUniqueEnvCred(out, seen, Credential{Type: "api_key", Key: value, Source: "env"})
+}
+
+func appendUniqueEnvCred(out []Credential, seen map[string]struct{}, cred Credential) []Credential {
+	key := cred.IdentityKey()
+	if _, dup := seen[key]; dup {
+		return out
+	}
+	seen[key] = struct{}{}
+	return append(out, cred)
 }
 
 func (s *Store) StoredSlots(ctx context.Context, provider string) ([]Credential, error) {
@@ -462,16 +489,6 @@ func (s *Store) StoredSlots(ctx context.Context, provider string) ([]Credential,
 		return nil, fmt.Errorf("read %s slots: %w", provider, err)
 	}
 	return slices.Clone(s.slots[provider]), nil
-}
-
-func envKey(provider, custom string) string {
-	if custom != "" {
-		return custom
-	}
-	if env, ok := providerEnvKeys[provider]; ok {
-		return env
-	}
-	return strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(provider)) + "_API_KEY"
 }
 
 func (s *Store) SetAPIKey(provider, key string) error {

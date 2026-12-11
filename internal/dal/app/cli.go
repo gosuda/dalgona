@@ -452,6 +452,9 @@ func (env CLIEnv) readAPIKey(request loginRequest) (string, error) {
 	if request.apiKey != "" {
 		return request.apiKey, nil
 	}
+	if env.Stdin == nil {
+		return "", fmt.Errorf("login %s: no API key was entered", request.provider)
+	}
 	fmt.Fprintf(env.Stdout, "Paste the %s API key: ", request.provider)
 	key, err := bufio.NewReader(env.Stdin).ReadString('\n')
 	if key = strings.TrimSpace(key); key == "" {

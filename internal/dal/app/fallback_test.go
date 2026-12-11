@@ -225,11 +225,11 @@ func TestAppFallback401OAuthRefreshesOnceAndEnforcesReserve(t *testing.T) {
 	quotaSrv := newReserveTestQuotaServer(t)
 
 	reg := buildReserveTestRegistry(t, oauthSrv.URL, apiSrv.URL, quotaSrv.URL)
-	subText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-res", "subagent"), "openai", "m1")
+	subText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-res", "subagent"), "google", "m1")
 	if subText != "from-fallback" || primaryHits.Load() != 0 || fallbackHits.Load() != 1 {
 		t.Fatalf("subagent reserve: text=%q primary=%d fallback=%d, want from-fallback with 0 primary hits", subText, primaryHits.Load(), fallbackHits.Load())
 	}
-	userText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-res", "default"), "openai", "m1")
+	userText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-res", "default"), "google", "m1")
 	if userText != "from-primary" || refreshCount.Load() != 1 {
 		t.Fatalf("user turn 401 refresh: text=%q refreshes=%d, want from-primary and 1 refresh", userText, refreshCount.Load())
 	}
@@ -291,11 +291,11 @@ func buildReserveTestRegistry(t *testing.T, oauthURL, apiURL, quotaURL string) *
 	t.Helper()
 	home := t.TempDir()
 	store := loadStore(t, home)
-	_ = store.AddSlot("openai", auth.Credential{Type: "oauth", Access: "stale-tok", Refresh: "ref-1", AccountID: "acct-1"})
-	_ = store.AddSlot("google", auth.Credential{Type: "api_key", Key: "sk-google-ok"})
+	_ = store.AddSlot("google", auth.Credential{Type: "oauth", Access: "stale-tok", Refresh: "ref-1", AccountID: "acct-1"})
+	_ = store.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-openai-ok"})
 	lookup := func(id string) (oauth.Provider, bool) {
-		if id == "openai" {
-			return oauth.Provider{ID: "openai", TokenURL: oauthURL}, true
+		if id == "google" {
+			return oauth.Provider{ID: "google", TokenURL: oauthURL}, true
 		}
 		return oauth.ProviderByID(id)
 	}
@@ -303,11 +303,10 @@ func buildReserveTestRegistry(t *testing.T, oauthURL, apiURL, quotaURL string) *
 	creds.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{
 		Store: store,
 		Endpoints: map[string]string{
-			"openai": quotaURL + "/primary",
-			"google": quotaURL + "/fallback",
+			"google": quotaURL + "/primary",
 		},
 	})
-	_ = creds.quotas.FetchAll(t.Context(), []string{"openai", "google"}, true)
+	_ = creds.quotas.FetchAll(t.Context(), []string{"google", "openai"}, true)
 	cfg := config.Config{
 		Home:               home,
 		Preset:             "res",
@@ -315,11 +314,11 @@ func buildReserveTestRegistry(t *testing.T, oauthURL, apiURL, quotaURL string) *
 		StreamStartTimeout: time.Minute,
 		StreamIdleTimeout:  time.Minute,
 		Providers: map[string]config.ProviderSpec{
-			"openai": {Wire: config.WireOpenAIResponses, BaseURL: apiURL + "/primary"},
-			"google": {Wire: config.WireOpenAIResponses, BaseURL: apiURL + "/fallback"},
+			"google": {Wire: config.WireOpenAIResponses, BaseURL: apiURL + "/primary"},
+			"openai": {Wire: config.WireOpenAIResponses, BaseURL: apiURL + "/fallback"},
 		},
 		Presets: map[string]config.PresetSpec{
-			"res": {Name: "res", Default: "openai/m1", Fallbacks: []string{"google/m2"}},
+			"res": {Name: "res", Default: "google/m1", Fallbacks: []string{"openai/m2"}},
 		},
 	}
 	reg, err := creds.registry(cfg, nil)
@@ -770,15 +769,14 @@ func TestHostSharesQuotaFetcherAndTriggerRefreshEnforcesReserve(t *testing.T) {
 	apiSrv := newReserveTestAPIServer(t, &primaryHits, &fallbackHits)
 
 	store := loadStore(t, t.TempDir())
-	_ = store.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-prim"})
-	_ = store.AddSlot("google", auth.Credential{Type: "api_key", Key: "sk-goog"})
+	_ = store.AddSlot("google", auth.Credential{Type: "api_key", Key: "sk-prim"})
+	_ = store.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-fallback"})
 	creds := newCredentials(store, config.ProductDal, nil)
 	defer creds.close()
 	creds.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{
 		Store: store,
 		Endpoints: map[string]string{
-			"openai": quotaSrv.URL + "/primary",
-			"google": quotaSrv.URL + "/fallback",
+			"google": quotaSrv.URL + "/primary",
 		},
 	})
 	cfg := config.Config{
@@ -788,11 +786,11 @@ func TestHostSharesQuotaFetcherAndTriggerRefreshEnforcesReserve(t *testing.T) {
 		StreamStartTimeout: time.Minute,
 		StreamIdleTimeout:  time.Minute,
 		Providers: map[string]config.ProviderSpec{
-			"openai": {Wire: config.WireOpenAIResponses, BaseURL: apiSrv.URL + "/primary"},
-			"google": {Wire: config.WireOpenAIResponses, BaseURL: apiSrv.URL + "/fallback"},
+			"google": {Wire: config.WireOpenAIResponses, BaseURL: apiSrv.URL + "/primary"},
+			"openai": {Wire: config.WireOpenAIResponses, BaseURL: apiSrv.URL + "/fallback"},
 		},
 		Presets: map[string]config.PresetSpec{
-			"res": {Name: "res", Default: "openai/m1", Fallbacks: []string{"google/m2"}},
+			"res": {Name: "res", Default: "google/m1", Fallbacks: []string{"openai/m2"}},
 		},
 	}
 	reg, err := creds.registry(cfg, nil)
@@ -800,8 +798,8 @@ func TestHostSharesQuotaFetcherAndTriggerRefreshEnforcesReserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	creds.triggerQuotaRefresh(cfg)
-	waitCachedQuota(t, creds.quotas, "openai", &quotaHits)
-	subText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-auto-refresh", "subagent"), "openai", "m1")
+	waitCachedQuota(t, creds.quotas, "google", &quotaHits)
+	subText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-auto-refresh", "subagent"), "google", "m1")
 	if subText != "from-fallback" || primaryHits.Load() != 0 || fallbackHits.Load() != 1 {
 		t.Fatalf("auto-refreshed reserve: text=%q primary=%d fallback=%d, want from-fallback with 0 primary hits", subText, primaryHits.Load(), fallbackHits.Load())
 	}
