@@ -396,7 +396,7 @@ func assertSystemAndThinking(t *testing.T, body []byte, value requestPayload) {
 	if len(value.System) != 1 || value.System[0].Text != "system text" || value.System[0].CacheControl.Type != "ephemeral" {
 		t.Fatalf("system = %+v", value.System)
 	}
-	if value.MaxTokens != 4096 || value.Thinking.Type != "adaptive" || value.Thinking.Display != "summarized" || value.OutputConfig.Effort != "high" {
+	if value.MaxTokens != defaultAnthropicMaxTokens || value.Thinking.Type != "adaptive" || value.Thinking.Display != "summarized" || value.OutputConfig.Effort != "high" {
 		t.Fatalf("max tokens = %d, thinking = %s, effort = %s", value.MaxTokens, value.Thinking.Type, value.OutputConfig.Effort)
 	}
 	if got := bytes.Count(body, []byte(`"cache_control":{"type":"ephemeral"}`)); got != 3 {

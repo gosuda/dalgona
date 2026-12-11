@@ -155,6 +155,7 @@ var overflowPhrases = [...]string{
 	"prompt too long",
 	"input is too long",
 	"input_too_long",
+	"input_too_large",
 	"request_too_large",
 	"request entity too large",
 	"payload too large",
