@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
@@ -246,5 +247,45 @@ func assertHandoffSettings(t *testing.T, thread *Thread, want Settings) {
 	}
 	if got != want {
 		t.Fatalf("Settings() = %+v, want %+v", got, want)
+	}
+}
+
+func TestGateCommandMasksSecretsInErrorsAndJournal(t *testing.T) {
+	t.Parallel()
+	const secret = "secret-gate9876"
+	store, err := auth.NewWithPatterns(t.TempDir(), []string{`secret-[a-z0-9]{8}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Auth = store
+		h.cfg.GateCommand = "GATE_TOKEN=" + secret + " sh -c 'echo leaked-" + secret + " >&2; exit 2'"
+	})
+	h.model.push(text("try 1"), text("try 2"), text("try 3"))
+	thread := h.start()
+	h.submit(thread, "run secret gate")
+	h.waitIdle(thread)
+
+	assertGateSecretMasked(t, h, thread.ID(), secret)
+}
+
+func assertGateSecretMasked(t *testing.T, h *harness, threadID, secret string) {
+	t.Helper()
+	events := h.events(threadID)
+	turn := lastTurn(events)
+	if turn.Status != statusFailed || !strings.Contains(turn.Error, "gate command") {
+		t.Fatalf("turn = %+v, want failed gate error", turn)
+	}
+	if strings.Contains(turn.Error, secret) {
+		t.Fatalf("turn error leaked gate secret: %q", turn.Error)
+	}
+	for _, item := range events {
+		if msg, ok := item.Event.(event.UserMessage); ok && strings.HasPrefix(msg.ItemID, "gate-") && strings.Contains(msg.Text, secret) {
+			t.Fatalf("gate feedback event leaked secret: %q", msg.Text)
+		}
+	}
+	journalPath := filepath.Join(h.home, "sessions", threadID, "journal.jsonl")
+	if raw := mustReadDisk(t, journalPath); strings.Contains(raw, secret) {
+		t.Fatalf("persisted journal leaked gate secret: %s", raw)
 	}
 }

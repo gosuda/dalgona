@@ -13,7 +13,8 @@ func decodeSessionEvent(kind string, r *objectReader) (Event, error) {
 			Model: r.str("model"), Approval: r.str("approval"), Sandbox: r.str("sandbox"), Effort: r.str("effort"),
 			Runner: r.str("runner"), InstructionsBlob: r.blob("instructions_blob"), Advisor: r.str("advisor"),
 			CreatedAt: r.timestamp("created_at"), Operation: r.str("operation_id"),
-			ReadOnly: r.boolean("read_only"), UntrustedWorkspace: r.boolean("untrusted_workspace"), Profile: r.str("profile"),
+			ReadOnly: r.boolean("read_only"), UntrustedWorkspace: r.boolean("untrusted_workspace"),
+			DisableThreadSearch: r.boolean("disable_thread_search"), Profile: r.str("profile"),
 		}, nil
 	case TypeRunnerBound:
 		return RunnerBound{

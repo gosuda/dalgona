@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -202,5 +203,76 @@ func TestReadOnlyInBandNetworkToolRefused(t *testing.T) {
 		if started(h.events(thread.ID()), tc.id) {
 			t.Fatalf("in-band %s started", tc.name)
 		}
+	}
+}
+
+func TestThreadSearchIsolatedFromReadOnlyAndDisabledThreads(t *testing.T) {
+	t.Parallel()
+	const canary = "canarythreadsearchsecret99"
+	h := newHarness(t)
+	h.model.push(text("stored " + canary))
+	seed := h.start()
+	h.submit(seed, "remember "+canary)
+	h.waitIdle(seed)
+
+	assertThreadSearchAllowed(t, h, canary)
+	assertThreadSearchBlocked(t, h, ThreadSpec{ReadOnly: true}, canary)
+	assertThreadSearchBlocked(t, h, ThreadSpec{DisableThreadSearch: true}, canary)
+	assertDisabledThreadSearchPersistsAcrossResume(t, h, canary)
+}
+
+func assertThreadSearchAllowed(t *testing.T, h *harness, canary string) {
+	t.Helper()
+	before := h.model.count()
+	_, events := runSpecCalls(t, h, ThreadSpec{}, "search allowed",
+		call{id: "ts-ok", name: threadSearchToolName, args: `{"query":"` + canary + `"}`},
+	)
+	if !slices.Contains(requestToolNames(h.model.request(before)), threadSearchToolName) {
+		t.Fatal("normal thread missing thread_search tool")
+	}
+	got := completedOutputs(events)["ts-ok"]
+	if !got.OK || !strings.Contains(got.Output, canary) {
+		t.Fatalf("normal thread thread_search = %+v, want hit for %s", got, canary)
+	}
+}
+
+func assertThreadSearchBlocked(t *testing.T, h *harness, spec ThreadSpec, canary string) {
+	t.Helper()
+	before := h.model.count()
+	_, events := runSpecCalls(t, h, spec, "search blocked",
+		call{id: "ts-blocked", name: threadSearchToolName, args: `{"query":"` + canary + `"}`},
+	)
+	if slices.Contains(requestToolNames(h.model.request(before)), threadSearchToolName) {
+		t.Fatalf("spec %+v exposed thread_search tool", spec)
+	}
+	got := completedOutputs(events)["ts-blocked"]
+	if got.OK || !strings.Contains(got.Output, "not found") || strings.Contains(got.Output, canary) {
+		t.Fatalf("spec %+v thread_search output = %+v, want not found without canary", spec, got)
+	}
+}
+
+func assertDisabledThreadSearchPersistsAcrossResume(t *testing.T, h *harness, canary string) {
+	t.Helper()
+	thread := startSpecThread(t, h, ThreadSpec{DisableThreadSearch: true})
+	id := thread.ID()
+	closeThread(t, thread)
+	resumed := resumeOrFail(t, h.host, id)
+	defer closeThread(t, resumed)
+	if !resumed.created.DisableThreadSearch {
+		t.Fatalf("resumed thread lost DisableThreadSearch: %+v", resumed.created)
+	}
+	before := h.model.count()
+	h.model.push(
+		calls(call{id: "ts-resumed", name: threadSearchToolName, args: `{"query":"` + canary + `"}`}),
+		text("done"),
+	)
+	h.submit(resumed, "search after resume")
+	h.waitIdle(resumed)
+	if slices.Contains(requestToolNames(h.model.request(before)), threadSearchToolName) {
+		t.Fatal("resumed DisableThreadSearch thread exposed thread_search")
+	}
+	got := completedOutputs(h.events(id))["ts-resumed"]
+	if got.OK || !strings.Contains(got.Output, "not found") || strings.Contains(got.Output, canary) {
+		t.Fatalf("resumed thread_search output = %+v, want not found without canary", got)
 	}
 }

@@ -61,22 +61,27 @@ func (t *Thread) idleView(ctx context.Context) (view, error) {
 }
 
 func (t *Thread) beginUndo(ctx context.Context, reserve bool) (view, error) {
-	res, err := ask(ctx, t, func(a *actor) undoStart {
-		if a.closing {
-			return undoStart{err: ErrClosed}
-		}
-		if a.busy || a.undoing || a.state.Status == event.StatusTurnRunning || a.state.Status == event.StatusAwaitingApproval {
-			return undoStart{err: runningError(t.id)}
-		}
-		if reserve {
-			a.undoing = true
-		}
-		return undoStart{view: view{records: a.records, sizes: a.sizes, state: a.state}}
-	})
+	res, err := ask(ctx, t, func(a *actor) undoStart { return a.beginUndo(reserve) })
 	if err != nil {
 		return view{}, err
 	}
 	return res.view, res.err
+}
+
+func (a *actor) beginUndo(reserve bool) undoStart {
+	if a.closing {
+		return undoStart{err: ErrClosed}
+	}
+	if a.damage != nil {
+		return undoStart{err: fmt.Errorf("%w: %w", ErrDamaged, a.damage)}
+	}
+	if a.busy || a.undoing || a.state.Status == event.StatusTurnRunning || a.state.Status == event.StatusAwaitingApproval {
+		return undoStart{err: runningError(a.t.id)}
+	}
+	if reserve {
+		a.undoing = true
+	}
+	return undoStart{view: view{records: a.records, sizes: a.sizes, state: a.state}}
 }
 
 func (t *Thread) endUndo() {

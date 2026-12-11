@@ -12,6 +12,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 )
@@ -328,4 +329,36 @@ func TestUndoFilesPartialFailureRollsBackModifiedAndRemovedFiles(t *testing.T) {
 	assertDiskContent(t, filepath.Join(h.cwd, "a.txt"), "after-a\n")
 	assertDiskContent(t, filepath.Join(h.cwd, "b.txt"), "created-b\n")
 	assertDiskContent(t, filepath.Join(h.cwd, "c.txt"), "after-c\n")
+}
+
+func TestUndoFilesRefusesDamagedThreadWithValidEditPrefix(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, withApproval(config.ApprovalYolo))
+	h.write("a.txt", "before-a\n")
+	h.model.push(
+		calls(call{id: "p1", name: "patch", args: patchArgs("a.txt", [2]string{"before-a", "after-a"})}),
+		text("patched"),
+	)
+	thread := h.start()
+	h.submit(thread, "edit a")
+	h.waitIdle(thread)
+	id := thread.ID()
+	closeThread(t, thread)
+
+	if _, err := h.journal.Append(t.Context(), id, []byte(`{"type":"user.message"}`)); err != nil {
+		t.Fatalf("append undecodable event: %v", err)
+	}
+	resumed := resumeOrFail(t, h.host, id)
+	defer closeThread(t, resumed)
+
+	for _, dryRun := range []bool{true, false} {
+		_, err := resumed.UndoFiles(t.Context(), dryRun)
+		if !errors.Is(err, ErrDamaged) {
+			t.Fatalf("UndoFiles(dryRun=%v) err = %v, want ErrDamaged", dryRun, err)
+		}
+		if _, damaged := errors.AsType[*journal.DamageError](err); !damaged {
+			t.Fatalf("UndoFiles(dryRun=%v) err = %v, want wrapped *journal.DamageError", dryRun, err)
+		}
+	}
+	assertDiskContent(t, filepath.Join(h.cwd, "a.txt"), "after-a\n")
 }

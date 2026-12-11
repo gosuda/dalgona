@@ -114,3 +114,37 @@ func TestLoopGuardFailedPatchDoesNotReset(t *testing.T) {
 		t.Fatalf("failed patch reset the loop guard: %+v", fifth)
 	}
 }
+
+func TestLoopGuardAllowsRepeatedBackgroundExecPolls(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, withApproval(config.ApprovalYolo))
+	h.model.push(
+		calls(call{id: "start", name: "exec", args: `{"command":"sleep 30","background":true,"job_id":"poll-me","lease_ms":60000}`}),
+		calls(call{id: "p1", name: "exec", args: `{"action":"poll","job_id":"poll-me"}`}),
+		calls(call{id: "p2", name: "exec", args: `{"action":"poll","job_id":"poll-me"}`}),
+		calls(call{id: "p3", name: "exec", args: `{"action":"poll","job_id":"poll-me"}`}),
+		calls(call{id: "p4", name: "exec", args: `{"action":"poll","job_id":"poll-me"}`}),
+		calls(call{id: "p5", name: "exec", args: `{"action":"poll","job_id":"poll-me"}`}),
+		calls(call{id: "p6", name: "exec", args: `{"action":"poll","job_id":"poll-me"}`}),
+		calls(call{id: "stop", name: "exec", args: `{"action":"stop","job_id":"poll-me"}`}),
+		calls(call{id: "s1", name: "exec", args: `{"command":"echo same"}`}),
+		calls(call{id: "s2", name: "exec", args: `{"command":"echo same"}`}),
+		calls(call{id: "s3", name: "exec", args: `{"command":"echo same"}`}),
+		calls(call{id: "s4", name: "exec", args: `{"command":"echo same"}`}),
+		calls(call{id: "s5", name: "exec", args: `{"command":"echo same"}`}),
+		text("done"),
+	)
+	thread := h.start()
+	h.submit(thread, "poll bg then repeat exec")
+	h.waitIdle(thread)
+
+	outputs := completedOutputs(h.events(thread.ID()))
+	for _, id := range []string{"start", "p1", "p2", "p3", "p4", "p5", "p6", "stop", "s1", "s2", "s3", "s4"} {
+		if !outputs[id].OK {
+			t.Fatalf("%s failed: %+v", id, outputs[id])
+		}
+	}
+	if fifth := outputs["s5"]; fifth.OK || fifth.Output != loopGuardMessage {
+		t.Fatalf("fifth identical non-poll exec was not blocked: %+v", fifth)
+	}
+}

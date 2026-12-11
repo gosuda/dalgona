@@ -219,6 +219,7 @@ func (t *Thread) childSpec(ctx context.Context, req TaskRequest, current Setting
 	spec := ThreadSpec{
 		Cwd: t.created.Cwd, Model: current.Model, Approval: current.Approval,
 		Sandbox: current.Sandbox, Runner: cmp.Or(req.Runner, t.created.Runner), Parent: t.id,
+		DisableThreadSearch: t.created.DisableThreadSearch,
 	}
 	if req.Model == "" {
 		return spec, nil
