@@ -29,6 +29,7 @@ type (
 		Default   string
 		Slow      string
 		Smol      string
+		Advisor   string
 		Effort    string
 		Fallbacks []string
 		Roles     map[string]PresetRoleSpec
@@ -56,6 +57,7 @@ type (
 		Default   *string                  `toml:"default"`
 		Slow      *string                  `toml:"slow"`
 		Smol      *string                  `toml:"smol"`
+		Advisor   *string                  `toml:"advisor"`
 		Effort    *string                  `toml:"effort"`
 		Fallbacks []string                 `toml:"fallbacks"`
 		Roles     map[string]presetRoleDoc `toml:"roles"`
@@ -85,18 +87,57 @@ type (
 var (
 	presetNameRe    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
 	lspServerNameRe = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-	presetRoles     = []string{"default", "slow", "smol"}
+	presetRoles     = []string{"default", "slow", "smol", "advisor"}
 	builtinOrder    = []string{PresetBalanced, PresetDeep, PresetLight}
 )
 
 var providerRoleDefaults = map[string]model.Preset{
-	"zai":        {Default: "glm-5.3", Slow: "glm-5.4", Smol: "glm-5.3-flash"},
-	"xai":        {Default: "grok-4", Slow: "grok-4", Smol: "grok-4-fast"},
-	"muse-code":  {Default: "muse-code", Slow: "muse-code", Smol: "muse-code"},
-	"openrouter": {Default: "anthropic/claude-opus-5-5", Slow: "anthropic/claude-fable-5-1", Smol: "anthropic/claude-haiku-5-5"},
+	"zai":         {Default: "glm-5.3", Slow: "glm-5.4", Smol: "glm-5.3-flash"},
+	"xai":         {Default: "grok-4.6", Slow: "grok-4.7", Smol: "grok-4.20-0309-non-reasoning"},
+	"muse-code":   {Default: "muse-spark-1.3", Slow: "muse-wonder-1.0", Smol: "muse-ember-1.0"},
+	"devin":       {Default: "swe-1-6", Slow: "swe-1-6", Smol: "swe-1-6"},
+	"cursor":      {Default: "claude-opus-5-5", Slow: "claude-fable-5-1", Smol: "claude-haiku-5-5"},
+	"antigravity": {Default: "gemini-3.8-flash", Slow: "gemini-4-argon", Smol: "gemini-3.5-flash-lite"},
+	"copilot":     {Default: "gpt-6.1-sol", Slow: "gpt-6-astra-1m", Smol: "gpt-6-luna-1m"},
+	"openrouter":  {Default: "anthropic/claude-opus-5-5", Slow: "anthropic/claude-fable-5-1", Smol: "anthropic/claude-haiku-5-5"},
+	"deepseek":    {Default: "deepseek-v4-pro", Slow: "deepseek-v4-pro", Smol: "deepseek-v4-flash"},
+	"opencode-go": {Default: "kimi-k2.7-code", Slow: "kimi-k3.1-pro", Smol: "deepseek-v4-flash"},
+	"commandcode": {Default: "claude-sonnet-5", Slow: "claude-fable-5-1", Smol: "claude-haiku-5-5"},
+	"minimax":     {Default: "MiniMax-M4", Slow: "MiniMax-M4", Smol: "MiniMax-M3.1-Flash"},
+	"qwen":        {Default: "qwen3.7-plus", Slow: "qwen3.8-max", Smol: "qwen3.8-flash"},
+	"kimi":        {Default: "kimi-for-coding", Slow: "k3.1-pro", Smol: "k3"},
+	"moonshot":    {Default: "kimi-k2.7-code", Slow: "kimi-k3.1-pro", Smol: "kimi-k3"},
 }
 
-var providerPriority = []string{"anthropic", "openai", "chatgpt", "google", "zai", "xai", "muse-code", "openrouter"}
+var providerPriority = []string{
+	"anthropic",
+	"openai",
+	"chatgpt",
+	"google",
+	"xai",
+	"muse-code",
+	"devin",
+	"cursor",
+	"antigravity",
+	"copilot",
+	"zai",
+	"openrouter",
+	"deepseek",
+	"opencode-go",
+	"commandcode",
+	"minimax",
+	"qwen",
+	"kimi",
+	"moonshot",
+}
+
+func PresetRoles() []string {
+	return slices.Clone(presetRoles)
+}
+
+func ValidPresetRole(role string) bool {
+	return one(role, presetRoles...)
+}
 
 func BuiltinPresets(authenticatedProviders ...string) []PresetSpec {
 	ordered := orderPresetProviders(authenticatedProviders)
@@ -104,9 +145,9 @@ func BuiltinPresets(authenticatedProviders ...string) []PresetSpec {
 	primarySet := roleModelsFor(primary)
 	fallbacks := ordered[1:]
 	return []PresetSpec{
-		buildBuiltinPreset(PresetBalanced, primary, primarySet, fallbacks, presetProfile{defaultRole: "default", defaultEffort: "medium", slowRole: "slow", slowEffort: "high", smolRole: "smol", smolEffort: "low"}),
-		buildBuiltinPreset(PresetDeep, primary, primarySet, fallbacks, presetProfile{defaultRole: "slow", defaultEffort: "high", slowRole: "slow", slowEffort: "max", smolRole: "default", smolEffort: "medium"}),
-		buildBuiltinPreset(PresetLight, primary, primarySet, fallbacks, presetProfile{defaultRole: "smol", defaultEffort: "low", slowRole: "default", slowEffort: "medium", smolRole: "smol", smolEffort: "low"}),
+		buildBuiltinPreset(PresetBalanced, primary, primarySet, fallbacks, presetProfile{defaultRole: "default", defaultEffort: "medium", slowRole: "slow", slowEffort: "high", smolRole: "smol", smolEffort: "low", advisorRole: "slow", advisorEffort: "medium"}),
+		buildBuiltinPreset(PresetDeep, primary, primarySet, fallbacks, presetProfile{defaultRole: "slow", defaultEffort: "high", slowRole: "slow", slowEffort: "max", smolRole: "default", smolEffort: "medium", advisorRole: "slow", advisorEffort: "medium"}),
+		buildBuiltinPreset(PresetLight, primary, primarySet, fallbacks, presetProfile{defaultRole: "smol", defaultEffort: "low", slowRole: "default", slowEffort: "medium", smolRole: "smol", smolEffort: "low", advisorRole: "slow", advisorEffort: "medium"}),
 	}
 }
 
@@ -117,20 +158,25 @@ type presetProfile struct {
 	slowEffort    string
 	smolRole      string
 	smolEffort    string
+	advisorRole   string
+	advisorEffort string
 }
 
 func buildBuiltinPreset(name, primary string, primarySet model.Preset, altProviders []string, profile presetProfile) PresetSpec {
 	defModel := qualifyRoleModel(primary, selectRoleModel(primarySet, profile.defaultRole))
 	slowModel := qualifyRoleModel(primary, selectRoleModel(primarySet, profile.slowRole))
 	smolModel := qualifyRoleModel(primary, selectRoleModel(primarySet, profile.smolRole))
+	advisorModel := qualifyRoleModel(primary, selectRoleModel(primarySet, profile.advisorRole))
 	defFallbacks := collectRoleFallbacks(altProviders, profile.defaultRole, defModel)
 	slowFallbacks := collectRoleFallbacks(altProviders, profile.slowRole, slowModel)
 	smolFallbacks := collectRoleFallbacks(altProviders, profile.smolRole, smolModel)
+	advisorFallbacks := collectRoleFallbacks(altProviders, profile.advisorRole, advisorModel)
 	return PresetSpec{
 		Name:      name,
 		Default:   defModel,
 		Slow:      slowModel,
 		Smol:      smolModel,
+		Advisor:   advisorModel,
 		Effort:    profile.defaultEffort,
 		Fallbacks: defFallbacks,
 		Builtin:   true,
@@ -138,6 +184,7 @@ func buildBuiltinPreset(name, primary string, primarySet model.Preset, altProvid
 			"default": {Model: defModel, Effort: profile.defaultEffort, Fallbacks: defFallbacks},
 			"slow":    {Model: slowModel, Effort: profile.slowEffort, Fallbacks: slowFallbacks},
 			"smol":    {Model: smolModel, Effort: profile.smolEffort, Fallbacks: smolFallbacks},
+			"advisor": {Model: advisorModel, Effort: profile.advisorEffort, Fallbacks: advisorFallbacks},
 		},
 	}
 }
@@ -244,6 +291,65 @@ func (c Config) LookupPreset(name string, authenticatedProviders ...string) (Pre
 	return PresetSpec{}, false
 }
 
+func (p PresetSpec) ResolveRole(role string) (PresetRoleSpec, bool) {
+	if !ValidPresetRole(role) {
+		return PresetRoleSpec{}, false
+	}
+	if spec, ok := p.roleSpec(role); ok {
+		return spec, true
+	}
+	if role == "advisor" {
+		if slow, ok := p.roleSpec("slow"); ok {
+			slow.Effort = cmp.Or(slow.Effort, "medium")
+			return slow, true
+		}
+	}
+	return PresetRoleSpec{}, false
+}
+
+func (p PresetSpec) roleSpec(role string) (PresetRoleSpec, bool) {
+	if spec, ok := p.Roles[role]; ok && (spec.Model != "" || spec.Effort != "" || len(spec.Fallbacks) > 0) {
+		spec.Fallbacks = slices.Clone(spec.Fallbacks)
+		return spec, true
+	}
+	topModel := p.topRoleModel(role)
+	if topModel == "" {
+		return PresetRoleSpec{}, false
+	}
+	spec := PresetRoleSpec{Model: topModel}
+	if role == "default" {
+		spec.Effort = p.Effort
+		spec.Fallbacks = slices.Clone(p.Fallbacks)
+	}
+	return spec, true
+}
+
+func (p PresetSpec) topRoleModel(role string) string {
+	switch role {
+	case "default":
+		return p.Default
+	case "slow":
+		return p.Slow
+	case "smol":
+		return p.Smol
+	case "advisor":
+		return p.Advisor
+	default:
+		return ""
+	}
+}
+
+func (c Config) ResolvePresetRole(role string, authenticatedProviders ...string) (PresetRoleSpec, bool) {
+	if c.Preset == "" {
+		return PresetRoleSpec{}, false
+	}
+	spec, ok := c.LookupPreset(c.Preset, authenticatedProviders...)
+	if !ok {
+		return PresetRoleSpec{}, false
+	}
+	return spec.ResolveRole(role)
+}
+
 func canonicalBuiltinPreset(name string) (string, bool) {
 	for _, builtin := range builtinOrder {
 		if strings.EqualFold(name, builtin) {
@@ -255,7 +361,7 @@ func canonicalBuiltinPreset(name string) (string, bool) {
 
 func normalizePresetSpec(name string, spec PresetSpec) PresetSpec {
 	spec.Name = name
-	roles := make(map[string]PresetRoleSpec, 3)
+	roles := make(map[string]PresetRoleSpec, 4)
 	for roleName, roleSpec := range spec.Roles {
 		roleSpec.Fallbacks = slices.Clone(roleSpec.Fallbacks)
 		roles[roleName] = roleSpec
@@ -263,6 +369,7 @@ func normalizePresetSpec(name string, spec PresetSpec) PresetSpec {
 	spec.Default = syncRoleField(roles, "default", spec.Default, spec.Effort, spec.Fallbacks)
 	spec.Slow = syncRoleField(roles, "slow", spec.Slow, "", nil)
 	spec.Smol = syncRoleField(roles, "smol", spec.Smol, "", nil)
+	spec.Advisor = syncRoleField(roles, "advisor", spec.Advisor, "", nil)
 	spec.Fallbacks = slices.Clone(spec.Fallbacks)
 	spec.Roles = roles
 	return spec
@@ -294,6 +401,7 @@ func mergePresetDoc(existing PresetSpec, name string, entry presetDoc) PresetSpe
 	set(entry.Default, &spec.Default)
 	set(entry.Slow, &spec.Slow)
 	set(entry.Smol, &spec.Smol)
+	set(entry.Advisor, &spec.Advisor)
 	set(entry.Effort, &spec.Effort)
 	if entry.Fallbacks != nil {
 		spec.Fallbacks = slices.Clone(entry.Fallbacks)
@@ -377,6 +485,7 @@ func (c *Config) validatePresetEntry(name string, spec PresetSpec) []error {
 	errs = append(errs, c.validatePresetModelField(table, "default", spec.Default)...)
 	errs = append(errs, c.validatePresetModelField(table, "slow", spec.Slow)...)
 	errs = append(errs, c.validatePresetModelField(table, "smol", spec.Smol)...)
+	errs = append(errs, c.validatePresetModelField(table, "advisor", spec.Advisor)...)
 	if spec.Effort != "" && !one(spec.Effort, effortAllowset...) {
 		errs = append(errs, c.valueError(table+".effort", "["+table+"] effort must be one of "+strings.Join(effortAllowset, ", ")))
 	}
@@ -391,7 +500,7 @@ func (c *Config) validatePresetRoles(table string, roles map[string]PresetRoleSp
 	var errs []error
 	for _, roleName := range slices.Sorted(maps.Keys(roles)) {
 		if !one(roleName, presetRoles...) {
-			errs = append(errs, c.valueError(table+".roles."+roleName, "["+table+"] role must be one of default, slow, smol"))
+			errs = append(errs, c.valueError(table+".roles."+roleName, "["+table+"] role must be one of default, slow, smol, advisor"))
 			continue
 		}
 		role := roles[roleName]
