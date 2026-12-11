@@ -149,12 +149,7 @@ func (r UndoFilesResult) MarshalJSONTo(enc *jsontext.Encoder) error { return mar
 func (r UndoFilesResult) Encode(o *Writer) {
 	o.Open()
 	o.Str("turnId", r.TurnID)
-	o.Key("files")
-	o.OpenArray()
-	for _, entry := range r.Files {
-		entry.Encode(o)
-	}
-	o.CloseArray()
+	encodeSlice(o, "files", r.Files)
 	o.Close()
 }
 
@@ -219,18 +214,8 @@ func (r TopologyReadResult) Encode(o *Writer) {
 	o.Int("doneCount", int64(r.DoneCount))
 	o.Int("failedCount", int64(r.FailedCount))
 	o.Str("d2Source", r.D2Source)
-	o.Key("nodes")
-	o.OpenArray()
-	for _, node := range r.Nodes {
-		node.Encode(o)
-	}
-	o.CloseArray()
-	o.Key("edges")
-	o.OpenArray()
-	for _, edge := range r.Edges {
-		edge.Encode(o)
-	}
-	o.CloseArray()
+	encodeSlice(o, "nodes", r.Nodes)
+	encodeSlice(o, "edges", r.Edges)
 	o.Close()
 }
 
@@ -302,12 +287,7 @@ func (r LSPQueryResult) Encode(o *Writer) {
 	o.Bool("available", r.Available)
 	o.OptStr("hover", r.Hover)
 	if len(r.Locations) > 0 {
-		o.Key("locations")
-		o.OpenArray()
-		for _, loc := range r.Locations {
-			loc.Encode(o)
-		}
-		o.CloseArray()
+		encodeSlice(o, "locations", r.Locations)
 	}
 	encodeOptStrings(o, "diagnostics", r.Diagnostics)
 	o.Close()
@@ -326,13 +306,7 @@ func encodeOptInt(o *Writer, name string, value int64) {
 }
 
 func encodeOptStrings(o *Writer, name string, values []string) {
-	if len(values) == 0 {
-		return
+	if len(values) > 0 {
+		encodeStringArray(o, name, values)
 	}
-	o.Key(name)
-	o.OpenArray()
-	for _, value := range values {
-		o.Text(value)
-	}
-	o.CloseArray()
 }

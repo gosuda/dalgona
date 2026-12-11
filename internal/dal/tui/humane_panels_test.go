@@ -490,7 +490,7 @@ func TestHandoffGoalPromptSwitchesThread(t *testing.T) {
 	}
 	m := humaneModel(t, caller, "")
 	m, _ = submitSlash(t, m, "/handoff")
-	if m.info == nil || m.info.kind != infoHandoff || !m.info.typing() {
+	if m.info == nil || m.info.kind != infoHandoff || !m.infoTyping() {
 		t.Fatalf("expected interactive handoff goal prompt, got %#v", m.info)
 	}
 	m = typeText(t, m, "finish parser tests")

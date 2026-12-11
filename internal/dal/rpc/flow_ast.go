@@ -93,12 +93,7 @@ func (s ASTDiffSummary) Encode(o *Writer) {
 	o.Str("language", s.Language)
 	o.Int("changedLines", int64(s.ChangedLines))
 	o.Bool("collapseBody", s.CollapseBody)
-	o.Key("symbols")
-	o.OpenArray()
-	for _, sym := range s.Symbols {
-		sym.Encode(o)
-	}
-	o.CloseArray()
+	encodeSlice(o, "symbols", s.Symbols)
 	encodeStringArray(o, "importsAdded", s.ImportsAdded)
 	encodeStringArray(o, "importsRemoved", s.ImportsRemoved)
 	encodeStringArray(o, "callsChanged", s.CallsChanged)
@@ -126,8 +121,8 @@ func (p FlowQueryParams) Encode(o *Writer) {
 func (r FlowQueryResult) Encode(o *Writer) {
 	o.Open()
 	encodeStringArray(o, "symbols", r.Symbols)
-	encodeFlowCallers(o, "updated", r.Updated)
-	encodeFlowCallers(o, "untouched", r.Untouched)
+	encodeSlice(o, "updated", r.Updated)
+	encodeSlice(o, "untouched", r.Untouched)
 	o.Close()
 }
 
@@ -135,9 +130,7 @@ func (p SymbolSearchParams) Encode(o *Writer) {
 	o.Open()
 	o.OptStr("cwd", p.Cwd)
 	o.Str("query", p.Query)
-	if p.Limit != 0 {
-		o.Int("limit", int64(p.Limit))
-	}
+	encodeOptInt(o, "limit", int64(p.Limit))
 	o.Close()
 }
 
@@ -153,12 +146,7 @@ func (m SymbolMatch) Encode(o *Writer) {
 
 func (r SymbolSearchResult) Encode(o *Writer) {
 	o.Open()
-	o.Key("symbols")
-	o.OpenArray()
-	for _, sym := range r.Symbols {
-		sym.Encode(o)
-	}
-	o.CloseArray()
+	encodeSlice(o, "symbols", r.Symbols)
 	o.Close()
 }
 
@@ -171,11 +159,11 @@ func encodeStringArray(o *Writer, key string, items []string) {
 	o.CloseArray()
 }
 
-func encodeFlowCallers(o *Writer, key string, callers []FlowCaller) {
+func encodeSlice[T Encoder](o *Writer, key string, items []T) {
 	o.Key(key)
 	o.OpenArray()
-	for _, caller := range callers {
-		caller.Encode(o)
+	for _, item := range items {
+		item.Encode(o)
 	}
 	o.CloseArray()
 }

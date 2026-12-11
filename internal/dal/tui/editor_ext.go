@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,10 +26,7 @@ func (m *model) openExternalEditor() tea.Cmd {
 	if m.textMode() != inputPrompt {
 		return nil
 	}
-	raw := strings.TrimSpace(m.envValue("VISUAL"))
-	if raw == "" {
-		raw = strings.TrimSpace(m.envValue("EDITOR"))
-	}
+	raw := cmp.Or(strings.TrimSpace(m.envValue("VISUAL")), strings.TrimSpace(m.envValue("EDITOR")))
 	argv := parseEditorCommand(raw)
 	if len(argv) == 0 {
 		m.noticef("set $EDITOR or $VISUAL to edit drafts externally")
@@ -40,16 +39,10 @@ func (m *model) openExternalEditor() tea.Cmd {
 		return nil
 	}
 	path := tmp.Name()
-	content := m.input.composer.Expanded()
-	if _, err := tmp.WriteString(content); err != nil {
-		_ = tmp.Close()
+	_, writeErr := tmp.WriteString(m.input.composer.Expanded())
+	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		_ = os.Remove(path)
 		m.errorf("cannot write draft temp file: %v", err)
-		return nil
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(path)
-		m.errorf("cannot close draft temp file: %v", err)
 		return nil
 	}
 	cmd := exec.Command(argv[0], append(argv[1:], path)...)
@@ -157,9 +150,7 @@ func (m *model) saveWorkspaceDraft() {
 		_ = os.Remove(path)
 		return
 	}
-	if err := writeFileAtomic(path, []byte(text)); err != nil {
-		return
-	}
+	_ = writeFileAtomic(path, []byte(text))
 }
 
 func (m *model) clearWorkspaceDraft() {
@@ -190,7 +181,7 @@ func (m *model) restoreWorkspaceDraft() {
 	m.noticef("Restored workspace draft")
 }
 
-func writeFileAtomic(dst string, data []byte) error {
+func writeFileAtomic(dst string, data []byte) (retErr error) {
 	dir := filepath.Dir(dst)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
@@ -200,29 +191,21 @@ func writeFileAtomic(dst string, data []byte) error {
 		return err
 	}
 	tmpPath := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
+	defer func() {
+		if retErr != nil {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	_, writeErr := tmp.Write(data)
+	syncErr := tmp.Sync()
+	closeErr := tmp.Close()
+	if err := errors.Join(writeErr, syncErr, closeErr); err != nil {
 		return err
 	}
 	if err := os.Chmod(tmpPath, 0o600); err != nil {
-		_ = os.Remove(tmpPath)
 		return err
 	}
-	if err := os.Rename(tmpPath, dst); err != nil {
-		_ = os.Remove(tmpPath)
-		return err
-	}
-	return nil
+	return os.Rename(tmpPath, dst)
 }
 
 var approvalCycleOrder = []string{"ask", "auto", "yolo"}

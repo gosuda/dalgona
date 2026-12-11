@@ -169,7 +169,7 @@ func scanFlagValue(args []string, index *int, name string) (string, bool) {
 func withPresetTUI(home string, next app.TUIBackend) app.TUIBackend {
 	return func(ctx context.Context, opts app.TUIOptions) error {
 		if opts.Preset != "" && opts.Model == "" {
-			modelID, err := resolveInteractivePreset(home, opts.Cwd, opts.Preset)
+			modelID, err := app.ResolvePresetModel(config.ProductDal, home, opts.Cwd, opts.Preset)
 			if err != nil {
 				return err
 			}
@@ -177,29 +177,6 @@ func withPresetTUI(home string, next app.TUIBackend) app.TUIBackend {
 		}
 		return next(ctx, opts)
 	}
-}
-
-func resolveInteractivePreset(home, cwd, name string) (string, error) {
-	cfg, err := config.LoadWithHome(config.ProductDal, home, cwd, config.Flags{Preset: name})
-	if err != nil {
-		return "", err
-	}
-	var providers []string
-	if store, loadErr := auth.Load(home); loadErr == nil {
-		for _, entry := range store.Entries() {
-			providers = append(providers, entry.ID)
-		}
-		for _, id := range auth.Providers() {
-			if _, ok := store.EnvCredential(id, ""); ok && !slices.Contains(providers, id) {
-				providers = append(providers, id)
-			}
-		}
-	}
-	spec, ok := cfg.LookupPreset(name, providers...)
-	if !ok {
-		return "", fmt.Errorf("preset %q is not defined", name)
-	}
-	return spec.Default, nil
 }
 
 func (p *inProcess) dial(ctx context.Context) (io.ReadWriteCloser, error) {

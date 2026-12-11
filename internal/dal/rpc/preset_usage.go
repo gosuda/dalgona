@@ -90,14 +90,7 @@ func (s PresetRoleSpec) Encode(o *Writer) {
 	o.Open()
 	o.Str("model", s.Model)
 	o.OptStr("effort", s.Effort)
-	if len(s.Fallbacks) > 0 {
-		o.Key("fallbacks")
-		o.OpenArray()
-		for _, fb := range s.Fallbacks {
-			o.Text(fb)
-		}
-		o.CloseArray()
-	}
+	encodeOptStrings(o, "fallbacks", s.Fallbacks)
 	o.Close()
 }
 
@@ -130,12 +123,7 @@ func (p PresetListParams) Encode(o *Writer) {
 func (r PresetListResult) Encode(o *Writer) {
 	o.Open()
 	o.Str("active", r.Active)
-	o.Key("presets")
-	o.OpenArray()
-	for _, preset := range r.Presets {
-		preset.Encode(o)
-	}
-	o.CloseArray()
+	encodeSlice(o, "presets", r.Presets)
 	o.Close()
 }
 
@@ -173,9 +161,7 @@ func (m ModelSpendRow) Encode(o *Writer) {
 func (p UsageReadParams) Encode(o *Writer) {
 	o.Open()
 	o.OptStr("threadId", p.ThreadID)
-	if p.Refresh {
-		o.Bool("refresh", true)
-	}
+	encodeOptBool(o, "refresh", p.Refresh)
 	o.Close()
 }
 
@@ -184,17 +170,7 @@ func (r UsageReadResult) Encode(o *Writer) {
 	o.Int("reservePct", int64(r.ReservePct))
 	o.Str("totalCostUsd", r.TotalCostUSD)
 	o.Str("threadCostUsd", r.ThreadCostUSD)
-	o.Key("models")
-	o.OpenArray()
-	for _, row := range r.Models {
-		row.Encode(o)
-	}
-	o.CloseArray()
-	o.Key("quotas")
-	o.OpenArray()
-	for _, quota := range r.Quotas {
-		quota.Encode(o)
-	}
-	o.CloseArray()
+	encodeSlice(o, "models", r.Models)
+	encodeSlice(o, "quotas", r.Quotas)
 	o.Close()
 }

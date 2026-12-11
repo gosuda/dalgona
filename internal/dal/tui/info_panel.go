@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"fmt"
 	"slices"
 	"time"
 
@@ -22,19 +23,6 @@ const (
 	infoKeywords
 )
 
-type mcpEntry struct {
-	name          string
-	source        string
-	enabled       bool
-	editable      bool
-	healthy       bool
-	runtimeStatus string
-	authStatus    string
-	toolsCount    int
-	toolsError    string
-	latencyMs     int64
-}
-
 type infoPanel struct {
 	kind         infoKind
 	title        string
@@ -51,21 +39,16 @@ type infoPanel struct {
 	seq          int
 	btwQuestion  string
 	btwAnswer    string
-	btwModel     string
 	bugNote      string
 	bugResult    rpc.BugBundleResult
 	bugSubmitted bool
 	flowArg      string
 	topology     *rpc.TopologyReadResult
-	mcpItems     []mcpEntry
-}
-
-func (p *infoPanel) typing() bool {
-	return p != nil && p.inputActive && !p.loading
+	mcpItems     []mcpHealthRow
 }
 
 func (m *model) infoTyping() bool {
-	return m.info != nil && m.info.typing()
+	return m.info != nil && m.info.inputActive && !m.info.loading
 }
 
 func (m *model) openInfo(panel *infoPanel) {
@@ -136,7 +119,7 @@ func (m *model) infoKey(msg tea.KeyPressMsg) tea.Cmd {
 	if p == nil {
 		return nil
 	}
-	if p.typing() {
+	if m.infoTyping() {
 		return m.infoInputKey(msg)
 	}
 	key := msg.String()
@@ -185,26 +168,12 @@ func (m *model) infoScrollKey(key string) bool {
 	if p.cursor >= 0 {
 		return m.moveInfoCursor(key)
 	}
-	delta := infoScrollDelta(key)
+	delta := reviewKeyRows(key, helpPage)
 	if delta == 0 {
 		return false
 	}
 	p.scroll = m.screen.scrolled(m.infoView(), delta)
 	return true
-}
-
-func infoScrollDelta(key string) int {
-	switch key {
-	case "up", "k":
-		return -1
-	case "down", "j":
-		return 1
-	case "pgup":
-		return -helpPage
-	case "pgdown":
-		return helpPage
-	}
-	return 0
 }
 
 func (m *model) moveInfoCursor(key string) bool {
@@ -257,8 +226,26 @@ func (m *model) infoActionKey(key string) tea.Cmd {
 	return nil
 }
 
-func (m *model) infoCall(op, method string, params, result any, seq int) tea.Cmd {
-	return m.callSeq(seq, op, method, params, result)
+func (m *model) staleInfoReply(kind infoKind, seq int) bool {
+	return m.info == nil || m.info.kind != kind || (seq != 0 && seq != m.info.seq)
+}
+
+func decodeInfoReply[T any](m *model, kind infoKind, msg resultMsg, errPrefix, shapeLabel string) (*T, bool) {
+	if m.staleInfoReply(kind, msg.seq) {
+		return nil, false
+	}
+	m.info.loading = false
+	if msg.err != nil {
+		m.info.err = sanitizeText(fmt.Sprintf("%s: %v", errPrefix, msg.err))
+		return nil, false
+	}
+	result, ok := msg.value.(*T)
+	if !ok {
+		m.info.err = shapeLabel + " response has an unexpected shape"
+		return nil, false
+	}
+	m.info.err = ""
+	return result, true
 }
 
 func (m *model) nextInfoSeq() int {

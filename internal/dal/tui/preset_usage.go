@@ -102,7 +102,7 @@ func (m *model) usageCommand(argument string) tea.Cmd {
 		seq:     seq,
 	})
 	params := rpc.UsageReadParams{ThreadID: m.thread.id, Refresh: refresh}
-	return m.infoCall("usageRead", rpc.MethodUsageRead, params, new(rpc.UsageReadResult), seq)
+	return m.callSeq(seq, "usageRead", rpc.MethodUsageRead, params, new(rpc.UsageReadResult))
 }
 
 func (m *model) usageKey(key string) tea.Cmd {
@@ -113,20 +113,10 @@ func (m *model) usageKey(key string) tea.Cmd {
 }
 
 func (m *model) applyUsageRead(msg resultMsg) {
-	if m.info == nil || m.info.kind != infoUsage || (msg.seq != 0 && msg.seq != m.info.seq) {
-		return
-	}
-	m.info.loading = false
-	if msg.err != nil {
-		m.info.err = sanitizeText(fmt.Sprintf("Usage unavailable: %v", msg.err))
-		return
-	}
-	result, ok := msg.value.(*rpc.UsageReadResult)
+	result, ok := decodeInfoReply[rpc.UsageReadResult](m, infoUsage, msg, "Usage unavailable", "Usage")
 	if !ok {
-		m.info.err = "Usage response has an unexpected shape"
 		return
 	}
-	m.info.err = ""
 	m.info.body = m.renderUsageBody(result)
 	m.info.scroll = 0
 }
@@ -189,7 +179,7 @@ func (m *model) renderQuotaRow(q rpc.ProviderQuotaSnapshot) string {
 		}
 		return "  " + th.paint(roleText, label) + " " + th.paint(roleDim, detail)
 	}
-	pct := clampQuotaPct(q.UsedPct)
+	pct := min(100, max(0, q.UsedPct))
 	bar := quotaBar(pct)
 	tone := quotaRole(pct)
 	tail := fmt.Sprintf("%3.0f%%", pct)
@@ -208,10 +198,6 @@ func quotaUnavailable(q rpc.ProviderQuotaSnapshot) bool {
 		return true
 	}
 	return math.IsNaN(q.UsedPct) || math.IsInf(q.UsedPct, 0)
-}
-
-func clampQuotaPct(v float64) float64 {
-	return min(100, max(0, v))
 }
 
 func quotaBar(pct float64) string {
