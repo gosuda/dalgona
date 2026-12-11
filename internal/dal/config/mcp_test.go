@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -145,4 +147,46 @@ func TestLoad_mcpServerReplacedByLaterLayerKeepsNoStalePort(t *testing.T) {
 	requireConfigValue(t, cfg.MCPServers["a"].OAuthCallbackPort, 54871)
 	_, err = loadConfig(t, config.ProductDalgona, configBody, "[mcp_servers.a]\nurl = \"http://y.test/mcp\"\noauth = true\n", config.Flags{})
 	requireConfigError(t, err, "settings.toml:2: [mcp_servers.a] oauth needs an https url")
+}
+
+func TestLoadUserMCPServers_filtersDisabledLayeredOverride(t *testing.T) {
+	home := t.TempDir()
+	cwd := t.TempDir()
+	configBody := "[mcp_servers.docs]\nurl = \"https://lower.example.test/mcp\"\n\n[mcp_servers.keep]\nurl = \"https://keep.example.test/mcp\"\n"
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(configBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.WriteDisabledMCPServers(home, map[string]config.MCPServerSpec{
+		"docs": {URL: "https://upper.example.test/mcp"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	user, err := config.LoadUserMCPServers(home)
+	if err != nil {
+		t.Fatalf("LoadUserMCPServers: %v", err)
+	}
+	if _, exists := user.Servers["docs"]; exists {
+		t.Fatalf("disabled server docs survived in LoadUserMCPServers: %+v", user.Servers["docs"])
+	}
+	requireConfigValue(t, user.Servers["keep"].URL, "https://keep.example.test/mcp")
+
+	loaded, err := config.LoadWithHome(config.ProductDalgona, home, cwd, config.Flags{})
+	if err != nil {
+		t.Fatalf("LoadWithHome: %v", err)
+	}
+	if _, exists := loaded.MCPServers["docs"]; exists {
+		t.Fatalf("disabled server docs survived in LoadWithHome: %+v", loaded.MCPServers["docs"])
+	}
+	requireConfigValue(t, loaded.MCPServers["keep"].URL, "https://keep.example.test/mcp")
+
+	settingsBody := "[mcp_servers.docs]\nurl = \"https://readded.example.test/mcp\"\n"
+	if err = os.WriteFile(filepath.Join(home, "settings.toml"), []byte(settingsBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := config.LoadUserMCPServers(home)
+	if err != nil {
+		t.Fatalf("LoadUserMCPServers after settings override: %v", err)
+	}
+	requireConfigValue(t, reloaded.Servers["docs"].URL, "https://readded.example.test/mcp")
 }
