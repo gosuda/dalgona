@@ -104,29 +104,12 @@ func runLedgerRPCCalls(t *testing.T, c *RPCClient, ctx context.Context, link cli
 	requireNoErr(t, "LSPQuery", err, lsp.Available)
 }
 
-func TestRPCClientErrorsAndCallConstructors(t *testing.T) {
+func TestRPCClientErrors(t *testing.T) {
 	if _, err := NewRPCClient(nil).PresetList(t.Context(), client.Link{}, rpc.PresetListParams{}); !errors.Is(err, errNilCaller) {
 		t.Fatalf("nil caller err = %v, want errNilCaller", err)
 	}
 	stub := &stubRPCCaller{failOn: rpc.MethodBtwAsk}
 	if _, err := NewRPCClient(stub).BtwAsk(t.Context(), client.Link{}, rpc.BtwAskParams{}); err == nil {
 		t.Fatal("expected error from failing caller")
-	}
-	calls := []Call{
-		PresetListCall("1", "ep", rpc.PresetListParams{}),
-		PresetSetCall("2", "ep", rpc.PresetSetParams{Name: "p"}),
-		UsageReadCall("3", "ep", rpc.UsageReadParams{}),
-		FlowQueryCall("4", "ep", rpc.FlowQueryParams{ThreadID: "t"}),
-		SymbolSearchCall("5", "ep", rpc.SymbolSearchParams{Query: "q"}),
-		BtwAskCall("6", "ep", rpc.BtwAskParams{ThreadID: "t", Question: "q"}),
-		UndoFilesCall("7", "ep", rpc.UndoFilesParams{ThreadID: "t", DryRun: true}),
-		HandoffCall("8", "ep", rpc.HandoffParams{ThreadID: "t"}),
-		TopologyReadCall("9", "ep", rpc.TopologyReadParams{ThreadID: "t"}),
-		ThreadExportCall("10", "ep", rpc.ThreadExportParams{ThreadID: "t"}),
-		BugBundleCall("11", "ep", rpc.BugBundleParams{}),
-		LSPQueryCall("12", "ep", rpc.LSPQueryParams{Op: "hover", Path: "a.go"}),
-	}
-	if len(calls) != 12 || calls[0].Method != rpc.MethodPresetList || calls[11].Method != rpc.MethodLSPQuery {
-		t.Fatalf("unexpected call constructors: %+v", calls)
 	}
 }

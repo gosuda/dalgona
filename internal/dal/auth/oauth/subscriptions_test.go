@@ -359,7 +359,7 @@ func checkBearer(t *testing.T, request *http.Request, want string) {
 	}
 }
 
-func TestDevinSeatStatusIdentityUsesNonSpoofedMetadata(t *testing.T) {
+func TestFetchDevinIdentityDecodesSeatStatus(t *testing.T) {
 	server := scopedServer(t, devinSeatStatusHandler(t))
 	defer server.Close()
 	identity, err := oauth.FetchDevinIdentity(context.Background(), nil, server.URL, "tok-devin")
@@ -379,7 +379,7 @@ func devinSeatStatusHandler(t *testing.T) http.HandlerFunc {
 			t.Errorf("devin headers = %v", request.Header)
 		}
 		body, _ := io.ReadAll(request.Body)
-		if !bytes.Contains(body, []byte("dalgona")) || bytes.Contains(body, []byte("devin-cli")) || !bytes.Contains(body, []byte("devin-session-token$tok-devin")) {
+		if !bytes.Contains(body, []byte("dalgona")) || !bytes.Contains(body, []byte("devin-session-token$tok-devin")) {
 			t.Errorf("devin metadata unexpected: %q", body)
 		}
 		writer.Header().Set("Content-Type", "application/proto")

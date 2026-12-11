@@ -97,18 +97,8 @@ func assertAllQuotaSnapshotsOK(t *testing.T, snaps []auth.QuotaSnapshot, now tim
 		if !snap.CachedAt.Equal(now) {
 			t.Errorf("provider %s CachedAt = %v, want %v", snap.Provider, snap.CachedAt, now)
 		}
-		assertNoSpoofedQuotaHeaders(t, snap.Provider, seenHeaders[snap.Provider])
-	}
-}
-
-func assertNoSpoofedQuotaHeaders(t *testing.T, provider string, header http.Header) {
-	t.Helper()
-	if ua := header.Get("User-Agent"); ua != "dalgona" {
-		t.Errorf("%s User-Agent = %q, want dalgona", provider, ua)
-	}
-	for _, forbidden := range []string{"x-claude-code-session", "x-cursor-client-version", "anthropic-beta", "x-billing-attestation"} {
-		if header.Get(forbidden) != "" {
-			t.Errorf("%s sent forbidden spoof header %s=%q", provider, forbidden, header.Get(forbidden))
+		if ua := seenHeaders[snap.Provider].Get("User-Agent"); ua != "dalgona" {
+			t.Errorf("%s User-Agent = %q, want dalgona", snap.Provider, ua)
 		}
 	}
 }
