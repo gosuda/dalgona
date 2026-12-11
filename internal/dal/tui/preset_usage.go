@@ -158,10 +158,7 @@ func (m *model) renderSpendRow(row rpc.ModelSpendRow) string {
 	if row.Provider != "" && !strings.HasPrefix(name, row.Provider+"/") {
 		name = sanitizeText(row.Provider) + "/" + name
 	}
-	meta := fmt.Sprintf("$%s · %d in / %d out", formatUSD(row.CostUSD), row.InputTokens, row.OutputTokens)
-	if row.CachedTokens > 0 {
-		meta += fmt.Sprintf(" (%d cached)", row.CachedTokens)
-	}
+	meta := "$" + formatUSD(row.CostUSD)
 	return "  " + th.paint(roleText, name) + "  " + th.paint(roleDim, meta)
 }
 
@@ -203,7 +200,7 @@ func quotaUnavailable(q rpc.ProviderQuotaSnapshot) bool {
 func quotaBar(pct float64) string {
 	filled := int(math.Round(pct / 100 * quotaBarLen))
 	filled = min(quotaBarLen, max(0, filled))
-	return strings.Repeat("█", filled) + strings.Repeat("░", quotaBarLen-filled)
+	return strings.Repeat("▪", filled) + strings.Repeat("▫", quotaBarLen-filled)
 }
 
 func quotaRole(pct float64) role {

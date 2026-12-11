@@ -151,7 +151,7 @@ func (m *model) openNewConfirm() {
 func (m *model) openCompactConfirm() {
 	c := confirmation{kind: confirmCompact, title: "Compact the context?", action: "Enter compact · Esc cancel"}
 	if fraction, ok := contextFraction(m.thread.usage); ok {
-		c.lines = []string{fmt.Sprintf("ctx %d%% of %d tokens", int(math.Round(fraction*100)), m.thread.usage.ModelContextWindow)}
+		c.lines = []string{fmt.Sprintf("ctx %d%%", int(math.Round(fraction*100)))}
 	}
 	m.openConfirm(c)
 }

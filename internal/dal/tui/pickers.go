@@ -692,7 +692,7 @@ func (m *model) openAdvisorList(states []rpc.AdvisorState) {
 }
 
 func advisorDetail(state rpc.AdvisorState) string {
-	return fmt.Sprintf("%s · %d notes · %d in / %d out tokens", cmp.Or(sanitizeText(state.Model), "default model"), state.Notes, state.Usage.InputTokens, state.Usage.OutputTokens)
+	return fmt.Sprintf("%s · %d notes", cmp.Or(sanitizeText(state.Model), "default model"), state.Notes)
 }
 
 func (m *model) toggleAdvisor(item listItem) tea.Cmd {

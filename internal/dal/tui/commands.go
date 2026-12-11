@@ -689,8 +689,8 @@ func advisorStatusText(states []rpc.AdvisorState) string {
 	}
 	lines := make([]string, 0, len(states))
 	for _, state := range states {
-		lines = append(lines, fmt.Sprintf("advisor %s · %s · %s · %d notes · %d in / %d out tokens",
-			state.Name, state.Status, cmp.Or(state.Model, "default model"), state.Notes, state.Usage.InputTokens, state.Usage.OutputTokens))
+		lines = append(lines, fmt.Sprintf("advisor %s · %s · %s · %d notes",
+			state.Name, state.Status, cmp.Or(state.Model, "default model"), state.Notes))
 	}
 	return strings.Join(lines, "\n")
 }
