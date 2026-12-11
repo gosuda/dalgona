@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +28,8 @@ type Config struct {
 	Retry          model.RetryOptions
 	ContextWindows map[string]int
 	CacheDir       string
+	Residency      string
+	SessionID      string
 	Logger         *slog.Logger
 }
 
@@ -38,12 +41,17 @@ type Provider struct {
 	endpoint       string
 	plain          *http.Client
 	cacheDir       string
+	residency      string
+	sessionID      string
 	log            *slog.Logger
 	now            func() time.Time
 	mu             sync.Mutex
 	memory         *memoryCatalog
+	version        string
 	logged         map[identity]time.Time
 }
+
+var _ model.ImageSender = (*Provider)(nil)
 
 type staticModel struct {
 	id      string
@@ -59,14 +67,14 @@ var (
 )
 
 var staticModels = []staticModel{
-	{id: "gpt-6.1-sol", context: 272000, efforts: fullEfforts, images: true},
+	{id: "gpt-6.1-sol", context: 500000, efforts: fullEfforts, images: true},
 	{id: "gpt-6-astra", context: 272000, efforts: fullEfforts, images: true},
 	{id: "gpt-6-sol", context: 272000, efforts: fullEfforts, images: true},
 	{id: "gpt-6-luna", context: 272000, efforts: lunaEfforts, images: true},
-	{id: "gpt-5.6-sol", context: 272000, efforts: fullEfforts, images: true},
+	{id: "gpt-5.6-sol", context: 1000000, efforts: fullEfforts, images: true},
 	{id: "gpt-6.1-terra", context: 500000, efforts: fullEfforts, images: true},
-	{id: "gpt-5.6-terra", context: 272000, efforts: fullEfforts, images: true},
-	{id: "gpt-5.6-luna", context: 272000, efforts: lunaEfforts, images: true},
+	{id: "gpt-5.6-terra", context: 1000000, efforts: fullEfforts, images: true},
+	{id: "gpt-5.6-luna", context: 1000000, efforts: lunaEfforts, images: true},
 	{id: "gpt-5.5", context: 272000, efforts: legacyEffort, images: true},
 }
 
@@ -75,26 +83,34 @@ func New(cfg Config) *Provider {
 	plain := client
 	plain.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	baseURL := cmp.Or(cfg.BaseURL, DefaultBaseURL)
-	client.Transport = accountTransport{next: cmp.Or[http.RoundTripper](client.Transport, http.DefaultTransport), token: cfg.Token}
-	responses := openai.New(openai.Config{
-		BaseURL:        baseURL,
-		APIKey:         accessToken(cfg.Token),
-		Client:         &client,
-		Retry:          cfg.Retry,
-		ContextWindows: cfg.ContextWindows,
-	})
-	return &Provider{
-		responses:      responses,
+	provider := &Provider{
 		contextWindows: cfg.ContextWindows,
 		token:          cfg.Token,
 		baseURL:        baseURL,
 		endpoint:       canonicalEndpoint(baseURL),
 		plain:          &plain,
 		cacheDir:       cfg.CacheDir,
+		residency:      cfg.Residency,
+		sessionID:      cmp.Or(strings.TrimSpace(cfg.SessionID), newSessionID()),
 		log:            cmp.Or(cfg.Logger, slog.Default()),
 		now:            time.Now,
 		logged:         make(map[identity]time.Time),
 	}
+	client.Transport = accountTransport{
+		next:      cmp.Or[http.RoundTripper](client.Transport, http.DefaultTransport),
+		token:     cfg.Token,
+		residency: provider.residency,
+		sessionID: provider.sessionID,
+		version:   provider.currentVersion,
+	}
+	provider.responses = openai.New(openai.Config{
+		BaseURL:        baseURL,
+		APIKey:         accessToken(cfg.Token),
+		Client:         &client,
+		Retry:          cfg.Retry,
+		ContextWindows: cfg.ContextWindows,
+	})
+	return provider
 }
 
 func accessToken(token func(context.Context) (oauth.Token, error)) func(context.Context) (string, error) {
@@ -121,38 +137,11 @@ func loadToken(ctx context.Context, token func(context.Context) (oauth.Token, er
 	return value, nil
 }
 
+func (p *Provider) SendsImages() bool { return true }
+
 func (p *Provider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
 	if req.System == "" {
 		req.System = defaultInstructions
 	}
-	return p.responses.Stream(ctx, req)
-}
-
-type accountTransport struct {
-	next  http.RoundTripper
-	token func(context.Context) (oauth.Token, error)
-}
-
-func (t accountTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	token, err := loadToken(req.Context(), t.token)
-	if err != nil {
-		closeBody(req)
-		return nil, err
-	}
-	outbound := req.Clone(req.Context())
-	outbound.Header.Set("Authorization", "Bearer "+token.Access)
-	outbound.Header.Set("chatgpt-account-id", token.Account)
-	outbound.Header.Set("OpenAI-Beta", "responses=experimental")
-	outbound.Header.Set("originator", "codex_cli_rs")
-	response, err := t.next.RoundTrip(outbound)
-	if err != nil {
-		return nil, fmt.Errorf("chatgpt: round trip: %w", err)
-	}
-	return response, nil
-}
-
-func closeBody(req *http.Request) {
-	if req.Body != nil {
-		_ = req.Body.Close()
-	}
+	return p.responses.Stream(withRequestMeta(ctx, requestMeta{model: req.Model}), req)
 }

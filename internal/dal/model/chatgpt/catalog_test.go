@@ -98,8 +98,16 @@ func checkLiveRequestCounts(t *testing.T, npm, list seen) {
 	if list.hits != 1 || list.uri != "/backend-api/codex/models?client_version=0.153.0" {
 		t.Fatalf("model list saw %+v, want one request that carries the npm version", list)
 	}
+	checkLiveModelHeaders(t, list)
+}
+
+func checkLiveModelHeaders(t *testing.T, list seen) {
+	t.Helper()
 	if list.auth != "Bearer access-acct-A" || list.account != "acct-A" {
 		t.Fatalf("model list saw %+v, want the account headers", list)
+	}
+	if list.version != "0.153.0" || list.routing != "" || list.session == "" || list.requestID != list.session || list.hasResidency {
+		t.Fatalf("model list headers = %+v, want version 0.153.0, matching session headers, no routing or residency", list)
 	}
 }
 
@@ -174,10 +182,11 @@ func TestStaticFallbackKeepsDonorValues(t *testing.T) {
 		byID[item.ID] = item
 	}
 	full := []string{"low", "medium", "high", "xhigh", "max", "ultra"}
-	if !slices.Equal(byID["gpt-6.1-sol"].Efforts, full) {
-		t.Fatalf("sol = %+v", byID["gpt-6.1-sol"])
-	}
+	checkStaticRow(t, byID["gpt-6.1-sol"], full, 500000)
 	checkStaticRow(t, byID["gpt-6.1-terra"], full, 500000)
+	checkStaticRow(t, byID["gpt-5.6-sol"], full, 1000000)
+	checkStaticRow(t, byID["gpt-5.6-terra"], full, 1000000)
+	checkStaticRow(t, byID["gpt-5.6-luna"], full[:5], 1000000)
 	checkStaticRow(t, byID["gpt-6-luna"], full[:5], 64000)
 	checkStaticRow(t, byID["gpt-5.5"], full[:4], 272000)
 }
