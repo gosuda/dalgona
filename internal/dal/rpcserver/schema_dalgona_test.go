@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
@@ -20,6 +21,7 @@ var dalgonaNotifications = []string{
 	"dalgona/turn/effort",
 	"dalgona/sandbox/chosen",
 	"dalgona/auth/completed",
+	rpc.MethodTopologyUpdated,
 }
 
 var dalgonaExtensionMethods = []string{
@@ -28,6 +30,7 @@ var dalgonaExtensionMethods = []string{
 	"dalgona/mcp/reconnect",
 	"dalgona/plugin/commands",
 	"dalgona/plugin/run",
+	rpc.MethodRoleSet,
 }
 
 func dalgonaSchemaName(method, suffix string) string {

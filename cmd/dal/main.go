@@ -75,6 +75,8 @@ func runSubcommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 		return search.BuildMain(args[1:], stdout), true
 	case "failures":
 		return runFailures(ctx, config.ProductDal.Home(), args[1:], stdout, stderr), true
+	case "run":
+		return runRecipe(ctx, config.ProductDal.Home(), args[1:], stdout, stderr), true
 	case "--version":
 		fmt.Fprintf(stdout, "%s %s\n", binary, config.Version())
 		return 0, true
@@ -156,7 +158,7 @@ func scanHostFlags(args []string) config.Flags {
 }
 
 func isSubcommand(args []string) bool {
-	return len(args) == 0 || slices.Contains([]string{"login", "logout", "models", "export"}, args[0])
+	return len(args) == 0 || slices.Contains([]string{"login", "logout", "models", "export", "run"}, args[0])
 }
 
 func stopScanningFlags(arg string) bool {

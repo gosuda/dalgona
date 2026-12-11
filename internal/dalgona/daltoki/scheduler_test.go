@@ -336,3 +336,22 @@ func TestSchedulerForwardsUntrustedWorkspace(t *testing.T) {
 		t.Fatal("Scheduler did not propagate UntrustedWorkspace to NodeRun")
 	}
 }
+
+func TestSchedulerSerializesIndependentNodes(t *testing.T) {
+	nodes := newScriptedNodes()
+	var threads []string
+	value := orchestrate.Graph{Nodes: []orchestrate.Node{
+		{ID: "first", Prompt: "One."},
+		{ID: "second", Prompt: "Two."},
+	}}
+	result, err := NewScheduler(nodes).Run(context.Background(), graphRun(nodes, value, &threads))
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if strings.Join(nodes.order, ",") != "first,second" {
+		t.Fatalf("order = %v, want [first second]", nodes.order)
+	}
+	if result.Final != "out-second" || len(result.Outputs) != 2 {
+		t.Fatalf("result = %+v", result)
+	}
+}

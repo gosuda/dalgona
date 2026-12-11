@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -12,10 +13,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 func TestMain(m *testing.M) {
@@ -70,33 +73,6 @@ func startDaemon(t *testing.T, home string) {
 	t.Fatalf("daemon did not listen; logs:\n%s", logs.String())
 }
 
-func journalLines(t *testing.T, home string) []string {
-	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(home, "sessions", "*", "journal.jsonl"))
-	if err != nil || len(paths) != 1 {
-		t.Fatalf("journals = %v, %v", paths, err)
-	}
-	data, err := os.ReadFile(paths[0])
-	if err != nil {
-		t.Fatal(err)
-	}
-	return strings.Split(strings.TrimSpace(string(data)), "\n")
-}
-
-func countLines(lines []string, parts ...string) int {
-	count := 0
-	for _, line := range lines {
-		matched := true
-		for _, part := range parts {
-			matched = matched && strings.Contains(line, part)
-		}
-		if matched {
-			count++
-		}
-	}
-	return count
-}
-
 func shortDaemonHome(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "dalgona-home-*")
@@ -107,45 +83,67 @@ func shortDaemonHome(t *testing.T) string {
 	return dir
 }
 
-func TestRunWorkflowExecsTwiceThroughTheDaemon(t *testing.T) {
+func withTestRecipeWorker(t *testing.T, fn func(*agent.Thread) orchestrate.WorkerFunc) {
+	t.Helper()
+	prev := recipeNodeWorker
+	recipeNodeWorker = fn
+	t.Cleanup(func() { recipeNodeWorker = prev })
+}
+
+func TestRunRecipeCompilesAndRunsThroughDaemon(t *testing.T) {
 	home, work := shortDaemonHome(t), t.TempDir()
 	userHome := t.TempDir()
 	t.Setenv("HOME", userHome)
 	t.Setenv("USERPROFILE", userHome)
 	t.Setenv("DALGONA_HOME", home)
-	config := "model = \"openai/gpt-test\"\napproval = \"yolo\"\nsandbox = \"off\"\n"
-	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
+	cfg := "model = \"openai/gpt-test\"\napproval = \"yolo\"\nsandbox = \"off\"\n"
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	workflow := "a = ctx.tools.exec(command = \"echo one-%d\" % args[\"n\"])\n" +
-		"b = ctx.tools.exec(command = \"echo two\")\nprint(a)\nprint(b)\n{\"n\": args[\"n\"], \"label\": args[\"label\"]}\n"
-	if err := os.WriteFile(filepath.Join(work, "flow.star"), []byte(workflow), 0o600); err != nil {
+	recipe := `
+def build(spec):
+    return {
+        "recipe": "custom",
+        "nodes": [
+            {"id": "gather", "role": "explorer", "prompt": "goal=" + spec.get("goal", "") + " n=" + str(spec.get("n", 0))},
+            {"id": "synth", "role": "reviewer", "prompt": "label=" + spec.get("label", ""), "needs": ["gather"]},
+        ],
+    }
+`
+	if err := os.WriteFile(filepath.Join(work, "flow.star"), []byte(recipe), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	withTestRecipeWorker(t, func(_ *agent.Thread) orchestrate.WorkerFunc {
+		return func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			return orchestrate.WorkerOutput{Text: in.Node.ID + ":" + in.Prompt}, nil
+		}
+	})
 	t.Chdir(work)
 	startDaemon(t, home)
 
 	var out, errOut bytes.Buffer
-	code := run(t.Context(), []string{"run", "flow.star", "--arg", "n=2", "--arg", "label=plain text"}, stdio{in: strings.NewReader(""), out: &out, errOut: &errOut})
+	code := run(t.Context(), []string{"run", "flow.star", "ship", "feature", "--arg", "n=2", "--arg", "label=plain text"}, stdio{in: strings.NewReader(""), out: &out, errOut: &errOut})
 	if code != 0 {
-		t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, out.String(), errOut.String())
+		t.Fatalf("star exit = %d, stdout = %q, stderr = %q", code, out.String(), errOut.String())
 	}
-	if !strings.Contains(out.String(), "one-2") || !strings.Contains(out.String(), "two") ||
-		!strings.Contains(out.String(), `{"n":2,"label":"plain text"}`) {
-		t.Fatalf("stdout = %q", out.String())
+	if !strings.Contains(out.String(), "synth:") || !strings.Contains(out.String(), "label=plain text") || !strings.Contains(out.String(), "goal=ship feature n=2") {
+		t.Fatalf("star stdout = %q", out.String())
 	}
-	lines := journalLines(t, home)
-	if got := countLines(lines, `"type":"tool.started"`, `"tool":"exec"`); got != 2 {
-		t.Fatalf("exec starts = %d, journal:\n%s", got, strings.Join(lines, "\n"))
+
+	out.Reset()
+	errOut.Reset()
+	code = run(t.Context(), []string{"run", "boost", "audit", "cache"}, stdio{in: strings.NewReader(""), out: &out, errOut: &errOut})
+	if code != 0 {
+		t.Fatalf("boost exit = %d, stdout = %q, stderr = %q", code, out.String(), errOut.String())
 	}
-	if got := countLines(lines, `"type":"script.completed"`, `"ok":true`); got != 1 {
-		t.Fatalf("script.completed ok = %d, journal:\n%s", got, strings.Join(lines, "\n"))
+	if !strings.Contains(out.String(), "audit cache") {
+		t.Fatalf("boost stdout = %q", out.String())
 	}
 }
 
 func TestRunRejectsMalformedArguments(t *testing.T) {
 	t.Parallel()
-	for _, args := range [][]string{{}, {"--arg", "a=1"}, {"flow.star", "--arg"}, {"flow.star", "--arg", "novalue"}, {"flow.star", "extra"}} {
+	for _, args := range [][]string{{}, {"--arg", "a=1"}, {"flow.star", "--arg"}, {"flow.star", "--arg", "novalue"}, {"boost", "--unknown"}} {
 		var out, errOut bytes.Buffer
 		if code := runWorkflow(t.Context(), args, stdio{out: &out, errOut: &errOut}); code != 2 {
 			t.Fatalf("args %q: exit = %d, stderr = %q", args, code, errOut.String())
@@ -158,14 +156,13 @@ func TestWorkflowTopologyRecordedAndClearedThroughDaemon(t *testing.T) {
 	seen := map[string]bool{}
 	verifyDaemonWorkflowTopology(t, daemonWorkflowCase{
 		peer: peer, work: work, entry: "flow.star",
-		started: "started-ok", release: "release-ok",
-		body:     "{\"ok\": True}\n",
+		recipe:   "two-step",
 		wantCode: 0,
 	}, seen)
 	verifyDaemonWorkflowTopology(t, daemonWorkflowCase{
 		peer: peer, work: work, entry: "fail.star",
-		started: "started-fail", release: "release-fail",
-		body:     "fail(\"boom\")\n",
+		recipe:   "fail-step",
+		failNode: "synth",
 		wantCode: 1,
 	}, seen)
 }
@@ -174,9 +171,8 @@ type daemonWorkflowCase struct {
 	peer     *rpc.Conn
 	work     string
 	entry    string
-	started  string
-	release  string
-	body     string
+	recipe   string
+	failNode string
 	wantCode int
 }
 
@@ -215,49 +211,89 @@ func setupWorkflowTopologyDaemon(t *testing.T) (string, *rpc.Conn) {
 
 func verifyDaemonWorkflowTopology(t *testing.T, tc daemonWorkflowCase, seen map[string]bool) {
 	t.Helper()
-	script := "ctx.tools.exec(command = \"printf ok > " + tc.started + " && while [ ! -f " + tc.release + " ]; do sleep 0.02; done\")\n" + tc.body
-	if err := os.WriteFile(filepath.Join(tc.work, tc.entry), []byte(script), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	releasePath := filepath.Join(tc.work, tc.release)
-	done := make(chan workflowRunResult, 1)
-	go func() {
-		var out, errOut bytes.Buffer
-		code := run(t.Context(), []string{"run", tc.entry}, stdio{in: strings.NewReader(""), out: &out, errOut: &errOut})
-		done <- workflowRunResult{code: code, out: out.String(), errOut: errOut.String()}
-	}()
-	defer func() { _ = os.WriteFile(releasePath, []byte("go"), 0o600) }()
+	writeTwoStepRecipe(t, filepath.Join(tc.work, tc.entry), tc.recipe)
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	withTestRecipeWorker(t, gatedRecipeWorker(started, release, tc.failNode))
+	done := launchDaemonRun(t, tc.entry)
+	defer closeOnce(release)
 
-	waitForWorkflowFile(t, filepath.Join(tc.work, tc.started), done)
+	waitForGatherStart(t, started, done)
 	threadID := nextDaemonThreadID(t, tc.peer, seen)
 	active := readDaemonTopology(t, tc.peer, threadID)
-	assertActiveWorkflowTopology(t, active, threadID, tc.entry)
+	assertActiveRecipeTopology(t, active, tc.recipe)
 
-	if err := os.WriteFile(releasePath, []byte("go"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	close(release)
 	res := <-done
 	if res.code != tc.wantCode {
 		t.Fatalf("%s exit = %d, want %d (stdout=%q stderr=%q)", tc.entry, res.code, tc.wantCode, res.out, res.errOut)
 	}
 	cleared := readDaemonTopology(t, tc.peer, threadID)
-	assertClearedWorkflowTopology(t, cleared, threadID, tc.entry)
+	assertClearedWorkflowTopology(t, cleared, threadID, tc.recipe)
 }
 
-func waitForWorkflowFile(t *testing.T, path string, done <-chan workflowRunResult) {
+func writeTwoStepRecipe(t *testing.T, path, recipe string) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(path); err == nil {
-			return
-		}
-		select {
-		case res := <-done:
-			t.Fatalf("workflow exited before creating %s: exit=%d stdout=%q stderr=%q", path, res.code, res.out, res.errOut)
-		case <-time.After(20 * time.Millisecond):
+	recipeSrc := `
+plan = {
+    "recipe": "` + recipe + `",
+    "nodes": [
+        {"id": "gather", "role": "explorer", "prompt": "step 1"},
+        {"id": "synth", "role": "reviewer", "prompt": "step 2", "needs": ["gather"]},
+    ],
+}
+`
+	if err := os.WriteFile(path, []byte(recipeSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func gatedRecipeWorker(started chan<- struct{}, release <-chan struct{}, failNode string) func(*agent.Thread) orchestrate.WorkerFunc {
+	return func(_ *agent.Thread) orchestrate.WorkerFunc {
+		return func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			if in.Node.ID == "gather" {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+				<-release
+			}
+			if failNode != "" && in.Node.ID == failNode {
+				return orchestrate.WorkerOutput{}, errors.New("boom")
+			}
+			return orchestrate.WorkerOutput{Text: "done:" + in.Node.ID}, nil
 		}
 	}
-	t.Fatalf("timed out waiting for %s", path)
+}
+
+func launchDaemonRun(t *testing.T, entry string) <-chan workflowRunResult {
+	t.Helper()
+	done := make(chan workflowRunResult, 1)
+	go func() {
+		var out, errOut bytes.Buffer
+		code := run(t.Context(), []string{"run", entry}, stdio{in: strings.NewReader(""), out: &out, errOut: &errOut})
+		done <- workflowRunResult{code: code, out: out.String(), errOut: errOut.String()}
+	}()
+	return done
+}
+
+func closeOnce(ch chan struct{}) {
+	select {
+	case <-ch:
+	default:
+		close(ch)
+	}
+}
+
+func waitForGatherStart(t *testing.T, started <-chan struct{}, done <-chan workflowRunResult) {
+	t.Helper()
+	select {
+	case <-started:
+	case res := <-done:
+		t.Fatalf("recipe exited early: exit=%d stdout=%q stderr=%q", res.code, res.out, res.errOut)
+	case <-time.After(10 * time.Second):
+		t.Fatal("timed out waiting for gather node to start")
+	}
 }
 
 func nextDaemonThreadID(t *testing.T, peer *rpc.Conn, seen map[string]bool) string {
@@ -285,33 +321,39 @@ func readDaemonTopology(t *testing.T, peer *rpc.Conn, threadID string) rpc.Topol
 	return topo
 }
 
-func assertActiveWorkflowTopology(t *testing.T, topo rpc.TopologyReadResult, threadID, entry string) {
+func assertActiveRecipeTopology(t *testing.T, topo rpc.TopologyReadResult, recipe string) {
 	t.Helper()
-	if topo.Recipe != entry || topo.ActiveCount != 1 {
-		t.Fatalf("active topology header = %+v, want recipe=%q activeCount=1", topo, entry)
+	if topo.Recipe != recipe || topo.ActiveCount != 2 {
+		t.Fatalf("active topology header = %+v, want recipe=%q activeCount=2", topo, recipe)
 	}
-	hasNode := slices.ContainsFunc(topo.Nodes, func(n rpc.TopologyNode) bool {
-		return n.ID == entry && n.Role == "workflow" && n.State == "running"
-	})
-	if !hasNode {
-		t.Fatalf("active topology missing workflow node %q: %+v", entry, topo.Nodes)
-	}
-	wantEdge := rpc.TopologyEdge{From: threadID, To: entry, Kind: "needs"}
+	assertTopologyNode(t, topo.Nodes, "gather", "explorer", "running")
+	assertTopologyNode(t, topo.Nodes, "synth", "reviewer", "pending")
+	wantEdge := rpc.TopologyEdge{From: "gather", To: "synth", Kind: "needs"}
 	if !slices.Contains(topo.Edges, wantEdge) {
 		t.Fatalf("active topology missing edge %+v: %+v", wantEdge, topo.Edges)
 	}
-	if !strings.Contains(topo.D2Source, threadID) || !strings.Contains(topo.D2Source, entry) {
-		t.Fatalf("active topology d2Source = %q, want %q and %q", topo.D2Source, threadID, entry)
+	if !strings.Contains(topo.D2Source, "gather") || !strings.Contains(topo.D2Source, "synth") {
+		t.Fatalf("active topology d2Source = %q, want gather and synth", topo.D2Source)
 	}
 }
 
-func assertClearedWorkflowTopology(t *testing.T, topo rpc.TopologyReadResult, threadID, entry string) {
+func assertTopologyNode(t *testing.T, nodes []rpc.TopologyNode, id, role, state string) {
+	t.Helper()
+	found := slices.ContainsFunc(nodes, func(n rpc.TopologyNode) bool {
+		return n.ID == id && n.Role == role && n.State == state
+	})
+	if !found {
+		t.Fatalf("active topology missing node %s(%s/%s): %+v", id, role, state, nodes)
+	}
+}
+
+func assertClearedWorkflowTopology(t *testing.T, topo rpc.TopologyReadResult, threadID, recipe string) {
 	t.Helper()
 	if topo.Recipe != "" || topo.ActiveCount != 0 {
-		t.Fatalf("cleared topology header = %+v, want empty recipe and activeCount=0", topo)
+		t.Fatalf("cleared topology header = %+v, want empty recipe and activeCount=0 (was %q)", topo, recipe)
 	}
-	if slices.ContainsFunc(topo.Nodes, func(n rpc.TopologyNode) bool { return n.ID == entry }) {
-		t.Fatalf("cleared topology still contains workflow node %q: %+v", entry, topo.Nodes)
+	if slices.ContainsFunc(topo.Nodes, func(n rpc.TopologyNode) bool { return n.ID == "gather" || n.ID == "synth" }) {
+		t.Fatalf("cleared topology still contains recipe nodes: %+v", topo.Nodes)
 	}
 	if len(topo.Nodes) != 1 || topo.Nodes[0].ID != threadID || len(topo.Edges) != 0 {
 		t.Fatalf("cleared topology = %+v, want root node %q only", topo, threadID)

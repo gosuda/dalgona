@@ -130,6 +130,8 @@ type ServeOptions struct {
 	Auth                *AuthService
 	Quotas              *auth.QuotaFetcher
 	TopologyHook        func(ctx context.Context, threadID string) (rpc.TopologyReadResult, bool, error)
+	RecipeRunHook       func(context.Context, rpc.RecipeRunParams) (rpc.RecipeRunResult, error)
+	TopologySubscribe   func(threadID string, fn func(rpc.TopologyUpdatedNotification)) func()
 	BugSubmit           func(ctx context.Context, req BugSubmitRequest) (string, error)
 	LSPQuery            func(ctx context.Context, params rpc.LSPQueryParams) (rpc.LSPQueryResult, error)
 	OnThreadStarted     func(ctx context.Context, thread *agent.Thread)
@@ -472,7 +474,11 @@ func replayRecords(tr *tracker, replay replayer, records []event.Seqd) snapshot 
 func (s *server) run(ctx context.Context, w *watch) {
 	defer s.forget(w)
 	defer w.closeProjection()
-	w.tracker.sink = liveSink{s: s, thread: w.thread.ID(), w: w}
+	sink := liveSink{s: s, thread: w.thread.ID(), w: w}
+	w.tracker.sink = sink
+	if unsub := s.subscribeTopology(ctx, w.thread.ID(), sink); unsub != nil {
+		defer unsub()
+	}
 	ch := w.channel()
 	for {
 		s.drain(ctx, w, ch)

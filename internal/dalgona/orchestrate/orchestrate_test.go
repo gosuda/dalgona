@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,8 +144,8 @@ func TestRunParallelWorktreesMergeDisjointGlobsAndObserveWaveOutputs(t *testing.
 		Recipe: "teamwork",
 		Goal:   "Parallel disjoint edits",
 		Slices: []orchestrate.SliceSpec{
-			{ID: "worker_code", Profile: "coder", Prompt: "Add pkg/feature.go", Writes: []string{"pkg/*.go"}},
-			{ID: "worker_docs", Profile: "writer", Prompt: "Add docs/guide.md", Writes: []string{"docs/**/*.md"}},
+			{ID: "worker_code", Role: "coder", Prompt: "Add pkg/feature.go", Writes: []string{"pkg/*.go"}},
+			{ID: "worker_docs", Role: "writer", Prompt: "Add docs/guide.md", Writes: []string{"docs/**/*.md"}},
 		},
 	})
 	if err != nil {
@@ -521,5 +522,133 @@ func assertRunSurfacesStagnation(t *testing.T) {
 	}
 	if _, err := orchestrate.Run(t.Context(), plan, failSpec); !errors.Is(err, orchestrate.ErrStagnation) {
 		t.Fatalf("second identical Run = %v, want ErrStagnation", err)
+	}
+}
+
+func trackMaxActive(active, maxActive *atomic.Int32) func() {
+	cur := active.Add(1)
+	for prev := maxActive.Load(); cur > prev && !maxActive.CompareAndSwap(prev, cur); prev = maxActive.Load() {
+	}
+	return func() { active.Add(-1) }
+}
+
+func TestRunSharedWorkspaceRunsSeriallyAndInvokesHooks(t *testing.T) {
+	t.Parallel()
+	sharedDir := t.TempDir()
+	plan, err := orchestrate.Compile(orchestrate.CompileInput{
+		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{
+			{ID: "first", Prompt: "write first", Writes: []string{"a.txt"}},
+			{ID: "second", Prompt: "write second", Writes: []string{"b.txt"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var active, maxActive atomic.Int32
+	var events []string
+	res, err := orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		RepoDir:         sharedDir,
+		SharedWorkspace: true,
+		BeforeNode: func(_ context.Context, node orchestrate.Node) error {
+			events = append(events, "before:"+node.ID)
+			return nil
+		},
+		Worker: func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			done := trackMaxActive(&active, &maxActive)
+			time.Sleep(15 * time.Millisecond)
+			done()
+			events = append(events, "worker:"+in.Node.ID)
+			if in.Workspace != sharedDir {
+				return orchestrate.WorkerOutput{}, errors.New("expected shared workspace path")
+			}
+			writeTestFile(t, in.Workspace, in.Node.ID+".txt", "ok")
+			return orchestrate.WorkerOutput{Text: "done-" + in.Node.ID}, nil
+		},
+		AfterNode: func(_ context.Context, node orchestrate.Node, out orchestrate.WorkerOutput, runErr error) error {
+			if runErr == nil {
+				events = append(events, "after:"+node.ID+":"+out.Text)
+			}
+			return runErr
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if maxActive.Load() != 1 {
+		t.Fatalf("maxActive = %d, want 1 in SharedWorkspace mode", maxActive.Load())
+	}
+	wantEvents := []string{
+		"before:first", "worker:first", "after:first:done-first",
+		"before:second", "worker:second", "after:second:done-second",
+	}
+	if !slices.Equal(events, wantEvents) {
+		t.Fatalf("events = %v, want %v", events, wantEvents)
+	}
+	if res.Outputs["first"] != "done-first" || res.Outputs["second"] != "done-second" {
+		t.Fatalf("outputs = %+v", res.Outputs)
+	}
+}
+
+func TestRunHooksAbortBeforeAndAfterWorker(t *testing.T) {
+	t.Parallel()
+	plan, err := orchestrate.Compile(orchestrate.CompileInput{
+		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "step", Prompt: "run"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeErr := errors.New("before failed")
+	called := false
+	_, err = orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		BeforeNode: func(context.Context, orchestrate.Node) error { return beforeErr },
+		Worker: func(context.Context, orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			called = true
+			return orchestrate.WorkerOutput{Text: "ok"}, nil
+		},
+	})
+	if !errors.Is(err, beforeErr) || called {
+		t.Fatalf("BeforeNode abort: err=%v called=%v", err, called)
+	}
+	afterErr := errors.New("after failed")
+	_, err = orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		Worker: func(context.Context, orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			return orchestrate.WorkerOutput{Text: "ok"}, nil
+		},
+		AfterNode: func(context.Context, orchestrate.Node, orchestrate.WorkerOutput, error) error {
+			return afterErr
+		},
+	})
+	if !errors.Is(err, afterErr) {
+		t.Fatalf("AfterNode abort: err=%v", err)
+	}
+}
+
+func TestRunDefaultParallelCapsAtFour(t *testing.T) {
+	t.Parallel()
+	nodes := make([]orchestrate.Node, 6)
+	for i := range nodes {
+		nodes[i] = orchestrate.Node{ID: string(rune('a' + i)), Prompt: "work"}
+	}
+	plan, err := orchestrate.Compile(orchestrate.CompileInput{Graph: &orchestrate.Graph{Nodes: nodes}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var active atomic.Int32
+	var maxActive atomic.Int32
+	_, err = orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		Worker: func(context.Context, orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			cur := active.Add(1)
+			for prev := maxActive.Load(); cur > prev && !maxActive.CompareAndSwap(prev, cur); prev = maxActive.Load() {
+			}
+			time.Sleep(25 * time.Millisecond)
+			active.Add(-1)
+			return orchestrate.WorkerOutput{Text: "ok"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if maxActive.Load() != 4 {
+		t.Fatalf("maxActive = %d, want defaultParallel=4", maxActive.Load())
 	}
 }

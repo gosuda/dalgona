@@ -74,6 +74,8 @@ A string anywhere inside an object or array location reports the field of that l
 |`dalgona/script/run`|`entry`, `source`, `cwd`, `args`|
 |`dalgona/daltoki/draft/edit`|`title`, `body`|
 |`dalgona/preset/set`|`name`|
+|`dalgona/role/set`|`model`|
+|`dalgona/recipe/run`|`target`, `prompt`, `cwd`, `args`|
 |`dalgona/symbol/search`|`cwd`, `query`|
 |`dalgona/btw/ask`|`question`|
 |`dalgona/thread/handoff`|`goal`|

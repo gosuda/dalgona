@@ -73,9 +73,6 @@ func TestOutputMatches(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := checkSchemaNode(jsontext.Value(tc.schema), 0); err != nil {
-				t.Fatalf("schema %s is outside the keyword subset: %v", tc.schema, err)
-			}
 			if got := OutputMatches(jsontext.Value(tc.schema), tc.output); got != tc.want {
 				t.Fatalf("OutputMatches(%s, %q) = %v, want %v", tc.schema, tc.output, got, tc.want)
 			}

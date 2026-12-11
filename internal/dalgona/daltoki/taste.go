@@ -135,7 +135,7 @@ func BuildFixGraph(brief, profile string) (orchestrate.CompiledPlan, error) {
 	graph := orchestrate.Graph{
 		Nodes: []orchestrate.Node{
 			{ID: "plan", Prompt: planInstruction + brief},
-			{ID: "fix", Needs: []string{"plan"}, Profile: profile, Prompt: fixInstruction + brief, Writes: []string{"."}},
+			{ID: "fix", Needs: []string{"plan"}, EditStyle: profile, Prompt: fixInstruction + brief, Writes: []string{"."}},
 			{ID: "taste-verify", Needs: []string{"fix"}, Prompt: tasteVerifyInstruction + brief, Schema: jsontext.Value(tasteVerifySchema)},
 		},
 	}

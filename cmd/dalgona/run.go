@@ -8,48 +8,110 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
-	corescript "github.com/gosuda/dalgona/internal/dal/script"
+	"github.com/gosuda/dalgona/internal/dal/scripthost"
 	"github.com/gosuda/dalgona/internal/dalgona/battery"
 	"github.com/gosuda/dalgona/internal/dalgona/daemon"
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
-const runUsage = "run <file.star> [--arg k=v ...]"
+const runUsage = "run <boost|teamwork|swarm|path.star> [prompt] [--arg k=v ...]"
 
 type scriptRun struct {
 	Entry  string         `json:"entry"`
-	Source string         `json:"source"`
+	Prompt string         `json:"prompt,omitzero"`
+	Source string         `json:"source,omitzero"`
 	Args   jsontext.Value `json:"args,omitzero"`
 	Cwd    string         `json:"cwd"`
 }
 
+type workflowInvocation struct {
+	entry  string
+	prompt string
+	args   jsontext.Value
+}
+
+var recipeNodeWorker = defaultRecipeNodeWorker
+
 func runWorkflow(ctx context.Context, args []string, std stdio) int {
-	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+	inv, err := parseWorkflowInvocation(args)
+	if err != nil {
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			fmt.Fprintf(std.errOut, "%s: %v\n", binary, err)
+		}
 		return usage(std, runUsage)
 	}
-	values, err := workflowArgs(args[1:])
+	source, err := loadWorkflowSource(inv.entry)
 	if err != nil {
-		fmt.Fprintf(std.errOut, "%s: %v\n", binary, err)
-		return usage(std, runUsage)
-	}
-	source, err := os.ReadFile(args[0])
-	if err != nil {
-		return fail(std, 1, fmt.Errorf("read workflow: %w", err))
+		return fail(std, 1, err)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fail(std, 1, fmt.Errorf("working directory: %w", err))
 	}
-	return callRemote(ctx, std, rpc.MethodScriptRun, scriptRun{Entry: args[0], Source: string(source), Args: values, Cwd: cwd})
+	req := scriptRun{
+		Entry:  inv.entry,
+		Prompt: inv.prompt,
+		Source: source,
+		Args:   inv.args,
+		Cwd:    cwd,
+	}
+	return callRemote(ctx, std, rpc.MethodScriptRun, req)
 }
 
-func workflowArgs(args []string) (jsontext.Value, error) {
-	if len(args) == 0 {
+func parseWorkflowInvocation(args []string) (workflowInvocation, error) {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		return workflowInvocation{}, errors.New("recipe or .star file is required")
+	}
+	var pairs []string
+	var promptParts []string
+	for i := 1; i < len(args); i++ {
+		if args[i] == "--arg" {
+			if i+1 == len(args) {
+				return workflowInvocation{}, errors.New("--arg requires k=v")
+			}
+			pairs = append(pairs, args[i+1])
+			i++
+			continue
+		}
+		if strings.HasPrefix(args[i], "-") {
+			return workflowInvocation{}, fmt.Errorf("unexpected argument %q", args[i])
+		}
+		promptParts = append(promptParts, args[i])
+	}
+	encoded, err := encodeWorkflowArgs(pairs)
+	if err != nil {
+		return workflowInvocation{}, err
+	}
+	return workflowInvocation{
+		entry:  args[0],
+		prompt: strings.Join(promptParts, " "),
+		args:   encoded,
+	}, nil
+}
+
+func loadWorkflowSource(entry string) (string, error) {
+	if slices.Contains(orchestrate.BuiltinRecipes(), entry) {
+		return "", nil
+	}
+	if !strings.HasSuffix(entry, ".star") {
+		return "", fmt.Errorf("unknown recipe %q: expected boost, teamwork, swarm, or a .star file", entry)
+	}
+	raw, err := os.ReadFile(entry)
+	if err != nil {
+		return "", fmt.Errorf("read workflow: %w", err)
+	}
+	return string(raw), nil
+}
+
+func encodeWorkflowArgs(pairs []string) (jsontext.Value, error) {
+	if len(pairs) == 0 {
 		return nil, nil
 	}
 	var out bytes.Buffer
@@ -57,11 +119,8 @@ func workflowArgs(args []string) (jsontext.Value, error) {
 	if err := encoder.WriteToken(jsontext.BeginObject); err != nil {
 		return nil, fmt.Errorf("encode workflow args: %w", err)
 	}
-	for i := 0; i < len(args); i += 2 {
-		if args[i] != "--arg" || i+1 == len(args) {
-			return nil, fmt.Errorf("unexpected argument %q", args[i])
-		}
-		if err := writeArg(encoder, args[i+1]); err != nil {
+	for _, pair := range pairs {
+		if err := writeArg(encoder, pair); err != nil {
 			return nil, err
 		}
 	}
@@ -90,59 +149,98 @@ func scriptExtension(host *agent.Host, d *battery.Daemon, native *daemon.Native)
 	return func(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
 		var run scriptRun
 		if err := json.Unmarshal(params, &run); err != nil || run.Entry == "" {
-			return nil, &rpc.RPCError{Code: -32602, Message: "invalid params: " + rpc.MethodScriptRun + " needs entry and source"}
+			return nil, &rpc.RPCError{Code: rpc.CodeInvalidParams, Message: "invalid params: " + rpc.MethodScriptRun + " needs entry"}
 		}
-		return runOnThread(ctx, host, d.Scripts, native, run)
+		return runOnThread(ctx, host, d, native, run)
 	}
 }
 
-func runOnThread(ctx context.Context, host *agent.Host, scripts orchestrate.Config, native *daemon.Native, run scriptRun) (_ jsontext.Value, err error) {
+func runOnThread(ctx context.Context, host *agent.Host, d *battery.Daemon, native *daemon.Native, run scriptRun) (_ jsontext.Value, err error) {
+	plan, err := compileScriptRun(run)
+	if err != nil {
+		return rpc.Marshal(rpc.CommandResult{ExitCode: 1, Output: err.Error() + "\n"})
+	}
 	thread, err := host.Start(ctx, agent.ThreadSpec{Cwd: run.Cwd})
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, thread.Close()) }()
+	var onSnapshot func(orchestrate.TopologySnapshot)
 	if native != nil {
-		native.RecordTopology(thread.ID(), workflowTopologySnapshot(thread.ID(), run.Entry))
+		native.RecordTopology(thread.ID(), plan.TopologySnapshot())
 		defer native.ClearTopology(thread.ID())
+		onSnapshot = func(snap orchestrate.TopologySnapshot) {
+			native.RecordTopology(thread.ID(), snap)
+		}
 	}
-	workflow := orchestrate.Workflow{ID: thread.ID(), Entry: run.Entry, Source: []byte(run.Source), Args: run.Args}
-	outcome, err := orchestrate.RunThreadWorkflow(ctx, thread, scripts, workflow)
-	if err != nil {
-		return nil, err
+	var postbox *orchestrate.Postbox
+	if d != nil {
+		postbox = d.Postbox()
 	}
-	code, output := outcomeText(outcome)
-	return rpc.Marshal(rpc.CommandResult{ExitCode: code, Output: output})
+	spec := orchestrate.RunSpec{
+		RepoDir:         run.Cwd,
+		SharedWorkspace: !isGitDir(run.Cwd),
+		Worker:          recipeNodeWorker(thread),
+		Postbox:         postbox,
+		OnSnapshot:      onSnapshot,
+	}
+	res, runErr := orchestrate.Run(ctx, plan, spec)
+	if runErr != nil {
+		return rpc.Marshal(rpc.CommandResult{ExitCode: 1, Output: runErr.Error() + "\n"})
+	}
+	return rpc.Marshal(rpc.CommandResult{ExitCode: 0, Output: formatRunOutput(res.Final)})
 }
 
-func workflowTopologySnapshot(threadID, entry string) orchestrate.TopologySnapshot {
-	snap := orchestrate.TopologySnapshot{
-		Recipe:      entry,
-		ActiveCount: 1,
-		Nodes: []orchestrate.TopologyNode{{
-			ID:    entry,
-			Label: entry,
-			Role:  "workflow",
-			State: "running",
-			Needs: []string{threadID},
-		}},
-		Edges: []orchestrate.TopologyEdge{{From: threadID, To: entry, Kind: "needs"}},
+func compileScriptRun(run scriptRun) (orchestrate.CompiledPlan, error) {
+	var extra map[string]any
+	if len(run.Args) > 0 {
+		if err := json.Unmarshal(run.Args, &extra); err != nil {
+			return orchestrate.CompiledPlan{}, fmt.Errorf("invalid workflow args: %w", err)
+		}
 	}
-	snap.D2Source = orchestrate.RenderTopologyD2(snap)
-	return snap
+	input := orchestrate.CompileInput{
+		Goal:      strings.TrimSpace(run.Prompt),
+		ExtraArgs: extra,
+	}
+	if slices.Contains(orchestrate.BuiltinRecipes(), run.Entry) && run.Source == "" {
+		input.Recipe = run.Entry
+		return orchestrate.Compile(input)
+	}
+	if run.Source == "" {
+		return orchestrate.CompiledPlan{}, fmt.Errorf("recipe %q requires source", run.Entry)
+	}
+	input.Recipe = strings.TrimSuffix(filepath.Base(run.Entry), ".star")
+	input.Source = []byte(run.Source)
+	return orchestrate.Compile(input)
 }
 
-func outcomeText(outcome corescript.Outcome) (int, string) {
-	var out strings.Builder
-	for _, line := range outcome.Prints.Lines {
-		out.WriteString(line)
-		out.WriteByte('\n')
+func defaultRecipeNodeWorker(thread *agent.Thread) orchestrate.WorkerFunc {
+	return func(ctx context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+		callID := thread.ID() + ":" + in.Node.ID
+		req := agent.TaskRequest{
+			Prompt:    in.Prompt,
+			Model:     in.Node.Role,
+			EditStyle: in.Node.EditStyle,
+		}
+		text, err := scripthost.SuperviseYield(ctx, thread, callID, req)
+		if err != nil {
+			return orchestrate.WorkerOutput{}, err
+		}
+		return orchestrate.WorkerOutput{Text: text}, nil
 	}
-	if outcome.Status != corescript.StatusCompleted {
-		fmt.Fprintf(&out, "workflow %s: %s (%s at %s)\n", outcome.Status, outcome.Error.Message, outcome.Error.Code, outcome.Error.Stage)
-		return 1, out.String()
+}
+
+func isGitDir(dir string) bool {
+	if dir == "" {
+		return false
 	}
-	out.Write(outcome.Value)
-	out.WriteByte('\n')
-	return 0, out.String()
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil
+}
+
+func formatRunOutput(text string) string {
+	if text == "" || strings.HasSuffix(text, "\n") {
+		return text
+	}
+	return text + "\n"
 }

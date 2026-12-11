@@ -194,7 +194,7 @@ func verifyTouchedClaims(wtDir string, node Node, touched []string) error {
 func checkNodeClaimSymlinks(workspace string, node Node) error {
 	root := ""
 	for _, claim := range node.Writes {
-		if claim == "." || hasGlobMeta(claim) {
+		if claim == "." || strings.ContainsAny(claim, "*?[") {
 			continue
 		}
 		if root == "" {

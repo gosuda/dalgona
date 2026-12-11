@@ -8,6 +8,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/auth"
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 	"github.com/gosuda/dalgona/internal/dalgona/battery"
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
@@ -31,6 +32,7 @@ type Native struct {
 	mcpConfig      *mcpConfigService
 	reporting      map[string]rpcserver.Extension
 	topology       *topologyTracker
+	recipes        *recipeRunner
 	lsp            *lspPool
 	quotasOnce     sync.Once
 	quotas         *auth.QuotaFetcher
@@ -42,7 +44,12 @@ func NewNative(opts NativeOptions) *Native {
 		batteries = &battery.Daemon{}
 	}
 	lsp := newLSPPool(defaultLSPIdleTTL, defaultMaxLSPSessions)
-	batteries.OnClose(lsp.close)
+	topology := newTopologyTracker()
+	recipes := newRecipeRunner(topology, batteries.Postbox, opts.Logger)
+	batteries.OnClose(func() error {
+		recipes.close()
+		return lsp.close()
+	})
 	return &Native{
 		home:           opts.Home,
 		homeOverridden: opts.HomeOverridden,
@@ -52,12 +59,16 @@ func NewNative(opts NativeOptions) *Native {
 		logins:         newAuthService(opts.Home, opts.LoopbackAuth, opts.HomeOverridden, opts.Logger),
 		mcpConfig:      newMCPConfigService(batteries),
 		reporting:      reportingOperations(batteries.ReloadReporter),
-		topology:       newTopologyTracker(),
+		topology:       topology,
+		recipes:        recipes,
 		lsp:            lsp,
 	}
 }
 
 func (n *Native) Close() error {
+	if n.recipes != nil {
+		n.recipes.close()
+	}
 	if n.lsp == nil {
 		return nil
 	}
@@ -74,6 +85,14 @@ func (n *Native) ClearTopology(threadID string) {
 
 func (n *Native) TopologySnapshot(threadID string) (orchestrate.TopologySnapshot, bool) {
 	return n.topology.lookup(threadID)
+}
+
+func (n *Native) SubscribeTopology(threadID string, fn func(rpc.TopologyUpdatedNotification)) func() {
+	return n.topology.Subscribe(threadID, fn)
+}
+
+func (n *Native) RecipeRunHook(host *agent.Host) func(context.Context, rpc.RecipeRunParams) (rpc.RecipeRunResult, error) {
+	return n.recipes.hook(host)
 }
 
 func (n *Native) quotaFetcher(host *agent.Host) *auth.QuotaFetcher {
@@ -120,6 +139,12 @@ func (n *Native) registerHooks(host *agent.Host, opts *rpcserver.ServeOptions) {
 	}
 	if opts.TopologyHook == nil {
 		opts.TopologyHook = n.topology.hook
+	}
+	if opts.TopologySubscribe == nil {
+		opts.TopologySubscribe = n.topology.Subscribe
+	}
+	if opts.RecipeRunHook == nil {
+		opts.RecipeRunHook = n.recipes.hook(host)
 	}
 	if opts.BugSubmit == nil {
 		opts.BugSubmit = bugBundleSubmitter(n.home, n.homeOverridden)

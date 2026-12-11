@@ -20,8 +20,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
-const needOutputLimit = 16384
-
 var (
 	errSchedulerClosed = errors.New("daltoki: graph scheduler is closed")
 	errJobBudget       = errors.New("daltoki: job budget exhausted")
@@ -132,82 +130,86 @@ func (s *Scheduler) Run(ctx context.Context, run GraphRun) (GraphResult, error) 
 		return result, err
 	}
 	defer s.end(run.JobID)
-	for _, node := range executionOrder(run.Graph.Nodes) {
-		if err := s.runNode(runCtx, host, run, node, &result); err != nil {
-			return result, err
-		}
+	runner := &graphRunner{
+		scheduler: s,
+		host:      host,
+		run:       run,
+		result:    &result,
+		before:    map[string]map[string]string{},
 	}
-	return result, nil
+	res, err := orchestrate.Run(runCtx, orchestrate.CompiledPlan{Recipe: "daltoki", Graph: run.Graph}, orchestrate.RunSpec{
+		RepoDir:         run.Workspace,
+		SharedWorkspace: true,
+		BeforeNode:      runner.beforeNode,
+		Worker:          runner.runNode,
+		AfterNode:       runner.afterNode,
+	})
+	if res.Outputs != nil {
+		result.Outputs = res.Outputs
+	}
+	result.Final = res.Final
+	return result, err
 }
 
-func executionOrder(nodes []orchestrate.Node) []orchestrate.Node {
-	done := make(map[string]bool, len(nodes))
-	order := make([]orchestrate.Node, 0, len(nodes))
-	for len(order) < len(nodes) {
-		for _, node := range nodes {
-			if done[node.ID] || !allDone(node.Needs, done) {
-				continue
-			}
-			done[node.ID] = true
-			order = append(order, node)
-			break
-		}
-	}
-	return order
+type graphRunner struct {
+	scheduler *Scheduler
+	host      *agent.Host
+	run       GraphRun
+	result    *GraphResult
+	before    map[string]map[string]string
 }
 
-func allDone(needs []string, done map[string]bool) bool {
-	for _, need := range needs {
-		if !done[need] {
-			return false
-		}
+func (g *graphRunner) remainingBudget() Usage {
+	return Usage{
+		Tokens:        g.run.Limit.Tokens - g.result.Usage.Tokens,
+		CostUSDMicros: g.run.Limit.CostUSDMicros - g.result.Usage.CostUSDMicros,
 	}
-	return true
 }
 
-func composePrompt(node orchestrate.Node, outputs map[string]string) string {
-	var prompt strings.Builder
-	prompt.WriteString(node.Prompt)
-	for _, need := range node.Needs {
-		prompt.WriteString("\n\nResult of " + need + ":\n")
-		prompt.WriteString(boundedText(outputs[need], needOutputLimit))
-	}
-	return prompt.String()
-}
-
-func (s *Scheduler) runNode(ctx context.Context, host *agent.Host, run GraphRun, node orchestrate.Node, result *GraphResult) error {
-	remaining := Usage{Tokens: run.Limit.Tokens - result.Usage.Tokens, CostUSDMicros: run.Limit.CostUSDMicros - result.Usage.CostUSDMicros}
+func (g *graphRunner) beforeNode(ctx context.Context, node orchestrate.Node) error {
+	remaining := g.remainingBudget()
 	if remaining.Tokens <= 0 || remaining.CostUSDMicros <= 0 {
 		return errJobBudget
 	}
-	if err := checkClaims(run.Workspace, node); err != nil {
+	if err := checkClaims(g.run.Workspace, node); err != nil {
 		return err
 	}
-	before, err := run.Changes(ctx, run.Workspace)
+	before, err := g.run.Changes(ctx, g.run.Workspace)
 	if err != nil {
 		return err
 	}
-	out, err := s.nodes.RunNode(ctx, host, NodeRun{
-		Node: node, Prompt: composePrompt(node, result.Outputs),
-		Workspace: run.Workspace, Model: run.Model, Remaining: remaining,
-		UntrustedWorkspace: run.UntrustedWorkspace,
-		Started:            func(ctx context.Context, thread string) error { return run.Thread(ctx, node.ID, thread) },
-	})
-	result.Usage = result.Usage.plus(out.Usage)
-	if err != nil {
-		return fmt.Errorf("daltoki: node %s: %w", node.ID, err)
-	}
-	if !result.Usage.within(run.Limit) {
-		return errJobBudget
-	}
-	if err := acceptNode(ctx, run, node, before, out.Text); err != nil {
-		return err
-	}
-	result.Outputs[node.ID], result.Final = out.Text, out.Text
+	g.before[node.ID] = before
 	return nil
 }
 
-func acceptNode(ctx context.Context, run GraphRun, node orchestrate.Node, before map[string]string, output string) error {
+func (g *graphRunner) runNode(ctx context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+	out, err := g.scheduler.nodes.RunNode(ctx, g.host, NodeRun{
+		Node:               in.Node,
+		Prompt:             in.Prompt,
+		Workspace:          in.Workspace,
+		Model:              g.run.Model,
+		Remaining:          g.remainingBudget(),
+		UntrustedWorkspace: g.run.UntrustedWorkspace,
+		Started:            func(ctx context.Context, thread string) error { return g.run.Thread(ctx, in.Node.ID, thread) },
+	})
+	g.result.Usage = g.result.Usage.plus(out.Usage)
+	if err != nil {
+		return orchestrate.WorkerOutput{}, err
+	}
+	return orchestrate.WorkerOutput{Text: out.Text}, nil
+}
+
+func (g *graphRunner) afterNode(ctx context.Context, node orchestrate.Node, out orchestrate.WorkerOutput, err error) error {
+	if err != nil {
+		return err
+	}
+	if !g.result.Usage.within(g.run.Limit) {
+		return errJobBudget
+	}
+	return acceptNode(ctx, g.run, node, g.before[node.ID])
+}
+
+func acceptNode(ctx context.Context, run GraphRun, node orchestrate.Node, before map[string]string) error {
 	after, err := run.Changes(ctx, run.Workspace)
 	if err != nil {
 		return err
@@ -219,13 +221,7 @@ func acceptNode(ctx context.Context, run GraphRun, node orchestrate.Node, before
 	if path, outside := outsideClaims(node.Writes, changed); outside {
 		return fmt.Errorf("graph: node %q wrote outside its claims at %q", node.ID, path)
 	}
-	if err := checkClaims(run.Workspace, node); err != nil {
-		return err
-	}
-	if len(node.Schema) > 0 && !orchestrate.OutputMatches(node.Schema, output) {
-		return fmt.Errorf("graph: node %q output does not match its schema", node.ID)
-	}
-	return nil
+	return checkClaims(run.Workspace, node)
 }
 
 func diffChangedPaths(before, after map[string]string) map[string]string {
@@ -293,7 +289,7 @@ func nodeThreadSpec(run NodeRun) agent.ThreadSpec {
 	return agent.ThreadSpec{
 		Cwd: run.Workspace, Model: run.Model, Approval: config.ApprovalAuto, Sandbox: config.SandboxWorkspaceWrite,
 		ReadOnly: len(run.Node.Writes) == 0, UntrustedWorkspace: run.UntrustedWorkspace || run.Node.ID == tasteReviewNodeID,
-		DisableThreadSearch: true, Profile: run.Node.Profile,
+		DisableThreadSearch: true, Profile: run.Node.EditStyle,
 	}
 }
 

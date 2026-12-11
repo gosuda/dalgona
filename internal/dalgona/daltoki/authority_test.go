@@ -13,7 +13,7 @@ func TestNodeThreadSpecSetsReadOnlyAndProfile(t *testing.T) {
 		t.Fatalf("plan spec = %+v", plan)
 	}
 	fix := nodeThreadSpec(NodeRun{
-		Node:      orchestrate.Node{ID: "fix", Profile: "hashline-light", Writes: []string{"."}},
+		Node:      orchestrate.Node{ID: "fix", EditStyle: "hashline-light", Writes: []string{"."}},
 		Workspace: "/work", Model: "model",
 	})
 	if fix.ReadOnly || !fix.DisableThreadSearch || fix.Profile != "hashline-light" {

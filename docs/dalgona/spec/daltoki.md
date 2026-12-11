@@ -107,3 +107,7 @@ The service persists `PollCursor` with `Since`, `BoundaryIDs`, `ETags`, `Labelle
 First enable starts at now, never at repository history. Manual runs cover old issues. Each pass handles at most 100 pages and persists continuation without advancing the old watermark. The service keeps at most 1000 LRU ETags and 10000 boundary ids. Boundary overflow MUST hold the cursor with `daltoki: polling boundary exceeds 10000 events`. A completed scan prunes boundary ids to entries the scan still observed and refreshes the scan start watermark. It persists each repository's open-issue numbers so a cached issues response keeps the scan target. Polling honors the largest `Retry-After`, `X-Poll-Interval`, and rate-limit reset delay each pass reports.
 
 The service MUST honor ETag and 304 responses and wait for the maximum of the configured interval, `X-Poll-Interval`, and the rate deadline. A failed or incomplete scan MUST never advance the watermark. A completed empty scan advances to its recorded start time. Current-state fetch failures admit no job. Label attribution failure authorizes no fix. Ignored events create dedup receipts only, with no reply, reaction, label, or model request.
+
+## Orchestration and write latch
+
+`daltoki` fix and review graphs MUST execute through `orchestrate.Run` on the shared `internal/dal/scripthost` runtime. Draft publication MUST check `WriteLatch` before any GitHub write and preserve waiting job state when latched. Head SHA compare-and-swap checks MUST prevent stale draft pushes.
