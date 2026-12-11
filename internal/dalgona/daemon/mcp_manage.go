@@ -4,12 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
-	"errors"
-	"io/fs"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,7 +19,6 @@ const (
 	methodMCPHealth    = "dalgona/mcp/health"
 	methodMCPToggle    = "dalgona/mcp/toggle"
 	methodMCPReconnect = "dalgona/mcp/reconnect"
-	mcpDisabledFile    = "mcp-disabled.json"
 )
 
 type (
@@ -71,10 +65,6 @@ type (
 		Reconnected     []string
 		RestartRequired []string
 		Servers         []mcpHealthRow
-	}
-	disabledMCPStore struct {
-		Version int                             `json:"version"`
-		Servers map[string]config.MCPServerSpec `json:"servers"`
 	}
 )
 
@@ -165,7 +155,7 @@ func (c mcpConfigCall) buildHealthRows(ctx context.Context, cwd string, inventor
 	for _, st := range c.host.MCPStatus(ctx, cwd) {
 		statusByName[st.Name] = st
 	}
-	disabled, err := readDisabledMCPServers(c.host.Config().Home)
+	disabled, err := config.ReadDisabledMCPServers(c.host.Config().Home)
 	if err != nil {
 		return nil, nativeFailure(rpc.ErrorUnavailable, "read disabled MCP servers: "+err.Error())
 	}
@@ -316,7 +306,7 @@ func (c mcpConfigCall) disableServer(ctx context.Context, cwd, name string) (jso
 	if err != nil {
 		return nil, err
 	}
-	disabled, err := readDisabledMCPServers(home)
+	disabled, err := config.ReadDisabledMCPServers(home)
 	if err != nil {
 		return nil, nativeFailure(rpc.ErrorUnavailable, "read disabled MCP servers: "+err.Error())
 	}
@@ -338,12 +328,12 @@ func (c mcpConfigCall) persistDisabledServer(home, name string, user config.User
 		return err
 	}
 	disabled[name] = user.Servers[name]
-	if err := writeDisabledMCPServers(home, disabled); err != nil {
+	if err := config.WriteDisabledMCPServers(home, disabled); err != nil {
 		return nativeFailure(rpc.ErrorUnavailable, "write disabled MCP servers: "+err.Error())
 	}
 	if _, err := config.WriteSettingsIf(home, user.SettingsVersion, config.SettingEdit{Key: mcpServersSettings + name}); err != nil {
 		delete(disabled, name)
-		_ = writeDisabledMCPServers(home, disabled)
+		_ = config.WriteDisabledMCPServers(home, disabled)
 		return invalidNative(err.Error())
 	}
 	_, _ = c.service.batteries.ReloadUserMCP()
@@ -360,7 +350,7 @@ func (c mcpConfigCall) enableServer(ctx context.Context, cwd, name string) (json
 		status := runtimeStatusOf(c.host.MCPStatus(ctx, cwd), name)
 		return rpc.Marshal(mcpToggleResult{Name: name, Enabled: true, Version: inventory.Version, RuntimeStatus: status})
 	}
-	disabled, err := readDisabledMCPServers(home)
+	disabled, err := config.ReadDisabledMCPServers(home)
 	if err != nil {
 		return nil, nativeFailure(rpc.ErrorUnavailable, "read disabled MCP servers: "+err.Error())
 	}
@@ -373,7 +363,7 @@ func (c mcpConfigCall) enableServer(ctx context.Context, cwd, name string) (json
 		return nil, invalidNative(err.Error())
 	}
 	delete(disabled, name)
-	_ = writeDisabledMCPServers(home, disabled)
+	_ = config.WriteDisabledMCPServers(home, disabled)
 	_, _ = c.service.batteries.ReloadUserMCP()
 	after, err := c.inventory(ctx, cwd)
 	if err != nil {
@@ -513,53 +503,4 @@ func mcpHTTPTableSpec(spec config.MCPServerSpec) map[string]any {
 		table["oauth_callback_port"] = int64(spec.OAuthCallbackPort)
 	}
 	return table
-}
-
-func readDisabledMCPServers(home string) (map[string]config.MCPServerSpec, error) {
-	raw, err := os.ReadFile(filepath.Join(home, mcpDisabledFile))
-	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]config.MCPServerSpec{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	var stored disabledMCPStore
-	if err = json.Unmarshal(raw, &stored); err != nil {
-		return nil, err
-	}
-	if stored.Servers == nil {
-		return map[string]config.MCPServerSpec{}, nil
-	}
-	return stored.Servers, nil
-}
-
-func writeDisabledMCPServers(home string, servers map[string]config.MCPServerSpec) error {
-	path := filepath.Join(home, mcpDisabledFile)
-	if len(servers) == 0 {
-		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		return nil
-	}
-	raw, err := json.Marshal(disabledMCPStore{Version: 1, Servers: servers})
-	if err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(home, ".mcp-disabled-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	_, writeErr := tmp.Write(raw)
-	chmodErr := tmp.Chmod(0o600)
-	closeErr := tmp.Close()
-	if err = errors.Join(writeErr, chmodErr, closeErr); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	if err = os.Rename(tmpName, path); err != nil {
-		_ = os.Remove(tmpName)
-		return err
-	}
-	return nil
 }

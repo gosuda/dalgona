@@ -402,6 +402,7 @@ func LoadWithHome(product Product, home, cwd string, flags Flags) (Config, error
 }
 
 func loadConfigLayers(cfg *Config, product Product) error {
+	var settingsDoc *fileDoc
 	for _, name := range []string{"config.toml", "settings.toml"} {
 		layer := readLayer(filepath.Join(cfg.Home, name))
 		if layer.err != nil {
@@ -410,17 +411,24 @@ func loadConfigLayers(cfg *Config, product Product) error {
 		if layer.doc == nil {
 			continue
 		}
-		if err := validateProductLayer(product, layer); err != nil {
+		if err := applyConfigLayer(cfg, product, layer); err != nil {
 			return err
 		}
-		if err := validateTrustedWorkspaces(layer); err != nil {
-			return err
-		}
-		if err := cfg.merge(layer); err != nil {
-			return err
+		if name == "settings.toml" {
+			settingsDoc = layer.doc
 		}
 	}
-	return nil
+	return filterDisabledMCPServers(cfg.Home, cfg.MCPServers, settingsMCPNames(settingsDoc))
+}
+
+func applyConfigLayer(cfg *Config, product Product, l layer) error {
+	if err := validateProductLayer(product, l); err != nil {
+		return err
+	}
+	if err := validateTrustedWorkspaces(l); err != nil {
+		return err
+	}
+	return cfg.merge(l)
 }
 
 func validateTrustedWorkspaces(l layer) error {
