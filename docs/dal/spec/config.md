@@ -36,7 +36,24 @@ Validation errors MUST include the file, line, server table, and invalid key.
 
 ## Core defaults
 
-The default approval mode is `auto`. The default sandbox is `workspace-write`. The default tool mode is `eval-first` for both products. `tool_mode = "normal"` restores the full tool list. `tool_mode = "eval-only"` limits model-visible tools to `ask`, `yield`, and `eval`. The default runner is `local`. The default reasoning level is `default`.
+The default approval mode is `auto`. The default `[sandbox]` table sets `mode = "workspace-write"`, `network = "allow"`, and `on_unavailable = "adaptive"`. The default tool mode is `eval-first` for both products. `tool_mode = "normal"` restores the full tool list. `tool_mode = "eval-only"` limits model-visible tools to `ask`, `yield`, and `eval`. The default runner is `local`. The default reasoning level is `default`.
+
+## Sandbox settings
+
+The `[sandbox]` table configures local harness confinement in both products.
+
+| Key | Values | Default | Meaning |
+|---|---|---|---|
+| `mode` | `read-only`, `workspace-write`, `off` | `workspace-write` | Local confinement mode |
+| `writable_roots` | list of paths | `[]` | Extra writable directories for `workspace-write` |
+| `network` | `allow`, `deny` | `allow` | Network access policy for confined commands |
+| `on_unavailable` | `adaptive`, `ask`, `prompt-each`, `allow`, `fail` | `adaptive` | Policy when local confinement is unavailable |
+
+Removed top-level keys `sandbox` and `sandbox_writable_roots` MUST fail closed with migration errors.
+In `config.toml` or `settings.toml`, a top-level `sandbox` scalar MUST fail with `<file>:<line>: top-level key "sandbox" was removed; move it to [sandbox] mode`.
+A top-level `sandbox_writable_roots` key MUST fail with `<file>:<line>: top-level key "sandbox_writable_roots" was removed; move it to [sandbox] writable_roots`.
+Interactive setting keys use `sandbox.mode`, `sandbox.writable_roots`, `sandbox.network`, and `sandbox.on_unavailable`.
+Writing legacy `sandbox` or `sandbox_writable_roots` via settings MUST fail with `top-level key "sandbox" was removed; use sandbox.mode` or `top-level key "sandbox_writable_roots" was removed; use sandbox.writable_roots`.
 
 When no layer sets `edit_style`, every model MUST use the edit style `anchor`.
 
@@ -113,10 +130,14 @@ The interactive settings MUST use the keys in the table below.
 | `status_hide` | `effort`, `approval`, `sandbox`, `folder`, `queue`, `cost`, `context`, `mark` | `[]` | `statusHide` |
 | `notifications` | `true`, `false` | `true` | `notifications` |
 | `edit_review.enabled` | `true`, `false` | `false` | `editReview` |
+| `sandbox.mode` | `read-only`, `workspace-write`, `off` | `workspace-write` | `sandbox.mode` |
+| `sandbox.writable_roots` | list of paths | `[]` | `sandbox.writable_roots` |
+| `sandbox.network` | `allow`, `deny` | `allow` | `sandbox.network` |
+| `sandbox.on_unavailable` | `adaptive`, `ask`, `prompt-each`, `allow`, `fail` | `adaptive` | `sandbox.on_unavailable` |
 
 The `auto` theme MUST follow the system and use `night` or `day`. The `auto-soft` theme MUST follow the system and use `soft-night` or `soft-day`. The `status_hide` key MUST NOT name `model`.
 
-`Host.WriteSettings` MUST apply each interactive setting to the running host at once. A rejected edit MUST leave the running settings and `settings.toml` unchanged. A saved `approval` or `sandbox` MUST NOT change a thread that is already running. Each thread keeps the values that its journal records.
+`Host.WriteSettings` MUST apply each interactive setting to the running host at once. A rejected edit MUST leave the running settings and `settings.toml` unchanged. A saved `approval` or `sandbox.mode` MUST NOT change a thread that is already running. Each thread keeps the values that its journal records.
 Live setting writes MUST apply the same product restrictions as file loading. `dal` MUST reject dalgona-only roots before persistence, including `edit_review.enabled`.
 
 When no layer sets `[approval_decider] threshold`, its value MUST be `0.9`.

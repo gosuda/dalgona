@@ -388,6 +388,7 @@ In the terminal, `auto` starts with `unicode`. When `KITTY_WINDOW_ID` is set, th
 |Approval|ask|`md-hand_back_right`|U+F0E47|?|U+003F|
 |Approval|auto|`md-robot_outline`|U+F167A|✓|U+2713|
 |Approval|yolo|`md-fire`|U+F0238|!|U+0021|
+|Sandbox|read-only|`md-lock_outline`|U+F0341|⊠|U+22A0|
 |Sandbox|workspace-write|`md-package_variant_closed`|U+F03D7|⊡|U+22A1|
 |Sandbox|off|`md-alert_outline`|U+F002A|⊘|U+2298|
 |Folder|any|`md-folder_outline`|U+F0256|▸|U+25B8|

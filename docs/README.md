@@ -98,6 +98,7 @@ Use one name for each thing in user-facing text and new specifications.
 - [Origin dialogue](origin-dialogue.md): distilled product charter dialogue behind the humane harness direction.
 - [TUI flow and block compaction research](../research/tui-flow-and-block-compaction.md): cited technical research on terminal repaint discipline, adaptive AST diffs, and algebraic block compaction.
 - [TUI flow and block architecture ideation](ideation/tui-flow-and-block-architecture.md): full 116-candidate ideation pool with 17 survivors and 99 rejections.
+- [Humane minimal adaptive cross-platform sandbox ideation](ideation/humane-minimal-adaptive-cross-platform-sandbox-for-dalgona.md): 32-candidate cross-platform sandbox ideation ledger with 21 survivors and 11 rejections.
 
 ## Decisions
 

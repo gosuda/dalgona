@@ -1041,7 +1041,7 @@ Terminal types are:
 | `TerminalAttachment` | `{attachmentId, workspaceId, writerLease?, acceptedInputSeq, acceptedResizeSeq, leaseExpiresAt}`. |
 | `TerminalCheckpoint` | `{checkpointId, version, engineVersion, nextOffset, resizeOrdinal, columns, rows, total, digest, expiresAt}`. |
 | `TerminalResize` | `{ordinal, offset, columns, rows}`. Ordinals increase across the terminal's lifetime, including writer replacement. |
-| `TerminalLaunch` | `{shell, sandbox:"workspace-write"|"off"}`. The shell and the sandbox mode that the execution target applied. |
+| `TerminalLaunch` | `{shell, sandbox:"read-only"|"workspace-write"|"off"}`. The shell and the sandbox mode that the execution target applied. |
 | `TerminalStatus` | `{state:"running"|"exited"|"closed", inputState:"ready"|"uncertain"|"closed", exitCode?, signal?, finalOffset?, finalResizeOrdinal?, outputTruncated?, outputExpiresAt?}`. |
 
 | Method | Parameters | Result |

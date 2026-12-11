@@ -316,6 +316,7 @@ The one-row band MUST apply the registered folder, queue, effort, and mark drop 
 The native client MUST compare the workspace column width with `statusCompactWidth`.
 The browser compares the viewport width.
 Model, context, approval, and sandbox MUST remain reachable.
+Sandbox MUST distinguish `read-only`, `workspace-write`, and `off` or fallback states using the registered glyphs in [DESIGN.md](../../../DESIGN.md).
 An icon MUST have a textual accessible name containing its current value.
 
 ## V09: Motion and formatting

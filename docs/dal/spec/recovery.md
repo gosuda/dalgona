@@ -77,7 +77,7 @@ After the calls are complete, recovery MUST continue the turn loop. The next mod
 
 A recovered turn MUST take its reasoning effort in this order: the `effort` field, a declared keyword `max`, the thread effort, then config `reasoning`. A stored effort of a top-level thread that the model's declared levels do not contain MUST be omitted from the request. The host MUST log `reasoning effort <x> is not supported by <model>; sent without effort`. A thread that is not top-level MUST follow the nearest-lower rule of [providers](providers.md).
 
-The model, approval, and sandbox of a turn step MUST come from the last `user.message` on the active path that sets each field. A field that no such message sets MUST come from `session.created`. A fork copies the active path, so the fork MUST keep these values. A turn step MUST rebuild the tool set when its model differs from the model of the current tool set. The rebuilt tool set makes the edit style follow the model.
+The model, approval, and sandbox of a turn step MUST come from the last `user.message` on the active path that sets each field. A field that no such message sets MUST come from `session.created`. Thread-scoped directory grants from `sandbox.root_granted` MUST fold over the full journal so they survive a restart. A fork copies the active path, so the fork MUST keep these values. A turn step MUST rebuild the tool set when its model differs from the model of the current tool set. The rebuilt tool set makes the edit style follow the model.
 
 Recovery MUST start at most one worker per thread. A second resume of a thread that is already open MUST return the open thread and MUST NOT start another recovery.
 

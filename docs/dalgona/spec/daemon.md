@@ -10,7 +10,7 @@ When the lock is held by another process, `Run` MUST return `another dalgona pro
 
 `Run` MUST accept a connection only when the peer uid equals its own uid. On Linux it MUST read the peer uid with `SO_PEERCRED`. On macOS and FreeBSD it MUST read the peer uid with `LOCAL_PEERCRED`. On other unix targets the peer check MUST fail closed and refuse the connection. On Windows it MUST enforce the protected home DACL and MUST NOT apply a peer uid check.
 
-On Linux `Run` MUST also refuse a peer with `no_new_privs` set, unless the daemon itself has `no_new_privs` set. It MUST read the peer mark from `/proc/<pid>/status` for the pid from `SO_PEERCRED`. When the kernel supports `SO_PEERPIDFD`, it MUST hold the peer with the pidfd and confirm after the read that the same process is still alive. If the kernel reports `ENOPROTOOPT`, it MUST use the pid alone. Any other pidfd error MUST refuse the peer. It MUST fail closed when the peer status is unreadable. `Ensure` MUST check only the peer uid when it dials. A client MUST NOT refuse a daemon for this mark. When the daemon itself has `no_new_privs` set, `Run` MUST log one warning at start that sandboxed commands can reach it, and it MUST still start. Before response data arrives, a client with `no_new_privs` MUST report a connection failure as a sandbox refusal. A clean EOF after response data MUST remain EOF and MUST NOT report a sandbox refusal.
+On Linux `Run` MUST refuse a peer that descends from a confined sandbox (`IsConfinedShimPID`). It MUST also refuse a peer with `no_new_privs` set unless the daemon itself has `no_new_privs` set. It MUST read the peer mark from `/proc/<pid>/status` for the pid from `SO_PEERCRED`. It MUST also walk `/proc/<pid>/stat` parent PIDs up to depth 64, rejecting cycles. When the kernel supports `SO_PEERPIDFD`, it MUST hold the peer with the pidfd and confirm liveness via `PidfdSendSignal`. If the kernel reports `ENOPROTOOPT`, it MUST use the pid alone. Any other pidfd error MUST refuse the peer. It MUST fail closed when the peer status or stat is unreadable. `Ensure` MUST check only the peer uid when it dials. A client MUST NOT refuse a daemon for this mark. When the daemon has `no_new_privs` set, `Run` MUST log one warning at start. It MUST still refuse peers descended from confined shims while allowing other `no_new_privs` peers. Before response data arrives, a client with `no_new_privs` MUST report a connection failure as a sandbox refusal. A clean EOF after response data MUST remain EOF and MUST NOT report a sandbox refusal.
 
 The peer check MUST NOT count as a boundary against the same uid: any unsandboxed same-uid process that reaches `<home>/dalgona.sock` can speak the RPC protocol. The runner keeps the home path out of sandboxed child environments (see [sandbox.md](../../dal/spec/sandbox.md)), but the default path stays guessable, so this hiding is best-effort only.
 
@@ -96,7 +96,7 @@ Service commands MUST be injectable in tests. Installation errors MUST be return
 ## Commands
 
 `dalgona` without a command, `-p`, `--resume`, `-c`, and `models` MUST reach the core only through a daemon connection from `Ensure`.
-The client MUST accept `-m <model>`, `--approval auto|ask|yolo`, `--sandbox workspace-write|off`, and `-C <directory>`.
+The client MUST accept `-m <model>`, `--approval auto|ask|yolo`, `--sandbox read-only|workspace-write|off`, and `-C <directory>`.
 `cmd/dalgona` MUST pass `--preset <name>` and `--worktree` flags through to the client CLI alongside machine selection flags.
 `--resume` and `-c` MUST exclude each other.
 
