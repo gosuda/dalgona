@@ -24,8 +24,8 @@ func seedCharterDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	files := map[string]string{
-		"SOUL.md":       "# Soul\nNo spoofing. No silent mid-stream switches. No repaint churn. No option sprawl.\n",
-		"INVARIANTS.md": "# Invariants\nZero spoofing. Pre-delta fallback only. No .github/workflows edits.\n",
+		"SOUL.md":       "# Soul\nNo silent mid-stream switches. No repaint churn. No option sprawl.\n",
+		"INVARIANTS.md": "# Invariants\nPre-delta fallback only. No .github/workflows edits.\n",
 		"TASTE.md":      "# Taste\nName the concrete user task before adding any slash command, panel, or package.\n",
 	}
 	for name, body := range files {
@@ -63,10 +63,17 @@ func TestIssueScopeGatekeeperVerdicts(t *testing.T) {
 			ref:     "TASTE.md",
 		},
 		{
-			name:    "out of scope spoofing",
-			title:   "Spoof client headers for provider",
-			body:    "Add option to forge client identity headers on OAuth requests.",
+			name:    "out of scope package boundary",
+			title:   "Import internal/dalgona in dal",
+			body:    "Import internal/dalgona inside internal/dal/tui to reuse daemon types.",
 			verdict: ScopeOutOfScope,
+			ref:     "INVARIANTS.md",
+		},
+		{
+			name:    "in scope provider headers",
+			title:   "Allow custom client headers without zero-spoofing rejection",
+			body:    "Allow explicit provider client header configuration for an upstream endpoint.",
+			verdict: ScopeInScope,
 			ref:     "SOUL.md",
 		},
 		{
@@ -119,7 +126,7 @@ func TestScopeGatekeeperTriageHoldsDraftWithoutSilentMutations(t *testing.T) {
 	gh, client := newFakeGitHub(t)
 	deps := fakeDeps(t, t.TempDir())
 	deps.Client = client
-	deps.Graphs = &fakeGraphs{output: `{"verdict":"out_of_scope","summary":"Conflicts with zero-spoofing invariant.","charterRefs":["SOUL.md","INVARIANTS.md"],"reasons":["spoofing is refused"]}`}
+	deps.Graphs = &fakeGraphs{output: `{"verdict":"out_of_scope","summary":"Conflicts with pre-delta fallback invariant.","charterRefs":["SOUL.md","INVARIANTS.md"],"reasons":["mid-stream switching is refused"]}`}
 	svc := newService(t, enabledConfig(), deps)
 	stop := startService(t, svc)
 	defer stop()
