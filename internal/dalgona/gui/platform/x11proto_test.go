@@ -19,12 +19,22 @@ import (
 	"time"
 )
 
+func requireTestBinary(t *testing.T, name, skipMessage string) string {
+	t.Helper()
+	path, err := exec.LookPath(name)
+	if err == nil {
+		return path
+	}
+	if os.Getenv("CI") == "true" {
+		t.Fatalf("%s is required in CI: %v", name, err)
+	}
+	t.Skip(skipMessage)
+	return ""
+}
+
 func startX11Server(t *testing.T, prepare func(number int) []string) string {
 	t.Helper()
-	xvfb, err := exec.LookPath("Xvfb")
-	if err != nil {
-		t.Skip("Xvfb is not installed; install Xvfb to run the X11 wire tests")
-	}
+	xvfb := requireTestBinary(t, "Xvfb", "Xvfb is not installed; install Xvfb to run the X11 wire tests")
 	first := 300 + rand.IntN(3000)
 	for number := first; number < first+40; number++ {
 		if _, err := os.Stat(fmt.Sprintf("/tmp/.X%d-lock", number)); err == nil {
@@ -118,10 +128,7 @@ func localXauthLine(t *testing.T, number int, name, cookie string) xauthLine {
 
 func writeXauthority(t *testing.T, path string, entries ...xauthLine) {
 	t.Helper()
-	xauth, err := exec.LookPath("xauth")
-	if err != nil {
-		t.Skip("xauth is not installed; install xauth to write the X authority fixtures")
-	}
+	xauth := requireTestBinary(t, "xauth", "xauth is not installed; install xauth to write the X authority fixtures")
 	var lines strings.Builder
 	for _, e := range entries {
 		fmt.Fprintf(&lines, "%04x %04x %x %04x %x %04x %x %04x %s\n", e.family, len(e.address), e.address, len(e.number), e.number, len(e.name), e.name, len(e.cookie)/2, e.cookie)

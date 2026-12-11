@@ -49,12 +49,9 @@ const (
 
 func startATSPITestBus(t *testing.T) (address string, stop func()) {
 	t.Helper()
-	daemon, err := exec.LookPath("dbus-daemon")
-	if err != nil {
-		t.Skip("dbus-daemon is not installed; the AT-SPI tests need a private accessibility bus")
-	}
+	daemon := requireTestBinary(t, "dbus-daemon", "dbus-daemon is not installed; the AT-SPI tests need a private accessibility bus")
 	config := filepath.Join(t.TempDir(), "bus.conf")
-	if err = os.WriteFile(config, []byte(atspiTestBusConfig), 0o600); err != nil {
+	if err := os.WriteFile(config, []byte(atspiTestBusConfig), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(daemon, "--config-file="+config, "--nofork", "--print-address")

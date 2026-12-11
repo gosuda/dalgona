@@ -195,6 +195,9 @@ func startTestSessionBus(t *testing.T) string {
 	t.Helper()
 	daemon, err := exec.LookPath("dbus-daemon")
 	if err != nil {
+		if os.Getenv("CI") == "true" {
+			t.Fatalf("dbus-daemon is required in CI: %v", err)
+		}
 		t.Skip("dbus-daemon is not installed")
 	}
 	cfg := filepath.Join(t.TempDir(), "bus.conf")
