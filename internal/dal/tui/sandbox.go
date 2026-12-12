@@ -21,15 +21,54 @@ func (m *model) sandboxCommand(argument string) tea.Cmd {
 		return nil
 	case "read-only", "workspace-write", "off":
 		m.thread.sandbox = arg
-		if m.thread.effectiveSandbox != nil {
-			m.thread.effectiveSandbox.Mode = arg
-		}
+		m.thread.sandboxMasked = false
 		m.noticef("sandbox set to %s for this thread", arg)
 		return nil
 	default:
 		m.errorf("unknown sandbox mode %q; use read-only, workspace-write, or off", arg)
 		return nil
 	}
+}
+
+func (m *model) adoptSandbox(requested, policy string, effective *rpc.EffectiveSandbox, fallback *rpc.SandboxFallback) {
+	m.thread.effectiveSandbox = effective
+	m.thread.sandboxFallback = fallback
+	mode := serverSandbox(policy, "")
+	if effective != nil && effective.Mode != "" {
+		mode = effective.Mode
+	}
+	confined := requested != "" && requested != "off"
+	m.thread.sandboxForcedOff = mode == "off" && confined && m.thread.approvalMode != "yolo"
+	if mode == "" || mode == "off" {
+		mode = requested
+	}
+	m.thread.sandbox = mode
+	m.thread.sandboxMasked = mode == ""
+}
+
+func (m *model) applySandboxStatus(value any) tea.Cmd {
+	response, ok := value.(*rpc.ThreadReadResponse)
+	if !ok {
+		return m.unexpectedResult("sandbox status")
+	}
+	if response.Thread.ID == m.thread.id && m.thread.sandboxMasked && response.EffectiveSandbox != nil {
+		m.thread.effectiveSandbox = response.EffectiveSandbox
+		m.thread.sandboxMasked = false
+	}
+	return nil
+}
+
+func (m *model) sandboxStatus() string {
+	if m.thread.approvalMode == "yolo" || m.thread.sandboxFallback != nil || m.thread.sandboxForcedOff {
+		return "off"
+	}
+	if caps := m.conn.sandboxCaps; caps != nil && !caps.Available {
+		return "off"
+	}
+	if m.thread.sandbox == "" && m.thread.effectiveSandbox != nil {
+		return m.thread.effectiveSandbox.Mode
+	}
+	return cmp.Or(m.thread.sandbox, "off")
 }
 
 func (m *model) applyCapabilities(msg resultMsg) {
@@ -52,7 +91,7 @@ func (m *model) commitSandboxInspect() {
 }
 
 func (m *model) sandboxInspectLines() []string {
-	mode := cmp.Or(m.thread.sandbox, "workspace-write")
+	mode := m.sandboxStatus()
 	network, writable, skipped := sandboxEffectiveDetails(m.thread.effectiveSandbox)
 	lines := []string{
 		sanitizeText("sandbox mode: " + mode),

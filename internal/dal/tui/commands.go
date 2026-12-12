@@ -51,8 +51,9 @@ func (m *model) call(op, method string, params, result any, text string) tea.Cmd
 	return m.callRPC(method, params, resultMsg{op: op, value: result, text: text})
 }
 
-func (m *model) callPrompt(op, method string, params, result any, prompt followup) tea.Cmd {
-	return m.callRPC(method, params, resultMsg{op: op, value: result, text: prompt.text, verbatim: prompt.verbatim})
+func (m *model) callTurnStart(op string, params rpc.TurnStartParams, prompt followup) tea.Cmd {
+	reply := resultMsg{op: op, value: new(rpc.TurnStartResponse), text: prompt.text, verbatim: prompt.verbatim, approval: approvalFromPolicy(params.ApprovalPolicy)}
+	return m.callRPC("turn/start", params, reply)
 }
 
 func (m *model) callState(op, method string, params, state any, text string) tea.Cmd {
@@ -169,7 +170,7 @@ func (m *model) newThread() tea.Cmd {
 	params := rpc.ThreadStartParams{
 		Model:          m.thread.modelName,
 		ApprovalPolicy: approvalPolicy(m.conn.opts.Approval),
-		Sandbox:        sandboxPolicy(m.thread.sandbox),
+		Sandbox:        sandboxPolicy(m.conn.opts.Sandbox),
 		Cwd:            m.conn.opts.Cwd,
 	}
 	return m.callSeq(m.resetPendingResume(""), "new", "thread/start", params, new(rpc.ThreadStartResponse))
@@ -200,14 +201,10 @@ func approvalFromPolicy(policy string) string {
 }
 
 func sandboxPolicy(mode string) string {
-	switch mode {
-	case "off":
+	if mode == "off" {
 		return "danger-full-access"
-	case "read-only":
-		return "read-only"
-	default:
-		return "workspace-write"
 	}
+	return mode
 }
 
 func (m *model) submitPrompt() tea.Cmd {
@@ -276,8 +273,7 @@ func (m *model) sendPrompt(text string, items []rpc.InputItem) tea.Cmd {
 	m.setState(stateRunning)
 	m.thread.turnStartedAt = m.now()
 	m.thread.turnSent = true
-	result := new(rpc.TurnStartResponse)
-	return m.call("send", "turn/start", params, result, text)
+	return m.callTurnStart("send", params, followup{text: text})
 }
 
 func (m *model) sendSteer(text string, items []rpc.InputItem) tea.Cmd {
@@ -438,8 +434,7 @@ func (m *model) startQueuedFollowup() tea.Cmd {
 	m.setState(stateRunning)
 	m.thread.turnStartedAt = m.now()
 	m.thread.turnSent = true
-	result := new(rpc.TurnStartResponse)
-	return m.callPrompt("followup", "turn/start", params, result, next)
+	return m.callTurnStart("followup", params, next)
 }
 
 func (m *model) interrupt() tea.Cmd {
@@ -507,7 +502,7 @@ func (m *model) applyPreludeResult(msg resultMsg) (tea.Cmd, bool) {
 
 func (m *model) stalePreludeThread(msg resultMsg) bool {
 	switch msg.op {
-	case "new", "fork", "latest":
+	case "new", "fork", "latest", "sandboxStatus":
 		return msg.seq != 0 && msg.seq != m.pendingState().seq
 	default:
 		return false
@@ -525,10 +520,10 @@ func (m *model) failPreludeInitialize(msg resultMsg) (tea.Cmd, bool) {
 
 func (m *model) applySuccessResult(msg resultMsg) tea.Cmd {
 	switch msg.op {
-	case "keywords", "models", "threads", "tree", "revertTree", "forkTree", "rewindTree", "resumed", "new", "fork":
+	case "keywords", "models", "threads", "tree", "revertTree", "forkTree", "rewindTree", "resumed", "new", "fork", "sandboxStatus":
 		return m.applyDataResult(msg)
 	case "send", "followup":
-		return m.applyTurnAccepted(msg.value)
+		return m.applyTurnAccepted(msg)
 	case "initialize":
 		return m.applyInitialize(msg.value)
 	case "latest":
@@ -634,6 +629,8 @@ func (m *model) applyDataResult(msg resultMsg) tea.Cmd {
 		return m.applyNewThread(msg.value)
 	case "fork":
 		return m.applyForked(msg.value)
+	case "sandboxStatus":
+		return m.applySandboxStatus(msg.value)
 	default:
 		return nil
 	}
@@ -812,6 +809,8 @@ func resultLabel(op string) string {
 	switch op {
 	case "tree", "revertTree", "rewindTree":
 		return "turn list"
+	case "sandboxStatus":
+		return "sandbox status"
 	}
 	return op
 }
@@ -885,12 +884,7 @@ func (m *model) adoptResumed(response *resumedThread) {
 	m.conn.threadOpen = true
 	m.thread.cwd = response.cwd
 	m.thread.approvalMode = approvalFromPolicy(response.approval)
-	m.thread.sandbox = serverSandbox(response.sandbox, m.thread.sandbox)
-	m.thread.effectiveSandbox = response.EffectiveSandbox
-	m.thread.sandboxFallback = response.sandboxFallback
-	if response.EffectiveSandbox != nil && response.EffectiveSandbox.Mode != "" {
-		m.thread.sandbox = response.EffectiveSandbox.Mode
-	}
+	m.adoptSandbox("", response.sandbox, response.EffectiveSandbox, response.sandboxFallback)
 	m.thread.effort = response.effort
 	m.thread.modelName = response.model
 	m.thread.title = threadTitle(response.Thread)
@@ -1008,12 +1002,7 @@ func (m *model) applyNewThread(value any) tea.Cmd {
 	m.thread.modelName = response.Model
 	m.thread.title = threadTitle(response.Thread)
 	m.noticeMoved(m.thread.title)
-	m.thread.sandbox = serverSandbox(response.Sandbox.Type, m.thread.sandbox)
-	m.thread.effectiveSandbox = response.EffectiveSandbox
-	m.thread.sandboxFallback = response.SandboxFallback
-	if response.EffectiveSandbox != nil && response.EffectiveSandbox.Mode != "" {
-		m.thread.sandbox = response.EffectiveSandbox.Mode
-	}
+	m.adoptSandbox(m.conn.opts.Sandbox, response.Sandbox.Type, response.EffectiveSandbox, response.SandboxFallback)
 	m.live.items = nil
 	m.live.byID = nil
 	m.setState(stateIdle)
@@ -1053,17 +1042,20 @@ func (m *model) applyForked(value any) tea.Cmd {
 	return m.resumeThread(response.Thread.ID)
 }
 
-func (m *model) applyTurnAccepted(value any) tea.Cmd {
-	response, ok := value.(*rpc.TurnStartResponse)
+func (m *model) applyTurnAccepted(msg resultMsg) tea.Cmd {
+	response, ok := msg.value.(*rpc.TurnStartResponse)
 	if !ok {
 		return m.unexpectedResult("accepted turn")
 	}
-	if m.turnEnded(response.Turn.ID) {
-		return nil
+	if !m.turnEnded(response.Turn.ID) {
+		m.trackTurn(m.thread.id, response.Turn.ID)
+		m.input.history.startTurn(response.Turn.ID)
+		m.setState(stateRunning)
 	}
-	m.trackTurn(m.thread.id, response.Turn.ID)
-	m.input.history.startTurn(response.Turn.ID)
-	m.setState(stateRunning)
+	if m.thread.sandboxMasked && msg.approval != "yolo" {
+		params := rpc.ThreadReadParams{ThreadID: m.thread.id}
+		return m.callSeq(m.pendingState().seq, "sandboxStatus", "thread/read", params, new(rpc.ThreadReadResponse))
+	}
 	return nil
 }
 

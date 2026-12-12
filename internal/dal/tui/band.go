@@ -154,7 +154,7 @@ func (m *model) effortText(icons iconSet) string {
 }
 
 func (m *model) sandboxText(icons iconSet) string {
-	glyph := icons.sandbox[m.thread.sandbox]
+	glyph := icons.sandbox[m.sandboxStatus()]
 	if glyph == "" {
 		return ""
 	}

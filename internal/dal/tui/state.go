@@ -124,6 +124,8 @@ type threadInfo struct {
 	modelName        string
 	approvalMode     string
 	sandbox          string
+	sandboxMasked    bool
+	sandboxForcedOff bool
 	effectiveSandbox *rpc.EffectiveSandbox
 	sandboxFallback  *rpc.SandboxFallback
 	turnStartedAt    time.Time
@@ -276,6 +278,7 @@ type resultMsg struct {
 	value    any
 	text     string
 	verbatim bool
+	approval string
 	seq      int
 	turnID   string
 	err      error
@@ -296,18 +299,14 @@ type shellResultMsg struct {
 }
 
 func newModel(client caller, opts Options, done <-chan struct{}) model {
-	approvalMode := opts.Approval
-	sandbox := cmp.Or(opts.Sandbox, "workspace-write")
-	if approvalMode == "yolo" {
-		sandbox = "off"
-	}
+	opts.Sandbox = cmp.Or(opts.Sandbox, "workspace-write")
 	return model{
 		conn:    connInfo{client: client, opts: opts, done: done, clock: time.Now, resumeSlot: make(chan struct{}, 1)},
 		input:   inputState{composer: newEditor()},
 		screen:  screenState{width: 80, focused: true, color: true, profile: colorprofile.ASCII, motion: true, spin: newSpinner(true), notifications: true},
 		out:     outState{markdown: make(map[mdKey]*glamour.TermRenderer), printed: make(map[string]struct{})},
 		live:    liveState{deltas: new(deltaDecoder)},
-		thread:  threadInfo{state: stateIdle, title: "new thread", modelName: opts.Model, approvalMode: approvalMode, sandbox: sandbox},
+		thread:  threadInfo{state: stateIdle, title: "new thread", modelName: opts.Model, approvalMode: opts.Approval, sandbox: opts.Sandbox},
 		pending: &pendingResume{},
 	}
 }

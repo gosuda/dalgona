@@ -189,10 +189,11 @@ func (m *model) legendIconValue(seg segment) (string, string) {
 }
 
 func (m *model) legendSandboxValue() string {
+	mode := m.sandboxStatus()
 	if detail := sandboxFallbackDetail(m.thread.sandboxFallback); detail != "" {
-		return m.thread.sandbox + " (fallback: " + detail + ")"
+		return mode + " (fallback: " + detail + ")"
 	}
-	return m.thread.sandbox
+	return mode
 }
 
 func legendNerdContext(text string) (string, string) {
