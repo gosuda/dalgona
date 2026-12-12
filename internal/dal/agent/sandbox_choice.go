@@ -27,6 +27,9 @@ type sandboxAsk struct {
 
 func (w *worker) gateSandbox(ctx context.Context, run gateRun) (verdict, bool) {
 	caps := w.t.SandboxCapabilities()
+	if v, denied := w.gateNetworkDeny(run.gc, caps); denied {
+		return v, true
+	}
 	if !w.sandboxApplies(run.gc, caps) {
 		return verdict{}, false
 	}
@@ -59,6 +62,17 @@ func (w *worker) gateSandboxAsk(ctx context.Context, run gateRun, cause string) 
 		return verdict{}, false
 	}
 	return w.askSandboxChoice(ctx, run.gc, run.requestID, cause)
+}
+
+func (w *worker) gateNetworkDeny(gc gateCall, caps runner.Capabilities) (verdict, bool) {
+	if gc.class != tool.ClassExec || gc.escalate || w.settings.Sandbox == config.SandboxOff ||
+		w.settings.Approval == config.ApprovalYolo || w.t.created.Runner != "local" {
+		return verdict{}, false
+	}
+	if err := checkNetworkEnforcement(true, w.settings.Sandbox, sandboxNetworkMode(w.t.host.Config().Sandbox), caps); err != nil {
+		return decline("sandbox", "declined: "+err.Error()), true
+	}
+	return verdict{}, false
 }
 
 func (w *worker) sandboxApplies(gc gateCall, caps runner.Capabilities) bool {

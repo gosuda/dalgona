@@ -22,6 +22,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
@@ -799,6 +800,11 @@ func (w *worker) run(ctx context.Context, p *prepared) (tool.Result, error) {
 	if p.class != tool.ClassExec {
 		return p.tool.Run(withWorker(ctx, w), p.toolCall(), env)
 	}
+	if !p.verdict.unsandboxed {
+		if err = w.t.checkSandboxAvailability(w.settings); err != nil {
+			return tool.Result{}, err
+		}
+	}
 	tee := w.t.teeOutput(env.Runner, p.processID(), p.call.ID)
 	env.Runner = tee
 	result, err := p.tool.Run(withWorker(ctx, w), p.toolCall(), env)
@@ -818,21 +824,37 @@ func (w *worker) run(ctx context.Context, p *prepared) (tool.Result, error) {
 	return result, err
 }
 
+func toolNeedsSandbox(class tool.Class, name string) bool {
+	return class == tool.ClassExec || name == "search" || name == "webfetch"
+}
+
+func (w *worker) baseEnv(sandbox runner.Sandbox) tool.Env {
+	return tool.Env{
+		Runner: w.t.runner, Cwd: w.t.created.Cwd, Home: w.t.host.Config().Home,
+		Sandbox: sandbox, Masker: w.t.host.masker(), Snapshots: w.t.snapshots,
+	}
+}
+
 func (w *worker) env(v verdict) (tool.Env, error) {
 	compiled, err := w.compileWorkerSandbox(v, nil)
 	if err != nil {
 		return tool.Env{}, err
 	}
-	return tool.Env{
-		Runner: w.t.runner, Cwd: w.t.created.Cwd, Home: w.t.host.Config().Home,
-		Sandbox: compiled.Sandbox(), Masker: w.t.host.masker(), Snapshots: w.t.snapshots,
-	}, nil
+	return w.baseEnv(compiled.Sandbox()), nil
 }
 
 func (w *worker) envFor(ctx context.Context, p *prepared) (tool.Env, error) {
-	env, err := w.env(p.verdict)
-	if err != nil {
-		return tool.Env{}, err
+	var (
+		env tool.Env
+		err error
+	)
+	if toolNeedsSandbox(p.class, p.call.Name) {
+		env, err = w.env(p.verdict)
+		if err != nil {
+			return tool.Env{}, err
+		}
+	} else {
+		env = w.baseEnv(runner.Sandbox{Mode: runner.SandboxOff})
 	}
 	if !p.evidence.Bounded() {
 		evidence, err := w.evidenceFor(ctx, p.call.ID)

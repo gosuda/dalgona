@@ -129,6 +129,9 @@ func (w *worker) runGateCommand(ctx context.Context, cmd string, extraRoots []st
 	gateCtx, cancel := context.WithTimeoutCause(ctx, gateTimeout, errGateTimeout)
 	defer cancel()
 	id := newID("gate-")
+	if err := w.t.checkSandboxAvailability(w.settings); err != nil {
+		return gateCommandResult{}, fmt.Errorf("gate command sandbox: %w", err)
+	}
 	compiled, err := w.compileWorkerSandbox(verdict{}, extraRoots)
 	if err != nil {
 		return gateCommandResult{}, fmt.Errorf("gate command sandbox: %w", err)

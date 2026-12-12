@@ -82,17 +82,22 @@ func (t *Thread) compilePolicyFor(settings Settings, state event.State, unsandbo
 	cfg := t.host.Config()
 	caps := t.SandboxCapabilities()
 	requested := requestedSandboxMode(settings, unsandboxed)
+	network := sandboxNetworkMode(cfg.Sandbox)
+	local := t.created.Runner == "local"
+	if err := checkNetworkEnforcement(local, requested, network, caps); err != nil {
+		return runner.CompiledPolicy{}, err
+	}
 	effective := effectiveRunnerMode(requested, state.SandboxChoice.Choice, caps)
 	roots := mergedExtraRoots(cfg.Sandbox.WritableRoots, state.SandboxRoots, extra)
 	return compileWithCapabilities(compileArgs{
 		requested: requested,
 		effective: effective,
-		network:   sandboxNetworkMode(cfg.Sandbox),
+		network:   network,
 		cwd:       t.created.Cwd,
 		home:      cfg.Home,
 		roots:     roots,
 		caps:      caps,
-		local:     t.created.Runner == "local",
+		local:     local,
 	})
 }
 
@@ -102,18 +107,33 @@ func (h *Host) compileHostSandbox(mode config.SandboxMode, cwd string, extra []s
 	if mode != config.SandboxOff && !caps.Available && sandboxUnavailablePolicy(cfg.Sandbox) == config.SandboxUnavailableFail {
 		return runner.CompiledPolicy{}, fmt.Errorf("%w: %s", ErrSandboxUnavailable, cmp.Or(caps.UnavailableCause, "host sandbox unavailable"))
 	}
+	network := sandboxNetworkMode(cfg.Sandbox)
+	if err := checkNetworkEnforcement(true, mode, network, caps); err != nil {
+		return runner.CompiledPolicy{}, err
+	}
 	effective := effectiveRunnerMode(mode, "", caps)
 	roots := mergedExtraRoots(cfg.Sandbox.WritableRoots, nil, extra)
 	return compileWithCapabilities(compileArgs{
 		requested: mode,
 		effective: effective,
-		network:   sandboxNetworkMode(cfg.Sandbox),
+		network:   network,
 		cwd:       cwd,
 		home:      cfg.Home,
 		roots:     roots,
 		caps:      caps,
 		local:     true,
 	})
+}
+
+func checkNetworkEnforcement(local bool, requested config.SandboxMode, network runner.NetworkMode, caps runner.Capabilities) error {
+	if !local || requested == config.SandboxOff || network != runner.NetworkDeny {
+		return nil
+	}
+	if caps.Available && caps.NetworkEnforcement != "" && caps.NetworkEnforcement != "none" {
+		return nil
+	}
+	cause := cmp.Or(caps.NetworkDetail, caps.UnavailableCause, "host backend cannot enforce network denial")
+	return fmt.Errorf("%w: network deny unsupported: %s", ErrSandboxUnavailable, cause)
 }
 
 type compileArgs struct {
@@ -232,11 +252,6 @@ func (w *worker) compileWorkerSandbox(v verdict, extra []string) (runner.Compile
 	snap, err := w.t.view(context.Background())
 	if err != nil {
 		return runner.CompiledPolicy{}, err
-	}
-	if !v.unsandboxed {
-		if err := w.t.checkSandboxAvailability(w.settings); err != nil {
-			return runner.CompiledPolicy{}, err
-		}
 	}
 	return w.t.compilePolicyFor(w.settings, snap.state, v.unsandboxed, extra)
 }
