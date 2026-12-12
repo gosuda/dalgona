@@ -1,7 +1,8 @@
 package runner
 
 import (
-	"encoding/json/v2"
+	"bytes"
+	"encoding/json/jsontext"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,16 +15,6 @@ type DenialDiagnosis struct {
 	BlockedDir string `json:"blocked_dir,omitempty"`
 	RawPath    string `json:"raw_path,omitempty"`
 	Hint       string `json:"hint"`
-}
-
-type mxcDenialReport struct {
-	Denials []mxcDenialEntry `json:"denials"`
-}
-
-type mxcDenialEntry struct {
-	Path      string `json:"path"`
-	Operation string `json:"operation"`
-	Status    string `json:"status"`
 }
 
 var (
@@ -76,29 +67,71 @@ func classifyMXCDenial(outputTail []byte, policy Sandbox) *DenialDiagnosis {
 
 func parseMXCDenialLine(line string, policy Sandbox) *DenialDiagnosis {
 	trimmed := strings.TrimSpace(line)
-	if !strings.HasPrefix(trimmed, "{") || !strings.Contains(trimmed, `"denials"`) {
+	if !strings.HasPrefix(trimmed, "{") {
 		return nil
 	}
-	var report mxcDenialReport
-	if err := json.Unmarshal([]byte(trimmed), &report); err != nil {
+	if !strings.Contains(trimmed, `"denials"`) && !strings.Contains(trimmed, `\u`) {
 		return nil
 	}
-	for _, entry := range report.Denials {
-		if entry.Path == "" {
-			continue
-		}
-		dir := candidateBlockedDir(entry.Path)
+	for _, path := range decodeMXCDenialPaths(jsontext.Value(trimmed)) {
+		dir := candidateBlockedDir(path)
 		if pathWithinWritableRoots(dir, policy.WritableRoots) {
 			continue
 		}
 		return &DenialDiagnosis{
 			Kind:       "mxc-denial",
 			BlockedDir: dir,
-			RawPath:    entry.Path,
+			RawPath:    path,
 			Hint:       formatDenialHint(policy, dir, "mxc-denial"),
 		}
 	}
 	return nil
+}
+
+func decodeMXCDenialPaths(raw jsontext.Value) []string {
+	if !raw.IsValid() {
+		return nil
+	}
+	fields, err := objectFields(raw)
+	if err != nil {
+		return nil
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(fields["denials"]))
+	start, err := dec.ReadToken()
+	if err != nil || start.Kind() != jsontext.KindBeginArray {
+		return nil
+	}
+	var paths []string
+	for dec.PeekKind() != jsontext.KindEndArray {
+		path, err := readMXCDenialPath(dec)
+		if err != nil {
+			return nil
+		}
+		if path != "" {
+			paths = append(paths, path)
+		}
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return nil
+	}
+	return paths
+}
+
+func readMXCDenialPath(dec *jsontext.Decoder) (string, error) {
+	entry, err := dec.ReadValue()
+	if err != nil {
+		return "", err
+	}
+	fields, err := paramsFields(entry)
+	if err != nil {
+		return "", err
+	}
+	for _, key := range [...]string{"operation", "status"} {
+		if value, ok := fields[key]; ok && value.Kind() != jsontext.KindNull && value.Kind() != jsontext.KindString {
+			return "", errInvalidParams
+		}
+	}
+	return optionalString(fields, "path")
 }
 
 func matchDenialMarker(text string) (string, bool) {

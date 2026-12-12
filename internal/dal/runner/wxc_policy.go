@@ -1,9 +1,11 @@
 package runner
 
 import (
-	"encoding/json/v2"
+	"bytes"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"unicode"
@@ -78,16 +80,96 @@ func nonNilStrings(in []string) []string {
 }
 
 func encodeWXCPolicy(policy wxcPolicy) ([]byte, error) {
-	data, err := json.Marshal(policy)
-	if err != nil {
+	var buf bytes.Buffer
+	if err := writeWXCPolicy(jsontext.NewEncoder(&buf), policy); err != nil {
 		return nil, fmt.Errorf("runner: encode wxc policy: %w", err)
 	}
-	return data, nil
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+}
+
+func writeWXCPolicy(enc *jsontext.Encoder, policy wxcPolicy) error {
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return err
+	}
+	if err := writeInt(enc, "version", int64(policy.Version)); err != nil {
+		return err
+	}
+	if err := writeStringArray(enc, "readonlyPaths", policy.ReadonlyPaths); err != nil {
+		return err
+	}
+	if err := writeStringArray(enc, "readwritePaths", policy.ReadwritePaths); err != nil {
+		return err
+	}
+	if err := writeString(enc, "network", policy.Network); err != nil {
+		return err
+	}
+	if policy.CaptureDenials {
+		if err := writeBool(enc, "captureDenials", true); err != nil {
+			return err
+		}
+	}
+	return enc.WriteToken(jsontext.EndObject)
+}
+
+func decodeWXCProbe(raw []byte) (wxcProbeResult, error) {
+	dec := jsontext.NewDecoder(bytes.NewReader(raw))
+	start, err := dec.ReadToken()
+	if err != nil {
+		return wxcProbeResult{}, err
+	}
+	kind := start.Kind()
+	if kind != jsontext.KindNull && kind != jsontext.KindBeginObject {
+		return wxcProbeResult{}, errors.New("expected probe object")
+	}
+	var result wxcProbeResult
+	if kind == jsontext.KindBeginObject {
+		for dec.PeekKind() != jsontext.KindEndObject {
+			if err := readWXCProbeField(dec, &result); err != nil {
+				return wxcProbeResult{}, err
+			}
+		}
+		if _, err := dec.ReadToken(); err != nil {
+			return wxcProbeResult{}, err
+		}
+	}
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+		return wxcProbeResult{}, errors.New("unexpected data after probe")
+	}
+	return result, nil
+}
+
+func readWXCProbeField(dec *jsontext.Decoder, result *wxcProbeResult) error {
+	key, err := dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	name := key.String()
+	value, err := dec.ReadValue()
+	if err != nil {
+		return err
+	}
+	if value.Kind() == jsontext.KindNull {
+		return nil
+	}
+	switch name {
+	case "supported":
+		result.Supported, err = valueBool(value)
+	case "backend":
+		result.Backend, err = valueString(value)
+	case "version":
+		result.Version, err = valueString(value)
+	case "reason":
+		result.Reason, err = valueString(value)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	return nil
 }
 
 func parseWXCProbe(raw []byte) (wxcProbeResult, error) {
-	var result wxcProbeResult
-	if err := json.Unmarshal(raw, &result); err != nil {
+	result, err := decodeWXCProbe(raw)
+	if err != nil {
 		return wxcProbeResult{}, fmt.Errorf("runner: decode wxc-exec --probe: %w", err)
 	}
 	backend := strings.TrimSpace(result.Backend)

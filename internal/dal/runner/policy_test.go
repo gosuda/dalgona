@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -365,5 +366,45 @@ func TestClassifyDenial_formatsPOSIXWin32AndMXC(t *testing.T) {
 				t.Fatalf("diagnosis = %+v, want kind=%q dir=%q hint~=%q", got, tc.wantKind, tc.wantDir, tc.wantSubstr)
 			}
 		})
+	}
+}
+
+func TestClassifyDenial_MXCSelectsFirstOutsidePath(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := Sandbox{Mode: SandboxWorkspaceWrite, WritableRoots: []string{root}}
+	line := `{"extra":{"path":false},"deni\u0061ls":[null,{},{"path":null},{"path":""},` +
+		`{"path":` + strconv.Quote(filepath.Join(root, "allowed.txt")) + `},` +
+		`{"p\u0061th":"C:\\locked\\first.txt","operation":null,"status":null,"extra":[{"status":false}]},` +
+		`{"path":"C:\\other\\second.txt"}]}`
+	got := ClassifyDenial(1, []byte(line), policy)
+	if got == nil || got.Kind != "mxc-denial" || got.RawPath != `C:\locked\first.txt` || got.BlockedDir != `C:\locked` {
+		t.Fatalf("diagnosis = %+v, want first path outside writable roots", got)
+	}
+}
+
+func TestClassifyDenial_MXCRejectsMalformedReports(t *testing.T) {
+	policy := Sandbox{Mode: SandboxReadOnly}
+	const prefix = `{"denials":[{"path":"/locked/file"}`
+	for _, line := range []string{
+		prefix + `,false]}`,
+		prefix + `,{"path":1}]}`,
+		prefix + `,{"operation":[]}]}`,
+		prefix + `,{"status":false}]}`,
+		prefix + `,{"path":"a","p\u0061th":"b"}]}`,
+		prefix + `],"extra":{"x":1,"x":2}}`,
+		prefix + `],"deni\u0061ls":[{"path":"/other/file"}]}`,
+		prefix + `]`,
+		prefix + `]} {}`,
+		prefix + `]} trailing`,
+		prefix + ",{\"status\":\"\xff\"}]}",
+		prefix + "],\"extra\":\"\xff\"}",
+		prefix + `],"extra":"\ud800"}`,
+	} {
+		if got := ClassifyDenial(1, []byte(line), policy); got != nil {
+			t.Errorf("ClassifyDenial(%q) = %+v, want nil", line, got)
+		}
 	}
 }

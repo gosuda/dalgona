@@ -53,6 +53,27 @@ func TestWXCPolicy_encodesV2ReadOnly(t *testing.T) {
 	}
 }
 
+func TestWXCPolicy_encodesNilPathsAsArrays(t *testing.T) {
+	raw, err := encodeWXCPolicy(wxcPolicy{Version: 2, Network: "deny"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded wxcPolicy
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.ReadonlyPaths == nil || decoded.ReadwritePaths == nil {
+		t.Fatalf("missing or null path array: %s", raw)
+	}
+}
+
+func TestWXCPolicy_rejectsInvalidUTF8(t *testing.T) {
+	raw, err := encodeWXCPolicy(wxcPolicy{ReadonlyPaths: []string{"C:\\bad\xff"}})
+	if err == nil || !strings.HasPrefix(err.Error(), "runner: encode wxc policy: ") || raw != nil {
+		t.Fatalf("invalid policy path yielded %q, %v", raw, err)
+	}
+}
+
 func TestWXCPolicy_rejectsInvalidInputs(t *testing.T) {
 	if _, err := buildWXCPolicy(Sandbox{Mode: SandboxOff}, nil, false); err == nil {
 		t.Fatal("buildWXCPolicy accepted SandboxOff")
@@ -93,5 +114,49 @@ func TestWXCProbe_acceptsNativeProcessContainerAndRejectsFallbacks(t *testing.T)
 				t.Fatalf("parseWXCProbe(%s) succeeded, want rejection", tc.raw)
 			}
 		})
+	}
+}
+
+func TestWXCProbe_ignoresExtensionsAndNullMetadata(t *testing.T) {
+	raw := []byte(`{
+		"extension":{"backend":"AppContainer","features":[true,null]},
+		"version":null,"reason":null,"supported":true,"backend":" ProcessContainer "
+	} `)
+	got, err := parseWXCProbe(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != (wxcProbeResult{Supported: true, Backend: "ProcessContainer"}) {
+		t.Fatalf("probe with extension and null metadata = %+v", got)
+	}
+}
+
+func TestWXCProbe_nullMeansUnsupported(t *testing.T) {
+	for _, tc := range []struct{ raw, reason string }{
+		{`null`, "ProcessContainer unsupported"},
+		{`{"supported":null,"backend":null,"reason":" old Windows build "}`, "old Windows build"},
+	} {
+		_, err := parseWXCProbe([]byte(tc.raw))
+		if err == nil || err.Error() != "runner: wxc-exec probe unsupported: "+tc.reason {
+			t.Errorf("parseWXCProbe(%s) = %v, want unsupported: %s", tc.raw, err, tc.reason)
+		}
+	}
+}
+
+func TestWXCProbe_rejectsInvalidWireData(t *testing.T) {
+	for _, raw := range []string{
+		`[]`,
+		`{"supported":"true","backend":"ProcessContainer"}`,
+		`{"supported":true,"backend":1}`,
+		`{"supported":true,"backend":"ProcessContainer","version":[]}`,
+		`{"supported":true,"backend":"ProcessContainer","reason":false}`,
+		`{"supported":false,"supported":true,"backend":"ProcessContainer"}`,
+		`{"supported":true,"backend":"ProcessContainer"} {}`,
+		`{"supported":true,"backend":"ProcessContainer"}!`,
+	} {
+		got, err := parseWXCProbe([]byte(raw))
+		if err == nil || !strings.HasPrefix(err.Error(), "runner: decode wxc-exec --probe: ") || got != (wxcProbeResult{}) {
+			t.Errorf("parseWXCProbe(%s) = %+v, %v, want decode failure", raw, got, err)
+		}
 	}
 }
