@@ -425,6 +425,31 @@ func requireWorkspacePolicyChecks(t *testing.T, local *Local, fx rootClampFixtur
 	}
 }
 
+func TestWorkspacePolicyUsesDecodedWireFields(t *testing.T) {
+	local := newTestLocal(t, t.TempDir())
+	policy := execPolicy{floor: SandboxReadOnly, root: t.TempDir()}
+	for _, tc := range []struct {
+		name   string
+		method string
+		params string
+		want   error
+	}{
+		{"escaped open root", workspaceOpenMethod, `{"r\u006fot":"\u002e./outside"}`, errRootEscape},
+		{"empty open root", workspaceOpenMethod, `{"root":""}`, errInvalidParams},
+		{"null token", workspaceMethod, `{"op":"list","root":"../outside","token":null}`, errRootEscape},
+		{"escaped mutation", workspaceMethod, `{"token":"unknown","other":{"op":"list"},"op":"sta\u0067e"}`, ErrSandboxDowngrade},
+		{"invalid op", workspaceMethod, `{"op":false,"root":"../outside"}`, errInvalidParams},
+		{"invalid token", workspaceMethod, `{"op":"remove","token":42}`, errInvalidParams},
+		{"invalid root", workspaceMethod, `{"op":"remove","token":"unknown","root":[]}`, errInvalidParams},
+		{"duplicate op", workspaceMethod, `{"op":"list","\u006fp":"remove"}`, errInvalidParams},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := callMethodErr(t.Context(), local, tc.method, jsontext.Value(tc.params), policy)
+			requireRPCErrorCode(t, err, rpcInvalidParams, tc.want)
+		})
+	}
+}
+
 func TestConformance_execServerRefusesStartupWhenSandboxUnavailable(t *testing.T) {
 	origWD, err := os.Getwd()
 	if err != nil {

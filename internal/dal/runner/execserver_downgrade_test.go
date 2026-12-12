@@ -99,7 +99,7 @@ func TestExecServerPreservesRootSymlinkAlias(t *testing.T) {
 	}
 }
 
-func TestExecServerAllowsRunsMetadataOnly(t *testing.T) {
+func TestExecServerReadsRecordedProcessOutput(t *testing.T) {
 	base := t.TempDir()
 	workspace := filepath.Join(base, "workspace")
 	runsDir := filepath.Join(base, "runs")
@@ -111,7 +111,8 @@ func TestExecServerAllowsRunsMetadataOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	remote := dialTestExecWS(t, execWSOptions{local: local, floor: SandboxOff, root: workspace, runsRoot: runsDir})
-	if err = remote.Start(t.Context(), ProcessSpec{ID: "p-runs", Argv: []string{"sh", "-c", "printf hello"}, Dir: workspace}); err != nil {
+	const prefix = 64 << 10
+	if err = remote.Start(t.Context(), ProcessSpec{ID: "p-runs", Argv: []string{"sh", "-c", "printf '%065536dhello' 0"}, Dir: workspace}); err != nil {
 		t.Fatalf("Start failed: %v", err)
 	}
 	out, err := waitRemoteProcessExit(t, remote, "p-runs")
@@ -121,24 +122,62 @@ func TestExecServerAllowsRunsMetadataOnly(t *testing.T) {
 	if _, err = remote.Stat(t.Context(), out.Path); err != nil {
 		t.Fatalf("Stat on runner output path %s failed: %v", out.Path, err)
 	}
-	_, readErr := remote.ReadFile(t.Context(), out.Path)
-	assertRootEscapeErr(t, "ReadFile on runsRoot path", readErr)
-	outside := filepath.Join(base, "secret.txt")
-	if err = os.WriteFile(outside, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
+	data, next, err := remote.ReadFilePage(t.Context(), out.Path, prefix+1, 3)
+	if err != nil || string(data) != "ell" || next != prefix+4 {
+		t.Fatalf("output page = %q, %d, %v, want ell at next %d", data, next, err, prefix+4)
 	}
-	_, statErr := remote.Stat(t.Context(), outside)
-	assertRootEscapeErr(t, "Stat on outside path", statErr)
-	assertRelativeSymlinkStatBlocked(t, remote, workspace, base)
+	assertRunOutputIsReadOnly(t, remote, base, out.Path)
 }
 
-func assertRelativeSymlinkStatBlocked(t *testing.T, remote *Remote, workspace, outsideDir string) {
+func assertRunOutputIsReadOnly(t *testing.T, remote *Remote, base, output string) {
 	t.Helper()
-	if err := os.Symlink(outsideDir, filepath.Join(workspace, "escape")); err != nil {
+	_, dirErr := remote.ReadDir(t.Context(), filepath.Dir(output))
+	assertRootEscapeErr(t, "list process directory", dirErr)
+	assertRootEscapeErr(t, "remove output", remote.Remove(t.Context(), output))
+	assertRunReadBlocked(t, remote, filepath.Join(filepath.Dir(output), "pid"))
+	outside := filepath.Join(base, "secret.txt")
+	if err := os.WriteFile(outside, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, relErr := remote.Stat(t.Context(), filepath.Join("escape", "secret.txt"))
-	assertRootEscapeErr(t, "Stat on relative escaping symlink", relErr)
+	assertRunReadBlocked(t, remote, outside)
+	if err := os.Symlink(base, filepath.Join(base, "workspace", "escape")); err != nil {
+		t.Fatal(err)
+	}
+	assertRunReadBlocked(t, remote, filepath.Join("escape", "secret.txt"))
+	assertRunOutputLinksBlocked(t, remote, output, outside)
+}
+
+func assertRunOutputLinksBlocked(t *testing.T, remote *Remote, output, outside string) {
+	t.Helper()
+	runs := filepath.Dir(filepath.Dir(output))
+	unrecorded := filepath.Join(runs, "unrecorded")
+	if err := os.Mkdir(unrecorded, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(unrecorded, "out")
+	if err := os.WriteFile(path, []byte("other"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	assertRunReadBlocked(t, remote, path)
+	if err := os.Symlink(filepath.Base(filepath.Dir(output)), filepath.Join(runs, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	assertRunReadBlocked(t, remote, filepath.Join(runs, "alias", "out"))
+	if err := os.Remove(output); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, output); err != nil {
+		t.Fatal(err)
+	}
+	assertRunReadBlocked(t, remote, output)
+}
+
+func assertRunReadBlocked(t *testing.T, remote *Remote, path string) {
+	t.Helper()
+	_, statErr := remote.Stat(t.Context(), path)
+	assertRootEscapeErr(t, "Stat "+path, statErr)
+	_, readErr := remote.ReadFile(t.Context(), path)
+	assertRootEscapeErr(t, "ReadFile "+path, readErr)
 }
 
 func assertRootEscapeErr(t *testing.T, label string, err error) {

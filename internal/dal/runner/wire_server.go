@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
 )
 
 type execPolicy struct {
@@ -80,6 +81,9 @@ func dispatchRPC(ctx context.Context, writer rpcWriter, local *Local, line []byt
 
 func callMethod(ctx context.Context, local *Local, method string, params jsontext.Value, policy execPolicy) (jsontext.Value, error) {
 	if err := checkExecPolicy(method, params, policy); err != nil {
+		if errors.Is(err, errRootEscape) && policy.runsRoot != "" && (method == "fs/readFile" || method == "fs/getMetadata") {
+			return rpcRunOutput(ctx, policy.runsRoot, method, params)
+		}
 		return nil, err
 	}
 	handler, ok := rpcMethods[method]
@@ -117,7 +121,7 @@ var policyCheckers = map[string]func(jsontext.Value, execPolicy) error{
 	"fs/rename":        checkRenamePolicy,
 	"fs/remove":        mutatingFSChecker(requirePath),
 	"fs/readFile":      readOnlyFSChecker(decodeReadFilePath),
-	"fs/getMetadata":   checkMetadataFSPath,
+	"fs/getMetadata":   readOnlyFSChecker(requirePath),
 	"fs/readDirectory": readOnlyFSChecker(requirePath),
 	"workspace/open":   checkWorkspaceOpenPolicy,
 	"workspace/call":   checkWorkspaceCallPolicy,
@@ -146,20 +150,24 @@ func checkWorkspaceOpenPolicy(params jsontext.Value, policy execPolicy) error {
 	if policy.root == "" {
 		return nil
 	}
-	var req workspaceOpenParams
-	if err := json.Unmarshal(params, &req); err != nil || req.Root == "" {
+	fields, err := paramsFields(params)
+	if err != nil {
+		return err
+	}
+	root, err := fieldString(fields, "root")
+	if err != nil || root == "" {
 		return errInvalidParams
 	}
-	return clampPathInsideRoot(policy.root, req.Root)
+	return clampPathInsideRoot(policy.root, root)
 }
 
 func checkWorkspaceCallPolicy(params jsontext.Value, policy execPolicy) error {
 	if policy.floor == "" && policy.root == "" {
 		return nil
 	}
-	var req WorkspaceRequest
-	if err := json.Unmarshal(params, &req); err != nil {
-		return errInvalidParams
+	req, err := decodeWorkspacePolicyFields(params)
+	if err != nil {
+		return err
 	}
 	if policy.floor == SandboxReadOnly && req.Op.mutates() {
 		return ErrSandboxDowngrade
@@ -168,6 +176,26 @@ func checkWorkspaceCallPolicy(params jsontext.Value, policy execPolicy) error {
 		return clampPathInsideRoot(policy.root, req.Root)
 	}
 	return nil
+}
+
+func decodeWorkspacePolicyFields(params jsontext.Value) (WorkspaceRequest, error) {
+	fields, err := paramsFields(params)
+	if err != nil {
+		return WorkspaceRequest{}, err
+	}
+	op, err := optionalString(fields, "op")
+	if err != nil {
+		return WorkspaceRequest{}, err
+	}
+	root, err := optionalString(fields, "root")
+	if err != nil {
+		return WorkspaceRequest{}, err
+	}
+	token, err := optionalString(fields, "token")
+	if err != nil {
+		return WorkspaceRequest{}, err
+	}
+	return WorkspaceRequest{Op: WorkspaceOp(op), Root: root, Token: token}, nil
 }
 
 func checkProcessStartPolicy(params jsontext.Value, policy execPolicy) error {
@@ -233,21 +261,75 @@ func checkReadOnlyFSPath(params jsontext.Value, policy execPolicy, extract func(
 	return clampPathInsideRoot(policy.root, path)
 }
 
-func checkMetadataFSPath(params jsontext.Value, policy execPolicy) error {
-	if policy.root == "" {
-		return nil
+func rpcRunOutput(ctx context.Context, runsRoot, method string, params jsontext.Value) (jsontext.Value, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	path, err := requirePath(params)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := clampPathInsideRoot(policy.root, path); err == nil {
-		return nil
+	file, err := openRunOutput(runsRoot, path)
+	if err != nil {
+		return nil, err
 	}
-	if policy.runsRoot != "" && filepath.IsAbs(path) && clampPathInsideRoot(policy.runsRoot, path) == nil {
-		return nil
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errRootEscape
 	}
-	return errRootEscape
+	if method == "fs/getMetadata" {
+		return encodeFileInfo(fileInfo(info))
+	}
+	return encodeRunOutputPage(file, params)
+}
+
+func openRunOutput(runsRoot, path string) (*os.File, error) {
+	id := filepath.Base(filepath.Dir(path))
+	if !filepath.IsAbs(path) || validateProcessID(id) != nil || path != filepath.Join(runsRoot, id, "out") {
+		return nil, errRootEscape
+	}
+	if !recordedRun(runsRoot, id) {
+		return nil, errRootEscape
+	}
+	file, err := fsutil.OpenPinned(runsRoot, filepath.Join(id, "out"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, errRootEscape
+	}
+	return file, nil
+}
+
+func encodeRunOutputPage(file *os.File, params jsontext.Value) (jsontext.Value, error) {
+	page, err := decodeReadFileParams(params)
+	if err != nil {
+		return nil, err
+	}
+	if page.offset < 0 {
+		return nil, errors.New("runner: negative file offset")
+	}
+	data, err := io.ReadAll(io.NewSectionReader(file, page.offset, page.limit))
+	if err != nil {
+		return nil, err
+	}
+	return encodeData(data, page.offset+int64(len(data)))
+}
+
+func recordedRun(runsRoot, id string) bool {
+	root, err := os.OpenRoot(runsRoot)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = root.Close() }()
+	for _, name := range []string{"pid", "exit", runIDFile} {
+		info, err := root.Lstat(filepath.Join(id, name))
+		if err == nil && info.Mode().IsRegular() {
+			return true
+		}
+	}
+	return false
 }
 
 func checkRenamePolicy(params jsontext.Value, policy execPolicy) error {
