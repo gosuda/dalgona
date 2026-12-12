@@ -5,8 +5,8 @@
 **The last software, made humane.**
 Forged on hardcore systems. Tailored by nerd, crafted for humans.
 
-[![CI](https://github.com/gosuda/dalgona/actions/workflows/ci.yml/badge.svg)](https://github.com/gosuda/dalgona/actions/workflows/ci.yml) [![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)
-
+ [![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)
+ 
 `dal` and `dalgona` are coding harnesses with append-only thread history, stable terminal scrollback, and pre-delta model fallback. `dal` runs in-process without a daemon for local terminal, SSH, and `tmux` work. `dalgona` adds a per-user daemon, desktop and mobile Web UI, native Gio desktop client, Starlark workflows, remote runners, MCP tools, an Agent Client Protocol endpoint, and the `daltoki` GitHub coordinator. Each product keeps its own home and thread journal, so you can start with `dal` and move to `dalgona` when you need multi-client or remote sessions.
 
 Built on the systems engineering discipline behind [`gosuda`](https://github.com/gosuda) ([`bitcoin-rs`](https://github.com/gosuda/bitcoin-rs), [`sloplint`](https://github.com/gosuda/sloplint), [`LoGOs`](https://github.com/gosuda/LoGOs), [`portal-tunnel`](https://github.com/gosuda/portal-tunnel), [`gglint`](https://github.com/gosuda/gglint), and [`gvx-serverless-actions-runner`](https://github.com/gosuda/gvx-serverless-actions-runner)) and [`metaphoric-dev`](https://github.com/metaphoric-dev). Project home: [dalgona.si](https://dalgona.si).
@@ -306,14 +306,6 @@ just web-check
 just desktop-check-static
 just live-tui-e2e
 ```
-
-Core charter, design, and specification documents:
-
-- [docs/README.md](docs/README.md): full specification and decision index
-- [SOUL.md](SOUL.md): product charter and explicit refusals
-- [INVARIANTS.md](INVARIANTS.md): mandatory engineering invariants and enforcement gates
-- [TASTE.md](TASTE.md): interface, orchestration, and `daltoki` review rubric
-- [DESIGN.md](DESIGN.md): palettes, typography, spacing tokens, and surface physics
 
 ### Contributing
 
