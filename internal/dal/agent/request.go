@@ -358,6 +358,7 @@ func (w *worker) stream(ctx context.Context, req model.Request, contextSeq uint6
 	streamCtx = WithFallbackContext(streamCtx, FallbackContext{
 		SessionID: w.t.id,
 		Role:      role,
+		Preset:    w.t.effectivePreset(ctx),
 		OnNotice: func(msg string) {
 			w.t.emitFallbackNotice(role, msg)
 		},

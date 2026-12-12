@@ -11,6 +11,7 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
+	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
 const (
@@ -224,19 +225,24 @@ func (w *worker) compact(ctx context.Context, method string) error {
 }
 
 func (w *worker) summarize(ctx context.Context, cv compactionView, cut int, state event.State) (string, error) {
-	resolved, err := w.t.host.ResolveRoleForThread(ctx, w.t.id, "smol", w.settings.Model)
+	resolved, err := w.t.host.ResolveRoleSpecForThread(ctx, w.t.id, "smol", w.settings.Model)
 	if err != nil {
 		return "", err
 	}
-	provider, modelID, err := model.ParseModelID(resolved)
+	provider, modelID, err := model.ParseModelID(resolved.Model)
 	if err != nil {
 		return "", err
 	}
 	input := w.renderSpan(cv, cut)
-	req := model.Request{Model: modelID, System: prompt.Compaction, Messages: []model.Message{{Role: "user", Text: input}}}
+	reasoning := resolved.Effort
+	if reasoning == string(config.ReasoningDefault) {
+		reasoning = ""
+	}
+	req := model.Request{Model: modelID, System: prompt.Compaction, Messages: []model.Message{{Role: "user", Text: input}}, Reasoning: reasoning}
 	sumCtx := WithFallbackContext(ctx, FallbackContext{
 		SessionID: w.t.id,
 		Role:      "smol",
+		Preset:    w.t.effectivePreset(ctx),
 		OnNotice: func(msg string) {
 			w.t.emitFallbackNotice("smol", msg)
 		},

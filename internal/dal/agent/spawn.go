@@ -138,6 +138,9 @@ func (t *Thread) childFor(ctx context.Context, callID, id string, req TaskReques
 		return nil, err
 	}
 	child, err := t.host.openChild(ctx, spec, id)
+	if err == nil && req.OnChildCreated != nil {
+		req.OnChildCreated(child.id)
+	}
 	t.notifyChildStarted(child, req, err)
 	return child, err
 }
@@ -228,11 +231,14 @@ func (t *Thread) childSpec(ctx context.Context, req TaskRequest, current Setting
 	if req.Model == "" {
 		return spec, nil
 	}
-	resolved, err := t.host.ResolveRoleForThread(ctx, t.id, req.Model, current.Model)
+	resolved, err := t.host.ResolveRoleSpecForThread(ctx, t.id, req.Model, current.Model)
 	if err != nil {
 		return spec, fmt.Errorf("agent: task model %q: %w", req.Model, err)
 	}
-	spec.Model = resolved
+	spec.Model = resolved.Model
+	if resolved.Effort != "" {
+		spec.Effort = config.Reasoning(resolved.Effort)
+	}
 	return spec, nil
 }
 

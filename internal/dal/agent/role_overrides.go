@@ -88,29 +88,70 @@ func (t *Thread) appendOverrideEvent(ctx context.Context, item event.Event) erro
 	})
 }
 
+type ResolvedRole struct {
+	Model  string
+	Effort string
+}
+
 func (h *Host) ResolveRoleForThread(ctx context.Context, threadID, role, fallbackModel string) (string, error) {
+	resolved, err := h.ResolveRoleSpecForThread(ctx, threadID, role, fallbackModel)
+	return resolved.Model, err
+}
+
+func (h *Host) ResolveRoleSpecForThread(ctx context.Context, threadID, role, fallbackModel string) (ResolvedRole, error) {
 	if err := ctx.Err(); err != nil {
-		return "", context.Cause(ctx)
+		return ResolvedRole{}, context.Cause(ctx)
 	}
 	trimmed := strings.TrimSpace(role)
 	if strings.Contains(trimmed, "/") {
-		return trimmed, nil
+		return ResolvedRole{Model: trimmed}, nil
 	}
 	canonical := cmp.Or(trimmed, "default")
 	var threadState threadOverrideState
 	if threadID != "" {
 		loaded, err := h.threadOverrideSnapshot(ctx, threadID)
 		if err != nil {
-			return "", err
+			return ResolvedRole{}, err
 		}
 		threadState = loaded
 	}
 	cfg := h.Config()
 	authProviders := h.authenticatedProviders()
+	effort := resolveRoleEffort(cfg, authProviders, threadState, canonical)
 	if resolved, ok := resolveThreadAndGlobalRole(cfg, authProviders, threadState, canonical); ok {
-		return resolved, nil
+		return ResolvedRole{Model: resolved, Effort: effort}, nil
 	}
-	return h.resolveFallbackRole(ctx, cfg, threadState, canonical, fallbackModel)
+	resolved, err := h.resolveFallbackRole(ctx, cfg, threadState, canonical, fallbackModel)
+	if err != nil {
+		return ResolvedRole{}, err
+	}
+	return ResolvedRole{Model: resolved, Effort: effort}, nil
+}
+
+func resolveRoleEffort(cfg config.Config, authProviders []string, state threadOverrideState, role string) string {
+	if ov, ok := state.overrides.Roles[role]; ok && ov.Effort != "" {
+		return ov.Effort
+	}
+	if state.overrides.Preset != "" {
+		if spec, ok := cfg.LookupPreset(state.overrides.Preset, authProviders...); ok {
+			if rs, ok := spec.ResolveRole(role); ok && rs.Effort != "" {
+				return rs.Effort
+			}
+		}
+	}
+	if rs, ok := cfg.ResolvePresetRole(role, authProviders...); ok && rs.Effort != "" {
+		return rs.Effort
+	}
+	return ""
+}
+
+func (t *Thread) effectivePreset(ctx context.Context) string {
+	v, err := t.view(ctx)
+	if err != nil {
+		return ""
+	}
+	overrides, _ := resolvePathOverrides(v.records)
+	return overrides.Preset
 }
 
 func resolveThreadAndGlobalRole(cfg config.Config, authProviders []string, state threadOverrideState, role string) (string, bool) {

@@ -84,6 +84,7 @@ func (t *Thread) runSideRequest(ctx context.Context, provider string, req model.
 	btwCtx := WithFallbackContext(ctx, FallbackContext{
 		SessionID: t.id,
 		Role:      "lead",
+		Preset:    t.effectivePreset(ctx),
 		OnNotice: func(msg string) {
 			t.emitFallbackNotice("lead", msg)
 		},

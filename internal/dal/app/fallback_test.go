@@ -982,3 +982,112 @@ func assertOverflowRecoverySucceeded(t *testing.T, records []event.Seqd, primary
 		t.Fatalf("expected event.Compaction during overflow recovery, got records=%d", len(records))
 	}
 }
+
+func newThreadPresetFallbackServer(globalHits, threadHits *atomic.Int32) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/primary/"):
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"quota exhausted"}}`)
+		case strings.HasPrefix(r.URL.Path, "/globalfb/"):
+			globalHits.Add(1)
+			writeOverflowTextSSE(w, "global-fallback")
+		case strings.HasPrefix(r.URL.Path, "/threadfb/"):
+			threadHits.Add(1)
+			writeOverflowTextSSE(w, "thread-fallback")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func TestThreadPresetOverrideDrivesFallbackSelection(t *testing.T) {
+	clearProviderKeys(t)
+	var globalHits, threadHits atomic.Int32
+	srv := newThreadPresetFallbackServer(&globalHits, &threadHits)
+	defer srv.Close()
+
+	store, err := auth.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedSlots(store, "primary", "sk-p")
+	seedSlots(store, "globalfb", "sk-g")
+	seedSlots(store, "threadfb", "sk-t")
+
+	creds := newCredentials(store, config.ProductDal, nil)
+	defer creds.close()
+	cfg := config.Config{
+		Home:               storeHome(store),
+		Preset:             "global-preset",
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"primary":  {Wire: config.WireOpenAIResponses, BaseURL: srv.URL + "/primary"},
+			"globalfb": {Wire: config.WireOpenAIResponses, BaseURL: srv.URL + "/globalfb"},
+			"threadfb": {Wire: config.WireOpenAIResponses, BaseURL: srv.URL + "/threadfb"},
+		},
+		Presets: map[string]config.PresetSpec{
+			"global-preset": {Name: "global-preset", Default: "primary/m1", Fallbacks: []string{"globalfb/m1"}},
+			"thread-preset": {Name: "thread-preset", Default: "primary/m1", Fallbacks: []string{"threadfb/m1"}},
+		},
+	}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := agent.WithFallbackContext(t.Context(), agent.FallbackContext{
+		SessionID: "t-preset",
+		Role:      "default",
+		Preset:    "thread-preset",
+	})
+	got := collectStreamText(t, reg, ctx, "primary", "m1")
+	if got != "thread-fallback" || threadHits.Load() != 1 || globalHits.Load() != 0 {
+		t.Fatalf("thread preset fallback = %q (thread=%d global=%d), want thread-fallback", got, threadHits.Load(), globalHits.Load())
+	}
+}
+
+func TestMultiEnvCredentialsRotateWithoutPreset(t *testing.T) {
+	clearProviderKeys(t)
+	var key1Hits, key2Hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer sk-qwen-1":
+			key1Hits.Add(1)
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"quota exhausted"}}`)
+		case "Bearer sk-qwen-2":
+			key2Hits.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"qwen-key-2-ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		default:
+			http.Error(w, "unexpected auth: "+r.Header.Get("Authorization"), http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("ALIBABA_TOKEN_PLAN_API_KEY", "sk-qwen-1")
+	t.Setenv("DASHSCOPE_API_KEY", "sk-qwen-2")
+	store, err := auth.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := newCredentials(store, config.ProductDal, nil)
+	defer creds.close()
+	cfg := config.Config{
+		Home:               storeHome(store),
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"qwen": {BaseURL: srv.URL},
+		},
+	}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := collectStreamText(t, reg, t.Context(), "qwen", "qwen3-coder-plus")
+	if got != "qwen-key-2-ok" || key1Hits.Load() < 1 || key2Hits.Load() != 1 {
+		t.Fatalf("multi-env qwen rotation = %q (k1=%d k2=%d), want qwen-key-2-ok", got, key1Hits.Load(), key2Hits.Load())
+	}
+}

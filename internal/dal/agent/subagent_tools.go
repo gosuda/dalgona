@@ -16,12 +16,13 @@ import (
 const taskName = "task"
 
 type TaskRequest struct {
-	Prompt    string
-	Cwd       string
-	Runner    string
-	Model     string
-	EditStyle string
-	Advisor   bool
+	Prompt         string
+	Cwd            string
+	Runner         string
+	Model          string
+	EditStyle      string
+	Advisor        bool
+	OnChildCreated func(childID string)
 }
 
 type taskTool struct{ t *Thread }

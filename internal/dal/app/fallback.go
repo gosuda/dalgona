@@ -13,6 +13,7 @@ import (
 
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/model/compat"
@@ -24,6 +25,7 @@ type fallbackContextKey struct{}
 type fallbackContext struct {
 	sessionID string
 	role      string
+	preset    string
 	onNotice  func(string)
 }
 
@@ -33,13 +35,17 @@ func WithFallbackContext(ctx context.Context, sessionID, role string) context.Co
 
 func fallbackContextOf(ctx context.Context) fallbackContext {
 	if v, ok := ctx.Value(fallbackContextKey{}).(fallbackContext); ok {
-		if af := agent.FallbackContextOf(ctx); af.OnNotice != nil && v.onNotice == nil {
+		af := agent.FallbackContextOf(ctx)
+		if af.OnNotice != nil && v.onNotice == nil {
 			v.onNotice = af.OnNotice
+		}
+		if af.Preset != "" && v.preset == "" {
+			v.preset = af.Preset
 		}
 		return v
 	}
 	af := agent.FallbackContextOf(ctx)
-	return fallbackContext{sessionID: af.SessionID, role: af.Role, onNotice: af.OnNotice}
+	return fallbackContext{sessionID: af.SessionID, role: af.Role, preset: af.Preset, onNotice: af.OnNotice}
 }
 
 type fallbackProvider struct {
@@ -115,8 +121,23 @@ func shouldWrapFallback(id string, cfg config.Config, creds *credentials, live b
 	if creds == nil || creds.store == nil {
 		return false
 	}
-	slots, err := creds.store.StoredSlots(context.Background(), id)
-	return err == nil && len(slots) > 1
+	return providerCredentialCount(context.Background(), creds.store, id) > 1
+}
+
+func providerCredentialCount(ctx context.Context, store *auth.Store, id string) int {
+	if store == nil {
+		return 0
+	}
+	seen := make(map[string]struct{})
+	if slots, err := store.StoredSlots(ctx, id); err == nil {
+		for _, cred := range slots {
+			seen[cred.IdentityKey()] = struct{}{}
+		}
+	}
+	for _, cred := range store.EnvCredentials(id, "") {
+		seen[cred.IdentityKey()] = struct{}{}
+	}
+	return len(seen)
 }
 
 func (p *fallbackProvider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
@@ -174,8 +195,7 @@ func (p *fallbackProvider) needsRouter(ctx context.Context, cfg config.Config, p
 	if len(plan.SameModelAlternates) > 0 || len(plan.FallbackChain) > 0 {
 		return true
 	}
-	slots, err := p.creds.store.StoredSlots(ctx, p.id)
-	if err == nil && len(slots) > 1 {
+	if providerCredentialCount(ctx, p.creds.store, p.id) > 1 {
 		return true
 	}
 	return plan.Role != "" && plan.Role != "lead" && plan.Role != "default" && cfg.UsageReservePct > 0
@@ -186,22 +206,23 @@ func (p *fallbackProvider) buildPlan(ctx context.Context, cfg config.Config, mod
 	reserve := cfg.UsageReservePct
 	primary := p.candidateFor(cfg, p.id, modelName)
 	role := cmp.Or(fctx.role, "default")
+	presetName := cmp.Or(fctx.preset, cfg.Preset)
 	return fallback.Plan{
 		SessionID:           cmp.Or(fctx.sessionID, p.id),
 		Role:                role,
 		ReservePct:          &reserve,
 		Primary:             primary,
-		SameModelAlternates: p.sameModelAlternates(cfg, primary, role),
-		FallbackChain:       p.presetFallbackCandidates(cfg, primary, role),
+		SameModelAlternates: p.sameModelAlternates(cfg, presetName, primary, role),
+		FallbackChain:       p.presetFallbackCandidates(cfg, presetName, primary, role),
 		AllowedProviders:    providerIDs(cfg),
 		RevertPolicy:        fallback.RevertCooldownExpiry,
 	}
 }
 
-func (p *fallbackProvider) sameModelAlternates(cfg config.Config, primary fallback.Candidate, role string) []fallback.Candidate {
+func (p *fallbackProvider) sameModelAlternates(cfg config.Config, presetName string, primary fallback.Candidate, role string) []fallback.Candidate {
 	var out []fallback.Candidate
 	seen := map[string]bool{primary.Provider: true}
-	for _, selector := range p.roleFallbackSelectors(cfg, role) {
+	for _, selector := range p.roleFallbackSelectors(cfg, presetName, role) {
 		prov, mod, err := model.ParseModelID(selector)
 		if err != nil || mod != "*" || seen[prov] {
 			continue
@@ -228,19 +249,19 @@ func (p *fallbackProvider) hostEquivalentModel(cfg config.Config, primary fallba
 	return canonicalAlternateModel(primary.Provider, primary.Model, altProvider)
 }
 
-func (p *fallbackProvider) roleFallbackSelectors(cfg config.Config, role string) []string {
-	if cfg.Preset == "" {
+func (p *fallbackProvider) roleFallbackSelectors(cfg config.Config, presetName, role string) []string {
+	if presetName == "" {
 		return nil
 	}
-	preset, ok := cfg.LookupPreset(cfg.Preset, authenticatedProvidersOf(p.creds.store)...)
+	preset, ok := cfg.LookupPreset(presetName, authenticatedProvidersOf(p.creds.store)...)
 	if !ok {
 		return nil
 	}
 	return roleFallbacksFor(preset, role)
 }
 
-func (p *fallbackProvider) presetFallbackCandidates(cfg config.Config, primary fallback.Candidate, role string) []fallback.Candidate {
-	rawList := p.roleFallbackSelectors(cfg, role)
+func (p *fallbackProvider) presetFallbackCandidates(cfg config.Config, presetName string, primary fallback.Candidate, role string) []fallback.Candidate {
+	rawList := p.roleFallbackSelectors(cfg, presetName, role)
 	var out []fallback.Candidate
 	for _, selector := range rawList {
 		prov, mod, err := model.ParseModelID(selector)

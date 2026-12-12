@@ -7,6 +7,7 @@ type fallbackContextKey struct{}
 type FallbackContext struct {
 	SessionID string
 	Role      string
+	Preset    string
 	OnNotice  func(string)
 }
 
