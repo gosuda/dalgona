@@ -5,9 +5,9 @@
 **The last software, made humane.**
 Forged on hardcore systems. Tailored by nerd, crafted for humans.
 
-[![CI](https://github.com/gosuda/dalgona/actions/workflows/ci.yml/badge.svg)](https://github.com/gosuda/dalgona/actions/workflows/ci.yml)
-
-`dal` and `dalgona` give you a coding harness that keeps thread history append-only, terminal scrollback stable, and model fallback safe before any token streams. `dal` runs in-process without a daemon for local terminal, SSH, and `tmux` work. `dalgona` adds a per-user daemon, a desktop and mobile Web UI, a native Gio desktop client, Starlark orchestration workflows, remote runners, MCP tools, an Agent Client Protocol endpoint, and the `daltoki` GitHub coordinator. Both products keep separate homes and thread journals, so you can start with `dal` and adopt `dalgona` when you need multi-client or remote sessions.
+ [![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)
+ 
+`dal` and `dalgona` are coding harnesses with append-only thread history, stable terminal scrollback, and pre-delta model fallback. `dal` runs in-process without a daemon for local terminal, SSH, and `tmux` work. `dalgona` adds a per-user daemon, desktop and mobile Web UI, native Gio desktop client, Starlark workflows, remote runners, MCP tools, an Agent Client Protocol endpoint, and the `daltoki` GitHub coordinator. Each product keeps its own home and thread journal, so you can start with `dal` and move to `dalgona` when you need multi-client or remote sessions.
 
 Built on the systems engineering discipline behind [`gosuda`](https://github.com/gosuda) ([`bitcoin-rs`](https://github.com/gosuda/bitcoin-rs), [`sloplint`](https://github.com/gosuda/sloplint), [`LoGOs`](https://github.com/gosuda/LoGOs), [`portal-tunnel`](https://github.com/gosuda/portal-tunnel), [`gglint`](https://github.com/gosuda/gglint), and [`gvx-serverless-actions-runner`](https://github.com/gosuda/gvx-serverless-actions-runner)) and [`metaphoric-dev`](https://github.com/metaphoric-dev). Project home: [dalgona.si](https://dalgona.si).
 
@@ -80,17 +80,16 @@ just desktop-build
 
 ## Quick start
 
-Build both binaries, verify your setup with local health checks, and run the end-to-end smoke check against the bundled stub backend:
+Build both binaries, list available providers, and run the end-to-end smoke check against the bundled stub backend:
 
 ```sh
 just build
 bin/dal --version
 bin/dal login
-bin/dalgona doctor
 just live-check-dal
 ```
 
-To use a live provider, sign in with `bin/dal login <provider>` or `bin/dalgona login <provider>`, then launch `bin/dal --preset Balanced` or `bin/dalgona --preset Balanced` in any workspace. Because each product keeps its own home (`~/.dal` and `~/.dalgona`), sign in for each binary you plan to run. See [Usage](#usage) for provider sessions, daemon startup, and remote boxes.
+To use a live provider, sign in with `bin/dal login <provider>` or `bin/dalgona login <provider>`, verify your setup with `bin/dalgona doctor`, and launch `bin/dal --preset Balanced` or `bin/dalgona --preset Balanced` in any workspace. Because each product keeps its own home (`~/.dal` and `~/.dalgona`), sign in for each binary you plan to run. See [Usage](#usage) for provider sessions, daemon startup, and remote boxes.
 
 ## Features
 
@@ -313,24 +312,12 @@ just desktop-check-static
 just live-tui-e2e
 ```
 
-Core charter, design, and specification documents:
-
-- [docs/README.md](docs/README.md): full specification and decision index
-- [SOUL.md](SOUL.md): product charter and explicit refusals
-- [INVARIANTS.md](INVARIANTS.md): mandatory engineering invariants and enforcement gates
-- [TASTE.md](TASTE.md): interface, orchestration, and `daltoki` review rubric
-- [DESIGN.md](DESIGN.md): palettes, typography, spacing tokens, and surface physics
-
 ### Contributing
 
-Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code, [REVIEW.md](REVIEW.md) before reviewing changes, and [AGENTS.md](AGENTS.md) for repository agent rules. Run `just verify` before every commit, keep changes single-concern using the repository commit rules, and open pull requests targeting `main`.
+Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code, [REVIEW.md](REVIEW.md) before reviewing changes, and [AGENTS.md](AGENTS.md) for repository agent rules. Report security issues privately under [SECURITY.md](SECURITY.md). Run `just verify` before every commit, keep changes single-concern using the repository commit rules, and open pull requests targeting `main`.
 
 ## License
 
-`dal` and `dalgona` are distributed under the **Sustainable Use License, Version 1.0** in [LICENSE.md](LICENSE.md). This is a source-available, fair-code license that permits internal business, non-commercial, and personal use under its stated limitations. Read [LICENSE.md](LICENSE.md) before distributing modified or unmodified copies.
+`dal` and `dalgona` are distributed under the Sustainable Use License, Version 1.0 in [LICENSE.md](LICENSE.md). This is a source-available, fair-code license that permits internal business, non-commercial, and personal use under its stated limitations. Read [LICENSE.md](LICENSE.md) before distributing modified or unmodified copies.
 
 Third-party components keep their original licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the GNU Unifont 18.0.01 (SIL Open Font License, Version 1.1) section in [LICENSE.md](LICENSE.md).
-
-
-
-[![Built with Depot](https://depot.dev/badges/built-with-depot.svg)](https://depot.dev)

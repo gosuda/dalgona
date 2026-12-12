@@ -1,0 +1,54 @@
+name: "Bug report"
+description: "Report a defect in dal, dalgona, Web UI, Gio desktop, or daltoki."
+labels:
+  - "bug"
+body:
+  - type: "dropdown"
+    id: "product"
+    attributes:
+      label: "Product"
+      options:
+        - "dal"
+        - "dalgona"
+        - "dalgona web"
+        - "dalgona-gui"
+        - "daltoki"
+        - "Other"
+    validations:
+      required: true
+  - type: "input"
+    id: "version"
+    attributes:
+      label: "Version or commit"
+      description: "Output of `dal --version` or `dalgona --version`, or the git commit hash."
+      placeholder: "dal v0.0.0-..."
+    validations:
+      required: true
+  - type: "input"
+    id: "environment"
+    attributes:
+      label: "Environment"
+      description: "Operating system, architecture, terminal or browser, and Go version."
+      placeholder: "Linux x86_64, Ghostty, Go 1.27.5"
+    validations:
+      required: true
+  - type: "textarea"
+    id: "summary"
+    attributes:
+      label: "What happened and steps to reproduce"
+      description: "Describe the failure and list the exact commands or actions needed to reproduce it."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "expected"
+    attributes:
+      label: "Expected behavior"
+      description: "State what should have happened under the docs or contract."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "diagnostics"
+    attributes:
+      label: "Diagnostic output"
+      description: "Optional output from `dalgona doctor` or a secret-masked `/bug` bundle. Never paste raw API keys, tokens, or credentials."
+      render: "text"
