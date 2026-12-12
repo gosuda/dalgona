@@ -164,26 +164,14 @@ func runExecServer(ctx context.Context, cfg execServerConfig, stdin io.Reader, s
 }
 
 func validateExecRootAlias(root string) (string, error) {
-	if _, err := resolveExecRoot(root); err != nil {
-		return "", err
-	}
 	abs, err := filepath.Abs(root)
 	if err != nil {
+		return "", fmt.Errorf("exec-server: resolve root %s: %w", root, err)
+	}
+	if _, err := filepath.EvalSymlinks(abs); err != nil {
 		return "", fmt.Errorf("exec-server: resolve root %s: %w", root, err)
 	}
 	return filepath.Clean(abs), nil
-}
-
-func resolveExecRoot(root string) (string, error) {
-	abs, err := filepath.Abs(root)
-	if err != nil {
-		return "", fmt.Errorf("exec-server: resolve root %s: %w", root, err)
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err != nil {
-		return "", fmt.Errorf("exec-server: resolve root %s: %w", root, err)
-	}
-	return filepath.Clean(resolved), nil
 }
 
 func prepareExecRoot(root, data string) (string, error) {

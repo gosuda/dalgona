@@ -129,6 +129,16 @@ func TestExecServerAllowsRunsMetadataOnly(t *testing.T) {
 	}
 	_, statErr := remote.Stat(t.Context(), outside)
 	assertRootEscapeErr(t, "Stat on outside path", statErr)
+	assertRelativeSymlinkStatBlocked(t, remote, workspace, base)
+}
+
+func assertRelativeSymlinkStatBlocked(t *testing.T, remote *Remote, workspace, outsideDir string) {
+	t.Helper()
+	if err := os.Symlink(outsideDir, filepath.Join(workspace, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	_, relErr := remote.Stat(t.Context(), filepath.Join("escape", "secret.txt"))
+	assertRootEscapeErr(t, "Stat on relative escaping symlink", relErr)
 }
 
 func assertRootEscapeErr(t *testing.T, label string, err error) {

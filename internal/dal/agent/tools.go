@@ -831,7 +831,7 @@ func (w *worker) runExec(ctx context.Context, p *prepared, env tool.Env) (tool.R
 }
 
 func toolNeedsSandbox(class tool.Class, name string) bool {
-	return class == tool.ClassExec || name == "search" || name == "webfetch"
+	return class == tool.ClassExec || name == "search" || name == "web_fetch"
 }
 
 func (w *worker) baseEnv(sandbox runner.Sandbox) tool.Env {

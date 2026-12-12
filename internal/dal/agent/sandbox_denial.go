@@ -85,7 +85,7 @@ func (w *worker) maskToolMeta(meta jsontext.Value) (jsontext.Value, error) {
 	}
 	var fields map[string]jsontext.Value
 	if err = json.Unmarshal(meta, &fields); err != nil {
-		return meta, nil
+		return nil, err
 	}
 	encoded, err := json.Marshal(masked)
 	if err != nil {

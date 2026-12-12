@@ -244,7 +244,7 @@ func checkMetadataFSPath(params jsontext.Value, policy execPolicy) error {
 	if err := clampPathInsideRoot(policy.root, path); err == nil {
 		return nil
 	}
-	if policy.runsRoot != "" && clampPathInsideRoot(policy.runsRoot, path) == nil {
+	if policy.runsRoot != "" && filepath.IsAbs(path) && clampPathInsideRoot(policy.runsRoot, path) == nil {
 		return nil
 	}
 	return errRootEscape
