@@ -192,9 +192,14 @@ func (t *Thread) launchChild(ctx context.Context, callID, id string, req TaskReq
 }
 
 func (t *Thread) ChildText(ctx context.Context, childID string) (string, error) {
+	text, _, err := t.ChildOutput(ctx, childID)
+	return text, err
+}
+
+func (t *Thread) ChildOutput(ctx context.Context, childID string) (string, bool, error) {
 	child, err := t.host.Resume(ctx, childID)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	return finalText(ctx, child)
 }
@@ -223,28 +228,45 @@ func (t *Thread) StopChild(childID string) {
 type childEnd struct {
 	running bool
 	history childHistory
-	damage  error
+	err     error
 }
 
-func finalText(ctx context.Context, child *Thread) (string, error) {
+func (a *actor) childEnd() childEnd {
+	if a.damage != nil {
+		return childEnd{err: a.damage}
+	}
+	if a.busy || a.state.TurnID != "" {
+		return childEnd{running: true}
+	}
+	history := scanChild(a.records)
+	switch history.turn.Status {
+	case statusFailed:
+		return childEnd{err: fmt.Errorf("agent: child turn failed: %s", history.turn.Error)}
+	case statusInterrupted:
+		return childEnd{err: errInterrupted}
+	default:
+		return childEnd{history: history}
+	}
+}
+
+func finalText(ctx context.Context, child *Thread) (string, bool, error) {
 	for {
-		end, err := ask(ctx, child, func(a *actor) childEnd {
-			return childEnd{running: a.busy || a.state.TurnID != "", history: scanChild(a.records), damage: a.damage}
-		})
+		end, err := ask(ctx, child, (*actor).childEnd)
 		switch {
 		case err != nil:
-			return "", err
-		case end.damage != nil:
-			return "", end.damage
+			return "", false, err
+		case end.err != nil:
+			return "", false, end.err
 		case end.running:
 			err = waitTurnEnd(ctx, child)
 		case end.history.yield != nil:
-			return string(child.yieldResult(*end.history.yield).Output), nil
+			return string(child.yieldResult(*end.history.yield).Output), true, nil
 		default:
-			return child.host.loadText(end.history.last.Text, end.history.last.TextBlob)
+			text, loadErr := child.host.loadText(end.history.last.Text, end.history.last.TextBlob)
+			return text, false, loadErr
 		}
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
 	}
 }

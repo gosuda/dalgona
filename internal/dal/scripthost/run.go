@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -152,6 +151,13 @@ func completePlanScript(fx *effects, runID string, res RunResult, execErr error)
 
 func runPlanWaves(ctx context.Context, fx *effects, runID string, plan CompiledPlan, spec RunSpec) (RunResult, error) {
 	st := newRunState(fx, runID, plan, spec)
+	if spec.RepoDir != "" && graphHasWrites(plan.Graph) {
+		workspace, err := ResolveRecipeWorkspace(spec.RepoDir)
+		if err != nil {
+			return st.result(), err
+		}
+		st.workspace = workspace
+	}
 	if err := st.executeWaves(ctx); err != nil {
 		return st.result(), err
 	}
@@ -159,18 +165,21 @@ func runPlanWaves(ctx context.Context, fx *effects, runID string, plan CompiledP
 }
 
 type runState struct {
-	mu       sync.Mutex
-	fx       *effects
-	runID    string
-	plan     CompiledPlan
-	spec     RunSpec
-	leases   *LeaseTable
-	snap     agent.TopologySnapshot
-	nodeIdx  map[string]int
-	outputs  map[string]string
-	done     map[string]bool
-	finalOut string
-	nextSlot int
+	mu          sync.Mutex
+	fx          *effects
+	runID       string
+	plan        CompiledPlan
+	spec        RunSpec
+	leases      *LeaseTable
+	snap        agent.TopologySnapshot
+	nodeIdx     map[string]int
+	outputs     map[string]string
+	done        map[string]bool
+	finalOut    string
+	nextSlot    int
+	workspace   RecipeWorkspace
+	worktrees   []NodeWorktree
+	waveApplied bool
 }
 
 type nodeOutcome struct {
@@ -271,6 +280,7 @@ func depsReady(needs []string, done map[string]bool) bool {
 }
 
 func (st *runState) runWave(ctx context.Context, wave []Node) error {
+	defer st.removeWaveWorktrees()
 	st.markNodes(wave, nodeStateRunning)
 	st.emitSnapshot()
 	parallel, serial := st.partitionWave(wave)
@@ -293,6 +303,12 @@ func (st *runState) runWave(ctx context.Context, wave []Node) error {
 }
 
 func (st *runState) runSerialBatch(ctx context.Context, serial []scheduledNode) ([]nodeOutcome, error) {
+	if err := st.checkWaveApplied(); err != nil {
+		return nil, err
+	}
+	if st.waveApplied {
+		return st.runSerialNodes(ctx, serial, ""), nil
+	}
 	baseCommit, err := st.prepareWaveBase(ctx)
 	if err != nil {
 		return nil, err
@@ -309,7 +325,7 @@ func (st *runState) prepareWaveBase(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("scripthost: create wave dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
-	return SnapshotTreeCommit(ctx, st.spec.RepoDir, tmpDir)
+	return SnapshotTreeCommit(ctx, st.workspace.Root, tmpDir)
 }
 
 func graphHasWrites(g Graph) bool {
@@ -379,12 +395,11 @@ func (st *runState) runOneNode(ctx context.Context, work scheduledNode, baseComm
 		return st.failNodeOutcome(work.node, start, err)
 	}
 	defer releaseLease()
-	workspace, cleanup, err := st.nodeWorkspace(ctx, work.node, baseCommit)
+	wt, err := st.nodeWorktree(ctx, work, baseCommit)
 	if err != nil {
 		return st.failNodeOutcome(work.node, start, err)
 	}
-	defer cleanup()
-	out, patch, err := st.executeNode(ctx, work, workspace, baseCommit)
+	out, patch, err := st.executeNode(ctx, work, wt)
 	if err != nil {
 		return st.failNodeOutcome(work.node, start, err)
 	}
@@ -392,8 +407,8 @@ func (st *runState) runOneNode(ctx context.Context, work scheduledNode, baseComm
 	return nodeOutcome{node: work.node, output: out, patch: patch, elapsed: time.Since(start)}
 }
 
-func (st *runState) executeNode(ctx context.Context, work scheduledNode, workspace, baseCommit string) (WorkerOutput, []byte, error) {
-	in := st.buildWorkerInput(work.node, workspace)
+func (st *runState) executeNode(ctx context.Context, work scheduledNode, wt NodeWorktree) (WorkerOutput, []byte, error) {
+	in := st.buildWorkerInput(work.node, wt.Workspace(st.workspace))
 	out, err := st.invokeWorker(ctx, work, in)
 	if err != nil {
 		return WorkerOutput{}, nil, fmt.Errorf("scripthost: node %s: %w", work.node.ID, err)
@@ -401,37 +416,14 @@ func (st *runState) executeNode(ctx context.Context, work scheduledNode, workspa
 	if len(work.node.Schema) > 0 && !OutputMatches(work.node.Schema, out.Text) {
 		return WorkerOutput{}, nil, fmt.Errorf("graph: node %q output does not match its schema", work.node.ID)
 	}
-	patch, err := st.captureNodePatch(ctx, workspace, baseCommit, work.node)
+	if wt.Dir == "" {
+		return out, nil, nil
+	}
+	patch, err := wt.CapturePatch(ctx, st.workspace, work.node)
 	if err != nil {
 		return WorkerOutput{}, nil, err
 	}
 	return out, patch, nil
-}
-
-func (st *runState) nodeWorkspace(ctx context.Context, node Node, baseCommit string) (string, func(), error) {
-	if len(node.Writes) == 0 || st.spec.RepoDir == "" {
-		return "", func() {}, nil
-	}
-	tmpDir, err := os.MkdirTemp(st.spec.WorktreeRoot, "dalgona-wt-"+node.ID+"-*")
-	if err != nil {
-		return "", func() {}, fmt.Errorf("scripthost: create worktree dir: %w", err)
-	}
-	wtDir := filepath.Join(tmpDir, "tree")
-	if err := CreateWorktree(ctx, st.spec.RepoDir, wtDir, baseCommit); err != nil {
-		_ = os.RemoveAll(tmpDir)
-		return "", func() {}, err
-	}
-	return wtDir, func() {
-		RemoveWorktree(st.spec.RepoDir, wtDir)
-		_ = os.RemoveAll(tmpDir)
-	}, nil
-}
-
-func (st *runState) captureNodePatch(ctx context.Context, wtDir, baseCommit string, node Node) ([]byte, error) {
-	if len(node.Writes) == 0 || st.spec.RepoDir == "" {
-		return nil, nil
-	}
-	return CaptureWorktreePatch(ctx, wtDir, baseCommit, node)
 }
 
 func (st *runState) invokeWorker(ctx context.Context, work scheduledNode, in WorkerInput) (WorkerOutput, error) {
@@ -459,18 +451,16 @@ func (st *runState) superviseChildNode(ctx context.Context, work scheduledNode, 
 		EditStyle: work.node.EditStyle,
 		ReadOnly:  len(work.node.Writes) == 0,
 	}
+	if len(work.node.Writes) > 0 && st.waveApplied {
+		if _, ok := st.fx.Lookup(slot.Run, slot.N); !ok {
+			return "", fmt.Errorf("scripthost: missing spawn effect for applied node %s", work.node.ID)
+		}
+	}
 	childID, err := superviseSpawn(ctx, st.fx, slot, req)
 	if err != nil {
 		return "", err
 	}
-	raw, err := st.fx.t.ChildText(ctx, childID)
-	if err != nil {
-		if ctx.Err() != nil {
-			st.fx.t.StopChild(childID)
-		}
-		return "", err
-	}
-	return UnwrapYield(raw, work.node.Schema, work.node.ID)
+	return nodeOutput(ctx, st.fx.t, childID, work.node)
 }
 
 func superviseSpawn(ctx context.Context, fx *effects, slot script.Slot, req agent.TaskRequest) (string, error) {
@@ -503,19 +493,26 @@ func recordedChildID(rec script.Recorded, slot script.Slot) (string, error) {
 	return decodeJSONString(rec.Result)
 }
 
-func SuperviseYield(ctx context.Context, t *agent.Thread, id string, req agent.TaskRequest) (string, error) {
+func SuperviseYield(ctx context.Context, t *agent.Thread, id string, req agent.TaskRequest, node Node) (string, error) {
 	childID, err := t.StartChild(ctx, id, req)
 	if err != nil {
 		return "", err
 	}
-	raw, err := t.ChildText(ctx, childID)
+	return nodeOutput(ctx, t, childID, node)
+}
+
+func nodeOutput(ctx context.Context, t *agent.Thread, childID string, node Node) (string, error) {
+	raw, yielded, err := t.ChildOutput(ctx, childID)
 	if err != nil {
 		if ctx.Err() != nil {
 			t.StopChild(childID)
 		}
 		return "", err
 	}
-	return UnwrapYield(raw, nil, "")
+	if !yielded {
+		return raw, nil
+	}
+	return UnwrapYield(raw, node.Schema, node.ID)
 }
 
 func UnwrapYield(raw string, schema jsontext.Value, nodeID string) (string, error) {
@@ -534,18 +531,15 @@ func UnwrapYield(raw string, schema jsontext.Value, nodeID string) (string, erro
 		}
 	}
 	if dataVal, hasData := fields["data"]; hasData {
-		return unwrapYieldData(raw, dataVal, schema, nodeID)
+		return unwrapYieldData(dataVal, schema, nodeID)
 	}
 	return raw, nil
 }
 
-func unwrapYieldData(raw string, dataVal, schema jsontext.Value, nodeID string) (string, error) {
+func unwrapYieldData(dataVal, schema jsontext.Value, nodeID string) (string, error) {
 	if len(schema) > 0 {
 		if OutputMatches(schema, string(dataVal)) {
 			return string(dataVal), nil
-		}
-		if OutputMatches(schema, raw) {
-			return raw, nil
 		}
 		return "", fmt.Errorf("graph: node %q output does not match its schema", nodeID)
 	}
@@ -643,9 +637,15 @@ func (st *runState) settleWave(ctx context.Context, outcomes []nodeOutcome) erro
 		return firstErr
 	}
 	if len(patches) > 0 {
-		if err := ApplyPatchesAtomic(ctx, st.spec.RepoDir, patches); err != nil {
+		if err := ApplyPatchesAtomic(ctx, st.workspace.Root, patches); err != nil {
 			st.markFailed(outcomes...)
 			st.emitSnapshot()
+			return err
+		}
+	}
+	if len(st.worktrees) != 0 && st.fx != nil && st.spec.Worker == nil {
+		if err := st.fx.Record(st.appliedSlot(), jsontext.Value("true")); err != nil {
+			st.worktrees = nil
 			return err
 		}
 	}

@@ -136,6 +136,39 @@ func TestNegativeControl3CompileRejectsOverlappingParallelWritesAndCycles(t *tes
 	}
 }
 
+func TestFailedWriterStopsDependentAndDiscardsPartialEdit(t *testing.T) {
+	t.Parallel()
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Graph: &scripthost.Graph{Nodes: []scripthost.Node{
+			{ID: "edit", Role: "builder", Prompt: "edit", Writes: []string{"pkg/**"}},
+			{ID: "inspect", Role: "reviewer", Prompt: "inspect", Needs: []string{"edit"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cause := range []error{errors.New("provider failed"), context.Canceled} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			repo := initTestRepo(t, map[string]string{"pkg/file": "original"})
+			var inspected atomic.Bool
+			_, err := orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+				RepoDir: repo,
+				Worker: func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+					if in.Node.ID == "inspect" {
+						inspected.Store(true)
+						return orchestrate.WorkerOutput{}, nil
+					}
+					writeTestFile(t, in.Workspace, "pkg/file", "partial")
+					return orchestrate.WorkerOutput{Text: "unfinished"}, cause
+				},
+			})
+			if !errors.Is(err, cause) || inspected.Load() || readTestFile(t, repo, "pkg/file") != "original" {
+				t.Fatalf("failed writer: err=%v, inspected=%t, file=%q", err, inspected.Load(), readTestFile(t, repo, "pkg/file"))
+			}
+		})
+	}
+}
+
 func TestRunParallelWorktreesMergeDisjointGlobsAndObserveWaveOutputs(t *testing.T) {
 	t.Parallel()
 	repo := initTestRepo(t, map[string]string{

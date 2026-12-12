@@ -139,6 +139,67 @@ func TestSpawnChildCancelAttributionAndSlotEviction(t *testing.T) {
 	}
 }
 
+func TestChildTextPropagatesFailureBeforeFirstReply(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.model.push(failing(400, `{"error":{"message":"request rejected"}}`), text("recovered"))
+	parent := h.start()
+	seedSpawnCalls(t, h, parent, "fail", 1)
+	id, err := parent.StartChild(t.Context(), "fail-0", TaskRequest{Prompt: "prepare report"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := parent.ChildText(t.Context(), id)
+	ended := lastTurn(h.events(id))
+	if ended.Status != statusFailed || ended.Error == "" {
+		t.Fatalf("child turn = %+v, want a recorded provider failure", ended)
+	}
+	if got != "" || err == nil || !strings.Contains(err.Error(), ended.Error) {
+		t.Fatalf("ChildText = (%q, %v), want no output and the recorded failure %q", got, err, ended.Error)
+	}
+
+	h.submit(resumeOrFail(t, h.host, id), "try again")
+	if got, err := parent.ChildText(t.Context(), id); err != nil || got != "recovered" {
+		t.Fatalf("ChildText after successful retry = (%q, %v)", got, err)
+	}
+}
+
+func TestChildTextRejectsStaleOutputAfterChildInterrupt(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name  string
+		reply response
+		want  string
+	}{
+		{"assistant text", text("draft"), "draft"},
+		{"yield", yieldData("draft", `"draft"`), `{"data":"draft"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t)
+			gate := make(chan struct{})
+			defer close(gate)
+			h.model.push(tc.reply, response{body: sseText("final"), gate: gate})
+			parent := h.start()
+			seedSpawnCalls(t, h, parent, "interrupt", 1)
+			id, err := parent.StartChild(t.Context(), "interrupt-0", TaskRequest{Prompt: "prepare draft"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := parent.ChildText(t.Context(), id); err != nil || got != tc.want {
+				t.Fatalf("ChildText before interrupt = (%q, %v), want %q", got, err, tc.want)
+			}
+			child := resumeOrFail(t, h.host, id)
+			h.submit(child, "finish report")
+			h.waitRequests(2)
+			child.Interrupt()
+			if got, err := parent.ChildText(t.Context(), id); got != "" || !errors.Is(err, errInterrupted) {
+				t.Fatalf("ChildText = (%q, %v), want no output and a child interruption", got, err)
+			}
+		})
+	}
+}
+
 func TestWaitTurnEndDoesNotSpinOrLeakOnChildClose(t *testing.T) {
 	t.Parallel()
 	blocker := closeBlockingTool{started: make(chan struct{}), release: make(chan struct{})}
