@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
@@ -196,7 +197,7 @@ func (p *lspPool) executeOnEntry(ctx context.Context, entry *lspPoolEntry, run l
 
 func dispatchOnSession(ctx context.Context, sess *lspSession, run lspRunSpec) (rpc.LSPQueryResult, error) {
 	uri := pathToFileURI(run.absPath)
-	if err := sess.syncDocument(uri, run.language, run.source); err != nil {
+	if err := sess.syncDocument(ctx, uri, run.language, run.source); err != nil {
 		return rpc.LSPQueryResult{}, err
 	}
 	return sess.dispatch(ctx, run.root, uri, run.params)
@@ -487,28 +488,33 @@ type lspOpenDoc struct {
 }
 
 type lspSession struct {
-	cmd         *exec.Cmd
-	stdin       io.WriteCloser
-	stdout      io.Closer
-	reader      *bufio.Reader
-	diagWait    time.Duration
-	writeMu     sync.Mutex
-	mu          sync.Mutex
-	nextID      int64
-	diagnostics map[string][]string
-	diagSignals map[string]chan struct{}
-	pending     map[int64]chan lspMessage
-	openDocs    map[string]*lspOpenDoc
-	docClock    int64
-	readErr     error
-	readerDone  chan struct{}
-	replyCh     chan []byte
-	replyStop   chan struct{}
-	replyDone   chan struct{}
-	closeOnce   sync.Once
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser
+	stdout         io.Closer
+	reader         *bufio.Reader
+	diagWait       time.Duration
+	writeMu        sync.Mutex
+	mu             sync.Mutex
+	nextID         int64
+	diagnostics    map[string][]string
+	diagSignals    map[string]chan struct{}
+	pending        map[int64]chan lspMessage
+	openDocs       map[string]*lspOpenDoc
+	docClock       int64
+	readErr        error
+	readerDone     chan struct{}
+	replyCh        chan []byte
+	replyStop      chan struct{}
+	replyDone      chan struct{}
+	replyCtx       context.Context
+	replyCancel    context.CancelFunc
+	writeAborted   atomic.Bool
+	stdinCloseOnce sync.Once
+	closeOnce      sync.Once
 }
 
 func newLSPSession(cmd *exec.Cmd, stdin io.WriteCloser, stdout io.ReadCloser) *lspSession {
+	replyCtx, replyCancel := context.WithCancel(context.Background())
 	sess := &lspSession{
 		cmd:         cmd,
 		stdin:       stdin,
@@ -523,6 +529,8 @@ func newLSPSession(cmd *exec.Cmd, stdin io.WriteCloser, stdout io.ReadCloser) *l
 		replyCh:     make(chan []byte, 64),
 		replyStop:   make(chan struct{}),
 		replyDone:   make(chan struct{}),
+		replyCtx:    replyCtx,
+		replyCancel: replyCancel,
 	}
 	go sess.replyLoop()
 	go sess.readLoop()
@@ -568,7 +576,7 @@ func mergeLSPEnv(extra map[string]string) []string {
 }
 
 func (s *lspSession) alive() bool {
-	if s.readerDone == nil {
+	if s.readerDone == nil || s.writeAborted.Load() {
 		return false
 	}
 	select {
@@ -576,6 +584,20 @@ func (s *lspSession) alive() bool {
 		return false
 	default:
 		return true
+	}
+}
+
+func (s *lspSession) closeStdin() {
+	s.stdinCloseOnce.Do(func() {
+		closeIfNonNil(s.stdin)
+	})
+}
+
+func (s *lspSession) abortWrite() {
+	s.writeAborted.Store(true)
+	s.closeStdin()
+	if s.cmd != nil && s.cmd.Process != nil {
+		_ = s.cmd.Process.Kill()
 	}
 }
 
@@ -597,10 +619,13 @@ func (s *lspSession) shutdownSession() {
 }
 
 func (s *lspSession) stopReplyWriter() {
+	if s.replyCancel != nil {
+		s.replyCancel()
+	}
 	if s.replyStop != nil {
 		close(s.replyStop)
 	}
-	closeIfNonNil(s.stdin)
+	s.closeStdin()
 	waitDone(s.replyDone)
 }
 
@@ -617,10 +642,13 @@ func waitDone(ch <-chan struct{}) {
 }
 
 func (s *lspSession) gracefulShutdown() {
+	if s.writeAborted.Load() {
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), defaultLSPShutdownTTL)
 	defer cancel()
 	_, _ = s.call(ctx, "shutdown", nil)
-	_ = s.notify("exit", nil)
+	_ = s.notify(ctx, "exit", nil)
 }
 
 func (s *lspSession) stopProcess() {
@@ -655,10 +683,10 @@ func (s *lspSession) initialize(ctx context.Context, rootURI string) error {
 	if _, err := s.call(ctx, "initialize", initParams); err != nil {
 		return err
 	}
-	return s.notify("initialized", map[string]any{})
+	return s.notify(ctx, "initialized", map[string]any{})
 }
 
-func (s *lspSession) syncDocument(uri, language, text string) error {
+func (s *lspSession) syncDocument(ctx context.Context, uri, language, text string) error {
 	hash := sha256.Sum256([]byte(text))
 	s.docClock++
 	if doc, opened := s.openDocs[uri]; opened {
@@ -669,16 +697,16 @@ func (s *lspSession) syncDocument(uri, language, text string) error {
 		doc.version++
 		doc.hash = hash
 		s.clearDiagnostics(uri)
-		return s.notify("textDocument/didChange", map[string]any{
+		return s.notify(ctx, "textDocument/didChange", map[string]any{
 			"textDocument":   map[string]any{"uri": uri, "version": doc.version},
 			"contentChanges": []map[string]string{{"text": text}},
 		})
 	}
 	if len(s.openDocs) >= maxLSPOpenDocs {
-		s.evictOldestDoc()
+		s.evictOldestDoc(ctx)
 	}
 	s.openDocs[uri] = &lspOpenDoc{version: 1, hash: hash, lastUsed: s.docClock}
-	return s.notify("textDocument/didOpen", map[string]any{
+	return s.notify(ctx, "textDocument/didOpen", map[string]any{
 		"textDocument": map[string]any{
 			"uri":        uri,
 			"languageId": language,
@@ -688,7 +716,7 @@ func (s *lspSession) syncDocument(uri, language, text string) error {
 	})
 }
 
-func (s *lspSession) evictOldestDoc() {
+func (s *lspSession) evictOldestDoc(ctx context.Context) {
 	var oldestURI string
 	var oldestClock int64
 	for uri, doc := range s.openDocs {
@@ -702,7 +730,7 @@ func (s *lspSession) evictOldestDoc() {
 	}
 	delete(s.openDocs, oldestURI)
 	s.clearDiagnostics(oldestURI)
-	_ = s.notify("textDocument/didClose", map[string]any{
+	_ = s.notify(ctx, "textDocument/didClose", map[string]any{
 		"textDocument": map[string]string{"uri": oldestURI},
 	})
 }
@@ -841,12 +869,12 @@ type lspMessage struct {
 	Error   *lspRPCError   `json:"error,omitzero"`
 }
 
-func (s *lspSession) notify(method string, params any) error {
+func (s *lspSession) notify(ctx context.Context, method string, params any) error {
 	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 	if err != nil {
 		return err
 	}
-	return s.writeFrame(raw)
+	return s.writeFrame(ctx, raw)
 }
 
 func (s *lspSession) call(ctx context.Context, method string, params any) (jsontext.Value, error) {
@@ -865,7 +893,7 @@ func (s *lspSession) call(ctx context.Context, method string, params any) (jsont
 	if err != nil {
 		return nil, err
 	}
-	if err = s.writeFrame(raw); err != nil {
+	if err = s.writeFrame(ctx, raw); err != nil {
 		return nil, err
 	}
 	select {
@@ -897,26 +925,51 @@ func unwrapLSPResponse(msg lspMessage) (jsontext.Value, error) {
 	return msg.Result, nil
 }
 
-func (s *lspSession) writeFrame(payload []byte) error {
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-	if s.stdin == nil {
-		return io.ErrClosedPipe
-	}
-	header := fmt.Sprintf("Content-Length: %d\r\n\r\n", len(payload))
-	if _, err := io.WriteString(s.stdin, header); err != nil {
+func (s *lspSession) writeFrame(ctx context.Context, payload []byte) error {
+	if err := s.writePrecheck(ctx); err != nil {
 		return err
 	}
-	_, err := s.stdin.Write(payload)
-	return err
+	stop := context.AfterFunc(ctx, s.abortWrite)
+	defer stop()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.writePrecheck(ctx); err != nil {
+		return err
+	}
+	return s.writeFrameLocked(ctx, payload)
+}
+
+func (s *lspSession) writePrecheck(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.writeAborted.Load() || s.stdin == nil {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+
+func (s *lspSession) writeFrameLocked(ctx context.Context, payload []byte) error {
+	header := fmt.Sprintf("Content-Length: %d\r\n\r\n", len(payload))
+	if _, err := io.WriteString(s.stdin, header); err != nil {
+		return cmp.Or(ctx.Err(), err)
+	}
+	if _, err := s.stdin.Write(payload); err != nil {
+		return cmp.Or(ctx.Err(), err)
+	}
+	return nil
 }
 
 func (s *lspSession) replyLoop() {
 	defer close(s.replyDone)
+	ctx := s.replyCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	for {
 		select {
 		case payload := <-s.replyCh:
-			if err := s.writeFrame(payload); err != nil {
+			if err := s.writeFrame(ctx, payload); err != nil {
 				return
 			}
 		case <-s.replyStop:
@@ -928,7 +981,12 @@ func (s *lspSession) replyLoop() {
 }
 
 func (s *lspSession) readLoop() {
-	defer close(s.readerDone)
+	defer func() {
+		if s.replyCancel != nil {
+			s.replyCancel()
+		}
+		close(s.readerDone)
+	}()
 	for {
 		frame, err := readLSPFrame(s.reader)
 		if err != nil {

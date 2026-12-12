@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -509,6 +510,10 @@ func TestFakeLSPHelperProcess(t *testing.T) {
 	if os.Getenv("DALGONA_TEST_LSP_HELPER") != "1" {
 		return
 	}
+	if os.Getenv("DALGONA_TEST_LSP_HANG_STDIN") == "1" {
+		time.Sleep(30 * time.Second)
+		os.Exit(0)
+	}
 	helper := fakeLSPHelper{
 		logPath:     os.Getenv("DALGONA_TEST_LSP_LOG"),
 		startedPath: os.Getenv("DALGONA_TEST_LSP_STARTED"),
@@ -638,6 +643,46 @@ func TestLSPPoolEvictsBrokenEntryWithQueuedCallerWithoutLeakingProcess(t *testin
 		"shutdown": 1,
 		"exit":     1,
 	})
+}
+
+func TestLSPSessionBlockedStdinWriteCancelsAndClosesPromptly(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	sess, err := startLSPSession(exe, config.LSPServerSpec{
+		Command: exe,
+		Args:    []string{"-test.run=^TestFakeLSPHelperProcess$"},
+		Env: map[string]string{
+			"DALGONA_TEST_LSP_HELPER":     "1",
+			"DALGONA_TEST_LSP_HANG_STDIN": "1",
+		},
+	}, t.TempDir())
+	if err != nil {
+		t.Fatalf("startLSPSession: %v", err)
+	}
+	largeDoc := strings.Repeat("x", 512<<10)
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = sess.syncDocument(ctx, "file:///workspace/huge.go", "go", largeDoc)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("syncDocument err = %v, want context.DeadlineExceeded", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("syncDocument blocked for %v, want prompt deadline abort", elapsed)
+	}
+	closeDone := make(chan struct{})
+	go func() {
+		sess.close()
+		close(closeDone)
+	}()
+	select {
+	case <-closeDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("sess.close() hung after blocked stdin write timeout")
+	}
 }
 
 func waitForFileExists(t *testing.T, path string, limit time.Duration) {
