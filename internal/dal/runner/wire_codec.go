@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"io/fs"
 	"maps"
@@ -22,21 +21,13 @@ func encodeInitialize() (jsontext.Value, error) {
 	if err := writeEnvironment(enc); err != nil {
 		return nil, err
 	}
-	if err := writeCapabilities(enc); err != nil {
+	if err := writeCapabilities(enc, HostCapabilities()); err != nil {
 		return nil, err
 	}
 	if err := enc.WriteToken(jsontext.EndObject); err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
-}
-
-func writeCapabilities(enc *jsontext.Encoder) error {
-	raw, err := json.Marshal(HostCapabilities())
-	if err != nil {
-		return err
-	}
-	return writeRaw(enc, "capabilities", raw)
 }
 
 func writeEnvironment(enc *jsontext.Encoder) error {
@@ -314,7 +305,7 @@ func writeSandbox(enc *jsontext.Encoder, sandbox Sandbox) error {
 	return enc.WriteToken(jsontext.EndObject)
 }
 
-func writeStringArray(enc *jsontext.Encoder, key string, values []string) error {
+func writeStringArray[T ~string](enc *jsontext.Encoder, key string, values []T) error {
 	if err := enc.WriteToken(jsontext.String(key)); err != nil {
 		return err
 	}
@@ -322,7 +313,7 @@ func writeStringArray(enc *jsontext.Encoder, key string, values []string) error 
 		return err
 	}
 	for _, value := range values {
-		if err := enc.WriteToken(jsontext.String(value)); err != nil {
+		if err := enc.WriteToken(jsontext.String(string(value))); err != nil {
 			return err
 		}
 	}

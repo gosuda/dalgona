@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -514,8 +515,107 @@ func requireInitializeCapabilities(t *testing.T, local *Local) {
 	defer func() { _ = remote.Close() }()
 	got := remote.Capabilities()
 	want := HostCapabilities()
-	if got.Backend != want.Backend || got.Available != want.Available || got.NetworkEnforcement != want.NetworkEnforcement {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("remote capabilities = %+v, want %+v", got, want)
+	}
+}
+
+func TestInitializeCapabilitiesWireFields(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		caps Capabilities
+		wire string
+	}{
+		{
+			name: "unavailable",
+			caps: Capabilities{Backend: "landlock", UnavailableCause: "missing ABI", NetworkEnforcement: "none"},
+			wire: `{"backend":"landlock","available":false,"unavailable_cause":"missing ABI","network_enforcement":"none"}`,
+		},
+		{
+			name: "available",
+			caps: Capabilities{
+				Backend:            "seatbelt",
+				Available:          true,
+				Modes:              []SandboxMode{SandboxReadOnly, SandboxWorkspaceWrite, SandboxOff},
+				NetworkEnforcement: "full",
+				NetworkDetail:      "deny network",
+				SocketIsolation:    "unix",
+				OuterSandbox:       true,
+				OuterSandboxReason: "container",
+				Detail:             "host probe",
+			},
+			wire: `{"backend":"seatbelt","available":true,"modes":["read-only","workspace-write","off"],
+				"network_enforcement":"full","network_detail":"deny network","socket_isolation":"unix",
+				"outer_sandbox":true,"outer_sandbox_reason":"container","detail":"host probe"}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			requireCapabilityEncoding(t, tc.caps, tc.wire)
+			raw := jsontext.Value(`{"environmentInfo":{"executorVersion":"v1"},"capabilities":` + tc.wire + `}`)
+			_, got, err := decodeInitializeResult(raw)
+			if err != nil || !reflect.DeepEqual(got, tc.caps) {
+				t.Fatalf("decoded capabilities = %+v, %v; want %+v", got, err, tc.caps)
+			}
+		})
+	}
+}
+
+func requireCapabilityEncoding(t *testing.T, caps Capabilities, wire string) {
+	t.Helper()
+	var buf bytes.Buffer
+	enc := jsontext.NewEncoder(&buf)
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCapabilities(enc, caps); err != nil {
+		t.Fatal(err)
+	}
+	if err := enc.WriteToken(jsontext.EndObject); err != nil {
+		t.Fatal(err)
+	}
+	got := jsontext.Value(buf.Bytes())
+	want := jsontext.Value(`{"capabilities":` + wire + `}`)
+	if err := got.Canonicalize(); err != nil {
+		t.Fatal(err)
+	}
+	if err := want.Canonicalize(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("encoded capabilities = %s, want %s", got, want)
+	}
+}
+
+func TestInitializeCapabilitiesDefaultsAndExtensions(t *testing.T) {
+	for _, tc := range []struct {
+		fields string
+		want   Capabilities
+	}{
+		{``, Capabilities{}},
+		{`,"capabilities":null`, Capabilities{}},
+		{`,"capabilities":{"backend":null,"available":null,"outer_sandbox":null,"modes":null}`, Capabilities{}},
+		{`,"capabilities":{"available":false,"outer_sandbox":false,"modes":[]}`, Capabilities{Modes: []SandboxMode{}}},
+		{`,"capabilities":{"extension":{"available":false},"available":true,"modes":["new",null]}`, Capabilities{Available: true, Modes: []SandboxMode{"new", ""}}},
+	} {
+		raw := jsontext.Value(`{"environmentInfo":{"executorVersion":"v1"}` + tc.fields + `}`)
+		version, got, err := decodeInitializeResult(raw)
+		if err != nil || version != "v1" || !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("initialize %s = %q, %+v, %v; want v1, %+v", raw, version, got, err, tc.want)
+		}
+	}
+}
+
+func TestInitializeCapabilitiesRejectWrongTypes(t *testing.T) {
+	for _, wire := range []string{
+		`[]`, `{"backend":false}`, `{"available":"false"}`, `{"unavailable_cause":1}`,
+		`{"modes":"off"}`, `{"modes":["read-only",false]}`, `{"network_enforcement":[]}`,
+		`{"network_detail":{}}`, `{"socket_isolation":true}`, `{"outer_sandbox":1}`,
+		`{"outer_sandbox_reason":false}`, `{"detail":42}`,
+	} {
+		raw := jsontext.Value(`{"environmentInfo":{"executorVersion":"v1"},"capabilities":` + wire + `}`)
+		if _, _, err := decodeInitializeResult(raw); err == nil {
+			t.Errorf("initialize accepted capabilities %s", wire)
+		}
 	}
 }
 

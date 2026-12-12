@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json/jsontext"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
@@ -138,11 +137,13 @@ func decodeInitializeResult(raw jsontext.Value) (string, Capabilities, error) {
 	if err != nil {
 		return "", Capabilities{}, err
 	}
-	var caps Capabilities
-	if rawCaps, hasCaps := fields["capabilities"]; hasCaps && rawCaps.Kind() != jsontext.KindNull {
-		if err := json.Unmarshal(rawCaps, &caps); err != nil {
-			return "", Capabilities{}, fmt.Errorf("runner: decode capabilities: %w", err)
-		}
+	rawCaps := fields["capabilities"]
+	if len(rawCaps) == 0 || rawCaps.Kind() == jsontext.KindNull {
+		return version, Capabilities{}, nil
+	}
+	caps, err := decodeCapabilities(rawCaps)
+	if err != nil {
+		return "", Capabilities{}, fmt.Errorf("runner: decode capabilities: %w", err)
 	}
 	return version, caps, nil
 }
