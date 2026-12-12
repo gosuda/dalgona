@@ -150,7 +150,7 @@ func (w *worker) recoverStarted(ctx context.Context, v view, state event.ToolSta
 	if err != nil {
 		return err
 	}
-	p := &prepared{call: event.ToolCall{ID: state.CallID, Name: state.Tool}, tool: item, class: item.Class(), args: args}
+	p := &prepared{call: event.ToolCall{ID: state.CallID, Name: state.Tool}, tool: item, class: item.Class(), args: args, execID: state.ExecID}
 	p.verdict = verdict{allow: true, unsandboxed: w.settings.Approval == config.ApprovalYolo}
 	switch item.Class() {
 	case tool.ClassExec:

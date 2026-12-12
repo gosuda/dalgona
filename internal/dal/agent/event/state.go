@@ -30,6 +30,7 @@ type ToolState struct {
 	Args       jsontext.Value
 	ArgsBlob   *BlobRef
 	Invocation string
+	ExecID     string
 }
 type ApprovalState struct {
 	CallID      string
@@ -222,7 +223,7 @@ func foldEventCore(s *State, seq uint64, e Event) (error, bool) {
 	switch e.Type() {
 	case TypeSessionCreated, TypeRunnerBound, TypeTurnStarted, TypeTurnEffort, TypeTurnCompleted, TypeTurnRecovery, TypeTurnJudged, TypeUserMessage:
 		return foldSessionEvent(s, seq, e), true
-	case TypeAssistantMessage, TypeToolStarted, TypeToolCompleted, TypeToolJudged, TypeModelRetry, TypeApprovalRequested, TypeApprovalResolved:
+	case TypeAssistantMessage, TypeToolStarted, TypeToolProcessBound, TypeToolCompleted, TypeToolJudged, TypeModelRetry, TypeApprovalRequested, TypeApprovalResolved:
 		return foldToolEvent(s, seq, e), true
 	case TypeCompaction, TypeContextPruned, TypeChildSpawned, TypeBranch:
 		return foldStateEvent(s, seq, e), true
@@ -441,12 +442,23 @@ func foldToolEvent(s *State, seq uint64, e Event) error {
 		return foldAssistantMessage(s, seq, value)
 	case ToolStarted:
 		return foldToolStarted(s, value)
+	case ToolProcessBound:
+		return foldToolProcessBound(s, value)
 	case ToolCompleted:
 		return foldToolCompleted(s, value)
 	case ToolJudged:
 		return foldToolJudged(s, value)
 	case ModelRetry:
 		return requireTurn(s, value.TurnID)
+	case ApprovalRequested, ApprovalResolved:
+		return foldApprovalEvent(s, e)
+	default:
+		return fmt.Errorf("event: fold: %T does not match %s", e, e.Type())
+	}
+}
+
+func foldApprovalEvent(s *State, e Event) error {
+	switch value := e.(type) {
 	case ApprovalRequested:
 		return foldApprovalRequested(s, value)
 	case ApprovalResolved:
@@ -514,6 +526,19 @@ func foldToolStarted(s *State, e ToolStarted) error {
 	if key != "" {
 		storeGrant(s, key, source.tool)
 	}
+	return nil
+}
+
+func foldToolProcessBound(s *State, e ToolProcessBound) error {
+	started, exists := s.InFlight[e.CallID]
+	if !exists {
+		return fmt.Errorf("event: fold: tool.process_bound without in-flight call %s", e.CallID)
+	}
+	if started.Class != "exec" {
+		return fmt.Errorf("event: fold: tool.process_bound %s requires class exec, got %s", e.CallID, started.Class)
+	}
+	started.ExecID = e.ProcessID
+	s.InFlight[e.CallID] = started
 	return nil
 }
 

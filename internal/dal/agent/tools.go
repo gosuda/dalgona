@@ -800,8 +800,12 @@ func (w *worker) run(ctx context.Context, p *prepared) (tool.Result, error) {
 	if p.class != tool.ClassExec {
 		return p.tool.Run(withWorker(ctx, w), p.toolCall(), env)
 	}
+	return w.runExec(ctx, p, env)
+}
+
+func (w *worker) runExec(ctx context.Context, p *prepared, env tool.Env) (tool.Result, error) {
 	if !p.verdict.unsandboxed {
-		if err = w.t.checkSandboxAvailability(w.settings); err != nil {
+		if err := w.t.checkSandboxAvailability(w.settings); err != nil {
 			return tool.Result{}, err
 		}
 	}
@@ -813,6 +817,8 @@ func (w *worker) run(ctx context.Context, p *prepared) (tool.Result, error) {
 		if retryTee != nil {
 			tee = retryTee
 			result, err = recovered, retryErr
+		} else if retryErr != nil {
+			err = retryErr
 		}
 	}
 	if w.t.host.cfg.Auth == nil {
@@ -937,14 +943,18 @@ func (w *worker) completion(ctx context.Context, p *prepared, result tool.Result
 	if err != nil {
 		return event.ToolCompleted{}, err
 	}
-	if err := w.storeSnapshots(result.Meta); err != nil {
+	if err = w.storeSnapshots(result.Meta); err != nil {
+		return event.ToolCompleted{}, err
+	}
+	meta, err := w.maskToolMeta(result.Meta)
+	if err != nil {
 		return event.ToolCompleted{}, err
 	}
 	if p.execOutput != nil && result.Path != "" && spill == nil {
 		p.execOutput.deliverMaskedCompletion(text)
 	}
 	return event.ToolCompleted{
-		CallID: p.call.ID, OK: ok, Output: text, Spill: spill, ExitCode: result.ExitCode, Recovered: "none", Meta: result.Meta,
+		CallID: p.call.ID, OK: ok, Output: text, Spill: spill, ExitCode: result.ExitCode, Recovered: "none", Meta: meta,
 		Failure: string(result.Failure),
 	}, nil
 }
@@ -976,8 +986,9 @@ func (w *worker) completeUnstoredExecOutput(ctx context.Context, p *prepared, re
 }
 
 func (w *worker) completeStoredExecOutput(ctx context.Context, p *prepared, result tool.Result, source spillPages, runErr error) (string, *event.Spill, error) {
+	hint := sandboxDenialHint(result.Meta)
 	if source.size > event.MaxInlineBytes {
-		return w.publishRunSpill(ctx, source, result.Path, runErr)
+		return w.publishRunSpill(ctx, source, result.Path, runErr, hint)
 	}
 	if !result.OutputTruncated && source.size == result.ObservedOutputBytes && int64(len(result.Output)) == result.ObservedOutputBytes {
 		return w.projectResult(ctx, p, result, runErr)
@@ -986,7 +997,7 @@ func (w *worker) completeStoredExecOutput(ctx context.Context, p *prepared, resu
 	if err != nil {
 		return "", nil, err
 	}
-	result.Output = inline
+	result.Output = appendDenialHint(inline, hint)
 	return w.projectResult(ctx, p, result, runErr)
 }
 

@@ -20,7 +20,7 @@ func eventMembersCore(e Event) ([]member, bool, error) {
 	case TypeSessionCreated, TypeRunnerBound, TypeTurnStarted, TypeTurnEffort, TypeTurnCompleted, TypeTurnRecovery, TypeTurnJudged, TypeUserMessage:
 		m, err := sessionMembers(e)
 		return m, true, err
-	case TypeAssistantMessage, TypeToolStarted, TypeToolCompleted, TypeToolJudged, TypeModelRetry, TypeApprovalRequested, TypeApprovalResolved:
+	case TypeAssistantMessage, TypeToolStarted, TypeToolProcessBound, TypeToolCompleted, TypeToolJudged, TypeModelRetry, TypeApprovalRequested, TypeApprovalResolved:
 		m, err := toolMembers(e)
 		return m, true, err
 	case TypeCompaction, TypeContextPruned, TypeChildSpawned, TypeBranch:
@@ -284,12 +284,26 @@ func toolMembers(e Event) ([]member, error) {
 		return assistantMessageMembers(value), nil
 	case ToolStarted:
 		return toolStartedMembers(value), nil
+	case ToolProcessBound:
+		return []member{
+			field("call_id", stringValue(value.CallID)),
+			field("process_id", stringValue(value.ProcessID)),
+		}, nil
 	case ToolCompleted:
 		return toolCompletedMembers(value), nil
 	case ToolJudged:
 		return toolJudgedMembers(value), nil
 	case ModelRetry:
 		return modelRetryMembers(value), nil
+	case ApprovalRequested, ApprovalResolved:
+		return approvalMembers(e)
+	default:
+		return nil, fmt.Errorf("event: %T does not match type %s", e, e.Type())
+	}
+}
+
+func approvalMembers(e Event) ([]member, error) {
+	switch value := e.(type) {
 	case ApprovalRequested:
 		fields := []member{
 			field("request_id", stringValue(value.RequestID)), field("call_id", stringValue(value.CallID)),

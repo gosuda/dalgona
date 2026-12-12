@@ -105,6 +105,7 @@ var requiredMembers = map[string][]string{
 	TypeUserMessage:               {"item_id", "turn_id", "text", "kind"},
 	TypeAssistantMessage:          {"item_id", "turn_id", "text", "reasoning", "tool_calls", "usage", "stop_reason"},
 	TypeToolStarted:               {"call_id", "turn_id", "tool", "class", "repairs"},
+	TypeToolProcessBound:          {"call_id", "process_id"},
 	TypeToolCompleted:             {"call_id", "ok", "output", "recovered"},
 	TypeToolJudged:                {"call_id", "turn_id", "by", "verdict", "paths", "elapsed_ms"},
 	TypeModelRetry:                {"turn_id", "attempt", "verdict", "status", "delay_ms"},
@@ -178,7 +179,7 @@ func decodeByTypeCore(kind string, reader *objectReader) (Event, bool, error) {
 	case TypeSessionCreated, TypeRunnerBound, TypeTurnStarted, TypeTurnEffort, TypeTurnCompleted, TypeTurnRecovery, TypeTurnJudged, TypeUserMessage:
 		e, err := decodeSessionEvent(kind, reader)
 		return e, true, err
-	case TypeAssistantMessage, TypeToolStarted, TypeToolCompleted, TypeToolJudged, TypeModelRetry, TypeApprovalRequested, TypeApprovalResolved:
+	case TypeAssistantMessage, TypeToolStarted, TypeToolProcessBound, TypeToolCompleted, TypeToolJudged, TypeModelRetry, TypeApprovalRequested, TypeApprovalResolved:
 		e, err := decodeToolEvent(kind, reader)
 		return e, true, err
 	case TypeCompaction, TypeContextPruned, TypeChildSpawned, TypeBranch:

@@ -21,6 +21,7 @@ const (
 	TypeUserMessage        = "user.message"
 	TypeAssistantMessage   = "assistant.message"
 	TypeToolStarted        = "tool.started"
+	TypeToolProcessBound   = "tool.process_bound"
 	TypeToolCompleted      = "tool.completed"
 	TypeToolJudged         = "tool.judged"
 	TypeModelRetry         = "model.retry"
@@ -519,6 +520,22 @@ func validateFileChanges(files []FileChange) error {
 		if err := validateBlob("post_blob", file.PostBlob); err != nil {
 			return fmt.Errorf("files[%d]: %w", i, err)
 		}
+	}
+	return nil
+}
+
+type ToolProcessBound struct {
+	CallID    string
+	ProcessID string
+}
+
+func (ToolProcessBound) Type() string { return TypeToolProcessBound }
+func (e ToolProcessBound) Validate() error {
+	if err := required(map[string]string{"call_id": e.CallID, "process_id": e.ProcessID}); err != nil {
+		return err
+	}
+	if !utf8.ValidString(e.ProcessID) || len(e.ProcessID) > 256 {
+		return errors.New("process_id must be valid UTF-8 of at most 256 bytes")
 	}
 	return nil
 }

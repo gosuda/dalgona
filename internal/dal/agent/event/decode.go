@@ -176,6 +176,8 @@ func decodeToolEvent(kind string, r *objectReader) (Event, error) {
 		return decodeAssistantMessage(r), nil
 	case TypeToolStarted:
 		return decodeToolStarted(r), nil
+	case TypeToolProcessBound:
+		return ToolProcessBound{CallID: r.str("call_id"), ProcessID: r.str("process_id")}, nil
 	case TypeToolCompleted:
 		return decodeToolCompleted(r), nil
 	case TypeToolJudged:
@@ -185,18 +187,23 @@ func decodeToolEvent(kind string, r *objectReader) (Event, error) {
 			TurnID: r.str("turn_id"), Attempt: r.number("attempt"), Verdict: r.str("verdict"),
 			Status: r.number("status"), DelayMS: r.int64("delay_ms"),
 		}, nil
-	case TypeApprovalRequested:
+	case TypeApprovalRequested, TypeApprovalResolved:
+		return decodeApprovalEvent(kind, r), nil
+	default:
+		return nil, fmt.Errorf("unsupported tool event %q", kind)
+	}
+}
+
+func decodeApprovalEvent(kind string, r *objectReader) Event {
+	if kind == TypeApprovalRequested {
 		return ApprovalRequested{
 			RequestID: r.str("request_id"), CallID: r.str("call_id"), Summary: r.str("summary"), Class: r.str("class"),
 			GrantPrefix: r.str("grant_prefix"),
-		}, nil
-	case TypeApprovalResolved:
-		return ApprovalResolved{
-			RequestID: r.str("request_id"), Decision: r.str("decision"), By: r.str("by"),
-			Reason: r.str("reason"), Scores: r.scores("scores"),
-		}, nil
-	default:
-		return nil, fmt.Errorf("unsupported tool event %q", kind)
+		}
+	}
+	return ApprovalResolved{
+		RequestID: r.str("request_id"), Decision: r.str("decision"), By: r.str("by"),
+		Reason: r.str("reason"), Scores: r.scores("scores"),
 	}
 }
 

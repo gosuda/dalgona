@@ -99,6 +99,42 @@ func TestSandboxRootGrantedValidation(t *testing.T) {
 	}
 }
 
+func TestToolProcessBoundCodecAndFold(t *testing.T) {
+	t.Parallel()
+	bound := event.ToolProcessBound{CallID: "c1", ProcessID: "c1-grant"}
+	raw, err := event.Encode(bound)
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	decoded, err := event.Decode(raw)
+	if err != nil {
+		t.Fatalf("Decode: %v", err)
+	}
+	got, ok := decoded.(event.ToolProcessBound)
+	if !ok || got != bound {
+		t.Fatalf("decoded = %#v, want %#v", decoded, bound)
+	}
+
+	var state event.State
+	for i, ev := range []event.Event{
+		event.SessionCreated{ID: "s1", Cwd: "/work", Model: "p/m", Approval: "auto", Sandbox: "workspace-write", Runner: "local"},
+		event.TurnStarted{TurnID: "t1"},
+		event.ToolStarted{CallID: "c1", TurnID: "t1", Tool: "exec", Class: "exec", Args: []byte(`{"command":"true"}`)},
+		bound,
+	} {
+		state, err = event.Fold(state, uint64(i+1), ev)
+		if err != nil {
+			t.Fatalf("Fold %d: %v", i+1, err)
+		}
+	}
+	if state.InFlight["c1"].ExecID != "c1-grant" {
+		t.Fatalf("InFlight[c1].ExecID = %q, want %q", state.InFlight["c1"].ExecID, "c1-grant")
+	}
+	if _, err := event.Fold(state, 5, event.ToolProcessBound{CallID: "missing", ProcessID: "p2"}); err == nil {
+		t.Fatal("expected fold error for missing in-flight call")
+	}
+}
+
 func TestReadOnlySandboxAcceptedInSessionAndUserMessage(t *testing.T) {
 	t.Parallel()
 	created := event.SessionCreated{ID: "s1", Cwd: "/work", Model: "p/m", Approval: "auto", Sandbox: "read-only", Runner: "local"}

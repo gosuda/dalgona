@@ -38,6 +38,67 @@ func sandboxDenialFromMeta(meta jsontext.Value) *runner.DenialDiagnosis {
 	return decoded.Denial
 }
 
+func sandboxDenialHint(meta jsontext.Value) string {
+	if diag := sandboxDenialFromMeta(meta); diag != nil {
+		return diag.Hint
+	}
+	return ""
+}
+
+func appendDenialHint(raw []byte, hint string) []byte {
+	if hint == "" {
+		return raw
+	}
+	if len(raw) == 0 {
+		return []byte(hint)
+	}
+	out := make([]byte, 0, len(raw)+1+len(hint))
+	out = append(out, raw...)
+	if raw[len(raw)-1] != '\n' {
+		out = append(out, '\n')
+	}
+	return append(out, hint...)
+}
+
+func (w *worker) maskDenialDiagnosis(diag runner.DenialDiagnosis) (runner.DenialDiagnosis, error) {
+	var err error
+	if diag.RawPath, err = w.t.host.mask(diag.RawPath); err != nil {
+		return runner.DenialDiagnosis{}, err
+	}
+	if diag.BlockedDir, err = w.t.host.mask(diag.BlockedDir); err != nil {
+		return runner.DenialDiagnosis{}, err
+	}
+	if diag.Hint, err = w.t.host.mask(diag.Hint); err != nil {
+		return runner.DenialDiagnosis{}, err
+	}
+	return diag, nil
+}
+
+func (w *worker) maskToolMeta(meta jsontext.Value) (jsontext.Value, error) {
+	diag := sandboxDenialFromMeta(meta)
+	if diag == nil {
+		return meta, nil
+	}
+	masked, err := w.maskDenialDiagnosis(*diag)
+	if err != nil {
+		return nil, err
+	}
+	var fields map[string]jsontext.Value
+	if err = json.Unmarshal(meta, &fields); err != nil {
+		return meta, nil
+	}
+	encoded, err := json.Marshal(masked)
+	if err != nil {
+		return nil, err
+	}
+	fields["sandbox_denial"] = jsontext.Value(encoded)
+	out, err := json.Marshal(fields)
+	if err != nil {
+		return nil, err
+	}
+	return jsontext.Value(out), nil
+}
+
 func sandboxDenialFromResult(result tool.Result, sandbox runner.Sandbox) *runner.DenialDiagnosis {
 	if result.OK {
 		return nil
@@ -149,7 +210,11 @@ func (w *worker) offerSandboxRootGrant(ctx context.Context, callID string, diag 
 	case OptionIDSandboxGrantOnce:
 		return dir, true
 	case OptionIDSandboxGrantThread:
-		grant := event.SandboxRootGranted{RequestID: requestID, Root: dir, Reason: diag.Hint}
+		reason, err := w.t.host.mask(diag.Hint)
+		if err != nil {
+			return "", false
+		}
+		grant := event.SandboxRootGranted{RequestID: requestID, Root: dir, Reason: reason}
 		if _, err := w.t.appendEvents(context.WithoutCancel(ctx), grant); err != nil {
 			return "", false
 		}
@@ -159,6 +224,9 @@ func (w *worker) offerSandboxRootGrant(ctx context.Context, callID string, diag 
 }
 
 func (w *worker) recoverExecDenial(ctx context.Context, p *prepared, env tool.Env, result tool.Result) (tool.Result, *outputTee, error) {
+	if fields, err := readArgFields(p.args); err == nil && isBackgroundControlAction(fields.action) {
+		return result, nil, nil
+	}
 	diag := sandboxDenialFromResult(result, env.Sandbox)
 	dir, granted := w.offerSandboxRootGrant(ctx, url.PathEscape(p.call.ID), diag, env.Sandbox)
 	if !granted {
@@ -171,6 +239,9 @@ func (w *worker) recoverExecDenial(ctx context.Context, p *prepared, env tool.En
 	retryEnv := env
 	retryEnv.Sandbox = compiled.Sandbox()
 	retryID := p.processID() + "-grant"
+	if _, err := w.t.appendEvents(context.WithoutCancel(ctx), event.ToolProcessBound{CallID: p.call.ID, ProcessID: retryID}); err != nil {
+		return result, nil, err
+	}
 	p.execID = retryID
 	tee := w.t.teeOutput(w.t.runner, retryID, p.call.ID)
 	retryEnv.Runner = tee
