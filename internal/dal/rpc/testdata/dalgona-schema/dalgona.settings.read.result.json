@@ -11,9 +11,9 @@
         "required": ["key", "value", "defaultValue", "options"],
         "properties": {
           "key": {"type": "string"},
-          "value": {"type": ["string", "boolean", "array"], "items": {"type": "string"}},
-          "defaultValue": {"type": ["string", "boolean", "array"], "items": {"type": "string"}},
-          "options": {"type": "array", "items": {"type": ["string", "boolean"]}}
+          "value": {"type": ["string", "boolean", "integer", "array"], "items": {"type": "string"}},
+          "defaultValue": {"type": ["string", "boolean", "integer", "array"], "items": {"type": "string"}},
+          "options": {"type": "array", "items": {"type": ["string", "boolean", "integer"]}}
         }
       }
     }

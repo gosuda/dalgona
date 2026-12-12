@@ -28,11 +28,19 @@ This document defines the mandatory engineering invariants for `dal` and `dalgon
 - **Scope:** `internal/dal/auth/**`, `internal/dal/agent/**`, `internal/dal/runner/**`, and all user-facing docs.
 - **Enforcement:** Secret-masking tests ([secret-masking.md](docs/dal/decisions/secret-masking.md)), sandbox boundary decision ([minimal-harness-sandbox.md](docs/dal/decisions/minimal-harness-sandbox.md)), and review checks.
 
-## Credential pool and pre-delta fallback
+## Credential pool, fallback, and stream integrity
+
+### Multi-slot credentials and pre-delta fallback
 
 - **Invariant:** Multi-slot credential reads and refreshes MUST hold `auth.lock` (`LockHome`), run `adoptExternalChanges` before slot selection, recheck token freshness under lock to avoid double-burning single-use refresh tokens, and write `auth.json` atomically with `0600` permissions. Two-tier fallback MUST execute strictly before the first text or tool-call delta emits. Tier 1 rotates same-model provider slots and alternate hosting providers. Tier 2 runs the assigned cross-model chain with effort re-clamping and wire projection. Once any stream delta emits, the runtime MUST NOT switch credentials or models mid-turn.
 - **Scope:** `internal/dal/auth/**`, `internal/dal/model/**`, and `internal/dal/agent/**`.
 - **Enforcement:** Mock-server pre-delta vs post-delta fault-injection tests with `go test -race` and the six-subscription live verification gate.
+
+### Loop guard, TTSR stream integrity, and four-layer liveness
+
+- **Invariant:** Loop guard MUST rehydrate a 64-call bounded ring from `ActivePath` across standard and in-band tool calls, warn at Stage 1, block at Stage 2, and strip all tools (`req.Tools = nil`) with a durable non-human `guard.action` (`loop_wrapup`) for at most one tool-free wrap-up turn at Stage 3. TTSR stream detectors (`control-token-leak` with fenced code-block awareness and O(delta) `collapse-repetition`) MUST abort corrupted streams immediately with zero tool calls executed and zero mid-stream credential or model switch. On a TTSR trip, the runtime MUST close the partial `assistant.message` append-only under the same `item_id` with `stop_reason` equal to `ttsr_aborted` and emit a plain status notice. Only when the attempt has zero side effects (`!hasSideEffects()`), the runtime MAY append a durable non-human `guard.action` (`stream_recovery`, capped at most 1 per user prompt) and run one fresh same-model corrective continuation turn. Four-layer stream liveness MUST enforce transport timeouts in `dal/model/model.go`, start gate and byte idle deadlines in `dal/model/stream.go`, and a semantic progress watchdog in `internal/dal/agent/request.go` that catches keepalive-only stalls.
+- **Scope:** `dal/model/model.go`, `internal/dal/agent/**`, and [providers.md](docs/dal/spec/providers.md).
+- **Enforcement:** Race-tested negative controls in `loop_guard_test.go` and `ttsr_test.go`, plus `event` codec and replay tests under `just verify`.
 
 ## Package boundaries, codecs, and complexity
 

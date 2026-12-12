@@ -97,6 +97,9 @@ type State struct {
 	Notes           map[string]uint64
 	Name            string
 	Archived        bool
+	ThreadPreset    string
+	ThreadRoles     map[string]ThreadRoleOverride
+	overrideMarks   []overrideMark
 	SandboxChoice   SandboxChosen
 	Invocations     map[string]InvocationState
 	Mail            *MailState
@@ -155,6 +158,8 @@ func (s State) Clone() State {
 	s.Todos = slices.Clone(s.Todos)
 	s.TodoBlob = cloneBlob(s.TodoBlob)
 	s.modelMarks = slices.Clone(s.modelMarks)
+	s.ThreadRoles = maps.Clone(s.ThreadRoles)
+	s.overrideMarks = cloneOverrideMarks(s.overrideMarks)
 	if s.Runner != nil {
 		value := *s.Runner
 		s.Runner = &value
@@ -240,6 +245,8 @@ func foldEventRest(s *State, seq uint64, e Event) error {
 		return foldPromptEvent(s, e)
 	case TypeMailOutgoing, TypeMailReceived, TypeMailConsumed, TypeMailSettled, TypeMailRunSet, TypeMailAutoStarted, TypeMailHumanReset, TypeMailHopAdvanced, TypeMailHeld:
 		return foldMailEvent(s, seq, e)
+	case TypeGuardAction, TypeThreadPresetSet, TypeThreadRoleSet:
+		return foldGuardPresetEvent(s, seq, e)
 	default:
 		return fmt.Errorf("event: fold: unknown type %q", e.Type())
 	}
@@ -788,6 +795,7 @@ func markBranch(s *State, seq, parent uint64) {
 	marks = append(marks, modelMark{seq: seq, branch: true, parent: parent})
 	s.modelMarks = marks
 	s.Model = resolveModel(s.SessionModel, marks)
+	markOverrideBranch(s, seq, parent)
 }
 
 func resolveModel(created string, marks []modelMark) string {

@@ -58,7 +58,7 @@ func TestMessageRoundTrips(t *testing.T) {
 		return wire.ChatToolCall{IDView: randomBytes(r), NameView: randomBytes(r), ArgumentsView: randomBytes(r), InvalidJSONView: randomBytes(r), InvalidErrorView: randomBytes(r), Custom: true}
 	}, wire.AppendChatToolCall, wire.ConsumeChatToolCall)
 	checkRoundTrip(t, "chat prompt", func(r *rand.Rand) wire.ChatMessagePrompt {
-		return wire.ChatMessagePrompt{MessageIDView: randomBytes(r), Source: -2, PromptView: randomBytes(r), NumTokens: 123, SafeForCodeTelemetry: true, ToolCalls: []wire.ChatToolCall{{IDView: randomBytes(r), NameView: randomBytes(r)}}, ToolCallIDView: randomBytes(r), PromptCacheOptions: &wire.PromptCacheOptions{Type: 1}, ToolResultIsError: true, Images: []wire.ImageData{{Base64DataView: randomBytes(r), MimeTypeView: randomBytes(r)}}, ThinkingView: randomBytes(r), SignatureView: randomBytes(r), ThinkingRedacted: true, Annotations: randomList(r), OutputIDView: randomBytes(r), ThinkingIDView: randomBytes(r), GeminiSignatureView: randomBytes(r), SignatureTypeView: randomBytes(r), PhaseView: randomBytes(r)}
+		return wire.ChatMessagePrompt{MessageIDView: randomBytes(r), Source: -2, PromptView: randomBytes(r), NumTokens: 123, SafeForCodeTelemetry: true, ToolCalls: []wire.ChatToolCall{{IDView: randomBytes(r), NameView: randomBytes(r)}}, ToolCallIDView: randomBytes(r), PromptCacheOptions: &wire.PromptCacheOptions{Type: 1}, ToolResultIsError: true, Images: []wire.ImageData{{Base64DataView: randomBytes(r), MimeTypeView: randomBytes(r)}}, ThinkingView: randomBytes(r), SignatureView: randomBytes(r), ThinkingRedacted: true, Annotations: randomList(r), OutputIDView: randomBytes(r), ThinkingIDView: randomBytes(r), GeminiSignatureView: randomBytes(r), SignatureTypeView: randomBytes(r), PhaseView: randomBytes(r), SignatureModelUIDView: randomBytes(r)}
 	}, wire.AppendChatMessagePrompt, wire.ConsumeChatMessagePrompt)
 	checkRoundTrip(t, "tool definition", func(r *rand.Rand) wire.ChatToolDefinition {
 		return wire.ChatToolDefinition{NameView: randomBytes(r), DescriptionView: randomBytes(r), JSONSchemaView: randomBytes(r), AttributionFieldNames: randomList(r), ServerNameView: randomBytes(r), ReadOnlyHint: true, ComputerUseConfigView: randomBytes(r), CustomTool: true, CustomToolGrammarView: randomBytes(r), CustomGrammarSyntaxView: randomBytes(r), Strict: true}
@@ -67,7 +67,7 @@ func TestMessageRoundTrips(t *testing.T) {
 		return wire.ChatToolChoice{ChoiceNumber: 2, ChoiceView: randomBytes(r)}
 	}, wire.AppendChatToolChoice, wire.ConsumeChatToolChoice)
 	checkRoundTrip(t, "chat request", func(r *rand.Rand) wire.GetChatMessageRequest {
-		return wire.GetChatMessageRequest{Metadata: &wire.Metadata{APIKeyView: randomBytes(r), UserJWTView: randomBytes(r)}, PromptView: randomBytes(r), Prompts: []wire.ChatMessagePrompt{{MessageIDView: randomBytes(r), Source: 2, PromptView: randomBytes(r)}}, UseInternalChatModel: true, InternalChatModel: -4, RequestType: 5, Configuration: &wire.CompletionConfiguration{MaxTokens: 64000, TopP: 0.95}, ExperimentConfigView: randomBytes(r), Tools: []wire.ChatToolDefinition{{NameView: randomBytes(r), Strict: true}}, DisableToolCalls: true, ToolChoice: &wire.ChatToolChoice{ChoiceNumber: 1, ChoiceView: randomBytes(r)}, SystemPromptCache: &wire.PromptCacheOptions{Type: 1}, ChatModelNameView: randomBytes(r), TrajectoryReferenceView: randomBytes(r), ConversationIDView: randomBytes(r), PromptIDView: randomBytes(r), ProviderSource: -3, Language: 7, PlannerMode: 1, ChatModelUIDView: randomBytes(r), ExecutionIDView: randomBytes(r), ArenaConvergeCount: new(r.Int32() - r.Int32()), ArenaAssignmentJWTView: randomBytes(r), ModelAssignmentJWTView: randomBytes(r)}
+		return wire.GetChatMessageRequest{Metadata: &wire.Metadata{APIKeyView: randomBytes(r), UserJWTView: randomBytes(r)}, PromptView: randomBytes(r), Prompts: []wire.ChatMessagePrompt{{MessageIDView: randomBytes(r), Source: 2, PromptView: randomBytes(r)}}, UseInternalChatModel: true, InternalChatModel: -4, RequestType: 5, Configuration: &wire.CompletionConfiguration{MaxTokens: 64000, TopP: 0.95}, ExperimentConfigView: randomBytes(r), Tools: []wire.ChatToolDefinition{{NameView: randomBytes(r), Strict: true}}, DisableParallelToolCalls: true, ToolChoice: &wire.ChatToolChoice{ChoiceNumber: 1, ChoiceView: randomBytes(r)}, SystemPromptCache: &wire.PromptCacheOptions{Type: 1}, ChatModelNameView: randomBytes(r), TrajectoryReferenceView: randomBytes(r), ConversationIDView: randomBytes(r), PromptIDView: randomBytes(r), ProviderSource: -3, Language: 7, PlannerMode: 1, ChatModelUIDView: randomBytes(r), ExecutionIDView: randomBytes(r), ArenaConvergeCount: new(r.Int32() - r.Int32()), ArenaAssignmentJWTView: randomBytes(r), ModelAssignmentJWTView: randomBytes(r)}
 	}, wire.AppendGetChatMessageRequest, wire.ConsumeGetChatMessageRequest)
 	checkRoundTrip(t, "timestamp", func(r *rand.Rand) wire.Timestamp {
 		return wire.Timestamp{Seconds: r.Int64() - r.Int64(), Nanos: r.Int32() - r.Int32()}
@@ -111,6 +111,27 @@ func TestMessageRoundTrips(t *testing.T) {
 	checkRoundTrip(t, "JWT response", func(r *rand.Rand) wire.GetUserJWTResponse {
 		return wire.GetUserJWTResponse{UserJWTView: randomBytes(r), CustomAPIServerURLView: randomBytes(r)}
 	}, wire.AppendGetUserJWTResponse, wire.ConsumeGetUserJWTResponse)
+	checkRoundTrip(t, "assign request", func(r *rand.Rand) wire.AssignModelRequest {
+		return wire.AssignModelRequest{Metadata: &wire.Metadata{APIKeyView: randomBytes(r)}, ModelRouterUIDView: randomBytes(r), CascadeIDView: randomBytes(r), ChatMessagePrompt: &wire.ChatMessagePrompt{Source: 1, PromptView: randomBytes(r)}}
+	}, wire.AppendAssignModelRequest, wire.ConsumeAssignModelRequest)
+	checkRoundTrip(t, "assign response", func(r *rand.Rand) wire.AssignModelResponse {
+		return wire.AssignModelResponse{Assignment: &wire.ModelAssignment{AssignmentJWTView: randomBytes(r), ModelUIDView: randomBytes(r), HarnessUIDs: randomList(r)}}
+	}, wire.AppendAssignModelResponse, wire.ConsumeAssignModelResponse)
+	checkRoundTrip(t, "model features", func(r *rand.Rand) wire.ModelFeatures {
+		return wire.ModelFeatures{SupportsImages: true, SupportsToolCalls: true, SupportsThinking: true, SupportsParallelToolCalls: true}
+	}, wire.AppendModelFeatures, wire.ConsumeModelFeatures)
+	checkRoundTrip(t, "family metadata", func(r *rand.Rand) wire.ModelFamilyMetadata {
+		return wire.ModelFamilyMetadata{LabelView: randomBytes(r), Entries: []wire.ModelFamilyMetadataEntry{{KeyView: randomBytes(r), Value: &wire.ModelFamilyMetadataValue{Order: 2, NameView: randomBytes(r)}}}, DefaultModelInFamily: true}
+	}, wire.AppendModelFamilyMetadata, wire.ConsumeModelFamilyMetadata)
+	checkRoundTrip(t, "default override", func(r *rand.Rand) wire.DefaultOverrideModelConfig {
+		return wire.DefaultOverrideModelConfig{VersionIDView: randomBytes(r), ModelUIDView: randomBytes(r)}
+	}, wire.AppendDefaultOverrideModelConfig, wire.ConsumeDefaultOverrideModelConfig)
+	checkRoundTrip(t, "status request", func(r *rand.Rand) wire.GetUserStatusRequest {
+		return wire.GetUserStatusRequest{Metadata: &wire.Metadata{APIKeyView: randomBytes(r)}}
+	}, wire.AppendGetUserStatusRequest, wire.ConsumeGetUserStatusRequest)
+	checkRoundTrip(t, "status response", func(r *rand.Rand) wire.GetUserStatusResponse {
+		return wire.GetUserStatusResponse{UserStatus: &wire.UserStatus{TeamIDView: randomBytes(r), EmailView: randomBytes(r), PlanStatus: &wire.PlanStatus{PlanInfo: &wire.PlanInfo{PlanNameView: randomBytes(r), DevinPlanInfo: &wire.DevinPlanInfo{OrgIDView: randomBytes(r), AccountDisplayNameView: randomBytes(r)}}}, UserIDView: randomBytes(r)}, PlanInfo: &wire.PlanInfo{PlanNameView: randomBytes(r)}}
+	}, wire.AppendGetUserStatusResponse, wire.ConsumeGetUserStatusResponse)
 }
 
 func TestHandAssembledChatRequest(t *testing.T) {
@@ -347,6 +368,16 @@ func decoderTable() []decoderCase {
 		{"prompt cache options", func(b []byte) error { return wire.ConsumePromptCacheOptions(b, new(wire.PromptCacheOptions)) }},
 		{"JWT request", func(b []byte) error { return wire.ConsumeGetUserJWTRequest(b, new(wire.GetUserJWTRequest)) }},
 		{"JWT response", func(b []byte) error { return wire.ConsumeGetUserJWTResponse(b, new(wire.GetUserJWTResponse)) }},
+		{"assign request", func(b []byte) error { return wire.ConsumeAssignModelRequest(b, new(wire.AssignModelRequest)) }},
+		{"assign response", func(b []byte) error { return wire.ConsumeAssignModelResponse(b, new(wire.AssignModelResponse)) }},
+		{"model assignment", func(b []byte) error { return wire.ConsumeModelAssignment(b, new(wire.ModelAssignment)) }},
+		{"model features", func(b []byte) error { return wire.ConsumeModelFeatures(b, new(wire.ModelFeatures)) }},
+		{"family metadata", func(b []byte) error { return wire.ConsumeModelFamilyMetadata(b, new(wire.ModelFamilyMetadata)) }},
+		{"default override", func(b []byte) error {
+			return wire.ConsumeDefaultOverrideModelConfig(b, new(wire.DefaultOverrideModelConfig))
+		}},
+		{"status request", func(b []byte) error { return wire.ConsumeGetUserStatusRequest(b, new(wire.GetUserStatusRequest)) }},
+		{"status response", func(b []byte) error { return wire.ConsumeGetUserStatusResponse(b, new(wire.GetUserStatusResponse)) }},
 	}
 }
 

@@ -348,15 +348,15 @@ dialog.panel[open]:not(.instant)::backdrop {
 	}
 
 	button.point {
-		border: 2px solid ButtonText;
+		border: var(--selection-bar-width) solid ButtonText;
 	}
 
 	.tag {
-		border: 1px solid CanvasText;
+		border: var(--border-width) solid CanvasText;
 	}
 
 	.notices p {
-		border-inline-start: 2px solid CanvasText;
+		border-inline-start: var(--selection-bar-width) solid CanvasText;
 	}
 }
 
@@ -400,7 +400,7 @@ dialog.panel[open]:not(.instant)::backdrop {
 .markdown blockquote {
 	margin: var(--space-3) 0;
 	padding-inline-start: var(--space-3);
-	border-inline-start: 2px solid var(--strong);
+	border-inline-start: var(--selection-bar-width) solid var(--strong);
 	color: var(--dim);
 }
 

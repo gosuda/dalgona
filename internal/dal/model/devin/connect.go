@@ -6,17 +6,110 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/gosuda/dalgona/internal/dal/model/connectwire"
 )
 
-const maxFramePayload = 16 << 20
+const (
+	maxFramePayload           = 16 << 20
+	largeHistoryRecoveryBytes = 512 << 10
+)
 
 func connectStatus(err error, fallback int) int {
 	if status := connectwire.ErrorStatus(err); status != 0 {
 		return status
 	}
 	return fallback
+}
+
+func isLargeHistoryInvalidArg(err error, historyBytes int) bool {
+	if historyBytes < largeHistoryRecoveryBytes {
+		return false
+	}
+	connectErr, ok := errors.AsType[*connectwire.ConnectError](err)
+	if !ok {
+		return false
+	}
+	return strings.EqualFold(connectErr.Code, "invalid_argument") && isOpaqueInternalError(connectErr.Message)
+}
+
+func isLargeHistoryInvalidArgBody(body []byte, historyBytes int) bool {
+	if historyBytes < largeHistoryRecoveryBytes || len(bytes.TrimSpace(body)) == 0 {
+		return false
+	}
+	err := connectwire.TrailerError(body)
+	if err == nil {
+		return false
+	}
+	return isLargeHistoryInvalidArg(err, historyBytes)
+}
+
+func isOpaqueInternalError(message string) bool {
+	lower := strings.ToLower(message)
+	const target = "internal error"
+	for rest := lower; ; {
+		index := strings.Index(rest, target)
+		if index < 0 {
+			return false
+		}
+		beforeOK := index == 0 || !isWordByte(rest[index-1])
+		end := index + len(target)
+		afterOK := end == len(rest) || !isWordByte(rest[end])
+		if beforeOK && afterOK {
+			return true
+		}
+		rest = rest[index+1:]
+	}
+}
+
+func isWordByte(b byte) bool {
+	return b >= 'a' && b <= 'z' || b >= '0' && b <= '9' || b == '_'
+}
+
+func decodeUnaryMessage[T any](payload []byte, out *T, consume func([]byte, *T) error) error {
+	if len(payload) >= 2 && payload[0] == 0x1f && payload[1] == 0x8b {
+		plain, err := gunzipBytes(payload)
+		if err == nil {
+			if decErr := consume(plain, out); decErr == nil {
+				return nil
+			}
+		}
+	}
+	err := consume(payload, out)
+	if err == nil {
+		return nil
+	}
+	plain, gzErr := gunzipBytes(payload)
+	if gzErr != nil {
+		return err
+	}
+	var fallback T
+	if decErr := consume(plain, &fallback); decErr != nil {
+		return err
+	}
+	*out = fallback
+	return nil
+}
+
+func gunzipBytes(payload []byte) ([]byte, error) {
+	reader, err := gzip.NewReader(bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	out, err := io.ReadAll(io.LimitReader(reader, maxFramePayload+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(out) > maxFramePayload {
+		return nil, errors.New("gunzipped response exceeds 16 MiB")
+	}
+	return out, nil
+}
+
+func appendJSONBodyError(body []byte) []byte {
+	return body
 }
 
 type inflater struct {

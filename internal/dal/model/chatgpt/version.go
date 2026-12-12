@@ -13,6 +13,7 @@ import (
 )
 
 const (
+	pinnedVersion = "0.172.0"
 	versionURL    = "https://registry.npmjs.org/@openai%2Fcodex/latest"
 	versionFile   = "codex-client-version.json"
 	versionTTL    = 4 * time.Hour
@@ -42,9 +43,29 @@ func clip(text string, limit int) string {
 	return text[:limit] + "..."
 }
 
+func (p *Provider) currentVersion() string {
+	p.mu.Lock()
+	ver := p.version
+	p.mu.Unlock()
+	if ver != "" {
+		return ver
+	}
+	if cached := p.cachedVersion(); cached != nil {
+		return cached.Version
+	}
+	return pinnedVersion
+}
+
+func (p *Provider) rememberVersion(version string) {
+	p.mu.Lock()
+	p.version = version
+	p.mu.Unlock()
+}
+
 func (p *Provider) clientVersion(ctx context.Context) (string, error) {
 	cached := p.cachedVersion()
 	if cached != nil && p.fresh(cached.CheckedAt) {
+		p.rememberVersion(cached.Version)
 		return cached.Version, nil
 	}
 	entry, err := p.lookupVersion(ctx, cached)
@@ -53,11 +74,17 @@ func (p *Provider) clientVersion(ctx context.Context) (string, error) {
 		if writeErr := p.writeCache(versionFile, entry); writeErr != nil {
 			p.log.Debug("chatgpt: client version cache not written", "error", writeErr)
 		}
+		p.rememberVersion(entry.Version)
 		return entry.Version, nil
+	case ctx.Err() != nil:
+		return "", fmt.Errorf("chatgpt: client version: %w", ctx.Err())
 	case cached != nil:
+		p.rememberVersion(cached.Version)
 		return cached.Version, nil
 	default:
-		return "", fmt.Errorf("chatgpt: client version is unavailable: %w", err)
+		p.log.Debug("chatgpt: client version lookup failed; using pinned version", "version", pinnedVersion, "error", err)
+		p.rememberVersion(pinnedVersion)
+		return pinnedVersion, nil
 	}
 }
 

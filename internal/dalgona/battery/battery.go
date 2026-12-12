@@ -47,6 +47,9 @@ type Daemon struct {
 	reportLogger      *slog.Logger
 	reporter          *report.Reporter
 	mcp               atomic.Pointer[projects]
+	closeMu           sync.Mutex
+	closeHooks        []func() error
+	closed            bool
 }
 type TrustDecision int
 
@@ -81,8 +84,14 @@ func (d *Daemon) Load(ctx context.Context, base app.Base) (app.Batteries, error)
 	d.Remote = remote.Options{Config: base.Config, Auth: base.Auth, Journal: base.Journal, Local: base.Local, Logger: logger}
 	d.binder = remote.NewBinder(d.Remote)
 	d.openReporter(ctx, base.Config.Home, logger)
+	modeFn := func() config.ToolMode {
+		if base.LiveConfig != nil {
+			return base.LiveConfig().ToolMode
+		}
+		return base.Config.ToolMode
+	}
 	d.Scripts = orchestrate.Config{
-		Core:    corescripthost.Config{Judge: base.Judge, Mode: base.Config.ToolMode, Eval: base.Config.Eval, Logger: logger},
+		Core:    corescripthost.Config{Judge: base.Judge, Mode: base.Config.ToolMode, ModeFn: modeFn, Eval: base.Config.Eval, Logger: logger},
 		Plugins: plugins,
 	}
 	daltokiSvc, err := loadDaltoki(ctx, base, logger)
@@ -112,7 +121,7 @@ func (d *Daemon) Load(ctx context.Context, base app.Base) (app.Batteries, error)
 				closeErr = daltokiSvc.Close(closeCtx)
 				cancel()
 			}
-			return errors.Join(closeErr, projects.close(), d.closeReporter())
+			return errors.Join(closeErr, projects.close(), d.closeReporter(), d.runCloseHooks())
 		}),
 		MCPStatus:    projects.status,
 		MCPInventory: projects.inventory,
@@ -228,6 +237,33 @@ func (d *Daemon) closeWithPostbox(next func() error) func() error {
 
 func (d *Daemon) Archive(ctx context.Context, threadID string) error {
 	return d.binder.Archive(ctx, threadID)
+}
+
+func (d *Daemon) OnClose(fn func() error) {
+	if fn == nil {
+		return
+	}
+	d.closeMu.Lock()
+	if d.closed {
+		d.closeMu.Unlock()
+		_ = fn()
+		return
+	}
+	d.closeHooks = append(d.closeHooks, fn)
+	d.closeMu.Unlock()
+}
+
+func (d *Daemon) runCloseHooks() error {
+	d.closeMu.Lock()
+	d.closed = true
+	hooks := d.closeHooks
+	d.closeHooks = nil
+	d.closeMu.Unlock()
+	errs := make([]error, 0, len(hooks))
+	for _, fn := range hooks {
+		errs = append(errs, fn())
+	}
+	return errors.Join(errs...)
 }
 
 type projects struct {
@@ -526,6 +562,7 @@ type servers struct {
 	creds  mcpAuth
 	source func(discovery.MCPServer) string
 	mu     sync.Mutex
+	closed bool
 	order  []string
 	runs   map[string]*serverRun
 }
@@ -540,10 +577,16 @@ func startServers(ctx context.Context, found []discovery.MCPServer, logger *slog
 }
 
 func (s *servers) start(server discovery.MCPServer) {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	ctx, cancel := context.WithCancel(s.life)
 	run := &serverRun{spec: server, state: serverState{Status: "starting"}, cancel: cancel, done: make(chan struct{})}
-	s.mu.Lock()
-	s.order = append(s.order, server.Name)
+	if !slices.Contains(s.order, server.Name) {
+		s.order = append(s.order, server.Name)
+	}
 	s.runs[server.Name] = run
 	s.mu.Unlock()
 	go func() {
@@ -616,16 +659,27 @@ func (s *servers) statuses() []agent.MCPServerStatus {
 	return out
 }
 
+func (s *servers) takeClient(run *serverRun) *mcp.Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	client := run.client
+	run.client = nil
+	return client
+}
+
 func (s *servers) close() error {
+	s.mu.Lock()
+	s.closed = true
+	runs := slices.Collect(maps.Values(s.runs))
+	s.mu.Unlock()
 	if s.cancel != nil {
 		s.cancel()
 	}
-	runs := s.pending()
 	errs := make([]error, 0, len(runs))
 	for _, run := range runs {
 		<-run.done
-		if run.client != nil {
-			errs = append(errs, run.client.Close())
+		if client := s.takeClient(run); client != nil {
+			errs = append(errs, client.Close())
 		}
 	}
 	return errors.Join(errs...)

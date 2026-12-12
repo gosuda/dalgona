@@ -74,9 +74,14 @@ func TestLoginProviderColumnsAlign(t *testing.T) {
 	if cursor, chatgpt := labelColumn(t, lines, "cursor"), labelColumn(t, lines, "chatgpt"); cursor != chatgpt {
 		t.Fatalf("provider names start at %d and %d", cursor, chatgpt)
 	}
-	signedIn, notSignedIn := labelColumn(t, lines, "Signed in"), labelColumn(t, lines, "Not signed in")
-	browser, apiKey := labelColumn(t, lines, "browser"), labelColumn(t, lines, "API key")
-	if signedIn != notSignedIn || browser != apiKey {
+	openaiRow := slices.IndexFunc(lines, func(l string) bool { return strings.Contains(stripANSI(l), "openai") })
+	if openaiRow < 0 {
+		t.Fatalf("no row holds openai:\n%s", stripANSI(m.View().Content))
+	}
+	signedIn := labelColumn(t, []string{lines[openaiRow]}, "Signed in")
+	notSignedIn := labelColumn(t, lines, "Not signed in")
+	signIn, apiKey := labelColumn(t, lines, "Sign in"), labelColumn(t, lines, "API key")
+	if signedIn != notSignedIn || signIn != apiKey {
 		t.Fatalf("the sign-in state or the method moves between rows:\n%s", stripANSI(m.View().Content))
 	}
 }
@@ -285,8 +290,8 @@ func TestScrollingLoginAndSettingsPanelsShowCounter(t *testing.T) {
 	settings, _ = drive(t, settings, tea.WindowSizeMsg{Width: 80, Height: 12})
 	settings.executeSlash("settings", "")
 	before := len(settings.dockLines())
-	if head := panelHeadRow(settings); !strings.HasSuffix(head, " 1/15") {
-		t.Fatalf("scrolling settings header = %q, want 1/15 counter", head)
+	if head := panelHeadRow(settings); !strings.HasSuffix(head, " 1/14") {
+		t.Fatalf("scrolling settings header = %q, want 1/14 counter", head)
 	}
 	if len(settings.dockLines()) != before {
 		t.Fatalf("settings counter changed dock height")

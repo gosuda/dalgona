@@ -21,6 +21,13 @@ const (
 	topologyMinCols     = 80
 )
 
+type agentsViewTab int
+
+const (
+	agentsTabCards agentsViewTab = iota
+	agentsTabGraph
+)
+
 type subagentDockTickMsg struct {
 	seq int
 }
@@ -36,33 +43,49 @@ type subagentEntry struct {
 	state   string
 	summary string
 	waiting bool
+	failed  bool
 }
 
 type subagentDock struct {
 	workers     map[string]subagentEntry
 	order       []string
+	waiting     int
+	working     int
+	failed      int
 	rendered    string
 	dirty       bool
 	timerActive bool
 	tickSeq     int
 }
 
+type topologyWave struct {
+	number int
+	nodes  []rpc.TopologyNode
+}
+
 func (m *model) syncSubagentItem(item rpc.Item, completed bool) tea.Cmd {
 	if item.Type != "dynamicToolCall" || item.Tool != subagentTool {
 		return nil
 	}
-	if completed || item.Status == "completed" || item.Status == "failed" || item.Status == "declined" {
+	if item.Status == "failed" {
+		return m.upsertSubagent(subagentEntry{
+			id:      item.ID,
+			label:   cmp.Or(toolSubject(item), sanitizeText(item.ID)),
+			state:   "Failed",
+			summary: sanitizeText(firstLine(item.Output)),
+			failed:  true,
+		})
+	}
+	if completed || item.Status == "completed" || item.Status == "declined" {
 		m.removeSubagent(item.ID)
 		return nil
 	}
-	label := cmp.Or(toolSubject(item), sanitizeText(item.ID))
-	entry := subagentEntry{
+	return m.upsertSubagent(subagentEntry{
 		id:      item.ID,
-		label:   label,
+		label:   cmp.Or(toolSubject(item), sanitizeText(item.ID)),
 		state:   "Working",
 		summary: sanitizeText(firstLine(item.Output)),
-	}
-	return m.upsertSubagent(entry)
+	})
 }
 
 func (m *model) upsertSubagent(entry subagentEntry) tea.Cmd {
@@ -70,12 +93,22 @@ func (m *model) upsertSubagent(entry subagentEntry) tea.Cmd {
 	if d.workers == nil {
 		d.workers = make(map[string]subagentEntry)
 	}
-	wasEmpty := len(d.workers) == 0
+	prevRendered, prevWaiting, prevFailed := d.rendered, d.waiting, d.failed
 	if _, exists := d.workers[entry.id]; !exists {
 		d.order = append(d.order, entry.id)
 	}
 	d.workers[entry.id] = entry
-	if entry.waiting || wasEmpty {
+	return m.commitSubagentMutation(prevRendered, prevWaiting, prevFailed)
+}
+
+func (m *model) commitSubagentMutation(prevRendered string, prevWaiting, prevFailed int) tea.Cmd {
+	d := &m.live.subagents
+	waiting, working, failed := countSubagents(d.order, d.workers)
+	next := formatAgentsCapsule(waiting, working, failed)
+	if next == prevRendered && waiting == d.waiting && working == d.working && failed == d.failed {
+		return nil
+	}
+	if prevRendered == "" || waiting > prevWaiting || failed > prevFailed {
 		m.flushSubagentDock()
 		return nil
 	}
@@ -113,10 +146,10 @@ func (m *model) noteSubagentWaiting(threadID string, waiting bool) {
 		d.order = append(d.order, threadID)
 	}
 	entry.waiting = waiting
+	entry.failed = false
+	entry.state = "Working"
 	if waiting {
 		entry.state = "Waiting"
-	} else {
-		entry.state = "Working"
 	}
 	d.workers[threadID] = entry
 	m.flushSubagentDock()
@@ -126,6 +159,9 @@ func (m *model) clearSubagentDock() {
 	d := &m.live.subagents
 	d.workers = nil
 	d.order = nil
+	d.waiting = 0
+	d.working = 0
+	d.failed = 0
 	d.rendered = ""
 	d.dirty = false
 	d.timerActive = false
@@ -160,63 +196,49 @@ func (m *model) handleSubagentTick(msg subagentDockTickMsg) {
 func (m *model) flushSubagentDock() {
 	d := &m.live.subagents
 	d.dirty = false
-	if len(d.workers) == 0 {
-		d.rendered = ""
-		return
-	}
-	d.rendered = formatSubagentDockSummary(d.order, d.workers)
+	d.waiting, d.working, d.failed = countSubagents(d.order, d.workers)
+	d.rendered = formatAgentsCapsule(d.waiting, d.working, d.failed)
 }
 
-func formatSubagentDockSummary(order []string, workers map[string]subagentEntry) string {
-	var waiting, active []subagentEntry
+func countSubagents(order []string, workers map[string]subagentEntry) (waiting, working, failed int) {
 	for _, id := range order {
 		entry, ok := workers[id]
 		if !ok {
 			continue
 		}
-		if entry.waiting {
-			waiting = append(waiting, entry)
-		} else {
-			active = append(active, entry)
+		switch {
+		case entry.failed:
+			failed++
+		case entry.waiting:
+			waiting++
+		default:
+			working++
 		}
 	}
-	ordered := slices.Concat(waiting, active)
-	if len(ordered) == 0 {
+	return waiting, working, failed
+}
+
+func formatAgentsCapsule(waiting, working, failed int) string {
+	if waiting == 0 && working == 0 && failed == 0 {
 		return ""
 	}
-	head := fmt.Sprintf("%d active", len(ordered))
-	if len(waiting) > 0 {
-		head = fmt.Sprintf("%d waiting · %d active", len(waiting), len(ordered))
+	parts := []string{
+		"Agents",
+		fmt.Sprintf("%d waiting", waiting),
+		fmt.Sprintf("%d working", working),
 	}
-	parts := []string{head}
-	for _, w := range ordered[:min(3, len(ordered))] {
-		detail := cmp.Or(w.summary, w.state)
-		parts = append(parts, sanitizeText(w.label)+" "+sanitizeText(detail))
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf("%d failed", failed))
 	}
-	return "[" + strings.Join(parts, " · ") + "]"
+	return strings.Join(parts, " · ")
 }
 
 func (m *model) subagentDockRow() string {
-	text := m.live.subagents.rendered
-	if text == "" {
-		return ""
-	}
-	width := terminalWidth(m.screen.width)
-	th := m.screen.dockTheme()
-	tone := roleDim
-	if m.subagentHasWaiting() {
-		tone = roleWarningText
-	}
-	return m.screen.fit(th.paint(tone, m.screen.fit(text, width)), width)
+	return ""
 }
 
-func (m *model) subagentHasWaiting() bool {
-	for _, entry := range m.live.subagents.workers {
-		if entry.waiting {
-			return true
-		}
-	}
-	return false
+func (m *model) agentsCapsuleText() string {
+	return m.live.subagents.rendered
 }
 
 func (m *model) syncSubagentsFromTopology(topo *rpc.TopologyReadResult) tea.Cmd {
@@ -224,102 +246,92 @@ func (m *model) syncSubagentsFromTopology(topo *rpc.TopologyReadResult) tea.Cmd 
 		return nil
 	}
 	m.live.topology = topo
-	active := make(map[string]subagentEntry)
-	var order []string
-	hasWaiting := false
-	for _, node := range topo.Nodes {
-		if !topologyNodeActive(node.State) {
-			continue
-		}
-		word := topologyStateWord(node.State)
-		waiting := word == "Waiting"
-		hasWaiting = hasWaiting || waiting
-		entry := subagentEntry{
-			id:      node.ID,
-			label:   cmp.Or(sanitizeText(node.Label), sanitizeText(node.ID)),
-			state:   word,
-			summary: sanitizeText(node.Summary),
-			waiting: waiting,
-		}
-		active[node.ID] = entry
-		order = append(order, node.ID)
-	}
-	if len(active) == 0 {
+	entries, order := collectTopologyDockEntries(topo.Nodes)
+	if len(entries) == 0 {
 		m.clearSubagentDock()
 		return nil
 	}
-	wasEmpty := len(m.live.subagents.workers) == 0
-	m.live.subagents.workers = active
-	m.live.subagents.order = order
-	if hasWaiting || wasEmpty {
-		m.flushSubagentDock()
-		return nil
-	}
-	return m.scheduleSubagentFlush()
+	d := &m.live.subagents
+	prevRendered, prevWaiting, prevFailed := d.rendered, d.waiting, d.failed
+	d.workers = entries
+	d.order = order
+	return m.commitSubagentMutation(prevRendered, prevWaiting, prevFailed)
 }
 
-func topologyNodeActive(state string) bool {
-	switch strings.ToLower(strings.TrimSpace(state)) {
-	case "running", "working", "inprogress", "in_progress", "pending", "waiting", "awaiting", "blocked":
-		return true
+func collectTopologyDockEntries(nodes []rpc.TopologyNode) (map[string]subagentEntry, []string) {
+	entries := make(map[string]subagentEntry)
+	var order []string
+	for _, node := range nodes {
+		if node.Role == "root" {
+			continue
+		}
+		entry, ok := topologyDockEntry(node)
+		if !ok {
+			continue
+		}
+		entries[node.ID] = entry
+		order = append(order, node.ID)
 	}
-	return false
+	return entries, order
+}
+
+func topologyDockEntry(node rpc.TopologyNode) (subagentEntry, bool) {
+	word := topologyStateWord(node.State)
+	if word != "Working" && word != "Waiting" && word != "Failed" {
+		return subagentEntry{}, false
+	}
+	return subagentEntry{
+		id:      node.ID,
+		label:   cmp.Or(sanitizeText(node.Label), sanitizeText(node.ID)),
+		state:   word,
+		summary: sanitizeText(node.Summary),
+		waiting: word == "Waiting",
+		failed:  word == "Failed",
+	}, true
 }
 
 func topologyStateWord(state string) string {
 	switch strings.ToLower(strings.TrimSpace(state)) {
 	case "running", "working", "inprogress", "in_progress":
 		return "Working"
-	case "waiting", "awaiting", "blocked":
+	case "waiting", "awaiting", "blocked", "pending":
 		return "Waiting"
 	case "done", "completed":
 		return "Done"
 	case "failed", "error":
 		return "Failed"
+	case "stopped", "interrupted", "cancelled":
+		return "Stopped"
+	default:
+		return "Ready"
 	}
-	return cmp.Or(sanitizeText(state), "Pending")
 }
 
-type topologyNotification struct {
-	ThreadID    string                  `json:"threadId"`
-	Recipe      string                  `json:"recipe,omitzero"`
-	ActiveCount int                     `json:"activeCount"`
-	DoneCount   int                     `json:"doneCount"`
-	FailedCount int                     `json:"failedCount"`
-	D2Source    string                  `json:"d2Source"`
-	Nodes       []rpc.TopologyNode      `json:"nodes"`
-	Edges       []rpc.TopologyEdge      `json:"edges"`
-	Topology    *rpc.TopologyReadResult `json:"topology,omitzero"`
-}
-
-func (n topologyNotification) toResult() rpc.TopologyReadResult {
-	if n.Topology != nil {
-		return *n.Topology
-	}
+func topologyResultFromNotification(event rpc.TopologyUpdatedNotification) rpc.TopologyReadResult {
 	return rpc.TopologyReadResult{
-		Recipe:      n.Recipe,
-		ActiveCount: n.ActiveCount,
-		DoneCount:   n.DoneCount,
-		FailedCount: n.FailedCount,
-		D2Source:    n.D2Source,
-		Nodes:       n.Nodes,
-		Edges:       n.Edges,
+		Recipe:      event.Recipe,
+		ActiveCount: event.ActiveCount,
+		DoneCount:   event.DoneCount,
+		FailedCount: event.FailedCount,
+		D2Source:    event.D2Source,
+		Nodes:       event.Nodes,
+		Edges:       event.Edges,
 	}
 }
 
 func (m *model) applyTopologyNotification(params jsontext.Value) (tea.Cmd, error) {
-	envelope, err := decodeParams[topologyNotification](params)
+	event, err := decodeTopologyUpdated(params)
 	if err != nil {
 		return nil, err
 	}
-	if envelope.ThreadID != "" && !m.acceptThread(envelope.ThreadID) {
+	if event.ThreadID != "" && !m.acceptThread(event.ThreadID) {
 		return nil, nil
 	}
-	topo := envelope.toResult()
+	topo := topologyResultFromNotification(event)
 	cmd := m.syncSubagentsFromTopology(&topo)
 	if m.info != nil && m.info.kind == infoAgents {
 		m.info.topology = &topo
-		m.info.body = m.renderAgentsBody(&topo)
+		m.refreshAgentsPanel()
 	}
 	return cmd, nil
 }
@@ -328,11 +340,12 @@ func (m *model) agentsCommand() tea.Cmd {
 	if !m.threadReady() {
 		return nil
 	}
+	m.live.agentsTab = agentsTabCards
 	seq := m.nextInfoSeq()
 	m.openInfo(&infoPanel{
 		kind:    infoAgents,
 		title:   "Agents & Topology",
-		actions: []string{"↑/↓ scroll · o topology · r refresh · Esc close"},
+		actions: []string{"Tab cards/graph · ↑/↓ scroll · o full graph · r refresh · Esc close"},
 		cursor:  -1,
 		loading: true,
 		seq:     seq,
@@ -347,8 +360,33 @@ func (m *model) agentsKey(key string) tea.Cmd {
 		return m.agentsCommand()
 	case "o":
 		return m.openTopologyReview()
+	case "tab":
+		return m.switchAgentsTab(1 - m.live.agentsTab)
+	case "g":
+		return m.switchAgentsTab(agentsTabGraph)
+	case "c":
+		return m.switchAgentsTab(agentsTabCards)
 	}
 	return nil
+}
+
+func (m *model) switchAgentsTab(tab agentsViewTab) tea.Cmd {
+	if m.live.agentsTab == tab {
+		return nil
+	}
+	m.live.agentsTab = tab
+	if m.info != nil && m.info.kind == infoAgents {
+		m.info.scroll = 0
+		m.refreshAgentsPanel()
+	}
+	return nil
+}
+
+func (m *model) refreshAgentsPanel() {
+	if m.info == nil || m.info.kind != infoAgents || m.info.topology == nil {
+		return
+	}
+	m.info.body = m.renderAgentsBody(m.info.topology)
 }
 
 func (m *model) applyAgentsRead(msg resultMsg) tea.Cmd {
@@ -363,56 +401,237 @@ func (m *model) applyAgentsRead(msg resultMsg) tea.Cmd {
 }
 
 func (m *model) renderAgentsBody(topo *rpc.TopologyReadResult) []string {
+	switch m.live.agentsTab {
+	case agentsTabCards:
+		return m.renderAgentsCardsBody(topo)
+	case agentsTabGraph:
+		return m.renderAgentsGraphBody(topo)
+	}
+	return m.renderAgentsCardsBody(topo)
+}
+
+func (m *model) renderAgentsHeader(topo *rpc.TopologyReadResult) string {
 	th := m.screen.dockTheme()
+	tabs := th.paintBold(roleText, "[Cards]") + " " + th.paint(roleDim, "Graph")
+	if m.live.agentsTab == agentsTabGraph {
+		tabs = th.paint(roleDim, "Cards") + " " + th.paintBold(roleText, "[Graph]")
+	}
 	summary := fmt.Sprintf("%d active · %d done · %d failed", topo.ActiveCount, topo.DoneCount, topo.FailedCount)
 	if topo.Recipe != "" {
 		summary = sanitizeText(topo.Recipe) + " · " + summary
 	}
-	body := []string{th.paintBold(roleText, summary)}
-	if len(topo.Nodes) == 0 {
+	return tabs + " · " + th.paint(roleDim, summary)
+}
+
+func (m *model) renderAgentsCardsBody(topo *rpc.TopologyReadResult) []string {
+	th := m.screen.dockTheme()
+	body := []string{m.renderAgentsHeader(topo)}
+	waves := groupTopologyWaves(topo)
+	if len(waves) == 0 {
 		return append(body, "", th.paint(roleDim, "No subagents have run in this thread."))
 	}
-	body = append(body, "")
-	for _, node := range topo.Nodes {
-		body = append(body, m.renderAgentNodeLine(node))
+	for _, wave := range waves {
+		body = append(body, "", m.renderWaveHeader(wave))
+		for _, node := range wave.nodes {
+			body = append(body, m.renderAgentCard(node)...)
+		}
 	}
 	return body
 }
 
-func (m *model) renderAgentNodeLine(node rpc.TopologyNode) string {
+func (m *model) renderWaveHeader(wave topologyWave) string {
 	th := m.screen.dockTheme()
-	word := topologyStateWord(node.State)
-	stateRole := topologyStateRole(word)
-	label := cmp.Or(sanitizeText(node.Label), sanitizeText(node.ID))
-	if node.Role != "" {
-		label += " (" + sanitizeText(node.Role) + ")"
-	}
-	var meta []string
-	if node.Summary != "" {
-		meta = append(meta, sanitizeText(node.Summary))
-	}
-	if len(node.Writes) > 0 {
-		meta = append(meta, "writes "+sanitizeText(strings.Join(node.Writes, ", ")))
-	}
-	line := th.paintBold(stateRole, m.screen.pad(word, 8)) + " " + th.paint(roleText, label)
-	if len(meta) > 0 {
-		line += " · " + th.paint(roleDim, strings.Join(meta, " · "))
-	}
-	return line
+	label := fmt.Sprintf("Wave %d", wave.number)
+	meta := pluralText(len(wave.nodes), "agent")
+	return th.paintBold(roleText, label) + " · " + th.paint(roleDim, meta)
 }
 
-func topologyStateRole(word string) role {
+func (m *model) renderAgentCard(node rpc.TopologyNode) []string {
+	th := m.screen.dockTheme()
+	width := panelBodyWidth(&m.screen)
+	word := topologyStateWord(node.State)
+	stateCell := paintTopologyState(th, m.screen.pad(word, 8), word)
+	title := cmp.Or(sanitizeText(node.Label), sanitizeText(node.ID))
+	if node.Role != "" {
+		title += " (" + sanitizeText(node.Role) + ")"
+	}
+	line1 := stateCell + " " + th.paint(roleText, title)
+	if dur := formatNodeDuration(node.DurationMs); dur != "" {
+		line1 += " · " + th.paint(roleDim, dur)
+	}
+	line2 := th.paint(roleDim, "  model "+cmp.Or(sanitizeText(node.Model), "default")+" · needs "+formatNodeList(node.Needs, "none"))
+	line3 := th.paint(roleDim, "  writes "+formatNodeList(node.Writes, "read-only"))
+	line4 := m.renderAgentSummaryLine(word, node.Summary)
+	return []string{
+		m.screen.fit(line1, width),
+		m.screen.fit(line2, width),
+		m.screen.fit(line3, width),
+		m.screen.fit(line4, width),
+	}
+}
+
+func (m *model) renderAgentSummaryLine(word, summary string) string {
+	th := m.screen.dockTheme()
+	clean := sanitizeText(firstLine(summary))
+	if clean == "" {
+		return th.paint(roleDim, "  No summary yet")
+	}
+	if word == "Failed" {
+		return th.paintBold(roleFailedText, "  "+clean)
+	}
+	return th.paint(roleText, "  "+clean)
+}
+
+func paintTopologyState(th theme, padded, word string) string {
 	switch word {
 	case "Failed":
-		return roleFailedText
-	case "Waiting":
-		return roleWarningText
-	case "Done":
-		return roleAddedText
+		return th.paintBold(roleFailedText, padded)
 	case "Working":
-		return roleAccentText
+		return th.paintBold(roleText, padded)
+	default:
+		return th.paint(roleDim, padded)
 	}
-	return roleDim
+}
+
+func formatNodeDuration(durationMs int64) string {
+	if durationMs <= 0 {
+		return ""
+	}
+	return formatElapsed(time.Duration(durationMs) * time.Millisecond)
+}
+
+func formatNodeList(items []string, fallback string) string {
+	if len(items) == 0 {
+		return fallback
+	}
+	clean := make([]string, 0, len(items))
+	for _, item := range items {
+		if text := sanitizeText(item); text != "" {
+			clean = append(clean, text)
+		}
+	}
+	if len(clean) == 0 {
+		return fallback
+	}
+	return strings.Join(clean, ", ")
+}
+
+func (m *model) renderAgentsGraphBody(topo *rpc.TopologyReadResult) []string {
+	th := m.screen.dockTheme()
+	width := panelBodyWidth(&m.screen)
+	body := []string{
+		m.renderAgentsHeader(topo),
+		m.screen.fit(th.paint(roleDim, m.topologyGraphStatus(topo.D2Source)), width),
+		"",
+	}
+	for _, line := range renderTopologyWaveLaneLines(topo) {
+		body = append(body, m.screen.fit(line, width))
+	}
+	return body
+}
+
+func (m *model) topologyGraphStatus(d2Source string) string {
+	if m.screen.width < topologyMinCols {
+		return "Fallback (<80 cols) · Unicode wave lanes"
+	}
+	if m.inRemoteOrMux() {
+		return "Fallback (SSH/tmux) · Unicode wave lanes"
+	}
+	if m.shouldRenderTopologyImage(d2Source) {
+		return "Graph · local >=80 cols · press o or Ctrl+O for D2 image"
+	}
+	return "Graph · local >=80 cols · Unicode wave lanes"
+}
+
+func groupTopologyWaves(topo *rpc.TopologyReadResult) []topologyWave {
+	workers := workerTopologyNodes(topo.Nodes)
+	if len(workers) == 0 {
+		return nil
+	}
+	deps := buildTopologyDeps(workers, topo.Edges)
+	memo := make(map[string]int, len(workers))
+	byWave := make(map[int][]rpc.TopologyNode)
+	for _, node := range workers {
+		w := resolveNodeWave(node.ID, deps, memo, make(map[string]bool))
+		byWave[w] = append(byWave[w], node)
+	}
+	numbers := make([]int, 0, len(byWave))
+	for num := range byWave {
+		numbers = append(numbers, num)
+	}
+	slices.Sort(numbers)
+	waves := make([]topologyWave, 0, len(numbers))
+	for _, num := range numbers {
+		waves = append(waves, topologyWave{number: num, nodes: byWave[num]})
+	}
+	return waves
+}
+
+func workerTopologyNodes(nodes []rpc.TopologyNode) []rpc.TopologyNode {
+	workers := make([]rpc.TopologyNode, 0, len(nodes))
+	for _, node := range nodes {
+		if node.Role == "root" {
+			continue
+		}
+		workers = append(workers, node)
+	}
+	return workers
+}
+
+func buildTopologyDeps(workers []rpc.TopologyNode, edges []rpc.TopologyEdge) map[string][]string {
+	known := make(map[string]bool, len(workers))
+	for _, node := range workers {
+		known[node.ID] = true
+	}
+	deps := make(map[string][]string, len(workers))
+	addNodeNeeds(deps, known, workers)
+	addEdgeDeps(deps, known, edges)
+	return deps
+}
+
+func addNodeNeeds(deps map[string][]string, known map[string]bool, workers []rpc.TopologyNode) {
+	for _, node := range workers {
+		for _, need := range node.Needs {
+			if known[need] && need != node.ID {
+				deps[node.ID] = appendUnique(deps[node.ID], need)
+			}
+		}
+	}
+}
+
+func addEdgeDeps(deps map[string][]string, known map[string]bool, edges []rpc.TopologyEdge) {
+	for _, edge := range edges {
+		if edge.Kind == "mail" || edge.From == edge.To {
+			continue
+		}
+		if known[edge.From] && known[edge.To] {
+			deps[edge.To] = appendUnique(deps[edge.To], edge.From)
+		}
+	}
+}
+
+func appendUnique(list []string, value string) []string {
+	if slices.Contains(list, value) {
+		return list
+	}
+	return append(list, value)
+}
+
+func resolveNodeWave(id string, deps map[string][]string, memo map[string]int, visiting map[string]bool) int {
+	if wave, ok := memo[id]; ok {
+		return wave
+	}
+	if visiting[id] {
+		return 1
+	}
+	visiting[id] = true
+	wave := 1
+	for _, dep := range deps[id] {
+		wave = max(wave, resolveNodeWave(dep, deps, memo, visiting)+1)
+	}
+	delete(visiting, id)
+	memo[id] = wave
+	return wave
 }
 
 func (m *model) openTopologyReview() tea.Cmd {
@@ -526,16 +745,24 @@ func renderTopologyLaneTree(topo *rpc.TopologyReadResult) []string {
 	if topo.Recipe != "" {
 		head = fmt.Sprintf("Topology %s · %d active · %d done · %d failed", sanitizeText(topo.Recipe), topo.ActiveCount, topo.DoneCount, topo.FailedCount)
 	}
-	lines := []string{head}
-	if len(topo.Nodes) == 0 {
-		return append(lines, "└─ (no nodes)")
+	return gutterCard(append([]string{head}, renderTopologyWaveLaneLines(topo)...))
+}
+
+func renderTopologyWaveLaneLines(topo *rpc.TopologyReadResult) []string {
+	waves := groupTopologyWaves(topo)
+	if len(waves) == 0 {
+		return []string{"└─ (no nodes)"}
 	}
-	for i, node := range topo.Nodes {
-		connector := branchNext
-		if i == len(topo.Nodes)-1 && len(topo.Edges) == 0 {
-			connector = branchLast
+	var lines []string
+	for _, wave := range waves {
+		lines = append(lines, fmt.Sprintf("Wave %d", wave.number))
+		for i, node := range wave.nodes {
+			connector := branchNext
+			if i == len(wave.nodes)-1 {
+				connector = branchLast
+			}
+			lines = append(lines, formatTopologyTreeNode(connector, node))
 		}
-		lines = append(lines, formatTopologyTreeNode(connector, node))
 	}
 	if len(topo.Edges) > 0 {
 		lines = append(lines, "Edges")
@@ -547,7 +774,7 @@ func renderTopologyLaneTree(topo *rpc.TopologyReadResult) []string {
 			lines = append(lines, fmt.Sprintf("%s%s -> %s (%s)", connector, sanitizeText(edge.From), sanitizeText(edge.To), sanitizeText(edge.Kind)))
 		}
 	}
-	return gutterCard(lines)
+	return lines
 }
 
 func formatTopologyTreeNode(connector string, node rpc.TopologyNode) string {
@@ -556,6 +783,9 @@ func formatTopologyTreeNode(connector string, node rpc.TopologyNode) string {
 	var parts []string
 	if node.Role != "" {
 		parts = append(parts, sanitizeText(node.Role))
+	}
+	if dur := formatNodeDuration(node.DurationMs); dur != "" {
+		parts = append(parts, dur)
 	}
 	if node.Summary != "" {
 		parts = append(parts, sanitizeText(node.Summary))

@@ -33,6 +33,8 @@ func TestClassifyHTTP413AndOverflowPhrasings(t *testing.T) {
 		{name: "anthropic request too large", status: http.StatusBadRequest, body: `{"type":"error","error":{"type":"request_too_large"}}`, want: Overflow},
 		{name: "gemini token count exceeds", status: http.StatusBadRequest, body: `{"error":{"status":"INVALID_ARGUMENT","message":"The input token count (1200000) exceeds the maximum number of tokens allowed (1048576)."}}`, want: Overflow},
 		{name: "gemini payload size exceeds", status: http.StatusBadRequest, body: `{"error":{"status":"INVALID_ARGUMENT","message":"Request payload size exceeds the limit: 20971520 bytes."}}`, want: Overflow},
+		{name: "input_too_large overflow", status: http.StatusBadRequest, body: `{"error":{"code":"input_too_large","message":"Prompt exceeds 1000000 tokens"}}`, want: Overflow},
+		{name: "non error refusal with input_too_large stays terminal", status: http.StatusOK, body: `{"type":"response.refusal.delta","delta":"input_too_large"}`, want: Terminal},
 		{name: "429 tpm rate limit stays retry", status: http.StatusTooManyRequests, body: `{"error":{"type":"rate_limit_error","message":"Request too large for gpt-4o on tokens per min (TPM): Limit 30000, Requested 45000."}}`, want: Retry},
 	}
 	for _, tc := range cases {

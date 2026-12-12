@@ -1,0 +1,135 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/preset result",
+  "type": "object",
+  "required": [
+    "active",
+    "presets"
+  ],
+  "properties": {
+    "active": {
+      "type": "string"
+    },
+    "presets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "default",
+          "slow",
+          "smol",
+          "active",
+          "builtin"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "default": {
+            "type": "string"
+          },
+          "slow": {
+            "type": "string"
+          },
+          "smol": {
+            "type": "string"
+          },
+          "advisor": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "builtin": {
+            "type": "boolean"
+          },
+          "roles": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "model"
+              ],
+              "properties": {
+                "model": {
+                  "type": "string"
+                },
+                "effort": {
+                  "type": "string"
+                },
+                "fallbacks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "scope": {
+      "enum": [
+        "thread",
+        "global"
+      ]
+    },
+    "globalActive": {
+      "type": "string"
+    },
+    "threadPreset": {
+      "type": "string"
+    },
+    "presetInherited": {
+      "type": "boolean"
+    },
+    "advisor": {
+      "type": "string"
+    },
+    "roles": {
+      "type": "object",
+      "propertyNames": {
+        "enum": [
+          "default",
+          "slow",
+          "smol",
+          "advisor"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "role",
+          "inherited"
+        ],
+        "properties": {
+          "role": {
+            "enum": [
+              "default",
+              "slow",
+              "smol",
+              "advisor"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "effort": {
+            "type": "string"
+          },
+          "inherited": {
+            "type": "boolean"
+          },
+          "scope": {
+            "enum": [
+              "thread",
+              "global"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

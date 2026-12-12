@@ -24,29 +24,42 @@ const (
 )
 
 type dalgonaAuthCatalog struct {
-	config         func() (config.Config, error)
+	home           string
+	config         func(*agent.Host) (config.Config, error)
 	now            func() time.Time
 	homeOverridden bool
 }
 
-func newAuthService(loopback, homeOverridden bool, logger *slog.Logger) *rpcserver.AuthService {
+func newAuthService(home string, loopback, homeOverridden bool, logger *slog.Logger) *rpcserver.AuthService {
 	return rpcserver.NewAuthService(rpcserver.AuthServiceOptions{
-		Catalog:  newAuthCatalog(homeOverridden, time.Now),
+		Catalog:  newAuthCatalog(home, homeOverridden, time.Now),
 		Logger:   logger,
 		Loopback: loopback,
 	})
 }
 
-func newAuthCatalog(homeOverridden bool, now func() time.Time) *dalgonaAuthCatalog {
+func newAuthCatalog(home string, homeOverridden bool, now func() time.Time) *dalgonaAuthCatalog {
 	return &dalgonaAuthCatalog{
-		config:         func() (config.Config, error) { return config.Load(config.ProductDalgona, "", config.Flags{}) },
+		home:           home,
+		config:         func(host *agent.Host) (config.Config, error) { return loadAuthConfig(home, host) },
 		now:            now,
 		homeOverridden: homeOverridden,
 	}
 }
 
+func loadAuthConfig(home string, host *agent.Host) (config.Config, error) {
+	resolved := home
+	if resolved == "" && host != nil {
+		resolved = host.Config().Home
+	}
+	if resolved != "" {
+		return config.LoadWithHome(config.ProductDalgona, resolved, "", config.Flags{})
+	}
+	return config.Load(config.ProductDalgona, "", config.Flags{})
+}
+
 func (c *dalgonaAuthCatalog) List(_ context.Context, host *agent.Host, threadID string, loopback bool) ([]rpcserver.AuthTargetEntry, error) {
-	cfg, err := c.config()
+	cfg, err := c.config(host)
 	if err != nil {
 		return nil, err
 	}
@@ -64,7 +77,7 @@ func (c *dalgonaAuthCatalog) List(_ context.Context, host *agent.Host, threadID 
 func (c *dalgonaAuthCatalog) Resolve(_ context.Context, host *agent.Host, target rpc.AuthTarget, loopback bool) (rpcserver.AuthTargetEntry, bool, error) {
 	switch target.Kind {
 	case rpc.AuthKindMCP:
-		cfg, err := c.config()
+		cfg, err := c.config(host)
 		if err != nil {
 			return rpcserver.AuthTargetEntry{}, true, err
 		}
@@ -77,7 +90,7 @@ func (c *dalgonaAuthCatalog) Resolve(_ context.Context, host *agent.Host, target
 		if target.ID != reporterTargetID {
 			return rpcserver.AuthTargetEntry{}, true, invalidNative("the reporter target id must be " + reporterTargetID)
 		}
-		cfg, err := c.config()
+		cfg, err := c.config(host)
 		if err != nil {
 			return rpcserver.AuthTargetEntry{}, true, err
 		}

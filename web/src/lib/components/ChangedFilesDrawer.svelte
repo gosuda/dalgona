@@ -680,4 +680,10 @@ function onSheetPointerdown(event: PointerEvent): void {
 		color: var(--dim);
 		font-size: var(--size-small);
 	}
+
+	@media (pointer: coarse) {
+		.file-filter {
+			min-height: var(--control-height-coarse);
+		}
+	}
 </style>

@@ -246,4 +246,20 @@ describe("apple and emil visual craft", () => {
 			root.style.removeProperty("--target-min");
 		}
 	});
+
+	test("scoped controls preserve 44px coarse pointer minimum height", () => {
+		const files = [
+			"ThreadList.svelte",
+			"Transcript.svelte",
+			"ChangedFilesDrawer.svelte",
+			"panels/ResumePanel.svelte",
+		];
+		for (const rel of files) {
+			const source = readFileSync(resolve(import.meta.dirname, rel), "utf8");
+			expect(source, rel).toContain("@media (pointer: coarse)");
+			expect(source, rel).toContain(
+				"min-height: var(--control-height-coarse);",
+			);
+		}
+	});
 });

@@ -213,11 +213,11 @@ func menuFitsAndTabReachesEveryEntry(t *testing.T, size image.Point) {
 	}
 	h.click(v, appMenuLabel)
 	h.frame(v)
-	want := make([]string, 0, len(paletteDestinations)+2)
+	want := make([]string, 0, len(paletteDestinations)+3)
 	for _, d := range paletteDestinations {
 		want = append(want, d.label)
 	}
-	want = append(want, newWindowEntry, closeWindowEntry)
+	want = append(want, "Run recipe", newWindowEntry, closeWindowEntry)
 	for i, label := range want {
 		if i > 0 {
 			h.router.MoveFocus(key.FocusForward)

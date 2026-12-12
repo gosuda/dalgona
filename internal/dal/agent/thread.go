@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -147,11 +148,15 @@ func (h *Host) openThreadLocked(ctx context.Context, loaded loadedSession, overr
 }
 
 func (h *Host) openLocked(ctx context.Context, loaded loadedSession, overrides Overrides, release func() error) (*Thread, error) {
+	gateCmd := ""
+	if !loaded.created.ReadOnly {
+		gateCmd = strings.TrimSpace(h.cfg.GateCommand)
+	}
 	t := &Thread{
 		host: h, id: loaded.created.ID, created: loaded.created, snapshots: snapshot.New(), openGeneration: uint64(len(loaded.records)),
 		inbox: make(chan func(*actor)), closing: make(chan struct{}), quit: make(chan struct{}), stopped: make(chan struct{}), closed: make(chan struct{}),
 		ext: baseExtension{}, release: release,
-		gateCommand: h.cfg.GateCommand,
+		gateCommand: gateCmd,
 		output:      outputRelay{ch: make(chan Update, outputBuffer)},
 	}
 	if err := t.prepare(ctx, loaded, overrides); err != nil {
@@ -231,6 +236,7 @@ func (t *Thread) prepare(ctx context.Context, loaded loadedSession, overrides Ov
 type toolset struct {
 	model      string
 	generation uint64
+	toolMode   config.ToolMode
 	byName     map[string]tool.Tool
 	specs      []model.Tool
 	names      []string
@@ -256,7 +262,7 @@ func (t *Thread) Settings() (Settings, error) {
 	if err != nil {
 		return Settings{}, err
 	}
-	return pathSettings(t.created, v.records), nil
+	return t.host.effectiveSettings(t.created, v.records, t.host.Config()), nil
 }
 
 func (t *Thread) currentTools() *toolset {
@@ -281,7 +287,7 @@ func (t *Thread) ensureTools(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = t.toolsFor(ctx, pathSettings(t.created, v.records).Model)
+	_, err = t.toolsFor(ctx, t.host.effectiveSettings(t.created, v.records, t.host.Config()).Model)
 	return err
 }
 
@@ -351,7 +357,7 @@ func (t *Thread) trackClosers(set *toolset) {
 }
 
 func (t *Thread) reuses(set *toolset, modelID string, generation uint64) bool {
-	return set != nil && set.generation == generation && (t.fixedTools != nil || set.model == modelID)
+	return set != nil && set.generation == generation && set.toolMode == t.host.Config().ToolMode && (t.fixedTools != nil || set.model == modelID)
 }
 
 func (t *Thread) toolsGeneration() uint64 {
@@ -392,7 +398,7 @@ func (t *Thread) withProfile(tools []tool.Tool) []tool.Tool {
 }
 
 func (t *Thread) newToolset(modelID string, tools []tool.Tool) *toolset {
-	out := &toolset{model: modelID, byName: make(map[string]tool.Tool, len(tools))}
+	out := &toolset{model: modelID, toolMode: t.host.Config().ToolMode, byName: make(map[string]tool.Tool, len(tools))}
 	specs := make([]tool.Spec, len(tools))
 	for i, item := range tools {
 		specs[i] = item.Spec()

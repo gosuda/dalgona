@@ -99,12 +99,16 @@ func TestExtensionSchemasHoldTheSpecShapes(t *testing.T) {
 		},
 		{
 			"dalgona.auth.providers.result.json",
-			`{"targets":[{"target":{"kind":"provider","id":"openai"},"displayName":"OpenAI","signedIn":false,"flows":["apiKey"]}]}`,
+			`{"targets":[{"target":{"kind":"provider","id":"openai"},"displayName":"OpenAI","signedIn":false,"flows":["apiKey"],"group":"providers","order":2,"aliases":["gpt"],"slots":[{"index":0,"label":"api-key-1","kind":"api_key","source":"stored","status":"available","active":true}]}]}`,
 			[]string{
 				`{}`,
 				`{"targets":[{"target":{"kind":"provider"},"displayName":"OpenAI","signedIn":false,"flows":["apiKey"]}]}`,
 				`{"targets":[{"target":{"kind":"provider","id":"openai"},"displayName":"OpenAI","signedIn":false,"flows":["magicLink"]}]}`,
 				`{"targets":[{"target":{"kind":"reporter","id":"other"},"displayName":"Reporter","signedIn":false,"flows":[]}]}`,
+				`{"targets":[{"target":{"kind":"provider","id":"openai"},"displayName":"OpenAI","signedIn":false,"flows":["apiKey"],"group":"unknown"}]}`,
+				`{"targets":[{"target":{"kind":"provider","id":"openai"},"displayName":"OpenAI","signedIn":false,"flows":["apiKey"],"order":-1}]}`,
+				`{"targets":[{"target":{"kind":"provider","id":"openai"},"displayName":"OpenAI","signedIn":false,"flows":["apiKey"],"aliases":[""]}]}`,
+				`{"targets":[{"target":{"kind":"provider","id":"openai"},"displayName":"OpenAI","signedIn":false,"flows":["apiKey"],"slots":[{"index":0}]}]}`,
 			},
 		},
 		{
@@ -178,7 +182,12 @@ func TestExtensionSchemasHoldTheSpecShapes(t *testing.T) {
 		{
 			"dalgona.auth.logout.result.json",
 			`{"signedIn":false}`,
-			[]string{`{}`, `{"signedIn":true}`},
+			[]string{`{}`, `{"signedIn":"false"}`},
+		},
+		{
+			"dalgona.auth.logout.result.json",
+			`{"signedIn":true}`,
+			[]string{`{}`, `{"signedIn":"false"}`},
 		},
 		{
 			"dalgona.auth.completed.json",
@@ -192,20 +201,117 @@ func TestExtensionSchemasHoldTheSpecShapes(t *testing.T) {
 		},
 	}
 	for _, c := range cases {
-		if err := validateDalgona(t, c.schema, []byte(c.valid)); err != nil {
-			t.Errorf("%s rejects the spec shape %s: %v", c.schema, c.valid, err)
+		assertSchemaSpecCase(t, c.schema, c.valid, c.rejects)
+	}
+}
+
+func assertSchemaSpecCase(t *testing.T, schema, valid string, rejects []string) {
+	t.Helper()
+	if err := validateDalgona(t, schema, []byte(valid)); err != nil {
+		t.Errorf("%s rejects the spec shape %s: %v", schema, valid, err)
+	}
+	extended := strings.Replace(valid, "{", `{"xExtension":7,`, 1)
+	if valid == "{}" {
+		extended = `{"xExtension":7}`
+	}
+	if err := validateDalgona(t, schema, []byte(extended)); err != nil {
+		t.Errorf("%s rejects an unknown member in %s: %v", schema, extended, err)
+	}
+	for _, raw := range rejects {
+		if err := validateDalgona(t, schema, []byte(raw)); err == nil {
+			t.Errorf("%s accepts %s, want schema rejection", schema, raw)
 		}
-		extended := strings.Replace(c.valid, "{", `{"xExtension":7,`, 1)
-		if c.valid == "{}" {
-			extended = `{"xExtension":7}`
-		}
-		if err := validateDalgona(t, c.schema, []byte(extended)); err != nil {
-			t.Errorf("%s rejects an unknown member in %s: %v", c.schema, extended, err)
-		}
-		for _, raw := range c.rejects {
-			if err := validateDalgona(t, c.schema, []byte(raw)); err == nil {
-				t.Errorf("%s accepts %s, want schema rejection", c.schema, raw)
-			}
-		}
+	}
+}
+
+func TestWave2ContractSchemasHoldTheSpecShapes(t *testing.T) {
+	cases := []struct {
+		schema  string
+		valid   string
+		rejects []string
+	}{
+		{
+			"dalgona.usage.read.result.json",
+			`{"reservePct":10,"totalCostUsd":"1.0000","threadCostUsd":"0.2500","models":[],"quotas":[{"provider":"chatgpt","kind":"windows","status":"ok","usedPct":25,"windows":[{"label":"5h","usedPct":25,"hasUsedPct":true}]},{"provider":"openrouter","kind":"balance","status":"ok","usedPct":0,"balance":{"amount":12.5,"currency":"USD"}},{"provider":"qwen","kind":"localOnly","status":"localOnly","usedPct":0},{"provider":"deepseek","kind":"unavailable","status":"unavailable","usedPct":0}]}`,
+			[]string{
+				`{"reservePct":10,"totalCostUsd":"1.0000","threadCostUsd":"0.2500","models":[],"quotas":[{"provider":"chatgpt","kind":"bogus","status":"ok","usedPct":0}]}`,
+				`{"reservePct":10,"totalCostUsd":"1.0000","threadCostUsd":"0.2500","models":[],"quotas":[{"provider":"chatgpt","kind":"windows","status":"ok","usedPct":0,"windows":[{"usedPct":10}]}]}`,
+				`{"reservePct":10,"totalCostUsd":"1.0000","threadCostUsd":"0.2500","models":[],"quotas":[{"provider":"openrouter","kind":"balance","status":"ok","usedPct":0,"balance":{"currency":"USD"}}]}`,
+			},
+		},
+		{
+			"dalgona.preset.set.params.json",
+			`{"threadId":"t1","name":"Deep","scope":"thread"}`,
+			[]string{
+				`{}`,
+				`{"name":""}`,
+				`{"threadId":"t1","name":"Deep","scope":"workspace"}`,
+				`{"threadId":"t1","name":"Deep","reset":true}`,
+				`{"threadId":"t1","reset":false}`,
+			},
+		},
+		{
+			"dalgona.preset.list.result.json",
+			`{"active":"Balanced","presets":[{"name":"Balanced","default":"a/m1","slow":"a/m2","smol":"a/m3","advisor":"a/m2","active":true,"builtin":true}],"scope":"thread","globalActive":"Balanced","presetInherited":true,"advisor":"a/m2","roles":{"advisor":{"role":"advisor","model":"a/m2","effort":"medium","inherited":true,"scope":"global"}}}`,
+			[]string{
+				`{"active":"Balanced","presets":[],"scope":"workspace"}`,
+				`{"active":"Balanced","presets":[],"roles":{"bogus":{"role":"bogus","inherited":true}}}`,
+				`{"active":"Balanced","presets":[],"roles":{"advisor":{"role":"advisor"}}}`,
+			},
+		},
+		{
+			"dalgona.role.set.params.json",
+			`{"threadId":"t1","scope":"thread","role":"advisor","model":"anthropic/claude-fable-5-1","effort":"high"}`,
+			[]string{
+				`{}`,
+				`{"role":"advisor"}`,
+				`{"role":"unknown","model":"anthropic/claude-fable-5-1"}`,
+				`{"role":"advisor","effort":"ultra"}`,
+				`{"role":"advisor","model":"anthropic/claude-fable-5-1","reset":true}`,
+				`{"role":"advisor","effort":"low","reset":true}`,
+				`{"role":"advisor","model":"anthropic/claude-fable-5-1","scope":"workspace"}`,
+			},
+		},
+		{
+			"dalgona.role.set.result.json",
+			`{"scope":"thread","threadId":"t1","role":"advisor","model":"anthropic/claude-fable-5-1","effort":"medium","inherited":true,"active":"Balanced"}`,
+			[]string{
+				`{}`,
+				`{"scope":"workspace","role":"advisor","inherited":true}`,
+				`{"scope":"thread","role":"unknown","inherited":true}`,
+				`{"scope":"thread","role":"advisor","effort":"ultra","inherited":false}`,
+			},
+		},
+		{
+			"dalgona.topology.updated.json",
+			`{"threadId":"t1","recipe":"swarm","activeCount":1,"doneCount":0,"failedCount":0,"d2Source":"a -> b","nodes":[{"id":"w1","label":"worker","state":"running"}],"edges":[{"from":"root","to":"w1","kind":"spawn"}]}`,
+			[]string{
+				`{"threadId":"t1","topology":{"activeCount":1,"doneCount":0,"failedCount":0,"d2Source":"","nodes":[],"edges":[]}}`,
+				`{"activeCount":0,"doneCount":0,"failedCount":0,"d2Source":"","nodes":[],"edges":[]}`,
+				`{"threadId":"","activeCount":0,"doneCount":0,"failedCount":0,"d2Source":"","nodes":[],"edges":[]}`,
+			},
+		},
+		{
+			"dalgona.recipe.run.params.json",
+			`{"threadId":"t1","target":"boost","prompt":"check contracts","args":{"workers":2},"cwd":"/work","operationId":"op-1"}`,
+			[]string{
+				`{}`,
+				`{"target":""}`,
+				`{"target":"boost","args":["workers=2"]}`,
+				`{"target":"boost","operationId":""}`,
+			},
+		},
+		{
+			"dalgona.recipe.run.result.json",
+			`{"runId":"run-1","threadId":"t1","target":"boost","status":"started"}`,
+			[]string{
+				`{}`,
+				`{"runId":"","threadId":"t1","target":"boost","status":"started"}`,
+				`{"runId":"run-1","threadId":"t1","target":"boost","status":"queued"}`,
+			},
+		},
+	}
+	for _, c := range cases {
+		assertSchemaSpecCase(t, c.schema, c.valid, c.rejects)
 	}
 }

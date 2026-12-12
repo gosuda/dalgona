@@ -82,6 +82,8 @@ Daltoki starts through this seam. Its battery callback runs post-`Recover` and s
 `internal/dalgona/daemon` owns the native management RPC handlers for authentication targets, MCP configuration, remote operations, diagnostics, failure reporting, mail, and Daltoki.
 
 `daemon.NewNative` constructs the shared handler state once per daemon process. `(*daemon.Native).Register` wires those handlers onto each connection's `rpcserver.ServeOptions`.
+The native authentication catalog MUST load configuration from the configured native or host home rather than global environment defaults.
+Pooled LSP sessions owned by `daemon.Native` MUST close cleanly when the daemon host closes.
 
 `cmd/dalgona` keeps CLI dispatch, daemon startup composition, identity and retire endpoints, workflow execution, and terminal host setup.
 
@@ -191,6 +193,6 @@ For `item/commandExecution/requestApproval` and `item/fileChange/requestApproval
 
 `dalgona service install|uninstall` MUST install or remove the platform user service.
 
-`dalgona run <file.star> [--arg k=v ...]` MUST run a durable Starlark workflow as defined in [starlark.md](../../dal/spec/starlark.md).
+`dalgona run <target> [--arg k=v ...]` MUST run a built-in recipe (`boost`, `teamwork`, `swarm`) or `.star` file through `internal/dal/scripthost`, as defined in [starlark.md](../../dal/spec/starlark.md). Interactive clients dispatch recipes through `dalgona/recipe/run`.
 
 Inside herdr (`HERDR_ENV=1` and `HERDR_PANE_ID` set), the TUI status MUST be reported. While a turn runs, the reported status MUST be `working`. While an approval waits, the reported status MUST be `blocked`. Otherwise, the reported status MUST be `idle`. The reported `--seq` MUST be the sequence the TUI reports for the thread. A status without a thread MUST NOT be reported. While the thread stays the same, a status equal to the previous one or with a lower sequence MUST NOT be reported. A change of thread MUST reset this comparison. When `[herdr] subagent_panes` is true, each subagent spawn MUST open a pane that resumes the subagent. The herdr commands MUST run on one worker, so they never block the TUI. Each command MUST time out after five seconds. While the worker is busy, only the newest status for each thread MUST wait. The worker holds at most 64 pane requests. It drops any later pane request. On exit, the process MUST wait at most five seconds for waiting commands. After that wait, the process MUST cancel any command that still runs. Then the process MUST release the pane.

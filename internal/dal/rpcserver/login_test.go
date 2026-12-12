@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
-
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
 const loginKeyText = "sk-live-7f3a9c"
@@ -301,13 +301,20 @@ func TestAuthProvidersListFlowsAndSignedIn(t *testing.T) {
 		"antigravity": {rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode},
 		"chatgpt":     {rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode, rpc.AuthFlowDeviceCode},
 		"cloudflare":  {rpc.AuthFlowAPIKey},
+		"commandcode": {rpc.AuthFlowAPIKey},
 		"copilot":     {rpc.AuthFlowDeviceCode},
 		"cursor":      {rpc.AuthFlowCursorDeepLink},
-		"devin":       {rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode},
+		"deepseek":    {rpc.AuthFlowAPIKey},
+		"devin":       {rpc.AuthFlowAPIKey, rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode},
 		"google":      {rpc.AuthFlowAPIKey},
+		"kimi":        {rpc.AuthFlowAPIKey, rpc.AuthFlowDeviceCode},
+		"minimax":     {rpc.AuthFlowAPIKey},
+		"moonshot":    {rpc.AuthFlowAPIKey},
 		"muse-code":   {rpc.AuthFlowAPIKey, rpc.AuthFlowDeviceCode},
 		"openai":      {rpc.AuthFlowAPIKey},
-		"openrouter":  {rpc.AuthFlowAPIKey},
+		"opencode-go": {rpc.AuthFlowAPIKey},
+		"openrouter":  {rpc.AuthFlowAPIKey, rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode},
+		"qwen":        {rpc.AuthFlowAPIKey},
 		"sandbox0":    {rpc.AuthFlowAPIKey},
 		"sprites":     {rpc.AuthFlowAPIKey},
 		"xai":         {rpc.AuthFlowAPIKey, rpc.AuthFlowDeviceCode},
@@ -392,5 +399,292 @@ func assertDeviceFlowRejectsJavascriptURI(t *testing.T) {
 	mustUnmarshal(t, note.Params, &completed)
 	if completed.Success || completed.State != rpc.AuthStateFailed {
 		t.Fatalf("device flow with javascript URI = %+v, want failed", completed)
+	}
+}
+
+func TestAuthProvidersGroupedOrderAliasesAndAll19Builtins(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	c := r.connectWith(ServeOptions{Auth: NewAuthService(AuthServiceOptions{Loopback: true})})
+	tx := startAPIKeyLogin(t, c, "openai")
+	submitAPIKeyLogin(t, c, tx.TransactionID, loginKeyText)
+	c.await(rpc.MethodAuthCompleted, nil)
+
+	res := c.call(rpc.MethodAuthProviders, map[string]any{})
+	if res.Error != nil {
+		t.Fatalf("auth/providers failed: %+v", res.Error)
+	}
+	if err := validateDalgona(t, "dalgona.auth.providers.result.json", res.Result); err != nil {
+		t.Fatalf("auth/providers schema rejected %s: %v", res.Result, err)
+	}
+	var list rpc.AuthProvidersResponse
+	mustUnmarshal(t, res.Result, &list)
+	assertGroupedAuthDescriptors(t, list.Targets)
+}
+
+func assertGroupedAuthDescriptors(t *testing.T, targets []rpc.AuthDescriptor) {
+	t.Helper()
+	wantTotal := len(auth.Providers()) + len(auth.RunnerServices())
+	if len(auth.Providers()) != 19 || len(targets) != wantTotal {
+		t.Fatalf("targets = %d (providers=%d), want %d (19 providers + 3 runners)", len(targets), len(auth.Providers()), wantTotal)
+	}
+	byID := make(map[string]rpc.AuthDescriptor, len(targets))
+	lastRank := -1
+	for _, item := range targets {
+		byID[item.Target.ID] = item
+		rank := authGroupRank(item.Group)
+		if rank < lastRank {
+			t.Fatalf("target %s group %q appeared after higher-ranked group", item.Target.ID, item.Group)
+		}
+		lastRank = rank
+		if item.DisplayName == "" || item.Order <= 0 {
+			t.Fatalf("target %s missing metadata: displayName=%q order=%d", item.Target.ID, item.DisplayName, item.Order)
+		}
+	}
+	assertSignedInAndSectionMetadata(t, byID)
+}
+
+func assertSignedInAndSectionMetadata(t *testing.T, byID map[string]rpc.AuthDescriptor) {
+	t.Helper()
+	assertOpenAISignedInDescriptor(t, byID["openai"])
+	assertAnthropicAndChatGPTMetadata(t, byID["anthropic"], byID["chatgpt"])
+	for _, runnerID := range auth.RunnerServices() {
+		if byID[runnerID].Group != rpc.AuthGroupRunners {
+			t.Fatalf("runner %s group = %q, want %q", runnerID, byID[runnerID].Group, rpc.AuthGroupRunners)
+		}
+	}
+}
+
+func assertOpenAISignedInDescriptor(t *testing.T, oai rpc.AuthDescriptor) {
+	t.Helper()
+	if oai.Group != rpc.AuthGroupSignedIn || !oai.SignedIn {
+		t.Fatalf("openai descriptor = %+v, want signedIn", oai)
+	}
+	if len(oai.Slots) != 1 || !oai.Slots[0].Active || oai.Slots[0].Index != 0 {
+		t.Fatalf("openai slots = %+v, want 1 active slot at index 0", oai.Slots)
+	}
+}
+
+func assertAnthropicAndChatGPTMetadata(t *testing.T, ant, cg rpc.AuthDescriptor) {
+	t.Helper()
+	if ant.Group != rpc.AuthGroupProviders || !slices.Contains(ant.Aliases, "claudesub") {
+		t.Fatalf("anthropic descriptor = %+v, want providers group with claudesub alias", ant)
+	}
+	if !slices.Contains(cg.Aliases, "codex") {
+		t.Fatalf("chatgpt aliases = %v, want codex", cg.Aliases)
+	}
+}
+
+func TestAuthMultiSlotAddAndSlotTargetedLogout(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	c := r.connect()
+	addOpenAISlot(t, c, "sk-live-slot-a")
+	addOpenAISlot(t, c, "sk-live-slot-b")
+
+	oai := lookupAuthDescriptor(t, c, "openai")
+	assertTwoDistinctSlots(t, oai.Slots)
+	assertInvalidSlotLogoutsRefused(t, c, oai.Slots[0].ID)
+
+	logoutSlotByIndex(t, c, "openai", 0, true)
+	remaining := lookupAuthDescriptor(t, c, "openai")
+	if !remaining.SignedIn || len(remaining.Slots) != 1 || remaining.Slots[0].ID != oai.Slots[1].ID {
+		t.Fatalf("remaining slots = %+v, want signedIn with second slot %q", remaining, oai.Slots[1].ID)
+	}
+
+	logoutSlotByTargetName(t, c, "openai", remaining.Slots[0].ID, false)
+	final := lookupAuthDescriptor(t, c, "openai")
+	if final.SignedIn || final.Group != rpc.AuthGroupProviders || len(final.Slots) != 0 {
+		t.Fatalf("openai after removing all slots = %+v, want signed out in providers group", final)
+	}
+}
+
+func assertTwoDistinctSlots(t *testing.T, slots []rpc.AuthSlotSummary) {
+	t.Helper()
+	if len(slots) != 2 {
+		t.Fatalf("openai multi-slot = %+v, want 2 slots", slots)
+	}
+	if !slots[0].Active || slots[1].Active || slots[0].ID == slots[1].ID {
+		t.Fatalf("openai multi-slot = %+v, want slot 0 active and distinct IDs", slots)
+	}
+}
+
+func logoutSlotByIndex(t *testing.T, c *wireClient, provider string, index int, wantSignedIn bool) {
+	t.Helper()
+	var out rpc.AuthLogoutResponse
+	c.ok(rpc.MethodAuthLogout, map[string]any{
+		"target":      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: provider},
+		"slot":        index,
+		"operationId": rpc.NewOperationID(),
+	}, &out)
+	if out.SignedIn != wantSignedIn {
+		t.Fatalf("slot %d logout signedIn = %v, want %v", index, out.SignedIn, wantSignedIn)
+	}
+}
+
+func logoutSlotByTargetName(t *testing.T, c *wireClient, provider, slotID string, wantSignedIn bool) {
+	t.Helper()
+	var out rpc.AuthLogoutResponse
+	c.ok(rpc.MethodAuthLogout, rpc.AuthTargetParams{
+		Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: provider, Name: slotID},
+		OperationID: rpc.NewOperationID(),
+	}, &out)
+	if out.SignedIn != wantSignedIn {
+		t.Fatalf("slot %s logout signedIn = %v, want %v", slotID, out.SignedIn, wantSignedIn)
+	}
+}
+
+func addOpenAISlot(t *testing.T, c *wireClient, key string) {
+	t.Helper()
+	tx := startAPIKeyLogin(t, c, "openai")
+	status := submitAPIKeyLogin(t, c, tx.TransactionID, key)
+	expect(t, status.State == rpc.AuthStateSucceeded, "slot add status", status)
+	c.await(rpc.MethodAuthCompleted, nil)
+}
+
+func lookupAuthDescriptor(t *testing.T, c *wireClient, id string) rpc.AuthDescriptor {
+	t.Helper()
+	var list rpc.AuthProvidersResponse
+	c.ok(rpc.MethodAuthProviders, map[string]any{}, &list)
+	for _, item := range list.Targets {
+		if item.Target.Kind == rpc.AuthKindProvider && item.Target.ID == id {
+			return item
+		}
+	}
+	t.Fatalf("provider %q not found in auth/providers", id)
+	return rpc.AuthDescriptor{}
+}
+
+func assertInvalidSlotLogoutsRefused(t *testing.T, c *wireClient, slotID string) {
+	t.Helper()
+	cases := []map[string]any{
+		{"target": rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"}, "slot": 99, "operationId": rpc.NewOperationID()},
+		{"target": rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"}, "slot": -1, "operationId": rpc.NewOperationID()},
+		{"target": rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"}, "slotId": "openai:missing", "operationId": rpc.NewOperationID()},
+		{"target": rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "openai"}, "slot": 0, "slotId": slotID, "operationId": rpc.NewOperationID()},
+	}
+	for _, params := range cases {
+		res := c.call(rpc.MethodAuthLogout, params)
+		if res.Error == nil || res.Error.Code != rpc.CodeInvalidParams {
+			t.Fatalf("invalid slot logout %v = %+v, want invalid params", params, res.Error)
+		}
+	}
+	if got := lookupAuthDescriptor(t, c, "openai"); len(got.Slots) != 2 {
+		t.Fatalf("invalid slot logouts modified slots: %+v", got.Slots)
+	}
+}
+
+func writeFakeClaudeAuthBinary(t *testing.T, script string) {
+	t.Helper()
+	binDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+}
+
+func TestAuthAnthropicClaudeSubSignInAndNegativeControl(t *testing.T) {
+	assertClaudeSubRejectedAuthFails(t)
+	assertClaudeSubManualCodeSignInAndLogout(t)
+}
+
+func assertClaudeSubRejectedAuthFails(t *testing.T) {
+	t.Helper()
+	writeFakeClaudeAuthBinary(t, `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == "auth" && "${2:-}" == "login" ]]; then
+  echo "Login successful."
+  exit 0
+fi
+if [[ "${1:-}" == "auth" && "${2:-}" == "status" ]]; then
+  echo '{"loggedIn":true,"authMethod":"api_key","apiProvider":"firstParty","email":"bad@example.com"}'
+  exit 0
+fi
+exit 1
+`)
+	r := newRig(t, config.ApprovalAuto)
+	c := r.connectWith(ServeOptions{Auth: NewAuthService(AuthServiceOptions{Loopback: true})})
+	var started rpc.AuthStatus
+	c.ok(rpc.MethodAuthStart, rpc.AuthStartParams{
+		Target:       rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "anthropic"},
+		Flow:         rpc.AuthFlowBrowserCallback,
+		CallbackMode: rpc.AuthCallbackLoopback,
+		OperationID:  rpc.NewOperationID(),
+	}, &started)
+	note := c.await(rpc.MethodAuthCompleted, nil)
+	var completed rpc.AuthCompletedNotification
+	mustUnmarshal(t, note.Params, &completed)
+	if completed.Success || completed.State != rpc.AuthStateFailed {
+		t.Fatalf("rejected claudesub auth = %+v, want failed", completed)
+	}
+	if desc := lookupAuthDescriptor(t, c, "anthropic"); desc.SignedIn {
+		t.Fatalf("rejected claudesub login signed in anthropic: %+v", desc)
+	}
+}
+
+func assertClaudeSubManualCodeSignInAndLogout(t *testing.T) {
+	t.Helper()
+	writeFakeClaudeAuthBinary(t, `#!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == "auth" && "${2:-}" == "login" ]]; then
+  printf "If the browser didn't open, visit: https://claude.ai/oauth/authorize?client_id=test\n"
+  read -r code
+  if [[ "$code" != "claudesub-code-99" ]]; then
+    echo "OAuth login failed" >&2
+    exit 1
+  fi
+  echo "Login successful."
+  exit 0
+fi
+if [[ "${1:-}" == "auth" && "${2:-}" == "status" ]]; then
+  echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"sub@example.com","orgId":"org-1","orgName":"Claude Org","subscriptionType":"max"}'
+  exit 0
+fi
+if [[ "${1:-}" == "auth" && "${2:-}" == "logout" ]]; then
+  exit 0
+fi
+exit 1
+`)
+	r := newRig(t, config.ApprovalAuto)
+	c := r.connectWith(ServeOptions{Auth: NewAuthService(AuthServiceOptions{Loopback: false})})
+	var started rpc.AuthStatus
+	c.ok(rpc.MethodAuthStart, rpc.AuthStartParams{
+		Target:       rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "anthropic"},
+		Flow:         rpc.AuthFlowManualCode,
+		CallbackMode: rpc.AuthCallbackManual,
+		OperationID:  rpc.NewOperationID(),
+	}, &started)
+	if started.State != rpc.AuthStateWaiting || started.Challenge == nil || !strings.HasPrefix(started.Challenge.AuthorizationURL, "https://claude.ai/") {
+		t.Fatalf("claudesub manual start = %+v, want waiting with claude.ai challenge", started)
+	}
+	var submitted rpc.AuthStatus
+	c.ok(rpc.MethodAuthSubmit, rpc.AuthSubmitParams{
+		TransactionID: started.TransactionID,
+		Response:      rpc.AuthResponse{Kind: rpc.AuthResponseAuthorizationCode, Value: "claudesub-code-99"},
+		OperationID:   rpc.NewOperationID(),
+	}, &submitted)
+	assertAuthCompleted(t, c, rpc.AuthCompletedNotification{
+		TransactionID: started.TransactionID,
+		Target:        rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "anthropic"},
+		Provider:      "anthropic",
+		State:         rpc.AuthStateSucceeded,
+		Success:       true,
+	})
+	assertClaudeSubSignedInDescriptor(t, lookupAuthDescriptor(t, c, "anthropic"))
+	var out rpc.AuthLogoutResponse
+	c.ok(rpc.MethodAuthLogout, rpc.AuthTargetParams{
+		Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "anthropic"},
+		OperationID: rpc.NewOperationID(),
+	}, &out)
+	if out.SignedIn {
+		t.Fatalf("anthropic logout = %+v, want signedIn false", out)
+	}
+}
+
+func assertClaudeSubSignedInDescriptor(t *testing.T, desc rpc.AuthDescriptor) {
+	t.Helper()
+	if !desc.SignedIn || desc.Group != rpc.AuthGroupSignedIn || desc.AccountLabel != "sub@example.com" {
+		t.Fatalf("anthropic after claudesub login = %+v", desc)
+	}
+	if len(desc.Slots) != 1 || desc.Slots[0].Kind != "claudesub" {
+		t.Fatalf("anthropic claudesub slots = %+v", desc.Slots)
 	}
 }

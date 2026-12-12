@@ -56,3 +56,34 @@ func (e entry) commandQuery() (string, bool) {
 	}
 	return e.body, true
 }
+
+func (e entry) commandParts() (name, args string, hasSpace bool) {
+	if e.kind != entryCommand {
+		return "", "", false
+	}
+	end := strings.IndexFunc(e.body, unicode.IsSpace)
+	if end < 0 {
+		return e.body, "", false
+	}
+	return e.body[:end], strings.TrimSpace(e.body[end:]), true
+}
+
+func parseRunArgs(args string) (target, prompt string, ok bool) {
+	trimmed := strings.TrimSpace(args)
+	if trimmed == "" {
+		return "", "", false
+	}
+	end := strings.IndexFunc(trimmed, unicode.IsSpace)
+	if end < 0 {
+		return trimmed, "", true
+	}
+	return trimmed[:end], strings.TrimSpace(trimmed[end:]), true
+}
+
+func validRunTarget(target string) bool {
+	switch target {
+	case "boost", "teamwork", "swarm":
+		return true
+	}
+	return strings.HasSuffix(target, ".star") && len(target) > len(".star")
+}

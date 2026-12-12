@@ -737,10 +737,9 @@ func (m *model) applyQuestion(msg serverRequestMsg) tea.Cmd {
 	card := newQuestionCard(params, msg.requestID, msg.answer)
 	item := approval{method: msg.method, requestID: msg.requestID, threadID: card.threadID, itemID: params.ItemID, card: card}
 	if len(m.approvals) == 0 {
-		item.armedAt = m.now()
 		m.resetQuestionField(card)
 	}
-	m.approvals = append(m.approvals, item)
+	m.enqueueApproval(item)
 	return m.awaitDecision(card.threadID, params.TurnID, stateAwaitingInput, "Waiting for your answer")
 }
 

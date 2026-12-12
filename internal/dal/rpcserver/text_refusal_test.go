@@ -151,7 +151,10 @@ func TestTextRefusalPrecedesFileWrites(t *testing.T) {
 	settings := r.cfg.Config.SettingsPath()
 	settingCases := []refusal{
 		{"config/value/write", map[string]any{"keyPath": "model", "value": "openai/gpt\x00test"}, "invalid text: value: disallowed_control"},
+		{"config/value/write", map[string]any{"keyPath": "edit_style", "value": "anchor\x00"}, "invalid text: value: disallowed_control"},
+		{"config/value/write", map[string]any{"keyPath": "statusHide", "value": []string{"cost", "folder\x00"}}, "invalid text: value: disallowed_control"},
 		{"config/batchWrite", map[string]any{"edits": []map[string]any{{"keyPath": "model", "value": "openai/gpt\x00test", "mergeStrategy": "replace"}}}, "invalid text: edits[0].value: disallowed_control"},
+		{"config/batchWrite", map[string]any{"edits": []map[string]any{{"keyPath": "status_hide", "value": []string{"bad\x00"}, "mergeStrategy": "replace"}}}, "invalid text: edits[0].value: disallowed_control"},
 	}
 	settingsFile := func() any { return fileState(t, settings) }
 	refuseAll(t, c, settingCases, settingsFile, func(before, after any) bool { return before == after })

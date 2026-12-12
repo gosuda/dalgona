@@ -224,21 +224,24 @@ func (w *worker) compact(ctx context.Context, method string) error {
 }
 
 func (w *worker) summarize(ctx context.Context, cv compactionView, cut int, state event.State) (string, error) {
-	resolved, err := w.t.host.ResolveRole(ctx, "smol", w.settings.Model)
+	resolved, err := w.t.host.ResolveRoleSpecForThread(ctx, w.t.id, "smol", w.settings.Model)
 	if err != nil {
 		return "", err
 	}
-	provider, modelID, err := model.ParseModelID(resolved)
+	provider, modelID, err := model.ParseModelID(resolved.Model)
 	if err != nil {
 		return "", err
 	}
 	input := w.renderSpan(cv, cut)
-	req := model.Request{Model: modelID, System: prompt.Compaction, Messages: []model.Message{{Role: "user", Text: input}}}
+	caps := w.t.host.capabilities(ctx, w.registry, resolved.Model)
+	reasoning := model.ClampEffort(resolved.Effort, caps.Efforts)
+	req := model.Request{Model: modelID, System: prompt.Compaction, Messages: []model.Message{{Role: "user", Text: input}}, Reasoning: reasoning}
 	sumCtx := WithFallbackContext(ctx, FallbackContext{
 		SessionID: w.t.id,
 		Role:      "smol",
+		Preset:    w.t.effectivePreset(ctx),
 		OnNotice: func(msg string) {
-			w.t.host.log.Info("agent: model fallback", "thread", w.t.id, "role", "smol", "notice", msg)
+			w.t.emitFallbackNotice("smol", msg)
 		},
 	})
 	stream, err := w.registry.Stream(sumCtx, provider, req)

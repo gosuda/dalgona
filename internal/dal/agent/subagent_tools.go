@@ -5,19 +5,25 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 )
 
 const taskName = "task"
 
 type TaskRequest struct {
-	Prompt  string
-	Runner  string
-	Model   string
-	Advisor bool
+	Prompt         string
+	Cwd            string
+	Runner         string
+	Model          string
+	EditStyle      string
+	ReadOnly       bool
+	Advisor        bool
+	OnChildCreated func(childID string)
 }
 
 type taskTool struct{ t *Thread }
@@ -26,10 +32,10 @@ func (taskTool) Spec() tool.Spec {
 	return tool.Spec{
 		Name: taskName,
 		Description: "Start a subagent in a child thread to work on `prompt`. " +
-			"Optional `runner` names a configured runner and `model` names a role or provider/model. " +
+			"Optional `runner` names a configured runner, `model` names a role or provider/model, and `edit_style` overrides the patch edit style. " +
 			"Set `advisor` to true to attach the advisor to the subagent. " +
 			"Calls in one message run together. The result is JSON text: {\"data\": <value>} when the subagent succeeded, or {\"error\": \"<text>\"} when it failed.",
-		Schema: jsontext.Value(`{"type":"object","properties":{"prompt":{"type":"string"},"runner":{"type":"string"},"model":{"type":"string"},"advisor":{"type":"boolean"}},"required":["prompt"],"additionalProperties":false}`),
+		Schema: jsontext.Value(`{"type":"object","properties":{"prompt":{"type":"string"},"runner":{"type":"string"},"model":{"type":"string"},"edit_style":{"type":"string"},"advisor":{"type":"boolean"}},"required":["prompt"],"additionalProperties":false}`),
 	}
 }
 
@@ -55,6 +61,8 @@ func parseTask(raw jsontext.Value) (TaskRequest, error) {
 			req.Runner, err = model.ReadString(decoder)
 		case "model":
 			req.Model, err = model.ReadString(decoder)
+		case "edit_style":
+			req.EditStyle, err = model.ReadString(decoder)
 		case "advisor":
 			req.Advisor, err = model.ReadBool(decoder)
 		default:
@@ -65,10 +73,24 @@ func parseTask(raw jsontext.Value) (TaskRequest, error) {
 	if err != nil {
 		return TaskRequest{}, err
 	}
-	if req.Prompt == "" {
-		return TaskRequest{}, errors.New("task needs a prompt")
+	if err := validateTaskRequest(req); err != nil {
+		return TaskRequest{}, err
 	}
 	return req, nil
+}
+
+func validateTaskRequest(req TaskRequest) error {
+	if req.Prompt == "" {
+		return errors.New("task needs a prompt")
+	}
+	return validateTaskEditStyle(req.EditStyle)
+}
+
+func validateTaskEditStyle(style string) error {
+	if style != "" && !config.ValidEditStyle(style) {
+		return fmt.Errorf("agent: unknown edit style %q", style)
+	}
+	return nil
 }
 
 func taskDataText(data jsontext.Value) string { return `{"data":` + string(data) + `}` }

@@ -28,7 +28,7 @@ let { item }: RowProps = $props();
 	}
 
 	.plan {
-		border-block: 1px solid var(--line);
+		border-block: var(--border-width) solid var(--line);
 		padding-block: var(--space-3);
 	}
 

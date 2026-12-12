@@ -251,3 +251,32 @@ func TestNarrowDockRespectsHeaderHeightAndPruneClearsStaleWorkspaces(t *testing.
 		t.Fatal("prune did not delete stale /work/old entry from wsTips")
 	}
 }
+
+func TestHeaderShowsParentResolvedBackBarForChildThread(t *testing.T) {
+	h := newHarness(t)
+	parentKey := state.ThreadKey{Endpoint: local, Thread: "parent-9"}
+	childKey := state.ThreadKey{Endpoint: local, Thread: "child-9"}
+	child := openThread(childKey, "Builder Worker")
+	child.Thread.ParentThreadID = parentKey.Thread
+	parentRow := summary(parentKey.Thread, "Release Harness", "")
+	childRow := summary(childKey.Thread, "Builder Worker", "")
+	childRow.ParentThreadID = parentKey.Thread
+	snap := connectedView(parentRow, childRow)
+	snap.Threads = []*state.ThreadView{child}
+	v := snap.View()
+	h.shell.Adopt(childKey)
+	h.settle(v)
+
+	const wantBack = backPrefix + "Release Harness"
+	if !h.has(wantBack) {
+		t.Fatalf("missing parent-resolved back bar %q; labels = %v", wantBack, h.labels())
+	}
+	h.take()
+	h.click(v, wantBack)
+	if h.shell.Open() != parentKey {
+		t.Fatalf("clicking %q opened %v, want %v", wantBack, h.shell.Open(), parentKey)
+	}
+	if !containsIntent(h.take(), state.OpenView{Window: testWindow, Thread: parentKey}) {
+		t.Fatal("clicking parent back bar did not submit OpenView for parent thread")
+	}
+}

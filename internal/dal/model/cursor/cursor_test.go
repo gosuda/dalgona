@@ -712,7 +712,7 @@ func TestModelsListsUsableModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(models) != 2 || models[0].ID != "gpt-5.5" || models[1].ID != "composer-2.5" || models[0].Context != 128000 {
+	if len(models) != 2 || models[0].ID != "gpt-5.5" || models[1].ID != "composer-2.5" || models[0].Context != 1000000 || models[1].Context != 200000 {
 		t.Fatalf("models = %+v", models)
 	}
 }

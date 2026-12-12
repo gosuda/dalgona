@@ -46,18 +46,11 @@ func TestModelPanelOffersOnlyVisibleModelsWithDescriptions(t *testing.T) {
 	}
 }
 
-func TestPresetsFollowDefaultSmolSlowAndSetModelWithEffort(t *testing.T) {
+func TestModelPanelOmitsDuplicatePresetsSection(t *testing.T) {
 	h := modelPanelWith(t, sampleModels, rpc.ConfigValues{Model: "openai/main", ModelReasoningEffort: "medium"})
-	var presets []string
-	for _, label := range h.radios() {
-		if slices.Contains([]string{"default · Main · medium", "smol · Tiny · low", "slow · Slowpoke · high"}, label) {
-			presets = append(presets, label)
-		}
-	}
-	if want := []string{"default · Main · medium", "smol · Tiny · low", "slow · Slowpoke · high"}; !slices.Equal(presets, want) {
-		t.Fatalf("presets %q, want %q", presets, want)
-	}
-	h.choose("slow · Slowpoke · high")
+	h.reject("Presets", "default · Main · medium", "smol · Tiny · low", "slow · Slowpoke · high")
+	h.choose("Slowpoke")
+	h.choose("high")
 	h.click("Use model")
 	edits := params[batchWrite](t, h.call("config/batchWrite")).Edits
 	want := []settingEdit{replaceEdit("model", "openai/slowpoke"), replaceEdit("model_reasoning_effort", "high")}

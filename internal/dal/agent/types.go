@@ -165,10 +165,11 @@ type Input struct {
 }
 
 type Settings struct {
-	Model    string
-	Approval config.Approval
-	Sandbox  config.SandboxMode
-	Effort   config.Reasoning
+	Model     string
+	Approval  config.Approval
+	Sandbox   config.SandboxMode
+	Effort    config.Reasoning
+	EditStyle string
 }
 
 type Reply string

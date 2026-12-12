@@ -130,6 +130,9 @@ var requiredMembers = map[string][]string{
 	TypeMailHumanReset:            {"turn_id"},
 	TypeMailHopAdvanced:           {"turn_id", "hop"},
 	TypeMailHeld:                  {"reason"},
+	TypeGuardAction:               {"turn_id", "kind"},
+	TypeThreadPresetSet:           {"preset", "reset"},
+	TypeThreadRoleSet:             {"role", "reset"},
 }
 
 func decodeObject(raw []byte) (map[string]jsontext.Value, error) {
@@ -200,6 +203,8 @@ func decodeByTypeMail(kind string, reader *objectReader) (Event, error) {
 		return decodePromptEvent(kind, reader)
 	case TypeMailOutgoing, TypeMailReceived, TypeMailConsumed, TypeMailSettled, TypeMailRunSet, TypeMailAutoStarted, TypeMailHumanReset, TypeMailHopAdvanced, TypeMailHeld:
 		return decodeMailEvent(kind, reader)
+	case TypeGuardAction, TypeThreadPresetSet, TypeThreadRoleSet:
+		return decodeGuardPresetEvent(kind, reader)
 	default:
 		return nil, fmt.Errorf("unknown event type %q", kind)
 	}

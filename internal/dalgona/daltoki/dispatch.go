@@ -14,7 +14,7 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
-	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
+	"github.com/gosuda/dalgona/internal/dal/scripthost"
 )
 
 const (
@@ -130,7 +130,7 @@ func (s *Service) runJob(ctx context.Context, job Job) {
 }
 
 func (s *Service) settle(ctx context.Context, usage Usage, err error) jobOutcome {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || s.isClosed() {
 		return jobOutcome{state: JobUncertain, reason: interruptedRun, usage: usage}
 	}
 	return jobOutcome{state: JobFailed, reason: err.Error(), usage: usage}
@@ -152,6 +152,7 @@ func (s *Service) execute(ctx context.Context, job Job) jobOutcome {
 	result, err := s.deps.Graphs.Run(ctx, GraphRun{
 		JobID: job.ID, Graph: graph, Workspace: tree.Dir, Model: s.cfg.Model,
 		Limit: s.budgetLimits().Job, Spent: job.Usage,
+		UntrustedWorkspace: job.Kind == JobTaste,
 		Thread: func(ctx context.Context, node, thread string) error {
 			return s.store.RecordThread(ctx, job.ID, node, thread)
 		},
@@ -163,13 +164,13 @@ func (s *Service) execute(ctx context.Context, job Job) jobOutcome {
 	return s.settleJobOutcome(ctx, job, tree, result)
 }
 
-func (s *Service) prepareJobExecution(ctx context.Context, job Job) (WorktreeRequest, orchestrate.Graph, error) {
+func (s *Service) prepareJobExecution(ctx context.Context, job Job) (WorktreeRequest, scripthost.Graph, error) {
 	if job.Kind == JobTaste {
 		return s.prepareTasteJob(ctx, job)
 	}
 	info, _, err := s.deps.Client.Repository(ctx, job.Repository)
 	if err != nil {
-		return WorktreeRequest{}, orchestrate.Graph{}, fmt.Errorf("daltoki: read repository: %w", err)
+		return WorktreeRequest{}, scripthost.Graph{}, fmt.Errorf("daltoki: read repository: %w", err)
 	}
 	request := WorktreeRequest{JobID: job.ID, Repository: job.Repository, Base: info.DefaultBranch}
 	if job.Kind == JobFix {
@@ -177,15 +178,15 @@ func (s *Service) prepareJobExecution(ctx context.Context, job Job) (WorktreeReq
 	}
 	graph, err := jobGraph(job, s.cfg.Profile)
 	if err != nil {
-		return WorktreeRequest{}, orchestrate.Graph{}, err
+		return WorktreeRequest{}, scripthost.Graph{}, err
 	}
 	return request, graph, nil
 }
 
-func (s *Service) prepareTasteJob(ctx context.Context, job Job) (WorktreeRequest, orchestrate.Graph, error) {
+func (s *Service) prepareTasteJob(ctx context.Context, job Job) (WorktreeRequest, scripthost.Graph, error) {
 	resolved, err := s.hydrateTasteReview(ctx, TasteReviewRequest{Repository: job.Repository, PullRequest: job.Issue})
 	if err != nil {
-		return WorktreeRequest{}, orchestrate.Graph{}, err
+		return WorktreeRequest{}, scripthost.Graph{}, err
 	}
 	resolved.Title = cmp.Or(resolved.Title, job.Title)
 	resolved.Body = cmp.Or(resolved.Body, job.Body)
@@ -210,18 +211,18 @@ func issueBrief(job Job) string {
 		"\nTitle: " + job.Title + "\n\n" + job.Body
 }
 
-func jobGraph(job Job, profile string) (orchestrate.Graph, error) {
+func jobGraph(job Job, profile string) (scripthost.Graph, error) {
 	brief := issueBrief(job)
 	switch job.Kind {
 	case JobTriage:
-		return orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "triage", Prompt: triageInstruction + brief}}}, nil
+		return scripthost.Graph{Nodes: []scripthost.Node{{ID: "triage", Prompt: triageInstruction + brief}}}, nil
 	case JobFix:
 		plan, err := BuildFixGraph(brief, profile)
 		return plan.Graph, err
 	case JobTaste:
-		return orchestrate.Graph{}, fmt.Errorf("daltoki: unsupported job kind %q", job.Kind)
+		return scripthost.Graph{}, fmt.Errorf("daltoki: unsupported job kind %q", job.Kind)
 	default:
-		return orchestrate.Graph{}, fmt.Errorf("daltoki: unsupported job kind %q", job.Kind)
+		return scripthost.Graph{}, fmt.Errorf("daltoki: unsupported job kind %q", job.Kind)
 	}
 }
 
@@ -247,6 +248,9 @@ func (s *Service) tasted(ctx context.Context, job Job, result GraphResult) jobOu
 	body, err := formatTasteResult(job.Issue, result.Final)
 	if err != nil {
 		return jobOutcome{state: JobFailed, reason: err.Error(), usage: result.Usage}
+	}
+	if !s.publicationOpen() {
+		return s.settle(ctx, result.Usage, errPublicationClosed)
 	}
 	if _, err := s.UpsertTasteComment(ctx, TasteCommentRequest{
 		Repository: job.Repository, PullRequest: job.Issue, Body: body,

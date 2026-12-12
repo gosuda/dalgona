@@ -457,3 +457,126 @@ func TestJudgeEnvelopeKeepsReservedQuestionNames(t *testing.T) {
 		t.Fatalf("eval output = %s", got)
 	}
 }
+
+func TestLiveToolModeSwitchUpdatesVisibleAndDirectWithoutRestart(t *testing.T) {
+	t.Parallel()
+	var mode atomic.Value
+	mode.Store(config.ToolModeEvalOnly)
+	h := newHarness(t, func(h *harness) {
+		h.scripts.Mode = config.ToolModeEvalOnly
+		h.scripts.ModeFn = func() config.ToolMode {
+			got, _ := mode.Load().(config.ToolMode)
+			return got
+		}
+	})
+	if err := h.host.WriteSettings(config.SettingEdit{Key: "tool_mode", Value: string(config.ToolModeEvalOnly)}); err != nil {
+		t.Fatal(err)
+	}
+	h.model.push(text("turn1"))
+	thread := h.run("first")
+	h.idle(thread)
+	if hasRequestTool(t, h.model.request(0), "read") {
+		t.Fatal("eval-only mode unexpectedly exposed read directly")
+	}
+
+	mode.Store(config.ToolModeNormal)
+	if err := h.host.WriteSettings(config.SettingEdit{Key: "tool_mode", Value: string(config.ToolModeNormal)}); err != nil {
+		t.Fatal(err)
+	}
+	h.model.push(text("turn2"))
+	if err := thread.Submit(t.Context(), agent.Input{Text: "second"}); err != nil {
+		t.Fatal(err)
+	}
+	h.idle(thread)
+	if !hasRequestTool(t, h.model.request(1), "read") {
+		t.Fatal("normal mode after live switch did not expose read directly")
+	}
+}
+
+func hasRequestTool(t *testing.T, body []byte, name string) bool {
+	t.Helper()
+	var req struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Fatalf("decode model request: %v", err)
+	}
+	for _, item := range req.Tools {
+		if item.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func seedCrashedDAGTurn(t *testing.T, h *harness) string {
+	t.Helper()
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Recipe: "custom",
+		Graph: &scripthost.Graph{
+			Nodes: []scripthost.Node{
+				{ID: "step-a", Prompt: "run step a"},
+				{ID: "step-b", Needs: []string{"step-a"}, Prompt: "run step b"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	encodedPlan, err := json.Marshal(plan)
+	if err != nil {
+		t.Fatalf("marshal plan: %v", err)
+	}
+	thread, err := h.host.Start(t.Context(), agent.ThreadSpec{Cwd: h.cwd})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if appendErr := thread.Append(t.Context(),
+		event.TurnStarted{TurnID: "turn-dag-1"},
+		event.UserMessage{TurnID: "turn-dag-1", ItemID: "item-dag-1", Kind: string(agent.InputPrompt), Text: "run custom", Verbatim: true},
+	); appendErr != nil {
+		t.Fatalf("append turn: %v", appendErr)
+	}
+	fx := scripthost.NewEffects(thread, h.scripts)
+	if _, _, startErr := fx.Started(script.RunStart{
+		ID:     "run-recover-1",
+		Source: encodedPlan,
+		Entry:  "custom",
+		Args:   jsontext.Value("null"),
+		Seed:   1,
+	}); startErr != nil {
+		t.Fatalf("fx.Started: %v", startErr)
+	}
+	if closeErr := thread.Close(); closeErr != nil {
+		t.Fatalf("Close: %v", closeErr)
+	}
+	return thread.ID()
+}
+
+func TestDAGExternalTurnRecoveryResumesPlanWithoutModelPrompt(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.scripts.Mode = config.ToolModeNormal
+	})
+	threadID := seedCrashedDAGTurn(t, h)
+	h.model.push(yield("ya", `"A-out"`), yield("yb", `"B-out"`))
+
+	resumed, err := h.host.Resume(t.Context(), threadID)
+	if err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	t.Cleanup(func() { _ = resumed.Close() })
+	records := h.idle(resumed)
+	if h.model.requests("run custom") != 0 || count(records, event.TypeScriptCompleted) != 1 {
+		t.Fatalf("run custom requests = %d, script.completed = %d", h.model.requests("run custom"), count(records, event.TypeScriptCompleted))
+	}
+	req0 := string(h.model.request(0))
+	if !strings.Contains(req0, "run step a") || strings.Contains(req0, "run custom") {
+		t.Fatalf("first child model request = %s, want step-a without 'run custom'", req0)
+	}
+	if req1 := string(h.model.request(1)); !strings.Contains(req1, "run step b") {
+		t.Fatalf("second child model request did not run step-b: %s", req1)
+	}
+}

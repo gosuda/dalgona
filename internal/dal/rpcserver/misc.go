@@ -120,16 +120,34 @@ func settingKey(keyPath string, value any) (string, any, error) {
 		return mappedSettingKey(keyPath, value)
 	case "model", "approval", "sandbox", "reasoning":
 		return directSettingKey(keyPath, value)
-	case "verbosity", "theme", "icons":
+	case "tool_mode", "edit_style", "shell_env", "verbosity", "theme", "icons":
 		return choiceSettingKey(keyPath, value)
-	case "statusHide":
-		return statusHideSettingKey(value)
-	case "editReview":
-		return flagSettingKey("edit_review.enabled", "editReview", value)
-	case "notifications":
-		return flagSettingKey("notifications", "notifications", value)
+	case "usage_reserve_pct":
+		return reservePctSettingKey(value)
+	case "statusHide", "status_hide":
+		return statusHideSettingKey(keyPath, value)
+	case "editReview", "edit_review.enabled":
+		return flagSettingKey("edit_review.enabled", keyPath, value)
+	case "memory.enabled", "lsp.enabled", "notifications":
+		return flagSettingKey(keyPath, keyPath, value)
 	}
 	return "", nil, invalidParams("unsupported keyPath " + keyPath)
+}
+
+func reservePctSettingKey(value any) (string, any, error) {
+	var pct int64
+	switch typed := value.(type) {
+	case int:
+		pct = int64(typed)
+	case int64:
+		pct = typed
+	default:
+		return "", nil, invalidParams("usage_reserve_pct must be an integer")
+	}
+	if pct < 0 || pct > 100 {
+		return "", nil, invalidParams("usage_reserve_pct must be between 0 and 100")
+	}
+	return "usage_reserve_pct", int(pct), nil
 }
 
 func choiceSettingKey(key string, value any) (string, any, error) {
@@ -325,7 +343,7 @@ func keywordMatchOf(match agent.KeywordMatch) rpc.KeywordMatch {
 	return rpc.KeywordMatch{Word: match.Word, ByteRange: rpc.ByteRange{Start: match.Start, End: match.End}, Hue: match.Hue, Effort: match.Effort, Summary: match.Summary}
 }
 
-func statusHideSettingKey(value any) (string, any, error) {
+func statusHideSettingKey(wire string, value any) (string, any, error) {
 	items, ok := value.([]any)
 	if !ok {
 		return "status_hide", value, nil
@@ -334,7 +352,7 @@ func statusHideSettingKey(value any) (string, any, error) {
 	for _, item := range items {
 		text, isText := item.(string)
 		if !isText {
-			return "", nil, invalidParams("statusHide must be a list of strings")
+			return "", nil, invalidParams(wire + " must be a list of strings")
 		}
 		ids = append(ids, text)
 	}

@@ -85,6 +85,10 @@ func (s *Shell) runApp(entry int) {
 	case appCloseWindow:
 		run(s.closeWindow)
 	default:
+		if Commands[entry].Name == "run" {
+			s.runPaletteCommand("run")
+			return
+		}
 		r := Route{Panel: Commands[entry].Name, Thread: s.open}
 		if r.Panel == helpRoute {
 			r.Context = s.appContext()

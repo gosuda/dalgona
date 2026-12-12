@@ -15,6 +15,9 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
+
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const (
@@ -101,7 +104,7 @@ func (v *TopologyViewer) Layout(gtx layout.Context, bg, border color.NRGBA) layo
 		v.canvas.Layout(gtx)
 		offset.Pop()
 	}
-	paintBorder(gtx.Ops, border, box)
+	paintBorder(gtx, border, box)
 	area.Pop()
 	return layout.Dimensions{Size: size}
 }
@@ -164,9 +167,16 @@ func (v *TopologyViewer) handleDrag(ev pointer.Event) {
 	}
 }
 
-func paintBorder(ops *op.Ops, col color.NRGBA, box image.Rectangle) {
+func borderWidth(gtx layout.Context) float32 {
+	if w := chrome.Dp(gtx, theme.BorderWidth); w > 0 {
+		return float32(w)
+	}
+	return 1
+}
+
+func paintBorder(gtx layout.Context, col color.NRGBA, box image.Rectangle) {
 	if col.A == 0 {
 		return
 	}
-	paint.FillShape(ops, col, clip.Stroke{Path: clip.Rect(box).Path(), Width: 1}.Op())
+	paint.FillShape(gtx.Ops, col, clip.Stroke{Path: clip.Rect(box).Path(), Width: borderWidth(gtx)}.Op())
 }

@@ -1,115 +1,161 @@
 package state
 
 import (
-	"context"
-	json "encoding/json/v2"
+	"encoding/json/jsontext"
 	"errors"
-	"slices"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 )
 
-type stubRPCCaller struct {
-	methods []string
-	answers map[string]any
-	failOn  string
+func TestTypedCallBuilders(t *testing.T) {
+	t.Parallel()
+	const ep = client.EndpointID("local")
+	cases := []struct {
+		id     CallID
+		call   Call
+		method string
+		op     bool
+	}{
+		{"preset-list", PresetListCall("preset-list", ep, rpc.PresetListParams{ThreadID: "t1"}), rpc.MethodPresetList, false},
+		{"preset-set", PresetSetCall("preset-set", ep, rpc.PresetSetParams{ThreadID: "t1", Name: "balanced", Scope: rpc.PresetScopeThread}), rpc.MethodPresetSet, false},
+		{"role-set", RoleSetCall("role-set", ep, rpc.RoleSetParams{ThreadID: "t1", Scope: rpc.PresetScopeThread, Role: rpc.PresetRoleAdvisor, Model: "claude-opus-4"}), rpc.MethodRoleSet, false},
+		{"usage-read", UsageReadCall("usage-read", ep, rpc.UsageReadParams{ThreadID: "t1", Refresh: true}), rpc.MethodUsageRead, false},
+		{"flow-query", FlowQueryCall("flow-query", ep, rpc.FlowQueryParams{ThreadID: "t1"}), rpc.MethodFlowQuery, false},
+		{"symbol-search", SymbolSearchCall("symbol-search", ep, rpc.SymbolSearchParams{Query: "Parse"}), rpc.MethodSymbolSearch, false},
+		{"btw-ask", BtwAskCall("btw-ask", ep, rpc.BtwAskParams{ThreadID: "t1", Question: "why?"}), rpc.MethodBtwAsk, false},
+		{"undo-files", UndoFilesCall("undo-files", ep, rpc.UndoFilesParams{ThreadID: "t1", DryRun: true}), rpc.MethodUndoFiles, false},
+		{"handoff", HandoffCall("handoff", ep, rpc.HandoffParams{ThreadID: "t1", Goal: "ship"}), rpc.MethodHandoff, false},
+		{"topology-read", TopologyReadCall("topology-read", ep, rpc.TopologyReadParams{ThreadID: "t1"}), rpc.MethodTopologyRead, false},
+		{"recipe-run", RecipeRunCall("recipe-run", ep, rpc.RecipeRunParams{ThreadID: "t1", Target: "boost", Prompt: "fix tests"}), rpc.MethodRecipeRun, true},
+		{"thread-export", ThreadExportCall("thread-export", ep, rpc.ThreadExportParams{ThreadID: "t1", Format: "markdown"}), rpc.MethodThreadExport, false},
+		{"bug-bundle", BugBundleCall("bug-bundle", ep, rpc.BugBundleParams{ThreadID: "t1"}), rpc.MethodBugBundle, false},
+		{"lsp-query", LSPQueryCall("lsp-query", ep, rpc.LSPQueryParams{Op: "hover", Path: "a.go", Line: 1}), rpc.MethodLSPQuery, false},
+	}
+	for _, tc := range cases {
+		if tc.call.ID != tc.id || tc.call.Endpoint != ep || tc.call.Method != tc.method || tc.call.Params == nil || tc.call.Operation != tc.op {
+			t.Fatalf("%s = %+v, want id=%q endpoint=%q method=%q op=%v", tc.id, tc.call, tc.id, ep, tc.method, tc.op)
+		}
+	}
 }
 
-func (s *stubRPCCaller) Call(_ context.Context, _ client.Link, method string, params, result any) error {
-	s.methods = append(s.methods, method)
-	if _, err := json.Marshal(params); err != nil {
-		return err
+func TestDecodePresetListAndSetResults(t *testing.T) {
+	t.Parallel()
+	raw := mustMarshalRPC(t, rpc.PresetListResult{
+		Active: "deep", Scope: rpc.PresetScopeThread, GlobalActive: "balanced",
+		ThreadPreset: "deep", Advisor: "claude-opus-4",
+		Presets: []rpc.PresetItem{
+			{Name: "deep", Default: "claude-opus-4", Slow: "o3", Smol: "claude-haiku-4", Advisor: "claude-opus-4", Active: true, Builtin: true},
+		},
+		Roles: map[string]rpc.RoleOverrideState{
+			rpc.PresetRoleAdvisor: {Role: rpc.PresetRoleAdvisor, Model: "claude-opus-4", Effort: "high", Scope: rpc.PresetScopeThread},
+		},
+	})
+	gotPreset, err := DecodePresetListResult(raw)
+	if err != nil || gotPreset.Active != "deep" || gotPreset.Scope != rpc.PresetScopeThread || len(gotPreset.Roles) != 1 {
+		t.Fatalf("DecodePresetListResult = %+v, %v", gotPreset, err)
 	}
-	if s.failOn == method {
-		return errors.New("boom")
+	gotSet, err := DecodePresetSetResult(raw)
+	if err != nil || gotSet.ThreadPreset != "deep" || gotSet.GlobalActive != "balanced" {
+		t.Fatalf("DecodePresetSetResult = %+v, %v", gotSet, err)
 	}
-	ans, ok := s.answers[method]
-	if !ok {
-		return errors.New("unexpected method: " + method)
+}
+
+func TestDecodeRoleSetAndRecipeRunResults(t *testing.T) {
+	t.Parallel()
+	roleRaw := mustMarshalRPC(t, rpc.RoleSetResult{
+		Scope: rpc.PresetScopeThread, ThreadID: "t1", Role: rpc.PresetRoleSmol,
+		Model: "claude-haiku-4", Effort: "low", Active: "deep",
+	})
+	gotRole, err := DecodeRoleSetResult(roleRaw)
+	if err != nil || gotRole.Role != rpc.PresetRoleSmol || gotRole.Model != "claude-haiku-4" {
+		t.Fatalf("DecodeRoleSetResult = %+v, %v", gotRole, err)
 	}
-	raw, err := json.Marshal(ans)
+	runRaw := mustMarshalRPC(t, rpc.RecipeRunResult{
+		RunID: "run-1", ThreadID: "t1", Target: "boost", Status: rpc.RecipeRunStatusStarted,
+	})
+	gotRun, err := DecodeRecipeRunResult(runRaw)
+	if err != nil || gotRun.RunID != "run-1" || gotRun.Target != "boost" {
+		t.Fatalf("DecodeRecipeRunResult = %+v, %v", gotRun, err)
+	}
+	if _, err := DecodeRecipeRunResult(nil); !errors.Is(err, errEmptyResult) {
+		t.Fatalf("empty DecodeRecipeRunResult err = %v, want %v", err, errEmptyResult)
+	}
+}
+
+func TestDecodeTopologyUpdatedIsStrictlyFlat(t *testing.T) {
+	t.Parallel()
+	flatRaw := mustMarshalRPC(t, rpc.TopologyUpdatedNotification{
+		ThreadID: "t1", Recipe: "boost", ActiveCount: 1, DoneCount: 1,
+		D2Source: "direction: right\nplan -> build\n",
+		Nodes: []rpc.TopologyNode{
+			{ID: "plan", Label: "Planner", Role: "slow", State: "done", DurationMs: 800},
+			{ID: "build", Label: "Builder", Role: "default", State: "working", Needs: []string{"plan"}},
+		},
+		Edges: []rpc.TopologyEdge{{From: "plan", To: "build", Kind: "needs"}},
+	})
+	got, err := DecodeTopologyUpdated(flatRaw)
+	if err != nil || got.Recipe != "boost" || len(got.Nodes) != 2 || len(got.Edges) != 1 {
+		t.Fatalf("DecodeTopologyUpdated(flat) = %+v, %v", got, err)
+	}
+	legacyNested := jsontext.Value(`{"threadId":"t1","topology":{"recipe":"boost","activeCount":2,"nodes":[{"id":"n1","label":"Legacy","state":"working"}]}}`)
+	nestedGot, err := DecodeTopologyUpdated(legacyNested)
+	if err != nil || nestedGot.Recipe != "" || len(nestedGot.Nodes) != 0 || nestedGot.ActiveCount != 0 {
+		t.Fatalf("legacy nested topology must not populate flat fields: got=%+v err=%v", nestedGot, err)
+	}
+}
+
+func TestProjectionAppliesFlatTopologyNotification(t *testing.T) {
+	t.Parallel()
+	flatRaw := mustMarshalRPC(t, rpc.TopologyUpdatedNotification{
+		ThreadID: "t1", Recipe: "boost", ActiveCount: 1,
+		Nodes: []rpc.TopologyNode{{ID: "build", Label: "Builder", State: "working", Needs: []string{"plan"}}},
+		Edges: []rpc.TopologyEdge{{From: "plan", To: "build", Kind: "needs"}},
+	})
+	p := newProjection(rpc.HistorySnapshot{HistoryID: "h1", PathRevision: "r1", StreamID: "s1", Thread: rpc.Thread{ID: "t1"}}, 1)
+	if err := p.apply(envelope{first: 2, last: 2, thread: "t1", method: rpc.MethodTopologyUpdated, params: flatRaw}); err != nil {
+		t.Fatalf("projection apply topology: %v", err)
+	}
+	if p.topology == nil || p.topology.Recipe != "boost" || len(p.topology.Nodes) != 1 {
+		t.Fatalf("projection topology = %+v", p.topology)
+	}
+}
+
+func mustMarshalRPC(t *testing.T, v rpc.Encoder) jsontext.Value {
+	t.Helper()
+	raw, err := rpc.Marshal(v)
 	if err != nil {
-		return err
+		t.Fatal(err)
 	}
-	return json.Unmarshal(raw, result)
+	return raw
 }
 
-func TestRPCClientCoversAllTwelveEndpoints(t *testing.T) {
-	stub := &stubRPCCaller{answers: map[string]any{
-		rpc.MethodPresetList:   rpc.PresetListResult{Active: "balanced", Presets: []rpc.PresetItem{{Name: "balanced", Default: "claude-sonnet-4", Active: true}}},
-		rpc.MethodPresetSet:    struct{}{},
-		rpc.MethodUsageRead:    rpc.UsageReadResult{ReservePct: 18, TotalCostUSD: "1.42", ThreadCostUSD: "0.35"},
-		rpc.MethodFlowQuery:    rpc.FlowQueryResult{Symbols: []string{"Parse"}, Untouched: []rpc.FlowCaller{{Path: "a.go", Line: 12, Symbol: "Parse"}}},
-		rpc.MethodSymbolSearch: rpc.SymbolSearchResult{Symbols: []rpc.SymbolMatch{{Name: "Parse", Kind: "func", Path: "a.go", Line: 10, EndLine: 20}}},
-		rpc.MethodBtwAsk:       rpc.BtwAskResult{Answer: "42", Model: "claude-sonnet-4"},
-		rpc.MethodUndoFiles:    rpc.UndoFilesResult{TurnID: "turn-1", Files: []rpc.UndoFileEntry{{Path: "a.go", RestoredSHA: "abc123"}}},
-		rpc.MethodHandoff:      rpc.HandoffResult{NewThreadID: "t-2", Brief: "continue"},
-		rpc.MethodTopologyRead: rpc.TopologyReadResult{Recipe: "diamond", ActiveCount: 1, D2Source: "a -> b"},
-		rpc.MethodThreadExport: rpc.ThreadExportResult{Content: "# Thread", Filename: "t-1.md"},
-		rpc.MethodBugBundle:    rpc.BugBundleResult{BundlePath: "/tmp/bundle.json", RedactedCount: 3},
-		rpc.MethodLSPQuery:     rpc.LSPQueryResult{Available: true, Hover: "func Parse()"},
-	}}
-	c := NewRPCClient(stub)
-	ctx := t.Context()
-	link := client.Link{Endpoint: "local", Generation: 1}
-	runAllRPCCalls(t, c, ctx, link)
-	want := []string{
-		rpc.MethodPresetList, rpc.MethodPresetSet, rpc.MethodUsageRead, rpc.MethodFlowQuery,
-		rpc.MethodSymbolSearch, rpc.MethodBtwAsk, rpc.MethodUndoFiles, rpc.MethodHandoff,
-		rpc.MethodTopologyRead, rpc.MethodThreadExport, rpc.MethodBugBundle, rpc.MethodLSPQuery,
+func TestMachineAppliesDirectFlatTopologyNotification(t *testing.T) {
+	t.Parallel()
+	m := newMachine()
+	ep := m.endpoint("local")
+	ep.live = true
+	ep.link = client.Link{Endpoint: "local", Generation: 1}
+	ts := &threadState{
+		key:  ThreadKey{Endpoint: "local", Thread: "t1"},
+		proj: newProjection(rpc.HistorySnapshot{HistoryID: "h1", PathRevision: "r1", StreamID: "s1", Thread: rpc.Thread{ID: "t1"}}, 1),
 	}
-	if !slices.Equal(stub.methods, want) {
-		t.Fatalf("called methods = %v, want %v", stub.methods, want)
+	ep.threads["t1"] = ts
+	raw, err := rpc.Marshal(rpc.TopologyUpdatedNotification{
+		ThreadID:    "t1",
+		Recipe:      "swarm",
+		ActiveCount: 2,
+		Nodes:       []rpc.TopologyNode{{ID: "a", Label: "Worker A", State: "working"}},
+		Edges:       []rpc.TopologyEdge{},
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func requireNoErr(t *testing.T, label string, err error, ok bool) {
-	t.Helper()
-	if err != nil || !ok {
-		t.Fatalf("%s failed: err=%v ok=%v", label, err, ok)
-	}
-}
-
-func runAllRPCCalls(t *testing.T, c *RPCClient, ctx context.Context, link client.Link) {
-	t.Helper()
-	pList, err := c.PresetList(ctx, link, rpc.PresetListParams{ThreadID: "t1"})
-	requireNoErr(t, "PresetList", err, pList.Active == "balanced")
-	requireNoErr(t, "PresetSet", c.PresetSet(ctx, link, rpc.PresetSetParams{ThreadID: "t1", Name: "balanced"}), true)
-	usage, err := c.UsageRead(ctx, link, rpc.UsageReadParams{ThreadID: "t1", Refresh: true})
-	requireNoErr(t, "UsageRead", err, usage.ReservePct == 18)
-	flow, err := c.FlowQuery(ctx, link, rpc.FlowQueryParams{ThreadID: "t1"})
-	requireNoErr(t, "FlowQuery", err, len(flow.Untouched) == 1)
-	sym, err := c.SymbolSearch(ctx, link, rpc.SymbolSearchParams{Query: "Parse"})
-	requireNoErr(t, "SymbolSearch", err, len(sym.Symbols) == 1)
-	btw, err := c.BtwAsk(ctx, link, rpc.BtwAskParams{ThreadID: "t1", Question: "why?"})
-	requireNoErr(t, "BtwAsk", err, btw.Answer == "42")
-	runLedgerRPCCalls(t, c, ctx, link)
-}
-
-func runLedgerRPCCalls(t *testing.T, c *RPCClient, ctx context.Context, link client.Link) {
-	t.Helper()
-	undo, err := c.UndoFiles(ctx, link, rpc.UndoFilesParams{ThreadID: "t1", DryRun: true})
-	requireNoErr(t, "UndoFiles", err, len(undo.Files) == 1)
-	ho, err := c.Handoff(ctx, link, rpc.HandoffParams{ThreadID: "t1", Goal: "ship"})
-	requireNoErr(t, "Handoff", err, ho.NewThreadID == "t-2")
-	topo, err := c.TopologyRead(ctx, link, rpc.TopologyReadParams{ThreadID: "t1"})
-	requireNoErr(t, "TopologyRead", err, topo.D2Source == "a -> b")
-	exp, err := c.ThreadExport(ctx, link, rpc.ThreadExportParams{ThreadID: "t1", Format: "markdown"})
-	requireNoErr(t, "ThreadExport", err, exp.Filename == "t-1.md")
-	bug, err := c.BugBundle(ctx, link, rpc.BugBundleParams{ThreadID: "t1"})
-	requireNoErr(t, "BugBundle", err, bug.RedactedCount == 3)
-	lsp, err := c.LSPQuery(ctx, link, rpc.LSPQueryParams{Op: "hover", Path: "a.go", Line: 1})
-	requireNoErr(t, "LSPQuery", err, lsp.Available)
-}
-
-func TestRPCClientErrors(t *testing.T) {
-	if _, err := NewRPCClient(nil).PresetList(t.Context(), client.Link{}, rpc.PresetListParams{}); !errors.Is(err, errNilCaller) {
-		t.Fatalf("nil caller err = %v, want errNilCaller", err)
-	}
-	stub := &stubRPCCaller{failOn: rpc.MethodBtwAsk}
-	if _, err := NewRPCClient(stub).BtwAsk(t.Context(), client.Link{}, rpc.BtwAskParams{}); err == nil {
-		t.Fatal("expected error from failing caller")
+	m.notified(notifyMsg{link: ep.link, method: rpc.MethodTopologyUpdated, params: raw})
+	v := m.view()
+	tv, ok := v.Thread(ts.key)
+	if !ok || tv.Topology == nil || tv.Topology.Recipe != "swarm" || len(tv.Topology.Nodes) != 1 {
+		t.Fatalf("ThreadView.Topology = %+v (ok=%v)", tv, ok)
 	}
 }

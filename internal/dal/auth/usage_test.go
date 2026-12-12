@@ -15,11 +15,11 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth"
 )
 
-func TestQuotaProvidersCoversAllTwentyFourAdapters(t *testing.T) {
+func TestQuotaProvidersCoversAllTwentySevenAdapters(t *testing.T) {
 	providers := auth.QuotaProviders()
-	fixtures := allTwentyFourFixtures()
-	if len(providers) != 24 || len(fixtures) != 24 {
-		t.Fatalf("providers=%d fixtures=%d, want 24 each", len(providers), len(fixtures))
+	fixtures := allQuotaFixtures()
+	if len(providers) != 27 || len(fixtures) != 25 {
+		t.Fatalf("providers=%d fixtures=%d, want 27 providers and 25 remote fixtures", len(providers), len(fixtures))
 	}
 
 	var mu sync.Mutex
@@ -43,10 +43,15 @@ func TestQuotaProvidersCoversAllTwentyFourAdapters(t *testing.T) {
 func newQuotaFixtureServer(t *testing.T, fixtures map[string]quotaFixture, mu *sync.Mutex, seenHeaders map[string]http.Header) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		provider := strings.TrimPrefix(r.URL.Path, "/")
+		path := strings.TrimPrefix(r.URL.Path, "/")
+		provider := strings.SplitN(path, "/", 2)[0]
 		mu.Lock()
 		seenHeaders[provider] = r.Header.Clone()
 		mu.Unlock()
+		if provider == "commandcode" {
+			serveCommandCodeFixture(w, r)
+			return
+		}
 		fx, ok := fixtures[provider]
 		if !ok {
 			http.NotFound(w, r)
@@ -62,8 +67,20 @@ func newQuotaFixtureServer(t *testing.T, fixtures map[string]quotaFixture, mu *s
 	return srv
 }
 
+func serveCommandCodeFixture(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/alpha/whoami"):
+		_, _ = w.Write([]byte(`{"user":{"id":"u-1"},"org":{"id":"org-1"}}`))
+	case strings.HasSuffix(r.URL.Path, "/alpha/billing/credits"):
+		_, _ = w.Write([]byte(`{"credits":{"monthlyCredits":50,"purchasedCredits":25,"freeCredits":0},"windowLimits":{"fiveHour":{"used":20,"cap":100,"resetAt":1796947200}}}`))
+	default:
+		http.NotFound(w, r)
+	}
+}
+
 func seedQuotaFixturesStore(t *testing.T, providers []string, baseURL string) (*auth.Store, map[string]string) {
 	t.Helper()
+	clearBuiltinEnvKeys(t)
 	store, err := auth.Load(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +89,7 @@ func seedQuotaFixturesStore(t *testing.T, providers []string, baseURL string) (*
 	for _, id := range providers {
 		endpoints[id] = baseURL + "/" + id
 		cred := auth.Credential{Type: "api_key", Key: "test-key-" + id, Email: id + "@example.com", AccountID: "acct-" + id}
-		if id == "chatgpt" || id == "anthropic" {
+		if id == "chatgpt" || id == "anthropic" || id == "xai" {
 			cred = auth.Credential{Type: "oauth", Access: "oauth-tok-" + id, AccountID: "acct-" + id, Email: id + "@example.com"}
 		}
 		if addErr := store.AddSlot(id, cred); addErr != nil {
@@ -84,22 +101,48 @@ func seedQuotaFixturesStore(t *testing.T, providers []string, baseURL string) (*
 
 func assertAllQuotaSnapshotsOK(t *testing.T, snaps []auth.QuotaSnapshot, now time.Time, seenHeaders map[string]http.Header) {
 	t.Helper()
-	if len(snaps) != 24 {
-		t.Fatalf("FetchAll returned %d snapshots, want 24", len(snaps))
+	if len(snaps) != 27 {
+		t.Fatalf("FetchAll returned %d snapshots, want 27", len(snaps))
 	}
 	for _, snap := range snaps {
-		if snap.Status != auth.QuotaStatusOK {
-			t.Errorf("provider %s status = %q, want %q", snap.Provider, snap.Status, auth.QuotaStatusOK)
+		if snap.Provider == "openai" || snap.Provider == "qwen" {
+			assertLocalOnlySnapshot(t, snap, now, seenHeaders)
+			continue
 		}
-		if snap.Remaining == "" {
-			t.Errorf("provider %s returned empty Remaining", snap.Provider)
-		}
-		if !snap.CachedAt.Equal(now) {
-			t.Errorf("provider %s CachedAt = %v, want %v", snap.Provider, snap.CachedAt, now)
-		}
-		if ua := seenHeaders[snap.Provider].Get("User-Agent"); ua != "dalgona" {
-			t.Errorf("%s User-Agent = %q, want dalgona", snap.Provider, ua)
-		}
+		assertRemoteSnapshotOK(t, snap, now, seenHeaders)
+	}
+}
+
+func assertLocalOnlySnapshot(t *testing.T, snap auth.QuotaSnapshot, now time.Time, seenHeaders map[string]http.Header) {
+	t.Helper()
+	if snap.Kind != auth.QuotaKindLocalOnly || snap.Status != auth.QuotaStatusLocalOnly {
+		t.Errorf("%s = (%q, %q), want localOnly", snap.Provider, snap.Kind, snap.Status)
+	}
+	if !snap.CachedAt.Equal(now) {
+		t.Errorf("%s CachedAt = %v, want %v", snap.Provider, snap.CachedAt, now)
+	}
+	if _, hit := seenHeaders[snap.Provider]; hit {
+		t.Errorf("%s made unexpected remote request", snap.Provider)
+	}
+}
+
+func assertRemoteSnapshotOK(t *testing.T, snap auth.QuotaSnapshot, now time.Time, seenHeaders map[string]http.Header) {
+	t.Helper()
+	if snap.Status != auth.QuotaStatusOK {
+		t.Errorf("provider %s status = %q, want %q", snap.Provider, snap.Status, auth.QuotaStatusOK)
+	}
+	if snap.Remaining == "" {
+		t.Errorf("provider %s returned empty Remaining", snap.Provider)
+	}
+	if !snap.CachedAt.Equal(now) {
+		t.Errorf("provider %s CachedAt = %v, want %v", snap.Provider, snap.CachedAt, now)
+	}
+	wantUA := "dalgona"
+	if snap.Provider == "kimi" {
+		wantUA = "KimiCLI/1.0"
+	}
+	if ua := seenHeaders[snap.Provider].Get("User-Agent"); ua != wantUA {
+		t.Errorf("%s User-Agent = %q, want %q", snap.Provider, ua, wantUA)
 	}
 }
 
@@ -108,41 +151,54 @@ type quotaFixture struct {
 	body    []byte
 }
 
-func devinPlanProtoFixture(planName string) []byte {
+func devinQuotaProtoFixture() []byte {
 	var plan []byte
 	plan = protowire.AppendTag(plan, 2, protowire.BytesType)
-	plan = protowire.AppendString(plan, planName)
+	plan = protowire.AppendString(plan, "Teams")
+	plan = protowire.AppendTag(plan, 12, protowire.VarintType)
+	plan = protowire.AppendVarint(plan, 500)
+	var status []byte
+	status = protowire.AppendTag(status, 6, protowire.VarintType)
+	status = protowire.AppendVarint(status, 100)
+	status = protowire.AppendTag(status, 8, protowire.VarintType)
+	status = protowire.AppendVarint(status, 400)
+	var user []byte
+	user = protowire.AppendTag(user, 13, protowire.BytesType)
+	user = protowire.AppendBytes(user, status)
 	var out []byte
+	out = protowire.AppendTag(out, 1, protowire.BytesType)
+	out = protowire.AppendBytes(out, user)
 	out = protowire.AppendTag(out, 2, protowire.BytesType)
 	return protowire.AppendBytes(out, plan)
 }
 
-func allTwentyFourFixtures() map[string]quotaFixture {
+func allQuotaFixtures() map[string]quotaFixture {
 	return map[string]quotaFixture{
 		"anthropic":   {body: []byte(`{"five_hour":{"utilization":40,"resets_at":"2026-12-10T22:00:00Z"}}`)},
 		"antigravity": {body: []byte(`{"buckets":[{"remainingFraction":0.75,"resetTime":"2026-12-11T00:00:00Z"}]}`)},
 		"cerebras":    {headers: map[string]string{"x-ratelimit-remaining-requests-day": "800", "x-ratelimit-limit-requests-day": "1000"}},
 		"chatgpt":     {body: []byte(`{"rate_limit":{"primary_window":{"used_percent":25,"reset_at":1796947200}}}`)},
 		"chutes":      {body: []byte(`{"used":20,"quota":100}`)},
+		"commandcode": {},
 		"copilot":     {body: []byte(`{"quota_snapshots":{"premium_interactions":{"percent_remaining":85}},"quota_reset_date":"2027-01-01"}`)},
 		"cursor":      {body: []byte(`{"gpt-4":{"numRequests":50,"maxRequestUsage":500},"startOfMonth":"2026-12-01T00:00:00Z"}`)},
 		"deepseek":    {body: []byte(`{"balance_infos":[{"currency":"USD","total_balance":"12.50"}]}`)},
-		"devin":       {body: devinPlanProtoFixture("Teams")},
+		"devin":       {body: devinQuotaProtoFixture()},
 		"google":      {headers: map[string]string{"x-ratelimit-remaining-requests": "90", "x-ratelimit-limit-requests": "100"}},
 		"groq":        {headers: map[string]string{"x-ratelimit-remaining-requests": "70", "x-ratelimit-limit-requests": "100", "x-ratelimit-reset-requests": "12s"}},
 		"kimi":        {body: []byte(`{"usage":{"used":10,"limit":100,"resetTime":"2026-12-11T00:00:00Z"}}`)},
-		"minimax":     {body: []byte(`{"model_remains":[{"current_interval_usage_count":80,"current_interval_total_count":100}]}`)},
+		"minimax":     {body: []byte(`{"base_resp":{"status_code":0},"model_remains":[{"model_name":"general","current_interval_remaining_percent":80,"current_interval_status":1}]}`)},
 		"mistral":     {headers: map[string]string{"x-ratelimit-remaining-tokens-month": "900000", "x-ratelimit-limit-tokens-month": "1000000"}},
 		"moonshot":    {body: []byte(`{"data":{"available_balance":19.75}}`)},
-		"muse-code":   {body: []byte(`{"is_subs_active":true,"used_pct":15,"resets_at":"2026-12-11T00:00:00Z"}`)},
+		"muse-code":   {body: []byte(`{"is_subs_active":true,"subs_usage":{"window":{"used_percent":15,"window_duration_mins":300,"resets_at":"2026-12-11T00:00:00Z"}}}`)},
 		"nanogpt":     {body: []byte(`{"daily":{"percentUsed":30,"resetAt":"2026-12-11T00:00:00Z"}}`)},
-		"openai":      {headers: map[string]string{"x-ratelimit-remaining-requests": "450", "x-ratelimit-limit-requests": "500"}},
+		"opencode-go": {body: []byte(`{"usage":{"rolling":{"status":"ok","percent":15,"resetsAt":"2026-12-10T22:00:00Z"},"weekly":{"status":"ok","percent":30,"resetsAt":"2026-12-17T00:00:00Z"},"monthly":{"status":"ok","percent":50,"resetsAt":"2027-01-01T00:00:00Z"}}}`)},
 		"openrouter":  {body: []byte(`{"data":{"usage":2.5,"limit":10.0}}`)},
 		"synthetic":   {body: []byte(`{"subscription":{"requests":45,"limit":100,"renewsAt":"2026-12-12T00:00:00Z"}}`)},
 		"together":    {headers: map[string]string{"x-ratelimit-remaining": "180", "x-ratelimit-limit": "200"}},
 		"venice":      {body: []byte(`{"data":{"balances":{"USD":42.0}}}`)},
-		"xai":         {body: []byte(`{"used":30,"limit":100,"resets_at":"2026-12-11T00:00:00Z"}`)},
-		"zai":         {body: []byte(`{"data":{"limits":[{"percentage":12,"nextResetTime":1796947200000}]}}`)},
+		"xai":         {body: []byte(`{"config":{"currentPeriod":{"start":"2026-12-08T00:00:00Z","end":"2026-12-15T00:00:00Z","type":"WEEKLY"},"creditUsagePercent":30}}`)},
+		"zai":         {body: []byte(`{"success":true,"data":{"limits":[{"type":"CREDIT_LIMIT","percentage":12,"unit":3,"number":5,"nextResetTime":1796947200000}]}}`)},
 	}
 }
 
@@ -185,13 +241,15 @@ func newQuotaDegradationServer(t *testing.T, hits *atomic.Int32) *httptest.Serve
 
 func newQuotaDegradationFetcher(t *testing.T, baseURL string, now func() time.Time) *auth.QuotaFetcher {
 	t.Helper()
+	clearBuiltinEnvKeys(t)
 	store, err := auth.Load(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range []string{"openrouter", "deepseek", "xai", "zai"} {
+	for _, id := range []string{"openrouter", "deepseek", "zai"} {
 		_ = store.AddSlot(id, auth.Credential{Type: "api_key", Key: "k-" + id})
 	}
+	_ = store.AddSlot("xai", auth.Credential{Type: "oauth", Access: "oauth-xai"})
 	return auth.NewQuotaFetcher(auth.QuotaOptions{
 		Store:    store,
 		Now:      now,
@@ -216,8 +274,8 @@ func assertQuotaDegradationSnapshots(t *testing.T, snaps []auth.QuotaSnapshot) {
 		t.Fatalf("openrouter = %+v, want ok 20%%", byID["openrouter"])
 	}
 	for _, bad := range []string{"deepseek", "xai", "zai", "kimi"} {
-		if byID[bad].Status != auth.QuotaStatusUnavailable {
-			t.Fatalf("%s status = %q, want unavailable", bad, byID[bad].Status)
+		if byID[bad].Status != auth.QuotaStatusUnavailable || byID[bad].Kind != auth.QuotaKindUnavailable {
+			t.Fatalf("%s status/kind = (%q, %q), want unavailable", bad, byID[bad].Status, byID[bad].Kind)
 		}
 	}
 }
@@ -244,12 +302,13 @@ func assertQuotaCacheTTLBehavior(t *testing.T, fetcher *auth.QuotaFetcher, hits 
 }
 
 func TestQuotaFetcherMuseRefreshOnlyAndMultiSlotLabels(t *testing.T) {
+	clearBuiltinEnvKeys(t)
 	var museAuth atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/muse":
 			museAuth.Store(r.Header.Get("Authorization"))
-			_, _ = w.Write([]byte(`{"is_subs_active":true,"used_pct":25}`))
+			_, _ = w.Write([]byte(`{"is_subs_active":true,"subs_usage":{"window":{"used_percent":25,"window_duration_mins":300}}}`))
 		case "/openrouter":
 			_, _ = w.Write([]byte(`{"data":{"usage":1,"limit":10}}`))
 		default:
@@ -285,8 +344,8 @@ func assertMuseRefreshAndMultiSlotLabels(t *testing.T, snaps []auth.QuotaSnapsho
 	if len(snaps) != 3 {
 		t.Fatalf("FetchAll returned %d snapshots (%+v), want 3", len(snaps), snaps)
 	}
-	if snaps[0].Provider != "muse-code" || snaps[0].Status != auth.QuotaStatusOK {
-		t.Fatalf("muse-code snapshot = %+v, want ok", snaps[0])
+	if snaps[0].Provider != "muse-code" || snaps[0].Status != auth.QuotaStatusOK || snaps[0].UsedPct != 25 {
+		t.Fatalf("muse-code snapshot = %+v, want ok 25%%", snaps[0])
 	}
 	if snaps[1].Account != "api-key-1" || snaps[2].Account != "api-key-2" {
 		t.Fatalf("openrouter slot labels = [%q, %q], want [api-key-1, api-key-2]", snaps[1].Account, snaps[2].Account)
@@ -297,7 +356,6 @@ var balanceOnlyPayloads = map[string]string{
 	"/deepseek":   `{"balance_infos":[{"currency":"USD","total_balance":"0.00"}]}`,
 	"/moonshot":   `{"data":{"available_balance":0}}`,
 	"/openrouter": `{"data":{"limit_remaining":0}}`,
-	"/xai":        `{"remaining":0}`,
 	"/venice":     `{"data":{"balances":{"USD":0}}}`,
 }
 
@@ -314,6 +372,7 @@ func startBalanceOnlyQuotaServer(t *testing.T) *httptest.Server {
 }
 
 func TestQuotaFetcherBalanceOnlyDoesNotReport100PctRemaining(t *testing.T) {
+	clearBuiltinEnvKeys(t)
 	srv := startBalanceOnlyQuotaServer(t)
 	defer srv.Close()
 
@@ -322,15 +381,15 @@ func TestQuotaFetcherBalanceOnlyDoesNotReport100PctRemaining(t *testing.T) {
 		t.Fatal(err)
 	}
 	endpoints := make(map[string]string)
-	for _, provider := range []string{"deepseek", "moonshot", "openrouter", "xai", "venice"} {
+	for _, provider := range []string{"deepseek", "moonshot", "openrouter", "venice"} {
 		_ = store.AddSlot(provider, auth.Credential{Type: "api_key", Key: "k-" + provider})
 		endpoints[provider] = srv.URL + "/" + provider
 	}
 	fetcher := auth.NewQuotaFetcher(auth.QuotaOptions{Store: store, Endpoints: endpoints})
-	snaps := fetcher.FetchAll(t.Context(), []string{"deepseek", "moonshot", "openrouter", "xai", "venice"}, false)
+	snaps := fetcher.FetchAll(t.Context(), []string{"deepseek", "moonshot", "openrouter", "venice"}, false)
 	for _, snap := range snaps {
-		if snap.Status != auth.QuotaStatusOK || snap.HasUsedPct {
-			t.Fatalf("%s snap = %+v, want ok with HasUsedPct=false", snap.Provider, snap)
+		if snap.Status != auth.QuotaStatusOK || snap.Kind != auth.QuotaKindBalance || snap.HasUsedPct || snap.Balance == nil {
+			t.Fatalf("%s snap = %+v, want ok balance with HasUsedPct=false", snap.Provider, snap)
 		}
 		if rem, ok := fetcher.CachedRemainingPct(snap.Provider, ""); ok {
 			t.Fatalf("CachedRemainingPct(%s) = (%d, true), want (0, false) for balance-only adapter", snap.Provider, rem)

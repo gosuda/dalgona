@@ -435,6 +435,13 @@ func (s *Shell) paletteCandidates(f frame) []paletteItem {
 }
 
 func (s *Shell) runPaletteCommand(name string) {
+	if name == "run" {
+		s.notices.transient("Type /run <boost|teamwork|swarm|path.star> [prompt] in the composer", s.now)
+		if s.parts.Composer != nil {
+			s.focus.request(s.parts.Composer.FocusTag())
+		}
+		return
+	}
 	r := Route{Panel: name, Thread: s.open}
 	if name == newRoute {
 		r = s.startRoute(s.open.Endpoint)

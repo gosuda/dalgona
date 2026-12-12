@@ -117,3 +117,7 @@ Blob names MUST contain exactly 64 lowercase SHA-256 hexadecimal characters. `Bl
 A store MUST NOT trust a digest name alone. Before a store reuses an existing blob, it MUST verify that the bytes of the file hash to the digest. The store MUST sync the blob directory before it reports success, unless it already verified and synced those exact bytes. A store MAY remember the digests it has verified and synced, and reuse an unchanged remembered digest without reading or syncing it again. A damaged file under a digest MUST be replaced by one rename with verified bytes. A store MUST NOT delete a blob to replace it.
 
 An image MUST be stored as a blob, whatever its size.
+
+## Thread overrides
+
+Thread-scoped preset and role overrides MUST append `thread.preset_set` (`event.ThreadPresetSet`) or `thread.role_set` (`event.ThreadRoleSet`) to the journal. These events MUST NOT mutate global `config.toml` or `settings.toml`. A `reset` event MUST restore inheritance from the global configuration.

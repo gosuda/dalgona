@@ -2,8 +2,10 @@ package tui
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -21,7 +23,7 @@ const (
 )
 
 const (
-	loginProvidersHint = "↑/↓ choose · Enter select · Esc close"
+	loginProvidersHint = "Type to filter · ↑/↓ choose · Enter select · Esc close"
 	loginMethodsHint   = "↑/↓ choose · Enter select · Esc back"
 	loginKeyHint       = "Enter save · Esc back"
 	loginWaitingHint   = "Esc cancel the sign-in · waiting for the provider"
@@ -29,17 +31,22 @@ const (
 	loginCancelHint    = "Cancelling sign-in…"
 )
 
-const signOutKind = "logout"
+const (
+	signOutKind    = "logout"
+	removeSlotKind = "removeSlot"
+)
 
 type loginMethod struct {
-	label string
-	kind  string
+	label  string
+	kind   string
+	slotID string
 }
 
 type loginPanel struct {
 	phase      loginPhase
 	loading    bool
 	want       string
+	filter     string
 	providers  []rpc.AuthDescriptor
 	provider   rpc.AuthDescriptor
 	methods    []loginMethod
@@ -108,22 +115,6 @@ func authFlowMethodLabel(flow string) string {
 	return ""
 }
 
-func authFlowShortLabel(flow string) string {
-	switch flow {
-	case rpc.AuthFlowAPIKey:
-		return "API key"
-	case rpc.AuthFlowBrowserCallback:
-		return "browser"
-	case rpc.AuthFlowManualCode:
-		return "manual code"
-	case rpc.AuthFlowDeviceCode:
-		return "device code"
-	case rpc.AuthFlowCursorDeepLink:
-		return "Cursor app"
-	}
-	return ""
-}
-
 func loginMethodsFor(provider rpc.AuthDescriptor) []loginMethod {
 	var methods []loginMethod
 	for _, flow := range provider.Flows {
@@ -131,30 +122,117 @@ func loginMethodsFor(provider rpc.AuthDescriptor) []loginMethod {
 			methods = append(methods, loginMethod{label: label, kind: flow})
 		}
 	}
-	if provider.SignedIn {
-		methods = append(methods, loginMethod{label: "Sign out", kind: signOutKind})
+	if !provider.SignedIn {
+		return methods
 	}
+	if len(provider.Slots) > 1 {
+		for _, slot := range provider.Slots {
+			methods = append(methods, loginMethod{
+				label:  "Remove " + slotDisplayLabel(slot),
+				kind:   removeSlotKind,
+				slotID: cmp.Or(slot.ID, slot.Label),
+			})
+		}
+		methods = append(methods, loginMethod{label: "Sign out all", kind: signOutKind})
+		return methods
+	}
+	methods = append(methods, loginMethod{label: "Sign out", kind: signOutKind})
 	return methods
 }
 
-func loginFlowsText(provider rpc.AuthDescriptor) string {
-	var parts []string
-	for _, flow := range provider.Flows {
-		if label := authFlowShortLabel(flow); label != "" {
-			parts = append(parts, label)
-		}
+func slotDisplayLabel(slot rpc.AuthSlotSummary) string {
+	label := cmp.Or(sanitizeText(slot.Label), sanitizeText(slot.ID), fmt.Sprintf("slot %d", slot.Index+1))
+	if slot.Kind != "" {
+		label += " · " + sanitizeText(slot.Kind)
 	}
-	if len(parts) == 0 {
-		return cmp.Or(sanitizeText(provider.UnavailableReason), "terminal")
+	if slot.Active {
+		label += " (active)"
 	}
-	return strings.Join(parts, ", ")
+	return label
 }
 
-func signedInText(signedIn bool) string {
-	if signedIn {
-		return "Signed in"
+func loginAffordanceText(provider rpc.AuthDescriptor) string {
+	hasSignIn, hasAPIKey := false, false
+	for _, flow := range provider.Flows {
+		switch flow {
+		case rpc.AuthFlowAPIKey:
+			hasAPIKey = true
+		case rpc.AuthFlowBrowserCallback, rpc.AuthFlowManualCode, rpc.AuthFlowDeviceCode, rpc.AuthFlowCursorDeepLink:
+			hasSignIn = true
+		}
 	}
-	return "Not signed in"
+	switch {
+	case hasSignIn && hasAPIKey:
+		return "Sign in · API key"
+	case hasSignIn:
+		return "Sign in"
+	case hasAPIKey:
+		return "API key"
+	default:
+		return cmp.Or(sanitizeText(provider.UnavailableReason), "terminal")
+	}
+}
+
+func loginStateSummary(provider rpc.AuthDescriptor) string {
+	if !provider.SignedIn {
+		return "Not signed in"
+	}
+	if len(provider.Slots) > 1 {
+		return fmt.Sprintf("Signed in (%d slots)", len(provider.Slots))
+	}
+	if provider.AccountLabel != "" {
+		return "Signed in · " + sanitizeText(provider.AccountLabel)
+	}
+	return "Signed in"
+}
+
+func loginGroup(provider rpc.AuthDescriptor) string {
+	switch provider.Group {
+	case rpc.AuthGroupSignedIn, rpc.AuthGroupProviders, rpc.AuthGroupRunners:
+		return provider.Group
+	}
+	if provider.SignedIn {
+		return rpc.AuthGroupSignedIn
+	}
+	if provider.Target.Kind == rpc.AuthKindMCP || provider.Target.Kind == rpc.AuthKindReporter {
+		return rpc.AuthGroupRunners
+	}
+	return rpc.AuthGroupProviders
+}
+
+func loginSectionTitle(group string) string {
+	switch group {
+	case rpc.AuthGroupSignedIn:
+		return "Signed in"
+	case rpc.AuthGroupRunners:
+		return "Runners"
+	default:
+		return "Providers"
+	}
+}
+
+func loginMatches(provider rpc.AuthDescriptor, query string) int {
+	if query == "" {
+		return 1
+	}
+	best := max(fuzzyScore(query, provider.Target.ID), fuzzyScore(query, provider.DisplayName))
+	for _, alias := range provider.Aliases {
+		best = max(best, fuzzyScore(query, alias))
+	}
+	return best
+}
+
+func (p *loginPanel) filteredProviders() []rpc.AuthDescriptor {
+	if p.filter == "" {
+		return p.providers
+	}
+	out := make([]rpc.AuthDescriptor, 0, len(p.providers))
+	for _, item := range p.providers {
+		if loginMatches(item, p.filter) > 0 {
+			out = append(out, item)
+		}
+	}
+	return out
 }
 
 func loginError(err error) string {
@@ -188,32 +266,67 @@ func (m *model) loginPanelView() panelView {
 
 func (m *model) loginProvidersView() panelView {
 	panel := m.login
-	view := panelView{kind: "login", layout: panelLogin, title: "Log in to a provider", cursor: panel.cursor}
+	view := panelView{kind: "login", layout: panelLogin, title: "Log in to a provider", cursor: -1}
 	if panel.loading {
 		view.body = []string{"Loading providers…"}
-		view.cursor = -1
+		view.actions = loginActions(panel.err, loginProvidersHint)
+		return view
 	}
-	idCells, stateCells := 0, 0
-	for _, p := range panel.providers {
-		idCells = max(idCells, m.screen.cells(sanitizeText(p.Target.ID)))
-		stateCells = max(stateCells, m.screen.cells(signedInText(p.SignedIn)))
+	items := panel.filteredProviders()
+	if panel.filter != "" {
+		view.body = append(view.body, m.screen.dockTheme().paint(roleDim, "Filter: "+panel.filter))
 	}
-	for _, p := range panel.providers {
-		row := m.screen.pad(sanitizeText(p.Target.ID), idCells) + "  " + m.screen.pad(signedInText(p.SignedIn), stateCells) + "  " + loginFlowsText(p)
-		view.body = append(view.body, row)
+	if len(items) == 0 {
+		view.body = append(view.body, "No matching providers.")
+		view.actions = loginActions(panel.err, loginProvidersHint)
+		return view
 	}
+	m.appendGroupedProviderRows(&view, items, panel.cursor)
 	view.actions = loginActions(panel.err, loginProvidersHint)
 	return view
+}
+
+func (m *model) appendGroupedProviderRows(view *panelView, items []rpc.AuthDescriptor, selected int) {
+	idCells, stateCells := m.loginColumnWidths(items)
+	th := m.screen.dockTheme()
+	lastGroup := ""
+	for i, p := range items {
+		group := loginGroup(p)
+		if group != lastGroup {
+			view.body = append(view.body, th.paint(roleDim, loginSectionTitle(group)))
+			lastGroup = group
+		}
+		if i == selected {
+			view.cursor = len(view.body)
+		}
+		row := m.screen.pad(sanitizeText(p.Target.ID), idCells) + "  " +
+			m.screen.pad(loginStateSummary(p), stateCells) + "  " +
+			loginAffordanceText(p)
+		view.body = append(view.body, row)
+	}
+}
+
+func (m *model) loginColumnWidths(items []rpc.AuthDescriptor) (int, int) {
+	idCells, stateCells := 0, 0
+	for _, p := range items {
+		idCells = max(idCells, m.screen.cells(sanitizeText(p.Target.ID)))
+		stateCells = max(stateCells, m.screen.cells(loginStateSummary(p)))
+	}
+	return idCells, stateCells
 }
 
 func (m *model) loginMethodsView() panelView {
 	panel := m.login
 	id := sanitizeText(panel.provider.Target.ID)
 	view := panelView{kind: "login", layout: panelLogin, title: "Log in to " + id, cursor: panel.cursor, scroll: panel.scroll}
+	offset := m.appendSlotSummary(&view, panel.provider.Slots)
 	if len(panel.methods) == 0 {
-		view.body = []string{m.loginUnavailableNote(panel.provider)}
+		view.body = append(view.body, m.loginUnavailableNote(panel.provider))
 		view.cursor = -1
+		view.actions = loginActions(panel.err, loginMethodsHint)
+		return view
 	}
+	view.cursor = offset + panel.cursor
 	for _, method := range panel.methods {
 		view.body = append(view.body, method.label)
 	}
@@ -226,6 +339,18 @@ func (m *model) loginMethodsView() panelView {
 	}
 	view.actions = loginActions(panel.err, loginMethodsHint)
 	return view
+}
+
+func (m *model) appendSlotSummary(view *panelView, slots []rpc.AuthSlotSummary) int {
+	if len(slots) == 0 {
+		return 0
+	}
+	th := m.screen.dockTheme()
+	view.body = append(view.body, th.paint(roleDim, fmt.Sprintf("Slots (%d)", len(slots))))
+	for _, slot := range slots {
+		view.body = append(view.body, th.paint(roleDim, "  "+slotDisplayLabel(slot)))
+	}
+	return len(slots) + 1
 }
 
 func (m *model) loginUnavailableNote(provider rpc.AuthDescriptor) string {
@@ -289,7 +414,7 @@ func (m *model) loginWaitingView() panelView {
 func (m *model) loginKey(msg tea.KeyPressMsg) tea.Cmd {
 	switch m.login.phase {
 	case loginProviders:
-		return m.providersKey(msg.String())
+		return m.providersKey(msg)
 	case loginMethods:
 		return m.methodsKey(msg.String())
 	case loginAPIKey:
@@ -328,10 +453,11 @@ func (m *model) manualWaitingKey(msg tea.KeyPressMsg, key string) tea.Cmd {
 	return nil
 }
 
-func (m *model) providersKey(key string) tea.Cmd {
+func (m *model) providersKey(msg tea.KeyPressMsg) tea.Cmd {
 	panel := m.login
-	count := len(panel.providers)
-	switch key {
+	items := panel.filteredProviders()
+	count := len(items)
+	switch key := msg.String(); key {
 	case "up", "ctrl+p":
 		panel.move(-1, count)
 	case "down", "ctrl+n":
@@ -341,9 +467,42 @@ func (m *model) providersKey(key string) tea.Cmd {
 			m.openMethods()
 		}
 	case "esc":
-		m.closeLogin()
+		m.escapeProviders()
+	case "backspace", "delete":
+		panel.popFilter()
+	default:
+		if msg.Text != "" {
+			panel.appendFilter(msg.Text)
+		}
 	}
 	return nil
+}
+
+func (m *model) escapeProviders() {
+	if m.login.filter != "" {
+		m.login.filter = ""
+		m.login.cursor = 0
+		return
+	}
+	m.closeLogin()
+}
+
+func (p *loginPanel) popFilter() {
+	if p.filter == "" {
+		return
+	}
+	_, size := utf8.DecodeLastRuneInString(p.filter)
+	p.filter = p.filter[:len(p.filter)-size]
+	p.cursor = 0
+}
+
+func (p *loginPanel) appendFilter(text string) {
+	cleaned := sanitizeText(text)
+	if cleaned == "" {
+		return
+	}
+	p.filter += cleaned
+	p.cursor = 0
 }
 
 func (m *model) methodsKey(key string) tea.Cmd {
@@ -406,7 +565,11 @@ func (m *model) leaveAPIKey() tea.Cmd {
 
 func (m *model) openMethods() {
 	panel := m.login
-	panel.provider = panel.providers[panel.cursor]
+	items := panel.filteredProviders()
+	if panel.cursor < 0 || panel.cursor >= len(items) {
+		return
+	}
+	panel.provider = items[panel.cursor]
 	panel.methods = loginMethodsFor(panel.provider)
 	panel.phase = loginMethods
 	panel.cursor = 0
@@ -418,7 +581,8 @@ func (m *model) backToProviders() {
 	panel := m.login
 	panel.phase = loginProviders
 	panel.err = ""
-	panel.cursor = max(0, slices.IndexFunc(panel.providers, func(p rpc.AuthDescriptor) bool {
+	items := panel.filteredProviders()
+	panel.cursor = max(0, slices.IndexFunc(items, func(p rpc.AuthDescriptor) bool {
 		return p.Target.ID == panel.provider.Target.ID
 	}))
 }
@@ -432,6 +596,11 @@ func (m *model) startLogin(method loginMethod) tea.Cmd {
 		panel.flow, panel.txID, panel.pendingKey, panel.submitting = rpc.AuthFlowAPIKey, "", "", false
 		m.input.field = textField{}
 		return nil
+	case removeSlotKind:
+		target := panel.provider.Target
+		target.Name = method.slotID
+		params := rpc.AuthTargetParams{Target: target, OperationID: rpc.NewOperationID()}
+		return m.call("logoutSlot", rpc.MethodAuthLogout, params, new(rpc.AuthLogoutResponse), panel.provider.Target.ID+"\x00"+method.slotID)
 	case signOutKind:
 		params := rpc.AuthTargetParams{Target: panel.provider.Target, OperationID: rpc.NewOperationID()}
 		return m.call("logout", rpc.MethodAuthLogout, params, new(rpc.AuthLogoutResponse), panel.provider.Target.ID)
@@ -530,7 +699,7 @@ func (m *model) applyLoginResult(msg resultMsg) (tea.Cmd, bool) {
 		m.applyManualSubmit(msg)
 	case "login":
 		return m.applyLoginStart(msg), true
-	case "loginCancel", "logout":
+	case "loginCancel", "logout", "logoutSlot":
 		m.applyLoginEndResult(msg)
 	default:
 		return nil, false
@@ -539,7 +708,7 @@ func (m *model) applyLoginResult(msg resultMsg) (tea.Cmd, bool) {
 }
 
 func (m *model) applyLoginEndResult(msg resultMsg) {
-	if msg.op == "logout" {
+	if msg.op == "logout" || msg.op == "logoutSlot" {
 		m.applyLogout(msg)
 		return
 	}
@@ -548,38 +717,144 @@ func (m *model) applyLoginEndResult(msg resultMsg) {
 	}
 }
 
+type logoutUpdate struct {
+	providerID    string
+	isSlotRemoval bool
+	slotID        string
+	resp          *rpc.AuthLogoutResponse
+}
+
+func parseLogoutText(op, text string) (string, string) {
+	if op == "logoutSlot" {
+		if provider, slot, ok := strings.Cut(text, "\x00"); ok {
+			return provider, slot
+		}
+	}
+	return text, ""
+}
+
 func (m *model) applyLogout(msg resultMsg) {
 	panel := m.login
+	isSlotRemoval := msg.op == "logoutSlot"
 	if msg.err != nil {
-		if panel == nil {
-			m.errorf("Sign out failed: %v; run /login to retry", msg.err)
-			return
-		}
-		panel.err = "Sign out failed: " + loginError(msg.err)
+		m.applyLogoutError(panel, msg.err)
 		return
 	}
-	m.noticef("Signed out of %s. Run /login to sign in again", msg.text)
+	providerID, slotID := parseLogoutText(msg.op, msg.text)
+	resp, _ := msg.value.(*rpc.AuthLogoutResponse)
 	if panel == nil {
+		m.emitLogoutNotice(providerID, isSlotRemoval && resp != nil && resp.SignedIn)
 		return
 	}
-	for i := range panel.providers {
-		if panel.providers[i].Target.ID == msg.text {
-			panel.providers[i].SignedIn = false
+	u := logoutUpdate{
+		providerID:    providerID,
+		isSlotRemoval: isSlotRemoval,
+		slotID:        slotID,
+		resp:          resp,
+	}
+	stillSignedIn, updated, found := applyLogoutToProviders(panel.providers, u)
+	stillSignedIn = logoutStillSignedIn(found, stillSignedIn, u)
+	m.emitLogoutNotice(providerID, isSlotRemoval && stillSignedIn)
+	m.syncLoginAfterLogout(panel, u, stillSignedIn, found, updated)
+}
+
+func logoutStillSignedIn(found, stillSignedIn bool, u logoutUpdate) bool {
+	if found {
+		return stillSignedIn
+	}
+	return u.isSlotRemoval && u.resp != nil && u.resp.SignedIn
+}
+
+func (m *model) applyLogoutError(panel *loginPanel, err error) {
+	if panel == nil {
+		m.errorf("Sign out failed: %v; run /login to retry", err)
+		return
+	}
+	panel.err = "Sign out failed: " + loginError(err)
+}
+
+func (m *model) emitLogoutNotice(providerID string, slotRemovedOnly bool) {
+	if slotRemovedOnly {
+		m.noticef("Removed slot from %s.", providerID)
+		return
+	}
+	m.noticef("Signed out of %s. Run /login to sign in again", providerID)
+}
+
+func (m *model) syncLoginAfterLogout(panel *loginPanel, u logoutUpdate, stillSignedIn, found bool, updated rpc.AuthDescriptor) {
+	if panel.phase != loginMethods || panel.provider.Target.ID != u.providerID {
+		return
+	}
+	if !stillSignedIn {
+		m.backToProviders()
+		return
+	}
+	if found {
+		panel.provider = updated
+	} else {
+		applyLogoutToDescriptor(&panel.provider, u)
+	}
+	panel.methods = loginMethodsFor(panel.provider)
+	panel.cursor = min(panel.cursor, max(0, len(panel.methods)-1))
+}
+
+func applyLogoutToProviders(providers []rpc.AuthDescriptor, u logoutUpdate) (bool, rpc.AuthDescriptor, bool) {
+	var (
+		stillSignedIn bool
+		updated       rpc.AuthDescriptor
+		found         bool
+	)
+	for i := range providers {
+		if providers[i].Target.ID != u.providerID {
+			continue
+		}
+		stillSignedIn = applyLogoutToDescriptor(&providers[i], u)
+		updated = providers[i]
+		found = true
+	}
+	return stillSignedIn, updated, found
+}
+
+func applyLogoutToDescriptor(d *rpc.AuthDescriptor, u logoutUpdate) bool {
+	if u.isSlotRemoval {
+		remaining := removeAuthSlot(d.Slots, u.slotID)
+		if (u.resp != nil && u.resp.SignedIn) || len(remaining) > 0 {
+			d.SignedIn = true
+			d.Group = rpc.AuthGroupSignedIn
+			d.Slots = remaining
+			return true
 		}
 	}
-	if panel.phase == loginMethods && panel.provider.Target.ID == msg.text {
-		m.backToProviders()
+	d.SignedIn = false
+	d.Group = rpc.AuthGroupProviders
+	d.Slots = nil
+	return false
+}
+
+func removeAuthSlot(slots []rpc.AuthSlotSummary, slotID string) []rpc.AuthSlotSummary {
+	out := make([]rpc.AuthSlotSummary, 0, len(slots))
+	for _, slot := range slots {
+		if cmp.Or(slot.ID, slot.Label) == slotID {
+			continue
+		}
+		out = append(out, slot)
 	}
+	return out
 }
 
 func (p *loginPanel) setProviders(response *rpc.AuthProvidersResponse) bool {
-	providers := make([]rpc.AuthDescriptor, 0, len(response.Targets))
-	for _, target := range response.Targets {
-		if target.Target.Kind == rpc.AuthKindProvider {
-			providers = append(providers, target)
+	grouped := make([]rpc.AuthDescriptor, 0, len(response.Targets))
+	for _, group := range []string{rpc.AuthGroupSignedIn, rpc.AuthGroupProviders, rpc.AuthGroupRunners} {
+		var section []rpc.AuthDescriptor
+		for _, target := range response.Targets {
+			if loginGroup(target) == group {
+				section = append(section, target)
+			}
 		}
+		slices.SortStableFunc(section, compareAuthOrder)
+		grouped = append(grouped, section...)
 	}
-	p.providers = providers
+	p.providers = grouped
 	p.cursor = 0
 	if p.want == "" {
 		return false
@@ -591,6 +866,19 @@ func (p *loginPanel) setProviders(response *rpc.AuthProvidersResponse) bool {
 	}
 	p.cursor = index
 	return true
+}
+
+func compareAuthOrder(a, b rpc.AuthDescriptor) int {
+	if a.Order > 0 && b.Order > 0 {
+		return cmp.Compare(a.Order, b.Order)
+	}
+	if a.Order > 0 {
+		return -1
+	}
+	if b.Order > 0 {
+		return 1
+	}
+	return 0
 }
 
 func (m *model) applyProviders(msg resultMsg) {

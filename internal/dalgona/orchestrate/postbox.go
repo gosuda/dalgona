@@ -31,6 +31,7 @@ type PostboxOptions struct {
 type PostboxEndpoint struct {
 	ThreadID  string
 	SessionID string
+	RunID     string
 	AgentID   string
 	State     string
 }
@@ -76,6 +77,7 @@ type Postbox struct {
 
 type mailKey struct {
 	session string
+	run     string
 	agent   string
 }
 
@@ -164,6 +166,25 @@ func (s *Postbox) Register(ctx context.Context, endpoint PostboxEndpoint) error 
 	return s.storeRegisterEndpoint(derived)
 }
 
+func (s *Postbox) Unregister(threadID string) {
+	if threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.byThread[threadID]
+	if !ok {
+		return
+	}
+	delete(s.byThread, threadID)
+	if existing.RunID != "" {
+		key := mailKey{session: existing.SessionID, run: existing.RunID, agent: existing.AgentID}
+		if s.byAddr[key] == threadID {
+			delete(s.byAddr, key)
+		}
+	}
+}
+
 func (s *Postbox) resolveRegisterEndpoint(ctx context.Context, endpoint PostboxEndpoint) (PostboxEndpoint, error) {
 	if endpoint.ThreadID == "" {
 		return PostboxEndpoint{}, fmt.Errorf("post: unknown endpoint %q", endpoint.ThreadID)
@@ -172,7 +193,7 @@ func (s *Postbox) resolveRegisterEndpoint(ctx context.Context, endpoint PostboxE
 	if err != nil {
 		return PostboxEndpoint{}, err
 	}
-	derived := deriveIdentity(s.host, endpoint.ThreadID, endpoint.AgentID, state)
+	derived := deriveIdentity(s.host, endpoint, state)
 	if derived.AgentID == "" {
 		return PostboxEndpoint{}, errors.New("post: endpoint identity conflict")
 	}
@@ -185,34 +206,60 @@ func (s *Postbox) resolveRegisterEndpoint(ctx context.Context, endpoint PostboxE
 }
 
 func (s *Postbox) storeRegisterEndpoint(derived PostboxEndpoint) error {
+	key := mailKey{session: derived.SessionID, run: derived.RunID, agent: derived.AgentID}
 	if existing, ok := s.byThread[derived.ThreadID]; ok {
-		if existing.SessionID != derived.SessionID || existing.AgentID != derived.AgentID {
-			return errors.New("post: endpoint identity conflict")
+		if err := checkRegisterUpgrade(existing, derived); err != nil {
+			return err
 		}
-		existing.State = derived.State
-		s.byThread[derived.ThreadID] = existing
-		return nil
+		if existing.RunID == derived.RunID && existing.AgentID == derived.AgentID {
+			existing.State = derived.State
+			s.byThread[derived.ThreadID] = existing
+			return nil
+		}
 	}
-	if owner, ok := s.byAddr[mailKey{session: derived.SessionID, agent: derived.AgentID}]; ok && owner != derived.ThreadID {
+	if owner, ok := s.byAddr[key]; ok && owner != derived.ThreadID {
 		return errors.New("post: endpoint identity conflict")
 	}
 	s.byThread[derived.ThreadID] = derived
-	s.byAddr[mailKey{session: derived.SessionID, agent: derived.AgentID}] = derived.ThreadID
+	if derived.RunID != "" {
+		s.byAddr[key] = derived.ThreadID
+	}
 	return nil
 }
 
-func deriveIdentity(host *agent.Host, threadID, agentID string, state event.State) PostboxEndpoint {
-	root := host.SessionRoot(threadID)
+func checkRegisterUpgrade(existing, derived PostboxEndpoint) error {
+	if existing.SessionID != derived.SessionID {
+		return errors.New("post: endpoint identity conflict")
+	}
+	if existing.RunID == "" && derived.RunID != "" {
+		return nil
+	}
+	if existing.RunID != derived.RunID || existing.AgentID != derived.AgentID {
+		return errors.New("post: endpoint identity conflict")
+	}
+	return nil
+}
+
+func deriveIdentity(host *agent.Host, endpoint PostboxEndpoint, state event.State) PostboxEndpoint {
+	root := host.SessionRoot(endpoint.ThreadID)
+	agentID := endpoint.AgentID
 	derived := "main"
 	if state.Parent != "" || state.Advisor != "" {
 		if agentID == "" {
-			agentID = threadID
+			agentID = endpoint.ThreadID
 		}
 		derived = agentID
 	} else if agentID != "" && agentID != "main" {
 		return PostboxEndpoint{}
 	}
-	return PostboxEndpoint{ThreadID: threadID, SessionID: root, AgentID: derived}
+	return PostboxEndpoint{ThreadID: endpoint.ThreadID, SessionID: root, RunID: endpoint.RunID, AgentID: derived}
+}
+
+func mailAgentID(threadID string, state event.State) string {
+	if state.Parent == "" && state.Advisor == "" {
+		return "main"
+	}
+	return threadID
 }
 
 func (s *Postbox) deriveState(threadID string) (string, error) {
@@ -271,13 +318,12 @@ func (s *Postbox) Transition(ctx context.Context, threadID, state string) error 
 	if err != nil {
 		return err
 	}
-	derived := deriveIdentity(s.host, threadID, "", record)
+	derived := deriveIdentity(s.host, PostboxEndpoint{ThreadID: threadID}, record)
 	if derived.AgentID == "" {
 		return errors.New("post: endpoint identity conflict")
 	}
 	derived.State = state
 	s.byThread[threadID] = derived
-	s.byAddr[mailKey{session: derived.SessionID, agent: derived.AgentID}] = threadID
 	return nil
 }
 
@@ -355,10 +401,7 @@ func (s *Postbox) Bind(ctx context.Context, threadID, turnID string) (*PostboxSe
 		}
 	}
 	root := s.host.SessionRoot(threadID)
-	from := event.MailAddress{SessionID: root, AgentID: "main"}
-	if state.Parent != "" {
-		from.AgentID = threadID
-	}
+	from := event.MailAddress{SessionID: root, AgentID: mailAgentID(threadID, state)}
 	return &PostboxSender{service: s, thread: thread, threadID: threadID, turnID: turnID, from: from}, nil
 }
 

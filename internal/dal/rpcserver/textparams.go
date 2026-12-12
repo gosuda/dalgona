@@ -41,6 +41,8 @@ var methodTexts = map[string]textExtractor{
 	"dalgona/daltoki/draft/edit": directTexts("title", "body"),
 	methodWorkspaceExec:          locatedTexts(textLocation{path: "text", policy: workspaceExecPolicy}),
 	rpc.MethodPresetSet:          directTexts("name"),
+	rpc.MethodRoleSet:            directTexts("model"),
+	rpc.MethodRecipeRun:          directTexts("target", "prompt", "cwd", "args"),
 	rpc.MethodSymbolSearch:       directTexts("cwd", "query"),
 	rpc.MethodBtwAsk:             directTexts("question"),
 	rpc.MethodHandoff:            directTexts("goal"),
@@ -70,6 +72,11 @@ func locatedTexts(locations ...textLocation) textExtractor {
 func (s *server) invoke(ctx context.Context, name string, call method, params jsontext.Value) (jsontext.Value, error) {
 	if err := checkText(name, methodTexts[name], params); err != nil {
 		return nil, err
+	}
+	if name == rpc.MethodScriptRun {
+		if err := s.checkScriptRunConfinement(params); err != nil {
+			return nil, err
+		}
 	}
 	return call(s, ctx, params)
 }

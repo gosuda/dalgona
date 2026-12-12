@@ -93,7 +93,7 @@ describe("Humane Harness Svelte 5 panels and views", () => {
 		await fireEvent.click(deepBtn);
 		await fireEvent.click(screen.getByRole("button", { name: "Apply preset" }));
 		await waitFor(() => {
-			expect(setPreset).toHaveBeenCalledWith("deep");
+			expect(setPreset).toHaveBeenCalledWith("deep", "thread");
 		});
 	});
 
@@ -256,7 +256,7 @@ describe("Humane Harness Svelte 5 panels and views", () => {
 		await tick();
 		expect(screen.getByText("1 waiting")).toBeTruthy();
 
-		await fireEvent.click(screen.getByRole("button", { name: "Topology" }));
+		await fireEvent.click(screen.getByRole("button", { name: /Agents/ }));
 		expect(onOpenTopology).toHaveBeenCalledTimes(1);
 	});
 

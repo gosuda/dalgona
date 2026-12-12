@@ -1,6 +1,7 @@
 package daltoki
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -415,6 +416,7 @@ func pullRequestEnvelopeTrigger(envelope Envelope) *trigger {
 type issueState struct {
 	closed   bool
 	labeler  string
+	author   string
 	labelled bool
 	title    string
 	body     string
@@ -455,8 +457,12 @@ func boundedText(text string, limit int) string {
 
 func (t *trigger) record(key string, current issueState) *jobRecord {
 	title, body, actor := t.title, t.body, t.actor
-	if t.kind == JobFix {
+	switch t.kind {
+	case JobTriage:
+	case JobFix:
 		title, body, actor = current.title, current.body, current.labeler
+	case JobTaste:
+		title, body = cmp.Or(current.title, t.title), cmp.Or(current.body, t.body)
 	}
 	return &jobRecord{
 		ID:         jobID(key),
@@ -545,10 +551,33 @@ func (s *Service) jobFor(ctx context.Context, key string, found *trigger) *jobRe
 	if !current.admits(found.kind) {
 		return nil
 	}
-	if found.kind == JobFix && !s.authorized(ctx, found.repo, current.labeler) {
+	if !s.jobAuthorized(ctx, found, current) {
 		return nil
 	}
 	return found.record(key, current)
+}
+
+func (s *Service) jobAuthorized(ctx context.Context, found *trigger, current issueState) bool {
+	switch found.kind {
+	case JobTriage:
+		return true
+	case JobFix:
+		return s.authorized(ctx, found.repo, current.labeler)
+	case JobTaste:
+		return s.tasteAuthorized(ctx, found, current)
+	default:
+		return false
+	}
+}
+
+func (s *Service) tasteAuthorized(ctx context.Context, found *trigger, current issueState) bool {
+	if !s.authorized(ctx, found.repo, found.actor) {
+		return false
+	}
+	if current.labelled || current.author == found.actor {
+		return true
+	}
+	return s.authorized(ctx, found.repo, current.author)
 }
 
 func (s *Service) currentIssue(ctx context.Context, found *trigger) (issueState, error) {
@@ -568,9 +597,11 @@ func (s *Service) currentPullRequest(ctx context.Context, found *trigger) (issue
 		return issueState{}, fmt.Errorf("daltoki: refetch pull request: %w", err)
 	}
 	return issueState{
-		closed: !ShouldAuditPullRequest(pr),
-		title:  pr.Title,
-		body:   pr.Body,
+		closed:   !ShouldAuditPullRequest(pr),
+		author:   pr.User.Login,
+		labelled: pr.HasLabel(daltokiLabel),
+		title:    pr.Title,
+		body:     pr.Body,
 	}, nil
 }
 
@@ -624,7 +655,7 @@ func (s *Service) labelledIssue(ctx context.Context, found *trigger, current iss
 func (s *Service) authorized(ctx context.Context, repo github.Repository, login string) bool {
 	permission, _, err := s.deps.Client.Permission(ctx, repo, login)
 	if err != nil {
-		s.deps.Logger.Warn("daltoki: label attribution failed, so no fix is authorized",
+		s.deps.Logger.Warn("daltoki: collaborator permission check failed, so no job is authorized",
 			"repository", repositoryName(repo), "login", login, "error", err)
 		return false
 	}

@@ -105,19 +105,27 @@ builtin = false
 
 The interactive settings MUST use the keys in the table below.
 
-| Key | Values | Default | Wire name |
-|---|---|---|---|
-| `verbosity` | `low`, `medium`, `high` | `medium` | `verbosity` |
-| `theme` | `auto`, `auto-soft`, `night`, `soft-night`, `day`, `soft-day` | `auto` | `theme` |
-| `icons` | `auto`, `unicode`, `nerd` | `auto` | `icons` |
-| `status_hide` | `effort`, `approval`, `sandbox`, `folder`, `queue`, `cost`, `context`, `mark` | `[]` | `statusHide` |
-| `notifications` | `true`, `false` | `true` | `notifications` |
-| `edit_review.enabled` | `true`, `false` | `false` | `editReview` |
+| Key | Values | Default | Wire name | Products |
+|---|---|---|---|---|
+| `approval` | `auto`, `yolo`, `ask` | `auto` | `approval` | `dal`, `dalgona` |
+| `sandbox` | `workspace-write`, `off` | `workspace-write` | `sandbox` | `dal`, `dalgona` |
+| `tool_mode` | `normal`, `eval-first`, `eval-only` | `eval-first` | `tool_mode` | `dal`, `dalgona` |
+| `edit_style` | `anchor`, `magic`, `hashline` | `anchor` | `edit_style` | `dal`, `dalgona` |
+| `shell_env` | `snapshot`, `inherit` | `snapshot` | `shell_env` | `dal`, `dalgona` |
+| `usage_reserve_pct` | `0`, `5`, `10`, `15`, `20`, `25`, `30`, `50` (`0` to `100` on write) | `10` | `usage_reserve_pct` | `dal`, `dalgona` |
+| `verbosity` | `low`, `medium`, `high` | `medium` | `verbosity` | `dal`, `dalgona` |
+| `theme` | `auto`, `auto-soft`, `night`, `soft-night`, `day`, `soft-day` | `auto` | `theme` | `dal`, `dalgona` |
+| `icons` | `auto`, `unicode`, `nerd` | `auto` | `icons` | `dal`, `dalgona` |
+| `status_hide` | `effort`, `approval`, `sandbox`, `folder`, `queue`, `cost`, `context`, `mark` | `[]` | `statusHide` | `dal`, `dalgona` |
+| `edit_review.enabled` | `true`, `false` | `false` | `editReview` | `dalgona` |
+| `memory.enabled` | `true`, `false` | `true` | `memory.enabled` | `dalgona` |
+| `lsp.enabled` | `true`, `false` | `false` | `lsp.enabled` | `dal`, `dalgona` |
+| `notifications` | `true`, `false` | `true` | `notifications` | `dal`, `dalgona` |
 
 The `auto` theme MUST follow the system and use `night` or `day`. The `auto-soft` theme MUST follow the system and use `soft-night` or `soft-day`. The `status_hide` key MUST NOT name `model`.
 
 `Host.WriteSettings` MUST apply each interactive setting to the running host at once. A rejected edit MUST leave the running settings and `settings.toml` unchanged. A saved `approval` or `sandbox` MUST NOT change a thread that is already running. Each thread keeps the values that its journal records.
-Live setting writes MUST apply the same product restrictions as file loading. `dal` MUST reject dalgona-only roots before persistence, including `edit_review.enabled`.
+Live setting writes MUST apply product restrictions before persistence. `dal` MUST reject dalgona-only roots and dalgona-only interactive settings, including `edit_review.enabled` and `memory.enabled`. File loading in `dal` still accepts `[memory]` for compatibility.
 
 When no layer sets `[approval_decider] threshold`, its value MUST be `0.9`.
 
@@ -196,6 +204,20 @@ remotes.<n>.token_file <path>: holds no token
 
 User-defined providers MAY use either `[providers.<id>]` tables or `[[providers]]` arrays of tables in a configuration file. Each `[[providers]]` entry MUST set a non-empty unique `id` and a valid `http` or `https` `base_url`. `wire` MAY be `chat-completions` (default), `openai-responses`, or `anthropic-messages`. `api_key_env` MAY name an environment variable matching `^[A-Za-z_][A-Za-z0-9_]*$`.
 
+Built-in Tier-2 providers MUST use their environment keys and `*_BASE_URL` overrides for regional routing instead of duplicate provider entries.
+
+| Provider | API key environment variables | Base URL override and default |
+|---|---|---|
+| `openrouter` | `OPENROUTER_API_KEY` | `OPENROUTER_BASE_URL` (`https://openrouter.ai/api/v1`) |
+| `deepseek` | `DEEPSEEK_API_KEY` | `DEEPSEEK_BASE_URL` (`https://api.deepseek.com`) |
+| `opencode-go` | `OPENCODE_API_KEY` | `OPENCODE_BASE_URL` (`https://opencode.ai/inference/go`) |
+| `commandcode` | `COMMAND_CODE_API_KEY`, `COMMANDCODE_API_KEY` | `COMMAND_CODE_BASE_URL` (`https://api.commandcode.ai/provider`) |
+| `minimax` | `MINIMAX_CODE_API_KEY`, `MINIMAX_API_KEY` | `MINIMAX_BASE_URL` (`https://api.minimax.io/anthropic`) |
+| `zai` | `ZAI_API_KEY` | `ZAI_BASE_URL` (`https://api.z.ai/api/anthropic/v1`) |
+| `qwen` | `ALIBABA_TOKEN_PLAN_API_KEY`, `BAILIAN_TOKEN_PLAN_API_KEY`, `DASHSCOPE_API_KEY` | `QWEN_BASE_URL` (inferred from key env when unset) |
+| `kimi` | `KIMI_API_KEY` | `KIMI_BASE_URL` (`https://api.kimi.ai/coding/v1`) and `KIMI_OAUTH_HOST` (`https://auth.kimi.ai`) |
+| `moonshot` | `MOONSHOT_API_KEY` | `MOONSHOT_BASE_URL` (`https://api.moonshot.ai/v1`) |
+
 Nested `[providers.models.<model>]` or `[providers.<id>.models.<model>]` tables MAY override model capabilities and prices for `<id>/<model>`. Duplicate ids, unknown keys, invalid wires, invalid URLs, invalid environment variable names, and invalid model fields MUST fail with the file and 1-based line.
 
 A `[models."<provider>/<model>"]` table sets values for one model. Its keys are `context_window`, `max_output`, `efforts`, `images`, `tool_choice`, `input_usd_per_mtok`, `output_usd_per_mtok`, `cache_read_usd_per_mtok`, and `cache_write_usd_per_mtok`. Each key MUST merge across layers on its own. An absent key MUST keep the earlier value. `context_window` and `max_output` MUST NOT be negative. Each entry in `efforts` MUST be `low`, `medium`, `high`, `xhigh`, or `max`.
@@ -208,7 +230,7 @@ Edit styles MUST be one of anchor, replace, hashline, hashline-light, hashline-e
 
 A custom keyword name MUST match `^[a-z][a-z0-9_-]{1,31}$`. A custom keyword MUST set exactly one of `notice` or `text`. A notice path MUST be relative to the product home and MUST name an existing regular file. A built-in keyword override MAY set only selected fields, including `enabled = false`.
 
-`WriteSettings` MUST update only `settings.toml`. It MUST apply all of its edits, or none. It MUST preserve `config.toml`. It MUST preserve the source order of existing `edit_style` rows. It MUST decode and validate the new document before replacing the file. Invalid keys and values MUST leave the prior file unchanged. It MUST write through a temporary file and rename it into place.
+`WriteSettings` MUST update only `settings.toml`. It MUST apply all of its edits, or none. It MUST preserve `config.toml`. It MUST preserve the source order of existing `edit_style` rows. When `settings.toml` holds an `[edit_style]` table, a string edit for `edit_style` MUST update `default` and keep existing model rows. It MUST decode and validate the new document before replacing the file. Invalid keys and values MUST leave the prior file unchanged. It MUST write through a temporary file and rename it into place.
 
 Workspace trust MUST persist as the top-level `mcp_trusted_workspaces` list of workspace paths in `settings.toml`. Only `WriteSettings` and `TrustWorkspace` write this key. An empty list means no workspace is trusted. Every entry MUST be a nonempty workspace path. `TrustWorkspace` MUST store the workspace it adds in canonical form (`filepath.Abs` plus `EvalSymlinks`, falling back to `Clean`). `dal` MUST reject the key as dalgona-only.
 
@@ -218,7 +240,7 @@ mcp_trusted_workspaces = ["/work/repo"]
 
 ## Presets, reserve, memory, and LSP
 
-Both products MUST provide three built-in three-role presets named `Balanced`, `Deep`, and `Light`. Each preset maps the `default`, `slow`, and `smol` roles against authenticated providers. The top-level `preset` key selects the active preset name. The `--preset` flag MUST override the file value. An unknown preset name MUST fail configuration loading.
+Both products MUST provide three built-in four-role presets named `Balanced`, `Deep`, and `Light`. Each preset maps the `default`, `slow`, `smol`, and `advisor` roles against authenticated providers. The top-level `preset` key selects the active preset name and MUST default to `""` when unset. The `--preset` flag MUST override the file value. An unknown preset name MUST fail configuration loading.
 
 Custom presets MAY be defined under `[presets.<name>]` tables. Each preset name MUST start with a letter and use 1 to 32 letters, digits, underscores, or hyphens.
 
@@ -227,11 +249,14 @@ Custom presets MAY be defined under `[presets.<name>]` tables. Each preset name 
 | `default` | `""` | Primary model id in `provider/model` form |
 | `slow` | `""` | Deep reasoning model id in `provider/model` form |
 | `smol` | `""` | Fast utility model id in `provider/model` form |
+| `advisor` | `""` | Advisor model id in `provider/model` form |
 | `effort` | `""` | Default reasoning effort level |
 | `fallbacks` | `[]` | Ordered fallback model ids in `provider/model` form |
-| `roles` | `{}` | Optional per-role `default`, `slow`, and `smol` overrides |
+| `roles` | `{}` | Optional per-role `default`, `slow`, `smol`, and `advisor` overrides |
 
 Each per-role entry inside `roles` MAY set `model`, `effort`, and `fallbacks`. Model ids MUST use `provider/model` form. Effort values MUST be `low`, `medium`, `high`, `xhigh`, or `max`.
+
+The top-level `[roles]` table MAY set global role overrides `smol`, `slow`, `advisor`, `smol_effort`, `slow_effort`, and `advisor_effort`. Role effort overrides MUST be empty or one of `default`, `low`, `medium`, `high`, `xhigh`, or `max`.
 
 The top-level `usage_reserve_pct` key sets the quota percentage reserved for interactive user turns over subagents. Its default MUST be `10`. Values outside `0` to `100` MUST fail configuration loading. A value of `0` disables the subagent reserve.
 
@@ -278,3 +303,5 @@ servers = { gopls = { command = "gopls", args = ["serve"], languages = ["go"] } 
 ```
 
 Command flags MUST accept `--preset`, `--gate`, and `--worktree`. The `export` subcommand MUST accept `--format markdown` (default) or `--format json` and one thread id. Local journal `export` MUST project the active path with the same replay semantics as `thread/read`, including tool calls, command outputs, file changes, and output spills.
+
+Interactive preset and role changes MUST separate `global` and `thread` scopes. `global` updates persist to `settings.toml`. `thread` updates append `thread.preset_set` or `thread.role_set` to the thread journal. `Reset` clears a thread override and marks it `Inherited` from the active global preset.

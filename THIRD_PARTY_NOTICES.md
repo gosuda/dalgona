@@ -31,7 +31,7 @@ SOFTWARE.
 ## oh-my-pi (MIT)
 
 `internal/dalgona/ratchet` adapts `packages/coding-agent/src/ratchet/ratchet.ts` from oh-my-pi (https://omp.sh), with changes. The license of oh-my-pi reads as follows.
-`internal/ratchet` adapts `packages/coding-agent/src/ratchet/ratchet.ts` from oh-my-pi (https://omp.sh), with changes. `internal/dal/auth/oauth` and `internal/dal/app` adapt oh-my-pi's Anthropic and Antigravity sign-in ports with changes: the OAuth registry rules in `packages/catalog/src/compat/rules/auth/{anthropic,google-antigravity}.kdl`, the grant flows in `packages/ai/src/registry/oauth/{anthropic,google-antigravity}.ts`, the Antigravity identity, project and model discovery in `packages/catalog/src/discovery/antigravity.ts` and `packages/ai/src/registry/oauth/google-antigravity.ts`, the request headers in `packages/ai/src/providers/{anthropic-headers,claude-code-fingerprint,google-gemini-cli}.ts` and `packages/catalog/src/wire/gemini-headers.ts`, and the response envelope handling in the Antigravity provider. The license of oh-my-pi reads as follows.
+`internal/ratchet` adapts `packages/coding-agent/src/ratchet/ratchet.ts` from oh-my-pi (https://omp.sh), with changes. `internal/dal/auth/oauth`, `internal/dal/app`, `internal/dal/model/compat`, `internal/dal/model/devin`, `internal/dal/model/musecode`, `internal/dal/model/cursor`, and `internal/dal/model/zai` adapt oh-my-pi's provider wire protocols, catalog compatibility rules, discovery, and OAuth flows with changes: the OAuth registry rules in `packages/catalog/src/compat/rules/auth/{anthropic,google-antigravity,devin,muse-code,xai-oauth,zai-coding-plan}.kdl`, the grant flows in `packages/ai/src/registry/oauth/{anthropic,google-antigravity,cursor,openrouter,kimi}.ts`, the Antigravity identity, project and model discovery in `packages/catalog/src/discovery/antigravity.ts` and `packages/ai/src/registry/oauth/google-antigravity.ts`, the request headers in `packages/ai/src/providers/{anthropic-headers,claude-code-fingerprint,google-gemini-cli}.ts` and `packages/catalog/src/wire/gemini-headers.ts`, and the response envelope handling in the Antigravity and Tier-2 providers. The license of oh-my-pi reads as follows.
 
 ```text
 MIT License
@@ -89,7 +89,7 @@ SOFTWARE.
 
 ## senpi (MIT)
 
-`internal/dal/auth/oauth` adapts the Anthropic sign-in method selection and pasted-authorization normalization from `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/{oauth-login,claude-cli-auth}.ts` and `packages/ai/src/providers/anthropic.ts` in senpi, with changes. The license of senpi reads as follows.
+`internal/dal/auth/oauth` and `internal/dal/model/cursor` adapt the Anthropic sign-in method selection, pasted-authorization normalization, and Cursor refresh and model-catalog handling from `packages/coding-agent/src/core/extensions/builtin/anthropic-subscription/{oauth-login,claude-cli-auth}.ts` and `packages/ai/src/providers/{anthropic,cursor}.ts` in senpi, with changes. The license of senpi reads as follows.
 
 ```text
 MIT License

@@ -43,6 +43,7 @@ type Dock struct {
 	search        historySearch
 	dragOver      bool
 	pendingQuotes []string
+	recipeCall    state.CallID
 	ui            dockWidgets
 }
 
@@ -140,6 +141,7 @@ func (d *Dock) render(gtx layout.Context, env frame) layout.Dimensions {
 	d.files.advance(gtx, d, env)
 	d.keywords.advance(gtx, d, env)
 	d.shell.advance(d, env)
+	d.settleRecipeRun(env)
 	d.claim()
 	if d.guard.armed(gtx.Now) {
 		gtx.Execute(op.InvalidateCmd{At: d.guard.until})
@@ -163,6 +165,7 @@ func (d *Dock) bind(env frame) {
 	d.keywords = keywordRequest{}
 	d.selectors.close()
 	d.search.close()
+	d.recipeCall = ""
 	d.load(env.view.Draft(key))
 }
 

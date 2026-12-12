@@ -439,3 +439,266 @@ func ConsumeGetUserJWTResponse(b []byte, m *GetUserJWTResponse) error {
 		}
 	})
 }
+
+type ModelFeatures struct {
+	SupportsImages            bool
+	SupportsToolCalls         bool
+	SupportsThinking          bool
+	SupportsParallelToolCalls bool
+}
+
+func AppendModelFeatures(dst []byte, m *ModelFeatures) []byte {
+	dst = connectwire.AppendBool(dst, 11, m.SupportsImages)
+	dst = connectwire.AppendBool(dst, 12, m.SupportsToolCalls)
+	dst = connectwire.AppendBool(dst, 15, m.SupportsThinking)
+	return connectwire.AppendBool(dst, 21, m.SupportsParallelToolCalls)
+}
+
+func ConsumeModelFeatures(b []byte, m *ModelFeatures) error {
+	return connectwire.ConsumeFields(b, "devin model features", func(f connectwire.Field) error {
+		switch f.Number {
+		case 11:
+			return connectwire.SetBool(f, "devin model features", &m.SupportsImages)
+		case 12:
+			return connectwire.SetBool(f, "devin model features", &m.SupportsToolCalls)
+		case 15:
+			return connectwire.SetBool(f, "devin model features", &m.SupportsThinking)
+		case 21:
+			return connectwire.SetBool(f, "devin model features", &m.SupportsParallelToolCalls)
+		default:
+			return nil
+		}
+	})
+}
+
+type ModelFamilyMetadataValue struct {
+	Order    int32
+	NameView []byte
+}
+
+func AppendModelFamilyMetadataValue(dst []byte, m *ModelFamilyMetadataValue) []byte {
+	dst = connectwire.AppendInt32(dst, 1, m.Order)
+	return connectwire.AppendRaw(dst, 2, m.NameView)
+}
+
+func ConsumeModelFamilyMetadataValue(b []byte, m *ModelFamilyMetadataValue) error {
+	return connectwire.ConsumeFields(b, "devin family value", func(f connectwire.Field) error {
+		switch f.Number {
+		case 1:
+			return connectwire.SetInt32(f, "devin family value", &m.Order)
+		case 2:
+			return connectwire.SetBytes(f, "devin family value", &m.NameView)
+		default:
+			return nil
+		}
+	})
+}
+
+type ModelFamilyMetadataEntry struct {
+	KeyView []byte
+	Value   *ModelFamilyMetadataValue
+}
+
+func AppendModelFamilyMetadataEntry(dst []byte, m *ModelFamilyMetadataEntry) []byte {
+	dst = connectwire.AppendRaw(dst, 1, m.KeyView)
+	return connectwire.AppendOptionalMessage(dst, 2, m.Value, AppendModelFamilyMetadataValue)
+}
+
+func ConsumeModelFamilyMetadataEntry(b []byte, m *ModelFamilyMetadataEntry) error {
+	return connectwire.ConsumeFields(b, "devin family entry", func(f connectwire.Field) error {
+		switch f.Number {
+		case 1:
+			return connectwire.SetBytes(f, "devin family entry", &m.KeyView)
+		case 2:
+			return connectwire.ConsumeNested(f, "devin family entry", &m.Value, ConsumeModelFamilyMetadataValue)
+		default:
+			return nil
+		}
+	})
+}
+
+type ModelFamilyMetadata struct {
+	LabelView            []byte
+	Entries              []ModelFamilyMetadataEntry
+	DefaultModelInFamily bool
+}
+
+func AppendModelFamilyMetadata(dst []byte, m *ModelFamilyMetadata) []byte {
+	dst = connectwire.AppendRaw(dst, 1, m.LabelView)
+	for i := range m.Entries {
+		dst = connectwire.AppendMessage(dst, 2, &m.Entries[i], AppendModelFamilyMetadataEntry)
+	}
+	return connectwire.AppendBool(dst, 3, m.DefaultModelInFamily)
+}
+
+func ConsumeModelFamilyMetadata(b []byte, m *ModelFamilyMetadata) error {
+	return connectwire.ConsumeFields(b, "devin family metadata", func(f connectwire.Field) error {
+		switch f.Number {
+		case 1:
+			return connectwire.SetBytes(f, "devin family metadata", &m.LabelView)
+		case 2:
+			return connectwire.ConsumeRepeated(f, "devin family metadata", &m.Entries, ConsumeModelFamilyMetadataEntry)
+		case 3:
+			return connectwire.SetBool(f, "devin family metadata", &m.DefaultModelInFamily)
+		default:
+			return nil
+		}
+	})
+}
+
+type DefaultOverrideModelConfig struct {
+	VersionIDView []byte
+	ModelUIDView  []byte
+}
+
+func AppendDefaultOverrideModelConfig(dst []byte, m *DefaultOverrideModelConfig) []byte {
+	dst = connectwire.AppendRaw(dst, 2, m.VersionIDView)
+	return connectwire.AppendRaw(dst, 3, m.ModelUIDView)
+}
+
+func ConsumeDefaultOverrideModelConfig(b []byte, m *DefaultOverrideModelConfig) error {
+	return connectwire.ConsumeFields(b, "devin default override", func(f connectwire.Field) error {
+		switch f.Number {
+		case 2:
+			return connectwire.SetBytes(f, "devin default override", &m.VersionIDView)
+		case 3:
+			return connectwire.SetBytes(f, "devin default override", &m.ModelUIDView)
+		default:
+			return nil
+		}
+	})
+}
+
+type GetUserStatusRequest struct {
+	Metadata *Metadata
+}
+
+func AppendGetUserStatusRequest(dst []byte, m *GetUserStatusRequest) []byte {
+	return connectwire.AppendOptionalMessage(dst, 1, m.Metadata, AppendMetadata)
+}
+
+func ConsumeGetUserStatusRequest(b []byte, m *GetUserStatusRequest) error {
+	return connectwire.ConsumeFields(b, "devin status request", func(f connectwire.Field) error {
+		if f.Number != 1 {
+			return nil
+		}
+		return connectwire.ConsumeNested(f, "devin status request", &m.Metadata, ConsumeMetadata)
+	})
+}
+
+type DevinPlanInfo struct {
+	OrgIDView              []byte
+	AccountDisplayNameView []byte
+}
+
+func AppendDevinPlanInfo(dst []byte, m *DevinPlanInfo) []byte {
+	dst = connectwire.AppendRaw(dst, 4, m.OrgIDView)
+	return connectwire.AppendRaw(dst, 8, m.AccountDisplayNameView)
+}
+
+func ConsumeDevinPlanInfo(b []byte, m *DevinPlanInfo) error {
+	return connectwire.ConsumeFields(b, "devin plan org", func(f connectwire.Field) error {
+		switch f.Number {
+		case 4:
+			return connectwire.SetBytes(f, "devin plan org", &m.OrgIDView)
+		case 8:
+			return connectwire.SetBytes(f, "devin plan org", &m.AccountDisplayNameView)
+		default:
+			return nil
+		}
+	})
+}
+
+type PlanInfo struct {
+	PlanNameView  []byte
+	DevinPlanInfo *DevinPlanInfo
+}
+
+func AppendPlanInfo(dst []byte, m *PlanInfo) []byte {
+	dst = connectwire.AppendRaw(dst, 2, m.PlanNameView)
+	return connectwire.AppendOptionalMessage(dst, 33, m.DevinPlanInfo, AppendDevinPlanInfo)
+}
+
+func ConsumePlanInfo(b []byte, m *PlanInfo) error {
+	return connectwire.ConsumeFields(b, "devin plan info", func(f connectwire.Field) error {
+		switch f.Number {
+		case 2:
+			return connectwire.SetBytes(f, "devin plan info", &m.PlanNameView)
+		case 33:
+			return connectwire.ConsumeNested(f, "devin plan info", &m.DevinPlanInfo, ConsumeDevinPlanInfo)
+		default:
+			return nil
+		}
+	})
+}
+
+type PlanStatus struct {
+	PlanInfo *PlanInfo
+}
+
+func AppendPlanStatus(dst []byte, m *PlanStatus) []byte {
+	return connectwire.AppendOptionalMessage(dst, 1, m.PlanInfo, AppendPlanInfo)
+}
+
+func ConsumePlanStatus(b []byte, m *PlanStatus) error {
+	return connectwire.ConsumeFields(b, "devin plan status", func(f connectwire.Field) error {
+		if f.Number != 1 {
+			return nil
+		}
+		return connectwire.ConsumeNested(f, "devin plan status", &m.PlanInfo, ConsumePlanInfo)
+	})
+}
+
+type UserStatus struct {
+	TeamIDView []byte
+	EmailView  []byte
+	PlanStatus *PlanStatus
+	UserIDView []byte
+}
+
+func AppendUserStatus(dst []byte, m *UserStatus) []byte {
+	dst = connectwire.AppendRaw(dst, 5, m.TeamIDView)
+	dst = connectwire.AppendRaw(dst, 7, m.EmailView)
+	dst = connectwire.AppendOptionalMessage(dst, 13, m.PlanStatus, AppendPlanStatus)
+	return connectwire.AppendRaw(dst, 36, m.UserIDView)
+}
+
+func ConsumeUserStatus(b []byte, m *UserStatus) error {
+	return connectwire.ConsumeFields(b, "devin user status", func(f connectwire.Field) error {
+		switch f.Number {
+		case 5:
+			return connectwire.SetBytes(f, "devin user status", &m.TeamIDView)
+		case 7:
+			return connectwire.SetBytes(f, "devin user status", &m.EmailView)
+		case 13:
+			return connectwire.ConsumeNested(f, "devin user status", &m.PlanStatus, ConsumePlanStatus)
+		case 36:
+			return connectwire.SetBytes(f, "devin user status", &m.UserIDView)
+		default:
+			return nil
+		}
+	})
+}
+
+type GetUserStatusResponse struct {
+	UserStatus *UserStatus
+	PlanInfo   *PlanInfo
+}
+
+func AppendGetUserStatusResponse(dst []byte, m *GetUserStatusResponse) []byte {
+	dst = connectwire.AppendOptionalMessage(dst, 1, m.UserStatus, AppendUserStatus)
+	return connectwire.AppendOptionalMessage(dst, 2, m.PlanInfo, AppendPlanInfo)
+}
+
+func ConsumeGetUserStatusResponse(b []byte, m *GetUserStatusResponse) error {
+	return connectwire.ConsumeFields(b, "devin status response", func(f connectwire.Field) error {
+		switch f.Number {
+		case 1:
+			return connectwire.ConsumeNested(f, "devin status response", &m.UserStatus, ConsumeUserStatus)
+		case 2:
+			return connectwire.ConsumeNested(f, "devin status response", &m.PlanInfo, ConsumePlanInfo)
+		default:
+			return nil
+		}
+	})
+}

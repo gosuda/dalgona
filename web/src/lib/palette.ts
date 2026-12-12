@@ -147,14 +147,20 @@ export const paletteCommands: readonly PaletteCommandSpec[] = [
 		const shortcut = command.panel === "keys" ? "?" : `/${command.name}`;
 		return {
 			id: `cmd:${command.name}`,
-			title: panelTitles[command.panel],
+			title: command.name === "run" ? "Run recipe" : panelTitles[command.panel],
 			summary: command.summary,
 			shortcut,
 			keywords: `/${command.name} ${command.name} ${command.summary}`,
 			action: { kind: "panel", panel: command.panel },
 			requiresConnected: connectionRequiredPanels.has(command.panel),
-			requiresThread: threadRequiredPanels.has(command.panel),
-			requiresIdle: panelsRefusedWhileRunning[command.panel] === true,
+			requiresThread:
+				command.name === "run"
+					? false
+					: threadRequiredPanels.has(command.panel),
+			requiresIdle:
+				command.name === "run"
+					? true
+					: panelsRefusedWhileRunning[command.panel] === true,
 		};
 	}),
 	{

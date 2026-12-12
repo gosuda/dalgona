@@ -31,7 +31,7 @@ func (t *Thread) Handoff(ctx context.Context, goal string) (HandoffResult, error
 	if len(maskedBrief) > event.MaxInlineBytes {
 		maskedBrief = truncate(maskedBrief, event.MaxInlineBytes)
 	}
-	active := pathSettings(t.created, v.records)
+	active := t.host.effectiveSettings(t.created, v.records, t.host.Config())
 	created := t.created
 	created.ID = t.host.newThreadID()
 	created.ForkOf = t.id

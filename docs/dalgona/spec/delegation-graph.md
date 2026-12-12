@@ -67,3 +67,9 @@ Needs define execution order. Writes define merge order. Overlapping write claim
 | Output outside schema | `graph: node "<id>" output does not match its schema` |
 
 Schema errors retain the shared schema exact strings.
+
+## Runtime limits and live topology
+
+`internal/dal/scripthost` MUST compile declarative graphs for built-in recipes (`boost`, `teamwork`, `swarm`) and workspace `.star` files. Child spawning MUST enforce `maxChildren = 4` with FIFO slot parking when all slots are busy. The `"post"` tool MUST stay exempt from child tool ceilings. `Postbox` delivery MUST stay scoped to threads in the same run.
+
+Live topology updates MUST emit flat `dalgona/topology/updated` payloads. Clients MUST render Wave-grouped `/agents` cards and an opt-in 4-palette D2 `Graph` tab.

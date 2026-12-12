@@ -98,7 +98,7 @@ func (s *serviceStore) StartNext(ctx context.Context, limits BudgetLimits) (Job,
 	defer s.mu.Unlock()
 	for _, id := range s.jobOrder {
 		job := s.jobs[id]
-		if job.State != JobQueued {
+		if job.State != JobQueued || (job.Kind == JobTaste && s.shutdown) {
 			continue
 		}
 		started, err := s.startJob(ctx, job, limits)

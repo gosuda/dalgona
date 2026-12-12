@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/gosuda/dalgona/dal/model"
 )
@@ -14,13 +15,16 @@ import (
 var errTerminalEvent = errors.New("openai: terminal response event")
 
 type responseState struct {
-	stream     *model.EventStream
-	freeform   map[string]bool
-	tools      map[int]*model.ToolCall
-	sawTool    bool
-	sawContent bool
-	done       bool
-	errorBody  []byte
+	stream         *model.EventStream
+	freeform       map[string]bool
+	tools          map[int]*model.ToolCall
+	text           strings.Builder
+	reasoning      strings.Builder
+	reasoningItems []jsontext.Value
+	sawTool        bool
+	sawContent     bool
+	done           bool
+	errorBody      []byte
 }
 
 type responseEvent struct {
@@ -43,6 +47,7 @@ type responseItem struct {
 	Name      string
 	Arguments string
 	Input     string
+	Raw       jsontext.Value
 }
 
 type responseDone struct {
@@ -95,11 +100,13 @@ func (s *responseState) dispatch(value responseEvent) error {
 	switch value.Type {
 	case "response.output_text.delta":
 		s.sawContent = true
+		s.text.WriteString(value.Delta)
 		s.stream.Emit(model.TextDelta{Text: value.Delta})
 	case "response.refusal.delta", "response.refusal.done":
 		return errors.New("openai: refusal")
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 		s.sawContent = true
+		s.reasoning.WriteString(value.Delta)
 		s.stream.Emit(model.ReasoningDelta{Text: value.Delta})
 	case "response.completed", "response.done", "response.incomplete":
 		return s.complete(value)
@@ -160,6 +167,10 @@ func (s *responseState) tool(index int) *model.ToolCall {
 }
 
 func (s *responseState) finishTool(index int, item responseItem) error {
+	if item.Type == "reasoning" {
+		s.recordReasoning(item.Raw)
+		return nil
+	}
 	if item.Type != "function_call" && item.Type != "custom_tool_call" {
 		return nil
 	}
@@ -176,10 +187,24 @@ func (s *responseState) finishTool(index int, item responseItem) error {
 	if err := s.normalizeFunctionTool(tool); err != nil {
 		return err
 	}
+	if len(s.reasoningItems) > 0 {
+		tool.Signature = encodeReasoningSignature(s.reasoningItems)
+	}
 	s.sawTool = true
 	s.stream.Emit(*tool)
 	delete(s.tools, index)
 	return nil
+}
+
+func (s *responseState) recordReasoning(raw jsontext.Value) {
+	if len(raw) == 0 {
+		return
+	}
+	cloned := jsontext.Value(bytes.Clone(raw))
+	if cloned.Compact() != nil || !cloned.IsValid() {
+		return
+	}
+	s.reasoningItems = append(s.reasoningItems, cloned)
 }
 
 func (s *responseState) normalizeFunctionTool(tool *model.ToolCall) error {
@@ -268,6 +293,9 @@ func (s *responseState) finish() error {
 	if len(s.tools) != 0 {
 		return errors.New("openai: stream completed with an unfinished tool call")
 	}
+	if !s.sawTool && len(s.reasoningItems) > 0 {
+		defaultReasoningCache.put(s.text.String(), s.reasoning.String(), encodeReasoningSignature(s.reasoningItems))
+	}
 	return nil
 }
 
@@ -313,7 +341,12 @@ func readResponseNestedField(decoder *jsontext.Decoder, key string, value *respo
 	case "output_index":
 		value.OutputIndex, err = model.ReadInt(decoder)
 	case "item":
-		err = readResponseItem(decoder, &value.Item)
+		raw, readErr := model.ReadValue(decoder)
+		if readErr != nil {
+			return readErr
+		}
+		value.Item.Raw = raw
+		return readResponseItem(jsontext.NewDecoder(bytes.NewReader(raw)), &value.Item)
 	case "response":
 		err = readResponseDone(decoder, &value.Response)
 	case "error":

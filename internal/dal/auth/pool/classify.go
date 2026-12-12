@@ -115,7 +115,7 @@ func IsDefinitiveRefreshError(err error) bool {
 	if containsAny(text, expiredMarkers[:]) || containsAny(text, revokedBearerMarkers[:]) {
 		return true
 	}
-	return strings.Contains(text, "invalid_token") || strings.Contains(text, "refresh token expired") || strings.Contains(text, "http 401")
+	return strings.Contains(text, "invalid_token") || strings.Contains(text, "refresh token expired") || strings.Contains(text, "has no refresh token") || strings.Contains(text, "http 401")
 }
 
 func combinedFailureText(body []byte, err error) string {

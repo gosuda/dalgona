@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"runtime"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -16,18 +17,21 @@ import (
 )
 
 const (
-	defaultClientName    = "dalgona"
-	defaultClientType    = "dalgona"
-	defaultClientVersion = "0.0.0-dev"
-	sessionPrefix        = "devin-session-token$"
-	connectUserAgent     = "dalgona/0.0.0-dev"
-	requestCascade       = 5
-	plannerDefault       = 1
-	cacheEphemeral       = 1
-	sourceUser           = 1
-	sourceAssistant      = 2
-	sourceTool           = 4
-	toolCallIDMax        = 40
+	defaultClientName      = "devin-cli"
+	defaultClientType      = "chisel"
+	defaultClientVersion   = "3000.12.57"
+	discoveryClientName    = "chisel"
+	discoveryClientVersion = "0.0.0-dev"
+	sessionPrefix          = "devin-session-token$"
+	legacyKeyPrefix        = "sk-ws-"
+	connectUserAgent       = "connect-go/1.18.1 (go1.26.3)"
+	requestCascade         = 5
+	plannerDefault         = 1
+	cacheEphemeral         = 1
+	sourceUser             = 1
+	sourceAssistant        = 2
+	sourceTool             = 4
+	toolCallIDMax          = 40
 )
 
 var discoveryDisplays = []int32{3, 4, 6, 7, 8}
@@ -41,14 +45,19 @@ type clientInfo struct {
 type credentials struct {
 	wireKey string
 	jwt     string
+	baseURL string
 }
 
 type chatInput struct {
 	credentials
-	client    clientInfo
-	cascade   string
-	execution string
-	maxTokens int
+	client           clientInfo
+	cascade          string
+	execution        string
+	chatModelUID     string
+	assignmentJWT    string
+	supportsParallel bool
+	maxTokens        int
+	sigCache         *signatureCache
 }
 
 func devinOS(goos string) string {
@@ -60,11 +69,28 @@ func devinOS(goos string) string {
 	}
 }
 
-func sessionToken(key string) string {
-	if len(key) >= len(sessionPrefix) && key[:len(sessionPrefix)] == sessionPrefix {
-		return key
+func encodeCredential(key string) string {
+	trimmed := strings.TrimSpace(key)
+	if trimmed == "" || strings.HasPrefix(trimmed, sessionPrefix) || strings.HasPrefix(trimmed, legacyKeyPrefix) {
+		return trimmed
 	}
-	return sessionPrefix + key
+	if isBareJWT(trimmed) {
+		return sessionPrefix + trimmed
+	}
+	return trimmed
+}
+
+func isBareJWT(token string) bool {
+	first := strings.IndexByte(token, '.')
+	if first <= 0 {
+		return false
+	}
+	rest := token[first+1:]
+	second := strings.IndexByte(rest, '.')
+	if second <= 0 || second == len(rest)-1 {
+		return false
+	}
+	return strings.IndexByte(rest[second+1:], '.') < 0
 }
 
 func metadata(info clientInfo, wireKey, jwt string) *wire.Metadata {
@@ -81,71 +107,120 @@ func metadata(info clientInfo, wireKey, jwt string) *wire.Metadata {
 	}
 }
 
-func discoveryMetadata(info clientInfo, key string) *wire.Metadata {
+func discoveryMetadata(key string) *wire.Metadata {
 	return &wire.Metadata{
-		IdeNameView:            []byte(info.name),
-		IdeVersionView:         []byte(info.version),
-		ExtensionNameView:      []byte(info.kind),
-		ExtensionVersionView:   []byte(info.version),
-		APIKeyView:             []byte(sessionToken(key)),
+		IdeNameView:            []byte(discoveryClientName),
+		IdeVersionView:         []byte(discoveryClientVersion),
+		ExtensionNameView:      []byte(discoveryClientName),
+		ExtensionVersionView:   []byte(discoveryClientVersion),
+		APIKeyView:             []byte(encodeCredential(key)),
 		LocaleView:             []byte("en"),
 		OSView:                 []byte(devinOS(runtime.GOOS)),
 		SupportedModelDisplays: discoveryDisplays,
 	}
 }
 
-func encodeChat(req model.Request, input chatInput) ([]byte, error) {
-	prompts, err := buildPrompts(req, input.cascade)
+func encodeChat(req model.Request, input chatInput) ([]byte, int, error) {
+	prompts, err := buildPrompts(req, input.cascade, input.sigCache)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	tools, err := toolDefinitions(req.Tools)
+	googleSchema := isGeminiModel(req.Model, input.chatModelUID)
+	tools, err := toolDefinitions(req.Tools, googleSchema)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	message := wire.GetChatMessageRequest{
-		Metadata:           metadata(input.client, input.wireKey, input.jwt),
-		PromptView:         []byte(req.System),
-		Prompts:            prompts,
-		RequestType:        requestCascade,
-		Configuration:      completionConfiguration(input.maxTokens),
-		Tools:              tools,
-		DisableToolCalls:   true,
-		ToolChoice:         &wire.ChatToolChoice{ChoiceNumber: 1, ChoiceView: []byte("auto")},
-		SystemPromptCache:  &wire.PromptCacheOptions{Type: cacheEphemeral},
-		ConversationIDView: []byte(input.cascade),
-		PlannerMode:        plannerDefault,
-		ChatModelUIDView:   []byte(req.Model),
-		ExecutionIDView:    []byte(input.execution),
+		Metadata:                 metadata(input.client, input.wireKey, input.jwt),
+		PromptView:               []byte(req.System),
+		Prompts:                  prompts,
+		RequestType:              requestCascade,
+		Configuration:            completionConfiguration(input.maxTokens),
+		Tools:                    tools,
+		DisableParallelToolCalls: !input.supportsParallel,
+		ToolChoice:               &wire.ChatToolChoice{ChoiceNumber: 1, ChoiceView: []byte("auto")},
+		SystemPromptCache:        &wire.PromptCacheOptions{Type: cacheEphemeral},
+		ConversationIDView:       []byte(input.cascade),
+		PlannerMode:              plannerDefault,
+		ChatModelUIDView:         []byte(input.chatModelUID),
+		ExecutionIDView:          []byte(input.execution),
+		ModelAssignmentJWTView:   []byte(input.assignmentJWT),
 	}
-	return wire.AppendGetChatMessageRequest(nil, &message), nil
+	historyBytes := shrinkableHistorySize(req.Messages, prompts)
+	return wire.AppendGetChatMessageRequest(nil, &message), historyBytes, nil
+}
+
+func shrinkableHistorySize(messages []model.Message, prompts []wire.ChatMessagePrompt) int {
+	tail := activeTailPromptCount(messages, prompts)
+	shrinkable := prompts
+	if tail > 0 && tail <= len(prompts) {
+		shrinkable = prompts[:len(prompts)-tail]
+	}
+	if len(shrinkable) == 0 {
+		return 0
+	}
+	return len(wire.AppendGetChatMessageRequest(nil, &wire.GetChatMessageRequest{Prompts: shrinkable}))
+}
+
+func activeTailPromptCount(messages []model.Message, prompts []wire.ChatMessagePrompt) int {
+	if len(messages) == 0 || len(prompts) == 0 {
+		return 0
+	}
+	last := messages[len(messages)-1]
+	if !isUserLikePromptMessage(last) {
+		return 0
+	}
+	count := 1
+	if last.Role == "developer" {
+		for i := len(messages) - 2; i >= 0; i-- {
+			if !isUserLikePromptMessage(messages[i]) {
+				break
+			}
+			count++
+		}
+	}
+	return count
+}
+
+func isUserLikePromptMessage(msg model.Message) bool {
+	if msg.Role != "user" && msg.Role != "developer" {
+		return false
+	}
+	return msg.Text != "" || len(msg.ToolResults) == 0
+}
+
+func buildRouterPrompt(messages []model.Message) *wire.ChatMessagePrompt {
+	for i := len(messages) - 1; i >= 0; i-- {
+		msg := messages[i]
+		if !isUserLikePromptMessage(msg) {
+			continue
+		}
+		return &wire.ChatMessagePrompt{
+			Source:     sourceUser,
+			PromptView: []byte(msg.Text),
+			Images:     devinImages(msg.Images),
+		}
+	}
+	return nil
 }
 
 func completionConfiguration(maxTokens int) *wire.CompletionConfiguration {
 	return &wire.CompletionConfiguration{
-		NumCompletions:      1,
-		MaxTokens:           uint64(max(maxTokens, 1)),
-		MaxNewlines:         400,
-		Temperature:         1,
-		FirstTemperature:    1,
-		TopK:                40,
-		TopP:                float64(float32(0.95)),
-		FimEOTProbThreshold: 1,
+		NumCompletions: 1,
+		MaxTokens:      uint64(max(maxTokens, 1)),
+		MaxNewlines:    400,
+		Temperature:    1,
+		TopK:           40,
+		TopP:           float64(float32(0.95)),
 	}
 }
 
-func toolDefinitions(tools []model.Tool) ([]wire.ChatToolDefinition, error) {
+func toolDefinitions(tools []model.Tool, normalizeGoogle bool) ([]wire.ChatToolDefinition, error) {
 	definitions := make([]wire.ChatToolDefinition, len(tools))
 	for index, tool := range tools {
-		schema := []byte(tool.JSONSchema())
-		if tool.Freeform {
-			var buffer bytes.Buffer
-			encoder := model.NewJSONEncoder(&buffer)
-			encoder.FreeformSchema()
-			if err := encoder.Err(); err != nil {
-				return nil, fmt.Errorf("devin: encode freeform schema: %w", err)
-			}
-			schema = buffer.Bytes()
+		schema, err := toolSchemaBytes(tool, normalizeGoogle)
+		if err != nil {
+			return nil, err
 		}
 		definitions[index] = wire.ChatToolDefinition{
 			NameView:        []byte(tool.Name),
@@ -156,14 +231,39 @@ func toolDefinitions(tools []model.Tool) ([]wire.ChatToolDefinition, error) {
 	return definitions, nil
 }
 
-type promptBuilder struct {
-	cascade string
-	ids     callIDs
-	prompts []wire.ChatMessagePrompt
+func toolSchemaBytes(tool model.Tool, normalizeGoogle bool) ([]byte, error) {
+	schema := []byte(tool.JSONSchema())
+	if tool.Freeform {
+		var buffer bytes.Buffer
+		encoder := model.NewJSONEncoder(&buffer)
+		encoder.FreeformSchema()
+		if err := encoder.Err(); err != nil {
+			return nil, fmt.Errorf("devin: encode freeform schema: %w", err)
+		}
+		schema = buffer.Bytes()
+	}
+	if !normalizeGoogle {
+		return schema, nil
+	}
+	return normalizeSchemaForGoogle(schema)
 }
 
-func buildPrompts(req model.Request, cascade string) ([]wire.ChatMessagePrompt, error) {
-	builder := promptBuilder{cascade: cascade, ids: newCallIDs(), prompts: make([]wire.ChatMessagePrompt, 0, len(req.Messages)+2)}
+type promptBuilder struct {
+	modelID  string
+	cascade  string
+	sigCache *signatureCache
+	ids      callIDs
+	prompts  []wire.ChatMessagePrompt
+}
+
+func buildPrompts(req model.Request, cascade string, sigCache *signatureCache) ([]wire.ChatMessagePrompt, error) {
+	builder := promptBuilder{
+		modelID:  req.Model,
+		cascade:  cascade,
+		sigCache: sigCache,
+		ids:      newCallIDs(),
+		prompts:  make([]wire.ChatMessagePrompt, 0, len(req.Messages)+2),
+	}
 	for _, message := range req.Messages {
 		for _, call := range message.ToolCalls {
 			builder.ids.assign(call.ID)
@@ -206,31 +306,70 @@ func (b *promptBuilder) add(index int, message model.Message) error {
 }
 
 func (b *promptBuilder) addAssistant(index int, message model.Message) error {
-	text := message.Text
-	if message.Reasoning != "" {
-		text = message.Reasoning + "\n" + text
+	signed, hasSig := b.messageSignature(message)
+	calls, err := b.assistantToolCalls(message.ToolCalls)
+	if err != nil {
+		return err
 	}
-	calls := make([]wire.ChatToolCall, 0, len(message.ToolCalls))
+	promptText, thinkingText := assistantContentText(message, hasSig)
+	if promptText == "" && thinkingText == "" && !hasSig && len(calls) == 0 {
+		return nil
+	}
+	b.prompts = append(b.prompts, wire.ChatMessagePrompt{
+		MessageIDView:         []byte(messageID(b.cascade, index, "assistant")),
+		Source:                sourceAssistant,
+		PromptView:            []byte(promptText),
+		ThinkingView:          []byte(thinkingText),
+		SignatureView:         []byte(signed.Signature),
+		SignatureTypeView:     []byte(signed.Type),
+		SignatureModelUIDView: []byte(signed.ModelUID),
+		ToolCalls:             calls,
+	})
+	return nil
+}
+
+func (b *promptBuilder) messageSignature(message model.Message) (thoughtSignature, bool) {
 	for _, call := range message.ToolCalls {
+		if sig, ok := decodeThoughtSignature(call.Signature); ok {
+			return sig, true
+		}
+	}
+	if b.sigCache != nil {
+		if raw := b.sigCache.get(b.modelID, message.Reasoning, message.Text); raw != "" {
+			return decodeThoughtSignature(raw)
+		}
+	}
+	return thoughtSignature{}, false
+}
+
+func (b *promptBuilder) assistantToolCalls(toolCalls []model.ToolCall) ([]wire.ChatToolCall, error) {
+	calls := make([]wire.ChatToolCall, 0, len(toolCalls))
+	for _, call := range toolCalls {
 		if call.ID == "" || call.Name == "" {
 			continue
 		}
 		args, err := callArguments(call)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		calls = append(calls, wire.ChatToolCall{IDView: []byte(b.ids.resolve(call.ID)), NameView: []byte(call.Name), ArgumentsView: args})
+		calls = append(calls, wire.ChatToolCall{
+			IDView:        []byte(b.ids.resolve(call.ID)),
+			NameView:      []byte(call.Name),
+			ArgumentsView: args,
+		})
 	}
-	if text == "" && len(calls) == 0 {
-		return nil
+	return calls, nil
+}
+
+func assistantContentText(message model.Message, hasSig bool) (string, string) {
+	if hasSig {
+		return message.Text, message.Reasoning
 	}
-	b.prompts = append(b.prompts, wire.ChatMessagePrompt{
-		MessageIDView: []byte(messageID(b.cascade, index, "assistant")),
-		Source:        sourceAssistant,
-		PromptView:    []byte(text),
-		ToolCalls:     calls,
-	})
-	return nil
+	text := message.Text
+	if message.Reasoning != "" {
+		text = message.Reasoning + "\n" + text
+	}
+	return text, ""
 }
 
 func callArguments(call model.ToolCall) ([]byte, error) {

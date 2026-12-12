@@ -45,25 +45,26 @@ func ConsumeChatToolCall(b []byte, m *ChatToolCall) error {
 }
 
 type ChatMessagePrompt struct {
-	MessageIDView        []byte
-	Source               int32
-	PromptView           []byte
-	NumTokens            uint32
-	SafeForCodeTelemetry bool
-	ToolCalls            []ChatToolCall
-	ToolCallIDView       []byte
-	PromptCacheOptions   *PromptCacheOptions
-	ToolResultIsError    bool
-	Images               []ImageData
-	ThinkingView         []byte
-	SignatureView        []byte
-	ThinkingRedacted     bool
-	Annotations          [][]byte
-	OutputIDView         []byte
-	ThinkingIDView       []byte
-	GeminiSignatureView  []byte
-	SignatureTypeView    []byte
-	PhaseView            []byte
+	MessageIDView         []byte
+	Source                int32
+	PromptView            []byte
+	NumTokens             uint32
+	SafeForCodeTelemetry  bool
+	ToolCalls             []ChatToolCall
+	ToolCallIDView        []byte
+	PromptCacheOptions    *PromptCacheOptions
+	ToolResultIsError     bool
+	Images                []ImageData
+	ThinkingView          []byte
+	SignatureView         []byte
+	ThinkingRedacted      bool
+	Annotations           [][]byte
+	OutputIDView          []byte
+	ThinkingIDView        []byte
+	GeminiSignatureView   []byte
+	SignatureTypeView     []byte
+	PhaseView             []byte
+	SignatureModelUIDView []byte
 }
 
 func AppendChatMessagePrompt(dst []byte, m *ChatMessagePrompt) []byte {
@@ -91,7 +92,8 @@ func AppendChatMessagePrompt(dst []byte, m *ChatMessagePrompt) []byte {
 	dst = connectwire.AppendRaw(dst, 16, m.ThinkingIDView)
 	dst = connectwire.AppendRaw(dst, 17, m.GeminiSignatureView)
 	dst = connectwire.AppendRaw(dst, 18, m.SignatureTypeView)
-	return connectwire.AppendRaw(dst, 19, m.PhaseView)
+	dst = connectwire.AppendRaw(dst, 19, m.PhaseView)
+	return connectwire.AppendRaw(dst, 22, m.SignatureModelUIDView)
 }
 
 func ConsumeChatMessagePrompt(b []byte, m *ChatMessagePrompt) error {
@@ -174,6 +176,8 @@ func consumeChatMessageSignatures(f connectwire.Field, m *ChatMessagePrompt) err
 		return connectwire.SetBytes(f, "devin chat prompt", &m.SignatureTypeView)
 	case 19:
 		return connectwire.SetBytes(f, "devin chat prompt", &m.PhaseView)
+	case 22:
+		return connectwire.SetBytes(f, "devin chat prompt", &m.SignatureModelUIDView)
 	default:
 		return nil
 	}
@@ -275,30 +279,30 @@ func ConsumeChatToolChoice(b []byte, m *ChatToolChoice) error {
 }
 
 type GetChatMessageRequest struct {
-	Metadata                *Metadata
-	PromptView              []byte
-	Prompts                 []ChatMessagePrompt
-	UseInternalChatModel    bool
-	InternalChatModel       int32
-	RequestType             int32
-	Configuration           *CompletionConfiguration
-	ExperimentConfigView    []byte
-	Tools                   []ChatToolDefinition
-	DisableToolCalls        bool
-	ToolChoice              *ChatToolChoice
-	SystemPromptCache       *PromptCacheOptions
-	ChatModelNameView       []byte
-	TrajectoryReferenceView []byte
-	ConversationIDView      []byte
-	PromptIDView            []byte
-	ProviderSource          int32
-	Language                int32
-	PlannerMode             int32
-	ChatModelUIDView        []byte
-	ExecutionIDView         []byte
-	ArenaConvergeCount      *int32
-	ArenaAssignmentJWTView  []byte
-	ModelAssignmentJWTView  []byte
+	Metadata                 *Metadata
+	PromptView               []byte
+	Prompts                  []ChatMessagePrompt
+	UseInternalChatModel     bool
+	InternalChatModel        int32
+	RequestType              int32
+	Configuration            *CompletionConfiguration
+	ExperimentConfigView     []byte
+	Tools                    []ChatToolDefinition
+	DisableParallelToolCalls bool
+	ToolChoice               *ChatToolChoice
+	SystemPromptCache        *PromptCacheOptions
+	ChatModelNameView        []byte
+	TrajectoryReferenceView  []byte
+	ConversationIDView       []byte
+	PromptIDView             []byte
+	ProviderSource           int32
+	Language                 int32
+	PlannerMode              int32
+	ChatModelUIDView         []byte
+	ExecutionIDView          []byte
+	ArenaConvergeCount       *int32
+	ArenaAssignmentJWTView   []byte
+	ModelAssignmentJWTView   []byte
 }
 
 func AppendGetChatMessageRequest(dst []byte, m *GetChatMessageRequest) []byte {
@@ -315,7 +319,7 @@ func AppendGetChatMessageRequest(dst []byte, m *GetChatMessageRequest) []byte {
 	for i := range m.Tools {
 		dst = connectwire.AppendMessage(dst, 10, &m.Tools[i], AppendChatToolDefinition)
 	}
-	dst = connectwire.AppendBool(dst, 11, m.DisableToolCalls)
+	dst = connectwire.AppendBool(dst, 11, m.DisableParallelToolCalls)
 	dst = connectwire.AppendOptionalMessage(dst, 12, m.ToolChoice, AppendChatToolChoice)
 	dst = connectwire.AppendOptionalMessage(dst, 13, m.SystemPromptCache, AppendPromptCacheOptions)
 	dst = connectwire.AppendRaw(dst, 14, m.ChatModelNameView)
@@ -379,7 +383,7 @@ func consumeChatRequestConfig(f connectwire.Field, m *GetChatMessageRequest) err
 	case 10:
 		return connectwire.ConsumeRepeated(f, "devin chat request", &m.Tools, ConsumeChatToolDefinition)
 	case 11:
-		return connectwire.SetBool(f, "devin chat request", &m.DisableToolCalls)
+		return connectwire.SetBool(f, "devin chat request", &m.DisableParallelToolCalls)
 	case 12:
 		return connectwire.ConsumeNested(f, "devin chat request", &m.ToolChoice, ConsumeChatToolChoice)
 	case 13:
@@ -701,4 +705,79 @@ func consumeChatResponseQuota(f connectwire.Field, m *GetChatMessageResponse) er
 	default:
 		return nil
 	}
+}
+
+type AssignModelRequest struct {
+	Metadata           *Metadata
+	ModelRouterUIDView []byte
+	CascadeIDView      []byte
+	ChatMessagePrompt  *ChatMessagePrompt
+}
+
+func AppendAssignModelRequest(dst []byte, m *AssignModelRequest) []byte {
+	dst = connectwire.AppendOptionalMessage(dst, 1, m.Metadata, AppendMetadata)
+	dst = connectwire.AppendRaw(dst, 2, m.ModelRouterUIDView)
+	dst = connectwire.AppendRaw(dst, 3, m.CascadeIDView)
+	return connectwire.AppendOptionalMessage(dst, 5, m.ChatMessagePrompt, AppendChatMessagePrompt)
+}
+
+func ConsumeAssignModelRequest(b []byte, m *AssignModelRequest) error {
+	return connectwire.ConsumeFields(b, "devin assign request", func(f connectwire.Field) error {
+		switch f.Number {
+		case 1:
+			return connectwire.ConsumeNested(f, "devin assign request", &m.Metadata, ConsumeMetadata)
+		case 2:
+			return connectwire.SetBytes(f, "devin assign request", &m.ModelRouterUIDView)
+		case 3:
+			return connectwire.SetBytes(f, "devin assign request", &m.CascadeIDView)
+		case 5:
+			return connectwire.ConsumeNested(f, "devin assign request", &m.ChatMessagePrompt, ConsumeChatMessagePrompt)
+		default:
+			return nil
+		}
+	})
+}
+
+type ModelAssignment struct {
+	AssignmentJWTView []byte
+	ModelUIDView      []byte
+	HarnessUIDs       [][]byte
+}
+
+func AppendModelAssignment(dst []byte, m *ModelAssignment) []byte {
+	dst = connectwire.AppendRaw(dst, 1, m.AssignmentJWTView)
+	dst = connectwire.AppendRaw(dst, 2, m.ModelUIDView)
+	return connectwire.AppendRepeatedBytes(dst, 3, m.HarnessUIDs)
+}
+
+func ConsumeModelAssignment(b []byte, m *ModelAssignment) error {
+	return connectwire.ConsumeFields(b, "devin model assignment", func(f connectwire.Field) error {
+		switch f.Number {
+		case 1:
+			return connectwire.SetBytes(f, "devin model assignment", &m.AssignmentJWTView)
+		case 2:
+			return connectwire.SetBytes(f, "devin model assignment", &m.ModelUIDView)
+		case 3:
+			return connectwire.AppendBytesField(f, "devin model assignment", &m.HarnessUIDs)
+		default:
+			return nil
+		}
+	})
+}
+
+type AssignModelResponse struct {
+	Assignment *ModelAssignment
+}
+
+func AppendAssignModelResponse(dst []byte, m *AssignModelResponse) []byte {
+	return connectwire.AppendOptionalMessage(dst, 1, m.Assignment, AppendModelAssignment)
+}
+
+func ConsumeAssignModelResponse(b []byte, m *AssignModelResponse) error {
+	return connectwire.ConsumeFields(b, "devin assign response", func(f connectwire.Field) error {
+		if f.Number != 1 {
+			return nil
+		}
+		return connectwire.ConsumeNested(f, "devin assign response", &m.Assignment, ConsumeModelAssignment)
+	})
 }

@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/recipe/run params",
+  "type": "object",
+  "required": [
+    "target"
+  ],
+  "properties": {
+    "threadId": {
+      "type": "string"
+    },
+    "target": {
+      "type": "string",
+      "minLength": 1
+    },
+    "prompt": {
+      "type": "string"
+    },
+    "args": {
+      "type": "object"
+    },
+    "cwd": {
+      "type": "string"
+    },
+    "operationId": {
+      "type": "string",
+      "minLength": 1
+    }
+  }
+}

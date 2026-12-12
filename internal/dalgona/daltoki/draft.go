@@ -388,7 +388,10 @@ func (s *Service) Resume(ctx context.Context) error {
 func (s *Service) publicationOpen() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.publishing
+	if s.closed || !s.publishing {
+		return false
+	}
+	return s.store == nil || !s.store.ShutdownHeld()
 }
 
 func (s *Service) admitPublication(record func() error) error {
@@ -471,16 +474,54 @@ func (s *Service) sendAdmitted(ctx context.Context, admitted Draft) error {
 	return s.store.MarkPosted(settle, admitted.ID, receipt)
 }
 
+func (s *Service) checkPullHeadCAS(ctx context.Context, repo github.Repository, head, expectedSHA string) error {
+	if expectedSHA == "" {
+		return nil
+	}
+	if !validCommit(expectedSHA) {
+		return errors.New("daltoki: expectedHeadSha must be a valid commit SHA")
+	}
+	page, _, err := s.deps.Client.PullRequests(ctx, github.PullRequestsRequest{Repository: repo, Head: head})
+	if err != nil {
+		return fmt.Errorf("daltoki: read pull request head: %w", err)
+	}
+	for _, pr := range page.Items {
+		if pr.Head.Ref == head && pr.Head.SHA != "" && pr.Head.SHA != expectedSHA {
+			return &StaleDraftError{Expected: expectedSHA, Current: pr.Head.SHA}
+		}
+	}
+	return nil
+}
+
+func (s *Service) ensurePushRecorded(ctx context.Context, job Job, push JobPush) error {
+	if job.Push != nil && *job.Push == push {
+		return nil
+	}
+	return s.admitPublication(func() error { return s.store.RecordPush(ctx, job.ID, push) })
+}
+
+func isRetryablePushError(err error) bool {
+	return errors.Is(err, github.ErrWriteLatched) ||
+		errors.Is(err, errPublicationClosed) ||
+		errors.Is(err, ErrServiceDisabled) ||
+		errors.Is(err, ErrServiceStopped) ||
+		errors.Is(err, ErrStaleRevision)
+}
+
 func (s *Service) pushDraft(ctx context.Context, draft Draft) error {
 	job, ok := s.store.Job(draft.JobID)
 	if !ok {
 		return errJournalDamaged
 	}
+	if err := s.checkWriteAllowed(job.Repository); err != nil {
+		return err
+	}
+	if err := s.checkPullHeadCAS(ctx, job.Repository, draft.Head, draft.ExpectedHeadSHA); err != nil {
+		return err
+	}
 	push := JobPush{Branch: draft.Head, Commit: draft.Commit}
-	if job.Push == nil || *job.Push != push {
-		if err := s.admitPublication(func() error { return s.store.RecordPush(ctx, job.ID, push) }); err != nil {
-			return err
-		}
+	if err := s.ensurePushRecorded(ctx, job, push); err != nil {
+		return err
 	}
 	err := s.deps.Worktrees.Push(ctx, PushIntent{
 		Repository:      job.Repository,
@@ -488,7 +529,7 @@ func (s *Service) pushDraft(ctx context.Context, draft Draft) error {
 		Commit:          push.Commit,
 		ExpectedHeadSHA: draft.ExpectedHeadSHA,
 	})
-	if err == nil || ctx.Err() != nil {
+	if err == nil || ctx.Err() != nil || isRetryablePushError(err) {
 		return err
 	}
 	return errors.Join(err, s.store.MoveJob(context.WithoutCancel(ctx), job.ID, JobFailed, err.Error(), nil))

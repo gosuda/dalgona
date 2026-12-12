@@ -46,7 +46,7 @@ func rfcDeviceCode(ctx context.Context, provider Provider, show func(string, str
 	if len(provider.Scopes) > 0 {
 		requestValues.Set("scope", strings.Join(provider.Scopes, " "))
 	}
-	response, reqErr := postFormWithHeaders(ctx, provider.DeviceURL, provider.ExtraHeaders, requestValues)
+	response, reqErr := postFormWithHeaders(ctx, provider.DeviceURL, providerHeaders(provider), requestValues)
 	grant, err := requestDeviceGrant(provider, response, reqErr, "device_code")
 	if err != nil {
 		return Token{}, err
@@ -70,7 +70,7 @@ func rfcDeviceCode(ctx context.Context, provider Provider, show func(string, str
 
 func resolveDeviceTokenEndpoint(ctx context.Context, provider Provider) (string, error) {
 	if provider.ID == "xai" && provider.IssuerURL != "" {
-		return DiscoverXAITokenEndpoint(ctx, nil, provider.IssuerURL)
+		return ResolveXAITokenEndpoint(ctx, nil, provider)
 	}
 	return provider.TokenURL, nil
 }
@@ -119,7 +119,7 @@ func nextDeviceInterval(code string, current time.Duration) (time.Duration, erro
 }
 
 func pollRFCDevice(ctx context.Context, provider Provider, tokenEndpoint string, values url.Values) (Token, string, error) {
-	response, err := postFormWithHeaders(ctx, tokenEndpoint, provider.ExtraHeaders, values)
+	response, err := postFormWithHeaders(ctx, tokenEndpoint, providerHeaders(provider), values)
 	if err != nil {
 		return Token{}, "", fmt.Errorf("oauth device poll: %w", err)
 	}
@@ -238,15 +238,34 @@ func readDeviceGrant(decoded object, provider Provider, idField string) (deviceG
 	}, nil
 }
 
+const (
+	minDevicePollInterval = 5 * time.Second
+	chatGPTPollSafety     = 3 * time.Second
+)
+
 func devicePollInterval(decoded object, provider Provider) (time.Duration, error) {
 	seconds, err := decoded.integer("interval")
 	if err != nil {
 		return 0, fmt.Errorf("decode oauth device interval: %w", err)
 	}
-	if _, present := decoded["interval"]; !present && provider.ID != "chatgpt" {
-		return 5 * time.Second, nil
+	_, present := decoded["interval"]
+	interval := time.Duration(seconds) * time.Second
+	switch provider.ID {
+	case "chatgpt":
+		return max(interval, minDevicePollInterval) + chatGPTPollSafety, nil
+	case "xai":
+		return max(interval, minDevicePollInterval), nil
+	case "kimi":
+		if !present || interval <= 0 {
+			return minDevicePollInterval, nil
+		}
+		return interval, nil
+	default:
+		if !present {
+			return minDevicePollInterval, nil
+		}
+		return max(interval, 0), nil
 	}
-	return time.Duration(seconds) * time.Second, nil
 }
 
 func validateDeviceVerifyURL(raw string) error {

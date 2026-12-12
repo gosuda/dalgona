@@ -114,6 +114,9 @@ type connInfo struct {
 
 type threadInfo struct {
 	id              string
+	parentID        string
+	parentTitle     string
+	titles          map[string]string
 	cwd             string
 	turnID          string
 	state           string
@@ -152,6 +155,7 @@ type liveState struct {
 	planTurn   string
 	patches    map[patchKey][]rpc.FileChange
 	subagents  subagentDock
+	agentsTab  agentsViewTab
 	topology   *rpc.TopologyReadResult
 	resolved   map[requestKey]struct{}
 	caughtUp   string

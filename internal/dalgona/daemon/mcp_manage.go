@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -300,6 +301,13 @@ func decodeMCPToggleParams(params jsontext.Value) (mcpToggleParams, error) {
 	return p, nil
 }
 
+type mcpToggleTarget struct {
+	cwd      string
+	name     string
+	user     config.UserMCPServers
+	disabled map[string]config.MCPServerSpec
+}
+
 func (c mcpConfigCall) disableServer(ctx context.Context, cwd, name string) (jsontext.Value, error) {
 	home := c.host.Config().Home
 	inventory, user, err := c.snapshot(cwd)
@@ -311,33 +319,51 @@ func (c mcpConfigCall) disableServer(ctx context.Context, cwd, name string) (jso
 		return nil, nativeFailure(rpc.ErrorUnavailable, "read disabled MCP servers: "+err.Error())
 	}
 	if _, alreadyDisabled := disabled[name]; alreadyDisabled && !user.InSettings[name] {
-		return rpc.Marshal(mcpToggleResult{Name: name, Enabled: false, Version: inventory.Version, RuntimeStatus: "disabled"})
+		status := runtimeStatusForToggle(c.host.MCPStatus(ctx, cwd), name, "disabled")
+		return rpc.Marshal(mcpToggleResult{Name: name, Enabled: false, Version: inventory.Version, RuntimeStatus: status})
 	}
-	if err = c.persistDisabledServer(home, name, user, disabled); err != nil {
+	restart, err := c.persistDisabledServer(ctx, mcpToggleTarget{cwd: cwd, name: name, user: user, disabled: disabled})
+	if err != nil {
 		return nil, err
 	}
 	after, err := c.inventory(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
-	return rpc.Marshal(mcpToggleResult{Name: name, Enabled: false, Version: after.Version, RuntimeStatus: "disabled"})
+	status := runtimeStatusForToggle(c.host.MCPStatus(ctx, cwd), name, "disabled")
+	return rpc.Marshal(mcpToggleResult{
+		Name:            name,
+		Enabled:         false,
+		Version:         after.Version,
+		RuntimeStatus:   status,
+		RestartRequired: slices.Contains(restart, name),
+	})
 }
 
-func (c mcpConfigCall) persistDisabledServer(home, name string, user config.UserMCPServers, disabled map[string]config.MCPServerSpec) error {
-	if err := ensureToggleableUserServer(name, user); err != nil {
-		return err
+func (c mcpConfigCall) persistDisabledServer(ctx context.Context, target mcpToggleTarget) ([]string, error) {
+	if err := ensureToggleableUserServer(target.name, target.user); err != nil {
+		return nil, err
 	}
-	disabled[name] = user.Servers[name]
-	if err := config.WriteDisabledMCPServers(home, disabled); err != nil {
-		return nativeFailure(rpc.ErrorUnavailable, "write disabled MCP servers: "+err.Error())
+	home := c.host.Config().Home
+	prevSpec, hadPrev := target.disabled[target.name]
+	target.disabled[target.name] = target.user.Servers[target.name]
+	if err := c.service.saveDisabled(home, target.disabled); err != nil {
+		return nil, nativeFailure(rpc.ErrorUnavailable, "write disabled MCP servers: "+err.Error())
 	}
-	if _, err := config.WriteSettingsIf(home, user.SettingsVersion, config.SettingEdit{Key: mcpServersSettings + name}); err != nil {
-		delete(disabled, name)
-		_ = config.WriteDisabledMCPServers(home, disabled)
-		return invalidNative(err.Error())
+	if _, err := config.WriteSettingsIf(home, target.user.SettingsVersion, config.SettingEdit{Key: mcpServersSettings + target.name}); err != nil {
+		if hadPrev {
+			target.disabled[target.name] = prevSpec
+		} else {
+			delete(target.disabled, target.name)
+		}
+		rollbackErr := c.service.saveDisabled(home, target.disabled)
+		return nil, c.toggleSettingsWriteError(ctx, target.cwd, "disable", err, rollbackErr)
 	}
-	_, _ = c.service.batteries.ReloadUserMCP()
-	return nil
+	restart, err := c.service.batteries.ReloadUserMCP()
+	if err != nil {
+		return nil, nativeFailure(rpc.ErrorUnavailable, "reload MCP servers: "+err.Error())
+	}
+	return restart, nil
 }
 
 func (c mcpConfigCall) enableServer(ctx context.Context, cwd, name string) (jsontext.Value, error) {
@@ -347,7 +373,7 @@ func (c mcpConfigCall) enableServer(ctx context.Context, cwd, name string) (json
 		return nil, err
 	}
 	if _, active := user.Servers[name]; active {
-		status := runtimeStatusOf(c.host.MCPStatus(ctx, cwd), name)
+		status := runtimeStatusForToggle(c.host.MCPStatus(ctx, cwd), name, "starting")
 		return rpc.Marshal(mcpToggleResult{Name: name, Enabled: true, Version: inventory.Version, RuntimeStatus: status})
 	}
 	disabled, err := config.ReadDisabledMCPServers(home)
@@ -358,19 +384,55 @@ func (c mcpConfigCall) enableServer(ctx context.Context, cwd, name string) (json
 	if !ok {
 		return nil, invalidNative("MCP server " + strconv.Quote(name) + " is not disabled")
 	}
-	edit := config.SettingEdit{Key: mcpServersSettings + name, Value: mcpSpecTable(spec)}
-	if _, err = config.WriteSettingsIf(home, user.SettingsVersion, edit); err != nil {
-		return nil, invalidNative(err.Error())
+	restart, err := c.applyEnableServer(ctx, mcpToggleTarget{cwd: cwd, name: name, user: user, disabled: disabled}, spec)
+	if err != nil {
+		return nil, err
 	}
-	delete(disabled, name)
-	_ = config.WriteDisabledMCPServers(home, disabled)
-	_, _ = c.service.batteries.ReloadUserMCP()
 	after, err := c.inventory(ctx, cwd)
 	if err != nil {
 		return nil, err
 	}
-	status := runtimeStatusOf(c.host.MCPStatus(ctx, cwd), name)
-	return rpc.Marshal(mcpToggleResult{Name: name, Enabled: true, Version: after.Version, RuntimeStatus: status})
+	status := runtimeStatusForToggle(c.host.MCPStatus(ctx, cwd), name, "starting")
+	return rpc.Marshal(mcpToggleResult{
+		Name:            name,
+		Enabled:         true,
+		Version:         after.Version,
+		RuntimeStatus:   status,
+		RestartRequired: slices.Contains(restart, name),
+	})
+}
+
+func (c mcpConfigCall) applyEnableServer(ctx context.Context, target mcpToggleTarget, spec config.MCPServerSpec) ([]string, error) {
+	home := c.host.Config().Home
+	edit := config.SettingEdit{Key: mcpServersSettings + target.name, Value: mcpSpecTable(spec)}
+	newVersion, err := config.WriteSettingsIf(home, target.user.SettingsVersion, edit)
+	if err != nil {
+		return nil, c.toggleSettingsWriteError(ctx, target.cwd, "enable", err, nil)
+	}
+	delete(target.disabled, target.name)
+	if err = c.service.saveDisabled(home, target.disabled); err != nil {
+		_, rollbackErr := config.WriteSettingsIf(home, newVersion, config.SettingEdit{Key: mcpServersSettings + target.name})
+		if rollbackErr != nil {
+			return nil, nativeFailure(rpc.ErrorUnavailable, "remove disabled MCP server: "+err.Error()+"; rollback settings.toml: "+rollbackErr.Error())
+		}
+		return nil, nativeFailure(rpc.ErrorUnavailable, "remove disabled MCP server: "+err.Error())
+	}
+	restart, err := c.service.batteries.ReloadUserMCP()
+	if err != nil {
+		return nil, nativeFailure(rpc.ErrorUnavailable, "reload MCP servers: "+err.Error())
+	}
+	return restart, nil
+}
+
+func (c mcpConfigCall) toggleSettingsWriteError(ctx context.Context, cwd, op string, writeErr, rollbackErr error) error {
+	if rollbackErr != nil {
+		return nativeFailure(rpc.ErrorUnavailable, "rollback disabled MCP servers: "+rollbackErr.Error())
+	}
+	if errors.Is(writeErr, config.ErrSettingsChanged) {
+		current, _ := c.inventory(ctx, cwd)
+		return staleMCPConfig(current.Version, "settings.toml changed during "+op+"; retry dalgona/mcp/toggle")
+	}
+	return invalidNative(writeErr.Error())
 }
 
 func ensureToggleableUserServer(name string, user config.UserMCPServers) error {
@@ -383,13 +445,13 @@ func ensureToggleableUserServer(name string, user config.UserMCPServers) error {
 	return invalidNative("no user server is named " + strconv.Quote(name))
 }
 
-func runtimeStatusOf(statuses []agent.MCPServerStatus, name string) string {
+func runtimeStatusForToggle(statuses []agent.MCPServerStatus, name, fallback string) string {
 	for _, st := range statuses {
 		if st.Name == name {
-			return cmp.Or(st.Status, "starting")
+			return cmp.Or(st.Status, fallback)
 		}
 	}
-	return "starting"
+	return fallback
 }
 
 func (c mcpConfigCall) reconnect(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
@@ -412,9 +474,12 @@ func (c mcpConfigCall) reconnect(ctx context.Context, params jsontext.Value) (js
 	if err != nil {
 		return nil, err
 	}
-	reconnected, err := c.bounceUserServers(user, targets)
-	if err != nil {
-		return nil, err
+	reconnected := []string{}
+	if len(targets) > 0 {
+		reconnected, err = c.service.batteries.ReconnectUserMCP(ctx, targets)
+		if err != nil {
+			return nil, nativeFailure(rpc.ErrorUnavailable, "reconnect MCP servers: "+err.Error())
+		}
 	}
 	after, err := c.inventory(ctx, cwd)
 	if err != nil {
@@ -434,41 +499,15 @@ func (c mcpConfigCall) reconnect(ctx context.Context, params jsontext.Value) (js
 
 func selectReconnectTargets(inventory agent.MCPInventory, user config.UserMCPServers, name string) ([]string, []string, error) {
 	if name == "" {
-		targets := slices.Sorted(maps.Keys(user.InSettings))
-		return targets, nil, nil
+		return slices.Sorted(maps.Keys(user.Servers)), nil, nil
 	}
 	if !slices.ContainsFunc(inventory.Servers, func(s agent.MCPInventoryServer) bool { return s.Effective && s.Name == name }) {
 		return nil, nil, invalidNative("unknown MCP server " + strconv.Quote(name))
 	}
-	if user.InSettings[name] {
+	if _, isUser := user.Servers[name]; isUser {
 		return []string{name}, nil, nil
 	}
 	return nil, []string{name}, nil
-}
-
-func (c mcpConfigCall) bounceUserServers(user config.UserMCPServers, targets []string) ([]string, error) {
-	if len(targets) == 0 {
-		_, _ = c.service.batteries.ReloadUserMCP()
-		return []string{}, nil
-	}
-	home := c.host.Config().Home
-	removals := make([]config.SettingEdit, 0, len(targets))
-	restores := make([]config.SettingEdit, 0, len(targets))
-	for _, name := range targets {
-		removals = append(removals, config.SettingEdit{Key: mcpServersSettings + name})
-		restores = append(restores, config.SettingEdit{Key: mcpServersSettings + name, Value: mcpSpecTable(user.Servers[name])})
-	}
-	if _, err := config.WriteSettingsIf(home, user.SettingsVersion, removals...); err != nil {
-		return nil, nativeFailure(rpc.ErrorUnavailable, "stop MCP server for reconnect: "+err.Error())
-	}
-	_, _ = c.service.batteries.ReloadUserMCP()
-	if err := config.WriteSettings(home, restores...); err != nil {
-		return nil, nativeFailure(rpc.ErrorUnavailable, "restore MCP server after reconnect: "+err.Error())
-	}
-	if _, err := c.service.batteries.ReloadUserMCP(); err != nil {
-		return nil, nativeFailure(rpc.ErrorUnavailable, "reload MCP server: "+err.Error())
-	}
-	return targets, nil
 }
 
 func mcpSpecTable(spec config.MCPServerSpec) map[string]any {

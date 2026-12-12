@@ -24,19 +24,25 @@ const (
 var errGateTimeout = errors.New("gate command timed out")
 
 func (t *Thread) SetGateCommand(cmd string) {
+	if t.created.ReadOnly {
+		return
+	}
 	t.gateStateMu.Lock()
 	t.gateCommand = strings.TrimSpace(cmd)
 	t.gateStateMu.Unlock()
 }
 
 func (t *Thread) GateCommand() string {
+	if t.created.ReadOnly {
+		return ""
+	}
 	t.gateStateMu.Lock()
 	defer t.gateStateMu.Unlock()
 	return t.gateCommand
 }
 
 func (w *worker) verifyGate(ctx context.Context) (bool, error) {
-	if !w.t.TopLevel() || w.gatePassed {
+	if !w.t.TopLevel() || w.t.created.ReadOnly || w.gatePassed {
 		return false, nil
 	}
 	cmd := w.t.GateCommand()

@@ -14,11 +14,25 @@ const RELAY_TOKEN = "relay-token-for-tests";
 
 type HandlerEnv = Parameters<typeof handleDaltokiWebhook>[1];
 
+type ListCall = {
+	prefix: string | undefined;
+	startAfter: string | undefined;
+	limit: number | undefined;
+	returnedKeys: string[];
+};
+
 function createStorage(): {
 	storage: DaltokiStorage;
 	values: () => unknown[];
+	keys: () => string[];
+	listCalls: ListCall[];
+	alarms: () => number[];
+	clearListCalls: () => void;
 } {
 	const data = new Map<string, unknown>();
+	const listCalls: ListCall[] = [];
+	const alarms: number[] = [];
+	let scheduledAlarm: number | null = null;
 	return {
 		storage: {
 			get: async <T>(key: string) => data.get(key) as T | undefined,
@@ -36,8 +50,8 @@ function createStorage(): {
 				limit?: number;
 			} = {}) => {
 				const out = new Map<string, unknown>();
-				const keys = [...data.keys()].sort();
-				for (const key of keys) {
+				const sorted = [...data.keys()].sort();
+				for (const key of sorted) {
 					if (prefix !== undefined && !key.startsWith(prefix)) {
 						continue;
 					}
@@ -49,19 +63,46 @@ function createStorage(): {
 					}
 					out.set(key, data.get(key));
 				}
+				listCalls.push({
+					prefix,
+					startAfter,
+					limit,
+					returnedKeys: [...out.keys()],
+				});
 				return out as Map<string, T>;
 			},
-		},
+			getAlarm: async () => scheduledAlarm,
+			setAlarm: async (scheduledTime: number | Date) => {
+				const at =
+					scheduledTime instanceof Date
+						? scheduledTime.getTime()
+						: scheduledTime;
+				scheduledAlarm = at;
+				alarms.push(at);
+			},
+		} as DaltokiStorage,
 		values: () => [...data.values()],
+		keys: () => [...data.keys()].sort(),
+		listCalls,
+		alarms: () => [...alarms],
+		clearListCalls: () => {
+			listCalls.length = 0;
+		},
 	};
 }
 
 function createHarness(): {
 	env: HandlerEnv;
 	relay: DaltokiRelay;
+	storage: DaltokiStorage;
 	values: () => unknown[];
+	keys: () => string[];
+	listCalls: ListCall[];
+	alarms: () => number[];
+	clearListCalls: () => void;
 } {
-	const { storage, values } = createStorage();
+	const { storage, values, keys, listCalls, alarms, clearListCalls } =
+		createStorage();
 	const relay = new DaltokiRelay({ storage });
 	const namespace = {
 		getByName: (_name: string) => ({
@@ -73,7 +114,16 @@ function createHarness(): {
 		DALTOKI_RELAY_TOKEN: RELAY_TOKEN,
 		DALTOKI_RELAY: namespace,
 	} as unknown as HandlerEnv;
-	return { env, relay, values };
+	return {
+		env,
+		relay,
+		storage,
+		values,
+		keys,
+		listCalls,
+		alarms,
+		clearListCalls,
+	};
 }
 
 const START = Date.UTC(2026, 0, 1);
@@ -471,4 +521,218 @@ test("pull returns at most 100 items", async () => {
 		["delivery-101"],
 	);
 	assert.equal((await pull(env, "", 2)).items.length, 2);
+});
+
+test("empty and caught-up pull performs zero storage list scans", async () => {
+	const { env, listCalls, clearListCalls } = createHarness();
+	for (let i = 1; i <= 25; i += 1) {
+		assert.equal(
+			(await deliver(env, `delivery-${i}`, Buffer.from("{}"))).status,
+			202,
+		);
+	}
+	assert.equal(
+		(
+			await handleDaltokiRelay(
+				relayRequest("/daltoki/relay/ack", { through: "delivery-25" }),
+				env,
+			)
+		).status,
+		204,
+	);
+	clearListCalls();
+	assert.deepEqual(await pull(env), { items: [], next: "" });
+	assert.deepEqual(await pull(env, "delivery-25"), {
+		items: [],
+		next: "delivery-25",
+	});
+	assert.equal(listCalls.length, 0);
+});
+
+test("active pull reads bounded head keys without scanning tombstones or body chunks", async () => {
+	const { env, listCalls, clearListCalls } = createHarness();
+	for (let i = 1; i <= 10; i += 1) {
+		assert.equal(
+			(await deliver(env, `old-${i}`, Buffer.from("{}"))).status,
+			202,
+		);
+	}
+	assert.equal(
+		(
+			await handleDaltokiRelay(
+				relayRequest("/daltoki/relay/ack", { through: "old-10" }),
+				env,
+			)
+		).status,
+		204,
+	);
+	const raw = jsonString(204800);
+	for (const id of ["big-1", "big-2", "big-3"]) {
+		assert.equal((await deliver(env, id, raw)).status, 202);
+	}
+	clearListCalls();
+	const first = await pull(env, "", 1);
+	assert.deepEqual(
+		first.items.map((item) => item.deliveryID),
+		["big-1"],
+	);
+	assert.ok(
+		Buffer.from((first.items[0] as RelayEnvelope).body, "base64").equals(raw),
+	);
+	assert.equal(listCalls.filter((call) => call.prefix === "dlv:").length, 0);
+	const totalListed = listCalls.reduce(
+		(sum, call) => sum + call.returnedKeys.length,
+		0,
+	);
+	assert.equal(totalListed, 1);
+	const rest = await pull(env, "big-1", 10);
+	assert.deepEqual(
+		rest.items.map((item) => item.deliveryID),
+		["big-2", "big-3"],
+	);
+	clearListCalls();
+	const caughtUp = await pull(env, "big-3", 10);
+	assert.deepEqual(caughtUp, { items: [], next: "big-3" });
+	assert.equal(listCalls.length, 0);
+});
+
+test("tombstone cleanup runs via alarm and write batches without scanning on pull", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: START });
+	const { env, relay, keys, listCalls, alarms, clearListCalls } =
+		createHarness();
+	for (let i = 1; i <= 5; i += 1) {
+		assert.equal(
+			(await deliver(env, `batch1-${i}`, Buffer.from("{}"))).status,
+			202,
+		);
+	}
+	assert.equal(
+		(
+			await handleDaltokiRelay(
+				relayRequest("/daltoki/relay/ack", { through: "batch1-5" }),
+				env,
+			)
+		).status,
+		204,
+	);
+	assert.ok(alarms().includes(START + 30 * DAY_MS));
+	t.mock.timers.setTime(START + 30 * DAY_MS + 1000);
+	clearListCalls();
+	assert.deepEqual(await pull(env), { items: [], next: "" });
+	assert.equal(listCalls.length, 0);
+	const alarmable = relay as unknown as { alarm?: () => Promise<void> };
+	assert.equal(typeof alarmable.alarm, "function");
+	await alarmable.alarm?.();
+	assert.equal(keys().filter((key) => key.startsWith("dlv:")).length, 0);
+
+	const secondStart = START + 31 * DAY_MS;
+	t.mock.timers.setTime(secondStart);
+	for (let i = 1; i <= 3; i += 1) {
+		assert.equal(
+			(await deliver(env, `batch2-${i}`, Buffer.from("{}"))).status,
+			202,
+		);
+	}
+	assert.equal(
+		(
+			await handleDaltokiRelay(
+				relayRequest("/daltoki/relay/ack", { through: "batch2-3" }),
+				env,
+			)
+		).status,
+		204,
+	);
+	t.mock.timers.setTime(secondStart + 30 * DAY_MS + 1000);
+	assert.equal((await deliver(env, "batch3-1", Buffer.from("{}"))).status, 202);
+	assert.deepEqual(
+		keys().filter((key) => key.startsWith("dlv:")),
+		["dlv:batch3-1"],
+	);
+});
+
+test("alarm at exact tombstone expiry millisecond deletes expired keys without rescheduling", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: START });
+	const { env, relay, keys, alarms } = createHarness();
+	const opened = Buffer.from('{"action":"opened"}');
+	const closed = Buffer.from('{"action":"closed"}');
+	assert.equal((await deliver(env, "exact-1", opened)).status, 202);
+	assert.equal(
+		(
+			await handleDaltokiRelay(
+				relayRequest("/daltoki/relay/ack", { through: "exact-1" }),
+				env,
+			)
+		).status,
+		204,
+	);
+	const exactExpiry = START + 30 * DAY_MS;
+	assert.deepEqual(alarms(), [exactExpiry]);
+	t.mock.timers.setTime(exactExpiry);
+	const alarmable = relay as unknown as { alarm?: () => Promise<void> };
+	await alarmable.alarm?.();
+	assert.equal(keys().filter((key) => key.startsWith("dlv:")).length, 0);
+	assert.equal(alarms().length, 1);
+
+	assert.equal((await deliver(env, "exact-2", opened)).status, 202);
+	t.mock.timers.setTime(exactExpiry + 30 * DAY_MS);
+	assert.equal((await deliver(env, "exact-2", closed)).status, 202);
+});
+
+test("legacy env and dlv records migrate before pull, ack, and alarm", async (t) => {
+	t.mock.timers.enable({ apis: ["Date"], now: START });
+	const { env, relay, storage, keys, alarms } = createHarness();
+	const raw = jsonString(120 * 1024);
+	const body = raw.toString("base64");
+	const bodySHA256 = createHash("sha256").update(raw).digest("hex");
+	const receivedAt = new Date(START).toISOString();
+	const tombstoneUntil = new Date(START + 30 * DAY_MS).toISOString();
+	const chunkSize = 96 * 1024;
+	const chunks = Math.ceil(body.length / chunkSize);
+
+	await storage.put("env:1", {
+		deliveryID: "legacy-1",
+		event: "issues",
+		receivedAt,
+		bodySHA256,
+		signature: "",
+		chunks,
+	});
+	for (let i = 0; i < chunks; i += 1) {
+		await storage.put(
+			`env:1:${i}`,
+			body.slice(i * chunkSize, (i + 1) * chunkSize),
+		);
+	}
+	await storage.put("dlv:legacy-1", {
+		seq: 1,
+		digest: bodySHA256,
+		receivedAt,
+		tombstoneUntil,
+	});
+	await storage.put("meta:count", 1);
+	await storage.put("meta:bytes", raw.byteLength);
+	await storage.put("meta:head", 1);
+
+	const pulled = await pull(env);
+	assert.equal(pulled.items.length, 1);
+	assert.equal(pulled.items[0]?.deliveryID, "legacy-1");
+	assert.equal(pulled.items[0]?.body, body);
+	assert.equal(
+		keys().some((key) => key.startsWith("env:")),
+		false,
+	);
+	assert.ok(alarms().includes(START + 30 * DAY_MS));
+
+	const ackResponse = await handleDaltokiRelay(
+		relayRequest("/daltoki/relay/ack", { through: "legacy-1" }),
+		env,
+	);
+	assert.equal(ackResponse.status, 204);
+	assert.equal(await storage.get<number>("meta:count"), 0);
+	assert.equal(await storage.get<number>("meta:bytes"), 0);
+
+	t.mock.timers.setTime(START + 30 * DAY_MS + 1000);
+	const alarmable = relay as unknown as { alarm?: () => Promise<void> };
+	await alarmable.alarm?.();
+	assert.equal(keys().filter((key) => key.startsWith("dlv:")).length, 0);
 });

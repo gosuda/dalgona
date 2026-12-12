@@ -19,6 +19,17 @@ func textWithInput(body string, input int) response {
 	return response{body: strings.Replace(sseText(body), `"input_tokens":20`, `"input_tokens":`+strconv.Itoa(input), 1)}
 }
 
+func distinctProse(prefix string, total int) string {
+	var b strings.Builder
+	b.Grow(total)
+	for i := 0; b.Len() < total; i++ {
+		b.WriteString(prefix)
+		b.WriteString(strconv.Itoa(i))
+		b.WriteByte(' ')
+	}
+	return b.String()[:total]
+}
+
 func TestOverflowPrunesCompactsAndRetriesOnce(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(h *harness) {
@@ -279,9 +290,9 @@ func TestAutoCompactionDoesNotRepeatSummarizer(t *testing.T) {
 	})
 	h.write("a.txt", "hello\n")
 	h.model.push(
-		text(strings.Repeat("s", 40000)),
+		text(distinctProse("summary-", 40000)),
 		calls(call{id: "r1", name: "read", args: `{"path":"a.txt"}`}),
-		text(strings.Repeat("s", 40000)),
+		text(distinctProse("detail-", 40000)),
 		text("done"),
 	)
 	thread := h.start()
@@ -343,11 +354,11 @@ func TestCompactionPreservesPriorSummaryAcrossRounds(t *testing.T) {
 	h.write("a.txt", "data\n")
 	h.model.push(
 		calls(call{id: "r1", name: "read", args: `{"path":"a.txt"}`}),
-		textWithInput(strings.Repeat("alpha ", 120), 10_000),
-		textWithInput(strings.Repeat("beta ", 120), 10_000),
+		textWithInput(distinctProse("alpha-", 720), 10_000),
+		textWithInput(distinctProse("beta-", 600), 10_000),
 		text("SUMMARY_ROUND_ONE"),
-		textWithInput(strings.Repeat("gamma ", 120), 10_000),
-		textWithInput(strings.Repeat("delta ", 120), 10_000),
+		textWithInput(distinctProse("gamma-", 720), 10_000),
+		textWithInput(distinctProse("delta-", 720), 10_000),
 		text("SUMMARY_ROUND_TWO"),
 	)
 	thread := h.start()
@@ -384,8 +395,8 @@ func TestCompactionAfterHandoffPreservesHandoffBrief(t *testing.T) {
 	h.model.push(
 		calls(call{id: "r1", name: "read", args: `{"path":"notes.txt"}`}),
 		text("STATE_SNAPSHOT_88"),
-		textWithInput(strings.Repeat("child-one ", 120), 10_000),
-		textWithInput(strings.Repeat("child-two ", 120), 10_000),
+		textWithInput(distinctProse("child-one-", 1200), 10_000),
+		textWithInput(distinctProse("child-two-", 1200), 10_000),
 		text("SUMMARY_AFTER_HANDOFF"),
 	)
 	parent := h.start()

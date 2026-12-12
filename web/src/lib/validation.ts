@@ -8,6 +8,8 @@ import type {
 	AuthCancelStatus,
 	AuthChallenge,
 	AuthFlowKind,
+	AuthGroup,
+	AuthSlotSummary,
 	AuthState,
 	AuthStatus,
 	AuthTarget,
@@ -41,10 +43,19 @@ import type {
 	PlanStep,
 	PresetItem,
 	PresetListResult,
+	PresetRole,
 	PresetRoleSpec,
+	PresetScope,
 	ProviderQuotaSnapshot,
+	QuotaBalance,
+	QuotaKind,
+	QuotaWindow,
+	RecipeRunResult,
+	RecipeRunStatus,
 	RequestId,
 	ReviewJudge,
+	RoleOverrideState,
+	RoleSetResult,
 	StatusInfo,
 	SymbolMatch,
 	ThreadActivity,
@@ -1492,6 +1503,35 @@ function authCompletedNotice(params: Members): AppNotification | null {
 	};
 }
 
+function parseAuthGroup(value: unknown, label: string): AuthGroup {
+	if (value === "signedIn" || value === "providers" || value === "runners") {
+		return value;
+	}
+	fail(label);
+}
+
+function parseAuthSlotSummary(value: unknown, label: string): AuthSlotSummary {
+	const row = object(value, label);
+	const index = requiredNumber(row, "index", label);
+	if (!Number.isInteger(index) || index < 0) fail(label);
+	const slotLabel = requiredString(row, "label", label);
+	if (slotLabel.length === 0) fail(label);
+	const id = optStrictString(row, "id", label);
+	const kind = optStrictString(row, "kind", label);
+	const source = optStrictString(row, "source", label);
+	const status = optStrictString(row, "status", label);
+	const active = optBool(row, "active", label);
+	return {
+		...(id === undefined ? {} : { id }),
+		index,
+		label: slotLabel,
+		...(kind === undefined ? {} : { kind }),
+		...(source === undefined ? {} : { source }),
+		...(status === undefined ? {} : { status }),
+		...(active === undefined ? {} : { active }),
+	};
+}
+
 export function parseLoginProvidersResponse(
 	value: unknown,
 ): readonly LoginProvider[] {
@@ -1521,15 +1561,42 @@ export function parseLoginProvidersResponse(
 		const flows: AuthFlowKind[] = rawFlows.map((flow) =>
 			parseAuthFlowKind(flow, label),
 		);
-		if (target.kind !== "provider") continue;
-		if (target.id === undefined || target.id === "") fail(label);
+		const group =
+			row["group"] === undefined
+				? undefined
+				: parseAuthGroup(row["group"], label);
+		const order = optNumber(row, "order", label);
+		if (order !== undefined && (!Number.isInteger(order) || order < 0)) {
+			fail(label);
+		}
+		let aliases: readonly string[] | undefined;
+		if (row["aliases"] !== undefined) {
+			aliases = stringList(row["aliases"], label);
+			if (aliases.some((alias) => alias.length === 0)) fail(label);
+		}
+		let slots: readonly AuthSlotSummary[] | undefined;
+		if (row["slots"] !== undefined) {
+			if (!Array.isArray(row["slots"])) fail(label);
+			slots = row["slots"].map((slot) => parseAuthSlotSummary(slot, label));
+		}
+		const id =
+			target.kind === "provider"
+				? (target.id ?? "")
+				: target.id || target.name || "";
+		if (id === "") fail(label);
 		providers.push({
-			id: target.id,
+			id,
+			kind: target.kind,
+			target,
 			displayName,
 			signedIn,
 			accountLabel: accountLabel ?? null,
 			flows,
 			unavailableReason: unavailableReason ?? null,
+			...(group === undefined ? {} : { group }),
+			...(order === undefined ? {} : { order }),
+			...(aliases === undefined ? {} : { aliases }),
+			...(slots === undefined ? {} : { slots }),
 		});
 	}
 	return providers;
@@ -1677,6 +1744,18 @@ const notifications: Readonly<Record<string, NotificationSpec>> = {
 		required: ["provider", "state", "success", "target", "transactionId"],
 		parse: authCompletedNotice,
 	},
+	"dalgona/topology/updated": {
+		required: [
+			"activeCount",
+			"d2Source",
+			"doneCount",
+			"edges",
+			"failedCount",
+			"nodes",
+			"threadId",
+		],
+		parse: topologyUpdatedNotice,
+	},
 	warning: {
 		required: ["message"],
 		parse: warningNotice,
@@ -1744,6 +1823,39 @@ const approvalMembers = ["itemId", "startedAtMs", "threadId", "turnId"];
 function optNonEmptyString(source: Members, key: string): string | undefined {
 	const value = source[key];
 	return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+function optStrictString(
+	source: Members,
+	key: string,
+	label: string,
+): string | undefined {
+	const value = source[key];
+	if (value === undefined) return undefined;
+	if (typeof value !== "string") fail(label);
+	return value === "" ? undefined : value;
+}
+
+function optNumber(
+	source: Members,
+	key: string,
+	label: string,
+): number | undefined {
+	const value = source[key];
+	if (value === undefined) return undefined;
+	if (typeof value !== "number" || !Number.isFinite(value)) fail(label);
+	return value;
+}
+
+function optBool(
+	source: Members,
+	key: string,
+	label: string,
+): boolean | undefined {
+	const value = source[key];
+	if (value === undefined) return undefined;
+	if (typeof value !== "boolean") fail(label);
+	return value;
 }
 
 function requiredBool(source: Members, key: string, label: string): boolean {
@@ -1844,6 +1956,60 @@ function parsePresetRole(value: unknown, label: string): PresetRoleSpec {
 	};
 }
 
+const presetRoles: readonly PresetRole[] = [
+	"default",
+	"slow",
+	"smol",
+	"advisor",
+];
+
+function parsePresetRoleName(value: unknown, label: string): PresetRole {
+	for (const role of presetRoles) {
+		if (value === role) return role;
+	}
+	fail(label);
+}
+
+function parsePresetScope(value: unknown, label: string): PresetScope {
+	if (value === "thread" || value === "global") return value;
+	fail(label);
+}
+
+function parseRoleOverrideState(
+	value: unknown,
+	label: string,
+): RoleOverrideState {
+	const row = object(value, label);
+	const role = parsePresetRoleName(row["role"], label);
+	const model = optStrictString(row, "model", label);
+	const effort = optStrictString(row, "effort", label);
+	const scope =
+		row["scope"] === undefined
+			? undefined
+			: parsePresetScope(row["scope"], label);
+	return {
+		role,
+		inherited: requiredBool(row, "inherited", label),
+		...(model === undefined ? {} : { model }),
+		...(effort === undefined ? {} : { effort }),
+		...(scope === undefined ? {} : { scope }),
+	};
+}
+
+function parseRoleOverrideMap(
+	value: unknown,
+	label: string,
+): Readonly<Record<string, RoleOverrideState>> | undefined {
+	if (value === undefined) return undefined;
+	const row = object(value, label);
+	const out: Record<string, RoleOverrideState> = {};
+	for (const key of Object.keys(row)) {
+		const roleKey = parsePresetRoleName(key, label);
+		out[roleKey] = parseRoleOverrideState(row[key], label);
+	}
+	return out;
+}
+
 function parsePresetItem(value: unknown, label: string): PresetItem {
 	const row = object(value, label);
 	const rawRoles = row["roles"];
@@ -1854,11 +2020,13 @@ function parsePresetItem(value: unknown, label: string): PresetItem {
 			roles[key] = parsePresetRole(rawRoles[key], label);
 		}
 	}
+	const advisor = optStrictString(row, "advisor", label);
 	return {
 		name: requiredString(row, "name", label),
 		default: typeof row["default"] === "string" ? row["default"] : "",
 		slow: typeof row["slow"] === "string" ? row["slow"] : "",
 		smol: typeof row["smol"] === "string" ? row["smol"] : "",
+		...(advisor === undefined ? {} : { advisor }),
 		active: row["active"] === true,
 		builtin: row["builtin"] === true,
 		...(roles === undefined ? {} : { roles }),
@@ -1870,9 +2038,50 @@ export function parsePresetListResponse(value: unknown): PresetListResult {
 	const body = object(value, label);
 	const presetsRaw = body["presets"];
 	if (!Array.isArray(presetsRaw)) fail(label);
+	const scope =
+		body["scope"] === undefined
+			? undefined
+			: parsePresetScope(body["scope"], label);
+	const globalActive = optStrictString(body, "globalActive", label);
+	const threadPreset = optStrictString(body, "threadPreset", label);
+	const presetInherited = optBool(body, "presetInherited", label);
+	const advisor = optStrictString(body, "advisor", label);
+	const roles = parseRoleOverrideMap(body["roles"], label);
 	return {
 		active: typeof body["active"] === "string" ? body["active"] : "",
 		presets: presetsRaw.map((entry) => parsePresetItem(entry, label)),
+		...(scope === undefined ? {} : { scope }),
+		...(globalActive === undefined ? {} : { globalActive }),
+		...(threadPreset === undefined ? {} : { threadPreset }),
+		...(presetInherited === undefined ? {} : { presetInherited }),
+		...(advisor === undefined ? {} : { advisor }),
+		...(roles === undefined ? {} : { roles }),
+	};
+}
+
+const allowedEfforts = new Set(["low", "medium", "high", "xhigh", "max"]);
+
+export function parseRoleSetResponse(value: unknown): RoleSetResult {
+	const label = "dalgona/role/set";
+	const body = object(value, label);
+	const scope = parsePresetScope(body["scope"], label);
+	const threadId = optStrictString(body, "threadId", label);
+	const role = parsePresetRoleName(body["role"], label);
+	const model = optStrictString(body, "model", label);
+	const effort = optStrictString(body, "effort", label);
+	if (effort !== undefined && !allowedEfforts.has(effort)) fail(label);
+	const inherited = requiredBool(body, "inherited", label);
+	const active = optStrictString(body, "active", label);
+	const roles = parseRoleOverrideMap(body["roles"], label);
+	return {
+		scope,
+		role,
+		inherited,
+		...(threadId === undefined ? {} : { threadId }),
+		...(model === undefined ? {} : { model }),
+		...(effort === undefined ? {} : { effort }),
+		...(active === undefined ? {} : { active }),
+		...(roles === undefined ? {} : { roles }),
 	};
 }
 
@@ -1888,23 +2097,98 @@ function parseSpendRow(value: unknown, label: string): ModelSpendRow {
 	};
 }
 
+function parseQuotaKind(value: unknown, label: string): QuotaKind {
+	if (
+		value === "windows" ||
+		value === "balance" ||
+		value === "localOnly" ||
+		value === "unavailable"
+	) {
+		return value;
+	}
+	fail(label);
+}
+
+function parseQuotaWindow(value: unknown, label: string): QuotaWindow {
+	const row = object(value, label);
+	const windowLabel = requiredString(row, "label", label);
+	if (windowLabel.length === 0) fail(label);
+	const id = optStrictString(row, "id", label);
+	const usedPct = optNumber(row, "usedPct", label);
+	const hasUsedPct = optBool(row, "hasUsedPct", label);
+	const used = optNumber(row, "used", label);
+	const limit = optNumber(row, "limit", label);
+	const remaining = optNumber(row, "remaining", label);
+	const unit = optStrictString(row, "unit", label);
+	const resetsAt = optStrictString(row, "resetsAt", label);
+	const exhausted = optBool(row, "exhausted", label);
+	return {
+		label: windowLabel,
+		...(id === undefined ? {} : { id }),
+		...(usedPct === undefined ? {} : { usedPct }),
+		...(hasUsedPct === undefined ? {} : { hasUsedPct }),
+		...(used === undefined ? {} : { used }),
+		...(limit === undefined ? {} : { limit }),
+		...(remaining === undefined ? {} : { remaining }),
+		...(unit === undefined ? {} : { unit }),
+		...(resetsAt === undefined ? {} : { resetsAt }),
+		...(exhausted === undefined ? {} : { exhausted }),
+	};
+}
+
+function parseQuotaBalance(value: unknown, label: string): QuotaBalance {
+	const row = object(value, label);
+	const amount = requiredNumber(row, "amount", label);
+	const used = optNumber(row, "used", label);
+	const limit = optNumber(row, "limit", label);
+	const hasLimit = optBool(row, "hasLimit", label);
+	const currency = optStrictString(row, "currency", label);
+	const unit = optStrictString(row, "unit", label);
+	const formatted = optStrictString(row, "formatted", label);
+	return {
+		amount,
+		...(used === undefined ? {} : { used }),
+		...(limit === undefined ? {} : { limit }),
+		...(hasLimit === undefined ? {} : { hasLimit }),
+		...(currency === undefined ? {} : { currency }),
+		...(unit === undefined ? {} : { unit }),
+		...(formatted === undefined ? {} : { formatted }),
+	};
+}
+
 function parseQuotaSnapshot(
 	value: unknown,
 	label: string,
 ): ProviderQuotaSnapshot {
 	const row = object(value, label);
-	const account = optNonEmptyString(row, "account");
-	const remaining = optNonEmptyString(row, "remaining");
-	const resetsAt = optNonEmptyString(row, "resetsAt");
-	const cachedAt = optNonEmptyString(row, "cachedAt");
+	const account = optStrictString(row, "account", label);
+	const kind =
+		row["kind"] === undefined ? undefined : parseQuotaKind(row["kind"], label);
+	const plan = optStrictString(row, "plan", label);
+	const remaining = optStrictString(row, "remaining", label);
+	const resetsAt = optStrictString(row, "resetsAt", label);
+	const cachedAt = optStrictString(row, "cachedAt", label);
+	let windows: readonly QuotaWindow[] | undefined;
+	if (row["windows"] !== undefined) {
+		if (!Array.isArray(row["windows"])) fail(label);
+		windows = row["windows"].map((win) => parseQuotaWindow(win, label));
+	}
+	const balance =
+		row["balance"] === undefined
+			? undefined
+			: parseQuotaBalance(row["balance"], label);
 	return {
 		provider: requiredString(row, "provider", label),
 		status: requiredString(row, "status", label),
 		usedPct: requiredNumber(row, "usedPct", label),
 		...(account === undefined ? {} : { account }),
+		...(kind === undefined ? {} : { kind }),
+		...(plan === undefined ? {} : { plan }),
 		...(remaining === undefined ? {} : { remaining }),
 		...(resetsAt === undefined ? {} : { resetsAt }),
 		...(cachedAt === undefined ? {} : { cachedAt }),
+		...(windows === undefined ? {} : { windows }),
+		...(balance === undefined ? {} : { balance }),
 	};
 }
 
@@ -2042,13 +2326,11 @@ function parseTopologyEdge(value: unknown, label: string): TopologyEdge {
 	};
 }
 
-export function parseTopologyReadResponse(value: unknown): TopologyReadResult {
-	const label = "dalgona/topology/read";
-	const body = object(value, label);
+function parseTopologyBody(body: Members, label: string): TopologyReadResult {
 	const rawNodes = body["nodes"] ?? [];
 	const rawEdges = body["edges"] ?? [];
 	if (!Array.isArray(rawNodes) || !Array.isArray(rawEdges)) fail(label);
-	const recipe = optNonEmptyString(body, "recipe");
+	const recipe = optStrictString(body, "recipe", label);
 	return {
 		...(recipe === undefined ? {} : { recipe }),
 		activeCount: requiredNumber(body, "activeCount", label),
@@ -2057,6 +2339,56 @@ export function parseTopologyReadResponse(value: unknown): TopologyReadResult {
 		d2Source: typeof body["d2Source"] === "string" ? body["d2Source"] : "",
 		nodes: rawNodes.map((entry) => parseTopologyNode(entry, label)),
 		edges: rawEdges.map((entry) => parseTopologyEdge(entry, label)),
+	};
+}
+
+function topologyUpdatedNotice(params: Members): AppNotification | null {
+	if (params["topology"] !== undefined) return null;
+	const threadId = params["threadId"];
+	if (typeof threadId !== "string" || threadId.length === 0) return null;
+	try {
+		return {
+			type: "topologyUpdated",
+			threadId,
+			topology: parseTopologyBody(params, "dalgona/topology/updated"),
+		};
+	} catch (caught) {
+		if (caught instanceof InvalidPayload) return null;
+		throw caught;
+	}
+}
+
+export function parseTopologyReadResponse(value: unknown): TopologyReadResult {
+	const label = "dalgona/topology/read";
+	return parseTopologyBody(object(value, label), label);
+}
+
+function parseRecipeRunStatus(value: unknown, label: string): RecipeRunStatus {
+	if (
+		value === "started" ||
+		value === "running" ||
+		value === "completed" ||
+		value === "failed"
+	) {
+		return value;
+	}
+	fail(label);
+}
+
+export function parseRecipeRunResponse(value: unknown): RecipeRunResult {
+	const label = "dalgona/recipe/run";
+	const body = object(value, label);
+	const runId = requiredString(body, "runId", label);
+	const threadId = requiredString(body, "threadId", label);
+	const target = requiredString(body, "target", label);
+	if (runId.length === 0 || threadId.length === 0 || target.length === 0) {
+		fail(label);
+	}
+	return {
+		runId,
+		threadId,
+		target,
+		status: parseRecipeRunStatus(body["status"], label),
 	};
 }
 

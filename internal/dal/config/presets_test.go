@@ -58,9 +58,17 @@ func assertOpenAIGooglePresets(t *testing.T, presets []config.PresetSpec) {
 	requireConfigValue(t, deep.Default, "openai/gpt-6-astra")
 	requireConfigValue(t, deep.Roles["default"].Effort, "high")
 	requireConfigValue(t, deep.Roles["slow"].Effort, "max")
+	requireConfigValue(t, deep.Advisor, "openai/gpt-6-astra")
+	requireConfigValue(t, deep.Roles["advisor"].Effort, "medium")
 	light := presets[2]
 	requireConfigValue(t, light.Default, "openai/gpt-6-luna")
 	requireConfigValue(t, light.Roles["default"].Effort, "low")
+	requireConfigValue(t, light.Advisor, "openai/gpt-6-astra")
+	requireConfigValue(t, light.Roles["advisor"].Effort, "medium")
+	requireConfigValue(t, balanced.Advisor, "openai/gpt-6-astra")
+	if !slices.Equal(balanced.Roles["advisor"].Fallbacks, []string{"google/gemini-4-argon"}) {
+		t.Fatalf("Balanced advisor fallbacks = %v", balanced.Roles["advisor"].Fallbacks)
+	}
 }
 
 func TestLoad_CustomPresetsAndFlags(t *testing.T) {
@@ -136,7 +144,7 @@ func TestLoad_PresetReserveMemoryLSPValidationErrors(t *testing.T) {
 		{"unknown preset", "preset = \"missing\"\n", "preset missing is not defined"},
 		{"bad preset model", "[presets.bad]\ndefault = \"bare-model\"\n", "[presets.bad] default must use provider/model"},
 		{"bad preset effort", "[presets.bad]\ndefault = \"openai/gpt-6.1-sol\"\neffort = \"turbo\"\n", "[presets.bad] effort must be one of"},
-		{"bad preset role", "[presets.bad.roles.wizard]\nmodel = \"openai/gpt-6.1-sol\"\n", "[presets.bad] role must be one of default, slow, smol"},
+		{"bad preset role", "[presets.bad.roles.wizard]\nmodel = \"openai/gpt-6.1-sol\"\n", "[presets.bad] role must be one of default, slow, smol, advisor"},
 		{"negative reserve", "usage_reserve_pct = -1\n", "usage_reserve_pct must be between 0 and 100"},
 		{"over 100 reserve", "usage_reserve_pct = 101\n", "usage_reserve_pct must be between 0 and 100"},
 		{"nonpositive memory", "[memory]\nmax_bytes = 0\n", "[memory] max_bytes must be positive"},
@@ -184,5 +192,127 @@ output_usd_per_mtok = 14.0
 	}
 	if _, ok := cfg.ModelPrice("unknown/no-price"); ok {
 		t.Fatal("ModelPrice returned true for unpriced model")
+	}
+}
+
+func TestPresetRoles_FourCanonicalRoles(t *testing.T) {
+	if want := []string{"default", "slow", "smol", "advisor"}; !slices.Equal(config.PresetRoles(), want) {
+		t.Fatalf("PresetRoles() = %v, want %v", config.PresetRoles(), want)
+	}
+	for _, role := range []string{"default", "slow", "smol", "advisor"} {
+		if !config.ValidPresetRole(role) {
+			t.Fatalf("ValidPresetRole(%q) = false", role)
+		}
+	}
+	if config.ValidPresetRole("wizard") {
+		t.Fatal("ValidPresetRole(wizard) = true")
+	}
+}
+
+func TestPresetSpecResolveRole_FourRoles(t *testing.T) {
+	presets := config.BuiltinPresets("openai", "google")
+	balanced := presets[0]
+	for _, tc := range []struct {
+		role   string
+		model  string
+		effort string
+	}{
+		{"default", "openai/gpt-6.1-sol", "medium"},
+		{"slow", "openai/gpt-6-astra", "high"},
+		{"smol", "openai/gpt-6-luna", "low"},
+		{"advisor", "openai/gpt-6-astra", "medium"},
+	} {
+		got, ok := balanced.ResolveRole(tc.role)
+		if !ok || got.Model != tc.model || got.Effort != tc.effort {
+			t.Fatalf("Balanced.ResolveRole(%q) = (%+v, %v), want (%s, %s, true)", tc.role, got, ok, tc.model, tc.effort)
+		}
+	}
+	if _, ok := balanced.ResolveRole("wizard"); ok {
+		t.Fatal("ResolveRole(wizard) succeeded")
+	}
+
+	custom := config.PresetSpec{
+		Name:    "custom",
+		Default: "openai/gpt-6.1-sol",
+		Slow:    "openai/gpt-6-astra",
+	}
+	advisorFromSlow, ok := custom.ResolveRole("advisor")
+	if !ok || advisorFromSlow.Model != "openai/gpt-6-astra" || advisorFromSlow.Effort != "medium" {
+		t.Fatalf("custom.ResolveRole(advisor) = (%+v, %v)", advisorFromSlow, ok)
+	}
+}
+
+func TestConfigResolvePresetRole_EmptyDefaultAndOverride(t *testing.T) {
+	body := `
+[presets.review]
+default = "anthropic/claude-opus-5-5"
+slow = "anthropic/claude-fable-5-1"
+smol = "anthropic/claude-haiku-5-5"
+advisor = "openai/gpt-6-astra"
+
+[presets.review.roles.advisor]
+effort = "high"
+fallbacks = ["google/gemini-4-argon"]
+`
+	cfg, err := loadConfig(t, config.ProductDalgona, body, "", config.Flags{})
+	if err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	requireConfigValue(t, cfg.Preset, "")
+	if _, ok := cfg.ResolvePresetRole("advisor"); ok {
+		t.Fatal("ResolvePresetRole with empty Config.Preset returned true")
+	}
+	cfg.Preset = "review"
+	reviewAdvisor, ok := cfg.ResolvePresetRole("advisor")
+	if !ok || reviewAdvisor.Model != "openai/gpt-6-astra" || reviewAdvisor.Effort != "high" || !slices.Equal(reviewAdvisor.Fallbacks, []string{"google/gemini-4-argon"}) {
+		t.Fatalf("cfg.ResolvePresetRole(advisor) = (%+v, %v)", reviewAdvisor, ok)
+	}
+}
+
+func TestBuiltinPresets_AllBuiltinProvidersHaveNonEmptyDefaults(t *testing.T) {
+	allProviders := []string{
+		"anthropic", "openai", "chatgpt", "google", "xai", "muse-code", "devin", "cursor", "antigravity", "copilot",
+		"zai", "openrouter", "deepseek", "opencode-go", "commandcode", "minimax", "qwen", "kimi", "moonshot",
+	}
+	for _, provider := range allProviders {
+		assertBuiltinProviderDefaults(t, provider)
+	}
+
+	muse := config.BuiltinPresets("muse-code")[0]
+	requireConfigValue(t, muse.Default, "muse-code/muse-spark-1.3")
+	requireConfigValue(t, muse.Slow, "muse-code/muse-wonder-1.0")
+	requireConfigValue(t, muse.Smol, "muse-code/muse-ember-1.0")
+	requireConfigValue(t, muse.Advisor, "muse-code/muse-wonder-1.0")
+
+	xai := config.BuiltinPresets("xai")[0]
+	requireConfigValue(t, xai.Default, "xai/grok-4.6")
+	requireConfigValue(t, xai.Slow, "xai/grok-4.7")
+	requireConfigValue(t, xai.Smol, "xai/grok-4.20-0309-non-reasoning")
+	requireConfigValue(t, xai.Advisor, "xai/grok-4.7")
+
+	assertProviderPriorityOrder(t, "cursor", "zai")
+	assertProviderPriorityOrder(t, "devin", "openrouter")
+}
+
+func assertBuiltinProviderDefaults(t *testing.T, provider string) {
+	t.Helper()
+	balanced := config.BuiltinPresets(provider)[0]
+	prefix := provider + "/"
+	for _, role := range config.PresetRoles() {
+		spec, ok := balanced.ResolveRole(role)
+		if !ok || !strings.HasPrefix(spec.Model, prefix) || len(spec.Model) <= len(prefix) {
+			t.Fatalf("provider %q role %q resolved to (%+v, %v), want prefix %q", provider, role, spec, ok, prefix)
+		}
+	}
+}
+
+func assertProviderPriorityOrder(t *testing.T, higher, lower string) {
+	t.Helper()
+	balanced := config.BuiltinPresets(lower, higher)[0]
+	if !strings.HasPrefix(balanced.Default, higher+"/") {
+		t.Fatalf("expected %s ahead of %s, got %q", higher, lower, balanced.Default)
+	}
+	if len(balanced.Fallbacks) != 1 || !strings.HasPrefix(balanced.Fallbacks[0], lower+"/") {
+		t.Fatalf("expected %s fallback, got %v", lower, balanced.Fallbacks)
 	}
 }

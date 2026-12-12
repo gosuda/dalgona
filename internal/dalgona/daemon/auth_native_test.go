@@ -52,7 +52,7 @@ func newAuthRigWithWindows(t *testing.T, loopback bool, providers map[string]oau
 	}
 	t.Cleanup(func() { _ = closeHost() })
 	clock := &shiftedClock{}
-	catalog := newAuthCatalog(false, clock.now)
+	catalog := newAuthCatalog(home, false, clock.now)
 	service := rpcserver.NewAuthService(rpcserver.AuthServiceOptions{
 		ProviderLookup: func(id string) (oauth.Provider, bool) {
 			provider, ok := providers[id]
@@ -694,4 +694,85 @@ func oauthStateParameter(t *testing.T, authorizationURL string) []byte {
 		t.Fatal("authorization challenge has no state")
 	}
 	return state
+}
+
+func TestNativeAuthCatalogUsesNativeHomeInsteadOfGlobalEnv(t *testing.T) {
+	envHome, nativeHome, cwd := t.TempDir(), t.TempDir(), t.TempDir()
+	t.Setenv("DALGONA_HOME", envHome)
+	writeAuthHomeConfig(t, envHome, "from_env", "https://env.example.test/mcp")
+	writeAuthHomeConfig(t, nativeHome, "from_native", "https://native.example.test/mcp")
+	cfg, err := config.LoadWithHome(config.ProductDalgona, nativeHome, cwd, config.Flags{})
+	if err != nil {
+		t.Fatalf("LoadWithHome: %v", err)
+	}
+	host, closeHost, err := app.NewHost(t.Context(), app.Options{
+		Product: config.ProductDalgona,
+		Config:  &cfg,
+		Logger:  slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatalf("NewHost: %v", err)
+	}
+	t.Cleanup(func() { _ = closeHost() })
+	peer := connectNativeAuthHost(t, host, nativeHome, true)
+	assertAuthMCPTargets(t, peer, "from_native", "from_env")
+	fallbackPeer := connectNativeAuthHost(t, host, "", true)
+	assertAuthMCPTargets(t, fallbackPeer, "from_native", "from_env")
+}
+
+func writeAuthHomeConfig(t *testing.T, home, name, resource string) {
+	t.Helper()
+	body := "[mcp_servers." + name + "]\nurl = \"" + resource + "\"\noauth = true\n"
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func connectNativeAuthHost(t *testing.T, host *agent.Host, home string, homeOverridden bool) *rpc.Conn {
+	t.Helper()
+	native := NewNative(NativeOptions{
+		Home:           home,
+		Batteries:      &battery.Daemon{},
+		Logger:         slog.New(slog.DiscardHandler),
+		LoopbackAuth:   true,
+		HomeOverridden: homeOverridden,
+	})
+	var opts rpcserver.ServeOptions
+	native.Register(host, &opts)
+	serverConn, clientConn := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = rpcserver.ServeWith(t.Context(), serverConn, host, opts)
+	}()
+	peer := rpc.Dial(t.Context(), clientConn, quietClient{})
+	t.Cleanup(func() {
+		_ = peer.Close()
+		_ = clientConn.Close()
+		<-done
+	})
+	return peer
+}
+
+func assertAuthMCPTargets(t *testing.T, peer *rpc.Conn, wantName, forbidName string) {
+	t.Helper()
+	var list rpc.AuthProvidersResponse
+	authOK(t, peer, rpc.MethodAuthProviders, map[string]any{}, &list)
+	var foundWant, foundForbid bool
+	for _, item := range list.Targets {
+		if item.Target.Kind == rpc.AuthKindMCP && item.Target.Name == wantName {
+			foundWant = true
+		}
+		if item.Target.Kind == rpc.AuthKindMCP && item.Target.Name == forbidName {
+			foundForbid = true
+		}
+	}
+	if !foundWant || foundForbid {
+		t.Fatalf("MCP auth targets: found %q=%v found %q=%v (all=%+v)", wantName, foundWant, forbidName, foundForbid, list.Targets)
+	}
+	_ = authRefused(t, peer, rpc.MethodAuthLogout, map[string]any{"target": map[string]any{"kind": "mcp", "name": forbidName}}, rpc.ErrorInvalidParams)
+	var out struct {
+		SignedIn *bool `json:"signedIn"`
+	}
+	authOK(t, peer, rpc.MethodAuthLogout, map[string]any{"target": map[string]any{"kind": "mcp", "name": wantName}}, &out)
 }

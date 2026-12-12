@@ -296,3 +296,35 @@ func TestDockTextInputFocusedTracksDeclineAndQuestionEditors(t *testing.T) {
 		t.Fatal("TextInputFocused reported true after dock hid")
 	}
 }
+
+func TestShownIDPinsActiveRequestOnNewArrivalAndAdvancesOnResolve(t *testing.T) {
+	h := newHarness(t)
+	late := request("late", methodCommand, 9, commandParams)
+	h.frame(sceneWith(thread(late)))
+	if h.dock.shownID != late.Key {
+		t.Fatalf("shownID = %+v, want %+v", h.dock.shownID, late.Key)
+	}
+	h.must("Run this command?", semantic.Unknown)
+
+	early := request("early", methodPermission, 4, permissionParams)
+	h.frame(sceneWith(thread(early, late)))
+	if h.dock.shownID != late.Key {
+		t.Fatalf("shownID swapped to %+v on arrival, want pinned %+v", h.dock.shownID, late.Key)
+	}
+	h.must("Run this command?", semantic.Unknown)
+
+	afterLate := thread(early)
+	afterLate.Resolved = []state.ResolvedRequest{{Key: late.Key, Method: methodCommand, Resolution: "accepted"}}
+	h.frame(sceneWith(afterLate))
+	if h.dock.shownID != early.Key {
+		t.Fatalf("shownID = %+v after active resolved, want %+v", h.dock.shownID, early.Key)
+	}
+	h.must("Allow workspace access?", semantic.Unknown)
+
+	afterAll := thread()
+	afterAll.Resolved = []state.ResolvedRequest{{Key: early.Key, Method: methodPermission, Resolution: "accepted"}}
+	h.frame(sceneWith(afterAll))
+	if h.dock.shownID != (state.RequestKey{}) || h.dock.Showing() {
+		t.Fatalf("shownID = %+v showing=%v after all resolved, want empty and hidden", h.dock.shownID, h.dock.Showing())
+	}
+}

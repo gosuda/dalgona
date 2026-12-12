@@ -7,7 +7,7 @@
   ],
   "properties": {
     "signedIn": {
-      "const": false
+      "type": "boolean"
     }
   }
 }

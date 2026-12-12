@@ -1,11 +1,13 @@
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { renderMarkdown } from "#lib/markdown.ts";
 import {
+	activeConcreteTheme,
 	clampDiagramScale,
 	clearDiagramCache,
 	createDiagramCache,
 	DIAGRAM_MAX_SCALE,
 	DIAGRAM_MIN_SCALE,
+	d2ThemeOptions,
 	diagramCacheKey,
 	diagramCacheSize,
 	formatDiagramTransform,
@@ -17,6 +19,7 @@ import {
 	renderDiagram,
 	zoomDiagramAt,
 } from "./diagrams";
+import { concreteThemes, palette } from "./theme/palette";
 
 afterEach(() => {
 	clearDiagramCache();
@@ -244,5 +247,42 @@ describe("diagram pan-zoom math", () => {
 		expect(pinched.scale).toBeCloseTo(2, 6);
 		expect(pinched.x).toBeCloseTo(10, 6);
 		expect(pinched.y).toBeCloseTo(10, 6);
+	});
+});
+
+describe("D2 four-palette theme resolution", () => {
+	afterEach(() => {
+		document.documentElement.removeAttribute("data-theme");
+		vi.unstubAllGlobals();
+	});
+
+	test("resolves all four concrete themes and auto modes from document data-theme", () => {
+		let prefersDark = false;
+		vi.stubGlobal("matchMedia", (query: string) => ({
+			matches: query.includes("dark") ? prefersDark : false,
+			media: query,
+			addEventListener: () => undefined,
+			removeEventListener: () => undefined,
+		}));
+
+		for (const theme of concreteThemes) {
+			document.documentElement.setAttribute("data-theme", theme);
+			expect(activeConcreteTheme(document)).toBe(theme);
+			const opts = d2ThemeOptions(theme);
+			expect(opts.themeOverrides?.n7).toBe(palette[theme].canvas);
+			expect(opts.themeOverrides?.b6).toBe(palette[theme].surface);
+		}
+
+		document.documentElement.setAttribute("data-theme", "auto");
+		prefersDark = false;
+		expect(activeConcreteTheme(document)).toBe("day");
+		prefersDark = true;
+		expect(activeConcreteTheme(document)).toBe("night");
+
+		document.documentElement.setAttribute("data-theme", "auto-soft");
+		prefersDark = false;
+		expect(activeConcreteTheme(document)).toBe("soft-day");
+		prefersDark = true;
+		expect(activeConcreteTheme(document)).toBe("soft-night");
 	});
 });

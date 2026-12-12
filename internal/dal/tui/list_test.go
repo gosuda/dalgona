@@ -74,10 +74,16 @@ func configWriteKeys(client *fakeCaller) []string {
 	return keys
 }
 
-func TestModelPickerShowsPresets(t *testing.T) {
+func TestModelPickerOmitsDuplicatePresets(t *testing.T) {
 	t.Parallel()
 	m := openModelPicker(t, &fakeCaller{})
-	assertContains(t, m.View().Content, "default · openai/gpt-test", "smol · openai/gpt-mini")
+	view := stripANSI(m.View().Content)
+	assertContains(t, view, "openai/gpt-test", "openai/gpt-mini")
+	for _, forbidden := range []string{"default · openai/gpt-test", "smol · openai/gpt-mini", "slow · "} {
+		if strings.Contains(view, forbidden) {
+			t.Fatalf("model picker contains duplicate preset %q:\n%s", forbidden, view)
+		}
+	}
 }
 
 func TestModelPickerFilterAndEffort(t *testing.T) {

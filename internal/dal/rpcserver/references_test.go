@@ -24,6 +24,17 @@ func sha256Hex(data string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func distinctBlob(prefix string, total int) string {
+	var b strings.Builder
+	b.Grow(total)
+	for i := 0; b.Len() < total; i++ {
+		b.WriteString(prefix)
+		b.WriteString(strconv.Itoa(i))
+		b.WriteByte(' ')
+	}
+	return b.String()[:total]
+}
+
 func pageItemHeader(t *testing.T, c *nativeClient, threadID, itemType string) rpc.ItemHeader {
 	t.Helper()
 	var snap rpc.HistorySnapshot
@@ -45,7 +56,7 @@ func TestNativeHeadersKeepJournalBlobDescriptors(t *testing.T) {
 	r := newRig(t, config.ApprovalYolo)
 	c := r.connectNative(ServeOptions{})
 	threadID := c.startThread(r)
-	reply := strings.Repeat("blob text ", 8000)
+	reply := distinctBlob("blob-", 80000)
 	r.llm.push(llmReply{body: sseText(reply)})
 	c.ok("turn/start", prompt(threadID, "hi"), nil)
 	completed := c.awaitEvent("item/completed", func(event rpc.Event) bool { return eventItem(t, event).Type == rpc.KindAgent })

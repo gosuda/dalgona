@@ -38,6 +38,7 @@ import {
 	recordThreadTurn,
 	requestsElsewhere,
 	resolveRequest,
+	selectActiveRequest,
 	trackRequest,
 	transcriptForThread,
 } from "./reducer";
@@ -80,6 +81,7 @@ import {
 	liveAuthState,
 	modelBatchEdits,
 	pickSelectedModel,
+	resolveAuthTarget,
 	resolveLoginCompletion,
 	settingsBatchEdits,
 } from "./session/workspace";
@@ -115,6 +117,7 @@ import type {
 	NoticeTone,
 	OutputPage,
 	PresetListResult,
+	PresetScope,
 	QuestionRequest,
 	QuestionSelection,
 	QuestionSubmission,
@@ -158,6 +161,8 @@ import {
 	parseModelListResponse,
 	parseOutputReadResponse,
 	parsePresetListResponse,
+	parseRecipeRunResponse,
+	parseRoleSetResponse,
 	parseSettingsReadResponse,
 	parseSymbolSearchResponse,
 	parseThreadExportResponse,
@@ -207,11 +212,13 @@ export class Session {
 		effort: null,
 	});
 	usage: Readonly<Record<string, TokenUsage>> = $state.raw({});
+	topologies: Readonly<Record<string, TopologyReadResult>> = $state.raw({});
 	statusHide: readonly string[] = $state.raw([]);
 	userAgent: string | null = $state(null);
 	keywords: readonly KeywordDefinition[] = $state.raw([]);
 	advisor: AdvisorSummary = $state({ kind: "unknown" });
 	requests: readonly ServerRequest[] = $state.raw([]);
+	shownRequestId: RequestId | null = $state(null);
 	timedOutQuestions: ReadonlySet<string> = $state.raw(new Set());
 	questionSubmissions: ReadonlyMap<RequestId, QuestionSubmission> = $state.raw(
 		new Map(),
@@ -245,6 +252,11 @@ export class Session {
 	);
 
 	running: boolean = $derived(this.transcript.turnStatus === "inProgress");
+	topology: TopologyReadResult | null = $derived(
+		this.activeThreadId === null
+			? null
+			: (this.topologies[this.activeThreadId] ?? null),
+	);
 	retryRemainingMs: number | null = $derived.by(() => {
 		const wait =
 			this.activeThreadId === null
@@ -260,6 +272,7 @@ export class Session {
 			this.requests,
 			this.activeThreadId,
 			this.transcript.childThreadIds,
+			this.shownRequestId,
 		),
 	);
 	waitingElsewhere: WaitingElsewhere = $derived.by(() => {
@@ -362,6 +375,7 @@ export class Session {
 				this.nextThreadCursor = null;
 				this.loadingThreads = false;
 				this.requests = [];
+				this.shownRequestId = null;
 				this.questionSubmissions = new Map();
 			},
 			bumpSelection: () => {
@@ -371,6 +385,7 @@ export class Session {
 			onNotification: (notification) => this.handleNotification(notification),
 			onRequest: (request) => {
 				this.requests = trackRequest(this.requests, request);
+				this.syncShownRequest();
 				this.notifyAttention("waiting", request.threadId);
 			},
 		});
@@ -458,6 +473,12 @@ export class Session {
 			},
 			loginCompleted: (notification) => {
 				this.handleLoginCompleted(notification);
+			},
+			topologyUpdated: (notification) => {
+				this.topologies = {
+					...this.topologies,
+					[notification.threadId]: notification.topology,
+				};
 			},
 			fileChangesUpdated: (notification) => {
 				this.patchChanges = recordPatchChanges(
@@ -733,26 +754,74 @@ export class Session {
 			.call("dalgona/keywords/match", params, parseKeywordMatches);
 	}
 
-	async listPresets(): Promise<PresetListResult> {
+	async listPresets(scope?: PresetScope): Promise<PresetListResult> {
+		const targetScope =
+			scope ?? (this.activeThreadId === null ? "global" : "thread");
 		const params: JsonValue =
-			this.activeThreadId === null ? {} : { threadId: this.activeThreadId };
+			targetScope === "global" || this.activeThreadId === null
+				? {}
+				: { threadId: this.activeThreadId };
 		return this.conn
 			.requireClient()
 			.call("dalgona/preset/list", params, parsePresetListResponse);
 	}
 
-	async setPreset(name: string): Promise<boolean> {
+	async setPreset(
+		name: string,
+		scope: PresetScope = this.activeThreadId === null ? "global" : "thread",
+		reset: boolean = false,
+	): Promise<boolean> {
 		const generation = this.conn.generation;
-		const params: JsonValue =
-			this.activeThreadId === null
-				? { name }
-				: { threadId: this.activeThreadId, name };
+		const threadId = scope === "thread" ? this.requireThread() : undefined;
+		const params: JsonValue = reset
+			? {
+					...(threadId === undefined ? {} : { threadId }),
+					scope,
+					reset: true,
+				}
+			: {
+					...(threadId === undefined ? {} : { threadId }),
+					name,
+					scope,
+				};
 		await this.conn
 			.requireClient()
 			.call("dalgona/preset/set", params, parseVoidResponse);
 		await this.loadConfig(generation).catch(() => undefined);
 		await this.loadModels(generation).catch(() => undefined);
 		return true;
+	}
+
+	async setRole(
+		role: string,
+		model: string,
+		effort: string,
+		scope: PresetScope,
+		reset: boolean = false,
+	): Promise<void> {
+		const generation = this.conn.generation;
+		const threadId = scope === "thread" ? this.requireThread() : undefined;
+		const trimmedModel = model.trim();
+		const trimmedEffort = effort.trim();
+		const params: JsonValue = reset
+			? {
+					...(threadId === undefined ? {} : { threadId }),
+					scope,
+					role,
+					reset: true,
+				}
+			: {
+					...(threadId === undefined ? {} : { threadId }),
+					scope,
+					role,
+					...(trimmedModel === "" ? {} : { model: trimmedModel }),
+					...(trimmedEffort === "" ? {} : { effort: trimmedEffort }),
+				};
+		await this.conn
+			.requireClient()
+			.call("dalgona/role/set", params, parseRoleSetResponse);
+		await this.loadConfig(generation).catch(() => undefined);
+		await this.loadModels(generation).catch(() => undefined);
 	}
 
 	async readUsage(refresh: boolean = false): Promise<UsageReadResult> {
@@ -832,13 +901,47 @@ export class Session {
 
 	async readTopology(threadId?: string): Promise<TopologyReadResult> {
 		const target = threadId ?? this.requireThread();
-		return this.conn
+		const result = await this.conn
 			.requireClient()
 			.call(
 				"dalgona/topology/read",
 				{ threadId: target },
 				parseTopologyReadResponse,
 			);
+		this.topologies = { ...this.topologies, [target]: result };
+		return result;
+	}
+
+	async runRecipe(target: string, prompt?: string): Promise<void> {
+		if (this.running) {
+			this.refuseCommandWhileRunning("run");
+			return;
+		}
+		const trimmedTarget = target.trim();
+		if (trimmedTarget === "") return;
+		const trimmedPrompt = prompt?.trim() ?? "";
+		const params: JsonValue = {
+			target: trimmedTarget,
+			...(this.activeThreadId === null
+				? {}
+				: { threadId: this.activeThreadId }),
+			...(this.openCwd !== null && this.openCwd !== ""
+				? { cwd: this.openCwd }
+				: {}),
+			...(trimmedPrompt === "" ? {} : { prompt: trimmedPrompt }),
+			operationId: newOperationId(),
+		};
+		try {
+			const result = await this.conn
+				.requireClient()
+				.call("dalgona/recipe/run", params, parseRecipeRunResponse);
+			this.notify("info", `Started ${result.target} (${result.status})`);
+		} catch (error) {
+			this.notify(
+				"error",
+				`Could not run ${trimmedTarget}: ${errorMessage(error)}`,
+			);
+		}
 	}
 
 	async exportThread(
@@ -976,6 +1079,7 @@ export class Session {
 			this.activeThreadId = threadId;
 			this.openCwd = result.cwd;
 			this.transcript = transcriptForThread(result.thread, this.knownChildren);
+			this.syncShownRequest();
 			this.advisor = { kind: "unknown" };
 			this.clearErrors();
 			this.status = result.status;
@@ -997,6 +1101,7 @@ export class Session {
 				if (error instanceof RpcError && error.code === -32602) {
 					this.activeThreadId = null;
 					this.transcript = emptyTranscript(null);
+					this.syncShownRequest();
 				}
 			}
 		} finally {
@@ -1023,6 +1128,7 @@ export class Session {
 			this.activeThreadId = result.thread.summary.id;
 			this.openCwd = result.cwd;
 			this.transcript = transcriptForThread(result.thread);
+			this.syncShownRequest();
 			this.status = result.status;
 			if (result.usage !== null) {
 				this.usage = {
@@ -1299,11 +1405,12 @@ export class Session {
 			if (this.login !== flow) return;
 		}
 		try {
+			const target = resolveAuthTarget(this.loginProviders, provider);
 			const status = await this.conn
 				.requireClient()
 				.call(
 					"dalgona/auth/start",
-					authStartParams(method, provider, newOperationId()),
+					authStartParams(method, target, newOperationId()),
 					parseAuthStatusResponse,
 				);
 			if (this.login !== flow) {
@@ -1370,11 +1477,12 @@ export class Session {
 		try {
 			let transactionId = reuseTx;
 			if (transactionId === null) {
+				const target = resolveAuthTarget(this.loginProviders, provider);
 				const started = await this.conn
 					.requireClient()
 					.call(
 						"dalgona/auth/start",
-						authStartParams("apiKey", provider, newOperationId()),
+						authStartParams("apiKey", target, newOperationId()),
 						parseAuthStatusResponse,
 					);
 				if (this.login !== active) {
@@ -1497,15 +1605,13 @@ export class Session {
 		}
 	}
 
-	async logoutProvider(provider: string): Promise<void> {
+	async logoutProvider(provider: string, slotId?: string): Promise<void> {
 		try {
+			const target = resolveAuthTarget(this.loginProviders, provider);
+			const params = authLogoutParams(target, newOperationId(), slotId);
 			await this.conn
 				.requireClient()
-				.call(
-					"dalgona/auth/logout",
-					authLogoutParams(provider, newOperationId()),
-					parseAuthLogoutResponse,
-				);
+				.call("dalgona/auth/logout", params, parseAuthLogoutResponse);
 			this.notify("info", `Signed out of ${provider}`);
 			this.reloadModels();
 			await this.loadLoginProviders();
@@ -1695,6 +1801,7 @@ export class Session {
 		);
 		if (selection === this.selectionGeneration) {
 			this.transcript = transcriptForThread(thread, this.knownChildren);
+			this.syncShownRequest();
 		}
 	}
 
@@ -1741,6 +1848,10 @@ export class Session {
 	private refuseWhileRunning(kind: PanelKind): void {
 		const name =
 			slashCommands.find((command) => command.panel === kind)?.name ?? kind;
+		this.refuseCommandWhileRunning(name);
+	}
+
+	private refuseCommandWhileRunning(name: string): void {
 		const text = `/${name} is unavailable while a turn is working; wait for it to finish or interrupt it first`;
 		this.notify("warning", text, [
 			{ label: "Interrupt", run: () => void this.interruptTurn() },
@@ -1797,8 +1908,18 @@ export class Session {
 		);
 	}
 
+	private syncShownRequest(): void {
+		this.shownRequestId = selectActiveRequest(
+			this.requests,
+			this.activeThreadId,
+			this.transcript.childThreadIds,
+			this.shownRequestId,
+		).shownID;
+	}
+
 	private settleRequest(request: ServerRequest): void {
 		this.requests = resolveRequest(this.requests, request.id);
+		this.syncShownRequest();
 		this.patchChanges = forgetPatchChanges(this.patchChanges, request);
 		if (this.questionSubmissions.has(request.id)) {
 			const submissions = new Map(this.questionSubmissions);
@@ -1825,6 +1946,9 @@ export class Session {
 				update.transcript.items.length !== previous.items.length);
 		this.assignTranscript(update.transcript, structural);
 		this.knownChildren = update.knownChildren;
+		if (update.transcript.childThreadIds !== previous.childThreadIds) {
+			this.syncShownRequest();
+		}
 		if (update.transcript.turnStatus !== previous.turnStatus) {
 			this.reviewNote = null;
 		}
