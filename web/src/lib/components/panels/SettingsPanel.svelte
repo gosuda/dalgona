@@ -62,13 +62,10 @@ function fieldId(key: string): string {
 
 async function save(): Promise<void> {
 	if (saving) return;
-	problem = draftProblem(draft, presentKeys);
+	const saved = draftFromSettings(session.settingValues);
+	problem = draftProblem(draft, presentKeys, saved);
 	if (problem !== null) return;
-	const edits = settingEdits(
-		draftFromSettings(session.settingValues),
-		draft,
-		presentKeys,
-	);
+	const edits = settingEdits(saved, draft, presentKeys);
 	if (edits.length === 0) {
 		onClose();
 		return;
@@ -119,7 +116,9 @@ async function save(): Promise<void> {
 												}}
 											>
 												{#if !spec.validValues.includes(draft[spec.key])}
-													<option value={draft[spec.key]}>Select…</option>
+													<option value={draft[spec.key]}>
+														{draft[spec.key] === "" ? "Select…" : draft[spec.key]}
+													</option>
 												{/if}
 												{#each spec.options as option (option.value)}
 													<option value={option.value}>{option.label}</option>

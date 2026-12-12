@@ -393,11 +393,16 @@ export function parseUsageReservePct(raw: string): number | null {
 export function draftProblem(
 	draft: SettingsDraft,
 	presentKeys?: ReadonlySet<string>,
+	saved?: SettingsDraft,
 ): string | null {
 	for (const spec of settingSpecs) {
 		if (presentKeys !== undefined && !presentKeys.has(spec.key)) continue;
 		if (spec.kind === "enum") {
-			if (!spec.validValues.includes(draft[spec.key])) {
+			const unchangedConfigured =
+				saved !== undefined &&
+				draft[spec.key] === saved[spec.key] &&
+				draft[spec.key] !== "";
+			if (!unchangedConfigured && !spec.validValues.includes(draft[spec.key])) {
 				return `Choose a ${spec.emptyLabel}.`;
 			}
 		} else if (spec.kind === "integer") {

@@ -754,9 +754,13 @@ export class Session {
 			.call("dalgona/keywords/match", params, parseKeywordMatches);
 	}
 
-	async listPresets(): Promise<PresetListResult> {
+	async listPresets(scope?: PresetScope): Promise<PresetListResult> {
+		const targetScope =
+			scope ?? (this.activeThreadId === null ? "global" : "thread");
 		const params: JsonValue =
-			this.activeThreadId === null ? {} : { threadId: this.activeThreadId };
+			targetScope === "global" || this.activeThreadId === null
+				? {}
+				: { threadId: this.activeThreadId };
 		return this.conn
 			.requireClient()
 			.call("dalgona/preset/list", params, parsePresetListResponse);

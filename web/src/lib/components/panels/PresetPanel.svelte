@@ -113,15 +113,24 @@ function effectiveRoleState(role: PresetRole): RoleOverrideState {
 	};
 }
 
-async function refreshPresets(preserveScope: boolean): Promise<void> {
+async function refreshPresets(
+	preserveScope: boolean,
+	targetScope?: PresetScope,
+): Promise<void> {
 	const seq = ++loadSeq;
 	loading = true;
 	error = "";
+	const requestedScope = targetScope ?? (preserveScope ? scope : undefined);
 	try {
-		const loaded = await session.listPresets();
+		const loaded = await session.listPresets(requestedScope);
 		if (seq !== loadSeq) return;
 		result = loaded;
-		if (!preserveScope) {
+		if (targetScope !== undefined) {
+			scope =
+				targetScope === "thread" && session.activeThreadId === null
+					? "global"
+					: targetScope;
+		} else if (!preserveScope) {
 			scope =
 				session.activeThreadId !== null ? (loaded.scope ?? "thread") : "global";
 		} else if (scope === "thread" && session.activeThreadId === null) {
@@ -140,6 +149,13 @@ async function refreshPresets(preserveScope: boolean): Promise<void> {
 	} finally {
 		if (seq === loadSeq) loading = false;
 	}
+}
+
+function switchScope(next: PresetScope): void {
+	if (next === "thread" && !hasThread) return;
+	if (scope === next) return;
+	scope = next;
+	void refreshPresets(true, next);
 }
 
 $effect(() => {
@@ -192,7 +208,7 @@ async function saveRoleOverride(role: PresetRole): Promise<void> {
 	error = "";
 	try {
 		await session.setRole(role, model, effort, scope);
-		await refreshPresets(true);
+		await refreshPresets(true, scope);
 	} catch (failure) {
 		error = errorMessage(failure);
 	} finally {
@@ -206,7 +222,7 @@ async function resetRoleOverride(role: PresetRole): Promise<void> {
 	error = "";
 	try {
 		await session.setRole(role, "", "", scope, true);
-		await refreshPresets(true);
+		await refreshPresets(true, scope);
 	} catch (failure) {
 		error = errorMessage(failure);
 	} finally {
@@ -227,9 +243,7 @@ async function resetRoleOverride(role: PresetRole): Promise<void> {
 						class="scope-btn"
 						aria-pressed={scope === "thread"}
 						aria-disabled={hasThread ? undefined : "true"}
-						onclick={() => {
-							if (hasThread) scope = "thread";
-						}}
+						onclick={() => switchScope("thread")}
 					>
 						This thread
 					</button>
@@ -237,7 +251,7 @@ async function resetRoleOverride(role: PresetRole): Promise<void> {
 						type="button"
 						class="scope-btn"
 						aria-pressed={scope === "global"}
-						onclick={() => (scope = "global")}
+						onclick={() => switchScope("global")}
 					>
 						Global default
 					</button>

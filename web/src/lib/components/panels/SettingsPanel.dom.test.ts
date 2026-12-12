@@ -457,4 +457,36 @@ describe("settings panel", () => {
 			/\.checks\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit,\s*minmax\(min\(8rem,\s*100%\),\s*1fr\)\);[^}]*max-width:\s*100%;[^}]*min-width:\s*0;/s,
 		);
 	});
+
+	test("preserves valid configured edit_style values outside interactive choices during unrelated saves", async () => {
+		for (const style of ["hashline-enhanced", "replace", "apply_patch"]) {
+			const { ports } = await openSettings({
+				...dalgonaBaseline,
+				edit_style: style,
+			});
+			const editStyleSelect = screen.getByLabelText(
+				"Edit style",
+			) as HTMLSelectElement;
+			expect(editStyleSelect.value).toBe(style);
+			await fireEvent.change(
+				screen.getByRole("combobox", { name: "Approval" }),
+				{
+					target: { value: "yolo" },
+				},
+			);
+			await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+			await vi.waitFor(() => {
+				expect(batchCalls(ports[0])).toHaveLength(1);
+			});
+			expect(batchCalls(ports[0])).toEqual([
+				{
+					edits: [
+						{ keyPath: "approval", value: "yolo", mergeStrategy: "replace" },
+					],
+				},
+			]);
+			cleanup();
+			document.body.replaceChildren();
+		}
+	});
 });
