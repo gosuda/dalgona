@@ -11,11 +11,15 @@ type Endpoint int
 const (
 	ExecServer Endpoint = iota + 1
 	Bridge
+	ProvisionAuth
 )
 
 func (e Endpoint) Argv() []string {
 	if e == Bridge {
 		return []string{"sh", "-c", `exec "$HOME/.dalgona/bin/dalgona" bridge`}
+	}
+	if e == ProvisionAuth {
+		return []string{"sh", "-c", `exec "$HOME/.dalgona/bin/dalgona" __provision-auth`}
 	}
 	return []string{"sh", "-c", `exec "$HOME/.dalgona/bin/dalgona" exec-server --listen stdio:// --root /workspace`}
 }

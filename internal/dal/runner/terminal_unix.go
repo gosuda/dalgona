@@ -50,6 +50,9 @@ func startTerminal(cmd *exec.Cmd, launch TerminalLaunch, columns, rows int) (Ter
 		return nil, errors.Join(fmt.Errorf("runner: release pty slave: %w", closeErr), cmd.Process.Kill(), master.Close())
 	}
 	t := &ptyTerminal{launch: launch, master: master, cmd: cmd, done: make(chan struct{})}
+	if launch.Sandbox != SandboxOff {
+		RegisterConfinedShimPID(cmd.Process.Pid)
+	}
 	go t.wait()
 	return t, nil
 }
@@ -93,6 +96,9 @@ func setWindowSize(master *os.File, columns, rows int) error {
 }
 
 func (t *ptyTerminal) wait() {
+	if t.launch.Sandbox != SandboxOff {
+		defer UnregisterConfinedShimPID(t.cmd.Process.Pid)
+	}
 	err := t.cmd.Wait()
 	code, signal := exitDetails(t.cmd, err)
 	t.exit = Exit{Code: code, Signal: signal, EndedAt: time.Now()}

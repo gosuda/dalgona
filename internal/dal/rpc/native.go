@@ -127,15 +127,28 @@ type (
 		WorkspaceHandles int `json:"workspaceHandles"`
 		TerminalSessions int `json:"terminalSessions"`
 	}
+	SandboxCapabilities struct {
+		Backend            string   `json:"backend"`
+		Available          bool     `json:"available"`
+		UnavailableCause   string   `json:"unavailableCause,omitzero"`
+		Modes              []string `json:"modes,omitzero"`
+		NetworkEnforcement string   `json:"networkEnforcement"`
+		NetworkDetail      string   `json:"networkDetail,omitzero"`
+		SocketIsolation    string   `json:"socketIsolation,omitzero"`
+		OuterSandbox       bool     `json:"outerSandbox,omitzero"`
+		OuterSandboxReason string   `json:"outerSandboxReason,omitzero"`
+		Detail             string   `json:"detail,omitzero"`
+	}
 	Capabilities struct {
-		Version                   int              `json:"version"`
-		DaemonInstanceID          string           `json:"daemonInstanceId"`
-		BackendBuild              string           `json:"backendBuild"`
-		Platform                  Platform         `json:"platform"`
-		Features                  map[string]int   `json:"features"`
-		ReceiptMethods            []string         `json:"receiptMethods"`
-		TerminalCheckpointVersion int              `json:"terminalCheckpointVersion,omitzero"`
-		Limits                    CapabilityLimits `json:"limits"`
+		Version                   int                  `json:"version"`
+		DaemonInstanceID          string               `json:"daemonInstanceId"`
+		BackendBuild              string               `json:"backendBuild"`
+		Platform                  Platform             `json:"platform"`
+		Features                  map[string]int       `json:"features"`
+		ReceiptMethods            []string             `json:"receiptMethods"`
+		TerminalCheckpointVersion int                  `json:"terminalCheckpointVersion,omitzero"`
+		Limits                    CapabilityLimits     `json:"limits"`
+		Sandbox                   *SandboxCapabilities `json:"sandbox,omitzero"`
 	}
 	ContentSource struct {
 		Kind      string `json:"kind"`

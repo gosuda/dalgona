@@ -4,7 +4,6 @@ package shell
 
 import (
 	"errors"
-	"image"
 	"testing"
 
 	"gioui.org/io/key"
@@ -13,11 +12,12 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 func TestAccessibleWindowCommandRunsOnceInNextFrame(t *testing.T) {
 	h := newHarness(t)
-	h.size = image.Pt(1280, 1200)
+	h.size.Y += appEntries * int(theme.ControlHeight)
 	h.ax = accesstest.New()
 	v := state.Snapshot{}.View()
 	h.settle(v)

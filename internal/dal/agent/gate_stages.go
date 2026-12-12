@@ -22,6 +22,9 @@ func (w *worker) decide(ctx context.Context, gc gateCall, requestID string) verd
 	if refusal, refused := w.readOnlyRefusal(run.gc.class, tool.Spec{Name: run.gc.call.Name, Network: run.gc.network}); refused {
 		return refusal
 	}
+	if refusal, refused := w.sandboxReadOnlyEditRefusal(run); refused {
+		return refusal
+	}
 	if v, ok := gateMandatory(run); ok {
 		return v
 	}
@@ -35,6 +38,13 @@ func (w *worker) decide(ctx context.Context, gc gateCall, requestID string) verd
 		return v
 	}
 	return w.gateDecider(ctx, run)
+}
+
+func (w *worker) sandboxReadOnlyEditRefusal(run gateRun) (verdict, bool) {
+	if run.gc.class != tool.ClassEdit || run.approval == config.ApprovalYolo || w.settings.Sandbox != config.SandboxReadOnly {
+		return verdict{}, false
+	}
+	return decline("sandbox", "[sandbox] blocked edit in read-only mode (use workspace-write to allow edits)"), true
 }
 
 func (w *worker) gatePrepare(gc gateCall, requestID string) gateRun {

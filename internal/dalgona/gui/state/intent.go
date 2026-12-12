@@ -63,12 +63,16 @@ type (
 		Request RequestKey
 		Result  jsontext.Value
 	}
-	RetryDetails  struct{ Request RequestKey }
-	Retry         struct{ OperationID string }
-	Check         struct{ OperationID string }
-	Dismiss       struct{ OperationID string }
-	Restore       struct{ OperationID string }
-	DismissNotice struct{ ID uint64 }
+	RetryDetails     struct{ Request RequestKey }
+	Retry            struct{ OperationID string }
+	Check            struct{ OperationID string }
+	Dismiss          struct{ OperationID string }
+	Restore          struct{ OperationID string }
+	DismissNotice    struct{ ID uint64 }
+	SetThreadSandbox struct {
+		Thread ThreadKey
+		Mode   string
+	}
 )
 
 func (i Connect) apply(m *machine) {
@@ -229,8 +233,23 @@ func (i Refresh) apply(m *machine) {
 
 func (i PutDraft) apply(m *machine) { m.keep(i.Key, i.Draft) }
 
+func (i SetThreadSandbox) apply(m *machine) {
+	meta := m.meta[i.Thread]
+	meta.sandbox = i.Mode
+	m.meta[i.Thread] = meta
+	if ep := m.endpoints[i.Thread.Endpoint]; ep != nil {
+		if ts := ep.threads[i.Thread.Thread]; ts != nil {
+			m.touch(ts)
+		}
+		if i.Thread.Thread == "" {
+			ep.version++
+			m.dirty = true
+		}
+	}
+}
+
 func (i Send) apply(m *machine) {
-	params := rpc.TurnStartParams{ThreadID: i.Key.Thread, Input: i.Draft.input()}
+	params := rpc.TurnStartParams{ThreadID: i.Key.Thread, Input: i.Draft.input(), SandboxPolicy: m.sandboxPolicyFor(i.Key.thread())}
 	m.submit(i.Key, i.Draft, &mutation{key: i.Key, method: methodTurnStart, params: params, payload: i.Draft})
 }
 

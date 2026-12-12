@@ -190,7 +190,7 @@ func newAnthropicRig(t *testing.T, models string) (*rig, *fakeAnthropic) {
 		Journal: store, Auth: credentials, ProviderIDs: []string{"anthropic"},
 		Config: config.Config{
 			Home: r.home, Cwd: r.cwd, Model: "anthropic/claude-test", Approval: config.ApprovalYolo,
-			Sandbox: config.SandboxOff, Product: config.ProductDal, Reasoning: config.ReasoningDefault,
+			Sandbox: config.SandboxConfig{Mode: config.SandboxOff}, Product: config.ProductDal, Reasoning: config.ReasoningDefault,
 		},
 		Providers: func(onRetry agent.RetryFunc) (*model.Registry, error) {
 			registry := model.NewRegistry()

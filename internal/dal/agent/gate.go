@@ -10,6 +10,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/rules"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/shellargs"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 )
@@ -161,7 +162,7 @@ func (w *worker) action(gc gateCall) Action {
 }
 
 func (w *worker) sandboxed(gc gateCall) bool {
-	return !gc.escalate && w.settings.Sandbox != config.SandboxOff && w.t.host.cfg.SandboxCause() == "" && w.sandboxChoice() != event.SandboxChoiceDangerous
+	return !gc.escalate && w.settings.Sandbox != config.SandboxOff && w.t.SandboxCapabilities().Available && w.sandboxChoice() != event.SandboxChoiceDangerous
 }
 
 func (w *worker) task() string {
@@ -334,8 +335,16 @@ func grantPrefixFor(gc gateCall) (string, bool) {
 	return prefix, true
 }
 
-func (h *Host) outsideRoots(cwd string, paths []string) []string {
-	roots := append([]string{resolveExisting(cwd)}, h.roots...)
+func (w *worker) outsideRoots(paths []string) []string {
+	var granted []string
+	if v, err := w.t.view(context.Background()); err == nil {
+		granted = v.state.SandboxRoots
+	}
+	return w.t.host.outsideRoots(w.t.created.Cwd, granted, paths)
+}
+
+func (h *Host) outsideRoots(cwd string, extraRoots, paths []string) []string {
+	roots := h.resolvedWritableRoots(cwd, extraRoots)
 	var outside []string
 	for _, path := range paths {
 		if !filepath.IsAbs(path) {
@@ -346,6 +355,30 @@ func (h *Host) outsideRoots(cwd string, paths []string) []string {
 		}
 	}
 	return outside
+}
+
+func (h *Host) resolvedWritableRoots(cwd string, extraRoots []string) []string {
+	cfg := h.Config()
+	allExtra := mergedExtraRoots(cfg.Sandbox.WritableRoots, extraRoots, nil)
+	if compiled, err := runner.CompilePolicy(runner.PolicyInput{
+		Mode:       runner.SandboxWorkspaceWrite,
+		Profile:    runner.ProfileWorkspace,
+		Cwd:        cwd,
+		ExtraRoots: allExtra,
+	}); err == nil {
+		return compiled.WritableRoots
+	}
+	roots := []string{resolveExisting(cwd)}
+	for _, root := range allExtra {
+		if root == "" {
+			continue
+		}
+		if !filepath.IsAbs(root) {
+			root = filepath.Join(cwd, root)
+		}
+		roots = append(roots, resolveExisting(filepath.Clean(root)))
+	}
+	return roots
 }
 
 func insideRoots(roots []string, path string) bool {

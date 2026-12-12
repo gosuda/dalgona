@@ -125,6 +125,23 @@ async function save(): Promise<void> {
 												{/each}
 											</select>
 										</SettingsRow>
+									{:else if spec.kind === "paths"}
+										<SettingsRow
+											title={spec.title}
+											description={spec.description}
+											settingKey={spec.key}
+											forId={controlId}
+											descriptionId={descId}
+											align="start"
+										>
+											<textarea
+												id={controlId}
+												class="roots-input"
+												rows={3}
+												aria-describedby={descId}
+												bind:value={draft["sandbox.writable_roots"]}
+											></textarea>
+										</SettingsRow>
 									{:else if spec.kind === "integer"}
 										<SettingsRow
 											title={spec.title}
@@ -266,6 +283,20 @@ async function save(): Promise<void> {
 		margin: 0;
 		color: var(--dim);
 		font-size: var(--size-small);
+	}
+
+	.roots-input {
+		width: 100%;
+		min-width: 0;
+		border: var(--border-width) solid var(--strong);
+		border-radius: var(--radius-control);
+		background: var(--tone);
+		color: var(--text);
+		padding: var(--space-2) var(--space-3);
+		font-family: var(--face-mono);
+		font-size: var(--size-small);
+		line-height: var(--leading-code);
+		resize: vertical;
 	}
 
 	.settings-group {

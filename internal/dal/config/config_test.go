@@ -53,7 +53,9 @@ func TestLoad_defaults(t *testing.T) {
 	requireConfigValue(t, cfg.Model, "")
 	requireConfigValue(t, cfg.Reasoning, config.ReasoningDefault)
 	requireConfigValue(t, cfg.Approval, config.ApprovalAuto)
-	requireConfigValue(t, cfg.Sandbox, config.SandboxWorkspaceWrite)
+	requireConfigValue(t, cfg.Sandbox.Mode, config.SandboxWorkspaceWrite)
+	requireConfigValue(t, cfg.Sandbox.Network, config.SandboxNetworkAllow)
+	requireConfigValue(t, cfg.Sandbox.OnUnavailable, config.SandboxUnavailableAdaptive)
 	requireConfigValue(t, cfg.Runner, "local")
 	requireConfigValue(t, cfg.EditStyle.EditStyle("any/model"), "anchor")
 	requireConfigValue(t, cfg.StreamStartTimeout, time.Minute)
@@ -95,11 +97,11 @@ func TestLoad_modelPrecedence(t *testing.T) {
 }
 
 func TestLoad_explicitEmptyAndFalseOverrides(t *testing.T) {
-	cfg, err := loadConfig(t, config.ProductDalgona, "sandbox_writable_roots = [\"/work\"]\n[herdr]\nsubagent_panes = true\n", "sandbox_writable_roots = []\n[herdr]\nsubagent_panes = false\n", config.Flags{})
+	cfg, err := loadConfig(t, config.ProductDalgona, "[sandbox]\nwritable_roots = [\"/work\"]\n[herdr]\nsubagent_panes = true\n", "[sandbox]\nwritable_roots = []\n[herdr]\nsubagent_panes = false\n", config.Flags{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.SandboxWritableRoots) != 0 || cfg.Herdr.SubagentPanes {
+	if len(cfg.Sandbox.WritableRoots) != 0 || cfg.Herdr.SubagentPanes {
 		t.Fatalf("settings did not override explicit values: %+v", cfg)
 	}
 }
@@ -386,14 +388,17 @@ model = "openai/gpt"
 reasoning = "high"
 approval = "auto"
 tool_mode = "eval-first"
-sandbox = "off"
-sandbox_writable_roots = ["/tmp"]
 compaction_threshold = 0.7
 compaction_keep_tokens = 1000
 stream_start_timeout = "2s"
 stream_idle_timeout = "0s"
 runner = "box"
 remote = "cloud"
+[sandbox]
+mode = "off"
+writable_roots = ["/tmp"]
+network = "deny"
+on_unavailable = "fail"
 [providers.custom]
 base_url = "https://example.test"
 api_key_env = "CUSTOM_KEY"
@@ -430,6 +435,9 @@ slow = "openai/slow"
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireConfigValue(t, cfg.Sandbox.Mode, config.SandboxOff)
+	requireConfigValue(t, cfg.Sandbox.Network, config.SandboxNetworkDeny)
+	requireConfigValue(t, cfg.Sandbox.OnUnavailable, config.SandboxUnavailableFail)
 	requireConfigValue(t, cfg.Eval.Set, true)
 	requireConfigValue(t, cfg.Eval.Uses == nil, false)
 	requireConfigValue(t, len(cfg.Eval.Uses), 0)

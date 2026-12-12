@@ -5,12 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/fsutil"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/sandboxsvc"
 )
@@ -107,7 +108,7 @@ func (r *Remotes) CloudUp(ctx context.Context, req CloudUpRequest) (CloudBox, er
 	}
 	if req.CopyAuth {
 		steps.enter(ProgressPublishing)
-		if err := r.copyAuth(ctx, remote); err != nil {
+		if err := r.copyAuth(ctx, svc, current); err != nil {
 			return CloudBox{}, err
 		}
 	}
@@ -235,21 +236,24 @@ func (r *Remotes) seedWorkspace(ctx context.Context, box runner.Runner, boxID, w
 	return err
 }
 
-func (r *Remotes) copyAuth(ctx context.Context, box runner.Runner) error {
-	data, err := os.ReadFile(filepath.Join(r.home, "auth.json"))
+func (r *Remotes) copyAuth(ctx context.Context, svc sandboxsvc.Service, boxID string) error {
+	source, err := fsutil.OpenNoFollow(filepath.Join(r.home, "auth.json"))
 	if err != nil {
 		return fmt.Errorf("remote: read auth.json: %w", err)
 	}
-	out, code, err := boxRun(ctx, box, "sh", "-c", `mkdir -p "$HOME/.dalgona" && printf '\n%s' "$HOME"`)
+	defer func() { _ = source.Close() }()
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	stream, err := svc.Connect(ctx, boxID, sandboxsvc.ProvisionAuth)
 	if err != nil {
-		return err
+		return fmt.Errorf("remote: connect to provision box %s: %w", boxID, err)
 	}
-	if code != 0 {
-		return fmt.Errorf("remote: box home probe exited %d: %s", code, strings.TrimSpace(out))
-	}
-	home := out[strings.LastIndexByte(out, '\n')+1:]
-	if err := box.WriteFile(ctx, home+"/.dalgona/auth.json", data, 0o600); err != nil {
-		return fmt.Errorf("remote: copy auth.json: %w", err)
+	closeStream := sync.OnceFunc(func() { _ = stream.Close() })
+	defer closeStream()
+	stop := context.AfterFunc(ctx, closeStream)
+	defer stop()
+	if err := runner.SendBoxAuth(stream, source); err != nil {
+		return fmt.Errorf("remote: copy auth.json: %w", errors.Join(ctx.Err(), err))
 	}
 	return nil
 }

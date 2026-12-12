@@ -37,7 +37,10 @@ func sampleSettings(theme string) map[string]any {
 func fullSettings(dalgona bool) map[string]any {
 	rows := []settingRow{
 		{Key: "approval", Value: "auto", Options: []any{"auto", "yolo", "ask"}},
-		{Key: "sandbox", Value: "workspace-write", Options: []any{"workspace-write", "off"}},
+		{Key: "sandbox.mode", Value: "workspace-write", Options: []any{"read-only", "workspace-write", "off"}},
+		{Key: "sandbox.writable_roots", Value: []string{}, Options: nil},
+		{Key: "sandbox.network", Value: "deny", Options: []any{"allow", "deny"}},
+		{Key: "sandbox.on_unavailable", Value: "adaptive", Options: []any{"adaptive", "ask", "prompt-each", "allow", "fail"}},
 		{Key: "tool_mode", Value: "eval-first", Options: []any{"normal", "eval-first", "eval-only"}},
 		{Key: "edit_style", Value: "anchor", Options: []any{"anchor", "magic", "hashline"}},
 		{Key: "shell_env", Value: "snapshot", Options: []any{"snapshot", "inherit"}},
@@ -153,10 +156,11 @@ func TestSettingsFailureKeepsValuesAndLinksOpenTheirPanels(t *testing.T) {
 	}
 }
 
-func TestSettingsDalgona14RowsAndOrder(t *testing.T) {
+func TestSettingsDalgonaRowsAndOrder(t *testing.T) {
 	h := settingsPanelWithPayload(t, fullSettings(true))
 	wantOrder := []string{
-		"Approval", "Sandbox", "Tool mode", "Edit style", "Shell environment",
+		"Approval", "Sandbox mode", "Additional writable roots", "Sandbox network", "When sandbox is unavailable",
+		"Tool mode", "Edit style", "Shell environment",
 		"Usage reserve (%)", "Verbosity", "Theme", "Icons", "Hidden status items",
 		"Features", "Review edits", "Memory", "LSP diagnostics", "Notifications",
 		"More settings",
@@ -185,7 +189,7 @@ func TestSettingsDalgona14RowsAndOrder(t *testing.T) {
 
 	edits := params[batchWrite](t, h.call("config/batchWrite")).Edits
 	want := []settingEdit{
-		replaceEdit("sandbox", "off"),
+		replaceEdit("sandbox.mode", "off"),
 		replaceEdit("tool_mode", "normal"),
 		replaceEdit("edit_style", "hashline"),
 		replaceEdit("shell_env", "inherit"),
@@ -201,10 +205,11 @@ func TestSettingsDalgona14RowsAndOrder(t *testing.T) {
 	}
 }
 
-func TestSettingsDal12RowsOmitsDalgonaOnly(t *testing.T) {
+func TestSettingsDalRowsOmitDalgonaOnly(t *testing.T) {
 	h := settingsPanelWithPayload(t, fullSettings(false))
 	h.want(
-		"Approval", "Sandbox", "Tool mode", "Edit style", "Shell environment",
+		"Approval", "Sandbox mode", "Additional writable roots", "Sandbox network", "When sandbox is unavailable",
+		"Tool mode", "Edit style", "Shell environment",
 		"Usage reserve (%)", "Verbosity", "Theme", "Icons", "Hidden status items",
 		"Features", "LSP diagnostics", "Notifications",
 	)
@@ -278,5 +283,28 @@ func TestSettingsC08NotificationsWidgetIsFinalRow(t *testing.T) {
 	c08Idx := slices.Index(labels, "Desktop notifications are on")
 	if notifIdx < 0 || linksIdx < 0 || c08Idx < 0 || c08Idx <= linksIdx || linksIdx <= notifIdx {
 		t.Fatalf("order mismatch (notif=%d, links=%d, c08=%d) in %q", notifIdx, linksIdx, c08Idx, labels)
+	}
+}
+
+func TestSettingsFourKeySandboxSettings(t *testing.T) {
+	h := settingsPanelWithPayload(t, fullSettings(true))
+	h.want("Sandbox mode", "Read-only", "Workspace write", "Sandbox network", "When sandbox is unavailable", "Adaptive", "Additional writable roots")
+	h.choose("Read-only")
+	h.choose("Allow")
+	h.choose("Fail")
+	h.typeInto(&h.panels.settings.roots, "/tmp/extra, /var/cache")
+	h.click("Save")
+	call := h.call("config/batchWrite")
+	edits := params[batchWrite](t, call).Edits
+	got := map[string]any{}
+	for _, e := range edits {
+		got[e.KeyPath] = e.Value
+	}
+	if got["sandbox.mode"] != "read-only" || got["sandbox.network"] != "allow" || got["sandbox.on_unavailable"] != "fail" {
+		t.Fatalf("saved sandbox enums = %+v", got)
+	}
+	roots, _ := got["sandbox.writable_roots"].([]any)
+	if len(roots) != 2 || roots[0] != "/tmp/extra" || roots[1] != "/var/cache" {
+		t.Fatalf("saved sandbox.writable_roots = %#v", got["sandbox.writable_roots"])
 	}
 }

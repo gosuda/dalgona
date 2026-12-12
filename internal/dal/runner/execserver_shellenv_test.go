@@ -145,9 +145,10 @@ func TestExecServerMainCapturesLoginShellOnce(t *testing.T) {
 			t.Setenv("SHELL", writeLoginShell(t, filepath.Join(t.TempDir(), "zsh"), counter, loginShellEnvironment))
 			t.Setenv("HOME", t.TempDir())
 			t.Chdir(t.TempDir())
-			remote := startExecServerMain(t, append([]string{"--root", t.TempDir()}, row.flag...), fakeSecretName)
+			root := t.TempDir()
+			remote := startExecServerMain(t, append([]string{"--root", root}, row.flag...), fakeSecretName)
 			for _, id := range []string{"first", "second"} {
-				spec := ProcessSpec{ID: id, Argv: []string{"sh", "-c", `printf '%s' "$RC_VAR"`}, Dir: t.TempDir()}
+				spec := ProcessSpec{ID: id, Argv: []string{"sh", "-c", `printf '%s' "$RC_VAR"`}, Dir: root}
 				if err := remote.Start(t.Context(), spec); err != nil {
 					t.Fatal(err)
 				}

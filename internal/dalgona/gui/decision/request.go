@@ -5,7 +5,6 @@ package decision
 import (
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
-	"slices"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -18,9 +17,14 @@ const (
 )
 
 const (
-	sandboxHeader    = "Sandbox"
-	sandboxAccept    = "Accept"
-	sandboxDangerous = "Dangerously accept"
+	questionKindSandboxChoice = "sandbox_choice"
+	questionKindRootGrant     = "sandbox_root_grant"
+
+	optionAccept          = "accept"
+	optionDangerousAccept = "dangerously_accept"
+	optionGrantOnce       = "grant_once"
+	optionGrantThread     = "grant_thread"
+	optionDeny            = "deny"
 )
 
 type kind uint8
@@ -31,6 +35,7 @@ const (
 	kindTrust
 	kindPermission
 	kindSandbox
+	kindRootGrant
 	kindQuestion
 )
 
@@ -86,22 +91,34 @@ func parseQuestions(params jsontext.Value, into *rpc.ToolRequestUserInputParams)
 	if len(into.Questions) == 0 {
 		return kindQuestion, errNoQuestions
 	}
-	if sandboxChoice(into.Questions) {
-		return kindSandbox, nil
+	if len(into.Questions) == 1 {
+		q := into.Questions[0]
+		switch {
+		case q.Kind == questionKindSandboxChoice && hasOptionIDs(q, optionAccept, optionDangerousAccept):
+			return kindSandbox, nil
+		case q.Kind == questionKindRootGrant && hasOptionIDs(q, optionGrantOnce, optionGrantThread, optionDeny):
+			return kindRootGrant, nil
+		}
 	}
 	return kindQuestion, nil
 }
 
-func sandboxChoice(questions []rpc.ToolRequestUserInputQuestion) bool {
-	if len(questions) != 1 {
-		return false
-	}
-	q := questions[0]
-	labels := make([]string, 0, len(q.Options))
+func optionByID(q rpc.ToolRequestUserInputQuestion, id string) (rpc.ToolRequestUserInputOption, bool) {
 	for _, o := range q.Options {
-		labels = append(labels, o.Label)
+		if o.ID == id {
+			return o, true
+		}
 	}
-	return q.Header == sandboxHeader && !q.IsOther && slices.Equal(labels, []string{sandboxAccept, sandboxDangerous})
+	return rpc.ToolRequestUserInputOption{}, false
+}
+
+func hasOptionIDs(q rpc.ToolRequestUserInputQuestion, ids ...string) bool {
+	for _, id := range ids {
+		if _, ok := optionByID(q, id); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 type refusal string
@@ -134,6 +151,8 @@ func (d details) kicker() string {
 		return "Workspace access required"
 	case kindSandbox:
 		return "Sandbox choice required"
+	case kindRootGrant:
+		return "Directory access required"
 	case kindQuestion:
 		return "Question required"
 	case kindCommand, kindFile, kindTrust:
@@ -153,6 +172,8 @@ func (d details) title() string {
 		return "Allow workspace access?"
 	case kindSandbox:
 		return "Run commands without a sandbox?"
+	case kindRootGrant:
+		return "Allow access to this directory?"
 	case kindQuestion:
 	}
 	if len(d.questions.Questions) > 1 {

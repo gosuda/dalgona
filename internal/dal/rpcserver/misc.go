@@ -12,6 +12,7 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
@@ -105,33 +106,56 @@ func defaultEffort(efforts []string) string {
 
 func (s *server) configRead(context.Context, jsontext.Value) (jsontext.Value, error) {
 	cfg := s.host.Config()
+	caps := s.host.SandboxCapabilities()
+	roots, skipped := inspectHostSandboxRoots(cfg)
 	return rpc.Marshal(rpc.ConfigReadResponse{
 		Config: rpc.ConfigValues{
 			Model: cfg.Model, ModelProvider: provider(cfg.Model), ApprovalPolicy: policyName(string(cfg.Approval)),
-			SandboxMode: sandboxModeName(string(cfg.Sandbox)), ModelReasoningEffort: effortName(cfg.Reasoning),
+			SandboxMode:          sandboxModeName(string(cfg.Sandbox.Mode)),
+			SandboxNetwork:       string(cmp.Or(cfg.Sandbox.Network, config.SandboxNetworkAllow)),
+			SandboxOnUnavailable: string(cmp.Or(cfg.Sandbox.OnUnavailable, config.SandboxUnavailableAdaptive)),
+			SandboxWritableRoots: roots,
+			SandboxSkippedRoots:  skipped,
+			SandboxOuter:         caps.OuterSandbox,
+			ModelReasoningEffort: effortName(cfg.Reasoning),
 		},
 		Origins: map[string]string{},
 	})
+}
+
+func inspectHostSandboxRoots(cfg config.Config) ([]string, []rpc.SkippedRoot) {
+	compiled, err := runner.CompilePolicy(runner.PolicyInput{
+		Mode:       runnerSandboxMode(cfg.Sandbox.Mode),
+		Network:    runnerNetworkMode(cfg.Sandbox.Network),
+		Profile:    runner.ProfileWorkspace,
+		Cwd:        cfg.Cwd,
+		ExtraRoots: cfg.Sandbox.WritableRoots,
+	})
+	if err != nil {
+		return slices.Clone(cfg.Sandbox.WritableRoots), nil
+	}
+	return compiled.WritableRoots, skippedRootsOf(compiled.SkippedRoots)
 }
 
 func settingKey(keyPath string, value any) (string, any, error) {
 	switch keyPath {
 	case "approval_policy", "sandbox_mode", "model_reasoning_effort":
 		return mappedSettingKey(keyPath, value)
-	case "model", "approval", "sandbox", "reasoning":
+	case "model", "approval", "reasoning":
 		return directSettingKey(keyPath, value)
 	case "tool_mode", "edit_style", "shell_env", "verbosity", "theme", "icons":
 		return choiceSettingKey(keyPath, value)
 	case "usage_reserve_pct":
 		return reservePctSettingKey(value)
 	case "statusHide", "status_hide":
-		return statusHideSettingKey(keyPath, value)
+		return stringListSettingKey("status_hide", keyPath, value)
 	case "editReview", "edit_review.enabled":
 		return flagSettingKey("edit_review.enabled", keyPath, value)
 	case "memory.enabled", "lsp.enabled", "notifications":
 		return flagSettingKey(keyPath, keyPath, value)
+	default:
+		return sandboxSettingKey(keyPath, value)
 	}
-	return "", nil, invalidParams("unsupported keyPath " + keyPath)
 }
 
 func reservePctSettingKey(value any) (string, any, error) {
@@ -148,6 +172,48 @@ func reservePctSettingKey(value any) (string, any, error) {
 		return "", nil, invalidParams("usage_reserve_pct must be between 0 and 100")
 	}
 	return "usage_reserve_pct", int(pct), nil
+}
+
+func sandboxSettingKey(keyPath string, value any) (string, any, error) {
+	switch keyPath {
+	case "sandbox.mode", "sandbox.network", "sandbox.on_unavailable":
+		return sandboxChoiceSettingKey(keyPath, value)
+	case "sandbox.writable_roots":
+		return stringListSettingKey("sandbox.writable_roots", "sandbox.writable_roots", value)
+	case "sandbox":
+		return "", nil, invalidParams("top-level key \"sandbox\" was removed; use sandbox.mode")
+	case "sandbox_writable_roots":
+		return "", nil, invalidParams("top-level key \"sandbox_writable_roots\" was removed; use sandbox.writable_roots")
+	}
+	return "", nil, invalidParams("unsupported keyPath " + keyPath)
+}
+
+func sandboxChoiceSettingKey(keyPath string, value any) (string, any, error) {
+	text, ok := value.(string)
+	if !ok {
+		return "", nil, invalidParams(keyPath + " must be a string")
+	}
+	switch keyPath {
+	case "sandbox.mode":
+		mode, err := sandboxMode(text)
+		if err != nil || mode == "" {
+			return "", nil, invalidParams("unsupported sandbox.mode " + text)
+		}
+		return "sandbox.mode", string(mode), nil
+	case "sandbox.network":
+		switch config.SandboxNetwork(text) {
+		case config.SandboxNetworkAllow, config.SandboxNetworkDeny:
+			return "sandbox.network", text, nil
+		}
+		return "", nil, invalidParams("unsupported sandbox.network " + text)
+	case "sandbox.on_unavailable":
+		switch config.SandboxUnavailablePolicy(text) {
+		case config.SandboxUnavailableAdaptive, config.SandboxUnavailableAsk, config.SandboxUnavailablePromptEach, config.SandboxUnavailableAllow, config.SandboxUnavailableFail:
+			return "sandbox.on_unavailable", text, nil
+		}
+		return "", nil, invalidParams("unsupported sandbox.on_unavailable " + text)
+	}
+	return "", nil, invalidParams("unsupported keyPath " + keyPath)
 }
 
 func choiceSettingKey(key string, value any) (string, any, error) {
@@ -189,7 +255,7 @@ func mappedSettingKey(keyPath string, value any) (string, any, error) {
 		return "approval", string(mode), err
 	case "sandbox_mode":
 		mode, err := sandboxMode(text)
-		return "sandbox", string(mode), err
+		return "sandbox.mode", string(mode), err
 	}
 	mode, err := effortMode(text)
 	return "reasoning", string(mode), err
@@ -204,9 +270,6 @@ func directSettingKey(keyPath string, value any) (string, any, error) {
 	case "approval":
 		mode, err := approvalMode(text)
 		return "approval", string(mode), err
-	case "sandbox":
-		mode, err := sandboxMode(text)
-		return "sandbox", string(mode), err
 	case "reasoning":
 		mode, err := effortMode(text)
 		return "reasoning", string(mode), err
@@ -343,10 +406,10 @@ func keywordMatchOf(match agent.KeywordMatch) rpc.KeywordMatch {
 	return rpc.KeywordMatch{Word: match.Word, ByteRange: rpc.ByteRange{Start: match.Start, End: match.End}, Hue: match.Hue, Effort: match.Effort, Summary: match.Summary}
 }
 
-func statusHideSettingKey(wire string, value any) (string, any, error) {
+func stringListSettingKey(key, wire string, value any) (string, any, error) {
 	items, ok := value.([]any)
 	if !ok {
-		return "status_hide", value, nil
+		return key, value, nil
 	}
 	ids := make([]string, 0, len(items))
 	for _, item := range items {
@@ -356,5 +419,5 @@ func statusHideSettingKey(wire string, value any) (string, any, error) {
 		}
 		ids = append(ids, text)
 	}
-	return "status_hide", ids, nil
+	return key, ids, nil
 }

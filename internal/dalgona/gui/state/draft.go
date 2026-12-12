@@ -174,7 +174,7 @@ func (m *machine) progress(ep *endpointState, ts *threadState) {
 	key := keys[at]
 	head := m.queues[key][0]
 	payload := Draft{Text: head.Text, Attachments: head.Attachments}
-	mu := &mutation{key: key, method: methodTurnStart, params: rpc.TurnStartParams{ThreadID: key.Thread, Input: payload.input()}, payload: payload}
+	mu := &mutation{key: key, method: methodTurnStart, params: rpc.TurnStartParams{ThreadID: key.Thread, Input: payload.input(), SandboxPolicy: m.sandboxPolicyFor(key.thread())}, payload: payload}
 	if m.admit(ep, mu) {
 		m.dropFollowUp(key, head.ID)
 	}

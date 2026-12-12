@@ -27,6 +27,7 @@ type bgJob struct {
 	id       string
 	command  string
 	run      runner.Runner
+	sandbox  runner.Sandbox
 	offset   int64
 	lease    time.Duration
 	deadline time.Time
@@ -85,6 +86,7 @@ func (t *Tool) startBackground(ctx context.Context, run runner.Runner, spec runn
 		id:       spec.ID,
 		command:  command,
 		run:      run,
+		sandbox:  spec.Sandbox,
 		lease:    lease,
 		deadline: time.Now().Add(lease),
 	}
@@ -368,9 +370,10 @@ func formatPollResult(job *bgJob, data []byte) tool.Result {
 	}
 	if len(data) == 0 {
 		result.Output = []byte(header)
-		return result
+	} else {
+		result.Output = []byte(header + "\n" + string(data))
 	}
-	result.Output = []byte(header + "\n" + string(data))
+	attachSandboxDenial(&result, job.exit, data, job.sandbox)
 	return result
 }
 

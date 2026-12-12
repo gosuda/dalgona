@@ -5,9 +5,14 @@ import {
 	answerError,
 	correctedQuestion,
 	correctionText,
+	isCautionQuestionOption,
+	isRecommendedQuestionOption,
 	parseQuestionRequest,
+	questionKicker,
 	questionResponse,
 	resolutionNotice,
+	sandboxOptionId,
+	sandboxQuestionKind,
 } from "./question";
 import type { JsonValue, QuestionRequest } from "./types";
 
@@ -264,5 +269,149 @@ describe("answer text", () => {
 		expect(correctionText("something_new", "invalid text: q1")).toBe(
 			"invalid text: q1",
 		);
+	});
+});
+
+describe("typed sandbox question matching", () => {
+	test("parses typed kind and option ids and dispatches without English label matching", () => {
+		const choiceReq = requestOf({
+			threadId: "thread-1",
+			turnId: "turn-1",
+			itemId: "sandbox-1",
+			isBlocking: true,
+			questions: [
+				{
+					id: "sandbox",
+					kind: "sandbox_choice",
+					header: "샌드박스",
+					question: "샌드박스 없이 실행할까요?",
+					isOther: false,
+					multiSelect: false,
+					options: [
+						{
+							id: "dangerously_accept",
+							label: "자동 승인으로 계속",
+							description: "위험 옵션",
+						},
+						{
+							id: "accept",
+							label: "매번 확인하고 계속",
+							description: "안전 옵션",
+						},
+					],
+				},
+			],
+		});
+		const choiceQ = choiceReq.questions[0];
+		expect(choiceQ).toBeDefined();
+		if (choiceQ === undefined) return;
+		expect(sandboxQuestionKind(choiceQ)).toBe("sandbox_choice");
+		expect(questionKicker(choiceReq)).toBe("Sandbox unavailable");
+		const firstOpt = choiceQ.options[0];
+		const secondOpt = choiceQ.options[1];
+		if (firstOpt === undefined || secondOpt === undefined) return;
+		expect(sandboxOptionId(choiceQ, firstOpt)).toBe("dangerously_accept");
+		expect(sandboxOptionId(choiceQ, secondOpt)).toBe("accept");
+		expect(isCautionQuestionOption(choiceQ, firstOpt)).toBe(true);
+		expect(isCautionQuestionOption(choiceQ, secondOpt)).toBe(false);
+		expect(isRecommendedQuestionOption(choiceQ, firstOpt, 0)).toBe(false);
+		expect(isRecommendedQuestionOption(choiceQ, secondOpt, 1)).toBe(true);
+
+		const grantReq = requestOf({
+			threadId: "thread-1",
+			turnId: "turn-1",
+			itemId: "sandbox-2",
+			isBlocking: true,
+			questions: [
+				{
+					id: "root",
+					kind: "sandbox_root_grant",
+					header: "쓰기 권한",
+					question: "/tmp/out 경로 쓰기를 허용할까요?",
+					isOther: false,
+					multiSelect: false,
+					options: [
+						{
+							id: "grant_once",
+							label: "이번만 허용",
+							description: "한 번 허용",
+						},
+						{
+							id: "grant_thread",
+							label: "스레드 동안 허용",
+							description: "스레드 범위 허용",
+						},
+						{
+							id: "deny",
+							label: "거부",
+							description: "허용 안 함",
+						},
+					],
+				},
+			],
+		});
+		const grantQ = grantReq.questions[0];
+		expect(grantQ).toBeDefined();
+		if (grantQ === undefined) return;
+		expect(sandboxQuestionKind(grantQ)).toBe("sandbox_root_grant");
+		expect(questionKicker(grantReq)).toBe("Sandbox write access");
+		expect(
+			grantQ.options.map((option) => sandboxOptionId(grantQ, option)),
+		).toEqual(["grant_once", "grant_thread", "deny"]);
+		const g0 = grantQ.options[0];
+		const g1 = grantQ.options[1];
+		if (g0 === undefined || g1 === undefined) return;
+		expect(isRecommendedQuestionOption(grantQ, g0, 0)).toBe(true);
+		expect(isRecommendedQuestionOption(grantQ, g1, 1)).toBe(false);
+		expect(sandboxOptionId(choiceQ, g0)).toBeNull();
+		expect(
+			questionResponse(choiceReq, [{ picked: ["accept"], other: "" }]),
+		).toEqual({
+			answers: { [choiceQ.id]: { answers: ["accept"] } },
+		});
+		expect(
+			questionResponse(grantReq, [{ picked: ["grant_once"], other: "" }]),
+		).toEqual({
+			answers: { [grantQ.id]: { answers: ["grant_once"] } },
+		});
+	});
+
+	test("rejects non-string kind or option id", () => {
+		const base = {
+			threadId: "thread-1",
+			turnId: "turn-1",
+			itemId: "sandbox-3",
+			isBlocking: true,
+		};
+		expect(
+			parseQuestionRequest("r1", {
+				...base,
+				questions: [
+					{
+						id: "q1",
+						kind: 42,
+						header: "Sandbox",
+						question: "Choose",
+						isOther: false,
+						options: [],
+					},
+				],
+			}),
+		).toBeNull();
+		expect(
+			parseQuestionRequest("r2", {
+				...base,
+				questions: [
+					{
+						id: "q1",
+						kind: "sandbox_choice",
+						header: "Sandbox",
+						question: "Choose",
+						isOther: false,
+						options: [{ id: 7, label: "A", description: "B" }],
+					},
+				],
+			}),
+		).toBeNull();
 	});
 });

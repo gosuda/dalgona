@@ -30,6 +30,7 @@ type (
 		model    string
 		approval string
 		effort   string
+		sandbox  string
 	}
 	keywordState struct {
 		ticket  uint64
@@ -70,17 +71,32 @@ func (m *machine) threadStarted(mu *mutation, raw jsontext.Value) {
 		return
 	}
 	key := ThreadKey{Endpoint: ep.id, Thread: response.Thread.ID}
-	m.meta[key] = threadMeta{model: response.Model, approval: response.ApprovalPolicy, effort: response.ReasoningEffort}
+	draftKey := ThreadKey{Endpoint: ep.id}
+	draftMeta := m.meta[draftKey]
+	delete(m.meta, draftKey)
+	m.meta[key] = threadMeta{model: response.Model, approval: response.ApprovalPolicy, effort: response.ReasoningEffort, sandbox: draftMeta.sandbox}
 	m.started[mu.key.Window] = key
 	m.insertRow(ep, response.Thread)
 	if ts := m.watch(ep, mu.key.Window, key); ts != nil && ep.live && ts.proj == nil && ts.opening == 0 {
 		m.open(ep, ts)
 	}
 	next := DraftKey{Endpoint: ep.id, Window: mu.key.Window, Thread: key.Thread}
-	turn := &mutation{key: next, method: methodTurnStart, params: rpc.TurnStartParams{ThreadID: key.Thread, Input: mu.payload.input()}, payload: mu.payload}
+	turn := &mutation{key: next, method: methodTurnStart, params: rpc.TurnStartParams{ThreadID: key.Thread, Input: mu.payload.input(), SandboxPolicy: m.sandboxPolicyFor(key)}, payload: mu.payload}
 	if !m.admit(ep, turn) {
 		m.place(next, mu.payload)
 	}
+}
+
+func (m *machine) sandboxPolicyFor(key ThreadKey) *rpc.SandboxPolicy {
+	switch m.meta[key].sandbox {
+	case "read-only":
+		return &rpc.SandboxPolicy{Type: "readOnly"}
+	case "workspace-write":
+		return &rpc.SandboxPolicy{Type: "workspaceWrite"}
+	case "off":
+		return &rpc.SandboxPolicy{Type: "dangerFullAccess"}
+	}
+	return nil
 }
 
 func (i MatchKeywords) apply(m *machine) {

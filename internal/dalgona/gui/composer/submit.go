@@ -161,23 +161,46 @@ func (d *Dock) commit(env frame, kind submitKind, typed string) {
 func (d *Dock) submitCommand(env frame, e entry) {
 	name, args, hasSpace := e.commandParts()
 	c, found := lookupCommand(name)
-	if !found {
-		if hasSpace {
-			d.notice.fail(noticeSpace)
-			return
-		}
-		d.notice.fail(unknownCommand(name))
-		return
-	}
 	if hasSpace && !c.acceptsArgs {
 		d.notice.fail(noticeSpace)
 		return
 	}
-	if c.name == "run" {
-		d.submitRecipeRun(env, c, args)
+	if !found {
+		d.notice.fail(unknownCommand(name))
 		return
 	}
-	d.openCommand(env, c)
+	switch c.name {
+	case "run":
+		d.submitRecipeRun(env, c, args)
+	case "sandbox":
+		d.runSandboxCommand(env, args)
+	default:
+		d.openCommand(env, c)
+	}
+}
+
+func (d *Dock) runSandboxCommand(env frame, arg string) {
+	switch arg {
+	case "":
+		d.clearField(env)
+		d.notice.clear()
+		env.Open(shell.Route{Panel: "sandbox", Thread: env.Thread})
+	case "read-only", "workspace-write", "off":
+		target := env.Thread
+		if target.Endpoint == "" {
+			if ep, ok := activeEndpoint(env); ok {
+				target.Endpoint = ep.ID
+			}
+		}
+		d.clearField(env)
+		d.notice.clear()
+		env.Submit(state.SetThreadSandbox{Thread: target, Mode: arg})
+		if env.Announce != nil {
+			env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: "Sandbox set to " + arg + " for this thread"})
+		}
+	default:
+		d.notice.fail("Unknown sandbox mode " + arg + "; use read-only, workspace-write, or off")
+	}
 }
 
 func (d *Dock) openCommand(env frame, c command) {

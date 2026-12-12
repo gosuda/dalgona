@@ -961,6 +961,40 @@ func TestKeywordActivationDoesNotShiftDockHeight(t *testing.T) {
 	}
 }
 
+func TestComposerSandboxPickerSwitchesThreadModeWithoutConfigWrite(t *testing.T) {
+	h := quickSelectorHarness(t)
+	h.click("Sandbox: workspace")
+	if !h.dock.selectors.isOpen() {
+		t.Fatal("expected Sandbox quick selector to open")
+	}
+	if !h.shows("read-only") || !h.shows("workspace-write") || !h.shows("off") {
+		t.Fatal("expected all 3 sandbox modes in selector")
+	}
+	h.click("read-only")
+	if got := intentsOf[state.Call](h); len(got) != 0 {
+		t.Fatalf("sandbox selector must not issue config/batchWrite, got %+v", got)
+	}
+	sw := intentsOf[state.SetThreadSandbox](h)
+	if len(sw) != 1 || sw[0].Thread != testThreadKey || sw[0].Mode != "read-only" {
+		t.Fatalf("SetThreadSandbox intents = %+v, want thread=%v mode=read-only", sw, testThreadKey)
+	}
+}
+
+func TestComposerShowsOuterSandboxIndicatorWhenReported(t *testing.T) {
+	h := quickSelectorHarness(t)
+	if h.shows("Outer sandbox") {
+		t.Fatal("outer sandbox indicator shown when Capabilities.Sandbox is nil")
+	}
+	h.view.endpoints[0].Capabilities.Sandbox = &rpc.SandboxCapabilities{
+		OuterSandbox:       true,
+		OuterSandboxReason: "running inside container",
+	}
+	h.frame()
+	if !h.shows("Outer sandbox") {
+		t.Fatal("outer sandbox indicator missing when Capabilities.Sandbox.OuterSandbox is true")
+	}
+}
+
 func TestSlashRunDispatchesRecipeRunWithSpaceArgsAndStarPath(t *testing.T) {
 	cases := []struct {
 		typed  string
@@ -974,6 +1008,26 @@ func TestSlashRunDispatchesRecipeRunWithSpaceArgsAndStarPath(t *testing.T) {
 	}
 	for _, tc := range cases {
 		assertSlashRunDispatches(t, tc.typed, tc.target, tc.prompt)
+	}
+}
+
+func TestSlashSandboxCommandSwitchesAndInspects(t *testing.T) {
+	h := quickSelectorHarness(t)
+	h.typeText("/sandbox read-only")
+	h.press(key.NameReturn, 0)
+	sw := intentsOf[state.SetThreadSandbox](h)
+	if len(sw) != 1 || sw[0].Thread != testThreadKey || sw[0].Mode != "read-only" {
+		t.Fatalf("SetThreadSandbox intents = %+v, want read-only", sw)
+	}
+	h.typeText("/sandbox")
+	h.press(key.NameReturn, 0)
+	if len(h.routes) != 1 || h.routes[0].Panel != "sandbox" {
+		t.Fatalf("routes = %+v, want sandbox inspect route", h.routes)
+	}
+	for _, fallback := range []string{"accept", "dangerously_accept", "dangerouslyAccept"} {
+		if got := sandboxDisplay(fallback); got != "sandbox off" {
+			t.Fatalf("sandboxDisplay(%q) = %q, want sandbox off", fallback, got)
+		}
 	}
 }
 

@@ -152,7 +152,7 @@ func (env CLIEnv) parse(args []string) (cliFlags, error) {
 	fs.StringVar(&f.gate, "gate", "", "post-turn verification `command`")
 	fs.BoolVar(&f.worktree, "worktree", false, "run in an isolated git worktree")
 	fs.StringVar(&f.approval, "approval", "", "approval mode: auto, ask, or yolo")
-	fs.StringVar(&f.sandbox, "sandbox", "", "sandbox mode: workspace-write or off")
+	fs.StringVar(&f.sandbox, "sandbox", "", "sandbox mode: read-only, workspace-write, or off")
 	fs.StringVar(&f.dir, "C", "", "run in `dir`")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -181,7 +181,7 @@ func (f cliFlags) problem() string {
 		message string
 	}{
 		{func() bool { return !slices.Contains([]string{"", "auto", "ask", "yolo"}, f.approval) }, "--approval must be auto, ask, or yolo"},
-		{func() bool { return !slices.Contains([]string{"", "workspace-write", "off"}, f.sandbox) }, "--sandbox must be workspace-write or off"},
+		{func() bool { return !slices.Contains([]string{"", "read-only", "workspace-write", "off"}, f.sandbox) }, "--sandbox must be read-only, workspace-write, or off"},
 		{func() bool { return f.resume != "" && f.latest }, "--resume and -c exclude each other"},
 	}
 	for _, check := range checks {

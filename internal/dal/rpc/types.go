@@ -127,7 +127,21 @@ type (
 		AltText string
 	}
 	SandboxPolicy struct {
-		Type string `json:"type"`
+		Type          string   `json:"type"`
+		WritableRoots []string `json:"writableRoots,omitzero"`
+		NetworkAccess *bool    `json:"networkAccess,omitzero"`
+	}
+	SkippedRoot struct {
+		Path   string `json:"path"`
+		Reason string `json:"reason"`
+	}
+	EffectiveSandbox struct {
+		Mode          string        `json:"mode"`
+		Network       string        `json:"network"`
+		NetworkDetail string        `json:"networkDetail,omitzero"`
+		WritableRoots []string      `json:"writableRoots,omitzero"`
+		SkippedRoots  []SkippedRoot `json:"skippedRoots,omitzero"`
+		OuterSandbox  bool          `json:"outerSandbox,omitzero"`
 	}
 	ThreadStartResponse struct {
 		ApprovalPolicy    string            `json:"approvalPolicy"`
@@ -136,6 +150,7 @@ type (
 		Model             string            `json:"model"`
 		ModelProvider     string            `json:"modelProvider"`
 		Sandbox           SandboxPolicy     `json:"sandbox"`
+		EffectiveSandbox  *EffectiveSandbox `json:"effectiveSandbox,omitzero"`
 		ReasoningEffort   string            `json:"reasoningEffort,omitzero"`
 		TurnEffort        *string           `json:"turnEffort,omitzero"`
 		TokenUsage        *ThreadTokenUsage `json:"tokenUsage,omitzero"`
@@ -149,7 +164,8 @@ type (
 		NextCursor string   `json:"nextCursor,omitzero"`
 	}
 	ThreadReadResponse struct {
-		Thread Thread `json:"thread"`
+		Thread           Thread            `json:"thread"`
+		EffectiveSandbox *EffectiveSandbox `json:"effectiveSandbox,omitzero"`
 	}
 	ThreadTurnsListResponse struct {
 		Data            []Turn `json:"data"`
@@ -187,11 +203,16 @@ type (
 		Description     string `json:"description"`
 	}
 	ConfigValues struct {
-		Model                string `json:"model,omitzero"`
-		ModelProvider        string `json:"model_provider,omitzero"`
-		ApprovalPolicy       string `json:"approval_policy,omitzero"`
-		SandboxMode          string `json:"sandbox_mode,omitzero"`
-		ModelReasoningEffort string `json:"model_reasoning_effort,omitzero"`
+		Model                string        `json:"model,omitzero"`
+		ModelProvider        string        `json:"model_provider,omitzero"`
+		ApprovalPolicy       string        `json:"approval_policy,omitzero"`
+		SandboxMode          string        `json:"sandbox_mode,omitzero"`
+		SandboxNetwork       string        `json:"sandbox_network,omitzero"`
+		SandboxOnUnavailable string        `json:"sandbox_on_unavailable,omitzero"`
+		SandboxWritableRoots []string      `json:"sandbox_writable_roots,omitzero"`
+		SandboxSkippedRoots  []SkippedRoot `json:"sandbox_skipped_roots,omitzero"`
+		SandboxOuter         bool          `json:"sandbox_outer,omitzero"`
+		ModelReasoningEffort string        `json:"model_reasoning_effort,omitzero"`
 	}
 	ConfigReadResponse struct {
 		Config  ConfigValues      `json:"config"`
@@ -369,6 +390,7 @@ type (
 	}
 	ToolRequestUserInputQuestion struct {
 		ID          string                       `json:"id"`
+		Kind        string                       `json:"kind,omitzero"`
 		Header      string                       `json:"header"`
 		Question    string                       `json:"question"`
 		IsOther     bool                         `json:"isOther"`
@@ -377,6 +399,7 @@ type (
 		Options     []ToolRequestUserInputOption `json:"options"`
 	}
 	ToolRequestUserInputOption struct {
+		ID          string `json:"id,omitzero"`
 		Label       string `json:"label"`
 		Description string `json:"description"`
 		Preview     string `json:"preview,omitzero"`

@@ -246,7 +246,7 @@ That view MUST make hidden-by-width values available without widening the shell.
 Effort MUST use its rank among the selected model's efforts.
 It MUST disappear when fewer than two efforts exist.
 The effective effort MUST use the thread setting, then the model default.
-Sandbox `off` MUST use the registered none glyph.
+Sandbox `read-only` MUST use the registered read-only glyph, `workspace-write` the confined glyph, and `off` or fallback the registered none glyph.
 Folder MUST expose the working directory as selectable text in details.
 Queue MUST show a count only when nonempty.
 
@@ -319,7 +319,7 @@ Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue
 
 The composer MUST present a unified rounded surface card with visible placeholder text, an inline footer toolbar, and a compact help line.
 Its primary control MUST retain focus identity while its label changes.
-The inline footer MUST expose quick selectors for model, effort, approval, and sandbox backed by `config/batchWrite`.
+The inline footer MUST expose quick selectors for model, effort, approval, and sandbox. Sandbox switches MUST update the active thread via `turn/start` `sandboxPolicy` without mutating global `settings.toml`.
 While a turn runs with an empty draft, the primary button MUST become destructive Stop and switch to Steer once input is entered.
 Slash command and file completion popups MUST float above the composer card without shifting the editor vertically.
 Dragging files over the composer MUST highlight its border with the accent color.
@@ -621,7 +621,7 @@ The page step MUST equal details height minus 48 dp, with a 48-dp minimum.
 The card MUST take title focus on arrival and restore focus when resolved.
 
 Sandbox choice MUST remain a separate request type.
-It MUST show the missing-sandbox cause and distinct Accept and Dangerously accept choices.
+It MUST show the missing-sandbox cause and distinct Accept and Dangerously accept choices matched by option identity rather than hardcoded English copy.
 It MUST explain their thread-level execution consequences from [approvals](../../dal/spec/approvals.md#gate-order).
 It MUST NOT substitute an ordinary approval or silently choose unconfined execution.
 The sandbox card title MUST be `Run commands without a sandbox?`.

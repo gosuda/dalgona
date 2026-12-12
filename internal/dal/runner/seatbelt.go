@@ -12,13 +12,55 @@ import (
 
 var seatbeltEscaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`)
 
-func seatbeltProfile(roots, denied []string) string {
+func buildSeatbeltProfile(sandbox Sandbox, denied []string) (string, error) {
+	switch sandbox.Mode {
+	case SandboxOff:
+		return "", nil
+	case SandboxReadOnly, SandboxWorkspaceWrite:
+	default:
+		return "", fmt.Errorf("runner: unsupported Seatbelt sandbox mode %q", sandbox.Mode)
+	}
+	network, err := normalizeNetworkMode(sandbox.Network)
+	if err != nil {
+		return "", err
+	}
+	var roots []string
+	if sandbox.Mode == SandboxWorkspaceWrite {
+		if err := validateSeatbeltRoots(sandbox.WritableRoots); err != nil {
+			return "", err
+		}
+		roots = sandbox.WritableRoots
+	}
+	for _, socket := range denied {
+		if strings.IndexFunc(socket, unicode.IsControl) >= 0 {
+			return "", fmt.Errorf("denied socket path %q contains a control character", socket)
+		}
+	}
+	return renderSeatbeltProfile(roots, denied, network), nil
+}
+
+func validateSeatbeltRoots(roots []string) error {
+	for _, root := range roots {
+		if strings.IndexFunc(root, unicode.IsControl) >= 0 {
+			return fmt.Errorf("writable root %q contains a control character", root)
+		}
+		if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {
+			return fmt.Errorf("non-canonical writable root %q", root)
+		}
+	}
+	return nil
+}
+
+func renderSeatbeltProfile(roots, denied []string, network NetworkMode) string {
 	var profile strings.Builder
 	profile.WriteString("(version 1) (allow default)")
 	for _, socket := range denied {
 		profile.WriteString(` (deny network-outbound (remote unix-socket (path-literal "`)
 		profile.WriteString(seatbeltEscaper.Replace(socket))
 		profile.WriteString(`")))`)
+	}
+	if network == NetworkDeny {
+		profile.WriteString(" (deny network*)")
 	}
 	profile.WriteString(" (deny file-write*)")
 	for _, root := range roots {

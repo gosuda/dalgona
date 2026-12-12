@@ -292,7 +292,7 @@ func (m *machineModel) machineConnected(s *machineSession, change MachinePhase) 
 	default:
 		view.noticef("Use /resume to open a thread or /new to start one")
 	}
-	return tea.Sequence(view.readSettings(), view.loadKeywords(), view.loadLevels(), thread)
+	return tea.Sequence(view.readCapabilities(), view.readSettings(), view.loadKeywords(), view.loadLevels(), thread)
 }
 
 func (m *machineModel) machineUnavailable(s *machineSession, cause error) {

@@ -20,7 +20,10 @@ func childEnvironment(t *testing.T, env []string) []string {
 
 func TestRunnerEnvironment_stripsHomeWhenSandboxed(t *testing.T) {
 	base := []string{"PATH=/usr/bin", "DALGONA_HOME=/secret/home", "DAL_HOME=/secret/dal", "HOME=/root"}
-	env := runnerEnvironment(base, "/tmp/work", Sandbox{Mode: SandboxWorkspaceWrite, WritableRoots: []string{"/tmp/work"}})
+	env, err := runnerEnvironment(base, "/tmp/work", Sandbox{Mode: SandboxWorkspaceWrite, WritableRoots: []string{"/tmp/work"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	child := childEnvironment(t, env)
 	for _, item := range child {
 		if strings.HasPrefix(item, "DALGONA_HOME=") || strings.HasPrefix(item, "DAL_HOME=") {
@@ -34,7 +37,11 @@ func TestRunnerEnvironment_stripsHomeWhenSandboxed(t *testing.T) {
 
 func TestRunnerEnvironment_keepsHomeWhenUnsandboxed(t *testing.T) {
 	base := []string{"PATH=/usr/bin", "DALGONA_HOME=/secret/home", "DAL_HOME=/secret/dal"}
-	child := childEnvironment(t, runnerEnvironment(base, "/tmp/work", Sandbox{Mode: SandboxOff}))
+	env, err := runnerEnvironment(base, "/tmp/work", Sandbox{Mode: SandboxOff})
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := childEnvironment(t, env)
 	for _, want := range []string{"DALGONA_HOME=/secret/home", "DAL_HOME=/secret/dal"} {
 		if !slices.Contains(child, want) {
 			t.Fatalf("off-mode child lost %q: %q", want, child)
@@ -44,7 +51,10 @@ func TestRunnerEnvironment_keepsHomeWhenUnsandboxed(t *testing.T) {
 
 func TestCommandEnvironment_hidesSocketFromCommand(t *testing.T) {
 	base := []string{"PATH=/usr/bin", "DALGONA_HOME=/secret/home", "HOME=/root"}
-	env := runnerEnvironment(base, "/tmp/work", Sandbox{Mode: SandboxWorkspaceWrite, WritableRoots: []string{"/tmp/work"}, DeniedSockets: []string{"/secret/home/dalgona.sock"}})
+	env, err := runnerEnvironment(base, "/tmp/work", Sandbox{Mode: SandboxWorkspaceWrite, WritableRoots: []string{"/tmp/work"}, DeniedSockets: []string{"/secret/home/dalgona.sock"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	child := childEnvironment(t, commandEnvironment(env))
 	for _, want := range []string{"PATH=/usr/bin", "HOME=/root"} {
 		if !slices.Contains(child, want) {
@@ -54,6 +64,33 @@ func TestCommandEnvironment_hidesSocketFromCommand(t *testing.T) {
 	for _, item := range child {
 		if strings.HasPrefix(item, "DALGONA_SANDBOX_DENIED=") || strings.Contains(item, "dalgona.sock") {
 			t.Fatalf("denied socket leaked into child: %q", item)
+		}
+	}
+}
+
+func TestTerminalCommand_stripsShimVarsInNonShimShell(t *testing.T) {
+	dir := t.TempDir()
+	base := []string{
+		"PATH=/usr/bin",
+		"SHELL=/bin/sh",
+		"DALGONA_SANDBOX_DENIED=[\"/secret/dalgona.sock\"]",
+		"DALGONA_SANDBOX_MODE=workspace-write",
+		"DALGONA_SANDBOX_ROOTS=[\"/tmp\"]",
+		"DALGONA_SHIM_EXEC=1",
+		"DALGONA_RUN_CWD=/tmp",
+	}
+	spec := TerminalSpec{
+		Dir:     dir,
+		Sandbox: Sandbox{Mode: SandboxOff, DeniedSockets: []string{"/secret/dalgona.sock"}},
+	}
+	prep, err := terminalCommand(spec, base, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	runCleanup(prep.cleanup)
+	for _, item := range prep.cmd.Env {
+		if strings.HasPrefix(item, "DALGONA_SANDBOX_") || strings.HasPrefix(item, "DALGONA_SHIM_") || strings.HasPrefix(item, "DALGONA_RUN_CWD=") {
+			t.Fatalf("non-shim terminal shell leaked runner variable: %q", item)
 		}
 	}
 }

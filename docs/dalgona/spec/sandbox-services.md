@@ -2,6 +2,19 @@
 
 The daemon MUST expose one service seam for remote boxes. A service MUST create, attach, connect, and destroy a box. A pipe service MUST run commands in `/workspace`. The exec-server endpoint MUST run `$HOME/.dalgona/bin/dalgona exec-server --listen stdio:// --root /workspace`. The bridge endpoint MUST run `$HOME/.dalgona/bin/dalgona bridge`. Bootstrap failures MUST fail attach.
 
+## Credential provisioning
+
+Only an explicit `cloud up --copy-auth` request MAY open the credential provisioning endpoint on a pipe service.
+The endpoint MUST run `$HOME/.dalgona/bin/dalgona __provision-auth` separately from the workspace exec server.
+It MUST refuse any sandbox floor other than `off` and any symlink at `$HOME/.dalgona` before accepting data.
+Cloudflare MUST refuse this endpoint.
+
+After `dalgona-auth-ready` and a newline, the client sends the decimal byte count, a newline, and the file in standard base64.
+The box MUST read the declared length without waiting for EOF.
+It MUST publish only a complete file, by atomic rename to `$HOME/.dalgona/auth.json` with mode 0600.
+It MUST send `dalgona-auth-stored` and a newline only after syncing the file, parent directory, and configured filesystem.
+An incomplete transfer MUST leave the previous file untouched.
+
 ## Modal
 
 `NewFromEnvWithImageCtx` and `NewFromEnvCtx` MUST use the Modal default profile. The profile MUST come from the Modal environment or `~/.modal.toml`. `MODAL_CONFIG_PATH` MUST replace `~/.modal.toml` as the config file when set.

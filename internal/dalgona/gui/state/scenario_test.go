@@ -209,7 +209,7 @@ func TestPlanAdvisorChildPatchAndWarningEventsReachTheView(t *testing.T) {
 		{"item/fileChange/patchUpdated", patchNote{TurnID: turn, ItemID: item, Changes: []rpc.FileChange{{Path: "a.go", Kind: "update", Diff: "+x", Additions: 1}}}},
 		{"dalgona/advisor/note", rpc.AdvisorNoteNotification{ThreadID: key.Thread, Advisor: "critic", Severity: "warn", Note: "check the loop", Delivery: "inline"}},
 		{"dalgona/thread/childSpawned", rpc.ChildSpawnedNotification{ThreadID: key.Thread, ChildID: "child-1", Cwd: "/work"}},
-		{"dalgona/sandbox/chosen", rpc.SandboxChosenNotification{ThreadID: key.Thread, Cause: "missing", Choice: "danger"}},
+		{"dalgona/sandbox/chosen", rpc.SandboxChosenNotification{ThreadID: key.Thread, Cause: "missing", Choice: "dangerously_accept"}},
 		{"warning", warningNote{Message: "invalid text: answer: too long", RequestID: th.pending[0], Reason: "too long", Field: "answer"}},
 		{"warning", warningNote{Message: "disk almost full"}},
 	}
@@ -232,7 +232,7 @@ func expectTurnAnnotations(t *testing.T, got TurnView, plan []rpc.TurnPlanStep) 
 
 func expectThreadAnnotations(t *testing.T, tv *ThreadView, child Child) {
 	t.Helper()
-	if len(tv.Notes) != 1 || tv.Notes[0].Note != "check the loop" || !slices.Equal(tv.Children, []Child{child}) || tv.Sandbox != "danger" || tv.Warning != "disk almost full" {
+	if len(tv.Notes) != 1 || tv.Notes[0].Note != "check the loop" || !slices.Equal(tv.Children, []Child{child}) || tv.Sandbox != "off" || tv.Warning != "disk almost full" {
 		t.Fatalf("thread annotations notes=%+v children=%+v sandbox=%q warning=%q", tv.Notes, tv.Children, tv.Sandbox, tv.Warning)
 	}
 	if warning := tv.Requests[0].Warning; warning == nil || warning.Field != "answer" || warning.Reason != "too long" {

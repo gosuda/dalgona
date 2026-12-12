@@ -3,6 +3,7 @@
 package decision
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
@@ -199,7 +200,7 @@ func (c *card) submission() jsontext.Value {
 		list := make([]string, 0, len(q.Options)+1)
 		for j, o := range q.Options {
 			if a.picked[j] {
-				list = append(list, o.Label)
+				list = append(list, cmp.Or(o.ID, o.Label))
 			}
 		}
 		if typed := a.text(); typed != "" {

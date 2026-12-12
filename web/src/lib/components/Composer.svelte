@@ -34,12 +34,15 @@ import {
 } from "#lib/composer-power.ts";
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
+import { isSandboxMode, SANDBOX_MODES } from "#lib/settings.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import { checkText, isBlank, newlinesToLF } from "#lib/text/validate.ts";
 import type {
 	FileMatch,
 	KeywordMatch,
 	ModelOption,
+	SandboxCapabilities,
+	SandboxMode,
 	StatusInfo,
 	SymbolMatch,
 } from "#lib/types.ts";
@@ -49,7 +52,6 @@ const FILE_SEARCH_DEBOUNCE_MS = 120;
 const KEYWORD_MATCH_DEBOUNCE_MS = 120;
 const FILE_LIMIT = 20;
 const APPROVAL_CHOICES = ["ask", "auto", "yolo"] as const;
-const SANDBOX_CHOICES = ["workspace-write", "off"] as const;
 
 type PickerKind = "effort" | "approval" | "sandbox";
 
@@ -138,7 +140,8 @@ interface Props {
 	connected?: boolean;
 	onPickEffort?: (effort: string) => void;
 	onPickApproval?: (value: string) => void;
-	onPickSandbox?: (value: string) => void;
+	onPickSandbox?: (value: SandboxMode) => void;
+	sandboxCapabilities?: SandboxCapabilities | null;
 }
 
 let {
@@ -177,6 +180,7 @@ let {
 	onPickEffort,
 	onPickApproval,
 	onPickSandbox,
+	sandboxCapabilities = null,
 }: Props = $props();
 let text = $state("");
 let error = $state("");
@@ -344,6 +348,20 @@ function submitRunCommand(command: ParsedRunCommand | "missingTarget"): void {
 }
 
 function submitCommand(query: string): void {
+	const trimmed = query.trim();
+	const spaceAt = trimmed.search(/\s/);
+	const name = spaceAt === -1 ? trimmed : trimmed.slice(0, spaceAt);
+	const arg = spaceAt === -1 ? "" : trimmed.slice(spaceAt).trim();
+	if (name === "sandbox" && arg !== "") {
+		if (!isSandboxMode(arg)) {
+			error = `Unknown sandbox mode "${arg}". Use read-only, workspace-write, or off.`;
+			return;
+		}
+		clearDraft();
+		error = "";
+		onPickSandbox?.(arg);
+		return;
+	}
 	const command = slashCommands.find((entry) => entry.name === query);
 	if (command === undefined) {
 		error = `No command named /${query}. Start with // to send a message that begins with /.`;
@@ -400,7 +418,7 @@ function chooseApproval(value: string): void {
 	onPickApproval?.(value);
 }
 
-function chooseSandbox(value: string): void {
+function chooseSandbox(value: SandboxMode): void {
 	closePicker(true);
 	onPickSandbox?.(value);
 }
@@ -843,6 +861,7 @@ function submitPrimary(): void {
 			return;
 		}
 		if (commandQuery !== null) submitCommand(commandQuery);
+		else if (parsed.query.startsWith("sandbox ")) submitCommand(parsed.query);
 		else error = "";
 		return;
 	}
@@ -1238,7 +1257,7 @@ function onKeydown(event: KeyboardEvent): void {
 										aria-label="Choose sandbox"
 										onkeydown={onPickerMenuKeydown}
 									>
-										{#each SANDBOX_CHOICES as choice (choice)}
+										{#each SANDBOX_MODES as choice (choice)}
 											<button
 												type="button"
 												class="quiet"
@@ -1255,6 +1274,13 @@ function onKeydown(event: KeyboardEvent): void {
 									</div>
 								{/if}
 							</div>
+							{#if sandboxCapabilities?.outerSandbox}
+								<span
+									class="outer-sandbox-indicator"
+									data-outer-sandbox="true"
+									title={sandboxCapabilities.outerSandboxReason || "Running inside an outer sandbox"}
+								>Outer sandbox</span>
+							{/if}
 						</div>
 					{/if}
 					<div class="actions">
@@ -1464,6 +1490,22 @@ function onKeydown(event: KeyboardEvent): void {
 	.picker-mark {
 		margin-inline-start: var(--space-2);
 		color: var(--accent-text);
+	}
+
+	.outer-sandbox-indicator {
+		display: inline-flex;
+		align-items: center;
+		min-height: var(--tag-height);
+		padding: 0 var(--space-2);
+		border: var(--border-width) solid var(--line);
+		border-radius: var(--radius-tag);
+		background: var(--surface);
+		color: var(--dim);
+		font-family: var(--face-text);
+		font-size: var(--size-caption);
+		letter-spacing: var(--tracking-caption);
+		line-height: var(--leading-tight);
+		white-space: nowrap;
 	}
 
 	.composer-meta {

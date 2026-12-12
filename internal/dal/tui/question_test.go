@@ -540,6 +540,38 @@ func TestSandboxChoiceIsAskCard(t *testing.T) {
 	}
 }
 
+const typedSandboxChoiceJSON = `{"threadId":"t1","turnId":"turn-1","itemId":"call-sb","isBlocking":true,"questions":[` +
+	`{"id":"sandbox","kind":"sandbox_choice","header":"Sandbox","question":"No sandbox available.","isOther":false,"isSecret":false,"multiSelect":false,` +
+	`"options":[{"id":"accept","label":"Opción uno","description":"Ask each."},{"id":"dangerously_accept","label":"Opción dos","description":"Auto approve."}]}]}`
+
+const typedRootGrantJSON = `{"threadId":"t1","turnId":"turn-1","itemId":"call-rg","isBlocking":true,"questions":[` +
+	`{"id":"grant","kind":"sandbox_root_grant","header":"","question":"Allow write access to /extra?","isOther":false,"isSecret":false,"multiSelect":false,` +
+	`"options":[{"id":"grant_once","label":"Once"},{"id":"grant_thread","label":"Thread"},{"id":"deny","label":"Deny"}]}]}`
+
+func TestTypedSandboxChoiceDispatchesByID(t *testing.T) {
+	t.Parallel()
+	m, answer := openQuestion(t, typedSandboxChoiceJSON)
+	m, _ = drive(t, m, press('2', 0, "2"))
+	_, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	if got := answerJSON(t, answer); got != `{"answers":{"sandbox":{"answers":["dangerously_accept"]}}}` {
+		t.Fatalf("answer = %s, want dangerously_accept ID", got)
+	}
+}
+
+func TestTypedSandboxRootGrantFallsBackHeaderAndDispatchesByID(t *testing.T) {
+	t.Parallel()
+	m, answer := openQuestion(t, typedRootGrantJSON)
+	view := strings.Join(m.dockLines(), "\n")
+	if !strings.Contains(view, "Question 1 of 1 · Sandbox access") {
+		t.Fatalf("root grant card missing fallback header:\n%s", view)
+	}
+	m, _ = drive(t, m, press('2', 0, "2"))
+	_, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	if got := answerJSON(t, answer); got != `{"answers":{"grant":{"answers":["grant_thread"]}}}` {
+		t.Fatalf("answer = %s, want grant_thread ID", got)
+	}
+}
+
 func assertQuestionUnsent(t *testing.T, answer chan requestAnswer) {
 	t.Helper()
 	select {

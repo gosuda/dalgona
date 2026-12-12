@@ -19,6 +19,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
+	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
 type method func(s *server, ctx context.Context, params jsontext.Value) (jsontext.Value, error)
@@ -78,29 +79,30 @@ func init() {
 }
 
 type server struct {
-	host       *agent.Host
-	opts       ServeOptions
-	auth       *AuthService
-	closing    bool
-	conn       *rpc.Conn
-	log        *slog.Logger
-	mu         sync.Mutex
-	watches    map[string]*watch
-	watchSlots int
-	procs      map[execProcKey]context.CancelFunc
-	pending    map[string]context.CancelFunc
-	threads    map[string]string
-	refused    map[string]struct{}
-	searches   map[string]*fuzzySearch
-	watchers   sync.WaitGroup
-	tasks      sync.WaitGroup
-	ctx        context.Context
-	connection string
-	native     atomic.Pointer[nativeSession]
-	workspace  workspaceTable
-	terminalMu sync.Mutex
-	quotasOnce sync.Once
-	quotas     *auth.QuotaFetcher
+	host         *agent.Host
+	opts         ServeOptions
+	auth         *AuthService
+	closing      bool
+	conn         *rpc.Conn
+	log          *slog.Logger
+	mu           sync.Mutex
+	watches      map[string]*watch
+	activeThread string
+	watchSlots   int
+	procs        map[execProcKey]context.CancelFunc
+	pending      map[string]context.CancelFunc
+	threads      map[string]string
+	refused      map[string]struct{}
+	searches     map[string]*fuzzySearch
+	watchers     sync.WaitGroup
+	tasks        sync.WaitGroup
+	ctx          context.Context
+	connection   string
+	native       atomic.Pointer[nativeSession]
+	workspace    workspaceTable
+	terminalMu   sync.Mutex
+	quotasOnce   sync.Once
+	quotas       *auth.QuotaFetcher
 }
 
 type watch struct {
@@ -253,6 +255,47 @@ func (w *watch) stop() {
 	ch := w.ch
 	w.mu.Unlock()
 	w.thread.Unsubscribe(ch)
+}
+
+func (s *server) setActiveThread(id string) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	s.activeThread = id
+	s.mu.Unlock()
+}
+
+func (s *server) watchedThread(id string) *agent.Thread {
+	s.mu.Lock()
+	w := s.watches[id]
+	s.mu.Unlock()
+	if w == nil {
+		return nil
+	}
+	return w.thread
+}
+
+func (s *server) activeThreadSandbox() config.SandboxMode {
+	s.mu.Lock()
+	var thread *agent.Thread
+	if s.activeThread != "" {
+		if w := s.watches[s.activeThread]; w != nil {
+			thread = w.thread
+		}
+	}
+	if thread == nil && len(s.watches) == 1 {
+		for _, w := range s.watches {
+			thread = w.thread
+		}
+	}
+	s.mu.Unlock()
+	if thread != nil {
+		if requested, err := thread.RequestedSandbox(); err == nil {
+			return requested
+		}
+	}
+	return s.host.Config().Sandbox.Mode
 }
 
 func (s *server) watching(id string) bool {

@@ -10,9 +10,7 @@ import (
 	"html"
 	"io"
 	"net/url"
-	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -55,11 +53,15 @@ type prepared struct {
 	evidence    snapshot.Evidence
 	invocation  string
 	claim       *invocationClaim
+	execID      string
 	execOutput  *outputTee
 	loopWarning string
 }
 
 func (p *prepared) processID() string {
+	if p.execID != "" {
+		return p.execID
+	}
 	return url.PathEscape(p.call.ID)
 }
 
@@ -421,7 +423,7 @@ func (w *worker) gateCall(ctx context.Context, p *prepared, requestID string) (g
 	for _, file := range plan.Files {
 		gc.paths = append(gc.paths, file.Path)
 	}
-	gc.outside = w.t.host.outsideRoots(w.t.created.Cwd, gc.paths)
+	gc.outside = w.outsideRoots(gc.paths)
 	return gc, nil
 }
 
@@ -775,9 +777,27 @@ func (w *worker) run(ctx context.Context, p *prepared) (tool.Result, error) {
 	if p.class != tool.ClassExec {
 		return p.tool.Run(withWorker(ctx, w), p.toolCall(), env)
 	}
+	return w.runExec(ctx, p, env)
+}
+
+func (w *worker) runExec(ctx context.Context, p *prepared, env tool.Env) (tool.Result, error) {
+	if !p.verdict.unsandboxed {
+		if err := w.t.checkSandboxAvailability(w.settings); err != nil {
+			return tool.Result{}, err
+		}
+	}
 	tee := w.t.teeOutput(env.Runner, p.processID(), p.call.ID)
 	env.Runner = tee
 	result, err := p.tool.Run(withWorker(ctx, w), p.toolCall(), env)
+	if err == nil && !result.OK {
+		recovered, retryTee, retryErr := w.recoverExecDenial(ctx, p, env, result)
+		if retryTee != nil {
+			tee = retryTee
+			result, err = recovered, retryErr
+		} else if retryErr != nil {
+			err = retryErr
+		}
+	}
 	if w.t.host.cfg.Auth == nil {
 		tee.flush()
 	} else {
@@ -787,21 +807,38 @@ func (w *worker) run(ctx context.Context, p *prepared) (tool.Result, error) {
 	return result, err
 }
 
-func (w *worker) env(v verdict) tool.Env {
-	mode := runner.SandboxWorkspaceWrite
-	if v.unsandboxed || w.settings.Sandbox == config.SandboxOff || w.sandboxChoice() == event.SandboxChoiceDangerous || w.t.host.cfg.SandboxCause() != "" {
-		mode = runner.SandboxOff
-	}
-	roots := append([]string{w.t.created.Cwd}, w.t.host.roots...)
-	home := w.t.host.Config().Home
+func toolNeedsSandbox(class tool.Class, name string) bool {
+	return class == tool.ClassExec || name == "search" || name == "web_fetch"
+}
+
+func (w *worker) baseEnv(sandbox runner.Sandbox) tool.Env {
 	return tool.Env{
-		Runner: w.t.runner, Cwd: w.t.created.Cwd, Home: home,
-		Sandbox: deniedSocketSandbox(mode, roots, home), Masker: w.t.host.masker(), Snapshots: w.t.snapshots,
+		Runner: w.t.runner, Cwd: w.t.created.Cwd, Home: w.t.host.Config().Home,
+		Sandbox: sandbox, Masker: w.t.host.masker(), Snapshots: w.t.snapshots,
 	}
 }
 
+func (w *worker) env(v verdict) (tool.Env, error) {
+	compiled, err := w.compileWorkerSandbox(v, nil)
+	if err != nil {
+		return tool.Env{}, err
+	}
+	return w.baseEnv(compiled.Sandbox()), nil
+}
+
 func (w *worker) envFor(ctx context.Context, p *prepared) (tool.Env, error) {
-	env := w.env(p.verdict)
+	var (
+		env tool.Env
+		err error
+	)
+	if toolNeedsSandbox(p.class, p.call.Name) {
+		env, err = w.env(p.verdict)
+		if err != nil {
+			return tool.Env{}, err
+		}
+	} else {
+		env = w.baseEnv(runner.Sandbox{Mode: runner.SandboxOff})
+	}
 	if !p.evidence.Bounded() {
 		evidence, err := w.evidenceFor(ctx, p.call.ID)
 		if err != nil {
@@ -877,29 +914,24 @@ func headerRef(line string) (string, bool) {
 	return ref, found && snapshot.ValidRef(ref)
 }
 
-func deniedSocketSandbox(mode runner.SandboxMode, roots []string, home string) runner.Sandbox {
-	sandbox := runner.Sandbox{Mode: mode, WritableRoots: roots}
-	if mode == runner.SandboxOff || home == "" || runtime.GOOS == "windows" {
-		return sandbox
-	}
-	sandbox.DeniedSockets = []string{filepath.Join(home, "dalgona.sock")}
-	return sandbox
-}
-
 func (w *worker) completion(ctx context.Context, p *prepared, result tool.Result, runErr error) (event.ToolCompleted, error) {
 	ok := result.OK && runErr == nil
 	text, spill, err := w.completionOutput(ctx, p, result, runErr)
 	if err != nil {
 		return event.ToolCompleted{}, err
 	}
-	if err := w.storeSnapshots(result.Meta); err != nil {
+	if err = w.storeSnapshots(result.Meta); err != nil {
+		return event.ToolCompleted{}, err
+	}
+	meta, err := w.maskToolMeta(result.Meta)
+	if err != nil {
 		return event.ToolCompleted{}, err
 	}
 	if p.execOutput != nil && result.Path != "" && spill == nil {
 		p.execOutput.deliverMaskedCompletion(text)
 	}
 	return event.ToolCompleted{
-		CallID: p.call.ID, OK: ok, Output: text, Spill: spill, ExitCode: result.ExitCode, Recovered: "none", Meta: result.Meta,
+		CallID: p.call.ID, OK: ok, Output: text, Spill: spill, ExitCode: result.ExitCode, Recovered: "none", Meta: meta,
 		Failure: string(result.Failure),
 	}, nil
 }
@@ -931,8 +963,9 @@ func (w *worker) completeUnstoredExecOutput(ctx context.Context, p *prepared, re
 }
 
 func (w *worker) completeStoredExecOutput(ctx context.Context, p *prepared, result tool.Result, source spillPages, runErr error) (string, *event.Spill, error) {
+	hint := sandboxDenialHint(result.Meta)
 	if source.size > event.MaxInlineBytes {
-		return w.publishRunSpill(ctx, source, result.Path, runErr)
+		return w.publishRunSpill(ctx, source, result.Path, runErr, hint)
 	}
 	if !result.OutputTruncated && source.size == result.ObservedOutputBytes && int64(len(result.Output)) == result.ObservedOutputBytes {
 		return w.projectResult(ctx, p, result, runErr)
@@ -941,7 +974,7 @@ func (w *worker) completeStoredExecOutput(ctx context.Context, p *prepared, resu
 	if err != nil {
 		return "", nil, err
 	}
-	result.Output = inline
+	result.Output = appendDenialHint(inline, hint)
 	return w.projectResult(ctx, p, result, runErr)
 }
 

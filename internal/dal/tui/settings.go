@@ -12,12 +12,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
 const (
 	settingsLabelCells = 15
 	settingsHint       = "↑/↓ row · ←/→ value · Space toggle · Enter save · Esc close"
 	detailRows         = 7
+	sandboxRootsKey    = "sandbox.writable_roots"
 
 	statusColumnCells = 16
 )
@@ -30,7 +32,10 @@ type settingRow struct {
 
 var settingRows = []settingRow{
 	{key: "approval", label: "Approval", options: []string{"ask", "auto", "yolo"}},
-	{key: "sandbox", label: "Sandbox", options: []string{"workspace-write", "off"}},
+	{key: "sandbox.mode", label: "Sandbox", options: []string{"read-only", "workspace-write", "off"}},
+	{key: sandboxRootsKey, label: "Writable roots"},
+	{key: "sandbox.network", label: "Network", options: []string{"allow", "deny"}},
+	{key: "sandbox.on_unavailable", label: "On unavailable", options: []string{"adaptive", "ask", "prompt-each", "allow", "fail"}},
 	{key: "tool_mode", label: "Tool mode", options: []string{"normal", "eval-first", "eval-only"}},
 	{key: "edit_style", label: "Edit style", options: []string{"anchor", "magic", "hashline"}},
 	{key: "shell_env", label: "Shell env", options: []string{"snapshot", "inherit"}},
@@ -46,7 +51,8 @@ var settingRows = []settingRow{
 }
 
 var prefSettingKeys = []string{
-	"approval", "sandbox", "tool_mode", "edit_style", "shell_env",
+	"approval", "sandbox.mode", sandboxRootsKey, "sandbox.network", "sandbox.on_unavailable",
+	"tool_mode", "edit_style", "shell_env",
 	"usage_reserve_pct", "editReview", "memory.enabled", "lsp.enabled", "notifications",
 }
 
@@ -56,6 +62,7 @@ type settingsPanel struct {
 	rows           []settingRow
 	focus          int
 	statusItem     int
+	roots          textField
 	reserveEditing bool
 	saved          map[string]string
 	preview        map[string]string
@@ -97,10 +104,12 @@ func (m *model) setPref(key, text string) {
 
 func (m *model) rememberSetting(setting settingValue) {
 	switch setting.Key {
-	case "approval", "sandbox", "tool_mode", "edit_style", "shell_env":
+	case "approval", "sandbox.mode", "sandbox.network", "sandbox.on_unavailable", "tool_mode", "edit_style", "shell_env":
 		if text, ok := setting.Value.(string); ok {
 			m.setPref(setting.Key, text)
 		}
+	case sandboxRootsKey:
+		m.setPref(setting.Key, writableRootsText(setting.Value))
 	case "usage_reserve_pct":
 		if pct, ok := reservePctValue(setting.Value); ok {
 			m.setPref(setting.Key, strconv.Itoa(pct))
@@ -110,6 +119,20 @@ func (m *model) rememberSetting(setting settingValue) {
 			m.setPref(setting.Key, text)
 		}
 	}
+}
+
+func writableRootsText(value any) string {
+	if roots, ok := value.([]string); ok {
+		return strings.Join(roots, "\x00")
+	}
+	items, _ := value.([]any)
+	roots := make([]string, 0, len(items))
+	for _, item := range items {
+		if path, ok := item.(string); ok {
+			roots = append(roots, path)
+		}
+	}
+	return strings.Join(roots, "\x00")
 }
 
 func reservePctValue(value any) (int, bool) {
@@ -174,6 +197,8 @@ func hiddenText(ids []string) string {
 
 func wireSettingValue(key, text string) any {
 	switch key {
+	case sandboxRootsKey:
+		return slices.DeleteFunc(strings.Split(text, "\x00"), func(path string) bool { return path == "" })
 	case "statusHide":
 		return hiddenIDs(text)
 	case "usage_reserve_pct":
@@ -186,8 +211,12 @@ func wireSettingValue(key, text string) any {
 
 func (m *model) savedSettings() map[string]string {
 	return map[string]string{
-		"approval":          cmp.Or(m.prefs["approval"], "auto"),
-		"sandbox":           cmp.Or(m.prefs["sandbox"], "workspace-write"),
+		"approval":               cmp.Or(m.prefs["approval"], "auto"),
+		"sandbox.mode":           cmp.Or(m.prefs["sandbox.mode"], "workspace-write"),
+		sandboxRootsKey:          m.prefs[sandboxRootsKey],
+		"sandbox.network":        cmp.Or(m.prefs["sandbox.network"], "allow"),
+		"sandbox.on_unavailable": cmp.Or(m.prefs["sandbox.on_unavailable"], "adaptive"),
+
 		"tool_mode":         cmp.Or(m.prefs["tool_mode"], "eval-first"),
 		"edit_style":        cmp.Or(m.prefs["edit_style"], "anchor"),
 		"shell_env":         cmp.Or(m.prefs["shell_env"], "snapshot"),
@@ -211,7 +240,11 @@ func (m *model) openSettings() {
 			return row.key == "editReview" || row.key == "memory.enabled"
 		})
 	}
-	m.settings = &settingsPanel{rows: rows, saved: values, preview: maps.Clone(values)}
+	roots := []rune(values[sandboxRootsKey])
+	m.settings = &settingsPanel{
+		rows: rows, saved: values, preview: maps.Clone(values),
+		roots: textField{text: roots, cursor: len(roots)},
+	}
 }
 
 func (m *model) showSetting(key, text string) {
@@ -243,23 +276,81 @@ func (m *model) closeSettings() {
 }
 
 func (m *model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
-	p := m.settings
 	switch key := msg.String(); key {
 	case "up", "down":
-		p.moveFocus(key)
-	case "left", "right":
-		p.reserveEditing = false
-		m.stepSetting(settingStep(key))
-	case "space":
-		p.reserveEditing = false
-		m.toggleSetting()
+		m.settings.moveFocus(key)
 	case "enter":
 		return m.saveSettings()
 	case "esc":
 		m.closeSettings()
 	default:
+		m.editSetting(msg)
+	}
+	return nil
+}
+
+func (m *model) editSetting(msg tea.KeyPressMsg) {
+	if m.focusedRow().key == sandboxRootsKey {
+		m.editWritableRoots(msg.String(), msg.Text)
+		return
+	}
+	switch key := msg.String(); key {
+	case "left", "right":
+		m.settings.reserveEditing = false
+		m.stepSetting(settingStep(key))
+	case "space":
+		m.settings.reserveEditing = false
+		m.toggleSetting()
+	default:
 		if m.focusedRow().key == "usage_reserve_pct" {
 			m.editReservePct(key)
+		}
+	}
+}
+
+func (m *model) pasteWritableRoots(text string) bool {
+	if m.settings == nil || m.focusedRow().key != sandboxRootsKey || m.review != nil || m.confirm != nil || len(m.approvals) != 0 {
+		return false
+	}
+	m.editWritableRoots("", text)
+	return true
+}
+
+func (m *model) editWritableRoots(key, text string) {
+	p := m.settings
+	switch key {
+	case "tab":
+		text = "\n"
+	case "space":
+		text = " "
+	case "ctrl+u":
+		p.roots = textField{}
+		text = ""
+	default:
+		if text == "" && !p.roots.edit(key) {
+			return
+		}
+	}
+	if text != "" {
+		if err := p.insertRootPaths(text); err != nil {
+			m.noticef("%s", pasteRefusal(err))
+			return
+		}
+	}
+	p.preview[sandboxRootsKey] = strings.Trim(p.roots.value(), "\x00")
+}
+
+func (p *settingsPanel) insertRootPaths(text string) error {
+	policy := textinput.Policy{Lines: textinput.MultiLine, Limit: fieldPolicy.Limit}
+	draft, err := p.roots.draft().Replace(policy, text)
+	if err != nil {
+		return err
+	}
+	start := p.roots.cursor
+	p.roots.apply(draft)
+	for i := start; i < p.roots.cursor; i++ {
+		if p.roots.text[i] == '\n' {
+			p.roots.text[i] = 0
 		}
 	}
 	return nil
@@ -377,11 +468,15 @@ func (m *model) applySettingsSaved(msg resultMsg) tea.Cmd {
 		return nil
 	}
 	m.showSettings(saved.preview)
+	threadPolicyChanged := false
 	for _, key := range prefSettingKeys {
+		if saved.preview[key] != saved.saved[key] && (key == "approval" || strings.HasPrefix(key, "sandbox.")) {
+			threadPolicyChanged = true
+		}
 		m.setPref(key, saved.preview[key])
 	}
 	m.applyNotifications(settingValue{Key: "notifications", Value: saved.preview["notifications"] == "on"})
-	if saved.preview["approval"] != saved.saved["approval"] || saved.preview["sandbox"] != saved.saved["sandbox"] {
+	if threadPolicyChanged {
 		m.noticef("saved; open threads keep their approval and sandbox")
 		return nil
 	}
@@ -423,12 +518,18 @@ func (m *model) settingsView() panelView {
 	if panelRows(panelSettings, m.screen.height)-2 > detailRows {
 		preview = m.settingsDetail()
 	}
-	return panelView{kind: "settings", layout: panelSettings, title: "Settings", body: body, preview: preview, actions: []string{settingsHint}, cursor: p.focus}
+	hint := settingsHint
+	if m.focusedRow().key == sandboxRootsKey {
+		hint = "Tab separate paths · Ctrl+U clear · Enter save · Esc close"
+	}
+	return panelView{kind: "settings", layout: panelSettings, title: "Settings", body: body, preview: preview, actions: []string{hint}, cursor: p.focus}
 }
 
 func (m *model) settingValue(row settingRow) string {
 	value := m.settings.preview[row.key]
 	switch row.key {
+	case sandboxRootsKey:
+		return m.writableRootsValue()
 	case "usage_reserve_pct":
 		return value + "%"
 	case "statusHide":
@@ -439,6 +540,31 @@ func (m *model) settingValue(row settingRow) string {
 	default:
 		return value
 	}
+}
+
+func (m *model) writableRootsValue() string {
+	field := m.settings.roots
+	focused := m.focusedRow().key == sandboxRootsKey
+	if !focused && len(field.text) == 0 {
+		return "none"
+	}
+	text := make([]rune, len(field.text), len(field.text)+1)
+	for i, r := range field.text {
+		switch r {
+		case 0:
+			r = '│'
+		case '\n':
+			r = '↵'
+		}
+		text[i] = r
+	}
+	cursor := 0
+	if focused {
+		cursor = field.cursor
+		text = slices.Insert(text, cursor, '▏')
+	}
+	window, _ := fieldWindow(&m.screen, text, cursor, panelBodyWidth(&m.screen)-settingsLabelCells)
+	return window
 }
 
 func (m *model) settingLine(row settingRow, focused, changed bool) string {
@@ -484,7 +610,7 @@ func iconDetail() []string {
 	rows = append(rows,
 		fmt.Sprintf("%-15s%-18s%s", "Effort", strings.Join(unicodeIcons.effort[:], " "), strings.Join(nerdIcons.effort[:], " ")),
 		fmt.Sprintf("%-15s%-18s%s", "Approval", unicodeIcons.approval["ask"]+" "+unicodeIcons.approval["auto"]+" "+unicodeIcons.approval["yolo"], nerdIcons.approval["ask"]+" "+nerdIcons.approval["auto"]+" "+nerdIcons.approval["yolo"]),
-		fmt.Sprintf("%-15s%-18s%s", "Sandbox", unicodeIcons.sandbox["workspace-write"]+" "+unicodeIcons.sandbox["off"], nerdIcons.sandbox["workspace-write"]+" "+nerdIcons.sandbox["off"]),
+		fmt.Sprintf("%-15s%-18s%s", "Sandbox", unicodeIcons.sandbox["read-only"]+" "+unicodeIcons.sandbox["workspace-write"]+" "+unicodeIcons.sandbox["off"], nerdIcons.sandbox["read-only"]+" "+nerdIcons.sandbox["workspace-write"]+" "+nerdIcons.sandbox["off"]),
 		fmt.Sprintf("%-15s%-18s%s", "Folder", unicodeIcons.folder, nerdIcons.folder),
 		fmt.Sprintf("%-15s%-18s%s", "Queue", unicodeIcons.queue+"N", nerdIcons.queue+" N"),
 		fmt.Sprintf("%-15s%-18s%s", "Context", "25%", string(moonGlyphs[int(0.25*moonSteps+0.5)])+" 25%"),

@@ -174,7 +174,7 @@ func (m *model) legendIconValue(seg segment) (string, string) {
 	case "approval":
 		return seg.text, m.thread.approvalMode
 	case "sandbox":
-		return seg.text, m.thread.sandbox
+		return seg.text, m.legendSandboxValue()
 	case "folder":
 		return icons.folder, filepath.Base(m.workDir())
 	case "queue":
@@ -186,6 +186,14 @@ func (m *model) legendIconValue(seg segment) (string, string) {
 		return "", legendLastField(seg.text)
 	}
 	return "", ""
+}
+
+func (m *model) legendSandboxValue() string {
+	mode := m.sandboxStatus()
+	if detail := sandboxFallbackDetail(m.thread.sandboxFallback); detail != "" {
+		return mode + " (fallback: " + detail + ")"
+	}
+	return mode
 }
 
 func legendNerdContext(text string) (string, string) {

@@ -10,6 +10,7 @@ import NoticeStack from "#lib/components/NoticeStack.svelte";
 import KeyListPanel from "#lib/components/panels/KeyListPanel.svelte";
 import LoginPanel from "#lib/components/panels/LoginPanel.svelte";
 import ModelPanel from "#lib/components/panels/ModelPanel.svelte";
+import SandboxPanel from "#lib/components/panels/SandboxPanel.svelte";
 import SettingsPanel from "#lib/components/panels/SettingsPanel.svelte";
 import ThreadPanels from "#lib/components/panels/ThreadPanels.svelte";
 import QuestionCard from "#lib/components/QuestionCard.svelte";
@@ -553,9 +554,8 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				onPickApproval={(value) =>
 					void session.saveSettings([{ keyPath: "approval", value }])
 				}
-				onPickSandbox={(value) =>
-					void session.saveSettings([{ keyPath: "sandbox", value }])
-				}
+				onPickSandbox={(value) => session.setThreadSandboxMode(value)}
+				sandboxCapabilities={session.sandboxCapabilities}
 			/>
 		</div>
 	</main>
@@ -576,6 +576,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 <KeyListPanel open={session.panel === "keys"} onClose={() => session.closePanel()} />
 <LoginPanel {session} open={session.panel === "login"} onClose={() => session.closePanel()} />
 <ModelPanel {session} open={session.panel === "model"} onClose={() => session.closePanel()} />
+<SandboxPanel {session} open={session.panel === "sandbox"} onClose={() => session.closePanel()} />
 <SettingsPanel
 	{session}
 	open={session.panel === "settings"}

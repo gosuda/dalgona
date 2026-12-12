@@ -294,7 +294,7 @@ func TestJudgeRoleResolvesAgainstTheThreadModel(t *testing.T) {
 	t.Setenv("OPENAI_API_KEY", "key")
 	logger := slog.New(slog.DiscardHandler)
 	cfg := config.Config{
-		Home: t.TempDir(), Cwd: t.TempDir(), Approval: config.ApprovalYolo, Sandbox: config.SandboxOff,
+		Home: t.TempDir(), Cwd: t.TempDir(), Approval: config.ApprovalYolo, Sandbox: config.SandboxConfig{Mode: config.SandboxOff},
 		Product: config.ProductDalgona, Reasoning: config.ReasoningDefault, StreamStartTimeout: time.Minute, StreamIdleTimeout: time.Minute,
 		Providers: map[string]config.ProviderSpec{"lab": {BaseURL: server.URL + "/lab"}},
 	}

@@ -15,14 +15,16 @@ func TestSettingsReadRespectsProductBoundary(t *testing.T) {
 		{
 			product: config.ProductDal,
 			keys: []string{
-				"approval", "sandbox", "tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
+				"approval", "sandbox.mode", "sandbox.writable_roots", "sandbox.network", "sandbox.on_unavailable",
+				"tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
 				"verbosity", "theme", "icons", "statusHide", "lsp.enabled", "notifications",
 			},
 		},
 		{
 			product: config.ProductDalgona,
 			keys: []string{
-				"approval", "sandbox", "tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
+				"approval", "sandbox.mode", "sandbox.writable_roots", "sandbox.network", "sandbox.on_unavailable",
+				"tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
 				"verbosity", "theme", "icons", "statusHide",
 				"editReview", "memory.enabled", "lsp.enabled", "notifications",
 			},

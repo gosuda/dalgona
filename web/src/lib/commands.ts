@@ -22,7 +22,8 @@ export type PanelKind =
 	| "handoff"
 	| "copy"
 	| "mcp"
-	| "keywords";
+	| "keywords"
+	| "sandbox";
 
 export interface SlashCommand {
 	readonly name: string;
@@ -108,6 +109,11 @@ export const slashCommands: readonly SlashCommand[] = [
 		name: "keywords",
 		summary: "Inspect active prompt keywords",
 		panel: "keywords",
+	},
+	{
+		name: "sandbox",
+		summary: "Inspect or change the thread sandbox mode",
+		panel: "sandbox",
 	},
 ];
 

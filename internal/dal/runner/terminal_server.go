@@ -57,9 +57,6 @@ func rpcTerminalOpen(ctx context.Context, local *Local, params jsontext.Value) (
 	if err != nil {
 		return nil, err
 	}
-	if serverSandboxFloor() == SandboxWorkspaceWrite && spec.Sandbox.Mode != SandboxWorkspaceWrite {
-		spec.Sandbox = Sandbox{Mode: SandboxWorkspaceWrite, WritableRoots: []string{spec.Dir}}
-	}
 	term, err := local.OpenTerminal(ctx, spec)
 	if err != nil {
 		return nil, err

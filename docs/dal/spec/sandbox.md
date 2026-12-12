@@ -2,89 +2,107 @@
 
 Run dalgona inside a lightweight outer sandbox (container, microVM, or a cloud sandbox runner). The harness sandbox only keeps commands from writing outside the workspace by accident. It is not a security boundary.
 
-The harness sandbox applies only to the local runner.
+The harness sandbox applies only to the local runner and to an `exec-server` configured with a nonzero floor.
 
-## Modes
+## Modes and profiles
 
-`workspace-write` MUST be the default. `off` MUST disable harness confinement. Approval mode `yolo` disables confinement only after mandatory checks and sandbox choice.
+`workspace-write` MUST be the default mode. `read-only` MUST block all filesystem writes outside safe devices. `off` MUST disable harness confinement. Unknown sandbox modes MUST fail closed. Approval mode `yolo` disables confinement only after mandatory checks and sandbox choice.
+
+Network mode `allow` MUST be the default. Network mode `deny` MUST fail closed when the host backend cannot enforce network denial.
+
+`CompilePolicy` compiles `PolicyInput` into `CompiledPolicy` in the trusted host process before spawning `__shim`. `ProfileWorkspace` is the default profile. `ProfileStrict` grants only declared `ExtraRoots` with zero implicit temp or cache directories, and is used by `__search-index`.
 
 ## workspace-write
 
-A command MAY read any path. Network access MUST stay allowed. A command MAY write only under these roots:
+A command MAY read any path. Network access MUST stay allowed unless `network = "deny"` is set. Under `ProfileWorkspace`, a command MAY write only under these canonical roots:
 
 - the thread working directory
-- `os.TempDir()`
-- `os.UserCacheDir()`
-- each path in `sandbox_writable_roots`
+- trusted host `os.TempDir()`
+- scoped cache directory `<os.UserCacheDir()>/dalgona/sandbox-cache`, or `<TempDir>/dalgona-sandbox-cache-<uid>` when unwritable
+- the verified common Git directory of the current linked worktree
+- each resolvable entry in `[sandbox].writable_roots` and thread-granted roots
 
-The runner MUST pass every root through `filepath.EvalSymlinks` before it applies the policy.
+The nearest `.git` marker MUST be a regular file naming `<common>/worktrees/<name>` with `gitdir: ` for a linked worktree grant. The administrative directory's regular `gitdir` file MUST resolve back to that exact `.git` marker. Its regular `commondir` file MUST resolve to the administrative directory's grandparent. The host MUST resolve relative paths from each file's directory and compare canonical paths. The common directory MUST contain a regular `HEAD` file and an `objects` directory. If any check fails, the host MUST omit the implicit Git grant.
 
-If a writable root does not resolve, the command MUST fail without starting.
+The host MUST compute temp and cache roots before spawning `__shim` so child environment variables cannot widen writable roots. The runner MUST expand leading `~` via host home and resolve relative `[sandbox].writable_roots` against `cwd`. Every resolved root MUST pass through `filepath.EvalSymlinks`. Missing optional entries in `[sandbox].writable_roots` MUST be recorded in `SkippedRoots` rather than failing the command.
+
+`computeEnvOverrides` and `shimEnv` MUST steer `XDG_CACHE_HOME`, `GOCACHE`, `npm_config_cache`, `PIP_CACHE_DIR`, `UV_CACHE_DIR`, `TMPDIR`, `TEMP`, and `TMP` into the scoped cache or temp directory. Steering MUST run only when the inherited value is empty or sits outside `WritableRoots`.
+
+## read-only
+
+Under `read-only`, the runner MUST ignore configured `writable_roots` and grant no filesystem writes outside safe devices. The working directory MUST resolve to an existing directory.
 
 ## Working directory
 
-An `exec` call MUST resolve a relative `cwd` against the thread working directory to an absolute path before the runner starts. When the mode is `workspace-write`, the resolved directory MUST sit inside the writable roots above. The thread working directory counts as a writable root. Otherwise, the call MUST fail without starting. In `off` (including an approved escalation) a relative `cwd` MUST still resolve once against the thread working directory, and the command runs there. The runner MUST NOT add the command directory to the writable roots: only the caller-declared roots confine the command.
+An `exec` call MUST resolve a relative `cwd` against the thread working directory to an absolute path before the runner starts. When the mode is `workspace-write`, the resolved directory MUST sit inside the writable roots above. The thread working directory counts as a writable root. Otherwise, the call MUST fail without starting. In `off` (including an approved escalation) a relative `cwd` MUST still resolve once against the thread working directory, and the command runs there. The runner MUST NOT add the command directory to the writable roots.
+
+## Capabilities
+
+`HostCapabilities()` MUST probe the host once per process and return `Capabilities` with `Backend`, `Available`, `UnavailableCause`, `Modes`, `NetworkEnforcement`, `NetworkDetail`, `SocketIsolation`, `OuterSandbox`, `OuterSandboxReason`, and `Detail`. `UnavailableCause()` returns `HostCapabilities().UnavailableCause`.
+
+The agent MUST use one capability provider for availability, cause, supported modes, and network enforcement. It defaults to `HostCapabilities()`.
+
+`DetectOuterSandbox()` detects an outer container or sandbox from `DALGONA_OUTER_SANDBOX=1`, `/.dockerenv`, `/run/.containerenv`, or cgroup markers (`docker`, `kubepods`, `containerd`, `libpod`, `crio-`, `lxc`) in `/proc/1/cgroup` and `/proc/self/cgroup`.
 
 ## Linux
 
-The shim (the internal `dalgona __shim` re-exec) MUST apply this policy before it execs the command:
+The shim (`dalgona __shim` re-exec) MUST query `LandlockGetABIVersion()` and build an ABI-adaptive `go-landlock` policy (V1 through V11) before exec. Every confined mode MUST apply `landlock.RODirs("/")` plus surgical device rules for `/dev/null`, `/dev/zero`, `/dev/full`, `/dev/random`, `/dev/urandom`, `/dev/tty`, `/dev/ptmx`, and `/dev/pts`. On ABI v5+, device rules for `/dev/tty`, `/dev/ptmx`, and `/dev/pts` MUST include `WithIoctlDev()`. On ABI v6+, `Scoped` MUST enable `landlock.V6.Scoped`.
 
-```
-landlock.V3.BestEffort().RestrictPaths(landlock.RODirs("/"), landlock.RWDirs(roots...), landlock.RWDirs("/dev"))
-```
+In `workspace-write`, the shim MUST add `/dev/shm` and `WritableRoots`, enabling `WithRefer()` only when ABI >= 2. In `read-only`, the shim MUST add neither `/dev/shm` nor `WritableRoots`.
 
-`UnavailableCause()` MUST name the reason when the Landlock ABI is missing, and MUST return an empty string when it exists. When the go-landlock v0.11.2 ABI query reports no ABI, the runner operates without Landlock. For applicable calls the agent MUST first obtain a no-sandbox choice before running. Without a choice or when no client can choose, the call declines fail-closed. Once accepted or dangerously accepted (and for direct `command/exec` user commands, which do not ask), the command runs without Landlock. That case MUST NOT fail the command. Linux denies no socket path. On Linux the daemon refuses a sandboxed peer instead.
+For `network = "deny"`, ABI >= 4 MUST set `V4.HandledAccessNet` (TCP only) and ABI >= 10 MUST set `V10.HandledAccessNet` (TCP and UDP). MPTCP is not covered and MUST be stated in `NetworkDetail`. Kernels below ABI v4 or without Landlock MUST fail closed on `network = "deny"`.
+
+`encodeRoots` and root decoding MUST fail closed on invalid JSON. Linux denies no socket path in Landlock. On Linux the daemon refuses a sandboxed peer instead.
 
 ## macOS
 
-On macOS, the runner MUST start the command as `/usr/bin/sandbox-exec -p <profile> -- argv...`. The profile MUST be:
+On macOS, the runner MUST start a confined command as `/usr/bin/sandbox-exec -p <profile> -- argv...`. The profile MUST start with `(version 1) (allow default)` followed by denied unix-socket literals, optional `(deny network*)`, and `(deny file-write*)`. In `workspace-write`, the profile MUST allow `(allow file-write* (subpath "<root>"))` for each canonical root. In `read-only`, it MUST emit no subpath write allowance. Both modes MUST allow writes only to `/dev/null`, `/dev/zero`, `^/dev/tty`, and `^/dev/fd/`.
 
-```
-(version 1) (allow default) (deny network-outbound (remote unix-socket (path-literal "<denied>")))... (deny file-write*) (allow file-write* (subpath "<root>"))... (allow file-write* (literal "/dev/null") (literal "/dev/zero") (regex #"^/dev/tty") (regex #"^/dev/fd/"))
-```
-
-The agent MUST add the daemon socket to the denied list for each `workspace-write` exec call on Linux and macOS. On Windows the agent MUST NOT pass a denied list. Windows cannot confine socket paths, and the write-restricted token already denies the connect. The runner MUST apply the denied list on macOS. The runner MUST pass no denied list when the mode is `off`. For each denied socket the profile MUST deny the cleaned path, the resolved path, and the canonical real-parent spelling (matches `resolveDeniedSockets`). A missing socket MUST resolve through its real parent directory. The call MUST fail when the parent directory does not resolve. Each denied path MUST escape `"` and `\` the same way a writable root does. A denied path with a control character MUST fail the command.
+The agent MUST add the daemon socket to the denied list for each confined exec call on Linux and macOS. On Windows the agent MUST NOT pass a denied list. The runner MUST pass no denied list when the mode is `off`. For each denied socket the profile MUST deny the cleaned path, the resolved path, and the canonical real-parent spelling. A missing socket MUST resolve through its real parent directory. The call MUST fail when the parent directory does not resolve. Each writable root and denied socket MUST escape `"` and `\` and MUST fail closed if it contains a control character.
 
 ## Windows
 
-On Windows, the shim MUST start a `workspace-write` command with an unelevated restricted token. The token MUST derive from the shim token through `CreateRestrictedToken`. The token MUST carry the flags `DISABLE_MAX_PRIVILEGE`, `LUA_TOKEN`, and `WRITE_RESTRICTED`. A command MAY read every path that the user can read. A write needs a grant to a restricting SID of the token.
+On Windows, the runner MUST locate signed Microsoft `wxc-exec.exe` (MXC v1.2.0) beside the executable or on `PATH`. Availability MUST be gated by `wxc-exec.exe --probe`. `parseWXCProbe` MUST require `supported == true` and `backend == "ProcessContainer"`, and MUST reject any backend mentioning `appcontainer`, `acl`, or `token`.
 
-The restricting SIDs are the logon SID, one read-only capability SID, and one capability SID for each writable root. The token default DACL MUST also grant the logon SID full access (`GENERIC_ALL`). This lets the command open pipes that it creates when initialization requests rights beyond read and write. The writable roots are the roots of `workspace-write`. A mode with no writable root MUST grant no root.
+When `wxc-exec.exe` is available, `wrapWXCCommand` MUST write a version-2 JSON policy (`readonlyPaths`, `readwritePaths`, `network`, `captureDenials: true`) with mode `0600` and invoke `wxc-exec.exe --policy <path> -- argv...`. `read-only` MUST pass an empty `readwritePaths` slice. Paths containing control characters MUST fail closed.
 
-The runner MUST derive each capability SID with HMAC-SHA256 from a seed and the lower-case cleaned root path. The seed is 32 random bytes in the file `windows-sandbox-seed` under `os.UserConfigDir()` in the directory `dalgona`. The runner MUST create the seed once and MUST reuse it. The runner MUST NOT replace an existing seed file. Concurrent first uses MUST share the seed that is published first. A seed file that does not hold 32 bytes MUST fail the command. A command can read the seed. The capability SIDs name no user and no group.
-
-Before it starts the command, the shim MUST add one allow entry for the capability SID to the DACL of each root. The entry MUST grant read, write, execute, and delete rights. The entry MUST inherit to files and subdirectories of a directory root. The shim MUST keep every existing entry of the DACL. The shim MUST skip a root whose DACL already holds the entry. A root with no DACL or a null DACL already grants every SID. The shim MUST skip such a root.
-
-The shim MUST open each root without following a reparse point. The shim MUST fail when the root is a reparse point. The shim MUST read and write the DACL through that one handle. The grants stay on the roots after the command exits. They name SIDs that no other token carries. The first grant to a large root can take long, because Windows copies the inheritable entry to every existing child.
-
-`UnavailableCause()` MUST return an empty string when the runner can create the restricted token and start a process under it. Otherwise it MUST name the failure. Before the first restricted start the shim MUST grant the token logon SID on its window station and desktop. The grant lets the restricting SIDs pass the window-object check during process initialization. The shim MUST fail the command when it cannot read the seed, apply a grant, or create the token. The restricted token tier does not deny network access. A run that needs network denial MUST fail before it starts. The runner applies no denied socket list on Windows. The runner adds no device grant. The shim opens the standard handles before it applies the token. Programs that use MSYS2 or Cygwin runtimes can fail to start under this token. Programs that use Schannel for HTTPS can fail with `SEC_E_NO_CREDENTIALS`.
-
-The Windows filesystem MUST support persistent ACLs.
-An ACL operation failure MUST refuse the command before it starts.
-The workspace-write roots are the caller-declared writable roots, the temporary directory, and the user cache directory.
-The shim MUST NOT add the command directory to the workspace-write roots.
-Read-only policy MUST ignore configured writable roots and grant no filesystem writes.
-The shim MUST close its token handle after each start attempt, including a failed start.
-Windows MUST refuse a nonempty denied socket list before token creation.
-Native Windows acceptance remains Not proven until the Windows tests run on a matching host.
+When `wxc-exec.exe` is absent or unsupported, Windows MUST NOT mutate NTFS ACLs. `network = "deny"` MUST fail closed with `runner: Windows network deny requires wxc-exec ProcessContainer`. Otherwise unavailability MUST route through `[sandbox].on_unavailable`. Job Object hygiene (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and `JOBOBJECT_BASIC_UI_RESTRICTIONS`), `DALGONA_HOME` stripping, and `cwd` validation MUST remain active. Native Windows acceptance remains unproven until Windows tests run on a matching host.
 
 ## No harness sandbox
 
-Linux without Landlock, macOS without `/usr/bin/sandbox-exec`, and Windows without restricted token support have no harness sandbox. `runner.UnavailableCause()` names the reason. On a local-runner thread whose sandbox is `workspace-write`, the first `exec` call that would run confined MUST NOT start before the user chooses. This excludes advisor threads, which do not wait for user decisions and never ask for a sandbox choice. For child threads with an open parent, the sandbox question routes through the parent thread. The server sends `warning` and then the sandbox question. `Accept` MUST send every later exec call of the thread that reaches this choice to the human approval path, without thread grants. `Dangerously accept` MUST run exec calls without confinement under the thread's approval mode. Static rules and hook denials decide an exec call before this choice. Hook allowance and yolo acceptance MUST NOT bypass this choice. The agent MUST journal the choice as `sandbox.chosen` and MUST reuse it. For `Accept`, the agent MUST journal `sandbox.chosen` after the user answers the approval request of the same call. For `Dangerously accept`, the agent MUST journal `sandbox.chosen` when the user answers the sandbox question. A cancelled, interrupted or timed-out question journals no `sandbox.chosen`. The next exec call then asks again. A restart before the journal holds `sandbox.chosen` makes recovery ask the question again. Recovery MUST NOT ask again when the journal holds `sandbox.chosen`. Without a subscribed client the call MUST be declined with `declined: no client could choose how to run without a sandbox (<cause>); set sandbox = "off" to run without one`. A sandbox set to `off` MUST never ask. `command/exec` is a user command and MUST NOT ask. The runner MUST NOT report an unsandboxed process as confined.
+Linux without Landlock, macOS without `/usr/bin/sandbox-exec`, and Windows without `wxc-exec.exe` `ProcessContainer` have no local harness sandbox. `[sandbox].on_unavailable` governs behavior and defaults to `adaptive`.
+
+- `adaptive`: when `DetectOuterSandbox()` is true, run unconfined with a one-line notice. On a bare host, behave as `ask`.
+- `ask`: ask once per thread before the first confined `exec` call.
+- `prompt-each`: route each confined `exec` call to human approval without thread grants.
+- `allow`: run unconfined under the thread approval mode.
+- `fail`: fail closed before starting the command.
+
+On a local-runner thread whose mode is `workspace-write` or `read-only` under `ask`, the first confined `exec` call MUST NOT start before the user chooses. This excludes advisor threads, which never ask for a sandbox choice. Child threads MUST inherit the session root `sandbox.chosen` value and journal it in the child journal for self-contained replay.
+
+The server sends `warning` and then the sandbox question. `Accept` MUST send every later exec call of the thread that reaches this choice to human approval without thread grants. `Dangerously accept` MUST run exec calls without confinement under the thread approval mode. Static rules and hook denials decide an exec call before this choice. Hook allowance and yolo acceptance MUST NOT bypass this choice.
+
+The agent MUST journal the choice as `sandbox.chosen` and reuse it. A cancelled, interrupted, or timed-out question journals no `sandbox.chosen`. Without a subscribed client, `ask` MUST decline with `declined: no client could choose how to run without a sandbox (<cause>); set [sandbox] mode = "off" to run without one`. Mode `off` MUST never ask. `command/exec` MUST NOT ask. The runner MUST NOT report an unsandboxed process as confined.
+
+## Denial classification and recovery
+
+`ClassifyDenial` inspects confined nonzero exits using MXC JSON `denials` output and cross-platform markers (`permission denied`, `operation not permitted`, `eacces`, `eperm`, `read-only file system`, `access is denied`, `0x80070005`, `sec_e_no_credentials`, `0x8009030e`, `unauthorizedaccessexception`). When a denial matches, the runner appends one concise `[sandbox]` hint line naming the blocked directory outside `WritableRoots`.
+
+Instead of dropping confinement to `off`, the agent MAY offer a thread-scoped directory grant for the blocked directory. An approved directory grant MUST be journaled as `sandbox.root_granted` and added to the thread's writable roots for subsequent turns.
 
 ## Remote
 
-The client-side remote runner ignores local thread sandbox mode and requests mode `off`: the box is the sandbox. Confinement is governed instead by the exec server's startup floor on the websocket box channel. The server determines its fixed sandbox floor from `DALGONA_SANDBOX_MODE`. When unset or `off`, the floor is `off`. An unknown `DALGONA_SANDBOX_MODE` value normalizes to `workspace-write`.
+The client-side remote runner ignores local thread sandbox mode and requests mode `off` because the box is the sandbox. Confinement on the websocket box channel is governed by the `exec-server` fixed startup floor from `DALGONA_SANDBOX_MODE`. When unset or `off`, the floor is `off`. `read-only` sets floor rank 2, `workspace-write` sets floor rank 1, and an unknown value normalizes fail-closed to `read-only` (rank 2).
 
-On the box channel, the exec server MUST accept any requested sandbox mode when its start mode is unset or `off`. When the server start mode is `workspace-write`, a request MUST NOT weaken the sandbox below that floor. The server MUST refuse any request to run with mode `off` fail-closed with RPC error `-32602`. Remote and box runners carry no deny list: no daemon socket exists in a box.
+When `floor != off` and `UnavailableCause() != ""`, `exec-server` MUST fail closed at startup. On the box channel, `exec-server` MUST refuse any request below its floor with `-32602` across `process/start`, `terminal/open`, and `fs/*`. Under a `read-only` floor, all mutating `fs/*` and `workspace/call` operations MUST fail with `-32602`.
+
+`exec-server` MUST clamp `cwd`, `WritableRoots`, and `fs/*` paths inside its resolved `--root` using `os.OpenRoot`, returning `-32602` (`runner: path escapes exec-server root`) on escape. It MUST clamp `workspace/open` `root` and tokenless `workspace/call` `root` the same way. `initialize` MUST return `capabilities` from `HostCapabilities()`. Remote and box runners carry no deny list.
 
 ## Daemon socket visibility
 
-The daemon socket (`<home>/dalgona.sock`, mode `0600`) MUST stay out of sandboxed child environments. The runner MUST strip `DALGONA_HOME` and `DAL_HOME` from sandboxed child environments. The child cannot read the socket path from its environment. With mode `off`, the runner MUST keep `DALGONA_HOME` and `DAL_HOME` in the child environment.
+The daemon socket (`<home>/dalgona.sock`, mode `0600`) MUST stay out of sandboxed child environments. The runner MUST strip `DALGONA_HOME`, `DAL_HOME`, and internal `DALGONA_SANDBOX_*` variables from confined child and terminal environments. With mode `off`, the runner MUST keep `DALGONA_HOME` and `DAL_HOME` in the child environment.
 
-This hiding is best-effort, not a boundary. Landlock filesystem rules do not mediate `connect(2)` to an existing pathname unix socket. Under this policy, a denied write outside the roots does not stop a connect to a pathname socket there. Landlock scoping covers abstract unix sockets only, and the daemon socket is a pathname socket. `HOME` stays in the child environment, so `$HOME/.dalgona/dalgona.sock` remains guessable, and reads are allowed on every path. A sandboxed child of the same uid can therefore still dial the socket. On Linux the daemon MUST refuse to serve that peer (see [daemon.md](../../dalgona/spec/daemon.md)). On macOS the seatbelt profile MUST deny the connect itself.
-
-The local sandbox limits file writes. A sandboxed command can still reach other services of the same user (for example the systemd user manager or a container daemon). It is not a boundary against a hostile process. A process outside the sandbox that hands an open daemon connection to a sandboxed command is out of scope.
+This hiding is best-effort, not a boundary. Landlock filesystem rules do not mediate `connect(2)` to an existing pathname unix socket. On Linux, the daemon MUST refuse peers with `no_new_privs`. When the daemon itself runs under `no_new_privs`, it MUST walk `SO_PEERPIDFD`-pinned `/proc/<pid>/stat` ancestry against registered confined shim PIDs (see [daemon.md](../../dalgona/spec/daemon.md)). On macOS, the Seatbelt profile MUST deny the connect itself.
 
 ## Failure
 

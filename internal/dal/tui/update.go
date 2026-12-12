@@ -621,6 +621,9 @@ func (m *model) pasteField(text string) bool {
 	case inputTarget, inputAnswer, inputAPIKey, inputInfo:
 		m.typeIntoField(text)
 	case inputPrompt, inputShell:
+		if m.pasteWritableRoots(text) {
+			return true
+		}
 		return m.refuseComposerText(text)
 	}
 	return true

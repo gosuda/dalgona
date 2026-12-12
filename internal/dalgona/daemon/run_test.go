@@ -19,6 +19,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/app"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 )
 
@@ -286,4 +287,73 @@ func TestRunRejectsALongSocketPathBeforeItTouchesTheHome(t *testing.T) {
 	if _, statErr := os.Lstat(home); built || !errors.Is(statErr, os.ErrNotExist) {
 		t.Fatalf("Run built the host (%t) or created the home (%v) before it checked the socket path", built, statErr)
 	}
+}
+
+func TestAcceptRefusesConfinedShimPIDWhenDaemonMarked(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("confined shim PID registry is linux-only")
+	}
+	sock := filepath.Join(shortHome(t), "confined.sock")
+	listener, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var tasks sync.WaitGroup
+	var handled atomic.Int32
+	done := make(chan error, 1)
+	go func() {
+		done <- accept(ctx, listener, &tasks, true, func(conn net.Conn) {
+			handled.Add(1)
+			_, _ = conn.Write([]byte("ok"))
+			_ = conn.Close()
+		})
+	}()
+
+	pid := os.Getpid()
+	runner.RegisterConfinedShimPID(pid)
+	t.Cleanup(func() { runner.UnregisterConfinedShimPID(pid) })
+
+	if got, readErr := dialGreeter(t, sock); readErr == nil {
+		t.Fatalf("confined PID was accepted when daemonMarked=true (got %q)", got)
+	}
+	if handled.Load() != 0 {
+		t.Fatalf("handled = %d, want 0 for refused confined peer", handled.Load())
+	}
+
+	runner.UnregisterConfinedShimPID(pid)
+	got, readErr := dialGreeter(t, sock)
+	if readErr != nil || got != "ok" {
+		t.Fatalf("unregistered PID dial = (%q, %v), want (\"ok\", nil)", got, readErr)
+	}
+	if handled.Load() != 1 {
+		t.Fatalf("handled = %d, want 1 after unregister", handled.Load())
+	}
+
+	cancel()
+	_ = listener.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	tasks.Wait()
+}
+
+func dialGreeter(t *testing.T, sock string) (string, error) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	dialer := net.Dialer{Deadline: deadline}
+	conn, err := dialer.DialContext(t.Context(), "unix", sock)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		return "", err
+	}
+	var buf [2]byte
+	if _, err := io.ReadFull(conn, buf[:]); err != nil {
+		return "", err
+	}
+	return string(buf[:]), nil
 }

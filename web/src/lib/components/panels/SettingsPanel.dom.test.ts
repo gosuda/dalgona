@@ -158,7 +158,10 @@ async function openSettings(
 
 const dalgonaBaseline: Record<string, JsonValue> = {
 	approval: "auto",
-	sandbox: "workspace-write",
+	"sandbox.mode": "workspace-write",
+	"sandbox.writable_roots": [],
+	"sandbox.network": "deny",
+	"sandbox.on_unavailable": "adaptive",
 	tool_mode: "eval-first",
 	edit_style: "anchor",
 	shell_env: "snapshot",
@@ -175,7 +178,10 @@ const dalgonaBaseline: Record<string, JsonValue> = {
 
 const dalBaseline: Record<string, JsonValue> = {
 	approval: "auto",
-	sandbox: "workspace-write",
+	"sandbox.mode": "workspace-write",
+	"sandbox.writable_roots": [],
+	"sandbox.network": "deny",
+	"sandbox.on_unavailable": "adaptive",
 	tool_mode: "eval-first",
 	edit_style: "anchor",
 	shell_env: "snapshot",
@@ -201,12 +207,15 @@ function renderedSettingKeys(): string[] {
 }
 
 describe("settings panel", () => {
-	test("renders all 14 dalgona settings in server order with notifications and desktop notifications last", async () => {
+	test("renders all 17 dalgona settings in server order with notifications and desktop notifications last", async () => {
 		await openSettings(dalgonaBaseline, { desktopNotifications: "off" });
 		const keys = renderedSettingKeys();
 		expect(keys).toEqual([
 			"approval",
-			"sandbox",
+			"sandbox.mode",
+			"sandbox.writable_roots",
+			"sandbox.network",
+			"sandbox.on_unavailable",
 			"tool_mode",
 			"edit_style",
 			"shell_env",
@@ -229,12 +238,15 @@ describe("settings panel", () => {
 		).toBeTruthy();
 	});
 
-	test("renders all 12 dal settings omitting editReview and memory.enabled", async () => {
+	test("renders all 15 dal settings omitting editReview and memory.enabled", async () => {
 		await openSettings(dalBaseline, { desktopNotifications: "off" });
 		const keys = renderedSettingKeys();
 		expect(keys).toEqual([
 			"approval",
-			"sandbox",
+			"sandbox.mode",
+			"sandbox.writable_roots",
+			"sandbox.network",
+			"sandbox.on_unavailable",
 			"tool_mode",
 			"edit_style",
 			"shell_env",
@@ -431,6 +443,60 @@ describe("settings panel", () => {
 			await screen.findByText("Choose a policy for approvals."),
 		).toBeTruthy();
 		expect(batchCalls(ports[0])).toHaveLength(0);
+	});
+
+	test("reads and saves the 4-key sandbox settings under sandbox.* keys", async () => {
+		const { ports } = await openSettings({
+			...dalgonaBaseline,
+			"sandbox.writable_roots": ["/tmp/cache"],
+		});
+		const roots = screen.getByLabelText("Sandbox writable roots");
+		expect(roots).toHaveProperty("value", "/tmp/cache");
+		await fireEvent.change(screen.getByLabelText("Sandbox mode"), {
+			target: { value: "read-only" },
+		});
+		await fireEvent.change(screen.getByLabelText("Sandbox network"), {
+			target: { value: "allow" },
+		});
+		await fireEvent.change(
+			screen.getByLabelText("When sandbox is unavailable"),
+			{
+				target: { value: "fail" },
+			},
+		);
+		await fireEvent.input(roots, {
+			target: { value: "/tmp/cache\n/var/tmp/out\n" },
+		});
+		await fireEvent.click(screen.getByRole("button", { name: "Save" }));
+		await vi.waitFor(() => {
+			expect(batchCalls(ports[0])).toHaveLength(1);
+		});
+		expect(batchCalls(ports[0])).toEqual([
+			{
+				edits: [
+					{
+						keyPath: "sandbox.mode",
+						value: "read-only",
+						mergeStrategy: "replace",
+					},
+					{
+						keyPath: "sandbox.writable_roots",
+						value: ["/tmp/cache", "/var/tmp/out"],
+						mergeStrategy: "replace",
+					},
+					{
+						keyPath: "sandbox.network",
+						value: "allow",
+						mergeStrategy: "replace",
+					},
+					{
+						keyPath: "sandbox.on_unavailable",
+						value: "fail",
+						mergeStrategy: "replace",
+					},
+				],
+			},
+		]);
 	});
 
 	test("constrains statusHide checkbox grid to reflow cleanly inside narrow 320px viewports", async () => {

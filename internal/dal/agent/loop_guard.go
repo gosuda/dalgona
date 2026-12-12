@@ -87,6 +87,13 @@ func (w *worker) checkLoopGuard(ctx context.Context, name string, args jsontext.
 	if err != nil {
 		return loopVerdict{}, err
 	}
+	aborted, err := w.sandboxDenialRetryAborted(path, name, args)
+	if err != nil {
+		return loopVerdict{}, err
+	}
+	if aborted {
+		return history.escalate(loopVerdict{stage: loopStageBlock, rule: "sandbox-denial", reason: sandboxRetryAbortMessage}), nil
+	}
 	return history.evaluate(path, name, args), nil
 }
 
@@ -237,7 +244,11 @@ func (h loopHistory) evaluate(path []event.Seqd, name string, args jsontext.Valu
 	if verdict.stage < loopStageBlock && toolStagnated(path, name) {
 		verdict = loopVerdict{stage: loopStageBlock, rule: "stagnation", reason: stagnationMessage}
 	}
-	if verdict.stage == loopStageBlock && h.blocks >= 1 {
+	return h.escalate(verdict)
+}
+
+func (h loopHistory) escalate(verdict loopVerdict) loopVerdict {
+	if verdict.stage == loopStageBlock && (h.wrapup || h.blocks > 0) {
 		verdict.stage = loopStageWrapup
 		verdict.reason = loopFinalMessage
 	}

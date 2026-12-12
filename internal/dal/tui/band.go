@@ -42,7 +42,7 @@ type iconSet struct {
 var unicodeIcons = iconSet{
 	effort:   [4]string{"\u28c0", "\u28e4", "\u28f6", "\u28ff"},
 	approval: map[string]string{"ask": "?", "auto": "\u2713", "yolo": "!"},
-	sandbox:  map[string]string{"workspace-write": "\u22a1", "off": "\u2298"},
+	sandbox:  map[string]string{"read-only": "\u22a0", "workspace-write": "\u22a1", "off": "\u2298"},
 	folder:   "\u25b8",
 	queue:    "+",
 }
@@ -51,7 +51,7 @@ var nerdIcons = iconSet{
 	nerd:     true,
 	effort:   [4]string{"\U000f0873", "\U000f0875", "\U000f029a", "\U000f0874"},
 	approval: map[string]string{"ask": "\U000f0e47", "auto": "\U000f167a", "yolo": "\U000f0238"},
-	sandbox:  map[string]string{"workspace-write": "\U000f03d7", "off": "\U000f002a"},
+	sandbox:  map[string]string{"read-only": "\U000f0341", "workspace-write": "\U000f03d7", "off": "\U000f002a"},
 	folder:   "\U000f0256",
 	queue:    "\U000f051f",
 }
@@ -105,7 +105,7 @@ func (m *model) bandSegments() (left, right []segment) {
 	left = append(left, segment{id: "model", text: cmp.Or(sanitizeText(m.thread.modelName), "default")})
 	left = add(left, "effort", m.effortText(icons), 6)
 	left = add(left, "approval", icons.approval[m.thread.approvalMode], 0)
-	left = add(left, "sandbox", icons.sandbox[m.thread.sandbox], 0)
+	left = add(left, "sandbox", m.sandboxText(icons), 0)
 	left = add(left, "folder", m.folderText(icons), 2)
 	left = add(left, "queue", queueText(icons, len(m.queue)), 3)
 	left = add(left, "agents", m.agentsCapsuleText(), 4)
@@ -160,6 +160,17 @@ func (m *model) effortText(icons iconSet) string {
 		return ""
 	}
 	return icons.effort[int(math.Round(float64(rank*3)/float64(len(levels)-1)))]
+}
+
+func (m *model) sandboxText(icons iconSet) string {
+	glyph := icons.sandbox[m.sandboxStatus()]
+	if glyph == "" {
+		return ""
+	}
+	if m.outerSandbox() {
+		return glyph + " outer"
+	}
+	return glyph
 }
 
 func (m *model) folderText(icons iconSet) string {

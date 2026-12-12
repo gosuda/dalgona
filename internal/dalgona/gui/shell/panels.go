@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"cmp"
 	"image"
 	"slices"
 
@@ -16,6 +17,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -43,6 +45,10 @@ func (h *panelHost) active() bool { return h.open }
 
 func (h *panelHost) showing(name string) bool { return h.open && h.route.Panel == name }
 
+func (h *panelHost) showingBuiltin() bool {
+	return h.showing(statusRoute) || h.showing(sandboxRoute)
+}
+
 func (s *Shell) OpenPanel(r Route) {
 	s.openPanel(r, nil)
 }
@@ -52,7 +58,7 @@ func (s *Shell) openPanel(r Route, opener event.Tag) {
 		s.openDrawerRoute(r, opener)
 		return
 	}
-	if r.Panel == statusRoute {
+	if r.Panel == statusRoute || r.Panel == sandboxRoute {
 		s.menu.open, s.apps.open, s.palette.open, s.band.folderOpen = false, false, false, false
 		s.focus.cancelRestore()
 		s.panel = panelHost{route: r, opener: opener, open: true, folder: s.panel.folder}
@@ -100,7 +106,7 @@ func (s *Shell) restoreTarget() event.Tag {
 }
 
 func (s *Shell) updateStatusPanel(gtx layout.Context, escape bool) {
-	if !s.panel.showing(statusRoute) {
+	if !s.panel.showingBuiltin() {
 		return
 	}
 	scrimClicked := false
@@ -132,6 +138,9 @@ func (s *Shell) overlay(gtx layout.Context, f frame) {
 	case s.panel.showing(statusRoute):
 		s.block(gtx)
 		s.card(gtx, f, s.statusSpec(f))
+	case s.panel.showing(sandboxRoute):
+		s.block(gtx)
+		s.card(gtx, f, s.sandboxSpec(f))
 	case s.panel.open:
 		s.block(gtx)
 		r := s.panel.route
@@ -179,6 +188,64 @@ func (s *Shell) statusSpec(f frame) cardSpec {
 		backdropDismiss: true,
 		buttons:         []button{{click: &s.panel.done, label: closeLabel, variant: pointed, hue: f.theme.Point(s.open.Thread)}},
 	}
+}
+
+func (s *Shell) sandboxSpec(f frame) cardSpec {
+	ep, hasEp := endpointOf(f.view, s.open.Endpoint)
+	if !hasEp && f.view != nil {
+		if eps := f.view.Endpoints(); len(eps) > 0 {
+			ep, hasEp = eps[0], true
+		}
+	}
+	mode := sandboxModeForFrame(f.open, ep, hasEp)
+	var sb *rpc.SandboxCapabilities
+	if hasEp {
+		sb = ep.Capabilities.Sandbox
+	}
+	backend, outer := sandboxCapabilitiesSummary(sb)
+	return cardSpec{
+		title:           "Sandbox",
+		lines:           []string{"sandbox mode: " + mode, "backend: " + backend, "outer sandbox: " + outer},
+		backdropDismiss: true,
+		buttons:         []button{{click: &s.panel.done, label: closeLabel, variant: pointed, hue: f.theme.Point(s.open.Thread)}},
+	}
+}
+
+func sandboxModeForFrame(open *state.ThreadView, ep state.EndpointView, hasEp bool) string {
+	mode := ""
+	if open != nil {
+		mode = open.Sandbox
+	}
+	if mode == "" && hasEp {
+		mode = cmp.Or(ep.DraftSandbox, ep.Config.SandboxMode)
+	}
+	if mode == "" {
+		return "workspace-write"
+	}
+	return normalizeSandboxMode(mode)
+}
+
+func sandboxCapabilitiesSummary(sb *rpc.SandboxCapabilities) (backend, outer string) {
+	if sb == nil {
+		return "unknown", "no"
+	}
+	backend = cmp.Or(sb.Backend, "unknown")
+	switch {
+	case sb.Available:
+		backend += " (available)"
+	case sb.UnavailableCause != "":
+		backend += " (unavailable: " + sb.UnavailableCause + ")"
+	default:
+		backend += " (unavailable)"
+	}
+	outer = "no"
+	if sb.OuterSandbox {
+		outer = "yes"
+		if sb.OuterSandboxReason != "" {
+			outer += " (" + sb.OuterSandboxReason + ")"
+		}
+	}
+	return backend, outer
 }
 
 func (s *Shell) folderField(f frame, cwd string) layout.Widget {

@@ -474,7 +474,7 @@ func (s *server) ensureRecipeThread(ctx context.Context, thread *agent.Thread, c
 		Cwd:      cwd,
 		Model:    cfg.Model,
 		Approval: cfg.Approval,
-		Sandbox:  cfg.Sandbox,
+		Sandbox:  cfg.Sandbox.Mode,
 		Effort:   cfg.Reasoning,
 	})
 	if err != nil {

@@ -19,7 +19,7 @@ These requirements do not assert that the existing TUI already conforms.
 - `ThreadID`: when set, startup calls `thread/resume` with turns included. When empty, startup calls `thread/start`.
 - `Latest`: when set, startup calls `thread/list` with limit 1 and resumes that thread. With no earlier thread, the TUI MUST show `No earlier thread on this machine; use /new to start one` and MUST start no thread.
 - `InitialMachine`: the identifier of the machine that the TUI selects when it starts. When empty, the TUI selects the first machine of the set. `ThreadID`, `Latest`, `Model`, `Approval`, and `Sandbox` apply only to this machine.
-- `Model`, `Approval`, `Sandbox`: option values for `thread/start`, `turn/start`, and the status band. An empty model omits `model` from `thread/start`, and the band then shows the model that the server reports. A model chosen with `/model` is sent as `model` on the next `turn/start`, and it applies to that turn and later turns of the thread. Without `--approval`, the TUI MUST omit `approvalPolicy` from `thread/start`, so the configured approval applies. The status band MUST show the approval that the server reports for the thread. The sandbox default is `workspace-write`. Approval `yolo` MUST force sandbox `off`. `thread/start` maps approval `yolo` to `never`, `ask` to `untrusted`, and `auto` to `on-request`. It maps sandbox `off` to `danger-full-access` and other values to `workspace-write`.
+- `Model`, `Approval`, `Sandbox`: option values for `thread/start`, `turn/start`, and the status band. An empty model omits `model` from `thread/start`, and the band then shows the model that the server reports. A model chosen with `/model` is sent as `model` on the next `turn/start`, and it applies to that turn and later turns of the thread. Without `--approval`, the TUI MUST omit `approvalPolicy` from `thread/start`, so the configured approval applies. The status band MUST show the approval that the server reports for the thread. The sandbox default is `workspace-write`. `/sandbox [mode]` changes the active thread via `turn/start` `sandboxPolicy` without changing `settings.toml`. Approval `yolo` MUST show effective sandbox `off` without replacing the requested mode. `Shift+Tab` MUST preserve the requested sandbox, including explicit `off`. When a resumed thread reports effective `off`, `turn/start` MUST omit `sandboxPolicy` to inherit the active path's choice. After the first accepted `ask` or `auto` turn, the TUI MUST refresh that inherited status with `thread/read`. `thread/start` maps approval `yolo` to `never`, `ask` to `untrusted`, and `auto` to `on-request`. It maps sandbox `off` to `danger-full-access`, `read-only` to `read-only`, and `workspace-write` to `workspace-write`.
 - `Cwd`: the client working directory. Every `thread/start` on a local machine MUST send it as `cwd`.
 - `ExplicitCwd`: set when the user gave `-C`. A `thread/start` on a remote machine MUST send `Cwd` only when `ExplicitCwd` is set on the initial machine.
 - `Width`, `Height`: the terminal size when the output is not a terminal. Both MUST be positive to apply.
@@ -89,7 +89,7 @@ The band MUST show these items in this order: `model`, `effort`, `approval`, `sa
 - `model` shows the model name as text. The client MUST NOT hide it.
 - `effort` shows one glyph for the effort rank. It is hidden when the model has fewer than two effort levels.
 - `approval` shows one glyph for `ask`, `auto`, or `yolo`.
-- `sandbox` shows one glyph for `workspace-write` or `off`. When the harness sandbox is unavailable, the server reports `dangerFullAccess`, and the client MUST show the `off` glyph.
+- `sandbox` shows one glyph for `read-only`, `workspace-write`, or `off`. When the harness sandbox is unavailable or in fallback, the client MUST show the `off` glyph and MUST NOT paint a confined glyph.
 - `folder` shows the folder name, cut to 16 cells with `...`.
 - `queue` shows `+` and the count of queued follow-ups. It is shown only when a follow-up is queued.
 - `status` shows plain state words paired with the candy state: `Ready`, `High context · 85%+`, `Stuck · <n> fails`, or `Verified`. The client MUST NOT hide it.
@@ -169,7 +169,7 @@ The setting `icons` MUST be `auto`, `unicode`, or `nerd`. Its default is `auto`.
 |---|---|
 | effort | `⣀`, `⣤`, `⣶`, `⣿` by rank, at index `round(rank × 3 / (levels − 1))` |
 | approval | `?` for `ask`, `✓` for `auto`, `!` for `yolo` |
-| sandbox | `⊡` for `workspace-write`, `⊘` for `off` |
+| sandbox | `⊠` for `read-only`, `⊡` for `workspace-write`, `⊘` for `off` |
 | folder | `▸` |
 | queue | `+`, then the count |
 | context | the percent alone. In `nerd` mode, a moon gauge at index `round(fraction × 14)` from `U+E38D` to `U+E39B`, then the percent |
@@ -304,8 +304,8 @@ Tab and Shift+Tab MUST cycle the effort of the highlighted model.
 Enter MUST write `model` with `config/value/write`, and MUST write `model_reasoning_effort` after it when the effort changed.
 A failed write MUST keep the model picker open and MUST show `Could not save` in its hint row.
 
-The dalgona settings panel MUST list seven rows in this order: Approval, Verbosity, Theme, Icons, Status, Edit review, and Notifications.
-The dal settings panel MUST omit Edit review from display, navigation, and saves. It MUST keep the other rows in that order.
+The dalgona settings panel MUST list 17 settings in the order of [the interactive settings](config.md).
+The dal settings panel MUST omit Edit review and Memory from display, navigation, and saves. It MUST keep the remaining 15 settings in order.
 While the Edit review row has focus, the detail area MUST show `Sends each edit's masked diff to the decider model.`.
 While the Icons row has focus, the detail area MUST show a glyph table. Its first row MUST name the columns `Unicode` and `Nerd`. The next rows MUST name Effort, Approval, Sandbox, Folder, Queue, and Context. Each of these rows MUST show the glyphs of its item in the two icon sets. The Context row MUST show the glyphs for 25 percent.
 The detail area MUST show no text on the Approval, Verbosity, Theme, and Notifications rows.
@@ -315,7 +315,7 @@ Up and Down MUST move between rows. Left and Right MUST change the value of a ro
 The detail area of Status MUST list the status items in columns of seven rows. A new column MUST start when a column holds seven items.
 Space MUST toggle a status item on Status, and MUST change the value of any other row.
 Theme, verbosity, and icons MUST take effect at once while the panel is open.
-Enter MUST save the changed rows in one `config/batchWrite` request. In dalgona, the keyPaths MUST be the wire names `approval`, `verbosity`, `theme`, `icons`, `statusHide`, `editReview`, and `notifications`. In dal, they MUST omit `editReview`.
+Enter MUST save changed rows in one `config/batchWrite` request using the wire names from `dalgona/settings/read`. The writable roots editor MUST accept Tab between paths and multiline paste. Spaces and commas within paths MUST remain intact.
 A failed save MUST keep the settings panel open and MUST show `Could not save settings` in the live row. A key press MUST NOT clear that text. It MUST stay until the panel closes or a save succeeds.
 While a save is in flight, Enter MUST send no request.
 A successful save that changes approval MUST show `saved; open threads keep their approval and sandbox`. Any other successful save MUST show `Saved to <file>`.

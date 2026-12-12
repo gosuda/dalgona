@@ -103,7 +103,7 @@ func TestRunRecipeCompilesAndRunsThroughDaemon(t *testing.T) {
 	t.Setenv("HOME", userHome)
 	t.Setenv("USERPROFILE", userHome)
 	t.Setenv("DALGONA_HOME", home)
-	cfg := "model = \"openai/gpt-test\"\napproval = \"yolo\"\nsandbox = \"off\"\n"
+	cfg := "model = \"openai/gpt-test\"\napproval = \"yolo\"\n\n[sandbox]\nmode = \"off\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +196,7 @@ func setupWorkflowTopologyDaemon(t *testing.T) (string, *rpc.Conn) {
 	t.Setenv("HOME", userHome)
 	t.Setenv("USERPROFILE", userHome)
 	t.Setenv("DALGONA_HOME", home)
-	cfg := "model = \"openai/gpt-test\"\napproval = \"yolo\"\nsandbox = \"off\"\n"
+	cfg := "model = \"openai/gpt-test\"\napproval = \"yolo\"\n\n[sandbox]\nmode = \"off\"\n"
 	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -398,7 +398,7 @@ func newRunYieldHost(t *testing.T) *agent.Host {
 			Product:  config.ProductDalgona,
 			Model:    "openai/gpt-test",
 			Approval: config.ApprovalYolo,
-			Sandbox:  config.SandboxOff,
+			Sandbox:  config.SandboxConfig{Mode: config.SandboxOff},
 		},
 		Product: config.ProductDalgona,
 		Logger:  slog.New(slog.DiscardHandler),

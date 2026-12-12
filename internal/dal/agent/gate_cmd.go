@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
-	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
@@ -49,16 +48,54 @@ func (w *worker) verifyGate(ctx context.Context) (bool, error) {
 	if cmd == "" {
 		return false, nil
 	}
-	exitCode, output, err := w.runGateCommand(ctx, cmd)
+	res, err := w.runGateCommand(ctx, cmd, nil)
 	if err != nil {
 		return false, err
 	}
-	if exitCode == 0 {
+	if res.exitCode == 0 {
 		w.gatePassed = true
 		return false, nil
 	}
+	if diag := runner.ClassifyDenial(res.exitCode, []byte(res.output), res.sandbox); diag != nil {
+		return w.handleGateSandboxDenial(ctx, cmd, res.exitCode, res.sandbox, diag)
+	}
 	w.gateAttempts++
-	return w.handleGateFailure(ctx, cmd, exitCode, output)
+	return w.handleGateFailure(ctx, cmd, res.exitCode, res.output)
+}
+
+func (w *worker) handleGateSandboxDenial(ctx context.Context, cmd string, exitCode int, sandbox runner.Sandbox, diag *runner.DenialDiagnosis) (bool, error) {
+	if dir, granted := w.offerSandboxRootGrant(ctx, newID("gate-grant-"), diag, sandbox); granted {
+		return w.retryGateWithRoot(ctx, cmd, dir)
+	}
+	return false, w.gateSandboxError(cmd, exitCode, diag.Hint)
+}
+
+func (w *worker) retryGateWithRoot(ctx context.Context, cmd, dir string) (bool, error) {
+	res, err := w.runGateCommand(ctx, cmd, []string{dir})
+	if err != nil {
+		return false, err
+	}
+	if res.exitCode == 0 {
+		w.gatePassed = true
+		return false, nil
+	}
+	if diag := runner.ClassifyDenial(res.exitCode, []byte(res.output), res.sandbox); diag != nil {
+		return false, w.gateSandboxError(cmd, res.exitCode, diag.Hint)
+	}
+	w.gateAttempts++
+	return w.handleGateFailure(ctx, cmd, res.exitCode, res.output)
+}
+
+func (w *worker) gateSandboxError(cmd string, exitCode int, hint string) error {
+	maskedCmd, err := w.t.host.mask(cmd)
+	if err != nil {
+		return err
+	}
+	maskedHint, err := w.t.host.mask(hint)
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("gate command %q blocked by sandbox (exit %d): %s", maskedCmd, exitCode, maskedHint)
 }
 
 func (w *worker) handleGateFailure(ctx context.Context, cmd string, exitCode int, output string) (bool, error) {
@@ -88,25 +125,35 @@ func (w *worker) handleGateFailure(ctx context.Context, cmd string, exitCode int
 	return true, nil
 }
 
-func (w *worker) runGateCommand(ctx context.Context, cmd string) (int, string, error) {
+type gateCommandResult struct {
+	exitCode int
+	output   string
+	sandbox  runner.Sandbox
+}
+
+func (w *worker) runGateCommand(ctx context.Context, cmd string, extraRoots []string) (gateCommandResult, error) {
 	gateCtx, cancel := context.WithTimeoutCause(ctx, gateTimeout, errGateTimeout)
 	defer cancel()
 	id := newID("gate-")
-	mode := runner.SandboxWorkspaceWrite
-	if w.settings.Sandbox == config.SandboxOff || w.sandboxChoice() == event.SandboxChoiceDangerous || w.t.host.cfg.SandboxCause() != "" {
-		mode = runner.SandboxOff
+	if err := w.t.checkSandboxAvailability(w.settings); err != nil {
+		return gateCommandResult{}, fmt.Errorf("gate command sandbox: %w", err)
 	}
-	roots := append([]string{w.t.created.Cwd}, w.t.host.roots...)
+	compiled, err := w.compileWorkerSandbox(verdict{}, extraRoots)
+	if err != nil {
+		return gateCommandResult{}, fmt.Errorf("gate command sandbox: %w", err)
+	}
+	sandbox := compiled.Sandbox()
 	spec := runner.ProcessSpec{
 		ID:      id,
 		Argv:    gateShellArgv(cmd),
 		Dir:     w.t.created.Cwd,
-		Sandbox: deniedSocketSandbox(mode, roots, w.t.host.Config().Home),
+		Sandbox: sandbox,
 	}
-	if err := w.t.runner.Start(gateCtx, spec); err != nil {
-		return 0, "", fmt.Errorf("gate command start: %w", err)
+	if err = w.t.runner.Start(gateCtx, spec); err != nil {
+		return gateCommandResult{sandbox: sandbox}, fmt.Errorf("gate command start: %w", err)
 	}
-	return w.collectGateOutput(gateCtx, id)
+	code, output, err := w.collectGateOutput(gateCtx, id)
+	return gateCommandResult{exitCode: code, output: output, sandbox: sandbox}, err
 }
 
 func (w *worker) collectGateOutput(ctx context.Context, id string) (int, string, error) {

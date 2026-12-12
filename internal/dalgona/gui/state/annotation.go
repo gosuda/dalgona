@@ -113,8 +113,19 @@ func (p *projection) applyPatch(raw jsontext.Value, spilled []rpc.ContentReferen
 
 func (p *projection) applySandbox(raw jsontext.Value) error {
 	note, err := decode[rpc.SandboxChosenNotification](raw)
-	p.sandbox = note.Choice
+	p.sandbox = normalizeSandboxChoice(note.Choice)
 	return err
+}
+
+func normalizeSandboxChoice(choice string) string {
+	switch choice {
+	case "read-only", "readOnly":
+		return "read-only"
+	case "workspace-write", "workspaceWrite", "workspace":
+		return "workspace-write"
+	default:
+		return "off"
+	}
 }
 
 func (p *projection) applyWarning(raw jsontext.Value) error {

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"os"
 	"os/exec"
@@ -19,11 +18,16 @@ import (
 )
 
 const (
-	shimExecEnvironment      = "DALGONA_SHIM_EXEC"
-	shimPauseEnvironment     = "DALGONA_SHIM_TEST_PAUSE"
-	sandboxDeniedEnvironment = "DALGONA_SANDBOX_DENIED"
-	outputDrainDelay         = time.Second
-	leaseKillGrace           = 5 * time.Second
+	shimExecEnvironment       = "DALGONA_SHIM_EXEC"
+	shimPauseEnvironment      = "DALGONA_SHIM_TEST_PAUSE"
+	sandboxModeEnvironment    = "DALGONA_SANDBOX_MODE"
+	sandboxNetworkEnvironment = "DALGONA_SANDBOX_NETWORK"
+	sandboxProfileEnvironment = "DALGONA_SANDBOX_PROFILE"
+	sandboxRootsEnvironment   = "DALGONA_SANDBOX_ROOTS"
+	sandboxDeniedEnvironment  = "DALGONA_SANDBOX_DENIED"
+	sandboxCacheEnvironment   = "DALGONA_SANDBOX_CACHE"
+	outputDrainDelay          = time.Second
+	leaseKillGrace            = 5 * time.Second
 )
 
 func ShimMain(args []string) int {
@@ -115,10 +119,13 @@ func startCommand(dir string, argv []string, out *os.File, runID string) (*exec.
 		return nil, nil, err
 	}
 	cmd.Env = commandEnvironment(cmd.Env)
-	if sandboxErr := configureSandbox(cmd, dir, currentSandbox()); sandboxErr != nil {
+	sandbox, err := currentSandbox()
+	if err != nil {
+		return nil, nil, fmt.Errorf("sandbox: %w", err)
+	}
+	if sandboxErr := configureSandbox(cmd, dir, sandbox); sandboxErr != nil {
 		return nil, nil, fmt.Errorf("sandbox: %w", sandboxErr)
 	}
-	defer releaseCommandToken(cmd)
 	writer := &limitedWriter{w: out, limit: outputLimit}
 	cmd.Stdout = writer
 	cmd.Stderr = writer
@@ -213,12 +220,23 @@ func WindowsShellArgv(command string) []string {
 	return []string{"cmd", "/C", command}
 }
 
-func currentSandbox() Sandbox {
-	return Sandbox{
-		Mode:          SandboxMode(os.Getenv("DALGONA_SANDBOX_MODE")),
-		WritableRoots: splitRoots(os.Getenv("DALGONA_SANDBOX_ROOTS")),
-		DeniedSockets: splitRoots(os.Getenv("DALGONA_SANDBOX_DENIED")),
+func currentSandbox() (Sandbox, error) {
+	roots, err := splitRoots(os.Getenv(sandboxRootsEnvironment))
+	if err != nil {
+		return Sandbox{}, err
 	}
+	denied, err := splitRoots(os.Getenv(sandboxDeniedEnvironment))
+	if err != nil {
+		return Sandbox{}, err
+	}
+	return Sandbox{
+		Mode:          SandboxMode(os.Getenv(sandboxModeEnvironment)),
+		Network:       NetworkMode(os.Getenv(sandboxNetworkEnvironment)),
+		Profile:       SandboxProfile(os.Getenv(sandboxProfileEnvironment)),
+		WritableRoots: roots,
+		DeniedSockets: denied,
+		CacheDir:      os.Getenv(sandboxCacheEnvironment),
+	}, nil
 }
 
 func writePID(dir string) error {
@@ -339,16 +357,15 @@ func canonicalEnvironmentKey(key string) string {
 	return key
 }
 
-func splitRoots(value string) []string {
+func splitRoots(value string) ([]string, error) {
 	if value == "" {
-		return nil
+		return nil, nil
 	}
 	var roots []string
 	if err := json.Unmarshal([]byte(value), &roots); err != nil {
-		slog.Warn("runner: invalid sandbox roots encoding", "error", err)
-		return nil
+		return nil, fmt.Errorf("runner: invalid sandbox roots encoding: %w", err)
 	}
-	return roots
+	return roots, nil
 }
 
 func commandEnvironment(env []string) []string {
@@ -365,7 +382,14 @@ func commandEnvironment(env []string) []string {
 
 func isShimEnvironment(key string) bool {
 	switch key {
-	case "DALGONA_RUN_CWD", "DALGONA_SANDBOX_MODE", "DALGONA_SANDBOX_ROOTS", shimExecEnvironment, sandboxDeniedEnvironment:
+	case "DALGONA_RUN_CWD",
+		sandboxModeEnvironment,
+		sandboxNetworkEnvironment,
+		sandboxProfileEnvironment,
+		sandboxRootsEnvironment,
+		sandboxDeniedEnvironment,
+		sandboxCacheEnvironment,
+		shimExecEnvironment:
 		return true
 	default:
 		return false

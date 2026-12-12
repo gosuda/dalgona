@@ -8,6 +8,9 @@ import (
 	"io"
 	"net"
 	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,21 +101,88 @@ func requireLaunch(t *testing.T, term Terminal, want TerminalLaunch) {
 
 func TestTerminalCommandReportsTheAppliedSandbox(t *testing.T) {
 	dir := t.TempDir()
-	confined := SandboxWorkspaceWrite
-	if UnavailableCause() != "" {
-		confined = SandboxOff
+	caps := HostCapabilities()
+	workspaceApplied := SandboxOff
+	readOnlyApplied := SandboxOff
+	if caps.Available {
+		workspaceApplied = SandboxWorkspaceWrite
+		readOnlyApplied = SandboxReadOnly
 	}
-	for _, tc := range []struct{ asked, applied SandboxMode }{{SandboxOff, SandboxOff}, {SandboxWorkspaceWrite, confined}} {
+	cases := []struct{ asked, applied SandboxMode }{
+		{SandboxOff, SandboxOff},
+		{SandboxWorkspaceWrite, workspaceApplied},
+		{SandboxReadOnly, readOnlyApplied},
+	}
+	for _, tc := range cases {
 		spec := TerminalSpec{Dir: dir, Sandbox: Sandbox{Mode: tc.asked, WritableRoots: []string{dir}}}
-		cmd, launch, err := terminalCommand(spec, []string{"SHELL=/bin/applied-shell"})
+		prep, err := terminalCommand(spec, []string{"SHELL=/bin/applied-shell"}, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
-		releaseCommandToken(cmd)
-		if want := (TerminalLaunch{Shell: "/bin/applied-shell", Sandbox: tc.applied}); launch != want {
-			t.Fatalf("asked %q: launch = %+v, want %+v", tc.asked, launch, want)
+		runCleanup(prep.cleanup)
+		if want := (TerminalLaunch{Shell: "/bin/applied-shell", Sandbox: tc.applied}); prep.launch != want {
+			t.Fatalf("asked %q: launch = %+v, want %+v", tc.asked, prep.launch, want)
 		}
 	}
+}
+
+func assertDirEmpty(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("dir %s = (%v, %v), want empty", dir, entries, err)
+	}
+}
+
+func assertLinuxShimUsesPrivateDir(t *testing.T, args []string, runsDir, workDir string) {
+	t.Helper()
+	if runtime.GOOS != "linux" || !HostCapabilities().Available {
+		return
+	}
+	idx := slices.Index(args, "--dir")
+	if idx < 0 || idx+1 >= len(args) {
+		t.Fatalf("shim args missing --dir: %v", args)
+	}
+	gotDir := args[idx+1]
+	if filepath.Dir(gotDir) != runsDir || gotDir == workDir {
+		t.Fatalf("terminal sandbox dir = %q, want private subdir inside %q (not %q)", gotDir, runsDir, workDir)
+	}
+}
+
+func TestTerminalSandboxUsesPrivateDirAndCleansUp(t *testing.T) {
+	base := t.TempDir()
+	workDir := filepath.Join(base, "work")
+	runsDir := filepath.Join(base, "runs")
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	local, err := NewLocal(runsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := TerminalSpec{
+		Dir:     workDir,
+		Env:     []string{"SHELL=/bin/sh", "PATH=" + os.Getenv("PATH"), "PS1=$ "},
+		Sandbox: Sandbox{Mode: SandboxWorkspaceWrite, WritableRoots: []string{workDir}},
+		Columns: 80,
+		Rows:    24,
+	}
+	prep, err := terminalCommand(spec, spec.Env, runsDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertLinuxShimUsesPrivateDir(t, prep.cmd.Args, runsDir, workDir)
+	runCleanup(prep.cleanup)
+	assertDirEmpty(t, runsDir)
+	term, err := local.OpenTerminal(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := term.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertDirEmpty(t, workDir)
+	assertDirEmpty(t, runsDir)
 }
 
 func TestRemoteTerminalCarriesInputResizeOutputAndExit(t *testing.T) {

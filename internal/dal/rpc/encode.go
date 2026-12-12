@@ -83,6 +83,56 @@ func (e TurnError) Encode(o *Writer) {
 	o.Close()
 }
 
+func (s SandboxPolicy) Encode(o *Writer) {
+	o.Open()
+	o.Str("type", s.Type)
+	if len(s.WritableRoots) > 0 {
+		writeStringArray(o, "writableRoots", s.WritableRoots)
+	}
+	if s.NetworkAccess != nil {
+		o.Bool("networkAccess", *s.NetworkAccess)
+	}
+	o.Close()
+}
+
+func (e EffectiveSandbox) Encode(o *Writer) {
+	o.Open()
+	o.Str("mode", e.Mode)
+	o.Str("network", e.Network)
+	o.OptStr("networkDetail", e.NetworkDetail)
+	if len(e.WritableRoots) > 0 {
+		writeStringArray(o, "writableRoots", e.WritableRoots)
+	}
+	if len(e.SkippedRoots) > 0 {
+		writeSkippedRoots(o, "skippedRoots", e.SkippedRoots)
+	}
+	if e.OuterSandbox {
+		o.Bool("outerSandbox", true)
+	}
+	o.Close()
+}
+
+func writeStringArray(o *Writer, key string, items []string) {
+	o.Key(key)
+	o.OpenArray()
+	for _, item := range items {
+		o.Text(item)
+	}
+	o.CloseArray()
+}
+
+func writeSkippedRoots(o *Writer, key string, items []SkippedRoot) {
+	o.Key(key)
+	o.OpenArray()
+	for _, item := range items {
+		o.Open()
+		o.Str("path", item.Path)
+		o.Str("reason", item.Reason)
+		o.Close()
+	}
+	o.CloseArray()
+}
+
 func (r ThreadStartResponse) Encode(o *Writer) {
 	o.Open()
 	o.Str("approvalPolicy", r.ApprovalPolicy)
@@ -91,9 +141,11 @@ func (r ThreadStartResponse) Encode(o *Writer) {
 	o.Str("model", r.Model)
 	o.Str("modelProvider", r.ModelProvider)
 	o.Key("sandbox")
-	o.Open()
-	o.Str("type", r.Sandbox.Type)
-	o.Close()
+	r.Sandbox.Encode(o)
+	if r.EffectiveSandbox != nil {
+		o.Key("effectiveSandbox")
+		r.EffectiveSandbox.Encode(o)
+	}
 	o.OptStr("reasoningEffort", r.ReasoningEffort)
 	if r.TurnEffort != nil {
 		o.Str("turnEffort", *r.TurnEffort)
@@ -127,6 +179,10 @@ func (r ThreadReadResponse) Encode(o *Writer) {
 	o.Open()
 	o.Key("thread")
 	r.Thread.Encode(o)
+	if r.EffectiveSandbox != nil {
+		o.Key("effectiveSandbox")
+		r.EffectiveSandbox.Encode(o)
+	}
 	o.Close()
 }
 
@@ -197,6 +253,17 @@ func (r ConfigReadResponse) Encode(o *Writer) {
 	o.OptStr("model_provider", r.Config.ModelProvider)
 	o.OptStr("approval_policy", r.Config.ApprovalPolicy)
 	o.OptStr("sandbox_mode", r.Config.SandboxMode)
+	o.OptStr("sandbox_network", r.Config.SandboxNetwork)
+	o.OptStr("sandbox_on_unavailable", r.Config.SandboxOnUnavailable)
+	if len(r.Config.SandboxWritableRoots) > 0 {
+		writeStringArray(o, "sandbox_writable_roots", r.Config.SandboxWritableRoots)
+	}
+	if len(r.Config.SandboxSkippedRoots) > 0 {
+		writeSkippedRoots(o, "sandbox_skipped_roots", r.Config.SandboxSkippedRoots)
+	}
+	if r.Config.SandboxOuter {
+		o.Bool("sandbox_outer", true)
+	}
 	o.OptStr("model_reasoning_effort", r.Config.ModelReasoningEffort)
 	o.Close()
 	o.Key("origins")

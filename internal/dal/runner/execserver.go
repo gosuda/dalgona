@@ -114,8 +114,28 @@ func execServerSnapshot(cfg execServerConfig, isSecret func(string) bool) (*Shel
 	}
 }
 
+var execUnavailableCause = UnavailableCause
+
+func checkExecServerFloor(floor SandboxMode) error {
+	if floor == SandboxOff {
+		return nil
+	}
+	if cause := execUnavailableCause(); cause != "" {
+		return fmt.Errorf("exec-server: sandbox floor %s unavailable: %s", floor, cause)
+	}
+	return nil
+}
+
 func runExecServer(ctx context.Context, cfg execServerConfig, stdin io.Reader, stdout io.Writer, bridge BridgeFunc) error {
+	floor := serverSandboxFloor()
+	if err := checkExecServerFloor(floor); err != nil {
+		return err
+	}
 	root, err := prepareExecRoot(cfg.root, cfg.data)
+	if err != nil {
+		return err
+	}
+	absRoot, err := validateExecRootAlias(root)
 	if err != nil {
 		return err
 	}
@@ -126,19 +146,32 @@ func runExecServer(ctx context.Context, cfg execServerConfig, stdin io.Reader, s
 	if err != nil {
 		return fmt.Errorf("exec-server: home: %w", err)
 	}
-	local, err := NewLocalWithShellEnv(filepath.Join(home, ".dalgona", "runs"), cfg.snapshot)
+	runsRoot := filepath.Join(home, ".dalgona", "runs")
+	local, err := NewLocalWithShellEnv(runsRoot, cfg.snapshot)
 	if err != nil {
 		return err
 	}
 	if cfg.listen == "stdio://" {
 		conn := stdioConn{Reader: stdin, Writer: stdout}
-		return Serve(ctx, conn, local)
+		return serveExecRPC(ctx, conn, local, execPolicy{floor: floor, root: absRoot, runsRoot: runsRoot})
 	}
 	listener, err := net.Listen("tcp", strings.TrimPrefix(cfg.listen, "ws://"))
 	if err != nil {
 		return fmt.Errorf("exec-server: listen %s: %w", cfg.listen, err)
 	}
-	return serveExecWS(ctx, listener, local, os.Getenv(boxEnvironmentKey), bridge)
+	opts := execWSOptions{local: local, token: os.Getenv(boxEnvironmentKey), bridge: bridge, floor: floor, root: absRoot, runsRoot: runsRoot}
+	return serveExecWSOptions(ctx, listener, opts)
+}
+
+func validateExecRootAlias(root string) (string, error) {
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("exec-server: resolve root %s: %w", root, err)
+	}
+	if _, err := filepath.EvalSymlinks(abs); err != nil {
+		return "", fmt.Errorf("exec-server: resolve root %s: %w", root, err)
+	}
+	return filepath.Clean(abs), nil
 }
 
 func prepareExecRoot(root, data string) (string, error) {
@@ -199,45 +232,59 @@ func createExecRootLink(root, workspace string) error {
 	return nil
 }
 
-func serverSandboxFloor() SandboxMode {
-	switch SandboxMode(os.Getenv("DALGONA_SANDBOX_MODE")) {
-	case SandboxWorkspaceWrite:
-		return SandboxWorkspaceWrite
-	case SandboxOff, "":
-		return SandboxOff
-	default:
-		return SandboxWorkspaceWrite
-	}
+type execWSOptions struct {
+	local    *Local
+	token    string
+	bridge   BridgeFunc
+	floor    SandboxMode
+	root     string
+	runsRoot string
 }
 
-func serveExecWS(ctx context.Context, listener net.Listener, local *Local, token string, bridge BridgeFunc) error {
-	server := &http.Server{Handler: execWSHandler(ctx, local, token, bridge), ReadHeaderTimeout: 10 * time.Second}
+func serverSandboxFloor() SandboxMode {
+	raw := SandboxMode(os.Getenv(sandboxModeEnvironment))
+	if raw == "" {
+		return SandboxOff
+	}
+	switch raw {
+	case SandboxOff:
+		return SandboxOff
+	case SandboxWorkspaceWrite:
+		return SandboxWorkspaceWrite
+	case SandboxReadOnly:
+		return SandboxReadOnly
+	}
+	return SandboxReadOnly
+}
+
+func serveExecWSOptions(ctx context.Context, listener net.Listener, opts execWSOptions) error {
+	server := &http.Server{Handler: execWSHandler(ctx, opts), ReadHeaderTimeout: 10 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- server.Serve(listener) }()
 	return waitExecListener(ctx, server, errCh)
 }
 
-func execWSHandler(ctx context.Context, local *Local, token string, bridge BridgeFunc) http.Handler {
+func execWSHandler(ctx context.Context, opts execWSOptions) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !bearerAuthorized(r.Header.Get("Authorization"), token) {
+		if !bearerAuthorized(r.Header.Get("Authorization"), opts.token) {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		routeExecWS(ctx, local, bridge, w, r)
+		routeExecWS(ctx, opts, w, r)
 	})
 }
 
-func routeExecWS(ctx context.Context, local *Local, bridge BridgeFunc, w http.ResponseWriter, r *http.Request) {
+func routeExecWS(ctx context.Context, opts execWSOptions, w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/":
-		serveExecWebsocket(ctx, w, r, local, nil)
+		serveExecWebsocket(ctx, w, r, execWSOptions{local: opts.local, floor: opts.floor, root: opts.root, runsRoot: opts.runsRoot})
 	case "/bridge":
-		if bridge == nil {
+		if opts.bridge == nil {
 			http.Error(w, "bridge unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		serveExecWebsocket(ctx, w, r, nil, bridge)
+		serveExecWebsocket(ctx, w, r, execWSOptions{bridge: opts.bridge})
 	default:
 		http.NotFound(w, r)
 	}
@@ -273,7 +320,7 @@ func bearerAuthorized(header, token string) bool {
 	return ok && subtle.ConstantTimeCompare([]byte(provided), []byte(token)) == 1
 }
 
-func serveExecWebsocket(ctx context.Context, w http.ResponseWriter, r *http.Request, local *Local, bridge BridgeFunc) {
+func serveExecWebsocket(ctx context.Context, w http.ResponseWriter, r *http.Request, opts execWSOptions) {
 	ws, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		slog.Debug("exec-server: websocket accept", "error", err)
@@ -281,10 +328,14 @@ func serveExecWebsocket(ctx context.Context, w http.ResponseWriter, r *http.Requ
 	}
 	conn := websocket.NetConn(ctx, ws, websocket.MessageText)
 	defer func() { _ = conn.Close() }()
-	if bridge != nil {
-		err = bridge(ctx, conn)
+	if opts.bridge != nil {
+		err = opts.bridge(ctx, conn)
 	} else {
-		err = serveExecRPC(ctx, conn, local, execPolicy{boxChannel: true, floor: serverSandboxFloor()})
+		floor := opts.floor
+		if floor == "" {
+			floor = serverSandboxFloor()
+		}
+		err = serveExecRPC(ctx, conn, opts.local, execPolicy{floor: floor, root: opts.root, runsRoot: opts.runsRoot})
 	}
 	if err != nil && ctx.Err() == nil {
 		slog.Debug("exec-server: websocket connection", "error", err)

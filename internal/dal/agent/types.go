@@ -92,34 +92,34 @@ type Extension interface {
 type ExtensionFactory func(t *Thread) Extension
 
 type HostConfig struct {
-	Journal          *journal.Store
-	Config           config.Config
-	EditJudge        ClientFactory
-	EditFeedback     []string
-	Auth             *auth.Store
-	Quotas           *auth.QuotaFetcher
-	Providers        ProviderFactory
-	ProvidersWithKey func(provider, key string) (*model.Registry, error)
-	Tools            ToolSet
-	ToolsGeneration  func() uint64
-	Runner           RunnerFactory
-	Decider          Decider
-	Extension        ExtensionFactory
-	OnChildStarted   func(child *Thread, req TaskRequest)
-	Product          config.Product
-	Clock            func() time.Time
-	Logger           *slog.Logger
-	Skills           SkillSet
-	MemorySource     MemorySource
-	MCPStatus        func(ctx context.Context, cwd string) []MCPServerStatus
-	MCPInventory     func(ctx context.Context, cwd string) (MCPInventory, error)
-	SandboxCause     func() string
-	ToolNotes        []string
-	ProviderIDs      []string
-	ShellEnv         *runner.ShellEnvSnapshot
-	Failures         *failure.Store
-	FailureSink      func(failure.Record)
-	GateCommand      string
+	Journal             *journal.Store
+	Config              config.Config
+	EditJudge           ClientFactory
+	EditFeedback        []string
+	Auth                *auth.Store
+	Quotas              *auth.QuotaFetcher
+	Providers           ProviderFactory
+	ProvidersWithKey    func(provider, key string) (*model.Registry, error)
+	Tools               ToolSet
+	ToolsGeneration     func() uint64
+	Runner              RunnerFactory
+	Decider             Decider
+	Extension           ExtensionFactory
+	OnChildStarted      func(child *Thread, req TaskRequest)
+	Product             config.Product
+	Clock               func() time.Time
+	Logger              *slog.Logger
+	Skills              SkillSet
+	MemorySource        MemorySource
+	MCPStatus           func(ctx context.Context, cwd string) []MCPServerStatus
+	MCPInventory        func(ctx context.Context, cwd string) (MCPInventory, error)
+	SandboxCapabilities func() runner.Capabilities
+	ToolNotes           []string
+	ProviderIDs         []string
+	ShellEnv            *runner.ShellEnvSnapshot
+	Failures            *failure.Store
+	FailureSink         func(failure.Record)
+	GateCommand         string
 }
 
 type Overrides struct {
@@ -219,12 +219,40 @@ type ApprovalFile struct {
 	TooLarge bool
 }
 
+const (
+	QuestionKindSandboxChoice    = "sandbox_choice"
+	QuestionKindSandboxRootGrant = "sandbox_root_grant"
+
+	OptionIDSandboxAccept          = "accept"
+	OptionIDSandboxDangerousAccept = "dangerously_accept"
+	OptionIDSandboxGrantOnce       = "grant_once"
+	OptionIDSandboxGrantThread     = "grant_thread"
+	OptionIDSandboxDeny            = "deny"
+)
+
+type QuestionOption struct {
+	ID          string
+	Label       string
+	Description string
+	Preview     string
+}
+
+type Question struct {
+	Kind        string
+	Header      string
+	Text        string
+	Options     []QuestionOption
+	MultiSelect bool
+	NoOther     bool
+}
+
 type QuestionPrompt struct {
-	RequestID  string
-	CallID     string
-	Questions  []asktool.Question
-	Resolved   bool
-	Resolution asktool.Outcome
+	RequestID      string
+	CallID         string
+	Questions      []asktool.Question
+	TypedQuestions []Question
+	Resolved       bool
+	Resolution     asktool.Outcome
 }
 
 type Update struct {

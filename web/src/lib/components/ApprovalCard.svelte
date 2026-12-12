@@ -112,6 +112,11 @@ function onKeydown(event: KeyboardEvent): void {
 		{#if request.detail}
 			<pre class="command">{request.detail}</pre>
 		{/if}
+		{#if request.escalated}
+			<p class="escalated" role="status">
+				Escalated: this command runs outside the harness sandbox.
+			</p>
+		{/if}
 		{#if request.reason}
 			<p class="reason">{request.reason}</p>
 		{/if}
@@ -152,6 +157,12 @@ function onKeydown(event: KeyboardEvent): void {
 		font-weight: var(--weight-title);
 		letter-spacing: var(--tracking-caption);
 		text-transform: uppercase;
+	}
+
+	.escalated {
+		margin: var(--space-2) 0 0;
+		color: var(--warning-text);
+		font-size: var(--size-small);
 	}
 
 	h2 {

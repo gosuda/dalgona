@@ -50,9 +50,12 @@ func (s spillPages) inline(ctx context.Context, path string) ([]byte, error) {
 	return data, nil
 }
 
-func (w *worker) publishRunSpill(ctx context.Context, source spillPages, path string, runErr error) (string, *event.Spill, error) {
+func (w *worker) publishRunSpill(ctx context.Context, source spillPages, path string, runErr error, hint string) (string, *event.Spill, error) {
 	notice := fmt.Sprintf("[output truncated: %d bytes total; full output: %s; page it with read offset/limit]", source.size, path)
 	parts := []string{notice}
+	if hint != "" {
+		parts = append(parts, "\n", hint)
+	}
 	if runErr != nil {
 		parts = append(parts, "\n", runErr.Error())
 	}

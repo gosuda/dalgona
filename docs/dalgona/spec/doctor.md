@@ -89,10 +89,11 @@ A duration MUST follow the duration form of [DESIGN.md](../../../DESIGN.md).
 | --- | --- | --- |
 | `sandbox` | `ok sandbox: Landlock` | The Linux harness is available. |
 | `sandbox` | `ok sandbox: sandbox-exec` | The macOS harness is available. |
-| `sandbox` | `ok sandbox: off by configuration` | The config sets `sandbox = "off"`. |
-| `sandbox` | `warn sandbox: <cause>; commands ask for a sandbox choice` | The harness is not available. |
+| `sandbox` | `ok sandbox: wxc-exec ProcessContainer` | The Windows `wxc-exec.exe` harness passed `--probe`. |
+| `sandbox` | `ok sandbox: off by configuration` | The config sets `[sandbox] mode = "off"`. |
+| `sandbox` | `warn sandbox: <cause>; commands follow on_unavailable` | The harness is not available. |
 
-The `sandbox` check MUST inspect the available mechanism only. It MUST NOT run a sandboxed command.
+The `sandbox` check MUST inspect `HostCapabilities()`, outer-sandbox status, and configured `[sandbox]` settings without running a user command in the sandbox.
 
 | Check | Row | Meaning |
 | --- | --- | --- |

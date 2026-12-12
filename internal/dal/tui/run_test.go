@@ -233,6 +233,9 @@ func answerStartup(conn net.Conn, reader *bufio.Reader) error {
 	if err := readNotification(reader, "initialized"); err != nil {
 		return err
 	}
+	if err := answerRequest(conn, reader, "dalgona/capabilities/read", `{}`); err != nil {
+		return err
+	}
 	if err := answerRequest(conn, reader, "dalgona/settings/read", `{"settings":[]}`); err != nil {
 		return err
 	}

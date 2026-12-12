@@ -44,7 +44,7 @@ func testFixture(t *testing.T) *postFixture {
 		Journal: store,
 		Config: config.Config{
 			Home: home, Cwd: home, Model: "openai/gpt-test",
-			Approval: config.ApprovalAuto, Sandbox: config.SandboxOff, Product: config.ProductDalgona,
+			Approval: config.ApprovalAuto, Sandbox: config.SandboxConfig{Mode: config.SandboxOff}, Product: config.ProductDalgona,
 		},
 		Providers: func(agent.RetryFunc) (*model.Registry, error) { return model.NewRegistry(), nil },
 		Tools:     func(context.Context, string, string) ([]tool.Tool, error) { return nil, nil },

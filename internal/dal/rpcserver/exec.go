@@ -279,8 +279,10 @@ func (p execParams) validateExclusive() error {
 		return invalidParams("outputBytesCap and disableOutputCap exclude each other")
 	case p.hasSandboxPolicy && p.sandboxPolicy == "":
 		return invalidParams("sandboxPolicy needs type")
-	case p.sandboxPolicy == "externalSandbox":
-		return invalidParams("unsupported sandboxPolicy externalSandbox")
+	case p.hasSandboxPolicy:
+		if _, err := sandboxPolicyMode(p.sandboxPolicy); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -298,9 +300,15 @@ func (p execParams) validateLimits() error {
 	return nil
 }
 
-func (p execParams) spec(cfg config.Config) agent.ExecSpec {
+func (p execParams) spec(defaultMode config.SandboxMode, cfg config.Config) agent.ExecSpec {
+	mode := defaultMode
+	if p.hasSandboxPolicy {
+		if resolved, err := sandboxPolicyMode(p.sandboxPolicy); err == nil {
+			mode = resolved
+		}
+	}
 	return agent.ExecSpec{
-		Argv: p.command, Dir: cmp.Or(p.cwd, cfg.Cwd), Env: p.env, Sandbox: cfg.Sandbox,
+		Argv: p.command, Dir: cmp.Or(p.cwd, cfg.Cwd), Env: p.env, Sandbox: mode,
 		Timeout: p.timeout(), OutputCap: p.outputLimit(),
 	}
 }
@@ -337,7 +345,7 @@ func (s *server) commandExec(ctx context.Context, params jsontext.Value) (jsonte
 		return nil, err
 	}
 	defer s.finishProcess(key)
-	spec := p.spec(s.host.Config())
+	spec := p.spec(s.activeThreadSandbox(), s.host.Config())
 	if p.streamStdoutStderr {
 		spec.OnOutput = s.execOutputSink(p.processID)
 	}
