@@ -110,37 +110,42 @@ type connInfo struct {
 	version        string
 	platformFamily string
 	lost           string
+	sandboxCaps    *rpc.SandboxCapabilities
 }
 
 type threadInfo struct {
-	id              string
-	parentID        string
-	parentTitle     string
-	titles          map[string]string
-	cwd             string
-	turnID          string
-	state           string
-	seq             uint64
-	completedTurns  map[string]struct{}
-	title           string
-	modelName       string
-	approvalMode    string
-	sandbox         string
-	turnStartedAt   time.Time
-	turnSent        bool
-	lastTurn        time.Duration
-	effort          string
-	turnEffort      *string
-	turnRevision    uint64
-	usage           rpc.ThreadTokenUsage
-	levels          map[string][]string
-	inputModalities map[string][]string
-	candy           candyState
-	candyFails      int
-	candyLastTurn   string
-	turnHasVerify   bool
-	turnFailed      bool
-	compacted       bool
+	id               string
+	parentID         string
+	parentTitle      string
+	titles           map[string]string
+	cwd              string
+	turnID           string
+	state            string
+	seq              uint64
+	completedTurns   map[string]struct{}
+	title            string
+	modelName        string
+	approvalMode     string
+	sandbox          string
+	sandboxMasked    bool
+	sandboxForcedOff bool
+	effectiveSandbox *rpc.EffectiveSandbox
+	sandboxFallback  *rpc.SandboxFallback
+	turnStartedAt    time.Time
+	turnSent         bool
+	lastTurn         time.Duration
+	effort           string
+	turnEffort       *string
+	turnRevision     uint64
+	usage            rpc.ThreadTokenUsage
+	levels           map[string][]string
+	inputModalities  map[string][]string
+	candy            candyState
+	candyFails       int
+	candyLastTurn    string
+	turnHasVerify    bool
+	turnFailed       bool
+	compacted        bool
 }
 
 type liveState struct {
@@ -277,6 +282,8 @@ type resultMsg struct {
 	value    any
 	text     string
 	verbatim bool
+	approval string
+	sandbox  string
 	seq      int
 	turnID   string
 	err      error
@@ -297,18 +304,13 @@ type shellResultMsg struct {
 }
 
 func newModel(client caller, opts Options, done <-chan struct{}) model {
-	approvalMode := opts.Approval
-	sandbox := cmp.Or(opts.Sandbox, "workspace-write")
-	if approvalMode == "yolo" {
-		sandbox = "off"
-	}
 	return model{
 		conn:    connInfo{client: client, opts: opts, done: done, clock: time.Now, resumeSlot: make(chan struct{}, 1)},
 		input:   inputState{composer: newEditor()},
 		screen:  screenState{width: 80, focused: true, color: true, profile: colorprofile.ASCII, motion: true, spin: newSpinner(true), notifications: true},
 		out:     outState{markdown: make(map[mdKey]*glamour.TermRenderer), printed: make(map[string]struct{})},
 		live:    liveState{deltas: new(deltaDecoder)},
-		thread:  threadInfo{state: stateIdle, title: "new thread", modelName: opts.Model, approvalMode: approvalMode, sandbox: sandbox},
+		thread:  threadInfo{state: stateIdle, title: "new thread", modelName: opts.Model, approvalMode: opts.Approval, sandbox: cmp.Or(opts.Sandbox, "workspace-write")},
 		pending: &pendingResume{},
 	}
 }

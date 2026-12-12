@@ -34,17 +34,18 @@ var (
 )
 
 type mutation struct {
-	id       string
-	key      DraftKey
-	method   string
-	params   any
-	payload  Draft
-	receipt  bool
-	state    MutationState
-	link     client.Link
-	ticket   uint64
-	err      error
-	progress string
+	id           string
+	key          DraftKey
+	method       string
+	params       any
+	payload      Draft
+	startSandbox string
+	receipt      bool
+	state        MutationState
+	link         client.Link
+	ticket       uint64
+	err          error
+	progress     string
 }
 
 type (
@@ -86,6 +87,9 @@ func (m *machine) admit(ep *endpointState, mu *mutation) bool {
 	if m.pending(ep.id) >= pendingMutationLimit {
 		m.notify(Notice{Endpoint: ep.id, Thread: mu.key.Thread, Text: fmt.Sprintf("%s has %d unfinished actions; wait for them or resolve them first", m.label(ep.id), pendingMutationLimit)})
 		return false
+	}
+	if mu.method == methodThreadStart {
+		mu.startSandbox = m.meta[mu.key.thread()].requestedSandbox
 	}
 	mu.id = rpc.NewOperationID()
 	m.mutations = append(m.mutations, mu)
@@ -185,6 +189,9 @@ func (m *machine) succeed(mu *mutation, raw jsontext.Value) {
 		return
 	}
 	ep, ts := m.thread(mu.key.thread())
+	if turn, ok := mu.params.(rpc.TurnStartParams); ok && turn.SandboxPolicy != nil {
+		m.refreshSandbox(ep, ts, &turn)
+	}
 	if ts == nil {
 		return
 	}

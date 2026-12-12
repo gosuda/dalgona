@@ -533,6 +533,7 @@ const expectedParsed: Readonly<Record<string, JsonValue>> = {
 		title: "Run command?",
 		detail: "ls",
 		reason: null,
+		escalated: false,
 	},
 	FileChangeRequestApprovalParams: {
 		id: "req-1",

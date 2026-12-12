@@ -16,6 +16,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
@@ -286,23 +287,118 @@ func parseExpiry(text string) (time.Time, error) {
 }
 
 func (in *inspector) checkSandbox(context.Context) []row {
-	if in.cfgLoaded && in.cfg.Sandbox == config.SandboxOff {
+	if in.cfgLoaded && in.cfg.Sandbox.Mode == config.SandboxOff {
 		return []row{okRow("sandbox", "off by configuration")}
 	}
-	if cause := in.sandboxCause(); cause != "" {
-		return []row{warnRow("sandbox", cause+"; commands ask for a sandbox choice")}
+	caps := in.sandboxCaps()
+	rows := []row{
+		sandboxBackendRow(caps, in.cfg.Sandbox, in.cfgLoaded),
+		sandboxOuterRow(caps),
+		sandboxNetworkRow(caps, in.cfg.Sandbox, in.cfgLoaded),
 	}
-	return []row{okRow("sandbox", harnessName(in.goos))}
+	return append(rows, sandboxPolicyRows(in.cfg.Sandbox, in.cfgLoaded)...)
 }
 
-func harnessName(goos string) string {
-	switch goos {
-	case "linux":
-		return "Landlock"
-	case "darwin":
-		return "sandbox-exec"
+func sandboxBackendRow(caps runner.Capabilities, cfg config.SandboxConfig, cfgLoaded bool) row {
+	mode := effectiveSandboxMode(cfg, cfgLoaded)
+	if caps.Available {
+		return okRow("sandbox", fmt.Sprintf("%s (mode %s)", backendLabel(caps), mode))
 	}
-	return goos + " sandbox"
+	onUnavailable := effectiveOnUnavailable(cfg, cfgLoaded)
+	cause := cmp.Or(caps.UnavailableCause, caps.Detail, cmp.Or(caps.Backend, "sandbox")+" is unavailable")
+	detail := fmt.Sprintf("%s; on_unavailable=%s", cause, onUnavailable)
+	if caps.Backend == "wxc-exec" {
+		detail = fmt.Sprintf("%s; zero-NTFS-mutation fallback (%s)", cause, onUnavailable)
+	}
+	if cfgLoaded && onUnavailable == config.SandboxUnavailableFail {
+		return failRow("sandbox", detail)
+	}
+	return warnRow("sandbox", detail)
+}
+
+func backendLabel(caps runner.Capabilities) string {
+	if caps.Detail == "" {
+		return cmp.Or(caps.Backend, "sandbox")
+	}
+	if caps.Backend != "" && !strings.Contains(strings.ToLower(caps.Detail), strings.ToLower(caps.Backend)) {
+		return caps.Backend + " (" + caps.Detail + ")"
+	}
+	return caps.Detail
+}
+
+func sandboxOuterRow(caps runner.Capabilities) row {
+	if caps.OuterSandbox {
+		return okRow("sandbox", "outer sandbox: "+cmp.Or(caps.OuterSandboxReason, "detected"))
+	}
+	return okRow("sandbox", "outer sandbox: none")
+}
+
+func sandboxNetworkRow(caps runner.Capabilities, cfg config.SandboxConfig, cfgLoaded bool) row {
+	enforcement := cmp.Or(caps.NetworkEnforcement, "none")
+	detail := enforcement
+	if caps.NetworkDetail != "" {
+		detail += " (" + caps.NetworkDetail + ")"
+	}
+	if cfgLoaded && cfg.Network == config.SandboxNetworkDeny && enforcement == "none" {
+		return warnRow("sandbox", "network: "+detail+"; configured deny cannot be enforced")
+	}
+	return okRow("sandbox", "network: "+detail)
+}
+
+func sandboxPolicyRows(cfg config.SandboxConfig, cfgLoaded bool) []row {
+	mode := effectiveSandboxMode(cfg, cfgLoaded)
+	if mode == config.SandboxReadOnly {
+		return []row{
+			okRow("sandbox", "writable roots: none (read-only)"),
+			okRow("sandbox", "scoped cache: none (read-only)"),
+		}
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return []row{warnRow("sandbox", fmt.Sprintf("writable roots: not checked (%v)", err))}
+	}
+	net := runner.NetworkMode(config.SandboxNetworkAllow)
+	if cfgLoaded && cfg.Network != "" {
+		net = runner.NetworkMode(cfg.Network)
+	}
+	compiled, err := runner.CompilePolicy(runner.PolicyInput{
+		Mode:       runner.SandboxMode(mode),
+		Network:    net,
+		Cwd:        cwd,
+		ExtraRoots: cfg.WritableRoots,
+	})
+	if err != nil {
+		return []row{warnRow("sandbox", fmt.Sprintf("policy: %v", err))}
+	}
+	rows := []row{
+		okRow("sandbox", "writable roots: "+formatWritableRoots(compiled.WritableRoots)),
+		okRow("sandbox", "scoped cache: "+cmp.Or(compiled.CacheDir, "none")),
+	}
+	for _, skipped := range compiled.SkippedRoots {
+		rows = append(rows, warnRow("sandbox", fmt.Sprintf("skipped writable root %s (%s)", skipped.Path, skipped.Reason)))
+	}
+	return rows
+}
+
+func effectiveSandboxMode(cfg config.SandboxConfig, cfgLoaded bool) config.SandboxMode {
+	if cfgLoaded && cfg.Mode != "" {
+		return cfg.Mode
+	}
+	return config.SandboxWorkspaceWrite
+}
+
+func effectiveOnUnavailable(cfg config.SandboxConfig, cfgLoaded bool) config.SandboxUnavailablePolicy {
+	if cfgLoaded && cfg.OnUnavailable != "" {
+		return cfg.OnUnavailable
+	}
+	return config.SandboxUnavailableAdaptive
+}
+
+func formatWritableRoots(roots []string) string {
+	if len(roots) == 0 {
+		return "none"
+	}
+	return strings.Join(roots, ", ")
 }
 
 func (in *inspector) checkTLS(context.Context) []row {

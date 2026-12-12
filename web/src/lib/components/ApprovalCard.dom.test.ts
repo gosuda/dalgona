@@ -220,4 +220,20 @@ describe("approval card", () => {
 			expect(card.querySelector("ins")?.textContent).toBe("+gamma");
 		}
 	});
+
+	test("shows escalation notice only when request.escalated is true", () => {
+		const { container, unmount } = render(ApprovalCard, {
+			props: props({ ...commandRequest, escalated: true }),
+		});
+		const notice = container.querySelector(".escalated");
+		expect(notice?.textContent?.trim()).toBe(
+			"Escalated: this command runs outside the harness sandbox.",
+		);
+		unmount();
+
+		const plain = render(ApprovalCard, {
+			props: props({ ...commandRequest, escalated: false }),
+		});
+		expect(plain.container.querySelector(".escalated")).toBeNull();
+	});
 });

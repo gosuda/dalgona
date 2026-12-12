@@ -805,8 +805,8 @@ func TestShiftTabCyclesEffortAndApprovalMode(t *testing.T) {
 		t.Fatalf("approvalMode after shift+tab = %q, want auto", m.thread.approvalMode)
 	}
 	m, _ = drive(t, m, press(tea.KeyTab, tea.ModShift, ""))
-	if m.thread.approvalMode != "yolo" || m.thread.sandbox != "off" {
-		t.Fatalf("approvalMode/sandbox = %q/%q, want yolo/off", m.thread.approvalMode, m.thread.sandbox)
+	if m.thread.approvalMode != "yolo" || m.thread.sandbox != "workspace-write" {
+		t.Fatalf("approvalMode/sandbox = %q/%q, want yolo/workspace-write", m.thread.approvalMode, m.thread.sandbox)
 	}
 }
 

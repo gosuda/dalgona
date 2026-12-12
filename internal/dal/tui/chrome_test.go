@@ -3,6 +3,7 @@ package tui
 import (
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -290,8 +291,9 @@ func TestScrollingLoginAndSettingsPanelsShowCounter(t *testing.T) {
 	settings, _ = drive(t, settings, tea.WindowSizeMsg{Width: 80, Height: 12})
 	settings.executeSlash("settings", "")
 	before := len(settings.dockLines())
-	if head := panelHeadRow(settings); !strings.HasSuffix(head, " 1/14") {
-		t.Fatalf("scrolling settings header = %q, want 1/14 counter", head)
+	counter := " 1/" + strconv.Itoa(len(settings.settings.rows))
+	if head := panelHeadRow(settings); !strings.HasSuffix(head, counter) {
+		t.Fatalf("scrolling settings header = %q, want %q counter", head, counter)
 	}
 	if len(settings.dockLines()) != before {
 		t.Fatalf("settings counter changed dock height")

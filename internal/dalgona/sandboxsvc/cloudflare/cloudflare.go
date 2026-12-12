@@ -72,6 +72,8 @@ func (s *Service) Connect(ctx context.Context, id string, endpoint sandboxsvc.En
 	path := "/"
 	if endpoint == sandboxsvc.Bridge {
 		path = "/bridge"
+	} else if endpoint != sandboxsvc.ExecServer {
+		return nil, errors.New("cloudflare: unsupported box endpoint")
 	}
 	u, err := s.websocketURL(id, path)
 	if err != nil {

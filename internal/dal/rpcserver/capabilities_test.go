@@ -7,6 +7,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
 func TestNativeCapabilitiesAdvertiseOnlyRegisteredFeatures(t *testing.T) {
@@ -20,6 +21,43 @@ func TestNativeCapabilitiesAdvertiseOnlyRegisteredFeatures(t *testing.T) {
 	second.ok("dalgona/capabilities/read", map[string]any{}, &caps)
 	checkCoreFeatures(t, caps, second)
 	checkCapabilityLimits(t, caps)
+	if caps.Sandbox == nil {
+		t.Fatal("capabilities.sandbox is nil")
+	}
+	hostCaps := runner.HostCapabilities()
+	if caps.Sandbox.Backend != hostCaps.Backend || caps.Sandbox.Available != hostCaps.Available || caps.Sandbox.NetworkEnforcement != hostCaps.NetworkEnforcement || caps.Sandbox.OuterSandbox != hostCaps.OuterSandbox {
+		t.Fatalf("capabilities.sandbox = %+v, want host %+v", caps.Sandbox, hostCaps)
+	}
+}
+
+func TestCapabilitiesSandboxReflectsInjectedHostCapabilities(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	r.cfg.SandboxCapabilities = func() runner.Capabilities {
+		return runner.Capabilities{
+			Backend:            "landlock",
+			Available:          false,
+			UnavailableCause:   "nested container",
+			Modes:              []runner.SandboxMode{runner.SandboxWorkspaceWrite, runner.SandboxReadOnly, runner.SandboxOff},
+			NetworkEnforcement: "none",
+			NetworkDetail:      "no net",
+			SocketIsolation:    "peer-pid-registry",
+			OuterSandbox:       true,
+			OuterSandboxReason: "/.dockerenv",
+			Detail:             "container",
+		}
+	}
+	r.openHost()
+	c := r.connectNative(ServeOptions{})
+	var caps rpc.Capabilities
+	c.ok("dalgona/capabilities/read", map[string]any{}, &caps)
+	if caps.Sandbox == nil || !caps.Sandbox.OuterSandbox || caps.Sandbox.OuterSandboxReason != "/.dockerenv" || caps.Sandbox.Backend != "landlock" {
+		t.Fatalf("capabilities.sandbox = %+v", caps.Sandbox)
+	}
+	sandbox := caps.Sandbox
+	if sandbox.Available || sandbox.UnavailableCause != "nested container" || sandbox.NetworkEnforcement != "none" ||
+		!slices.Equal(sandbox.Modes, []string{"workspace-write", "read-only", "off"}) {
+		t.Fatalf("incomplete injected sandbox capabilities: %+v", sandbox)
+	}
 }
 
 func checkCoreFeatures(t *testing.T, caps rpc.Capabilities, second *nativeClient) {

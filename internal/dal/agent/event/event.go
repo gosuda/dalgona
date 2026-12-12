@@ -12,32 +12,34 @@ import (
 )
 
 const (
-	TypeSessionCreated    = "session.created"
-	TypeRunnerBound       = "runner.bound"
-	TypeTurnStarted       = "turn.started"
-	TypeTurnEffort        = "turn.effort"
-	TypeTurnCompleted     = "turn.completed"
-	TypeTurnJudged        = "turn.judged"
-	TypeUserMessage       = "user.message"
-	TypeAssistantMessage  = "assistant.message"
-	TypeToolStarted       = "tool.started"
-	TypeToolCompleted     = "tool.completed"
-	TypeToolJudged        = "tool.judged"
-	TypeModelRetry        = "model.retry"
-	TypeApprovalRequested = "approval.requested"
-	TypeApprovalResolved  = "approval.resolved"
-	TypeCompaction        = "compaction"
-	TypeContextPruned     = "context.pruned"
-	TypeChildSpawned      = "child.spawned"
-	TypeBranch            = "branch"
-	TypeScriptStarted     = "script.started"
-	TypeScriptEffect      = "script.effect"
-	TypeScriptCompleted   = "script.completed"
-	TypeAdvisorNote       = "advisor.note"
-	TypeThreadNamed       = "thread.named"
-	TypeThreadArchived    = "thread.archived"
-	TypeSandboxChosen     = "sandbox.chosen"
-	TypeTurnRecovery      = "turn.recovery"
+	TypeSessionCreated     = "session.created"
+	TypeRunnerBound        = "runner.bound"
+	TypeTurnStarted        = "turn.started"
+	TypeTurnEffort         = "turn.effort"
+	TypeTurnCompleted      = "turn.completed"
+	TypeTurnJudged         = "turn.judged"
+	TypeUserMessage        = "user.message"
+	TypeAssistantMessage   = "assistant.message"
+	TypeToolStarted        = "tool.started"
+	TypeToolProcessBound   = "tool.process_bound"
+	TypeToolCompleted      = "tool.completed"
+	TypeToolJudged         = "tool.judged"
+	TypeModelRetry         = "model.retry"
+	TypeApprovalRequested  = "approval.requested"
+	TypeApprovalResolved   = "approval.resolved"
+	TypeCompaction         = "compaction"
+	TypeContextPruned      = "context.pruned"
+	TypeChildSpawned       = "child.spawned"
+	TypeBranch             = "branch"
+	TypeScriptStarted      = "script.started"
+	TypeScriptEffect       = "script.effect"
+	TypeScriptCompleted    = "script.completed"
+	TypeAdvisorNote        = "advisor.note"
+	TypeThreadNamed        = "thread.named"
+	TypeThreadArchived     = "thread.archived"
+	TypeSandboxChosen      = "sandbox.chosen"
+	TypeSandboxRootGranted = "sandbox.root_granted"
+	TypeTurnRecovery       = "turn.recovery"
 )
 
 const (
@@ -184,7 +186,7 @@ func (e SessionCreated) Validate() error {
 	if err := oneOf("approval", e.Approval, "auto", "yolo", "ask"); err != nil {
 		return err
 	}
-	if err := oneOf("sandbox", e.Sandbox, "workspace-write", "off"); err != nil {
+	if err := oneOf("sandbox", e.Sandbox, "read-only", "workspace-write", "off"); err != nil {
 		return err
 	}
 	if e.Effort != "" {
@@ -318,7 +320,7 @@ func (e UserMessage) validateSettings() error {
 	}{
 		{"effort", e.Effort, []string{"low", "medium", "high", "xhigh", "max"}},
 		{"approval", e.Approval, []string{"auto", "yolo", "ask"}},
-		{"sandbox", e.Sandbox, []string{"workspace-write", "off"}},
+		{"sandbox", e.Sandbox, []string{"read-only", "workspace-write", "off"}},
 	}
 	for _, check := range checks {
 		if check.value == "" {
@@ -518,6 +520,22 @@ func validateFileChanges(files []FileChange) error {
 		if err := validateBlob("post_blob", file.PostBlob); err != nil {
 			return fmt.Errorf("files[%d]: %w", i, err)
 		}
+	}
+	return nil
+}
+
+type ToolProcessBound struct {
+	CallID    string
+	ProcessID string
+}
+
+func (ToolProcessBound) Type() string { return TypeToolProcessBound }
+func (e ToolProcessBound) Validate() error {
+	if err := required(map[string]string{"call_id": e.CallID, "process_id": e.ProcessID}); err != nil {
+		return err
+	}
+	if !utf8.ValidString(e.ProcessID) || len(e.ProcessID) > 256 {
+		return errors.New("process_id must be valid UTF-8 of at most 256 bytes")
 	}
 	return nil
 }
@@ -897,6 +915,26 @@ func (e SandboxChosen) Validate() error {
 	}
 	if len(e.Cause) > 1<<10 {
 		return errors.New("sandbox cause must be at most 1 KiB")
+	}
+	return nil
+}
+
+type SandboxRootGranted struct {
+	RequestID string
+	Root      string
+	Reason    string
+}
+
+func (SandboxRootGranted) Type() string { return TypeSandboxRootGranted }
+func (e SandboxRootGranted) Validate() error {
+	if err := required(map[string]string{"request_id": e.RequestID, "root": e.Root}); err != nil {
+		return err
+	}
+	if len(e.Root) > MaxCommandBytes || !utf8.ValidString(e.Root) {
+		return errors.New("sandbox root must be valid UTF-8 of at most 4 KiB")
+	}
+	if len(e.Reason) > 1<<10 || !utf8.ValidString(e.Reason) {
+		return errors.New("sandbox root reason must be valid UTF-8 of at most 1 KiB")
 	}
 	return nil
 }

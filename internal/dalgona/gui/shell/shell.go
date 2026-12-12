@@ -298,7 +298,7 @@ func (s *Shell) update(gtx layout.Context, f frame) bool {
 }
 
 func (s *Shell) shellEscape(gtx layout.Context) bool {
-	owned := s.close.asking() || s.switching.asking() || s.panel.showing(statusRoute) || s.menuOpen() && !s.panel.active() && !s.transcriptModal()
+	owned := s.close.asking() || s.switching.asking() || s.panel.showingBuiltin() || s.menuOpen() && !s.panel.active() && !s.transcriptModal()
 	return owned && readEscape(gtx)
 }
 
@@ -306,7 +306,7 @@ func (s *Shell) menuOpen() bool { return s.menu.open || s.apps.open || s.band.fo
 
 func (s *Shell) updateModals(gtx layout.Context) bool {
 	escape := s.shellEscape(gtx)
-	closing, asking, status := s.close.asking(), s.switching.asking(), s.panel.showing(statusRoute)
+	closing, asking, status := s.close.asking(), s.switching.asking(), s.panel.showingBuiltin()
 	confirmed := s.updateClose(gtx, escape && closing)
 	s.updateSwitch(gtx, escape && !closing)
 	s.updateStatusPanel(gtx, escape && !closing && !asking)

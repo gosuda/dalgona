@@ -174,7 +174,7 @@ func newHarness(t *testing.T, configure ...func(*harness)) *harness {
 	h.cfg = agent.HostConfig{
 		Config: config.Config{
 			Home: h.home, Cwd: h.cwd, Model: "openai/gpt-test", Approval: config.ApprovalYolo,
-			Sandbox: config.SandboxOff, Product: config.ProductDalgona, Reasoning: config.ReasoningDefault,
+			Sandbox: config.SandboxConfig{Mode: config.SandboxOff}, Product: config.ProductDalgona, Reasoning: config.ReasoningDefault,
 		},
 		Providers: h.providers,
 		Tools: func(context.Context, string, string) ([]tool.Tool, error) {

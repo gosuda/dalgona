@@ -51,8 +51,9 @@ func (m *model) call(op, method string, params, result any, text string) tea.Cmd
 	return m.callRPC(method, params, resultMsg{op: op, value: result, text: text})
 }
 
-func (m *model) callPrompt(op, method string, params, result any, prompt followup) tea.Cmd {
-	return m.callRPC(method, params, resultMsg{op: op, value: result, text: prompt.text, verbatim: prompt.verbatim})
+func (m *model) callTurnStart(op string, params rpc.TurnStartParams, prompt followup) tea.Cmd {
+	reply := resultMsg{op: op, value: new(rpc.TurnStartResponse), text: prompt.text, verbatim: prompt.verbatim, approval: approvalFromPolicy(params.ApprovalPolicy)}
+	return m.callRPC("turn/start", params, reply)
 }
 
 func (m *model) callState(op, method string, params, state any, text string) tea.Cmd {
@@ -83,6 +84,10 @@ func clientVersion() string {
 		return "(devel)"
 	}
 	return cmp.Or(info.Main.Version, "(devel)")
+}
+
+func (m *model) readCapabilities() tea.Cmd {
+	return m.call("capabilities", "dalgona/capabilities/read", struct{}{}, new(rpc.Capabilities), "")
 }
 
 func (m *model) loadKeywords() tea.Cmd {
@@ -162,13 +167,15 @@ func (m *model) startThread() tea.Cmd {
 }
 
 func (m *model) newThread() tea.Cmd {
+	sandbox := cmp.Or(m.conn.opts.Sandbox, m.prefs["sandbox.mode"], "workspace-write")
 	params := rpc.ThreadStartParams{
 		Model:          m.thread.modelName,
 		ApprovalPolicy: approvalPolicy(m.conn.opts.Approval),
-		Sandbox:        sandboxPolicy(m.thread.sandbox),
+		Sandbox:        sandboxPolicy(sandbox),
 		Cwd:            m.conn.opts.Cwd,
 	}
-	return m.callSeq(m.resetPendingResume(""), "new", "thread/start", params, new(rpc.ThreadStartResponse))
+	reply := resultMsg{op: "new", seq: m.resetPendingResume(""), value: new(rpc.ThreadStartResponse), sandbox: sandbox}
+	return m.callRPC("thread/start", params, reply)
 }
 
 func approvalPolicy(mode string) string {
@@ -199,7 +206,7 @@ func sandboxPolicy(mode string) string {
 	if mode == "off" {
 		return "danger-full-access"
 	}
-	return "workspace-write"
+	return mode
 }
 
 func (m *model) submitPrompt() tea.Cmd {
@@ -268,8 +275,7 @@ func (m *model) sendPrompt(text string, items []rpc.InputItem) tea.Cmd {
 	m.setState(stateRunning)
 	m.thread.turnStartedAt = m.now()
 	m.thread.turnSent = true
-	result := new(rpc.TurnStartResponse)
-	return m.call("send", "turn/start", params, result, text)
+	return m.callTurnStart("send", params, followup{text: text})
 }
 
 func (m *model) sendSteer(text string, items []rpc.InputItem) tea.Cmd {
@@ -292,6 +298,8 @@ func turnSandboxPolicy(mode string) *rpc.SandboxPolicy {
 	switch mode {
 	case "off":
 		return &rpc.SandboxPolicy{Type: "dangerFullAccess"}
+	case "read-only":
+		return &rpc.SandboxPolicy{Type: "readOnly"}
 	case "workspace-write":
 		return &rpc.SandboxPolicy{Type: "workspaceWrite"}
 	}
@@ -428,8 +436,7 @@ func (m *model) startQueuedFollowup() tea.Cmd {
 	m.setState(stateRunning)
 	m.thread.turnStartedAt = m.now()
 	m.thread.turnSent = true
-	result := new(rpc.TurnStartResponse)
-	return m.callPrompt("followup", "turn/start", params, result, next)
+	return m.callTurnStart("followup", params, next)
 }
 
 func (m *model) interrupt() tea.Cmd {
@@ -478,6 +485,13 @@ func (m *model) applyPreludeResult(msg resultMsg) (tea.Cmd, bool) {
 	case msg.op == "levels":
 		m.applyLevels(msg)
 		return nil, true
+	case msg.op == "capabilities":
+		m.applyCapabilities(msg)
+		return nil, true
+	case msg.op == "sandboxInspect":
+		m.applyCapabilities(msg)
+		m.commitSandboxInspect()
+		return nil, true
 	case msg.op == "parentMeta":
 		m.applyParentMeta(msg)
 		return nil, true
@@ -493,7 +507,7 @@ func (m *model) applyPreludeResult(msg resultMsg) (tea.Cmd, bool) {
 
 func (m *model) stalePreludeThread(msg resultMsg) bool {
 	switch msg.op {
-	case "new", "fork", "latest":
+	case "new", "fork", "latest", "sandboxStatus":
 		return msg.seq != 0 && msg.seq != m.pendingState().seq
 	default:
 		return false
@@ -511,10 +525,10 @@ func (m *model) failPreludeInitialize(msg resultMsg) (tea.Cmd, bool) {
 
 func (m *model) applySuccessResult(msg resultMsg) tea.Cmd {
 	switch msg.op {
-	case "keywords", "models", "threads", "tree", "revertTree", "forkTree", "rewindTree", "resumed", "new", "fork", "recipeRun":
+	case "keywords", "models", "threads", "tree", "revertTree", "forkTree", "rewindTree", "resumed", "new", "fork", "recipeRun", "sandboxStatus":
 		return m.applyDataResult(msg)
 	case "send", "followup":
-		return m.applyTurnAccepted(msg.value)
+		return m.applyTurnAccepted(msg)
 	case "initialize":
 		return m.applyInitialize(msg.value)
 	case "latest":
@@ -597,14 +611,15 @@ func (m *model) applyLevels(msg resultMsg) {
 
 type resumedThread struct {
 	rpc.ThreadReadResponse
-	effort       string
-	turnEffort   *string
-	turnRevision *uint64
-	approval     string
-	sandbox      string
-	model        string
-	cwd          string
-	resumeSeq    int
+	effort          string
+	turnEffort      *string
+	turnRevision    *uint64
+	approval        string
+	sandbox         string
+	sandboxFallback *rpc.SandboxFallback
+	model           string
+	cwd             string
+	resumeSeq       int
 }
 
 func (m *model) applyDataResult(msg resultMsg) tea.Cmd {
@@ -616,11 +631,13 @@ func (m *model) applyDataResult(msg resultMsg) tea.Cmd {
 	case "resumed":
 		return m.applyResumed(msg.value)
 	case "new":
-		return m.applyNewThread(msg.value)
+		return m.applyNewThread(msg)
 	case "fork":
 		return m.applyForked(msg.value)
 	case "recipeRun":
 		return m.applyRecipeRun(msg)
+	case "sandboxStatus":
+		return m.applySandboxStatus(msg.value)
 	default:
 		return nil
 	}
@@ -801,6 +818,8 @@ func resultLabel(op string) string {
 		return "turn list"
 	case "recipeRun":
 		return "run"
+	case "sandboxStatus":
+		return "sandbox status"
 	}
 	return op
 }
@@ -878,7 +897,7 @@ func (m *model) adoptResumed(response *resumedThread) {
 	m.conn.threadOpen = true
 	m.thread.cwd = response.cwd
 	m.thread.approvalMode = approvalFromPolicy(response.approval)
-	m.thread.sandbox = serverSandbox(response.sandbox, m.thread.sandbox)
+	m.adoptSandbox("", response.sandbox, response.EffectiveSandbox, response.sandboxFallback)
 	m.thread.effort = response.effort
 	m.thread.modelName = response.model
 	m.thread.title = threadTitle(response.Thread)
@@ -983,8 +1002,8 @@ func (m *model) replayHeld(held []notificationMsg) tea.Cmd {
 	return tea.Sequence(cmds...)
 }
 
-func (m *model) applyNewThread(value any) tea.Cmd {
-	response, ok := value.(*rpc.ThreadStartResponse)
+func (m *model) applyNewThread(msg resultMsg) tea.Cmd {
+	response, ok := msg.value.(*rpc.ThreadStartResponse)
 	if !ok {
 		return m.unexpectedResult("new thread")
 	}
@@ -1000,7 +1019,8 @@ func (m *model) applyNewThread(value any) tea.Cmd {
 	m.rememberThreadTitle(response.Thread.ID, m.thread.title)
 	m.setThreadParent(response.Thread.ParentThreadID)
 	m.noticeMoved(m.thread.title)
-	m.thread.sandbox = serverSandbox(response.Sandbox.Type, m.thread.sandbox)
+	requested := cmp.Or(msg.sandbox, m.conn.opts.Sandbox, "workspace-write")
+	m.adoptSandbox(requested, response.Sandbox.Type, response.EffectiveSandbox, response.SandboxFallback)
 	m.live.items = nil
 	m.live.byID = nil
 	m.setState(stateIdle)
@@ -1092,7 +1112,7 @@ func serverSandbox(serverType, fallback string) string {
 	case "workspaceWrite":
 		return "workspace-write"
 	case "readOnly":
-		return "workspace-write"
+		return "read-only"
 	default:
 		return fallback
 	}
@@ -1107,17 +1127,20 @@ func (m *model) applyForked(value any) tea.Cmd {
 	return m.resumeThread(response.Thread.ID)
 }
 
-func (m *model) applyTurnAccepted(value any) tea.Cmd {
-	response, ok := value.(*rpc.TurnStartResponse)
+func (m *model) applyTurnAccepted(msg resultMsg) tea.Cmd {
+	response, ok := msg.value.(*rpc.TurnStartResponse)
 	if !ok {
 		return m.unexpectedResult("accepted turn")
 	}
-	if m.turnEnded(response.Turn.ID) {
-		return nil
+	if !m.turnEnded(response.Turn.ID) {
+		m.trackTurn(m.thread.id, response.Turn.ID)
+		m.input.history.startTurn(response.Turn.ID)
+		m.setState(stateRunning)
 	}
-	m.trackTurn(m.thread.id, response.Turn.ID)
-	m.input.history.startTurn(response.Turn.ID)
-	m.setState(stateRunning)
+	if m.thread.sandboxMasked && msg.approval != "yolo" {
+		params := rpc.ThreadReadParams{ThreadID: m.thread.id}
+		return m.callSeq(m.pendingState().seq, "sandboxStatus", "thread/read", params, new(rpc.ThreadReadResponse))
+	}
 	return nil
 }
 

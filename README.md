@@ -204,7 +204,7 @@ Prefix these commands and flags with `dal` or `dalgona`:
 | `--gate <command>` | Run a post-turn verification command. |
 | `--worktree` | Start the thread in an isolated git worktree under `.outline/worktree/`. |
 | `--approval auto\|ask\|yolo` | Set the approval mode. |
-| `--sandbox workspace-write\|off` | Set the local harness sandbox mode. |
+| `--sandbox read-only\|workspace-write\|off` | Set the local harness sandbox mode. |
 | `-C <dir>` | Change the working directory before starting. |
 | `--help`, `--version` | Print usage help or build version. |
 
@@ -253,6 +253,7 @@ Prefix these commands and flags with `dal` or `dalgona`:
 | `/mail [on\|off]`, `/machines [action]` | Check postbox mail status, toggle run-on-mail, or manage TUI machine connections. |
 | `/mcp`, `/keywords` | Inspect or reconnect MCP servers, or inspect active magic keywords. |
 | `/bug [note]` | Create a secret-masked diagnostic bundle and optional issue. |
+| `/sandbox [mode]` | Inspect effective sandbox state or switch the active thread between `read-only`, `workspace-write`, and `off`. |
 | `/settings`, `/help` | Inspect settings or view keyboard shortcuts. |
 
 ## Configuration
@@ -270,7 +271,11 @@ Example `~/.dal/config.toml` or `~/.dalgona/config.toml`:
 preset = "review"
 usage_reserve_pct = 10
 approval = "auto"
-sandbox = "workspace-write"
+
+[sandbox]
+mode = "workspace-write"
+network = "allow"
+on_unavailable = "adaptive"
 
 [presets.review]
 default = "anthropic/claude-opus-5-5"

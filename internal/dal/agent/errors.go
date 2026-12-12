@@ -3,15 +3,16 @@ package agent
 import "errors"
 
 var (
-	ErrThreadRunning  = errors.New("agent: thread is running")
-	ErrArchived       = errors.New("agent: thread is archived")
-	ErrTurnNotOnPath  = errors.New("agent: turn is not on the active path")
-	ErrUnknownTurn    = errors.New("agent: unknown turn")
-	ErrUnknownRequest = errors.New("agent: unknown approval request")
-	ErrDamaged        = errors.New("agent: session is damaged")
-	ErrClosed         = errors.New("agent: thread is closed")
-	ErrNeedsOverrides = errors.New("agent: advisor session needs its tools and prompt")
-	ErrTurnNotRunning = errors.New("agent: turn is not running")
+	ErrThreadRunning      = errors.New("agent: thread is running")
+	ErrArchived           = errors.New("agent: thread is archived")
+	ErrTurnNotOnPath      = errors.New("agent: turn is not on the active path")
+	ErrUnknownTurn        = errors.New("agent: unknown turn")
+	ErrUnknownRequest     = errors.New("agent: unknown approval request")
+	ErrDamaged            = errors.New("agent: session is damaged")
+	ErrClosed             = errors.New("agent: thread is closed")
+	ErrNeedsOverrides     = errors.New("agent: advisor session needs its tools and prompt")
+	ErrTurnNotRunning     = errors.New("agent: turn is not running")
+	ErrSandboxUnavailable = errors.New("agent: sandbox is unavailable")
 )
 
 type stateError struct {

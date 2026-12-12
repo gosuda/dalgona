@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -27,13 +28,26 @@ type SettingEdit struct {
 
 var statusItems = []string{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark"}
 
-var reasoningOptions = []string{"default", "low", "medium", "high", "xhigh", "max"}
-
-var roleEffortOptions = []string{"", "default", "low", "medium", "high", "xhigh", "max"}
+var (
+	reasoningOptions          = []string{"default", "low", "medium", "high", "xhigh", "max"}
+	roleEffortOptions         = []string{"", "default", "low", "medium", "high", "xhigh", "max"}
+	sandboxModeOptions        = []string{string(SandboxReadOnly), string(SandboxWorkspaceWrite), string(SandboxOff)}
+	sandboxNetworkOptions     = []string{string(SandboxNetworkAllow), string(SandboxNetworkDeny)}
+	sandboxUnavailableOptions = []string{
+		string(SandboxUnavailableAdaptive),
+		string(SandboxUnavailableAsk),
+		string(SandboxUnavailablePromptEach),
+		string(SandboxUnavailableAllow),
+		string(SandboxUnavailableFail),
+	}
+)
 
 var InteractiveSettings = []SettingSpec{
 	{Key: "approval", Default: "auto", Options: anys("auto", "yolo", "ask")},
-	{Key: "sandbox", Default: "workspace-write", Options: anys("workspace-write", "off")},
+	{Key: "sandbox.mode", Default: string(SandboxWorkspaceWrite), Options: anys(sandboxModeOptions...)},
+	{Key: "sandbox.writable_roots", Default: []string{}, Options: []any{}},
+	{Key: "sandbox.network", Default: string(SandboxNetworkAllow), Options: anys(sandboxNetworkOptions...)},
+	{Key: "sandbox.on_unavailable", Default: string(SandboxUnavailableAdaptive), Options: anys(sandboxUnavailableOptions...)},
 	{Key: "tool_mode", Default: "eval-first", Options: anys("normal", "eval-first", "eval-only")},
 	{Key: "edit_style", Default: "anchor", Options: anys("anchor", "magic", "hashline")},
 	{Key: "shell_env", Default: "snapshot", Options: anys("snapshot", "inherit")},
@@ -94,29 +108,41 @@ func validateStatusHide(ids []string) error {
 type settingSetter func(c *Config, value any) error
 
 var settingSetters = map[string]settingSetter{
-	"model":                textSetting("model", nil, func(c *Config, v string) { c.Model = v }),
-	"preset":               textSetting("preset", nil, func(c *Config, v string) { c.Preset = v }),
-	"usage_reserve_pct":    reservePctSetting,
-	"reasoning":            textSetting("reasoning", reasoningOptions, func(c *Config, v string) { c.Reasoning = Reasoning(v) }),
-	"approval":             textSetting("approval", optionsOf("approval"), func(c *Config, v string) { c.Approval = Approval(v) }),
-	"sandbox":              textSetting("sandbox", optionsOf("sandbox"), func(c *Config, v string) { c.Sandbox = SandboxMode(v) }),
-	"tool_mode":            textSetting("tool_mode", optionsOf("tool_mode"), func(c *Config, v string) { c.ToolMode = ToolMode(v) }),
-	"edit_style":           textSetting("edit_style", optionsOf("edit_style"), func(c *Config, v string) { c.EditStyle.Default = v }),
-	"shell_env":            textSetting("shell_env", optionsOf("shell_env"), func(c *Config, v string) { c.ShellEnv = ShellEnvMode(v) }),
-	"verbosity":            textSetting("verbosity", optionsOf("verbosity"), func(c *Config, v string) { c.Verbosity = Verbosity(v) }),
-	"theme":                textSetting("theme", optionsOf("theme"), func(c *Config, v string) { c.Theme = Theme(v) }),
-	"icons":                textSetting("icons", optionsOf("icons"), func(c *Config, v string) { c.Icons = Icons(v) }),
-	"status_hide":          statusHideSetting,
-	"edit_review.enabled":  flagSetting("edit_review.enabled", func(c *Config, v bool) { c.EditReview.Enabled = v }),
-	"memory.enabled":       flagSetting("memory.enabled", func(c *Config, v bool) { c.Memory.Enabled = v }),
-	"lsp.enabled":          flagSetting("lsp.enabled", func(c *Config, v bool) { c.LSP.Enabled = v }),
-	"notifications":        flagSetting("notifications", func(c *Config, v bool) { c.Notifications = v }),
-	"roles.slow":           textSetting("roles.slow", nil, func(c *Config, v string) { c.Roles.Slow = v }),
-	"roles.smol":           textSetting("roles.smol", nil, func(c *Config, v string) { c.Roles.Smol = v }),
-	"roles.advisor":        textSetting("roles.advisor", nil, func(c *Config, v string) { c.Roles.Advisor = v }),
-	"roles.slow_effort":    textSetting("roles.slow_effort", roleEffortOptions, func(c *Config, v string) { c.Roles.SlowEffort = v }),
-	"roles.smol_effort":    textSetting("roles.smol_effort", roleEffortOptions, func(c *Config, v string) { c.Roles.SmolEffort = v }),
-	"roles.advisor_effort": textSetting("roles.advisor_effort", roleEffortOptions, func(c *Config, v string) { c.Roles.AdvisorEffort = v }),
+	"model":                  textSetting("model", nil, func(c *Config, v string) { c.Model = v }),
+	"preset":                 textSetting("preset", nil, func(c *Config, v string) { c.Preset = v }),
+	"usage_reserve_pct":      reservePctSetting,
+	"reasoning":              textSetting("reasoning", reasoningOptions, func(c *Config, v string) { c.Reasoning = Reasoning(v) }),
+	"approval":               textSetting("approval", optionsOf("approval"), func(c *Config, v string) { c.Approval = Approval(v) }),
+	"sandbox.mode":           textSetting("sandbox.mode", sandboxModeOptions, func(c *Config, v string) { c.Sandbox.Mode = SandboxMode(v) }),
+	"sandbox.writable_roots": sandboxWritableRootsSetting,
+	"sandbox.network":        textSetting("sandbox.network", sandboxNetworkOptions, func(c *Config, v string) { c.Sandbox.Network = SandboxNetwork(v) }),
+	"sandbox.on_unavailable": textSetting("sandbox.on_unavailable", sandboxUnavailableOptions, func(c *Config, v string) { c.Sandbox.OnUnavailable = SandboxUnavailablePolicy(v) }),
+	"tool_mode":              textSetting("tool_mode", optionsOf("tool_mode"), func(c *Config, v string) { c.ToolMode = ToolMode(v) }),
+	"edit_style":             textSetting("edit_style", optionsOf("edit_style"), func(c *Config, v string) { c.EditStyle.Default = v }),
+	"shell_env":              textSetting("shell_env", optionsOf("shell_env"), func(c *Config, v string) { c.ShellEnv = ShellEnvMode(v) }),
+	"verbosity":              textSetting("verbosity", optionsOf("verbosity"), func(c *Config, v string) { c.Verbosity = Verbosity(v) }),
+	"theme":                  textSetting("theme", optionsOf("theme"), func(c *Config, v string) { c.Theme = Theme(v) }),
+	"icons":                  textSetting("icons", optionsOf("icons"), func(c *Config, v string) { c.Icons = Icons(v) }),
+	"status_hide":            statusHideSetting,
+	"edit_review.enabled":    flagSetting("edit_review.enabled", func(c *Config, v bool) { c.EditReview.Enabled = v }),
+	"memory.enabled":         flagSetting("memory.enabled", func(c *Config, v bool) { c.Memory.Enabled = v }),
+	"lsp.enabled":            flagSetting("lsp.enabled", func(c *Config, v bool) { c.LSP.Enabled = v }),
+	"notifications":          flagSetting("notifications", func(c *Config, v bool) { c.Notifications = v }),
+	"roles.slow":             textSetting("roles.slow", nil, func(c *Config, v string) { c.Roles.Slow = v }),
+	"roles.smol":             textSetting("roles.smol", nil, func(c *Config, v string) { c.Roles.Smol = v }),
+	"roles.advisor":          textSetting("roles.advisor", nil, func(c *Config, v string) { c.Roles.Advisor = v }),
+	"roles.slow_effort":      textSetting("roles.slow_effort", roleEffortOptions, func(c *Config, v string) { c.Roles.SlowEffort = v }),
+	"roles.smol_effort":      textSetting("roles.smol_effort", roleEffortOptions, func(c *Config, v string) { c.Roles.SmolEffort = v }),
+	"roles.advisor_effort":   textSetting("roles.advisor_effort", roleEffortOptions, func(c *Config, v string) { c.Roles.AdvisorEffort = v }),
+}
+
+var sandboxWritableRootsSetting settingSetter = func(c *Config, value any) error {
+	roots, ok := value.([]string)
+	if !ok {
+		return errors.New("sandbox.writable_roots must be a list of strings")
+	}
+	c.Sandbox.WritableRoots = slices.Clone(roots)
+	return nil
 }
 
 var statusHideSetting settingSetter = func(c *Config, value any) error {
@@ -168,9 +194,22 @@ func flagSetting(key string, set func(*Config, bool)) settingSetter {
 	}
 }
 
+func legacySettingError(key string) error {
+	if key == "sandbox" {
+		return errors.New("top-level key \"sandbox\" was removed; use sandbox.mode")
+	}
+	if key == "sandbox_writable_roots" {
+		return errors.New("top-level key \"sandbox_writable_roots\" was removed; use sandbox.writable_roots")
+	}
+	return nil
+}
+
 func (c Config) With(edits ...SettingEdit) (Config, error) {
 	next := c
 	for _, edit := range edits {
+		if err := legacySettingError(edit.Key); err != nil {
+			return Config{}, err
+		}
 		root, _, _ := strings.Cut(edit.Key, ".")
 		if c.rejectDalgonaSetting(edit.Key, root) {
 			return Config{}, fmt.Errorf("%s is a dalgona setting", root)
@@ -186,6 +225,13 @@ func (c Config) With(edits ...SettingEdit) (Config, error) {
 	return next, nil
 }
 
+func nonNilStrings(values []string) []string {
+	if len(values) == 0 {
+		return []string{}
+	}
+	return slices.Clone(values)
+}
+
 func (c Config) rejectDalgonaSetting(key, root string) bool {
 	if c.Product != ProductDal {
 		return false
@@ -198,29 +244,32 @@ func (c Config) rejectDalgonaSetting(key, root string) bool {
 }
 
 var settingGetters = map[string]func(Config) any{
-	"model":                func(c Config) any { return c.Model },
-	"preset":               func(c Config) any { return c.Preset },
-	"usage_reserve_pct":    func(c Config) any { return c.UsageReservePct },
-	"reasoning":            func(c Config) any { return string(c.Reasoning) },
-	"approval":             func(c Config) any { return string(c.Approval) },
-	"sandbox":              func(c Config) any { return string(c.Sandbox) },
-	"tool_mode":            func(c Config) any { return string(c.ToolMode) },
-	"edit_style":           func(c Config) any { return c.EditStyle.Default },
-	"shell_env":            func(c Config) any { return string(c.ShellEnv) },
-	"verbosity":            func(c Config) any { return string(c.Verbosity) },
-	"theme":                func(c Config) any { return string(c.Theme) },
-	"icons":                func(c Config) any { return string(c.Icons) },
-	"status_hide":          func(c Config) any { return slices.Clone(c.StatusHide) },
-	"edit_review.enabled":  func(c Config) any { return c.EditReview.Enabled },
-	"memory.enabled":       func(c Config) any { return c.Memory.Enabled },
-	"lsp.enabled":          func(c Config) any { return c.LSP.Enabled },
-	"notifications":        func(c Config) any { return c.Notifications },
-	"roles.slow":           func(c Config) any { return c.Roles.Slow },
-	"roles.smol":           func(c Config) any { return c.Roles.Smol },
-	"roles.advisor":        func(c Config) any { return c.Roles.Advisor },
-	"roles.slow_effort":    func(c Config) any { return c.Roles.SlowEffort },
-	"roles.smol_effort":    func(c Config) any { return c.Roles.SmolEffort },
-	"roles.advisor_effort": func(c Config) any { return c.Roles.AdvisorEffort },
+	"model":                  func(c Config) any { return c.Model },
+	"preset":                 func(c Config) any { return c.Preset },
+	"usage_reserve_pct":      func(c Config) any { return c.UsageReservePct },
+	"reasoning":              func(c Config) any { return string(c.Reasoning) },
+	"approval":               func(c Config) any { return string(c.Approval) },
+	"sandbox.mode":           func(c Config) any { return string(cmp.Or(c.Sandbox.Mode, SandboxWorkspaceWrite)) },
+	"sandbox.writable_roots": func(c Config) any { return nonNilStrings(c.Sandbox.WritableRoots) },
+	"sandbox.network":        func(c Config) any { return string(cmp.Or(c.Sandbox.Network, SandboxNetworkAllow)) },
+	"sandbox.on_unavailable": func(c Config) any { return string(cmp.Or(c.Sandbox.OnUnavailable, SandboxUnavailableAdaptive)) },
+	"tool_mode":              func(c Config) any { return string(c.ToolMode) },
+	"edit_style":             func(c Config) any { return c.EditStyle.Default },
+	"shell_env":              func(c Config) any { return string(c.ShellEnv) },
+	"verbosity":              func(c Config) any { return string(c.Verbosity) },
+	"theme":                  func(c Config) any { return string(c.Theme) },
+	"icons":                  func(c Config) any { return string(c.Icons) },
+	"status_hide":            func(c Config) any { return nonNilStrings(c.StatusHide) },
+	"edit_review.enabled":    func(c Config) any { return c.EditReview.Enabled },
+	"memory.enabled":         func(c Config) any { return c.Memory.Enabled },
+	"lsp.enabled":            func(c Config) any { return c.LSP.Enabled },
+	"notifications":          func(c Config) any { return c.Notifications },
+	"roles.slow":             func(c Config) any { return c.Roles.Slow },
+	"roles.smol":             func(c Config) any { return c.Roles.Smol },
+	"roles.advisor":          func(c Config) any { return c.Roles.Advisor },
+	"roles.slow_effort":      func(c Config) any { return c.Roles.SlowEffort },
+	"roles.smol_effort":      func(c Config) any { return c.Roles.SmolEffort },
+	"roles.advisor_effort":   func(c Config) any { return c.Roles.AdvisorEffort },
 }
 
 func (c Config) Setting(key string) any {

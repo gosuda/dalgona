@@ -43,6 +43,10 @@ func TestInteractiveSettingsDefaultsAndValidation(t *testing.T) {
 	requireLoadFailure(t, "verbosity = \"loud\"\n", "verbosity must be one of low, medium, high")
 	requireLoadFailure(t, "status_hide = [\"model\"]\n", "status_hide: model cannot be hidden")
 	requireLoadFailure(t, "status_hide = [\"nope\"]\n", "status_hide: unsupported item nope")
+
+	if got := cfg.Setting("sandbox.writable_roots"); !slices.Equal(got.([]string), []string{}) || got.([]string) == nil {
+		t.Fatalf("Setting(sandbox.writable_roots) = %#v, want non-nil empty slice", got)
+	}
 }
 
 func TestStatusHideAcceptsCost(t *testing.T) {
@@ -145,13 +149,17 @@ func TestWriteSettingsIsAllOrNothing(t *testing.T) {
 
 func TestInteractiveSettingsRegistryMatchesDefaultsAndOrder(t *testing.T) {
 	wantKeys := []string{
-		"approval", "sandbox", "tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
+		"approval", "sandbox.mode", "sandbox.writable_roots", "sandbox.network", "sandbox.on_unavailable",
+		"tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
 		"verbosity", "theme", "icons", "status_hide",
 		"edit_review.enabled", "memory.enabled", "lsp.enabled", "notifications",
 	}
 	gotKeys := make([]string, 0, len(config.InteractiveSettings))
 	for _, spec := range config.InteractiveSettings {
 		gotKeys = append(gotKeys, spec.Key)
+		if spec.Options == nil {
+			t.Fatalf("InteractiveSettings[%q].Options is nil, want non-nil slice", spec.Key)
+		}
 	}
 	if !slices.Equal(gotKeys, wantKeys) {
 		t.Fatalf("InteractiveSettings keys = %v, want %v", gotKeys, wantKeys)
@@ -181,8 +189,8 @@ func requireInteractiveProductAvailability(t *testing.T) {
 			t.Fatalf("setting %s unavailable for dalgona", spec.Key)
 		}
 	}
-	if !slices.Equal(dalgonaOnly, []string{"edit_review.enabled", "memory.enabled"}) || dalCount != 12 {
-		t.Fatalf("dalgonaOnly = %v, dalCount = %d, want [edit_review.enabled memory.enabled] and 12", dalgonaOnly, dalCount)
+	if !slices.Equal(dalgonaOnly, []string{"edit_review.enabled", "memory.enabled"}) || dalCount != 15 {
+		t.Fatalf("dalgonaOnly = %v, dalCount = %d, want [edit_review.enabled memory.enabled] and 15", dalgonaOnly, dalCount)
 	}
 }
 
@@ -211,7 +219,7 @@ func TestConfigWithAppliesExpandedInteractiveSettings(t *testing.T) {
 	}
 	cfg, err := base.With(
 		config.SettingEdit{Key: "approval", Value: "yolo"},
-		config.SettingEdit{Key: "sandbox", Value: "off"},
+		config.SettingEdit{Key: "sandbox.mode", Value: "off"},
 		config.SettingEdit{Key: "tool_mode", Value: "eval-only"},
 		config.SettingEdit{Key: "edit_style", Value: "magic"},
 		config.SettingEdit{Key: "shell_env", Value: "inherit"},
@@ -228,6 +236,7 @@ func TestConfigWithAppliesExpandedInteractiveSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	requireConfigValue(t, cfg.Sandbox.Mode, config.SandboxOff)
 	requireConfigValue(t, cfg.ToolMode, config.ToolModeEvalOnly)
 	requireConfigValue(t, cfg.EditStyle.Default, "magic")
 	requireConfigValue(t, cfg.EditStyle.EditStyle("openai/gpt-6"), "replace")

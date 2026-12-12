@@ -1,5 +1,11 @@
 import { themeSettings } from "./theme/theme";
-import type { JsonValue } from "./types";
+import type {
+	JsonValue,
+	SandboxMode,
+	SandboxNetwork,
+	SandboxOnUnavailable,
+	SandboxPolicy,
+} from "./types";
 import type { SettingValue } from "./validation";
 
 export interface ChoiceOption {
@@ -13,25 +19,13 @@ export type SettingGroupId =
 	| "features"
 	| "notifications";
 
-export type SettingKey =
-	| "approval"
-	| "sandbox"
-	| "tool_mode"
-	| "edit_style"
-	| "shell_env"
-	| "usage_reserve_pct"
-	| "verbosity"
-	| "theme"
-	| "icons"
-	| "statusHide"
-	| "editReview"
-	| "memory.enabled"
-	| "lsp.enabled"
-	| "notifications";
+export type SettingKey = keyof SettingsDraft;
 
 export type EnumSettingKey =
 	| "approval"
-	| "sandbox"
+	| "sandbox.mode"
+	| "sandbox.network"
+	| "sandbox.on_unavailable"
 	| "tool_mode"
 	| "edit_style"
 	| "shell_env"
@@ -47,7 +41,10 @@ export type BooleanSettingKey =
 
 export interface SettingsDraft {
 	readonly approval: string;
-	readonly sandbox: string;
+	readonly "sandbox.mode": string;
+	readonly "sandbox.writable_roots": string;
+	readonly "sandbox.network": string;
+	readonly "sandbox.on_unavailable": string;
 	readonly tool_mode: string;
 	readonly edit_style: string;
 	readonly shell_env: string;
@@ -77,6 +74,13 @@ export type SettingSpec =
 			readonly emptyLabel: string;
 			readonly options: readonly ChoiceOption[];
 			readonly validValues: readonly string[];
+	  }
+	| {
+			readonly key: "sandbox.writable_roots";
+			readonly kind: "paths";
+			readonly group: SettingGroupId;
+			readonly title: string;
+			readonly description: string;
 	  }
 	| {
 			readonly key: "usage_reserve_pct";
@@ -109,15 +113,61 @@ export interface SettingGroup {
 	readonly specs: readonly SettingSpec[];
 }
 
+export const SANDBOX_MODES: readonly SandboxMode[] = [
+	"read-only",
+	"workspace-write",
+	"off",
+];
+
+export function isSandboxMode(value: string): value is SandboxMode {
+	return (
+		value === "read-only" || value === "workspace-write" || value === "off"
+	);
+}
+
+export function sandboxPolicyForMode(mode: SandboxMode): SandboxPolicy {
+	switch (mode) {
+		case "read-only":
+			return { type: "readOnly" };
+		case "workspace-write":
+			return { type: "workspaceWrite" };
+		case "off":
+			return { type: "dangerFullAccess" };
+	}
+}
+
+export const sandboxModeOptions: readonly {
+	readonly value: SandboxMode;
+	readonly label: string;
+}[] = [
+	{ value: "read-only", label: "Read-only" },
+	{ value: "workspace-write", label: "Workspace write" },
+	{ value: "off", label: "Off" },
+];
+
+export const sandboxNetworkOptions: readonly {
+	readonly value: SandboxNetwork;
+	readonly label: string;
+}[] = [
+	{ value: "deny", label: "Deny" },
+	{ value: "allow", label: "Allow" },
+];
+
+export const sandboxOnUnavailableOptions: readonly {
+	readonly value: SandboxOnUnavailable;
+	readonly label: string;
+}[] = [
+	{ value: "adaptive", label: "Adaptive" },
+	{ value: "ask", label: "Ask" },
+	{ value: "prompt-each", label: "Prompt each" },
+	{ value: "allow", label: "Allow" },
+	{ value: "fail", label: "Fail" },
+];
+
 export const approvalOptions: readonly ChoiceOption[] = [
 	{ value: "auto", label: "Auto" },
 	{ value: "yolo", label: "Yolo" },
 	{ value: "ask", label: "Ask" },
-];
-
-export const sandboxOptions: readonly ChoiceOption[] = [
-	{ value: "workspace-write", label: "Workspace write" },
-	{ value: "off", label: "Off" },
 ];
 
 export const toolModeOptions: readonly ChoiceOption[] = [
@@ -181,14 +231,41 @@ export const settingSpecs: readonly SettingSpec[] = [
 		validValues: approvalOptions.map((option) => option.value),
 	},
 	{
-		key: "sandbox",
+		key: "sandbox.mode",
 		kind: "enum",
 		group: "execution",
-		title: "Sandbox",
+		title: "Sandbox mode",
 		description: "Filesystem and process isolation for tool runs.",
 		emptyLabel: "sandbox mode",
-		options: sandboxOptions,
-		validValues: sandboxOptions.map((option) => option.value),
+		options: sandboxModeOptions,
+		validValues: sandboxModeOptions.map((option) => option.value),
+	},
+	{
+		key: "sandbox.writable_roots",
+		kind: "paths",
+		group: "execution",
+		title: "Sandbox writable roots",
+		description: "One path per line.",
+	},
+	{
+		key: "sandbox.network",
+		kind: "enum",
+		group: "execution",
+		title: "Sandbox network",
+		description: "Network access for sandboxed commands.",
+		emptyLabel: "sandbox network policy",
+		options: sandboxNetworkOptions,
+		validValues: sandboxNetworkOptions.map((option) => option.value),
+	},
+	{
+		key: "sandbox.on_unavailable",
+		kind: "enum",
+		group: "execution",
+		title: "When sandbox is unavailable",
+		description: "How to handle commands when isolation is unavailable.",
+		emptyLabel: "sandbox fallback policy",
+		options: sandboxOnUnavailableOptions,
+		validValues: sandboxOnUnavailableOptions.map((option) => option.value),
 	},
 	{
 		key: "tool_mode",
@@ -366,7 +443,13 @@ export function draftFromSettings(
 ): SettingsDraft {
 	return {
 		approval: textSetting(values, "approval"),
-		sandbox: textSetting(values, "sandbox"),
+		"sandbox.mode": textSetting(values, "sandbox.mode"),
+		"sandbox.writable_roots": listSetting(
+			values,
+			"sandbox.writable_roots",
+		).join("\n"),
+		"sandbox.network": textSetting(values, "sandbox.network"),
+		"sandbox.on_unavailable": textSetting(values, "sandbox.on_unavailable"),
 		tool_mode: textSetting(values, "tool_mode"),
 		edit_style: textSetting(values, "edit_style"),
 		shell_env: textSetting(values, "shell_env"),
@@ -437,6 +520,17 @@ export function settingEdits(
 				const prev = parseUsageReservePct(saved.usage_reserve_pct);
 				if (next !== null && next !== prev) {
 					edits.push({ keyPath: spec.key, value: next });
+				}
+				break;
+			}
+			case "paths": {
+				if (draft[spec.key] === saved[spec.key]) break;
+				const paths = draft[spec.key]
+					.split(/\r?\n/)
+					.map((entry) => entry.trim())
+					.filter((entry) => entry !== "");
+				if (paths.join("\n") !== saved[spec.key]) {
+					edits.push({ keyPath: spec.key, value: paths });
 				}
 				break;
 			}

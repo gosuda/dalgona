@@ -14,7 +14,7 @@ func TestAdvisorAskExecFallsBackToDecider(t *testing.T) {
 	counter := &countingDecider{}
 	h := newHarness(t, withApproval(config.ApprovalAsk), func(h *harness) {
 		h.cfg.Decider = counter
-		h.cfg.Config.Sandbox = config.SandboxOff
+		h.cfg.Config.Sandbox.Mode = config.SandboxOff
 	})
 	h.model.push(calls(call{id: "c", name: "exec", args: `{"command":"echo ok"}`}), text("done"))
 	parent := h.start()
@@ -41,7 +41,7 @@ func TestAdvisorAskExecFallsBackToDecider(t *testing.T) {
 func TestAdvisorAskExecDeclinesWithoutDecider(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withApproval(config.ApprovalAsk), func(h *harness) {
-		h.cfg.Config.Sandbox = config.SandboxOff
+		h.cfg.Config.Sandbox.Mode = config.SandboxOff
 	})
 	h.model.push(calls(call{id: "c", name: "exec", args: `{"command":"echo ok"}`}), text("done"))
 	parent := h.start()

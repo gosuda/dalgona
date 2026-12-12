@@ -81,12 +81,17 @@ func TestResultLineEncodesExactShape(t *testing.T) {
 }
 
 func TestParseRejectsBadModes(t *testing.T) {
-	for _, args := range [][]string{{"--approval", "never"}, {"--sandbox", "read-only"}, {"--resume", "x", "-c"}, {"stray"}} {
+	for _, args := range [][]string{{"--approval", "never"}, {"--sandbox", "bogus"}, {"--resume", "x", "-c"}, {"stray"}} {
 		var stderr bytes.Buffer
 		env := CLIEnv{Product: "dal", Stderr: &stderr}
 		if code := RunCLI(t.Context(), env, args); code != 2 {
 			t.Fatalf("%v: exit %d, stderr %s", args, code, stderr.String())
 		}
+	}
+	var stderr bytes.Buffer
+	f, err := (CLIEnv{Product: "dal", Stderr: &stderr}).parse([]string{"--sandbox", "read-only"})
+	if err != nil || f.sandbox != "read-only" {
+		t.Fatalf("parse --sandbox read-only: f=%+v err=%v stderr=%s", f, err, stderr.String())
 	}
 }
 

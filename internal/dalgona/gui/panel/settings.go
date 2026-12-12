@@ -22,30 +22,34 @@ import (
 )
 
 const (
-	keyApproval        = "approval"
-	keySandbox         = "sandbox"
-	keyToolMode        = "tool_mode"
-	keyEditStyle       = "edit_style"
-	keyShellEnv        = "shell_env"
-	keyUsageReservePct = "usage_reserve_pct"
-	keyVerbosity       = "verbosity"
-	keyTheme           = "theme"
-	keyIcons           = "icons"
-	keyStatusHide      = "statusHide"
-	keyEditReview      = "editReview"
-	keyMemoryEnabled   = "memory.enabled"
-	keyLSPEnabled      = "lsp.enabled"
-	keyNotifications   = "notifications"
-	hiddenModel        = "model"
-	reserveStep        = 5
-	reserveMin         = 0
-	reserveMax         = 100
+	keyApproval           = "approval"
+	keySandboxMode        = "sandbox.mode"
+	keySandboxRoots       = "sandbox.writable_roots"
+	keySandboxNetwork     = "sandbox.network"
+	keySandboxUnavailable = "sandbox.on_unavailable"
+	keyToolMode           = "tool_mode"
+	keyEditStyle          = "edit_style"
+	keyShellEnv           = "shell_env"
+	keyUsageReservePct    = "usage_reserve_pct"
+	keyVerbosity          = "verbosity"
+	keyTheme              = "theme"
+	keyIcons              = "icons"
+	keyStatusHide         = "statusHide"
+	keyEditReview         = "editReview"
+	keyMemoryEnabled      = "memory.enabled"
+	keyLSPEnabled         = "lsp.enabled"
+	keyNotifications      = "notifications"
+	hiddenModel           = "model"
+	reserveStep           = 5
+	reserveMin            = 0
+	reserveMax            = 100
 )
 
 type settingKind uint8
 
 const (
 	kindEnum settingKind = iota
+	kindRoots
 	kindPercent
 	kindStatusHide
 	kindBool
@@ -60,7 +64,9 @@ type settingSpec struct {
 
 var settingWords = map[string]string{
 	"ask": "Ask", "auto": "Auto", "yolo": "Yolo",
-	"workspace-write": "Workspace write", "off": "Off",
+	"read-only": "Read-only", "workspace-write": "Workspace write", "off": "Off",
+	"allow": "Allow", "deny": "Deny",
+	"adaptive": "Adaptive", "prompt-each": "Prompt each", "fail": "Fail",
 	"normal": "Normal", "eval-first": "Eval first", "eval-only": "Eval only",
 	"anchor": "Anchor", "magic": "Magic", "hashline": "Hashline",
 	"snapshot": "Snapshot", "inherit": "Inherit",
@@ -72,20 +78,23 @@ var settingWords = map[string]string{
 }
 
 var settingSpecs = map[string]settingSpec{
-	keyApproval:        {kind: kindEnum, legend: "Approval", problem: "Choose a policy for approvals."},
-	keySandbox:         {kind: kindEnum, legend: "Sandbox", problem: "Choose a sandbox mode."},
-	keyToolMode:        {kind: kindEnum, legend: "Tool mode", problem: "Choose a tool mode."},
-	keyEditStyle:       {kind: kindEnum, legend: "Edit style", problem: "Choose an edit style."},
-	keyShellEnv:        {kind: kindEnum, legend: "Shell environment", problem: "Choose a shell environment mode."},
-	keyUsageReservePct: {kind: kindPercent, legend: "Usage reserve (%)", description: "Percentage of quota reserved before fallback (0 to 100).", problem: "Usage reserve must be an integer between 0 and 100."},
-	keyVerbosity:       {kind: kindEnum, legend: "Verbosity", problem: "Choose a level of detail."},
-	keyTheme:           {kind: kindEnum, legend: "Theme", problem: "Choose a theme."},
-	keyIcons:           {kind: kindEnum, legend: "Icons", problem: "Choose an icon style."},
-	keyStatusHide:      {kind: kindStatusHide, legend: "Hidden status items"},
-	keyEditReview:      {kind: kindBool, legend: "Review edits", description: "Sends each edit's masked diff to the decider model."},
-	keyMemoryEnabled:   {kind: kindBool, legend: "Memory", description: "Remembers facts and preferences across threads."},
-	keyLSPEnabled:      {kind: kindBool, legend: "LSP diagnostics", description: "Collects language server diagnostics for edited files."},
-	keyNotifications:   {kind: kindBool, legend: "Notifications", description: "Sends desktop notifications when a turn finishes or needs attention."},
+	keyApproval:           {kind: kindEnum, legend: "Approval", problem: "Choose a policy for approvals."},
+	keySandboxMode:        {kind: kindEnum, legend: "Sandbox mode", problem: "Choose a sandbox mode."},
+	keySandboxRoots:       {kind: kindRoots, legend: "Additional writable roots"},
+	keySandboxNetwork:     {kind: kindEnum, legend: "Sandbox network", problem: "Choose a sandbox network policy."},
+	keySandboxUnavailable: {kind: kindEnum, legend: "When sandbox is unavailable", problem: "Choose how to handle an unavailable sandbox."},
+	keyToolMode:           {kind: kindEnum, legend: "Tool mode", problem: "Choose a tool mode."},
+	keyEditStyle:          {kind: kindEnum, legend: "Edit style", problem: "Choose an edit style."},
+	keyShellEnv:           {kind: kindEnum, legend: "Shell environment", problem: "Choose a shell environment mode."},
+	keyUsageReservePct:    {kind: kindPercent, legend: "Usage reserve (%)", description: "Percentage of quota reserved before fallback (0 to 100).", problem: "Usage reserve must be an integer between 0 and 100."},
+	keyVerbosity:          {kind: kindEnum, legend: "Verbosity", problem: "Choose a level of detail."},
+	keyTheme:              {kind: kindEnum, legend: "Theme", problem: "Choose a theme."},
+	keyIcons:              {kind: kindEnum, legend: "Icons", problem: "Choose an icon style."},
+	keyStatusHide:         {kind: kindStatusHide, legend: "Hidden status items"},
+	keyEditReview:         {kind: kindBool, legend: "Review edits", description: "Sends each edit's masked diff to the decider model."},
+	keyMemoryEnabled:      {kind: kindBool, legend: "Memory", description: "Remembers facts and preferences across threads."},
+	keyLSPEnabled:         {kind: kindBool, legend: "LSP diagnostics", description: "Collects language server diagnostics for edited files."},
+	keyNotifications:      {kind: kindBool, legend: "Notifications", description: "Sends desktop notifications when a turn finishes or needs attention."},
 }
 
 type wireSetting struct {
@@ -99,10 +108,11 @@ type settingsReply struct {
 }
 
 type settingsDraft struct {
-	enums      map[string]string
-	reservePct int
-	statusHide []string
-	bools      map[string]bool
+	enums         map[string]string
+	writableRoots []string
+	reservePct    int
+	statusHide    []string
+	bools         map[string]bool
 }
 
 type settingsPanel struct {
@@ -118,6 +128,7 @@ type settingsPanel struct {
 	saved         settingsDraft
 	draft         settingsDraft
 	enumChoices   map[string][]Choice
+	roots         field
 	reserveField  field
 	reserveDec    Button
 	reserveInc    Button
@@ -142,7 +153,7 @@ func (p *settingsPanel) release(out *[]state.Intent) {
 }
 
 func (p *settingsPanel) textInputFocused(gtx layout.Context) bool {
-	return p.reserveField.focused(gtx)
+	return p.roots.focused(gtx) || p.reserveField.focused(gtx)
 }
 
 func wordFor(value string) string {
@@ -192,6 +203,8 @@ func parseSetting(s wireSetting, kind settingKind, draft *settingsDraft, options
 		_ = json.Unmarshal(s.Value, &text)
 		draft.enums[s.Key] = text
 		options[s.Key] = stringOptions(s.Options)
+	case kindRoots:
+		_ = json.Unmarshal(s.Value, &draft.writableRoots)
 	case kindPercent:
 		var pct int
 		if json.Unmarshal(s.Value, &pct) == nil && pct >= reserveMin && pct <= reserveMax {
@@ -224,10 +237,11 @@ func stringOptions(raw []jsontext.Value) []string {
 
 func (d settingsDraft) clone() settingsDraft {
 	return settingsDraft{
-		enums:      maps.Clone(d.enums),
-		reservePct: d.reservePct,
-		statusHide: slices.Clone(d.statusHide),
-		bools:      maps.Clone(d.bools),
+		enums:         maps.Clone(d.enums),
+		writableRoots: slices.Clone(d.writableRoots),
+		reservePct:    d.reservePct,
+		statusHide:    slices.Clone(d.statusHide),
+		bools:         maps.Clone(d.bools),
 	}
 }
 
@@ -244,6 +258,12 @@ func (p *settingsPanel) settleRead(s *scene) {
 	parsed := parseSettings(reply)
 	p.saved, p.options, p.order = parsed.draft, parsed.options, parsed.order
 	p.draft, p.loaded = p.saved.clone(), true
+	if slices.Contains(p.order, keySandboxRoots) {
+		p.roots = newField(settingSpecs[keySandboxRoots].legend, linePolicy)
+		if e := p.roots.ensure(); e != nil && len(p.draft.writableRoots) > 0 {
+			_ = e.SetDraft(textinput.Draft{Text: strings.Join(p.draft.writableRoots, ", ")})
+		}
+	}
 	if e := p.reserveField.ensure(); e != nil {
 		_ = e.SetDraft(textinput.Draft{Text: parsed.reserveText})
 	}
@@ -252,10 +272,7 @@ func (p *settingsPanel) settleRead(s *scene) {
 
 func (p *settingsPanel) problem() string {
 	for _, key := range p.order {
-		spec, ok := settingSpecs[key]
-		if !ok {
-			continue
-		}
+		spec := settingSpecs[key]
 		switch spec.kind {
 		case kindEnum:
 			if !slices.Contains(p.options[key], p.draft.enums[key]) {
@@ -266,7 +283,7 @@ func (p *settingsPanel) problem() string {
 				p.reserveField.fault = spec.problem
 				return spec.problem
 			}
-		case kindStatusHide, kindBool:
+		case kindRoots, kindStatusHide, kindBool:
 		}
 	}
 	return ""
@@ -276,38 +293,53 @@ func sameItems(a, b []string) bool {
 	return slices.Equal(slices.Sorted(slices.Values(a)), slices.Sorted(slices.Values(b)))
 }
 
+func splitRoots(raw string) []string {
+	var out []string
+	for part := range strings.SplitSeq(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
+}
+
 func (p *settingsPanel) edits() []settingEdit {
 	var out []settingEdit
 	for _, key := range p.order {
-		spec, ok := settingSpecs[key]
-		if !ok {
-			continue
-		}
-		if edit, changed := p.editFor(key, spec.kind); changed {
+		if edit, changed := p.editFor(key, settingSpecs[key].kind); changed {
 			out = append(out, edit)
 		}
 	}
 	return out
 }
 
+func scalarEdit[T comparable](key string, saved, draft T) (settingEdit, bool) {
+	if draft == saved {
+		return settingEdit{}, false
+	}
+	return replaceEdit(key, draft), true
+}
+
 func (p *settingsPanel) editFor(key string, kind settingKind) (settingEdit, bool) {
 	switch kind {
 	case kindEnum:
-		if p.draft.enums[key] != p.saved.enums[key] {
-			return replaceEdit(key, p.draft.enums[key]), true
+		return scalarEdit(key, p.saved.enums[key], p.draft.enums[key])
+	case kindRoots:
+		if !slices.Equal(p.draft.writableRoots, p.saved.writableRoots) {
+			roots := slices.Clone(p.draft.writableRoots)
+			if roots == nil {
+				roots = []string{}
+			}
+			return replaceEdit(key, roots), true
 		}
 	case kindPercent:
-		if p.draft.reservePct != p.saved.reservePct {
-			return replaceEdit(key, p.draft.reservePct), true
-		}
+		return scalarEdit(key, p.saved.reservePct, p.draft.reservePct)
 	case kindStatusHide:
 		if !sameItems(p.draft.statusHide, p.saved.statusHide) {
 			return replaceEdit(key, slices.Clone(p.draft.statusHide)), true
 		}
 	case kindBool:
-		if p.draft.bools[key] != p.saved.bools[key] {
-			return replaceEdit(key, p.draft.bools[key]), true
-		}
+		return scalarEdit(key, p.saved.bools[key], p.draft.bools[key])
 	}
 	return settingEdit{}, false
 }
@@ -326,15 +358,33 @@ func (p *settingsPanel) save(s *scene) {
 	p.op.start(s, request{endpoint: p.endpoint, method: "config/batchWrite", params: batchWrite{Edits: edits}})
 }
 
+func (p *settingsPanel) chooseEnum(gtx layout.Context, key string) {
+	choices := p.enumChoices[key]
+	for i, value := range p.options[key] {
+		if i < len(choices) && choices[i].Clicked(gtx) {
+			p.draft.enums[key], p.op.err = value, ""
+		}
+	}
+}
+
+func (p *settingsPanel) chooseStatusHide(gtx layout.Context) {
+	items := p.options[keyStatusHide]
+	for i := range min(len(p.hide), len(items)) {
+		if p.hide[i].Clicked(gtx) {
+			p.draft.statusHide, p.op.err = toggled(p.draft.statusHide, items[i]), ""
+		}
+	}
+}
+
 func (p *settingsPanel) choose(gtx layout.Context, s *scene) {
 	for _, key := range p.order {
-		spec, ok := settingSpecs[key]
-		if !ok {
-			continue
-		}
-		switch spec.kind {
+		switch settingSpecs[key].kind {
 		case kindEnum:
 			p.chooseEnum(gtx, key)
+		case kindRoots:
+			if ev := p.roots.update(gtx, s.frame); ev.changed {
+				p.draft.writableRoots, p.op.err = splitRoots(p.roots.text()), ""
+			}
 		case kindPercent:
 			p.chooseReserve(gtx, s)
 		case kindStatusHide:
@@ -344,15 +394,6 @@ func (p *settingsPanel) choose(gtx layout.Context, s *scene) {
 		}
 	}
 	p.follow(gtx, s)
-}
-
-func (p *settingsPanel) chooseEnum(gtx layout.Context, key string) {
-	choices := p.enumChoices[key]
-	for i, value := range p.options[key] {
-		if i < len(choices) && choices[i].Clicked(gtx) {
-			p.draft.enums[key], p.op.err = value, ""
-		}
-	}
 }
 
 func (p *settingsPanel) chooseReserve(gtx layout.Context, s *scene) {
@@ -382,15 +423,6 @@ func (p *settingsPanel) stepReserve(delta int) {
 	p.op.err = ""
 	if e := p.reserveField.ensure(); e != nil {
 		_ = e.SetDraft(textinput.Draft{Text: strconv.Itoa(next)})
-	}
-}
-
-func (p *settingsPanel) chooseStatusHide(gtx layout.Context) {
-	items := p.options[keyStatusHide]
-	for i := range min(len(p.hide), len(items)) {
-		if p.hide[i].Clicked(gtx) {
-			p.draft.statusHide, p.op.err = toggled(p.draft.statusHide, items[i]), ""
-		}
 	}
 }
 
@@ -490,36 +522,38 @@ func (p *settingsPanel) body(s *scene) []layout.Widget {
 	}
 	var out []layout.Widget
 	featuresLegend := false
+	policyNoted := false
 	for _, key := range p.order {
-		spec, ok := settingSpecs[key]
-		if !ok {
-			continue
-		}
+		spec := settingSpecs[key]
 		if spec.kind == kindBool && !featuresLegend {
 			out = append(out, s.legend("Features"))
 			featuresLegend = true
 		}
 		out = append(out, p.settingRows(s, key, spec)...)
+		if !policyNoted && p.threadPolicyChanged(key) {
+			out = append(out, s.note("Open threads keep their existing approval and sandbox."))
+			policyNoted = true
+		}
 	}
 	return out
 }
 
-func (p *settingsPanel) showThreadPolicyNote(key string) bool {
-	approvalChanged := p.draft.enums[keyApproval] != p.saved.enums[keyApproval]
-	if key == keyApproval {
-		return approvalChanged
+func (p *settingsPanel) threadPolicyChanged(key string) bool {
+	switch key {
+	case keyApproval, keySandboxMode, keySandboxNetwork, keySandboxUnavailable:
+		return p.draft.enums[key] != p.saved.enums[key]
+	case keySandboxRoots:
+		return !slices.Equal(p.draft.writableRoots, p.saved.writableRoots)
 	}
-	return key == keySandbox && !approvalChanged && p.draft.enums[keySandbox] != p.saved.enums[keySandbox]
+	return false
 }
 
 func (p *settingsPanel) settingRows(s *scene, key string, spec settingSpec) []layout.Widget {
 	switch spec.kind {
 	case kindEnum:
-		out := p.enumRows(s, key, spec.legend)
-		if p.showThreadPolicyNote(key) {
-			out = append(out, s.note("Open threads keep their existing approval and sandbox."))
-		}
-		return out
+		return p.enumRows(s, key, spec.legend)
+	case kindRoots:
+		return []layout.Widget{func(gtx layout.Context) layout.Dimensions { return p.roots.layout(gtx, s) }}
 	case kindPercent:
 		return p.reserveRows(s, spec)
 	case kindStatusHide:

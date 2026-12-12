@@ -207,7 +207,7 @@ func newRig(t *testing.T, approval config.Approval) *rig {
 	r.cfg = agent.HostConfig{
 		Journal: store, Auth: credentials, ProviderIDs: []string{"openai"},
 		Config: config.Config{
-			Home: r.home, Cwd: r.cwd, Model: "openai/gpt-test", Approval: approval, Sandbox: config.SandboxOff,
+			Home: r.home, Cwd: r.cwd, Model: "openai/gpt-test", Approval: approval, Sandbox: config.SandboxConfig{Mode: config.SandboxOff},
 			Product: config.ProductDal, Reasoning: config.ReasoningDefault,
 		},
 		Providers:        r.providers,
@@ -595,7 +595,7 @@ func (c *wireClient) checkResponse(method string, m message) {
 }
 
 func effectiveWorkspaceWriteType() string {
-	if runner.UnavailableCause() == "" {
+	if runner.HostCapabilities().Available {
 		return "workspaceWrite"
 	}
 	return "dangerFullAccess"

@@ -145,6 +145,16 @@ func requireEnvironmentDefaults(t *testing.T, mode SandboxMode) {
 		"GIT_EDITOR": ":", "GIT_SEQUENCE_EDITOR": ":", "GIT_MERGE_AUTOEDIT": "no",
 		"GIT_PAGER": "cat", "EDITOR": ":", "npm_config_yes": "true", "PIP_NO_INPUT": "1",
 	}
+	if mode == SandboxWorkspaceWrite {
+		compiled, err := CompilePolicy(PolicyInput{Mode: mode, Cwd: dir, ExtraRoots: []string{dir}, Env: env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range compiled.EnvOverrides {
+			key, val, _ := strings.Cut(item, "=")
+			want[key] = val
+		}
+	}
 	if !maps.Equal(got, want) {
 		t.Fatalf("command environment = %v, want %v", got, want)
 	}
@@ -626,6 +636,8 @@ func setupSymlinkEscape(t *testing.T) symlinkFixture {
 	if err := os.Symlink(outside, link); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("TMPDIR", tmproot)
+	t.Setenv("XDG_CACHE_HOME", cache)
 	env := setEnvironment(os.Environ(), "HOME", home)
 	env = setEnvironment(env, "TMPDIR", tmproot)
 	env = setEnvironment(env, "XDG_CACHE_HOME", cache)

@@ -255,3 +255,46 @@ func TestSubscriptionLimitRefusesANewViewAndLeavesOpenViewsAlone(t *testing.T) {
 		expectSwappedIn(t, p, t1, t2, t3)
 	})
 }
+
+func TestSetThreadSandboxSendsTurnStartPolicyWithoutWritingSettings(t *testing.T) {
+	withOwner(t, func(t *testing.T, p *fakePort) {
+		p.handle(methodTurnStart, turnStarted)
+		p.owner.Submit(OpenView{Window: "w1", Thread: localThread})
+		settled(p)
+
+		cases := []struct {
+			mode     string
+			wantType string
+		}{
+			{"read-only", "readOnly"},
+			{"workspace-write", "workspaceWrite"},
+			{"off", "dangerFullAccess"},
+		}
+		for i, tc := range cases {
+			assertThreadSandboxSwitch(t, p, uint64(i+1), tc.mode, tc.wantType)
+		}
+		if writes := p.calls("config/batchWrite"); len(writes) != 0 {
+			t.Fatalf("thread-scoped sandbox switch must not write settings: %+v", writes)
+		}
+	})
+}
+
+func assertThreadSandboxSwitch(t *testing.T, p *fakePort, rev uint64, mode, wantType string) {
+	t.Helper()
+	p.owner.Submit(SetThreadSandbox{Thread: localThread, Mode: mode})
+	v := settled(p)
+	tv, ok := v.Thread(localThread)
+	if !ok || tv.Sandbox != mode {
+		t.Fatalf("after SetThreadSandbox(%q): sandbox=%q (ok=%v)", mode, tv.Sandbox, ok)
+	}
+	p.owner.Submit(Send{Key: localDraft, Draft: Draft{Text: mode, Revision: rev}})
+	settled(p)
+	turns := p.calls(methodTurnStart)
+	if uint64(len(turns)) != rev {
+		t.Fatalf("turn/start calls = %d, want %d", len(turns), rev)
+	}
+	params := turns[len(turns)-1].params.(rpc.TurnStartParams)
+	if params.SandboxPolicy == nil || params.SandboxPolicy.Type != wantType {
+		t.Fatalf("mode %q sent sandboxPolicy = %+v, want %q", mode, params.SandboxPolicy, wantType)
+	}
+}

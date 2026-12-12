@@ -46,13 +46,13 @@ func (h *Host) Exec(ctx context.Context, id string, spec ExecSpec) (ExecResult, 
 	if err != nil {
 		return ExecResult{}, fmt.Errorf("agent: exec runner: %w", err)
 	}
-	mode := execSandboxMode(spec.Sandbox)
-	if h.cfg.SandboxCause() != "" {
-		mode = runner.SandboxOff
+	compiled, err := h.compileHostSandbox(spec.Sandbox, spec.Dir, nil)
+	if err != nil {
+		return ExecResult{}, fmt.Errorf("agent: exec start: %w", err)
 	}
 	process := runner.ProcessSpec{
 		ID: id, Argv: spec.Argv, Dir: spec.Dir, Env: execEnvironment(h.cfg.ShellEnv.Resolve(ctx, os.Environ()), spec.Env), EnvResolved: true,
-		Sandbox: deniedSocketSandbox(mode, append([]string{spec.Dir}, h.roots...), h.Config().Home),
+		Sandbox: compiled.Sandbox(),
 	}
 	if err := run.Start(ctx, process); err != nil {
 		return ExecResult{}, fmt.Errorf("agent: exec start: %w", err)
@@ -74,8 +74,13 @@ func (h *Host) execRunner() (*runner.Local, error) {
 }
 
 func execSandboxMode(mode config.SandboxMode) runner.SandboxMode {
-	if mode == config.SandboxOff {
+	switch mode {
+	case config.SandboxOff:
 		return runner.SandboxOff
+	case config.SandboxReadOnly:
+		return runner.SandboxReadOnly
+	case config.SandboxWorkspaceWrite:
+		return runner.SandboxWorkspaceWrite
 	}
 	return runner.SandboxWorkspaceWrite
 }

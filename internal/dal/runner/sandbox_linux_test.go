@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	landsyscall "github.com/landlock-lsm/go-landlock/landlock/syscall"
 )
 
 func TestLocal_linuxSandbox(t *testing.T) {
@@ -24,6 +26,8 @@ func TestLocal_linuxSandbox(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	t.Setenv("TMPDIR", temp)
+	t.Setenv("XDG_CACHE_HOME", cache)
 	env := setEnvironment(os.Environ(), "HOME", home)
 	env = setEnvironment(env, "TMPDIR", temp)
 	env = setEnvironment(env, "XDG_CACHE_HOME", cache)
@@ -43,5 +47,64 @@ func TestLocal_linuxSandbox(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(home, "outside-runner")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("outside write exists or stat failed unexpectedly: %v", err)
+	}
+}
+
+func TestLandlock_configABIMatrix(t *testing.T) {
+	if _, err := buildLandlockConfig(3, NetworkDeny); err == nil {
+		t.Fatal("ABI v3 accepted NetworkDeny")
+	}
+	cfg4, err := buildLandlockConfig(4, NetworkDeny)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg4.HandledAccessNet == 0 || cfg4.Scoped != 0 {
+		t.Fatalf("ABI v4 config = %+v", cfg4)
+	}
+	cfg6, err := buildLandlockConfig(6, NetworkAllow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg6.Scoped == 0 || cfg6.HandledAccessNet != 0 {
+		t.Fatalf("ABI v6 config = %+v", cfg6)
+	}
+	requireLandlockV10Config(t)
+}
+
+func requireLandlockV10Config(t *testing.T) {
+	t.Helper()
+	cfg10, err := buildLandlockConfig(10, NetworkDeny)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg10.HandledAccessNet&landsyscall.AccessNetConnectSendUDP == 0 {
+		t.Fatalf("ABI v10 config missing UDP deny: %+v", cfg10)
+	}
+	if cfg10.HandledAccessFS&landsyscall.AccessFSResolveUnix != 0 {
+		t.Fatalf("ABI v10 config must not enable blanket AccessFSResolveUnix: %+v", cfg10)
+	}
+}
+
+func TestLandlock_canonicalRootGuards(t *testing.T) {
+	if err := validateCanonicalRoots([]string{"relative/path"}); err == nil {
+		t.Fatal("validateCanonicalRoots accepted relative path")
+	}
+	if err := validateCanonicalRoots([]string{"/tmp/a/../b"}); err == nil {
+		t.Fatal("validateCanonicalRoots accepted unclean path")
+	}
+}
+
+func TestConfinedShimPIDRegistry(t *testing.T) {
+	const fakePID = 987654321
+	if IsConfinedShimPID(fakePID) {
+		t.Fatal("fake PID registered before RegisterConfinedShimPID")
+	}
+	RegisterConfinedShimPID(fakePID)
+	if !IsConfinedShimPID(fakePID) {
+		t.Fatal("fake PID missing after RegisterConfinedShimPID")
+	}
+	UnregisterConfinedShimPID(fakePID)
+	if IsConfinedShimPID(fakePID) {
+		t.Fatal("fake PID still present after UnregisterConfinedShimPID")
 	}
 }

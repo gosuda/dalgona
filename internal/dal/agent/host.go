@@ -27,7 +27,6 @@ type Host struct {
 	log      *slog.Logger
 	clock    func() time.Time
 	keywords []keywords.Keyword
-	roots    []string
 
 	hostStateMu sync.Mutex
 	closed      bool
@@ -58,19 +57,25 @@ type Host struct {
 	spend    *SpendCache
 }
 
-func sandboxCauseOf(cause func() string) func() string {
-	if cause == nil {
-		return runner.UnavailableCause
+func (h *Host) SandboxCapabilities() runner.Capabilities {
+	return h.cfg.SandboxCapabilities()
+}
+
+func (cfg *HostConfig) prepare() error {
+	if cfg.Journal == nil || cfg.Providers == nil || cfg.Tools == nil || cfg.Runner == nil {
+		return errors.New("agent: host needs a journal, providers, a tool set, and a runner factory")
 	}
-	return cause
+	cfg.Product = cmp.Or(cfg.Product, cfg.Config.Product, config.ProductDalgona)
+	if cfg.SandboxCapabilities == nil {
+		cfg.SandboxCapabilities = runner.HostCapabilities
+	}
+	return nil
 }
 
 func NewHost(cfg HostConfig) (*Host, error) {
-	if cfg.Journal == nil || cfg.Providers == nil || cfg.Tools == nil || cfg.Runner == nil {
-		return nil, errors.New("agent: host needs a journal, providers, a tool set, and a runner factory")
+	if err := cfg.prepare(); err != nil {
+		return nil, err
 	}
-	cfg.Product = cmp.Or(cfg.Product, cfg.Config.Product, config.ProductDalgona)
-	cfg.SandboxCause = sandboxCauseOf(cfg.SandboxCause)
 	h := &Host{
 		cfg: cfg, live: cfg.Config, journal: cfg.Journal, log: cmp.Or(cfg.Logger, slog.Default()), clock: cfg.Clock,
 		closing: make(chan struct{}), closedDone: make(chan struct{}),
@@ -92,7 +97,6 @@ func NewHost(cfg HostConfig) (*Host, error) {
 		return nil, err
 	}
 	h.keywords = keywords.Merge(keywords.Builtins(string(cfg.Product)), table)
-	h.roots = writableRoots(cfg.Config)
 	if err := h.scanSessions(); err != nil {
 		return nil, err
 	}
@@ -116,23 +120,6 @@ func customKeywords(cfg config.Config) ([]keywords.Keyword, error) {
 	}
 	slices.SortFunc(table, func(a, b keywords.Keyword) int { return cmp.Compare(a.Word, b.Word) })
 	return table, nil
-}
-
-func writableRoots(cfg config.Config) []string {
-	roots := []string{os.TempDir()}
-	if cache, err := os.UserCacheDir(); err == nil {
-		roots = append(roots, cache)
-	}
-	roots = append(roots, cfg.SandboxWritableRoots...)
-	resolved := make([]string, 0, len(roots))
-	for _, root := range roots {
-		if root == "" {
-			continue
-		}
-		root = resolveExisting(root)
-		resolved = append(resolved, filepath.Clean(root))
-	}
-	return resolved
 }
 
 func (h *Host) scanSessions() error {
@@ -296,6 +283,10 @@ func (h *Host) Start(ctx context.Context, spec ThreadSpec) (*Thread, error) {
 }
 
 func (h *Host) startSession(ctx context.Context, spec ThreadSpec, id string) (*Thread, error) {
+	return h.startSessionWith(ctx, spec, id)
+}
+
+func (h *Host) startSessionWith(ctx context.Context, spec ThreadSpec, id string, extra ...event.Event) (*Thread, error) {
 	if !h.beginOpen() {
 		return nil, hostClosedError()
 	}
@@ -317,7 +308,10 @@ func (h *Host) startSession(ctx context.Context, spec ThreadSpec, id string) (*T
 	if cmd := cmp.Or(spec.GateCommand, h.cfg.GateCommand); !created.ReadOnly && cmd != "" {
 		thread.SetGateCommand(cmd)
 	}
-	if _, err = thread.appendEvents(openCtx, created); err != nil {
+	batch := make([]event.Event, 0, 1+len(extra))
+	batch = append(batch, created)
+	batch = append(batch, extra...)
+	if _, err = thread.appendEvents(openCtx, batch...); err != nil {
 		return nil, errors.Join(cancellationCause(openCtx, err), thread.Close())
 	}
 	return thread, nil
@@ -337,7 +331,7 @@ func (h *Host) sessionCreated(spec ThreadSpec, id string) (event.SessionCreated,
 		Cwd:                 cmp.Or(spec.Cwd, cfg.Cwd),
 		Model:               cmp.Or(spec.Model, cfg.Model),
 		Approval:            string(cmp.Or(spec.Approval, cfg.Approval, config.ApprovalAuto)),
-		Sandbox:             string(cmp.Or(spec.Sandbox, cfg.Sandbox, config.SandboxWorkspaceWrite)),
+		Sandbox:             string(cmp.Or(spec.Sandbox, cfg.Sandbox.Mode, config.SandboxWorkspaceWrite)),
 		Effort:              string(spec.Effort),
 		Runner:              cmp.Or(spec.Runner, cfg.Runner, "local"),
 		ReadOnly:            spec.ReadOnly,

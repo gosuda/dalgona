@@ -21,6 +21,9 @@ func encodeInitialize() (jsontext.Value, error) {
 	if err := writeEnvironment(enc); err != nil {
 		return nil, err
 	}
+	if err := writeCapabilities(enc, HostCapabilities()); err != nil {
+		return nil, err
+	}
 	if err := enc.WriteToken(jsontext.EndObject); err != nil {
 		return nil, err
 	}
@@ -286,13 +289,23 @@ func writeSandbox(enc *jsontext.Encoder, sandbox Sandbox) error {
 	if err := writeString(enc, "mode", string(sandbox.Mode)); err != nil {
 		return err
 	}
+	if sandbox.Network != "" {
+		if err := writeString(enc, "network", string(sandbox.Network)); err != nil {
+			return err
+		}
+	}
+	if sandbox.Profile != "" {
+		if err := writeString(enc, "profile", string(sandbox.Profile)); err != nil {
+			return err
+		}
+	}
 	if err := writeStringArray(enc, "writableRoots", sandbox.WritableRoots); err != nil {
 		return err
 	}
 	return enc.WriteToken(jsontext.EndObject)
 }
 
-func writeStringArray(enc *jsontext.Encoder, key string, values []string) error {
+func writeStringArray[T ~string](enc *jsontext.Encoder, key string, values []T) error {
 	if err := enc.WriteToken(jsontext.String(key)); err != nil {
 		return err
 	}
@@ -300,7 +313,7 @@ func writeStringArray(enc *jsontext.Encoder, key string, values []string) error 
 		return err
 	}
 	for _, value := range values {
-		if err := enc.WriteToken(jsontext.String(value)); err != nil {
+		if err := enc.WriteToken(jsontext.String(string(value))); err != nil {
 			return err
 		}
 	}
@@ -741,9 +754,22 @@ func decodeSandbox(raw jsontext.Value) (Sandbox, error) {
 	if err != nil {
 		return Sandbox{}, err
 	}
+	network, err := optionalString(fields, "network")
+	if err != nil {
+		return Sandbox{}, err
+	}
+	profile, err := optionalString(fields, "profile")
+	if err != nil {
+		return Sandbox{}, err
+	}
 	roots, err := optionalStrings(fields, "writableRoots")
 	if err != nil {
 		return Sandbox{}, err
 	}
-	return Sandbox{Mode: SandboxMode(mode), WritableRoots: roots}, nil
+	return Sandbox{
+		Mode:          SandboxMode(mode),
+		Network:       NetworkMode(network),
+		Profile:       SandboxProfile(profile),
+		WritableRoots: roots,
+	}, nil
 }

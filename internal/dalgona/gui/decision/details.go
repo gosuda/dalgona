@@ -42,6 +42,8 @@ func (d *Dock) kindItems(ps paints, f frame) []layout.Widget {
 		return d.permissionItems(ps, f)
 	case kindSandbox:
 		return d.sandboxItems(ps, f)
+	case kindRootGrant:
+		return d.rootGrantItems(ps, f)
 	case kindQuestion:
 	}
 	return d.questionItems(ps, f)
@@ -116,12 +118,28 @@ func (d *Dock) permissionItems(ps paints, f frame) []layout.Widget {
 
 func (d *Dock) sandboxItems(ps paints, f frame) []layout.Widget {
 	q := f.card.details.questions.Questions[0]
+	accept, _ := optionByID(q, optionAccept)
+	dangerous, _ := optionByID(q, optionDangerousAccept)
 	return compact(
 		d.reason(ps, textinput.DisplayLine(q.Question)),
-		d.consequence(ps, q.Options[0].Label, textinput.DisplayLine(q.Options[0].Description), sandboxAcceptNote),
-		d.consequence(ps, q.Options[1].Label, textinput.DisplayLine(q.Options[1].Description), sandboxDangerousNote),
+		d.consequence(ps, accept.Label, textinput.DisplayLine(accept.Description), sandboxAcceptNote),
+		d.consequence(ps, dangerous.Label, textinput.DisplayLine(dangerous.Description), sandboxDangerousNote),
 		d.childItem(ps, f),
 		d.note(ps, sandboxHoldNote),
+	)
+}
+
+func (d *Dock) rootGrantItems(ps paints, f frame) []layout.Widget {
+	q := f.card.details.questions.Questions[0]
+	once, _ := optionByID(q, optionGrantOnce)
+	thread, _ := optionByID(q, optionGrantThread)
+	deny, _ := optionByID(q, optionDeny)
+	return compact(
+		d.reason(ps, textinput.DisplayLine(q.Question)),
+		d.consequence(ps, once.Label, textinput.DisplayLine(once.Description), "Allows this command to write outside the workspace once."),
+		d.consequence(ps, thread.Label, textinput.DisplayLine(thread.Description), "Adds the directory to this thread's writable roots."),
+		d.consequence(ps, deny.Label, textinput.DisplayLine(deny.Description), "Denies the write request without changing sandbox roots."),
+		d.childItem(ps, f),
 	)
 }
 

@@ -264,7 +264,7 @@ func newHarness(t *testing.T, configure ...func(*harness)) *harness {
 		Journal: store,
 		Config: config.Config{
 			Home: h.home, Cwd: h.cwd, Model: "openai/gpt-test", Approval: config.ApprovalAuto,
-			Sandbox: config.SandboxOff, Product: config.ProductDalgona, Reasoning: config.ReasoningDefault,
+			Sandbox: config.SandboxConfig{Mode: config.SandboxOff}, Product: config.ProductDalgona, Reasoning: config.ReasoningDefault,
 			Memory: config.MemoryConfig{Enabled: true, MaxBytes: config.DefaultMemoryMaxBytes},
 		},
 		Providers: h.providers,

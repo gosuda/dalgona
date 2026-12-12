@@ -1,12 +1,16 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
 func runGit(t *testing.T, dir string, args ...string) []byte {
@@ -85,5 +89,47 @@ func TestApplyDiffInRepoSubdirectory(t *testing.T) {
 	}
 	if got, err := os.ReadFile(filepath.Join(sub, "hello.txt")); err != nil || string(got) != "two from box\n" {
 		t.Fatalf("sub/hello.txt = %q, %v", got, err)
+	}
+}
+
+type clampedBoxRunner struct {
+	runner.Runner
+	workspace string
+}
+
+func (c clampedBoxRunner) Start(ctx context.Context, spec runner.ProcessSpec) error {
+	spec.Dir = c.workspace
+	if len(spec.Argv) >= 3 && spec.Argv[0] == "sh" && spec.Argv[1] == "-c" {
+		spec.Argv = slices.Clone(spec.Argv)
+		spec.Argv[2] = strings.ReplaceAll(spec.Argv[2], boxWorkspace, c.workspace)
+	}
+	return c.Runner.Start(ctx, spec)
+}
+
+func (c clampedBoxRunner) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	rel, err := filepath.Rel(c.workspace, filepath.Clean(path))
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return nil, errors.New("runner: path escapes exec-server root")
+	}
+	return c.Runner.ReadFile(ctx, path)
+}
+
+func TestBoxDiffStaysInsideExecServerRoot(t *testing.T) {
+	workspace := gitWorkspace(t)
+	baseline := strings.TrimSpace(string(runGit(t, workspace, "rev-parse", "HEAD")))
+	writeHello(t, workspace, "updated in box\n")
+
+	local, err := runner.NewLocal(filepath.Join(t.TempDir(), "runs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = local.Close() }()
+
+	diff, err := BoxDiff(t.Context(), clampedBoxRunner{Runner: local, workspace: workspace}, baseline)
+	if err != nil {
+		t.Fatalf("BoxDiff failed under exec-server root clamp: %v", err)
+	}
+	if !strings.Contains(string(diff), "+updated in box") {
+		t.Fatalf("BoxDiff = %q, want updated hello.txt hunk", string(diff))
 	}
 }

@@ -21,28 +21,42 @@ type pendingQuestion struct {
 }
 
 func (t *Thread) Ask(ctx context.Context, callID string, questions []asktool.Question) (asktool.Reply, error) {
+	return t.AskTyped(ctx, callID, typedFromAskQuestions(questions))
+}
+
+func (t *Thread) AskTyped(ctx context.Context, callID string, questions []Question) (asktool.Reply, error) {
+	_, reply, err := t.askTypedWithID(ctx, callID, questions)
+	return reply, err
+}
+
+func (t *Thread) askTypedWithID(ctx context.Context, callID string, questions []Question) (string, asktool.Reply, error) {
 	if raw, err := url.PathUnescape(callID); err == nil {
 		callID = raw
 	}
 	select {
 	case <-ctx.Done():
-		return asktool.Reply{Outcome: asktool.OutcomeInterrupted}, nil
+		return "", asktool.Reply{Outcome: asktool.OutcomeInterrupted}, nil
 	default:
 	}
-	masked, err := t.host.maskQuestions(questions)
+	maskedTyped, maskedAsk, err := t.host.maskTypedQuestions(questions)
 	if err != nil {
-		return asktool.Reply{}, err
+		return "", asktool.Reply{}, err
 	}
-	prompt := QuestionPrompt{RequestID: newID("req-"), CallID: callID, Questions: masked}
+	prompt := QuestionPrompt{
+		RequestID:      newID("req-"),
+		CallID:         callID,
+		Questions:      maskedAsk,
+		TypedQuestions: maskedTyped,
+	}
 	replies := make(chan asktool.Reply, 1)
 	offered, err := ask(context.WithoutCancel(ctx), t, func(a *actor) bool { return a.offerQuestion(prompt, replies) })
 	if err != nil {
-		return asktool.Reply{}, err
+		return "", asktool.Reply{}, err
 	}
 	if !offered {
-		return asktool.Reply{Outcome: asktool.OutcomeNoClient}, nil
+		return prompt.RequestID, asktool.Reply{Outcome: asktool.OutcomeNoClient}, nil
 	}
-	return t.awaitQuestion(ctx, prompt.RequestID, replies), nil
+	return prompt.RequestID, t.awaitQuestion(ctx, prompt.RequestID, replies), nil
 }
 
 func (t *Thread) AnswerQuestion(requestID string, reply asktool.Reply) error {
@@ -69,7 +83,29 @@ func (t *Thread) CannotAnswerQuestion(requestID string, window <-chan Update) er
 	})
 }
 
-func (h *Host) maskQuestions(questions []asktool.Question) ([]asktool.Question, error) {
+func typedFromAskQuestions(questions []asktool.Question) []Question {
+	out := make([]Question, len(questions))
+	for i, question := range questions {
+		item := Question{
+			Header:      question.Header,
+			Text:        question.Text,
+			MultiSelect: question.MultiSelect,
+			NoOther:     question.NoOther,
+			Options:     make([]QuestionOption, len(question.Options)),
+		}
+		for j, option := range question.Options {
+			item.Options[j] = QuestionOption{
+				Label:       option.Label,
+				Description: option.Description,
+				Preview:     option.Preview,
+			}
+		}
+		out[i] = item
+	}
+	return out
+}
+
+func (h *Host) maskTypedQuestions(questions []Question) ([]Question, []asktool.Question, error) {
 	var firstErr error
 	mask := func(text string) string {
 		masked, err := h.mask(text)
@@ -78,17 +114,20 @@ func (h *Host) maskQuestions(questions []asktool.Question) ([]asktool.Question, 
 		}
 		return masked
 	}
-	out := make([]asktool.Question, 0, len(questions))
-	for _, question := range questions {
-		masked := asktool.Question{Header: mask(question.Header), Text: mask(question.Text), MultiSelect: question.MultiSelect, NoOther: question.NoOther}
+	typedOut := make([]Question, len(questions))
+	askOut := make([]asktool.Question, len(questions))
+	for i, question := range questions {
+		header, text := mask(question.Header), mask(question.Text)
+		typed := Question{Kind: question.Kind, Header: header, Text: text, MultiSelect: question.MultiSelect, NoOther: question.NoOther}
+		asked := asktool.Question{Header: header, Text: text, MultiSelect: question.MultiSelect, NoOther: question.NoOther}
 		for _, option := range question.Options {
-			masked.Options = append(masked.Options, asktool.Option{
-				Label: mask(option.Label), Description: mask(option.Description), Preview: mask(option.Preview),
-			})
+			label, desc, preview := mask(option.Label), mask(option.Description), mask(option.Preview)
+			typed.Options = append(typed.Options, QuestionOption{ID: option.ID, Label: label, Description: desc, Preview: preview})
+			asked.Options = append(asked.Options, asktool.Option{Label: label, Description: desc, Preview: preview})
 		}
-		out = append(out, masked)
+		typedOut[i], askOut[i] = typed, asked
 	}
-	return out, firstErr
+	return typedOut, askOut, firstErr
 }
 
 func (a *actor) offerQuestion(prompt QuestionPrompt, replies chan asktool.Reply) bool {

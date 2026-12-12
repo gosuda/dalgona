@@ -90,7 +90,6 @@ type projection struct {
 	notes        []AdvisorNote
 	children     []childNote
 	topology     *rpc.TopologyReadResult
-	sandbox      string
 	warning      string
 	resolved     []resolvedNote
 	lastResolved *resolvedNote

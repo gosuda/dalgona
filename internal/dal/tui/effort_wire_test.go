@@ -313,7 +313,7 @@ func (w *effortWire) openThread(ctx context.Context, t *testing.T) model {
 	m := bandModel(w.cwd)
 	m.queue = nil
 	m.conn.client = w.client
-	m.applyNewThread(&started)
+	m.applyNewThread(resultMsg{op: "new", value: &started})
 	m.thread.levels = map[string][]string{"probe/probe": {"low", "medium", "high", "max"}}
 	w.applyUntil(ctx, t, &m, "thread/started")
 	return m

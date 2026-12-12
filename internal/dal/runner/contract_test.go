@@ -113,7 +113,7 @@ func newWebsocketContractRunner(t *testing.T) Runner {
 	ctx := t.Context()
 	done := make(chan error, 1)
 	token := strings.Repeat("contract-token-", 3)
-	go func() { done <- serveExecWS(ctx, listener, local.(*Local), token, nil) }()
+	go func() { done <- serveExecWSOptions(ctx, listener, execWSOptions{local: local.(*Local), token: token}) }()
 	t.Cleanup(func() { stopContractServer(t, listener, done) })
 	dialCtx, dialCancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer dialCancel()

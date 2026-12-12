@@ -47,10 +47,10 @@ func indexDir(env tool.Env) (string, bool) {
 	if runtime.GOOS == "darwin" {
 		return "", false
 	}
-	if !tool.IsLocalRunner(env.Runner) || !ctimeSupported || runner.UnavailableCause() != "" {
+	if !tool.IsLocalRunner(env.Runner) || !ctimeSupported || !runner.HostCapabilities().Available {
 		return "", false
 	}
-	if env.Sandbox.Mode != "" && env.Sandbox.Mode != runner.SandboxWorkspaceWrite {
+	if env.Sandbox.Mode != "" && env.Sandbox.Mode != runner.SandboxWorkspaceWrite && env.Sandbox.Mode != runner.SandboxReadOnly {
 		return "", false
 	}
 	return protectedIndexRoot(env)
@@ -195,15 +195,22 @@ func runBuilder(run runner.Runner, job buildJob) error {
 	if err != nil {
 		return err
 	}
+	compiled, err := runner.CompilePolicy(runner.PolicyInput{
+		Mode:          runner.SandboxWorkspaceWrite,
+		Network:       job.sandbox.Network,
+		Profile:       runner.ProfileStrict,
+		Cwd:           job.cwd,
+		ExtraRoots:    []string{job.dir},
+		DeniedSockets: job.sandbox.DeniedSockets,
+	})
+	if err != nil {
+		return fmt.Errorf("search: compile index build sandbox: %w", err)
+	}
 	spec := runner.ProcessSpec{
-		ID:   id,
-		Argv: []string{"@self", "__search-index", job.root, job.gen, strconv.FormatInt(job.start.UnixNano(), 10)},
-		Dir:  job.cwd,
-		Sandbox: runner.Sandbox{
-			Mode:          runner.SandboxWorkspaceWrite,
-			WritableRoots: []string{job.dir},
-			DeniedSockets: job.sandbox.DeniedSockets,
-		},
+		ID:      id,
+		Argv:    []string{"@self", "__search-index", job.root, job.gen, strconv.FormatInt(job.start.UnixNano(), 10)},
+		Dir:     job.cwd,
+		Sandbox: compiled.Sandbox(),
 	}
 	if err = startBuildProcess(run, spec); err != nil {
 		return fmt.Errorf("search: start index build: %w", err)

@@ -31,6 +31,7 @@ type approval struct {
 	command      string
 	cwd          string
 	reason       string
+	escalated    bool
 	scroll       int
 	armedAt      time.Time
 	armScheduled time.Time
@@ -427,6 +428,9 @@ func approvalDetails(current approval) []string {
 	}
 	if current.cwd != "" {
 		lines = append(lines, "cwd "+textinput.Escaped(current.cwd))
+	}
+	if current.escalated {
+		lines = append(lines, "Escalated: this command runs outside the harness sandbox.")
 	}
 	if current.reason != "" {
 		lines = append(lines, "reason: "+textinput.Escaped(current.reason))

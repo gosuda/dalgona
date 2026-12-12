@@ -32,6 +32,9 @@ var (
 )
 
 func decodeTOMLDocument(path string, raw []byte) (*fileDoc, error) {
+	if err := rejectLegacySandboxKeys(path, raw); err != nil {
+		return nil, err
+	}
 	if hasArrayProviders(raw) {
 		var doc arrayFileDoc
 		decoder := toml.NewDecoder(bytes.NewReader(raw)).DisallowUnknownFields().EnableUnmarshalerInterface()

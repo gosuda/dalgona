@@ -3,6 +3,7 @@
 package decision
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"fmt"
 
@@ -208,10 +209,23 @@ func template(d details) []action {
 			with(escape, "Decline", decide("decline")),
 		}
 	case kindSandbox:
-		options := d.questions.Questions[0].Options
+		q := d.questions.Questions[0]
+		accept, _ := optionByID(q, optionAccept)
+		dangerous, _ := optionByID(q, optionDangerousAccept)
 		return []action{
-			{label: options[0].Label, variant: variantPoint, reply: choose(0), gate: gateDetails},
-			{label: options[1].Label, variant: variantDestructive, reply: choose(1), gate: gateDetails},
+			{label: accept.Label, variant: variantPoint, reply: chooseByID(optionAccept), gate: gateDetails},
+			{label: dangerous.Label, variant: variantDestructive, reply: chooseByID(optionDangerousAccept), gate: gateDetails},
+			with(escape, "Cancel", (*card).dismissal),
+		}
+	case kindRootGrant:
+		q := d.questions.Questions[0]
+		once, _ := optionByID(q, optionGrantOnce)
+		thread, _ := optionByID(q, optionGrantThread)
+		deny, _ := optionByID(q, optionDeny)
+		return []action{
+			{label: once.Label, variant: variantPoint, reply: chooseByID(optionGrantOnce), gate: gateDetails},
+			{label: thread.Label, reply: chooseByID(optionGrantThread), gate: gateDetails},
+			{label: deny.Label, variant: variantQuiet, reply: chooseByID(optionDeny), gate: gateDetails},
 			with(escape, "Cancel", (*card).dismissal),
 		}
 	case kindQuestion:
@@ -237,10 +251,14 @@ func with(a action, label string, reply func(*card) jsontext.Value) action {
 	return a
 }
 
-func choose(option int) func(*card) jsontext.Value {
+func chooseByID(id string) func(*card) jsontext.Value {
 	return func(c *card) jsontext.Value {
 		q := c.details.questions.Questions[0]
-		return answersResult(map[string]rpc.ToolRequestUserInputAnswer{q.ID: {Answers: []string{q.Options[option].Label}}})
+		opt, ok := optionByID(q, id)
+		if !ok {
+			return dismissResult()
+		}
+		return answersResult(map[string]rpc.ToolRequestUserInputAnswer{q.ID: {Answers: []string{cmp.Or(opt.ID, opt.Label)}}})
 	}
 }
 

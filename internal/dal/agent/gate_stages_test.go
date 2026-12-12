@@ -36,8 +36,8 @@ func withStageHook(decision string) func(*harness) {
 func withAvailableSandbox(approval config.Approval) func(*harness) {
 	return func(h *harness) {
 		h.cfg.Config.Approval = approval
-		h.cfg.Config.Sandbox = config.SandboxWorkspaceWrite
-		h.cfg.SandboxCause = func() string { return "" }
+		h.cfg.Config.Sandbox.Mode = config.SandboxWorkspaceWrite
+		h.cfg.SandboxCapabilities = availableSandboxCapabilities
 	}
 }
 

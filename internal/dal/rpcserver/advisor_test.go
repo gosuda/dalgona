@@ -65,7 +65,7 @@ func newAdvisorRig(t *testing.T, registry *advisor.Registry, enabled bool) *rig 
 
 func advisorConfig(r *rig, enabled bool) config.Config {
 	return config.Config{
-		Home: r.home, Cwd: r.cwd, Model: "openai/gpt-test", Approval: config.ApprovalAuto, Sandbox: config.SandboxOff,
+		Home: r.home, Cwd: r.cwd, Model: "openai/gpt-test", Approval: config.ApprovalAuto, Sandbox: config.SandboxConfig{Mode: config.SandboxOff},
 		Product: config.ProductDalgona, Reasoning: config.ReasoningDefault,
 		Advisor: config.AdvisorConfig{
 			Enabled: enabled, Review: config.AdvisorReviewTurn, Interval: 1, Sync: config.AdvisorSyncOff,

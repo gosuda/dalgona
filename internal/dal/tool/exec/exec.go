@@ -68,7 +68,7 @@ func (t *Tool) Run(ctx context.Context, call tool.Call, env tool.Env) (tool.Resu
 	if err := env.Runner.Start(ctx, spec); err != nil {
 		return startFailure(ctx, err)
 	}
-	return t.wait(ctx, env.Runner, spec.ID, args.timeout)
+	return t.wait(ctx, env.Runner, spec, args.timeout)
 }
 
 func (t *Tool) runBackgroundAction(ctx context.Context, args arguments) (tool.Result, bool, error) {
@@ -95,11 +95,11 @@ func buildProcessSpec(args arguments, callID string, env tool.Env) (runner.Proce
 		}
 		command = unmasked
 	}
-	mode := env.Sandbox.Mode
+	sandbox := env.Sandbox
 	if args.escalate {
-		mode = runner.SandboxOff
+		sandbox = runner.Sandbox{Mode: runner.SandboxOff}
 	}
-	cwd, err := commandDirectory(args.cwd, env, mode)
+	cwd, err := commandDirectory(args.cwd, env, sandbox.Mode)
 	if err != nil {
 		return runner.ProcessSpec{}, err
 	}
@@ -107,7 +107,7 @@ func buildProcessSpec(args arguments, callID string, env tool.Env) (runner.Proce
 		ID:      effectiveJobID(args, callID),
 		Argv:    shellArgvFor(env.Runner, command),
 		Dir:     cwd,
-		Sandbox: runner.Sandbox{Mode: mode, WritableRoots: env.Sandbox.WritableRoots, DeniedSockets: env.Sandbox.DeniedSockets},
+		Sandbox: sandbox,
 	}, nil
 }
 
@@ -409,7 +409,8 @@ func trimTailStart(data []byte) []byte {
 	return data[index:]
 }
 
-func (t *Tool) wait(ctx context.Context, run runner.Runner, id string, timeout time.Duration) (tool.Result, error) {
+func (t *Tool) wait(ctx context.Context, run runner.Runner, spec runner.ProcessSpec, timeout time.Duration) (tool.Result, error) {
+	id := spec.ID
 	timeoutErr := fmt.Errorf("exec: timed out after %s", timeout)
 	waitCtx, cancel := context.WithTimeoutCause(ctx, timeout, timeoutErr)
 	defer cancel()
@@ -429,7 +430,9 @@ func (t *Tool) wait(ctx context.Context, run runner.Runner, id string, timeout t
 			continue
 		}
 		if current.Exit != nil {
-			return projectedResult(state, current.Exit), nil
+			result := projectedResult(state, current.Exit)
+			attachSandboxDenial(&result, current.Exit, state.tail, spec.Sandbox)
+			return result, nil
 		}
 		sleepErr := sleep(waitCtx, delay)
 		if sleepErr != nil {
@@ -439,6 +442,25 @@ func (t *Tool) wait(ctx context.Context, run runner.Runner, id string, timeout t
 			return t.terminate(ctx, run, id, state, sleepErr)
 		}
 		delay = min(delay*2, 100*time.Millisecond)
+	}
+}
+
+func attachSandboxDenial(result *tool.Result, exit *runner.Exit, outputTail []byte, sandbox runner.Sandbox) {
+	if exit == nil || exit.Code == 0 {
+		return
+	}
+	diag := runner.ClassifyDenial(exit.Code, outputTail, sandbox)
+	if diag == nil || diag.Hint == "" {
+		return
+	}
+	if len(result.Output) == 0 {
+		result.Output = []byte(diag.Hint)
+	} else {
+		result.Output = append(result.Output, '\n')
+		result.Output = append(result.Output, diag.Hint...)
+	}
+	if meta, err := (runner.DenialMeta{Diagnosis: *diag}).Encode(); err == nil {
+		result.Meta = meta
 	}
 }
 

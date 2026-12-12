@@ -413,7 +413,7 @@ func TestModelSessionOptionsDriveStatusAndThreadStart(t *testing.T) {
 	assertContains(t, m.View().Content, "openai/gpt-test ! ⊘ ▸ checkout")
 	m.startThread()()
 	params, ok := caller.calls[0].params.(rpc.ThreadStartParams)
-	if !ok || params.Model != "openai/gpt-test" || params.ApprovalPolicy != "never" || params.Sandbox != "danger-full-access" || params.Cwd != "/repo/checkout" {
+	if !ok || params.Model != "openai/gpt-test" || params.ApprovalPolicy != "never" || params.Sandbox != "workspace-write" || params.Cwd != "/repo/checkout" {
 		t.Fatalf("thread/start params = %#v", caller.calls[0].params)
 	}
 }

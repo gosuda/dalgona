@@ -3,6 +3,7 @@
 package runner
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,127 +14,151 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const probeCapabilitySID = "S-1-5-21-1-2-3-4"
+const wxcExecutableName = "wxc-exec.exe"
 
-var probeOnce = sync.OnceValue(probeRestrictedToken)
-
-func UnavailableCause() string {
-	if err := probeOnce(); err != nil {
-		return "windows restricted token is unavailable: " + err.Error()
-	}
-	return ""
+type wxcProbeState struct {
+	available bool
+	exePath   string
+	version   string
+	cause     string
 }
 
-func probeRestrictedToken() error {
-	sid, err := windows.StringToSid(probeCapabilitySID)
+var wxcProbeOnce = sync.OnceValue(probeWXCExec)
+
+func probeWXCExec() wxcProbeState {
+	exe, err := locateWXCExec()
+	if err != nil {
+		return wxcProbeState{cause: err.Error()}
+	}
+	cmd := exec.Command(exe, "--probe")
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_NO_WINDOW}
+	out, err := cmd.Output()
+	if err != nil {
+		return wxcProbeState{cause: fmt.Sprintf("wxc-exec --probe failed: %v", err)}
+	}
+	parsed, err := parseWXCProbe(out)
+	if err != nil {
+		return wxcProbeState{cause: err.Error()}
+	}
+	return wxcProbeState{available: true, exePath: exe, version: parsed.Version}
+}
+
+func locateWXCExec() (string, error) {
+	if self, err := selfExe(); err == nil {
+		sibling := filepath.Join(filepath.Dir(self), wxcExecutableName)
+		if info, statErr := os.Stat(sibling); statErr == nil && !info.IsDir() {
+			return sibling, nil
+		}
+	}
+	path, err := exec.LookPath(wxcExecutableName)
+	if err != nil {
+		return "", errors.New("wxc-exec.exe is not installed (Windows ProcessContainer sandbox unavailable)")
+	}
+	return path, nil
+}
+
+func detectHostCapabilities() Capabilities {
+	outer, outerReason := DetectOuterSandbox()
+	state := wxcProbeOnce()
+	if !state.available {
+		return Capabilities{
+			Backend:            "wxc-exec",
+			Available:          false,
+			UnavailableCause:   state.cause,
+			NetworkEnforcement: "none",
+			OuterSandbox:       outer,
+			OuterSandboxReason: outerReason,
+			Detail:             state.cause,
+		}
+	}
+	detail := "wxc-exec ProcessContainer"
+	if state.version != "" {
+		detail += " " + state.version
+	}
+	return Capabilities{
+		Backend:            "wxc-exec",
+		Available:          true,
+		Modes:              []SandboxMode{SandboxWorkspaceWrite, SandboxReadOnly, SandboxOff},
+		NetworkEnforcement: "full",
+		NetworkDetail:      "Windows ProcessContainer network policy",
+		SocketIsolation:    "process-container",
+		OuterSandbox:       outer,
+		OuterSandboxReason: outerReason,
+		Detail:             detail,
+	}
+}
+
+func configureSandbox(cmd *exec.Cmd, dir string, sandbox Sandbox) error {
+	switch sandbox.Mode {
+	case SandboxOff:
+		return nil
+	case SandboxReadOnly, SandboxWorkspaceWrite:
+		return wrapWXCCommand(cmd, dir, sandbox)
+	}
+	return fmt.Errorf("runner: unsupported Windows sandbox mode %q", sandbox.Mode)
+}
+
+func wrapWXCCommand(cmd *exec.Cmd, dir string, sandbox Sandbox) error {
+	network, err := normalizeNetworkMode(sandbox.Network)
 	if err != nil {
 		return err
 	}
-	token, err := createRestrictedToken([]*windows.SID{sid})
-	if err != nil {
-		return err
-	}
-	defer func() { _ = token.Close() }()
-	cmd := exec.Command("cmd", "/C", "ver")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Token: syscall.Token(token), CreationFlags: windows.CREATE_NO_WINDOW}
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("restricted child did not run: %w", err)
-	}
-	return nil
-}
-
-func configureSandbox(cmd *exec.Cmd, _ string, sandbox Sandbox) error {
-	if sandbox.Mode == SandboxOff || sandbox.Mode == "" {
+	state := wxcProbeOnce()
+	if !state.available {
+		if network == NetworkDeny {
+			return errors.New("runner: Windows network deny requires wxc-exec ProcessContainer")
+		}
 		return nil
 	}
-	if len(sandbox.DeniedSockets) != 0 {
-		return fmt.Errorf("runner: Windows network confinement is unavailable")
+	var readonly []string
+	if cmd.Dir != "" {
+		readonly = []string{cmd.Dir}
 	}
-	roots, err := windowsWritableRoots(sandbox)
+	policy, err := buildWXCPolicy(sandbox, readonly, true)
 	if err != nil {
 		return err
 	}
-	return confineWindowsCommand(cmd, roots)
-}
-
-func windowsWritableRoots(sandbox Sandbox) ([]string, error) {
-	switch sandbox.Mode {
-	case SandboxWorkspaceWrite:
-		return resolveRoots(sandbox.WritableRoots)
-	case SandboxOff, SandboxMode("read-only"):
-		return nil, nil
-	default:
-		return nil, fmt.Errorf("runner: unsupported Windows sandbox mode %q", sandbox.Mode)
-	}
-}
-
-func confineWindowsCommand(cmd *exec.Cmd, roots []string) error {
-	seed, err := capabilitySeed()
+	data, err := encodeWXCPolicy(policy)
 	if err != nil {
 		return err
 	}
-	readOnly, err := capabilitySID(seed, readOnlyCapabilityKey)
+	policyPath, err := writeWXCPolicyFile(dir, data)
 	if err != nil {
 		return err
 	}
-	grants, err := rootCapabilities(seed, roots)
-	if err != nil {
-		return err
+	args := []string{state.exePath, "--policy", policyPath, "--"}
+	args = append(args, cmd.Args...)
+	cmd.Path = state.exePath
+	cmd.Args = args
+	if cmd.SysProcAttr != nil {
+		cmd.SysProcAttr.CmdLine = ""
 	}
-	if err = grantRoots(grants); err != nil {
-		return err
-	}
-	token, err := createRestrictedToken(restrictingSIDs(readOnly, grants))
-	if err != nil {
-		return err
-	}
-	if cmd.SysProcAttr == nil {
-		cmd.SysProcAttr = &syscall.SysProcAttr{}
-	}
-	cmd.SysProcAttr.Token = syscall.Token(token)
 	return nil
 }
 
-func releaseCommandToken(cmd *exec.Cmd) {
-	if cmd.SysProcAttr == nil || cmd.SysProcAttr.Token == 0 {
-		return
+func writeWXCPolicyFile(dir string, data []byte) (string, error) {
+	if dir != "" {
+		path := filepath.Join(dir, "wxc-policy.json")
+		if err := writeAtomic(path, data, 0o600); err != nil {
+			return "", fmt.Errorf("runner: write wxc policy: %w", err)
+		}
+		return path, nil
 	}
-	_ = windows.Token(cmd.SysProcAttr.Token).Close()
-	cmd.SysProcAttr.Token = 0
-}
-
-func resolveRoots(input []string) ([]string, error) {
-	cache, err := os.UserCacheDir()
+	tmp, err := os.CreateTemp("", "dalgona-wxc-policy-*.json")
 	if err != nil {
-		return nil, fmt.Errorf("resolve user cache: %w", err)
+		return "", fmt.Errorf("runner: create wxc policy: %w", err)
 	}
-	if err := os.MkdirAll(cache, 0o700); err != nil {
-		return nil, fmt.Errorf("create user cache: %w", err)
+	name := tmp.Name()
+	_, writeErr := tmp.Write(data)
+	closeErr := tmp.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		_ = os.Remove(name)
+		return "", fmt.Errorf("runner: write wxc policy: %w", err)
 	}
-	paths := make([]string, 0, len(input)+2)
-	paths = append(paths, input...)
-	paths = append(paths, os.TempDir(), cache)
-	roots := make([]string, 0, len(paths))
-	seen := make(map[string]struct{}, len(paths))
-	for _, path := range paths {
-		if path == "" {
-			continue
-		}
-		resolved, err := filepath.EvalSymlinks(path)
-		if err != nil {
-			return nil, fmt.Errorf("resolve writable root %s: %w", path, err)
-		}
-		key := capabilityPathKey(resolved)
-		if _, ok := seen[key]; ok {
-			continue
-		}
-		seen[key] = struct{}{}
-		roots = append(roots, resolved)
-	}
-	return roots, nil
+	return name, nil
 }
 
-func execSandboxed(dir string, argv []string) error {
+func execSandboxed(_ string, _ []string) error {
 	return fmt.Errorf("runner: nested sandbox exec is unsupported")
 }
 

@@ -246,7 +246,16 @@ That view MUST make hidden-by-width values available without widening the shell.
 Effort MUST use its rank among the selected model's efforts.
 It MUST disappear when fewer than two efforts exist.
 The effective effort MUST use the thread setting, then the model default.
-Sandbox `off` MUST use the registered none glyph.
+The band and its details MUST show the thread's last reported effective sandbox, never a picker selection or configuration default.
+After the server accepts a `turn/start` with `sandboxPolicy`, the client MUST refresh the effective sandbox through `thread/read` with `includeTurns` set to `false`.
+If the override differs from the last report, the client MUST immediately show `off` for an `off` override and treat other modes as unknown.
+A successful read MUST replace the effective mode and outer sandbox flag with the reported `effectiveSandbox` values.
+An unavailable or failed read or a missing `effectiveSandbox` MUST leave the interim state unchanged.
+The client MUST ignore replies for closed threads and replies superseded by a newer accepted override on the same thread.
+A sandbox fallback, `yolo` approval (wire value `never`), or an unavailable sandbox backend MUST show `off`.
+A sandbox fallback notification MUST take effect on arrival, before thread history loads, and MUST supersede any pending effective sandbox read.
+When the effective mode is unknown, the band MUST omit the sandbox item.
+Sandbox `read-only` MUST use the registered read-only glyph, `workspace-write` the confined glyph, and `off` or fallback the registered none glyph.
 Folder MUST expose the working directory as selectable text in details.
 Queue MUST show a count only when nonempty.
 
@@ -257,6 +266,14 @@ They MUST NOT introduce token counts or a cost dashboard.
 A present temporary estimate MUST take precedence, including zero.
 Reported provider usage MUST replace that temporary estimate.
 Responsive drops and textual icon names MUST follow the design contract.
+
+The read-only `/sandbox` panel MUST show the open thread's effective mode under `sandbox mode`, or `unknown` if the server reported none.
+Without an open thread, `sandbox mode` MUST show `off` if the endpoint reports an unavailable backend and `unknown` otherwise.
+The panel MUST NOT use a picker choice or configuration default as evidence of the effective mode.
+The `requested mode` line MUST show the open thread's selection or, without an open thread, the draft selection.
+If no selection exists, the panel MUST show the configured mode on that line or omit the line if none exists.
+The panel MUST show both lines even when the modes match.
+The `outer sandbox` line MUST show `yes` when the open thread or the endpoint reports an outer sandbox.
 
 ## C06: Product mark
 
@@ -319,7 +336,14 @@ Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue
 
 The composer MUST present a unified rounded surface card with visible placeholder text, an inline footer toolbar, and a compact help line.
 Its primary control MUST retain focus identity while its label changes.
-The inline footer MUST expose quick selectors for model, effort, approval, and sandbox backed by `config/batchWrite`.
+The inline footer MUST expose quick selectors for model, effort, approval, and sandbox.
+The sandbox picker MUST retain the requested mode for each thread even when the server reports a different effective mode.
+A choice made before the thread starts MUST apply to its first turn.
+A start or fork request MUST use the selection that existed when the request was created.
+A selection changed while that request is pending MUST remain the draft for the next thread.
+A start result MUST NOT replace a selection or an effective report that the thread already has.
+Each `turn/start` MUST send the selected `sandboxPolicy` without changing global `settings.toml`.
+Without an explicit selection, the client MUST omit `sandboxPolicy`.
 While a turn runs with an empty draft, the primary button MUST become destructive Stop and switch to Steer once input is entered.
 Slash command and file completion popups MUST float above the composer card without shifting the editor vertically.
 Dragging files over the composer MUST highlight its border with the accent color.
@@ -621,7 +645,7 @@ The page step MUST equal details height minus 48 dp, with a 48-dp minimum.
 The card MUST take title focus on arrival and restore focus when resolved.
 
 Sandbox choice MUST remain a separate request type.
-It MUST show the missing-sandbox cause and distinct Accept and Dangerously accept choices.
+It MUST show the missing-sandbox cause and distinct Accept and Dangerously accept choices matched by option identity rather than hardcoded English copy.
 It MUST explain their thread-level execution consequences from [approvals](../../dal/spec/approvals.md#gate-order).
 It MUST NOT substitute an ordinary approval or silently choose unconfined execution.
 The sandbox card title MUST be `Run commands without a sandbox?`.
@@ -1317,6 +1341,7 @@ The terminal panel MUST bind `(EndpointID, threadId)` for its invoking thread.
 It MUST provide a real terminal attached to that thread's runner through the owning endpoint session.
 It MUST use `dalgona/terminal/open`, `attach`, `read`, `write`, `resize`, `close`, and `detach` on that connection.
 The panel MUST show the endpoint, target shell, workspace root, and sandbox state before launch.
+Before launch it MUST use the effective sandbox from C05 or say `unknown` if the server has not reported a mode.
 Starting a terminal MUST acquire workspace access and open the terminal session in one user action.
 Browsing running terminals MUST remain available without starting a new process.
 After open or attach, the panel MUST show the applied shell and the applied sandbox mode from the `launch` result.

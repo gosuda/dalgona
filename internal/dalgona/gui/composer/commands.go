@@ -21,7 +21,7 @@ var commands = paletteCommands()
 func paletteCommands() []command {
 	out := make([]command, len(shell.Commands))
 	for i, c := range shell.Commands {
-		out[i] = command{name: c.Name, summary: c.Summary, needs: c.Needs, acceptsArgs: c.Name == "run"}
+		out[i] = command{name: c.Name, summary: c.Summary, needs: c.Needs, acceptsArgs: c.Name == "run" || c.Name == "sandbox"}
 	}
 	return out
 }

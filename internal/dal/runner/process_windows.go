@@ -205,11 +205,9 @@ func assignJob(cmd *exec.Cmd) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("runner: create job: %w", err)
 	}
-	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, setErr := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); setErr != nil { //nolint:gosec // SetInformationJobObject takes the limits struct as a raw pointer
+	if err = configureJobLimits(job); err != nil {
 		_ = windows.CloseHandle(job)
-		return nil, fmt.Errorf("runner: set job kill-on-close: %w", setErr)
+		return nil, err
 	}
 	pid, ok := windowsPID(cmd.Process.Pid)
 	if !ok {
@@ -231,6 +229,28 @@ func assignJob(cmd *exec.Cmd) (func(), error) {
 		_ = windows.CloseHandle(job)
 	}
 	return cleanup, nil
+}
+
+func configureJobLimits(job windows.Handle) error {
+	var limits windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+	limits.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+	if _, setErr := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&limits)), uint32(unsafe.Sizeof(limits))); setErr != nil { //nolint:gosec // SetInformationJobObject takes the limits struct as a raw pointer
+		return fmt.Errorf("runner: set job kill-on-close: %w", setErr)
+	}
+	uiLimits := windows.JOBOBJECT_BASIC_UI_RESTRICTIONS{
+		UIRestrictionsClass: windows.JOB_OBJECT_UILIMIT_DESKTOP |
+			windows.JOB_OBJECT_UILIMIT_DISPLAYSETTINGS |
+			windows.JOB_OBJECT_UILIMIT_EXITWINDOWS |
+			windows.JOB_OBJECT_UILIMIT_GLOBALATOMS |
+			windows.JOB_OBJECT_UILIMIT_HANDLES |
+			windows.JOB_OBJECT_UILIMIT_READCLIPBOARD |
+			windows.JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS |
+			windows.JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
+	}
+	if _, setErr := windows.SetInformationJobObject(job, windows.JobObjectBasicUIRestrictions, uintptr(unsafe.Pointer(&uiLimits)), uint32(unsafe.Sizeof(uiLimits))); setErr != nil { //nolint:gosec // SetInformationJobObject takes the UI restrictions struct as a raw pointer
+		return fmt.Errorf("runner: set job UI restrictions: %w", setErr)
+	}
+	return nil
 }
 
 func resumeCommand(cmd *exec.Cmd) error {

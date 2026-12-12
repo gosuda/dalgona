@@ -15,6 +15,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
 const (
@@ -158,6 +159,7 @@ func (s *server) capabilitiesRead(context.Context, jsontext.Value) (jsontext.Val
 			FrameBytes: frameBytes, ResultBytes: resultBytes, Subscriptions: connectionSubscriptions,
 			SnapshotHandles: connectionSnapshots, WorkspaceHandles: connectionWorkspaces, TerminalSessions: connectionTerminals,
 		},
+		Sandbox: sandboxCapabilitiesOf(s.host.SandboxCapabilities()),
 	}
 	if _, ok := features["terminal"]; ok {
 		caps.TerminalCheckpointVersion = terminalCheckpointVersion
@@ -181,4 +183,23 @@ func pathStyle() string {
 		return "windows"
 	}
 	return "posix"
+}
+
+func sandboxCapabilitiesOf(caps runner.Capabilities) *rpc.SandboxCapabilities {
+	modes := make([]string, len(caps.Modes))
+	for i, mode := range caps.Modes {
+		modes[i] = string(mode)
+	}
+	return &rpc.SandboxCapabilities{
+		Backend:            caps.Backend,
+		Available:          caps.Available,
+		UnavailableCause:   caps.UnavailableCause,
+		Modes:              modes,
+		NetworkEnforcement: caps.NetworkEnforcement,
+		NetworkDetail:      caps.NetworkDetail,
+		SocketIsolation:    caps.SocketIsolation,
+		OuterSandbox:       caps.OuterSandbox,
+		OuterSandboxReason: caps.OuterSandboxReason,
+		Detail:             caps.Detail,
+	}
 }

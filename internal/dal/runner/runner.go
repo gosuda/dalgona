@@ -3,6 +3,8 @@ package runner
 import (
 	"context"
 	"io/fs"
+	"slices"
+	"sync"
 	"time"
 )
 
@@ -10,13 +12,73 @@ type SandboxMode string
 
 const (
 	SandboxWorkspaceWrite SandboxMode = "workspace-write"
+	SandboxReadOnly       SandboxMode = "read-only"
 	SandboxOff            SandboxMode = "off"
 )
 
+type NetworkMode string
+
+const (
+	NetworkAllow NetworkMode = "allow"
+	NetworkDeny  NetworkMode = "deny"
+)
+
+type SandboxProfile string
+
+const (
+	ProfileWorkspace SandboxProfile = "workspace"
+	ProfileStrict    SandboxProfile = "strict"
+)
+
+type SkippedRoot struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
 type Sandbox struct {
 	Mode          SandboxMode
+	Network       NetworkMode
+	Profile       SandboxProfile
 	WritableRoots []string
 	DeniedSockets []string
+	CacheDir      string
+	SkippedRoots  []SkippedRoot
+}
+
+type EffectiveConfinement struct {
+	Engine        string        `json:"engine"`
+	Mode          SandboxMode   `json:"mode"`
+	Network       NetworkMode   `json:"network"`
+	NetworkDetail string        `json:"network_detail,omitempty"`
+	WritableRoots []string      `json:"writable_roots,omitempty"`
+	SkippedRoots  []SkippedRoot `json:"skipped_roots,omitempty"`
+	OuterSandbox  bool          `json:"outer_sandbox,omitzero"`
+	Fallback      bool          `json:"fallback,omitzero"`
+}
+
+type Capabilities struct {
+	Backend            string        `json:"backend"`
+	Available          bool          `json:"available"`
+	UnavailableCause   string        `json:"unavailable_cause,omitempty"`
+	Modes              []SandboxMode `json:"modes,omitempty"`
+	NetworkEnforcement string        `json:"network_enforcement"`
+	NetworkDetail      string        `json:"network_detail,omitempty"`
+	SocketIsolation    string        `json:"socket_isolation,omitempty"`
+	OuterSandbox       bool          `json:"outer_sandbox,omitzero"`
+	OuterSandboxReason string        `json:"outer_sandbox_reason,omitempty"`
+	Detail             string        `json:"detail,omitempty"`
+}
+
+var hostCapabilitiesOnce = sync.OnceValue(detectHostCapabilities)
+
+func HostCapabilities() Capabilities {
+	caps := hostCapabilitiesOnce()
+	caps.Modes = slices.Clone(caps.Modes)
+	return caps
+}
+
+func UnavailableCause() string {
+	return HostCapabilities().UnavailableCause
 }
 
 type ProcessSpec struct {

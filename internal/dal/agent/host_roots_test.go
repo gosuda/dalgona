@@ -9,7 +9,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
-func TestWritableRootsResolveLongestExistingPrefix(t *testing.T) {
+func TestWritableRootsResolveSymlinkAndSkipMissingOptional(t *testing.T) {
 	t.Parallel()
 	base := t.TempDir()
 	real := filepath.Join(base, "real")
@@ -24,18 +24,19 @@ func TestWritableRootsResolveLongestExistingPrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := filepath.Join(realResolved, "new")
-	h := newHarness(t, func(h *harness) {
-		h.cfg.Config.Sandbox = config.SandboxWorkspaceWrite
-		h.cfg.Config.SandboxWritableRoots = []string{filepath.Join(link, "new")}
-		h.cfg.SandboxCause = func() string { return "" }
+	missing := filepath.Join(base, "missing-optional")
+	h := newHarness(t, withAvailableSandbox(config.ApprovalAuto), func(h *harness) {
+		h.cfg.Config.Sandbox.WritableRoots = []string{link, missing}
 	})
 	thread := h.start()
-	sandbox, err := thread.ExecSandbox()
+	compiled, err := thread.CompiledSandbox()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(sandbox.WritableRoots, want) {
-		t.Fatalf("writable roots %q do not contain %q", sandbox.WritableRoots, want)
+	if !slices.Contains(compiled.WritableRoots, filepath.Clean(realResolved)) {
+		t.Fatalf("writable roots %q do not contain %q", compiled.WritableRoots, realResolved)
+	}
+	if len(compiled.SkippedRoots) != 1 || compiled.SkippedRoots[0].Path != missing {
+		t.Fatalf("skipped roots = %+v, want [%q]", compiled.SkippedRoots, missing)
 	}
 }

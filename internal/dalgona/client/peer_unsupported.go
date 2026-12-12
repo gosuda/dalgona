@@ -18,8 +18,8 @@ func peerCredsFromFD(fd int) (int, int, error) {
 
 func DaemonMarked() bool { return false }
 
-func checkPeerSandbox(int, int, bool) error { return nil }
+func checkPeerSandbox(int, int, bool, ConfinedPIDCheck) error { return nil }
 
-func LogConfinedDaemon(bool) {}
+func LogConfinedDaemon(bool, ...ConfinedPIDCheck) {}
 
 func annotateSandboxedClient(conn net.Conn) net.Conn { return conn }

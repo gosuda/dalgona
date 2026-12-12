@@ -140,6 +140,7 @@ const panelTitles: Readonly<Record<PanelKind, string>> = {
 	copy: "Copy or export thread",
 	mcp: "MCP servers",
 	keywords: "Prompt keywords",
+	sandbox: "Sandbox",
 };
 
 export const paletteCommands: readonly PaletteCommandSpec[] = [

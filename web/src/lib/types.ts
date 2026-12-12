@@ -444,11 +444,56 @@ export interface ModelOption {
 
 export type ModelPreset = "default" | "smol" | "slow";
 
+export type SandboxMode = "read-only" | "workspace-write" | "off";
+
+export type SandboxNetwork = "allow" | "deny";
+
+export type SandboxOnUnavailable =
+	| "adaptive"
+	| "ask"
+	| "prompt-each"
+	| "allow"
+	| "fail";
+
+export type SandboxPolicyType =
+	| "readOnly"
+	| "workspaceWrite"
+	| "dangerFullAccess";
+
+export interface SandboxPolicy {
+	readonly type: SandboxPolicyType;
+	readonly writableRoots?: readonly string[];
+	readonly networkAccess?: boolean;
+}
+
+export interface SandboxCapabilities {
+	readonly backend: string;
+	readonly available: boolean;
+	readonly unavailableCause?: string;
+	readonly modes?: readonly string[];
+	readonly networkEnforcement: string;
+	readonly networkDetail?: string;
+	readonly socketIsolation?: string;
+	readonly outerSandbox?: boolean;
+	readonly outerSandboxReason?: string;
+	readonly detail?: string;
+}
+
+export interface CapabilitiesReadResult {
+	readonly sandbox: SandboxCapabilities | null;
+}
+
+export interface SandboxFallback {
+	readonly cause: string;
+	readonly choice: string | null;
+}
+
 export interface StatusInfo {
 	readonly model: string;
 	readonly approval: string;
 	readonly sandbox: string;
 	readonly effort: string | null;
+	readonly sandboxFallback?: SandboxFallback | null;
 }
 
 export interface TokenBreakdown {
@@ -531,9 +576,20 @@ export interface ApprovalRequest {
 	readonly title: string;
 	readonly detail: string;
 	readonly reason: string | null;
+	readonly escalated?: boolean;
 }
 
+export type SandboxQuestionKind = "sandbox_choice" | "sandbox_root_grant";
+
+export type SandboxOptionId =
+	| "accept"
+	| "dangerously_accept"
+	| "grant_once"
+	| "grant_thread"
+	| "deny";
+
 export interface QuestionOption {
+	readonly id?: SandboxOptionId | (string & {});
 	readonly label: string;
 	readonly description: string;
 	readonly preview: string | null;
@@ -541,6 +597,7 @@ export interface QuestionOption {
 
 export interface QuestionItem {
 	readonly id: string;
+	readonly kind?: SandboxQuestionKind | (string & {});
 	readonly header: string;
 	readonly question: string;
 	readonly options: readonly QuestionOption[];

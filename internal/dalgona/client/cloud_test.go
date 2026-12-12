@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -95,6 +96,59 @@ func TestCloudUpCreatesRecordsAndSeedsTheBox(t *testing.T) {
 		t.Fatalf("recorded remote %+v", got)
 	}
 	f.requireProgress(t, step(ProgressConnecting, 0, 2), step(ProgressPublishing, 1, 2), step(ProgressFinished, 2, 2))
+}
+
+type authBox struct{ sandboxsvc.Service }
+
+func (b authBox) Connect(ctx context.Context, id string, endpoint sandboxsvc.Endpoint) (io.ReadWriteCloser, error) {
+	if endpoint != sandboxsvc.ProvisionAuth {
+		return b.Service.Connect(ctx, id, endpoint)
+	}
+	if id != "dalgona-remote-work" {
+		return nil, errors.New("wrong box for provisioning")
+	}
+	client, server := net.Pipe()
+	go func() {
+		defer func() { _ = server.Close() }()
+		runner.ProvisionAuthMain(nil, server, server)
+	}()
+	return client, nil
+}
+
+func TestCloudUpWaitsForPrivateAuthPublication(t *testing.T) {
+	f := newCloudFixture(t, map[string]config.RemoteSpec{"work": {Service: "fake"}})
+	f.remotes.services = registry.New(registry.Options{Build: func(context.Context, config.RunnerSpec) (sandboxsvc.Service, error) {
+		return authBox{f.svc}, nil
+	}})
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("DALGONA_SANDBOX_MODE", "off")
+	t.Setenv("DALGONA_SYNCFS", "")
+	data := "{\n" + strings.Repeat(" ", 4096) + "\"fixture\": []\n}\n"
+	if err := os.WriteFile(filepath.Join(f.home, "auth.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	req := CloudUpRequest{CloudRequest: f.request("work"), Workspace: t.TempDir(), CopyAuth: true}
+	if _, err := f.remotes.CloudUp(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	f.requireProgress(t, step(ProgressConnecting, 0, 3), step(ProgressPublishing, 1, 3), step(ProgressPublishing, 2, 3), step(ProgressFinished, 3, 3))
+	target := filepath.Join(home, ".dalgona", "auth.json")
+	if got, err := os.ReadFile(target); err != nil || string(got) != data {
+		t.Fatalf("box auth did not match the local file: %v", err)
+	}
+	if err := os.Remove(target); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	f.progress = nil
+	if _, err := f.remotes.CloudUp(t.Context(), req); err == nil {
+		t.Fatal("cloud up succeeded despite failed publication")
+	}
+	f.requireProgress(t, step(ProgressConnecting, 0, 3), step(ProgressPublishing, 1, 3), step(ProgressPublishing, 2, 3))
 }
 
 func TestCloudDownDestroysOnlyTheConfirmedBox(t *testing.T) {

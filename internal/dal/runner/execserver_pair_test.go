@@ -32,7 +32,7 @@ func TestExecWS_servesPlainJSONClient(t *testing.T) {
 	token := "pair-token"
 	ctx := t.Context()
 	done := make(chan error, 1)
-	go func() { done <- serveExecWS(ctx, listener, local, token, nil) }()
+	go func() { done <- serveExecWSOptions(ctx, listener, execWSOptions{local: local, token: token}) }()
 	t.Cleanup(func() { stopContractServer(t, listener, done) })
 
 	ws, _, err := websocket.Dial(ctx, "ws://"+listener.Addr().String()+"/", &websocket.DialOptions{

@@ -961,6 +961,78 @@ func TestKeywordActivationDoesNotShiftDockHeight(t *testing.T) {
 	}
 }
 
+func TestComposerSandboxPickerUsesDraftOnlyWithoutOpenThread(t *testing.T) {
+	h := quickSelectorHarness(t)
+	h.view.endpoints[0].DraftSandbox = "read-only"
+	h.view.endpoints[0].Config.SandboxMode = "workspace-write"
+	thread := h.view.threads[testThreadKey]
+	thread.Sandbox = ""
+	h.frame()
+	if !h.shows("Sandbox: workspace") {
+		t.Fatal("thread without a sandbox choice must show the configured workspace mode")
+	}
+
+	h.env.Thread = state.ThreadKey{Endpoint: testEndpoint}
+	h.frame()
+	if !h.shows("Sandbox: read-only") {
+		t.Fatal("new thread must show the draft's read-only mode")
+	}
+
+	h.env.Thread = testThreadKey
+	thread.Sandbox = "off"
+	h.frame()
+	if !h.shows("Sandbox: sandbox off") {
+		t.Fatal("thread's sandbox off choice must override the configured mode and the draft")
+	}
+
+	h.view.endpoints[0].DraftSandbox = ""
+	thread.Sandbox, thread.EffectiveSandbox = "read-only", "off"
+	h.frame()
+	if !h.shows("Sandbox: read-only") {
+		t.Fatal("thread that fell back to off must keep its requested read-only pill")
+	}
+
+	h.env.Thread = state.ThreadKey{Endpoint: testEndpoint}
+	h.frame()
+	if !h.shows("Sandbox: workspace") {
+		t.Fatal("new thread without a draft choice must show the configured workspace mode")
+	}
+}
+
+func TestComposerSandboxPickerSwitchesThreadModeWithoutConfigWrite(t *testing.T) {
+	h := quickSelectorHarness(t)
+	h.click("Sandbox: workspace")
+	if !h.dock.selectors.isOpen() {
+		t.Fatal("expected Sandbox quick selector to open")
+	}
+	if !h.shows("read-only") || !h.shows("workspace-write") || !h.shows("off") {
+		t.Fatal("expected all 3 sandbox modes in selector")
+	}
+	h.click("read-only")
+	if got := intentsOf[state.Call](h); len(got) != 0 {
+		t.Fatalf("sandbox selector must not issue config/batchWrite, got %+v", got)
+	}
+	sw := intentsOf[state.SetThreadSandbox](h)
+	if len(sw) != 1 || sw[0].Thread != testThreadKey || sw[0].Mode != "read-only" {
+		t.Fatalf("SetThreadSandbox intents = %+v, want thread=%v mode=read-only", sw, testThreadKey)
+	}
+}
+
+func TestComposerShowsOuterSandboxIndicatorWhenReported(t *testing.T) {
+	h := quickSelectorHarness(t)
+	if h.shows("Outer sandbox") {
+		t.Fatal("outer sandbox indicator shown when Capabilities.Sandbox is nil")
+	}
+	h.view.endpoints[0].Capabilities.Sandbox = &rpc.SandboxCapabilities{
+		OuterSandbox:       true,
+		OuterSandboxReason: "running inside container",
+	}
+	h.frame()
+	if !h.shows("Outer sandbox") {
+		t.Fatal("outer sandbox indicator missing when Capabilities.Sandbox.OuterSandbox is true")
+	}
+}
+
 func TestSlashRunDispatchesRecipeRunWithSpaceArgsAndStarPath(t *testing.T) {
 	cases := []struct {
 		typed  string
@@ -974,6 +1046,26 @@ func TestSlashRunDispatchesRecipeRunWithSpaceArgsAndStarPath(t *testing.T) {
 	}
 	for _, tc := range cases {
 		assertSlashRunDispatches(t, tc.typed, tc.target, tc.prompt)
+	}
+}
+
+func TestSlashSandboxCommandSwitchesAndInspects(t *testing.T) {
+	h := quickSelectorHarness(t)
+	h.typeText("/sandbox read-only")
+	h.press(key.NameReturn, 0)
+	sw := intentsOf[state.SetThreadSandbox](h)
+	if len(sw) != 1 || sw[0].Thread != testThreadKey || sw[0].Mode != "read-only" {
+		t.Fatalf("SetThreadSandbox intents = %+v, want read-only", sw)
+	}
+	h.typeText("/sandbox")
+	h.press(key.NameReturn, 0)
+	if len(h.routes) != 1 || h.routes[0].Panel != "sandbox" {
+		t.Fatalf("routes = %+v, want sandbox inspect route", h.routes)
+	}
+	for _, fallback := range []string{"accept", "dangerously_accept", "dangerouslyAccept"} {
+		if got := sandboxDisplay(fallback); got != "sandbox off" {
+			t.Fatalf("sandboxDisplay(%q) = %q, want sandbox off", fallback, got)
+		}
 	}
 }
 

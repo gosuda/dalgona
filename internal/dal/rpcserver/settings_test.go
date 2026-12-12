@@ -36,7 +36,7 @@ type batchWriteResult struct {
 
 func setDefaultSettings(t *testing.T, r *rig) {
 	t.Helper()
-	r.cfg.Config.Sandbox = config.SandboxWorkspaceWrite
+	r.cfg.Config.Sandbox.Mode = config.SandboxWorkspaceWrite
 	r.cfg.Config.ToolMode = config.ToolModeEvalFirst
 	r.cfg.Config.EditStyle = config.EditStyleSpec{Default: "anchor"}
 	r.cfg.Config.ShellEnv = config.ShellEnvSnapshot
@@ -190,7 +190,10 @@ func TestSettingsReadListsInteractiveSettings(t *testing.T) {
 	}
 	want := []settingRead{
 		{Key: "approval", Value: "ask", DefaultValue: "auto", Options: []any{"auto", "yolo", "ask"}},
-		{Key: "sandbox", Value: "workspace-write", DefaultValue: "workspace-write", Options: []any{"workspace-write", "off"}},
+		{Key: "sandbox.mode", Value: "workspace-write", DefaultValue: "workspace-write", Options: []any{"read-only", "workspace-write", "off"}},
+		{Key: "sandbox.writable_roots", Value: []any{}, DefaultValue: []any{}, Options: []any{}},
+		{Key: "sandbox.network", Value: "allow", DefaultValue: "allow", Options: []any{"allow", "deny"}},
+		{Key: "sandbox.on_unavailable", Value: "adaptive", DefaultValue: "adaptive", Options: []any{"adaptive", "ask", "prompt-each", "allow", "fail"}},
 		{Key: "tool_mode", Value: "eval-first", DefaultValue: "eval-first", Options: []any{"normal", "eval-first", "eval-only"}},
 		{Key: "edit_style", Value: "anchor", DefaultValue: "anchor", Options: []any{"anchor", "magic", "hashline"}},
 		{Key: "shell_env", Value: "snapshot", DefaultValue: "snapshot", Options: []any{"snapshot", "inherit"}},
@@ -212,6 +215,19 @@ func TestSettingsReadListsInteractiveSettings(t *testing.T) {
 			t.Fatalf("setting %d = %+v, want %+v", i, result.Settings[i], want[i])
 		}
 	}
+
+	c.ok("config/batchWrite", map[string]any{"edits": []any{
+		batchEdit("sandbox.mode", "read-only"),
+		batchEdit("sandbox.writable_roots", []string{"/tmp"}),
+		batchEdit("sandbox.network", "deny"),
+		batchEdit("sandbox.on_unavailable", "fail"),
+	}}, nil)
+	requireSettingValues(t, readSettings(t, c), map[string]any{
+		"sandbox.mode":           "read-only",
+		"sandbox.writable_roots": []any{"/tmp"},
+		"sandbox.network":        "deny",
+		"sandbox.on_unavailable": "fail",
+	})
 }
 
 func TestDalSettingWritesRejectEditReviewBeforePersistence(t *testing.T) {
@@ -303,7 +319,7 @@ func TestSettingsWriteAcceptsAllInteractiveKeysAndAliases(t *testing.T) {
 	c := r.connect()
 	c.ok("config/batchWrite", map[string]any{"edits": []any{
 		batchEdit("approval", "yolo"),
-		batchEdit("sandbox", "off"),
+		batchEdit("sandbox.mode", "off"),
 		batchEdit("tool_mode", "eval-only"),
 		batchEdit("edit_style", "magic"),
 		batchEdit("shell_env", "inherit"),
@@ -318,7 +334,7 @@ func TestSettingsWriteAcceptsAllInteractiveKeysAndAliases(t *testing.T) {
 		batchEdit("notifications", false),
 	}}, nil)
 	requireSettingValues(t, readSettings(t, c), map[string]any{
-		"approval": "yolo", "sandbox": "off", "tool_mode": "eval-only", "edit_style": "magic",
+		"approval": "yolo", "sandbox.mode": "off", "tool_mode": "eval-only", "edit_style": "magic",
 		"shell_env": "inherit", "usage_reserve_pct": float64(37), "verbosity": "low", "theme": "night",
 		"icons": "nerd", "statusHide": []any{"cost"}, "editReview": true, "memory.enabled": false,
 		"lsp.enabled": true, "notifications": false,
@@ -333,7 +349,7 @@ func TestSettingsWriteAcceptsAllInteractiveKeysAndAliases(t *testing.T) {
 		c.ok("config/value/write", edit, nil)
 	}
 	requireSettingValues(t, readSettings(t, c), map[string]any{
-		"approval": "ask", "sandbox": "workspace-write",
+		"approval": "ask", "sandbox.mode": "workspace-write",
 		"statusHide": []any{"folder"}, "editReview": false,
 	})
 }

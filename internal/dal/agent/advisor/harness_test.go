@@ -236,7 +236,7 @@ func newHarness(t *testing.T, configure func(*config.Config)) *harness {
 	}
 	h.cfg = config.Config{
 		Home: h.home, Cwd: h.cwd, Model: "openai/gpt-test", Approval: config.ApprovalAuto,
-		Sandbox: config.SandboxOff, Product: config.ProductDalgona, Reasoning: config.ReasoningDefault,
+		Sandbox: config.SandboxConfig{Mode: config.SandboxOff}, Product: config.ProductDalgona, Reasoning: config.ReasoningDefault,
 		CompactionThreshold: .8, CompactionKeepTokens: 20000,
 		Advisor: config.AdvisorConfig{
 			Enabled: true, Review: config.AdvisorReviewTurn, Interval: 1, Sync: config.AdvisorSyncOff,

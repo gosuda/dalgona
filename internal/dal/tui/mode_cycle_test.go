@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"slices"
 	"strings"
 	"testing"
 
@@ -10,21 +9,18 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
-func requireBatchEdits(t *testing.T, call callRecord, policy, sandbox string) {
+func requireApprovalWrite(t *testing.T, call callRecord, policy string) {
 	t.Helper()
-	if call.method != "config/batchWrite" {
-		t.Fatalf("method = %q, want config/batchWrite", call.method)
+	if call.method != "config/value/write" {
+		t.Fatalf("method = %q, want config/value/write", call.method)
 	}
-	batch, ok := call.params.(settingsBatch)
+	params, ok := call.params.(rpc.ConfigValueWriteParams)
 	if !ok {
-		t.Fatalf("params type = %T, want settingsBatch", call.params)
+		t.Fatalf("params type = %T, want rpc.ConfigValueWriteParams", call.params)
 	}
-	want := []settingEdit{
-		{KeyPath: "approval_policy", Value: policy, MergeStrategy: "replace"},
-		{KeyPath: "sandbox_mode", Value: sandbox, MergeStrategy: "replace"},
-	}
-	if !slices.Equal(batch.Edits, want) {
-		t.Fatalf("edits = %#v, want %#v", batch.Edits, want)
+	want := rpc.ConfigValueWriteParams{KeyPath: "approval_policy", MergeStrategy: "replace", Value: policy}
+	if params != want {
+		t.Fatalf("params = %#v, want %#v", params, want)
 	}
 }
 
@@ -52,7 +48,7 @@ func submitPromptText(t *testing.T, m model, text string) model {
 	return runCommand(t, m, m.submitPrompt(), "submitPrompt sent no command")
 }
 
-func TestCycleApprovalModePersistsBatchAndOverridesTurnStart(t *testing.T) {
+func TestCycleApprovalModePersistsApprovalAndLeavesSandboxUntouched(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
 	m := humaneModel(t, caller, t.TempDir())
@@ -63,9 +59,12 @@ func TestCycleApprovalModePersistsBatchAndOverridesTurnStart(t *testing.T) {
 
 	m, cmd := drive(t, m, press(tea.KeyTab, tea.ModShift, ""))
 	m = runCommand(t, m, cmd, "shift+tab ask->auto sent no command")
-	requireBatchEdits(t, caller.calls[0], "on-request", "workspace-write")
+	requireApprovalWrite(t, caller.calls[0], "on-request")
 	if m.prefs["approval"] != "auto" {
 		t.Fatalf("prefs[approval] = %q, want auto", m.prefs["approval"])
+	}
+	if m.thread.sandbox != "workspace-write" {
+		t.Fatalf("sandbox = %q, want workspace-write unchanged", m.thread.sandbox)
 	}
 
 	m = submitPromptText(t, m, "first turn")
@@ -74,19 +73,22 @@ func TestCycleApprovalModePersistsBatchAndOverridesTurnStart(t *testing.T) {
 	m, _ = drive(t, m, newNotification("turn/completed", []byte(`{"threadId":"t1","turn":{"id":"turn-1","items":[],"status":"completed"}}`)))
 	m, cmd = drive(t, m, press(tea.KeyTab, tea.ModShift, ""))
 	m = runCommand(t, m, cmd, "shift+tab auto->yolo sent no command")
-	requireBatchEdits(t, caller.calls[2], "never", "danger-full-access")
+	requireApprovalWrite(t, caller.calls[2], "never")
 	if m.prefs["approval"] != "yolo" {
 		t.Fatalf("prefs[approval] = %q, want yolo", m.prefs["approval"])
+	}
+	if m.thread.sandbox != "workspace-write" {
+		t.Fatalf("sandbox = %q after yolo cycle, want workspace-write unchanged", m.thread.sandbox)
 	}
 
 	m.queue = []followup{{text: "queued followup"}}
 	m = runCommand(t, m, m.startQueuedFollowup(), "startQueuedFollowup sent no command")
-	requireTurnOverrides(t, caller.calls[3], "", "never", "dangerFullAccess")
+	requireTurnOverrides(t, caller.calls[3], "", "never", "workspaceWrite")
 }
 
 func TestCycleApprovalFailureRollsBackAndPreservesPrefs(t *testing.T) {
 	t.Parallel()
-	caller := &rejectingCaller{reject: "config/batchWrite"}
+	caller := &rejectingCaller{reject: "config/value/write"}
 	m := humaneModel(t, caller, t.TempDir())
 	m.conn.threadOpen = true
 	m.thread.approvalMode = "auto"
@@ -94,8 +96,8 @@ func TestCycleApprovalFailureRollsBackAndPreservesPrefs(t *testing.T) {
 	m.setPref("approval", "ask")
 
 	m, cmd := drive(t, m, press(tea.KeyTab, tea.ModShift, ""))
-	if m.thread.approvalMode != "yolo" || m.thread.sandbox != "off" {
-		t.Fatalf("optimistic mode = %q/%q, want yolo/off", m.thread.approvalMode, m.thread.sandbox)
+	if m.thread.approvalMode != "yolo" || m.thread.sandbox != "workspace-write" {
+		t.Fatalf("optimistic mode = %q/%q, want yolo/workspace-write", m.thread.approvalMode, m.thread.sandbox)
 	}
 	m = runCommand(t, m, cmd, "shift+tab mode cycle sent no command")
 	if m.thread.approvalMode != "auto" || m.thread.sandbox != "workspace-write" {
@@ -137,7 +139,7 @@ func TestCycleEffortFailureRollsBack(t *testing.T) {
 
 func TestCycleModeIgnoresStaleErrorAfterNewerCycleOrThreadSwitch(t *testing.T) {
 	t.Parallel()
-	caller := &rejectingCaller{reject: "config/batchWrite"}
+	caller := &rejectingCaller{reject: "config/value/write"}
 	m := humaneModel(t, caller, t.TempDir())
 	m.thread.approvalMode = "auto"
 	m.thread.sandbox = "workspace-write"

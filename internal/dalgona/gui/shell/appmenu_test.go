@@ -55,6 +55,7 @@ var paletteDestinations = []struct{ label, panel string }{
 	{"Handoff", "handoff"},
 	{"Copy output", "copy"},
 	{"Keywords", "keywords"},
+	{"Sandbox", "sandbox"},
 }
 
 func menuView(key0 state.ThreadKey, activeTurn string) *state.View {
@@ -75,9 +76,15 @@ func TestApplicationMenuOpensEveryPaletteDestinationForTheOpenThread(t *testing.
 	for _, d := range paletteDestinations {
 		h.click(v, appMenuLabel)
 		h.click(v, d.label)
-		got := h.panels[d.panel].opened
-		if len(got) != 1 || got[0].Panel != d.panel || got[0].Thread != key0 {
-			t.Fatalf("%q opened %s with %+v, want one route for %v", d.label, d.panel, got, key0)
+		if d.panel == sandboxRoute {
+			if !h.shell.panel.showing(sandboxRoute) {
+				t.Fatalf("%q did not open built-in sandbox panel", d.label)
+			}
+		} else {
+			got := h.panels[d.panel].opened
+			if len(got) != 1 || got[0].Panel != d.panel || got[0].Thread != key0 {
+				t.Fatalf("%q opened %s with %+v, want one route for %v", d.label, d.panel, got, key0)
+			}
 		}
 		h.shell.closePanel()
 		h.frame(v)
@@ -115,7 +122,7 @@ func TestApplicationMenuStatesTheMissingThreadAndOpensNothing(t *testing.T) {
 			t.Fatalf("%q opened %s without a thread", d.label, d.panel)
 		}
 	}
-	for _, label := range []string{"Model", "Settings", "Log in", "Earlier threads", "New thread", "Keyboard shortcuts", "Endpoints", "MCP servers", "Diagnostics", "Failures", "Preset", "Usage", "Report a bug", "Keywords", newWindowEntry, closeWindowEntry} {
+	for _, label := range []string{"Model", "Settings", "Log in", "Earlier threads", "New thread", "Keyboard shortcuts", "Endpoints", "MCP servers", "Diagnostics", "Failures", "Preset", "Usage", "Report a bug", "Keywords", "Sandbox", newWindowEntry, closeWindowEntry} {
 		if n, ok := h.button(label); !ok || n.Desc.Disabled {
 			t.Fatalf("%q without a thread: found %v, disabled %v, want an enabled entry", label, ok, n.Desc.Disabled)
 		}
@@ -213,11 +220,15 @@ func menuFitsAndTabReachesEveryEntry(t *testing.T, size image.Point) {
 	}
 	h.click(v, appMenuLabel)
 	h.frame(v)
-	want := make([]string, 0, len(paletteDestinations)+3)
-	for _, d := range paletteDestinations {
-		want = append(want, d.label)
+	want := []string{
+		"Model", settingsEntry, "Log in", "Earlier threads", "New thread",
+		"Compact context", "Fork at a turn", "Branches", "Rewind", "Advisor",
+		"Mail", "Review changes", keysEntry, "Endpoints", "Runner",
+		"MCP servers", "Changes", "Files", "Terminal", diagnosticsEntry,
+		"Failures", "Preset", "Usage", "Callers", "Agents", "Side question",
+		"Undo files", "Report a bug", "Handoff", "Copy output", "Keywords",
+		"Run recipe", "Sandbox", newWindowEntry, closeWindowEntry,
 	}
-	want = append(want, "Run recipe", newWindowEntry, closeWindowEntry)
 	for i, label := range want {
 		if i > 0 {
 			h.router.MoveFocus(key.FocusForward)

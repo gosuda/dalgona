@@ -113,12 +113,41 @@ func parseContext(ctx context.Context, mode string) (context.Context, context.Ca
 	return ctx, func() {}
 }
 
+func searchSandbox(env tool.Env) (runner.Sandbox, error) {
+	if env.Sandbox.Mode == runner.SandboxOff {
+		return runner.Sandbox{Mode: runner.SandboxOff}, nil
+	}
+	compiled, err := runner.CompilePolicy(runner.PolicyInput{
+		Mode:          runner.SandboxReadOnly,
+		Network:       env.Sandbox.Network,
+		Profile:       runner.ProfileStrict,
+		Cwd:           env.Cwd,
+		DeniedSockets: env.Sandbox.DeniedSockets,
+	})
+	if err == nil {
+		return compiled.Sandbox(), nil
+	}
+	if !tool.IsLocalRunner(env.Runner) {
+		return runner.Sandbox{
+			Mode:          runner.SandboxReadOnly,
+			Network:       env.Sandbox.Network,
+			Profile:       runner.ProfileStrict,
+			DeniedSockets: env.Sandbox.DeniedSockets,
+		}, nil
+	}
+	return runner.Sandbox{}, err
+}
+
 func runSearch(ctx context.Context, env tool.Env, id string, raw jsontext.Value, ref indexRef) (outcome, error) {
+	sandbox, err := searchSandbox(env)
+	if err != nil {
+		return outcome{}, machinery(ctx, fmt.Errorf("search: compile sandbox: %w", err))
+	}
 	spec := runner.ProcessSpec{
 		ID: id, Argv: searchArgs(raw, ref, time.Now()),
-		Dir: env.Cwd, Sandbox: env.Sandbox,
+		Dir: env.Cwd, Sandbox: sandbox,
 	}
-	if err := env.Runner.Start(ctx, spec); err != nil {
+	if err = env.Runner.Start(ctx, spec); err != nil {
 		return outcome{}, machinery(ctx, fmt.Errorf("search: start subprocess: %w", err))
 	}
 	data, err := collect(ctx, env.Runner, id)

@@ -52,6 +52,16 @@ func (op WorkspaceOp) Reads() bool {
 	return op == WorkspaceStat || op == WorkspaceList || op == WorkspaceRead
 }
 
+func (op WorkspaceOp) mutates() bool {
+	switch op {
+	case WorkspaceStage, WorkspacePublish, WorkspaceDiscard, WorkspaceMkdir, WorkspaceRename, WorkspaceRemove:
+		return true
+	case WorkspaceStat, WorkspaceList, WorkspaceRead:
+		return false
+	}
+	return false
+}
+
 type WorkspaceRequest struct {
 	Op        WorkspaceOp `json:"op"`
 	Root      string      `json:"root"`

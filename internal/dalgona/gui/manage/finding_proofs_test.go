@@ -256,19 +256,6 @@ func TestFileLoadKeepsItsStartingWorkspaceAcrossPages(t *testing.T) {
 func TestResizeConflictRetriesWithTheLatestGeometry(t *testing.T) {
 	r, p, pty := terminalRig(t)
 	s := r.startTerminal(p)
-	r.daemon.onAt(remoteEndpoint, rpc.MethodTerminalResize, func(c call) (any, error) {
-		var q rpc.TerminalResizeParams
-		if err := decodeParams(c, &q); err != nil {
-			return nil, err
-		}
-		if q.ResizeSeq == "2" {
-			pty.mu.Lock()
-			pty.resizeSeq = 2
-			pty.mu.Unlock()
-			return nil, rpc.NativeKind(rpc.ErrorOperationConflict)
-		}
-		return pty.resize(c)
-	})
 	eventually(t, "the initial resize settles", func() bool {
 		s.mu.Lock()
 		on := s.resizeOn
@@ -278,7 +265,21 @@ func TestResizeConflictRetriesWithTheLatestGeometry(t *testing.T) {
 	n0 := len(r.daemon.sent(rpc.MethodTerminalResize))
 	pty.mu.Lock()
 	r0 := len(pty.resizes)
+	conflictSeq := pty.resizeSeq + 1
 	pty.mu.Unlock()
+	r.daemon.onAt(remoteEndpoint, rpc.MethodTerminalResize, func(c call) (any, error) {
+		var q rpc.TerminalResizeParams
+		if err := decodeParams(c, &q); err != nil {
+			return nil, err
+		}
+		if q.ResizeSeq == rpc.FormatDecimal(conflictSeq) {
+			pty.mu.Lock()
+			pty.resizeSeq = conflictSeq
+			pty.mu.Unlock()
+			return nil, rpc.NativeKind(rpc.ErrorOperationConflict)
+		}
+		return pty.resize(c)
+	})
 	s.resize(100, 30)
 	eventually(t, "the retry lands with a fresh sequence", func() bool {
 		pty.mu.Lock()

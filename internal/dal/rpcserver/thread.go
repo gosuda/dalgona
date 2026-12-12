@@ -17,6 +17,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
@@ -71,7 +72,9 @@ func sandboxMode(mode string) (config.SandboxMode, error) {
 		return "", nil
 	case "danger-full-access", string(config.SandboxOff):
 		return config.SandboxOff, nil
-	case "workspace-write", "read-only":
+	case string(config.SandboxReadOnly):
+		return config.SandboxReadOnly, nil
+	case string(config.SandboxWorkspaceWrite):
 		return config.SandboxWorkspaceWrite, nil
 	}
 	return "", invalidParams("unsupported sandbox " + mode)
@@ -90,17 +93,82 @@ func policyName(approval string) string {
 }
 
 func sandboxModeName(sandbox string) string {
-	if config.SandboxMode(sandbox) == config.SandboxOff {
+	switch config.SandboxMode(sandbox) {
+	case config.SandboxOff:
 		return "danger-full-access"
+	case config.SandboxReadOnly:
+		return "read-only"
+	case config.SandboxWorkspaceWrite:
+		return "workspace-write"
 	}
 	return "workspace-write"
 }
 
-func sandboxPolicy(sandbox string) rpc.SandboxPolicy {
-	if config.SandboxMode(sandbox) == config.SandboxOff {
+func runnerSandboxMode(mode config.SandboxMode) runner.SandboxMode {
+	switch mode {
+	case config.SandboxOff:
+		return runner.SandboxOff
+	case config.SandboxReadOnly:
+		return runner.SandboxReadOnly
+	case config.SandboxWorkspaceWrite:
+		return runner.SandboxWorkspaceWrite
+	}
+	return runner.SandboxWorkspaceWrite
+}
+
+func runnerNetworkMode(network config.SandboxNetwork) runner.NetworkMode {
+	switch network {
+	case config.SandboxNetworkDeny:
+		return runner.NetworkDeny
+	case config.SandboxNetworkAllow:
+		return runner.NetworkAllow
+	}
+	return runner.NetworkAllow
+}
+
+func sandboxPolicyFromMode(mode config.SandboxMode, compiled *runner.CompiledPolicy) rpc.SandboxPolicy {
+	if compiled != nil {
+		netAccess := compiled.Network != runner.NetworkDeny
+		switch compiled.Confinement.Mode {
+		case runner.SandboxOff:
+			return rpc.SandboxPolicy{Type: "dangerFullAccess"}
+		case runner.SandboxReadOnly:
+			return rpc.SandboxPolicy{Type: "readOnly", NetworkAccess: &netAccess}
+		case runner.SandboxWorkspaceWrite:
+			return rpc.SandboxPolicy{Type: "workspaceWrite", WritableRoots: compiled.WritableRoots, NetworkAccess: &netAccess}
+		}
+	}
+	switch mode {
+	case config.SandboxOff:
 		return rpc.SandboxPolicy{Type: "dangerFullAccess"}
+	case config.SandboxReadOnly:
+		return rpc.SandboxPolicy{Type: "readOnly"}
+	case config.SandboxWorkspaceWrite:
+		return rpc.SandboxPolicy{Type: "workspaceWrite"}
 	}
 	return rpc.SandboxPolicy{Type: "workspaceWrite"}
+}
+
+func skippedRootsOf(items []runner.SkippedRoot) []rpc.SkippedRoot {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make([]rpc.SkippedRoot, len(items))
+	for i, item := range items {
+		out[i] = rpc.SkippedRoot{Path: item.Path, Reason: item.Reason}
+	}
+	return out
+}
+
+func effectiveSandboxOf(compiled runner.CompiledPolicy) *rpc.EffectiveSandbox {
+	return &rpc.EffectiveSandbox{
+		Mode:          string(compiled.Confinement.Mode),
+		Network:       string(compiled.Confinement.Network),
+		NetworkDetail: compiled.Confinement.NetworkDetail,
+		WritableRoots: slices.Clone(compiled.Confinement.WritableRoots),
+		SkippedRoots:  skippedRootsOf(compiled.Confinement.SkippedRoots),
+		OuterSandbox:  compiled.Confinement.OuterSandbox,
+	}
 }
 
 func effortName(reasoning config.Reasoning) string {
@@ -184,6 +252,9 @@ func (s *server) watched(ctx context.Context, id string) (*agent.Thread, error) 
 		return nil, err
 	}
 	_, _, err = s.watch(ctx, thread, (*tracker).replayLive)
+	if err == nil {
+		s.setActiveThread(id)
+	}
 	return thread, err
 }
 
@@ -200,6 +271,12 @@ func (s *server) session(thread *agent.Thread, snap snapshot) (rpc.ThreadStartRe
 	if resolved, resolveErr := thread.EffectiveSandbox(); resolveErr == nil {
 		effective = resolved
 	}
+	var compiled *runner.CompiledPolicy
+	var effectiveInfo *rpc.EffectiveSandbox
+	if policy, compileErr := thread.CompiledSandbox(); compileErr == nil {
+		compiled = &policy
+		effectiveInfo = effectiveSandboxOf(policy)
+	}
 	cause, choice, err := thread.SandboxFallback()
 	if err != nil {
 		return rpc.ThreadStartResponse{}, hostError(err, thread.ID(), "")
@@ -207,12 +284,13 @@ func (s *server) session(thread *agent.Thread, snap snapshot) (rpc.ThreadStartRe
 	return rpc.ThreadStartResponse{
 		ApprovalPolicy: policyName(string(current.Approval)), ApprovalsReviewer: "user",
 		Cwd: snap.created.Cwd, Model: current.Model, ModelProvider: provider(current.Model),
-		Sandbox:         sandboxPolicy(string(effective)),
-		ReasoningEffort: cmp.Or(effortName(current.Effort), effortName(s.host.Config().Reasoning)),
-		TurnEffort:      snap.turnEffort,
-		TokenUsage:      snap.usage,
-		SandboxFallback: sandboxFallbackOf(cause, choice),
-		Thread:          s.threadObject(info, threadStatus(thread), snap.turns),
+		Sandbox:          sandboxPolicyFromMode(effective, compiled),
+		EffectiveSandbox: effectiveInfo,
+		ReasoningEffort:  cmp.Or(effortName(current.Effort), effortName(s.host.Config().Reasoning)),
+		TurnEffort:       snap.turnEffort,
+		TokenUsage:       snap.usage,
+		SandboxFallback:  sandboxFallbackOf(cause, choice),
+		Thread:           s.threadObject(info, threadStatus(thread), snap.turns),
 	}, nil
 }
 
@@ -278,7 +356,7 @@ func (s *server) spec(p rpc.ThreadStartParams) (agent.ThreadSpec, error) {
 	current := s.host.Config()
 	return agent.ThreadSpec{
 		Cwd: cwd, Model: qualifiedModel(p.Model, p.ModelProvider, current.Model),
-		Approval: cmp.Or(approval, current.Approval), Sandbox: cmp.Or(sandbox, current.Sandbox),
+		Approval: cmp.Or(approval, current.Approval), Sandbox: cmp.Or(sandbox, current.Sandbox.Mode),
 		Effort: effort, GateCommand: p.Gate,
 	}, nil
 }
@@ -302,6 +380,7 @@ func (s *server) announce(ctx context.Context, thread *agent.Thread, slot *subsc
 	if err != nil {
 		return nil, err
 	}
+	s.setActiveThread(thread.ID())
 	response, err := s.session(thread, snap)
 	if err != nil {
 		return nil, err
@@ -366,6 +445,7 @@ func (s *server) threadResume(ctx context.Context, params jsontext.Value) (jsont
 	if err != nil {
 		return nil, err
 	}
+	s.setActiveThread(thread.ID())
 	response, err := s.session(thread, snap)
 	if err != nil {
 		return nil, err
@@ -460,6 +540,17 @@ func (s *server) listedStatus(info agent.ThreadInfo) rpc.ThreadStatus {
 	return rpc.ThreadStatus{Type: "notLoaded"}
 }
 
+func threadEffectiveSandbox(thread *agent.Thread) *rpc.EffectiveSandbox {
+	if thread == nil {
+		return nil
+	}
+	policy, err := thread.CompiledSandbox()
+	if err != nil {
+		return nil
+	}
+	return effectiveSandboxOf(policy)
+}
+
 func (s *server) threadRead(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {
 	var p rpc.ThreadReadParams
 	err := decodeParams(params, func(name string, d *jsontext.Decoder) error {
@@ -478,7 +569,10 @@ func (s *server) threadRead(ctx context.Context, params jsontext.Value) (jsontex
 		return nil, unknownThread(p.ThreadID)
 	}
 	if !p.IncludeTurns {
-		return rpc.Marshal(rpc.ThreadReadResponse{Thread: s.threadObject(info, s.listedStatus(info), nil)})
+		return rpc.Marshal(rpc.ThreadReadResponse{
+			Thread:           s.threadObject(info, s.listedStatus(info), nil),
+			EffectiveSandbox: threadEffectiveSandbox(s.watchedThread(p.ThreadID)),
+		})
 	}
 	thread, err := s.open(ctx, p.ThreadID)
 	if err != nil {
@@ -488,7 +582,10 @@ func (s *server) threadRead(ctx context.Context, params jsontext.Value) (jsontex
 	if err != nil {
 		return nil, err
 	}
-	return rpc.Marshal(rpc.ThreadReadResponse{Thread: s.threadObject(info, threadStatus(thread), snap.turns)})
+	return rpc.Marshal(rpc.ThreadReadResponse{
+		Thread:           s.threadObject(info, threadStatus(thread), snap.turns),
+		EffectiveSandbox: threadEffectiveSandbox(thread),
+	})
 }
 
 func (s *server) threadNameSet(ctx context.Context, params jsontext.Value) (jsontext.Value, error) {

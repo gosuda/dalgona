@@ -228,4 +228,40 @@ describe("StatusBand", () => {
 			).toBe("block");
 		}
 	});
+
+	test("renders distinct sandbox glyphs for read-only, workspace-write, and off or fallback", () => {
+		const cases: readonly {
+			sandbox: string;
+			codePoint: number;
+			sandboxFallback?: { cause: string; choice: string | null };
+			wantLabel?: string;
+		}[] = [
+			{ sandbox: "read-only", codePoint: 0xf0341 },
+			{ sandbox: "workspace-write", codePoint: 0xf03d7 },
+			{ sandbox: "off", codePoint: 0xf002a },
+			{
+				sandbox: "accept",
+				codePoint: 0xf002a,
+				sandboxFallback: { cause: "no landlock", choice: "accept" },
+				wantLabel: "Sandbox accept · fallback: no landlock (accept)",
+			},
+		];
+		for (const tc of cases) {
+			cleanup();
+			const { container } = render(StatusBand, {
+				props: props({
+					status: {
+						...status,
+						sandbox: tc.sandbox,
+						sandboxFallback: tc.sandboxFallback ?? null,
+					},
+				}),
+			});
+			const glyph = container.querySelector('[data-item="sandbox"] .glyph');
+			expectGlyph(glyph?.textContent ?? undefined, tc.codePoint);
+			if (tc.wantLabel !== undefined) {
+				expect(glyph?.getAttribute("aria-label")).toBe(tc.wantLabel);
+			}
+		}
+	});
 });

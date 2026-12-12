@@ -129,9 +129,34 @@ const (
 type SandboxMode string
 
 const (
+	SandboxReadOnly       SandboxMode = "read-only"
 	SandboxWorkspaceWrite SandboxMode = "workspace-write"
 	SandboxOff            SandboxMode = "off"
 )
+
+type SandboxNetwork string
+
+const (
+	SandboxNetworkAllow SandboxNetwork = "allow"
+	SandboxNetworkDeny  SandboxNetwork = "deny"
+)
+
+type SandboxUnavailablePolicy string
+
+const (
+	SandboxUnavailableAdaptive   SandboxUnavailablePolicy = "adaptive"
+	SandboxUnavailableAsk        SandboxUnavailablePolicy = "ask"
+	SandboxUnavailablePromptEach SandboxUnavailablePolicy = "prompt-each"
+	SandboxUnavailableAllow      SandboxUnavailablePolicy = "allow"
+	SandboxUnavailableFail       SandboxUnavailablePolicy = "fail"
+)
+
+type SandboxConfig struct {
+	Mode          SandboxMode
+	WritableRoots []string
+	Network       SandboxNetwork
+	OnUnavailable SandboxUnavailablePolicy
+}
 
 type ShellEnvMode string
 
@@ -315,8 +340,7 @@ type Config struct {
 	Reasoning                             Reasoning
 	Approval                              Approval
 	ToolMode                              ToolMode
-	Sandbox                               SandboxMode
-	SandboxWritableRoots                  []string
+	Sandbox                               SandboxConfig
 	ShellEnv                              ShellEnvMode
 	Verbosity                             Verbosity
 	Theme                                 Theme
@@ -361,7 +385,12 @@ func defaultConfigWithHome(product Product, home, cwd string) Config {
 		Home: home, Product: product, Cwd: cwd,
 		UsageReservePct: DefaultUsageReservePct,
 		Reasoning:       ReasoningDefault, Approval: ApprovalAuto, ToolMode: ToolModeEvalFirst,
-		Sandbox: SandboxWorkspaceWrite, Runner: "local", ShellEnv: ShellEnvSnapshot,
+		Sandbox: SandboxConfig{
+			Mode:          SandboxWorkspaceWrite,
+			Network:       SandboxNetworkAllow,
+			OnUnavailable: SandboxUnavailableAdaptive,
+		},
+		Runner: "local", ShellEnv: ShellEnvSnapshot,
 		Verbosity: VerbosityMedium, Theme: ThemeAuto, Icons: IconsAuto, StatusHide: []string{}, Notifications: true,
 		EditStyle: EditStyleSpec{Default: "anchor"}, CompactionThreshold: .8,
 		MaxSubagentStarts:    32,

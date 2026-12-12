@@ -2439,6 +2439,223 @@ describe("desktop notifications", () => {
 	});
 });
 
+describe("sandbox selection", () => {
+	beforeEach(() => {
+		vi.stubGlobal("history", { replaceState: vi.fn() });
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test.each(["read-only", "off"] as const)(
+		"reports the server's effective off mode after accepting a %s turn without changing the picker",
+		async (mode) => {
+			const reads: JsonValue[] = [];
+			let accepted = false;
+			const { dial } = fakeDial("none", {
+				"turn/start": () => {
+					accepted = true;
+					return {
+						turn: { id: "turn-sbx", items: [], status: "inProgress" },
+					};
+				},
+				"thread/read": (params) => {
+					const detail = thread(threadIdOf(params), []);
+					if (!accepted) return { thread: detail };
+					reads.push(params);
+					return { thread: detail, effectiveSandbox: { mode: "off" } };
+				},
+			});
+			const session = new Session(dial);
+			session.start(location);
+			await openThread(session, "t1");
+			session.setThreadSandboxMode(mode);
+			expect(session.status.sandbox).toBe("workspace-write");
+
+			expect(await session.sendMessage("check files")).toBe(true);
+			await vi.waitFor(() => {
+				expect(session.status.sandbox).toBe("off");
+			});
+			expect(reads).toContainEqual({ threadId: "t1", includeTurns: false });
+			expect(session.requestedSandboxMode).toBe(mode);
+			session.stop();
+		},
+	);
+
+	test("sends turn/start sandboxPolicy without calling config/batchWrite and scopes overrides per thread", async () => {
+		const turnStarts: JsonValue[] = [];
+		const batchWrites: JsonValue[] = [];
+		const { dial } = fakeDial("t1", {
+			"dalgona/capabilities/read": () => ({
+				version: 1,
+				daemonInstanceId: "daemon-1",
+				backendBuild: "dev",
+				platform: { os: "linux", arch: "amd64", pathStyle: "posix" },
+				features: {},
+				receiptMethods: [],
+				limits: {
+					frameBytes: 1024,
+					resultBytes: 1024,
+					subscriptions: 8,
+					snapshotHandles: 8,
+					workspaceHandles: 8,
+					terminalSessions: 4,
+				},
+				sandbox: {
+					backend: "landlock",
+					available: true,
+					modes: ["read-only", "workspace-write", "off"],
+					networkEnforcement: "none",
+					socketIsolation: "peerpidfd",
+					outerSandbox: true,
+					outerSandboxReason: "docker container",
+				},
+			}),
+			"config/batchWrite": (params) => {
+				batchWrites.push(params);
+				return { filePath: "/home/settings.toml", status: "ok", version: "v2" };
+			},
+			"turn/start": (params) => {
+				turnStarts.push(params);
+				return {
+					turn: { id: "turn-sbx", items: [], status: "inProgress" },
+				};
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		await vi.waitFor(() => {
+			expect(session.sandboxCapabilities?.outerSandbox).toBe(true);
+		});
+		expect(session.sandboxCapabilities?.outerSandboxReason).toBe(
+			"docker container",
+		);
+		expect(session.sandboxCapabilities?.socketIsolation).toBe("peerpidfd");
+
+		session.setThreadSandboxMode("read-only");
+		expect(session.requestedSandboxMode).toBe("read-only");
+		expect(session.status.sandbox).toBe("workspace-write");
+		expect(batchWrites).toHaveLength(0);
+
+		expect(await session.sendMessage("check files")).toBe(true);
+		expect(turnStarts[0]).toMatchObject({
+			threadId: "t1",
+			sandboxPolicy: { type: "readOnly" },
+		});
+		expect(session.status.sandbox).toBe("workspace-write");
+		expect(batchWrites).toHaveLength(0);
+
+		session.setThreadSandboxMode("off");
+		expect(session.requestedSandboxMode).toBe("off");
+		expect(session.status.sandbox).toBe("workspace-write");
+		expect(await session.sendMessage("run build")).toBe(true);
+		expect(turnStarts[1]).toMatchObject({
+			threadId: "t1",
+			sandboxPolicy: { type: "dangerFullAccess" },
+		});
+		expect(batchWrites).toHaveLength(0);
+
+		await session.selectThread("t2");
+		expect(session.requestedSandboxMode).toBeNull();
+		expect(session.status.sandbox).toBe("workspace-write");
+		expect(await session.sendMessage("other thread")).toBe(true);
+		expect(turnStarts[2]).not.toHaveProperty("sandboxPolicy");
+
+		await session.selectThread("t1");
+		expect(session.status.sandbox).toBe("workspace-write");
+		expect(session.requestedSandboxMode).toBe("off");
+		expect(await session.sendMessage("back on t1")).toBe(true);
+		expect(turnStarts[3]).toMatchObject({
+			threadId: "t1",
+			sandboxPolicy: { type: "dangerFullAccess" },
+		});
+		expect(batchWrites).toHaveLength(0);
+		session.stop();
+	});
+
+	test("keeps the read-only turn override when resume reports off without a sandbox backend", async () => {
+		const turnStarts: JsonValue[] = [];
+		let sandbox = "workspace-write";
+		const { dial } = fakeDial("none", {
+			"dalgona/capabilities/read": () => ({}),
+			"thread/resume": (params) => ({
+				...resumeAnswer("none")(params),
+				sandbox,
+			}),
+			"turn/start": (params) => {
+				turnStarts.push(params);
+				return {
+					turn: { id: "turn-resumed", items: [], status: "inProgress" },
+				};
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		expect(session.status.sandbox).toBe("workspace-write");
+		session.setThreadSandboxMode("read-only");
+
+		sandbox = "dangerFullAccess";
+		await session.selectThread("t1");
+		expect(session.sandboxCapabilities).toBeNull();
+		expect(session.status.sandbox).toBe("off");
+		expect(session.requestedSandboxMode).toBe("read-only");
+		expect(await session.sendMessage("resumed turn")).toBe(true);
+		expect(turnStarts[0]).toMatchObject({
+			threadId: "t1",
+			sandboxPolicy: { type: "readOnly" },
+		});
+		session.stop();
+	});
+
+	test("retains draft sandbox mode before createThread and applies it on first turn/start", async () => {
+		const turnStarts: JsonValue[] = [];
+		const { dial } = fakeDial("none", {
+			"thread/list": () => ({ data: [] }),
+			"thread/start": () => ({
+				thread: { ...thread("t-new", []), cwd: "/repo" },
+				model: "gpt-test",
+				approvalsReviewer: "user",
+				modelProvider: "openai",
+				approvalPolicy: "on-request",
+				sandbox: "workspace-write",
+				cwd: "/repo",
+			}),
+			"turn/start": (params) => {
+				turnStarts.push(params);
+				return {
+					turn: { id: "turn-draft", items: [], status: "inProgress" },
+				};
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await vi.waitFor(() => {
+			expect(session.connection).toBe("connected");
+		});
+		expect(session.activeThreadId).toBeNull();
+
+		const draftStatus = session.status.sandbox;
+		session.setThreadSandboxMode("read-only");
+		expect(session.requestedSandboxMode).toBe("read-only");
+		expect(session.status.sandbox).toBe(draftStatus);
+
+		await session.createThread();
+		expect(session.activeThreadId).toBe("t-new");
+		expect(session.requestedSandboxMode).toBe("read-only");
+		expect(session.status.sandbox).toBe("workspace-write");
+
+		expect(await session.sendMessage("first draft turn")).toBe(true);
+		expect(turnStarts[0]).toMatchObject({
+			threadId: "t-new",
+			sandboxPolicy: { type: "readOnly" },
+		});
+		session.stop();
+	});
+});
+
 describe("request pinning", () => {
 	beforeEach(() => {
 		vi.stubGlobal("history", { replaceState: vi.fn() });

@@ -16,7 +16,7 @@ import (
 const (
 	boxWorkspace = "/workspace"
 	baselineFile = "/workspace/.dalgona-baseline"
-	diffScript   = `cd /workspace && git add -A && out="$HOME/.dalgona/pull.diff" && mkdir -p "$HOME/.dalgona" && git diff --no-ext-diff --no-color --binary --cached "$1" -- . ':(exclude).dalgona-baseline' > "$out" && printf '\n%s' "$out"`
+	diffScript   = `cd /workspace && git add -A && out="/workspace/.git/dalgona-pull.diff" && git diff --no-ext-diff --no-color --binary --cached "$1" -- . ':(exclude).dalgona-baseline' > "$out" && printf '\n%s' "$out"`
 )
 
 var boxKillGrace = 2 * time.Second

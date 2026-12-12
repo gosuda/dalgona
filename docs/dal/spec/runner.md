@@ -66,7 +66,7 @@ The shim MUST write `pid` before it starts the command. `pid` MUST store the pro
 
 The shim MUST start the command in a new session and process group on Unix. It MUST record the group id in `pgid`. A group whose members are all zombies MUST count as stopped. On Windows it MUST assign the command to a named job object. On Windows it MUST start the command suspended. It MUST assign the suspended command to the job object. It MUST resume the command after the assignment. The shim MUST start the command on Windows with `CREATE_NO_WINDOW`. On Windows the shim MUST run a `cmd /C <command>` argv verbatim as `cmd /S /C "<command>"`. The `/S` switch MUST make `cmd` strip exactly the outer quote pair. The parent MUST reap the shim without waiting for the command in the caller.
 
-On Windows the shim MUST start a `workspace-write` command with the restricted token that [sandbox.md](sandbox.md) describes. The shim MUST create the token and apply the root grants before it starts the command. The shim MUST close the token handle after each start attempt, including a failed start. The shim MUST NOT apply the token to a command in mode `off`.
+On Windows, when `wxc-exec.exe` passes its strict `--probe`, the shim MUST invoke `wxc-exec.exe --policy <path> -- argv...` for `workspace-write` and `read-only` commands as [sandbox.md](sandbox.md) describes. When `wxc-exec.exe` is unavailable, the shim MUST NOT mutate NTFS ACLs and MUST keep Job Object hygiene (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and `JOBOBJECT_BASIC_UI_RESTRICTIONS`). The shim MUST NOT wrap a command in mode `off`.
 
 On Linux the shim MUST enable `PR_SET_CHILD_SUBREAPER` and reap exited descendants on cleanup. On every exit path the shim MUST stop remaining command descendants. It MUST send `SIGTERM`, wait up to two seconds, and then send `SIGKILL` unless `cancel` already requests `KILL`. On Windows the shim MUST set the kill-on-close limit on the job object. Closing the job handle MUST let the system stop the remaining children in the job.
 
@@ -117,7 +117,7 @@ The command environment MUST be the caller environment plus these defaults. Each
 - `npm_config_yes=true`
 - `PIP_NO_INPUT=1`
 
-The runner MUST stamp each spawned run with a fresh `DALGONA_RUN_ID` in `runid` and the child environment. The command environment MUST keep `DALGONA_RUN_ID` so descendants inherit it. The parent and the shim use `DALGONA_RUN_CWD`, `DALGONA_SANDBOX_MODE`, `DALGONA_SANDBOX_ROOTS`, `DALGONA_SANDBOX_DENIED`, `DALGONA_SHIM_EXEC`, and `DALGONA_SHIM_TEST_PAUSE`. The shim MUST remove these variables before it starts the command. The command environment MUST NOT contain them. In a sandboxed mode the runner also removes `DALGONA_HOME` and `DAL_HOME`, as [sandbox.md](sandbox.md) specifies.
+The runner MUST stamp each spawned run with a fresh `DALGONA_RUN_ID` in `runid` and the child environment. The command environment MUST keep `DALGONA_RUN_ID` so descendants inherit it. The parent and the shim use `DALGONA_RUN_CWD`, `DALGONA_SANDBOX_MODE`, `DALGONA_SANDBOX_NETWORK`, `DALGONA_SANDBOX_PROFILE`, `DALGONA_SANDBOX_ROOTS`, `DALGONA_SANDBOX_DENIED`, `DALGONA_SANDBOX_CACHE`, `DALGONA_SHIM_EXEC`, and `DALGONA_SHIM_TEST_PAUSE`. The shim MUST remove these variables before it starts the command. The command environment MUST NOT contain them. In a confined mode the runner also removes `DALGONA_HOME` and `DAL_HOME` and conditionally steers cache and temp variables in `shimEnv`, as [sandbox.md](sandbox.md) specifies.
 
 ### Login-shell environment
 
