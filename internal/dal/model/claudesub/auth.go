@@ -435,10 +435,16 @@ func waitLoginProcess(ctx context.Context, cmd *exec.Cmd, pipes loginPipes, capt
 	errCh := readAllAsync(pipes.stderr)
 
 	type loginWait struct {
-		err error
+		stdout string
+		stderr string
+		err    error
 	}
 	waitCh := make(chan loginWait, 1)
-	go func() { waitCh <- loginWait{err: cmd.Wait()} }()
+	go func() {
+		stdout := <-outCh
+		stderr := <-errCh
+		waitCh <- loginWait{stdout: stdout, stderr: stderr, err: cmd.Wait()}
+	}()
 
 	timer := time.NewTimer(loginIdleTimeout)
 	defer timer.Stop()
@@ -446,7 +452,7 @@ func waitLoginProcess(ctx context.Context, cmd *exec.Cmd, pipes loginPipes, capt
 	select {
 	case res := <-waitCh:
 		capture.flush()
-		return finishLoginWait(res.err, <-outCh, <-errCh)
+		return finishLoginWait(res.err, res.stdout, res.stderr)
 	case <-ctx.Done():
 		stopProcess(cmd)
 		<-waitCh

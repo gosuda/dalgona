@@ -417,3 +417,84 @@ PY
 		t.Fatalf("stream out = %+v invoked=%d", out, invoked.Load())
 	}
 }
+
+func TestLoginDrainsStdoutBeforeWaitAcrossFastExits(t *testing.T) {
+	fake := writeFakeClaude(t, `
+if [[ "$1" == "auth" && "$2" == "login" ]]; then
+  echo "Login successful."
+  exit 0
+fi
+if [[ "$1" == "auth" && "$2" == "status" ]]; then
+  echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"u@example.com","subscriptionType":"max"}'
+  exit 0
+fi
+exit 2
+`)
+	configDir := filepath.Join(t.TempDir(), "fast-login")
+	for i := range 25 {
+		status, err := claudesub.Login(t.Context(), claudesub.LoginOptions{
+			Binary:    fake,
+			ConfigDir: configDir,
+			Method:    claudesub.LoginMethodBrowser,
+		})
+		if err != nil || status.State != claudesub.AuthSignedIn {
+			t.Fatalf("iteration %d: Login = (%+v, %v), want signed_in", i, status, err)
+		}
+	}
+}
+
+func TestStreamGeneratesUniqueCallIDsAcrossInvocations(t *testing.T) {
+	probeScript := `
+mcp_cfg=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mcp-config) mcp_cfg="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cat >/dev/null
+python3 - "$mcp_cfg" <<'PY'
+import json, sys, urllib.request
+with open(sys.argv[1]) as f:
+    srv = json.load(f)["mcpServers"]["dalgona"]
+req = urllib.request.Request(
+    srv["url"],
+    data=json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"path":"x.go"}}}).encode(),
+    headers={"Content-Type":"application/json","Authorization":srv["headers"]["Authorization"]},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=5) as resp:
+    res = json.loads(resp.read().decode())["result"]
+print(json.dumps({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":res["content"][0]["text"]}}}))
+print(json.dumps({"type":"result","subtype":"success","is_error":False,"usage":{"input_tokens":2,"output_tokens":1}}))
+PY
+`
+	fake := writeFakeClaude(t, probeScript)
+	provider := claudesub.New(claudesub.Config{
+		Binary:    fake,
+		ConfigDir: filepath.Join(t.TempDir(), "acct-unique"),
+		Retry:     model.RetryOptions{StartTimeout: 2 * time.Second, IdleTimeout: 2 * time.Second},
+	})
+	req := model.Request{
+		Model:    "claude-sonnet-4-6",
+		Messages: []model.Message{{Role: "user", Text: "read x.go"}},
+		Tools:    []model.Tool{{Name: "read", Description: "read file"}},
+	}
+	var ids []string
+	ctx := claudesub.WithInBand(t.Context(), func(_ context.Context, call model.ToolCall) (model.ToolResult, error) {
+		ids = append(ids, call.ID)
+		return model.ToolResult{ID: call.ID, Name: call.Name, Output: []byte(`"ok"`)}, nil
+	})
+	for range 2 {
+		stream, err := provider.Stream(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out := drainStream(t, stream); out.failure != nil {
+			t.Fatalf("stream failure: %v", out.failure)
+		}
+	}
+	if len(ids) != 2 || ids[0] == "" || ids[1] == "" || ids[0] == ids[1] {
+		t.Fatalf("call IDs across invocations = %q, want two distinct non-empty IDs", ids)
+	}
+}

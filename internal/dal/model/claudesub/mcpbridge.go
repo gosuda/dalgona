@@ -35,6 +35,7 @@ const (
 type mcpBridge struct {
 	url        string
 	nonce      string
+	callPrefix string
 	configPath string
 	configDir  string
 	server     *http.Server
@@ -60,6 +61,10 @@ func startMCPBridge(
 	if err != nil {
 		return nil, err
 	}
+	callPrefix, err := randomHex(8)
+	if err != nil {
+		return nil, err
+	}
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("claudesub: listen mcp bridge: %w", err)
@@ -67,6 +72,7 @@ func startMCPBridge(
 	bridge := &mcpBridge{
 		url:        "http://" + listener.Addr().String() + "/mcp",
 		nonce:      nonce,
+		callPrefix: callPrefix,
 		tools:      tools,
 		freeform:   model.FreeformToolNames(tools),
 		inBand:     inBand,
@@ -355,8 +361,16 @@ func (b *mcpBridge) buildToolCall(name string, rawArgs jsontext.Value) (model.To
 	if len(bytes.TrimSpace(args)) == 0 {
 		args = jsontext.Value(`{}`)
 	}
+	prefix := b.callPrefix
+	if prefix == "" {
+		var err error
+		prefix, err = randomHex(8)
+		if err != nil {
+			return model.ToolCall{}, err
+		}
+	}
 	call := model.ToolCall{
-		ID:   "claudesub-call-" + strconv.FormatUint(b.callSeq.Add(1), 10),
+		ID:   "claudesub-" + prefix + "-" + strconv.FormatUint(b.callSeq.Add(1), 10),
 		Name: name,
 		Args: args,
 	}
