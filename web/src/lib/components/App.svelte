@@ -555,6 +555,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 					void session.saveSettings([{ keyPath: "approval", value }])
 				}
 				onPickSandbox={(value) => session.setThreadSandboxMode(value)}
+				requestedSandboxMode={session.requestedSandboxMode}
 				sandboxCapabilities={session.sandboxCapabilities}
 			/>
 		</div>

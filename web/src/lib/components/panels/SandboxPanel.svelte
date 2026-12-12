@@ -13,6 +13,9 @@ interface Props {
 let { session, open, onClose }: Props = $props();
 
 const caps = $derived(session.sandboxCapabilities);
+const selectedMode = $derived(
+	session.requestedSandboxMode ?? session.status.sandbox,
+);
 const fallback = $derived(session.status.sandboxFallback ?? null);
 
 const backendText = $derived.by(() => {
@@ -49,9 +52,15 @@ function chooseMode(mode: SandboxMode): void {
 		{#if open}
 			<dl class="facts">
 				<div class="row">
-					<dt>Mode</dt>
+					<dt>Effective mode</dt>
 					<dd>{session.status.sandbox}</dd>
 				</div>
+				{#if session.requestedSandboxMode !== null}
+					<div class="row">
+						<dt>Requested mode</dt>
+						<dd>{session.requestedSandboxMode}</dd>
+					</div>
+				{/if}
 				<div class="row">
 					<dt>Backend</dt>
 					<dd>{backendText}</dd>
@@ -67,14 +76,14 @@ function chooseMode(mode: SandboxMode): void {
 					</div>
 				{/if}
 			</dl>
-			<div class="modes" role="radiogroup" aria-label="Thread sandbox mode">
+			<div class="modes" role="radiogroup" aria-label="Requested sandbox mode">
 				{#each SANDBOX_MODES as mode (mode)}
 					<button
 						type="button"
 						class="mode"
-						class:active={session.status.sandbox === mode}
+						class:active={selectedMode === mode}
 						role="radio"
-						aria-checked={session.status.sandbox === mode}
+						aria-checked={selectedMode === mode}
 						onclick={() => chooseMode(mode)}
 					>
 						{mode}

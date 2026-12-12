@@ -1,3 +1,4 @@
+import { isSandboxMode } from "./settings";
 import type {
 	AdvisorState,
 	AdvisorStatus,
@@ -58,6 +59,7 @@ import type {
 	RoleOverrideState,
 	RoleSetResult,
 	SandboxCapabilities,
+	SandboxMode,
 	StatusInfo,
 	SymbolMatch,
 	ThreadActivity,
@@ -692,7 +694,7 @@ export function parseThreadStartResponse(value: unknown): ThreadStartResult {
 	const status = statusInfo(
 		body["model"],
 		body["approvalPolicy"],
-		body["sandbox"],
+		parseEffectiveSandboxMode(body) ?? body["sandbox"],
 		body["reasoningEffort"],
 	);
 	return {
@@ -715,6 +717,14 @@ function parseSandboxFallback(
 	const choice = typeof value["choice"] === "string" ? value["choice"] : null;
 	if (cause === "" && choice === null) return null;
 	return { cause, choice };
+}
+
+export function parseEffectiveSandboxMode(value: unknown): SandboxMode | null {
+	if (!isObject(value)) return null;
+	const effective = value["effectiveSandbox"];
+	if (!isObject(effective)) return null;
+	const mode = effective["mode"];
+	return typeof mode === "string" && isSandboxMode(mode) ? mode : null;
 }
 
 export function parseThreadReadResponse(value: unknown): ThreadDetail {

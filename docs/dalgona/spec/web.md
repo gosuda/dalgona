@@ -205,6 +205,7 @@ The client MUST NOT render an item whose id is in `statusHide`. The client MUST 
 - Effort shows one glyph by rank among the model's efforts. It MUST NOT show when the model has fewer than two efforts.
 - The effective effort is the thread effort, or the model default when the thread sends none.
 - Approval and sandbox show one glyph each. Sandbox `read-only` shows the read-only glyph, `workspace-write` shows the confined glyph, and `off` or fallback shows the none glyph.
+  For an open thread the band MUST show the effective sandbox and any fallback reported by the latest `thread/start` or `thread/resume` response. A requested mode MUST NOT replace either value, even when the backend is available or its capabilities are unknown. Before a thread opens, the band MUST show `off` if the backend reports that it is unavailable.
 - Folder shows one glyph, and its title is the folder name.
 - Queue shows one glyph and the count, only when a follow-up is queued.
 - Context shows a moon gauge and the percent of the context window in use. It MUST NOT show when the window is unknown. It MUST NOT show token counts. The percent MUST use the temporary context estimate while one is present, even at zero, until a provider usage report supersedes it.
@@ -491,7 +492,11 @@ Each invalid field MUST expose its error through `aria-describedby` and an alert
 ### Composer
 
 The composer presents one unified card containing the message field, attachments, inline pickers, and submit controls.
-Inline pickers let the user open `/model` and choose effort, approval, and sandbox without leaving the composer. Sandbox switches MUST update the active thread via `turn/start` `sandboxPolicy` without mutating global `settings.toml`.
+Inline pickers let the user open `/model` and choose effort, approval, and sandbox without leaving the composer.
+The sandbox picker and `/sandbox` panel MUST mark the requested mode and distinguish it from the effective mode when they differ.
+A choice made before a thread opens MUST apply to the next new thread. Switching threads MUST restore each thread's own choice.
+The client MUST send that choice as `sandboxPolicy` on each `turn/start` without changing `settings.toml`.
+An explicit `off` MUST send `dangerFullAccess`. Without a choice the client MUST omit `sandboxPolicy`.
 Inline pickers hide while a request card is open.
 The primary submit control MUST read `Send` while idle, `Stop` while working with empty input, and `Steer` when text or attachments exist.
 Activating `Stop` MUST interrupt the running turn, and a secondary `Stop` control MUST stay available when drafting during a turn.

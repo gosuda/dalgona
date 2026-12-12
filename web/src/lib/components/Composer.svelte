@@ -141,6 +141,7 @@ interface Props {
 	onPickEffort?: (effort: string) => void;
 	onPickApproval?: (value: string) => void;
 	onPickSandbox?: (value: SandboxMode) => void;
+	requestedSandboxMode?: SandboxMode | null;
 	sandboxCapabilities?: SandboxCapabilities | null;
 }
 
@@ -180,6 +181,7 @@ let {
 	onPickEffort,
 	onPickApproval,
 	onPickSandbox,
+	requestedSandboxMode = null,
 	sandboxCapabilities = null,
 }: Props = $props();
 let text = $state("");
@@ -219,6 +221,14 @@ const showEffortPicker = $derived(
 	effortLevels.length >= 2 && currentEffort !== null,
 );
 const modelLabel = $derived(selectedModel || status?.model || "Choose a model");
+const selectedSandbox = $derived(requestedSandboxMode ?? status?.sandbox);
+const sandboxLabel = $derived.by(() => {
+	if (status === undefined) return "";
+	const label = `Sandbox · ${status.sandbox}`;
+	return selectedSandbox === status.sandbox
+		? label
+		: `${label} (requested: ${selectedSandbox})`;
+});
 const pickerDisabled = $derived(!connected);
 const parsed = $derived(parseComposerText(text));
 const runCommand = $derived(
@@ -1246,9 +1256,10 @@ function onKeydown(event: KeyboardEvent): void {
 									class="quiet"
 									disabled={pickerDisabled}
 									aria-haspopup="menu"
+									title={sandboxLabel}
 									aria-expanded={openPicker === "sandbox"}
 									onclick={() => togglePicker("sandbox")}
-								><span class="picker-text">Sandbox · {status.sandbox}</span></button>
+								><span class="picker-text">{sandboxLabel}</span></button>
 								{#if openPicker === "sandbox"}
 									<div
 										class="picker-menu"
@@ -1262,11 +1273,11 @@ function onKeydown(event: KeyboardEvent): void {
 												type="button"
 												class="quiet"
 												role="menuitemradio"
-												aria-checked={status.sandbox === choice}
+												aria-checked={selectedSandbox === choice}
 												onclick={() => chooseSandbox(choice)}
 											>
 												<span>{choice}</span>
-												{#if status.sandbox === choice}
+												{#if selectedSandbox === choice}
 													<span class="picker-mark" aria-hidden="true">✓</span>
 												{/if}
 											</button>
