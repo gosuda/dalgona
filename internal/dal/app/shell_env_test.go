@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,6 +42,68 @@ func TestHostSharesLoginShellSnapshot(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			snapshotCase(t, mode)
 		})
+	}
+}
+
+func newInheritedShellHost(t *testing.T) (*agent.Host, *agent.Thread, string) {
+	t.Helper()
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("DALGONA_HOME", home)
+	t.Setenv("HOME", t.TempDir())
+	counter := loginShellCounter(t)
+	t.Setenv("RC_VAR", "daemon")
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte("shell_env = \"inherit\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host, closeHost, err := NewHost(t.Context(), Options{Product: config.ProductDalgona, Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = closeHost() })
+	thread, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: cwd, Model: "openai/test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return host, thread, counter
+}
+
+func assertHostShellEnv(t *testing.T, host *agent.Host, id, cwd, want string) {
+	t.Helper()
+	result, execErr := host.Exec(t.Context(), id, agent.ExecSpec{Argv: []string{"/bin/sh", "-c", `printf '%s|%s' "$RC_VAR" "$MY_API_KEY"`}, Dir: cwd, Sandbox: config.SandboxOff})
+	if execErr != nil || result.ExitCode != 0 || string(result.Output) != want+"|" {
+		t.Fatalf("%s: host exec = %+v, %v, want %q", id, result, execErr, want+"|")
+	}
+}
+
+func TestHostShellEnvChangesApplyToExistingRunners(t *testing.T) {
+	host, thread, counter := newInheritedShellHost(t)
+	cwd := thread.Cwd()
+	check := func(id, want string) {
+		t.Helper()
+		assertSnapshotProcess(t, thread.Runner(), id, cwd, want)
+		assertHostShellEnv(t, host, id, cwd, want)
+	}
+	check("initial", "daemon")
+	version, err := host.WriteSettingsIf("", config.SettingEdit{Key: "shell_env", Value: "snapshot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("enabled", "from_shell")
+	inherit := config.SettingEdit{Key: "shell_env", Value: "inherit"}
+	if _, staleErr := host.WriteSettingsIf("stale", inherit); !errors.Is(staleErr, config.ErrSettingsChanged) {
+		t.Fatalf("stale write = %v, want ErrSettingsChanged", staleErr)
+	}
+	check("rejected", "from_shell")
+	if _, writeErr := host.WriteSettingsIf(version, inherit); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	t.Setenv("RC_VAR", "current")
+	if writeErr := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".zshrc"), []byte("changed"), 0o600); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+	check("disabled", "current")
+	if data, readErr := os.ReadFile(counter); readErr != nil || string(data) != "x" {
+		t.Fatalf("captures = %q, %v, want one shared capture", data, readErr)
 	}
 }
 
