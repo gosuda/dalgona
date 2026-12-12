@@ -72,38 +72,96 @@ func saveStoreAPIKey(store *auth.Store, provider, key string, add bool) error {
 }
 
 func claudesubLogin(ctx context.Context, store *auth.Store, lines *bufio.Reader, out io.Writer, add bool) error {
-	configDir := claudesubConfigDir(config.Config{}, store)
+	baseDir := claudesubConfigDir(config.Config{}, store)
+	stageDir, err := claudesub.PrepareSlotStageDir(baseDir)
+	if err != nil {
+		return fmt.Errorf("login claudesub: %w", err)
+	}
+	promoted := false
+	defer func() {
+		if !promoted {
+			_ = os.RemoveAll(stageDir)
+		}
+	}()
 	done := make(chan struct{})
 	defer close(done)
 	codeCh := startClaudeCodeInput(done, lines)
 	status, err := claudesub.Login(ctx, claudesub.LoginOptions{
-		ConfigDir: configDir,
+		ConfigDir: stageDir,
 		Method:    claudesub.LoginMethodBrowser,
-		OnURL: func(u string) {
-			if out != nil {
-				_, _ = fmt.Fprintf(out, "Open this URL to log in to anthropic:\n%s\n", u)
-			}
-		},
-		OnManual: func(u string) {
-			if out != nil {
-				_, _ = fmt.Fprintf(out, "Or open this URL manually:\n%s\n", u)
-			}
-		},
+		OnURL:     writeClaudeLoginURL(out, "Open this URL to log in to anthropic:\n%s\n"),
+		OnManual:  writeClaudeLoginURL(out, "Or open this URL manually:\n%s\n"),
 		CodeInput: codeCh,
 	})
 	if err != nil {
 		return fmt.Errorf("login claudesub: %w", err)
 	}
-	cred := auth.Credential{
-		Type:    "claudesub",
-		Access:  "claudesub",
-		Account: cmp.Or(status.SubscriptionType, "claude.ai"),
-		Email:   status.Email,
-		OrgID:   status.OrgID,
-		OrgName: status.OrgName,
-		Source:  "claudesub",
+	if err := finalizeClaudeSubLogin(ctx, store, stageDir, status, add); err != nil {
+		return err
 	}
-	return saveStoreCredential(store, "anthropic", cred, add)
+	promoted = true
+	return nil
+}
+
+func writeClaudeLoginURL(out io.Writer, format string) func(string) {
+	return func(u string) {
+		if out != nil {
+			_, _ = fmt.Fprintf(out, format, u)
+		}
+	}
+}
+
+func finalizeClaudeSubLogin(ctx context.Context, store *auth.Store, stageDir string, status claudesub.AuthStatus, add bool) error {
+	baseDir := claudesubConfigDir(config.Config{}, store)
+	cred := buildClaudeSubCredential(status)
+	var stale []auth.Credential
+	if !add {
+		stale = staleClaudeSubSlots(ctx, store, cred.IdentityKey())
+	}
+	if err := claudesub.PromoteSlotDir(stageDir, claudesub.SlotConfigDir(baseDir, cred.IdentityKey())); err != nil {
+		return fmt.Errorf("login claudesub: %w", err)
+	}
+	if err := saveStoreCredential(store, "anthropic", cred, add); err != nil {
+		return err
+	}
+	for _, old := range stale {
+		claudesub.RemoveSlotConfigDir(ctx, "", baseDir, old.IdentityKey(), nil)
+	}
+	return nil
+}
+
+func staleClaudeSubSlots(ctx context.Context, store *auth.Store, keepIdentity string) []auth.Credential {
+	if store == nil {
+		return nil
+	}
+	slots, err := store.StoredSlots(ctx, "anthropic")
+	if err != nil {
+		return nil
+	}
+	var out []auth.Credential
+	for _, slot := range slots {
+		if isClaudeSubCredential(slot) && slot.IdentityKey() != keepIdentity {
+			out = append(out, slot)
+		}
+	}
+	return out
+}
+
+func buildClaudeSubCredential(status claudesub.AuthStatus) auth.Credential {
+	accountID := ""
+	if strings.TrimSpace(status.Email) == "" && strings.TrimSpace(status.OrgID) == "" {
+		accountID = claudesub.NewSlotID()
+	}
+	return auth.Credential{
+		Type:      "claudesub",
+		Access:    "claudesub",
+		Account:   cmp.Or(status.SubscriptionType, "claude.ai"),
+		AccountID: accountID,
+		Email:     status.Email,
+		OrgID:     status.OrgID,
+		OrgName:   status.OrgName,
+		Source:    "claudesub",
+	}
 }
 
 func startClaudeCodeInput(done <-chan struct{}, lines *bufio.Reader) <-chan string {

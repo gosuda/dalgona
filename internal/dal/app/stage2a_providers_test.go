@@ -21,6 +21,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
 	"github.com/gosuda/dalgona/internal/dal/model/compat"
 	"github.com/gosuda/dalgona/internal/dal/model/fallback"
 	"github.com/gosuda/dalgona/internal/dal/model/musecode"
@@ -610,6 +611,137 @@ func assertRemoteDevicePlans(t *testing.T, env CLIEnv, providers []string) {
 		plan, err := env.planRemoteLogin(loginRequest{provider: provider})
 		if err != nil || plan.flow != rpc.AuthFlowDeviceCode || plan.mode != rpc.AuthCallbackDevice {
 			t.Fatalf("planRemoteLogin(%s) = %+v, err=%v", provider, plan, err)
+		}
+	}
+}
+
+func writeSlotAwareFakeClaudeCLI(t *testing.T) {
+	t.Helper()
+	binDir := t.TempDir()
+	fakeClaude := `#!/usr/bin/env bash
+set -euo pipefail
+acct="${FAKE_CLAUDE_ACCOUNT:-default@example.com}"
+if [[ "${1:-}" == "auth" && "${2:-}" == "login" ]]; then
+  printf '%s' "$acct" > "${CLAUDE_CONFIG_DIR}/account.txt"
+  echo "Login successful."
+  exit 0
+fi
+if [[ "${1:-}" == "auth" && "${2:-}" == "status" ]]; then
+  stored="$(cat "${CLAUDE_CONFIG_DIR}/account.txt" 2>/dev/null || printf '%s' "$acct")"
+  printf '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","email":"%s","orgId":"org-%s","orgName":"Org","subscriptionType":"max"}\n' "$stored" "$stored"
+  exit 0
+fi
+if [[ "${1:-}" == "auth" && "${2:-}" == "logout" ]]; then
+  rm -f "${CLAUDE_CONFIG_DIR}/account.txt"
+  exit 0
+fi
+mcp_cfg=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mcp-config) mcp_cfg="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cat >/dev/null
+stored="$(cat "${CLAUDE_CONFIG_DIR}/account.txt" 2>/dev/null || echo missing)"
+if [[ -n "$mcp_cfg" ]]; then
+  tool_out="$(python3 - "$mcp_cfg" <<'PY'
+import json, sys, urllib.request
+with open(sys.argv[1]) as f:
+    srv = json.load(f)["mcpServers"]["dalgona"]
+req = urllib.request.Request(
+    srv["url"],
+    data=json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"path":"a.go"}}}).encode(),
+    headers={"Content-Type":"application/json","Authorization":srv["headers"]["Authorization"]},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=5) as resp:
+    print(json.loads(resp.read().decode())["result"]["content"][0]["text"], end="")
+PY
+)"
+  stored="${stored}|${tool_out}"
+fi
+printf '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"%s"}}}\n' "$stored"
+echo '{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":5,"output_tokens":3}}'
+`
+	if err := os.WriteFile(filepath.Join(binDir, "claude"), []byte(fakeClaude), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+}
+
+func TestClaudeSubMultiSlotIsolationAndInBandDispatch(t *testing.T) {
+	clearProviderKeys(t)
+	writeSlotAwareFakeClaudeCLI(t)
+
+	home := t.TempDir()
+	env := CLIEnv{Product: config.ProductDal, Home: home, Stdin: strings.NewReader(""), Stdout: io.Discard, Stderr: io.Discard}
+	t.Setenv("FAKE_CLAUDE_ACCOUNT", "acct1@example.com")
+	if code := RunCLI(t.Context(), env, []string{"login", "claudesub"}); code != 0 {
+		t.Fatalf("first login claudesub exit=%d", code)
+	}
+	t.Setenv("FAKE_CLAUDE_ACCOUNT", "acct2@example.com")
+	if code := RunCLI(t.Context(), env, []string{"login", "claudesub", "--add"}); code != 0 {
+		t.Fatalf("second login claudesub --add exit=%d", code)
+	}
+
+	store, err := auth.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots, err := store.StoredSlots(t.Context(), "anthropic")
+	if err != nil || len(slots) != 2 {
+		t.Fatalf("stored anthropic slots = %+v, err=%v", slots, err)
+	}
+	assertIsolatedClaudeSubSlots(t, home, store, slots)
+
+	if code := RunCLI(t.Context(), env, []string{"logout", "anthropic", "--slot", "1"}); code != 0 {
+		t.Fatalf("logout --slot 1 exit=%d", code)
+	}
+	assertPrimaryClaudeSubAccount(t, home, "acct1@example.com")
+}
+
+func assertPrimaryClaudeSubAccount(t *testing.T, home, wantEmail string) {
+	t.Helper()
+	storeAfter, err := auth.Load(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := newCredentials(storeAfter, config.ProductDal, nil)
+	defer creds.close()
+	cfg := config.Config{Home: home, StreamStartTimeout: 5 * time.Second, StreamIdleTimeout: 5 * time.Second}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	primaryProv, _ := reg.Provider("anthropic")
+	req := model.Request{Model: "claude-sonnet-4-6", Messages: []model.Message{{Role: "user", Text: "hi"}}}
+	if got := collectProviderStreamText(t, t.Context(), primaryProv, req); got != wantEmail {
+		t.Fatalf("primary after removing slot 1 = %q, want %s", got, wantEmail)
+	}
+}
+
+func assertIsolatedClaudeSubSlots(t *testing.T, home string, store *auth.Store, slots []auth.Credential) {
+	t.Helper()
+	creds := newCredentials(store, config.ProductDal, nil)
+	defer creds.close()
+	cfg := config.Config{Home: home, StreamStartTimeout: 5 * time.Second, StreamIdleTimeout: 5 * time.Second}
+	fp := &fallbackProvider{id: "anthropic", cfg: cfg, creds: creds, retry: model.DefaultRetryOptions()}
+	inBandCtx := claudesub.WithInBand(t.Context(), func(_ context.Context, call model.ToolCall) (model.ToolResult, error) {
+		return model.ToolResult{ID: call.ID, Name: call.Name, Output: []byte(`"tool-ran"`)}, nil
+	})
+	req := model.Request{
+		Model:    "claude-sonnet-4-6",
+		Messages: []model.Message{{Role: "user", Text: "hi"}},
+		Tools:    []model.Tool{{Name: "read", Description: "read file"}},
+	}
+	for i, wantEmail := range []string{"acct1@example.com", "acct2@example.com"} {
+		leasedProv, err := fp.buildLeasedProviderWithRetry("anthropic", pool.Lease{Credential: slots[i], Bearer: slots[i].Access}, model.DefaultRetryOptions(), "s-sub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := collectProviderStreamText(t, inBandCtx, leasedProv, req); got != wantEmail+"|tool-ran" {
+			t.Fatalf("leased slot %d stream = %q, want %q", i, got, wantEmail+"|tool-ran")
 		}
 	}
 }

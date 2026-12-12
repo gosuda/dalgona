@@ -511,13 +511,13 @@ func buildAnthropicProvider(spec providerBuildSpec) model.Provider {
 		Retry:          spec.retry,
 		ContextWindows: spec.windows,
 	})
-	return anthropicDispatchProvider{creds: spec.creds, api: api, sub: sub}
+	return anthropicDispatchProvider{creds: spec.creds, api: api, sub: sub, baseDir: configDir}
 }
 
 func buildLeasedAnthropicProvider(spec providerBuildSpec, configDir string) model.Provider {
 	if isClaudeSubCredential(spec.lease.Credential) {
 		return claudesub.New(claudesub.Config{
-			ConfigDir:      configDir,
+			ConfigDir:      claudesub.ResolveSlotConfigDir(configDir, spec.lease.Credential.IdentityKey()),
 			Retry:          spec.retry,
 			ContextWindows: spec.windows,
 		})
@@ -545,30 +545,35 @@ func claudesubConfigDir(cfg config.Config, store *auth.Store) string {
 }
 
 type anthropicDispatchProvider struct {
-	creds *credentials
-	api   *anthropic.Provider
-	sub   *claudesub.Provider
+	creds   *credentials
+	api     *anthropic.Provider
+	sub     *claudesub.Provider
+	baseDir string
 }
 
 func (p anthropicDispatchProvider) SendsImages() bool { return true }
 
-func (p anthropicDispatchProvider) useClaudeSub(ctx context.Context) bool {
+func (p anthropicDispatchProvider) resolveClaudeSub(ctx context.Context) (auth.Credential, bool) {
 	if p.creds == nil || p.creds.store == nil {
-		return false
+		return auth.Credential{}, false
 	}
 	cred, err := p.creds.store.TokenWithEnv(ctx, "anthropic", "")
-	return err == nil && isClaudeSubCredential(cred)
+	if err != nil || !isClaudeSubCredential(cred) {
+		return auth.Credential{}, false
+	}
+	return cred, true
 }
 
 func (p anthropicDispatchProvider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
-	if p.useClaudeSub(ctx) {
-		return p.sub.Stream(ctx, req)
+	if cred, ok := p.resolveClaudeSub(ctx); ok {
+		dir := claudesub.ResolveSlotConfigDir(p.baseDir, cred.IdentityKey())
+		return p.sub.StreamWith(ctx, req, claudesub.StreamOptions{ConfigDir: dir})
 	}
 	return p.api.Stream(ctx, req)
 }
 
 func (p anthropicDispatchProvider) Models(ctx context.Context) ([]model.Model, error) {
-	if p.useClaudeSub(ctx) {
+	if _, ok := p.resolveClaudeSub(ctx); ok {
 		return p.sub.Models(ctx)
 	}
 	return p.api.Models(ctx)

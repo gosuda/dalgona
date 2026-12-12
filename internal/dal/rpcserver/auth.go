@@ -510,47 +510,77 @@ func commitProvider(store *auth.Store, id string, run oauthRun) AuthWork {
 
 func commitClaudeSub(host *agent.Host, store *auth.Store, method claudesub.LoginMethod) AuthWork {
 	return func(ctx context.Context, prompt AuthPrompt) error {
-		loginCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-		var openOnce sync.Once
-		var openErrMu sync.Mutex
-		var openErr error
-		emitURL := func(link string) {
-			openOnce.Do(func() {
-				if err := prompt.Open(link); err != nil {
-					openErrMu.Lock()
-					openErr = err
-					openErrMu.Unlock()
-					cancel()
-				}
-			})
-		}
-		codeCh := claudeSubCodeChannel(loginCtx, method, prompt.Paste)
-		status, err := claudesub.Login(loginCtx, claudesub.LoginOptions{
-			ConfigDir: claudesubConfigDir(host, store),
-			Method:    method,
-			OnURL:     emitURL,
-			OnManual:  emitURL,
-			CodeInput: codeCh,
-		})
-		openErrMu.Lock()
-		urlErr := openErr
-		openErrMu.Unlock()
-		if urlErr != nil {
-			return urlErr
-		}
+		baseDir := claudesubConfigDir(host, store)
+		stageDir, err := claudesub.PrepareSlotStageDir(baseDir)
 		if err != nil {
 			return err
 		}
-		return store.AddSlot("anthropic", auth.Credential{
-			Type:    "claudesub",
-			Access:  "claudesub",
-			Account: cmp.Or(status.SubscriptionType, "claude.ai"),
-			Email:   status.Email,
-			OrgID:   status.OrgID,
-			OrgName: status.OrgName,
-			Source:  "claudesub",
+		promoted := false
+		defer func() {
+			if !promoted {
+				_ = os.RemoveAll(stageDir)
+			}
+		}()
+		status, err := runClaudeSubLogin(ctx, stageDir, method, prompt)
+		if err != nil {
+			return err
+		}
+		cred := claudeSubCredential(status)
+		if promoteErr := claudesub.PromoteSlotDir(stageDir, claudesub.SlotConfigDir(baseDir, cred.IdentityKey())); promoteErr != nil {
+			return promoteErr
+		}
+		promoted = true
+		return store.AddSlot("anthropic", cred)
+	}
+}
+
+func runClaudeSubLogin(ctx context.Context, stageDir string, method claudesub.LoginMethod, prompt AuthPrompt) (claudesub.AuthStatus, error) {
+	loginCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var openOnce sync.Once
+	var openErrMu sync.Mutex
+	var openErr error
+	emitURL := func(link string) {
+		openOnce.Do(func() {
+			if urlOpenErr := prompt.Open(link); urlOpenErr != nil {
+				openErrMu.Lock()
+				openErr = urlOpenErr
+				openErrMu.Unlock()
+				cancel()
+			}
 		})
+	}
+	codeCh := claudeSubCodeChannel(loginCtx, method, prompt.Paste)
+	status, err := claudesub.Login(loginCtx, claudesub.LoginOptions{
+		ConfigDir: stageDir,
+		Method:    method,
+		OnURL:     emitURL,
+		OnManual:  emitURL,
+		CodeInput: codeCh,
+	})
+	openErrMu.Lock()
+	urlErr := openErr
+	openErrMu.Unlock()
+	if urlErr != nil {
+		return claudesub.AuthStatus{}, urlErr
+	}
+	return status, err
+}
+
+func claudeSubCredential(status claudesub.AuthStatus) auth.Credential {
+	accountID := ""
+	if strings.TrimSpace(status.Email) == "" && strings.TrimSpace(status.OrgID) == "" {
+		accountID = claudesub.NewSlotID()
+	}
+	return auth.Credential{
+		Type:      "claudesub",
+		Access:    "claudesub",
+		Account:   cmp.Or(status.SubscriptionType, "claude.ai"),
+		AccountID: accountID,
+		Email:     status.Email,
+		OrgID:     status.OrgID,
+		OrgName:   status.OrgName,
+		Source:    "claudesub",
 	}
 }
 
@@ -1131,14 +1161,52 @@ func (a *AuthService) logoutProvider(ctx context.Context, host *agent.Host, id s
 	if store == nil {
 		return nativeFailure(rpc.ErrorUnavailable, "the credential store is not available")
 	}
-	hadSub := hasClaudeSubSlot(ctx, store, id)
+	removedSubs := snapshotRemovedClaudeSubs(ctx, store, id, selector)
 	if err := removeProviderCredential(ctx, store, id, selector); err != nil {
 		return err
 	}
-	if hadSub && !hasClaudeSubSlot(ctx, store, id) {
-		_ = claudesub.Logout(ctx, "", claudesubConfigDir(host, store), nil)
+	if len(removedSubs) > 0 {
+		baseDir := claudesubConfigDir(host, store)
+		for _, cred := range removedSubs {
+			claudesub.RemoveSlotConfigDir(ctx, "", baseDir, cred.IdentityKey(), nil)
+		}
+		if !hasClaudeSubSlot(ctx, store, id) {
+			_ = claudesub.Logout(ctx, "", baseDir, nil)
+		}
 	}
 	return nil
+}
+
+func snapshotRemovedClaudeSubs(ctx context.Context, store *auth.Store, id string, selector authSlotSelector) []auth.Credential {
+	if store == nil || id != "anthropic" {
+		return nil
+	}
+	slots, err := store.StoredSlots(ctx, id)
+	if err != nil {
+		return nil
+	}
+	if !selector.hasIndex && selector.slotID == "" {
+		return filterClaudeSubCreds(slots)
+	}
+	idx, ok := resolveSlotIndex(id, slots, selector)
+	if !ok || !isClaudeSubCredential(slots[idx]) {
+		return nil
+	}
+	return []auth.Credential{slots[idx]}
+}
+
+func filterClaudeSubCreds(slots []auth.Credential) []auth.Credential {
+	var out []auth.Credential
+	for _, cred := range slots {
+		if isClaudeSubCredential(cred) {
+			out = append(out, cred)
+		}
+	}
+	return out
+}
+
+func isClaudeSubCredential(c auth.Credential) bool {
+	return c.Type == "claudesub" || c.Source == "claudesub"
 }
 
 func removeProviderCredential(ctx context.Context, store *auth.Store, id string, selector authSlotSelector) error {

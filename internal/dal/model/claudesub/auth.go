@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -108,6 +111,86 @@ func EnsureConfigDir(dir string) error {
 		return fmt.Errorf("claudesub: chmod config dir: %w", err)
 	}
 	return nil
+}
+
+func NewSlotID() string {
+	var raw [8]byte
+	_, _ = rand.Read(raw[:])
+	return "slot-" + hex.EncodeToString(raw[:])
+}
+
+func SlotConfigDir(baseDir, identityKey string) string {
+	if strings.TrimSpace(baseDir) == "" {
+		return ""
+	}
+	if strings.TrimSpace(identityKey) == "" {
+		return baseDir
+	}
+	sum := sha256.Sum256([]byte(identityKey))
+	return filepath.Join(baseDir, "slots", hex.EncodeToString(sum[:8]))
+}
+
+func ResolveSlotConfigDir(baseDir, identityKey string) string {
+	if strings.TrimSpace(baseDir) == "" {
+		return ""
+	}
+	slotDir := SlotConfigDir(baseDir, identityKey)
+	if slotDir != "" && slotDir != baseDir {
+		if info, err := os.Lstat(slotDir); err == nil && info.IsDir() {
+			return slotDir
+		}
+	}
+	return baseDir
+}
+
+func PrepareSlotStageDir(baseDir string) (string, error) {
+	if err := EnsureConfigDir(baseDir); err != nil {
+		return "", err
+	}
+	stageRoot := filepath.Join(baseDir, "pending")
+	if err := EnsureConfigDir(stageRoot); err != nil {
+		return "", err
+	}
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", fmt.Errorf("claudesub: generate staging dir: %w", err)
+	}
+	stageDir := filepath.Join(stageRoot, hex.EncodeToString(raw[:]))
+	if err := EnsureConfigDir(stageDir); err != nil {
+		return "", err
+	}
+	return stageDir, nil
+}
+
+func PromoteSlotDir(stageDir, targetDir string) error {
+	if strings.TrimSpace(stageDir) == "" || strings.TrimSpace(targetDir) == "" {
+		return errors.New("claudesub: slot dir is empty")
+	}
+	if err := EnsureConfigDir(filepath.Dir(targetDir)); err != nil {
+		return err
+	}
+	if err := rejectSymlinkComponents(targetDir); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(targetDir); err != nil {
+		return fmt.Errorf("claudesub: replace slot dir: %w", err)
+	}
+	if err := os.Rename(stageDir, targetDir); err != nil {
+		return fmt.Errorf("claudesub: promote slot dir: %w", err)
+	}
+	return EnsureConfigDir(targetDir)
+}
+
+func RemoveSlotConfigDir(ctx context.Context, binary, baseDir, identityKey string, parentEnv []string) {
+	slotDir := SlotConfigDir(baseDir, identityKey)
+	if slotDir == "" || slotDir == baseDir {
+		return
+	}
+	if info, err := os.Lstat(slotDir); err != nil || !info.IsDir() {
+		return
+	}
+	_ = Logout(ctx, binary, slotDir, parentEnv)
+	_ = os.RemoveAll(slotDir)
 }
 
 func rejectSymlinkComponents(dir string) error {

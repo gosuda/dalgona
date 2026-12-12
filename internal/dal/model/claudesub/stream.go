@@ -31,8 +31,27 @@ type Config struct {
 	ContextWindows map[string]int
 }
 
+type InBandFunc func(context.Context, model.ToolCall) (model.ToolResult, error)
+
+type inBandContextKey struct{}
+
+func WithInBand(ctx context.Context, fn InBandFunc) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, inBandContextKey{}, fn)
+}
+
+func inBandFromContext(ctx context.Context) InBandFunc {
+	if ctx == nil {
+		return nil
+	}
+	fn, _ := ctx.Value(inBandContextKey{}).(InBandFunc)
+	return fn
+}
+
 type StreamOptions struct {
-	InBand    func(context.Context, model.ToolCall) (model.ToolResult, error)
+	InBand    InBandFunc
 	ConfigDir string
 	WorkDir   string
 }
@@ -52,10 +71,13 @@ func (p *Provider) Models(_ context.Context) ([]model.Model, error) {
 }
 
 func (p *Provider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
-	return p.StreamWith(ctx, req, StreamOptions{})
+	return p.StreamWith(ctx, req, StreamOptions{InBand: inBandFromContext(ctx)})
 }
 
 func (p *Provider) StreamWith(ctx context.Context, req model.Request, opts StreamOptions) (model.Stream, error) {
+	if opts.InBand == nil {
+		opts.InBand = inBandFromContext(ctx)
+	}
 	configDir := cmp.Or(opts.ConfigDir, p.cfg.ConfigDir)
 	if err := EnsureConfigDir(configDir); err != nil {
 		return nil, err

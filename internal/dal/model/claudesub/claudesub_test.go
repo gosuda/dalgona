@@ -363,3 +363,57 @@ func assertModelsOverride(t *testing.T, provider *claudesub.Provider) {
 	}
 	t.Fatalf("missing context window override in %+v", models)
 }
+
+func TestStreamUsesContextInBandExecutor(t *testing.T) {
+	probeScript := `
+mcp_cfg=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --mcp-config) mcp_cfg="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+cat >/dev/null
+python3 - "$mcp_cfg" <<'PY'
+import json, sys, urllib.request
+with open(sys.argv[1]) as f:
+    srv = json.load(f)["mcpServers"]["dalgona"]
+req = urllib.request.Request(
+    srv["url"],
+    data=json.dumps({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"read","arguments":{"path":"x.go"}}}).encode(),
+    headers={"Content-Type":"application/json","Authorization":srv["headers"]["Authorization"]},
+    method="POST",
+)
+with urllib.request.urlopen(req, timeout=5) as resp:
+    res = json.loads(resp.read().decode())["result"]
+text = res["content"][0]["text"]
+print(json.dumps({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":text}}}))
+print(json.dumps({"type":"result","subtype":"success","is_error":False,"usage":{"input_tokens":4,"output_tokens":2}}))
+PY
+`
+	fake := writeFakeClaude(t, probeScript)
+	provider := claudesub.New(claudesub.Config{
+		Binary:    fake,
+		ConfigDir: filepath.Join(t.TempDir(), "acct"),
+		Retry:     model.RetryOptions{StartTimeout: 2 * time.Second, IdleTimeout: 2 * time.Second},
+	})
+	req := model.Request{
+		Model:    "claude-sonnet-4-6",
+		Messages: []model.Message{{Role: "user", Text: "read x.go"}},
+		Tools:    []model.Tool{{Name: "read", Description: "read file"}},
+	}
+
+	var invoked atomic.Int32
+	ctx := claudesub.WithInBand(t.Context(), func(_ context.Context, call model.ToolCall) (model.ToolResult, error) {
+		invoked.Add(1)
+		return model.ToolResult{ID: call.ID, Name: call.Name, Output: []byte(`"inband-ok"`)}, nil
+	})
+	stream, err := provider.Stream(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := drainStream(t, stream)
+	if out.failure != nil || invoked.Load() != 1 || out.text != "inband-ok" || len(out.calls) != 1 || !out.calls[0].Resolved {
+		t.Fatalf("stream out = %+v invoked=%d", out, invoked.Load())
+	}
+}

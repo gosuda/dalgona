@@ -11,6 +11,7 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/rules"
+	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
 	"github.com/gosuda/dalgona/internal/dal/model/cursor"
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
@@ -181,7 +182,7 @@ func (w *worker) openStream(ctx context.Context, providerID string, req model.Re
 	if native, inBand := provider.(*cursor.Provider); ok && inBand {
 		return native.StreamWith(ctx, req, cursor.StreamOptions{InBand: w.runInBand})
 	}
-	return w.registry.Stream(ctx, providerID, req)
+	return w.registry.Stream(claudesub.WithInBand(ctx, w.runInBand), providerID, req)
 }
 
 func (w *worker) runInBand(ctx context.Context, call model.ToolCall) (model.ToolResult, error) {

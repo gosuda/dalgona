@@ -653,7 +653,7 @@ func (env CLIEnv) logout(ctx context.Context, args []string) error {
 		return err
 	}
 	target := canonicalLoginProvider(req.provider)
-	hadSub := hasClaudeSubSlot(ctx, store, target)
+	removedSubs := snapshotRemovedClaudeSubSlots(ctx, store, target, req.hasSlot, req.slot)
 	if req.hasSlot {
 		err = store.RemoveSlot(target, req.slot)
 	} else {
@@ -662,10 +662,51 @@ func (env CLIEnv) logout(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if hadSub && !hasClaudeSubSlot(ctx, store, target) {
-		_ = claudesub.Logout(ctx, "", claudesubConfigDir(config.Config{Home: env.Home}, store), nil)
+	cleanupRemovedClaudeSubSlots(ctx, store, target, claudesubConfigDir(config.Config{Home: env.Home}, store), removedSubs)
+	return nil
+}
+
+func snapshotRemovedClaudeSubSlots(ctx context.Context, store *auth.Store, provider string, hasSlot bool, slot int) []auth.Credential {
+	if store == nil || provider != "anthropic" {
+		return nil
+	}
+	slots, err := store.StoredSlots(ctx, provider)
+	if err != nil {
+		return nil
+	}
+	if hasSlot {
+		return selectClaudeSubSlot(slots, slot)
+	}
+	return filterClaudeSubSlots(slots)
+}
+
+func selectClaudeSubSlot(slots []auth.Credential, slot int) []auth.Credential {
+	if slot >= 0 && slot < len(slots) && isClaudeSubCredential(slots[slot]) {
+		return []auth.Credential{slots[slot]}
 	}
 	return nil
+}
+
+func filterClaudeSubSlots(slots []auth.Credential) []auth.Credential {
+	var out []auth.Credential
+	for _, cred := range slots {
+		if isClaudeSubCredential(cred) {
+			out = append(out, cred)
+		}
+	}
+	return out
+}
+
+func cleanupRemovedClaudeSubSlots(ctx context.Context, store *auth.Store, provider, baseDir string, removed []auth.Credential) {
+	if len(removed) == 0 || baseDir == "" {
+		return
+	}
+	for _, cred := range removed {
+		claudesub.RemoveSlotConfigDir(ctx, "", baseDir, cred.IdentityKey(), nil)
+	}
+	if !hasClaudeSubSlot(ctx, store, provider) {
+		_ = claudesub.Logout(ctx, "", baseDir, nil)
+	}
 }
 
 func hasClaudeSubSlot(ctx context.Context, store *auth.Store, provider string) bool {
