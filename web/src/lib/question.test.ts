@@ -364,6 +364,16 @@ describe("typed sandbox question matching", () => {
 		expect(isRecommendedQuestionOption(grantQ, g0, 0)).toBe(true);
 		expect(isRecommendedQuestionOption(grantQ, g1, 1)).toBe(false);
 		expect(sandboxOptionId(choiceQ, g0)).toBeNull();
+		expect(
+			questionResponse(choiceReq, [{ picked: ["accept"], other: "" }]),
+		).toEqual({
+			answers: { [choiceQ.id]: { answers: ["accept"] } },
+		});
+		expect(
+			questionResponse(grantReq, [{ picked: ["grant_once"], other: "" }]),
+		).toEqual({
+			answers: { [grantQ.id]: { answers: ["grant_once"] } },
+		});
 	});
 
 	test("rejects non-string kind or option id", () => {

@@ -231,8 +231,8 @@ function answerTexts(
 	selection: QuestionSelection | undefined,
 ): readonly string[] {
 	const picked = question.options
-		.map((option) => option.label)
-		.filter((label) => selection?.picked.includes(label) === true);
+		.map((option) => option.id ?? option.label)
+		.filter((value) => selection?.picked.includes(value) === true);
 	return [...picked, selection?.other ?? ""].filter((text) => text !== "");
 }
 
