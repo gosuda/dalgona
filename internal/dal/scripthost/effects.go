@@ -122,25 +122,46 @@ func effectIndex(n int) uint64 {
 }
 
 func (fx effects) Started(start script.RunStart) (script.RunStart, *script.Outcome, error) {
+	masked, err := fx.maskRunStart(start)
+	if err != nil {
+		return script.RunStart{}, nil, err
+	}
 	records, state, err := fx.t.Records()
 	if err != nil {
 		return script.RunStart{}, nil, err
 	}
-	if started, ok := fx.idx.start(records, start.ID); ok {
-		return fx.resumeStarted(records, state, started, start)
+	if started, ok := fx.idx.start(records, masked.ID); ok {
+		return fx.resumeStarted(records, state, started, masked)
 	}
-	source, err := fx.t.PutBlob(start.Source)
+	source, err := fx.t.PutBlob(masked.Source)
 	if err != nil {
 		return script.RunStart{}, nil, err
 	}
-	args, argsBlob, err := fx.t.StoreRaw(orNull(start.Args))
+	args, argsBlob, err := fx.t.StoreRaw(masked.Args)
 	if err != nil {
 		return script.RunStart{}, nil, err
 	}
 	err = fx.t.Append(context.Background(), event.ScriptStarted{
-		RunID: start.ID, SourceBlob: source, Entry: start.Entry, Args: args, ArgsBlob: argsBlob, Seed: uint64(max(start.Seed, 0)),
+		RunID: masked.ID, SourceBlob: source, Entry: masked.Entry, Args: args, ArgsBlob: argsBlob, Seed: uint64(max(masked.Seed, 0)),
 	})
-	return start, nil, err
+	return masked, nil, err
+}
+
+func (fx effects) maskRunStart(start script.RunStart) (script.RunStart, error) {
+	maskedSource, err := fx.t.MaskBytes(start.Source)
+	if err != nil {
+		return script.RunStart{}, fmt.Errorf("scripthost: mask script source: %w", err)
+	}
+	maskedArgs, err := fx.t.MaskBytes(orNull(start.Args))
+	if err != nil {
+		return script.RunStart{}, fmt.Errorf("scripthost: mask script args: %w", err)
+	}
+	if !jsontext.Value(maskedArgs).IsValid() {
+		return script.RunStart{}, errors.New("scripthost: masked script args are not valid JSON")
+	}
+	start.Source = maskedSource
+	start.Args = jsontext.Value(maskedArgs)
+	return start, nil
 }
 
 func (fx effects) resumeStarted(records []event.Seqd, state event.State, started event.ScriptStarted, start script.RunStart) (script.RunStart, *script.Outcome, error) {
@@ -341,12 +362,24 @@ func (fx effects) Completed(run string, outcome script.Outcome) error {
 	}
 	done := event.ScriptCompleted{RunID: run, OK: outcome.Status == script.StatusCompleted, Status: string(outcome.Status), Code: outcome.Error.Code, Stage: outcome.Error.Stage}
 	if done.OK {
-		done.Value, done.ValueBlob, err = fx.t.StoreRaw(orNull(outcome.Value))
+		maskedVal, maskErr := fx.t.MaskBytes(orNull(outcome.Value))
+		if maskErr != nil {
+			return fmt.Errorf("scripthost: mask script result: %w", maskErr)
+		}
+		if !jsontext.Value(maskedVal).IsValid() {
+			return errors.New("scripthost: masked script result is not valid JSON")
+		}
+		done.Value, done.ValueBlob, err = fx.t.StoreRaw(jsontext.Value(maskedVal))
 		if err != nil {
 			return err
 		}
 	} else {
-		done.Error = event.CutText(cmp.Or(outcome.Error.Message, string(outcome.Status)), event.MaxInlineBytes)
+		rawErr := cmp.Or(outcome.Error.Message, string(outcome.Status))
+		maskedErr, maskErr := fx.t.MaskBytes([]byte(rawErr))
+		if maskErr != nil {
+			return fmt.Errorf("scripthost: mask script error: %w", maskErr)
+		}
+		done.Error = event.CutText(string(maskedErr), event.MaxInlineBytes)
 	}
 	return fx.t.Append(context.Background(), done)
 }

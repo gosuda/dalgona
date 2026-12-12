@@ -17,7 +17,7 @@ var ErrExternalTurnInterrupted = errors.New("agent: external turn interrupted")
 
 func (t *Thread) RunExternalTurn(ctx context.Context, text string, run func(context.Context) error) error {
 	done := make(chan error, 1)
-	if err := askErr(ctx, t, func(a *actor) error { return a.startExternalTurn(ctx, text, run, done) }); err != nil {
+	if err := askErr(context.WithoutCancel(ctx), t, func(a *actor) error { return a.startExternalTurn(ctx, text, run, done) }); err != nil {
 		return err
 	}
 	select {
@@ -30,6 +30,9 @@ func (t *Thread) RunExternalTurn(ctx context.Context, text string, run func(cont
 }
 
 func (a *actor) startExternalTurn(ctx context.Context, text string, run func(context.Context) error, done chan<- error) error {
+	if err := ctx.Err(); err != nil {
+		return context.Cause(ctx)
+	}
 	if a.closing {
 		return ErrClosed
 	}

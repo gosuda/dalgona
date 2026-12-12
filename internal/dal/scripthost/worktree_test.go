@@ -1,4 +1,4 @@
-package orchestrate
+package scripthost
 
 import (
 	"os"
@@ -52,9 +52,9 @@ func TestSnapshotTreeCommitPreservesForceAddedIgnoredFiles(t *testing.T) {
 	writeWorktreeFile(t, dir, "tracked.secret", "updated-secret\n")
 	writeWorktreeFile(t, dir, "untracked.secret", "ignored-only\n")
 
-	commitSHA, err := snapshotTreeCommit(t.Context(), dir, t.TempDir())
+	commitSHA, err := SnapshotTreeCommit(t.Context(), dir, t.TempDir())
 	if err != nil {
-		t.Fatalf("snapshotTreeCommit: %v", err)
+		t.Fatalf("SnapshotTreeCommit: %v", err)
 	}
 	treeEntries := strings.Fields(runTestGit(t, dir, "ls-tree", "-r", "--name-only", commitSHA))
 	if !slices.Contains(treeEntries, "tracked.secret") {
@@ -151,10 +151,10 @@ func TestWorktreeGitRunDisablesRepoHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	wtDir := filepath.Join(t.TempDir(), "wt")
-	if err := createWorktree(t.Context(), dir, wtDir, "HEAD"); err != nil {
-		t.Fatalf("createWorktree: %v", err)
+	if err := CreateWorktree(t.Context(), dir, wtDir, "HEAD"); err != nil {
+		t.Fatalf("CreateWorktree: %v", err)
 	}
-	t.Cleanup(func() { removeWorktree(dir, wtDir) })
+	t.Cleanup(func() { RemoveWorktree(dir, wtDir) })
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatalf("post-checkout hook executed despite HardenedGitEnv")
 	}

@@ -266,6 +266,7 @@ func TestStandaloneDalThreadExecutionUnderScriptStartedAndYield(t *testing.T) {
 		h.cfg.Product = config.ProductDal
 		h.cfg.Config.Product = config.ProductDal
 	})
+	initTestGitRepo(t, h.cwd)
 	h.model.routes["Plan step"] = []reply{yield("yp", `"plan-ok"`)}
 	h.model.routes["Build step\n\nResult of plan:\nplan-ok"] = []reply{yield("yb", `{"verdict":"ok"}`)}
 
@@ -407,6 +408,7 @@ func TestStandaloneDalThreadPropagatesEditStyle(t *testing.T) {
 	})
 	h.model.routes["Plan edit style"] = []reply{yield("yp", `"plan-ok"`)}
 	h.model.routes["Build edit style\n\nResult of plan:\nplan-ok"] = []reply{yield("yb", `"build-ok"`)}
+	initTestGitRepo(t, h.cwd)
 
 	thread, err := h.host.Start(t.Context(), agent.ThreadSpec{Cwd: h.cwd})
 	if err != nil {

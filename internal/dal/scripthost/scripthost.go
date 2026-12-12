@@ -1,6 +1,7 @@
 package scripthost
 
 import (
+	"cmp"
 	"context"
 	json "encoding/json/v2"
 	"errors"
@@ -113,8 +114,8 @@ func (e extension) ResumeExternalTurn(ctx context.Context) error {
 		return agent.ErrExternalTurnInterrupted
 	}
 	if _, open := state.Scripts[started.RunID]; !open {
-		if hasScriptCompleted(turnRecords, started.RunID) {
-			return nil
+		if done, doneErr := completedScriptResult(turnRecords, started.RunID); done {
+			return doneErr
 		}
 		return agent.ErrExternalTurnInterrupted
 	}
@@ -125,7 +126,11 @@ func (e extension) ResumeExternalTurn(ctx context.Context) error {
 	if nestedErr := e.thread.RecoverNested(ctx, started.RunID+"/"); nestedErr != nil {
 		return nestedErr
 	}
-	res, execErr := runPlanWaves(ctx, &e.fx, started.RunID, plan, RunSpec{RunID: started.RunID})
+	spec := RunSpec{RunID: started.RunID}
+	if graphHasWrites(plan.Graph) {
+		spec.RepoDir = e.thread.Cwd()
+	}
+	res, execErr := runPlanWaves(ctx, &e.fx, started.RunID, plan, spec)
 	return errors.Join(execErr, completePlanScript(&e.fx, started.RunID, res, execErr))
 }
 
@@ -153,11 +158,14 @@ func latestScriptStarted(records []event.Seqd) (event.ScriptStarted, bool) {
 	return event.ScriptStarted{}, false
 }
 
-func hasScriptCompleted(records []event.Seqd, runID string) bool {
+func completedScriptResult(records []event.Seqd, runID string) (bool, error) {
 	for _, item := range slices.Backward(records) {
 		if done, ok := item.Event.(event.ScriptCompleted); ok && done.RunID == runID {
-			return true
+			if done.OK {
+				return true, nil
+			}
+			return true, errors.New(cmp.Or(done.Error, "scripthost: recorded script failed"))
 		}
 	}
-	return false
+	return false, nil
 }

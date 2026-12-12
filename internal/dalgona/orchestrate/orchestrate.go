@@ -92,7 +92,7 @@ func Run(ctx context.Context, plan corescripthost.CompiledPlan, spec RunSpec) (R
 		return RunResult{}, errors.New("orchestrate: worker function is required")
 	}
 	if !spec.SharedWorkspace && graphHasWrites(plan.Graph) && spec.RepoDir == "" {
-		return RunResult{}, fmt.Errorf("%w: RepoDir is required for writing nodes", ErrNotGitRepo)
+		return RunResult{}, fmt.Errorf("%w: RepoDir is required for writing nodes", corescripthost.ErrNotGitRepo)
 	}
 	st := newRunState(plan, spec)
 	if err := st.executeWaves(ctx); err != nil {
@@ -217,7 +217,7 @@ func (st *runState) prepareWaveBase(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("orchestrate: create wave dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
-	return snapshotTreeCommit(ctx, st.spec.RepoDir, tmpDir)
+	return corescripthost.SnapshotTreeCommit(ctx, st.spec.RepoDir, tmpDir)
 }
 
 func (st *runState) runWaveWorkers(ctx context.Context, wave []corescripthost.Node, baseCommit string) []waveOutcome {
@@ -346,12 +346,12 @@ func (st *runState) nodeWorkspace(ctx context.Context, node corescripthost.Node,
 		return "", func() {}, fmt.Errorf("orchestrate: create worktree dir: %w", err)
 	}
 	wtDir := filepath.Join(tmpDir, "tree")
-	if err := createWorktree(ctx, st.spec.RepoDir, wtDir, baseCommit); err != nil {
+	if err := corescripthost.CreateWorktree(ctx, st.spec.RepoDir, wtDir, baseCommit); err != nil {
 		_ = os.RemoveAll(tmpDir)
 		return "", func() {}, err
 	}
 	return wtDir, func() {
-		removeWorktree(st.spec.RepoDir, wtDir)
+		corescripthost.RemoveWorktree(st.spec.RepoDir, wtDir)
 		_ = os.RemoveAll(tmpDir)
 	}, nil
 }
@@ -360,7 +360,7 @@ func (st *runState) captureNodePatch(ctx context.Context, wtDir, baseCommit stri
 	if st.spec.SharedWorkspace || st.spec.RepoDir == "" {
 		return nil, nil
 	}
-	return captureWorktreePatch(ctx, wtDir, baseCommit, node)
+	return corescripthost.CaptureWorktreePatch(ctx, wtDir, baseCommit, node)
 }
 
 func (st *runState) buildWorkerInput(node corescripthost.Node, workspace string) WorkerInput {
@@ -419,7 +419,7 @@ func (st *runState) settleWave(ctx context.Context, outcomes []waveOutcome) erro
 		return firstErr
 	}
 	if len(patches) > 0 {
-		if err := ApplyPatchesAtomic(ctx, st.spec.RepoDir, patches); err != nil {
+		if err := corescripthost.ApplyPatchesAtomic(ctx, st.spec.RepoDir, patches); err != nil {
 			st.markFailed(outcomes...)
 			st.emitSnapshot()
 			return err

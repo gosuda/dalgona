@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"errors"
@@ -229,9 +230,9 @@ func (e extension) ResumeExternalTurn(ctx context.Context) error {
 		return e.resumeRecipeExternalTurn(ctx, records, state)
 	}
 	if _, ok := state.Scripts[e.thread.ID()]; !ok {
-		for _, item := range records {
-			if done, ok := item.Event.(event.ScriptCompleted); ok && done.RunID == e.thread.ID() {
-				return nil
+		for _, item := range slices.Backward(records) {
+			if done, match := item.Event.(event.ScriptCompleted); match && done.RunID == e.thread.ID() {
+				return scriptCompletedError(done)
 			}
 		}
 		return agent.ErrExternalTurnInterrupted
@@ -259,9 +260,9 @@ func isRecipeExternalTurn(thread *agent.Thread, records []event.Seqd) bool {
 }
 
 func (e extension) resumeRecipeExternalTurn(ctx context.Context, records []event.Seqd, state event.State) error {
-	runID, completed := latestTurnRecipeScript(records, state)
-	if completed {
-		return nil
+	runID, done, hasDone := latestTurnRecipeScript(records, state)
+	if hasDone {
+		return scriptCompletedError(done)
 	}
 	if runID != "" {
 		if nestedErr := e.thread.RecoverNested(ctx, runID+"/"); nestedErr != nil {
@@ -271,23 +272,30 @@ func (e extension) resumeRecipeExternalTurn(ctx context.Context, records []event
 	return agent.ErrExternalTurnInterrupted
 }
 
-func latestTurnRecipeScript(records []event.Seqd, state event.State) (string, bool) {
+func scriptCompletedError(done event.ScriptCompleted) error {
+	if done.OK {
+		return nil
+	}
+	return errors.New(cmp.Or(done.Error, "orchestrate: recorded script failed"))
+}
+
+func latestTurnRecipeScript(records []event.Seqd, state event.State) (string, event.ScriptCompleted, bool) {
 	for _, item := range slices.Backward(records) {
 		switch value := item.Event.(type) {
 		case event.TurnStarted:
-			return "", false
+			return "", event.ScriptCompleted{}, false
 		case event.ScriptCompleted:
 			if _, open := state.Scripts[value.RunID]; !open {
-				return "", true
+				return "", value, true
 			}
 		case event.ScriptStarted:
 			if _, open := state.Scripts[value.RunID]; open {
-				return value.RunID, false
+				return value.RunID, event.ScriptCompleted{}, false
 			}
-			return "", false
+			return "", event.ScriptCompleted{}, false
 		}
 	}
-	return "", false
+	return "", event.ScriptCompleted{}, false
 }
 
 func encodeSessionStartPayload(threadID string) (jsontext.Value, error) {

@@ -1,4 +1,4 @@
-package orchestrate
+package scripthost
 
 import (
 	"bytes"
@@ -14,13 +14,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	corescripthost "github.com/gosuda/dalgona/internal/dal/scripthost"
 )
 
 var (
-	ErrMergeConflict = errors.New("orchestrate: merge conflict")
-	ErrNotGitRepo    = errors.New("orchestrate: workspace is not a git repository")
+	ErrMergeConflict = errors.New("scripthost: merge conflict")
+	ErrNotGitRepo    = errors.New("scripthost: workspace is not a git repository")
 )
 
 const worktreeCleanupTimeout = 10 * time.Second
@@ -86,7 +84,7 @@ func snapshotEnv(indexPath string) []string {
 	}
 }
 
-func snapshotTreeCommit(ctx context.Context, repoDir, tmpDir string) (string, error) {
+func SnapshotTreeCommit(ctx context.Context, repoDir, tmpDir string) (string, error) {
 	headRaw, err := gitRun(ctx, repoDir, nil, "rev-parse", "--verify", "HEAD")
 	if err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNotGitRepo, err)
@@ -103,19 +101,19 @@ func snapshotTreeCommit(ctx context.Context, repoDir, tmpDir string) (string, er
 	if err != nil {
 		return "", err
 	}
-	commitRaw, err := gitRun(ctx, repoDir, env, "commit-tree", strings.TrimSpace(string(treeRaw)), "-p", headSHA, "-m", "orchestrate snapshot")
+	commitRaw, err := gitRun(ctx, repoDir, env, "commit-tree", strings.TrimSpace(string(treeRaw)), "-p", headSHA, "-m", "scripthost snapshot")
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(string(commitRaw)), nil
 }
 
-func createWorktree(ctx context.Context, repoDir, wtDir, commitSHA string) error {
+func CreateWorktree(ctx context.Context, repoDir, wtDir, commitSHA string) error {
 	_, err := gitRun(ctx, repoDir, nil, "worktree", "add", "--detach", wtDir, commitSHA)
 	return err
 }
 
-func removeWorktree(repoDir, wtDir string) {
+func RemoveWorktree(repoDir, wtDir string) {
 	ctx, cancel := context.WithTimeout(context.Background(), worktreeCleanupTimeout)
 	defer cancel()
 	_, _ = gitRun(ctx, repoDir, nil, "worktree", "remove", "--force", wtDir)
@@ -123,7 +121,7 @@ func removeWorktree(repoDir, wtDir string) {
 	_, _ = gitRun(ctx, repoDir, nil, "worktree", "prune")
 }
 
-func captureWorktreePatch(ctx context.Context, wtDir, baseCommit string, node corescripthost.Node) ([]byte, error) {
+func CaptureWorktreePatch(ctx context.Context, wtDir, baseCommit string, node Node) ([]byte, error) {
 	if err := checkNodeClaimSymlinks(wtDir, node); err != nil {
 		return nil, err
 	}
@@ -177,13 +175,13 @@ func parseNameStatusZ(raw []byte) []string {
 	return slices.Compact(paths)
 }
 
-func verifyTouchedClaims(wtDir string, node corescripthost.Node, touched []string) error {
+func verifyTouchedClaims(wtDir string, node Node, touched []string) error {
 	root, err := filepath.EvalSymlinks(wtDir)
 	if err != nil {
-		return fmt.Errorf("orchestrate: resolve worktree: %w", err)
+		return fmt.Errorf("scripthost: resolve worktree: %w", err)
 	}
 	for _, relPath := range touched {
-		if !corescripthost.ClaimedByWrites(node.Writes, relPath) {
+		if !ClaimedByWrites(node.Writes, relPath) {
 			return fmt.Errorf("graph: node %q wrote outside its claims at %q", node.ID, relPath)
 		}
 		if !staysInsideRoot(root, relPath) {
@@ -193,7 +191,7 @@ func verifyTouchedClaims(wtDir string, node corescripthost.Node, touched []strin
 	return nil
 }
 
-func checkNodeClaimSymlinks(workspace string, node corescripthost.Node) error {
+func checkNodeClaimSymlinks(workspace string, node Node) error {
 	root := ""
 	for _, claim := range node.Writes {
 		if claim == "." || strings.ContainsAny(claim, "*?[") {
@@ -202,7 +200,7 @@ func checkNodeClaimSymlinks(workspace string, node corescripthost.Node) error {
 		if root == "" {
 			canonical, err := filepath.EvalSymlinks(workspace)
 			if err != nil {
-				return fmt.Errorf("orchestrate: resolve workspace: %w", err)
+				return fmt.Errorf("scripthost: resolve workspace: %w", err)
 			}
 			root = canonical
 		}
@@ -239,10 +237,10 @@ func ApplyPatchesAtomic(ctx context.Context, repoDir string, patches [][]byte) e
 	}
 	tmpDir, err := os.MkdirTemp("", "dalgona-apply-*")
 	if err != nil {
-		return fmt.Errorf("orchestrate: create staging dir: %w", err)
+		return fmt.Errorf("scripthost: create staging dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
-	stageCommit, err := snapshotTreeCommit(ctx, repoDir, tmpDir)
+	stageCommit, err := SnapshotTreeCommit(ctx, repoDir, tmpDir)
 	if err != nil {
 		return err
 	}
@@ -256,7 +254,7 @@ func ApplyPatchesAtomic(ctx context.Context, repoDir string, patches [][]byte) e
 func applyCombinedPatch(ctx context.Context, repoDir, tmpDir string, combined []byte) error {
 	finalFile := filepath.Join(tmpDir, "combined.patch")
 	if err := os.WriteFile(finalFile, combined, 0o600); err != nil {
-		return fmt.Errorf("orchestrate: write combined patch: %w", err)
+		return fmt.Errorf("scripthost: write combined patch: %w", err)
 	}
 	if _, err := gitRun(ctx, repoDir, nil, "apply", "--check", finalFile); err != nil {
 		return fmt.Errorf("%w: %w", ErrMergeConflict, err)
@@ -279,14 +277,14 @@ func filterNonEmptyPatches(patches [][]byte) [][]byte {
 
 func stageApplyPatches(ctx context.Context, repoDir, tmpDir, stageCommit string, patches [][]byte) ([]byte, error) {
 	stageWT := filepath.Join(tmpDir, "stage")
-	if err := createWorktree(ctx, repoDir, stageWT, stageCommit); err != nil {
+	if err := CreateWorktree(ctx, repoDir, stageWT, stageCommit); err != nil {
 		return nil, err
 	}
-	defer removeWorktree(repoDir, stageWT)
+	defer RemoveWorktree(repoDir, stageWT)
 	for i, patch := range patches {
 		patchFile := filepath.Join(tmpDir, "p"+strconv.Itoa(i)+".patch")
 		if err := os.WriteFile(patchFile, patch, 0o600); err != nil {
-			return nil, fmt.Errorf("orchestrate: write patch: %w", err)
+			return nil, fmt.Errorf("scripthost: write patch: %w", err)
 		}
 		if _, err := gitRun(ctx, stageWT, nil, "apply", "--3way", patchFile); err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrMergeConflict, err)

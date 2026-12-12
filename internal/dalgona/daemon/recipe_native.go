@@ -259,6 +259,7 @@ func (r *recipeRunner) nodeWorker(thread *agent.Thread, runID string) orchestrat
 			Cwd:       in.Workspace,
 			Model:     in.Node.Role,
 			EditStyle: in.Node.EditStyle,
+			ReadOnly:  len(in.Node.Writes) == 0,
 			OnChildCreated: func(childID string) {
 				if in.Postbox == nil {
 					return

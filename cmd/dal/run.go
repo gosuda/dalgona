@@ -166,6 +166,6 @@ func executeDalRecipe(ctx context.Context, home string, plan scripthost.Compiled
 	}
 	defer func() { err = errors.Join(err, thread.Close()) }()
 	cfg := scripthost.Config{Logger: local.log}
-	spec := scripthost.RunSpec{Args: rawArgs, Worker: dalRunWorker}
+	spec := scripthost.RunSpec{RepoDir: cwd, Args: rawArgs, Worker: dalRunWorker}
 	return scripthost.Run(ctx, thread, cfg, plan, spec)
 }

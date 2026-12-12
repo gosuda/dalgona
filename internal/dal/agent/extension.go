@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/tool"
@@ -88,6 +89,10 @@ func (t *Thread) LoadRaw(value jsontext.Value, blob *event.BlobRef) (jsontext.Va
 
 func (t *Thread) LoadText(text string, blob *event.BlobRef) (string, error) {
 	return t.host.loadText(text, blob)
+}
+
+func (t *Thread) MaskBytes(data []byte) ([]byte, error) {
+	return t.host.maskBytes(data)
 }
 
 func (t *Thread) PutBlob(data []byte) (event.BlobRef, error) {
@@ -192,6 +197,27 @@ func (t *Thread) ChildText(ctx context.Context, childID string) (string, error) 
 		return "", err
 	}
 	return finalText(ctx, child)
+}
+
+func (t *Thread) StopChild(childID string) {
+	child, err := t.host.Resume(context.Background(), childID)
+	if err != nil {
+		return
+	}
+	child.Interrupt()
+	drainCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for {
+		running, askErr := ask(drainCtx, child, func(a *actor) bool {
+			return a.busy || a.state.TurnID != ""
+		})
+		if askErr != nil || !running {
+			return
+		}
+		if err := waitTurnEnd(drainCtx, child); err != nil {
+			return
+		}
+	}
 }
 
 type childEnd struct {

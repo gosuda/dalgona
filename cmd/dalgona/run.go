@@ -268,6 +268,7 @@ func defaultRecipeNodeWorker(thread *agent.Thread) orchestrate.WorkerFunc {
 			Cwd:       in.Workspace,
 			Model:     in.Node.Role,
 			EditStyle: in.Node.EditStyle,
+			ReadOnly:  len(in.Node.Writes) == 0,
 			OnChildCreated: func(childID string) {
 				if in.Postbox == nil {
 					return

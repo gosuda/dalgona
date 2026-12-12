@@ -225,6 +225,7 @@ func (t *Thread) childSpec(ctx context.Context, req TaskRequest, current Setting
 	spec := ThreadSpec{
 		Cwd: cmp.Or(req.Cwd, t.created.Cwd), Model: current.Model, Approval: current.Approval,
 		Sandbox: current.Sandbox, Runner: cmp.Or(req.Runner, t.created.Runner), Parent: t.id,
+		ReadOnly:            req.ReadOnly || t.created.ReadOnly,
 		DisableThreadSearch: t.created.DisableThreadSearch,
 		Profile:             cmp.Or(req.EditStyle, current.EditStyle, t.created.Profile),
 	}

@@ -248,8 +248,8 @@ func TestNegativeControl3AtomicThreeWayMergeRejectsConflictWithoutPartialCorrupt
 	writeTestFile(t, repo, "conflict.txt", "ours-line1\nline2\nline3\n")
 	statusBefore := runGit(t, repo, "status", "--porcelain")
 
-	err := orchestrate.ApplyPatchAtomic(t.Context(), repo, patch)
-	if !errors.Is(err, orchestrate.ErrMergeConflict) {
+	err := scripthost.ApplyPatchAtomic(t.Context(), repo, patch)
+	if !errors.Is(err, scripthost.ErrMergeConflict) {
 		t.Fatalf("ApplyPatchAtomic = %v, want ErrMergeConflict", err)
 	}
 	if got := readTestFile(t, repo, "conflict.txt"); got != "ours-line1\nline2\nline3\n" || strings.Contains(got, "<<<<<<<") {
@@ -305,7 +305,7 @@ func TestNegativeControl3RunWaveConflictLeavesZeroPartialChanges(t *testing.T) {
 			return orchestrate.WorkerOutput{Text: "b"}, nil
 		},
 	})
-	if !errors.Is(err, orchestrate.ErrMergeConflict) {
+	if !errors.Is(err, scripthost.ErrMergeConflict) {
 		t.Fatalf("Run = %v, want ErrMergeConflict", err)
 	}
 	if got := readTestFile(t, repo, "a/file.txt"); got != "a-base\n" {
@@ -339,7 +339,7 @@ func TestApplyPatchAtomicMergesNonOverlappingThreeWayEdits(t *testing.T) {
 	localLines[0] = "top-local"
 	writeTestFile(t, repo, "shared.txt", strings.Join(localLines, "\n")+"\n")
 
-	if err := orchestrate.ApplyPatchAtomic(t.Context(), repo, patch); err != nil {
+	if err := scripthost.ApplyPatchAtomic(t.Context(), repo, patch); err != nil {
 		t.Fatalf("ApplyPatchAtomic non-overlapping 3-way = %v", err)
 	}
 	merged := readTestFile(t, repo, "shared.txt")

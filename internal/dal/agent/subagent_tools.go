@@ -21,6 +21,7 @@ type TaskRequest struct {
 	Runner         string
 	Model          string
 	EditStyle      string
+	ReadOnly       bool
 	Advisor        bool
 	OnChildCreated func(childID string)
 }
