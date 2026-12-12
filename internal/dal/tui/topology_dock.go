@@ -222,12 +222,10 @@ func formatAgentsCapsule(waiting, working, failed int) string {
 	if waiting == 0 && working == 0 && failed == 0 {
 		return ""
 	}
-	parts := []string{"Agents"}
-	if waiting > 0 {
-		parts = append(parts, fmt.Sprintf("%d waiting", waiting))
-	}
-	if working > 0 {
-		parts = append(parts, fmt.Sprintf("%d working", working))
+	parts := []string{
+		"Agents",
+		fmt.Sprintf("%d waiting", waiting),
+		fmt.Sprintf("%d working", working),
 	}
 	if failed > 0 {
 		parts = append(parts, fmt.Sprintf("%d failed", failed))

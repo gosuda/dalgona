@@ -386,7 +386,7 @@ func (l *loginPanel) slotButtons(gtx layout.Context, s *scene) {
 	}
 	for i := range min(len(l.slotRemoves), len(d.Slots)) {
 		if l.slotRemoves[i].Clicked(gtx) && !l.logout.call.running() {
-			l.signOut(s)
+			l.removeSlot(s, d.Slots[i])
 			return
 		}
 	}
@@ -452,14 +452,28 @@ func (l *loginPanel) sendPaste(s *scene) {
 	l.flow.send(s, rpc.AuthResponse{Kind: pasteKind(value), Value: value})
 }
 
+func (l *loginPanel) removeSlot(s *scene, slot rpc.AuthSlotSummary) {
+	d, ok := l.chosen()
+	if !ok {
+		return
+	}
+	target := d.Target
+	target.Name = cmp.Or(slot.ID, slot.Label)
+	l.logoutTarget(s, target)
+}
+
 func (l *loginPanel) signOut(s *scene) {
 	d, ok := l.chosen()
 	if !ok {
 		return
 	}
+	l.logoutTarget(s, d.Target)
+}
+
+func (l *loginPanel) logoutTarget(s *scene, target rpc.AuthTarget) {
 	l.done = ""
 	l.logout.failed = "Unable to log out: "
-	l.logout.start(s, request{endpoint: l.endpoint, method: rpc.MethodAuthLogout, params: rpc.AuthTargetParams{Target: d.Target}})
+	l.logout.start(s, request{endpoint: l.endpoint, method: rpc.MethodAuthLogout, params: rpc.AuthTargetParams{Target: target}})
 }
 
 func (l *loginPanel) links(gtx layout.Context) {

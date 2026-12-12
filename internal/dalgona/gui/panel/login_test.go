@@ -417,8 +417,33 @@ func TestLoginPanelGroupsFiltersBinaryToggleAndSlots(t *testing.T) {
 	h.take()
 	h.click("Remove")
 	logoutCall := h.call(rpc.MethodAuthLogout)
-	if got := params[rpc.AuthTargetParams](t, logoutCall); got.Target.ID != "chatgpt" {
-		t.Fatalf("slot Remove sent %+v", got)
+	if got := params[rpc.AuthTargetParams](t, logoutCall); got.Target.ID != "chatgpt" || got.Target.Name != "slot-1" {
+		t.Fatalf("slot Remove sent %+v, want Target.ID=chatgpt Target.Name=slot-1", got)
+	}
+}
+
+func TestLoginPanelSlotRemoveTargetsSingleSlotAndLogOutWipesAll(t *testing.T) {
+	h := newHarness(t, endpointOf(local, "local", client.PhaseConnected))
+	h.open(shell.Route{Panel: "login", Thread: state.ThreadKey{Endpoint: local}})
+	h.answer(h.call(rpc.MethodAuthProviders), groupedProviders())
+	h.choose("ChatGPT Signed in")
+	h.take()
+
+	h.click("Remove")
+	removeCall := h.call(rpc.MethodAuthLogout)
+	if got := params[rpc.AuthTargetParams](t, removeCall); got.Target.ID != "chatgpt" || got.Target.Name != "slot-1" {
+		t.Fatalf("slot Remove sent %+v, want Target.ID=chatgpt Target.Name=slot-1", got)
+	}
+	h.answer(removeCall, map[string]any{"signedIn": true})
+	remaining := groupedProviders()
+	remaining.Targets[1].Slots = remaining.Targets[1].Slots[1:]
+	h.answer(h.call(rpc.MethodAuthProviders), remaining)
+	h.take()
+
+	h.click("Log out")
+	wipeCall := h.call(rpc.MethodAuthLogout)
+	if got := params[rpc.AuthTargetParams](t, wipeCall); got.Target.ID != "chatgpt" || got.Target.Name != "" {
+		t.Fatalf("Log out sent %+v, want Target.ID=chatgpt empty Target.Name", got)
 	}
 }
 

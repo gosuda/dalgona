@@ -7,6 +7,7 @@ import type {
 	AppNotification,
 	ApprovalRequest,
 	AuthFlowKind,
+	AuthTargetKind,
 	JsonValue,
 	RequestId,
 	RpcHandlers,
@@ -118,7 +119,10 @@ async function connected(
 
 function providers(
 	list: readonly {
-		id: string;
+		id?: string;
+		kind?: AuthTargetKind;
+		name?: string;
+		threadId?: string;
 		flows: readonly AuthFlowKind[];
 		signedIn: boolean;
 		displayName?: string;
@@ -127,8 +131,13 @@ function providers(
 ): Answer {
 	return () => ({
 		targets: list.map((item) => ({
-			target: { kind: "provider", id: item.id },
-			displayName: item.displayName ?? item.id,
+			target: {
+				kind: item.kind ?? "provider",
+				...(item.id === undefined ? {} : { id: item.id }),
+				...(item.name === undefined ? {} : { name: item.name }),
+				...(item.threadId === undefined ? {} : { threadId: item.threadId }),
+			},
+			displayName: item.displayName ?? item.id ?? item.name ?? "",
 			signedIn: item.signedIn,
 			flows: item.flows,
 			...(item.unavailableReason === undefined
@@ -1143,7 +1152,7 @@ describe("login panel", () => {
 		]);
 	});
 
-	test("groups unsigned runner services under Runners when provider group is omitted", async () => {
+	test("groups unsigned mcp and reporter targets under Runners when group is omitted", async () => {
 		const { session } = await connected({
 			"dalgona/auth/providers": providers([
 				{
@@ -1159,14 +1168,16 @@ describe("login panel", () => {
 					signedIn: false,
 				},
 				{
-					id: "sandbox0",
-					displayName: "Sandbox0",
-					flows: ["apiKey"],
+					kind: "mcp",
+					name: "linear",
+					displayName: "Linear MCP",
+					flows: ["browserCallback"],
 					signedIn: false,
 				},
 				{
-					id: "sprites",
-					displayName: "Sprites",
+					kind: "reporter",
+					id: "sentry",
+					displayName: "Sentry",
 					flows: ["apiKey"],
 					signedIn: false,
 				},
@@ -1176,18 +1187,21 @@ describe("login panel", () => {
 		render(LoginPanel, {
 			props: { session, open: true, onClose: vi.fn() },
 		});
-		await screen.findByLabelText(/Cloudflare/);
+		await screen.findByLabelText(/Linear MCP/);
 
 		const headings = screen.getAllByRole("heading", { level: 3 });
 		expect(headings.map((el) => el.textContent?.trim())).toEqual([
 			"Providers",
 			"Runners",
 		]);
+		const providersGroup = headings[0]?.closest("section");
 		const runnersGroup = headings[1]?.closest("section");
-		expect(runnersGroup?.textContent).toContain("Cloudflare");
-		expect(runnersGroup?.textContent).toContain("Sandbox0");
-		expect(runnersGroup?.textContent).toContain("Sprites");
+		expect(providersGroup?.textContent).toContain("OpenAI");
+		expect(providersGroup?.textContent).toContain("Cloudflare");
+		expect(runnersGroup?.textContent).toContain("Linear MCP");
+		expect(runnersGroup?.textContent).toContain("Sentry");
 		expect(runnersGroup?.textContent).not.toContain("OpenAI");
+		expect(runnersGroup?.textContent).not.toContain("Cloudflare");
 	});
 });
 

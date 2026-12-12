@@ -81,6 +81,7 @@ import {
 	liveAuthState,
 	modelBatchEdits,
 	pickSelectedModel,
+	resolveAuthTarget,
 	resolveLoginCompletion,
 	settingsBatchEdits,
 } from "./session/workspace";
@@ -1400,11 +1401,12 @@ export class Session {
 			if (this.login !== flow) return;
 		}
 		try {
+			const target = resolveAuthTarget(this.loginProviders, provider);
 			const status = await this.conn
 				.requireClient()
 				.call(
 					"dalgona/auth/start",
-					authStartParams(method, provider, newOperationId()),
+					authStartParams(method, target, newOperationId()),
 					parseAuthStatusResponse,
 				);
 			if (this.login !== flow) {
@@ -1471,11 +1473,12 @@ export class Session {
 		try {
 			let transactionId = reuseTx;
 			if (transactionId === null) {
+				const target = resolveAuthTarget(this.loginProviders, provider);
 				const started = await this.conn
 					.requireClient()
 					.call(
 						"dalgona/auth/start",
-						authStartParams("apiKey", provider, newOperationId()),
+						authStartParams("apiKey", target, newOperationId()),
 						parseAuthStatusResponse,
 					);
 				if (this.login !== active) {
@@ -1600,13 +1603,8 @@ export class Session {
 
 	async logoutProvider(provider: string, slotId?: string): Promise<void> {
 		try {
-			const params: JsonValue =
-				slotId !== undefined && slotId !== ""
-					? {
-							target: { kind: "provider", id: provider, name: slotId },
-							operationId: newOperationId(),
-						}
-					: authLogoutParams(provider, newOperationId());
+			const target = resolveAuthTarget(this.loginProviders, provider);
+			const params = authLogoutParams(target, newOperationId(), slotId);
 			await this.conn
 				.requireClient()
 				.call("dalgona/auth/logout", params, parseAuthLogoutResponse);

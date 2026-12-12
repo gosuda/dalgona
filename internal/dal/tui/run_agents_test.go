@@ -167,7 +167,7 @@ func assertSingleAndDuplicateAgentDock(t *testing.T, m model, idleHeight int) mo
 	if len(m.dockLines()) != idleHeight {
 		t.Fatalf("1-agent dock height = %d, want %d (0 shift)", len(m.dockLines()), idleHeight)
 	}
-	assertContains(t, stripANSI(m.bandRow()), "Agents · 1 working")
+	assertContains(t, stripANSI(m.bandRow()), "Agents · 0 waiting · 1 working")
 
 	m, dupCmd := drive(t, m, newNotification(rpc.MethodTopologyUpdated, jsontext.Value(oneAgent)))
 	if dupCmd != nil || m.live.subagents.timerActive {
@@ -387,5 +387,29 @@ func assertAgentsGraphTabAndFallbacks(t *testing.T, m model, topo rpc.TopologyRe
 	m, _ = drive(t, m, press('c', 0, "c"))
 	if m.live.agentsTab != agentsTabCards {
 		t.Fatalf("c key did not return to Cards tab: %v", m.live.agentsTab)
+	}
+}
+
+func TestFormatAgentsCapsuleFixedSlots(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name    string
+		waiting int
+		working int
+		failed  int
+		want    string
+	}{
+		{name: "all zero", waiting: 0, working: 0, failed: 0, want: ""},
+		{name: "working only", waiting: 0, working: 1, failed: 0, want: "Agents · 0 waiting · 1 working"},
+		{name: "waiting only", waiting: 2, working: 0, failed: 0, want: "Agents · 2 waiting · 0 working"},
+		{name: "failed only", waiting: 0, working: 0, failed: 1, want: "Agents · 0 waiting · 0 working · 1 failed"},
+		{name: "all non-zero", waiting: 1, working: 2, failed: 3, want: "Agents · 1 waiting · 2 working · 3 failed"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatAgentsCapsule(tc.waiting, tc.working, tc.failed); got != tc.want {
+				t.Fatalf("formatAgentsCapsule(%d, %d, %d) = %q, want %q", tc.waiting, tc.working, tc.failed, got, tc.want)
+			}
+		})
 	}
 }

@@ -15,7 +15,9 @@ import (
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
-	"gioui.org/unit"
+
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 const (
@@ -166,7 +168,7 @@ func (v *TopologyViewer) handleDrag(ev pointer.Event) {
 }
 
 func borderWidth(gtx layout.Context) float32 {
-	if w := gtx.Dp(unit.Dp(1)); w > 0 {
+	if w := chrome.Dp(gtx, theme.BorderWidth); w > 0 {
 		return float32(w)
 	}
 	return 1

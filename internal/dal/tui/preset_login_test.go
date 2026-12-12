@@ -308,3 +308,40 @@ func TestLoginRemoveSlotPreservesRemainingAndFinalSlotSignsOut(t *testing.T) {
 		t.Fatalf("after removing final slot, provider = %+v, want SignedIn=false Group=providers Slots=[]", got)
 	}
 }
+
+func TestLoginConcurrentSlotLogoutRepliesDoNotClobber(t *testing.T) {
+	t.Parallel()
+	caller := &slotLogoutCaller{signedIn: true}
+	m := openMultiSlotLogin(t, caller)
+
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	_, cmd0 := drive(t, m, press(tea.KeyEnter, 0, ""))
+	if cmd0 == nil {
+		t.Fatal("remove slot-0 produced no command")
+	}
+	m, _ = drive(t, m, press(tea.KeyDown, 0, ""))
+	_, cmd1 := drive(t, m, press(tea.KeyEnter, 0, ""))
+	if cmd1 == nil {
+		t.Fatal("remove slot-1 produced no command")
+	}
+
+	msg1 := cmd1()
+	msg0 := cmd0()
+	m, _ = drive(t, m, msg1)
+	if slots := m.login.providers[0].Slots; len(slots) != 1 || slots[0].ID != "slot-0" {
+		t.Fatalf("first reply (slot-1) left slots = %+v, want [slot-0]", slots)
+	}
+	caller.signedIn = false
+	m, _ = drive(t, m, resultMsg{
+		op:    "logoutSlot",
+		text:  "openai\x00slot-0",
+		value: &rpc.AuthLogoutResponse{SignedIn: false},
+	})
+	if got := msg0.(resultMsg); got.text != "openai\x00slot-0" {
+		t.Fatalf("slot-0 reply text = %q, want openai\\x00slot-0", got.text)
+	}
+	if len(m.login.providers[0].Slots) != 0 || m.login.providers[0].SignedIn {
+		t.Fatalf("second reply left provider = %+v, want signed out with 0 slots", m.login.providers[0])
+	}
+}

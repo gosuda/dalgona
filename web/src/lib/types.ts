@@ -388,6 +388,8 @@ export interface AuthSlotSummary {
 
 export interface LoginProvider {
 	readonly id: string;
+	readonly kind?: AuthTarget["kind"];
+	readonly target?: AuthTarget;
 	readonly displayName: string;
 	readonly signedIn: boolean;
 	readonly accountLabel: string | null;

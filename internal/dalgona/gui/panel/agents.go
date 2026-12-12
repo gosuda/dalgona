@@ -455,6 +455,9 @@ func computeAgentWaves(res rpc.TopologyReadResult) []agentWave {
 	visiting := make(map[string]bool, len(res.Nodes))
 	byWave := map[int][]waveNode{}
 	for i, n := range res.Nodes {
+		if n.Role == "root" {
+			continue
+		}
 		w := nodeWave(n.ID, deps, memo, visiting)
 		byWave[w] = append(byWave[w], waveNode{index: i, node: n})
 	}
@@ -474,14 +477,23 @@ func collectWaveDeps(res rpc.TopologyReadResult) map[string][]string {
 	known := make(map[string]bool, len(res.Nodes))
 	deps := make(map[string][]string, len(res.Nodes))
 	for _, n := range res.Nodes {
+		if n.Role == "root" {
+			continue
+		}
 		known[n.ID] = true
 	}
 	for _, n := range res.Nodes {
+		if !known[n.ID] {
+			continue
+		}
 		for _, dep := range n.Needs {
 			addWaveDep(deps, known, n.ID, dep)
 		}
 	}
 	for _, e := range res.Edges {
+		if e.Kind == "mail" {
+			continue
+		}
 		addWaveDep(deps, known, e.To, e.From)
 	}
 	return deps
@@ -560,7 +572,7 @@ func (a *agentsPanel) agentCardWidget(s *scene, wn waveNode) layout.Widget {
 }
 
 func (a *agentsPanel) cardFooterLine(s *scene, idx int, n rpc.TopologyNode, summary string) layout.Widget {
-	if !canOpenAgentNode(s, n) {
+	if !a.canOpenNode(s, n) {
 		return s.note(summary)
 	}
 	return func(gtx layout.Context) layout.Dimensions {
@@ -574,8 +586,16 @@ func (a *agentsPanel) cardFooterLine(s *scene, idx int, n rpc.TopologyNode, summ
 	}
 }
 
-func canOpenAgentNode(s *scene, n rpc.TopologyNode) bool {
-	return n.ID != "" && s.env.Navigate != nil && strings.HasPrefix(n.ID, "thread")
+func (a *agentsPanel) canOpenNode(s *scene, n rpc.TopologyNode) bool {
+	if n.ID == "" || s.env.Navigate == nil || s.env.View == nil {
+		return false
+	}
+	key := state.ThreadKey{Endpoint: a.thread.Endpoint, Thread: n.ID}
+	if _, ok := s.env.View.Thread(key); ok {
+		return true
+	}
+	_, ok := s.env.View.Summary(key)
+	return ok
 }
 
 func (a *agentsPanel) waveLaneWidgets(s *scene) []layout.Widget {
@@ -594,7 +614,7 @@ func (a *agentsPanel) waveLaneWidgets(s *scene) []layout.Widget {
 			idx, node := wn.index, wn.node
 			out = append(out, func(gtx layout.Context) layout.Dimensions {
 				children := []layout.FlexChild{layout.Flexed(1, s.code(line))}
-				if canOpenAgentNode(s, node) {
+				if a.canOpenNode(s, node) {
 					children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 						return a.nodeClicks[idx].Layout(gtx, s.frame, s.env, "Open", Quiet)
 					}))

@@ -1022,6 +1022,8 @@ describe("dalgona schema conformance", () => {
 			parsed: [
 				{
 					id: "openai",
+					kind: "provider",
+					target: { kind: "provider", id: "openai" },
 					displayName: "OpenAI",
 					signedIn: false,
 					accountLabel: null,
@@ -1255,6 +1257,8 @@ describe("dalgona schema conformance", () => {
 		expect(parseLoginProvidersResponse(authPayload)).toEqual([
 			{
 				id: "openai",
+				kind: "provider",
+				target: { kind: "provider", id: "openai" },
 				displayName: "OpenAI",
 				signedIn: true,
 				accountLabel: "work",

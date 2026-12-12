@@ -259,7 +259,7 @@ func assertSubagentBurstBatch(t *testing.T, m model, idleHeight int) model {
 	if got := len(m.dockLines()); got != idleHeight {
 		t.Fatalf("active subagent dock height = %d, want %d", got, idleHeight)
 	}
-	assertContains(t, dockText(m), "Agents · 1 working")
+	assertContains(t, dockText(m), "Agents · 0 waiting · 1 working")
 
 	m, cmd2 := drive(t, m, newNotification("item/started", []byte(`{"threadId":"t1","turnId":"turn-1","item":{"type":"dynamicToolCall","id":"sub-2","tool":"task","status":"inProgress","arguments":{"prompt":"test worker"}}}`)))
 	if !m.live.subagents.timerActive || cmd2 == nil {
@@ -278,7 +278,7 @@ func assertSubagentBurstBatch(t *testing.T, m model, idleHeight int) model {
 	if m.live.subagents.timerActive || len(m.dockLines()) != idleHeight {
 		t.Fatalf("post-tick subagent dock invalid: timer=%v height=%d want=%d", m.live.subagents.timerActive, len(m.dockLines()), idleHeight)
 	}
-	assertContains(t, dockText(m), "Agents · 3 working")
+	assertContains(t, dockText(m), "Agents · 0 waiting · 3 working")
 	return m
 }
 

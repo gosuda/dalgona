@@ -1579,10 +1579,15 @@ export function parseLoginProvidersResponse(
 			if (!Array.isArray(row["slots"])) fail(label);
 			slots = row["slots"].map((slot) => parseAuthSlotSummary(slot, label));
 		}
-		if (target.kind !== "provider") continue;
-		if (target.id === undefined || target.id === "") fail(label);
+		const id =
+			target.kind === "provider"
+				? (target.id ?? "")
+				: target.id || target.name || "";
+		if (id === "") fail(label);
 		providers.push({
-			id: target.id,
+			id,
+			kind: target.kind,
+			target,
 			displayName,
 			signedIn,
 			accountLabel: accountLabel ?? null,

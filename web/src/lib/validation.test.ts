@@ -1198,4 +1198,73 @@ describe("humane panel response parsers", () => {
 	])("rejects malformed %s payload", (_name, parse) => {
 		expect(parse).toThrow(InvalidPayload);
 	});
+
+	it("retains provider, mcp, and reporter targets in parseLoginProvidersResponse", () => {
+		const parsed = parseLoginProvidersResponse({
+			targets: [
+				{
+					target: { kind: "provider", id: "openai" },
+					displayName: "OpenAI",
+					signedIn: true,
+					flows: ["browserCallback", "apiKey"],
+				},
+				{
+					target: { kind: "mcp", name: "linear", threadId: "thread-7" },
+					displayName: "Linear MCP",
+					signedIn: false,
+					flows: ["browserCallback"],
+				},
+				{
+					target: { kind: "reporter", id: "sentry" },
+					displayName: "Sentry",
+					signedIn: false,
+					flows: ["apiKey"],
+				},
+			],
+		});
+		expect(parsed).toEqual([
+			{
+				id: "openai",
+				kind: "provider",
+				target: { kind: "provider", id: "openai" },
+				displayName: "OpenAI",
+				signedIn: true,
+				accountLabel: null,
+				flows: ["browserCallback", "apiKey"],
+				unavailableReason: null,
+			},
+			{
+				id: "linear",
+				kind: "mcp",
+				target: { kind: "mcp", name: "linear", threadId: "thread-7" },
+				displayName: "Linear MCP",
+				signedIn: false,
+				accountLabel: null,
+				flows: ["browserCallback"],
+				unavailableReason: null,
+			},
+			{
+				id: "sentry",
+				kind: "reporter",
+				target: { kind: "reporter", id: "sentry" },
+				displayName: "Sentry",
+				signedIn: false,
+				accountLabel: null,
+				flows: ["apiKey"],
+				unavailableReason: null,
+			},
+		]);
+		expect(() =>
+			parseLoginProvidersResponse({
+				targets: [
+					{
+						target: { kind: "mcp" },
+						displayName: "Nameless MCP",
+						signedIn: false,
+						flows: ["browserCallback"],
+					},
+				],
+			}),
+		).toThrow(InvalidPayload);
+	});
 });

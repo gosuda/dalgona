@@ -2757,4 +2757,84 @@ describe("Stage 2B session RPCs and live topology", () => {
 		});
 		session.stop();
 	});
+
+	test("startLogin and logoutProvider preserve mcp and reporter auth targets", async () => {
+		const started: JsonValue[] = [];
+		const loggedOut: JsonValue[] = [];
+		const { dial } = fakeDial("none", {
+			"dalgona/auth/providers": () => ({
+				targets: [
+					{
+						target: { kind: "mcp", name: "linear", threadId: "t-9" },
+						displayName: "Linear MCP",
+						signedIn: false,
+						flows: ["browserCallback"],
+					},
+					{
+						target: { kind: "reporter", id: "sentry" },
+						displayName: "Sentry",
+						signedIn: false,
+						flows: ["apiKey"],
+					},
+				],
+			}),
+			"dalgona/auth/start": (params) => {
+				started.push(params);
+				const req = params as {
+					target: {
+						kind: string;
+						id?: string;
+						name?: string;
+						threadId?: string;
+					};
+					flow: string;
+				};
+				return {
+					transactionId: `tx-${req.target.kind}`,
+					target: req.target,
+					state: req.flow === "apiKey" ? "awaitingInput" : "waiting",
+					challenge: {
+						kind: req.flow,
+						expiresAt: "2027-01-15T08:01:00.000Z",
+					},
+					expiresAt: "2027-01-15T08:01:00.000Z",
+				};
+			},
+			"dalgona/auth/submit": () => ({
+				transactionId: "tx-reporter",
+				target: { kind: "reporter", id: "sentry" },
+				state: "succeeded",
+				expiresAt: "2027-01-15T08:01:00.000Z",
+			}),
+			"dalgona/auth/cancel": () => ({ status: "cancelled" }),
+			"dalgona/auth/logout": (params) => {
+				loggedOut.push(params);
+				return { signedIn: false };
+			},
+		});
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.loadLoginProviders();
+
+		await session.startLogin("linear", "browserCallback");
+		await session.startLogin("sentry", "apiKey", "sk-reporter");
+		await session.logoutProvider("linear");
+		await session.logoutProvider("sentry");
+
+		expect(started[0]).toMatchObject({
+			target: { kind: "mcp", name: "linear", threadId: "t-9" },
+			flow: "browserCallback",
+		});
+		expect(started[1]).toMatchObject({
+			target: { kind: "reporter", id: "sentry" },
+			flow: "apiKey",
+		});
+		expect(loggedOut[0]).toMatchObject({
+			target: { kind: "mcp", name: "linear", threadId: "t-9" },
+		});
+		expect(loggedOut[1]).toMatchObject({
+			target: { kind: "reporter", id: "sentry" },
+		});
+		session.stop();
+	});
 });

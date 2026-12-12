@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/io/semantic"
+
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/figure"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
@@ -311,4 +313,70 @@ func TestAgentsPanelCompileErrorShowsFallbackAndStaysIdle(t *testing.T) {
 		t.Fatal("viewer ready despite compile error")
 	}
 	assertZeroIdleWakeups(t, h, 3)
+}
+
+func TestAgentsPanelWaveGroupingExcludesRootAndMailEdges(t *testing.T) {
+	res := rpc.TopologyReadResult{
+		Recipe:      "swarm",
+		ActiveCount: 3,
+		Nodes: []rpc.TopologyNode{
+			{ID: "root-node", Label: "Root Coordinator", Role: "root", State: "working"},
+			{ID: "worker-a", Label: "Worker A", Role: "worker", State: "working"},
+			{ID: "worker-b", Label: "Worker B", Role: "worker", State: "waiting"},
+			{ID: "worker-c", Label: "Worker C", Role: "verify", State: "waiting"},
+		},
+		Edges: []rpc.TopologyEdge{
+			{From: "root-node", To: "worker-a", Kind: "spawn"},
+			{From: "worker-a", To: "worker-b", Kind: "mail"},
+			{From: "worker-a", To: "worker-c", Kind: "needs"},
+		},
+	}
+	h := openAgentsWithResult(t, nil, res)
+	h.want("Wave 1 (2)", "Wave 2 (1)", "Worker A", "Worker B", "Worker C")
+	h.reject("Root Coordinator", "root-node")
+
+	h.click("Graph")
+	if h.size.X >= 480 {
+		h.size = image.Pt(400, 1600)
+		h.settle()
+	}
+	h.want("W1 ├─ [Working] Worker A", "W1 └─ [Waiting] Worker B", "W2 └─ [Waiting] Worker C")
+	h.reject("Root Coordinator")
+}
+
+func TestAgentsPanelOpenButtonRequiresRealThreadInView(t *testing.T) {
+	realKey := state.ThreadKey{Endpoint: local, Thread: "worker-real"}
+	res := rpc.TopologyReadResult{
+		ActiveCount: 2,
+		Nodes: []rpc.TopologyNode{
+			{ID: "thread-missing", Label: "Missing Prefix Node", Role: "worker", State: "working"},
+			{ID: "worker-real", Label: "Live Worker", Role: "worker", State: "working"},
+		},
+	}
+	h := newHarness(t)
+	h.snap.Threads = []*state.ThreadView{
+		idleThread(threadA, "Main"),
+		idleThread(realKey, "Live Worker"),
+	}
+	h.thread = threadA
+	h.open(shell.Route{Panel: "agents", Thread: threadA})
+	h.answer(h.call(rpc.MethodTopologyRead), res)
+
+	if n := countOpenButtons(h); n != 1 {
+		t.Fatalf("Open button count = %d, want 1 (only live thread in view)", n)
+	}
+	h.click("Open")
+	if len(h.navigated) != 1 || h.navigated[0] != realKey {
+		t.Fatalf("navigated = %+v, want [%+v]", h.navigated, realKey)
+	}
+}
+
+func countOpenButtons(h *harness) int {
+	n := 0
+	for _, node := range h.nodes {
+		if node.Desc.Class == semantic.Button && node.Desc.Label == "Open" {
+			n++
+		}
+	}
+	return n
 }
