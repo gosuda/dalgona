@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/gosuda/dalgona/dal/model"
 )
@@ -17,8 +18,8 @@ type responseState struct {
 	stream         *model.EventStream
 	freeform       map[string]bool
 	tools          map[int]*model.ToolCall
-	text           string
-	reasoning      string
+	text           strings.Builder
+	reasoning      strings.Builder
 	reasoningItems []jsontext.Value
 	sawTool        bool
 	sawContent     bool
@@ -99,13 +100,13 @@ func (s *responseState) dispatch(value responseEvent) error {
 	switch value.Type {
 	case "response.output_text.delta":
 		s.sawContent = true
-		s.text += value.Delta
+		s.text.WriteString(value.Delta)
 		s.stream.Emit(model.TextDelta{Text: value.Delta})
 	case "response.refusal.delta", "response.refusal.done":
 		return errors.New("openai: refusal")
 	case "response.reasoning_summary_text.delta", "response.reasoning_text.delta":
 		s.sawContent = true
-		s.reasoning += value.Delta
+		s.reasoning.WriteString(value.Delta)
 		s.stream.Emit(model.ReasoningDelta{Text: value.Delta})
 	case "response.completed", "response.done", "response.incomplete":
 		return s.complete(value)
@@ -293,7 +294,7 @@ func (s *responseState) finish() error {
 		return errors.New("openai: stream completed with an unfinished tool call")
 	}
 	if !s.sawTool && len(s.reasoningItems) > 0 {
-		defaultReasoningCache.put(s.text, s.reasoning, encodeReasoningSignature(s.reasoningItems))
+		defaultReasoningCache.put(s.text.String(), s.reasoning.String(), encodeReasoningSignature(s.reasoningItems))
 	}
 	return nil
 }

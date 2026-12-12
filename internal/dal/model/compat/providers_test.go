@@ -243,6 +243,43 @@ func TestDeepSeekSplitReasoningDeltaStripping(t *testing.T) {
 	}
 }
 
+func TestDeepSeekQuotedCodeAcrossChunks(t *testing.T) {
+	client := newStubClient(func(*http.Request) (*http.Response, error) {
+		return sseChatResponse(
+			`{"choices":[{"index":0,"delta":{"content":"inline "}}]}`,
+			`{"choices":[{"index":0,"delta":{"content":"`+"`"+`"}}]}`,
+			`{"choices":[{"index":0,"delta":{"content":"<｜DSML｜tool_calls>"}}]}`,
+			`{"choices":[{"index":0,"delta":{"content":"`+"`"+` <｜end▁of▁sentence｜> "}}]}`,
+			`{"choices":[{"index":0,"delta":{"content":"`+"`"+`"}}]}`,
+			`{"choices":[{"index":0,"delta":{"content":"`+"``"+`\n<｜DSML｜invoke name=\"bash\">\n"}}]}`,
+			`{"choices":[{"index":0,"delta":{"content":"`+"``"+`"}}]}`,
+			`{"choices":[{"index":0,"delta":{"content":"`+"`"+` <｜DSML｜invoke name=\"drop\">tail"},"finish_reason":"stop"}]}`,
+		), nil
+	})
+	provider := NewDeepSeek(ProviderConfig{BaseURL: "https://ds.test", APIKey: staticKey("sk-ds"), Client: client})
+	events := mustStreamDrain(t, provider, model.Request{Model: "deepseek-v4-pro", Messages: []model.Message{{Role: "user", Text: "hi"}}})
+
+	var visible strings.Builder
+	for _, ev := range events {
+		if delta, ok := ev.(model.TextDelta); ok {
+			visible.WriteString(delta.Text)
+		}
+	}
+	got := visible.String()
+	if !strings.Contains(got, "`<｜DSML｜tool_calls>`") {
+		t.Fatalf("split inline code lost quoted token: %q", got)
+	}
+	if !strings.Contains(got, "```\n<｜DSML｜invoke name=\"bash\">\n```") {
+		t.Fatalf("split fenced code lost quoted token: %q", got)
+	}
+	if strings.Contains(got, "<｜end▁of▁sentence｜>") || strings.Contains(got, `name="drop"`) {
+		t.Fatalf("unquoted markup leaked after closing quote: %q", got)
+	}
+	if !strings.Contains(got, "tail") {
+		t.Fatalf("trailing text after stripped markup lost: %q", got)
+	}
+}
+
 func TestDeepSeekSeededCatalog(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"data":[{"id":"deepseek-v4-pro"}]}`)

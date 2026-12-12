@@ -303,53 +303,170 @@ func stripDeepSeekUnquoted(text string) string {
 	return stripped
 }
 
-type deepSeekStreamState struct {
-	textBuf      string
-	reasoningBuf string
+type deepSeekQuoteMode uint8
+
+const (
+	quoteModeNone deepSeekQuoteMode = iota
+	quoteModeInlineTick
+	quoteModeFenceTick
+	quoteModeFenceTilde
+)
+
+type deepSeekChannel struct {
+	buf   string
+	quote deepSeekQuoteMode
 }
 
-func flushDeepSeekBuf(buf *string, final bool, wrap func(string) model.Event) []model.Event {
-	if *buf == "" {
+type deepSeekStreamState struct {
+	text      deepSeekChannel
+	reasoning deepSeekChannel
+}
+
+func (c *deepSeekChannel) flush(final bool, wrap func(string) model.Event) []model.Event {
+	if c.buf == "" {
 		return nil
 	}
-	flushable := takeDeepSeekFlushable(buf, final)
-	if flushable == "" {
-		return nil
-	}
-	stripped := StripDeepSeekInboundMarkup(flushable)
-	if stripped == "" || (stripped != flushable && strings.TrimSpace(stripped) == "") {
+	stripped, changed := c.drain(final)
+	if stripped == "" || (changed && strings.TrimSpace(stripped) == "") {
 		return nil
 	}
 	return []model.Event{wrap(stripped)}
 }
 
-func takeDeepSeekFlushable(buf *string, final bool) string {
-	if final {
-		out := *buf
-		*buf = ""
-		return out
+type deepSeekStep struct {
+	out     string
+	rest    string
+	changed bool
+	hold    bool
+}
+
+func (c *deepSeekChannel) drain(final bool) (string, bool) {
+	var out strings.Builder
+	s := c.buf
+	c.buf = ""
+	changed := false
+	for s != "" {
+		res := c.step(s, final)
+		changed = changed || res.changed
+		out.WriteString(res.out)
+		if res.hold {
+			c.buf = res.rest
+			break
+		}
+		s = res.rest
 	}
-	tail := trailingPartialDeepSeekToken(*buf)
-	out := (*buf)[:len(*buf)-len(tail)]
-	*buf = tail
-	return out
+	return out.String(), changed
+}
+
+func (c *deepSeekChannel) step(s string, final bool) deepSeekStep {
+	switch c.quote {
+	case quoteModeNone:
+		return c.drainUnquoted(s, final)
+	case quoteModeInlineTick:
+		return c.drainInlineTick(s)
+	case quoteModeFenceTick:
+		return c.drainFence(s, "```", final)
+	case quoteModeFenceTilde:
+		return c.drainFence(s, "~~~", final)
+	default:
+		return c.drainUnquoted(s, final)
+	}
+}
+
+func nextDeepSeekQuoteStart(s string, final bool) int {
+	best := strings.IndexByte(s, '`')
+	if tilde := strings.Index(s, "~~~"); tilde >= 0 && (best < 0 || tilde < best) {
+		best = tilde
+	}
+	if best >= 0 || final {
+		return best
+	}
+	if strings.HasSuffix(s, "~~") {
+		return len(s) - 2
+	}
+	if strings.HasSuffix(s, "~") {
+		return len(s) - 1
+	}
+	return -1
+}
+
+func (c *deepSeekChannel) drainUnquoted(s string, final bool) deepSeekStep {
+	idx := nextDeepSeekQuoteStart(s, final)
+	if idx < 0 {
+		if final {
+			stripped := stripDeepSeekUnquoted(s)
+			return deepSeekStep{out: stripped, changed: stripped != s}
+		}
+		tail := trailingPartialDeepSeekToken(s)
+		head := s[:len(s)-len(tail)]
+		stripped := stripDeepSeekUnquoted(head)
+		return deepSeekStep{out: stripped, rest: tail, changed: stripped != head, hold: true}
+	}
+	prefix := s[:idx]
+	stripped := stripDeepSeekUnquoted(prefix)
+	return c.openQuote(stripped, s[idx:], stripped != prefix, final)
+}
+
+func (c *deepSeekChannel) openQuote(prefix, rem string, changed, final bool) deepSeekStep {
+	if strings.HasPrefix(rem, "```") {
+		c.quote = quoteModeFenceTick
+		return deepSeekStep{out: prefix + "```", rest: rem[3:], changed: changed}
+	}
+	if strings.HasPrefix(rem, "~~~") {
+		c.quote = quoteModeFenceTilde
+		return deepSeekStep{out: prefix + "~~~", rest: rem[3:], changed: changed}
+	}
+	if !final && (rem == "`" || rem == "``" || rem == "~" || rem == "~~") {
+		return deepSeekStep{out: prefix, rest: rem, changed: changed, hold: true}
+	}
+	if rem[0] == '`' {
+		c.quote = quoteModeInlineTick
+		return deepSeekStep{out: prefix + "`", rest: rem[1:], changed: changed}
+	}
+	return deepSeekStep{out: prefix + "~", rest: rem[1:], changed: changed}
+}
+
+func (c *deepSeekChannel) drainInlineTick(s string) deepSeekStep {
+	idx := strings.IndexAny(s, "`\n")
+	if idx < 0 {
+		return deepSeekStep{out: s}
+	}
+	c.quote = quoteModeNone
+	return deepSeekStep{out: s[:idx+1], rest: s[idx+1:]}
+}
+
+func (c *deepSeekChannel) drainFence(s, delim string, final bool) deepSeekStep {
+	if idx := strings.Index(s, delim); idx >= 0 {
+		c.quote = quoteModeNone
+		end := idx + len(delim)
+		return deepSeekStep{out: s[:end], rest: s[end:]}
+	}
+	if !final {
+		if strings.HasSuffix(s, delim[:2]) {
+			return deepSeekStep{out: s[:len(s)-2], rest: s[len(s)-2:], hold: true}
+		}
+		if strings.HasSuffix(s, delim[:1]) {
+			return deepSeekStep{out: s[:len(s)-1], rest: s[len(s)-1:], hold: true}
+		}
+	}
+	return deepSeekStep{out: s}
 }
 
 func (s *deepSeekStreamState) flushAll() []model.Event {
-	out := flushDeepSeekBuf(&s.reasoningBuf, true, func(t string) model.Event { return model.ReasoningDelta{Text: t} })
-	return append(out, flushDeepSeekBuf(&s.textBuf, true, func(t string) model.Event { return model.TextDelta{Text: t} })...)
+	out := s.reasoning.flush(true, func(t string) model.Event { return model.ReasoningDelta{Text: t} })
+	return append(out, s.text.flush(true, func(t string) model.Event { return model.TextDelta{Text: t} })...)
 }
 
 func (s *deepSeekStreamState) transform(event model.Event) []model.Event {
 	switch val := event.(type) {
 	case model.TextDelta:
-		out := flushDeepSeekBuf(&s.reasoningBuf, true, func(t string) model.Event { return model.ReasoningDelta{Text: t} })
-		s.textBuf += val.Text
-		return append(out, flushDeepSeekBuf(&s.textBuf, false, func(t string) model.Event { return model.TextDelta{Text: t} })...)
+		out := s.reasoning.flush(true, func(t string) model.Event { return model.ReasoningDelta{Text: t} })
+		s.text.buf += val.Text
+		return append(out, s.text.flush(false, func(t string) model.Event { return model.TextDelta{Text: t} })...)
 	case model.ReasoningDelta:
-		out := flushDeepSeekBuf(&s.textBuf, true, func(t string) model.Event { return model.TextDelta{Text: t} })
-		s.reasoningBuf += val.Text
-		return append(out, flushDeepSeekBuf(&s.reasoningBuf, false, func(t string) model.Event { return model.ReasoningDelta{Text: t} })...)
+		out := s.text.flush(true, func(t string) model.Event { return model.TextDelta{Text: t} })
+		s.reasoning.buf += val.Text
+		return append(out, s.reasoning.flush(false, func(t string) model.Event { return model.ReasoningDelta{Text: t} })...)
 	case model.ToolCall:
 		out := s.flushAll()
 		val.Args = stripDSMLFromToolArgs(val.Args)

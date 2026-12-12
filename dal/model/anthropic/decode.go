@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/gosuda/dalgona/dal/model"
 )
@@ -16,9 +17,9 @@ type responseState struct {
 	stream          *model.EventStream
 	freeform        map[string]bool
 	tools           map[int]*model.ToolCall
-	text            string
-	thinking        string
-	signature       string
+	text            strings.Builder
+	thinking        strings.Builder
+	signature       strings.Builder
 	sigDeltaStarted bool
 	redacted        []string
 	usage           usage
@@ -131,8 +132,9 @@ func (s *responseState) startBlock(index int, block block) {
 	case "fallback":
 		s.applyHandoff(block.FromModel, block.ToModel)
 	case "thinking":
-		s.thinking = ""
-		s.signature = block.Signature
+		s.thinking.Reset()
+		s.signature.Reset()
+		s.signature.WriteString(block.Signature)
 		s.sigDeltaStarted = false
 	case "redacted_thinking":
 		s.redacted = append(s.redacted, block.Data)
@@ -154,8 +156,8 @@ func (s *responseState) startTool(index int, block block) {
 
 func (s *responseState) applyHandoff(fromModel, toModel string) {
 	clear(s.tools)
-	s.thinking = ""
-	s.signature = ""
+	s.thinking.Reset()
+	s.signature.Reset()
 	s.sigDeltaStarted = false
 	s.redacted = nil
 	if fromModel != "" || toModel != "" {
@@ -167,19 +169,18 @@ func (s *responseState) contentDelta(index int, delta delta) error {
 	switch delta.Type {
 	case "text_delta":
 		s.sawContent = true
-		s.text += delta.Text
+		s.text.WriteString(delta.Text)
 		s.stream.Emit(model.TextDelta{Text: delta.Text})
 	case "thinking_delta":
 		s.sawContent = true
-		s.thinking += delta.Thinking
+		s.thinking.WriteString(delta.Thinking)
 		s.stream.Emit(model.ReasoningDelta{Text: delta.Thinking})
 	case "signature_delta":
-		if s.sigDeltaStarted {
-			s.signature += delta.Signature
-		} else {
-			s.signature = delta.Signature
+		if !s.sigDeltaStarted {
+			s.signature.Reset()
 			s.sigDeltaStarted = true
 		}
+		s.signature.WriteString(delta.Signature)
 	case "input_json_delta":
 		tool := s.tool(index)
 		tool.Args = append(tool.Args, delta.Partial...)
@@ -216,7 +217,7 @@ func (s *responseState) finishTool(index int) error {
 		}
 		tool.Args = input
 	}
-	tool.Signature = s.signature
+	tool.Signature = s.signature.String()
 	tool.RedactedThinking = slices.Clone(s.redacted)
 	s.stream.Emit(*tool)
 	delete(s.tools, index)
@@ -269,8 +270,9 @@ func (s *responseState) finish() error {
 	if len(s.tools) != 0 {
 		return errors.New("anthropic: stream completed with an unfinished tool call")
 	}
-	if !s.sawTool && (s.signature != "" || len(s.redacted) > 0) {
-		defaultSignatureCache.put(s.text, s.thinking, s.signature, s.redacted)
+	sig := s.signature.String()
+	if !s.sawTool && (sig != "" || len(s.redacted) > 0) {
+		defaultSignatureCache.put(s.text.String(), s.thinking.String(), sig, s.redacted)
 	}
 	return nil
 }
