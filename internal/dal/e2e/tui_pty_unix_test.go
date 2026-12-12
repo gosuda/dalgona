@@ -557,6 +557,9 @@ func joinWelcomeContinuation(lines []string) string {
 	var b strings.Builder
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
 		if i > 0 && isWelcomeStop(trimmed) {
 			break
 		}
@@ -566,7 +569,7 @@ func joinWelcomeContinuation(lines []string) string {
 }
 
 func isWelcomeStop(trimmed string) bool {
-	return trimmed == "" || strings.HasPrefix(trimmed, "started ") || strings.HasPrefix(trimmed, "─────")
+	return strings.HasPrefix(trimmed, "started ") || strings.HasPrefix(trimmed, "─────")
 }
 
 func findHairlineRow(s *ptySession, cols, rows int) int {
@@ -1453,12 +1456,12 @@ func assertPTYSubagentDock(t *testing.T, env *humanePTYEnv) {
 		ThreadID: "t-pty-1", TurnID: "turn-1",
 		Item: rpc.Item{Type: "dynamicToolCall", ID: "sub-1", Tool: "task", Status: "inProgress", Arguments: jsontext.Value(`{"prompt":"auth"}`)},
 	})
-	s.waitUntil(t, "1-row subagent dock", ptyWaitTimeout, func(_, screen, _ string) bool {
-		return strings.Contains(screen, "[1 active · auth")
+	s.waitUntil(t, "fixed-slot subagent capsule (1 working)", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return strings.Contains(screen, "Agents · 0 waiting · 1 working")
 	})
 	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
-	if got := ptyDockRowCount(s); got != idleDock+1 {
-		t.Fatalf("active subagent PTY dock height = %d, want %d", got, idleDock+1)
+	if got := ptyDockRowCount(s); got != idleDock {
+		t.Fatalf("active subagent PTY dock height = %d, want zero-jitter %d", got, idleDock)
 	}
 
 	notify("dalgona/topology/updated", struct {
@@ -1473,19 +1476,19 @@ func assertPTYSubagentDock(t *testing.T, env *humanePTYEnv) {
 			{ID: "test", Label: "test", State: "running", Summary: "Running go test"},
 		},
 	})
-	s.waitUntil(t, "batched 2 active subagent dock", ptyWaitTimeout, func(_, screen, _ string) bool {
-		return strings.Contains(screen, "[2 active · auth Editing oauth.go · test Running go test]")
+	s.waitUntil(t, "batched 2 active subagent capsule", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return strings.Contains(screen, "Agents · 0 waiting · 2 working")
 	})
 	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
-	if got := ptyDockRowCount(s); got != idleDock+1 {
-		t.Fatalf("subagent PTY dock height drifted to %d, want fixed %d", got, idleDock+1)
+	if got := ptyDockRowCount(s); got != idleDock {
+		t.Fatalf("subagent PTY dock height drifted to %d, want fixed %d", got, idleDock)
 	}
 
 	notify("turn/completed", rpc.TurnCompletedNotification{
 		ThreadID: "t-pty-1", Turn: rpc.Turn{ID: "turn-1", Status: "completed"},
 	})
-	s.waitUntil(t, "subagent dock cleared on turn end", ptyWaitTimeout, func(_, screen, _ string) bool {
-		return !strings.Contains(screen, "[2 active") && ptyDockRowCount(s) == idleDock
+	s.waitUntil(t, "subagent capsule cleared on turn end", ptyWaitTimeout, func(_, screen, _ string) bool {
+		return !strings.Contains(screen, "Agents ·") && ptyDockRowCount(s) == idleDock
 	})
 	s.waitSettled(t, ptySettleQuiet, ptyWaitTimeout)
 }
