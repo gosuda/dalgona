@@ -4,6 +4,7 @@ package shell
 
 import (
 	"image"
+	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -23,6 +24,7 @@ func bandSnapshot(hide []string, efforts []string, usage *rpc.ThreadTokenUsage) 
 	ep.Models = []rpc.Model{{ID: "gpt-test", Model: "gpt-test", DefaultReasoningEffort: "medium", SupportedReasoningEfforts: options}}
 	tv := openThread(key, "Thread 0")
 	tv.Model, tv.Approval, tv.Sandbox, tv.Usage = "gpt-test", "ask", "off", usage
+	tv.EffectiveSandbox = "off"
 	tv.Thread.Cwd = "/home/u/work/dalgona"
 	snap := state.Snapshot{
 		Endpoints: []state.EndpointView{ep},
@@ -190,6 +192,128 @@ func TestHiddenOrNarrowMarkKeepsPlainCandyStatusWord(t *testing.T) {
 	}
 	if _, ok := narrowHarness.button("Status " + candyWordHighContext); !ok {
 		t.Fatalf("narrow 180dp band dropped plain status word: %v", narrowHarness.labels())
+	}
+}
+
+func TestBandReportsOnlyEffectiveSandbox(t *testing.T) {
+	snap, _ := bandSnapshot(nil, nil, nil)
+	tv := snap.Threads[0]
+	tv.Sandbox = "read-only"
+	tv.OuterSandbox = true
+	h, v := openBand(t, snap, image.Pt(1280, 800))
+	if _, ok := h.button("Sandbox off · outer sandbox"); !ok {
+		t.Fatalf("the band does not show the reported fallback: %v", h.labels())
+	}
+	h.click(v, "Approval ask")
+	if !h.has("sandbox off · outer sandbox") {
+		t.Fatalf("status details do not show the reported fallback: %v", h.labels())
+	}
+
+	unknown, _ := bandSnapshot(nil, nil, nil)
+	unknown.Threads[0].Sandbox = "workspace-write"
+	unknown.Threads[0].EffectiveSandbox = ""
+	values := statusValues(unknown.View(), unknown.Threads[0], 0)
+	if detail, shown := values.detailOf[bandSandbox]; shown {
+		t.Fatalf("unconfirmed selection appeared in the band as %q", detail)
+	}
+}
+
+func TestSandboxInspectorModes(t *testing.T) {
+	cases := []struct {
+		name          string
+		thread        *state.ThreadView
+		configured    string
+		draft         string
+		backend       *rpc.SandboxCapabilities
+		wantEffective string
+		wantRequested string
+		wantOuter     string
+	}{
+		{
+			name: "configured_fallback", configured: "workspace-write",
+			thread:        &state.ThreadView{EffectiveSandbox: "off"},
+			backend:       &rpc.SandboxCapabilities{Available: true},
+			wantEffective: "off", wantRequested: "workspace-write", wantOuter: "no",
+		},
+		{
+			name: "selected_fallback", configured: "workspace-write",
+			thread:        &state.ThreadView{Sandbox: "read-only", EffectiveSandbox: "off", OuterSandbox: true},
+			wantEffective: "off", wantRequested: "read-only", wantOuter: "yes",
+		},
+		{
+			name:          "unreported",
+			thread:        &state.ThreadView{Sandbox: "workspace-write"},
+			wantEffective: "unknown", wantRequested: "workspace-write", wantOuter: "no",
+		},
+		{
+			name: "unavailable_backend", backend: &rpc.SandboxCapabilities{Available: false},
+			wantEffective: "off", wantOuter: "no",
+		},
+		{
+			name:          "matching_modes",
+			thread:        &state.ThreadView{Sandbox: "read-only", EffectiveSandbox: "read-only"},
+			backend:       &rpc.SandboxCapabilities{Available: true, OuterSandbox: true, OuterSandboxReason: "container"},
+			wantEffective: "read-only", wantRequested: "read-only", wantOuter: "yes (container)",
+		},
+		{
+			name: "draft_over_config", draft: "read-only", configured: "workspace-write",
+			backend:       &rpc.SandboxCapabilities{Available: true},
+			wantEffective: "unknown", wantRequested: "read-only", wantOuter: "no",
+		},
+		{
+			name: "configured_draft", configured: "workspace-write",
+			wantEffective: "unknown", wantRequested: "workspace-write", wantOuter: "no",
+		},
+		{
+			name: "unselected_thread_ignores_draft", draft: "read-only",
+			thread:        &state.ThreadView{EffectiveSandbox: "workspace-write", OuterSandbox: true},
+			backend:       &rpc.SandboxCapabilities{Available: true},
+			wantEffective: "workspace-write", wantOuter: "yes",
+		},
+		{
+			name:          "both_report_outer",
+			thread:        &state.ThreadView{EffectiveSandbox: "off", OuterSandbox: true},
+			backend:       &rpc.SandboxCapabilities{Available: true, OuterSandbox: true, OuterSandboxReason: "container"},
+			wantEffective: "off", wantOuter: "yes (container)",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := connectedView()
+			ep := &snap.Endpoints[0]
+			ep.Config.SandboxMode, ep.DraftSandbox = tc.configured, tc.draft
+			ep.Capabilities.Sandbox = tc.backend
+			h := newHarness(t)
+			route := Route{Panel: sandboxRoute}
+			if tc.thread != nil {
+				tc.thread.Key = state.ThreadKey{Endpoint: local, Thread: "thread-0"}
+				snap.Threads = []*state.ThreadView{tc.thread}
+				route.Thread = tc.thread.Key
+				h.shell.Adopt(route.Thread)
+			}
+			h.shell.OpenPanel(route)
+			h.frame(snap.View())
+			lines := h.labels()
+			checkSandboxMode(t, lines, "sandbox mode", tc.wantEffective)
+			checkSandboxMode(t, lines, "requested mode", tc.wantRequested)
+			checkSandboxMode(t, lines, "outer sandbox", tc.wantOuter)
+		})
+	}
+}
+
+func checkSandboxMode(t *testing.T, lines []string, label, want string) {
+	t.Helper()
+	var got []string
+	for _, line := range lines {
+		if mode, ok := strings.CutPrefix(line, label+": "); ok {
+			got = append(got, mode)
+		}
+	}
+	if want == "" && len(got) == 0 {
+		return
+	}
+	if len(got) != 1 || want == "" || got[0] != want {
+		t.Errorf("%s values = %q, want %q in %q", label, got, want, lines)
 	}
 }
 

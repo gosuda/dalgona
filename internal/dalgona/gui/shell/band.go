@@ -102,8 +102,8 @@ func statusValues(v *state.View, tv *state.ThreadView, queued int) bandValues {
 	}
 	add(effortItem(ep.Models, model, tv.Effort))
 	add(bandItem{id: bandApproval, glyph: cmp.Or(approvalGlyphs[tv.Approval], tv.Approval), label: "Approval " + tv.Approval, detail: "approval " + tv.Approval}, tv.Approval != "")
-	outer := ep.Capabilities.Sandbox != nil && ep.Capabilities.Sandbox.OuterSandbox
-	add(sandboxItem(tv.Sandbox, outer), tv.Sandbox != "")
+	outer := tv.OuterSandbox || ep.Capabilities.Sandbox != nil && ep.Capabilities.Sandbox.OuterSandbox
+	add(sandboxItem(tv.EffectiveSandbox, outer), tv.EffectiveSandbox != "")
 	add(folderItem(tv.Thread.Cwd))
 	add(bandItem{id: bandQueue, glyph: glyphQueue, label: queueLabel(queued), count: fmt.Sprint(queued), detail: queueLabel(queued)}, queued > 0)
 	add(contextItem(tv.Usage))

@@ -579,9 +579,9 @@ func (t *Terminal) body(env scene, b binding, gate string) []layout.Widget {
 }
 
 func (t *Terminal) launchInfo(env scene) []layout.Widget {
-	sandbox := "unknown until the thread is open"
-	if tv, ok := env.View.Thread(t.target); ok && tv.Sandbox != "" {
-		sandbox = tv.Sandbox
+	sandbox := "unknown"
+	if tv, ok := env.View.Thread(t.target); ok && tv.EffectiveSandbox != "" {
+		sandbox = tv.EffectiveSandbox
 	}
 	return []layout.Widget{
 		sayer(env, toneBody, "Endpoint: "+string(t.target.Endpoint)),

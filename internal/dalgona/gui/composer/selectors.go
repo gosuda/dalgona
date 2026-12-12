@@ -262,14 +262,14 @@ func readSelectorState(env frame) selectorState {
 		return selectorState{}
 	}
 	tv, _ := threadOf(env)
-	st := selectorState{ep: ep, hasEp: true, models: visibleModels(ep.Models)}
+	st := selectorState{ep: ep, hasEp: true, models: visibleModels(ep.Models), sandbox: ep.DraftSandbox}
 	if tv != nil {
 		st.model = cmp.Or(tv.Model, tv.Thread.Model)
 		st.effort, st.approval, st.sandbox = tv.Effort, tv.Approval, tv.Sandbox
 	}
 	st.model = cmp.Or(st.model, ep.Config.Model)
 	st.approval = normalizeApproval(cmp.Or(st.approval, ep.Approval, ep.Config.ApprovalPolicy))
-	st.sandbox = normalizeSandbox(cmp.Or(st.sandbox, ep.DraftSandbox, ep.Config.SandboxMode))
+	st.sandbox = normalizeSandbox(cmp.Or(st.sandbox, ep.Config.SandboxMode))
 	if m, found := findModel(st.models, st.model); found {
 		st.efforts = m.SupportedReasoningEfforts
 		st.effort = cmp.Or(st.effort, ep.Config.ModelReasoningEffort, m.DefaultReasoningEffort)

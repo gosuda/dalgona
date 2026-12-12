@@ -127,11 +127,15 @@ type ThreadView struct {
 	Notes           []AdvisorNote
 	Children        []Child
 	Topology        *rpc.TopologyReadResult
-	Sandbox         string
 	Warning         string
 	Applied         uint64
-	contents        map[ContentKey]ContentPage
-	images          map[ImageKey]ImagePage
+
+	Sandbox          string
+	EffectiveSandbox string
+	OuterSandbox     bool
+
+	contents map[ContentKey]ContentPage
+	images   map[ImageKey]ImagePage
 }
 
 type TurnView struct {
@@ -392,7 +396,7 @@ func (m *machine) endpointView(ep *endpointState) EndpointView {
 		ID: ep.id, Label: ep.label, Kind: ep.kind, Phase: ep.phase, Link: ep.link, Live: ep.live, Offline: ep.lost, Err: ep.err,
 		Capabilities: ep.caps, Threads: len(ep.threads), Models: ep.shared.models, Config: ep.shared.config,
 		Settings: ep.shared.settings, Approval: ep.shared.text("approval"), Verbosity: ep.shared.text("verbosity"),
-		StatusHide: ep.shared.list("statusHide"), DraftSandbox: m.meta[ThreadKey{Endpoint: ep.id}].sandbox, SettingsErr: ep.shared.err,
+		StatusHide: ep.shared.list("statusHide"), DraftSandbox: m.meta[ThreadKey{Endpoint: ep.id}].requestedSandbox, SettingsErr: ep.shared.err,
 	}
 }
 
@@ -408,9 +412,6 @@ func (m *machine) threadView(ep *endpointState, ts *threadState) *ThreadView {
 	t.contents, t.images = ts.pages.views()
 	m.describe(ep, ts, t)
 	applyProjectionView(ep, ts, t, live)
-	if meta := m.meta[ts.key]; meta.sandbox != "" {
-		t.Sandbox = meta.sandbox
-	}
 	m.cache[ts.key] = cachedThread{version: ts.version, endpoint: ep.version, view: t}
 	return t
 }
@@ -426,7 +427,7 @@ func applyProjectionView(ep *endpointState, ts *threadState, t *ThreadView, live
 	t.HistoryID, t.Thread, t.ActiveTurn, t.Usage, t.Cost = p.historyID, p.thread, p.activeTurn, p.usage, costOf(p.usage)
 	t.HistoryComplete, t.Cut, t.Applied = p.complete, p.cut, p.applied
 	t.Turns = turnViews(p)
-	t.Notes, t.Children, t.Topology, t.Sandbox, t.Warning = p.notes, childViews(ts.key, p.children), cloneTopology(p.topology), p.sandbox, p.warning
+	t.Notes, t.Children, t.Topology, t.Warning = p.notes, childViews(ts.key, p.children), cloneTopology(p.topology), p.warning
 	t.Requests = requestViews(ep, ts, live)
 	t.Resolved = resolvedViews(ts.key.Endpoint, p.resolved)
 }
@@ -440,6 +441,11 @@ func (m *machine) describe(ep *endpointState, ts *threadState, t *ThreadView) {
 	t.Model = firstOf(meta.model, model, ep.shared.config.Model)
 	t.Approval = firstOf(meta.approval, ep.shared.text("approval"), ep.shared.config.ApprovalPolicy)
 	t.Effort = firstOf(meta.effort, ep.shared.config.ModelReasoningEffort)
+	t.Sandbox = meta.requestedSandbox
+	t.EffectiveSandbox, t.OuterSandbox = meta.reportedSandbox, meta.outerSandbox
+	if caps := ep.caps.Sandbox; meta.approval == "yolo" || meta.approval == "never" || caps != nil && !caps.Available {
+		t.EffectiveSandbox = "off"
+	}
 }
 
 func firstOf(values ...string) string {

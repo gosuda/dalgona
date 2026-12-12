@@ -15,6 +15,7 @@ const (
 	defaultSubscriptions = 8
 	methodResolved       = "serverRequest/resolved"
 	methodStatus         = "thread/status/changed"
+	methodSandboxChosen  = "dalgona/sandbox/chosen"
 	resolutionTimedOut   = "timedOut"
 	resolutionAnswered   = "answered"
 )
@@ -87,6 +88,7 @@ type threadState struct {
 	pageErr  error
 	missing  bool
 	starting string
+	sandbox  uint64
 	pages    pageStore
 	version  uint64
 }
@@ -334,11 +336,22 @@ func (m *machine) deliver(ep *endpointState, e envelope) error {
 	if ts == nil {
 		return nil
 	}
+	if e.method == methodSandboxChosen {
+		m.reportSandboxFallback(ts)
+	}
 	now, err := ts.cut.route(e)
 	if err != nil || !now {
 		return err
 	}
 	return m.applyLive(ep, ts, e)
+}
+
+func (m *machine) reportSandboxFallback(ts *threadState) {
+	ts.sandbox = 0
+	meta := m.meta[ts.key]
+	meta.reportedSandbox = "off"
+	m.meta[ts.key] = meta
+	m.touch(ts)
 }
 
 func (ep *endpointState) superseded(e envelope) bool {

@@ -235,7 +235,7 @@ func (i PutDraft) apply(m *machine) { m.keep(i.Key, i.Draft) }
 
 func (i SetThreadSandbox) apply(m *machine) {
 	meta := m.meta[i.Thread]
-	meta.sandbox = i.Mode
+	meta.requestedSandbox = i.Mode
 	m.meta[i.Thread] = meta
 	if ep := m.endpoints[i.Thread.Endpoint]; ep != nil {
 		if ts := ep.threads[i.Thread.Thread]; ts != nil {

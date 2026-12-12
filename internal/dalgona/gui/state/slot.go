@@ -43,14 +43,15 @@ type (
 		Err        error
 	}
 	callSlot struct {
-		view       CallView
-		method     string
-		params     any
-		operation  string
-		receipt    bool
-		ticket     uint64
-		dispatched bool
-		finished   uint64
+		view         CallView
+		method       string
+		params       any
+		startSandbox string
+		operation    string
+		receipt      bool
+		ticket       uint64
+		dispatched   bool
+		finished     uint64
 	}
 	slotCall        struct{ id CallID }
 	slotReceiptCall struct{ id CallID }
@@ -62,6 +63,9 @@ func (i Call) apply(m *machine) {
 	}
 	ep := m.endpoint(i.Endpoint)
 	s := &callSlot{view: CallView{ID: i.ID, Endpoint: ep.id, State: CallRunning}, method: i.Method, params: i.Params}
+	if source, ok := s.threadStartSource(); ok {
+		s.startSandbox = m.meta[source].requestedSandbox
+	}
 	if i.Operation {
 		s.operation = rpc.NewOperationID()
 	}
@@ -177,8 +181,22 @@ func (c slotReceiptCall) resume(m *machine, r resultMsg) {
 	}
 }
 
+func (s *callSlot) threadStartSource() (ThreadKey, bool) {
+	switch s.method {
+	case methodThreadStart:
+		return ThreadKey{Endpoint: s.view.Endpoint}, true
+	case "thread/fork":
+		params, ok := s.params.(rpc.ThreadForkParams)
+		return ThreadKey{Endpoint: s.view.Endpoint, Thread: params.ThreadID}, ok && params.ThreadID != ""
+	}
+	return ThreadKey{}, false
+}
+
 func (m *machine) finishSlot(s *callSlot, state CallState, result jsontext.Value, err error) {
 	s.view.State, s.view.Result, s.view.Err, s.finished = state, result, err, m.next()
+	if source, ok := s.threadStartSource(); state == CallSucceeded && ok {
+		m.recordStartedThread(source, s.startSandbox, result)
+	}
 	var finished []*callSlot
 	for _, other := range m.slots {
 		if other.view.Endpoint == s.view.Endpoint && other.finished != 0 {

@@ -192,42 +192,40 @@ func (s *Shell) statusSpec(f frame) cardSpec {
 
 func (s *Shell) sandboxSpec(f frame) cardSpec {
 	ep, hasEp := endpointOf(f.view, s.open.Endpoint)
-	if !hasEp && f.view != nil {
-		if eps := f.view.Endpoints(); len(eps) > 0 {
-			ep, hasEp = eps[0], true
+	if eps := f.view.Endpoints(); !hasEp && len(eps) > 0 {
+		ep = eps[0]
+	}
+	sb := ep.Capabilities.Sandbox
+	effective, requested := "unknown", ep.DraftSandbox
+	if f.open != nil {
+		requested = f.open.Sandbox
+		if f.open.EffectiveSandbox != "" {
+			effective = normalizeSandboxMode(f.open.EffectiveSandbox)
 		}
+	} else if sb != nil && !sb.Available {
+		effective = "off"
 	}
-	mode := sandboxModeForFrame(f.open, ep, hasEp)
-	var sb *rpc.SandboxCapabilities
-	if hasEp {
-		sb = ep.Capabilities.Sandbox
+	lines := make([]string, 1, 4)
+	lines[0] = "sandbox mode: " + effective
+	if mode := cmp.Or(requested, ep.Config.SandboxMode); mode != "" {
+		lines = append(lines, "requested mode: "+normalizeSandboxMode(mode))
 	}
-	backend, outer := sandboxCapabilitiesSummary(sb)
+	backend, outer := sandboxCapabilitiesSummary(sb, f.open != nil && f.open.OuterSandbox)
 	return cardSpec{
 		title:           "Sandbox",
-		lines:           []string{"sandbox mode: " + mode, "backend: " + backend, "outer sandbox: " + outer},
+		lines:           append(lines, "backend: "+backend, "outer sandbox: "+outer),
 		backdropDismiss: true,
 		buttons:         []button{{click: &s.panel.done, label: closeLabel, variant: pointed, hue: f.theme.Point(s.open.Thread)}},
 	}
 }
 
-func sandboxModeForFrame(open *state.ThreadView, ep state.EndpointView, hasEp bool) string {
-	mode := ""
-	if open != nil {
-		mode = open.Sandbox
+func sandboxCapabilitiesSummary(sb *rpc.SandboxCapabilities, threadOuter bool) (backend, outer string) {
+	outer = "no"
+	if threadOuter {
+		outer = "yes"
 	}
-	if mode == "" && hasEp {
-		mode = cmp.Or(ep.DraftSandbox, ep.Config.SandboxMode)
-	}
-	if mode == "" {
-		return "workspace-write"
-	}
-	return normalizeSandboxMode(mode)
-}
-
-func sandboxCapabilitiesSummary(sb *rpc.SandboxCapabilities) (backend, outer string) {
 	if sb == nil {
-		return "unknown", "no"
+		return "unknown", outer
 	}
 	backend = cmp.Or(sb.Backend, "unknown")
 	switch {
@@ -238,7 +236,6 @@ func sandboxCapabilitiesSummary(sb *rpc.SandboxCapabilities) (backend, outer str
 	default:
 		backend += " (unavailable)"
 	}
-	outer = "no"
 	if sb.OuterSandbox {
 		outer = "yes"
 		if sb.OuterSandboxReason != "" {

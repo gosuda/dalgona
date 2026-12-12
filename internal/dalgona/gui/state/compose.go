@@ -1,6 +1,7 @@
 package state
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
@@ -8,6 +9,7 @@ import (
 )
 
 const (
+	methodThreadRead    = "thread/read"
 	methodKeywordsMatch = "dalgona/keywords/match"
 	keywordTextLimit    = 64 << 10
 )
@@ -27,10 +29,17 @@ type (
 		Matches []rpc.KeywordMatch
 	}
 	threadMeta struct {
-		model    string
-		approval string
-		effort   string
-		sandbox  string
+		model            string
+		approval         string
+		effort           string
+		requestedSandbox string
+		reportedSandbox  string
+		outerSandbox     bool
+		sandboxOverride  bool
+	}
+	sandboxCall struct {
+		key  ThreadKey
+		link client.Link
 	}
 	keywordState struct {
 		ticket  uint64
@@ -62,21 +71,32 @@ func (i NewThread) apply(m *machine) {
 	m.submit(key, i.Draft, &mutation{key: key, method: methodThreadStart, params: rpc.ThreadStartParams{}, payload: i.Draft})
 }
 
-func (m *machine) threadStarted(mu *mutation, raw jsontext.Value) {
-	ep := m.endpoint(mu.endpoint())
+func (m *machine) recordStartedThread(source ThreadKey, requestedSandbox string, raw jsontext.Value) (ThreadKey, rpc.Thread) {
 	response, err := decode[rpc.ThreadStartResponse](raw)
 	if err != nil || response.Thread.ID == "" {
+		return ThreadKey{}, rpc.Thread{}
+	}
+	key := ThreadKey{Endpoint: source.Endpoint, Thread: response.Thread.ID}
+	m.meta[key] = m.meta[key].withStart(&response, requestedSandbox)
+	if source.Thread == "" && m.meta[source].requestedSandbox == requestedSandbox {
+		delete(m.meta, source)
+	}
+	if _, ts := m.thread(key); ts != nil {
+		m.touch(ts)
+	}
+	return key, response.Thread
+}
+
+func (m *machine) threadStarted(mu *mutation, raw jsontext.Value) {
+	ep := m.endpoint(mu.endpoint())
+	key, thread := m.recordStartedThread(mu.key.thread(), mu.startSandbox, raw)
+	if key.Thread == "" {
 		m.place(mu.key, mu.payload)
 		m.notify(Notice{Endpoint: ep.id, Text: "The new thread did not report its id; find it in the thread list and send the message there"})
 		return
 	}
-	key := ThreadKey{Endpoint: ep.id, Thread: response.Thread.ID}
-	draftKey := ThreadKey{Endpoint: ep.id}
-	draftMeta := m.meta[draftKey]
-	delete(m.meta, draftKey)
-	m.meta[key] = threadMeta{model: response.Model, approval: response.ApprovalPolicy, effort: response.ReasoningEffort, sandbox: draftMeta.sandbox}
 	m.started[mu.key.Window] = key
-	m.insertRow(ep, response.Thread)
+	m.insertRow(ep, thread)
 	if ts := m.watch(ep, mu.key.Window, key); ts != nil && ep.live && ts.proj == nil && ts.opening == 0 {
 		m.open(ep, ts)
 	}
@@ -87,8 +107,27 @@ func (m *machine) threadStarted(mu *mutation, raw jsontext.Value) {
 	}
 }
 
+func (meta threadMeta) withStart(response *rpc.ThreadStartResponse, requestedSandbox string) threadMeta {
+	meta.model = cmp.Or(meta.model, response.Model)
+	meta.approval = cmp.Or(meta.approval, response.ApprovalPolicy)
+	meta.effort = cmp.Or(meta.effort, response.ReasoningEffort)
+	meta.requestedSandbox = cmp.Or(meta.requestedSandbox, requestedSandbox)
+	if meta.reportedSandbox != "" || meta.sandboxOverride {
+		return meta
+	}
+	meta.reportedSandbox = normalizeSandboxChoice(response.Sandbox.Type)
+	if effective := response.EffectiveSandbox; effective != nil {
+		meta.reportedSandbox = cmp.Or(normalizeSandboxChoice(effective.Mode), meta.reportedSandbox)
+		meta.outerSandbox = effective.OuterSandbox
+	}
+	if response.SandboxFallback != nil {
+		meta.reportedSandbox = "off"
+	}
+	return meta
+}
+
 func (m *machine) sandboxPolicyFor(key ThreadKey) *rpc.SandboxPolicy {
-	switch m.meta[key].sandbox {
+	switch m.meta[key].requestedSandbox {
 	case "read-only":
 		return &rpc.SandboxPolicy{Type: "readOnly"}
 	case "workspace-write":
@@ -97,6 +136,44 @@ func (m *machine) sandboxPolicyFor(key ThreadKey) *rpc.SandboxPolicy {
 		return &rpc.SandboxPolicy{Type: "dangerFullAccess"}
 	}
 	return nil
+}
+
+func (m *machine) refreshSandbox(ep *endpointState, ts *threadState, turn *rpc.TurnStartParams) {
+	key := ThreadKey{Endpoint: ep.id, Thread: turn.ThreadID}
+	meta := m.meta[key]
+	if mode := normalizeSandboxChoice(turn.SandboxPolicy.Type); mode != meta.reportedSandbox {
+		meta.reportedSandbox, meta.outerSandbox = "", false
+		if mode == "off" {
+			meta.reportedSandbox = mode
+		}
+	}
+	meta.sandboxOverride = true
+	m.meta[key] = meta
+	if ts == nil || !ep.live {
+		return
+	}
+	params := rpc.ThreadReadParams{ThreadID: key.Thread}
+	ts.sandbox = m.call(ep, sandboxCall{key: key, link: ep.link}, methodThreadRead, params)
+}
+
+func (c sandboxCall) resume(m *machine, r resultMsg) {
+	_, ts, ok := m.current(c.key, c.link)
+	if !ok || ts.sandbox != r.ticket {
+		return
+	}
+	ts.sandbox = 0
+	if r.err != nil || ts.missing {
+		return
+	}
+	response, err := decode[rpc.ThreadReadResponse](r.raw)
+	if err != nil || response.EffectiveSandbox == nil {
+		return
+	}
+	meta := m.meta[c.key]
+	meta.reportedSandbox = normalizeSandboxChoice(response.EffectiveSandbox.Mode)
+	meta.outerSandbox = response.EffectiveSandbox.OuterSandbox
+	m.meta[c.key] = meta
+	m.touch(ts)
 }
 
 func (i MatchKeywords) apply(m *machine) {

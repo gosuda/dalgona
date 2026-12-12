@@ -961,6 +961,44 @@ func TestKeywordActivationDoesNotShiftDockHeight(t *testing.T) {
 	}
 }
 
+func TestComposerSandboxPickerUsesDraftOnlyWithoutOpenThread(t *testing.T) {
+	h := quickSelectorHarness(t)
+	h.view.endpoints[0].DraftSandbox = "read-only"
+	h.view.endpoints[0].Config.SandboxMode = "workspace-write"
+	thread := h.view.threads[testThreadKey]
+	thread.Sandbox = ""
+	h.frame()
+	if !h.shows("Sandbox: workspace") {
+		t.Fatal("thread without a sandbox choice must show the configured workspace mode")
+	}
+
+	h.env.Thread = state.ThreadKey{Endpoint: testEndpoint}
+	h.frame()
+	if !h.shows("Sandbox: read-only") {
+		t.Fatal("new thread must show the draft's read-only mode")
+	}
+
+	h.env.Thread = testThreadKey
+	thread.Sandbox = "off"
+	h.frame()
+	if !h.shows("Sandbox: sandbox off") {
+		t.Fatal("thread's sandbox off choice must override the configured mode and the draft")
+	}
+
+	h.view.endpoints[0].DraftSandbox = ""
+	thread.Sandbox, thread.EffectiveSandbox = "read-only", "off"
+	h.frame()
+	if !h.shows("Sandbox: read-only") {
+		t.Fatal("thread that fell back to off must keep its requested read-only pill")
+	}
+
+	h.env.Thread = state.ThreadKey{Endpoint: testEndpoint}
+	h.frame()
+	if !h.shows("Sandbox: workspace") {
+		t.Fatal("new thread without a draft choice must show the configured workspace mode")
+	}
+}
+
 func TestComposerSandboxPickerSwitchesThreadModeWithoutConfigWrite(t *testing.T) {
 	h := quickSelectorHarness(t)
 	h.click("Sandbox: workspace")

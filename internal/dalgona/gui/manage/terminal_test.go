@@ -25,6 +25,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 	"github.com/gosuda/dalgona/internal/dalgona/vtstate"
 )
@@ -397,6 +398,55 @@ func TestTerminalOpensOnTheThreadsEndpointAndRestoresTheChunkedCheckpoint(t *tes
 	checkReplicaCursor(t, s, uint64(len("motd\r\n$ ")))
 	r.mustShow("Running · keys go to the terminal while it has focus")
 	pty.check(t)
+}
+
+func (r *rig) openThreadWithSandbox(requested, reported string) {
+	r.t.Helper()
+	r.daemon.thread(remoteThread, "Remote name", "", "/work/remote")
+	start := rpc.ThreadStartResponse{Thread: rpc.Thread{ID: remoteThread.Thread}, ApprovalPolicy: "ask"}
+	if reported != "" {
+		start.EffectiveSandbox = &rpc.EffectiveSandbox{Mode: reported}
+	}
+	r.daemon.on("thread/start", func(call) (any, error) { return start, nil })
+	r.owner.Submit(state.SetThreadSandbox{Thread: state.ThreadKey{Endpoint: remoteEndpoint}, Mode: requested})
+	r.owner.Submit(state.Call{ID: "start", Endpoint: remoteEndpoint, Method: "thread/start", Params: rpc.ThreadStartParams{}, Operation: true})
+	r.open(remoteThread)
+	r.await(func(v *state.View) bool {
+		tv, ok := v.Thread(remoteThread)
+		return ok && tv.Sandbox == requested && tv.EffectiveSandbox == reported
+	})
+}
+
+func TestTerminalPrelaunchShowsOnlyTheEffectiveSandbox(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		requested string
+		reported  string
+		want      string
+	}{
+		{"unreported", "read-only", "", "unknown"},
+		{"reported off", "read-only", sandboxOff, "off"},
+		{"reported confinement", sandboxOff, sandboxWorkspaceWrite, "workspace-write"},
+		{"missing thread", "", "", "unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.connect(remoteEndpoint)
+			r.thread = remoteThread
+			if tc.requested != "" {
+				r.openThreadWithSandbox(tc.requested, tc.reported)
+			}
+			p := r.panels.Terminal
+			p.Opened(shell.Route{Panel: "terminal", Thread: remoteThread})
+			r.frame(p)
+			if _, ok := r.find("Sandbox: " + tc.want); !ok {
+				t.Fatalf("want prelaunch sandbox %q among %s", tc.want, r.labels())
+			}
+			if tc.requested != "" {
+				r.mustHide("Sandbox: " + tc.requested)
+			}
+		})
+	}
 }
 
 func TestTerminalCardShowsTheAppliedShellAndSandbox(t *testing.T) {
