@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Report a security vulnerability"
+    url: "https://github.com/gosuda/dalgona/security/advisories/new"
+    about: "Use GitHub Private Vulnerability Reporting instead of a public issue."
+  - name: "Specifications and documentation"
+    url: "https://github.com/gosuda/dalgona/blob/main/docs/README.md"
+    about: "Read the specification index, decision records, and architecture contracts."
