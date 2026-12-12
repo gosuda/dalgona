@@ -53,6 +53,9 @@ const TOMBSTONE_ALARM_BATCH = 256;
 const ALARM_CONTINUE_MS = 1000;
 const HEAD_PREFIX = "head:";
 const EXP_PREFIX = "exp:";
+const LEGACY_ENV_PREFIX = "env:";
+const SCHEMA_VERSION_KEY = "meta:schemaVersion";
+const CURRENT_SCHEMA_VERSION = 2;
 
 const textEncoder = new TextEncoder();
 
@@ -144,6 +147,7 @@ function fromBase64(body: string): ArrayBuffer {
 
 export class DaltokiRelay {
 	private ctx: DaltokiContext;
+	private migrated = false;
 
 	constructor(ctx: DaltokiContext) {
 		this.ctx = ctx;
@@ -151,6 +155,150 @@ export class DaltokiRelay {
 
 	private get storage(): DaltokiStorage {
 		return this.ctx.storage;
+	}
+
+	private async ensureMigrated(now: number): Promise<void> {
+		if (this.migrated) {
+			return;
+		}
+		const version = (await this.storage.get<number>(SCHEMA_VERSION_KEY)) ?? 0;
+		if (version >= CURRENT_SCHEMA_VERSION) {
+			this.migrated = true;
+			return;
+		}
+		await this.migrateLegacyEnvelopes();
+		await this.migrateLegacyDeliveries(now);
+		await this.storage.put(SCHEMA_VERSION_KEY, CURRENT_SCHEMA_VERSION);
+		this.migrated = true;
+	}
+
+	private async migrateLegacyEnvelopes(): Promise<void> {
+		let cursor = "";
+		for (;;) {
+			const page = await this.storage.list<unknown>(
+				cursor === ""
+					? { prefix: LEGACY_ENV_PREFIX, limit: LIST_PAGE }
+					: {
+							prefix: LEGACY_ENV_PREFIX,
+							startAfter: cursor,
+							limit: LIST_PAGE,
+						},
+			);
+			if (page.size === 0) {
+				break;
+			}
+			for (const [key, value] of page) {
+				cursor = key;
+				const suffix = key.slice(LEGACY_ENV_PREFIX.length);
+				if (suffix.includes(":")) {
+					continue;
+				}
+				const seq = Number(suffix);
+				if (!Number.isInteger(seq) || seq <= 0) {
+					continue;
+				}
+				await this.migrateOneLegacyEnvelope(
+					seq,
+					value as Omit<EnvelopeHead, "seq" | "rawBytes">,
+				);
+			}
+			if (page.size < LIST_PAGE) {
+				break;
+			}
+		}
+	}
+
+	private async migrateOneLegacyEnvelope(
+		seq: number,
+		legacy: Omit<EnvelopeHead, "seq" | "rawBytes">,
+	): Promise<void> {
+		let body = "";
+		for (let index = 0; index < legacy.chunks; index += 1) {
+			const legacyChunkKey = `${LEGACY_ENV_PREFIX}${seq}:${index}`;
+			const piece = (await this.storage.get<string>(legacyChunkKey)) ?? "";
+			body += piece;
+			await this.storage.put(chunkKey(seq, index), piece);
+		}
+		let rawBytes = 0;
+		try {
+			rawBytes = fromBase64(body).byteLength;
+		} catch {
+			rawBytes = 0;
+		}
+		await this.storage.put(headKey(seq), {
+			seq,
+			deliveryID: legacy.deliveryID,
+			event: legacy.event,
+			receivedAt: legacy.receivedAt,
+			bodySHA256: legacy.bodySHA256,
+			signature: legacy.signature,
+			chunks: legacy.chunks,
+			rawBytes,
+		} satisfies EnvelopeHead);
+		await this.storage.delete(`${LEGACY_ENV_PREFIX}${seq}`);
+		for (let index = 0; index < legacy.chunks; index += 1) {
+			await this.storage.delete(`${LEGACY_ENV_PREFIX}${seq}:${index}`);
+		}
+	}
+
+	private async migrateLegacyDeliveries(now: number): Promise<void> {
+		let cursor = "";
+		let minExpiry = (await this.storage.get<number>("meta:nextExpiry")) ?? 0;
+		for (;;) {
+			const page = await this.storage.list<Partial<StoredDelivery>>(
+				cursor === ""
+					? { prefix: "dlv:", limit: LIST_PAGE }
+					: { prefix: "dlv:", startAfter: cursor, limit: LIST_PAGE },
+			);
+			if (page.size === 0) {
+				break;
+			}
+			for (const [key, record] of page) {
+				cursor = key;
+				if (
+					typeof record.expKey === "string" &&
+					record.expKey !== "" &&
+					typeof record.seq === "number"
+				) {
+					continue;
+				}
+				if (
+					typeof record.seq !== "number" ||
+					typeof record.digest !== "string" ||
+					typeof record.receivedAt !== "string" ||
+					typeof record.tombstoneUntil !== "string"
+				) {
+					continue;
+				}
+				const deliveryID = key.slice("dlv:".length);
+				const parsed = Date.parse(record.tombstoneUntil);
+				const expiresAt = Number.isNaN(parsed) ? now + TOMBSTONE_MS : parsed;
+				const exp = expiryKey(expiresAt, record.seq);
+				await this.storage.put(exp, {
+					deliveryID,
+					seq: record.seq,
+					expiresAt,
+				} satisfies TombstoneExpiry);
+				await this.storage.put(key, {
+					seq: record.seq,
+					digest: record.digest,
+					receivedAt: record.receivedAt,
+					tombstoneUntil: record.tombstoneUntil,
+					expKey: exp,
+				} satisfies StoredDelivery);
+				if (minExpiry === 0 || expiresAt < minExpiry) {
+					minExpiry = expiresAt;
+				}
+			}
+			if (page.size < LIST_PAGE) {
+				break;
+			}
+		}
+		if (minExpiry > 0) {
+			await this.storage.put("meta:nextExpiry", minExpiry);
+			const nextAlarm = minExpiry <= now ? now + ALARM_CONTINUE_MS : minExpiry;
+			await this.scheduleAlarm(nextAlarm, now);
+		}
 	}
 
 	async fetch(request: Request): Promise<Response> {
@@ -168,7 +316,9 @@ export class DaltokiRelay {
 	}
 
 	async alarm(): Promise<void> {
-		await this.sweepExpiredTombstones(Date.now(), TOMBSTONE_ALARM_BATCH);
+		const now = Date.now();
+		await this.ensureMigrated(now);
+		await this.sweepExpiredTombstones(now, TOMBSTONE_ALARM_BATCH);
 	}
 
 	private async scheduleAlarm(at: number, now: number): Promise<void> {
@@ -220,6 +370,7 @@ export class DaltokiRelay {
 			);
 		}
 		const now = Date.now();
+		await this.ensureMigrated(now);
 		await this.sweepExpiredTombstones(now, TOMBSTONE_WRITE_BATCH);
 		const existing = await this.storage.get<StoredDelivery>(
 			`dlv:${envelope.deliveryID}`,
@@ -306,6 +457,8 @@ export class DaltokiRelay {
 			limit = Math.min(100, Math.max(1, Math.floor(payload.limit)));
 		}
 		const after = typeof payload?.after === "string" ? payload.after : "";
+		const now = Date.now();
+		await this.ensureMigrated(now);
 		const { count, head } = await this.counters();
 		if (count === 0) {
 			return Response.json({ items: [], next: after });
@@ -320,7 +473,6 @@ export class DaltokiRelay {
 		if (afterSeq >= head) {
 			return Response.json({ items: [], next: after });
 		}
-		const now = Date.now();
 		const items: RelayEnvelope[] = [];
 		let next = after;
 		let bodyBytes = 0;
@@ -436,7 +588,9 @@ export class DaltokiRelay {
 				{ status: 400 },
 			);
 		}
-		await this.sweepExpiredTombstones(Date.now(), TOMBSTONE_WRITE_BATCH);
+		const now = Date.now();
+		await this.ensureMigrated(now);
+		await this.sweepExpiredTombstones(now, TOMBSTONE_WRITE_BATCH);
 		const record = await this.storage.get<StoredDelivery>(`dlv:${through}`);
 		if (record === undefined) {
 			return new Response(null, { status: 204 });
