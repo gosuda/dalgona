@@ -209,12 +209,9 @@ func TestCompilePolicy_rejectsSpoofedGitFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := os.WriteFile(filepath.Join(fakeWorktrees, "commondir"), []byte("../..\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(work, ".git"), []byte("gitdir: "+fakeWorktrees+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeGitMetadata(t, fakeWorktrees, "gitdir", filepath.Join(work, ".git"))
+	writeGitMetadata(t, fakeWorktrees, "commondir", "../..")
+	writeGitMetadata(t, work, ".git", "gitdir: "+fakeWorktrees)
 	compiled, err := CompilePolicy(PolicyInput{Mode: SandboxWorkspaceWrite, Cwd: work})
 	if err != nil {
 		t.Fatal(err)
@@ -222,6 +219,72 @@ func TestCompilePolicy_rejectsSpoofedGitFile(t *testing.T) {
 	resolvedFake, _ := filepath.EvalSymlinks(fakeTarget)
 	if slices.Contains(compiled.WritableRoots, resolvedFake) {
 		t.Fatalf("spoofed .git added non-git dir %q to WritableRoots", resolvedFake)
+	}
+}
+
+func TestCompilePolicy_linkedWorktreeRequiresMatchingMetadata(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	work := filepath.Join(base, "current tree")
+	cwd := filepath.Join(work, "sub")
+	other := filepath.Join(base, "other")
+	common := filepath.Join(base, "repo.git")
+	admin := filepath.Join(common, "worktrees", "wt")
+	unrelated := filepath.Join(base, "unrelated.git")
+	for _, dir := range []string{cwd, other, admin, filepath.Join(common, "objects"), filepath.Join(unrelated, "objects")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, dir := range []string{common, unrelated, admin} {
+		writeGitMetadata(t, dir, "HEAD", "ref: refs/heads/main")
+	}
+	writeGitMetadata(t, work, ".git", "gitdir: ../repo.git/worktrees/wt")
+	writeGitMetadata(t, other, ".git", "gitdir: "+admin)
+	for _, tc := range []struct {
+		name       string
+		backlink   string
+		commonDir  string
+		wantCommon bool
+	}{
+		{"missing backlink", "", "../..", false},
+		{"another worktree", filepath.Join(other, ".git"), "../..", false},
+		{"relative links from nested cwd", "../../../current tree/.git", "../..", true},
+		{"absolute backlink", filepath.Join(work, ".git"), common, true},
+		{"unrelated common directory", filepath.Join(work, ".git"), unrelated, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setWorktreeLinks(t, admin, tc.backlink, tc.commonDir)
+			compiled, err := CompilePolicy(PolicyInput{Mode: SandboxWorkspaceWrite, Cwd: cwd})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(compiled.WritableRoots, common) != tc.wantCommon || slices.Contains(compiled.WritableRoots, unrelated) {
+				t.Fatalf("WritableRoots = %q, want current common directory present=%t and unrelated directory absent", compiled.WritableRoots, tc.wantCommon)
+			}
+		})
+	}
+}
+
+func setWorktreeLinks(t *testing.T, admin, backlink, commonDir string) {
+	t.Helper()
+	if backlink != "" {
+		writeGitMetadata(t, admin, "gitdir", backlink)
+		t.Cleanup(func() {
+			if err := os.Remove(filepath.Join(admin, "gitdir")); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	writeGitMetadata(t, admin, "commondir", commonDir)
+}
+
+func writeGitMetadata(t *testing.T, dir, name, content string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte(content+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }
 

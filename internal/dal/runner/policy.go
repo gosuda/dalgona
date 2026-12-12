@@ -374,27 +374,28 @@ func resolveLinkedGitCommonDir(cwd string) (string, bool) {
 	if !ok {
 		return "", false
 	}
-	gitDir, ok := parseGitDirFile(dotGit)
-	if !ok {
+	gitDir, ok := resolveGitPathFile(dotGit, "gitdir: ")
+	if !ok || filepath.Base(filepath.Dir(gitDir)) != "worktrees" {
 		return "", false
 	}
-	if !filepath.IsAbs(gitDir) {
-		gitDir = filepath.Join(filepath.Dir(dotGit), gitDir)
-	}
-	resolvedGitDir, err := filepath.EvalSymlinks(gitDir)
-	if err != nil {
+	backlink, ok := resolveGitPathFile(filepath.Join(gitDir, "gitdir"), "")
+	if !ok || canonicalRootKey(backlink) != canonicalRootKey(dotGit) {
 		return "", false
 	}
-	return validateWorktreeCommonDir(resolvedGitDir)
+	commonDir, ok := resolveGitPathFile(filepath.Join(gitDir, "commondir"), "")
+	if !ok || canonicalRootKey(commonDir) != canonicalRootKey(filepath.Dir(filepath.Dir(gitDir))) {
+		return "", false
+	}
+	return commonDir, hasValidGitCommonDir(commonDir)
 }
 
 func findDotGitFile(start string) (string, bool) {
 	cur := filepath.Clean(start)
 	for {
 		candidate := filepath.Join(cur, ".git")
-		info, err := os.Lstat(candidate)
-		if err == nil {
-			return candidate, info.Mode().IsRegular()
+		_, err := os.Lstat(candidate)
+		if !errors.Is(err, os.ErrNotExist) {
+			return candidate, err == nil
 		}
 		parent := filepath.Dir(cur)
 		if parent == cur {
@@ -404,55 +405,38 @@ func findDotGitFile(start string) (string, bool) {
 	}
 }
 
-func parseGitDirFile(path string) (string, bool) {
+func readGitPathFile(path string) (string, bool) {
+	info, err := os.Lstat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", false
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return "", false
 	}
 	defer func() { _ = file.Close() }()
-	data, err := io.ReadAll(io.LimitReader(file, 64<<10))
-	if err != nil {
+	const maxSize = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(file, maxSize+1))
+	if err != nil || len(data) > maxSize {
 		return "", false
 	}
-	for line := range strings.SplitSeq(string(data), "\n") {
-		target, ok := strings.CutPrefix(strings.TrimSpace(line), "gitdir:")
-		if ok {
-			trimmed := strings.TrimSpace(target)
-			return trimmed, trimmed != ""
-		}
-	}
-	return "", false
+	return strings.TrimRight(string(data), "\r\n"), true
 }
 
-func validateWorktreeCommonDir(resolvedGitDir string) (string, bool) {
-	if filepath.Base(filepath.Dir(resolvedGitDir)) != "worktrees" {
+func resolveGitPathFile(path, prefix string) (string, bool) {
+	line, ok := readGitPathFile(path)
+	if !ok {
 		return "", false
 	}
-	commonFile := filepath.Join(resolvedGitDir, "commondir")
-	info, err := os.Lstat(commonFile)
-	if err != nil || !info.Mode().IsRegular() {
-		return "", false
-	}
-	raw, err := os.ReadFile(commonFile)
-	if err != nil {
-		return "", false
-	}
-	target := strings.TrimSpace(string(raw))
-	if target == "" {
+	target, ok := strings.CutPrefix(line, prefix)
+	if !ok || target == "" || strings.ContainsAny(target, "\r\n") {
 		return "", false
 	}
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(resolvedGitDir, target)
+		target = filepath.Dir(path) + string(filepath.Separator) + target
 	}
-	commonDir, err := filepath.EvalSymlinks(target)
-	if err != nil {
-		return "", false
-	}
-	commonDir = filepath.Clean(commonDir)
-	if !hasValidGitCommonDir(commonDir) {
-		return "", false
-	}
-	return commonDir, true
+	resolved, err := filepath.EvalSymlinks(target)
+	return resolved, err == nil
 }
 
 func hasValidGitCommonDir(dir string) bool {
