@@ -37,12 +37,18 @@ func staticIDs() []string {
 }
 
 type seen struct {
-	hits    int
-	match   string
-	auth    string
-	account string
-	uri     string
-	query   string
+	hits         int
+	match        string
+	auth         string
+	account      string
+	version      string
+	routing      string
+	session      string
+	requestID    string
+	residency    string
+	hasResidency bool
+	uri          string
+	query        string
 }
 
 type backend struct {
@@ -78,13 +84,20 @@ func (b *backend) view() seen {
 
 func (b *backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	b.mu.Lock()
+	_, hasResidency := r.Header[http.CanonicalHeaderKey(headerResidency)]
 	b.last = seen{
-		hits:    b.last.hits + 1,
-		match:   r.Header.Get("If-None-Match"),
-		auth:    r.Header.Get("Authorization"),
-		account: r.Header.Get("chatgpt-account-id"),
-		uri:     r.RequestURI,
-		query:   r.URL.Query().Get("client_version"),
+		hits:         b.last.hits + 1,
+		match:        r.Header.Get("If-None-Match"),
+		auth:         r.Header.Get("Authorization"),
+		account:      r.Header.Get("chatgpt-account-id"),
+		version:      r.Header.Get(headerVersion),
+		routing:      r.Header.Get(headerRoutingHint),
+		session:      r.Header.Get(headerSessionID),
+		requestID:    r.Header.Get(headerClientRequestID),
+		residency:    r.Header.Get(headerResidency),
+		hasResidency: hasResidency,
+		uri:          r.RequestURI,
+		query:        r.URL.Query().Get("client_version"),
 	}
 	status, body, etag, location := b.status, b.body, b.etag, b.location
 	drop, hang := b.drop, b.hang

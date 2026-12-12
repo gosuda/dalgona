@@ -331,7 +331,7 @@ func TestChatGPTRefreshReadsAccountClaim(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			server := scopedServer(t, http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-				assertJSONRefresh(t, request)
+				assertFormRefresh(t, request)
 				payload := base64.RawURLEncoding.EncodeToString([]byte(test.claims))
 				writer.Header().Set("Content-Type", "application/json")
 				_, _ = fmt.Fprintf(writer, `{"access_token":"new-access","id_token":"x.%s.x"}`, payload)
@@ -348,14 +348,16 @@ func TestChatGPTRefreshReadsAccountClaim(t *testing.T) {
 	}
 }
 
-func assertJSONRefresh(t *testing.T, request *http.Request) {
+func assertFormRefresh(t *testing.T, request *http.Request) {
 	t.Helper()
-	body, err := io.ReadAll(request.Body)
-	if err != nil {
-		t.Errorf("read JSON refresh: %v", err)
+	if ct := request.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/x-www-form-urlencoded") {
+		t.Errorf("refresh Content-Type = %q, want application/x-www-form-urlencoded", ct)
 	}
-	if !strings.Contains(string(body), `"grant_type":"refresh_token"`) {
-		t.Errorf("JSON refresh body = %s", body)
+	if err := request.ParseForm(); err != nil {
+		t.Errorf("parse form refresh: %v", err)
+	}
+	if request.PostForm.Get("grant_type") != "refresh_token" || request.PostForm.Get("refresh_token") != "old" {
+		t.Errorf("form refresh = %v", request.PostForm)
 	}
 }
 

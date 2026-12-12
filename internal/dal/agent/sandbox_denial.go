@@ -239,7 +239,7 @@ func (w *worker) recoverExecDenial(ctx context.Context, p *prepared, env tool.En
 	return retryRes, tee, retryErr
 }
 
-func (w *worker) sandboxDenialRetryAborted(ctx context.Context, name string, args jsontext.Value) (bool, error) {
+func (w *worker) sandboxDenialRetryAborted(path []event.Seqd, name string, args jsontext.Value) (bool, error) {
 	if name != "exec" {
 		return false, nil
 	}
@@ -247,11 +247,7 @@ func (w *worker) sandboxDenialRetryAborted(ctx context.Context, name string, arg
 	if err != nil || fields.escalate || isBackgroundControlAction(fields.action) {
 		return false, nil
 	}
-	v, err := w.t.view(ctx)
-	if err != nil {
-		return false, err
-	}
-	return w.denialRepeatedInPath(event.ActivePath(v.records), callKey(name, args))
+	return w.denialRepeatedInPath(path, callKey(name, args))
 }
 
 func isBackgroundControlAction(action string) bool {

@@ -231,6 +231,53 @@ func (p *Pool) Resolve(ctx context.Context, req ResolveRequest) (Lease, error) {
 	return Lease{}, &ExhaustedError{Provider: req.Provider, Slots: summaries}
 }
 
+func (p *Pool) EnsureFresh(ctx context.Context, provider string, slot int) (auth.Credential, error) {
+	if err := ctx.Err(); err != nil {
+		return auth.Credential{}, err
+	}
+	cred, err := p.loadSlot(ctx, provider, slot)
+	if err != nil {
+		return auth.Credential{}, err
+	}
+	if !needsProactiveRefresh(cred, p.now()) {
+		return cred, nil
+	}
+	refreshed, err := p.refreshSlot(ctx, provider, cred.IdentityKey(), "", false)
+	if err != nil {
+		p.stampRefreshError(candidate{
+			index:      slot,
+			slotID:     provider + ":" + cred.IdentityKey(),
+			label:      cred.DisplayLabel(slot),
+			credential: cred,
+		}, err, p.now())
+		return auth.Credential{}, err
+	}
+	oldID := provider + ":" + cred.IdentityKey()
+	newID := provider + ":" + refreshed.IdentityKey()
+	p.clearState(oldID)
+	if newID != oldID {
+		p.clearState(newID)
+	}
+	return refreshed, nil
+}
+
+func (p *Pool) loadSlot(ctx context.Context, provider string, slot int) (auth.Credential, error) {
+	if p.store == nil {
+		return auth.Credential{}, errors.New("auth pool: nil store")
+	}
+	if err := p.store.AdoptExternalChanges(); err != nil {
+		return auth.Credential{}, fmt.Errorf("adopt external auth changes: %w", err)
+	}
+	slots, err := p.store.StoredSlots(ctx, provider)
+	if err != nil {
+		return auth.Credential{}, err
+	}
+	if slot < 0 || slot >= len(slots) {
+		return auth.Credential{}, fmt.Errorf("%w for %s slot %d", auth.ErrNoCredential, provider, slot)
+	}
+	return slots[slot], nil
+}
+
 func (p *Pool) Recover(ctx context.Context, req RecoverRequest) (Recovery, error) {
 	if req.EmittedDelta {
 		return Recovery{}, ErrPostDeltaNoFallback
@@ -289,10 +336,27 @@ func (p *Pool) orderedCandidates(ctx context.Context, req ResolveRequest) ([]can
 	if err != nil {
 		return nil, err
 	}
-	seen := make(map[string]bool, len(stored)+1)
-	items := make([]candidate, 0, len(stored)+1)
+	envCreds := p.store.EnvCredentials(req.Provider, req.APIKeyEnv)
+	seen := make(map[string]bool, len(stored)+len(envCreds))
+	items := make([]candidate, 0, len(stored)+len(envCreds))
+	for idx, envCred := range envCreds {
+		id := req.Provider + ":" + envCred.IdentityKey()
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		items = append(items, candidate{
+			index:      -1 - idx,
+			slotID:     id,
+			label:      cmp.Or(req.APIKeyEnv, "env"),
+			credential: envCred,
+		})
+	}
 	for index, cred := range stored {
 		id := req.Provider + ":" + cred.IdentityKey()
+		if seen[id] {
+			continue
+		}
 		seen[id] = true
 		items = append(items, candidate{
 			index:      index,
@@ -300,17 +364,6 @@ func (p *Pool) orderedCandidates(ctx context.Context, req ResolveRequest) ([]can
 			label:      cred.DisplayLabel(index),
 			credential: cred,
 		})
-	}
-	if envCred, ok := p.store.EnvCredential(req.Provider, req.APIKeyEnv); ok {
-		id := req.Provider + ":" + envCred.IdentityKey()
-		if !seen[id] {
-			items = append(items, candidate{
-				index:      -1,
-				slotID:     id,
-				label:      cmp.Or(req.APIKeyEnv, "env"),
-				credential: envCred,
-			})
-		}
 	}
 	return p.prioritizeSticky(req.SessionID, req.Provider, isInteractiveLeadRole(req.Role), items), nil
 }

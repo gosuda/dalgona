@@ -837,8 +837,10 @@ The dalgona daemon registers the configuration methods in [mcp_native.go](../../
 
 The daemon also exposes `dalgona/mcp/health`, `dalgona/mcp/toggle`, and `dalgona/mcp/reconnect` under the `mcpManage:1` capability.
 `dalgona/mcp/health {threadId?, name?, probe?}` returns `{version, servers}` combining runtime status, disabled user servers, and optional bounded live probes.
-`dalgona/mcp/toggle {threadId?, name, enabled}` persists disabled user specifications in `<home>/mcp-disabled.json` with mode `0600` and reloads user servers.
-`dalgona/mcp/reconnect {threadId?, name?}` bounces user servers in `settings.toml` and returns `{version, reconnected, restartRequired, servers}`.
+`dalgona/mcp/toggle {threadId?, name, enabled}` persists disabled user specifications in `<home>/mcp-disabled.json` with mode `0600`, reloads user servers, and returns actual post-reload `runtimeStatus`.
+Concurrent `settings.toml` changes return `stale_revision`.
+Disabled-store cleanup failures roll back `settings.toml` and return `unavailable`.
+`dalgona/mcp/reconnect {threadId?, name?}` reconnects user servers in memory without modifying `settings.toml` and returns `{version, reconnected, restartRequired, servers}`.
 
 ## R11. Runner-aware workspace authority
 
@@ -1467,11 +1469,16 @@ Remote submission to `gosuda/dalgona` runs only when `submit` is `true` and repo
 
 ## R17. Presets, usage, syntax, topology, LSP, and plugins
 
-The RPC server serves `dalgona/preset/list`, `dalgona/preset/set`, `dalgona/usage/read`, `dalgona/flow/query`, `dalgona/symbol/search`, `dalgona/btw/ask`, `dalgona/thread/undoFiles`, `dalgona/thread/handoff`, `dalgona/topology/read`, `dalgona/thread/export`, `dalgona/bug/bundle`, and `dalgona/lsp/query`.
+The RPC server serves `dalgona/preset/list`, `dalgona/preset/set`, `dalgona/role/set`, `dalgona/recipe/run`, `dalgona/usage/read`, `dalgona/flow/query`, `dalgona/symbol/search`, `dalgona/btw/ask`, `dalgona/thread/undoFiles`, `dalgona/thread/handoff`, `dalgona/topology/read`, `dalgona/thread/export`, `dalgona/bug/bundle`, and `dalgona/lsp/query`.
 Every reply uses `rpc.Marshal` so empty arrays encode as `[]`.
 
-When running under the dalgona daemon, `dalgona/topology/read` merges the thread topology with any active `orchestrate.TopologySnapshot` recorded for that thread.
+`dalgona/preset/set` and `dalgona/role/set` MUST accept `global` or `thread` scope plus `reset` to restore `Inherited` defaults. `dalgona/recipe/run` MUST start built-in or `.star` workflows asynchronously. Live topology changes MUST emit flat `dalgona/topology/updated` notifications without nested wrapper shapes.
+
+When running under the dalgona daemon, `dalgona/topology/read` merges the thread topology with any active `agent.TopologySnapshot` recorded for that thread.
 The daemon wires an opt-in read-only LSP bridge in [lsp.go](../../../internal/dalgona/daemon/lsp.go) for `dalgona/lsp/query`.
+The bridge pools long-lived server sessions by workspace root and command with bounded idle eviction and clean shutdown on daemon close.
+Pooled sessions sync file text incrementally with `didOpen` and `didChange`.
+The LSP reader handles server-to-client requests and notifications without matching them against pending client request identifiers.
 When `[lsp].enabled` is `false`, no server matches the file language, or the configured binary is missing, `dalgona/lsp/query` MUST return `{available:false}`.
 Every LSP query uses a short bounded timeout and MUST NOT block agent turns or send mutating requests.
 
@@ -1479,6 +1486,8 @@ The daemon wires Starlark plugin commands and hooks at the RPC boundary in [plug
 Starting a thread invokes `orchestrate.EmitSessionStart` when `session_start` hooks exist.
 `dalgona/plugin/commands {}` returns `{commands:[{name, description}]}` from `orchestrate.PluginCommands`.
 `dalgona/plugin/run {threadId, name, args?}` executes `orchestrate.RunPluginCommand` and returns `{status, prints, value?, error?}`.
+For `dalgona/plugin/run`, an unknown thread returns `not_found` (`-32020`), and an unknown command returns `invalid_params` (`-32602`).
+Thread state conflicts return `-32600`, cancellation or deadline expiry returns `cancelled` (`-32019`), and other runtime errors return `-32603`.
 
 ## R16. Deadlines, cancellation, and verification
 

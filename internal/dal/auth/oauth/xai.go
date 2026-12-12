@@ -8,15 +8,33 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
 const (
 	xaiDefaultIssuer     = "https://auth.x.ai"
 	xaiDiscoveryTimeout  = 15 * time.Second
+	xaiDiscoveryCacheTTL = time.Hour
+	xaiDiscoveryCacheCap = 64
 	xaiBillingBaseURL    = "https://cli-chat-proxy.grok.com"
 	xaiBillingPath       = "/v1/billing"
 	xaiDefaultBillingFmt = "credits"
+)
+
+type xaiDiscoveryKey struct {
+	issuer string
+	client *http.Client
+}
+
+type xaiDiscoveryEntry struct {
+	endpoint  string
+	expiresAt time.Time
+}
+
+var (
+	xaiDiscoveryMu    sync.Mutex
+	xaiDiscoveryCache = map[xaiDiscoveryKey]xaiDiscoveryEntry{}
 )
 
 func ValidateXAIEndpoint(rawURL, field string) (string, error) {
@@ -64,11 +82,42 @@ func isXAIBillingHost(host string) bool {
 	return host == "grok.com" || strings.HasSuffix(host, ".grok.com")
 }
 
+func ResolveXAITokenEndpoint(ctx context.Context, client *http.Client, provider Provider) (string, error) {
+	if provider.IssuerURL == "" {
+		return provider.TokenURL, nil
+	}
+	base := strings.TrimRight(provider.IssuerURL, "/")
+	if _, err := ValidateXAIEndpoint(base, "issuer"); err != nil {
+		return "", err
+	}
+	endpoint, err := DiscoverXAITokenEndpoint(ctx, client, base)
+	if err == nil {
+		return endpoint, nil
+	}
+	if ctx.Err() == nil && provider.TokenURL != "" {
+		return provider.TokenURL, nil
+	}
+	return "", err
+}
+
 func DiscoverXAITokenEndpoint(ctx context.Context, client *http.Client, issuer string) (string, error) {
 	base := strings.TrimRight(cmp.Or(issuer, xaiDefaultIssuer), "/")
 	if _, err := ValidateXAIEndpoint(base, "issuer"); err != nil {
 		return "", err
 	}
+	key := xaiDiscoveryKey{issuer: base, client: client}
+	if cached, ok := cachedXAITokenEndpoint(key, time.Now()); ok {
+		return cached, nil
+	}
+	endpoint, err := fetchXAITokenEndpoint(ctx, client, base)
+	if err != nil {
+		return "", err
+	}
+	storeXAITokenEndpoint(key, endpoint, time.Now())
+	return endpoint, nil
+}
+
+func fetchXAITokenEndpoint(ctx context.Context, client *http.Client, base string) (string, error) {
 	endpoint := base + "/.well-known/openid-configuration"
 	discoverCtx, cancel := context.WithTimeout(ctx, xaiDiscoveryTimeout)
 	defer cancel()
@@ -84,6 +133,10 @@ func DiscoverXAITokenEndpoint(ctx context.Context, client *http.Client, issuer s
 	if response.status != http.StatusOK {
 		return "", fmt.Errorf("xAI OIDC discovery returned HTTP %d", response.status)
 	}
+	return decodeXAITokenEndpoint(response)
+}
+
+func decodeXAITokenEndpoint(response wireResponse) (string, error) {
 	decoded, err := response.object()
 	if err != nil {
 		return "", fmt.Errorf("xAI OIDC discovery: %w", err)
@@ -97,6 +150,29 @@ func DiscoverXAITokenEndpoint(ctx context.Context, client *http.Client, issuer s
 		return "", errors.New("xAI OIDC discovery response is missing token_endpoint")
 	}
 	return ValidateXAIEndpoint(tokenEndpoint, "token_endpoint")
+}
+
+func cachedXAITokenEndpoint(key xaiDiscoveryKey, now time.Time) (string, bool) {
+	xaiDiscoveryMu.Lock()
+	defer xaiDiscoveryMu.Unlock()
+	entry, ok := xaiDiscoveryCache[key]
+	if !ok || !now.Before(entry.expiresAt) {
+		delete(xaiDiscoveryCache, key)
+		return "", false
+	}
+	return entry.endpoint, true
+}
+
+func storeXAITokenEndpoint(key xaiDiscoveryKey, endpoint string, now time.Time) {
+	xaiDiscoveryMu.Lock()
+	defer xaiDiscoveryMu.Unlock()
+	if len(xaiDiscoveryCache) >= xaiDiscoveryCacheCap {
+		clear(xaiDiscoveryCache)
+	}
+	xaiDiscoveryCache[key] = xaiDiscoveryEntry{
+		endpoint:  endpoint,
+		expiresAt: now.Add(xaiDiscoveryCacheTTL),
+	}
 }
 
 func FetchXAIIdentity(ctx context.Context, client *http.Client, userInfoURL, accessToken string) (string, string) {

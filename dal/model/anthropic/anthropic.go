@@ -93,7 +93,10 @@ func (p *Provider) key(ctx context.Context) (string, error) {
 	return APIKeyFromEnv(ctx)
 }
 
-const oauthBetaHeader = "claude-code-20250219,oauth-2025-04-20"
+const (
+	oauthBetaHeader  = "claude-code-20250219,oauth-2025-04-20"
+	setupTokenPrefix = "sk-ant-oat01-" //nolint:gosec // token prefix, not a credential
+)
 
 func (p *Provider) authorize(ctx context.Context, header http.Header) error {
 	if p.cfg.Token != nil {
@@ -102,8 +105,7 @@ func (p *Provider) authorize(ctx context.Context, header http.Header) error {
 			return err
 		}
 		if token != "" {
-			header.Set("Authorization", "Bearer "+token)
-			header.Set("anthropic-beta", oauthBetaHeader)
+			setBearerOAuth(header, token)
 			return nil
 		}
 	}
@@ -114,21 +116,31 @@ func (p *Provider) authorize(ctx context.Context, header http.Header) error {
 	if key == "" {
 		return errors.New("anthropic: credential has no key or token; run dal login anthropic")
 	}
+	if strings.HasPrefix(key, setupTokenPrefix) {
+		setBearerOAuth(header, key)
+		return nil
+	}
 	header.Set("x-api-key", key)
 	return nil
 }
 
+func setBearerOAuth(header http.Header, token string) {
+	header.Set("Authorization", "Bearer "+token)
+	header.Set("anthropic-beta", oauthBetaHeader)
+}
+
 func encodeRequest(req model.Request) ([]byte, error) {
+	spec := resolveThinkingSpec(req.Model, req.Reasoning)
 	var buffer bytes.Buffer
 	encoder := model.NewJSONEncoder(&buffer)
 	encoder.BeginObject()
 	encoder.StringKey("model", req.Model)
-	encoder.IntKey("max_tokens", 4096)
+	encoder.IntKey("max_tokens", spec.maxTokens)
 	encodeSystem(encoder, req.System)
 	encodeMessages(encoder, req.Messages, req.Reasoning)
 	encodeTools(encoder, req.Tools)
 	encoder.BoolKey("stream", true)
-	encodeThinking(encoder, req.Reasoning)
+	encodeThinkingSpec(encoder, spec)
 	encoder.EndObject()
 	if err := encoder.Err(); err != nil {
 		return nil, fmt.Errorf("anthropic: encode request: %w", err)
@@ -266,6 +278,9 @@ func replayFor(message model.Message, reasoning string) (string, []string) {
 	if !thinkingEnabled(reasoning) {
 		return "", nil
 	}
+	if len(message.ToolCalls) == 0 {
+		return cachedReplayFor(message)
+	}
 	var signature string
 	var redacted []string
 	for _, call := range message.ToolCalls {
@@ -277,6 +292,17 @@ func replayFor(message model.Message, reasoning string) (string, []string) {
 		}
 	}
 	return signature, redacted
+}
+
+func cachedReplayFor(message model.Message) (string, []string) {
+	cached, ok := defaultSignatureCache.get(message.Text, message.Reasoning)
+	if !ok {
+		return "", nil
+	}
+	if message.Reasoning == "" {
+		return "", cached.redacted
+	}
+	return cached.signature, cached.redacted
 }
 
 func encodeThinkingBlock(encoder *model.JSONEncoder, reasoning, signature string) {
@@ -392,21 +418,6 @@ func encodeTools(encoder *model.JSONEncoder, tools []model.Tool) {
 		encoder.EndObject()
 	}
 	encoder.EndArray()
-}
-
-func encodeThinking(encoder *model.JSONEncoder, reasoning string) {
-	if !thinkingEnabled(reasoning) {
-		return
-	}
-	encoder.Key("thinking")
-	encoder.BeginObject()
-	encoder.StringKey("type", "adaptive")
-	encoder.StringKey("display", "summarized")
-	encoder.EndObject()
-	encoder.Key("output_config")
-	encoder.BeginObject()
-	encoder.StringKey("effort", anthropicEffort(reasoning))
-	encoder.EndObject()
 }
 
 func thinkingEnabled(reasoning string) bool {

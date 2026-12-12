@@ -143,17 +143,35 @@ func settingKey(keyPath string, value any) (string, any, error) {
 		return mappedSettingKey(keyPath, value)
 	case "model", "approval", "reasoning":
 		return directSettingKey(keyPath, value)
-	case "verbosity", "theme", "icons":
+	case "tool_mode", "edit_style", "shell_env", "verbosity", "theme", "icons":
 		return choiceSettingKey(keyPath, value)
-	case "statusHide":
-		return stringListSettingKey("status_hide", "statusHide", value)
-	case "editReview":
-		return flagSettingKey("edit_review.enabled", "editReview", value)
-	case "notifications":
-		return flagSettingKey("notifications", "notifications", value)
+	case "usage_reserve_pct":
+		return reservePctSettingKey(value)
+	case "statusHide", "status_hide":
+		return stringListSettingKey("status_hide", keyPath, value)
+	case "editReview", "edit_review.enabled":
+		return flagSettingKey("edit_review.enabled", keyPath, value)
+	case "memory.enabled", "lsp.enabled", "notifications":
+		return flagSettingKey(keyPath, keyPath, value)
 	default:
 		return sandboxSettingKey(keyPath, value)
 	}
+}
+
+func reservePctSettingKey(value any) (string, any, error) {
+	var pct int64
+	switch typed := value.(type) {
+	case int:
+		pct = int64(typed)
+	case int64:
+		pct = typed
+	default:
+		return "", nil, invalidParams("usage_reserve_pct must be an integer")
+	}
+	if pct < 0 || pct > 100 {
+		return "", nil, invalidParams("usage_reserve_pct must be between 0 and 100")
+	}
+	return "usage_reserve_pct", int(pct), nil
 }
 
 func sandboxSettingKey(keyPath string, value any) (string, any, error) {
@@ -389,9 +407,6 @@ func keywordMatchOf(match agent.KeywordMatch) rpc.KeywordMatch {
 }
 
 func stringListSettingKey(key, wire string, value any) (string, any, error) {
-	if direct, ok := value.([]string); ok {
-		return key, direct, nil
-	}
 	items, ok := value.([]any)
 	if !ok {
 		return key, value, nil

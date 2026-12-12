@@ -340,6 +340,11 @@ export type AppNotification =
 			readonly state: AuthState;
 			readonly success: boolean;
 			readonly error: string | null;
+	  }
+	| {
+			readonly type: "topologyUpdated";
+			readonly threadId: string;
+			readonly topology: TopologyReadResult;
 	  };
 
 export type AuthTargetKind = "provider" | "mcp" | "reporter";
@@ -369,13 +374,31 @@ export type AuthState =
 
 export type AuthCancelStatus = "cancelled" | "completed" | "notFound";
 
+export type AuthGroup = "signedIn" | "providers" | "runners";
+
+export interface AuthSlotSummary {
+	readonly id?: string;
+	readonly index: number;
+	readonly label: string;
+	readonly kind?: string;
+	readonly source?: string;
+	readonly status?: string;
+	readonly active?: boolean;
+}
+
 export interface LoginProvider {
 	readonly id: string;
+	readonly kind?: AuthTarget["kind"];
+	readonly target?: AuthTarget;
 	readonly displayName: string;
 	readonly signedIn: boolean;
 	readonly accountLabel: string | null;
 	readonly flows: readonly AuthFlowKind[];
 	readonly unavailableReason: string | null;
+	readonly group?: AuthGroup;
+	readonly order?: number;
+	readonly aliases?: readonly string[];
+	readonly slots?: readonly AuthSlotSummary[];
 }
 
 export interface AuthChallenge {
@@ -644,11 +667,24 @@ export interface PresetRoleSpec {
 	readonly fallbacks?: readonly string[];
 }
 
+export type PresetScope = "thread" | "global";
+
+export type PresetRole = "default" | "slow" | "smol" | "advisor";
+
+export interface RoleOverrideState {
+	readonly role: PresetRole | string;
+	readonly model?: string;
+	readonly effort?: string;
+	readonly inherited: boolean;
+	readonly scope?: PresetScope;
+}
+
 export interface PresetItem {
 	readonly name: string;
 	readonly default: string;
 	readonly slow: string;
 	readonly smol: string;
+	readonly advisor?: string;
 	readonly active: boolean;
 	readonly builtin: boolean;
 	readonly roles?: Readonly<Record<string, PresetRoleSpec>>;
@@ -657,16 +693,62 @@ export interface PresetItem {
 export interface PresetListResult {
 	readonly active: string;
 	readonly presets: readonly PresetItem[];
+	readonly scope?: PresetScope;
+	readonly globalActive?: string;
+	readonly threadPreset?: string;
+	readonly presetInherited?: boolean;
+	readonly advisor?: string;
+	readonly roles?: Readonly<Record<string, RoleOverrideState>>;
+}
+
+export interface RoleSetResult {
+	readonly scope: PresetScope;
+	readonly threadId?: string;
+	readonly role: PresetRole | string;
+	readonly model?: string;
+	readonly effort?: string;
+	readonly inherited: boolean;
+	readonly active?: string;
+	readonly roles?: Readonly<Record<string, RoleOverrideState>>;
+}
+
+export type QuotaKind = "windows" | "balance" | "localOnly" | "unavailable";
+
+export interface QuotaWindow {
+	readonly id?: string;
+	readonly label: string;
+	readonly usedPct?: number;
+	readonly hasUsedPct?: boolean;
+	readonly used?: number;
+	readonly limit?: number;
+	readonly remaining?: number;
+	readonly unit?: string;
+	readonly resetsAt?: string;
+	readonly exhausted?: boolean;
+}
+
+export interface QuotaBalance {
+	readonly amount: number;
+	readonly used?: number;
+	readonly limit?: number;
+	readonly hasLimit?: boolean;
+	readonly currency?: string;
+	readonly unit?: string;
+	readonly formatted?: string;
 }
 
 export interface ProviderQuotaSnapshot {
 	readonly provider: string;
 	readonly account?: string;
+	readonly kind?: QuotaKind;
 	readonly status: string;
+	readonly plan?: string;
 	readonly usedPct: number;
 	readonly remaining?: string;
 	readonly resetsAt?: string;
 	readonly cachedAt?: string;
+	readonly windows?: readonly QuotaWindow[];
+	readonly balance?: QuotaBalance;
 }
 
 export interface ModelSpendRow {
@@ -754,6 +836,15 @@ export interface TopologyReadResult {
 	readonly d2Source: string;
 	readonly nodes: readonly TopologyNode[];
 	readonly edges: readonly TopologyEdge[];
+}
+
+export type RecipeRunStatus = "started" | "running" | "completed" | "failed";
+
+export interface RecipeRunResult {
+	readonly runId: string;
+	readonly threadId: string;
+	readonly target: string;
+	readonly status: RecipeRunStatus;
 }
 
 export interface ThreadExportResult {

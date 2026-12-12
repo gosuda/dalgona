@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,11 +23,14 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/model/antigravity"
 	"github.com/gosuda/dalgona/internal/dal/model/chatgpt"
+	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
+	"github.com/gosuda/dalgona/internal/dal/model/compat"
 	"github.com/gosuda/dalgona/internal/dal/model/copilot"
 	"github.com/gosuda/dalgona/internal/dal/model/cursor"
 	"github.com/gosuda/dalgona/internal/dal/model/devin"
 	"github.com/gosuda/dalgona/internal/dal/model/fallback"
 	"github.com/gosuda/dalgona/internal/dal/model/google"
+	"github.com/gosuda/dalgona/internal/dal/model/musecode"
 	"github.com/gosuda/dalgona/internal/dal/model/zai"
 )
 
@@ -36,11 +38,10 @@ type credentials struct {
 	store       *auth.Store
 	product     config.Product
 	log         *slog.Logger
-	providers   func(string) (oauth.Provider, bool)
 	quotas      *auth.QuotaFetcher
 	onNotice    func(string)
+	baseURLs    map[string]string
 	mu          sync.Mutex
-	sources     map[string]*sourceEntry
 	pool        *pool.Pool
 	router      *fallback.Router
 	quotaCtx    context.Context
@@ -49,12 +50,6 @@ type credentials struct {
 	quotaMu     sync.Mutex
 	quotaActive bool
 	quotaNext   time.Time
-}
-
-type sourceEntry struct {
-	source *oauth.Source
-	stored auth.Credential
-	saving auth.Credential
 }
 
 type unlisted struct {
@@ -74,11 +69,61 @@ func newCredentials(store *auth.Store, product config.Product, logger *slog.Logg
 		lookup = lookups[0]
 	}
 	quotaCtx, cancelQuota := context.WithCancel(context.Background())
-	return &credentials{
-		store: store, product: cmp.Or(product, config.ProductDalgona), log: cmp.Or(logger, slog.Default()),
-		providers: lookup, quotas: auth.NewQuotaFetcher(auth.QuotaOptions{Store: store}), sources: make(map[string]*sourceEntry),
-		quotaCtx: quotaCtx, cancelQuota: cancelQuota,
+	c := &credentials{
+		store:       store,
+		product:     cmp.Or(product, config.ProductDalgona),
+		log:         cmp.Or(logger, slog.Default()),
+		quotaCtx:    quotaCtx,
+		cancelQuota: cancelQuota,
 	}
+	c.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{
+		Store:   store,
+		Refresh: c.refreshQuotaCredential,
+	})
+	c.pool = pool.New(pool.Options{
+		Store:        store,
+		Lookup:       lookup,
+		RemainingPct: c.cachedRemainingPct,
+	})
+	return c
+}
+
+func (c *credentials) cachedRemainingPct(provider, slotID string) (int, bool) {
+	if c.quotas == nil {
+		return 0, false
+	}
+	return c.quotas.CachedRemainingPct(provider, slotID)
+}
+
+func (c *credentials) refreshQuotaCredential(ctx context.Context, provider string, cred auth.Credential) (auth.Credential, error) {
+	if cred.Type != "oauth" || c.store == nil {
+		return cred, nil
+	}
+	slots, err := c.store.StoredSlots(ctx, provider)
+	if err != nil {
+		return auth.Credential{}, err
+	}
+	targetKey := cred.IdentityKey()
+	for idx, slot := range slots {
+		if slot.IdentityKey() == targetKey {
+			return c.pool.EnsureFresh(ctx, provider, idx)
+		}
+	}
+	if !isQuotaExpired(cred, time.Now()) {
+		return cred, nil
+	}
+	return auth.Credential{}, fmt.Errorf("%s credential expired and has no refreshable slot", provider)
+}
+
+func isQuotaExpired(cred auth.Credential, now time.Time) bool {
+	if cred.Expires == "" {
+		return false
+	}
+	expires, err := time.Parse(time.RFC3339, cred.Expires)
+	if err != nil {
+		return false
+	}
+	return !expires.After(now)
 }
 
 func (c *credentials) close() {
@@ -125,18 +170,7 @@ func (c *credentials) ensureRouter(cfg config.Config) *fallback.Router {
 	if c.router != nil {
 		return c.router
 	}
-	var remaining func(string, string) (int, bool)
-	if c.quotas != nil {
-		remaining = c.quotas.CachedRemainingPct
-	}
-	c.pool = pool.New(pool.Options{
-		Store:          c.store,
-		Lookup:         c.providers,
-		ReservePct:     cfg.UsageReservePct,
-		DisableReserve: cfg.UsageReservePct == 0,
-		RemainingPct:   remaining,
-	})
-	c.router = fallback.NewRouter(c.pool)
+	c.router = fallback.NewRouter(c.pool, fallback.WithAllowedProviders(providerIDs(cfg)...))
 	return c.router
 }
 
@@ -149,6 +183,20 @@ func (c *credentials) stored(ctx context.Context, provider, env string) (auth.Cr
 		return auth.Credential{}, fmt.Errorf("%s credential: %w", provider, err)
 	}
 	return credential, nil
+}
+
+func (c *credentials) ensureFreshPrimary(ctx context.Context, provider string) (auth.Credential, error) {
+	if cred, ok := c.store.EnvCredential(provider, ""); ok {
+		return cred, nil
+	}
+	cred, err := c.pool.EnsureFresh(ctx, provider, 0)
+	if errors.Is(err, auth.ErrNoCredential) {
+		return auth.Credential{}, fmt.Errorf("%w for %s; run %s login %s", auth.ErrNoCredential, provider, c.product, provider)
+	}
+	if err != nil {
+		return auth.Credential{}, fmt.Errorf("%s credential: %w", provider, err)
+	}
+	return cred, nil
 }
 
 func (c *credentials) usable(provider, env string) bool {
@@ -169,59 +217,42 @@ func (c *credentials) apiKey(provider, env string) func(context.Context) (string
 	}
 }
 
+func (c *credentials) bearer(provider string) func(context.Context) (string, error) {
+	return func(ctx context.Context) (string, error) {
+		credential, err := c.ensureFreshPrimary(ctx, provider)
+		if err != nil {
+			return "", err
+		}
+		secret := cmp.Or(credential.Key, credential.Access)
+		if credential.Type == "oauth" {
+			secret = cmp.Or(credential.Access, credential.Key)
+		}
+		if secret != "" {
+			return secret, nil
+		}
+		return "", fmt.Errorf("%s credential has no key; run %s login %s", provider, c.product, provider)
+	}
+}
+
 func (c *credentials) chatgptToken(ctx context.Context) (oauth.Token, error) {
-	return c.source(ctx, "chatgpt").Token(ctx)
+	credential, err := c.ensureFreshPrimary(ctx, "chatgpt")
+	if err != nil {
+		return oauth.Token{}, err
+	}
+	return tokenFrom(credential)
 }
 
 func (c *credentials) access(provider string) func(context.Context) (string, error) {
-	return func(ctx context.Context) (string, error) { return c.source(ctx, provider).Access(ctx) }
-}
-
-func (c *credentials) source(ctx context.Context, provider string) *oauth.Source {
-	stored, err := c.stored(ctx, provider, "")
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if entry, ok := c.sources[provider]; ok && err == nil && (entry.stored == stored || entry.saving == stored) {
-		return entry.source
-	}
-	entry := &sourceEntry{stored: stored}
-	definition, _ := c.providers(provider)
-	load := func(ctx context.Context) (oauth.Token, error) {
-		credential, err := c.stored(ctx, provider, "")
+	return func(ctx context.Context) (string, error) {
+		credential, err := c.ensureFreshPrimary(ctx, provider)
 		if err != nil {
-			return oauth.Token{}, err
+			return "", err
 		}
-		return tokenFrom(credential)
+		if secret := cmp.Or(credential.Access, credential.Key); secret != "" {
+			return secret, nil
+		}
+		return "", fmt.Errorf("%s credential has no token; run %s login %s", provider, c.product, provider)
 	}
-	save := func(_ context.Context, token oauth.Token) error {
-		return c.saveCredential(entry, provider, credentialFrom(token))
-	}
-	entry.source = oauth.NewSource(definition, load, save)
-	c.sources[provider] = entry
-	return entry.source
-}
-
-func (c *credentials) saveCredential(entry *sourceEntry, provider string, credential auth.Credential) error {
-	c.mu.Lock()
-	expected := entry.stored
-	entry.saving = credential
-	c.mu.Unlock()
-	written, err := c.store.SetCredentialIfUnchanged(provider, expected, credential)
-	c.mu.Lock()
-	if written {
-		entry.stored = credential
-	}
-	entry.saving = auth.Credential{}
-	c.mu.Unlock()
-	return err
-}
-
-func (c *credentials) devinKey(ctx context.Context) (string, error) {
-	credential, err := c.stored(ctx, "devin", "")
-	if err == nil && credential.Type == "api_key" && credential.Key != "" {
-		return credential.Key, nil
-	}
-	return c.source(ctx, "devin").Access(ctx)
 }
 
 func (c *credentials) anthropicToken(ctx context.Context) (string, error) {
@@ -235,7 +266,11 @@ func (c *credentials) anthropicToken(ctx context.Context) (string, error) {
 	if credential.Type != "oauth" || credential.Refresh == "" {
 		return "", nil
 	}
-	return c.source(ctx, "anthropic").Access(ctx)
+	fresh, err := c.ensureFreshPrimary(ctx, "anthropic")
+	if err != nil {
+		return "", err
+	}
+	return fresh.Access, nil
 }
 
 func (o keyOverride) anthropicKey(c *credentials) func(context.Context) (string, error) {
@@ -251,23 +286,11 @@ func (o keyOverride) anthropicKey(c *credentials) func(context.Context) (string,
 	}
 }
 
-func (o keyOverride) xaiKey(c *credentials) func(context.Context) (string, error) {
-	if o.key != "" && o.provider == "xai" {
+func (o keyOverride) devinKey(c *credentials) func(context.Context) (string, error) {
+	if o.key != "" && o.provider == "devin" {
 		return func(context.Context) (string, error) { return o.key, nil }
 	}
-	return func(ctx context.Context) (string, error) {
-		credential, err := c.stored(ctx, "xai", "")
-		if err != nil {
-			return "", err
-		}
-		if credential.Type == "oauth" && credential.Refresh != "" {
-			return c.source(ctx, "xai").Access(ctx)
-		}
-		if key := cmp.Or(credential.Key, credential.Access); key != "" {
-			return key, nil
-		}
-		return "", fmt.Errorf("xai credential has no key; run %s login xai", c.product)
-	}
+	return c.bearer("devin")
 }
 
 func tokenFrom(credential auth.Credential) (oauth.Token, error) {
@@ -337,39 +360,253 @@ func (o keyOverride) apiKey(c *credentials, provider, env string) func(context.C
 	return func(context.Context) (string, error) { return o.key, nil }
 }
 
+type providerBuildSpec struct {
+	id        string
+	cfg       config.Config
+	creds     *credentials
+	retry     model.RetryOptions
+	windows   map[string]int
+	cacheDir  string
+	sessionID string
+	override  keyOverride
+	lease     *pool.Lease
+}
+
+func (s providerBuildSpec) keyFunc(env string) func(context.Context) (string, error) {
+	if s.lease != nil {
+		bearer := s.lease.Bearer
+		return func(context.Context) (string, error) { return bearer, nil }
+	}
+	if s.override.key != "" && s.override.provider == s.id {
+		key := s.override.key
+		return func(context.Context) (string, error) { return key, nil }
+	}
+	if env != "" {
+		return s.creds.apiKey(s.id, env)
+	}
+	return s.creds.bearer(s.id)
+}
+
+func (s providerBuildSpec) oauthTokenFunc() func(context.Context) (string, error) {
+	if s.lease != nil {
+		bearer := s.lease.Bearer
+		return func(context.Context) (string, error) { return bearer, nil }
+	}
+	return s.creds.access(s.id)
+}
+
+func (s providerBuildSpec) chatgptTokenFunc() func(context.Context) (oauth.Token, error) {
+	if s.lease != nil {
+		tok := oauth.Token{
+			Access:  s.lease.Bearer,
+			Account: cmp.Or(s.lease.Credential.AccountID, s.lease.Credential.Account),
+		}
+		return func(context.Context) (oauth.Token, error) { return tok, nil }
+	}
+	return s.creds.chatgptToken
+}
+
+func (s providerBuildSpec) baseURL() string {
+	if s.creds == nil || len(s.creds.baseURLs) == 0 {
+		return ""
+	}
+	return s.creds.baseURLs[s.id]
+}
+
+func buildProvider(spec providerBuildSpec) (model.Provider, error) {
+	if decl, ok := spec.cfg.Providers[spec.id]; ok {
+		return buildDeclarativeProvider(decl, spec.keyFunc(decl.APIKeyEnv), spec.retry, spec.windows), nil
+	}
+	if provider, ok := buildSpecialProvider(spec); ok {
+		return provider, nil
+	}
+	if router, ok := compat.New(spec.id, compat.ProviderConfig{
+		BaseURL:        spec.baseURL(),
+		APIKey:         spec.keyFunc(""),
+		Retry:          spec.retry,
+		ContextWindows: spec.windows,
+		SessionID:      spec.sessionID,
+	}); ok {
+		return router, nil
+	}
+	return nil, fmt.Errorf("%w: %s", fallback.ErrUnlistedProvider, spec.id)
+}
+
+var specialProviderBuilders = map[string]func(providerBuildSpec) model.Provider{
+	"anthropic": buildAnthropicProvider,
+	"chatgpt": func(spec providerBuildSpec) model.Provider {
+		return chatgpt.New(chatgpt.Config{
+			BaseURL:        spec.baseURL(),
+			Token:          spec.chatgptTokenFunc(),
+			Retry:          spec.retry,
+			ContextWindows: spec.windows,
+			CacheDir:       spec.cacheDir,
+			Logger:         spec.creds.log,
+		})
+	},
+	"google": func(spec providerBuildSpec) model.Provider {
+		return google.New(google.Config{BaseURL: spec.baseURL(), APIKey: spec.keyFunc(""), Retry: spec.retry, ContextWindows: spec.windows})
+	},
+	"copilot": func(spec providerBuildSpec) model.Provider {
+		return copilot.New(copilot.Config{BaseURL: spec.baseURL(), Token: spec.oauthTokenFunc(), Retry: spec.retry, ContextWindows: spec.windows})
+	},
+	"antigravity": func(spec providerBuildSpec) model.Provider {
+		return antigravity.New(antigravity.Config{BaseURL: spec.baseURL(), Token: spec.oauthTokenFunc(), Retry: spec.retry, ContextWindows: spec.windows})
+	},
+	"cursor": func(spec providerBuildSpec) model.Provider {
+		return cursor.New(cursor.Config{BaseURL: spec.baseURL(), Token: spec.oauthTokenFunc(), Retry: spec.retry, ContextWindows: spec.windows})
+	},
+	"devin": buildDevinProvider,
+	"muse-code": func(spec providerBuildSpec) model.Provider {
+		return musecode.New(musecode.Config{BaseURL: spec.baseURL(), APIKey: spec.keyFunc(""), Retry: spec.retry, ContextWindows: spec.windows})
+	},
+	"zai": func(spec providerBuildSpec) model.Provider {
+		return zai.New(zai.Config{CodingBaseURL: spec.baseURL(), APIKey: spec.keyFunc(""), Retry: spec.retry, ContextWindows: spec.windows})
+	},
+}
+
+func buildSpecialProvider(spec providerBuildSpec) (model.Provider, bool) {
+	builder, ok := specialProviderBuilders[spec.id]
+	if !ok {
+		return nil, false
+	}
+	return builder(spec), true
+}
+
+func buildDevinProvider(spec providerBuildSpec) model.Provider {
+	keyFn := spec.keyFunc("")
+	if spec.lease == nil {
+		keyFn = spec.override.devinKey(spec.creds)
+	}
+	return devin.New(devin.Config{
+		BaseURL:        spec.baseURL(),
+		APIKey:         keyFn,
+		Retry:          spec.retry,
+		ContextWindows: spec.windows,
+	})
+}
+
+func buildAnthropicProvider(spec providerBuildSpec) model.Provider {
+	configDir := claudesubConfigDir(spec.cfg, spec.creds.store)
+	if spec.lease != nil {
+		return buildLeasedAnthropicProvider(spec, configDir)
+	}
+	if spec.override.key != "" && spec.override.provider == "anthropic" {
+		return anthropic.New(anthropic.Config{
+			BaseURL:        spec.baseURL(),
+			APIKey:         spec.override.apiKey(spec.creds, "anthropic", ""),
+			Retry:          spec.retry,
+			ContextWindows: spec.windows,
+		})
+	}
+	api := anthropic.New(anthropic.Config{
+		BaseURL:        spec.baseURL(),
+		Token:          spec.creds.anthropicToken,
+		APIKey:         spec.override.anthropicKey(spec.creds),
+		Retry:          spec.retry,
+		ContextWindows: spec.windows,
+	})
+	sub := claudesub.New(claudesub.Config{
+		ConfigDir:      configDir,
+		Retry:          spec.retry,
+		ContextWindows: spec.windows,
+	})
+	return anthropicDispatchProvider{creds: spec.creds, api: api, sub: sub, baseDir: configDir}
+}
+
+func buildLeasedAnthropicProvider(spec providerBuildSpec, configDir string) model.Provider {
+	if isClaudeSubCredential(spec.lease.Credential) {
+		return claudesub.New(claudesub.Config{
+			ConfigDir:      claudesub.ResolveSlotConfigDir(configDir, spec.lease.Credential.IdentityKey()),
+			Retry:          spec.retry,
+			ContextWindows: spec.windows,
+		})
+	}
+	tokenFn := spec.keyFunc("")
+	if spec.lease.Credential.Type == "oauth" && spec.lease.Credential.Access != "" {
+		return anthropic.New(anthropic.Config{BaseURL: spec.baseURL(), Token: tokenFn, Retry: spec.retry, ContextWindows: spec.windows})
+	}
+	return anthropic.New(anthropic.Config{BaseURL: spec.baseURL(), APIKey: tokenFn, Retry: spec.retry, ContextWindows: spec.windows})
+}
+
+func isClaudeSubCredential(cred auth.Credential) bool {
+	return cred.Type == "claudesub" || cred.Source == "claudesub"
+}
+
+func claudesubConfigDir(cfg config.Config, store *auth.Store) string {
+	home := cfg.Home
+	if home == "" && store != nil {
+		home = store.Dir()
+	}
+	if home == "" {
+		return ""
+	}
+	return filepath.Join(home, "claudesub")
+}
+
+type anthropicDispatchProvider struct {
+	creds   *credentials
+	api     *anthropic.Provider
+	sub     *claudesub.Provider
+	baseDir string
+}
+
+func (p anthropicDispatchProvider) SendsImages() bool { return true }
+
+func (p anthropicDispatchProvider) resolveClaudeSub(ctx context.Context) (auth.Credential, bool) {
+	if p.creds == nil || p.creds.store == nil {
+		return auth.Credential{}, false
+	}
+	cred, err := p.creds.store.TokenWithEnv(ctx, "anthropic", "")
+	if err != nil || !isClaudeSubCredential(cred) {
+		return auth.Credential{}, false
+	}
+	return cred, true
+}
+
+func (p anthropicDispatchProvider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
+	if cred, ok := p.resolveClaudeSub(ctx); ok {
+		dir := claudesub.ResolveSlotConfigDir(p.baseDir, cred.IdentityKey())
+		return p.sub.StreamWith(ctx, req, claudesub.StreamOptions{ConfigDir: dir})
+	}
+	return p.api.Stream(ctx, req)
+}
+
+func (p anthropicDispatchProvider) Models(ctx context.Context) ([]model.Model, error) {
+	if _, ok := p.resolveClaudeSub(ctx); ok {
+		return p.sub.Models(ctx)
+	}
+	return p.api.Models(ctx)
+}
+
 func (c *credentials) build(cfg config.Config, cfgFn func() config.Config, onRetry agent.RetryFunc, override keyOverride) (*model.Registry, error) {
 	retry := model.DefaultRetryOptions()
 	retry.StartTimeout, retry.IdleTimeout, retry.OnRetry = cfg.StreamStartTimeout, cfg.StreamIdleTimeout, onRetry
 	windows := contextWindows(cfg.Models)
 	cacheDir := filepath.Join(cfg.Home, "cache")
-	providers := map[string]model.Provider{
-		"openai":      openai.New(openai.Config{APIKey: override.apiKey(c, "openai", ""), Retry: retry, ContextWindows: windows["openai"]}),
-		"anthropic":   anthropic.New(anthropic.Config{Token: override.tokenFor("anthropic", c.anthropicToken), APIKey: override.anthropicKey(c), Retry: retry, ContextWindows: windows["anthropic"]}),
-		"google":      google.New(google.Config{APIKey: override.apiKey(c, "google", ""), Retry: retry, ContextWindows: windows["google"]}),
-		"chatgpt":     chatgpt.New(chatgpt.Config{Token: c.chatgptToken, Retry: retry, ContextWindows: windows["chatgpt"], CacheDir: cacheDir, Logger: c.log}),
-		"copilot":     copilot.New(copilot.Config{Token: c.access("copilot"), Retry: retry, ContextWindows: windows["copilot"]}),
-		"antigravity": antigravity.New(antigravity.Config{Token: c.access("antigravity"), Retry: retry, ContextWindows: windows["antigravity"]}),
-		"cursor":      cursor.New(cursor.Config{Token: c.access("cursor"), Retry: retry, ContextWindows: windows["cursor"]}),
-		"devin":       devin.New(devin.Config{APIKey: c.devinKey, Retry: retry, ContextWindows: windows["devin"]}),
-		"muse-code":   openai.New(openai.Config{BaseURL: "https://api.meta.ai/v1", APIKey: override.apiKey(c, "muse-code", ""), DisableCustomTools: true, OmitToolChoice: true, Retry: retry, ContextWindows: windows["muse-code"]}),
-		"xai":         openai.New(openai.Config{BaseURL: "https://api.x.ai/v1", APIKey: override.xaiKey(c), OmitReasoningSummary: true, Retry: retry, ContextWindows: windows["xai"]}),
-		"zai":         zai.New(zai.Config{APIKey: override.apiKey(c, "zai", ""), Retry: retry, ContextWindows: windows["zai"]}),
-	}
-	envs := make(map[string]string, len(cfg.Providers))
-	for id, spec := range cfg.Providers {
-		envs[id] = spec.APIKeyEnv
-		providers[id] = buildDeclarativeProvider(spec, override.apiKey(c, id, spec.APIKeyEnv), retry, windows[id])
-	}
 	overrides := modelCapabilityOverrides(cfg.Models)
 	registry := model.NewRegistry()
 	var errs []error
-	for _, id := range slices.Sorted(maps.Keys(providers)) {
-		provider := providers[id]
+	for _, id := range providerIDs(cfg) {
+		provider, buildErr := buildProvider(providerBuildSpec{
+			id:       id,
+			cfg:      cfg,
+			creds:    c,
+			retry:    retry,
+			windows:  windows[id],
+			cacheDir: cacheDir,
+			override: override,
+		})
+		if buildErr != nil {
+			errs = append(errs, buildErr)
+			continue
+		}
 		if override.key == "" {
 			provider = wrapFallbackProvider(provider, fallbackWrap{id: id, cfg: cfg, cfgFn: cfgFn, creds: c, retry: retry})
 		}
 		provider = wrapModelOverrides(provider, overrides[id])
-		if id != override.provider && !c.usable(id, envs[id]) {
+		envName := cfg.Providers[id].APIKeyEnv
+		if id != override.provider && !c.usable(id, envName) {
 			provider = unlisted{Provider: provider, id: id, log: c.log}
 		}
 		errs = append(errs, registry.Register(id, provider))
@@ -465,7 +702,7 @@ func modelCapabilityOverrides(models map[string]config.ModelSpec) map[string]map
 }
 
 func providerIDs(cfg config.Config) []string {
-	ids := []string{"anthropic", "antigravity", "chatgpt", "copilot", "cursor", "devin", "google", "muse-code", "openai", "xai", "zai"}
+	ids := auth.Providers()
 	for id := range cfg.Providers {
 		ids = append(ids, strings.ToLower(strings.TrimSpace(id)))
 	}

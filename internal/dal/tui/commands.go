@@ -167,13 +167,15 @@ func (m *model) startThread() tea.Cmd {
 }
 
 func (m *model) newThread() tea.Cmd {
+	sandbox := cmp.Or(m.conn.opts.Sandbox, m.prefs["sandbox.mode"], "workspace-write")
 	params := rpc.ThreadStartParams{
 		Model:          m.thread.modelName,
 		ApprovalPolicy: approvalPolicy(m.conn.opts.Approval),
-		Sandbox:        sandboxPolicy(m.conn.opts.Sandbox),
+		Sandbox:        sandboxPolicy(sandbox),
 		Cwd:            m.conn.opts.Cwd,
 	}
-	return m.callSeq(m.resetPendingResume(""), "new", "thread/start", params, new(rpc.ThreadStartResponse))
+	reply := resultMsg{op: "new", seq: m.resetPendingResume(""), value: new(rpc.ThreadStartResponse), sandbox: sandbox}
+	return m.callRPC("thread/start", params, reply)
 }
 
 func approvalPolicy(mode string) string {
@@ -490,6 +492,9 @@ func (m *model) applyPreludeResult(msg resultMsg) (tea.Cmd, bool) {
 		m.applyCapabilities(msg)
 		m.commitSandboxInspect()
 		return nil, true
+	case msg.op == "parentMeta":
+		m.applyParentMeta(msg)
+		return nil, true
 	case strings.HasPrefix(msg.op, "advisor"):
 		return m.applyAdvisorResult(msg), true
 	case msg.op == "mailStatus" || msg.op == "mailSet":
@@ -520,7 +525,7 @@ func (m *model) failPreludeInitialize(msg resultMsg) (tea.Cmd, bool) {
 
 func (m *model) applySuccessResult(msg resultMsg) tea.Cmd {
 	switch msg.op {
-	case "keywords", "models", "threads", "tree", "revertTree", "forkTree", "rewindTree", "resumed", "new", "fork", "sandboxStatus":
+	case "keywords", "models", "threads", "tree", "revertTree", "forkTree", "rewindTree", "resumed", "new", "fork", "recipeRun", "sandboxStatus":
 		return m.applyDataResult(msg)
 	case "send", "followup":
 		return m.applyTurnAccepted(msg)
@@ -626,9 +631,11 @@ func (m *model) applyDataResult(msg resultMsg) tea.Cmd {
 	case "resumed":
 		return m.applyResumed(msg.value)
 	case "new":
-		return m.applyNewThread(msg.value)
+		return m.applyNewThread(msg)
 	case "fork":
 		return m.applyForked(msg.value)
+	case "recipeRun":
+		return m.applyRecipeRun(msg)
 	case "sandboxStatus":
 		return m.applySandboxStatus(msg.value)
 	default:
@@ -704,8 +711,8 @@ func advisorStatusText(states []rpc.AdvisorState) string {
 	}
 	lines := make([]string, 0, len(states))
 	for _, state := range states {
-		lines = append(lines, fmt.Sprintf("advisor %s · %s · %s · %d notes · %d in / %d out tokens",
-			state.Name, state.Status, cmp.Or(state.Model, "default model"), state.Notes, state.Usage.InputTokens, state.Usage.OutputTokens))
+		lines = append(lines, fmt.Sprintf("advisor %s · %s · %s · %d notes",
+			state.Name, state.Status, cmp.Or(state.Model, "default model"), state.Notes))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -809,6 +816,8 @@ func resultLabel(op string) string {
 	switch op {
 	case "tree", "revertTree", "rewindTree":
 		return "turn list"
+	case "recipeRun":
+		return "run"
 	case "sandboxStatus":
 		return "sandbox status"
 	}
@@ -856,7 +865,11 @@ func (m *model) applyResumed(value any) tea.Cmd {
 		return nil
 	}
 	m.adoptResumed(response)
-	return m.replayResumed(response, held)
+	cmd := m.replayResumed(response, held)
+	if meta := m.loadParentMeta(m.thread.parentID); meta != nil {
+		return tea.Batch(cmd, meta)
+	}
+	return cmd
 }
 
 func (m *model) claimPendingResume(response *resumedThread) ([]notificationMsg, bool) {
@@ -888,6 +901,8 @@ func (m *model) adoptResumed(response *resumedThread) {
 	m.thread.effort = response.effort
 	m.thread.modelName = response.model
 	m.thread.title = threadTitle(response.Thread)
+	m.rememberThreadTitle(response.Thread.ID, m.thread.title)
+	m.setThreadParent(response.Thread.ParentThreadID)
 	m.noticeMoved(m.thread.title)
 	m.setState(threadState(response.Thread.Status))
 	m.live.items = nil
@@ -987,8 +1002,8 @@ func (m *model) replayHeld(held []notificationMsg) tea.Cmd {
 	return tea.Sequence(cmds...)
 }
 
-func (m *model) applyNewThread(value any) tea.Cmd {
-	response, ok := value.(*rpc.ThreadStartResponse)
+func (m *model) applyNewThread(msg resultMsg) tea.Cmd {
+	response, ok := msg.value.(*rpc.ThreadStartResponse)
 	if !ok {
 		return m.unexpectedResult("new thread")
 	}
@@ -1001,15 +1016,85 @@ func (m *model) applyNewThread(value any) tea.Cmd {
 	m.thread.effort = response.ReasoningEffort
 	m.thread.modelName = response.Model
 	m.thread.title = threadTitle(response.Thread)
+	m.rememberThreadTitle(response.Thread.ID, m.thread.title)
+	m.setThreadParent(response.Thread.ParentThreadID)
 	m.noticeMoved(m.thread.title)
-	m.adoptSandbox(m.conn.opts.Sandbox, response.Sandbox.Type, response.EffectiveSandbox, response.SandboxFallback)
+	requested := cmp.Or(msg.sandbox, m.conn.opts.Sandbox, "workspace-write")
+	m.adoptSandbox(requested, response.Sandbox.Type, response.EffectiveSandbox, response.SandboxFallback)
 	m.live.items = nil
 	m.live.byID = nil
 	m.setState(stateIdle)
 	m.out.loads++
 	m.commit(threadKey(m.thread.id, m.out.loads), []string{"started " + m.thread.title})
 	m.restoreWorkspaceDraft()
+	return m.loadParentMeta(m.thread.parentID)
+}
+
+func (m *model) applyRecipeRun(msg resultMsg) tea.Cmd {
+	result, ok := msg.value.(*rpc.RecipeRunResult)
+	if !ok {
+		return m.unexpectedResult("run")
+	}
+	target := sanitizeText(cmp.Or(result.Target, msg.text))
+	status := sanitizeText(cmp.Or(result.Status, rpc.RecipeRunStatusStarted))
+	if result.RunID != "" {
+		m.noticef("run %s %s (%s)", target, status, sanitizeText(result.RunID))
+		return nil
+	}
+	m.noticef("run %s %s", target, status)
 	return nil
+}
+
+func (m *model) rememberThreadTitle(id, title string) {
+	if id == "" || title == "" {
+		return
+	}
+	if m.thread.titles == nil {
+		m.thread.titles = make(map[string]string)
+	}
+	m.thread.titles[id] = title
+	if id == m.thread.parentID {
+		m.thread.parentTitle = title
+	}
+}
+
+func (m *model) setThreadParent(parentID string) {
+	id := sanitizeText(strings.TrimSpace(parentID))
+	m.thread.parentID = id
+	if id == "" {
+		m.thread.parentTitle = ""
+		return
+	}
+	m.thread.parentTitle = cmp.Or(m.thread.titles[id], id)
+}
+
+func (m *model) loadParentMeta(parentID string) tea.Cmd {
+	if parentID == "" || m.conn.client == nil {
+		return nil
+	}
+	if title := m.thread.titles[parentID]; title != "" && title != parentID {
+		return nil
+	}
+	params := rpc.ThreadReadParams{ThreadID: parentID}
+	return m.call("parentMeta", "thread/read", params, new(rpc.ThreadReadResponse), parentID)
+}
+
+func (m *model) applyParentMeta(msg resultMsg) {
+	if msg.err != nil {
+		return
+	}
+	result, ok := msg.value.(*rpc.ThreadReadResponse)
+	if !ok || result.Thread.ID == "" {
+		return
+	}
+	m.rememberThreadTitle(result.Thread.ID, threadTitle(result.Thread))
+}
+
+func (m *model) backToParent() tea.Cmd {
+	if m.thread.parentID == "" {
+		return nil
+	}
+	return m.resumeCommand(m.thread.parentID)
 }
 
 func threadKey(threadID string, load int) string {

@@ -45,6 +45,7 @@ var appliers = map[string]func(*projection, jsontext.Value) error{
 	"warning":                     (*projection).applyWarning,
 	"dalgona/tool/judged":         (*projection).applyToolReview,
 	"dalgona/turn/judged":         (*projection).applyTurnReview,
+	rpc.MethodTopologyUpdated:     (*projection).applyTopology,
 }
 
 type (
@@ -88,6 +89,7 @@ type projection struct {
 	partial      string
 	notes        []AdvisorNote
 	children     []childNote
+	topology     *rpc.TopologyReadResult
 	sandbox      string
 	warning      string
 	resolved     []resolvedNote

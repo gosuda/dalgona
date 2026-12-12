@@ -31,26 +31,28 @@ func LoadSkills(home, cwd string) ([]Skill, error) {
 	return out, nil
 }
 
-func skillRoots(home, cwd string) []string {
-	var roots []string
+func skillRoots(home, cwd string) []scopedDir {
+	var roots []scopedDir
 	if home != "" {
-		roots = append(roots, filepath.Join(home, "skills"))
+		roots = append(roots, scopedDir{dir: filepath.Join(home, "skills")})
 	}
 	if cwd != "" {
+		resolvedCWD := resolveClean(cwd)
+		wsRoot := resolveClean(repositoryRoot(resolvedCWD))
 		roots = append(roots,
-			filepath.Join(cwd, ".dal", "skills"),
-			filepath.Join(cwd, ".dalgona", "skills"),
-			filepath.Join(cwd, ".agents", "skills"),
+			scopedDir{base: wsRoot, dir: filepath.Join(resolvedCWD, ".dal", "skills")},
+			scopedDir{base: wsRoot, dir: filepath.Join(resolvedCWD, ".dalgona", "skills")},
+			scopedDir{base: wsRoot, dir: filepath.Join(resolvedCWD, ".agents", "skills")},
 		)
 	}
 	return roots
 }
 
-func scanSkillRoot(root string, seen map[string]struct{}, limit int) ([]Skill, error) {
+func scanSkillRoot(root scopedDir, seen map[string]struct{}, limit int) ([]Skill, error) {
 	if limit <= 0 {
 		return nil, nil
 	}
-	entries, err := skillDirEntries(root)
+	dir, entries, err := skillDirEntries(root)
 	if err != nil || len(entries) == 0 {
 		return nil, err
 	}
@@ -59,7 +61,7 @@ func scanSkillRoot(root string, seen map[string]struct{}, limit int) ([]Skill, e
 		if len(out) >= limit {
 			break
 		}
-		skill, ok, err := readSkillEntry(root, entry)
+		skill, ok, err := readSkillEntry(root.base, dir, entry)
 		if err != nil {
 			return nil, err
 		}
@@ -75,26 +77,39 @@ func scanSkillRoot(root string, seen map[string]struct{}, limit int) ([]Skill, e
 	return out, nil
 }
 
-func skillDirEntries(root string) ([]os.DirEntry, error) {
-	info, err := os.Stat(root)
+func skillDirEntries(root scopedDir) (string, []os.DirEntry, error) {
+	dir := root.dir
+	if root.base != "" {
+		resolved, ok := containedSkillDir(root.base, dir)
+		if !ok {
+			return "", nil, nil
+		}
+		dir = resolved
+	}
+	info, err := os.Stat(dir)
 	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.IsDir()) {
-		return nil, nil
+		return "", nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("skills: stat %s: %w", root, err)
+		return "", nil, fmt.Errorf("skills: stat %s: %w", dir, err)
 	}
-	entries, err := os.ReadDir(root)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("skills: read %s: %w", root, err)
+		return "", nil, fmt.Errorf("skills: read %s: %w", dir, err)
 	}
-	return entries, nil
+	return dir, entries, nil
 }
 
-func readSkillEntry(root string, entry os.DirEntry) (Skill, bool, error) {
-	if !skillEntryIsDir(root, entry) {
+func containedSkillDir(base, dir string) (string, bool) {
+	resolved, info, ok := statWorkspaceEntry(base, dir)
+	return resolved, ok && info.IsDir()
+}
+
+func readSkillEntry(base, root string, entry os.DirEntry) (Skill, bool, error) {
+	skillPath, ok := resolveSkillFile(base, root, entry)
+	if !ok {
 		return Skill{}, false, nil
 	}
-	skillPath := filepath.Join(root, entry.Name(), "SKILL.md")
 	raw, ok := readCapped(skillPath, maxSkillBytes)
 	if !ok {
 		return Skill{}, false, nil
@@ -104,6 +119,20 @@ func readSkillEntry(root string, entry os.DirEntry) (Skill, bool, error) {
 		return Skill{}, false, err
 	}
 	return Skill{Name: cmp.Or(name, entry.Name()), Description: desc, Path: skillPath}, true, nil
+}
+
+func resolveSkillFile(base, root string, entry os.DirEntry) (string, bool) {
+	if base != "" {
+		resolvedDir, info, ok := statWorkspaceEntry(base, filepath.Join(root, entry.Name()))
+		if !ok || !info.IsDir() {
+			return "", false
+		}
+		return regularWorkspaceFile(base, filepath.Join(resolvedDir, "SKILL.md"))
+	}
+	if !skillEntryIsDir(root, entry) {
+		return "", false
+	}
+	return filepath.Join(root, entry.Name(), "SKILL.md"), true
 }
 
 func skillEntryIsDir(root string, entry os.DirEntry) bool {

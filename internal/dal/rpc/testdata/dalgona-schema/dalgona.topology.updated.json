@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/topology/updated",
+  "type": "object",
+  "required": [
+    "threadId",
+    "activeCount",
+    "doneCount",
+    "failedCount",
+    "d2Source",
+    "nodes",
+    "edges"
+  ],
+  "properties": {
+    "threadId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "recipe": {
+      "type": "string"
+    },
+    "activeCount": {
+      "type": "integer"
+    },
+    "doneCount": {
+      "type": "integer"
+    },
+    "failedCount": {
+      "type": "integer"
+    },
+    "d2Source": {
+      "type": "string"
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "needs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "writes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "summary": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "from",
+          "to",
+          "kind"
+        ],
+        "properties": {
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

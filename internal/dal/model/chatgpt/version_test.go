@@ -17,13 +17,17 @@ func TestRegistryRedirectDoesNotLeaveDiscoveryEndpoint(t *testing.T) {
 		b.status, b.location = http.StatusFound, "https://evil.invalid/registry"
 	})
 	s := newSite(t, registry, models)
+	dir := t.TempDir()
 	account := "acct-A"
-	_, err := New(s.config(t.TempDir(), &account)).Models(t.Context())
-	if err == nil || !strings.Contains(err.Error(), "registry answered status 302") {
-		t.Fatalf("Models error = %v, want the original registry redirect refusal", err)
+	expectIDs(t, New(s.config(dir, &account)), "redirect fallback", liveIDs())
+	if registry.view().hits != 1 || s.blocked.Load() != 0 {
+		t.Fatal("discovery followed the redirect")
 	}
-	if registry.view().hits != 1 || models.view().hits != 0 || s.blocked.Load() != 0 {
-		t.Fatal("discovery followed the redirect or requested models without a released version")
+	if query := models.view().query; query != pinnedVersion {
+		t.Fatalf("model query = %q, want pinned %q", query, pinnedVersion)
+	}
+	if _, err := os.Stat(filepath.Join(dir, versionFile)); !os.IsNotExist(err) {
+		t.Fatalf("version cache should not be written on redirect, stat err = %v", err)
 	}
 }
 
@@ -154,15 +158,12 @@ func checkRejectedVersion(t *testing.T, status int, body string) {
 	s := newSite(t, registry, models)
 	dir := t.TempDir()
 	account := "acct-A"
-	_, err := New(s.config(dir, &account)).Models(t.Context())
-	if err == nil || !strings.HasPrefix(err.Error(), "chatgpt: client version is unavailable: ") {
-		t.Fatalf("err = %v, want the unavailable-version error", err)
+	expectIDs(t, New(s.config(dir, &account)), "rejected version fallback", liveIDs())
+	if query := models.view().query; query != pinnedVersion {
+		t.Fatalf("model query = %q, want pinned %q", query, pinnedVersion)
 	}
-	if hits := models.view().hits; hits != 0 {
-		t.Fatalf("model list was requested %d times without a released version", hits)
-	}
-	if entries, readErr := os.ReadDir(dir); readErr != nil || len(entries) != 0 {
-		t.Fatalf("cache directory = %v, %v, want it untouched", entries, readErr)
+	if _, err := os.Stat(filepath.Join(dir, versionFile)); !os.IsNotExist(err) {
+		t.Fatalf("version cache file should not be written for rejected version, stat err = %v", err)
 	}
 }
 
@@ -273,10 +274,57 @@ func TestClientVersionCapsRegistryBody(t *testing.T) {
 	t.Run("one byte over", func(t *testing.T) {
 		registry, models := &backend{status: http.StatusOK, body: body(lookupLimit + 1)}, okModels()
 		s := newSite(t, registry, models)
+		dir := t.TempDir()
 		account := "acct-A"
-		_, err := New(s.config(t.TempDir(), &account)).Models(t.Context())
-		if err == nil || !strings.HasPrefix(err.Error(), "chatgpt: client version is unavailable: ") || models.view().hits != 0 {
-			t.Fatalf("err = %v, want the unavailable-version error before any model request", err)
+		expectIDs(t, New(s.config(dir, &account)), "oversized fallback", liveIDs())
+		if query := models.view().query; query != pinnedVersion {
+			t.Fatalf("model query = %q, want pinned %q", query, pinnedVersion)
+		}
+		if _, err := os.Stat(filepath.Join(dir, versionFile)); !os.IsNotExist(err) {
+			t.Fatalf("version cache file should not be written on oversized registry body, stat err = %v", err)
+		}
+	})
+}
+
+func TestColdCacheFallsBackToPinnedVersionAndStaticModels(t *testing.T) {
+	t.Run("registry outage uses pinned 0.172.0 for live models", func(t *testing.T) {
+		registry := &backend{status: http.StatusServiceUnavailable}
+		models := okModels()
+		s := newSite(t, registry, models)
+		dir := t.TempDir()
+		account := "acct-A"
+		expectIDs(t, New(s.config(dir, &account)), "cold cache registry outage", liveIDs())
+		if query := models.view().query; query != "0.172.0" {
+			t.Fatalf("model query = %q, want pinned 0.172.0", query)
+		}
+		if _, err := os.Stat(filepath.Join(dir, versionFile)); !os.IsNotExist(err) {
+			t.Fatalf("version cache file should not be written on fallback, stat err = %v", err)
+		}
+	})
+	t.Run("double outage degrades to staticModels with updated windows", func(t *testing.T) {
+		registry := &backend{status: http.StatusServiceUnavailable}
+		models := &backend{status: http.StatusServiceUnavailable}
+		s := newSite(t, registry, models)
+		dir := t.TempDir()
+		account := "acct-A"
+		got, err := New(s.config(dir, &account)).Models(t.Context())
+		if err != nil {
+			t.Fatalf("Models error = %v, want static fallback", err)
+		}
+		byID := make(map[string]int, len(got))
+		for _, item := range got {
+			byID[item.ID] = item.Context
+		}
+		wantWindows := map[string]int{
+			"gpt-6.1-sol":   500000,
+			"gpt-5.6-sol":   1000000,
+			"gpt-5.6-terra": 1000000,
+			"gpt-5.6-luna":  1000000,
+		}
+		for id, want := range wantWindows {
+			if byID[id] != want {
+				t.Errorf("%s context = %d, want %d", id, byID[id], want)
+			}
 		}
 	})
 }

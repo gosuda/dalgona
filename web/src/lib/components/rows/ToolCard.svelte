@@ -70,7 +70,7 @@ function argumentsText(value: JsonValue): string {
 <style>
 	.tool-item {
 		min-width: 0;
-		border: 1px solid var(--line);
+		border: var(--border-width) solid var(--line);
 		border-radius: var(--radius-tag);
 		background: var(--surface);
 		padding: var(--space-4);

@@ -150,6 +150,7 @@ func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
 	m.input.composer.SetWidth(m.screen.width)
 	m.fitReview()
 	m.review.markItermDirty()
+	m.refreshAgentsPanel()
 	if p := m.settings; p != nil && p.saveErr != "" && !p.saveErrPrinted {
 		p.saveErrPrinted = m.commitOverflow(p.saveErr, p.saveErr, true)
 	}
@@ -364,6 +365,11 @@ func (m *model) promptShortcutKey(key string) (tea.Cmd, bool) {
 		return m.openExternalEditor(), true
 	case "shift+tab":
 		return m.cyclePromptMode(), true
+	case "alt+b":
+		if m.thread.parentID == "" {
+			return nil, false
+		}
+		return m.backToParent(), true
 	default:
 		return nil, false
 	}
@@ -615,6 +621,9 @@ func (m *model) pasteField(text string) bool {
 	case inputTarget, inputAnswer, inputAPIKey, inputInfo:
 		m.typeIntoField(text)
 	case inputPrompt, inputShell:
+		if m.pasteWritableRoots(text) {
+			return true
+		}
 		return m.refuseComposerText(text)
 	}
 	return true

@@ -1946,3 +1946,131 @@ describe("exact message text", () => {
 		expect(onOpenPanel).toHaveBeenCalledExactlyOnceWith("sandbox");
 	});
 });
+
+describe("/run inline slash space-argument parsing and busy refusal", () => {
+	afterEach(cleanup);
+
+	test.each([
+		{ draft: "/run boost", target: "boost", prompt: undefined },
+		{
+			draft: "/run teamwork fix the flaky test",
+			target: "teamwork",
+			prompt: "fix the flaky test",
+		},
+		{ draft: "/run swarm", target: "swarm", prompt: undefined },
+		{
+			draft: "/run recipes/audit.star check all invariants",
+			target: "recipes/audit.star",
+			prompt: "check all invariants",
+		},
+	])(
+		"submits $draft with parsed target and prompt when idle",
+		async ({ draft, target, prompt }) => {
+			const props = baseProps();
+			const onOpenPanel = vi.fn();
+			const onRunRecipe = vi.fn();
+			render(Composer, {
+				props: { ...props, onOpenPanel, onRunRecipe },
+			});
+			const input = screen.getByRole("textbox", {
+				name: "Message",
+			}) as HTMLTextAreaElement;
+			await fireEvent.input(input, { target: { value: draft } });
+			await fireEvent.keyDown(input, { key: "Enter" });
+
+			expect(onRunRecipe).toHaveBeenCalledExactlyOnceWith(target, prompt);
+			expect(props.onSend).not.toHaveBeenCalled();
+			expect(props.onSteer).not.toHaveBeenCalled();
+			expect(onOpenPanel).not.toHaveBeenCalled();
+			expect(input.value).toBe("");
+			expect(document.getElementById("composer-error")?.textContent).toBe("");
+		},
+	);
+
+	test("shows usage error for /run without a target", async () => {
+		const props = baseProps();
+		const onRunRecipe = vi.fn();
+		render(Composer, { props: { ...props, onRunRecipe } });
+		const input = screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+		await fireEvent.input(input, { target: { value: "/run   " } });
+		await fireEvent.keyDown(input, { key: "Enter" });
+
+		expect(onRunRecipe).not.toHaveBeenCalled();
+		expect(props.onSend).not.toHaveBeenCalled();
+		expect(document.getElementById("composer-error")?.textContent).toContain(
+			"/run <boost|teamwork|swarm|path.star> [prompt]",
+		);
+		expect(input.value).toBe("/run   ");
+	});
+
+	test("refuses /run when the thread is busy and preserves the draft", async () => {
+		const props = baseProps();
+		const onRunRecipe = vi.fn();
+		render(Composer, { props: { ...props, running: true, onRunRecipe } });
+		const input = screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+		await fireEvent.input(input, {
+			target: { value: "/run boost tighten checks" },
+		});
+		await fireEvent.keyDown(input, { key: "Enter" });
+
+		expect(onRunRecipe).not.toHaveBeenCalled();
+		expect(props.onSteer).not.toHaveBeenCalled();
+		expect(props.onSend).not.toHaveBeenCalled();
+		expect(document.getElementById("composer-error")?.textContent).toContain(
+			"Cannot run a recipe while a turn is running",
+		);
+		expect(input.value).toBe("/run boost tighten checks");
+	});
+
+	test("rejects unknown recipe targets before clearing draft and skips onRunRecipe", async () => {
+		const props = baseProps();
+		const onRunRecipe = vi.fn();
+		render(Composer, { props: { ...props, onRunRecipe } });
+		const input = screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+		await fireEvent.input(input, {
+			target: { value: "/run unknown-recipe audit" },
+		});
+		await fireEvent.keyDown(input, { key: "Enter" });
+
+		expect(onRunRecipe).not.toHaveBeenCalled();
+		expect(props.onSend).not.toHaveBeenCalled();
+		expect(document.getElementById("composer-error")?.textContent).toBe(
+			'Unknown recipe "unknown-recipe". Usage: /run <boost|teamwork|swarm|path.star> [prompt]',
+		);
+		expect(input.value).toBe("/run unknown-recipe audit");
+	});
+
+	test("rejects bare .star target and accepts valid .star path with prompt", async () => {
+		const props = baseProps();
+		const onRunRecipe = vi.fn();
+		render(Composer, { props: { ...props, onRunRecipe } });
+		const input = screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+
+		await fireEvent.input(input, { target: { value: "/run .star" } });
+		await fireEvent.keyDown(input, { key: "Enter" });
+		expect(onRunRecipe).not.toHaveBeenCalled();
+		expect(document.getElementById("composer-error")?.textContent).toBe(
+			'Unknown recipe ".star". Usage: /run <boost|teamwork|swarm|path.star> [prompt]',
+		);
+		expect(input.value).toBe("/run .star");
+
+		await fireEvent.input(input, {
+			target: { value: "/run workflows/check.star audit" },
+		});
+		await fireEvent.keyDown(input, { key: "Enter" });
+		expect(onRunRecipe).toHaveBeenCalledExactlyOnceWith(
+			"workflows/check.star",
+			"audit",
+		);
+		expect(input.value).toBe("");
+		expect(document.getElementById("composer-error")?.textContent).toBe("");
+	});
+});

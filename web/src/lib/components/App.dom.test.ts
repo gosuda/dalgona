@@ -1913,3 +1913,221 @@ describe("collapsible sidebar, mobile drawer, and subagent attention bubbling", 
 		session.stop();
 	});
 });
+
+describe("settings trigger and shortcut", () => {
+	afterEach(() => {
+		cleanup();
+		document.body.replaceChildren();
+	});
+
+	test("header Settings button opens settings and Escape restores focus", async () => {
+		const { session } = connectedSession();
+		render(App, { props: { session } });
+		const button = screen.getByRole("button", { name: "Settings" });
+		button.focus();
+		await fireEvent.click(button);
+		await tick();
+		expect(session.panel).toBe("settings");
+		const dialog = document.querySelector<HTMLElement>("dialog[open]");
+		expect(dialog?.textContent).toContain("/settings");
+		await fireEvent.keyDown(dialog as HTMLElement, { key: "Escape" });
+		await tick();
+		expect(session.panel).toBeNull();
+		expect(document.activeElement).toBe(button);
+		session.stop();
+	});
+
+	test("Cmd/Ctrl+, opens and toggles the settings panel", async () => {
+		const { session } = connectedSession();
+		render(App, { props: { session } });
+
+		await fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+		await tick();
+		expect(session.panel).toBe("settings");
+
+		await fireEvent.keyDown(window, { key: ",", ctrlKey: true });
+		await tick();
+		expect(session.panel).toBeNull();
+
+		await fireEvent.keyDown(window, { key: ",", metaKey: true });
+		await tick();
+		expect(session.panel).toBe("settings");
+		session.stop();
+	});
+});
+
+describe("/run recipe wiring, fixed-slot dock capsule, and child back-bar", () => {
+	afterEach(() => {
+		cleanup();
+		document.body.replaceChildren();
+	});
+
+	test("submits /run arguments to session.runRecipe when idle and refuses when busy", async () => {
+		const { session, handlers } = connectedSession();
+		session.threads = [threadSummary("idle", [])];
+		session.activeThreadId = "thread-1";
+		session.transcript = { ...session.transcript, threadId: "thread-1" };
+		const runRecipe = vi
+			.spyOn(session, "runRecipe")
+			.mockResolvedValue(undefined);
+
+		render(App, { props: { session } });
+		const input = screen.getByRole("textbox", {
+			name: "Message",
+		}) as HTMLTextAreaElement;
+		await fireEvent.input(input, {
+			target: { value: "/run teamwork audit auth" },
+		});
+		await fireEvent.keyDown(input, { key: "Enter" });
+		expect(runRecipe).toHaveBeenCalledExactlyOnceWith("teamwork", "audit auth");
+
+		handlers.onNotification(
+			parsed("turn/started", {
+				threadId: "thread-1",
+				turn: { id: "turn-9", status: "inProgress", items: [] },
+			}),
+		);
+		await tick();
+		expect(session.running).toBe(true);
+		await fireEvent.input(input, {
+			target: { value: "/run boost fix tests" },
+		});
+		await fireEvent.keyDown(input, { key: "Enter" });
+		expect(runRecipe).toHaveBeenCalledTimes(1);
+		expect(document.getElementById("composer-error")?.textContent).toContain(
+			"Cannot run a recipe while a turn is running",
+		);
+		session.stop();
+	});
+
+	test("catches rejected dalgona/recipe/run RPC without unhandled rejection and surfaces error notice", async () => {
+		const unhandled: unknown[] = [];
+		const onUnhandled = (reason: unknown) => {
+			unhandled.push(reason);
+		};
+		process.on("unhandledRejection", onUnhandled);
+		try {
+			const { session } = sessionWithHandler(() => ({
+				open: () => Promise.resolve(),
+				call: (method) => {
+					if (method === "dalgona/recipe/run") {
+						return Promise.reject(new Error("recipe file missing"));
+					}
+					return new Promise(() => {});
+				},
+				notify: () => {},
+				respond: () => {},
+				close: () => {},
+			}));
+			session.connection = "connected";
+			session.threads = [threadSummary("idle", [])];
+			session.activeThreadId = "thread-1";
+			session.transcript = { ...session.transcript, threadId: "thread-1" };
+
+			render(App, { props: { session } });
+			const input = screen.getByRole("textbox", {
+				name: "Message",
+			}) as HTMLTextAreaElement;
+			await fireEvent.input(input, {
+				target: { value: "/run workflows/check.star audit" },
+			});
+			await fireEvent.keyDown(input, { key: "Enter" });
+
+			await vi.waitFor(() => {
+				expect(
+					session.notices.some(
+						(entry) =>
+							entry.tone === "error" &&
+							entry.text.includes("workflows/check.star") &&
+							entry.text.includes("recipe file missing"),
+					),
+				).toBe(true);
+			});
+			expect(
+				screen.getByText(/workflows\/check\.star.*recipe file missing/),
+			).toBeTruthy();
+			expect(unhandled).toEqual([]);
+			session.stop();
+		} finally {
+			process.off("unhandledRejection", onUnhandled);
+		}
+	});
+
+	test("renders parent-resolved Back to <parent> bar only on child threads and navigates back", async () => {
+		const { session } = sessionWithHandler();
+		session.connection = "connected";
+		session.threads = [
+			{
+				...threadSummary("idle", []),
+				id: "parent-1",
+				title: "Auth refactor",
+				preview: "Auth refactor",
+			},
+			{
+				...threadSummary("active", []),
+				id: "child-1",
+				title: "Worker lane",
+				preview: "Worker lane",
+			},
+		];
+		session.knownChildren = { "parent-1": ["child-1"] };
+		session.activeThreadId = "parent-1";
+		const select = vi
+			.spyOn(session, "selectThread")
+			.mockResolvedValue(undefined);
+
+		render(App, { props: { session } });
+		expect(
+			screen.queryByRole("navigation", { name: "Parent thread" }),
+		).toBeNull();
+
+		session.activeThreadId = "child-1";
+		await tick();
+		const nav = screen.getByRole("navigation", { name: "Parent thread" });
+		const backBtn = within(nav).getByRole("button", {
+			name: "Back to Auth refactor",
+		});
+		await fireEvent.click(backBtn);
+		expect(select).toHaveBeenCalledExactlyOnceWith("parent-1");
+		session.stop();
+	});
+
+	test("keeps fixed-slot Agents capsule mounted in the dock across 0 and active subagents", async () => {
+		const { session } = sessionWithHandler();
+		session.connection = "connected";
+		session.threads = [
+			{
+				...threadSummary("idle", []),
+				id: "thread-1",
+				title: "Root",
+				preview: "Root",
+			},
+			{
+				...threadSummary("active", []),
+				id: "child-1",
+				title: "Worker",
+				preview: "Worker",
+			},
+		];
+		session.activeThreadId = "thread-1";
+		const openPanel = vi.spyOn(session, "openPanel");
+
+		render(App, { props: { session } });
+		await tick();
+		const capsule = screen.getByRole("button", {
+			name: /Agents.*0 waiting.*0 working/,
+		});
+		expect(capsule).toBeTruthy();
+
+		session.transcript = {
+			...session.transcript,
+			childThreadIds: ["child-1"],
+		};
+		await tick();
+		expect(capsule.textContent).toContain("1 working");
+
+		await fireEvent.click(capsule);
+		expect(openPanel).toHaveBeenCalledWith("agents");
+		session.stop();
+	});
+});

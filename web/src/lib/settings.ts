@@ -8,26 +8,109 @@ import type {
 } from "./types";
 import type { SettingValue } from "./validation";
 
-interface ChoiceOption {
+export interface ChoiceOption {
 	readonly value: string;
 	readonly label: string;
 }
 
+export type SettingGroupId =
+	| "execution"
+	| "appearance"
+	| "features"
+	| "notifications";
+
+export type SettingKey = keyof SettingsDraft;
+
+export type EnumSettingKey =
+	| "approval"
+	| "sandbox.mode"
+	| "sandbox.network"
+	| "sandbox.on_unavailable"
+	| "tool_mode"
+	| "edit_style"
+	| "shell_env"
+	| "verbosity"
+	| "theme"
+	| "icons";
+
+export type BooleanSettingKey =
+	| "editReview"
+	| "memory.enabled"
+	| "lsp.enabled"
+	| "notifications";
+
 export interface SettingsDraft {
 	readonly approval: string;
-	readonly sandboxMode: string;
-	readonly sandboxWritableRoots: readonly string[];
-	readonly sandboxNetwork: string;
-	readonly sandboxOnUnavailable: string;
+	readonly "sandbox.mode": string;
+	readonly "sandbox.writable_roots": string;
+	readonly "sandbox.network": string;
+	readonly "sandbox.on_unavailable": string;
+	readonly tool_mode: string;
+	readonly edit_style: string;
+	readonly shell_env: string;
+	readonly usage_reserve_pct: string;
 	readonly verbosity: string;
 	readonly theme: string;
+	readonly icons: string;
 	readonly statusHide: readonly string[];
 	readonly editReview: boolean;
+	readonly "memory.enabled": boolean;
+	readonly "lsp.enabled": boolean;
+	readonly notifications: boolean;
 }
 
 export interface SettingEdit {
 	readonly keyPath: string;
 	readonly value: JsonValue;
+}
+
+export type SettingSpec =
+	| {
+			readonly key: EnumSettingKey;
+			readonly kind: "enum";
+			readonly group: SettingGroupId;
+			readonly title: string;
+			readonly description: string;
+			readonly emptyLabel: string;
+			readonly options: readonly ChoiceOption[];
+			readonly validValues: readonly string[];
+	  }
+	| {
+			readonly key: "sandbox.writable_roots";
+			readonly kind: "paths";
+			readonly group: SettingGroupId;
+			readonly title: string;
+			readonly description: string;
+	  }
+	| {
+			readonly key: "usage_reserve_pct";
+			readonly kind: "integer";
+			readonly group: SettingGroupId;
+			readonly title: string;
+			readonly description: string;
+			readonly min: number;
+			readonly max: number;
+	  }
+	| {
+			readonly key: "statusHide";
+			readonly kind: "multi";
+			readonly group: SettingGroupId;
+			readonly title: string;
+			readonly description: string;
+			readonly options: readonly ChoiceOption[];
+	  }
+	| {
+			readonly key: BooleanSettingKey;
+			readonly kind: "boolean";
+			readonly group: SettingGroupId;
+			readonly title: string;
+			readonly description: string;
+	  };
+
+export interface SettingGroup {
+	readonly id: SettingGroupId;
+	readonly title: string;
+	readonly specs: readonly SettingSpec[];
 }
 
 export const SANDBOX_MODES: readonly SandboxMode[] = [
@@ -81,21 +164,27 @@ export const sandboxOnUnavailableOptions: readonly {
 	{ value: "fail", label: "Fail" },
 ];
 
-const SANDBOX_SETTING_KEYS: readonly string[] = [
-	"sandbox.mode",
-	"sandbox.writable_roots",
-	"sandbox.network",
-	"sandbox.on_unavailable",
-];
-
-export function hasSandboxSettings(values: readonly SettingValue[]): boolean {
-	return values.some((entry) => SANDBOX_SETTING_KEYS.includes(entry.key));
-}
-
 export const approvalOptions: readonly ChoiceOption[] = [
-	{ value: "ask", label: "Ask" },
 	{ value: "auto", label: "Auto" },
 	{ value: "yolo", label: "Yolo" },
+	{ value: "ask", label: "Ask" },
+];
+
+export const toolModeOptions: readonly ChoiceOption[] = [
+	{ value: "normal", label: "Normal" },
+	{ value: "eval-first", label: "Eval first" },
+	{ value: "eval-only", label: "Eval only" },
+];
+
+export const editStyleOptions: readonly ChoiceOption[] = [
+	{ value: "anchor", label: "Anchor" },
+	{ value: "magic", label: "Magic" },
+	{ value: "hashline", label: "Hashline" },
+];
+
+export const shellEnvOptions: readonly ChoiceOption[] = [
+	{ value: "snapshot", label: "Snapshot" },
+	{ value: "inherit", label: "Inherit" },
 ];
 
 export const verbosityOptions: readonly ChoiceOption[] = [
@@ -113,59 +202,231 @@ export const themeOptions: readonly ChoiceOption[] = [
 	{ value: "soft-night", label: "Soft night" },
 ];
 
+export const iconsOptions: readonly ChoiceOption[] = [
+	{ value: "auto", label: "Auto" },
+	{ value: "unicode", label: "Unicode" },
+	{ value: "nerd", label: "Nerd" },
+];
+
 export const hideableItemOptions: readonly ChoiceOption[] = [
 	{ value: "effort", label: "Effort" },
 	{ value: "approval", label: "Approval" },
 	{ value: "sandbox", label: "Sandbox" },
 	{ value: "folder", label: "Folder" },
 	{ value: "queue", label: "Queue" },
+	{ value: "cost", label: "Cost" },
 	{ value: "context", label: "Context" },
 	{ value: "mark", label: "Product mark" },
 ];
 
-const enumChoices: readonly {
-	readonly key: "approval" | "verbosity" | "theme";
-	readonly label: string;
-	readonly values: readonly string[];
-}[] = [
+export const settingSpecs: readonly SettingSpec[] = [
 	{
 		key: "approval",
-		label: "policy for approvals",
-		values: approvalOptions.map((option) => option.value),
+		kind: "enum",
+		group: "execution",
+		title: "Approval",
+		description: "Policy for approving tool and command execution.",
+		emptyLabel: "policy for approvals",
+		options: approvalOptions,
+		validValues: approvalOptions.map((option) => option.value),
+	},
+	{
+		key: "sandbox.mode",
+		kind: "enum",
+		group: "execution",
+		title: "Sandbox mode",
+		description: "Filesystem and process isolation for tool runs.",
+		emptyLabel: "sandbox mode",
+		options: sandboxModeOptions,
+		validValues: sandboxModeOptions.map((option) => option.value),
+	},
+	{
+		key: "sandbox.writable_roots",
+		kind: "paths",
+		group: "execution",
+		title: "Sandbox writable roots",
+		description: "One path per line.",
+	},
+	{
+		key: "sandbox.network",
+		kind: "enum",
+		group: "execution",
+		title: "Sandbox network",
+		description: "Network access for sandboxed commands.",
+		emptyLabel: "sandbox network policy",
+		options: sandboxNetworkOptions,
+		validValues: sandboxNetworkOptions.map((option) => option.value),
+	},
+	{
+		key: "sandbox.on_unavailable",
+		kind: "enum",
+		group: "execution",
+		title: "When sandbox is unavailable",
+		description: "How to handle commands when isolation is unavailable.",
+		emptyLabel: "sandbox fallback policy",
+		options: sandboxOnUnavailableOptions,
+		validValues: sandboxOnUnavailableOptions.map((option) => option.value),
+	},
+	{
+		key: "tool_mode",
+		kind: "enum",
+		group: "execution",
+		title: "Tool mode",
+		description: "Default execution strategy for agent tool calls.",
+		emptyLabel: "tool mode",
+		options: toolModeOptions,
+		validValues: toolModeOptions.map((option) => option.value),
+	},
+	{
+		key: "edit_style",
+		kind: "enum",
+		group: "execution",
+		title: "Edit style",
+		description: "Patch format used when modifying files.",
+		emptyLabel: "edit style",
+		options: editStyleOptions,
+		validValues: editStyleOptions.map((option) => option.value),
+	},
+	{
+		key: "shell_env",
+		kind: "enum",
+		group: "execution",
+		title: "Shell environment",
+		description: "How shell commands inherit environment variables.",
+		emptyLabel: "shell environment mode",
+		options: shellEnvOptions,
+		validValues: shellEnvOptions.map((option) => option.value),
+	},
+	{
+		key: "usage_reserve_pct",
+		kind: "integer",
+		group: "execution",
+		title: "Usage reserve",
+		description: "Quota percentage reserved before fallback (0 to 100).",
+		min: 0,
+		max: 100,
 	},
 	{
 		key: "verbosity",
-		label: "level of detail",
-		values: verbosityOptions.map((option) => option.value),
+		kind: "enum",
+		group: "appearance",
+		title: "Verbosity",
+		description: "Detail level for transcript tool output.",
+		emptyLabel: "level of detail",
+		options: verbosityOptions,
+		validValues: verbosityOptions.map((option) => option.value),
 	},
-	{ key: "theme", label: "theme", values: themeSettings },
+	{
+		key: "theme",
+		kind: "enum",
+		group: "appearance",
+		title: "Theme",
+		description: "Color palette for light and dark surfaces.",
+		emptyLabel: "theme",
+		options: themeOptions,
+		validValues: themeSettings,
+	},
+	{
+		key: "icons",
+		kind: "enum",
+		group: "appearance",
+		title: "Icons",
+		description: "Glyph set for status and indicator icons.",
+		emptyLabel: "icon style",
+		options: iconsOptions,
+		validValues: iconsOptions.map((option) => option.value),
+	},
+	{
+		key: "statusHide",
+		kind: "multi",
+		group: "appearance",
+		title: "Hidden status items",
+		description: "Choose status items to hide from the header bar.",
+		options: hideableItemOptions,
+	},
+	{
+		key: "editReview",
+		kind: "boolean",
+		group: "features",
+		title: "Review edits",
+		description: "Sends each edit's masked diff to the decider model.",
+	},
+	{
+		key: "memory.enabled",
+		kind: "boolean",
+		group: "features",
+		title: "Memory",
+		description: "Persist and recall learned workspace facts across threads.",
+	},
+	{
+		key: "lsp.enabled",
+		kind: "boolean",
+		group: "features",
+		title: "Language server",
+		description: "Enable language server diagnostics and symbol navigation.",
+	},
+	{
+		key: "notifications",
+		kind: "boolean",
+		group: "notifications",
+		title: "Notifications",
+		description: "Notify when a turn finishes or awaits approval.",
+	},
 ];
 
-const optionalEnumChoices: readonly {
-	readonly key: "sandboxMode" | "sandboxNetwork" | "sandboxOnUnavailable";
-	readonly label: string;
-	readonly values: readonly string[];
+const groupOrder: readonly {
+	readonly id: SettingGroupId;
+	readonly title: string;
 }[] = [
-	{
-		key: "sandboxMode",
-		label: "sandbox mode",
-		values: sandboxModeOptions.map((option) => option.value),
-	},
-	{
-		key: "sandboxNetwork",
-		label: "sandbox network policy",
-		values: sandboxNetworkOptions.map((option) => option.value),
-	},
-	{
-		key: "sandboxOnUnavailable",
-		label: "sandbox fallback policy",
-		values: sandboxOnUnavailableOptions.map((option) => option.value),
-	},
+	{ id: "execution", title: "Execution" },
+	{ id: "appearance", title: "Appearance" },
+	{ id: "features", title: "Features" },
+	{ id: "notifications", title: "Notifications" },
 ];
+
+const specByKey: ReadonlyMap<string, SettingSpec> = new Map(
+	settingSpecs.map((spec) => [spec.key, spec]),
+);
+
+export function visibleSettingGroups(
+	values: readonly SettingValue[],
+): readonly SettingGroup[] {
+	const grouped = new Map<SettingGroupId, SettingSpec[]>();
+	for (const entry of values) {
+		const spec = specByKey.get(entry.key);
+		if (spec === undefined) continue;
+		const bucket = grouped.get(spec.group);
+		if (bucket === undefined) {
+			grouped.set(spec.group, [spec]);
+		} else if (!bucket.includes(spec)) {
+			bucket.push(spec);
+		}
+	}
+	const result: SettingGroup[] = [];
+	for (const group of groupOrder) {
+		const specs = grouped.get(group.id);
+		if (specs !== undefined && specs.length > 0) {
+			result.push({ id: group.id, title: group.title, specs });
+		}
+	}
+	return result;
+}
 
 function textSetting(values: readonly SettingValue[], key: string): string {
 	const value = values.find((entry) => entry.key === key)?.value;
 	return typeof value === "string" ? value : "";
+}
+
+function integerSetting(values: readonly SettingValue[], key: string): string {
+	const value = values.find((entry) => entry.key === key)?.value;
+	if (typeof value === "number" && Number.isFinite(value)) {
+		return String(value);
+	}
+	return "";
+}
+
+function booleanSetting(values: readonly SettingValue[], key: string): boolean {
+	return values.find((entry) => entry.key === key)?.value === true;
 }
 
 function listSetting(
@@ -182,28 +443,55 @@ export function draftFromSettings(
 ): SettingsDraft {
 	return {
 		approval: textSetting(values, "approval"),
-		sandboxMode: textSetting(values, "sandbox.mode"),
-		sandboxWritableRoots: listSetting(values, "sandbox.writable_roots"),
-		sandboxNetwork: textSetting(values, "sandbox.network"),
-		sandboxOnUnavailable: textSetting(values, "sandbox.on_unavailable"),
+		"sandbox.mode": textSetting(values, "sandbox.mode"),
+		"sandbox.writable_roots": listSetting(
+			values,
+			"sandbox.writable_roots",
+		).join("\n"),
+		"sandbox.network": textSetting(values, "sandbox.network"),
+		"sandbox.on_unavailable": textSetting(values, "sandbox.on_unavailable"),
+		tool_mode: textSetting(values, "tool_mode"),
+		edit_style: textSetting(values, "edit_style"),
+		shell_env: textSetting(values, "shell_env"),
+		usage_reserve_pct: integerSetting(values, "usage_reserve_pct"),
 		verbosity: textSetting(values, "verbosity"),
 		theme: textSetting(values, "theme"),
+		icons: textSetting(values, "icons"),
 		statusHide: listSetting(values, "statusHide"),
-		editReview:
-			values.find((entry) => entry.key === "editReview")?.value === true,
+		editReview: booleanSetting(values, "editReview"),
+		"memory.enabled": booleanSetting(values, "memory.enabled"),
+		"lsp.enabled": booleanSetting(values, "lsp.enabled"),
+		notifications: booleanSetting(values, "notifications"),
 	};
 }
 
-export function draftProblem(draft: SettingsDraft): string | null {
-	for (const choice of enumChoices) {
-		if (!choice.values.includes(draft[choice.key])) {
-			return `Choose a ${choice.label}.`;
-		}
-	}
-	for (const choice of optionalEnumChoices) {
-		const value = draft[choice.key];
-		if (value !== "" && !choice.values.includes(value)) {
-			return `Choose a ${choice.label}.`;
+export function parseUsageReservePct(raw: string): number | null {
+	const trimmed = raw.trim();
+	if (!/^\d+$/.test(trimmed)) return null;
+	const parsed = Number.parseInt(trimmed, 10);
+	if (!Number.isInteger(parsed) || parsed < 0 || parsed > 100) return null;
+	return parsed;
+}
+
+export function draftProblem(
+	draft: SettingsDraft,
+	presentKeys?: ReadonlySet<string>,
+	saved?: SettingsDraft,
+): string | null {
+	for (const spec of settingSpecs) {
+		if (presentKeys !== undefined && !presentKeys.has(spec.key)) continue;
+		if (spec.kind === "enum") {
+			const unchangedConfigured =
+				saved !== undefined &&
+				draft[spec.key] === saved[spec.key] &&
+				draft[spec.key] !== "";
+			if (!unchangedConfigured && !spec.validValues.includes(draft[spec.key])) {
+				return `Choose a ${spec.emptyLabel}.`;
+			}
+		} else if (spec.kind === "integer") {
+			if (parseUsageReservePct(draft.usage_reserve_pct) === null) {
+				return "Enter a whole number from 0 to 100 for usage reserve.";
+			}
 		}
 	}
 	return null;
@@ -216,43 +504,47 @@ function sortedItems(items: readonly string[]): string {
 export function settingEdits(
 	saved: SettingsDraft,
 	draft: SettingsDraft,
+	presentKeys?: ReadonlySet<string>,
 ): readonly SettingEdit[] {
 	const edits: SettingEdit[] = [];
-	if (draft.approval !== saved.approval) {
-		edits.push({ keyPath: "approval", value: draft.approval });
-	}
-	if (draft.sandboxMode !== saved.sandboxMode) {
-		edits.push({ keyPath: "sandbox.mode", value: draft.sandboxMode });
-	}
-	if (
-		draft.sandboxWritableRoots.join("\n") !==
-		saved.sandboxWritableRoots.join("\n")
-	) {
-		edits.push({
-			keyPath: "sandbox.writable_roots",
-			value: [...draft.sandboxWritableRoots],
-		});
-	}
-	if (draft.sandboxNetwork !== saved.sandboxNetwork) {
-		edits.push({ keyPath: "sandbox.network", value: draft.sandboxNetwork });
-	}
-	if (draft.sandboxOnUnavailable !== saved.sandboxOnUnavailable) {
-		edits.push({
-			keyPath: "sandbox.on_unavailable",
-			value: draft.sandboxOnUnavailable,
-		});
-	}
-	if (draft.verbosity !== saved.verbosity) {
-		edits.push({ keyPath: "verbosity", value: draft.verbosity });
-	}
-	if (draft.theme !== saved.theme) {
-		edits.push({ keyPath: "theme", value: draft.theme });
-	}
-	if (sortedItems(saved.statusHide) !== sortedItems(draft.statusHide)) {
-		edits.push({ keyPath: "statusHide", value: [...draft.statusHide] });
-	}
-	if (draft.editReview !== saved.editReview) {
-		edits.push({ keyPath: "editReview", value: draft.editReview });
+	for (const spec of settingSpecs) {
+		if (presentKeys !== undefined && !presentKeys.has(spec.key)) continue;
+		switch (spec.kind) {
+			case "enum":
+				if (draft[spec.key] !== saved[spec.key]) {
+					edits.push({ keyPath: spec.key, value: draft[spec.key] });
+				}
+				break;
+			case "integer": {
+				const next = parseUsageReservePct(draft.usage_reserve_pct);
+				const prev = parseUsageReservePct(saved.usage_reserve_pct);
+				if (next !== null && next !== prev) {
+					edits.push({ keyPath: spec.key, value: next });
+				}
+				break;
+			}
+			case "paths": {
+				if (draft[spec.key] === saved[spec.key]) break;
+				const paths = draft[spec.key]
+					.split(/\r?\n/)
+					.map((entry) => entry.trim())
+					.filter((entry) => entry !== "");
+				if (paths.join("\n") !== saved[spec.key]) {
+					edits.push({ keyPath: spec.key, value: paths });
+				}
+				break;
+			}
+			case "multi":
+				if (sortedItems(saved.statusHide) !== sortedItems(draft.statusHide)) {
+					edits.push({ keyPath: spec.key, value: [...draft.statusHide] });
+				}
+				break;
+			case "boolean":
+				if (draft[spec.key] !== saved[spec.key]) {
+					edits.push({ keyPath: spec.key, value: draft[spec.key] });
+				}
+				break;
+		}
 	}
 	return edits;
 }

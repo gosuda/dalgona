@@ -17,9 +17,10 @@ import (
 const activeSuffix = " (active)"
 
 const (
-	listHint  = "↑/↓ choose · Enter select · Esc cancel"
-	modelHint = "↑/↓ choose · Tab effort · Enter select · Esc cancel"
-	queueHint = "↑/↓ move · Esc close"
+	listHint   = "↑/↓ choose · Enter select · Esc cancel"
+	modelHint  = "↑/↓ choose · Tab effort · Enter select · Esc cancel"
+	presetHint = "↑/↓ choose · Tab scope · Enter select · Delete reset · Esc cancel"
+	queueHint  = "↑/↓ move · Esc close"
 )
 
 func (m *model) openList(list *listPanel) {
@@ -92,6 +93,8 @@ func (p *listPanel) hint() string {
 	switch p.kind {
 	case "model":
 		return modelHint
+	case presetKind:
+		return presetHint
 	case "resume":
 		return p.resumeHint()
 	case queueKind:
@@ -241,7 +244,7 @@ func (m *model) listKey(msg tea.KeyPressMsg) tea.Cmd {
 	case "shift+tab":
 		m.cycleEffort(-1)
 	case "delete", "backspace":
-		m.listDelete(msg)
+		return m.listDelete(msg)
 	default:
 		if !m.listMove(key) {
 			m.listEdit(msg)
@@ -251,6 +254,10 @@ func (m *model) listKey(msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (m *model) listTab() tea.Cmd {
+	if m.list.kind == presetKind {
+		m.togglePresetScope()
+		return nil
+	}
 	if search := m.list.search; search != nil && search.cancel == nil && (search.err != "" || search.nextCursor != "") {
 		return m.fetchResumeMatches(search, 0)
 	}
@@ -258,16 +265,23 @@ func (m *model) listTab() tea.Cmd {
 	return nil
 }
 
-func (m *model) listDelete(msg tea.KeyPressMsg) {
+func (m *model) listDelete(msg tea.KeyPressMsg) tea.Cmd {
 	if m.list.kind == historyKind && (msg.String() == "delete" || m.input.field.value() == "") {
 		m.removeHistory()
-		return
+		return nil
+	}
+	if m.list.kind == presetKind && m.list.pending == "" && (msg.String() == "delete" || m.input.field.value() == "") {
+		return m.resetPresetChoice()
 	}
 	m.listEdit(msg)
+	return nil
 }
 
 func (m *model) listEnter() tea.Cmd {
 	if m.list.pending != "" {
+		if strings.HasPrefix(m.list.pending, presetRolePrefix) {
+			return m.submitRoleOverride()
+		}
 		return m.sendReview()
 	}
 	return m.activateChoice()
@@ -636,13 +650,6 @@ func (m *model) rewindCommand() tea.Cmd {
 
 func newModelList(models []rpc.Model, activeModel, activeEffort string) *listPanel {
 	list := &listPanel{kind: "model", title: "Choose a model", efforts: map[string]effortPick{}}
-	for _, role := range []string{"default", "smol", "slow"} {
-		for _, item := range models {
-			if !item.Hidden && slices.Contains(item.Presets, role) {
-				list.items = append(list.items, list.modelItem(item, role+" · "+sanitizeText(item.ID), activeModel, activeEffort))
-			}
-		}
-	}
 	for _, item := range models {
 		if !item.Hidden {
 			list.items = append(list.items, list.modelItem(item, sanitizeText(item.ID), activeModel, activeEffort))
@@ -692,7 +699,7 @@ func (m *model) openAdvisorList(states []rpc.AdvisorState) {
 }
 
 func advisorDetail(state rpc.AdvisorState) string {
-	return fmt.Sprintf("%s · %d notes · %d in / %d out tokens", cmp.Or(sanitizeText(state.Model), "default model"), state.Notes, state.Usage.InputTokens, state.Usage.OutputTokens)
+	return fmt.Sprintf("%s · %d notes", cmp.Or(sanitizeText(state.Model), "default model"), state.Notes)
 }
 
 func (m *model) toggleAdvisor(item listItem) tea.Cmd {
@@ -719,6 +726,9 @@ func (m *model) sendReview() tea.Cmd {
 }
 
 func reviewLabel(target string) string {
+	if role, ok := strings.CutPrefix(target, presetRolePrefix); ok {
+		return "model for " + role
+	}
 	switch target {
 	case reviewBase:
 		return "branch"

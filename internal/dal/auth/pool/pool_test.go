@@ -352,3 +352,250 @@ func TestPoolStepBRefreshTracksIdentityAfterExternalSlotRemoval(t *testing.T) {
 		t.Fatalf("after removing slot A externally, expected rotation to B (never cross-account adopt), got %+v", rec)
 	}
 }
+
+func TestPoolEnsureFreshLockedSingleSlotAndPreservesMetadata(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CHATGPT_API_KEY", "")
+	storeA := loadPoolStore(t, home)
+	storeB := loadPoolStore(t, home)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+
+	slot0 := auth.Credential{
+		Type:      "oauth",
+		Access:    "fresh-tok-0",
+		Refresh:   "ref-0",
+		Expires:   now.Add(10 * time.Minute).Format(time.RFC3339),
+		Account:   "acct-handle-0",
+		Email:     "zero@example.com",
+		AccountID: "acct-id-0",
+		OrgID:     "org-id-0",
+		OrgName:   "Org Zero",
+		Source:    "oauth",
+	}
+	slot1 := auth.Credential{
+		Type:      "oauth",
+		Access:    "stale-tok-1",
+		Refresh:   "single-use-ref-1",
+		Expires:   now.Add(30 * time.Second).Format(time.RFC3339),
+		Account:   "acct-handle-1",
+		Email:     "one@example.com",
+		AccountID: "acct-id-1",
+		OrgID:     "org-id-1",
+		OrgName:   "Org One",
+		Source:    "oauth",
+	}
+	mustAddSlot(t, storeA, "chatgpt", slot0)
+	mustAddSlot(t, storeA, "chatgpt", slot1)
+
+	var calls atomic.Int32
+	refresh := func(_ context.Context, _ oauth.Provider, refreshTok string) (oauth.Token, error) {
+		calls.Add(1)
+		if refreshTok != "single-use-ref-1" {
+			t.Errorf("refresh token = %q, want single-use-ref-1", refreshTok)
+		}
+		time.Sleep(20 * time.Millisecond)
+		return oauth.Token{
+			Access:  "new-tok-1",
+			Refresh: "single-use-ref-2",
+			Expires: now.Add(time.Hour),
+		}, nil
+	}
+	poolA := pool.New(pool.Options{Store: storeA, Refresh: refresh, Now: func() time.Time { return now }})
+	poolB := pool.New(pool.Options{Store: storeB, Refresh: refresh, Now: func() time.Time { return now }})
+
+	got0, err := poolA.EnsureFresh(t.Context(), "chatgpt", 0)
+	if err != nil || got0.Access != "fresh-tok-0" || calls.Load() != 0 {
+		t.Fatalf("non-expired EnsureFresh(0) = %+v, err=%v, calls=%d", got0, err, calls.Load())
+	}
+
+	var wg sync.WaitGroup
+	results := make([]auth.Credential, 4)
+	errs := make([]error, 4)
+	start := make(chan struct{})
+	pools := []*pool.Pool{poolA, poolB, poolA, poolB}
+	for i, p := range pools {
+		wg.Go(func() {
+			<-start
+			results[i], errs[i] = p.EnsureFresh(t.Context(), "chatgpt", 1)
+		})
+	}
+	close(start)
+	wg.Wait()
+
+	for i, got := range results {
+		assertFreshSlotResult(t, i, got, errs[i], slot1)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("concurrent EnsureFresh(1) calls = %d, want 1", calls.Load())
+	}
+}
+
+func TestPoolEnsureFreshAdoptsExternalAndChecksBounds(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CHATGPT_API_KEY", "")
+	storeA := loadPoolStore(t, home)
+	storeB := loadPoolStore(t, home)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+
+	slot0 := auth.Credential{
+		Type:      "oauth",
+		Access:    "fresh-tok-0",
+		Refresh:   "ref-0",
+		Expires:   now.Add(10 * time.Minute).Format(time.RFC3339),
+		Account:   "acct-handle-0",
+		Email:     "zero@example.com",
+		AccountID: "acct-id-0",
+		OrgID:     "org-id-0",
+		OrgName:   "Org Zero",
+		Source:    "oauth",
+	}
+	mustAddSlot(t, storeA, "chatgpt", slot0)
+
+	var calls atomic.Int32
+	poolA := pool.New(pool.Options{
+		Store: storeA,
+		Now:   func() time.Time { return now },
+		Refresh: func(context.Context, oauth.Provider, string) (oauth.Token, error) {
+			calls.Add(1)
+			return oauth.Token{}, errors.New("unexpected refresh")
+		},
+	})
+
+	if _, rangeErr := poolA.EnsureFresh(t.Context(), "chatgpt", 99); !errors.Is(rangeErr, auth.ErrNoCredential) {
+		t.Fatalf("out-of-range slot err = %v, want ErrNoCredential", rangeErr)
+	}
+
+	updated0 := slot0
+	updated0.Access = "externally-refreshed-0"
+	updated0.Expires = now.Add(2 * time.Hour).Format(time.RFC3339)
+	mustAddSlot(t, storeB, "chatgpt", updated0)
+	adopted0, err := poolA.EnsureFresh(t.Context(), "chatgpt", 0)
+	if err != nil || adopted0.Access != "externally-refreshed-0" || calls.Load() != 0 {
+		t.Fatalf("adopted EnsureFresh(0) = %+v, err=%v, calls=%d", adopted0, err, calls.Load())
+	}
+}
+
+func assertFreshSlotResult(t *testing.T, worker int, got auth.Credential, err error, wantMeta auth.Credential) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("worker %d err = %v", worker, err)
+	}
+	if got.Access != "new-tok-1" || got.Refresh != "single-use-ref-2" {
+		t.Fatalf("worker %d tokens = %+v", worker, got)
+	}
+	gotMeta := auth.Credential{
+		Account:   got.Account,
+		Email:     got.Email,
+		AccountID: got.AccountID,
+		OrgID:     got.OrgID,
+		OrgName:   got.OrgName,
+		Source:    got.Source,
+	}
+	expectedMeta := auth.Credential{
+		Account:   wantMeta.Account,
+		Email:     wantMeta.Email,
+		AccountID: wantMeta.AccountID,
+		OrgID:     wantMeta.OrgID,
+		OrgName:   wantMeta.OrgName,
+		Source:    wantMeta.Source,
+	}
+	if gotMeta != expectedMeta {
+		t.Fatalf("worker %d lost identity metadata: got %+v, want %+v", worker, gotMeta, expectedMeta)
+	}
+}
+
+func TestPoolEnvBeforeStoredPrecedenceAndFallback(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("OPENAI_API_KEY", "sk-env-primary")
+	store := loadPoolStore(t, home)
+	mustAddSlot(t, store, "openai", auth.Credential{Type: "api_key", Key: "sk-stored-a"})
+	mustAddSlot(t, store, "openai", auth.Credential{Type: "api_key", Key: "sk-stored-b"})
+
+	p := pool.New(pool.Options{Store: store})
+	tried := map[string]bool{}
+	lease1 := mustResolve(t, p, pool.ResolveRequest{SessionID: "s1", Provider: "openai", Tried: tried})
+	if lease1.SlotIndex != -1 || lease1.Bearer != "sk-env-primary" {
+		t.Fatalf("first Resolve = %+v; want env credential first", lease1)
+	}
+	tried[lease1.SlotID] = true
+
+	rec2 := mustRecover(t, p, pool.RecoverRequest{
+		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "openai", Tried: tried},
+		Current:        lease1,
+		Status:         http.StatusTooManyRequests,
+		Body:           []byte(`{"error":{"type":"rate_limit_error"}}`),
+	})
+	if rec2.Action != pool.ActionRotateSlot || rec2.Lease.Bearer != "sk-stored-a" {
+		t.Fatalf("after env 429 = %+v; want rotation to stored slot a", rec2)
+	}
+	tried[rec2.Lease.SlotID] = true
+
+	rec3 := mustRecover(t, p, pool.RecoverRequest{
+		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "openai", Tried: tried},
+		Current:        rec2.Lease,
+		Status:         http.StatusUnauthorized,
+		Err:            errors.New("401 unauthorized"),
+	})
+	if rec3.Action != pool.ActionRotateSlot || rec3.Lease.Bearer != "sk-stored-b" {
+		t.Fatalf("after stored a 401 = %+v; want rotation to stored slot b", rec3)
+	}
+}
+
+func TestPoolOrderedCandidatesIncludesSecondaryEnvCredentials(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XAI_OAUTH_TOKEN", "xai-oauth-env")
+	t.Setenv("XAI_API_KEY", "xai-api-env")
+	store := loadPoolStore(t, home)
+	mustAddSlot(t, store, "xai", auth.Credential{Type: "api_key", Key: "xai-stored-key"})
+
+	p := pool.New(pool.Options{Store: store})
+	tried := map[string]bool{}
+	lease1 := mustResolve(t, p, pool.ResolveRequest{SessionID: "s1", Provider: "xai", Tried: tried})
+	if lease1.SlotIndex != -1 || lease1.Bearer != "xai-oauth-env" {
+		t.Fatalf("first Resolve = %+v; want XAI_OAUTH_TOKEN first", lease1)
+	}
+	tried[lease1.SlotID] = true
+
+	rec2 := mustRecover(t, p, pool.RecoverRequest{
+		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "xai", Tried: tried},
+		Current:        lease1,
+		Status:         http.StatusPaymentRequired,
+		Body:           []byte(`{"error":{"code":"insufficient_quota"}}`),
+	})
+	if rec2.Action != pool.ActionRotateSlot || rec2.Lease.SlotIndex != -2 || rec2.Lease.Bearer != "xai-api-env" {
+		t.Fatalf("after oauth env 402 = %+v; want rotation to secondary XAI_API_KEY env", rec2)
+	}
+	tried[rec2.Lease.SlotID] = true
+
+	rec3 := mustRecover(t, p, pool.RecoverRequest{
+		ResolveRequest: pool.ResolveRequest{SessionID: "s1", Provider: "xai", Tried: tried},
+		Current:        rec2.Lease,
+		Status:         http.StatusTooManyRequests,
+		Body:           []byte(`{"error":{"type":"rate_limit_error"}}`),
+	})
+	if rec3.Action != pool.ActionRotateSlot || rec3.Lease.SlotIndex != 0 || rec3.Lease.Bearer != "xai-stored-key" {
+		t.Fatalf("after api env 429 = %+v; want rotation to stored slot", rec3)
+	}
+}
+
+func TestPoolEnsureFreshMissingRefreshTokenIsExpired(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CHATGPT_API_KEY", "")
+	store := loadPoolStore(t, home)
+	now := time.Date(2026, 12, 11, 12, 0, 0, 0, time.UTC)
+	mustAddSlot(t, store, "chatgpt", auth.Credential{
+		Type:    "oauth",
+		Access:  "expired-no-refresh",
+		Expires: now.Add(-time.Minute).Format(time.RFC3339),
+		Email:   "norefresh@example.com",
+	})
+
+	p := pool.New(pool.Options{Store: store, Now: func() time.Time { return now }})
+	if _, err := p.EnsureFresh(t.Context(), "chatgpt", 0); err == nil {
+		t.Fatal("EnsureFresh with empty refresh token succeeded, want error")
+	}
+	summaries, err := p.Summaries(t.Context(), "chatgpt", "")
+	if err != nil || len(summaries) != 1 || summaries[0].Status != pool.SlotExpired {
+		t.Fatalf("Summaries after missing refresh token = %+v, %v; want SlotExpired", summaries, err)
+	}
+}

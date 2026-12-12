@@ -788,7 +788,7 @@ function jumpToLatest(): void {
 	}
 
 	.turn-outcome.failed {
-		border-inline-start: 2px solid var(--failed-text);
+		border-inline-start: var(--selection-bar-width) solid var(--failed-text);
 		background: var(--surface);
 		color: var(--text);
 		padding: var(--space-2) var(--space-3);
@@ -878,6 +878,12 @@ function jumpToLatest(): void {
 			inset-inline: 0;
 			inset-block-end: calc(var(--space-3) + var(--dock-height, 6rem) + var(--vv-offset, 0px));
 			margin-inline: auto;
+		}
+	}
+
+	@media (pointer: coarse) {
+		.search-field {
+			min-height: var(--control-height-coarse);
 		}
 	}
 </style>

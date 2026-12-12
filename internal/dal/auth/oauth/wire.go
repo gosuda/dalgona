@@ -26,12 +26,12 @@ type wireResponse struct {
 type object map[string]json.Value
 
 func formTokenRequest(ctx context.Context, provider Provider, endpoint string, values url.Values) (object, error) {
-	response, err := postFormWithHeaders(ctx, endpoint, provider.ExtraHeaders, values)
+	response, err := postFormWithHeaders(ctx, endpoint, providerHeaders(provider), values)
 	return decodeTokenResponse(provider, response, err)
 }
 
 func jsonTokenRequest(ctx context.Context, provider Provider, endpoint string, values url.Values) (object, error) {
-	response, err := postJSONWithHeaders(ctx, endpoint, provider.ExtraHeaders, values)
+	response, err := postJSONWithHeaders(ctx, endpoint, providerHeaders(provider), values)
 	return decodeTokenResponse(provider, response, err)
 }
 
@@ -147,9 +147,21 @@ func redactRequestQuery(err error) error {
 
 func (response wireResponse) requireSuccess() error {
 	if response.status < http.StatusOK || response.status >= http.StatusMultipleChoices {
+		if code := response.errorCode(); code != "" {
+			return fmt.Errorf("oauth endpoint returned HTTP %d: %s", response.status, code)
+		}
 		return fmt.Errorf("oauth endpoint returned HTTP %d", response.status)
 	}
 	return nil
+}
+
+func (response wireResponse) errorCode() string {
+	decoded, err := decodeObject(response.body)
+	if err != nil {
+		return ""
+	}
+	code, _ := decoded.string("error")
+	return strings.TrimSpace(code)
 }
 
 func (response wireResponse) object() (object, error) {
@@ -319,10 +331,14 @@ func tokenFromObject(decoded object, previousRefresh string) (Token, error) {
 	if fields.access == "" {
 		return Token{}, errors.New("oauth response has no access token")
 	}
+	identity := extractTokenIdentity(decoded, fields.access, fields.idToken)
 	token := Token{
-		Access: fields.access, Refresh: cmp.Or(fields.refresh, previousRefresh, fields.token),
-		Account: jwtAccount(fields.idToken),
-		Email:   jwtEmail(fields.idToken),
+		Access:  fields.access,
+		Refresh: cmp.Or(fields.refresh, previousRefresh, fields.token),
+		Account: identity.account,
+		Email:   identity.email,
+		OrgID:   identity.orgID,
+		OrgName: identity.orgName,
 	}
 	if fields.expiresIn > 0 {
 		token.Expires = time.Now().Add(time.Duration(fields.expiresIn) * time.Second)
@@ -332,31 +348,98 @@ func tokenFromObject(decoded object, previousRefresh string) (Token, error) {
 	return token, nil
 }
 
-func jwtAccount(raw string) string {
-	claims := jwtClaims(raw)
-	if len(claims) == 0 {
-		return ""
-	}
-	if authValue, ok := claims["https://api.openai.com/auth"]; ok {
-		authClaims, err := decodeObject(authValue)
-		if err == nil {
-			account, _ := authClaims.string("chatgpt_account_id")
-			if account != "" {
-				return account
-			}
-		}
-	}
-	account, _ := claims.firstString("email", "sub")
-	return account
+type tokenIdentity struct {
+	account string
+	email   string
+	orgID   string
+	orgName string
 }
 
-func jwtEmail(raw string) string {
-	claims := jwtClaims(raw)
+func extractTokenIdentity(decoded object, accessToken, idToken string) tokenIdentity {
+	jsonIdentity := extractJSONIdentity(decoded)
+	accessClaims := jwtClaims(accessToken)
+	idClaims := jwtClaims(idToken)
+	account := cmp.Or(
+		jsonIdentity.account,
+		jwtOpenAIAccount(accessClaims),
+		jwtOpenAIAccount(idClaims),
+		jwtFallbackAccount(idClaims),
+		jwtFallbackAccount(accessClaims),
+	)
+	email := cmp.Or(
+		jsonIdentity.email,
+		jwtEmailFromClaims(accessClaims),
+		jwtEmailFromClaims(idClaims),
+	)
+	return tokenIdentity{
+		account: account,
+		email:   email,
+		orgID:   jsonIdentity.orgID,
+		orgName: jsonIdentity.orgName,
+	}
+}
+
+func extractJSONIdentity(decoded object) tokenIdentity {
+	var identity tokenIdentity
+	if accountObj, ok := nestedObject(decoded, "account"); ok {
+		uuid, _ := optionalString(accountObj, "uuid")
+		email, _ := firstOptionalString(accountObj, "email_address", "email")
+		identity.account = strings.TrimSpace(uuid)
+		identity.email = strings.ToLower(strings.TrimSpace(email))
+	}
+	if orgObj, ok := nestedObject(decoded, "organization"); ok {
+		orgID, _ := firstOptionalString(orgObj, "uuid", "id")
+		orgName, _ := optionalString(orgObj, "name")
+		identity.orgID = strings.TrimSpace(orgID)
+		identity.orgName = strings.TrimSpace(orgName)
+	}
+	return identity
+}
+
+func nestedObject(decoded object, key string) (object, bool) {
+	raw, ok := decoded[key]
+	if !ok || raw.Kind() != '{' {
+		return nil, false
+	}
+	nested, err := decodeObject(raw)
+	if err != nil {
+		return nil, false
+	}
+	return nested, true
+}
+
+func jwtOpenAIAccount(claims object) string {
+	authClaims, ok := nestedObject(claims, "https://api.openai.com/auth")
+	if !ok {
+		return ""
+	}
+	account, _ := optionalString(authClaims, "chatgpt_account_id")
+	return strings.TrimSpace(account)
+}
+
+func jwtEmailFromClaims(claims object) string {
 	if len(claims) == 0 {
 		return ""
 	}
-	email, _ := claims.string("email")
+	if profileClaims, ok := nestedObject(claims, "https://api.openai.com/profile"); ok {
+		email, _ := optionalString(profileClaims, "email")
+		if trimmed := strings.ToLower(strings.TrimSpace(email)); trimmed != "" {
+			return trimmed
+		}
+	}
+	email, _ := optionalString(claims, "email")
 	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func jwtFallbackAccount(claims object) string {
+	if len(claims) == 0 {
+		return ""
+	}
+	if email := jwtEmailFromClaims(claims); email != "" {
+		return email
+	}
+	account, _ := firstOptionalString(claims, "user_id", "sub")
+	return strings.TrimSpace(account)
 }
 
 func jwtSubject(raw string) string {

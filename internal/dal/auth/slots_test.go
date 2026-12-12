@@ -190,3 +190,62 @@ func TestStore_RefreshSlotUnderLockResolvesByIdentityAfterRemove(t *testing.T) {
 		t.Fatalf("removed slot A err = %v, want ErrNoCredential", missingErr)
 	}
 }
+
+func TestStore_ConcurrentRemoveSlotByIdentityRemovesOnlyTarget(t *testing.T) {
+	home := t.TempDir()
+	storeA := loadStore(t, home)
+	storeB := loadStore(t, home)
+	credA := auth.Credential{Type: "api_key", Key: "key-a"}
+	credB := auth.Credential{Type: "api_key", Key: "key-b"}
+	credC := auth.Credential{Type: "api_key", Key: "key-c"}
+	for _, c := range []auth.Credential{credA, credB, credC} {
+		mustAddStoreSlot(t, storeA, "openai", c)
+	}
+	results := make(chan slotRemoveOutcome, 2)
+	targetID := credB.IdentityKey()
+	go func() {
+		c, err := storeA.RemoveSlotByIdentity("openai", targetID)
+		results <- slotRemoveOutcome{cred: c, err: err}
+	}()
+	go func() {
+		c, err := storeB.RemoveSlotByIdentity("openai", "openai:"+targetID)
+		results <- slotRemoveOutcome{cred: c, err: err}
+	}()
+	r1, r2 := <-results, <-results
+	assertConcurrentSlotRemoveResults(t, storeA, []slotRemoveOutcome{r1, r2})
+}
+
+type slotRemoveOutcome struct {
+	cred auth.Credential
+	err  error
+}
+
+func assertConcurrentSlotRemoveResults(t *testing.T, store *auth.Store, outcomes []slotRemoveOutcome) {
+	t.Helper()
+	successes, notFound := 0, 0
+	for _, r := range outcomes {
+		switch {
+		case r.err == nil:
+			successes++
+			if r.cred.Key != "key-b" {
+				t.Fatalf("removed wrong slot: %+v", r.cred)
+			}
+		case errors.Is(r.err, auth.ErrSlotNotFound):
+			notFound++
+		default:
+			t.Fatalf("unexpected error: %v", r.err)
+		}
+	}
+	if successes != 1 || notFound != 1 {
+		t.Fatalf("concurrent remove outcomes: successes=%d notFound=%d, want 1 and 1", successes, notFound)
+	}
+	assertRemainingOpenAISlots(t, store)
+}
+
+func assertRemainingOpenAISlots(t *testing.T, store *auth.Store) {
+	t.Helper()
+	remaining, err := store.StoredSlots(t.Context(), "openai")
+	if err != nil || len(remaining) != 2 || remaining[0].Key != "key-a" || remaining[1].Key != "key-c" {
+		t.Fatalf("remaining slots = %+v, err=%v; want [key-a, key-c]", remaining, err)
+	}
+}

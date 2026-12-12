@@ -10,9 +10,10 @@ import (
 )
 
 type command struct {
-	name    string
-	summary string
-	needs   shell.Needs
+	name        string
+	summary     string
+	needs       shell.Needs
+	acceptsArgs bool
 }
 
 var commands = paletteCommands()
@@ -20,7 +21,7 @@ var commands = paletteCommands()
 func paletteCommands() []command {
 	out := make([]command, len(shell.Commands))
 	for i, c := range shell.Commands {
-		out[i] = command{name: c.Name, summary: c.Summary, needs: c.Needs}
+		out[i] = command{name: c.Name, summary: c.Summary, needs: c.Needs, acceptsArgs: c.Name == "run" || c.Name == "sandbox"}
 	}
 	return out
 }
@@ -44,6 +45,7 @@ func lookupCommand(name string) (command, bool) {
 
 type ranked struct {
 	command command
+	exact   bool
 	prefix  bool
 	spread  int
 	order   int
@@ -58,15 +60,7 @@ func rankCommands(query string) []command {
 			found = append(found, r)
 		}
 	}
-	slices.SortStableFunc(found, func(a, b ranked) int {
-		if a.prefix != b.prefix {
-			if a.prefix {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Or(cmp.Compare(a.spread, b.spread), cmp.Compare(a.order, b.order))
-	})
+	slices.SortStableFunc(found, compareRanked)
 	out := make([]command, len(found))
 	for i, r := range found {
 		out[i] = r.command
@@ -74,9 +68,26 @@ func rankCommands(query string) []command {
 	return out
 }
 
+func compareRanked(a, b ranked) int {
+	if a.exact != b.exact {
+		return boolRank(a.exact)
+	}
+	if a.prefix != b.prefix {
+		return boolRank(a.prefix)
+	}
+	return cmp.Or(cmp.Compare(a.spread, b.spread), cmp.Compare(a.order, b.order))
+}
+
+func boolRank(v bool) int {
+	if v {
+		return -1
+	}
+	return 1
+}
+
 func rankCommand(c command, q string) (ranked, bool) {
 	if len(q) <= len(c.name) && c.name[:len(q)] == q {
-		return ranked{command: c, prefix: true}, true
+		return ranked{command: c, exact: len(q) == len(c.name), prefix: true}, true
 	}
 	spread, ok := subsequenceSpread(c.name, q)
 	return ranked{command: c, spread: spread}, ok

@@ -2,21 +2,29 @@ package auth
 
 import (
 	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	json "encoding/json/v2"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
-
-	"google.golang.org/protobuf/encoding/protowire"
 )
 
 type quotaParsed struct {
+	kind       QuotaKind
+	plan       string
+	windows    []QuotaWindow
+	balance    *QuotaBalance
 	usedPct    float64
 	hasUsedPct bool
 	remaining  string
@@ -24,18 +32,27 @@ type quotaParsed struct {
 }
 
 type quotaAdapter struct {
-	method      string
-	endpoint    string
-	authScheme  string
-	headers     map[string]string
-	body        string
-	bodyBuilder func(Credential) ([]byte, error)
-	parse       func(status int, header http.Header, body []byte) (quotaParsed, bool)
+	method          string
+	endpoint        string
+	authScheme      string
+	headers         map[string]string
+	body            string
+	localOnly       bool
+	supports        func(Credential) bool
+	resolveEndpoint func() string
+	bodyBuilder     func(Credential) ([]byte, error)
+	customFetch     func(context.Context, *QuotaFetcher, quotaAdapter, string, Credential) (quotaParsed, bool)
+	parse           func(status int, header http.Header, body []byte) (quotaParsed, bool)
 }
 
 var jsonHeaders = map[string]string{"Accept": "application/json"}
 
 var postJSONHeaders = map[string]string{"Accept": "application/json", "Content-Type": "application/json"}
+
+var openCodeGoQuotaHeaders = map[string]string{
+	"Accept":             "application/json",
+	"x-opencode-session": "dalgona",
+}
 
 var museQuotaHeaders = map[string]string{
 	"Accept":        "application/json",
@@ -52,7 +69,8 @@ var devinQuotaHeaders = map[string]string{
 var quotaAdapters = map[string]quotaAdapter{
 	"anthropic": {
 		method: http.MethodGet, endpoint: "https://api.anthropic.com/api/oauth/usage",
-		authScheme: "anthropic", headers: jsonHeaders, parse: parseAnthropicQuota,
+		authScheme: "anthropic", headers: jsonHeaders,
+		supports: supportsAnthropicQuota, parse: parseAnthropicQuota,
 	},
 	"antigravity": {
 		method: http.MethodPost, endpoint: "https://daily-cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
@@ -70,6 +88,11 @@ var quotaAdapters = map[string]quotaAdapter{
 		method: http.MethodGet, endpoint: "https://api.chutes.ai/users/me/quota_usage/me",
 		authScheme: "bearer", headers: jsonHeaders, parse: parseChutesQuota,
 	},
+	"commandcode": {
+		method: http.MethodGet, endpoint: "https://api.commandcode.ai",
+		authScheme: "bearer", headers: jsonHeaders,
+		resolveEndpoint: resolveCommandCodeEndpoint, customFetch: fetchCommandCodeQuota,
+	},
 	"copilot": {
 		method: http.MethodGet, endpoint: "https://api.github.com/copilot_internal/user",
 		authScheme: "token", headers: jsonHeaders, parse: parseCopilotQuota,
@@ -80,7 +103,8 @@ var quotaAdapters = map[string]quotaAdapter{
 	},
 	"deepseek": {
 		method: http.MethodGet, endpoint: "https://api.deepseek.com/user/balance",
-		authScheme: "bearer", headers: jsonHeaders, parse: parseDeepSeekQuota,
+		authScheme: "bearer", headers: jsonHeaders,
+		resolveEndpoint: resolveDeepSeekEndpoint, parse: parseDeepSeekQuota,
 	},
 	"devin": {
 		method: http.MethodPost, endpoint: "https://server.codeium.com/exa.seat_management_pb.SeatManagementService/GetUserStatus",
@@ -95,12 +119,14 @@ var quotaAdapters = map[string]quotaAdapter{
 		authScheme: "bearer", headers: jsonHeaders, parse: makeHeaderQuotaParser("x-ratelimit-remaining-requests", "x-ratelimit-limit-requests", "x-ratelimit-reset-requests"),
 	},
 	"kimi": {
-		method: http.MethodGet, endpoint: "https://api.kimi.com/coding/v1/usages",
-		authScheme: "bearer", headers: jsonHeaders, parse: parseKimiQuota,
+		method: http.MethodGet, endpoint: "https://api.kimi.ai/coding/v1/usages",
+		authScheme: "kimi", headers: jsonHeaders,
+		resolveEndpoint: resolveKimiEndpoint, parse: parseKimiQuota,
 	},
 	"minimax": {
-		method: http.MethodGet, endpoint: "https://api.minimax.io/v1/api/openplatform/coding_plan/remains",
-		authScheme: "bearer", headers: jsonHeaders, parse: parseMiniMaxQuota,
+		method: http.MethodGet, endpoint: "https://api.minimax.io/v1/token_plan/remains",
+		authScheme: "bearer", headers: jsonHeaders,
+		resolveEndpoint: resolveMiniMaxEndpoint, parse: parseMiniMaxQuota,
 	},
 	"mistral": {
 		method: http.MethodGet, endpoint: "https://api.mistral.ai/v1/models",
@@ -108,7 +134,8 @@ var quotaAdapters = map[string]quotaAdapter{
 	},
 	"moonshot": {
 		method: http.MethodGet, endpoint: "https://api.moonshot.ai/v1/users/me/balance",
-		authScheme: "bearer", headers: jsonHeaders, parse: parseMoonshotQuota,
+		authScheme: "bearer", headers: jsonHeaders,
+		resolveEndpoint: resolveMoonshotEndpoint, parse: parseMoonshotQuota,
 	},
 	"muse-code": {
 		method: http.MethodPost, endpoint: "https://api.meta.ai/muse-code/key",
@@ -119,12 +146,18 @@ var quotaAdapters = map[string]quotaAdapter{
 		authScheme: "bearer", headers: jsonHeaders, parse: parseNanoGPTQuota,
 	},
 	"openai": {
-		method: http.MethodGet, endpoint: "https://api.openai.com/v1/models",
-		authScheme: "bearer", headers: jsonHeaders, parse: parseGenericOrHeaderQuota,
+		localOnly: true,
+	},
+	"opencode-go": {
+		method: http.MethodGet, endpoint: "https://opencode.ai/zen/go/v1/usage",
+		authScheme: "bearer", headers: openCodeGoQuotaHeaders, parse: parseOpenCodeGoQuota,
 	},
 	"openrouter": {
 		method: http.MethodGet, endpoint: "https://openrouter.ai/api/v1/auth/key",
 		authScheme: "bearer", headers: jsonHeaders, parse: parseOpenRouterQuota,
+	},
+	"qwen": {
+		localOnly: true,
 	},
 	"synthetic": {
 		method: http.MethodGet, endpoint: "https://api.synthetic.new/v2/quotas",
@@ -140,11 +173,13 @@ var quotaAdapters = map[string]quotaAdapter{
 	},
 	"xai": {
 		method: http.MethodGet, endpoint: "https://cli-chat-proxy.grok.com/v1/billing?format=credits",
-		authScheme: "bearer", headers: jsonHeaders, parse: parseXAIQuota,
+		authScheme: "xai_oauth", headers: jsonHeaders,
+		supports: supportsXAIQuota, customFetch: fetchXAIQuota,
 	},
 	"zai": {
 		method: http.MethodGet, endpoint: "https://api.z.ai/api/monitor/usage/quota/limit",
-		authScheme: "bearer", headers: jsonHeaders, parse: parseZAIQuota,
+		authScheme: "raw", headers: postJSONHeaders,
+		resolveEndpoint: resolveZAIEndpoint, parse: parseZAIQuota,
 	},
 }
 
@@ -169,38 +204,6 @@ func decodeSuccessJSON(status int, body []byte) (map[string]any, bool) {
 		return nil, false
 	}
 	return decodeJSONObject(body)
-}
-
-func parseAnthropicQuota(status int, header http.Header, body []byte) (quotaParsed, bool) {
-	if !isHTTPSuccess(status) {
-		return quotaParsed{}, false
-	}
-	obj, ok := decodeJSONObject(body)
-	if !ok {
-		return parseHeaderQuota(header, "anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-requests-limit", "anthropic-ratelimit-requests-reset")
-	}
-	if util, ok := nestedFloat(obj, "five_hour", "utilization"); ok {
-		reset, _ := nestedString(obj, "five_hour", "resets_at")
-		return quotaFromUsedPct(util, reset), true
-	}
-	if util, ok := nestedFloat(obj, "seven_day", "utilization"); ok {
-		reset, _ := nestedString(obj, "seven_day", "resets_at")
-		return quotaFromUsedPct(util, reset), true
-	}
-	return parseHeaderQuota(header, "anthropic-ratelimit-requests-remaining", "anthropic-ratelimit-requests-limit", "anthropic-ratelimit-requests-reset")
-}
-
-func parseChatGPTQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
-	obj, ok := decodeSuccessJSON(status, body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	used, ok := nestedFloat(obj, "rate_limit", "primary_window", "used_percent")
-	if !ok {
-		return quotaParsed{}, false
-	}
-	reset := formatUnixReset(obj, "rate_limit", "primary_window", "reset_at")
-	return quotaFromUsedPct(used, reset), true
 }
 
 func parseAntigravityQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
@@ -268,158 +271,18 @@ func parseCursorQuota(status int, _ http.Header, body []byte) (quotaParsed, bool
 	return quotaFromRatio(used, limit, reset), true
 }
 
-func parseOpenRouterQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
-	obj, ok := decodeSuccessJSON(status, body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	used, okU := nestedFloat(obj, "data", "usage")
-	limit, okL := nestedFloat(obj, "data", "limit")
-	if okU && okL && limit > 0 {
-		rem := max(limit-used, 0)
-		return quotaParsed{usedPct: (used / limit) * 100, hasUsedPct: true, remaining: fmt.Sprintf("$%.2f", rem)}, true
-	}
-	if rem, ok := nestedFloat(obj, "data", "limit_remaining"); ok {
-		return quotaParsed{remaining: fmt.Sprintf("$%.2f", max(rem, 0))}, true
-	}
-	return quotaParsed{}, false
-}
-
-func parseDeepSeekQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
-	obj, ok := decodeSuccessJSON(status, body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	infos, ok := nestedSlice(obj, "balance_infos")
-	if !ok || len(infos) == 0 {
-		return quotaParsed{}, false
-	}
-	first, ok := infos[0].(map[string]any)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	total, ok := nestedString(first, "total_balance")
-	if !ok || total == "" {
-		return quotaParsed{}, false
-	}
-	currency, _ := nestedString(first, "currency")
-	return quotaParsed{remaining: strings.TrimSpace(total + " " + cmp.Or(currency, "USD"))}, true
-}
-
-func parseKimiQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
-	obj, ok := decodeSuccessJSON(status, body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	used, okU := nestedFloat(obj, "usage", "used")
-	limit, okL := nestedFloat(obj, "usage", "limit")
-	if !okU || !okL || limit <= 0 {
-		return quotaParsed{}, false
-	}
-	reset, _ := nestedString(obj, "usage", "resetTime")
-	return quotaFromRatio(used, limit, reset), true
-}
-
-func parseMoonshotQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
-	obj, ok := decodeSuccessJSON(status, body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	bal, ok := nestedFloat(obj, "data", "available_balance")
-	if !ok {
-		return quotaParsed{}, false
-	}
-	return quotaParsed{remaining: fmt.Sprintf("$%.2f", max(bal, 0))}, true
-}
-
-func parseMiniMaxQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
-	obj, ok := decodeSuccessJSON(status, body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	items, ok := nestedSlice(obj, "model_remains")
-	if !ok || len(items) == 0 {
-		return quotaParsed{}, false
-	}
-	first, ok := items[0].(map[string]any)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	rem, okR := nestedFloat(first, "current_interval_usage_count")
-	total, okT := nestedFloat(first, "current_interval_total_count")
-	if !okR || !okT || total <= 0 {
-		return quotaParsed{}, false
-	}
-	return quotaFromRatio(max(total-rem, 0), total, ""), true
-}
-
-func parseMuseQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
-	obj, ok := decodeSuccessJSON(status, body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	active, ok := obj["is_subs_active"].(bool)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	if !active {
-		return quotaParsed{usedPct: 100, hasUsedPct: true, remaining: "inactive"}, true
-	}
-	if used, ok := nestedFloat(obj, "used_pct"); ok {
-		reset, _ := nestedString(obj, "resets_at")
-		return quotaFromUsedPct(used, reset), true
-	}
-	return quotaParsed{usedPct: 0, remaining: "active"}, true
-}
-
-func parseXAIQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
-	obj, ok := decodeSuccessJSON(status, body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	used, okU := nestedFloat(obj, "used")
-	limit, okL := nestedFloat(obj, "limit")
-	if okU && okL && limit > 0 {
-		reset, _ := nestedString(obj, "resets_at")
-		return quotaFromRatio(used, limit, reset), true
-	}
-	if rem, ok := nestedFloat(obj, "remaining"); ok {
-		return quotaParsed{remaining: fmt.Sprintf("%.2f credits", max(rem, 0))}, true
-	}
-	return quotaParsed{}, false
-}
-
-func parseZAIQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
-	obj, ok := decodeSuccessJSON(status, body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	limits, ok := nestedSlice(obj, "data", "limits")
-	if !ok || len(limits) == 0 {
-		return quotaParsed{}, false
-	}
-	first, ok := limits[0].(map[string]any)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	pct, ok := nestedFloat(first, "percentage")
-	if !ok {
-		return quotaParsed{}, false
-	}
-	reset := formatUnixMillisReset(first, "nextResetTime")
-	return quotaFromUsedPct(pct, reset), true
-}
-
 func parseVeniceQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
 	obj, ok := decodeSuccessJSON(status, body)
 	if !ok {
 		return quotaParsed{}, false
 	}
 	if usd, ok := nestedFloat(obj, "data", "balances", "USD"); ok {
-		return quotaParsed{remaining: fmt.Sprintf("$%.2f", max(usd, 0))}, true
+		amt := max(usd, 0)
+		return quotaFromBalance(QuotaBalance{Amount: amt, Currency: "USD", Formatted: fmt.Sprintf("$%.2f", amt)}), true
 	}
 	if diem, ok := nestedFloat(obj, "data", "balances", "DIEM"); ok {
-		return quotaParsed{remaining: fmt.Sprintf("%.2f DIEM", max(diem, 0))}, true
+		amt := max(diem, 0)
+		return quotaFromBalance(QuotaBalance{Amount: amt, Currency: "DIEM", Formatted: fmt.Sprintf("%.2f DIEM", amt)}), true
 	}
 	return quotaParsed{}, false
 }
@@ -513,120 +376,12 @@ func parseHeaderQuota(header http.Header, remKey, limKey, resetKey string) (quot
 	return quotaFromRatio(used, lim, strings.TrimSpace(header.Get(resetKey))), true
 }
 
-func encodeDevinQuotaRequest(cred Credential) ([]byte, error) {
-	token := strings.TrimSpace(quotaSecretOf(cred))
-	if token == "" {
-		return nil, errors.New("missing devin credential")
-	}
-	if !strings.HasPrefix(token, "devin-session-token$") {
-		token = "devin-session-token$" + token
-	}
-	var meta []byte
-	meta = appendQuotaProtoString(meta, 1, quotaUserAgent)
-	meta = appendQuotaProtoString(meta, 3, token)
-	meta = appendQuotaProtoString(meta, 4, "en")
-	meta = appendQuotaProtoString(meta, 5, devinQuotaOS(runtime.GOOS))
-	var out []byte
-	out = protowire.AppendTag(out, 1, protowire.BytesType)
-	return protowire.AppendBytes(out, meta), nil
-}
-
-func appendQuotaProtoString(dst []byte, num protowire.Number, value string) []byte {
-	dst = protowire.AppendTag(dst, num, protowire.BytesType)
-	return protowire.AppendString(dst, value)
-}
-
-func devinQuotaOS(goos string) string {
-	switch goos {
-	case "darwin", "windows":
-		return goos
-	default:
-		return "linux"
-	}
-}
-
-func parseDevinQuota(status int, _ http.Header, body []byte) (quotaParsed, bool) {
-	if !isHTTPSuccess(status) || len(body) == 0 {
-		return quotaParsed{}, false
-	}
-	if parsed, ok := parseDevinJSONQuota(body); ok {
-		return parsed, true
-	}
-	planName, ok := decodeDevinPlanName(body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	return quotaParsed{usedPct: 0, remaining: planName}, true
-}
-
-func parseDevinJSONQuota(body []byte) (quotaParsed, bool) {
-	obj, ok := decodeJSONObject(body)
-	if !ok {
-		return quotaParsed{}, false
-	}
-	used, okU := nestedFloat(obj, "used")
-	limit, okL := nestedFloat(obj, "limit")
-	if !okU || !okL || limit <= 0 {
-		return quotaParsed{}, false
-	}
-	reset, _ := nestedString(obj, "resets_at")
-	return quotaFromRatio(used, limit, reset), true
-}
-
-func decodeDevinPlanName(raw []byte) (string, bool) {
-	planBytes, ok := protoBytesField(raw, 2)
-	if !ok {
-		userBytes, hasUser := protoBytesField(raw, 1)
-		if !hasUser {
-			return "", false
-		}
-		planStatus, hasStatus := protoBytesField(userBytes, 13)
-		if !hasStatus {
-			return "", false
-		}
-		planBytes, ok = protoBytesField(planStatus, 1)
-	}
-	if !ok {
-		return "", false
-	}
-	nameBytes, ok := protoBytesField(planBytes, 2)
-	if !ok || strings.TrimSpace(string(nameBytes)) == "" {
-		return "", false
-	}
-	return strings.TrimSpace(string(nameBytes)), true
-}
-
-func protoBytesField(raw []byte, target protowire.Number) ([]byte, bool) {
-	for len(raw) > 0 {
-		num, typ, tagLen := protowire.ConsumeTag(raw)
-		if tagLen < 0 {
-			return nil, false
-		}
-		raw = raw[tagLen:]
-		if typ == protowire.BytesType {
-			val, valLen := protowire.ConsumeBytes(raw)
-			if valLen < 0 {
-				return nil, false
-			}
-			if num == target {
-				return val, true
-			}
-			raw = raw[valLen:]
-			continue
-		}
-		valLen := protowire.ConsumeFieldValue(num, typ, raw)
-		if valLen < 0 {
-			return nil, false
-		}
-		raw = raw[valLen:]
-	}
-	return nil, false
-}
-
 func quotaFromUsedPct(usedPct float64, resetsAt string) quotaParsed {
 	clamped := clampPct(usedPct)
 	rem := clampPct(100 - clamped)
 	return quotaParsed{
+		kind:       QuotaKindWindows,
+		windows:    []QuotaWindow{{ID: "primary", Label: "Quota", UsedPct: clamped, HasUsedPct: true, Unit: "percent", ResetsAt: resetsAt, Exhausted: clamped >= 100}},
 		usedPct:    clamped,
 		hasUsedPct: true,
 		remaining:  fmt.Sprintf("%.1f%%", rem),
@@ -636,6 +391,66 @@ func quotaFromUsedPct(usedPct float64, resetsAt string) quotaParsed {
 
 func quotaFromRatio(used, limit float64, resetsAt string) quotaParsed {
 	return quotaFromUsedPct((used/limit)*100, resetsAt)
+}
+
+func quotaFromBalance(bal QuotaBalance) quotaParsed {
+	parsed := quotaParsed{
+		kind:      QuotaKindBalance,
+		balance:   &bal,
+		remaining: bal.Formatted,
+	}
+	if bal.HasLimit && bal.Limit > 0 {
+		parsed.usedPct = clampPct((bal.Used / bal.Limit) * 100)
+		parsed.hasUsedPct = true
+	}
+	return parsed
+}
+
+func quotaFromWindows(windows []QuotaWindow, balance *QuotaBalance, plan string) quotaParsed {
+	if len(windows) == 0 {
+		if balance != nil {
+			out := quotaFromBalance(*balance)
+			out.plan = plan
+			return out
+		}
+		return quotaParsed{}
+	}
+	primary, hasPrimary := selectBindingWindow(windows)
+	out := quotaParsed{
+		kind:    QuotaKindWindows,
+		plan:    plan,
+		windows: windows,
+		balance: balance,
+	}
+	if hasPrimary {
+		out.usedPct = clampPct(primary.UsedPct)
+		out.hasUsedPct = true
+		out.remaining = fmt.Sprintf("%.1f%%", clampPct(100-out.usedPct))
+		out.resetsAt = primary.ResetsAt
+		return out
+	}
+	if balance != nil {
+		out.remaining = balance.Formatted
+	} else {
+		out.remaining = cmp.Or(plan, "active")
+	}
+	out.resetsAt = windows[0].ResetsAt
+	return out
+}
+
+func selectBindingWindow(windows []QuotaWindow) (QuotaWindow, bool) {
+	found := false
+	var chosen QuotaWindow
+	for _, w := range windows {
+		if !w.HasUsedPct {
+			continue
+		}
+		if !found || w.UsedPct > chosen.UsedPct {
+			chosen = w
+			found = true
+		}
+	}
+	return chosen, found
 }
 
 func nestedValue(root map[string]any, path ...string) (any, bool) {
@@ -683,6 +498,15 @@ func nestedString(root map[string]any, path ...string) (string, bool) {
 	return strings.TrimSpace(s), ok
 }
 
+func nestedBool(root map[string]any, path ...string) (bool, bool) {
+	val, ok := nestedValue(root, path...)
+	if !ok {
+		return false, false
+	}
+	b, ok := val.(bool)
+	return b, ok
+}
+
 func nestedSlice(root map[string]any, path ...string) ([]any, bool) {
 	val, ok := nestedValue(root, path...)
 	if !ok {
@@ -690,6 +514,15 @@ func nestedSlice(root map[string]any, path ...string) ([]any, bool) {
 	}
 	s, ok := val.([]any)
 	return s, ok
+}
+
+func nestedMap(root map[string]any, path ...string) (map[string]any, bool) {
+	val, ok := nestedValue(root, path...)
+	if !ok {
+		return nil, false
+	}
+	m, ok := val.(map[string]any)
+	return m, ok
 }
 
 func formatUnixReset(root map[string]any, path ...string) string {
@@ -705,5 +538,193 @@ func formatUnixMillisReset(root map[string]any, path ...string) string {
 	if !ok || ms <= 0 {
 		return ""
 	}
-	return time.UnixMilli(int64(ms)).UTC().Format(time.RFC3339)
+	return formatUnixFlex(ms)
+}
+
+func formatUnixFlex(raw float64) string {
+	if raw <= 0 {
+		return ""
+	}
+	if raw > 1e12 {
+		return time.UnixMilli(int64(raw)).UTC().Format(time.RFC3339)
+	}
+	return time.Unix(int64(raw), 0).UTC().Format(time.RFC3339)
+}
+
+func parseFlexTimestamp(root map[string]any, key string) string {
+	val, ok := root[key]
+	if !ok || val == nil {
+		return ""
+	}
+	switch v := val.(type) {
+	case string:
+		return parseFlexTimeString(v)
+	case float64:
+		return formatUnixFlex(v)
+	case int64:
+		return formatUnixFlex(float64(v))
+	case int:
+		return formatUnixFlex(float64(v))
+	default:
+		return ""
+	}
+}
+
+func parseFlexTimeString(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if parsed, err := time.Parse(time.RFC3339, trimmed); err == nil {
+		return parsed.UTC().Format(time.RFC3339)
+	}
+	if num, err := strconv.ParseFloat(trimmed, 64); err == nil {
+		return formatUnixFlex(num)
+	}
+	return trimmed
+}
+
+func originOfURL(raw, fallback string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return fallback
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return fallback
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func resolveDeepSeekEndpoint() string {
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv("DEEPSEEK_BASE_URL")), "/")
+	if base == "" {
+		return "https://api.deepseek.com/user/balance"
+	}
+	base = strings.TrimSuffix(base, "/v1")
+	return base + "/user/balance"
+}
+
+func resolveMiniMaxEndpoint() string {
+	origin := originOfURL(os.Getenv("MINIMAX_BASE_URL"), "https://api.minimax.io")
+	return origin + "/v1/token_plan/remains"
+}
+
+func resolveKimiEndpoint() string {
+	base := strings.TrimRight(strings.TrimSpace(os.Getenv("KIMI_BASE_URL")), "/")
+	if base == "" {
+		return "https://api.kimi.ai/coding/v1/usages"
+	}
+	return base + "/usages"
+}
+
+func resolveMoonshotEndpoint() string {
+	origin := originOfURL(os.Getenv("MOONSHOT_BASE_URL"), "https://api.moonshot.ai")
+	return origin + "/v1/users/me/balance"
+}
+
+func resolveZAIEndpoint() string {
+	origin := originOfURL(os.Getenv("ZAI_BASE_URL"), "https://api.z.ai")
+	return origin + "/api/monitor/usage/quota/limit"
+}
+
+func resolveCommandCodeEndpoint() string {
+	return cmp.Or(strings.TrimSpace(os.Getenv("COMMAND_CODE_BASE_URL")), "https://api.commandcode.ai")
+}
+
+var (
+	kimiQuotaDeviceMu    sync.Mutex
+	kimiQuotaDeviceCache = map[string]string{}
+)
+
+func kimiQuotaHeaders(storeDir string) map[string]string {
+	hostname, _ := os.Hostname()
+	return map[string]string{
+		"User-Agent":         "KimiCLI/1.0",
+		"X-Msh-Platform":     "kimi_cli",
+		"X-Msh-Version":      "1.0",
+		"X-Msh-Device-Name":  sanitizeQuotaASCII(hostname, "unknown"),
+		"X-Msh-Device-Model": sanitizeQuotaASCII(kimiQuotaDeviceModel(), "unknown"),
+		"X-Msh-Os-Version":   sanitizeQuotaASCII(runtime.GOOS+"/"+runtime.GOARCH, "unknown"),
+		"X-Msh-Device-Id":    sanitizeQuotaASCII(kimiQuotaDeviceID(storeDir), "unknown"),
+	}
+}
+
+func kimiQuotaDeviceModel() string {
+	label := runtime.GOOS
+	switch runtime.GOOS {
+	case "darwin":
+		label = "macOS"
+	case "windows":
+		label = "Windows"
+	case "linux":
+		label = "Linux"
+	}
+	return strings.TrimSpace(label + " " + runtime.GOARCH)
+}
+
+func kimiQuotaDeviceID(storeDir string) string {
+	dir := kimiQuotaHomeDir(storeDir)
+	kimiQuotaDeviceMu.Lock()
+	defer kimiQuotaDeviceMu.Unlock()
+	if existing := kimiQuotaDeviceCache[dir]; existing != "" {
+		return existing
+	}
+	id := loadOrMintKimiDeviceID(dir)
+	if len(kimiQuotaDeviceCache) >= 64 {
+		clear(kimiQuotaDeviceCache)
+	}
+	kimiQuotaDeviceCache[dir] = id
+	return id
+}
+
+func kimiQuotaHomeDir(storeDir string) string {
+	if dir := strings.TrimSpace(storeDir); dir != "" {
+		return dir
+	}
+	if dir := strings.TrimSpace(os.Getenv("DALGONA_HOME")); dir != "" {
+		return dir
+	}
+	if dir := strings.TrimSpace(os.Getenv("DAL_HOME")); dir != "" {
+		return dir
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return ""
+	}
+	return filepath.Join(home, ".dalgona")
+}
+
+func loadOrMintKimiDeviceID(dir string) string {
+	if dir != "" {
+		path := filepath.Join(dir, "kimi-device-id")
+		if raw, err := os.ReadFile(path); err == nil {
+			if existing := strings.TrimSpace(string(raw)); existing != "" {
+				return existing
+			}
+		}
+		id := mintQuotaDeviceID()
+		if os.MkdirAll(dir, 0o700) == nil {
+			_ = os.WriteFile(path, []byte(id+"\n"), 0o600)
+		}
+		return id
+	}
+	return mintQuotaDeviceID()
+}
+
+func mintQuotaDeviceID() string {
+	buf := make([]byte, 16)
+	_, _ = rand.Read(buf)
+	return hex.EncodeToString(buf)
+}
+
+func sanitizeQuotaASCII(value, fallback string) string {
+	var b strings.Builder
+	b.Grow(len(value))
+	for _, r := range value {
+		if r >= 0x20 && r <= 0x7e {
+			b.WriteRune(r)
+		}
+	}
+	if trimmed := strings.TrimSpace(b.String()); trimmed != "" {
+		return trimmed
+	}
+	return fallback
 }

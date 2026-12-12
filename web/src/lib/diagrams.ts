@@ -1,5 +1,8 @@
+import type { CompileOptions, ThemeOverrides } from "@d2lang/d2";
 import DOMPurify, { type DOMPurify as Purifier } from "dompurify";
 import { clampWithRubberband, projectVelocity, type Velocity2D } from "./fluid";
+import { type ConcreteTheme, palette } from "./theme/palette";
+import { parseThemeSetting, resolveTheme } from "./theme/theme";
 
 const diagramLangs: Set<string> = new Set(["mermaid", "d2", "nomnoml", "svg"]);
 
@@ -258,10 +261,55 @@ export async function disposeD2(): Promise<void> {
 	}
 }
 
-export async function renderD2(source: string): Promise<string> {
+export function d2ThemeOptions(theme: ConcreteTheme): CompileOptions {
+	const colors = palette[theme];
+	const dark = theme === "night" || theme === "soft-night";
+	const overrides: ThemeOverrides = {
+		n1: colors.text,
+		n2: colors.dim,
+		n3: colors.faint,
+		n4: colors.strong,
+		n5: colors.line,
+		n6: colors.tone,
+		n7: colors.canvas,
+		b1: colors.strong,
+		b2: colors.strong,
+		b3: colors.tone,
+		b4: colors.tone,
+		b5: colors.tone,
+		b6: colors.surface,
+		aa2: colors.accentText,
+		aa4: colors.tone,
+		aa5: colors.surface,
+		ab4: colors.tone,
+		ab5: colors.surface,
+	};
+	return {
+		themeID: dark ? 200 : 0,
+		noXMLTag: true,
+		themeOverrides: overrides,
+	};
+}
+
+export function activeConcreteTheme(doc?: Document): ConcreteTheme {
+	const targetDoc =
+		doc ?? (typeof document !== "undefined" ? document : undefined);
+	const raw = targetDoc?.documentElement?.getAttribute("data-theme");
+	const setting = parseThemeSetting(raw);
+	const prefersDark =
+		targetDoc?.defaultView?.matchMedia?.("(prefers-color-scheme: dark)")
+			.matches === true;
+	return resolveTheme(setting, prefersDark);
+}
+
+export async function renderD2(
+	source: string,
+	theme?: ConcreteTheme,
+): Promise<string> {
 	const d2 = await acquireD2();
+	const options = d2ThemeOptions(theme ?? activeConcreteTheme());
 	try {
-		return await d2.renderSVG(source);
+		return await d2.renderSVG(source, options);
 	} catch (error) {
 		if (
 			error instanceof Error &&
@@ -279,33 +327,41 @@ async function renderNomnoml(source: string): Promise<string> {
 	return nomnoml.renderSvg(source);
 }
 
-const renderers: Record<string, (source: string) => Promise<string>> = {
-	mermaid: renderMermaid,
+const renderers: Record<
+	string,
+	(source: string, theme?: ConcreteTheme) => Promise<string>
+> = {
+	mermaid: (source) => renderMermaid(source),
 	d2: renderD2,
-	nomnoml: renderNomnoml,
+	nomnoml: (source) => renderNomnoml(source),
 	svg: async (source) => source,
 };
 
 export async function renderDiagram(
 	lang: string,
 	source: string,
+	theme?: ConcreteTheme,
 ): Promise<string> {
 	const render = renderers[lang];
 	if (!render) throw new Error(`no diagram renderer for ${lang}`);
-	const cached = defaultCache.get(lang, source);
+	const resolvedTheme =
+		lang === "d2" ? (theme ?? activeConcreteTheme()) : undefined;
+	const cacheLang =
+		resolvedTheme !== undefined ? `${lang}:${resolvedTheme}` : lang;
+	const cached = defaultCache.get(cacheLang, source);
 	if (cached !== null) {
 		return cached;
 	}
-	const flightKey = `${lang}\0${source}`;
+	const flightKey = `${cacheLang}\0${source}`;
 	const pending = inFlight.get(flightKey);
 	if (pending !== undefined) {
 		return pending;
 	}
-	const task = render(source)
+	const task = render(source, resolvedTheme)
 		.then((raw) => {
 			const sanitized = sanitizeSvg(raw);
 			if (sanitized !== "") {
-				defaultCache.set(lang, source, sanitized);
+				defaultCache.set(cacheLang, source, sanitized);
 			}
 			return sanitized;
 		})

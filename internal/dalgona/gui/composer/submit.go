@@ -5,9 +5,11 @@ package composer
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -29,6 +31,7 @@ const (
 	noticeShellSize    = "The command exceeds 64 KiB; shorten it."
 	noticeShellWait    = "The previous command is waiting for terminal permission"
 	noticeSpace        = "A command takes no text after its name. Start with // to send a message that begins with /."
+	noticeRunUsage     = "Usage: /run <boost|teamwork|swarm|path.star> [prompt]"
 )
 
 type submitKind uint8
@@ -156,21 +159,24 @@ func (d *Dock) commit(env frame, kind submitKind, typed string) {
 }
 
 func (d *Dock) submitCommand(env frame, e entry) {
-	if word, rest := firstWord(e.body); word == "sandbox" && rest {
-		d.runSandboxCommand(env, strings.TrimSpace(e.body[len(word):]))
-		return
-	}
-	query, ok := e.commandQuery()
-	if !ok {
+	name, args, hasSpace := e.commandParts()
+	c, found := lookupCommand(name)
+	if hasSpace && !c.acceptsArgs {
 		d.notice.fail(noticeSpace)
 		return
 	}
-	c, found := lookupCommand(query)
 	if !found {
-		d.notice.fail(unknownCommand(query))
+		d.notice.fail(unknownCommand(name))
 		return
 	}
-	d.openCommand(env, c)
+	switch c.name {
+	case "run":
+		d.submitRecipeRun(env, c, args)
+	case "sandbox":
+		d.runSandboxCommand(env, args)
+	default:
+		d.openCommand(env, c)
+	}
 }
 
 func (d *Dock) runSandboxCommand(env frame, arg string) {
@@ -198,6 +204,14 @@ func (d *Dock) runSandboxCommand(env frame, arg string) {
 }
 
 func (d *Dock) openCommand(env frame, c command) {
+	if c.name == "run" {
+		if reason := recipeRefusal(env, c); reason != "" {
+			d.notice.fail(reason)
+			return
+		}
+		d.primeRunCommand(env)
+		return
+	}
 	if reason := c.unmet(d.context(env)); reason != "" {
 		d.notice.fail(reason)
 		return
@@ -209,6 +223,100 @@ func (d *Dock) openCommand(env frame, c command) {
 		route.Context = "composer"
 	}
 	env.Open(route)
+}
+
+func (d *Dock) primeRunCommand(env frame) {
+	const prefix = "/run "
+	end := len(prefix)
+	if d.setEditor(textinput.Draft{Text: prefix, Selection: textinput.Range{Start: end, End: end}}) == nil {
+		d.palette.closed = true
+		d.recall.reset()
+		d.notice.clear()
+		d.push(env)
+	}
+}
+
+func (d *Dock) submitRecipeRun(env frame, c command, args string) {
+	if reason := recipeRefusal(env, c); reason != "" {
+		d.notice.fail(reason)
+		return
+	}
+	target, prompt, ok := parseRunArgs(args)
+	if !ok {
+		d.notice.fail(noticeRunUsage)
+		return
+	}
+	if !validRunTarget(target) {
+		d.notice.fail(fmt.Sprintf("Unknown recipe %q. %s", target, noticeRunUsage))
+		return
+	}
+	cwd := ""
+	if tv, exists := threadOf(env); exists {
+		cwd = tv.Thread.Cwd
+	}
+	if d.recipeCall != "" {
+		env.Submit(state.CancelCall{ID: d.recipeCall})
+	}
+	id := state.CallID("composer-recipe-" + strconv.FormatUint(d.nextTicket(), 10))
+	d.recipeCall = id
+	env.Submit(state.RecipeRunCall(id, env.Thread.Endpoint, rpc.RecipeRunParams{
+		ThreadID: env.Thread.Thread,
+		Target:   target,
+		Prompt:   prompt,
+		Cwd:      cwd,
+	}))
+	d.clearField(env)
+	d.notice.clear()
+}
+
+func recipeRefusal(env frame, c command) string {
+	ctx := threadContext{open: env.Thread != (state.ThreadKey{}), running: recipeBusy(env)}
+	if reason := c.unmet(ctx); reason != "" {
+		return reason
+	}
+	return sendBlock(env)
+}
+
+func recipeBusy(env frame) bool {
+	tv, ok := threadOf(env)
+	if !ok {
+		return false
+	}
+	if tv.ActiveTurn != "" || tv.Thread.Status.Type == "active" {
+		return true
+	}
+	return slices.ContainsFunc(tv.Requests, func(r state.RequestView) bool { return !r.Answered })
+}
+
+func (d *Dock) settleRecipeRun(env frame) {
+	if d.recipeCall == "" {
+		return
+	}
+	cv, ok := env.view.Call(d.recipeCall)
+	if !ok || cv.State == state.CallRunning || cv.State == state.CallUnknown {
+		return
+	}
+	id := d.recipeCall
+	d.recipeCall = ""
+	env.Submit(state.CancelCall{ID: id})
+	d.finishRecipeCall(env, cv)
+}
+
+func (d *Dock) finishRecipeCall(env frame, cv state.CallView) {
+	if cv.State == state.CallFailed {
+		if cv.Err != nil {
+			d.notice.fail(cv.Err.Error())
+		}
+		return
+	}
+	res, err := state.DecodeRecipeRunResult(cv.Result)
+	if err != nil {
+		d.notice.fail(err.Error())
+		return
+	}
+	if env.Announce != nil {
+		env.Announce(platform.Announcement{Kind: platform.AnnounceCompletion, Text: "Started recipe " + res.Target})
+	}
 }
 
 func (d *Dock) runShell(env frame, e entry, alt bool) {

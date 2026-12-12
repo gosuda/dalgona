@@ -192,7 +192,7 @@ function onKeydown(event: KeyboardEvent): void {
 		max-width: 100%;
 		min-height: 7rem;
 		margin: var(--space-4) 0;
-		border-inline-start: 4px solid var(--text);
+		border-inline-start: var(--space-1) solid var(--text);
 		border-radius: var(--radius-control);
 		background: var(--tone);
 		padding: var(--space-4) var(--space-4);

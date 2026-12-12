@@ -3,9 +3,16 @@
 package panel
 
 import (
+	"fmt"
+	"image"
+	"slices"
+	"strings"
+
 	"gioui.org/layout"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
 var authProgress = map[string]string{
@@ -14,7 +21,7 @@ var authProgress = map[string]string{
 	rpc.AuthStateExchanging:    "Finishing the sign-in…",
 }
 
-func (l *loginPanel) providerRows(s *scene) []layout.Widget {
+func (l *loginPanel) bodyRows(gtx layout.Context, s *scene, groups []authGroup) []layout.Widget {
 	switch {
 	case l.listErr != "":
 		return []layout.Widget{
@@ -26,18 +33,104 @@ func (l *loginPanel) providerRows(s *scene) []layout.Widget {
 	case len(l.targets) == 0:
 		return []layout.Widget{s.para("This endpoint offers no sign-in providers.")}
 	}
-	for len(l.choices) < len(l.targets) {
+	master := l.masterRows(s, groups)
+	detail := l.detailPaneRows(s)
+	if gtx.Constraints.Max.X >= chrome.Dp(gtx, theme.StatusCompactWidth) {
+		return []layout.Widget{l.splitMasterDetail(s, master, detail)}
+	}
+	return slices.Concat(master, detail)
+}
+
+func (l *loginPanel) splitMasterDetail(s *scene, master, detail []layout.Widget) layout.Widget {
+	p := s.env.Theme.Palette()
+	return func(gtx layout.Context) layout.Dimensions {
+		gap := chrome.Dp(gtx, theme.Space4)
+		border := chrome.Dp(gtx, theme.BorderWidth)
+		return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Start}.Layout(gtx,
+			layout.Flexed(2, stackRows(master)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(gap, 0)}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				h := max(gtx.Constraints.Min.Y, chrome.Dp(gtx, theme.ControlHeight))
+				chrome.FillRect(gtx, p.Line, image.Rect(0, 0, border, h))
+				return layout.Dimensions{Size: image.Pt(border, h)}
+			}),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(gap, 0)}
+			}),
+			layout.Flexed(3, stackRows(detail)),
+		)
+	}
+}
+
+func stackRows(widgets []layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		children := make([]layout.FlexChild, 0, len(widgets)*2)
+		for i, w := range widgets {
+			if i > 0 {
+				children = append(children, layout.Rigid(layout.Spacer{Height: dpUnit(theme.Space2)}.Layout))
+			}
+			children = append(children, layout.Rigid(w))
+		}
+		return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+	}
+}
+
+func (l *loginPanel) masterRows(s *scene, groups []authGroup) []layout.Widget {
+	out := []layout.Widget{func(gtx layout.Context) layout.Dimensions { return l.filter.layout(gtx, s) }}
+	visible := flattenAuthGroups(groups)
+	for len(l.choices) < len(visible) {
 		l.choices = append(l.choices, Choice{})
 	}
-	out := []layout.Widget{s.legend("Provider")}
-	for i, d := range l.targets {
-		o := Option{Label: d.DisplayName, Marker: "Not signed in", Selected: targetKey(d.Target) == l.picked}
-		if d.SignedIn {
-			o.Marker = "Signed in"
+	if len(visible) == 0 {
+		return append(out, s.note("No providers or runners match this filter."))
+	}
+	idx := 0
+	for _, g := range groups {
+		out = append(out, s.legend(g.title))
+		for _, d := range g.items {
+			choiceIdx := idx
+			item := d
+			out = append(out, func(gtx layout.Context) layout.Dimensions {
+				return l.choices[choiceIdx].Layout(gtx, s.frame, s.env, providerOption(item, l.picked))
+			})
+			idx++
 		}
-		out = append(out, func(gtx layout.Context) layout.Dimensions { return l.choices[i].Layout(gtx, s.frame, s.env, o) })
 	}
 	return out
+}
+
+func providerOption(d rpc.AuthDescriptor, picked string) Option {
+	marker := "Not signed in"
+	if d.SignedIn {
+		marker = "Signed in"
+	}
+	return Option{
+		Label:       d.DisplayName,
+		Description: providerSummary(d),
+		Marker:      marker,
+		Selected:    targetKey(d.Target) == picked,
+	}
+}
+
+func providerSummary(d rpc.AuthDescriptor) string {
+	var parts []string
+	if d.AccountLabel != "" {
+		parts = append(parts, d.AccountLabel)
+	}
+	if len(d.Slots) > 1 {
+		parts = append(parts, fmt.Sprintf("%d slots", len(d.Slots)))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (l *loginPanel) detailPaneRows(s *scene) []layout.Widget {
+	d, ok := l.chosen()
+	if !ok {
+		return []layout.Widget{s.note("Choose a provider or runner to view credentials and sign in.")}
+	}
+	return l.detailRows(s, d)
 }
 
 func (l *loginPanel) button(s *scene, b *Button, label string, kind Kind) layout.Widget {
@@ -45,23 +138,20 @@ func (l *loginPanel) button(s *scene, b *Button, label string, kind Kind) layout
 }
 
 func (l *loginPanel) detailRows(s *scene, d rpc.AuthDescriptor) []layout.Widget {
-	account := "Not signed in."
-	if d.SignedIn {
-		account = "Signed in."
-		if d.AccountLabel != "" {
-			account = "Signed in as " + d.AccountLabel + "."
-		}
-	}
-	out := []layout.Widget{s.legend(d.DisplayName), s.note(account)}
+	out := []layout.Widget{s.legend(d.DisplayName), s.note(accountSummary(d))}
 	if d.UnavailableReason != "" {
 		out = append(out, s.para("Sign-in is unavailable: "+d.UnavailableReason))
 	}
-	flows := l.offered(s.env.View, d)
-	if len(flows) == 0 && d.UnavailableReason == "" {
+	out = append(out, l.slotRows(s, d)...)
+	offered := l.offered(s.env.View, d)
+	if len(offered) == 0 && d.UnavailableReason == "" {
 		out = append(out, s.para("No sign-in method for "+d.DisplayName+" works from this computer on this endpoint."))
 	}
-	out = append(out, l.flowChoiceRows(s, flows)...)
+	out = append(out, l.binaryModeRows(s, d, offered)...)
 	if flow := l.currentFlow(s.env.View, d); flow != "" {
+		if flow != rpc.AuthFlowAPIKey {
+			out = append(out, l.flowChoiceRows(s, signInFlowsOf(offered))...)
+		}
 		out = append(out, l.flowRows(s, flow)...)
 	}
 	if l.done != "" {
@@ -72,6 +162,86 @@ func (l *loginPanel) detailRows(s *scene, d rpc.AuthDescriptor) []layout.Widget 
 		out = append(out, l.logout.button(s, "Log out", "Logging out", Destructive))
 	}
 	return out
+}
+
+func accountSummary(d rpc.AuthDescriptor) string {
+	if !d.SignedIn {
+		return "Not signed in."
+	}
+	if d.AccountLabel != "" {
+		return "Signed in as " + d.AccountLabel + "."
+	}
+	return "Signed in."
+}
+
+func (l *loginPanel) slotRows(s *scene, d rpc.AuthDescriptor) []layout.Widget {
+	if len(d.Slots) == 0 {
+		return nil
+	}
+	for len(l.slotRemoves) < len(d.Slots) {
+		l.slotRemoves = append(l.slotRemoves, Button{})
+	}
+	out := []layout.Widget{s.legend(fmt.Sprintf("Slots (%d)", len(d.Slots)))}
+	for i, slot := range d.Slots {
+		idx := i
+		summary := formatSlotSummary(slot)
+		out = append(out, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+				layout.Flexed(1, s.note(summary)),
+				layout.Rigid(layout.Spacer{Width: dpUnit(theme.Space2)}.Layout),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return l.slotRemoves[idx].Layout(gtx, s.frame, s.env, "Remove", Quiet)
+				}),
+			)
+		})
+	}
+	out = append(out, l.button(s, &l.addSlotBtn, "Add slot", Secondary))
+	if l.addingSlot {
+		out = append(out, s.note("Adding another credential slot for "+d.DisplayName+"."))
+	}
+	return out
+}
+
+func formatSlotSummary(slot rpc.AuthSlotSummary) string {
+	parts := []string{fmt.Sprintf("#%d", slot.Index+1), slot.Label}
+	if slot.Kind != "" {
+		parts = append(parts, slot.Kind)
+	}
+	if slot.Source != "" {
+		parts = append(parts, slot.Source)
+	}
+	if slot.Status != "" {
+		parts = append(parts, slot.Status)
+	}
+	if slot.Active {
+		parts = append(parts, "Active")
+	}
+	return strings.Join(parts, " · ")
+}
+
+func (l *loginPanel) binaryModeRows(s *scene, d rpc.AuthDescriptor, offered []string) []layout.Widget {
+	hasKey := slices.Contains(offered, rpc.AuthFlowAPIKey)
+	signIn := signInFlowsOf(offered)
+	if !hasKey || len(signIn) == 0 {
+		return nil
+	}
+	flow := l.currentFlow(s.env.View, d)
+	signInKind, keyKind := Secondary, Quiet
+	if flow == rpc.AuthFlowAPIKey {
+		signInKind, keyKind = Quiet, Secondary
+	}
+	l.signInBtn.Disabled = l.flow.live()
+	l.apiKeyBtn.Disabled = l.flow.live()
+	return []layout.Widget{func(gtx layout.Context) layout.Dimensions {
+		return flowWidgetRow(gtx,
+			l.button(s, &l.signInBtn, "Sign in", signInKind),
+			l.button(s, &l.apiKeyBtn, "API key", keyKind),
+		)
+	}}
+}
+
+func flowWidgetRow(gtx layout.Context, widgets ...layout.Widget) layout.Dimensions {
+	return flow(gtx, widgets)
 }
 
 func (l *loginPanel) flowChoiceRows(s *scene, flows []string) []layout.Widget {

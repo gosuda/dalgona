@@ -126,7 +126,7 @@ async function copyMessage(text: string): Promise<void> {
 	}
 
 	.user-message {
-		border-inline-start: 2px solid var(--accent-text);
+		border-inline-start: var(--selection-bar-width) solid var(--accent-text);
 		padding: var(--space-2) var(--space-4);
 		background: var(--tone);
 	}

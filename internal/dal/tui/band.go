@@ -71,7 +71,15 @@ func (m *model) iconSet() iconSet {
 
 func (m *model) bandRow() string {
 	left, right := m.bandSegments()
-	return m.screen.dockTheme().paint(roleDim, renderBand(&m.screen, left, right, m.screen.width))
+	plain := renderBand(&m.screen, left, right, m.screen.width)
+	th := m.screen.dockTheme()
+	if m.live.subagents.failed > 0 {
+		failedWord := fmt.Sprintf("%d failed", m.live.subagents.failed)
+		if before, after, ok := strings.Cut(plain, failedWord); ok {
+			return th.paint(roleDim, before) + th.paintBold(roleFailedText, failedWord) + th.paint(roleDim, after)
+		}
+	}
+	return th.paint(roleDim, plain)
 }
 
 func (m *model) bandSegments() (left, right []segment) {
@@ -100,6 +108,7 @@ func (m *model) bandSegments() (left, right []segment) {
 	left = add(left, "sandbox", m.sandboxText(icons), 0)
 	left = add(left, "folder", m.folderText(icons), 2)
 	left = add(left, "queue", queueText(icons, len(m.queue)), 3)
+	left = add(left, "agents", m.agentsCapsuleText(), 4)
 	left = append(left, segment{id: "status", text: m.candyStatusWord(), rank: 1})
 	right = add(nil, "cost", m.costText(), 5)
 	right = add(right, "context", m.contextText(icons), 0)

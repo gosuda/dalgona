@@ -90,3 +90,7 @@ A user `accept_session` resolution MUST create a thread grant once the fold know
 Thread grants MUST fold over the full journal, so they survive a revert, a leaf move, and a restart.
 
 A sandbox choice of `Accept` MUST route every exec call of the thread that reaches the choice step to the human approval path. No thread grant MUST apply.
+
+## Post-turn gate commands
+
+`GateCommand` MUST NOT run on a `ReadOnly` thread. When `created.ReadOnly` is true, the host MUST refuse `GateCommand` attachment and leave the thread read-only.

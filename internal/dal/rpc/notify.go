@@ -365,3 +365,20 @@ func (f SandboxFallback) Encode(o *Writer) {
 	}
 	o.Close()
 }
+
+func (n TopologyUpdatedNotification) MarshalJSONTo(enc *jsontext.Encoder) error {
+	return marshalTo(enc, n)
+}
+
+func (n TopologyUpdatedNotification) Encode(o *Writer) {
+	o.Open()
+	o.Str("threadId", n.ThreadID)
+	o.OptStr("recipe", n.Recipe)
+	o.Int("activeCount", int64(n.ActiveCount))
+	o.Int("doneCount", int64(n.DoneCount))
+	o.Int("failedCount", int64(n.FailedCount))
+	o.Str("d2Source", n.D2Source)
+	encodeSlice(o, "nodes", n.Nodes)
+	encodeSlice(o, "edges", n.Edges)
+	o.Close()
+}

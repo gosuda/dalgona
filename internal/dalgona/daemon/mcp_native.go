@@ -29,11 +29,12 @@ const (
 )
 
 type mcpConfigService struct {
-	batteries *battery.Daemon
-	write     sync.Mutex
-	mu        sync.Mutex
-	issued    map[string]string
-	order     []string
+	batteries     *battery.Daemon
+	writeDisabled func(string, map[string]config.MCPServerSpec) error
+	write         sync.Mutex
+	mu            sync.Mutex
+	issued        map[string]string
+	order         []string
 }
 
 type mcpConfigCall struct {
@@ -42,7 +43,18 @@ type mcpConfigCall struct {
 }
 
 func newMCPConfigService(batteries *battery.Daemon) *mcpConfigService {
-	return &mcpConfigService{batteries: batteries, issued: map[string]string{}}
+	return &mcpConfigService{
+		batteries:     batteries,
+		writeDisabled: config.WriteDisabledMCPServers,
+		issued:        map[string]string{},
+	}
+}
+
+func (m *mcpConfigService) saveDisabled(home string, disabled map[string]config.MCPServerSpec) error {
+	if m.writeDisabled != nil {
+		return m.writeDisabled(home, disabled)
+	}
+	return config.WriteDisabledMCPServers(home, disabled)
 }
 
 func (m *mcpConfigService) extensions(host *agent.Host) map[string]rpcserver.Extension {

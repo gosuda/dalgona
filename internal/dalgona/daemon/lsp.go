@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"encoding/json/jsontext"
 	json "encoding/json/v2"
 	"errors"
@@ -19,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
@@ -30,6 +32,10 @@ const (
 	defaultLSPTimeout     = 5 * time.Second
 	defaultLSPDiagTimeout = 1500 * time.Millisecond
 	defaultLSPWaitDelay   = 2 * time.Second
+	defaultLSPIdleTTL     = 5 * time.Minute
+	defaultLSPShutdownTTL = 250 * time.Millisecond
+	defaultMaxLSPSessions = 8
+	maxLSPOpenDocs        = 256
 	maxLSPFileBytes       = 1 << 20
 	maxLSPFrameBytes      = 4 << 20
 	lspMethodNotFoundErr  = -32601
@@ -55,17 +61,52 @@ var extToLanguage = map[string]string{
 	".svelte": "svelte",
 }
 
-func lspQueryHook(host *agent.Host) func(context.Context, rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
-	return func(ctx context.Context, p rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
-		return queryLSP(ctx, host.Config().LSP, p)
+type lspPoolKey struct {
+	root    string
+	command string
+	args    string
+	env     string
+}
+
+type lspPoolEntry struct {
+	key      lspPoolKey
+	sem      chan struct{}
+	sess     *lspSession
+	inUse    int
+	lastUsed time.Time
+	evicted  bool
+}
+
+type lspPool struct {
+	idleTTL     time.Duration
+	maxSessions int
+	now         func() time.Time
+	mu          sync.Mutex
+	closed      bool
+	entries     map[lspPoolKey]*lspPoolEntry
+	reapTimer   *time.Timer
+}
+
+func newLSPPool(idleTTL time.Duration, maxSessions int) *lspPool {
+	return &lspPool{
+		idleTTL:     idleTTL,
+		maxSessions: max(maxSessions, 1),
+		now:         time.Now,
+		entries:     map[lspPoolKey]*lspPoolEntry{},
 	}
 }
 
-func queryLSP(ctx context.Context, cfg config.LSPConfig, p rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
+func (p *lspPool) queryHook(host *agent.Host) func(context.Context, rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
+	return func(ctx context.Context, params rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
+		return p.query(ctx, host.Config().LSP, params)
+	}
+}
+
+func (p *lspPool) query(ctx context.Context, cfg config.LSPConfig, params rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
 	if !cfg.Enabled {
 		return rpc.LSPQueryResult{Available: false}, nil
 	}
-	root, absPath, err := resolveLSPPaths(p.Cwd, p.Path)
+	root, absPath, err := resolveLSPPaths(params.Cwd, params.Path)
 	if err != nil {
 		return rpc.LSPQueryResult{}, invalidNative(err.Error())
 	}
@@ -81,8 +122,8 @@ func queryLSP(ctx context.Context, cfg config.LSPConfig, p rpc.LSPQueryParams) (
 	if err != nil {
 		return rpc.LSPQueryResult{}, invalidNative(err.Error())
 	}
-	return runLSPQuery(ctx, lspRunSpec{
-		exe: exe, spec: spec, root: root, absPath: absPath, language: lang, source: source, params: p,
+	return p.runPooledQuery(ctx, lspRunSpec{
+		exe: exe, spec: spec, root: root, absPath: absPath, language: lang, source: source, params: params,
 	})
 }
 
@@ -96,23 +137,268 @@ type lspRunSpec struct {
 	params   rpc.LSPQueryParams
 }
 
-func runLSPQuery(ctx context.Context, run lspRunSpec) (rpc.LSPQueryResult, error) {
+func poolKeyForSpec(run lspRunSpec) lspPoolKey {
+	envParts := make([]string, 0, len(run.spec.Env))
+	for _, key := range slices.Sorted(maps.Keys(run.spec.Env)) {
+		envParts = append(envParts, key+"="+run.spec.Env[key])
+	}
+	return lspPoolKey{
+		root:    run.root,
+		command: run.exe,
+		args:    strings.Join(run.spec.Args, "\x00"),
+		env:     strings.Join(envParts, "\x00"),
+	}
+}
+
+func (p *lspPool) runPooledQuery(ctx context.Context, run lspRunSpec) (rpc.LSPQueryResult, error) {
 	qctx, cancel := context.WithTimeout(ctx, defaultLSPTimeout)
 	defer cancel()
-	sess, err := startLSPSession(qctx, run.exe, run.spec, run.root)
-	if err != nil {
+	entry, evicted, ok := p.acquire(poolKeyForSpec(run))
+	closeLSPSessions(evicted)
+	if !ok {
 		return rpc.LSPQueryResult{Available: false}, nil
 	}
-	defer sess.close()
-	uri := pathToFileURI(run.absPath)
-	if err = sess.handshake(qctx, pathToFileURI(run.root), uri, run.language, run.source); err != nil {
+	broken := false
+	defer func() {
+		if stale := p.release(entry, broken); stale != nil {
+			stale.close()
+		}
+	}()
+	select {
+	case entry.sem <- struct{}{}:
+		defer func() { <-entry.sem }()
+	case <-qctx.Done():
 		return rpc.LSPQueryResult{Available: false}, nil
 	}
-	res, err := sess.dispatch(qctx, run.root, uri, run.params)
+	res, err := p.executeOnEntry(qctx, entry, run)
 	if err != nil {
+		broken = true
 		return rpc.LSPQueryResult{Available: false}, nil
 	}
 	return res, nil
+}
+
+func (p *lspPool) executeOnEntry(ctx context.Context, entry *lspPoolEntry, run lspRunSpec) (rpc.LSPQueryResult, error) {
+	sess, reused, err := p.ensureSession(ctx, entry, run)
+	if err != nil {
+		return rpc.LSPQueryResult{}, err
+	}
+	res, err := dispatchOnSession(ctx, sess, run)
+	if err == nil || !reused || sess.alive() {
+		return res, err
+	}
+	p.detachSession(entry, sess)
+	sess, _, err = p.ensureSession(ctx, entry, run)
+	if err != nil {
+		return rpc.LSPQueryResult{}, err
+	}
+	return dispatchOnSession(ctx, sess, run)
+}
+
+func dispatchOnSession(ctx context.Context, sess *lspSession, run lspRunSpec) (rpc.LSPQueryResult, error) {
+	uri := pathToFileURI(run.absPath)
+	if err := sess.refreshOpenDocs(ctx, uri); err != nil {
+		return rpc.LSPQueryResult{}, err
+	}
+	if err := sess.syncDocument(ctx, run.absPath, uri, run.language, run.source); err != nil {
+		return rpc.LSPQueryResult{}, err
+	}
+	return sess.dispatch(ctx, run.root, uri, run.params)
+}
+
+func (p *lspPool) ensureSession(ctx context.Context, entry *lspPoolEntry, run lspRunSpec) (*lspSession, bool, error) {
+	p.mu.Lock()
+	existing := entry.sess
+	if existing != nil && existing.alive() && !p.closed && !entry.evicted {
+		p.mu.Unlock()
+		return existing, true, nil
+	}
+	if existing != nil {
+		entry.sess = nil
+	}
+	closed := p.closed || entry.evicted
+	p.mu.Unlock()
+	if existing != nil {
+		existing.close()
+	}
+	if closed {
+		return nil, false, io.ErrClosedPipe
+	}
+	return p.startAndAttach(ctx, entry, run)
+}
+
+func (p *lspPool) startAndAttach(ctx context.Context, entry *lspPoolEntry, run lspRunSpec) (*lspSession, bool, error) {
+	sess, err := startLSPSession(run.exe, run.spec, run.root)
+	if err != nil {
+		return nil, false, err
+	}
+	if err = sess.initialize(ctx, pathToFileURI(run.root)); err != nil {
+		sess.close()
+		return nil, false, err
+	}
+	p.mu.Lock()
+	if p.closed || entry.evicted {
+		p.mu.Unlock()
+		sess.close()
+		return nil, false, io.ErrClosedPipe
+	}
+	entry.sess = sess
+	p.mu.Unlock()
+	return sess, false, nil
+}
+
+func (p *lspPool) detachSession(entry *lspPoolEntry, sess *lspSession) {
+	p.mu.Lock()
+	if entry.sess == sess {
+		entry.sess = nil
+	}
+	p.mu.Unlock()
+	sess.close()
+}
+
+func (p *lspPool) acquire(key lspPoolKey) (*lspPoolEntry, []*lspSession, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return nil, nil, false
+	}
+	if entry, ok := p.entries[key]; ok {
+		entry.inUse++
+		return entry, nil, true
+	}
+	entry := &lspPoolEntry{
+		key:      key,
+		sem:      make(chan struct{}, 1),
+		inUse:    1,
+		lastUsed: p.now(),
+	}
+	p.entries[key] = entry
+	return entry, p.evictOverflowLocked(key), true
+}
+
+func (p *lspPool) release(entry *lspPoolEntry, broken bool) *lspSession {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	entry.inUse--
+	entry.lastUsed = p.now()
+	if broken || entry.evicted || p.closed {
+		entry.evicted = true
+		if p.entries[entry.key] == entry {
+			delete(p.entries, entry.key)
+		}
+		if entry.inUse == 0 {
+			sess := entry.sess
+			entry.sess = nil
+			p.scheduleReapLocked()
+			return sess
+		}
+		return nil
+	}
+	p.scheduleReapLocked()
+	return nil
+}
+
+func (p *lspPool) evictOverflowLocked(keep lspPoolKey) []*lspSession {
+	var evicted []*lspSession
+	for len(p.entries) > p.maxSessions {
+		victim := p.oldestIdleLocked(keep)
+		if victim == nil {
+			break
+		}
+		delete(p.entries, victim.key)
+		victim.evicted = true
+		if victim.sess != nil {
+			evicted = append(evicted, victim.sess)
+			victim.sess = nil
+		}
+	}
+	return evicted
+}
+
+func (p *lspPool) oldestIdleLocked(skip lspPoolKey) *lspPoolEntry {
+	var oldest *lspPoolEntry
+	for key, entry := range p.entries {
+		if key == skip || entry.inUse > 0 {
+			continue
+		}
+		if oldest == nil || entry.lastUsed.Before(oldest.lastUsed) {
+			oldest = entry
+		}
+	}
+	return oldest
+}
+
+func (p *lspPool) scheduleReapLocked() {
+	if p.closed || p.idleTTL <= 0 {
+		return
+	}
+	oldest := p.oldestIdleLocked(lspPoolKey{})
+	if oldest == nil {
+		if p.reapTimer != nil {
+			p.reapTimer.Stop()
+			p.reapTimer = nil
+		}
+		return
+	}
+	delay := max(oldest.lastUsed.Add(p.idleTTL).Sub(p.now()), time.Millisecond)
+	if p.reapTimer != nil {
+		p.reapTimer.Stop()
+	}
+	p.reapTimer = time.AfterFunc(delay, p.reapIdle)
+}
+
+func (p *lspPool) reapIdle() {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return
+	}
+	cutoff := p.now().Add(-p.idleTTL)
+	var expired []*lspSession
+	for key, entry := range p.entries {
+		if entry.inUse == 0 && !entry.lastUsed.After(cutoff) {
+			delete(p.entries, key)
+			entry.evicted = true
+			if entry.sess != nil {
+				expired = append(expired, entry.sess)
+				entry.sess = nil
+			}
+		}
+	}
+	p.scheduleReapLocked()
+	p.mu.Unlock()
+	closeLSPSessions(expired)
+}
+
+func (p *lspPool) close() error {
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		return nil
+	}
+	p.closed = true
+	if p.reapTimer != nil {
+		p.reapTimer.Stop()
+		p.reapTimer = nil
+	}
+	sessions := make([]*lspSession, 0, len(p.entries))
+	for _, entry := range p.entries {
+		entry.evicted = true
+		if entry.sess != nil {
+			sessions = append(sessions, entry.sess)
+			entry.sess = nil
+		}
+	}
+	clear(p.entries)
+	p.mu.Unlock()
+	closeLSPSessions(sessions)
+	return nil
+}
+
+func closeLSPSessions(sessions []*lspSession) {
+	for _, sess := range sessions {
+		sess.close()
+	}
 }
 
 func resolveLSPPaths(cwd, path string) (string, string, error) {
@@ -198,22 +484,41 @@ func serverMatchesLanguage(languages []string, lang, ext string) bool {
 	return false
 }
 
+type lspOpenDoc struct {
+	absPath  string
+	version  int
+	hash     [32]byte
+	lastUsed int64
+}
+
 type lspSession struct {
-	cmd         *exec.Cmd
-	stdin       io.WriteCloser
-	stdout      io.Closer
-	reader      *bufio.Reader
-	diagWait    time.Duration
-	mu          sync.Mutex
-	nextID      int64
-	diagnostics map[string][]string
-	diagSignals map[string]chan struct{}
-	pending     map[int64]chan lspMessage
-	readErr     error
-	readerDone  chan struct{}
+	cmd            *exec.Cmd
+	stdin          io.WriteCloser
+	stdout         io.Closer
+	reader         *bufio.Reader
+	diagWait       time.Duration
+	writeMu        sync.Mutex
+	mu             sync.Mutex
+	nextID         int64
+	diagnostics    map[string][]string
+	diagSignals    map[string]chan struct{}
+	pending        map[int64]chan lspMessage
+	openDocs       map[string]*lspOpenDoc
+	docClock       int64
+	readErr        error
+	readerDone     chan struct{}
+	replyCh        chan []byte
+	replyStop      chan struct{}
+	replyDone      chan struct{}
+	replyCtx       context.Context
+	replyCancel    context.CancelFunc
+	writeAborted   atomic.Bool
+	stdinCloseOnce sync.Once
+	closeOnce      sync.Once
 }
 
 func newLSPSession(cmd *exec.Cmd, stdin io.WriteCloser, stdout io.ReadCloser) *lspSession {
+	replyCtx, replyCancel := context.WithCancel(context.Background())
 	sess := &lspSession{
 		cmd:         cmd,
 		stdin:       stdin,
@@ -223,36 +528,47 @@ func newLSPSession(cmd *exec.Cmd, stdin io.WriteCloser, stdout io.ReadCloser) *l
 		diagnostics: map[string][]string{},
 		diagSignals: map[string]chan struct{}{},
 		pending:     map[int64]chan lspMessage{},
+		openDocs:    map[string]*lspOpenDoc{},
 		readerDone:  make(chan struct{}),
+		replyCh:     make(chan []byte, 64),
+		replyStop:   make(chan struct{}),
+		replyDone:   make(chan struct{}),
+		replyCtx:    replyCtx,
+		replyCancel: replyCancel,
 	}
+	go sess.replyLoop()
 	go sess.readLoop()
 	return sess
 }
 
-func startLSPSession(ctx context.Context, exe string, spec config.LSPServerSpec, root string) (*lspSession, error) {
-	cmd := exec.CommandContext(ctx, exe, spec.Args...)
+func startLSPSession(exe string, spec config.LSPServerSpec, root string) (*lspSession, error) {
+	cmd := exec.Command(exe, spec.Args...)
 	cmd.WaitDelay = defaultLSPWaitDelay
 	cmd.Dir = root
 	cmd.Env = mergeLSPEnv(spec.Env)
-	stdin, err := cmd.StdinPipe()
+	stdinR, stdinW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
 	stdoutR, stdoutW, err := os.Pipe()
 	if err != nil {
-		_ = stdin.Close()
+		_ = stdinR.Close()
+		_ = stdinW.Close()
 		return nil, err
 	}
+	cmd.Stdin = stdinR
 	cmd.Stdout = stdoutW
 	cmd.Stderr = io.Discard
 	if err = cmd.Start(); err != nil {
-		_ = stdin.Close()
+		_ = stdinR.Close()
+		_ = stdinW.Close()
 		_ = stdoutR.Close()
 		_ = stdoutW.Close()
 		return nil, err
 	}
+	_ = stdinR.Close()
 	_ = stdoutW.Close()
-	return newLSPSession(cmd, stdin, stdoutR), nil
+	return newLSPSession(cmd, stdinW, stdoutR), nil
 }
 
 func mergeLSPEnv(extra map[string]string) []string {
@@ -263,26 +579,99 @@ func mergeLSPEnv(extra map[string]string) []string {
 	return env
 }
 
-func (s *lspSession) close() {
-	if s.stdin != nil {
-		_ = s.stdin.Close()
+func (s *lspSession) alive() bool {
+	if s.readerDone == nil || s.writeAborted.Load() {
+		return false
 	}
-	hasProc := s.cmd != nil && s.cmd.Process != nil
-	if hasProc {
-		_ = s.cmd.Process.Kill()
-	}
-	if s.stdout != nil {
-		_ = s.stdout.Close()
-	}
-	if s.readerDone != nil {
-		<-s.readerDone
-	}
-	if hasProc {
-		_ = s.cmd.Wait()
+	select {
+	case <-s.readerDone:
+		return false
+	default:
+		return true
 	}
 }
 
-func (s *lspSession) handshake(ctx context.Context, rootURI, docURI, language, text string) error {
+func (s *lspSession) closeStdin() {
+	s.stdinCloseOnce.Do(func() {
+		closeIfNonNil(s.stdin)
+	})
+}
+
+func (s *lspSession) abortWrite() {
+	s.writeAborted.Store(true)
+	s.closeStdin()
+	if s.cmd != nil && s.cmd.Process != nil {
+		_ = s.cmd.Process.Kill()
+	}
+}
+
+func (s *lspSession) close() {
+	s.closeOnce.Do(s.shutdownSession)
+}
+
+func (s *lspSession) shutdownSession() {
+	hasProc := s.cmd != nil && s.cmd.Process != nil
+	if hasProc && s.alive() {
+		s.gracefulShutdown()
+	}
+	s.stopReplyWriter()
+	if hasProc {
+		s.stopProcess()
+	}
+	closeIfNonNil(s.stdout)
+	waitDone(s.readerDone)
+}
+
+func (s *lspSession) stopReplyWriter() {
+	if s.replyCancel != nil {
+		s.replyCancel()
+	}
+	if s.replyStop != nil {
+		close(s.replyStop)
+	}
+	s.closeStdin()
+	waitDone(s.replyDone)
+}
+
+func closeIfNonNil(c io.Closer) {
+	if c != nil {
+		_ = c.Close()
+	}
+}
+
+func waitDone(ch <-chan struct{}) {
+	if ch != nil {
+		<-ch
+	}
+}
+
+func (s *lspSession) gracefulShutdown() {
+	if s.writeAborted.Load() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), defaultLSPShutdownTTL)
+	defer cancel()
+	_, _ = s.call(ctx, "shutdown", nil)
+	_ = s.notify(ctx, "exit", nil)
+}
+
+func (s *lspSession) stopProcess() {
+	waited := make(chan struct{})
+	go func() {
+		_ = s.cmd.Wait()
+		close(waited)
+	}()
+	timer := time.NewTimer(defaultLSPShutdownTTL)
+	defer timer.Stop()
+	select {
+	case <-waited:
+	case <-timer.C:
+		_ = s.cmd.Process.Kill()
+		<-waited
+	}
+}
+
+func (s *lspSession) initialize(ctx context.Context, rootURI string) error {
 	initParams := map[string]any{
 		"processId": nil,
 		"rootUri":   rootURI,
@@ -298,17 +687,100 @@ func (s *lspSession) handshake(ctx context.Context, rootURI, docURI, language, t
 	if _, err := s.call(ctx, "initialize", initParams); err != nil {
 		return err
 	}
-	if err := s.notify("initialized", map[string]any{}); err != nil {
-		return err
+	return s.notify(ctx, "initialized", map[string]any{})
+}
+
+func (s *lspSession) refreshOpenDocs(ctx context.Context, currentURI string) error {
+	for _, uri := range slices.Sorted(maps.Keys(s.openDocs)) {
+		if uri == currentURI {
+			continue
+		}
+		if err := s.refreshOneDoc(ctx, uri, s.openDocs[uri]); err != nil {
+			return err
+		}
 	}
-	return s.notify("textDocument/didOpen", map[string]any{
+	return nil
+}
+
+func (s *lspSession) refreshOneDoc(ctx context.Context, uri string, doc *lspOpenDoc) error {
+	if doc.absPath == "" {
+		return nil
+	}
+	text, err := readBoundedLSPFile(doc.absPath)
+	if err != nil {
+		delete(s.openDocs, uri)
+		s.clearDiagnostics(uri)
+		return s.notify(ctx, "textDocument/didClose", map[string]any{
+			"textDocument": map[string]string{"uri": uri},
+		})
+	}
+	hash := sha256.Sum256([]byte(text))
+	if doc.hash == hash {
+		return nil
+	}
+	doc.version++
+	doc.hash = hash
+	s.clearDiagnostics(uri)
+	return s.notify(ctx, "textDocument/didChange", map[string]any{
+		"textDocument":   map[string]any{"uri": uri, "version": doc.version},
+		"contentChanges": []map[string]string{{"text": text}},
+	})
+}
+
+func (s *lspSession) syncDocument(ctx context.Context, absPath, uri, language, text string) error {
+	hash := sha256.Sum256([]byte(text))
+	s.docClock++
+	if doc, opened := s.openDocs[uri]; opened {
+		doc.absPath = absPath
+		doc.lastUsed = s.docClock
+		if doc.hash == hash {
+			return nil
+		}
+		doc.version++
+		doc.hash = hash
+		s.clearDiagnostics(uri)
+		return s.notify(ctx, "textDocument/didChange", map[string]any{
+			"textDocument":   map[string]any{"uri": uri, "version": doc.version},
+			"contentChanges": []map[string]string{{"text": text}},
+		})
+	}
+	if len(s.openDocs) >= maxLSPOpenDocs {
+		s.evictOldestDoc(ctx)
+	}
+	s.openDocs[uri] = &lspOpenDoc{absPath: absPath, version: 1, hash: hash, lastUsed: s.docClock}
+	return s.notify(ctx, "textDocument/didOpen", map[string]any{
 		"textDocument": map[string]any{
-			"uri":        docURI,
+			"uri":        uri,
 			"languageId": language,
 			"version":    1,
 			"text":       text,
 		},
 	})
+}
+
+func (s *lspSession) evictOldestDoc(ctx context.Context) {
+	var oldestURI string
+	var oldestClock int64
+	for uri, doc := range s.openDocs {
+		if oldestURI == "" || doc.lastUsed < oldestClock {
+			oldestURI = uri
+			oldestClock = doc.lastUsed
+		}
+	}
+	if oldestURI == "" {
+		return
+	}
+	delete(s.openDocs, oldestURI)
+	s.clearDiagnostics(oldestURI)
+	_ = s.notify(ctx, "textDocument/didClose", map[string]any{
+		"textDocument": map[string]string{"uri": oldestURI},
+	})
+}
+
+func (s *lspSession) clearDiagnostics(uri string) {
+	s.mu.Lock()
+	delete(s.diagnostics, uri)
+	s.mu.Unlock()
 }
 
 func (s *lspSession) dispatch(ctx context.Context, root, uri string, p rpc.LSPQueryParams) (rpc.LSPQueryResult, error) {
@@ -439,12 +911,12 @@ type lspMessage struct {
 	Error   *lspRPCError   `json:"error,omitzero"`
 }
 
-func (s *lspSession) notify(method string, params any) error {
+func (s *lspSession) notify(ctx context.Context, method string, params any) error {
 	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
 	if err != nil {
 		return err
 	}
-	return s.writeFrame(raw)
+	return s.writeFrame(ctx, raw)
 }
 
 func (s *lspSession) call(ctx context.Context, method string, params any) (jsontext.Value, error) {
@@ -463,24 +935,28 @@ func (s *lspSession) call(ctx context.Context, method string, params any) (jsont
 	if err != nil {
 		return nil, err
 	}
-	if err = s.writeFrame(raw); err != nil {
+	if err = s.writeFrame(ctx, raw); err != nil {
 		return nil, err
 	}
 	select {
 	case msg := <-ch:
 		return unwrapLSPResponse(msg)
 	case <-s.readerDone:
-		select {
-		case msg := <-ch:
-			return unwrapLSPResponse(msg)
-		default:
-			s.mu.Lock()
-			readErr := s.readErr
-			s.mu.Unlock()
-			return nil, cmp.Or(readErr, io.EOF)
-		}
+		return s.finishCallAfterEOF(ch)
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+}
+
+func (s *lspSession) finishCallAfterEOF(ch <-chan lspMessage) (jsontext.Value, error) {
+	select {
+	case msg := <-ch:
+		return unwrapLSPResponse(msg)
+	default:
+		s.mu.Lock()
+		readErr := s.readErr
+		s.mu.Unlock()
+		return nil, cmp.Or(readErr, io.EOF)
 	}
 }
 
@@ -491,17 +967,68 @@ func unwrapLSPResponse(msg lspMessage) (jsontext.Value, error) {
 	return msg.Result, nil
 }
 
-func (s *lspSession) writeFrame(payload []byte) error {
-	header := fmt.Sprintf("Content-Length: %d\r\n\r\n", len(payload))
-	if _, err := io.WriteString(s.stdin, header); err != nil {
+func (s *lspSession) writeFrame(ctx context.Context, payload []byte) error {
+	if err := s.writePrecheck(ctx); err != nil {
 		return err
 	}
-	_, err := s.stdin.Write(payload)
-	return err
+	stop := context.AfterFunc(ctx, s.abortWrite)
+	defer stop()
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.writePrecheck(ctx); err != nil {
+		return err
+	}
+	return s.writeFrameLocked(ctx, payload)
+}
+
+func (s *lspSession) writePrecheck(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.writeAborted.Load() || s.stdin == nil {
+		return io.ErrClosedPipe
+	}
+	return nil
+}
+
+func (s *lspSession) writeFrameLocked(ctx context.Context, payload []byte) error {
+	header := fmt.Sprintf("Content-Length: %d\r\n\r\n", len(payload))
+	if _, err := io.WriteString(s.stdin, header); err != nil {
+		return cmp.Or(ctx.Err(), err)
+	}
+	if _, err := s.stdin.Write(payload); err != nil {
+		return cmp.Or(ctx.Err(), err)
+	}
+	return nil
+}
+
+func (s *lspSession) replyLoop() {
+	defer close(s.replyDone)
+	ctx := s.replyCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for {
+		select {
+		case payload := <-s.replyCh:
+			if err := s.writeFrame(ctx, payload); err != nil {
+				return
+			}
+		case <-s.replyStop:
+			return
+		case <-s.readerDone:
+			return
+		}
+	}
 }
 
 func (s *lspSession) readLoop() {
-	defer close(s.readerDone)
+	defer func() {
+		if s.replyCancel != nil {
+			s.replyCancel()
+		}
+		close(s.readerDone)
+	}()
 	for {
 		frame, err := readLSPFrame(s.reader)
 		if err != nil {
@@ -510,18 +1037,67 @@ func (s *lspSession) readLoop() {
 			s.mu.Unlock()
 			return
 		}
-		var msg lspMessage
-		if err = json.Unmarshal(frame, &msg); err != nil {
-			continue
-		}
-		if msg.Method == "textDocument/publishDiagnostics" {
-			s.recordPublishedDiagnostics(msg.Params)
-			continue
-		}
-		if msg.Method == "" {
-			s.deliverResponse(msg)
-		}
+		s.handleIncomingFrame(frame)
 	}
+}
+
+func (s *lspSession) handleIncomingFrame(frame []byte) {
+	var msg lspMessage
+	if err := json.Unmarshal(frame, &msg); err != nil {
+		return
+	}
+	if msg.Method == "" {
+		s.deliverResponse(msg)
+		return
+	}
+	if msg.Method == "textDocument/publishDiagnostics" {
+		s.recordPublishedDiagnostics(msg.Params)
+		return
+	}
+	if hasLSPID(msg.ID) {
+		s.enqueueServerReply(msg)
+	}
+}
+
+func (s *lspSession) enqueueServerReply(msg lspMessage) {
+	raw, err := marshalLSPServerReply(msg)
+	if err != nil {
+		return
+	}
+	select {
+	case s.replyCh <- raw:
+	default:
+	}
+}
+
+func marshalLSPServerReply(msg lspMessage) ([]byte, error) {
+	switch msg.Method {
+	case "window/workDoneProgress/create", "client/registerCapability", "client/unregisterCapability":
+		return json.Marshal(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": nil})
+	case "workspace/configuration":
+		return json.Marshal(map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": workspaceConfigurationReply(msg.Params)})
+	default:
+		return json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      msg.ID,
+			"error":   lspRPCError{Code: lspMethodNotFoundErr, Message: "method not found"},
+		})
+	}
+}
+
+func workspaceConfigurationReply(params jsontext.Value) []any {
+	var payload struct {
+		Items []jsontext.Value `json:"items"`
+	}
+	if err := json.Unmarshal(params, &payload); err != nil || len(payload.Items) == 0 {
+		return []any{}
+	}
+	return make([]any, len(payload.Items))
+}
+
+func hasLSPID(raw jsontext.Value) bool {
+	trimmed := bytes.TrimSpace(raw)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null"))
 }
 
 func (s *lspSession) deliverResponse(msg lspMessage) {

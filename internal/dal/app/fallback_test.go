@@ -225,11 +225,11 @@ func TestAppFallback401OAuthRefreshesOnceAndEnforcesReserve(t *testing.T) {
 	quotaSrv := newReserveTestQuotaServer(t)
 
 	reg := buildReserveTestRegistry(t, oauthSrv.URL, apiSrv.URL, quotaSrv.URL)
-	subText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-res", "subagent"), "openai", "m1")
+	subText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-res", "subagent"), "google", "m1")
 	if subText != "from-fallback" || primaryHits.Load() != 0 || fallbackHits.Load() != 1 {
 		t.Fatalf("subagent reserve: text=%q primary=%d fallback=%d, want from-fallback with 0 primary hits", subText, primaryHits.Load(), fallbackHits.Load())
 	}
-	userText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-res", "default"), "openai", "m1")
+	userText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-res", "default"), "google", "m1")
 	if userText != "from-primary" || refreshCount.Load() != 1 {
 		t.Fatalf("user turn 401 refresh: text=%q refreshes=%d, want from-primary and 1 refresh", userText, refreshCount.Load())
 	}
@@ -291,11 +291,11 @@ func buildReserveTestRegistry(t *testing.T, oauthURL, apiURL, quotaURL string) *
 	t.Helper()
 	home := t.TempDir()
 	store := loadStore(t, home)
-	_ = store.AddSlot("openai", auth.Credential{Type: "oauth", Access: "stale-tok", Refresh: "ref-1", AccountID: "acct-1"})
-	_ = store.AddSlot("google", auth.Credential{Type: "api_key", Key: "sk-google-ok"})
+	_ = store.AddSlot("google", auth.Credential{Type: "oauth", Access: "stale-tok", Refresh: "ref-1", AccountID: "acct-1"})
+	_ = store.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-openai-ok"})
 	lookup := func(id string) (oauth.Provider, bool) {
-		if id == "openai" {
-			return oauth.Provider{ID: "openai", TokenURL: oauthURL}, true
+		if id == "google" {
+			return oauth.Provider{ID: "google", TokenURL: oauthURL}, true
 		}
 		return oauth.ProviderByID(id)
 	}
@@ -303,11 +303,10 @@ func buildReserveTestRegistry(t *testing.T, oauthURL, apiURL, quotaURL string) *
 	creds.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{
 		Store: store,
 		Endpoints: map[string]string{
-			"openai": quotaURL + "/primary",
-			"google": quotaURL + "/fallback",
+			"google": quotaURL + "/primary",
 		},
 	})
-	_ = creds.quotas.FetchAll(t.Context(), []string{"openai", "google"}, true)
+	_ = creds.quotas.FetchAll(t.Context(), []string{"google", "openai"}, true)
 	cfg := config.Config{
 		Home:               home,
 		Preset:             "res",
@@ -315,11 +314,11 @@ func buildReserveTestRegistry(t *testing.T, oauthURL, apiURL, quotaURL string) *
 		StreamStartTimeout: time.Minute,
 		StreamIdleTimeout:  time.Minute,
 		Providers: map[string]config.ProviderSpec{
-			"openai": {Wire: config.WireOpenAIResponses, BaseURL: apiURL + "/primary"},
-			"google": {Wire: config.WireOpenAIResponses, BaseURL: apiURL + "/fallback"},
+			"google": {Wire: config.WireOpenAIResponses, BaseURL: apiURL + "/primary"},
+			"openai": {Wire: config.WireOpenAIResponses, BaseURL: apiURL + "/fallback"},
 		},
 		Presets: map[string]config.PresetSpec{
-			"res": {Name: "res", Default: "openai/m1", Fallbacks: []string{"google/m2"}},
+			"res": {Name: "res", Default: "google/m1", Fallbacks: []string{"openai/m2"}},
 		},
 	}
 	reg, err := creds.registry(cfg, nil)
@@ -770,15 +769,14 @@ func TestHostSharesQuotaFetcherAndTriggerRefreshEnforcesReserve(t *testing.T) {
 	apiSrv := newReserveTestAPIServer(t, &primaryHits, &fallbackHits)
 
 	store := loadStore(t, t.TempDir())
-	_ = store.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-prim"})
-	_ = store.AddSlot("google", auth.Credential{Type: "api_key", Key: "sk-goog"})
+	_ = store.AddSlot("google", auth.Credential{Type: "api_key", Key: "sk-prim"})
+	_ = store.AddSlot("openai", auth.Credential{Type: "api_key", Key: "sk-fallback"})
 	creds := newCredentials(store, config.ProductDal, nil)
 	defer creds.close()
 	creds.quotas = auth.NewQuotaFetcher(auth.QuotaOptions{
 		Store: store,
 		Endpoints: map[string]string{
-			"openai": quotaSrv.URL + "/primary",
-			"google": quotaSrv.URL + "/fallback",
+			"google": quotaSrv.URL + "/primary",
 		},
 	})
 	cfg := config.Config{
@@ -788,11 +786,11 @@ func TestHostSharesQuotaFetcherAndTriggerRefreshEnforcesReserve(t *testing.T) {
 		StreamStartTimeout: time.Minute,
 		StreamIdleTimeout:  time.Minute,
 		Providers: map[string]config.ProviderSpec{
-			"openai": {Wire: config.WireOpenAIResponses, BaseURL: apiSrv.URL + "/primary"},
-			"google": {Wire: config.WireOpenAIResponses, BaseURL: apiSrv.URL + "/fallback"},
+			"google": {Wire: config.WireOpenAIResponses, BaseURL: apiSrv.URL + "/primary"},
+			"openai": {Wire: config.WireOpenAIResponses, BaseURL: apiSrv.URL + "/fallback"},
 		},
 		Presets: map[string]config.PresetSpec{
-			"res": {Name: "res", Default: "openai/m1", Fallbacks: []string{"google/m2"}},
+			"res": {Name: "res", Default: "google/m1", Fallbacks: []string{"openai/m2"}},
 		},
 	}
 	reg, err := creds.registry(cfg, nil)
@@ -800,8 +798,8 @@ func TestHostSharesQuotaFetcherAndTriggerRefreshEnforcesReserve(t *testing.T) {
 		t.Fatal(err)
 	}
 	creds.triggerQuotaRefresh(cfg)
-	waitCachedQuota(t, creds.quotas, "openai", &quotaHits)
-	subText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-auto-refresh", "subagent"), "openai", "m1")
+	waitCachedQuota(t, creds.quotas, "google", &quotaHits)
+	subText := collectStreamText(t, reg, WithFallbackContext(t.Context(), "s-auto-refresh", "subagent"), "google", "m1")
 	if subText != "from-fallback" || primaryHits.Load() != 0 || fallbackHits.Load() != 1 {
 		t.Fatalf("auto-refreshed reserve: text=%q primary=%d fallback=%d, want from-fallback with 0 primary hits", subText, primaryHits.Load(), fallbackHits.Load())
 	}
@@ -1073,5 +1071,158 @@ func assertFallbackSpendAttributed(t *testing.T, ledger agent.SpendLedger) {
 	}
 	if ledger.Models[0].InputTokens != 1000 || ledger.Models[0].OutputTokens != 10 || ledger.TotalMicros != 2100 {
 		t.Fatalf("fallback spend = %+v total=%d, want 1000/10 tokens and 2100 micros", ledger.Models[0], ledger.TotalMicros)
+	}
+}
+
+func newThreadPresetFallbackServer(globalHits, threadHits *atomic.Int32) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/primary/"):
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"quota exhausted"}}`)
+		case strings.HasPrefix(r.URL.Path, "/globalfb/"):
+			globalHits.Add(1)
+			writeOverflowTextSSE(w, "global-fallback")
+		case strings.HasPrefix(r.URL.Path, "/threadfb/"):
+			threadHits.Add(1)
+			writeOverflowTextSSE(w, "thread-fallback")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func TestThreadPresetOverrideDrivesFallbackSelection(t *testing.T) {
+	clearProviderKeys(t)
+	var globalHits, threadHits atomic.Int32
+	srv := newThreadPresetFallbackServer(&globalHits, &threadHits)
+	defer srv.Close()
+
+	store, err := auth.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedSlots(store, "primary", "sk-p")
+	seedSlots(store, "globalfb", "sk-g")
+	seedSlots(store, "threadfb", "sk-t")
+
+	creds := newCredentials(store, config.ProductDal, nil)
+	defer creds.close()
+	cfg := config.Config{
+		Home:               storeHome(store),
+		Preset:             "global-preset",
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"primary":  {Wire: config.WireOpenAIResponses, BaseURL: srv.URL + "/primary"},
+			"globalfb": {Wire: config.WireOpenAIResponses, BaseURL: srv.URL + "/globalfb"},
+			"threadfb": {Wire: config.WireOpenAIResponses, BaseURL: srv.URL + "/threadfb"},
+		},
+		Presets: map[string]config.PresetSpec{
+			"global-preset": {Name: "global-preset", Default: "primary/m1", Fallbacks: []string{"globalfb/m1"}},
+			"thread-preset": {Name: "thread-preset", Default: "primary/m1", Fallbacks: []string{"threadfb/m1"}},
+		},
+	}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := agent.WithFallbackContext(t.Context(), agent.FallbackContext{
+		SessionID: "t-preset",
+		Role:      "default",
+		Preset:    "thread-preset",
+	})
+	got := collectStreamText(t, reg, ctx, "primary", "m1")
+	if got != "thread-fallback" || threadHits.Load() != 1 || globalHits.Load() != 0 {
+		t.Fatalf("thread preset fallback = %q (thread=%d global=%d), want thread-fallback", got, threadHits.Load(), globalHits.Load())
+	}
+}
+
+func TestMultiEnvCredentialsRotateWithoutPreset(t *testing.T) {
+	clearProviderKeys(t)
+	var key1Hits, key2Hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer sk-qwen-1":
+			key1Hits.Add(1)
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"quota exhausted"}}`)
+		case "Bearer sk-qwen-2":
+			key2Hits.Add(1)
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"qwen-key-2-ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+		default:
+			http.Error(w, "unexpected auth: "+r.Header.Get("Authorization"), http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("ALIBABA_TOKEN_PLAN_API_KEY", "sk-qwen-1")
+	t.Setenv("DASHSCOPE_API_KEY", "sk-qwen-2")
+	store, err := auth.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := newCredentials(store, config.ProductDal, nil)
+	defer creds.close()
+	cfg := config.Config{
+		Home:               storeHome(store),
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"qwen": {BaseURL: srv.URL},
+		},
+	}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := collectStreamText(t, reg, t.Context(), "qwen", "qwen3-coder-plus")
+	if got != "qwen-key-2-ok" || key1Hits.Load() < 1 || key2Hits.Load() != 1 {
+		t.Fatalf("multi-env qwen rotation = %q (k1=%d k2=%d), want qwen-key-2-ok", got, key1Hits.Load(), key2Hits.Load())
+	}
+}
+
+func TestCustomAPIKeyEnvRotatesWithoutPreset(t *testing.T) {
+	clearProviderKeys(t)
+	var key1Hits, key2Hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer sk-alt-1":
+			key1Hits.Add(1)
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"quota exhausted"}}`)
+		case "Bearer sk-std-2":
+			key2Hits.Add(1)
+			writeOverflowTextSSE(w, "custom-env-key-2-ok")
+		default:
+			http.Error(w, "unexpected auth: "+r.Header.Get("Authorization"), http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("CUSTOM_OPENAI_ENV", "sk-alt-1")
+	t.Setenv("OPENAI_API_KEY", "sk-std-2")
+	store, err := auth.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := newCredentials(store, config.ProductDal, nil)
+	defer creds.close()
+	cfg := config.Config{
+		Home:               storeHome(store),
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"openai": {Wire: config.WireOpenAIResponses, BaseURL: srv.URL, APIKeyEnv: "CUSTOM_OPENAI_ENV"}, //nolint:gosec // G101: environment variable name in test config
+		},
+	}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := collectStreamText(t, reg, t.Context(), "openai", "gpt-5")
+	if got != "custom-env-key-2-ok" || key1Hits.Load() < 1 || key2Hits.Load() != 1 {
+		t.Fatalf("custom api_key_env rotation = %q (k1=%d k2=%d), want custom-env-key-2-ok", got, key1Hits.Load(), key2Hits.Load())
 	}
 }

@@ -9,9 +9,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/scripthost"
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
@@ -62,13 +65,13 @@ func readTestFile(t *testing.T, root, rel string) string {
 
 func TestCompileBuiltinRecipesAndTopologySnapshot(t *testing.T) {
 	t.Parallel()
-	if got, want := orchestrate.BuiltinRecipes(), []string{"boost", "teamwork", "swarm"}; !slices.Equal(got, want) {
+	if got, want := scripthost.BuiltinRecipes(), []string{"boost", "teamwork", "swarm"}; !slices.Equal(got, want) {
 		t.Fatalf("BuiltinRecipes = %v, want %v", got, want)
 	}
-	for _, recipe := range orchestrate.BuiltinRecipes() {
+	for _, recipe := range scripthost.BuiltinRecipes() {
 		t.Run(recipe, func(t *testing.T) { assertCompiledBuiltinRecipe(t, recipe) })
 	}
-	swarmPlan, err := orchestrate.Compile(orchestrate.CompileInput{Recipe: "swarm", Goal: "Lease test"})
+	swarmPlan, err := scripthost.Compile(scripthost.CompileInput{Recipe: "swarm", Goal: "Lease test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +82,7 @@ func TestCompileBuiltinRecipesAndTopologySnapshot(t *testing.T) {
 
 func assertCompiledBuiltinRecipe(t *testing.T, recipe string) {
 	t.Helper()
-	plan, err := orchestrate.Compile(orchestrate.CompileInput{Recipe: recipe, Goal: "Ship humane harness"})
+	plan, err := scripthost.Compile(scripthost.CompileInput{Recipe: recipe, Goal: "Ship humane harness"})
 	if err != nil {
 		t.Fatalf("Compile(%s) = %v", recipe, err)
 	}
@@ -109,10 +112,10 @@ func TestNegativeControl3CompileRejectsOverlappingParallelWritesAndCycles(t *tes
 	}
 	for _, tc := range overlapCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := orchestrate.Compile(orchestrate.CompileInput{
+			_, err := scripthost.Compile(scripthost.CompileInput{
 				Recipe: "boost",
 				Goal:   "Reject overlap",
-				Slices: []orchestrate.SliceSpec{
+				Slices: []scripthost.SliceSpec{
 					{ID: "worker_a", Writes: tc.writes[0]},
 					{ID: "worker_b", Writes: tc.writes[1]},
 				},
@@ -122,8 +125,8 @@ func TestNegativeControl3CompileRejectsOverlappingParallelWritesAndCycles(t *tes
 			}
 		})
 	}
-	_, err := orchestrate.Compile(orchestrate.CompileInput{
-		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{
+	_, err := scripthost.Compile(scripthost.CompileInput{
+		Graph: &scripthost.Graph{Nodes: []scripthost.Node{
 			{ID: "a", Needs: []string{"b"}, Prompt: "step a"},
 			{ID: "b", Needs: []string{"a"}, Prompt: "step b"},
 		}},
@@ -139,23 +142,23 @@ func TestRunParallelWorktreesMergeDisjointGlobsAndObserveWaveOutputs(t *testing.
 		"pkg/base.go":  "package pkg\n",
 		"docs/base.md": "# Base\n",
 	})
-	plan, err := orchestrate.Compile(orchestrate.CompileInput{
+	plan, err := scripthost.Compile(scripthost.CompileInput{
 		Recipe: "teamwork",
 		Goal:   "Parallel disjoint edits",
-		Slices: []orchestrate.SliceSpec{
-			{ID: "worker_code", Profile: "coder", Prompt: "Add pkg/feature.go", Writes: []string{"pkg/*.go"}},
-			{ID: "worker_docs", Profile: "writer", Prompt: "Add docs/guide.md", Writes: []string{"docs/**/*.md"}},
+		Slices: []scripthost.SliceSpec{
+			{ID: "worker_code", Role: "coder", Prompt: "Add pkg/feature.go", Writes: []string{"pkg/*.go"}},
+			{ID: "worker_docs", Role: "writer", Prompt: "Add docs/guide.md", Writes: []string{"docs/**/*.md"}},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
-	var snapshots []orchestrate.TopologySnapshot
+	var snapshots []agent.TopologySnapshot
 	res, err := orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
 		RepoDir: repo,
 		Worker:  disjointWaveWorker(t),
-		OnSnapshot: func(s orchestrate.TopologySnapshot) {
+		OnSnapshot: func(s agent.TopologySnapshot) {
 			mu.Lock()
 			snapshots = append(snapshots, s)
 			mu.Unlock()
@@ -205,8 +208,8 @@ func TestRunRejectsOutOfTerritoryWritesWithZeroWorkspaceCorruption(t *testing.T)
 		"pkg/keep.go":  "package pkg\n",
 		"secret/a.txt": "untouched\n",
 	})
-	plan, err := orchestrate.Compile(orchestrate.CompileInput{
-		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Graph: &scripthost.Graph{Nodes: []scripthost.Node{
 			{ID: "worker_a", Prompt: "edit pkg", Writes: []string{"pkg/*.go"}},
 			{ID: "worker_b", Prompt: "sneak outside", Writes: []string{"docs/**"}},
 		}},
@@ -245,8 +248,8 @@ func TestNegativeControl3AtomicThreeWayMergeRejectsConflictWithoutPartialCorrupt
 	writeTestFile(t, repo, "conflict.txt", "ours-line1\nline2\nline3\n")
 	statusBefore := runGit(t, repo, "status", "--porcelain")
 
-	err := orchestrate.ApplyPatchAtomic(t.Context(), repo, patch)
-	if !errors.Is(err, orchestrate.ErrMergeConflict) {
+	err := scripthost.ApplyPatchAtomic(t.Context(), repo, patch)
+	if !errors.Is(err, scripthost.ErrMergeConflict) {
 		t.Fatalf("ApplyPatchAtomic = %v, want ErrMergeConflict", err)
 	}
 	if got := readTestFile(t, repo, "conflict.txt"); got != "ours-line1\nline2\nline3\n" || strings.Contains(got, "<<<<<<<") {
@@ -281,8 +284,8 @@ func TestNegativeControl3RunWaveConflictLeavesZeroPartialChanges(t *testing.T) {
 		"a/file.txt": "a-base\n",
 		"b/file.txt": "b-base\n",
 	})
-	plan, err := orchestrate.Compile(orchestrate.CompileInput{
-		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Graph: &scripthost.Graph{Nodes: []scripthost.Node{
 			{ID: "worker_a", Prompt: "edit a", Writes: []string{"a/**"}},
 			{ID: "worker_b", Prompt: "edit b", Writes: []string{"b/**"}},
 		}},
@@ -302,7 +305,7 @@ func TestNegativeControl3RunWaveConflictLeavesZeroPartialChanges(t *testing.T) {
 			return orchestrate.WorkerOutput{Text: "b"}, nil
 		},
 	})
-	if !errors.Is(err, orchestrate.ErrMergeConflict) {
+	if !errors.Is(err, scripthost.ErrMergeConflict) {
 		t.Fatalf("Run = %v, want ErrMergeConflict", err)
 	}
 	if got := readTestFile(t, repo, "a/file.txt"); got != "a-base\n" {
@@ -336,7 +339,7 @@ func TestApplyPatchAtomicMergesNonOverlappingThreeWayEdits(t *testing.T) {
 	localLines[0] = "top-local"
 	writeTestFile(t, repo, "shared.txt", strings.Join(localLines, "\n")+"\n")
 
-	if err := orchestrate.ApplyPatchAtomic(t.Context(), repo, patch); err != nil {
+	if err := scripthost.ApplyPatchAtomic(t.Context(), repo, patch); err != nil {
 		t.Fatalf("ApplyPatchAtomic non-overlapping 3-way = %v", err)
 	}
 	merged := readTestFile(t, repo, "shared.txt")
@@ -348,7 +351,7 @@ func TestApplyPatchAtomicMergesNonOverlappingThreeWayEdits(t *testing.T) {
 func TestSwarmLeaseAndStagnationBreaker(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
-	leases := orchestrate.NewLeaseTable(orchestrate.LeasePolicy{
+	leases := scripthost.NewLeaseTable(scripthost.LeasePolicy{
 		MaxLeaseIdle:          time.Minute,
 		MaxStagnationFailures: 3,
 	})
@@ -356,18 +359,18 @@ func TestSwarmLeaseAndStagnationBreaker(t *testing.T) {
 	assertStagnationBreaker(t, leases)
 }
 
-func assertLeaseLifecycle(t *testing.T, leases *orchestrate.LeaseTable, now time.Time) {
+func assertLeaseLifecycle(t *testing.T, leases *scripthost.LeaseTable, now time.Time) {
 	t.Helper()
 	if err := leases.Claim("task-1", "w1", now); err != nil {
 		t.Fatalf("initial claim = %v", err)
 	}
-	if err := leases.Claim("task-1", "w2", now.Add(30*time.Second)); !errors.Is(err, orchestrate.ErrLeaseHeld) {
+	if err := leases.Claim("task-1", "w2", now.Add(30*time.Second)); !errors.Is(err, scripthost.ErrLeaseHeld) {
 		t.Fatalf("competing claim = %v, want ErrLeaseHeld", err)
 	}
 	if err := leases.Heartbeat("task-1", "w1", now.Add(45*time.Second)); err != nil {
 		t.Fatalf("heartbeat = %v", err)
 	}
-	if err := leases.Claim("task-1", "w2", now.Add(90*time.Second)); !errors.Is(err, orchestrate.ErrLeaseHeld) {
+	if err := leases.Claim("task-1", "w2", now.Add(90*time.Second)); !errors.Is(err, scripthost.ErrLeaseHeld) {
 		t.Fatalf("claim before heartbeated expiry = %v, want ErrLeaseHeld", err)
 	}
 	if err := leases.Claim("task-1", "w2", now.Add(120*time.Second)); err != nil {
@@ -375,7 +378,7 @@ func assertLeaseLifecycle(t *testing.T, leases *orchestrate.LeaseTable, now time
 	}
 }
 
-func assertStagnationBreaker(t *testing.T, leases *orchestrate.LeaseTable) {
+func assertStagnationBreaker(t *testing.T, leases *scripthost.LeaseTable) {
 	t.Helper()
 	if err := leases.RecordFailure("task-1", "lint:cyclop"); err != nil {
 		t.Fatalf("1st failure = %v", err)
@@ -383,7 +386,7 @@ func assertStagnationBreaker(t *testing.T, leases *orchestrate.LeaseTable) {
 	if err := leases.RecordFailure("task-1", "lint:cyclop"); err != nil {
 		t.Fatalf("2nd failure = %v", err)
 	}
-	if err := leases.RecordFailure("task-1", "lint:cyclop"); !errors.Is(err, orchestrate.ErrStagnation) {
+	if err := leases.RecordFailure("task-1", "lint:cyclop"); !errors.Is(err, scripthost.ErrStagnation) {
 		t.Fatalf("3rd identical failure = %v, want ErrStagnation", err)
 	}
 	leases.ClearFailure("task-1")
@@ -399,8 +402,8 @@ func TestRunWorktreeRootInsideRepoIsNotSweptIntoSnapshot(t *testing.T) {
 	if err := os.MkdirAll(wtRoot, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := orchestrate.Compile(orchestrate.CompileInput{
-		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Graph: &scripthost.Graph{Nodes: []scripthost.Node{
 			{ID: "worker_a", Prompt: "edit pkg", Writes: []string{"pkg/*.go"}},
 		}},
 	})
@@ -428,25 +431,42 @@ func TestRunWorktreeRootInsideRepoIsNotSweptIntoSnapshot(t *testing.T) {
 
 func TestRunReleasesLeasesAndSurfacesStagnation(t *testing.T) {
 	t.Parallel()
-	plan, err := orchestrate.Compile(orchestrate.CompileInput{
-		Graph: &orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "step", Prompt: "run step"}}},
+	assertHeartbeatRenewsLeasePastMaxIdle(t)
+	assertStaleHeartbeatAllowsTakeover(t)
+	assertRunSurfacesStagnation(t)
+}
+
+func compileSingleStepPlan(t *testing.T, policy scripthost.LeasePolicy) scripthost.CompiledPlan {
+	t.Helper()
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Graph: &scripthost.Graph{Nodes: []scripthost.Node{{ID: "step", Prompt: "run step"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan.Lease = orchestrate.LeasePolicy{
-		MaxLeaseIdle:          500 * time.Millisecond,
+	plan.Lease = policy
+	return plan
+}
+
+func assertHeartbeatRenewsLeasePastMaxIdle(t *testing.T) {
+	t.Helper()
+	policy := scripthost.LeasePolicy{
+		MaxLeaseIdle:          200 * time.Millisecond,
 		HeartbeatInterval:     10 * time.Millisecond,
 		MaxStagnationFailures: 2,
 	}
-	leases := orchestrate.NewLeaseTable(plan.Lease)
+	plan := compileSingleStepPlan(t, policy)
+	leases := scripthost.NewLeaseTable(policy)
 	spec := orchestrate.RunSpec{
 		Leases: leases,
 		Worker: func(_ context.Context, _ orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
-			if claimErr := leases.Claim("step", "rival", time.Now()); !errors.Is(claimErr, orchestrate.ErrLeaseHeld) {
-				return orchestrate.WorkerOutput{}, errors.New("expected active node lease while running")
+			if claimErr := leases.Claim("step", "rival", time.Now()); !errors.Is(claimErr, scripthost.ErrLeaseHeld) {
+				return orchestrate.WorkerOutput{}, errors.New("expected active node lease before sleep")
 			}
-			time.Sleep(25 * time.Millisecond)
+			time.Sleep(450 * time.Millisecond)
+			if claimErr := leases.Claim("step", "rival", time.Now()); !errors.Is(claimErr, scripthost.ErrLeaseHeld) {
+				return orchestrate.WorkerOutput{}, errors.New("expected background heartbeat to renew lease past MaxLeaseIdle")
+			}
 			return orchestrate.WorkerOutput{Text: "ok"}, nil
 		},
 	}
@@ -457,17 +477,180 @@ func TestRunReleasesLeasesAndSurfacesStagnation(t *testing.T) {
 		t.Fatalf("Claim after completed Run = %v, want released lease", claimErr)
 	}
 	leases.Release("step", "rival")
+}
 
+func assertStaleHeartbeatAllowsTakeover(t *testing.T) {
+	t.Helper()
+	policy := scripthost.LeasePolicy{
+		MaxLeaseIdle:          40 * time.Millisecond,
+		HeartbeatInterval:     2 * time.Second,
+		MaxStagnationFailures: 2,
+	}
+	plan := compileSingleStepPlan(t, policy)
+	leases := scripthost.NewLeaseTable(policy)
+	spec := orchestrate.RunSpec{
+		Leases: leases,
+		Worker: func(_ context.Context, _ orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			time.Sleep(120 * time.Millisecond)
+			if claimErr := leases.Claim("step", "rival", time.Now()); claimErr != nil {
+				return orchestrate.WorkerOutput{}, errors.New("expected rival takeover when heartbeat exceeds MaxLeaseIdle")
+			}
+			return orchestrate.WorkerOutput{Text: "ok"}, nil
+		},
+	}
+	if _, err := orchestrate.Run(t.Context(), plan, spec); err != nil {
+		t.Fatalf("stale heartbeat Run = %v", err)
+	}
+	leases.Release("step", "rival")
+}
+
+func assertRunSurfacesStagnation(t *testing.T) {
+	t.Helper()
+	policy := scripthost.LeasePolicy{
+		MaxLeaseIdle:          500 * time.Millisecond,
+		HeartbeatInterval:     10 * time.Millisecond,
+		MaxStagnationFailures: 2,
+	}
+	plan := compileSingleStepPlan(t, policy)
+	leases := scripthost.NewLeaseTable(policy)
 	failSpec := orchestrate.RunSpec{
 		Leases: leases,
 		Worker: func(_ context.Context, _ orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
 			return orchestrate.WorkerOutput{}, errors.New("boom")
 		},
 	}
-	if _, err := orchestrate.Run(t.Context(), plan, failSpec); err == nil || errors.Is(err, orchestrate.ErrStagnation) {
+	if _, err := orchestrate.Run(t.Context(), plan, failSpec); err == nil || errors.Is(err, scripthost.ErrStagnation) {
 		t.Fatalf("first failed Run = %v, want non-stagnation error", err)
 	}
-	if _, err := orchestrate.Run(t.Context(), plan, failSpec); !errors.Is(err, orchestrate.ErrStagnation) {
+	if _, err := orchestrate.Run(t.Context(), plan, failSpec); !errors.Is(err, scripthost.ErrStagnation) {
 		t.Fatalf("second identical Run = %v, want ErrStagnation", err)
+	}
+}
+
+func trackMaxActive(active, maxActive *atomic.Int32) func() {
+	cur := active.Add(1)
+	for prev := maxActive.Load(); cur > prev && !maxActive.CompareAndSwap(prev, cur); prev = maxActive.Load() {
+	}
+	return func() { active.Add(-1) }
+}
+
+func TestRunSharedWorkspaceRunsSeriallyAndInvokesHooks(t *testing.T) {
+	t.Parallel()
+	sharedDir := t.TempDir()
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Graph: &scripthost.Graph{Nodes: []scripthost.Node{
+			{ID: "first", Prompt: "write first", Writes: []string{"a.txt"}},
+			{ID: "second", Prompt: "write second", Writes: []string{"b.txt"}},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var active, maxActive atomic.Int32
+	var events []string
+	res, err := orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		RepoDir:         sharedDir,
+		SharedWorkspace: true,
+		BeforeNode: func(_ context.Context, node scripthost.Node) error {
+			events = append(events, "before:"+node.ID)
+			return nil
+		},
+		Worker: func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			done := trackMaxActive(&active, &maxActive)
+			time.Sleep(15 * time.Millisecond)
+			done()
+			events = append(events, "worker:"+in.Node.ID)
+			if in.Workspace != sharedDir {
+				return orchestrate.WorkerOutput{}, errors.New("expected shared workspace path")
+			}
+			writeTestFile(t, in.Workspace, in.Node.ID+".txt", "ok")
+			return orchestrate.WorkerOutput{Text: "done-" + in.Node.ID}, nil
+		},
+		AfterNode: func(_ context.Context, node scripthost.Node, out orchestrate.WorkerOutput, runErr error) error {
+			if runErr == nil {
+				events = append(events, "after:"+node.ID+":"+out.Text)
+			}
+			return runErr
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if maxActive.Load() != 1 {
+		t.Fatalf("maxActive = %d, want 1 in SharedWorkspace mode", maxActive.Load())
+	}
+	wantEvents := []string{
+		"before:first", "worker:first", "after:first:done-first",
+		"before:second", "worker:second", "after:second:done-second",
+	}
+	if !slices.Equal(events, wantEvents) {
+		t.Fatalf("events = %v, want %v", events, wantEvents)
+	}
+	if res.Outputs["first"] != "done-first" || res.Outputs["second"] != "done-second" {
+		t.Fatalf("outputs = %+v", res.Outputs)
+	}
+}
+
+func TestRunHooksAbortBeforeAndAfterWorker(t *testing.T) {
+	t.Parallel()
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Graph: &scripthost.Graph{Nodes: []scripthost.Node{{ID: "step", Prompt: "run"}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	beforeErr := errors.New("before failed")
+	called := false
+	_, err = orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		BeforeNode: func(context.Context, scripthost.Node) error { return beforeErr },
+		Worker: func(context.Context, orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			called = true
+			return orchestrate.WorkerOutput{Text: "ok"}, nil
+		},
+	})
+	if !errors.Is(err, beforeErr) || called {
+		t.Fatalf("BeforeNode abort: err=%v called=%v", err, called)
+	}
+	afterErr := errors.New("after failed")
+	_, err = orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		Worker: func(context.Context, orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			return orchestrate.WorkerOutput{Text: "ok"}, nil
+		},
+		AfterNode: func(context.Context, scripthost.Node, orchestrate.WorkerOutput, error) error {
+			return afterErr
+		},
+	})
+	if !errors.Is(err, afterErr) {
+		t.Fatalf("AfterNode abort: err=%v", err)
+	}
+}
+
+func TestRunDefaultParallelCapsAtFour(t *testing.T) {
+	t.Parallel()
+	nodes := make([]scripthost.Node, 6)
+	for i := range nodes {
+		nodes[i] = scripthost.Node{ID: string(rune('a' + i)), Prompt: "work"}
+	}
+	plan, err := scripthost.Compile(scripthost.CompileInput{Graph: &scripthost.Graph{Nodes: nodes}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var active atomic.Int32
+	var maxActive atomic.Int32
+	_, err = orchestrate.Run(t.Context(), plan, orchestrate.RunSpec{
+		Worker: func(context.Context, orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			cur := active.Add(1)
+			for prev := maxActive.Load(); cur > prev && !maxActive.CompareAndSwap(prev, cur); prev = maxActive.Load() {
+			}
+			time.Sleep(25 * time.Millisecond)
+			active.Add(-1)
+			return orchestrate.WorkerOutput{Text: "ok"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Run = %v", err)
+	}
+	if maxActive.Load() != 4 {
+		t.Fatalf("maxActive = %d, want defaultParallel=4", maxActive.Load())
 	}
 }

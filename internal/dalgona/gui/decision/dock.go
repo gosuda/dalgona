@@ -22,7 +22,7 @@ type Dock struct {
 	recent     []state.RequestKey
 	serial     uint64
 	queued     []pending
-	head       state.RequestKey
+	shownID    state.RequestKey
 	wantFocus  bool
 	showing    bool
 	held       bool
@@ -77,7 +77,7 @@ func (d *Dock) layoutScene(gtx layout.Context, env shell.Env, sc scene) layout.D
 		d.hide()
 		return d.layoutUnsupported(gtx, env, sc.unknown)
 	}
-	p := sc.queue[0]
+	p := d.active(sc.queue)
 	c := d.cardFor(p.view.Key)
 	c.refresh(p)
 	d.trim(p.view.Key)
@@ -140,16 +140,27 @@ func (d *Dock) cardFor(key state.RequestKey) *card {
 	return c
 }
 
+func (d *Dock) active(queue []pending) pending {
+	if d.shownID != (state.RequestKey{}) {
+		for _, p := range queue {
+			if p.view.Key == d.shownID {
+				return p
+			}
+		}
+	}
+	return queue[0]
+}
+
 func (d *Dock) hide() {
 	if d.showing && d.held {
 		d.released = true
 	}
-	d.showing, d.held, d.head, d.wantFocus = false, false, state.RequestKey{}, false
+	d.showing, d.held, d.shownID, d.wantFocus = false, false, state.RequestKey{}, false
 }
 
 func (d *Dock) arrive(env shell.Env, p pending, c *card) {
-	if p.view.Key != d.head {
-		d.head, d.wantFocus = p.view.Key, true
+	if p.view.Key != d.shownID {
+		d.shownID, d.wantFocus = p.view.Key, true
 		d.details.Position, d.outer.Position = layout.Position{}, layout.Position{}
 		d.enter.Trigger()
 	}

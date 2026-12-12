@@ -7,6 +7,7 @@ import type {
 	AppNotification,
 	ApprovalRequest,
 	AuthFlowKind,
+	AuthTargetKind,
 	JsonValue,
 	RequestId,
 	RpcHandlers,
@@ -118,7 +119,10 @@ async function connected(
 
 function providers(
 	list: readonly {
-		id: string;
+		id?: string;
+		kind?: AuthTargetKind;
+		name?: string;
+		threadId?: string;
 		flows: readonly AuthFlowKind[];
 		signedIn: boolean;
 		displayName?: string;
@@ -127,8 +131,13 @@ function providers(
 ): Answer {
 	return () => ({
 		targets: list.map((item) => ({
-			target: { kind: "provider", id: item.id },
-			displayName: item.displayName ?? item.id,
+			target: {
+				kind: item.kind ?? "provider",
+				...(item.id === undefined ? {} : { id: item.id }),
+				...(item.name === undefined ? {} : { name: item.name }),
+				...(item.threadId === undefined ? {} : { threadId: item.threadId }),
+			},
+			displayName: item.displayName ?? item.id ?? item.name ?? "",
 			signedIn: item.signedIn,
 			flows: item.flows,
 			...(item.unavailableReason === undefined
@@ -635,7 +644,7 @@ describe("login panel", () => {
 		});
 		await fireEvent.click(await screen.findByLabelText(/anthropic/));
 		expect(screen.getByLabelText("API key for anthropic")).toBeDefined();
-		await fireEvent.click(screen.getByLabelText("Manual code"));
+		await fireEvent.click(screen.getByLabelText("Sign in"));
 		await fireEvent.click(screen.getByRole("button", { name: "Continue" }));
 		const field = await screen.findByLabelText(
 			"Redirect URL or authorization code",
@@ -776,6 +785,105 @@ describe("login panel", () => {
 		).toBe(true);
 		expect(cancelCalls(rpc)).toEqual([]);
 		expect(session.login?.transactionId).toBe("tx-1");
+	});
+
+	test("renders Signed in, Providers, and Runners sections, filters by aliases, and removes a slot", async () => {
+		const { session, rpc } = await connected({
+			"dalgona/auth/providers": () => ({
+				targets: [
+					{
+						target: { kind: "provider", id: "openai" },
+						displayName: "OpenAI",
+						signedIn: true,
+						accountLabel: "work@example.com",
+						flows: ["browserCallback", "apiKey"],
+						group: "signedIn",
+						order: 0,
+						aliases: ["chatgpt", "codex"],
+						slots: [
+							{
+								id: "slot-work",
+								index: 0,
+								label: "work@example.com",
+								kind: "oauth",
+								source: "store",
+								status: "active",
+								active: true,
+							},
+							{
+								id: "slot-personal",
+								index: 1,
+								label: "personal@example.com",
+								kind: "apiKey",
+								source: "env",
+								status: "ready",
+							},
+						],
+					},
+					{
+						target: { kind: "provider", id: "anthropic" },
+						displayName: "Anthropic",
+						signedIn: false,
+						flows: ["apiKey", "manualCode"],
+						group: "providers",
+						order: 1,
+						aliases: ["claude"],
+					},
+					{
+						target: { kind: "provider", id: "codex-cli" },
+						displayName: "Codex CLI",
+						signedIn: false,
+						flows: ["browserCallback"],
+						group: "runners",
+						order: 2,
+						aliases: ["cli-runner"],
+					},
+				],
+			}),
+			"dalgona/auth/logout": () => ({ signedIn: true }),
+		});
+
+		session.openPanel("login");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+
+		const signedInSection = await screen.findByRole("region", {
+			name: "Signed in",
+		});
+		const providersSection = screen.getByRole("region", { name: "Providers" });
+		const runnersSection = screen.getByRole("region", { name: "Runners" });
+		expect(signedInSection.textContent).toContain("OpenAI");
+		expect(providersSection.textContent).toContain("Anthropic");
+		expect(runnersSection.textContent).toContain("Codex CLI");
+
+		const filter = screen.getByLabelText("Filter providers");
+		await fireEvent.input(filter, { target: { value: "claude" } });
+		expect(screen.queryByRole("region", { name: "Signed in" })).toBeNull();
+		expect(screen.queryByRole("region", { name: "Runners" })).toBeNull();
+		expect(
+			screen.getByRole("region", { name: "Providers" }).textContent,
+		).toContain("Anthropic");
+
+		await fireEvent.input(filter, { target: { value: "" } });
+		await fireEvent.click(screen.getByLabelText(/OpenAI/));
+		expect(screen.getByText("2 accounts")).toBeTruthy();
+		expect(
+			screen.getAllByText("work@example.com").length,
+		).toBeGreaterThanOrEqual(1);
+		expect(screen.getByText("personal@example.com")).toBeTruthy();
+
+		await fireEvent.click(
+			screen.getByRole("button", { name: "Remove personal@example.com" }),
+		);
+		await vi.waitFor(() =>
+			expect(
+				rpc.calls.find((call) => call.method === "dalgona/auth/logout")?.params,
+			).toEqual({
+				target: { kind: "provider", id: "openai", name: "slot-personal" },
+				operationId: expect.stringMatching(uuidV7Pattern),
+			}),
+		);
 	});
 
 	test("opening another panel cancels a pending browser login", async () => {
@@ -1042,6 +1150,58 @@ describe("login panel", () => {
 		expect(failure?.actions.map((action) => action.label)).toEqual([
 			"Try again",
 		]);
+	});
+
+	test("groups unsigned mcp and reporter targets under Runners when group is omitted", async () => {
+		const { session } = await connected({
+			"dalgona/auth/providers": providers([
+				{
+					id: "openai",
+					displayName: "OpenAI",
+					flows: ["apiKey"],
+					signedIn: false,
+				},
+				{
+					id: "cloudflare",
+					displayName: "Cloudflare",
+					flows: ["apiKey"],
+					signedIn: false,
+				},
+				{
+					kind: "mcp",
+					name: "linear",
+					displayName: "Linear MCP",
+					flows: ["browserCallback"],
+					signedIn: false,
+				},
+				{
+					kind: "reporter",
+					id: "sentry",
+					displayName: "Sentry",
+					flows: ["apiKey"],
+					signedIn: false,
+				},
+			]),
+		});
+		session.openPanel("login");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		await screen.findByLabelText(/Linear MCP/);
+
+		const headings = screen.getAllByRole("heading", { level: 3 });
+		expect(headings.map((el) => el.textContent?.trim())).toEqual([
+			"Providers",
+			"Runners",
+		]);
+		const providersGroup = headings[0]?.closest("section");
+		const runnersGroup = headings[1]?.closest("section");
+		expect(providersGroup?.textContent).toContain("OpenAI");
+		expect(providersGroup?.textContent).toContain("Cloudflare");
+		expect(runnersGroup?.textContent).toContain("Linear MCP");
+		expect(runnersGroup?.textContent).toContain("Sentry");
+		expect(runnersGroup?.textContent).not.toContain("OpenAI");
+		expect(runnersGroup?.textContent).not.toContain("Cloudflare");
 	});
 });
 

@@ -592,7 +592,7 @@ func waitAdmitOccupied(t *testing.T, slots *slotGroup) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(slots.admit) == 1 {
+		if slots.hasWaiters() {
 			return
 		}
 		time.Sleep(time.Millisecond)

@@ -112,7 +112,19 @@ func TestAgentsPanelCompilesTopologyD2WithZeroIdleFrames(t *testing.T) {
 		},
 		Edges: []rpc.TopologyEdge{{From: "plan", To: "build", Kind: "needs"}},
 	})
-	h.want("Recipe: diamond", "Working 1 · Done 1 · Failed 0", "Planner", "Builder")
+	h.want("Recipe: diamond", "Working 1 · Done 1 · Failed 0", "Wave 1 (1)", "Wave 2 (1)", "Planner", "Builder")
+	if h.panels.agents.viewer.Ready() {
+		t.Fatal("default Cards tab started D2 Graph compilation without opt-in")
+	}
+	h.wait(theme.MotionEnter)
+	_, _ = h.router.WakeupTime()
+	for i := range 3 {
+		h.frame()
+		if wake, woke := h.router.WakeupTime(); woke {
+			t.Fatalf("settled Agents Cards frame %d requested an idle wakeup at %v (now=%v)", i, wake, h.now)
+		}
+	}
+	h.click("Graph")
 	if !h.waitFrame(5*time.Second, h.panels.agents.viewer.Ready) {
 		t.Fatal("TopologyViewer did not compile D2 via svgrender")
 	}

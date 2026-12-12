@@ -210,7 +210,7 @@ func (p *Provider) fetch(ctx context.Context, token oauth.Token, version string)
 	ctx, cancel := context.WithTimeoutCause(ctx, modelsTimeout, errModelsTimeout)
 	defer cancel()
 	target := strings.TrimRight(p.baseURL, "/") + "/models?client_version=" + url.QueryEscape(version)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(withRequestMeta(ctx, requestMeta{version: version}), http.MethodGet, target, nil)
 	if err != nil {
 		return nil, fmt.Errorf("create models request: %w", err)
 	}
@@ -232,8 +232,11 @@ func timeoutCause(ctx context.Context, err, timeout error) error {
 func (p *Provider) accountClient(token oauth.Token) *http.Client {
 	client := *p.plain
 	client.Transport = accountTransport{
-		next:  cmp.Or(p.plain.Transport, http.DefaultTransport),
-		token: func(context.Context) (oauth.Token, error) { return token, nil },
+		next:      cmp.Or(p.plain.Transport, http.DefaultTransport),
+		token:     func(context.Context) (oauth.Token, error) { return token, nil },
+		residency: p.residency,
+		sessionID: p.sessionID,
+		version:   p.currentVersion,
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return &client

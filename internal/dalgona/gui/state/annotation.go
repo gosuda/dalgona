@@ -193,3 +193,52 @@ func (p *projection) applyTurnReview(raw jsontext.Value) error {
 	p.turn(note.TurnID).review = &Review{Verdict: note.Verdict, Summary: note.Summary}
 	return nil
 }
+
+func (p *projection) applyTopology(raw jsontext.Value) error {
+	note, err := decode[rpc.TopologyUpdatedNotification](raw)
+	if err != nil {
+		return err
+	}
+	p.topology = topologyFromNotification(note)
+	return nil
+}
+
+func topologyFromNotification(note rpc.TopologyUpdatedNotification) *rpc.TopologyReadResult {
+	return &rpc.TopologyReadResult{
+		Recipe:      note.Recipe,
+		ActiveCount: note.ActiveCount,
+		DoneCount:   note.DoneCount,
+		FailedCount: note.FailedCount,
+		D2Source:    note.D2Source,
+		Nodes:       cloneTopologyNodes(note.Nodes),
+		Edges:       slices.Clone(note.Edges),
+	}
+}
+
+func cloneTopology(src *rpc.TopologyReadResult) *rpc.TopologyReadResult {
+	if src == nil {
+		return nil
+	}
+	return &rpc.TopologyReadResult{
+		Recipe:      src.Recipe,
+		ActiveCount: src.ActiveCount,
+		DoneCount:   src.DoneCount,
+		FailedCount: src.FailedCount,
+		D2Source:    src.D2Source,
+		Nodes:       cloneTopologyNodes(src.Nodes),
+		Edges:       slices.Clone(src.Edges),
+	}
+}
+
+func cloneTopologyNodes(src []rpc.TopologyNode) []rpc.TopologyNode {
+	if src == nil {
+		return nil
+	}
+	nodes := make([]rpc.TopologyNode, len(src))
+	for i, n := range src {
+		n.Needs = slices.Clone(n.Needs)
+		n.Writes = slices.Clone(n.Writes)
+		nodes[i] = n
+	}
+	return nodes
+}

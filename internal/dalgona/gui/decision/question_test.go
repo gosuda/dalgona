@@ -70,7 +70,7 @@ func (h *harness) typeInto(field, content string) {
 }
 
 func (h *harness) typed() string {
-	return h.dock.cards[h.dock.head].answers[0].text()
+	return h.dock.cards[h.dock.shownID].answers[0].text()
 }
 
 func TestQuestionCardLabelsItsQuestionsAndRecommendsTheFirstOption(t *testing.T) {

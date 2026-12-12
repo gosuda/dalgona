@@ -3,8 +3,10 @@
 package panel
 
 import (
+	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"time"
 
 	"gioui.org/layout"
@@ -21,10 +23,17 @@ const openTimeout = 30 * time.Second
 
 var openURL = platform.OpenURL
 
+type authGroup struct {
+	key   string
+	title string
+	items []rpc.AuthDescriptor
+}
+
 type loginPanel struct {
 	endpoint    client.EndpointID
 	thread      string
 	picker      endpointPicker
+	filter      field
 	list        pending
 	targets     []rpc.AuthDescriptor
 	loaded      bool
@@ -34,6 +43,8 @@ type loginPanel struct {
 	retry       Button
 	choices     []Choice
 	picked      string
+	signInBtn   Button
+	apiKeyBtn   Button
 	flowChoices []Choice
 	flowName    string
 	key         field
@@ -46,6 +57,9 @@ type loginPanel struct {
 	copyLink    Button
 	copyCode    Button
 	openLink    Button
+	addSlotBtn  Button
+	slotRemoves []Button
+	addingSlot  bool
 	logout      operation
 	done        string
 	orphans     []orphan
@@ -61,16 +75,22 @@ func targetKey(t rpc.AuthTarget) string {
 func (l *loginPanel) open(r shell.Route) {
 	orphans, picker := l.orphans, l.picker
 	*l = loginPanel{endpoint: r.Thread.Endpoint, thread: r.Thread.Thread, orphans: orphans, picker: picker, opened: make(chan error, 1)}
+	l.filter = newField("Filter providers", linePolicy)
 	l.key = newField("API key", keyPolicy)
 	l.key.secret = true
 	l.paste = newField("Redirect URL or authorization code", pastePolicy)
 	l.paste.secret = true
 }
 
+func (l *loginPanel) textInputFocused(gtx layout.Context) bool {
+	return l.filter.focused(gtx) || l.key.focused(gtx) || l.paste.focused(gtx)
+}
+
 func (l *loginPanel) release(out *[]state.Intent) {
 	l.flow.abandon(out, &l.orphans)
 	l.list.release(out)
 	l.logout.call.release(out)
+	l.filter.clear()
 	l.key.clear()
 	l.paste.clear()
 }
@@ -118,6 +138,16 @@ func (l *loginPanel) offered(v *state.View, d rpc.AuthDescriptor) []string {
 	})
 }
 
+func signInFlowsOf(flows []string) []string {
+	var out []string
+	for _, flow := range flows {
+		if flow != rpc.AuthFlowAPIKey {
+			out = append(out, flow)
+		}
+	}
+	return out
+}
+
 func (l *loginPanel) currentFlow(v *state.View, d rpc.AuthDescriptor) string {
 	flows := l.offered(v, d)
 	if slices.Contains(flows, l.flowName) {
@@ -129,15 +159,100 @@ func (l *loginPanel) currentFlow(v *state.View, d rpc.AuthDescriptor) string {
 	return ""
 }
 
+func (l *loginPanel) groupedTargets() []authGroup {
+	query := strings.TrimSpace(l.filter.text())
+	needle := strings.ToLower(query)
+	buckets := map[string][]rpc.AuthDescriptor{}
+	for _, d := range l.targets {
+		if !matchesAuthFilter(d, needle) {
+			continue
+		}
+		g := descriptorGroup(d)
+		buckets[g] = append(buckets[g], d)
+	}
+	specs := []struct{ key, title string }{
+		{rpc.AuthGroupSignedIn, "Signed in"},
+		{rpc.AuthGroupProviders, "Providers"},
+		{rpc.AuthGroupRunners, "Runners"},
+	}
+	var out []authGroup
+	for _, sp := range specs {
+		items := buckets[sp.key]
+		if len(items) == 0 {
+			continue
+		}
+		sortAuthDescriptors(items, query)
+		out = append(out, authGroup{key: sp.key, title: sp.title, items: items})
+	}
+	return out
+}
+
+func flattenAuthGroups(groups []authGroup) []rpc.AuthDescriptor {
+	var out []rpc.AuthDescriptor
+	for _, g := range groups {
+		out = append(out, g.items...)
+	}
+	return out
+}
+
+func descriptorGroup(d rpc.AuthDescriptor) string {
+	switch d.Group {
+	case rpc.AuthGroupSignedIn, rpc.AuthGroupProviders, rpc.AuthGroupRunners:
+		return d.Group
+	}
+	if d.SignedIn {
+		return rpc.AuthGroupSignedIn
+	}
+	if d.Target.Kind == rpc.AuthKindMCP || d.Target.Kind == rpc.AuthKindReporter {
+		return rpc.AuthGroupRunners
+	}
+	return rpc.AuthGroupProviders
+}
+
+func matchesAuthFilter(d rpc.AuthDescriptor, needle string) bool {
+	if needle == "" {
+		return true
+	}
+	if containsFold(d.DisplayName, needle) || containsFold(d.Target.ID, needle) || containsFold(d.Target.Name, needle) {
+		return true
+	}
+	return slices.ContainsFunc(d.Aliases, func(a string) bool { return containsFold(a, needle) })
+}
+
+func containsFold(s, needle string) bool {
+	return strings.Contains(strings.ToLower(s), needle)
+}
+
+func exactAuthMatch(d rpc.AuthDescriptor, query string) bool {
+	if query == "" {
+		return false
+	}
+	if strings.EqualFold(d.Target.ID, query) || strings.EqualFold(d.DisplayName, query) {
+		return true
+	}
+	return slices.ContainsFunc(d.Aliases, func(a string) bool { return strings.EqualFold(a, query) })
+}
+
+func sortAuthDescriptors(items []rpc.AuthDescriptor, query string) {
+	slices.SortStableFunc(items, func(a, b rpc.AuthDescriptor) int {
+		aExact, bExact := exactAuthMatch(a, query), exactAuthMatch(b, query)
+		if aExact != bExact {
+			if aExact {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.Order, b.Order)
+	})
+}
+
 func (l *loginPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	l.update(gtx, s)
+	groups := l.groupedTargets()
 	content := l.picker.rows(s, "Endpoint", l.endpoint)
-	content = append(content, l.providerRows(s)...)
-	if d, ok := l.chosen(); ok {
-		content = append(content, l.detailRows(s, d)...)
-	}
+	content = append(content, l.bodyRows(gtx, s, groups)...)
 	n, row := rows(content)
-	return s.show(gtx, Content{Title: titles["login"], Context: EndpointContext(s.env.View, l.endpoint), Rows: n, Row: row})
+	return s.show(gtx, Content{Title: titles["login"], Context: EndpointContext(s.env.View, l.endpoint), Rows: n, Row: row, Wide: true})
 }
 
 func (l *loginPanel) update(gtx layout.Context, s *scene) {
@@ -153,7 +268,8 @@ func (l *loginPanel) update(gtx layout.Context, s *scene) {
 	l.settleList(s)
 	l.flow.update(gtx, s)
 	l.finish(s)
-	l.pick(gtx, s)
+	l.filter.update(gtx, s.frame)
+	l.pick(gtx, s, flattenAuthGroups(l.groupedTargets()))
 	l.fields(gtx, s)
 	l.buttons(gtx, s)
 	l.links(gtx)
@@ -172,6 +288,7 @@ func (l *loginPanel) finish(s *scene) {
 	switch l.flow.status.State {
 	case rpc.AuthStateSucceeded:
 		l.done = "Logged in to " + d.DisplayName + "."
+		l.addingSlot = false
 		l.key.clear()
 		l.paste.clear()
 		s.announce(platform.AnnounceCompletion, l.done)
@@ -183,12 +300,12 @@ func (l *loginPanel) finish(s *scene) {
 	}
 }
 
-func (l *loginPanel) pick(gtx layout.Context, s *scene) {
-	for i := range min(len(l.choices), len(l.targets)) {
-		key := targetKey(l.targets[i].Target)
+func (l *loginPanel) pick(gtx layout.Context, s *scene, visible []rpc.AuthDescriptor) {
+	for i := range min(len(l.choices), len(visible)) {
+		key := targetKey(visible[i].Target)
 		if l.choices[i].Clicked(gtx) && key != l.picked {
 			l.flow.abandon(s.out, &l.orphans)
-			l.picked, l.flowName, l.done, l.logout.err = key, "", "", ""
+			l.picked, l.flowName, l.done, l.logout.err, l.addingSlot = key, "", "", "", false
 			l.key.clear()
 			l.paste.clear()
 		}
@@ -197,10 +314,28 @@ func (l *loginPanel) pick(gtx layout.Context, s *scene) {
 	if !ok {
 		return
 	}
-	flows := l.offered(s.env.View, d)
-	for i := range min(len(l.flowChoices), len(flows)) {
-		if l.flowChoices[i].Clicked(gtx) && !l.flow.live() {
-			l.flowName = flows[i]
+	l.pickFlow(gtx, s, d)
+}
+
+func (l *loginPanel) pickFlow(gtx layout.Context, s *scene, d rpc.AuthDescriptor) {
+	if l.flow.live() {
+		return
+	}
+	offered := l.offered(s.env.View, d)
+	signInFlows := signInFlowsOf(offered)
+	if l.signInBtn.Clicked(gtx) && len(signInFlows) > 0 {
+		l.flowName, l.key.fault = signInFlows[0], ""
+	}
+	if l.apiKeyBtn.Clicked(gtx) && slices.Contains(offered, rpc.AuthFlowAPIKey) {
+		l.flowName = rpc.AuthFlowAPIKey
+	}
+	l.pickSignInSubFlow(gtx, signInFlows)
+}
+
+func (l *loginPanel) pickSignInSubFlow(gtx layout.Context, signInFlows []string) {
+	for i := range min(len(l.flowChoices), len(signInFlows)) {
+		if l.flowChoices[i].Clicked(gtx) {
+			l.flowName = signInFlows[i]
 		}
 	}
 }
@@ -227,6 +362,7 @@ func (l *loginPanel) buttons(gtx layout.Context, s *scene) {
 		l.flow.abandon(s.out, &l.orphans)
 		l.flow.status.State, l.handled = rpc.AuthStateCancelled, false
 	}
+	l.slotButtons(gtx, s)
 	if l.logout.run.Clicked(gtx) && !l.logout.call.running() {
 		l.signOut(s)
 	}
@@ -236,6 +372,23 @@ func (l *loginPanel) buttons(gtx layout.Context, s *scene) {
 		s.announce(platform.AnnounceCompletion, l.done)
 		s.env.Submit(state.RefreshEndpoint{Endpoint: l.endpoint})
 		l.reload(s)
+	}
+}
+
+func (l *loginPanel) slotButtons(gtx layout.Context, s *scene) {
+	d, ok := l.chosen()
+	if !ok {
+		return
+	}
+	if l.addSlotBtn.Clicked(gtx) {
+		l.addingSlot = true
+		l.done = ""
+	}
+	for i := range min(len(l.slotRemoves), len(d.Slots)) {
+		if l.slotRemoves[i].Clicked(gtx) && !l.logout.call.running() {
+			l.removeSlot(s, d.Slots[i])
+			return
+		}
 	}
 }
 
@@ -299,14 +452,28 @@ func (l *loginPanel) sendPaste(s *scene) {
 	l.flow.send(s, rpc.AuthResponse{Kind: pasteKind(value), Value: value})
 }
 
+func (l *loginPanel) removeSlot(s *scene, slot rpc.AuthSlotSummary) {
+	d, ok := l.chosen()
+	if !ok {
+		return
+	}
+	target := d.Target
+	target.Name = cmp.Or(slot.ID, slot.Label)
+	l.logoutTarget(s, target)
+}
+
 func (l *loginPanel) signOut(s *scene) {
 	d, ok := l.chosen()
 	if !ok {
 		return
 	}
+	l.logoutTarget(s, d.Target)
+}
+
+func (l *loginPanel) logoutTarget(s *scene, target rpc.AuthTarget) {
 	l.done = ""
 	l.logout.failed = "Unable to log out: "
-	l.logout.start(s, request{endpoint: l.endpoint, method: rpc.MethodAuthLogout, params: rpc.AuthTargetParams{Target: d.Target}})
+	l.logout.start(s, request{endpoint: l.endpoint, method: rpc.MethodAuthLogout, params: rpc.AuthTargetParams{Target: target}})
 }
 
 func (l *loginPanel) links(gtx layout.Context) {

@@ -2558,6 +2558,71 @@ describe("desktop notifications", () => {
 	});
 });
 
+describe("request pinning", () => {
+	beforeEach(() => {
+		vi.stubGlobal("history", { replaceState: vi.fn() });
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test("pins shownRequestId at runtime so newly visible child or arriving requests never hijack currentRequest", async () => {
+		const { dial, ports } = fakeDial("t1");
+		const session = new Session(dial, () => undefined);
+		session.start(location);
+		await vi.waitFor(() => {
+			expect(session.connection).toBe("connected");
+		});
+		await session.selectThread("t1");
+		const client = ports[0];
+		if (client === undefined) throw new Error("missing client");
+
+		client.request({
+			...approval("req-child"),
+			threadId: "child-1",
+			itemId: "call-child",
+		});
+		expect(session.currentRequest).toBeNull();
+
+		client.request(approval("req-parent"));
+		expect(session.currentRequest?.id).toBe("req-parent");
+
+		client.deliver({
+			type: "childSpawned",
+			threadId: "t1",
+			childId: "child-1",
+		});
+		expect(session.currentRequest?.id).toBe("req-parent");
+
+		client.question(question("req-question"));
+		expect(session.currentRequest?.id).toBe("req-parent");
+
+		client.deliver({
+			type: "requestResolved",
+			requestId: "req-parent",
+			resolution: "responded",
+		});
+		expect(session.currentRequest?.id).toBe("req-child");
+
+		client.deliver({
+			type: "requestResolved",
+			requestId: "req-child",
+			resolution: "responded",
+		});
+		expect(session.currentRequest?.id).toBe("req-question");
+
+		client.deliver({
+			type: "requestResolved",
+			requestId: "req-question",
+			resolution: "responded",
+		});
+		expect(session.currentRequest).toBeNull();
+
+		session.stop();
+	});
+});
+
 function approval(id: string): ApprovalRequest {
 	return {
 		id,
@@ -2618,5 +2683,277 @@ describe("newOperationId", () => {
 			seen.add(id);
 		}
 		expect(seen.size).toBe(64);
+	});
+});
+
+describe("Stage 2B session RPCs and live topology", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+		vi.stubGlobal("history", { replaceState: vi.fn() });
+	});
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	test("runRecipe refuses when active thread is running and calls dalgona/recipe/run when idle", async () => {
+		const calls: { method: string; params: JsonValue }[] = [];
+		const { dial, ports } = fakeDial("t1", {
+			"dalgona/recipe/run": (params) => {
+				calls.push({ method: "dalgona/recipe/run", params });
+				return {
+					runId: "run-1",
+					threadId: "t2",
+					target: "review",
+					status: "started",
+				};
+			},
+		});
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.selectThread("t1");
+		expect(session.running).toBe(true);
+
+		await session.runRecipe("review", "audit auth");
+		expect(calls).toHaveLength(0);
+		expect(
+			session.notices.some(
+				(entry) =>
+					entry.tone === "warning" &&
+					entry.text.includes("/run is unavailable"),
+			),
+		).toBe(true);
+
+		portAt(ports, 0).deliver(completion("t1", "turn-1"));
+		expect(session.running).toBe(false);
+
+		await session.runRecipe("review", "  audit auth  ");
+		expect(calls).toHaveLength(1);
+		expect(calls[0]?.params).toMatchObject({
+			target: "review",
+			prompt: "audit auth",
+			threadId: "t1",
+			cwd: "/work",
+		});
+		expect(
+			session.notices.some(
+				(entry) =>
+					entry.tone === "info" &&
+					entry.text.includes("Started review (started)"),
+			),
+		).toBe(true);
+		session.stop();
+	});
+
+	test("runRecipe catches RPC failures and reports an error notice without rejecting", async () => {
+		const { dial, ports } = fakeDial("t1", {
+			"dalgona/recipe/run": () => {
+				throw new Error("recipe syntax error");
+			},
+		});
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.selectThread("t1");
+		portAt(ports, 0).deliver(completion("t1", "turn-1"));
+		expect(session.running).toBe(false);
+
+		await expect(
+			session.runRecipe("workflows/check.star", "audit"),
+		).resolves.toBeUndefined();
+		expect(
+			session.notices.some(
+				(entry) =>
+					entry.tone === "error" &&
+					entry.text.includes("workflows/check.star") &&
+					entry.text.includes("recipe syntax error"),
+			),
+		).toBe(true);
+		session.stop();
+	});
+
+	test("setPreset and setRole send scoped params and reset payloads", async () => {
+		const sent: { method: string; params: JsonValue }[] = [];
+		const { dial } = fakeDial("none", {
+			"dalgona/preset/set": (params) => {
+				sent.push({ method: "dalgona/preset/set", params });
+				return {};
+			},
+			"dalgona/role/set": (params) => {
+				sent.push({ method: "dalgona/role/set", params });
+				return {
+					scope:
+						asObject<{ scope?: JsonValue }>(params) && params.scope === "global"
+							? "global"
+							: "thread",
+					role: "advisor",
+					model: "gpt-5-pro",
+					effort: "high",
+					inherited: false,
+				};
+			},
+		});
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.selectThread("t2");
+
+		await session.setPreset("fast", "global");
+		await session.setPreset("", "thread", true);
+		await session.setRole("advisor", "gpt-5-pro", "high", "thread");
+		await session.setRole("advisor", "", "", "global", true);
+
+		expect(sent).toEqual([
+			{
+				method: "dalgona/preset/set",
+				params: { name: "fast", scope: "global" },
+			},
+			{
+				method: "dalgona/preset/set",
+				params: { threadId: "t2", scope: "thread", reset: true },
+			},
+			{
+				method: "dalgona/role/set",
+				params: {
+					threadId: "t2",
+					scope: "thread",
+					role: "advisor",
+					model: "gpt-5-pro",
+					effort: "high",
+				},
+			},
+			{
+				method: "dalgona/role/set",
+				params: { scope: "global", role: "advisor", reset: true },
+			},
+		]);
+		session.stop();
+	});
+
+	test("flat dalgona/topology/updated updates live session topology state", async () => {
+		const { dial, ports } = fakeDial("none");
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.selectThread("t2");
+		expect(session.topology).toBeNull();
+
+		const notice = parseNotification({
+			method: "dalgona/topology/updated",
+			params: {
+				threadId: "t2",
+				recipe: "fanout",
+				activeCount: 1,
+				doneCount: 1,
+				failedCount: 0,
+				d2Source: "a -> b",
+				nodes: [{ id: "a", label: "Worker", state: "working" }],
+				edges: [],
+			},
+		});
+		expect(notice).not.toBeNull();
+		if (notice !== null) portAt(ports, 0).deliver(notice);
+
+		const threadKey = "t2";
+		expect(session.topologies[threadKey]?.recipe).toBe("fanout");
+		expect(session.topology?.activeCount).toBe(1);
+		expect(session.topology?.nodes[0]?.id).toBe("a");
+		session.stop();
+	});
+
+	test("logoutProvider targets optional slotId via target.name", async () => {
+		const sent: JsonValue[] = [];
+		const { dial } = fakeDial("none", {
+			"dalgona/auth/logout": (params) => {
+				sent.push(params);
+				return { signedIn: true };
+			},
+			"dalgona/auth/providers": () => ({ targets: [] }),
+		});
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.logoutProvider("openai", "slot-2");
+		expect(sent[0]).toMatchObject({
+			target: { kind: "provider", id: "openai", name: "slot-2" },
+		});
+		session.stop();
+	});
+
+	test("startLogin and logoutProvider preserve mcp and reporter auth targets", async () => {
+		const started: JsonValue[] = [];
+		const loggedOut: JsonValue[] = [];
+		const { dial } = fakeDial("none", {
+			"dalgona/auth/providers": () => ({
+				targets: [
+					{
+						target: { kind: "mcp", name: "linear", threadId: "t-9" },
+						displayName: "Linear MCP",
+						signedIn: false,
+						flows: ["browserCallback"],
+					},
+					{
+						target: { kind: "reporter", id: "sentry" },
+						displayName: "Sentry",
+						signedIn: false,
+						flows: ["apiKey"],
+					},
+				],
+			}),
+			"dalgona/auth/start": (params) => {
+				started.push(params);
+				const req = params as {
+					target: {
+						kind: string;
+						id?: string;
+						name?: string;
+						threadId?: string;
+					};
+					flow: string;
+				};
+				return {
+					transactionId: `tx-${req.target.kind}`,
+					target: req.target,
+					state: req.flow === "apiKey" ? "awaitingInput" : "waiting",
+					challenge: {
+						kind: req.flow,
+						expiresAt: "2027-01-15T08:01:00.000Z",
+					},
+					expiresAt: "2027-01-15T08:01:00.000Z",
+				};
+			},
+			"dalgona/auth/submit": () => ({
+				transactionId: "tx-reporter",
+				target: { kind: "reporter", id: "sentry" },
+				state: "succeeded",
+				expiresAt: "2027-01-15T08:01:00.000Z",
+			}),
+			"dalgona/auth/cancel": () => ({ status: "cancelled" }),
+			"dalgona/auth/logout": (params) => {
+				loggedOut.push(params);
+				return { signedIn: false };
+			},
+		});
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.loadLoginProviders();
+
+		await session.startLogin("linear", "browserCallback");
+		await session.startLogin("sentry", "apiKey", "sk-reporter");
+		await session.logoutProvider("linear");
+		await session.logoutProvider("sentry");
+
+		expect(started[0]).toMatchObject({
+			target: { kind: "mcp", name: "linear", threadId: "t-9" },
+			flow: "browserCallback",
+		});
+		expect(started[1]).toMatchObject({
+			target: { kind: "reporter", id: "sentry" },
+			flow: "apiKey",
+		});
+		expect(loggedOut[0]).toMatchObject({
+			target: { kind: "mcp", name: "linear", threadId: "t-9" },
+		});
+		expect(loggedOut[1]).toMatchObject({
+			target: { kind: "reporter", id: "sentry" },
+		});
+		session.stop();
 	});
 });

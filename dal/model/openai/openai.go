@@ -166,6 +166,9 @@ func toolOutputType(custom bool) string {
 }
 
 func encodeAssistant(encoder *model.JSONEncoder, message model.Message, disableCustom bool) {
+	for _, item := range collectReplayReasoning(message) {
+		encoder.Value(item)
+	}
 	if message.Text != "" {
 		encoder.BeginObject()
 		encoder.StringKey("type", "message")

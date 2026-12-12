@@ -452,3 +452,144 @@ func assertPostArgAcceptances(t *testing.T, ctx context.Context, post tool.Tool)
 		}
 	}
 }
+
+func (fx *postFixture) startChildEndpoint(t *testing.T, parentID, runID, agentID string) *agent.Thread {
+	t.Helper()
+	ctx := context.Background()
+	child, err := fx.host.Start(ctx, agent.ThreadSpec{Parent: parentID})
+	if err != nil {
+		t.Fatalf("start child: %v", err)
+	}
+	if err := child.Append(ctx, event.TurnStarted{TurnID: "turn-1"}); err != nil {
+		t.Fatalf("start child turn: %v", err)
+	}
+	if err := fx.svc.Register(ctx, PostboxEndpoint{ThreadID: child.ID(), RunID: runID, AgentID: agentID}); err != nil {
+		t.Fatalf("register child %s: %v", agentID, err)
+	}
+	return child
+}
+
+func assertMailAddresses(t *testing.T, thread *agent.Thread, wantFrom, wantTo event.MailAddress) {
+	t.Helper()
+	snap, err := thread.MailSnapshot(context.Background())
+	if err != nil {
+		t.Fatalf("MailSnapshot: %v", err)
+	}
+	if len(snap.Pending) != 1 {
+		t.Fatalf("pending = %d, want 1", len(snap.Pending))
+	}
+	got := snap.Pending[0]
+	if got.From != wantFrom {
+		t.Fatalf("from = %+v, want %+v", got.From, wantFrom)
+	}
+	if got.To != wantTo {
+		t.Fatalf("to = %+v, want %+v", got.To, wantTo)
+	}
+}
+
+func assertPostUnknownRecipient(t *testing.T, sender *PostboxSender, opID, to string) {
+	t.Helper()
+	_, err := sender.Post(context.Background(), PostboxRequest{OperationID: opID, To: to, Text: "blocked"})
+	want := fmt.Sprintf("post: unknown recipient %q", to)
+	if err == nil || err.Error() != want {
+		t.Fatalf("post to %q err = %v, want %q", to, err, want)
+	}
+}
+
+func TestPostboxChildSameRunScopingAndCanonicalAddress(t *testing.T) {
+	t.Parallel()
+	fx := testFixture(t)
+	peer1 := fx.startChildEndpoint(t, fx.idA, "run-1", "worker-1")
+	peer2 := fx.startChildEndpoint(t, fx.idA, "run-1", "worker-2")
+	_ = fx.startChildEndpoint(t, fx.idA, "run-2", "worker-3")
+	unscoped1 := fx.startChildEndpoint(t, fx.idA, "", "worker-4")
+	_ = fx.startChildEndpoint(t, fx.idA, "", "worker-6")
+	_ = fx.startChildEndpoint(t, fx.idB, "run-1", "worker-5")
+
+	sender := bindSender(t, fx.svc, peer1.ID())
+	mustPost(t, sender, "peer-msg", "worker-2", "hello peer")
+	assertMailAddresses(t, peer2,
+		event.MailAddress{SessionID: fx.idA, AgentID: peer1.ID()},
+		event.MailAddress{SessionID: fx.idA, AgentID: peer2.ID()},
+	)
+
+	mustPost(t, sender, "main-msg", "main", "hello main")
+	assertMailAddresses(t, fx.a,
+		event.MailAddress{SessionID: fx.idA, AgentID: peer1.ID()},
+		event.MailAddress{SessionID: fx.idA, AgentID: "main"},
+	)
+
+	assertPostUnknownRecipient(t, sender, "cross-run", "worker-3")
+	assertPostUnknownRecipient(t, sender, "cross-session", "worker-5")
+	assertPostUnknownRecipient(t, sender, "external-root", fx.idB)
+	assertPostUnknownRecipient(t, sender, "own-root-raw-id", fx.idA)
+
+	if _, err := sender.Post(context.Background(), PostboxRequest{OperationID: "self-peer", To: "worker-1", Text: "loop"}); err == nil ||
+		err.Error() != "post: cannot send to self" {
+		t.Fatalf("self peer err = %v, want cannot send to self", err)
+	}
+
+	unscopedSender := bindSender(t, fx.svc, unscoped1.ID())
+	assertPostUnknownRecipient(t, unscopedSender, "unscoped-to-run", "worker-1")
+	assertPostUnknownRecipient(t, unscopedSender, "unscoped-to-unscoped", "worker-6")
+	assertPostUnknownRecipient(t, unscopedSender, "unscoped-to-external", fx.idB)
+	mustPost(t, unscopedSender, "unscoped-to-main", "main", "from unscoped")
+}
+
+func TestPostboxReplyToEnforcesLowerHex(t *testing.T) {
+	t.Parallel()
+	valid := "mail-" + strings.Repeat("0123456789abcdef", 4)
+	if !validReplyTo(valid) {
+		t.Fatalf("validReplyTo(%q) = false, want true", valid)
+	}
+	for _, bad := range []string{
+		"mail-" + strings.Repeat("A", 64),
+		"mail-" + strings.Repeat("g", 64),
+		"mail-" + strings.Repeat("a", 63),
+		"mail-" + strings.Repeat("a", 65),
+		strings.Repeat("a", 69),
+	} {
+		if validReplyTo(bad) {
+			t.Fatalf("validReplyTo(%q) = true, want false", bad)
+		}
+	}
+	if _, err := parseAddress("g-1/worker"); err == nil || !strings.HasPrefix(err.Error(), "post: invalid address") {
+		t.Fatalf("parseAddress(g-1/worker) err = %v, want invalid address", err)
+	}
+}
+
+func TestPostboxTransitionBeforeRegisterAllowsRunBinding(t *testing.T) {
+	t.Parallel()
+	fx := testFixture(t)
+	ctx := context.Background()
+
+	peer1, err := fx.host.Start(ctx, agent.ThreadSpec{Parent: fx.idA})
+	if err != nil {
+		t.Fatalf("start peer1: %v", err)
+	}
+	if err := peer1.Append(ctx, event.TurnStarted{TurnID: "turn-1"}); err != nil {
+		t.Fatalf("start peer1 turn: %v", err)
+	}
+	if err := fx.svc.Transition(ctx, peer1.ID(), StateRunning); err != nil {
+		t.Fatalf("Transition before Register: %v", err)
+	}
+	if err := fx.svc.Register(ctx, PostboxEndpoint{ThreadID: peer1.ID(), RunID: "run-1", AgentID: "worker-1"}); err != nil {
+		t.Fatalf("Register after Transition: %v", err)
+	}
+	peer2 := fx.startChildEndpoint(t, fx.idA, "run-1", "worker-2")
+
+	mustPost(t, bindSender(t, fx.svc, peer1.ID()), "p1-to-p2", "worker-2", "after transition")
+	assertMailAddresses(t, peer2,
+		event.MailAddress{SessionID: fx.idA, AgentID: peer1.ID()},
+		event.MailAddress{SessionID: fx.idA, AgentID: peer2.ID()},
+	)
+	mustPost(t, bindSender(t, fx.svc, peer2.ID()), "p2-to-p1", "worker-1", "back to peer1")
+	assertMailAddresses(t, peer1,
+		event.MailAddress{SessionID: fx.idA, AgentID: peer2.ID()},
+		event.MailAddress{SessionID: fx.idA, AgentID: peer1.ID()},
+	)
+	if err := fx.svc.Register(ctx, PostboxEndpoint{ThreadID: peer1.ID(), RunID: "run-2", AgentID: "worker-1"}); err == nil ||
+		err.Error() != "post: endpoint identity conflict" {
+		t.Fatalf("conflicting RunID Register err = %v, want endpoint identity conflict", err)
+	}
+}

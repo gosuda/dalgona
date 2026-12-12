@@ -575,4 +575,10 @@ function clearFilters(): void {
 			display: inline-flex;
 		}
 	}
+
+	@media (pointer: coarse) {
+		.sidebar-filter {
+			min-height: var(--control-height-coarse);
+		}
+	}
 </style>

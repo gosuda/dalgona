@@ -1424,6 +1424,16 @@ It MUST offer turning run-on-mail on or off through `dalgona/mail/set`.
 The action MUST preserve its target thread and MUST show the status that the method returns.
 Failures MUST remain in the panel.
 
+## Wave 2D and 2E surface parity
+
+- `/login` MUST group rows under `Signed in`, `Providers`, and `Runners`.
+- `/model` MUST select a single model and effort without duplicating Presets.
+- `/preset` MUST support `global` and `thread` scopes, with `Reset` restoring `Inherited` global values.
+- `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.
+- `/run <target> [prompt]` MUST parse inline space arguments, refuse busy threads, and dispatch `dalgona/recipe/run`.
+- The subagent dock MUST hold a fixed-slot `Agents · N waiting · M working` capsule with zero idle frames. Child threads MUST show a `Back to <parent>` bar.
+- `/agents` MUST render Wave-grouped cards and an opt-in 4-palette D2 `Graph` tab from flat `dalgona/topology/updated`.
+
 ## Completion
 
 All C01 through C52 requirements MUST pass [native verification](native-verification.md).

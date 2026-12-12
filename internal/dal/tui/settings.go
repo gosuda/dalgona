@@ -4,18 +4,22 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
 const (
 	settingsLabelCells = 15
 	settingsHint       = "↑/↓ row · ←/→ value · Space toggle · Enter save · Esc close"
 	detailRows         = 7
+	sandboxRootsKey    = "sandbox.writable_roots"
 
 	statusColumnCells = 16
 )
@@ -28,12 +32,28 @@ type settingRow struct {
 
 var settingRows = []settingRow{
 	{key: "approval", label: "Approval", options: []string{"ask", "auto", "yolo"}},
+	{key: "sandbox.mode", label: "Sandbox", options: []string{"read-only", "workspace-write", "off"}},
+	{key: sandboxRootsKey, label: "Writable roots"},
+	{key: "sandbox.network", label: "Network", options: []string{"allow", "deny"}},
+	{key: "sandbox.on_unavailable", label: "On unavailable", options: []string{"adaptive", "ask", "prompt-each", "allow", "fail"}},
+	{key: "tool_mode", label: "Tool mode", options: []string{"normal", "eval-first", "eval-only"}},
+	{key: "edit_style", label: "Edit style", options: []string{"anchor", "magic", "hashline"}},
+	{key: "shell_env", label: "Shell env", options: []string{"snapshot", "inherit"}},
+	{key: "usage_reserve_pct", label: "Usage reserve"},
 	{key: "verbosity", label: "Verbosity", options: []string{"low", "medium", "high"}},
 	{key: "theme", label: "Theme", options: []string{"auto", "auto-soft", "day", "soft-day", "night", "soft-night"}},
 	{key: "icons", label: "Icons", options: []string{"auto", "unicode", "nerd"}},
 	{key: "statusHide", label: "Status"},
 	{key: "editReview", label: "Edit review", options: []string{"off", "on"}},
+	{key: "memory.enabled", label: "Memory", options: []string{"on", "off"}},
+	{key: "lsp.enabled", label: "LSP", options: []string{"off", "on"}},
 	{key: "notifications", label: "Notifications", options: []string{"on", "off"}},
+}
+
+var prefSettingKeys = []string{
+	"approval", "sandbox.mode", sandboxRootsKey, "sandbox.network", "sandbox.on_unavailable",
+	"tool_mode", "edit_style", "shell_env",
+	"usage_reserve_pct", "editReview", "memory.enabled", "lsp.enabled", "notifications",
 }
 
 var statusItemIDs = []string{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark"}
@@ -42,6 +62,8 @@ type settingsPanel struct {
 	rows           []settingRow
 	focus          int
 	statusItem     int
+	roots          textField
+	reserveEditing bool
 	saved          map[string]string
 	preview        map[string]string
 	saveErr        string
@@ -82,13 +104,67 @@ func (m *model) setPref(key, text string) {
 
 func (m *model) rememberSetting(setting settingValue) {
 	switch setting.Key {
-	case "approval":
+	case "approval", "sandbox.mode", "sandbox.network", "sandbox.on_unavailable", "tool_mode", "edit_style", "shell_env":
 		if text, ok := setting.Value.(string); ok {
-			m.setPref("approval", text)
+			m.setPref(setting.Key, text)
 		}
-	case "editReview", "notifications":
-		m.setPref(setting.Key, flagText(setting.Value))
+	case sandboxRootsKey:
+		m.setPref(setting.Key, writableRootsText(setting.Value))
+	case "usage_reserve_pct":
+		if pct, ok := reservePctValue(setting.Value); ok {
+			m.setPref(setting.Key, strconv.Itoa(pct))
+		}
+	case "editReview", "memory.enabled", "lsp.enabled", "notifications":
+		if text := flagText(setting.Value); text != "" {
+			m.setPref(setting.Key, text)
+		}
 	}
+}
+
+func writableRootsText(value any) string {
+	if roots, ok := value.([]string); ok {
+		return strings.Join(roots, "\x00")
+	}
+	items, _ := value.([]any)
+	roots := make([]string, 0, len(items))
+	for _, item := range items {
+		if path, ok := item.(string); ok {
+			roots = append(roots, path)
+		}
+	}
+	return strings.Join(roots, "\x00")
+}
+
+func reservePctValue(value any) (int, bool) {
+	switch typed := value.(type) {
+	case int:
+		return validReservePct(typed)
+	case int64:
+		return validReservePct(int(typed))
+	case float64:
+		if math.IsInf(typed, 0) || math.Trunc(typed) != typed {
+			return 0, false
+		}
+		return validReservePct(int(typed))
+	default:
+		return 0, false
+	}
+}
+
+func validReservePct(pct int) (int, bool) {
+	return pct, pct >= 0 && pct <= 100
+}
+
+func clampReservePct(pct int) int {
+	return min(max(pct, 0), 100)
+}
+
+func parseReservePct(text string) int {
+	pct, err := strconv.Atoi(text)
+	if err != nil {
+		return 10
+	}
+	return clampReservePct(pct)
 }
 
 func flagText(value any) string {
@@ -121,9 +197,13 @@ func hiddenText(ids []string) string {
 
 func wireSettingValue(key, text string) any {
 	switch key {
+	case sandboxRootsKey:
+		return slices.DeleteFunc(strings.Split(text, "\x00"), func(path string) bool { return path == "" })
 	case "statusHide":
 		return hiddenIDs(text)
-	case "editReview", "notifications":
+	case "usage_reserve_pct":
+		return parseReservePct(text)
+	case "editReview", "memory.enabled", "lsp.enabled", "notifications":
 		return text == "on"
 	}
 	return text
@@ -131,13 +211,24 @@ func wireSettingValue(key, text string) any {
 
 func (m *model) savedSettings() map[string]string {
 	return map[string]string{
-		"approval":      cmp.Or(m.prefs["approval"], "auto"),
-		"verbosity":     cmp.Or(m.screen.verbosity, "medium"),
-		"theme":         cmp.Or(m.screen.themeSetting, "auto"),
-		"icons":         cmp.Or(m.screen.iconsSetting, "auto"),
-		"statusHide":    hiddenText(m.screen.statusHide),
-		"editReview":    cmp.Or(m.prefs["editReview"], "off"),
-		"notifications": cmp.Or(m.prefs["notifications"], "on"),
+		"approval":               cmp.Or(m.prefs["approval"], "auto"),
+		"sandbox.mode":           cmp.Or(m.prefs["sandbox.mode"], "workspace-write"),
+		sandboxRootsKey:          m.prefs[sandboxRootsKey],
+		"sandbox.network":        cmp.Or(m.prefs["sandbox.network"], "allow"),
+		"sandbox.on_unavailable": cmp.Or(m.prefs["sandbox.on_unavailable"], "adaptive"),
+
+		"tool_mode":         cmp.Or(m.prefs["tool_mode"], "eval-first"),
+		"edit_style":        cmp.Or(m.prefs["edit_style"], "anchor"),
+		"shell_env":         cmp.Or(m.prefs["shell_env"], "snapshot"),
+		"usage_reserve_pct": cmp.Or(m.prefs["usage_reserve_pct"], "10"),
+		"verbosity":         cmp.Or(m.screen.verbosity, "medium"),
+		"theme":             cmp.Or(m.screen.themeSetting, "auto"),
+		"icons":             cmp.Or(m.screen.iconsSetting, "auto"),
+		"statusHide":        hiddenText(m.screen.statusHide),
+		"editReview":        cmp.Or(m.prefs["editReview"], "off"),
+		"memory.enabled":    cmp.Or(m.prefs["memory.enabled"], "on"),
+		"lsp.enabled":       cmp.Or(m.prefs["lsp.enabled"], "off"),
+		"notifications":     cmp.Or(m.prefs["notifications"], "on"),
 	}
 }
 
@@ -145,9 +236,15 @@ func (m *model) openSettings() {
 	values := m.savedSettings()
 	rows := settingRows
 	if m.conn.product == "dal" {
-		rows = slices.DeleteFunc(slices.Clone(rows), func(row settingRow) bool { return row.key == "editReview" })
+		rows = slices.DeleteFunc(slices.Clone(rows), func(row settingRow) bool {
+			return row.key == "editReview" || row.key == "memory.enabled"
+		})
 	}
-	m.settings = &settingsPanel{rows: rows, saved: values, preview: maps.Clone(values)}
+	roots := []rune(values[sandboxRootsKey])
+	m.settings = &settingsPanel{
+		rows: rows, saved: values, preview: maps.Clone(values),
+		roots: textField{text: roots, cursor: len(roots)},
+	}
 }
 
 func (m *model) showSetting(key, text string) {
@@ -179,24 +276,100 @@ func (m *model) closeSettings() {
 }
 
 func (m *model) settingsKey(msg tea.KeyPressMsg) tea.Cmd {
-	p := m.settings
-	switch msg.String() {
-	case "up":
-		p.focus = max(p.focus-1, 0)
-	case "down":
-		p.focus = min(p.focus+1, len(p.rows)-1)
-	case "left":
-		m.stepSetting(-1)
-	case "right":
-		m.stepSetting(1)
-	case "space":
-		m.toggleSetting()
+	switch key := msg.String(); key {
+	case "up", "down":
+		m.settings.moveFocus(key)
 	case "enter":
 		return m.saveSettings()
 	case "esc":
 		m.closeSettings()
+	default:
+		m.editSetting(msg)
 	}
 	return nil
+}
+
+func (m *model) editSetting(msg tea.KeyPressMsg) {
+	if m.focusedRow().key == sandboxRootsKey {
+		m.editWritableRoots(msg.String(), msg.Text)
+		return
+	}
+	switch key := msg.String(); key {
+	case "left", "right":
+		m.settings.reserveEditing = false
+		m.stepSetting(settingStep(key))
+	case "space":
+		m.settings.reserveEditing = false
+		m.toggleSetting()
+	default:
+		if m.focusedRow().key == "usage_reserve_pct" {
+			m.editReservePct(key)
+		}
+	}
+}
+
+func (m *model) pasteWritableRoots(text string) bool {
+	if m.settings == nil || m.focusedRow().key != sandboxRootsKey || m.review != nil || m.confirm != nil || len(m.approvals) != 0 {
+		return false
+	}
+	m.editWritableRoots("", text)
+	return true
+}
+
+func (m *model) editWritableRoots(key, text string) {
+	p := m.settings
+	switch key {
+	case "tab":
+		text = "\n"
+	case "space":
+		text = " "
+	case "ctrl+u":
+		p.roots = textField{}
+		text = ""
+	default:
+		if text == "" && !p.roots.edit(key) {
+			return
+		}
+	}
+	if text != "" {
+		if err := p.insertRootPaths(text); err != nil {
+			m.noticef("%s", pasteRefusal(err))
+			return
+		}
+	}
+	p.preview[sandboxRootsKey] = strings.Trim(p.roots.value(), "\x00")
+}
+
+func (p *settingsPanel) insertRootPaths(text string) error {
+	policy := textinput.Policy{Lines: textinput.MultiLine, Limit: fieldPolicy.Limit}
+	draft, err := p.roots.draft().Replace(policy, text)
+	if err != nil {
+		return err
+	}
+	start := p.roots.cursor
+	p.roots.apply(draft)
+	for i := start; i < p.roots.cursor; i++ {
+		if p.roots.text[i] == '\n' {
+			p.roots.text[i] = 0
+		}
+	}
+	return nil
+}
+
+func (p *settingsPanel) moveFocus(key string) {
+	p.reserveEditing = false
+	if key == "up" {
+		p.focus = max(p.focus-1, 0)
+		return
+	}
+	p.focus = min(p.focus+1, len(p.rows)-1)
+}
+
+func settingStep(key string) int {
+	if key == "left" {
+		return -1
+	}
+	return 1
 }
 
 func (m *model) focusedRow() settingRow {
@@ -205,11 +378,43 @@ func (m *model) focusedRow() settingRow {
 
 func (m *model) stepSetting(step int) {
 	p := m.settings
-	if m.focusedRow().key == "statusHide" {
+	switch m.focusedRow().key {
+	case "statusHide":
 		p.statusItem = (p.statusItem + step + len(statusItemIDs)) % len(statusItemIDs)
+	case "usage_reserve_pct":
+		m.stepReservePct(step)
+	default:
+		m.cycleValue(m.focusedRow(), step)
+	}
+}
+
+func (m *model) stepReservePct(step int) {
+	next := clampReservePct(parseReservePct(m.settings.preview["usage_reserve_pct"]) + step)
+	m.settings.preview["usage_reserve_pct"] = strconv.Itoa(next)
+}
+
+func (m *model) editReservePct(key string) {
+	p := m.settings
+	if key == "backspace" {
+		cur := p.preview["usage_reserve_pct"]
+		if len(cur) > 1 {
+			p.preview["usage_reserve_pct"] = cur[:len(cur)-1]
+		} else {
+			p.preview["usage_reserve_pct"] = "0"
+		}
+		p.reserveEditing = true
 		return
 	}
-	m.cycleValue(m.focusedRow(), step)
+	if len(key) != 1 || key[0] < '0' || key[0] > '9' {
+		return
+	}
+	if !p.reserveEditing || p.preview["usage_reserve_pct"] == "0" {
+		p.preview["usage_reserve_pct"] = key
+		p.reserveEditing = true
+		return
+	}
+	next := clampReservePct(parseReservePct(p.preview["usage_reserve_pct"] + key))
+	p.preview["usage_reserve_pct"] = strconv.Itoa(next)
 }
 
 func (m *model) cycleValue(row settingRow, step int) {
@@ -222,7 +427,12 @@ func (m *model) cycleValue(row settingRow, step int) {
 
 func (m *model) toggleSetting() {
 	p := m.settings
-	if m.focusedRow().key != "statusHide" {
+	switch m.focusedRow().key {
+	case "usage_reserve_pct":
+		m.stepReservePct(5)
+		return
+	case "statusHide":
+	default:
 		m.cycleValue(m.focusedRow(), 1)
 		return
 	}
@@ -258,10 +468,15 @@ func (m *model) applySettingsSaved(msg resultMsg) tea.Cmd {
 		return nil
 	}
 	m.showSettings(saved.preview)
-	for _, key := range []string{"approval", "editReview", "notifications"} {
+	threadPolicyChanged := false
+	for _, key := range prefSettingKeys {
+		if saved.preview[key] != saved.saved[key] && (key == "approval" || strings.HasPrefix(key, "sandbox.")) {
+			threadPolicyChanged = true
+		}
 		m.setPref(key, saved.preview[key])
 	}
-	if saved.preview["approval"] != saved.saved["approval"] {
+	m.applyNotifications(settingValue{Key: "notifications", Value: saved.preview["notifications"] == "on"})
+	if threadPolicyChanged {
 		m.noticef("saved; open threads keep their approval and sandbox")
 		return nil
 	}
@@ -295,26 +510,61 @@ func (m *model) settingsFailed(msg resultMsg) bool {
 
 func (m *model) settingsView() panelView {
 	p := m.settings
-	body := make([]string, 0, len(p.rows)+1+detailRows)
+	body := make([]string, 0, len(p.rows))
 	for i, row := range p.rows {
 		body = append(body, m.settingLine(row, i == p.focus, p.preview[row.key] != p.saved[row.key]))
 	}
-	body = append(body, "")
-	for _, line := range m.settingsDetail() {
-		body = append(body, m.screen.dockTheme().paint(roleDim, line))
+	var preview []string
+	if panelRows(panelSettings, m.screen.height)-2 > detailRows {
+		preview = m.settingsDetail()
 	}
-	return panelView{kind: "settings", layout: panelSettings, title: "Settings", body: body, actions: []string{settingsHint}, cursor: p.focus}
+	hint := settingsHint
+	if m.focusedRow().key == sandboxRootsKey {
+		hint = "Tab separate paths · Ctrl+U clear · Enter save · Esc close"
+	}
+	return panelView{kind: "settings", layout: panelSettings, title: "Settings", body: body, preview: preview, actions: []string{hint}, cursor: p.focus}
 }
 
 func (m *model) settingValue(row settingRow) string {
 	value := m.settings.preview[row.key]
-	if row.key != "statusHide" {
+	switch row.key {
+	case sandboxRootsKey:
+		return m.writableRootsValue()
+	case "usage_reserve_pct":
+		return value + "%"
+	case "statusHide":
+		if len(hiddenIDs(value)) == 0 {
+			return "all shown"
+		}
+		return fmt.Sprintf("%d hidden", len(hiddenIDs(value)))
+	default:
 		return value
 	}
-	if len(hiddenIDs(value)) == 0 {
-		return "all shown"
+}
+
+func (m *model) writableRootsValue() string {
+	field := m.settings.roots
+	focused := m.focusedRow().key == sandboxRootsKey
+	if !focused && len(field.text) == 0 {
+		return "none"
 	}
-	return fmt.Sprintf("%d hidden", len(hiddenIDs(value)))
+	text := make([]rune, len(field.text), len(field.text)+1)
+	for i, r := range field.text {
+		switch r {
+		case 0:
+			r = '│'
+		case '\n':
+			r = '↵'
+		}
+		text[i] = r
+	}
+	cursor := 0
+	if focused {
+		cursor = field.cursor
+		text = slices.Insert(text, cursor, '▏')
+	}
+	window, _ := fieldWindow(&m.screen, text, cursor, panelBodyWidth(&m.screen)-settingsLabelCells)
+	return window
 }
 
 func (m *model) settingLine(row settingRow, focused, changed bool) string {
@@ -346,6 +596,10 @@ func (m *model) settingsDetail() []string {
 	case "editReview":
 		rows := make([]string, detailRows)
 		rows[0] = "Sends each edit's masked diff to the decider model."
+		return rows
+	case "usage_reserve_pct":
+		rows := make([]string, detailRows)
+		rows[0] = "Reserve percentage of usage quota (0-100). Use ←/→ or digits 0-9."
 		return rows
 	}
 	return make([]string, detailRows)

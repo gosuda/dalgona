@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
 type failingSaveCaller struct {
@@ -50,6 +52,18 @@ func batchEdits(client *fakeCaller) []settingEdit {
 	return edits
 }
 
+func focusSettingRow(t *testing.T, m model, key string) model {
+	t.Helper()
+	for range len(m.settings.rows) {
+		if m.focusedRow().key == key {
+			return m
+		}
+		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	}
+	t.Fatalf("setting row %q not found", key)
+	return m
+}
+
 func TestSettingsRowsInOrder(t *testing.T) {
 	t.Parallel()
 	m := openSettingsPanel(t, newTestModel(new(fakeCaller), Options{}), "auto")
@@ -57,13 +71,21 @@ func TestSettingsRowsInOrder(t *testing.T) {
 	if !strings.Contains(text, "Settings") {
 		t.Fatalf("settings panel did not open:\n%s", text)
 	}
-	last := -1
-	for _, label := range []string{"Approval", "Verbosity", "Theme", "Icons", "Status", "Edit review", "Notifications"} {
-		at := strings.Index(text, label)
-		if at <= last {
-			t.Fatalf("%q is out of order in:\n%s", label, text)
+	wantKeys := []string{
+		"approval", "sandbox.mode", "sandbox.writable_roots", "sandbox.network", "sandbox.on_unavailable",
+		"tool_mode", "edit_style", "shell_env", "usage_reserve_pct",
+		"verbosity", "theme", "icons", "statusHide", "editReview", "memory.enabled", "lsp.enabled", "notifications",
+	}
+	if len(m.settings.rows) != len(wantKeys) {
+		t.Fatalf("settings row count = %d, want %d", len(m.settings.rows), len(wantKeys))
+	}
+	for i, want := range wantKeys {
+		if m.settings.rows[i].key != want {
+			t.Fatalf("row %d = %q, want %q", i, m.settings.rows[i].key, want)
 		}
-		last = at
+	}
+	if m.settings.rows[len(m.settings.rows)-1].key != "notifications" {
+		t.Fatalf("last row = %q, want notifications", m.settings.rows[len(m.settings.rows)-1].key)
 	}
 }
 
@@ -120,9 +142,8 @@ func TestSettingsEscRevertsPreview(t *testing.T) {
 	t.Parallel()
 	m := openSettingsPanel(t, newTestModel(new(fakeCaller), Options{}), "auto")
 	before := m.screen.dockTheme().name
+	m = focusSettingRow(t, m, "theme")
 	m = pressKeys(t, m,
-		tea.KeyPressMsg{Code: tea.KeyDown},
-		tea.KeyPressMsg{Code: tea.KeyDown},
 		tea.KeyPressMsg{Code: tea.KeyRight},
 		tea.KeyPressMsg{Code: tea.KeyRight},
 	)
@@ -142,10 +163,8 @@ func TestSettingsSavesIconsAndStatusHide(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
 	m := openSettingsPanel(t, newTestModel(caller, Options{}), "auto")
+	m = focusSettingRow(t, m, "icons")
 	m = pressKeys(t, m,
-		tea.KeyPressMsg{Code: tea.KeyDown},
-		tea.KeyPressMsg{Code: tea.KeyDown},
-		tea.KeyPressMsg{Code: tea.KeyDown},
 		tea.KeyPressMsg{Code: tea.KeyRight},
 		tea.KeyPressMsg{Code: tea.KeyRight},
 		tea.KeyPressMsg{Code: tea.KeyDown},
@@ -186,12 +205,7 @@ func TestSettingsApprovalNotice(t *testing.T) {
 func TestSettingsDockSteady(t *testing.T) {
 	t.Parallel()
 	m := openSettingsPanel(t, newTestModel(new(fakeCaller), Options{}), "auto")
-	m = pressKeys(t, m,
-		tea.KeyPressMsg{Code: tea.KeyDown},
-		tea.KeyPressMsg{Code: tea.KeyDown},
-		tea.KeyPressMsg{Code: tea.KeyDown},
-		tea.KeyPressMsg{Code: tea.KeyDown},
-	)
+	m = focusSettingRow(t, m, "statusHide")
 	var keys []tea.KeyPressMsg
 	for range 50 {
 		keys = append(keys, tea.KeyPressMsg{Code: tea.KeyRight}, tea.KeyPressMsg{Code: tea.KeyLeft})
@@ -211,29 +225,26 @@ func TestDalSettingsSkipsReviewAndSavesNotifications(t *testing.T) {
 	m := newTestModel(caller, Options{})
 	m.conn.product = "dal"
 	m = openSettingsPanel(t, m, "auto")
-	if strings.Contains(dockText(m), "Edit review") {
-		t.Fatalf("DAL offers edit review:\n%s", dockText(m))
+	if want := len(settingRows) - 2; len(m.settings.rows) != want {
+		t.Fatalf("DAL settings row count = %d, want %d", len(m.settings.rows), want)
 	}
-	for range 4 {
-		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	if strings.Contains(dockText(m), "Edit review") || strings.Contains(dockText(m), "Memory") {
+		t.Fatalf("DAL offers dalgona-only settings:\n%s", dockText(m))
 	}
-	assertContains(t, dockText(m), "Status")
-	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeySpace})
-	if m.focusedRow().key != "notifications" {
-		t.Fatalf("row after Status = %q, want notifications", m.focusedRow().key)
-	}
+	m = focusSettingRow(t, m, "statusHide")
 	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	if m.focusedRow().key != "lsp.enabled" {
+		t.Fatalf("row after Status = %q, want lsp.enabled", m.focusedRow().key)
+	}
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeySpace}, tea.KeyPressMsg{Code: tea.KeyDown})
 	if m.focusedRow().key != "notifications" {
 		t.Fatalf("last row = %q, want notifications", m.focusedRow().key)
-	}
-	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyUp})
-	if m.focusedRow().key != "statusHide" {
-		t.Fatalf("row before Notifications = %q, want statusHide", m.focusedRow().key)
 	}
 	if got := len(m.dockLines()); got != 21 {
 		t.Fatalf("DAL settings dock has %d rows, want 21", got)
 	}
 	m.settings.preview["editReview"] = "on"
+	m.settings.preview["memory.enabled"] = "off"
 	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
 	runPickCommand(t, m, command)
 	edits := batchEdits(caller)
@@ -248,15 +259,24 @@ func TestDalgonaSettingsKeepsReviewAndNotifications(t *testing.T) {
 	m := newTestModel(caller, Options{})
 	m.conn.product = "dalgona"
 	m = openSettingsPanel(t, m, "auto")
-	for range 5 {
-		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	if len(m.settings.rows) != len(settingRows) {
+		t.Fatalf("dalgona settings row count = %d, want %d", len(m.settings.rows), len(settingRows))
 	}
+	m = focusSettingRow(t, m, "editReview")
 	if m.focusedRow().key != "editReview" {
-		t.Fatalf("sixth row = %q, want editReview", m.focusedRow().key)
+		t.Fatalf("row = %q, want editReview", m.focusedRow().key)
 	}
-	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeySpace}, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeySpace})
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeySpace}, tea.KeyPressMsg{Code: tea.KeyDown})
+	if m.focusedRow().key != "memory.enabled" {
+		t.Fatalf("row after editReview = %q, want memory.enabled", m.focusedRow().key)
+	}
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+	if m.focusedRow().key != "lsp.enabled" {
+		t.Fatalf("row after memory.enabled = %q, want lsp.enabled", m.focusedRow().key)
+	}
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown}, tea.KeyPressMsg{Code: tea.KeySpace})
 	if m.focusedRow().key != "notifications" {
-		t.Fatalf("seventh row = %q, want notifications", m.focusedRow().key)
+		t.Fatalf("last row = %q, want notifications", m.focusedRow().key)
 	}
 	if got := len(m.dockLines()); got != 21 {
 		t.Fatalf("dalgona settings dock has %d rows, want 21", got)
@@ -275,11 +295,9 @@ func TestDalgonaSettingsKeepsReviewAndNotifications(t *testing.T) {
 func TestSettingsPanelNamesReviewRecipient(t *testing.T) {
 	t.Parallel()
 	m := openSettingsPanel(t, newTestModel(new(fakeCaller), Options{}), "auto")
-	for range 5 {
-		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
-	}
+	m = focusSettingRow(t, m, "editReview")
 	if m.focusedRow().key != "editReview" {
-		t.Fatalf("sixth row = %q, want editReview", m.focusedRow().key)
+		t.Fatalf("row = %q, want editReview", m.focusedRow().key)
 	}
 	assertContains(t, dockText(m), "Sends each edit's masked diff to the decider model.")
 	if got := len(m.dockLines()); got != 21 {
@@ -352,15 +370,15 @@ func TestSettingsPanelMarksCursorRow(t *testing.T) {
 	m := openSettingsPanel(t, newTestModel(new(fakeCaller), Options{}), "auto")
 	lines := strings.Split(strings.Join(m.dockLines(), "\n"), "\n")
 	approval := settingsRowLine(t, lines, "Approval")
-	verbosity := settingsRowLine(t, lines, "Verbosity")
+	sandbox := settingsRowLine(t, lines, "Sandbox")
 	if !strings.HasPrefix(stripANSI(approval), "┃ ● Approval") {
 		t.Fatalf("focused Approval row = %q, want the rail and marker", approval)
 	}
 	if !strings.Contains(approval, "\x1b[1;") {
 		t.Fatalf("focused Approval row is not bold: %q", approval)
 	}
-	if strings.HasPrefix(stripANSI(verbosity), "┃") || strings.Contains(verbosity, "\x1b[1;") {
-		t.Fatalf("unfocused Verbosity row carries focus marks: %q", verbosity)
+	if strings.HasPrefix(stripANSI(sandbox), "┃") || strings.Contains(sandbox, "\x1b[1;") {
+		t.Fatalf("unfocused Sandbox row carries focus marks: %q", sandbox)
 	}
 }
 
@@ -513,23 +531,16 @@ func TestSettingsSaveErrorsWithDistinctCausesEachPrintWhole(t *testing.T) {
 func TestSettingsDetailShowsTheIconLegendOnlyOnIcons(t *testing.T) {
 	t.Parallel()
 	m := openSettingsPanel(t, newTestModel(new(fakeCaller), Options{}), "auto")
-	for _, key := range []string{"approval", "verbosity", "theme", "icons"} {
-		if m.focusedRow().key != key {
-			t.Fatalf("focused row = %q, want %q", m.focusedRow().key, key)
-		}
+	for _, key := range []string{"approval", "sandbox.mode", "sandbox.network", "sandbox.on_unavailable", "tool_mode", "edit_style", "shell_env", "verbosity", "theme", "icons"} {
+		m = focusSettingRow(t, m, key)
 		if key != "icons" && strings.TrimSpace(strings.Join(m.settingsDetail(), "")) != "" {
 			t.Fatalf("row %s shows detail %q, want none", key, m.settingsDetail())
-		}
-		if key != "icons" {
-			m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
 		}
 	}
 	legend := strings.Join(m.settingsDetail(), "\n")
 	assertContains(t, legend, "Unicode", "Nerd", "⣀ ⣤ ⣶ ⣿", "? ✓ !", "⊡ ⊘", "▸", "+N", "\ue391 25%")
 	assertContains(t, dockText(m), "⣀ ⣤ ⣶ ⣿")
-	for range 3 {
-		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
-	}
+	m = focusSettingRow(t, m, "notifications")
 	if m.focusedRow().key != "notifications" || strings.TrimSpace(strings.Join(m.settingsDetail(), "")) != "" {
 		t.Fatalf("row %s shows detail %q, want none", m.focusedRow().key, m.settingsDetail())
 	}
@@ -543,9 +554,7 @@ func TestSettingsStatusItemsMatchConfigContract(t *testing.T) {
 	}
 	caller := new(fakeCaller)
 	m := openSettingsPanel(t, newTestModel(caller, Options{}), "auto")
-	for range 4 {
-		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
-	}
+	m = focusSettingRow(t, m, "statusHide")
 	for range len(statusItemIDs) {
 		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeySpace}, tea.KeyPressMsg{Code: tea.KeyRight})
 	}
@@ -560,5 +569,208 @@ func TestSettingsStatusItemsMatchConfigContract(t *testing.T) {
 	bm, _ = drive(t, bm, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "statusHide", Value: []any{"status", "mark"}}}}})
 	if row := bandRowOf(bm); !strings.Contains(row, "Ready") {
 		t.Fatalf("status word was hidden by statusHide: %q", row)
+	}
+}
+
+func TestSettingsReadsAllKeysAndPreservesValues(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(new(fakeCaller), Options{})
+	m, _ = drive(t, m, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{
+		{Key: "approval", Value: "yolo"},
+		{Key: "sandbox.mode", Value: "read-only"},
+		{Key: "sandbox.writable_roots", Value: []any{"/data, local"}},
+		{Key: "sandbox.network", Value: "deny"},
+		{Key: "sandbox.on_unavailable", Value: "prompt-each"},
+		{Key: "tool_mode", Value: "eval-only"},
+		{Key: "edit_style", Value: "hashline"},
+		{Key: "shell_env", Value: "inherit"},
+		{Key: "usage_reserve_pct", Value: float64(25)},
+		{Key: "verbosity", Value: "high"},
+		{Key: "theme", Value: "night"},
+		{Key: "icons", Value: "nerd"},
+		{Key: "statusHide", Value: []any{"cost"}},
+		{Key: "editReview", Value: true},
+		{Key: "memory.enabled", Value: false},
+		{Key: "lsp.enabled", Value: true},
+		{Key: "notifications", Value: false},
+	}}})
+	m.input.composer.SetValue("/settings")
+	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	want := map[string]string{
+		"approval": "yolo",
+
+		"sandbox.mode":           "read-only",
+		"sandbox.writable_roots": "/data, local",
+		"sandbox.network":        "deny",
+		"sandbox.on_unavailable": "prompt-each",
+
+		"tool_mode":         "eval-only",
+		"edit_style":        "hashline",
+		"shell_env":         "inherit",
+		"usage_reserve_pct": "25",
+		"verbosity":         "high",
+		"theme":             "night",
+		"icons":             "nerd",
+		"statusHide":        "cost",
+		"editReview":        "on",
+		"memory.enabled":    "off",
+		"lsp.enabled":       "on",
+		"notifications":     "off",
+	}
+	for key, wantVal := range want {
+		if got := m.settings.saved[key]; got != wantVal {
+			t.Fatalf("saved[%q] = %q, want %q", key, got, wantVal)
+		}
+	}
+}
+
+func TestSettingsEnumCyclingAndBooleanToggles(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := openSettingsPanel(t, newTestModel(caller, Options{}), "auto")
+	for _, key := range []string{"sandbox.mode", "sandbox.network", "sandbox.on_unavailable", "tool_mode", "edit_style", "shell_env", "memory.enabled", "lsp.enabled"} {
+		m = focusSettingRow(t, m, key)
+		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyRight})
+	}
+	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runPickCommand(t, m, command)
+	edits := batchEdits(caller)
+	want := []settingEdit{
+		{KeyPath: "sandbox.mode", Value: "off", MergeStrategy: "replace"},
+		{KeyPath: "sandbox.network", Value: "deny", MergeStrategy: "replace"},
+		{KeyPath: "sandbox.on_unavailable", Value: "ask", MergeStrategy: "replace"},
+		{KeyPath: "tool_mode", Value: "eval-only", MergeStrategy: "replace"},
+		{KeyPath: "edit_style", Value: "magic", MergeStrategy: "replace"},
+		{KeyPath: "shell_env", Value: "inherit", MergeStrategy: "replace"},
+		{KeyPath: "memory.enabled", Value: false, MergeStrategy: "replace"},
+		{KeyPath: "lsp.enabled", Value: true, MergeStrategy: "replace"},
+	}
+	if !reflect.DeepEqual(edits, want) {
+		t.Fatalf("batch edits = %#v, want %#v", edits, want)
+	}
+	if want := "saved; open threads keep their approval and sandbox"; m.notice != want {
+		t.Fatalf("notice = %q, want %q", m.notice, want)
+	}
+	m.input.composer.SetValue("/settings")
+	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	if m.settings.saved["tool_mode"] != "eval-only" || m.settings.saved["memory.enabled"] != "off" || m.settings.saved["lsp.enabled"] != "on" {
+		t.Fatalf("reopened saved prefs = %#v", m.settings.saved)
+	}
+}
+
+func TestSettingsSandboxModeOnlyChangesNewThreadsWithoutFlag(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ flag, want string }{
+		{"", "read-only"},
+		{"workspace-write", "workspace-write"},
+	} {
+		caller := new(fakeCaller)
+		m := openSettingsPanel(t, newTestModel(caller, Options{Sandbox: tc.flag}), "auto")
+		m.thread.sandbox = "off"
+		m = focusSettingRow(t, m, "sandbox.mode")
+		m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyLeft})
+		m, cmd := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = runPickCommand(t, m, cmd)
+		if m.thread.sandbox != "off" {
+			t.Fatalf("saving sandbox.mode changed the open thread to %q", m.thread.sandbox)
+		}
+		started := m.newThread()().(resultMsg)
+		params := caller.calls[len(caller.calls)-1].params.(rpc.ThreadStartParams)
+		if params.Sandbox != tc.want {
+			t.Fatalf("thread/start with --sandbox=%q sent %q, want %q", tc.flag, params.Sandbox, tc.want)
+		}
+		started.value = &rpc.ThreadStartResponse{
+			Thread:           rpc.Thread{ID: "t1"},
+			ApprovalPolicy:   "never",
+			EffectiveSandbox: &rpc.EffectiveSandbox{Mode: "off"},
+		}
+		m, _ = drive(t, m, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "sandbox.mode", Value: "off"}}}})
+		m, _ = drive(t, m, started)
+		if m.thread.sandbox != tc.want || m.sandboxStatus() != "off" {
+			t.Fatalf("delayed yolo start requested/effective = %q/%q, want %q/off", m.thread.sandbox, m.sandboxStatus(), tc.want)
+		}
+	}
+}
+
+func TestSettingsWritableRootsPreservePathsAndClearWithEmptyList(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := newTestModel(caller, Options{})
+	m, _ = drive(t, m, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{
+		{Key: "sandbox.writable_roots", Value: []any{"/work, one", "/work two"}},
+	}}})
+	m = focusSettingRow(t, openSettingsPanel(t, m, "auto"), "sandbox.writable_roots")
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyTab})
+	m, _ = drive(t, m, tea.PasteMsg{Content: "/three\r\n/four!\n"})
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace}, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	m, cmd := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runPickCommand(t, m, cmd)
+	want := []settingEdit{{KeyPath: "sandbox.writable_roots", Value: []string{"/work, one", "/work two", "/three", "/four"}, MergeStrategy: "replace"}}
+	if got := batchEdits(caller); !reflect.DeepEqual(got, want) {
+		t.Fatalf("root edits = %#v, want %#v", got, want)
+	}
+	if m.notice != "saved; open threads keep their approval and sandbox" {
+		t.Fatalf("root-only save notice = %q", m.notice)
+	}
+	m = focusSettingRow(t, openSettingsPanel(t, m, "auto"), "sandbox.writable_roots")
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl})
+	m, cmd = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	runPickCommand(t, m, cmd)
+	want = append(want, settingEdit{KeyPath: "sandbox.writable_roots", Value: []string{}, MergeStrategy: "replace"})
+	if got := batchEdits(caller); !reflect.DeepEqual(got, want) {
+		t.Fatalf("root edits after clearing = %#v, want %#v", got, want)
+	}
+}
+
+func TestSettingsUsageReservePctValidation(t *testing.T) {
+	t.Parallel()
+	for _, bad := range []any{-1, 101, 12.5, "20", true} {
+		m := newTestModel(new(fakeCaller), Options{})
+		m, _ = drive(t, m, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "usage_reserve_pct", Value: bad}}}})
+		m.input.composer.SetValue("/settings")
+		m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+		if got := m.settings.saved["usage_reserve_pct"]; got != "10" {
+			t.Fatalf("invalid usage_reserve_pct %#v produced %q, want default 10", bad, got)
+		}
+	}
+}
+
+func TestSettingsUsageReservePctSteppingAndEditing(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := newTestModel(caller, Options{})
+	m, _ = drive(t, m, resultMsg{op: "settings", value: &settingsReply{Settings: []settingValue{{Key: "usage_reserve_pct", Value: int64(1)}}}})
+	m.input.composer.SetValue("/settings")
+	m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = focusSettingRow(t, m, "usage_reserve_pct")
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyLeft}, tea.KeyPressMsg{Code: tea.KeyLeft})
+	if got := m.settings.preview["usage_reserve_pct"]; got != "0" {
+		t.Fatalf("clamped low usage_reserve_pct = %q, want 0", got)
+	}
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyRight}, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	if got := m.settings.preview["usage_reserve_pct"]; got != "6" {
+		t.Fatalf("stepped usage_reserve_pct = %q, want 6", got)
+	}
+	m = pressKeys(t, m,
+		tea.KeyPressMsg{Code: '3', Text: "3"},
+		tea.KeyPressMsg{Code: '7', Text: "7"},
+		tea.KeyPressMsg{Code: '9', Text: "9"},
+		tea.KeyPressMsg{Code: tea.KeyRight},
+	)
+	if got := m.settings.preview["usage_reserve_pct"]; got != "100" {
+		t.Fatalf("clamped high usage_reserve_pct = %q, want 100", got)
+	}
+	m = pressKeys(t, m, tea.KeyPressMsg{Code: tea.KeyBackspace})
+	if got := m.settings.preview["usage_reserve_pct"]; got != "10" {
+		t.Fatalf("after backspace usage_reserve_pct = %q, want 10", got)
+	}
+	m, command := drive(t, m, tea.KeyPressMsg{Code: tea.KeyEnter})
+	m = runPickCommand(t, m, command)
+	edits := batchEdits(caller)
+	if !reflect.DeepEqual(edits, []settingEdit{{KeyPath: "usage_reserve_pct", Value: 10, MergeStrategy: "replace"}}) {
+		t.Fatalf("usage_reserve_pct batch edits = %#v, want int 10", edits)
+	}
+	if _, ok := edits[0].Value.(int); !ok {
+		t.Fatalf("usage_reserve_pct wire type = %T, want int", edits[0].Value)
 	}
 }

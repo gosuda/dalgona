@@ -8,22 +8,26 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strings"
 
 	"github.com/gosuda/dalgona/dal/model"
 )
 
 type responseState struct {
-	stream     *model.EventStream
-	freeform   map[string]bool
-	tools      map[int]*model.ToolCall
-	signature  string
-	redacted   []string
-	usage      usage
-	sawTool    bool
-	sawContent bool
-	done       bool
-	stopped    bool
-	errorBody  []byte
+	stream          *model.EventStream
+	freeform        map[string]bool
+	tools           map[int]*model.ToolCall
+	text            strings.Builder
+	thinking        strings.Builder
+	signature       strings.Builder
+	sigDeltaStarted bool
+	redacted        []string
+	usage           usage
+	sawTool         bool
+	sawContent      bool
+	done            bool
+	stopped         bool
+	errorBody       []byte
 }
 
 type responseEvent struct {
@@ -47,6 +51,7 @@ type block struct {
 	Name      string
 	Input     jsontext.Value
 	Data      string
+	Signature string
 	FromModel string
 	ToModel   string
 }
@@ -123,17 +128,22 @@ func (s *responseState) handleContent(value responseEvent) error {
 }
 
 func (s *responseState) startBlock(index int, block block) {
-	if block.Type == "fallback" {
+	switch block.Type {
+	case "fallback":
 		s.applyHandoff(block.FromModel, block.ToModel)
-		return
-	}
-	if block.Type == "redacted_thinking" {
+	case "thinking":
+		s.thinking.Reset()
+		s.signature.Reset()
+		s.signature.WriteString(block.Signature)
+		s.sigDeltaStarted = false
+	case "redacted_thinking":
 		s.redacted = append(s.redacted, block.Data)
-		return
+	case "tool_use":
+		s.startTool(index, block)
 	}
-	if block.Type != "tool_use" {
-		return
-	}
+}
+
+func (s *responseState) startTool(index int, block block) {
 	tool := s.tool(index)
 	tool.ID = block.ID
 	tool.Name = block.Name
@@ -146,7 +156,9 @@ func (s *responseState) startBlock(index int, block block) {
 
 func (s *responseState) applyHandoff(fromModel, toModel string) {
 	clear(s.tools)
-	s.signature = ""
+	s.thinking.Reset()
+	s.signature.Reset()
+	s.sigDeltaStarted = false
 	s.redacted = nil
 	if fromModel != "" || toModel != "" {
 		s.stream.Emit(model.Handoff{From: fromModel, To: toModel})
@@ -157,12 +169,18 @@ func (s *responseState) contentDelta(index int, delta delta) error {
 	switch delta.Type {
 	case "text_delta":
 		s.sawContent = true
+		s.text.WriteString(delta.Text)
 		s.stream.Emit(model.TextDelta{Text: delta.Text})
 	case "thinking_delta":
 		s.sawContent = true
+		s.thinking.WriteString(delta.Thinking)
 		s.stream.Emit(model.ReasoningDelta{Text: delta.Thinking})
 	case "signature_delta":
-		s.signature = delta.Signature
+		if !s.sigDeltaStarted {
+			s.signature.Reset()
+			s.sigDeltaStarted = true
+		}
+		s.signature.WriteString(delta.Signature)
 	case "input_json_delta":
 		tool := s.tool(index)
 		tool.Args = append(tool.Args, delta.Partial...)
@@ -199,7 +217,7 @@ func (s *responseState) finishTool(index int) error {
 		}
 		tool.Args = input
 	}
-	tool.Signature = s.signature
+	tool.Signature = s.signature.String()
 	tool.RedactedThinking = slices.Clone(s.redacted)
 	s.stream.Emit(*tool)
 	delete(s.tools, index)
@@ -251,6 +269,10 @@ func (s *responseState) finish() error {
 	}
 	if len(s.tools) != 0 {
 		return errors.New("anthropic: stream completed with an unfinished tool call")
+	}
+	sig := s.signature.String()
+	if !s.sawTool && (sig != "" || len(s.redacted) > 0) {
+		defaultSignatureCache.put(s.text.String(), s.thinking.String(), sig, s.redacted)
 	}
 	return nil
 }
@@ -343,17 +365,28 @@ func readBlock(decoder *jsontext.Decoder, block *block) error {
 			block.Name, err = model.ReadString(decoder)
 		case "input":
 			block.Input, err = model.ReadValue(decoder)
-		case "data":
-			block.Data, err = model.ReadString(decoder)
-		case "from":
-			block.FromModel, err = readModelRef(decoder)
-		case "to":
-			block.ToModel, err = readModelRef(decoder)
 		default:
-			err = decoder.SkipValue()
+			return readBlockMeta(decoder, key, block)
 		}
 		return err
 	})
+}
+
+func readBlockMeta(decoder *jsontext.Decoder, key string, block *block) error {
+	var err error
+	switch key {
+	case "data":
+		block.Data, err = model.ReadString(decoder)
+	case "signature":
+		block.Signature, err = model.ReadString(decoder)
+	case "from":
+		block.FromModel, err = readModelRef(decoder)
+	case "to":
+		block.ToModel, err = readModelRef(decoder)
+	default:
+		err = decoder.SkipValue()
+	}
+	return err
 }
 
 func readModelRef(decoder *jsontext.Decoder) (string, error) {

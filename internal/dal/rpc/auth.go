@@ -31,6 +31,12 @@ const (
 )
 
 const (
+	AuthGroupSignedIn  = "signedIn"
+	AuthGroupProviders = "providers"
+	AuthGroupRunners   = "runners"
+)
+
+const (
 	AuthStateAwaitingInput = "awaitingInput"
 	AuthStateWaiting       = "waiting"
 	AuthStateExchanging    = "exchanging"
@@ -59,13 +65,26 @@ type (
 		Name     string `json:"name,omitzero"`
 		ThreadID string `json:"threadId,omitzero"`
 	}
+	AuthSlotSummary struct {
+		ID     string `json:"id,omitzero"`
+		Index  int    `json:"index"`
+		Label  string `json:"label"`
+		Kind   string `json:"kind,omitzero"`
+		Source string `json:"source,omitzero"`
+		Status string `json:"status,omitzero"`
+		Active bool   `json:"active,omitzero"`
+	}
 	AuthDescriptor struct {
-		Target            AuthTarget `json:"target"`
-		DisplayName       string     `json:"displayName"`
-		SignedIn          bool       `json:"signedIn"`
-		AccountLabel      string     `json:"accountLabel,omitzero"`
-		Flows             []string   `json:"flows"`
-		UnavailableReason string     `json:"unavailableReason,omitzero"`
+		Target            AuthTarget        `json:"target"`
+		DisplayName       string            `json:"displayName"`
+		SignedIn          bool              `json:"signedIn"`
+		AccountLabel      string            `json:"accountLabel,omitzero"`
+		Flows             []string          `json:"flows"`
+		UnavailableReason string            `json:"unavailableReason,omitzero"`
+		Group             string            `json:"group,omitzero"`
+		Order             int               `json:"order,omitzero"`
+		Aliases           []string          `json:"aliases,omitzero"`
+		Slots             []AuthSlotSummary `json:"slots,omitzero"`
 	}
 	AuthProvidersParams struct {
 		ThreadID string `json:"threadId,omitzero"`

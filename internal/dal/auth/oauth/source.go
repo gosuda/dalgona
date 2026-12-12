@@ -1,6 +1,7 @@
 package oauth
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -84,9 +85,10 @@ func (s *Source) refresh(ctx context.Context) (Token, error) {
 	if err != nil {
 		return Token{}, fmt.Errorf("refresh %s token: %w", s.provider.ID, err)
 	}
-	if fresh.Account == "" {
-		fresh.Account = s.cached.Account
-	}
+	fresh.Account = cmp.Or(fresh.Account, s.cached.Account)
+	fresh.Email = cmp.Or(fresh.Email, s.cached.Email)
+	fresh.OrgID = cmp.Or(fresh.OrgID, s.cached.OrgID)
+	fresh.OrgName = cmp.Or(fresh.OrgName, s.cached.OrgName)
 	s.cached, s.unsaved = fresh, s.save != nil
 	return s.persist(ctx)
 }

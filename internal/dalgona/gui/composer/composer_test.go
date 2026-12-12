@@ -995,6 +995,22 @@ func TestComposerShowsOuterSandboxIndicatorWhenReported(t *testing.T) {
 	}
 }
 
+func TestSlashRunDispatchesRecipeRunWithSpaceArgsAndStarPath(t *testing.T) {
+	cases := []struct {
+		typed  string
+		target string
+		prompt string
+	}{
+		{typed: "/run boost fix failing tests", target: "boost", prompt: "fix failing tests"},
+		{typed: "/run teamwork", target: "teamwork", prompt: ""},
+		{typed: "/run swarm audit every package", target: "swarm", prompt: "audit every package"},
+		{typed: "/run recipes/custom.star verify build", target: "recipes/custom.star", prompt: "verify build"},
+	}
+	for _, tc := range cases {
+		assertSlashRunDispatches(t, tc.typed, tc.target, tc.prompt)
+	}
+}
+
 func TestSlashSandboxCommandSwitchesAndInspects(t *testing.T) {
 	h := quickSelectorHarness(t)
 	h.typeText("/sandbox read-only")
@@ -1012,5 +1028,82 @@ func TestSlashSandboxCommandSwitchesAndInspects(t *testing.T) {
 		if got := sandboxDisplay(fallback); got != "sandbox off" {
 			t.Fatalf("sandboxDisplay(%q) = %q, want sandbox off", fallback, got)
 		}
+	}
+}
+
+func assertSlashRunDispatches(t *testing.T, typed, wantTarget, wantPrompt string) {
+	t.Helper()
+	h := idleHarness(t, Host{})
+	h.typeText(typed)
+	h.press(key.NameReturn, 0)
+	calls := intentsOf[state.Call](h)
+	if len(calls) != 1 || calls[0].Method != rpc.MethodRecipeRun || !calls[0].Operation {
+		t.Fatalf("%q calls = %+v, want one operation %s call", typed, calls, rpc.MethodRecipeRun)
+	}
+	params, ok := calls[0].Params.(rpc.RecipeRunParams)
+	if !ok || !recipeRunParamsMatch(params, wantTarget, wantPrompt) {
+		t.Fatalf("%q params = %#v, want target=%q prompt=%q", typed, calls[0].Params, wantTarget, wantPrompt)
+	}
+	if h.text() != "" || len(intentsOf[state.Send](h)) != 0 || len(h.routes) != 0 {
+		t.Fatalf("%q left text=%q sends=%d routes=%d", typed, h.text(), len(intentsOf[state.Send](h)), len(h.routes))
+	}
+}
+
+func recipeRunParamsMatch(p rpc.RecipeRunParams, target, prompt string) bool {
+	return p.ThreadID == testThread && p.Target == target && p.Prompt == prompt && p.Cwd == "/home/dev/project"
+}
+
+func assertSlashRunRefused(t *testing.T, h *harness, typed, wantPrefix string) {
+	t.Helper()
+	h.typeText(typed)
+	h.press(key.NameReturn, 0)
+	if len(intentsOf[state.Call](h)) != 0 || !h.showsPrefix(wantPrefix) || h.text() != typed {
+		t.Fatalf("%q was not refused with %q: calls=%+v text=%q", typed, wantPrefix, intentsOf[state.Call](h), h.text())
+	}
+}
+
+func TestSlashRunRefusesBusyThreadInvalidTargetAndMissingArgs(t *testing.T) {
+	t.Run("active turn refused", func(t *testing.T) {
+		h := newHarness(t, Host{})
+		h.view.openThread("turn-1")
+		h.focus()
+		assertSlashRunRefused(t, h, "/run boost fix tests", shell.ReasonNeedsIdle)
+	})
+	t.Run("pending approval refused", func(t *testing.T) {
+		h := idleHarness(t, Host{})
+		h.view.threads[testThreadKey].Requests = []state.RequestView{{Key: state.RequestKey{Thread: testThreadKey, Request: "req-1"}}}
+		assertSlashRunRefused(t, h, "/run swarm go", shell.ReasonNeedsIdle)
+	})
+	t.Run("unknown target refused", func(t *testing.T) {
+		assertSlashRunRefused(t, idleHarness(t, Host{}), "/run bogus prompt", "Unknown recipe \"bogus\"")
+	})
+	t.Run("empty args refused after space", func(t *testing.T) {
+		assertSlashRunRefused(t, idleHarness(t, Host{}), "/run   ", noticeRunUsage)
+	})
+}
+
+func TestSlashRunPaletteSelectionPrimesFieldAndSettlesResult(t *testing.T) {
+	h := idleHarness(t, Host{})
+	var announced []platform.Announcement
+	h.env.Announce = func(a platform.Announcement) { announced = append(announced, a) }
+	h.typeText("/run")
+	h.press(key.NameReturn, 0)
+	if h.text() != "/run " || len(h.routes) != 0 {
+		t.Fatalf("selecting /run from palette left text=%q routes=%+v", h.text(), h.routes)
+	}
+	h.typeText("boost check")
+	h.press(key.NameReturn, 0)
+	calls := intentsOf[state.Call](h)
+	if len(calls) != 1 {
+		t.Fatalf("calls = %+v", calls)
+	}
+	raw, err := rpc.Marshal(rpc.RecipeRunResult{RunID: "run-7", ThreadID: testThread, Target: "boost", Status: rpc.RecipeRunStatusStarted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.view.calls[calls[0].ID] = state.CallView{ID: calls[0].ID, State: state.CallSucceeded, Result: raw}
+	h.frame()
+	if len(announced) != 1 || announced[0].Text != "Started recipe boost" {
+		t.Fatalf("announced = %+v", announced)
 	}
 }

@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -25,11 +24,13 @@ import (
 const (
 	DefaultBaseURL   = "https://server.codeium.com"
 	chatPath         = "/exa.api_server_pb.ApiServerService/GetChatMessage"
+	assignModelPath  = "/exa.api_server_pb.ApiServerService/AssignModel"
 	modelsPath       = "/exa.api_server_pb.ApiServerService/GetCliModelConfigs"
 	jwtPath          = "/exa.auth_pb.AuthService/GetUserJwt"
 	seatStatusPath   = "/exa.seat_management_pb.SeatManagementService/GetUserStatus"
-	defaultMaxTokens = 32000
+	defaultMaxTokens = 64000
 	jwtMargin        = time.Minute
+	discoveryTimeout = 15 * time.Second
 )
 
 type Config struct {
@@ -44,10 +45,11 @@ type Config struct {
 }
 
 type Provider struct {
-	cfg     Config
-	client  *http.Client
-	session session
-	outputs sync.Map
+	cfg        Config
+	client     *http.Client
+	session    session
+	catalog    catalogStore
+	signatures signatureCache
 }
 
 type session struct {
@@ -99,7 +101,9 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	if err != nil {
 		return unaryFailure(err)
 	}
-	result := p.chat(ctx, stream, req, chatInput{credentials: creds, cascade: cascade})
+	route := p.catalog.resolve(req.Model, req.Reasoning)
+	turn := chatTurn{req: req, creds: creds, cascade: cascade, route: route}
+	result := p.runChatTurn(ctx, stream, turn)
 	if result.Status != http.StatusUnauthorized || result.SawTool || result.SawContent || !cached {
 		return result
 	}
@@ -110,7 +114,61 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	if err != nil {
 		return unaryFailure(err)
 	}
-	return p.chat(ctx, stream, req, chatInput{credentials: creds, cascade: cascade})
+	turn.creds = creds
+	return p.runChatTurn(ctx, stream, turn)
+}
+
+type chatTurn struct {
+	req     model.Request
+	creds   credentials
+	cascade string
+	route   modelRoute
+}
+
+func (p *Provider) runChatTurn(ctx context.Context, stream *model.EventStream, turn chatTurn) model.AttemptResult {
+	input := chatInput{
+		credentials:      turn.creds,
+		cascade:          turn.cascade,
+		chatModelUID:     turn.route.wireUID,
+		supportsParallel: turn.route.supportsParallel,
+		maxTokens:        turn.route.maxOutput,
+		sigCache:         &p.signatures,
+	}
+	if turn.route.isAssignRouter {
+		assignedUID, assignJWT, err := p.assignModel(ctx, turn.creds, turn.route.wireUID, turn.cascade, turn.req.Messages)
+		if err != nil {
+			return unaryFailure(err)
+		}
+		input.chatModelUID = assignedUID
+		input.assignmentJWT = assignJWT
+		assignedRoute := p.catalog.resolve(assignedUID, "")
+		if assignedRoute.supportsParallel {
+			input.supportsParallel = true
+		}
+		input.maxTokens = assignedRoute.maxOutput
+	}
+	return p.chat(ctx, stream, turn.req, input)
+}
+
+func (p *Provider) assignModel(ctx context.Context, creds credentials, routerUID, cascade string, messages []model.Message) (string, string, error) {
+	body := wire.AppendAssignModelRequest(nil, &wire.AssignModelRequest{
+		Metadata:           metadata(p.clientMeta(), creds.wireKey, ""),
+		ModelRouterUIDView: []byte(routerUID),
+		CascadeIDView:      []byte(cascade),
+		ChatMessagePrompt:  buildRouterPrompt(messages),
+	})
+	payload, err := p.unaryAt(ctx, creds.baseURL, assignModelPath, body)
+	if err != nil {
+		return "", "", err
+	}
+	var resp wire.AssignModelResponse
+	if err := decodeUnaryMessage(payload, &resp, wire.ConsumeAssignModelResponse); err != nil {
+		return "", "", fmt.Errorf("devin: decode assign model: %w", err)
+	}
+	if resp.Assignment == nil || len(resp.Assignment.AssignmentJWTView) == 0 || len(resp.Assignment.ModelUIDView) == 0 {
+		return "", "", errors.New("devin: AssignModel returned incomplete assignment")
+	}
+	return string(resp.Assignment.ModelUIDView), string(resp.Assignment.AssignmentJWTView), nil
 }
 
 func (p *Provider) chat(ctx context.Context, stream *model.EventStream, req model.Request, input chatInput) model.AttemptResult {
@@ -119,9 +177,8 @@ func (p *Provider) chat(ctx context.Context, stream *model.EventStream, req mode
 		return model.AttemptResult{Err: err}
 	}
 	input.execution = execution
-	input.maxTokens = p.maxTokens(req.Model)
 	input.client = p.clientMeta()
-	body, err := encodeChat(req, input)
+	body, historyBytes, err := encodeChat(req, input)
 	if err != nil {
 		return model.AttemptResult{Err: err}
 	}
@@ -131,42 +188,53 @@ func (p *Provider) chat(ctx context.Context, stream *model.EventStream, req mode
 	}
 	gateCtx, gate := model.NewStartGate(ctx, p.cfg.Retry.StartTimeout)
 	defer gate.Close()
-	httpReq, err := p.newRequest(gateCtx, chatPath, frame, "application/connect+proto")
+	httpReq, err := p.newChatRequest(gateCtx, input.baseURL, frame)
 	if err != nil {
 		return model.AttemptResult{Err: err}
 	}
-	httpReq.Header.Set("Connect-Content-Encoding", "gzip")
-	httpReq.Header.Set("Connect-Accept-Encoding", "gzip")
-	httpReq.Header.Set("Accept-Encoding", "identity")
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
 		return model.AttemptResult{Err: gate.Error(gateCtx, fmt.Errorf("devin: request: %w", err))}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return model.HTTPFailure("devin", resp)
+		failure := model.HTTPFailure("devin", resp)
+		if failure.Status == http.StatusBadRequest && isLargeHistoryInvalidArgBody(failure.Body, historyBytes) {
+			failure.Status = http.StatusRequestEntityTooLarge
+		}
+		return failure
 	}
-	state := newChatState(stream, req.Tools)
+	state := newChatState(chatStateConfig{
+		stream:       stream,
+		tools:        req.Tools,
+		sigCache:     input.sigCache,
+		reqModel:     req.Model,
+		chatModelUID: input.chatModelUID,
+		historyBytes: historyBytes,
+	})
 	return state.consume(gateCtx, gate, model.WatchIdle(resp.Body, p.cfg.Retry.IdleTimeout))
 }
 
-func (p *Provider) maxTokens(id string) int {
-	if value, ok := p.outputs.Load(id); ok {
-		if n, ok := value.(int); ok {
-			return n
-		}
+func (p *Provider) newChatRequest(ctx context.Context, baseURL string, frame []byte) (*http.Request, error) {
+	httpReq, err := p.newRequestAt(ctx, baseURL, chatPath, frame, "application/connect+proto")
+	if err != nil {
+		return nil, err
 	}
-	return defaultMaxTokens
+	httpReq.Header.Set("Connect-Content-Encoding", "gzip")
+	httpReq.Header.Set("Connect-Accept-Encoding", "gzip")
+	httpReq.Header.Set("Accept-Encoding", "identity")
+	httpReq.Header.Set("User-Agent", connectUserAgent)
+	return httpReq, nil
 }
 
-func (p *Provider) newRequest(ctx context.Context, path string, body []byte, contentType string) (*http.Request, error) {
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.BaseURL+path, bytes.NewReader(body))
+func (p *Provider) newRequestAt(ctx context.Context, baseURL, path string, body []byte, contentType string) (*http.Request, error) {
+	host := cmp.Or(baseURL, p.cfg.BaseURL)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, host+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("devin: create request: %w", err)
 	}
 	httpReq.Header.Set("Content-Type", contentType)
 	httpReq.Header.Set("Connect-Protocol-Version", "1")
-	httpReq.Header.Set("User-Agent", connectUserAgent)
 	return httpReq, nil
 }
 
@@ -180,7 +248,11 @@ func (e *unaryError) Error() string {
 }
 
 func (p *Provider) unary(ctx context.Context, path string, body []byte) ([]byte, error) {
-	httpReq, err := p.newRequest(ctx, path, body, "application/proto")
+	return p.unaryAt(ctx, p.cfg.BaseURL, path, body)
+}
+
+func (p *Provider) unaryAt(ctx context.Context, baseURL, path string, body []byte) ([]byte, error) {
+	httpReq, err := p.newRequestAt(ctx, baseURL, path, body, "application/proto")
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +267,7 @@ func (p *Provider) unary(ctx context.Context, path string, body []byte) ([]byte,
 		return nil, fmt.Errorf("devin: read %s: %w", path, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("devin: %s: %w", path, &unaryError{status: resp.StatusCode, body: payload})
+		return nil, fmt.Errorf("devin: %s: %w", path, &unaryError{status: resp.StatusCode, body: appendJSONBodyError(payload)})
 	}
 	if len(payload) > maxFramePayload {
 		return nil, fmt.Errorf("devin: %s response exceeds 16 MiB", path)
@@ -242,32 +314,32 @@ func (p *Provider) forget(ctx context.Context, key string) error {
 }
 
 func (p *Provider) exchange(ctx context.Context, key string) (credentials, error) {
-	wireKey := sessionToken(key)
-	jwt, err := p.requestJWT(ctx, wireKey)
-	if unaryFailure(err).Status == http.StatusUnauthorized {
-		wireKey = key
-		jwt, err = p.requestJWT(ctx, wireKey)
-	}
+	wireKey := encodeCredential(key)
+	jwt, customURL, err := p.requestJWT(ctx, wireKey)
 	if err != nil {
 		return credentials{}, err
 	}
-	return credentials{wireKey: wireKey, jwt: jwt}, nil
+	baseURL := p.cfg.BaseURL
+	if trimmed := strings.TrimRight(strings.TrimSpace(customURL), "/"); trimmed != "" {
+		baseURL = trimmed
+	}
+	return credentials{wireKey: wireKey, jwt: jwt, baseURL: baseURL}, nil
 }
 
-func (p *Provider) requestJWT(ctx context.Context, wireKey string) (string, error) {
+func (p *Provider) requestJWT(ctx context.Context, wireKey string) (string, string, error) {
 	body := wire.AppendGetUserJWTRequest(nil, &wire.GetUserJWTRequest{Metadata: metadata(p.clientMeta(), wireKey, "")})
 	payload, err := p.unary(ctx, jwtPath, body)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	var response wire.GetUserJWTResponse
-	if err := wire.ConsumeGetUserJWTResponse(payload, &response); err != nil {
-		return "", fmt.Errorf("devin: decode user jwt: %w", err)
+	if err := decodeUnaryMessage(payload, &response, wire.ConsumeGetUserJWTResponse); err != nil {
+		return "", "", fmt.Errorf("devin: decode user jwt: %w", err)
 	}
 	if len(response.UserJWTView) == 0 {
-		return "", errors.New("devin: GetUserJwt returned no token")
+		return "", "", errors.New("devin: GetUserJwt returned no token")
 	}
-	return string(response.UserJWTView), nil
+	return string(response.UserJWTView), string(response.CustomAPIServerURLView), nil
 }
 
 func jwtExpiry(token string) time.Time {
@@ -309,52 +381,24 @@ func (p *Provider) Models(ctx context.Context) ([]model.Model, error) {
 	if err != nil {
 		return nil, err
 	}
-	body := wire.AppendModelConfigRequest(nil, &wire.GetCliModelConfigsRequest{Metadata: discoveryMetadata(p.clientMeta(), key)})
-	payload, err := p.unary(ctx, modelsPath, body)
+	reqCtx := ctx
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		var cancel context.CancelFunc
+		reqCtx, cancel = context.WithTimeout(ctx, discoveryTimeout)
+		defer cancel()
+	}
+	body := wire.AppendModelConfigRequest(nil, &wire.GetCliModelConfigsRequest{Metadata: discoveryMetadata(key)})
+	payload, err := p.unary(reqCtx, modelsPath, body)
 	if err != nil {
 		return nil, err
 	}
 	var response wire.GetCliModelConfigsResponse
-	if err := wire.ConsumeModelConfigResponse(payload, &response); err != nil {
+	if err := decodeUnaryMessage(payload, &response, wire.ConsumeModelConfigResponse); err != nil {
 		return nil, fmt.Errorf("devin: decode model configs: %w", err)
 	}
-	models := make([]model.Model, 0, len(response.Models))
-	seen := make(map[string]bool, len(response.Models))
-	for index := range response.Models {
-		item, ok := p.listedModel(&response.Models[index], seen)
-		if ok {
-			models = append(models, item)
-		}
-	}
+	models, entries := buildCatalog(&response, p.cfg.ContextWindows)
+	p.catalog.replace(entries)
 	return models, nil
-}
-
-const displayModelRouter = 3
-
-func (p *Provider) listedModel(config *wire.ClientModelConfig, seen map[string]bool) (model.Model, bool) {
-	id := strings.TrimSpace(string(config.ModelUIDView))
-	if config.Disabled || id == "" || seen[id] {
-		return model.Model{}, false
-	}
-	info := config.ModelInfo
-	if info == nil {
-		info = &wire.ModelInfo{}
-	}
-	if info.ModelRouter || info.DisplayOption == displayModelRouter {
-		return model.Model{}, false
-	}
-	seen[id] = true
-	reported := int(cmp.Or(config.ContextWindow, info.MaxTokens))
-	if info.MaxOutputTokens > 0 {
-		p.outputs.Store(id, int(info.MaxOutputTokens))
-	}
-	return model.Model{
-		ID:         id,
-		Context:    model.ContextWindow(id, reported, p.cfg.ContextWindows),
-		MaxOutput:  int(info.MaxOutputTokens),
-		Images:     config.SupportsImages,
-		ToolChoice: true,
-	}, true
 }
 
 func (p *Provider) SeatStatus(ctx context.Context) (oauth.DevinIdentity, error) {
@@ -362,7 +406,42 @@ func (p *Provider) SeatStatus(ctx context.Context) (oauth.DevinIdentity, error) 
 	if err != nil {
 		return oauth.DevinIdentity{}, err
 	}
-	return oauth.FetchDevinIdentity(ctx, p.client, p.cfg.BaseURL+seatStatusPath, key)
+	body := wire.AppendGetUserStatusRequest(nil, &wire.GetUserStatusRequest{Metadata: metadata(p.clientMeta(), encodeCredential(key), "")})
+	payload, err := p.unary(ctx, seatStatusPath, body)
+	if err != nil {
+		return oauth.DevinIdentity{}, err
+	}
+	var response wire.GetUserStatusResponse
+	if err := decodeUnaryMessage(payload, &response, wire.ConsumeGetUserStatusResponse); err != nil {
+		return oauth.DevinIdentity{}, fmt.Errorf("devin: decode user status: %w", err)
+	}
+	return identityFromStatus(&response), nil
+}
+
+func identityFromStatus(resp *wire.GetUserStatusResponse) oauth.DevinIdentity {
+	var identity oauth.DevinIdentity
+	var plan *wire.PlanInfo
+	if resp.UserStatus != nil {
+		identity.Email = strings.ToLower(strings.TrimSpace(string(resp.UserStatus.EmailView)))
+		identity.Account = strings.TrimSpace(string(resp.UserStatus.UserIDView))
+		identity.OrgID = strings.TrimSpace(string(resp.UserStatus.TeamIDView))
+		if resp.UserStatus.PlanStatus != nil {
+			plan = resp.UserStatus.PlanStatus.PlanInfo
+		}
+	}
+	if resp.PlanInfo != nil {
+		plan = resp.PlanInfo
+	}
+	if plan != nil {
+		identity.PlanName = strings.TrimSpace(string(plan.PlanNameView))
+		if plan.DevinPlanInfo != nil {
+			if orgID := strings.TrimSpace(string(plan.DevinPlanInfo.OrgIDView)); orgID != "" {
+				identity.OrgID = orgID
+			}
+			identity.OrgName = strings.TrimSpace(string(plan.DevinPlanInfo.AccountDisplayNameView))
+		}
+	}
+	return identity
 }
 
 func (p *Provider) clientMeta() clientInfo {

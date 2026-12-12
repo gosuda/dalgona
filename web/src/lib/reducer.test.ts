@@ -18,6 +18,7 @@ import {
 	onTranscriptItemsAdded,
 	reduceNotification,
 	resolveRequest,
+	selectActiveRequest,
 	shouldFollowResize,
 	trackRequest,
 	transcriptForThread,
@@ -25,6 +26,7 @@ import {
 import type {
 	AppNotification,
 	ApprovalRequest,
+	QuestionRequest,
 	ServerRequest,
 	ThreadDetail,
 	TranscriptItem,
@@ -562,6 +564,71 @@ describe("active approval filtering", () => {
 	test("shows nothing when no approval belongs to the active thread", () => {
 		expect(activeRequest([other], "thread-1", [])).toBeNull();
 		expect(activeRequest([other], null, [])).toBeNull();
+	});
+
+	test("pins shownID so arriving or newly visible requests never hijack the active card", () => {
+		const childReq: ApprovalRequest = {
+			...first,
+			id: "req-child",
+			threadId: "child-1",
+			itemId: "cmd-child",
+		};
+		const questionReq: QuestionRequest = {
+			id: "req-question",
+			method: "item/tool/requestUserInput",
+			threadId: "thread-1",
+			turnId: "turn-1",
+			itemId: "q-1",
+			questions: [],
+		};
+
+		const initial = selectActiveRequest(
+			[childReq, first],
+			"thread-1",
+			[],
+			null,
+		);
+		expect(initial).toEqual({ request: first, shownID: first.id });
+
+		const afterChildAppears = selectActiveRequest(
+			[childReq, first],
+			"thread-1",
+			["child-1"],
+			initial.shownID,
+		);
+		expect(afterChildAppears).toEqual({ request: first, shownID: first.id });
+
+		const afterQuestionPrepend = selectActiveRequest(
+			[questionReq, childReq, first],
+			"thread-1",
+			["child-1"],
+			afterChildAppears.shownID,
+		);
+		expect(afterQuestionPrepend).toEqual({ request: first, shownID: first.id });
+
+		const afterResolved = selectActiveRequest(
+			resolveRequest([questionReq, childReq, first], first.id),
+			"thread-1",
+			["child-1"],
+			afterQuestionPrepend.shownID,
+		);
+		expect(afterResolved).toEqual({
+			request: questionReq,
+			shownID: questionReq.id,
+		});
+
+		const afterThreadSwitch = selectActiveRequest(
+			[questionReq, other],
+			"thread-2",
+			[],
+			afterResolved.shownID,
+		);
+		expect(afterThreadSwitch).toEqual({ request: other, shownID: other.id });
+
+		const zeroId: ApprovalRequest = { ...first, id: 0, itemId: "cmd-0" };
+		expect(activeRequest([other, first, zeroId], "thread-1", [], 0)).toBe(
+			zeroId,
+		);
 	});
 });
 

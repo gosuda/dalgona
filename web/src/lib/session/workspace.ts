@@ -8,8 +8,10 @@ import type {
 	AppNotification,
 	AuthFlowKind,
 	AuthStatus,
+	AuthTarget,
 	JsonValue,
 	LoginFlow,
+	LoginProvider,
 	ModelOption,
 } from "../types";
 import type { SettingValue } from "../validation";
@@ -108,14 +110,32 @@ export function authCallbackMode(method: AuthFlowKind): string | undefined {
 	return undefined;
 }
 
+function authTargetPayload(target: AuthTarget): JsonValue {
+	return {
+		kind: target.kind,
+		...(target.id === undefined ? {} : { id: target.id }),
+		...(target.name === undefined ? {} : { name: target.name }),
+		...(target.threadId === undefined ? {} : { threadId: target.threadId }),
+	};
+}
+
+export function resolveAuthTarget(
+	providers: readonly LoginProvider[],
+	provider: string,
+): AuthTarget {
+	const entry = providers.find((item) => item.id === provider);
+	if (entry?.target !== undefined) return entry.target;
+	return { kind: entry?.kind ?? "provider", id: provider };
+}
+
 export function authStartParams(
 	method: AuthFlowKind,
-	provider: string,
+	target: AuthTarget,
 	operationId: string,
 ): JsonValue {
 	const callbackMode = authCallbackMode(method);
 	return {
-		target: { kind: "provider", id: provider },
+		target: authTargetPayload(target),
 		flow: method,
 		...(callbackMode === undefined ? {} : { callbackMode }),
 		operationId,
@@ -136,11 +156,16 @@ export function authSubmitParams(
 }
 
 export function authLogoutParams(
-	provider: string,
+	target: AuthTarget,
 	operationId: string,
+	slotId?: string,
 ): JsonValue {
+	const resolved: AuthTarget =
+		target.kind === "provider" && slotId !== undefined && slotId !== ""
+			? { ...target, name: slotId }
+			: target;
 	return {
-		target: { kind: "provider", id: provider },
+		target: authTargetPayload(resolved),
 		operationId,
 	};
 }

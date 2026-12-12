@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -142,11 +143,30 @@ func ParseModelID(value string) (string, string, error) {
 	return "", "", errors.New("model id must be <provider>/<model>")
 }
 
+const (
+	httpDialTimeout           = 30 * time.Second
+	httpKeepAlive             = 30 * time.Second
+	httpTLSHandshakeTimeout   = 15 * time.Second
+	httpResponseHeaderTimeout = 60 * time.Second
+	httpIdleConnTimeout       = 90 * time.Second
+	httpExpectContinueTimeout = time.Second
+)
+
 func NewHTTPClient(client *http.Client) *http.Client {
 	if client != nil {
 		return client
 	}
-	return &http.Client{Timeout: 0}
+	base, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Client{Timeout: 0}
+	}
+	transport := base.Clone()
+	transport.DialContext = (&net.Dialer{Timeout: httpDialTimeout, KeepAlive: httpKeepAlive}).DialContext
+	transport.TLSHandshakeTimeout = httpTLSHandshakeTimeout
+	transport.ResponseHeaderTimeout = httpResponseHeaderTimeout
+	transport.IdleConnTimeout = httpIdleConnTimeout
+	transport.ExpectContinueTimeout = httpExpectContinueTimeout
+	return &http.Client{Transport: transport, Timeout: 0}
 }
 
 type EventStream struct {

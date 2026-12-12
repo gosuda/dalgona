@@ -2,6 +2,7 @@
 import { MediaQuery } from "svelte/reactivity";
 import Panel from "#lib/components/panels/Panel.svelte";
 import {
+	activeConcreteTheme,
 	DIAGRAM_ZOOM_STEP,
 	type DiagramPoint,
 	type DiagramTransform,
@@ -11,8 +12,14 @@ import {
 	renderDiagram,
 	zoomDiagramAt,
 } from "#lib/diagrams.ts";
+import { isImeKey } from "#lib/ime.ts";
 import { errorMessage } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
+import {
+	groupTopologyWaves,
+	renderUnicodeWaveTree,
+} from "#lib/subagent-dock.ts";
+import type { ConcreteTheme } from "#lib/theme/palette.ts";
 import type { TopologyReadResult } from "#lib/types.ts";
 
 interface Props {
@@ -20,12 +27,16 @@ interface Props {
 	readonly open: boolean;
 }
 
+const KEYBOARD_PAN_STEP = 48;
+
 let { session, open }: Props = $props();
 const narrowViewport = new MediaQuery("(max-width: 639px)");
-let data = $state<TopologyReadResult | null>(null);
+let fetchedData = $state<TopologyReadResult | null>(null);
+let viewMode = $state<"cards" | "graph">("cards");
+let theme = $state<ConcreteTheme>(activeConcreteTheme());
 let svg = $state("");
+let d2Loading = $state(false);
 let d2Failed = $state(false);
-let preferTree = $state(false);
 let loading = $state(false);
 let error = $state("");
 let transform = $state<DiagramTransform>(IDENTITY_DIAGRAM_TRANSFORM);
@@ -33,34 +44,43 @@ let stageEl = $state<HTMLDivElement>();
 let dragPointerId = $state<number | null>(null);
 let lastPoint: DiagramPoint = { x: 0, y: 0 };
 
-const showGraph = $derived(
-	!narrowViewport.current && !preferTree && !d2Failed && svg !== "",
+const data = $derived(session.topology ?? fetchedData);
+const waves = $derived(
+	data === null ? [] : groupTopologyWaves(data.nodes, data.edges),
+);
+const unicodeTree = $derived(renderUnicodeWaveTree(waves));
+const canShowGraph = $derived(
+	!narrowViewport.current &&
+		data !== null &&
+		data.d2Source.trim() !== "" &&
+		!d2Failed,
+);
+const showGraphCanvas = $derived(
+	viewMode === "graph" && canShowGraph && svg !== "",
+);
+const showUnicodeFallback = $derived(
+	viewMode === "graph" &&
+		waves.length > 0 &&
+		(narrowViewport.current ||
+			d2Failed ||
+			(data?.d2Source.trim() ?? "") === ""),
 );
 const zoomPercent = $derived(Math.round(transform.scale * 100));
+
 let loadSeq = 0;
+let d2Seq = 0;
 
 async function loadTopology(): Promise<void> {
 	const seq = ++loadSeq;
 	loading = true;
 	error = "";
-	d2Failed = false;
-	svg = "";
-	transform = IDENTITY_DIAGRAM_TRANSFORM;
 	try {
 		const next = await session.readTopology();
 		if (seq !== loadSeq) return;
-		data = next;
-		if (next.d2Source.trim() !== "") {
-			try {
-				const rendered = await renderDiagram("d2", next.d2Source);
-				if (seq === loadSeq) svg = rendered;
-			} catch {
-				if (seq === loadSeq) d2Failed = true;
-			}
-		}
+		fetchedData = next;
 	} catch (failure) {
 		if (seq === loadSeq) {
-			data = null;
+			fetchedData = null;
 			error = errorMessage(failure);
 		}
 	} finally {
@@ -70,10 +90,66 @@ async function loadTopology(): Promise<void> {
 
 $effect(() => {
 	if (!open) return;
+	viewMode = "cards";
+	transform = IDENTITY_DIAGRAM_TRANSFORM;
+	svg = "";
+	d2Failed = false;
+	theme = activeConcreteTheme();
 	void loadTopology();
 	return () => {
 		loadSeq += 1;
+		d2Seq += 1;
 	};
+});
+
+$effect(() => {
+	if (!open || typeof document === "undefined") return;
+	const syncTheme = (): void => {
+		const next = activeConcreteTheme();
+		if (next !== theme) theme = next;
+	};
+	syncTheme();
+	const observer = new MutationObserver(syncTheme);
+	observer.observe(document.documentElement, {
+		attributes: true,
+		attributeFilter: ["data-theme"],
+	});
+	const media = window.matchMedia?.("(prefers-color-scheme: dark)");
+	media?.addEventListener?.("change", syncTheme);
+	return () => {
+		observer.disconnect();
+		media?.removeEventListener?.("change", syncTheme);
+	};
+});
+
+$effect(() => {
+	const active = open && viewMode === "graph" && !narrowViewport.current;
+	const source = data?.d2Source ?? "";
+	const currentTheme = theme;
+	if (!active || source.trim() === "") {
+		d2Loading = false;
+		if (!active) {
+			svg = "";
+		}
+		return;
+	}
+	const seq = ++d2Seq;
+	d2Loading = true;
+	d2Failed = false;
+	void renderDiagram("d2", source, currentTheme)
+		.then((rendered) => {
+			if (seq !== d2Seq) return;
+			svg = rendered;
+			d2Failed = rendered === "";
+		})
+		.catch(() => {
+			if (seq !== d2Seq) return;
+			svg = "";
+			d2Failed = true;
+		})
+		.finally(() => {
+			if (seq === d2Seq) d2Loading = false;
+		});
 });
 
 function stageCenter(): DiagramPoint {
@@ -123,12 +199,61 @@ function onWheel(event: WheelEvent): void {
 	transform = zoomDiagramAt(transform, transform.scale * factor, anchor);
 }
 
+function onGraphKeydown(event: KeyboardEvent): void {
+	if (!open || !showGraphCanvas) return;
+	if (event.defaultPrevented || isImeKey(event)) return;
+	if (event.ctrlKey || event.metaKey || event.altKey) return;
+	const target = event.target;
+	if (
+		target instanceof HTMLElement &&
+		target.matches("input, textarea, select, [contenteditable]")
+	) {
+		return;
+	}
+	switch (event.key) {
+		case "+":
+		case "=":
+			event.preventDefault();
+			zoomBy(DIAGRAM_ZOOM_STEP);
+			return;
+		case "-":
+		case "_":
+			event.preventDefault();
+			zoomBy(1 / DIAGRAM_ZOOM_STEP);
+			return;
+		case "0":
+			event.preventDefault();
+			resetView();
+			return;
+		case "ArrowLeft":
+			event.preventDefault();
+			transform = panDiagram(transform, KEYBOARD_PAN_STEP, 0);
+			return;
+		case "ArrowRight":
+			event.preventDefault();
+			transform = panDiagram(transform, -KEYBOARD_PAN_STEP, 0);
+			return;
+		case "ArrowUp":
+			event.preventDefault();
+			transform = panDiagram(transform, 0, KEYBOARD_PAN_STEP);
+			return;
+		case "ArrowDown":
+			event.preventDefault();
+			transform = panDiagram(transform, 0, -KEYBOARD_PAN_STEP);
+			return;
+		default:
+			return;
+	}
+}
+
 function openNodeThread(nodeId: string): void {
 	if (!session.threads.some((entry) => entry.id === nodeId)) return;
 	session.closePanel();
 	void session.selectThread(nodeId);
 }
 </script>
+
+<svelte:window onkeydown={onGraphKeydown} />
 
 <Panel title="Subagent topology" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
@@ -141,27 +266,97 @@ function openNodeThread(nodeId: string): void {
 						{/if}
 						<span>{data.activeCount} active</span>
 						<span>{data.doneCount} done</span>
-						<span>{data.failedCount} failed</span>
+						<span class:count-failed={data.failedCount > 0}>{data.failedCount} failed</span>
 					</div>
-					{#if !narrowViewport.current && svg !== "" && !d2Failed}
-						<div class="topo-controls" role="group" aria-label="Topology view">
+					{#if waves.length > 0}
+						<div class="topo-controls" role="tablist" aria-label="Topology view">
 							<button
 								type="button"
-								class={!preferTree ? undefined : "quiet"}
-								aria-pressed={!preferTree}
-								onclick={() => (preferTree = false)}
+								role="tab"
+								class={viewMode === "cards" ? undefined : "quiet"}
+								aria-selected={viewMode === "cards"}
+								onclick={() => (viewMode = "cards")}
+							>Cards</button>
+							<button
+								type="button"
+								role="tab"
+								class={viewMode === "graph" ? undefined : "quiet"}
+								aria-selected={viewMode === "graph"}
+								onclick={() => (viewMode = "graph")}
 							>Graph</button>
-							<button
-								type="button"
-								class={preferTree ? undefined : "quiet"}
-								aria-pressed={preferTree}
-								onclick={() => (preferTree = true)}
-							>Lane tree</button>
 						</div>
 					{/if}
 				</div>
 
-				{#if showGraph}
+				{#if waves.length === 0}
+					<p class="dim">No subagents are running for this thread.</p>
+				{:else if viewMode === "cards"}
+					<ol class="wave-groups" aria-label="Subagent lanes">
+						{#each waves as group (group.wave)}
+							<li class="wave-group">
+								<h3 class="wave-heading">Wave {group.wave}</h3>
+								<div class="wave-grid">
+									{#each group.nodes as entry (entry.node.id)}
+										{@const hasThread = session.threads.some((thread) => thread.id === entry.node.id)}
+										{@const scopeParts = [
+											entry.node.writes && entry.node.writes.length > 0
+												? `Writes: ${entry.node.writes.join(", ")}`
+												: "",
+											entry.node.needs && entry.node.needs.length > 0
+												? `Needs: ${entry.node.needs.join(", ")}`
+												: "",
+										].filter((part) => part !== "")}
+										{@const summaryText =
+											entry.node.summary ||
+											(entry.outgoing.length > 0
+												? entry.outgoing
+														.map((edge) => `${edge.kind} -> ${edge.to}`)
+														.join(", ")
+												: "")}
+										<article class="ledger-card" data-tone={entry.canonical.tone}>
+											<div class="card-line card-head">
+												<span class="card-title">{entry.node.label || entry.node.id}</span>
+												<span class="card-status">
+													<span
+														class="card-state"
+														class:state-failed={entry.canonical.tone === "failed"}
+													>{entry.canonical.word}</span>
+													{#if entry.formattedDuration !== null}
+														<span class="card-duration">{entry.formattedDuration}</span>
+													{/if}
+												</span>
+												{#if hasThread}
+													<button
+														type="button"
+														class="quiet card-open"
+														onclick={() => openNodeThread(entry.node.id)}
+													>Open</button>
+												{/if}
+											</div>
+											{#if entry.node.role || entry.node.model}
+												<div class="card-line card-meta">
+													{#if entry.node.role}<span>{entry.node.role}</span>{/if}
+													{#if entry.node.role && entry.node.model}<span aria-hidden="true">·</span>{/if}
+													{#if entry.node.model}<code>{entry.node.model}</code>{/if}
+												</div>
+											{/if}
+											{#if scopeParts.length > 0}
+												<p class="card-line card-scope" title={scopeParts.join(" · ")}>
+													{scopeParts.join(" · ")}
+												</p>
+											{/if}
+											{#if summaryText !== ""}
+												<p class="card-line card-summary" title={summaryText}>
+													{summaryText}
+												</p>
+											{/if}
+										</article>
+									{/each}
+								</div>
+							</li>
+						{/each}
+					</ol>
+				{:else if showGraphCanvas}
 					<div class="graph-toolbar">
 						<button
 							type="button"
@@ -177,10 +372,12 @@ function openNodeThread(nodeId: string): void {
 							onclick={() => zoomBy(DIAGRAM_ZOOM_STEP)}
 						>+</button>
 						<button type="button" class="quiet" onclick={resetView}>Reset</button>
+						<span class="graph-hint">Arrow keys pan · +/- zoom · 0 reset</span>
 					</div>
 					<div
 						bind:this={stageEl}
 						class="topo-stage"
+						tabindex="-1"
 						role="application"
 						aria-label="Subagent graph canvas"
 						onpointerdown={onPointerDown}
@@ -196,47 +393,15 @@ function openNodeThread(nodeId: string): void {
 							{@html svg}
 						</div>
 					</div>
-				{:else if data.nodes.length === 0}
-					<p class="dim">No subagents are running for this thread.</p>
-				{:else}
-					<ul class="lane-tree" aria-label="Subagent lanes">
-						{#each data.nodes as node (node.id)}
-							{@const hasThread = session.threads.some((entry) => entry.id === node.id)}
-							{@const outgoing = data.edges.filter((edge) => edge.from === node.id)}
-							<li class="lane-node" data-state={node.state}>
-								<div class="lane-row">
-									<span class="lane-title">{node.label}</span>
-									<span class="lane-state">{node.state}</span>
-									{#if hasThread}
-										<button
-											type="button"
-											class="quiet lane-open"
-											onclick={() => openNodeThread(node.id)}
-										>Open</button>
-									{/if}
-								</div>
-								<div class="lane-meta">
-									{#if node.role}<span>Role: {node.role}</span>{/if}
-									{#if node.model}<span>Model: <code>{node.model}</code></span>{/if}
-									{#if node.durationMs}<span>{Math.round(node.durationMs / 1000)}s</span>{/if}
-								</div>
-								{#if node.summary}
-									<p class="lane-summary">{node.summary}</p>
-								{/if}
-								{#if node.needs && node.needs.length > 0}
-									<p class="lane-detail">Needs: {node.needs.join(", ")}</p>
-								{/if}
-								{#if node.writes && node.writes.length > 0}
-									<p class="lane-detail">Writes: {node.writes.join(", ")}</p>
-								{/if}
-								{#if outgoing.length > 0}
-									<p class="lane-detail">
-										Edges: {outgoing.map((edge) => `${edge.kind} -> ${edge.to}`).join(", ")}
-									</p>
-								{/if}
-							</li>
-						{/each}
-					</ul>
+				{:else if d2Loading}
+					<p class="dim">Rendering graph…</p>
+				{:else if showUnicodeFallback}
+					<div class="unicode-fallback">
+						{#if narrowViewport.current}
+							<p class="dim">Graph view requires at least 640px width. Showing wave lane tree.</p>
+						{/if}
+						<pre class="unicode-tree" aria-label="Wave-grouped lane tree">{unicodeTree}</pre>
+					</div>
 				{/if}
 			{:else if loading}
 				<p class="dim">Loading topology…</p>
@@ -285,10 +450,16 @@ function openNodeThread(nodeId: string): void {
 		font-weight: var(--weight-strong);
 	}
 
+	.count-failed {
+		color: var(--failed-text);
+		font-weight: var(--weight-strong);
+	}
+
 	.topo-controls,
 	.graph-toolbar {
 		display: inline-flex;
 		align-items: center;
+		flex-wrap: wrap;
 		gap: var(--space-1);
 	}
 
@@ -296,11 +467,17 @@ function openNodeThread(nodeId: string): void {
 		margin-block-end: var(--space-2);
 	}
 
+	.graph-hint {
+		margin-inline-start: var(--space-2);
+		font-size: var(--size-caption);
+		color: var(--dim);
+	}
+
 	.zoom-readout {
 		font-size: var(--size-caption);
 		font-variant-numeric: tabular-nums;
 		color: var(--dim);
-		min-width: 3rem;
+		min-width: var(--elapsed-width);
 		text-align: center;
 	}
 
@@ -332,79 +509,133 @@ function openNodeThread(nodeId: string): void {
 		max-height: 100%;
 	}
 
-	.lane-tree {
+	.wave-groups {
 		list-style: none;
 		margin: 0;
 		padding: 0;
 		display: grid;
+		gap: var(--space-4);
+	}
+
+	.wave-group {
+		display: grid;
 		gap: var(--space-2);
 	}
 
-	.lane-node {
+	.wave-heading {
+		margin: 0;
+		font-size: var(--size-caption);
+		font-weight: var(--weight-title);
+		letter-spacing: var(--tracking-caption);
+		color: var(--dim);
+	}
+
+	.wave-grid {
+		display: grid;
+		gap: var(--space-2);
+		grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
+	}
+
+	.ledger-card {
 		padding: var(--space-3);
 		border: var(--border-width) solid var(--line);
-		border-inline-start-width: 3px;
 		border-radius: var(--radius-tag);
 		background: var(--canvas);
 		display: grid;
 		gap: var(--space-1);
+		min-width: 0;
 	}
 
-	.lane-node[data-state="working"],
-	.lane-node[data-state="running"],
-	.lane-node[data-state="active"] {
-		border-inline-start-color: var(--accent-text);
+	.card-line {
+		margin: 0;
+		min-width: 0;
+		font-size: var(--size-caption);
+		line-height: var(--leading-code);
 	}
 
-	.lane-node[data-state="waiting"] {
-		border-inline-start-color: var(--warning-text);
-	}
-
-	.lane-node[data-state="failed"] {
-		border-inline-start-color: var(--failed-text);
-	}
-
-	.lane-node[data-state="done"],
-	.lane-node[data-state="completed"] {
-		border-inline-start-color: var(--added-text);
-	}
-
-	.lane-row {
+	.card-head {
 		display: flex;
 		align-items: center;
-		justify-content: space-between;
-		flex-wrap: wrap;
 		gap: var(--space-2);
 	}
 
-	.lane-title {
-		font-weight: var(--weight-strong);
-		overflow-wrap: anywhere;
-	}
-
-	.lane-state {
-		font-size: var(--size-caption);
-		color: var(--dim);
-	}
-
-	.lane-meta {
-		display: flex;
-		flex-wrap: wrap;
-		gap: var(--space-1) var(--space-3);
-		font-size: var(--size-caption);
-		color: var(--dim);
-	}
-
-	.lane-summary,
-	.lane-detail {
-		margin: 0;
-		font-size: var(--size-caption);
-		color: var(--dim);
-		overflow-wrap: anywhere;
-	}
-
-	.lane-summary {
+	.card-title {
+		flex: 1 1 auto;
+		min-width: 0;
+		font-size: var(--size-small);
+		font-weight: var(--weight-title);
 		color: var(--text);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.card-status {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-2);
+		flex: none;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.card-state {
+		color: var(--dim);
+		font-size: var(--size-caption);
+		font-weight: var(--weight-title);
+	}
+
+	.card-state.state-failed {
+		color: var(--failed-text);
+		font-weight: var(--weight-strong);
+	}
+
+	.card-duration {
+		color: var(--dim);
+		font-size: var(--size-caption);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.card-open {
+		flex: none;
+	}
+
+	.card-meta {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+		color: var(--dim);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.card-scope {
+		color: var(--dim);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.card-summary {
+		color: var(--text);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.unicode-fallback {
+		display: grid;
+		gap: var(--space-2);
+	}
+
+	.unicode-tree {
+		padding: var(--space-3);
+		border: var(--border-width) solid var(--line);
+		border-radius: var(--radius-tag);
+		background: var(--canvas);
+		color: var(--text);
+		font-size: var(--size-caption);
+		line-height: var(--leading-code);
 	}
 
 	.dim {
@@ -419,5 +650,11 @@ function openNodeThread(nodeId: string): void {
 
 	.error:empty {
 		position: absolute;
+	}
+
+	@media (max-width: 639px) {
+		.wave-grid {
+			grid-template-columns: minmax(0, 1fr);
+		}
 	}
 </style>

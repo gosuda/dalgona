@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"fmt"
 	"maps"
@@ -23,6 +24,7 @@ type requestKey struct{ threadID, requestID string }
 type approval struct {
 	method       string
 	requestID    string
+	shownID      string
 	threadID     string
 	turnID       string
 	itemID       string
@@ -56,10 +58,66 @@ func (m *model) needsApprovalArm(open approval) bool {
 	return !open.steer || !m.canSteerApproval()
 }
 
+func approvalIdentity(open approval) string {
+	id := cmp.Or(open.requestID, open.itemID)
+	if open.threadID == "" {
+		return id
+	}
+	return open.threadID + ":" + id
+}
+
+func (m *model) shownApprovalID() string {
+	if len(m.approvals) == 0 {
+		return ""
+	}
+	if m.approvals[0].shownID != "" {
+		return m.approvals[0].shownID
+	}
+	return approvalIdentity(m.approvals[0])
+}
+
+func (m *model) pinHeadApproval(resetArm bool) {
+	if len(m.approvals) == 0 {
+		return
+	}
+	m.approvals[0].shownID = approvalIdentity(m.approvals[0])
+	if resetArm {
+		m.armDecision(&m.approvals[0])
+	}
+}
+
+func (m *model) syncShownApproval() {
+	if len(m.approvals) == 0 {
+		return
+	}
+	pinned := slices.IndexFunc(m.approvals, func(open approval) bool {
+		return open.shownID != "" && open.shownID == approvalIdentity(open)
+	})
+	if pinned == 0 {
+		return
+	}
+	if pinned > 0 {
+		active := m.approvals[pinned]
+		copy(m.approvals[1:pinned+1], m.approvals[0:pinned])
+		m.approvals[0] = active
+		return
+	}
+	m.pinHeadApproval(m.approvals[0].armedAt.IsZero())
+}
+
+func (m *model) enqueueApproval(request approval) {
+	if len(m.approvals) > 0 && m.approvals[0].shownID == "" {
+		m.approvals[0].shownID = approvalIdentity(m.approvals[0])
+	}
+	m.approvals = append(m.approvals, request)
+	m.syncShownApproval()
+}
+
 func (m *model) scheduleApprovalArm() tea.Cmd {
 	if m.leaving || len(m.approvals) == 0 {
 		return nil
 	}
+	m.syncShownApproval()
 	open := &m.approvals[0]
 	if !m.needsApprovalArm(*open) {
 		return nil
@@ -122,10 +180,7 @@ func (m *model) applyRequest(msg serverRequestMsg) tea.Cmd {
 	if len(m.approvals) == 0 && !m.loginTyping() {
 		m.input.field = textField{}
 	}
-	if len(m.approvals) == 0 {
-		m.armDecision(&request)
-	}
-	m.approvals = append(m.approvals, request)
+	m.enqueueApproval(request)
 	m.noteSubagentWaiting(request.threadID, true)
 	return m.awaitDecision(request.threadID, request.turnID, stateAwaitingApproval, "Waiting for approval")
 }
@@ -238,9 +293,7 @@ func (m *model) dropApproval(index int) {
 	m.noteSubagentWaiting(open.threadID, false)
 	if index == 0 {
 		m.handOverField(open)
-		if len(m.approvals) > 0 {
-			m.armDecision(&m.approvals[0])
-		}
+		m.pinHeadApproval(true)
 	}
 	if len(m.approvals) == 0 && (m.thread.state == stateAwaitingApproval || m.thread.state == stateAwaitingInput) {
 		m.setState(stateRunning)

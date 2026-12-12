@@ -5,6 +5,7 @@ package shell
 import (
 	"cmp"
 	"image"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -96,8 +97,8 @@ func (s *Shell) WindowTitle(fr Frame) string {
 }
 
 func (s *Shell) updateHeader(gtx layout.Context, f frame) {
-	if pressed(gtx, &s.backTo, false) && s.back.Thread != "" {
-		s.navigate(s.back, false)
+	if parent := s.parentThread(f); pressed(gtx, &s.backTo, false) && parent.Thread != "" {
+		s.navigate(parent, false)
 	}
 	if s.menu.toggle.Clicked(gtx) {
 		s.menu.open, s.apps.open, s.band.folderOpen = !s.menu.open, false, false
@@ -253,14 +254,18 @@ func (s *Shell) statusBand(gtx layout.Context, f frame, compact bool) layout.Dim
 }
 
 func (s *Shell) titleColumn(gtx layout.Context, f frame, compact bool) layout.Dimensions {
-	if !compact && s.back.Thread == "" {
+	parent := s.parentThread(f)
+	if !compact && parent.Thread == "" {
 		return s.wideTitleRow(gtx, f)
 	}
 	children := []layout.FlexChild{}
-	if s.back.Thread != "" {
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return s.control(gtx, f.palette, button{click: &s.backTo, label: backPrefix + s.backTitle(f)})
-		}))
+	if parent.Thread != "" {
+		children = append(children,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return s.backNavigationBar(gtx, f, parent)
+			}),
+			layout.Rigid(layout.Spacer{Height: logical(theme.Space1)}.Layout),
+		)
 	}
 	titleRow := func(gtx layout.Context) layout.Dimensions {
 		var rowChildren []layout.FlexChild
@@ -309,11 +314,68 @@ func (s *Shell) wideTitleRow(gtx layout.Context, f frame) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx, children...)
 }
 
-func (s *Shell) backTitle(f frame) string {
-	if tv, ok := f.view.Thread(s.back); ok && tv.Thread.ID != "" {
+func (s *Shell) backNavigationBar(gtx layout.Context, f frame, parent state.ThreadKey) layout.Dimensions {
+	return s.control(gtx, f.palette, button{
+		click: &s.backTo,
+		label: backPrefix + s.backTitle(f, parent),
+		id:    "thread-back-parent",
+	})
+}
+
+func (s *Shell) parentThread(f frame) state.ThreadKey {
+	if s.open.Thread == "" {
+		return state.ThreadKey{}
+	}
+	if id := declaredParentID(f, s.open); id != "" && id != s.open.Thread {
+		return state.ThreadKey{Endpoint: s.open.Endpoint, Thread: id}
+	}
+	if parent, ok := findParentByChildren(f.view, s.open); ok {
+		return parent
+	}
+	if s.back.Thread != "" && s.back != s.open {
+		return s.back
+	}
+	return state.ThreadKey{}
+}
+
+func declaredParentID(f frame, open state.ThreadKey) string {
+	if f.open != nil && f.open.Thread.ParentThreadID != "" {
+		return f.open.Thread.ParentThreadID
+	}
+	if sum, ok := f.view.Summary(open); ok {
+		return sum.ParentThreadID
+	}
+	return ""
+}
+
+func findParentByChildren(v *state.View, child state.ThreadKey) (state.ThreadKey, bool) {
+	hasChild := func(c state.Child) bool { return c.Thread == child }
+	for _, key := range v.Threads() {
+		if key.Endpoint != child.Endpoint || key == child {
+			continue
+		}
+		if tv, ok := v.Thread(key); ok && slices.ContainsFunc(tv.Children, hasChild) {
+			return key, true
+		}
+	}
+	return state.ThreadKey{}, false
+}
+
+func (s *Shell) backTitle(f frame, parent state.ThreadKey) string {
+	if tv, ok := f.view.Thread(parent); ok && tv.Thread.ID != "" {
 		return threadTitle(tv.Thread)
 	}
-	return "parent thread"
+	if sum, ok := f.view.Summary(parent); ok {
+		return threadTitle(sum)
+	}
+	for _, l := range f.lanes {
+		for _, r := range l.rows {
+			if r.key == parent {
+				return r.title
+			}
+		}
+	}
+	return cmp.Or(parent.Thread, "parent thread")
 }
 
 func (s *Shell) titleText(gtx layout.Context, f frame, compact bool) layout.Dimensions {

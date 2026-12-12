@@ -41,6 +41,8 @@ type Provider struct {
 	AllowPortFallback     bool
 	RedirectPath          string
 	NoPKCE                bool
+	NoState               bool
+	NoRefresh             bool
 	DeviceURL             string
 	DeviceTokenURL        string
 	DeviceVerificationURL string
@@ -75,11 +77,12 @@ const (
 	anthropicPublicID    = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
 	antigravityPublicID  = "1071006060591-tmhssin2h21lcre235vtdollojh4g403ep.apps.googleusercontent.com"
 	antigravityPublicKey = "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"
-	cursorPublicID       = "KbZUR41cY7W6zRSdpSUJ7I7mLYBKOCmB"
+	cursorPublicID       = "cli"
 	copilotPublicID      = "Iv1.b507a08c87ecfe98"
 	museCodePublicID     = "1031625952748946"
 	xaiPublicID          = "b1a00492-073a-47ea-816f-4c329264a828"
 	zaiPublicID          = "client_P8X5CMWmlaRO9gyO-KSqtg"
+	kimiPublicID         = "17e5f671-d194-4dfb-9706-5516cb48c098"
 	openAIEndpoint       = "https://auth.openai.com/oauth/token"
 	claudeEndpoint       = "https://platform.claude.com/v1/oauth/token"
 	googleEndpoint       = "https://oauth2.googleapis.com/token"
@@ -104,7 +107,7 @@ func primaryProviderByID(id string) (Provider, bool) {
 		return Provider{
 			ID: "chatgpt", AuthorizeURL: "https://auth.openai.com/oauth/authorize", TokenURL: openAIEndpoint,
 			ClientID: chatGPTPublicID, Scopes: []string{"openid", "profile", "email", "offline_access", "api.connectors.read", "api.connectors.invoke"},
-			RedirectHost: "127.0.0.1", RedirectPort: 1455, FallbackPort: 1457, RedirectPath: "/auth/callback",
+			RedirectHost: "localhost", BindHost: "127.0.0.1", RedirectPort: 1455, FallbackPort: 1457, RedirectPath: "/auth/callback",
 			DeviceURL: "https://auth.openai.com/api/accounts/deviceauth/usercode", DeviceTokenURL: openAIDeviceEndpoint,
 			DeviceVerificationURL: "https://auth.openai.com/codex/device", DeviceRedirectURL: "https://auth.openai.com/deviceauth/callback",
 			ExtraAuthParams: map[string]string{"id_token_add_organizations": "true", "codex_cli_simplified_flow": "true", "originator": "codex_cli_rs"},
@@ -128,12 +131,13 @@ func primaryProviderByID(id string) (Provider, bool) {
 		return Provider{
 			ID: "devin", AuthorizeURL: "https://app.devin.ai/auth/cli/continue", TokenURL: devinEndpoint,
 			SeatStatusURL: devinSeatStatusURL, RedirectHost: "127.0.0.1", RedirectPort: 59653, RedirectPath: "/callback",
-			ExtraAuthParams: map[string]string{"prompt": "select_account"},
+			NoRefresh: true, ExtraAuthParams: map[string]string{"prompt": "select_account"},
 		}, true
 	case "cursor":
 		return Provider{
 			ID: "cursor", AuthorizeURL: "https://cursor.com/loginDeepControl", ClientID: cursorPublicID,
-			PollURL: "https://api2.cursor.sh/auth/poll", RefreshURL: "https://api2.cursor.sh/oauth/token", ExtraAuthParams: map[string]string{},
+			PollURL: "https://api2.cursor.sh/auth/poll", RefreshURL: cursorRefreshEndpoint,
+			KeyExchangeURL: cursorKeyExchangeURL, ExtraAuthParams: map[string]string{},
 		}, true
 	default:
 		return Provider{}, false
@@ -153,6 +157,7 @@ func subscriptionProviderByID(id string) (Provider, bool) {
 			ID: "muse-code", ClientID: museCodePublicID,
 			DeviceURL: "https://auth.meta.com/oidc/device/authorization/", TokenURL: "https://auth.meta.com/oidc/device/token/",
 			KeyExchangeURL: "https://api.meta.ai/muse-code/key", ExtraHeaders: map[string]string{"x-api-version": "1.0.0"},
+			NoRefresh: true,
 		}, true
 	case "xai":
 		return Provider{ //nolint:gosec // G101: public OAuth client ID and OIDC endpoints for xAI Grok
@@ -169,8 +174,12 @@ func subscriptionProviderByID(id string) (Provider, bool) {
 			RedirectURI:     cmp.Or(os.Getenv("ZAI_OAUTH_REDIRECT_URI"), "zcode://zai-auth/callback"),
 			KeyExchangeURL:  cmp.Or(os.Getenv("ZAI_BUSINESS_LOGIN_URL"), "https://api.z.ai/api/auth/z/login"),
 			BusinessBaseURL: cmp.Or(os.Getenv("ZAI_BIZ_BASE"), "https://api.z.ai"),
-			NoPKCE:          true,
+			NoPKCE:          true, NoRefresh: true,
 		}, true
+	case "openrouter":
+		return openRouterProvider(), true
+	case "kimi":
+		return kimiProvider(), true
 	default:
 		return Provider{}, false
 	}
@@ -236,7 +245,7 @@ func startCallback(provider Provider, expectedState string) (*callbackServer, er
 		query := request.URL.Query()
 		code := query.Get("code")
 		state := query.Get("state")
-		if code == "" || subtle.ConstantTimeCompare([]byte(state), []byte(expectedState)) != 1 {
+		if code == "" || (!provider.NoState && subtle.ConstantTimeCompare([]byte(state), []byte(expectedState)) != 1) {
 			http.Error(writer, "invalid oauth callback", http.StatusBadRequest)
 			return
 		}
@@ -314,7 +323,7 @@ func PKCE(ctx context.Context, provider Provider, open func(string) error, paste
 	if err != nil {
 		return Token{}, err
 	}
-	if stateError := checkState(grant, parameters.state); stateError != nil {
+	if stateError := checkState(provider, grant, parameters.state); stateError != nil {
 		return Token{}, stateError
 	}
 	if grant.code == "" {
@@ -343,6 +352,9 @@ func newPKCEParameters(provider Provider) (pkceParameters, error) {
 	if err != nil {
 		return pkceParameters{}, fmt.Errorf("oauth PKCE verifier: %w", err)
 	}
+	if provider.NoState {
+		return pkceParameters{verifier: verifier, challenge: challenge}, nil
+	}
 	state, err := randomToken()
 	if err != nil {
 		return pkceParameters{}, fmt.Errorf("oauth state: %w", err)
@@ -354,6 +366,9 @@ func newPKCEParameters(provider Provider) (pkceParameters, error) {
 }
 
 func authorizationURL(provider Provider, redirect, challenge, state string) (string, error) {
+	if provider.ID == "openrouter" {
+		return openRouterAuthorizationURL(provider, redirect, challenge)
+	}
 	authURL, err := url.Parse(provider.AuthorizeURL)
 	if err != nil {
 		return "", fmt.Errorf("parse oauth authorization URL: %w", err)
@@ -365,7 +380,9 @@ func authorizationURL(provider Provider, redirect, challenge, state string) (str
 		query.Set("code_challenge", challenge)
 		query.Set("code_challenge_method", "S256")
 	}
-	query.Set("state", state)
+	if !provider.NoState {
+		query.Set("state", state)
+	}
 	if provider.ClientID != "" {
 		query.Set("client_id", provider.ClientID)
 	}
@@ -427,7 +444,10 @@ func validatePastedAuthorization(result authorization) (authorization, error) {
 	return result, nil
 }
 
-func checkState(grant authorization, expected string) error {
+func checkState(provider Provider, grant authorization, expected string) error {
+	if provider.NoState {
+		return nil
+	}
 	if grant.pasted && grant.state == "" {
 		return nil
 	}
@@ -474,6 +494,9 @@ func parseInput(input string) (string, string) {
 }
 
 func exchange(ctx context.Context, provider Provider, grant authorization, verifier, redirect string) (Token, error) {
+	if provider.ID == "openrouter" {
+		return exchangeOpenRouter(ctx, provider, grant.code, verifier)
+	}
 	if provider.ID == "zai" {
 		return ExchangeZAI(ctx, provider, grant.code, redirect, grant.state)
 	}
@@ -523,8 +546,11 @@ func exchangeValues(provider Provider, grant authorization, verifier, redirect s
 }
 
 func Refresh(ctx context.Context, provider Provider, refresh string) (Token, error) {
-	if err := checkRefreshSupported(provider.ID); err != nil {
+	if err := checkRefreshSupported(provider); err != nil {
 		return Token{}, err
+	}
+	if provider.ID == "cursor" {
+		return CursorRefresh(ctx, provider, refresh)
 	}
 	endpoint, err := resolveRefreshEndpoint(ctx, provider)
 	if err != nil {
@@ -544,13 +570,20 @@ func Refresh(ctx context.Context, provider Provider, refresh string) (Token, err
 	return enrichRefreshedToken(ctx, provider, token), nil
 }
 
-func checkRefreshSupported(id string) error {
-	switch id {
+func checkRefreshSupported(provider Provider) error {
+	switch provider.ID {
+	case "devin":
+		return errors.New("devin uses a long-lived session token and does not refresh")
 	case "muse-code":
 		return errors.New("muse-code uses a minted subscription key and does not refresh")
+	case "openrouter":
+		return errors.New("openrouter uses a durable API key and does not refresh")
 	case "zai":
 		return errors.New("zai uses a durable minted key and does not refresh")
 	default:
+		if provider.NoRefresh {
+			return fmt.Errorf("%s does not support token refresh", provider.ID)
+		}
 		return nil
 	}
 }
@@ -587,7 +620,7 @@ func checkLogoutMarker(response object) error {
 
 func resolveRefreshEndpoint(ctx context.Context, provider Provider) (string, error) {
 	if provider.ID == "xai" && provider.IssuerURL != "" && provider.RefreshURL == "" {
-		return DiscoverXAITokenEndpoint(ctx, nil, provider.IssuerURL)
+		return ResolveXAITokenEndpoint(ctx, nil, provider)
 	}
 	return cmp.Or(provider.RefreshURL, provider.TokenURL), nil
 }
@@ -604,5 +637,5 @@ func jsonCodeExchange(id string) bool {
 }
 
 func jsonRefresh(id string) bool {
-	return id == "chatgpt" || id == "anthropic" || id == "cursor"
+	return id == "anthropic" || id == "cursor"
 }

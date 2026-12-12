@@ -97,6 +97,33 @@ func (r RolesConfig) Configured(role string) string {
 	return ""
 }
 
+func (r RolesConfig) ExplicitEffort(role string) string {
+	switch role {
+	case "smol":
+		return r.SmolEffort
+	case "slow":
+		return r.SlowEffort
+	case "advisor":
+		return r.AdvisorEffort
+	}
+	return ""
+}
+
+func (r RolesConfig) ConfiguredEffort(role string) string {
+	switch role {
+	case "smol":
+		return r.SmolEffort
+	case "slow":
+		return r.SlowEffort
+	case "advisor":
+		if r.Advisor != "" {
+			return r.AdvisorEffort
+		}
+		return cmp.Or(r.AdvisorEffort, r.SlowEffort)
+	}
+	return ""
+}
+
 func (c *Config) mergeAdvisor(doc *fileDoc) {
 	source := doc.Advisor
 	set(source.Enabled, &c.Advisor.Enabled)

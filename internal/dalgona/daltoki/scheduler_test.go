@@ -13,7 +13,7 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
-	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
+	"github.com/gosuda/dalgona/internal/dal/scripthost"
 )
 
 type fakeWorkspace struct {
@@ -34,21 +34,23 @@ func (w *fakeWorkspace) write(path, content string) {
 }
 
 type scriptedNodes struct {
-	mu      sync.Mutex
-	space   *fakeWorkspace
-	writes  map[string][]string
-	usage   Usage
-	block   bool
-	order   []string
-	prompts map[string]string
-	texts   map[string]string
-	effect  func()
+	mu        sync.Mutex
+	space     *fakeWorkspace
+	writes    map[string][]string
+	usage     Usage
+	block     bool
+	order     []string
+	prompts   map[string]string
+	untrusted map[string]bool
+	texts     map[string]string
+	effect    func()
 }
 
 func (n *scriptedNodes) RunNode(ctx context.Context, _ *agent.Host, run NodeRun) (NodeResult, error) {
 	n.mu.Lock()
 	n.order = append(n.order, run.Node.ID)
 	n.prompts[run.Node.ID] = run.Prompt
+	n.untrusted[run.Node.ID] = run.UntrustedWorkspace
 	n.mu.Unlock()
 	if err := run.Started(ctx, "thread-"+run.Node.ID); err != nil {
 		return NodeResult{}, err
@@ -70,10 +72,15 @@ func (n *scriptedNodes) RunNode(ctx context.Context, _ *agent.Host, run NodeRun)
 }
 
 func newScriptedNodes() *scriptedNodes {
-	return &scriptedNodes{space: &fakeWorkspace{files: map[string]string{}}, writes: map[string][]string{}, prompts: map[string]string{}}
+	return &scriptedNodes{
+		space:     &fakeWorkspace{files: map[string]string{}},
+		writes:    map[string][]string{},
+		prompts:   map[string]string{},
+		untrusted: map[string]bool{},
+	}
 }
 
-func graphRun(nodes *scriptedNodes, value orchestrate.Graph, threads *[]string) GraphRun {
+func graphRun(nodes *scriptedNodes, value scripthost.Graph, threads *[]string) GraphRun {
 	return GraphRun{
 		JobID: "j-1", Graph: value, Workspace: "/work", Model: "model",
 		Limit:   Usage{Tokens: 1000, CostUSDMicros: 1000},
@@ -88,7 +95,7 @@ func graphRun(nodes *scriptedNodes, value orchestrate.Graph, threads *[]string) 
 func TestSchedulerRunsNeedsBeforeDependents(t *testing.T) {
 	nodes := newScriptedNodes()
 	var threads []string
-	value := orchestrate.Graph{Nodes: []orchestrate.Node{
+	value := scripthost.Graph{Nodes: []scripthost.Node{
 		{ID: "report", Needs: []string{"scan"}, Prompt: "Write the report."},
 		{ID: "scan", Prompt: "Scan the code."},
 	}}
@@ -124,7 +131,7 @@ func TestSchedulerRefusesWritesOutsideClaims(t *testing.T) {
 			nodes := newScriptedNodes()
 			nodes.writes["work"] = tc.writes
 			var threads []string
-			value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "work", Prompt: "Work.", Writes: tc.claims}}}
+			value := scripthost.Graph{Nodes: []scripthost.Node{{ID: "work", Prompt: "Work.", Writes: tc.claims}}}
 			run := graphRun(nodes, value, &threads)
 			run.Workspace = t.TempDir()
 			_, err := NewScheduler(nodes).Run(context.Background(), run)
@@ -176,7 +183,7 @@ func TestSchedulerRefusesClaimThroughEscapingSymlink(t *testing.T) {
 		t.Run(tc.claim, func(t *testing.T) {
 			nodes := newScriptedNodes()
 			var threads []string
-			value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "work", Prompt: "Work.", Writes: []string{tc.claim}}}}
+			value := scripthost.Graph{Nodes: []scripthost.Node{{ID: "work", Prompt: "Work.", Writes: []string{tc.claim}}}}
 			run := graphRun(nodes, value, &threads)
 			run.Workspace = workspace
 			_, err := NewScheduler(nodes).Run(context.Background(), run)
@@ -203,7 +210,7 @@ func TestSchedulerRefusesClaimTurnedIntoEscapingSymlink(t *testing.T) {
 		}
 	}
 	var threads []string
-	value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "work", Prompt: "Work.", Writes: []string{"src"}}}}
+	value := scripthost.Graph{Nodes: []scripthost.Node{{ID: "work", Prompt: "Work.", Writes: []string{"src"}}}}
 	run := graphRun(nodes, value, &threads)
 	run.Workspace = workspace
 	result, err := NewScheduler(nodes).Run(context.Background(), run)
@@ -233,7 +240,7 @@ func TestSchedulerChecksOutputAgainstSchema(t *testing.T) {
 			nodes := newScriptedNodes()
 			nodes.texts = map[string]string{"work": tc.output}
 			var threads []string
-			value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "work", Prompt: "Work.", Schema: jsontext.Value(tc.schema)}}}
+			value := scripthost.Graph{Nodes: []scripthost.Node{{ID: "work", Prompt: "Work.", Schema: jsontext.Value(tc.schema)}}}
 			result, err := NewScheduler(nodes).Run(context.Background(), graphRun(nodes, value, &threads))
 			got := ""
 			if err != nil {
@@ -253,7 +260,7 @@ func TestSchedulerStopsAtJobBudget(t *testing.T) {
 	nodes := newScriptedNodes()
 	nodes.usage = Usage{Tokens: 400, CostUSDMicros: 1}
 	var threads []string
-	value := orchestrate.Graph{Nodes: []orchestrate.Node{
+	value := scripthost.Graph{Nodes: []scripthost.Node{
 		{ID: "first", Prompt: "One."},
 		{ID: "second", Needs: []string{"first"}, Prompt: "Two."},
 	}}
@@ -273,7 +280,7 @@ func TestSchedulerCancelAllStopsRunsAndRefusesNewOnes(t *testing.T) {
 	nodes.block = true
 	scheduler := NewScheduler(nodes)
 	var threads []string
-	value := orchestrate.Graph{Nodes: []orchestrate.Node{{ID: "work", Prompt: "Work."}}}
+	value := scripthost.Graph{Nodes: []scripthost.Node{{ID: "work", Prompt: "Work."}}}
 	done := make(chan error, 1)
 	go func() {
 		_, err := scheduler.Run(context.Background(), graphRun(nodes, value, &threads))
@@ -313,5 +320,38 @@ func TestTurnFailureRejectsFailedTurn(t *testing.T) {
 	}
 	if err := turnFailure(nil); err != nil {
 		t.Fatalf("empty records = %v", err)
+	}
+}
+
+func TestSchedulerForwardsUntrustedWorkspace(t *testing.T) {
+	nodes := newScriptedNodes()
+	var threads []string
+	value := scripthost.Graph{Nodes: []scripthost.Node{{ID: "review", Prompt: "Inspect."}}}
+	run := graphRun(nodes, value, &threads)
+	run.UntrustedWorkspace = true
+	if _, err := NewScheduler(nodes).Run(context.Background(), run); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !nodes.untrusted["review"] {
+		t.Fatal("Scheduler did not propagate UntrustedWorkspace to NodeRun")
+	}
+}
+
+func TestSchedulerSerializesIndependentNodes(t *testing.T) {
+	nodes := newScriptedNodes()
+	var threads []string
+	value := scripthost.Graph{Nodes: []scripthost.Node{
+		{ID: "first", Prompt: "One."},
+		{ID: "second", Prompt: "Two."},
+	}}
+	result, err := NewScheduler(nodes).Run(context.Background(), graphRun(nodes, value, &threads))
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if strings.Join(nodes.order, ",") != "first,second" {
+		t.Fatalf("order = %v, want [first second]", nodes.order)
+	}
+	if result.Final != "out-second" || len(result.Outputs) != 2 {
+		t.Fatalf("result = %+v", result)
 	}
 }

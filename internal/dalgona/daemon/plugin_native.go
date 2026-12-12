@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 	"strconv"
 	"strings"
 
@@ -77,21 +78,52 @@ func runPluginCommandRPC(ctx context.Context, host *agent.Host, scripts orchestr
 	if err != nil {
 		return nil, err
 	}
+	if err = ctx.Err(); err != nil {
+		return nil, mapPluginRunError(err)
+	}
 	if !threadExists(host, p.ThreadID) {
-		return nil, invalidNative("unknown thread " + strconv.Quote(p.ThreadID))
+		return nil, nativeFailure(rpc.ErrorNotFound, "unknown thread "+strconv.Quote(p.ThreadID))
+	}
+	if !pluginCommandExists(scripts, p.Name) {
+		return nil, invalidNative("unknown command " + strconv.Quote(p.Name))
 	}
 	thread, err := host.Resume(ctx, p.ThreadID)
 	if err != nil {
-		return nil, err
+		return nil, mapPluginRunError(err)
 	}
 	outcome, err := orchestrate.RunPluginCommand(ctx, thread, scripts, orchestrate.CommandCall{
 		Name: p.Name,
 		Args: p.Args,
 	})
 	if err != nil {
-		return nil, invalidNative(err.Error())
+		return nil, mapPluginRunError(err)
 	}
 	return rpc.Marshal(pluginOutcomeToRPC(outcome))
+}
+
+func pluginCommandExists(scripts orchestrate.Config, name string) bool {
+	for _, cmd := range orchestrate.PluginCommands(scripts) {
+		if cmd.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func mapPluginRunError(err error) error {
+	if coded, ok := errors.AsType[*rpc.RPCError](err); ok {
+		return coded
+	}
+	switch {
+	case errors.Is(err, agent.ErrThreadRunning), errors.Is(err, agent.ErrArchived), errors.Is(err, agent.ErrClosed), errors.Is(err, agent.ErrDamaged):
+		return &rpc.RPCError{Code: rpc.CodeInvalidRequest, Message: err.Error()}
+	case errors.Is(err, context.DeadlineExceeded):
+		return rpc.NativeError(rpc.ErrorData{Kind: rpc.ErrorCancelled, Stage: "deadline"})
+	case errors.Is(err, context.Canceled):
+		return rpc.NativeKind(rpc.ErrorCancelled)
+	default:
+		return &rpc.RPCError{Code: rpc.CodeInternal, Message: err.Error()}
+	}
 }
 
 func decodePluginRunParams(params jsontext.Value) (pluginRunParams, error) {

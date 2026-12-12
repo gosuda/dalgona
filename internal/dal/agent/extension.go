@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/tool"
@@ -90,6 +91,10 @@ func (t *Thread) LoadText(text string, blob *event.BlobRef) (string, error) {
 	return t.host.loadText(text, blob)
 }
 
+func (t *Thread) MaskBytes(data []byte) ([]byte, error) {
+	return t.host.maskBytes(data)
+}
+
 func (t *Thread) PutBlob(data []byte) (event.BlobRef, error) {
 	sha, err := t.host.journal.PutBlob(data)
 	if err != nil {
@@ -148,8 +153,8 @@ func (t *Thread) StartChild(ctx context.Context, callID string, req TaskRequest)
 	if t.created.Parent != "" {
 		return "", errNestedSpawn
 	}
-	if req.Prompt == "" {
-		return "", errors.New("task needs a prompt")
+	if err := validateTaskRequest(req); err != nil {
+		return "", err
 	}
 	id, err := t.childID(ctx, callID)
 	if err != nil {
@@ -169,6 +174,9 @@ func (t *Thread) StartChild(ctx context.Context, callID string, req TaskRequest)
 }
 
 func (t *Thread) launchChild(ctx context.Context, callID, id string, req TaskRequest) (*Thread, error) {
+	if err := validateTaskRequest(req); err != nil {
+		return nil, err
+	}
 	child, err := t.childFor(ctx, callID, id, req)
 	if err != nil {
 		return nil, err
@@ -189,6 +197,27 @@ func (t *Thread) ChildText(ctx context.Context, childID string) (string, error) 
 		return "", err
 	}
 	return finalText(ctx, child)
+}
+
+func (t *Thread) StopChild(childID string) {
+	child, err := t.host.Resume(context.Background(), childID)
+	if err != nil {
+		return
+	}
+	child.Interrupt()
+	drainCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for {
+		running, askErr := ask(drainCtx, child, func(a *actor) bool {
+			return a.busy || a.state.TurnID != ""
+		})
+		if askErr != nil || !running {
+			return
+		}
+		if err := waitTurnEnd(drainCtx, child); err != nil {
+			return
+		}
+	}
 }
 
 type childEnd struct {

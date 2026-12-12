@@ -36,9 +36,18 @@ type batchWriteResult struct {
 
 func setDefaultSettings(t *testing.T, r *rig) {
 	t.Helper()
+	r.cfg.Config.Sandbox.Mode = config.SandboxWorkspaceWrite
+	r.cfg.Config.ToolMode = config.ToolModeEvalFirst
+	r.cfg.Config.EditStyle = config.EditStyleSpec{Default: "anchor"}
+	r.cfg.Config.ShellEnv = config.ShellEnvSnapshot
+	r.cfg.Config.UsageReservePct = config.DefaultUsageReservePct
 	r.cfg.Config.Verbosity = config.VerbosityMedium
 	r.cfg.Config.Theme = config.ThemeAuto
 	r.cfg.Config.Icons = config.IconsAuto
+	r.cfg.Config.StatusHide = []string{}
+	r.cfg.Config.EditReview.Enabled = false
+	r.cfg.Config.Memory.Enabled = true
+	r.cfg.Config.LSP.Enabled = false
 	r.cfg.Config.Notifications = true
 	reopen(t, r)
 }
@@ -170,20 +179,33 @@ func TestSettingsReadListsInteractiveSettings(t *testing.T) {
 	r.cfg.Config.Product = config.ProductDalgona
 	setDefaultSettings(t, r)
 	c := r.connect()
+	reply := c.call("dalgona/settings/read", map[string]any{})
+	if reply.Error != nil {
+		t.Fatalf("dalgona/settings/read failed: %+v", reply.Error)
+	}
+	validateSchema(t, "dalgona-schema", "dalgona.settings.read.result.json", reply.Result)
 	var result settingsReadResult
-	c.ok("dalgona/settings/read", map[string]any{}, &result)
+	if err := json.Unmarshal(reply.Result, &result); err != nil {
+		t.Fatal(err)
+	}
 	want := []settingRead{
 		{Key: "approval", Value: "ask", DefaultValue: "auto", Options: []any{"auto", "yolo", "ask"}},
+		{Key: "sandbox.mode", Value: "workspace-write", DefaultValue: "workspace-write", Options: []any{"read-only", "workspace-write", "off"}},
+		{Key: "sandbox.writable_roots", Value: []any{}, DefaultValue: []any{}, Options: []any{}},
+		{Key: "sandbox.network", Value: "allow", DefaultValue: "allow", Options: []any{"allow", "deny"}},
+		{Key: "sandbox.on_unavailable", Value: "adaptive", DefaultValue: "adaptive", Options: []any{"adaptive", "ask", "prompt-each", "allow", "fail"}},
+		{Key: "tool_mode", Value: "eval-first", DefaultValue: "eval-first", Options: []any{"normal", "eval-first", "eval-only"}},
+		{Key: "edit_style", Value: "anchor", DefaultValue: "anchor", Options: []any{"anchor", "magic", "hashline"}},
+		{Key: "shell_env", Value: "snapshot", DefaultValue: "snapshot", Options: []any{"snapshot", "inherit"}},
+		{Key: "usage_reserve_pct", Value: float64(10), DefaultValue: float64(10), Options: []any{float64(0), float64(5), float64(10), float64(15), float64(20), float64(25), float64(30), float64(50)}},
 		{Key: "verbosity", Value: "medium", DefaultValue: "medium", Options: []any{"low", "medium", "high"}},
 		{Key: "theme", Value: "auto", DefaultValue: "auto", Options: []any{"auto", "auto-soft", "night", "soft-night", "day", "soft-day"}},
 		{Key: "icons", Value: "auto", DefaultValue: "auto", Options: []any{"auto", "unicode", "nerd"}},
 		{Key: "statusHide", Value: []any{}, DefaultValue: []any{}, Options: []any{"effort", "approval", "sandbox", "folder", "queue", "cost", "context", "mark"}},
 		{Key: "editReview", Value: false, DefaultValue: false, Options: []any{true, false}},
+		{Key: "memory.enabled", Value: true, DefaultValue: true, Options: []any{true, false}},
+		{Key: "lsp.enabled", Value: false, DefaultValue: false, Options: []any{true, false}},
 		{Key: "notifications", Value: true, DefaultValue: true, Options: []any{true, false}},
-		{Key: "sandbox.mode", Value: "off", DefaultValue: "workspace-write", Options: []any{"read-only", "workspace-write", "off"}},
-		{Key: "sandbox.writable_roots", Value: []any{}, DefaultValue: []any{}, Options: []any{}},
-		{Key: "sandbox.network", Value: "allow", DefaultValue: "allow", Options: []any{"allow", "deny"}},
-		{Key: "sandbox.on_unavailable", Value: "adaptive", DefaultValue: "adaptive", Options: []any{"adaptive", "ask", "prompt-each", "allow", "fail"}},
 	}
 	if len(result.Settings) != len(want) {
 		t.Fatalf("settings = %d entries, want %d", len(result.Settings), len(want))
@@ -193,11 +215,6 @@ func TestSettingsReadListsInteractiveSettings(t *testing.T) {
 			t.Fatalf("setting %d = %+v, want %+v", i, result.Settings[i], want[i])
 		}
 	}
-	raw, err := json.Marshal(result)
-	if err != nil {
-		t.Fatal(err)
-	}
-	validateSchema(t, "dalgona-schema", "dalgona.settings.read.result.json", raw)
 
 	c.ok("config/batchWrite", map[string]any{"edits": []any{
 		batchEdit("sandbox.mode", "read-only"),
@@ -205,13 +222,12 @@ func TestSettingsReadListsInteractiveSettings(t *testing.T) {
 		batchEdit("sandbox.network", "deny"),
 		batchEdit("sandbox.on_unavailable", "fail"),
 	}}, nil)
-	values := readSettings(t, c)
-	if values["sandbox.mode"] != "read-only" || values["sandbox.network"] != "deny" || values["sandbox.on_unavailable"] != "fail" {
-		t.Fatalf("updated sandbox settings = %+v", values)
-	}
-	if !reflect.DeepEqual(values["sandbox.writable_roots"], []any{"/tmp"}) {
-		t.Fatalf("updated sandbox.writable_roots = %#v, want [/tmp]", values["sandbox.writable_roots"])
-	}
+	requireSettingValues(t, readSettings(t, c), map[string]any{
+		"sandbox.mode":           "read-only",
+		"sandbox.writable_roots": []any{"/tmp"},
+		"sandbox.network":        "deny",
+		"sandbox.on_unavailable": "fail",
+	})
 }
 
 func TestDalSettingWritesRejectEditReviewBeforePersistence(t *testing.T) {
@@ -279,5 +295,146 @@ func TestDalgonaSettingWritesAcceptEditReviewToggle(t *testing.T) {
 		if got := readSettings(t, c)["editReview"]; got != !enabled {
 			t.Fatalf("batch editReview = %v, want %t", got, !enabled)
 		}
+	}
+}
+
+func requireSettingValues(t *testing.T, got, want map[string]any) {
+	t.Helper()
+	for key, wantValue := range want {
+		if !reflect.DeepEqual(got[key], wantValue) {
+			t.Fatalf("setting %s = %#v, want %#v", key, got[key], wantValue)
+		}
+	}
+}
+
+func TestSettingsWriteAcceptsAllInteractiveKeysAndAliases(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	r.cfg.Config.Product = config.ProductDalgona
+	t.Setenv("DALGONA_HOME", r.home)
+	setDefaultSettings(t, r)
+	tableBody := "[edit_style]\ndefault = \"anchor\"\n\"openai/*\" = \"replace\"\n"
+	if err := os.WriteFile(filepath.Join(r.home, "settings.toml"), []byte(tableBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := r.connect()
+	c.ok("config/batchWrite", map[string]any{"edits": []any{
+		batchEdit("approval", "yolo"),
+		batchEdit("sandbox.mode", "off"),
+		batchEdit("tool_mode", "eval-only"),
+		batchEdit("edit_style", "magic"),
+		batchEdit("shell_env", "inherit"),
+		batchEdit("usage_reserve_pct", 37),
+		batchEdit("verbosity", "low"),
+		batchEdit("theme", "night"),
+		batchEdit("icons", "nerd"),
+		batchEdit("status_hide", []string{"cost"}),
+		batchEdit("edit_review.enabled", true),
+		batchEdit("memory.enabled", false),
+		batchEdit("lsp.enabled", true),
+		batchEdit("notifications", false),
+	}}, nil)
+	requireSettingValues(t, readSettings(t, c), map[string]any{
+		"approval": "yolo", "sandbox.mode": "off", "tool_mode": "eval-only", "edit_style": "magic",
+		"shell_env": "inherit", "usage_reserve_pct": float64(37), "verbosity": "low", "theme": "night",
+		"icons": "nerd", "statusHide": []any{"cost"}, "editReview": true, "memory.enabled": false,
+		"lsp.enabled": true, "notifications": false,
+	})
+	verifyPersistedExpandedSettings(t, r.cwd)
+	for _, edit := range []map[string]any{
+		batchEdit("approval_policy", "untrusted"),
+		batchEdit("sandbox_mode", "workspace-write"),
+		batchEdit("statusHide", []string{"folder"}),
+		batchEdit("editReview", false),
+	} {
+		c.ok("config/value/write", edit, nil)
+	}
+	requireSettingValues(t, readSettings(t, c), map[string]any{
+		"approval": "ask", "sandbox.mode": "workspace-write",
+		"statusHide": []any{"folder"}, "editReview": false,
+	})
+}
+
+func verifyPersistedExpandedSettings(t *testing.T, cwd string) {
+	t.Helper()
+	loaded, err := config.Load(config.ProductDalgona, cwd, config.Flags{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if loaded.EditStyle.Default != "magic" || loaded.EditStyle.EditStyle("openai/gpt-6") != "replace" {
+		t.Fatalf("edit_style table rows lost: %+v", loaded.EditStyle)
+	}
+	if loaded.UsageReservePct != 37 || loaded.Memory.Enabled || !loaded.LSP.Enabled {
+		t.Fatalf("reloaded settings mismatch: %+v", loaded)
+	}
+}
+
+func TestSettingsWriteValidatesUsageReservePctAndStatusHide(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	r.cfg.Config.Product = config.ProductDalgona
+	setDefaultSettings(t, r)
+	c := r.connect()
+	path := filepath.Join(r.home, "settings.toml")
+	for _, bad := range []struct {
+		keyPath string
+		value   any
+		want    string
+	}{
+		{"usage_reserve_pct", -1, "usage_reserve_pct must be between 0 and 100"},
+		{"usage_reserve_pct", 101, "usage_reserve_pct must be between 0 and 100"},
+		{"usage_reserve_pct", 10.5, "usage_reserve_pct must be an integer"},
+		{"usage_reserve_pct", "10", "usage_reserve_pct must be an integer"},
+		{"usage_reserve_pct", true, "usage_reserve_pct must be an integer"},
+		{"statusHide", []string{"model"}, "status_hide: model cannot be hidden"},
+		{"status_hide", []string{"model"}, "status_hide: model cannot be hidden"},
+	} {
+		c.fails("config/value/write", batchEdit(bad.keyPath, bad.value), rpc.CodeInvalidParams, bad.want)
+		c.fails("config/batchWrite", map[string]any{"edits": []any{batchEdit(bad.keyPath, bad.value)}}, rpc.CodeInvalidParams, bad.want)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("rejected writes created %s: %v", path, err)
+	}
+	for _, pct := range []int{0, 37, 100} {
+		c.ok("config/value/write", batchEdit("usage_reserve_pct", pct), nil)
+		if got := readSettings(t, c)["usage_reserve_pct"]; got != float64(pct) {
+			t.Fatalf("usage_reserve_pct = %v, want %d", got, pct)
+		}
+	}
+	reply := c.call("dalgona/settings/read", map[string]any{})
+	if reply.Error != nil {
+		t.Fatalf("dalgona/settings/read failed: %+v", reply.Error)
+	}
+	validateSchema(t, "dalgona-schema", "dalgona.settings.read.result.json", reply.Result)
+	if err := validateDalgona(t, "dalgona.settings.read.result.json", []byte(`{"settings":[{"key":"usage_reserve_pct","value":10.5,"defaultValue":10,"options":[0,10]}]}`)); err == nil {
+		t.Fatal("schema accepted non-integer float for usage_reserve_pct")
+	}
+}
+
+func TestDalSettingWritesRejectMemoryEnabledBeforePersistence(t *testing.T) {
+	r := newRig(t, config.ApprovalAuto)
+	r.cfg.Config.Product = config.ProductDal
+	setDefaultSettings(t, r)
+	c := r.connect()
+	path := filepath.Join(r.home, "settings.toml")
+	c.ok("config/value/write", batchEdit("lsp.enabled", true), nil)
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, enabled := range []bool{true, false} {
+		c.fails("config/value/write", batchEdit("memory.enabled", enabled), rpc.CodeInvalidParams, "memory is a dalgona setting")
+		c.fails("config/batchWrite", map[string]any{"edits": []any{
+			batchEdit("theme", "day"),
+			batchEdit("memory.enabled", enabled),
+		}}, rpc.CodeInvalidParams, "memory is a dalgona setting")
+		after, readErr := os.ReadFile(path)
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatalf("rejected memory edit changed settings.toml: %q", after)
+		}
+	}
+	if got := readSettings(t, c)["lsp.enabled"]; got != true {
+		t.Fatalf("dal lsp.enabled = %v, want true", got)
 	}
 }

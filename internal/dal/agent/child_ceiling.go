@@ -14,6 +14,8 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/tool/webfetch"
 )
 
+const postToolName = "post"
+
 var errCeilingUnavailable = errors.New("agent: child tool ceiling unavailable")
 
 func (t *Thread) childTools(ctx context.Context) ([]string, error) {
@@ -32,12 +34,19 @@ func ceilingOf(set *toolset) ([]string, error) {
 	}
 	names := []string{tool.YieldName}
 	for name, item := range set.byName {
-		if !isParentOnlyTool(name) && name != tool.YieldName && item.Class() != tool.ClassAgent {
+		if childAllowed(name, item) {
 			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
 	return names, nil
+}
+
+func childAllowed(name string, item tool.Tool) bool {
+	if isParentOnlyTool(name) || name == tool.YieldName {
+		return false
+	}
+	return item.Class() != tool.ClassAgent || name == postToolName
 }
 
 func isParentOnlyTool(name string) bool {

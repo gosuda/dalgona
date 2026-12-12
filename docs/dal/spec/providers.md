@@ -216,16 +216,28 @@ Anthropic streams MUST handle `content_block_start` events with type `fallback`.
 
 When switching to a different wire or model, the router MUST clamp requested effort to the target model's ceiling. Switching to a fallback target model with no declared effort tiers MUST clear requested effort. Cross-wire projection MUST leave the caller's journal slice unmodified. It MUST strip foreign reasoning signatures and redacted thinking blocks when changing wire families. It MUST biject tool-call and tool-result ids onto `[a-zA-Z0-9_-]{1,64}` without collisions.
 
-The router MUST honor `cooldown-expiry` as the default revert mode and MAY disable revert with `never`. Fallback MUST NOT switch accounts, providers, or models after any stream delta emits. Post-delta failures MUST return terminal errors immediately and MUST NOT replay side effects.
+The router MUST honor `cooldown-expiry` as the default revert mode and MAY disable revert with `never`. `FallbackCircuitBreaker` MUST track open, half-open, and closed states per provider and report the remaining cooldown ETA. Fallback MUST NOT switch accounts, providers, or models after any stream delta emits. Post-delta failures MUST return terminal errors immediately and MUST NOT replay side effects.
 
 Tier 1 and Tier 2 fallback selection MUST enforce `usage_reserve_pct` (default `10`). Subagents and background roles MUST skip slots whose cached remaining quota is at or below the reserve slice. Interactive user turns MUST stay prioritized and MAY consume the reserve slice.
 
 ## Provider quota fetchers and spend ledger
 
-`internal/dal/auth` MUST provide 24 non-blocking provider quota fetchers. The first twelve cover `anthropic`, `antigravity`, `cerebras`, `chatgpt`, `chutes`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `groq`, and `kimi`. The next twelve cover `minimax`, `mistral`, `moonshot`, `muse-code`, `nanogpt`, `openai`, `openrouter`, `synthetic`, `together`, `venice`, `xai`, and `zai`.
+`internal/dal/auth` MUST provide 19 built-in model providers. The providers are `anthropic`, `antigravity`, `chatgpt`, `commandcode`, `copilot`, `cursor`, `deepseek`, `devin`, `google`, `kimi`, `minimax`, `moonshot`, `muse-code`, `openai`, `opencode-go`, `openrouter`, `qwen`, `xai`, `zai`. `login` MUST accept `--api-key -` for secret-safe stdin or TTY input and `--add` for multi-slot enrollment. `logout` MUST accept `--slot <n>` to remove one slot.
+
+`internal/dal/auth` MUST provide non-blocking provider quota fetchers for built-in providers. Each `/usage` row MUST use one of four kinds: `windows`, `balance`, `localOnly`, or `unavailable`. `/usage` MUST display zero raw token counts. The `qwen` and `openai` providers MUST classify quota as `localOnly` and MUST NOT scrape browser cookies or remote consoles.
 
 Each quota fetcher MUST cache snapshots for 60 seconds unless a caller requests a forced refresh. Concurrent callers for the same provider slot MUST share one upstream request. Batch reads MUST fan out concurrently and enforce a per-request timeout of at most 3 seconds. Quota requests MUST NOT follow redirects.
 
 Network failures, timeouts, auth refusals, missing credentials, and unexpected schemas MUST degrade that row to status `unavailable`. A failed quota fetch MUST NOT fail `/usage` or block active turns. Quota requests MUST send `User-Agent: dalgona` and required protocol headers.
 
 The spend ledger in `internal/dal/app` MUST aggregate journal `assistant.message` token usage by provider, model, and thread. Spend pricing MUST use `config.ModelPrice` overrides before built-in model prices. USD totals MUST use exact integer micro-USD arithmetic formatted to four decimal places.
+
+## Stream integrity and liveness (TTSR)
+
+Stream liveness MUST enforce four layers. `NewHTTPClient(nil)` MUST clone `http.DefaultTransport` when it is an `*http.Transport` to preserve configured TLS roots. Layer 1 MUST set dial, TLS handshake, response header, idle connection, and expect-continue timeouts while keeping `Client.Timeout` at zero. Layer 2 MUST enforce `StartGate` until the first SSE event. Layer 3 MUST enforce `IdleTimeout` on received bytes. Layer 4 MUST run a semantic progress watchdog during stream consumption to abort keepalive-only stalls. Layer 4 MUST pause while an in-band tool call executes.
+
+The agent stream consumer MUST run chunk-boundary-safe `control-token-leak` and O(delta) `collapse-repetition` detectors over text and reasoning deltas. `control-token-leak` MUST ignore control tokens inside Markdown fenced code blocks and MUST catch leaks outside fenced blocks. `collapse-repetition` MUST abort sustained periodic repetition without tripping on plain dividers or normal prose.
+
+When a TTSR detector trips, the consumer MUST abort the stream immediately with zero tool calls executed. A tripped stream MUST NOT switch credentials or models mid-stream. The runtime MUST close the partial `assistant.message` append-only with the same `item_id` and `stop_reason` set to `ttsr_aborted`. The runtime MUST emit a plain status notice to clients.
+
+Only when the attempt has zero side effects, the runtime MAY record a durable non-human `guard.action` event with kind `stream_recovery`. The runtime MUST cap `stream_recovery` at one continuation per user prompt. That continuation MUST run as one fresh corrective turn on the same model without resetting loop-guard counters or rewind anchors.

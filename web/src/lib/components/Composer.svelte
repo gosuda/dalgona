@@ -71,6 +71,40 @@ function mentionAt(text: string, caret: number): Mention | null {
 	return { start, end, query: token.slice(1) };
 }
 
+interface ParsedRunCommand {
+	readonly target: string;
+	readonly prompt: string;
+}
+
+function parseRunCommand(
+	query: string,
+): ParsedRunCommand | "missingTarget" | null {
+	const trimmed = query.replace(/^[ \t]+/, "");
+	const match = /^run(?:[ \t]+([\s\S]*))?$/i.exec(trimmed);
+	if (match === null) return null;
+	const rest = (match[1] ?? "").trim();
+	if (rest === "") return "missingTarget";
+	const splitAt = rest.search(/[ \t]/);
+	if (splitAt === -1) {
+		return { target: rest, prompt: "" };
+	}
+	return {
+		target: rest.slice(0, splitAt),
+		prompt: rest.slice(splitAt).trim(),
+	};
+}
+
+function isValidRunTarget(target: string): boolean {
+	if (target === "boost" || target === "teamwork" || target === "swarm") {
+		return true;
+	}
+	return (
+		target.endsWith(".star") &&
+		target.length > ".star".length &&
+		!/\s/.test(target)
+	);
+}
+
 interface Props {
 	disabled: boolean;
 	running: boolean;
@@ -92,6 +126,7 @@ interface Props {
 	deciding?: boolean;
 	panelOpen?: boolean;
 	onOpenPanel?: (kind: PanelKind) => void;
+	onRunRecipe?: (target: string, prompt?: string) => Promise<void> | void;
 	acceptsImages?: boolean;
 	cwd?: string;
 	onShell?: (command: string) => Promise<ShellRun | null> | null;
@@ -130,6 +165,7 @@ let {
 	deciding = false,
 	panelOpen = false,
 	onOpenPanel,
+	onRunRecipe,
 	acceptsImages = true,
 	cwd = "",
 	onShell,
@@ -185,8 +221,11 @@ const showEffortPicker = $derived(
 const modelLabel = $derived(selectedModel || status?.model || "Choose a model");
 const pickerDisabled = $derived(!connected);
 const parsed = $derived(parseComposerText(text));
+const runCommand = $derived(
+	parsed.kind === "command" ? parseRunCommand(parsed.query) : null,
+);
 const commandQuery = $derived(
-	parsed.kind === "command" && !parsed.query.includes(" ")
+	parsed.kind === "command" && !/[ \t]/.test(parsed.query)
 		? parsed.query
 		: null,
 );
@@ -279,6 +318,33 @@ function openPanel(kind: PanelKind): void {
 	clearDraft();
 	error = "";
 	onOpenPanel?.(kind);
+}
+
+function submitRunCommand(command: ParsedRunCommand | "missingTarget"): void {
+	if (running) {
+		error =
+			"Cannot run a recipe while a turn is running. Stop or wait for the current turn first.";
+		return;
+	}
+	if (command === "missingTarget") {
+		error = "Usage: /run <boost|teamwork|swarm|path.star> [prompt]";
+		return;
+	}
+	if (!isValidRunTarget(command.target)) {
+		error = `Unknown recipe "${command.target}". Usage: /run <boost|teamwork|swarm|path.star> [prompt]`;
+		return;
+	}
+	error = "";
+	const prompt = command.prompt === "" ? undefined : command.prompt;
+	clearDraft();
+	void Promise.resolve(onRunRecipe?.(command.target, prompt)).catch(
+		(cause: unknown) => {
+			error =
+				cause instanceof Error && cause.message.trim() !== ""
+					? cause.message
+					: `Could not run "${command.target}".`;
+		},
+	);
 }
 
 function submitCommand(query: string): void {
@@ -790,6 +856,10 @@ function submitPrimary(): void {
 		return;
 	}
 	if (parsed.kind === "command") {
+		if (runCommand !== null) {
+			submitRunCommand(runCommand);
+			return;
+		}
 		if (commandQuery !== null) submitCommand(commandQuery);
 		else if (parsed.query.startsWith("sandbox ")) submitCommand(parsed.query);
 		else error = "";
@@ -1253,6 +1323,10 @@ function onKeydown(event: KeyboardEvent): void {
 					Enter runs locally in {cwd}. Output stays out of agent context.
 				{:else if parsed.kind === "shell"}
 					Enter runs the command in {cwd}. It is not sent to the agent.
+				{:else if runCommand !== null}
+					{running
+						? "Wait for the current turn to finish before running a recipe."
+						: "Enter runs recipe · /run <boost|teamwork|swarm|path.star> [prompt]"}
 				{:else}
 					Enter to {running ? "steer" : "send"} · Shift+Enter for a new line{running ? " · Alt+Enter to queue" : ""}
 				{/if}
@@ -1405,7 +1479,7 @@ function onKeydown(event: KeyboardEvent): void {
 		z-index: 14;
 		display: grid;
 		justify-items: stretch;
-		gap: 2px;
+		gap: var(--space-1);
 		min-width: 10rem;
 		border: var(--border-width) solid var(--strong);
 		border-radius: var(--radius-control);

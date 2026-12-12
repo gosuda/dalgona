@@ -305,7 +305,7 @@ func (h *Host) startSessionWith(ctx context.Context, spec ThreadSpec, id string,
 	if err != nil {
 		return nil, err
 	}
-	if cmd := cmp.Or(spec.GateCommand, h.cfg.GateCommand); cmd != "" {
+	if cmd := cmp.Or(spec.GateCommand, h.cfg.GateCommand); !created.ReadOnly && cmd != "" {
 		thread.SetGateCommand(cmd)
 	}
 	batch := make([]event.Event, 0, 1+len(extra))

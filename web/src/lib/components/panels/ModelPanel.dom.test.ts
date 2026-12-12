@@ -221,34 +221,12 @@ describe("model panel", () => {
 		});
 	});
 
-	test("selecting a preset fills model and effort", async () => {
-		const { ports } = await openModels({ modelList: models, effort: "medium" });
+	test("does not render a duplicate Presets section", async () => {
+		await openModels({ modelList: models, effort: "medium" });
 		await vi.waitFor(() => {
-			expect(screen.getByLabelText("smol · GPT B · high")).toBeTruthy();
+			expect(screen.getByLabelText("GPT B")).toBeTruthy();
 		});
-		await fireEvent.click(screen.getByLabelText("smol · GPT B · high"));
-		expect((screen.getByLabelText("GPT B") as HTMLInputElement).checked).toBe(
-			true,
-		);
-		expect((screen.getByLabelText("high") as HTMLInputElement).checked).toBe(
-			true,
-		);
-		await fireEvent.click(screen.getByRole("button", { name: "Use model" }));
-		await vi.waitFor(() => {
-			expect(batchCalls(ports[0])).toHaveLength(1);
-		});
-		expect(batchCalls(ports[0])).toEqual([
-			{
-				edits: [
-					{ keyPath: "model", value: "gpt-b", mergeStrategy: "replace" },
-					{
-						keyPath: "model_reasoning_effort",
-						value: "high",
-						mergeStrategy: "replace",
-					},
-				],
-			},
-		]);
+		expect(screen.queryByRole("group", { name: "Presets" })).toBeNull();
 	});
 
 	test("the empty state leads to login", async () => {

@@ -49,6 +49,8 @@ The sibling members are `text_blob`, `reasoning_blob`, `args_blob`, `result_blob
 |`advisor.note`|`advisor`, `severity`, `note`, `review_seq`, `delivery`|Severity is `nit`, `concern`, or `blocker`. Delivery is `steer`, `aside`, or `continue`. `note` MUST be inline and at most 64 KiB|
 |`thread.named`|`name`|`operation_id`. The name holds at most 1 KiB. The latest one names the thread. `operation_id` holds at most 128 bytes and names the receipt-covered mutation that appended the name|
 |`thread.archived`|`archived`|`operation_id`. The latest one sets the archive flag. `operation_id` holds at most 128 bytes and names the receipt-covered mutation that appended the flag. A failed archive hook restores the flag under the identifier of its archive mutation|
+|`thread.preset_set`|None|`preset`, `reset`, `operation_id`. `preset` holds at most 1 KiB. `reset` is `true` only when `preset` is empty, and restores global preset inheritance. `operation_id` holds at most 128 bytes|
+|`thread.role_set`|`role`|`model`, `effort`, `reset`, `operation_id`. `role` is `default`, `slow`, `smol`, or `advisor`. `reset` clears the role override when `model` and `effort` are empty. Otherwise `model` or `effort` is non-empty|
 |`hashline.invocation_started`|`call_id`, `turn_id`, `identity`, `fingerprint`, `style`, `contract_version`, `paths`|None. C16 of the [hashline common specification](hashline/hashline-common-v1.md) defines `identity` and `fingerprint`. `fingerprint` is a SHA-256 digest. `style` is `hashline-light` or `hashline-enhanced`. `contract_version` MUST be positive. `paths` holds the parsed requested paths. `paths` MUST contain at least one non-empty path. The paths MUST total at most 64 KiB. The host MUST mask each path before it journals the event. The event MUST NOT contain a credential|
 |`hashline.invocation_settled`|`identity`, `ok`, `output`|`spill`, `meta`. `identity` is the `identity` of the `hashline.invocation_started` event that this event settles. `ok`, `output`, `spill`, and `meta` follow the rules of `tool.completed`. `meta` MUST remain inline and MUST NOT exceed 64 KiB. The event MUST NOT contain a credential|
 
@@ -88,6 +90,7 @@ The state MUST track:
 - the latest `runner.bound` and `compaction`.
 - the current todo list, thread grants, read snapshots, and completed-turn sequence numbers.
 - delivered advisor notes, keyed by advisor, `review_seq`, and note text.
+- thread-scoped preset and role overrides from `thread.preset_set` and `thread.role_set`, resolved on the active path.
 - edit calls judged in the open turn.
 - turn judged.
 - recovery attempts of the open turn, from `turn.recovery`.

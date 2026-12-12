@@ -220,11 +220,15 @@ func menuFitsAndTabReachesEveryEntry(t *testing.T, size image.Point) {
 	}
 	h.click(v, appMenuLabel)
 	h.frame(v)
-	want := make([]string, 0, len(paletteDestinations)+2)
-	for _, d := range paletteDestinations {
-		want = append(want, d.label)
+	want := []string{
+		"Model", settingsEntry, "Log in", "Earlier threads", "New thread",
+		"Compact context", "Fork at a turn", "Branches", "Rewind", "Advisor",
+		"Mail", "Review changes", keysEntry, "Endpoints", "Runner",
+		"MCP servers", "Changes", "Files", "Terminal", diagnosticsEntry,
+		"Failures", "Preset", "Usage", "Callers", "Agents", "Side question",
+		"Undo files", "Report a bug", "Handoff", "Copy output", "Keywords",
+		"Run recipe", "Sandbox", newWindowEntry, closeWindowEntry,
 	}
-	want = append(want, newWindowEntry, closeWindowEntry)
 	for i, label := range want {
 		if i > 0 {
 			h.router.MoveFocus(key.FocusForward)

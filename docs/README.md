@@ -114,6 +114,7 @@ Each decision file states its Invariant, Scope, and Enforcement. It MAY end with
 - [Minimal harness sandbox](dal/decisions/minimal-harness-sandbox.md): accidental-write confinement, not hostile-code isolation.
 - [Automated approval](dal/decisions/automated-approval.md): static refusals and automatic decisions.
 - [Model presets](dal/decisions/model-presets.md): native identifiers, fallback, and selection evidence.
+- [Login and usage surfaces](dal/decisions/login-and-usage-surfaces.md): grouped sign-in roster, four-kind quota honesty, and surface rejections.
 - [Copilot provider](dal/decisions/copilot-provider.md): device login, token exchange, and unverified editor identity.
 - [Model prices](dal/decisions/model-prices.md): price rows, rounding, and the cost that derives from them.
 - [Secret masking](dal/decisions/secret-masking.md): raw-secret exclusion and tool-boundary restoration.

@@ -33,6 +33,7 @@ func CheckAll(root string) []Finding {
 	out = append(out, CheckCommandParity(root)...)
 	out = append(out, CheckStarlarkPluginSurface(root)...)
 	out = append(out, CheckDesignTokenBijection(root)...)
+	out = append(out, CheckRPCSchemaBijection(root)...)
 	sortFindings(out)
 	return out
 }

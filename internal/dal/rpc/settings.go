@@ -48,6 +48,10 @@ func writeSettingValue(o *Writer, value any) {
 		o.Text(typed)
 	case bool:
 		o.Token(jsontext.Bool(typed))
+	case int:
+		o.Token(jsontext.Int(int64(typed)))
+	case int64:
+		o.Token(jsontext.Int(typed))
 	case []string:
 		o.OpenArray()
 		for _, item := range typed {

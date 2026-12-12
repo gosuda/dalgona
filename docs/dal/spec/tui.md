@@ -304,8 +304,8 @@ Tab and Shift+Tab MUST cycle the effort of the highlighted model.
 Enter MUST write `model` with `config/value/write`, and MUST write `model_reasoning_effort` after it when the effort changed.
 A failed write MUST keep the model picker open and MUST show `Could not save` in its hint row.
 
-The dalgona settings panel MUST list seven rows in this order: Approval, Verbosity, Theme, Icons, Status, Edit review, and Notifications.
-The dal settings panel MUST omit Edit review from display, navigation, and saves. It MUST keep the other rows in that order.
+The dalgona settings panel MUST list 17 settings in the order of [the interactive settings](config.md).
+The dal settings panel MUST omit Edit review and Memory from display, navigation, and saves. It MUST keep the remaining 15 settings in order.
 While the Edit review row has focus, the detail area MUST show `Sends each edit's masked diff to the decider model.`.
 While the Icons row has focus, the detail area MUST show a glyph table. Its first row MUST name the columns `Unicode` and `Nerd`. The next rows MUST name Effort, Approval, Sandbox, Folder, Queue, and Context. Each of these rows MUST show the glyphs of its item in the two icon sets. The Context row MUST show the glyphs for 25 percent.
 The detail area MUST show no text on the Approval, Verbosity, Theme, and Notifications rows.
@@ -315,7 +315,7 @@ Up and Down MUST move between rows. Left and Right MUST change the value of a ro
 The detail area of Status MUST list the status items in columns of seven rows. A new column MUST start when a column holds seven items.
 Space MUST toggle a status item on Status, and MUST change the value of any other row.
 Theme, verbosity, and icons MUST take effect at once while the panel is open.
-Enter MUST save the changed rows in one `config/batchWrite` request. In dalgona, the keyPaths MUST be the wire names `approval`, `verbosity`, `theme`, `icons`, `statusHide`, `editReview`, and `notifications`. In dal, they MUST omit `editReview`.
+Enter MUST save changed rows in one `config/batchWrite` request using the wire names from `dalgona/settings/read`. The writable roots editor MUST accept Tab between paths and multiline paste. Spaces and commas within paths MUST remain intact.
 A failed save MUST keep the settings panel open and MUST show `Could not save settings` in the live row. A key press MUST NOT clear that text. It MUST stay until the panel closes or a save succeeds.
 While a save is in flight, Enter MUST send no request.
 A successful save that changes approval MUST show `saved; open threads keep their approval and sandbox`. Any other successful save MUST show `Saved to <file>`.
@@ -1058,3 +1058,14 @@ A question request that the TUI accepts MUST send a desktop notification `<produ
 At expiry the card closes and the notice says `Question timed out`. The row `<header>: Timed out` is written once. Unsent typed text is lost.
 
 The sandbox choice is an ask card with the options Accept and Dangerously accept, and no Other row.
+
+## Presets, usage, agents, and run
+
+- `/login` MUST group rows under `Signed in`, `Providers`, and `Runners`.
+- `/model` MUST select a single model and reasoning effort without duplicating Presets.
+- `/preset` MUST support `global` and `thread` scopes, with `Reset` restoring `Inherited` global values.
+- `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.
+- `/run <target> [prompt]` and `dal run` MUST start built-in recipes (`boost`, `teamwork`, `swarm`) or workspace `.star` files.
+- The agent loop MUST enforce a deterministic 64-call `loop_guard` ring (`loopRingCap = 64`).
+- The bottom subagent dock MUST hold a fixed-slot `Agents · N waiting · M working` capsule. Viewing a child thread MUST show a `Back to <parent>` navigation bar.
+- `/agents` MUST show Wave-grouped agent cards and an opt-in 4-palette D2 `Graph` tab.

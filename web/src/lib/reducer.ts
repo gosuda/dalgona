@@ -753,16 +753,42 @@ function isOpenRequest(
 	);
 }
 
+export interface ActiveRequestSelection {
+	readonly request: ServerRequest | null;
+	readonly shownID: RequestId | null;
+}
+
 export function activeRequest(
 	requests: readonly ServerRequest[],
 	threadId: string | null,
 	childThreadIds: readonly string[],
+	shownID: RequestId | null = null,
 ): ServerRequest | null {
+	if (shownID !== null) {
+		const pinned = requests.find(
+			(entry) =>
+				entry.id === shownID &&
+				isOpenRequest(threadId, childThreadIds, entry.threadId),
+		);
+		if (pinned !== undefined) {
+			return pinned;
+		}
+	}
 	return (
 		requests.find((entry) =>
 			isOpenRequest(threadId, childThreadIds, entry.threadId),
 		) ?? null
 	);
+}
+
+export function selectActiveRequest(
+	requests: readonly ServerRequest[],
+	threadId: string | null,
+	childThreadIds: readonly string[],
+	shownID: RequestId | null,
+): ActiveRequestSelection {
+	const request = activeRequest(requests, threadId, childThreadIds, shownID);
+	return { request, shownID: request?.id ?? null };
 }
 
 export function requestsElsewhere(

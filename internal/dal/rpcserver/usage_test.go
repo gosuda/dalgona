@@ -1,15 +1,20 @@
 package rpcserver
 
 import (
+	"context"
 	json "encoding/json/v2"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
@@ -447,5 +452,435 @@ func assertForkUsageDeduplicated(t *testing.T, c *wireClient, parentID, forkedID
 	}
 	if forkedUsage.ThreadCostUSD != wantTotal {
 		t.Fatalf("forked threadCostUsd = %s, want %s", forkedUsage.ThreadCostUSD, wantTotal)
+	}
+}
+
+type declaredEffortTestProvider struct {
+	base model.Provider
+}
+
+func (p declaredEffortTestProvider) Stream(ctx context.Context, req model.Request) (model.Stream, error) {
+	return p.base.Stream(ctx, req)
+}
+
+func (p declaredEffortTestProvider) Models(context.Context) ([]model.Model, error) {
+	return []model.Model{{ID: "gpt-test", Efforts: []string{"low", "high"}}}, nil
+}
+
+func newPresetTestRig(t *testing.T) (*rig, *wireClient, string) {
+	t.Helper()
+	r := newRig(t, config.ApprovalYolo)
+	if err := os.WriteFile(filepath.Join(r.home, "config.toml"), []byte("[presets.Focus]\ndefault = \"openai/gpt-test\"\nslow = \"openai/gpt-test\"\nsmol = \"openai/gpt-test\"\nadvisor = \"openai/gpt-test\"\neffort = \"low\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.Config.Presets = map[string]config.PresetSpec{
+		"Focus": {
+			Name:    "Focus",
+			Default: "openai/gpt-test",
+			Slow:    "openai/gpt-test",
+			Smol:    "openai/gpt-test",
+			Advisor: "openai/gpt-test",
+			Effort:  "low",
+		},
+	}
+	baseProviders := r.cfg.Providers
+	r.cfg.Providers = func(onRetry agent.RetryFunc) (*model.Registry, error) {
+		reg, err := baseProviders(onRetry)
+		if err != nil {
+			return nil, err
+		}
+		prov, _ := reg.Provider("openai")
+		wrapped := model.NewRegistry()
+		return wrapped, wrapped.Register("openai", declaredEffortTestProvider{base: prov})
+	}
+	reopen(t, r)
+	c := r.connect()
+	threadID := startThread(t, r, c, nil)
+	return r, c, threadID
+}
+
+func TestPresetSetThreadAndGlobalScopeWithReset(t *testing.T) {
+	r, c, threadID := newPresetTestRig(t)
+
+	listed := callPresetListValidated(t, c, map[string]any{"threadId": threadID})
+	assertThreadPresetState(t, listed, config.PresetBalanced, "", true)
+	assertPresetSetInvalidCases(t, c, threadID)
+
+	threadSet := callPresetSetValidated(t, c, map[string]any{"threadId": threadID, "name": "Focus", "scope": rpc.PresetScopeThread})
+	assertThreadPresetState(t, threadSet, "Focus", "Focus", false)
+	if r.host.Config().Preset == "Focus" {
+		t.Fatalf("thread-scoped preset/set mutated global host preset: %q", r.host.Config().Preset)
+	}
+
+	threadReset := callPresetSetValidated(t, c, map[string]any{"threadId": threadID, "scope": rpc.PresetScopeThread, "reset": true})
+	assertThreadPresetState(t, threadReset, config.PresetBalanced, "", true)
+
+	assertGlobalPresetSetAndReset(t, r, c)
+}
+
+func assertThreadPresetState(t *testing.T, got rpc.PresetListResult, wantActive, wantThreadPreset string, wantInherited bool) {
+	t.Helper()
+	if got.Scope != rpc.PresetScopeThread || got.Active != wantActive {
+		t.Fatalf("thread preset state = %+v, want active %q in thread scope", got, wantActive)
+	}
+	if got.ThreadPreset != wantThreadPreset || got.PresetInherited != wantInherited {
+		t.Fatalf("thread preset inheritance = %+v, want threadPreset=%q inherited=%v", got, wantThreadPreset, wantInherited)
+	}
+}
+
+func assertGlobalPresetSetAndReset(t *testing.T, r *rig, c *wireClient) {
+	t.Helper()
+	globalSet := callPresetSetValidated(t, c, map[string]any{"name": "Focus", "scope": rpc.PresetScopeGlobal})
+	if globalSet.Active != "Focus" || r.host.Config().Preset != "Focus" {
+		t.Fatalf("global preset/set = %+v, host=%q", globalSet, r.host.Config().Preset)
+	}
+	globalReset := callPresetSetValidated(t, c, map[string]any{"scope": rpc.PresetScopeGlobal, "reset": true})
+	if globalReset.Active != config.PresetBalanced || r.host.Config().Preset != "" {
+		t.Fatalf("global preset reset = %+v, host=%q", globalReset, r.host.Config().Preset)
+	}
+}
+
+func assertPresetSetInvalidCases(t *testing.T, c *wireClient, threadID string) {
+	t.Helper()
+	bad := []map[string]any{
+		{"scope": rpc.PresetScopeThread, "name": "Focus"},
+		{"scope": "bogus", "name": "Focus"},
+		{"threadId": threadID, "scope": rpc.PresetScopeThread, "name": "Focus", "reset": true},
+		{"threadId": threadID, "scope": rpc.PresetScopeThread, "name": "DoesNotExist"},
+	}
+	for _, params := range bad {
+		res := c.call(rpc.MethodPresetSet, params)
+		if res.Error == nil || res.Error.Code != rpc.CodeInvalidParams {
+			t.Fatalf("invalid preset/set %v = %+v, want invalid params", params, res.Error)
+		}
+	}
+}
+
+func callPresetListValidated(t *testing.T, c *wireClient, params map[string]any) rpc.PresetListResult {
+	t.Helper()
+	res := c.call(rpc.MethodPresetList, params)
+	if res.Error != nil {
+		t.Fatalf("preset/list %v failed: %+v", params, res.Error)
+	}
+	if err := validateDalgona(t, "dalgona.preset.list.result.json", res.Result); err != nil {
+		t.Fatalf("preset/list schema rejected %s: %v", res.Result, err)
+	}
+	var out rpc.PresetListResult
+	mustUnmarshal(t, res.Result, &out)
+	return out
+}
+
+func callPresetSetValidated(t *testing.T, c *wireClient, params map[string]any) rpc.PresetListResult {
+	t.Helper()
+	res := c.call(rpc.MethodPresetSet, params)
+	if res.Error != nil {
+		t.Fatalf("preset/set %v failed: %+v", params, res.Error)
+	}
+	if err := validateDalgona(t, "dalgona.preset.set.result.json", res.Result); err != nil {
+		t.Fatalf("preset/set schema rejected %s: %v", res.Result, err)
+	}
+	var out rpc.PresetListResult
+	mustUnmarshal(t, res.Result, &out)
+	return out
+}
+
+func callRoleSetValidated(t *testing.T, c *wireClient, params map[string]any) rpc.RoleSetResult {
+	t.Helper()
+	res := c.call(rpc.MethodRoleSet, params)
+	if res.Error != nil {
+		t.Fatalf("role/set %v failed: %+v", params, res.Error)
+	}
+	if err := validateDalgona(t, "dalgona.role.set.result.json", res.Result); err != nil {
+		t.Fatalf("role/set schema rejected %s: %v", res.Result, err)
+	}
+	var out rpc.RoleSetResult
+	mustUnmarshal(t, res.Result, &out)
+	return out
+}
+
+func TestRoleSetFourRolesScopedAndNegativeControls(t *testing.T) {
+	r, c, threadID := newPresetTestRig(t)
+	assertRoleSetNegativeControls(t, c, threadID)
+
+	for _, role := range []string{rpc.PresetRoleDefault, rpc.PresetRoleSlow, rpc.PresetRoleSmol, rpc.PresetRoleAdvisor} {
+		setRes := callRoleSetValidated(t, c, map[string]any{
+			"threadId": threadID,
+			"scope":    rpc.PresetScopeThread,
+			"role":     role,
+			"model":    "openai/gpt-test",
+			"effort":   "high",
+		})
+		if setRes.Inherited || setRes.Scope != rpc.PresetScopeThread || setRes.Model != "openai/gpt-test" || setRes.Effort != "high" {
+			t.Fatalf("thread role/set %s = %+v", role, setRes)
+		}
+		resolved, err := r.host.ResolveRoleForThread(t.Context(), threadID, role, "")
+		if err != nil || resolved != "openai/gpt-test" {
+			t.Fatalf("ResolveRoleForThread(%s) = %q, %v; want openai/gpt-test", role, resolved, err)
+		}
+		resetRes := callRoleSetValidated(t, c, map[string]any{
+			"threadId": threadID,
+			"scope":    rpc.PresetScopeThread,
+			"role":     role,
+			"reset":    true,
+		})
+		if !resetRes.Inherited {
+			t.Fatalf("thread role/set reset %s = %+v, want inherited true", role, resetRes)
+		}
+	}
+
+	assertGlobalRoleSetAndReset(t, c)
+}
+
+func assertRoleSetNegativeControls(t *testing.T, c *wireClient, threadID string) {
+	t.Helper()
+	bad := []map[string]any{
+		{"threadId": threadID, "scope": rpc.PresetScopeThread, "role": "wizard", "model": "openai/gpt-test"},
+		{"threadId": threadID, "scope": rpc.PresetScopeThread, "role": rpc.PresetRoleAdvisor, "effort": "turbo"},
+		{"threadId": threadID, "scope": rpc.PresetScopeThread, "role": rpc.PresetRoleDefault, "model": "openai/gpt-test", "effort": "medium"},
+		{"threadId": threadID, "scope": rpc.PresetScopeThread, "role": rpc.PresetRoleAdvisor, "model": "openai/gpt-test", "reset": true},
+		{"threadId": threadID, "scope": rpc.PresetScopeThread, "role": rpc.PresetRoleAdvisor, "effort": "high", "reset": true},
+		{"threadId": threadID, "scope": rpc.PresetScopeThread, "role": rpc.PresetRoleAdvisor},
+		{"threadId": threadID, "scope": rpc.PresetScopeThread, "role": rpc.PresetRoleSlow, "model": "bare-model"},
+		{"scope": rpc.PresetScopeThread, "role": rpc.PresetRoleSlow, "model": "openai/gpt-test"},
+		{"scope": "bogus", "role": rpc.PresetRoleSlow, "model": "openai/gpt-test"},
+	}
+	for _, params := range bad {
+		res := c.call(rpc.MethodRoleSet, params)
+		if res.Error == nil || res.Error.Code != rpc.CodeInvalidParams {
+			t.Fatalf("invalid role/set %v = %+v, want invalid params", params, res.Error)
+		}
+	}
+}
+
+func assertGlobalRoleSetAndReset(t *testing.T, c *wireClient) {
+	t.Helper()
+	setRes := callRoleSetValidated(t, c, map[string]any{
+		"scope": rpc.PresetScopeGlobal,
+		"role":  rpc.PresetRoleAdvisor,
+		"model": "openai/gpt-test",
+	})
+	if setRes.Inherited || setRes.Scope != rpc.PresetScopeGlobal || setRes.Model != "openai/gpt-test" {
+		t.Fatalf("global role/set advisor = %+v", setRes)
+	}
+	listed := callPresetListValidated(t, c, map[string]any{})
+	if listed.Roles[rpc.PresetRoleAdvisor].Model != "openai/gpt-test" || listed.Roles[rpc.PresetRoleAdvisor].Inherited {
+		t.Fatalf("preset/list after global advisor set = %+v", listed.Roles[rpc.PresetRoleAdvisor])
+	}
+	resetRes := callRoleSetValidated(t, c, map[string]any{
+		"scope": rpc.PresetScopeGlobal,
+		"role":  rpc.PresetRoleAdvisor,
+		"reset": true,
+	})
+	if !resetRes.Inherited {
+		t.Fatalf("global role/set advisor reset = %+v, want inherited true", resetRes)
+	}
+}
+
+func TestUsageReadFourKindQuotasAndNegativeControls(t *testing.T) {
+	quotaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/chatgpt":
+			_, _ = w.Write([]byte(`{"plan_type":"Pro","rate_limit":{"primary_window":{"used_percent":42.5,"limit_window_seconds":18000,"reset_at":1797000000},"secondary_window":{"used_percent":12,"limit_window_seconds":604800,"reset_at":1797500000}}}`))
+		case "/openrouter":
+			_, _ = w.Write([]byte(`{"data":{"usage":4,"limit":20,"limit_remaining":16}}`))
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	t.Cleanup(quotaSrv.Close)
+
+	r := newRig(t, config.ApprovalYolo)
+	store := r.host.Auth()
+	seedFourKindQuotaCreds(t, store)
+	quotas := auth.NewQuotaFetcher(auth.QuotaOptions{
+		Store:  store,
+		Client: quotaSrv.Client(),
+		Endpoints: map[string]string{
+			"chatgpt":    quotaSrv.URL + "/chatgpt",
+			"openrouter": quotaSrv.URL + "/openrouter",
+			"deepseek":   quotaSrv.URL + "/deepseek-down",
+		},
+	})
+	c := r.connectWith(ServeOptions{Quotas: quotas})
+
+	res := c.call(rpc.MethodUsageRead, map[string]any{"refresh": true})
+	if res.Error != nil {
+		t.Fatalf("usage/read failed: %+v", res.Error)
+	}
+	if err := validateDalgona(t, "dalgona.usage.read.result.json", res.Result); err != nil {
+		t.Fatalf("usage/read schema rejected %s: %v", res.Result, err)
+	}
+	var usage rpc.UsageReadResult
+	mustUnmarshal(t, res.Result, &usage)
+	assertFourKindSnapshots(t, usage.Quotas)
+
+	c.fails(rpc.MethodUsageRead, map[string]any{"threadId": "missing-thread"}, rpc.CodeInvalidParams, "unknown thread missing-thread")
+}
+
+func seedFourKindQuotaCreds(t *testing.T, store *auth.Store) {
+	t.Helper()
+	if err := store.AddSlot("chatgpt", auth.Credential{Type: "oauth", Access: "cg-tok", Email: "ada@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddSlot("openrouter", auth.Credential{Type: "api_key", Key: "sk-or-test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddSlot("qwen", auth.Credential{Type: "api_key", Key: "sk-qwen-test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.AddSlot("deepseek", auth.Credential{Type: "api_key", Key: "sk-ds-test"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertFourKindSnapshots(t *testing.T, quotas []rpc.ProviderQuotaSnapshot) {
+	t.Helper()
+	byProvider := make(map[string]rpc.ProviderQuotaSnapshot, len(quotas))
+	for _, snap := range quotas {
+		byProvider[snap.Provider] = snap
+	}
+	assertWindowsQuotaSnapshot(t, byProvider["chatgpt"])
+	assertBalanceQuotaSnapshot(t, byProvider["openrouter"])
+	assertEmptyQuotaSnapshot(t, byProvider["qwen"], rpc.QuotaKindLocalOnly, auth.QuotaStatusLocalOnly)
+	assertEmptyQuotaSnapshot(t, byProvider["deepseek"], rpc.QuotaKindUnavailable, auth.QuotaStatusUnavailable)
+}
+
+func assertWindowsQuotaSnapshot(t *testing.T, snap rpc.ProviderQuotaSnapshot) {
+	t.Helper()
+	if snap.Kind != rpc.QuotaKindWindows || snap.Status != auth.QuotaStatusOK {
+		t.Fatalf("chatgpt snapshot = %+v, want windows/ok", snap)
+	}
+	if snap.Plan != "Pro" || len(snap.Windows) != 2 {
+		t.Fatalf("chatgpt snapshot = %+v, want Pro plan and 2 windows", snap)
+	}
+}
+
+func assertBalanceQuotaSnapshot(t *testing.T, snap rpc.ProviderQuotaSnapshot) {
+	t.Helper()
+	if snap.Kind != rpc.QuotaKindBalance || snap.Status != auth.QuotaStatusOK {
+		t.Fatalf("openrouter snapshot = %+v, want balance/ok", snap)
+	}
+	if snap.Balance == nil || snap.Balance.Amount != 16 {
+		t.Fatalf("openrouter balance = %+v, want amount 16", snap.Balance)
+	}
+}
+
+func assertEmptyQuotaSnapshot(t *testing.T, snap rpc.ProviderQuotaSnapshot, wantKind, wantStatus string) {
+	t.Helper()
+	if snap.Kind != wantKind || snap.Status != wantStatus {
+		t.Fatalf("%s snapshot = %+v, want %s/%s", snap.Provider, snap, wantKind, wantStatus)
+	}
+	if len(snap.Windows) != 0 || snap.Balance != nil {
+		t.Fatalf("%s snapshot = %+v, want empty windows and nil balance", snap.Provider, snap)
+	}
+}
+
+func TestGlobalNamedRoleEffortPersistsAndResets(t *testing.T) {
+	r, c, _ := newPresetTestRig(t)
+	setRes := callRoleSetValidated(t, c, map[string]any{
+		"scope":  rpc.PresetScopeGlobal,
+		"role":   rpc.PresetRoleSlow,
+		"model":  "openai/gpt-test",
+		"effort": "high",
+	})
+	assertRoleSetState(t, setRes, "openai/gpt-test", "high", false)
+	resolved, err := r.host.ResolveRoleSpecForThread(t.Context(), "", rpc.PresetRoleSlow, "")
+	if err != nil || resolved.Model != "openai/gpt-test" || resolved.Effort != "high" {
+		t.Fatalf("ResolveRoleSpecForThread(slow) = %+v, %v; want openai/gpt-test high", resolved, err)
+	}
+	effortOnly := callRoleSetValidated(t, c, map[string]any{
+		"scope":  rpc.PresetScopeGlobal,
+		"role":   rpc.PresetRoleSmol,
+		"effort": "low",
+	})
+	assertRoleSetState(t, effortOnly, "", "low", false)
+	assertGlobalRoleEffortListAndReset(t, r, c)
+}
+
+func assertRoleSetState(t *testing.T, got rpc.RoleSetResult, wantModel, wantEffort string, wantInherited bool) {
+	t.Helper()
+	if got.Inherited != wantInherited || got.Effort != wantEffort {
+		t.Fatalf("role/set = %+v, want effort=%q inherited=%v", got, wantEffort, wantInherited)
+	}
+	if wantModel != "" && got.Model != wantModel {
+		t.Fatalf("role/set model = %q, want %q", got.Model, wantModel)
+	}
+}
+
+func assertGlobalRoleEffortListAndReset(t *testing.T, r *rig, c *wireClient) {
+	t.Helper()
+	listed := callPresetListValidated(t, c, map[string]any{})
+	if listed.Roles[rpc.PresetRoleSlow].Effort != "high" || listed.Roles[rpc.PresetRoleSmol].Effort != "low" || listed.Roles[rpc.PresetRoleSmol].Inherited {
+		t.Fatalf("preset/list roles = %+v", listed.Roles)
+	}
+	resetRes := callRoleSetValidated(t, c, map[string]any{
+		"scope": rpc.PresetScopeGlobal,
+		"role":  rpc.PresetRoleSlow,
+		"reset": true,
+	})
+	if !resetRes.Inherited {
+		t.Fatalf("global slow reset = %+v, want inherited true", resetRes)
+	}
+	t.Setenv("DALGONA_HOME", r.host.Config().Home)
+	reloaded, loadErr := config.Load(config.ProductDalgona, r.cwd, config.Flags{})
+	if loadErr != nil || reloaded.Roles.Slow != "" || reloaded.Roles.SlowEffort != "" || reloaded.Roles.SmolEffort != "low" {
+		t.Fatalf("reloaded roles = %+v, err=%v", reloaded.Roles, loadErr)
+	}
+}
+
+func TestConcurrentAuthLogoutSlotByIdentityNeverDeletesNeighbor(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	store := r.host.Auth()
+	credA := auth.Credential{Type: "api_key", Key: "key-rpc-a"}
+	credB := auth.Credential{Type: "api_key", Key: "key-rpc-b"}
+	credC := auth.Credential{Type: "api_key", Key: "key-rpc-c"}
+	for _, cred := range []auth.Credential{credA, credB, credC} {
+		if err := store.AddSlot("openai", cred); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c1 := r.connect()
+	c2 := r.connect()
+	p1 := map[string]any{
+		"target":      map[string]any{"kind": rpc.AuthKindProvider, "id": "openai"},
+		"slotId":      credB.IdentityKey(),
+		"operationId": rpc.NewOperationID(),
+	}
+	p2 := map[string]any{
+		"target":      map[string]any{"kind": rpc.AuthKindProvider, "id": "openai"},
+		"slotId":      credB.IdentityKey(),
+		"operationId": rpc.NewOperationID(),
+	}
+	results := make(chan message, 2)
+	go func() { results <- c1.call(rpc.MethodAuthLogout, p1) }()
+	go func() { results <- c2.call(rpc.MethodAuthLogout, p2) }()
+	assertConcurrentLogoutMessages(t, store, []message{<-results, <-results})
+}
+
+func assertConcurrentLogoutMessages(t *testing.T, store *auth.Store, msgs []message) {
+	t.Helper()
+	okCount, invalidCount := 0, 0
+	for _, m := range msgs {
+		switch {
+		case m.Error == nil:
+			okCount++
+		case m.Error.Code == rpc.CodeInvalidParams:
+			invalidCount++
+		default:
+			t.Fatalf("unexpected auth/logout error: %+v", m.Error)
+		}
+	}
+	if okCount != 1 || invalidCount != 1 {
+		t.Fatalf("concurrent auth/logout ok=%d invalid=%d, want 1 and 1", okCount, invalidCount)
+	}
+	assertRemainingRPCOpenAISlots(t, store)
+}
+
+func assertRemainingRPCOpenAISlots(t *testing.T, store *auth.Store) {
+	t.Helper()
+	remaining, err := store.StoredSlots(t.Context(), "openai")
+	if err != nil || len(remaining) != 2 || remaining[0].Key != "key-rpc-a" || remaining[1].Key != "key-rpc-c" {
+		t.Fatalf("remaining openai slots = %+v, err=%v; want [key-rpc-a, key-rpc-c]", remaining, err)
 	}
 }

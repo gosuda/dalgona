@@ -2,11 +2,13 @@ package orchestrate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ import (
 
 const (
 	externalPrompt             = "dalgona run "
+	externalRecipePrompt       = "run "
 	externalCommandPrompt      = "dalgona command "
 	externalSessionStartPrompt = "dalgona session_start "
 )
@@ -38,6 +41,7 @@ func NewExtension(cfg Config) agent.ExtensionFactory {
 		return extension{
 			thread:  t,
 			mode:    cfg.Core.Mode,
+			modeFn:  cfg.Core.ModeFn,
 			eval:    cfg.Core.Eval,
 			plugins: plugins,
 			fx:      corescripthost.NewEffects(t, cfg.Core),
@@ -116,9 +120,17 @@ func RunThreadWorkflow(ctx context.Context, t *agent.Thread, cfg Config, w Workf
 type extension struct {
 	thread  *agent.Thread
 	mode    config.ToolMode
+	modeFn  func() config.ToolMode
 	eval    config.EvalConfig
 	plugins *Plugins
 	fx      corescript.Effects
+}
+
+func (e extension) toolMode() config.ToolMode {
+	if e.modeFn != nil {
+		return e.modeFn()
+	}
+	return e.mode
 }
 
 func (e extension) Tools(builtin []tool.Tool) []tool.Tool {
@@ -130,14 +142,14 @@ func (e extension) Tools(builtin []tool.Tool) []tool.Tool {
 	for i, item := range tools {
 		specs[i] = item.Spec()
 	}
-	return append(tools, corescript.NewEval(e.fx, corescript.EvalOptions{Mode: e.mode, Tools: specs, Config: e.eval}))
+	return append(tools, corescript.NewEval(e.fx, corescript.EvalOptions{Mode: e.toolMode(), Tools: specs, Config: e.eval}))
 }
 
 func (e extension) Visible(specs []tool.Spec) []tool.Spec {
-	return corescript.ModelTools(e.mode, specs)
+	return corescript.ModelTools(e.toolMode(), specs)
 }
 
-func (e extension) Direct(name string) error { return corescript.CheckDirect(e.mode, name) }
+func (e extension) Direct(name string) error { return corescript.CheckDirect(e.toolMode(), name) }
 
 func (e extension) ToolCall(ctx context.Context, call tool.Call) (agent.HookVerdict, error) {
 	if e.plugins == nil {
@@ -206,7 +218,7 @@ func (e extension) prompted(item event.Seqd, turnID string) (bool, bool) {
 		return false, false
 	}
 	text, err := e.thread.LoadText(value.Text, value.TextBlob)
-	return err == nil && strings.HasPrefix(text, externalPrompt), true
+	return err == nil && (strings.HasPrefix(text, externalPrompt) || strings.HasPrefix(text, externalRecipePrompt)), true
 }
 
 func (e extension) ResumeExternalTurn(ctx context.Context) error {
@@ -214,10 +226,13 @@ func (e extension) ResumeExternalTurn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if isRecipeExternalTurn(e.thread, records) {
+		return e.resumeRecipeExternalTurn(ctx, records, state)
+	}
 	if _, ok := state.Scripts[e.thread.ID()]; !ok {
-		for _, item := range records {
-			if done, ok := item.Event.(event.ScriptCompleted); ok && done.RunID == e.thread.ID() {
-				return nil
+		for _, item := range slices.Backward(records) {
+			if done, match := item.Event.(event.ScriptCompleted); match && done.RunID == e.thread.ID() {
+				return scriptCompletedError(done)
 			}
 		}
 		return agent.ErrExternalTurnInterrupted
@@ -227,6 +242,60 @@ func (e extension) ResumeExternalTurn(ctx context.Context) error {
 	}
 	_, err = RunWorkflow(ctx, e.fx, Workflow{ID: e.thread.ID()})
 	return err
+}
+
+func isRecipeExternalTurn(thread *agent.Thread, records []event.Seqd) bool {
+	for _, item := range slices.Backward(records) {
+		if _, ok := item.Event.(event.TurnStarted); ok {
+			return false
+		}
+		value, ok := item.Event.(event.UserMessage)
+		if !ok || value.Kind != string(agent.InputPrompt) || !value.Verbatim {
+			continue
+		}
+		text, err := thread.LoadText(value.Text, value.TextBlob)
+		return err == nil && strings.HasPrefix(text, externalRecipePrompt)
+	}
+	return false
+}
+
+func (e extension) resumeRecipeExternalTurn(ctx context.Context, records []event.Seqd, state event.State) error {
+	runID, done, hasDone := latestTurnRecipeScript(records, state)
+	if hasDone {
+		return scriptCompletedError(done)
+	}
+	if runID != "" {
+		if nestedErr := e.thread.RecoverNested(ctx, runID+"/"); nestedErr != nil {
+			return nestedErr
+		}
+	}
+	return agent.ErrExternalTurnInterrupted
+}
+
+func scriptCompletedError(done event.ScriptCompleted) error {
+	if done.OK {
+		return nil
+	}
+	return errors.New(cmp.Or(done.Error, "orchestrate: recorded script failed"))
+}
+
+func latestTurnRecipeScript(records []event.Seqd, state event.State) (string, event.ScriptCompleted, bool) {
+	for _, item := range slices.Backward(records) {
+		switch value := item.Event.(type) {
+		case event.TurnStarted:
+			return "", event.ScriptCompleted{}, false
+		case event.ScriptCompleted:
+			if _, open := state.Scripts[value.RunID]; !open {
+				return "", value, true
+			}
+		case event.ScriptStarted:
+			if _, open := state.Scripts[value.RunID]; open {
+				return value.RunID, event.ScriptCompleted{}, false
+			}
+			return "", event.ScriptCompleted{}, false
+		}
+	}
+	return "", event.ScriptCompleted{}, false
 }
 
 func encodeSessionStartPayload(threadID string) (jsontext.Value, error) {

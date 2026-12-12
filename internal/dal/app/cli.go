@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -18,6 +17,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
@@ -270,9 +270,11 @@ func sandboxName(mode string) string {
 }
 
 type loginRequest struct {
-	provider string
-	apiKey   string
-	device   bool
+	provider  string
+	apiKey    string
+	hasAPIKey bool
+	device    bool
+	add       bool
 }
 
 func (env CLIEnv) login(ctx context.Context, args []string) error {
@@ -296,27 +298,55 @@ func (env CLIEnv) parseLogin(args []string) (loginRequest, error) {
 	}
 	fs := flag.NewFlagSet(string(env.Product)+" login", flag.ContinueOnError)
 	fs.SetOutput(env.Stderr)
-	fs.StringVar(&request.apiKey, "api-key", "", "store `key` for an API-key provider without a prompt")
+	fs.Func("api-key", "store `key` for an API-key provider (use - to read from stdin or prompt)", func(v string) error {
+		request.apiKey = v
+		request.hasAPIKey = true
+		return nil
+	})
 	fs.BoolVar(&request.device, "device-auth", false, "sign in to chatgpt with a device code on a host without a browser")
+	fs.BoolVar(&request.add, "add", false, "add a credential slot instead of replacing existing slots")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return request, err
 		}
 		return request, errUsage
 	}
-	if fs.NArg() > 0 || ((request.apiKey != "" || request.device) && request.provider == "") {
-		fmt.Fprintf(env.Stderr, "usage: %s login [provider] [--api-key key] [--device-auth]\n", env.Product)
-		return request, errUsage
+	return env.finalizeLoginParse(request, fs)
+}
+
+func (env CLIEnv) finalizeLoginParse(request loginRequest, fs *flag.FlagSet) (loginRequest, error) {
+	if request.provider == "" && fs.NArg() == 1 {
+		request.provider = fs.Arg(0)
+	} else if fs.NArg() > 0 {
+		return env.loginUsage(request)
+	}
+	if (request.hasAPIKey || request.device || request.add) && request.provider == "" {
+		return env.loginUsage(request)
 	}
 	return request, nil
 }
 
+func (env CLIEnv) loginUsage(request loginRequest) (loginRequest, error) {
+	fmt.Fprintf(env.Stderr, "usage: %s login [provider] [--api-key key] [--device-auth] [--add]\n", env.Product)
+	return request, errUsage
+}
+
 func (r loginRequest) check() error {
-	if r.apiKey != "" && !slices.Contains(slices.Concat(auth.APIKeyProviders(), auth.RunnerServices()), r.provider) {
-		return fmt.Errorf("login %s: --api-key works only for %s", r.provider, strings.Join(slices.Concat(auth.APIKeyProviders(), auth.RunnerServices()), ", "))
+	if r.hasAPIKey {
+		if r.apiKey == "" {
+			return fmt.Errorf("login %s: --api-key must not be empty", r.provider)
+		}
+		if !slices.Contains(slices.Concat(auth.APIKeyProviders(), auth.RunnerServices()), r.provider) {
+			return fmt.Errorf("login %s: --api-key works only for %s", r.provider, strings.Join(slices.Concat(auth.APIKeyProviders(), auth.RunnerServices()), ", "))
+		}
 	}
-	if r.device && r.provider != "chatgpt" {
-		return fmt.Errorf("login %s: --device-auth works only for chatgpt", r.provider)
+	if r.device {
+		if r.provider != "chatgpt" {
+			return fmt.Errorf("login %s: --device-auth works only for chatgpt", r.provider)
+		}
+		if r.hasAPIKey {
+			return fmt.Errorf("login %s: --api-key and --device-auth exclude each other", r.provider)
+		}
 	}
 	return nil
 }
@@ -337,13 +367,18 @@ func (env CLIEnv) localLogin(ctx context.Context, request loginRequest) error {
 	if err = env.signIn(ctx, store, request); err != nil {
 		return err
 	}
+	env.warnEnvShadowing(store, canonicalLoginProvider(request.provider))
 	_, err = fmt.Fprintf(env.Stdout, "logged in to %s\n", request.provider)
 	return err
 }
 
 func (env CLIEnv) signIn(ctx context.Context, store *auth.Store, request loginRequest) error {
-	if request.apiKey != "" {
-		return store.SetAPIKey(request.provider, request.apiKey)
+	if request.hasAPIKey {
+		key, err := env.resolveAPIKey(request)
+		if err != nil {
+			return err
+		}
+		return saveStoreAPIKey(store, request.provider, key, request.add)
 	}
 	if request.reachesNetwork() {
 		if _, err := loadConfig(Options{Product: env.Product}); err != nil {
@@ -351,13 +386,45 @@ func (env CLIEnv) signIn(ctx context.Context, store *auth.Store, request loginRe
 		}
 	}
 	if request.device {
-		return LoginDevice(ctx, store, request.provider, env)
+		return loginDeviceWithMode(ctx, store, request.provider, env, request.add)
 	}
-	return Login(ctx, store, request.provider, env)
+	return loginWithMode(ctx, store, request.provider, env, request.add)
 }
 
 func (r loginRequest) reachesNetwork() bool {
-	return r.device || slices.Contains(auth.OAuthProviders(), r.provider)
+	return r.device || r.provider == "claudesub" || slices.Contains(auth.OAuthProviders(), r.provider)
+}
+
+func canonicalLoginProvider(provider string) string {
+	if provider == "claudesub" {
+		return "anthropic"
+	}
+	return provider
+}
+
+func (env CLIEnv) warnEnvShadowing(store *auth.Store, provider string) {
+	active := shadowingEnvVars(provider)
+	if len(active) == 0 && (store == nil || len(store.EnvCredentials(provider, "")) == 0) {
+		return
+	}
+	label := "environment variable"
+	if len(active) > 0 {
+		label = strings.Join(active, ", ")
+	}
+	out := cmp.Or(env.Stderr, env.Stdout)
+	if out != nil {
+		_, _ = fmt.Fprintf(out, "warning: %s is set in the environment and shadows the saved %s credential slot\n", label, provider)
+	}
+}
+
+func shadowingEnvVars(provider string) []string {
+	var active []string
+	for _, name := range auth.ProviderEnvNames(provider) {
+		if strings.TrimSpace(os.Getenv(name)) != "" {
+			active = append(active, name)
+		}
+	}
+	return active
 }
 
 func (env CLIEnv) listProviders(signedIn map[string]bool) {
@@ -378,6 +445,9 @@ type remoteLoginPlan struct {
 }
 
 func (env CLIEnv) remoteLogin(ctx context.Context, request loginRequest) error {
+	if request.add {
+		return fmt.Errorf("login %s: --add is not supported with --remote", request.provider)
+	}
 	plan, err := env.planRemoteLogin(request)
 	if err != nil {
 		return err
@@ -401,17 +471,31 @@ func (env CLIEnv) planRemoteLogin(request loginRequest) (remoteLoginPlan, error)
 	switch {
 	case request.provider == "":
 		return remoteLoginPlan{}, nil
+	case request.hasAPIKey:
+		key, err := env.readAPIKey(request)
+		return remoteLoginPlan{provider: request.provider, flow: rpc.AuthFlowAPIKey, apiKey: key}, err
+	case isRemoteDeviceCodeProvider(request.provider):
+		return remoteLoginPlan{provider: request.provider, flow: rpc.AuthFlowDeviceCode, mode: rpc.AuthCallbackDevice}, nil
+	case request.provider == "cursor":
+		return remoteLoginPlan{provider: request.provider, flow: rpc.AuthFlowCursorDeepLink}, nil
 	case slices.Contains(slices.Concat(auth.APIKeyProviders(), auth.RunnerServices()), request.provider):
 		key, err := env.readAPIKey(request)
 		return remoteLoginPlan{provider: request.provider, flow: rpc.AuthFlowAPIKey, apiKey: key}, err
-	case request.provider == "chatgpt":
-		return remoteLoginPlan{provider: request.provider, flow: rpc.AuthFlowDeviceCode, mode: rpc.AuthCallbackDevice}, nil
-	case slices.Contains(auth.OAuthProviders(), request.provider):
+	case request.provider == "claudesub" || slices.Contains(auth.OAuthProviders(), request.provider):
 		return remoteLoginPlan{}, fmt.Errorf(
 			"login %s cannot run inside remote %s; run `%s login %s` here, then `%s cloud up %s --copy-auth`",
 			request.provider, env.Remote, env.Product, request.provider, env.Product, env.Remote)
 	}
 	return remoteLoginPlan{}, fmt.Errorf("unknown provider %q; known providers: %s", request.provider, strings.Join(auth.Providers(), ", "))
+}
+
+func isRemoteDeviceCodeProvider(provider string) bool {
+	switch provider {
+	case "chatgpt", "muse-code", "xai", "kimi", "copilot":
+		return true
+	default:
+		return false
+	}
 }
 
 func (env CLIEnv) runRemoteLogin(ctx context.Context, session *cliSession, plan remoteLoginPlan) error {
@@ -448,14 +532,28 @@ func submitRemoteAPIKey(ctx context.Context, session *cliSession, transactionID,
 	return nil
 }
 
-func (env CLIEnv) readAPIKey(request loginRequest) (string, error) {
-	if request.apiKey != "" {
+func (env CLIEnv) resolveAPIKey(request loginRequest) (string, error) {
+	if request.apiKey != "-" {
 		return request.apiKey, nil
 	}
-	fmt.Fprintf(env.Stdout, "Paste the %s API key: ", request.provider)
-	key, err := bufio.NewReader(env.Stdin).ReadString('\n')
-	if key = strings.TrimSpace(key); key == "" {
-		return "", errors.Join(fmt.Errorf("login %s: no API key was entered", request.provider), ignoreEOF(err))
+	prompt := ""
+	if isTerminal(env.Stdin) {
+		prompt = fmt.Sprintf("Paste the %s API key: ", request.provider)
+	}
+	key, err := readSecretInput(env, prompt)
+	if err != nil {
+		return "", fmt.Errorf("login %s: %w", request.provider, err)
+	}
+	return key, nil
+}
+
+func (env CLIEnv) readAPIKey(request loginRequest) (string, error) {
+	if request.hasAPIKey {
+		return env.resolveAPIKey(request)
+	}
+	key, err := readSecretInput(env, fmt.Sprintf("Paste the %s API key: ", request.provider))
+	if err != nil {
+		return "", fmt.Errorf("login %s: %w", request.provider, err)
 	}
 	return key, nil
 }
@@ -497,19 +595,129 @@ func (env CLIEnv) showRemoteAccount(ctx context.Context, session *cliSession) er
 	return err
 }
 
+type logoutRequest struct {
+	provider string
+	slot     int
+	hasSlot  bool
+}
+
+func (env CLIEnv) parseLogout(args []string) (logoutRequest, error) {
+	var req logoutRequest
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		req.provider, args = args[0], args[1:]
+	}
+	fs := flag.NewFlagSet(string(env.Product)+" logout", flag.ContinueOnError)
+	fs.SetOutput(env.Stderr)
+	fs.IntVar(&req.slot, "slot", -1, "remove only the 0-based credential `slot`")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return req, err
+		}
+		return req, errUsage
+	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "slot" {
+			req.hasSlot = true
+		}
+	})
+	return env.finalizeLogoutParse(req, fs)
+}
+
+func (env CLIEnv) finalizeLogoutParse(req logoutRequest, fs *flag.FlagSet) (logoutRequest, error) {
+	if req.provider == "" && fs.NArg() == 1 {
+		req.provider = fs.Arg(0)
+	} else if fs.NArg() > 0 || req.provider == "" {
+		fmt.Fprintf(env.Stderr, "usage: %s logout <provider> [--slot n]\n", env.Product)
+		return req, errUsage
+	}
+	if req.hasSlot && req.slot < 0 {
+		fmt.Fprintf(env.Stderr, "usage: %s logout <provider> [--slot n]\n", env.Product)
+		return req, errUsage
+	}
+	return req, nil
+}
+
 func (env CLIEnv) logout(ctx context.Context, args []string) error {
-	if len(args) != 1 {
-		fmt.Fprintf(env.Stderr, "usage: %s logout <provider>\n", env.Product)
-		return errUsage
+	req, err := env.parseLogout(args)
+	if err != nil {
+		return err
 	}
 	if env.Remote != "" {
-		return env.remoteLogout(ctx, args[0])
+		if req.hasSlot {
+			return fmt.Errorf("logout %s: --slot is not supported with --remote", req.provider)
+		}
+		return env.remoteLogout(ctx, req.provider)
 	}
 	store, err := auth.Load(env.Home)
 	if err != nil {
 		return err
 	}
-	return store.Logout(args[0])
+	target := canonicalLoginProvider(req.provider)
+	removedSubs := snapshotRemovedClaudeSubSlots(ctx, store, target, req.hasSlot, req.slot)
+	if req.hasSlot {
+		err = store.RemoveSlot(target, req.slot)
+	} else {
+		err = store.Logout(target)
+	}
+	if err != nil {
+		return err
+	}
+	cleanupRemovedClaudeSubSlots(ctx, store, target, claudesubConfigDir(config.Config{Home: env.Home}, store), removedSubs)
+	return nil
+}
+
+func snapshotRemovedClaudeSubSlots(ctx context.Context, store *auth.Store, provider string, hasSlot bool, slot int) []auth.Credential {
+	if store == nil || provider != "anthropic" {
+		return nil
+	}
+	slots, err := store.StoredSlots(ctx, provider)
+	if err != nil {
+		return nil
+	}
+	if hasSlot {
+		return selectClaudeSubSlot(slots, slot)
+	}
+	return filterClaudeSubSlots(slots)
+}
+
+func selectClaudeSubSlot(slots []auth.Credential, slot int) []auth.Credential {
+	if slot >= 0 && slot < len(slots) && isClaudeSubCredential(slots[slot]) {
+		return []auth.Credential{slots[slot]}
+	}
+	return nil
+}
+
+func filterClaudeSubSlots(slots []auth.Credential) []auth.Credential {
+	var out []auth.Credential
+	for _, cred := range slots {
+		if isClaudeSubCredential(cred) {
+			out = append(out, cred)
+		}
+	}
+	return out
+}
+
+func cleanupRemovedClaudeSubSlots(ctx context.Context, store *auth.Store, provider, baseDir string, removed []auth.Credential) {
+	if len(removed) == 0 || baseDir == "" {
+		return
+	}
+	for _, cred := range removed {
+		claudesub.RemoveSlotConfigDir(ctx, "", baseDir, cred.IdentityKey(), nil)
+	}
+	if !hasClaudeSubSlot(ctx, store, provider) {
+		_ = claudesub.Logout(ctx, "", baseDir, nil)
+	}
+}
+
+func hasClaudeSubSlot(ctx context.Context, store *auth.Store, provider string) bool {
+	if store == nil || provider != "anthropic" {
+		return false
+	}
+	slots, err := store.StoredSlots(ctx, provider)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(slots, isClaudeSubCredential)
 }
 
 func (env CLIEnv) remoteLogout(ctx context.Context, provider string) error {

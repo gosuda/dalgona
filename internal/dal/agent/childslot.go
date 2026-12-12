@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 )
 
@@ -18,11 +19,19 @@ func (s *childSlots) releaseWhenIdle(group *slotGroup, child *Thread) {
 
 func (s *childSlots) join() { s.watchers.Wait() }
 
+type slotWaiter struct {
+	child   string
+	granted chan struct{}
+}
+
 type slotGroup struct {
-	admit   chan struct{}
-	free    chan struct{}
 	stateMu sync.Mutex
 	refs    map[string]int
+	waiters []*slotWaiter
+}
+
+func newSlotGroup() *slotGroup {
+	return &slotGroup{refs: make(map[string]int)}
 }
 
 func (h *Host) slotGroup(root string) *slotGroup {
@@ -30,7 +39,7 @@ func (h *Host) slotGroup(root string) *slotGroup {
 	defer h.slots.stateMu.Unlock()
 	group, ok := h.slots.groups[root]
 	if !ok {
-		group = &slotGroup{admit: make(chan struct{}, 1), free: make(chan struct{}, maxChildren), refs: make(map[string]int)}
+		group = newSlotGroup()
 		h.slots.groups[root] = group
 	}
 	return group
@@ -39,39 +48,51 @@ func (h *Host) slotGroup(root string) *slotGroup {
 func (t *Thread) slots() *slotGroup { return t.host.slotGroup(t.id) }
 
 func (g *slotGroup) take(ctx context.Context, child string) error {
-	if g.share(child) {
-		return nil
-	}
-	if err := waitSlotToken(ctx, g.admit); err != nil {
+	waiter, err := g.enqueueOrTake(ctx, child)
+	if err != nil || waiter == nil {
 		return err
-	}
-	defer func() { <-g.admit }()
-	if g.share(child) {
-		return nil
-	}
-	if err := waitSlotToken(ctx, g.free); err != nil {
-		return err
-	}
-	g.stateMu.Lock()
-	g.refs[child] = 1
-	g.stateMu.Unlock()
-	return nil
-}
-
-func waitSlotToken(ctx context.Context, ch chan struct{}) error {
-	if err := ctx.Err(); err != nil {
-		return context.Cause(ctx)
 	}
 	select {
-	case ch <- struct{}{}:
+	case <-waiter.granted:
+		if ctx.Err() != nil {
+			g.give(child)
+			return context.Cause(ctx)
+		}
+		return nil
 	case <-ctx.Done():
+		return g.cancelWaiter(ctx, waiter)
+	}
+}
+
+func (g *slotGroup) enqueueOrTake(ctx context.Context, child string) (*slotWaiter, error) {
+	g.stateMu.Lock()
+	defer g.stateMu.Unlock()
+	if refs := g.refs[child]; refs > 0 {
+		g.refs[child] = refs + 1
+		return nil, nil
+	}
+	if ctx.Err() != nil {
+		return nil, context.Cause(ctx)
+	}
+	if len(g.refs) < maxChildren && len(g.waiters) == 0 {
+		g.refs[child] = 1
+		return nil, nil
+	}
+	waiter := &slotWaiter{child: child, granted: make(chan struct{})}
+	g.waiters = append(g.waiters, waiter)
+	return waiter, nil
+}
+
+func (g *slotGroup) cancelWaiter(ctx context.Context, waiter *slotWaiter) error {
+	g.stateMu.Lock()
+	defer g.stateMu.Unlock()
+	if idx := slices.Index(g.waiters, waiter); idx >= 0 {
+		g.waiters = slices.Delete(g.waiters, idx, idx+1)
+		g.dispatchLocked()
 		return context.Cause(ctx)
 	}
-	if err := ctx.Err(); err != nil {
-		<-ch
-		return context.Cause(ctx)
-	}
-	return nil
+	g.giveLocked(waiter.child)
+	return context.Cause(ctx)
 }
 
 func (g *slotGroup) share(child string) bool {
@@ -87,12 +108,28 @@ func (g *slotGroup) share(child string) bool {
 func (g *slotGroup) give(child string) {
 	g.stateMu.Lock()
 	defer g.stateMu.Unlock()
+	g.giveLocked(child)
+}
+
+func (g *slotGroup) giveLocked(child string) {
 	switch refs := g.refs[child]; {
 	case refs > 1:
 		g.refs[child] = refs - 1
 	case refs == 1:
 		delete(g.refs, child)
-		<-g.free
+		g.dispatchLocked()
+	}
+}
+
+func (g *slotGroup) dispatchLocked() {
+	for len(g.waiters) > 0 {
+		next := g.waiters[0]
+		if g.refs[next.child] == 0 && len(g.refs) >= maxChildren {
+			return
+		}
+		g.waiters = slices.Delete(g.waiters, 0, 1)
+		g.refs[next.child]++
+		close(next.granted)
 	}
 }
 
