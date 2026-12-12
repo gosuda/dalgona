@@ -25,6 +25,14 @@ func (t *Thread) GrantedSandboxRoots() ([]string, error) {
 	return slices.Clone(v.state.SandboxRoots), nil
 }
 
+func (t *Thread) RequestedSandbox() (config.SandboxMode, error) {
+	settings, err := t.Settings()
+	if err != nil {
+		return "", err
+	}
+	return requestedSandboxMode(settings, false), nil
+}
+
 func (t *Thread) EffectiveSandbox() (config.SandboxMode, error) {
 	settings, err := t.Settings()
 	if err != nil {
@@ -87,8 +95,12 @@ func (t *Thread) compilePolicyFor(settings Settings, state event.State, unsandbo
 	if err := checkNetworkEnforcement(local, requested, network, caps); err != nil {
 		return runner.CompiledPolicy{}, err
 	}
+	grantedRoots, err := t.host.unmaskSandboxRoots(state.SandboxRoots)
+	if err != nil {
+		return runner.CompiledPolicy{}, err
+	}
 	effective := effectiveRunnerMode(requested, state.SandboxChoice.Choice, caps)
-	roots := mergedExtraRoots(cfg.Sandbox.WritableRoots, state.SandboxRoots, extra)
+	roots := mergedExtraRoots(cfg.Sandbox.WritableRoots, grantedRoots, extra)
 	return compileWithCapabilities(compileArgs{
 		requested: requested,
 		effective: effective,
@@ -213,6 +225,21 @@ func effectiveRunnerMode(requested config.SandboxMode, choice string, caps runne
 		return runner.SandboxOff
 	}
 	return execSandboxMode(requested)
+}
+
+func (h *Host) unmaskSandboxRoots(roots []string) ([]string, error) {
+	if len(roots) == 0 {
+		return nil, nil
+	}
+	out := make([]string, len(roots))
+	for i, root := range roots {
+		restored, err := h.unmaskStrict(root)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = restored
+	}
+	return out, nil
 }
 
 func mergedExtraRoots(configured, granted, extra []string) []string {

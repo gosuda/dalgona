@@ -210,11 +210,15 @@ func (w *worker) offerSandboxRootGrant(ctx context.Context, callID string, diag 
 	case OptionIDSandboxGrantOnce:
 		return dir, true
 	case OptionIDSandboxGrantThread:
+		maskedRoot, err := w.t.host.mask(dir)
+		if err != nil {
+			return "", false
+		}
 		reason, err := w.t.host.mask(diag.Hint)
 		if err != nil {
 			return "", false
 		}
-		grant := event.SandboxRootGranted{RequestID: requestID, Root: dir, Reason: reason}
+		grant := event.SandboxRootGranted{RequestID: requestID, Root: maskedRoot, Reason: reason}
 		if _, err := w.t.appendEvents(context.WithoutCancel(ctx), grant); err != nil {
 			return "", false
 		}

@@ -289,8 +289,8 @@ func (s *server) activeThreadSandbox() config.SandboxMode {
 	}
 	s.mu.Unlock()
 	if thread != nil {
-		if effective, err := thread.EffectiveSandbox(); err == nil {
-			return effective
+		if requested, err := thread.RequestedSandbox(); err == nil {
+			return requested
 		}
 	}
 	return s.host.Config().Sandbox.Mode

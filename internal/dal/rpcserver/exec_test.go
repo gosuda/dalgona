@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/internal/dal/rpc"
-
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/runner"
 )
 
 func drainNotes(c *wireClient) []message {
@@ -215,6 +215,55 @@ func TestCommandExecRejectsHardenedInputs(t *testing.T) {
 	for _, tc := range terminateCases {
 		t.Run("terminate/"+tc.name, func(t *testing.T) {
 			assertExecFails(t, c, "command/exec/terminate", tc.params, tc.want)
+		})
+	}
+}
+
+func TestCommandExecPreservesRequestedModeWhenSandboxUnavailable(t *testing.T) {
+	cases := []struct {
+		name     string
+		approval config.Approval
+		sandbox  config.SandboxConfig
+		wantErr  string
+	}{
+		{
+			name:     "on_unavailable fail rejects watched workspace-write thread",
+			approval: config.ApprovalAuto,
+			sandbox:  config.SandboxConfig{Mode: config.SandboxWorkspaceWrite, OnUnavailable: config.SandboxUnavailableFail},
+			wantErr:  "sandbox is unavailable",
+		},
+		{
+			name:     "network deny rejects watched workspace-write thread",
+			approval: config.ApprovalAuto,
+			sandbox:  config.SandboxConfig{Mode: config.SandboxWorkspaceWrite, Network: config.SandboxNetworkDeny, OnUnavailable: config.SandboxUnavailableAdaptive},
+			wantErr:  "network deny unsupported",
+		},
+		{
+			name:     "yolo thread remains explicitly unsandboxed",
+			approval: config.ApprovalYolo,
+			sandbox:  config.SandboxConfig{Mode: config.SandboxWorkspaceWrite, OnUnavailable: config.SandboxUnavailableFail},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, tc.approval)
+			r.cfg.Config.Sandbox = tc.sandbox
+			r.cfg.SandboxCapabilities = func() runner.Capabilities {
+				return runner.Capabilities{Backend: "landlock", Available: false, UnavailableCause: "no landlock", OuterSandbox: true}
+			}
+			r.openHost()
+			c := r.connect()
+			var started rpc.ThreadStartResponse
+			c.ok("thread/start", map[string]any{}, &started)
+			m := c.call("command/exec", map[string]any{
+				"command": []string{os.Args[0]},
+				"env":     map[string]any{"RPC_TEST_PRINT": "hello"},
+			})
+			if tc.wantErr != "" {
+				expect(t, m.Error != nil && strings.Contains(m.Error.Message, tc.wantErr), "command/exec error", m.Error)
+				return
+			}
+			expect(t, m.Error == nil, "yolo command/exec error", m.Error)
 		})
 	}
 }

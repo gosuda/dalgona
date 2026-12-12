@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
@@ -69,7 +70,7 @@ func withCapabilities(caps runner.Capabilities) func(*harness) {
 	}
 }
 
-func newOutsideRootFixture(t *testing.T, name, filename string) (string, *denialScriptRunner, *harness) {
+func newOutsideRootFixture(t *testing.T, name, filename string, opts ...func(*harness)) (string, *denialScriptRunner, *harness) {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -88,18 +89,23 @@ func newOutsideRootFixture(t *testing.T, name, filename string) (string, *denial
 		blockedDir: outside,
 		denialText: "touch: cannot touch '" + filepath.Join(outside, filename) + "': Permission denied\n",
 	}
-	h := newHarness(t, withApproval(config.ApprovalAuto), func(h *harness) {
-		h.cfg.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxWorkspaceWrite}
-		h.cfg.SandboxCapabilities = func() runner.Capabilities {
-			return runner.Capabilities{Backend: "landlock", Available: true}
-		}
-		h.cfg.Decider = &countingDecider{}
-		h.cfg.Runner = func(ctx context.Context, id, runnerName string) (runner.Runner, error) {
-			inner, runErr := h.runner(ctx, id, runnerName)
-			scripted.Runner = inner
-			return scripted, runErr
-		}
-	})
+	harnessOpts := []func(*harness){
+		withApproval(config.ApprovalAuto),
+		func(h *harness) {
+			h.cfg.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxWorkspaceWrite}
+			h.cfg.SandboxCapabilities = func() runner.Capabilities {
+				return runner.Capabilities{Backend: "landlock", Available: true}
+			}
+			h.cfg.Decider = &countingDecider{}
+			h.cfg.Runner = func(ctx context.Context, id, runnerName string) (runner.Runner, error) {
+				inner, runErr := h.runner(ctx, id, runnerName)
+				scripted.Runner = inner
+				return scripted, runErr
+			}
+		},
+	}
+	harnessOpts = append(harnessOpts, opts...)
+	h := newHarness(t, harnessOpts...)
 	return outside, scripted, h
 }
 
@@ -573,4 +579,48 @@ func TestParentPropagatesSandboxChoiceAndGrantedRootsToChild(t *testing.T) {
 		t.Fatalf("child re-asked sandbox_choice despite parent choice: %+v", asked)
 	}
 	requireInheritedChildSandbox(t, h, onlyChildID(t, parent), grantedRoot)
+}
+
+func TestSandboxRootGrantMasksPersistedRootAndUnmasksExecution(t *testing.T) {
+	sampleKey := strings.Join([]string{"sk", "ant", "api03", "testrootgrantvalue123456"}, "-")
+	store, err := auth.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if setErr := store.SetAPIKey("anthropic", sampleKey); setErr != nil {
+		t.Fatal(setErr)
+	}
+	outside, _, h := newOutsideRootFixture(t, "dir-"+sampleKey, "out.txt", func(h *harness) {
+		h.cfg.Auth = store
+	})
+	h.model.push(calls(call{id: "c-secret-grant", name: "exec", args: `{"command":"touch out"}`}), text("done"))
+	thread := h.start()
+	updates := thread.Subscribe()
+	h.submit(thread, "write secret dir")
+	prompt := nextQuestionUpdate(t, updates, false)
+	if ansErr := thread.AnswerQuestion(prompt.RequestID, asktool.Reply{Outcome: asktool.OutcomeAnswered, Answers: [][]string{{OptionIDSandboxGrantThread}}}); ansErr != nil {
+		t.Fatal(ansErr)
+	}
+	h.waitIdle(thread)
+	requireMaskedGrantAndRestoredPolicy(t, h, thread, sampleKey, outside)
+}
+
+func requireMaskedGrantAndRestoredPolicy(t *testing.T, h *harness, thread *Thread, sampleKey, outside string) {
+	t.Helper()
+	for _, ev := range h.events(thread.ID()) {
+		if grant, ok := ev.Event.(event.SandboxRootGranted); ok && strings.Contains(grant.Root, sampleKey) {
+			t.Fatalf("journaled SandboxRootGranted leaked raw secret: %q", grant.Root)
+		}
+	}
+	roots, err := thread.GrantedSandboxRoots()
+	if err != nil || len(roots) != 1 || strings.Contains(roots[0], sampleKey) {
+		t.Fatalf("GrantedSandboxRoots = %q, err=%v; want masked root", roots, err)
+	}
+	compiled, err := thread.CompiledSandbox()
+	if err != nil {
+		t.Fatalf("CompiledSandbox: %v", err)
+	}
+	if !slices.Contains(compiled.WritableRoots, outside) {
+		t.Fatalf("CompiledSandbox WritableRoots = %q, want restored %q", compiled.WritableRoots, outside)
+	}
 }
