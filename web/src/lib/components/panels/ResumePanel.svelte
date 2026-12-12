@@ -231,4 +231,10 @@ async function choose(threadId: string): Promise<void> {
 	p:empty {
 		position: absolute;
 	}
+
+	@media (pointer: coarse) {
+		.thread-choice {
+			min-height: var(--control-height-coarse);
+		}
+	}
 </style>

@@ -880,4 +880,10 @@ function jumpToLatest(): void {
 			margin-inline: auto;
 		}
 	}
+
+	@media (pointer: coarse) {
+		.search-field {
+			min-height: var(--control-height-coarse);
+		}
+	}
 </style>
