@@ -80,6 +80,7 @@ func (t *Tool) Close() error {
 func (t *Tool) startBackground(ctx context.Context, run runner.Runner, spec runner.ProcessSpec, command string, lease time.Duration) (tool.Result, error) {
 	table := t.ensureJobs()
 	lease = clampLease(lease)
+	spec.Lease = lease
 	job := &bgJob{
 		id:       spec.ID,
 		command:  command,
@@ -133,25 +134,46 @@ func (t *Tool) pollBackground(ctx context.Context, args arguments) (tool.Result,
 	if !ok {
 		return tool.Result{}, fmt.Errorf("exec: unknown background job %q", args.jobID)
 	}
-	run, id, offset := beginPoll(job, args.lease)
-	out, err := runner.ReadProcessPage(ctx, run, id, offset, runner.MaxProcessPageBytes)
-	if err != nil {
-		return tool.Result{}, fmt.Errorf("exec: poll %s: %w", id, err)
+	target := beginPoll(job, args.lease)
+	if target.renew {
+		_ = runner.RenewProcessLease(ctx, target.run, target.id, target.lease)
 	}
-	result, shouldRemove := finishPoll(job, offset, out)
+	out, err := runner.ReadProcessPage(ctx, target.run, target.id, target.offset, runner.MaxProcessPageBytes)
+	if err != nil {
+		return tool.Result{}, fmt.Errorf("exec: poll %s: %w", target.id, err)
+	}
+	result, shouldRemove := finishPoll(job, target.offset, out)
 	if shouldRemove {
-		table.remove(id)
+		table.remove(target.id)
 	}
 	return result, nil
 }
 
-func beginPoll(job *bgJob, lease time.Duration) (runner.Runner, string, int64) {
+type pollTarget struct {
+	run    runner.Runner
+	id     string
+	offset int64
+	lease  time.Duration
+	renew  bool
+}
+
+func beginPoll(job *bgJob, lease time.Duration) pollTarget {
 	job.mu.Lock()
 	defer job.mu.Unlock()
 	if lease > 0 {
 		job.lease = clampLease(lease)
 	}
-	return job.run, job.id, job.offset
+	renew := !job.done && !job.expired && !job.stopped && job.lease > 0
+	if renew {
+		resetJobTimer(job)
+	}
+	return pollTarget{
+		run:    job.run,
+		id:     job.id,
+		offset: job.offset,
+		lease:  job.lease,
+		renew:  renew,
+	}
 }
 
 func finishPoll(job *bgJob, readOffset int64, out runner.Output) (tool.Result, bool) {
@@ -173,7 +195,13 @@ func applyPollTransition(job *bgJob, exit *runner.Exit, more bool) {
 		}
 		return
 	}
-	if !job.expired && !job.stopped && job.timer != nil {
+	if !job.expired && !job.stopped {
+		resetJobTimer(job)
+	}
+}
+
+func resetJobTimer(job *bgJob) {
+	if job.timer != nil {
 		job.deadline = time.Now().Add(job.lease)
 		job.timer.Reset(job.lease)
 	}

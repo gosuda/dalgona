@@ -325,16 +325,16 @@ func (t *tracker) addUsage(e event.AssistantMessage) bool {
 	}
 	t.usage.Last = last
 	t.usage.Total = t.usage.Total.Add(last)
-	t.priceMessage(e.Usage)
+	t.priceMessage(e.Model, e.Usage)
 	t.stampCost()
 	return true
 }
 
-func (t *tracker) priceMessage(usage event.Usage) {
+func (t *tracker) priceMessage(servedModel string, usage event.Usage) {
 	var price model.Price
 	var ok bool
 	if t.price != nil {
-		price, ok = t.price(cmp.Or(t.modelID, t.created.Model))
+		price, ok = t.price(cmp.Or(servedModel, t.modelID, t.created.Model))
 	}
 	if !ok {
 		t.cost.unpriced = true

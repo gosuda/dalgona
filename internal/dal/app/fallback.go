@@ -33,6 +33,7 @@ type fallbackContext struct {
 	sessionID string
 	role      string
 	onNotice  func(string)
+	onServed  func(provider, modelID string)
 }
 
 func WithFallbackContext(ctx context.Context, sessionID, role string) context.Context {
@@ -40,14 +41,17 @@ func WithFallbackContext(ctx context.Context, sessionID, role string) context.Co
 }
 
 func fallbackContextOf(ctx context.Context) fallbackContext {
+	af := agent.FallbackContextOf(ctx)
 	if v, ok := ctx.Value(fallbackContextKey{}).(fallbackContext); ok {
-		if af := agent.FallbackContextOf(ctx); af.OnNotice != nil && v.onNotice == nil {
+		if af.OnNotice != nil && v.onNotice == nil {
 			v.onNotice = af.OnNotice
+		}
+		if af.OnServed != nil && v.onServed == nil {
+			v.onServed = af.OnServed
 		}
 		return v
 	}
-	af := agent.FallbackContextOf(ctx)
-	return fallbackContext{sessionID: af.SessionID, role: af.Role, onNotice: af.OnNotice}
+	return fallbackContext{sessionID: af.SessionID, role: af.Role, onNotice: af.OnNotice, onServed: af.OnServed}
 }
 
 type fallbackProvider struct {
@@ -89,6 +93,7 @@ type fallbackStream struct {
 	plan     fallback.Plan
 	req      model.Request
 	onNotice func(string)
+	onServed func(provider, modelID string)
 	out      *model.EventStream
 }
 
@@ -137,12 +142,13 @@ func (p *fallbackProvider) Stream(ctx context.Context, req model.Request) (model
 		return p.Provider.Stream(ctx, req)
 	}
 	router := p.creds.ensureRouter(cfg)
+	fctx := fallbackContextOf(ctx)
 	onNotice := p.onNotice
-	if ctxNotice := fallbackContextOf(ctx).onNotice; ctxNotice != nil {
-		onNotice = ctxNotice
+	if fctx.onNotice != nil {
+		onNotice = fctx.onNotice
 	}
 	out := model.NewEventStream(ctx, 32)
-	go p.executeStream(ctx, fallbackStream{router: router, plan: plan, req: req, onNotice: onNotice, out: out})
+	go p.executeStream(ctx, fallbackStream{router: router, plan: plan, req: req, onNotice: onNotice, onServed: fctx.onServed, out: out})
 	return out, nil
 }
 
@@ -154,12 +160,15 @@ func (p *fallbackProvider) executeStream(ctx context.Context, job fallbackStream
 		}
 		job.out.Emit(ev)
 	}
-	_, err := job.router.Execute(ctx, job.plan, job.req, fallback.Callbacks{
+	outcome, err := job.router.Execute(ctx, job.plan, job.req, fallback.Callbacks{
 		Open:               p.openLeaseStream,
 		Emit:               emit,
 		OnNotice:           job.onNotice,
 		SkipTransientRetry: true,
 	})
+	if err == nil && job.onServed != nil && outcome.ServingProvider != "" && outcome.ServingModel != "" {
+		job.onServed(outcome.ServingProvider, outcome.ServingModel)
+	}
 	if err != nil && !emittedError {
 		job.out.Emit(streamErrorOf(err))
 	}

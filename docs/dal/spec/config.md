@@ -277,4 +277,4 @@ enabled = false
 servers = { gopls = { command = "gopls", args = ["serve"], languages = ["go"] } }
 ```
 
-Command flags MUST accept `--preset`, `--gate`, and `--worktree`. The `export` subcommand MUST accept `--format markdown` (default) or `--format json` and one thread id.
+Command flags MUST accept `--preset`, `--gate`, and `--worktree`. The `export` subcommand MUST accept `--format markdown` (default) or `--format json` and one thread id. Local journal `export` MUST project the active path with the same replay semantics as `thread/read`, including tool calls, command outputs, file changes, and output spills.

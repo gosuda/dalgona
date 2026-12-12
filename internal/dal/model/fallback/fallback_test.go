@@ -455,3 +455,50 @@ func TestRouterExhaustionPreservesStructuredOverflowModelError(t *testing.T) {
 		t.Fatalf("Classify = %v, want Overflow", verdict)
 	}
 }
+
+func TestRouterClearsEffortWhenFallbackCapabilitiesUnknown(t *testing.T) {
+	store := seedFallbackStore(t)
+	router := fallback.NewRouter(pool.New(pool.Options{Store: store}))
+	var seenUnknown, seenClamped string
+	planUnknown := fallback.Plan{
+		Primary:       fallback.Candidate{Provider: "anthropic", Model: "claude-opus-5-5", Wire: "anthropic-messages", Efforts: []string{"low", "medium", "high"}},
+		FallbackChain: []fallback.Candidate{{Provider: "openai", Model: "plain-chat", Wire: "chat-completions"}},
+	}
+	_, err := router.Execute(t.Context(), planUnknown, model.Request{Model: "claude-opus-5-5", Reasoning: "high"}, fallback.Callbacks{
+		Open: func(ctx context.Context, target fallback.Candidate, _ pool.Lease, req model.Request) (model.Stream, error) {
+			if target.Provider == "anthropic" {
+				return scriptedStream(ctx, model.Error{Status: http.StatusTooManyRequests, Err: errors.New("429")}), nil
+			}
+			seenUnknown = req.Reasoning
+			return scriptedStream(ctx, model.TextDelta{Text: "ok"}, model.Done{StopReason: "stop"}), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("unknown-capability fallback Execute: %v", err)
+	}
+	if seenUnknown != "" {
+		t.Fatalf("unknown-capability fallback reasoning = %q, want empty", seenUnknown)
+	}
+
+	store2 := seedFallbackStore(t)
+	router2 := fallback.NewRouter(pool.New(pool.Options{Store: store2}))
+	planClamped := fallback.Plan{
+		Primary:       fallback.Candidate{Provider: "anthropic", Model: "claude-opus-5-5", Wire: "anthropic-messages", Efforts: []string{"low", "medium", "high"}},
+		FallbackChain: []fallback.Candidate{{Provider: "openai", Model: "gpt-mini", Wire: "openai-responses", Efforts: []string{"low"}}},
+	}
+	_, err = router2.Execute(t.Context(), planClamped, model.Request{Model: "claude-opus-5-5", Reasoning: "high"}, fallback.Callbacks{
+		Open: func(ctx context.Context, target fallback.Candidate, _ pool.Lease, req model.Request) (model.Stream, error) {
+			if target.Provider == "anthropic" {
+				return scriptedStream(ctx, model.Error{Status: http.StatusTooManyRequests, Err: errors.New("429")}), nil
+			}
+			seenClamped = req.Reasoning
+			return scriptedStream(ctx, model.TextDelta{Text: "ok"}, model.Done{StopReason: "stop"}), nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("known-capability fallback Execute: %v", err)
+	}
+	if seenClamped != "low" {
+		t.Fatalf("known-capability fallback reasoning = %q, want low", seenClamped)
+	}
+}

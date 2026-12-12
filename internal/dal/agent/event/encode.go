@@ -308,6 +308,7 @@ func assistantMessageMembers(e AssistantMessage) []member {
 		field("tool_calls", arrayValue(e.ToolCalls, toolCallValue)), field("usage", usageValue(e.Usage)),
 		field("stop_reason", stringValue(e.StopReason)),
 	}
+	fields = optionalString(fields, "model", e.Model)
 	fields = optionalBlobField(fields, "text_blob", e.TextBlob)
 	fields = optionalBlobField(fields, "reasoning_blob", e.ReasoningBlob)
 	if e.ContextSeq != 0 {

@@ -457,3 +457,50 @@ func TestUserMessageImageMetadataBounds(t *testing.T) {
 		})
 	}
 }
+
+func TestAssistantMessageModelRoundTripAndLegacyDecode(t *testing.T) {
+	t.Parallel()
+	assertAssistantModelRoundTrip(t)
+	assertAssistantModelOmitted(t)
+}
+
+func assertAssistantModelRoundTrip(t *testing.T) {
+	t.Helper()
+	withModel := event.AssistantMessage{
+		ItemID: "item-1", TurnID: "turn-1", Model: "fallback/m2", Text: "ok", StopReason: "stop",
+		Usage: event.Usage{Input: 1000, Output: 10},
+	}
+	raw, err := event.Encode(withModel)
+	if err != nil {
+		t.Fatalf("encode with model: %v", err)
+	}
+	if !strings.Contains(string(raw), `"model":"fallback/m2"`) {
+		t.Fatalf("encoded = %s, want model member", raw)
+	}
+	decoded, err := event.Decode(raw)
+	if err != nil {
+		t.Fatalf("decode with model: %v", err)
+	}
+	if msg, ok := decoded.(event.AssistantMessage); !ok || msg.Model != "fallback/m2" {
+		t.Fatalf("decoded = %#v, want Model=fallback/m2", decoded)
+	}
+}
+
+func assertAssistantModelOmitted(t *testing.T) {
+	t.Helper()
+	withoutModel := event.AssistantMessage{ItemID: "item-2", TurnID: "turn-1", Text: "ok", StopReason: "stop"}
+	legacyRaw, err := event.Encode(withoutModel)
+	if err != nil {
+		t.Fatalf("encode without model: %v", err)
+	}
+	if strings.Contains(string(legacyRaw), `"model"`) {
+		t.Fatalf("encoded without model should omit model member: %s", legacyRaw)
+	}
+	legacyDecoded, err := event.Decode(legacyRaw)
+	if err != nil {
+		t.Fatalf("decode legacy: %v", err)
+	}
+	if msg, ok := legacyDecoded.(event.AssistantMessage); !ok || msg.Model != "" {
+		t.Fatalf("legacy decoded = %#v, want empty Model", legacyDecoded)
+	}
+}

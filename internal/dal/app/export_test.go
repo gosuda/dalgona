@@ -94,6 +94,150 @@ func checkExportInvalidFormat(t *testing.T, home string) {
 	}
 }
 
+func TestCLIExportFromJournalIncludesToolCallsChangesAndSpills(t *testing.T) {
+	home := seedRichExportJournal(t)
+	checkRichExportJSON(t, home)
+	checkRichExportMarkdown(t, home)
+}
+
+func seedRichExportJournal(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	store, err := journal.Open(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preBytes, postBytes := []byte("old line\n"), []byte("new line\n")
+	preSHA, err := store.PutBlob(preBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postSHA, err := store.PutBlob(postBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitZero := 0
+	appendJournalEvent(t, store, "th-rich", event.SessionCreated{
+		ID: "th-rich", Cwd: "/work", Model: "openai/gpt-6.1-sol", Approval: "auto", Sandbox: "workspace-write", Runner: "local",
+	})
+	appendJournalEvent(t, store, "th-rich", event.ThreadNamed{Name: "Rich export"})
+	appendJournalEvent(t, store, "th-rich", event.TurnStarted{TurnID: "u-1"})
+	appendJournalEvent(t, store, "th-rich", event.UserMessage{ItemID: "i-1", TurnID: "u-1", Kind: "prompt", Text: "run check and edit"})
+	appendJournalEvent(t, store, "th-rich", event.ToolStarted{
+		CallID: "c-exec", TurnID: "u-1", Tool: "exec", Class: "exec",
+		Args: jsontext.Value(`{"command":"go test ./..."}`), Command: "go test ./...", Cwd: "/work",
+	})
+	appendJournalEvent(t, store, "th-rich", event.ToolCompleted{
+		CallID: "c-exec", OK: true, Output: "PASS all tests", ExitCode: &exitZero, Recovered: "none",
+		Spill: &event.Spill{Path: "/tmp/spill-exec.log", Bytes: 90000, SHA256: strings.Repeat("a", 64)},
+	})
+	appendJournalEvent(t, store, "th-rich", event.ToolStarted{
+		CallID: "c-edit", TurnID: "u-1", Tool: "patch", Class: "edit",
+		Args: jsontext.Value(`{"path":"main.go"}`),
+		Files: []event.FileChange{{
+			Path:     "main.go",
+			PreSHA:   preSHA,
+			PostSHA:  postSHA,
+			PreBlob:  &event.BlobRef{Blob: preSHA, Bytes: int64(len(preBytes))},
+			PostBlob: &event.BlobRef{Blob: postSHA, Bytes: int64(len(postBytes))},
+		}},
+	})
+	appendJournalEvent(t, store, "th-rich", event.ToolCompleted{
+		CallID: "c-edit", OK: true, Output: "patched main.go", Recovered: "none",
+	})
+	appendJournalEvent(t, store, "th-rich", event.ToolStarted{
+		CallID: "c-mcp", TurnID: "u-1", Tool: "docs__lookup", Class: "remote",
+		Args: jsontext.Value(`{"q":"export"}`),
+	})
+	appendJournalEvent(t, store, "th-rich", event.ToolCompleted{
+		CallID: "c-mcp", OK: true, Output: "found 2 entries", Recovered: "none",
+	})
+	appendJournalEvent(t, store, "th-rich", event.AssistantMessage{
+		ItemID: "i-2", TurnID: "u-1", Text: "all done", StopReason: "stop",
+	})
+	appendJournalEvent(t, store, "th-rich", event.TurnCompleted{TurnID: "u-1", Status: "completed"})
+	if closeErr := store.Close(); closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	return home
+}
+
+func checkRichExportJSON(t *testing.T, home string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	env := CLIEnv{Product: config.ProductDal, Home: home, Stdout: &stdout, Stderr: &stderr}
+	if code := RunCLI(t.Context(), env, []string{"export", "--format", "json", "th-rich"}); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("rich export json exit %d stderr %q", code, stderr.String())
+	}
+	var decoded rpc.Thread
+	if err := json.Unmarshal(stdout.Bytes(), &decoded); err != nil {
+		t.Fatalf("rich export json decode: %v\n%s", err, stdout.String())
+	}
+	if len(decoded.Turns) != 1 || len(decoded.Turns[0].Items) != 5 {
+		t.Fatalf("rich export json turns = %+v, want 1 turn with 5 items", decoded.Turns)
+	}
+	assertRichCommandItem(t, decoded.Turns[0].Items[1])
+	assertRichFileChangeItem(t, decoded.Turns[0].Items[2])
+	assertRichMCPItem(t, decoded.Turns[0].Items[3])
+}
+
+func assertRichCommandItem(t *testing.T, item rpc.Item) {
+	t.Helper()
+	if item.Type != rpc.KindCommand || item.Command != "go test ./..." || item.Output != "PASS all tests" {
+		t.Fatalf("command item = %+v", item)
+	}
+	if item.ExitCode == nil || *item.ExitCode != 0 {
+		t.Fatalf("command exit = %v", item.ExitCode)
+	}
+	if item.Spill == nil || item.Spill.Path != "/tmp/spill-exec.log" || item.Spill.Bytes != 90000 {
+		t.Fatalf("command spill = %+v", item.Spill)
+	}
+}
+
+func assertRichFileChangeItem(t *testing.T, item rpc.Item) {
+	t.Helper()
+	if item.Type != rpc.KindFileChange || len(item.Changes) != 1 {
+		t.Fatalf("file change item = %+v", item)
+	}
+	ch := item.Changes[0]
+	if ch.Path != "main.go" || ch.Additions != 1 || ch.Deletions != 1 || !strings.Contains(ch.Diff, "+new line") {
+		t.Fatalf("file change = %+v", ch)
+	}
+}
+
+func assertRichMCPItem(t *testing.T, item rpc.Item) {
+	t.Helper()
+	if item.Type != rpc.KindMCP || item.Server != "docs" || item.Tool != "lookup" || item.Output != "found 2 entries" {
+		t.Fatalf("mcp item = %+v", item)
+	}
+}
+
+func checkRichExportMarkdown(t *testing.T, home string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	env := CLIEnv{Product: config.ProductDal, Home: home, Stdout: &stdout, Stderr: &stderr}
+	if code := RunCLI(t.Context(), env, []string{"export", "th-rich"}); code != 0 || stderr.Len() != 0 {
+		t.Fatalf("rich export markdown exit %d stderr %q", code, stderr.String())
+	}
+	md := stdout.String()
+	for _, want := range []string{
+		"### Command: `go test ./...`",
+		"PASS all tests",
+		"exit 0",
+		"/tmp/spill-exec.log",
+		"### File Changes",
+		"main.go (update +1 -1)",
+		"+new line",
+		"### Tool: `docs/lookup`",
+		"found 2 entries",
+		"all done",
+	} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("rich markdown export missing %q:\n%s", want, md)
+		}
+	}
+}
+
 func TestCLIExportFromRPC(t *testing.T) {
 	threadJSON, err := rpc.Marshal(rpc.ThreadReadResponse{
 		Thread: rpc.Thread{
