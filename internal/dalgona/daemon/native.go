@@ -75,7 +75,7 @@ func (n *Native) Close() error {
 	return n.lsp.close()
 }
 
-func (n *Native) RecordTopology(threadID string, snap orchestrate.TopologySnapshot) {
+func (n *Native) RecordTopology(threadID string, snap agent.TopologySnapshot) {
 	n.topology.record(threadID, snap)
 }
 
@@ -83,7 +83,7 @@ func (n *Native) ClearTopology(threadID string) {
 	n.topology.clear(threadID)
 }
 
-func (n *Native) TopologySnapshot(threadID string) (orchestrate.TopologySnapshot, bool) {
+func (n *Native) TopologySnapshot(threadID string) (agent.TopologySnapshot, bool) {
 	return n.topology.lookup(threadID)
 }
 

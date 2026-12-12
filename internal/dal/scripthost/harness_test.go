@@ -71,6 +71,7 @@ type fakeModel struct {
 	queue  []reply
 	routes map[string][]reply
 	seen   map[string]int
+	bodies [][]byte
 	server *httptest.Server
 }
 
@@ -103,8 +104,17 @@ func (f *fakeModel) next(body []byte) reply {
 	return head
 }
 
+func (f *fakeModel) request(index int) []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.bodies[index]
+}
+
 func (f *fakeModel) respond(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	f.mu.Lock()
+	f.bodies = append(f.bodies, body)
+	f.mu.Unlock()
 	next := f.next(body)
 	if next.gate != nil {
 		select {

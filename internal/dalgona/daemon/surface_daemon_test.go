@@ -24,7 +24,6 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 	"github.com/gosuda/dalgona/internal/dalgona/battery"
-	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 type fakeLSPState struct {
@@ -342,13 +341,13 @@ func TestDaemonTopologyMergesOrchestrateSnapshot(t *testing.T) {
 	rig := newDaemonSurfaceRig(t, "", nil)
 	peer := rig.connect()
 	threadID := mustStartDaemonThread(t, peer, rig.cwd)
-	rig.native.RecordTopology(threadID, orchestrate.TopologySnapshot{
+	rig.native.RecordTopology(threadID, agent.TopologySnapshot{
 		Recipe: "swarm",
-		Nodes: []orchestrate.TopologyNode{
+		Nodes: []agent.TopologyNode{
 			{ID: "lane-a", Label: "lane-a", Role: "worker", State: "running", Needs: []string{threadID}},
 			{ID: "lane-b", Label: "lane-b", Role: "verifier", State: "done", Needs: []string{"lane-a"}},
 		},
-		Edges: []orchestrate.TopologyEdge{
+		Edges: []agent.TopologyEdge{
 			{From: threadID, To: "lane-a", Kind: "needs"},
 			{From: "lane-a", To: "lane-b", Kind: "needs"},
 		},

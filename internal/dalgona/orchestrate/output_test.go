@@ -3,6 +3,8 @@ package orchestrate
 import (
 	"encoding/json/jsontext"
 	"testing"
+
+	"github.com/gosuda/dalgona/internal/dal/scripthost"
 )
 
 func TestOutputMatches(t *testing.T) {
@@ -73,7 +75,7 @@ func TestOutputMatches(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := OutputMatches(jsontext.Value(tc.schema), tc.output); got != tc.want {
+			if got := scripthost.OutputMatches(jsontext.Value(tc.schema), tc.output); got != tc.want {
 				t.Fatalf("OutputMatches(%s, %q) = %v, want %v", tc.schema, tc.output, got, tc.want)
 			}
 		})

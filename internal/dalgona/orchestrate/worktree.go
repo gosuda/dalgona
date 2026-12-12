@@ -14,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	corescripthost "github.com/gosuda/dalgona/internal/dal/scripthost"
 )
 
 var (
@@ -121,7 +123,7 @@ func removeWorktree(repoDir, wtDir string) {
 	_, _ = gitRun(ctx, repoDir, nil, "worktree", "prune")
 }
 
-func captureWorktreePatch(ctx context.Context, wtDir, baseCommit string, node Node) ([]byte, error) {
+func captureWorktreePatch(ctx context.Context, wtDir, baseCommit string, node corescripthost.Node) ([]byte, error) {
 	if err := checkNodeClaimSymlinks(wtDir, node); err != nil {
 		return nil, err
 	}
@@ -175,13 +177,13 @@ func parseNameStatusZ(raw []byte) []string {
 	return slices.Compact(paths)
 }
 
-func verifyTouchedClaims(wtDir string, node Node, touched []string) error {
+func verifyTouchedClaims(wtDir string, node corescripthost.Node, touched []string) error {
 	root, err := filepath.EvalSymlinks(wtDir)
 	if err != nil {
 		return fmt.Errorf("orchestrate: resolve worktree: %w", err)
 	}
 	for _, relPath := range touched {
-		if !ClaimedByWrites(node.Writes, relPath) {
+		if !corescripthost.ClaimedByWrites(node.Writes, relPath) {
 			return fmt.Errorf("graph: node %q wrote outside its claims at %q", node.ID, relPath)
 		}
 		if !staysInsideRoot(root, relPath) {
@@ -191,7 +193,7 @@ func verifyTouchedClaims(wtDir string, node Node, touched []string) error {
 	return nil
 }
 
-func checkNodeClaimSymlinks(workspace string, node Node) error {
+func checkNodeClaimSymlinks(workspace string, node corescripthost.Node) error {
 	root := ""
 	for _, claim := range node.Writes {
 		if claim == "." || strings.ContainsAny(claim, "*?[") {

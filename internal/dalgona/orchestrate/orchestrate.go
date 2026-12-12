@@ -3,7 +3,6 @@ package orchestrate
 import (
 	"cmp"
 	"context"
-	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"maps"
@@ -26,51 +25,9 @@ const (
 	depOutputLimit   = 16384
 )
 
-type (
-	Graph        = corescripthost.Graph
-	Node         = corescripthost.Node
-	SliceSpec    = corescripthost.SliceSpec
-	CompileInput = corescripthost.CompileInput
-	CompiledPlan = corescripthost.CompiledPlan
-	LeasePolicy  = corescripthost.LeasePolicy
-	LeaseTable   = corescripthost.LeaseTable
-
-	TopologyNode     = agent.TopologyNode
-	TopologyEdge     = agent.TopologyEdge
-	TopologySnapshot = agent.TopologySnapshot
-)
-
-var (
-	ErrLeaseHeld  = corescripthost.ErrLeaseHeld
-	ErrStagnation = corescripthost.ErrStagnation
-)
-
-func BuiltinRecipes() []string { return corescripthost.BuiltinRecipes() }
-
-func RecipeSource(name string) ([]byte, error) { return corescripthost.RecipeSource(name) }
-
-func Parse(raw jsontext.Value) (Graph, error) { return corescripthost.Parse(raw) }
-
-func Validate(value Graph) error { return corescripthost.Validate(value) }
-
-func Compile(input CompileInput) (CompiledPlan, error) { return corescripthost.Compile(input) }
-
-func NewLeaseTable(policy LeasePolicy) *LeaseTable { return corescripthost.NewLeaseTable(policy) }
-
-func ClaimedByWrites(writes []string, relPath string) bool {
-	return corescripthost.ClaimedByWrites(writes, relPath)
-}
-
-func ClaimMatches(claim, relPath string) bool { return corescripthost.ClaimMatches(claim, relPath) }
-
-func OutputMatches(schema jsontext.Value, output string) bool {
-	return corescripthost.OutputMatches(schema, output)
-}
-
-func RenderTopologyD2(snap TopologySnapshot) string { return agent.RenderTopologyD2(snap) }
-
 type WorkerInput struct {
-	Node      Node
+	RunID     string
+	Node      corescripthost.Node
 	Prompt    string
 	Workspace string
 	DependsOn map[string]string
@@ -86,31 +43,33 @@ type WorkerOutput struct {
 type WorkerFunc func(ctx context.Context, in WorkerInput) (WorkerOutput, error)
 
 type RunSpec struct {
+	RunID           string
 	RepoDir         string
 	WorktreeRoot    string
 	SharedWorkspace bool
 	Worker          WorkerFunc
-	BeforeNode      func(ctx context.Context, node Node) error
-	AfterNode       func(ctx context.Context, node Node, out WorkerOutput, err error) error
+	BeforeNode      func(ctx context.Context, node corescripthost.Node) error
+	AfterNode       func(ctx context.Context, node corescripthost.Node, out WorkerOutput, err error) error
 	Postbox         *Postbox
-	Leases          *LeaseTable
+	Leases          *corescripthost.LeaseTable
 	MaxParallel     int
-	OnSnapshot      func(TopologySnapshot)
+	OnSnapshot      func(agent.TopologySnapshot)
 }
 
 type RunResult struct {
 	Recipe   string
 	Outputs  map[string]string
 	Final    string
-	Snapshot TopologySnapshot
+	Snapshot agent.TopologySnapshot
 }
 
 type runState struct {
 	mu       sync.Mutex
-	plan     CompiledPlan
+	runID    string
+	plan     corescripthost.CompiledPlan
 	spec     RunSpec
-	leases   *LeaseTable
-	snap     TopologySnapshot
+	leases   *corescripthost.LeaseTable
+	snap     agent.TopologySnapshot
 	nodeIdx  map[string]int
 	outputs  map[string]string
 	done     map[string]bool
@@ -118,15 +77,15 @@ type runState struct {
 }
 
 type waveOutcome struct {
-	node    Node
+	node    corescripthost.Node
 	output  WorkerOutput
 	patch   []byte
 	elapsed time.Duration
 	err     error
 }
 
-func Run(ctx context.Context, plan CompiledPlan, spec RunSpec) (RunResult, error) {
-	if err := Validate(plan.Graph); err != nil {
+func Run(ctx context.Context, plan corescripthost.CompiledPlan, spec RunSpec) (RunResult, error) {
+	if err := corescripthost.Validate(plan.Graph); err != nil {
 		return RunResult{}, err
 	}
 	if spec.Worker == nil {
@@ -142,7 +101,7 @@ func Run(ctx context.Context, plan CompiledPlan, spec RunSpec) (RunResult, error
 	return st.result(), nil
 }
 
-func graphHasWrites(g Graph) bool {
+func graphHasWrites(g corescripthost.Graph) bool {
 	for _, n := range g.Nodes {
 		if len(n.Writes) > 0 {
 			return true
@@ -151,7 +110,7 @@ func graphHasWrites(g Graph) bool {
 	return false
 }
 
-func newRunState(plan CompiledPlan, spec RunSpec) *runState {
+func newRunState(plan corescripthost.CompiledPlan, spec RunSpec) *runState {
 	snap := plan.TopologySnapshot()
 	idx := make(map[string]int, len(snap.Nodes))
 	for i, n := range snap.Nodes {
@@ -159,9 +118,11 @@ func newRunState(plan CompiledPlan, spec RunSpec) *runState {
 	}
 	leases := spec.Leases
 	if leases == nil {
-		leases = NewLeaseTable(plan.Lease)
+		leases = corescripthost.NewLeaseTable(plan.Lease)
 	}
+	runID := cmp.Or(spec.RunID, fmt.Sprintf("run-%s-%d", cmp.Or(plan.Recipe, "graph"), time.Now().UnixNano()))
 	return &runState{
+		runID:   runID,
 		plan:    plan,
 		spec:    spec,
 		leases:  leases,
@@ -183,7 +144,7 @@ func (st *runState) result() RunResult {
 	}
 }
 
-func (st *runState) snapshotLocked() TopologySnapshot {
+func (st *runState) snapshotLocked() agent.TopologySnapshot {
 	snap := st.snap.Clone()
 	snap.ActiveCount, snap.DoneCount, snap.FailedCount = agent.CountTopologyNodes(snap.Nodes)
 	snap.D2Source = agent.RenderTopologyD2(snap)
@@ -216,8 +177,8 @@ func (st *runState) executeWaves(ctx context.Context) error {
 	return nil
 }
 
-func (st *runState) nextReadyWave() []Node {
-	var wave []Node
+func (st *runState) nextReadyWave() []corescripthost.Node {
+	var wave []corescripthost.Node
 	for _, node := range st.plan.Graph.Nodes {
 		if st.done[node.ID] || !depsReady(node.Needs, st.done) {
 			continue
@@ -236,7 +197,7 @@ func depsReady(needs []string, done map[string]bool) bool {
 	return true
 }
 
-func (st *runState) runWave(ctx context.Context, wave []Node) error {
+func (st *runState) runWave(ctx context.Context, wave []corescripthost.Node) error {
 	baseCommit, err := st.prepareWaveBase(ctx)
 	if err != nil {
 		return err
@@ -259,7 +220,7 @@ func (st *runState) prepareWaveBase(ctx context.Context) (string, error) {
 	return snapshotTreeCommit(ctx, st.spec.RepoDir, tmpDir)
 }
 
-func (st *runState) runWaveWorkers(ctx context.Context, wave []Node, baseCommit string) []waveOutcome {
+func (st *runState) runWaveWorkers(ctx context.Context, wave []corescripthost.Node, baseCommit string) []waveOutcome {
 	if st.spec.SharedWorkspace {
 		outcomes := make([]waveOutcome, len(wave))
 		for i, node := range wave {
@@ -276,7 +237,7 @@ func (st *runState) runWaveWorkers(ctx context.Context, wave []Node, baseCommit 
 	var wg sync.WaitGroup
 	for i, node := range wave {
 		wg.Add(1)
-		go func(slot int, n Node) {
+		go func(slot int, n corescripthost.Node) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
@@ -287,7 +248,7 @@ func (st *runState) runWaveWorkers(ctx context.Context, wave []Node, baseCommit 
 	return outcomes
 }
 
-func (st *runState) runOneNode(ctx context.Context, node Node, baseCommit string) waveOutcome {
+func (st *runState) runOneNode(ctx context.Context, node corescripthost.Node, baseCommit string) waveOutcome {
 	start := time.Now()
 	releaseLease, err := st.acquireNodeLease(ctx, node.ID)
 	if err != nil {
@@ -316,11 +277,11 @@ func (st *runState) runOneNode(ctx context.Context, node Node, baseCommit string
 	return waveOutcome{node: node, output: out, patch: patch, elapsed: time.Since(start)}
 }
 
-func (st *runState) executeNodeWorker(ctx context.Context, node Node, workspace string) (WorkerOutput, error) {
+func (st *runState) executeNodeWorker(ctx context.Context, node corescripthost.Node, workspace string) (WorkerOutput, error) {
 	out, err := st.spec.Worker(ctx, st.buildWorkerInput(node, workspace))
 	if err != nil {
 		err = fmt.Errorf("orchestrate: node %s: %w", node.ID, err)
-	} else if len(node.Schema) > 0 && !OutputMatches(node.Schema, out.Text) {
+	} else if len(node.Schema) > 0 && !corescripthost.OutputMatches(node.Schema, out.Text) {
 		err = fmt.Errorf("graph: node %q output does not match its schema", node.ID)
 	}
 	if st.spec.AfterNode != nil {
@@ -366,14 +327,14 @@ func (st *runState) acquireNodeLease(ctx context.Context, nodeID string) (func()
 	}, nil
 }
 
-func (st *runState) failNodeOutcome(node Node, start time.Time, err error) waveOutcome {
+func (st *runState) failNodeOutcome(node corescripthost.Node, start time.Time, err error) waveOutcome {
 	if stagErr := st.leases.RecordFailure(node.ID, err.Error()); stagErr != nil {
 		err = errors.Join(err, stagErr)
 	}
 	return waveOutcome{node: node, elapsed: time.Since(start), err: err}
 }
 
-func (st *runState) nodeWorkspace(ctx context.Context, node Node, baseCommit string) (string, func(), error) {
+func (st *runState) nodeWorkspace(ctx context.Context, node corescripthost.Node, baseCommit string) (string, func(), error) {
 	if st.spec.SharedWorkspace {
 		return st.spec.RepoDir, func() {}, nil
 	}
@@ -395,14 +356,14 @@ func (st *runState) nodeWorkspace(ctx context.Context, node Node, baseCommit str
 	}, nil
 }
 
-func (st *runState) captureNodePatch(ctx context.Context, wtDir, baseCommit string, node Node) ([]byte, error) {
+func (st *runState) captureNodePatch(ctx context.Context, wtDir, baseCommit string, node corescripthost.Node) ([]byte, error) {
 	if st.spec.SharedWorkspace || st.spec.RepoDir == "" {
 		return nil, nil
 	}
 	return captureWorktreePatch(ctx, wtDir, baseCommit, node)
 }
 
-func (st *runState) buildWorkerInput(node Node, workspace string) WorkerInput {
+func (st *runState) buildWorkerInput(node corescripthost.Node, workspace string) WorkerInput {
 	st.mu.Lock()
 	deps := make(map[string]string, len(node.Needs))
 	for _, need := range node.Needs {
@@ -410,6 +371,7 @@ func (st *runState) buildWorkerInput(node Node, workspace string) WorkerInput {
 	}
 	st.mu.Unlock()
 	return WorkerInput{
+		RunID:     st.runID,
 		Node:      node,
 		Prompt:    composeNodePrompt(node, deps),
 		Workspace: workspace,
@@ -418,7 +380,7 @@ func (st *runState) buildWorkerInput(node Node, workspace string) WorkerInput {
 	}
 }
 
-func composeNodePrompt(node Node, deps map[string]string) string {
+func composeNodePrompt(node corescripthost.Node, deps map[string]string) string {
 	var b strings.Builder
 	b.WriteString(node.Prompt)
 	for _, need := range node.Needs {
@@ -468,7 +430,7 @@ func (st *runState) settleWave(ctx context.Context, outcomes []waveOutcome) erro
 	return nil
 }
 
-func (st *runState) markNodes(nodes []Node, state string) {
+func (st *runState) markNodes(nodes []corescripthost.Node, state string) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	for _, n := range nodes {

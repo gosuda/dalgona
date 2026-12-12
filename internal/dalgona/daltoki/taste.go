@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gosuda/dalgona/internal/dal/scripthost"
 	"github.com/gosuda/dalgona/internal/dalgona/github"
-	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
 const (
@@ -99,7 +99,7 @@ func ShouldAuditPullRequest(pr github.PullRequest) bool {
 
 func ParseTasteVerifyOutput(raw string) (TasteAudit, error) {
 	trimmed := strings.TrimSpace(raw)
-	if !orchestrate.OutputMatches(jsontext.Value(tasteVerifySchema), trimmed) {
+	if !scripthost.OutputMatches(jsontext.Value(tasteVerifySchema), trimmed) {
 		return TasteAudit{}, errors.New("daltoki: taste-verify output does not match schema")
 	}
 	var audit TasteAudit
@@ -131,15 +131,15 @@ func ensureTasteMarker(pr int64, body string) string {
 	return trimmed + "\n\n" + marker
 }
 
-func BuildFixGraph(brief, profile string) (orchestrate.CompiledPlan, error) {
-	graph := orchestrate.Graph{
-		Nodes: []orchestrate.Node{
+func BuildFixGraph(brief, profile string) (scripthost.CompiledPlan, error) {
+	graph := scripthost.Graph{
+		Nodes: []scripthost.Node{
 			{ID: "plan", Prompt: planInstruction + brief},
 			{ID: "fix", Needs: []string{"plan"}, EditStyle: profile, Prompt: fixInstruction + brief, Writes: []string{"."}},
 			{ID: "taste-verify", Needs: []string{"fix"}, Prompt: tasteVerifyInstruction + brief, Schema: jsontext.Value(tasteVerifySchema)},
 		},
 	}
-	return orchestrate.Compile(orchestrate.CompileInput{Recipe: "daltoki-fix", Graph: &graph})
+	return scripthost.Compile(scripthost.CompileInput{Recipe: "daltoki-fix", Graph: &graph})
 }
 
 func (s *Service) repoAllowed(repo github.Repository) bool {
@@ -273,9 +273,9 @@ func tasteWorktreeRequest(jobID string, req TasteReviewRequest) WorktreeRequest 
 	}
 }
 
-func tasteReviewGraph(req TasteReviewRequest) orchestrate.Graph {
-	return orchestrate.Graph{
-		Nodes: []orchestrate.Node{{
+func tasteReviewGraph(req TasteReviewRequest) scripthost.Graph {
+	return scripthost.Graph{
+		Nodes: []scripthost.Node{{
 			ID:     tasteReviewNodeID,
 			Prompt: tasteReviewInstruction + pullRequestBrief(req),
 			Schema: jsontext.Value(tasteVerifySchema),

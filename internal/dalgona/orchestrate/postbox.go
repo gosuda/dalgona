@@ -166,6 +166,25 @@ func (s *Postbox) Register(ctx context.Context, endpoint PostboxEndpoint) error 
 	return s.storeRegisterEndpoint(derived)
 }
 
+func (s *Postbox) Unregister(threadID string) {
+	if threadID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	existing, ok := s.byThread[threadID]
+	if !ok {
+		return
+	}
+	delete(s.byThread, threadID)
+	if existing.RunID != "" {
+		key := mailKey{session: existing.SessionID, run: existing.RunID, agent: existing.AgentID}
+		if s.byAddr[key] == threadID {
+			delete(s.byAddr, key)
+		}
+	}
+}
+
 func (s *Postbox) resolveRegisterEndpoint(ctx context.Context, endpoint PostboxEndpoint) (PostboxEndpoint, error) {
 	if endpoint.ThreadID == "" {
 		return PostboxEndpoint{}, fmt.Errorf("post: unknown endpoint %q", endpoint.ThreadID)

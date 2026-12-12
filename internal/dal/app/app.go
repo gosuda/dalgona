@@ -43,12 +43,13 @@ type Options struct {
 }
 
 type Base struct {
-	Config  config.Config
-	Journal *journal.Store
-	Auth    *auth.Store
-	Local   agent.RunnerFactory
-	Judge   func(ctx context.Context, model, threadModel string) (decide.Client, error)
-	Logger  *slog.Logger
+	Config     config.Config
+	LiveConfig func() config.Config
+	Journal    *journal.Store
+	Auth       *auth.Store
+	Local      agent.RunnerFactory
+	Judge      func(ctx context.Context, model, threadModel string) (decide.Client, error)
+	Logger     *slog.Logger
 }
 
 type Batteries struct {
@@ -91,7 +92,7 @@ func NewHost(ctx context.Context, opts Options) (*agent.Host, func() error, erro
 		return nil, nil, err
 	}
 	shellEnv := newShellEnv(cfg)
-	base := Base{Config: cfg, Journal: journalStore, Auth: store, Local: runnerFactory(cfg.Home, shellEnv), Judge: judges.judge, Logger: opts.Logger}
+	base := Base{Config: cfg, LiveConfig: liveConfig, Journal: journalStore, Auth: store, Local: runnerFactory(cfg.Home, shellEnv), Judge: judges.judge, Logger: opts.Logger}
 	extra, err := loadBatteries(ctx, opts, base)
 	if err != nil {
 		return nil, nil, errors.Join(err, journalStore.Close())

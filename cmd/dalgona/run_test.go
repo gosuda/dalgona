@@ -436,7 +436,7 @@ func TestDefaultRecipeNodeWorkerPropagatesWorkspaceToChildCwd(t *testing.T) {
 		}
 		var workErr error
 		out, workErr = defaultRecipeNodeWorker(parent)(turnCtx, orchestrate.WorkerInput{
-			Node:      orchestrate.Node{ID: "worker-1", Prompt: "build in wt"},
+			Node:      scripthost.Node{ID: "worker-1", Prompt: "build in wt"},
 			Prompt:    "build in wt",
 			Workspace: wtDir,
 		})

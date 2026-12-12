@@ -99,7 +99,7 @@ func parseWorkflowInvocation(args []string) (workflowInvocation, error) {
 }
 
 func loadWorkflowSource(entry string) (string, error) {
-	if slices.Contains(orchestrate.BuiltinRecipes(), entry) {
+	if slices.Contains(scripthost.BuiltinRecipes(), entry) {
 		return "", nil
 	}
 	if !strings.HasSuffix(entry, ".star") {
@@ -167,11 +167,11 @@ func runOnThread(ctx context.Context, host *agent.Host, d *battery.Daemon, nativ
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, thread.Close()) }()
-	var onSnapshot func(orchestrate.TopologySnapshot)
+	var onSnapshot func(agent.TopologySnapshot)
 	if native != nil {
 		native.RecordTopology(thread.ID(), plan.TopologySnapshot())
 		defer native.ClearTopology(thread.ID())
-		onSnapshot = func(snap orchestrate.TopologySnapshot) {
+		onSnapshot = func(snap agent.TopologySnapshot) {
 			native.RecordTopology(thread.ID(), snap)
 		}
 	}
@@ -180,6 +180,7 @@ func runOnThread(ctx context.Context, host *agent.Host, d *battery.Daemon, nativ
 		postbox = d.Postbox()
 	}
 	spec := orchestrate.RunSpec{
+		RunID:           thread.ID(),
 		RepoDir:         run.Cwd,
 		SharedWorkspace: !isGitDir(run.Cwd),
 		Worker:          recipeNodeWorker(thread),
@@ -193,7 +194,7 @@ func runOnThread(ctx context.Context, host *agent.Host, d *battery.Daemon, nativ
 	return rpc.Marshal(rpc.CommandResult{ExitCode: 0, Output: formatRunOutput(res.Final)})
 }
 
-func runOrchestrateInScriptTurn(ctx context.Context, thread *agent.Thread, plan orchestrate.CompiledPlan, args jsontext.Value, spec orchestrate.RunSpec) (orchestrate.RunResult, error) {
+func runOrchestrateInScriptTurn(ctx context.Context, thread *agent.Thread, plan scripthost.CompiledPlan, args jsontext.Value, spec orchestrate.RunSpec) (orchestrate.RunResult, error) {
 	entry := cmp.Or(plan.Recipe, "graph")
 	source, err := json.Marshal(plan)
 	if err != nil {
@@ -230,37 +231,56 @@ func runOrchestrateInScriptTurn(ctx context.Context, thread *agent.Thread, plan 
 	return res, err
 }
 
-func compileScriptRun(run scriptRun) (orchestrate.CompiledPlan, error) {
+func compileScriptRun(run scriptRun) (scripthost.CompiledPlan, error) {
 	var extra map[string]any
 	if len(run.Args) > 0 {
 		if err := json.Unmarshal(run.Args, &extra); err != nil {
-			return orchestrate.CompiledPlan{}, fmt.Errorf("invalid workflow args: %w", err)
+			return scripthost.CompiledPlan{}, fmt.Errorf("invalid workflow args: %w", err)
 		}
 	}
-	input := orchestrate.CompileInput{
+	input := scripthost.CompileInput{
 		Goal:      strings.TrimSpace(run.Prompt),
 		ExtraArgs: extra,
 	}
-	if slices.Contains(orchestrate.BuiltinRecipes(), run.Entry) && run.Source == "" {
+	if slices.Contains(scripthost.BuiltinRecipes(), run.Entry) && run.Source == "" {
 		input.Recipe = run.Entry
-		return orchestrate.Compile(input)
+		return scripthost.Compile(input)
 	}
 	if run.Source == "" {
-		return orchestrate.CompiledPlan{}, fmt.Errorf("recipe %q requires source", run.Entry)
+		return scripthost.CompiledPlan{}, fmt.Errorf("recipe %q requires source", run.Entry)
 	}
 	input.Recipe = strings.TrimSuffix(filepath.Base(run.Entry), ".star")
 	input.Source = []byte(run.Source)
-	return orchestrate.Compile(input)
+	return scripthost.Compile(input)
 }
 
 func defaultRecipeNodeWorker(thread *agent.Thread) orchestrate.WorkerFunc {
 	return func(ctx context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
 		callID := thread.ID() + "/" + in.Node.ID
+		var registeredChildID string
+		defer func() {
+			if in.Postbox != nil && registeredChildID != "" {
+				in.Postbox.Unregister(registeredChildID)
+			}
+		}()
 		req := agent.TaskRequest{
 			Prompt:    in.Prompt,
 			Cwd:       in.Workspace,
 			Model:     in.Node.Role,
 			EditStyle: in.Node.EditStyle,
+			OnChildCreated: func(childID string) {
+				if in.Postbox == nil {
+					return
+				}
+				registeredChildID = childID
+				_ = in.Postbox.Register(ctx, orchestrate.PostboxEndpoint{
+					ThreadID:  childID,
+					SessionID: thread.ID(),
+					RunID:     cmp.Or(in.RunID, thread.ID()),
+					AgentID:   in.Node.ID,
+					State:     orchestrate.StateRunning,
+				})
+			},
 		}
 		text, err := scripthost.SuperviseYield(ctx, thread, callID, req)
 		if err != nil {

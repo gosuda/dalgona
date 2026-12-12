@@ -42,7 +42,7 @@ type recipeLaunch struct {
 	cwd    string
 	runID  string
 	args   jsontext.Value
-	plan   orchestrate.CompiledPlan
+	plan   scripthost.CompiledPlan
 }
 
 func newRecipeRunner(topology *topologyTracker, postbox func() *orchestrate.Postbox, log *slog.Logger) *recipeRunner {
@@ -121,7 +121,7 @@ func closeOwnedThread(resolved resolvedRecipeThread) {
 	}
 }
 
-func (r *recipeRunner) launch(resolved resolvedRecipeThread, plan orchestrate.CompiledPlan, runID string, args jsontext.Value) error {
+func (r *recipeRunner) launch(resolved resolvedRecipeThread, plan scripthost.CompiledPlan, runID string, args jsontext.Value) error {
 	r.mu.Lock()
 	if r.closed {
 		r.mu.Unlock()
@@ -151,11 +151,12 @@ func (r *recipeRunner) execute(launch recipeLaunch) {
 		postbox = r.postbox()
 	}
 	spec := orchestrate.RunSpec{
+		RunID:           launch.runID,
 		RepoDir:         launch.cwd,
 		SharedWorkspace: !isGitWorkspace(launch.cwd),
 		Worker:          r.nodeWorker(launch.thread, launch.runID),
 		Postbox:         postbox,
-		OnSnapshot: func(snap orchestrate.TopologySnapshot) {
+		OnSnapshot: func(snap agent.TopologySnapshot) {
 			r.topology.record(launch.thread.ID(), snap)
 		},
 	}
@@ -247,11 +248,32 @@ func (r *recipeRunner) nodeWorker(thread *agent.Thread, runID string) orchestrat
 	}
 	return func(ctx context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
 		callID := runID + "/" + in.Node.ID
+		var registeredChildID string
+		defer func() {
+			if in.Postbox != nil && registeredChildID != "" {
+				in.Postbox.Unregister(registeredChildID)
+			}
+		}()
 		req := agent.TaskRequest{
 			Prompt:    in.Prompt,
 			Cwd:       in.Workspace,
 			Model:     in.Node.Role,
 			EditStyle: in.Node.EditStyle,
+			OnChildCreated: func(childID string) {
+				if in.Postbox == nil {
+					return
+				}
+				registeredChildID = childID
+				if regErr := in.Postbox.Register(ctx, orchestrate.PostboxEndpoint{
+					ThreadID:  childID,
+					SessionID: thread.ID(),
+					RunID:     cmp.Or(in.RunID, runID),
+					AgentID:   in.Node.ID,
+					State:     orchestrate.StateRunning,
+				}); regErr != nil && r.log != nil {
+					r.log.Warn("daemon: postbox register failed", "thread", childID, "node", in.Node.ID, "error", regErr)
+				}
+			},
 		}
 		text, err := scripthost.SuperviseYield(ctx, thread, callID, req)
 		if err != nil {
@@ -293,26 +315,26 @@ func lookupThreadCwd(host *agent.Host, threadID string) string {
 	return ""
 }
 
-func compileRecipeParams(target, cwd string, params rpc.RecipeRunParams) (orchestrate.CompiledPlan, error) {
+func compileRecipeParams(target, cwd string, params rpc.RecipeRunParams) (scripthost.CompiledPlan, error) {
 	extra, err := decodeRecipeArgs(params.Args)
 	if err != nil {
-		return orchestrate.CompiledPlan{}, &rpc.RPCError{Code: rpc.CodeInvalidParams, Message: err.Error()}
+		return scripthost.CompiledPlan{}, &rpc.RPCError{Code: rpc.CodeInvalidParams, Message: err.Error()}
 	}
-	input := orchestrate.CompileInput{
+	input := scripthost.CompileInput{
 		Goal:      strings.TrimSpace(params.Prompt),
 		ExtraArgs: extra,
 	}
-	if slices.Contains(orchestrate.BuiltinRecipes(), target) {
+	if slices.Contains(scripthost.BuiltinRecipes(), target) {
 		input.Recipe = target
-		return orchestrate.Compile(input)
+		return scripthost.Compile(input)
 	}
 	src, name, err := readConfinedRecipeFile(cwd, target)
 	if err != nil {
-		return orchestrate.CompiledPlan{}, &rpc.RPCError{Code: rpc.CodeInvalidParams, Message: err.Error()}
+		return scripthost.CompiledPlan{}, &rpc.RPCError{Code: rpc.CodeInvalidParams, Message: err.Error()}
 	}
 	input.Recipe = name
 	input.Source = src
-	return orchestrate.Compile(input)
+	return scripthost.Compile(input)
 }
 
 func decodeRecipeArgs(raw jsontext.Value) (map[string]any, error) {

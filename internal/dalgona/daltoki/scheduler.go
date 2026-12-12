@@ -17,6 +17,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/scripthost"
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
@@ -34,7 +35,7 @@ type GraphScheduler interface {
 
 type GraphRun struct {
 	JobID              string
-	Graph              orchestrate.Graph
+	Graph              scripthost.Graph
 	Workspace          string
 	Model              string
 	Limit              Usage
@@ -51,7 +52,7 @@ type GraphResult struct {
 }
 
 type NodeRun struct {
-	Node               orchestrate.Node
+	Node               scripthost.Node
 	Prompt             string
 	Workspace          string
 	Model              string
@@ -122,7 +123,7 @@ func (s *Scheduler) end(jobID string) {
 
 func (s *Scheduler) Run(ctx context.Context, run GraphRun) (GraphResult, error) {
 	result := GraphResult{Outputs: map[string]string{}, Usage: run.Spent}
-	if err := orchestrate.Validate(run.Graph); err != nil {
+	if err := scripthost.Validate(run.Graph); err != nil {
 		return result, err
 	}
 	runCtx, host, err := s.begin(ctx, run.JobID)
@@ -137,7 +138,7 @@ func (s *Scheduler) Run(ctx context.Context, run GraphRun) (GraphResult, error) 
 		result:    &result,
 		before:    map[string]map[string]string{},
 	}
-	res, err := orchestrate.Run(runCtx, orchestrate.CompiledPlan{Recipe: "daltoki", Graph: run.Graph}, orchestrate.RunSpec{
+	res, err := orchestrate.Run(runCtx, scripthost.CompiledPlan{Recipe: "daltoki", Graph: run.Graph}, orchestrate.RunSpec{
 		RepoDir:         run.Workspace,
 		SharedWorkspace: true,
 		BeforeNode:      runner.beforeNode,
@@ -166,7 +167,7 @@ func (g *graphRunner) remainingBudget() Usage {
 	}
 }
 
-func (g *graphRunner) beforeNode(ctx context.Context, node orchestrate.Node) error {
+func (g *graphRunner) beforeNode(ctx context.Context, node scripthost.Node) error {
 	remaining := g.remainingBudget()
 	if remaining.Tokens <= 0 || remaining.CostUSDMicros <= 0 {
 		return errJobBudget
@@ -199,7 +200,7 @@ func (g *graphRunner) runNode(ctx context.Context, in orchestrate.WorkerInput) (
 	return orchestrate.WorkerOutput{Text: out.Text}, nil
 }
 
-func (g *graphRunner) afterNode(ctx context.Context, node orchestrate.Node, out orchestrate.WorkerOutput, err error) error {
+func (g *graphRunner) afterNode(ctx context.Context, node scripthost.Node, out orchestrate.WorkerOutput, err error) error {
 	if err != nil {
 		return err
 	}
@@ -209,7 +210,7 @@ func (g *graphRunner) afterNode(ctx context.Context, node orchestrate.Node, out 
 	return acceptNode(ctx, g.run, node, g.before[node.ID])
 }
 
-func acceptNode(ctx context.Context, run GraphRun, node orchestrate.Node, before map[string]string) error {
+func acceptNode(ctx context.Context, run GraphRun, node scripthost.Node, before map[string]string) error {
 	after, err := run.Changes(ctx, run.Workspace)
 	if err != nil {
 		return err
@@ -241,14 +242,14 @@ func diffChangedPaths(before, after map[string]string) map[string]string {
 
 func outsideClaims(writes []string, changed map[string]string) (string, bool) {
 	for _, path := range slices.Sorted(maps.Keys(changed)) {
-		if !orchestrate.ClaimedByWrites(writes, path) {
+		if !scripthost.ClaimedByWrites(writes, path) {
 			return path, true
 		}
 	}
 	return "", false
 }
 
-func checkClaims(workspace string, node orchestrate.Node) error {
+func checkClaims(workspace string, node scripthost.Node) error {
 	root := ""
 	for _, claim := range node.Writes {
 		if claim == "." {

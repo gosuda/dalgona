@@ -84,8 +84,14 @@ func (d *Daemon) Load(ctx context.Context, base app.Base) (app.Batteries, error)
 	d.Remote = remote.Options{Config: base.Config, Auth: base.Auth, Journal: base.Journal, Local: base.Local, Logger: logger}
 	d.binder = remote.NewBinder(d.Remote)
 	d.openReporter(ctx, base.Config.Home, logger)
+	modeFn := func() config.ToolMode {
+		if base.LiveConfig != nil {
+			return base.LiveConfig().ToolMode
+		}
+		return base.Config.ToolMode
+	}
 	d.Scripts = orchestrate.Config{
-		Core:    corescripthost.Config{Judge: base.Judge, Mode: base.Config.ToolMode, Eval: base.Config.Eval, Logger: logger},
+		Core:    corescripthost.Config{Judge: base.Judge, Mode: base.Config.ToolMode, ModeFn: modeFn, Eval: base.Config.Eval, Logger: logger},
 		Plugins: plugins,
 	}
 	daltokiSvc, err := loadDaltoki(ctx, base, logger)

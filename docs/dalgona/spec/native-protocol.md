@@ -1474,7 +1474,7 @@ Every reply uses `rpc.Marshal` so empty arrays encode as `[]`.
 
 `dalgona/preset/set` and `dalgona/role/set` MUST accept `global` or `thread` scope plus `reset` to restore `Inherited` defaults. `dalgona/recipe/run` MUST start built-in or `.star` workflows asynchronously. Live topology changes MUST emit flat `dalgona/topology/updated` notifications without nested wrapper shapes.
 
-When running under the dalgona daemon, `dalgona/topology/read` merges the thread topology with any active `orchestrate.TopologySnapshot` recorded for that thread.
+When running under the dalgona daemon, `dalgona/topology/read` merges the thread topology with any active `agent.TopologySnapshot` recorded for that thread.
 The daemon wires an opt-in read-only LSP bridge in [lsp.go](../../../internal/dalgona/daemon/lsp.go) for `dalgona/lsp/query`.
 The bridge pools long-lived server sessions by workspace root and command with bounded idle eviction and clean shutdown on daemon close.
 Pooled sessions sync file text incrementally with `didOpen` and `didChange`.
