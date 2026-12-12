@@ -456,11 +456,18 @@ func TestServeTurnApprovalNeverLowersThread(t *testing.T) {
 	}
 }
 
+func availableSandboxCapabilities() runner.Capabilities {
+	return runner.Capabilities{
+		Backend:            "test",
+		Available:          true,
+		Modes:              []runner.SandboxMode{runner.SandboxWorkspaceWrite, runner.SandboxReadOnly, runner.SandboxOff},
+		NetworkEnforcement: "full",
+	}
+}
+
 func turnApprovalReachesClient(t *testing.T, threadParams map[string]any, turnPolicy string) {
 	r := newRig(t, config.ApprovalAuto)
-	r.cfg.SandboxCapabilities = func() runner.Capabilities {
-		return runner.Capabilities{Backend: "test", Available: true, NetworkEnforcement: "full"}
-	}
+	r.cfg.SandboxCapabilities = availableSandboxCapabilities
 	reopen(t, r)
 	r.llm.push(llmReply{body: sseCall("call-t", "exec", `{"command":"echo turn"}`)}, llmReply{body: sseText("after")})
 	c := r.connect()

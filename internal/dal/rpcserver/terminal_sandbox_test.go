@@ -31,17 +31,17 @@ func TestTerminalOpenRunsUnderTheThreadSandbox(t *testing.T) {
 		name     string
 		approval config.Approval
 		sandbox  config.SandboxMode
-		cause    string
+		caps     func() runner.Capabilities
 		want     runner.SandboxMode
 	}{
-		{"workspace write", config.ApprovalAuto, config.SandboxWorkspaceWrite, "", runner.SandboxWorkspaceWrite},
-		{"off", config.ApprovalAuto, config.SandboxOff, "", runner.SandboxOff},
-		{"yolo", config.ApprovalYolo, config.SandboxWorkspaceWrite, "", runner.SandboxOff},
-		{"cannot sandbox", config.ApprovalAuto, config.SandboxWorkspaceWrite, sandboxCause, runner.SandboxOff},
+		{"workspace write", config.ApprovalAuto, config.SandboxWorkspaceWrite, availableSandboxCapabilities, runner.SandboxWorkspaceWrite},
+		{"off", config.ApprovalAuto, config.SandboxOff, availableSandboxCapabilities, runner.SandboxOff},
+		{"yolo", config.ApprovalYolo, config.SandboxWorkspaceWrite, availableSandboxCapabilities, runner.SandboxOff},
+		{"cannot sandbox", config.ApprovalAuto, config.SandboxWorkspaceWrite, unavailableSandboxCapabilities, runner.SandboxOff},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tr, specs := newPolicyTerminalRig(t, tc.approval, tc.sandbox, tc.cause)
+			tr, specs := newPolicyTerminalRig(t, tc.approval, tc.sandbox, tc.caps)
 			opened := tr.open(80, 24)
 			requireThreadSandbox(t, <-specs, tc.want, tr.r.cwd)
 			if opened.Launch.Shell != policyShell || opened.Launch.Sandbox != string(tc.want) {
@@ -65,13 +65,11 @@ func requireThreadSandbox(t *testing.T, spec runner.TerminalSpec, want runner.Sa
 	}
 }
 
-func newPolicyTerminalRig(t *testing.T, approval config.Approval, sandbox config.SandboxMode, cause string) (*terminalRig, chan runner.TerminalSpec) {
+func newPolicyTerminalRig(t *testing.T, approval config.Approval, sandbox config.SandboxMode, caps func() runner.Capabilities) (*terminalRig, chan runner.TerminalSpec) {
 	t.Helper()
 	r := newRig(t, approval)
 	r.cfg.Config.Sandbox = config.SandboxConfig{Mode: sandbox}
-	r.cfg.SandboxCapabilities = func() runner.Capabilities {
-		return runner.Capabilities{Backend: "test", Available: cause == "", UnavailableCause: cause, NetworkEnforcement: "none"}
-	}
+	r.cfg.SandboxCapabilities = caps
 	specs := make(chan runner.TerminalSpec, 1)
 	r.cfg.Runner = func(_ context.Context, id, _ string) (runner.Runner, error) {
 		local, err := runner.NewLocal(filepath.Join(r.home, "sessions", id, "runs"))

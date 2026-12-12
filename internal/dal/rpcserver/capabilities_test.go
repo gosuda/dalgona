@@ -53,6 +53,11 @@ func TestCapabilitiesSandboxReflectsInjectedHostCapabilities(t *testing.T) {
 	if caps.Sandbox == nil || !caps.Sandbox.OuterSandbox || caps.Sandbox.OuterSandboxReason != "/.dockerenv" || caps.Sandbox.Backend != "landlock" {
 		t.Fatalf("capabilities.sandbox = %+v", caps.Sandbox)
 	}
+	sandbox := caps.Sandbox
+	if sandbox.Available || sandbox.UnavailableCause != "nested container" || sandbox.NetworkEnforcement != "none" ||
+		!slices.Equal(sandbox.Modes, []string{"workspace-write", "read-only", "off"}) {
+		t.Fatalf("incomplete injected sandbox capabilities: %+v", sandbox)
+	}
 }
 
 func checkCoreFeatures(t *testing.T, caps rpc.Capabilities, second *nativeClient) {

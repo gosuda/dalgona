@@ -249,7 +249,9 @@ func TestCommandExecPreservesRequestedModeWhenSandboxUnavailable(t *testing.T) {
 			r := newRig(t, tc.approval)
 			r.cfg.Config.Sandbox = tc.sandbox
 			r.cfg.SandboxCapabilities = func() runner.Capabilities {
-				return runner.Capabilities{Backend: "landlock", Available: false, UnavailableCause: "no landlock", OuterSandbox: true}
+				caps := unavailableSandboxCapabilities()
+				caps.OuterSandbox = true
+				return caps
 			}
 			r.openHost()
 			c := r.connect()

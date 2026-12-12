@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,12 +23,7 @@ func TestBackgroundPollDenialSkipsRootGrantAndRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := newHarness(t, withApproval(config.ApprovalAuto), func(h *harness) {
-		h.cfg.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxWorkspaceWrite}
-		h.cfg.SandboxCapabilities = func() runner.Capabilities {
-			return runner.Capabilities{Backend: "landlock", Available: true}
-		}
-	})
+	h := newHarness(t, withAvailableSandbox(config.ApprovalAuto))
 	thread := h.start()
 	updates := thread.Subscribe()
 	defer thread.Unsubscribe(updates)
@@ -39,12 +33,12 @@ func TestBackgroundPollDenialSkipsRootGrantAndRetry(t *testing.T) {
 	}
 	w := &worker{t: thread, settings: settings, turnID: "t-poll"}
 	exitCode := 1
-	diag := &runner.DenialDiagnosis{
+	diag := runner.DenialDiagnosis{
 		BlockedDir: outside,
 		RawPath:    filepath.Join(outside, "out.txt"),
 		Hint:       "[sandbox] write blocked outside writable roots",
 	}
-	metaBytes, err := json.Marshal(execDenialMeta{Denial: diag})
+	metaBytes, err := (runner.DenialMeta{Diagnosis: diag}).Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +46,7 @@ func TestBackgroundPollDenialSkipsRootGrantAndRetry(t *testing.T) {
 		OK:       false,
 		Output:   []byte("permission denied\n" + diag.Hint),
 		ExitCode: &exitCode,
-		Meta:     jsontext.Value(metaBytes),
+		Meta:     metaBytes,
 	}
 	p := &prepared{
 		call:  event.ToolCall{ID: "c-poll", Name: "exec"},
@@ -88,12 +82,8 @@ func TestDenialMetaMasksSecretsBeforeJournaling(t *testing.T) {
 		blockedDir: outside,
 		denialText: "touch: cannot touch '" + secretPath + "': Permission denied\n",
 	}
-	h := newHarness(t, withApproval(config.ApprovalAuto), func(h *harness) {
+	h := newHarness(t, withAvailableSandbox(config.ApprovalAuto), func(h *harness) {
 		h.cfg.Auth = store
-		h.cfg.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxWorkspaceWrite}
-		h.cfg.SandboxCapabilities = func() runner.Capabilities {
-			return runner.Capabilities{Backend: "landlock", Available: true}
-		}
 		h.cfg.Decider = &countingDecider{}
 		h.cfg.Runner = func(ctx context.Context, id, name string) (runner.Runner, error) {
 			inner, runErr := h.runner(ctx, id, name)
@@ -114,6 +104,86 @@ func TestDenialMetaMasksSecretsBeforeJournaling(t *testing.T) {
 	}
 	if sandboxDenialFromMeta(done.Meta) == nil {
 		t.Fatalf("expected masked sandbox_denial metadata, got %s", done.Meta)
+	}
+}
+
+func TestDenialMetaMasksEscapedFieldsAndKeepsExtensions(t *testing.T) {
+	t.Parallel()
+	const secret = "token-123456789"
+	store, err := auth.NewWithPatterns(t.TempDir(), []string{`token-[0-9]+`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, func(h *harness) { h.cfg.Auth = store })
+	w := &worker{t: h.start()}
+	const original = `{
+		"trace":{"steps":[true,null,{"sandbox_denial":"nested"}]},
+		"sandbox\u005fdenial":{
+			"kind":"mxc-denial","blocked_dir":"/token-123456789",
+			"raw\u005fpath":"/token-123456789/file\"name",
+			"hint":"[sandbox] denied\ntoken-123456789","extension":{"code":7}
+		},
+		"elapsed_ms":2.5
+	}`
+	p := &prepared{call: event.ToolCall{ID: "c-mixed", Name: "exec"}, tool: exectool.New(), class: tool.ClassExec}
+	done, err := w.completion(t.Context(), p, tool.Result{Meta: jsontext.Value(original)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(done.Meta, []byte(secret)) {
+		t.Fatal("unmasked denial in the completion metadata")
+	}
+	want := jsontext.Value(strings.ReplaceAll(original, secret, store.Mask(secret)))
+	if err := want.Canonicalize(); err != nil {
+		t.Fatal(err)
+	}
+	if err := done.Meta.Canonicalize(); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(done.Meta, want) {
+		t.Fatalf("completion changed fields beyond the masked paths and hint: got %s, want %s", done.Meta, want)
+	}
+}
+
+func TestDenialMetaRejectsAmbiguousOrMalformedDiagnosis(t *testing.T) {
+	t.Parallel()
+	w := &worker{t: newHarness(t).start()}
+	p := &prepared{call: event.ToolCall{ID: "c-malformed", Name: "exec"}, tool: exectool.New(), class: tool.ClassExec}
+	for _, raw := range []string{
+		`{"sandbox\u005fdenial":{}}`,
+		`{"sandbox_denial":{"hint":"blocked"}}`,
+		`{"sandbox_denial":{"kind":null,"hint":"blocked"}}`,
+		`{"sandbox_denial":{"kind":"denied"}}`,
+		`{"sandbox_denial":{"kind":"denied","hint":null}}`,
+		`{"sandbox_denial":{"kind":"denied","hint":"blocked","blocked_dir":false}}`,
+		`{"sandbox_denial":{"kind":"denied","hint":"blocked","raw_path":null}}`,
+		`{"sandbox_denial":{"kind":"denied","hint":"blocked","h\u0069nt":"other"}}`,
+		`{"sandbox_denial":{"kind":"denied","hint":"blocked"}} {}`,
+	} {
+		result := tool.Result{Meta: jsontext.Value(raw)}
+		if diag := sandboxDenialFromResult(result, runner.Sandbox{}); diag != nil {
+			t.Fatalf("recovered a denial from malformed metadata %s: %+v", raw, diag)
+		}
+		if _, err := w.completion(t.Context(), p, result, nil); err == nil {
+			t.Fatalf("accepted malformed denial metadata for journaling: %s", raw)
+		}
+	}
+}
+
+func TestDenialMetaDecodesProducerEncoding(t *testing.T) {
+	t.Parallel()
+	for _, diag := range []runner.DenialDiagnosis{
+		{Hint: "[sandbox] denied"},
+		{Kind: "mxc-denial", RawPath: "/opt/blocked/x", Hint: "[sandbox] denied"},
+		{Kind: "filesystem-or-sandbox-denied", BlockedDir: "/opt/blocked", RawPath: "/opt/blocked/x", Hint: "[sandbox] denied"},
+	} {
+		meta, err := (runner.DenialMeta{Diagnosis: diag}).Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sandboxDenialFromMeta(meta); got == nil || *got != diag {
+			t.Fatalf("decode(%s) = %+v, want %+v", meta, got, diag)
+		}
 	}
 }
 
@@ -154,10 +224,7 @@ func (r *storedOutputRunner) ReadPage(_ context.Context, id string, offset, limi
 func TestStoredExecOutputPreservesDenialHintInlineAndSpill(t *testing.T) {
 	t.Parallel()
 	const hint = "[sandbox] write to /opt/blocked was denied"
-	metaBytes, err := json.Marshal(execDenialMeta{Denial: &runner.DenialDiagnosis{BlockedDir: "/opt/blocked", Hint: hint}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	metaBytes := []byte(`{"sandbox_denial":{"kind":"filesystem-or-sandbox-denied","blocked_dir":"/opt/blocked","hint":"[sandbox] write to /opt/blocked was denied"}}`)
 	t.Run("inline stored output reload preserves hint", func(t *testing.T) {
 		t.Parallel()
 		raw := []byte("touch: /opt/blocked/x: Permission denied\n")

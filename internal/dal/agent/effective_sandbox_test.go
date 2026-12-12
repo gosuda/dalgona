@@ -11,6 +11,30 @@ import (
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
 )
 
+func availableSandboxCapabilities() runner.Capabilities {
+	return runner.Capabilities{
+		Backend:            "landlock",
+		Available:          true,
+		Modes:              []runner.SandboxMode{runner.SandboxWorkspaceWrite, runner.SandboxReadOnly, runner.SandboxOff},
+		NetworkEnforcement: "tcp-only",
+		NetworkDetail:      "Landlock ABI v5 denies TCP only (UDP requires ABI v10+; MPTCP not covered)",
+		SocketIsolation:    "peer-pid-registry",
+		Detail:             "Landlock ABI v5",
+	}
+}
+
+func unavailableSandboxCapabilities() runner.Capabilities {
+	return runner.Capabilities{
+		Backend:            "landlock",
+		Available:          false,
+		UnavailableCause:   sandboxCauseText,
+		Modes:              nil,
+		NetworkEnforcement: "none",
+		SocketIsolation:    "peer-pid-registry",
+		Detail:             "Landlock ABI unavailable",
+	}
+}
+
 func TestEffectiveSandboxReportsNoHarness(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withUnavailableSandbox(config.ApprovalAsk))
@@ -22,14 +46,15 @@ func TestEffectiveSandboxReportsNoHarness(t *testing.T) {
 	if mode != config.SandboxOff {
 		t.Fatalf("effective sandbox = %q, want %q", mode, config.SandboxOff)
 	}
+	caps := thread.SandboxCapabilities()
+	if caps.Available || caps.UnavailableCause != sandboxCauseText || len(caps.Modes) != 0 || caps.NetworkEnforcement != "none" {
+		t.Fatalf("unavailable sandbox capabilities = %+v", caps)
+	}
 }
 
 func TestEffectiveSandboxReportsWorkspaceWrite(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(h *harness) {
-		h.cfg.Config.Sandbox.Mode = config.SandboxWorkspaceWrite
-		h.cfg.SandboxCause = func() string { return "" }
-	})
+	h := newHarness(t, withAvailableSandbox(config.ApprovalAuto))
 	thread := h.start()
 	mode, err := thread.EffectiveSandbox()
 	if err != nil {
@@ -42,10 +67,7 @@ func TestEffectiveSandboxReportsWorkspaceWrite(t *testing.T) {
 
 func TestEffectiveSandboxIsOffUnderYolo(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, withApproval(config.ApprovalYolo), func(h *harness) {
-		h.cfg.Config.Sandbox.Mode = config.SandboxWorkspaceWrite
-		h.cfg.SandboxCause = func() string { return "" }
-	})
+	h := newHarness(t, withAvailableSandbox(config.ApprovalYolo))
 	thread := h.start()
 	mode, err := thread.EffectiveSandbox()
 	if err != nil {
@@ -93,6 +115,7 @@ func TestNetworkDenyFailsClosedWhenSandboxUnavailable(t *testing.T) {
 			caps: runner.Capabilities{
 				Backend:            "landlock",
 				Available:          true,
+				Modes:              []runner.SandboxMode{runner.SandboxWorkspaceWrite, runner.SandboxReadOnly, runner.SandboxOff},
 				NetworkEnforcement: "none",
 				NetworkDetail:      "Landlock ABI v3 does not enforce network rules",
 			},

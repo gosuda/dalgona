@@ -18,12 +18,20 @@ const sandboxCause = "Landlock is not available on this kernel"
 
 const sandboxWarning = "Sandbox unavailable: Landlock is not available on this kernel. Choose how commands in this thread run."
 
+func unavailableSandboxCapabilities() runner.Capabilities {
+	return runner.Capabilities{
+		Backend:            "landlock",
+		Available:          false,
+		UnavailableCause:   sandboxCause,
+		Modes:              nil,
+		NetworkEnforcement: "none",
+	}
+}
+
 func newSandboxRig(t *testing.T) *rig {
 	t.Helper()
 	r := newRig(t, config.ApprovalAuto)
-	r.cfg.SandboxCapabilities = func() runner.Capabilities {
-		return runner.Capabilities{Backend: "landlock", Available: false, UnavailableCause: sandboxCause, NetworkEnforcement: "none"}
-	}
+	r.cfg.SandboxCapabilities = unavailableSandboxCapabilities
 	r.cfg.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxWorkspaceWrite}
 	r.openHost()
 	return r

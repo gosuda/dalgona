@@ -90,12 +90,8 @@ func newOutsideRootFixture(t *testing.T, name, filename string, opts ...func(*ha
 		denialText: "touch: cannot touch '" + filepath.Join(outside, filename) + "': Permission denied\n",
 	}
 	harnessOpts := []func(*harness){
-		withApproval(config.ApprovalAuto),
+		withAvailableSandbox(config.ApprovalAuto),
 		func(h *harness) {
-			h.cfg.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxWorkspaceWrite}
-			h.cfg.SandboxCapabilities = func() runner.Capabilities {
-				return runner.Capabilities{Backend: "landlock", Available: true}
-			}
 			h.cfg.Decider = &countingDecider{}
 			h.cfg.Runner = func(ctx context.Context, id, runnerName string) (runner.Runner, error) {
 				inner, runErr := h.runner(ctx, id, runnerName)
@@ -109,7 +105,7 @@ func newOutsideRootFixture(t *testing.T, name, filename string, opts ...func(*ha
 	return outside, scripted, h
 }
 
-func requireReadOnlyPolicy(t *testing.T, thread *Thread) {
+func requireEffectiveReadOnly(t *testing.T, thread *Thread) {
 	t.Helper()
 	mode, err := thread.EffectiveSandbox()
 	if err != nil {
@@ -118,12 +114,21 @@ func requireReadOnlyPolicy(t *testing.T, thread *Thread) {
 	if mode != config.SandboxReadOnly {
 		t.Fatalf("EffectiveSandbox = %q, want %q", mode, config.SandboxReadOnly)
 	}
+}
+
+func requireReadOnlyPolicy(t *testing.T, thread *Thread) {
+	t.Helper()
+	requireEffectiveReadOnly(t, thread)
 	compiled, err := thread.CompiledSandbox()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if compiled.Mode != runner.SandboxReadOnly || len(compiled.WritableRoots) != 0 || compiled.Network != runner.NetworkDeny {
 		t.Fatalf("CompiledSandbox = %+v, want read-only empty roots network=deny", compiled)
+	}
+	caps := thread.SandboxCapabilities()
+	if !slices.Contains(caps.Modes, compiled.Mode) || caps.NetworkDetail == "" || compiled.Confinement.NetworkDetail != caps.NetworkDetail {
+		t.Fatalf("compiled confinement %+v disagrees with sandbox capabilities %+v", compiled.Confinement, caps)
 	}
 }
 
@@ -133,9 +138,6 @@ func TestReadOnlySandboxModeBlocksEditAndCompilesReadOnlyExec(t *testing.T) {
 	var modes []runner.SandboxMode
 	h := newHarness(t, withApproval(config.ApprovalAuto), withRecordingRunner(&mu, &modes), func(h *harness) {
 		h.cfg.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxReadOnly, Network: config.SandboxNetworkDeny}
-		h.cfg.SandboxCapabilities = func() runner.Capabilities {
-			return runner.Capabilities{Backend: "landlock", Available: true, NetworkEnforcement: "tcp-only", NetworkDetail: "tcp only"}
-		}
 		h.cfg.Decider = &countingDecider{}
 	})
 	thread := h.start()
@@ -163,12 +165,7 @@ func TestReadOnlySandboxModeBlocksEditAndCompilesReadOnlyExec(t *testing.T) {
 
 func TestThreadLiveSwitchToReadOnlyDoesNotMutateHostConfig(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, func(h *harness) {
-		h.cfg.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxWorkspaceWrite}
-		h.cfg.SandboxCapabilities = func() runner.Capabilities {
-			return runner.Capabilities{Backend: "landlock", Available: true}
-		}
-	})
+	h := newHarness(t, withAvailableSandbox(config.ApprovalAuto))
 	h.model.push(text("ok"))
 	thread := h.start()
 	if err := thread.Submit(t.Context(), Input{Kind: InputPrompt, Text: "tighten", Sandbox: config.SandboxReadOnly}); err != nil {
@@ -203,13 +200,9 @@ func requireOuterSandboxConfinement(t *testing.T, thread *Thread) {
 
 func TestAdaptivePolicyOuterSandboxRunsCalmlyWithoutPrompt(t *testing.T) {
 	t.Parallel()
-	caps := runner.Capabilities{
-		Backend:            "landlock",
-		Available:          false,
-		UnavailableCause:   sandboxCauseText,
-		OuterSandbox:       true,
-		OuterSandboxReason: "/.dockerenv",
-	}
+	caps := unavailableSandboxCapabilities()
+	caps.OuterSandbox = true
+	caps.OuterSandboxReason = "/.dockerenv"
 	h := newHarness(t, withApproval(config.ApprovalAuto), withCapabilities(caps), func(h *harness) {
 		h.cfg.Config.Sandbox = config.SandboxConfig{
 			Mode:          config.SandboxWorkspaceWrite,
@@ -236,12 +229,7 @@ func TestAdaptivePolicyOuterSandboxRunsCalmlyWithoutPrompt(t *testing.T) {
 
 func TestAdaptiveBareHostEmitsTypedQuestionAndAcceptsOptionID(t *testing.T) {
 	t.Parallel()
-	caps := runner.Capabilities{
-		Backend:          "landlock",
-		Available:        false,
-		UnavailableCause: sandboxCauseText,
-		OuterSandbox:     false,
-	}
+	caps := unavailableSandboxCapabilities()
 	h := newHarness(t, withApproval(config.ApprovalAuto), withCapabilities(caps), func(h *harness) {
 		h.cfg.Config.Sandbox = config.SandboxConfig{
 			Mode:          config.SandboxWorkspaceWrite,
@@ -274,13 +262,9 @@ func TestAdaptiveBareHostEmitsTypedQuestionAndAcceptsOptionID(t *testing.T) {
 
 func TestUnavailablePoliciesAskPromptEachAllowFail(t *testing.T) {
 	t.Parallel()
-	caps := runner.Capabilities{
-		Backend:            "landlock",
-		Available:          false,
-		UnavailableCause:   sandboxCauseText,
-		OuterSandbox:       true,
-		OuterSandboxReason: "/.dockerenv",
-	}
+	caps := unavailableSandboxCapabilities()
+	caps.OuterSandbox = true
+	caps.OuterSandboxReason = "/.dockerenv"
 	t.Run("ask prompts even in outer sandbox", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t, withApproval(config.ApprovalAuto), withCapabilities(caps), func(h *harness) {
@@ -446,11 +430,7 @@ func TestClassifiedSandboxDenialAbortsBlindRetryLoopAndGateRetries(t *testing.T)
 			blockedDir: outside,
 			denialText: "touch: cannot touch '" + filepath.Join(outside, "a.txt") + "': Permission denied\n",
 		}
-		h := newHarness(t, withApproval(config.ApprovalAuto), func(h *harness) {
-			h.cfg.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxWorkspaceWrite}
-			h.cfg.SandboxCapabilities = func() runner.Capabilities {
-				return runner.Capabilities{Backend: "landlock", Available: true}
-			}
+		h := newHarness(t, withAvailableSandbox(config.ApprovalAuto), func(h *harness) {
 			h.cfg.Decider = &countingDecider{}
 			h.cfg.Runner = func(ctx context.Context, id, name string) (runner.Runner, error) {
 				inner, runErr := h.runner(ctx, id, name)
@@ -483,11 +463,7 @@ func TestClassifiedSandboxDenialAbortsBlindRetryLoopAndGateRetries(t *testing.T)
 			blockedDir: outside,
 			denialText: "touch: cannot touch '" + filepath.Join(outside, "gate.txt") + "': Permission denied\n",
 		}
-		h := newHarness(t, withApproval(config.ApprovalAuto), func(h *harness) {
-			h.cfg.Config.Sandbox = config.SandboxConfig{Mode: config.SandboxWorkspaceWrite}
-			h.cfg.SandboxCapabilities = func() runner.Capabilities {
-				return runner.Capabilities{Backend: "landlock", Available: true}
-			}
+		h := newHarness(t, withAvailableSandbox(config.ApprovalAuto), func(h *harness) {
 			h.cfg.GateCommand = "touch " + filepath.Join(outside, "gate.txt")
 			h.cfg.Runner = func(ctx context.Context, id, name string) (runner.Runner, error) {
 				inner, runErr := h.runner(ctx, id, name)
@@ -547,12 +523,7 @@ func TestParentPropagatesSandboxChoiceAndGrantedRootsToChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	grantedRoot = filepath.Clean(grantedRoot)
-	caps := runner.Capabilities{
-		Backend:          "landlock",
-		Available:        false,
-		UnavailableCause: sandboxCauseText,
-		OuterSandbox:     false,
-	}
+	caps := unavailableSandboxCapabilities()
 	h := newHarness(t, withApproval(config.ApprovalAuto), withCapabilities(caps), func(h *harness) {
 		h.cfg.Config.Sandbox = config.SandboxConfig{
 			Mode:          config.SandboxWorkspaceWrite,

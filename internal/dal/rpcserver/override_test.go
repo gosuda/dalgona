@@ -220,6 +220,31 @@ func TestTurnStartRejectsUnknownOverrides(t *testing.T) {
 		rpc.CodeInvalidParams, "approvalPolicy: an approval policy object must be granular")
 }
 
+func TestTurnStartAfterYoloInheritsRecordedSandbox(t *testing.T) {
+	r := newSandboxInspectionRig(t)
+	c := r.connect()
+	for _, tc := range []struct{ sandbox, approval, want string }{
+		{"workspace-write", "untrusted", "workspaceWrite"},
+		{"read-only", "on-request", "readOnly"},
+		{"danger-full-access", "untrusted", "dangerFullAccess"},
+	} {
+		t.Run(tc.sandbox, func(t *testing.T) {
+			threadID := startThread(t, r, c, map[string]any{"approvalPolicy": "never", "sandbox": tc.sandbox})
+			var masked rpc.ThreadResumeResponse
+			c.ok("thread/resume", rpc.ThreadResumeParams{ThreadID: threadID}, &masked)
+			expect(t, masked.Sandbox.Type == "dangerFullAccess" && masked.EffectiveSandbox != nil && masked.EffectiveSandbox.Mode == "off", "yolo sandbox", masked)
+			overrideTurn(t, c, rpc.TurnStartParams{
+				ThreadID:       threadID,
+				Input:          []rpc.InputItem{{Type: "text", Text: "inherit"}},
+				ApprovalPolicy: tc.approval,
+			})
+			var resumed rpc.ThreadResumeResponse
+			c.ok("thread/resume", rpc.ThreadResumeParams{ThreadID: threadID}, &resumed)
+			expect(t, resumed.ApprovalPolicy == tc.approval && resumed.Sandbox.Type == tc.want, "inherited sandbox after yolo", resumed)
+		})
+	}
+}
+
 func TestTurnStartLiveSandboxSwitchingDoesNotMutateSettings(t *testing.T) {
 	r := newSandboxInspectionRig(t)
 	c := r.connect()

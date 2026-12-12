@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -446,10 +445,6 @@ func (t *Tool) wait(ctx context.Context, run runner.Runner, spec runner.ProcessS
 	}
 }
 
-type sandboxDenialMeta struct {
-	Denial *runner.DenialDiagnosis `json:"sandbox_denial"`
-}
-
 func attachSandboxDenial(result *tool.Result, exit *runner.Exit, outputTail []byte, sandbox runner.Sandbox) {
 	if exit == nil || exit.Code == 0 {
 		return
@@ -464,8 +459,8 @@ func attachSandboxDenial(result *tool.Result, exit *runner.Exit, outputTail []by
 		result.Output = append(result.Output, '\n')
 		result.Output = append(result.Output, diag.Hint...)
 	}
-	if encoded, err := json.Marshal(sandboxDenialMeta{Denial: diag}); err == nil {
-		result.Meta = jsontext.Value(encoded)
+	if meta, err := (runner.DenialMeta{Diagnosis: *diag}).Encode(); err == nil {
+		result.Meta = meta
 	}
 }
 

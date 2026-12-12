@@ -25,12 +25,8 @@ func TestWritableRootsResolveSymlinkAndSkipMissingOptional(t *testing.T) {
 		t.Fatal(err)
 	}
 	missing := filepath.Join(base, "missing-optional")
-	h := newHarness(t, func(h *harness) {
-		h.cfg.Config.Sandbox = config.SandboxConfig{
-			Mode:          config.SandboxWorkspaceWrite,
-			WritableRoots: []string{link, missing},
-		}
-		h.cfg.SandboxCause = func() string { return "" }
+	h := newHarness(t, withAvailableSandbox(config.ApprovalAuto), func(h *harness) {
+		h.cfg.Config.Sandbox.WritableRoots = []string{link, missing}
 	})
 	thread := h.start()
 	compiled, err := thread.CompiledSandbox()

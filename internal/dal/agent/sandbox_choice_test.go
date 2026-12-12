@@ -17,7 +17,7 @@ func withUnavailableSandbox(approval config.Approval) func(*harness) {
 	return func(h *harness) {
 		h.cfg.Config.Approval = approval
 		h.cfg.Config.Sandbox.Mode = config.SandboxWorkspaceWrite
-		h.cfg.SandboxCause = func() string { return sandboxCauseText }
+		h.cfg.SandboxCapabilities = unavailableSandboxCapabilities
 	}
 }
 

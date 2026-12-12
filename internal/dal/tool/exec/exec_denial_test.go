@@ -3,7 +3,6 @@ package exec_test
 import (
 	"context"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -78,14 +77,16 @@ func requirePreservedSandbox(t *testing.T, got, want runner.Sandbox) {
 
 func requireDenialMeta(t *testing.T, raw jsontext.Value, wantDir string) {
 	t.Helper()
-	var meta struct {
-		Denial *runner.DenialDiagnosis `json:"sandbox_denial"`
+	meta, err := runner.DecodeDenialMeta(raw)
+	if err != nil || meta == nil {
+		t.Fatalf("decode denial metadata %q: %v", raw, err)
 	}
-	if err := json.Unmarshal(raw, &meta); err != nil {
-		t.Fatalf("unmarshal meta %q: %v", raw, err)
+	diag := meta.Diagnosis
+	if diag.BlockedDir != wantDir || diag.RawPath != filepath.Join(wantDir, "secret.txt") {
+		t.Fatalf("denial paths = %+v, want secret.txt inside %q", diag, wantDir)
 	}
-	if meta.Denial == nil || meta.Denial.BlockedDir != wantDir {
-		t.Fatalf("meta.Denial = %+v, want BlockedDir %q", meta.Denial, wantDir)
+	if diag.Kind != "filesystem-or-sandbox-denied" || !strings.Contains(diag.Hint, wantDir) {
+		t.Fatalf("missing filesystem denial diagnosis for %q: %+v", wantDir, diag)
 	}
 }
 

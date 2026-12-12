@@ -113,7 +113,6 @@ type HostConfig struct {
 	MemorySource        MemorySource
 	MCPStatus           func(ctx context.Context, cwd string) []MCPServerStatus
 	MCPInventory        func(ctx context.Context, cwd string) (MCPInventory, error)
-	SandboxCause        func() string
 	SandboxCapabilities func() runner.Capabilities
 	ToolNotes           []string
 	ProviderIDs         []string

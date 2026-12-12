@@ -56,6 +56,12 @@ A fork copies the events of the active path of the source with their `operation_
 
 Text and raw JSON fields named in this section MAY use the blob-reference form. Snapshot metadata in `tool.completed.meta` MUST remain inline and MUST NOT exceed 64 KiB. A `hashline` member holds the C15 object. It MUST NOT use a top-level `ref`, `path`, `blob`, or `captures` member.
 
+An `exec` completion MAY carry a `sandbox_denial` object in `meta`.
+It contains `kind` and `hint` strings and optional `blocked_dir` and `raw_path` strings.
+Before journaling, the host MUST mask secrets in `hint`, `blocked_dir`, and `raw_path`.
+Masking MUST preserve other metadata members, including unknown members inside `sandbox_denial`.
+The host MUST reject malformed denial metadata rather than journal it unmasked.
+
 ### Image attachments
 
 A `user.message` MUST carry at most 10 images in its `images` member.

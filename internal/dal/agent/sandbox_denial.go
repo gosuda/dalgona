@@ -1,10 +1,8 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/jsontext"
-	json "encoding/json/v2"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,19 +21,12 @@ const (
 	sandboxRetryAbortMessage = "sandbox denial retry aborted: this command was already blocked by the sandbox; change approach, escalate, or switch sandbox mode"
 )
 
-type execDenialMeta struct {
-	Denial *runner.DenialDiagnosis `json:"sandbox_denial"`
-}
-
 func sandboxDenialFromMeta(meta jsontext.Value) *runner.DenialDiagnosis {
-	if !bytes.Contains(meta, []byte(`"sandbox_denial"`)) {
+	decoded, err := runner.DecodeDenialMeta(meta)
+	if err != nil || decoded == nil {
 		return nil
 	}
-	var decoded execDenialMeta
-	if err := json.Unmarshal(meta, &decoded); err != nil {
-		return nil
-	}
-	return decoded.Denial
+	return &decoded.Diagnosis
 }
 
 func sandboxDenialHint(meta jsontext.Value) string {
@@ -75,28 +66,22 @@ func (w *worker) maskDenialDiagnosis(diag runner.DenialDiagnosis) (runner.Denial
 }
 
 func (w *worker) maskToolMeta(meta jsontext.Value) (jsontext.Value, error) {
-	diag := sandboxDenialFromMeta(meta)
-	if diag == nil {
+	decoded, err := runner.DecodeDenialMeta(meta)
+	if err != nil {
+		return nil, err
+	}
+	if decoded == nil {
 		return meta, nil
 	}
-	masked, err := w.maskDenialDiagnosis(*diag)
+	masked, err := w.maskDenialDiagnosis(decoded.Diagnosis)
 	if err != nil {
 		return nil, err
 	}
-	var fields map[string]jsontext.Value
-	if err = json.Unmarshal(meta, &fields); err != nil {
-		return nil, err
+	if masked == decoded.Diagnosis {
+		return meta, nil
 	}
-	encoded, err := json.Marshal(masked)
-	if err != nil {
-		return nil, err
-	}
-	fields["sandbox_denial"] = jsontext.Value(encoded)
-	out, err := json.Marshal(fields)
-	if err != nil {
-		return nil, err
-	}
-	return jsontext.Value(out), nil
+	decoded.Diagnosis = masked
+	return decoded.Encode()
 }
 
 func sandboxDenialFromResult(result tool.Result, sandbox runner.Sandbox) *runner.DenialDiagnosis {

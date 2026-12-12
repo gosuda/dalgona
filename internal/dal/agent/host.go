@@ -57,33 +57,25 @@ type Host struct {
 	spend    *SpendCache
 }
 
-func sandboxCapabilitiesOf(cfg HostConfig) func() runner.Capabilities {
-	if cfg.SandboxCapabilities != nil {
-		return cfg.SandboxCapabilities
-	}
-	if cfg.SandboxCause != nil {
-		causeFn := cfg.SandboxCause
-		return func() runner.Capabilities {
-			cause := causeFn()
-			return runner.Capabilities{
-				Available:        cause == "",
-				UnavailableCause: cause,
-			}
-		}
-	}
-	return runner.HostCapabilities
-}
-
 func (h *Host) SandboxCapabilities() runner.Capabilities {
 	return h.cfg.SandboxCapabilities()
 }
 
-func NewHost(cfg HostConfig) (*Host, error) {
+func (cfg *HostConfig) prepare() error {
 	if cfg.Journal == nil || cfg.Providers == nil || cfg.Tools == nil || cfg.Runner == nil {
-		return nil, errors.New("agent: host needs a journal, providers, a tool set, and a runner factory")
+		return errors.New("agent: host needs a journal, providers, a tool set, and a runner factory")
 	}
 	cfg.Product = cmp.Or(cfg.Product, cfg.Config.Product, config.ProductDalgona)
-	cfg.SandboxCapabilities = sandboxCapabilitiesOf(cfg)
+	if cfg.SandboxCapabilities == nil {
+		cfg.SandboxCapabilities = runner.HostCapabilities
+	}
+	return nil
+}
+
+func NewHost(cfg HostConfig) (*Host, error) {
+	if err := cfg.prepare(); err != nil {
+		return nil, err
+	}
 	h := &Host{
 		cfg: cfg, live: cfg.Config, journal: cfg.Journal, log: cmp.Or(cfg.Logger, slog.Default()), clock: cfg.Clock,
 		closing: make(chan struct{}), closedDone: make(chan struct{}),

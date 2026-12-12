@@ -19,8 +19,10 @@ A command MAY read any path. Network access MUST stay allowed unless `network = 
 - the thread working directory
 - trusted host `os.TempDir()`
 - scoped cache directory `<os.UserCacheDir()>/dalgona/sandbox-cache`, or `<TempDir>/dalgona-sandbox-cache-<uid>` when unwritable
-- validated linked git worktree commondir (regular `.git` file pointing to `worktrees/<name>/commondir` with valid `HEAD` and `objects/`)
+- the verified common Git directory of the current linked worktree
 - each resolvable entry in `[sandbox].writable_roots` and thread-granted roots
+
+The nearest `.git` marker MUST be a regular file naming `<common>/worktrees/<name>` with `gitdir: ` for a linked worktree grant. The administrative directory's regular `gitdir` file MUST resolve back to that exact `.git` marker. Its regular `commondir` file MUST resolve to the administrative directory's grandparent. The host MUST resolve relative paths from each file's directory and compare canonical paths. The common directory MUST contain a regular `HEAD` file and an `objects` directory. If any check fails, the host MUST omit the implicit Git grant.
 
 The host MUST compute temp and cache roots before spawning `__shim` so child environment variables cannot widen writable roots. The runner MUST expand leading `~` via host home and resolve relative `[sandbox].writable_roots` against `cwd`. Every resolved root MUST pass through `filepath.EvalSymlinks`. Missing optional entries in `[sandbox].writable_roots` MUST be recorded in `SkippedRoots` rather than failing the command.
 
@@ -37,6 +39,8 @@ An `exec` call MUST resolve a relative `cwd` against the thread working director
 ## Capabilities
 
 `HostCapabilities()` MUST probe the host once per process and return `Capabilities` with `Backend`, `Available`, `UnavailableCause`, `Modes`, `NetworkEnforcement`, `NetworkDetail`, `SocketIsolation`, `OuterSandbox`, `OuterSandboxReason`, and `Detail`. `UnavailableCause()` returns `HostCapabilities().UnavailableCause`.
+
+The agent MUST use one capability provider for availability, cause, supported modes, and network enforcement. It defaults to `HostCapabilities()`.
 
 `DetectOuterSandbox()` detects an outer container or sandbox from `DALGONA_OUTER_SANDBOX=1`, `/.dockerenv`, `/run/.containerenv`, or cgroup markers (`docker`, `kubepods`, `containerd`, `libpod`, `crio-`, `lxc`) in `/proc/1/cgroup` and `/proc/self/cgroup`.
 
