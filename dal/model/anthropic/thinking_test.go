@@ -2,12 +2,12 @@ package anthropic
 
 import (
 	"context"
-	"encoding/json/jsontext"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	json "encoding/json/v2"
@@ -228,9 +228,10 @@ func assertAuthorizedHeaders(t *testing.T, provider *Provider, wantAuth, wantBet
 
 func TestTextOnlyThinkingSignatureCacheAndBound(t *testing.T) {
 	t.Parallel()
-	var lastBody []byte
+	var lastBody atomic.Pointer[[]byte]
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		lastBody, _ = io.ReadAll(r.Body)
+		raw, _ := io.ReadAll(r.Body)
+		lastBody.Store(&raw)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, textOnlyThinkingSSE("answer-unique-1", "reason-unique-1", "sig-a.", "sig-b"))
 	}))
@@ -252,16 +253,16 @@ func TestTextOnlyThinkingSignatureCacheAndBound(t *testing.T) {
 	if second.failure != nil {
 		t.Fatalf("second error: %v", second.failure.Err)
 	}
-	content := assistantContent(t, decodeSignatureRequest(t, lastBody))
+	content := assistantContent(t, decodeSignatureRequest(t, *lastBody.Load()))
 	if len(content) != 2 || content[0].Type != "thinking" || content[0].Signature != "sig-a.sig-b" || content[1].Type != "text" {
 		t.Fatalf("replayed content = %+v, want thinking(sig-a.sig-b) + text", content)
 	}
 	assertDisabledReasoningDropsCachedSignature(t, provider, "answer-unique-1", "reason-unique-1", &lastBody)
 	assertUncachedTextTurnOmitsSignature(t, provider, &lastBody)
-	assertAnthropicCacheEvictsAt256(t, provider, &lastBody)
+	assertAnthropicCacheEvictsAt256(t)
 }
 
-func assertDisabledReasoningDropsCachedSignature(t *testing.T, provider *Provider, text, reasoning string, lastBody *[]byte) {
+func assertDisabledReasoningDropsCachedSignature(t *testing.T, provider *Provider, text, reasoning string, lastBody *atomic.Pointer[[]byte]) {
 	t.Helper()
 	_ = collectStream(t, provider, model.Request{
 		Model: "claude-opus-5-5",
@@ -270,12 +271,12 @@ func assertDisabledReasoningDropsCachedSignature(t *testing.T, provider *Provide
 			{Role: "user", Text: "follow-up"},
 		},
 	})
-	if strings.Contains(string(*lastBody), `"thinking"`) || strings.Contains(string(*lastBody), `"signature"`) {
-		t.Fatalf("disabled reasoning still replayed cached signature: %s", *lastBody)
+	if strings.Contains(string(*lastBody.Load()), `"thinking"`) || strings.Contains(string(*lastBody.Load()), `"signature"`) {
+		t.Fatalf("disabled reasoning still replayed cached signature: %s", *lastBody.Load())
 	}
 }
 
-func assertUncachedTextTurnOmitsSignature(t *testing.T, provider *Provider, lastBody *[]byte) {
+func assertUncachedTextTurnOmitsSignature(t *testing.T, provider *Provider, lastBody *atomic.Pointer[[]byte]) {
 	t.Helper()
 	_ = collectStream(t, provider, model.Request{
 		Model:     "claude-opus-5-5",
@@ -285,27 +286,30 @@ func assertUncachedTextTurnOmitsSignature(t *testing.T, provider *Provider, last
 			{Role: "user", Text: "follow-up"},
 		},
 	})
-	content := assistantContent(t, decodeSignatureRequest(t, *lastBody))
+	content := assistantContent(t, decodeSignatureRequest(t, *lastBody.Load()))
 	if len(content) != 1 || content[0].Type != "text" {
 		t.Fatalf("uncached assistant turn replayed unexpected blocks: %+v", content)
 	}
 }
 
-func assertAnthropicCacheEvictsAt256(t *testing.T, provider *Provider, lastBody *[]byte) {
+func assertAnthropicCacheEvictsAt256(t *testing.T) {
 	t.Helper()
-	var currentSig string
-	var body []byte
+	var requests atomic.Int64
+	var body atomic.Pointer[[]byte]
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		body, _ = io.ReadAll(r.Body)
+		raw, _ := io.ReadAll(r.Body)
+		body.Store(&raw)
+		currentSig := "sig-sentinel-0"
+		if index := requests.Add(1) - 1; index > 0 {
+			currentSig = fmt.Sprintf("sig-fill-%d", index)
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, textOnlyThinkingSSE("evict-"+currentSig, "reason-"+currentSig, currentSig, ""))
 	}))
 	defer server.Close()
 	p := New(Config{BaseURL: server.URL, APIKey: testKey})
-	currentSig = "sig-sentinel-0"
 	_ = collectStream(t, p, model.Request{Model: "claude-opus-5-5", Reasoning: "high", Messages: []model.Message{{Role: "user", Text: "seed"}}})
-	for i := 1; i <= 256; i++ {
-		currentSig = fmt.Sprintf("sig-fill-%d", i)
+	for range 256 {
 		_ = collectStream(t, p, model.Request{Model: "claude-opus-5-5", Reasoning: "high", Messages: []model.Message{{Role: "user", Text: "fill"}}})
 	}
 	_ = collectStream(t, p, model.Request{
@@ -316,7 +320,7 @@ func assertAnthropicCacheEvictsAt256(t *testing.T, provider *Provider, lastBody 
 			{Role: "user", Text: "check-evicted"},
 		},
 	})
-	content := assistantContent(t, decodeSignatureRequest(t, body))
+	content := assistantContent(t, decodeSignatureRequest(t, *body.Load()))
 	if len(content) != 1 || content[0].Type != "text" {
 		t.Fatalf("evicted sentinel entry was still replayed: %+v", content)
 	}
@@ -328,13 +332,10 @@ func assertAnthropicCacheEvictsAt256(t *testing.T, provider *Provider, lastBody 
 			{Role: "user", Text: "check-retained"},
 		},
 	})
-	retained := assistantContent(t, decodeSignatureRequest(t, body))
+	retained := assistantContent(t, decodeSignatureRequest(t, *body.Load()))
 	if len(retained) != 2 || retained[0].Type != "thinking" || retained[0].Signature != "sig-fill-256" {
 		t.Fatalf("newest entry missing after eviction: %+v", retained)
 	}
-	_ = lastBody
-	_ = provider
-	_ = jsontext.Value{}
 }
 
 func textOnlyThinkingSSE(text, thinking, sig1, sig2 string) string {

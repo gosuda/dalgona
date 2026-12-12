@@ -77,10 +77,10 @@ func (l *Local) Start(ctx context.Context, spec ProcessSpec) error {
 }
 
 func (l *Local) startEnvironment(ctx context.Context, spec ProcessSpec) []string {
-	if spec.EnvResolved || l.shellEnv == nil {
+	if spec.EnvResolved || !l.shellEnv.snapshotEnabled() {
 		return spec.Env
 	}
-	return overlayEnvironment(l.shellEnv.Resolve(ctx, os.Environ()), spec.Env)
+	return overlayEnvironment(l.shellEnv.resolve(ctx, os.Environ()), spec.Env)
 }
 
 func removeRunDir(dir string) {

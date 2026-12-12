@@ -379,6 +379,7 @@ type childHistory struct {
 	prompts int
 	nudged  bool
 	yield   *event.ToolStarted
+	turn    event.TurnCompleted
 	last    event.AssistantMessage
 	yields  map[string]event.ToolStarted
 }
@@ -396,6 +397,8 @@ func (h *childHistory) add(e event.Event) {
 	case event.UserMessage:
 		h.prompts++
 		h.nudged = h.nudged || value.Text == yieldNudge
+	case event.TurnCompleted:
+		h.turn = value
 	case event.AssistantMessage:
 		h.last = value
 	case event.ToolStarted:
@@ -403,9 +406,13 @@ func (h *childHistory) add(e event.Event) {
 			h.yields[value.CallID] = value
 		}
 	case event.ToolCompleted:
-		if started, ok := h.yields[value.CallID]; ok && value.OK {
-			h.yield = &started
-		}
+		h.completeYield(value)
+	}
+}
+
+func (h *childHistory) completeYield(done event.ToolCompleted) {
+	if started, ok := h.yields[done.CallID]; ok && done.OK {
+		h.yield = &started
 	}
 }
 

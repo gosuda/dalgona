@@ -26,8 +26,8 @@ def build(spec):
     nodes.append({
         "id": "verify",
         "role": "verifier",
-        "prompt": "Run independent oracle verification and taste audit for: " + goal,
+        "prompt": "Run independent oracle verification and a taste audit for: " + goal + "\nRun the relevant tests and report the commands and results. Do not edit project files. Keep scratch files under .dalgona-verify/ and remove your files when done.",
         "needs": build_ids,
-        "writes": [],
+        "writes": [".dalgona-verify/**"],
     })
     return {"recipe": "boost", "nodes": nodes}

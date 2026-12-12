@@ -15,6 +15,7 @@ import (
 var errTerminalEvent = errors.New("openai: terminal response event")
 
 type responseState struct {
+	history        reasoningHistory
 	stream         *model.EventStream
 	freeform       map[string]bool
 	tools          map[int]*model.ToolCall
@@ -294,7 +295,8 @@ func (s *responseState) finish() error {
 		return errors.New("openai: stream completed with an unfinished tool call")
 	}
 	if !s.sawTool && len(s.reasoningItems) > 0 {
-		defaultReasoningCache.put(s.text.String(), s.reasoning.String(), encodeReasoningSignature(s.reasoningItems))
+		s.history.appendMessage(model.Message{Role: "assistant", Text: s.text.String(), Reasoning: s.reasoning.String()})
+		defaultReasoningCache.put(s.history.key(), encodeReasoningSignature(s.reasoningItems))
 	}
 	return nil
 }

@@ -34,7 +34,9 @@ Claims MUST reject absolute paths, backslashes, NUL, control characters, drive p
 
 Empty writes mean no writes. An empty-writes node MUST force a read-only authority intersection with enforced read-only confinement. A writing profile MUST NOT override it. Nonempty writes MUST run in isolated `git worktree` sandboxes. Actual patch paths, including rename sources and destinations, MUST remain inside the claims. Parallel wave patches MUST merge through atomic `git apply --3way` and reject conflicts with zero partial workspace corruption.
 
-An omitted schema accepts any output text. With a schema, the node output MUST be one valid JSON value that matches the schema. Whitespace around the value is permitted. An `integer` is a number without a fractional part. The check MUST use the exact decimal value of the number, not a rounded binary value. An `enum` member matches by canonical JSON value. An explicit null schema is invalid. Schemas consume the shared 16384-byte, depth-16 keyword subset with no references and no external resolution.
+When the requested working directory lies below a Git root, each isolated child MUST start in the corresponding subdirectory of its worktree. Claims, including `.`, MUST stay relative to that subdirectory. Patch capture and application MUST use repository-relative paths and reject changes outside the requested directory.
+
+An omitted schema accepts any output text. A string yielded as data MUST retain its JSON quotes when a schema is present. Without a schema the worker returns the decoded string. With a schema, the node output MUST be one valid JSON value that matches the schema. Whitespace around the value is permitted. An `integer` is a number without a fractional part. The check MUST use the exact decimal value of the number, not a rounded binary value. An `enum` member matches by canonical JSON value. An explicit null schema is invalid. Schemas consume the shared 16384-byte, depth-16 keyword subset with no references and no external resolution.
 
 ## Ordering and overlap
 
@@ -71,5 +73,7 @@ Schema errors retain the shared schema exact strings.
 ## Runtime limits and live topology
 
 `internal/dal/scripthost` MUST compile declarative graphs for built-in recipes (`boost`, `teamwork`, `swarm`) and workspace `.star` files. Child spawning MUST enforce `maxChildren = 4` with FIFO slot parking when all slots are busy. The `"post"` tool MUST stay exempt from child tool ceilings. `Postbox` delivery MUST stay scoped to threads in the same run.
+
+Without a nonempty `operationId`, each `/run` MUST start a fresh run with distinct child thread IDs. This rule also applies to identical requests. Retrying the same target on the same thread with the same nonempty `operationId` MUST preserve the run ID.
 
 Live topology updates MUST emit flat `dalgona/topology/updated` payloads. Clients MUST render Wave-grouped `/agents` cards and an opt-in 4-palette D2 `Graph` tab.

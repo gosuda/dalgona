@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -97,6 +98,17 @@ func withTestRecipeWorker(t *testing.T, fn func(*agent.Thread) orchestrate.Worke
 	t.Cleanup(func() { recipeNodeWorker = prev })
 }
 
+func initRecipeRepository(t *testing.T, dir string) {
+	t.Helper()
+	for _, args := range [][]string{{"init"}, {"config", "user.name", "Test"}, {"config", "user.email", "test@example.invalid"}, {"commit", "--allow-empty", "-m", "init"}} {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+}
+
 func TestRunRecipeCompilesAndRunsThroughDaemon(t *testing.T) {
 	home, work := shortDaemonHome(t), t.TempDir()
 	userHome := t.TempDir()
@@ -136,6 +148,8 @@ def build(spec):
 	if !strings.Contains(out.String(), "synth:") || !strings.Contains(out.String(), "label=plain text") || !strings.Contains(out.String(), "goal=ship feature n=2") {
 		t.Fatalf("star stdout = %q", out.String())
 	}
+
+	initRecipeRepository(t, work)
 
 	out.Reset()
 	errOut.Reset()
@@ -436,7 +450,7 @@ func TestDefaultRecipeNodeWorkerPropagatesWorkspaceToChildCwd(t *testing.T) {
 		}
 		var workErr error
 		out, workErr = defaultRecipeNodeWorker(parent)(turnCtx, orchestrate.WorkerInput{
-			Node:      scripthost.Node{ID: "worker-1", Prompt: "build in wt"},
+			Node:      scripthost.Node{ID: "worker-1", Prompt: "build in wt", Schema: jsontext.Value(`{"type":"string"}`)},
 			Prompt:    "build in wt",
 			Workspace: wtDir,
 		})
@@ -446,8 +460,8 @@ func TestDefaultRecipeNodeWorkerPropagatesWorkspaceToChildCwd(t *testing.T) {
 		}
 		return compErr
 	})
-	if err != nil || out.Text != "done" {
-		t.Fatalf("defaultRecipeNodeWorker = (%+v, %v), want text=done", out, err)
+	if err != nil || out.Text != "\"done\"" {
+		t.Fatalf("defaultRecipeNodeWorker = (%+v, %v), want text=\"done\"", out, err)
 	}
 	assertChildThreadCwd(t, host, parent.ID(), wtDir, repoDir)
 }

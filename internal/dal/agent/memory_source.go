@@ -79,7 +79,7 @@ func FileMemorySource(maxBytes int) MemorySource {
 }
 
 func (h *Host) memoryEnabled() bool {
-	return h.cfg.Product != config.ProductDal && h.cfg.Config.Memory.Enabled
+	return h.cfg.Product != config.ProductDal && h.Config().Memory.Enabled
 }
 
 func (h *Host) memoryMaxBytes() int {

@@ -12,6 +12,7 @@ If a layer cannot be read or fails validation, `Load` MUST return an error.
 
 `shell_env` defaults to `snapshot` in both products.
 `inherit` disables login-shell capture and uses the current daemon environment.
+After a successful `shell_env` write, the next local command MUST use the new mode without a restart, including commands in existing threads and `Host.Exec` calls.
 Other values MUST fail with `<file>:<line>: shell_env must be one of snapshot, inherit`.
 
 ## MCP HTTP authentication
@@ -145,6 +146,9 @@ The interactive settings MUST use the keys in the table below.
 The `auto` theme MUST follow the system and use `night` or `day`. The `auto-soft` theme MUST follow the system and use `soft-night` or `soft-day`. The `status_hide` key MUST NOT name `model`.
 
 `Host.WriteSettings` MUST apply each interactive setting to the running host at once. A rejected edit MUST leave the running settings and `settings.toml` unchanged. A saved `approval` or `sandbox.mode` MUST NOT change a thread that is already running. Each thread keeps the values that its journal records.
+
+New threads MUST use the current `memory.enabled` value before reading project memory.
+
 Live setting writes MUST apply product restrictions before persistence. `dal` MUST reject dalgona-only roots and dalgona-only interactive settings, including `edit_review.enabled` and `memory.enabled`. File loading in `dal` still accepts `[memory]` for compatibility.
 
 When no layer sets `[approval_decider] threshold`, its value MUST be `0.9`.

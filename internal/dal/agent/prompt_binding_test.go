@@ -55,6 +55,29 @@ func TestPromptBindingFreezesSystemAcrossRounds(t *testing.T) {
 	}
 }
 
+func TestLiveMemorySettingControlsNewThreadReads(t *testing.T) {
+	var reads atomic.Int32
+	h := newHarness(t, func(h *harness) {
+		h.cfg.MemorySource = func(context.Context, string) (string, error) {
+			reads.Add(1)
+			return "shared decision", nil
+		}
+	})
+	h.model.push(text("first"), text("second"))
+	for i, enabled := range []bool{false, true} {
+		if err := h.host.WriteSettings(config.SettingEdit{Key: "memory.enabled", Value: enabled}); err != nil {
+			t.Fatal(err)
+		}
+		thread := h.start()
+		h.submit(thread, "hello")
+		h.waitIdle(thread)
+		system, _ := h.model.request(i)["instructions"].(string)
+		if strings.Contains(system, "shared decision") != enabled || int(reads.Load()) != i {
+			t.Fatalf("memory.enabled=%t: reads=%d, instructions=%q", enabled, reads.Load(), system)
+		}
+	}
+}
+
 func TestDalNeverReadsProjectMemory(t *testing.T) {
 	var reads atomic.Int32
 	h := newHarness(t, func(h *harness) {

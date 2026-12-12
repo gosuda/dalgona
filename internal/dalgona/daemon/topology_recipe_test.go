@@ -231,15 +231,59 @@ func TestRecipeRunHookDeterministicIDAndLiveTopology(t *testing.T) {
 		Prompt:      "audit cache",
 		OperationID: "op-deterministic-1",
 	}
-	wantRunID := assertDeterministicRunID(t, thread.ID(), params)
 	res, err := opts.RecipeRunHook(t.Context(), params)
 	if err != nil {
 		t.Fatalf("RecipeRunHook: %v", err)
 	}
-	if res.RunID != wantRunID || res.ThreadID != thread.ID() || res.Status != rpc.RecipeRunStatusStarted {
-		t.Fatalf("RecipeRunResult = %+v, want runID=%q threadID=%q status=%q", res, wantRunID, thread.ID(), rpc.RecipeRunStatusStarted)
+	if !strings.HasPrefix(res.RunID, "recipe-") || res.ThreadID != thread.ID() || res.Status != rpc.RecipeRunStatusStarted {
+		t.Fatalf("RecipeRunResult = %+v, want recipe run started on thread %q", res, thread.ID())
 	}
 	waitForRecipeTopologyDone(t, doneCh)
+	native.recipes.wg.Wait()
+	retry, err := opts.RecipeRunHook(t.Context(), params)
+	if err != nil {
+		t.Fatalf("RecipeRunHook retry: %v", err)
+	}
+	native.recipes.wg.Wait()
+	if retry.RunID != res.RunID {
+		t.Fatalf("retry of operation %q changed run ID from %q to %q", params.OperationID, res.RunID, retry.RunID)
+	}
+}
+
+func TestRecipeRunHookWithoutOperationIDStartsFreshChildren(t *testing.T) {
+	t.Parallel()
+	host := newYieldTestHost(t)
+	workspace := t.TempDir()
+	const source = `plan = {"recipe": "check", "nodes": [{"id": "inspect", "prompt": "check"}]}`
+	if err := os.WriteFile(filepath.Join(workspace, "check.star"), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	parent, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: workspace})
+	if err != nil {
+		t.Fatalf("host.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = parent.Close() })
+	recipes := newRecipeRunner(newTopologyTracker(), nil, slog.New(slog.DiscardHandler))
+	t.Cleanup(recipes.close)
+	hook := recipes.hook(host)
+	params := rpc.RecipeRunParams{ThreadID: parent.ID(), Target: "check.star", Prompt: "audit cache", Args: jsontext.Value(`{"limit":1}`)}
+
+	var runs [2]string
+	for i := range runs {
+		res, err := hook(t.Context(), params)
+		if err != nil {
+			t.Fatalf("RecipeRunHook: %v", err)
+		}
+		recipes.wg.Wait()
+		runs[i] = res.RunID
+	}
+	if runs[0] == runs[1] {
+		t.Errorf("identical requests without operationId reused run %q", runs[0])
+	}
+	children := childThreadIDs(host, parent.ID())
+	if len(children) != 2 || children[0] == children[1] {
+		t.Fatalf("runs %q spawned children %q, want two distinct children", runs, children)
+	}
 }
 
 func writeTwoNodeRecipeFile(t *testing.T, path string) {
@@ -278,16 +322,6 @@ func registeredServeOptions(t *testing.T, native *Native, host *agent.Host) rpcs
 		t.Fatal("native.Register did not wire RecipeRunHook")
 	}
 	return opts
-}
-
-func assertDeterministicRunID(t *testing.T, threadID string, params rpc.RecipeRunParams) string {
-	t.Helper()
-	id1 := deterministicRecipeRunID(threadID, params)
-	id2 := deterministicRecipeRunID(threadID, params)
-	if id1 != id2 || !strings.HasPrefix(id1, "recipe-") {
-		t.Fatalf("deterministic run IDs mismatch: %q vs %q", id1, id2)
-	}
-	return id1
 }
 
 func waitForRecipeTopologyDone(t *testing.T, ch <-chan rpc.TopologyUpdatedNotification) {
@@ -387,7 +421,7 @@ func TestRecipeNodeWorkerPropagatesWorkspaceToChildCwd(t *testing.T) {
 		}
 		var workErr error
 		out, workErr = worker(turnCtx, orchestrate.WorkerInput{
-			Node:      scripthost.Node{ID: "impl", Prompt: "edit in worktree"},
+			Node:      scripthost.Node{ID: "impl", Prompt: "edit in worktree", Schema: jsontext.Value(`{"type":"string"}`)},
 			Prompt:    "edit in worktree",
 			Workspace: wtDir,
 		})
@@ -397,8 +431,8 @@ func TestRecipeNodeWorkerPropagatesWorkspaceToChildCwd(t *testing.T) {
 		}
 		return compErr
 	})
-	if err != nil || out.Text != "done" {
-		t.Fatalf("nodeWorker = (%+v, %v), want text=done", out, err)
+	if err != nil || out.Text != "\"done\"" {
+		t.Fatalf("nodeWorker = (%+v, %v), want text=\"done\"", out, err)
 	}
 	child := findChildThreadInfo(t, host, parent.ID())
 	if child.Cwd != wtDir || child.Cwd == repoDir {
@@ -415,6 +449,16 @@ func findChildThreadInfo(t *testing.T, host *agent.Host, parentID string) agent.
 	}
 	t.Fatalf("no child thread spawned for parent %s", parentID)
 	return agent.ThreadInfo{}
+}
+
+func childThreadIDs(host *agent.Host, parentID string) []string {
+	var children []string
+	for _, info := range host.AllThreads() {
+		if info.Parent == parentID {
+			children = append(children, info.ID)
+		}
+	}
+	return children
 }
 
 func TestRecipeRunnerLeavesStartedThreadOpenAfterExecute(t *testing.T) {

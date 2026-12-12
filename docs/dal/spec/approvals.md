@@ -18,6 +18,8 @@ Calls that fail before the gate MUST complete through a declined resolution:
 - Arguments that `tool.Repair` rejects: `invalid arguments for <name>: <error>`, by `mode:<mode>`.
 - The loop guard: `repeated call: this exact call already ran 4 times; change approach`, by `rule:loop-guard`. The key is the tool name plus the arguments in RFC 8785 canonical form. Four earlier `tool.started` records with the same key trigger the guard. Counting stops at the most recent `user.message`. Counting also stops at the most recent `tool.started` record with a different key when that record is class `edit` or `exec` and completed with `ok=true`. A failed or unfinished state-changing call MUST NOT reset the count. Other calls between repeats MUST NOT reset the count. Background `exec` calls with `action` set to `poll` are exempt from this guard.
 
+When checking for near-identical calls or repeated cycles, the loop guard MUST compare `read` calls only when their `path` values match. If both calls specify an offset, a higher offset on the later call MUST count as forward pagination, not repetition.
+
 ## Gate order
 
 The gate MUST run these stages in order. A decline is final. A positive candidate MUST NOT bypass an earlier stage.

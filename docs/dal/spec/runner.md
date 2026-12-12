@@ -123,7 +123,7 @@ The runner MUST stamp each spawned run with a fresh `DALGONA_RUN_ID` in `runid` 
 
 Each host shares one login-shell snapshot across session runners and host commands.
 `NewLocal` inherits the daemon environment without capture.
-`NewLocalWithShellEnv` enables capture when its snapshot is not nil.
+`NewLocalWithShellEnv` uses the shared snapshot only when capture is enabled. Local process starts, terminal launches, and host commands MUST read the current `shell_env` mode before resolving the environment. In `inherit` mode they MUST bypass both capture and the cached delta.
 The snapshot runs `$SHELL -lic env` with a five-second timeout and a 1 MiB output limit.
 An empty shell uses `/bin/sh` on Unix.
 Windows without a configured POSIX shell inherits the daemon environment.

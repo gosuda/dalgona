@@ -3,6 +3,7 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/jsontext"
@@ -99,11 +100,14 @@ func (r *recipeRunner) start(ctx context.Context, host *agent.Host, params rpc.R
 		return rpc.RecipeRunResult{}, err
 	}
 	plan, err := compileRecipeParams(target, resolved.cwd, params)
+	if err == nil {
+		err = requireWritableRecipeWorkspace(plan.Graph, resolved.cwd)
+	}
 	if err != nil {
 		closeOwnedThread(resolved)
 		return rpc.RecipeRunResult{}, err
 	}
-	runID := deterministicRecipeRunID(resolved.thread.ID(), params)
+	runID := nextRecipeRunID(resolved.thread.ID(), target, params.OperationID)
 	if err := r.launch(resolved, plan, runID, params.Args); err != nil {
 		return rpc.RecipeRunResult{}, err
 	}
@@ -151,22 +155,36 @@ func (r *recipeRunner) execute(launch recipeLaunch) {
 		postbox = r.postbox()
 	}
 	spec := orchestrate.RunSpec{
-		RunID:           launch.runID,
-		RepoDir:         launch.cwd,
-		SharedWorkspace: !isGitWorkspace(launch.cwd),
-		Worker:          r.nodeWorker(launch.thread, launch.runID),
-		Postbox:         postbox,
+		RunID:       launch.runID,
+		RepoDir:     launch.cwd,
+		AllowNonGit: true,
+		Worker:      r.nodeWorker(launch.thread, launch.runID),
+		Postbox:     postbox,
 		OnSnapshot: func(snap agent.TopologySnapshot) {
 			r.topology.record(launch.thread.ID(), snap)
 		},
 	}
 	res, err := r.runRecipeOnThread(r.ctx, launch, spec)
-	if len(res.Snapshot.Nodes) > 0 {
-		r.topology.record(launch.thread.ID(), res.Snapshot)
+	snap := res.Snapshot
+	if err != nil && len(snap.Nodes) == 0 {
+		snap = failedRecipeSnapshot(launch.plan)
+	}
+	if len(snap.Nodes) > 0 {
+		r.topology.record(launch.thread.ID(), snap)
 	}
 	if err != nil && r.log != nil {
 		r.log.Warn("daemon: recipe run failed", "thread", launch.thread.ID(), "run", launch.runID, "recipe", launch.plan.Recipe, "error", err)
 	}
+}
+
+func failedRecipeSnapshot(plan scripthost.CompiledPlan) agent.TopologySnapshot {
+	snap := plan.TopologySnapshot()
+	for i := range snap.Nodes {
+		snap.Nodes[i].State = "failed"
+	}
+	snap.ActiveCount, snap.DoneCount, snap.FailedCount = agent.CountTopologyNodes(snap.Nodes)
+	snap.D2Source = agent.RenderTopologyD2(snap)
+	return snap
 }
 
 func (r *recipeRunner) runRecipeOnThread(ctx context.Context, launch recipeLaunch, spec orchestrate.RunSpec) (orchestrate.RunResult, error) {
@@ -276,7 +294,7 @@ func (r *recipeRunner) nodeWorker(thread *agent.Thread, runID string) orchestrat
 				}
 			},
 		}
-		text, err := scripthost.SuperviseYield(ctx, thread, callID, req)
+		text, err := scripthost.SuperviseYield(ctx, thread, callID, req, in.Node)
 		if err != nil {
 			return orchestrate.WorkerOutput{}, err
 		}
@@ -314,6 +332,21 @@ func lookupThreadCwd(host *agent.Host, threadID string) string {
 		}
 	}
 	return ""
+}
+
+func requireWritableRecipeWorkspace(graph scripthost.Graph, cwd string) error {
+	writes := slices.ContainsFunc(graph.Nodes, func(n scripthost.Node) bool { return len(n.Writes) > 0 })
+	if !writes {
+		return nil
+	}
+	err := scripthost.ErrNotGitRepo
+	if cwd != "" {
+		_, err = scripthost.ResolveRecipeWorkspace(cwd)
+	}
+	if errors.Is(err, scripthost.ErrNotGitRepo) {
+		return &rpc.RPCError{Code: rpc.CodeInvalidParams, Message: fmt.Sprintf("%v: writing recipe nodes need a git workspace (cwd %q)", scripthost.ErrNotGitRepo, cwd)}
+	}
+	return err
 }
 
 func compileRecipeParams(target, cwd string, params rpc.RecipeRunParams) (scripthost.CompiledPlan, error) {
@@ -444,27 +477,15 @@ func isWithinRoot(root, path string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
 
-func deterministicRecipeRunID(threadID string, params rpc.RecipeRunParams) string {
+func nextRecipeRunID(threadID, target, operationID string) string {
+	if operationID == "" {
+		return "recipe-" + rand.Text()
+	}
 	h := sha256.New()
 	_, _ = h.Write([]byte(threadID))
 	_, _ = h.Write([]byte{0})
-	_, _ = h.Write([]byte(strings.TrimSpace(params.Target)))
-	_, _ = h.Write([]byte{0})
-	if params.OperationID != "" {
-		_, _ = h.Write([]byte("op:"))
-		_, _ = h.Write([]byte(params.OperationID))
-	} else {
-		_, _ = h.Write([]byte(strings.TrimSpace(params.Prompt)))
-		_, _ = h.Write([]byte{0})
-		_, _ = h.Write(params.Args)
-	}
+	_, _ = h.Write([]byte(target))
+	_, _ = h.Write([]byte("\x00op:"))
+	_, _ = h.Write([]byte(operationID))
 	return "recipe-" + hex.EncodeToString(h.Sum(nil)[:8])
-}
-
-func isGitWorkspace(dir string) bool {
-	if dir == "" {
-		return false
-	}
-	_, err := os.Stat(filepath.Join(dir, ".git"))
-	return err == nil
 }

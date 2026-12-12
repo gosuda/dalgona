@@ -22,6 +22,7 @@ const (
 	recipeStepLimit   = 1_000_000
 	recipeEntryPrefix = "recipe:"
 	nodeStatePending  = "pending"
+	boostScratchNode  = "verify"
 )
 
 //go:embed boost.star teamwork.star swarm.star
@@ -87,7 +88,20 @@ func Compile(input CompileInput) (CompiledPlan, error) {
 	if err != nil {
 		return CompiledPlan{}, err
 	}
-	return decodeCompiledRecipe(name, raw)
+	plan, err := decodeCompiledRecipe(name, raw)
+	if err != nil {
+		return CompiledPlan{}, err
+	}
+	if len(input.Source) == 0 && name == "boost" {
+		markScratchNode(plan.Graph.Nodes, boostScratchNode)
+	}
+	return plan, nil
+}
+
+func markScratchNode(nodes []Node, id string) {
+	for i := range nodes {
+		nodes[i].Scratch = nodes[i].ID == id
+	}
 }
 
 func compileGraph(recipe string, g Graph) (CompiledPlan, error) {
@@ -103,6 +117,7 @@ func cloneGraph(g Graph) Graph {
 	for i, n := range g.Nodes {
 		n.Needs = slices.Clone(n.Needs)
 		n.Writes = slices.Clone(n.Writes)
+		n.Scratch = false
 		slices.Sort(n.Needs)
 		slices.Sort(n.Writes)
 		nodes[i] = n

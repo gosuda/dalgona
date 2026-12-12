@@ -91,7 +91,9 @@ func NewHost(ctx context.Context, opts Options) (*agent.Host, func() error, erro
 	if err != nil {
 		return nil, nil, err
 	}
-	shellEnv := newShellEnv(cfg)
+	shellEnv := runner.NewLiveShellEnvSnapshot(os.Getenv("SHELL"), auth.SecretEnvironmentName, func() bool {
+		return liveConfig().ShellEnv == config.ShellEnvSnapshot
+	})
 	base := Base{Config: cfg, LiveConfig: liveConfig, Journal: journalStore, Auth: store, Local: runnerFactory(cfg.Home, shellEnv), Judge: judges.judge, Logger: opts.Logger}
 	extra, err := loadBatteries(ctx, opts, base)
 	if err != nil {
@@ -240,13 +242,6 @@ func toolSet(cfg config.Config, extra func(ctx context.Context, cwd string) []to
 		}
 		return append(tools, extra(ctx, cwd)...), nil
 	}
-}
-
-func newShellEnv(cfg config.Config) *runner.ShellEnvSnapshot {
-	if cfg.ShellEnv != config.ShellEnvSnapshot {
-		return nil
-	}
-	return runner.NewShellEnvSnapshot(os.Getenv("SHELL"), auth.SecretEnvironmentName)
 }
 
 func runnerFactory(home string, shellEnv *runner.ShellEnvSnapshot) agent.RunnerFactory {
