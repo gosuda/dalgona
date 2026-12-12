@@ -103,7 +103,9 @@ A name without `[remotes.<name>]` MUST fall back to `[runners.<name>]`.
 cloudflare boxes lose their files when the container stops; use sandbox0, modal, sprites, or docker for fully cloud mode
 ```
 
-`dalgona cloud up <name> [--copy-auth]` MUST attach the recorded box, or create `dalgona-remote-<name>` when `box_id` is empty. The new `box_id` MUST be recorded right after Create, before attach or bootstrap. A failed attach then leaves a box that `cloud up` and `cloud down` can reach. It MUST upload the local workspace when the box has no `/workspace/.dalgona-baseline`. With `--copy-auth` it MUST write the local `auth.json` to `$HOME/.dalgona/auth.json` in the box with mode 0600 through the exec server's file write. A copy failure MUST be returned before the success line. Without `--copy-auth`, it MUST print ``sign in inside the box with `dalgona --remote <name> login` ``.
+`dalgona cloud up <name> [--copy-auth]` MUST attach the recorded box, or create `dalgona-remote-<name>` when `box_id` is empty. The new `box_id` MUST be recorded right after Create, before attach or bootstrap. A failed attach then leaves a box that `cloud up` and `cloud down` can reach. It MUST upload the local workspace when the box has no `/workspace/.dalgona-baseline`. With `--copy-auth`, the client MUST use the attached box's [credential provisioning endpoint](sandbox-services.md) after workspace upload.
+It MUST wait for confirmation that the box installed the local `auth.json` at `$HOME/.dalgona/auth.json` with mode 0600.
+The client MUST NOT send credentials through the workspace or include them in command arguments. A copy failure MUST be returned before the success line. Without `--copy-auth`, it MUST print ``sign in inside the box with `dalgona --remote <name> login` ``.
 
 `dalgona cloud down <name> [--yes]` MUST ask `destroy <service> box <box_id> and every thread in it? [y/N]` unless `--yes` is set. On yes it MUST destroy the box, which holds the daemon journal, and set `box_id` to `""`.
 

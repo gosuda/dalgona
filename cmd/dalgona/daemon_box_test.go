@@ -298,6 +298,67 @@ func openBoxWorkspace(t *testing.T, ctx context.Context, peer *rpc.Conn) boxFile
 	return files
 }
 
+func TestCloudUpProvisionsOnlyTheBoxHomeOnOptIn(t *testing.T) {
+	box := newBwrapBox(t)
+	ctx, cancel := context.WithTimeout(t.Context(), boxWait)
+	defer cancel()
+	id, err := box.Create(ctx, sandboxsvc.Spec{Name: "dalgona-remote-box"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := box.root(id)
+	if err := os.WriteFile(filepath.Join(root, "workspace", ".dalgona-baseline"), []byte("seeded"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Home: t.TempDir(), Remotes: map[string]config.RemoteSpec{"box": {Service: "bwrap", BoxID: id}}}
+	services := registry.New(registry.Options{Build: func(context.Context, config.RunnerSpec) (sandboxsvc.Service, error) { return box, nil }})
+	remotes := client.NewRemotes(cfg, services)
+	const data = "{\n  \"fixture\": []\n}\n"
+	if err := os.WriteFile(filepath.Join(cfg.Home, "auth.json"), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "home", ".dalgona", "auth.json")
+	req := client.CloudUpRequest{CloudRequest: client.CloudRequest{Endpoint: "box"}, Workspace: t.TempDir()}
+	if _, err := remotes.CloudUp(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(target); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("box auth before opt-in: %v, want no file", err)
+	}
+	req.CopyAuth = true
+	if _, err := remotes.CloudUp(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	requireBoxAuthContained(t, ctx, box, id)
+	requireBoxFile(t, target, data)
+	requirePrivateBoxFile(t, target)
+}
+
+func requirePrivateBoxFile(t *testing.T, target string) {
+	t.Helper()
+	info, err := os.Lstat(target)
+	if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o600 {
+		t.Fatalf("box auth: %v, %v, want a regular file with mode 0600", info, err)
+	}
+}
+
+func requireBoxAuthContained(t *testing.T, ctx context.Context, box *bwrapBox, id string) {
+	t.Helper()
+	stream, err := box.Connect(ctx, id, sandboxsvc.ExecServer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := runner.NewRemote(ctx, id, stream)
+	if err != nil {
+		_ = stream.Close()
+		t.Fatal(err)
+	}
+	defer func() { _ = remote.Close() }()
+	if err := remote.WriteFile(ctx, boxHome+"/.dalgona/auth.json", []byte("replacement"), 0o600); err == nil {
+		t.Fatal("the workspace exec server overwrote box auth")
+	}
+}
+
 func TestDaemonInBoxFileOperationsCrossTheBoxBridge(t *testing.T) {
 	box := newBwrapBox(t)
 	ctx, cancel := context.WithTimeout(t.Context(), boxWait)
