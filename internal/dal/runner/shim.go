@@ -23,6 +23,7 @@ const (
 	shimPauseEnvironment     = "DALGONA_SHIM_TEST_PAUSE"
 	sandboxDeniedEnvironment = "DALGONA_SANDBOX_DENIED"
 	outputDrainDelay         = time.Second
+	leaseKillGrace           = 5 * time.Second
 )
 
 func ShimMain(args []string) int {
@@ -64,12 +65,17 @@ func runShim(dir string, argv []string) error {
 	if signal, canceled := readCancel(dir); canceled {
 		return cancelShim(dir, out, signal)
 	}
+	if leaseExpired(dir, time.Now()) {
+		return cancelShim(dir, out, SignalTerm)
+	}
 	cmd, cleanup, err := startCommand(dir, argv, out, runID)
 	if err != nil {
 		return failShim(dir, out, err)
 	}
 	if signal, canceled := readCancel(dir); canceled {
 		stopCommand(cmd, signal, runID)
+	} else if leaseExpired(dir, time.Now()) {
+		stopCommand(cmd, SignalTerm, runID)
 	}
 	waitingDone := make(chan struct{})
 	watchDone := make(chan struct{})
@@ -149,6 +155,25 @@ func stopCommand(cmd *exec.Cmd, signal Signal, runID string) {
 	if err := signalRun(identity, cmd.Process.Pid, runID, signal); err != nil {
 		_ = cmd.Process.Kill()
 	}
+}
+
+func shimControlSignal(dir string, now time.Time, termAt *time.Time) (Signal, bool) {
+	if sig, ok := readCancel(dir); ok {
+		return sig, true
+	}
+	deadline, ok := readLeaseDeadline(dir)
+	if !ok || now.Before(deadline) {
+		*termAt = time.Time{}
+		return 0, false
+	}
+	if termAt.IsZero() {
+		*termAt = now
+		return SignalTerm, true
+	}
+	if now.Sub(*termAt) >= leaseKillGrace {
+		return SignalKill, true
+	}
+	return 0, false
 }
 
 func cancelShim(dir string, out *os.File, signal Signal) error {

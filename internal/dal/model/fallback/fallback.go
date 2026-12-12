@@ -469,9 +469,7 @@ func adaptRequest(req model.Request, primary, target Candidate) model.Request {
 		return adapted
 	}
 	adapted.Messages = model.ProjectMessages(req.Messages, primary.Wire, target.Wire)
-	if len(target.Efforts) > 0 {
-		adapted.Reasoning = model.ClampEffort(req.Reasoning, target.Efforts)
-	}
+	adapted.Reasoning = model.ClampEffort(req.Reasoning, target.Efforts)
 	return adapted
 }
 

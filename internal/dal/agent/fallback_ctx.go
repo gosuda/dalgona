@@ -9,6 +9,7 @@ type FallbackContext struct {
 	Role      string
 	Preset    string
 	OnNotice  func(string)
+	OnServed  func(provider, modelID string)
 }
 
 func WithFallbackContext(ctx context.Context, fc FallbackContext) context.Context {

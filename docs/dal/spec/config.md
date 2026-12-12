@@ -300,6 +300,6 @@ enabled = false
 servers = { gopls = { command = "gopls", args = ["serve"], languages = ["go"] } }
 ```
 
-Command flags MUST accept `--preset`, `--gate`, and `--worktree`. The `export` subcommand MUST accept `--format markdown` (default) or `--format json` and one thread id.
+Command flags MUST accept `--preset`, `--gate`, and `--worktree`. The `export` subcommand MUST accept `--format markdown` (default) or `--format json` and one thread id. Local journal `export` MUST project the active path with the same replay semantics as `thread/read`, including tool calls, command outputs, file changes, and output spills.
 
 Interactive preset and role changes MUST separate `global` and `thread` scopes. `global` updates persist to `settings.toml`. `thread` updates append `thread.preset_set` or `thread.role_set` to the thread journal. `Reset` clears a thread override and marks it `Inherited` from the active global preset.

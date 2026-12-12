@@ -117,27 +117,28 @@ func rpcStatus(err error) (int, string) {
 }
 
 var rpcMethods = map[string]func(context.Context, *Local, jsontext.Value) (jsontext.Value, error){
-	"initialize":        rpcInitialize,
-	"process/start":     rpcStart,
-	"process/read":      rpcRead,
-	"process/signal":    rpcSignal,
-	"process/terminate": rpcTerminate,
-	"fs/readFile":       rpcReadFile,
-	"fs/writeFile":      rpcWriteFile,
-	"fs/rename":         rpcRename,
-	"fs/getMetadata":    rpcMetadata,
-	"fs/readDirectory":  rpcReadDir,
-	"fs/remove":         rpcRemove,
-	"workspace/call":    rpcWorkspace,
-	"workspace/open":    rpcWorkspaceOpen,
-	"workspace/close":   rpcWorkspaceClose,
-	"workspace/check":   rpcWorkspaceCheck,
-	"terminal/open":     rpcTerminalOpen,
-	"terminal/read":     rpcTerminalRead,
-	"terminal/write":    rpcTerminalWrite,
-	"terminal/resize":   rpcTerminalResize,
-	"terminal/signal":   rpcTerminalSignal,
-	"terminal/close":    rpcTerminalClose,
+	"initialize":         rpcInitialize,
+	"process/start":      rpcStart,
+	"process/read":       rpcRead,
+	"process/signal":     rpcSignal,
+	"process/renewLease": rpcRenewLease,
+	"process/terminate":  rpcTerminate,
+	"fs/readFile":        rpcReadFile,
+	"fs/writeFile":       rpcWriteFile,
+	"fs/rename":          rpcRename,
+	"fs/getMetadata":     rpcMetadata,
+	"fs/readDirectory":   rpcReadDir,
+	"fs/remove":          rpcRemove,
+	"workspace/call":     rpcWorkspace,
+	"workspace/open":     rpcWorkspaceOpen,
+	"workspace/close":    rpcWorkspaceClose,
+	"workspace/check":    rpcWorkspaceCheck,
+	"terminal/open":      rpcTerminalOpen,
+	"terminal/read":      rpcTerminalRead,
+	"terminal/write":     rpcTerminalWrite,
+	"terminal/resize":    rpcTerminalResize,
+	"terminal/signal":    rpcTerminalSignal,
+	"terminal/close":     rpcTerminalClose,
 }
 
 func rpcInitialize(context.Context, *Local, jsontext.Value) (jsontext.Value, error) {
@@ -173,6 +174,17 @@ func rpcSignal(ctx context.Context, local *Local, params jsontext.Value) (jsonte
 		return nil, err
 	}
 	if err := local.Signal(ctx, id, signal); err != nil {
+		return nil, err
+	}
+	return emptyObject(), nil
+}
+
+func rpcRenewLease(ctx context.Context, local *Local, params jsontext.Value) (jsontext.Value, error) {
+	id, lease, err := decodeRenewLeaseParams(params)
+	if err != nil {
+		return nil, err
+	}
+	if err := local.RenewLease(ctx, id, lease); err != nil {
 		return nil, err
 	}
 	return emptyObject(), nil

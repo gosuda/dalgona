@@ -214,7 +214,7 @@ func decodeAssistantMessage(r *objectReader) AssistantMessage {
 	text, textBlob := r.textPayload("text")
 	reasoning, reasoningBlob := r.textPayload("reasoning")
 	return AssistantMessage{
-		ItemID: r.str("item_id"), TurnID: r.str("turn_id"), Text: text, TextBlob: textBlob,
+		ItemID: r.str("item_id"), TurnID: r.str("turn_id"), Model: r.str("model"), Text: text, TextBlob: textBlob,
 		Reasoning: reasoning, ReasoningBlob: reasoningBlob, ToolCalls: calls, Usage: usage, StopReason: r.str("stop_reason"),
 		ContextSeq:    r.uint64("context_seq"),
 		ContextWindow: r.number("context_window"),

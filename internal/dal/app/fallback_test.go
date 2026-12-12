@@ -983,6 +983,97 @@ func assertOverflowRecoverySucceeded(t *testing.T, records []event.Seqd, primary
 	}
 }
 
+func TestAppFallbackPersistsServingModelForUsageAndSpend(t *testing.T) {
+	clearProviderKeys(t)
+	srv := newFallbackSpendServer(t)
+	defer srv.Close()
+
+	home, cwd := t.TempDir(), t.TempDir()
+	t.Setenv("DAL_HOME", home)
+	cfgBody := `
+preset = "fb-usage"
+tool_mode = "normal"
+
+[presets.fb-usage]
+default = "primary/m1"
+fallbacks = ["fallback/m2"]
+
+[providers.primary]
+wire = "openai-responses"
+base_url = "` + srv.URL + `/primary"
+
+[providers.fallback]
+wire = "openai-responses"
+base_url = "` + srv.URL + `/fallback"
+
+[models."primary/m1"]
+input_usd_per_mtok = 100.0
+output_usd_per_mtok = 100.0
+
+[models."fallback/m2"]
+input_usd_per_mtok = 2.0
+output_usd_per_mtok = 10.0
+`
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(cfgBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host, closeHost, err := NewHost(t.Context(), Options{Product: config.ProductDal, Cwd: cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = closeHost() }()
+	seedSlots(host.Auth(), "primary", "sk-prim")
+	seedSlots(host.Auth(), "fallback", "sk-fb")
+
+	thread, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: cwd, Model: "primary/m1", Approval: config.ApprovalYolo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := thread.Subscribe()
+	defer thread.Unsubscribe(updates)
+	if err = thread.Submit(t.Context(), agent.Input{Text: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	awaitTurnCompleted(t, updates)
+	records, _, err := thread.Records()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess := agent.SummarizeSessionEvents(records, records[len(records)-1].Seq)
+	ledger := agent.ReduceSpend(map[string]*agent.CachedSessionSpend{thread.ID(): sess}, host.Config(), thread.ID())
+	assertFallbackSpendAttributed(t, ledger)
+}
+
+func newFallbackSpendServer(t *testing.T) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/primary/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"m1"}]}`)
+		case "/fallback/models":
+			_, _ = io.WriteString(w, `{"data":[{"id":"m2"}]}`)
+		case "/primary/responses":
+			http.Error(w, `{"error":{"type":"rate_limit_error","message":"busy"}}`, http.StatusTooManyRequests)
+		case "/fallback/responses":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"served by fallback\"}\n\n"+
+				"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{\"input_tokens\":1000,\"output_tokens\":10}}}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+}
+
+func assertFallbackSpendAttributed(t *testing.T, ledger agent.SpendLedger) {
+	t.Helper()
+	if len(ledger.Models) != 1 || ledger.Models[0].Provider != "fallback" || ledger.Models[0].Model != "m2" {
+		t.Fatalf("ledger.Models = %+v, want single fallback/m2 row", ledger.Models)
+	}
+	if ledger.Models[0].InputTokens != 1000 || ledger.Models[0].OutputTokens != 10 || ledger.TotalMicros != 2100 {
+		t.Fatalf("fallback spend = %+v total=%d, want 1000/10 tokens and 2100 micros", ledger.Models[0], ledger.TotalMicros)
+	}
+}
+
 func newThreadPresetFallbackServer(globalHits, threadHits *atomic.Int32) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

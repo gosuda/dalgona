@@ -215,12 +215,13 @@ func watchCancelWhileWaiting(dir string, pgid int, runID string, done <-chan str
 	target := newRunTarget(identity.pid, identity.start, pgid, runID)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
+	var leaseTermAt time.Time
 	for {
 		select {
 		case <-done:
 			return
 		case <-ticker.C:
-			sig, ok := readCancel(dir)
+			sig, ok := shimControlSignal(dir, time.Now(), &leaseTermAt)
 			if !ok {
 				continue
 			}

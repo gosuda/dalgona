@@ -38,6 +38,7 @@ var (
 type reply struct {
 	itemID     string
 	contextSeq uint64
+	model      string
 	text       strings.Builder
 	reasoning  strings.Builder
 	calls      []event.ToolCall
@@ -351,18 +352,8 @@ func (w *worker) stream(ctx context.Context, req model.Request, contextSeq uint6
 	guard := &attemptGuard{}
 	w.attempt = guard
 	streamCtx := model.WithRetryWatch(ctx, w.retryWatchFor(guard))
-	role := "default"
-	if !w.t.TopLevel() {
-		role = "subagent"
-	}
-	streamCtx = WithFallbackContext(streamCtx, FallbackContext{
-		SessionID: w.t.id,
-		Role:      role,
-		Preset:    w.t.effectivePreset(ctx),
-		OnNotice: func(msg string) {
-			w.t.emitFallbackNotice(role, msg)
-		},
-	})
+	var served atomic.Value
+	streamCtx = w.withFallbackTracking(streamCtx, &served)
 	stream, err := w.openStream(streamCtx, provider, req, contextSeq)
 	if err != nil {
 		return nil, err
@@ -372,7 +363,30 @@ func (w *worker) stream(ctx context.Context, req model.Request, contextSeq uint6
 	if closeErr := stream.Close(); closeErr != nil {
 		w.t.host.log.Debug("agent: close model stream", "thread", w.t.id, "error", closeErr)
 	}
+	if chosen, ok := served.Load().(string); ok && chosen != "" && chosen != w.settings.Model {
+		result.model = chosen
+	}
 	return result, err
+}
+
+func (w *worker) withFallbackTracking(ctx context.Context, served *atomic.Value) context.Context {
+	role := "default"
+	if !w.t.TopLevel() {
+		role = "subagent"
+	}
+	return WithFallbackContext(ctx, FallbackContext{
+		SessionID: w.t.id,
+		Role:      role,
+		Preset:    w.t.effectivePreset(ctx),
+		OnNotice: func(msg string) {
+			w.t.emitFallbackNotice(role, msg)
+		},
+		OnServed: func(prov, mod string) {
+			if prov != "" && mod != "" {
+				served.Store(prov + "/" + mod)
+			}
+		},
+	})
 }
 
 func (w *worker) consume(ctx context.Context, stream model.Stream, result *reply) error {
@@ -481,7 +495,7 @@ func (w *worker) journalAssistant(ctx context.Context, result *reply) error {
 		stop = "tool_calls"
 	}
 	message := event.AssistantMessage{
-		ItemID: result.itemID, TurnID: w.turnID, Text: text, TextBlob: textBlob, Reasoning: reasoning, ReasoningBlob: reasoningBlob,
+		ItemID: result.itemID, TurnID: w.turnID, Model: result.model, Text: text, TextBlob: textBlob, Reasoning: reasoning, ReasoningBlob: reasoningBlob,
 		ToolCalls: calls, StopReason: cmp.Or(result.stop, stop), ContextSeq: result.contextSeq, ContextWindow: w.contextWindow,
 		Usage: event.Usage{Input: result.usage.Input, Output: result.usage.Output, CacheRead: result.usage.CacheRead, CacheWrite: result.usage.CacheWrite},
 	}

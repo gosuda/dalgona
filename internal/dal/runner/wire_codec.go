@@ -239,6 +239,11 @@ func writeProcessFields(enc *jsontext.Encoder, spec ProcessSpec) error {
 			return err
 		}
 	}
+	if spec.Lease > 0 {
+		if err := writeInt(enc, "leaseMs", max(spec.Lease.Milliseconds(), 1)); err != nil {
+			return err
+		}
+	}
 	return writeSandbox(enc, spec.Sandbox)
 }
 
@@ -335,7 +340,45 @@ func finishProcessSpec(fields map[string]jsontext.Value, id string, argv []strin
 	if err != nil {
 		return ProcessSpec{}, err
 	}
-	return ProcessSpec{ID: id, Argv: argv, Dir: dir, Env: env, EnvResolved: resolved, Sandbox: sandbox}, nil
+	leaseMs, err := optionalInt(fields, "leaseMs")
+	if err != nil || leaseMs < 0 {
+		return ProcessSpec{}, errInvalidParams
+	}
+	return ProcessSpec{ID: id, Argv: argv, Dir: dir, Env: env, EnvResolved: resolved, Sandbox: sandbox, Lease: time.Duration(leaseMs) * time.Millisecond}, nil
+}
+
+func encodeRenewLeaseParams(id string, lease time.Duration) (jsontext.Value, error) {
+	var buf bytes.Buffer
+	enc := jsontext.NewEncoder(&buf)
+	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
+		return nil, err
+	}
+	if err := writeString(enc, "processId", id); err != nil {
+		return nil, err
+	}
+	if err := writeInt(enc, "leaseMs", max(lease.Milliseconds(), 1)); err != nil {
+		return nil, err
+	}
+	if err := enc.WriteToken(jsontext.EndObject); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func decodeRenewLeaseParams(params jsontext.Value) (string, time.Duration, error) {
+	fields, err := paramsFields(params)
+	if err != nil {
+		return "", 0, err
+	}
+	id, err := fieldString(fields, "processId")
+	if err != nil {
+		return "", 0, err
+	}
+	leaseMs, err := fieldInt(fields, "leaseMs")
+	if err != nil || leaseMs <= 0 {
+		return "", 0, errInvalidParams
+	}
+	return id, time.Duration(leaseMs) * time.Millisecond, nil
 }
 
 type readPageParams struct {
