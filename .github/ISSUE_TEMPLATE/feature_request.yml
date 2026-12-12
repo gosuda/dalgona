@@ -1,0 +1,40 @@
+name: "Feature request"
+description: "Propose a capability tied to a concrete user task."
+labels:
+  - "enhancement"
+body:
+  - type: "textarea"
+    id: "task"
+    attributes:
+      label: "User task"
+      description: "Name the concrete task you need to complete and why current behavior blocks or slows it."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "gap"
+    attributes:
+      label: "Current limitation"
+      description: "Describe what happens today and any workaround you tried."
+    validations:
+      required: true
+  - type: "textarea"
+    id: "proposal"
+    attributes:
+      label: "Proposed behavior"
+      description: "Describe the smallest direct behavior that solves the task without adding option sprawl."
+    validations:
+      required: true
+  - type: "dropdown"
+    id: "surface"
+    attributes:
+      label: "Target surface"
+      options:
+        - "dal"
+        - "dalgona CLI / daemon"
+        - "TUI"
+        - "Web UI"
+        - "Gio desktop"
+        - "Starlark / orchestration"
+        - "Documentation"
+    validations:
+      required: true

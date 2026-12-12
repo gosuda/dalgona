@@ -309,17 +309,9 @@ just desktop-check-static
 just live-tui-e2e
 ```
 
-Core charter, design, and specification documents:
-
-- [docs/README.md](docs/README.md): full specification and decision index
-- [SOUL.md](SOUL.md): product charter and explicit refusals
-- [INVARIANTS.md](INVARIANTS.md): mandatory engineering invariants and enforcement gates
-- [TASTE.md](TASTE.md): interface, orchestration, and `daltoki` review rubric
-- [DESIGN.md](DESIGN.md): palettes, typography, spacing tokens, and surface physics
-
 ### Contributing
 
-Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code, [REVIEW.md](REVIEW.md) before reviewing changes, and [AGENTS.md](AGENTS.md) for repository agent rules. Run `just verify` before every commit, keep changes single-concern using the repository commit rules, and open pull requests targeting `main`.
+Read [CONTRIBUTE.md](CONTRIBUTE.md) before changing code, [REVIEW.md](REVIEW.md) before reviewing changes, and [AGENTS.md](AGENTS.md) for repository agent rules. Report security issues privately under [SECURITY.md](SECURITY.md). Run `just verify` before every commit, keep changes single-concern using the repository commit rules, and open pull requests targeting `main`.
 
 ## License
 
