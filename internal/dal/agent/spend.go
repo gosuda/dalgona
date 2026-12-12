@@ -141,7 +141,7 @@ func collectActiveUsage(path []event.Seqd) []spendActiveUsage {
 		case event.AssistantMessage:
 			if e.Usage != (event.Usage{}) {
 				out = append(out, spendActiveUsage{
-					model: currentModel,
+					model: cmp.Or(e.Model, currentModel),
 					key:   spendUsageKey{turnID: e.TurnID, itemID: e.ItemID},
 					usage: e.Usage,
 				})

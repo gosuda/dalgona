@@ -234,6 +234,18 @@ func (r *Remote) Signal(ctx context.Context, id string, signal Signal) error {
 	return err
 }
 
+func (r *Remote) RenewLease(ctx context.Context, id string, lease time.Duration) error {
+	if lease <= 0 {
+		return errors.New("runner: lease duration must be positive")
+	}
+	params, err := encodeRenewLeaseParams(id, lease)
+	if err != nil {
+		return err
+	}
+	_, err = r.call(ctx, "process/renewLease", params)
+	return err
+}
+
 func encodeSignalParams(id, name string) (jsontext.Value, error) {
 	var buf bytes.Buffer
 	enc := jsontext.NewEncoder(&buf)

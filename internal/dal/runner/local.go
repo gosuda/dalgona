@@ -25,6 +25,7 @@ import (
 const (
 	runIDEnvironment = "DALGONA_RUN_ID"
 	runIDFile        = "runid"
+	leaseFile        = "lease"
 )
 
 var outputLimit int64 = 1 << 30
@@ -112,38 +113,21 @@ func validateProcessSpec(spec ProcessSpec) error {
 	return validateProcessID(spec.ID)
 }
 
-func (l *Local) spawn(runDir string, spec ProcessSpec) error {
-	self, err := selfExe()
-	if err != nil {
-		return fmt.Errorf("runner: executable: %w", err)
-	}
-	runID, err := prepareRunID(runDir)
-	if err != nil {
-		removeRunDir(runDir)
-		return err
-	}
-	args := buildShimArgs(self, runDir, spec.Argv)
-	stamped, confined, err := prepareSpawnEnv(spec, runID)
-	if err != nil {
-		removeRunDir(runDir)
-		return err
-	}
-	spec.Env = stamped
-	cmd, err := startDetached(context.Background(), self, args, spec)
-	if err != nil {
-		removeRunDir(runDir)
-		return err
-	}
-	return trackSpawnProcess(runDir, cmd, confined)
-}
-
-func prepareRunID(runDir string) (string, error) {
+func prepareRunDir(runDir string, lease time.Duration) (string, error) {
 	runID, err := newRunID()
 	if err != nil {
+		removeRunDir(runDir)
 		return "", err
 	}
 	if err = writeRunID(runDir, runID); err != nil {
+		removeRunDir(runDir)
 		return "", err
+	}
+	if lease > 0 {
+		if err = writeLeaseDeadline(runDir, time.Now().Add(lease)); err != nil {
+			removeRunDir(runDir)
+			return "", err
+		}
 	}
 	return runID, nil
 }
@@ -207,6 +191,30 @@ func waitSpawnProcess(cmd *exec.Cmd, pid int, confined bool) {
 	if err := cmd.Wait(); err != nil {
 		slog.Debug("runner: shim exited without a clean status", "error", err)
 	}
+}
+
+func (l *Local) spawn(runDir string, spec ProcessSpec) error {
+	self, err := selfExe()
+	if err != nil {
+		return fmt.Errorf("runner: executable: %w", err)
+	}
+	runID, err := prepareRunDir(runDir, spec.Lease)
+	if err != nil {
+		return err
+	}
+	args := buildShimArgs(self, runDir, spec.Argv)
+	stamped, confined, err := prepareSpawnEnv(spec, runID)
+	if err != nil {
+		removeRunDir(runDir)
+		return err
+	}
+	spec.Env = stamped
+	cmd, err := startDetached(context.Background(), self, args, spec)
+	if err != nil {
+		removeRunDir(runDir)
+		return err
+	}
+	return trackSpawnProcess(runDir, cmd, confined)
 }
 
 func newRunID() (string, error) {
@@ -588,6 +596,60 @@ func readProcessGroup(runDir string) (int, error) {
 		return 0, errors.New("runner: invalid process group")
 	}
 	return target, nil
+}
+
+func (l *Local) RenewLease(ctx context.Context, id string, lease time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("runner: renew lease: %w", err)
+	}
+	if err := validateProcessID(id); err != nil {
+		return err
+	}
+	if lease <= 0 {
+		return errors.New("runner: lease duration must be positive")
+	}
+	runDir := filepath.Join(l.dir, id)
+	if _, err := os.Stat(runDir); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return ErrProcessNotFound
+		}
+		return fmt.Errorf("runner: stat process directory: %w", err)
+	}
+	if exited, err := exitRecorded(runDir); exited || err != nil {
+		return err
+	}
+	return writeLeaseDeadline(runDir, time.Now().Add(lease))
+}
+
+func writeLeaseDeadline(runDir string, deadline time.Time) error {
+	data := []byte(strconv.FormatInt(deadline.UnixNano(), 10) + "\n")
+	if err := writeAtomic(filepath.Join(runDir, leaseFile), data, 0o600); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return ErrProcessNotFound
+		}
+		return fmt.Errorf("runner: write lease deadline: %w", err)
+	}
+	if err := syncDir(runDir); err != nil {
+		return fmt.Errorf("runner: sync lease deadline: %w", err)
+	}
+	return nil
+}
+
+func readLeaseDeadline(runDir string) (time.Time, bool) {
+	data, err := readRunFile(filepath.Join(runDir, leaseFile))
+	if err != nil {
+		return time.Time{}, false
+	}
+	ns, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64)
+	if err != nil || ns <= 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, ns), true
+}
+
+func leaseExpired(runDir string, now time.Time) bool {
+	deadline, ok := readLeaseDeadline(runDir)
+	return ok && !now.Before(deadline)
 }
 
 func readCancel(runDir string) (Signal, bool) {

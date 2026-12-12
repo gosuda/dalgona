@@ -155,7 +155,28 @@ func killRunOnExit(_ string, pgid int, _ string) {
 
 func killProcessGroupOnExit(pgid int) {}
 
-func watchCancelWhileWaiting(dir string, pgid int, _ string, done <-chan struct{}) {}
+func watchCancelWhileWaiting(dir string, pgid int, runID string, done <-chan struct{}) {
+	if pgid <= 0 {
+		return
+	}
+	shimPID := os.Getpid()
+	identity := processIdentity{pid: shimPID, start: processStartTime(shimPID)}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	var leaseTermAt time.Time
+	for {
+		select {
+		case <-done:
+			return
+		case <-ticker.C:
+			sig, ok := shimControlSignal(dir, time.Now(), &leaseTermAt)
+			if !ok {
+				continue
+			}
+			_ = signalRun(identity, pgid, runID, sig)
+		}
+	}
+}
 
 func jobExitCode(signal Signal) uint32 {
 	if signal == SignalKill {

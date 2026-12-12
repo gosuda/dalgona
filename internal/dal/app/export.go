@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -12,11 +11,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
+	"github.com/gosuda/dalgona/internal/dal/rpcserver"
 )
 
 type exportRequest struct {
@@ -94,19 +93,12 @@ func validExportFormat(format string) bool {
 }
 
 func ExportThread(w io.Writer, thread rpc.Thread, format string) error {
-	switch format {
-	case "json":
-		raw, err := rpc.Marshal(thread)
-		if err != nil {
-			return fmt.Errorf("export json: %w", err)
-		}
-		_, err = w.Write(append(raw, '\n'))
+	content, _, err := rpcserver.RenderThreadExport(thread, format)
+	if err != nil {
 		return err
-	case "markdown":
-		return writeMarkdownTranscript(w, thread)
-	default:
-		return fmt.Errorf("export: unsupported format %q", format)
 	}
+	_, err = io.WriteString(w, content)
+	return err
 }
 
 func ExportJournalThread(home, threadID, format string, w io.Writer) error {
@@ -115,145 +107,11 @@ func ExportJournalThread(home, threadID, format string, w io.Writer) error {
 		return fmt.Errorf("export open journal: %w", err)
 	}
 	defer func() { _ = store.Close() }()
-	thread, err := loadThreadFromJournal(store, threadID)
+	thread, err := rpcserver.ProjectJournalThread(store, threadID)
 	if err != nil {
 		return err
 	}
 	return ExportThread(w, thread, format)
-}
-
-func loadThreadFromJournal(store *journal.Store, threadID string) (rpc.Thread, error) {
-	var records []event.Seqd
-	err := store.Replay(threadID, func(seq uint64, raw []byte) error {
-		ev, decErr := event.Decode(raw)
-		if decErr != nil {
-			return decErr
-		}
-		records = append(records, event.Seqd{Seq: seq, Event: ev})
-		return nil
-	})
-	if err != nil {
-		if _, damaged := errors.AsType[*journal.DamageError](err); !damaged {
-			return rpc.Thread{}, fmt.Errorf("export replay %s: %w", threadID, err)
-		}
-	}
-	if len(records) == 0 {
-		return rpc.Thread{}, fmt.Errorf("export: thread %s not found", threadID)
-	}
-	return buildThreadFromRecords(store, threadID, event.ActivePath(records)), nil
-}
-
-func buildThreadFromRecords(store *journal.Store, threadID string, records []event.Seqd) rpc.Thread {
-	thread := rpc.Thread{ID: threadID, SessionID: threadID, Status: rpc.ThreadStatus{Type: "idle"}}
-	turnIndex := map[string]int{}
-	for _, rec := range records {
-		applyExportEvent(store, &thread, turnIndex, rec.Event)
-	}
-	return thread
-}
-
-func applyExportEvent(store *journal.Store, thread *rpc.Thread, turnIndex map[string]int, ev event.Event) {
-	switch e := ev.(type) {
-	case event.SessionCreated:
-		thread.Model = e.Model
-		thread.Cwd = e.Cwd
-		if !e.CreatedAt.IsZero() {
-			thread.CreatedAt = e.CreatedAt.Unix()
-		}
-	case event.ThreadNamed:
-		thread.Name = e.Name
-	case event.TurnStarted:
-		idx := ensureExportTurn(thread, turnIndex, e.TurnID)
-		thread.Turns[idx].Status = rpc.StatusInProgress
-	case event.TurnCompleted:
-		idx := ensureExportTurn(thread, turnIndex, e.TurnID)
-		thread.Turns[idx].Status = e.Status
-		if e.Error != "" {
-			thread.Turns[idx].Error = &rpc.TurnError{Message: e.Error}
-		}
-	case event.UserMessage:
-		idx := ensureExportTurn(thread, turnIndex, e.TurnID)
-		text := resolveExportText(store, e.Text, e.TextBlob)
-		thread.Turns[idx].Items = append(thread.Turns[idx].Items, rpc.Item{Type: rpc.KindUser, ID: e.ItemID, Text: text})
-	case event.AssistantMessage:
-		appendExportAssistant(store, thread, turnIndex, e)
-	}
-}
-
-func appendExportAssistant(store *journal.Store, thread *rpc.Thread, turnIndex map[string]int, e event.AssistantMessage) {
-	idx := ensureExportTurn(thread, turnIndex, e.TurnID)
-	if reasoning := resolveExportText(store, e.Reasoning, e.ReasoningBlob); reasoning != "" {
-		thread.Turns[idx].Items = append(thread.Turns[idx].Items, rpc.Item{Type: rpc.KindReasoning, ID: e.ItemID + "-reasoning", Text: reasoning})
-	}
-	if text := resolveExportText(store, e.Text, e.TextBlob); text != "" {
-		thread.Turns[idx].Items = append(thread.Turns[idx].Items, rpc.Item{Type: rpc.KindAgent, ID: e.ItemID, Text: text})
-	}
-}
-
-func ensureExportTurn(thread *rpc.Thread, index map[string]int, turnID string) int {
-	if pos, ok := index[turnID]; ok {
-		return pos
-	}
-	pos := len(thread.Turns)
-	thread.Turns = append(thread.Turns, rpc.Turn{ID: turnID, Status: rpc.StatusCompleted})
-	index[turnID] = pos
-	return pos
-}
-
-func resolveExportText(store *journal.Store, inline string, ref *event.BlobRef) string {
-	if ref == nil || store == nil {
-		return inline
-	}
-	data, err := store.Blob(ref.Blob)
-	if err != nil {
-		return inline
-	}
-	return string(data)
-}
-
-func writeMarkdownTranscript(w io.Writer, thread rpc.Thread) error {
-	var b strings.Builder
-	fmt.Fprintf(&b, "# Thread %s\n", thread.ID)
-	writeMetaLine(&b, "Name", thread.Name)
-	writeMetaLine(&b, "Model", thread.Model)
-	writeMetaLine(&b, "Cwd", thread.Cwd)
-	for _, turn := range thread.Turns {
-		fmt.Fprintf(&b, "\n## Turn %s (%s)\n", turn.ID, cmp.Or(turn.Status, "unknown"))
-		for _, item := range turn.Items {
-			writeMarkdownItem(&b, item)
-		}
-		if turn.Error != nil && turn.Error.Message != "" {
-			fmt.Fprintf(&b, "\n> Error: %s\n", turn.Error.Message)
-		}
-	}
-	_, err := io.WriteString(w, b.String())
-	return err
-}
-
-func writeMetaLine(b *strings.Builder, label, value string) {
-	if value != "" {
-		fmt.Fprintf(b, "- %s: %s\n", label, value)
-	}
-}
-
-func writeMarkdownItem(b *strings.Builder, item rpc.Item) {
-	switch item.Type {
-	case rpc.KindUser:
-		fmt.Fprintf(b, "\n### User\n\n%s\n", item.Text)
-	case rpc.KindAgent:
-		fmt.Fprintf(b, "\n### Assistant\n\n%s\n", item.Text)
-	case rpc.KindReasoning:
-		fmt.Fprintf(b, "\n### Reasoning\n\n%s\n", item.Text)
-	case rpc.KindCommand:
-		fmt.Fprintf(b, "\n### Command: `%s`\n\n```text\n%s\n```\n", item.Command, strings.TrimRight(item.Output, "\n"))
-	case rpc.KindFileChange:
-		fmt.Fprintf(b, "\n### File Changes\n")
-		for _, ch := range item.Changes {
-			fmt.Fprintf(b, "- %s (%s +%d -%d)\n", ch.Path, ch.Kind, ch.Additions, ch.Deletions)
-		}
-	case rpc.KindMCP, rpc.KindDynamic:
-		fmt.Fprintf(b, "\n### Tool: `%s`\n\n%s\n", item.Tool, item.Output)
-	}
 }
 
 func ResolvePresetModel(product config.Product, home, cwd, presetName string) (string, error) {

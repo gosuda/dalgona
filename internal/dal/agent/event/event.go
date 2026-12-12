@@ -392,6 +392,7 @@ func validateImage(i int, image Image) error {
 type AssistantMessage struct {
 	ItemID        string
 	TurnID        string
+	Model         string
 	Text          string
 	TextBlob      *BlobRef
 	Reasoning     string
@@ -418,6 +419,9 @@ func (e AssistantMessage) Validate() error {
 		if err := validateToolCall(i, call); err != nil {
 			return err
 		}
+	}
+	if e.Model != "" && !utf8.ValidString(e.Model) {
+		return errors.New("model must be valid utf-8")
 	}
 	if e.ContextWindow < 0 {
 		return errors.New("context_window must not be negative")
