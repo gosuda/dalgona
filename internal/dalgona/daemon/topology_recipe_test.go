@@ -2,9 +2,12 @@ package daemon
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -12,11 +15,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/app"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
+	"github.com/gosuda/dalgona/internal/dal/runner"
+	"github.com/gosuda/dalgona/internal/dal/script"
+	"github.com/gosuda/dalgona/internal/dal/scripthost"
+	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dalgona/battery"
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
@@ -303,5 +312,298 @@ func assertSawActiveWave(t *testing.T, seen []rpc.TopologyUpdatedNotification) {
 	t.Helper()
 	if !slices.ContainsFunc(seen, func(n rpc.TopologyUpdatedNotification) bool { return n.ActiveCount > 0 }) {
 		t.Fatalf("never observed active wave snapshot: %+v", seen)
+	}
+}
+
+type yieldModelProvider struct{}
+
+func (yieldModelProvider) Models(context.Context) ([]model.Model, error) {
+	return []model.Model{{ID: "gpt-test"}}, nil
+}
+
+func (yieldModelProvider) Stream(ctx context.Context, _ model.Request) (model.Stream, error) {
+	stream := model.NewEventStream(ctx, 4)
+	stream.Emit(model.ToolCall{
+		ID:   "y1",
+		Name: "yield",
+		Args: jsontext.Value(`{"data":"done"}`),
+	})
+	stream.Emit(model.Done{StopReason: "tool_calls"})
+	stream.Finish(nil)
+	return stream, nil
+}
+
+func newYieldTestHost(t *testing.T) *agent.Host {
+	t.Helper()
+	store, err := journal.Open(filepath.Join(t.TempDir(), "journal"))
+	if err != nil {
+		t.Fatalf("journal.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	host, err := agent.NewHost(agent.HostConfig{
+		Journal: store,
+		Config: config.Config{
+			Product:  config.ProductDalgona,
+			Model:    "openai/gpt-test",
+			Approval: config.ApprovalYolo,
+			Sandbox:  config.SandboxOff,
+		},
+		Product: config.ProductDalgona,
+		Logger:  slog.New(slog.DiscardHandler),
+		Providers: func(agent.RetryFunc) (*model.Registry, error) {
+			reg := model.NewRegistry()
+			return reg, reg.Register("openai", yieldModelProvider{})
+		},
+		Tools: func(context.Context, string, string) ([]tool.Tool, error) { return nil, nil },
+		Runner: func(_ context.Context, _, _ string) (runner.Runner, error) {
+			return runner.NewLocal(t.TempDir())
+		},
+	})
+	if err != nil {
+		t.Fatalf("agent.NewHost: %v", err)
+	}
+	t.Cleanup(func() { _ = host.Close() })
+	return host
+}
+
+func TestRecipeNodeWorkerPropagatesWorkspaceToChildCwd(t *testing.T) {
+	t.Parallel()
+	host := newYieldTestHost(t)
+	repoDir, wtDir := t.TempDir(), t.TempDir()
+	parent, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: repoDir})
+	if err != nil {
+		t.Fatalf("host.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = parent.Close() })
+
+	recipes := newRecipeRunner(newTopologyTracker(), nil, slog.New(slog.DiscardHandler))
+	t.Cleanup(recipes.close)
+	worker := recipes.nodeWorker(parent, "recipe-cwd-test")
+	var out orchestrate.WorkerOutput
+	err = parent.RunExternalTurn(t.Context(), "run custom", func(turnCtx context.Context) error {
+		fx := scripthost.NewEffects(parent, scripthost.Config{Logger: slog.New(slog.DiscardHandler)})
+		if _, _, startErr := fx.Started(script.RunStart{ID: "recipe-cwd-test", Entry: "custom", Source: []byte("{}"), Args: jsontext.Value("null")}); startErr != nil {
+			return startErr
+		}
+		var workErr error
+		out, workErr = worker(turnCtx, orchestrate.WorkerInput{
+			Node:      orchestrate.Node{ID: "impl", Prompt: "edit in worktree"},
+			Prompt:    "edit in worktree",
+			Workspace: wtDir,
+		})
+		compErr := fx.Completed("recipe-cwd-test", script.Outcome{Status: script.StatusCompleted, Value: jsontext.Value("null")})
+		if workErr != nil {
+			return workErr
+		}
+		return compErr
+	})
+	if err != nil || out.Text != "done" {
+		t.Fatalf("nodeWorker = (%+v, %v), want text=done", out, err)
+	}
+	child := findChildThreadInfo(t, host, parent.ID())
+	if child.Cwd != wtDir || child.Cwd == repoDir {
+		t.Fatalf("child Cwd = %q, want worktree %q (parent %q)", child.Cwd, wtDir, repoDir)
+	}
+}
+
+func findChildThreadInfo(t *testing.T, host *agent.Host, parentID string) agent.ThreadInfo {
+	t.Helper()
+	for _, info := range host.AllThreads() {
+		if info.Parent == parentID {
+			return info
+		}
+	}
+	t.Fatalf("no child thread spawned for parent %s", parentID)
+	return agent.ThreadInfo{}
+}
+
+func TestRecipeRunnerLeavesStartedThreadOpenAfterExecute(t *testing.T) {
+	host, native := newTestRecipeHost(t)
+	workspace := t.TempDir()
+	writeTwoNodeRecipeFile(t, filepath.Join(workspace, "two.star"))
+	captured := make(chan *agent.Thread, 1)
+	native.recipes.worker = func(thread *agent.Thread, _ string) orchestrate.WorkerFunc {
+		select {
+		case captured <- thread:
+		default:
+		}
+		return func(_ context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
+			return orchestrate.WorkerOutput{Text: "ok:" + in.Node.ID}, nil
+		}
+	}
+
+	opts := registeredServeOptions(t, native, host)
+	res, err := opts.RecipeRunHook(t.Context(), rpc.RecipeRunParams{
+		Target:      "two.star",
+		Cwd:         workspace,
+		Prompt:      "stay open",
+		OperationID: "op-stay-open",
+	})
+	if err != nil {
+		t.Fatalf("RecipeRunHook: %v", err)
+	}
+	started := waitCapturedThread(t, captured)
+	native.recipes.wg.Wait()
+
+	select {
+	case <-started.Done():
+		t.Fatal("newly started recipe thread was closed after execute completed")
+	default:
+	}
+	if _, statusErr := started.Status(); statusErr != nil {
+		t.Fatalf("started.Status after execute = %v, want open thread", statusErr)
+	}
+	resumed, err := host.Resume(t.Context(), res.ThreadID)
+	if err != nil {
+		t.Fatalf("host.Resume(%s): %v", res.ThreadID, err)
+	}
+	if resumed != started {
+		t.Fatal("host.Resume returned a fresh handle; original recipe thread did not stay open")
+	}
+}
+
+func waitCapturedThread(t *testing.T, ch <-chan *agent.Thread) *agent.Thread {
+	t.Helper()
+	select {
+	case th := <-ch:
+		return th
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for recipe worker thread capture")
+		return nil
+	}
+}
+
+func TestRecipeRunnerConcurrentStartCloseRace(t *testing.T) {
+	host, _ := newTestRecipeHost(t)
+	workspace := t.TempDir()
+	writeTwoNodeRecipeFile(t, filepath.Join(workspace, "two.star"))
+
+	for range 8 {
+		runner := newRecipeRunner(newTopologyTracker(), nil, slog.New(slog.DiscardHandler))
+		runner.worker = stubRecipeWorker()
+		startGate := make(chan struct{})
+		var wg sync.WaitGroup
+		for range 6 {
+			wg.Go(func() {
+				<-startGate
+				_, _ = runner.start(t.Context(), host, rpc.RecipeRunParams{
+					Target: "two.star",
+					Cwd:    workspace,
+					Prompt: "race",
+				})
+			})
+		}
+		wg.Go(func() {
+			<-startGate
+			runner.close()
+		})
+		close(startGate)
+		wg.Wait()
+		if _, err := runner.start(t.Context(), host, rpc.RecipeRunParams{Target: "two.star", Cwd: workspace}); err == nil {
+			t.Fatal("expected start after close to return error")
+		}
+	}
+}
+
+func TestRecipeReadConfinedFileSymlinkRootAndNonRegular(t *testing.T) {
+	t.Parallel()
+	realWS, outside := t.TempDir(), t.TempDir()
+	recipeBody := `plan = {"recipe": "custom", "nodes": [{"id": "a", "prompt": "hi"}]}`
+	realStar := filepath.Join(realWS, "flow.star")
+	if err := os.WriteFile(realStar, []byte(recipeBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outsideStar := filepath.Join(outside, "escape.star")
+	if err := os.WriteFile(outsideStar, []byte(recipeBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideStar, filepath.Join(realWS, "link.star")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(realWS, "dir.star"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	linkWS := filepath.Join(t.TempDir(), "ws-link")
+	if err := os.Symlink(realWS, linkWS); err != nil {
+		t.Fatal(err)
+	}
+
+	assertAllowedConfinedStar(t, linkWS, "flow.star", recipeBody)
+	assertAllowedConfinedStar(t, linkWS, filepath.Join(linkWS, "flow.star"), recipeBody)
+	assertAllowedConfinedStar(t, linkWS, filepath.Join(realWS, "flow.star"), recipeBody)
+
+	for _, bad := range []string{"link.star", filepath.Join(linkWS, "link.star"), "dir.star", outsideStar} {
+		if _, _, err := readConfinedRecipeFile(linkWS, bad); err == nil {
+			t.Fatalf("readConfinedRecipeFile(%q, %q) succeeded, want error", linkWS, bad)
+		}
+	}
+	assertConfinedRecipeRejectsFIFO(t, linkWS, realWS)
+}
+
+func assertAllowedConfinedStar(t *testing.T, workspace, target, wantBody string) {
+	t.Helper()
+	src, name, err := readConfinedRecipeFile(workspace, target)
+	if err != nil {
+		t.Fatalf("readConfinedRecipeFile(%q, %q): %v", workspace, target, err)
+	}
+	if name != "flow" || string(src) != wantBody {
+		t.Fatalf("readConfinedRecipeFile(%q, %q) = (%q, %q), want (flow, body)", workspace, target, name, string(src))
+	}
+}
+
+func assertConfinedRecipeRejectsFIFO(t *testing.T, linkWS, realWS string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		return
+	}
+	mkfifoPath, err := exec.LookPath("mkfifo")
+	if err != nil {
+		return
+	}
+	fifoPath := filepath.Join(realWS, "pipe.star")
+	if out, err := exec.CommandContext(t.Context(), mkfifoPath, fifoPath).CombinedOutput(); err != nil {
+		t.Fatalf("mkfifo %s: %v (%s)", fifoPath, err, string(out))
+	}
+	if _, _, err := readConfinedRecipeFile(linkWS, "pipe.star"); err == nil {
+		t.Fatal("readConfinedRecipeFile accepted FIFO target")
+	}
+}
+
+func TestTopologyTrackerEvictsOldestInactiveOverCap(t *testing.T) {
+	t.Parallel()
+	tracker := newTopologyTracker()
+	tracker.maxEntries = 3
+
+	tracker.record("t1-active", orchestrate.TopologySnapshot{Recipe: "boost", ActiveCount: 1})
+	tracker.record("t2-idle", orchestrate.TopologySnapshot{Recipe: "boost", DoneCount: 1})
+	tracker.record("t3-idle", orchestrate.TopologySnapshot{Recipe: "boost", DoneCount: 1})
+	tracker.record("t4-idle", orchestrate.TopologySnapshot{Recipe: "boost", DoneCount: 1})
+
+	assertSnapshotPresent(t, tracker, "t1-active", true)
+	assertSnapshotPresent(t, tracker, "t2-idle", false)
+	assertSnapshotPresent(t, tracker, "t3-idle", true)
+	assertSnapshotPresent(t, tracker, "t4-idle", true)
+
+	unsub := tracker.Subscribe("t3-idle", func(rpc.TopologyUpdatedNotification) {})
+	defer unsub()
+	tracker.record("t5-active", orchestrate.TopologySnapshot{Recipe: "swarm", ActiveCount: 2})
+	assertSnapshotPresent(t, tracker, "t1-active", true)
+	assertSnapshotPresent(t, tracker, "t3-idle", true)
+	assertSnapshotPresent(t, tracker, "t4-idle", false)
+	assertSnapshotPresent(t, tracker, "t5-active", true)
+
+	tracker.record("t6-active", orchestrate.TopologySnapshot{Recipe: "swarm", ActiveCount: 1})
+	if got := len(tracker.snapshots); got != 3 {
+		t.Fatalf("snapshot count = %d, want hard cap 3", got)
+	}
+	assertSnapshotPresent(t, tracker, "t1-active", false)
+	assertSnapshotPresent(t, tracker, "t6-active", true)
+}
+
+func assertSnapshotPresent(t *testing.T, tracker *topologyTracker, threadID string, want bool) {
+	t.Helper()
+	_, ok := tracker.lookup(threadID)
+	if ok != want {
+		t.Fatalf("lookup(%q) = %v, want %v", threadID, ok, want)
 	}
 }

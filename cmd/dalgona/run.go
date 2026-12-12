@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
@@ -15,6 +16,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/rpcserver"
+	"github.com/gosuda/dalgona/internal/dal/script"
 	"github.com/gosuda/dalgona/internal/dal/scripthost"
 	"github.com/gosuda/dalgona/internal/dalgona/battery"
 	"github.com/gosuda/dalgona/internal/dalgona/daemon"
@@ -184,11 +186,48 @@ func runOnThread(ctx context.Context, host *agent.Host, d *battery.Daemon, nativ
 		Postbox:         postbox,
 		OnSnapshot:      onSnapshot,
 	}
-	res, runErr := orchestrate.Run(ctx, plan, spec)
+	res, runErr := runOrchestrateInScriptTurn(ctx, thread, plan, run.Args, spec)
 	if runErr != nil {
 		return rpc.Marshal(rpc.CommandResult{ExitCode: 1, Output: runErr.Error() + "\n"})
 	}
 	return rpc.Marshal(rpc.CommandResult{ExitCode: 0, Output: formatRunOutput(res.Final)})
+}
+
+func runOrchestrateInScriptTurn(ctx context.Context, thread *agent.Thread, plan orchestrate.CompiledPlan, args jsontext.Value, spec orchestrate.RunSpec) (orchestrate.RunResult, error) {
+	entry := cmp.Or(plan.Recipe, "graph")
+	source, err := json.Marshal(plan)
+	if err != nil {
+		return orchestrate.RunResult{}, fmt.Errorf("encode workflow plan: %w", err)
+	}
+	var res orchestrate.RunResult
+	err = thread.RunExternalTurn(ctx, "run "+entry, func(turnCtx context.Context) error {
+		fx := scripthost.NewEffects(thread, scripthost.Config{})
+		startArgs := args
+		if len(startArgs) == 0 {
+			startArgs = jsontext.Value("null")
+		}
+		start, cached, startErr := fx.Started(script.RunStart{
+			ID:     thread.ID(),
+			Source: source,
+			Entry:  entry,
+			Args:   startArgs,
+			Seed:   script.NewSeed(),
+		})
+		if startErr != nil {
+			return startErr
+		}
+		if cached != nil {
+			return nil
+		}
+		var runErr error
+		res, runErr = orchestrate.Run(turnCtx, plan, spec)
+		outcome := script.Outcome{Status: script.StatusCompleted, Value: jsontext.Value("null")}
+		if runErr != nil {
+			outcome = script.Outcome{Status: script.StatusFailed, Error: script.Failure{Message: runErr.Error()}}
+		}
+		return errors.Join(runErr, fx.Completed(start.ID, outcome))
+	})
+	return res, err
 }
 
 func compileScriptRun(run scriptRun) (orchestrate.CompiledPlan, error) {
@@ -216,9 +255,10 @@ func compileScriptRun(run scriptRun) (orchestrate.CompiledPlan, error) {
 
 func defaultRecipeNodeWorker(thread *agent.Thread) orchestrate.WorkerFunc {
 	return func(ctx context.Context, in orchestrate.WorkerInput) (orchestrate.WorkerOutput, error) {
-		callID := thread.ID() + ":" + in.Node.ID
+		callID := thread.ID() + "/" + in.Node.ID
 		req := agent.TaskRequest{
 			Prompt:    in.Prompt,
+			Cwd:       in.Workspace,
 			Model:     in.Node.Role,
 			EditStyle: in.Node.EditStyle,
 		}

@@ -276,34 +276,57 @@ func (h *Host) threadOverrideSnapshot(ctx context.Context, threadID string) (thr
 }
 
 func buildThreadOverrideState(created event.SessionCreated, records []event.Seqd) threadOverrideState {
-	overrides, resetDefault := resolvePathOverrides(records)
+	path := event.ActivePath(records)
+	overrides, resetDefault := resolveOverridesFromPath(path)
 	return threadOverrideState{
 		overrides:    overrides,
 		resetDefault: resetDefault,
-		baseModel:    pathSettings(created, records).Model,
-		path:         event.ActivePath(records),
+		baseModel:    baseModelFromPath(created, path),
+		path:         path,
 	}
 }
 
 func resolvePathOverrides(records []event.Seqd) (event.ThreadOverrides, bool) {
-	path := event.ActivePath(records)
-	overrides := event.ResolveThreadOverrides(records)
+	return resolveOverridesFromPath(event.ActivePath(records))
+}
+
+func resolveOverridesFromPath(path []event.Seqd) (event.ThreadOverrides, bool) {
+	var overrides event.ThreadOverrides
 	resetDefault := false
 	for _, item := range path {
-		switch value := item.Event.(type) {
-		case event.UserMessage:
-			if value.Model != "" {
-				resetDefault = false
-			}
-		case event.ThreadPresetSet:
-			resetDefault = value.Reset
-		case event.ThreadRoleSet:
-			if value.Role == "default" {
-				resetDefault = value.Reset
-			}
-		}
+		applyPathOverride(&overrides, &resetDefault, item.Event)
 	}
 	return overrides, resetDefault
+}
+
+func applyPathOverride(overrides *event.ThreadOverrides, resetDefault *bool, ev event.Event) {
+	switch value := ev.(type) {
+	case event.UserMessage:
+		if value.Model != "" {
+			*resetDefault = false
+		}
+	case event.ThreadPresetSet:
+		overrides.Preset = value.Preset
+		if value.Reset {
+			overrides.Preset = ""
+		}
+		*resetDefault = value.Reset
+	case event.ThreadRoleSet:
+		updateRoleOverrideMap(overrides, value)
+		if value.Role == "default" {
+			*resetDefault = value.Reset
+		}
+	}
+}
+
+func baseModelFromPath(created event.SessionCreated, path []event.Seqd) string {
+	modelID := created.Model
+	for _, item := range path {
+		if message, ok := item.Event.(event.UserMessage); ok {
+			modelID = cmp.Or(message.Model, modelID)
+		}
+	}
+	return modelID
 }
 
 func (h *Host) authenticatedProviders() []string {
@@ -324,8 +347,9 @@ func (h *Host) authenticatedProviders() []string {
 }
 
 func (h *Host) effectiveSettings(created event.SessionCreated, records []event.Seqd, cfg config.Config) Settings {
-	overrides, resetDefault := resolvePathOverrides(records)
-	return effectiveSettingsWith(created, records, settingsOverlay{
+	path := event.ActivePath(records)
+	overrides, resetDefault := resolveOverridesFromPath(path)
+	return effectiveSettingsForPath(created, path, settingsOverlay{
 		cfg:           cfg,
 		authProviders: h.authenticatedProviders(),
 		overrides:     overrides,
@@ -352,6 +376,10 @@ type pathSettingsFold struct {
 }
 
 func effectiveSettingsWith(created event.SessionCreated, records []event.Seqd, overlay settingsOverlay) Settings {
+	return effectiveSettingsForPath(created, event.ActivePath(records), overlay)
+}
+
+func effectiveSettingsForPath(created event.SessionCreated, path []event.Seqd, overlay settingsOverlay) Settings {
 	fold := pathSettingsFold{
 		created: created,
 		overlay: overlay,
@@ -365,7 +393,7 @@ func effectiveSettingsWith(created event.SessionCreated, records []event.Seqd, o
 		},
 	}
 	fold.captureIfMatched()
-	for _, item := range event.ActivePath(records) {
+	for _, item := range path {
 		fold.apply(item.Event)
 	}
 	if fold.matched {

@@ -3,12 +3,14 @@ package agent
 import (
 	"context"
 	"encoding/json/jsontext"
+	"maps"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
 )
@@ -527,4 +529,82 @@ func TestInactiveBranchEventsDoNotAffectEffectiveSettingsOrDefaultRole(t *testin
 		t.Fatalf("SetLeaf(branch A): %v", err)
 	}
 	assertDefaultModelAndSettings(t, h, thread, "openai/gpt-5", config.ReasoningHigh)
+}
+
+func TestTaskRequestCwdPropagation(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.model.route = func([]byte) (response, bool) { return yieldData("done", `"ok"`), true }
+	parent := h.start()
+	wtDir := t.TempDir()
+	if wtDir == parent.created.Cwd {
+		t.Fatalf("worktree dir %q must differ from parent cwd", wtDir)
+	}
+	seedSpawnCalls(t, h, parent, "cwd", 2)
+
+	childID, err := parent.StartChild(t.Context(), "cwd-0", TaskRequest{
+		Prompt: "run in worktree",
+		Cwd:    wtDir,
+	})
+	if err != nil {
+		t.Fatalf("StartChild: %v", err)
+	}
+	if _, err = parent.ChildText(t.Context(), childID); err != nil {
+		t.Fatalf("ChildText: %v", err)
+	}
+	assertChildCwd(t, h.host, childID, wtDir)
+
+	res, err := parent.spawnChild(t.Context(), "cwd-1", TaskRequest{
+		Prompt: "inherit parent cwd",
+	})
+	if err != nil || !res.OK {
+		t.Fatalf("spawnChild = %+v, %v", res, err)
+	}
+	inheritedID := spawnedChildByCall(t, h, parent.ID(), "cwd-1")
+	assertChildCwd(t, h.host, inheritedID, parent.created.Cwd)
+}
+
+func assertChildCwd(t *testing.T, host *Host, childID, wantCwd string) {
+	t.Helper()
+	child := resumeOrFail(t, host, childID)
+	defer closeThread(t, child)
+	if child.created.Cwd != wantCwd {
+		t.Fatalf("child created.Cwd = %q, want %q", child.created.Cwd, wantCwd)
+	}
+}
+
+func TestBuildThreadOverrideStateMatchesPathSettingsOracle(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, testPresetConfig)
+	h.model.models = []string{"gpt-test", "gpt-5", "gpt-6-astra", "gpt-6-luna"}
+	thread := h.start()
+
+	if err := thread.SetPreset(t.Context(), "Focus", false, "op-focus"); err != nil {
+		t.Fatalf("SetPreset(Focus): %v", err)
+	}
+	if err := thread.SetRole(t.Context(), RoleOverride{Role: "advisor", Model: "openai/adv-a", Operation: "op-adv"}); err != nil {
+		t.Fatalf("SetRole(advisor): %v", err)
+	}
+	submitWithModel(t, h, thread, "branch A turn", "openai/gpt-5")
+	branchATurn := turnIDs(h.events(thread.ID()))[0]
+	assertOverrideStateParity(t, thread.created, h.events(thread.ID()))
+
+	if err := thread.Revert(t.Context(), branchATurn); err != nil {
+		t.Fatalf("Revert: %v", err)
+	}
+	submitWithModel(t, h, thread, "branch B turn", "openai/gpt-6-luna")
+	assertOverrideStateParity(t, thread.created, h.events(thread.ID()))
+}
+
+func assertOverrideStateParity(t *testing.T, created event.SessionCreated, records []event.Seqd) {
+	t.Helper()
+	got := buildThreadOverrideState(created, records)
+	wantModel := pathSettings(created, records).Model
+	if got.baseModel != wantModel {
+		t.Fatalf("baseModel = %q, want %q", got.baseModel, wantModel)
+	}
+	wantOverrides := event.ResolveThreadOverrides(records)
+	if got.overrides.Preset != wantOverrides.Preset || !maps.Equal(got.overrides.Roles, wantOverrides.Roles) {
+		t.Fatalf("overrides = %+v, want %+v", got.overrides, wantOverrides)
+	}
 }

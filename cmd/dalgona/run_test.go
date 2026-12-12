@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -13,10 +15,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/runner"
+	"github.com/gosuda/dalgona/internal/dal/script"
+	"github.com/gosuda/dalgona/internal/dal/scripthost"
+	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
@@ -358,4 +365,102 @@ func assertClearedWorkflowTopology(t *testing.T, topo rpc.TopologyReadResult, th
 	if len(topo.Nodes) != 1 || topo.Nodes[0].ID != threadID || len(topo.Edges) != 0 {
 		t.Fatalf("cleared topology = %+v, want root node %q only", topo, threadID)
 	}
+}
+
+type runYieldProvider struct{}
+
+func (runYieldProvider) Models(context.Context) ([]model.Model, error) {
+	return []model.Model{{ID: "gpt-test"}}, nil
+}
+
+func (runYieldProvider) Stream(ctx context.Context, _ model.Request) (model.Stream, error) {
+	stream := model.NewEventStream(ctx, 4)
+	stream.Emit(model.ToolCall{
+		ID:   "y1",
+		Name: "yield",
+		Args: jsontext.Value(`{"data":"done"}`),
+	})
+	stream.Emit(model.Done{StopReason: "tool_calls"})
+	stream.Finish(nil)
+	return stream, nil
+}
+
+func newRunYieldHost(t *testing.T) *agent.Host {
+	t.Helper()
+	store, err := journal.Open(filepath.Join(t.TempDir(), "journal"))
+	if err != nil {
+		t.Fatalf("journal.Open: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	host, err := agent.NewHost(agent.HostConfig{
+		Journal: store,
+		Config: config.Config{
+			Product:  config.ProductDalgona,
+			Model:    "openai/gpt-test",
+			Approval: config.ApprovalYolo,
+			Sandbox:  config.SandboxOff,
+		},
+		Product: config.ProductDalgona,
+		Logger:  slog.New(slog.DiscardHandler),
+		Providers: func(agent.RetryFunc) (*model.Registry, error) {
+			reg := model.NewRegistry()
+			return reg, reg.Register("openai", runYieldProvider{})
+		},
+		Tools: func(context.Context, string, string) ([]tool.Tool, error) { return nil, nil },
+		Runner: func(_ context.Context, _, _ string) (runner.Runner, error) {
+			return runner.NewLocal(t.TempDir())
+		},
+	})
+	if err != nil {
+		t.Fatalf("agent.NewHost: %v", err)
+	}
+	t.Cleanup(func() { _ = host.Close() })
+	return host
+}
+
+func TestDefaultRecipeNodeWorkerPropagatesWorkspaceToChildCwd(t *testing.T) {
+	t.Parallel()
+	host := newRunYieldHost(t)
+	repoDir, wtDir := t.TempDir(), t.TempDir()
+	parent, err := host.Start(t.Context(), agent.ThreadSpec{Cwd: repoDir})
+	if err != nil {
+		t.Fatalf("host.Start: %v", err)
+	}
+	t.Cleanup(func() { _ = parent.Close() })
+
+	var out orchestrate.WorkerOutput
+	err = parent.RunExternalTurn(t.Context(), "run custom", func(turnCtx context.Context) error {
+		fx := scripthost.NewEffects(parent, scripthost.Config{Logger: slog.New(slog.DiscardHandler)})
+		if _, _, startErr := fx.Started(script.RunStart{ID: parent.ID(), Entry: "custom", Source: []byte("{}"), Args: jsontext.Value("null")}); startErr != nil {
+			return startErr
+		}
+		var workErr error
+		out, workErr = defaultRecipeNodeWorker(parent)(turnCtx, orchestrate.WorkerInput{
+			Node:      orchestrate.Node{ID: "worker-1", Prompt: "build in wt"},
+			Prompt:    "build in wt",
+			Workspace: wtDir,
+		})
+		compErr := fx.Completed(parent.ID(), script.Outcome{Status: script.StatusCompleted, Value: jsontext.Value("null")})
+		if workErr != nil {
+			return workErr
+		}
+		return compErr
+	})
+	if err != nil || out.Text != "done" {
+		t.Fatalf("defaultRecipeNodeWorker = (%+v, %v), want text=done", out, err)
+	}
+	assertChildThreadCwd(t, host, parent.ID(), wtDir, repoDir)
+}
+
+func assertChildThreadCwd(t *testing.T, host *agent.Host, parentID, wantCwd, parentCwd string) {
+	t.Helper()
+	for _, info := range host.AllThreads() {
+		if info.Parent == parentID {
+			if info.Cwd != wantCwd || info.Cwd == parentCwd {
+				t.Fatalf("child Cwd = %q, want worktree %q (parent %q)", info.Cwd, wantCwd, parentCwd)
+			}
+			return
+		}
+	}
+	t.Fatalf("no child thread spawned for parent %s", parentID)
 }

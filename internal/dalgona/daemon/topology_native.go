@@ -9,22 +9,32 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
 )
 
+const maxTopologySnapshots = 256
+
 type topologySubscriber struct {
 	id uint64
 	fn func(rpc.TopologyUpdatedNotification)
 }
 
+type topologyEntry struct {
+	snap orchestrate.TopologySnapshot
+	seq  uint64
+}
+
 type topologyTracker struct {
-	mu        sync.RWMutex
-	snapshots map[string]orchestrate.TopologySnapshot
-	subs      map[string][]topologySubscriber
-	nextSubID uint64
+	mu          sync.RWMutex
+	snapshots   map[string]topologyEntry
+	subs        map[string][]topologySubscriber
+	nextSubID   uint64
+	nextSnapSeq uint64
+	maxEntries  int
 }
 
 func newTopologyTracker() *topologyTracker {
 	return &topologyTracker{
-		snapshots: map[string]orchestrate.TopologySnapshot{},
-		subs:      map[string][]topologySubscriber{},
+		snapshots:  map[string]topologyEntry{},
+		subs:       map[string][]topologySubscriber{},
+		maxEntries: maxTopologySnapshots,
 	}
 }
 
@@ -69,12 +79,57 @@ func (t *topologyTracker) record(threadID string, snap orchestrate.TopologySnaps
 	}
 	cloned := cloneOrchestrateTopology(snap)
 	t.mu.Lock()
-	t.snapshots[threadID] = cloned
+	t.nextSnapSeq++
+	t.snapshots[threadID] = topologyEntry{snap: cloned, seq: t.nextSnapSeq}
+	t.evictLocked(threadID)
 	subs := slices.Clone(t.subs[threadID])
 	t.mu.Unlock()
 	for _, sub := range subs {
 		sub.fn(orchestrateTopologyNotification(threadID, cloned))
 	}
+}
+
+func (t *topologyTracker) evictLocked(keep string) {
+	limit := t.maxEntries
+	if limit <= 0 {
+		limit = maxTopologySnapshots
+	}
+	for len(t.snapshots) > limit {
+		victim, ok := t.evictionCandidateLocked(keep)
+		if !ok {
+			return
+		}
+		delete(t.snapshots, victim)
+	}
+}
+
+func (t *topologyTracker) evictionCandidateLocked(keep string) (string, bool) {
+	var inactiveID, oldestID string
+	var inactiveSeq, oldestSeq uint64
+	for id, entry := range t.snapshots {
+		if id == keep {
+			continue
+		}
+		oldestID, oldestSeq = pickOlder(oldestID, oldestSeq, id, entry.seq)
+		if t.isInactiveLocked(id, entry) {
+			inactiveID, inactiveSeq = pickOlder(inactiveID, inactiveSeq, id, entry.seq)
+		}
+	}
+	if inactiveID != "" {
+		return inactiveID, true
+	}
+	return oldestID, oldestID != ""
+}
+
+func (t *topologyTracker) isInactiveLocked(id string, entry topologyEntry) bool {
+	return entry.snap.ActiveCount == 0 && len(t.subs[id]) == 0
+}
+
+func pickOlder(bestID string, bestSeq uint64, candID string, candSeq uint64) (string, uint64) {
+	if bestID == "" || candSeq < bestSeq {
+		return candID, candSeq
+	}
+	return bestID, bestSeq
 }
 
 func (t *topologyTracker) clear(threadID string) {
@@ -93,11 +148,11 @@ func (t *topologyTracker) clear(threadID string) {
 func (t *topologyTracker) lookup(threadID string) (orchestrate.TopologySnapshot, bool) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	snap, ok := t.snapshots[threadID]
+	entry, ok := t.snapshots[threadID]
 	if !ok {
 		return orchestrate.TopologySnapshot{}, false
 	}
-	return cloneOrchestrateTopology(snap), true
+	return cloneOrchestrateTopology(entry.snap), true
 }
 
 func (t *topologyTracker) hook(_ context.Context, threadID string) (rpc.TopologyReadResult, bool, error) {

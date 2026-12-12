@@ -193,7 +193,7 @@ Prefix these commands and flags with `dal` or `dalgona`:
 | `login [provider] [--api-key key\|-] [--add] [--device-auth]` | List providers or sign in (`-` reads key from stdin or prompt; `--add` adds a slot; `--device-auth` is for `chatgpt`). |
 | `logout <provider> [--slot N]` | Remove stored credentials for one provider or one slot index. |
 | `models` | List offered models for configured providers. |
-| `run <target> [--arg k=v ...]` | Execute a built-in recipe (`boost`, `teamwork`, `swarm`) or `.star` file. |
+| `run <boost\|teamwork\|swarm\|file.star> [prompt] [--arg k=v ...]` | Execute a built-in recipe (`boost`, `teamwork`, `swarm`) or `.star` file. |
 | `export [--format markdown\|json] <thread-id>` | Export a recorded thread as Markdown (default) or JSON. |
 | `-p <prompt>` | Run one headless turn and exit. |
 | `--json` | With `-p`, emit one JSON line per completed item and one result line. |
@@ -218,7 +218,7 @@ Prefix these commands and flags with `dal` or `dalgona`:
 | `dalgona restart` | Restart the running daemon. |
 | `dalgona service install\|uninstall` | Manage login-time daemon startup. |
 | `dalgona web` | Serve the built Web UI. |
-| `dalgona run <file.star> [--arg k=v ...]` | Execute a durable Starlark workflow. |
+| `dalgona run <boost\|teamwork\|swarm\|file.star> [prompt] [--arg k=v ...]` | Execute a built-in recipe or durable Starlark workflow. |
 | `dalgona acp` | Serve Agent Client Protocol over stdio. |
 | `dalgona pull <thread-id>` | Apply remote thread box changes locally via `git apply --3way`. |
 | `dalgona runner gc [--yes]` | List or delete unused runner boxes. |

@@ -17,6 +17,7 @@ const taskName = "task"
 
 type TaskRequest struct {
 	Prompt    string
+	Cwd       string
 	Runner    string
 	Model     string
 	EditStyle string
