@@ -17,8 +17,9 @@ import (
 )
 
 type execPolicy struct {
-	floor SandboxMode
-	root  string
+	floor    SandboxMode
+	root     string
+	runsRoot string
 }
 
 var errRootEscape = rpcStatusError{code: rpcInvalidParams, msg: "runner: path escapes exec-server root"}
@@ -116,7 +117,7 @@ var policyCheckers = map[string]func(jsontext.Value, execPolicy) error{
 	"fs/rename":        checkRenamePolicy,
 	"fs/remove":        mutatingFSChecker(requirePath),
 	"fs/readFile":      readOnlyFSChecker(decodeReadFilePath),
-	"fs/getMetadata":   readOnlyFSChecker(requirePath),
+	"fs/getMetadata":   checkMetadataFSPath,
 	"fs/readDirectory": readOnlyFSChecker(requirePath),
 	"workspace/open":   checkWorkspaceOpenPolicy,
 	"workspace/call":   checkWorkspaceCallPolicy,
@@ -230,6 +231,23 @@ func checkReadOnlyFSPath(params jsontext.Value, policy execPolicy, extract func(
 		return err
 	}
 	return clampPathInsideRoot(policy.root, path)
+}
+
+func checkMetadataFSPath(params jsontext.Value, policy execPolicy) error {
+	if policy.root == "" {
+		return nil
+	}
+	path, err := requirePath(params)
+	if err != nil {
+		return err
+	}
+	if err := clampPathInsideRoot(policy.root, path); err == nil {
+		return nil
+	}
+	if policy.runsRoot != "" && clampPathInsideRoot(policy.runsRoot, path) == nil {
+		return nil
+	}
+	return errRootEscape
 }
 
 func checkRenamePolicy(params jsontext.Value, policy execPolicy) error {

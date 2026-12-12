@@ -135,7 +135,7 @@ func runExecServer(ctx context.Context, cfg execServerConfig, stdin io.Reader, s
 	if err != nil {
 		return err
 	}
-	resolvedRoot, err := resolveExecRoot(root)
+	absRoot, err := validateExecRootAlias(root)
 	if err != nil {
 		return err
 	}
@@ -146,20 +146,32 @@ func runExecServer(ctx context.Context, cfg execServerConfig, stdin io.Reader, s
 	if err != nil {
 		return fmt.Errorf("exec-server: home: %w", err)
 	}
-	local, err := NewLocalWithShellEnv(filepath.Join(home, ".dalgona", "runs"), cfg.snapshot)
+	runsRoot := filepath.Join(home, ".dalgona", "runs")
+	local, err := NewLocalWithShellEnv(runsRoot, cfg.snapshot)
 	if err != nil {
 		return err
 	}
 	if cfg.listen == "stdio://" {
 		conn := stdioConn{Reader: stdin, Writer: stdout}
-		return serveExecRPC(ctx, conn, local, execPolicy{floor: floor, root: resolvedRoot})
+		return serveExecRPC(ctx, conn, local, execPolicy{floor: floor, root: absRoot, runsRoot: runsRoot})
 	}
 	listener, err := net.Listen("tcp", strings.TrimPrefix(cfg.listen, "ws://"))
 	if err != nil {
 		return fmt.Errorf("exec-server: listen %s: %w", cfg.listen, err)
 	}
-	opts := execWSOptions{local: local, token: os.Getenv(boxEnvironmentKey), bridge: bridge, floor: floor, root: resolvedRoot}
+	opts := execWSOptions{local: local, token: os.Getenv(boxEnvironmentKey), bridge: bridge, floor: floor, root: absRoot, runsRoot: runsRoot}
 	return serveExecWSOptions(ctx, listener, opts)
+}
+
+func validateExecRootAlias(root string) (string, error) {
+	if _, err := resolveExecRoot(root); err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("exec-server: resolve root %s: %w", root, err)
+	}
+	return filepath.Clean(abs), nil
 }
 
 func resolveExecRoot(root string) (string, error) {
@@ -233,11 +245,12 @@ func createExecRootLink(root, workspace string) error {
 }
 
 type execWSOptions struct {
-	local  *Local
-	token  string
-	bridge BridgeFunc
-	floor  SandboxMode
-	root   string
+	local    *Local
+	token    string
+	bridge   BridgeFunc
+	floor    SandboxMode
+	root     string
+	runsRoot string
 }
 
 func serverSandboxFloor() SandboxMode {
@@ -277,7 +290,7 @@ func execWSHandler(ctx context.Context, opts execWSOptions) http.Handler {
 func routeExecWS(ctx context.Context, opts execWSOptions, w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/":
-		serveExecWebsocket(ctx, w, r, execWSOptions{local: opts.local, floor: opts.floor, root: opts.root})
+		serveExecWebsocket(ctx, w, r, execWSOptions{local: opts.local, floor: opts.floor, root: opts.root, runsRoot: opts.runsRoot})
 	case "/bridge":
 		if opts.bridge == nil {
 			http.Error(w, "bridge unavailable", http.StatusServiceUnavailable)
@@ -334,7 +347,7 @@ func serveExecWebsocket(ctx context.Context, w http.ResponseWriter, r *http.Requ
 		if floor == "" {
 			floor = serverSandboxFloor()
 		}
-		err = serveExecRPC(ctx, conn, opts.local, execPolicy{floor: floor, root: opts.root})
+		err = serveExecRPC(ctx, conn, opts.local, execPolicy{floor: floor, root: opts.root, runsRoot: opts.runsRoot})
 	}
 	if err != nil && ctx.Err() == nil {
 		slog.Debug("exec-server: websocket connection", "error", err)
