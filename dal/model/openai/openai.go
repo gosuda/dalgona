@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -64,7 +65,8 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	if err != nil {
 		return model.AttemptResult{Status: http.StatusUnauthorized, Err: err}
 	}
-	body, err := encodeRequestWith(req, p.cfg)
+	history := newReasoningHistory(p.cfg.BaseURL, req.Model, req.System)
+	body, err := encodeRequestWith(req, p.cfg, history)
 	if err != nil {
 		return model.AttemptResult{Err: err}
 	}
@@ -90,7 +92,7 @@ func (p *Provider) attempt(ctx context.Context, stream *model.EventStream, req m
 	if p.cfg.DisableCustomTools {
 		freeform = model.FreeformToolNames(req.Tools)
 	}
-	state := responseState{stream: stream, freeform: freeform}
+	state := responseState{stream: stream, freeform: freeform, history: history}
 	return state.consume(gateCtx, gate, resp.Body, p.cfg.Retry)
 }
 
@@ -101,7 +103,7 @@ func (p *Provider) key(ctx context.Context) (string, error) {
 	return APIKeyFromEnv(ctx)
 }
 
-func encodeRequestWith(req model.Request, cfg Config) ([]byte, error) {
+func encodeRequestWith(req model.Request, cfg Config, history reasoningHistory) ([]byte, error) {
 	var buffer bytes.Buffer
 	encoder := model.NewJSONEncoder(&buffer)
 	encoder.BeginObject()
@@ -116,7 +118,7 @@ func encodeRequestWith(req model.Request, cfg Config) ([]byte, error) {
 		customIDs = customToolCallIDs(req)
 	}
 	for _, message := range req.Messages {
-		encodeMessage(encoder, message, customIDs, cfg.DisableCustomTools)
+		encodeMessage(encoder, message, customIDs, cfg.DisableCustomTools, history.replay(message))
 	}
 	encoder.EndArray()
 	encodeTools(encoder, req.Tools, cfg.DisableCustomTools)
@@ -143,9 +145,9 @@ func customToolCallIDs(req model.Request) map[string]bool {
 	return ids
 }
 
-func encodeMessage(encoder *model.JSONEncoder, message model.Message, customIDs map[string]bool, disableCustom bool) {
+func encodeMessage(encoder *model.JSONEncoder, message model.Message, customIDs map[string]bool, disableCustom bool, reasoning []jsontext.Value) {
 	if message.Role == "assistant" {
-		encodeAssistant(encoder, message, disableCustom)
+		encodeAssistant(encoder, message, disableCustom, reasoning)
 	} else if message.Text != "" || len(message.Images) > 0 || len(message.ToolResults) == 0 && message.Role != "" {
 		encodeTextMessage(encoder, message.Role, message.Text, "input_text", message.Images)
 	}
@@ -165,8 +167,8 @@ func toolOutputType(custom bool) string {
 	return "function_call_output"
 }
 
-func encodeAssistant(encoder *model.JSONEncoder, message model.Message, disableCustom bool) {
-	for _, item := range collectReplayReasoning(message) {
+func encodeAssistant(encoder *model.JSONEncoder, message model.Message, disableCustom bool, reasoning []jsontext.Value) {
+	for _, item := range reasoning {
 		encoder.Value(item)
 	}
 	if message.Text != "" {

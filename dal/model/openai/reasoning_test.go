@@ -60,6 +60,55 @@ func TestReasoningItemCaptureAndReplayToolCall(t *testing.T) {
 	}
 }
 
+func TestRepeatedTextReplaysReasoningForEachHistoryPrefix(t *testing.T) {
+	t.Parallel()
+	bodies := make(chan []byte, 1)
+	replies := make(chan string, 3)
+	for _, id := range []string{"first", "second", "other"} {
+		replies <- fmt.Sprintf(`data: {"type":"response.output_item.done","item":{"type":"reasoning","id":"rs_%[1]s","encrypted_content":"enc_%[1]s"}}
+
+data: {"type":"response.output_text.delta","delta":"OK"}
+
+`, id)
+	}
+	close(replies)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		bodies <- body
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, <-replies)
+		_, _ = w.Write(successFixture())
+	}))
+	defer server.Close()
+	p := New(Config{BaseURL: server.URL, APIKey: testKey, OmitReasoningSummary: true})
+	req := model.Request{Model: "gpt-test", Reasoning: "high"}
+	for range 2 {
+		req.Messages = append(req.Messages, model.Message{Role: "user", Text: "repeat"})
+		reply := drainStream(t, p, req)
+		<-bodies
+		if reply.text != "OK" || reply.reasoning != "" {
+			t.Fatalf("unexpected reply: %+v", reply)
+		}
+		req.Messages = append(req.Messages, model.Message{Role: "assistant", Text: reply.text})
+	}
+	other := req
+	other.System = "Different instructions"
+	other.Messages = req.Messages[:1]
+	drainStream(t, p, other)
+	<-bodies
+	req.Messages = append(req.Messages, model.Message{Role: "user", Text: "again"})
+	drainStream(t, p, req)
+	items := decodeInputItems(t, <-bodies)
+	if len(items) != 7 {
+		t.Fatalf("want two reasoning items beside their replies: %s", items)
+	}
+	assertReasoningInputItem(t, items[1], "rs_first", "enc_first")
+	assertReasoningInputItem(t, items[4], "rs_second", "enc_second")
+}
+
 func TestTextOnlyReasoningCacheAndBound(t *testing.T) {
 	t.Parallel()
 	var lastBody []byte
@@ -90,15 +139,16 @@ func TestTextOnlyReasoningCacheAndBound(t *testing.T) {
 		Model:     "gpt-6.1-sol",
 		Reasoning: "high",
 		Messages: []model.Message{
+			{Role: "user", Text: "q1"},
 			{Role: "assistant", Text: "openai-answer-1", Reasoning: "openai-reason-1"},
 			{Role: "user", Text: "q2"},
 		},
 	})
 	items := decodeInputItems(t, lastBody)
-	if len(items) != 3 {
-		t.Fatalf("replayed items = %d, want 3 (reasoning + message + user): %s", len(items), items)
+	if len(items) != 4 {
+		t.Fatalf("replayed items = %d, want 4 (user + reasoning + message + user): %s", len(items), items)
 	}
-	assertReasoningInputItem(t, items[0], "rs_txt", "enc_text_only")
+	assertReasoningInputItem(t, items[1], "rs_txt", "enc_text_only")
 	uncached := captureInputItems(t, []model.Message{
 		{Role: "assistant", Text: "never-seen-openai-answer", Reasoning: "never-seen-openai-reason"},
 		{Role: "user", Text: "q2"},
@@ -140,27 +190,29 @@ func assertOpenAICacheEvictsAt256(t *testing.T) {
 		Model:     "gpt-6.1-sol",
 		Reasoning: "high",
 		Messages: []model.Message{
+			{Role: "user", Text: "seed"},
 			{Role: "assistant", Text: "answer-rs_evict_0", Reasoning: "reason-rs_evict_0"},
 			{Role: "user", Text: "check-evicted"},
 		},
 	})
 	evictedItems := decodeInputItems(t, body)
-	if len(evictedItems) != 2 {
+	if len(evictedItems) != 3 {
 		t.Fatalf("evicted sentinel entry was still replayed: %s", evictedItems)
 	}
 	_ = drainStream(t, p, model.Request{
 		Model:     "gpt-6.1-sol",
 		Reasoning: "high",
 		Messages: []model.Message{
+			{Role: "user", Text: "fill"},
 			{Role: "assistant", Text: "answer-rs_evict_256", Reasoning: "reason-rs_evict_256"},
 			{Role: "user", Text: "check-retained"},
 		},
 	})
 	retainedItems := decodeInputItems(t, body)
-	if len(retainedItems) != 3 {
+	if len(retainedItems) != 4 {
 		t.Fatalf("newest entry missing after eviction: %s", retainedItems)
 	}
-	assertReasoningInputItem(t, retainedItems[0], "rs_evict_256", "enc")
+	assertReasoningInputItem(t, retainedItems[1], "rs_evict_256", "enc")
 }
 
 func captureInputItems(t *testing.T, messages []model.Message) []jsontext.Value {
