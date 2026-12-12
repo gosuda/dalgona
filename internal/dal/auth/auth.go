@@ -20,7 +20,10 @@ import (
 	"syscall"
 )
 
-var ErrNoCredential = errors.New("auth: no credential")
+var (
+	ErrNoCredential = errors.New("auth: no credential")
+	ErrSlotNotFound = errors.New("auth: credential slot not found")
+)
 
 type (
 	Credential struct {
@@ -172,11 +175,18 @@ func openAuthLock(dir string) (*os.File, error) {
 }
 
 func (s *Store) updateAuth(apply func()) error {
+	return s.updateAuthErr(func() error {
+		apply()
+		return nil
+	})
+}
+
+func (s *Store) updateAuthErr(apply func() error) error {
 	unlock, err := LockHome(s.dir)
 	if err != nil {
 		return err
 	}
-	err = s.rewriteAuth(apply)
+	err = s.rewriteAuthErr(apply)
 	if err != nil {
 		if loadErr := s.loadAuth(); loadErr != nil {
 			s.authInfo = nil
@@ -185,11 +195,13 @@ func (s *Store) updateAuth(apply func()) error {
 	return errors.Join(err, unlock())
 }
 
-func (s *Store) rewriteAuth(apply func()) error {
+func (s *Store) rewriteAuthErr(apply func() error) error {
 	if err := s.loadAuth(); err != nil {
 		return err
 	}
-	apply()
+	if err := apply(); err != nil {
+		return err
+	}
 	if err := WriteSecure(s.authPath(), s.encodeAuth); err != nil {
 		return err
 	}
@@ -535,30 +547,73 @@ func (s *Store) AddSlot(provider string, c Credential) error {
 }
 
 func (s *Store) RemoveSlot(provider string, index int) error {
+	_, err := s.RemoveSlotAt(provider, index)
+	return err
+}
+
+func (s *Store) RemoveSlotAt(provider string, index int) (Credential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var rangeErr error
-	err := s.updateAuth(func() {
+	var removed Credential
+	err := s.updateAuthErr(func() error {
 		existing := s.slots[provider]
 		if index < 0 || index >= len(existing) {
-			rangeErr = fmt.Errorf("slot %d out of range for %s", index, provider)
-			return
+			return fmt.Errorf("%w: slot %d out of range for %s", ErrSlotNotFound, index, provider)
 		}
-		next := slices.Delete(slices.Clone(existing), index, index+1)
-		if len(next) == 0 {
-			delete(s.slots, provider)
-		} else {
-			s.slots[provider] = next
-		}
-		delete(s.raw, provider)
+		removed = s.deleteSlotAtLocked(provider, index)
+		return nil
 	})
-	if rangeErr != nil {
-		return rangeErr
-	}
 	if err != nil {
-		return fmt.Errorf("remove %s credential slot: %w", provider, err)
+		if errors.Is(err, ErrSlotNotFound) {
+			return Credential{}, err
+		}
+		return Credential{}, fmt.Errorf("remove %s credential slot: %w", provider, err)
 	}
-	return nil
+	return removed, nil
+}
+
+func (s *Store) RemoveSlotByIdentity(provider, slotID string) (Credential, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var removed Credential
+	err := s.updateAuthErr(func() error {
+		idx := findSlotBySelector(provider, s.slots[provider], slotID)
+		if idx < 0 {
+			return fmt.Errorf("%w: slot %q for %s", ErrSlotNotFound, slotID, provider)
+		}
+		removed = s.deleteSlotAtLocked(provider, idx)
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, ErrSlotNotFound) {
+			return Credential{}, err
+		}
+		return Credential{}, fmt.Errorf("remove %s credential slot: %w", provider, err)
+	}
+	return removed, nil
+}
+
+func (s *Store) deleteSlotAtLocked(provider string, index int) Credential {
+	existing := s.slots[provider]
+	removed := existing[index]
+	next := slices.Delete(slices.Clone(existing), index, index+1)
+	if len(next) == 0 {
+		delete(s.slots, provider)
+	} else {
+		s.slots[provider] = next
+	}
+	delete(s.raw, provider)
+	return removed
+}
+
+func findSlotBySelector(provider string, list []Credential, slotID string) int {
+	for index, item := range list {
+		key := item.IdentityKey()
+		if slotID == key || slotID == provider+":"+key {
+			return index
+		}
+	}
+	return -1
 }
 
 func (s *Store) SetCredentialIfUnchanged(provider string, previous, next Credential) (bool, error) {
@@ -642,16 +697,23 @@ func findSlotIndex(list []Credential, identityKey string) int {
 }
 
 func (s *Store) Logout(provider string) error {
+	_, err := s.LogoutCredentials(provider)
+	return err
+}
+
+func (s *Store) LogoutCredentials(provider string) ([]Credential, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var removed []Credential
 	err := s.updateAuth(func() {
+		removed = slices.Clone(s.slots[provider])
 		delete(s.slots, provider)
 		delete(s.raw, provider)
 	})
 	if err != nil {
-		return fmt.Errorf("remove %s credential: %w", provider, err)
+		return nil, fmt.Errorf("remove %s credential: %w", provider, err)
 	}
-	return nil
+	return removed, nil
 }
 
 type ProviderEntry struct {

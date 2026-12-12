@@ -775,3 +775,112 @@ func assertEmptyQuotaSnapshot(t *testing.T, snap rpc.ProviderQuotaSnapshot, want
 		t.Fatalf("%s snapshot = %+v, want empty windows and nil balance", snap.Provider, snap)
 	}
 }
+
+func TestGlobalNamedRoleEffortPersistsAndResets(t *testing.T) {
+	r, c, _ := newPresetTestRig(t)
+	setRes := callRoleSetValidated(t, c, map[string]any{
+		"scope":  rpc.PresetScopeGlobal,
+		"role":   rpc.PresetRoleSlow,
+		"model":  "openai/gpt-test",
+		"effort": "high",
+	})
+	assertRoleSetState(t, setRes, "openai/gpt-test", "high", false)
+	resolved, err := r.host.ResolveRoleSpecForThread(t.Context(), "", rpc.PresetRoleSlow, "")
+	if err != nil || resolved.Model != "openai/gpt-test" || resolved.Effort != "high" {
+		t.Fatalf("ResolveRoleSpecForThread(slow) = %+v, %v; want openai/gpt-test high", resolved, err)
+	}
+	effortOnly := callRoleSetValidated(t, c, map[string]any{
+		"scope":  rpc.PresetScopeGlobal,
+		"role":   rpc.PresetRoleSmol,
+		"effort": "low",
+	})
+	assertRoleSetState(t, effortOnly, "", "low", false)
+	assertGlobalRoleEffortListAndReset(t, r, c)
+}
+
+func assertRoleSetState(t *testing.T, got rpc.RoleSetResult, wantModel, wantEffort string, wantInherited bool) {
+	t.Helper()
+	if got.Inherited != wantInherited || got.Effort != wantEffort {
+		t.Fatalf("role/set = %+v, want effort=%q inherited=%v", got, wantEffort, wantInherited)
+	}
+	if wantModel != "" && got.Model != wantModel {
+		t.Fatalf("role/set model = %q, want %q", got.Model, wantModel)
+	}
+}
+
+func assertGlobalRoleEffortListAndReset(t *testing.T, r *rig, c *wireClient) {
+	t.Helper()
+	listed := callPresetListValidated(t, c, map[string]any{})
+	if listed.Roles[rpc.PresetRoleSlow].Effort != "high" || listed.Roles[rpc.PresetRoleSmol].Effort != "low" || listed.Roles[rpc.PresetRoleSmol].Inherited {
+		t.Fatalf("preset/list roles = %+v", listed.Roles)
+	}
+	resetRes := callRoleSetValidated(t, c, map[string]any{
+		"scope": rpc.PresetScopeGlobal,
+		"role":  rpc.PresetRoleSlow,
+		"reset": true,
+	})
+	if !resetRes.Inherited {
+		t.Fatalf("global slow reset = %+v, want inherited true", resetRes)
+	}
+	t.Setenv("DALGONA_HOME", r.host.Config().Home)
+	reloaded, loadErr := config.Load(config.ProductDalgona, r.cwd, config.Flags{})
+	if loadErr != nil || reloaded.Roles.Slow != "" || reloaded.Roles.SlowEffort != "" || reloaded.Roles.SmolEffort != "low" {
+		t.Fatalf("reloaded roles = %+v, err=%v", reloaded.Roles, loadErr)
+	}
+}
+
+func TestConcurrentAuthLogoutSlotByIdentityNeverDeletesNeighbor(t *testing.T) {
+	r := newRig(t, config.ApprovalYolo)
+	store := r.host.Auth()
+	credA := auth.Credential{Type: "api_key", Key: "key-rpc-a"}
+	credB := auth.Credential{Type: "api_key", Key: "key-rpc-b"}
+	credC := auth.Credential{Type: "api_key", Key: "key-rpc-c"}
+	for _, cred := range []auth.Credential{credA, credB, credC} {
+		if err := store.AddSlot("openai", cred); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c1 := r.connect()
+	c2 := r.connect()
+	p1 := map[string]any{
+		"target":      map[string]any{"kind": rpc.AuthKindProvider, "id": "openai"},
+		"slotId":      credB.IdentityKey(),
+		"operationId": rpc.NewOperationID(),
+	}
+	p2 := map[string]any{
+		"target":      map[string]any{"kind": rpc.AuthKindProvider, "id": "openai"},
+		"slotId":      credB.IdentityKey(),
+		"operationId": rpc.NewOperationID(),
+	}
+	results := make(chan message, 2)
+	go func() { results <- c1.call(rpc.MethodAuthLogout, p1) }()
+	go func() { results <- c2.call(rpc.MethodAuthLogout, p2) }()
+	assertConcurrentLogoutMessages(t, store, []message{<-results, <-results})
+}
+
+func assertConcurrentLogoutMessages(t *testing.T, store *auth.Store, msgs []message) {
+	t.Helper()
+	okCount, invalidCount := 0, 0
+	for _, m := range msgs {
+		switch {
+		case m.Error == nil:
+			okCount++
+		case m.Error.Code == rpc.CodeInvalidParams:
+			invalidCount++
+		default:
+			t.Fatalf("unexpected auth/logout error: %+v", m.Error)
+		}
+	}
+	if okCount != 1 || invalidCount != 1 {
+		t.Fatalf("concurrent auth/logout ok=%d invalid=%d, want 1 and 1", okCount, invalidCount)
+	}
+	assertRemainingRPCOpenAISlots(t, store)
+}
+
+func assertRemainingRPCOpenAISlots(t *testing.T, store *auth.Store) {
+	t.Helper()
+	remaining, err := store.StoredSlots(t.Context(), "openai")
+	if err != nil || len(remaining) != 2 || remaining[0].Key != "key-rpc-a" || remaining[1].Key != "key-rpc-c" {
+		t.Fatalf("remaining openai slots = %+v, err=%v; want [key-rpc-a, key-rpc-c]", remaining, err)
+	}
+}

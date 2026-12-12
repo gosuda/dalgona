@@ -256,6 +256,8 @@ Custom presets MAY be defined under `[presets.<name>]` tables. Each preset name 
 
 Each per-role entry inside `roles` MAY set `model`, `effort`, and `fallbacks`. Model ids MUST use `provider/model` form. Effort values MUST be `low`, `medium`, `high`, `xhigh`, or `max`.
 
+The top-level `[roles]` table MAY set global role overrides `smol`, `slow`, `advisor`, `smol_effort`, `slow_effort`, and `advisor_effort`. Role effort overrides MUST be empty or one of `default`, `low`, `medium`, `high`, `xhigh`, or `max`.
+
 The top-level `usage_reserve_pct` key sets the quota percentage reserved for interactive user turns over subagents. Its default MUST be `10`. Values outside `0` to `100` MUST fail configuration loading. A value of `0` disables the subagent reserve.
 
 ```toml

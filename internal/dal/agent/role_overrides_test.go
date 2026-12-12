@@ -737,3 +737,45 @@ func TestHigherPrecedenceRoleDoesNotInheritGlobalPresetEffort(t *testing.T) {
 		t.Fatalf("thread Fast smol = %+v, want model=openai/fast-smol effort empty", gotThread)
 	}
 }
+
+func TestGlobalRoleEffortOverrideAndPrecedence(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.Preset = "Deep"
+		h.cfg.Config.Roles = config.RolesConfig{
+			Slow:          "openai/global-slow",
+			SlowEffort:    "high",
+			SmolEffort:    "low",
+			AdvisorEffort: "xhigh",
+		}
+		h.cfg.Config.Presets = map[string]config.PresetSpec{
+			"Deep": {
+				Name:    "Deep",
+				Slow:    "openai/deep-slow",
+				Smol:    "openai/deep-smol",
+				Advisor: "openai/deep-advisor",
+				Effort:  "max",
+				Roles: map[string]config.PresetRoleSpec{
+					"slow":    {Model: "openai/deep-slow", Effort: "max"},
+					"smol":    {Model: "openai/deep-smol", Effort: "medium"},
+					"advisor": {Model: "openai/deep-advisor", Effort: "medium"},
+				},
+			},
+		}
+	})
+	thread := h.start()
+	requireResolvedRoleSpec(t, h.host, thread.ID(), "slow", ResolvedRole{Model: "openai/global-slow", Effort: "high"})
+	requireResolvedRoleSpec(t, h.host, thread.ID(), "smol", ResolvedRole{Model: "openai/deep-smol", Effort: "low"})
+	if setErr := thread.SetRole(t.Context(), RoleOverride{Role: "slow", Effort: "max", Operation: "op-thread-slow"}); setErr != nil {
+		t.Fatalf("SetRole(thread slow effort): %v", setErr)
+	}
+	requireResolvedRoleSpec(t, h.host, thread.ID(), "slow", ResolvedRole{Model: "openai/global-slow", Effort: "max"})
+}
+
+func requireResolvedRoleSpec(t *testing.T, host *Host, threadID, role string, want ResolvedRole) {
+	t.Helper()
+	got, err := host.ResolveRoleSpecForThread(t.Context(), threadID, role, "openai/gpt-test")
+	if err != nil || got != want {
+		t.Fatalf("ResolveRoleSpecForThread(%s) = %+v, %v; want %+v", role, got, err, want)
+	}
+}

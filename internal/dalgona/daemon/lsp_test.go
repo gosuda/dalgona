@@ -554,7 +554,18 @@ func (h *fakeLSPHelper) handle(msg lspMessage) {
 	case "initialize":
 		h.logLine("initialize")
 		_ = writeLSPTestMessage(os.Stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"capabilities": map[string]any{"hoverProvider": true}}})
+	case "textDocument/didOpen":
+		h.logLine("didOpen:" + extractDocURI(msg.Params))
+	case "textDocument/didChange":
+		h.logLine("didChange:" + extractDocURI(msg.Params))
+	case "textDocument/didClose":
+		h.logLine("didClose:" + extractDocURI(msg.Params))
 	case "textDocument/hover":
+		if os.Getenv("DALGONA_TEST_LSP_FAST_HOVER") == "1" {
+			h.logLine("hover:" + extractDocURI(msg.Params))
+			_ = writeLSPTestMessage(os.Stdout, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "result": map[string]any{"contents": "ok"}})
+			return
+		}
 		h.handleHover(msg.ID)
 	case "shutdown":
 		h.logLine("shutdown")
@@ -666,7 +677,7 @@ func TestLSPSessionBlockedStdinWriteCancelsAndClosesPromptly(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer cancel()
 	start := time.Now()
-	err = sess.syncDocument(ctx, "file:///workspace/huge.go", "go", largeDoc)
+	err = sess.syncDocument(ctx, "/workspace/huge.go", "file:///workspace/huge.go", "go", largeDoc)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("syncDocument err = %v, want context.DeadlineExceeded", err)
 	}
@@ -713,4 +724,85 @@ func waitForPoolInUse(t *testing.T, pool *lspPool, want int, limit time.Duration
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for pool inUse >= %d", want)
+}
+
+func extractDocURI(raw jsontext.Value) string {
+	var p struct {
+		TextDocument struct {
+			URI string `json:"uri"`
+		} `json:"textDocument"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return ""
+	}
+	return p.TextDocument.URI
+}
+
+func TestLSPPoolRefreshesEditedAndClosedOpenDocsBeforeReusingSession(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "lsp.log")
+	cwd := t.TempDir()
+	fileA := filepath.Join(cwd, "a.go")
+	fileB := filepath.Join(cwd, "b.go")
+	writeFileStrict(t, fileA, "package main\nfunc A() int { return 1 }\n")
+	writeFileStrict(t, fileB, "package main\nfunc B() int { return A() }\n")
+	cfg := config.LSPConfig{
+		Enabled: true,
+		Servers: map[string]config.LSPServerSpec{
+			"fakego": {
+				Command:   exe,
+				Args:      []string{"-test.run=^TestFakeLSPHelperProcess$"},
+				Languages: []string{"go"},
+				Env: map[string]string{
+					"DALGONA_TEST_LSP_HELPER":     "1",
+					"DALGONA_TEST_LSP_FAST_HOVER": "1",
+					"DALGONA_TEST_LSP_LOG":        logPath,
+				},
+			},
+		},
+	}
+	pool := newLSPPool(5*time.Minute, 2)
+	defer func() { _ = pool.close() }()
+
+	mustHoverPooledLSP(t, pool, cfg, cwd, "a.go")
+	writeFileStrict(t, fileA, "package main\nfunc A() int { return 2 }\n")
+	mustHoverPooledLSP(t, pool, cfg, cwd, "b.go")
+	if rmErr := os.Remove(fileA); rmErr != nil {
+		t.Fatal(rmErr)
+	}
+	mustHoverPooledLSP(t, pool, cfg, cwd, "b.go")
+	if err = pool.close(); err != nil {
+		t.Fatalf("pool.close: %v", err)
+	}
+	assertLSPRefreshOrder(t, logPath, pathToFileURI(fileA), pathToFileURI(fileB))
+}
+
+func mustHoverPooledLSP(t *testing.T, pool *lspPool, cfg config.LSPConfig, cwd, rel string) {
+	t.Helper()
+	if _, err := pool.query(t.Context(), cfg, rpc.LSPQueryParams{Cwd: cwd, Op: "hover", Path: rel, Line: 1, Col: 1}); err != nil {
+		t.Fatalf("query %s: %v", rel, err)
+	}
+}
+
+func assertLSPRefreshOrder(t *testing.T, logPath, uriA, uriB string) {
+	t.Helper()
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logText := string(raw)
+	changeIdx := strings.Index(logText, "didChange:"+uriA)
+	hoverBIdx := strings.Index(logText, "hover:"+uriB)
+	closeIdx := strings.Index(logText, "didClose:"+uriA)
+	lastHoverBIdx := strings.LastIndex(logText, "hover:"+uriB)
+	if changeIdx < 0 || hoverBIdx < 0 || changeIdx > hoverBIdx {
+		t.Fatalf("expected didChange for A before hover B; log:\n%s", logText)
+	}
+	if closeIdx < 0 || lastHoverBIdx < 0 || closeIdx > lastHoverBIdx {
+		t.Fatalf("expected didClose for deleted A before second hover B; log:\n%s", logText)
+	}
 }

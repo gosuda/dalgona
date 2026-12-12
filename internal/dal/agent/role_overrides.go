@@ -124,7 +124,7 @@ func (h *Host) ResolveRoleSpecForThread(ctx context.Context, threadID, role, fal
 	if err != nil {
 		return ResolvedRole{}, err
 	}
-	return ResolvedRole{Model: resolved, Effort: threadRoleEffort(threadState.overrides, canonical)}, nil
+	return ResolvedRole{Model: resolved, Effort: cmp.Or(threadRoleEffort(threadState.overrides, canonical), cleanRoleEffort(cfg.Roles.ConfiguredEffort(canonical)))}, nil
 }
 
 func threadRoleEffort(overrides event.ThreadOverrides, role string) string {
@@ -241,16 +241,25 @@ func resolveThreadRoleOverride(cfg config.Config, authProviders []string, overri
 }
 
 func resolveGlobalRoleOverride(cfg config.Config, authProviders []string, role, effortOverride string) (ResolvedRole, bool) {
+	globalEffort := cleanRoleEffort(cfg.Roles.ExplicitEffort(role))
+	effectiveEffort := cmp.Or(effortOverride, globalEffort)
 	if explicit := explicitGlobalRole(cfg.Roles, role); explicit != "" && strings.Contains(explicit, "/") {
-		return ResolvedRole{Model: explicit, Effort: effortOverride}, true
+		return ResolvedRole{Model: explicit, Effort: effectiveEffort}, true
 	}
 	if rs, ok := cfg.ResolvePresetRole(role, authProviders...); ok && rs.Model != "" {
-		return ResolvedRole{Model: rs.Model, Effort: cmp.Or(effortOverride, rs.Effort)}, true
+		return ResolvedRole{Model: rs.Model, Effort: cmp.Or(effectiveEffort, rs.Effort)}, true
 	}
 	if configured := cfg.Roles.Configured(role); configured != "" && strings.Contains(configured, "/") {
-		return ResolvedRole{Model: configured, Effort: effortOverride}, true
+		return ResolvedRole{Model: configured, Effort: cmp.Or(effortOverride, cleanRoleEffort(cfg.Roles.ConfiguredEffort(role)))}, true
 	}
 	return ResolvedRole{}, false
+}
+
+func cleanRoleEffort(effort string) string {
+	if effort == "" || effort == string(config.ReasoningDefault) {
+		return ""
+	}
+	return effort
 }
 
 func explicitGlobalRole(roles config.RolesConfig, role string) string {

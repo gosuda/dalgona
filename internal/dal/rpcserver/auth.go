@@ -1161,38 +1161,23 @@ func (a *AuthService) logoutProvider(ctx context.Context, host *agent.Host, id s
 	if store == nil {
 		return nativeFailure(rpc.ErrorUnavailable, "the credential store is not available")
 	}
-	removedSubs := snapshotRemovedClaudeSubs(ctx, store, id, selector)
-	if err := removeProviderCredential(ctx, store, id, selector); err != nil {
+	removed, err := removeProviderCredentials(store, id, selector)
+	if err != nil {
 		return err
 	}
-	if len(removedSubs) > 0 {
-		baseDir := claudesubConfigDir(host, store)
-		for _, cred := range removedSubs {
-			claudesub.RemoveSlotConfigDir(ctx, "", baseDir, cred.IdentityKey(), nil)
-		}
-		if !hasClaudeSubSlot(ctx, store, id) {
-			_ = claudesub.Logout(ctx, "", baseDir, nil)
+	if id == "anthropic" {
+		removedSubs := filterClaudeSubCreds(removed)
+		if len(removedSubs) > 0 {
+			baseDir := claudesubConfigDir(host, store)
+			for _, cred := range removedSubs {
+				claudesub.RemoveSlotConfigDir(ctx, "", baseDir, cred.IdentityKey(), nil)
+			}
+			if !hasClaudeSubSlot(ctx, store, id) {
+				_ = claudesub.Logout(ctx, "", baseDir, nil)
+			}
 		}
 	}
 	return nil
-}
-
-func snapshotRemovedClaudeSubs(ctx context.Context, store *auth.Store, id string, selector authSlotSelector) []auth.Credential {
-	if store == nil || id != "anthropic" {
-		return nil
-	}
-	slots, err := store.StoredSlots(ctx, id)
-	if err != nil {
-		return nil
-	}
-	if !selector.hasIndex && selector.slotID == "" {
-		return filterClaudeSubCreds(slots)
-	}
-	idx, ok := resolveSlotIndex(id, slots, selector)
-	if !ok || !isClaudeSubCredential(slots[idx]) {
-		return nil
-	}
-	return []auth.Credential{slots[idx]}
 }
 
 func filterClaudeSubCreds(slots []auth.Credential) []auth.Credential {
@@ -1209,32 +1194,26 @@ func isClaudeSubCredential(c auth.Credential) bool {
 	return c.Type == "claudesub" || c.Source == "claudesub"
 }
 
-func removeProviderCredential(ctx context.Context, store *auth.Store, id string, selector authSlotSelector) error {
+func removeProviderCredentials(store *auth.Store, id string, selector authSlotSelector) ([]auth.Credential, error) {
 	if !selector.hasIndex && selector.slotID == "" {
-		return store.Logout(id)
+		return store.LogoutCredentials(id)
 	}
-	slots, err := store.StoredSlots(ctx, id)
-	if err != nil {
-		return err
-	}
-	idx, ok := resolveSlotIndex(id, slots, selector)
-	if !ok {
-		return invalidNative("unknown credential slot for " + id)
-	}
-	return store.RemoveSlot(id, idx)
-}
-
-func resolveSlotIndex(id string, slots []auth.Credential, selector authSlotSelector) (int, bool) {
+	var (
+		removed auth.Credential
+		err     error
+	)
 	if selector.hasIndex {
-		return selector.index, selector.index >= 0 && selector.index < len(slots)
+		removed, err = store.RemoveSlotAt(id, selector.index)
+	} else {
+		removed, err = store.RemoveSlotByIdentity(id, selector.slotID)
 	}
-	for idx, cred := range slots {
-		key := cred.IdentityKey()
-		if selector.slotID == key || selector.slotID == id+":"+key {
-			return idx, true
+	if err != nil {
+		if errors.Is(err, auth.ErrSlotNotFound) {
+			return nil, invalidNative("unknown credential slot for " + id)
 		}
+		return nil, err
 	}
-	return -1, false
+	return []auth.Credential{removed}, nil
 }
 
 func checkCallbackMode(flow string, mode jsontext.Value) error {

@@ -362,3 +362,45 @@ func TestConfigWithAndSettingGlobalRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigWithAndWriteSettingsGlobalRoleEfforts(t *testing.T) {
+	home := t.TempDir()
+	err := config.WriteSettings(home,
+		config.SettingEdit{Key: "roles.slow", Value: "openai/gpt-6"},
+		config.SettingEdit{Key: "roles.slow_effort", Value: "high"},
+		config.SettingEdit{Key: "roles.smol_effort", Value: "low"},
+		config.SettingEdit{Key: "roles.advisor_effort", Value: "medium"},
+	)
+	if err != nil {
+		t.Fatalf("WriteSettings role efforts: %v", err)
+	}
+	t.Setenv("DALGONA_HOME", home)
+	loaded, err := config.Load(config.ProductDalgona, t.TempDir(), config.Flags{})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	requireConfigValue(t, loaded.Roles.SlowEffort, "high")
+	requireConfigValue(t, loaded.Roles.SmolEffort, "low")
+	requireConfigValue(t, loaded.Roles.AdvisorEffort, "medium")
+	requireConfigValue(t, loaded.Setting("roles.slow_effort"), "high")
+	requireConfigValue(t, loaded.Setting("roles.smol_effort"), "low")
+	requireConfigValue(t, loaded.Setting("roles.advisor_effort"), "medium")
+
+	if badErr := config.WriteSettings(home, config.SettingEdit{Key: "roles.slow_effort", Value: "turbo"}); badErr == nil {
+		t.Fatal("WriteSettings accepted invalid roles.slow_effort value")
+	}
+	if clearErr := config.WriteSettings(home,
+		config.SettingEdit{Key: "roles.slow_effort", Value: ""},
+		config.SettingEdit{Key: "roles.smol_effort", Value: ""},
+		config.SettingEdit{Key: "roles.advisor_effort", Value: ""},
+	); clearErr != nil {
+		t.Fatalf("WriteSettings clear role efforts: %v", clearErr)
+	}
+	cleared, err := config.Load(config.ProductDalgona, t.TempDir(), config.Flags{})
+	if err != nil {
+		t.Fatalf("Load after clear: %v", err)
+	}
+	requireConfigValue(t, cleared.Roles.SlowEffort, "")
+	requireConfigValue(t, cleared.Roles.SmolEffort, "")
+	requireConfigValue(t, cleared.Roles.AdvisorEffort, "")
+}

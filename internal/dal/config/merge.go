@@ -293,9 +293,12 @@ type (
 		Auth    *string `toml:"auth"`
 	}
 	rolesDoc struct {
-		Smol    *string `toml:"smol"`
-		Slow    *string `toml:"slow"`
-		Advisor *string `toml:"advisor"`
+		Smol          *string `toml:"smol"`
+		Slow          *string `toml:"slow"`
+		Advisor       *string `toml:"advisor"`
+		SmolEffort    *string `toml:"smol_effort"`
+		SlowEffort    *string `toml:"slow_effort"`
+		AdvisorEffort *string `toml:"advisor_effort"`
 	}
 )
 
@@ -448,6 +451,9 @@ func (c *Config) mergeTables(doc *fileDoc) {
 	set(doc.Roles.Smol, &c.Roles.Smol)
 	set(doc.Roles.Slow, &c.Roles.Slow)
 	set(doc.Roles.Advisor, &c.Roles.Advisor)
+	set(doc.Roles.SmolEffort, &c.Roles.SmolEffort)
+	set(doc.Roles.SlowEffort, &c.Roles.SlowEffort)
+	set(doc.Roles.AdvisorEffort, &c.Roles.AdvisorEffort)
 	mergeMemory(&c.Memory, doc.Memory)
 	mergeLSP(&c.LSP, doc.LSP)
 	mergeDaltoki(&c.Daltoki, doc.Daltoki)
@@ -533,6 +539,7 @@ func (c *Config) validate() error {
 	errs = append(errs, c.validateModelCapabilities()...)
 	errs = append(errs, c.validatePrices()...)
 	errs = append(errs, c.validatePresets()...)
+	errs = append(errs, c.validateRoles()...)
 	errs = append(errs, c.validateUsageReservePct()...)
 	errs = append(errs, c.validateMemory()...)
 	errs = append(errs, c.validateLSP()...)
@@ -573,6 +580,23 @@ func (c *Config) validateTLSCAFile() []error {
 
 func (c *Config) tlsCAFileError(message string) error {
 	return c.valueError("tls_ca_file", "tls_ca_file "+c.TLSCAFile+": "+message)
+}
+
+func (c *Config) validateRoles() []error {
+	var errs []error
+	for _, entry := range []struct {
+		key   string
+		value string
+	}{
+		{"roles.smol_effort", c.Roles.SmolEffort},
+		{"roles.slow_effort", c.Roles.SlowEffort},
+		{"roles.advisor_effort", c.Roles.AdvisorEffort},
+	} {
+		if entry.value != "" && !one(entry.value, reasoningOptions...) {
+			errs = append(errs, c.valueError(entry.key, entry.key+" must be one of "+strings.Join(reasoningOptions, ", ")))
+		}
+	}
+	return errs
 }
 
 func (c *Config) validateEnums() []error {

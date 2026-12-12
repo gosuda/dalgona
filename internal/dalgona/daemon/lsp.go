@@ -197,7 +197,10 @@ func (p *lspPool) executeOnEntry(ctx context.Context, entry *lspPoolEntry, run l
 
 func dispatchOnSession(ctx context.Context, sess *lspSession, run lspRunSpec) (rpc.LSPQueryResult, error) {
 	uri := pathToFileURI(run.absPath)
-	if err := sess.syncDocument(ctx, uri, run.language, run.source); err != nil {
+	if err := sess.refreshOpenDocs(ctx, uri); err != nil {
+		return rpc.LSPQueryResult{}, err
+	}
+	if err := sess.syncDocument(ctx, run.absPath, uri, run.language, run.source); err != nil {
 		return rpc.LSPQueryResult{}, err
 	}
 	return sess.dispatch(ctx, run.root, uri, run.params)
@@ -482,6 +485,7 @@ func serverMatchesLanguage(languages []string, lang, ext string) bool {
 }
 
 type lspOpenDoc struct {
+	absPath  string
 	version  int
 	hash     [32]byte
 	lastUsed int64
@@ -686,10 +690,48 @@ func (s *lspSession) initialize(ctx context.Context, rootURI string) error {
 	return s.notify(ctx, "initialized", map[string]any{})
 }
 
-func (s *lspSession) syncDocument(ctx context.Context, uri, language, text string) error {
+func (s *lspSession) refreshOpenDocs(ctx context.Context, currentURI string) error {
+	for _, uri := range slices.Sorted(maps.Keys(s.openDocs)) {
+		if uri == currentURI {
+			continue
+		}
+		if err := s.refreshOneDoc(ctx, uri, s.openDocs[uri]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *lspSession) refreshOneDoc(ctx context.Context, uri string, doc *lspOpenDoc) error {
+	if doc.absPath == "" {
+		return nil
+	}
+	text, err := readBoundedLSPFile(doc.absPath)
+	if err != nil {
+		delete(s.openDocs, uri)
+		s.clearDiagnostics(uri)
+		return s.notify(ctx, "textDocument/didClose", map[string]any{
+			"textDocument": map[string]string{"uri": uri},
+		})
+	}
+	hash := sha256.Sum256([]byte(text))
+	if doc.hash == hash {
+		return nil
+	}
+	doc.version++
+	doc.hash = hash
+	s.clearDiagnostics(uri)
+	return s.notify(ctx, "textDocument/didChange", map[string]any{
+		"textDocument":   map[string]any{"uri": uri, "version": doc.version},
+		"contentChanges": []map[string]string{{"text": text}},
+	})
+}
+
+func (s *lspSession) syncDocument(ctx context.Context, absPath, uri, language, text string) error {
 	hash := sha256.Sum256([]byte(text))
 	s.docClock++
 	if doc, opened := s.openDocs[uri]; opened {
+		doc.absPath = absPath
 		doc.lastUsed = s.docClock
 		if doc.hash == hash {
 			return nil
@@ -705,7 +747,7 @@ func (s *lspSession) syncDocument(ctx context.Context, uri, language, text strin
 	if len(s.openDocs) >= maxLSPOpenDocs {
 		s.evictOldestDoc(ctx)
 	}
-	s.openDocs[uri] = &lspOpenDoc{version: 1, hash: hash, lastUsed: s.docClock}
+	s.openDocs[uri] = &lspOpenDoc{absPath: absPath, version: 1, hash: hash, lastUsed: s.docClock}
 	return s.notify(ctx, "textDocument/didOpen", map[string]any{
 		"textDocument": map[string]any{
 			"uri":        uri,

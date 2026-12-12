@@ -289,8 +289,15 @@ type (
 	}
 	HerdrConfig struct{ SubagentPanes bool }
 	WebConfig   struct{ Listen, Token, CertFile, KeyFile string }
-	RolesConfig struct{ Smol, Slow, Advisor string }
-	origin      struct {
+	RolesConfig struct {
+		Smol          string
+		Slow          string
+		Advisor       string
+		SmolEffort    string
+		SlowEffort    string
+		AdvisorEffort string
+	}
+	origin struct {
 		file string
 		line int
 	}

@@ -321,15 +321,29 @@ func (s *server) applyGlobalRoleSet(req validatedRoleSet) error {
 		_, err := s.writeEdits("", edits...)
 		return err
 	}
-	if !req.reset && req.modelID == "" {
-		return invalidParams("global " + req.role + " override requires model")
+	edits := globalNamedRoleEdits(req)
+	if len(edits) == 0 {
+		return nil
 	}
-	value := req.modelID
-	if req.reset {
-		value = ""
-	}
-	_, err := s.writeEdits("", config.SettingEdit{Key: "roles." + req.role, Value: value})
+	_, err := s.writeEdits("", edits...)
 	return err
+}
+
+func globalNamedRoleEdits(req validatedRoleSet) []config.SettingEdit {
+	if req.reset {
+		return []config.SettingEdit{
+			{Key: "roles." + req.role, Value: ""},
+			{Key: "roles." + req.role + "_effort", Value: ""},
+		}
+	}
+	var edits []config.SettingEdit
+	if req.modelID != "" {
+		edits = append(edits, config.SettingEdit{Key: "roles." + req.role, Value: req.modelID})
+	}
+	if req.effort != "" {
+		edits = append(edits, config.SettingEdit{Key: "roles." + req.role + "_effort", Value: req.effort})
+	}
+	return edits
 }
 
 func (s *server) globalDefaultRoleEdits(req validatedRoleSet) []config.SettingEdit {
@@ -478,11 +492,12 @@ func globalRoleState(cfg config.Config, spec config.PresetSpec, hasPreset bool, 
 		inherited := (cfg.Model == "" || cfg.Model == presetRole.Model) && (effortName(cfg.Reasoning) == "" || effortName(cfg.Reasoning) == presetRole.Effort)
 		return rpc.RoleOverrideState{Role: role, Model: modelID, Effort: effort, Inherited: inherited, Scope: rpc.PresetScopeGlobal}
 	}
-	explicit := explicitGlobalRoleModel(cfg.Roles, role)
-	if explicit != "" {
-		return rpc.RoleOverrideState{Role: role, Model: explicit, Effort: cleanWireEffort(presetRole.Effort), Inherited: false, Scope: rpc.PresetScopeGlobal}
-	}
-	return rpc.RoleOverrideState{Role: role, Model: presetRole.Model, Effort: cleanWireEffort(presetRole.Effort), Inherited: true, Scope: rpc.PresetScopeGlobal}
+	explicitModel := explicitGlobalRoleModel(cfg.Roles, role)
+	explicitEffort := cleanWireEffort(cfg.Roles.ExplicitEffort(role))
+	modelID := cmp.Or(explicitModel, presetRole.Model)
+	effort := cmp.Or(explicitEffort, cleanWireEffort(presetRole.Effort))
+	inherited := explicitModel == "" && explicitEffort == ""
+	return rpc.RoleOverrideState{Role: role, Model: modelID, Effort: effort, Inherited: inherited, Scope: rpc.PresetScopeGlobal}
 }
 
 func threadRoleStates(cfg config.Config, providers []string, globalActive string, overrides event.ThreadOverrides) map[string]rpc.RoleOverrideState {
