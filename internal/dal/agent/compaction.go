@@ -11,7 +11,6 @@ import (
 	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
-	"github.com/gosuda/dalgona/internal/dal/config"
 )
 
 const (
@@ -234,10 +233,8 @@ func (w *worker) summarize(ctx context.Context, cv compactionView, cut int, stat
 		return "", err
 	}
 	input := w.renderSpan(cv, cut)
-	reasoning := resolved.Effort
-	if reasoning == string(config.ReasoningDefault) {
-		reasoning = ""
-	}
+	caps := w.t.host.capabilities(ctx, w.registry, resolved.Model)
+	reasoning := model.ClampEffort(resolved.Effort, caps.Efforts)
 	req := model.Request{Model: modelID, System: prompt.Compaction, Messages: []model.Message{{Role: "user", Text: input}}, Reasoning: reasoning}
 	sumCtx := WithFallbackContext(ctx, FallbackContext{
 		SessionID: w.t.id,

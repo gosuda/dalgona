@@ -1182,3 +1182,47 @@ func TestMultiEnvCredentialsRotateWithoutPreset(t *testing.T) {
 		t.Fatalf("multi-env qwen rotation = %q (k1=%d k2=%d), want qwen-key-2-ok", got, key1Hits.Load(), key2Hits.Load())
 	}
 }
+
+func TestCustomAPIKeyEnvRotatesWithoutPreset(t *testing.T) {
+	clearProviderKeys(t)
+	var key1Hits, key2Hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Header.Get("Authorization") {
+		case "Bearer sk-alt-1":
+			key1Hits.Add(1)
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"quota exhausted"}}`)
+		case "Bearer sk-std-2":
+			key2Hits.Add(1)
+			writeOverflowTextSSE(w, "custom-env-key-2-ok")
+		default:
+			http.Error(w, "unexpected auth: "+r.Header.Get("Authorization"), http.StatusUnauthorized)
+		}
+	}))
+	defer srv.Close()
+
+	t.Setenv("CUSTOM_OPENAI_ENV", "sk-alt-1")
+	t.Setenv("OPENAI_API_KEY", "sk-std-2")
+	store, err := auth.Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds := newCredentials(store, config.ProductDal, nil)
+	defer creds.close()
+	cfg := config.Config{
+		Home:               storeHome(store),
+		StreamStartTimeout: time.Minute,
+		StreamIdleTimeout:  time.Minute,
+		Providers: map[string]config.ProviderSpec{
+			"openai": {Wire: config.WireOpenAIResponses, BaseURL: srv.URL, APIKeyEnv: "CUSTOM_OPENAI_ENV"}, //nolint:gosec // G101: environment variable name in test config
+		},
+	}
+	reg, err := creds.registry(cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := collectStreamText(t, reg, t.Context(), "openai", "gpt-5")
+	if got != "custom-env-key-2-ok" || key1Hits.Load() < 1 || key2Hits.Load() != 1 {
+		t.Fatalf("custom api_key_env rotation = %q (k1=%d k2=%d), want custom-env-key-2-ok", got, key1Hits.Load(), key2Hits.Load())
+	}
+}

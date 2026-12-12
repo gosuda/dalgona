@@ -117,30 +117,19 @@ func (h *Host) ResolveRoleSpecForThread(ctx context.Context, threadID, role, fal
 	}
 	cfg := h.Config()
 	authProviders := h.authenticatedProviders()
-	effort := resolveRoleEffort(cfg, authProviders, threadState, canonical)
 	if resolved, ok := resolveThreadAndGlobalRole(cfg, authProviders, threadState, canonical); ok {
-		return ResolvedRole{Model: resolved, Effort: effort}, nil
+		return resolved, nil
 	}
 	resolved, err := h.resolveFallbackRole(ctx, cfg, threadState, canonical, fallbackModel)
 	if err != nil {
 		return ResolvedRole{}, err
 	}
-	return ResolvedRole{Model: resolved, Effort: effort}, nil
+	return ResolvedRole{Model: resolved, Effort: threadRoleEffort(threadState.overrides, canonical)}, nil
 }
 
-func resolveRoleEffort(cfg config.Config, authProviders []string, state threadOverrideState, role string) string {
-	if ov, ok := state.overrides.Roles[role]; ok && ov.Effort != "" {
+func threadRoleEffort(overrides event.ThreadOverrides, role string) string {
+	if ov, ok := overrides.Roles[role]; ok {
 		return ov.Effort
-	}
-	if state.overrides.Preset != "" {
-		if spec, ok := cfg.LookupPreset(state.overrides.Preset, authProviders...); ok {
-			if rs, ok := spec.ResolveRole(role); ok && rs.Effort != "" {
-				return rs.Effort
-			}
-		}
-	}
-	if rs, ok := cfg.ResolvePresetRole(role, authProviders...); ok && rs.Effort != "" {
-		return rs.Effort
 	}
 	return ""
 }
@@ -154,17 +143,29 @@ func (t *Thread) effectivePreset(ctx context.Context) string {
 	return overrides.Preset
 }
 
-func resolveThreadAndGlobalRole(cfg config.Config, authProviders []string, state threadOverrideState, role string) (string, bool) {
+func resolveThreadAndGlobalRole(cfg config.Config, authProviders []string, state threadOverrideState, role string) (ResolvedRole, bool) {
+	effortOverride := threadRoleEffort(state.overrides, role)
 	if role == "default" {
-		if resolved, ok := resolveThreadDefaultModel(presetLookup{cfg: cfg, authProviders: authProviders}, state.path); ok {
-			return resolved, true
+		lookup := presetLookup{cfg: cfg, authProviders: authProviders}
+		if resolved, ok := resolveThreadDefaultModel(lookup, state.path); ok {
+			return ResolvedRole{Model: resolved, Effort: threadDefaultEffort(lookup, state.overrides, effortOverride)}, true
 		}
-		return resolveGlobalRoleOverride(cfg, authProviders, role)
+		return resolveGlobalRoleOverride(cfg, authProviders, role, effortOverride)
 	}
 	if resolved, ok := resolveThreadRoleOverride(cfg, authProviders, state.overrides, role); ok {
 		return resolved, true
 	}
-	return resolveGlobalRoleOverride(cfg, authProviders, role)
+	return resolveGlobalRoleOverride(cfg, authProviders, role, effortOverride)
+}
+
+func threadDefaultEffort(lookup presetLookup, overrides event.ThreadOverrides, effortOverride string) string {
+	if effortOverride != "" || overrides.Preset == "" {
+		return effortOverride
+	}
+	if rs, found := lookup.defaultRole(overrides.Preset); found {
+		return rs.Effort
+	}
+	return ""
 }
 
 type presetLookup struct {
@@ -221,32 +222,35 @@ func stepThreadDefaultModel(lookup presetLookup, activePreset, current string, e
 	}
 }
 
-func resolveThreadRoleOverride(cfg config.Config, authProviders []string, overrides event.ThreadOverrides, role string) (string, bool) {
+func resolveThreadRoleOverride(cfg config.Config, authProviders []string, overrides event.ThreadOverrides, role string) (ResolvedRole, bool) {
 	if ov, ok := overrides.Roles[role]; ok && ov.Model != "" {
-		return ov.Model, true
+		return ResolvedRole{Model: ov.Model, Effort: ov.Effort}, true
 	}
 	if overrides.Preset == "" {
-		return "", false
+		return ResolvedRole{}, false
 	}
 	spec, ok := cfg.LookupPreset(overrides.Preset, authProviders...)
 	if !ok {
-		return "", false
+		return ResolvedRole{}, false
 	}
 	rs, ok := spec.ResolveRole(role)
-	return rs.Model, ok && rs.Model != ""
+	if !ok || rs.Model == "" {
+		return ResolvedRole{}, false
+	}
+	return ResolvedRole{Model: rs.Model, Effort: cmp.Or(threadRoleEffort(overrides, role), rs.Effort)}, true
 }
 
-func resolveGlobalRoleOverride(cfg config.Config, authProviders []string, role string) (string, bool) {
+func resolveGlobalRoleOverride(cfg config.Config, authProviders []string, role, effortOverride string) (ResolvedRole, bool) {
 	if explicit := explicitGlobalRole(cfg.Roles, role); explicit != "" && strings.Contains(explicit, "/") {
-		return explicit, true
+		return ResolvedRole{Model: explicit, Effort: effortOverride}, true
 	}
 	if rs, ok := cfg.ResolvePresetRole(role, authProviders...); ok && rs.Model != "" {
-		return rs.Model, true
+		return ResolvedRole{Model: rs.Model, Effort: cmp.Or(effortOverride, rs.Effort)}, true
 	}
 	if configured := cfg.Roles.Configured(role); configured != "" && strings.Contains(configured, "/") {
-		return configured, true
+		return ResolvedRole{Model: configured, Effort: effortOverride}, true
 	}
-	return "", false
+	return ResolvedRole{}, false
 }
 
 func explicitGlobalRole(roles config.RolesConfig, role string) string {

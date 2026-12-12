@@ -37,13 +37,12 @@ func NewEffects(t *agent.Thread, cfg Config) *effects {
 
 func New(cfg Config) agent.ExtensionFactory {
 	return func(t *agent.Thread) agent.Extension {
-		return extension{thread: t, cfg: cfg, mode: cfg.Mode, modeFn: cfg.ModeFn, eval: cfg.Eval, fx: *NewEffects(t, cfg)}
+		return extension{thread: t, mode: cfg.Mode, modeFn: cfg.ModeFn, eval: cfg.Eval, fx: *NewEffects(t, cfg)}
 	}
 }
 
 type extension struct {
 	thread *agent.Thread
-	cfg    Config
 	mode   config.ToolMode
 	modeFn func() config.ToolMode
 	eval   config.EvalConfig

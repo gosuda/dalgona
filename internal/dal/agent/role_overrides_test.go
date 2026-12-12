@@ -653,7 +653,7 @@ func TestNonDefaultRoleEffortPropagatesToChildAndCompaction(t *testing.T) {
 func assertCompactionUsesSmolEffort(t *testing.T, h *harness) {
 	t.Helper()
 	compactThread := h.start()
-	if err := compactThread.SetRole(t.Context(), RoleOverride{Role: "smol", Model: "openai/gpt-5", Effort: "low", Operation: "op-smol-2"}); err != nil {
+	if err := compactThread.SetRole(t.Context(), RoleOverride{Role: "smol", Model: "openai/gpt-6-astra", Effort: "low", Operation: "op-smol-2"}); err != nil {
 		t.Fatalf("SetRole(smol): %v", err)
 	}
 	submitWithModel(t, h, compactThread, strings.Repeat("long history ", 150), "openai/gpt-test")
@@ -663,7 +663,77 @@ func assertCompactionUsesSmolEffort(t *testing.T, h *harness) {
 	}
 	lastReq := h.model.request(h.model.count() - 1)
 	sumReasoning, _ := lastReq["reasoning"].(map[string]any)
-	if lastReq["model"] != "gpt-5" || sumReasoning["effort"] != "low" {
-		t.Fatalf("smol compaction request = model:%v reasoning:%v, want gpt-5 / low", lastReq["model"], lastReq["reasoning"])
+	if lastReq["model"] != "gpt-6-astra" || sumReasoning["effort"] != "low" {
+		t.Fatalf("smol compaction request = model:%v reasoning:%v, want gpt-6-astra / low", lastReq["model"], lastReq["reasoning"])
+	}
+}
+
+func TestCompactionClampsUnsupportedSmolEffort(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		testPresetConfig(h)
+		h.cfg.Config.CompactionKeepTokens = 1
+	})
+	h.model.models = []string{"gpt-test", "non-reasoning-smol"}
+	thread := h.start()
+	if err := thread.SetRole(t.Context(), RoleOverride{Role: "smol", Model: "openai/non-reasoning-smol", Effort: "high", Operation: "op-smol-clamp"}); err != nil {
+		t.Fatalf("SetRole(smol): %v", err)
+	}
+	h.model.push(
+		textWithInput("parent-reply-one", 20000),
+		textWithInput("parent-reply-two", 20000),
+		response{body: sseText("clamped summary")},
+	)
+	submitWithModel(t, h, thread, strings.Repeat("long history ", 150), "openai/gpt-test")
+	submitWithModel(t, h, thread, "follow up", "openai/gpt-test")
+	if err := thread.Compact(t.Context()); err != nil {
+		t.Fatalf("Compact: %v", err)
+	}
+	lastReq := h.model.request(h.model.count() - 1)
+	if _, hasReasoning := lastReq["reasoning"]; hasReasoning {
+		t.Fatalf("non-reasoning smol compaction sent reasoning = %v, want omitted", lastReq["reasoning"])
+	}
+}
+
+func TestHigherPrecedenceRoleDoesNotInheritGlobalPresetEffort(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.Preset = "Deep"
+		h.cfg.Config.Roles = config.RolesConfig{Slow: "openai/global-slow"}
+		h.cfg.Config.Presets = map[string]config.PresetSpec{
+			"Deep": {
+				Name:   "Deep",
+				Slow:   "openai/deep-slow",
+				Smol:   "openai/deep-smol",
+				Effort: "max",
+				Roles: map[string]config.PresetRoleSpec{
+					"slow": {Model: "openai/deep-slow", Effort: "max"},
+					"smol": {Model: "openai/deep-smol", Effort: "medium"},
+				},
+			},
+			"Fast": {
+				Name: "Fast",
+				Slow: "openai/fast-slow",
+				Smol: "openai/fast-smol",
+			},
+		}
+	})
+	thread := h.start()
+	gotGlobal, err := h.host.ResolveRoleSpecForThread(t.Context(), thread.ID(), "slow", "openai/gpt-test")
+	if err != nil {
+		t.Fatalf("ResolveRoleSpecForThread(global slow): %v", err)
+	}
+	if gotGlobal.Model != "openai/global-slow" || gotGlobal.Effort != "" {
+		t.Fatalf("explicit global slow = %+v, want model=openai/global-slow effort empty", gotGlobal)
+	}
+	if err = thread.SetPreset(t.Context(), "Fast", false, "op-fast"); err != nil {
+		t.Fatalf("SetPreset(Fast): %v", err)
+	}
+	gotThread, err := h.host.ResolveRoleSpecForThread(t.Context(), thread.ID(), "smol", "openai/gpt-test")
+	if err != nil {
+		t.Fatalf("ResolveRoleSpecForThread(thread smol): %v", err)
+	}
+	if gotThread.Model != "openai/fast-smol" || gotThread.Effort != "" {
+		t.Fatalf("thread Fast smol = %+v, want model=openai/fast-smol effort empty", gotThread)
 	}
 }

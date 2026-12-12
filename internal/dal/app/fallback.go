@@ -125,10 +125,10 @@ func shouldWrapFallback(id string, cfg config.Config, creds *credentials, live b
 	if creds == nil || creds.store == nil {
 		return false
 	}
-	return providerCredentialCount(context.Background(), creds.store, id) > 1
+	return providerCredentialCount(context.Background(), creds.store, id, cfg.Providers[id].APIKeyEnv) > 1
 }
 
-func providerCredentialCount(ctx context.Context, store *auth.Store, id string) int {
+func providerCredentialCount(ctx context.Context, store *auth.Store, id, apiKeyEnv string) int {
 	if store == nil {
 		return 0
 	}
@@ -138,7 +138,7 @@ func providerCredentialCount(ctx context.Context, store *auth.Store, id string) 
 			seen[cred.IdentityKey()] = struct{}{}
 		}
 	}
-	for _, cred := range store.EnvCredentials(id, "") {
+	for _, cred := range store.EnvCredentials(id, apiKeyEnv) {
 		seen[cred.IdentityKey()] = struct{}{}
 	}
 	return len(seen)
@@ -202,7 +202,7 @@ func (p *fallbackProvider) needsRouter(ctx context.Context, cfg config.Config, p
 	if len(plan.SameModelAlternates) > 0 || len(plan.FallbackChain) > 0 {
 		return true
 	}
-	if providerCredentialCount(ctx, p.creds.store, p.id) > 1 {
+	if providerCredentialCount(ctx, p.creds.store, p.id, cfg.Providers[p.id].APIKeyEnv) > 1 {
 		return true
 	}
 	return plan.Role != "" && plan.Role != "lead" && plan.Role != "default" && cfg.UsageReservePct > 0

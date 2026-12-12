@@ -1,4 +1,4 @@
-package orchestrate
+package scripthost_test
 
 import (
 	"encoding/json/jsontext"
@@ -7,7 +7,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/scripthost"
 )
 
-func TestOutputMatches(t *testing.T) {
+func TestOutputMatchesSchemaCases(t *testing.T) {
 	const verdict = `{"type":"object","properties":{"verdict":{"type":"string","enum":["ok","bad"]},"lines":{"type":"array","items":{"type":"integer"}}},"required":["verdict"],"additionalProperties":false}`
 	const open = `{"type":"object","properties":{"n":{"type":"number"}}}`
 	const mixed = `{"enum":[1,"a",null,{"k":[1,2]}]}`
