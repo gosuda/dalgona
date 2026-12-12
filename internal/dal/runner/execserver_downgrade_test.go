@@ -21,7 +21,9 @@ func TestExecWS_boxChannelRefusesSandboxOff(t *testing.T) {
 	}
 	token := strings.Repeat("downgrade-token-", 3)
 	done := make(chan error, 1)
-	go func() { done <- serveExecWS(t.Context(), listener, local.(*Local), token, nil) }()
+	go func() {
+		done <- serveExecWSOptions(t.Context(), listener, execWSOptions{local: local.(*Local), token: token})
+	}()
 	t.Cleanup(func() { stopContractServer(t, listener, done) })
 	header := http.Header{"Authorization": []string{"Bearer " + token}}
 	ws, _, err := websocket.Dial(t.Context(), "ws://"+listener.Addr().String()+"/", &websocket.DialOptions{HTTPHeader: header})

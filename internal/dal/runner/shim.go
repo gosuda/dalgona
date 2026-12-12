@@ -27,7 +27,7 @@ const (
 	sandboxDeniedEnvironment  = "DALGONA_SANDBOX_DENIED"
 	sandboxCacheEnvironment   = "DALGONA_SANDBOX_CACHE"
 	outputDrainDelay          = time.Second
-	leaseKillGrace           = 5 * time.Second
+	leaseKillGrace            = 5 * time.Second
 )
 
 func ShimMain(args []string) int {

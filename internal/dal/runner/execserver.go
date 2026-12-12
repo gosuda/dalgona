@@ -256,10 +256,6 @@ func serverSandboxFloor() SandboxMode {
 	return SandboxReadOnly
 }
 
-func serveExecWS(ctx context.Context, listener net.Listener, local *Local, token string, bridge BridgeFunc) error {
-	return serveExecWSOptions(ctx, listener, execWSOptions{local: local, token: token, bridge: bridge})
-}
-
 func serveExecWSOptions(ctx context.Context, listener net.Listener, opts execWSOptions) error {
 	server := &http.Server{Handler: execWSHandler(ctx, opts), ReadHeaderTimeout: 10 * time.Second}
 	errCh := make(chan error, 1)

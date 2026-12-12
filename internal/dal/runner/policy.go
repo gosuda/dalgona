@@ -562,12 +562,3 @@ func canonicalRootKey(path string) string {
 	}
 	return path
 }
-
-func validateCanonicalRoots(roots []string) error {
-	for _, root := range roots {
-		if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {
-			return fmt.Errorf("runner: non-canonical writable root %q", root)
-		}
-	}
-	return nil
-}

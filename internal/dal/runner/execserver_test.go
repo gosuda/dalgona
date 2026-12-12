@@ -61,7 +61,9 @@ func TestExecWS_rejectsWrongToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- serveExecWS(t.Context(), listener, local.(*Local), strings.Repeat("right-", 8), nil) }()
+	go func() {
+		done <- serveExecWSOptions(t.Context(), listener, execWSOptions{local: local.(*Local), token: strings.Repeat("right-", 8)})
+	}()
 	t.Cleanup(func() { stopContractServer(t, listener, done) })
 	header := http.Header{"Authorization": []string{"Bearer " + strings.Repeat("wrong-", 8)}}
 	_, response, err := websocket.Dial(t.Context(), "ws://"+listener.Addr().String()+"/", &websocket.DialOptions{HTTPHeader: header})
@@ -81,7 +83,9 @@ func TestExecWS_refusesAuthorizedRequestOffItsRoutes(t *testing.T) {
 	}
 	token := strings.Repeat("right-", 8)
 	done := make(chan error, 1)
-	go func() { done <- serveExecWS(t.Context(), listener, local.(*Local), token, nil) }()
+	go func() {
+		done <- serveExecWSOptions(t.Context(), listener, execWSOptions{local: local.(*Local), token: token})
+	}()
 	t.Cleanup(func() { stopContractServer(t, listener, done) })
 	header := http.Header{"Authorization": []string{"Bearer " + token}}
 	for path, want := range map[string]int{"/other": 404, "/bridge": 503} {
@@ -107,7 +111,9 @@ func TestExecWS_bridge(t *testing.T) {
 		return writeFull(conn, []byte("bridge-ok"))
 	}
 	done := make(chan error, 1)
-	go func() { done <- serveExecWS(t.Context(), listener, local.(*Local), token, bridge) }()
+	go func() {
+		done <- serveExecWSOptions(t.Context(), listener, execWSOptions{local: local.(*Local), token: token, bridge: bridge})
+	}()
 	t.Cleanup(func() { stopContractServer(t, listener, done) })
 	header := http.Header{"Authorization": []string{"Bearer " + token}}
 	ws, _, err := websocket.Dial(t.Context(), "ws://"+listener.Addr().String()+"/bridge", &websocket.DialOptions{HTTPHeader: header})

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 
 	"github.com/landlock-lsm/go-landlock/landlock"
@@ -246,4 +247,13 @@ func syncFilesystem(path string) error {
 	syncErr := unix.Syncfs(fd)
 	closeErr := unix.Close(fd)
 	return errors.Join(syncErr, closeErr)
+}
+
+func validateCanonicalRoots(roots []string) error {
+	for _, root := range roots {
+		if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root {
+			return fmt.Errorf("runner: non-canonical writable root %q", root)
+		}
+	}
+	return nil
 }

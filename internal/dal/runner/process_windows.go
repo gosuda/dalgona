@@ -205,7 +205,7 @@ func assignJob(cmd *exec.Cmd) (func(), error) {
 	if err != nil {
 		return nil, fmt.Errorf("runner: create job: %w", err)
 	}
-	if err := configureJobLimits(job); err != nil {
+	if err = configureJobLimits(job); err != nil {
 		_ = windows.CloseHandle(job)
 		return nil, err
 	}
