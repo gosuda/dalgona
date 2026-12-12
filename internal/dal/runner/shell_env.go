@@ -31,6 +31,7 @@ type ShellEnvSnapshot struct {
 	resolved    bool
 	shell       string
 	isSecret    func(string) bool
+	enabled     func() bool
 	timeout     time.Duration
 	limit       int
 	log         *slog.Logger
@@ -65,8 +66,25 @@ func NewShellEnvSnapshot(shell string, isSecret func(string) bool) *ShellEnvSnap
 	return &ShellEnvSnapshot{shell: shell, isSecret: isSecret, timeout: shellEnvTimeout, limit: shellEnvLimit}
 }
 
+func NewLiveShellEnvSnapshot(shell string, isSecret func(string) bool, enabled func() bool) *ShellEnvSnapshot {
+	snapshot := NewShellEnvSnapshot(shell, isSecret)
+	snapshot.enabled = enabled
+	return snapshot
+}
+
+func (s *ShellEnvSnapshot) snapshotEnabled() bool {
+	return s != nil && (s.enabled == nil || s.enabled())
+}
+
 func (s *ShellEnvSnapshot) Resolve(ctx context.Context, daemonEnv []string) []string {
-	if s == nil || s.isSecret == nil {
+	if !s.snapshotEnabled() {
+		return slices.Clone(daemonEnv)
+	}
+	return s.resolve(ctx, daemonEnv)
+}
+
+func (s *ShellEnvSnapshot) resolve(ctx context.Context, daemonEnv []string) []string {
+	if s.isSecret == nil {
 		return slices.Clone(daemonEnv)
 	}
 	s.mu.Lock()

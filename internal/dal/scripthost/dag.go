@@ -37,6 +37,7 @@ type Node struct {
 	Prompt    string         `json:"prompt"`
 	Writes    []string       `json:"writes"`
 	Schema    jsontext.Value `json:"schema,omitzero"`
+	Scratch   bool           `json:"scratch,omitzero"`
 }
 
 func Parse(raw jsontext.Value) (Graph, error) {

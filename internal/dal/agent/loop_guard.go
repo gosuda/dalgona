@@ -508,7 +508,10 @@ func sortedBigrams(s string) []uint16 {
 }
 
 func diceSimilar(a, b loopRingEntry) bool {
-	if a.tool != b.tool || len(a.valText) < loopDiceMinValLen || len(b.valText) < loopDiceMinValLen {
+	if a.tool != b.tool || a.readPath != b.readPath {
+		return false
+	}
+	if len(a.valText) < loopDiceMinValLen || len(b.valText) < loopDiceMinValLen {
 		return false
 	}
 	if len(a.bigrams) == 0 || len(b.bigrams) == 0 {

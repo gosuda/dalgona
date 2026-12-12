@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +46,7 @@ type RunSpec struct {
 	RepoDir         string
 	WorktreeRoot    string
 	SharedWorkspace bool
+	AllowNonGit     bool
 	Worker          WorkerFunc
 	BeforeNode      func(ctx context.Context, node corescripthost.Node) error
 	AfterNode       func(ctx context.Context, node corescripthost.Node, out WorkerOutput, err error) error
@@ -64,16 +64,17 @@ type RunResult struct {
 }
 
 type runState struct {
-	mu       sync.Mutex
-	runID    string
-	plan     corescripthost.CompiledPlan
-	spec     RunSpec
-	leases   *corescripthost.LeaseTable
-	snap     agent.TopologySnapshot
-	nodeIdx  map[string]int
-	outputs  map[string]string
-	done     map[string]bool
-	finalOut string
+	mu        sync.Mutex
+	runID     string
+	plan      corescripthost.CompiledPlan
+	spec      RunSpec
+	workspace corescripthost.RecipeWorkspace
+	leases    *corescripthost.LeaseTable
+	snap      agent.TopologySnapshot
+	nodeIdx   map[string]int
+	outputs   map[string]string
+	done      map[string]bool
+	finalOut  string
 }
 
 type waveOutcome struct {
@@ -91,14 +92,34 @@ func Run(ctx context.Context, plan corescripthost.CompiledPlan, spec RunSpec) (R
 	if spec.Worker == nil {
 		return RunResult{}, errors.New("orchestrate: worker function is required")
 	}
-	if !spec.SharedWorkspace && graphHasWrites(plan.Graph) && spec.RepoDir == "" {
-		return RunResult{}, fmt.Errorf("%w: RepoDir is required for writing nodes", corescripthost.ErrNotGitRepo)
-	}
 	st := newRunState(plan, spec)
+	if err := st.resolveWorkspace(); err != nil {
+		return RunResult{}, err
+	}
 	if err := st.executeWaves(ctx); err != nil {
 		return st.result(), err
 	}
 	return st.result(), nil
+}
+
+func (st *runState) resolveWorkspace() error {
+	spec := st.spec
+	if spec.SharedWorkspace {
+		return nil
+	}
+	if spec.RepoDir == "" {
+		if graphHasWrites(st.plan.Graph) {
+			return fmt.Errorf("%w: RepoDir is required for writing nodes", corescripthost.ErrNotGitRepo)
+		}
+		return nil
+	}
+	workspace, err := corescripthost.ResolveRecipeWorkspace(spec.RepoDir)
+	if spec.AllowNonGit && errors.Is(err, corescripthost.ErrNotGitRepo) && !graphHasWrites(st.plan.Graph) {
+		st.spec.SharedWorkspace = true
+		return nil
+	}
+	st.workspace = workspace
+	return err
 }
 
 func graphHasWrites(g corescripthost.Graph) bool {
@@ -217,7 +238,7 @@ func (st *runState) prepareWaveBase(ctx context.Context) (string, error) {
 		return "", fmt.Errorf("orchestrate: create wave dir: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(tmpDir) }()
-	return corescripthost.SnapshotTreeCommit(ctx, st.spec.RepoDir, tmpDir)
+	return corescripthost.SnapshotTreeCommit(ctx, st.workspace.Root, tmpDir)
 }
 
 func (st *runState) runWaveWorkers(ctx context.Context, wave []corescripthost.Node, baseCommit string) []waveOutcome {
@@ -260,18 +281,26 @@ func (st *runState) runOneNode(ctx context.Context, node corescripthost.Node, ba
 			return st.failNodeOutcome(node, start, beforeErr)
 		}
 	}
-	workspace, cleanup, err := st.nodeWorkspace(ctx, node, baseCommit)
-	if err != nil {
-		return st.failNodeOutcome(node, start, err)
+	workspace := st.spec.RepoDir
+	var wt corescripthost.NodeWorktree
+	if st.workspace.Root != "" {
+		wt, err = st.workspace.CreateNodeWorktree(ctx, st.spec.WorktreeRoot, node.ID, baseCommit)
+		if err != nil {
+			return st.failNodeOutcome(node, start, err)
+		}
+		defer wt.Remove(st.workspace)
+		workspace = wt.Workspace(st.workspace)
 	}
-	defer cleanup()
 	out, err := st.executeNodeWorker(ctx, node, workspace)
 	if err != nil {
 		return st.failNodeOutcome(node, start, err)
 	}
-	patch, err := st.captureNodePatch(ctx, workspace, baseCommit, node)
-	if err != nil {
-		return st.failNodeOutcome(node, start, err)
+	var patch []byte
+	if wt.Dir != "" {
+		patch, err = wt.CapturePatch(ctx, st.workspace, node)
+		if err != nil {
+			return st.failNodeOutcome(node, start, err)
+		}
 	}
 	st.leases.ClearFailure(node.ID)
 	return waveOutcome{node: node, output: out, patch: patch, elapsed: time.Since(start)}
@@ -334,35 +363,6 @@ func (st *runState) failNodeOutcome(node corescripthost.Node, start time.Time, e
 	return waveOutcome{node: node, elapsed: time.Since(start), err: err}
 }
 
-func (st *runState) nodeWorkspace(ctx context.Context, node corescripthost.Node, baseCommit string) (string, func(), error) {
-	if st.spec.SharedWorkspace {
-		return st.spec.RepoDir, func() {}, nil
-	}
-	if st.spec.RepoDir == "" {
-		return "", func() {}, nil
-	}
-	tmpDir, err := os.MkdirTemp(st.spec.WorktreeRoot, "dalgona-wt-"+node.ID+"-*")
-	if err != nil {
-		return "", func() {}, fmt.Errorf("orchestrate: create worktree dir: %w", err)
-	}
-	wtDir := filepath.Join(tmpDir, "tree")
-	if err := corescripthost.CreateWorktree(ctx, st.spec.RepoDir, wtDir, baseCommit); err != nil {
-		_ = os.RemoveAll(tmpDir)
-		return "", func() {}, err
-	}
-	return wtDir, func() {
-		corescripthost.RemoveWorktree(st.spec.RepoDir, wtDir)
-		_ = os.RemoveAll(tmpDir)
-	}, nil
-}
-
-func (st *runState) captureNodePatch(ctx context.Context, wtDir, baseCommit string, node corescripthost.Node) ([]byte, error) {
-	if st.spec.SharedWorkspace || st.spec.RepoDir == "" {
-		return nil, nil
-	}
-	return corescripthost.CaptureWorktreePatch(ctx, wtDir, baseCommit, node)
-}
-
 func (st *runState) buildWorkerInput(node corescripthost.Node, workspace string) WorkerInput {
 	st.mu.Lock()
 	deps := make(map[string]string, len(node.Needs))
@@ -419,7 +419,7 @@ func (st *runState) settleWave(ctx context.Context, outcomes []waveOutcome) erro
 		return firstErr
 	}
 	if len(patches) > 0 {
-		if err := corescripthost.ApplyPatchesAtomic(ctx, st.spec.RepoDir, patches); err != nil {
+		if err := corescripthost.ApplyPatchesAtomic(ctx, st.workspace.Root, patches); err != nil {
 			st.markFailed(outcomes...)
 			st.emitSnapshot()
 			return err

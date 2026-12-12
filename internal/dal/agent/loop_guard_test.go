@@ -134,6 +134,29 @@ func TestLoopGuardDiceBigramSimilarityAndPaginationExemption(t *testing.T) {
 	}
 }
 
+func TestLoopGuardReadSimilarityRequiresSamePath(t *testing.T) {
+	t.Parallel()
+	const prefix = "internal/dal/rpc/testdata/dalgona-schema/dalgona.advisor."
+	var history loopHistory
+	for _, schema := range []string{"reset.params", "reset.result", "set.params", "set.result", "note"} {
+		args := jsontext.Value(`{"path":"` + prefix + schema + `.json"}`)
+		if verdict := history.evaluate(nil, "read", args); verdict.stage != loopStageNone {
+			t.Errorf("first read of %s tripped loop guard: %+v", schema, verdict)
+		}
+		history.push(makeLoopEntry("read", args, "read", true))
+	}
+	for i, want := range []loopStage{loopStageNone, loopStageNone, loopStageWarn, loopStageBlock} {
+		args := jsontext.Value(fmt.Sprintf(`{"path":"%snote.json","limit":%d}`, prefix, i+1))
+		verdict := history.evaluate(nil, "read", args)
+		if verdict.stage != want {
+			t.Fatalf("reread %s = %+v, want stage %d", args, verdict, want)
+		}
+		if verdict.stage != loopStageBlock {
+			history.push(makeLoopEntry("read", args, "read", true))
+		}
+	}
+}
+
 func TestLoopGuardInterleavedForwardReadPaginationNotCycle(t *testing.T) {
 	t.Parallel()
 	ring := make([]loopRingEntry, 0, 8)

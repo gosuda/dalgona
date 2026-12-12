@@ -180,12 +180,12 @@ func runOnThread(ctx context.Context, host *agent.Host, d *battery.Daemon, nativ
 		postbox = d.Postbox()
 	}
 	spec := orchestrate.RunSpec{
-		RunID:           thread.ID(),
-		RepoDir:         run.Cwd,
-		SharedWorkspace: !isGitDir(run.Cwd),
-		Worker:          recipeNodeWorker(thread),
-		Postbox:         postbox,
-		OnSnapshot:      onSnapshot,
+		RunID:       thread.ID(),
+		RepoDir:     run.Cwd,
+		AllowNonGit: true,
+		Worker:      recipeNodeWorker(thread),
+		Postbox:     postbox,
+		OnSnapshot:  onSnapshot,
 	}
 	res, runErr := runOrchestrateInScriptTurn(ctx, thread, plan, run.Args, spec)
 	if runErr != nil {
@@ -283,20 +283,12 @@ func defaultRecipeNodeWorker(thread *agent.Thread) orchestrate.WorkerFunc {
 				})
 			},
 		}
-		text, err := scripthost.SuperviseYield(ctx, thread, callID, req)
+		text, err := scripthost.SuperviseYield(ctx, thread, callID, req, in.Node)
 		if err != nil {
 			return orchestrate.WorkerOutput{}, err
 		}
 		return orchestrate.WorkerOutput{Text: text}, nil
 	}
-}
-
-func isGitDir(dir string) bool {
-	if dir == "" {
-		return false
-	}
-	_, err := os.Stat(filepath.Join(dir, ".git"))
-	return err == nil
 }
 
 func formatRunOutput(text string) string {

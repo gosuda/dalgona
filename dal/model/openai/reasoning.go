@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"container/list"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/json/jsontext"
+	"hash"
 	"strings"
 	"sync"
 
@@ -76,17 +78,77 @@ func decodeReasoningArray(payload []byte) []jsontext.Value {
 	return items
 }
 
-func collectReplayReasoning(message model.Message) []jsontext.Value {
-	if len(message.ToolCalls) == 0 {
-		sig, ok := defaultReasoningCache.get(message.Text, message.Reasoning)
-		if !ok {
-			return nil
+type reasoningHistory struct {
+	digest hash.Hash
+}
+
+func newReasoningHistory(endpoint, modelID, system string) reasoningHistory {
+	h := reasoningHistory{digest: sha256.New()}
+	h.add(endpoint)
+	h.add(modelID)
+	h.add(system)
+	return h
+}
+
+func (h reasoningHistory) add(value string) {
+	h.addBytes([]byte(value))
+}
+
+func (h reasoningHistory) addBytes(value []byte) {
+	var size [8]byte
+	binary.LittleEndian.PutUint64(size[:], uint64(len(value)))
+	_, _ = h.digest.Write(size[:])
+	_, _ = h.digest.Write(value)
+}
+
+func (h reasoningHistory) appendMessage(message model.Message) {
+	h.add(message.Role)
+	h.add(message.Text)
+	h.add(message.Reasoning)
+	for _, call := range message.ToolCalls {
+		h.add("call")
+		h.add(call.ID)
+		h.add(call.Name)
+		h.addBytes(call.Args)
+		h.add(call.Signature)
+		if call.Freeform {
+			h.add("freeform")
 		}
-		return decodeReasoningItems(sig)
 	}
+	for _, result := range message.ToolResults {
+		h.add("result")
+		h.add(result.ID)
+		h.addBytes(result.Output)
+	}
+	for _, image := range message.Images {
+		h.add("image")
+		h.add(image.Mime)
+		h.addBytes(image.Data)
+	}
+	h.add("")
+}
+
+func (h reasoningHistory) key() [32]byte {
+	var key [32]byte
+	h.digest.Sum(key[:0])
+	return key
+}
+
+func (h reasoningHistory) replay(message model.Message) []jsontext.Value {
+	h.appendMessage(message)
+	if message.Role != "assistant" {
+		return nil
+	}
+	if len(message.ToolCalls) != 0 {
+		return collectToolReasoning(message.ToolCalls)
+	}
+	return decodeReasoningItems(defaultReasoningCache.get(h.key()))
+}
+
+func collectToolReasoning(calls []model.ToolCall) []jsontext.Value {
 	var out []jsontext.Value
 	seen := make(map[string]bool)
-	for _, call := range message.ToolCalls {
+	for _, call := range calls {
 		for _, item := range decodeReasoningItems(call.Signature) {
 			key := string(item)
 			if !seen[key] {
@@ -120,27 +182,21 @@ func newReasoningCache(limit int) *reasoningCache {
 	}
 }
 
-func reasoningCacheKey(text, reasoning string) [32]byte {
-	return sha256.Sum256([]byte(text + "\x00" + reasoning))
-}
-
-func (c *reasoningCache) get(text, reasoning string) (string, bool) {
-	key := reasoningCacheKey(text, reasoning)
+func (c *reasoningCache) get(key [32]byte) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	elem, ok := c.entries[key]
-	if !ok {
-		return "", false
+	elem := c.entries[key]
+	if elem == nil {
+		return ""
 	}
 	c.order.MoveToFront(elem)
-	return elem.Value.(reasoningCacheEntry).value, true
+	return elem.Value.(reasoningCacheEntry).value
 }
 
-func (c *reasoningCache) put(text, reasoning, signature string) {
+func (c *reasoningCache) put(key [32]byte, signature string) {
 	if c.limit <= 0 || signature == "" {
 		return
 	}
-	key := reasoningCacheKey(text, reasoning)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if elem, ok := c.entries[key]; ok {
@@ -150,11 +206,8 @@ func (c *reasoningCache) put(text, reasoning, signature string) {
 	}
 	if c.order.Len() >= c.limit {
 		back := c.order.Back()
-		if back != nil {
-			delete(c.entries, back.Value.(reasoningCacheEntry).key)
-			c.order.Remove(back)
-		}
+		delete(c.entries, back.Value.(reasoningCacheEntry).key)
+		c.order.Remove(back)
 	}
-	elem := c.order.PushFront(reasoningCacheEntry{key: key, value: signature})
-	c.entries[key] = elem
+	c.entries[key] = c.order.PushFront(reasoningCacheEntry{key: key, value: signature})
 }

@@ -162,6 +162,82 @@ func TestEmptyWritesDAGNodeRunsWithReadOnlyChildAuthority(t *testing.T) {
 	}
 }
 
+func TestBoostVerifierExecutesAgainstIsolatedSnapshot(t *testing.T) {
+	t.Parallel()
+	var verifierID string
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Product = config.ProductDal
+		h.cfg.Config.Product = config.ProductDal
+		h.cfg.Config.Advisor.Enabled = true
+		h.cfg.Config.Advisor.Subagents = true
+		h.scripts.Mode = config.ToolModeNormal
+		h.cfg.OnChildStarted = func(child *agent.Thread, req agent.TaskRequest) {
+			if req.Model != "verifier" {
+				return
+			}
+			verifierID = child.ID()
+			h.model.push(toolCall("check", "exec", `{"command":"mkdir -p .dalgona-verify && git show HEAD:pending.txt > .dalgona-verify/check.log && cat .dalgona-verify/check.log"}`), yield("result", `"checked"`))
+		}
+	})
+	initTestGitRepo(t, h.cwd)
+	if err := os.WriteFile(filepath.Join(h.cwd, "pending.txt"), []byte("pending change\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := h.host.Start(t.Context(), agent.ThreadSpec{Cwd: h.cwd})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := scripthost.Compile(scripthost.CompileInput{Recipe: "boost"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scripthost.Run(t.Context(), thread, h.scripts, plan, scripthost.RunSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	assertIsolatedVerification(t, h, verifierID)
+}
+
+func assertIsolatedVerification(t *testing.T, h *harness, verifierID string) {
+	t.Helper()
+	if verifierID == "" {
+		t.Fatal("boost did not start a verifier")
+	}
+	check := outputs(h.events(verifierID))["check"]
+	if !check.OK || !strings.Contains(check.Output, "pending change") {
+		t.Fatalf("verifier could not inspect the uncommitted change in its worktree snapshot: %+v", check)
+	}
+	if _, err := os.Stat(filepath.Join(h.cwd, ".dalgona-verify", "check.log")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("verifier scratch escaped its worktree: %v", err)
+	}
+}
+
+func TestBoostLimitsVerificationWritesToScratch(t *testing.T) {
+	t.Parallel()
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Recipe: "boost",
+		Slices: []scripthost.SliceSpec{{ID: "inspect", Role: "verifier"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var writes []string
+	for _, node := range plan.Graph.Nodes {
+		if node.ID == "verify" {
+			writes = node.Writes
+		} else if len(node.Writes) != 0 {
+			t.Errorf("read-only node %q gained writes %v", node.ID, node.Writes)
+		}
+	}
+	if !scripthost.ClaimedByWrites(writes, ".dalgona-verify/check.log") {
+		t.Errorf("verifier has no scratch space: %v", writes)
+	}
+	for _, path := range []string{"internal/core.go", "docs/guide.md", "go.mod"} {
+		if scripthost.ClaimedByWrites(writes, path) {
+			t.Errorf("verifier may publish changes to %q", path)
+		}
+	}
+}
+
 func TestSuperviseYieldInterruptsAndDrainsChildOnCancel(t *testing.T) {
 	t.Parallel()
 	gate := make(chan struct{})
@@ -205,7 +281,7 @@ func startCancelledSuperviseYield(parentCtx, superCtx context.Context, thread *a
 					childCreated <- id
 				},
 			}
-			_, supErr := scripthost.SuperviseYield(innerCtx, thread, "cancel-check/1", req)
+			_, supErr := scripthost.SuperviseYield(innerCtx, thread, "cancel-check/1", req, scripthost.Node{})
 			return supErr
 		})
 	}()

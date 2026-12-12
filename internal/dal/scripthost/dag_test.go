@@ -358,6 +358,14 @@ func TestRunWaveSkipsSerialNodesOnParallelFailure(t *testing.T) {
 	}
 }
 
+func TestObjectSchemaRejectsYieldEnvelopeAroundNumber(t *testing.T) {
+	t.Parallel()
+	_, err := scripthost.UnwrapYield(`{"data":7}`, jsontext.Value(`{"type":"object"}`), "check")
+	if err == nil {
+		t.Fatal("object schema accepted a number inside a yield envelope")
+	}
+}
+
 func TestSuperviseYieldDirect(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(h *harness) {
@@ -375,11 +383,11 @@ func TestSuperviseYieldDirect(t *testing.T) {
 		if _, _, startErr := fx.Started(script.RunStart{ID: "direct", Source: []byte("1"), Entry: "direct", Args: jsontext.Value("null")}); startErr != nil {
 			return startErr
 		}
-		got, okErr := scripthost.SuperviseYield(turnCtx, thread, "direct/1", agent.TaskRequest{Prompt: "Direct ok"})
+		got, okErr := scripthost.SuperviseYield(turnCtx, thread, "direct/1", agent.TaskRequest{Prompt: "Direct ok"}, scripthost.Node{})
 		if okErr != nil || got != "direct-data" {
 			t.Fatalf("SuperviseYield(ok) = (%q, %v), want (direct-data, nil)", got, okErr)
 		}
-		if _, failErr := scripthost.SuperviseYield(turnCtx, thread, "direct/2", agent.TaskRequest{Prompt: "Direct err"}); failErr == nil || !strings.Contains(failErr.Error(), "direct-fail") {
+		if _, failErr := scripthost.SuperviseYield(turnCtx, thread, "direct/2", agent.TaskRequest{Prompt: "Direct err"}, scripthost.Node{}); failErr == nil || !strings.Contains(failErr.Error(), "direct-fail") {
 			t.Fatalf("SuperviseYield(err) = %v, want direct-fail", failErr)
 		}
 		return fx.Completed("direct", script.Outcome{Status: script.StatusCompleted, Value: jsontext.Value(`"ok"`)})

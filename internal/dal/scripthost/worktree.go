@@ -121,8 +121,10 @@ func RemoveWorktree(repoDir, wtDir string) {
 	_, _ = gitRun(ctx, repoDir, nil, "worktree", "prune")
 }
 
-func CaptureWorktreePatch(ctx context.Context, wtDir, baseCommit string, node Node) ([]byte, error) {
-	if err := checkNodeClaimSymlinks(wtDir, node); err != nil {
+func (wt NodeWorktree) CapturePatch(ctx context.Context, ws RecipeWorkspace, node Node) ([]byte, error) {
+	wtDir, baseCommit := wt.Dir, wt.Base
+	workspace := wt.Workspace(ws)
+	if err := checkNodeClaimSymlinks(workspace, node); err != nil {
 		return nil, err
 	}
 	if _, err := gitRun(ctx, wtDir, nil, "add", "-A"); err != nil {
@@ -136,10 +138,31 @@ func CaptureWorktreePatch(ctx context.Context, wtDir, baseCommit string, node No
 	if len(touched) == 0 {
 		return nil, nil
 	}
-	if err := verifyTouchedClaims(wtDir, node, touched); err != nil {
+	if err := scopeTouchedPaths(ws.Subdir, node, touched); err != nil {
 		return nil, err
 	}
+	if err := verifyTouchedClaims(workspace, node, touched); err != nil {
+		return nil, err
+	}
+	if node.Scratch {
+		return nil, nil
+	}
 	return gitDiffPatch(ctx, wtDir, baseCommit)
+}
+
+func scopeTouchedPaths(subdir string, node Node, touched []string) error {
+	if subdir == "." {
+		return nil
+	}
+	prefix := filepath.ToSlash(subdir) + "/"
+	for i, path := range touched {
+		rel, ok := strings.CutPrefix(path, prefix)
+		if !ok {
+			return fmt.Errorf("graph: node %q wrote outside its claims at %q", node.ID, path)
+		}
+		touched[i] = rel
+	}
+	return nil
 }
 
 func gitDiffPatch(ctx context.Context, dir, baseCommit string) ([]byte, error) {
