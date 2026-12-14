@@ -110,8 +110,8 @@ A refused call MUST name the file and the line, and MUST write nothing.
 
 ## Generated files
 
-A Go file is generated when its leading comment block holds a line that matches `^// Code generated .* DO NOT EDIT\.$`.
-The leading comment block ends at the first line that is neither blank nor a `//` comment.
+A Go file is generated when a comment before the package clause contains a line matching `^// Code generated .* DO NOT EDIT\.$`.
+The check includes both line and block comments.
 An effective edit or deletion of an existing generated file MUST be refused before any write.
 The check MUST read the pre-image, so a new file with the declaration is accepted.
 An unchanged generated file in a batch MUST NOT cause a refusal.

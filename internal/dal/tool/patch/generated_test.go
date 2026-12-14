@@ -14,13 +14,13 @@ const (
 
 func TestGeneratedRefusalNamesDeclarationNotExec(t *testing.T) {
 	env, cwd := editTestEnv(t)
-	const source = "//go:build linux\n" + generatedSource
+	const source = "/* license */\n//line input.go:90\n" + generatedSource
 	writeFixture(t, cwd, "a.go", source)
 	_, err := runPatch(t, env, Replace, replaceArgs(t, "a.go", generatedLine, "// edited"))
 	if err == nil || outcomeOf(err).Reason != tool.ReasonObserverBlocked || strings.Contains(err.Error(), "exec") {
 		t.Fatalf("want observer refusal without exec, got %v", err)
 	}
-	for _, part := range []string{"a.go", "line 2", generatedLine, "generator input", "user"} {
+	for _, part := range []string{"a.go", "line 3", generatedLine, "generator input", "user"} {
 		if !strings.Contains(err.Error(), part) {
 			t.Errorf("missing %q in %v", part, err)
 		}
@@ -38,6 +38,8 @@ func TestGeneratedDeclarationRecognition(t *testing.T) {
 			blocked bool
 		}{
 			{generatedSource, true},
+			{"/* Copyright */\n" + generatedSource, true},
+			{"/*\n" + generatedLine + "\n*/\npackage p\n", true},
 			{generatedLine + "\r\npackage p\r\n", true},
 			{"package p\n" + generatedLine + "\n", false},
 			{strings.TrimSuffix(generatedLine, ".") + "\npackage p\n", false},

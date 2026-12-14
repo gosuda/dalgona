@@ -1,8 +1,9 @@
 package patch
 
 import (
-	"bytes"
 	"fmt"
+	"go/scanner"
+	"go/token"
 	"regexp"
 	"strings"
 
@@ -24,16 +25,20 @@ func refuseGenerated(files []*stagedFile) error {
 }
 
 func checkGeneratedHeader(file *stagedFile) error {
-	number := 0
-	for raw := range bytes.Lines(file.before) {
-		number++
-		line := bytes.TrimSuffix(bytes.TrimSuffix(raw, []byte("\n")), []byte("\r"))
-		if !bytes.HasPrefix(line, []byte("//")) && len(bytes.TrimSpace(line)) != 0 {
-			break
+	source := token.NewFileSet().AddFile(file.path, -1, len(file.before))
+	var scan scanner.Scanner
+	scan.Init(source, file.before, nil, scanner.ScanComments)
+	for {
+		pos, kind, comment := scan.Scan()
+		if kind != token.COMMENT {
+			return nil
 		}
-		if generatedDeclaration.Match(line) {
-			return reasoned(tool.ReasonObserverBlocked, refusalError(fmt.Sprintf("patch: %s line %d declares %q. Change its generator input, or ask the user to edit it. Nothing was written.", file.path, number, line)))
+		number := source.PositionFor(pos, false).Line
+		for line := range strings.SplitSeq(comment, "\n") {
+			if generatedDeclaration.MatchString(line) {
+				return reasoned(tool.ReasonObserverBlocked, refusalError(fmt.Sprintf("patch: %s line %d declares %q. Change its generator input, or ask the user to edit it. Nothing was written.", file.path, number, line)))
+			}
+			number++
 		}
 	}
-	return nil
 }
