@@ -238,46 +238,72 @@ func TestBoostLimitsVerificationWritesToScratch(t *testing.T) {
 	}
 }
 
+type cancelOnTurnStart struct {
+	mu      sync.Mutex
+	updates <-chan agent.Update
+	cancel  context.CancelFunc
+}
+
+func (c *cancelOnTurnStart) now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	select {
+	case update := <-c.updates:
+		if _, started := update.Event.(event.TurnStarted); started {
+			c.cancel()
+			c.updates = nil
+		}
+	default:
+	}
+	return time.Now()
+}
+
 func TestSuperviseYieldInterruptsAndDrainsChildOnCancel(t *testing.T) {
 	t.Parallel()
 	gate := make(chan struct{})
 	defer close(gate)
+	var clock cancelOnTurnStart
 	childCreated := make(chan string, 1)
 	h := newHarness(t, func(h *harness) {
 		h.cfg.Product = config.ProductDal
 		h.cfg.Config.Product = config.ProductDal
+		h.cfg.Clock = clock.now
 	})
 	h.model.routes["Hold forever"] = []reply{{body: text("late").body, gate: gate}}
 	thread, err := h.host.Start(t.Context(), agent.ThreadSpec{Cwd: h.cwd})
 	if err != nil {
 		t.Fatal(err)
 	}
-	superCtx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	doneErr := startCancelledSuperviseYield(t.Context(), superCtx, thread, h.scripts, childCreated)
+	doneErr := startCancelledSuperviseYield(t.Context(), thread, h, &clock, childCreated)
 	childID := awaitChildOrError(t, childCreated, doneErr)
-	cancel()
 	awaitCancelResult(t, doneErr)
 	assertChildDrained(t, h.host, childID)
 }
 
-func startCancelledSuperviseYield(parentCtx, superCtx context.Context, thread *agent.Thread, cfg scripthost.Config, childCreated chan<- string) <-chan error {
+func startCancelledSuperviseYield(parentCtx context.Context, thread *agent.Thread, h *harness, clock *cancelOnTurnStart, childCreated chan<- string) <-chan error {
 	doneErr := make(chan error, 1)
 	go func() {
 		doneErr <- thread.RunExternalTurn(parentCtx, "run cancel-check", func(turnCtx context.Context) error {
-			fx := scripthost.NewEffects(thread, cfg)
+			fx := scripthost.NewEffects(thread, h.scripts)
 			if _, _, startErr := fx.Started(script.RunStart{ID: "cancel-check", Source: []byte("1"), Entry: "cancel-check", Args: jsontext.Value("null")}); startErr != nil {
 				return startErr
 			}
 			innerCtx, innerCancel := context.WithCancel(turnCtx)
 			defer innerCancel()
-			go func() {
-				<-superCtx.Done()
-				innerCancel()
-			}()
 			req := agent.TaskRequest{
 				Prompt: "Hold forever",
 				OnChildCreated: func(id string) {
+					child, err := h.host.Resume(innerCtx, id)
+					if err != nil {
+						h.t.Error(err)
+						innerCancel()
+						return
+					}
+					updates := child.Subscribe()
+					h.t.Cleanup(func() { child.Unsubscribe(updates) })
+					clock.mu.Lock()
+					clock.updates, clock.cancel = updates, innerCancel
+					clock.mu.Unlock()
 					childCreated <- id
 				},
 			}

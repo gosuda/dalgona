@@ -187,6 +187,9 @@ func (t *Thread) launchChild(ctx context.Context, callID, id string, req TaskReq
 	}
 	if report.stage == stageNeedsPrompt {
 		err = child.Submit(ctx, Input{Kind: InputPrompt, Text: req.Prompt})
+		if err != nil && ctx.Err() != nil {
+			t.StopChild(child.id)
+		}
 	}
 	return child, err
 }
