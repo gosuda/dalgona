@@ -430,6 +430,9 @@ func (m *model) drain() tea.Cmd {
 	if bound < 1 {
 		return nil
 	}
+	if m.out.started || len(m.out.pending) > 1 {
+		m.out.welcomeMark = nil
+	}
 	text, ok := m.nextChunk(bound)
 	if !ok {
 		return nil

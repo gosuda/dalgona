@@ -31,7 +31,7 @@ Startup runs these requests in order: `initialize` with client name `dalgona`, t
 When startup `initialize` succeeds, the client MUST immediately print one welcome row showing the product, version and working directory. The row MUST include the model only if a concrete model is already known. It MUST NOT substitute a role name such as `default`. Connecting another machine MUST NOT print another welcome row. On startup failure, the client MUST report the error. The welcome row does not repeat the key hint, because the composer placeholder shows it. A home directory MUST show as `~`. The welcome row MUST use only bold and dim text. When `initialize` fails, the client MUST print the welcome entry as one row with the error. Quit MUST print one exit row. The exit row MUST name the thread and the `--resume` command, or say that no thread was started. The client MUST print the exit row before it returns `tea.Quit`, unless the window height is 0. While the client leaves, the view MUST be one blank row.
 The welcome row MUST fit the terminal width minus one cell. A shortened directory MUST start with `...` and retain its trailing components. The client MUST omit separators for absent fields.
 
-The client MUST paint the product mark at the lower right of the screen when the terminal can show images. Detection MUST read only the terminal environment. `TMUX` or `STY` set selects no mark. An empty or `dumb` `TERM` selects no mark. A `TERM` that names kitty or ghostty, a set `KITTY_WINDOW_ID`, or a set `WEZTERM_PANE` selects the kitty graphics protocol. A `TERM_PROGRAM` of `iTerm.app`, or a set `ITERM_SESSION_ID`, selects inline images. When both apply, the kitty graphics protocol wins. Every other environment MUST show no mark and MUST emit zero control bytes for it. The mark MUST come from the rasterized brand assets embedded in the binary, at 8 rows with aspect preserved. An unknown product MUST show no mark. A terminal without image support shows only the product wordmark in the band.
+The welcome surface MAY show one [trademark logo](#trademark-logo). Image detection MUST read only the terminal environment. `TMUX`, `STY`, an empty `TERM` or `TERM=dumb` disables graphics. A `TERM` naming kitty or ghostty, `KITTY_WINDOW_ID` or `WEZTERM_PANE` selects kitty graphics. Otherwise `TERM_PROGRAM=iTerm.app` or `ITERM_SESSION_ID` selects iTerm2 inline images. Other environments MUST show only the text mark.
 
 ## Screen
 
@@ -638,17 +638,15 @@ Before a thread opens, they MUST show the launch directory.
 
 ## Trademark logo
 
-When the terminal supports an inline image protocol, the client MUST paint the product's trademark logo.
-The mark MUST sit at the lower right of the screen, under text, at reduced opacity.
-The client MUST use the kitty graphics protocol on kitty, ghostty, and WezTerm, and the iTerm2 inline image on iTerm2.
-A `dalgona` session MUST show static three-state candy assets (`intact`, `hairline-crack`, `stamped-clean`) on graphic slots of at least 24 px. Core `dal` MUST retain its one-color moon-and-rabbit mark tinted to the accent colour.
+The client MUST reserve blank rows below the welcome text, aligned with its left edge, for one transparent product mark.
+The mark MUST preserve its aspect ratio and fit its cell box without covering the dock or any printed row.
+The client MUST round 40 pixels up to whole rows and derive columns from the reported cell dimensions.
+Without reported dimensions, the client MUST assume 10 by 20 pixels per cell.
+If the box cannot fit or the product is unknown, the client MUST omit the image.
+The client MUST remove the placement on resize and before printing the first transcript row. It MUST NOT repaint the mark over later output.
+The `dal` mark MUST use the accent colour. The `dalgona` mark MUST use the candy artwork.
 The candy state MUST switch to `hairline-crack` at 85 percent context or three consecutive failing verification turns. Compaction, `/new`, or a passing verification command MUST heal `hairline-crack`. A verified passing turn MUST show `stamped-clean` until the next turn starts.
-The mark MUST be translucent so text stays readable over it. Kitty MUST draw the mark below text with a negative z index.
-TMUX or STY set selects no logo. A terminal without image support MUST show the product name through the band `mark` item instead.
-Kitty emission MUST hold the cursor with `C=1`, reuse one image id across repaints, and chunk base64 at 4096 bytes.
-The mark MUST preserve the source aspect ratio and anchor at the lower right.
-Brand marks MUST emit out-of-band through `tea.Raw` only when product, state, theme, geometry, print count, or screen epoch changes, at 0 FPS while idle. Graphic marks MUST never render inside `1x1` ASCII cells.
-The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `width` and `height`.
+Kitty and iTerm2 MUST receive PNG images with alpha. Kitty MUST delete the image by ID. iTerm2 MUST clear the reserved cells.
 
 ## Keys and commands
 
@@ -1043,7 +1041,7 @@ The client MUST run at most two diagram workers at a time, of every kind togethe
 A render that waits for a worker slot MUST count the wait in its 2 second limit.
 The client MUST cache rendered diagrams by content hash in a bounded LRU cache so repeated renders and review mode switches are instant.
 When the terminal supports Kitty graphics or iTerm2 inline images, the worker MUST rasterize PNGs at `20x40` HiDPI cell geometry through `internal/dal/svgrender`. Mermaid and D2 renders MUST map strictly to the four active design palettes (`night`, `soft-night`, `day`, `soft-day`) with no purple or mauve fallback.
-Kitty diagram images MUST use Unicode placeholders (`U=1`) with quiet mode (`q=2`) and atomic upload. Their image IDs MUST be `10000` or greater, disjoint from the brand mark ID (`2141`).
+Kitty diagram images MUST use Unicode placeholders (`U=1`) with quiet mode (`q=2`) and atomic upload. Their image IDs MUST be `10000` or greater.
 On exit, the client MUST emit Kitty `d=i` deletion commands for every uploaded diagram image ID.
 A source of more than 16384 bytes MUST NOT reach a worker. It MUST print `diagram <kind>: too large to draw · source shown` followed by the source.
 The client MUST run each render outside the update loop. A key, a tick, or any other message MUST NOT wait for a render.

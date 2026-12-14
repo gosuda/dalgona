@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json/jsontext"
+	"image"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
@@ -213,6 +214,7 @@ type screenState struct {
 	kittyWindow   bool
 	kittyNerd     bool
 	imgProto      string
+	imageSupport  tea.ImageSupportMsg
 	verbosity     string
 	env           tea.EnvMsg
 	notifications bool
@@ -238,8 +240,7 @@ type outState struct {
 	kittyIDs      []uint32
 	kittyGen      uint64
 	kittyUploaded map[kittyUploadKey]struct{}
-	markEmitted   markEmitKey
-	markEpoch     uint64
+	welcomeMark   image.Image
 	held          []heldCommit
 	launch        []tea.Cmd
 }

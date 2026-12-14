@@ -619,7 +619,7 @@ func (m *model) applyInitialize(value any) tea.Cmd {
 		return m.unexpectedResult("initialize")
 	}
 	m.setServerInfo(result)
-	m.commit("welcome", m.welcomeLines(m.thread.modelName))
+	m.commitWelcome()
 	return nil
 }
 

@@ -296,7 +296,7 @@ func (m *machineModel) machineConnected(s *machineSession, change MachinePhase) 
 	view.conn.lost = ""
 	view.setServerInfo(&change.Initialized)
 	if s.automatic {
-		view.commit("welcome", view.welcomeLines(view.thread.modelName))
+		view.commitWelcome()
 	}
 	view.thread.state = stateIdle
 	view.emitStatus()
@@ -388,6 +388,7 @@ func copyTerminal(to, from *model) {
 	to.screen.env, to.screen.kittyWindow = from.screen.env, from.screen.kittyWindow
 	to.screen.kittyAsked, to.screen.kittyNerd = from.screen.kittyAsked, from.screen.kittyNerd
 	to.screen.imgProto = from.screen.imgProto
+	to.screen.imageSupport = from.screen.imageSupport
 	if to.screen.motion != from.screen.motion {
 		to.screen.motion = from.screen.motion
 		to.screen.spin, to.screen.ticking = newSpinner(from.screen.motion), false
@@ -426,7 +427,7 @@ func (m *machineModel) selectMachine(machine Machine) tea.Cmd {
 	}
 	view.emitStatus()
 	clear(view.out.kittyUploaded)
-	view.out.markEpoch++
+	view.out.welcomeMark = nil
 	view.review.markItermDirty()
 	return m.refreshDock()
 }

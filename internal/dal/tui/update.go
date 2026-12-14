@@ -87,10 +87,9 @@ func (m model) update(msg tea.Msg) (model, tea.Cmd) {
 	suspend := m.finishSuspend()
 	renders := m.takeRenderCommands()
 	reviewImage := m.takeReviewImage()
-	markOverlay := m.takeMarkOverlay()
 	watchdog := m.watchOutputProgress()
 	m.recordUpdateTiming(entered)
-	return m, tea.Batch(command, tick, arm, settle, printCommand, anchor, quit, suspend, renders, reviewImage, markOverlay, watchdog)
+	return m, tea.Batch(command, tick, arm, settle, printCommand, anchor, quit, suspend, renders, reviewImage, watchdog)
 }
 
 func (m *model) reduce(msg tea.Msg) tea.Cmd {
@@ -146,6 +145,9 @@ func (m *model) updateTerminal(msg tea.Msg) (tea.Cmd, bool) {
 }
 
 func (m *model) resizeTerminal(msg tea.WindowSizeMsg) {
+	if msg.Width != m.screen.width || msg.Height != m.screen.height {
+		m.out.welcomeMark = nil
+	}
 	m.accountForDockReflow(msg)
 	m.screen.width = max(msg.Width, 0)
 	m.screen.height = max(msg.Height, 0)
@@ -206,7 +208,7 @@ func (m *model) updateFrame(msg tea.Msg) bool {
 		}
 	case tea.ResumeMsg:
 		m.leaving = false
-		m.out.markEpoch++
+		m.out.welcomeMark = nil
 	default:
 		return false
 	}
@@ -806,6 +808,7 @@ func (m model) liveFrame() tea.View {
 			view.Cursor = nil
 		}
 		view.Content = guardInlineOutput(m.screen.emit(view.Content))
+		m.placeWelcomeMark(&view)
 		return view
 	}
 }

@@ -99,7 +99,6 @@ func (m *model) closeReview() {
 		return
 	}
 	m.review = nil
-	m.out.markEpoch++
 }
 
 func (m *model) liveEntry() *entry {
