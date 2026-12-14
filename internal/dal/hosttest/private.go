@@ -15,7 +15,7 @@ func RequirePrivateFile(t testing.TB, path string) {
 	if !info.Mode().IsRegular() {
 		t.Fatalf("%s mode = %v, want a regular file", path, info.Mode())
 	}
-	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("%s mode = %o, want no group or other access", path, info.Mode().Perm())
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("%s mode = %o, want 600", path, info.Mode().Perm())
 	}
 }

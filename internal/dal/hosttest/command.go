@@ -45,7 +45,11 @@ func Command(t testing.TB, args ...string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.Join(append([]string{quote(exe), marker}, args...), " ")
+	parts := []string{quote(exe), marker}
+	for _, arg := range args {
+		parts = append(parts, quote(arg))
+	}
+	return strings.Join(parts, " ")
 }
 
 func Argv(t testing.TB, args ...string) []string {

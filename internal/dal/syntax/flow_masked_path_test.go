@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -36,6 +37,9 @@ func TestQueryFlowMaskedPathRejectsLiteralCollisionAndSymbolOverride(t *testing.
 func writeLiteralCollision(t *testing.T, full string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		if runtime.GOOS != "windows" {
+			t.Fatal(err)
+		}
 		if _, statErr := os.Lstat(full); !errors.Is(statErr, fs.ErrNotExist) {
 			t.Fatalf("collision name refused (%v) yet present: %v", err, statErr)
 		}
