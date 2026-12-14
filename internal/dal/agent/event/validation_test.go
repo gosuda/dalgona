@@ -76,6 +76,9 @@ func TestValidateRejectsInvalidEvents(t *testing.T) {
 			e.Mentions = slices.Clone(e.Mentions)
 			e.Mentions[0].Path = ""
 		}),
+		changed(user, func(e *event.UserMessage) {
+			e.Mentions = []event.Mention{{Model: "openai/gpt-5", Path: "a.go"}}
+		}),
 		changed(assistant, func(e *event.AssistantMessage) { e.ItemID = "" }),
 		changed(assistant, func(e *event.AssistantMessage) { e.TurnID = "" }),
 		changed(assistant, func(e *event.AssistantMessage) { e.StopReason = "" }),

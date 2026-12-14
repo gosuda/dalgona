@@ -329,6 +329,11 @@ export type AppNotification =
 			readonly resolution: string | null;
 	  }
 	| {
+			readonly type: "threadWarning";
+			readonly threadId: string;
+			readonly message: string;
+	  }
+	| {
 			readonly type: "requestWarning";
 			readonly threadId: string;
 			readonly requestId: RequestId;

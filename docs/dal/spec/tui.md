@@ -543,7 +543,7 @@ The composer MUST show a command palette when the caret is in a first token that
 Command triggers MUST use literal ASCII `/`, `!`, and `@` under the shared input grammar.
 Unicode lookalikes MUST remain text. Parsing MUST NOT normalize the draft or trim argument payloads.
 The palette MUST list at most 8 matching commands and MUST NOT open for `//`.
-With no matching command, the palette MUST keep its rows and MUST show `No matching command` in its first row.
+With no matching command, the palette MUST keep its rows and MUST show `No matching command: try /help.` in its first row.
 The palette MUST show the command descriptions in one column.
 Up and Down MUST move the highlight. With no matching command, Up and Down MUST act on the composer. Tab MUST complete the highlighted command to `/name `, and it MUST keep the text after the token. It MUST keep each chip of the draft. The palette MUST end the first token at a chip.
 Enter on a draft whose first token touches a chip MUST read the token as the command and the chip as its argument.
@@ -556,7 +556,35 @@ The composer MUST show a file palette when the caret is in a token that starts w
 The file palette MUST search for the text after `@` 120 ms after the last keystroke, and it MUST list at most 8 matches.
 The file palette MUST keep the server order of file and symbol hits.
 `@folder/` entries MUST match their name by prefix or better and MUST rank before the cap of 8.
+A bare `@` MUST list files only.
+`@m:` MUST list active preset roles and visible `model/list` models without searching files.
+An empty `@m:` MUST show roles with their target models first, then models in catalog order.
+When no models or roles are available, the palette MUST suggest `/login` or `/preset`. An unmatched model query with available choices MUST suggest another model name.
+Accepting a role MUST insert `@<role>` followed by a space.
+Any other `@` query MUST list at most 4 visible models with an exact, prefix, or substring match.
+These model rows MUST always show.
+File rows MUST keep their order and fill the rest of the 8 rows.
+Symbols MUST take what is left.
+The rows MUST show files, then models, then symbols.
+Tab and Enter on a model row MUST replace the token with `@<provider>/<model> `.
+The `m:` prefix MUST NOT remain.
+After a visible model ID and a colon, the palette MUST offer only matching literal IDs and supported task efforts.
+A literal model ID MUST take precedence over an identical effort suggestion.
+Accepting an effort MUST preserve its suffix for the delegated task.
+A token after `@` that names no workspace file MAY be a model ID `<provider>/<model>` with an optional `:<effort>` suffix.
+That token MUST be a model mention when the provider has a usable credential and its loaded catalog lists the model and effort.
+`auto` MUST be a valid effort.
+A workspace file or folder with that exact relative path MUST win over a model ID.
+A model mention MUST NOT change the thread model and MUST NOT start work.
+The prompt sent to the model MUST name each tagged model once in one line.
+That line MUST read `<model-mention ids="<id> <id>" use="task tool model argument, only when the user asks for delegation"/>`.
+When the provider catalog is not loaded, the server MUST NOT fetch it for the prompt.
+In that case the token MUST stay text.
+`@smol`, `@slow`, `@default` and `@advisor` MUST resolve through the thread preset unless a workspace entry wins.
+The server MUST check the resolved model against the same loaded catalog as a direct model ID.
+Unresolved model mentions MUST remain plain text and produce one notice naming each distinct mention and its reason.
 The file palette MUST support `@folder/` directory entries, `@path:L1-L2` line-range suffixes, and `@Symbol` matches via `dalgona/symbol/search`.
+A bare `@` with no matches MUST prompt for a file or symbol name. An empty search result MUST suggest another file or symbol name.
 Completing a directory entry ending in `/` MUST keep the caret after `/` without adding a trailing space.
 Completing a file hit with a `:L1-L2` suffix MUST preserve the line-range suffix in the inserted token.
 The file palette MUST NOT list a path that is not valid UTF-8 or that holds NUL. A row MUST show the path after the sanitizer runs.
@@ -711,7 +739,7 @@ A server request whose parameters do not decode MUST receive an error answer. Th
 
 ## Notifications
 
-The TUI applies these notifications: `thread/started`, `thread/status/changed`, `thread/tokenUsage/updated`, `thread/name/updated` (`threadName`), `thread/reverted`, `turn/started`, `turn/completed`, `turn/plan/updated`, and `dalgona/retry/wait`. It also applies `item/started`, `item/completed`, the three delta notifications, `item/fileChange/patchUpdated`, `serverRequest/resolved`, `error`, `dalgona/thread/childSpawned`, and `dalgona/advisor/note`. The TUI also applies `dalgona/tool/judged`, `dalgona/turn/judged`, and `dalgona/auth/completed`. `dalgona/auth/completed` shows `Signed in to <provider>. Run /model to choose a model` on success, and `Login failed: <error>; run /login again` on failure. It ignores unknown methods. The TUI MUST ignore a `thread/status/changed` whose `seq` is lower than the last seen `seq`. `turn/started` clears the notice line. A retry notice MUST end when its `turn/completed` arrives.
+The TUI applies these notifications: `thread/started`, `thread/status/changed`, `thread/tokenUsage/updated`, `thread/name/updated` (`threadName`), `thread/reverted`, `turn/started`, `turn/completed`, `turn/plan/updated`, and `dalgona/retry/wait`. It also applies `item/started`, `item/completed`, the three delta notifications, `item/fileChange/patchUpdated`, `serverRequest/resolved`, `error`, `dalgona/thread/childSpawned`, and `dalgona/advisor/note`. The TUI also applies `dalgona/tool/judged`, `dalgona/turn/judged`, and `dalgona/auth/completed`. `dalgona/auth/completed` shows `Signed in to <provider>. Run /model to choose a model` on success, and `Login failed: <error>. Run /login again.` on failure. It ignores unknown methods. The TUI MUST ignore a `thread/status/changed` whose `seq` is lower than the last seen `seq`. `turn/started` clears the notice line. A retry notice MUST end when its `turn/completed` arrives.
 
 While the TUI tracks a turn, it MUST ignore a `turn/completed` or a `dalgona/retry/wait` that names a different turn.
 It MUST also ignore an `item/started`, an `item/completed`, or an item delta that names a different turn.

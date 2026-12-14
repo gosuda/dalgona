@@ -1,5 +1,10 @@
 import { rankItems } from "./rank-items";
-import type { FileMatch, SymbolMatch } from "./types";
+import type {
+	FileMatch,
+	ModelOption,
+	PresetListResult,
+	SymbolMatch,
+} from "./types";
 
 const DRAFT_PREFIX = "dalgona.draft:";
 
@@ -81,10 +86,20 @@ export function parseMentionQuery(rawQuery: string): ParsedMentionQuery {
 
 export interface MentionCandidate {
 	readonly id: string;
-	readonly kind: "file" | "folder" | "symbol";
+	readonly kind: "file" | "folder" | "symbol" | "model";
 	readonly primary: string;
 	readonly secondary: string;
 	readonly insertText: string;
+}
+
+const MODEL_SCOPE_PREFIX = "m:";
+const MODEL_OPEN_MIN_SCORE = 30000;
+const MODEL_OPEN_ROWS = 4;
+
+export function modelScopeQuery(rawQuery: string): string | null {
+	return rawQuery.startsWith(MODEL_SCOPE_PREFIX)
+		? rawQuery.slice(MODEL_SCOPE_PREFIX.length)
+		: null;
 }
 
 function parentFolders(path: string): readonly string[] {
@@ -111,35 +126,91 @@ function formatSymbolInsert(sym: SymbolMatch): string {
 	return `@${sym.path}:L${sym.line} `;
 }
 
+function modelCandidates(
+	query: string,
+	models: readonly ModelOption[],
+	minScore: number,
+	cap: number,
+	roles?: PresetListResult["roles"],
+): readonly MentionCandidate[] {
+	const visible = models.filter((model) => !model.hidden);
+	const colon = query.lastIndexOf(":");
+	const base =
+		colon < 0 ? undefined : visible.find((m) => m.id === query.slice(0, colon));
+	const choices = base
+		? visible.filter((m) => m.id.startsWith(query))
+		: visible;
+	if (base) {
+		const prefix = query.slice(colon + 1).toLowerCase();
+		for (const effort of base.efforts) {
+			const id = `${base.id}:${effort}`;
+			if (
+				effort.startsWith(prefix) &&
+				["auto", "low", "medium", "high", "xhigh", "max"].includes(effort) &&
+				!models.some((m) => m.id === id)
+			) {
+				choices.push({ ...base, id });
+			}
+		}
+	}
+	const selectors: { id: string; label: string }[] = [];
+	if (roles && colon < 0) {
+		for (const id of ["smol", "slow", "default", "advisor"]) {
+			const label = roles[id]?.model;
+			if (label) selectors.push({ id, label });
+		}
+	}
+	return rankItems(
+		query,
+		selectors.length ? selectors.concat(choices) : choices,
+		(model) => [model.id, model.label],
+	)
+		.filter((ranked) => ranked.match.score >= minScore)
+		.slice(0, cap)
+		.map(({ item }) => ({
+			id: `model:${item.id}`,
+			kind: "model",
+			primary: item.id,
+			secondary: item.label,
+			insertText: `@${item.id} `,
+		}));
+}
+
+function folderCandidates(
+	query: string,
+	files: readonly FileMatch[],
+): readonly MentionCandidate[] {
+	const folders = new Set<string>();
+	for (const file of files) {
+		for (const folder of parentFolders(file.path)) folders.add(folder);
+	}
+	return rankItems(query, [...folders], (folder) => [folder]).map(
+		({ item }) => ({
+			id: `folder:${item}`,
+			kind: "folder",
+			primary: item,
+			secondary: "Folder",
+			insertText: `@${item} `,
+		}),
+	);
+}
+
 export function buildMentionCandidates(
 	rawQuery: string,
 	files: readonly FileMatch[],
 	symbols: readonly SymbolMatch[],
+	models: readonly ModelOption[],
 	limit: number,
+	roles?: PresetListResult["roles"],
 ): readonly MentionCandidate[] {
-	const parsed = parseMentionQuery(rawQuery);
-	const out: MentionCandidate[] = [];
-	const seen = new Set<string>();
-
-	const folderItems: MentionCandidate[] = [];
-	if (parsed.folderHint) {
-		const needle = parsed.fileQuery.toLowerCase();
-		const seenFolders = new Set<string>();
-		for (const file of files) {
-			for (const folder of parentFolders(file.path)) {
-				if (seenFolders.has(folder)) continue;
-				if (!folder.toLowerCase().includes(needle)) continue;
-				seenFolders.add(folder);
-				folderItems.push({
-					id: `folder:${folder}`,
-					kind: "folder",
-					primary: folder,
-					secondary: "Folder",
-					insertText: `@${folder} `,
-				});
-			}
-		}
+	const modelQuery = modelScopeQuery(rawQuery);
+	if (modelQuery !== null) {
+		return modelCandidates(modelQuery, models, 0, limit, roles);
 	}
+	const parsed = parseMentionQuery(rawQuery);
+	const folderItems = parsed.folderHint
+		? folderCandidates(parsed.fileQuery, files)
+		: [];
 
 	const fileItems: MentionCandidate[] = files.map((match) => ({
 		id: `file:${match.path}${parsed.lineRange}`,
@@ -149,6 +220,13 @@ export function buildMentionCandidates(
 		insertText: `@${match.path}${parsed.lineRange} `,
 	}));
 
+	const modelItems = modelCandidates(
+		rawQuery,
+		models,
+		MODEL_OPEN_MIN_SCORE,
+		MODEL_OPEN_ROWS,
+	);
+
 	const symbolItems: MentionCandidate[] = symbols.map((sym) => ({
 		id: `sym:${sym.path}:${sym.line}:${sym.name}`,
 		kind: "symbol",
@@ -157,15 +235,25 @@ export function buildMentionCandidates(
 		insertText: formatSymbolInsert(sym),
 	}));
 
-	const ordered = parsed.fileQuery.endsWith("/")
-		? [...folderItems, ...fileItems, ...symbolItems]
-		: [...fileItems, ...folderItems, ...symbolItems];
+	const pathItems = parsed.fileQuery.endsWith("/")
+		? [...folderItems, ...fileItems]
+		: [...fileItems, ...folderItems];
+	const pathRows = firstUnique(pathItems, limit - modelItems.length);
+	const rows = [...pathRows, ...modelItems];
+	return [...rows, ...firstUnique(symbolItems, limit - rows.length)];
+}
 
-	for (const candidate of ordered) {
-		if (out.length >= limit) break;
-		if (seen.has(candidate.id)) continue;
-		seen.add(candidate.id);
-		out.push(candidate);
+function firstUnique(
+	items: readonly MentionCandidate[],
+	cap: number,
+): readonly MentionCandidate[] {
+	const out: MentionCandidate[] = [];
+	const seen = new Set<string>();
+	for (const item of items) {
+		if (out.length >= cap) break;
+		if (seen.has(item.id)) continue;
+		seen.add(item.id);
+		out.push(item);
 	}
 	return out;
 }

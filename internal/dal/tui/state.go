@@ -143,6 +143,7 @@ type threadInfo struct {
 	usage            rpc.ThreadTokenUsage
 	levels           map[string][]string
 	inputModalities  map[string][]string
+	models           []rpc.Model
 	candy            candyState
 	candyFails       int
 	candyLastTurn    string

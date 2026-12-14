@@ -12,7 +12,7 @@ func TestMentionsSliceExpansion(t *testing.T) {
 	t.Parallel()
 	cwd := t.TempDir()
 	writeTestFile(t, filepath.Join(cwd, "code.go"), "line1\nline2\nline3\nline4\nline5\n")
-	sliced := prompt.Mentions("inspect @code.go:L2-L4 and @code.go:3", cwd)
+	sliced := prompt.Mentions("inspect @code.go:L2-L4 and @code.go:3", cwd, nil)
 	if len(sliced) != 2 {
 		t.Fatalf("sliced mentions = %#v, want 2", sliced)
 	}
@@ -31,7 +31,7 @@ func TestMentionsFolderTreeExpansion(t *testing.T) {
 	writeTestFile(t, filepath.Join(cwd, "pkg", "sub", "b.go"), "package sub\n")
 	writeTestFile(t, filepath.Join(cwd, "pkg", "node_modules", "ignored.js"), "skip")
 
-	tree := prompt.Mentions("look at @pkg/", cwd)
+	tree := prompt.Mentions("look at @pkg/", cwd, nil)
 	if len(tree) != 1 || tree[0].Path != "pkg/" {
 		t.Fatalf("folder mention = %#v", tree)
 	}

@@ -3,11 +3,14 @@
 package composer
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	ranker "github.com/gosuda/dalgona/internal/dal/completion"
+	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
@@ -18,6 +21,8 @@ type mention struct {
 
 type mentionSpec struct {
 	fileQuery   string
+	modelQuery  string
+	modelsOnly  bool
 	lineSuffix  string
 	folderOnly  bool
 	wantSymbols bool
@@ -47,11 +52,15 @@ func mentionAt(text string, caret int) (mention, bool) {
 }
 
 func parseMentionQuery(query string) mentionSpec {
+	if model, ok := strings.CutPrefix(query, "m:"); ok {
+		return mentionSpec{modelQuery: model, modelsOnly: true}
+	}
 	base, suffix := splitLineRangeSuffix(query)
 	folderOnly := strings.HasSuffix(base, "/")
 	wantSymbols := base != "" && !folderOnly && suffix == ""
 	return mentionSpec{
 		fileQuery:   base,
+		modelQuery:  query,
 		lineSuffix:  suffix,
 		folderOnly:  folderOnly,
 		wantSymbols: wantSymbols,
@@ -95,4 +104,89 @@ func isPositiveInt(s string) bool {
 
 func insertedPath(target string) string {
 	return "@" + target + " "
+}
+
+const (
+	modelRowLimit  = 4
+	modelSubstring = 30000
+)
+
+func appendMentionEfforts(out []ranker.Candidate, m *rpc.Model, prefix string, models []rpc.Model) []ranker.Candidate {
+	for _, option := range m.SupportedReasoningEfforts {
+		effort := option.ReasoningEffort
+		if !strings.HasPrefix(effort, prefix) || !slices.Contains([]string{"auto", "low", "medium", "high", "xhigh", "max"}, effort) {
+			continue
+		}
+		id := m.ID + ":" + effort
+		if !slices.ContainsFunc(models, func(other rpc.Model) bool { return other.ID == id }) {
+			out = append(out, ranker.Candidate{ID: id, Fields: []string{id, m.DisplayName}})
+		}
+	}
+	return out
+}
+
+func mentionModels(env frame, query string) []ranker.Candidate {
+	ep, ok := activeEndpoint(env)
+	if !ok {
+		return nil
+	}
+	base, prefix, suffix := strings.CutLast(query, ":")
+	index := -1
+	if suffix {
+		index = slices.IndexFunc(ep.Models, func(m rpc.Model) bool { return !m.Hidden && m.ID == base })
+	}
+	candidates := make([]ranker.Candidate, 0, len(ep.Models))
+	for i := range ep.Models {
+		m := &ep.Models[i]
+		if m.Hidden {
+			continue
+		}
+		if index < 0 || strings.HasPrefix(m.ID, query) {
+			candidates = append(candidates, ranker.Candidate{ID: m.ID, Fields: []string{m.ID, m.DisplayName}})
+		}
+	}
+	if index >= 0 {
+		return appendMentionEfforts(candidates, &ep.Models[index], strings.ToLower(prefix), ep.Models)
+	}
+	return candidates
+}
+
+func (c *completion) appendModelCompletionItems(out []completionItem, env frame, spec mentionSpec) []completionItem {
+	candidates := mentionModels(env, spec.modelQuery)
+	if spec.modelsOnly && len(c.roles) > 0 && !strings.Contains(spec.modelQuery, ":") {
+		candidates = slices.Concat(c.roles, candidates)
+	}
+	limit := fileRowLimit
+	if !spec.modelsOnly {
+		limit = modelRowLimit
+	}
+	for _, match := range ranker.Rank(spec.modelQuery, candidates, limit) {
+		if !spec.modelsOnly && match.Score < modelSubstring {
+			break
+		}
+		candidate := candidates[match.Index]
+		name := candidate.Fields[1]
+		if name == candidate.ID {
+			name = ""
+		}
+		out = append(out, completionItem{primary: candidate.ID, secondary: name, insert: candidate.ID, model: true})
+	}
+	return out
+}
+
+func (c *completion) heading() string {
+	models := 0
+	for _, item := range c.shown {
+		if item.model {
+			models++
+		}
+	}
+	switch {
+	case models == 0:
+		return labelFiles
+	case models == len(c.shown):
+		return "Models"
+	default:
+		return "Files and models"
+	}
 }

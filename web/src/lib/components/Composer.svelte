@@ -30,12 +30,14 @@ import {
 	clearLocalDraft,
 	loadLocalDraft,
 	type MentionCandidate,
+	modelScopeQuery,
 	parseMentionQuery,
 	saveLocalDraft,
 	searchHistoryReverse,
 } from "#lib/composer-power.ts";
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
+import { errorSentence } from "#lib/session/connection.svelte.ts";
 import { isSandboxMode, SANDBOX_MODES } from "#lib/settings.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import { checkText, isBlank, newlinesToLF } from "#lib/text/validate.ts";
@@ -43,6 +45,7 @@ import type {
 	FileMatch,
 	KeywordMatch,
 	ModelOption,
+	PresetListResult,
 	SandboxCapabilities,
 	SandboxMode,
 	StatusInfo,
@@ -140,6 +143,7 @@ interface Props {
 	insertion?: { readonly id: number; readonly text: string } | null;
 	status?: StatusInfo;
 	models?: readonly ModelOption[];
+	onMentionRoles?: () => Promise<PresetListResult>;
 	selectedModel?: string;
 	connected?: boolean;
 	onPickEffort?: (effort: string) => void;
@@ -182,6 +186,7 @@ let {
 	insertion = null,
 	status,
 	models = [],
+	onMentionRoles,
 	selectedModel = "",
 	connected = true,
 	onPickEffort,
@@ -289,35 +294,85 @@ const searchRoot = $derived(
 	disabled || !fileSearchRoot ? null : fileSearchRoot,
 );
 const mentionClosed = $derived(
-	dismissedFileRoot !== null && dismissedFileRoot === fileSearchRoot,
+	dismissedFileRoot !== null && dismissedFileRoot === (fileSearchRoot ?? ""),
 );
 const currentFileResult = $derived(
 	fileResult?.root === searchRoot && fileResult.query === mentionQuery
 		? fileResult
 		: null,
 );
-const shownMentionCandidates = $derived(
-	currentFileResult === null
-		? []
-		: buildMentionCandidates(
-				currentFileResult.query,
-				currentFileResult.matches,
-				currentFileResult.symbols,
-				FILE_LIMIT,
-			),
+const modelScoped = $derived(
+	mentionQuery !== null && modelScopeQuery(mentionQuery) !== null,
 );
-const fileOpen = $derived(
-	!paletteOpen && !mentionClosed && shownMentionCandidates.length > 0,
-);
+type RoleLookup =
+	| { kind: "loading" }
+	| { kind: "loaded"; roles: PresetListResult["roles"] }
+	| { kind: "failed"; detail: string };
+let mentionRoles = $state.raw<RoleLookup | null>(null);
+let roleAttempt = $state(0);
+$effect(() => {
+	mentionRoles = null;
+	if (
+		!modelScoped ||
+		mentionClosed ||
+		disabled ||
+		!connected ||
+		!draftKey ||
+		!onMentionRoles
+	)
+		return;
+	let current = true;
+	void roleAttempt;
+	fileActive = 0;
+	mentionRoles = { kind: "loading" };
+	onMentionRoles().then(
+		({ roles }) => {
+			if (current) mentionRoles = { kind: "loaded", roles };
+		},
+		(cause: unknown) => {
+			if (current)
+				mentionRoles = { kind: "failed", detail: errorSentence(cause) };
+		},
+	);
+	return () => {
+		current = false;
+	};
+});
 const filePending = $derived(
 	!paletteOpen &&
 		!mentionClosed &&
 		searchRoot !== null &&
 		mentionQuery !== null &&
 		mentionQuery !== "" &&
+		!modelScoped &&
 		(onFileSearch !== undefined || onSymbolSearch !== undefined) &&
 		currentFileResult === null,
 );
+const rolesPending = $derived(mentionRoles?.kind === "loading");
+const mentionPending = $derived(filePending || rolesPending);
+const shownMentionCandidates = $derived(
+	disabled || mentionQuery === null || mentionQuery === "" || mentionPending
+		? []
+		: buildMentionCandidates(
+				mentionQuery,
+				currentFileResult?.matches ?? [],
+				currentFileResult?.symbols ?? [],
+				models,
+				FILE_LIMIT,
+				mentionRoles?.kind === "loaded" ? mentionRoles.roles : undefined,
+			),
+);
+const fileOpen = $derived(
+	!paletteOpen && !mentionClosed && shownMentionCandidates.length > 0,
+);
+const fileListLabel = $derived.by(() => {
+	if (!shownMentionCandidates.some((candidate) => candidate.kind === "model")) {
+		return "Files";
+	}
+	return shownMentionCandidates.some((candidate) => candidate.kind !== "model")
+		? "Files and models"
+		: "Models";
+});
 const fileItems = $derived(
 	shownMentionCandidates.map((candidate) => ({
 		id: candidate.id,
@@ -639,7 +694,7 @@ $effect(() => {
 });
 
 $effect(() => {
-	if (fileSearchRoot && dismissedFileRoot !== fileSearchRoot) {
+	if (dismissedFileRoot !== (fileSearchRoot ?? "")) {
 		dismissedFileRoot = null;
 	}
 });
@@ -653,6 +708,7 @@ $effect(() => {
 	const search = untrack(() => onFileSearch);
 	const symbolSearch = untrack(() => onSymbolSearch);
 	if (!root || (!search && !symbolSearch) || !query) return;
+	if (modelScopeQuery(query) !== null) return;
 	if (checkText(query) !== undefined) {
 		fileResult = { root, query, matches: [], symbols: [] };
 		return;
@@ -702,7 +758,7 @@ function onFileKey(event: KeyboardEvent): boolean {
 	}
 	if (event.key === "Escape") {
 		if (!fileOpen) return false;
-		dismissedFileRoot = fileSearchRoot;
+		dismissedFileRoot = fileSearchRoot ?? "";
 		return true;
 	}
 	const accepts =
@@ -1103,7 +1159,7 @@ function onKeydown(event: KeyboardEvent): void {
 		editFollowup(followups.length - 1);
 		return;
 	}
-	if ((fileOpen || filePending) && onFileKey(event)) {
+	if ((fileOpen || mentionPending) && onFileKey(event)) {
 		event.preventDefault();
 		return;
 	}
@@ -1173,7 +1229,7 @@ function onKeydown(event: KeyboardEvent): void {
 			</div>
 		{/if}
 		<div class="composer-card-wrap">
-			{#if paletteOpen || fileOpen}
+			{#if paletteOpen || fileOpen || rolesPending}
 				<div class="composer-popup" popover="manual" {@attach placePopup}>
 					{#if paletteOpen}
 						<SlashMenu
@@ -1190,10 +1246,12 @@ function onKeydown(event: KeyboardEvent): void {
 							onClose={() => (paletteClosed = true)}
 						/>
 					{/if}
-					{#if fileOpen}
+					{#if rolesPending}
+						<span role="status">Loading roles…</span>
+					{:else if fileOpen}
 						<CompletionList
 							id={fileListId}
-							label="Files"
+							label={fileListLabel}
 							items={fileItems}
 							active={fileActive}
 							onSelect={(index) => insertCandidate(shownMentionCandidates[index])}
@@ -1427,7 +1485,10 @@ function onKeydown(event: KeyboardEvent): void {
 				{/if}
 			</p>
 		</div>
-		<p id="composer-error" class="error" role="alert">{error}</p>
+		<p id="composer-error" class="error" role="alert">{error}{#if mentionRoles?.kind === "failed"}
+				Unable to load roles: {mentionRoles.detail}
+				<button type="button" onclick={() => roleAttempt++}>Try again</button>
+			{/if}</p>
 	</form>
 </section>
 

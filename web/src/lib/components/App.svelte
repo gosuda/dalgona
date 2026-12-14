@@ -576,6 +576,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				onCycleMode={() => void session.cycleComposerMode()}
 				draftKey={session.activeThreadId}
 				insertion={session.composerInsertion}
+				onMentionRoles={() => session.listPresets()}
 				status={session.status}
 				models={session.models}
 				selectedModel={session.selectedModel}

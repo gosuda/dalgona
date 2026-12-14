@@ -595,6 +595,22 @@ With no working directory known, the file search MUST send no request and MUST s
 The file list MUST show up to 20 files, each with its file name and its path.
 Arrow keys move only through the shown rows, at most 20.
 Enter or Tab MUST insert the highlighted path as `@<path>` followed by a space, and MUST NOT send the message.
+A bare `@` MUST list files only.
+`@m:` MUST list active thread preset roles and visible models without starting a file search.
+The empty query MUST show roles with their target models before catalog entries.
+Accepting a role MUST insert `@<role>` followed by a space.
+In any other open query, up to 4 visible models matching by id or name MAY follow the files and MUST precede the symbols.
+A model row matches when its id or display name matches exactly, by prefix, or by substring.
+Model rows MUST use the shared completion ranker.
+File rows MUST keep server order and fill the rest of the list cap.
+Enter or Tab on a model row MUST insert `@<provider>/<model>` followed by a space, without `m:`.
+That insert MUST NOT send the message or change the model.
+The list heading MUST be `Files`, `Models`, or `Files and models` by what it holds.
+The file and symbol rows MUST keep the order of the server.
+The server resolves `@<provider>/<model>[:<effort>]` as a model mention only when no workspace file has that path.
+The loaded catalog MUST list the model with a usable credential, else the text stays as typed.
+Unresolved model mentions MUST remain plain text and produce one notice naming each distinct mention and its reason.
+The client MUST send the text unchanged.
 A change to the text after `@` or to the search root MUST clear the file list at once.
 A reply for an earlier search MUST NOT change the list.
 When the root changes and the mention still has a query, the client MUST search again under the new root.

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/agent"
+	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/script"
 )
 
@@ -447,9 +448,11 @@ func (st *runState) superviseChildNode(ctx context.Context, work scheduledNode, 
 	req := agent.TaskRequest{
 		Prompt:    in.Prompt,
 		Cwd:       in.Workspace,
-		Model:     work.node.Role,
 		EditStyle: work.node.EditStyle,
 		ReadOnly:  len(work.node.Writes) == 0,
+	}
+	if role := work.node.Role; config.ValidPresetRole(role) || strings.Contains(role, "/") {
+		req.Model = role
 	}
 	if len(work.node.Writes) > 0 && st.waveApplied {
 		if _, ok := st.fx.Lookup(slot.Run, slot.N); !ok {

@@ -122,6 +122,8 @@ Press Esc twice to interrupt an active turn. Use `/resume` to open an earlier th
 
 Type `/` or `@` and part of a name to see ranked matches. Check the highlighted row before pressing Tab. Type `/clear` and `/exit` in full to run them.
 
+Use `@m:` to search only models. Tab or Enter inserts `@provider/model`. Add `:effort` if needed, for example `@provider/model:auto`. Ask explicitly to delegate work to that model. A mention alone neither starts a task nor switches your thread model. A matching workspace path wins.
+
 At the default verbosity, the terminal shows a short preview of tool output and a line count for reasoning. Press Ctrl+O for full output and diffs. Press Esc, q, or Ctrl+O to return.
 
 Run either terminal client in a herdr pane to report its status and resume command automatically. Headless runs do not report. Only `dalgona` can open subagent panes. See [herdr integration](docs/dal/spec/herdr.md).

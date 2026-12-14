@@ -70,7 +70,7 @@ func TestCustomBoostVerifierPublishesScratchClaim(t *testing.T) {
 		h.cfg.Config.Advisor.Subagents = true
 		h.scripts.Mode = config.ToolModeNormal
 		h.cfg.OnChildStarted = func(_ *agent.Thread, req agent.TaskRequest) {
-			if req.Model == "verifier" {
+			if strings.HasPrefix(req.Prompt, "Run independent oracle verification") {
 				h.model.push(toolCall("report", "exec", `{"command":"mkdir -p .dalgona-verify && echo report > .dalgona-verify/check.log"}`), yield("result", `"reported"`))
 			}
 		}

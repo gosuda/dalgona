@@ -63,3 +63,31 @@ func checkSaveNotice(t *testing.T, m model, outcome string) {
 		t.Errorf("want one visible save failure with /preset recovery: %s", view)
 	}
 }
+
+func TestMentionRoleFailureKeepsCatalogAndRejectsStaleErrors(t *testing.T) {
+	t.Parallel()
+	m := mentionModel(t, &humaneCaller{})
+	m.thread.id = "thread-1"
+	m, _ = typeCommand(t, m, "@m:")
+	msg := resultMsg{op: "mentionRoles", text: m.thread.id, seq: m.input.popup.roleSeq, err: errors.New("rpc error -12: lookup failed")}
+	stale := msg
+	stale.text = "old-thread"
+	m, _ = drive(t, m, stale)
+	stale = msg
+	stale.seq++
+	m, _ = drive(t, m, stale)
+	if strings.Contains(m.notice, "lookup failed") {
+		t.Fatal("stale lookup replaced notice")
+	}
+	other := mentionModel(t, &humaneCaller{})
+	other.thread.id = m.thread.id
+	other, _ = typeCommand(t, other, "@m:")
+	other, _ = drive(t, other, press(tea.KeyBackspace, 0, ""))
+	other, _ = drive(t, other, msg)
+	if strings.Contains(other.notice, "lookup failed") {
+		t.Fatal("role error shown after leaving model completion")
+	}
+	m, _ = drive(t, m, msg)
+	assertContains(t, stripANSI(m.View().Content), "lookup failed", "@m:", "openai/gpt-5")
+	assertContains(t, m.notice, "Reopen @m:")
+}

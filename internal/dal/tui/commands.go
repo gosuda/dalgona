@@ -505,6 +505,10 @@ func quietWord(state string) string {
 }
 
 func (m *model) applyResult(msg resultMsg) tea.Cmd {
+	if msg.op == "mentionRoles" {
+		m.applyMentionRoles(msg)
+		return nil
+	}
 	if cmd, handled := m.applyLoginResult(msg); handled {
 		return cmd
 	}
@@ -976,10 +980,7 @@ func (m *model) applyResumed(value any) tea.Cmd {
 	}
 	m.adoptResumed(response)
 	cmd := m.replayResumed(response, held)
-	if meta := m.loadParentMeta(m.thread.parentID); meta != nil {
-		return tea.Batch(cmd, meta)
-	}
-	return cmd
+	return tea.Batch(cmd, m.loadParentMeta(m.thread.parentID), m.refreshThreadMentions())
 }
 
 func (m *model) claimPendingResume(response *resumedThread) ([]notificationMsg, bool) {
@@ -1142,7 +1143,7 @@ func (m *model) applyNewThread(msg resultMsg) tea.Cmd {
 	m.out.loads++
 	m.commit(threadKey(m.thread.id, m.out.loads), []string{"started " + m.thread.title})
 	m.restoreWorkspaceDraft()
-	return m.loadParentMeta(m.thread.parentID)
+	return tea.Batch(m.loadParentMeta(m.thread.parentID), m.refreshThreadMentions())
 }
 
 func (m *model) applyRecipeRun(msg resultMsg) tea.Cmd {

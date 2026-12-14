@@ -397,6 +397,55 @@ func TestSuperviseYieldDirect(t *testing.T) {
 	}
 }
 
+func TestNodeProfilesInheritParentUnlessPresetSelectsModel(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ profile, want string }{
+		{"explorer", "openai/parent"},
+		{"smol", "openai/gpt-test"},
+	} {
+		t.Run(tc.profile, func(t *testing.T) {
+			assertNodeProfileModel(t, tc.profile, tc.want)
+		})
+	}
+}
+
+func assertNodeProfileModel(t *testing.T, profile, want string) {
+	t.Helper()
+	var got string
+	h := newHarness(t, func(h *harness) {
+		h.cfg.Config.Roles.Smol = "openai/gpt-test"
+		h.cfg.Config.Advisor.Enabled = true
+		h.cfg.Config.Advisor.Subagents = true
+		h.cfg.OnChildStarted = func(child *agent.Thread, _ agent.TaskRequest) {
+			settings, err := child.Settings()
+			if err != nil {
+				t.Error(err)
+			}
+			got = settings.Model
+		}
+	})
+	h.model.routes["Inspect"] = []reply{yield("inspect", `"ok"`)}
+	thread, err := h.host.Start(t.Context(), agent.ThreadSpec{Cwd: h.cwd, Model: "openai/parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := scripthost.Compile(scripthost.CompileInput{
+		Recipe: "custom",
+		Graph: &scripthost.Graph{Nodes: []scripthost.Node{
+			{ID: "inspect", Role: profile, Prompt: "Inspect"},
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := scripthost.Run(t.Context(), thread, h.scripts, plan, scripthost.RunSpec{}); err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("child model = %q, want %q", got, want)
+	}
+}
+
 func TestStandaloneDalThreadPropagatesEditStyle(t *testing.T) {
 	t.Parallel()
 	var (
@@ -440,8 +489,8 @@ func TestStandaloneDalThreadPropagatesEditStyle(t *testing.T) {
 	if len(reqs) != 2 {
 		t.Fatalf("OnChildStarted count = %d, want 2", len(reqs))
 	}
-	assertChildTaskRequest(t, "plan", reqs[0], "lead", "")
-	assertChildTaskRequest(t, "build", reqs[1], "builder", "hashline-enhanced")
+	assertChildTaskRequest(t, "plan", reqs[0], "", "")
+	assertChildTaskRequest(t, "build", reqs[1], "", "hashline-enhanced")
 }
 
 func assertChildTaskRequest(t *testing.T, nodeID string, got agent.TaskRequest, wantModel, wantEditStyle string) {

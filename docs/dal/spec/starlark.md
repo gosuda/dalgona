@@ -84,6 +84,10 @@ Workflows and `eval` cells have `ctx` and `tools` (the same as `ctx.tools`). Plu
 - `ctx.try_call(op, *args, **kw)` MUST return `struct(ok, value, error)`. It MUST NOT catch a denial, `scope_exceeded`, cancellation, nondeterminism, an interrupted effect, or a step limit.
 - `ctx.scope(limit)` MUST accept a limit from 1 to 64. `scope.tools.<name>(**kw)` MUST submit the call and return `None`. At most `limit` calls MUST run concurrently. `scope.all()` MUST wait for every submitted call and return the results in submission order. A failed call MUST raise the first failure in submission order. A scope MUST hold at most 4096 pending calls.
 - `ctx.spawn(prompt, runner = None, model = None)` MUST return the subagent id. At most 4 subagents MUST run concurrently. A spawn MUST wait while 4 subagents run. Closing a subagent MUST free its slot. A subagent MUST hold its slot until its turn ends or the subagent stops. A call from a subagent thread or an advisor thread MUST fail with `agent: subagents cannot spawn subagents`. That call MUST start no subagent.
+- The `task` tool and `ctx.spawn` `model` MUST be a role (`default`, `slow`, `smol`, `advisor`) or a catalog model `<provider>/<model>` with an optional `:<effort>` suffix.
+  The provider MUST have a usable credential and its loaded catalog MUST list the model and effort.
+  Any other value MUST fail with a typed error that names the value and says to run `<product> models`.
+  When the catalog cannot be loaded, the call MUST fail.
 - `ctx.wait(ids)` MUST return a list of final texts.
 - `ctx.sleep(seconds)` MUST accept a non-negative finite number.
 - `ctx.log(msg)` MUST pass the message to `Log`.

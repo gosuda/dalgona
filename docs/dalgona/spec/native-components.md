@@ -527,7 +527,22 @@ Completion MUST acquire or reuse the thread's read-only workspace authority unde
 The directory displayed for that grant MUST use the runner's authoritative root mapping.
 Missing authority MUST remain a visible permission state rather than an empty successful search.
 
-The list MUST show at most 20 files with name and path.
+The list MUST show at most 20 rows, each with name and path.
+A bare `@` MUST list files only and MUST send no request for an empty query.
+`@m:` MUST list active thread preset roles and visible models from the current endpoint.
+The empty query MUST show roles with their target models before catalog entries.
+Accepting a role MUST insert `@<role>` followed by a space.
+An empty `@m:` MUST keep catalog order and MUST NOT request files or symbols.
+Model matching MUST rank the full identifier before the display name.
+An open, nonempty query MUST keep up to 4 matching models scoring at least 30000.
+Files MUST keep server order and fill the space not reserved for models.
+Model rows MUST follow files, and symbols MUST use only the remaining space.
+The list MUST have one heading: `Files`, `Models`, or `Files and models` by what it holds.
+Enter or Tab on a model MUST replace the whole mention with `@<provider>/<model> `, without `m:`.
+That replacement MUST NOT send a message or switch the model.
+The client MUST send model mentions unchanged, including an optional `:<effort>` suffix.
+The server MUST resolve file precedence and model eligibility.
+Unresolved model mentions MUST remain plain text and produce one notice naming each distinct mention and its reason.
 Arrow keys MUST remain within those rows.
 Enter or Tab MUST insert `@<path>` and a trailing space without sending.
 Trailing `/`, `:L<start>-L<end>`, and symbol queries MUST support `@folder/`, `@path:L1-L2`, and `@Symbol` completion via `dalgona/symbol/search`.

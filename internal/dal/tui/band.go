@@ -366,6 +366,10 @@ func (m *model) rememberLevels(models []rpc.Model) {
 	if m.thread.inputModalities == nil {
 		m.thread.inputModalities = make(map[string][]string)
 	}
+	m.thread.models = slices.DeleteFunc(slices.Clone(models), func(item rpc.Model) bool { return item.Hidden })
+	if popup := m.input.popup; popup != nil && popup.kind == popupFile && popup.query != "" {
+		popup.refreshMentions(m.thread.models)
+	}
 	for _, item := range models {
 		levels := make([]string, 0, len(item.SupportedReasoningEfforts))
 		for _, option := range item.SupportedReasoningEfforts {

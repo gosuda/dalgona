@@ -1492,6 +1492,23 @@ describe("page live regions", () => {
 		session.stop();
 	});
 
+	test("an unresolved model mention shows one thread notice", async () => {
+		const { session, handlers } = connectedSession();
+		session.activeThreadId = "thread-1";
+		render(App, { props: { session } });
+		const message = "@local/missing is not in the model catalog";
+		handlers.onNotification(
+			parsed("warning", { threadId: "thread-1", message }),
+		);
+		await tick();
+		expect(
+			[...document.querySelectorAll(".notice")].filter((node) =>
+				node.textContent?.includes(message),
+			),
+		).toHaveLength(1);
+		session.stop();
+	});
+
 	test("a question card speaks its sent status through the notice status region and keeps only its field alerts", async () => {
 		const { session, handlers } = connectedSession();
 		handlers.onQuestion(sandboxQuestion("req-q", "sandbox-1"));

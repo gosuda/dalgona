@@ -282,6 +282,10 @@ func randomNotices(r *rand.Rand) []event.Notice {
 func randomMentions(r *rand.Rand) []event.Mention {
 	items := make([]event.Mention, 1+r.IntN(3))
 	for i := range items {
+		if i > 0 && r.IntN(3) == 0 {
+			items[i] = event.Mention{Model: "openai/gpt-" + text(r)}
+			continue
+		}
 		items[i] = event.Mention{Path: text(r), Text: text(r)}
 	}
 	return items
