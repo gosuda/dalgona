@@ -1,0 +1,44 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dalgona/decider/list result",
+  "type": "object",
+  "properties": {
+    "selected": {
+      "type": "string"
+    },
+    "resolved": {
+      "type": "string"
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "spec": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "authenticated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "spec",
+          "label",
+          "provider",
+          "authenticated"
+        ]
+      }
+    }
+  },
+  "required": [
+    "selected",
+    "resolved",
+    "candidates"
+  ]
+}

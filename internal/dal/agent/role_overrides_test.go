@@ -61,7 +61,7 @@ func assertResolvedRoles(t *testing.T, host *Host, threadID, fallback string, wa
 func TestThreadPresetAndRoleBranchIsolationAcrossForkRevertAndResume(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, testPresetConfig)
-	h.model.models = []string{"gpt-test", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-luna"}
+	h.model.models = []string{"gpt-test", "gpt-6.1-sol", "gpt-6-astra", "gpt-6.3-astra", "gpt-6-luna"}
 	thread := h.start()
 	h.submit(thread, "turn one")
 	h.waitIdle(thread)
@@ -98,9 +98,9 @@ func assertBranchBRevertAndSwitch(t *testing.T, h *harness, thread *Thread, bran
 	}
 	assertResolvedRoles(t, h.host, thread.ID(), "openai/gpt-test", map[string]string{
 		"default": "openai/gpt-test",
-		"slow":    "openai/gpt-6-astra",
+		"slow":    "openai/gpt-6.3-astra",
 		"smol":    "openai/gpt-6-luna",
-		"advisor": "openai/gpt-6-astra",
+		"advisor": "openai/gpt-6.3-astra",
 	})
 	if err := thread.SetPreset(t.Context(), "Speed", false, "op-speed"); err != nil {
 		t.Fatalf("SetPreset(Speed): %v", err)

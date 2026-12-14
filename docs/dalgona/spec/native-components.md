@@ -493,7 +493,7 @@ The native client MUST add these compact panel commands.
 | `/terminal` | Open or attach a real terminal through C49. |
 | `/doctor` | Run selected diagnostics through C50. |
 | `/failures` | Inspect failure records and reporting consent through C51. |
-| `/preset` | Choose a model preset through `dalgona/preset/list` and `dalgona/preset/set`. |
+| `/preset` | Choose a model preset through `dalgona/preset/list` and `dalgona/preset/set` or configure the Decider. |
 | `/usage` | Inspect thread spend and 24-provider quotas through `dalgona/usage/read`. |
 | `/flow` | Inspect updated and untouched callers through `dalgona/flow/query`. |
 | `/agents` | Inspect subagent topology and status through `dalgona/topology/read` and C43. |
@@ -913,6 +913,22 @@ Hidden models MUST NOT appear as selectable choices.
 Presets MUST show default, smol, and slow in that order when supplied.
 Each preset MUST name its model and default effort.
 Selecting a preset MUST populate the model and effort together.
+The `/preset` panel MUST load `dalgona/decider/list` for its endpoint and show a `Decider` row independent of preset scope.
+`Change decider` MUST offer `Automatic` and the candidates in server order.
+Selecting a different authenticated candidate MUST call `dalgona/decider/set`, then `dalgona/decider/check` after the save succeeds.
+`Automatic` MUST send an empty spec and show the resolved model.
+Activating the current decider MUST check it again without saving.
+The row MUST read `<selection> · <state>`.
+`<selection>` MUST be `Automatic · <label>` when nothing is saved, and `<label>` when a decider is saved.
+`<state>` MUST be `Not checked`, `Checking`, `Ready`, `Unavailable`, or `Sign in with /login <provider>`.
+`Ready` MUST follow a successful check of that exact value in this panel visit.
+For Automatic, the panel MUST wait for the paired list response to confirm the selection and resolved model before announcing `Ready`.
+`Unavailable` MUST show the check error below the row label and include it in the accessible description.
+The row MUST read `Loading` while the list loads and `Saving` while a set runs.
+Activating a candidate that needs sign-in MUST open C26 for that provider on the same endpoint without saving.
+A decider RPC failure MUST show its message and keep the last saved selection.
+If the initial decider list fails, the panel MUST show `Decider · Unavailable`, the error message, and `Retry decider`.
+A late check MUST NOT replace a newer result.
 
 The model MUST exist in the current server list.
 The effort MUST belong to that model's declared efforts.
@@ -957,6 +973,10 @@ The panel MUST list providers and supported methods from `dalgona/auth/providers
 It MUST use provider targets with the exact identifiers from that response.
 The provider filter MUST rank display name, target ID, target name, and aliases within each group with the shared completion ranker.
 The advertised provider order MUST be the ranker input order.
+A login route naming a listed provider MUST preselect it without hiding other providers.
+An unknown or empty provider MUST leave the selection empty.
+Before entry, the API key field MUST show a nonempty provider `keyHint` below the field.
+The field MUST include that hint in its accessible description.
 API-key providers MUST offer a masked editable field and explicit submit.
 Keys, authorization codes, and redirect values MUST retain their accepted text exactly.
 Validation MUST apply the advertised field grammar without trimming or normalizing secrets.

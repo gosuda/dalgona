@@ -21,6 +21,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/model/antigravity"
 	"github.com/gosuda/dalgona/internal/dal/model/chatgpt"
 	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
@@ -700,6 +701,10 @@ func providerIDs(cfg config.Config) []string {
 		ids = append(ids, strings.ToLower(strings.TrimSpace(id)))
 	}
 	slices.Sort(ids)
+	ids = slices.DeleteFunc(ids, func(id string) bool {
+		vendor, _ := decide.LookupVendor(id)
+		return vendor.DecisionsOnly
+	})
 	return slices.Compact(ids)
 }
 

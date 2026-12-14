@@ -203,9 +203,13 @@ func isAuthPlaceholder(inner string) bool {
 
 func isAuthPlaceholderTail(tail string) bool {
 	if head, sub, hasSub := strings.Cut(tail, ":"); hasSub {
-		return isDecimalDigits(head) && (sub == "access" || sub == "refresh")
+		return isDecimalDigits(head) && isCredentialPart(sub)
 	}
-	return tail == "access" || tail == "refresh" || isDecimalDigits(tail)
+	return isCredentialPart(tail) || isDecimalDigits(tail)
+}
+
+func isCredentialPart(part string) bool {
+	return part == "access" || part == "refresh" || part == "account" || part == "token"
 }
 
 func isEnvPlaceholder(inner string) bool {
@@ -611,13 +615,19 @@ func providerSlotReplacements(provider string, slotIndex int, credential Credent
 	keySuff, accSuff, refSuff := "}}", ":access}}", ":refresh}}"
 	if credential.Key == "" {
 		accSuff = "}}"
-	}
-	if credential.Key == "" && credential.Access == "" {
-		refSuff = "}}"
+		if credential.Access == "" {
+			refSuff = "}}"
+		}
 	}
 	var items []replacement
 	if credential.Key != "" {
 		items = appendSecret(items, replacement{from: credential.Key, to: base + keySuff})
+	}
+	if provider == WorkersAI {
+		if account, token, err := ParseWorkersAIKey(credential.Key); err == nil {
+			items = appendSecret(items, replacement{from: account, to: base + ":account}}"})
+			items = appendSecret(items, replacement{from: token, to: base + ":token}}"})
+		}
 	}
 	if credential.Access != "" {
 		items = appendSecret(items, replacement{from: credential.Access, to: base + accSuff})
@@ -636,7 +646,7 @@ func appendSecret(items []replacement, item replacement) []replacement {
 }
 
 func SecretEnvironmentName(name string) bool {
-	return strings.HasSuffix(name, "_API_KEY") || strings.HasSuffix(name, "_TOKEN") || strings.HasSuffix(name, "_SECRET") || strings.HasSuffix(name, "_PASSWORD")
+	return name == "CLOUDFLARE_ACCOUNT_ID" || strings.HasSuffix(name, "_API_KEY") || strings.HasSuffix(name, "_TOKEN") || strings.HasSuffix(name, "_SECRET") || strings.HasSuffix(name, "_PASSWORD")
 }
 
 func applyReplacements(text string, items []replacement) string {

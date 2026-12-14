@@ -115,7 +115,7 @@ const connectionRequiredPanels: ReadonlySet<PanelKind> = new Set([
 	"keywords",
 ]);
 
-const panelTitles: Readonly<Record<PanelKind, string>> = {
+const panelTitles: Readonly<Partial<Record<PanelKind, string>>> = {
 	model: "Switch model",
 	settings: "Open settings",
 	login: "Manage provider login",
@@ -130,7 +130,6 @@ const panelTitles: Readonly<Record<PanelKind, string>> = {
 	mail: "Mail status",
 	review: "Review changes",
 	keys: "Show keyboard shortcuts",
-	preset: "Choose preset",
 	usage: "Usage and quotas",
 	flow: "Inspect symbol callers",
 	agents: "Subagent topology",
@@ -152,7 +151,9 @@ export const paletteCommands: readonly PaletteCommandSpec[] = [
 			{
 				id: `cmd:${command.name}`,
 				title:
-					command.name === "run" ? "Run recipe" : panelTitles[command.panel],
+					command.name === "run"
+						? "Run recipe"
+						: (panelTitles[command.panel] ?? command.summary),
 				summary: command.summary,
 				shortcut,
 				keywords: `/${command.name} ${command.name} ${command.summary}`,

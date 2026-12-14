@@ -392,7 +392,7 @@ func TestLoginViewsSanitizeProviderID(t *testing.T) {
 	assertSanitizedID(t, "methods title", methods.title)
 	assertSanitizedID(t, "methods row", methods.body[0])
 	m.login.phase = loginAPIKey
-	assertSanitizedID(t, "api key title", m.loginPanelView().title)
+	assertSanitizedID(t, "api key provider", m.loginPanelView().body[0])
 	m.login.phase = loginWaiting
 	assertSanitizedID(t, "waiting title", m.loginPanelView().title)
 }

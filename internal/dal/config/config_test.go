@@ -256,20 +256,20 @@ func TestEditStyleSpec_EditStyle(t *testing.T) {
 }
 
 func TestLoad_approvalDecider(t *testing.T) {
-	body := "approval = \"ask\"\n[approval_decider]\ndecider = \"decisions:typesafe/jev-1.14\"\nthreshold = 0.75\n"
+	body := "approval = \"ask\"\n[approval_decider]\ndecider = \"decisions:openrouter/typesafe/jev-1.14\"\nthreshold = 0.75\n"
 	cfg, err := loadConfig(t, config.ProductDalgona, body, "", config.Flags{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Approval != config.ApprovalAsk || cfg.ApprovalDecider.Decider != "decisions:typesafe/jev-1.14" || cfg.ApprovalDecider.Threshold != 0.75 {
+	if cfg.Approval != config.ApprovalAsk || cfg.ApprovalDecider.Decider != "decisions:openrouter/typesafe/jev-1.14" || cfg.ApprovalDecider.Threshold != 0.75 {
 		t.Fatalf("approval config = %+v", cfg)
 	}
 
 	_, err = loadConfig(t, config.ProductDalgona, "[approval_decider]\ndecider = \"model:smol\"\n", "", config.Flags{})
-	requireConfigError(t, err, "config.toml:2: [approval_decider] decider must be decisions:<id> or llm:<role or id>")
-	for _, value := range []string{"llm:", "decisions:", "llm", ":smol"} {
+	requireConfigError(t, err, "config.toml:2: [approval_decider] decider must be decisions:<vendor>/<model> or llm:<role or id>")
+	for _, value := range []string{"llm:", "decisions:", "llm", ":smol", "decisions:unknown/jev", "decisions:typesafe"} {
 		_, err = loadConfig(t, config.ProductDalgona, "approval = \"ask\"\n\n[approval_decider]\ndecider = \""+value+"\"\n", "", config.Flags{})
-		requireConfigError(t, err, "config.toml:4: [approval_decider] decider must be decisions:<id> or llm:<role or id>")
+		requireConfigError(t, err, "config.toml:4: [approval_decider] decider must be decisions:<vendor>/<model> or llm:<role or id>")
 	}
 	_, err = loadConfig(t, config.ProductDalgona, "[approval_decider]\nthreshold = 0\n", "", config.Flags{})
 	requireConfigError(t, err, "config.toml:2: [approval_decider] threshold must be in (0, 1]")

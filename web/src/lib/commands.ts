@@ -76,7 +76,11 @@ export const slashCommands: readonly SlashCommand[] = [
 	},
 	{ name: "review", summary: "Review changes", panel: "review" },
 	{ name: "help", summary: "Show keys", panel: "keys" },
-	{ name: "preset", summary: "Switch a model preset", panel: "preset" },
+	{
+		name: "preset",
+		summary: "Choose a model preset or configure the Decider",
+		panel: "preset",
+	},
 	{
 		name: "usage",
 		summary: "Show spending and provider quotas",

@@ -48,24 +48,24 @@ func assertBuiltinPresetOrder(t *testing.T, presets []config.PresetSpec) {
 func assertOpenAIGooglePresets(t *testing.T, presets []config.PresetSpec) {
 	t.Helper()
 	balanced := presets[0]
-	requireConfigValue(t, balanced.Default, "openai/gpt-6.1-sol")
-	requireConfigValue(t, balanced.Slow, "openai/gpt-6-astra")
+	requireConfigValue(t, balanced.Default, "openai/gpt-6.2-sol")
+	requireConfigValue(t, balanced.Slow, "openai/gpt-6.3-astra")
 	requireConfigValue(t, balanced.Smol, "openai/gpt-6-luna")
 	if !slices.Equal(balanced.Roles["default"].Fallbacks, []string{"google/gemini-3.8-flash"}) {
 		t.Fatalf("Balanced default fallbacks = %v", balanced.Roles["default"].Fallbacks)
 	}
 	deep := presets[1]
-	requireConfigValue(t, deep.Default, "openai/gpt-6-astra")
+	requireConfigValue(t, deep.Default, "openai/gpt-6.3-astra")
 	requireConfigValue(t, deep.Roles["default"].Effort, "high")
 	requireConfigValue(t, deep.Roles["slow"].Effort, "max")
-	requireConfigValue(t, deep.Advisor, "openai/gpt-6-astra")
+	requireConfigValue(t, deep.Advisor, "openai/gpt-6.3-astra")
 	requireConfigValue(t, deep.Roles["advisor"].Effort, "medium")
 	light := presets[2]
 	requireConfigValue(t, light.Default, "openai/gpt-6-luna")
 	requireConfigValue(t, light.Roles["default"].Effort, "low")
-	requireConfigValue(t, light.Advisor, "openai/gpt-6-astra")
+	requireConfigValue(t, light.Advisor, "openai/gpt-6.3-astra")
 	requireConfigValue(t, light.Roles["advisor"].Effort, "medium")
-	requireConfigValue(t, balanced.Advisor, "openai/gpt-6-astra")
+	requireConfigValue(t, balanced.Advisor, "openai/gpt-6.3-astra")
 	if !slices.Equal(balanced.Roles["advisor"].Fallbacks, []string{"google/gemini-4-argon"}) {
 		t.Fatalf("Balanced advisor fallbacks = %v", balanced.Roles["advisor"].Fallbacks)
 	}
@@ -217,10 +217,10 @@ func TestPresetSpecResolveRole_FourRoles(t *testing.T) {
 		model  string
 		effort string
 	}{
-		{"default", "openai/gpt-6.1-sol", "medium"},
-		{"slow", "openai/gpt-6-astra", "high"},
+		{"default", "openai/gpt-6.2-sol", "medium"},
+		{"slow", "openai/gpt-6.3-astra", "high"},
 		{"smol", "openai/gpt-6-luna", "low"},
-		{"advisor", "openai/gpt-6-astra", "medium"},
+		{"advisor", "openai/gpt-6.3-astra", "medium"},
 	} {
 		got, ok := balanced.ResolveRole(tc.role)
 		if !ok || got.Model != tc.model || got.Effort != tc.effort {

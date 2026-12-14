@@ -419,9 +419,9 @@ func TestResolveCLIPresetModelRespectsHomeAndAuth(t *testing.T) {
 	}
 
 	assertCLIPresetModel(t, home, "team", "google/gemini-3.8-flash")
-	assertCLIPresetModel(t, home, "Balanced", "openai/gpt-6.1-sol")
+	assertCLIPresetModel(t, home, "Balanced", "openai/gpt-6.2-sol")
 	t.Setenv("OPENAI_API_KEY", "sk-env-openai")
-	assertCLIPresetModel(t, "", "Balanced", "openai/gpt-6.1-sol")
+	assertCLIPresetModel(t, "", "Balanced", "openai/gpt-6.2-sol")
 }
 
 func assertCLIPresetModel(t *testing.T, home, preset, want string) {

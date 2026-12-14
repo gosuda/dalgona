@@ -254,6 +254,7 @@ A hint row MUST write each hint as the key and then the action, and MUST join th
 It MUST name each key as the Keys table does, such as `Enter`, `Esc`, `Ctrl+O`, and `↑/↓`.
 The panel MUST wrap hints at ` · ` until all fit or another line would displace the last item or another hint row. A hint wider than the physical row MUST wrap at word boundaries when space permits. Only a word wider than the row MAY split at cell boundaries.
 A list panel MUST show at most its panel height minus two item rows.
+Page movement MUST count only visible item rows, excluding the preview and hints.
 The list MUST filter its items by the text of the input line.
 The list MUST rank items with the shared completion ranker.
 The ranker MUST order matches as exact, prefix, substring, subsequence, then trigram overlap of at least half the query trigrams.
@@ -323,6 +324,7 @@ A failed write MUST keep the model picker open and MUST show `Could not save` in
 
 The dalgona settings panel MUST list 17 settings in the order of [the interactive settings](config.md).
 The dal settings panel MUST omit Edit review, Memory, and LSP from display, navigation, and saves. It MUST keep the remaining 14 settings in order.
+The `sandbox.on_unavailable` row MUST read `Sandbox unavailable` followed by the action.
 While the Edit review row has focus, the detail area MUST show `Sends each edit's masked diff to the decider model.`.
 While the Icons row has focus, the detail area MUST show a glyph table. Its first row MUST name the columns `Unicode` and `Nerd`. The next rows MUST name Effort, Approval, Sandbox, Folder, Queue, and Context. Each of these rows MUST show the glyphs of its item in the two icon sets. The Context row MUST show the glyphs for 25 percent.
 The detail area MUST show no text on the Approval, Verbosity, Theme, and Notifications rows.
@@ -362,8 +364,11 @@ A provider MUST offer the methods advertised in its descriptor's `flows` (`API k
 A provider with no advertised flow MUST show its `unavailableReason` (or the shell command to run) and MUST offer no sign-in method.
 The provider rows MUST show the provider, the sign-in state, and the advertised flows in three columns.
 A signed-in provider with no advertised flow MUST show its guidance in the panel body under `Sign out`, not in the hint row.
-A provider that is signed in MUST offer a `Sign out` method after its sign-in methods. Enter on `Sign out` MUST send `dalgona/auth/logout` with the provider target and a UUIDv7 `operationId`. On success, the notice MUST read `Signed out of <provider>. Run /login to sign in again`, and the panel MUST return to the provider list with that provider as `Not signed in`. A failed sign-out MUST keep the methods open with `Sign out failed: <cause>` in the panel. After the panel closed, it MUST show `Sign out failed: <cause>; run /login to retry`.
+A provider that is signed in MUST offer a `Sign out` method after its sign-in methods. Enter on `Sign out` MUST send `dalgona/auth/logout` with the provider target and a UUIDv7 `operationId`. On success, the notice MUST read `Signed out of <provider>. Run /login to sign in again`, and the panel MUST return to the provider list with that provider as `Not signed in`. A failed sign-out MUST keep the methods open with `Sign out failed: <cause>` in the panel. After the panel closed, it MUST show `Sign out failed: <cause>. Run /login to retry.`.
 The API key field MUST show one `*` for each rune. The key MUST NOT appear in a row, notice, history, or review.
+The API key panel MUST show the provider display name on its own row before wrapped instructions. It MUST use the provider id when the display name or key hint is absent.
+When a provider descriptor carries a non-empty `keyHint`, the API key panel MUST show it as one dim line under the key instructions.
+The hint MUST NOT change the dock height, and an empty `keyHint` MUST leave the panel unchanged.
 Enter on the API key field MUST start an `apiKey` transaction via `dalgona/auth/start` and submit the key via `dalgona/auth/submit` with UUIDv7 `operationId` values. The panel MUST close when the provider accepts the key.
 A refused key MUST keep the field open with the error in the panel. Esc on the field MUST clear it, cancel any open transaction via `dalgona/auth/cancel`, and return to the methods.
 An approval request MUST NOT clear the API key field. A question with option rows MUST NOT clear it. A free-text question MUST take the input line from the API key field. Closing that question MUST leave the field empty.
@@ -1162,6 +1167,27 @@ The sandbox choice is an ask card with the options Accept and Dangerously accept
 - `/login` MUST group rows under `Signed in`, `Providers`, and `Runners`.
 - `/model` MUST select a single model and reasoning effort without duplicating Presets.
 - `/preset` MUST support `global` and `thread` scopes, with `Reset` restoring `Inherited` global values.
+- Preset and decider lists MUST wrap the highlighted row’s clipped detail in the preview below the items. A candidate row MUST drop `decisions:` before cutting an overlong detail.
+- `/preset` MUST end with a fixed `Decider` row, so the row count never changes.
+- The row MUST read `dalgona/decider/list` when the panel opens and MUST show `Loading` until the list arrives.
+- The `Decider` row MUST read `<selection> · <state>`.
+- `<selection>` MUST be `Automatic · <label>` when nothing is saved, and `<label>` when a decider is saved.
+- `<state>` MUST be `Not checked`, `Checking`, `Ready`, `Unavailable`, or `Sign in with /login <provider>`.
+- `Ready` MUST follow a successful check of that exact value in this panel visit.
+- On `Unavailable`, the hint line MUST show the error message of the check.
+- While a set runs, the row MUST read `Saving`.
+- While a set runs, the `Decider` row MUST ignore Enter and Delete.
+- The save guard MUST persist across picker visits until the matching response arrives or the connection ends.
+- When the connection ends, the client MUST release the decider save guard without replaying the write.
+- Every label and state of the row MUST come from the RPC results.
+- Enter on the `Decider` row MUST open `Choose a decider` with `Automatic` and one row per candidate.
+- Choosing a different candidate MUST call `dalgona/decider/set` and then `dalgona/decider/check` for the chosen value.
+- Choosing the current value MUST only call `dalgona/decider/check` again.
+- Choosing a candidate that is not authenticated MUST open `/login <provider>` and MUST NOT save it.
+- A failed `dalgona/decider/set` MUST keep the previous value and show its message on the hint line.
+- A check MUST NOT block the panel, and a check result for an older choice MUST NOT replace the newer one.
+- Delete on the `Decider` row MUST restore automatic. Esc in `Choose a decider` MUST return to `/preset`.
+- Returning from `Choose a decider` to `/preset` MUST focus the `Decider` row even after filtering.
 - `/usage` MUST render the four-kind quota model (`windows`, `balance`, `localOnly`, `unavailable`) with zero raw token counts.
 - `/run <target> [prompt]` and `dal run` MUST start built-in recipes (`boost`, `teamwork`, `swarm`) or workspace `.star` files.
 - The agent loop MUST enforce a deterministic 64-call `loop_guard` ring (`loopRingCap = 64`).

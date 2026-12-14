@@ -72,12 +72,12 @@ Writable roots include the thread working directory, trusted host `os.TempDir()`
 - The adapter MUST allow only when every asked score is at or above the threshold.
 - A decline MUST use the reason `declined by decider <model>: reversible=<x> serves_task=<y> (threshold <t>)`. The `serves_task` part MUST be absent when the question was not asked. Numbers MUST use the shortest decimal form.
 - An allowed verdict MUST use the same reason form, with `allowed` in place of `declined`.
-- A judged request makes at most two attempts of 8 s each. The caller's cancellation bounds both attempts. The smol attempt gets its own full 8 s budget.
+- The primary request MUST have an 8-second deadline. All smol candidates MUST share a separate 8-second deadline. The caller's context MUST bound both deadlines.
 - A fallback answer MUST use the reason form `<verb> by decider <answering model> (fallback from <primary model and failure>): <scores> (threshold <t>)`.
 - An error, a failed fallback, or a missing or out-of-range answer MUST decline with `declined by decider <primary model>: <error>`. No error permits an action.
 - An escalated `exec` call (`escalate=true`) MUST be decided with `sandboxed=false` and its justification. When allowed, it runs without the harness sandbox.
 
-`NewFactoryDecider` MUST resolve its decide client for the thread being judged on each action, then score through the same `Decide` path.
+`liveDecider.Decide` MUST resolve the client and model for the action's thread on each action. It MUST delegate scoring to `agent.NewDecider`'s `Decide` method.
 A `ClientFactory` MUST return the decide client and model for the thread it receives.
 
 ## Thread grants

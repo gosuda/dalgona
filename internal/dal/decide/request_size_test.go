@@ -20,7 +20,7 @@ func TestRequestSizeCountsPostedBody(t *testing.T) {
 	t.Cleanup(server.Close)
 	client := NewDecisions(DecisionsConfig{
 		BaseURL: server.URL,
-		Model:   "m",
+		Model:   "openrouter/m",
 		Token:   func(context.Context) (string, error) { return "t", nil },
 	})
 	state := jsontext.Value(`{"task":"t"}`)

@@ -84,7 +84,11 @@ func (m *model) listPanelView() panelView {
 	if len(list.items) == 0 && list.empty != "" {
 		body, cursor = []string{list.empty}, -1
 	}
-	return panelView{kind: list.kind, layout: panelList, title: list.title, body: body, preview: m.resumePreview(), actions: []string{list.hint()}, cursor: cursor, scroll: list.scroll}
+	preview := m.resumePreview()
+	if (list.kind == presetKind || list.kind == deciderKind) && cursor >= 0 && cursor < len(items) && m.screen.cells(body[cursor]) > panelBodyWidth(&m.screen) {
+		preview = m.screen.wrap(items[cursor].detail, panelBodyWidth(&m.screen))
+	}
+	return panelView{kind: list.kind, layout: panelList, title: list.title, body: body, preview: preview, actions: []string{list.hint()}, cursor: cursor, scroll: list.scroll}
 }
 
 func (p *listPanel) hint() string {
@@ -107,7 +111,7 @@ func (p *listPanel) hint() string {
 }
 
 func (m *model) listLine(item listItem, selected bool, titleCells int) string {
-	if m.list != nil && m.list.kind == "resume" {
+	if m.list.kind == "resume" {
 		return m.resumeLine(item, selected, titleCells)
 	}
 	rowTheme := m.screen.dockTheme()
@@ -121,6 +125,9 @@ func (m *model) listLine(item listItem, selected bool, titleCells int) string {
 	}
 	if item.active {
 		line += rowTheme.paint(roleDim, activeSuffix)
+	}
+	if m.list.kind == deciderKind && m.screen.cells(item.detail)+titleCells+2 > panelBodyWidth(&m.screen) {
+		item.detail = strings.TrimPrefix(item.detail, "decisions:")
 	}
 	if item.detail != "" {
 		line = m.screen.pad(m.screen.fit(line, titleCells), titleCells) + "  " + rowTheme.paint(roleDim, item.detail)
@@ -331,6 +338,10 @@ func (m *model) escapeList() {
 		m.list.cursor = 0
 		return
 	}
+	if m.list.kind == deciderKind {
+		m.returnToPresets()
+		return
+	}
 	m.closeList()
 }
 
@@ -364,6 +375,8 @@ func (m *model) activateChoice() tea.Cmd {
 		return m.saveModel(item)
 	case presetKind:
 		return m.savePreset(item)
+	case deciderKind:
+		return m.chooseDecider(item)
 	case "advisor":
 		return m.toggleAdvisor(item)
 	case "review":

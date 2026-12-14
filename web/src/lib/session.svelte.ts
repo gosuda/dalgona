@@ -10,6 +10,7 @@ import {
 	panelsRefusedWhileRunning,
 	slashCommands,
 } from "./commands";
+import type { DeciderCheck, DeciderList } from "./decider";
 import { threadTitle } from "./labels";
 import {
 	type AttentionKind,
@@ -151,6 +152,9 @@ import {
 	parseBugBundleResponse,
 	parseCapabilitiesReadResponse,
 	parseConfigReadResponse,
+	parseDeciderCheckResponse,
+	parseDeciderListResponse,
+	parseDeciderSetResponse,
 	parseEffectiveSandboxMode,
 	parseFlowQueryResponse,
 	parseHandoffResponse,
@@ -274,6 +278,7 @@ export class Session {
 	panel: PanelKind | null = $state(null);
 	openedPanels: Partial<Record<PanelKind, true>> = $state({});
 	loginProviders: readonly LoginProvider[] = $state.raw([]);
+	loginFocus: string | null = $state(null);
 	login: LoginFlow | null = $state.raw(null);
 	panelTurnId: string | null = $state(null);
 	flowTarget: { readonly symbol?: string; readonly path?: string } | null =
@@ -880,6 +885,29 @@ export class Session {
 		await this.loadConfig(generation).catch(() => undefined);
 		await this.loadModels(generation).catch(() => undefined);
 		if (scope === "global") await this.loadSettings(generation);
+	}
+
+	listDeciders(): Promise<DeciderList> {
+		return this.conn
+			.requireClient()
+			.call("dalgona/decider/list", {}, parseDeciderListResponse);
+	}
+
+	setDecider(spec: string): Promise<DeciderList> {
+		return this.conn
+			.requireClient()
+			.call("dalgona/decider/set", { spec }, parseDeciderSetResponse);
+	}
+
+	checkDecider(spec: string): Promise<DeciderCheck> {
+		return this.conn
+			.requireClient()
+			.call("dalgona/decider/check", { spec }, parseDeciderCheckResponse);
+	}
+
+	openLoginFor(provider: string): void {
+		this.openPanel("login");
+		if (this.panel === "login") this.loginFocus = provider;
 	}
 
 	async readUsage(refresh: boolean = false): Promise<UsageReadResult> {
@@ -1872,11 +1900,7 @@ export class Session {
 		this.notices = this.notices.filter((notice) => notice.tone !== "error");
 	}
 
-	private reportFailure(
-		action: string,
-		error: unknown,
-		retry: () => void,
-	): number {
+	reportFailure(action: string, error: unknown, retry: () => void): number {
 		const recovery: NoticeAction =
 			this.connection === "connected"
 				? { label: "Try again", run: retry }

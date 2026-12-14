@@ -66,7 +66,7 @@ func (s *judgeServer) client(_ context.Context, modelName, _ string) (decide.Cli
 		modelName = productDefaultDecisionsModel
 	}
 	return decide.NewDecisions(decide.DecisionsConfig{
-		BaseURL: s.server.URL, Model: modelName, HTTPClient: s.server.Client(),
+		BaseURL: s.server.URL, Model: "openrouter/" + modelName, HTTPClient: s.server.Client(),
 		Token: func(context.Context) (string, error) { return "token", nil },
 	}), nil
 }
@@ -443,7 +443,7 @@ func TestJudgeEnvelopeKeepsReservedQuestionNames(t *testing.T) {
 	h := newHarness(t, func(h *harness) {
 		h.scripts.Judge = func(_ context.Context, _, _ string) (decide.Client, error) {
 			return decide.NewDecisions(decide.DecisionsConfig{
-				BaseURL: server.URL, Model: productDefaultDecisionsModel,
+				BaseURL: server.URL, Model: "openrouter/" + productDefaultDecisionsModel,
 				Token: func(context.Context) (string, error) { return "token", nil },
 			}), nil
 		}

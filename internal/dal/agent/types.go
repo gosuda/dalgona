@@ -10,6 +10,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/failure"
 	"github.com/gosuda/dalgona/internal/dal/journal"
 	"github.com/gosuda/dalgona/internal/dal/runner"
@@ -95,6 +96,7 @@ type HostConfig struct {
 	Journal             *journal.Store
 	Config              config.Config
 	EditJudge           ClientFactory
+	EffortJudge         ClientFactory
 	EditFeedback        []string
 	Auth                *auth.Store
 	Quotas              *auth.QuotaFetcher
@@ -104,6 +106,7 @@ type HostConfig struct {
 	ToolsGeneration     func() uint64
 	Runner              RunnerFactory
 	Decider             Decider
+	PrimaryDecision     func(context.Context, decide.Spec) (decide.Client, error)
 	Extension           ExtensionFactory
 	OnChildStarted      func(child *Thread, req TaskRequest)
 	Product             config.Product

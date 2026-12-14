@@ -12,6 +12,10 @@ import type {
 	RequestId,
 	RpcHandlers,
 } from "#lib/types.ts";
+import {
+	InvalidPayload,
+	parseLoginProvidersResponse,
+} from "#lib/validation.ts";
 
 afterEach(cleanup);
 
@@ -127,6 +131,7 @@ function providers(
 		signedIn: boolean;
 		displayName?: string;
 		unavailableReason?: string;
+		keyHint?: string;
 	}[],
 ): Answer {
 	return () => ({
@@ -143,6 +148,7 @@ function providers(
 			...(item.unavailableReason === undefined
 				? {}
 				: { unavailableReason: item.unavailableReason }),
+			...(item.keyHint === undefined ? {} : { keyHint: item.keyHint }),
 		})),
 	});
 }
@@ -1241,6 +1247,79 @@ describe("login panel", () => {
 		expect(runnersGroup?.textContent).toContain("Sentry");
 		expect(runnersGroup?.textContent).not.toContain("OpenAI");
 		expect(runnersGroup?.textContent).not.toContain("Cloudflare");
+	});
+
+	test("a login opened for a provider preselects it once and a later plain login starts with no pick", async () => {
+		const { session } = await connected({
+			"dalgona/auth/providers": providers([
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
+				{ id: "nace", flows: ["apiKey"], signedIn: false },
+			]),
+		});
+		session.openLoginFor("nace");
+		const { rerender } = render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		expect(await screen.findByLabelText("API key for nace")).toBeTruthy();
+		expect(session.loginFocus).toBeNull();
+		await fireEvent.click(screen.getByLabelText(/openai/));
+		expect(await screen.findByLabelText("API key for openai")).toBeTruthy();
+		session.closePanel();
+		await rerender({ open: false });
+		session.openPanel("login");
+		await rerender({ open: true });
+		await screen.findByText(
+			"Select a provider or runner to manage credentials.",
+		);
+		expect(screen.queryByLabelText(/API key for/)).toBeNull();
+	});
+
+	test("a provider key hint is described beside the key field and a provider without one renders as before", async () => {
+		const hint = "Account ID, a colon, then the API token";
+		const { session } = await connected({
+			"dalgona/auth/providers": providers([
+				{
+					id: "cloudflare-workers-ai",
+					displayName: "Workers AI",
+					flows: ["apiKey"],
+					signedIn: false,
+					keyHint: hint,
+				},
+				{ id: "openai", flows: ["apiKey"], signedIn: false },
+			]),
+		});
+		session.openPanel("login");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		await fireEvent.click(
+			await screen.findByLabelText(/cloudflare-workers-ai/),
+		);
+		const hinted = screen.getByLabelText("API key for Workers AI");
+		const hintNode = screen.getByText(hint);
+		expect(hinted.getAttribute("aria-describedby")?.split(" ")).toContain(
+			hintNode.id,
+		);
+		await fireEvent.click(screen.getByLabelText(/^openai/));
+		const plain = screen.getByLabelText("API key for openai");
+		expect(plain.getAttribute("aria-describedby")).toMatch(/^[^ ]+-error$/);
+		expect(screen.queryByText(hint)).toBeNull();
+	});
+
+	test("a key hint that is not a string is refused at the boundary", () => {
+		expect(() =>
+			parseLoginProvidersResponse({
+				targets: [
+					{
+						target: { kind: "provider", id: "openai" },
+						displayName: "OpenAI",
+						signedIn: false,
+						flows: ["apiKey"],
+						keyHint: 7,
+					},
+				],
+			}),
+		).toThrow(InvalidPayload);
 	});
 });
 

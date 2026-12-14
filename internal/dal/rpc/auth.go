@@ -79,6 +79,7 @@ type (
 		DisplayName       string            `json:"displayName"`
 		SignedIn          bool              `json:"signedIn"`
 		AccountLabel      string            `json:"accountLabel,omitzero"`
+		KeyHint           string            `json:"keyHint,omitzero"`
 		Flows             []string          `json:"flows"`
 		UnavailableReason string            `json:"unavailableReason,omitzero"`
 		Group             string            `json:"group,omitzero"`

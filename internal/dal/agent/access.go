@@ -12,6 +12,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/keywords"
 )
 
@@ -55,6 +56,13 @@ func (h *Host) WriteCheckedSettings(expectedVersion string, checkModel func(stri
 }
 
 func (h *Host) Auth() *auth.Store { return h.cfg.Auth }
+
+func (h *Host) PrimaryDecisionClient(ctx context.Context, spec decide.Spec) (decide.Client, error) {
+	if h.cfg.PrimaryDecision == nil {
+		return nil, errors.New("agent: decision model is not configured")
+	}
+	return h.cfg.PrimaryDecision(ctx, spec)
+}
 
 func (h *Host) Quotas() *auth.QuotaFetcher { return h.cfg.Quotas }
 

@@ -53,6 +53,12 @@ func TestPopupSteady(t *testing.T) {
 	assertSteadyDock(t, m, keys)
 }
 
+func TestPresetPaletteNamesDecider(t *testing.T) {
+	t.Parallel()
+	m := typeKeys(t, paletteModel(t), "/preset")
+	assertContains(t, dockText(m), "Choose a preset or decider, or set a preset by name")
+}
+
 func TestPaletteHighlightMovesWithArrows(t *testing.T) {
 	t.Parallel()
 	m := typeKeys(t, paletteModel(t), "/")

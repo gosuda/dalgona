@@ -23,6 +23,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
+	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
@@ -409,6 +410,9 @@ func (a *AuthService) providerEntry(host *agent.Host, id string) (AuthTargetEntr
 	meta := authProviderMetaOf(id)
 	entry := NewAuthTargetEntry(rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: id}, "provider/"+id, meta.displayName)
 	entry.Descriptor.Order = meta.order
+	if vendor, ok := decide.LookupVendor(id); ok {
+		entry.Descriptor.KeyHint = vendor.KeyHint
+	}
 	entry.Descriptor.Aliases = slices.Clone(meta.aliases)
 	entry.Descriptor.Group = providerGroup(id, false)
 	store := host.Auth()
@@ -455,7 +459,13 @@ func (a *AuthService) oauthDefinition(id string) (oauth.Provider, bool) {
 
 func saveProviderKey(host *agent.Host, store *auth.Store, id string) func(context.Context, string) error {
 	return func(ctx context.Context, key string) error {
-		if slices.Contains(auth.APIKeyProviders(), id) && host.VerifyAPIKey(ctx, id, key) != nil {
+		if id == auth.WorkersAI {
+			if _, _, err := auth.ParseWorkersAIKey(key); err != nil {
+				return auth.ErrInvalidWorkersAIKey
+			}
+		}
+		vendor, _ := decide.LookupVendor(id)
+		if !vendor.DecisionsOnly && slices.Contains(auth.APIKeyProviders(), id) && host.VerifyAPIKey(ctx, id, key) != nil {
 			return errors.New(id + " did not accept the API key; it was not saved")
 		}
 		return store.AddSlot(id, auth.Credential{Type: "api_key", Key: key})
@@ -1054,6 +1064,9 @@ func authProviderMetaOf(id string) authProviderMeta {
 	if meta, ok := authProviderCatalog[id]; ok {
 		return meta
 	}
+	if vendor, ok := decide.LookupVendor(id); ok {
+		return authProviderMeta{displayName: vendor.Label, order: 20}
+	}
 	return authProviderMeta{displayName: id, order: 999}
 }
 
@@ -1109,6 +1122,10 @@ func providerAccount(store *auth.Store, id string) (bool, string, []rpc.AuthSlot
 		}
 		label := cmp.Or(entry.Credential.Email, entry.Credential.AccountID, entry.Credential.Account, entry.Credential.OrgName, entry.Credential.OrgID)
 		return len(slots) > 0, label, slots
+	}
+	if _, native := decide.LookupVendor(id); native {
+		_, signedIn := store.EnvCredential(id, "")
+		return signedIn, "", nil
 	}
 	return false, "", nil
 }

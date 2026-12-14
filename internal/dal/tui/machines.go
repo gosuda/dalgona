@@ -365,6 +365,7 @@ func (m *model) expireMachineLink() {
 	m.closeList()
 	m.screen.ticking = false
 	m.confirm, m.login, m.saving = nil, nil, nil
+	m.pendingDecider = nil
 	m.input.popup = nil
 	m.clearHint()
 }

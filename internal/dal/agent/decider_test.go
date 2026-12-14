@@ -25,51 +25,19 @@ func (s *stubAskClient) Ask(_ context.Context, _ jsontext.Value, questions map[s
 	return decide.Result{Answers: out, Model: "stub-model"}, nil
 }
 
-func TestFactoryDeciderPropagatesResolutionError(t *testing.T) {
-	boom := errors.New("no such role")
-	d := NewFactoryDecider(func(context.Context, string) (decide.Client, string, error) {
-		return nil, "", boom
-	}, 0.9, config.ProductDalgona)
-	if _, err := d.Decide(t.Context(), Action{Thread: "thread-x"}); !errors.Is(err, boom) {
-		t.Fatalf("Decide error = %v, want %v", err, boom)
-	}
-}
-
-func TestFactoryDeciderScoresThroughClientDecider(t *testing.T) {
-	stub := &stubAskClient{noul: 0.95}
-	var gotThread string
-	d := NewFactoryDecider(func(_ context.Context, threadID string) (decide.Client, string, error) {
-		gotThread = threadID
-		return stub, "stub-model", nil
-	}, 0.9, config.ProductDalgona)
-	got, err := d.Decide(t.Context(), Action{Thread: "thread-x"})
-	if err != nil {
-		t.Fatalf("Decide error = %v", err)
-	}
-	if gotThread != "thread-x" {
-		t.Fatalf("factory thread = %q, want thread-x", gotThread)
-	}
-	if stub.calls != 1 {
-		t.Fatalf("client Ask calls = %d, want 1", stub.calls)
-	}
-	if !got.Allow || got.By != "decider:stub-model" {
-		t.Fatalf("decision = %+v, want an allow by decider:stub-model", got)
-	}
-	for _, tc := range []struct {
-		score float64
-		allow bool
-	}{
-		{0.9, true},
-		{0.8999, false},
-	} {
-		stub.noul = tc.score
-		got, err := d.Decide(t.Context(), Action{Thread: "thread-x"})
-		if err != nil {
-			t.Fatalf("Decide at score %v: %v", tc.score, err)
+func TestDeciderProbeIndependentOfApprovalScorer(t *testing.T) {
+	want := decide.Spec{Adapter: decide.AdapterLLM, Model: "local/probe"}
+	boom := errors.New("probe unavailable")
+	h := &Host{}
+	h.cfg.Decider = NewDecider(&stubAskClient{}, "approval", 0.9, config.ProductDalgona)
+	h.cfg.PrimaryDecision = func(_ context.Context, spec decide.Spec) (decide.Client, error) {
+		if spec != want {
+			t.Fatalf("probe spec = %v, want %v", spec, want)
 		}
-		if got.Allow != tc.allow {
-			t.Fatalf("score %v: Allow = %v, want %v", tc.score, got.Allow, tc.allow)
-		}
+		return nil, boom
+	}
+	if _, err := h.PrimaryDecisionClient(t.Context(), want); !errors.Is(err, boom) {
+		t.Fatalf("probe error = %v, want %v", err, boom)
 	}
 }
 

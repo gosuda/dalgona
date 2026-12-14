@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/gosuda/dalgona/internal/dal/decide"
 )
 
 type SettingSpec struct {
@@ -108,6 +110,8 @@ func validateStatusHide(ids []string) error {
 type settingSetter func(c *Config, value any) error
 
 var settingSetters = map[string]settingSetter{
+	"approval_decider.decider": deciderSetting,
+
 	"model":                  textSetting("model", nil, func(c *Config, v string) { c.Model = v }),
 	"preset":                 textSetting("preset", nil, func(c *Config, v string) { c.Preset = v }),
 	"usage_reserve_pct":      reservePctSetting,
@@ -166,6 +170,20 @@ var reservePctSetting settingSetter = func(c *Config, value any) error {
 		return errors.New("usage_reserve_pct must be between 0 and 100")
 	}
 	c.UsageReservePct = pct
+	return nil
+}
+
+func deciderSetting(c *Config, value any) error {
+	text, ok := value.(string)
+	if !ok {
+		return errors.New("approval_decider.decider must be a string")
+	}
+	if text != "" {
+		if _, err := decide.Parse(text); err != nil {
+			return err
+		}
+	}
+	c.ApprovalDecider.Decider = text
 	return nil
 }
 
@@ -264,12 +282,15 @@ var settingGetters = map[string]func(Config) any{
 	"memory.enabled":         func(c Config) any { return c.Memory.Enabled },
 	"lsp.enabled":            func(c Config) any { return c.LSP.Enabled },
 	"notifications":          func(c Config) any { return c.Notifications },
-	"roles.slow":             func(c Config) any { return c.Roles.Slow },
-	"roles.smol":             func(c Config) any { return c.Roles.Smol },
-	"roles.advisor":          func(c Config) any { return c.Roles.Advisor },
-	"roles.slow_effort":      func(c Config) any { return c.Roles.SlowEffort },
-	"roles.smol_effort":      func(c Config) any { return c.Roles.SmolEffort },
-	"roles.advisor_effort":   func(c Config) any { return c.Roles.AdvisorEffort },
+
+	"approval_decider.decider": func(c Config) any { return c.ApprovalDecider.Decider },
+
+	"roles.slow":           func(c Config) any { return c.Roles.Slow },
+	"roles.smol":           func(c Config) any { return c.Roles.Smol },
+	"roles.advisor":        func(c Config) any { return c.Roles.Advisor },
+	"roles.slow_effort":    func(c Config) any { return c.Roles.SlowEffort },
+	"roles.smol_effort":    func(c Config) any { return c.Roles.SmolEffort },
+	"roles.advisor_effort": func(c Config) any { return c.Roles.AdvisorEffort },
 }
 
 func (c Config) Setting(key string) any {

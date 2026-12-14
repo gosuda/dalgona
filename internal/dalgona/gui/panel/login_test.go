@@ -13,6 +13,8 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/access/accesstest"
+	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/shell"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
 )
@@ -36,6 +38,58 @@ func loginOn(t *testing.T, ep state.EndpointView) *harness {
 	h.answer(h.call("dalgona/auth/providers"), providers())
 	h.take()
 	return h
+}
+
+func TestDeciderLoginKeyHintIsAccessibleBeforeEntryAndClearsOnProviderSwitch(t *testing.T) {
+	const hint = "Account ID, a colon, then the API token"
+	h := newHarness(t)
+	h.ax = accesstest.New()
+	list := providers()
+	list.Targets = append(list.Targets, rpc.AuthDescriptor{
+		Target:      rpc.AuthTarget{Kind: rpc.AuthKindProvider, ID: "cloudflare-workers-ai"},
+		DisplayName: "Workers AI",
+		Flows:       []string{rpc.AuthFlowAPIKey},
+		KeyHint:     hint,
+	})
+	h.open(shell.Route{Panel: "login", Context: "cloudflare-workers-ai"})
+	h.answer(h.call(rpc.MethodAuthProviders), list)
+	h.want(hint)
+	if got := h.ax.Find(t, "API key", platform.RoleSecureField); got.Description != hint {
+		t.Fatalf("the secure field did not explain the credential format: %q", got.Description)
+	}
+	h.choose("OpenAI Not signed in")
+	h.reject(hint)
+	if got := h.ax.Find(t, "API key", platform.RoleSecureField); got.Description != "" {
+		t.Fatalf("provider without a hint retained %q", got.Description)
+	}
+}
+
+func TestDeciderLoginPreselectsOnlyTheRequestedProviderAndAllowsSwitching(t *testing.T) {
+	h := newHarness(t)
+	h.open(shell.Route{Panel: "login", Context: "openai"})
+	h.answer(h.call(rpc.MethodAuthProviders), providers())
+	if got := h.selected(); got != "OpenAI Not signed in" {
+		t.Fatalf("login opened on %q instead of OpenAI", got)
+	}
+	h.choose("ChatGPT Signed in")
+	if got := h.selected(); got != "ChatGPT Signed in" {
+		t.Fatalf("provider switch left %q selected", got)
+	}
+	h.open(shell.Route{Panel: "login"})
+	h.answer(h.call(rpc.MethodAuthProviders), providers())
+	if got := h.selected(); got != "" {
+		t.Fatalf("plain login retained %q", got)
+	}
+}
+
+func TestDeciderLoginUnknownProviderDoesNotHideOrSelectOtherTargets(t *testing.T) {
+	h := newHarness(t)
+	h.open(shell.Route{Panel: "login", Context: "missing"})
+	h.answer(h.call(rpc.MethodAuthProviders), providers())
+	h.want("OpenAI Not signed in", "ChatGPT Signed in")
+	if got := h.selected(); got != "" {
+		t.Fatalf("unknown provider selected %q", got)
+	}
 }
 
 func TestAPIKeyFlowStartsWithoutCallbackAndSubmitsTheExactKey(t *testing.T) {

@@ -415,7 +415,7 @@ func reportTallies(t *testing.T, totals *evalTotals) {
 func heldOutCredentials() (string, string, bool) {
 	model, ok := strings.CutPrefix(os.Getenv("DALGONA_EDIT_REVIEW_EVAL"), "decisions:")
 	key := os.Getenv("OPENROUTER_API_KEY")
-	return model, key, ok && model != "" && key != ""
+	return model, key, ok && strings.HasPrefix(model, "openrouter/") && len(model) > len("openrouter/") && key != ""
 }
 
 func checkErrorRate(t *testing.T, totals *evalTotals) {
@@ -468,7 +468,7 @@ func worstRow(a, b ratchetQuestion) ratchetQuestion {
 func TestEditReviewHeldOutPrecision(t *testing.T) {
 	model, key, ok := heldOutCredentials()
 	if !ok {
-		t.Skip("set DALGONA_EDIT_REVIEW_EVAL=decisions:<id> and OPENROUTER_API_KEY to measure held-out precision")
+		t.Skip("set DALGONA_EDIT_REVIEW_EVAL=decisions:openrouter/<model> and OPENROUTER_API_KEY to measure held-out precision")
 	}
 	ratchet := readRatchet(t)
 	store, err := auth.NewWithPatterns(t.TempDir(), nil)

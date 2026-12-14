@@ -1,14 +1,30 @@
 <script lang="ts">
+import { untrack } from "svelte";
 import Panel from "#lib/components/panels/Panel.svelte";
-import { errorMessage } from "#lib/session/connection.svelte.ts";
+import {
+	type DeciderCheck,
+	type DeciderCheckState,
+	type DeciderList,
+	type DeciderRow,
+	deciderRows,
+	failedCheck,
+} from "#lib/decider.ts";
+import { RpcError } from "#lib/protocol.ts";
+import { errorSentence } from "#lib/session/connection.svelte.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import type {
+	NoticeAction,
 	PresetItem,
 	PresetListResult,
 	PresetRole,
 	PresetScope,
 	RoleOverrideState,
 } from "#lib/types.ts";
+
+interface PanelProblem {
+	readonly text: string;
+	readonly action?: NoticeAction;
+}
 
 interface Props {
 	readonly session: Session;
@@ -35,7 +51,7 @@ let selected = $state("");
 let loading = $state(false);
 let saving = $state(false);
 let roleBusy = $state<PresetRole | null>(null);
-let error = $state("");
+let problem = $state.raw<PanelProblem>();
 let roleModels = $state<Record<PresetRole, string>>({
 	default: "",
 	slow: "",
@@ -49,6 +65,14 @@ let roleEfforts = $state<Record<PresetRole, string>>({
 	advisor: "",
 });
 let loadSeq = 0;
+
+let decider = $state<DeciderList | null>(null);
+let deciderCheck = $state<DeciderCheckState | null>(null);
+let deciderSaving = $state<string | null>(null);
+let deciderLoadError = $state.raw<PanelProblem>();
+let checkError = $state.raw<PanelProblem>();
+let deciderLoadSeq = 0;
+let deciderCheckSeq = 0;
 
 const presets = $derived<readonly PresetItem[]>(result?.presets ?? []);
 const activeName = $derived(result?.active ?? "");
@@ -66,6 +90,30 @@ const canResetPreset = $derived(
 		(result.presetInherited === false ||
 			(result.threadPreset !== undefined && result.threadPreset !== "")),
 );
+const deciderView = $derived.by(() => {
+	if (decider === null) return [];
+	const { selected, candidates } = decider;
+	if (selected === "" || candidates.some((entry) => entry.spec === selected)) {
+		return deciderRows(decider, deciderCheck, deciderSaving);
+	}
+	const saved = {
+		spec: selected,
+		label: selected,
+		provider: selected.slice(selected.indexOf(":") + 1).split("/")[0] ?? "",
+		authenticated: true,
+	};
+	return deciderRows(
+		{ ...decider, candidates: [...candidates, saved] },
+		deciderCheck,
+		deciderSaving,
+	);
+});
+const deciderAnnouncement = $derived.by(() => {
+	if (deciderCheck === null || deciderCheck.phase !== "done") return "";
+	const spec = deciderCheck.spec;
+	const row = deciderView.find((entry) => entry.spec === spec);
+	return row === undefined ? "" : `${row.name} · ${row.status}`;
+});
 
 function syncDrafts(next: PresetListResult): void {
 	const base =
@@ -113,13 +161,28 @@ function effectiveRoleState(role: PresetRole): RoleOverrideState {
 	};
 }
 
+function panelFailure(
+	action: string,
+	failure: unknown,
+	retry: () => void,
+): PanelProblem {
+	const detail = failure instanceof RpcError ? failure.detail : failure;
+	return {
+		text: `Unable to ${action}: ${errorSentence(detail)}`,
+		action:
+			session.connection === "connected"
+				? { label: "Try again", run: retry }
+				: { label: "Reconnect", run: () => void session.connect() },
+	};
+}
+
 async function refreshPresets(
 	preserveScope: boolean,
 	targetScope?: PresetScope,
 ): Promise<void> {
 	const seq = ++loadSeq;
 	loading = true;
-	error = "";
+	problem = undefined;
 	const requestedScope = targetScope ?? (preserveScope ? scope : undefined);
 	try {
 		const loaded = await session.listPresets(requestedScope);
@@ -145,7 +208,11 @@ async function refreshPresets(
 	} catch (failure: unknown) {
 		if (seq !== loadSeq) return;
 		result = null;
-		error = errorMessage(failure);
+		problem = panelFailure(
+			"load presets",
+			failure,
+			() => void refreshPresets(preserveScope, requestedScope),
+		);
 	} finally {
 		if (seq === loadSeq) loading = false;
 	}
@@ -166,18 +233,119 @@ $effect(() => {
 	};
 });
 
-async function applyPreset(): Promise<void> {
-	if (saving || selected === "") return;
-	const opened = session.openedPanel;
-	const preset = selected;
-	saving = true;
-	error = "";
+async function loadDecider(): Promise<void> {
+	const seq = ++deciderLoadSeq;
+	decider = null;
+	deciderLoadError = undefined;
 	try {
-		await session.setPreset(preset, scope);
+		const loaded = await session.listDeciders();
+		if (seq !== deciderLoadSeq) return;
+		decider = loaded;
+	} catch (failure: unknown) {
+		if (seq !== deciderLoadSeq) return;
+		deciderLoadError = panelFailure(
+			"load deciders",
+			failure,
+			() => void loadDecider(),
+		);
+	}
+}
+
+$effect(() => {
+	if (!open) return;
+	deciderCheck = null;
+	checkError = undefined;
+	void untrack(loadDecider);
+	return () => {
+		deciderLoadSeq += 1;
+		deciderCheckSeq += 1;
+		deciderSaving = null;
+	};
+});
+
+async function saveDecider(row: DeciderRow, opened: number): Promise<boolean> {
+	const { spec } = row;
+	deciderSaving = spec;
+	problem = undefined;
+	try {
+		const saved = await session.setDecider(spec);
+		if (opened !== session.openedPanel) return false;
+		decider = saved;
+		return true;
+	} catch (failure: unknown) {
+		if (opened === session.openedPanel)
+			problem = panelFailure(
+				"save decider",
+				failure,
+				() => void chooseDecider(row),
+			);
+		return false;
+	} finally {
+		if (opened === session.openedPanel) deciderSaving = null;
+	}
+}
+
+async function runDeciderCheck(spec: string): Promise<void> {
+	const seq = ++deciderCheckSeq;
+	checkError = undefined;
+	deciderCheck = { spec, phase: "checking" };
+	let result: DeciderCheck;
+	try {
+		result = await session.checkDecider(spec);
+	} catch (failure: unknown) {
+		if (seq !== deciderCheckSeq) return;
+		checkError = panelFailure(
+			"check decider",
+			failure,
+			() => void runDeciderCheck(spec),
+		);
+		result = failedCheck(checkError.text);
+	}
+	if (seq !== deciderCheckSeq) return;
+	deciderCheck = { spec, phase: "done", result };
+}
+
+function deciderBusy(spec: string): boolean {
+	return (
+		deciderSaving !== null ||
+		(deciderCheck?.phase === "checking" && deciderCheck.spec === spec)
+	);
+}
+
+async function chooseDecider(row: DeciderRow): Promise<void> {
+	if (deciderBusy(row.spec) || decider === null) return;
+	if (row.signIn) {
+		session.openLoginFor(row.provider);
+		return;
+	}
+	const opened = session.openedPanel;
+	if (row.spec !== decider.selected && !(await saveDecider(row, opened))) {
+		return;
+	}
+	if (!open || opened !== session.openedPanel) return;
+	await runDeciderCheck(row.spec);
+}
+
+async function applyPreset(preset = selected, target = scope): Promise<void> {
+	if (saving || preset === "") return;
+	const opened = session.openedPanel;
+	saving = true;
+	problem = undefined;
+	try {
+		await session.setPreset(preset, target);
 		session.notify("info", `Preset switched to ${preset}`);
 		session.closePanelIf(opened);
 	} catch (failure) {
-		if (opened === session.openedPanel) error = errorMessage(failure);
+		if (opened !== session.openedPanel) return;
+		const detail =
+			failure instanceof RpcError && failure.code === -32010
+				? "Sign in to the preset’s provider."
+				: failure;
+		problem = panelFailure(
+			"apply preset",
+			detail,
+			() => void applyPreset(preset, target),
+		);
 	} finally {
 		saving = false;
 	}
@@ -185,53 +353,63 @@ async function applyPreset(): Promise<void> {
 
 async function resetThreadPreset(): Promise<void> {
 	if (saving || !canResetPreset) return;
+	const opened = session.openedPanel;
 	saving = true;
-	error = "";
+	problem = undefined;
 	try {
 		await session.setPreset("", "thread", true);
 		session.notify("info", "Thread preset reset to global default");
 		await refreshPresets(true);
 	} catch (failure) {
-		error = errorMessage(failure);
+		if (opened === session.openedPanel)
+			problem = panelFailure(
+				"reset thread preset",
+				failure,
+				() => void resetThreadPreset(),
+			);
 	} finally {
 		saving = false;
 	}
 }
 
-async function saveRoleOverride(role: PresetRole): Promise<void> {
+async function saveRoleOverride(
+	role: PresetRole,
+	draft: { model: string; effort: string } | null = {
+		model: roleModels[role].trim(),
+		effort: roleEfforts[role].trim(),
+	},
+	target = scope,
+): Promise<void> {
 	if (roleBusy !== null) return;
-	const model = roleModels[role].trim();
-	const effort = roleEfforts[role].trim();
-	if (model === "" && effort === "") {
-		error = `Choose a model or effort for ${role}.`;
+	if (draft?.model === "" && draft.effort === "") {
+		problem = { text: `Choose a model or effort for ${role}.` };
 		return;
 	}
+	const opened = session.openedPanel;
 	roleBusy = role;
-	error = "";
+	problem = undefined;
 	try {
-		await session.setRole(role, model, effort, scope);
-		await refreshPresets(true, scope);
+		if (draft === null) await session.setRole(role, "", "", target, true);
+		else await session.setRole(role, draft.model, draft.effort, target);
+		if (opened === session.openedPanel) await refreshPresets(true, scope);
 	} catch (failure) {
-		error = errorMessage(failure);
-	} finally {
-		roleBusy = null;
-	}
-}
-
-async function resetRoleOverride(role: PresetRole): Promise<void> {
-	if (roleBusy !== null) return;
-	roleBusy = role;
-	error = "";
-	try {
-		await session.setRole(role, "", "", scope, true);
-		await refreshPresets(true, scope);
-	} catch (failure) {
-		error = errorMessage(failure);
+		if (opened !== session.openedPanel) return;
+		problem = panelFailure(
+			`${draft === null ? "reset" : "save"} ${role} override`,
+			failure,
+			() => void saveRoleOverride(role, draft, target),
+		);
 	} finally {
 		roleBusy = null;
 	}
 }
 </script>
+
+{#snippet recovery(notice: PanelProblem | undefined)}
+	{#if notice?.action}
+		<button type="button" class="quiet" onclick={notice.action.run}>{notice.action.label}</button>
+	{/if}
+{/snippet}
 
 <Panel title="Presets" {open} onClose={() => session.closePanel()}>
 	{#snippet children()}
@@ -378,7 +556,7 @@ async function resetRoleOverride(role: PresetRole): Promise<void> {
 										aria-label={`Reset ${id}`}
 										aria-disabled={busy || state.inherited ? "true" : undefined}
 										onclick={() => {
-											if (!state.inherited) void resetRoleOverride(id);
+											if (!state.inherited) void saveRoleOverride(id, null);
 										}}
 									>
 										Reset
@@ -388,14 +566,68 @@ async function resetRoleOverride(role: PresetRole): Promise<void> {
 						{/each}
 					</ul>
 				</section>
-			{:else if error === ""}
+			{:else if !problem}
 				<p class="dim">No model presets are configured.</p>
 			{/if}
+
+			<section class="role-section" aria-label="Decider">
+				<h3>Decider</h3>
+				{#if decider === null && !deciderLoadError}
+					<p class="dim">Loading</p>
+				{:else if decider === null}
+					<ul class="preset-list">
+						<li>
+							<button
+								type="button"
+								class="preset-row"
+								aria-describedby="{uid}-decider-load"
+								onclick={() => void loadDecider()}
+							>
+								<span class="decider-line">
+									<span class="preset-name">Decider</span>
+									· <span class="decider-unavailable">Unavailable</span>
+								</span>
+							</button>
+							<span id="{uid}-decider-load" class="preset-models decider-detail">{deciderLoadError?.text}</span>
+							{@render recovery(deciderLoadError)}
+						</li>
+					</ul>
+				{:else}
+					<ul class="preset-list">
+						{#each deciderView as row, index (row.spec)}
+							<li>
+								<button
+									type="button"
+									class="preset-row"
+									aria-pressed={row.selected}
+									aria-disabled={deciderBusy(row.spec) ? "true" : undefined}
+									aria-describedby={row.detail === "" ? undefined : `${uid}-decider-${index}`}
+									onclick={() => void chooseDecider(row)}
+								>
+									<span class="decider-line">
+										<span class="preset-name">{row.name}</span>
+										· <span class="decider-{row.word}">{row.status}</span>
+										{#if row.selected}
+											<span class="tag active-tag">Active</span>
+										{/if}
+									</span>
+								</button>
+								{#if row.detail !== ""}
+									<span id="{uid}-decider-{index}" class="preset-models decider-detail">{row.detail}</span>
+									{#if row.spec === deciderCheck?.spec}{@render recovery(checkError)}{/if}
+								{/if}
+							</li>
+						{/each}
+					</ul>
+				{/if}
+			</section>
 		{/if}
-		<p class="error" role="alert">{open ? error : ""}</p>
+		<p class="sr-only" role="status">{open ? deciderAnnouncement : ""}</p>
+		<p class="error" role="alert">{open ? problem?.text : ""}</p>
 	{/snippet}
 	{#snippet footer()}
 		{#if open}
+			{@render recovery(problem)}
 			<button type="button" class="quiet" onclick={() => session.closePanel()}>
 				Cancel
 			</button>
@@ -449,7 +681,7 @@ async function resetRoleOverride(role: PresetRole): Promise<void> {
 		display: grid;
 		gap: var(--space-2);
 		text-align: start;
-		justify-items: stretch;
+		grid-template-columns: minmax(0, 1fr);
 		white-space: normal;
 		padding: var(--space-3);
 		border: var(--border-width) solid var(--line);
@@ -553,6 +785,45 @@ async function resetRoleOverride(role: PresetRole): Promise<void> {
 
 	.error:empty {
 		position: absolute;
+	}
+
+	.decider-detail {
+		display: block;
+		padding: var(--space-1) var(--space-3) 0;
+	}
+
+	.decider-line {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto min(50%, 19rem);
+		gap: var(--space-2);
+		width: 100%;
+		white-space: normal;
+		text-align: start;
+	}
+
+	.decider-line .preset-name {
+		overflow-wrap: anywhere;
+	}
+
+	.decider-line .active-tag {
+		justify-self: start;
+	}
+
+	.decider-checking,
+	.decider-unchecked {
+		color: var(--dim);
+	}
+
+	.decider-ready {
+		color: var(--accent-text);
+	}
+
+	.decider-signin {
+		color: var(--warning-text);
+	}
+
+	.decider-unavailable {
+		color: var(--failed-text);
 	}
 
 	@media (pointer: coarse) {

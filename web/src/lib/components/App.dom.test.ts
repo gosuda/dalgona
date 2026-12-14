@@ -1568,12 +1568,6 @@ describe("page live regions", () => {
 			shown: "Unable to list threads: no call in this test",
 		},
 		{
-			kind: "preset",
-			turnId: null,
-			button: null,
-			shown: "no call in this test",
-		},
-		{
 			kind: "usage",
 			turnId: null,
 			button: null,
@@ -1616,6 +1610,39 @@ describe("page live regions", () => {
 			shown: "no call in this test",
 		},
 	];
+
+	test("the preset panel shows its own error as an alert in its dialog and adds no notice", async () => {
+		const { session } = connectedSession();
+		const list = vi
+			.spyOn(session, "listPresets")
+			.mockRejectedValueOnce(new Error("catalog offline"))
+			.mockResolvedValueOnce({ active: "", presets: [] });
+		vi.spyOn(session, "listDeciders").mockResolvedValue({
+			selected: "",
+			resolved: "",
+			candidates: [],
+		});
+		for (let i = 1; i <= 5; i++) session.notify("info", `Update ${i}`);
+		const notices = [...session.notices];
+		render(App, { props: { session } });
+		await tick();
+		const mounted = new Set(liveNodes());
+		session.openPanel("preset");
+		await tick();
+		const panel = within(dialog());
+		const shown = "Unable to load presets: catalog offline.";
+		expect(await panel.findByText(shown)).toBe(panel.getByRole("alert"));
+		expect(panelRegions()).toEqual([["alert", shown]]);
+		requireMountedBefore(mounted);
+		requireNoticeRegionsOnly();
+		expect(session.notices).toEqual(notices);
+		await fireEvent.click(panel.getByRole("button", { name: "Try again" }));
+		await panel.findByText("No model presets are configured.");
+		expect(list).toHaveBeenCalledTimes(2);
+		expect(panelRegions()).toEqual([]);
+		expect(session.notices).toEqual(notices);
+		session.stop();
+	});
 
 	test.each(panelErrors)(
 		"the $kind panel shows its own error as an alert in its dialog and adds no notice",

@@ -66,7 +66,7 @@ A failed part MUST add no scores. A unit with some answered parts MUST take the 
 
 A flag MUST speak only when its question is a speaker and the `sound` score of its part is below 0.5.
 
-Each part request MUST allow at most two attempts of 8 seconds each. The caller's cancellation MUST bound both attempts. A part MUST wait at most 8 seconds for a review slot. A slot timeout MUST fail its part and MUST name the wait. The review MUST NOT block the edit.
+Each part request MUST allow at most two attempt windows of 8 seconds each. The second window MAY try several fallback models in turn. The caller's cancellation MUST bound both windows. A part MUST wait at most 8 seconds for a review slot. A slot timeout MUST fail its part and MUST name the wait. The review MUST NOT block the edit.
 A turn with edits in several rounds can wait for a review in each round.
 
 The masked state MUST hold no raw secret. The unit MUST mask the paths and the post-image before the judge sees them.
@@ -187,7 +187,7 @@ The turn review MUST size its base request with the longest boolean metadata enc
 
 A path whose last change has a post-image digest but no post-image blob MUST be listed in `skipped`. That path MUST NOT be judged. A deletion has no post-image by nature, so its last change MUST be judged. The path of a deletion MUST NOT be listed in `skipped`.
 
-The one turn request MUST allow at most two attempts of 8 seconds each. The caller's cancellation MUST bound them. The turn review MUST wait at most 8 seconds for a review slot. The turn review MUST NOT speak when it is truncated, but it MUST still journal its verdict. A turn review that the user interrupts MUST journal an error verdict and MUST NOT add a message. A turn that the user interrupts before its review starts MUST NOT write `turn.judged`.
+The one turn request MUST allow at most two attempt windows of 8 seconds each. The second window MAY try several fallback models in turn. The caller's cancellation MUST bound them. The turn review MUST wait at most 8 seconds for a review slot. The turn review MUST NOT speak when it is truncated, but it MUST still journal its verdict. A turn review that the user interrupts MUST journal an error verdict and MUST NOT add a message. A turn that the user interrupts before its review starts MUST NOT write `turn.judged`.
 
 ## Clients
 
@@ -269,7 +269,7 @@ A census with this corrected rule found 321 commits in the `incomplete` pool.
 
 Counting one file of every multi-file sound commit as well would find more candidates. The counts are 89 for `needless_layer`, 38 for `unguarded_state`, 280 for `wasted_work`, 283 for `unclear_contract`, 11 for `layout_motion` and 3 for `off_token`. The rule keeps to single-file commits, so those commits are not cases.
 
-The held-out run sends one request for each part of each held-out case. It needs `DALGONA_EDIT_REVIEW_EVAL=decisions:typesafe/jev-1.14` and `OPENROUTER_API_KEY`, and it skips without them.
+The held-out run sends one request for each part of each held-out case. It needs `DALGONA_EDIT_REVIEW_EVAL=decisions:openrouter/typesafe/jev-1.14` and `OPENROUTER_API_KEY`, and it skips without them.
 
 The evaluator MUST prepare every held-out request before any judge call or tally.
 A turn input MUST have positive additions after masking and diff construction.

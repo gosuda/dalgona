@@ -21,6 +21,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/model/claudesub"
 	"github.com/gosuda/dalgona/internal/dal/model/compat"
 	"github.com/gosuda/dalgona/internal/dal/model/fallback"
@@ -328,7 +329,7 @@ func assertMuseWire(t *testing.T, provider model.Provider, cap *museCodeCapture)
 	}
 }
 
-func TestAll19BuiltinsWiredSymmetricallyAndTier2Profiles(t *testing.T) {
+func TestChatAdaptersExcludeDecisionOnlyProvidersAndSupportLeases(t *testing.T) {
 	clearProviderKeys(t)
 	home := t.TempDir()
 	store := loadStore(t, home)
@@ -344,6 +345,12 @@ func TestAll19BuiltinsWiredSymmetricallyAndTier2Profiles(t *testing.T) {
 	}
 	fp := &fallbackProvider{id: "openai", cfg: cfg, creds: creds, retry: model.DefaultRetryOptions()}
 	for _, id := range auth.Providers() {
+		if vendor, _ := decide.LookupVendor(id); vendor.DecisionsOnly {
+			if _, ok := reg.Provider(id); ok {
+				t.Fatalf("decision-only provider %s offered for chat", id)
+			}
+			continue
+		}
 		if _, ok := reg.Provider(id); !ok {
 			t.Fatalf("primary registry missing %s", id)
 		}
@@ -352,6 +359,32 @@ func TestAll19BuiltinsWiredSymmetricallyAndTier2Profiles(t *testing.T) {
 		}
 	}
 	assertTier2OpenAIAndDeepSeekAndQwen(t, creds, cfg)
+}
+
+func TestDecisionOnlyCredentialsCannotEnterChatPresets(t *testing.T) {
+	clearProviderKeys(t)
+	store := loadStore(t, t.TempDir())
+	for _, id := range []string{"typesafe", "subq", "liquid", "nace", "inception", "perplexity", "baseten", "cloudflare-workers-ai"} {
+		if err := store.SetCredential(id, auth.Credential{Type: "api_key", Key: "stored-test-" + id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, preset := range config.BuiltinPresets(auth.AuthenticatedProviders(store)...) {
+		for _, role := range preset.Roles {
+			requireChatRole(t, role.Model)
+			for _, id := range role.Fallbacks {
+				requireChatRole(t, id)
+			}
+		}
+	}
+}
+
+func requireChatRole(t *testing.T, id string) {
+	t.Helper()
+	provider, _, _ := strings.Cut(id, "/")
+	if !slices.Contains([]string{"anthropic", "openai", "google"}, provider) {
+		t.Fatalf("decision credential selected a chat model: %s", id)
+	}
 }
 
 func assertTier2OpenAIAndDeepSeekAndQwen(t *testing.T, creds *credentials, cfg config.Config) {

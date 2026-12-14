@@ -641,6 +641,8 @@ After confirmation, `/clear` MUST send `thread/clear` for the idle thread and ke
 Success MUST acknowledge that context was cleared and thread history kept.
 Submit with a command name that no command has MUST NOT send the message.
 That submit MUST show `No command named /<name>. Start with // to send a message that begins with /.`
+Once the error appears, the command menu MUST NOT repeat it.
+The `/preset` palette title MUST match the slash command summary.
 
 | Command | Panel | Summary |
 |---|---|---|
@@ -659,7 +661,7 @@ That submit MUST show `No command named /<name>. Start with // to send a message
 | `/mail` | mail | Show mail and turn run-on-mail on or off |
 | `/review` | review | Review changes |
 | `/help` | keys | Show keys |
-| `/preset` | preset | Switch a model preset |
+| `/preset` | preset | Choose a model preset or configure the Decider |
 | `/usage` | usage | Show spending and provider quotas |
 | `/flow` | flow | Inspect callers of changed symbols |
 | `/agents` | agents | Inspect subagent topology and lanes |
@@ -722,6 +724,9 @@ A save that changes `approval` or `sandbox.mode` MUST show `Settings saved. Open
 
 The login panel MUST list each provider target from `dalgona/auth/providers`.
 An API key MUST be sent with `dalgona/auth/start` and `dalgona/auth/submit` only after the user submits it.
+A non-empty `keyHint` on an auth target MUST show beneath the API key field and MUST be named in `aria-describedby`.
+A login panel opened for a provider MUST start with that provider picked once.
+A later plain `/login` MUST start with no provider picked.
 Every auth mutation MUST send a canonical RFC 9562 UUIDv7 `operationId`.
 The field MUST preserve accepted key text exactly. Invalid provider syntax MUST produce an error without trimming, normalizing, or changing the key.
 A provider with multiple advertised flows MUST offer every flow in its descriptor, including `manualCode` paste submission via `dalgona/auth/submit`.
@@ -755,6 +760,19 @@ While a turn runs, `/new`, `/clear`, `/compact`, `/fork`, `/tree`, `/revert`, `/
 That refusal MUST show `/<name> is unavailable while a turn is working; wait for it to finish or interrupt it first` with Interrupt and Close actions.
 
 The preset panel MUST list presets from `dalgona/preset/list` and apply selections with `dalgona/preset/set`.
+The preset panel MUST end with a Decider section.
+The section MUST read `Loading` until `dalgona/decider/list` answers.
+It MUST then list an Automatic row and the candidates in server order.
+Each row MUST read `<name> · <state>` with names and states in separate left-aligned columns. The saved choice MUST carry an Active tag even when absent from the candidates. State words MUST NOT break across lines.
+The Automatic name MUST be `Automatic · <resolved label>`.
+The state MUST be `Not checked`, `Checking`, `Ready`, `Unavailable`, `Saving`, or `Sign in with /login <provider>`.
+`Ready` MUST follow a successful check of that exact value in the current panel visit.
+Choosing a candidate MUST call `dalgona/decider/set` and then `dalgona/decider/check`.
+Activating the selected row MUST only check it again. Automatic MUST save an empty spec.
+A row that needs sign-in MUST open the login panel for its provider and MUST save nothing.
+`Unavailable` MUST show the message of the check as the row detail, linked with `aria-describedby`.
+A failed list MUST read `Decider · Unavailable` and MUST retry on activation.
+Only a failed save MAY use the single alert of the panel. List and check failures MUST stay in their rows.
 The usage panel MUST read `dalgona/usage/read`, show model spend, and display up to 24 provider quota rows with an `unavailable` fallback.
 The flow panel MUST query `dalgona/flow/query` and group callers under `Untouched callers` and `Updated callers`.
 The topology viewer (`/agents`) MUST read `dalgona/topology/read` and render a 2D pan-zoom D2 SVG canvas at 640 px and wider.
@@ -798,7 +816,7 @@ Under forced colours, each state tag and the point button MUST keep a visible bo
 The page MUST have one status region and one alert region. They MUST be the notice regions.
 The question card MUST show each field error and its card error as an alert inside the card. It MUST send its sent status to the notice status region.
 The transcript MUST NOT be a live region.
-The compact, fork, tree, rewind, advisor, mail, review, and resume panels MUST show their own error as an alert inside their dialog. They MUST NOT add a notice for it.
+The compact, fork, tree, rewind, advisor, mail, review, resume, and preset panels MUST show their own error as an alert inside their dialog. They MUST NOT add a notice for it.
 The resume panel MUST show its search progress as status text inside its dialog. It MUST NOT add a notice for it.
 A failed save in the model or settings panel MUST show a notice.
 Failed settings and model saves MUST begin with `Could not save settings:` and `Could not save:` respectively, followed by the cause.

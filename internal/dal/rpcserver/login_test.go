@@ -23,6 +23,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/oauth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
@@ -320,6 +321,9 @@ func TestAuthProvidersListFlowsAndSignedIn(t *testing.T) {
 		"xai":         {rpc.AuthFlowAPIKey, rpc.AuthFlowDeviceCode},
 		"zai":         {rpc.AuthFlowAPIKey, rpc.AuthFlowManualCode},
 	}
+	for _, id := range []string{"typesafe", "subq", "liquid", "baseten", "nace", "perplexity", "inception", "cloudflare-workers-ai"} {
+		want[id] = []string{rpc.AuthFlowAPIKey}
+	}
 	if !reflect.DeepEqual(flows, want) {
 		t.Fatalf("flows = %v, want %v", flows, want)
 	}
@@ -402,7 +406,7 @@ func assertDeviceFlowRejectsJavascriptURI(t *testing.T) {
 	}
 }
 
-func TestAuthProvidersGroupedOrderAliasesAndAll19Builtins(t *testing.T) {
+func TestAuthProvidersGroupedOrderAliasesAndKeyHints(t *testing.T) {
 	r := newRig(t, config.ApprovalAuto)
 	c := r.connectWith(ServeOptions{Auth: NewAuthService(AuthServiceOptions{Loopback: true})})
 	tx := startAPIKeyLogin(t, c, "openai")
@@ -424,8 +428,8 @@ func TestAuthProvidersGroupedOrderAliasesAndAll19Builtins(t *testing.T) {
 func assertGroupedAuthDescriptors(t *testing.T, targets []rpc.AuthDescriptor) {
 	t.Helper()
 	wantTotal := len(auth.Providers()) + len(auth.RunnerServices())
-	if len(auth.Providers()) != 19 || len(targets) != wantTotal {
-		t.Fatalf("targets = %d (providers=%d), want %d (19 providers + 3 runners)", len(targets), len(auth.Providers()), wantTotal)
+	if len(targets) != wantTotal {
+		t.Fatalf("targets = %d, want %d", len(targets), wantTotal)
 	}
 	byID := make(map[string]rpc.AuthDescriptor, len(targets))
 	lastRank := -1
@@ -441,6 +445,24 @@ func assertGroupedAuthDescriptors(t *testing.T, targets []rpc.AuthDescriptor) {
 		}
 	}
 	assertSignedInAndSectionMetadata(t, byID)
+	assertVendorHints(t, byID)
+}
+
+func assertVendorHints(t *testing.T, byID map[string]rpc.AuthDescriptor) {
+	t.Helper()
+	for vendor := range decide.Vendors() {
+		if got := byID[vendor.ID].KeyHint; got != vendor.KeyHint {
+			t.Errorf("%s key hint = %q, want %q", vendor.ID, got, vendor.KeyHint)
+		}
+	}
+	for id, descriptor := range byID {
+		if _, ok := decide.LookupVendor(id); !ok && descriptor.KeyHint != "" {
+			t.Errorf("non-vendor %s has a key hint", id)
+		}
+	}
+	if byID["cloudflare-workers-ai"].KeyHint != "Account ID, a colon, then the API token" {
+		t.Error("Workers AI hint lacks the account and token format")
+	}
 }
 
 func assertSignedInAndSectionMetadata(t *testing.T, byID map[string]rpc.AuthDescriptor) {

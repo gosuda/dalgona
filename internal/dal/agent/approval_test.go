@@ -56,7 +56,7 @@ func newDecisionsServer(t *testing.T, reversible, servesTask float64) *decisions
 
 func (d *decisionsServer) decider(timeout time.Duration) Decider {
 	client := decide.NewDecisions(decide.DecisionsConfig{
-		BaseURL: d.server.URL, Model: "typesafe/jev-1.14", HTTPClient: d.server.Client(),
+		BaseURL: d.server.URL, Model: "openrouter/typesafe/jev-1.14", HTTPClient: d.server.Client(),
 		Token: func(_ context.Context) (string, error) { return d.token, nil },
 	})
 	adapter := NewDecider(client, "typesafe/jev-1.14", 0.9, config.ProductDalgona).(clientDecider)

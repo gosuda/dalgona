@@ -2,18 +2,21 @@ package decide
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"path"
+	"strings"
 	"time"
 
 	"github.com/gosuda/dalgona/dal/model"
+	"github.com/gosuda/dalgona/internal/dal/auth"
 )
-
-const defaultDecisionsURL = "https://openrouter.ai/api/alpha/decisions"
 
 type TokenFunc func(context.Context) (string, error)
 
@@ -26,6 +29,7 @@ type DecisionsConfig struct {
 }
 
 type Decisions struct {
+	vendor   Vendor
 	endpoint string
 	model    string
 	token    TokenFunc
@@ -34,52 +38,139 @@ type Decisions struct {
 }
 
 func NewDecisions(config DecisionsConfig) *Decisions {
-	if config.BaseURL == "" {
-		config.BaseURL = defaultDecisionsURL
-	}
+	vendor, modelID := nativeModel(config.Model)
 	if config.HTTPClient == nil {
-		config.HTTPClient = &http.Client{Timeout: 30 * time.Second}
+		config.HTTPClient = &http.Client{
+			Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
 	}
 	if config.Timeout <= 0 {
 		config.Timeout = askTimeout
 	}
-	return &Decisions{endpoint: config.BaseURL, model: config.Model, token: config.Token, client: config.HTTPClient, timeout: config.Timeout}
+	return &Decisions{vendor: vendor, endpoint: cmp.Or(config.BaseURL, vendor.endpoint), model: modelID, token: config.Token, client: config.HTTPClient, timeout: config.Timeout}
 }
 
 func (d *Decisions) Ask(ctx context.Context, state jsontext.Value, questions map[string]Question) (Result, error) {
 	if d.model == "" {
 		return Result{}, errors.New("decisions: model identifier is required")
 	}
+	if d.vendor.ID == "" {
+		return Result{}, errRequest(errors.New("decisions: invalid vendor or model"))
+	}
 	requestCtx, cancel := context.WithTimeout(ctx, d.timeout)
 	defer cancel()
-	payload, err := encodeAsk(d.model, state, questions)
+	batches, err := d.vendor.batches(questions)
 	if err != nil {
 		return Result{}, errRequest(err)
 	}
-	token, err := d.bearerToken(requestCtx)
-	if err != nil {
-		return Result{}, err
+	var merged map[string]Answer
+	for _, batch := range batches {
+		answers, err := d.askBatch(requestCtx, state, batch)
+		if err != nil {
+			return Result{}, err
+		}
+		if merged == nil {
+			merged = answers
+		} else {
+			maps.Copy(merged, answers)
+		}
 	}
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodPost, d.endpoint, bytes.NewReader(payload))
-	if err != nil {
-		return Result{}, fmt.Errorf("decisions: create request: %w", err)
+	return Result{Answers: merged, Model: d.model}, nil
+}
+
+func (d *Decisions) askBatch(ctx context.Context, state jsontext.Value, questions map[string]Question) (map[string]Answer, error) {
+	var names map[string]string
+	if d.vendor.codec == gemini {
+		questions, names = googleIDs(questions)
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
+	wireModel := d.model
+	if d.vendor.ID == auth.WorkersAI {
+		wireModel = path.Base(wireModel)
+	}
+	payload, err := d.vendor.encode(wireModel, state, questions)
+	if err != nil {
+		return nil, errRequest(err)
+	}
+	req, err := d.request(ctx, payload)
+	if err != nil {
+		return nil, err
+	}
+	answers, err := d.send(req, questions)
+	if err != nil || names == nil {
+		return answers, err
+	}
+	restored := make(map[string]Answer, len(names))
+	for key, name := range names {
+		restored[name] = answers[key]
+	}
+	return restored, nil
+}
+
+func (d *Decisions) send(req *http.Request, questions map[string]Question) (map[string]Answer, error) {
 	resp, err := d.client.Do(req)
 	if err != nil {
-		return Result{}, fmt.Errorf("decisions: request: %w", err)
+		if d.vendor.ID == auth.WorkersAI {
+			return nil, workersTransportError(req.Context(), err)
+		}
+		return nil, fmt.Errorf("decisions: request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		return Result{}, decisionsHTTPError(resp)
+		return nil, d.httpError(resp)
 	}
-	answers, err := decodeDecisionAnswers(resp.Body, questions)
+	body := &io.LimitedReader{R: resp.Body, N: (1 << 20) + 1}
+	answers, err := d.vendor.decode(body, questions)
 	if err != nil {
-		return Result{}, errAnswer(fmt.Errorf("decisions: decode response: %w", err))
+		if cause := context.Cause(req.Context()); cause != nil {
+			return nil, cause
+		}
+		return nil, errAnswer(fmt.Errorf("decisions: decode response: %w", err))
 	}
-	return Result{Answers: answers, Model: d.model}, nil
+	if body.N == 0 {
+		return nil, errAnswer(errors.New("decisions: response exceeds 1 MiB"))
+	}
+	return answers, nil
+}
+
+func (d *Decisions) request(ctx context.Context, payload []byte) (*http.Request, error) {
+	token, err := d.bearerToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	endpoint := d.endpoint
+	if d.vendor.ID == auth.WorkersAI {
+		account, secret, parseErr := auth.ParseWorkersAIKey(token)
+		if parseErr != nil {
+			return nil, errors.Join(ErrSignIn, parseErr)
+		}
+		token = secret
+		endpoint = strings.NewReplacer("{account}", account, "{model}", d.model).Replace(endpoint)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(payload))
+	if err != nil {
+		return nil, errRequest(errors.New("decisions: invalid endpoint"))
+	}
+	if d.vendor.codec == gemini {
+		req.Header.Set("x-goog-api-key", token)
+	} else {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	return req, nil
+}
+
+func workersTransportError(ctx context.Context, err error) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return context.DeadlineExceeded
+	}
+	return errors.New("decisions: Cloudflare Workers AI request failed")
 }
 
 func (d *Decisions) bearerToken(ctx context.Context) (string, error) {
@@ -88,21 +179,26 @@ func (d *Decisions) bearerToken(ctx context.Context) (string, error) {
 	}
 	token, err := d.token(ctx)
 	if err != nil {
-		return "", fmt.Errorf("decisions: token: %w", err)
+		return "", fmt.Errorf("%w: decisions: token: %w", ErrSignIn, err)
+	}
+	if token == "" {
+		return "", ErrSignIn
 	}
 	return token, nil
 }
 
-func decisionsHTTPError(resp *http.Response) error {
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return fmt.Errorf("decisions: read HTTP %d response: %w", resp.StatusCode, err)
+func (d *Decisions) httpError(resp *http.Response) error {
+	failure := &HTTPError{Status: resp.StatusCode, RetryAfter: model.RetryAfter(resp.Header.Get("Retry-After")), Body: http.StatusText(resp.StatusCode)}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		failure.Body = "rate limited"
 	}
-	return &HTTPError{
-		Status:     resp.StatusCode,
-		RetryAfter: model.RetryAfter(resp.Header.Get("Retry-After")),
-		Body:       string(bytes.TrimSpace(body)),
+	if d.vendor.ID == auth.WorkersAI {
+		return failure
 	}
+	if _, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20)); err != nil {
+		return errors.Join(failure, err)
+	}
+	return failure
 }
 
 type HTTPError struct {
@@ -115,6 +211,10 @@ func (e *HTTPError) Error() string {
 	return fmt.Sprintf("decisions: http %d: %s", e.Status, e.Body)
 }
 
+func (e *HTTPError) Is(target error) bool {
+	return target == ErrSignIn && (e.Status == http.StatusUnauthorized || e.Status == http.StatusForbidden)
+}
+
 type wireAnswer struct {
 	typeName      string
 	choice        *string
@@ -124,8 +224,18 @@ type wireAnswer struct {
 	confidence    float64
 }
 
-func decodeDecisionAnswers(reader io.Reader, questions map[string]Question) (map[string]Answer, error) {
+func (v Vendor) decode(reader io.Reader, questions map[string]Question) (map[string]Answer, error) {
 	decoder := jsontext.NewDecoder(reader)
+	if v.codec == openAI {
+		return decodeOpenAI(decoder, questions)
+	}
+	if v.ID == auth.WorkersAI {
+		answers, err := decodeWorkersAI(decoder, questions)
+		if err != nil && !errors.Is(err, ErrRefusal) {
+			return nil, errors.New("invalid Workers AI answer")
+		}
+		return answers, err
+	}
 	if err := readKind(decoder, jsontext.KindBeginObject); err != nil {
 		return nil, err
 	}
@@ -204,6 +314,9 @@ func readWireAnswer(decoder *jsontext.Decoder) (wireAnswer, error) {
 	}
 	if err := readKind(decoder, jsontext.KindEndObject); err != nil {
 		return answer, err
+	}
+	if answer.typeName == "refusal" {
+		return answer, ErrRefusal
 	}
 	return answer, nil
 }
@@ -311,16 +424,22 @@ func (w wireAnswer) convert(question Question) (Answer, error) {
 		}
 		answer.Choice = *w.choice
 	case TypeNoul:
-		if w.noul == nil {
-			return answer, fmt.Errorf("missing noul")
+		if w.noul == nil || *w.noul < 0 || *w.noul > 1 {
+			return answer, fmt.Errorf("invalid noul")
 		}
 		answer.Noul = w.noul
 	case TypeScore:
-		if w.score == nil {
-			return answer, fmt.Errorf("missing score")
-		}
-		answer.Score = w.score
+		return w.convertScore(question, answer)
 	}
+	return answer, nil
+}
+
+func (w wireAnswer) convertScore(question Question, answer Answer) (Answer, error) {
+	levels, err := scoreCriteriaLength(question.Criteria)
+	if err != nil || w.score == nil || *w.score < 0 || *w.score > float64(levels-1) {
+		return answer, fmt.Errorf("invalid score")
+	}
+	answer.Score = w.score
 	return answer, nil
 }
 
