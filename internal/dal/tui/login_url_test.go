@@ -152,7 +152,7 @@ func TestLoginURLShownWholeKeepsTheCodeAndTheWaitingState(t *testing.T) {
 		t.Fatalf("rows after the code joined = %q, want %q", got, url)
 	}
 	frame := ansi.Strip(strings.Join(m.dockLines(), "\n"))
-	assertContains(t, frame, "Esc cancel the sign-in", "waiting for the provider")
+	assertContains(t, frame, "Esc stop sign-in", "waiting for the provider")
 	assertOneURLEntry(t, m, url, "ABCD-1234")
 }
 

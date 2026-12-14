@@ -27,6 +27,14 @@ func advisorPanelOpen(t *testing.T, m model, states []rpc.AdvisorState) model {
 	return m
 }
 
+func TestNewShowsOneQueuedFollowup(t *testing.T) {
+	t.Parallel()
+	m := panelPicker(t, new(fakeCaller))
+	m.queue = queued("one")
+	m.executeSlash("new", "")
+	assertContains(t, m.View().Content, "The new thread receives 1 follow-up.")
+}
+
 func TestNewOpensConfirmPanel(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)
@@ -35,7 +43,7 @@ func TestNewOpensConfirmPanel(t *testing.T) {
 	if command := m.executeSlash("new", ""); command != nil || len(caller.calls) != 0 {
 		t.Fatal("/new must open the confirm panel before it starts a thread")
 	}
-	assertContains(t, m.View().Content, "Start a new thread?", "2 follow-ups move to it")
+	assertContains(t, m.View().Content, "Start a new thread?", "The new thread receives 2 follow-ups.")
 	m = armModel(m)
 	m, command := drive(t, m, press(tea.KeyEnter, 0, ""))
 	m = runCommand(t, m, command, "confirm produced no command")

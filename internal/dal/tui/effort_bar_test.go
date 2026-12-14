@@ -37,7 +37,7 @@ func TestEffortBarRows(t *testing.T) {
 			if columns == 40 {
 				want = tc.narrow
 			}
-			assertContains(t, view, want, "Enter select", "Esc cancel")
+			assertContains(t, view, want, "Enter select", "Esc close")
 			if strings.Contains(view, "Ctrl+T auto") != strings.Contains(tc.levels, "auto") || strings.Contains(view, "--*") != strings.Contains(want, "--*") {
 				t.Errorf("wrong stops or shortcut: %s", view)
 			}

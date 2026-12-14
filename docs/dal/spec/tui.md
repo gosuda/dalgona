@@ -296,7 +296,7 @@ Recent title matches stay first. Other hits follow in server order. Each thread 
 Search hits keep the date and state from the recent list when available. Other hits show their update date.
 The panel shows the highlighted hit's masked excerpt below the list when a row fits. Enter opens that thread.
 Tab loads the next page when more matches exist. A failed page keeps the selection and offers Tab to retry.
-An empty result shows `No conversation mentions this text.`
+An empty result shows `No thread mentions this text.`
 Changing the search or leaving the panel MUST cancel a queued search and discard stale replies.
 A call already sent to the daemon may finish after the panel closes.
 A paste over 1 MiB MUST leave the filter and its results intact and show the paste limit notice.
@@ -305,7 +305,7 @@ A list panel MUST lose its filter when another panel opens above it.
 A reply that opens a list panel MUST be dropped when another panel or the review is open. It MUST be dropped when a newer list request was sent.
 The input line MUST show the filter while a list panel is open.
 The input line MUST show the first line of the draft while another panel is open, with the caret at its end.
-A confirm panel MUST show its title, its body, and its action row. The action row is a hint row, such as `Enter compact · Esc cancel`. It MUST NOT send a request before Enter.
+A confirm panel MUST show its title, its body, and its action row. The action row is a hint row, such as `Enter compact · Esc keep`. It MUST NOT send a request before Enter.
 The revert and rewind confirm panels MUST wrap their notice at the panel body width. Up and Down MUST scroll a confirm body that does not fit by one row.
 A panel body that does not fit MUST end with the row `↓ <n> more lines · Ctrl+O full view · ↑/↓ scroll`, where `<n>` counts the body rows below the window. A panel with one body row MUST show that row and no such row.
 If the full cue cannot fit beside one item, the panel MUST keep the count alone when two body rows fit.
@@ -398,9 +398,9 @@ The hint MUST NOT change the dock height, and an empty `keyHint` MUST leave the 
 Enter on the API key field MUST start an `apiKey` transaction via `dalgona/auth/start` and submit the key via `dalgona/auth/submit` with UUIDv7 `operationId` values. The panel MUST close when the provider accepts the key.
 A refused key MUST keep the field open with the error in the panel. Esc on the field MUST clear it, cancel any open transaction via `dalgona/auth/cancel`, and return to the methods.
 An approval request MUST NOT clear the API key field. A question with option rows MUST NOT clear it. A free-text question MUST take the input line from the API key field. Closing that question MUST leave the field empty.
-A browser, manual-code, device, or Cursor sign-in MUST show the whole link in the panel body, wrapped at the row width. Up and Down MUST scroll the body by one row while the link does not fit. A window with no body row MUST show the link in the review that `ctrl+o` opens. A device sign-in MUST show the user code in the first body row. The panel MUST NOT cut the user code. When `Enter code <code> at` does not fit the row width, the body MUST start with the code alone, wrapped at the row width. While a browser, device, or Cursor sign-in waits, the hint row MUST read `Esc cancel the sign-in · waiting for the provider`. Sign-in hint continuations MUST NOT displace the user code or link. A manual-code sign-in MUST accept a pasted redirect URL or authorization code and submit it with `dalgona/auth/submit`.
+A browser, manual-code, device, or Cursor sign-in MUST show the whole link in the panel body, wrapped at the row width. Up and Down MUST scroll the body by one row while the link does not fit. A window with no body row MUST show the link in the review that `ctrl+o` opens. A device sign-in MUST show the user code in the first body row. The panel MUST NOT cut the user code. When `Enter code <code> at` does not fit the row width, the body MUST start with the code alone, wrapped at the row width. While a browser, device, or Cursor sign-in waits, the hint row MUST read `Esc stop sign-in · waiting for the provider`. Sign-in hint continuations MUST NOT displace the user code or link. A manual-code sign-in MUST accept a pasted redirect URL or authorization code and submit it with `dalgona/auth/submit`.
 The client MUST print one history row `Sign-in URL: <url>` for each sign-in. The review entry of a device sign-in MUST add the row `User code: <code>` under that row, and the printed row MUST NOT hold the code. The notice line MUST NOT repeat the link while the panel is open. A sign-in MUST wait for `dalgona/auth/completed`.
-Esc during a sign-in MUST send `dalgona/auth/cancel` with its `transactionId`, and MUST close the panel. Esc before the start call answers MUST keep the panel open with `Cancelling sign-in…`. When the answer arrives, the client MUST send `dalgona/auth/cancel` with its `transactionId`, MUST show no sign-in link, and MUST close the panel.
+Esc during a sign-in MUST send `dalgona/auth/cancel` with its `transactionId`, and MUST close the panel. Esc before the start call answers MUST keep the panel open with `Stopping sign-in…`. When the answer arrives, the client MUST send `dalgona/auth/cancel` with its `transactionId`, MUST show no sign-in link, and MUST close the panel.
 A multiline paste into the API key field MUST fail atomically with a visible error and MUST NOT make a chip.
 The field MUST preserve the key's exact accepted text, including leading and trailing whitespace. Provider validation MUST report invalid keys without rewriting them.
 
@@ -634,7 +634,7 @@ Completion MUST match the draft revision, field, caret range, and original query
 Its replacement range MUST use extended grapheme boundaries and MUST preserve the selected path's original scalar sequence.
 Completion MUST NOT modify text while its terminal IME owns composition.
 A file palette with no rows MUST consume Enter and MUST NOT send the draft.
-When the file search is missing on the server, the first such palette MUST show `File search is unavailable on this server`.
+Without server file search, the first palette MUST show `File search is unavailable on this server. Type the path instead.`.
 The file search MUST use the open thread's directory as its only root.
 Before a thread opens, the file search MUST use the launch directory.
 Enter in shell mode MUST run the line with `command/exec`, MUST add its output to the prompt as a chip, and MUST keep shell mode.
@@ -653,7 +653,7 @@ Non-empty prompt drafts in an existing workspace MUST persist atomically per wor
 Submitting or clearing a draft MUST remove its saved workspace draft file.
 A draft save or removal failure MUST show a recovery notice even when the external editor returns unchanged text.
 Repeated draft save failures MUST preserve other notices until the error changes or a save or removal succeeds.
-Shift+Tab at the prompt MUST cycle the active model's reasoning effort levels, or cycle the approval mode when fewer than two effort levels exist.
+Shift+Tab at the prompt MUST cycle the active model's thinking effort levels, or cycle the approval mode when fewer than two effort levels exist.
 The folder item, its help legend and the welcome details MUST show the open thread's directory.
 Before a thread opens, they MUST show the launch directory.
 
@@ -697,9 +697,9 @@ Kitty and iTerm2 MUST receive PNG images with alpha. Kitty MUST delete the image
 | Ctrl+T in the model picker | Toggle auto and the last fixed effort when available |
 | `/resume [id]` | `thread/list` list panel, or `thread/resume` with turns included |
 | `/rename <title>` | `thread/name/set` with the title as `name`. The notice reads `thread renamed to <title>`. Without a title, the TUI MUST send nothing and MUST show `usage: /rename <title>` |
-| `/new` | Opens a confirm panel titled `Start a new thread?`. Its body reads `<n> follow-ups move to it` when the queue holds follow-ups. Enter calls `thread/start`. Esc cancels |
-| `/clear` | Opens `Clear the model context?` for the current thread. Enter calls `thread/clear` with its `threadId`. Esc cancels. Success shows `context cleared; thread history kept` |
-| `/compact` | Opens a confirm panel titled `Compact the context?`. Its body reads `ctx <pct>% of <window> tokens` when the window is known. Enter calls `thread/compact/start`. Esc cancels |
+| `/new` | Opens a confirm panel titled `Start a new thread?`. Its body reads `The new thread receives 1 follow-up.` or `The new thread receives <n> follow-ups.` for a nonempty queue. Enter calls `thread/start`. Esc keeps the current thread unchanged |
+| `/clear` | Opens `Clear the model context?` for the current thread. Enter calls `thread/clear` with its `threadId`. Esc keeps the current thread unchanged. Success shows `context cleared; thread history kept` |
+| `/compact` | Opens a confirm panel titled `Compact the context?`. Its body reads `ctx <pct>% of <window> tokens` when the window is known. Enter calls `thread/compact/start`. Esc keeps the current thread unchanged |
 | `/login [provider]` | Login panel. `dalgona/auth/providers` loads the providers. Its methods call `dalgona/auth/start`, `dalgona/auth/submit`, `dalgona/auth/cancel`, and `dalgona/auth/logout` |
 | `/tree` | `dalgona/thread/tree` list panel that shows the branch structure. Enter calls `dalgona/thread/leaf/set` |
 | `/revert` | Active-path turns from `dalgona/thread/tree`. Enter opens a confirm panel, and its Enter calls `thread/revert`. Esc keeps the turn |
@@ -722,7 +722,7 @@ Kitty and iTerm2 MUST receive PNG images with alpha. Kitty MUST delete the image
 | `/mcp` | `dalgona/mcp/health`, `dalgona/mcp/toggle`, and `dalgona/mcp/reconnect` panel to inspect, toggle, or reconnect MCP servers |
 | `/keywords` | Inspector showing loaded magic keywords and active matches in the current draft |
 | Ctrl+G | Opens the prompt draft in `$VISUAL` or `$EDITOR` on local sessions without machine management |
-| Shift+Tab | Cycles reasoning effort at the prompt, or cycles approval mode when fewer than two effort levels exist |
+| Shift+Tab | Cycles thinking effort at the prompt, or cycles approval mode when fewer than two effort levels exist |
 | `//text` | Sends `/text` as a prompt. A first token that holds a second `/`, such as a path, sends the whole text as a prompt |
 
 Each item of the `/tree`, `/revert`, `/fork`, and rewind lists MUST take one row. It MUST show the turn preview after the sanitizer runs, with each run of whitespace collapsed to one space.
@@ -883,14 +883,14 @@ Every error notice MUST name a recovery action.
 - A settings save rejected with `-32602` shows `Could not save settings: <cause>; check your edits before saving again` in the open panel.
 - Any other failed settings save, except a version conflict, shows `Could not save settings: <cause>; press Enter to try again` in the open panel.
 - After the panel closed, a failed settings save shows `Could not save settings: <cause>; run /settings and save again`.
-- A failed `dalgona/auth/cancel` shows `Cancel sign-in failed: <cause>. Run /login again.`. A start call that fails after Esc shows `Login failed: <cause>. Run /login again.`.
+- A failed `dalgona/auth/cancel` shows `Could not stop sign-in: <cause>. Run /login again.`. A start call that fails after Esc shows `Login failed: <cause>. Run /login again.`.
 - A failed `turn/start` or `turn/steer` returns its text to the composer ahead of any newer draft. A returned text that starts with `/` is sent unchanged until the user edits it. A failed follow-up returns to the head of the queue. A failed `turn/start` sets `failed`. A failed steer keeps the turn state. The next item gives the one exception.
 - On a remote machine, a `turn/start`, `turn/steer` or follow-up call that fails with no JSON-RPC error reply has an unknown outcome. The TUI MUST NOT return its text to the composer or to the queue, because the server can have applied it. The TUI MUST set `failed` for all three. The notice MUST read `<op> outcome unknown; inspect the thread before sending again. The text is in history.`, where `<op>` is `send`, `steer` or `followup`.
 - A tool declined because of a new instruction MUST report `Declined: replaced by your new instruction`.
 - A prompt sent before a thread exists stays in the composer with `thread is not ready; wait for startup or use /new to retry`.
 - A failed keyword list MUST NOT block prompting.
 - An interrupt result for an earlier turn MUST NOT change the current state, and it MUST show no notice.
-- A failed `turn/interrupt` shows `Interrupt failed: <cause>. Press Esc twice to try again.`. The state stays as it was.
+- A failed `turn/interrupt` shows `Interrupt failed: <cause>. If the turn is still running, press Esc twice.`. The state stays as it was.
 - Unless another message is specified, operation errors MUST name the action, cause and recovery without an RPC code or internal operation identifier. A failed resume MUST show `Resume failed: <cause>. Run /resume to pick a thread, or /new.`
 - When a global preset fails for missing credentials, show only the provider’s sign-in command as recovery: `/login <provider>`.
 - An unknown preset MUST show `Preset failed: unknown preset <name>. Run /preset to list presets.`
@@ -1243,7 +1243,7 @@ The sandbox choice is an ask card with the options Accept and Dangerously accept
 ## Presets, usage, agents, and run
 
 - `/login` MUST group rows under `Signed in`, `Providers`, and `Runners`.
-- `/model` MUST select a single model and reasoning effort without duplicating Presets.
+- `/model` MUST select a single model and thinking effort without duplicating Presets.
 - `/preset` MUST support `global` and `thread` scopes, with `Reset` restoring `Inherited` global values.
 - Preset and decider lists MUST wrap the highlighted row’s clipped detail in the preview below the items. A candidate row MUST drop `decisions:` before cutting an overlong detail.
 - `/preset` MUST end with a fixed `Decider` row, so the row count never changes.

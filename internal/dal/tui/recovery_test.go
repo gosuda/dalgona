@@ -57,7 +57,7 @@ func TestErrorNoticesNameRecovery(t *testing.T) {
 				m, _ = drive(t, m, resultMsg{op: "loginCancel", err: errors.New("connection reset")})
 				return m
 			},
-			want: "Cancel sign-in failed: connection reset. Run /login again.",
+			want: "Could not stop sign-in: connection reset. Run /login again.",
 		},
 		{
 			name: "sign-in start fails after Esc",

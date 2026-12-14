@@ -17,10 +17,10 @@ import (
 const activeSuffix = " (active)"
 
 const (
-	listHint   = "↑/↓ choose · Enter select · Esc cancel"
-	modelHint  = "↑/↓ choose · </> effort · Enter select · Esc cancel"
+	listHint   = "↑/↓ choose · Enter select · Esc close"
+	modelHint  = "↑/↓ choose · </> effort · Enter select · Esc close"
 	autoHint   = "Ctrl+T auto · "
-	presetHint = "↑/↓ choose · Tab scope · Enter select · Delete reset · Esc cancel"
+	presetHint = "↑/↓ choose · Tab switch scope · Enter select · Delete reset · Esc close"
 	queueHint  = "↑/↓ move · Esc close"
 )
 

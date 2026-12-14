@@ -189,7 +189,7 @@ func (m *machineModel) updateMachineRows() {
 	for _, machine := range p.machines {
 		phase := machine.Phase
 		if session := m.sessions[machine.ID]; session != nil && len(session.model.approvals) > 0 {
-			phase = fmt.Sprintf("%s · %d decisions", phase, len(session.model.approvals))
+			phase = fmt.Sprintf("%s · %s", phase, pluralText(len(session.model.approvals), "decision"))
 		}
 		if machine.ID == m.active.model.conn.link.Endpoint {
 			phase += " · selected"
@@ -424,7 +424,7 @@ func (m *machineModel) machineAdded(result machineActionResult) tea.Cmd {
 		return m.refreshMachinePanel()
 	}
 	if canceled {
-		p.form, p.err = nil, "Setup canceled after the machine was saved. Connect it from Machines."
+		p.form, p.err = nil, "Setup stopped after the machine was saved. Connect it from Machines."
 		return m.refreshMachinePanel()
 	}
 	machine, ok := m.machine(result.action.id)
@@ -455,23 +455,23 @@ func (f *machineForm) view(screen *screenState, working bool, notice string) pan
 	if working {
 		view.body = []string{cmp.Or(notice, "Adding machine…")}
 		if notice == "" {
-			view.actions = []string{"Esc cancel setup"}
+			view.actions = []string{"Esc stop setup"}
 		}
 		return view
 	}
 	if f.step < len(f.fields()) {
 		view.body = []string{f.fields()[f.step]}
-		view.actions = []string{"Enter next · Esc cancel"}
+		view.actions = []string{"Enter continue · Esc close"}
 		if notice != "" {
 			view.body = append(view.body, notice)
 		}
 		return view
 	}
 	view.body = f.consentLines(screen)
-	view.actions = []string{"Enter confirm · Esc cancel"}
+	view.actions = []string{"Enter confirm · Esc close"}
 	if !f.consentVisible(screen) {
 		view.body = []string{"Enlarge the terminal to review and confirm"}
-		view.actions = []string{"Esc cancel"}
+		view.actions = []string{"Esc stop setup"}
 	}
 	return view
 }

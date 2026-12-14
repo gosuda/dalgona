@@ -794,7 +794,7 @@ func (m *model) advisorToggled(enabled bool) {
 
 func advisorFailure(err error) string {
 	if rpcErr, ok := errors.AsType[*rpc.RPCError](err); ok && rpcErr.Code == -32001 {
-		return sanitizeText("advisor unavailable: " + rpcErr.Message + "; set [advisor] enabled = true in config.toml, then restart dalgona")
+		return sanitizeText(fmt.Sprintf("advisor unavailable: %s; set [advisor] enabled = true in config.toml, then restart dalgona", rpcErr.Message))
 	}
 	return sanitizeText(fmt.Sprintf("Advisor request failed: %s. Retry the /advisor command.", failureCause(err)))
 }
@@ -860,7 +860,7 @@ func (m *model) applyResultError(msg resultMsg) tea.Cmd {
 	}
 	if msg.op == "interrupt" {
 		if msg.turnID == "" || msg.turnID == m.thread.turnID {
-			m.errorf("Interrupt failed: %s. Press Esc twice to try again.", failureCause(msg.err))
+			m.errorf("Interrupt failed: %s. If the turn is still running, press Esc twice.", failureCause(msg.err))
 		}
 		return nil
 	}
@@ -1275,7 +1275,7 @@ func (m *model) applyLogin(value any) tea.Cmd {
 	if url == "" {
 		return nil
 	}
-	notice := "Open " + url + " to sign in"
+	notice := fmt.Sprintf("Open %s to sign in", url)
 	if code != "" {
 		notice += "; enter code " + code
 	}

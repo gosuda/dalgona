@@ -398,7 +398,7 @@ func TestLoginEscDuringStartKeepsPanelUntilAnswer(t *testing.T) {
 	if m.login == nil {
 		t.Fatal("login panel closed before the start call answered, so the cancel has no panel to wait on")
 	}
-	assertContains(t, m.View().Content, "Cancelling sign-in")
+	assertContains(t, m.View().Content, "Stopping sign-in")
 }
 
 func TestLoginEscDuringStartCancelsWhenStartAnswers(t *testing.T) {

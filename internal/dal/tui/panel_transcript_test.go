@@ -65,7 +65,7 @@ func TestPanelErrorsExplainRecoveryWithoutWireCodes(t *testing.T) {
 		"undoFilesDryRun": "File restore preview failed: offline. Run /undo-files again.",
 		"undoFilesApply":  "File restore failed: offline. Check your files before retrying /undo-files.",
 		"handoff":         "Handoff failed: offline. Run /handoff again.",
-		"interrupt":       "Interrupt failed: offline. Press Esc twice to try again.",
+		"interrupt":       "Interrupt failed: offline. If the turn is still running, press Esc twice.",
 	} {
 		for _, width := range []int{60, 120} {
 			t.Run(fmt.Sprintf("%s/%d", op, width), func(t *testing.T) {

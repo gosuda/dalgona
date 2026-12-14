@@ -23,7 +23,7 @@ const (
 	popupCommand    = "command"
 	popupFile       = "file"
 	fileDebounce    = 120 * time.Millisecond
-	fileSearchGone  = "File search is unavailable on this server"
+	fileSearchGone  = "File search is unavailable on this server. Type the path instead."
 	noCommand       = "No matching command: try /help."
 	fileRPCNotFound = -32601
 

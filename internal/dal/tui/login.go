@@ -27,9 +27,9 @@ const (
 	loginProvidersHint = "Type to filter · ↑/↓ choose · Enter select · Esc close"
 	loginMethodsHint   = "↑/↓ choose · Enter select · Esc back"
 	loginKeyHint       = "Enter save · Esc back"
-	loginWaitingHint   = "Esc cancel the sign-in · waiting for the provider"
-	loginManualHint    = "Paste code or redirect URL · Enter submit · Esc cancel"
-	loginCancelHint    = "Cancelling sign-in…"
+	loginWaitingHint   = "Esc stop sign-in · waiting for the provider"
+	loginManualHint    = "Paste code or redirect URL · Enter submit · Esc stop sign-in"
+	loginCancelHint    = "Stopping sign-in…"
 )
 
 const (
@@ -367,7 +367,7 @@ func (m *model) loginUnavailableNote(provider rpc.AuthDescriptor) string {
 	if provider.UnavailableReason != "" {
 		return sanitizeText(provider.UnavailableReason)
 	}
-	return "Run `" + cmp.Or(m.conn.product, "dalgona") + " login " + sanitizeText(provider.Target.ID) + "` in a shell to sign in."
+	return fmt.Sprintf("Run `%s login %s` in a shell to sign in.", cmp.Or(m.conn.product, "dalgona"), sanitizeText(provider.Target.ID))
 }
 
 func (m *model) loginKeyView() panelView {
@@ -728,7 +728,7 @@ func (m *model) applyLoginEndResult(msg resultMsg) {
 		return
 	}
 	if msg.err != nil {
-		m.errorf("Cancel sign-in failed: %s. Run /login again.", loginError(msg.err))
+		m.errorf("Could not stop sign-in: %s. Run /login again.", loginError(msg.err))
 	}
 }
 
