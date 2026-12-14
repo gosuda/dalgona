@@ -22,23 +22,47 @@ env:
 
 jobs:
   desktop:
+    needs: web
+    if: ${{ !cancelled() }}
     permissions:
       contents: read
     runs-on: depot-ubuntu-24.04-8
     timeout-minutes: 40
     steps:
+      - &require_web
+        name: Require verified shared assets
+        env:
+          SHARED_RESULT: ${{ needs.web.result }}
+        shell: bash
+        run: |
+          if [ "$SHARED_RESULT" != success ]; then
+            printf 'Web verification ended with %s. Re-run the web job before Go verification.\n' "$SHARED_RESULT" >&2
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          persist-credentials: false
+      - &download_web
+        name: Download this run's verified web assets
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-web-assets
+          path: internal/dalgona/webui/dist
+          digest-mismatch: error
+      - &setup_go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         env:
           NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
         id: go
         with:
           go-version-file: go.mod
           cache: false
-      - name: Resolve Go cache paths
+      - &go_cache_paths
+        name: Resolve Go cache paths
         id: cache_paths
         uses: ./.github/actions/go-cache-paths
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - &go_cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ steps.cache_paths.outputs.build }}
@@ -54,47 +78,84 @@ jobs:
       - name: Gio Linux packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libxfixes-dev libvulkan-dev xvfb xauth dbus
-      - name: Install just 1.59.0
+          sudo apt-get install -y --no-install-recommends gcc pkg-config libwayland-dev libx11-dev libx11-xcb-dev libxkbcommon-x11-dev libgles2-mesa-dev libegl1-mesa-dev libffi-dev libxcursor-dev libxfixes-dev libvulkan-dev xvfb xauth dbus libxkbcommon-dev libegl-mesa0 libgl1-mesa-dri desktop-file-utils
+      - &install_just
+        name: Install just 1.59.0
+        shell: bash
         run: |
-          curl -fsSLo /tmp/just.tar.gz https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz
-          echo "409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e  /tmp/just.tar.gz" | sha256sum --check
-          sudo tar -xzf /tmp/just.tar.gz -C /usr/local/bin just
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-X64)
+              target=x86_64-unknown-linux-musl.tar.gz
+              digest=409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e ;;
+            macOS-ARM64)
+              target=aarch64-apple-darwin.tar.gz
+              digest=6574cea774ed4cae12e24b6aa11857de33e80dab4667cf628fd5840df96a2a9d ;;
+            macOS-X64)
+              target=x86_64-apple-darwin.tar.gz
+              digest=036ead9df9bc31dbae9934ae3b4236ed124d0bafcffd33439460ae084d5c9cb7 ;;
+            Windows-X64)
+              target=x86_64-pc-windows-msvc.zip
+              digest=9c5463e2d0974e31bee71346aa5cbf19167de1585a4abc1bae7b3b04604ea9c0 ;;
+            *) printf 'Unsupported runner: %s-%s\n' "$RUNNER_OS" "$RUNNER_ARCH" >&2; exit 1 ;;
+          esac
+          mkdir "$RUNNER_TEMP/just-bin"
+          cd "$RUNNER_TEMP/just-bin"
+          curl -fsSL -o "$target" "https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-$target"
+          if command -v sha256sum >/dev/null; then
+            printf '%s  %s\n' "$digest" "$target" | sha256sum --check
+          else
+            printf '%s  %s\n' "$digest" "$target" | shasum -a 256 --check
+          fi
+          if [[ $target == *.zip ]]; then
+            unzip "$target" just.exe
+          else
+            tar -xzf "$target" just
+          fi
+          printf '%s\n' "$RUNNER_TEMP/just-bin" >> "$GITHUB_PATH"
       - run: |
           unset GOCACHEPROG
           just desktop-check
       - run: |
           unset GOCACHEPROG
           just desktop-build
+      - name: Run native X11 window and clipboard integration tests
+        run: |
+          unset GOCACHEPROG WAYLAND_DISPLAY EGL_PLATFORM
+          LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- xvfb-run -a go test -count=1 -p 1 -tags gui,guiintegration ./cmd/dalgona-gui/... ./internal/dalgona/gui/...
+      - name: Assemble the Linux desktop package
+        run: |
+          unset GOCACHEPROG
+          just desktop-package
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.15.0"
+      - name: Check the live web fixture in headless Chrome
+        run: |
+          unset GOCACHEPROG
+          export GIT_CONFIG_GLOBAL="$RUNNER_TEMP/fixture.gitconfig"
+          git config --global user.name 'CI fixture'
+          git config --global user.email 'fixture@example.invalid'
+          source llmstub/live-workspace.sh
+          start_live_check "$RUNNER_TEMP/browser" dalgona >/dev/null
+          just --set live_root_dalgona "$RUNNER_TEMP/browser" live-browser-dalgona
 
   desktop-macos:
+    needs: web
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) }}
     permissions:
       contents: read
     runs-on: depot-macos-latest
     timeout-minutes: 40
     steps:
+      - *require_web
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        env:
-          NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
-        id: go
         with:
-          go-version-file: go.mod
-          cache: false
-      - name: Resolve Go cache paths
-        id: cache_paths
-        uses: ./.github/actions/go-cache-paths
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ steps.cache_paths.outputs.build }}
-            ${{ steps.cache_paths.outputs.module }}
-            ${{ runner.temp }}/golangci-lint
-          key: go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: |
-            go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+          persist-credentials: false
+      - *download_web
+      - *setup_go
+      - *go_cache_paths
+      - *go_cache
+      - *install_just
       - name: Record native target
         run: |
           unset GOCACHEPROG
@@ -115,8 +176,18 @@ jobs:
       - run: |
           unset GOCACHEPROG
           just desktop-build
+      - &native_integration
+        name: Run native GUI integration tests
+        run: |
+          unset GOCACHEPROG
+          go test -count=1 -p 1 -v -tags gui,guiintegration ./cmd/dalgona-gui/... ./internal/dalgona/gui/...
+      - name: Assemble and verify the universal DMG
+        run: |
+          unset GOCACHEPROG
+          DALGONA_PACKAGE_VERSION=0.0.1 bash deploy/desktop/package-macos.sh --check-only
 
   desktop-windows:
+    needs: web
     permissions:
       contents: read
     if: ${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) }}
@@ -126,27 +197,19 @@ jobs:
       run:
         shell: bash
     steps:
+      - *require_web
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        env:
-          NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
-        id: go
         with:
-          go-version-file: go.mod
-          cache: false
-      - name: Resolve Go cache paths
-        id: cache_paths
-        uses: ./.github/actions/go-cache-paths
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ${{ steps.cache_paths.outputs.build }}
-            ${{ steps.cache_paths.outputs.module }}
-            ${{ runner.temp }}/golangci-lint
-          key: go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}
-          restore-keys: |
-            go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+          persist-credentials: false
+      - *download_web
+      - *setup_go
+      - *go_cache_paths
+      - *go_cache
+      - *install_just
+      - name: Record native target
+        run: |
+          unset GOCACHEPROG
+          echo "native execution: $(go env GOOS)/$(go env GOARCH) CGO_ENABLED=$(go env CGO_ENABLED)"
       - name: Validate MSI inputs without signing
         shell: powershell
         run: |
@@ -173,6 +236,17 @@ jobs:
         run: |
           unset GOCACHEPROG
           just desktop-build
+      - *native_integration
+      - name: Assemble and verify the MSI
+        shell: powershell
+        run: |
+          Remove-Item Env:GOCACHEPROG -ErrorAction SilentlyContinue
+          $env:DALGONA_PACKAGE_VERSION = '0.0.1'
+          $tools = Join-Path $env:RUNNER_TEMP 'wix-tools'
+          dotnet tool install wix --version 5.0.2 --tool-path $tools
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:PATH = "$tools;$env:PATH"
+          & ./deploy/desktop/package-windows.ps1 -CheckOnly
 
   go:
     permissions:
@@ -202,21 +276,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Require verified shared assets
-        env:
-          SHARED_RESULT: ${{ needs.web.result }}
-        run: |
-          if [ "$SHARED_RESULT" != success ]; then
-            printf 'Web verification ended with %s. Re-run the web job before Go verification.\n' "$SHARED_RESULT" >&2
-            exit 1
-          fi
+      - *require_web
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Download this run's verified web assets
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: verified-web-assets
-          path: internal/dalgona/webui/dist
-          digest-mismatch: error
+          persist-credentials: false
+      - *download_web
       - name: Install Linux graphics development packages
         if: runner.os == 'Linux'
         run: |
@@ -249,7 +313,7 @@ jobs:
           require-checksums: true
           enable-cache: false
       - run: uv python install 3.15
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      - *install_just
       - name: Verify Go contracts
         run: |
           unset GOCACHEPROG
@@ -277,21 +341,11 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Require verified shared assets
-        env:
-          SHARED_RESULT: ${{ needs.web.result }}
-        run: |
-          if [ "$SHARED_RESULT" != success ]; then
-            printf 'Web verification ended with %s. Re-run the web job before Go verification.\n' "$SHARED_RESULT" >&2
-            exit 1
-          fi
+      - *require_web
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Download this run's verified web assets
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: verified-web-assets
-          path: internal/dalgona/webui/dist
-          digest-mismatch: error
+          persist-credentials: false
+      - *download_web
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         env:
           NODE_OPTIONS: '--require ./.github/actions/go-cache-paths/isolate.cjs'
@@ -311,7 +365,7 @@ jobs:
           key: go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-${{ matrix.lane }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-${{ matrix.lane }}-
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      - *install_just
       - name: Vet native packages
         run: |
           unset GOCACHEPROG
@@ -324,6 +378,52 @@ jobs:
         run: |
           unset GOCACHEPROG
           just verify-native-test
+
+  dist:
+    needs: web
+    permissions:
+      contents: read
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) }}
+    runs-on: depot-ubuntu-24.04-8
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - *require_web
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - *download_web
+      - *setup_go
+      - *go_cache_paths
+      - *go_cache
+      - *install_just
+      - name: Build the six release targets with and without the report client overlay
+        run: |
+          unset GOCACHEPROG
+          just dist-from-web
+          mv dist "$RUNNER_TEMP/plain"
+          DALGONA_REPORT_CLIENT_ID=ci-overlay-check just dist-from-web
+      - name: Verify both release matrices and the report client overlay
+        run: |
+          unset GOCACHEPROG
+          for os in linux darwin windows; do
+            suffix=''
+            if [[ $os == windows ]]; then suffix=.exe; fi
+            for arch in amd64 arm64; do
+              for bin in dal dalgona; do
+                file="$bin-$os-$arch$suffix"
+                for dir in "$RUNNER_TEMP/plain" dist; do
+                  info=$(go version -m "$dir/$file")
+                  grep -Fx $'\tbuild\t'"GOOS=$os" <<<"$info"
+                  grep -Fx $'\tbuild\t'"GOARCH=$arch" <<<"$info"
+                done
+              done
+              LC_ALL=C grep -aFq ci-overlay-check "dist/dalgona-$os-$arch$suffix"
+            done
+          done
+
   web:
     permissions:
       contents: read
@@ -334,6 +434,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
         id: checkout
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         id: node

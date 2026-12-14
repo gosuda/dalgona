@@ -72,15 +72,15 @@ The mirror maps `journal.jsonl` onto these keys:
 
 `status` is `ok` or `damaged`, `head_seq` is a non-negative integer, and `updated_at` is RFC 3339 UTC. Loads MUST coerce a bad `status` to `damaged` and a missing or negative `head_seq` to 0. An upsert MUST keep a prior `damaged` status.
 
-Every mirror write MUST add the index rows of the session inside the same batch as its event rows. A session replacement MUST delete the index rows of the session first. A rebuilt mirror MUST rebuild the index from JSONL, because the index is derived data.
+Every mirror write MUST add the index rows of the thread inside the same batch as its event rows. A thread replacement MUST delete the index rows of the thread first. A rebuilt mirror MUST rebuild the index from JSONL, because the index is derived data.
 
-The index holds the inline `text` of `user.message` and `assistant.message` events and the `name` of `thread.named` events. `Search` MUST index no other event and no text that lives in a blob. `Search` MUST reject a query whose term holds fewer than 3 runes. `Search` MUST rank sessions by their best matching row and MUST cap the result at 1000 sessions.
+The index holds the inline `text` of `user.message` and `assistant.message` events and the `name` of `thread.named` events. `Search` MUST index no other event and no text that lives in a blob. `Search` MUST reject a query whose term holds fewer than 3 runes. `Search` MUST rank threads by their best matching row and MUST cap the result at 1000 threads.
 
 The index stores the lowercase rune trigrams of each indexed body as posting keys. `Search` MUST intersect the posting sets of every term trigram. It MUST verify each term as a case-insensitive substring of a candidate body before it returns a hit.
 
-`Search` MUST omit a session whose first event is `session.created` with `ephemeral` set to `true`. The index still holds the rows of that session. `Search` MUST keep every other session. That includes a session whose `session.created` event has `ephemeral` absent or `false`. It also includes a session whose first event has another type and sets `ephemeral`. A positive `Limit` below 1000 MUST lower the cap. `Search` MUST apply the cap and the limit after it omits ephemeral sessions. An omitted session never uses a slot of the result.
+`Search` MUST omit a thread whose first event is `session.created` with `ephemeral` set to `true`. The index still holds the rows of that thread. `Search` MUST keep every other thread. That includes a thread whose `session.created` event has `ephemeral` absent or `false`. It also includes a thread whose first event has another type and sets `ephemeral`. A positive `Limit` below 1000 MUST lower the cap. `Search` MUST apply the cap and the limit after it omits ephemeral threads. An omitted thread never uses a slot of the result.
 
-The mirror MUST remove the rows of one session with one batch. That batch deletes the posting keys, the index rows, the event rows, and the session row of the session. It MUST NOT change the JSONL file, which stays append-only. A removal of a session with no rows MUST succeed and MUST NOT change another session.
+The mirror MUST remove the rows of one thread with one batch. That batch deletes the posting keys, the index rows, the event rows, and the thread row. It MUST NOT change the JSONL file, which stays append-only. A removal of a thread with no rows MUST succeed and MUST NOT change another thread.
 
 The mirror MUST record its schema version in the `v` key. The store MUST reject a mirror whose version exceeds the supported version. A mirror without the key adopts version 1 with no row changes.
 

@@ -853,7 +853,13 @@ The composer MUST show its error as an alert beside the message field. The messa
 The `page live regions` tests in `web/src/lib/components/App.dom.test.ts` check these rules.
 `web/checks/approval-actions.js` checks the approval card at 320x568, 375x812 and 667x375. It checks that the card holds its actions and that they do not cover the composer, at both ends of the dock's scroll. It checks that the composer shows its label and one field row, and that it is no taller than that while the dock scrolls. `web/checks/dock.js` checks the composer dock at the start, the middle and the end of the document. `web/checks/sidebar-cap.js` checks the thread list cap and its scroll. `web/checks/status-band.js` checks the band drops and keeps items at narrow widths. `web/checks/band-rows.js` checks, in a window wider than 640 px, that no band item drops and every row ends at the band's right edge. `web/checks/forced-colors-selection.js` checks the selected thread border under forced colours. `web/checks/skip-link.js` checks the skip link to the transcript at 1280x800, on a thread whose transcript holds more than its column shows.
 
-No `just` recipe runs the scripts in `web/checks`. Each script measures layout in a real browser, and the component tests cannot measure layout. Run each script in the page that `just live-up-dalgona` serves, at the viewports that this document names for it. A script passes when it returns `ok: true`. A rule that only these scripts check has no automated test.
+`just live-browser-dalgona` MUST run `web/checks/run.mjs` in headless Chrome or Chromium against the live fixture.
+The driver MUST fail on setup errors, page errors or failed checks.
+The driver MUST check layout at 667x375 and measure desktop and drawer sidebar width caps.
+The driver MUST accept and decline separate pending commands and verify each command's outcome.
+The driver MUST check reduced motion during a running turn.
+An exhausted poll MUST name the failed check and exit nonzero.
+Operators MUST run checks outside the driver separately at their specified viewports.
 
 ## Wave 2D and 2E parity
 

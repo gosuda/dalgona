@@ -26,15 +26,19 @@ For persistence changes, test interruption and damaged input against [journal.md
 
 Live debugging: `just live-up-dal` or `just live-up-dalgona`, then follow [live-debug.md](docs/dal/spec/live-debug.md); `just live-down-dal` or `just live-down-dalgona` stops that product.
 
+With `just live-up-dalgona` running, use `just live-browser-dalgona` to check the Web UI in Chrome or Chromium. The check leaves the stack running.
+
 ## Use the declared tools
 
 Use the versions pinned in [go.mod](go.mod) and [web/package.json](web/package.json). Do not weaken a gate, raise a limit, or exclude a failing test to make a change pass.
 
-[justfile](justfile) declares `fmt-check`, `vet`, `lint`, `test`, `vuln`, `hashline-model`, `spec-style`, `docs-links`, `web-check`, and `cf-check`. Run them together with `just verify`. `test` uses the race detector. `hashline-model` and `spec-style` require `uv` and fail when it is absent.
+[justfile](justfile) declares `fmt-check`, `vet`, `lint`, `test`, `vuln`, `driftgate`, `hashline-model`, `spec-style`, `docs-links`, `web-check`, and `cf-check`. Run them together with `just verify`. `test` uses the race detector. `hashline-model` and `spec-style` require `uv` and fail when it is absent.
 
-`just verify-go` groups the five Go checks. `just verify-shared` groups the model, specification, docs links, web, and Cloudflare checks. `just verify` runs both groups. [CI](docs/dal/spec/ci.md) runs the Go checks and the shared checks as four Linux jobs on Depot runners, with Go verification also running on macOS and Windows.
+`just verify-go` groups the six Go checks. `just verify-shared` groups the model, specification, docs links, web, and Cloudflare checks. `just verify` runs both groups. [CI](docs/dal/spec/ci.md) runs the Go checks and the shared checks as four Linux jobs on Depot runners, with Go verification also running on macOS and Windows.
 
-Use `just web` to install the locked web dependencies and build the assets. `web-check` uses the installed web tools. `cf-check` installs the locked Cloudflare dependencies before its checks. `just build` builds both binaries for the host into `bin/`; `just dal` and `just dalgona` run them from source and pass their arguments through. `just dist` builds all release binaries. `just box-dist` builds the two Linux `dalgona` binaries for the remote box image, and `just box-image` builds those binaries and the image.
+Run `just hook-install` once after cloning, because a fresh clone has no `pre-commit` hook. The installer builds the version pinned in go.mod in Git's private bin directory using Lefthook's own dependencies. The hook runs `just verify-hook`, which runs every check of `just verify` on a temporary export of the staged tree. Changes under internal/dalgona/gui or cmd/dalgona-gui run `just desktop-check-static` first. It uses a private `dalgona-verify-hook` directory under `$XDG_CACHE_HOME` or `$HOME/.cache` outside `/tmp`. It refuses a changed staged tree at completion or unstaged edits to `justfile`, `lefthook.yml`, or a present `lefthook-local.yml` at startup. Other unstaged edits do not affect checks. Review working tree hook files before committing because Lefthook and Just read them before verification starts.
+
+Use `just web` to install the locked web dependencies and build the assets. `web-check` uses the installed web tools. `cf-check` installs the locked Cloudflare dependencies before its checks. `just build` builds both binaries for the host into `bin/`; `just dal` and `just dalgona` run them from source and pass their arguments through. `just dist` builds all release binaries. `just box-dist` builds the two Linux `dalgona` binaries for the remote box image, and `just box-image` writes a multi-platform OCI archive to `dist/dalgona-box-<tag>.oci.tar`. Run release builds from a clean checkout.
 
 Report the checks you ran, their results, and any untested requirement. Distinguish local checks from live-provider, reboot, desktop-app, and cloud-service checks.
 

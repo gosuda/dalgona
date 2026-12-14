@@ -29,6 +29,73 @@ vuln:
 driftgate:
     go test -race -count=1 ./internal/driftgate/...
 
+hook-install:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    module=github.com/evilmartians/lefthook/v2
+    version=$(GOWORK=off go list -m -f '{{{{.Version}}' "$module")
+    GOBIN="$(git rev-parse --path-format=absolute --git-common-dir)/bin"
+    export GOBIN
+    go install "$module@$version"
+    "$GOBIN/lefthook" install
+
+[private]
+verify-hook:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    root={{quote(justfile_directory())}}
+    git_read=(env -u GIT_PREFIX -u GIT_WORK_TREE git -C "$root")
+    tree=$("${git_read[@]}" write-tree)
+    hooks=(justfile lefthook.yml)
+    if [[ -e lefthook-local.yml || -L lefthook-local.yml ]]; then
+        hooks+=(lefthook-local.yml)
+    fi
+    for path in "${hooks[@]}"; do
+        if ! staged=$("${git_read[@]}" rev-parse --verify ":$path") ||
+           ! actual=$("${git_read[@]}" hash-object "$path") || [[ "$actual" != "$staged" ]]; then
+            printf 'verify-hook: bootstrap file differs from index: %s\n' "$path" >&2
+            exit 1
+        fi
+    done
+    unset UV_CONFIG_FILE
+    export GOWORK=off GOENV=off GOFLAGS='' UV_NO_CONFIG=1 PNPM_CONFIG_IGNORE_PNPMFILE=true
+    cache=${XDG_CACHE_HOME:-$HOME/.cache}
+    mkdir -p -- "$cache"
+    cache=$(realpath -- "$cache")
+    if [[ "$cache/" == /tmp/* || "$cache/" == /private/tmp/* ]]; then
+        printf 'verify-hook: unsafe cache directory: %s\n' "$cache" >&2
+        exit 1
+    fi
+    private="$cache/dalgona-verify-hook"
+    (umask 077; mkdir -p -- "$private")
+    if [[ -L "$private" || ! -O "$private" || -z $(find "$private" -prune -type d -perm 0700 -print) ]]; then
+        printf 'verify-hook: expected a private directory owned by you with mode 0700: %s\n' "$private" >&2
+        exit 1
+    fi
+    scratch=$(mktemp -d "$private/run.XXXXXXXX")
+    trap 'rm -rf -- "${scratch:?}"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    export_dir="$scratch/tree"
+    mkdir "$export_dir"
+    snapshot=(env GIT_INDEX_FILE="$scratch/index" "${git_read[@]}")
+    "${snapshot[@]}" read-tree "$tree"
+    "${snapshot[@]}" checkout-index --all --prefix="$export_dir/"
+    checks=(verify)
+    if ! "${snapshot[@]}" diff --cached --quiet -- internal/dalgona/gui cmd/dalgona-gui; then
+        checks=(desktop-check-static verify)
+    fi
+    status=0
+    env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_COMMON_DIR \
+        "{{just_executable()}}" --justfile "$export_dir/justfile" "${checks[@]}" || status=$?
+    current=$("${git_read[@]}" write-tree)
+    if [[ "$tree" != "$current" ]]; then
+        printf '%s\n' 'verify-hook: the staged tree changed during verification' >&2
+        exit 1
+    fi
+    exit "$status"
+
 hashline-model:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -53,17 +120,17 @@ docs-links:
     python3 docs/check_links.py
 
 web:
-    pnpm -C web install --frozen-lockfile
-    pnpm -C web build
+    pnpm -C web --ignore-workspace install --frozen-lockfile --ignore-pnpmfile
+    pnpm -C web --ignore-workspace build
     touch internal/dalgona/webui/dist/.gitkeep
 
 web-check: web
-    pnpm -C web exec biome ci
-    pnpm -C web exec vitest run
-    pnpm -C web exec svelte-check
+    pnpm -C web --ignore-workspace exec biome ci
+    pnpm -C web --ignore-workspace exec vitest run
+    pnpm -C web --ignore-workspace exec svelte-check
 
 cf-check:
-    pnpm -C deploy/cloudflare install --frozen-lockfile
+    pnpm -C deploy/cloudflare install --frozen-lockfile --ignore-pnpmfile
     pnpm -C deploy/cloudflare exec tsc --noEmit
     pnpm -C deploy/cloudflare exec tsc --noEmit -p tsconfig.test.json
     pnpm -C deploy/cloudflare exec biome ci .
@@ -114,12 +181,26 @@ require-web-dist:
     #!/usr/bin/env bash
     set -euo pipefail
     dist_dir={{quote(justfile_directory())}}/internal/dalgona/webui/dist
-    if [ ! -f "$dist_dir/index.html" ] || [ -z "$(find "$dist_dir" -mindepth 1 -maxdepth 1 ! -name '.gitkeep' -print -quit)" ]; then
+    if [ ! -s "$dist_dir/index.html" ]; then
         echo "webui: internal/dalgona/webui/dist has no built web assets; run just web" >&2
         exit 1
     fi
 
-dist: web require-web-dist
+[private]
+require-clean-tree:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tracked=$(git status --porcelain --untracked-files=no)
+    untracked=$(git ls-files --others --exclude-standard -- . ':(exclude)internal/dalgona/webui/dist/**' ':(exclude)dist/**')
+    if [ -n "$tracked" ] || [ -n "$untracked" ]; then
+        echo "require-clean-tree: commit or stash changes; release binaries must name a committed revision" >&2
+        exit 1
+    fi
+
+dist: web dist-from-web
+
+[private]
+dist-from-web: require-clean-tree require-web-dist
     #!/usr/bin/env bash
     set -euo pipefail
     overlay_dir=""
@@ -161,7 +242,7 @@ dist: web require-web-dist
         done
     done
 
-box-dist: require-web-dist
+box-dist: require-clean-tree require-web-dist
     #!/usr/bin/env bash
     set -euo pipefail
     mkdir -p dist
@@ -170,10 +251,11 @@ box-dist: require-web-dist
         CGO_ENABLED=0 GOOS=linux GOARCH=$arch go build -trimpath -o "dist/dalgona-linux-$arch" ./cmd/dalgona
     done
 
-box_tag := `git describe --tags --exact-match HEAD 2>/dev/null || git rev-parse --short=12 HEAD`
-
 box-image: box-dist
-    docker buildx build -f deploy/box/Dockerfile --platform linux/amd64,linux/arm64 -t dalgona-box:{{box_tag}} .
+    #!/usr/bin/env bash
+    set -euo pipefail
+    box_tag=$(git describe --tags --exact-match HEAD 2>/dev/null || git rev-parse --short=12 HEAD)
+    docker buildx build -f deploy/box/Dockerfile --platform linux/amd64,linux/arm64 --output "type=oci,dest=dist/dalgona-box-$box_tag.oci.tar" -t "dalgona-box:$box_tag" .
 
 [private]
 desktop-tags:
@@ -240,8 +322,11 @@ desktop-check-gui:
     tags=$("{{just_executable()}}" --justfile "{{justfile()}}" desktop-tags)
     echo "desktop-check-gui: tags $tags"
     go test -race -count=1 -tags "$tags" ./cmd/dalgona-gui/... ./internal/dalgona/gui/...
-    (cd internal/dalgona/gui/platform/fontfaces && sha256sum --check --quiet SHA256SUMS)
-    if go list -deps ./cmd/dal ./cmd/dalgona | grep -q '^gioui\.org'; then
+    checksum=(sha256sum --check --quiet)
+    if [ "$(go env GOOS)" = darwin ]; then checksum=(shasum -a 256 --check); fi
+    (cd internal/dalgona/gui/platform/fontfaces && "${checksum[@]}" SHA256SUMS)
+    deps=$(go list -deps ./cmd/dal ./cmd/dalgona)
+    if grep -q '^gioui\.org' <<<"$deps"; then
         echo "desktop-check-gui: a headless binary imports gioui.org" >&2
         exit 1
     fi
@@ -446,11 +531,12 @@ desktop-package:
     case ",$tags," in
         *,nox11,*|*,nowayland,*) echo "desktop-package: the package needs the X11 and Wayland backends; this host builds with tags $tags" >&2; exit 1 ;;
     esac
-    name=$(git config --global user.name) && email=$(git config --global user.email) || { echo "desktop-package: set the global git identity; the Maintainer field uses it" >&2; exit 1; }
-    if tag=$(git describe --tags --exact-match HEAD 2>/dev/null); then
+    maintainer=$(git log -1 --format='%cn <%ce>')
+    if tag=$(git describe --tags --exact-match --match 'v[0-9]*' HEAD 2>/dev/null) && dpkg --validate-version "${tag#v}"; then
         version=${tag#v}
     else
-        version="0.0.0~git$(git log -1 --format=%cd --date=format:%Y%m%d).$(git rev-parse --short=12 HEAD)"
+        revision=$(git rev-parse HEAD)
+        version="0.0.0~git$(git log -1 --format=%cd --date=format:%Y%m%d).${revision:0:12}"
     fi
     SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
     export SOURCE_DATE_EPOCH
@@ -468,7 +554,7 @@ desktop-package:
         *,novulkan,*) ;;
         *) recommends="$recommends, libvulkan1" ;;
     esac
-    printf '%s\n' "Package: dalgona-gui" "Version: $version" "Architecture: $arch" "Maintainer: $name <$email>" \
+    printf '%s\n' "Package: dalgona-gui" "Version: $version" "Architecture: $arch" "Maintainer: $maintainer" \
         "Depends: libc6, libegl1, libgles2, libwayland-client0, libwayland-cursor0, libwayland-egl1, libxkbcommon0, libx11-6, libx11-xcb1, libxkbcommon-x11-0, libxcursor1, libxfixes3" \
         "Recommends: $recommends" "Section: devel" "Priority: optional" "Homepage: https://github.com/gosuda/dalgona" \
         "Description: dalgona native desktop client" " The Gio desktop client for dalgona, with its compatible daemon executable." > "$root/DEBIAN/control"
@@ -590,7 +676,7 @@ live-up-dalgona:
     printf '%s\n' 'model = "local/qwen-test"' 'approval = "ask"' 'edit_style = "apply_patch"' '' '[approval_decider]' 'decider = "llm:local/qwen-test"' '' '[providers.local]' \
         'base_url = "http://127.0.0.1:18081/v1"' 'api_key_env = "LOCAL_LLM_KEY"' \
         '' '[providers.openai]' 'base_url = "http://127.0.0.1:18081/v1"' \
-        '[models."local/qwen-test"]' 'context_window = 32000' > "$w/dalgona/config.toml"
+        '[models."local/qwen-test"]' 'context_window = 32000' 'efforts = ["low", "medium", "high"]' > "$w/dalgona/config.toml"
     printf '%s\n' '' '[edit_review]' 'feedback = ["lost_code"]' >> "$w/dalgona/config.toml"
     printf 'export HOME=%q DAL_HOME=%q DALGONA_HOME=%q LOCAL_LLM_KEY=sk-live-test\n' "$w/fakehome" "$w/dalgona" "$w/dalgona" > "$w/env"
     base=(env -i PATH="$PATH" HOME="$w/fakehome" DAL_HOME="$w/dalgona" DALGONA_HOME="$w/dalgona" LOCAL_LLM_KEY=sk-live-test)
@@ -659,6 +745,12 @@ live-check-dalgona:
     test "$(curl -s -o /dev/null -w '%{http_code}' "$base/rpc")" = 401
     test "$(curl -s -o /dev/null -w '%{http_code}' "$base/")" = 200 || { echo "live-check-dalgona: web UI not built; run just web" >&2; exit 1; }
     echo "live-check-dalgona: ok"
+
+live-browser-dalgona:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    w={{quote(live_root_dalgona)}}
+    node web/checks/run.mjs "$(<"$w/web.url")"
 
 live-tui-e2e:
     go test -race -count=1 -v -run 'TestTUI.*PTY' ./internal/dal/e2e/...

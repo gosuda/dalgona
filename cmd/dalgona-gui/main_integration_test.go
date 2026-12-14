@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"testing"
 
 	"gioui.org/app"
@@ -10,6 +11,12 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/manage"
 )
+
+func TestMain(m *testing.M) {
+	serveFigureChildIfRequested()
+	go func() { os.Exit(m.Run()) }()
+	app.Main()
+}
 
 func TestRealWindowClosesWithoutPendingDecisions(t *testing.T) {
 	a := newApplication(t.Context(), t.TempDir(), nil)

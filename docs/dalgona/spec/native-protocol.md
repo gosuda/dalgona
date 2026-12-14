@@ -517,7 +517,7 @@ Workspace permission requests use this same mechanism and appear in pending snap
 
 ## R07. Mutation outcomes and exact errors
 
-New externally effectful methods use `operationId` unless a section defines a stronger session-local sequence.
+New externally effectful methods MUST use `operationId` unless a section specifies `dalgonaOperationId` or a stronger sequence. For example, `inputSeq` orders terminal writes within a writer lease.
 Idempotent connection-owned cleanup is excluded.
 That exclusion covers history close, unsubscribe, auth cancel, workspace unwatch, and upload abort.
 It also covers workspace close and terminal attachment detach under R11 and R12.
@@ -563,8 +563,8 @@ Each covered thread mutation records its operation identifier on the journal eve
 
 | Method | Effect event | Result rebuilt from the journal |
 | --- | --- | --- |
-| `thread/start` | `session.created` of the new thread | The thread session response. |
-| `thread/fork` | `session.created` of the fork | The thread session response. |
+| `thread/start` | `session.created` of the new thread | The `ThreadStartResponse` for the new thread. |
+| `thread/fork` | `session.created` of the fork | The `ThreadStartResponse` for the new thread. |
 | `thread/name/set` | `thread.named` | `{}` |
 | `thread/archive` | `thread.archived` with `archived:true` | `{}` |
 | `thread/unarchive` | `thread.archived` with `archived:false` | The current thread object. |

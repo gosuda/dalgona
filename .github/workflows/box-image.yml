@@ -24,6 +24,8 @@ jobs:
     steps:
       - name: "Check out"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: "Set up Node"
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -68,16 +70,22 @@ jobs:
           key: go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-
-      - name: "Set up just"
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
-      - name: "Build web assets"
-        run: just web
+      - &install_just
+        name: Install just 1.59.0
+        shell: bash
+        run: |
+          mkdir "$RUNNER_TEMP/just-bin"
+          cd "$RUNNER_TEMP/just-bin"
+          curl -fsSL -o just.tar.gz https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz
+          echo "409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e  just.tar.gz" | sha256sum --check
+          tar -xzf just.tar.gz just
+          printf '%s\n' "$RUNNER_TEMP/just-bin" >> "$GITHUB_PATH"
+      - name: "Verify shared contracts"
+        run: just verify-shared
       - name: "Verify Go contracts"
         run: |
           unset GOCACHEPROG
           just verify-go
-      - name: "Verify shared contracts"
-        run: just verify-shared
       - name: "Upload verified web assets"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -99,6 +107,8 @@ jobs:
     steps:
       - name: "Check out"
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: "Download verified web assets"
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -126,14 +136,42 @@ jobs:
           key: go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-${{ hashFiles('go.mod', 'go.sum') }}
           restore-keys: |
             go-v2-${{ github.ref }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ github.job }}-
-      - name: "Set up just"
-        uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      - *install_just
       - name: "Build the box binaries"
         run: |
           unset GOCACHEPROG
           just box-dist
       - name: "Set up Buildx"
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: "Build the amd64 box image for smoke test"
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: "."
+          file: "deploy/box/Dockerfile"
+          platforms: "linux/amd64"
+          load: "true"
+          push: "false"
+          tags: "dalgona-box:smoke"
+      - name: "Smoke-test the box image"
+        run: |
+          set -euo pipefail
+          name=dalgona-box-smoke
+          DALGONA_BOX_TOKEN=$(openssl rand -hex 32)
+          export DALGONA_BOX_TOKEN
+          docker run -d --name "$name" -e DALGONA_BOX_TOKEN -p 127.0.0.1:7438:7438 dalgona-box:smoke
+          trap 'docker logs "$name" || true; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 60); do
+            if [[ $(curl -s --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:7438/) == 401 ]]; then
+              exit 0
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != true ]; then
+              echo "box exited before listening" >&2
+              exit 1
+            fi
+            sleep 1
+          done
+          echo "box did not answer with HTTP 401" >&2
+          exit 1
       - name: "Log in to GHCR"
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:

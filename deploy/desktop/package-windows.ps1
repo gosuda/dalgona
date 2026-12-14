@@ -1,3 +1,5 @@
+param([switch] $CheckOnly)
+
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
@@ -69,14 +71,19 @@ function Assert-MsiToastRegistration([string] $path) {
     }
 }
 
-$thumbprint = $env:DALGONA_WINDOWS_SIGN_SHA1
-if ($thumbprint -notmatch '\A[0-9a-fA-F]{40}\z') {
-    throw 'desktop-package: set DALGONA_WINDOWS_SIGN_SHA1 to the 40-digit thumbprint of a code-signing certificate in CurrentUser\My'
-}
-[Uri] $timestamp = $null
-if (-not [Uri]::TryCreate($env:DALGONA_WINDOWS_TIMESTAMP_URL, [UriKind]::Absolute, [ref]$timestamp) -or
-    $timestamp.Scheme -ne 'https' -or $timestamp.UserInfo) {
-    throw 'desktop-package: set DALGONA_WINDOWS_TIMESTAMP_URL to an HTTPS RFC 3161 timestamp endpoint without embedded credentials'
+if (-not $CheckOnly) {
+    $thumbprint = $env:DALGONA_WINDOWS_SIGN_SHA1
+    if ($thumbprint -notmatch '\A[0-9a-fA-F]{40}\z') {
+        throw 'desktop-package: set DALGONA_WINDOWS_SIGN_SHA1 to the 40-digit thumbprint of a code-signing certificate in CurrentUser\My'
+    }
+    [Uri] $timestamp = $null
+    if (-not [Uri]::TryCreate($env:DALGONA_WINDOWS_TIMESTAMP_URL, [UriKind]::Absolute, [ref]$timestamp) -or
+        $timestamp.Scheme -ne 'https' -or $timestamp.UserInfo) {
+        throw 'desktop-package: set DALGONA_WINDOWS_TIMESTAMP_URL to an HTTPS RFC 3161 timestamp endpoint without embedded credentials'
+    }
+    $signToolCommand = Get-Command signtool.exe -CommandType Application -ErrorAction SilentlyContinue
+    if (-not $signToolCommand) { throw 'desktop-package: put the Windows SDK signtool.exe on PATH' }
+    $signTool = $signToolCommand.Source
 }
 
 $hostOS = Invoke-Checked go env GOHOSTOS
@@ -112,9 +119,6 @@ if ($version -notmatch '\A(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9
 $wixCommand = Get-Command wix.exe -CommandType Application -ErrorAction SilentlyContinue
 if (-not $wixCommand) { throw 'desktop-package: put the WiX 5 or later wix.exe on PATH' }
 $wix = $wixCommand.Source
-$signToolCommand = Get-Command signtool.exe -CommandType Application -ErrorAction SilentlyContinue
-if (-not $signToolCommand) { throw 'desktop-package: put the Windows SDK signtool.exe on PATH' }
-$signTool = $signToolCommand.Source
 
 $dist = [IO.Directory]::CreateDirectory((Join-Path (Get-Location).Path 'dist')).FullName
 $work = Join-Path $dist ('.dalgona-windows-' + [Guid]::NewGuid().ToString('N'))
@@ -134,7 +138,9 @@ try {
     if (-not (Get-ChildItem -LiteralPath $resources -Filter '*.ico')) {
         throw 'desktop-package: dalgona-gui.exe has no icon resource'
     }
-    Invoke-Checked $signTool sign /sha1 $thumbprint /fd SHA256 /tr $timestamp.AbsoluteUri /td SHA256 $gui $daemon
+    if (-not $CheckOnly) {
+        Invoke-Checked $signTool sign /sha1 $thumbprint /fd SHA256 /tr $timestamp.AbsoluteUri /td SHA256 $gui $daemon
+    }
 
     Copy-Item -LiteralPath LICENSE.md, THIRD_PARTY_NOTICES.md, assets/brand/dalgona.svg -Destination $payload
     $name = "dalgona-gui_${version}_${platform}.msi"
@@ -158,6 +164,10 @@ try {
         $want = (Get-FileHash -LiteralPath $entry.Value).Hash
         $got = (Get-FileHash -LiteralPath (Join-Path $extracted $entry.Key)).Hash
         if ($got -ne $want) { throw "desktop-package: MSI payload differs for $($entry.Key)" }
+    }
+    if ($CheckOnly) {
+        Write-Output 'desktop-package: verified unsigned test MSI'
+        return
     }
     Invoke-Checked $signTool verify /pa /tw $gui $daemon
     Invoke-Checked $signTool sign /sha1 $thumbprint /fd SHA256 /tr $timestamp.AbsoluteUri /td SHA256 $msi
