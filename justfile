@@ -751,7 +751,7 @@ live-browser-dalgona:
     #!/usr/bin/env bash
     set -euo pipefail
     w={{quote(live_root_dalgona)}}
-    node web/checks/run.mjs "$(<"$w/web.url")"
+    DALGONA_STUB_RECORD="$w/requests.jsonl" node web/checks/run.mjs "$(<"$w/web.url")"
 
 live-tui-e2e:
     go test -race -count=1 -v -run 'TestTUI.*PTY' ./internal/dal/e2e/...
