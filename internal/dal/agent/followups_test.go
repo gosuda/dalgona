@@ -37,9 +37,15 @@ func TestTurnEffortOverridesConfigAndUsesPresetEfforts(t *testing.T) {
 	h.waitIdle(thread)
 	h.submit(thread, "ultrathink with a turn effort")
 	h.waitIdle(thread)
-	got := []any{reasoningEffort(h.model.request(0)), reasoningEffort(h.model.request(1)), reasoningEffort(h.model.request(2))}
-	if got[0] != "low" || got[1] != "xhigh" || got[2] != "max" {
-		t.Fatalf("efforts = %v", got)
+	requireTurnEfforts(t, h.events(thread.ID()), "low", "xhigh", "max")
+	for i := range 3 {
+		if got := reasoningEffort(h.model.request(i)); got != "low" {
+			t.Fatalf("request %d changed initial effort to %v", i, got)
+		}
+	}
+	if !strings.Contains(h.model.raw(1), `"type":"configuration_update","reasoning":{"effort":"xhigh"}`) ||
+		!strings.Contains(h.model.raw(2), `"type":"configuration_update","reasoning":{"effort":"max"}`) {
+		t.Fatal("per-turn or keyword effort missing from provider input")
 	}
 	if err := thread.Submit(t.Context(), Input{Kind: InputPrompt, Text: "bad", Effort: "loud"}); err == nil {
 		t.Fatal("an unknown effort was accepted")

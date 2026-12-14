@@ -1,6 +1,7 @@
 package event
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -98,7 +99,7 @@ func (e ThreadRoleSet) validatePayload() error {
 		return errors.New("model must be valid UTF-8 of at most 1 KiB")
 	}
 	if e.Effort != "" {
-		return oneOf("effort", e.Effort, "low", "medium", "high", "xhigh", "max")
+		return oneOf("effort", e.Effort, "auto", "low", "medium", "high", "xhigh", "max")
 	}
 	return nil
 }
@@ -128,7 +129,7 @@ func ResolveThreadOverrides(records []Seqd) ThreadOverrides {
 		case ThreadPresetSet:
 			applyPresetOverride(&out, value)
 		case ThreadRoleSet:
-			applyRoleOverride(&out, value)
+			out.ApplyRole(value)
 		}
 	}
 	return out
@@ -142,7 +143,7 @@ func applyPresetOverride(out *ThreadOverrides, value ThreadPresetSet) {
 	out.Preset = value.Preset
 }
 
-func applyRoleOverride(out *ThreadOverrides, value ThreadRoleSet) {
+func (out *ThreadOverrides) ApplyRole(value ThreadRoleSet) {
 	if value.Reset {
 		delete(out.Roles, value.Role)
 		if len(out.Roles) == 0 {
@@ -153,7 +154,8 @@ func applyRoleOverride(out *ThreadOverrides, value ThreadRoleSet) {
 	if out.Roles == nil {
 		out.Roles = make(map[string]ThreadRoleOverride)
 	}
-	out.Roles[value.Role] = ThreadRoleOverride{Model: value.Model, Effort: value.Effort}
+	prior := out.Roles[value.Role]
+	out.Roles[value.Role] = ThreadRoleOverride{Model: cmp.Or(value.Model, prior.Model), Effort: cmp.Or(value.Effort, prior.Effort)}
 }
 
 func guardPresetMembers(e Event) ([]member, error) {
@@ -219,7 +221,7 @@ func foldGuardPresetEvent(s *State, seq uint64, e Event) error {
 		copy := value
 		s.overrideMarks = append(s.overrideMarks, overrideMark{seq: seq, roleSet: &copy})
 		out := ThreadOverrides{Preset: s.ThreadPreset, Roles: s.ThreadRoles}
-		applyRoleOverride(&out, value)
+		out.ApplyRole(value)
 		s.ThreadRoles = out.Roles
 		return nil
 	default:
@@ -294,7 +296,7 @@ func applyOverrideMark(out *ThreadOverrides, mark overrideMark) {
 		applyPresetOverride(out, *mark.presetSet)
 	}
 	if mark.roleSet != nil {
-		applyRoleOverride(out, *mark.roleSet)
+		out.ApplyRole(*mark.roleSet)
 	}
 }
 

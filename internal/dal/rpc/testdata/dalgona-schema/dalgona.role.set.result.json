@@ -30,6 +30,7 @@
     },
     "effort": {
       "enum": [
+        "auto",
         "low",
         "medium",
         "high",

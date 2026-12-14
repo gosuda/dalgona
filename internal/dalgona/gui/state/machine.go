@@ -207,8 +207,9 @@ func (m *machine) connected(ep *endpointState, c client.PhaseChange) {
 func (m *machine) retire(ep *endpointState) {
 	if ep.live {
 		m.emit(retireEffect{link: ep.link})
+		ep.live = false
+		m.abandonSelectors(ep)
 	}
-	ep.live = false
 	m.abandonResponders(ep)
 	for _, e := range ep.backlog {
 		delete(m.calls, ticketOf(e))

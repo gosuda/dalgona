@@ -42,6 +42,9 @@
     "activeTurnId": {
       "type": "string"
     },
+    "reasoningEffort": {"type": "string"},
+    "turnEffort": {"type": "string"},
+    "turnEffortAuto": {"type": "boolean"},
     "pendingRequests": {
       "type": "array",
       "maxItems": 64,

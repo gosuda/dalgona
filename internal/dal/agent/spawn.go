@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -256,6 +257,7 @@ func (t *Thread) childSpec(ctx context.Context, req TaskRequest, current Setting
 	spec := ThreadSpec{
 		Cwd: cmp.Or(req.Cwd, t.created.Cwd), Model: current.Model, Approval: current.Approval,
 		Sandbox: current.Sandbox, Runner: cmp.Or(req.Runner, t.created.Runner), Parent: t.id,
+		Effort:              config.Reasoning(req.Effort),
 		ReadOnly:            req.ReadOnly || t.created.ReadOnly,
 		DisableThreadSearch: t.created.DisableThreadSearch,
 		Profile:             cmp.Or(req.EditStyle, current.EditStyle, t.created.Profile),
@@ -268,7 +270,7 @@ func (t *Thread) childSpec(ctx context.Context, req TaskRequest, current Setting
 		return spec, err
 	}
 	spec.Model = resolved.Model
-	if resolved.Effort != "" {
+	if spec.Effort == "" || strings.Contains(req.Model, "/") && resolved.Effort != "" {
 		spec.Effort = config.Reasoning(resolved.Effort)
 	}
 	return spec, nil
@@ -305,7 +307,7 @@ func (t *Thread) supervise(ctx context.Context, child *Thread, prompt string) (t
 		case stageNeedsPrompt:
 			err = child.submitAt(ctx, Input{Kind: InputPrompt, Text: prompt}, hop)
 		case stageNeedsNudge:
-			err = child.submitAt(ctx, Input{Kind: InputFollowup, Text: yieldNudge}, hop)
+			err = child.submitAt(ctx, Input{Kind: InputFollowup, Text: yieldNudge, Verbatim: true}, hop)
 		case stageRunning:
 			err = waitTurnEnd(ctx, child)
 		}
@@ -398,16 +400,16 @@ type childHistory struct {
 func scanChild(records []event.Seqd) childHistory {
 	history := childHistory{yields: make(map[string]event.ToolStarted)}
 	for _, item := range records {
-		history.add(item.Event)
+		history.add(item.Event, records)
 	}
 	return history
 }
 
-func (h *childHistory) add(e event.Event) {
+func (h *childHistory) add(e event.Event, records []event.Seqd) {
 	switch value := e.(type) {
 	case event.UserMessage:
 		h.prompts++
-		h.nudged = h.nudged || value.Text == yieldNudge
+		h.nudged = h.nudged || isYieldReminder(records, value)
 	case event.TurnCompleted:
 		h.turn = value
 	case event.AssistantMessage:

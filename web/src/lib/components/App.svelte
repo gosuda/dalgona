@@ -425,6 +425,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 				<StatusBand
 					threadTitle={session.activeTitle}
 					status={session.status}
+					effortPick={session.effortPick}
 					models={session.models}
 					selectedModel={session.selectedModel}
 					modelDisabled={session.connection !== "connected"}
@@ -546,6 +547,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 			{/if}
 
 			<Composer
+				effortPick={session.effortPick}
 				threadOpen={session.activeThreadId !== null}
 				deciding={session.currentRequest !== null}
 				panelOpen={session.panel !== null || paletteOpen}

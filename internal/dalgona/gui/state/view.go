@@ -121,6 +121,7 @@ type ThreadView struct {
 	Model           string
 	Approval        string
 	Effort          string
+	TurnEffort      *TurnEffort
 	HistoryComplete bool
 	LoadingOlder    bool
 	Cut             uint64
@@ -136,6 +137,26 @@ type ThreadView struct {
 
 	contents map[ContentKey]ContentPage
 	images   map[ImageKey]ImagePage
+}
+
+type TurnEffort struct {
+	Level string
+	Auto  bool
+}
+
+func (e *TurnEffort) Display(configured string) (label, level string) {
+	switch {
+	case e == nil && configured == "auto":
+		return "auto", ""
+	case e == nil:
+		return configured, configured
+	case !e.Auto:
+		return e.Level, e.Level
+	case e.Level == "":
+		return "auto", ""
+	default:
+		return "auto · " + e.Level, e.Level
+	}
 }
 
 type TurnView struct {
@@ -425,6 +446,7 @@ func applyProjectionView(ep *endpointState, ts *threadState, t *ThreadView, live
 		t.Link = ep.link
 	}
 	t.HistoryID, t.Thread, t.ActiveTurn, t.Usage, t.Cost = p.historyID, p.thread, p.activeTurn, p.usage, costOf(p.usage)
+	t.TurnEffort = p.turnEffort
 	t.HistoryComplete, t.Cut, t.Applied = p.complete, p.cut, p.applied
 	t.Turns = turnViews(p)
 	t.Notes, t.Children, t.Topology, t.Warning = p.notes, childViews(ts.key, p.children), cloneTopology(p.topology), p.warning
@@ -441,6 +463,7 @@ func (m *machine) describe(ep *endpointState, ts *threadState, t *ThreadView) {
 	t.Model = firstOf(meta.model, model, ep.shared.config.Model)
 	t.Approval = firstOf(meta.approval, ep.shared.text("approval"), ep.shared.config.ApprovalPolicy)
 	t.Effort = firstOf(meta.effort, ep.shared.config.ModelReasoningEffort)
+	t.TurnEffort = meta.turnEffort
 	t.Sandbox = meta.requestedSandbox
 	t.EffectiveSandbox, t.OuterSandbox = meta.reportedSandbox, meta.outerSandbox
 	if caps := ep.caps.Sandbox; meta.approval == "yolo" || meta.approval == "never" || caps != nil && !caps.Available {

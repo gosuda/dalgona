@@ -324,6 +324,7 @@ type snapshot struct {
 	turns      []rpc.Turn
 	usage      *rpc.ThreadTokenUsage
 	turnEffort *string
+	autoEffort bool
 }
 
 func (s *server) attach(ctx context.Context, thread *agent.Thread, replay replayer, slot *subscriptionReservation) (snapshot, error) {
@@ -514,7 +515,7 @@ func replayRecords(tr *tracker, replay replayer, records []event.Seqd) snapshot 
 		tr.created = created
 	}
 	turns := replay(tr, event.ActivePath(records))
-	return snapshot{created: tr.created, turns: turns, usage: tr.usageSnapshot(), turnEffort: tr.turnEffort}
+	return snapshot{created: tr.created, turns: turns, usage: tr.usageSnapshot(), turnEffort: tr.turnEffort, autoEffort: tr.autoEffort}
 }
 
 func (s *server) run(ctx context.Context, w *watch) {

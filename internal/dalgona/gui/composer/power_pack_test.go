@@ -89,14 +89,7 @@ func TestShiftTabCyclesEffortAndFallsBackToApproval(t *testing.T) {
 	}}
 	h.frame()
 	h.press(key.NameTab, key.ModShift)
-	calls := intentsOf[state.Call](h)
-	if len(calls) != 1 || calls[0].Method != "config/batchWrite" {
-		t.Fatalf("Shift+Tab effort cycle calls = %+v", calls)
-	}
-	raw, err := json.Marshal(calls[0].Params)
-	if err != nil || !strings.Contains(string(raw), `"high"`) {
-		t.Fatalf("expected effort high in batchWrite params: %s (%v)", raw, err)
-	}
+	assertThreadEffort(t, h, "high")
 
 	hApproval := idleHarness(t, Host{})
 	hApproval.view.endpoints = []state.EndpointView{{

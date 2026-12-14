@@ -180,6 +180,28 @@ An explicit reasoning effort MUST match a level of the model's `efforts` capabil
 
 A provider that does not implement image input MUST refuse a turn that carries an image. The server MUST refuse with `this model does not accept images`. The server MUST replace the images of earlier turns with a text notice for such a model.
 
+### Automatic effort and prompt caching
+
+The server MUST resolve `auto` through [automatic reasoning effort](decide.md#automatic-reasoning-effort) before sending a provider request.
+A task's model suffix MUST take precedence over its `effort` argument, which MUST take precedence over the role effort.
+The task argument and mention suffix MUST accept `auto`.
+A subagent MUST use the delegated task text for its initial pick.
+An automatic yield reminder MUST reuse the delegated task's recorded automatic effort without another judge call.
+A thread MUST keep the same level throughout a turn, including tool calls, retries and recovery.
+Models with `CacheSafeEffort` MUST pick again on each user turn.
+Other models MUST keep their first automatic pick until compaction or clear starts a new context.
+A retry after compaction MUST start the new context with the current turn's unchanged level.
+The server MUST reconstruct the initial effort and changes from the active journal path for the current model and context.
+It MUST replay each change before the corresponding user message and keep the initial top-level value unchanged.
+Returning to default after an explicit level MUST replay a change to `medium` when available, otherwise the first declared level.
+
+The [Claude API](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) supports this on Fable and Mythos from 5.1, Opus from 5, Sonnet from 5.5 and Haiku 5.5.
+The adapter MUST send `role: "system"`, `content: []` and the new `output_config.effort` in one message.
+Only requests carrying such messages MUST add `mid-conversation-output-config-2026-07-01` to `anthropic-beta`.
+
+Standard [OpenAI Responses](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation) GPT-6 models MUST use `configuration_update` input items containing the new `reasoning.effort`.
+Pro models, ChatGPT sign-in and all other unconfirmed providers MUST leave the flag unset.
+
 ## Cost
 
 The server MUST price each `assistant.message` that carries usage. It MUST use `assistant.message.model` when present, and otherwise the model of the thread at that message. That thread model starts as `session.created.model` and then follows each `user.message.model`.

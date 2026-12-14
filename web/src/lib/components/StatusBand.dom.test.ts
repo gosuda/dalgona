@@ -128,6 +128,16 @@ describe("StatusBand", () => {
 		expect(container.querySelector(".percent")?.textContent).toBe("25%");
 	});
 
+	test("Status reveals the full selected model when its button is clipped", () => {
+		const selectedModel = "local/long-selected-model-name";
+		const { container } = render(StatusBand, {
+			props: { ...props(), selectedModel },
+		});
+		expect(
+			container.querySelector("details.band-more ul")?.textContent,
+		).toContain(selectedModel);
+	});
+
 	test("lists every shown segment under Status details", () => {
 		const { container } = render(StatusBand, {
 			props: props({ queued: 2 }),
@@ -170,6 +180,17 @@ describe("StatusBand", () => {
 			props: props({ usage: { ...usage, contextWindow: null } }),
 		});
 		expect(container.querySelector('[data-item="context"]')).toBeNull();
+	});
+
+	test("does not leave the sole concrete effort blank alongside auto", () => {
+		const { container } = render(StatusBand, {
+			props: props({
+				models: [{ ...model, efforts: ["auto", "medium"] }],
+				status: { ...status, effort: "medium" },
+			}),
+		});
+		const glyph = container.querySelector('[aria-label="Effort medium"]');
+		expectGlyph(glyph?.textContent ?? undefined, 0xf0873);
 	});
 
 	test("omits effort when the model has fewer than two levels", () => {
@@ -263,5 +284,48 @@ describe("StatusBand", () => {
 				expect(glyph?.getAttribute("aria-label")).toBe(tc.wantLabel);
 			}
 		}
+	});
+
+	test("reserves the same effort width so auto picks cannot shift adjacent items", async () => {
+		const models = [{ ...model, efforts: ["auto", ...model.efforts] }];
+		const { container, rerender } = render(StatusBand, {
+			props: props({ models }),
+		});
+		const auto = { ...status, effort: "auto" };
+		const widths = [];
+		for (const state of [
+			{ status, effortPick: null },
+			{ status: auto, effortPick: null },
+			{ status: auto, effortPick: { effort: "medium", auto: true } },
+		]) {
+			await rerender(state);
+			const item = container.querySelector('[data-item="effort"]');
+			if (!(item instanceof HTMLElement)) throw new Error("missing effort");
+			widths.push(getComputedStyle(item).width);
+		}
+		expect(widths[0]).not.toMatch(/^(auto|0px)?$/);
+		expect(new Set(widths).size).toBe(1);
+	});
+
+	test("auto shows as text before a pick and with the level after", () => {
+		const autoModel = { ...model, efforts: ["auto", "low", "medium", "high"] };
+		const autoStatus = { ...status, effort: "auto" };
+		const before = render(StatusBand, {
+			props: props({ status: autoStatus, models: [autoModel] }),
+		});
+		const item = before.container.querySelector('[data-item="effort"]');
+		expect(item?.textContent).toContain("auto");
+		expect(item?.textContent).not.toContain("·");
+		expect(item?.querySelector(".glyph")).toBeNull();
+		cleanup();
+		const after = render(StatusBand, {
+			props: {
+				...props({ status: autoStatus, models: [autoModel] }),
+				effortPick: { effort: "high", auto: true },
+			},
+		});
+		const picked = after.container.querySelector('[data-item="effort"]');
+		expect(picked?.textContent).toContain("auto · high");
+		expectGlyph(picked?.querySelector(".glyph")?.textContent ?? "", 0xf0874);
 	});
 });

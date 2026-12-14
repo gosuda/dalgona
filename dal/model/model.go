@@ -72,14 +72,29 @@ type Error struct {
 func (Error) event() {}
 
 type Request struct {
-	Model     string
-	System    string
-	Messages  []Message
-	Tools     []Tool
-	Reasoning string
+	Model      string
+	System     string
+	Messages   []Message
+	Tools      []Tool
+	Reasoning  string
+	EffortPlan EffortPlan
 }
+
+type EffortPlan struct {
+	Initial string
+	Changes map[int]string
+}
+
+func (r Request) InitialEffort() string {
+	if len(r.EffortPlan.Changes) != 0 {
+		return r.EffortPlan.Initial
+	}
+	return r.Reasoning
+}
+
 type Message struct {
 	Role        string
+	PromptTurn  string
 	Text        string
 	Reasoning   string
 	ToolCalls   []ToolCall

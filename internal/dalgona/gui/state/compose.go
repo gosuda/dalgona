@@ -32,6 +32,7 @@ type (
 		model            string
 		approval         string
 		effort           string
+		turnEffort       *TurnEffort
 		requestedSandbox string
 		reportedSandbox  string
 		outerSandbox     bool
@@ -68,7 +69,11 @@ type (
 
 func (i NewThread) apply(m *machine) {
 	key := DraftKey{Endpoint: i.Endpoint, Window: i.Window}
-	m.submit(key, i.Draft, &mutation{key: key, method: methodThreadStart, params: rpc.ThreadStartParams{}, payload: i.Draft})
+	params := rpc.ThreadStartParams{}
+	if effort := m.endpoint(i.Endpoint).shared.config.ModelReasoningEffort; effort != "" {
+		params.Config = &rpc.ThreadStartConfig{ModelReasoningEffort: effort}
+	}
+	m.submit(key, i.Draft, &mutation{key: key, method: methodThreadStart, params: params, payload: i.Draft})
 }
 
 func (m *machine) recordStartedThread(source ThreadKey, requestedSandbox string, raw jsontext.Value) (ThreadKey, rpc.Thread) {
@@ -111,6 +116,9 @@ func (meta threadMeta) withStart(response *rpc.ThreadStartResponse, requestedSan
 	meta.model = cmp.Or(meta.model, response.Model)
 	meta.approval = cmp.Or(meta.approval, response.ApprovalPolicy)
 	meta.effort = cmp.Or(meta.effort, response.ReasoningEffort)
+	if response.TurnEffort != nil {
+		meta.turnEffort = &TurnEffort{Level: *response.TurnEffort, Auto: response.TurnEffortAuto}
+	}
 	meta.requestedSandbox = cmp.Or(meta.requestedSandbox, requestedSandbox)
 	if meta.reportedSandbox != "" || meta.sandboxOverride {
 		return meta

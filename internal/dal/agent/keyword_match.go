@@ -31,9 +31,9 @@ func (h *Host) KeywordMatches(threadID, text string, kind InputKind) []KeywordMa
 
 func keywordMatch(span keywords.Span, kind InputKind) KeywordMatch {
 	match := KeywordMatch{Word: span.Keyword.Word, Start: span.Start, End: span.End, Hue: span.Keyword.Hue, Summary: "notice added"}
-	if kind == InputPrompt && span.Keyword.Effort == string(config.ReasoningMax) {
-		match.Effort = string(config.ReasoningMax)
-		match.Summary = "effort max, this turn"
+	if kind == InputPrompt && (span.Keyword.Effort == string(config.ReasoningMax) || span.Keyword.Effort == autoEffort) {
+		match.Effort = span.Keyword.Effort
+		match.Summary = "effort " + match.Effort + ", this turn"
 	}
 	return match
 }

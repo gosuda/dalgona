@@ -12,7 +12,6 @@ import (
 const (
 	helpHint           = "↑/↓ scroll · PgUp/PgDn page · Esc close"
 	helpPage           = 12
-	helpChrome         = 2
 	helpKeyCells       = 19
 	helpActionMinCells = 20
 	helpStackCells     = 4
@@ -34,24 +33,29 @@ var keyTable = []keyHelp{
 	{"Compose", "Ctrl+W, Ctrl+K, Ctrl+U", "delete a word back, kill to line end, kill to line start"},
 	{"Compose", "Ctrl+-, Ctrl+^", "undo and redo an edit of the draft"},
 	{"Compose", "Home, End", "move to the line start or end"},
-	{"Compose", "Tab", "completes the slash command or @file"},
+	{"Compose", "Tab", "accepts the highlighted command or @ mention"},
 	{"Compose", "Backspace, Delete", "remove a whole paste or shell chip"},
 	{"Compose", "Ctrl+V", "pastes an image from the clipboard"},
 	{"Compose", "Ctrl+G", "opens the draft in $EDITOR"},
 	{"Compose", "Shift+Tab", "cycles reasoning effort or approval mode"},
 	{"Compose", "!, !!", "on an empty prompt, starts shell mode (! attaches output; !! excludes context); Esc leaves it"},
 	{"Compose", "/, //", "opens the slash palette; //text sends text that starts with /"},
-	{"Compose", "@", "opens @folder/, @path:L1-L2, and @Symbol completion"},
+	{"Compose", "@", "ranks paths, symbols, and models. @m: lists active preset roles first, then models in catalog order"},
 	{"Compose", "?", "on an empty prompt, opens this help panel"},
-	{"Turn", "Esc", "while working or waiting: the first press shows Esc again to interrupt; the second interrupts; one press in a rate-limit wait interrupts"},
+	{"Turn", "Esc", "while working or waiting: the first press shows Esc again to interrupt; the second interrupts"},
+	{"Turn", "Esc", "one press in a rate-limit wait interrupts"},
 	{"Turn", "Esc", "on an empty idle prompt: the first press shows Esc again to rewind; the second opens the rewind list"},
 	{"Turn", "Ctrl+C", "clears a draft into history; otherwise the first press shows Ctrl+C again to exit and the second quits"},
 	{"Turn", "Ctrl+Z", "suspends the client"},
-	{"Turn", "Ctrl+O", "opens the full-screen review"},
+	{"Turn", "DAL_NO_MOTION=1", "stops the live dot"},
+	{"Turn", "Ctrl+O", "opens full output and diffs in review"},
 	{"Turn", "Alt+Q", "opens the queued follow-ups panel"},
 	{"Panels", "Up, Ctrl+P, Down, Ctrl+N", "move the list cursor"},
 	{"Panels", "PgUp, PgDn", "move by a page"},
 	{"Panels", "Enter", "activates the highlighted row or confirms"},
+	{"Panels", "/", "closes a plain panel and starts a command."},
+	{"Panels", "/exit", "In a text field, type exactly /exit and press Enter to quit."},
+	{"Panels", "Ctrl+C", "At a decision prompt, use Ctrl+C twice"},
 	{"Panels", "Esc", "clears the filter, then closes the list; cancels a confirm; closes the help panel"},
 	{"Panels", "Tab, Shift+Tab", "cycle the efforts of the highlighted model"},
 	{"Panels", "y, a, n", "accept, accept for this thread, decline (approval card)"},
@@ -116,6 +120,15 @@ func (m *model) helpBody() []string {
 			group = row.group
 		}
 		body = append(body, m.helpEntry(row)...)
+	}
+	body = append(body, "", th.paint(roleDim, "Commands"))
+	for _, cmd := range commands {
+		switch cmd.name {
+		case confirmClear, "exit":
+			body = append(body, m.helpEntry(keyHelp{keys: "/" + cmd.name, action: cmd.summary})...)
+		case "preset":
+			body = append(body, m.helpEntry(keyHelp{keys: "/" + cmd.name, action: "Choose a preset or open Decider to select a decision model"})...)
+		}
 	}
 	if m.conn.machine != "" {
 		body = append(body, "", th.paint(roleDim, "Machines"))

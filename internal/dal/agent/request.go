@@ -168,9 +168,6 @@ func (w *worker) requestWithEmptyRetries(ctx context.Context, v view, messages [
 		if err != nil {
 			return nil, err
 		}
-		if err = w.journalTurnEffort(ctx, req.Reasoning); err != nil {
-			return nil, err
-		}
 		result, err := w.stream(ctx, req, v.head())
 		if err != nil || !result.empty() {
 			return result, err
@@ -183,20 +180,6 @@ func (w *worker) requestWithEmptyRetries(ctx context.Context, v view, messages [
 			return nil, err
 		}
 	}
-}
-
-func (w *worker) journalTurnEffort(ctx context.Context, effort string) error {
-	if w.turnEffort != nil && *w.turnEffort == effort {
-		return nil
-	}
-	if _, err := w.t.appendEvents(ctx, event.TurnEffort{TurnID: w.turnID, Effort: effort}); err != nil {
-		return err
-	}
-	if w.turnEffort == nil {
-		w.turnEffort = new(string)
-	}
-	*w.turnEffort = effort
-	return nil
 }
 
 func (r *reply) empty() bool {
@@ -216,22 +199,22 @@ func (w *worker) request(ctx context.Context, v view, messages []model.Message) 
 		}
 		messages = withoutImages(messages)
 	}
-	reasoning, err := w.reasoningEffort(v, caps)
+	path := v.contextPath()
+	system, tools, err := applyWrapupRequest(path, w.snapshot(v).system(), w.tools.specs)
 	if err != nil {
 		return model.Request{}, err
 	}
-	system, tools, err := applyWrapupRequest(v, w.snapshot(v).system(), w.tools.specs)
-	if err != nil {
+	if err = w.resolveTurnEffort(ctx, path, caps); err != nil {
 		return model.Request{}, err
 	}
 	return model.Request{
 		Model: modelID, System: system, Messages: messages, Tools: tools,
-		Reasoning: reasoning,
+		Reasoning: w.turnEffort.Effort, EffortPlan: w.effortPlan(path, caps, messages),
 	}, nil
 }
 
-func applyWrapupRequest(v view, system string, tools []model.Tool) (string, []model.Tool, error) {
-	wrapup, postWrapups := loopWrapupStatus(v.contextPath())
+func applyWrapupRequest(path []event.Seqd, system string, tools []model.Tool) (string, []model.Tool, error) {
+	wrapup, postWrapups := loopWrapupStatus(path)
 	if !wrapup {
 		return system, tools, nil
 	}
@@ -242,7 +225,7 @@ func applyWrapupRequest(v view, system string, tools []model.Tool) (string, []mo
 }
 
 func ValidateReasoningEffort(requested string, supported []string) error {
-	if requested == "" || requested == string(config.ReasoningDefault) || len(supported) == 0 {
+	if requested == "" || requested == autoEffort || requested == string(config.ReasoningDefault) || len(supported) == 0 {
 		return nil
 	}
 	if slices.Contains(supported, requested) {
@@ -251,9 +234,7 @@ func ValidateReasoningEffort(requested string, supported []string) error {
 	return fmt.Errorf("does not support reasoning effort %s; supported: [%s]", requested, strings.Join(supported, " "))
 }
 
-func (w *worker) reasoningEffort(v view, caps model.Model) (string, error) {
-	prompt := turnPrompt(v, w.turnID)
-	effort := cmp.Or(prompt.Effort, w.inferredEffort(prompt, caps), w.configuredEffort())
+func (w *worker) explicitEffort(effort string, caps model.Model) (string, error) {
 	if err := ValidateReasoningEffort(effort, caps.Efforts); err != nil {
 		return w.unsupportedEffort(effort, caps, err)
 	}
@@ -306,7 +287,11 @@ func effortRank(level string) int {
 
 func (w *worker) inferredEffort(prompt event.UserMessage, caps model.Model) string {
 	for _, notice := range prompt.Notices {
-		if w.t.host.keywordEffort(notice.Word) != string(config.ReasoningMax) {
+		level := w.t.host.keywordEffort(notice.Word)
+		if level == autoEffort {
+			return level
+		}
+		if level != string(config.ReasoningMax) {
 			continue
 		}
 		if slices.Contains(caps.Efforts, string(config.ReasoningMax)) {
@@ -327,8 +312,8 @@ func (w *worker) configuredEffort() string {
 	return configured
 }
 
-func turnPrompt(v view, turnID string) event.UserMessage {
-	for _, item := range v.records {
+func turnPrompt(path []event.Seqd, turnID string) event.UserMessage {
+	for _, item := range slices.Backward(path) {
 		message, ok := item.Event.(event.UserMessage)
 		if ok && message.TurnID == turnID && message.Kind == string(InputPrompt) {
 			return message
@@ -535,11 +520,13 @@ func (h *Host) capabilities(ctx context.Context, registry *model.Registry, id st
 		}
 	}
 	if !listed {
+		reported.CacheSafeEffort = preset.CacheSafeEffort
 		reported.Images = sendsImages(registry, provider)
 	}
 	if len(reported.Efforts) == 0 {
 		reported.Efforts = preset.Efforts
 	}
+	reported.CacheSafeEffort = reported.CacheSafeEffort && (provider == "openai" || provider == "anthropic")
 	reported.Context = model.ContextWindow(id, cmp.Or(reported.Context, preset.Context), h.contextOverrides())
 	return reported
 }

@@ -38,6 +38,7 @@ export const effectKinds = [
 	"threadWarning",
 	"requestWarning",
 	"retryWait",
+	"turnEffort",
 	"tokenUsage",
 	"fileChangesUpdated",
 	"loginCompleted",

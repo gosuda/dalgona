@@ -182,9 +182,9 @@ func effortMode(value string) (config.Reasoning, error) {
 	switch config.Reasoning(value) {
 	case "":
 		return "", nil
-	case config.ReasoningLow, config.ReasoningMedium, config.ReasoningHigh, config.ReasoningXHigh, config.ReasoningMax:
+	case config.ReasoningAuto, config.ReasoningLow, config.ReasoningMedium, config.ReasoningHigh, config.ReasoningXHigh, config.ReasoningMax:
 		return config.Reasoning(value), nil
-	case config.ReasoningDefault, config.ReasoningAuto:
+	case config.ReasoningDefault:
 		return "", invalidParams("unsupported model_reasoning_effort " + value)
 	}
 	return "", invalidParams("unsupported model_reasoning_effort " + value)
@@ -288,6 +288,7 @@ func (s *server) session(thread *agent.Thread, snap snapshot) (rpc.ThreadStartRe
 		EffectiveSandbox: effectiveInfo,
 		ReasoningEffort:  cmp.Or(effortName(current.Effort), effortName(s.host.Config().Reasoning)),
 		TurnEffort:       snap.turnEffort,
+		TurnEffortAuto:   snap.autoEffort,
 		TokenUsage:       snap.usage,
 		SandboxFallback:  sandboxFallbackOf(cause, choice),
 		Thread:           s.threadObject(info, threadStatus(thread), snap.turns),

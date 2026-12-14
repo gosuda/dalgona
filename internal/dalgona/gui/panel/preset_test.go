@@ -98,6 +98,7 @@ func assertRoleResetDisabled(t *testing.T, h *harness, label string, wantDisable
 
 func TestPresetPanelFourRolesInheritedAndRoleSetReset(t *testing.T) {
 	h := newHarness(t)
+	h.snap.Endpoints[0].Models = []rpc.Model{{ID: "openai/gpt-6.1-sol", SupportedReasoningEfforts: []rpc.ReasoningEffortOption{{ReasoningEffort: "max"}}}}
 	h.snap.Threads = []*state.ThreadView{idleThread(threadA, "Main")}
 	h.thread = threadA
 	h.open(shell.Route{Panel: "preset", Thread: threadA})
@@ -113,6 +114,38 @@ func TestPresetPanelFourRolesInheritedAndRoleSetReset(t *testing.T) {
 	assertRoleResetDisabled(t, h, "Reset smol", false)
 	assertRoleResetRoundTrip(t, h)
 	assertRoleSaveRoundTrip(t, h)
+}
+
+func TestPresetRoleEffortFollowsTheModelAndSavesAutoInBothScopes(t *testing.T) {
+	for _, scope := range []string{rpc.PresetScopeThread, rpc.PresetScopeGlobal} {
+		h := newHarness(t)
+		h.thread = threadA
+		result := samplePresetResult()
+		model := result.Roles[rpc.PresetRoleSlow].Model
+		h.snap.Endpoints[0].Models = []rpc.Model{
+			{ID: model, SupportedReasoningEfforts: []rpc.ReasoningEffortOption{{ReasoningEffort: "auto"}, {ReasoningEffort: "high"}}},
+			{ID: result.Roles[rpc.PresetRoleAdvisor].Model, SupportedReasoningEfforts: threeEfforts()},
+		}
+		h.open(shell.Route{Panel: "preset", Thread: threadA})
+		h.answer(h.call(rpc.MethodPresetList), result)
+		if scope == rpc.PresetScopeGlobal {
+			h.click("Global default")
+		}
+		h.click("Edit advisor")
+		h.reject("auto")
+		h.click("Edit slow")
+		for _, label := range []string{"max", "medium"} {
+			if _, found := h.button(label); found {
+				t.Fatalf("slow role offered undeclared effort %q", label)
+			}
+		}
+		h.click("auto")
+		h.click("Save role")
+		got := params[rpc.RoleSetParams](t, h.call(rpc.MethodRoleSet))
+		if got.Scope != scope || got.Role != rpc.PresetRoleSlow || got.Model != model || got.Effort != "auto" {
+			t.Fatalf("wrong role effort or scope: %+v", got)
+		}
+	}
 }
 
 func assertRoleResetRoundTrip(t *testing.T, h *harness) {
@@ -313,5 +346,40 @@ func TestDeciderListFailureCanRetryWithoutReloadingPresets(t *testing.T) {
 	h.reject("Decider · Unavailable", "decider service offline")
 	if slices.Contains(h.methods(), rpc.MethodPresetList) {
 		t.Fatal("retrying the decider reloaded unrelated presets")
+	}
+}
+
+func TestPresetRoleReplacementOmitsUndeclaredNone(t *testing.T) {
+	h := newHarness(t)
+	h.thread = threadA
+	h.snap.Endpoints[0].Models = []rpc.Model{{ID: "vendor/plain", DefaultReasoningEffort: "none", SupportedReasoningEfforts: []rpc.ReasoningEffortOption{}}}
+	h.open(shell.Route{Panel: "preset", Thread: threadA})
+	h.answer(h.call(rpc.MethodPresetList), samplePresetResult())
+	h.click("Edit slow")
+	f := &h.panels.preset.roleModel
+	f.clear()
+	h.typeInto(f, "vendor/plain")
+	h.click("Save role")
+	if got := params[rpc.RoleSetParams](t, h.call(rpc.MethodRoleSet)); got.Model != "vendor/plain" || got.Effort != "" {
+		t.Fatalf("model without effort levels saved %+v", got)
+	}
+}
+
+func TestPresetRoleReplacementSavesDeclaredDefault(t *testing.T) {
+	h := newHarness(t)
+	h.thread = threadA
+	h.snap.Endpoints[0].Models = []rpc.Model{{ID: "vendor/new", DefaultReasoningEffort: "low", SupportedReasoningEfforts: []rpc.ReasoningEffortOption{{ReasoningEffort: "auto"}, {ReasoningEffort: "low"}}}}
+	h.open(shell.Route{Panel: "preset", Thread: threadA})
+	h.answer(h.call(rpc.MethodPresetList), samplePresetResult())
+	h.click("Edit slow")
+	f := &h.panels.preset.roleModel
+	f.clear()
+	h.typeInto(f, "vendor/new")
+	if got := h.panels.preset.roleEffort; got != "low" {
+		t.Errorf("editor effort = %q, want low", got)
+	}
+	h.click("Save role")
+	if got := params[rpc.RoleSetParams](t, h.call(rpc.MethodRoleSet)); got.Effort != "low" {
+		t.Fatalf("replacement effort = %q, want low", got.Effort)
 	}
 }

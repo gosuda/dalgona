@@ -55,6 +55,7 @@ type tracker struct {
 	sink       sink
 	turn       string
 	turnEffort *string
+	autoEffort bool
 	lastTurn   string
 	turnAt     time.Time
 	items      map[string]*rpc.Item
@@ -233,23 +234,23 @@ func (t *tracker) turnCompleted(_ uint64, ev event.Event) {
 
 func (t *tracker) beginTurn(e event.TurnStarted) {
 	t.turn, t.lastTurn, t.turnAt = e.TurnID, e.TurnID, e.StartedAt
-	t.turnEffort = nil
+	t.turnEffort, t.autoEffort = nil, false
 }
 
 func (t *tracker) resolvedEffort(_ uint64, ev event.Event) {
 	e, _ := ev.(event.TurnEffort)
-	if t.turn == "" || e.TurnID != t.turn || t.turnEffort != nil && *t.turnEffort == e.Effort {
+	if t.turn == "" || e.TurnID != t.turn || t.turnEffort != nil && *t.turnEffort == e.Effort && t.autoEffort == e.Auto {
 		return
 	}
-	t.turnEffort = &e.Effort
+	t.turnEffort, t.autoEffort = &e.Effort, e.Auto
 	t.sink.notify("dalgona/turn/effort", func() rpc.Encoder {
-		return rpc.TurnEffortNotification{ThreadID: t.threadID, TurnID: e.TurnID, Effort: e.Effort}
+		return rpc.TurnEffortNotification{ThreadID: t.threadID, TurnID: e.TurnID, Effort: e.Effort, Auto: e.Auto}
 	})
 }
 
 func (t *tracker) endTurn() {
 	t.turn = ""
-	t.turnEffort = nil
+	t.turnEffort, t.autoEffort = nil, false
 	t.turnAt = time.Time{}
 	clear(t.items)
 	clear(t.blobs)

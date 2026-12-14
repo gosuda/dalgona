@@ -192,6 +192,11 @@ An opted-in connection receives thread notifications only through `dalgona/event
 It MUST NOT also receive their legacy unwrapped copies.
 Non-thread lifecycle responses remain ordinary JSON-RPC responses.
 
+The `dalgona/turn/effort` notification carries `{threadId, turnId, effort, auto?}`.
+An omitted `auto` means false and an empty `effort` means no level.
+Only a report for the active turn of the matching endpoint and thread MAY change its displayed effort.
+Starting a different turn MUST clear the previous pick.
+
 The event parameters are:
 
 ```json
@@ -285,7 +290,11 @@ The following methods are new:
 | `dalgona/history/content/read` | `{source, contentId, offset?, limit?}` | `{dataBase64, offset, next, total, digest}`. |
 | `dalgona/history/close` | `{historyId}` | `{closed:true}`. |
 
-`HistorySnapshot` contains `{historyId, thread, pathRevision, streamId, cutOrdinal, activeTurnId?, pendingRequests, newestCursor, oldestCursor, expiresAt}`.
+`HistorySnapshot` contains `{historyId, thread, pathRevision, streamId, cutOrdinal, activeTurnId?, reasoningEffort?, turnEffort?, turnEffortAuto?, pendingRequests, newestCursor, oldestCursor, expiresAt}`.
+In `thread/start`, `thread/resume`, and `HistorySnapshot`, `reasoningEffort` is the configured value, including `auto`.
+The client MUST seed the running turn's display from `turnEffort` and `turnEffortAuto` without saving the pick as configuration.
+The snapshot's effort fields MUST describe the same cut as `activeTurnId` and supersede earlier bootstrap values.
+A history snapshot MUST NOT overwrite a successful thread role write made after its cut, even if the write restores the previous value.
 `thread` uses the existing thread metadata without the unbounded `turns` member.
 `pendingRequests` contains at most 64 unresolved decision headers, bounded to 256 KiB total.
 Each header contains `{requestId, method, details:{total, digest}}`.

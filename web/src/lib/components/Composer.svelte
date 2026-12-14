@@ -38,10 +38,12 @@ import {
 import { handoffFocus } from "#lib/focus.ts";
 import { isImeKey } from "#lib/ime.ts";
 import { errorSentence } from "#lib/session/connection.svelte.ts";
+import { effortView } from "#lib/session/effort.ts";
 import { isSandboxMode, SANDBOX_MODES } from "#lib/settings.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import { checkText, isBlank, newlinesToLF } from "#lib/text/validate.ts";
 import type {
+	EffortPick,
 	FileMatch,
 	KeywordMatch,
 	ModelOption,
@@ -142,6 +144,7 @@ interface Props {
 	draftKey?: string | null;
 	insertion?: { readonly id: number; readonly text: string } | null;
 	status?: StatusInfo;
+	effortPick?: EffortPick | null;
 	models?: readonly ModelOption[];
 	onMentionRoles?: () => Promise<PresetListResult>;
 	selectedModel?: string;
@@ -185,6 +188,7 @@ let {
 	draftKey = null,
 	insertion = null,
 	status,
+	effortPick = null,
 	models = [],
 	onMentionRoles,
 	selectedModel = "",
@@ -234,6 +238,7 @@ const effortLevels = $derived(activeModel?.efforts ?? []);
 const currentEffort = $derived(
 	status?.effort ?? activeModel?.defaultEffort ?? null,
 );
+const effortShown = $derived(effortView(currentEffort, effortPick));
 const showEffortPicker = $derived(
 	effortLevels.length >= 2 && currentEffort !== null,
 );
@@ -1325,7 +1330,7 @@ function onKeydown(event: KeyboardEvent): void {
 										aria-haspopup="menu"
 										aria-expanded={openPicker === "effort"}
 										onclick={() => togglePicker("effort")}
-									><span class="picker-text">Effort · {currentEffort}</span></button>
+									><span class="picker-text">Effort · {effortShown?.label ?? currentEffort}</span></button>
 									{#if openPicker === "effort"}
 										<div
 											class="picker-menu"

@@ -47,6 +47,12 @@ func (l *requestLog) add(body []byte) error {
 		Reasoning struct {
 			Effort string `json:"effort"`
 		} `json:"reasoning"`
+		Input []struct {
+			Type      string `json:"type"`
+			Reasoning struct {
+				Effort string `json:"effort"`
+			} `json:"reasoning"`
+		} `json:"input"`
 		Tools []struct {
 			Name string `json:"name"`
 		} `json:"tools"`
@@ -55,6 +61,11 @@ func (l *requestLog) add(body []byte) error {
 		return err
 	}
 	seen := modelRequest{model: request.Model, effort: request.Reasoning.Effort}
+	for _, item := range request.Input {
+		if item.Type == "configuration_update" {
+			seen.effort = item.Reasoning.Effort
+		}
+	}
 	for _, item := range request.Tools {
 		if item.Name == "patch" || item.Name == "apply_patch" {
 			seen.tool = item.Name

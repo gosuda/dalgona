@@ -366,7 +366,7 @@ func applyPathOverride(overrides *event.ThreadOverrides, resetDefault *bool, ev 
 		}
 		*resetDefault = value.Reset
 	case event.ThreadRoleSet:
-		updateRoleOverrideMap(overrides, value)
+		overrides.ApplyRole(value)
 		if value.Role == "default" {
 			*resetDefault = value.Reset
 		}
@@ -500,7 +500,7 @@ func (f *pathSettingsFold) applyPresetSet(value event.ThreadPresetSet) {
 }
 
 func (f *pathSettingsFold) applyRoleSet(value event.ThreadRoleSet) {
-	updateRoleOverrideMap(&f.overrides, value)
+	f.overrides.ApplyRole(value)
 	if value.Role != "default" {
 		return
 	}
@@ -541,20 +541,6 @@ func (f *pathSettingsFold) captureIfMatched() {
 
 func overridesEqual(a, b event.ThreadOverrides) bool {
 	return a.Preset == b.Preset && maps.Equal(a.Roles, b.Roles)
-}
-
-func updateRoleOverrideMap(overrides *event.ThreadOverrides, value event.ThreadRoleSet) {
-	if value.Reset {
-		delete(overrides.Roles, value.Role)
-		if len(overrides.Roles) == 0 {
-			overrides.Roles = nil
-		}
-		return
-	}
-	if overrides.Roles == nil {
-		overrides.Roles = make(map[string]event.ThreadRoleOverride)
-	}
-	overrides.Roles[value.Role] = event.ThreadRoleOverride{Model: value.Model, Effort: value.Effort}
 }
 
 func (t *Thread) emitFallbackNotice(role, msg string) {

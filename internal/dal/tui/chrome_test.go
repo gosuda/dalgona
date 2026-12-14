@@ -132,6 +132,19 @@ func TestKeyHintsUseOneFormat(t *testing.T) {
 	}
 }
 
+func TestHelpSeparatesInterruptAndExitContexts(t *testing.T) {
+	t.Parallel()
+	m := newTestModel(nil, Options{})
+	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 60, Height: 30})
+	m.openHelp()
+	text := strings.Join(strings.Fields(stripANSI(strings.Join(m.helpBody(), "\n"))), " ")
+	for _, entry := range []string{"Esc one press in a rate-limit wait interrupts", "/exit In a text field", "Ctrl+C At a decision prompt"} {
+		if !strings.Contains(text, entry) {
+			t.Errorf("missing separate key row %q", entry)
+		}
+	}
+}
+
 func TestHelpPanelShowsWholeActions(t *testing.T) {
 	t.Parallel()
 	for _, width := range []int{100, 60, 40} {

@@ -43,3 +43,14 @@ func TestOperationFailureExplainsRecoveryWithoutWireText(t *testing.T) {
 		t.Errorf("status notice: %q", m.notice)
 	}
 }
+
+func TestHelpExplainsPriorityReviewModelsAndMotion(t *testing.T) {
+	t.Parallel()
+	m := helpModel(t)
+	body := strings.Join(strings.Fields(strings.Join(plainBody(m.helpBody()), " ")), " ")
+	for _, want := range []string{"/clear and /exit are never queued", "Clear model context and keep thread history", "Exit the terminal interface", "@m: lists active preset roles first, then models in catalog order", "highlighted command or @ mention", "full output and diffs", "Decider", "DAL_NO_MOTION=1 stops the live dot"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing help: %s", want)
+		}
+	}
+}

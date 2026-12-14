@@ -1,4 +1,5 @@
 <script lang="ts">
+import { slashCommands } from "#lib/commands.ts";
 import Panel from "#lib/components/panels/Panel.svelte";
 
 interface Props {
@@ -31,7 +32,16 @@ const groups: readonly KeyGroup[] = [
 			},
 			{ keys: "ArrowUp, ArrowDown", action: "Recall sent messages" },
 			{ keys: "Ctrl+R", action: "Search prompt history in reverse" },
-			{ keys: "Shift+Tab", action: "Cycle effort or approval mode" },
+			{
+				keys: "Shift+Tab",
+				action:
+					"Cycle approval mode or reasoning effort, including auto on supported models",
+			},
+			{
+				keys: "@",
+				action:
+					"Search paths, symbols, and models. @m: lists preset roles first, then models.",
+			},
 			{ keys: "!cmd", action: "Run shell command and attach output chip" },
 			{ keys: "!!cmd", action: "Run local shell command out of agent context" },
 			{ keys: "Escape twice", action: "Interrupt a running turn" },
@@ -54,7 +64,10 @@ const groups: readonly KeyGroup[] = [
 	{
 		title: "Transcript",
 		rows: [
-			{ keys: "Ctrl+O", action: "Open the full text of the latest row" },
+			{
+				keys: "Ctrl+O",
+				action: "From the composer or transcript, open the latest finished row",
+			},
 			{ keys: "Cmd/Ctrl+F", action: "Search the open transcript" },
 			{ keys: "Cmd/Ctrl+Shift+D", action: "Toggle the changed files drawer" },
 		],
@@ -63,10 +76,17 @@ const groups: readonly KeyGroup[] = [
 		title: "Requests",
 		rows: [
 			{ keys: "y", action: "Accept" },
-			{ keys: "a", action: "Accept for session" },
+			{ keys: "a", action: "Accept for this thread" },
 			{ keys: "n", action: "Decline" },
-			{ keys: "Escape", action: "Cancel and interrupt, or dismiss a question" },
+			{ keys: "Escape", action: "Interrupt the turn or dismiss a question" },
 		],
+	},
+	{
+		title: "Slash commands",
+		rows: slashCommands.map(({ name, summary }) => ({
+			keys: `/${name}`,
+			action: summary,
+		})),
 	},
 ];
 </script>

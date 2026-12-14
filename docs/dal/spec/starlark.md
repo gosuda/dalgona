@@ -86,6 +86,9 @@ Workflows and `eval` cells have `ctx` and `tools` (the same as `ctx.tools`). Plu
 - `ctx.spawn(prompt, runner = None, model = None)` MUST return the subagent id. At most 4 subagents MUST run concurrently. A spawn MUST wait while 4 subagents run. Closing a subagent MUST free its slot. A subagent MUST hold its slot until its turn ends or the subagent stops. A call from a subagent thread or an advisor thread MUST fail with `agent: subagents cannot spawn subagents`. That call MUST start no subagent.
 - The `task` tool and `ctx.spawn` `model` MUST be a role (`default`, `slow`, `smol`, `advisor`) or a catalog model `<provider>/<model>` with an optional `:<effort>` suffix.
   The provider MUST have a usable credential and its loaded catalog MUST list the model and effort.
+  A model effort suffix MUST be `auto`, `low`, `medium`, `high`, or `xhigh`, except where `max` is permitted.
+  Scripts using `ctx.spawn` and user mentions MAY also select `max` through a model suffix.
+  The model-facing `task` tool MUST reject `max` in either `effort` or the model suffix with a typed error listing allowed levels.
   Any other value MUST fail with a typed error that names the value and says to run `<product> models`.
   When the catalog cannot be loaded, the call MUST fail.
 - `ctx.wait(ids)` MUST return a list of final texts.

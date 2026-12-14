@@ -207,6 +207,15 @@ The client MUST NOT render an item whose id is in `statusHide`. The client MUST 
 - Model shows the model name. Activating it MUST open the model panel.
 - Effort shows one glyph by rank among the model's efforts. It MUST NOT show when the model has fewer than two efforts.
 - The effective effort is the thread effort, or the model default when the thread sends none.
+- When the configured effort is `auto`, the status band and the effort picker MUST show `auto`.
+- After a `dalgona/turn/effort` notification with `auto` true for the shown thread and turn, they MUST show `auto · <level>`.
+- The effort item MUST reserve the same width for a glyph, `auto`, and `auto · <level>` at a given band width.
+- A notification with `auto` false MUST show the plain level.
+- A notification for another thread or turn, or a pick from an older turn, MUST NOT change the display.
+- The client MUST NOT save the picked level as the setting.
+- On resume, the client MUST seed the display from `turnEffort` and `turnEffortAuto` while the turn runs.
+- A live effort notification received during resume MUST override the snapshot for the same thread and running turn.
+- The role effort list MUST offer `auto` when a model supplies it.
 - Approval and sandbox show one glyph each. Sandbox `read-only` shows the read-only glyph, `workspace-write` shows the confined glyph, and `off` or fallback shows the none glyph.
   For an open thread the band MUST show the effective sandbox and any fallback reported by the latest `thread/start` or `thread/resume` response. A requested mode MUST NOT replace either value, even when the backend is available or its capabilities are unknown. Before a thread opens, the band MUST show `off` if the backend reports that it is unavailable.
 - Folder shows one glyph, and its title is the folder name.
@@ -655,6 +664,9 @@ It MUST preserve thread history and leave other clients connected.
 The `/clear` confirmation MUST ask `Clear the model context?`
 After confirmation, `/clear` MUST send `thread/clear` for the idle thread and keep the transcript visible.
 Success MUST acknowledge that context was cleared and thread history kept.
+The Keys panel MUST list every slash command with its summary.
+Keys MUST describe `@` search across paths, symbols, and models. Keys MUST explain that `@m:` lists preset roles first, then models. Keys MUST explain `auto` on supported models and the focus and finished-row requirements for `Ctrl+O`.
+
 Submit with a command name that no command has MUST NOT send the message.
 That submit MUST show `No command named /<name>. Start with // to send a message that begins with /.`
 Once the error appears, the command menu MUST NOT repeat it.

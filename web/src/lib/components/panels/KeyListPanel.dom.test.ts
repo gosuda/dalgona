@@ -1,43 +1,42 @@
-import { cleanup, fireEvent, render } from "@testing-library/svelte";
-import { tick } from "svelte";
-import { afterEach, describe, expect, test } from "vitest";
-import App from "#lib/components/App.svelte";
-import { type RpcPort, Session } from "#lib/session.svelte.ts";
-import type { RpcHandlers } from "#lib/types.ts";
+import { cleanup, render } from "@testing-library/svelte";
+import { afterEach, expect, test, vi } from "vitest";
+import { slashCommands } from "#lib/commands.ts";
+import KeyListPanel from "#lib/components/panels/KeyListPanel.svelte";
+import { paletteCommands } from "#lib/palette.ts";
 
-afterEach(() => {
-	cleanup();
-	document.body.replaceChildren();
+afterEach(cleanup);
+
+test("keys includes every slash command with its own summary, even local exit", () => {
+	const { getByText } = render(KeyListPanel, {
+		props: { open: true, onClose: vi.fn() },
+	});
+	for (const command of slashCommands) {
+		const term = getByText(`/${command.name}`, { selector: "kbd" });
+		expect(term.closest("dt")?.nextElementSibling?.textContent).toBe(
+			command.summary,
+		);
+	}
 });
 
-function idlePort(): RpcPort {
-	return {
-		call: () => Promise.reject(new Error("no call in this test")),
-		notify: (): void => undefined,
-		respond: (): void => undefined,
-		open: () => Promise.resolve(),
-		close: (): void => undefined,
-	};
-}
-
-describe("key list panel", () => {
-	test("? opens the key list and Esc returns focus", async () => {
-		const dial = (_url: string, _handlers: RpcHandlers): RpcPort => idlePort();
-		const session = new Session(dial);
-		render(App, { props: { session } });
-		const opener = document.createElement("button");
-		document.body.append(opener);
-		opener.focus();
-
-		await fireEvent.keyDown(opener, { key: "?" });
-		expect(session.panel).toBe("keys");
-		await tick();
-		const dialog = document.querySelector<HTMLElement>("dialog[open]");
-		expect(dialog?.textContent).toContain("Composer");
-
-		await fireEvent.keyDown(dialog as HTMLElement, { key: "Escape" });
-		expect(session.panel).toBeNull();
-		expect(document.querySelector("dialog[open]")).toBeNull();
-		expect(document.activeElement).toBe(opener);
+test.each([
+	["@", /paths, symbols, and models.*@m:.*preset roles first, then models/],
+	["Ctrl+O", /composer or transcript.*latest finished row/i],
+	["Shift+Tab", /auto on supported models/],
+	["/preset", /Choose a model preset or configure the Decider/],
+])("keys explains the scope of %s", (key, scope) => {
+	const { getByText } = render(KeyListPanel, {
+		props: { open: true, onClose: vi.fn() },
 	});
+	const term = getByText(key, { selector: "kbd" });
+	expect(term.closest("dt")?.nextElementSibling?.textContent).toMatch(scope);
+});
+
+test("palette and slash preset summaries agree on configuring the Decider", () => {
+	const preset = slashCommands.find((command) => command.name === "preset");
+	expect(
+		paletteCommands.find((entry) => entry.shortcut === "/preset")?.summary,
+	).toBe(preset?.summary);
+	expect(
+		paletteCommands.find((entry) => entry.shortcut === "/preset")?.title,
+	).toBe(preset?.summary);
 });

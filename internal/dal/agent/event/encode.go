@@ -71,7 +71,11 @@ func turnEventMembers(e Event) ([]member, error) {
 		fields = timeField(fields, "started_at", value.StartedAt)
 		return optionalUint8Field(fields, "mail_hop", value.MailHop), nil
 	case TurnEffort:
-		return []member{field("turn_id", stringValue(value.TurnID)), field("effort", stringValue(value.Effort))}, nil
+		fields := []member{field("turn_id", stringValue(value.TurnID)), field("effort", stringValue(value.Effort))}
+		if value.Auto {
+			fields = append(fields, field("auto", boolValue(true)))
+		}
+		return optionalString(fields, "model", value.Model), nil
 	case TurnCompleted:
 		fields := []member{field("turn_id", stringValue(value.TurnID)), field("status", stringValue(value.Status))}
 		fields = timeField(optionalString(fields, "error", value.Error), "completed_at", value.CompletedAt)

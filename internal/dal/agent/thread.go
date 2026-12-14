@@ -69,6 +69,7 @@ type Thread struct {
 	closeOnce      sync.Once
 	closeErr       error
 	workers        sync.WaitGroup
+	effortSlot     chan struct{}
 	mailMu         sync.Mutex
 	output         outputRelay
 	skipped        *skippedCompaction
@@ -158,6 +159,7 @@ func (h *Host) openLocked(ctx context.Context, loaded loadedSession, overrides O
 		inbox: make(chan func(*actor)), closing: make(chan struct{}), quit: make(chan struct{}), stopped: make(chan struct{}), closed: make(chan struct{}),
 		ext: baseExtension{}, release: release,
 		gateCommand: gateCmd,
+		effortSlot:  make(chan struct{}, 1),
 		output:      outputRelay{ch: make(chan Update, outputBuffer)},
 	}
 	if err := t.prepare(ctx, loaded, overrides); err != nil {
@@ -338,7 +340,7 @@ func (t *Thread) buildToolset(ctx context.Context, modelID, style string, genera
 	if built.duplicate != "" {
 		return nil, fmt.Errorf("agent: duplicate tool name %q", built.duplicate)
 	}
-	if t.created.Parent != "" && t.created.Advisor == "" {
+	if t.delegated() {
 		built.allowed, err = t.ceiling(ctx)
 		if err != nil {
 			return nil, err
@@ -512,6 +514,8 @@ func snapshotMetaWithDigest(item event.Snapshot, digest string) []byte {
 func (t *Thread) ID() string { return t.id }
 
 func (t *Thread) TopLevel() bool { return t.created.Parent == "" && t.created.Advisor == "" }
+
+func (t *Thread) delegated() bool { return t.created.Parent != "" && t.created.Advisor == "" }
 
 func (a *actor) loop() {
 	defer close(a.t.stopped)

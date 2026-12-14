@@ -152,12 +152,32 @@ func (m model) candyStatusWord() string {
 
 func (m *model) effortText(icons iconSet) string {
 	levels := m.thread.levels[m.thread.modelName]
+	if len(levels) == 0 {
+		return ""
+	}
 	effort := m.thread.effort
-	if m.thread.turnID != "" {
-		if m.thread.turnEffort == nil {
-			return ""
-		}
-		effort = *m.thread.turnEffort
+	auto := effort == autoEffort
+	if m.thread.turnEffort != nil && m.thread.turnID != "" {
+		effort, auto = *m.thread.turnEffort, m.thread.turnEffortAuto
+	} else if m.thread.turnID != "" && !auto {
+		return ""
+	}
+	glyph := effortGlyph(icons, levels, effort)
+	switch {
+	case !auto:
+		return glyph
+	case glyph == "":
+		return autoEffort
+	}
+	return autoEffort + " · " + glyph
+}
+
+const autoEffort = "auto"
+
+func effortGlyph(icons iconSet, supported []string, effort string) string {
+	levels := supported
+	if len(levels) > 0 && levels[0] == autoEffort {
+		levels = levels[1:]
 	}
 	rank := slices.Index(levels, effort)
 	if len(levels) < 2 || rank < 0 {

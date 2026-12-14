@@ -56,7 +56,8 @@ func keyGroups(m modifiers) []keyGroup {
 			{"ArrowUp, ArrowDown", "Recall sent messages from the first or last line"},
 			{"Ctrl+R", "Reverse search prompt history"},
 			{"Ctrl+G", "Edit the current draft in $EDITOR"},
-			{"Shift+Tab", "Cycle thinking effort or approval mode"},
+			{"Shift+Tab", "Cycle approval mode or reasoning effort, including auto on supported models"},
+			{"@", "Search paths, symbols, and models. @m: lists preset roles first, then models."},
 			{"!!cmd", "Run a local workspace shell command excluded from agent context"},
 			{"Escape twice", "Interrupt the running turn within two seconds"},
 			{"Escape", "Interrupt a rate-limit wait at once"},
@@ -138,6 +139,12 @@ func (k *keyPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	content = append(content, s.note(imeNote))
 	if k.context != contextTerminal {
 		content = append(content, s.note(terminalNote))
+	}
+	if k.context == "" || k.context == contextComposer {
+		content = append(content, s.legend("Slash commands"))
+		for _, cmd := range shell.Commands {
+			content = append(content, keyLine(s, keyRow{"/" + cmd.Name, cmd.Summary}))
+		}
 	}
 	n, row := rows(content)
 	return s.show(gtx, Content{Title: titles["help"], Context: keyContextLabel(k.context), Rows: n, Row: row})

@@ -3567,3 +3567,223 @@ describe("Stage 2B session RPCs and live topology", () => {
 		session.stop();
 	});
 });
+
+describe("auto effort display", () => {
+	beforeEach(() => {
+		vi.stubGlobal("history", { replaceState: vi.fn() });
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	function effortNotice(
+		threadId: string,
+		turnId: string,
+		effort: string,
+		auto?: boolean,
+	): AppNotification {
+		const parsed = parseNotification({
+			method: "dalgona/turn/effort",
+			params: {
+				threadId,
+				turnId,
+				effort,
+				...(auto === undefined ? {} : { auto }),
+			},
+		});
+		if (parsed === null) throw new Error("turn effort did not parse");
+		return parsed;
+	}
+
+	async function resumed(
+		extra: Record<string, JsonValue> = {},
+	): Promise<{ session: Session; port: FakePort }> {
+		const base = resumeAnswer("t1");
+		const { dial, ports } = fakeDial("t1", {
+			"thread/resume": (params) => ({
+				...base(params),
+				reasoningEffort: "auto",
+				...extra,
+			}),
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		const port = ports[0];
+		if (port === undefined) throw new Error("no port was dialled");
+		return { session, port };
+	}
+
+	test("thread default auto overrides the global low effort", async () => {
+		const { dial } = fakeDial("none", {
+			"config/read": () => ({
+				config: { model: "gpt-test", model_reasoning_effort: "low" },
+				origins: {},
+			}),
+			"dalgona/role/set": () => ({
+				scope: "thread",
+				role: "default",
+				effort: "auto",
+				inherited: false,
+			}),
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await openThread(session, "t1");
+		await session.setRole("default", "", "auto", "thread");
+		expect(session.status.effort).toBe("auto");
+		session.stop();
+	});
+
+	test.each(["before resume", "during read", "after read"])(
+		"read cannot replace a live effort pick delivered %s",
+		async (phase) => {
+			vi.useFakeTimers();
+			const { dial, ports } = fakeDial("none", {
+				"thread/resume": (params) => ({
+					...resumeAnswer("none")(params),
+					turnEffort: "low",
+					turnEffortAuto: true,
+				}),
+				"thread/read": resumeAnswer("t1"),
+			});
+			const session = new Session(dial);
+			try {
+				await startConnected(session);
+				const port = ports[0];
+				if (!port) throw new Error("missing port");
+				const read = Promise.withResolvers<void>();
+				holdMethod(port, "thread/read", read.promise);
+				const selecting = session.selectThread("t1");
+				if (phase !== "before resume") await vi.advanceTimersByTimeAsync(0);
+				if (phase === "after read") {
+					read.resolve();
+					await selecting;
+				}
+				port.deliver(effortNotice("t1", "turn-1", "high", true));
+				port.deliver(effortNotice("t1", "other", "low", true));
+				read.resolve();
+				await selecting;
+				expect(session.effortPick).toEqual({ effort: "high", auto: true });
+			} finally {
+				session.stop();
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	test.each(["selection", "next turn", "retry"])(
+		"a refused command never interrupts a replacement target after %s",
+		async (change) => {
+			vi.useFakeTimers();
+			const { dial, ports } = fakeDial("t1");
+			const session = new Session(dial);
+			try {
+				await startConnected(session);
+				await session.selectThread("t1");
+				const port = ports[0];
+				if (!port) throw new Error("missing port");
+				session.refuseCommandWhileRunning("new");
+				const interrupt = session.notices.at(-1)?.actions[0];
+				if (!interrupt) throw new Error("missing interrupt");
+				if (change === "retry") {
+					interrupt.run();
+					await vi.advanceTimersByTimeAsync(0);
+				}
+				const action = session.notices.at(-1)?.actions[0];
+				if (!action) throw new Error("missing action");
+				expect(action.label).toBe(
+					change === "retry" ? "Try again" : "Interrupt",
+				);
+				if (change === "selection") await session.selectThread("t2");
+				port.deliver(turnStarted(session.activeThreadId ?? "", "turn-2"));
+				expect(session.running).toBe(true);
+				action.run();
+				expect(
+					port.calls.filter((name) => name === "turn/interrupt"),
+				).toHaveLength(change === "retry" ? 1 : 0);
+				expect(
+					session.notices.some((notice) => notice.text.startsWith("/new ")),
+				).toBe(false);
+			} finally {
+				session.stop();
+				vi.useRealTimers();
+			}
+		},
+	);
+
+	test.each(["t1", "t2"])(
+		"a live pick during resume from %s outranks the older snapshot",
+		async (from) => {
+			const { session, port } = await resumed({
+				turnEffort: "low",
+				turnEffortAuto: true,
+			});
+			if (from !== "t1") await session.selectThread(from);
+			const snapshot = Promise.withResolvers<void>();
+			holdMethod(port, "thread/resume", snapshot.promise);
+			const selecting = session.selectThread("t1");
+			port.deliver(effortNotice("t1", "turn-1", "high", true));
+			port.deliver(effortNotice("t1", "other", "low", true));
+			snapshot.resolve();
+			await selecting;
+			expect(session.effortPick).toEqual({ effort: "high", auto: true });
+			session.stop();
+		},
+	);
+
+	test("a completed turn cannot leak a pick into a later resume", async () => {
+		const { session, port } = await resumed();
+		port.deliver(effortNotice("t1", "turn-1", "high", true));
+		expect(session.effortPick?.effort).toBe("high");
+		const done = parseNotification({
+			method: "turn/completed",
+			params: {
+				threadId: "t1",
+				turn: { id: "turn-1", status: "completed", items: [], error: null },
+			},
+		});
+		if (done === null) throw new Error("completion did not parse");
+		port.deliver(done);
+		await session.selectThread("t1");
+		expect(session.running).toBe(true);
+		expect(session.effortPick).toBeNull();
+		session.stop();
+	});
+
+	test("resume keeps auto and its seeded pick expires when a new turn starts", async () => {
+		const { session, port } = await resumed({
+			turnEffort: "high",
+			turnEffortAuto: true,
+		});
+		expect(session.status.effort).toBe("auto");
+		expect(session.effortPick).toEqual({ effort: "high", auto: true });
+		port.deliver(turnStarted("t1", "turn-2"));
+		expect(session.effortPick).toBeNull();
+		session.stop();
+	});
+
+	test("a pick for another thread or an older turn does not change the display", async () => {
+		const { session, port } = await resumed();
+		expect(session.effortPick).toBeNull();
+		port.deliver(effortNotice("t2", "turn-1", "xhigh", true));
+		expect(session.effortPick).toBeNull();
+		port.deliver(effortNotice("t1", "turn-1", "high", true));
+		expect(session.effortPick).toEqual({ effort: "high", auto: true });
+		port.deliver(turnStarted("t1", "turn-2"));
+		expect(session.effortPick).toBeNull();
+		port.deliver(effortNotice("t1", "turn-2", "low", true));
+		port.deliver(effortNotice("t1", "turn-1", "xhigh", true));
+		expect(session.effortPick).toEqual({ effort: "low", auto: true });
+		expect(session.status.effort).toBe("auto");
+		session.stop();
+	});
+
+	test("a missing auto flag parses as a plain level", async () => {
+		const { session, port } = await resumed();
+		port.deliver(effortNotice("t1", "turn-1", "medium"));
+		expect(session.effortPick).toEqual({ effort: "medium", auto: false });
+		session.stop();
+	});
+});

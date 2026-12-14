@@ -114,6 +114,12 @@ Each window's Gio event loop MUST own its editors, selection, focus, panels, and
 Creating another window MUST NOT alias an existing window's mutable draft or queue.
 Window-scoped asynchronous results MUST carry `windowId`, `EndpointID`, connection generation, and thread identity.
 An obsolete result MUST NOT replace the current window state.
+Selector writes affecting the same setting MUST run serially within their endpoint or thread scope.
+Only the latest choice for a setting MAY update the displayed value.
+Selector failures MUST reach only the originating draft, even when other calls evict finished results before the window renders.
+Panel saves and quick selectors MUST share write ordering for the same setting.
+If the latest write fails, the selector MUST show the last committed value.
+Disconnecting MUST fail outstanding and queued selector writes for that endpoint without replaying them after reconnect.
 Closing a panel MUST preserve the composer draft and transcript anchor.
 
 Reconnection MUST follow the shared client lifecycle in [native architecture](native-architecture.md). It MUST affect only its target endpoint. It MUST reload that endpoint's navigation lane and resume its open threads. It MUST retain queued follow-ups by endpoint, window, and thread.
@@ -248,9 +254,12 @@ Activating the folder item MUST open an anchored location popover showing the fu
 Activating another status value MUST open a compact details view containing its complete value.
 That view MUST make hidden-by-width values available without widening the shell.
 
-Effort MUST use its rank among the selected model's efforts.
-It MUST disappear when fewer than two efforts exist.
-The effective effort MUST use the thread setting, then the model default.
+The band MUST omit effort when the selected model offers fewer than two choices.
+Without a turn report, effort MUST use the thread setting, then the endpoint setting, then the model default.
+The band, its details, and the composer MUST show `auto` before a pick.
+They MUST show `auto · <level>` for an automatic pick and the plain level for a manual pick.
+The band MUST rank the glyph among concrete levels only and omit the glyph until a level is known.
+An automatic pick MUST NOT shift adjacent controls or replace the saved setting.
 The band and its details MUST show the thread's last reported effective sandbox, never a picker selection or configuration default.
 After the server accepts a `turn/start` with `sandboxPolicy`, the client MUST refresh the effective sandbox through `thread/read` with `includeTurns` set to `false`.
 If the override differs from the last report, the client MUST immediately show `off` for an `off` override and treat other modes as unknown.
@@ -346,6 +355,9 @@ Status: `internal/dalgona/gui/composer` implements the field, send, steer, queue
 The composer MUST present a unified rounded surface card with visible placeholder text, an inline footer toolbar, and a compact help line.
 Its primary control MUST retain focus identity while its label changes.
 The inline footer MUST expose quick selectors for model, effort, approval, and sandbox.
+The effort selector and Shift+Tab MUST follow the order of the selected model's `supportedReasoningEfforts` and cycle from the setting, not the picked level.
+On an open thread, an effort change MUST set the `default` role through `dalgona/role/set` with `scope:"thread"` and the thread ID.
+Without an open thread, the selector MUST write `model_reasoning_effort` through `config/batchWrite` for new threads.
 The sandbox picker MUST retain the requested mode for each thread even when the server reports a different effective mode.
 A choice made before the thread starts MUST apply to its first turn.
 Without an identifiable endpoint, `/sandbox <mode>` MUST preserve the field and ask the user to open a thread on the intended endpoint.
@@ -890,6 +902,10 @@ Status: `internal/dalgona/gui/panel` implements the list by route context with p
 
 The key list MUST be available through `/help`, the application menu, and `?` outside editable controls.
 It MUST show the shortcuts actually supported by the focused context.
+Composer and unfiltered help MUST list every slash command and its summary from the command table.
+The `/preset` summary MUST name the Decider.
+Composer help MUST describe `@` search across paths, symbols, and models. It MUST explain that `@m:` lists preset roles first, then models.
+Composer help MUST explain that only supported models offer `auto` reasoning effort.
 Platform-specific editing shortcuts MUST use the platform's labels.
 The documented control shortcuts below MUST remain available on every supported platform.
 
@@ -921,7 +937,7 @@ Shortcut labels MUST remain accurate when platform modifiers differ for ordinary
 
 ## C24: Model panel
 
-Status: `internal/dalgona/gui/panel` implements the panel per endpoint and refreshes the shared endpoint state after a save. C12 revalidates attached images from that refreshed model list.
+The shared state owner MUST refresh the endpoint after selector saves, even after panel dismissal. C12 revalidates attached images from that refreshed model list.
 
 The panel MUST list every visible model with its description.
 Hidden models MUST NOT appear as selectable choices.
@@ -947,6 +963,8 @@ A late check MUST NOT replace a newer result.
 
 The model MUST exist in the current server list.
 The effort MUST belong to that model's declared efforts.
+The model panel and each preset role editor MUST offer `auto` exactly once when the model lists it and omit it otherwise.
+The role editor MUST save the selected effort through `dalgona/role/set` in the selected scope.
 Changing models MUST replace an invalid effort with that model's declared default.
 Saving MUST use one `config/batchWrite` for `model` and `model_reasoning_effort`.
 It MUST NOT modify the open thread's approval or sandbox.

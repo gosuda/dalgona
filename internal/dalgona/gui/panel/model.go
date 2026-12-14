@@ -171,10 +171,16 @@ func (m *modelPanel) save(s *scene) {
 	m.op.start(s, request{endpoint: m.endpoint, method: "config/batchWrite", params: batchWrite{Edits: edits}})
 }
 
+func (s *scene) refreshAfterSave(v state.CallView, endpoint client.EndpointID) {
+	if !v.SelectorWrite {
+		s.env.Submit(state.RefreshEndpoint{Endpoint: endpoint})
+	}
+}
+
 func (m *modelPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
 	m.update(gtx, s)
-	if _, ok := m.op.settle(s); ok {
-		s.env.Submit(state.RefreshEndpoint{Endpoint: m.endpoint})
+	if v, ok := m.op.settle(s); ok {
+		s.refreshAfterSave(v, m.endpoint)
 		s.announce(platform.AnnounceCompletion, "Model set to "+m.model)
 		s.close()
 	}
