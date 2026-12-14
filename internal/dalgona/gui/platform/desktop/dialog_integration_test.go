@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"gioui.org/app"
-	"gioui.org/io/system"
 	"gioui.org/op"
 
 	"github.com/gosuda/dalgona/internal/dalgona/gui/platform"
@@ -35,7 +34,7 @@ func openDialogWindow(t *testing.T) *dialogWindow {
 	w := new(app.Window)
 	h := &dialogWindow{window: w, desktop: New(w, platform.NewAccessibilityTree(4, w.Invalidate)), views: make(chan app.ViewEvent, 1), ended: make(chan struct{})}
 	h.close = sync.OnceFunc(func() {
-		w.Perform(system.ActionClose)
+		h.closeOwner()
 		select {
 		case <-h.ended:
 		case <-time.After(10 * time.Second):
