@@ -84,7 +84,7 @@ func TestInvalidAnswerTextKeepsQuestionCorrectable(t *testing.T) {
 	refuseBadAnswer(t, c, threadID, request)
 	c.send(message{ID: request.ID, Result: []byte(`{"answers":{"q1":{"answers":["Postgres"]}}}`)})
 	output := collectAskOutput(t, c)
-	if !strings.Contains(output, `User answers:\n- Database (Which database?): Postgres`) {
+	if !strings.Contains(output, "Private question closed.") || strings.Contains(output, "Postgres") {
 		t.Fatalf("ask item contents after correction = %q", output)
 	}
 }

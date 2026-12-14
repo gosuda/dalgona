@@ -6,6 +6,7 @@ import (
 	"html"
 	"slices"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/gosuda/dalgona/dal/model"
@@ -37,6 +38,10 @@ type userTurn struct {
 }
 
 func (t *Thread) messages(v view) ([]model.Message, error) {
+	return t.contextMessages(v, nil)
+}
+
+func (t *Thread) contextMessages(v view, decisions *sync.Map) ([]model.Message, error) {
 	path := v.contextPath()
 	kept, summary := afterCompaction(path)
 	b := &transcript{
@@ -51,6 +56,11 @@ func (t *Thread) messages(v view) ([]model.Message, error) {
 	}
 	late := lateInputs(kept)
 	for i, item := range kept {
+		if decisions != nil {
+			if private, ok := decisions.Load(item.Seq); ok {
+				item.Event = private.(event.Event)
+			}
+		}
 		if late[i] {
 			b.held = append(b.held, item.Event)
 			continue

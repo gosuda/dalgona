@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
@@ -16,11 +17,16 @@ import (
 const methodRequestUserInput = "item/tool/requestUserInput"
 
 type questionAsk struct {
-	thread    *agent.Thread
-	watch     *watch
-	requestID string
-	questions []asktool.Question
-	params    rpc.ToolRequestUserInputParams
+	thread     *agent.Thread
+	watch      *watch
+	requestID  string
+	questions  []asktool.Question
+	structured bool
+	params     rpc.ToolRequestUserInputParams
+}
+
+func (s *server) refusesQuestion(prompt agent.QuestionPrompt, structured bool) bool {
+	return s.requestRefused(prompt.RequestID) || (!structured && needsStructuredAsk(prompt.Questions))
 }
 
 func (s *server) question(ctx context.Context, w *watch, ch <-chan agent.Update, update agent.Update) {
@@ -30,7 +36,8 @@ func (s *server) question(ctx context.Context, w *watch, ch <-chan agent.Update,
 		return
 	}
 	w.tracker.setStatus("active", "waitingOnUserInput")
-	if s.requestRefused(prompt.RequestID) {
+	structured := s.supportsDecision(prompt)
+	if s.refusesQuestion(prompt, structured) {
 		if err := w.thread.CannotAnswerQuestion(prompt.RequestID, ch); err != nil && !errors.Is(err, agent.ErrUnknownRequest) {
 			s.log.Warn("rpc: report refused replayed question", "request", prompt.RequestID, "error", err)
 		}
@@ -42,6 +49,10 @@ func (s *server) question(ctx context.Context, w *watch, ch <-chan agent.Update,
 		requestID: prompt.RequestID,
 		questions: prompt.Questions,
 		params:    userInputParams(update.Thread, w.tracker.currentTurn(), prompt),
+	}
+	if structured {
+		q.structured = true
+		q.addDecisionFields(prompt)
 	}
 	askCtx, cancel := context.WithCancel(ctx)
 	sent := make(chan struct{})
@@ -81,38 +92,40 @@ func (s *server) requestInput(serveCtx, askCtx context.Context, q questionAsk) {
 	if askCtx.Err() != nil {
 		return
 	}
+	if q.structured {
+		q.params.ServerTime = time.Now().UnixMilli()
+	}
 	params, err := rpc.Marshal(q.params)
 	if err != nil {
 		s.log.Warn("rpc: encode question", "request", q.requestID, "error", err)
 		s.answerQuestion(q, asktool.Reply{Outcome: asktool.OutcomeFailed, Detail: "the question could not be encoded: " + err.Error()})
 		return
 	}
+	var reply asktool.Reply
 	var response jsontext.Value
-	err = s.conn.CallIDChecked(askCtx, q.requestID, rpc.CheckedCall{Method: methodRequestUserInput, Params: params, Check: s.answerCheck(q)}, &response)
+	err = s.conn.CallIDChecked(askCtx, q.requestID, rpc.CheckedCall{Method: methodRequestUserInput, Params: params, Check: s.answerCheck(q, &reply)}, &response)
 	switch {
 	case err == nil:
-		s.answerQuestion(q, inputReply(q.questions, response))
+		s.answerQuestion(q, reply)
 	case askCtx.Err() != nil, serveCtx.Err() != nil, errors.Is(err, io.ErrClosedPipe):
 	default:
 		s.cannotAnswer(q, err)
 	}
 }
 
-func (s *server) answerCheck(q questionAsk) rpc.ResponseCheck {
+func (s *server) answerCheck(q questionAsk, reply *asktool.Reply) rpc.ResponseCheck {
 	return func(result jsontext.Value) error {
-		byID, err := answersByID(result)
-		if err != nil {
+		var problem *correction
+		if q.structured {
+			*reply, problem = readDecisions(q.questions, result)
+		} else {
+			*reply, problem = inputReply(q.questions, result)
+		}
+		if problem == nil {
 			return nil
 		}
-		textErr := asktool.CheckAnswers(byID)
-		if textErr == nil {
-			return nil
-		}
-		s.send("warning", rpc.WarningNotification{
-			ThreadID: q.thread.ID(), Message: textErr.Error(), RequestID: q.requestID,
-			Reason: string(textErr.Reason), Field: textErr.Field,
-		})
-		return textErr
+		s.send("warning", rpc.WarningNotification{ThreadID: q.thread.ID(), RequestID: q.requestID, Field: problem.field, Reason: problem.reason, Message: problem.Error()})
+		return problem
 	}
 }
 
@@ -131,15 +144,18 @@ func (s *server) answerQuestion(q questionAsk, reply asktool.Reply) {
 	}
 }
 
-func inputReply(questions []asktool.Question, response jsontext.Value) asktool.Reply {
+func inputReply(questions []asktool.Question, response jsontext.Value) (asktool.Reply, *correction) {
 	byID, err := answersByID(response)
 	if err != nil {
-		return asktool.Reply{Outcome: asktool.OutcomeFailed, Detail: "the client sent an unreadable answer: " + err.Error()}
+		return asktool.Reply{Outcome: asktool.OutcomeFailed, Detail: "the client sent an unreadable answer"}, nil
+	}
+	if e := asktool.CheckAnswers(byID); e != nil {
+		return asktool.Reply{}, &correction{e.Field, string(e.Reason), e.Error()}
 	}
 	if len(byID) == 0 {
-		return asktool.Reply{Outcome: asktool.OutcomeCancelled}
+		return asktool.Reply{Outcome: asktool.OutcomeCancelled}, nil
 	}
-	return asktool.Reply{Outcome: asktool.OutcomeAnswered, Answers: asktool.Answers(questions, byID)}
+	return asktool.Reply{Outcome: asktool.OutcomeAnswered, Answers: asktool.Answers(questions, byID)}, nil
 }
 
 func answersByID(response jsontext.Value) (map[string][]string, error) {

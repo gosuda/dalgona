@@ -506,6 +506,10 @@ func (w *worker) storeCallArgs(calls []event.ToolCall) error {
 		if len(call.Args) == 0 {
 			call.Args = jsontext.Value("{}")
 		}
+		if call.Name == "ask" {
+			calls[i].Args = call.Args
+			continue
+		}
 		args, blob, err := w.t.host.rawPayload(call.Args)
 		if err != nil {
 			return err

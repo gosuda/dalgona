@@ -81,30 +81,31 @@ func init() {
 }
 
 type server struct {
-	host         *agent.Host
-	opts         ServeOptions
-	auth         *AuthService
-	closing      bool
-	conn         *rpc.Conn
-	log          *slog.Logger
-	mu           sync.Mutex
-	watches      map[string]*watch
-	activeThread string
-	watchSlots   int
-	procs        map[execProcKey]context.CancelFunc
-	pending      map[string]context.CancelFunc
-	threads      map[string]string
-	refused      map[string]struct{}
-	searches     map[string]*fuzzySearch
-	watchers     sync.WaitGroup
-	tasks        sync.WaitGroup
-	ctx          context.Context
-	connection   string
-	native       atomic.Pointer[nativeSession]
-	workspace    workspaceTable
-	terminalMu   sync.Mutex
-	quotasOnce   sync.Once
-	quotas       *auth.QuotaFetcher
+	host          *agent.Host
+	opts          ServeOptions
+	auth          *AuthService
+	closing       bool
+	conn          *rpc.Conn
+	log           *slog.Logger
+	mu            sync.Mutex
+	watches       map[string]*watch
+	activeThread  string
+	watchSlots    int
+	procs         map[execProcKey]context.CancelFunc
+	pending       map[string]context.CancelFunc
+	threads       map[string]string
+	refused       map[string]struct{}
+	searches      map[string]*fuzzySearch
+	watchers      sync.WaitGroup
+	tasks         sync.WaitGroup
+	ctx           context.Context
+	connection    string
+	native        atomic.Pointer[nativeSession]
+	structuredAsk atomic.Bool
+	workspace     workspaceTable
+	terminalMu    sync.Mutex
+	quotasOnce    sync.Once
+	quotas        *auth.QuotaFetcher
 }
 
 type watch struct {

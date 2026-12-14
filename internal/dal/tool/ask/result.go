@@ -2,7 +2,6 @@ package ask
 
 import (
 	"errors"
-	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -13,15 +12,12 @@ import (
 )
 
 const (
-	TextNoClient         = "declined: no client could answer this question"
-	TextSkipped          = "The user skipped the questions and has no preference. Choose for yourself and say which choice you made."
-	TextCancelled        = "The user dismissed the questions without answering. Continue with your best judgment, or stop and say what you need if you cannot continue."
-	TextInterrupted      = "interrupted: the user interrupted the turn before answering"
-	TextRestarted        = "interrupted: the host restarted before the user answered"
-	TextTimedOut         = "No answer before the timeout. The recommended options were used instead of the user's answers:"
-	TextTimedOutNoAnswer = "No answer before the timeout. The user has not chosen. Choose for yourself and say which choice you made."
-	TextUnknownOutcome   = "ask: unknown reply outcome"
-	answersHead          = "User answers:"
+	TextNoClient       = "declined: no client could answer this question"
+	TextSkipped        = "The user skipped the questions and has no preference. Choose for yourself and say which choice you made."
+	TextCancelled      = "The user dismissed the questions without answering. Continue with your best judgment, or stop and say what you need if you cannot continue."
+	TextInterrupted    = "interrupted: the user interrupted the turn before answering"
+	TextRestarted      = "interrupted: the host restarted before the user answered"
+	TextUnknownOutcome = "ask: unknown reply outcome"
 )
 
 func Answers(questions []Question, byID map[string][]string) [][]string {
@@ -76,7 +72,7 @@ func CheckAnswers(byID map[string][]string) *textinput.Error {
 func Format(questions []Question, reply Reply) tool.Result {
 	switch reply.Outcome {
 	case OutcomeAnswered:
-		return answered(questions, reply.Answers)
+		return decisionResult(questions, reply)
 	case OutcomeCancelled:
 		return tool.Result{Output: []byte(TextCancelled), OK: true}
 	case OutcomeNoClient:
@@ -86,85 +82,112 @@ func Format(questions []Question, reply Reply) tool.Result {
 	case OutcomeFailed:
 		return declined(reply.Detail)
 	case OutcomeTimedOut:
-		return timedOut(questions)
+		return decisionResult(questions, reply)
 	default:
 		return tool.Result{Output: []byte(TextUnknownOutcome)}
 	}
-}
-
-func answered(questions []Question, replies [][]string) tool.Result {
-	byID := make(map[string][]string, len(replies))
-	for i, picks := range replies {
-		byID[QuestionID(i)] = picks
-	}
-	answers := Answers(questions, byID)
-	if !slices.ContainsFunc(answers, func(picks []string) bool { return len(picks) > 0 }) {
-		return tool.Result{Output: []byte(TextSkipped), OK: true}
-	}
-	return tool.Result{Output: []byte(answeredText(questions, answers)), OK: true}
 }
 
 func declined(detail string) tool.Result {
 	return tool.Result{Output: []byte("declined: " + detail)}
 }
 
-func answeredText(questions []Question, answers [][]string) string {
-	lines := []string{answersHead}
-	for i, question := range questions {
-		lines = append(lines, questionLine(question, answers[i]))
+func decisionResult(questions []Question, reply Reply) tool.Result {
+	var out strings.Builder
+	timeout := reply.Outcome == OutcomeTimedOut
+	if timeout {
+		out.WriteString(`{"outcome":"timed_out","defaults":{`)
+	} else {
+		out.WriteString(`{"outcome":"answered","answers":{`)
 	}
-	return strings.Join(lines, "\n")
+	answered := false
+	for i, q := range questions {
+		if i > 0 {
+			out.WriteByte(',')
+		}
+		out.WriteString(textinput.Quote(QuestionID(i)) + ":")
+		d := reply.decision(q, i)
+		answered = d.write(&out, q, timeout) || answered
+	}
+	if !timeout && !answered {
+		return tool.Result{Output: []byte(TextSkipped), OK: true}
+	}
+	out.WriteString("}}")
+	return tool.Result{Output: []byte(out.String()), OK: true}
 }
 
-func describe(question Question, picks []string) string {
-	if len(picks) == 0 {
-		return "no answer"
+func (r Reply) decision(q Question, i int) Decision {
+	if r.Outcome == OutcomeTimedOut {
+		return q.Default()
 	}
-	parts := make([]string, 0, len(picks))
-	for _, pick := range picks {
-		parts = append(parts, formatPick(question, pick))
+	if i < len(r.Decisions) {
+		return r.Decisions[i]
 	}
-	return strings.Join(parts, "; ")
-}
-
-func questionLine(question Question, picks []string) string {
-	return fmt.Sprintf("- %s (%s): %s", textinput.DisplayLine(question.Header), textinput.DisplayLine(question.Text), describe(question, picks))
-}
-
-func formatPick(question Question, pick string) string {
-	labels := make([]string, len(question.Options))
-	for i, option := range question.Options {
-		labels[i] = option.Label
+	var d Decision
+	if i >= len(r.Answers) {
+		return d
 	}
-	if i := slices.Index(labels, pick); i >= 0 {
-		return textinput.DistinctLines(labels)[i]
-	}
-	quoted := textinput.Quote(pick)
-	if len(question.Options) == 0 {
-		return quoted
-	}
-	return "Other: " + quoted
-}
-
-func timedOut(questions []Question) tool.Result {
-	if !slices.ContainsFunc(questions, func(q Question) bool { return len(q.Options) > 0 }) {
-		return tool.Result{Output: []byte(TextTimedOutNoAnswer), OK: true}
-	}
-	defaults := recommended(questions)
-	lines := make([]string, 0, len(questions)+1)
-	lines = append(lines, TextTimedOut)
-	for i, question := range questions {
-		lines = append(lines, questionLine(question, defaults[i]))
-	}
-	return tool.Result{Output: []byte(strings.Join(lines, "\n")), OK: true}
-}
-
-func recommended(questions []Question) [][]string {
-	defaults := make([][]string, len(questions))
-	for i, question := range questions {
-		if len(question.Options) > 0 {
-			defaults[i] = []string{question.Options[0].Label}
+	for _, v := range answerFor(q, r.Answers[i]) {
+		j := slices.IndexFunc(q.Options, func(o Option) bool { return o.Label == v })
+		switch {
+		case j >= 0:
+			d.Picks = append(d.Picks, OptionID(j))
+		case len(q.Options) == 0:
+			d.Text = v
+		default:
+			d.Other = v
 		}
 	}
-	return defaults
+	return d
+}
+
+func (d Decision) write(out *strings.Builder, q Question, timeout bool) bool {
+	fields := d.selection(q)
+	if d.Text != "" {
+		fields = append(fields, `"text":`+textinput.Quote(d.Text))
+	}
+	if d.Other != "" {
+		fields = append(fields, `"other":`+textinput.Quote(d.Other))
+	}
+	answered := len(fields) > 0
+	if !answered {
+		status := "skipped"
+		if timeout {
+			status = "no answer"
+		}
+		fields = append(fields, `"status":`+textinput.Quote(status))
+	}
+	if d.Note != "" {
+		fields = append(fields, `"note":`+textinput.Quote(d.Note))
+	}
+	out.WriteByte('{')
+	out.WriteString(strings.Join(fields, ","))
+	out.WriteByte('}')
+	return answered || d.Note != ""
+}
+
+func (d Decision) selection(q Question) []string {
+	var labels, notes, fields []string
+	for i, opt := range q.Options {
+		id := OptionID(i)
+		if !slices.Contains(d.Picks, id) {
+			continue
+		}
+		label := textinput.Quote(opt.Label)
+		if q.Input == "boolean" {
+			fields = append(fields, `"verdict":`+strconv.FormatBool(i == 0))
+		} else {
+			labels = append(labels, label)
+		}
+		if note := d.OptionNotes[id]; note != "" {
+			notes = append(notes, `{"label":`+label+`,"note":`+textinput.Quote(note)+`}`)
+		}
+	}
+	if len(labels) > 0 {
+		fields = append(fields, `"selected":[`+strings.Join(labels, ",")+`]`)
+	}
+	if len(notes) > 0 {
+		fields = append(fields, `"optionNotes":[`+strings.Join(notes, ",")+`]`)
+	}
+	return fields
 }

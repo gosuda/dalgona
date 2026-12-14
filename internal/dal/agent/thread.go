@@ -50,6 +50,7 @@ type Thread struct {
 	gateCommand       string
 	sandboxPending    *sandboxAsk
 	outerSandboxNoted bool
+	privateDecisions  sync.Map
 	toolset           *toolset
 	ext               Extension
 	system            string
@@ -519,6 +520,7 @@ func (t *Thread) delegated() bool { return t.created.Parent != "" && t.created.A
 
 func (a *actor) loop() {
 	defer close(a.t.stopped)
+	defer a.t.privateDecisions.Clear()
 	for {
 		select {
 		case fn := <-a.t.inbox:
@@ -681,7 +683,7 @@ func (a *actor) append(ctx context.Context, events ...event.Event) (uint64, erro
 	return result.head, result.err
 }
 
-func (a *actor) finishAppend(ctx context.Context, events []event.Event, state event.State, raws [][]byte, result appendResult) appendResult {
+func (a *actor) finishAppend(ctx context.Context, events []event.Event, state appendState, raws [][]byte, result appendResult) appendResult {
 	last, err := result.head, result.err
 	_, failed := errors.AsType[*journal.AppendError](err)
 	end := a.head() + uint64(len(events))
@@ -712,10 +714,14 @@ func (a *actor) finishAppend(ctx context.Context, events []event.Event, state ev
 	return appendResult{a.head(), a.damage}
 }
 
-func (a *actor) recordAppend(events []event.Event, state event.State, raws [][]byte) {
-	a.state = state
+func (a *actor) recordAppend(events []event.Event, state appendState, raws [][]byte) {
+	a.state = state.state
 	for i, item := range events {
 		seq := a.head() + 1
+		if public, private := state.redacted[i]; private {
+			a.t.privateDecisions.Store(seq, item)
+			item = public
+		}
 		a.records = append(a.records, event.Seqd{Seq: seq, Event: item})
 		a.sizes = append(a.sizes, len(raws[i]))
 		a.publish(Update{Kind: UpdateEvent, Thread: a.t.id, Seq: seq, Event: item})
@@ -723,19 +729,60 @@ func (a *actor) recordAppend(events []event.Event, state event.State, raws [][]b
 			a.publish(Update{Kind: UpdateWarning, Thread: a.t.id, Warning: "Changing thinking effort can invalidate the prompt cache and increase costs. Keep the same effort to reuse cached prompts."})
 		}
 	}
-	a.t.host.noteAppend(a.t.id, a.head(), state)
+	a.t.host.noteAppend(a.t.id, a.head(), state.state)
 }
 
-func (a *actor) prepareAppend(events []event.Event) (event.State, [][]byte, error) {
-	acc := a.state.Clone()
+func privateCalls(e event.AssistantMessage) (event.Event, bool) {
+	first := slices.IndexFunc(e.ToolCalls, func(c event.ToolCall) bool { return c.Name == "ask" })
+	if first < 0 {
+		return e, false
+	}
+	e.ToolCalls = slices.Clone(e.ToolCalls)
+	for i := first; i < len(e.ToolCalls); i++ {
+		if e.ToolCalls[i].Name == "ask" {
+			e.ToolCalls[i].Args = []byte("{}")
+			e.ToolCalls[i].ArgsBlob = nil
+		}
+	}
+	return e, true
+}
+
+func decisionRecord(item event.Event, state *event.State) (event.Event, bool) {
+	switch e := item.(type) {
+	case event.AssistantMessage:
+		return privateCalls(e)
+	case event.ToolCompleted:
+		if e.Recovered == "none" && (state.InFlight[e.CallID].Tool == "ask" || state.PendingCalls[e.CallID].Name == "ask") {
+			e.Output = "Private question closed."
+			e.Spill = nil
+			return e, true
+		}
+	}
+	return item, false
+}
+
+type appendState struct {
+	state    event.State
+	redacted map[int]event.Event
+}
+
+func (a *actor) prepareAppend(events []event.Event) (appendState, [][]byte, error) {
+	acc := appendState{state: a.state.Clone()}
 	raws := make([][]byte, len(events))
 	for i, item := range events {
+		if public, private := decisionRecord(item, &acc.state); private {
+			if acc.redacted == nil {
+				acc.redacted = make(map[int]event.Event)
+			}
+			acc.redacted[i] = public
+			item = public
+		}
 		raw, err := event.Encode(item)
 		if err != nil {
-			return a.state, nil, err
+			return appendState{}, nil, err
 		}
-		if err := acc.Apply(a.head()+uint64(i)+1, item); err != nil {
-			return a.state, nil, err
+		if err := acc.state.Apply(a.head()+uint64(i)+1, item); err != nil {
+			return appendState{}, nil, err
 		}
 		raws[i] = raw
 	}

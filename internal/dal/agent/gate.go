@@ -73,6 +73,8 @@ func (w *worker) gate(ctx context.Context, gc gateCall) (verdict, error) {
 
 func summary(gc gateCall) string {
 	switch {
+	case gc.call.Name == "ask":
+		return "ask"
 	case gc.class == tool.ClassExec && gc.command != "":
 		return truncate(gc.command, summaryLimit)
 	case len(gc.paths) > 0:

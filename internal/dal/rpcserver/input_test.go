@@ -280,6 +280,6 @@ func TestServeAskToolEndToEnd(t *testing.T) {
 	log := readTurn(t, c.collect())
 	expect(t, log.status == rpc.StatusCompleted, "turn status", log.status)
 	item := findItem(log.completed, "call-q")
-	want := "User answers:\n- Database (Which database?): Postgres"
+	want := "Private question closed."
 	expect(t, item.Output == want, "ask output", item.Output)
 }
