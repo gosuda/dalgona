@@ -48,6 +48,23 @@ func requireDirectoryPresent(t *testing.T, target string) {
 	}
 }
 
+func TestRemovedPinnedRootRefusesMetadata(t *testing.T) {
+	root := t.TempDir()
+	handle, err := openWorkspaceHandle(t.Context(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = handle.Close() }()
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	for _, op := range []WorkspaceOp{WorkspaceStat, WorkspaceList} {
+		if _, err := handle.Workspace(t.Context(), WorkspaceRequest{Op: op}); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s removed root = %v, want not found", op, err)
+		}
+	}
+}
+
 func TestDirectoryReplacementChangesRevision(t *testing.T) {
 	local, root := workspaceLocal(t)
 	target := filepath.Join(root, "target")

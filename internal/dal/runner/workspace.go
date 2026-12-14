@@ -210,8 +210,16 @@ func workspaceStat(root *os.Root, req WorkspaceRequest) (WorkspaceResult, error)
 	return WorkspaceResult{Entry: entry}, err
 }
 
-func lstatEntry(root *os.Root, rel string) (WorkspaceEntry, error) {
+func workspaceLstat(root *os.Root, rel string) (fs.FileInfo, error) {
 	info, err := root.Lstat(localName(rel))
+	if err == nil && isRootPath(rel) && unlinkedWorkspaceRoot(info) {
+		return nil, fs.ErrNotExist
+	}
+	return info, err
+}
+
+func lstatEntry(root *os.Root, rel string) (WorkspaceEntry, error) {
+	info, err := workspaceLstat(root, rel)
 	if err != nil {
 		return WorkspaceEntry{}, err
 	}
@@ -350,7 +358,7 @@ func workspaceList(root *os.Root, req WorkspaceRequest) (WorkspaceResult, error)
 }
 
 func openWorkspaceDir(root *os.Root, rel string) (*os.File, error) {
-	info, err := root.Lstat(localName(rel))
+	info, err := workspaceLstat(root, rel)
 	if err != nil {
 		return nil, err
 	}
