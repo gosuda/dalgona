@@ -6,6 +6,22 @@ import (
 	"testing"
 )
 
+func TestHostileOracleRejectsInjectedHyperlinks(t *testing.T) {
+	t.Parallel()
+	for _, params := range []string{"", "id=123"} {
+		link := "a\x1b]8;" + params + ";http://evil.test\x07click\x1b]8;;\x07b"
+		m := newTestModel(nil, Options{})
+		c := hostileCapture{t: t, m: &m}
+		c.emitted.WriteString(link)
+		if len(hostileIntroducers(link)) == 0 || len(c.untrustedControls(link)) == 0 {
+			t.Fatalf("unchanged hostile hyperlink accepted: %q", link)
+		}
+		if got := sanitizeText(link); got != "aclickb" {
+			t.Fatalf("sanitizing hyperlink gave %q, want aclickb", got)
+		}
+	}
+}
+
 func TestMarkdownStreamIsolatesOverLimitNeighbors(t *testing.T) {
 	t.Parallel()
 	for _, marker := range []string{">", "- ", "1) "} {

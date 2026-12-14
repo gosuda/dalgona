@@ -51,7 +51,7 @@ func TestPlanRowPerChange(t *testing.T) {
 	if got, want := planKeys(m), []string{"plan:turn-1:0", "plan:turn-1:1"}; !slices.Equal(got, want) {
 		t.Fatalf("plan keys = %v, want %v", got, want)
 	}
-	if text, want := entryText(t, m, "plan:turn-1:1"), "  Plan\n  Done    read the test\n"; text != want {
+	if text, want := entryText(t, m, "plan:turn-1:1"), "  Plan\n  Done     read the test\n"; text != want {
 		t.Fatalf("plan row = %q, want %q", text, want)
 	}
 	assertFrame(t, m.dockLines(), 40, 24)
@@ -59,10 +59,18 @@ func TestPlanRowPerChange(t *testing.T) {
 
 func TestPlanRowShowsFiveStepsThenMore(t *testing.T) {
 	t.Parallel()
-	m := notifyTurn(t, rowModel(t, 80), "turn/started", "inProgress")
+	m := holdPrints(notifyTurn(t, rowModel(t, 80), "turn/started", "inProgress"))
 	m = planUpdate(t, m, `[{"step":"one","status":"completed"},{"step":"two","status":"completed"},{"step":"three","status":"inProgress"},{"step":"four","status":"pending"},{"step":"five","status":"pending"},{"step":"six","status":"pending"},{"step":"seven","status":"pending"}]`)
-	if text := entryText(t, m, "plan:turn-1:0"); text != "  Plan\n  Done    one\n  Done    two\n  Working three\n  Pending four\n  Pending five\n          +2 more\n" {
-		t.Fatalf("plan row = %q", text)
+	rows := pendingRows(m)
+	start := slices.Index(rows, "  Plan")
+	want := []string{"  Plan", "  Done     one", "  Done     two", "  Working  three", "  Pending  four", "  Pending  five", "           +2 more", ""}
+	if start < 0 || !slices.Equal(rows[start:], want) {
+		t.Fatalf("printed plan = %q, want %q", rows, want)
+	}
+	entry := entryText(t, m, "plan:turn-1:0")
+	assertContains(t, entry, "  Pending  six", "  Pending  seven")
+	if strings.Contains(entry, "more") {
+		t.Fatalf("the plan review entry is capped: %q", entry)
 	}
 }
 

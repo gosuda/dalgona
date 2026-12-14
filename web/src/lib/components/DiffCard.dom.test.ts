@@ -64,21 +64,21 @@ describe("diff card", () => {
 		expect(container.querySelector(".counts")?.textContent).toBe("+1");
 	});
 
-	test("shows 60 of 61 diff lines and says that one line is hidden", () => {
-		const body = Array.from({ length: 60 }, (_, index) => `+line ${index + 1}`);
+	test("shows 24 of 25 diff lines and says that one line is hidden", () => {
+		const body = Array.from({ length: 24 }, (_, index) => `+line ${index + 1}`);
 		const change: FileChange = {
 			path: "long.txt",
 			kind: "add",
-			diff: `@@ -0,0 +1,60 @@\n${body.join("\n")}\n`,
-			additions: 60,
+			diff: `@@ -0,0 +1,24 @@\n${body.join("\n")}\n`,
+			additions: 24,
 			deletions: 0,
 			diffOmitted: false,
 		};
 		const { container } = render(DiffCard, { props: { change, open: true } });
 		const rows = lineTexts(container);
-		expect(rows).toHaveLength(61);
-		expect(rows[0]).toBe("@@ -0,0 +1,60 @@");
-		expect(rows[60]).toBe("… 1 more line");
+		expect(rows).toHaveLength(25);
+		expect(rows[0]).toBe("@@ -0,0 +1,24 @@");
+		expect(rows[24]).toBe("… 1 more line");
 	});
 
 	test("shows old and new numbers from the hunk header beside each sign", () => {

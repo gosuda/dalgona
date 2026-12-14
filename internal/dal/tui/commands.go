@@ -988,7 +988,7 @@ func (m *model) replayResumed(response *resumedThread, held []notificationMsg) t
 	m.out.loads++
 	m.commit(threadKey(m.thread.id, m.out.loads), []string{m.threadSeparator()})
 	if len(items) > maxSettledItems {
-		m.commit(fmt.Sprintf("earlier:%s:%d", m.thread.id, m.out.loads), []string{fmt.Sprintf("%d earlier items are not shown", len(items)-maxSettledItems)})
+		m.commit(fmt.Sprintf("earlier:%s:%d", m.thread.id, m.out.loads), []string{rowGutter + pluralText(len(items)-maxSettledItems, "earlier item") + " not shown; the replay keeps the newest " + strconv.Itoa(maxSettledItems)})
 		items = items[len(items)-maxSettledItems:]
 	}
 	m.settleResumedItems(items)
@@ -1317,8 +1317,12 @@ func (m *model) applyShell(msg shellResultMsg) {
 	if msg.excluded {
 		rowMark = "!!"
 	}
+	detail := textLines(sanitizeText(textinput.DisplayBlock(msg.command)))
 	if msg.err != nil {
-		m.commit(key, m.renderRow(row{label: rowMark, subject: command, state: "Failed", duration: durationText(&ms), body: textLines(sanitizeText(msg.err.Error())), dimBody: true}))
+		r := row{label: rowMark, subject: command, state: "Failed", duration: durationText(&ms), body: textLines(sanitizeText(msg.err.Error())), dimBody: true}
+		full := r
+		full.detail = detail
+		m.commitFull(key, m.renderRow(r), m.renderRow(full))
 		return
 	}
 	output := shellOutput(msg.result)
@@ -1332,7 +1336,9 @@ func (m *model) applyShell(msg shellResultMsg) {
 	item := rpc.Item{Type: "commandExecution", Command: command, Status: status, Output: output, ExitCode: &exit, DurationMs: &ms}
 	r := m.commandRow(item, m.screen.level())
 	r.mark, r.label = "", rowMark
-	m.commit(key, m.renderRow(r))
+	full := m.commandRow(item, verbosityFull)
+	full.mark, full.label, full.detail = "", rowMark, detail
+	m.commitFull(key, m.renderRow(r), m.renderRow(full))
 	if msg.excluded || !m.draftHoldsOnlyShellOutput() {
 		return
 	}

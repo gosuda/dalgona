@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"os"
 	"strings"
 	"time"
 
@@ -26,6 +27,12 @@ type dockAnchor struct {
 	querying     bool
 	query        uint64
 	moveRevision uint64
+	moveRows     int
+	reserve      int
+	restoreSize  tea.WindowSizeMsg
+	restoreRow   int
+	tmux         bool
+	output       *dockOutput
 	moving       bool
 	held         bool
 	yielded      bool
@@ -60,7 +67,132 @@ func (move dockMove) String() string {
 		return ""
 	}
 	move.anchor.needed = false
-	return move.content + dockWriteMarker(move.revision)
+	return ansi.SaveCursor + move.content + ansi.RestoreCursor + dockWriteMarker(move.revision)
+}
+
+func (a *dockAnchor) written(msg dockWrittenMsg) {
+	if !a.moving || a.moveRevision != msg.revision {
+		return
+	}
+	a.moving = false
+	a.output = msg.output
+	a.reserve += a.moveRows
+	a.moveRows = 0
+}
+
+func (a *dockAnchor) fitReserve(previous, next frameGeometry) {
+	a.moveRows = 0
+	if previous.width != next.width || previous.height != next.height {
+		a.reserve = 0
+		return
+	}
+	if next.altScreen || previous.altScreen || a.yielded {
+		return
+	}
+	if next.rows > previous.rows {
+		a.reserve = max(0, a.reserve-(next.rows-previous.rows))
+	}
+}
+
+func (m *model) accountForDockReflow(size tea.WindowSizeMsg) {
+	output := m.anchorState().output
+	if output == nil || m.out.geometry.altScreen {
+		return
+	}
+	var correction string
+	if m.anchorState().tmux || os.Getenv("TMUX") != "" {
+		correction = m.tmuxCorrection(size)
+	} else {
+		correction = m.heightCorrection(size.Height)
+	}
+	if correction != "" {
+		output.beforeErase.Store(&correction)
+	}
+}
+
+func (m *model) tmuxCorrection(size tea.WindowSizeMsg) string {
+	a := m.anchorState()
+	previous := m.out.geometry
+	if a.restoreRow > 0 && size == a.restoreSize {
+		row := a.restoreRow
+		a.restoreRow = 0
+		return ansi.CursorUp(size.Height) + ansi.CursorDown(row)
+	}
+	correction := m.widthCorrection(size.Width)
+	visible := size.Height - previous.rows
+	if size.Height < previous.height && visible > 0 && a.reserve >= visible {
+		if a.restoreRow == 0 {
+			a.restoreSize = tea.WindowSizeMsg{Width: previous.width, Height: previous.height}
+			a.restoreRow = previous.height - previous.rows - a.reserve
+		}
+		correction += ansi.CursorDown(1)
+	}
+	return correction
+}
+
+func (m *model) widthCorrection(width int) string {
+	if width < 1 || width >= m.out.geometry.width {
+		return ""
+	}
+	extra := m.screen.wrappedRowsBeforeCaret(m.rawFrame(), width)
+	if extra == 0 {
+		return ""
+	}
+	return ansi.CursorUp(extra)
+}
+
+func (s *screenState) wrappedRowsBeforeCaret(view tea.View, width int) int {
+	if view.Cursor == nil {
+		return 0
+	}
+	extra := view.Cursor.X / width
+	remaining := view.Cursor.Y
+	for row := range strings.SplitSeq(view.Content, "\n") {
+		if remaining == 0 {
+			break
+		}
+		extra += max(0, s.cells(row)-1) / width
+		remaining--
+	}
+	return extra
+}
+
+func (m *model) heightCorrection(height int) string {
+	a := m.anchorState()
+	previous := m.out.geometry
+	if height < 1 || height >= previous.height {
+		return ""
+	}
+	dockTop := previous.height - previous.rows
+	caret := previous.height - 1
+	if cursor := m.rawFrame().Cursor; cursor != nil {
+		caret = dockTop + cursor.Y
+	}
+	origin := dockTop - a.reserve
+	clipped := min(origin, caret-height+1)
+	if clipped <= 0 {
+		return ""
+	}
+	correction := ansi.CursorDown(min(clipped, height))
+	if origin >= height {
+		correction += "\r\n"
+	}
+	return correction
+}
+
+func (m model) inlineView(view tea.View) tea.View {
+	a := m.out.anchor
+	if a == nil || a.reserve == 0 || view.AltScreen || m.leaving || view.Content == "" {
+		return view
+	}
+	space := min(a.reserve, max(0, m.screen.height-lineCount(view.Content)))
+	view.Content = strings.Repeat("\n", space) + view.Content
+	if view.Cursor != nil {
+		cursor := *view.Cursor
+		cursor.Y += space
+		view.Cursor = &cursor
+	}
+	return view
 }
 
 func (m model) caretLanding() bool {
@@ -107,7 +239,7 @@ func (m *model) anchorState() *dockAnchor {
 }
 
 func (m *model) dockPosition() dockPosition {
-	view := m.View()
+	view := m.rawFrame()
 	position := dockPosition{geometry: m.currentGeometry(), prints: m.anchorState().prints, settled: m.out.settleN}
 	if view.Cursor != nil {
 		position.column = view.Cursor.X
@@ -222,8 +354,9 @@ func (m *model) positionDock(cursor tea.CursorPositionMsg) tea.Cmd {
 	revision := anchor.revision
 	anchor.moving = true
 	anchor.moveRevision = revision
+	anchor.moveRows = distance
 	return tea.Batch(
-		tea.Raw(dockMove{anchor: anchor, revision: revision, content: relocateDock(m.View().Content, position, distance)}),
+		tea.Raw(dockMove{anchor: anchor, revision: revision, content: relocateDock(m.rawFrame().Content, position, distance)}),
 		tea.Tick(dockQueryTimeout, func(time.Time) tea.Msg { return dockMoveTimeoutMsg{revision: revision} }),
 	)
 }

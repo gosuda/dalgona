@@ -98,7 +98,7 @@ func TestVerbosityTableAndLowGrouping(t *testing.T) {
 		{"c1", LevelHigh, Presentation{Mode: ModeFull}},
 		{"c2", LevelHigh, Presentation{Mode: ModeTail, Tail: 10}},
 		{"c1", LevelMedium, Presentation{Mode: ModeTail, Tail: 10}},
-		{"f1", LevelMedium, Presentation{Mode: ModeTail, Tail: 60}},
+		{"f1", LevelMedium, Presentation{Mode: ModeTail, Tail: 24}},
 		{"e1", LevelMedium, Presentation{Mode: ModeLine}},
 		{"m1", LevelMedium, Presentation{Mode: ModeFull}},
 		{"a1", LevelLow, Presentation{Mode: ModeFull}},
@@ -118,7 +118,7 @@ func TestVerbosityTableAndLowGrouping(t *testing.T) {
 		}
 		shape = append(shape, e.Item.Key.Item)
 	}
-	want := []string{"2 steps · Ran 1 command · called 1 tool", "c2", "3 steps · Edited 2 files · ran 1 command · called 1 tool", "a1"}
+	want := []string{"Ran 1 command · called 1 tool", "c2", "Edited 2 files · ran 1 command · called 1 tool", "a1"}
 	if strings.Join(shape, "|") != strings.Join(want, "|") {
 		t.Fatalf("low grouping %q, want %q", shape, want)
 	}
@@ -148,7 +148,7 @@ func TestDiffCardShowsKindCountsPrefixesAndOmissions(t *testing.T) {
 		{Path: "skip.go", Kind: rpc.KindUpdate, Omitted: true},
 		{Path: "new.go", Kind: rpc.KindAdd, Diff: body.String(), Additions: 70, Counted: true, Deletions: 0, DeleteCount: true},
 	}
-	source, roles := presentChanges(changes, diffView{limit: 60}).source()
+	source, roles := presentChanges(changes, diffView{limit: 24}).source()
 	lines := strings.Split(source, "\n")
 	if !slices.Equal(lines[:2], []string{"diff skip.go · Changed", "Diff not shown."}) {
 		t.Fatalf("omitted diff reads %q", lines[:2])
@@ -157,10 +157,10 @@ func TestDiffCardShowsKindCountsPrefixesAndOmissions(t *testing.T) {
 		t.Fatalf("file heading reads %q", lines[2])
 	}
 	shown := lines[3 : len(lines)-1]
-	if len(shown) != 60 || shown[3] != "+line 0" || [3]lineRole{roles[3], roles[5], roles[6]} != [3]lineRole{roleMeta, roleHunk, roleAdd} {
+	if len(shown) != 24 || shown[3] != "+line 0" || [3]lineRole{roles[3], roles[5], roles[6]} != [3]lineRole{roleMeta, roleHunk, roleAdd} {
 		t.Fatalf("kept %d lines starting %q with roles %v", len(shown), shown[:4], roles[3:7])
 	}
-	if last := lines[len(lines)-1]; last != "… 13 more lines omitted; open the full text to see them" {
+	if last := lines[len(lines)-1]; last != "… 49 more lines omitted; open the full text to see them" {
 		t.Fatalf("truncation note reads %q", last)
 	}
 	checkDiffCardTail(t, changes[1:])
@@ -168,9 +168,9 @@ func TestDiffCardShowsKindCountsPrefixesAndOmissions(t *testing.T) {
 
 func checkDiffCardTail(t *testing.T, changes []change) {
 	t.Helper()
-	tailed, _ := presentChanges(changes, diffView{limit: 60, tail: true}).source()
+	tailed, _ := presentChanges(changes, diffView{limit: 24, tail: true}).source()
 	tail := strings.Split(tailed, "\n")
-	if tail[1] != "… 13 more lines omitted; open the full text to see them" || tail[len(tail)-1] != "+line 69" {
+	if tail[1] != "… 49 more lines omitted; open the full text to see them" || tail[len(tail)-1] != "+line 69" {
 		t.Fatalf("failed diff tail reads %q … %q", tail[1], tail[len(tail)-1])
 	}
 }

@@ -8,7 +8,7 @@ import { presentRow } from "#lib/verbosity.ts";
 afterEach(cleanup);
 
 describe("file change row", () => {
-	test("at medium shows 60 diff lines and says how many it hides", async () => {
+	test("at medium shows 24 diff lines and says how many it hides", async () => {
 		const body = Array.from({ length: 80 }, (_, index) => `+line ${index + 1}`);
 		const change: FileChange = {
 			path: "long.txt",
@@ -42,10 +42,10 @@ describe("file change row", () => {
 			(line) => line.textContent ?? "",
 		);
 		const text = rows.join("\n");
-		expect(rows).toHaveLength(61);
+		expect(rows).toHaveLength(25);
 		expect(rows[0]).toBe("@@ -0,0 +1,80 @@");
-		expect(rows[60]).toBe("… 21 more lines");
-		expect(text).toContain("+line 59");
-		expect(text).not.toContain("+line 60");
+		expect(rows[24]).toBe("… 57 more lines");
+		expect(text).toContain("+line 23");
+		expect(text).not.toContain("+line 24");
 	});
 });

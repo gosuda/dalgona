@@ -215,6 +215,7 @@ type outState struct {
 	markdown      map[mdKey]*glamour.TermRenderer
 	printed       map[string]struct{}
 	entries       []entry
+	dropped       int
 	pending       []string
 	printing      bool
 	frozen        tea.View

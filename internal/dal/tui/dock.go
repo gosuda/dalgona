@@ -107,9 +107,9 @@ func childBackHeaderRow(s *screenState, parent string, width int) string {
 	tail := ""
 	if rem := width - leadCells - s.cells(shown); rem >= 2 {
 		unit := max(1, s.cells(dockHairlineChar))
-		tail = " " + th.paintSubtle(strings.Repeat(dockHairlineChar, (rem-1)/unit))
+		tail = " " + th.paintHairline(strings.Repeat(dockHairlineChar, (rem-1)/unit))
 	}
-	return s.fit(th.paintSubtle(lead)+th.paint(roleDim, shown)+tail, width)
+	return s.fit(th.paintHairline(lead)+th.paint(roleDim, shown)+tail, width)
 }
 
 func (m *model) panelOpen() bool {

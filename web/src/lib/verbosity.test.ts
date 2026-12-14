@@ -92,7 +92,7 @@ describe("verbosity", () => {
 		});
 	});
 
-	test("medium keeps the last 10 command lines and 60 diff lines per file", () => {
+	test("medium keeps the last 10 command lines and 24 diff lines per file", () => {
 		expect(presentRow(ls, "medium", false)).toEqual({
 			mode: "tail",
 			tailLines: 10,
@@ -106,7 +106,7 @@ describe("verbosity", () => {
 		};
 		expect(presentRow(diff, "medium", false)).toEqual({
 			mode: "tail",
-			tailLines: 60,
+			tailLines: 24,
 		});
 	});
 

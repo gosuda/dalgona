@@ -112,8 +112,9 @@ func (m *model) liveEntry() *entry {
 		if isAdvisorItem(m.live.items[i].Item) {
 			continue
 		}
-		item := m.live.items[i].snapshot()
-		snapshot := newEntry("live:"+item.ID, m.renderItem(item, verbosityHigh))
+		live := &m.live.items[i]
+		item := sanitizeItem(live.snapshot())
+		snapshot := newEntry("live:"+item.ID, withAttachments(item, m.renderSettled(item, live.children, verbosityFull)))
 		return &snapshot
 	}
 	return nil

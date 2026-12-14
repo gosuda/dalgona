@@ -175,7 +175,7 @@ const matchKeys = $derived(
 const matchSet = $derived(new Set(matchKeys));
 const tailMatch = $derived(
 	searchOpen && tail
-		? findTranscriptMatches([tail], searchQuery)[0]
+		? findTranscriptMatches([tail], searchQuery, entries.length - 1)[0]
 		: undefined,
 );
 const matchCount = $derived(matchKeys.length + Number(tailMatch !== undefined));
@@ -590,9 +590,9 @@ function jumpToLatest(): void {
 			</section>
 		{:else}
 			<ol class="items">
-				{#each entries as original, index (transcriptEntryKey(original))}
+				{#each entries as original, index (transcriptEntryKey(original, index))}
 					{@const entry = index === entries.length - 1 ? tail ?? original : original}
-					{@const key = transcriptEntryKey(entry)}
+					{@const key = transcriptEntryKey(entry, index)}
 					{@const isMatch = index === entries.length - 1 ? tailMatch === key : matchSet.has(key)}
 					{@const isCurrent = currentMatchKey === key}
 					{#if isToolGroup(entry)}
@@ -611,7 +611,7 @@ function jumpToLatest(): void {
 									<span class="tool-group">{consequenceGroupSummary(entry)}</span>
 								</summary>
 								<ol class="group-members">
-									{#each entry.items as member (transcriptEntryKey(member))}
+									{#each entry.items as member, memberIndex (transcriptEntryKey(member, memberIndex))}
 										{@const MemberRow = rowComponents[member.kind]}
 										<li>
 											<MemberRow

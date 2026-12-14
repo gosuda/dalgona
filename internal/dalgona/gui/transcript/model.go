@@ -54,7 +54,7 @@ const (
 	statusAwaiting     = "awaitingApproval"
 	statusTimedOut     = "timedOut"
 	tailLines          = 10
-	diffLimit          = 60
+	diffLimit          = 24
 )
 
 type toolConsequence uint8
@@ -68,6 +68,8 @@ const (
 
 var consequenceByTool = map[string]toolConsequence{
 	"edit":                       consequenceEdit,
+	"rewrite":                    consequenceEdit,
+	"replace":                    consequenceEdit,
 	"edit_file":                  consequenceEdit,
 	"write":                      consequenceEdit,
 	"write_file":                 consequenceEdit,
@@ -84,6 +86,7 @@ var consequenceByTool = map[string]toolConsequence{
 	"move_file":                  consequenceEdit,
 	"notebook_edit":              consequenceEdit,
 	"exec":                       consequenceRun,
+	"command_exec":               consequenceRun,
 	"shell":                      consequenceRun,
 	"bash":                       consequenceRun,
 	"sh":                         consequenceRun,
@@ -95,6 +98,7 @@ var consequenceByTool = map[string]toolConsequence{
 	"read":                       consequenceExplore,
 	"read_file":                  consequenceExplore,
 	"list":                       consequenceExplore,
+	"list_files":                 consequenceExplore,
 	"list_dir":                   consequenceExplore,
 	"ls":                         consequenceExplore,
 	"find":                       consequenceExplore,
@@ -295,7 +299,7 @@ func nestedOwner(id string) (string, bool) {
 }
 
 func groupTools(entries []Entry) []Entry {
-	return groupMatchingTools(entries, 1, func(e Entry) bool { return toolKind(e.Kind) && !e.Failed() })
+	return groupMatchingTools(entries, 1, func(e Entry) bool { return toolKind(e.Kind) && e.status() == rpc.StatusCompleted })
 }
 
 func groupRoutineTools(entries []Entry, routine func(Entry) bool) []Entry {
@@ -540,11 +544,7 @@ func groupSummary(members []Entry, changes func(Entry) int) string {
 		return countLabel(len(members), "step", "steps")
 	}
 	parts[0] = capitalizeWord(parts[0])
-	summary := strings.Join(parts, " · ")
-	if len(members) > 1 {
-		return countLabel(len(members), "step", "steps") + " · " + summary
-	}
-	return summary
+	return strings.Join(parts, " · ")
 }
 
 func countConsequences(members []Entry, changes func(Entry) int) consequenceCounts {
@@ -580,7 +580,7 @@ func (c consequenceCounts) parts() []string {
 		parts = append(parts, "called "+countLabel(c.tools, "tool", "tools"))
 	}
 	if c.explores > 0 {
-		parts = append(parts, "explored "+countLabel(c.explores, "source", "sources"))
+		parts = append(parts, "explored "+countLabel(c.explores, "step", "steps"))
 	}
 	return parts
 }

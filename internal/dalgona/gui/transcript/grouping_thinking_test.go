@@ -15,6 +15,24 @@ import (
 	"github.com/gosuda/dalgona/internal/dalgona/gui/theme"
 )
 
+func TestNamespacedAliasesCountByConsequence(t *testing.T) {
+	for name, want := range map[string]string{"fs__LIST_FILES": "Explored 1 step", "fs/REWRITE": "Edited 1 file", "fs:Replace": "Edited 1 file", "shell.Command_Exec": "Ran 1 command"} {
+		e := Entry{Kind: KindTool}
+		e.Facts.tool = name
+		if got := groupSummary([]Entry{e}, func(Entry) int { return 1 }); got != want {
+			t.Errorf("%s counted as %q, want %q", name, got, want)
+		}
+	}
+}
+
+func TestDeclinedCommandBreaksLowGroup(t *testing.T) {
+	entries := entriesOf(t, state.TurnView{ID: "u1", Items: []state.ItemView{itemOf(t, "u1", "run", rpc.KindCommand, map[string]any{"status": rpc.StatusCompleted}), itemOf(t, "u1", "declined", rpc.KindCommand, map[string]any{"status": rpc.StatusDeclined})}})
+	got := groupTools(entries)
+	if len(got) != 2 || got[1].Kind != KindCommand {
+		t.Fatalf("declined command folded into %d rows", len(got))
+	}
+}
+
 func TestConsequenceGroupingOrdersEditRunToolExploreAndBreaksOnFailure(t *testing.T) {
 	done := func(tool string) map[string]any {
 		return map[string]any{"tool": tool, "status": rpc.StatusCompleted}
@@ -43,9 +61,9 @@ func TestConsequenceGroupingOrdersEditRunToolExploreAndBreaksOnFailure(t *testin
 		got = append(got, e.Item.Key.Item)
 	}
 	want := []string{
-		"3 steps · Edited 2 files · explored 2 sources",
+		"Edited 2 files · explored 2 steps",
 		"fail",
-		"3 steps · Ran 1 command · called 1 tool · explored 1 source",
+		"Ran 1 command · called 1 tool · explored 1 step",
 		"a1",
 		"solo",
 	}
@@ -72,7 +90,7 @@ func TestRoutineToolGroupExpandsAndCollapsesInlineInMediumVerbosity(t *testing.T
 		)}
 	}
 	withTranscript(t, routineTurn, func(t *testing.T, h *harness) {
-		summary := "2 steps · Ran 1 command · explored 1 source"
+		summary := "Ran 1 command · explored 1 step"
 		h.expect(summary, "420 ms", "All green.")
 		if h.has("$ go test ./...") {
 			t.Fatal("collapsed routine group exposed member command before expand")

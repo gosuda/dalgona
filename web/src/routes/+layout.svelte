@@ -7,6 +7,7 @@ import {
 	parseThemeSetting,
 	themeStorageKey,
 } from "#lib/theme/theme.ts";
+import ErrorPage from "./+error.svelte";
 
 installTokens(document);
 applyTheme(
@@ -18,4 +19,9 @@ applyTheme(
 let { children } = $props();
 </script>
 
-{@render children()}
+<svelte:boundary>
+	{@render children()}
+	{#snippet failed()}
+		<ErrorPage />
+	{/snippet}
+</svelte:boundary>

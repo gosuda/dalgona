@@ -207,8 +207,8 @@ func TestLongResumedThreadPrintsItsCutNote(t *testing.T) {
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m = loadThread(t, m, turn)
 	notes := slices.DeleteFunc(slices.Clone(m.out.entries), func(e entry) bool { return !strings.HasPrefix(e.key, "earlier:") })
-	if len(notes) != 1 || notes[0].key != "earlier:t1:1" || stripANSI(notes[0].text) != "1 earlier items are not shown" {
-		t.Fatalf("cut notes = %+v, want one earlier:t1:1 reading 1 earlier items are not shown", notes)
+	if len(notes) != 1 || notes[0].key != "earlier:t1:1" || stripANSI(notes[0].text) != "  1 earlier item not shown; the replay keeps the newest 200" {
+		t.Fatalf("cut notes = %+v, want one earlier:t1:1 naming the 1 dropped item and the 200 cap", notes)
 	}
 	if entriesHolding(m, "answer-000") != 0 || entriesHolding(m, "answer-001") != 1 || entriesHolding(m, "answer-200") != 1 {
 		t.Fatal("the resume did not keep exactly the newest 200 items")

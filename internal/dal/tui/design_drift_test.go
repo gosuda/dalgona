@@ -191,7 +191,7 @@ func assertCommandAndFileRhythm(t *testing.T, m *model, th theme) {
 	if !strings.Contains(cmdLines[0], th.paintBold(roleFailedText, "exit 1")) {
 		t.Fatalf("failed non-zero exit not bold failed-text: %q", cmdLines[0])
 	}
-	if !strings.Contains(cmdLines[1], th.paintSubtle("… 2 earlier lines")) {
+	if !strings.Contains(cmdLines[1], th.paint(roleDim, "… 2 earlier lines · ctrl+o")) {
 		t.Fatalf("earlier lines summary not subtle: %q", cmdLines[1])
 	}
 	if !strings.Contains(cmdLines[2], th.paint(roleDim, "out-03")) {
@@ -214,7 +214,7 @@ func TestWrappedOpenCodeFenceKeepsInfoDim(t *testing.T) {
 		t.Fatalf("expected wrapped opening fence, got %q", lines)
 	}
 	if !strings.HasPrefix(lines[0], rowGutter+th.paintSubtle("```")) || !strings.Contains(lines[0], th.paint(roleDim, "typescri")) {
-		t.Fatalf("first fence fragment = %q, want faint delimiter and dim info", lines[0])
+		t.Fatalf("first fence fragment = %q, want dim delimiter and dim info", lines[0])
 	}
 	for i, line := range lines[1:] {
 		if want := rowGutter + th.paint(roleDim, stripANSI(strings.TrimPrefix(line, rowGutter))); line != want {

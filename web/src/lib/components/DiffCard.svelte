@@ -13,6 +13,7 @@ import {
 	toSplitDiff,
 } from "#lib/diff.ts";
 import type { FileChange } from "#lib/types.ts";
+import { diffLines } from "#lib/verbosity.ts";
 
 interface Props {
 	readonly change: FileChange;
@@ -37,7 +38,7 @@ type DiffRow =
 let {
 	change,
 	open,
-	limit = 60,
+	limit = diffLines,
 	tail = false,
 	view = "unified",
 	onInspectFlow,

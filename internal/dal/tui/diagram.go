@@ -168,8 +168,9 @@ func (m *model) commitDiagram(key string, b block) {
 	if !m.keepEntry(key, placeholder) {
 		return
 	}
-	if j := slices.IndexFunc(m.out.entries, func(e entry) bool { return e.key == key }); j >= 0 {
-		m.out.entries[j].diagram = &diagramEntry{
+	entries := m.out.entries
+	if j := slices.IndexFunc(entries, func(e entry) bool { return e.key == key }); j >= 0 {
+		entries[j].diagram = &diagramEntry{
 			kind:        b.diagram,
 			source:      b.text,
 			sourceLines: placeholder,
@@ -273,14 +274,15 @@ func (m *model) applyRendered(msg renderedMsg) {
 		return
 	}
 	m.out.held[i] = heldCommit{lines: msg.lines}
-	if j := slices.IndexFunc(m.out.entries, func(e entry) bool { return e.key == msg.key }); j >= 0 {
+	entries := m.out.entries
+	if j := slices.IndexFunc(entries, func(e entry) bool { return e.key == msg.key }); j >= 0 {
 		if msg.diagram != nil && msg.diagram.kittyUpload != "" {
 			m.out.kittyGen++
 			msg.diagram.kittyGen = m.out.kittyGen
 		}
 		updated := newEntry(msg.key, msg.lines)
 		updated.diagram = msg.diagram
-		m.out.entries[j] = updated
+		entries[j] = updated
 		if m.review != nil {
 			m.fitReview()
 		}

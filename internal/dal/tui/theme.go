@@ -146,12 +146,16 @@ func (t theme) paintBold(r role, s string) string {
 	return sgr(append([]string{"1"}, t.codes(r)...)) + s + reset
 }
 
+func (t theme) paintHairline(s string) string {
+	if !t.color {
+		return t.paint(roleDim, s)
+	}
+	return t.paint(roleFaint, s)
+}
+
 func (t theme) paintSubtle(s string) string {
 	if !t.known {
 		return s
-	}
-	if t.color {
-		return t.paint(roleFaint, s)
 	}
 	return t.paint(roleDim, s)
 }

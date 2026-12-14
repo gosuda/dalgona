@@ -5,7 +5,6 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 	"slices"
-	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -690,7 +689,7 @@ func (m *model) applyPlan(params jsontext.Value) error {
 		m.live.planN = 0
 	}
 	m.live.plan = event.Plan
-	m.guardCommit(fmt.Sprintf("plan:%s:%d", event.TurnID, m.live.planN), m.planLines(event.Plan))
+	m.commitFull(fmt.Sprintf("plan:%s:%d", event.TurnID, m.live.planN), guardCommitLines(m.planLines(event.Plan, m.screen.level())), guardCommitLines(m.planLines(event.Plan, verbosityFull)))
 	m.live.planN++
 	return nil
 }
@@ -722,22 +721,18 @@ func planStatus(status string) string {
 
 const planVisibleSteps = 5
 
-func (m *model) planLines(plan []rpc.TurnPlanStep) []string {
-	s := &m.screen
-	lines := []string{rowGutter + s.theme.paintBold(roleText, "Plan")}
-	width := max(1, terminalWidth(s.width)-rowLeadWidth)
+func (m *model) planLines(plan []rpc.TurnPlanStep, level string) []string {
+	lines := []string{rowGutter + m.screen.theme.paintBold(roleText, "Plan")}
 	for i, step := range plan {
-		if i == planVisibleSteps {
-			lines = append(lines, m.rowBody(m.dimText(fmt.Sprintf("+%d more", len(plan)-planVisibleSteps)), rowLeadWidth, width, false)...)
+		if i == planVisibleSteps && level != verbosityFull {
+			lines = append(lines, m.bodyRows([]string{m.dimText(fmt.Sprintf("+%d more", len(plan)-planVisibleSteps))}, false)...)
 			break
 		}
-		body := m.rowBody(firstLine(sanitizeText(step.Step)), rowLeadWidth, width, false)
-		head := strings.TrimRight(rowGutter+m.rowState(planStatus(step.Status)), " ")
-		if len(body) > 0 && body[0] != "" {
-			head = rowGutter + m.rowState(planStatus(step.Status)) + body[0][rowLeadWidth:]
-			body = body[1:]
+		text := textLines(sanitizeText(step.Step))
+		if level != verbosityFull {
+			text = text[:min(1, len(text))]
 		}
-		lines = append(append(lines, head), body...)
+		lines = append(lines, m.stateRows(planStatus(step.Status), text)...)
 	}
 	return append(lines, "")
 }
