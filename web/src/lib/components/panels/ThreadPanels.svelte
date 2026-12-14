@@ -31,7 +31,8 @@ let { session }: Props = $props();
 
 <ResumePanel {session} open={session.panel === "resume"} />
 <NewThreadPanel {session} open={session.panel === "new"} />
-<CompactPanel {session} open={session.panel === "compact"} />
+<CompactPanel {session} method="clear" />
+<CompactPanel {session} method="compact" />
 <ForkPanel {session} open={session.panel === "fork"} />
 <TreePanel {session} open={session.panel === "tree"} />
 <RewindPanel {session} open={session.panel === "rewind"} />

@@ -146,7 +146,7 @@ func TestFailedFollowupReturnsToQueueHead(t *testing.T) {
 	if got := m.input.composer.Value(); got != "" {
 		t.Fatalf("composer after the failed follow-up = %q, want it empty", got)
 	}
-	if !m.noticeError || !strings.Contains(m.notice, "followup failed: ") || !strings.Contains(m.notice, "refused") {
+	if !m.noticeError || !strings.Contains(m.notice, "Follow-up failed: ") || !strings.Contains(m.notice, "refused") {
 		t.Fatalf("notice = %q (error %t), want the follow-up failure with its cause", m.notice, m.noticeError)
 	}
 }

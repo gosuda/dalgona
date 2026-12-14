@@ -38,6 +38,9 @@ func (a *actor) deliver(ctx context.Context, note Note) deliverResult {
 	if a.damage != nil {
 		return deliverResult{err: ErrDamaged}
 	}
+	if note.ReviewSeq < a.state.ClearedAt {
+		return deliverResult{}
+	}
 	journaled := event.AdvisorNote{
 		Advisor: note.Advisor, Severity: note.Severity, Note: note.Text, ReviewSeq: note.ReviewSeq,
 		Delivery: string(a.effectiveDelivery(note)),
@@ -77,14 +80,14 @@ func (t *Thread) ReadAfter(seq uint64) (Read, error) {
 }
 
 func (a *actor) readAfter(seq uint64) Read {
-	out := Read{Head: a.head()}
+	out := Read{Head: a.head(), ClearedAt: a.state.ClearedAt}
 	for _, item := range a.records[min(seq, a.head()):] {
 		switch item.Event.(type) {
 		case event.Compaction, event.Branch:
 			out.Reset = true
 		}
 	}
-	path := event.ActivePath(a.records)
+	path := a.view().contextPath()
 	if out.Reset {
 		out.Events = afterCompactionMarker(path)
 		return out

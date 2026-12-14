@@ -118,6 +118,7 @@ The client MUST discard a queued startup open if a newer thread start, resume, o
 If the buffer exceeds its limit, the resume MUST fail and keep the current thread.
 
 The setting `status_hide` lists items to hide. Its default is empty. The client MUST NOT hide `model` or `status`.
+An attempt to hide the model MUST show `The model segment cannot be hidden.`
 
 The percent of `context` MUST keep four cells, and the count of `queue` MUST keep three cells. The text of `cost` MUST keep seven cells, aligned to the right. A changed value MUST NOT move any other item.
 
@@ -342,7 +343,7 @@ A failed save MUST keep the settings panel open.
 Except for a version conflict, the live row MUST show `Could not save settings`.
 A key press MUST NOT clear that text. It MUST stay until the panel closes or a save succeeds.
 While a save is in flight, Enter MUST send no request.
-A successful save that changes approval MUST show `saved; open threads keep their approval and sandbox`. Any other successful save MUST show `Saved to <file>`.
+A successful save MUST show `settings saved`. If the reply names a file, the notice MUST append ` to <file>`. Changes to approval or sandbox settings MUST append `; open threads keep their approval and sandbox`.
 Esc MUST restore the saved values and MUST close the settings panel.
 The login panel MUST list the provider targets from `dalgona/auth/providers`. `/login <provider>` MUST open it at that provider's methods.
 A provider MUST offer the methods advertised in its descriptor's `flows` (`API key`, `Browser`, `Manual code`, `Device code`, `Cursor app`).
@@ -431,7 +432,7 @@ With no panel open, the composer MUST show the caret row. When the caret row is 
 Enter MUST send the prompt, except after a backslash and while the command palette lists a command.
 Enter after a backslash MUST replace the backslash with a newline.
 Shift+Enter and Ctrl+J MUST insert a newline.
-Alt+Enter MUST queue the draft as a follow-up, but while no turn runs, a draft the slash rule reads MUST run as Enter runs it. A follow-up MUST NOT hold an image chip. Alt+Enter on a draft that holds an image chip MUST keep the draft and MUST show `a follow-up cannot hold an image; press Enter to send the draft or remove the image`.
+Alt+Enter MUST queue the draft as a follow-up unless a slash command takes priority. While no turn runs, a draft the slash rule reads MUST run as Enter runs it. Typed `/exit` and `/clear` MUST run as commands even during a turn. A follow-up MUST NOT hold an image chip. Alt+Enter on a draft that holds an image chip MUST keep the draft and MUST show `a follow-up cannot hold an image; press Enter to send the draft or remove the image`.
 Up MUST move the caret between wrapped rows. On the first row, Up MUST recall the previous history entry.
 Down MUST move the caret between wrapped rows. On the last row, Down MUST recall the next entry, and past the newest entry it MUST restore the draft with its chips.
 Home and End MUST move the caret to the start or end of its line.
@@ -530,6 +531,8 @@ The palette MUST show the command descriptions in one column.
 Up and Down MUST move the highlight. With no matching command, Up and Down MUST act on the composer. Tab MUST complete the highlighted command to `/name `, and it MUST keep the text after the token. It MUST keep each chip of the draft. The palette MUST end the first token at a chip.
 Enter on a draft whose first token touches a chip MUST read the token as the command and the chip as its argument.
 Enter MUST run a highlighted command only when the draft is only its first token and the command takes no argument. Otherwise, Enter MUST complete the command and keep the rest of the draft.
+For `/exit` and `/clear`, Enter on a partial match MUST complete the command without running it.
+An argument or attachment MUST keep the draft and show `usage: /exit` or `usage: /clear`.
 Esc MUST close the palette and keep the draft. Typing a character MUST reopen it.
 
 The composer MUST show a file palette when the caret is in a token that starts with `@`, with no panel or review open.
@@ -586,11 +589,13 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | Enter, idle | `turn/start` with the composer text, unless the command palette lists a command. The palette then runs or completes that command |
 | Enter, running or awaiting approval | `turn/steer` with the composer text |
 | Enter, empty composer | Starts the oldest held follow-up when no turn runs |
-| Alt+Enter | Queues a follow-up, at most 32. While no turn runs, a draft that the slash rule reads runs as Enter runs it. A draft that holds an image chip stays in the composer |
+| Alt+Enter | Queues a follow-up, at most 32. Typed `/exit` and `/clear` always take priority. Other slash commands run only when no turn runs. A draft that holds an image chip stays in the composer |
 | Alt+Q | Opens the queue panel, which lists each queued follow-up as `<i>. <first line>` |
 | Alt+Up, empty composer | Moves the newest queued follow-up back into the composer |
 | `?`, empty composer | Opens the help panel. It lists each key with its action, then one status line for each shown status item. Each action wraps at the body width. Keys wider than the key column take their own row. `?` or Esc closes it. Up and Down scroll one line, and PgUp and PgDn scroll a page |
 | `/help` | Opens the help panel |
+| `/exit` | Quits the TUI even while offline, during a turn, or before a thread opens. It flushes pending rows and prints the usual exit row. It sends no prompt, interrupt, or server shutdown request |
+| `/` in a panel | A plain panel or picker with no active filter MUST close and start a composer command. Starting a panel command MUST preserve the draft, chips, caret and undo history. Esc or completion of a non-consuming command MUST restore the draft. Settings MUST discard edits as Esc does. In a text field or active filter, Enter on exactly `/exit` MUST quit as in the composer. Approval, question and confirmation prompts MUST keep their key bindings. Use Ctrl+C twice to quit there. |
 | Esc | Closes an open command palette first and keeps the draft. Otherwise clears a non-empty list filter first. With an empty filter, closes the list panel. While a turn runs or waits, the first Esc shows `Esc again to interrupt` in the live row. A second Esc within 2000 ms sends `turn/interrupt` on the active turn. That Esc MUST show `interrupt requested; wait for turn completion before sending` before the reply arrives. One Esc interrupts during a rate-limit wait. Alt+Esc, which a terminal sends for two Esc bytes that arrive together, MUST act as two Esc presses. Any other key clears the pending hint |
 | Esc on an empty prompt, while idle | The first Esc shows `Esc again to rewind` in the live row. A second Esc within 2000 ms opens the rewind list of active turns, newest first. |
 | Esc, with no turn to interrupt | After a stopped turn the notice reads `stopped; nothing to interrupt`. After a failed turn it reads `failed; nothing to interrupt`. After a lost connection Esc shows the `connection lost` notice again. In an idle prompt with a draft it reads `idle, draft kept; nothing to interrupt`, the draft stays, and no rewind hint shows. In these states Esc sends no `turn/interrupt`, also during a rate-limit wait |
@@ -600,6 +605,7 @@ The iTerm2 emission MUST follow the iTerm2 inline images protocol with cell `wid
 | `/resume [id]` | `thread/list` list panel, or `thread/resume` with turns included |
 | `/rename <title>` | `thread/name/set` with the title as `name`. The notice reads `thread renamed to <title>`. Without a title, the TUI MUST send nothing and MUST show `usage: /rename <title>` |
 | `/new` | Opens a confirm panel titled `Start a new thread?`. Its body reads `<n> follow-ups move to it` when the queue holds follow-ups. Enter calls `thread/start`. Esc cancels |
+| `/clear` | Opens `Clear the model context?` for the current thread. Enter calls `thread/clear` with its `threadId`. Esc cancels. Success shows `context cleared; thread history kept` |
 | `/compact` | Opens a confirm panel titled `Compact the context?`. Its body reads `ctx <pct>% of <window> tokens` when the window is known. Enter calls `thread/compact/start`. Esc cancels |
 | `/login [provider]` | Login panel. `dalgona/auth/providers` loads the providers. Its methods call `dalgona/auth/start`, `dalgona/auth/submit`, `dalgona/auth/cancel`, and `dalgona/auth/logout` |
 | `/tree` | `dalgona/thread/tree` list panel that shows the branch structure. Enter calls `dalgona/thread/leaf/set` |
@@ -632,7 +638,12 @@ The `/tree` list MUST show each turn one time and MUST build its order from `par
 
 The `/copy` list MUST hold one row for each agent message and one row for each fenced code block of an agent message. It MUST also hold one row for the command of each command item. The newest row MUST be first. A row MUST read `Answer · <line>`, `Code <language> · <line>`, or `Command · <line>`, then the count of lines. `<line>` is the first line that is not blank, after the sanitizer runs. A fenced code block starts at a line of three or more backticks or tildes, indented at most three spaces. It ends at a line that holds only the same character, at least as many times, or at the end of the message. An empty code block MUST NOT make a row. The text that the TUI sends MUST be the text of the item as `thread/read` returns it. The sanitizer MUST NOT change it. The TUI MUST send the text with OSC 52 and MUST show `Sent <kind> to the terminal clipboard · <n> lines`, where `<kind>` is `answer`, `code block`, or `command`. A text of more than 1 MiB MUST NOT go to the terminal. The TUI MUST then show `<kind> is <n> bytes, over the 1 MiB clipboard limit; ask the agent to write it to a file`. With no row, `/copy` MUST show `nothing to copy yet; send a prompt first`. `/copy code` with no code block MUST show `no code block to copy yet`, and `/copy cmd` with no command MUST show `no command to copy yet`. Any other argument MUST send nothing and MUST show `usage: /copy, /copy code, or /copy cmd`. A reply for a thread that the TUI no longer follows MUST change nothing.
 
-While a turn is working or waiting, `/new`, `/resume`, `/fork`, `/compact`, `/tree`, `/revert`, `/review`, `/undo-files`, and `/handoff` MUST NOT send a request. The TUI MUST show `/<name> is unavailable while a turn is <word>; wait for it to finish or interrupt it first`, where `<word>` is `working`, `waiting for approval`, or `waiting for an answer`.
+`/clear` MUST keep the thread ID, settings, visible transcript, prompt history, and queued follow-ups.
+On success, the context gauge MUST reset to zero without resetting the thread cost.
+The next turn MUST start without earlier conversation or a summary, even after resume.
+Clearing MUST NOT call the model. A thread change MUST invalidate an open clear confirmation or pending reply.
+
+While a turn is working or waiting, `/new`, `/clear`, `/resume`, `/fork`, `/compact`, `/tree`, `/revert`, `/review`, `/undo-files`, and `/handoff` MUST NOT send a request. The TUI MUST show `/<name> is unavailable while a turn is <word>; wait for it to finish or interrupt it first`, where `<word>` is `working`, `waiting for approval`, or `waiting for an answer`.
 
 All shared slash panels MUST obey the 78-cell panel width cap and fixed panel row budget.
 `/usage` MUST degrade `unavailable`, `error`, or missing provider quotas cleanly as dim `unavailable` text without broken bars.
@@ -676,7 +687,7 @@ The keys answer `accept`, `acceptForSession`, and `decline`. `n` declines at onc
 
 An open approval card, confirmation panel, or newly promoted queued request MUST stay disarmed for 500 ms before decision keys act. Navigation keys, scrolling, free-text question typing, and composer steering MUST work at once with zero keyboard animations or timers. Pressing tab on an approval card toggles keyboard focus between approval actions and composer steering. Sending a steer or pasting into the composer MUST keep the approval open and re-arm its decision guard for 500 ms. Pressing esc while steering MUST return focus to the approval card and re-arm its decision guard without interrupting the turn. A failed steer while an approval waits MUST restore the draft in steer focus. A paste over 1 MiB or arriving behind a modal overlay MUST stay isolated from the composer and re-arm open decision guards. Ending a bracketed paste MUST clear pending paste state and re-arm any open approval, confirmation, or choice card.
 
-A server request whose parameters do not decode MUST receive an error answer. The TUI MUST show `approval request failed: <cause>; reconnect and retry the turn`.
+A server request whose parameters do not decode MUST receive an error answer. The TUI MUST show `Approval request failed: <cause>. Reconnect and retry the turn.` for approvals and use `Question request` for questions.
 
 ## Notifications
 
@@ -693,7 +704,7 @@ Ending that turn MUST end its live items, its plan field, and its rate-limit wai
 An `item/started` or an item delta for an item that completed MUST NOT open that item again.
 
 A `/login` response without a URL or a code MUST NOT change the notice line. Its outcome arrives in `dalgona/auth/completed`.
-A failed login without error text MUST show `Login failed: unknown error; run /login again`.
+A failed login without error text MUST show `Login failed: unknown error. Run /login again.`.
 
 `turn/plan/updated` MUST print one plan row for each change. The row key MUST be `plan:<turnId>:<n>`, where `n` counts the plan rows of the turn from zero.
 A repeated `turn/started` for the tracked turn MUST NOT reset this count.
@@ -773,19 +784,21 @@ Every error notice MUST name a recovery action.
 - A held notification that does not decode when the resume replays it shows the same notice.
 - An `error` notification with `willRetry: false` sets `failed` and shows `error: <message>; retry the turn, /resume <thread>, or /new`. With `willRetry: true`, the state is unchanged and the notice is `error: <message>; retrying the turn, no action needed`. That notice MUST end when the turn completes, and a failure notice of the same turn MUST stay. Before the failure notice prints, the client MUST print the streamed text of each open answer.
 - With no thread yet, `/resume <thread>` in these notices reads `/resume`.
-- An advisor command that fails with `-32001` shows `advisor unavailable: <message>; set [advisor] enabled = true in config.toml, then restart dalgona`. Any other advisor failure shows `advisor request failed: <cause>; retry the /advisor command`.
-- A mail command that fails with `-32601` shows `mail unavailable: this server has no postbox; open the thread in dalgona`. Any other mail failure shows `mail request failed: <cause>; retry the /mail command`.
-- A failed `dalgona/auth/cancel` shows `cancel sign-in failed: <cause>; run /login again`. A start call that fails after Esc shows `Login failed: <cause>; run /login again`.
+- An advisor command that fails with `-32001` shows `advisor unavailable: <message>; set [advisor] enabled = true in config.toml, then restart dalgona`. Any other advisor failure shows `Advisor request failed: <cause>. Retry the /advisor command.`.
+- A mail command that fails with `-32601` shows `mail unavailable: this server has no postbox; open the thread in dalgona`. Any other mail failure shows `Mail request failed: <cause>. Retry the /mail command.`.
 - A settings save rejected with `-32602` shows `Could not save settings: <cause>; check your edits before saving again` in the open panel.
 - Any other failed settings save, except a version conflict, shows `Could not save settings: <cause>; press Enter to try again` in the open panel.
 - After the panel closed, a failed settings save shows `Could not save settings: <cause>; run /settings and save again`.
+- A failed `dalgona/auth/cancel` shows `Cancel sign-in failed: <cause>. Run /login again.`. A start call that fails after Esc shows `Login failed: <cause>. Run /login again.`.
 - A failed `turn/start` or `turn/steer` returns its text to the composer ahead of any newer draft. A returned text that starts with `/` is sent unchanged until the user edits it. A failed follow-up returns to the head of the queue. A failed `turn/start` sets `failed`. A failed steer keeps the turn state. The next item gives the one exception.
 - On a remote machine, a `turn/start`, `turn/steer` or follow-up call that fails with no JSON-RPC error reply has an unknown outcome. The TUI MUST NOT return its text to the composer or to the queue, because the server can have applied it. The TUI MUST set `failed` for all three. The notice MUST read `<op> outcome unknown; inspect the thread before sending again. The text is in history.`, where `<op>` is `send`, `steer` or `followup`.
 - A tool declined because of a new instruction MUST report `Declined: replaced by your new instruction`.
 - A prompt sent before a thread exists stays in the composer with `thread is not ready; wait for startup or use /new to retry`.
 - A failed keyword list MUST NOT block prompting.
 - An interrupt result for an earlier turn MUST NOT change the current state, and it MUST show no notice.
-- A failed `turn/interrupt` shows `interrupt failed: <cause>; press Esc twice to try again`. The state stays as it was.
+- A failed `turn/interrupt` shows `Interrupt failed: <cause>. Press Esc twice to try again.`. The state stays as it was.
+- Unless another message is specified, operation errors MUST name the action, cause and recovery without an RPC code or internal operation identifier. A failed resume MUST show `Resume failed: <cause>. Run /resume to pick a thread, or /new.`
+- An unknown preset MUST show `Preset failed: unknown preset <name>. Run /preset to list presets.`
 - If the turn ID is unknown, the TUI MUST defer the interrupt until `turn/start` returns the ID, then send it once. If the start fails, the TUI MUST discard the deferred interrupt.
 - A lost connection MUST end a rate-limit wait and MUST clear a pending key hint. It MUST keep the follow-up queue and the composer draft.
 - A lost connection MUST close every open approval and question card. It MUST answer each open request with an error.

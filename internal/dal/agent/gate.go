@@ -261,7 +261,7 @@ func (w *worker) lastTaskText() string {
 	if err != nil {
 		return ""
 	}
-	path := event.ActivePath(v.records)
+	path := v.contextPath()
 	for _, item := range slices.Backward(path) {
 		message, ok := item.Event.(event.UserMessage)
 		if !ok {

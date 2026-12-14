@@ -493,6 +493,32 @@ describe("session", () => {
 		session.stop();
 	});
 
+	test("clearing context keeps the open thread, transcript and settings", async () => {
+		const cleared: string[] = [];
+		const { dial } = fakeDial("none", {
+			"thread/clear": (params) => {
+				cleared.push(threadIdOf(params));
+				return {};
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await expect(session.clearContext()).rejects.toThrow("No thread is open");
+		await openThread(session, "t1");
+		const transcript = session.transcript;
+		const settings = session.settingValues;
+
+		await session.clearContext();
+		expect(cleared).toEqual(["t1"]);
+		expect(session.notices.at(-1)?.text).toBe(
+			"Context cleared; thread history kept",
+		);
+		expect(session.activeThreadId).toBe("t1");
+		expect(session.transcript).toBe(transcript);
+		expect(session.settingValues).toBe(settings);
+		session.stop();
+	});
+
 	test("duplicate starts issue only one thread/start until it settles", async () => {
 		const start = vi.fn(() => resumeAnswer("none")({ threadId: "new" }));
 		const { dial, ports } = fakeDial("none", { "thread/start": start });
@@ -557,6 +583,25 @@ describe("session", () => {
 		expect(session.threads.map((row) => row.id)).toContain("t1");
 		expect(port.calls.filter((call) => call === "thread/resume")).toHaveLength(
 			1,
+		);
+		session.stop();
+	});
+
+	test("a missing model directs the first start to the model picker without RPC diagnostics", async () => {
+		const { dial } = fakeDial("none", {
+			"thread/start": () => {
+				throw new RpcError(
+					-32600,
+					"agent: no model is configured; pick one with /model",
+				);
+			},
+		});
+		const session = new Session(dial);
+		session.start(location);
+		await vi.waitFor(() => expect(session.connection).toBe("connected"));
+		await session.createThread();
+		expect(noticeTexts(session)).toContain(
+			"Unable to start thread: No model is configured. Choose one with /model or select a preset with /preset.",
 		);
 		session.stop();
 	});
@@ -1755,6 +1800,45 @@ describe("automatic reconnect", () => {
 			session.stop();
 		},
 	);
+
+	test("exit keeps history and reconnects only on request", async () => {
+		const { dial, ports } = fakeDial("t1");
+		const session = new Session(dial);
+		await startConnected(session);
+		await session.selectThread("t1");
+		session.queueFollowup("later");
+		portAt(ports, 0).deliver(userItem("u-1", "hello"));
+		const transcript = session.transcript;
+		expect(session.history).toEqual(["hello"]);
+		const port = portAt(ports, 0);
+		port.request(approval("pending"));
+		const close = vi.spyOn(port, "close");
+		const calls = [...port.calls];
+
+		session.exit();
+		port.drop();
+		port.request(approval("late"));
+		await vi.advanceTimersByTimeAsync(60000);
+		expect(close).toHaveBeenCalled();
+		expect(port.calls).toEqual(calls);
+		expect(session.connection).toBe("disconnected");
+		expect(ports).toHaveLength(1);
+		expect(session.transcript).toBe(transcript);
+		expect(session.history).toEqual(["hello"]);
+		expect(session.requests).toEqual([]);
+		expect(session.queuedFollowups).toEqual(["later"]);
+
+		const reconnect = session.notices[0]?.actions.find(
+			(action) => action.label === "Reconnect",
+		);
+		expect(reconnect).toBeDefined();
+		reconnect?.run();
+		await vi.advanceTimersByTimeAsync(0);
+		expect(session.connection).toBe("connected");
+		expect(session.activeThreadId).toBe("t1");
+		expect(noticeTexts(session)).toEqual([]);
+		session.stop();
+	});
 
 	test("resets the budget after 20 seconds", async () => {
 		const { dial, ports } = fakeDial("none");

@@ -123,7 +123,11 @@ func failure(v state.CallView) string {
 	if v.Err == nil {
 		return "the daemon reported a failure without a cause"
 	}
-	return v.Err.Error()
+	detail := v.Err.Error()
+	if detail == "agent: no model is configured; pick one with /model" {
+		return "no model is configured. Choose a model in Model or apply a preset in Preset."
+	}
+	return detail
 }
 
 func endpointView(v *state.View, id client.EndpointID) (state.EndpointView, bool) {

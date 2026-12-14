@@ -13,7 +13,13 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
 
+var exactCommands = map[string]bool{"exit": true, confirmClear: true}
+
 func (m *model) executeSlash(name, argument string) tea.Cmd {
+	if name == "exit" {
+		m.quit()
+		return nil
+	}
 	if cmd, handled := m.machineSlashCommand(name, argument); handled {
 		return cmd
 	}
@@ -111,7 +117,7 @@ func (m *model) slashHumanePanelCommand(name string) (tea.Cmd, bool) {
 }
 
 var busyThreadCommands = map[string]bool{
-	"new": true, "resume": true, "compact": true, "tree": true, "revert": true,
+	"new": true, confirmClear: true, "resume": true, "compact": true, "tree": true, "revert": true,
 	"fork": true, "review": true, confirmRewind: true, confirmUndoFiles: true, "handoff": true, "run": true,
 }
 
@@ -122,6 +128,8 @@ func (m *model) executeThreadCommand(name string) tea.Cmd {
 	switch name {
 	case "new":
 		m.openNewConfirm()
+	case confirmClear:
+		m.openClearConfirm()
 	case "compact":
 		m.openCompactConfirm()
 	case "tree", "revert", "fork":
@@ -150,6 +158,19 @@ func (m *model) openNewConfirm() {
 		c.lines = []string{fmt.Sprintf("%d follow-ups move to it", n)}
 	}
 	m.openConfirm(c)
+}
+
+func (m *model) openClearConfirm() {
+	if !m.threadReady() {
+		return
+	}
+	m.openConfirm(confirmation{
+		kind:   confirmClear,
+		id:     m.thread.id,
+		title:  "Clear the model context?",
+		lines:  []string{"Earlier messages stay visible.", "The model starts without them."},
+		action: "Enter clear · Esc cancel",
+	})
 }
 
 func (m *model) openCompactConfirm() {
@@ -364,6 +385,7 @@ var commands = []command{
 	{name: "rename", args: "<title>", summary: "Name this thread"},
 	{name: "new", summary: "Start a new thread"},
 	{name: "compact", summary: "Compact the context of this thread"},
+	{name: confirmClear, summary: "Clear model context and keep thread history"},
 	{name: "login", args: "[provider]", summary: "Sign in to a provider"},
 	{name: "tree", summary: "Show the turns of this thread and move to one"},
 	{name: "revert", summary: "Revert this thread to before a turn"},
@@ -386,6 +408,7 @@ var commands = []command{
 	{name: "sandbox", args: "[read-only|workspace-write|off]", summary: "Inspect or switch thread sandbox mode"},
 	{name: "settings", summary: "Show settings"},
 	{name: "help", summary: "Show keys"},
+	{name: "exit", summary: "Exit the terminal interface"},
 }
 
 type slashKind int

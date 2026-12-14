@@ -1137,7 +1137,7 @@ func (w *worker) seenInstructions(ctx context.Context) (map[string]bool, error) 
 	if err != nil {
 		return nil, err
 	}
-	kept, _ := afterCompaction(event.ActivePath(v.records))
+	kept, _ := afterCompaction(v.contextPath())
 	seen := make(map[string]bool)
 	for _, item := range kept {
 		completed, ok := item.Event.(event.ToolCompleted)

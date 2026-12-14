@@ -55,6 +55,14 @@ func (m *model) clipboardImage() tea.Cmd {
 	return m.conn.link.scope(clipboardBinary(argv))
 }
 
+func overLimitSize(bytes, limit int) string {
+	size := fmt.Sprintf("%.3g MiB", float64(bytes)/(1<<20))
+	if size == fmt.Sprintf("%d MiB", limit>>20) {
+		return "just over " + size
+	}
+	return size
+}
+
 func (m *model) applyImage(msg imageMsg) {
 	if msg.err != nil {
 		m.noticef("%v", msg.err)
@@ -66,7 +74,7 @@ func (m *model) applyImage(msg imageMsg) {
 	}
 	size := decodedBytes(msg.data)
 	if total := m.input.composer.imageBytes() + size; total > imageRequestLimit {
-		m.noticef("images total %d bytes; the limit is 10485760 bytes (10 MiB) per request", total)
+		m.noticef("images total %s; the limit is 10 MiB per request", overLimitSize(total, imageRequestLimit))
 		return
 	}
 	ch := chip{

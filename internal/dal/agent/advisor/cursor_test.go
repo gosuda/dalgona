@@ -279,6 +279,28 @@ func TestReviewCursor_attachWithoutCompletedReviewStartsAtHead(t *testing.T) {
 	}
 }
 
+func TestReviewCursor_clearResetsTheAdvisorConversation(t *testing.T) {
+	h := newHarness(t, func(cfg *config.Config) {
+		cfg.Advisor.Review, cfg.Advisor.Sync = config.AdvisorReviewAgentEnd, config.AdvisorSyncFinal
+	})
+	primary, rt := h.start()
+	h.submit(primary, "old primary request")
+	h.waitIdle(primary)
+	if err := primary.ClearContext(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Close(); err != nil {
+		t.Fatal(err)
+	}
+	h.attach(h.host, primary)
+	h.submit(primary, "new primary request")
+	h.waitIdle(primary)
+	input := userTexts(h.model.request(roleAdvisor, 1))
+	if len(input) != 1 || !strings.Contains(input[0], "new primary request") || strings.Contains(input[0], "old primary request") {
+		t.Fatalf("advisor retained a cleared conversation: %q", input)
+	}
+}
+
 func TestReviewCursor_compactionResetsTheDuplicateHistory(t *testing.T) {
 	h := newHarness(t, func(cfg *config.Config) {
 		cfg.Advisor.Review, cfg.CompactionKeepTokens = config.AdvisorReviewAgentEnd, 1

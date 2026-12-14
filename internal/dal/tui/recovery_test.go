@@ -57,7 +57,7 @@ func TestErrorNoticesNameRecovery(t *testing.T) {
 				m, _ = drive(t, m, resultMsg{op: "loginCancel", err: errors.New("connection reset")})
 				return m
 			},
-			want: "cancel sign-in failed: connection reset; run /login again",
+			want: "Cancel sign-in failed: connection reset. Run /login again.",
 		},
 		{
 			name: "sign-in start fails after Esc",
@@ -68,7 +68,7 @@ func TestErrorNoticesNameRecovery(t *testing.T) {
 				m, _ = drive(t, m, resultMsg{op: "login", err: errors.New("provider unreachable")})
 				return m
 			},
-			want: "Login failed: provider unreachable; run /login again",
+			want: "Login failed: provider unreachable. Run /login again.",
 		},
 		{
 			name: "answer that fails the text check",
@@ -101,7 +101,7 @@ func TestErrorNoticesNameRecovery(t *testing.T) {
 				}
 				return m
 			},
-			want: "Cannot encode prompt input: " + encodeCause + "; shorten the draft or remove an attachment",
+			want: "Prompt encoding failed: " + encodeCause + ". Reduce the draft or remove an attachment.",
 		},
 		{
 			name: "settings save fails after the panel closed",

@@ -13,6 +13,8 @@ func TestSlashPrefixedPromptCanBeSent(t *testing.T) {
 		want  string
 	}{
 		{input: "//etc is odd", want: "/etc is odd"},
+		{input: "//exit", want: "/exit"},
+		{input: "//clear", want: "/clear"},
 		{input: "/etc/hosts is wrong", want: "/etc/hosts is wrong"},
 	}
 	for _, test := range tests {

@@ -281,7 +281,7 @@ func requireUnusableRequestRefused(t *testing.T, method, params, wantCause strin
 
 func requireRequestFailedNotice(t *testing.T, m model, wantCause string) {
 	t.Helper()
-	const head, tail = "approval request failed: ", "; reconnect and retry the turn"
+	const head, tail = "Approval request failed: ", ". Reconnect and retry the turn."
 	cause, found := strings.CutPrefix(m.notice, head)
 	cause, ended := strings.CutSuffix(cause, tail)
 	if !found || !ended || cause == "" || !m.noticeError || (wantCause != "" && cause != wantCause) {

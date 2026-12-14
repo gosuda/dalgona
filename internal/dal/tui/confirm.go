@@ -21,6 +21,7 @@ const (
 	confirmRevert  = "revert"
 	confirmRewind  = "rewind"
 	confirmNew     = "new"
+	confirmClear   = "clear"
 	confirmCompact = "compact"
 )
 
@@ -140,6 +141,8 @@ func (m *model) confirmed(c confirmation) tea.Cmd {
 		return m.rewind(c.id)
 	case confirmNew:
 		return m.newThread()
+	case confirmClear:
+		return m.clearContext(c.id)
 	case confirmCompact:
 		params := rpc.ThreadCompactStartParams{ThreadID: m.thread.id}
 		return m.call("compact", "thread/compact/start", params, nil, "")
@@ -147,6 +150,18 @@ func (m *model) confirmed(c confirmation) tea.Cmd {
 		return m.executeUndoFiles()
 	}
 	return nil
+}
+
+func (m *model) clearContext(threadID string) tea.Cmd {
+	if threadID != m.thread.id {
+		m.noticef("thread changed; run /clear again")
+		return nil
+	}
+	if m.machineOffline() || !m.threadReady() {
+		return nil
+	}
+	params := rpc.ThreadCompactStartParams{ThreadID: threadID}
+	return m.callState(confirmClear, "thread/clear", params, m.thread.turnRevision, threadID)
 }
 
 func (m *model) rewind(turnID string) tea.Cmd {

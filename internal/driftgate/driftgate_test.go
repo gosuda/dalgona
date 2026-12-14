@@ -224,88 +224,70 @@ func OAuthProviders() []string { return []string{"anthropic", "chatgpt"} }
 }
 
 func TestCheckCommandParity(t *testing.T) {
-	tuiSrc := `package tui
+	root := t.TempDir()
+	fixture := map[string]string{
+		tuiSpec:                   "| `/preset [name]` | Choose a preset |\n| `/exit` | Quit |\n",
+		webSpec:                   "| `/preset` | preset | Switch a model preset |\n| `/exit` | none | Disconnect |\n",
+		webPalette:                `const threadRequiredPanels = new Set(["clear", "compact", "copy"]);`,
+		tuiDirRel + "/confirm.go": "package tui\nconst confirmClear = \"clear\"\n",
+		tuiSlashRel: `package tui
+var busyThreadCommands = map[string]bool{confirmClear: true, "new": true, "compact": true, "run": true}
 var commands = []command{
-	{name: "model"},
-	{name: "new"},
-	{name: "copy"},
-	{name: "mcp"},
-	{name: "machines"},
-	{name: "rename"},
-}
-`
-	webSrc := `export const slashCommands: readonly SlashCommand[] = [
-	{ name: "model", panel: "model" },
-	{ name: "new", panel: "new" },
-	{ name: "copy", panel: "copy" },
-	{ name: "mcp", panel: "mcp" },
-];
-`
-	gioConsts := `package shell
-const (
-	newRoute = "new"
-	changesRoute = "changes"
-	filesRoute = "files"
-	terminalRoute = "terminal"
-	diagnosticsRoute = "doctor"
-)
-`
-	gioCmds := `package shell
+	{name: "machines"}, {name: "rename"}, {name: "new"}, {name: confirmClear}, {name: "compact"},
+	{name: "copy"}, {name: "mcp"}, {name: "exit"}, {name: "preset", args: "[name]"},
+	{name: "run", args: "<target> [prompt]"},
+}`,
+		gioShellDirRel + "/routes.go": "package shell\nconst newRoute = \"new\"\n",
+		gioCommandsRel: `package shell
 var Commands = [...]Command{
-	{Name: "model"},
-	{Name: newRoute},
-	{Name: "copy"},
-	{Name: "mcp"},
-	{Name: "remote"},
-	{Name: "runner"},
-	{Name: changesRoute},
-	{Name: filesRoute},
-	{Name: terminalRoute},
-	{Name: diagnosticsRoute},
-	{Name: "failures"},
-}
-`
-	t.Run("aligned registries pass", func(t *testing.T) {
-		root := t.TempDir()
-		writeFixture(t, root, map[string]string{
-			tuiSlashRel:                       tuiSrc,
-			webCommandsRel:                    webSrc,
-			gioCommandsRel:                    gioCmds,
-			"internal/dalgona/gui/shell/c.go": gioConsts,
+	{Name: newRoute, Label:"New"}, {Name: "compact", Needs: NeedsThread | NeedsIdle},
+	{Name: "clear", Needs: NeedsThread | NeedsIdle}, {Name: "copy"}, {Name: "mcp"},
+	{Name: "exit"}, {Name: "preset"}, {Name: "run", Needs: NeedsThread | NeedsIdle},
+	{Name: "remote"}, {Name: "runner"}, {Name: "changes"}, {Name: "files"},
+	{Name: "terminal"}, {Name: "doctor"}, {Name: "failures"},
+}`,
+		webCommandsRel: `export const slashCommands = [
+	{name: "new", panel: "new"}, {name: "clear", panel: "clear"}, {name: "compact", panel: "compact"},
+	{name: "copy", panel: "copy"}, {name: "mcp", panel: "mcp"}, {name: "run", panel: "agents"},
+	{name: "exit", panel: null, summary: "Disconnect"},
+	{name: "preset", panel: "preset", summary: "Switch a model preset"},
+];
+export const panelsRefusedWhileRunning = {new: true, clear: true, compact: true};`,
+	}
+	writeFixture(t, root, fixture)
+	assertNoFindings(t, CheckCommandParity(root))
+	for _, tc := range []struct{ fault, file, before, after, symbol string }{
+		{"missing new", webCommandsRel, `name: "new"`, `name: "other"`, "/new"},
+		{"missing copy", webCommandsRel, `name: "copy"`, `name: "other"`, "/copy"},
+		{"missing mcp", webCommandsRel, `name: "mcp"`, `name: "other"`, "/mcp"},
+		{"missing clear", webCommandsRel, `name: "clear"`, `name: "other"`, "/clear"},
+		{"missing exit", tuiSlashRel, `name: "exit"`, `name: "other"`, "/exit"},
+		{"obsolete exemption", tuiSlashRel, `name: "machines"`, `name: "other"`, "/machines"},
+		{"wrong preset summary", webCommandsRel, `Switch a model preset`, `Delete a model preset`, "/preset"},
+		{"wrong preset panel", webCommandsRel, `panel: "preset"`, `panel: "model"`, "/preset"},
+		{"exit opens panel", webCommandsRel, `panel: null`, `panel: "model"`, "/exit"},
+		{"optional recipe target", tuiSlashRel, `<target> [prompt]`, `[target] [prompt]`, "/run"},
+		{"required preset", tuiSlashRel, `args: "[name]"`, `args: "<name>"`, "/preset"},
+		{"busy clear accepted", tuiSlashRel, `confirmClear: true, "new"`, `confirmClear: false, "new"`, "/clear"},
+		{"busy web clear accepted", webCommandsRel, `clear: true`, `clear: false`, "/clear"},
+		{"web compact without thread", webPalette, `"compact", `, ``, "/compact"},
+		{"missing thread", gioCommandsRel, `Needs: NeedsThread | NeedsIdle`, `Needs: NeedsIdle`, "/compact"},
+		{"busy compact accepted", gioCommandsRel, `Needs: NeedsThread | NeedsIdle`, `Needs: NeedsThread`, "/compact"},
+		{"busy native new refused", gioCommandsRel, `Name: newRoute,`, `Name: newRoute, Needs: NeedsIdle,`, "/new"},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			text := fixture[tc.file]
+			if !strings.Contains(text, tc.before) {
+				t.Fatalf("mutation target absent: %s", tc.before)
+			}
+			t.Cleanup(func() { writeFixture(t, root, map[string]string{tc.file: text}) })
+			writeFixture(t, root, map[string]string{tc.file: strings.Replace(text, tc.before, tc.after, 1)})
+			got := CheckCommandParity(root)
+			if !slices.Contains(findingSymbols(got), tc.symbol) {
+				t.Fatalf("gate missed %s: %+v", tc.fault, got)
+			}
 		})
-		if got := CheckCommandParity(root); len(got) != 0 {
-			t.Fatalf("got findings %v, want none", got)
-		}
-	})
-	t.Run("missing shared command on web fails", func(t *testing.T) {
-		root := t.TempDir()
-		writeFixture(t, root, map[string]string{
-			tuiSlashRel:                       tuiSrc,
-			webCommandsRel:                    `export const slashCommands = [{ name: "model", panel: "model" }, { name: "copy", panel: "copy" }, { name: "mcp", panel: "mcp" }];`,
-			gioCommandsRel:                    gioCmds,
-			"internal/dalgona/gui/shell/c.go": gioConsts,
-		})
-		got := CheckCommandParity(root)
-		if len(got) != 1 || got[0].File != webCommandsRel || got[0].Symbol != "/new" {
-			t.Fatalf("got %+v, want missing /new in web commands", got)
-		}
-	})
-	t.Run("copy and mcp are enforced across all three surfaces", func(t *testing.T) {
-		root := t.TempDir()
-		writeFixture(t, root, map[string]string{
-			tuiSlashRel:                       `package tui` + "\n" + `var commands = []command{{name: "model"}, {name: "new"}, {name: "copy"}, {name: "machines"}, {name: "rename"}}`,
-			webCommandsRel:                    `export const slashCommands = [{ name: "model", panel: "model" }, { name: "new", panel: "new" }];`,
-			gioCommandsRel:                    `package shell` + "\n" + `var Commands = [...]Command{{Name: "model"}, {Name: newRoute}, {Name: "mcp"}, {Name: "remote"}, {Name: "runner"}, {Name: changesRoute}, {Name: filesRoute}, {Name: terminalRoute}, {Name: diagnosticsRoute}, {Name: "failures"}}`,
-			"internal/dalgona/gui/shell/c.go": gioConsts,
-		})
-		got := CheckCommandParity(root)
-		want := []string{"/copy", "/copy", "/mcp", "/mcp"}
-		syms := findingSymbols(got)
-		slices.Sort(syms)
-		if !slices.Equal(syms, want) {
-			t.Fatalf("got symbols %v (%+v), want %v", syms, got, want)
-		}
-	})
+	}
 }
 
 func TestCheckStarlarkPluginSurface(t *testing.T) {

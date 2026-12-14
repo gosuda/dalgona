@@ -108,9 +108,13 @@ In both modes, the store MUST keep the mirror rows of a thread when they hold ex
 
 ## Compaction
 
-A compaction marker MUST keep each tool result with the assistant message that issued it. The scope of a call id or a run id is the part before "/". A cut MUST be safe only when no scope occurs on both sides of the cut. A cut MUST start at a user message or an assistant message.
+`/clear` MUST append one `compaction` marker with `method` set to `clear`, without calling a model. The agent MUST refuse it while a turn or another exclusive operation runs. The marker MUST have an empty `summary`, zero `tokens_after` and its own sequence number as `first_kept_seq`. `tokens_before` MUST record the estimated context size before the reset. Clearing an empty context MUST also succeed.
 
-The agent MUST NOT append a compaction whose `tokens_after` is not smaller than `tokens_before`. An automatic compaction that does not shrink MUST leave the turn running without a marker. After an automatic compaction that does not shrink, the agent MUST NOT run another automatic compaction until a compaction marker is appended. A manual or overflow compaction MUST fail with `compaction: the summary is not smaller than the context it replaces (<before> tokens before, <after> after)`.
+The thread ID, settings, system instructions, journal history and cumulative usage MUST survive a clear. After a clear, model requests, advisor reviews, handoffs and later compactions MUST exclude the earlier conversation, summaries and block ledger. This boundary MUST survive replay. A note from a review that predates the boundary MUST NOT start a turn or enter the new conversation. Pending mail MUST remain queued until a new turn consumes it. Providers that identify conversations by key MUST receive a fresh key that remains stable across restarts.
+
+A summarizing compaction MUST keep each tool result with the assistant message that issued it. The scope of a call id or a run id is the part before "/". A cut MUST be safe only when no scope occurs on both sides of the cut. A cut MUST start at a user message or an assistant message.
+
+The agent MUST NOT append a summarizing compaction whose `tokens_after` is not smaller than `tokens_before`. An automatic compaction that does not shrink MUST leave the turn running without a marker. After an automatic compaction that does not shrink, the agent MUST NOT run another automatic compaction until a compaction marker is appended. A manual or overflow compaction MUST fail with `compaction: the summary is not smaller than the context it replaces (<before> tokens before, <after> after)`.
 
 A compaction whose summary is larger than 64 KiB MUST fail with `compaction: the summary exceeds 64 KiB (<n> bytes)`. `<n>` is the byte count of the summary. This rule applies to automatic, manual, and overflow compaction. An automatic compaction that fails this way MUST fail the turn.
 

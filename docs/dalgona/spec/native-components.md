@@ -446,6 +446,11 @@ For example, `/etc/hosts` MUST remain message text.
 An unknown command MUST show its name and explain the `//` escape.
 It MUST NOT send a message.
 
+Only the exact command `/exit` without arguments MAY request window closure from the composer.
+A partial or fuzzy command match MUST NOT close the window.
+The command MUST use the same local close request, confirmation, and cleanup as Close window, even offline, during a turn, or without an open thread.
+It MUST NOT send a message, interrupt the turn, or stop the daemon.
+
 The palette MUST retain these existing commands.
 
 | Command | Required destination |
@@ -454,7 +459,9 @@ The palette MUST retain these existing commands.
 | `/settings` | C25 settings. |
 | `/login` | C26 provider authentication. |
 | `/resume` | C27 thread search. |
-| `/new` | C28 new thread. |
+| `/new` | C28 start a separate thread. |
+| `/exit` | Request closure of this window. |
+| `/clear` | C29 clear model context in the same thread. |
 | `/compact` | C29 context compaction. |
 | `/fork` | C30 turn fork. |
 | `/tree` | C31 branch navigation. |
@@ -823,17 +830,17 @@ A failed flow MUST keep the protected field for an explicit fresh start.
 
 ## C21: Thread panel routing
 
-Status: `internal/dalgona/gui/panel` resolves the target from the route. It refuses compact, fork, tree, revert, undo-files, and handoff while a turn runs and allows `/new` mid-turn. The refusal offers Interrupt for that exact turn and Close. It keeps panel errors out of the notice stack.
+Status: `internal/dalgona/gui/panel` resolves the target from the route. It refuses clear, compact, fork, tree, revert, undo-files, and handoff while a turn runs and allows `/new` mid-turn. The refusal offers Interrupt for that exact turn and Close. It keeps panel errors out of the notice stack.
 
 Thread actions MUST resolve their target when invoked and preserve that identity during the operation.
 Changing the open thread MUST NOT redirect a pending action to another thread.
-While a turn runs, compact, fork, tree, revert, undo-files, and handoff MUST refuse entry.
+While a turn runs, clear, compact, fork, tree, revert, undo-files, and handoff MUST refuse entry.
 Starting a new thread through `/new`, `Cmd/Ctrl+N`, or the application menu MUST remain available while a turn runs.
 The refusal MUST explain the running turn and offer Interrupt and Close.
 Interrupt MUST target that exact turn.
 The requested action MUST require a new explicit invocation after interruption completes.
 
-Compact, fork, tree, rewind, advisor, mail, review, and resume errors MUST appear inside their panels.
+Clear, compact, fork, tree, rewind, advisor, mail, review, and resume errors MUST appear inside their panels.
 They MUST NOT duplicate the error in the global notice stack.
 The application menu and slash commands MUST share these guards.
 
@@ -1003,6 +1010,7 @@ If a focused choice disappears, focus MUST return to the filter.
 Status: `internal/dalgona/gui/panel` implements `Run on`, the native folder chooser through `Panels.FolderChosen`, and remote path entry.
 
 The panel MUST expose the selected model and working directory before creation.
+The new thread panel MUST ask `Start a new thread?`
 It MUST provide a manual `Run on` choice listing every configured endpoint.
 When a thread is on screen, `Run on` MUST default to that thread's `EndpointID`.
 Changing `Run on` MUST NOT disconnect or reconnect another endpoint.
@@ -1018,16 +1026,22 @@ Success MUST return a thread keyed by that `EndpointID` and the authoritative re
 It MUST use the authoritative returned thread and top-level directory.
 Failure MUST retain the selections and provide a specific retry path.
 
-## C29: Context compaction
+## C29: Clear or compact context
 
 Status: `internal/dalgona/gui/panel` implements this panel.
 
-The panel MUST explain that earlier turns remain in the journal.
-It MUST require the explicit Compact action.
-Compaction MUST use `thread/compact/start` under [native protocol](native-protocol.md).
+Both actions MUST require confirmation and explain that earlier turns remain in the journal.
 Progress MUST remain visible and duplicate activation MUST be blocked.
-Success MUST refresh the thread and context estimate without changing model or policy.
 Failure MUST remain in the panel.
+
+Clear context MUST ask `Clear the model context?`
+Clear context MUST call `thread/clear` with the invoking thread's `threadId` on its endpoint.
+On success, it MUST announce that context was cleared and thread history was kept.
+The next turn MUST start without the earlier conversation, even after reopening the thread.
+Clearing MUST NOT call the model, create a summary, change the thread ID or settings, or remove earlier turns from the transcript.
+
+Compact MUST use `thread/compact/start` under [native protocol](native-protocol.md).
+Successful compaction MUST refresh the thread and context estimate without changing model or policy.
 
 ## C30: Fork
 

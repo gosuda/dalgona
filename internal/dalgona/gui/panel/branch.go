@@ -74,37 +74,52 @@ func (o *operation) button(s *scene, label, busy string, kind Kind) layout.Widge
 	return func(gtx layout.Context) layout.Dimensions { return o.run.Layout(gtx, s.frame, s.env, label, kind) }
 }
 
-type compactPanel struct {
-	thread state.ThreadKey
-	op     operation
+var contextActions = map[string]struct {
+	method, prompt, label, busy, done string
+}{
+	"compact": {
+		method: "thread/compact/start", label: "Compact", busy: "Compacting", done: "Context compacted",
+		prompt: "Compact this thread? Earlier turns stay in the journal.",
+	},
+	"clear": {
+		method: rpc.MethodThreadClear, label: "Clear context", busy: "Clearing", done: "Context cleared; thread history kept",
+		prompt: "The model will start fresh without a summary. Earlier turns stay visible in this thread, and your settings stay the same.",
+	},
 }
 
-func (c *compactPanel) open(r shell.Route) {
-	c.thread = r.Thread
+type contextPanel struct {
+	route shell.Route
+	op    operation
+}
+
+func (c *contextPanel) open(r shell.Route) {
+	c.route = r
 	c.op.reset()
 }
 
-func (c *compactPanel) release(out *[]state.Intent) { c.op.call.release(out) }
+func (c *contextPanel) release(out *[]state.Intent) { c.op.call.release(out) }
 
-func (c *compactPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
-	if c.thread.Thread == "" {
-		return noThread(gtx, s, "compact")
+func (c *contextPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {
+	thread, name := c.route.Thread, c.route.Panel
+	if thread.Thread == "" {
+		return noThread(gtx, s, name)
 	}
+	action := contextActions[name]
 	if c.op.run.Clicked(gtx) && !c.op.call.running() {
-		c.op.start(s, request{endpoint: c.thread.Endpoint, method: "thread/compact/start", params: rpc.ThreadCompactStartParams{ThreadID: c.thread.Thread}})
+		c.op.start(s, request{endpoint: thread.Endpoint, method: action.method, params: rpc.ThreadCompactStartParams{ThreadID: thread.Thread}})
 	}
 	if _, ok := c.op.settle(s); ok {
-		s.env.Submit(state.Refresh{Thread: c.thread})
-		s.announce(platform.AnnounceCompletion, "Context compacted")
+		if name == "compact" {
+			s.env.Submit(state.Refresh{Thread: thread})
+		}
+		s.announce(platform.AnnounceCompletion, action.done)
 		s.close()
 	}
-	content := append([]layout.Widget{
-		s.para("Compact this thread? Earlier turns stay in the journal."),
-	}, c.op.status(s, "Compacting")...)
+	content := append([]layout.Widget{s.para(action.prompt)}, c.op.status(s, action.busy)...)
 	n, row := rows(content)
 	return s.show(gtx, Content{
-		Title: titles["compact"], Context: ThreadContext(s.env.View, c.thread), Rows: n, Row: row, Dismiss: "Cancel",
-		Actions: []layout.Widget{c.op.button(s, "Compact", "Compacting", Point)},
+		Title: titles[name], Context: ThreadContext(s.env.View, thread), Rows: n, Row: row, Dismiss: "Cancel",
+		Actions: []layout.Widget{c.op.button(s, action.label, action.busy, Point)},
 	})
 }
 

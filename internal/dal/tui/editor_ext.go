@@ -35,14 +35,14 @@ func (m *model) openExternalEditor() tea.Cmd {
 	m.saveWorkspaceDraft()
 	tmp, err := os.CreateTemp("", "dal-draft-*.md")
 	if err != nil {
-		m.errorf("cannot create draft temp file: %v", err)
+		m.errorf("Draft creation failed: %s. Check temporary folder permissions.", failureCause(err))
 		return nil
 	}
 	path := tmp.Name()
 	_, writeErr := tmp.WriteString(m.input.composer.Expanded())
 	if err := errors.Join(writeErr, tmp.Close()); err != nil {
 		_ = os.Remove(path)
-		m.errorf("cannot write draft temp file: %v", err)
+		m.errorf("Draft write failed: %s. Check temporary disk space.", failureCause(err))
 		return nil
 	}
 	cmd := exec.Command(argv[0], append(argv[1:], path)...)
@@ -56,12 +56,12 @@ func (m *model) applyExternalEditor(msg externalEditorMsg) {
 		defer func() { _ = os.Remove(msg.path) }()
 	}
 	if msg.err != nil {
-		m.errorf("external editor failed: %v", msg.err)
+		m.errorf("External editor failed: %s. Check $VISUAL or $EDITOR.", failureCause(msg.err))
 		return
 	}
 	data, err := os.ReadFile(msg.path)
 	if err != nil {
-		m.errorf("cannot read edited draft: %v", err)
+		m.errorf("Draft read failed: %s. Edit the original draft in the composer.", failureCause(err))
 		return
 	}
 	edited := strings.TrimSuffix(textinput.NewlinesToLF(string(data)), "\n")
@@ -137,11 +137,18 @@ func workspaceDraftPath(cwd string) (string, bool) {
 	return filepath.Join(cacheDir, "dalgona", "drafts", name), true
 }
 
+func (m *model) writableDraftPath() (string, bool) {
+	if m.input.panelDraft != nil {
+		return "", false
+	}
+	return workspaceDraftPath(m.workDir())
+}
+
 func (m *model) saveWorkspaceDraft() {
 	if m.input.mode != inputPrompt {
 		return
 	}
-	path, ok := workspaceDraftPath(m.workDir())
+	path, ok := m.writableDraftPath()
 	if !ok {
 		return
 	}
@@ -154,7 +161,7 @@ func (m *model) saveWorkspaceDraft() {
 }
 
 func (m *model) clearWorkspaceDraft() {
-	if path, ok := workspaceDraftPath(m.workDir()); ok {
+	if path, ok := m.writableDraftPath(); ok {
 		_ = os.Remove(path)
 	}
 }
@@ -269,7 +276,7 @@ func (m *model) applyModeCycleResult(msg resultMsg) {
 		if hasState && m.thread.id == state.threadID {
 			m.rollbackModeCycle(state)
 		}
-		m.errorf("mode change failed: %v", msg.err)
+		m.errorf("Mode change failed: %s. Check the current mode and try again.", failureCause(msg.err))
 		return
 	}
 	if hasState && state.kind == "approval" && (m.thread.id != state.threadID || m.thread.approvalMode == state.nextApproval) {

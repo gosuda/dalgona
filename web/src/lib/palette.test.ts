@@ -83,6 +83,58 @@ describe("palette command preconditions and grouping", () => {
 		).toBe("Needs connection");
 	});
 
+	test("offers the exit action offline with no thread and no precondition", () => {
+		const exit = paletteCommands.find((cmd) => cmd.id === "cmd:exit");
+		expect(exit?.action).toEqual({ kind: "exit" });
+		expect(exit?.shortcut).toBe("/exit");
+		expect(
+			commandPrecondition(exit as NonNullable<typeof exit>, {
+				connected: false,
+				activeThreadId: null,
+				running: true,
+			}),
+		).toBeNull();
+
+		const groups = buildPaletteGroups("/exit", {
+			connected: false,
+			activeThreadId: null,
+			running: true,
+			threads: [],
+			waitingThreadIds: new Set(),
+			completedThreadIds: new Set(),
+		});
+		const commands = groups.find((group) => group.id === "commands");
+		expect(commands?.entries).toHaveLength(1);
+		expect(commands?.entries[0]?.kind).toBe("command");
+		if (commands?.entries[0]?.kind === "command") {
+			expect(commands.entries[0].id).toBe("cmd:exit");
+			expect(commands.entries[0].action).toEqual({ kind: "exit" });
+		}
+	});
+
+	test("hides panel commands behind a slash query but keeps the exit action reachable only by exact /exit", () => {
+		const ctx = {
+			connected: true,
+			activeThreadId: "t1",
+			running: false,
+			threads: [],
+			waitingThreadIds: new Set<string>(),
+			completedThreadIds: new Set<string>(),
+		};
+		const commandIds = (query: string) =>
+			buildPaletteGroups(query, ctx)
+				.find((group) => group.id === "commands")
+				?.entries.map((entry) => (entry.kind === "command" ? entry.id : "")) ??
+			[];
+
+		expect(commandIds("/mod")).toEqual([]);
+		expect(commandIds("/ex")).toEqual([]);
+		expect(commandIds("/exit")).toEqual(["cmd:exit"]);
+		expect(commandIds("/exit e")).toEqual([]);
+		expect(commandIds("/run")).toEqual([]);
+		expect(commandIds("exit")).toContain("cmd:exit");
+	});
+
 	test("groups Commands and Threads with open and waiting threads surfaced first", () => {
 		const groups = buildPaletteGroups("", {
 			connected: true,

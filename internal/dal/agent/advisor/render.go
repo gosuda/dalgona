@@ -33,7 +33,9 @@ func renderEvent(out *strings.Builder, e event.Event) {
 	case event.ToolCompleted:
 		renderToolResult(out, e)
 	case event.Compaction:
-		writeElement(out, "<summary>", e.Summary, nil, "</summary>")
+		if e.Summary != "" {
+			writeElement(out, "<summary>", e.Summary, nil, "</summary>")
+		}
 	case event.TurnCompleted:
 		renderTurnEnd(out, e)
 	}

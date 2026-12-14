@@ -431,7 +431,7 @@ func (m *model) saveFailed(msg resultMsg) bool {
 	if msg.op != "modelSet" && msg.op != "modelEffort" || m.list == nil || m.list.kind != "model" {
 		return false
 	}
-	m.list.err = sanitizeText(fmt.Sprintf("Could not save: %v", msg.err))
+	m.list.err = sanitizeText("Could not save: " + failureCause(msg.err))
 	m.list.pendingEffort = ""
 	return true
 }
@@ -742,7 +742,7 @@ func (m *model) reviewFailed(msg resultMsg) bool {
 	if msg.op != "review" || m.list == nil || m.list.kind != "review" {
 		return false
 	}
-	m.list.err = sanitizeText(fmt.Sprintf("%v", msg.err))
+	m.list.err = sanitizeText(failureCause(msg.err))
 	return true
 }
 

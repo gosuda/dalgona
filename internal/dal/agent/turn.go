@@ -27,6 +27,7 @@ type worker struct {
 	turnEffort     *string
 	continuation   bool
 	registry       *model.Registry
+	conversationID string
 	inBand         *inBandCalls
 	settings       Settings
 	tools          *toolset
@@ -80,6 +81,7 @@ func (w *worker) use(ctx context.Context, v view) error {
 			overrides:     overrides,
 			resetDefault:  resetDefault,
 		}
+		w.conversationID = w.t.providerSession(v.state.ClearedAt)
 		w.turnPinned = true
 	}
 	w.settings = effectiveSettingsWith(w.t.created, v.records, w.turnOverlay)

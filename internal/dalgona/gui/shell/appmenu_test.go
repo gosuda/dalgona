@@ -30,6 +30,7 @@ var paletteDestinations = []struct{ label, panel string }{
 	{"Earlier threads", "resume"},
 	{"New thread", "new"},
 	{"Compact context", "compact"},
+	{"Clear context", "clear"},
 	{"Fork at a turn", "fork"},
 	{"Branches", "tree"},
 	{"Rewind", "revert"},
@@ -99,6 +100,7 @@ func TestApplicationMenuStatesTheMissingThreadAndOpensNothing(t *testing.T) {
 	h.click(v, appMenuLabel)
 	for _, d := range []struct{ label, panel string }{
 		{"Compact context", "compact"},
+		{"Clear context", "clear"},
 		{"Fork at a turn", "fork"},
 		{"Branches", "tree"},
 		{"Rewind", "revert"},
@@ -148,7 +150,7 @@ func TestApplicationMenuSendsTheIdleOnlyDestinationsToThePanelGuardWithTheRunnin
 	h.settle(v)
 	h.click(v, "Thread 0")
 	for _, d := range []struct{ label, panel string }{
-		{"Compact context", "compact"}, {"Fork at a turn", "fork"}, {"Branches", "tree"}, {"Rewind", "revert"}, {"Undo files", "undo-files"}, {"Handoff", "handoff"},
+		{"Compact context", "compact"}, {"Clear context", "clear"}, {"Fork at a turn", "fork"}, {"Branches", "tree"}, {"Rewind", "revert"}, {"Undo files", "undo-files"}, {"Handoff", "handoff"},
 	} {
 		h.click(v, appMenuLabel)
 		if n, ok := h.button(d.label); !ok || n.Desc.Disabled {
@@ -222,7 +224,7 @@ func menuFitsAndTabReachesEveryEntry(t *testing.T, size image.Point) {
 	h.frame(v)
 	want := []string{
 		"Model", settingsEntry, "Log in", "Earlier threads", "New thread",
-		"Compact context", "Fork at a turn", "Branches", "Rewind", "Advisor",
+		"Compact context", "Clear context", "Fork at a turn", "Branches", "Rewind", "Advisor",
 		"Mail", "Review changes", keysEntry, "Endpoints", "Runner",
 		"MCP servers", "Changes", "Files", "Terminal", diagnosticsEntry,
 		"Failures", "Preset", "Usage", "Callers", "Agents", "Side question",

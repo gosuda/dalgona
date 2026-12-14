@@ -236,7 +236,7 @@ func (p *loginPanel) filteredProviders() []rpc.AuthDescriptor {
 }
 
 func loginError(err error) string {
-	return sanitizeText(strings.Join(strings.Fields(err.Error()), " "))
+	return sanitizeText(strings.Join(strings.Fields(failureCause(err)), " "))
 }
 
 func loginActions(err, hint string) []string {
@@ -713,7 +713,7 @@ func (m *model) applyLoginEndResult(msg resultMsg) {
 		return
 	}
 	if msg.err != nil {
-		m.errorf("cancel sign-in failed: %v; run /login again", msg.err)
+		m.errorf("Cancel sign-in failed: %s. Run /login again.", loginError(msg.err))
 	}
 }
 
@@ -767,7 +767,7 @@ func logoutStillSignedIn(found, stillSignedIn bool, u logoutUpdate) bool {
 
 func (m *model) applyLogoutError(panel *loginPanel, err error) {
 	if panel == nil {
-		m.errorf("Sign out failed: %v; run /login to retry", err)
+		m.errorf("Sign out failed: %s. Run /login to retry.", loginError(err))
 		return
 	}
 	panel.err = "Sign out failed: " + loginError(err)

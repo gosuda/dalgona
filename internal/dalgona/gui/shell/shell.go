@@ -208,16 +208,17 @@ func (s *Shell) prepare(fr Frame) frame {
 	}
 	f.env = Env{
 		Theme: fr.Theme, Shaper: s.shaper, View: fr.View, Submit: s.submit, Window: s.window, Thread: s.open,
-		Navigate:  func(k state.ThreadKey) { s.navigate(k, true) },
-		Open:      func(r Route) { s.openPanel(r, nil) },
-		Close:     s.closePanel,
-		Quote:     s.quoteToComposer,
-		Announce:  s.announce,
-		Clipboard: s.clipboard,
-		Wake:      s.wake,
-		Still:     fr.Still,
-		Inactive:  fr.Inactive,
-		Deciding:  s.requestShowing(),
+		Navigate:    func(k state.ThreadKey) { s.navigate(k, true) },
+		Open:        func(r Route) { s.openPanel(r, nil) },
+		Close:       s.closePanel,
+		CloseWindow: s.closeWindow,
+		Quote:       s.quoteToComposer,
+		Announce:    s.announce,
+		Clipboard:   s.clipboard,
+		Wake:        s.wake,
+		Still:       fr.Still,
+		Inactive:    fr.Inactive,
+		Deciding:    s.requestShowing(),
 	}
 	s.composerUsable = usableComposer(f)
 	return f

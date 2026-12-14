@@ -320,7 +320,7 @@ func (m *model) setStatusHide(value any) {
 			continue
 		}
 		if id == "model" {
-			m.noticef("status_hide: model cannot be hidden")
+			m.noticef("The model segment cannot be hidden.")
 			continue
 		}
 		hide = append(hide, id)

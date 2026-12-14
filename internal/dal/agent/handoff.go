@@ -21,7 +21,7 @@ func (t *Thread) Handoff(ctx context.Context, goal string) (HandoffResult, error
 	if err != nil {
 		return HandoffResult{}, err
 	}
-	path := event.ActivePath(v.records)
+	path := v.contextPath()
 	ledger := BuildBlockLedger(path, v.state.Todos)
 	brief := buildHandoffBrief(t, path, ledger, strings.TrimSpace(goal))
 	maskedBrief, err := t.host.mask(brief)

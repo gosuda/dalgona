@@ -12,7 +12,7 @@ import (
 
 var titles = map[string]string{
 	"help": "Keys", "model": "Choose a model", "settings": "Settings", "login": "Log in",
-	"resume": "Open an earlier thread", "new": "Start a new thread", "compact": "Compact the context",
+	"resume": "Open an earlier thread", "new": "Start a new thread?", "compact": "Compact the context", "clear": "Clear the model context?",
 	"fork": "Fork at a turn", "tree": "Move to another branch", "revert": "Rewind to a turn",
 	"advisor": "Advisor", "mail": "Mail", "review": "Review changes", "changes": "Changes",
 	"preset": "Preset", "usage": "Usage", "flow": "Callers", "agents": "Agents",

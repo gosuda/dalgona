@@ -21,6 +21,7 @@ type Env struct {
 	Navigate         func(state.ThreadKey)
 	Open             func(Route)
 	Close            func()
+	CloseWindow      func()
 	Quote            func(string)
 	Announce         func(platform.Announcement)
 	Clipboard        func() platform.ClipboardReader

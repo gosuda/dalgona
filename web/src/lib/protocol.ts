@@ -50,11 +50,13 @@ function rpcFields(value: unknown): RpcFields | null {
 
 export class RpcError extends Error {
 	readonly code: number | null;
+	readonly detail: string;
 
 	constructor(code: number | null, message: string) {
 		super(`rpc error ${code ?? "?"}: ${message}`);
 		this.name = "RpcError";
 		this.code = code;
+		this.detail = message;
 	}
 }
 

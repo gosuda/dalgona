@@ -405,6 +405,7 @@ var responseSchemas = map[string]string{
 	"thread/archive":         "v2/ThreadArchiveResponse.json",
 	"thread/unarchive":       "v2/ThreadUnarchiveResponse.json",
 	"thread/compact/start":   "v2/ThreadCompactStartResponse.json",
+	rpc.MethodThreadClear:    "v2/ThreadCompactStartResponse.json",
 	"thread/revert":          "v2/ThreadRevertResponse.json",
 	"thread/unsubscribe":     "v2/ThreadUnsubscribeResponse.json",
 	"turn/start":             "v2/TurnStartResponse.json",

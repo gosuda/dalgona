@@ -40,7 +40,7 @@ const (
 )
 
 var coveredMutations = []string{
-	"thread/start", "thread/name/set", "thread/archive", "thread/unarchive", "thread/compact/start", "thread/revert", "thread/fork",
+	"thread/start", "thread/name/set", "thread/archive", "thread/unarchive", "thread/compact/start", rpc.MethodThreadClear, "thread/revert", "thread/fork",
 	"turn/start", "turn/steer", "turn/interrupt", "review/start", "dalgona/thread/leaf/set", "dalgona/advisor/set", "dalgona/advisor/reset", "dalgona/mail/set",
 	"config/value/write", "config/batchWrite", "dalgona/remote/pull", "dalgona/remote/gc",
 	rpc.MethodPresetSet, rpc.MethodUndoFiles, rpc.MethodHandoff, rpc.MethodBugBundle, "dalgona/mcp/toggle", "dalgona/mcp/reconnect",
@@ -100,7 +100,8 @@ var journalBindings = map[string]journalBinding{
 	"thread/unarchive":        {unarchived, (*server).threadResult},
 	"thread/revert":           {journaledAs(event.TypeBranch), (*server).threadResult},
 	"dalgona/thread/leaf/set": {journaledAs(event.TypeBranch), emptyResult},
-	"thread/compact/start":    {journaledAs(event.TypeCompaction), emptyResult},
+	"thread/compact/start":    {journaledCompaction("manual"), emptyResult},
+	rpc.MethodThreadClear:     {journaledCompaction(clearContextMethod), emptyResult},
 	"turn/start":              {journaledAs(event.TypeUserMessage), turnStarted},
 	"turn/steer":              {journaledAs(event.TypeUserMessage), turnSteered},
 	"turn/interrupt":          {journaledAs(event.TypeTurnCompleted), emptyResult},
@@ -110,6 +111,13 @@ var journalBindings = map[string]journalBinding{
 
 func journaledAs(kind string) func(event.Event) bool {
 	return func(e event.Event) bool { return e.Type() == kind }
+}
+
+func journaledCompaction(method string) func(event.Event) bool {
+	return func(e event.Event) bool {
+		value, ok := e.(event.Compaction)
+		return ok && value.Method == method
+	}
 }
 
 func archived(e event.Event) bool {

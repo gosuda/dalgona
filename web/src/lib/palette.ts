@@ -19,6 +19,7 @@ export interface TextSegment {
 
 export type PaletteAction =
 	| { readonly kind: "panel"; readonly panel: PanelKind }
+	| { readonly kind: "exit" }
 	| { readonly kind: "toggleSidebar" }
 	| { readonly kind: "searchTranscript" }
 	| { readonly kind: "toggleFilesDrawer" };
@@ -74,6 +75,7 @@ export interface PaletteGroup {
 }
 
 const threadRequiredPanels: ReadonlySet<PanelKind> = new Set([
+	"clear",
 	"compact",
 	"fork",
 	"tree",
@@ -95,6 +97,7 @@ const connectionRequiredPanels: ReadonlySet<PanelKind> = new Set([
 	"login",
 	"resume",
 	"new",
+	"clear",
 	"compact",
 	"fork",
 	"tree",
@@ -121,6 +124,7 @@ const panelTitles: Readonly<Record<PanelKind, string>> = {
 	login: "Manage provider login",
 	resume: "Open an earlier thread",
 	new: "Start a new thread",
+	clear: "Clear model context",
 	compact: "Compact thread",
 	fork: "Fork thread at a turn",
 	tree: "Switch thread branch",
@@ -144,26 +148,38 @@ const panelTitles: Readonly<Record<PanelKind, string>> = {
 };
 
 export const paletteCommands: readonly PaletteCommandSpec[] = [
-	...slashCommands.map((command): PaletteCommandSpec => {
+	...slashCommands.flatMap((command): PaletteCommandSpec[] => {
+		if (command.panel === null) return [];
 		const shortcut = command.panel === "keys" ? "?" : `/${command.name}`;
-		return {
-			id: `cmd:${command.name}`,
-			title: command.name === "run" ? "Run recipe" : panelTitles[command.panel],
-			summary: command.summary,
-			shortcut,
-			keywords: `/${command.name} ${command.name} ${command.summary}`,
-			action: { kind: "panel", panel: command.panel },
-			requiresConnected: connectionRequiredPanels.has(command.panel),
-			requiresThread:
-				command.name === "run"
-					? false
-					: threadRequiredPanels.has(command.panel),
-			requiresIdle:
-				command.name === "run"
-					? true
-					: panelsRefusedWhileRunning[command.panel] === true,
-		};
+		return [
+			{
+				id: `cmd:${command.name}`,
+				title:
+					command.name === "run" ? "Run recipe" : panelTitles[command.panel],
+				summary: command.summary,
+				shortcut,
+				keywords: `/${command.name} ${command.name} ${command.summary}`,
+				action: { kind: "panel", panel: command.panel },
+				requiresConnected: connectionRequiredPanels.has(command.panel),
+				requiresThread:
+					command.name === "run"
+						? false
+						: threadRequiredPanels.has(command.panel),
+				requiresIdle:
+					command.name === "run"
+						? true
+						: panelsRefusedWhileRunning[command.panel] === true,
+			},
+		];
 	}),
+	{
+		id: "cmd:exit",
+		title: "Exit the web client",
+		summary: "Disconnect this client and stop automatic reconnects",
+		shortcut: "/exit",
+		keywords: "/exit exit",
+		action: { kind: "exit" },
+	},
 	{
 		id: "cmd:toggle-sidebar",
 		title: "Toggle sidebar",
@@ -303,6 +319,11 @@ export function buildPaletteGroups(
 	}[] = [];
 
 	paletteCommands.forEach((command, order) => {
+		if (
+			trimmed.startsWith("/") &&
+			!(command.action.kind === "exit" && trimmed === "/exit")
+		)
+			return;
 		const titleHit = fuzzyMatch(trimmed, command.title);
 		const keywordHit =
 			titleHit === null ? fuzzyMatch(trimmed, command.keywords) : null;

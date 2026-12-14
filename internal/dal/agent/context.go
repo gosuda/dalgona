@@ -36,7 +36,7 @@ type userTurn struct {
 }
 
 func (t *Thread) messages(v view) ([]model.Message, error) {
-	path := event.ActivePath(v.records)
+	path := v.contextPath()
 	kept, summary := afterCompaction(path)
 	b := &transcript{
 		host: t.host, thread: t, pruned: prunedCalls(path), names: make(map[string]string), order: make(map[string]int),
@@ -44,6 +44,8 @@ func (t *Thread) messages(v view) ([]model.Message, error) {
 	}
 	if summary != "" {
 		b.messages = append(b.messages, model.Message{Role: "user", Text: summary})
+	} else if v.state.ClearedAt != 0 {
+		b.carryPendingMail(kept, v.state.Mail)
 	}
 	late := lateInputs(kept)
 	for i, item := range kept {
@@ -202,6 +204,31 @@ func (b *transcript) note(e event.AdvisorNote) {
 		return
 	}
 	b.emitUser(userTurn{text: e.Render()})
+}
+
+func (b *transcript) carryPendingMail(path []event.Seqd, mail *event.MailState) {
+	if mail == nil || len(mail.Messages) == 0 {
+		return
+	}
+	received := make(map[string]bool)
+	var batch []string
+scan:
+	for _, item := range path {
+		switch value := item.Event.(type) {
+		case event.MailAutoStarted:
+			return
+		case event.MailReceived:
+			received[value.Message.ID] = true
+		case event.MailConsumed:
+			batch = value.IDs
+			break scan
+		}
+	}
+	for _, id := range batch {
+		if !received[id] {
+			b.mail(event.MailReceived{Message: mail.Messages[id].Message})
+		}
+	}
 }
 
 func (b *transcript) mail(e event.MailReceived) {

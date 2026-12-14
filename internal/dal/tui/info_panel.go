@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"slices"
 	"time"
 
@@ -236,7 +235,7 @@ func decodeInfoReply[T any](m *model, kind infoKind, msg resultMsg, errPrefix, s
 	}
 	m.info.loading = false
 	if msg.err != nil {
-		m.info.err = sanitizeText(fmt.Sprintf("%s: %v", errPrefix, msg.err))
+		m.info.err = sanitizeText(errPrefix + ": " + failureCause(msg.err))
 		return nil, false
 	}
 	result, ok := msg.value.(*T)

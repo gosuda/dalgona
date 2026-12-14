@@ -4,6 +4,7 @@ export type PanelKind =
 	| "login"
 	| "resume"
 	| "new"
+	| "clear"
 	| "compact"
 	| "fork"
 	| "tree"
@@ -25,11 +26,17 @@ export type PanelKind =
 	| "keywords"
 	| "sandbox";
 
-export interface SlashCommand {
-	readonly name: string;
-	readonly summary: string;
-	readonly panel: PanelKind;
-}
+export type SlashCommand =
+	| {
+			readonly name: string;
+			readonly summary: string;
+			readonly panel: PanelKind;
+	  }
+	| {
+			readonly name: "exit";
+			readonly summary: string;
+			readonly panel: null;
+	  };
 
 export const slashCommands: readonly SlashCommand[] = [
 	{ name: "model", summary: "Choose a model or preset", panel: "model" },
@@ -42,6 +49,17 @@ export const slashCommands: readonly SlashCommand[] = [
 	{ name: "login", summary: "Log in to a provider", panel: "login" },
 	{ name: "resume", summary: "Open an earlier thread", panel: "resume" },
 	{ name: "new", summary: "Start a new thread", panel: "new" },
+	{
+		name: "clear",
+		summary:
+			"Reset model context without changing the thread or removing its history",
+		panel: "clear",
+	},
+	{
+		name: "exit",
+		summary: "Disconnect this client and stop automatic reconnects",
+		panel: null,
+	},
 	{ name: "compact", summary: "Compact this thread", panel: "compact" },
 	{ name: "fork", summary: "Fork this thread at a turn", panel: "fork" },
 	{
@@ -61,7 +79,7 @@ export const slashCommands: readonly SlashCommand[] = [
 	{ name: "preset", summary: "Switch a model preset", panel: "preset" },
 	{
 		name: "usage",
-		summary: "Show session spend and provider quotas",
+		summary: "Show spending and provider quotas",
 		panel: "usage",
 	},
 	{
@@ -119,6 +137,7 @@ export const slashCommands: readonly SlashCommand[] = [
 
 export const panelsRefusedWhileRunning: Partial<Record<PanelKind, true>> = {
 	new: true,
+	clear: true,
 	compact: true,
 	fork: true,
 	tree: true,

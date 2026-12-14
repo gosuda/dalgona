@@ -315,7 +315,7 @@ func TestOversizePasteRefused(t *testing.T) {
 	m := newTestModel(nil, Options{})
 	m, _ = drive(t, m, tea.WindowSizeMsg{Width: 80, Height: 24})
 	m, _ = drive(t, m, tea.PasteMsg{Content: strings.Repeat("a", 1<<20+1)})
-	want := "Paste is 1048577 bytes, over the 1 MiB limit; save it to a file and mention it with @path"
+	want := "paste is just over 1 MiB; limit: 1 MiB; save it to a file and mention it with @path"
 	if m.notice != want {
 		t.Fatalf("notice = %q, want %q", m.notice, want)
 	}

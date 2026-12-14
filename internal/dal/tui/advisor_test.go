@@ -81,7 +81,7 @@ func TestModelAdvisorCommands(t *testing.T) {
 	m, _ = drive(t, m, resultMsg{op: "advisorReset", err: unavailable})
 	assertContains(t, m.notice, "advisor unavailable: advisor runtime is not available", "config.toml")
 	m, _ = drive(t, m, resultMsg{op: "advisorStatus", err: errors.New("connection closed")})
-	assertContains(t, m.notice, "advisor request failed: connection closed", "retry")
+	assertContains(t, m.notice, "Advisor request failed: connection closed", "Retry")
 }
 
 func TestModelQueuesApprovalsAndIgnoresOtherThreads(t *testing.T) {

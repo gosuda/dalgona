@@ -416,8 +416,10 @@ func (s *Shell) paletteCandidates(f frame) []paletteItem {
 	hasOpen := s.open != (state.ThreadKey{})
 	running := f.open != nil && f.open.ActiveTurn != ""
 	items := make([]paletteItem, 0, len(Commands)+8)
-	for _, c := range Commands {
-		cmd := c
+	for _, cmd := range Commands {
+		if cmd.Name == "exit" {
+			continue
+		}
 		reason := cmd.Needs.Unmet(hasOpen, running)
 		items = append(items, paletteItem{
 			id:       "cmd:" + cmd.Name,
@@ -435,6 +437,10 @@ func (s *Shell) paletteCandidates(f frame) []paletteItem {
 }
 
 func (s *Shell) runPaletteCommand(name string) {
+	if name == "exit" {
+		run(s.closeWindow)
+		return
+	}
 	if name == "run" {
 		s.notices.transient("Type /run <boost|teamwork|swarm|path.star> [prompt] in the composer", s.now)
 		if s.parts.Composer != nil {
@@ -489,7 +495,7 @@ func (s *Shell) paletteShellActions(f frame, hasOpen bool) []paletteItem {
 		},
 		{
 			id: "act:closewin", label: "Close window", detail: "Close this desktop window",
-			keywords: []string{"window", "quit"}, run: func() { run(s.closeWindow) },
+			keywords: []string{"window", "quit", "exit", "/exit"}, run: func() { run(s.closeWindow) },
 		},
 	}
 }

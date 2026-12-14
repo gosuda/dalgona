@@ -44,6 +44,83 @@ func TestNewOpensConfirmPanel(t *testing.T) {
 	}
 }
 
+func TestClearResetsOnlyModelContextAfterConfirmation(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := panelModel(t, caller)
+	m.thread.modelName, m.thread.effort = "local/qwen", "high"
+	m.thread.usage = rpc.ThreadTokenUsage{ModelContextWindow: 100, EstimatedContextTokens: new(91), CostUsdMicros: new(int64(250000))}
+	m.queue = queued("next task")
+	m.input.history.add("earlier prompt", "turn-1")
+	m.commit("earlier", []string{"earlier answer"})
+	m = typeKeys(t, m, "/clear")
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	assertShown(t, m, "Clear the model context?")
+	assertShown(t, m, "91%")
+	m, cmd := drive(t, armModel(m), press(tea.KeyEnter, 0, ""))
+	m = runCommand(t, m, cmd, "confirmed /clear sent nothing")
+	want := callRecord{method: "thread/clear", params: rpc.ThreadCompactStartParams{ThreadID: "t1"}}
+	if len(caller.calls) != 1 || caller.calls[0] != want {
+		t.Fatalf("clear calls = %#v", caller.calls)
+	}
+	if m.thread.id != "t1" || m.thread.modelName != "local/qwen" || m.thread.effort != "high" {
+		t.Fatalf("clear changed thread or settings: %q %q %q", m.thread.id, m.thread.modelName, m.thread.effort)
+	}
+	if len(m.queue) != 1 || m.queue[0].text != "next task" {
+		t.Fatalf("queue after clear: %q", queuedTexts(m.queue))
+	}
+	assertShown(t, m, "context cleared")
+	assertShown(t, m, "0%")
+	assertShown(t, m, "$0.25")
+	assertShown(t, m, "earlier answer")
+	m, _ = drive(t, m, press(tea.KeyUp, 0, ""))
+	if got := m.input.composer.Value(); got != "earlier prompt" {
+		t.Fatalf("history recall after clear = %q", got)
+	}
+}
+
+func TestClearRequiresAnOpenThread(t *testing.T) {
+	t.Parallel()
+	caller := new(fakeCaller)
+	m := typeKeys(t, newTestModel(caller, Options{}), "/clear")
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	assertShown(t, m, "thread is not ready")
+	if m.confirm != nil || len(caller.calls) != 0 {
+		t.Fatalf("clear before startup: confirm %#v, calls %#v", m.confirm, caller.calls)
+	}
+}
+
+func TestClearRejectsCancellationAndThreadSwitch(t *testing.T) {
+	t.Parallel()
+	for _, key := range []rune{tea.KeyEscape, tea.KeyEnter} {
+		caller := new(fakeCaller)
+		m := typeKeys(t, panelModel(t, caller), "/clear")
+		m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+		assertShown(t, m, "Clear the model context?")
+		if key == tea.KeyEnter {
+			m.setThread("other")
+		}
+		m, cmd := drive(t, armModel(m), press(key, 0, ""))
+		if cmd != nil {
+			m, _ = drive(t, m, cmd())
+		}
+		if m.confirm != nil || len(caller.calls) != 0 {
+			t.Fatalf("confirm %#v, calls %#v", m.confirm, caller.calls)
+		}
+	}
+}
+
+func TestClearReplyDoesNotResetAnotherThread(t *testing.T) {
+	t.Parallel()
+	m := typeKeys(t, panelModel(t, new(fakeCaller)), "/clear")
+	m, _ = drive(t, m, press(tea.KeyEnter, 0, ""))
+	m, cmd := drive(t, armModel(m), press(tea.KeyEnter, 0, ""))
+	m.setThread("other")
+	m.thread.usage = rpc.ThreadTokenUsage{ModelContextWindow: 100, EstimatedContextTokens: new(81)}
+	m = runCommand(t, m, cmd, "confirmed /clear sent nothing")
+	assertShown(t, m, "81%")
+}
+
 func TestForkPanelSendsLastTurnId(t *testing.T) {
 	t.Parallel()
 	caller := new(fakeCaller)

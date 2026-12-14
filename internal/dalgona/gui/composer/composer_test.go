@@ -286,6 +286,7 @@ func TestUnknownCommandExplainsEscape(t *testing.T) {
 func TestSlashEscapeAndPathsSendAsMessages(t *testing.T) {
 	for _, c := range []struct{ typed, sent string }{
 		{typed: "//model is great", sent: "/model is great"},
+		{typed: "//exit", sent: "/exit"},
 		{typed: "/etc/hosts is wrong", sent: "/etc/hosts is wrong"},
 	} {
 		h := idleHarness(t, Host{})
@@ -310,13 +311,76 @@ func TestCommandWithTextAfterSpaceOpensNothing(t *testing.T) {
 	}
 }
 
-func TestDisabledCommandStatesItsPrerequisite(t *testing.T) {
+func TestClearOpensConfirmationForTheCurrentThreadWithoutSending(t *testing.T) {
 	h := idleHarness(t, Host{})
-	h.view.threads[testThreadKey].ActiveTurn = "turn-1"
-	h.typeText("/compact")
+	h.typeText("/clear")
 	h.press(key.NameReturn, 0)
-	if len(h.routes) != 0 || !h.shows(shell.ReasonNeedsIdle) || h.text() != "/compact" {
-		t.Fatalf("a refused command must state its prerequisite and keep the field: routes %+v", h.routes)
+	want := shell.Route{Panel: "clear", Thread: testThreadKey}
+	if len(h.routes) != 1 || h.routes[0] != want || h.text() != "" || len(intentsOf[state.Send](h)) != 0 || len(intentsOf[state.Call](h)) != 0 {
+		t.Fatalf("clear opened %+v with draft %q and intents %+v", h.routes, h.text(), h.intents)
+	}
+}
+
+func TestDisabledCommandStatesItsPrerequisite(t *testing.T) {
+	for _, command := range []string{"/compact", "/clear"} {
+		h := idleHarness(t, Host{})
+		h.view.threads[testThreadKey].ActiveTurn = "turn-1"
+		h.typeText(command)
+		h.press(key.NameReturn, 0)
+		if len(h.routes) != 0 || !h.shows(shell.ReasonNeedsIdle) || h.text() != command || len(intentsOf[state.Steer](h)) != 0 {
+			t.Fatalf("%s must state its prerequisite and keep the field: routes %+v, intents %+v", command, h.routes, h.intents)
+		}
+	}
+}
+
+func TestExitRequestsOnlyLocalWindowClosure(t *testing.T) {
+	for _, mode := range []string{"no thread", "offline", "running"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newHarness(t, Host{})
+			switch mode {
+			case "no thread":
+				h.env.Thread = state.ThreadKey{}
+			case "offline":
+				h.view.openThread("").Phase = client.PhaseOffline
+			case "running":
+				h.view.openThread("turn-1")
+			}
+			closing := 0
+			h.env.CloseWindow = func() { closing++ }
+			h.focus()
+			h.typeText("/exit")
+			h.wait(settleDelay)
+			if mode == "offline" {
+				h.click("Close window")
+			} else {
+				h.press(key.NameReturn, 0)
+			}
+			assertLocalExit(t, h, closing)
+		})
+	}
+}
+
+func assertLocalExit(t *testing.T, h *harness, closing int) {
+	t.Helper()
+	if closing != 1 || len(h.routes) != 0 || h.text() != "" {
+		t.Fatalf("close requests %d, routes %+v, field %q", closing, h.routes, h.text())
+	}
+	for _, intent := range h.intents {
+		if _, ok := intent.(state.PutDraft); !ok {
+			t.Fatalf("/exit submitted %T instead of staying local", intent)
+		}
+	}
+}
+
+func TestExitRequiresExactCommandAndNoArguments(t *testing.T) {
+	for _, text := range []string{"/ex", "/EXIT", "/exit now", "/exitmore"} {
+		h := idleHarness(t, Host{})
+		h.env.CloseWindow = func() { t.Fatalf("%q requested window closure", text) }
+		h.typeText(text)
+		h.press(key.NameReturn, 0)
+		if h.text() != text || len(h.routes) != 0 || len(intentsOf[state.Send](h)) != 0 {
+			t.Fatalf("%q produced draft %q, routes %+v and intents %+v", text, h.text(), h.routes, h.intents)
+		}
 	}
 }
 

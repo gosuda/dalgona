@@ -31,7 +31,7 @@ func compactHarness(t *testing.T) *harness {
 
 func TestTabAndShiftTabStayInsideThePanel(t *testing.T) {
 	h := compactHarness(t)
-	run, dismiss := &h.panels.compact.op.run.Clickable, &h.panels.frame.dismiss.Clickable
+	run, dismiss := &h.panels.context.op.run.Clickable, &h.panels.frame.dismiss.Clickable
 	if !h.focused(run) {
 		t.Fatalf("opening did not focus the first panel control")
 	}
@@ -49,7 +49,7 @@ func TestTabAndShiftTabStayInsideThePanel(t *testing.T) {
 
 func TestStepMovesFocusAlongTheRingInBothDirections(t *testing.T) {
 	h := compactHarness(t)
-	run, dismiss := &h.panels.compact.op.run.Clickable, &h.panels.frame.dismiss.Clickable
+	run, dismiss := &h.panels.context.op.run.Clickable, &h.panels.frame.dismiss.Clickable
 	for i, move := range []struct {
 		step int
 		want any
@@ -132,7 +132,7 @@ func (h *harness) nodeLabel(label string) (input.SemanticNode, bool) {
 }
 
 func TestRunningTurnRefusesGuardedPanelsWithInterruptAndClose(t *testing.T) {
-	for _, panel := range []string{"compact", "fork", "tree", "revert"} {
+	for _, panel := range []string{"compact", "clear", "fork", "tree", "revert"} {
 		h := newHarness(t)
 		h.thread = threadA
 		h.snap.Threads = []*state.ThreadView{runningThread(threadA, "Parser work", "turn-9")}
@@ -161,7 +161,7 @@ func TestNewThreadOpensWhileAnotherTurnRuns(t *testing.T) {
 	h.thread = threadA
 	h.snap.Threads = []*state.ThreadView{runningThread(threadA, "Parser work", "turn-9")}
 	h.open(shell.Route{Panel: "new", Thread: threadA})
-	h.want("Start a new thread")
+	h.want("Start a new thread?")
 	if _, ok := h.button("Interrupt"); ok {
 		t.Fatal("/new was refused while another turn ran")
 	}

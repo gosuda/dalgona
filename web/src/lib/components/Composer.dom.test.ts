@@ -492,6 +492,102 @@ describe("inline composer pickers and floating popups", () => {
 describe("command palette", () => {
 	afterEach(cleanup);
 
+	test.each(["run", "clear"])(
+		"keeps blocked /%s in the running composer",
+		async (command) => {
+			const onOpenPanel = vi.fn();
+			render(Composer, {
+				props: {
+					...baseProps(),
+					running: true,
+					connected: true,
+					draftKey: "busy",
+					onOpenPanel,
+				},
+			});
+			const field = screen.getByRole("textbox", { name: "Message" });
+			const value = `/${command}`;
+			await fireEvent.input(field, { target: { value } });
+			await fireEvent.keyDown(field, { key: "Enter" });
+			expect(onOpenPanel).not.toHaveBeenCalled();
+			expect(screen.getByDisplayValue(value)).toBe(field);
+			expect(screen.getByText("Needs idle thread")).toBeTruthy();
+			localStorage.removeItem("dalgona.draft:busy");
+		},
+	);
+
+	test("only an exact /exit disconnects, never steering, queueing or matching keywords", async () => {
+		vi.useFakeTimers();
+		try {
+			const props = baseProps();
+			const onExit = vi.fn();
+			const onMatch = vi.fn(() => Promise.resolve([]));
+			render(Composer, { props: { ...props, running: true, onExit, onMatch } });
+			const field = screen.getByRole("textbox", { name: "Message" });
+			for (const value of ["/ex", "/EXIT", "/exit now", "/exit\t", "/exit\n"]) {
+				await fireEvent.input(field, { target: { value } });
+				await fireEvent.keyDown(field, { key: "Enter" });
+				expect(onExit, value).not.toHaveBeenCalled();
+			}
+			await fireEvent.input(field, { target: { value: "/exit" } });
+			await vi.advanceTimersByTimeAsync(200);
+			await fireEvent.keyDown(field, { key: "Enter", altKey: true });
+			expect(onExit).not.toHaveBeenCalled();
+			await fireEvent.keyDown(field, { key: "Enter" });
+			expect(onExit).toHaveBeenCalledOnce();
+			expect(onMatch).not.toHaveBeenCalled();
+			expect(props.onSteer).not.toHaveBeenCalled();
+			expect(props.onFollowup).not.toHaveBeenCalled();
+			expect(props.onSend).not.toHaveBeenCalled();
+			expect(props.onInterrupt).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("local-only Alt+Enter and double Escape neither queue nor interrupt", async () => {
+		const props = baseProps();
+		render(Composer, {
+			props: { ...props, disabled: true, running: true, onExit: vi.fn() },
+		});
+		const field = screen.getByRole("textbox", { name: "Local command" });
+		await fireEvent.input(field, { target: { value: "offline draft" } });
+		await fireEvent.keyDown(field, { key: "Enter", altKey: true });
+		await fireEvent.keyDown(field, { key: "Escape" });
+		await fireEvent.keyDown(field, { key: "Escape" });
+		expect(props.onFollowup).not.toHaveBeenCalled();
+		expect(props.onSend).not.toHaveBeenCalled();
+		expect(props.onSteer).not.toHaveBeenCalled();
+		expect(props.onInterrupt).not.toHaveBeenCalled();
+	});
+
+	test("local-only input cannot send messages or run remote commands", async () => {
+		const props = baseProps();
+		const onOpenPanel = vi.fn();
+		const onExit = vi.fn();
+		const onShell = vi.fn();
+		const view = render(Composer, {
+			props: { ...props, onExit, onOpenPanel, onShell },
+		});
+		const message = screen.getByRole("textbox", { name: "Message" });
+		await fireEvent.input(message, { target: { value: "unsent draft" } });
+		await view.rerender({ disabled: true });
+		const field = screen.getByRole("textbox", { name: "Local command" });
+		for (const value of ["ordinary draft", "/clear", "!pwd", "/exit now"]) {
+			await fireEvent.input(field, { target: { value } });
+			await fireEvent.keyDown(field, { key: "Enter" });
+		}
+		expect(props.onSend).not.toHaveBeenCalled();
+		expect(onOpenPanel).not.toHaveBeenCalled();
+		expect(onShell).not.toHaveBeenCalled();
+		expect(onExit).not.toHaveBeenCalled();
+		await fireEvent.input(field, { target: { value: "/exit" } });
+		await fireEvent.click(screen.getByRole("button", { name: "Exit" }));
+		expect(onExit).toHaveBeenCalledOnce();
+		await view.rerender({ disabled: false });
+		expect(screen.getByDisplayValue("unsent draft")).toBeTruthy();
+	});
+
 	test.each([
 		{ running: false, draft: "/model " },
 		{ running: true, draft: "/model foo" },
@@ -563,11 +659,9 @@ describe("command palette", () => {
 		await fireEvent.input(field, { target: { value: "/zzz" } });
 		await fireEvent.keyDown(field, { key: "Enter" });
 		expect(onSend).not.toHaveBeenCalled();
-		expect(
-			screen.getByText(
-				"No command named /zzz. Start with // to send a message that begins with /.",
-			),
-		).toBeTruthy();
+		expect(screen.getByRole("alert").textContent).toContain(
+			"No command named /zzz. Start with // to send a message that begins with /.",
+		);
 	});
 
 	test("Tab opens the highlighted command", async () => {
@@ -2061,7 +2155,7 @@ describe("/run inline slash space-argument parsing and busy refusal", () => {
 		expect(props.onSteer).not.toHaveBeenCalled();
 		expect(props.onSend).not.toHaveBeenCalled();
 		expect(document.getElementById("composer-error")?.textContent).toContain(
-			"Cannot run a recipe while a turn is running",
+			"/run is unavailable while a turn is working; wait for it to finish or interrupt it first",
 		);
 		expect(input.value).toBe("/run boost tighten checks");
 	});

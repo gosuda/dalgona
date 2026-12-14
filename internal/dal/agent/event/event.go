@@ -641,6 +641,8 @@ func (e ApprovalResolved) Validate() error {
 	return validateScores(e.Scores)
 }
 
+const CompactionClear = "clear"
+
 type Compaction struct {
 	FirstKeptSeq uint64
 	Summary      string
@@ -652,8 +654,17 @@ type Compaction struct {
 
 func (Compaction) Type() string { return TypeCompaction }
 func (e Compaction) Validate() error {
-	if e.FirstKeptSeq == 0 || e.Summary == "" || e.TokensBefore < 0 || e.TokensAfter < 0 {
-		return errors.New("compaction needs first_kept_seq, summary, and non-negative token counts")
+	if e.FirstKeptSeq == 0 || e.TokensBefore < 0 || e.TokensAfter < 0 {
+		return errors.New("compaction needs first_kept_seq and non-negative token counts")
+	}
+	if e.Method == CompactionClear {
+		if e.Summary != "" || e.TokensAfter != 0 {
+			return errors.New("clear must leave an empty context")
+		}
+		return validateOperation(e.Operation)
+	}
+	if e.Summary == "" {
+		return errors.New("compaction needs a summary")
 	}
 	return errors.Join(oneOf("method", e.Method, "auto", "manual", "overflow"), validateOperation(e.Operation))
 }

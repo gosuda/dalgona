@@ -136,7 +136,7 @@ func (w *worker) handleTTSRTrip(ctx context.Context, v view, partial *reply, tri
 			return view{}, nil, err
 		}
 	}
-	eligible := !w.attempt.hasSideEffects() && streamRecoveryCount(event.ActivePath(v.records)) < 1
+	eligible := !w.attempt.hasSideEffects() && streamRecoveryCount(v.contextPath()) < 1
 	w.t.publish(Update{Kind: UpdateWarning, Thread: w.t.id, Warning: ttsrStatusNotice(trip, eligible)})
 	w.t.host.log.Warn("agent: ttsr aborted stream", "thread", w.t.id, "turn", w.turnID, "rule", trip.rule, "recovering", eligible)
 	if !eligible {
@@ -228,7 +228,7 @@ func (w *worker) request(ctx context.Context, v view, messages []model.Message) 
 }
 
 func applyWrapupRequest(v view, system string, tools []model.Tool) (string, []model.Tool, error) {
-	wrapup, postWrapups := loopWrapupStatus(event.ActivePath(v.records))
+	wrapup, postWrapups := loopWrapupStatus(v.contextPath())
 	if !wrapup {
 		return system, tools, nil
 	}
@@ -375,7 +375,7 @@ func (w *worker) withFallbackTracking(ctx context.Context, served *atomic.Value)
 		role = "subagent"
 	}
 	return WithFallbackContext(ctx, FallbackContext{
-		SessionID: w.t.id,
+		SessionID: w.conversationID,
 		Role:      role,
 		Preset:    w.t.effectivePreset(ctx),
 		OnNotice: func(msg string) {

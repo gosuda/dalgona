@@ -28,6 +28,7 @@ var Commands = [...]Command{
 	{Name: "resume", Label: "Earlier threads", Summary: "Open an earlier thread"},
 	{Name: newRoute, Label: "New thread", Summary: "Start a new thread"},
 	{Name: "compact", Label: "Compact context", Summary: "Compact this thread", Needs: NeedsThread | NeedsIdle},
+	{Name: "clear", Label: "Clear context", Summary: "Start fresh in this thread and keep its history", Needs: NeedsThread | NeedsIdle},
 	{Name: "fork", Label: "Fork at a turn", Summary: "Fork this thread at a turn", Needs: NeedsThread | NeedsIdle},
 	{Name: "tree", Label: "Branches", Summary: "Move to another branch of this thread", Needs: NeedsThread | NeedsIdle},
 	{Name: "revert", Label: "Rewind", Summary: "Rewind to before a turn", Needs: NeedsThread | NeedsIdle},
@@ -55,6 +56,7 @@ var Commands = [...]Command{
 	{Name: "keywords", Label: "Keywords", Summary: "Inspect active prompt keywords and preview matches"},
 	{Name: "run", Label: "Run recipe", Summary: "Run boost, teamwork, swarm, or a .star recipe", Needs: NeedsThread | NeedsIdle},
 	{Name: sandboxRoute, Label: "Sandbox", Summary: "Inspect or change the thread sandbox mode"},
+	{Name: "exit", Label: "Exit client", Summary: "Close this window"},
 }
 
 func (n Needs) Unmet(open, running bool) string {

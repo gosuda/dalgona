@@ -110,6 +110,57 @@ func TestConfirmationRevalidatesTheSelectedTurn(t *testing.T) {
 	}
 }
 
+func TestClearRequiresConfirmationAndKeepsTheOriginalThreadAndHistory(t *testing.T) {
+	h := newHarness(t)
+	h.thread = threadA
+	h.snap.Threads = []*state.ThreadView{idleThread(threadA, "Parser work"), idleThread(threadB, "Other")}
+	routes := make(map[string]shell.Panel)
+	for _, name := range RouteNames() {
+		routes[name] = h.panels
+	}
+	win := shell.New(shell.Config{Parts: shell.Parts{Panels: routes}})
+	win.OpenPanel(shell.Route{Panel: "clear", Thread: threadA})
+	h.settle()
+	h.want("Parser work", "Earlier turns stay")
+	if calls := h.methods(); len(calls) != 0 {
+		t.Fatalf("opening Clear context submitted %v before confirmation", calls)
+	}
+	h.thread = threadB
+	h.settle()
+	h.click("Clear context")
+	call := h.call("thread/clear")
+	params := rawParams(t, call)
+	if !call.Operation || call.Endpoint != threadA.Endpoint || len(params) != 1 || params["threadId"] != threadA.Thread {
+		t.Fatalf("clear changed its target or sent extra inputs: %+v", call)
+	}
+	h.running(call)
+	h.settle()
+	h.click("Clearing")
+	h.answer(call, struct{}{})
+	checkClearPreservedTranscript(t, h)
+	if n := len(h.announced); n == 0 || h.announced[n-1].Text != "Context cleared; thread history kept" {
+		t.Fatalf("clear announcement: %v", h.announced)
+	}
+}
+
+func checkClearPreservedTranscript(t *testing.T, h *harness) {
+	t.Helper()
+	if !slices.Equal(h.methods(), []string{"thread/clear"}) || h.closed != 1 || len(h.navigated) != 0 || len(submitted[state.Refresh](h.intents)) != 0 {
+		t.Fatalf("clear must leave the loaded transcript in place: calls %v, closed %d, navigation %+v, intents %+v", h.methods(), h.closed, h.navigated, h.intents)
+	}
+}
+
+func TestClearFailureKeepsTheThreadAndShowsTheCause(t *testing.T) {
+	h := threadPanel(t, "clear", "")
+	h.want("Clear the model context?")
+	h.click("Clear context")
+	h.fail(h.call("thread/clear"), "thread is busy")
+	h.want("thread is busy")
+	if h.closed != 0 || len(h.navigated) != 0 {
+		t.Fatalf("failed clear closed %d panels and navigated to %v", h.closed, h.navigated)
+	}
+}
+
 func TestCompactionExplainsTheJournalAndRefreshesOnSuccess(t *testing.T) {
 	h := threadPanel(t, "compact", "")
 	h.want("Compact this thread? Earlier turns stay in the journal.")

@@ -215,7 +215,7 @@ func (t *Thread) Ledger(ctx context.Context) (BlockLedger, error) {
 	if err != nil {
 		return BlockLedger{}, err
 	}
-	return BuildBlockLedger(event.ActivePath(v.records), v.state.Todos), nil
+	return BuildBlockLedger(v.contextPath(), v.state.Todos), nil
 }
 
 func writeLedgerTagList(out *strings.Builder, tag string, items []string) {

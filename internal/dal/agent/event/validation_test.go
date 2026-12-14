@@ -129,6 +129,8 @@ func TestValidateRejectsInvalidEvents(t *testing.T) {
 		changed(compaction, func(e *event.Compaction) { e.Summary = "" }),
 		changed(compaction, func(e *event.Compaction) { e.Method = "forced" }),
 		changed(compaction, func(e *event.Compaction) { e.TokensBefore = -1 }),
+		event.Compaction{Method: "clear", FirstKeptSeq: 1, Summary: "retained"},
+		event.Compaction{Method: "clear", FirstKeptSeq: 1, TokensAfter: 1},
 		changed(pruned, func(e *event.ContextPruned) { e.TurnID = "" }),
 		changed(pruned, func(e *event.ContextPruned) { e.CallIDs = nil }),
 		changed(pruned, func(e *event.ContextPruned) {

@@ -15,6 +15,7 @@ import (
 const (
 	checkCommands  = "command-parity"
 	tuiSlashRel    = "internal/dal/tui/slash.go"
+	tuiDirRel      = "internal/dal/tui"
 	webCommandsRel = "web/src/lib/commands.ts"
 	gioCommandsRel = "internal/dalgona/gui/shell/commands.go"
 	gioShellDirRel = "internal/dalgona/gui/shell"
@@ -25,7 +26,6 @@ var (
 		"machines": true,
 		"rename":   true,
 	}
-	webOnlyCommands = map[string]bool{}
 	gioOnlyCommands = map[string]bool{
 		"changes":  true,
 		"doctor":   true,
@@ -35,7 +35,11 @@ var (
 		"runner":   true,
 		"terminal": true,
 	}
-	webCommandNamePattern = regexp.MustCompile(`\bname\s*:\s*"([a-z][a-z0-9_-]*)"`)
+	webEntry   = regexp.MustCompile(`\{[^{}]*\}`)
+	webField   = regexp.MustCompile(`\b(name|summary|panel)\s*:\s*("[^"]*"|null)`)
+	webRow     = regexp.MustCompile("(?m)^\\| `/([a-z-]+)` \\| ([a-z-]+) \\| (.+?) \\|$")
+	tuiRow     = regexp.MustCompile("(?m)^\\| `/([a-z-]+)( [^`]*)?` \\|")
+	webRefusal = regexp.MustCompile(`"?([a-z-]+)"?\s*:\s*true\b`)
 )
 
 type surfaceCommands struct {
@@ -46,20 +50,20 @@ type surfaceCommands struct {
 }
 
 func CheckCommandParity(root string) []Finding {
-	tuiCmds, f1 := parseTUICommands(root)
+	tuiCmds, f1 := parseGoCommands(root, tuiSlashRel, "commands")
 	webCmds, f2 := parseWebCommands(root)
-	gioCmds, f3 := parseGioCommands(root)
+	gioCmds, f3 := parseGoCommands(root, gioCommandsRel, "Commands")
 	var out []Finding
 	out = append(out, f1...)
 	out = append(out, f2...)
 	out = append(out, f3...)
-	if len(out) > 0 {
+	if tuiCmds == nil || webCmds == nil || gioCmds == nil {
 		sortFindings(out)
 		return out
 	}
 	surfaces := []surfaceCommands{
 		{name: "tui", file: tuiSlashRel, commands: tuiCmds, only: tuiOnlyCommands},
-		{name: "web", file: webCommandsRel, commands: webCmds, only: webOnlyCommands},
+		{name: "web", file: webCommandsRel, commands: webCmds},
 		{name: "gio", file: gioCommandsRel, commands: gioCmds, only: gioOnlyCommands},
 	}
 	shared := collectSharedCommands(surfaces)
@@ -114,18 +118,112 @@ func checkSurfaceCommands(s surfaceCommands, shared []string) []Finding {
 	return out
 }
 
-func parseTUICommands(root string) (map[string]bool, []Finding) {
-	path := filepath.Join(root, filepath.FromSlash(tuiSlashRel))
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, nil, 0)
+const (
+	webSpec    = "docs/dalgona/spec/web.md"
+	tuiSpec    = "docs/dal/spec/tui.md"
+	webPalette = "web/src/lib/palette.ts"
+)
+
+type commandChecks []Finding
+
+func (checks *commandChecks) compare(file, name, field, want, got string) {
+	if want != got {
+		*checks = append(*checks, Finding{Check: checkCommands, File: file, Symbol: "/" + name, Want: field + " " + want, Got: got})
+	}
+}
+
+func (checks *commandChecks) guards(file, name string, idle, thread bool) {
+	switch name {
+	case "clear", "compact", "fork", "tree", "revert", "undo-files", "handoff":
+		checks.compare(file, name, "idle", "true", strconv.FormatBool(idle))
+		if file != tuiSlashRel {
+			checks.compare(file, name, "thread", "true", strconv.FormatBool(thread))
+		}
+	case "new":
+		checks.compare(file, name, "idle", strconv.FormatBool(file != gioCommandsRel), strconv.FormatBool(idle))
+	case "exit":
+		checks.compare(file, name, "idle", "false", strconv.FormatBool(idle))
+		checks.compare(file, name, "thread", "false", strconv.FormatBool(thread))
+	case "review", "resume":
+		if file == tuiSlashRel {
+			checks.compare(file, name, "idle", "true", strconv.FormatBool(idle))
+		}
+	case "run":
+		if file != webCommandsRel {
+			checks.compare(file, name, "idle", "true", strconv.FormatBool(idle))
+		}
+	}
+}
+
+func parseGoCommands(root, rel, variable string) (map[string]bool, []Finding) {
+	path := filepath.Join(root, rel)
+	consts, err := loadPackageStringConsts(filepath.Dir(path))
 	if err != nil {
-		return nil, []Finding{missingFileFinding(checkCommands, tuiSlashRel, err)}
+		return nil, []Finding{missingFileFinding(checkCommands, rel, err)}
 	}
-	cmds := extractCommandStructNames(file, "commands", "name", nil)
-	if len(cmds) == 0 {
-		return nil, []Finding{{Check: checkCommands, File: tuiSlashRel, Symbol: "commands", Want: "command entries", Got: "none"}}
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		return nil, []Finding{missingFileFinding(checkCommands, rel, err)}
 	}
-	return cmds, nil
+	entries := commandElements(file, variable)
+	if len(entries) == 0 {
+		return nil, []Finding{{Check: checkCommands, File: rel, Symbol: variable, Want: "command entries", Got: "none"}}
+	}
+	if rel == tuiSlashRel {
+		return checkTUI(root, entries, commandElements(file, "busyThreadCommands"), consts)
+	}
+	var checks commandChecks
+	names := map[string]bool{}
+	for _, entry := range entries {
+		name := resolveStringExpr(commandField(entry, "Name"), consts)
+		names[name] = true
+		needs := commandField(entry, "Needs")
+		checks.guards(rel, name, hasNeed(needs, "NeedsIdle"), hasNeed(needs, "NeedsThread"))
+	}
+	return names, checks
+}
+
+func hasNeed(expr ast.Expr, flag string) bool {
+	switch v := expr.(type) {
+	case *ast.Ident:
+		return v.Name == flag
+	case *ast.BinaryExpr:
+		return v.Op == token.OR && (hasNeed(v.X, flag) || hasNeed(v.Y, flag))
+	case *ast.ParenExpr:
+		return hasNeed(v.X, flag)
+	}
+	return false
+}
+
+func checkTUI(root string, entries, restrictions []ast.Expr, consts map[string]string) (map[string]bool, []Finding) {
+	spec, err := readRepoFile(root, tuiSpec)
+	if err != nil {
+		return nil, []Finding{missingFileFinding(checkCommands, tuiSpec, err)}
+	}
+	args := map[string]string{"run": "<target> [prompt]", "advisor": "[status|reset]", "mail": "[on|off]"}
+	for _, row := range tuiRow.FindAllStringSubmatch(spec, -1) {
+		if _, exists := args[row[1]]; !exists {
+			args[row[1]] = strings.ReplaceAll(strings.TrimSpace(row[2]), `\|`, "|")
+		}
+	}
+	idle := map[string]bool{}
+	for _, entry := range restrictions {
+		if kv, ok := entry.(*ast.KeyValueExpr); ok {
+			value, ok := kv.Value.(*ast.Ident)
+			idle[resolveStringExpr(kv.Key, consts)] = ok && value.Name == "true"
+		}
+	}
+	var checks commandChecks
+	names := map[string]bool{}
+	for _, entry := range entries {
+		name := resolveStringExpr(commandField(entry, "name"), consts)
+		names[name] = true
+		if want, ok := args[name]; ok {
+			checks.compare(tuiSlashRel, name, "args", want, resolveStringExpr(commandField(entry, "args"), consts))
+		}
+		checks.guards(tuiSlashRel, name, idle[name], false)
+	}
+	return names, checks
 }
 
 func parseWebCommands(root string) (map[string]bool, []Finding) {
@@ -133,61 +231,54 @@ func parseWebCommands(root string) (map[string]bool, []Finding) {
 	if err != nil {
 		return nil, []Finding{missingFileFinding(checkCommands, webCommandsRel, err)}
 	}
-	start := strings.Index(text, "export const slashCommands")
-	if start < 0 {
-		return nil, []Finding{{Check: checkCommands, File: webCommandsRel, Symbol: "slashCommands", Want: "exported array", Got: "missing"}}
+	spec, err := readRepoFile(root, webSpec)
+	if err != nil {
+		return nil, []Finding{missingFileFinding(checkCommands, webSpec, err)}
 	}
-	eq := strings.IndexByte(text[start:], '=')
-	if eq < 0 {
-		return nil, []Finding{{Check: checkCommands, File: webCommandsRel, Symbol: "slashCommands", Want: "assigned array", Got: "missing"}}
+	palette, err := readRepoFile(root, webPalette)
+	if err != nil {
+		return nil, []Finding{missingFileFinding(checkCommands, webPalette, err)}
 	}
-	block := extractBracketBlock(text[start+eq:])
-	cmds := map[string]bool{}
-	for _, m := range webCommandNamePattern.FindAllStringSubmatch(block, -1) {
-		cmds[m[1]] = true
+	_, array, _ := strings.Cut(text, "export const slashCommands")
+	array, _, _ = strings.Cut(array, "];")
+	_, rules, _ := strings.Cut(text, "export const panelsRefusedWhileRunning")
+	rules, _, _ = strings.Cut(rules, "};")
+	idle := map[string]bool{}
+	for _, match := range webRefusal.FindAllStringSubmatch(rules, -1) {
+		idle[match[1]] = true
 	}
-	if len(cmds) == 0 {
-		return nil, []Finding{{Check: checkCommands, File: webCommandsRel, Symbol: "slashCommands", Want: "command entries", Got: "none"}}
-	}
-	return cmds, nil
+	_, threads, _ := strings.Cut(palette, "const threadRequiredPanels")
+	threads, _, _ = strings.Cut(threads, "]);")
+	return checkWebEntries(array, spec, idle, threads)
 }
 
-func extractBracketBlock(s string) string {
-	open := strings.IndexByte(s, '[')
-	if open < 0 {
-		return ""
-	}
-	depth := 0
-	for i := open; i < len(s); i++ {
-		switch s[i] {
-		case '[':
-			depth++
-		case ']':
-			depth--
-			if depth == 0 {
-				return s[open : i+1]
-			}
+func checkWebEntries(array, spec string, idle map[string]bool, threads string) (map[string]bool, []Finding) {
+	var checks commandChecks
+	names := map[string]bool{}
+	entries := map[string]map[string]string{}
+	for _, entry := range webEntry.FindAllString(array, -1) {
+		fields := map[string]string{}
+		for _, m := range webField.FindAllStringSubmatch(entry, -1) {
+			fields[m[1]] = strings.Trim(m[2], `"`)
 		}
+		name, panel := fields["name"], fields["panel"]
+		names[name] = true
+		entries[name] = fields
+		checks.guards(webCommandsRel, name, idle[panel], strings.Contains(threads, strconv.Quote(panel)))
 	}
-	return ""
-}
-
-func parseGioCommands(root string) (map[string]bool, []Finding) {
-	consts, err := loadPackageStringConsts(filepath.Join(root, filepath.FromSlash(gioShellDirRel)))
-	if err != nil {
-		return nil, []Finding{missingFileFinding(checkCommands, gioShellDirRel, err)}
+	rows := webRow.FindAllStringSubmatch(spec, -1)
+	if len(rows) == 0 {
+		return nil, []Finding{{Check: checkCommands, File: webSpec, Symbol: "slashCommands", Want: "command rows", Got: "none"}}
 	}
-	path := filepath.Join(root, filepath.FromSlash(gioCommandsRel))
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, nil, 0)
-	if err != nil {
-		return nil, []Finding{missingFileFinding(checkCommands, gioCommandsRel, err)}
+	for _, row := range rows {
+		name, panel := row[1], row[2]
+		if panel == "none" {
+			panel = "null"
+		}
+		checks.compare(webCommandsRel, name, "panel", panel, entries[name]["panel"])
+		checks.compare(webCommandsRel, name, "summary", row[3], entries[name]["summary"])
 	}
-	cmds := extractCommandStructNames(file, "Commands", "Name", consts)
-	if len(cmds) == 0 {
-		return nil, []Finding{{Check: checkCommands, File: gioCommandsRel, Symbol: "Commands", Want: "command entries", Got: "none"}}
-	}
-	return cmds, nil
+	return names, checks
 }
 
 func loadPackageStringConsts(dir string) (map[string]string, error) {
@@ -242,58 +333,34 @@ func recordConstValues(vs *ast.ValueSpec, out map[string]string) {
 	}
 }
 
-func extractCommandStructNames(file *ast.File, varName, fieldName string, consts map[string]string) map[string]bool {
-	out := map[string]bool{}
-	for _, decl := range file.Decls {
-		gen, ok := decl.(*ast.GenDecl)
-		if !ok || gen.Tok != token.VAR {
+func commandElements(file *ast.File, variable string) []ast.Expr {
+	for node := range ast.Preorder(file) {
+		vs, ok := node.(*ast.ValueSpec)
+		if !ok || len(vs.Names) != 1 || vs.Names[0].Name != variable || len(vs.Values) != 1 {
 			continue
 		}
-		for _, spec := range gen.Specs {
-			vs, ok := spec.(*ast.ValueSpec)
-			if !ok {
-				continue
-			}
-			collectCommandVar(vs, varName, fieldName, consts, out)
+		if lit, ok := vs.Values[0].(*ast.CompositeLit); ok {
+			return lit.Elts
 		}
 	}
-	return out
+	return nil
 }
 
-func collectCommandVar(vs *ast.ValueSpec, varName, fieldName string, consts map[string]string, out map[string]bool) {
-	for i, ident := range vs.Names {
-		if ident.Name != varName || i >= len(vs.Values) {
-			continue
-		}
-		lit, ok := vs.Values[i].(*ast.CompositeLit)
-		if !ok {
-			continue
-		}
-		for _, elt := range lit.Elts {
-			if name := extractStructFieldString(elt, fieldName, consts); name != "" {
-				out[name] = true
-			}
-		}
-	}
-}
-
-func extractStructFieldString(elt ast.Expr, fieldName string, consts map[string]string) string {
-	comp, ok := elt.(*ast.CompositeLit)
+func commandField(entry ast.Expr, field string) ast.Expr {
+	lit, ok := entry.(*ast.CompositeLit)
 	if !ok {
-		return ""
+		return nil
 	}
-	for _, item := range comp.Elts {
+	for _, item := range lit.Elts {
 		kv, ok := item.(*ast.KeyValueExpr)
 		if !ok {
 			continue
 		}
-		key, ok := kv.Key.(*ast.Ident)
-		if !ok || key.Name != fieldName {
-			continue
+		if key, ok := kv.Key.(*ast.Ident); ok && key.Name == field {
+			return kv.Value
 		}
-		return resolveStringExpr(kv.Value, consts)
 	}
-	return ""
+	return nil
 }
 
 func resolveStringExpr(expr ast.Expr, consts map[string]string) string {

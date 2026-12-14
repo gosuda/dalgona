@@ -30,19 +30,19 @@ func TestLoginCompletedNotice(t *testing.T) {
 		{
 			name:   "failure",
 			params: `{"transactionId":"tx-1","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"failed","success":false,"error":"openai did not accept the API key; it was not saved"}`,
-			detail: "Login failed: openai did not accept the API key; it was not saved; run /login again",
+			detail: "Login failed: openai did not accept the API key; it was not saved. Run /login again.",
 			failed: true,
 		},
 		{
 			name:   "failure without error text",
 			params: `{"transactionId":"tx-1","target":{"kind":"provider","id":"openai"},"provider":"openai","state":"failed","success":false}`,
-			detail: "Login failed: unknown error; run /login again",
+			detail: "Login failed: unknown error. Run /login again.",
 			failed: true,
 		},
 		{
 			name:   "failure without provider",
 			params: `{"transactionId":"tx-1","target":{"kind":"provider","id":"openai"},"state":"failed","success":false,"error":"bad token"}`,
-			detail: "Login failed: bad token; run /login again",
+			detail: "Login failed: bad token. Run /login again.",
 			failed: true,
 		},
 	} {
@@ -551,7 +551,7 @@ func TestLoginPanelSignOutFailure(t *testing.T) {
 	assertContains(t, stripANSI(m.View().Content), "openai     Signed in")
 	m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
 	m, _ = drive(t, m, resultMsg{op: "logout", text: "openai", err: errors.New("boom")})
-	if want := "Sign out failed: boom; run /login to retry"; m.notice != want || !m.noticeError {
+	if want := "Sign out failed: boom. Run /login to retry."; m.notice != want || !m.noticeError {
 		t.Fatalf("notice after a failure with the panel closed = %q, want the error %q", m.notice, want)
 	}
 }

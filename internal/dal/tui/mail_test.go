@@ -51,5 +51,5 @@ func TestModelMailFailures(t *testing.T) {
 	m, _ = drive(t, m, resultMsg{op: "mailStatus", err: missing})
 	assertShown(t, m, "mail unavailable: this server has no postbox; open the thread in dalgona")
 	m, _ = drive(t, m, resultMsg{op: "mailSet", err: fmt.Errorf("post: no mailbox for thread %q", "t1")})
-	assertShown(t, m, "mail request failed: post: no mailbox for thread \"t1\"; retry the /mail command")
+	assertShown(t, m, "Mail request failed: post: no mailbox for thread \"t1\". Retry the /mail command.")
 }

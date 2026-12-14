@@ -22,7 +22,9 @@ import {
 import AttachmentChips from "#lib/components/AttachmentChips.svelte";
 import CompletionList from "#lib/components/CompletionList.svelte";
 import FollowupQueue from "#lib/components/FollowupQueue.svelte";
-import SlashMenu from "#lib/components/SlashMenu.svelte";
+import SlashMenu, {
+	activateSlashCommand,
+} from "#lib/components/SlashMenu.svelte";
 import {
 	buildMentionCandidates,
 	clearLocalDraft,
@@ -126,6 +128,8 @@ interface Props {
 	deciding?: boolean;
 	panelOpen?: boolean;
 	onOpenPanel?: (kind: PanelKind) => void;
+	onBusyCommand?: (name: string) => void;
+	onExit?: () => void;
 	onRunRecipe?: (target: string, prompt?: string) => Promise<void> | void;
 	acceptsImages?: boolean;
 	cwd?: string;
@@ -166,6 +170,8 @@ let {
 	deciding = false,
 	panelOpen = false,
 	onOpenPanel,
+	onBusyCommand,
+	onExit,
 	onRunRecipe,
 	acceptsImages = true,
 	cwd = "",
@@ -185,6 +191,11 @@ let {
 	sandboxCapabilities = null,
 }: Props = $props();
 let text = $state("");
+let localCommand = $state("");
+const localOnly = $derived(disabled && onExit !== undefined);
+const fieldId = $derived(localOnly ? "local-command" : "prompt");
+const activeDraft = $derived(localOnly ? localCommand : text);
+const exiting = $derived(activeDraft === "/exit");
 let error = $state("");
 let matches = $state<readonly KeywordMatch[]>([]);
 let browsing: number | null = null;
@@ -230,7 +241,7 @@ const sandboxLabel = $derived.by(() => {
 		: `${label} (requested: ${selectedSandbox})`;
 });
 const pickerDisabled = $derived(!connected);
-const parsed = $derived(parseComposerText(text));
+const parsed = $derived(parseComposerText(activeDraft));
 const runCommand = $derived(
 	parsed.kind === "command" ? parseRunCommand(parsed.query) : null,
 );
@@ -324,16 +335,27 @@ function disarm(): void {
 	guardUntil = 0;
 }
 
-function openPanel(kind: PanelKind): void {
-	clearDraft();
+function chooseCommand(panel: PanelKind | null): void {
+	if (panel === null && !exiting) {
+		if (localOnly) localCommand = "/exit";
+		else {
+			text = "/exit";
+			saveLocalDraft(draftKey, text);
+		}
+		error = "";
+		return;
+	}
+	if (localOnly) localCommand = "";
+	else clearDraft();
 	error = "";
-	onOpenPanel?.(kind);
+	if (panel === null) onExit?.();
+	else onOpenPanel?.(panel);
 }
 
 function submitRunCommand(command: ParsedRunCommand | "missingTarget"): void {
 	if (running) {
 		error =
-			"Cannot run a recipe while a turn is running. Stop or wait for the current turn first.";
+			"/run is unavailable while a turn is working; wait for it to finish or interrupt it first";
 		return;
 	}
 	if (command === "missingTarget") {
@@ -377,7 +399,12 @@ function submitCommand(query: string): void {
 		error = `No command named /${query}. Start with // to send a message that begins with /.`;
 		return;
 	}
-	openPanel(command.panel);
+	activateSlashCommand(
+		command,
+		{ connected, running, activeThreadId: draftKey },
+		chooseCommand,
+		onBusyCommand,
+	);
 }
 
 $effect(() => {
@@ -503,7 +530,7 @@ function onWindowKeydown(event: KeyboardEvent): void {
 	const focused = document.activeElement;
 	if (focused && focused !== document.body && !region?.contains(focused))
 		return;
-	pressEscape();
+	if (!disabled) pressEscape();
 }
 
 $effect(() => {
@@ -551,8 +578,8 @@ $effect(() => {
 	if (
 		!match ||
 		isBlank(draft) ||
-		parsed.kind === "shell" ||
-		parsed.kind === "localShell" ||
+		disabled ||
+		parsed.kind !== "message" ||
 		checkText(draft) !== undefined
 	) {
 		matches = [];
@@ -857,6 +884,7 @@ function runLocalShell(command: string): void {
 }
 
 function submitPrimary(): void {
+	if (disabled && !exiting) return;
 	if (parsed.kind === "localShell") {
 		runLocalShell(parsed.command);
 		return;
@@ -883,6 +911,7 @@ function submitPrimary(): void {
 }
 
 function queueFollowup(): void {
+	if (disabled) return;
 	if (parsed.kind === "shell" || parsed.kind === "localShell") {
 		error = "Shell commands run with Enter";
 		return;
@@ -1001,6 +1030,7 @@ function onHistorySearchKeydown(event: KeyboardEvent): void {
 function onKeydown(event: KeyboardEvent): void {
 	if (event.defaultPrevented) return;
 	if (isImeKey(event)) return;
+	if (disabled && event.key !== "Enter") return;
 	if (
 		event.ctrlKey &&
 		!event.metaKey &&
@@ -1060,19 +1090,21 @@ function onKeydown(event: KeyboardEvent): void {
 	<form
 		onsubmit={(event) => {
 			event.preventDefault();
-			if (primaryMode === "stop") {
+			if (!disabled && primaryMode === "stop") {
 				onInterrupt();
 				return;
 			}
 			submitPrimary();
 		}}
 	>
-		<label for="prompt">
-			{parsed.kind === "localShell"
-				? "Local shell command"
-				: parsed.kind === "shell"
-					? "Shell command"
-					: "Message"}
+		<label for={fieldId}>
+			{localOnly
+				? "Local command"
+				: parsed.kind === "localShell"
+					? "Local shell command"
+					: parsed.kind === "shell"
+						? "Shell command"
+						: "Message"}
 		</label>
 		{#if historySearchOpen}
 			<div class="history-search" aria-label="Reverse prompt history search">
@@ -1109,9 +1141,14 @@ function onKeydown(event: KeyboardEvent): void {
 						<SlashMenu
 							id={paletteId}
 							field={textarea}
+							{localOnly}
+							{running}
+							{connected}
+							activeThreadId={draftKey}
 							query={commandQuery ?? ""}
 							bind:active={paletteActive}
-							onOpen={openPanel}
+							onOpen={chooseCommand}
+							{onBusyCommand}
 							onClose={() => (paletteClosed = true)}
 						/>
 					{/if}
@@ -1140,12 +1177,15 @@ function onKeydown(event: KeyboardEvent): void {
 			>
 				<textarea
 					bind:this={textarea}
-					id="prompt"
-					name="prompt"
+					id={fieldId}
+					name={fieldId}
 					rows={deciding ? 1 : 3}
-					bind:value={text}
-					disabled={disabled}
-					placeholder="Fix the failing test and verify the change"
+					bind:value={() => activeDraft, (value: string) => {
+						if (localOnly) localCommand = value;
+						else text = value;
+					}}
+					disabled={disabled && !localOnly}
+					placeholder={localOnly ? "Type /exit to disconnect" : "Fix the failing test and verify the change"}
 					aria-invalid={error ? "true" : "false"}
 					aria-describedby="composer-help composer-error"
 					role={completionId === undefined ? undefined : "combobox"}
@@ -1153,14 +1193,14 @@ function onKeydown(event: KeyboardEvent): void {
 					aria-controls={completionId}
 					aria-activedescendant={completionId === undefined ? undefined : `${completionId}-${activeCompletion}`}
 					onkeydown={onKeydown}
-					onpaste={onPaste}
+					onpaste={localOnly ? undefined : onPaste}
 					{@attach clusterDeletion}
 					oninput={(event) => {
 						syncCaret(event.currentTarget);
 						browsing = null;
 						paletteClosed = false;
 						dismissedFileRoot = null;
-						saveLocalDraft(draftKey, event.currentTarget.value);
+						if (!localOnly) saveLocalDraft(draftKey, event.currentTarget.value);
 					}}
 					onkeyup={(event) => syncCaret(event.currentTarget)}
 					onclick={(event) => syncCaret(event.currentTarget)}
@@ -1321,15 +1361,19 @@ function onKeydown(event: KeyboardEvent): void {
 									? "quiet"
 									: "point"}
 							type="submit"
-							disabled={disabled}
-						>{primaryLabel}</button>
+							disabled={disabled && !exiting}
+						>{exiting ? "Exit" : primaryLabel}</button>
 					</div>
 				</div>
 			</div>
 		</div>
 		<div class="composer-meta">
 			<p id="composer-help">
-				{#if interruptArmed}
+				{#if exiting}
+					Press Enter to disconnect this client.
+				{:else if localOnly}
+					Type /exit to disconnect this client.
+				{:else if interruptArmed}
 					Esc again to interrupt
 				{:else if parsed.kind === "localShell"}
 					Enter runs locally in {cwd}. Output stays out of agent context.
