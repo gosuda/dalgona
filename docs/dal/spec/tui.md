@@ -1007,6 +1007,8 @@ A successful `todo` call MUST NOT print a tool row.
 At `medium` and `high`, a nested tool call MUST print its own row under its `<run>/<n>` item ID.
 At `medium`, an `eval` item MUST print one line with its code line count and its state word.
 At `high`, an `eval` item MUST print its first code line as its subject and its output as body lines.
+A failed `eval` row MUST show printed lines followed by the error message without the JSON envelope.
+The message MUST preserve line breaks and include the stage unless it is `run` or absent.
 A file change MUST print one row for each file, with its added and removed counts.
 A declined file change MUST show each known proposed path as the row subject.
 The row MUST include the decision reason when supplied, even without a diff.

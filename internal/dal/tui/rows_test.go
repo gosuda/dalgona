@@ -322,6 +322,43 @@ func TestNestedTodoWritesNoToolRow(t *testing.T) {
 	}
 }
 
+func TestFailedEvalTranscript(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, output, body string
+	}{
+		{
+			"parse",
+			`{"invocation_id":"call_01a27386222173d8b78b0f261103eab8","status":"failed","error":{"code":"syntax","message":"eval:1:18: undefined: query\neval:1:41: undefined: allowed_domains\neval:1:58: undefined: undefined","stage":"parse"},"prints":{"lines":[],"truncated":false}}`,
+			"parse: eval:1:18: undefined: query\neval:1:41: undefined: allowed_domains\neval:1:58: undefined: undefined",
+		},
+		{
+			"nested",
+			`{"invocation_id":"call_01a273863bad73d0a134ae3041f8e524","status":"failed","error":{"code":"error","message":"web_fetch: HTTP 403 Forbidden","stage":"run"},"prints":{"lines":[],"truncated":false}}`,
+			"web_fetch: HTTP 403 Forbidden",
+		},
+		{
+			"prints",
+			`{"invocation_id":"call_3","status":"failed","error":{"code":"error","message":"lookup failed","stage":"run"},"prints":{"lines":["first","second"],"truncated":false}}`,
+			"first\nsecond\nlookup failed",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			raw, err := rpc.Marshal(rpc.Item{Type: rpc.KindDynamic, ID: "e1", Tool: "eval", Status: rpc.StatusFailed, Arguments: []byte(`{"code":"lookup()"}`), Output: tc.output})
+			if err != nil {
+				t.Fatal(err)
+			}
+			m := notifyItem(t, holdPrints(rowModel(t, 100)), "item/completed", string(raw))
+			got := strings.TrimSpace(stripANSI(strings.Join(pendingText(m.out.pending), "\n")))
+			want := "Failed   Eval 1 line of code\n           " + strings.ReplaceAll(tc.body, "\n", "\n           ")
+			if got != want {
+				t.Fatalf("row = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestFailedEvalKeepsLastTenOutputLines(t *testing.T) {
 	t.Parallel()
 	m := newModel(nil, Options{}, nil)
