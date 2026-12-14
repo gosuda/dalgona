@@ -5,7 +5,7 @@ import (
 	json "encoding/json/v2"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestResponsesEffortChangesPreserveRequestLevelAndInputPrefix(t *testing.T) {

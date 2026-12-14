@@ -11,12 +11,12 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/textdiff"
 	"github.com/gosuda/dalgona/internal/dal/tool/patch"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const (

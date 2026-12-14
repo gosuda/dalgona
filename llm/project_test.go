@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestClampEffortRespectsCeilingAndOrder(t *testing.T) {

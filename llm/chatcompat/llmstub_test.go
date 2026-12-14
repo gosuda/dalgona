@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 	"github.com/gosuda/dalgona/llmstub"
 )
 

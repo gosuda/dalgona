@@ -15,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/app"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -28,6 +27,7 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/tool"
 	"github.com/gosuda/dalgona/internal/dalgona/battery"
 	"github.com/gosuda/dalgona/internal/dalgona/orchestrate"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestTopologyTrackerSubscribeFanOutUnsubscribeAndLockFree(t *testing.T) {

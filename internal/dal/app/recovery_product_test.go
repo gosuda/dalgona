@@ -6,11 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/model/fallback"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestRecoveryNeverTargetsOtherProductHome(t *testing.T) {

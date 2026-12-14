@@ -3,7 +3,7 @@ package model_test
 import (
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestResolveRoleNeverDoubleQualifiesFirstDynamicOffer(t *testing.T) {

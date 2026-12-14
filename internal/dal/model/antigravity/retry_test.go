@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/model/antigravity"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const arrayStream = "data: [{\"response\":{\"candidates\":[{\"content\":{\"role\":\"model\",\"parts\":[{\"text\":\"he\"}]}}]},\"traceId\":\"t1\"}," +

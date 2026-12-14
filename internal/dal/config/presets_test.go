@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestResolvePresetRolePrefersLayerThenExplicitModel(t *testing.T) {

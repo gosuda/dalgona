@@ -9,10 +9,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/config"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type threadOverrideState struct {

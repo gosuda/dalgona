@@ -6,9 +6,9 @@ import (
 	"encoding/json/jsontext"
 	"fmt"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/decide"
 	"github.com/gosuda/dalgona/internal/dal/script"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func (fx effects) Judge(ctx context.Context, _ script.Slot, req script.JudgeRequest) (jsontext.Value, error) {

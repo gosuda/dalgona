@@ -7,9 +7,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/model/fallback"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestCacheSafeFallbackCannotChangeHeldPrimaryEffort(t *testing.T) {

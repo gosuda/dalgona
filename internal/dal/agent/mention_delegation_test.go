@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestMentionExcludesEffortsChildCannotSave(t *testing.T) {

@@ -16,8 +16,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/model/copilot"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const (

@@ -4,7 +4,7 @@
 
 The program MUST NOT ship a default thread model. The user MUST select the thread model. A role preset MUST NOT grant access to a model that the provider does not offer.
 
-`Presets` in `dal/model/presets.go` MUST be the single source for thread roles, built-in presets, decision smol fallbacks and `model/list`.
+`Presets` in `llm/presets.go` MUST be the single source for thread roles, built-in presets, decision smol fallbacks and `model/list`.
 The selection record dated 2026-12-14 uses the following sources.
 Official sources take precedence for invalid, retiring or overpriced selections. Other upgrades require two independent references from the same month for that provider and tier.
 This review counts December 2026 files only. Each model lists its source and date.
@@ -50,7 +50,7 @@ Kimi, Moonshot and OpenCode Go share their default and slow models. Kimi retires
 Provider catalogs supply capabilities. `presetCapabilities` supplies fallback data for OpenAI, ChatGPT, Anthropic and Google.
 Under the same oh-my-pi root, `classes/openai.kdl:52-53,74-75` (2026-12-12) gives GPT efforts and configuration updates.
 `providers/openai-codex.kdl:202` (2026-12-12) gives Astra efforts. The catalog resolves conflicting context limits.
-`providers/anthropic.kdl:80` (2026-12-11) gives Fable 5.2 a million tokens. `dal/model/anthropic/effort.go:18-19` permits per-message effort.
+`providers/anthropic.kdl:80` (2026-12-11) gives Fable 5.2 a million tokens. `llm/anthropic/effort.go:18-19` permits per-message effort.
 
 An explicit `[roles]` value MUST override the preset. An unavailable role preset MUST fall back to the thread model and log `roles.<name> preset <id> is not offered; using <model>`. The `advisor` role MUST resolve through its explicit role, the explicit `slow` role, the provider slow preset, and then the thread model. Advisor effort MUST be `medium`, clamped according to [providers.md](../spec/providers.md#capabilities-and-roles).
 
@@ -75,6 +75,6 @@ The record cross-checks native names against [OpenRouter's catalog](https://open
 
 ## Enforcement
 
-`TestPresetsMatchDatedSelectionRecord` in `dal/model/preset_record_test.go` checks every provider and role against its dated citation.
+`TestPresetsMatchDatedSelectionRecord` in `llm/preset_record_test.go` checks every provider and role against its dated citation.
 
-`TestResolveRole` in `dal/model/model_test.go` checks fallback. `TestChildThreadFallsBackToNearestLowerDeclaredEffort` and `TestTopLevelTurnRefusesUndeclaredMediumEffort` in `internal/dal/agent/request_effort_test.go` check effort handling. `TestCapabilitiesCoverEveryPresetModel` in `dal/model/model_test.go` checks the four providers with fallback capabilities. `TestPresetReadersAgreeWithProviderTable` in `internal/dal/rpcserver/model_list_test.go` checks all four readers against each provider row. `TestRoleResolutionUsesPresetsAndFallsBack` in `internal/dal/agent/misc_test.go` checks host role resolution. `TestRolesConfig_Configured` in `internal/dal/config/advisor_test.go` checks advisor role inheritance. `just test` runs these tests. None of these tests proves that a live account offers a preset.
+`TestResolveRole` in `llm/model_test.go` checks fallback. `TestChildThreadFallsBackToNearestLowerDeclaredEffort` and `TestTopLevelTurnRefusesUndeclaredMediumEffort` in `internal/dal/agent/request_effort_test.go` check effort handling. `TestCapabilitiesCoverEveryPresetModel` in `llm/model_test.go` checks the four providers with fallback capabilities. `TestPresetReadersAgreeWithProviderTable` in `internal/dal/rpcserver/model_list_test.go` checks all four readers against each provider row. `TestRoleResolutionUsesPresetsAndFallsBack` in `internal/dal/agent/misc_test.go` checks host role resolution. `TestRolesConfig_Configured` in `internal/dal/config/advisor_test.go` checks advisor role inheritance. `just test` runs these tests. None of these tests proves that a live account offers a preset.

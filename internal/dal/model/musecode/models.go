@@ -1,6 +1,6 @@
 package musecode
 
-import "github.com/gosuda/dalgona/dal/model"
+import model "github.com/gosuda/dalgona/llm"
 
 var (
 	museFullEfforts        = []string{"minimal", "low", "medium", "high", "xhigh", "max"}

@@ -18,7 +18,7 @@ import (
 
 	json "encoding/json/v2"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type requestTool struct {

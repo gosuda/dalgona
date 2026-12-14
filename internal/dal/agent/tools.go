@@ -19,7 +19,6 @@ import (
 
 	json "encoding/json/v2"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/agent/prompt"
 	"github.com/gosuda/dalgona/internal/dal/config"
@@ -28,6 +27,7 @@ import (
 	asktool "github.com/gosuda/dalgona/internal/dal/tool/ask"
 	"github.com/gosuda/dalgona/internal/dal/tool/snapshot"
 	"github.com/gosuda/dalgona/internal/dal/tool/webfetch"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const (

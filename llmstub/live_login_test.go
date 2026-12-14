@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model/openai"
+	"github.com/gosuda/dalgona/llm/openai"
 )
 
 const liveLoginKey = "sk-live-test"

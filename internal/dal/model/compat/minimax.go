@@ -6,9 +6,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/anthropic"
-	"github.com/gosuda/dalgona/dal/model/chatcompat"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/anthropic"
+	"github.com/gosuda/dalgona/llm/chatcompat"
 )
 
 const (

@@ -21,11 +21,11 @@ import (
 
 	json "encoding/json/v2"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/chatcompat"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/auth"
 	"github.com/gosuda/dalgona/internal/dal/tool"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/chatcompat"
 )
 
 func TestImageMIME(t *testing.T) {

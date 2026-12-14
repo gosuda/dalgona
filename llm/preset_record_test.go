@@ -8,7 +8,7 @@ import (
 )
 
 func TestPresetsMatchDatedSelectionRecord(t *testing.T) {
-	record, err := os.ReadFile("../../docs/dal/decisions/model-presets.md")
+	record, err := os.ReadFile("../docs/dal/decisions/model-presets.md")
 	if err != nil {
 		t.Fatal(err)
 	}

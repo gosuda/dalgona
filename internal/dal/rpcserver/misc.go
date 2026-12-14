@@ -9,11 +9,11 @@ import (
 
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/runner"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func platform() (family, name string) {

@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/auth/pool"
 	"github.com/gosuda/dalgona/internal/dal/config"
 	"github.com/gosuda/dalgona/internal/dal/model/antigravity"
 	"github.com/gosuda/dalgona/internal/dal/model/copilot"
 	"github.com/gosuda/dalgona/internal/dal/model/zai"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestProviderFailureIdentity(t *testing.T) {

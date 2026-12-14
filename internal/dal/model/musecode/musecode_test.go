@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/openai"
 	"github.com/gosuda/dalgona/internal/dal/model/musecode"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/openai"
 )
 
 type streamResult struct {

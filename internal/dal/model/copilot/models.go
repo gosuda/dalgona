@@ -12,7 +12,7 @@ import (
 
 	json "encoding/json/v2"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 const maxCatalogBytes = 4 << 20

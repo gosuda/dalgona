@@ -16,9 +16,9 @@ import (
 
 	"google.golang.org/protobuf/encoding/protowire"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/model/devin"
 	"github.com/gosuda/dalgona/internal/dal/model/devin/wire"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type keyProbeRecorder struct {

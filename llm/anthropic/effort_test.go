@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func TestClaudeEffortChangePinsTopLevelAndAddsBetaOnlyWithSystemItem(t *testing.T) {

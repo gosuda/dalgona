@@ -7,7 +7,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/gosuda/dalgona/dal/model"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func (h *Host) ExportContext(ctx context.Context, id string) ([]byte, uint64, error) {

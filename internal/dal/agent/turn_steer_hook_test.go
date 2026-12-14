@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 type steerFlagOnTurnEnd struct {

@@ -342,7 +342,7 @@ func TestModuleFilesKeepRelativePath(t *testing.T) {
 func TestOutsideFilesMapToExternalBase(t *testing.T) {
 	for file, want := range map[string]string{
 		"/home/dal/src/github.com/acme/tool/x.go":        "[external]/x.go",
-		"/home/alice/dal/checkout/dal/model/retry.go":    "[external]/retry.go",
+		"/home/alice/dal/checkout/llm/retry.go":          "[external]/retry.go",
 		"/home/alice/llmstub/checkout/llmstub/server.go": "[external]/server.go",
 		"/srv/cmd/tool/main.go":                          "[external]/main.go",
 		"/srv/site/assets/app.go":                        "[external]/app.go",

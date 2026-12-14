@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/gosuda/dalgona/dal/model"
-	"github.com/gosuda/dalgona/dal/model/chatcompat"
+	model "github.com/gosuda/dalgona/llm"
+	"github.com/gosuda/dalgona/llm/chatcompat"
 )
 
 const (

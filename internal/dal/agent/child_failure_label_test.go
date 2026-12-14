@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func childTaskError(t *testing.T, reply response) (*Thread, string) {

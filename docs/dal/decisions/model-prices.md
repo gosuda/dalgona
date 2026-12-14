@@ -8,7 +8,7 @@ A price MUST be a whole number of micro-USD per million tokens. The loader reads
 
 A configured price MUST win over a built-in price. A model with no price adds no cost. The thread cost is partial when a priced message and a message on an unpriced model both exist.
 
-`presetPrices` in `dal/model/price.go` MUST hold the built-in rows. A row MUST name a model of `presetCapabilities`. A preset with no verified price MUST have no row.
+`presetPrices` in `llm/price.go` MUST hold the built-in rows. A row MUST name a model of `presetCapabilities`. A preset with no verified price MUST have no row.
 
 ## Scope
 
@@ -47,7 +47,7 @@ Two Google rows had dated rate changes on the 2026-11-15 pricing page. `google/g
 
 ## Enforcement
 
-`TestCostMicros`, `TestCostMicrosRoundsHalfUpOnce`, and `TestCostMicrosSaturatesInsteadOfWrapping` in `dal/model/price_test.go` check the arithmetic. `TestPresetPricesNameKnownPresetModels` and `TestPresetPriceFollowsTheDatedArgonChange` in the same file check preset membership and the 2026-12-01 Argon rate.
+`TestCostMicros`, `TestCostMicrosRoundsHalfUpOnce`, and `TestCostMicrosSaturatesInsteadOfWrapping` in `llm/price_test.go` check the arithmetic. `TestPresetPricesNameKnownPresetModels` and `TestPresetPriceFollowsTheDatedArgonChange` in the same file check preset membership and the 2026-12-01 Argon rate.
 
 `TestConfigPriceErrors` and `TestConfigPriceAcceptsBoundariesAndLoadsMicros` in `internal/dal/config/price_test.go` check the keys and the rounding. `TestUsageCostPartial` and `TestTokenUsageCarriesCostOnEveryWirePath` in `internal/dal/rpcserver/cost_test.go` check the wire. `just test` runs these tests.
 

@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/gosuda/dalgona/dal/model"
 	"github.com/gosuda/dalgona/internal/dal/agent/event"
 	"github.com/gosuda/dalgona/internal/dal/decide"
+	model "github.com/gosuda/dalgona/llm"
 )
 
 func (w *worker) resolveTurnEffort(ctx context.Context, path, records []event.Seqd, caps model.Model) error {
