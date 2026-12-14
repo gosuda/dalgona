@@ -426,14 +426,14 @@ func confineStarPath(workspace, target string) (string, string, error) {
 	if err != nil {
 		return "", "", fmt.Errorf("resolve workspace symlinks: %w", err)
 	}
-	relPath, err := starRelativePath(absRoot, realRoot, target)
+	relPath, err := starRelativePath(realRoot, target)
 	if err != nil {
 		return "", "", err
 	}
 	return realRoot, relPath, nil
 }
 
-func starRelativePath(absRoot, realRoot, target string) (string, error) {
+func starRelativePath(realRoot, target string) (string, error) {
 	if !filepath.IsAbs(target) {
 		clean, err := fsutil.CleanRelative(target)
 		if err != nil || clean == "." {
@@ -442,16 +442,12 @@ func starRelativePath(absRoot, realRoot, target string) (string, error) {
 		return clean, nil
 	}
 	cleanTarget := filepath.Clean(target)
-	if rel, ok := relativeUnderRoot(realRoot, cleanTarget); ok {
-		return rel, nil
+	realDir, err := filepath.EvalSymlinks(filepath.Dir(cleanTarget))
+	if err != nil {
+		return "", fmt.Errorf("recipe path %q escapes workspace", target)
 	}
-	if rel, ok := relativeUnderRoot(absRoot, cleanTarget); ok {
+	if rel, ok := relativeUnderRoot(realRoot, filepath.Join(realDir, filepath.Base(cleanTarget))); ok {
 		return rel, nil
-	}
-	if parent, err := filepath.EvalSymlinks(filepath.Dir(cleanTarget)); err == nil {
-		if rel, ok := relativeUnderRoot(realRoot, filepath.Join(parent, filepath.Base(cleanTarget))); ok {
-			return rel, nil
-		}
 	}
 	return "", fmt.Errorf("recipe path %q escapes workspace", target)
 }

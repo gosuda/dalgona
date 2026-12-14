@@ -580,6 +580,7 @@ func TestRecipeReadConfinedFileSymlinkRootAndNonRegular(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertAllowedConfinedStar(t, linkWS, filepath.Join(aliasParent, filepath.Base(realWS), "flow.star"), recipeBody)
+	assertAllowedConfinedStar(t, realWS, filepath.Join(aliasParent, filepath.Base(realWS), "flow.star"), recipeBody)
 
 	for _, bad := range []string{"link.star", filepath.Join(linkWS, "link.star"), "dir.star", outsideStar} {
 		if _, _, err := readConfinedRecipeFile(linkWS, bad); err == nil {
