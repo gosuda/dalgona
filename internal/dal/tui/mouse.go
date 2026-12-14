@@ -97,6 +97,11 @@ func (h *dockHits) actions(s *screenState, lines []string, count int) {
 		line := ansi.Strip(lines[y])
 		line = strings.TrimPrefix(line, panelBottomRail)
 		x := s.cells(ansi.Strip(lines[y])) - s.cells(line)
+		if strings.TrimLeft(line, " ") == "n decline "+approvalReviewKey {
+			line = strings.TrimSuffix(line, " "+approvalReviewKey)
+			left := x + s.cells(line) + 1
+			h.spans = append(h.spans, hitSpan{y, left, left + len(approvalReviewKey), mouseIntent{kind: "decision", key: 'o'}})
+		}
 		for action := range strings.SplitSeq(line, " · ") {
 			label := strings.TrimLeft(action, " ")
 			name, _, _ := strings.Cut(label, " ")

@@ -144,6 +144,33 @@ func TestMouseApproval(t *testing.T) {
 	}
 }
 
+func TestMouseCompactApprovalCells(t *testing.T) {
+	t.Parallel()
+	const footer = "n decline Ctrl+O"
+	for cell := range len(footer) {
+		m := armModel(shortApprovalModel(t, 22, 4, longCommandApproval))
+		m.mouseEnabled = true
+		answer := m.approvals[0].answer
+		click := clickText(t, m, footer)
+		click.X += cell
+		m, _ = drive(t, m, click)
+		review := cell >= len("n decline ")
+		if (m.review != nil) != review || len(answer) != 0 {
+			t.Errorf("first click at cell %d: review=%t answers=%d", cell, m.review != nil, len(answer))
+		}
+		drive(t, m, click)
+		if cell < len("n decline") {
+			if len(answer) != 1 || answerJSON(t, answer) != `{"decision":"decline"}` {
+				t.Errorf("cell %d did not confirm decline", cell)
+			}
+			continue
+		}
+		if len(answer) != 0 {
+			t.Errorf("cell %d answered the approval", cell)
+		}
+	}
+}
+
 func TestMouseQuestionOptions(t *testing.T) {
 	t.Parallel()
 	m, answer := openQuestion(t, questionParamsJSON)
