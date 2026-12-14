@@ -3,6 +3,7 @@ import Panel from "#lib/components/panels/Panel.svelte";
 import { handoffFocus } from "#lib/focus.ts";
 import { threadTitle } from "#lib/labels.ts";
 import { oneLine } from "#lib/oneLine.ts";
+import { rankItems } from "#lib/rank-items.ts";
 import { appendThreadPage } from "#lib/reducer.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
@@ -43,15 +44,12 @@ const canLoadPage = $derived(
 	!loading && (error !== "" || session.connection === "connected"),
 );
 const searchable = $derived(searchEligibleChecked(filter));
-const needle = $derived(filter.trim().toLowerCase());
 const shown = $derived(
-	threads.filter(
-		(thread) =>
-			needle === "" ||
-			threadTitle(thread).toLowerCase().includes(needle) ||
-			thread.id.toLowerCase().includes(needle) ||
-			thread.preview.toLowerCase().includes(needle),
-	),
+	rankItems(filter.trim(), threads, (thread) => [
+		threadTitle(thread),
+		thread.preview,
+		thread.id,
+	]).map((ranked) => ranked.item),
 );
 
 $effect(() => {

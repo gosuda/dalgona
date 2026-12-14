@@ -1,6 +1,7 @@
 <script lang="ts">
 import Panel from "#lib/components/panels/Panel.svelte";
 import { oneLine } from "#lib/oneLine.ts";
+import { rankItems } from "#lib/rank-items.ts";
 import type { Session } from "#lib/session.svelte.ts";
 import { clusterDeletion } from "#lib/text/editing.ts";
 import { faultNotices, textFault } from "#lib/text/fields.ts";
@@ -41,18 +42,14 @@ let pastedCode = $state("");
 let formError = $state<string | null>(null);
 
 const product = $derived(session.userAgent?.split("/")[0] || "dalgona");
-const normalizedFilter = $derived(filterQuery.trim().toLowerCase());
 const filteredProviders = $derived.by(() => {
-	const query = normalizedFilter;
-	if (query === "") return session.loginProviders;
-	return session.loginProviders.filter((provider) => {
-		if (provider.displayName.toLowerCase().includes(query)) return true;
-		if (provider.id.toLowerCase().includes(query)) return true;
-		return (
-			provider.aliases?.some((alias) => alias.toLowerCase().includes(query)) ??
-			false
-		);
-	});
+	const query = filterQuery.trim();
+	const ordered = session.loginProviders.toSorted(compareProviders);
+	return rankItems(query, ordered, (provider) => [
+		provider.displayName,
+		provider.id,
+		...(provider.aliases ?? []),
+	]).map((ranked) => ranked.item);
 });
 
 function resolveGroup(provider: LoginProvider): AuthGroup {
@@ -73,9 +70,9 @@ const groupedSections = $derived.by(() => {
 	return groupOrder
 		.map((group) => ({
 			...group,
-			items: filteredProviders
-				.filter((provider) => resolveGroup(provider) === group.id)
-				.toSorted(compareProviders),
+			items: filteredProviders.filter(
+				(provider) => resolveGroup(provider) === group.id,
+			),
 		}))
 		.filter((section) => section.items.length > 0);
 });

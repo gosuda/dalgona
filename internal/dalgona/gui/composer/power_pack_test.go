@@ -159,6 +159,23 @@ func TestWebPPasteConvertsToPNGAttachmentChip(t *testing.T) {
 	}
 }
 
+func TestHistorySearchRanksPrefixBeforeNewerSubsequence(t *testing.T) {
+	h := idleHarness(t, Host{})
+	h.view.prompts[testThreadKey] = []string{"abc job", "a_b_c"}
+	h.press("R", key.ModCtrl)
+	h.router.Queue(key.EditEvent{Text: "abc"})
+	h.frame()
+	h.frame()
+	if !h.shows("abc job") {
+		t.Fatal("newer subsequence displaced the prefix")
+	}
+	h.press("R", key.ModCtrl)
+	h.press(key.NameReturn, 0)
+	if h.text() != "a_b_c" {
+		t.Fatalf("Ctrl+R lost the subsequence: %q", h.text())
+	}
+}
+
 func TestMentionCompletionSupportsFoldersLineRangesAndSymbols(t *testing.T) {
 	hRange := idleHarness(t, Host{})
 	hRange.typeText("check @src/ma:L10-L24")

@@ -120,6 +120,8 @@ bin/dal export --format markdown <thread-id>
 
 Press Esc twice to interrupt an active turn. Use `/resume` to open an earlier thread and `/new` to start a new thread. Read [docs/dal/spec/tui.md](docs/dal/spec/tui.md) for all terminal keybindings.
 
+Type `/` or `@` and part of a name to see ranked matches. Check the highlighted row before pressing Tab. Type `/clear` and `/exit` in full to run them.
+
 At the default verbosity, the terminal shows a short preview of tool output and a line count for reasoning. Press Ctrl+O for full output and diffs. Press Esc, q, or Ctrl+O to return.
 
 Run either terminal client in a herdr pane to report its status and resume command automatically. Headless runs do not report. Only `dalgona` can open subagent panes. See [herdr integration](docs/dal/spec/herdr.md).

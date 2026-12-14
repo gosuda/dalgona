@@ -9,6 +9,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	ranker "github.com/gosuda/dalgona/internal/dal/completion"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
@@ -211,27 +212,26 @@ func loginSectionTitle(group string) string {
 	}
 }
 
-func loginMatches(provider rpc.AuthDescriptor, query string) int {
-	if query == "" {
-		return 1
-	}
-	best := max(fuzzyScore(query, provider.Target.ID), fuzzyScore(query, provider.DisplayName))
-	for _, alias := range provider.Aliases {
-		best = max(best, fuzzyScore(query, alias))
-	}
-	return best
-}
-
 func (p *loginPanel) filteredProviders() []rpc.AuthDescriptor {
 	if p.filter == "" {
 		return p.providers
 	}
-	out := make([]rpc.AuthDescriptor, 0, len(p.providers))
-	for _, item := range p.providers {
-		if loginMatches(item, p.filter) > 0 {
-			out = append(out, item)
+	candidates := make([]ranker.Candidate, len(p.providers))
+	groups := make(map[string]int, 3)
+	for i, provider := range p.providers {
+		candidates[i] = ranker.Candidate{ID: provider.Target.ID, Fields: slices.Concat([]string{provider.Target.ID, provider.DisplayName}, provider.Aliases)}
+		if _, seen := groups[loginGroup(provider)]; !seen {
+			groups[loginGroup(provider)] = i
 		}
 	}
+	matches := ranker.Rank(p.filter, candidates, 0)
+	out := make([]rpc.AuthDescriptor, len(matches))
+	for i, match := range matches {
+		out[i] = p.providers[match.Index]
+	}
+	slices.SortStableFunc(out, func(a, b rpc.AuthDescriptor) int {
+		return cmp.Compare(groups[loginGroup(a)], groups[loginGroup(b)])
+	})
 	return out
 }
 

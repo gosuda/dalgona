@@ -10,6 +10,53 @@ import (
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 )
 
+func TestSettingsDoesNotHideRowsBehindEmptyDetails(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{60, 120} {
+		m := newTestModel(nil, Options{})
+		m.conn.product = "dal"
+		m.screen.width, m.screen.height = width, 30
+		m.openSettings()
+		view := stripANSI(strings.Join(m.panelLines(), "\n"))
+		if strings.Contains(view, "more lines") || !strings.Contains(view, "Notifications") {
+			t.Errorf("%d columns hide settings despite room for 14 rows:\n%s", width, view)
+		}
+	}
+}
+
+func TestHelpPageDoesNotSkipLineUnderScrollCue(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{60, 120} {
+		m := helpModel(t)
+		m.screen.width, m.screen.height = width, 14
+		view := m.helpView()
+		m.helpKey("pgdown")
+		first := stripANSI(m.panelLines()[1])
+		if !strings.Contains(first, strings.TrimSpace(stripANSI(view.body[7]))) || m.help.scroll != 7 {
+			t.Errorf("%d columns: page starts at offset %d after seven visible lines: %q", width, m.help.scroll, first)
+		}
+	}
+}
+
+func TestSettingsLongestLabelDoesNotShiftValue(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{60, 120} {
+		m := newTestModel(nil, Options{})
+		m.screen.width, m.screen.height = width, 30
+		m.openSettings()
+		m.settings.preview["approval"] = "ask"
+		m.settings.preview["sandbox.on_unavailable"] = "adaptive"
+		lines := m.panelLines()
+		for i, value := range map[int]string{1: "ask", 5: "adaptive"} {
+			line := stripANSI(lines[i])
+			prefix, _, found := strings.Cut(line, value)
+			if !found || m.screen.cells(prefix) != 4+len("Sandbox unavailable  ") {
+				t.Errorf("%d columns: misaligned value in %q", width, line)
+			}
+		}
+	}
+}
+
 func TestPanelErrorsExplainRecoveryWithoutWireCodes(t *testing.T) {
 	t.Parallel()
 	for op, want := range map[string]string{

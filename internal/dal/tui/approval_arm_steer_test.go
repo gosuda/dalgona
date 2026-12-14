@@ -338,7 +338,7 @@ func TestApprovalArmingCueTransitionsAt500ms(t *testing.T) {
 		openHeight := len(m.dockLines())
 		now = now.Add(decisionArmWindow - time.Millisecond)
 		unarmed := m.View().Content
-		assertContains(t, stripANSI(unarmed), "[y] accept · arming…")
+		assertContains(t, stripANSI(unarmed), "y accept · arming…")
 		assertNoBackgroundSGR(t, "unarmed approval", unarmed)
 
 		now = now.Add(time.Millisecond)
@@ -349,19 +349,19 @@ func TestApprovalArmingCueTransitionsAt500ms(t *testing.T) {
 		if len(m.dockLines()) != openHeight {
 			t.Fatalf("%dx%d: arming transition changed dock height from %d to %d", size[0], size[1], openHeight, len(m.dockLines()))
 		}
-		assertPoint(t, armed, "[y] accept", nightFill, nightInk)
+		assertPoint(t, armed, "y accept", nightFill, nightInk)
 
 		m, _ = drive(t, m, press('y', 0, "y"))
 		<-first
 		promoted := m.View().Content
-		assertContains(t, stripANSI(promoted), "[y] accept · arming…")
+		assertContains(t, stripANSI(promoted), "y accept · arming…")
 		assertNoBackgroundSGR(t, "promoted approval", promoted)
 		now = now.Add(decisionArmWindow)
-		assertPoint(t, m.View().Content, "[y] accept", nightFill, nightInk)
+		assertPoint(t, m.View().Content, "y accept", nightFill, nightInk)
 
 		m, _ = drive(t, m, press(tea.KeyTab, 0, ""))
 		m, _ = drive(t, m, press(tea.KeyEscape, 0, ""))
-		assertContains(t, stripANSI(m.View().Content), "[y] accept · arming…")
+		assertContains(t, stripANSI(m.View().Content), "y accept · arming…")
 		assertNoBackgroundSGR(t, "rearmed approval after steer esc", m.View().Content)
 	}
 }
@@ -398,7 +398,7 @@ func TestApprovalArmingSchedulesRepaintCommand(t *testing.T) {
 			if guarded != nil {
 				t.Fatal("guarded key scheduled another timer")
 			}
-			assertContains(t, stripANSI(m.View().Content), "[y] accept · arming…")
+			assertContains(t, stripANSI(m.View().Content), "y accept · arming…")
 			assertArmTickCmd(t, cmd, "other-thread approval")
 			m, _ = updateWithCommand(t, m, approvalArmedMsg{})
 			if strings.Contains(stripANSI(m.View().Content), "arming…") {

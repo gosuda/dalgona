@@ -1,11 +1,15 @@
 package syntax
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
+
+	"github.com/gosuda/dalgona/internal/dal/completion"
 )
 
 const defaultSymbolSearchLimit = 50
@@ -31,8 +35,8 @@ type symbolFileResult struct {
 	report  Report
 }
 
-type rankedSymbolMatch struct {
-	rank  int
+type symbolCandidate struct {
+	plain string
 	match SymbolMatch
 }
 
@@ -48,14 +52,15 @@ func SearchSymbols(ctx context.Context, q SymbolQuery) ([]SymbolMatch, error) {
 	if q.Limit > 0 {
 		limit = q.Limit
 	}
-	needle := strings.TrimSpace(q.Query)
-	lowerNeedle := strings.ToLower(needle)
-	prefilter := symbolPrefilterNeedle(lowerNeedle)
+	query := strings.TrimSpace(q.Query)
+	needle := []byte(strings.ToLower(query))
 	jobs, _, err := collectWorkspaceJobs(ctx, workspaceScan{
 		root:   absRoot,
 		budget: normalizeBudget(q.MaxFiles, q.MaxBytes),
 		accept: func(lang Language) bool { return lang.HasDefinitions() },
-		match:  func(data []byte) bool { return containsFold(data, prefilter) },
+		prefer: func(rel string, data []byte) bool {
+			return len(needle) == 0 || strings.Contains(strings.ToLower(rel), string(needle)) || containsSymbol(data, needle)
+		},
 	})
 	if err != nil {
 		return nil, err
@@ -67,30 +72,49 @@ func SearchSymbols(ctx context.Context, q SymbolQuery) ([]SymbolMatch, error) {
 	if err != nil {
 		return nil, err
 	}
-	ranked := rankSymbolMatches(jobs, parsed, needle, lowerNeedle)
-	return takeSymbolMatches(ranked, limit, lowerNeedle == ""), nil
+	return rankSymbolMatches(jobs, parsed, query, limit), nil
 }
 
-func symbolPrefilterNeedle(lowerQuery string) string {
-	if idx := strings.LastIndexByte(lowerQuery, '.'); idx >= 0 && idx+1 < len(lowerQuery) {
-		return lowerQuery[idx+1:]
+func containsSymbol(data, needle []byte) bool {
+	if len(needle) == 0 {
+		return true
 	}
-	return lowerQuery
+	for i, c := range data {
+		if c >= utf8.RuneSelf {
+			return bytes.Contains(bytes.ToLower(data), needle)
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c == needle[0] && len(data)-i >= len(needle) && matchesSymbolASCII(data[i:], needle) {
+			return true
+		}
+	}
+	return false
 }
 
-func rankSymbolMatches(jobs []workspaceJob, parsed []symbolFileResult, query, lowerQuery string) []rankedSymbolMatch {
-	var ranked []rankedSymbolMatch
+func matchesSymbolASCII(data, needle []byte) bool {
+	for i, want := range needle {
+		c := data[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != want {
+			return false
+		}
+	}
+	return true
+}
+
+func rankSymbolMatches(jobs []workspaceJob, parsed []symbolFileResult, query string, limit int) []SymbolMatch {
+	var symbols []symbolCandidate
 	for i, job := range jobs {
 		if parsed[i].report.Stopped {
 			continue
 		}
 		for _, sym := range parsed[i].symbols {
-			rank, ok := scoreSymbolMatch(sym, query, lowerQuery)
-			if !ok {
-				continue
-			}
-			ranked = append(ranked, rankedSymbolMatch{
-				rank: rank,
+			symbols = append(symbols, symbolCandidate{
+				plain: sym.Name,
 				match: SymbolMatch{
 					Name:    sym.Qualified(),
 					Kind:    sym.Kind,
@@ -101,72 +125,31 @@ func rankSymbolMatches(jobs []workspaceJob, parsed []symbolFileResult, query, lo
 			})
 		}
 	}
-	return ranked
-}
-
-func scoreSymbolMatch(sym Symbol, query, lowerQuery string) (int, bool) {
-	if lowerQuery == "" {
-		return 0, true
+	slices.SortFunc(symbols, compareBrowseSymbol)
+	if query == "" {
+		out := make([]SymbolMatch, min(limit, len(symbols)))
+		for i := range out {
+			out[i] = symbols[i].match
+		}
+		return out
 	}
-	nameRank, nameOK := scoreCandidate(sym.Name, query, lowerQuery)
-	qual := sym.Qualified()
-	if qual == sym.Name {
-		return nameRank, nameOK
+	candidates := make([]completion.Candidate, len(symbols))
+	for i, sym := range symbols {
+		fields := []string{sym.plain, sym.match.Name, sym.match.Path}
+		if sym.plain == sym.match.Name {
+			fields[1] = ""
+		}
+		candidates[i].Fields = fields
 	}
-	qualRank, qualOK := scoreCandidate(qual, query, lowerQuery)
-	if !nameOK {
-		return qualRank, qualOK
-	}
-	if !qualOK {
-		return nameRank, true
-	}
-	return min(nameRank, qualRank), true
-}
-
-func scoreCandidate(candidate, query, lowerQuery string) (int, bool) {
-	if candidate == query {
-		return 0, true
-	}
-	if strings.EqualFold(candidate, query) {
-		return 1, true
-	}
-	lower := strings.ToLower(candidate)
-	if strings.HasPrefix(lower, lowerQuery) {
-		return 2, true
-	}
-	if strings.Contains(lower, lowerQuery) {
-		return 3, true
-	}
-	return 0, false
-}
-
-func takeSymbolMatches(ranked []rankedSymbolMatch, limit int, emptyQuery bool) []SymbolMatch {
-	if emptyQuery {
-		slices.SortFunc(ranked, compareBrowseSymbol)
-	} else {
-		slices.SortFunc(ranked, compareRankedSymbol)
-	}
-	kept := min(len(ranked), limit)
-	out := make([]SymbolMatch, kept)
-	for i := range kept {
-		out[i] = ranked[i].match
+	ranked := completion.Rank(query, candidates, limit)
+	out := make([]SymbolMatch, len(ranked))
+	for i, hit := range ranked {
+		out[i] = symbols[hit.Index].match
 	}
 	return out
 }
 
-func compareRankedSymbol(a, b rankedSymbolMatch) int {
-	return cmp.Or(
-		cmp.Compare(a.rank, b.rank),
-		cmp.Compare(len(a.match.Name), len(b.match.Name)),
-		cmp.Compare(a.match.Name, b.match.Name),
-		cmp.Compare(a.match.Path, b.match.Path),
-		cmp.Compare(a.match.Line, b.match.Line),
-		cmp.Compare(a.match.EndLine, b.match.EndLine),
-		cmp.Compare(a.match.Kind, b.match.Kind),
-	)
-}
-
-func compareBrowseSymbol(a, b rankedSymbolMatch) int {
+func compareBrowseSymbol(a, b symbolCandidate) int {
 	return cmp.Or(
 		cmp.Compare(a.match.Path, b.match.Path),
 		cmp.Compare(a.match.Line, b.match.Line),

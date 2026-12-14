@@ -441,6 +441,18 @@ describe("thread header state", () => {
 		expect(header).not.toContain("Waiting");
 	});
 
+	test("Status reveals the complete thread title when the heading is clamped", async () => {
+		const { session } = sessionWithHandler();
+		const title = "Wide task title ".repeat(7).trim();
+		session.threads = [{ ...threadSummary("idle", []), title }];
+		session.activeThreadId = "thread-1";
+		const { container } = render(App, { props: { session } });
+		await fireEvent.click(screen.getByText("Status", { selector: "summary" }));
+		expect(container.querySelector("details[open]")?.textContent).toContain(
+			title,
+		);
+	});
+
 	test("the document title carries the state word", () => {
 		const session = openTurn([]);
 		render(App, { props: { session } });
@@ -460,8 +472,9 @@ describe("thread header state", () => {
 		session.threads = [threadSummary("idle", [])];
 		session.activeThreadId = "thread-1";
 		session.connection = "disconnected";
-		render(App, { props: { session } });
+		const { container } = render(App, { props: { session } });
 		expect(document.title).toBe("dalgona · hello · Offline");
+		expect(container.querySelector(".candy-word")?.textContent).toBe("Offline");
 	});
 });
 
@@ -587,16 +600,15 @@ describe("open thread hue", () => {
 		throw new Error(`no thread row ${title}`);
 	}
 
-	function openView(container: HTMLElement): HTMLElement {
-		const main = container.querySelector<HTMLElement>("main");
-		if (main === null) throw new Error("no open view");
-		return main;
+	function viewHue(container: HTMLElement, selector = "main"): string | null {
+		const view = container.querySelector(selector);
+		if (view === null) throw new Error(`no ${selector} in open view`);
+		return view.closest("[data-hue]")?.getAttribute("data-hue") ?? null;
 	}
 
-	test("the open view carries the hue of the open thread's row", async () => {
+	test("the open view and panel action follow the active thread hue", async () => {
 		const session = twoThreads();
 		const { container } = render(App, { props: { session } });
-		const view = openView(container);
 		const first = rowHue(container, "first");
 		const second = rowHue(container, "second");
 		expect(first).not.toBeNull();
@@ -605,26 +617,30 @@ describe("open thread hue", () => {
 
 		session.activeThreadId = "thread-1";
 		await tick();
-		expect(view.getAttribute("data-hue")).toBe(first);
+		expect(viewHue(container)).toBe(first);
+		session.openPanel("model");
+		await tick();
+		expect(viewHue(container, "dialog[open] .point")).toBe(first);
 
 		session.activeThreadId = "thread-2";
 		await tick();
-		expect(view.getAttribute("data-hue")).toBe(second);
+		expect(viewHue(container)).toBe(second);
+		expect(viewHue(container, "dialog[open] .point")).toBe(second);
+		session.stop();
 	});
 
 	test("a view with no thread open carries no hue", async () => {
 		const session = twoThreads();
 		const { container } = render(App, { props: { session } });
-		const view = openView(container);
-		expect(view.hasAttribute("data-hue")).toBe(false);
+		expect(viewHue(container)).toBeNull();
 
 		session.activeThreadId = "thread-1";
 		await tick();
-		expect(view.hasAttribute("data-hue")).toBe(true);
+		expect(viewHue(container)).not.toBeNull();
 
 		session.activeThreadId = null;
 		await tick();
-		expect(view.hasAttribute("data-hue")).toBe(false);
+		expect(viewHue(container)).toBeNull();
 	});
 });
 

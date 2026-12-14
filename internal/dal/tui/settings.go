@@ -17,10 +17,11 @@ import (
 )
 
 const (
-	settingsLabelCells = 15
-	settingsHint       = "↑/↓ row · ←/→ value · Space toggle · Enter save · Esc close"
-	detailRows         = 7
-	sandboxRootsKey    = "sandbox.writable_roots"
+	sandboxUnavailableLabel = "Sandbox unavailable"
+	settingsLabelCells      = len(sandboxUnavailableLabel) + 2
+	settingsHint            = "↑/↓ row · ←/→ value · Space toggle · Enter save · Esc close"
+	detailRows              = 7
+	sandboxRootsKey         = "sandbox.writable_roots"
 
 	statusColumnCells = 16
 )
@@ -36,7 +37,7 @@ var settingRows = []settingRow{
 	{key: "sandbox.mode", label: "Sandbox", options: []string{"read-only", "workspace-write", "off"}},
 	{key: sandboxRootsKey, label: "Writable roots"},
 	{key: "sandbox.network", label: "Network", options: []string{"allow", "deny"}},
-	{key: "sandbox.on_unavailable", label: "On unavailable", options: []string{"adaptive", "ask", "prompt-each", "allow", "fail"}},
+	{key: "sandbox.on_unavailable", label: sandboxUnavailableLabel, options: []string{"adaptive", "ask", "prompt-each", "allow", "fail"}},
 	{key: "tool_mode", label: "Tool mode", options: []string{"normal", "eval-first", "eval-only"}},
 	{key: "edit_style", label: "Edit style", options: []string{"anchor", "magic", "hashline"}},
 	{key: "shell_env", label: "Shell env", options: []string{"snapshot", "inherit"}},
@@ -757,15 +758,11 @@ func (m *model) settingsDetail() []string {
 	case "statusHide":
 		return m.statusDetail()
 	case "editReview":
-		rows := make([]string, detailRows)
-		rows[0] = "Sends each edit's masked diff to the decider model."
-		return rows
+		return []string{"Sends each edit's masked diff to the decider model."}
 	case "usage_reserve_pct":
-		rows := make([]string, detailRows)
-		rows[0] = "Reserve percentage of usage quota (0-100). Use ←/→ or digits 0-9."
-		return rows
+		return []string{"Reserve percentage of usage quota (0-100). Use ←/→ or digits 0-9."}
 	}
-	return make([]string, detailRows)
+	return nil
 }
 
 func iconDetail() []string {

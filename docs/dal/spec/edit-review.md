@@ -44,7 +44,9 @@ When `CollapseBody` is false, `AdaptiveResult.Render()` MUST return the full ver
 `syntax.QueryFlow` computes the bounded one-hop reverse caller and type-reference cone for target symbols across workspace files whose language supports `HasGraph()`. It MUST skip symlinks and ignored dependency directories. It MUST partition matches into `Updated` paths inside the modified set and `Untouched` paths outside it, sorted deterministically.
 `syntax.QueryFlow` MUST return an empty result without resolving target paths or symbols when the target path contains a secret placeholder.
 
-`syntax.SearchSymbols` locates workspace symbol definitions across languages where `HasDefinitions()` is true. Results MUST rank exact matches before prefix matches, and prefix matches before substring matches, capped by `Limit`.
+`syntax.SearchSymbols` locates workspace symbol definitions across languages where `HasDefinitions()` is true. Symbol search MUST rank plain names, qualified names and relative paths with the shared completion ranker before applying `Limit`. Empty queries and ties within a field MUST preserve workspace location order.
+Symbol search MUST prioritize case-insensitive literal source or relative path matches, then admit other files within the remaining parse budget.
+The ranker MUST keep relative paths in the third field even when the qualified name duplicates the plain name.
 
 Wire types in `internal/dal/rpc` define `dalgona/flow/query`, `dalgona/symbol/search`, and `ASTDiffSummary` with `encoding/json/jsontext` encoders and zero module-internal imports.
 

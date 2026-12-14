@@ -389,7 +389,6 @@ func (m *model) approvalPanel() panelView {
 	if len(m.approvals) > 1 {
 		title += fmt.Sprintf(" (1 of %d)", len(m.approvals))
 	}
-	title += " · " + m.screen.theme.paint(roleDim, "Waiting")
 	actions := approvalChoices(&m.screen, threadHue(m.thread.id), m.decisionArmed(current.armedAt))
 	if current.steer && m.canSteerApproval() {
 		actions = steerApprovalChoices(&m.screen, threadHue(m.thread.id))
@@ -412,14 +411,14 @@ func (m *model) approvalLines(current approval, full bool) []string {
 	if current.card != nil {
 		lines = append(lines, current.card.reviewLines()...)
 	}
-	lines = append(lines, approvalDetails(current)...)
+	lines = append(lines, m.approvalDetails(current, full)...)
 	for _, change := range m.approvalChanges(current) {
 		lines = append(lines, m.approvalChangeLinesMode(change, full)...)
 	}
 	return lines
 }
 
-func approvalDetails(current approval) []string {
+func (m *model) approvalDetails(current approval, full bool) []string {
 	var lines []string
 	if current.command != "" {
 		cmdLines := strings.Split(textinput.ApprovalText(current.command), "\n")
@@ -427,7 +426,14 @@ func approvalDetails(current approval) []string {
 		lines = append(lines, cmdLines...)
 	}
 	if current.cwd != "" {
-		lines = append(lines, "cwd "+textinput.Escaped(current.cwd))
+		path := textinput.Escaped(current.cwd)
+		if !full {
+			room := panelBodyWidth(&m.screen) - len("cwd ")
+			if excess := m.screen.cells(path) - room; excess > 0 {
+				path = m.screen.method.TruncateLeft(path, excess+3, "...")
+			}
+		}
+		lines = append(lines, "cwd "+path)
 	}
 	if current.escalated {
 		lines = append(lines, "Escalated: this command runs outside the harness sandbox.")
@@ -481,14 +487,15 @@ func (m *model) approvalChangeLinesMode(change rpc.FileChange, full bool) []stri
 }
 
 func approvalChoices(screen *screenState, hue int, armed bool) []string {
+	const second = "n decline · Esc cancel · Tab steer · Ctrl+O full view"
 	if !armed {
-		return []string{"[y] accept · arming…  [a] accept for session", "[n] decline  [esc] cancel  [tab] steer"}
+		return []string{"y accept · arming… · a accept for thread", second}
 	}
 	th := screen.dockTheme()
-	return []string{th.liveTag(hue, "[y] accept") + th.paint(roleDim, "  [a] accept for session"), "[n] decline  [esc] cancel  [tab] steer"}
+	return []string{th.liveTag(hue, "y accept") + " · " + th.paint(roleDim, "a accept for thread"), second}
 }
 
 func steerApprovalChoices(screen *screenState, hue int) []string {
 	th := screen.dockTheme()
-	return []string{th.liveTag(hue, "[enter] steer") + th.paint(roleDim, "  [tab] card"), "[esc] back to card"}
+	return []string{th.liveTag(hue, "Enter steer") + " · " + th.paint(roleDim, "Tab card"), "Esc back to card · Ctrl+O full view"}
 }

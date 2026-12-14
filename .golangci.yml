@@ -197,6 +197,7 @@ linters:
               desc: tui reaches the core only through internal/dal/rpc and approved shared leaf packages
           allow:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
+            - "github.com/gosuda/dalgona/internal/dal/completion$"
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
             - "github.com/gosuda/dalgona/internal/dal/diagram$"
         diagram-boundary:
@@ -242,6 +243,7 @@ linters:
               desc: the desktop reaches the daemon only through internal/dal/rpc, the lifecycle client and approved shared state contracts
           allow:
             - "github.com/gosuda/dalgona/internal/dal/rpc$"
+            - "github.com/gosuda/dalgona/internal/dal/completion$"
             - "github.com/gosuda/dalgona/internal/dalgona/client$"
             - "github.com/gosuda/dalgona/internal/dal/textinput$"
             - "github.com/gosuda/dalgona/internal/dal/svgrender$"

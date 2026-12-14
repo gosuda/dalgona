@@ -316,7 +316,7 @@ func runPTYApprovalArmingSteerScenario(t *testing.T, bin ptyBinaries) {
 
 	s.waitUntil(t, "unarmed approval card shown", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
-			strings.Contains(screen, "[y] accept · arming…")
+			strings.Contains(screen, "y accept · arming…")
 	})
 	s.sendInput(t, "y")
 	time.Sleep(ptyArmHoldCheck)
@@ -324,7 +324,7 @@ func runPTYApprovalArmingSteerScenario(t *testing.T, bin ptyBinaries) {
 
 	s.waitUntil(t, "approval card armed past 500ms", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
-			strings.Contains(screen, "[y] accept") &&
+			strings.Contains(screen, "y accept") &&
 			!strings.Contains(screen, "arming…")
 	})
 
@@ -343,7 +343,7 @@ func steerWhileApprovingAndAccept(t *testing.T, s *ptySession) {
 	s.sendInput(t, "\t")
 	s.waitUntil(t, "steer mode active on approval card", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
-			strings.Contains(screen, "[enter] steer")
+			strings.Contains(screen, "Enter steer")
 	})
 	s.sendInput(t, "also note steered")
 	s.waitUntil(t, "steer draft echoed in composer", ptyWaitTimeout, func(_, screen, _ string) bool {
@@ -353,7 +353,7 @@ func steerWhileApprovingAndAccept(t *testing.T, s *ptySession) {
 	s.sendInput(t, "\r")
 	s.waitUntil(t, "steer submitted and approval re-armed", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
-			strings.Contains(screen, "[y] accept · arming…")
+			strings.Contains(screen, "y accept · arming…")
 	})
 	s.sendInput(t, "y")
 	time.Sleep(ptyArmHoldCheck)
@@ -361,7 +361,7 @@ func steerWhileApprovingAndAccept(t *testing.T, s *ptySession) {
 
 	s.waitUntil(t, "re-armed approval ready past 500ms", ptyWaitTimeout, func(_, screen, _ string) bool {
 		return strings.Contains(screen, "Approval · Run command") &&
-			strings.Contains(screen, "[y] accept") &&
+			strings.Contains(screen, "y accept") &&
 			!strings.Contains(screen, "arming…")
 	})
 	s.sendInput(t, "y")

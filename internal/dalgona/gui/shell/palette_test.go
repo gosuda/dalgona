@@ -28,28 +28,55 @@ func (f *findablePart) OpenFind() {
 	f.findOpened++
 }
 
-func assertFuzzyHits(t *testing.T, label, text, query string, want []int) {
-	t.Helper()
-	score, hits, ok := fuzzyMatchQuery(text, query)
-	if !ok || score < 0 || !slices.Equal(hits, want) {
-		t.Fatalf("%s: score=%d hits=%v ok=%v, want ok with hits %v", label, score, hits, ok, want)
+func TestPaletteHangulAndUnicodeHighlightsUseOriginalLabelScalars(t *testing.T) {
+	h := newHarness(t)
+	v := connectedView(summary("korean", "세션 목록", ""), summary("unicode", "한a_b_c", "")).View()
+	f := h.shell.prepare(Frame{Theme: theme.Night, View: v})
+	for _, tc := range []struct {
+		query, label, marked string
+	}{
+		{"ㅅㅅ", "세션 목록", "세션"},
+		{"셋", "세션 목록", "세션"},
+		{"ㄴㄷㅅ샤", "Settings", "Setti"},
+		{"abc", "한a_b_c", "abc"},
+		{"settXngs", "Settings", "Settngs"},
+	} {
+		rows := h.shell.paletteRows(f, tc.query)
+		at := slices.IndexFunc(rows, func(row paletteItem) bool { return row.label == tc.label })
+		if at < 0 {
+			t.Fatalf("%q lost %q", tc.query, tc.label)
+		}
+		var marked string
+		for _, run := range splitHitRuns(tc.label, rows[at].hits) {
+			if run.hit {
+				marked += run.text
+			}
+		}
+		if marked != tc.marked {
+			t.Errorf("%q highlighted %q in %q, want %q", tc.query, marked, tc.label, tc.marked)
+		}
 	}
 }
 
-func TestHangulMatchingAndQwertyConversion(t *testing.T) {
-	if got, ok := hangulQwerty("ㄴㄷㅅ샤"); !ok || got != "setti" {
-		t.Fatalf("hangulQwerty(ㄴㄷㅅ샤) = (%q, %v), want (\"setti\", true)", got, ok)
+func TestPaletteRanksPrefixBeforeRecentSubsequenceAndKeepsDisabledLast(t *testing.T) {
+	h := newHarness(t)
+	v := connectedView(summary("scattered", "a_b_c", ""), summary("prefix", "ABC task", "")).View()
+	f := h.shell.prepare(Frame{Theme: theme.Night, View: v})
+	rows := h.shell.paletteRows(f, "abc")
+	if len(rows) < 2 {
+		t.Fatalf("missing thread matches: %v", rows)
 	}
-	if _, ok := hangulQwerty("settings"); ok {
-		t.Fatal("hangulQwerty reported Hangul for pure ASCII")
+	h.shell.palette.recordRecent(rows[1].id)
+	rows = h.shell.paletteRows(f, "abc")
+	if rows[0].label != "ABC task" || rows[1].label != "a_b_c" {
+		t.Fatalf("recent subsequence displaced a prefix: %v", rows)
 	}
-	assertFuzzyHits(t, "initial consonants", "세션 목록", "ㅅㅅ", []int{0, 1})
-	assertFuzzyHits(t, "live syllable prefix", "세션 목록", "셋", []int{0, 1})
-	assertFuzzyHits(t, "Hangul-QWERTY", "Settings", "ㄴㄷㅅ샤", []int{0, 1, 2, 3, 4})
-	exact, _, _ := fuzzyMatch("Settings", "set")
-	scattered, _, _ := fuzzyMatch("Start thread", "st")
-	if exact <= scattered {
-		t.Fatalf("consecutive prefix score %d should beat scattered score %d", exact, scattered)
+	disabled := false
+	for _, row := range h.shell.paletteRows(f, "") {
+		if disabled && row.reason == "" {
+			t.Fatalf("enabled row %q placed after a disabled action", row.label)
+		}
+		disabled = row.reason != ""
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	json "encoding/json/v2"
 	"fmt"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -14,6 +13,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 
+	ranker "github.com/gosuda/dalgona/internal/dal/completion"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/state"
@@ -154,7 +154,7 @@ func (c *completion) items(env frame) []completionItem {
 	var out []completionItem
 	fs, ok := c.result(env)
 	if ok && fs.Phase == state.SearchDone {
-		out = appendFileCompletionItems(out, fs.Paths, c.request.spec)
+		out = appendFileCompletionItems(out, fs.Paths, c.request.spec, fileRowLimit)
 	}
 	if c.request.spec.wantSymbols && len(c.symbols) > 0 {
 		out = appendSymbolCompletionItems(out, c.symbols)
@@ -162,14 +162,14 @@ func (c *completion) items(env frame) []completionItem {
 	return out[:min(len(out), fileRowLimit)]
 }
 
-func appendFileCompletionItems(out []completionItem, paths []string, spec mentionSpec) []completionItem {
+func appendFileCompletionItems(out []completionItem, paths []string, spec mentionSpec, limit int) []completionItem {
 	if spec.folderOnly {
-		for _, dir := range matchingFolders(paths, spec.fileQuery) {
+		for _, dir := range matchingFolders(paths, spec.fileQuery, limit) {
 			out = append(out, completionItem{primary: dir, secondary: "folder", insert: dir})
 		}
 	}
 	for _, p := range paths {
-		if len(out) >= fileRowLimit {
+		if len(out) >= limit {
 			break
 		}
 		target := p + spec.lineSuffix
@@ -182,21 +182,24 @@ func appendFileCompletionItems(out []completionItem, paths []string, spec mentio
 	return out
 }
 
-func matchingFolders(paths []string, query string) []string {
-	var dirs []string
+func matchingFolders(paths []string, query string, limit int) []string {
+	var dirs []ranker.Candidate
+	seen := make(map[string]bool, len(paths))
 	for _, p := range paths {
-		norm := strings.ReplaceAll(p, `\`, "/")
-		dir := path.Dir(norm)
-		if dir == "." || dir == "/" {
+		dir := path.Dir(strings.ReplaceAll(p, `\`, "/"))
+		if dir == "." || dir == "/" || seen[dir] {
 			continue
 		}
+		seen[dir] = true
 		dir += "/"
-		if strings.HasPrefix(dir, query) && !slices.Contains(dirs, dir) {
-			dirs = append(dirs, dir)
-		}
+		dirs = append(dirs, ranker.Candidate{ID: dir, Fields: []string{dir}})
 	}
-	slices.Sort(dirs)
-	return dirs
+	matches := ranker.Rank(query, dirs, limit)
+	out := make([]string, len(matches))
+	for i, match := range matches {
+		out[i] = dirs[match.Index].ID
+	}
+	return out
 }
 
 func appendSymbolCompletionItems(out []completionItem, symbols []rpc.SymbolMatch) []completionItem {

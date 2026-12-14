@@ -57,6 +57,23 @@ func TestFilterMatchesTitlePreviewIdentifierAndEndpointAtOnce(t *testing.T) {
 	}
 }
 
+func TestResumeFilterRanksAcrossFieldsWithoutChangingTheOpenedThread(t *testing.T) {
+	h := resumeHarness(t)
+	h.snap.Lanes[local] = state.LaneView{Loaded: true, Rows: []rpc.Thread{
+		{ID: "one", Name: "a_b_c"},
+		{ID: "two", Name: "abc task"},
+		{ID: "three", Name: "Top", Preview: "ABC"},
+	}}
+	h.typeInto(&h.panels.resume.filter, "abc")
+	if got := h.items(); !slices.Equal(got, []string{"Top @ local", "abc task @ local", "a_b_c @ local"}) {
+		t.Fatalf("resume omitted the subsequence or ranked by lane order: %q", got)
+	}
+	h.click("Top")
+	if len(h.navigated) != 1 || h.navigated[0] != (state.ThreadKey{Endpoint: local, Thread: "three"}) {
+		t.Fatalf("ranked choice opened the wrong thread: %v", h.navigated)
+	}
+}
+
 func TestSearchStartsAfterTheDelayWithTheUnchangedQuery(t *testing.T) {
 	h := resumeHarness(t)
 	h.take()

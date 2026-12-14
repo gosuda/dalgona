@@ -154,12 +154,13 @@ func TestBandShowsNeutralOuterSandboxIndicator(t *testing.T) {
 
 func TestApprovalDetailsShowsEscalatedNotice(t *testing.T) {
 	t.Parallel()
-	lines := approvalDetails(approval{command: "rm -rf /tmp/x", cwd: "/work", escalated: true})
+	m := newTestModel(nil, Options{})
+	lines := m.approvalDetails(approval{command: "rm -rf /tmp/x", cwd: "/work", escalated: true}, false)
 	joined := strings.Join(lines, "\n")
 	if !strings.Contains(joined, "Escalated: this command runs outside the harness sandbox.") {
 		t.Fatalf("approval details missing escalated notice:\n%s", joined)
 	}
-	plain := strings.Join(approvalDetails(approval{command: "ls", cwd: "/work"}), "\n")
+	plain := strings.Join(m.approvalDetails(approval{command: "ls", cwd: "/work"}, false), "\n")
 	if strings.Contains(plain, "Escalated:") {
 		t.Fatalf("non-escalated approval should not contain escalated notice:\n%s", plain)
 	}

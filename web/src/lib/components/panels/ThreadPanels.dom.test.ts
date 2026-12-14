@@ -814,6 +814,44 @@ test("searches conversation text after a pause and ignores cancelled results", a
 	expect(close).toHaveBeenCalledOnce();
 });
 
+test("the resume filter lists prefix hits, then substring hits, then in-order letters, and drops a typo", async () => {
+	const row = (id: string, title: string) => ({
+		id,
+		title,
+		preview: "",
+		status: "idle" as const,
+		updatedAt: 1,
+		model: null,
+		cwd: "/work",
+	});
+	const session = {
+		listThreads: vi.fn().mockResolvedValue({
+			threads: [
+				row("a", "my r_e_v log"),
+				row("b", "a preview"),
+				row("c", "review it"),
+			],
+			nextCursor: null,
+		}),
+		searchThreads: vi.fn().mockResolvedValue([]),
+		selectThread: vi.fn(),
+		closePanel: vi.fn(),
+		openedPanel: 1,
+		closePanelIf: vi.fn(),
+	} as unknown as Session;
+	render(ResumePanel, { session, open: true });
+	await screen.findByText("review it");
+	const titles = () =>
+		[...document.querySelectorAll(".threads .title")].map(
+			(node) => node.textContent,
+		);
+	const input = screen.getByRole("searchbox", { name: "Filter threads" });
+	await fireEvent.input(input, { target: { value: "rev" } });
+	expect(titles()).toEqual(["review it", "a preview", "my r_e_v log"]);
+	await fireEvent.input(input, { target: { value: "reiv" } });
+	expect(titles()).toEqual([]);
+});
+
 test("a filter paste with a line break inserts nothing", async () => {
 	const session = {
 		listThreads: vi.fn().mockResolvedValue({ threads: [], nextCursor: null }),

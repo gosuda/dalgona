@@ -3,14 +3,11 @@ import {
 	panelsRefusedWhileRunning,
 	slashCommands,
 } from "./commands";
+import type { Span } from "./completion";
 import { stateKey, stateWords, threadTitle } from "./labels";
+import { type Ranked, rankItems } from "./rank-items";
 import { isThreadWaiting, projectKey, projectLabels } from "./sidebar";
 import type { ThreadSummary } from "./types";
-
-export interface FuzzyMatch {
-	readonly score: number;
-	readonly indices: readonly number[];
-}
 
 export interface TextSegment {
 	readonly text: string;
@@ -53,7 +50,7 @@ export type PaletteEntry =
 			readonly summary: string;
 			readonly shortcut: string | null;
 			readonly precondition: string | null;
-			readonly indices: readonly number[];
+			readonly spans: readonly Span[];
 			readonly action: PaletteAction;
 	  }
 	| {
@@ -65,7 +62,7 @@ export type PaletteEntry =
 			readonly stateWord: string;
 			readonly open: boolean;
 			readonly waiting: boolean;
-			readonly indices: readonly number[];
+			readonly spans: readonly Span[];
 	  };
 
 export interface PaletteGroup {
@@ -208,72 +205,34 @@ export const paletteCommands: readonly PaletteCommandSpec[] = [
 	},
 ];
 
-function isBoundary(text: string, index: number): boolean {
-	if (index === 0) return true;
-	const prev = text[index - 1] ?? "";
-	const curr = text[index] ?? "";
-	if (" /-_.:".includes(prev)) return true;
-	return prev >= "a" && prev <= "z" && curr >= "A" && curr <= "Z";
-}
-
-export function fuzzyMatch(query: string, target: string): FuzzyMatch | null {
-	const needle = query.trim().toLowerCase().replace(/\s+/g, "");
-	if (needle === "") return { score: 0, indices: [] };
-	const lower = target.toLowerCase();
-	const indices: number[] = [];
-	let score = 0;
-	let cursor = 0;
-	let streak = 0;
-
-	for (let q = 0; q < needle.length; q += 1) {
-		const ch = needle[q] as string;
-		const found = lower.indexOf(ch, cursor);
-		if (found === -1) return null;
-		indices.push(found);
-		if (found === cursor && q > 0) {
-			streak += 1;
-			score += 12 + streak * 4;
-		} else {
-			streak = 0;
-			score += 2;
-		}
-		if (isBoundary(target, found)) score += 10;
-		if (found === 0) score += 8;
-		cursor = found + 1;
+function scalarOffsets(text: string): readonly number[] {
+	const offsets: number[] = [];
+	let offset = 0;
+	for (const scalar of text) {
+		offsets.push(offset);
+		offset += scalar.length;
 	}
-
-	if (lower.startsWith(needle)) score += 25;
-	score -= Math.min(target.length - needle.length, 30) * 0.25;
-	return { score, indices };
+	offsets.push(offset);
+	return offsets;
 }
 
 export function highlightSegments(
 	text: string,
-	indices: readonly number[],
+	spans: readonly Span[],
 ): readonly TextSegment[] {
-	if (text === "") return [];
-	if (indices.length === 0) return [{ text, matched: false }];
-	const matchedSet = new Set(indices);
 	const segments: TextSegment[] = [];
-	let currentText = "";
-	let currentMatched = matchedSet.has(0);
-
-	for (let index = 0; index < text.length; index += 1) {
-		const isMatched = matchedSet.has(index);
-		const char = text[index] ?? "";
-		if (isMatched === currentMatched) {
-			currentText += char;
-		} else {
-			if (currentText !== "") {
-				segments.push({ text: currentText, matched: currentMatched });
-			}
-			currentText = char;
-			currentMatched = isMatched;
-		}
+	const offsets = scalarOffsets(text);
+	let cursor = 0;
+	const advance = (end: number, matched: boolean): void => {
+		if (end <= cursor) return;
+		segments.push({ text: text.slice(cursor, end), matched });
+		cursor = end;
+	};
+	for (const span of spans) {
+		advance(offsets[span.start] ?? text.length, false);
+		advance(offsets[span.end] ?? text.length, true);
 	}
-	if (currentText !== "") {
-		segments.push({ text: currentText, matched: currentMatched });
-	}
+	advance(text.length, false);
 	return segments;
 }
 
@@ -307,110 +266,97 @@ function threadStateWord(
 	return stateWords[key];
 }
 
+function titleSpans<T>(ranked: Ranked<T>): readonly Span[] {
+	return ranked.match.field === 0 ? ranked.match.spans : [];
+}
+
+function commandEntries(
+	trimmed: string,
+	ctx: PaletteContext,
+): readonly PaletteEntry[] {
+	const slashQuery = trimmed.startsWith("/");
+	const eligible = paletteCommands.filter(
+		(command) =>
+			!slashQuery || (command.action.kind === "exit" && trimmed === "/exit"),
+	);
+	const hits = rankItems(trimmed, eligible, (command) => [
+		command.title,
+		command.keywords,
+	]).map((ranked) => ({
+		ranked,
+		precondition: commandPrecondition(ranked.item, ctx),
+	}));
+	if (trimmed !== "") {
+		hits.sort(
+			(a, b) =>
+				b.ranked.match.score - a.ranked.match.score ||
+				Number(a.precondition !== null) - Number(b.precondition !== null) ||
+				a.ranked.match.field - b.ranked.match.field ||
+				a.ranked.match.index - b.ranked.match.index,
+		);
+	}
+	return hits.map(({ ranked, precondition }) => ({
+		kind: "command",
+		id: ranked.item.id,
+		title: ranked.item.title,
+		summary: ranked.item.summary,
+		shortcut: ranked.item.shortcut,
+		precondition,
+		spans: titleSpans(ranked),
+		action: ranked.item.action,
+	}));
+}
+
+function threadEntries(
+	trimmed: string,
+	ctx: PaletteContext,
+): readonly PaletteEntry[] {
+	const labels = projectLabels(
+		ctx.threads.map((thread) => projectKey(thread.cwd)),
+	);
+	const hits = rankItems(trimmed, ctx.threads, (thread) => [
+		threadTitle(thread),
+		labels.get(projectKey(thread.cwd)) ?? "Workspace",
+		thread.preview,
+		thread.id,
+	]).map((ranked) => {
+		const open = ranked.item.id === ctx.activeThreadId;
+		const waiting = isThreadWaiting(ranked.item, ctx.waitingThreadIds);
+		return { ranked, open, waiting, priority: open ? 2 : waiting ? 1 : 0 };
+	});
+	hits.sort(
+		(a, b) =>
+			(trimmed === "" ? 0 : b.ranked.match.score - a.ranked.match.score) ||
+			b.priority - a.priority ||
+			a.ranked.match.field - b.ranked.match.field ||
+			a.ranked.match.index - b.ranked.match.index,
+	);
+	return hits.map(({ ranked, open, waiting }) => ({
+		kind: "thread",
+		id: `thread:${ranked.item.id}`,
+		threadId: ranked.item.id,
+		title: threadTitle(ranked.item),
+		project: labels.get(projectKey(ranked.item.cwd)) ?? "Workspace",
+		stateWord: threadStateWord(ranked.item, waiting, ctx.completedThreadIds),
+		open,
+		waiting,
+		spans: titleSpans(ranked),
+	}));
+}
+
 export function buildPaletteGroups(
 	query: string,
 	ctx: PaletteContext,
 ): readonly PaletteGroup[] {
 	const trimmed = query.trim();
-	const matchedCommands: {
-		entry: PaletteEntry;
-		score: number;
-		order: number;
-	}[] = [];
-
-	paletteCommands.forEach((command, order) => {
-		if (
-			trimmed.startsWith("/") &&
-			!(command.action.kind === "exit" && trimmed === "/exit")
-		)
-			return;
-		const titleHit = fuzzyMatch(trimmed, command.title);
-		const keywordHit =
-			titleHit === null ? fuzzyMatch(trimmed, command.keywords) : null;
-		const hit = titleHit ?? keywordHit;
-		if (hit === null) return;
-		const precondition = commandPrecondition(command, ctx);
-		const penalty = precondition === null ? 0 : -4;
-		matchedCommands.push({
-			order,
-			score: (titleHit !== null ? hit.score + 10 : hit.score) + penalty,
-			entry: {
-				kind: "command",
-				id: command.id,
-				title: command.title,
-				summary: command.summary,
-				shortcut: command.shortcut,
-				precondition,
-				indices: titleHit !== null ? titleHit.indices : [],
-				action: command.action,
-			},
-		});
-	});
-
-	if (trimmed !== "") {
-		matchedCommands.sort((a, b) => b.score - a.score || a.order - b.order);
-	}
-
-	const keys = ctx.threads.map((thread) => projectKey(thread.cwd));
-	const labels = projectLabels(keys);
-	const matchedThreads: {
-		entry: PaletteEntry;
-		score: number;
-		priority: number;
-		order: number;
-	}[] = [];
-
-	ctx.threads.forEach((thread, order) => {
-		const title = threadTitle(thread);
-		const project = labels.get(projectKey(thread.cwd)) ?? "Workspace";
-		const titleHit = fuzzyMatch(trimmed, title);
-		const metaHit =
-			titleHit === null
-				? fuzzyMatch(trimmed, `${project} ${thread.preview} ${thread.id}`)
-				: null;
-		const hit = titleHit ?? metaHit;
-		if (hit === null) return;
-		const open = thread.id === ctx.activeThreadId;
-		const waiting = isThreadWaiting(thread, ctx.waitingThreadIds);
-		const priority = open ? 2 : waiting ? 1 : 0;
-		matchedThreads.push({
-			order,
-			priority,
-			score: (titleHit !== null ? hit.score + 10 : hit.score) + priority * 2,
-			entry: {
-				kind: "thread",
-				id: `thread:${thread.id}`,
-				threadId: thread.id,
-				title,
-				project,
-				stateWord: threadStateWord(thread, waiting, ctx.completedThreadIds),
-				open,
-				waiting,
-				indices: titleHit !== null ? titleHit.indices : [],
-			},
-		});
-	});
-
-	if (trimmed === "") {
-		matchedThreads.sort((a, b) => b.priority - a.priority || a.order - b.order);
-	} else {
-		matchedThreads.sort((a, b) => b.score - a.score || a.order - b.order);
-	}
-
+	const commands = commandEntries(trimmed, ctx);
+	const threads = threadEntries(trimmed, ctx);
 	const groups: PaletteGroup[] = [];
-	if (matchedCommands.length > 0) {
-		groups.push({
-			id: "commands",
-			label: "Commands",
-			entries: matchedCommands.map((item) => item.entry),
-		});
+	if (commands.length > 0) {
+		groups.push({ id: "commands", label: "Commands", entries: commands });
 	}
-	if (matchedThreads.length > 0) {
-		groups.push({
-			id: "threads",
-			label: "Threads",
-			entries: matchedThreads.map((item) => item.entry),
-		});
+	if (threads.length > 0) {
+		groups.push({ id: "threads", label: "Threads", entries: threads });
 	}
 	return groups;
 }

@@ -1,11 +1,11 @@
 package tui
 
 import (
-	"cmp"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
+
+	ranker "github.com/gosuda/dalgona/internal/dal/completion"
 )
 
 type panelKind int
@@ -90,6 +90,9 @@ func panelActionPrefix(s *screenState, index int) string {
 
 func panelFooterLine(s *screenState, prefix, text string, width int) string {
 	t := s.dockTheme()
+	if space := width - s.cells(text); space >= 0 && space < s.cells(prefix) {
+		prefix = s.fit(prefix, space)
+	}
 	room := max(0, width-s.cells(prefix))
 	shown := s.fit(text, room)
 	if !strings.Contains(shown, "\x1b") {
@@ -158,6 +161,7 @@ type listItem struct {
 	date    string
 	detail  string
 	snippet string
+	keys    []string
 	active  bool
 }
 
@@ -195,47 +199,38 @@ func (p *listPanel) filtered(query string) []listItem {
 	if query == "" {
 		return p.items
 	}
-	type ranked struct{ index, score int }
-	ranks := make([]ranked, 0, len(p.items))
+	candidates := make([]ranker.Candidate, len(p.items))
 	for i, item := range p.items {
-		if score := fuzzyScore(query, item.label); score > 0 {
-			ranks = append(ranks, ranked{index: i, score: score})
-		}
+		candidates[i] = ranker.Candidate{ID: item.id, Fields: append([]string{item.label}, item.keys...)}
 	}
-	slices.SortStableFunc(ranks, func(a, b ranked) int { return cmp.Compare(b.score, a.score) })
-	items := make([]listItem, len(ranks))
-	for i, r := range ranks {
-		items[i] = p.items[r.index]
+	matches := ranker.Rank(query, candidates, 0)
+	items := make([]listItem, len(matches))
+	for i, match := range matches {
+		items[i] = p.items[match.Index]
 	}
 	return items
 }
 
-func fuzzyScore(query, text string) int {
-	q := strings.ToLower(query)
-	t := strings.ToLower(text)
-	switch {
-	case strings.HasPrefix(t, q):
-		return 3
-	case strings.Contains(t, q):
-		return 2
-	case isSubsequence(q, t):
-		return 1
-	default:
-		return 0
+func (s *screenState) fitPanelBody(p *panelView, rows int) int {
+	capacity := s.panelBodyCapacity(p, rows)
+	if capacity <= 1 || (p.layout != panelList && p.layout != panelHelp) {
+		return capacity
 	}
+	_, items, cue := s.panelWindow(*p, capacity)
+	if p.layout == panelHelp {
+		return capacity - max(0, len(cue)-1)
+	}
+	return len(items)
 }
 
-func isSubsequence(query, text string) bool {
-	rest := []rune(query)
-	for _, r := range text {
-		if len(rest) > 0 && r == rest[0] {
-			rest = rest[1:]
-		}
+func (s *screenState) panelBodyCapacity(p *panelView, rows int) int {
+	actionRows := rows
+	if p.layout == panelLogin && p.cursor < 0 {
+		actionRows -= max(0, len(p.body)-1)
 	}
-	return len(rest) == 0
-}
-
-func panelBodyRows(p panelView, rows int) int {
+	p.actions = s.panelActions(p.actions, actionRows)
+	p.actions = p.actions[max(0, len(p.actions)-max(rows-1, 0)):]
+	p.preview = p.preview[:min(len(p.preview), max(0, rows-len(p.actions)-2))]
 	return max(rows-1-len(p.actions)-len(p.preview), 0)
 }
 
@@ -250,8 +245,57 @@ func panelScrollStep(key string) int {
 }
 
 func (s *screenState) scrolled(p panelView, step int) int {
-	last := max(len(p.body)-panelBodyRows(p, panelRows(p.layout, s.height)), 0)
+	rows := panelRows(p.layout, s.height)
+	last := max(len(p.body)-s.fitPanelBody(&p, rows), 0)
 	return min(max(min(p.scroll, last)+step, 0), last)
+}
+
+func (s *screenState) panelActions(actions []string, rows int) []string {
+	width := panelRowWidth(s) - s.cells(panelBottomRail)
+	var wrapped []string
+	extra := max(0, rows-2-len(actions))
+	for i, action := range actions {
+		if s.cells(action) <= width {
+			if wrapped != nil {
+				wrapped = append(wrapped, action)
+			}
+			continue
+		}
+		if wrapped == nil {
+			wrapped = actions[:i:i]
+		}
+		before := len(wrapped)
+		wrapped = s.appendHints(wrapped, action, width)
+		used := min(extra, len(wrapped)-before-1)
+		wrapped = wrapped[:before+1+used]
+		extra -= used
+	}
+	if wrapped == nil {
+		return actions
+	}
+	return wrapped
+}
+
+func (s *screenState) appendHints(lines []string, text string, width int) []string {
+	const sep = " · "
+	limit := max(1, panelRowWidth(s))
+	start, end := 0, 0
+	for hint := range strings.SplitSeq(text, sep) {
+		next := end + len(hint)
+		if end > start && s.cells(text[start:next]) > width {
+			lines = append(lines, text[start:end-len(sep)])
+			start = end
+		}
+		if s.cells(hint) > limit {
+			lines = append(lines, s.greedyRows(hint, limit)...)
+			start = next + len(sep)
+		}
+		end = next + len(sep)
+	}
+	if start < end {
+		lines = append(lines, text[start:])
+	}
+	return lines
 }
 
 func framePanel(s *screenState, p panelView, rows int) []string {
@@ -260,22 +304,25 @@ func framePanel(s *screenState, p panelView, rows int) []string {
 	}
 	rowTheme := s.dockTheme()
 	width := panelRowWidth(s)
-	actions := p.actions
-	if len(actions) > rows-1 {
-		actions = actions[len(actions)-(rows-1):]
-	}
-	bodyRows := panelBodyRows(p, rows)
-	start, shown := bodyWindow(p, bodyRows)
+	bodyRows := s.panelBodyCapacity(&p, rows)
+	start, shown, cue := s.panelWindow(p, bodyRows)
 	lines := []string{panelHeader(s, p.title, panelCounter(p, start, bodyRows), width)}
 	marked := p.cursor >= 0
 	for i, line := range shown {
 		prefix := panelRowPrefix(rowTheme, marked && start+i == p.cursor)
 		lines = append(lines, s.fit(prefix+line, width))
 	}
-	for len(lines) < rows-len(actions)-len(p.preview) {
+	for i, line := range cue {
+		prefix := panelRowPrefix(rowTheme, false)
+		if i > 0 {
+			prefix = strings.Repeat(" ", panelRailCells+panelMarkerCells)
+		}
+		lines = append(lines, panelFooterLine(s, prefix, line, width))
+	}
+	for len(lines) < 1+bodyRows {
 		lines = append(lines, panelEmptyRow(s, width))
 	}
-	return s.appendPanelFooter(lines, p.preview, actions, width)
+	return s.appendPanelFooter(lines, p.preview, p.actions, width)
 }
 
 func (s *screenState) appendPanelFooter(lines, preview, actions []string, width int) []string {
@@ -289,20 +336,40 @@ func (s *screenState) appendPanelFooter(lines, preview, actions []string, width 
 	return lines
 }
 
+func (s *screenState) panelWindow(p panelView, rows int) (int, []string, []string) {
+	start, shown := bodyWindow(p, rows)
+	if rows <= 1 || len(shown) < rows {
+		return start, shown, nil
+	}
+	_, end := bodySpan(p, rows)
+	if end == len(p.body) {
+		return start, shown, nil
+	}
+	for {
+		items := shown[:len(shown)-1]
+		cue := s.appendHints(nil, shown[len(items)], panelBodyWidth(s))
+		if len(cue) >= rows {
+			return start, items, cue[:1]
+		}
+		reserved := len(cue)
+		if len(items)+reserved == rows {
+			return start, items, cue
+		}
+		start, shown = bodyWindow(p, rows-reserved+1)
+	}
+}
+
 func bodyWindow(p panelView, rows int) (int, []string) {
 	if rows <= 0 {
 		return 0, nil
 	}
 	start, end := bodySpan(p, rows)
 	if end == len(p.body) || rows == 1 {
-		return start, slices.Clone(p.body[start:end])
+		return start, p.body[start:end]
 	}
 	start, end = bodySpan(p, rows-1)
-	shown := slices.Clone(p.body[start:end])
-	if end < len(p.body) {
-		shown = append(shown, fmt.Sprintf("↓ %d more lines · Ctrl+O full view · ↑/↓ scroll", len(p.body)-end))
-	}
-	return start, shown
+	cue := fmt.Sprintf("↓ %d more lines · Ctrl+O full view · ↑/↓ scroll", len(p.body)-end)
+	return start, append(p.body[start:end:end], cue)
 }
 
 func bodySpan(p panelView, rows int) (int, int) {

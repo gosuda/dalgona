@@ -103,6 +103,7 @@ async function save(): Promise<void> {
 <Panel title="/settings" {open} {onClose}>
 	{#snippet children()}
 		<form
+			id={groupName}
 			class="settings"
 			novalidate
 			oninput={() => (problem = null)}
@@ -293,19 +294,19 @@ async function save(): Promise<void> {
 					</section>
 				{/if}
 			{/if}
-			{#if open}
-				<div class="actions">
-					<p id={problemId} class="problem" role="alert">{problem?.message ?? ""}</p>
-					<button type="button" class="quiet" onclick={() => onClose()}>
-						Cancel
-					</button>
-					{#each session.settingsFailure?.actions ?? [] as action (action.label)}
-						<button type="button" class="quiet" onclick={action.run}>{action.label}</button>
-					{/each}
-					<button type="submit" class="point" aria-disabled={saving ? "true" : undefined}>Save</button>
-				</div>
-			{/if}
 		</form>
+	{/snippet}
+	{#snippet footer()}
+		<div class="actions">
+			<p id={problemId} class="problem" role="alert">{problem?.message ?? ""}</p>
+			<button type="button" class="quiet" onclick={() => onClose()}>
+				Cancel
+			</button>
+			{#each session.settingsFailure?.actions ?? [] as action (action.label)}
+				<button type="button" class="quiet" onclick={action.run}>{action.label}</button>
+			{/each}
+			<button type="submit" form={groupName} class="point" aria-disabled={saving ? "true" : undefined}>Save</button>
+		</div>
 	{/snippet}
 </Panel>
 
@@ -362,14 +363,13 @@ async function save(): Promise<void> {
 		max-width: 100%;
 	}
 
-	.settings-list :global([data-setting-row="statusHide"] .settings-row-control) {
-		width: 100%;
+	.settings-list :global([data-setting-row="statusHide"]) {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 	}
 
-	@media (min-width: 36rem) {
-		.settings-list :global([data-setting-row="statusHide"] .settings-row-control) {
-			width: auto;
-		}
+	.settings-list :global([data-setting-row="statusHide"] .settings-row-control) {
+		justify-content: flex-start;
 	}
 
 	select,
@@ -418,8 +418,7 @@ async function save(): Promise<void> {
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(min(8rem, 100%), 1fr));
 		gap: var(--space-1) var(--space-3);
-		width: min(17rem, 100%);
-		max-width: 100%;
+		width: 100%;
 		min-width: 0;
 	}
 
@@ -441,6 +440,8 @@ async function save(): Promise<void> {
 		margin: 0;
 		color: var(--failed-text);
 		font-weight: var(--weight-strong);
+		overflow-wrap: anywhere;
+		flex-basis: 100%;
 	}
 
 	.problem:empty {
@@ -449,6 +450,7 @@ async function save(): Promise<void> {
 
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		justify-content: flex-end;
 		gap: var(--space-3);
 	}

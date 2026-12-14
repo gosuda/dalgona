@@ -427,9 +427,9 @@ describe("jump to latest", () => {
 		const row = rows[rows.length - 1];
 		if (row === undefined) throw new Error("last row missing");
 		const focus = vi.spyOn(row, "focus");
-		await fireEvent.click(
-			screen.getByRole("button", { name: /Jump to latest/ }),
-		);
+		const jump = screen.getByRole("button", { name: /Jump to latest/ });
+		expect(transcript.contains(jump)).toBe(false);
+		await fireEvent.click(jump);
 		expect(scrollTo).toHaveBeenCalledWith({ top: 2000, behavior: "auto" });
 		expect(document.activeElement).toBe(row);
 		expect(focus).toHaveBeenCalledWith({ preventScroll: true });

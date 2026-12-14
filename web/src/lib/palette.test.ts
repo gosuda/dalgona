@@ -2,8 +2,8 @@ import { describe, expect, test } from "vitest";
 import {
 	buildPaletteGroups,
 	commandPrecondition,
-	fuzzyMatch,
 	highlightSegments,
+	type PaletteContext,
 	paletteCommands,
 } from "#lib/palette.ts";
 import type { ThreadSummary } from "#lib/types.ts";
@@ -24,21 +24,98 @@ function thread(
 	};
 }
 
-describe("fuzzy matcher and highlight segments", () => {
-	test("matches subsequences and ranks prefix and boundary hits higher", () => {
-		const prefix = fuzzyMatch("mod", "model");
-		const scattered = fuzzyMatch("mod", "my old draft");
-		expect(prefix).not.toBeNull();
-		expect(scattered).not.toBeNull();
-		expect(prefix?.indices).toEqual([0, 1, 2]);
-		expect((prefix?.score ?? 0) > (scattered?.score ?? 0)).toBe(true);
-		expect(fuzzyMatch("zzz", "model")).toBeNull();
+const idle: PaletteContext = {
+	connected: true,
+	activeThreadId: null,
+	running: false,
+	threads: [],
+	waitingThreadIds: new Set(),
+	completedThreadIds: new Set(),
+};
+
+function threadIds(query: string, titles: readonly string[]): string[] {
+	const groups = buildPaletteGroups(query, {
+		...idle,
+		threads: titles.map((title, index) => thread(`t${index}`, { title })),
+	});
+	return (
+		groups
+			.find((group) => group.id === "threads")
+			?.entries.map((entry) => (entry.kind === "thread" ? entry.title : "")) ??
+		[]
+	);
+}
+
+describe("palette ranking and highlight segments", () => {
+	test("orders thread hits by prefix, then substring, then subsequence", () => {
+		expect(
+			threadIds("mod", ["my old draft", "a model", "model notes"]),
+		).toEqual(["model notes", "a model", "my old draft"]);
 	});
 
-	test("splits highlighted segments around matched character indices", () => {
-		expect(highlightSegments("Switch model", [0, 7, 8, 9])).toEqual([
+	test("finds an in-order abbreviation but not a one-letter typo", () => {
+		expect(threadIds("abc", ["a_b_c", "unrelated"])).toEqual(["a_b_c"]);
+		expect(threadIds("mdoel", ["model"])).toEqual([]);
+	});
+
+	test("an unavailable prefix match ranks above an available subsequence", () => {
+		const groups = buildPaletteGroups("sw", { ...idle, connected: false });
+		const ids =
+			groups
+				.find((group) => group.id === "commands")
+				?.entries.map((entry) => entry.id) ?? [];
+		expect(ids).toContain("cmd:model");
+		expect(ids.indexOf("cmd:model")).toBeLessThan(ids.indexOf("cmd:help"));
+	});
+
+	test("an unavailable command never outranks an available one with an equal score", () => {
+		const groups = buildPaletteGroups("thread", { ...idle, connected: false });
+		const entries =
+			groups.find((group) => group.id === "commands")?.entries ?? [];
+		const unavailable = entries.map((entry) =>
+			entry.kind === "command" && entry.precondition !== null ? 1 : 0,
+		);
+		expect(unavailable).toContain(1);
+		expect(unavailable).toContain(0);
+		expect(unavailable).toEqual([...unavailable].sort());
+	});
+
+	test("marks title matches only and counts an astral character as one scalar", () => {
+		const groups = buildPaletteGroups("mod", {
+			...idle,
+			threads: [thread("t1", { title: "\u{1F600} model" })],
+		});
+		const entry = groups.find((group) => group.id === "threads")?.entries[0];
+		expect(entry?.kind === "thread" ? entry.spans : null).toEqual([
+			{ start: 2, end: 5 },
+		]);
+		const keywordOnly = buildPaletteGroups("navigation", idle)
+			.find((group) => group.id === "commands")
+			?.entries.find((candidate) => candidate.id === "cmd:toggle-sidebar");
+		expect(keywordOnly?.kind === "command" ? keywordOnly.spans : null).toEqual(
+			[],
+		);
+	});
+
+	test("splits highlighted segments around matched scalar spans", () => {
+		expect(
+			highlightSegments("Switch model", [
+				{ start: 0, end: 1 },
+				{ start: 7, end: 10 },
+			]),
+		).toEqual([
 			{ text: "S", matched: true },
 			{ text: "witch ", matched: false },
+			{ text: "mod", matched: true },
+			{ text: "el", matched: false },
+		]);
+	});
+
+	test("converts scalar spans to UTF-16 offsets after an astral character", () => {
+		expect(
+			highlightSegments("\u{1F600} model", [{ start: 2, end: 5 }]),
+		).toEqual([
+			{ text: "\u{1F600} ", matched: false },
 			{ text: "mod", matched: true },
 			{ text: "el", matched: false },
 		]);
@@ -46,6 +123,25 @@ describe("fuzzy matcher and highlight segments", () => {
 });
 
 describe("palette command preconditions and grouping", () => {
+	test.each([
+		{ connected: false, activeThreadId: "t1", label: "Needs connection" },
+		{ connected: true, activeThreadId: null, label: "Needs active thread" },
+	])(
+		"blocks Clear model context: $label",
+		({ connected, activeThreadId, label }) => {
+			const clear = paletteCommands.find((cmd) => cmd.id === "cmd:clear");
+			if (clear === undefined) {
+				throw new Error("missing Clear model context");
+			}
+			expect(
+				commandPrecondition(clear, {
+					connected,
+					activeThreadId,
+					running: false,
+				}),
+			).toBe(label);
+		},
+	);
 	test("labels commands needing active or idle threads", () => {
 		const fork = paletteCommands.find((cmd) => cmd.id === "cmd:fork");
 		const start = paletteCommands.find((cmd) => cmd.id === "cmd:new");

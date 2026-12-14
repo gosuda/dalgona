@@ -93,7 +93,7 @@ The implementation must update `.golangci.yml` in the same change that introduce
 The `lifecycle-client` rule keeps `client` free of the agent core, journal, tools, server handlers, the daemon runtime, and thread runner binding.
 Core packages must continue to reject presentation imports.
 The GUI must not import journal or agent internals to bypass the wire.
-The `gui-imports` rule holds `internal/dalgona/gui` to `internal/dal/rpc`, `client`, `textinput`, `svgrender`, and the GUI packages, denying other `internal/`, `dal/`, and `llmstub` imports.
+The `gui-imports` rule holds `internal/dalgona/gui` to `internal/dal/rpc`, `internal/dal/completion`, `client`, `textinput`, `svgrender`, and the GUI packages, denying other `internal/`, `dal/`, and `llmstub` imports.
 The `gui-terminal-imports` rule also lets `internal/dalgona/gui/terminal` and the `manage` tests import `internal/dalgona/vtstate`.
 The `gui-root-imports` rule also lets `cmd/dalgona-gui` import `internal/dal/config` and `internal/dalgona/doctor`.
 The `gui-root-test-imports` rule also lets the `cmd/dalgona-gui` tests import `internal/dal/app` and `internal/dal/rpcserver` to start a daemon in the same process.

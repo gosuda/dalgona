@@ -9,6 +9,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/op"
 
+	"github.com/gosuda/dalgona/internal/dal/completion"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
@@ -261,17 +262,18 @@ func threadName(t rpc.Thread) string {
 
 func (r *resumePanel) shown(s *scene, ep state.EndpointView) []rpc.Thread {
 	rows := s.env.View.Lane(ep.ID).Rows
-	needle := strings.ToLower(r.query)
-	if strings.TrimSpace(needle) == "" {
+	if strings.TrimSpace(r.query) == "" {
 		return rows
 	}
-	label := strings.ToLower(endpointName(s.env.View, ep.ID))
-	var out []rpc.Thread
-	for _, t := range rows {
-		hay := strings.ToLower(threadName(t) + "\n" + t.Preview + "\n" + t.ID)
-		if strings.Contains(hay, needle) || strings.Contains(label, needle) {
-			out = append(out, t)
-		}
+	label := endpointName(s.env.View, ep.ID)
+	candidates := make([]completion.Candidate, len(rows))
+	for i, t := range rows {
+		candidates[i] = completion.Candidate{ID: t.ID, Fields: []string{threadName(t), t.Preview, t.ID, label}}
+	}
+	matches := completion.Rank(r.query, candidates, 0)
+	out := make([]rpc.Thread, len(matches))
+	for i, match := range matches {
+		out[i] = rows[match.Index]
 	}
 	return out
 }

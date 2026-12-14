@@ -14,6 +14,7 @@ import type { ModelOption, StatusInfo, TokenUsage } from "#lib/types.ts";
 
 interface Props {
 	status: StatusInfo;
+	threadTitle?: string;
 	models: readonly ModelOption[];
 	selectedModel: string;
 	modelDisabled: boolean;
@@ -27,6 +28,7 @@ interface Props {
 
 let {
 	status,
+	threadTitle,
 	models,
 	selectedModel,
 	modelDisabled,
@@ -191,10 +193,11 @@ const thirdRow = $derived(shown.context || shown.mark);
 		class:strained={candy.state === "hairline-crack"}
 		class:verified={candy.state === "stamped-clean"}
 	>{candy.label}</p>
-	<details class="band-more" class:on={statusHide.length > 0}>
+	<details class="band-more">
 		<summary>Status</summary>
 		<ul>
-			<li>model {status.model}</li>
+			{#if threadTitle}<li>thread {threadTitle}</li>{/if}
+			<li>model {selectedModel || "Choose a model"}</li>
 			{#if shown.effort}<li>effort {effort}</li>{/if}
 			{#if shown.approval}<li>approval {status.approval}</li>{/if}
 			{#if shown.sandbox}<li>sandbox {status.sandbox}</li>{/if}
@@ -218,6 +221,8 @@ const thirdRow = $derived(shown.context || shown.mark);
 
 	.status-band {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		align-items: center;
 		justify-items: end;
 		flex: 0 1 auto;
 		min-width: 8rem;
@@ -319,17 +324,26 @@ const thirdRow = $derived(shown.context || shown.mark);
 	}
 
 	.band-more {
-		display: none;
 		font-size: var(--size-caption);
 	}
 
-	.band-more.on {
-		display: block;
+	.band-more summary {
+		cursor: pointer;
+		align-content: center;
+		min-height: var(--control-height-coarse);
+	}
+
+	.band-more[open] {
+		grid-column: 1 / -1;
+		justify-self: stretch;
+		overflow-wrap: anywhere;
 	}
 
 	.band-more ul {
 		margin: var(--space-1) 0 0;
 		padding-inline-start: var(--space-4);
+		max-height: 30dvh;
+		overflow-y: auto;
 	}
 
 	@media (max-width: 40rem) {
@@ -368,9 +382,9 @@ const thirdRow = $derived(shown.context || shown.mark);
 			display: none;
 		}
 
-		.candy-banner {
-			display: block;
-			padding-inline: var(--space-1);
+		.candy-word {
+			white-space: normal;
+			overflow-wrap: anywhere;
 		}
 
 		@container band (max-width: 30rem) {

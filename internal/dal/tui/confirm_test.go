@@ -101,6 +101,15 @@ func confirmBodyRows(t *testing.T, m model, tc confirmCase) ([]string, string) {
 	for _, row := range lines[title+1 : action] {
 		body = append(body, strings.TrimLeft(strings.TrimRight(row, " "), "│ "))
 	}
+	width, height := m.screen.width, m.screen.height
+	bodyRows := min(6, height-4) - 2
+	if width == 24 {
+		bodyRows--
+		assertContains(t, content, "Esc keep")
+	}
+	if len(body) != bodyRows {
+		t.Fatalf("%s at %dx%d: %d body rows, want %d:\n%s", tc.name, width, height, len(body), bodyRows, content)
+	}
 	return body, content
 }
 
@@ -116,10 +125,14 @@ func checkConfirmBody(t *testing.T, tc confirmCase, width, height int) {
 		shown, hint := confirmFrameRows(t, m, tc, width, height)
 		seen = mergeScrolled(seen, shown)
 		frames = append(frames, slices.Clone(shown))
-		if !hint {
+		if !hint && len(shown) != 1 {
 			break
 		}
+		previous := m.confirm.scroll
 		m, _ = drive(t, m, tea.KeyPressMsg{Code: tea.KeyDown})
+		if m.confirm.scroll == previous {
+			break
+		}
 	}
 	for i := len(frames) - 1; i >= 0; i-- {
 		shown, _ := confirmFrameRows(t, m, tc, width, height)
@@ -139,12 +152,11 @@ func checkConfirmBody(t *testing.T, tc confirmCase, width, height int) {
 
 func confirmFrameRows(t *testing.T, m model, tc confirmCase, width, height int) ([]string, bool) {
 	t.Helper()
-	bodyRows := min(6, height-4) - 2
 	body, content := confirmBodyRows(t, m, tc)
-	if len(body) != bodyRows {
-		t.Fatalf("%s at %dx%d: %d body rows, want %d:\n%s", tc.name, width, height, len(body), bodyRows, content)
-	}
 	hint := strings.HasPrefix(body[len(body)-1], "↓ ")
+	if len(body) == 1 && hint {
+		t.Fatalf("scroll hint replaced the only body row:\n%s", content)
+	}
 	shown := body
 	if hint {
 		shown = body[:len(body)-1]
@@ -177,7 +189,7 @@ func TestConfirmPanelCountsTheRowsBelow(t *testing.T) {
 	m.openRewind("turn-9")
 	tc := confirmCase{name: "rewind", title: "Rewind to before this turn?"}
 	body, content := confirmBodyRows(t, m, tc)
-	const want = "↓ 2 more lines"
+	const want = "↓ 3 more lines"
 	if !strings.HasPrefix(body[len(body)-1], want) {
 		t.Fatalf("last body row = %q, want it to start with %q:\n%s", body[len(body)-1], want, content)
 	}

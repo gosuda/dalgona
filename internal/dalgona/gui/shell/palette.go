@@ -20,6 +20,7 @@ import (
 	"gioui.org/unit"
 	"gioui.org/widget"
 
+	"github.com/gosuda/dalgona/internal/dal/completion"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
@@ -50,7 +51,7 @@ type paletteItem struct {
 	shortcut string
 	reason   string
 	recent   bool
-	hits     []int
+	hits     []completion.Span
 	run      func()
 }
 
@@ -346,70 +347,49 @@ func (s *Shell) runPaletteRow(gtx layout.Context, rows []paletteItem, idx int) {
 
 func (s *Shell) paletteRows(f frame, q string) []paletteItem {
 	all := s.paletteCandidates(f)
-	type ranked struct {
-		item  paletteItem
-		score int
-	}
-	out := make([]ranked, 0, len(all))
-	for _, it := range all {
-		score, hits, ok := scorePaletteItem(it, q, s.palette.recent)
-		if !ok {
-			continue
+	query := strings.TrimSpace(q)
+	candidates := make([]completion.Candidate, len(all))
+	if query != "" {
+		for i, item := range all {
+			fields := append([]string{item.label, item.detail}, item.keywords...)
+			candidates[i] = completion.Candidate{ID: item.id, Fields: fields}
 		}
-		it.hits = hits
-		it.recent = slices.Contains(s.palette.recent, it.id)
-		out = append(out, ranked{item: it, score: score})
 	}
-	slices.SortStableFunc(out, func(a, b ranked) int {
-		aOff, bOff := a.item.reason != "", b.item.reason != ""
+	matches := paletteMatches(query, candidates)
+	for i := range matches {
+		s.palette.markMatch(&all[matches[i].Index], &matches[i])
+	}
+	slices.SortFunc(matches, func(a, b completion.Match) int {
+		aOff, bOff := all[a.Index].reason != "", all[b.Index].reason != ""
 		if aOff != bOff {
 			if aOff {
 				return 1
 			}
 			return -1
 		}
-		return cmp.Compare(b.score, a.score)
+		return cmp.Or(b.Score-a.Score, a.Field-b.Field, a.Index-b.Index)
 	})
-	rows := make([]paletteItem, len(out))
-	for i, r := range out {
-		rows[i] = r.item
+	rows := make([]paletteItem, len(matches))
+	for i, match := range matches {
+		rows[i] = all[match.Index]
 	}
 	return rows
 }
 
-func scorePaletteItem(it paletteItem, q string, recent []string) (int, []int, bool) {
-	recentIdx := slices.Index(recent, it.id)
-	if strings.TrimSpace(q) == "" {
-		if recentIdx >= 0 {
-			return 1000 - recentIdx, nil, true
-		}
-		return 0, nil, true
+func (p *commandPalette) markMatch(item *paletteItem, match *completion.Match) {
+	if match.Field == 0 {
+		item.hits = match.Spans
 	}
-	score, hits, ok := fuzzyMatchQuery(it.label, q)
-	if !ok {
-		score, ok = matchPaletteSecondary(it, q)
-		if !ok {
-			return 0, nil, false
-		}
+	index := slices.Index(p.recent, item.id)
+	if index < 0 {
+		return
 	}
-	if recentIdx >= 0 {
-		score += 3
+	item.recent = true
+	if match.Score == 0 {
+		match.Score = paletteMaxRecent - index
+	} else {
+		match.Score += 3
 	}
-	return score, hits, true
-}
-
-func matchPaletteSecondary(it paletteItem, q string) (int, bool) {
-	if it.detail != "" {
-		if score, _, ok := fuzzyMatchQuery(it.detail, q); ok {
-			return score - 10, true
-		}
-	}
-	for _, kw := range it.keywords {
-		if score, _, ok := fuzzyMatchQuery(kw, q); ok {
-			return score - 20, true
-		}
-	}
-	return 0, false
 }
 
 func (s *Shell) paletteCandidates(f frame) []paletteItem {
@@ -754,32 +734,30 @@ type textRun struct {
 	hit  bool
 }
 
-func splitHitRuns(label string, hits []int) []textRun {
+func splitHitRuns(label string, hits []completion.Span) []textRun {
 	if len(hits) == 0 {
 		return []textRun{{text: label}}
 	}
-	var runs []textRun
-	var buf strings.Builder
-	curHit, next := false, 0
-	for i, r := range []rune(label) {
-		isHit := next < len(hits) && hits[next] == i
-		if isHit {
+	runs := make([]textRun, 0, 2*len(hits)+1)
+	start, scalar, next := 0, 0, 0
+	marked := false
+	for offset := range label {
+		if next < len(hits) && scalar == hits[next].End {
 			next++
 		}
-		if isHit != curHit && buf.Len() > 0 {
-			runs = append(runs, textRun{text: buf.String(), hit: curHit})
-			buf.Reset()
+		hit := next < len(hits) && scalar >= hits[next].Start
+		if marked != hit {
+			if offset > start {
+				runs = append(runs, textRun{text: label[start:offset], hit: marked})
+			}
+			start, marked = offset, hit
 		}
-		curHit = isHit
-		buf.WriteRune(r)
+		scalar++
 	}
-	if buf.Len() > 0 {
-		runs = append(runs, textRun{text: buf.String(), hit: curHit})
-	}
-	return runs
+	return append(runs, textRun{text: label[start:], hit: marked})
 }
 
-func (s *Shell) paintHitText(gtx layout.Context, p theme.Palette, label string, hits []int, disabled bool) layout.Dimensions {
+func (s *Shell) paintHitText(gtx layout.Context, p theme.Palette, label string, hits []completion.Span, disabled bool) layout.Dimensions {
 	baseColor := p.Text
 	if disabled {
 		baseColor = p.Dim

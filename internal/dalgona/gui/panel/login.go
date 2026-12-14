@@ -11,6 +11,7 @@ import (
 
 	"gioui.org/layout"
 
+	"github.com/gosuda/dalgona/internal/dal/completion"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/client"
@@ -161,12 +162,8 @@ func (l *loginPanel) currentFlow(v *state.View, d rpc.AuthDescriptor) string {
 
 func (l *loginPanel) groupedTargets() []authGroup {
 	query := strings.TrimSpace(l.filter.text())
-	needle := strings.ToLower(query)
 	buckets := map[string][]rpc.AuthDescriptor{}
 	for _, d := range l.targets {
-		if !matchesAuthFilter(d, needle) {
-			continue
-		}
 		g := descriptorGroup(d)
 		buckets[g] = append(buckets[g], d)
 	}
@@ -177,11 +174,10 @@ func (l *loginPanel) groupedTargets() []authGroup {
 	}
 	var out []authGroup
 	for _, sp := range specs {
-		items := buckets[sp.key]
+		items := filterAuthDescriptors(buckets[sp.key], query)
 		if len(items) == 0 {
 			continue
 		}
-		sortAuthDescriptors(items, query)
 		out = append(out, authGroup{key: sp.key, title: sp.title, items: items})
 	}
 	return out
@@ -209,41 +205,24 @@ func descriptorGroup(d rpc.AuthDescriptor) string {
 	return rpc.AuthGroupProviders
 }
 
-func matchesAuthFilter(d rpc.AuthDescriptor, needle string) bool {
-	if needle == "" {
-		return true
-	}
-	if containsFold(d.DisplayName, needle) || containsFold(d.Target.ID, needle) || containsFold(d.Target.Name, needle) {
-		return true
-	}
-	return slices.ContainsFunc(d.Aliases, func(a string) bool { return containsFold(a, needle) })
-}
-
-func containsFold(s, needle string) bool {
-	return strings.Contains(strings.ToLower(s), needle)
-}
-
-func exactAuthMatch(d rpc.AuthDescriptor, query string) bool {
-	if query == "" {
-		return false
-	}
-	if strings.EqualFold(d.Target.ID, query) || strings.EqualFold(d.DisplayName, query) {
-		return true
-	}
-	return slices.ContainsFunc(d.Aliases, func(a string) bool { return strings.EqualFold(a, query) })
-}
-
-func sortAuthDescriptors(items []rpc.AuthDescriptor, query string) {
+func filterAuthDescriptors(items []rpc.AuthDescriptor, query string) []rpc.AuthDescriptor {
 	slices.SortStableFunc(items, func(a, b rpc.AuthDescriptor) int {
-		aExact, bExact := exactAuthMatch(a, query), exactAuthMatch(b, query)
-		if aExact != bExact {
-			if aExact {
-				return -1
-			}
-			return 1
-		}
 		return cmp.Compare(a.Order, b.Order)
 	})
+	if query == "" || len(items) == 0 {
+		return items
+	}
+	candidates := make([]completion.Candidate, len(items))
+	for i, d := range items {
+		fields := append([]string{d.DisplayName, d.Target.ID, d.Target.Name}, d.Aliases...)
+		candidates[i] = completion.Candidate{ID: d.Target.ID, Fields: fields}
+	}
+	matches := completion.Rank(query, candidates, 0)
+	out := make([]rpc.AuthDescriptor, len(matches))
+	for i, match := range matches {
+		out[i] = items[match.Index]
+	}
+	return out
 }
 
 func (l *loginPanel) layout(gtx layout.Context, s *scene) layout.Dimensions {

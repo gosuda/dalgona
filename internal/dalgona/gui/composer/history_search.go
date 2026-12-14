@@ -5,6 +5,7 @@ package composer
 import (
 	"fmt"
 	"image"
+	"slices"
 	"strings"
 
 	giofont "gioui.org/font"
@@ -13,6 +14,7 @@ import (
 	"gioui.org/layout"
 	"gioui.org/unit"
 
+	ranker "github.com/gosuda/dalgona/internal/dal/completion"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/access"
 	"github.com/gosuda/dalgona/internal/dalgona/gui/chrome"
@@ -79,15 +81,22 @@ func (h *historySearch) trigger(gtx layout.Context, d *Dock, env frame) {
 func (h *historySearch) refresh(history []string) {
 	query := ""
 	if h.editor != nil {
-		query = strings.ToLower(strings.TrimSpace(h.editor.Draft().Text))
+		query = strings.TrimSpace(h.editor.Draft().Text)
 	}
-	var out []string
-	for i := len(history) - 1; i >= 0; i-- {
-		if query == "" || strings.Contains(strings.ToLower(history[i]), query) {
-			out = append(out, history[i])
+	h.matches = h.matches[:0]
+	if query == "" {
+		for _, prompt := range slices.Backward(history) {
+			h.matches = append(h.matches, prompt)
+		}
+	} else {
+		candidates := make([]ranker.Candidate, 0, len(history))
+		for _, prompt := range slices.Backward(history) {
+			candidates = append(candidates, ranker.Candidate{Fields: []string{prompt}})
+		}
+		for _, match := range ranker.Rank(query, candidates, 0) {
+			h.matches = append(h.matches, history[len(history)-1-match.Index])
 		}
 	}
-	h.matches = out
 	if h.index >= len(h.matches) {
 		h.index = 0
 	}

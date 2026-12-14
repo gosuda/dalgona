@@ -679,11 +679,13 @@ function jumpToLatest(): void {
 		{/if}
 	</div>
 
-	{#if showJump}
-		<button class="jump" type="button" onclick={jumpToLatest} {@attach handoffFocus(lastRow)}>Jump to latest{unseen > 0 ? ` · ${unseen} new` : ""}</button>
-	{/if}
 	<ReviewView target={reviewTarget} {readOutput} onClose={() => (reviewTarget = null)} />
 </section>
+{#if showJump}
+	<div class="jump-bar">
+		<button class="jump" type="button" onclick={jumpToLatest} {@attach handoffFocus(lastRow)}>Jump to latest{unseen > 0 ? ` · ${unseen} new` : ""}</button>
+	</div>
+{/if}
 
 <style>
 	.transcript {
@@ -742,6 +744,12 @@ function jumpToLatest(): void {
 
 	.items > li {
 		min-width: 0;
+	}
+
+	.items :global(.thinking-row) {
+		width: fit-content;
+		max-width: 100%;
+		align-items: baseline;
 	}
 
 	.items > li[data-search-match="true"] {
@@ -895,12 +903,12 @@ function jumpToLatest(): void {
 		font-weight: var(--weight-strong);
 	}
 
-	.jump {
-		position: sticky;
-		inset-block-end: var(--space-3);
+	.jump-bar {
+		grid-area: 2 / 1;
 		display: flex;
-		width: fit-content;
-		margin: var(--space-3) auto 0;
+		justify-content: center;
+		padding-block: var(--space-1);
+		background: var(--surface);
 	}
 
 	@media (max-width: 52rem) {
@@ -909,11 +917,10 @@ function jumpToLatest(): void {
 			overscroll-behavior: auto;
 		}
 
-		.jump {
+		.jump-bar {
 			position: fixed;
 			inset-inline: 0;
-			inset-block-end: calc(var(--space-3) + var(--dock-height, 6rem) + var(--vv-offset, 0px));
-			margin-inline: auto;
+			inset-block-end: calc(var(--dock-height, 6rem) + var(--vv-offset, 0px));
 		}
 	}
 

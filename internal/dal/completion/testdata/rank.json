@@ -1,0 +1,63 @@
+[
+  {
+    "name": "empty keeps all inputs including missing fields", "query": "", "limit": 0,
+    "candidates": [{"id":"z","fields":[]},{"id":"a","fields":["one"]}],
+    "expected": [{"id":"z","score":0,"field":0,"spans":[]},{"id":"a","score":0,"field":0,"spans":[]}]
+  },
+  {
+    "name": "all tiers and halfway typo boundary", "query": "abcdefgh", "limit": 0,
+    "candidates": [
+      {"id":"typo","fields":["abcXefgh"]},
+      {"id":"subsequence","fields":["abcd_efgh"]},
+      {"id":"substring","fields":["zabcdefghabcdefgh"]},
+      {"id":"prefix","fields":["abcdefghi"]},
+      {"id":"exact","fields":["ABCDEFGH"]}
+    ],
+    "expected": [
+      {"id":"exact","score":51000,"field":0,"spans":[{"start":0,"end":8}]},
+      {"id":"prefix","score":41000,"field":0,"spans":[{"start":0,"end":8}]},
+      {"id":"substring","score":31000,"field":0,"spans":[{"start":1,"end":9}]},
+      {"id":"subsequence","score":20665,"field":0,"spans":[{"start":0,"end":4},{"start":5,"end":9}]},
+      {"id":"typo","score":10500,"field":0,"spans":[{"start":0,"end":3},{"start":4,"end":8}]}
+    ]
+  },
+  {
+    "name":"below half rejects a one-letter substitution", "query":"abcdefg", "limit":0,
+    "candidates":[{"id":"typo","fields":["abcXefg"]}], "expected":[]
+  },
+  {
+    "name":"abbreviation needs no shared trigram and uses first greedy positions", "query":"abc", "limit":0,
+    "candidates":[{"id":"split","fields":["a_b_c"]},{"id":"greedy","fields":["xa__ab_cx"]}],
+    "expected":[{"id":"split","score":19998,"field":0,"spans":[{"start":0,"end":1},{"start":2,"end":3},{"start":4,"end":5}]},{"id":"greedy","score":19996,"field":0,"spans":[{"start":1,"end":2},{"start":5,"end":6},{"start":7,"end":8}]}]
+  },
+  {
+    "name":"ties by field then input before limit", "query":"go", "limit":3,
+    "candidates":[{"id":"second","fields":["gone","GO"]},{"id":"z","fields":["Go","go"]},{"id":"a","fields":["GO"]},{"id":"last","fields":["grow","go"]}],
+    "expected":[{"id":"z","score":50000,"field":0,"spans":[{"start":0,"end":2}]},{"id":"a","score":50000,"field":0,"spans":[{"start":0,"end":2}]},{"id":"second","score":50000,"field":1,"spans":[{"start":0,"end":2}]}]
+  },
+  {
+    "name":"Hangul and kana count as two scalars", "query":"한あ", "limit":0,
+    "candidates":[{"id":"split","fields":["한글あ"]},{"id":"substring","fields":["𐐀한あ"]},{"id":"prefix","fields":["한あ나"]}],
+    "expected":[{"id":"prefix","score":40000,"field":0,"spans":[{"start":0,"end":2}]},{"id":"substring","score":30000,"field":0,"spans":[{"start":1,"end":3}]},{"id":"split","score":19999,"field":0,"spans":[{"start":0,"end":1},{"start":2,"end":3}]}]
+  },
+  {
+    "name":"distinct triples score once and highlight every occurrence", "query":"aaaaab", "limit":0,
+    "candidates":[{"id":"repeat","fields":["aaaaXaaa"]},{"id":"other","fields":["aab"]}],
+    "expected":[{"id":"repeat","score":10500,"field":0,"spans":[{"start":0,"end":4},{"start":5,"end":8}]},{"id":"other","score":10500,"field":0,"spans":[{"start":0,"end":3}]}]
+  },
+  {
+    "name":"simple lowercase keeps dotless i distinct and folds dotted capital I", "query":"ıi", "limit":0,
+    "candidates":[{"id":"ascii","fields":["II"]},{"id":"mixed","fields":["ıİ"]}],
+    "expected":[{"id":"mixed","score":50000,"field":0,"spans":[{"start":0,"end":2}]}]
+  },
+  {
+    "name":"final sigma and sharp s are not full case folds", "query":"ßς", "limit":0,
+    "candidates":[{"id":"final","fields":["ẞς"]},{"id":"normal","fields":["ẞΣ"]},{"id":"expanded","fields":["ssς"]}],
+    "expected":[{"id":"final","score":50000,"field":0,"spans":[{"start":0,"end":2}]}]
+  },
+  {
+    "name":"astral lowercase and combining mark keep original offsets", "query":"𐐨é", "limit":0,
+    "candidates":[{"id":"decomposed","fields":["𐐀é","𐐁𐐀É"]},{"id":"composed","fields":["𐐀é"]}],
+    "expected":[{"id":"decomposed","score":31000,"field":1,"spans":[{"start":1,"end":4}]}]
+  }
+]

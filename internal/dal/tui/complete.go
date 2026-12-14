@@ -13,6 +13,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	ranker "github.com/gosuda/dalgona/internal/dal/completion"
 	"github.com/gosuda/dalgona/internal/dal/rpc"
 	"github.com/gosuda/dalgona/internal/dal/textinput"
 )
@@ -25,6 +26,8 @@ const (
 	fileSearchGone  = "File search is unavailable on this server"
 	noCommand       = "No matching command"
 	fileRPCNotFound = -32601
+
+	localPrefixFloor = 40000
 )
 
 type completion struct {
@@ -80,24 +83,20 @@ func (c *completion) selected() string {
 }
 
 func commandItems(query string, machines bool) []listItem {
-	type ranked struct {
-		item  listItem
-		score int
-	}
-	var found []ranked
+	offered := make([]command, 0, len(commands))
+	candidates := make([]ranker.Candidate, 0, len(commands))
 	for _, c := range commands {
 		if c.name == "machines" && !machines {
 			continue
 		}
-		if score := fuzzyScore(query, c.name); score > 0 {
-			found = append(found, ranked{item: listItem{id: c.name, label: commandLabel(c), detail: c.summary}, score: score})
-		}
+		offered = append(offered, c)
+		candidates = append(candidates, ranker.Candidate{ID: c.name, Fields: []string{c.name}})
 	}
-	slices.SortStableFunc(found, func(a, b ranked) int { return cmp.Compare(b.score, a.score) })
-	found = found[:min(len(found), popupItems)]
-	items := make([]listItem, 0, len(found))
-	for _, r := range found {
-		items = append(items, r.item)
+	matches := ranker.Rank(query, candidates, popupItems)
+	items := make([]listItem, len(matches))
+	for i, match := range matches {
+		c := offered[match.Index]
+		items[i] = listItem{id: c.name, label: commandLabel(c), detail: c.summary}
 	}
 	return items
 }
@@ -312,17 +311,20 @@ func isLineRangeByte(ch byte) bool {
 
 func localDirEntries(cwd, base string) []string {
 	dirRel, prefix, entries := readLocalDirQuery(cwd, base)
-	if len(entries) == 0 {
-		return nil
-	}
-	var out []string
+	var rels []string
+	var candidates []ranker.Candidate
 	for _, entry := range entries {
 		if rel, ok := matchLocalDirEntry(dirRel, prefix, entry); ok {
-			out = append(out, rel)
-			if len(out) >= popupItems {
-				break
-			}
+			rels = append(rels, rel)
+			candidates = append(candidates, ranker.Candidate{ID: rel, Fields: []string{entry.Name()}})
 		}
+	}
+	var out []string
+	for _, match := range ranker.Rank(prefix, candidates, popupItems) {
+		if prefix != "" && match.Score < localPrefixFloor {
+			break
+		}
+		out = append(out, rels[match.Index])
 	}
 	return out
 }
@@ -349,9 +351,6 @@ func readLocalDirQuery(cwd, base string) (string, string, []os.DirEntry) {
 func matchLocalDirEntry(dirRel, prefix string, entry os.DirEntry) (string, bool) {
 	name := entry.Name()
 	if strings.HasPrefix(name, ".") && !strings.HasPrefix(prefix, ".") {
-		return "", false
-	}
-	if prefix != "" && !strings.HasPrefix(strings.ToLower(name), strings.ToLower(prefix)) {
 		return "", false
 	}
 	rel := dirRel + name

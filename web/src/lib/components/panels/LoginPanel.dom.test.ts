@@ -886,6 +886,45 @@ describe("login panel", () => {
 		);
 	});
 
+	test("the provider filter ranks a prefix above a substring inside a group and ignores a typo", async () => {
+		const { session } = await connected({
+			"dalgona/auth/providers": () => ({
+				targets: [
+					{
+						target: { kind: "provider", id: "alpha" },
+						displayName: "Zeta Open",
+						signedIn: false,
+						flows: ["apiKey"],
+						group: "providers",
+						order: 0,
+					},
+					{
+						target: { kind: "provider", id: "beta" },
+						displayName: "Open Beta",
+						signedIn: false,
+						flows: ["apiKey"],
+						group: "providers",
+						order: 1,
+					},
+				],
+			}),
+		});
+		session.openPanel("login");
+		render(LoginPanel, {
+			props: { session, open: true, onClose: vi.fn() },
+		});
+		const providersSection = await screen.findByRole("region", {
+			name: "Providers",
+		});
+		const filter = screen.getByLabelText("Filter providers");
+		await fireEvent.input(filter, { target: { value: "open" } });
+		const text = providersSection.textContent ?? "";
+		expect(text.indexOf("Open Beta")).toBeGreaterThanOrEqual(0);
+		expect(text.indexOf("Open Beta")).toBeLessThan(text.indexOf("Zeta Open"));
+		await fireEvent.input(filter, { target: { value: "oepn" } });
+		expect(screen.queryByRole("region", { name: "Providers" })).toBeNull();
+	});
+
 	test("opening another panel cancels a pending browser login", async () => {
 		const { session, rpc } = await connected({
 			"dalgona/auth/providers": providers([
