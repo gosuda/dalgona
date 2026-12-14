@@ -66,6 +66,10 @@ A `delay_ms` step MUST end when the client cancels the request.
 
 The command `llmstub/cmd/llmstub` MUST accept the flags `-listen`, `-script`, `-key`, and `-record`.
 
+`llmstub --help` MUST print usage with all four fixture flags to standard output and exit with status 0.
+
+`llmstub --version` MUST print `llmstub` and the build version to standard output and exit with status 0.
+
 The `-listen` flag MUST default to `127.0.0.1:18080`.
 
 The `-script` and `-key` flags MUST be set. The `-key` value MUST NOT be empty.
