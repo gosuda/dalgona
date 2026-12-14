@@ -115,7 +115,16 @@ type dalEnv struct {
 
 func newDalEnv(t *testing.T, replies ...string) *dalEnv {
 	t.Helper()
-	return &dalEnv{t: t, home: t.TempDir(), cwd: t.TempDir(), api: newFakeOpenAI(t, replies...)}
+	e := &dalEnv{t: t, home: t.TempDir(), cwd: t.TempDir(), api: newFakeOpenAI(t, replies...)}
+	e.writeConfig("")
+	return e
+}
+
+func (e *dalEnv) writeConfig(body string) {
+	e.t.Helper()
+	if err := os.WriteFile(filepath.Join(e.home, "config.toml"), []byte(body+"[sandbox]\nmode = \"off\"\n"), 0o600); err != nil {
+		e.t.Fatal(err)
+	}
 }
 
 func (e *dalEnv) command(ctx context.Context, args ...string) (*exec.Cmd, *bytes.Buffer, *bytes.Buffer) {
@@ -382,9 +391,7 @@ func TestUsageErrors(t *testing.T) {
 func TestPresetGateAndExportEndToEnd(t *testing.T) {
 	e := newDalEnv(t, sseText("preset answer"), sseText("gated fail answer"))
 	cfgTOML := "[presets.Fast]\ndefault = \"openai/gpt-test\"\nslow = \"openai/gpt-test\"\nsmol = \"openai/gpt-test\"\neffort = \"low\"\n"
-	if err := os.WriteFile(filepath.Join(e.home, "config.toml"), []byte(cfgTOML), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	e.writeConfig(cfgTOML)
 
 	line := e.runJSON("-p", "hello preset", "--json", "--preset", "Fast", "--gate", "true", "--approval", "yolo", "-C", e.cwd)
 	requireCompletedResult(t, line)
