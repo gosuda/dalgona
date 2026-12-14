@@ -864,6 +864,8 @@ The `/keywords` panel MUST list active keywords, test matches with `dalgona/keyw
 
 Text MUST meet a contrast ratio of 4.5 to 1 against its ground, and interface parts MUST meet 3 to 1. The contrast test in `web/src/lib/theme/contrast.test.ts` checks each theme.
 
+Reverse history search and unselected, enabled preset, Decider, and sandbox buttons MUST use the strong border role.
+
 Each focusable control MUST show a 2 px focus ring. The keyboard paths test in `web/src/lib/components/App.dom.test.ts` MUST pass for each path.
 Each keyboard path MUST send a message, accept an approval, open and close each panel, or open the review with Ctrl+O.
 

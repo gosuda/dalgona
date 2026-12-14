@@ -651,7 +651,6 @@ async function saveRoleOverride(
 	.scope-btn {
 		min-height: var(--control-height);
 		padding: 0 var(--space-3);
-		border: var(--border-width) solid var(--line);
 		border-radius: var(--radius-control);
 		background: var(--canvas);
 		color: var(--text);
@@ -680,7 +679,6 @@ async function saveRoleOverride(
 		grid-template-columns: minmax(0, 1fr);
 		white-space: normal;
 		padding: var(--space-3);
-		border: var(--border-width) solid var(--line);
 		border-radius: var(--radius-tag);
 		background: var(--canvas);
 		color: var(--text);

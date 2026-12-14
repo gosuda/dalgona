@@ -1550,7 +1550,7 @@ function onKeydown(event: KeyboardEvent): void {
 		min-width: 0;
 		min-height: var(--control-height);
 		padding: 0 var(--space-3);
-		border: var(--border-width) solid var(--line);
+		border: var(--border-width) solid var(--strong);
 		border-radius: var(--radius-control);
 		background: var(--surface);
 		color: var(--text);

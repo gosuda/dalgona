@@ -707,11 +707,69 @@ async function liveChecks(tab, url) {
 	console.log("ok 375x812 coarse decline pending call");
 	await reducedMotion(tab);
 	await settingsReload(tab, url);
+	await controlEdges(tab);
 	await modelEffort(tab);
 	await modelMentions(tab);
 	await runningExit(tab);
 	if (tab.errors.length > 0)
 		throw new Error(`page errors: ${tab.errors.join("; ")}`);
+}
+
+async function controlEdges(tab) {
+	await act(tab, "focus prompt", focusComposer);
+	const keys = {
+		key: "r",
+		code: "KeyR",
+		modifiers: 2,
+		windowsVirtualKeyCode: 82,
+	};
+	await tab.send("Input.dispatchKeyEvent", { type: "keyDown", ...keys });
+	await tab.send("Input.dispatchKeyEvent", { type: "keyUp", ...keys });
+	await checkEdges(tab, ".history-search-input");
+	await say(tab, "/preset");
+	await checkEdges(
+		tab,
+		'.scope-btn[aria-pressed="false"]',
+		'.preset-row[aria-pressed="false"]',
+	);
+	await say(tab, "/sandbox");
+	await checkEdges(tab, '.mode[aria-checked="false"]');
+}
+
+async function checkEdges(tab, ...selectors) {
+	for (const selector of selectors) {
+		const query = `document.querySelector(${JSON.stringify(selector)})`;
+		await poll(selector, stateLimit, () => evaluate(tab, `Boolean(${query})`));
+		await act(tab, "settle control", settle);
+		const result = await evaluate(tab, `(${strongEdge})(${query})`);
+		if (result !== true) throw new Error(`${selector}: ${result}`);
+	}
+	for (const type of ["keyDown", "keyUp"]) {
+		await tab.send("Input.dispatchKeyEvent", {
+			type,
+			key: "Escape",
+			code: "Escape",
+			windowsVirtualKeyCode: 27,
+		});
+	}
+	await act(
+		tab,
+		"close control",
+		() => !document.querySelector("dialog[open], .history-search-input"),
+	);
+}
+
+function strongEdge(control) {
+	const style = getComputedStyle(control);
+	const context = document.createElement("canvas").getContext("2d");
+	context.fillStyle = style.getPropertyValue("--strong");
+	const expected = context.fillStyle;
+	context.fillStyle = style.borderTopColor;
+	return (
+		(Number.parseFloat(style.borderTopWidth) > 0 &&
+			context.fillStyle === expected) ||
+		`border ${style.borderTopWidth} ${context.fillStyle} (want strong ${expected})`
+	);
 }
 
 function settingsValues() {

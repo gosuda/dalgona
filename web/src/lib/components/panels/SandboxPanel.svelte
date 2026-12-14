@@ -130,7 +130,6 @@ function chooseMode(mode: SandboxMode): void {
 	}
 
 	.mode {
-		border: var(--border-width) solid var(--line);
 		border-radius: var(--radius-tag);
 		background: var(--surface);
 		color: var(--text);
